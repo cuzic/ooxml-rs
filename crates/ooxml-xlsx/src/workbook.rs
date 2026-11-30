@@ -86,6 +86,12 @@ pub enum CalcPolicy {
     /// `fullCalcOnLoad`. **Excel only**: LibreOffice, calamine and pandas
     /// show the stale values.
     KeepStaleCaches,
+    /// Strip nothing, set no flag and change nothing about calcChain at
+    /// write (keyed, barrier or structural ops); the Journal's Commit
+    /// finishes the calculation (ADR-0024 C3, J1). Journal-internal until
+    /// then: without a finish step the caches stay stale with no flag.
+    #[doc(hidden)]
+    Deferred,
 }
 
 /// `calcPr` as opened (and as changed by edits).
@@ -346,10 +352,10 @@ impl Workbook {
     pub fn set_template_workbook_type(&mut self, format: &str) -> Result<()> {
         self.check_editable()?;
         if !self.from_template {
-            return Err(Error::Malformed("workbook format change requires a new workbook".into()));
+            return Err(Error::invalid_argument(None, "workbook format change requires a new workbook".into()));
         }
         let (_, content_type) = XML_WORKBOOK_TYPES.iter().find(|(name, _)| *name == format)
-            .ok_or_else(|| Error::Malformed(format!("unknown XML workbook type {format:?}")))?;
+            .ok_or_else(|| Error::invalid_argument(None, format!("unknown XML workbook type {format:?}")))?;
         if self.pkg.content_type(&self.workbook_part) != Some(content_type) {
             self.pkg.set_content_type(&self.workbook_part, content_type)?;
         }
@@ -751,6 +757,18 @@ impl Workbook {
             Some(p) => Err(Error::Poisoned(p.clone())),
             None => Ok(()),
         }
+    }
+
+    /// Test hook (not API): arms a fault before an apply `step` (`panic`
+    /// panics instead of failing). Only with the `fault-injection` feature;
+    /// the binding's fault-injection test build drives it. Returns whether a
+    /// fault was already armed.
+    #[doc(hidden)]
+    #[cfg(feature = "fault-injection")]
+    pub fn __inject_fault(&mut self, step: ApplyStep, panic: bool) -> bool {
+        let was = self.fault.is_some();
+        self.fault = Some((step, panic));
+        was
     }
 
     /// Test hook (not API): a fingerprint of every index the workbook keeps
