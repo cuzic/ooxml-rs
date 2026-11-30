@@ -1,7 +1,7 @@
 # ADR-0023: xlsx range reads and writes at workbook scope, and the Python binding policy
 
-- Status: **Proposed** (revision 7)
-- Date: 2026-11-27
+- Status: **Accepted** (revision 8; Opus review rounds 1–5, owner decisions 2026-11-30)
+- Date: 2026-11-27 (accepted 2026-11-30)
 - Repository baseline: `213e27a` (main after PR #170)
 - Depends on:
   - [ADR-0001](0001-lossless-round-trip-architecture.md): Layer 1–3, T1/T1b/T2, `Err` ⇒
@@ -31,7 +31,7 @@
     round 2 (revision 3).
 - Roadmap: [`docs/roadmap/xlsx.md`](../roadmap/xlsx.md) (no phase number: this is an API
   layer over Phase0–Phase7, not a new format phase).
-- Review: [round 1](0023-opus-review-round1.md) (not converged: M1–M9, m1–m13); [round 2](0023-opus-review-round2.md) (not converged: M1, m1–m4); [round 3](0023-opus-review-round3.md) (not converged: M1, M2, m1–m3); [round 4](0023-opus-review-round4.md) (not converged: M1, m1); [round 5](0023-opus-review-round5.md) (converged: yes, m1 + n1 open).
+- Review: [round 1](0023-opus-review-round1.md) (not converged: M1–M9, m1–m13); [round 2](0023-opus-review-round2.md) (not converged: M1, m1–m4); [round 3](0023-opus-review-round3.md) (not converged: M1, M2, m1–m3); [round 4](0023-opus-review-round4.md) (not converged: M1, m1); [round 5](0023-opus-review-round5.md) (converged: yes; m1, n1 answered in revision 6). Revisions 6–7 were checked before acceptance (documentation of m1/n1 and the `InvalidArgument { cell }` shape): no new Blocker or Major, so no round 6.
 
 ## Revision history
 
@@ -101,6 +101,10 @@
   carries the cell (`{ cell: Option<String>, message }`) so cell-level caller errors keep
   their cell; `None` for batch-level ones. xlsx `InvalidValue` stays the file-decoding
   error (oracle 11 unchanged).
+- **Revision 8** (acceptance, 2026-11-30): owner decisions on Q1, Q2, Q4, Q6, Q8–Q12
+  recorded (all as proposed except Q10: `defined_name_nodes` is deprecated now); §7 updated
+  for Q10; post-acceptance notes for the landed units U1 (#171), U6 (#172), U7 (#173) and
+  U9 (#174).
 
 ## Context
 
@@ -620,8 +624,9 @@ impl Workbook {
 ```
 
 - `defined_names()` replaces the hand extraction in the Wasm adapter and the private tuple
-  `sheet_ops::defined_names`. The ADR-0021 `defined_name_nodes` and `global_defined_names`
-  stay (Q10). The setters (`set_defined_name(s)`) stay sequential-only for native use: there
+  `sheet_ops::defined_names`. The ADR-0021 `global_defined_names` stays; `defined_name_nodes`
+  is `#[deprecated]` in favour of `defined_names` (Q10, decided 2026-11-30; the Wasm
+  adapter stopped using it in U6). The setters (`set_defined_name(s)`) stay sequential-only for native use: there
   is no journal op for name writes (ADR-0024 Part B, P5, needs its own ADR), and a direct
   shadow edit would bypass the log, so the binding exposes reads only until P5 lands. The
   reads run over the shadow, which always holds current names.
@@ -1176,8 +1181,12 @@ One PR per unit.
   (§11.2), oracles 1–3, 12 through Python. After J3 (for `truncate`), U2–U4b, U6 and U7.
 - **U9 — Python docx/pptx API.** `paragraph_texts`, `append_paragraph`, `replace`,
   `replace_many`, `slide_texts`, `replace_all` and the slide operations (§12).
+- **U6b — Q10 deprecation** (revision 8). `#[deprecated(note = "use defined_names")]` on
+  `Workbook::defined_name_nodes`, its doc pointing at `defined_names`; the `phase3_smoke.rs`
+  callers move to `defined_names` or carry `#[expect(deprecated)]`. No behaviour change. Any
+  time (no journal).
 
-Order: U1 → (U6, U7, U9) any time after; (U2, U3, U4) after J1 → (U4b, U5); U8 after J3
+Order: U1 → (U6, U7, U9) any time after; U6b any time; (U2, U3, U4) after J1 → (U4b, U5); U8 after J3
 (and J2 for its structural rows), U2–U4b, U6, U7.
 
 ## Alternatives considered
@@ -1256,38 +1265,130 @@ Order: U1 → (U6, U7, U9) any time after; (U2, U3, U4) after J1 → (U4b, U5); 
 
 ## Open questions for the project owner
 
-Each has a proposed answer, used until the owner decides. (Revision 1's Q3, workspace layout,
+Decided by the owner on 2026-11-30 (revision 8). Each question keeps its original text;
+the decision follows it. (Revision 1's Q3, workspace layout,
 is decided in §10; its Q7, who implements, belongs in the implementation PRs, not here.)
 
 - **Q1. Default formula read mode in Python.** Proposed: `formulas="value"` (cached values,
   as PAD/UiPath "read range" return values). openpyxl hosts today get formula text
   (`data_only=False`); they pass `formulas="formula"`.
+  **Decided: as proposed** (`formulas="value"`).
 - **Q2. Python versions, platforms, distribution.** Proposed: abi3, CPython ≥ 3.10; CI wheels
   for Linux x86_64 and Windows x86_64; PyPI name and publishing (and macOS/aarch64) decided
   before the first release, not in these PRs.
+  **Decided: as proposed** (U7 already builds abi3-py310 wheels on ubuntu and windows).
 - **Q4. Format for date-times with a time part.** Proposed: built-in 22 (`m/d/yyyy h:mm`) for
   `DateKind::DateTime`, 21 (`h:mm:ss`) for `Time`, 14 for `Date`, 46 for durations (§6.1).
   Alternative: a custom `yyyy-mm-dd hh:mm:ss` (openpyxl's default), which is locale-neutral
   but adds a `numFmt`.
+  **Decided: as proposed** (built-in 22/21/14/46).
 - **Q5.** Closed by M8: time-only values are decided by the format kind (§5.2), not by the
   serial range alone.
 - **Q6. Default used-range mode.** Proposed: `"values"` for `used_range`, `first_free_row` and
   `append_rows`; `"stored"` is available. To be checked against PAD on a file with
   format-only rows *(u)*.
+  **Decided: as proposed** (`"values"`; the PAD check *(u)* stays open as a doc item).
 - **Q8. Strings starting with `=`.** Proposed: always text; formulas only through
   `ooxml_rs.Formula`. The host translates its own convention.
+  **Decided: as proposed** (always text).
 - **Q9. `max_cells` default.** Proposed: 1,000,000 coordinates per `read_range` (≈100 MB in
   Rust, more once converted to Python objects; §5.5).
+  **Decided: as proposed** (1,000,000).
 - **Q10.** Keep `Workbook::defined_name_nodes` public next to `defined_names`, or deprecate
   it? Proposed: keep until the Wasm adapter no longer uses it (to confirm with the adapter
   owner in U5).
+  **Decided: deprecate now.** `#[deprecated(note = "use defined_names")]` on
+  `Workbook::defined_name_nodes`; its in-repo callers (tests only, `phase3_smoke.rs`) use
+  `#[expect(deprecated)]` or move to `defined_names`. Removal is a later breaking change,
+  not scheduled here.
 - **Q11. Named cells without a scope.** PAD's "named cell" may refer to a sheet-local name.
   Proposed: the binding keeps `scope=None` = global only, and the host, which knows the
   flow's active sheet, passes `scope`. Alternative: with `scope=None`, fall back to a local
   name when exactly one sheet has one.
+  **Decided: as proposed** (`scope=None` = global only).
 - **Q12. `write_cells` and unchanged values.** Proposed: `write_cells` always writes (an
   explicit single-cell write of a formula cell's cached value replaces the formula, as the
   caller asked); only `write_range`/`append_rows` skip unchanged values.
+  **Decided: as proposed** (`write_cells` always writes).
+
+## Post-acceptance notes
+
+Units U1, U6, U7 and U9 landed before acceptance (the journal-free units, step 1 of
+"Prerequisite and sequencing"). Where they settled something the text above left open, or
+read it beyond its letter, the decision is recorded here; the PR bodies and
+`docs/reviews/pr171-*`–`pr174-*` hold the detail.
+
+### U1 — error identifiers (#171)
+
+- `InvalidArgument { cell: Option<String>, message }` as in revision 7. Display prefixes
+  `cell {at}: ` when `cell` is `Some`, keeping the old `InvalidValue` text.
+- Kept as `InvalidValue`/`Malformed` (exceptions to the §8 audit): file decoding
+  (`cell_state`, `Cell::value`); internal exhaustion (shared-formula index, shared-string
+  count, `sheetId`, custom-property count); `build_xf` format limits; the Wasm
+  `unsupported()` path (U5 owns it); the private journal module (J1 owns its audit); all of
+  docx (pinned by oracle 11).
+- `NameInUse.cell()` is `None` (its field is `Sheet!A1` / `defined name X`, not an A1
+  reference).
+
+### U6 — defined names (#172)
+
+- `SheetRef` (§2) landed here, ahead of U2, for the `scope` argument; `worksheet_ref` did
+  not. U2 adds `worksheet_ref` with its own `NotAWorksheet` check and does not reuse the
+  private `sheet_position` (which accepts any sheet kind, as scopes must).
+- Scope resolution follows §2 (exact, then unique case fold). Sheet references inside the
+  name text follow the precedents rule (unique fold, no exact preference).
+- `NameNotARange` buckets beyond §7's letter (review m1/m2/n1/n2):
+  - an absolute whole column or row (`Sheet1!$A:$A`, `Sheet1!$1:$1`) resolves to a `Range`
+    over the full span (option (a)); size is left to `RangeTooLarge`;
+  - `#REF!` and text starting with `#REF!` get reason `"#REF!"`;
+  - an intersection gets `"formula"`; a non-absolute whole span gets `"relative reference"`;
+  - an out-of-grid row and `Sheet1!$A$1:Sheet1!$B$2` are `"formula"`.
+- `localSheetId` is valid when below the sheet count (as the precedents `Env`); an
+  unparsable value is refused at open (existing behaviour, pinned).
+
+### U7 — binding workspace (#173)
+
+- Native classes: `Workbook` with `open`/`from_bytes`/`new`/`save`/`to_bytes`/`sheet_names`
+  over the **sequential** `Workbook`; `Document` and `Presentation` with
+  `open`/`from_bytes`/`save`/`to_bytes` (no `new`: docx/pptx have no Rust constructor for an
+  empty file). U8 moves `Workbook` to journal sessions behind the same Python signatures.
+- §11.3 category rule, as reviewed (rounds 1–2): an operation that cannot proceed on a valid
+  file → `RefusedError` (unsupported features, exhaustion, missing optional parts such as
+  xlsx `NoStylesPart`, docx `NoSettingsPart`, pptx `NoTextBody` and `NoNotesSlide`, and the
+  `Ambiguous*` kinds); a broken format invariant → `MalformedFileError` (`OutOfOrder`); a caller's choice
+  → `InvalidInputError` (`NotA*`, index-out-of-range kinds, `Image*`, `NameInUse`). The
+  judgement-call kinds are pinned in `test_named_mappings`; every Rust variant needs a sample,
+  enforced by a sample-count test, so none falls into the base class.
+- The U6 kinds are in the table: `NoSuchName` → `NotFoundError`, `AmbiguousName` and
+  `NameNotARange` → `InvalidInputError`. U2, U4 and U5 add `RangeTooLarge` and
+  `NonScalarCell` the same way (the coverage test forces it).
+- On Windows `OSError.errno` comes from the `io::ErrorKind`, with the Win32 code in
+  `winerror`, both set on the Rust side.
+- m8: PyO3 0.30.1 under abi3 builds `datetime` through Python-level calls; U8 uses
+  `PyDateTime::new` and friends directly.
+
+### U9 — Python docx/pptx API (#174)
+
+Final §12 signatures:
+
+- `Document.paragraph_texts() -> list[str]`; `append_paragraph(text) -> int` (the new
+  paragraph's index).
+- `Document.replace(needle, replacement, *, on_refused="refuse")` and
+  `replace_many(pairs, *, on_refused="refuse")`: `"refuse"` returns `int` and raises on a
+  refusal; `"skip"` returns `(int, list[dict])`, each dict
+  `{story, paragraph, start, end, reason}` with `reason` = `RefusalReason::kind()`.
+- `replace_many` with several pairs is atomic: the binding snapshots the bytes and restores
+  on failure. This is valid only while the binding exposes no non-byte `Document` state
+  (field opt-in, gates, high-water marks); a binding PR that exposes such state needs a
+  Rust-side `Document::replace_many` that plans every pair first (review m3).
+- `Presentation.slide_texts() -> list[str]`: per slide, shapes in document order (group
+  members included), table cells row-major, joined by `\n`.
+- `Presentation.replace_all(pattern, replacement) -> int`: any refusal aborts the call
+  unchanged and raises kind `("binding", "ReplaceAborted")` (a binding kind next to
+  `HandlePoisoned`, §11.3).
+- `add_slide(layout_index, at=None) -> int` (append when `at` is omitted; a bad layout index
+  raises the built-in `IndexError`); `delete_slide(index)`, `move_slide(from_index, to)` →
+  `None`; `duplicate_slide(index, at=None) -> int` (default `index + 1`).
 
 ## Review response (round 1)
 
