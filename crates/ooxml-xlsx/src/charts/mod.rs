@@ -88,8 +88,10 @@ pub enum LegendPosition {
     TopRight,
 }
 
-/// A series marker symbol. Markers render on line and scatter charts;
-/// other types keep the element for compatibility but Excel ignores it.
+/// A series marker symbol. Only line and scatter series accept markers
+/// other than [`ChartMarker::Automatic`]; other chart types refuse them
+/// (`c:ser` has no `c:marker` there, ECMA-376 `CT_BarSer`/`CT_PieSer`/
+/// `CT_AreaSer`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[non_exhaustive]
 pub enum ChartMarker {
@@ -213,7 +215,9 @@ impl Series {
         self
     }
 
-    /// The point marker (line and scatter charts).
+    /// The point marker. On bar, column, pie and area series only
+    /// [`ChartMarker::Automatic`] is accepted; any other marker refuses
+    /// the insertion.
     pub fn marker(mut self, marker: ChartMarker) -> Self {
         self.marker = Some(marker);
         self
@@ -418,6 +422,16 @@ fn prepare(wb: &mut Workbook, anchor: &Anchor, chart: &Chart) -> Result<Prepared
     let date1904 = wb.date1904()?;
     let mut prepared = Vec::with_capacity(chart.series.len());
     for series in &chart.series {
+        // Only line and scatter series carry c:marker (PR #193 round 1, M2).
+        if matches!(
+            chart.ty,
+            ChartType::Bar | ChartType::Column | ChartType::Pie | ChartType::Area
+        ) && matches!(series.marker, Some(marker) if marker != ChartMarker::Automatic)
+        {
+            return Err(invalid(
+                "only line and scatter series accept markers other than Automatic",
+            ));
+        }
         let values = source::parse_ref(wb, &series.values)?;
         let values_data = source::read_range(wb, values.sheet, values.range)?;
         let values_cache: Vec<Option<String>> = values_data

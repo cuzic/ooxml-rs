@@ -1142,8 +1142,10 @@ Small decisions (sources and forms):
   calls add series. New public types are `#[non_exhaustive]`.
 - Series references accept a sheet-qualified A1 cell, range, whole column
   or whole row, normalized absolute with ADR-0009 quoting; whole columns
-  and rows keep their compact `$A:$C` form in `c:f` and expand for cache
-  reads. A 2-D range flattens row-major into the regular cache (no
+  and rows keep their compact `$A:$C` form in `c:f` and read only the
+  sheet's used range (last existing row and column from the index, never
+  the dimension element; empty sheets cache nothing) for the cache.
+  A 2-D range flattens row-major into the regular cache (no
   `multiLvlStrRef`, which §7.2 reserves for refresh refusals).
 - A series name is a reference when it parses as one (then a `strRef`
   with a cache), else literal text (`tx/v`), as rust_xlsxwriter's
@@ -1190,6 +1192,8 @@ Small decisions (sources and forms):
 - New refusal `InvalidChart { reason }` (caller-input category in the
   Python binding). Malformed series references reuse `InvalidFormula`
   (the sparkline precedent); missing sheets reuse `NoSuchSheet`.
+  Non-`Automatic` markers on bar, column, pie and area series refuse:
+  their `c:ser` has no `c:marker` (PR #193 round 1, M2).
 
 Chart insertion is not in ADR-0024's Journal op list. It lands as a
 sequential API; adding it as a Journal barrier op is a follow-up.

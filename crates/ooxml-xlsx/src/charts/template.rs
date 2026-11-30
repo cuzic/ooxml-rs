@@ -6,6 +6,7 @@
 
 use std::fmt::Write as _;
 
+use crate::escape::encode;
 use crate::images::{Anchor, drawing::anchor_open};
 
 use super::{ChartType, DataLabels, LegendPosition, Stacking};
@@ -48,6 +49,13 @@ fn esc(text: &str) -> std::borrow::Cow<'_, str> {
     quick_xml::escape::partial_escape(text)
 }
 
+/// A `c:v` carrying cell or caller text: `c:v` is ST_Xstring, so control
+/// characters become `_xHHHH_` and literal `_xHHHH_` sequences are
+/// protected before XML-escaping (PR #193 round 1, M1).
+fn str_value(text: &str) -> String {
+    esc(&encode(text)).into_owned()
+}
+
 /// The chart title, axis title and pie-legend rich paragraph
 /// (`write_title` / `write_axis_title`: `bodyPr`, `lstStyle`, one `p`).
 /// Vertical (y axis) titles rotate −90° (`rot="-5400000" vert="horz"`,
@@ -56,6 +64,8 @@ fn esc(text: &str) -> std::borrow::Cow<'_, str> {
 /// flag; column y titles render horizontally there, so this template
 /// rotates them like every other type (a deliberate one-attribute
 /// deviation, covered by its own assertion).
+/// `a:t` is xsd:string rather than ST_Xstring, so titles are refused
+/// upstream when XML cannot carry them instead of being encoded.
 fn rich_text(xml: &mut String, text: &str, vertical: bool) {
     write!(
         xml,
@@ -107,7 +117,7 @@ fn str_cache(xml: &mut String, points: &[Option<String>]) {
             write!(
                 xml,
                 "<c:pt idx=\"{index}\"><c:v>{}</c:v></c:pt>",
-                esc(value)
+                str_value(value)
             )
             .unwrap();
         }
@@ -160,7 +170,7 @@ fn push_series(xml: &mut String, index: usize, series: &PreparedSeries) {
         str_ref(xml, formula, &series.name_cache);
         xml.push_str("</c:tx>");
     } else if let Some(name) = &series.name_literal {
-        write!(xml, "<c:tx><c:v>{}</c:v></c:tx>", esc(name)).unwrap();
+        write!(xml, "<c:tx><c:v>{}</c:v></c:tx>", str_value(name)).unwrap();
     }
     if let MarkerXml::Symbol(symbol) = &series.marker {
         write!(xml, "<c:marker><c:symbol val=\"{symbol}\"/></c:marker>").unwrap();
@@ -196,7 +206,7 @@ fn push_scatter_series(xml: &mut String, index: usize, series: &PreparedSeries) 
         str_ref(xml, formula, &series.name_cache);
         xml.push_str("</c:tx>");
     } else if let Some(name) = &series.name_literal {
-        write!(xml, "<c:tx><c:v>{}</c:v></c:tx>", esc(name)).unwrap();
+        write!(xml, "<c:tx><c:v>{}</c:v></c:tx>", str_value(name)).unwrap();
     }
     if let MarkerXml::Symbol(symbol) = &series.marker {
         write!(xml, "<c:marker><c:symbol val=\"{symbol}\"/></c:marker>").unwrap();

@@ -65,7 +65,9 @@ pub use core_props::{encode_document_properties, package_document_properties};
 mod edit;
 mod dynamic;
 mod error;
-mod escape;
+/// ST_Xstring escapes (test hook for chart cache assertions; not API).
+#[doc(hidden)]
+pub mod escape;
 mod formula;
 mod graph;
 mod condfmt;

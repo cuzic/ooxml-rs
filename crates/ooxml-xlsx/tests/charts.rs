@@ -1660,7 +1660,8 @@ fn empty_titles_are_omitted() {
 
 #[test]
 fn whole_row_and_column_ranges() {
-    // Compact whole-row/column c:f with full-span caches.
+    // Compact whole-row/column c:f with caches capped at the sheet's
+    // used range (data_book uses rows 0..=3 and columns 0..=7).
     let chart = Chart::new(ChartType::Column)
         .series(Series::values("Sheet1!$2:$2"))
         .series(Series::values("Sheet1!$B:$B"));
@@ -1680,13 +1681,13 @@ fn whole_row_and_column_ranges() {
         (
             &sers[0],
             "Sheet1!$2:$2",
-            16384u32,
+            8u32,
             vec![(1u32, "10"), (2, "1"), (3, "1"), (4, "20"), (7, "45306")],
         ),
         (
             &sers[1],
             "Sheet1!$B:$B",
-            1048576u32,
+            4u32,
             vec![(1u32, "10"), (2, "20"), (3, "30")],
         ),
     ] {
@@ -1713,6 +1714,129 @@ fn whole_row_and_column_ranges() {
     }
     assert_sdk_parses(&wb);
     assert_refs_lex(&wb);
+}
+
+#[test]
+fn whole_column_on_three_rows_caches_three_points() {
+    let mut wb = Workbook::new().unwrap();
+    let mut ws = wb.worksheet().unwrap();
+    for row in 0..3 {
+        ws.write_number(row, 0, row as f64 + 1.0).unwrap();
+    }
+    let chart = Chart::new(ChartType::Column).series(Series::values("Sheet1!$A:$A"));
+    wb.worksheet()
+        .unwrap()
+        .insert_chart(anchor(), &chart)
+        .unwrap();
+    let doc = XmlDocument::parse(chart_xml(&wb, CHART).as_bytes()).unwrap();
+    let space = dml::ChartSpaceView(ooxml_core::Lens::root(doc.root()).unwrap());
+    let bar = space
+        .chart()
+        .unwrap()
+        .plot_area()
+        .unwrap()
+        .bar_chart_iter()
+        .next()
+        .unwrap();
+    let ser = bar.bar_chart_series_iter().next().unwrap();
+    let num_ref = ser.values().unwrap().number_reference().unwrap();
+    assert_eq!(num_ref.formula().unwrap().text().as_ref(), "Sheet1!$A:$A");
+    let cache = num_ref.numbering_cache().unwrap();
+    assert_eq!(cache.point_count().unwrap().val().unwrap(), Some(3));
+    let written: Vec<_> = cache
+        .numeric_point_iter()
+        .map(|pt| pt.numeric_value().unwrap().text().into_owned())
+        .collect();
+    assert_eq!(written, ["1", "2", "3"]);
+    assert_sdk_parses(&wb);
+    assert_refs_lex(&wb);
+}
+
+#[test]
+fn control_chars_and_escapes_round_trip_through_caches() {
+    let mut wb = Workbook::new().unwrap();
+    let mut ws = wb.worksheet().unwrap();
+    ws.write_string(0, 0, "a\u{1}b").unwrap();
+    ws.write_string(1, 0, "_x0042_").unwrap();
+    ws.write_number(0, 1, 1.0).unwrap();
+    ws.write_number(1, 1, 2.0).unwrap();
+    let chart = Chart::new(ChartType::Column).series(
+        Series::values("Sheet1!$B$1:$B$2")
+            .categories("Sheet1!$A$1:$A$2")
+            .name("_x0042_"),
+    );
+    wb.worksheet()
+        .unwrap()
+        .insert_chart(anchor(), &chart)
+        .unwrap();
+    let xml = chart_xml(&wb, CHART);
+    // (a) The part carries no character XML 1.0 forbids.
+    for byte in xml.bytes() {
+        assert!(
+            !matches!(byte, 0x00..=0x08 | 0x0B | 0x0C | 0x0E..=0x1F),
+            "forbidden byte {byte:#x}"
+        );
+    }
+    assert!(xml.contains("_x0001_"), "{xml}");
+    assert!(xml.contains("_x005F_x0042_"), "{xml}");
+    // (b) Decoding the written points restores the original strings.
+    let doc = XmlDocument::parse(xml.as_bytes()).unwrap();
+    let space = dml::ChartSpaceView(ooxml_core::Lens::root(doc.root()).unwrap());
+    let bar = space
+        .chart()
+        .unwrap()
+        .plot_area()
+        .unwrap()
+        .bar_chart_iter()
+        .next()
+        .unwrap();
+    let ser = bar.bar_chart_series_iter().next().unwrap();
+    let str_ref = ser
+        .category_axis_data()
+        .unwrap()
+        .string_reference()
+        .unwrap();
+    let decoded: Vec<_> = str_ref
+        .string_cache()
+        .unwrap()
+        .string_point_iter()
+        .map(|pt| ooxml_xlsx::escape::decode(&pt.numeric_value().unwrap().text()).into_owned())
+        .collect();
+    assert_eq!(decoded, ["a\u{1}b", "_x0042_"]);
+    let tx = dml::SeriesTextView(
+        ooxml_core::Lens::root(child(ser.raw(), CHART_NS, "tx").unwrap()).unwrap(),
+    );
+    assert_eq!(
+        ooxml_xlsx::escape::decode(&tx.numeric_value().unwrap().text()),
+        "_x0042_"
+    );
+    assert_sdk_parses(&wb);
+    assert_refs_lex(&wb);
+}
+
+#[test]
+fn markers_are_refused_off_line_and_scatter() {
+    let baseline = data_book().to_bytes().unwrap();
+    for ty in [
+        ChartType::Bar,
+        ChartType::Column,
+        ChartType::Pie,
+        ChartType::Area,
+    ] {
+        let chart = Chart::new(ty).series(full_series().marker(ChartMarker::Circle));
+        let mut wb = Workbook::from_bytes(baseline.clone()).unwrap();
+        let result = wb.worksheet().unwrap().insert_chart(anchor(), &chart);
+        std::assert_matches!(result, Err(Error::InvalidChart { .. }), "{ty:?}");
+        assert_eq!(wb.to_bytes().unwrap(), baseline, "{ty:?}");
+    }
+    // Automatic markers stay accepted everywhere.
+    let chart = Chart::new(ChartType::Column).series(full_series().marker(ChartMarker::Automatic));
+    let mut wb = Workbook::from_bytes(baseline.clone()).unwrap();
+    wb.worksheet()
+        .unwrap()
+        .insert_chart(anchor(), &chart)
+        .unwrap();
+    assert!(!chart_xml(&wb, CHART).contains("<c:marker>"));
 }
 
 #[test]

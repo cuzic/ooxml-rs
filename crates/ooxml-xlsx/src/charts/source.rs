@@ -14,23 +14,46 @@ use ooxml_core::value::first_invalid_xml_char;
 use crate::census::SheetKind;
 use crate::error::{Error, Result};
 use crate::formula::lexer::{Area, Prefix, TokKind, lex};
-use crate::reference::{CellIndex, CellRange, MAX_COLS, MAX_ROWS};
+use crate::reference::{CellIndex, CellRange};
 use crate::sheet_ops::quote_sheet;
 use crate::workbook::Workbook;
 use crate::worksheet::{CellValue, Worksheet};
 
-/// A parsed series reference: the sheet, the cells to read, and the
-/// normalized `c:f` text (absolute, quoted).
+/// A parsed series reference: the sheet, the cells to read (`None` for
+/// a whole column or row on an empty sheet), and the normalized `c:f`
+/// text (absolute, quoted).
 pub(crate) struct SeriesRef {
     pub sheet: usize,
-    pub range: CellRange,
+    pub range: Option<CellRange>,
     pub formula: String,
 }
 
+/// The last existing row and column (0-based) of a worksheet, or `None`
+/// when it holds no cells. Read from the index; the dimension element is
+/// not trusted (PR #193 round 1, m2).
+fn used_range(wb: &mut Workbook, sheet: usize) -> Result<Option<(u32, u32)>> {
+    wb.ensure_index(sheet)?;
+    let part = wb.sheets[sheet].part.clone().expect("worksheet part");
+    let index = wb.indexes.get(&sheet).expect("ensured");
+    let mut used: Option<(u32, u32)> = None;
+    for entry in index.target_rows(&part)? {
+        let cells = index.target_cells(entry, &part)?;
+        if cells.is_empty() {
+            continue;
+        }
+        let col = cells.iter().map(|(col, _)| *col).max().expect("non-empty");
+        used = Some(match used {
+            None => (entry.row - 1, col),
+            Some((row, prev)) => (row.max(entry.row - 1), prev.max(col)),
+        });
+    }
+    Ok(used)
+}
+
 /// Parses `Sheet1!$B$2:$B$6` (relative `$` optional, corners unordered).
-/// Whole columns and rows expand to the full span for reading and keep
-/// their compact form (`$A:$C`) in `c:f`.
-pub(crate) fn parse_ref(wb: &Workbook, text: &str) -> Result<SeriesRef> {
+/// Whole columns and rows keep their compact form (`$A:$C`) in `c:f` and
+/// read only the sheet's used range for the cache.
+pub(crate) fn parse_ref(wb: &mut Workbook, text: &str) -> Result<SeriesRef> {
     let bad = || Error::InvalidFormula {
         text: text.to_owned(),
         reason: "expected a sheet-qualified A1 range".into(),
@@ -51,15 +74,15 @@ pub(crate) fn parse_ref(wb: &Workbook, text: &str) -> Result<SeriesRef> {
         return Err(Error::NotAWorksheet(wb.sheets[sheet].name.clone()));
     }
     let cell = |col: u32, row: u32| CellIndex::new(row, col).map_err(|_| bad());
-    let (range, area) = match reference.area {
+    let (range, area): (Option<CellRange>, String) = match reference.area {
         Area::Cell { col, row } => {
             let at = cell(col.idx, row.idx)?;
             let area = format!("${}${}", CellIndex::column_name(at.col), at.row + 1);
             (
-                CellRange {
+                Some(CellRange {
                     first: at,
                     last: at,
-                },
+                }),
                 area,
             )
         }
@@ -74,7 +97,7 @@ pub(crate) fn parse_ref(wb: &Workbook, text: &str) -> Result<SeriesRef> {
                 CellIndex::column_name(last.col),
                 last.row + 1
             );
-            (CellRange { first, last }, area)
+            (Some(CellRange { first, last }), area)
         }
         Area::Cols { c1, c2 } => {
             let (c1, c2) = (c1.idx.min(c2.idx), c1.idx.max(c2.idx));
@@ -84,26 +107,26 @@ pub(crate) fn parse_ref(wb: &Workbook, text: &str) -> Result<SeriesRef> {
                 CellIndex::column_name(c1),
                 CellIndex::column_name(c2)
             );
-            let range = CellRange {
+            let range = used_range(wb, sheet)?.map(|(last_row, _)| CellRange {
                 first: CellIndex { row: 0, col: c1 },
                 last: CellIndex {
-                    row: MAX_ROWS - 1,
+                    row: last_row,
                     col: c2,
                 },
-            };
+            });
             (range, area)
         }
         Area::Rows { r1, r2 } => {
             let (r1, r2) = (r1.idx.min(r2.idx), r1.idx.max(r2.idx));
             cell(0, r2)?;
             let area = format!("${}:${}", r1 + 1, r2 + 1);
-            let range = CellRange {
+            let range = used_range(wb, sheet)?.map(|(_, last_col)| CellRange {
                 first: CellIndex { row: r1, col: 0 },
                 last: CellIndex {
                     row: r2,
-                    col: MAX_COLS - 1,
+                    col: last_col,
                 },
-            };
+            });
             (range, area)
         }
         Area::RefError => return Err(bad()),
@@ -127,8 +150,16 @@ pub(crate) struct Datum {
 }
 
 /// Reads `range` row by row. A missing cell reads as an empty value without
-/// a formula. Corrupt cells refuse with the read error.
-pub(crate) fn read_range(wb: &mut Workbook, sheet: usize, range: CellRange) -> Result<Vec<Datum>> {
+/// a formula. Corrupt cells refuse with the read error. A `None` range (a
+/// whole column or row on an empty sheet) reads no cells.
+pub(crate) fn read_range(
+    wb: &mut Workbook,
+    sheet: usize,
+    range: Option<CellRange>,
+) -> Result<Vec<Datum>> {
+    let Some(range) = range else {
+        return Ok(Vec::new());
+    };
     wb.load_context(sheet)?;
     let rows = range.last.row - range.first.row + 1;
     let cols = range.last.col - range.first.col + 1;
