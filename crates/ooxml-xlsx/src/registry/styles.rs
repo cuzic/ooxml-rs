@@ -1404,9 +1404,9 @@ enum StyleRef {
 /// One table's reorder, fully planned from a read-only snapshot: `items`
 /// maps entry ordinals to child positions, and `survivors` holds the cloned
 /// entries in canonical order. Executing it — removing `items[base_count..]`
-/// in reverse, then inserting the survivors right after the last Base entry
-/// (or at the table head when the Base has none) — cannot fail on the live
-/// tree, and leaves Base entries and any text/markup between them untouched.
+/// in reverse, then appending the survivors at the end of the table's
+/// children, where `main` appends — cannot fail on the live tree, and
+/// leaves Base entries and any text/markup between them untouched.
 struct ReorderPlan {
     table_pos: usize,
     items: Vec<usize>,
@@ -1575,7 +1575,11 @@ impl Workbook {
         // `xf` 0 is the session's reserved default: dropping it would
         // renumber a surviving `xf` to 0 and change both the implicit look
         // and the inherited default (no `cellStyleXfs` reads `xfs[0]`).
-        if base.cell_xfs == 0 && !order.is_empty() && cur_xfs > 0 && seen.insert(0) {
+        // Reserved entries pin to the head no matter how they were
+        // referenced: like Base entries they keep their numbers and sit
+        // outside the canonical order; the other survivors follow behind.
+        if base.cell_xfs == 0 && !order.is_empty() && cur_xfs > 0 {
+            order.retain(|&x| x != 0);
             order.insert(0, 0);
         }
         let xf_of = |reg: &Styles, i: u32| -> (u32, u32, u32, u32) {
@@ -1613,21 +1617,24 @@ impl Workbook {
             }
         }
         // Reserved leading entries `main` always creates with the table: font
-        // 0, border 0, fills 0/1. A table that survives keeps them even when
-        // no surviving `xf` names them (a later `main` write from this output
-        // would create them again).
+        // 0, border 0, fills 0/1. A table that survives keeps them at the
+        // head even when no surviving `xf` names them (a later `main` write
+        // from this output would create them again) — and even when one was
+        // referenced after another survivor.
         if !order.is_empty() {
-            if base.fonts == 0 && cur(reg, Which::Fonts) > 0 && font_seen.insert(0) {
+            if base.fonts == 0 && cur(reg, Which::Fonts) > 0 {
+                font_order.retain(|&x| x != 0);
                 font_order.insert(0, 0);
             }
-            if base.borders == 0 && cur(reg, Which::Borders) > 0 && border_seen.insert(0) {
+            if base.borders == 0 && cur(reg, Which::Borders) > 0 {
+                border_order.retain(|&x| x != 0);
                 border_order.insert(0, 0);
             }
             if base.fills < 2 && cur(reg, Which::Fills) > base.fills {
-                for pinned in 0..2u32 {
-                    if pinned >= base.fills && fill_seen.insert(pinned) {
-                        let at = fill_order.iter().position(|&f| f > pinned).unwrap_or(fill_order.len());
-                        fill_order.insert(at, pinned);
+                for pinned in [1u32, 0] {
+                    if pinned >= base.fills {
+                        fill_order.retain(|&x| x != pinned);
+                        fill_order.insert(0, pinned);
                     }
                 }
             }
@@ -1842,11 +1849,13 @@ impl Workbook {
             }
         }
         // Execute the reorders. Removals run in reverse so earlier child
-        // positions stay valid; each survivor lands right after the last
-        // Base entry — or at the table head when the Base has none — so
-        // Base entries and any text/markup between them keep their
-        // positions and bytes. Positions come from the live tree, so the
-        // element ops below cannot fail.
+        // positions stay valid; the survivors append at the end of the
+        // table's children — where `main` appends, past any trailing
+        // whitespace or comments — so reorder histories agree byte-for-byte
+        // with canonical ones (whose session entries already trail, by
+        // append-only). No text is added or removed, and Base entries keep
+        // their positions and bytes. Positions come from the live tree, so
+        // the element ops below cannot fail.
         for (w, plan) in plans {
             let ReorderPlan { table_pos, items, base_count, survivors } = plan;
             let doc = self.pkg.xml_part_mut(&part)?;
@@ -1854,9 +1863,14 @@ impl Workbook {
                 doc.remove_element_at(&[table_pos, i], |_, _| false)
                     .ok_or_else(|| Error::Malformed(format!("{part}: `{}[{i}]` is gone", w.name())))?;
             }
-            let insert_at = if base_count > 0 { items[base_count as usize - 1] + 1 } else { 0 };
+            let start = doc
+                .root()
+                .children()[table_pos]
+                .as_element()
+                .map(|t| t.children().len())
+                .ok_or_else(|| Error::Malformed(format!("{part}: `{}` is gone", w.name())))?;
             for (k, node) in survivors.into_iter().enumerate() {
-                if !doc.insert_element_at(&[table_pos], insert_at + k, node) {
+                if !doc.insert_element_at(&[table_pos], start + k, node) {
                     return Err(Error::Malformed(format!("{part}: cannot insert `{}` survivor", w.name())));
                 }
             }
@@ -3344,6 +3358,21 @@ mod compact_styles_tests {
         std::fs::read(format!("{}/../../reference/fixtures/xlsx/poi/52348.xlsx", env!("CARGO_MANIFEST_DIR"))).unwrap()
     }
 
+    /// `styles.xml` with one whole table removed.
+    fn without_table(styles: &str, table: &str) -> String {
+        let start = styles.find(&format!("<{table}")).unwrap();
+        let end_tag = format!("</{table}>");
+        let end = styles.find(&end_tag).unwrap() + end_tag.len();
+        format!("{}{}", &styles[..start], &styles[end..])
+    }
+
+    fn empty_stylesheet() -> Vec<u8> {
+        let fresh = Workbook::new().unwrap().to_bytes().unwrap();
+        let decl = r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?>"#;
+        let empty = format!(r#"{decl}<styleSheet xmlns="{}"/>"#, crate::SML_NS);
+        with_part(&fresh, "xl/styles.xml", empty.as_bytes())
+    }
+
     /// B1: reorder (the T2 procedure) on an indented Base keeps every Base
     /// entry's number and bytes; the `s`-less look (`xf` 0) is unchanged.
     #[test]
@@ -3625,5 +3654,176 @@ mod compact_styles_tests {
         let before = wb.to_bytes().unwrap();
         assert!(wb.compact_styles(&counts).is_err());
         assert_eq!(wb.to_bytes().unwrap(), before);
+    }
+
+    /// M1: on an empty `styleSheet`, an explicitly referenced reserved `xf`
+    /// 0 still pins to the head: the `s`-less look stays the default, fills
+    /// 0/1 stay none/gray125, and the red fill survives on A1.
+    #[test]
+    fn m1_reserved_pin_with_explicit_zero() {
+        let mut wb = Workbook::from_bytes(empty_stylesheet()).unwrap();
+        let counts = wb.base_style_counts().unwrap();
+        assert_eq!((counts.fonts, counts.fills, counts.borders, counts.cell_xfs), (0, 0, 0, 0));
+        let red = crate::Format::new().set_bold().set_background_color(crate::Color::rgb(0xFF0000));
+        wb.worksheet_by_index(0).unwrap().cell_mut(0, 0).unwrap().set_format(&red).unwrap();
+        wb.worksheet_by_index(0).unwrap().cell_mut(0, 1).unwrap().set_style_index(0).unwrap();
+        wb.worksheet_by_index(0).unwrap().cell_mut(0, 2).unwrap().set_number(1.0).unwrap();
+        wb.compact_styles(&counts).unwrap();
+        assert_eq!((s_of(&mut wb, "A1"), s_of(&mut wb, "B1")), (1, 0));
+        let out = wb.to_bytes().unwrap();
+        let styles = styles_of(&out);
+        let xfs = entry_bytes(&styles, "cellXfs", sml::CellFormat::QNAME);
+        let fonts = entry_bytes(&styles, "fonts", sml::Font::QNAME);
+        let fills = entry_bytes(&styles, "fills", sml::Fill::QNAME);
+        assert_eq!((xfs.len(), fonts.len(), fills.len()), (2, 2, 3));
+        // `xf` 0 is the default: no bold, no red.
+        assert!(xfs[0].contains("fontId=\"0\"") && xfs[0].contains("fillId=\"0\""), "{styles}");
+        assert!(!xfs[0].contains("applyFont") && !xfs[0].contains("applyFill"), "{styles}");
+        assert!(!fonts[0].contains("<b/>"), "{styles}");
+        // Fills 0/1 are none/gray125; the red fill survives for A1.
+        assert!(fills[0].contains("patternType=\"none\""), "{styles}");
+        assert!(fills[1].contains("patternType=\"gray125\""), "{styles}");
+        assert!(fills[2].contains("FFFF0000"), "{styles}");
+        assert!(xfs[1].contains("fillId=\"2\"") && xfs[1].contains("fontId=\"1\""), "{styles}");
+        // C1 still has no `s`, so it resolves through the default `xf` 0.
+        let sheet = sheet_of(&out, "xl/worksheets/sheet1.xml");
+        let c1 = sheet.find("<c r=\"C1\"").map(|i| &sheet[i..sheet[i..].find('>').unwrap() + i]).unwrap();
+        assert!(!c1.contains("s="), "{c1}");
+    }
+
+    /// M1: with no Base `fonts` table, font 0 pins to the head even when a
+    /// surviving `xf` referenced it after another font.
+    #[test]
+    fn m1_reserved_pin_without_fonts_table() {
+        let fresh = Workbook::new().unwrap().to_bytes().unwrap();
+        let no_fonts = without_table(&styles_of(&fresh), "fonts");
+        assert!(!no_fonts.contains("<fonts"));
+        let base = with_part(&fresh, "xl/styles.xml", no_fonts.as_bytes());
+        let mut wb = Workbook::from_bytes(base).unwrap();
+        let counts = wb.base_style_counts().unwrap();
+        assert_eq!(counts.fonts, 0);
+        wb.worksheet_by_index(0).unwrap().cell_mut(0, 0).unwrap().set_format(&crate::Format::new().set_bold()).unwrap();
+        // Fill-only: the font inherits the default id 0, after font 1.
+        wb.worksheet_by_index(0).unwrap().cell_mut(0, 1).unwrap()
+            .set_format(&crate::Format::new().set_background_color(crate::Color::rgb(0xFF0000))).unwrap();
+        wb.compact_styles(&counts).unwrap();
+        assert_eq!((s_of(&mut wb, "A1"), s_of(&mut wb, "B1")), (1, 2));
+        let styles = styles_of(&wb.to_bytes().unwrap());
+        let fonts = entry_bytes(&styles, "fonts", sml::Font::QNAME);
+        assert_eq!(fonts.len(), 2);
+        assert!(!fonts[0].contains("<b/>") && fonts[1].contains("<b/>"), "{styles}");
+        let xfs = entry_bytes(&styles, "cellXfs", sml::CellFormat::QNAME);
+        assert!(xfs[1].contains("fontId=\"1\"") && xfs[2].contains("fontId=\"0\""), "{styles}");
+    }
+
+    /// M1: with no Base `borders` table, border 0 pins to the head even when
+    /// a surviving `xf` referenced it after another border.
+    #[test]
+    fn m1_reserved_pin_without_borders_table() {
+        let fresh = Workbook::new().unwrap().to_bytes().unwrap();
+        let no_borders = without_table(&styles_of(&fresh), "borders");
+        assert!(!no_borders.contains("<borders"));
+        let base = with_part(&fresh, "xl/styles.xml", no_borders.as_bytes());
+        let mut wb = Workbook::from_bytes(base).unwrap();
+        let counts = wb.base_style_counts().unwrap();
+        assert_eq!(counts.borders, 0);
+        wb.worksheet_by_index(0).unwrap().cell_mut(0, 0).unwrap().set_format(&crate::Format::new().set_border("thin")).unwrap();
+        wb.worksheet_by_index(0).unwrap().cell_mut(0, 1).unwrap()
+            .set_format(&crate::Format::new().set_background_color(crate::Color::rgb(0xFF0000))).unwrap();
+        wb.compact_styles(&counts).unwrap();
+        assert_eq!((s_of(&mut wb, "A1"), s_of(&mut wb, "B1")), (1, 2));
+        let styles = styles_of(&wb.to_bytes().unwrap());
+        let borders = entry_bytes(&styles, "borders", sml::Border::QNAME);
+        assert_eq!(borders.len(), 2);
+        assert!(!borders[0].contains("style=\"thin\"") && borders[1].contains("style=\"thin\""), "{styles}");
+        let xfs = entry_bytes(&styles, "cellXfs", sml::CellFormat::QNAME);
+        assert!(xfs[1].contains("borderId=\"1\"") && xfs[2].contains("borderId=\"0\""), "{styles}");
+    }
+
+    /// M2: on an indented Base, a reorder history and a canonical history
+    /// agree byte-for-byte (`styles.xml` and the sheet).
+    #[test]
+    fn m2_indented_fl_bytes_equal() {
+        let fresh = Workbook::new().unwrap().to_bytes().unwrap();
+        let base = with_part(&fresh, "xl/styles.xml", indented(&styles_of(&fresh)).as_bytes());
+        let mut f = Workbook::from_bytes(base.clone()).unwrap();
+        let counts = f.base_style_counts().unwrap();
+        f.worksheet_by_index(0).unwrap().cell_mut(0, 0).unwrap().set_format(&crate::Format::new().set_bold()).unwrap();
+        f.compact_styles(&counts).unwrap();
+        let out_f = f.to_bytes().unwrap();
+        let mut l = Workbook::from_bytes(base).unwrap();
+        let counts = l.base_style_counts().unwrap();
+        l.worksheet_by_index(0).unwrap().cell_mut(0, 0).unwrap().set_format(&crate::Format::new().set_italic()).unwrap();
+        l.worksheet_by_index(0).unwrap().cell_mut(0, 0).unwrap().set_style_index(0).unwrap();
+        l.worksheet_by_index(0).unwrap().cell_mut(0, 0).unwrap().set_format(&crate::Format::new().set_bold()).unwrap();
+        l.compact_styles(&counts).unwrap();
+        let out_l = l.to_bytes().unwrap();
+        assert_eq!(styles_of(&out_f), styles_of(&out_l));
+        assert_eq!(sheet_of(&out_f, "xl/worksheets/sheet1.xml"), sheet_of(&out_l, "xl/worksheets/sheet1.xml"));
+    }
+
+    /// M2: the same, with `numFmt` noise exercising renumbering.
+    #[test]
+    fn m2_indented_fl_bytes_equal_numfmt() {
+        let fresh = Workbook::new().unwrap().to_bytes().unwrap();
+        let base = with_part(&fresh, "xl/styles.xml", indented(&styles_of(&fresh)).as_bytes());
+        let mut f = Workbook::from_bytes(base.clone()).unwrap();
+        let counts = f.base_style_counts().unwrap();
+        f.worksheet_by_index(0).unwrap().cell_mut(0, 0).unwrap().set_num_format("0.00\"x\"").unwrap();
+        f.compact_styles(&counts).unwrap();
+        let out_f = f.to_bytes().unwrap();
+        let mut l = Workbook::from_bytes(base).unwrap();
+        let counts = l.base_style_counts().unwrap();
+        l.worksheet_by_index(0).unwrap().cell_mut(0, 0).unwrap().set_num_format("0.99\"y\"").unwrap();
+        l.worksheet_by_index(0).unwrap().cell_mut(0, 0).unwrap().set_style_index(0).unwrap();
+        l.worksheet_by_index(0).unwrap().cell_mut(0, 0).unwrap().set_num_format("0.00\"x\"").unwrap();
+        l.compact_styles(&counts).unwrap();
+        let out_l = l.to_bytes().unwrap();
+        assert_eq!(styles_of(&out_f), styles_of(&out_l));
+        assert_eq!(sheet_of(&out_f, "xl/worksheets/sheet1.xml"), sheet_of(&out_l, "xl/worksheets/sheet1.xml"));
+        assert_eq!(numfmt_ids(&styles_of(&out_f)), [("164".to_owned(), "0.00&quot;x&quot;".to_owned())]);
+    }
+
+    /// M2: F/L byte equality on `poi/52348.xlsx`.
+    #[test]
+    fn m2_poi_fl_bytes_equal() {
+        let base = poi_52348();
+        let mut f = Workbook::from_bytes(base.clone()).unwrap();
+        let counts = f.base_style_counts().unwrap();
+        f.worksheet_by_index(0).unwrap().cell_mut(0, 0).unwrap().set_format(&crate::Format::new().set_bold()).unwrap();
+        f.compact_styles(&counts).unwrap();
+        let out_f = f.to_bytes().unwrap();
+        let mut l = Workbook::from_bytes(base).unwrap();
+        let counts = l.base_style_counts().unwrap();
+        l.worksheet_by_index(0).unwrap().cell_mut(0, 0).unwrap().set_format(&crate::Format::new().set_italic()).unwrap();
+        l.worksheet_by_index(0).unwrap().cell_mut(0, 0).unwrap().set_style_index(0).unwrap();
+        l.worksheet_by_index(0).unwrap().cell_mut(0, 0).unwrap().set_format(&crate::Format::new().set_bold()).unwrap();
+        l.compact_styles(&counts).unwrap();
+        let out_l = l.to_bytes().unwrap();
+        assert_eq!(styles_of(&out_f), styles_of(&out_l));
+        assert_eq!(sheet_of(&out_f, "xl/worksheets/sheet1.xml"), sheet_of(&out_l, "xl/worksheets/sheet1.xml"));
+    }
+
+    /// M2: F/L byte equality with `numFmt` noise on `poi/52348.xlsx`.
+    #[test]
+    fn m2_poi_fl_bytes_equal_numfmt() {
+        // Z9 is free (implicit `xf` 0), so both histories derive the final
+        // `xf` from the same base; A1's Base style would make L's
+        // post-`set_style_index(0)` derivation differ from F's.
+        let base = poi_52348();
+        let mut f = Workbook::from_bytes(base.clone()).unwrap();
+        let counts = f.base_style_counts().unwrap();
+        f.worksheet_by_index(0).unwrap().cell_mut(8, 25).unwrap().set_num_format("0.00\"x\"").unwrap();
+        f.compact_styles(&counts).unwrap();
+        let out_f = f.to_bytes().unwrap();
+        let mut l = Workbook::from_bytes(base).unwrap();
+        let counts = l.base_style_counts().unwrap();
+        l.worksheet_by_index(0).unwrap().cell_mut(8, 25).unwrap().set_num_format("0.99\"y\"").unwrap();
+        l.worksheet_by_index(0).unwrap().cell_mut(8, 25).unwrap().set_style_index(0).unwrap();
+        l.worksheet_by_index(0).unwrap().cell_mut(8, 25).unwrap().set_num_format("0.00\"x\"").unwrap();
+        l.compact_styles(&counts).unwrap();
+        let out_l = l.to_bytes().unwrap();
+        assert_eq!(styles_of(&out_f), styles_of(&out_l));
+        assert_eq!(sheet_of(&out_f, "xl/worksheets/sheet1.xml"), sheet_of(&out_l, "xl/worksheets/sheet1.xml"));
     }
 }

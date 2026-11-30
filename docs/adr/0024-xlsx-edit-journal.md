@@ -502,14 +502,16 @@ moved revision 7's §4.2 `start`, §4.4, §7, §7.1, §7.2 and the Commit-time p
   every appended table; it uses `Package::reset_part`, and the registry is
   then rebuilt by re-activation so the shadow keeps the output's numbering
   (oracles 12, 13). Reserved leading entries (`xf` 0 when the Base has no
-  `cellXfs`, font 0, border 0, fills 0/1) are pinned while their table
-  survives: a missing `s` means `xf` 0, and without `cellStyleXfs` the
-  default is `xfs[0]`, so dropping the session's `xf` 0 would renumber a
-  survivor to 0 and change both the implicit look and later inheritance.
-  Entry ordinals are mapped to child positions on every access (round 1,
-  B1): with whitespace or comment children (an indented Base) the two
-  differ, and survivors are inserted right after the last Base entry, so
-  Base entries keep their numbers and bytes.
+  `cellXfs`, font 0, border 0, fills 0/1) are pinned at the head while their
+  table survives, however they were referenced (round 2, M1): like Base
+  entries they keep their numbers and sit outside the canonical order, since
+  a missing `s` means `xf` 0, without `cellStyleXfs` the default is `xfs[0]`,
+  and fills 0/1 carry reserved meanings. Entry ordinals are mapped to child
+  positions on every access (round 1, B1): with whitespace or comment
+  children (an indented Base) the two differ, so Base entries keep their
+  numbers and bytes. Survivors append at the end of the table's children,
+  where `main` appends (round 2, M2): reorder histories then agree
+  byte-for-byte with canonical ones, whose session entries already trail.
   `dxfs` are never compacted (§4.4): the remaining oracle-11 diff is a
   `dxf`-side `numFmt` id only — a barrier `dxf` op never joins the noise,
   so the same `dxf` op in F and L can still take different ids when F's
