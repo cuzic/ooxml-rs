@@ -280,6 +280,10 @@ pub(crate) struct BaseSstCounts {
     /// `@count`; an unparsable value reads as `refs` (as if well-formed:
     /// the sequential side repairs it to the counted refs on write).
     pub(crate) count: Option<i64>,
+    /// The Base's `@uniqueCount` value, for the m1 accuracy check
+    /// (`uniqueCount` is truth-anchored: the item count). `None` iff the
+    /// Base's `sst` has none; an unparsable value reads as `entries`.
+    pub(crate) unique_count: Option<i64>,
 }
 
 impl Workbook {
@@ -310,7 +314,9 @@ impl Workbook {
         }
         let entries = root.elements().filter(|e| e.is(sml::SharedStringItem::QNAME)).count() as u32;
         let count = root.attr(QName::new("", "count")).map(|v| parse_i64(v).unwrap_or(refs));
-        Ok(Some(BaseSstCounts { entries, refs, count }))
+        let unique_count =
+            root.attr(QName::new("", "uniqueCount")).map(|v| parse_i64(v).unwrap_or(entries as i64));
+        Ok(Some(BaseSstCounts { entries, refs, count, unique_count }))
     }
 
     /// R4 `sst` compaction (ADR-0024 C4) on the shadow: drops the session
@@ -419,9 +425,13 @@ impl Workbook {
         // The running `refs` must agree with the fresh recount; the recount
         // is what ships (F2).
         debug_assert_eq!(counted, reg.refs, "the counted `t=\"s\"` cells are the running refs");
-        // No surviving session item and no change: back to the Base node.
-        // Nothing above mutates, so a refusal here changes nothing.
-        if order.is_empty() && counted == base.refs {
+        // No surviving session item and no change: back to the Base node,
+        // unless the Base's `uniqueCount` disagrees with its item count
+        // (`uniqueCount` is truth-anchored, so a stale Base must re-render
+        // repaired). Nothing above mutates, so a refusal here changes nothing.
+        let unique_accurate =
+            base.unique_count.is_none_or(|u| u == base.entries as i64);
+        if order.is_empty() && counted == base.refs && unique_accurate {
             self.pkg.reset_part(&reg.part)?;
             reg.entries = base.entries;
             reg.reuse.retain(|_, &mut i| i < base.entries);
@@ -815,7 +825,7 @@ mod compact_tests {
         let base_sst = sst_of(&base);
         let mut wb = Workbook::from_bytes(base.clone()).unwrap();
         let counts = wb.base_sst_counts().unwrap().unwrap();
-        assert_eq!(counts, BaseSstCounts { entries: 1, refs: 1, count: Some(1) });
+        assert_eq!(counts, BaseSstCounts { entries: 1, refs: 1, count: Some(1), unique_count: Some(1) });
         wb.worksheet_by_index(0).unwrap().cell_mut(0, 2).unwrap().set_string("y").unwrap();
         wb.worksheet_by_index(0).unwrap().cell_mut(0, 2).unwrap().set_number(2.0).unwrap();
         wb.compact_sst(&counts).unwrap();
@@ -877,7 +887,7 @@ mod compact_tests {
 <sst xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" count="10" uniqueCount="1"><si><t>a</t></si></sst>"#);
         let mut wb = Workbook::from_bytes(base).unwrap();
         let counts = wb.base_sst_counts().unwrap().unwrap();
-        assert_eq!(counts, BaseSstCounts { entries: 1, refs: 1, count: Some(10) });
+        assert_eq!(counts, BaseSstCounts { entries: 1, refs: 1, count: Some(10), unique_count: Some(1) });
         wb.worksheet_by_index(0).unwrap().cell_mut(0, 1).unwrap().set_string("y").unwrap();
         wb.compact_sst(&counts).unwrap();
         let sst = sst_of(&wb.to_bytes().unwrap());
@@ -892,7 +902,7 @@ mod compact_tests {
         let base = with_part(&base_one_string(), "xl/sharedStrings.xml", sst.as_bytes());
         let mut wb = Workbook::from_bytes(base).unwrap();
         let counts = wb.base_sst_counts().unwrap().unwrap();
-        assert_eq!(counts, BaseSstCounts { entries: 1, refs: 1, count: None });
+        assert_eq!(counts, BaseSstCounts { entries: 1, refs: 1, count: None, unique_count: None });
         wb.worksheet_by_index(0).unwrap().cell_mut(0, 1).unwrap().set_string("y").unwrap();
         wb.compact_sst(&counts).unwrap();
         let sst = sst_of(&wb.to_bytes().unwrap());
@@ -902,12 +912,32 @@ mod compact_tests {
     }
 
     #[test]
+    fn stale_unique_count_re_renders_repaired() {
+        // m1 skips the Base-node return when the Base's `uniqueCount`
+        // disagrees with its item count: the re-render repairs it.
+        let sst = sst_of(&base_one_string()).replace(r#"uniqueCount="1""#, r#"uniqueCount="7""#);
+        let base = with_part(&base_one_string(), "xl/sharedStrings.xml", sst.as_bytes());
+        let mut wb = Workbook::from_bytes(base).unwrap();
+        let counts = wb.base_sst_counts().unwrap().unwrap();
+        assert_eq!(counts, BaseSstCounts { entries: 1, refs: 1, count: Some(1), unique_count: Some(7) });
+        wb.worksheet_by_index(0).unwrap().cell_mut(0, 2).unwrap().set_string("y").unwrap();
+        wb.worksheet_by_index(0).unwrap().cell_mut(0, 2).unwrap().set_number(2.0).unwrap();
+        wb.compact_sst(&counts).unwrap();
+        let out = wb.to_bytes().unwrap();
+        assert_eq!(si_texts(&sst_of(&out)), ["a"]);
+        let sst = sst_of(&out);
+        assert_eq!(attr(&sst, "uniqueCount").as_deref(), Some("1"));
+        assert_eq!(attr(&sst, "count").as_deref(), Some("1"));
+        assert_eq!(wb.pkg.state("xl/sharedStrings.xml"), Some(PartStateKind::Parsed { dirty: true }));
+    }
+
+    #[test]
     fn unparsable_count_reads_as_refs() {
         let sst = sst_of(&base_one_string()).replace(r#"count="1""#, r#"count="abc""#);
         let base = with_part(&base_one_string(), "xl/sharedStrings.xml", sst.as_bytes());
         let mut wb = Workbook::from_bytes(base).unwrap();
         let counts = wb.base_sst_counts().unwrap().unwrap();
-        assert_eq!(counts, BaseSstCounts { entries: 1, refs: 1, count: Some(1) });
+        assert_eq!(counts, BaseSstCounts { entries: 1, refs: 1, count: Some(1), unique_count: Some(1) });
         wb.worksheet_by_index(0).unwrap().cell_mut(0, 1).unwrap().set_string("y").unwrap();
         wb.compact_sst(&counts).unwrap();
         let sst = sst_of(&wb.to_bytes().unwrap());
@@ -923,7 +953,7 @@ mod compact_tests {
         let base = with_part(&base_one_string(), "xl/worksheets/sheet1.xml", sheet.as_bytes());
         let mut wb = Workbook::from_bytes(base).unwrap();
         let counts = wb.base_sst_counts().unwrap().unwrap();
-        assert_eq!(counts, BaseSstCounts { entries: 1, refs: 4, count: Some(1) });
+        assert_eq!(counts, BaseSstCounts { entries: 1, refs: 4, count: Some(1), unique_count: Some(1) });
         wb.worksheet_by_index(0).unwrap().cell_mut(0, 4).unwrap().set_string("y").unwrap();
         wb.compact_sst(&counts).unwrap();
         let out = wb.to_bytes().unwrap();
@@ -943,7 +973,7 @@ mod compact_tests {
         let base = base_wb.to_bytes().unwrap();
         let mut wb = Workbook::from_bytes(base).unwrap();
         let counts = wb.base_sst_counts().unwrap().unwrap();
-        assert_eq!(counts, BaseSstCounts { entries: 0, refs: 0, count: Some(0) });
+        assert_eq!(counts, BaseSstCounts { entries: 0, refs: 0, count: Some(0), unique_count: Some(0) });
         wb.worksheet_by_index(1).unwrap().cell_mut(0, 0).unwrap().set_string("s2").unwrap();
         wb.worksheet_by_index(0).unwrap().cell_mut(0, 0).unwrap().set_string("s1").unwrap();
         wb.compact_sst(&counts).unwrap();
@@ -979,7 +1009,7 @@ mod compact_tests {
         let base = base_wb.to_bytes().unwrap();
         let mut wb = Workbook::from_bytes(base).unwrap();
         let counts = wb.base_sst_counts().unwrap().unwrap();
-        assert_eq!(counts, BaseSstCounts { entries: 2, refs: 2, count: Some(2) });
+        assert_eq!(counts, BaseSstCounts { entries: 2, refs: 2, count: Some(2), unique_count: Some(2) });
         wb.worksheet_by_index(0).unwrap().cell_mut(0, 0).unwrap().set_number(5.0).unwrap();
         wb.worksheet_by_index(0).unwrap().cell_mut(0, 2).unwrap().set_string("z").unwrap();
         wb.compact_sst(&counts).unwrap();
