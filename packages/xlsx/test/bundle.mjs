@@ -13,6 +13,13 @@ await mkdir(inputDir, { recursive: true });
 
 const fixtures = {
   exceljs: "export { Workbook } from '@ooxml-rs/xlsx/exceljs';",
+  'exceljs-default': [
+    "import ExcelJS from '@ooxml-rs/xlsx/exceljs';",
+    "import * as named from '@ooxml-rs/xlsx/exceljs';",
+    "const { default: omitted, ...exports } = named;",
+    "if (Object.keys(ExcelJS).length !== Object.keys(exports).length || Object.entries(exports).some(([key, value]) => ExcelJS[key] !== value)) throw Error('ExcelJS default namespace');",
+    "export default ExcelJS;",
+  ].join('\n'),
   sheetjs: "export { read, write, stream } from '@ooxml-rs/xlsx/sheetjs';",
   both: [
     "export { Workbook } from '@ooxml-rs/xlsx/exceljs';",
@@ -52,7 +59,10 @@ for (const [name, source] of Object.entries(pairedFixtures)) {
   const names = flatten(result.modules ?? []).filter(Boolean);
   for (const adapter of ['exceljs', 'sheetjs']) {
     assert.equal(names.some((module) => module.endsWith('/src/' + adapter + '.js')),
-      name === adapter || name === 'both', names.join('\n'));
+      name === adapter || name === 'both' || adapter === 'exceljs' && name === 'exceljs-default', names.join('\n'));
+  }
+  if (name === 'exceljs-default') {
+    assert.ok(!names.some(module => /exceljs-(?:node|stream-.*-node)\.js$/.test(module)), names.join('\n'));
   }
   const reference = name.endsWith('-reference');
   const assets = await readdir(path);

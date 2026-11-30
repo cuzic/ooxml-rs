@@ -1,7 +1,10 @@
-import * as ExcelJS from '@ooxml-rs/xlsx/exceljs';
+import defaultExcelJS, * as ExcelJS from '@ooxml-rs/xlsx/exceljs';
 import * as XLSX from '@ooxml-rs/xlsx/sheetjs';
 const stringCodepage: XLSX.CodepageTable = { utils: { decode: () => '', encode: (_page, text) => text } };
 
+const defaultWorkbook: ExcelJS.Workbook = new defaultExcelJS.Workbook();
+const defaultReader: ExcelJS.ModelContainer = new defaultExcelJS.ModelContainer(defaultWorkbook.model);
+const defaultStream: typeof ExcelJS.stream = defaultExcelJS.stream;
 const writer = new ExcelJS.stream.xlsx.WorkbookWriter({ filename: 'large.xlsx', useSharedStrings: true, useStyles: true, zip: { comment: "Archive comment", forceZip64: true, forceLocalTime: true, zlib: { level: 9 } } });
 writer.properties.date1904 = true;
 const writingSheet = writer.addWorksheet('Data', { useSharedStrings: false, properties: { outlineLevelRow: 1 } });

@@ -19,7 +19,7 @@ async function passing(page, path) {
 
 try {
   const page = await browser.newPage();
-  for (const adapter of ['exceljs-reference', 'exceljs', 'sheetjs-reference', 'sheetjs', 'both']) await passing(page, '/bundles.html?' + adapter);
+  for (const adapter of ['exceljs-reference', 'exceljs', 'exceljs-default', 'sheetjs-reference', 'sheetjs', 'both']) await passing(page, '/bundles.html?' + adapter);
   await passing(page, '/deployment/bundles.html?both');
   await passing(page, '/reference.html');
   assert.deepEqual(await page.evaluate(() => globalThis.xlsxReference), {

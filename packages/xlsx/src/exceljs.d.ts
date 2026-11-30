@@ -995,3 +995,15 @@ export class Workbook<Media extends WorkbookImage = BufferedWorkbookImage> {
   getWorksheet(id?: string | number): Worksheet<Media> | undefined;
   eachSheet(iteratee: (worksheet: Worksheet<Media>, id: number | undefined) => void): void;
 }
+
+declare const ExcelJS: {
+  Workbook: typeof Workbook;
+  ValueType: typeof ValueType;
+  FormulaType: typeof FormulaType;
+  RelationshipType: typeof RelationshipType;
+  DocumentType: typeof DocumentType;
+  ReadingOrder: typeof ReadingOrder;
+  ErrorValue: typeof ErrorValue;
+};
+
+export default ExcelJS;

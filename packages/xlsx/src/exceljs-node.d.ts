@@ -2,7 +2,7 @@ import type { EventEmitter } from 'node:events';
 import type { Buffer } from 'node:buffer';
 import type { Readable, Writable } from 'node:stream';
 import type { ParserOptionsArgs } from 'fast-csv';
-import {
+import browserExcelJS, {
   Workbook as BrowserWorkbook, type Cell as BrowserCell, type Column as BrowserColumn,
   type CsvReadOptions as BrowserCsvReadOptions, type CsvWriteOptions as BrowserCsvWriteOptions,
   type AutoFilter, type CellArrayFormulaValue, type CellErrorValue, type CellSharedFormulaMasterValue, type CellSharedFormulaValue, type CellFont, type CellNoteInput, type CellModel, type CellModelInput, type CellStyle, type CellFormulaValue, type CellHyperlinkValue, type CellRichTextValue, type ColumnDefinition, type DataValidation,
@@ -455,3 +455,11 @@ export const stream: {
     WorkbookWriter: new (options?: StreamingWorkbookWriterOptions) => StreamingWorkbookWriter;
   };
 };
+
+declare const ExcelJS: Omit<typeof browserExcelJS, 'Workbook'> & {
+  Workbook: typeof Workbook;
+  ModelContainer: typeof ModelContainer;
+  stream: typeof stream;
+};
+
+export default ExcelJS;
