@@ -444,13 +444,14 @@ moved revision 7's §4.2 `start`, §4.4, §7, §7.1, §7.2 and the Commit-time p
   supplied cache (`set_number` then `set_formula_with_result` with the same
   text): with a changed input, `finish_calc` then strips it while
   sequential keeps it (conservative, but oracle 1's subset clause fails);
-  without one, the snapshot's cache is kept instead (still 2 vs 4, but
-  oracle 1 passes). J1 decides whether R2 compares a supplied cache when
+  without one, the snapshot's cache is kept instead of the supplied one
+  (oracle 1 passes). J1 decides whether R2 compares a supplied cache when
   the op carries one, and covers it with an oracle-1 fixed case. (Two
-  `finish_calc` tests pass such a write as a seed anyway —
-  `written_cache_survives_unless_an_input_was_written_later`,
-  `identical_rewrite_sets_no_flag` — inputs J1 cannot produce under current
-  R2.)
+  `finish_calc` tests pass such writes as seeds anyway — a same-text
+  rewrite with a new cache
+  (`written_cache_survives_unless_an_input_was_written_later`) and one with
+  an empty result (`identical_rewrite_sets_no_flag`) — inputs J1 cannot
+  produce under current R2.)
 
 ## Context
 
