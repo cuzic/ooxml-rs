@@ -477,6 +477,36 @@ moved revision 7's §4.2 `start`, §4.4, §7, §7.1, §7.2 and the Commit-time p
   well-formed files; the J1 oracle must traverse the same way. The
   Base-node return uses the new `Package::reset_part` (which refuses
   replaced and detached parts, changing nothing).
+- **R4 `styles` implementation (C4b).** Session `cellXfs`/font/fill/border/
+  custom-`numFmt` items drop unless a `c/@s`, `row/@s` (however
+  `customFormat` reads) or `col/@style` references them, scanned in document
+  order over the sheets in workbook order (`col`s first, then each row's `s`
+  before its cells); the J1 oracle must traverse the same way. Survivors
+  append after the Base's in first-reference order; fonts, fills, borders
+  and `numFmt`s order by their first referencing `xf`. Custom `numFmt` ids
+  reassign from the Base's `first_session_numfmt` (owner decision
+  2026-11-30: renumber per R4, not just reorder — otherwise numeric-format
+  noise burns ids and shifts later formats), skipping the Base's custom ids
+  and every `dxf` `numFmt` id (Base and session): `dxf` codes are
+  self-contained but share the namespace. Each table's `@count` becomes its
+  item count, but only for tables the session appended to, and only when the
+  Base had `@count` — or the table is new with survivors — mirroring `main`,
+  which rewrites `@count` only on append and never adds it; a new table left
+  empty is removed. A stale or unparsable Base `@count` on an appended table
+  re-renders repaired (as C4a's K1/K3); a session that appended nothing
+  leaves a stale Base alone. The m1 Base-node return additionally requires
+  no session `dxf` (which stays append-only) and accurate Base `@count`s on
+  every appended table; it uses `Package::reset_part`, and the registry is
+  then rebuilt by re-activation so the shadow keeps the output's numbering
+  (oracles 12, 13). Reserved leading entries (`xf` 0 when the Base has no
+  `cellXfs`, font 0, border 0, fills 0/1) are pinned while their table
+  survives: a missing `s` means `xf` 0, and without `cellStyleXfs` the
+  default is `xfs[0]`, so dropping the session's `xf` 0 would renumber a
+  survivor to 0 and change both the implicit look and later inheritance.
+  `dxfs` are never compacted (§4.4): the remaining oracle-11 diff is a `dxf`
+  `numFmt` id after noise — a barrier `dxf` op never joins the noise, so the
+  same `dxf` op in F and L can still take different ids when F's noise
+  consumed ids first.
 
 ## Context
 
