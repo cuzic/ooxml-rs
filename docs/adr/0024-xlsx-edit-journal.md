@@ -432,6 +432,9 @@ moved revision 7's §4.2 `start`, §4.4, §7, §7.1, §7.2 and the Commit-time p
   (round 1, F2). Compact re-activates an inactive registry (round 1, F1),
   so session items cannot survive a structural op; activation fails only
   on a part no session write could have used, and then nothing compacts.
+  The m1 Base-node return additionally requires the Base's `uniqueCount`
+  to agree with its item count (`uniqueCount` is truth-anchored, unlike
+  `@count`): a stale Base re-renders repaired.
   No `main`-path behavior changes: the only divergence from what `main`
   writes is on stale-`@count` bases, where the sequential side is not
   held (F4). `uniqueCount` is the item count but stays absent when the
