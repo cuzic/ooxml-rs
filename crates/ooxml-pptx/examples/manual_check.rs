@@ -57,7 +57,8 @@ fn find_shape(pres: &mut Presentation, slide: usize, pred: impl Fn(&ooxml_pptx::
 fn comment_lifecycle_items(out: &Path, items: &mut Vec<Item>) -> R {
     use ooxml_pptx::{AuthorIdentity, CommentAnchor, CommentAuthor, Error, NewComment};
 
-    let source = "poi/sample.pptx";
+    // PowerPoint honors removePersonalInfoOnSave on the source deck.
+    let source = "poi/picture-transparency.pptx";
     let mut deck = Presentation::open(fixture(source))?;
     let original = NewComment {
         author: CommentAuthor {
