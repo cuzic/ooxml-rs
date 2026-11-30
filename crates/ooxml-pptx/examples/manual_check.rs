@@ -54,6 +54,119 @@ fn find_shape(pres: &mut Presentation, slide: usize, pred: impl Fn(&ooxml_pptx::
     Ok(id)
 }
 
+fn comment_lifecycle_items(out: &Path, items: &mut Vec<Item>) -> R {
+    use ooxml_pptx::{AuthorIdentity, CommentAnchor, CommentAuthor, Error, NewComment};
+
+    let source = "poi/sample.pptx";
+    let mut deck = Presentation::open(fixture(source))?;
+    let original = NewComment {
+        author: CommentAuthor {
+            name: "Ada Lovelace".into(),
+            identity: AuthorIdentity::Local,
+            initials: None,
+        },
+        text: "Review the title.".into(),
+        created: None,
+        lang: None,
+    };
+    let thread = deck.add_comment(0, CommentAnchor::Slide, original.clone())?;
+    let mut edited = Presentation::from_bytes(deck.to_bytes()?)?;
+
+    let user_id = std::env::var("OOXML_PPTX_MANUAL_ACCOUNT_USER_ID");
+    let provider_id = std::env::var("OOXML_PPTX_MANUAL_ACCOUNT_PROVIDER_ID");
+    let (user_id, provider_id) = match (user_id, provider_id) {
+        (Ok(user_id), Ok(provider_id)) => (user_id, provider_id),
+        (Err(std::env::VarError::NotPresent), Err(std::env::VarError::NotPresent)) => {
+            (
+                "S::reviewer@example.com::00000000-0000-0000-0000-000000000001".into(),
+                "AD".into(),
+            )
+        }
+        _ => return Err("Set both OOXML_PPTX_MANUAL_ACCOUNT_* variables for M10.".into()),
+    };
+    edited.reply_to_comment(0, &thread, NewComment {
+        author: CommentAuthor {
+            name: "山田 花子".into(),
+            identity: AuthorIdentity::Account { user_id, provider_id },
+            initials: None,
+        },
+        text: "タイトルを確認しました。".into(),
+        created: None,
+        lang: Some("ja-JP".into()),
+    })?;
+    items.push(Item {
+        file: save(out, "M4-comment-reply", &edited)?,
+        source,
+        edit: "Reply to the slide comment as a second author with a Japanese name.".into(),
+        observe: vec![
+            "The file opens without repair and the thread shows the reply under 山田 花子 before and after saving.",
+            "Record the initials PowerPoint displays for the reply author.",
+            "M10: Regenerate with the signed-in account's userId and providerId via OOXML_PPTX_MANUAL_ACCOUNT_USER_ID and OOXML_PPTX_MANUAL_ACCOUNT_PROVIDER_ID.",
+            "Open as that account and record whether editing, resolving and deleting are offered, and whether PowerPoint writes a second author with the same account identifiers.",
+            "Repeat after changing the account's Office display name and record the same results.",
+        ],
+    });
+
+    let mut edited = Presentation::from_bytes(deck.to_bytes()?)?;
+    edited.set_comment_resolved(0, &thread, true)?;
+    items.push(Item {
+        file: save(out, "M5-comment-resolved", &edited)?,
+        source,
+        edit: "Resolve the slide comment.".into(),
+        observe: vec!["The thread is shown as resolved and stays resolved after saving and reopening."],
+    });
+    edited.set_comment_resolved(0, &thread, false)?;
+    items.push(Item {
+        file: save(out, "M5-comment-reopened", &edited)?,
+        source,
+        edit: "Reopen the resolved comment.".into(),
+        observe: vec!["The thread is active in the Comments pane before and after saving."],
+    });
+
+    let mut edited = Presentation::from_bytes(deck.to_bytes()?)?;
+    edited.delete_comment(0, &thread)?;
+    items.push(Item {
+        file: save(out, "M6-last-thread-deleted", &edited)?,
+        source,
+        edit: "Delete the slide's last thread.".into(),
+        observe: vec![
+            "The slide has no thread in the Comments pane.",
+            "After saving in PowerPoint, the comment part is absent from the package.",
+        ],
+    });
+
+    deck.set_comment_text(0, &thread, "Title reviewed.\nNo further changes.")?;
+    items.push(Item {
+        file: save(out, "M7-comment-text-edited", &deck)?,
+        source,
+        edit: "Replace the thread text with two paragraphs.".into(),
+        observe: vec!["The Comments pane shows both paragraphs before and after saving."],
+    });
+
+    let source = "poi/45545_Comment.pptx";
+    let bytes = std::fs::read(fixture(source))?;
+    let mut deck = Presentation::from_bytes(bytes.clone())?;
+    let before = deck.to_bytes()?;
+    match deck.add_comment(2, CommentAnchor::Slide, original) {
+        Err(Error::LegacyCommentsInDeck) => {}
+        Err(error) => return Err(error.into()),
+        Ok(_) => return Err("A legacy deck unexpectedly accepted a modern comment.".into()),
+    }
+    if deck.to_bytes()? != before {
+        return Err("The refused legacy comment edit changed the package.".into());
+    }
+    let file = "M8-legacy-comments-preserved.pptx";
+    // The original fixture is the handoff artifact for a refused edit.
+    std::fs::write(out.join(file), bytes)?;
+    items.push(Item {
+        file: file.into(),
+        source,
+        edit: "Attempt to add a modern comment to slide 3 of a legacy-comments deck.".into(),
+        observe: vec!["PowerPoint opens the byte-identical file without repair and shows both legacy comments."],
+    });
+    Ok(())
+}
+
 fn main() -> R {
     let out = PathBuf::from(std::env::args().nth(1).ok_or("usage: manual_check <outdir>")?);
     std::fs::create_dir_all(&out)?;
@@ -940,6 +1053,8 @@ fn main() -> R {
             ],
         });
     }
+
+    comment_lifecycle_items(&out, &mut items)?;
 
     let mut md = String::from("# ooxml-pptx Phase 0 / 0.1 (1–13) and cross-run find/replace (14–16, ADR-0008 §4), inheritance (17–22, ADR-0008 §7 M1–M7), tables (23–25, ADR-0013), slides as units (26–31, ADR-0012), notes (32–33, ADR-0008 M4 and ADR-0016 §8), table styles and themes (34–35, ADR-0016 §§9–10), and SmartArt text (SA1–SA4, ADR-0013) — manual check in Microsoft 365 PowerPoint\n\n");
     md.push_str("Generated by `cargo run -p ooxml-pptx --example pptx_manual_check -- <outdir>` (ADR-0005 §7, Manual).\n");

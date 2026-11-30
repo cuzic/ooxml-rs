@@ -1,4 +1,4 @@
-//! Modern PowerPoint comment creation (ADR-0019 Delivery 1).
+//! Modern PowerPoint comment edits (ADR-0019).
 
 use std::collections::{BTreeSet, HashSet};
 use std::fmt::Write;
@@ -211,7 +211,9 @@ fn insert_creation_id(doc: &mut XmlDocument, id: u32) -> Result<()> {
     let mut ext = list.insert::<pml::CommonSlideDataExtension>()?;
     ext.set_attr(q("", "uri"), CREATION_EXT)?;
     let mut creation = ext.insert_with_ns::<pml::CreationId>(&[NsDecl::new("p14", P14_NS)])?;
-    ooxml_core::value::with_u32(id, |value| creation.set_attr(pml::CreationId::ATTR_VAL, value))?;
+    ooxml_core::value::with_u32(id, |value| {
+        creation.set_attr(pml::CreationId::ATTR_VAL, value)
+    })?;
     Ok(())
 }
 
@@ -588,28 +590,7 @@ fn stage_author(
 }
 
 impl crate::Presentation {
-    /// Adds a modern comment to a slide (zero-based index) or a drawing element.
-    ///
-    /// The comment, author registration and slide changes are committed in one
-    /// transaction. A deck containing a legacy comments relationship is refused.
-    pub fn add_comment(
-        &mut self,
-        slide: usize,
-        anchor: CommentAnchor,
-        comment: NewComment,
-    ) -> Result<CommentId> {
-        self.add_comment_with_random(slide, anchor, comment, |bytes| {
-            getrandom::fill(bytes).map_err(|error| Error::Random(error.to_string()))
-        })
-    }
-
-    fn add_comment_with_random(
-        &mut self,
-        index: usize,
-        anchor: CommentAnchor,
-        comment: NewComment,
-        mut random: impl FnMut(&mut [u8; 16]) -> Result<()>,
-    ) -> Result<CommentId> {
+    fn check_comment_write(&self) -> Result<()> {
         let mut slides: BTreeSet<_> = self
             .slides
             .iter()
@@ -633,6 +614,32 @@ impl crate::Presentation {
         if let Some(error) = unreadable {
             return Err(error.into());
         }
+        Ok(())
+    }
+
+    /// Adds a modern comment to a slide (zero-based index) or a drawing element.
+    ///
+    /// The comment, author registration and slide changes are committed in one
+    /// transaction. A deck containing a legacy comments relationship is refused.
+    pub fn add_comment(
+        &mut self,
+        slide: usize,
+        anchor: CommentAnchor,
+        comment: NewComment,
+    ) -> Result<CommentId> {
+        self.add_comment_with_random(slide, anchor, comment, |bytes| {
+            getrandom::fill(bytes).map_err(|error| Error::Random(error.to_string()))
+        })
+    }
+
+    fn add_comment_with_random(
+        &mut self,
+        index: usize,
+        anchor: CommentAnchor,
+        comment: NewComment,
+        mut random: impl FnMut(&mut [u8; 16]) -> Result<()>,
+    ) -> Result<CommentId> {
+        self.check_comment_write()?;
         let source = self.slide_part(index)?;
         let slide_id = self.slides[index].slide_id;
         let body = body(&comment.text, comment.lang.as_deref().unwrap_or("en-US"))?;
@@ -731,6 +738,540 @@ impl crate::Presentation {
     }
 }
 
+/// One editable thread or reply, located by raw child indices.
+struct LocatedComment {
+    source: String,
+    part: String,
+    rid: String,
+    doc: XmlDocument,
+    thread: usize,
+    reply: Option<(usize, usize)>,
+}
+
+fn at(node: &RawNode, index: usize) -> &RawNode {
+    match &node.children()[index] {
+        ooxml_core::RawItem::Element(child) => child,
+        _ => unreachable!("index came from indexed_elements"),
+    }
+}
+
+impl LocatedComment {
+    fn thread(&self) -> &RawNode {
+        at(self.doc.root(), self.thread)
+    }
+
+    fn target(&self) -> &RawNode {
+        self.reply.map_or_else(
+            || self.thread(),
+            |(list, reply)| at(at(self.thread(), list), reply),
+        )
+    }
+
+    fn check_order(&self) -> Result<()> {
+        // The SDK lowers the choice of anchors as Unsupported. Check the
+        // cardinality and order explicitly, including the anchorless LO form.
+        let valid_thread = in_order(self.thread(), |node| {
+            Some(match (node.name().ns(), node.name().local()) {
+                (
+                    AC_NS,
+                    "deMkLst" | "gridColMkLst" | "tcMkLst" | "trMkLst" | "txBodyMkLst" | "txMkLst",
+                )
+                | (PC_NS, "sldLayoutMkLst" | "sldMasterMkLst" | "sldMkLst")
+                | (P188_NS, "unknownAnchor") => 0,
+                (P188_NS, "pos") => 1,
+                (P188_NS, "replyLst") => 2,
+                (P188_NS, "txBody") => 3,
+                (P188_NS, "extLst") => 4,
+                _ => return None,
+            })
+        });
+        let valid_reply = self.reply.is_none()
+            || in_order(self.target(), |node| {
+                match (node.name().ns(), node.name().local()) {
+                    (P188_NS, "txBody") => Some(0),
+                    (P188_NS, "extLst") => Some(1),
+                    _ => None,
+                }
+            });
+        let valid_list = child(self.thread(), q(P188_NS, "replyLst"))
+            .is_none_or(|list| list.elements().all(|node| node.is(q(P188_NS, "reply"))));
+        if !valid_thread || !valid_reply || !valid_list {
+            return Err(CommentPart::Threads.error(&self.part, "unexpected comment child or order"));
+        }
+        Ok(())
+    }
+
+    fn check_open(&self, id: &CommentId) -> Result<()> {
+        if attr(self.thread(), "status") == Some("closed") {
+            let thread_id = attr(self.thread(), "id").unwrap_or(id.as_str());
+            return Err(Error::CommentClosed {
+                id: normalized_id(thread_id),
+            });
+        }
+        self.check_order()
+    }
+}
+
+fn in_order(node: &RawNode, mut rank: impl FnMut(&RawNode) -> Option<u8>) -> bool {
+    let mut next = 0;
+    node.elements().all(|child| match rank(child) {
+        Some(i) if i >= next => {
+            next = i + 1;
+            true
+        }
+        _ => false,
+    })
+}
+
+fn missing_comment(id: &CommentId) -> Error {
+    Error::CommentNotFound { id: id.0.clone() }
+}
+
+fn match_comment_id(node: &RawNode, id: &CommentId) -> bool {
+    attr(node, "id").is_some_and(|value| normalized_id(value) == id.as_str())
+}
+
+/// A comment body without fields, mentions, links, or other embedded content.
+fn is_plain_body(body: &RawNode) -> bool {
+    let mut has_link = false;
+    walk(body, &mut |node| {
+        has_link |= node.name().ns() == A_NS
+            && matches!(node.name().local(), "hlinkClick" | "hlinkMouseOver");
+    });
+    !has_link
+        && in_order_prefix_of_body(body)
+        && body
+            .elements()
+            .all(|node| match (node.name().ns(), node.name().local()) {
+                (A_NS, "bodyPr" | "lstStyle") => true,
+                (A_NS, "p") => {
+                    node.elements()
+                        .all(|item| match (item.name().ns(), item.name().local()) {
+                            (A_NS, "pPr" | "br" | "endParaRPr") => true,
+                            (A_NS, "r") => {
+                                in_order(item, |child| {
+                                    match (child.name().ns(), child.name().local()) {
+                                        (A_NS, "rPr") if child.elements().next().is_none() => {
+                                            Some(0)
+                                        }
+                                        (A_NS, "t") if child.elements().next().is_none() => Some(1),
+                                        _ => None,
+                                    }
+                                }) && child(item, q(A_NS, "t")).is_some()
+                            }
+                            _ => false,
+                        })
+                }
+                _ => false,
+            })
+}
+
+fn in_order_prefix_of_body(body: &RawNode) -> bool {
+    let mut next = 0;
+    body.elements().all(|node| {
+        let rank = match (node.name().ns(), node.name().local()) {
+            (A_NS, "bodyPr") => 0,
+            (A_NS, "lstStyle") => 1,
+            _ => 2,
+        };
+        if rank < next {
+            return false;
+        }
+        next = (rank + 1).min(2);
+        true
+    })
+}
+
+fn span_range(node: &RawNode) -> std::ops::Range<usize> {
+    let span = node.span().expect("freshly parsed element has a span");
+    span.start..span.end()
+}
+
+/// Inserts XML as the last child of an element in a fresh parse.
+fn append_child_xml(xml: &mut String, node: &RawNode, fragment: &str) {
+    let span = node.span().expect("freshly parsed element has a span");
+    if let Some((close, _)) = span.close {
+        xml.insert_str(close, fragment);
+    } else {
+        xml.replace_range(
+            span.open_end - 2..span.open_end,
+            &format!(">{fragment}</{}>", node.name().display()),
+        );
+    }
+}
+
+fn namespace_declarations(xml: &mut String, node: &RawNode) {
+    for attr in node
+        .attrs()
+        .iter()
+        .filter(|attr| attr.name().ns() == XMLNS && attr.name().prefix().is_some())
+    {
+        write!(
+            xml,
+            " {}=\"{}\"",
+            attr.name().display(),
+            escape_attr(attr.value())
+        )
+        .unwrap();
+    }
+}
+
+// The rPr can use a namespace declared by its old paragraph or run. Carry
+// these two local scopes over, and write inserted DrawingML using a binding
+// on the inserted paragraph/run themselves.
+fn replacement_paragraphs(
+    doc: &XmlDocument,
+    body: Option<&RawNode>,
+    lines: Vec<Vec<String>>,
+) -> String {
+    let first = body
+        .into_iter()
+        .flat_map(|body| body.elements().filter(|node| node.is(q(A_NS, "p"))))
+        .find_map(|para| child(para, q(A_NS, "r")).map(|run| (para, run)));
+    let mut xml = String::new();
+    for line in lines {
+        write!(xml, "<p xmlns=\"{A_NS}\"").unwrap();
+        if let Some((para, _)) = first {
+            namespace_declarations(&mut xml, para);
+        }
+        xml.push('>');
+        for (index, segment) in line.into_iter().enumerate() {
+            if index != 0 {
+                xml.push_str("<br/>");
+            }
+            if !segment.is_empty() {
+                xml.push_str("<r");
+                if let Some((_, run)) = first {
+                    namespace_declarations(&mut xml, run);
+                }
+                xml.push('>');
+                if let Some((_, run)) = first
+                    && let Some(format) = child(run, q(A_NS, "rPr"))
+                {
+                    // An unprefixed rPr already had DrawingML as its default
+                    // namespace, whether defined here or inherited.
+                    xml.push_str(&doc.source()[span_range(format)]);
+                }
+                write!(
+                    xml,
+                    "<t xmlns=\"{A_NS}\">{}</t></r>",
+                    xml_escape(&segment).replace('>', "&gt;")
+                )
+                .unwrap();
+            }
+        }
+        xml.push_str("</p>");
+    }
+    xml
+}
+
+fn drop_comment_rel_for(doc: &mut XmlDocument, part: &str, rid: &str) -> Result<bool> {
+    let mut root = doc.lens_mut::<pml::Slide>()?;
+    let Some(list_index) = root
+        .node()
+        .indexed_elements()
+        .find(|(_, node)| node.is(pml::SlideExtensionList::QNAME))
+        .map(|(index, _)| index)
+    else {
+        return Ok(false);
+    };
+    let mut list = root
+        .child_mut::<pml::SlideExtensionList>()
+        .expect("located extension list");
+    let mut indexes = Vec::new();
+    for (index, ext) in list.node().indexed_elements().filter(|(_, node)| {
+        node.is(pml::SlideExtension::QNAME)
+            && attr(node, "uri").is_some_and(|uri| uri.eq_ignore_ascii_case(COMMENT_EXT))
+    }) {
+        if ext.elements().any(|rel| {
+            rel.is(pml::CommentRelationship::QNAME) && rel.attr(q(R_NS, "id")) == Some(rid)
+        }) {
+            if ext.elements().count() != 1 {
+                return Err(
+                    CommentPart::Threads.error(part, "comment extension contains other children")
+                );
+            }
+            indexes.push(index);
+        }
+    }
+    if indexes.is_empty() {
+        return Ok(false);
+    }
+    for index in indexes.into_iter().rev() {
+        list.remove_at(index);
+    }
+    if list.node().children().iter().all(
+        |item| matches!(item, ooxml_core::RawItem::Text(t) if t.is_whitespace() && !t.is_cdata()),
+    ) {
+        root.remove_at(list_index);
+    }
+    Ok(true)
+}
+
+impl crate::Presentation {
+    fn locate_comment(
+        &mut self,
+        slide: usize,
+        id: &CommentId,
+        thread_only: bool,
+    ) -> Result<LocatedComment> {
+        self.check_comment_write()?;
+        let source = self.slide_part(slide)?;
+        let rels = self.pkg.relationships(&source)?;
+        let kind = CommentPart::Threads;
+        let edges: Vec<_> = rels
+            .by_type(MODERN_COMMENTS_REL)
+            .map(|edge| {
+                let part = rels
+                    .resolve(edge)
+                    .ok_or_else(|| kind.error(&source, "invalid relationship target"))?;
+                Ok((edge.id.clone(), part))
+            })
+            .collect::<Result<_>>()?;
+        let mut found = None;
+        for (rid, part) in edges {
+            let doc = kind.editable(&mut self.pkg, &part, &source)?;
+            // Byte splices below use spans for the current part, including
+            // any earlier write in this presentation session.
+            let doc = if doc.is_dirty() {
+                XmlDocument::parse_with(doc.serialize().as_bytes(), &self.pkg.parse_options())?
+            } else {
+                doc
+            };
+            let mut location = None;
+            for (thread_index, thread) in doc.root().indexed_elements() {
+                let mut remember = |reply| -> Result<()> {
+                    if found.is_some() || location.replace((thread_index, reply)).is_some() {
+                        return Err(kind.error(&part, "ambiguous comment id"));
+                    }
+                    Ok(())
+                };
+                if match_comment_id(thread, id) {
+                    remember(None)?;
+                }
+                for (list_index, list) in thread
+                    .indexed_elements()
+                    .filter(|(_, node)| node.is(q(P188_NS, "replyLst")))
+                {
+                    for (reply_index, _) in list.indexed_elements().filter(|(_, node)| {
+                        node.is(q(P188_NS, "reply")) && match_comment_id(node, id)
+                    }) {
+                        remember(Some((list_index, reply_index)))?;
+                    }
+                }
+            }
+            if let Some((thread, reply)) = location {
+                found = Some(LocatedComment {
+                    source: source.clone(),
+                    part,
+                    rid,
+                    doc,
+                    thread,
+                    reply,
+                });
+            }
+        }
+        let found = found
+            .filter(|found| !thread_only || found.reply.is_none())
+            .ok_or_else(|| missing_comment(id))?;
+        found.check_open(id)?;
+        Ok(found)
+    }
+
+    /// Appends a reply to the identified modern thread on a zero-based slide.
+    pub fn reply_to_comment(
+        &mut self,
+        slide: usize,
+        thread: &CommentId,
+        comment: NewComment,
+    ) -> Result<CommentId> {
+        self.reply_to_comment_with_random(slide, thread, comment, |bytes| {
+            getrandom::fill(bytes).map_err(|error| Error::Random(error.to_string()))
+        })
+    }
+
+    fn reply_to_comment_with_random(
+        &mut self,
+        slide: usize,
+        thread: &CommentId,
+        comment: NewComment,
+        mut random: impl FnMut(&mut [u8; 16]) -> Result<()>,
+    ) -> Result<CommentId> {
+        let target = self.locate_comment(slide, thread, true)?;
+        let body = body(&comment.text, comment.lang.as_deref().unwrap_or("en-US"))?;
+        let created = timestamp(comment.created.unwrap_or_else(SystemTime::now))?;
+        let kind = CommentPart::Threads;
+        let prefixes = &[("p188", P188_NS), ("a", A_NS)];
+        root_declarations(kind, &target.part, target.doc.root(), prefixes)?;
+        let thread = target.thread();
+        root_declarations(kind, &target.part, thread, prefixes)?;
+        let list = child(thread, q(P188_NS, "replyLst"));
+        if let Some(list) = list {
+            root_declarations(kind, &target.part, list, prefixes)?;
+        }
+
+        let mut ids = scan_ids(&mut self.pkg, false)?;
+        ids.extend(self.comment_ids.iter().cloned());
+        let mut plan = RegistryPlan::new(&self.pkg);
+        let author = stage_author(
+            &mut self.pkg,
+            &mut plan,
+            &self.main,
+            &comment.author,
+            || allocate_id(&mut ids, &mut random),
+        )?;
+        let id = allocate_id(&mut ids, &mut random)?;
+        let reply = format!(
+            "<p188:reply xmlns:p188=\"{P188_NS}\" xmlns:a=\"{A_NS}\" id=\"{id}\" authorId=\"{author}\" created=\"{created}\">{body}</p188:reply>"
+        );
+        let mut xml = target.doc.source().to_owned();
+        if let Some(list) = list {
+            append_child_xml(&mut xml, list, &reply);
+        } else {
+            let fragment =
+                format!("<p188:replyLst xmlns:p188=\"{P188_NS}\">{reply}</p188:replyLst>");
+            if let Some(next) = thread.elements().find(|node| {
+                node.name().ns() == P188_NS && matches!(node.name().local(), "txBody" | "extLst")
+            }) {
+                xml.insert_str(span_range(next).start, &fragment);
+            } else {
+                append_child_xml(&mut xml, thread, &fragment);
+            }
+        }
+        let doc = XmlDocument::parse_with(xml.as_bytes(), &self.pkg.parse_options())?;
+        plan.stage_part(&self.pkg, &target.part, doc)?;
+        self.finish(plan)?;
+        self.comment_ids = ids;
+        Ok(id)
+    }
+
+    /// Replaces the plain text of a modern thread or reply.
+    pub fn set_comment_text(&mut self, slide: usize, id: &CommentId, text: &str) -> Result<()> {
+        let target = self.locate_comment(slide, id, false)?;
+        let node = target.target();
+        let body = child(node, q(P188_NS, "txBody"));
+        if child(target.thread(), q(P188_NS, "extLst")).is_some()
+            || body.is_some_and(|body| !is_plain_body(body))
+        {
+            return Err(Error::CommentBodyNotPlain { id: id.0.clone() });
+        }
+        if text.is_empty() {
+            return Err(Error::EmptyCommentText);
+        }
+        let lines = crate::text::body_lines(text)?;
+        let normalized = text.replace("\r\n", "\n").replace('\r', "\n");
+        if body.is_some_and(|body| (crate::TextBodyRef { node: body }).text() == normalized) {
+            return Ok(());
+        }
+        let mut xml = target.doc.source().to_owned();
+        let paragraphs = replacement_paragraphs(&target.doc, body, lines);
+        if let Some(body) = body {
+            let old = body
+                .elements()
+                .filter(|node| node.is(q(A_NS, "p")))
+                .map(span_range)
+                .collect::<Vec<_>>();
+            if let Some((first, rest)) = old.split_first() {
+                for subsequent in rest.iter().rev().cloned() {
+                    xml.replace_range(subsequent, "");
+                }
+                xml.replace_range(first.clone(), &paragraphs);
+            } else {
+                append_child_xml(&mut xml, body, &paragraphs);
+            }
+        } else {
+            let fragment = format!(
+                "<p188:txBody xmlns:p188=\"{P188_NS}\" xmlns:a=\"{A_NS}\"><a:bodyPr/><a:lstStyle/>{paragraphs}</p188:txBody>"
+            );
+            if let Some(next) = child(node, q(P188_NS, "extLst")) {
+                xml.insert_str(span_range(next).start, &fragment);
+            } else {
+                append_child_xml(&mut xml, node, &fragment);
+            }
+        }
+        let doc = XmlDocument::parse_with(xml.as_bytes(), &self.pkg.parse_options())?;
+        let mut plan = RegistryPlan::new(&self.pkg);
+        plan.stage_part(&self.pkg, &target.part, doc)?;
+        self.finish(plan)
+    }
+
+    /// Resolves or reopens an existing modern comment thread.
+    pub fn set_comment_resolved(
+        &mut self,
+        slide: usize,
+        thread: &CommentId,
+        resolved: bool,
+    ) -> Result<()> {
+        let mut target = self.locate_comment(slide, thread, true)?;
+        if !resolved && matches!(attr(target.thread(), "status"), None | Some("active")) {
+            return Ok(());
+        }
+        let mut lens = target
+            .doc
+            .lens_mut_at::<pml::P188Comment>(&[target.thread])?;
+        lens.preserve_attribute_spelling();
+        if resolved {
+            lens.set_attr(q("", "status"), "resolved")?;
+            lens.set_attr(q("", "complete"), "100000")?;
+        } else {
+            lens.remove_attr(q("", "status"))?;
+            lens.remove_attr(q("", "complete"))?;
+        }
+        if !target.doc.is_dirty() {
+            return Ok(());
+        }
+        let mut plan = RegistryPlan::new(&self.pkg);
+        plan.stage_part(&self.pkg, &target.part, target.doc)?;
+        self.finish(plan)
+    }
+
+    /// Removes a modern reply or a whole modern thread including its replies.
+    pub fn delete_comment(&mut self, slide: usize, id: &CommentId) -> Result<()> {
+        let mut target = self.locate_comment(slide, id, false)?;
+        let mut ids = self.comment_ids.clone();
+        let mut plan = RegistryPlan::new(&self.pkg);
+        if let Some((list, reply)) = target.reply {
+            ids.insert(id.0.clone());
+            if at(target.thread(), list).elements().count() == 1 {
+                target
+                    .doc
+                    .lens_mut_at::<pml::P188Comment>(&[target.thread])?
+                    .remove_at(list);
+            } else {
+                target
+                    .doc
+                    .lens_mut_at::<pml::CommentReplyList>(&[target.thread, list])?
+                    .remove_at(reply);
+            }
+            plan.stage_part(&self.pkg, &target.part, target.doc)?;
+        } else {
+            ids.insert(id.0.clone());
+            if let Some(list) = child(target.thread(), q(P188_NS, "replyLst")) {
+                ids.extend(
+                    list.elements()
+                        .filter_map(|node| attr(node, "id").map(normalized_id)),
+                );
+            }
+            if target.doc.root().elements().count() == 1 {
+                let mut slide = self.tree(&target.source)?.clone();
+                if drop_comment_rel_for(&mut slide, &target.part, &target.rid)? {
+                    plan.stage_part(&self.pkg, &target.source, slide)?;
+                }
+                plan.remove_parts(&self.pkg, &[&target.part], &[MODERN_COMMENTS_REL])?;
+            } else {
+                target
+                    .doc
+                    .lens_mut::<pml::P188CommentList>()?
+                    .remove_at(target.thread);
+                plan.stage_part(&self.pkg, &target.part, target.doc)?;
+            }
+        }
+        self.finish(plan)?;
+        self.comment_ids = ids;
+        Ok(())
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -759,14 +1300,319 @@ mod tests {
         }
     }
 
-    fn refuses(
+    fn refuses<T: std::fmt::Debug>(
         deck: &mut Presentation,
         expected: impl FnOnce(Error),
-        operation: impl FnOnce(&mut Presentation) -> Result<CommentId>,
+        operation: impl FnOnce(&mut Presentation) -> Result<T>,
     ) {
         let before = deck.to_bytes().unwrap();
         expected(operation(deck).unwrap_err());
         assert_eq!(deck.to_bytes().unwrap(), before);
+    }
+
+    fn thread_part(deck: &Presentation) -> (String, String, String) {
+        let source = deck.slides[0].part.clone().unwrap();
+        let rels = deck.pkg.relationships(&source).unwrap();
+        let edge = rels.by_type(MODERN_COMMENTS_REL).next().unwrap();
+        (source, rels.resolve(edge).unwrap(), edge.id.clone())
+    }
+
+    fn existing_thread(deck: &mut Presentation) -> CommentId {
+        let view = deck.deck().unwrap();
+        let comments = view.slide(0).unwrap().comments().unwrap();
+        CommentId::parse(comments[0].id.unwrap()).unwrap()
+    }
+
+    #[test]
+    fn modern_comment_lifecycle_round_trip() {
+        let mut deck = open("project/powerpoint-shape-comment.pptx");
+        let thread = existing_thread(&mut deck);
+        let (source, part, _) = thread_part(&deck);
+        let before_slide = deck.pkg.read_part(&source).unwrap();
+        let (body_xml, anchor_xml) = {
+            let doc = deck.pkg.xml_part(&part).unwrap();
+            let thread = doc.root().elements().next().unwrap();
+            let body = child(thread, q(P188_NS, "txBody")).unwrap();
+            let anchor = thread.elements().next().unwrap();
+            (
+                doc.source()[span_range(body)].to_owned(),
+                doc.source()[span_range(anchor)].to_owned(),
+            )
+        };
+
+        let mut response = comment();
+        response.author.name = "試験 花子".into();
+        response.author.identity = AuthorIdentity::Account {
+            user_id: "test@example.com".into(),
+            provider_id: "AD".into(),
+        };
+        let reply = deck.reply_to_comment(0, &thread, response.clone()).unwrap();
+        let second = deck.reply_to_comment(0, &thread, response).unwrap();
+        let with_replies = String::from_utf8(deck.pkg.read_part(&part).unwrap()).unwrap();
+        assert!(
+            with_replies.find("<p188:replyLst").unwrap() < with_replies.find(&body_xml).unwrap()
+        );
+        assert!(with_replies.contains(&anchor_xml));
+        assert_eq!(deck.pkg.read_part(&source).unwrap(), before_slide);
+
+        let before_edit = deck.to_bytes().unwrap();
+        deck.set_comment_text(0, &reply, "A & B\r\n\rC\u{b}D\t>")
+            .unwrap();
+        assert_eq!(deck.to_bytes().unwrap(), before_edit);
+        deck.set_comment_text(0, &reply, "edited\r\nreply\u{b}more")
+            .unwrap();
+        deck.set_comment_resolved(0, &thread, true).unwrap();
+        {
+            let view = deck.deck().unwrap();
+            let comments = view.slide(0).unwrap().comments().unwrap();
+            let record = &comments[0];
+            assert_eq!(record.replies[0].text, "edited\nreply\u{b}more");
+            assert_eq!(record.replies[0].author.as_ref().unwrap().name, "試験 花子");
+            assert_eq!(record.replies[0].author, record.replies[1].author);
+            assert_eq!(record.replies[0].created, Some("2000-02-29T00:00:00.123"));
+            assert_eq!(record.replies[1].id, Some(second.as_str()));
+            assert_eq!(record.anchor, Anchor::Shapes(vec![2]));
+            assert!(matches!(
+                record.status,
+                Some(ooxml_core::EnumValue::Known(pml::CommentStatus::Resolved))
+            ));
+        }
+        assert!(
+            String::from_utf8(deck.pkg.read_part(&part).unwrap())
+                .unwrap()
+                .contains("complete=\"100000\"")
+        );
+        deck.set_comment_resolved(0, &thread, false).unwrap();
+        let reopened = String::from_utf8(deck.pkg.read_part(&part).unwrap()).unwrap();
+        assert!(!reopened.contains("complete="));
+        assert!(!reopened.contains("status="));
+
+        deck.delete_comment(0, &reply).unwrap();
+        assert!(
+            deck.pkg
+                .read_part(&part)
+                .unwrap()
+                .windows("replyLst".len())
+                .any(|bytes| bytes == b"replyLst")
+        );
+        deck.delete_comment(0, &second).unwrap();
+        let without_replies = String::from_utf8(deck.pkg.read_part(&part).unwrap()).unwrap();
+        assert!(!without_replies.contains("replyLst"));
+        assert!(without_replies.contains(&body_xml));
+        assert!(without_replies.contains(&anchor_xml));
+    }
+
+    #[test]
+    fn add_delete_last_add_reserves_relationship_and_guid() {
+        let mut deck = open("poi/sample.pptx");
+        let mut seed = 0;
+        let first = deck
+            .add_comment_with_random(0, CommentAnchor::Slide, comment(), |bytes| {
+                seed += 1;
+                bytes[0] = seed;
+                Ok(())
+            })
+            .unwrap();
+        let (source, first_part, first_rid) = thread_part(&deck);
+        deck.delete_comment(0, &first).unwrap();
+        assert!(!deck.pkg.contains(&first_part));
+        assert!(
+            deck.pkg
+                .relationships(&source)
+                .unwrap()
+                .by_type(MODERN_COMMENTS_REL)
+                .next()
+                .is_none()
+        );
+        assert!(deck.pkg.contains("ppt/authors.xml"));
+        let mut next = 1;
+        let second = deck
+            .add_comment_with_random(0, CommentAnchor::Slide, comment(), |bytes| {
+                next += 1;
+                bytes[0] = next;
+                Ok(())
+            })
+            .unwrap();
+        assert_eq!(next, 3, "deleted GUID must not be reallocated");
+        assert_ne!(second, first);
+        let (_, part, rid) = thread_part(&deck);
+        assert_eq!(part, first_part);
+        assert!(
+            rid.strip_prefix("rId").unwrap().parse::<u32>().unwrap()
+                > first_rid
+                    .strip_prefix("rId")
+                    .unwrap()
+                    .parse::<u32>()
+                    .unwrap()
+        );
+        let content_types =
+            String::from_utf8(deck.pkg.read_part("[Content_Types].xml").unwrap()).unwrap();
+        assert_eq!(content_types.matches(&part).count(), 1);
+    }
+
+    #[test]
+    fn deleting_last_thread_preserves_another_modern_relationship() {
+        let mut deck = open("project/powerpoint-shape-comment.pptx");
+        let first = existing_thread(&mut deck);
+        let (source, first_part, first_rid) = thread_part(&deck);
+        let second_id = "{2181819A-DF87-4200-ACDB-91FFABA52382}";
+        let first_bytes = String::from_utf8(deck.pkg.read_part(&first_part).unwrap()).unwrap();
+        let second_bytes = first_bytes.replace(first.as_str(), second_id);
+        assert_ne!(first_bytes, second_bytes);
+        // SYNTHETIC: a second, independently owned modern comment part.
+        let mut plan = RegistryPlan::new(&deck.pkg);
+        let second_part = plan
+            .add_part(
+                &deck.pkg,
+                PartNameRequest::Exact("ppt/comments/modernComment_100_2.xml".into()),
+                COMMENTS_CT,
+                XmlDocument::parse_with(second_bytes.as_bytes(), &deck.pkg.parse_options())
+                    .unwrap(),
+            )
+            .unwrap();
+        let second_rid = plan
+            .add_relationship(
+                &deck.pkg,
+                Some(&source),
+                MODERN_COMMENTS_REL,
+                Target::Part(second_part.clone()),
+            )
+            .unwrap();
+        let mut slide = deck.tree(&source).unwrap().clone();
+        let mut root = slide.lens_mut::<pml::Slide>().unwrap();
+        let mut ext_list = root.child_mut::<pml::SlideExtensionList>().unwrap();
+        let mut ext = ext_list.insert::<pml::SlideExtension>().unwrap();
+        ext.set_attr(q("", "uri"), COMMENT_EXT).unwrap();
+        let mut rel = ext
+            .insert_with_ns::<pml::CommentRelationship>(&[NsDecl::new("p188", P188_NS)])
+            .unwrap();
+        rel.set_attr(q(R_NS, "id"), &second_rid).unwrap();
+        plan.stage_part(&deck.pkg, &source, slide).unwrap();
+        deck.finish(plan).unwrap();
+        let second_ext = format!(
+            "<p:ext uri=\"{COMMENT_EXT}\"><p188:commentRel xmlns:p188=\"{P188_NS}\" r:id=\"{second_rid}\"/></p:ext>"
+        );
+        let slide_before = String::from_utf8(deck.pkg.read_part(&source).unwrap()).unwrap();
+        assert!(slide_before.contains(&second_ext));
+        deck.delete_comment(0, &first).unwrap();
+        assert!(!deck.pkg.contains(&first_part));
+        assert_eq!(
+            deck.pkg.read_part(&second_part).unwrap(),
+            second_bytes.as_bytes()
+        );
+        let rels = deck.pkg.relationships(&source).unwrap();
+        let edges = rels.by_type(MODERN_COMMENTS_REL).collect::<Vec<_>>();
+        assert_eq!(edges.len(), 1);
+        assert_eq!(edges[0].id, second_rid);
+        let slide_after = String::from_utf8(deck.pkg.read_part(&source).unwrap()).unwrap();
+        assert!(slide_after.contains(&second_ext));
+        assert!(!slide_after.contains(&format!("r:id=\"{first_rid}\"")));
+    }
+
+    #[test]
+    fn lifecycle_refusals_preserve_bytes() {
+        let mut deck = open("project/powerpoint-shape-comment.pptx");
+        let thread = existing_thread(&mut deck);
+        let reply = deck.reply_to_comment(0, &thread, comment()).unwrap();
+        let (_, part, _) = thread_part(&deck);
+        refuses(
+            &mut deck,
+            |e| assert_matches!(e, Error::CommentNotFound { .. }),
+            |d| d.set_comment_resolved(0, &reply, true),
+        );
+        refuses(
+            &mut deck,
+            |e| assert_matches!(e, Error::CommentNotFound { .. }),
+            |d| d.reply_to_comment(0, &reply, comment()),
+        );
+        let original = deck.pkg.read_part(&part).unwrap();
+        patch_xml(
+            &mut deck,
+            &part,
+            "<p188:cm id=",
+            "<p188:cm status=\"closed\" id=",
+        );
+        refuses(
+            &mut deck,
+            |e| assert_matches!(e, Error::CommentClosed { .. }),
+            |d| d.delete_comment(0, &reply),
+        );
+        refuses(
+            &mut deck,
+            |e| assert_matches!(e, Error::CommentClosed { .. }),
+            |d| d.set_comment_text(0, &reply, "edited"),
+        );
+        refuses(
+            &mut deck,
+            |e| assert_matches!(e, Error::CommentClosed { .. }),
+            |d| d.set_comment_resolved(0, &thread, false),
+        );
+        refuses(
+            &mut deck,
+            |e| assert_matches!(e, Error::CommentClosed { .. }),
+            |d| d.reply_to_comment(0, &thread, comment()),
+        );
+        deck.pkg.set_part(&part, original).unwrap();
+        // SYNTHETIC: a mention-like body with a field instead of a plain run.
+        patch_xml(&mut deck, &part, "<a:p><a:r>", "<a:p><a:fld/><a:r>");
+        refuses(
+            &mut deck,
+            |e| assert_matches!(e, Error::CommentBodyNotPlain { .. }),
+            |d| d.set_comment_text(0, &reply, "edited"),
+        );
+    }
+
+    #[test]
+    fn last_thread_deletion_preserves_extension_list_markup() {
+        let mut deck = open("project/powerpoint-shape-comment.pptx");
+        let thread = existing_thread(&mut deck);
+        let (slide, _, _) = thread_part(&deck);
+        // SYNTHETIC: lexical siblings in the slide-level extension list.
+        let marker = "<!-- preserve --><?test preserve?>";
+        patch_xml(
+            &mut deck,
+            &slide,
+            "</p:extLst></p:sld>",
+            &format!("{marker}</p:extLst></p:sld>"),
+        );
+        deck.delete_comment(0, &thread).unwrap();
+        let xml = String::from_utf8(deck.pkg.read_part(&slide).unwrap()).unwrap();
+        assert!(xml.contains(&format!("<p:extLst>{marker}</p:extLst></p:sld>")));
+    }
+
+    #[test]
+    fn extra_extension_child_refuses_removing_last_thread() {
+        let mut deck = open("project/powerpoint-shape-comment.pptx");
+        let thread = existing_thread(&mut deck);
+        let (slide, _, rid) = thread_part(&deck);
+        // SYNTHETIC: a second payload in the extension holding commentRel.
+        let suffix = format!("r:id=\"{rid}\"/></p:ext>");
+        patch_xml(
+            &mut deck,
+            &slide,
+            &suffix,
+            &format!("r:id=\"{rid}\"/><extra/></p:ext>"),
+        );
+        refuses(
+            &mut deck,
+            |e| assert_matches!(e, Error::CommentPartNotEditable { .. }),
+            |d| d.delete_comment(0, &thread),
+        );
+    }
+
+    #[test]
+    fn duplicate_thread_and_reply_id_refuses_even_for_resolve() {
+        let mut deck = open("project/powerpoint-shape-comment.pptx");
+        let thread = existing_thread(&mut deck);
+        let reply = deck.reply_to_comment(0, &thread, comment()).unwrap();
+        let (_, part, _) = thread_part(&deck);
+        // SYNTHETIC: a thread/reply collision makes the edit target ambiguous.
+        patch_xml(&mut deck, &part, reply.as_str(), thread.as_str());
+        refuses(
+            &mut deck,
+            |e| assert_matches!(e, Error::CommentPartNotEditable { .. }),
+            |d| d.set_comment_resolved(0, &thread, true),
+        );
     }
 
     fn patch_xml(deck: &mut Presentation, part: &str, old: &str, new: &str) {
