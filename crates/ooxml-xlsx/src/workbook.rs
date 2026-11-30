@@ -153,6 +153,8 @@ pub enum ApplyStep {
     TableParts,
     /// Before inserting the worksheet sparkline group.
     Sparklines,
+    /// Before inserting the worksheet drawing reference for a chart.
+    ChartDrawing,
 }
 
 pub(crate) type ApplyStepHook = ApplyStep;
