@@ -22,7 +22,7 @@ use crate::registry::strings::{SharedStrings, StringPlan};
 use crate::registry::styles::{StylePlan, StyleRequest, Styles};
 use crate::workbook::{CalcPolicy, REL_CALC_CHAIN, Workbook};
 use crate::index::{Located, SheetIndex, located_cell, sheet_data};
-use crate::worksheet::{TargetPlan, locate, plan_target, write_cell};
+use crate::worksheet::{TargetPlan, branch_has_child, locate, plan_target, write_cell};
 
 pub(crate) type FormulaCache = Option<(sml::CellValues, String)>;
 
@@ -512,10 +512,21 @@ impl Workbook {
     /// Sets the workbook's recalculation-on-open flag.
     pub fn set_full_calc_on_load(&mut self, enabled: bool) -> Result<()> {
         self.check_editable()?;
+        let part = self.workbook_part.clone();
+        let doc = self.pkg.xml_part_mut(&part)?;
+        let workbook = doc.lens_mut::<sml::Workbook>()?;
+        let calc = sml::CalculationProperties::QNAME;
+        if (!enabled || workbook.node().elements().any(|node| node.is(calc)))
+            && branch_has_child(workbook.node(), calc)
+        {
+            return Err(ooxml_core::Error::UnresolvedSibling(sml::Workbook::QNAME).into());
+        }
         if enabled == self.calc.full_calc_on_load {
             return Ok(());
         }
-        let part = self.workbook_part.clone();
+        if enabled {
+            workbook.check_get_or_insert::<sml::CalculationProperties>()?;
+        }
         self.poisoning(|wb| {
             let doc = wb.pkg.xml_part_mut(&part)?;
             if enabled {

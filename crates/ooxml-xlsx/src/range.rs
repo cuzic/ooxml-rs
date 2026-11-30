@@ -17,7 +17,7 @@ use crate::protect::{MANAGED, MANAGED_WORKBOOK, SheetProtection, SheetProtection
 use crate::reference::{CellIndex, CellRange};
 use crate::sheet_ops::quote_sheet;
 use crate::workbook::Workbook;
-use crate::worksheet::Worksheet;
+use crate::worksheet::{Worksheet, branch_has_child};
 
 const FILTER_DATABASE: &str = "_xlnm._FilterDatabase";
 const COUNT: QName = QName::new("", "count");
@@ -296,7 +296,11 @@ impl Workbook {
         let existing: Vec<usize> = {
             let doc = self.pkg.xml_part(&wb_part)?;
             let wb = doc.lens::<sml::Workbook>()?;
-            wb.child::<sml::DefinedNames>()
+            let names = wb.child::<sml::DefinedNames>();
+            if names.is_some() && branch_has_child(wb.raw(), sml::DefinedNames::QNAME) {
+                return Err(ooxml_core::Error::UnresolvedSibling(sml::Workbook::QNAME).into());
+            }
+            names
                 .map(|dn| {
                     dn.raw()
                         .indexed_elements()

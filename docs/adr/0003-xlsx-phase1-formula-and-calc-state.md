@@ -1052,6 +1052,18 @@ Known limits recorded by review round 4 (no design change):
 - §7.2 items 5 and 7 use synthetic workbooks instead of adding a POI `INDIRECT` file and
   `51710.xlsx` (1 MB) as fixtures.
 
+## Post-acceptance note — AlternateContent placement (ADR-0020 U2)
+
+When `calcPr` is absent, insert it using the workbook slot rules in
+[ADR-0020 §9](0020-alternatecontent-rank.md#9-which-refusals-each-format-can-lift).
+This permits insertion alongside an `mc:AlternateContent` wrapping
+`x15ac:absPath`. The public recalculation flag setter checks the slot before
+entering the apply phase, so a wrapped `calcPr` that occupies the slot causes
+an atomic refusal. Clearing a flag on a wrapped `calcPr` is also refused.
+When a worksheet has no direct or wrapped grid, a cell edit can insert
+`sheetData` next to a ranked worksheet sibling that wraps controls. The
+lens preflight decides where to place the new grid.
+
 ## Sources
 
 - ADR-0001: Layer 3 "Phase0 policy", R2-M3, R3-M1, and the 2026-11-16 notes. ADR-0002: §4.2

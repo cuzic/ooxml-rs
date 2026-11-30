@@ -1012,6 +1012,14 @@ A prerequisite PR plus five PRs, each with its oracles:
 - **Q7. Future-function prefixes:** refuse unprefixed known functions and offer an opt-in
   helper. The `set_formula` part belongs to the ADR-0003 addendum (P5-pre).
 
+## Post-acceptance note — AlternateContent placement (ADR-0020 U2)
+
+A note can be added to a worksheet alongside `mc:AlternateContent` wrapping
+controls. When the worksheet has no legacy drawing reference, the worksheet
+lens places the new `legacyDrawing` before the wrapped controls, following
+[ADR-0020 §9](0020-alternatecontent-rank.md#9-which-refusals-each-format-can-lift).
+A `legacyDrawing` itself wrapped in an alternate branch still prevents the edit.
+
 ## Sources
 
 - ECMA-376 Part 1 (5th ed.): §18.3.1.4 (`c`, `cm`, `vm`), §18.5 (tables), §18.7 (comments),
