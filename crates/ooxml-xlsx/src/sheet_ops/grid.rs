@@ -1032,7 +1032,9 @@ impl Workbook {
         } else {
             Default::default()
         };
-        if !self.calc.manual && !self.calc.full_calc_on_load && !deps.formulas.is_empty() {
+        // C3: Deferred sets nothing at write (the strip records join in J2).
+        let deferred = self.policy == CalcPolicy::Deferred;
+        if !deferred && !self.calc.manual && !self.calc.full_calc_on_load && !deps.formulas.is_empty() {
             let mut lens = change
                 .doc(&mut self.pkg, &book)?
                 .lens_mut::<sml::Workbook>()?;
@@ -1050,7 +1052,7 @@ impl Workbook {
         for (part, bytes) in change.bytes {
             registry.stage_part(&self.pkg, &part, bytes)?;
         }
-        if chain && let Some(name) = &self.calc_chain {
+        if chain && !deferred && let Some(name) = &self.calc_chain {
             registry.remove_parts(&self.pkg, &[name.as_str()], &[REL_CALC_CHAIN])?;
             removed(&mut report, name, "calculation chain".into());
         }

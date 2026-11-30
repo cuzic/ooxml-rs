@@ -463,7 +463,8 @@ impl Workbook {
                 change.removed_shared_refs += strip_cells(change.doc(&mut self.pkg, part)?, positions)?;
             }
         }
-        if !self.calc.manual && !self.calc.full_calc_on_load {
+        // C3: Deferred sets nothing at write (the strip records join in J2).
+        if self.policy != CalcPolicy::Deferred && !self.calc.manual && !self.calc.full_calc_on_load {
             let wb_part = self.workbook_part.clone();
             let doc = change.doc(&mut self.pkg, &wb_part)?;
             let mut wb = doc.lens_mut::<sml::Workbook>()?;
@@ -1593,12 +1594,14 @@ impl Workbook {
             self.stage_app_xml(&mut change, &before, &after, None, Some(&entry.name))?;
         }
         let calc_chain = self.calc_chain.clone();
+        // C3: Deferred changes nothing about calcChain at write.
+        let keep_chain = self.policy == CalcPolicy::Deferred;
         let set_refs: Vec<String> = set.clone();
         let removed_table_max = self.removed_table_max(&set);
         let out = self.commit(change, move |plan, pkg| {
             let names: Vec<&str> = set_refs.iter().map(String::as_str).collect();
             plan.remove_parts(pkg, &names, &[REL_WORKSHEET])?;
-            if let Some(cc) = &calc_chain {
+            if !keep_chain && let Some(cc) = &calc_chain {
                 plan.remove_parts(pkg, &[cc.as_str()], &[REL_CALC_CHAIN])?;
             }
             Ok(())

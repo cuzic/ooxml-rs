@@ -937,6 +937,7 @@ impl Workbook {
         let has_other_dependents = self.check_write_dependents(&deps, &written, edit.as_ref())?;
 
         // ---- strip plan ----
+        let deferred = self.policy == CalcPolicy::Deferred;
         let strip = match self.policy {
             CalcPolicy::StripDependentCaches => self.plan_strip(&deps, &written)?,
             CalcPolicy::KeepStaleCaches if self.validate_strips => {
@@ -945,13 +946,19 @@ impl Workbook {
                 StripPlan::default()
             }
             CalcPolicy::KeepStaleCaches => StripPlan::default(),
+            // C3: validity only (refusals stay at append, §4.5); the strip
+            // itself runs in finish_calc.
+            CalcPolicy::Deferred => {
+                self.plan_strip(&deps, &written)?;
+                StripPlan::default()
+            }
         };
 
         let needs_calc = edit.is_some() || new_table || has_other_dependents || formula_set_changes;
-        let full_calc_on_load = needs_calc && !self.calc.manual && !self.calc.full_calc_on_load;
+        let full_calc_on_load = needs_calc && !deferred && !self.calc.manual && !self.calc.full_calc_on_load;
 
         // ---- calcChain ----
-        let chain = if formula_set_changes { self.calc_chain.clone() } else { None };
+        let chain = if formula_set_changes && !deferred { self.calc_chain.clone() } else { None };
         if let Some(p) = &chain {
             self.pkg.check_remove_part(p, &[REL_CALC_CHAIN])?;
         }
@@ -1189,6 +1196,91 @@ impl Workbook {
             return Err(Error::Malformed(format!("{part}: shared formula member {n} not found")));
         }
         Ok(Some(HandOff { new_master, text, range, loc }))
+    }
+
+    /// Applies R3 once (ADR-0024 C3, keyed/barrier ops): strips the
+    /// dependents of the content-changed `seeds` (plus `style_seeds`, which
+    /// the caller pre-filters by append-time sensitivity: a style write only
+    /// matters when the workbook was sensitive at that write), sets
+    /// `fullCalcOnLoad` and removes calcChain per the R3 rules.
+    /// `written` maps every cell written this session to its last-write seq;
+    /// `cached` is the written cells whose last write supplied a cache
+    /// (formula, array or shared writes with `Some` result). Only cached
+    /// cells are ever excluded from the strip — style-only and restored
+    /// cells holding a Base cache strip like any other dependent — and a
+    /// cached cell is stripped when one of its inputs was written later.
+    /// The flag follows dependents-beyond-written plus actually-stripped
+    /// (one-batch-equivalent); `formula_set_changed` is whether a
+    /// content-changed cell gained or lost a formula. Structural records
+    /// join in J2.
+    // The Journal's Commit (J1) is the first caller.
+    #[cfg_attr(not(test), expect(dead_code))]
+    pub(crate) fn finish_calc(
+        &mut self,
+        seeds: &[(usize, CellIndex)],
+        style_seeds: &[(usize, CellIndex)],
+        written: &[(usize, CellIndex, u64)],
+        cached: &[(usize, CellIndex)],
+        formula_set_changed: bool,
+    ) -> Result<()> {
+        let seq_of: HashMap<(usize, CellIndex), u64> =
+            written.iter().map(|&(s, at, seq)| ((s, at), seq)).collect();
+        let cached: HashSet<(usize, CellIndex)> = cached.iter().copied().collect();
+        debug_assert!(cached.iter().all(|k| seq_of.contains_key(k)), "cached must be written cells");
+        let mut rects: Vec<Rect> = seeds.iter().map(|&(s, at)| Rect::cell(s, at.row, at.col)).collect();
+        rects.extend(style_seeds.iter().map(|&(s, at)| Rect::cell(s, at.row, at.col)));
+        let deps = self.dependents_of_seeds(&[], rects);
+        // A cached cell is stripped when one of its inputs was written
+        // later (sequential would have stripped it then). Only the cached
+        // cells' seqs are walked.
+        let mut seqs: Vec<u64> = cached.iter().filter_map(|k| seq_of.get(k).copied()).collect();
+        seqs.sort_unstable();
+        seqs.dedup();
+        let mut strip_later: HashSet<(usize, CellIndex)> = HashSet::new();
+        for &s in &seqs {
+            let later: Vec<Rect> = seeds
+                .iter()
+                .chain(style_seeds.iter())
+                .filter(|k| seq_of.get(k).is_some_and(|&q| q > s))
+                .map(|&(sh, at)| Rect::cell(sh, at.row, at.col))
+                .collect();
+            if later.is_empty() {
+                continue;
+            }
+            let after = self.dependents_of_seeds(&[], later);
+            strip_later.extend(
+                after.cells.iter().filter(|k| cached.contains(*k) && seq_of.get(*k) == Some(&s)).copied(),
+            );
+        }
+        let written_keys: HashSet<(usize, CellIndex)> = seq_of.keys().copied().collect();
+        let exclusion: HashSet<(usize, CellIndex)> =
+            cached.difference(&strip_later).copied().collect();
+        let strip = self.plan_strip(&deps, &exclusion)?;
+        for (part, positions) in &strip.sheets {
+            strip_cells(self.pkg.xml_part_mut(part)?, positions)?;
+        }
+        for &fid in &strip.fids {
+            if let Some(Some(c)) = self.census.cells.get_mut(fid) {
+                c.has_cache = false;
+            }
+        }
+        for &fid in &strip.anchors {
+            if let Some(Some(c)) = self.census.cells.get_mut(fid) {
+                c.results_stripped = true;
+            }
+        }
+        SharedStrings::apply(self, &[], -strip.shared_refs, strip.shared_refs != 0)?;
+        let stripped = strip.sheets.iter().any(|(_, positions)| !positions.is_empty());
+        let others = deps.cells.iter().any(|k| !written_keys.contains(k));
+        if !self.calc.manual && !self.calc.full_calc_on_load && (others || stripped || formula_set_changed) {
+            set_full_calc_on_load(self.pkg.xml_part_mut(&self.workbook_part.clone())?)?;
+            self.calc.full_calc_on_load = true;
+        }
+        if formula_set_changed && let Some(p) = self.calc_chain.clone() {
+            self.pkg.remove_part(&p, &[REL_CALC_CHAIN])?;
+            self.calc_chain = None;
+        }
+        Ok(())
     }
 
     /// One pass over each affected sheet's `sheetData`, finding every
@@ -2791,5 +2883,373 @@ mod tests {
                 assert!(matches!(wb.to_bytes(), Err(Error::Poisoned(_))), "{step:?} panic={panic}");
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod finish_calc_tests {
+    //! `CalcPolicy::Deferred` + `finish_calc` (ADR-0024 C3a): Deferred writes
+    //! strip nothing, and Deferred + finish equals sequential Strip.
+
+    use super::*;
+    use crate::CellValue;
+
+    fn at(cell: &str) -> CellIndex {
+        CellIndex::parse(cell).unwrap()
+    }
+
+    fn value_of(wb: &mut Workbook, sheet: usize, cell: &str) -> CellValue {
+        let at = at(cell);
+        wb.worksheet_by_index(sheet).unwrap().cell(at.row, at.col).unwrap().unwrap().value().unwrap()
+    }
+
+    /// Sheet1 with `A1 = 1` and `B1 = A1*2` holding a cached `2`, and no
+    /// `fullCalcOnLoad` (built under Deferred so the formula add flags
+    /// nothing).
+    fn cached_pair() -> Vec<u8> {
+        let mut wb = Workbook::new().unwrap();
+        wb.set_calc_policy(CalcPolicy::Deferred);
+        let mut ws = wb.worksheet_by_index(0).unwrap();
+        ws.cell_mut(0, 0).unwrap().set_number(1.0).unwrap();
+        ws.cell_mut(0, 1).unwrap().set_formula_with_result("A1*2", CellValue::Number(2.0)).unwrap();
+        wb.to_bytes().unwrap()
+    }
+
+    #[test]
+    fn deferred_write_strips_nothing_and_sets_no_flag() {
+        let input = cached_pair();
+        let mut wb = Workbook::from_bytes(input).unwrap();
+        wb.set_calc_policy(CalcPolicy::Deferred);
+        wb.worksheet_by_index(0).unwrap().cell_mut(0, 0).unwrap().set_number(2.0).unwrap();
+        assert_eq!(value_of(&mut wb, 0, "B1"), CellValue::Number(2.0));
+        assert!(!wb.calc.full_calc_on_load);
+    }
+
+    #[test]
+    fn finish_matches_sequential_strip_and_flag() {
+        let input = cached_pair();
+        let mut seq = Workbook::from_bytes(input.clone()).unwrap();
+        seq.worksheet_by_index(0).unwrap().cell_mut(0, 0).unwrap().set_number(2.0).unwrap();
+        let seq_bytes = seq.to_bytes().unwrap();
+
+        let mut def = Workbook::from_bytes(input).unwrap();
+        def.set_calc_policy(CalcPolicy::Deferred);
+        def.worksheet_by_index(0).unwrap().cell_mut(0, 0).unwrap().set_number(2.0).unwrap();
+        def.finish_calc(&[(0, at("A1"))], &[], &[(0, at("A1"), 1)], &[], false).unwrap();
+        assert_eq!(def.to_bytes().unwrap(), seq_bytes);
+        assert!(def.calc.full_calc_on_load);
+    }
+
+    #[test]
+    fn finish_with_no_dependents_changes_nothing() {
+        let mut wb = Workbook::new().unwrap();
+        wb.worksheet_by_index(0).unwrap().cell_mut(0, 0).unwrap().set_number(1.0).unwrap();
+        let input = wb.to_bytes().unwrap();
+        let mut def = Workbook::from_bytes(input.clone()).unwrap();
+        def.set_calc_policy(CalcPolicy::Deferred);
+        def.worksheet_by_index(0).unwrap().cell_mut(0, 1).unwrap().set_number(2.0).unwrap();
+        def.finish_calc(&[(0, at("B1"))], &[], &[(0, at("B1"), 1)], &[], false).unwrap();
+        assert!(!def.calc.full_calc_on_load);
+        let mut seq = Workbook::from_bytes(input).unwrap();
+        seq.worksheet_by_index(0).unwrap().cell_mut(0, 1).unwrap().set_number(2.0).unwrap();
+        assert_eq!(def.to_bytes().unwrap(), seq.to_bytes().unwrap());
+    }
+
+    #[test]
+    fn style_only_write_strips_only_when_sensitive() {
+        use crate::Format;
+        let sensitive = |wb: &mut Workbook| {
+            wb.worksheet_by_index(0).unwrap().cell_mut(0, 2).unwrap()
+                .set_formula_with_result("CELL(\"row\",A1)", CellValue::Number(1.0)).unwrap();
+        };
+        for (name, seed_sensitive) in [("plain", false), ("cell-func", true)] {
+            let mut base = Workbook::from_bytes(cached_pair()).unwrap();
+            if seed_sensitive {
+                base.set_calc_policy(CalcPolicy::Deferred);
+                sensitive(&mut base);
+            }
+            let input = base.to_bytes().unwrap();
+            let format = Format::new().set_num_format("0.00");
+            let mut seq = Workbook::from_bytes(input.clone()).unwrap();
+            seq.worksheet_by_index(0).unwrap().cell_mut(0, 0).unwrap().set_format(&format).unwrap();
+            let mut def = Workbook::from_bytes(input).unwrap();
+            def.set_calc_policy(CalcPolicy::Deferred);
+            // The Journal records append-time sensitivity; emulate it.
+            let style_seed = def.style_sensitive().unwrap().then_some((0, at("A1")));
+            def.worksheet_by_index(0).unwrap().cell_mut(0, 0).unwrap().set_format(&format).unwrap();
+            let style_seeds: Vec<(usize, CellIndex)> = style_seed.into_iter().collect();
+            def.finish_calc(&[], &style_seeds, &[(0, at("A1"), 1)], &[], false).unwrap();
+            assert_eq!(def.to_bytes().unwrap(), seq.to_bytes().unwrap(), "{name}");
+            assert_eq!(def.calc.full_calc_on_load, seed_sensitive, "{name}");
+        }
+    }
+
+    #[test]
+    fn formula_add_removes_chain_and_flags() {
+        let input = std::fs::read(format!("{}/../../reference/fixtures/xlsx/synthetic/o1_arrays.xlsx", env!("CARGO_MANIFEST_DIR"))).unwrap();
+        assert!(input.len() > 1000);
+        let mut seq = Workbook::from_bytes(input.clone()).unwrap();
+        assert!(seq.pkg.contains("xl/calcChain.xml"));
+        seq.worksheet_by_index(0).unwrap().cell_mut(0, 0).unwrap().set_formula("B2+1").unwrap();
+        assert!(!seq.pkg.contains("xl/calcChain.xml"));
+        assert!(seq.calc.full_calc_on_load);
+
+        let mut def = Workbook::from_bytes(input).unwrap();
+        def.set_calc_policy(CalcPolicy::Deferred);
+        def.worksheet_by_index(0).unwrap().cell_mut(0, 0).unwrap().set_formula("B2+1").unwrap();
+        assert!(def.pkg.contains("xl/calcChain.xml"));
+        def.finish_calc(&[(0, at("A1"))], &[], &[(0, at("A1"), 1)], &[], true).unwrap();
+        assert!(!def.pkg.contains("xl/calcChain.xml"));
+        assert!(def.calc.full_calc_on_load);
+        assert_eq!(def.to_bytes().unwrap(), seq.to_bytes().unwrap());
+    }
+
+    #[test]
+    fn manual_mode_strips_without_flag() {
+        let input = cached_pair();
+        let mut seq = Workbook::from_bytes(input.clone()).unwrap();
+        seq.calc.manual = true;
+        seq.worksheet_by_index(0).unwrap().cell_mut(0, 0).unwrap().set_number(2.0).unwrap();
+        assert_eq!(value_of(&mut seq, 0, "B1"), CellValue::Empty);
+        assert!(!seq.calc.full_calc_on_load);
+
+        let mut def = Workbook::from_bytes(input).unwrap();
+        def.set_calc_policy(CalcPolicy::Deferred);
+        def.calc.manual = true;
+        def.worksheet_by_index(0).unwrap().cell_mut(0, 0).unwrap().set_number(2.0).unwrap();
+        def.finish_calc(&[(0, at("A1"))], &[], &[(0, at("A1"), 1)], &[], false).unwrap();
+        assert_eq!(def.to_bytes().unwrap(), seq.to_bytes().unwrap());
+    }
+
+    #[test]
+    fn array_results_strip_like_sequential() {
+        use crate::CellRange;
+        let input = cached_pair();
+        let range = CellRange::parse("H2:I3").unwrap();
+        let seed = |wb: &mut Workbook| {
+            wb.worksheet_by_index(0).unwrap().cell_mut(0, 25).unwrap().set_number(1.0).unwrap();
+            wb.worksheet_by_index(0).unwrap().cell_mut(1, 7)
+                .unwrap().set_array_formula_with_result("Z1+2", range, false, CellValue::Number(3.0)).unwrap();
+        };
+        let mut base = Workbook::from_bytes(input).unwrap();
+        base.set_calc_policy(CalcPolicy::Deferred);
+        seed(&mut base);
+        let input = base.to_bytes().unwrap();
+
+        let mut seq = Workbook::from_bytes(input.clone()).unwrap();
+        seq.worksheet_by_index(0).unwrap().cell_mut(0, 25).unwrap().set_number(9.0).unwrap();
+        let mut def = Workbook::from_bytes(input).unwrap();
+        def.set_calc_policy(CalcPolicy::Deferred);
+        def.worksheet_by_index(0).unwrap().cell_mut(0, 25).unwrap().set_number(9.0).unwrap();
+        assert_eq!(value_of(&mut def, 0, "H2"), CellValue::Number(3.0));
+        def.finish_calc(&[(0, at("Z1"))], &[], &[(0, at("Z1"), 1)], &[], false).unwrap();
+        assert_eq!(value_of(&mut def, 0, "H2"), CellValue::Empty);
+        assert_eq!(def.to_bytes().unwrap(), seq.to_bytes().unwrap());
+    }
+
+    #[test]
+    fn structural_op_under_deferred_strips_nothing() {
+        let input = std::fs::read(format!("{}/../../reference/fixtures/xlsx/synthetic/o1_arrays.xlsx", env!("CARGO_MANIFEST_DIR"))).unwrap();
+        // delete_rows removes F1's (=A9*2) precedent row: cache kept, no
+        // flag, calcChain kept (records join J2).
+        let mut def = Workbook::from_bytes(input.clone()).unwrap();
+        def.set_calc_policy(CalcPolicy::Deferred);
+        assert!(def.pkg.contains("xl/calcChain.xml"));
+        def.worksheet_by_index(0).unwrap().delete_rows(8, 1).unwrap();
+        assert_eq!(value_of(&mut def, 0, "F1"), CellValue::Number(8.0));
+        assert!(def.pkg.contains("xl/calcChain.xml"));
+        assert!(!def.calc.full_calc_on_load);
+        // insert_rows above a formula moves it (chain=true): still kept.
+        let mut def = Workbook::from_bytes(input.clone()).unwrap();
+        def.set_calc_policy(CalcPolicy::Deferred);
+        def.worksheet_by_index(0).unwrap().insert_rows(0, 1).unwrap();
+        assert_eq!(value_of(&mut def, 0, "B2"), CellValue::Number(2.0));
+        assert!(def.pkg.contains("xl/calcChain.xml"));
+        assert!(!def.calc.full_calc_on_load);
+        // delete_sheet keeps calcChain too.
+        let mut def = Workbook::from_bytes(input).unwrap();
+        def.set_calc_policy(CalcPolicy::Deferred);
+        def.add_sheet("Spare", 1).unwrap();
+        def.delete_sheet("Spare").unwrap();
+        assert!(def.pkg.contains("xl/calcChain.xml"));
+        assert!(!def.calc.full_calc_on_load);
+    }
+
+    #[test]
+    fn written_cache_survives_unless_an_input_was_written_later() {
+        use crate::CellWrite;
+        // Same batch: the input and the cached write share a seq, so the
+        // cache is kept, with no flag.
+        let input = cached_pair();
+        let cached = CellValue::Number(4.0);
+        let edits = [(at("A1"), CellWrite::Number(2.0)), (at("B1"), CellWrite::FormulaWithResult("A1*2", &cached))];
+        let mut seq = Workbook::from_bytes(input.clone()).unwrap();
+        seq.worksheet_by_index(0).unwrap().write_cells_with_styles(&edits, &[None, None]).unwrap();
+        assert_eq!(value_of(&mut seq, 0, "B1"), CellValue::Number(4.0));
+        let mut def = Workbook::from_bytes(input.clone()).unwrap();
+        def.set_calc_policy(CalcPolicy::Deferred);
+        def.worksheet_by_index(0).unwrap().write_cells_with_styles(&edits, &[None, None]).unwrap();
+        def.finish_calc(&[(0, at("A1")), (0, at("B1"))], &[], &[(0, at("A1"), 1), (0, at("B1"), 1)], &[(0, at("B1"))], false).unwrap();
+        assert_eq!(value_of(&mut def, 0, "B1"), CellValue::Number(4.0));
+        assert_eq!(def.to_bytes().unwrap(), seq.to_bytes().unwrap());
+
+        // Separate calls, input first: the later cached write wins.
+        let mut seq = Workbook::from_bytes(input.clone()).unwrap();
+        seq.worksheet_by_index(0).unwrap().cell_mut(0, 0).unwrap().set_number(2.0).unwrap();
+        seq.worksheet_by_index(0).unwrap().cell_mut(0, 1).unwrap()
+            .set_formula_with_result("A1*2", CellValue::Number(4.0)).unwrap();
+        let mut def = Workbook::from_bytes(input.clone()).unwrap();
+        def.set_calc_policy(CalcPolicy::Deferred);
+        def.worksheet_by_index(0).unwrap().cell_mut(0, 0).unwrap().set_number(2.0).unwrap();
+        def.worksheet_by_index(0).unwrap().cell_mut(0, 1).unwrap()
+            .set_formula_with_result("A1*2", CellValue::Number(4.0)).unwrap();
+        def.finish_calc(&[(0, at("A1")), (0, at("B1"))], &[], &[(0, at("A1"), 1), (0, at("B1"), 2)], &[(0, at("B1"))], false).unwrap();
+        assert_eq!(value_of(&mut def, 0, "B1"), CellValue::Number(4.0));
+        // No byte equality here: sequential flagged sticky at the first
+        // call (the accepted one-batch deviation, see below).
+
+        // Separate calls, cached write first: the later input strips it.
+        let mut seq = Workbook::from_bytes(input.clone()).unwrap();
+        seq.worksheet_by_index(0).unwrap().cell_mut(0, 1).unwrap()
+            .set_formula_with_result("A1*2", CellValue::Number(4.0)).unwrap();
+        seq.worksheet_by_index(0).unwrap().cell_mut(0, 0).unwrap().set_number(2.0).unwrap();
+        assert_eq!(value_of(&mut seq, 0, "B1"), CellValue::Empty);
+        let mut def = Workbook::from_bytes(input).unwrap();
+        def.set_calc_policy(CalcPolicy::Deferred);
+        def.worksheet_by_index(0).unwrap().cell_mut(0, 1).unwrap()
+            .set_formula_with_result("A1*2", CellValue::Number(4.0)).unwrap();
+        def.worksheet_by_index(0).unwrap().cell_mut(0, 0).unwrap().set_number(2.0).unwrap();
+        def.finish_calc(&[(0, at("B1")), (0, at("A1"))], &[], &[(0, at("B1"), 1), (0, at("A1"), 2)], &[(0, at("B1"))], false).unwrap();
+        assert_eq!(value_of(&mut def, 0, "B1"), CellValue::Empty);
+        assert_eq!(def.to_bytes().unwrap(), seq.to_bytes().unwrap());
+    }
+
+    #[test]
+    fn deferred_write_refuses_like_sequential() {
+        // Validity runs at append under Deferred too (§4.5): the dependent
+        // lives on Sheet2 with scrambled rows while the write targets
+        // healthy Sheet1, so only the strip walk can refuse.
+        let mut base = Workbook::from_bytes(cached_pair()).unwrap();
+        base.add_sheet("S2", 1).unwrap();
+        base.worksheet_by_index(1).unwrap().cell_mut(0, 1).unwrap()
+            .set_formula_with_result("Sheet1!A1*2", CellValue::Number(2.0)).unwrap();
+        base.worksheet_by_index(1).unwrap().cell_mut(1, 0).unwrap().set_number(5.0).unwrap();
+        let mut bytes = base.to_bytes().unwrap();
+        let mut rows: Vec<(String, Vec<u8>)> = Vec::new();
+        {
+            let mut zip = zip::ZipArchive::new(std::io::Cursor::new(&bytes)).unwrap();
+            let names: Vec<String> =
+                zip.file_names().map(|n| n.expect("name").into_owned()).collect();
+            for name in names {
+                let mut buf = Vec::new();
+                std::io::Read::read_to_end(&mut zip.by_name(&name).unwrap(), &mut buf).unwrap();
+                rows.push((name, buf));
+            }
+        }
+        let sheet = rows.iter_mut().find(|(n, _)| n == "xl/worksheets/sheet2.xml").unwrap();
+        let xml = String::from_utf8(sheet.1.clone()).unwrap();
+        // Swap the first two <row> blocks so r= goes out of order.
+        let first = xml.find("<row ").expect("row 1");
+        let second = xml[first + 5..].find("<row ").expect("row 2") + first + 5;
+        let end1 = xml[first..].find("</row>").expect("end 1") + first + "</row>".len();
+        let end2 = xml[second..].find("</row>").expect("end 2") + second + "</row>".len();
+        let mut swapped = String::with_capacity(xml.len());
+        swapped.push_str(&xml[..first]);
+        swapped.push_str(&xml[second..end2]);
+        swapped.push_str(&xml[end1..second]);
+        swapped.push_str(&xml[first..end1]);
+        swapped.push_str(&xml[end2..]);
+        sheet.1 = swapped.into_bytes();
+        let mut out = std::io::Cursor::new(Vec::new());
+        {
+            let mut zip = zip::ZipWriter::new(&mut out);
+            for (name, buf) in &rows {
+                zip.start_file(name, zip::write::SimpleFileOptions::default()).unwrap();
+                std::io::Write::write_all(&mut zip, buf).unwrap();
+            }
+            zip.finish().unwrap();
+        }
+        bytes = out.into_inner();
+
+        for policy in [CalcPolicy::StripDependentCaches, CalcPolicy::Deferred] {
+            let mut wb = Workbook::from_bytes(bytes.clone()).unwrap();
+            wb.set_calc_policy(policy);
+            let e = wb.worksheet_by_index(0).unwrap().cell_mut(0, 0).unwrap().set_number(9.0).unwrap_err();
+            assert!(matches!(e, crate::Error::OutOfOrder(_) | crate::Error::MissingReference { .. } | crate::Error::InvalidReference(_)), "{policy:?}: {e:?}");
+            assert_eq!(wb.to_bytes().unwrap(), bytes, "{policy:?}");
+        }
+    }
+
+    #[test]
+    fn style_written_base_cache_strips_and_flags() {
+        // N1 probe 1: B1 is style-written (no cache supplied), so it is not
+        // excluded: its Base cache strips and the flag is set.
+        let input = cached_pair();
+        let mut seq = Workbook::from_bytes(input.clone()).unwrap();
+        seq.worksheet_by_index(0).unwrap().cell_mut(0, 0).unwrap().set_number(2.0).unwrap();
+        use crate::Format;
+        let format = Format::new().set_num_format("0.00");
+        seq.worksheet_by_index(0).unwrap().cell_mut(0, 1).unwrap().set_format(&format).unwrap();
+        assert_eq!(value_of(&mut seq, 0, "B1"), CellValue::Empty);
+        assert!(seq.calc.full_calc_on_load);
+        let mut def = Workbook::from_bytes(input).unwrap();
+        def.set_calc_policy(CalcPolicy::Deferred);
+        def.worksheet_by_index(0).unwrap().cell_mut(0, 0).unwrap().set_number(2.0).unwrap();
+        def.worksheet_by_index(0).unwrap().cell_mut(0, 1).unwrap().set_format(&format).unwrap();
+        def.finish_calc(&[(0, at("A1"))], &[], &[(0, at("A1"), 1), (0, at("B1"), 2)], &[], false).unwrap();
+        assert_eq!(value_of(&mut def, 0, "B1"), CellValue::Empty);
+        assert!(def.calc.full_calc_on_load);
+        assert_eq!(def.to_bytes().unwrap(), seq.to_bytes().unwrap());
+    }
+
+    #[test]
+    fn restored_written_cell_strips_and_flags() {
+        // N1 probe 2: B1 written away and back (restore emulated by listing
+        // it as written without a supplied cache) still strips + flags.
+        let input = cached_pair();
+        let mut def = Workbook::from_bytes(input).unwrap();
+        def.set_calc_policy(CalcPolicy::Deferred);
+        def.worksheet_by_index(0).unwrap().cell_mut(0, 0).unwrap().set_number(2.0).unwrap();
+        def.finish_calc(&[(0, at("A1"))], &[], &[(0, at("A1"), 1), (0, at("B1"), 3)], &[], false).unwrap();
+        assert_eq!(value_of(&mut def, 0, "B1"), CellValue::Empty);
+        assert!(def.calc.full_calc_on_load);
+    }
+
+    #[test]
+    fn multi_call_session_flags_like_one_batch() {
+        // Accepted deviation (m1): sequential flags sticky per call, while
+        // finish sees the whole session as one edit.
+        let input = cached_pair();
+        let mut seq = Workbook::from_bytes(input.clone()).unwrap();
+        seq.worksheet_by_index(0).unwrap().cell_mut(0, 0).unwrap().set_number(2.0).unwrap();
+        seq.worksheet_by_index(0).unwrap().cell_mut(0, 1).unwrap().set_formula("A1*3").unwrap();
+        assert!(seq.calc.full_calc_on_load);
+        let mut def = Workbook::from_bytes(input).unwrap();
+        def.set_calc_policy(CalcPolicy::Deferred);
+        def.worksheet_by_index(0).unwrap().cell_mut(0, 0).unwrap().set_number(2.0).unwrap();
+        def.worksheet_by_index(0).unwrap().cell_mut(0, 1).unwrap().set_formula("A1*3").unwrap();
+        def.finish_calc(&[(0, at("A1")), (0, at("B1"))], &[], &[(0, at("A1"), 1), (0, at("B1"), 2)], &[], false).unwrap();
+        assert!(!def.calc.full_calc_on_load);
+    }
+
+    #[test]
+    fn identical_rewrite_sets_no_flag() {
+        // The degenerate case, one batch: every dependent is itself
+        // rewritten, so the sequential rule (dependents beyond the written
+        // cells) sets no flag, and finish matches it.
+        use crate::CellWrite;
+        let input = cached_pair();
+        let empty = CellValue::Empty;
+        let edits = [(at("A1"), CellWrite::Number(2.0)), (at("B1"), CellWrite::FormulaWithResult("A1*2", &empty))];
+        let mut seq = Workbook::from_bytes(input.clone()).unwrap();
+        seq.worksheet_by_index(0).unwrap().write_cells_with_styles(&edits, &[None, None]).unwrap();
+        assert!(!seq.calc.full_calc_on_load);
+
+        let mut def = Workbook::from_bytes(input).unwrap();
+        def.set_calc_policy(CalcPolicy::Deferred);
+        def.worksheet_by_index(0).unwrap().write_cells_with_styles(&edits, &[None, None]).unwrap();
+        def.finish_calc(&[(0, at("A1")), (0, at("B1"))], &[], &[(0, at("A1"), 1), (0, at("B1"), 1)], &[], false).unwrap();
+        assert!(!def.calc.full_calc_on_load);
+        assert_eq!(def.to_bytes().unwrap(), seq.to_bytes().unwrap());
     }
 }

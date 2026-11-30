@@ -86,6 +86,12 @@ pub enum CalcPolicy {
     /// `fullCalcOnLoad`. **Excel only**: LibreOffice, calamine and pandas
     /// show the stale values.
     KeepStaleCaches,
+    /// Strip nothing, set no flag and change nothing about calcChain at
+    /// write (keyed, barrier or structural ops); the Journal's Commit
+    /// finishes the calculation (ADR-0024 C3, J1). Journal-internal until
+    /// then: without a finish step the caches stay stale with no flag.
+    #[doc(hidden)]
+    Deferred,
 }
 
 /// `calcPr` as opened (and as changed by edits).
