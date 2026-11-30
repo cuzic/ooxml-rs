@@ -8,7 +8,7 @@
   invalidation)
 - Roadmap: [`docs/roadmap/xlsx.md`](../roadmap/xlsx.md) §2.3 (B1–B5), §2.5 (D1–D7), §6 Phase2
 - Evidence: [`spikes/xlsx-phase2/`](../../spikes/xlsx-phase2/README.md) (corpus survey), and the
-  throwaway Rust prototype `spikes/xlsx-phase2/proto/` on branch `spike/xlsx-phase2-proto`
+  throwaway Rust prototype `spikes/xlsx-phase2/proto/` in tag `archive/spike/xlsx-phase2-proto`
   (draft PR, not for merge as code)
 - Review: [round 1](0006-opus-review-round1.md), [round 2](0006-opus-review-round2.md)
 - **Post-acceptance note (2026-11-16, owner decision):** Q1–Q6 are decided as their proposed
@@ -195,7 +195,7 @@ fixtures (full table in the spike README). The facts that drive decisions:
 
 ### Prototype results
 
-A throwaway prototype (`spikes/xlsx-phase2/proto/`, branch `spike/xlsx-phase2-proto`) runs the
+A throwaway prototype (`spikes/xlsx-phase2/proto/`, tag `archive/spike/xlsx-phase2-proto`) runs the
 edit-mode registry on every fixture and the POI corpus. It uses `ooxml-core`'s lens with
 hand-written specs for the style elements. Per package it:
 
@@ -1021,7 +1021,7 @@ pending the owner's confirmation.
 - Apache POI `test-data/spreadsheet` @ `47dcff769bb395034dddfd59c4609659b6dbc6a4` (Apache-2.0),
   and the committed fixtures in `reference/fixtures/xlsx/`. Measured with
   `spikes/xlsx-phase2/registry_survey.py` and the prototype `spikes/xlsx-phase2/proto/`
-  (branch `spike/xlsx-phase2-proto`).
+  (tag `archive/spike/xlsx-phase2-proto`).
 - Microsoft, "Excel specifications and limits" (unique cell formats 65,490; fill styles 256;
   line weight and styles 256; 512 fonts per workbook; 200–250 number formats):
   <https://support.microsoft.com/en-us/office/excel-specifications-and-limits-1672b34d-7043-467e-8e27-269d656771c3>.
