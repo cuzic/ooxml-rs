@@ -433,6 +433,12 @@ moved revision 7's §4.2 `start`, §4.4, §7, §7.1, §7.2 and the Commit-time p
   sensitive style write on a precedent strips a session cache when the
   style write is later. Each style seed is walked separately, minus its
   own cell (as one sequential style write is).
+- **R3 exclusion fix (C3a follow-up, PR #178 round 1).** The exclusion set
+  also covers result ranges: an excluded array anchor keeps its whole
+  range (sequential keeps a later cached array write whole). The keys of
+  `written` are exactly the content-changed seeds: a cell restored to the
+  Base is dropped from `written` (or the flag would miss it), as is any
+  style-only write.
 
 ## Context
 

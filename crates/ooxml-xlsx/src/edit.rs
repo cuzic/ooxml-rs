@@ -1235,20 +1235,24 @@ impl Workbook {
     /// per the R3 rules.
     /// `written` maps every content-written cell to its last *content*-write
     /// seq; `cached` is the written cells whose last content write supplied
-    /// a cache (formula, array or shared writes with `Some` result). A
-    /// style-only write appears in neither: it neither supplies a cache nor
-    /// advances the cell's seq, and carries only its own append seq in
-    /// `style_seeds` (duplicates are harmless: the same rect walked twice
-    /// unions to itself, so the caller may pass the last write only). Only
-    /// cached cells are ever excluded from the strip — cells holding a Base
-    /// cache strip like any other dependent — and a cached cell is stripped
-    /// when one of its inputs was written later. Each style seed strips its
-    /// dependents but never its own cell, as one sequential style write
-    /// does; one walk per style seed keeps that exact when two style writes
-    /// cover each other. The flag follows dependents-beyond-written plus
-    /// actually-stripped (one-batch-equivalent); `formula_set_changed` is
-    /// whether a content-changed cell gained or lost a formula. Structural
-    /// records join in J2.
+    /// a cache (formula, array or shared writes with `Some` result). The
+    /// keys of `written` are exactly the `seeds`: a style-only write appears
+    /// in neither (it neither supplies a cache nor advances the cell's seq,
+    /// and carries only its own append seq in `style_seeds`; duplicates are
+    /// harmless: the same rect walked twice unions to itself, so the caller
+    /// may pass the last write only), and a restored cell is listed only
+    /// when a surviving content write remains (a restore to the Base drops
+    /// it, or the flag would miss it). Only cached cells are ever excluded
+    /// from the strip — cells holding a Base cache strip like any other
+    /// dependent — and a cached cell is stripped when one of its inputs was
+    /// written later; an excluded array anchor keeps its whole result range.
+    /// Each style seed strips its dependents but never its own cell, as one
+    /// sequential style write does; one walk per style seed keeps that exact
+    /// when two style writes cover each other. The flag follows
+    /// dependents-beyond-written plus actually-stripped
+    /// (one-batch-equivalent); `formula_set_changed` is whether a
+    /// content-changed cell gained or lost a formula. Structural records
+    /// join in J2.
     // The Journal's Commit (J1) is the first caller.
     #[cfg_attr(not(test), expect(dead_code))]
     pub(crate) fn finish_calc(
@@ -1263,6 +1267,10 @@ impl Workbook {
             written.iter().map(|&(s, at, seq)| ((s, at), seq)).collect();
         let cached: HashSet<(usize, CellIndex)> = cached.iter().copied().collect();
         debug_assert!(cached.iter().all(|k| seq_of.contains_key(k)), "cached must be written cells");
+        debug_assert!(
+            seq_of.keys().copied().collect::<HashSet<_>>() == seeds.iter().copied().collect::<HashSet<_>>(),
+            "written keys must be exactly the content-changed seeds"
+        );
         // One walk per sensitive style write, minus its own cell (sequential
         // excludes self per write; results stay, as sequential keeps them).
         // Walked once and reused below: the main strip and every `later`
@@ -1298,11 +1306,17 @@ impl Workbook {
             strip_later.extend(hit.iter().filter(|k| cached.contains(*k) && seq_of.get(*k) == Some(&s)).copied());
         }
         let content: Vec<Rect> = seeds.iter().map(|&(s, at)| Rect::cell(s, at.row, at.col)).collect();
-        let deps =
+        let mut deps =
             union_deps(self.dependents_of_seeds(&[], content), styled.into_iter().map(|(_, d)| d));
         let written_keys: HashSet<(usize, CellIndex)> = seq_of.keys().copied().collect();
         let exclusion: HashSet<(usize, CellIndex)> =
             cached.difference(&strip_later).copied().collect();
+        // `plan_strip` strips result rects without consulting the exclusion
+        // set, so drop the rects of excluded anchors first: sequential keeps
+        // a later cached array write whole, spill cells included.
+        deps.results.retain(|(fid, _)| {
+            !self.census.get(*fid).is_some_and(|c| exclusion.contains(&(c.sheet, c.at)))
+        });
         let strip = self.plan_strip(&deps, &exclusion)?;
         for (part, positions) in &strip.sheets {
             strip_cells(self.pkg.xml_part_mut(part)?, positions)?;
@@ -3528,6 +3542,64 @@ mod finish_calc_tests {
         def.finish_calc(&[], &[(0, at("B1"), 1)], &[], &[], false).unwrap();
         assert_eq!(value_of(&mut def, 0, "B1"), CellValue::Number(2.0));
         assert_eq!(value_of(&mut def, 0, "C1"), CellValue::Empty);
+        assert!(def.calc.full_calc_on_load);
+        assert_eq!(def.to_bytes().unwrap(), seq.to_bytes().unwrap());
+    }
+
+    #[test]
+    fn cached_array_write_order_decides() {
+        // A1: an excluded array anchor keeps its whole result range, spill
+        // cells included; when the input is later, the range still strips.
+        use crate::CellRange;
+        let input = cached_pair();
+        let range = CellRange::parse("H2:I3").unwrap();
+        let array = |wb: &mut Workbook| {
+            wb.worksheet_by_index(0).unwrap().cell_mut(1, 7).unwrap()
+                .set_array_formula_with_result("Z1+2", range, false, CellValue::Number(3.0)).unwrap();
+        };
+        let z1 = |wb: &mut Workbook| {
+            wb.worksheet_by_index(0).unwrap().cell_mut(0, 25).unwrap().set_number(1.0).unwrap();
+        };
+        // Input first, cached array after: kept.
+        let mut seq = Workbook::from_bytes(input.clone()).unwrap();
+        z1(&mut seq);
+        array(&mut seq);
+        assert_eq!(value_of(&mut seq, 0, "H2"), CellValue::Number(3.0));
+        assert!(seq.calc.full_calc_on_load);
+        let mut def = Workbook::from_bytes(input.clone()).unwrap();
+        def.set_calc_policy(CalcPolicy::Deferred);
+        z1(&mut def);
+        array(&mut def);
+        def.finish_calc(
+            &[(0, at("Z1")), (0, at("H2"))],
+            &[],
+            &[(0, at("Z1"), 1), (0, at("H2"), 2)],
+            &[(0, at("H2"))],
+            true,
+        )
+        .unwrap();
+        assert_eq!(value_of(&mut def, 0, "H2"), CellValue::Number(3.0));
+        assert!(def.calc.full_calc_on_load);
+        assert_eq!(def.to_bytes().unwrap(), seq.to_bytes().unwrap());
+
+        // Cached array first, input after: stripped.
+        let mut seq = Workbook::from_bytes(input.clone()).unwrap();
+        array(&mut seq);
+        z1(&mut seq);
+        assert_eq!(value_of(&mut seq, 0, "H2"), CellValue::Empty);
+        let mut def = Workbook::from_bytes(input).unwrap();
+        def.set_calc_policy(CalcPolicy::Deferred);
+        array(&mut def);
+        z1(&mut def);
+        def.finish_calc(
+            &[(0, at("H2")), (0, at("Z1"))],
+            &[],
+            &[(0, at("H2"), 1), (0, at("Z1"), 2)],
+            &[(0, at("H2"))],
+            true,
+        )
+        .unwrap();
+        assert_eq!(value_of(&mut def, 0, "H2"), CellValue::Empty);
         assert!(def.calc.full_calc_on_load);
         assert_eq!(def.to_bytes().unwrap(), seq.to_bytes().unwrap());
     }
