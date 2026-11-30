@@ -880,7 +880,7 @@ impl Document {
                     }
                     None => {
                         let idx = slot_index::<R>(r.node(), RunProperties::QNAME);
-                        check_one::<R, RunProperties>(&r, idx)?;
+                        check_one::<R, RunProperties>(r, idx)?;
                     }
                 }
                 Ok(())
