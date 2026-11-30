@@ -374,7 +374,7 @@ owner (ADR-0001 Consequences: no Excel in the sandbox).
   existing files; dates.
 - **Design:** [ADR-0006](../adr/0006-xlsx-phase2-shared-strings-and-styles.md) (revision 3, Accepted).
   Measurements: [`spikes/xlsx-phase2/`](../../spikes/xlsx-phase2/README.md) (342 POI packages +
-  24 fixtures). A throwaway prototype on branch `spike/xlsx-phase2-proto` ran the edit-mode
+  24 fixtures). A throwaway prototype in tag `archive/spike/xlsx-phase2-proto` ran the edit-mode
   registry on all of them (330 POI packages pass every check, 0 failures).
 - **Scope:**
   - append-only shared-string registry: `t="s"` when the workbook has an sst, inline fallback
