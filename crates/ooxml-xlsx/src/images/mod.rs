@@ -1,7 +1,8 @@
 //! Floating pictures and read-only rich-value images (ADR-0017 §3).
 
-mod drawing;
+pub(crate) mod drawing;
 mod header;
+pub(crate) use header::{MAX_EMU, valid_extent};
 mod rich;
 pub(crate) use rich::image as cell_image;
 
@@ -468,7 +469,7 @@ fn add_media(
     Ok((rel, part))
 }
 
-fn drawing_target(pkg: &mut Package, sheet: &str) -> Result<Option<String>> {
+pub(crate) fn drawing_target(pkg: &mut Package, sheet: &str) -> Result<Option<String>> {
     let rels = pkg.relationships(sheet)?;
     let target = {
         let doc = pkg.xml_part(sheet)?;
@@ -501,7 +502,7 @@ fn drawing_target(pkg: &mut Package, sheet: &str) -> Result<Option<String>> {
         .ok_or_else(|| part_error(sheet, "drawing relationship does not resolve"))
 }
 
-fn drawing_document(pkg: &mut Package, drawing: &str) -> Result<XmlDocument> {
+pub(crate) fn drawing_document(pkg: &mut Package, drawing: &str) -> Result<XmlDocument> {
     let options = pkg.parse_options();
     let doc = pkg
         .xml_part(drawing)
@@ -569,7 +570,7 @@ fn vml_numbers(pkg: &Package, part: &str) -> Result<HashSet<u32>> {
         .collect())
 }
 
-fn shape_max(wb: &mut Workbook, sheet: &str, drawing: Option<&XmlDocument>) -> Result<u32> {
+pub(crate) fn shape_max(wb: &mut Workbook, sheet: &str, drawing: Option<&XmlDocument>) -> Result<u32> {
     let drawing_max = drawing
         .into_iter()
         .flat_map(|doc| walk(doc.root()))
@@ -645,6 +646,10 @@ pub(crate) fn note_shape_numbers(wb: &mut Workbook, sheet: &str) -> Result<(u32,
     wb.objects.scanned_shapes.insert(sheet.into());
     wb.objects.scanned_note_shapes.insert(sheet.into());
     Ok((high, used))
+}
+
+pub(crate) fn mark_shapes_scanned(wb: &mut Workbook, sheet: &str) {
+    wb.objects.scanned_shapes.insert(sheet.into());
 }
 
 pub(crate) fn record_shape(wb: &mut Workbook, sheet: &str, id: u32) {

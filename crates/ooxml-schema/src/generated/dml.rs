@@ -10,6 +10,10 @@ pub const NS_A16: &str = "http://schemas.microsoft.com/office/drawing/2014/main"
 pub const NS_AHYP: &str = "http://schemas.microsoft.com/office/drawing/2018/hyperlinkcolor";
 /// `asvg`: `http://schemas.microsoft.com/office/drawing/2016/SVG/main`
 pub const NS_ASVG: &str = "http://schemas.microsoft.com/office/drawing/2016/SVG/main";
+/// `c`: `http://schemas.openxmlformats.org/drawingml/2006/chart`
+pub const NS_C: &str = "http://schemas.openxmlformats.org/drawingml/2006/chart";
+/// `c14`: `http://schemas.microsoft.com/office/drawing/2007/8/2/chart`
+pub const NS_C14: &str = "http://schemas.microsoft.com/office/drawing/2007/8/2/chart";
 /// `cs`: `http://schemas.microsoft.com/office/drawing/2012/chartStyle`
 pub const NS_CS: &str = "http://schemas.microsoft.com/office/drawing/2012/chartStyle";
 /// `dgm`: `http://schemas.openxmlformats.org/drawingml/2006/diagram`
@@ -83,6 +87,381 @@ impl ooxml_core::EnumType for RichValueValueType {
             5 => Some(Self::R),
             6 => Some(Self::A),
             7 => Some(Self::Spb),
+            _ => None,
+        }
+    }
+    fn index(self) -> usize {
+        self as usize
+    }
+}
+/// `c:ST_LblAlgn` — Label Alignment.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum LabelAlignmentValues {
+    /// `ctr`
+    Center,
+    /// `l`
+    Left,
+    /// `r`
+    Right,
+}
+impl ooxml_core::EnumType for LabelAlignmentValues {
+    const VALUES: &'static [&'static str] = &["ctr", "l", "r"];
+    fn from_index(i: usize) -> Option<Self> {
+        match i {
+            0 => Some(Self::Center),
+            1 => Some(Self::Left),
+            2 => Some(Self::Right),
+            _ => None,
+        }
+    }
+    fn index(self) -> usize {
+        self as usize
+    }
+}
+/// `c:ST_Grouping` — Grouping.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum GroupingValues {
+    /// `percentStacked`
+    PercentStacked,
+    /// `standard`
+    Standard,
+    /// `stacked`
+    Stacked,
+}
+impl ooxml_core::EnumType for GroupingValues {
+    const VALUES: &'static [&'static str] = &["percentStacked", "standard", "stacked"];
+    fn from_index(i: usize) -> Option<Self> {
+        match i {
+            0 => Some(Self::PercentStacked),
+            1 => Some(Self::Standard),
+            2 => Some(Self::Stacked),
+            _ => None,
+        }
+    }
+    fn index(self) -> usize {
+        self as usize
+    }
+}
+/// `c:ST_BarGrouping` — Bar Grouping.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum BarGroupingValues {
+    /// `percentStacked`
+    PercentStacked,
+    /// `clustered`
+    Clustered,
+    /// `standard`
+    Standard,
+    /// `stacked`
+    Stacked,
+}
+impl ooxml_core::EnumType for BarGroupingValues {
+    const VALUES: &'static [&'static str] = &[
+        "percentStacked",
+        "clustered",
+        "standard",
+        "stacked",
+    ];
+    fn from_index(i: usize) -> Option<Self> {
+        match i {
+            0 => Some(Self::PercentStacked),
+            1 => Some(Self::Clustered),
+            2 => Some(Self::Standard),
+            3 => Some(Self::Stacked),
+            _ => None,
+        }
+    }
+    fn index(self) -> usize {
+        self as usize
+    }
+}
+/// `c:ST_BarDir` — Bar Direction.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum BarDirectionValues {
+    /// `bar`
+    Bar,
+    /// `col`
+    Column,
+}
+impl ooxml_core::EnumType for BarDirectionValues {
+    const VALUES: &'static [&'static str] = &["bar", "col"];
+    fn from_index(i: usize) -> Option<Self> {
+        match i {
+            0 => Some(Self::Bar),
+            1 => Some(Self::Column),
+            _ => None,
+        }
+    }
+    fn index(self) -> usize {
+        self as usize
+    }
+}
+/// `c:ST_AxPos` — Axis Position.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum AxisPositionValues {
+    /// `b`
+    Bottom,
+    /// `l`
+    Left,
+    /// `r`
+    Right,
+    /// `t`
+    Top,
+}
+impl ooxml_core::EnumType for AxisPositionValues {
+    const VALUES: &'static [&'static str] = &["b", "l", "r", "t"];
+    fn from_index(i: usize) -> Option<Self> {
+        match i {
+            0 => Some(Self::Bottom),
+            1 => Some(Self::Left),
+            2 => Some(Self::Right),
+            3 => Some(Self::Top),
+            _ => None,
+        }
+    }
+    fn index(self) -> usize {
+        self as usize
+    }
+}
+/// `c:ST_Crosses` — Crosses.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum CrossesValues {
+    /// `autoZero`
+    AutoZero,
+    /// `max`
+    Maximum,
+    /// `min`
+    Minimum,
+}
+impl ooxml_core::EnumType for CrossesValues {
+    const VALUES: &'static [&'static str] = &["autoZero", "max", "min"];
+    fn from_index(i: usize) -> Option<Self> {
+        match i {
+            0 => Some(Self::AutoZero),
+            1 => Some(Self::Maximum),
+            2 => Some(Self::Minimum),
+            _ => None,
+        }
+    }
+    fn index(self) -> usize {
+        self as usize
+    }
+}
+/// `c:ST_CrossBetween` — Cross Between.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum CrossBetweenValues {
+    /// `between`
+    Between,
+    /// `midCat`
+    MidpointCategory,
+}
+impl ooxml_core::EnumType for CrossBetweenValues {
+    const VALUES: &'static [&'static str] = &["between", "midCat"];
+    fn from_index(i: usize) -> Option<Self> {
+        match i {
+            0 => Some(Self::Between),
+            1 => Some(Self::MidpointCategory),
+            _ => None,
+        }
+    }
+    fn index(self) -> usize {
+        self as usize
+    }
+}
+/// `c:ST_TickLblPos` — Tick Label Position.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum TickLabelPositionValues {
+    /// `high`
+    High,
+    /// `low`
+    Low,
+    /// `nextTo`
+    NextTo,
+    /// `none`
+    None,
+}
+impl ooxml_core::EnumType for TickLabelPositionValues {
+    const VALUES: &'static [&'static str] = &["high", "low", "nextTo", "none"];
+    fn from_index(i: usize) -> Option<Self> {
+        match i {
+            0 => Some(Self::High),
+            1 => Some(Self::Low),
+            2 => Some(Self::NextTo),
+            3 => Some(Self::None),
+            _ => None,
+        }
+    }
+    fn index(self) -> usize {
+        self as usize
+    }
+}
+/// `c:ST_Orientation` — Orientation.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum OrientationValues {
+    /// `maxMin`
+    MaxMin,
+    /// `minMax`
+    MinMax,
+}
+impl ooxml_core::EnumType for OrientationValues {
+    const VALUES: &'static [&'static str] = &["maxMin", "minMax"];
+    fn from_index(i: usize) -> Option<Self> {
+        match i {
+            0 => Some(Self::MaxMin),
+            1 => Some(Self::MinMax),
+            _ => None,
+        }
+    }
+    fn index(self) -> usize {
+        self as usize
+    }
+}
+/// `c:ST_LegendPos` — Legend Position.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum LegendPositionValues {
+    /// `b`
+    Bottom,
+    /// `tr`
+    TopRight,
+    /// `l`
+    Left,
+    /// `r`
+    Right,
+    /// `t`
+    Top,
+}
+impl ooxml_core::EnumType for LegendPositionValues {
+    const VALUES: &'static [&'static str] = &["b", "tr", "l", "r", "t"];
+    fn from_index(i: usize) -> Option<Self> {
+        match i {
+            0 => Some(Self::Bottom),
+            1 => Some(Self::TopRight),
+            2 => Some(Self::Left),
+            3 => Some(Self::Right),
+            4 => Some(Self::Top),
+            _ => None,
+        }
+    }
+    fn index(self) -> usize {
+        self as usize
+    }
+}
+/// `c:ST_PageSetupOrientation` — Printed Page Orientation.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum PageSetupOrientationValues {
+    /// `default`
+    Default,
+    /// `portrait`
+    Portrait,
+    /// `landscape`
+    Landscape,
+}
+impl ooxml_core::EnumType for PageSetupOrientationValues {
+    const VALUES: &'static [&'static str] = &["default", "portrait", "landscape"];
+    fn from_index(i: usize) -> Option<Self> {
+        match i {
+            0 => Some(Self::Default),
+            1 => Some(Self::Portrait),
+            2 => Some(Self::Landscape),
+            _ => None,
+        }
+    }
+    fn index(self) -> usize {
+        self as usize
+    }
+}
+/// `c:ST_ScatterStyle` — Scatter Style.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum ScatterStyleValues {
+    /// `line`
+    Line,
+    /// `lineMarker`
+    LineMarker,
+    /// `marker`
+    Marker,
+    /// `smooth`
+    Smooth,
+    /// `smoothMarker`
+    SmoothMarker,
+}
+impl ooxml_core::EnumType for ScatterStyleValues {
+    const VALUES: &'static [&'static str] = &[
+        "line",
+        "lineMarker",
+        "marker",
+        "smooth",
+        "smoothMarker",
+    ];
+    fn from_index(i: usize) -> Option<Self> {
+        match i {
+            0 => Some(Self::Line),
+            1 => Some(Self::LineMarker),
+            2 => Some(Self::Marker),
+            3 => Some(Self::Smooth),
+            4 => Some(Self::SmoothMarker),
+            _ => None,
+        }
+    }
+    fn index(self) -> usize {
+        self as usize
+    }
+}
+/// `c:ST_MarkerStyle` — Marker Style.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum MarkerStyleValues {
+    /// `auto`
+    Auto,
+    /// `circle`
+    Circle,
+    /// `dash`
+    Dash,
+    /// `diamond`
+    Diamond,
+    /// `dot`
+    Dot,
+    /// `none`
+    None,
+    /// `picture`
+    Picture,
+    /// `plus`
+    Plus,
+    /// `square`
+    Square,
+    /// `star`
+    Star,
+    /// `triangle`
+    Triangle,
+    /// `x`
+    X,
+}
+impl ooxml_core::EnumType for MarkerStyleValues {
+    const VALUES: &'static [&'static str] = &[
+        "auto",
+        "circle",
+        "dash",
+        "diamond",
+        "dot",
+        "none",
+        "picture",
+        "plus",
+        "square",
+        "star",
+        "triangle",
+        "x",
+    ];
+    fn from_index(i: usize) -> Option<Self> {
+        match i {
+            0 => Some(Self::Auto),
+            1 => Some(Self::Circle),
+            2 => Some(Self::Dash),
+            3 => Some(Self::Diamond),
+            4 => Some(Self::Dot),
+            5 => Some(Self::None),
+            6 => Some(Self::Picture),
+            7 => Some(Self::Plus),
+            8 => Some(Self::Square),
+            9 => Some(Self::Star),
+            10 => Some(Self::Triangle),
+            11 => Some(Self::X),
             _ => None,
         }
     }
@@ -3422,6 +3801,145 @@ impl<'a> BlipFillViewMut<'a> {
     /// Removes the first `a:stretch` child.
     pub fn remove_stretch(&mut self) -> bool {
         self.0.remove::<Stretch>()
+    }
+}
+/// `a:CT_ChartShapeProperties/c:spPr` — Defines the ChartShapeProperties Class.
+#[derive(Debug)]
+pub enum ChartShapeProperties {}
+impl ChartShapeProperties {
+    /// `bwMode`
+    pub const ATTR_BW_MODE: ooxml_core::QName = ooxml_core::QName::new("", "bwMode");
+}
+impl ooxml_core::ElementSpec for ChartShapeProperties {
+    const QNAME: ooxml_core::QName = ooxml_core::QName::new(NS_C, "spPr");
+    const SDK_NAME: &'static str = "a:CT_ChartShapeProperties/c:spPr";
+    const ATTRS: &'static [ooxml_core::AttrSpec] = &[
+        ooxml_core::AttrSpec {
+            name: ChartShapeProperties::ATTR_BW_MODE,
+            ty: ooxml_core::SimpleType::Enum(
+                <BlackWhiteModeValues as ooxml_core::EnumType>::VALUES,
+            ),
+            default: None,
+        },
+    ];
+    const CONTENT: ooxml_core::Content = ooxml_core::Content::Slots(
+        &[
+            ooxml_core::Slot {
+                names: &[ooxml_core::QName::new(NS_A, "xfrm")],
+                wildcard: None,
+                max_each: Some(1),
+                max_total: Some(1),
+            },
+            ooxml_core::Slot {
+                names: &[
+                    ooxml_core::QName::new(NS_A, "custGeom"),
+                    ooxml_core::QName::new(NS_A, "prstGeom"),
+                ],
+                wildcard: None,
+                max_each: Some(1),
+                max_total: Some(1),
+            },
+            ooxml_core::Slot {
+                names: &[
+                    ooxml_core::QName::new(NS_A, "noFill"),
+                    ooxml_core::QName::new(NS_A, "solidFill"),
+                    ooxml_core::QName::new(NS_A, "gradFill"),
+                    ooxml_core::QName::new(NS_A, "blipFill"),
+                    ooxml_core::QName::new(NS_A, "pattFill"),
+                ],
+                wildcard: None,
+                max_each: Some(1),
+                max_total: Some(1),
+            },
+            ooxml_core::Slot {
+                names: &[ooxml_core::QName::new(NS_A, "ln")],
+                wildcard: None,
+                max_each: Some(1),
+                max_total: Some(1),
+            },
+            ooxml_core::Slot {
+                names: &[
+                    ooxml_core::QName::new(NS_A, "effectLst"),
+                    ooxml_core::QName::new(NS_A, "effectDag"),
+                ],
+                wildcard: None,
+                max_each: Some(1),
+                max_total: Some(1),
+            },
+            ooxml_core::Slot {
+                names: &[ooxml_core::QName::new(NS_A, "scene3d")],
+                wildcard: None,
+                max_each: Some(1),
+                max_total: Some(1),
+            },
+            ooxml_core::Slot {
+                names: &[ooxml_core::QName::new(NS_A, "sp3d")],
+                wildcard: None,
+                max_each: Some(1),
+                max_total: Some(1),
+            },
+            ooxml_core::Slot {
+                names: &[ooxml_core::QName::new(NS_A, "extLst")],
+                wildcard: None,
+                max_each: Some(1),
+                max_total: Some(1),
+            },
+        ],
+    );
+}
+impl ooxml_core::ChildOf<ChartShapeProperties> for CustomGeometry {}
+impl ooxml_core::ChildOf<ChartShapeProperties> for GradientFill {}
+impl ooxml_core::ChildOf<ChartShapeProperties> for Outline {}
+impl ooxml_core::ChildOf<ChartShapeProperties> for NoFill {}
+impl ooxml_core::ChildOf<ChartShapeProperties> for ExtensionList {}
+impl ooxml_core::ChildOf<ChartShapeProperties> for PresetGeometry {}
+impl ooxml_core::ChildOf<ChartShapeProperties> for SolidFill {}
+impl ooxml_core::ChildOf<ChartShapeProperties> for Transform2D {}
+/// Read-only view of [`ChartShapeProperties`].
+#[derive(Clone, Debug)]
+pub struct ChartShapePropertiesView<'a>(pub ooxml_core::Lens<'a, ChartShapeProperties>);
+impl<'a> ChartShapePropertiesView<'a> {
+    /// `bwMode` — Black and White Mode
+    pub fn black_white_mode(
+        &self,
+    ) -> Option<ooxml_core::EnumValue<'a, BlackWhiteModeValues>> {
+        self.0.attr_enum(ChartShapeProperties::ATTR_BW_MODE)
+    }
+    /// First `a:custGeom` child.
+    pub fn custom_geometry(&self) -> Option<CustomGeometryView<'a>> {
+        self.0.child::<CustomGeometry>().map(CustomGeometryView)
+    }
+    /// First `a:gradFill` child.
+    pub fn gradient_fill(&self) -> Option<GradientFillView<'a>> {
+        self.0.child::<GradientFill>().map(GradientFillView)
+    }
+    /// First `a:ln` child.
+    pub fn outline(&self) -> Option<OutlineView<'a>> {
+        self.0.child::<Outline>().map(OutlineView)
+    }
+    /// First `a:noFill` child.
+    pub fn no_fill(&self) -> Option<NoFillView<'a>> {
+        self.0.child::<NoFill>().map(NoFillView)
+    }
+    /// First `a:extLst` child.
+    pub fn extension_list(&self) -> Option<ExtensionListView<'a>> {
+        self.0.child::<ExtensionList>().map(ExtensionListView)
+    }
+    /// First `a:prstGeom` child.
+    pub fn preset_geometry(&self) -> Option<PresetGeometryView<'a>> {
+        self.0.child::<PresetGeometry>().map(PresetGeometryView)
+    }
+    /// First `a:solidFill` child.
+    pub fn solid_fill(&self) -> Option<SolidFillView<'a>> {
+        self.0.child::<SolidFill>().map(SolidFillView)
+    }
+    /// First `a:xfrm` child.
+    pub fn transform2_d(&self) -> Option<Transform2DView<'a>> {
+        self.0.child::<Transform2D>().map(Transform2DView)
+    }
+    /// The underlying raw node.
+    pub fn raw(&self) -> &'a ooxml_core::RawNode {
+        self.0.raw()
     }
 }
 /// `a:CT_Color/a:buClr` — Color Specified.
@@ -7144,6 +7662,8 @@ impl ooxml_core::ChildOf<GraphicData> for Table {}
 impl ooxml_core::ChildOf<GraphicData> for TableStyleList {}
 impl ooxml_core::ChildOf<GraphicData> for HyperlinkColor {}
 impl ooxml_core::ChildOf<GraphicData> for SVGBlip {}
+impl ooxml_core::ChildOf<GraphicData> for ChartSpace {}
+impl ooxml_core::ChildOf<GraphicData> for ChartReference {}
 impl ooxml_core::ChildOf<GraphicData> for DgmDataModelRoot {}
 impl ooxml_core::ChildOf<GraphicData> for DspDrawing {}
 #[cfg(all(feature = "dml", feature = "pml"))]
@@ -7252,6 +7772,14 @@ impl<'a> GraphicDataView<'a> {
     /// `asvg:svgBlip` children in document order.
     pub fn svg_blip_iter(&self) -> impl Iterator<Item = SVGBlipView<'a>> {
         self.0.children::<SVGBlip>().map(SVGBlipView)
+    }
+    /// `c:chartSpace` children in document order.
+    pub fn chart_space_iter(&self) -> impl Iterator<Item = ChartSpaceView<'a>> {
+        self.0.children::<ChartSpace>().map(ChartSpaceView)
+    }
+    /// `c:chart` children in document order.
+    pub fn chart_reference_iter(&self) -> impl Iterator<Item = ChartReferenceView<'a>> {
+        self.0.children::<ChartReference>().map(ChartReferenceView)
     }
     /// `dgm:dataModel` children in document order.
     pub fn data_model_root_iter(
@@ -11591,6 +12119,51 @@ impl<'a> NoFillViewMut<'a> {
     /// Read-only view of the same node.
     pub fn as_view(&self) -> NoFillView<'_> {
         NoFillView(self.0.as_lens())
+    }
+}
+/// `a:CT_NonVisualGraphicFrameProperties/xdr:cNvGraphicFramePr` — Non-Visual Graphic Frame Drawing Properties.
+#[derive(Debug)]
+pub enum NonVisualGraphicFrameDrawingProperties {}
+impl ooxml_core::ElementSpec for NonVisualGraphicFrameDrawingProperties {
+    const QNAME: ooxml_core::QName = ooxml_core::QName::new(NS_XDR, "cNvGraphicFramePr");
+    const SDK_NAME: &'static str = "a:CT_NonVisualGraphicFrameProperties/xdr:cNvGraphicFramePr";
+    const ATTRS: &'static [ooxml_core::AttrSpec] = &[];
+    const CONTENT: ooxml_core::Content = ooxml_core::Content::Slots(
+        &[
+            ooxml_core::Slot {
+                names: &[ooxml_core::QName::new(NS_A, "graphicFrameLocks")],
+                wildcard: None,
+                max_each: Some(1),
+                max_total: Some(1),
+            },
+            ooxml_core::Slot {
+                names: &[ooxml_core::QName::new(NS_A, "extLst")],
+                wildcard: None,
+                max_each: Some(1),
+                max_total: Some(1),
+            },
+        ],
+    );
+}
+impl ooxml_core::ChildOf<NonVisualGraphicFrameDrawingProperties> for GraphicFrameLocks {}
+impl ooxml_core::ChildOf<NonVisualGraphicFrameDrawingProperties> for ExtensionList {}
+/// Read-only view of [`NonVisualGraphicFrameDrawingProperties`].
+#[derive(Clone, Debug)]
+pub struct NonVisualGraphicFrameDrawingPropertiesView<'a>(
+    pub ooxml_core::Lens<'a, NonVisualGraphicFrameDrawingProperties>,
+);
+impl<'a> NonVisualGraphicFrameDrawingPropertiesView<'a> {
+    /// First `a:graphicFrameLocks` child.
+    pub fn graphic_frame_locks(&self) -> Option<GraphicFrameLocksView<'a>> {
+        self.0.child::<GraphicFrameLocks>().map(GraphicFrameLocksView)
+    }
+    /// First `a:extLst` child.
+    pub fn extension_list(&self) -> Option<ExtensionListView<'a>> {
+        self.0.child::<ExtensionList>().map(ExtensionListView)
+    }
+    /// The underlying raw node.
+    pub fn raw(&self) -> &'a ooxml_core::RawNode {
+        self.0.raw()
     }
 }
 /// `a:CT_NonVisualPictureProperties/xdr:cNvPicPr` — Non-Visual Picture Drawing Properties.
@@ -32836,6 +33409,95 @@ impl<'a> Transform2DViewMut<'a> {
         self.0.remove::<Extents>()
     }
 }
+/// `a:CT_Transform2D/xdr:xfrm` — 2D Transform for Graphic Frames.
+#[derive(Debug)]
+pub enum Transform {}
+impl Transform {
+    /// `rot`
+    pub const ATTR_ROT: ooxml_core::QName = ooxml_core::QName::new("", "rot");
+    /// `flipH`
+    pub const ATTR_FLIP_H: ooxml_core::QName = ooxml_core::QName::new("", "flipH");
+    /// `flipV`
+    pub const ATTR_FLIP_V: ooxml_core::QName = ooxml_core::QName::new("", "flipV");
+}
+impl ooxml_core::ElementSpec for Transform {
+    const QNAME: ooxml_core::QName = ooxml_core::QName::new(NS_XDR, "xfrm");
+    const SDK_NAME: &'static str = "a:CT_Transform2D/xdr:xfrm";
+    const ATTRS: &'static [ooxml_core::AttrSpec] = &[
+        ooxml_core::AttrSpec {
+            name: Transform::ATTR_ROT,
+            ty: ooxml_core::SimpleType::Int32,
+            default: Some("0"),
+        },
+        ooxml_core::AttrSpec {
+            name: Transform::ATTR_FLIP_H,
+            ty: ooxml_core::SimpleType::Boolean,
+            default: Some("false"),
+        },
+        ooxml_core::AttrSpec {
+            name: Transform::ATTR_FLIP_V,
+            ty: ooxml_core::SimpleType::Boolean,
+            default: Some("false"),
+        },
+    ];
+    const CONTENT: ooxml_core::Content = ooxml_core::Content::Slots(
+        &[
+            ooxml_core::Slot {
+                names: &[ooxml_core::QName::new(NS_A, "off")],
+                wildcard: None,
+                max_each: Some(1),
+                max_total: Some(1),
+            },
+            ooxml_core::Slot {
+                names: &[ooxml_core::QName::new(NS_A, "ext")],
+                wildcard: None,
+                max_each: Some(1),
+                max_total: Some(1),
+            },
+        ],
+    );
+}
+impl ooxml_core::ChildOf<Transform> for Offset {}
+impl ooxml_core::ChildOf<Transform> for Extents {}
+/// Read-only view of [`Transform`].
+#[derive(Clone, Debug)]
+pub struct TransformView<'a>(pub ooxml_core::Lens<'a, Transform>);
+impl<'a> TransformView<'a> {
+    /// `rot` — Rotation (default `0`)
+    pub fn rotation(&self) -> Result<i32, ooxml_core::AttrError> {
+        self.0.attr_parsed_or(Transform::ATTR_ROT, "0", ooxml_core::value::parse_i32)
+    }
+    /// `flipH` — Horizontal Flip (default `false`)
+    pub fn horizontal_flip(&self) -> Result<bool, ooxml_core::AttrError> {
+        self.0
+            .attr_parsed_or(
+                Transform::ATTR_FLIP_H,
+                "false",
+                ooxml_core::value::parse_bool,
+            )
+    }
+    /// `flipV` — Vertical Flip (default `false`)
+    pub fn vertical_flip(&self) -> Result<bool, ooxml_core::AttrError> {
+        self.0
+            .attr_parsed_or(
+                Transform::ATTR_FLIP_V,
+                "false",
+                ooxml_core::value::parse_bool,
+            )
+    }
+    /// First `a:off` child.
+    pub fn offset(&self) -> Option<OffsetView<'a>> {
+        self.0.child::<Offset>().map(OffsetView)
+    }
+    /// First `a:ext` child.
+    pub fn extents(&self) -> Option<ExtentsView<'a>> {
+        self.0.child::<Extents>().map(ExtentsView)
+    }
+    /// The underlying raw node.
+    pub fn raw(&self) -> &'a ooxml_core::RawNode {
+        self.0.raw()
+    }
+}
 /// `a:ST_Guid/a:tableStyleId` — Table Style ID.
 #[derive(Debug)]
 pub enum TableStyleId {}
@@ -32990,6 +33652,4476 @@ impl<'a> SVGBlipViewMut<'a> {
     /// Removes `r:link`.
     pub fn remove_link(&mut self) -> Result<bool, ooxml_core::Error> {
         self.0.remove_attr(SVGBlip::ATTR_R_LINK)
+    }
+}
+/// `c:CT_AreaChart/c:areaChart` — Area Charts.
+#[derive(Debug)]
+pub enum AreaChart {}
+impl ooxml_core::ElementSpec for AreaChart {
+    const QNAME: ooxml_core::QName = ooxml_core::QName::new(NS_C, "areaChart");
+    const SDK_NAME: &'static str = "c:CT_AreaChart/c:areaChart";
+    const ATTRS: &'static [ooxml_core::AttrSpec] = &[];
+    const CONTENT: ooxml_core::Content = ooxml_core::Content::Slots(
+        &[
+            ooxml_core::Slot {
+                names: &[ooxml_core::QName::new(NS_C, "grouping")],
+                wildcard: None,
+                max_each: Some(1),
+                max_total: Some(1),
+            },
+            ooxml_core::Slot {
+                names: &[ooxml_core::QName::new(NS_C, "varyColors")],
+                wildcard: None,
+                max_each: Some(1),
+                max_total: Some(1),
+            },
+            ooxml_core::Slot {
+                names: &[ooxml_core::QName::new(NS_C, "ser")],
+                wildcard: None,
+                max_each: None,
+                max_total: None,
+            },
+            ooxml_core::Slot {
+                names: &[ooxml_core::QName::new(NS_C, "dLbls")],
+                wildcard: None,
+                max_each: Some(1),
+                max_total: Some(1),
+            },
+            ooxml_core::Slot {
+                names: &[ooxml_core::QName::new(NS_C, "dropLines")],
+                wildcard: None,
+                max_each: Some(1),
+                max_total: Some(1),
+            },
+            ooxml_core::Slot {
+                names: &[ooxml_core::QName::new(NS_C, "axId")],
+                wildcard: None,
+                max_each: Some(2),
+                max_total: Some(2),
+            },
+            ooxml_core::Slot {
+                names: &[ooxml_core::QName::new(NS_C, "extLst")],
+                wildcard: None,
+                max_each: Some(1),
+                max_total: Some(1),
+            },
+        ],
+    );
+}
+impl ooxml_core::ChildOf<AreaChart> for AreaChartSeries {}
+impl ooxml_core::ChildOf<AreaChart> for VaryColors {}
+impl ooxml_core::ChildOf<AreaChart> for DataLabels {}
+impl ooxml_core::ChildOf<AreaChart> for Grouping {}
+impl ooxml_core::ChildOf<AreaChart> for AxisId {}
+/// Read-only view of [`AreaChart`].
+#[derive(Clone, Debug)]
+pub struct AreaChartView<'a>(pub ooxml_core::Lens<'a, AreaChart>);
+impl<'a> AreaChartView<'a> {
+    /// `c:ser` children in document order.
+    pub fn area_chart_series_iter(
+        &self,
+    ) -> impl Iterator<Item = AreaChartSeriesView<'a>> {
+        self.0.children::<AreaChartSeries>().map(AreaChartSeriesView)
+    }
+    /// First `c:varyColors` child.
+    pub fn vary_colors(&self) -> Option<VaryColorsView<'a>> {
+        self.0.child::<VaryColors>().map(VaryColorsView)
+    }
+    /// First `c:dLbls` child.
+    pub fn data_labels(&self) -> Option<DataLabelsView<'a>> {
+        self.0.child::<DataLabels>().map(DataLabelsView)
+    }
+    /// First `c:grouping` child.
+    pub fn grouping(&self) -> Option<GroupingView<'a>> {
+        self.0.child::<Grouping>().map(GroupingView)
+    }
+    /// `c:axId` children in document order.
+    pub fn axis_id_iter(&self) -> impl Iterator<Item = AxisIdView<'a>> {
+        self.0.children::<AxisId>().map(AxisIdView)
+    }
+    /// The underlying raw node.
+    pub fn raw(&self) -> &'a ooxml_core::RawNode {
+        self.0.raw()
+    }
+}
+/// `c:CT_AreaSer/c:ser` — Area Chart Series.
+#[derive(Debug)]
+pub enum AreaChartSeries {}
+impl ooxml_core::ElementSpec for AreaChartSeries {
+    const QNAME: ooxml_core::QName = ooxml_core::QName::new(NS_C, "ser");
+    const SDK_NAME: &'static str = "c:CT_AreaSer/c:ser";
+    const ATTRS: &'static [ooxml_core::AttrSpec] = &[];
+    const CONTENT: ooxml_core::Content = ooxml_core::Content::Slots(
+        &[
+            ooxml_core::Slot {
+                names: &[ooxml_core::QName::new(NS_C, "idx")],
+                wildcard: None,
+                max_each: Some(1),
+                max_total: Some(1),
+            },
+            ooxml_core::Slot {
+                names: &[ooxml_core::QName::new(NS_C, "order")],
+                wildcard: None,
+                max_each: Some(1),
+                max_total: Some(1),
+            },
+            ooxml_core::Slot {
+                names: &[ooxml_core::QName::new(NS_C, "tx")],
+                wildcard: None,
+                max_each: Some(1),
+                max_total: Some(1),
+            },
+            ooxml_core::Slot {
+                names: &[ooxml_core::QName::new(NS_C, "spPr")],
+                wildcard: None,
+                max_each: Some(1),
+                max_total: Some(1),
+            },
+            ooxml_core::Slot {
+                names: &[ooxml_core::QName::new(NS_C, "pictureOptions")],
+                wildcard: None,
+                max_each: Some(1),
+                max_total: Some(1),
+            },
+            ooxml_core::Slot {
+                names: &[ooxml_core::QName::new(NS_C, "dPt")],
+                wildcard: None,
+                max_each: None,
+                max_total: None,
+            },
+            ooxml_core::Slot {
+                names: &[ooxml_core::QName::new(NS_C, "dLbls")],
+                wildcard: None,
+                max_each: Some(1),
+                max_total: Some(1),
+            },
+            ooxml_core::Slot {
+                names: &[ooxml_core::QName::new(NS_C, "trendline")],
+                wildcard: None,
+                max_each: None,
+                max_total: None,
+            },
+            ooxml_core::Slot {
+                names: &[ooxml_core::QName::new(NS_C, "errBars")],
+                wildcard: None,
+                max_each: Some(2),
+                max_total: Some(2),
+            },
+            ooxml_core::Slot {
+                names: &[ooxml_core::QName::new(NS_C, "cat")],
+                wildcard: None,
+                max_each: Some(1),
+                max_total: Some(1),
+            },
+            ooxml_core::Slot {
+                names: &[ooxml_core::QName::new(NS_C, "val")],
+                wildcard: None,
+                max_each: Some(1),
+                max_total: Some(1),
+            },
+            ooxml_core::Slot {
+                names: &[ooxml_core::QName::new(NS_C, "extLst")],
+                wildcard: None,
+                max_each: Some(1),
+                max_total: Some(1),
+            },
+        ],
+    );
+}
+impl ooxml_core::ChildOf<AreaChartSeries> for ChartShapeProperties {}
+impl ooxml_core::ChildOf<AreaChartSeries> for CategoryAxisData {}
+impl ooxml_core::ChildOf<AreaChartSeries> for DataLabels {}
+impl ooxml_core::ChildOf<AreaChartSeries> for Values {}
+impl ooxml_core::ChildOf<AreaChartSeries> for SeriesText {}
+impl ooxml_core::ChildOf<AreaChartSeries> for Index {}
+impl ooxml_core::ChildOf<AreaChartSeries> for Order {}
+/// Read-only view of [`AreaChartSeries`].
+#[derive(Clone, Debug)]
+pub struct AreaChartSeriesView<'a>(pub ooxml_core::Lens<'a, AreaChartSeries>);
+impl<'a> AreaChartSeriesView<'a> {
+    /// First `c:spPr` child.
+    pub fn chart_shape_properties(&self) -> Option<ChartShapePropertiesView<'a>> {
+        self.0.child::<ChartShapeProperties>().map(ChartShapePropertiesView)
+    }
+    /// First `c:cat` child.
+    pub fn category_axis_data(&self) -> Option<CategoryAxisDataView<'a>> {
+        self.0.child::<CategoryAxisData>().map(CategoryAxisDataView)
+    }
+    /// First `c:dLbls` child.
+    pub fn data_labels(&self) -> Option<DataLabelsView<'a>> {
+        self.0.child::<DataLabels>().map(DataLabelsView)
+    }
+    /// First `c:val` child.
+    pub fn values(&self) -> Option<ValuesView<'a>> {
+        self.0.child::<Values>().map(ValuesView)
+    }
+    /// First `c:tx` child.
+    pub fn series_text(&self) -> Option<SeriesTextView<'a>> {
+        self.0.child::<SeriesText>().map(SeriesTextView)
+    }
+    /// First `c:idx` child.
+    pub fn index(&self) -> Option<IndexView<'a>> {
+        self.0.child::<Index>().map(IndexView)
+    }
+    /// First `c:order` child.
+    pub fn order(&self) -> Option<OrderView<'a>> {
+        self.0.child::<Order>().map(OrderView)
+    }
+    /// The underlying raw node.
+    pub fn raw(&self) -> &'a ooxml_core::RawNode {
+        self.0.raw()
+    }
+}
+/// `c:CT_AxDataSource/c:cat` — Defines the CategoryAxisData Class.
+#[derive(Debug)]
+pub enum CategoryAxisData {}
+impl ooxml_core::ElementSpec for CategoryAxisData {
+    const QNAME: ooxml_core::QName = ooxml_core::QName::new(NS_C, "cat");
+    const SDK_NAME: &'static str = "c:CT_AxDataSource/c:cat";
+    const ATTRS: &'static [ooxml_core::AttrSpec] = &[];
+    const CONTENT: ooxml_core::Content = ooxml_core::Content::Slots(
+        &[
+            ooxml_core::Slot {
+                names: &[
+                    ooxml_core::QName::new(NS_C, "multiLvlStrRef"),
+                    ooxml_core::QName::new(NS_C, "numRef"),
+                    ooxml_core::QName::new(NS_C, "numLit"),
+                    ooxml_core::QName::new(NS_C, "strRef"),
+                    ooxml_core::QName::new(NS_C, "strLit"),
+                ],
+                wildcard: None,
+                max_each: Some(1),
+                max_total: Some(1),
+            },
+        ],
+    );
+}
+impl ooxml_core::ChildOf<CategoryAxisData> for NumberReference {}
+impl ooxml_core::ChildOf<CategoryAxisData> for StringReference {}
+/// Read-only view of [`CategoryAxisData`].
+#[derive(Clone, Debug)]
+pub struct CategoryAxisDataView<'a>(pub ooxml_core::Lens<'a, CategoryAxisData>);
+impl<'a> CategoryAxisDataView<'a> {
+    /// First `c:numRef` child.
+    pub fn number_reference(&self) -> Option<NumberReferenceView<'a>> {
+        self.0.child::<NumberReference>().map(NumberReferenceView)
+    }
+    /// First `c:strRef` child.
+    pub fn string_reference(&self) -> Option<StringReferenceView<'a>> {
+        self.0.child::<StringReference>().map(StringReferenceView)
+    }
+    /// The underlying raw node.
+    pub fn raw(&self) -> &'a ooxml_core::RawNode {
+        self.0.raw()
+    }
+}
+/// `c:CT_AxDataSource/c:xVal` — Defines the XValues Class.
+#[derive(Debug)]
+pub enum XValues {}
+impl ooxml_core::ElementSpec for XValues {
+    const QNAME: ooxml_core::QName = ooxml_core::QName::new(NS_C, "xVal");
+    const SDK_NAME: &'static str = "c:CT_AxDataSource/c:xVal";
+    const ATTRS: &'static [ooxml_core::AttrSpec] = &[];
+    const CONTENT: ooxml_core::Content = ooxml_core::Content::Slots(
+        &[
+            ooxml_core::Slot {
+                names: &[
+                    ooxml_core::QName::new(NS_C, "multiLvlStrRef"),
+                    ooxml_core::QName::new(NS_C, "numRef"),
+                    ooxml_core::QName::new(NS_C, "numLit"),
+                    ooxml_core::QName::new(NS_C, "strRef"),
+                    ooxml_core::QName::new(NS_C, "strLit"),
+                ],
+                wildcard: None,
+                max_each: Some(1),
+                max_total: Some(1),
+            },
+        ],
+    );
+}
+impl ooxml_core::ChildOf<XValues> for NumberReference {}
+impl ooxml_core::ChildOf<XValues> for StringReference {}
+/// Read-only view of [`XValues`].
+#[derive(Clone, Debug)]
+pub struct XValuesView<'a>(pub ooxml_core::Lens<'a, XValues>);
+impl<'a> XValuesView<'a> {
+    /// First `c:numRef` child.
+    pub fn number_reference(&self) -> Option<NumberReferenceView<'a>> {
+        self.0.child::<NumberReference>().map(NumberReferenceView)
+    }
+    /// First `c:strRef` child.
+    pub fn string_reference(&self) -> Option<StringReferenceView<'a>> {
+        self.0.child::<StringReference>().map(StringReferenceView)
+    }
+    /// The underlying raw node.
+    pub fn raw(&self) -> &'a ooxml_core::RawNode {
+        self.0.raw()
+    }
+}
+/// `c:CT_AxPos/c:axPos` — Axis Position.
+#[derive(Debug)]
+pub enum AxisPosition {}
+impl AxisPosition {
+    /// `val`
+    pub const ATTR_VAL: ooxml_core::QName = ooxml_core::QName::new("", "val");
+}
+impl ooxml_core::ElementSpec for AxisPosition {
+    const QNAME: ooxml_core::QName = ooxml_core::QName::new(NS_C, "axPos");
+    const SDK_NAME: &'static str = "c:CT_AxPos/c:axPos";
+    const ATTRS: &'static [ooxml_core::AttrSpec] = &[
+        ooxml_core::AttrSpec {
+            name: AxisPosition::ATTR_VAL,
+            ty: ooxml_core::SimpleType::Enum(
+                <AxisPositionValues as ooxml_core::EnumType>::VALUES,
+            ),
+            default: None,
+        },
+    ];
+    const CONTENT: ooxml_core::Content = ooxml_core::Content::Empty;
+}
+/// Read-only view of [`AxisPosition`].
+#[derive(Clone, Debug)]
+pub struct AxisPositionView<'a>(pub ooxml_core::Lens<'a, AxisPosition>);
+impl<'a> AxisPositionView<'a> {
+    /// `val` — Axis Position Value
+    pub fn val(&self) -> Option<ooxml_core::EnumValue<'a, AxisPositionValues>> {
+        self.0.attr_enum(AxisPosition::ATTR_VAL)
+    }
+    /// The underlying raw node.
+    pub fn raw(&self) -> &'a ooxml_core::RawNode {
+        self.0.raw()
+    }
+}
+/// `c:CT_BarChart/c:barChart` — Bar Charts.
+#[derive(Debug)]
+pub enum BarChart {}
+impl ooxml_core::ElementSpec for BarChart {
+    const QNAME: ooxml_core::QName = ooxml_core::QName::new(NS_C, "barChart");
+    const SDK_NAME: &'static str = "c:CT_BarChart/c:barChart";
+    const ATTRS: &'static [ooxml_core::AttrSpec] = &[];
+    const CONTENT: ooxml_core::Content = ooxml_core::Content::Slots(
+        &[
+            ooxml_core::Slot {
+                names: &[ooxml_core::QName::new(NS_C, "barDir")],
+                wildcard: None,
+                max_each: Some(1),
+                max_total: Some(1),
+            },
+            ooxml_core::Slot {
+                names: &[ooxml_core::QName::new(NS_C, "grouping")],
+                wildcard: None,
+                max_each: Some(1),
+                max_total: Some(1),
+            },
+            ooxml_core::Slot {
+                names: &[ooxml_core::QName::new(NS_C, "varyColors")],
+                wildcard: None,
+                max_each: Some(1),
+                max_total: Some(1),
+            },
+            ooxml_core::Slot {
+                names: &[ooxml_core::QName::new(NS_C, "ser")],
+                wildcard: None,
+                max_each: None,
+                max_total: None,
+            },
+            ooxml_core::Slot {
+                names: &[ooxml_core::QName::new(NS_C, "dLbls")],
+                wildcard: None,
+                max_each: Some(1),
+                max_total: Some(1),
+            },
+            ooxml_core::Slot {
+                names: &[ooxml_core::QName::new(NS_C, "gapWidth")],
+                wildcard: None,
+                max_each: Some(1),
+                max_total: Some(1),
+            },
+            ooxml_core::Slot {
+                names: &[ooxml_core::QName::new(NS_C, "overlap")],
+                wildcard: None,
+                max_each: Some(1),
+                max_total: Some(1),
+            },
+            ooxml_core::Slot {
+                names: &[ooxml_core::QName::new(NS_C, "serLines")],
+                wildcard: None,
+                max_each: None,
+                max_total: None,
+            },
+            ooxml_core::Slot {
+                names: &[ooxml_core::QName::new(NS_C, "axId")],
+                wildcard: None,
+                max_each: Some(2),
+                max_total: Some(2),
+            },
+            ooxml_core::Slot {
+                names: &[ooxml_core::QName::new(NS_C, "extLst")],
+                wildcard: None,
+                max_each: Some(1),
+                max_total: Some(1),
+            },
+        ],
+    );
+}
+impl ooxml_core::ChildOf<BarChart> for BarDirection {}
+impl ooxml_core::ChildOf<BarChart> for BarGrouping {}
+impl ooxml_core::ChildOf<BarChart> for BarChartSeries {}
+impl ooxml_core::ChildOf<BarChart> for VaryColors {}
+impl ooxml_core::ChildOf<BarChart> for DataLabels {}
+impl ooxml_core::ChildOf<BarChart> for Overlap {}
+impl ooxml_core::ChildOf<BarChart> for AxisId {}
+/// Read-only view of [`BarChart`].
+#[derive(Clone, Debug)]
+pub struct BarChartView<'a>(pub ooxml_core::Lens<'a, BarChart>);
+impl<'a> BarChartView<'a> {
+    /// First `c:barDir` child.
+    pub fn bar_direction(&self) -> Option<BarDirectionView<'a>> {
+        self.0.child::<BarDirection>().map(BarDirectionView)
+    }
+    /// First `c:grouping` child.
+    pub fn bar_grouping(&self) -> Option<BarGroupingView<'a>> {
+        self.0.child::<BarGrouping>().map(BarGroupingView)
+    }
+    /// `c:ser` children in document order.
+    pub fn bar_chart_series_iter(&self) -> impl Iterator<Item = BarChartSeriesView<'a>> {
+        self.0.children::<BarChartSeries>().map(BarChartSeriesView)
+    }
+    /// First `c:varyColors` child.
+    pub fn vary_colors(&self) -> Option<VaryColorsView<'a>> {
+        self.0.child::<VaryColors>().map(VaryColorsView)
+    }
+    /// First `c:dLbls` child.
+    pub fn data_labels(&self) -> Option<DataLabelsView<'a>> {
+        self.0.child::<DataLabels>().map(DataLabelsView)
+    }
+    /// First `c:overlap` child.
+    pub fn overlap(&self) -> Option<OverlapView<'a>> {
+        self.0.child::<Overlap>().map(OverlapView)
+    }
+    /// `c:axId` children in document order.
+    pub fn axis_id_iter(&self) -> impl Iterator<Item = AxisIdView<'a>> {
+        self.0.children::<AxisId>().map(AxisIdView)
+    }
+    /// The underlying raw node.
+    pub fn raw(&self) -> &'a ooxml_core::RawNode {
+        self.0.raw()
+    }
+}
+/// `c:CT_BarDir/c:barDir` — Bar Direction.
+#[derive(Debug)]
+pub enum BarDirection {}
+impl BarDirection {
+    /// `val`
+    pub const ATTR_VAL: ooxml_core::QName = ooxml_core::QName::new("", "val");
+}
+impl ooxml_core::ElementSpec for BarDirection {
+    const QNAME: ooxml_core::QName = ooxml_core::QName::new(NS_C, "barDir");
+    const SDK_NAME: &'static str = "c:CT_BarDir/c:barDir";
+    const ATTRS: &'static [ooxml_core::AttrSpec] = &[
+        ooxml_core::AttrSpec {
+            name: BarDirection::ATTR_VAL,
+            ty: ooxml_core::SimpleType::Enum(
+                <BarDirectionValues as ooxml_core::EnumType>::VALUES,
+            ),
+            default: Some("col"),
+        },
+    ];
+    const CONTENT: ooxml_core::Content = ooxml_core::Content::Empty;
+}
+/// Read-only view of [`BarDirection`].
+#[derive(Clone, Debug)]
+pub struct BarDirectionView<'a>(pub ooxml_core::Lens<'a, BarDirection>);
+impl<'a> BarDirectionView<'a> {
+    /// `val` — Bar Direction Value (default `col`)
+    pub fn val(&self) -> ooxml_core::EnumValue<'a, BarDirectionValues> {
+        self.0.attr_enum_or(BarDirection::ATTR_VAL, "col")
+    }
+    /// The underlying raw node.
+    pub fn raw(&self) -> &'a ooxml_core::RawNode {
+        self.0.raw()
+    }
+}
+/// `c:CT_BarGrouping/c:grouping` — Bar Grouping.
+#[derive(Debug)]
+pub enum BarGrouping {}
+impl BarGrouping {
+    /// `val`
+    pub const ATTR_VAL: ooxml_core::QName = ooxml_core::QName::new("", "val");
+}
+impl ooxml_core::ElementSpec for BarGrouping {
+    const QNAME: ooxml_core::QName = ooxml_core::QName::new(NS_C, "grouping");
+    const SDK_NAME: &'static str = "c:CT_BarGrouping/c:grouping";
+    const ATTRS: &'static [ooxml_core::AttrSpec] = &[
+        ooxml_core::AttrSpec {
+            name: BarGrouping::ATTR_VAL,
+            ty: ooxml_core::SimpleType::Enum(
+                <BarGroupingValues as ooxml_core::EnumType>::VALUES,
+            ),
+            default: Some("clustered"),
+        },
+    ];
+    const CONTENT: ooxml_core::Content = ooxml_core::Content::Empty;
+}
+/// Read-only view of [`BarGrouping`].
+#[derive(Clone, Debug)]
+pub struct BarGroupingView<'a>(pub ooxml_core::Lens<'a, BarGrouping>);
+impl<'a> BarGroupingView<'a> {
+    /// `val` — Bar Grouping Value (default `clustered`)
+    pub fn val(&self) -> ooxml_core::EnumValue<'a, BarGroupingValues> {
+        self.0.attr_enum_or(BarGrouping::ATTR_VAL, "clustered")
+    }
+    /// The underlying raw node.
+    pub fn raw(&self) -> &'a ooxml_core::RawNode {
+        self.0.raw()
+    }
+}
+/// `c:CT_BarSer/c:ser` — Bar Chart Series.
+#[derive(Debug)]
+pub enum BarChartSeries {}
+impl ooxml_core::ElementSpec for BarChartSeries {
+    const QNAME: ooxml_core::QName = ooxml_core::QName::new(NS_C, "ser");
+    const SDK_NAME: &'static str = "c:CT_BarSer/c:ser";
+    const ATTRS: &'static [ooxml_core::AttrSpec] = &[];
+    const CONTENT: ooxml_core::Content = ooxml_core::Content::Slots(
+        &[
+            ooxml_core::Slot {
+                names: &[ooxml_core::QName::new(NS_C, "idx")],
+                wildcard: None,
+                max_each: Some(1),
+                max_total: Some(1),
+            },
+            ooxml_core::Slot {
+                names: &[ooxml_core::QName::new(NS_C, "order")],
+                wildcard: None,
+                max_each: Some(1),
+                max_total: Some(1),
+            },
+            ooxml_core::Slot {
+                names: &[ooxml_core::QName::new(NS_C, "tx")],
+                wildcard: None,
+                max_each: Some(1),
+                max_total: Some(1),
+            },
+            ooxml_core::Slot {
+                names: &[ooxml_core::QName::new(NS_C, "spPr")],
+                wildcard: None,
+                max_each: Some(1),
+                max_total: Some(1),
+            },
+            ooxml_core::Slot {
+                names: &[ooxml_core::QName::new(NS_C, "invertIfNegative")],
+                wildcard: None,
+                max_each: Some(1),
+                max_total: Some(1),
+            },
+            ooxml_core::Slot {
+                names: &[ooxml_core::QName::new(NS_C, "pictureOptions")],
+                wildcard: None,
+                max_each: Some(1),
+                max_total: Some(1),
+            },
+            ooxml_core::Slot {
+                names: &[ooxml_core::QName::new(NS_C, "dPt")],
+                wildcard: None,
+                max_each: None,
+                max_total: None,
+            },
+            ooxml_core::Slot {
+                names: &[ooxml_core::QName::new(NS_C, "dLbls")],
+                wildcard: None,
+                max_each: Some(1),
+                max_total: Some(1),
+            },
+            ooxml_core::Slot {
+                names: &[ooxml_core::QName::new(NS_C, "trendline")],
+                wildcard: None,
+                max_each: None,
+                max_total: None,
+            },
+            ooxml_core::Slot {
+                names: &[ooxml_core::QName::new(NS_C, "errBars")],
+                wildcard: None,
+                max_each: Some(1),
+                max_total: Some(1),
+            },
+            ooxml_core::Slot {
+                names: &[ooxml_core::QName::new(NS_C, "cat")],
+                wildcard: None,
+                max_each: Some(1),
+                max_total: Some(1),
+            },
+            ooxml_core::Slot {
+                names: &[ooxml_core::QName::new(NS_C, "val")],
+                wildcard: None,
+                max_each: Some(1),
+                max_total: Some(1),
+            },
+            ooxml_core::Slot {
+                names: &[ooxml_core::QName::new(NS_C, "shape")],
+                wildcard: None,
+                max_each: Some(1),
+                max_total: Some(1),
+            },
+            ooxml_core::Slot {
+                names: &[ooxml_core::QName::new(NS_C, "extLst")],
+                wildcard: None,
+                max_each: Some(1),
+                max_total: Some(1),
+            },
+        ],
+    );
+}
+impl ooxml_core::ChildOf<BarChartSeries> for ChartShapeProperties {}
+impl ooxml_core::ChildOf<BarChartSeries> for CategoryAxisData {}
+impl ooxml_core::ChildOf<BarChartSeries> for DataLabels {}
+impl ooxml_core::ChildOf<BarChartSeries> for Values {}
+impl ooxml_core::ChildOf<BarChartSeries> for SeriesText {}
+impl ooxml_core::ChildOf<BarChartSeries> for Index {}
+impl ooxml_core::ChildOf<BarChartSeries> for Order {}
+/// Read-only view of [`BarChartSeries`].
+#[derive(Clone, Debug)]
+pub struct BarChartSeriesView<'a>(pub ooxml_core::Lens<'a, BarChartSeries>);
+impl<'a> BarChartSeriesView<'a> {
+    /// First `c:spPr` child.
+    pub fn chart_shape_properties(&self) -> Option<ChartShapePropertiesView<'a>> {
+        self.0.child::<ChartShapeProperties>().map(ChartShapePropertiesView)
+    }
+    /// First `c:cat` child.
+    pub fn category_axis_data(&self) -> Option<CategoryAxisDataView<'a>> {
+        self.0.child::<CategoryAxisData>().map(CategoryAxisDataView)
+    }
+    /// First `c:dLbls` child.
+    pub fn data_labels(&self) -> Option<DataLabelsView<'a>> {
+        self.0.child::<DataLabels>().map(DataLabelsView)
+    }
+    /// First `c:val` child.
+    pub fn values(&self) -> Option<ValuesView<'a>> {
+        self.0.child::<Values>().map(ValuesView)
+    }
+    /// First `c:tx` child.
+    pub fn series_text(&self) -> Option<SeriesTextView<'a>> {
+        self.0.child::<SeriesText>().map(SeriesTextView)
+    }
+    /// First `c:idx` child.
+    pub fn index(&self) -> Option<IndexView<'a>> {
+        self.0.child::<Index>().map(IndexView)
+    }
+    /// First `c:order` child.
+    pub fn order(&self) -> Option<OrderView<'a>> {
+        self.0.child::<Order>().map(OrderView)
+    }
+    /// The underlying raw node.
+    pub fn raw(&self) -> &'a ooxml_core::RawNode {
+        self.0.raw()
+    }
+}
+/// `c:CT_Boolean/c:auto` — Defines the AutoLabeled Class.
+#[derive(Debug)]
+pub enum AutoLabeled {}
+impl AutoLabeled {
+    /// `val`
+    pub const ATTR_VAL: ooxml_core::QName = ooxml_core::QName::new("", "val");
+}
+impl ooxml_core::ElementSpec for AutoLabeled {
+    const QNAME: ooxml_core::QName = ooxml_core::QName::new(NS_C, "auto");
+    const SDK_NAME: &'static str = "c:CT_Boolean/c:auto";
+    const ATTRS: &'static [ooxml_core::AttrSpec] = &[
+        ooxml_core::AttrSpec {
+            name: AutoLabeled::ATTR_VAL,
+            ty: ooxml_core::SimpleType::Boolean,
+            default: Some("true"),
+        },
+    ];
+    const CONTENT: ooxml_core::Content = ooxml_core::Content::Empty;
+}
+/// Read-only view of [`AutoLabeled`].
+#[derive(Clone, Debug)]
+pub struct AutoLabeledView<'a>(pub ooxml_core::Lens<'a, AutoLabeled>);
+impl<'a> AutoLabeledView<'a> {
+    /// `val` — Boolean Value (default `true`)
+    pub fn val(&self) -> Result<bool, ooxml_core::AttrError> {
+        self.0
+            .attr_parsed_or(AutoLabeled::ATTR_VAL, "true", ooxml_core::value::parse_bool)
+    }
+    /// The underlying raw node.
+    pub fn raw(&self) -> &'a ooxml_core::RawNode {
+        self.0.raw()
+    }
+}
+/// `c:CT_Boolean/c:marker` — Defines the ShowMarker Class.
+#[derive(Debug)]
+pub enum ShowMarker {}
+impl ShowMarker {
+    /// `val`
+    pub const ATTR_VAL: ooxml_core::QName = ooxml_core::QName::new("", "val");
+}
+impl ooxml_core::ElementSpec for ShowMarker {
+    const QNAME: ooxml_core::QName = ooxml_core::QName::new(NS_C, "marker");
+    const SDK_NAME: &'static str = "c:CT_Boolean/c:marker";
+    const ATTRS: &'static [ooxml_core::AttrSpec] = &[
+        ooxml_core::AttrSpec {
+            name: ShowMarker::ATTR_VAL,
+            ty: ooxml_core::SimpleType::Boolean,
+            default: Some("true"),
+        },
+    ];
+    const CONTENT: ooxml_core::Content = ooxml_core::Content::Empty;
+}
+/// Read-only view of [`ShowMarker`].
+#[derive(Clone, Debug)]
+pub struct ShowMarkerView<'a>(pub ooxml_core::Lens<'a, ShowMarker>);
+impl<'a> ShowMarkerView<'a> {
+    /// `val` — Boolean Value (default `true`)
+    pub fn val(&self) -> Result<bool, ooxml_core::AttrError> {
+        self.0
+            .attr_parsed_or(ShowMarker::ATTR_VAL, "true", ooxml_core::value::parse_bool)
+    }
+    /// The underlying raw node.
+    pub fn raw(&self) -> &'a ooxml_core::RawNode {
+        self.0.raw()
+    }
+}
+/// `c:CT_Boolean/c:plotVisOnly` — True if only visible cells are plotted..
+#[derive(Debug)]
+pub enum PlotVisibleOnly {}
+impl PlotVisibleOnly {
+    /// `val`
+    pub const ATTR_VAL: ooxml_core::QName = ooxml_core::QName::new("", "val");
+}
+impl ooxml_core::ElementSpec for PlotVisibleOnly {
+    const QNAME: ooxml_core::QName = ooxml_core::QName::new(NS_C, "plotVisOnly");
+    const SDK_NAME: &'static str = "c:CT_Boolean/c:plotVisOnly";
+    const ATTRS: &'static [ooxml_core::AttrSpec] = &[
+        ooxml_core::AttrSpec {
+            name: PlotVisibleOnly::ATTR_VAL,
+            ty: ooxml_core::SimpleType::Boolean,
+            default: Some("true"),
+        },
+    ];
+    const CONTENT: ooxml_core::Content = ooxml_core::Content::Empty;
+}
+/// Read-only view of [`PlotVisibleOnly`].
+#[derive(Clone, Debug)]
+pub struct PlotVisibleOnlyView<'a>(pub ooxml_core::Lens<'a, PlotVisibleOnly>);
+impl<'a> PlotVisibleOnlyView<'a> {
+    /// `val` — Boolean Value (default `true`)
+    pub fn val(&self) -> Result<bool, ooxml_core::AttrError> {
+        self.0
+            .attr_parsed_or(
+                PlotVisibleOnly::ATTR_VAL,
+                "true",
+                ooxml_core::value::parse_bool,
+            )
+    }
+    /// The underlying raw node.
+    pub fn raw(&self) -> &'a ooxml_core::RawNode {
+        self.0.raw()
+    }
+}
+/// `c:CT_Boolean/c:showCatName` — Show Category Name.
+#[derive(Debug)]
+pub enum ShowCategoryName {}
+impl ShowCategoryName {
+    /// `val`
+    pub const ATTR_VAL: ooxml_core::QName = ooxml_core::QName::new("", "val");
+}
+impl ooxml_core::ElementSpec for ShowCategoryName {
+    const QNAME: ooxml_core::QName = ooxml_core::QName::new(NS_C, "showCatName");
+    const SDK_NAME: &'static str = "c:CT_Boolean/c:showCatName";
+    const ATTRS: &'static [ooxml_core::AttrSpec] = &[
+        ooxml_core::AttrSpec {
+            name: ShowCategoryName::ATTR_VAL,
+            ty: ooxml_core::SimpleType::Boolean,
+            default: Some("true"),
+        },
+    ];
+    const CONTENT: ooxml_core::Content = ooxml_core::Content::Empty;
+}
+/// Read-only view of [`ShowCategoryName`].
+#[derive(Clone, Debug)]
+pub struct ShowCategoryNameView<'a>(pub ooxml_core::Lens<'a, ShowCategoryName>);
+impl<'a> ShowCategoryNameView<'a> {
+    /// `val` — Boolean Value (default `true`)
+    pub fn val(&self) -> Result<bool, ooxml_core::AttrError> {
+        self.0
+            .attr_parsed_or(
+                ShowCategoryName::ATTR_VAL,
+                "true",
+                ooxml_core::value::parse_bool,
+            )
+    }
+    /// The underlying raw node.
+    pub fn raw(&self) -> &'a ooxml_core::RawNode {
+        self.0.raw()
+    }
+}
+/// `c:CT_Boolean/c:showPercent` — Show Percent.
+#[derive(Debug)]
+pub enum ShowPercent {}
+impl ShowPercent {
+    /// `val`
+    pub const ATTR_VAL: ooxml_core::QName = ooxml_core::QName::new("", "val");
+}
+impl ooxml_core::ElementSpec for ShowPercent {
+    const QNAME: ooxml_core::QName = ooxml_core::QName::new(NS_C, "showPercent");
+    const SDK_NAME: &'static str = "c:CT_Boolean/c:showPercent";
+    const ATTRS: &'static [ooxml_core::AttrSpec] = &[
+        ooxml_core::AttrSpec {
+            name: ShowPercent::ATTR_VAL,
+            ty: ooxml_core::SimpleType::Boolean,
+            default: Some("true"),
+        },
+    ];
+    const CONTENT: ooxml_core::Content = ooxml_core::Content::Empty;
+}
+/// Read-only view of [`ShowPercent`].
+#[derive(Clone, Debug)]
+pub struct ShowPercentView<'a>(pub ooxml_core::Lens<'a, ShowPercent>);
+impl<'a> ShowPercentView<'a> {
+    /// `val` — Boolean Value (default `true`)
+    pub fn val(&self) -> Result<bool, ooxml_core::AttrError> {
+        self.0
+            .attr_parsed_or(ShowPercent::ATTR_VAL, "true", ooxml_core::value::parse_bool)
+    }
+    /// The underlying raw node.
+    pub fn raw(&self) -> &'a ooxml_core::RawNode {
+        self.0.raw()
+    }
+}
+/// `c:CT_Boolean/c:showSerName` — Show Series Name.
+#[derive(Debug)]
+pub enum ShowSeriesName {}
+impl ShowSeriesName {
+    /// `val`
+    pub const ATTR_VAL: ooxml_core::QName = ooxml_core::QName::new("", "val");
+}
+impl ooxml_core::ElementSpec for ShowSeriesName {
+    const QNAME: ooxml_core::QName = ooxml_core::QName::new(NS_C, "showSerName");
+    const SDK_NAME: &'static str = "c:CT_Boolean/c:showSerName";
+    const ATTRS: &'static [ooxml_core::AttrSpec] = &[
+        ooxml_core::AttrSpec {
+            name: ShowSeriesName::ATTR_VAL,
+            ty: ooxml_core::SimpleType::Boolean,
+            default: Some("true"),
+        },
+    ];
+    const CONTENT: ooxml_core::Content = ooxml_core::Content::Empty;
+}
+/// Read-only view of [`ShowSeriesName`].
+#[derive(Clone, Debug)]
+pub struct ShowSeriesNameView<'a>(pub ooxml_core::Lens<'a, ShowSeriesName>);
+impl<'a> ShowSeriesNameView<'a> {
+    /// `val` — Boolean Value (default `true`)
+    pub fn val(&self) -> Result<bool, ooxml_core::AttrError> {
+        self.0
+            .attr_parsed_or(
+                ShowSeriesName::ATTR_VAL,
+                "true",
+                ooxml_core::value::parse_bool,
+            )
+    }
+    /// The underlying raw node.
+    pub fn raw(&self) -> &'a ooxml_core::RawNode {
+        self.0.raw()
+    }
+}
+/// `c:CT_Boolean/c:showVal` — Show Value.
+#[derive(Debug)]
+pub enum ShowValue {}
+impl ShowValue {
+    /// `val`
+    pub const ATTR_VAL: ooxml_core::QName = ooxml_core::QName::new("", "val");
+}
+impl ooxml_core::ElementSpec for ShowValue {
+    const QNAME: ooxml_core::QName = ooxml_core::QName::new(NS_C, "showVal");
+    const SDK_NAME: &'static str = "c:CT_Boolean/c:showVal";
+    const ATTRS: &'static [ooxml_core::AttrSpec] = &[
+        ooxml_core::AttrSpec {
+            name: ShowValue::ATTR_VAL,
+            ty: ooxml_core::SimpleType::Boolean,
+            default: Some("true"),
+        },
+    ];
+    const CONTENT: ooxml_core::Content = ooxml_core::Content::Empty;
+}
+/// Read-only view of [`ShowValue`].
+#[derive(Clone, Debug)]
+pub struct ShowValueView<'a>(pub ooxml_core::Lens<'a, ShowValue>);
+impl<'a> ShowValueView<'a> {
+    /// `val` — Boolean Value (default `true`)
+    pub fn val(&self) -> Result<bool, ooxml_core::AttrError> {
+        self.0.attr_parsed_or(ShowValue::ATTR_VAL, "true", ooxml_core::value::parse_bool)
+    }
+    /// The underlying raw node.
+    pub fn raw(&self) -> &'a ooxml_core::RawNode {
+        self.0.raw()
+    }
+}
+/// `c:CT_Boolean/c:varyColors` — Defines the VaryColors Class.
+#[derive(Debug)]
+pub enum VaryColors {}
+impl VaryColors {
+    /// `val`
+    pub const ATTR_VAL: ooxml_core::QName = ooxml_core::QName::new("", "val");
+}
+impl ooxml_core::ElementSpec for VaryColors {
+    const QNAME: ooxml_core::QName = ooxml_core::QName::new(NS_C, "varyColors");
+    const SDK_NAME: &'static str = "c:CT_Boolean/c:varyColors";
+    const ATTRS: &'static [ooxml_core::AttrSpec] = &[
+        ooxml_core::AttrSpec {
+            name: VaryColors::ATTR_VAL,
+            ty: ooxml_core::SimpleType::Boolean,
+            default: Some("true"),
+        },
+    ];
+    const CONTENT: ooxml_core::Content = ooxml_core::Content::Empty;
+}
+/// Read-only view of [`VaryColors`].
+#[derive(Clone, Debug)]
+pub struct VaryColorsView<'a>(pub ooxml_core::Lens<'a, VaryColors>);
+impl<'a> VaryColorsView<'a> {
+    /// `val` — Boolean Value (default `true`)
+    pub fn val(&self) -> Result<bool, ooxml_core::AttrError> {
+        self.0
+            .attr_parsed_or(VaryColors::ATTR_VAL, "true", ooxml_core::value::parse_bool)
+    }
+    /// The underlying raw node.
+    pub fn raw(&self) -> &'a ooxml_core::RawNode {
+        self.0.raw()
+    }
+}
+/// `c:CT_CatAx/c:catAx` — Category Axis Data.
+#[derive(Debug)]
+pub enum CategoryAxis {}
+impl ooxml_core::ElementSpec for CategoryAxis {
+    const QNAME: ooxml_core::QName = ooxml_core::QName::new(NS_C, "catAx");
+    const SDK_NAME: &'static str = "c:CT_CatAx/c:catAx";
+    const ATTRS: &'static [ooxml_core::AttrSpec] = &[];
+    const CONTENT: ooxml_core::Content = ooxml_core::Content::Slots(
+        &[
+            ooxml_core::Slot {
+                names: &[ooxml_core::QName::new(NS_C, "axId")],
+                wildcard: None,
+                max_each: Some(1),
+                max_total: Some(1),
+            },
+            ooxml_core::Slot {
+                names: &[ooxml_core::QName::new(NS_C, "scaling")],
+                wildcard: None,
+                max_each: Some(1),
+                max_total: Some(1),
+            },
+            ooxml_core::Slot {
+                names: &[ooxml_core::QName::new(NS_C, "delete")],
+                wildcard: None,
+                max_each: Some(1),
+                max_total: Some(1),
+            },
+            ooxml_core::Slot {
+                names: &[ooxml_core::QName::new(NS_C, "axPos")],
+                wildcard: None,
+                max_each: Some(1),
+                max_total: Some(1),
+            },
+            ooxml_core::Slot {
+                names: &[ooxml_core::QName::new(NS_C, "majorGridlines")],
+                wildcard: None,
+                max_each: Some(1),
+                max_total: Some(1),
+            },
+            ooxml_core::Slot {
+                names: &[ooxml_core::QName::new(NS_C, "minorGridlines")],
+                wildcard: None,
+                max_each: Some(1),
+                max_total: Some(1),
+            },
+            ooxml_core::Slot {
+                names: &[ooxml_core::QName::new(NS_C, "title")],
+                wildcard: None,
+                max_each: Some(1),
+                max_total: Some(1),
+            },
+            ooxml_core::Slot {
+                names: &[ooxml_core::QName::new(NS_C, "numFmt")],
+                wildcard: None,
+                max_each: Some(1),
+                max_total: Some(1),
+            },
+            ooxml_core::Slot {
+                names: &[ooxml_core::QName::new(NS_C, "majorTickMark")],
+                wildcard: None,
+                max_each: Some(1),
+                max_total: Some(1),
+            },
+            ooxml_core::Slot {
+                names: &[ooxml_core::QName::new(NS_C, "minorTickMark")],
+                wildcard: None,
+                max_each: Some(1),
+                max_total: Some(1),
+            },
+            ooxml_core::Slot {
+                names: &[ooxml_core::QName::new(NS_C, "tickLblPos")],
+                wildcard: None,
+                max_each: Some(1),
+                max_total: Some(1),
+            },
+            ooxml_core::Slot {
+                names: &[ooxml_core::QName::new(NS_C, "spPr")],
+                wildcard: None,
+                max_each: Some(1),
+                max_total: Some(1),
+            },
+            ooxml_core::Slot {
+                names: &[ooxml_core::QName::new(NS_C, "txPr")],
+                wildcard: None,
+                max_each: Some(1),
+                max_total: Some(1),
+            },
+            ooxml_core::Slot {
+                names: &[ooxml_core::QName::new(NS_C, "crossAx")],
+                wildcard: None,
+                max_each: Some(1),
+                max_total: Some(1),
+            },
+            ooxml_core::Slot {
+                names: &[
+                    ooxml_core::QName::new(NS_C, "crosses"),
+                    ooxml_core::QName::new(NS_C, "crossesAt"),
+                ],
+                wildcard: None,
+                max_each: Some(1),
+                max_total: Some(1),
+            },
+            ooxml_core::Slot {
+                names: &[ooxml_core::QName::new(NS_C, "auto")],
+                wildcard: None,
+                max_each: Some(1),
+                max_total: Some(1),
+            },
+            ooxml_core::Slot {
+                names: &[ooxml_core::QName::new(NS_C, "lblAlgn")],
+                wildcard: None,
+                max_each: Some(1),
+                max_total: Some(1),
+            },
+            ooxml_core::Slot {
+                names: &[ooxml_core::QName::new(NS_C, "lblOffset")],
+                wildcard: None,
+                max_each: Some(1),
+                max_total: Some(1),
+            },
+            ooxml_core::Slot {
+                names: &[ooxml_core::QName::new(NS_C, "tickLblSkip")],
+                wildcard: None,
+                max_each: Some(1),
+                max_total: Some(1),
+            },
+            ooxml_core::Slot {
+                names: &[ooxml_core::QName::new(NS_C, "tickMarkSkip")],
+                wildcard: None,
+                max_each: Some(1),
+                max_total: Some(1),
+            },
+            ooxml_core::Slot {
+                names: &[ooxml_core::QName::new(NS_C, "noMultiLvlLbl")],
+                wildcard: None,
+                max_each: Some(1),
+                max_total: Some(1),
+            },
+            ooxml_core::Slot {
+                names: &[ooxml_core::QName::new(NS_C, "extLst")],
+                wildcard: None,
+                max_each: Some(1),
+                max_total: Some(1),
+            },
+        ],
+    );
+}
+impl ooxml_core::ChildOf<CategoryAxis> for ChartShapeProperties {}
+impl ooxml_core::ChildOf<CategoryAxis> for AxisPosition {}
+impl ooxml_core::ChildOf<CategoryAxis> for AutoLabeled {}
+impl ooxml_core::ChildOf<CategoryAxis> for MajorGridlines {}
+impl ooxml_core::ChildOf<CategoryAxis> for Crosses {}
+impl ooxml_core::ChildOf<CategoryAxis> for LabelAlignment {}
+impl ooxml_core::ChildOf<CategoryAxis> for LabelOffset {}
+impl ooxml_core::ChildOf<CategoryAxis> for NumberingFormat {}
+impl ooxml_core::ChildOf<CategoryAxis> for Scaling {}
+impl ooxml_core::ChildOf<CategoryAxis> for TickLabelPosition {}
+impl ooxml_core::ChildOf<CategoryAxis> for Title {}
+impl ooxml_core::ChildOf<CategoryAxis> for AxisId {}
+impl ooxml_core::ChildOf<CategoryAxis> for CrossingAxis {}
+/// Read-only view of [`CategoryAxis`].
+#[derive(Clone, Debug)]
+pub struct CategoryAxisView<'a>(pub ooxml_core::Lens<'a, CategoryAxis>);
+impl<'a> CategoryAxisView<'a> {
+    /// First `c:spPr` child.
+    pub fn chart_shape_properties(&self) -> Option<ChartShapePropertiesView<'a>> {
+        self.0.child::<ChartShapeProperties>().map(ChartShapePropertiesView)
+    }
+    /// First `c:axPos` child.
+    pub fn axis_position(&self) -> Option<AxisPositionView<'a>> {
+        self.0.child::<AxisPosition>().map(AxisPositionView)
+    }
+    /// First `c:auto` child.
+    pub fn auto_labeled(&self) -> Option<AutoLabeledView<'a>> {
+        self.0.child::<AutoLabeled>().map(AutoLabeledView)
+    }
+    /// First `c:majorGridlines` child.
+    pub fn major_gridlines(&self) -> Option<MajorGridlinesView<'a>> {
+        self.0.child::<MajorGridlines>().map(MajorGridlinesView)
+    }
+    /// First `c:crosses` child.
+    pub fn crosses(&self) -> Option<CrossesView<'a>> {
+        self.0.child::<Crosses>().map(CrossesView)
+    }
+    /// First `c:lblAlgn` child.
+    pub fn label_alignment(&self) -> Option<LabelAlignmentView<'a>> {
+        self.0.child::<LabelAlignment>().map(LabelAlignmentView)
+    }
+    /// First `c:lblOffset` child.
+    pub fn label_offset(&self) -> Option<LabelOffsetView<'a>> {
+        self.0.child::<LabelOffset>().map(LabelOffsetView)
+    }
+    /// First `c:numFmt` child.
+    pub fn numbering_format(&self) -> Option<NumberingFormatView<'a>> {
+        self.0.child::<NumberingFormat>().map(NumberingFormatView)
+    }
+    /// First `c:scaling` child.
+    pub fn scaling(&self) -> Option<ScalingView<'a>> {
+        self.0.child::<Scaling>().map(ScalingView)
+    }
+    /// First `c:tickLblPos` child.
+    pub fn tick_label_position(&self) -> Option<TickLabelPositionView<'a>> {
+        self.0.child::<TickLabelPosition>().map(TickLabelPositionView)
+    }
+    /// First `c:title` child.
+    pub fn title(&self) -> Option<TitleView<'a>> {
+        self.0.child::<Title>().map(TitleView)
+    }
+    /// First `c:axId` child.
+    pub fn axis_id(&self) -> Option<AxisIdView<'a>> {
+        self.0.child::<AxisId>().map(AxisIdView)
+    }
+    /// First `c:crossAx` child.
+    pub fn crossing_axis(&self) -> Option<CrossingAxisView<'a>> {
+        self.0.child::<CrossingAxis>().map(CrossingAxisView)
+    }
+    /// The underlying raw node.
+    pub fn raw(&self) -> &'a ooxml_core::RawNode {
+        self.0.raw()
+    }
+}
+/// `c:CT_Chart/c:chart` — Defines the Chart Class.
+#[derive(Debug)]
+pub enum Chart {}
+impl ooxml_core::ElementSpec for Chart {
+    const QNAME: ooxml_core::QName = ooxml_core::QName::new(NS_C, "chart");
+    const SDK_NAME: &'static str = "c:CT_Chart/c:chart";
+    const ATTRS: &'static [ooxml_core::AttrSpec] = &[];
+    const CONTENT: ooxml_core::Content = ooxml_core::Content::Slots(
+        &[
+            ooxml_core::Slot {
+                names: &[ooxml_core::QName::new(NS_C, "title")],
+                wildcard: None,
+                max_each: Some(1),
+                max_total: Some(1),
+            },
+            ooxml_core::Slot {
+                names: &[ooxml_core::QName::new(NS_C, "autoTitleDeleted")],
+                wildcard: None,
+                max_each: Some(1),
+                max_total: Some(1),
+            },
+            ooxml_core::Slot {
+                names: &[ooxml_core::QName::new(NS_C, "pivotFmts")],
+                wildcard: None,
+                max_each: Some(1),
+                max_total: Some(1),
+            },
+            ooxml_core::Slot {
+                names: &[ooxml_core::QName::new(NS_C, "view3D")],
+                wildcard: None,
+                max_each: Some(1),
+                max_total: Some(1),
+            },
+            ooxml_core::Slot {
+                names: &[ooxml_core::QName::new(NS_C, "floor")],
+                wildcard: None,
+                max_each: Some(1),
+                max_total: Some(1),
+            },
+            ooxml_core::Slot {
+                names: &[ooxml_core::QName::new(NS_C, "sideWall")],
+                wildcard: None,
+                max_each: Some(1),
+                max_total: Some(1),
+            },
+            ooxml_core::Slot {
+                names: &[ooxml_core::QName::new(NS_C, "backWall")],
+                wildcard: None,
+                max_each: Some(1),
+                max_total: Some(1),
+            },
+            ooxml_core::Slot {
+                names: &[ooxml_core::QName::new(NS_C, "plotArea")],
+                wildcard: None,
+                max_each: Some(1),
+                max_total: Some(1),
+            },
+            ooxml_core::Slot {
+                names: &[ooxml_core::QName::new(NS_C, "legend")],
+                wildcard: None,
+                max_each: Some(1),
+                max_total: Some(1),
+            },
+            ooxml_core::Slot {
+                names: &[ooxml_core::QName::new(NS_C, "plotVisOnly")],
+                wildcard: None,
+                max_each: Some(1),
+                max_total: Some(1),
+            },
+            ooxml_core::Slot {
+                names: &[ooxml_core::QName::new(NS_C, "dispBlanksAs")],
+                wildcard: None,
+                max_each: Some(1),
+                max_total: Some(1),
+            },
+            ooxml_core::Slot {
+                names: &[ooxml_core::QName::new(NS_C, "showDLblsOverMax")],
+                wildcard: None,
+                max_each: Some(1),
+                max_total: Some(1),
+            },
+            ooxml_core::Slot {
+                names: &[ooxml_core::QName::new(NS_C, "extLst")],
+                wildcard: None,
+                max_each: Some(1),
+                max_total: Some(1),
+            },
+        ],
+    );
+}
+impl ooxml_core::ChildOf<Chart> for PlotVisibleOnly {}
+impl ooxml_core::ChildOf<Chart> for Legend {}
+impl ooxml_core::ChildOf<Chart> for PlotArea {}
+impl ooxml_core::ChildOf<Chart> for Title {}
+/// Read-only view of [`Chart`].
+#[derive(Clone, Debug)]
+pub struct ChartView<'a>(pub ooxml_core::Lens<'a, Chart>);
+impl<'a> ChartView<'a> {
+    /// First `c:plotVisOnly` child.
+    pub fn plot_visible_only(&self) -> Option<PlotVisibleOnlyView<'a>> {
+        self.0.child::<PlotVisibleOnly>().map(PlotVisibleOnlyView)
+    }
+    /// First `c:legend` child.
+    pub fn legend(&self) -> Option<LegendView<'a>> {
+        self.0.child::<Legend>().map(LegendView)
+    }
+    /// First `c:plotArea` child.
+    pub fn plot_area(&self) -> Option<PlotAreaView<'a>> {
+        self.0.child::<PlotArea>().map(PlotAreaView)
+    }
+    /// First `c:title` child.
+    pub fn title(&self) -> Option<TitleView<'a>> {
+        self.0.child::<Title>().map(TitleView)
+    }
+    /// The underlying raw node.
+    pub fn raw(&self) -> &'a ooxml_core::RawNode {
+        self.0.raw()
+    }
+}
+/// `c:CT_ChartLines/c:majorGridlines` — Major Gridlines.
+#[derive(Debug)]
+pub enum MajorGridlines {}
+impl ooxml_core::ElementSpec for MajorGridlines {
+    const QNAME: ooxml_core::QName = ooxml_core::QName::new(NS_C, "majorGridlines");
+    const SDK_NAME: &'static str = "c:CT_ChartLines/c:majorGridlines";
+    const ATTRS: &'static [ooxml_core::AttrSpec] = &[];
+    const CONTENT: ooxml_core::Content = ooxml_core::Content::Slots(
+        &[
+            ooxml_core::Slot {
+                names: &[ooxml_core::QName::new(NS_C, "spPr")],
+                wildcard: None,
+                max_each: Some(1),
+                max_total: Some(1),
+            },
+        ],
+    );
+}
+impl ooxml_core::ChildOf<MajorGridlines> for ChartShapeProperties {}
+/// Read-only view of [`MajorGridlines`].
+#[derive(Clone, Debug)]
+pub struct MajorGridlinesView<'a>(pub ooxml_core::Lens<'a, MajorGridlines>);
+impl<'a> MajorGridlinesView<'a> {
+    /// First `c:spPr` child.
+    pub fn chart_shape_properties(&self) -> Option<ChartShapePropertiesView<'a>> {
+        self.0.child::<ChartShapeProperties>().map(ChartShapePropertiesView)
+    }
+    /// The underlying raw node.
+    pub fn raw(&self) -> &'a ooxml_core::RawNode {
+        self.0.raw()
+    }
+}
+/// `c:CT_ChartSpace/c:chartSpace` — Chart Space.
+#[derive(Debug)]
+pub enum ChartSpace {}
+impl ChartSpace {
+    /// `version`
+    pub const ATTR_VERSION: ooxml_core::QName = ooxml_core::QName::new("", "version");
+    /// `featureList`
+    pub const ATTR_FEATURE_LIST: ooxml_core::QName = ooxml_core::QName::new(
+        "",
+        "featureList",
+    );
+    /// `fallbackImg`
+    pub const ATTR_FALLBACK_IMG: ooxml_core::QName = ooxml_core::QName::new(
+        "",
+        "fallbackImg",
+    );
+}
+impl ooxml_core::ElementSpec for ChartSpace {
+    const QNAME: ooxml_core::QName = ooxml_core::QName::new(NS_C, "chartSpace");
+    const SDK_NAME: &'static str = "c:CT_ChartSpace/c:chartSpace";
+    const ATTRS: &'static [ooxml_core::AttrSpec] = &[
+        ooxml_core::AttrSpec {
+            name: ChartSpace::ATTR_VERSION,
+            ty: ooxml_core::SimpleType::String,
+            default: None,
+        },
+        ooxml_core::AttrSpec {
+            name: ChartSpace::ATTR_FEATURE_LIST,
+            ty: ooxml_core::SimpleType::String,
+            default: None,
+        },
+        ooxml_core::AttrSpec {
+            name: ChartSpace::ATTR_FALLBACK_IMG,
+            ty: ooxml_core::SimpleType::String,
+            default: None,
+        },
+    ];
+    const CONTENT: ooxml_core::Content = ooxml_core::Content::Slots(
+        &[
+            ooxml_core::Slot {
+                names: &[ooxml_core::QName::new(NS_C, "date1904")],
+                wildcard: None,
+                max_each: Some(1),
+                max_total: Some(1),
+            },
+            ooxml_core::Slot {
+                names: &[ooxml_core::QName::new(NS_C, "lang")],
+                wildcard: None,
+                max_each: Some(1),
+                max_total: Some(1),
+            },
+            ooxml_core::Slot {
+                names: &[ooxml_core::QName::new(NS_C, "roundedCorners")],
+                wildcard: None,
+                max_each: Some(1),
+                max_total: Some(1),
+            },
+            ooxml_core::Slot {
+                names: &[
+                    ooxml_core::QName::new(NS_C14, "style"),
+                    ooxml_core::QName::new(NS_C, "style"),
+                ],
+                wildcard: None,
+                max_each: Some(1),
+                max_total: Some(1),
+            },
+            ooxml_core::Slot {
+                names: &[ooxml_core::QName::new(NS_C, "clrMapOvr")],
+                wildcard: None,
+                max_each: Some(1),
+                max_total: Some(1),
+            },
+            ooxml_core::Slot {
+                names: &[ooxml_core::QName::new(NS_C, "pivotSource")],
+                wildcard: None,
+                max_each: Some(1),
+                max_total: Some(1),
+            },
+            ooxml_core::Slot {
+                names: &[ooxml_core::QName::new(NS_C, "protection")],
+                wildcard: None,
+                max_each: Some(1),
+                max_total: Some(1),
+            },
+            ooxml_core::Slot {
+                names: &[ooxml_core::QName::new(NS_C, "chart")],
+                wildcard: None,
+                max_each: Some(1),
+                max_total: Some(1),
+            },
+            ooxml_core::Slot {
+                names: &[ooxml_core::QName::new(NS_C, "spPr")],
+                wildcard: None,
+                max_each: Some(1),
+                max_total: Some(1),
+            },
+            ooxml_core::Slot {
+                names: &[ooxml_core::QName::new(NS_C, "txPr")],
+                wildcard: None,
+                max_each: Some(1),
+                max_total: Some(1),
+            },
+            ooxml_core::Slot {
+                names: &[ooxml_core::QName::new(NS_C, "externalData")],
+                wildcard: None,
+                max_each: Some(1),
+                max_total: Some(1),
+            },
+            ooxml_core::Slot {
+                names: &[ooxml_core::QName::new(NS_C, "printSettings")],
+                wildcard: None,
+                max_each: Some(1),
+                max_total: Some(1),
+            },
+            ooxml_core::Slot {
+                names: &[ooxml_core::QName::new(NS_C, "userShapes")],
+                wildcard: None,
+                max_each: Some(1),
+                max_total: Some(1),
+            },
+            ooxml_core::Slot {
+                names: &[ooxml_core::QName::new(NS_C, "extLst")],
+                wildcard: None,
+                max_each: Some(1),
+                max_total: Some(1),
+            },
+        ],
+    );
+}
+impl ooxml_core::ChildOf<ChartSpace> for Chart {}
+impl ooxml_core::ChildOf<ChartSpace> for PrintSettings {}
+impl ooxml_core::ChildOf<ChartSpace> for EditingLanguage {}
+/// Read-only view of [`ChartSpace`].
+#[derive(Clone, Debug)]
+pub struct ChartSpaceView<'a>(pub ooxml_core::Lens<'a, ChartSpace>);
+impl<'a> ChartSpaceView<'a> {
+    /// `version` — Version number of the file, as determined by the features used by this chart
+    pub fn version(&self) -> Option<&'a str> {
+        self.0.attr(ChartSpace::ATTR_VERSION)
+    }
+    /// `featureList` — A space-delimited list of additional features used in this chart but not captured in the version
+    pub fn feature_list(&self) -> Option<&'a str> {
+        self.0.attr(ChartSpace::ATTR_FEATURE_LIST)
+    }
+    /// `fallbackImg` — A reference (in the form of a relationship ID) to a fallback image to be used if the chart cannot be loaded
+    pub fn fallback_img(&self) -> Option<&'a str> {
+        self.0.attr(ChartSpace::ATTR_FALLBACK_IMG)
+    }
+    /// First `c:chart` child.
+    pub fn chart(&self) -> Option<ChartView<'a>> {
+        self.0.child::<Chart>().map(ChartView)
+    }
+    /// First `c:printSettings` child.
+    pub fn print_settings(&self) -> Option<PrintSettingsView<'a>> {
+        self.0.child::<PrintSettings>().map(PrintSettingsView)
+    }
+    /// First `c:lang` child.
+    pub fn editing_language(&self) -> Option<EditingLanguageView<'a>> {
+        self.0.child::<EditingLanguage>().map(EditingLanguageView)
+    }
+    /// The underlying raw node.
+    pub fn raw(&self) -> &'a ooxml_core::RawNode {
+        self.0.raw()
+    }
+}
+/// `c:CT_CrossBetween/c:crossBetween` — Defines the CrossBetween Class.
+#[derive(Debug)]
+pub enum CrossBetween {}
+impl CrossBetween {
+    /// `val`
+    pub const ATTR_VAL: ooxml_core::QName = ooxml_core::QName::new("", "val");
+}
+impl ooxml_core::ElementSpec for CrossBetween {
+    const QNAME: ooxml_core::QName = ooxml_core::QName::new(NS_C, "crossBetween");
+    const SDK_NAME: &'static str = "c:CT_CrossBetween/c:crossBetween";
+    const ATTRS: &'static [ooxml_core::AttrSpec] = &[
+        ooxml_core::AttrSpec {
+            name: CrossBetween::ATTR_VAL,
+            ty: ooxml_core::SimpleType::Enum(
+                <CrossBetweenValues as ooxml_core::EnumType>::VALUES,
+            ),
+            default: None,
+        },
+    ];
+    const CONTENT: ooxml_core::Content = ooxml_core::Content::Empty;
+}
+/// Read-only view of [`CrossBetween`].
+#[derive(Clone, Debug)]
+pub struct CrossBetweenView<'a>(pub ooxml_core::Lens<'a, CrossBetween>);
+impl<'a> CrossBetweenView<'a> {
+    /// `val` — Cross Between Value
+    pub fn val(&self) -> Option<ooxml_core::EnumValue<'a, CrossBetweenValues>> {
+        self.0.attr_enum(CrossBetween::ATTR_VAL)
+    }
+    /// The underlying raw node.
+    pub fn raw(&self) -> &'a ooxml_core::RawNode {
+        self.0.raw()
+    }
+}
+/// `c:CT_Crosses/c:crosses` — Crosses.
+#[derive(Debug)]
+pub enum Crosses {}
+impl Crosses {
+    /// `val`
+    pub const ATTR_VAL: ooxml_core::QName = ooxml_core::QName::new("", "val");
+}
+impl ooxml_core::ElementSpec for Crosses {
+    const QNAME: ooxml_core::QName = ooxml_core::QName::new(NS_C, "crosses");
+    const SDK_NAME: &'static str = "c:CT_Crosses/c:crosses";
+    const ATTRS: &'static [ooxml_core::AttrSpec] = &[
+        ooxml_core::AttrSpec {
+            name: Crosses::ATTR_VAL,
+            ty: ooxml_core::SimpleType::Enum(
+                <CrossesValues as ooxml_core::EnumType>::VALUES,
+            ),
+            default: None,
+        },
+    ];
+    const CONTENT: ooxml_core::Content = ooxml_core::Content::Empty;
+}
+/// Read-only view of [`Crosses`].
+#[derive(Clone, Debug)]
+pub struct CrossesView<'a>(pub ooxml_core::Lens<'a, Crosses>);
+impl<'a> CrossesView<'a> {
+    /// `val` — Crosses Value
+    pub fn val(&self) -> Option<ooxml_core::EnumValue<'a, CrossesValues>> {
+        self.0.attr_enum(Crosses::ATTR_VAL)
+    }
+    /// The underlying raw node.
+    pub fn raw(&self) -> &'a ooxml_core::RawNode {
+        self.0.raw()
+    }
+}
+/// `c:CT_DLbls/c:dLbls` — Data Labels.
+///
+/// Content model unsupported for insertion (multi-slot alternative).
+#[derive(Debug)]
+pub enum DataLabels {}
+impl ooxml_core::ElementSpec for DataLabels {
+    const QNAME: ooxml_core::QName = ooxml_core::QName::new(NS_C, "dLbls");
+    const SDK_NAME: &'static str = "c:CT_DLbls/c:dLbls";
+    const ATTRS: &'static [ooxml_core::AttrSpec] = &[];
+    const CONTENT: ooxml_core::Content = ooxml_core::Content::Unsupported(
+        &[
+            ooxml_core::QName::new(NS_C, "dLbl"),
+            ooxml_core::QName::new(NS_C, "dLblPos"),
+            ooxml_core::QName::new(NS_C, "delete"),
+            ooxml_core::QName::new(NS_C, "extLst"),
+            ooxml_core::QName::new(NS_C, "leaderLines"),
+            ooxml_core::QName::new(NS_C, "numFmt"),
+            ooxml_core::QName::new(NS_C, "separator"),
+            ooxml_core::QName::new(NS_C, "showBubbleSize"),
+            ooxml_core::QName::new(NS_C, "showCatName"),
+            ooxml_core::QName::new(NS_C, "showLeaderLines"),
+            ooxml_core::QName::new(NS_C, "showLegendKey"),
+            ooxml_core::QName::new(NS_C, "showPercent"),
+            ooxml_core::QName::new(NS_C, "showSerName"),
+            ooxml_core::QName::new(NS_C, "showVal"),
+            ooxml_core::QName::new(NS_C, "spPr"),
+            ooxml_core::QName::new(NS_C, "txPr"),
+        ],
+    );
+}
+impl ooxml_core::ChildOf<DataLabels> for ChartShapeProperties {}
+impl ooxml_core::ChildOf<DataLabels> for ShowCategoryName {}
+impl ooxml_core::ChildOf<DataLabels> for ShowPercent {}
+impl ooxml_core::ChildOf<DataLabels> for ShowSeriesName {}
+impl ooxml_core::ChildOf<DataLabels> for ShowValue {}
+impl ooxml_core::ChildOf<DataLabels> for NumberingFormat {}
+/// Read-only view of [`DataLabels`].
+#[derive(Clone, Debug)]
+pub struct DataLabelsView<'a>(pub ooxml_core::Lens<'a, DataLabels>);
+impl<'a> DataLabelsView<'a> {
+    /// `c:spPr` children in document order.
+    pub fn chart_shape_properties_iter(
+        &self,
+    ) -> impl Iterator<Item = ChartShapePropertiesView<'a>> {
+        self.0.children::<ChartShapeProperties>().map(ChartShapePropertiesView)
+    }
+    /// `c:showCatName` children in document order.
+    pub fn show_category_name_iter(
+        &self,
+    ) -> impl Iterator<Item = ShowCategoryNameView<'a>> {
+        self.0.children::<ShowCategoryName>().map(ShowCategoryNameView)
+    }
+    /// `c:showPercent` children in document order.
+    pub fn show_percent_iter(&self) -> impl Iterator<Item = ShowPercentView<'a>> {
+        self.0.children::<ShowPercent>().map(ShowPercentView)
+    }
+    /// `c:showSerName` children in document order.
+    pub fn show_series_name_iter(&self) -> impl Iterator<Item = ShowSeriesNameView<'a>> {
+        self.0.children::<ShowSeriesName>().map(ShowSeriesNameView)
+    }
+    /// `c:showVal` children in document order.
+    pub fn show_value_iter(&self) -> impl Iterator<Item = ShowValueView<'a>> {
+        self.0.children::<ShowValue>().map(ShowValueView)
+    }
+    /// `c:numFmt` children in document order.
+    pub fn numbering_format_iter(
+        &self,
+    ) -> impl Iterator<Item = NumberingFormatView<'a>> {
+        self.0.children::<NumberingFormat>().map(NumberingFormatView)
+    }
+    /// The underlying raw node.
+    pub fn raw(&self) -> &'a ooxml_core::RawNode {
+        self.0.raw()
+    }
+}
+/// `c:CT_FirstSliceAng/c:firstSliceAng` — First Slice Angle.
+#[derive(Debug)]
+pub enum FirstSliceAngle {}
+impl FirstSliceAngle {
+    /// `val`
+    pub const ATTR_VAL: ooxml_core::QName = ooxml_core::QName::new("", "val");
+}
+impl ooxml_core::ElementSpec for FirstSliceAngle {
+    const QNAME: ooxml_core::QName = ooxml_core::QName::new(NS_C, "firstSliceAng");
+    const SDK_NAME: &'static str = "c:CT_FirstSliceAng/c:firstSliceAng";
+    const ATTRS: &'static [ooxml_core::AttrSpec] = &[
+        ooxml_core::AttrSpec {
+            name: FirstSliceAngle::ATTR_VAL,
+            ty: ooxml_core::SimpleType::UInt16,
+            default: Some("0"),
+        },
+    ];
+    const CONTENT: ooxml_core::Content = ooxml_core::Content::Empty;
+}
+/// Read-only view of [`FirstSliceAngle`].
+#[derive(Clone, Debug)]
+pub struct FirstSliceAngleView<'a>(pub ooxml_core::Lens<'a, FirstSliceAngle>);
+impl<'a> FirstSliceAngleView<'a> {
+    /// `val` — First Slice Angle Value (default `0`)
+    pub fn val(&self) -> Result<u16, ooxml_core::AttrError> {
+        self.0
+            .attr_parsed_or(FirstSliceAngle::ATTR_VAL, "0", ooxml_core::value::parse_u16)
+    }
+    /// The underlying raw node.
+    pub fn raw(&self) -> &'a ooxml_core::RawNode {
+        self.0.raw()
+    }
+}
+/// `c:CT_Grouping/c:grouping` — Grouping.
+#[derive(Debug)]
+pub enum Grouping {}
+impl Grouping {
+    /// `val`
+    pub const ATTR_VAL: ooxml_core::QName = ooxml_core::QName::new("", "val");
+}
+impl ooxml_core::ElementSpec for Grouping {
+    const QNAME: ooxml_core::QName = ooxml_core::QName::new(NS_C, "grouping");
+    const SDK_NAME: &'static str = "c:CT_Grouping/c:grouping";
+    const ATTRS: &'static [ooxml_core::AttrSpec] = &[
+        ooxml_core::AttrSpec {
+            name: Grouping::ATTR_VAL,
+            ty: ooxml_core::SimpleType::Enum(
+                <GroupingValues as ooxml_core::EnumType>::VALUES,
+            ),
+            default: Some("standard"),
+        },
+    ];
+    const CONTENT: ooxml_core::Content = ooxml_core::Content::Empty;
+}
+/// Read-only view of [`Grouping`].
+#[derive(Clone, Debug)]
+pub struct GroupingView<'a>(pub ooxml_core::Lens<'a, Grouping>);
+impl<'a> GroupingView<'a> {
+    /// `val` — Grouping Value (default `standard`)
+    pub fn val(&self) -> ooxml_core::EnumValue<'a, GroupingValues> {
+        self.0.attr_enum_or(Grouping::ATTR_VAL, "standard")
+    }
+    /// The underlying raw node.
+    pub fn raw(&self) -> &'a ooxml_core::RawNode {
+        self.0.raw()
+    }
+}
+/// `c:CT_HeaderFooter/c:headerFooter` — Header and Footer.
+#[derive(Debug)]
+pub enum HeaderFooter {}
+impl HeaderFooter {
+    /// `alignWithMargins`
+    pub const ATTR_ALIGN_WITH_MARGINS: ooxml_core::QName = ooxml_core::QName::new(
+        "",
+        "alignWithMargins",
+    );
+    /// `differentOddEven`
+    pub const ATTR_DIFFERENT_ODD_EVEN: ooxml_core::QName = ooxml_core::QName::new(
+        "",
+        "differentOddEven",
+    );
+    /// `differentFirst`
+    pub const ATTR_DIFFERENT_FIRST: ooxml_core::QName = ooxml_core::QName::new(
+        "",
+        "differentFirst",
+    );
+}
+impl ooxml_core::ElementSpec for HeaderFooter {
+    const QNAME: ooxml_core::QName = ooxml_core::QName::new(NS_C, "headerFooter");
+    const SDK_NAME: &'static str = "c:CT_HeaderFooter/c:headerFooter";
+    const ATTRS: &'static [ooxml_core::AttrSpec] = &[
+        ooxml_core::AttrSpec {
+            name: HeaderFooter::ATTR_ALIGN_WITH_MARGINS,
+            ty: ooxml_core::SimpleType::Boolean,
+            default: Some("true"),
+        },
+        ooxml_core::AttrSpec {
+            name: HeaderFooter::ATTR_DIFFERENT_ODD_EVEN,
+            ty: ooxml_core::SimpleType::Boolean,
+            default: Some("false"),
+        },
+        ooxml_core::AttrSpec {
+            name: HeaderFooter::ATTR_DIFFERENT_FIRST,
+            ty: ooxml_core::SimpleType::Boolean,
+            default: Some("false"),
+        },
+    ];
+    const CONTENT: ooxml_core::Content = ooxml_core::Content::Slots(
+        &[
+            ooxml_core::Slot {
+                names: &[ooxml_core::QName::new(NS_C, "oddHeader")],
+                wildcard: None,
+                max_each: Some(1),
+                max_total: Some(1),
+            },
+            ooxml_core::Slot {
+                names: &[ooxml_core::QName::new(NS_C, "oddFooter")],
+                wildcard: None,
+                max_each: Some(1),
+                max_total: Some(1),
+            },
+            ooxml_core::Slot {
+                names: &[ooxml_core::QName::new(NS_C, "evenHeader")],
+                wildcard: None,
+                max_each: Some(1),
+                max_total: Some(1),
+            },
+            ooxml_core::Slot {
+                names: &[ooxml_core::QName::new(NS_C, "evenFooter")],
+                wildcard: None,
+                max_each: Some(1),
+                max_total: Some(1),
+            },
+            ooxml_core::Slot {
+                names: &[ooxml_core::QName::new(NS_C, "firstHeader")],
+                wildcard: None,
+                max_each: Some(1),
+                max_total: Some(1),
+            },
+            ooxml_core::Slot {
+                names: &[ooxml_core::QName::new(NS_C, "firstFooter")],
+                wildcard: None,
+                max_each: Some(1),
+                max_total: Some(1),
+            },
+        ],
+    );
+}
+/// Read-only view of [`HeaderFooter`].
+#[derive(Clone, Debug)]
+pub struct HeaderFooterView<'a>(pub ooxml_core::Lens<'a, HeaderFooter>);
+impl<'a> HeaderFooterView<'a> {
+    /// `alignWithMargins` — Align With Margins (default `true`)
+    pub fn align_with_margins(&self) -> Result<bool, ooxml_core::AttrError> {
+        self.0
+            .attr_parsed_or(
+                HeaderFooter::ATTR_ALIGN_WITH_MARGINS,
+                "true",
+                ooxml_core::value::parse_bool,
+            )
+    }
+    /// `differentOddEven` — Different Odd Even (default `false`)
+    pub fn different_odd_even(&self) -> Result<bool, ooxml_core::AttrError> {
+        self.0
+            .attr_parsed_or(
+                HeaderFooter::ATTR_DIFFERENT_ODD_EVEN,
+                "false",
+                ooxml_core::value::parse_bool,
+            )
+    }
+    /// `differentFirst` — Different First (default `false`)
+    pub fn different_first(&self) -> Result<bool, ooxml_core::AttrError> {
+        self.0
+            .attr_parsed_or(
+                HeaderFooter::ATTR_DIFFERENT_FIRST,
+                "false",
+                ooxml_core::value::parse_bool,
+            )
+    }
+    /// The underlying raw node.
+    pub fn raw(&self) -> &'a ooxml_core::RawNode {
+        self.0.raw()
+    }
+}
+/// `c:CT_Layout/c:layout` — Layout.
+#[derive(Debug)]
+pub enum Layout {}
+impl ooxml_core::ElementSpec for Layout {
+    const QNAME: ooxml_core::QName = ooxml_core::QName::new(NS_C, "layout");
+    const SDK_NAME: &'static str = "c:CT_Layout/c:layout";
+    const ATTRS: &'static [ooxml_core::AttrSpec] = &[];
+    const CONTENT: ooxml_core::Content = ooxml_core::Content::Slots(
+        &[
+            ooxml_core::Slot {
+                names: &[ooxml_core::QName::new(NS_C, "manualLayout")],
+                wildcard: None,
+                max_each: Some(1),
+                max_total: Some(1),
+            },
+            ooxml_core::Slot {
+                names: &[ooxml_core::QName::new(NS_C, "extLst")],
+                wildcard: None,
+                max_each: Some(1),
+                max_total: Some(1),
+            },
+        ],
+    );
+}
+/// Read-only view of [`Layout`].
+#[derive(Clone, Debug)]
+pub struct LayoutView<'a>(pub ooxml_core::Lens<'a, Layout>);
+impl<'a> LayoutView<'a> {
+    /// The underlying raw node.
+    pub fn raw(&self) -> &'a ooxml_core::RawNode {
+        self.0.raw()
+    }
+}
+/// `c:CT_LblAlgn/c:lblAlgn` — Defines the LabelAlignment Class.
+#[derive(Debug)]
+pub enum LabelAlignment {}
+impl LabelAlignment {
+    /// `val`
+    pub const ATTR_VAL: ooxml_core::QName = ooxml_core::QName::new("", "val");
+}
+impl ooxml_core::ElementSpec for LabelAlignment {
+    const QNAME: ooxml_core::QName = ooxml_core::QName::new(NS_C, "lblAlgn");
+    const SDK_NAME: &'static str = "c:CT_LblAlgn/c:lblAlgn";
+    const ATTRS: &'static [ooxml_core::AttrSpec] = &[
+        ooxml_core::AttrSpec {
+            name: LabelAlignment::ATTR_VAL,
+            ty: ooxml_core::SimpleType::Enum(
+                <LabelAlignmentValues as ooxml_core::EnumType>::VALUES,
+            ),
+            default: None,
+        },
+    ];
+    const CONTENT: ooxml_core::Content = ooxml_core::Content::Empty;
+}
+/// Read-only view of [`LabelAlignment`].
+#[derive(Clone, Debug)]
+pub struct LabelAlignmentView<'a>(pub ooxml_core::Lens<'a, LabelAlignment>);
+impl<'a> LabelAlignmentView<'a> {
+    /// `val` — Label Alignment Value
+    pub fn val(&self) -> Option<ooxml_core::EnumValue<'a, LabelAlignmentValues>> {
+        self.0.attr_enum(LabelAlignment::ATTR_VAL)
+    }
+    /// The underlying raw node.
+    pub fn raw(&self) -> &'a ooxml_core::RawNode {
+        self.0.raw()
+    }
+}
+/// `c:CT_LblOffset/c:lblOffset` — Defines the LabelOffset Class.
+#[derive(Debug)]
+pub enum LabelOffset {}
+impl LabelOffset {
+    /// `val`
+    pub const ATTR_VAL: ooxml_core::QName = ooxml_core::QName::new("", "val");
+}
+impl ooxml_core::ElementSpec for LabelOffset {
+    const QNAME: ooxml_core::QName = ooxml_core::QName::new(NS_C, "lblOffset");
+    const SDK_NAME: &'static str = "c:CT_LblOffset/c:lblOffset";
+    const ATTRS: &'static [ooxml_core::AttrSpec] = &[
+        ooxml_core::AttrSpec {
+            name: LabelOffset::ATTR_VAL,
+            ty: ooxml_core::SimpleType::UInt16,
+            default: None,
+        },
+    ];
+    const CONTENT: ooxml_core::Content = ooxml_core::Content::Empty;
+}
+/// Read-only view of [`LabelOffset`].
+#[derive(Clone, Debug)]
+pub struct LabelOffsetView<'a>(pub ooxml_core::Lens<'a, LabelOffset>);
+impl<'a> LabelOffsetView<'a> {
+    /// `val` — Label Offset Value
+    pub fn val(&self) -> Result<Option<u16>, ooxml_core::AttrError> {
+        self.0.attr_parsed(LabelOffset::ATTR_VAL, ooxml_core::value::parse_u16)
+    }
+    /// The underlying raw node.
+    pub fn raw(&self) -> &'a ooxml_core::RawNode {
+        self.0.raw()
+    }
+}
+/// `c:CT_Legend/c:legend` — Legend data and formatting.
+#[derive(Debug)]
+pub enum Legend {}
+impl ooxml_core::ElementSpec for Legend {
+    const QNAME: ooxml_core::QName = ooxml_core::QName::new(NS_C, "legend");
+    const SDK_NAME: &'static str = "c:CT_Legend/c:legend";
+    const ATTRS: &'static [ooxml_core::AttrSpec] = &[];
+    const CONTENT: ooxml_core::Content = ooxml_core::Content::Slots(
+        &[
+            ooxml_core::Slot {
+                names: &[ooxml_core::QName::new(NS_C, "legendPos")],
+                wildcard: None,
+                max_each: Some(1),
+                max_total: Some(1),
+            },
+            ooxml_core::Slot {
+                names: &[ooxml_core::QName::new(NS_C, "legendEntry")],
+                wildcard: None,
+                max_each: None,
+                max_total: None,
+            },
+            ooxml_core::Slot {
+                names: &[ooxml_core::QName::new(NS_C, "layout")],
+                wildcard: None,
+                max_each: Some(1),
+                max_total: Some(1),
+            },
+            ooxml_core::Slot {
+                names: &[ooxml_core::QName::new(NS_C, "overlay")],
+                wildcard: None,
+                max_each: Some(1),
+                max_total: Some(1),
+            },
+            ooxml_core::Slot {
+                names: &[ooxml_core::QName::new(NS_C, "spPr")],
+                wildcard: None,
+                max_each: Some(1),
+                max_total: Some(1),
+            },
+            ooxml_core::Slot {
+                names: &[ooxml_core::QName::new(NS_C, "txPr")],
+                wildcard: None,
+                max_each: Some(1),
+                max_total: Some(1),
+            },
+            ooxml_core::Slot {
+                names: &[ooxml_core::QName::new(NS_C, "extLst")],
+                wildcard: None,
+                max_each: Some(1),
+                max_total: Some(1),
+            },
+        ],
+    );
+}
+impl ooxml_core::ChildOf<Legend> for ChartShapeProperties {}
+impl ooxml_core::ChildOf<Legend> for Layout {}
+impl ooxml_core::ChildOf<Legend> for LegendPosition {}
+/// Read-only view of [`Legend`].
+#[derive(Clone, Debug)]
+pub struct LegendView<'a>(pub ooxml_core::Lens<'a, Legend>);
+impl<'a> LegendView<'a> {
+    /// First `c:spPr` child.
+    pub fn chart_shape_properties(&self) -> Option<ChartShapePropertiesView<'a>> {
+        self.0.child::<ChartShapeProperties>().map(ChartShapePropertiesView)
+    }
+    /// First `c:layout` child.
+    pub fn layout(&self) -> Option<LayoutView<'a>> {
+        self.0.child::<Layout>().map(LayoutView)
+    }
+    /// First `c:legendPos` child.
+    pub fn legend_position(&self) -> Option<LegendPositionView<'a>> {
+        self.0.child::<LegendPosition>().map(LegendPositionView)
+    }
+    /// The underlying raw node.
+    pub fn raw(&self) -> &'a ooxml_core::RawNode {
+        self.0.raw()
+    }
+}
+/// `c:CT_LegendPos/c:legendPos` — Legend Position.
+#[derive(Debug)]
+pub enum LegendPosition {}
+impl LegendPosition {
+    /// `val`
+    pub const ATTR_VAL: ooxml_core::QName = ooxml_core::QName::new("", "val");
+}
+impl ooxml_core::ElementSpec for LegendPosition {
+    const QNAME: ooxml_core::QName = ooxml_core::QName::new(NS_C, "legendPos");
+    const SDK_NAME: &'static str = "c:CT_LegendPos/c:legendPos";
+    const ATTRS: &'static [ooxml_core::AttrSpec] = &[
+        ooxml_core::AttrSpec {
+            name: LegendPosition::ATTR_VAL,
+            ty: ooxml_core::SimpleType::Enum(
+                <LegendPositionValues as ooxml_core::EnumType>::VALUES,
+            ),
+            default: Some("r"),
+        },
+    ];
+    const CONTENT: ooxml_core::Content = ooxml_core::Content::Empty;
+}
+/// Read-only view of [`LegendPosition`].
+#[derive(Clone, Debug)]
+pub struct LegendPositionView<'a>(pub ooxml_core::Lens<'a, LegendPosition>);
+impl<'a> LegendPositionView<'a> {
+    /// `val` — Legend Position Value (default `r`)
+    pub fn val(&self) -> ooxml_core::EnumValue<'a, LegendPositionValues> {
+        self.0.attr_enum_or(LegendPosition::ATTR_VAL, "r")
+    }
+    /// The underlying raw node.
+    pub fn raw(&self) -> &'a ooxml_core::RawNode {
+        self.0.raw()
+    }
+}
+/// `c:CT_LineChart/c:lineChart` — Line Charts.
+#[derive(Debug)]
+pub enum LineChart {}
+impl ooxml_core::ElementSpec for LineChart {
+    const QNAME: ooxml_core::QName = ooxml_core::QName::new(NS_C, "lineChart");
+    const SDK_NAME: &'static str = "c:CT_LineChart/c:lineChart";
+    const ATTRS: &'static [ooxml_core::AttrSpec] = &[];
+    const CONTENT: ooxml_core::Content = ooxml_core::Content::Slots(
+        &[
+            ooxml_core::Slot {
+                names: &[ooxml_core::QName::new(NS_C, "grouping")],
+                wildcard: None,
+                max_each: Some(1),
+                max_total: Some(1),
+            },
+            ooxml_core::Slot {
+                names: &[ooxml_core::QName::new(NS_C, "varyColors")],
+                wildcard: None,
+                max_each: Some(1),
+                max_total: Some(1),
+            },
+            ooxml_core::Slot {
+                names: &[ooxml_core::QName::new(NS_C, "ser")],
+                wildcard: None,
+                max_each: None,
+                max_total: None,
+            },
+            ooxml_core::Slot {
+                names: &[ooxml_core::QName::new(NS_C, "dLbls")],
+                wildcard: None,
+                max_each: Some(1),
+                max_total: Some(1),
+            },
+            ooxml_core::Slot {
+                names: &[ooxml_core::QName::new(NS_C, "dropLines")],
+                wildcard: None,
+                max_each: Some(1),
+                max_total: Some(1),
+            },
+            ooxml_core::Slot {
+                names: &[ooxml_core::QName::new(NS_C, "hiLowLines")],
+                wildcard: None,
+                max_each: Some(1),
+                max_total: Some(1),
+            },
+            ooxml_core::Slot {
+                names: &[ooxml_core::QName::new(NS_C, "upDownBars")],
+                wildcard: None,
+                max_each: Some(1),
+                max_total: Some(1),
+            },
+            ooxml_core::Slot {
+                names: &[ooxml_core::QName::new(NS_C, "marker")],
+                wildcard: None,
+                max_each: Some(1),
+                max_total: Some(1),
+            },
+            ooxml_core::Slot {
+                names: &[ooxml_core::QName::new(NS_C, "smooth")],
+                wildcard: None,
+                max_each: Some(1),
+                max_total: Some(1),
+            },
+            ooxml_core::Slot {
+                names: &[ooxml_core::QName::new(NS_C, "axId")],
+                wildcard: None,
+                max_each: Some(2),
+                max_total: Some(2),
+            },
+            ooxml_core::Slot {
+                names: &[ooxml_core::QName::new(NS_C, "extLst")],
+                wildcard: None,
+                max_each: Some(1),
+                max_total: Some(1),
+            },
+        ],
+    );
+}
+impl ooxml_core::ChildOf<LineChart> for ShowMarker {}
+impl ooxml_core::ChildOf<LineChart> for VaryColors {}
+impl ooxml_core::ChildOf<LineChart> for DataLabels {}
+impl ooxml_core::ChildOf<LineChart> for Grouping {}
+impl ooxml_core::ChildOf<LineChart> for LineChartSeries {}
+impl ooxml_core::ChildOf<LineChart> for AxisId {}
+/// Read-only view of [`LineChart`].
+#[derive(Clone, Debug)]
+pub struct LineChartView<'a>(pub ooxml_core::Lens<'a, LineChart>);
+impl<'a> LineChartView<'a> {
+    /// First `c:marker` child.
+    pub fn show_marker(&self) -> Option<ShowMarkerView<'a>> {
+        self.0.child::<ShowMarker>().map(ShowMarkerView)
+    }
+    /// First `c:varyColors` child.
+    pub fn vary_colors(&self) -> Option<VaryColorsView<'a>> {
+        self.0.child::<VaryColors>().map(VaryColorsView)
+    }
+    /// First `c:dLbls` child.
+    pub fn data_labels(&self) -> Option<DataLabelsView<'a>> {
+        self.0.child::<DataLabels>().map(DataLabelsView)
+    }
+    /// First `c:grouping` child.
+    pub fn grouping(&self) -> Option<GroupingView<'a>> {
+        self.0.child::<Grouping>().map(GroupingView)
+    }
+    /// `c:ser` children in document order.
+    pub fn line_chart_series_iter(
+        &self,
+    ) -> impl Iterator<Item = LineChartSeriesView<'a>> {
+        self.0.children::<LineChartSeries>().map(LineChartSeriesView)
+    }
+    /// `c:axId` children in document order.
+    pub fn axis_id_iter(&self) -> impl Iterator<Item = AxisIdView<'a>> {
+        self.0.children::<AxisId>().map(AxisIdView)
+    }
+    /// The underlying raw node.
+    pub fn raw(&self) -> &'a ooxml_core::RawNode {
+        self.0.raw()
+    }
+}
+/// `c:CT_LineSer/c:ser` — Defines the LineChartSeries Class.
+#[derive(Debug)]
+pub enum LineChartSeries {}
+impl ooxml_core::ElementSpec for LineChartSeries {
+    const QNAME: ooxml_core::QName = ooxml_core::QName::new(NS_C, "ser");
+    const SDK_NAME: &'static str = "c:CT_LineSer/c:ser";
+    const ATTRS: &'static [ooxml_core::AttrSpec] = &[];
+    const CONTENT: ooxml_core::Content = ooxml_core::Content::Slots(
+        &[
+            ooxml_core::Slot {
+                names: &[ooxml_core::QName::new(NS_C, "idx")],
+                wildcard: None,
+                max_each: Some(1),
+                max_total: Some(1),
+            },
+            ooxml_core::Slot {
+                names: &[ooxml_core::QName::new(NS_C, "order")],
+                wildcard: None,
+                max_each: Some(1),
+                max_total: Some(1),
+            },
+            ooxml_core::Slot {
+                names: &[ooxml_core::QName::new(NS_C, "tx")],
+                wildcard: None,
+                max_each: Some(1),
+                max_total: Some(1),
+            },
+            ooxml_core::Slot {
+                names: &[ooxml_core::QName::new(NS_C, "spPr")],
+                wildcard: None,
+                max_each: Some(1),
+                max_total: Some(1),
+            },
+            ooxml_core::Slot {
+                names: &[ooxml_core::QName::new(NS_C, "marker")],
+                wildcard: None,
+                max_each: Some(1),
+                max_total: Some(1),
+            },
+            ooxml_core::Slot {
+                names: &[ooxml_core::QName::new(NS_C, "pictureOptions")],
+                wildcard: None,
+                max_each: Some(1),
+                max_total: Some(1),
+            },
+            ooxml_core::Slot {
+                names: &[ooxml_core::QName::new(NS_C, "dPt")],
+                wildcard: None,
+                max_each: None,
+                max_total: None,
+            },
+            ooxml_core::Slot {
+                names: &[ooxml_core::QName::new(NS_C, "dLbls")],
+                wildcard: None,
+                max_each: Some(1),
+                max_total: Some(1),
+            },
+            ooxml_core::Slot {
+                names: &[ooxml_core::QName::new(NS_C, "trendline")],
+                wildcard: None,
+                max_each: None,
+                max_total: None,
+            },
+            ooxml_core::Slot {
+                names: &[ooxml_core::QName::new(NS_C, "errBars")],
+                wildcard: None,
+                max_each: Some(1),
+                max_total: Some(1),
+            },
+            ooxml_core::Slot {
+                names: &[ooxml_core::QName::new(NS_C, "cat")],
+                wildcard: None,
+                max_each: Some(1),
+                max_total: Some(1),
+            },
+            ooxml_core::Slot {
+                names: &[ooxml_core::QName::new(NS_C, "val")],
+                wildcard: None,
+                max_each: Some(1),
+                max_total: Some(1),
+            },
+            ooxml_core::Slot {
+                names: &[ooxml_core::QName::new(NS_C, "smooth")],
+                wildcard: None,
+                max_each: Some(1),
+                max_total: Some(1),
+            },
+            ooxml_core::Slot {
+                names: &[ooxml_core::QName::new(NS_C, "extLst")],
+                wildcard: None,
+                max_each: Some(1),
+                max_total: Some(1),
+            },
+        ],
+    );
+}
+impl ooxml_core::ChildOf<LineChartSeries> for ChartShapeProperties {}
+impl ooxml_core::ChildOf<LineChartSeries> for CategoryAxisData {}
+impl ooxml_core::ChildOf<LineChartSeries> for DataLabels {}
+impl ooxml_core::ChildOf<LineChartSeries> for Marker {}
+impl ooxml_core::ChildOf<LineChartSeries> for Values {}
+impl ooxml_core::ChildOf<LineChartSeries> for SeriesText {}
+impl ooxml_core::ChildOf<LineChartSeries> for Index {}
+impl ooxml_core::ChildOf<LineChartSeries> for Order {}
+/// Read-only view of [`LineChartSeries`].
+#[derive(Clone, Debug)]
+pub struct LineChartSeriesView<'a>(pub ooxml_core::Lens<'a, LineChartSeries>);
+impl<'a> LineChartSeriesView<'a> {
+    /// First `c:spPr` child.
+    pub fn chart_shape_properties(&self) -> Option<ChartShapePropertiesView<'a>> {
+        self.0.child::<ChartShapeProperties>().map(ChartShapePropertiesView)
+    }
+    /// First `c:cat` child.
+    pub fn category_axis_data(&self) -> Option<CategoryAxisDataView<'a>> {
+        self.0.child::<CategoryAxisData>().map(CategoryAxisDataView)
+    }
+    /// First `c:dLbls` child.
+    pub fn data_labels(&self) -> Option<DataLabelsView<'a>> {
+        self.0.child::<DataLabels>().map(DataLabelsView)
+    }
+    /// First `c:marker` child.
+    pub fn marker(&self) -> Option<MarkerView<'a>> {
+        self.0.child::<Marker>().map(MarkerView)
+    }
+    /// First `c:val` child.
+    pub fn values(&self) -> Option<ValuesView<'a>> {
+        self.0.child::<Values>().map(ValuesView)
+    }
+    /// First `c:tx` child.
+    pub fn series_text(&self) -> Option<SeriesTextView<'a>> {
+        self.0.child::<SeriesText>().map(SeriesTextView)
+    }
+    /// First `c:idx` child.
+    pub fn index(&self) -> Option<IndexView<'a>> {
+        self.0.child::<Index>().map(IndexView)
+    }
+    /// First `c:order` child.
+    pub fn order(&self) -> Option<OrderView<'a>> {
+        self.0.child::<Order>().map(OrderView)
+    }
+    /// The underlying raw node.
+    pub fn raw(&self) -> &'a ooxml_core::RawNode {
+        self.0.raw()
+    }
+}
+/// `c:CT_Marker/c:marker` — Marker.
+#[derive(Debug)]
+pub enum Marker {}
+impl ooxml_core::ElementSpec for Marker {
+    const QNAME: ooxml_core::QName = ooxml_core::QName::new(NS_C, "marker");
+    const SDK_NAME: &'static str = "c:CT_Marker/c:marker";
+    const ATTRS: &'static [ooxml_core::AttrSpec] = &[];
+    const CONTENT: ooxml_core::Content = ooxml_core::Content::Slots(
+        &[
+            ooxml_core::Slot {
+                names: &[ooxml_core::QName::new(NS_C, "symbol")],
+                wildcard: None,
+                max_each: Some(1),
+                max_total: Some(1),
+            },
+            ooxml_core::Slot {
+                names: &[ooxml_core::QName::new(NS_C, "size")],
+                wildcard: None,
+                max_each: Some(1),
+                max_total: Some(1),
+            },
+            ooxml_core::Slot {
+                names: &[ooxml_core::QName::new(NS_C, "spPr")],
+                wildcard: None,
+                max_each: Some(1),
+                max_total: Some(1),
+            },
+            ooxml_core::Slot {
+                names: &[ooxml_core::QName::new(NS_C, "extLst")],
+                wildcard: None,
+                max_each: Some(1),
+                max_total: Some(1),
+            },
+        ],
+    );
+}
+impl ooxml_core::ChildOf<Marker> for ChartShapeProperties {}
+impl ooxml_core::ChildOf<Marker> for Symbol {}
+/// Read-only view of [`Marker`].
+#[derive(Clone, Debug)]
+pub struct MarkerView<'a>(pub ooxml_core::Lens<'a, Marker>);
+impl<'a> MarkerView<'a> {
+    /// First `c:spPr` child.
+    pub fn chart_shape_properties(&self) -> Option<ChartShapePropertiesView<'a>> {
+        self.0.child::<ChartShapeProperties>().map(ChartShapePropertiesView)
+    }
+    /// First `c:symbol` child.
+    pub fn symbol(&self) -> Option<SymbolView<'a>> {
+        self.0.child::<Symbol>().map(SymbolView)
+    }
+    /// The underlying raw node.
+    pub fn raw(&self) -> &'a ooxml_core::RawNode {
+        self.0.raw()
+    }
+}
+/// `c:CT_MarkerStyle/c:symbol` — Symbol.
+#[derive(Debug)]
+pub enum Symbol {}
+impl Symbol {
+    /// `val`
+    pub const ATTR_VAL: ooxml_core::QName = ooxml_core::QName::new("", "val");
+}
+impl ooxml_core::ElementSpec for Symbol {
+    const QNAME: ooxml_core::QName = ooxml_core::QName::new(NS_C, "symbol");
+    const SDK_NAME: &'static str = "c:CT_MarkerStyle/c:symbol";
+    const ATTRS: &'static [ooxml_core::AttrSpec] = &[
+        ooxml_core::AttrSpec {
+            name: Symbol::ATTR_VAL,
+            ty: ooxml_core::SimpleType::Enum(
+                <MarkerStyleValues as ooxml_core::EnumType>::VALUES,
+            ),
+            default: None,
+        },
+    ];
+    const CONTENT: ooxml_core::Content = ooxml_core::Content::Empty;
+}
+/// Read-only view of [`Symbol`].
+#[derive(Clone, Debug)]
+pub struct SymbolView<'a>(pub ooxml_core::Lens<'a, Symbol>);
+impl<'a> SymbolView<'a> {
+    /// `val` — Marker Style Value
+    pub fn val(&self) -> Option<ooxml_core::EnumValue<'a, MarkerStyleValues>> {
+        self.0.attr_enum(Symbol::ATTR_VAL)
+    }
+    /// The underlying raw node.
+    pub fn raw(&self) -> &'a ooxml_core::RawNode {
+        self.0.raw()
+    }
+}
+/// `c:CT_NumData/c:numCache` — Defines the NumberingCache Class.
+#[derive(Debug)]
+pub enum NumberingCache {}
+impl ooxml_core::ElementSpec for NumberingCache {
+    const QNAME: ooxml_core::QName = ooxml_core::QName::new(NS_C, "numCache");
+    const SDK_NAME: &'static str = "c:CT_NumData/c:numCache";
+    const ATTRS: &'static [ooxml_core::AttrSpec] = &[];
+    const CONTENT: ooxml_core::Content = ooxml_core::Content::Slots(
+        &[
+            ooxml_core::Slot {
+                names: &[ooxml_core::QName::new(NS_C, "formatCode")],
+                wildcard: None,
+                max_each: Some(1),
+                max_total: Some(1),
+            },
+            ooxml_core::Slot {
+                names: &[ooxml_core::QName::new(NS_C, "ptCount")],
+                wildcard: None,
+                max_each: Some(1),
+                max_total: Some(1),
+            },
+            ooxml_core::Slot {
+                names: &[ooxml_core::QName::new(NS_C, "pt")],
+                wildcard: None,
+                max_each: None,
+                max_total: None,
+            },
+            ooxml_core::Slot {
+                names: &[ooxml_core::QName::new(NS_C, "extLst")],
+                wildcard: None,
+                max_each: Some(1),
+                max_total: Some(1),
+            },
+        ],
+    );
+}
+impl ooxml_core::ChildOf<NumberingCache> for NumericPoint {}
+impl ooxml_core::ChildOf<NumberingCache> for PointCount {}
+impl ooxml_core::ChildOf<NumberingCache> for FormatCode {}
+/// Read-only view of [`NumberingCache`].
+#[derive(Clone, Debug)]
+pub struct NumberingCacheView<'a>(pub ooxml_core::Lens<'a, NumberingCache>);
+impl<'a> NumberingCacheView<'a> {
+    /// `c:pt` children in document order.
+    pub fn numeric_point_iter(&self) -> impl Iterator<Item = NumericPointView<'a>> {
+        self.0.children::<NumericPoint>().map(NumericPointView)
+    }
+    /// First `c:ptCount` child.
+    pub fn point_count(&self) -> Option<PointCountView<'a>> {
+        self.0.child::<PointCount>().map(PointCountView)
+    }
+    /// First `c:formatCode` child.
+    pub fn format_code(&self) -> Option<FormatCodeView<'a>> {
+        self.0.child::<FormatCode>().map(FormatCodeView)
+    }
+    /// The underlying raw node.
+    pub fn raw(&self) -> &'a ooxml_core::RawNode {
+        self.0.raw()
+    }
+}
+/// `c:CT_NumDataSource/c:val` — Defines the Values Class.
+#[derive(Debug)]
+pub enum Values {}
+impl ooxml_core::ElementSpec for Values {
+    const QNAME: ooxml_core::QName = ooxml_core::QName::new(NS_C, "val");
+    const SDK_NAME: &'static str = "c:CT_NumDataSource/c:val";
+    const ATTRS: &'static [ooxml_core::AttrSpec] = &[];
+    const CONTENT: ooxml_core::Content = ooxml_core::Content::Slots(
+        &[
+            ooxml_core::Slot {
+                names: &[
+                    ooxml_core::QName::new(NS_C, "numRef"),
+                    ooxml_core::QName::new(NS_C, "numLit"),
+                ],
+                wildcard: None,
+                max_each: Some(1),
+                max_total: Some(1),
+            },
+        ],
+    );
+}
+impl ooxml_core::ChildOf<Values> for NumberReference {}
+/// Read-only view of [`Values`].
+#[derive(Clone, Debug)]
+pub struct ValuesView<'a>(pub ooxml_core::Lens<'a, Values>);
+impl<'a> ValuesView<'a> {
+    /// First `c:numRef` child.
+    pub fn number_reference(&self) -> Option<NumberReferenceView<'a>> {
+        self.0.child::<NumberReference>().map(NumberReferenceView)
+    }
+    /// The underlying raw node.
+    pub fn raw(&self) -> &'a ooxml_core::RawNode {
+        self.0.raw()
+    }
+}
+/// `c:CT_NumDataSource/c:yVal` — Defines the YValues Class.
+#[derive(Debug)]
+pub enum YValues {}
+impl ooxml_core::ElementSpec for YValues {
+    const QNAME: ooxml_core::QName = ooxml_core::QName::new(NS_C, "yVal");
+    const SDK_NAME: &'static str = "c:CT_NumDataSource/c:yVal";
+    const ATTRS: &'static [ooxml_core::AttrSpec] = &[];
+    const CONTENT: ooxml_core::Content = ooxml_core::Content::Slots(
+        &[
+            ooxml_core::Slot {
+                names: &[
+                    ooxml_core::QName::new(NS_C, "numRef"),
+                    ooxml_core::QName::new(NS_C, "numLit"),
+                ],
+                wildcard: None,
+                max_each: Some(1),
+                max_total: Some(1),
+            },
+        ],
+    );
+}
+impl ooxml_core::ChildOf<YValues> for NumberReference {}
+/// Read-only view of [`YValues`].
+#[derive(Clone, Debug)]
+pub struct YValuesView<'a>(pub ooxml_core::Lens<'a, YValues>);
+impl<'a> YValuesView<'a> {
+    /// First `c:numRef` child.
+    pub fn number_reference(&self) -> Option<NumberReferenceView<'a>> {
+        self.0.child::<NumberReference>().map(NumberReferenceView)
+    }
+    /// The underlying raw node.
+    pub fn raw(&self) -> &'a ooxml_core::RawNode {
+        self.0.raw()
+    }
+}
+/// `c:CT_NumFmt/c:numFmt` — Number Format.
+#[derive(Debug)]
+pub enum NumberingFormat {}
+impl NumberingFormat {
+    /// `formatCode`
+    pub const ATTR_FORMAT_CODE: ooxml_core::QName = ooxml_core::QName::new(
+        "",
+        "formatCode",
+    );
+    /// `sourceLinked`
+    pub const ATTR_SOURCE_LINKED: ooxml_core::QName = ooxml_core::QName::new(
+        "",
+        "sourceLinked",
+    );
+}
+impl ooxml_core::ElementSpec for NumberingFormat {
+    const QNAME: ooxml_core::QName = ooxml_core::QName::new(NS_C, "numFmt");
+    const SDK_NAME: &'static str = "c:CT_NumFmt/c:numFmt";
+    const ATTRS: &'static [ooxml_core::AttrSpec] = &[
+        ooxml_core::AttrSpec {
+            name: NumberingFormat::ATTR_FORMAT_CODE,
+            ty: ooxml_core::SimpleType::String,
+            default: None,
+        },
+        ooxml_core::AttrSpec {
+            name: NumberingFormat::ATTR_SOURCE_LINKED,
+            ty: ooxml_core::SimpleType::Boolean,
+            default: None,
+        },
+    ];
+    const CONTENT: ooxml_core::Content = ooxml_core::Content::Empty;
+}
+/// Read-only view of [`NumberingFormat`].
+#[derive(Clone, Debug)]
+pub struct NumberingFormatView<'a>(pub ooxml_core::Lens<'a, NumberingFormat>);
+impl<'a> NumberingFormatView<'a> {
+    /// `formatCode` — Number Format Code
+    pub fn format_code(&self) -> Option<&'a str> {
+        self.0.attr(NumberingFormat::ATTR_FORMAT_CODE)
+    }
+    /// `sourceLinked` — Linked to Source
+    pub fn source_linked(&self) -> Result<Option<bool>, ooxml_core::AttrError> {
+        self.0
+            .attr_parsed(
+                NumberingFormat::ATTR_SOURCE_LINKED,
+                ooxml_core::value::parse_bool,
+            )
+    }
+    /// The underlying raw node.
+    pub fn raw(&self) -> &'a ooxml_core::RawNode {
+        self.0.raw()
+    }
+}
+/// `c:CT_NumRef/c:numRef` — Number Reference.
+#[derive(Debug)]
+pub enum NumberReference {}
+impl ooxml_core::ElementSpec for NumberReference {
+    const QNAME: ooxml_core::QName = ooxml_core::QName::new(NS_C, "numRef");
+    const SDK_NAME: &'static str = "c:CT_NumRef/c:numRef";
+    const ATTRS: &'static [ooxml_core::AttrSpec] = &[];
+    const CONTENT: ooxml_core::Content = ooxml_core::Content::Slots(
+        &[
+            ooxml_core::Slot {
+                names: &[ooxml_core::QName::new(NS_C, "f")],
+                wildcard: None,
+                max_each: Some(1),
+                max_total: Some(1),
+            },
+            ooxml_core::Slot {
+                names: &[ooxml_core::QName::new(NS_C, "numCache")],
+                wildcard: None,
+                max_each: Some(1),
+                max_total: Some(1),
+            },
+            ooxml_core::Slot {
+                names: &[ooxml_core::QName::new(NS_C, "extLst")],
+                wildcard: None,
+                max_each: Some(1),
+                max_total: Some(1),
+            },
+        ],
+    );
+}
+impl ooxml_core::ChildOf<NumberReference> for NumberingCache {}
+impl ooxml_core::ChildOf<NumberReference> for Formula {}
+/// Read-only view of [`NumberReference`].
+#[derive(Clone, Debug)]
+pub struct NumberReferenceView<'a>(pub ooxml_core::Lens<'a, NumberReference>);
+impl<'a> NumberReferenceView<'a> {
+    /// First `c:numCache` child.
+    pub fn numbering_cache(&self) -> Option<NumberingCacheView<'a>> {
+        self.0.child::<NumberingCache>().map(NumberingCacheView)
+    }
+    /// First `c:f` child.
+    pub fn formula(&self) -> Option<FormulaView<'a>> {
+        self.0.child::<Formula>().map(FormulaView)
+    }
+    /// The underlying raw node.
+    pub fn raw(&self) -> &'a ooxml_core::RawNode {
+        self.0.raw()
+    }
+}
+/// `c:CT_NumVal/c:pt` — Numeric Point.
+#[derive(Debug)]
+pub enum NumericPoint {}
+impl NumericPoint {
+    /// `idx`
+    pub const ATTR_IDX: ooxml_core::QName = ooxml_core::QName::new("", "idx");
+    /// `formatCode`
+    pub const ATTR_FORMAT_CODE: ooxml_core::QName = ooxml_core::QName::new(
+        "",
+        "formatCode",
+    );
+}
+impl ooxml_core::ElementSpec for NumericPoint {
+    const QNAME: ooxml_core::QName = ooxml_core::QName::new(NS_C, "pt");
+    const SDK_NAME: &'static str = "c:CT_NumVal/c:pt";
+    const ATTRS: &'static [ooxml_core::AttrSpec] = &[
+        ooxml_core::AttrSpec {
+            name: NumericPoint::ATTR_IDX,
+            ty: ooxml_core::SimpleType::UInt32,
+            default: None,
+        },
+        ooxml_core::AttrSpec {
+            name: NumericPoint::ATTR_FORMAT_CODE,
+            ty: ooxml_core::SimpleType::String,
+            default: None,
+        },
+    ];
+    const CONTENT: ooxml_core::Content = ooxml_core::Content::Slots(
+        &[
+            ooxml_core::Slot {
+                names: &[ooxml_core::QName::new(NS_C, "v")],
+                wildcard: None,
+                max_each: Some(1),
+                max_total: Some(1),
+            },
+        ],
+    );
+}
+impl ooxml_core::ChildOf<NumericPoint> for NumericValue {}
+/// Read-only view of [`NumericPoint`].
+#[derive(Clone, Debug)]
+pub struct NumericPointView<'a>(pub ooxml_core::Lens<'a, NumericPoint>);
+impl<'a> NumericPointView<'a> {
+    /// `idx` — Index
+    pub fn index(&self) -> Result<Option<u32>, ooxml_core::AttrError> {
+        self.0.attr_parsed(NumericPoint::ATTR_IDX, ooxml_core::value::parse_u32)
+    }
+    /// `formatCode` — Number Format
+    pub fn format_code(&self) -> Option<&'a str> {
+        self.0.attr(NumericPoint::ATTR_FORMAT_CODE)
+    }
+    /// First `c:v` child.
+    pub fn numeric_value(&self) -> Option<NumericValueView<'a>> {
+        self.0.child::<NumericValue>().map(NumericValueView)
+    }
+    /// The underlying raw node.
+    pub fn raw(&self) -> &'a ooxml_core::RawNode {
+        self.0.raw()
+    }
+}
+/// `c:CT_Orientation/c:orientation` — Axis Orientation.
+#[derive(Debug)]
+pub enum Orientation {}
+impl Orientation {
+    /// `val`
+    pub const ATTR_VAL: ooxml_core::QName = ooxml_core::QName::new("", "val");
+}
+impl ooxml_core::ElementSpec for Orientation {
+    const QNAME: ooxml_core::QName = ooxml_core::QName::new(NS_C, "orientation");
+    const SDK_NAME: &'static str = "c:CT_Orientation/c:orientation";
+    const ATTRS: &'static [ooxml_core::AttrSpec] = &[
+        ooxml_core::AttrSpec {
+            name: Orientation::ATTR_VAL,
+            ty: ooxml_core::SimpleType::Enum(
+                <OrientationValues as ooxml_core::EnumType>::VALUES,
+            ),
+            default: Some("minMax"),
+        },
+    ];
+    const CONTENT: ooxml_core::Content = ooxml_core::Content::Empty;
+}
+/// Read-only view of [`Orientation`].
+#[derive(Clone, Debug)]
+pub struct OrientationView<'a>(pub ooxml_core::Lens<'a, Orientation>);
+impl<'a> OrientationView<'a> {
+    /// `val` — Orientation Value (default `minMax`)
+    pub fn val(&self) -> ooxml_core::EnumValue<'a, OrientationValues> {
+        self.0.attr_enum_or(Orientation::ATTR_VAL, "minMax")
+    }
+    /// The underlying raw node.
+    pub fn raw(&self) -> &'a ooxml_core::RawNode {
+        self.0.raw()
+    }
+}
+/// `c:CT_Overlap/c:overlap` — Defines the Overlap Class.
+#[derive(Debug)]
+pub enum Overlap {}
+impl Overlap {
+    /// `val`
+    pub const ATTR_VAL: ooxml_core::QName = ooxml_core::QName::new("", "val");
+}
+impl ooxml_core::ElementSpec for Overlap {
+    const QNAME: ooxml_core::QName = ooxml_core::QName::new(NS_C, "overlap");
+    const SDK_NAME: &'static str = "c:CT_Overlap/c:overlap";
+    const ATTRS: &'static [ooxml_core::AttrSpec] = &[
+        ooxml_core::AttrSpec {
+            name: Overlap::ATTR_VAL,
+            ty: ooxml_core::SimpleType::Int8,
+            default: None,
+        },
+    ];
+    const CONTENT: ooxml_core::Content = ooxml_core::Content::Empty;
+}
+/// Read-only view of [`Overlap`].
+#[derive(Clone, Debug)]
+pub struct OverlapView<'a>(pub ooxml_core::Lens<'a, Overlap>);
+impl<'a> OverlapView<'a> {
+    /// `val` — Overlap Value
+    pub fn val(&self) -> Result<Option<i8>, ooxml_core::AttrError> {
+        self.0.attr_parsed(Overlap::ATTR_VAL, ooxml_core::value::parse_i8)
+    }
+    /// The underlying raw node.
+    pub fn raw(&self) -> &'a ooxml_core::RawNode {
+        self.0.raw()
+    }
+}
+/// `c:CT_PageMargins/c:pageMargins` — Page Margins.
+#[derive(Debug)]
+pub enum PageMargins {}
+impl PageMargins {
+    /// `l`
+    pub const ATTR_L: ooxml_core::QName = ooxml_core::QName::new("", "l");
+    /// `r`
+    pub const ATTR_R: ooxml_core::QName = ooxml_core::QName::new("", "r");
+    /// `t`
+    pub const ATTR_T: ooxml_core::QName = ooxml_core::QName::new("", "t");
+    /// `b`
+    pub const ATTR_B: ooxml_core::QName = ooxml_core::QName::new("", "b");
+    /// `header`
+    pub const ATTR_HEADER: ooxml_core::QName = ooxml_core::QName::new("", "header");
+    /// `footer`
+    pub const ATTR_FOOTER: ooxml_core::QName = ooxml_core::QName::new("", "footer");
+}
+impl ooxml_core::ElementSpec for PageMargins {
+    const QNAME: ooxml_core::QName = ooxml_core::QName::new(NS_C, "pageMargins");
+    const SDK_NAME: &'static str = "c:CT_PageMargins/c:pageMargins";
+    const ATTRS: &'static [ooxml_core::AttrSpec] = &[
+        ooxml_core::AttrSpec {
+            name: PageMargins::ATTR_L,
+            ty: ooxml_core::SimpleType::Double,
+            default: None,
+        },
+        ooxml_core::AttrSpec {
+            name: PageMargins::ATTR_R,
+            ty: ooxml_core::SimpleType::Double,
+            default: None,
+        },
+        ooxml_core::AttrSpec {
+            name: PageMargins::ATTR_T,
+            ty: ooxml_core::SimpleType::Double,
+            default: None,
+        },
+        ooxml_core::AttrSpec {
+            name: PageMargins::ATTR_B,
+            ty: ooxml_core::SimpleType::Double,
+            default: None,
+        },
+        ooxml_core::AttrSpec {
+            name: PageMargins::ATTR_HEADER,
+            ty: ooxml_core::SimpleType::Double,
+            default: None,
+        },
+        ooxml_core::AttrSpec {
+            name: PageMargins::ATTR_FOOTER,
+            ty: ooxml_core::SimpleType::Double,
+            default: None,
+        },
+    ];
+    const CONTENT: ooxml_core::Content = ooxml_core::Content::Empty;
+}
+/// Read-only view of [`PageMargins`].
+#[derive(Clone, Debug)]
+pub struct PageMarginsView<'a>(pub ooxml_core::Lens<'a, PageMargins>);
+impl<'a> PageMarginsView<'a> {
+    /// `l` — Left
+    pub fn left(&self) -> Result<Option<f64>, ooxml_core::AttrError> {
+        self.0.attr_parsed(PageMargins::ATTR_L, ooxml_core::value::parse_f64)
+    }
+    /// `r` — Right
+    pub fn right(&self) -> Result<Option<f64>, ooxml_core::AttrError> {
+        self.0.attr_parsed(PageMargins::ATTR_R, ooxml_core::value::parse_f64)
+    }
+    /// `t` — Top
+    pub fn top(&self) -> Result<Option<f64>, ooxml_core::AttrError> {
+        self.0.attr_parsed(PageMargins::ATTR_T, ooxml_core::value::parse_f64)
+    }
+    /// `b` — Bottom
+    pub fn bottom(&self) -> Result<Option<f64>, ooxml_core::AttrError> {
+        self.0.attr_parsed(PageMargins::ATTR_B, ooxml_core::value::parse_f64)
+    }
+    /// `header` — Header
+    pub fn header(&self) -> Result<Option<f64>, ooxml_core::AttrError> {
+        self.0.attr_parsed(PageMargins::ATTR_HEADER, ooxml_core::value::parse_f64)
+    }
+    /// `footer` — Footer
+    pub fn footer(&self) -> Result<Option<f64>, ooxml_core::AttrError> {
+        self.0.attr_parsed(PageMargins::ATTR_FOOTER, ooxml_core::value::parse_f64)
+    }
+    /// The underlying raw node.
+    pub fn raw(&self) -> &'a ooxml_core::RawNode {
+        self.0.raw()
+    }
+}
+/// `c:CT_PageSetup/c:pageSetup` — Page Setup.
+#[derive(Debug)]
+pub enum PageSetup {}
+impl PageSetup {
+    /// `paperSize`
+    pub const ATTR_PAPER_SIZE: ooxml_core::QName = ooxml_core::QName::new(
+        "",
+        "paperSize",
+    );
+    /// `firstPageNumber`
+    pub const ATTR_FIRST_PAGE_NUMBER: ooxml_core::QName = ooxml_core::QName::new(
+        "",
+        "firstPageNumber",
+    );
+    /// `orientation`
+    pub const ATTR_ORIENTATION: ooxml_core::QName = ooxml_core::QName::new(
+        "",
+        "orientation",
+    );
+    /// `blackAndWhite`
+    pub const ATTR_BLACK_AND_WHITE: ooxml_core::QName = ooxml_core::QName::new(
+        "",
+        "blackAndWhite",
+    );
+    /// `draft`
+    pub const ATTR_DRAFT: ooxml_core::QName = ooxml_core::QName::new("", "draft");
+    /// `useFirstPageNumber`
+    pub const ATTR_USE_FIRST_PAGE_NUMBER: ooxml_core::QName = ooxml_core::QName::new(
+        "",
+        "useFirstPageNumber",
+    );
+    /// `horizontalDpi`
+    pub const ATTR_HORIZONTAL_DPI: ooxml_core::QName = ooxml_core::QName::new(
+        "",
+        "horizontalDpi",
+    );
+    /// `verticalDpi`
+    pub const ATTR_VERTICAL_DPI: ooxml_core::QName = ooxml_core::QName::new(
+        "",
+        "verticalDpi",
+    );
+    /// `copies`
+    pub const ATTR_COPIES: ooxml_core::QName = ooxml_core::QName::new("", "copies");
+}
+impl ooxml_core::ElementSpec for PageSetup {
+    const QNAME: ooxml_core::QName = ooxml_core::QName::new(NS_C, "pageSetup");
+    const SDK_NAME: &'static str = "c:CT_PageSetup/c:pageSetup";
+    const ATTRS: &'static [ooxml_core::AttrSpec] = &[
+        ooxml_core::AttrSpec {
+            name: PageSetup::ATTR_PAPER_SIZE,
+            ty: ooxml_core::SimpleType::UInt32,
+            default: Some("1"),
+        },
+        ooxml_core::AttrSpec {
+            name: PageSetup::ATTR_FIRST_PAGE_NUMBER,
+            ty: ooxml_core::SimpleType::Int32,
+            default: Some("1"),
+        },
+        ooxml_core::AttrSpec {
+            name: PageSetup::ATTR_ORIENTATION,
+            ty: ooxml_core::SimpleType::Enum(
+                <PageSetupOrientationValues as ooxml_core::EnumType>::VALUES,
+            ),
+            default: Some("default"),
+        },
+        ooxml_core::AttrSpec {
+            name: PageSetup::ATTR_BLACK_AND_WHITE,
+            ty: ooxml_core::SimpleType::Boolean,
+            default: Some("false"),
+        },
+        ooxml_core::AttrSpec {
+            name: PageSetup::ATTR_DRAFT,
+            ty: ooxml_core::SimpleType::Boolean,
+            default: Some("false"),
+        },
+        ooxml_core::AttrSpec {
+            name: PageSetup::ATTR_USE_FIRST_PAGE_NUMBER,
+            ty: ooxml_core::SimpleType::Boolean,
+            default: Some("false"),
+        },
+        ooxml_core::AttrSpec {
+            name: PageSetup::ATTR_HORIZONTAL_DPI,
+            ty: ooxml_core::SimpleType::Int32,
+            default: Some("600"),
+        },
+        ooxml_core::AttrSpec {
+            name: PageSetup::ATTR_VERTICAL_DPI,
+            ty: ooxml_core::SimpleType::Int32,
+            default: Some("600"),
+        },
+        ooxml_core::AttrSpec {
+            name: PageSetup::ATTR_COPIES,
+            ty: ooxml_core::SimpleType::UInt32,
+            default: Some("1"),
+        },
+    ];
+    const CONTENT: ooxml_core::Content = ooxml_core::Content::Empty;
+}
+/// Read-only view of [`PageSetup`].
+#[derive(Clone, Debug)]
+pub struct PageSetupView<'a>(pub ooxml_core::Lens<'a, PageSetup>);
+impl<'a> PageSetupView<'a> {
+    /// `paperSize` — Page Size (default `1`)
+    pub fn paper_size(&self) -> Result<u32, ooxml_core::AttrError> {
+        self.0
+            .attr_parsed_or(
+                PageSetup::ATTR_PAPER_SIZE,
+                "1",
+                ooxml_core::value::parse_u32,
+            )
+    }
+    /// `firstPageNumber` — First Page Number (default `1`)
+    pub fn first_page_number(&self) -> Result<i32, ooxml_core::AttrError> {
+        self.0
+            .attr_parsed_or(
+                PageSetup::ATTR_FIRST_PAGE_NUMBER,
+                "1",
+                ooxml_core::value::parse_i32,
+            )
+    }
+    /// `orientation` — Orientation (default `default`)
+    pub fn orientation(&self) -> ooxml_core::EnumValue<'a, PageSetupOrientationValues> {
+        self.0.attr_enum_or(PageSetup::ATTR_ORIENTATION, "default")
+    }
+    /// `blackAndWhite` — Black and White (default `false`)
+    pub fn black_and_white(&self) -> Result<bool, ooxml_core::AttrError> {
+        self.0
+            .attr_parsed_or(
+                PageSetup::ATTR_BLACK_AND_WHITE,
+                "false",
+                ooxml_core::value::parse_bool,
+            )
+    }
+    /// `draft` — Draft (default `false`)
+    pub fn draft(&self) -> Result<bool, ooxml_core::AttrError> {
+        self.0
+            .attr_parsed_or(
+                PageSetup::ATTR_DRAFT,
+                "false",
+                ooxml_core::value::parse_bool,
+            )
+    }
+    /// `useFirstPageNumber` — Use First Page Number (default `false`)
+    pub fn use_first_page_number(&self) -> Result<bool, ooxml_core::AttrError> {
+        self.0
+            .attr_parsed_or(
+                PageSetup::ATTR_USE_FIRST_PAGE_NUMBER,
+                "false",
+                ooxml_core::value::parse_bool,
+            )
+    }
+    /// `horizontalDpi` — Horizontal DPI (default `600`)
+    pub fn horizontal_dpi(&self) -> Result<i32, ooxml_core::AttrError> {
+        self.0
+            .attr_parsed_or(
+                PageSetup::ATTR_HORIZONTAL_DPI,
+                "600",
+                ooxml_core::value::parse_i32,
+            )
+    }
+    /// `verticalDpi` — Vertical DPI (default `600`)
+    pub fn vertical_dpi(&self) -> Result<i32, ooxml_core::AttrError> {
+        self.0
+            .attr_parsed_or(
+                PageSetup::ATTR_VERTICAL_DPI,
+                "600",
+                ooxml_core::value::parse_i32,
+            )
+    }
+    /// `copies` — Copies (default `1`)
+    pub fn copies(&self) -> Result<u32, ooxml_core::AttrError> {
+        self.0.attr_parsed_or(PageSetup::ATTR_COPIES, "1", ooxml_core::value::parse_u32)
+    }
+    /// The underlying raw node.
+    pub fn raw(&self) -> &'a ooxml_core::RawNode {
+        self.0.raw()
+    }
+}
+/// `c:CT_PieChart/c:pieChart` — Pie Charts.
+#[derive(Debug)]
+pub enum PieChart {}
+impl ooxml_core::ElementSpec for PieChart {
+    const QNAME: ooxml_core::QName = ooxml_core::QName::new(NS_C, "pieChart");
+    const SDK_NAME: &'static str = "c:CT_PieChart/c:pieChart";
+    const ATTRS: &'static [ooxml_core::AttrSpec] = &[];
+    const CONTENT: ooxml_core::Content = ooxml_core::Content::Slots(
+        &[
+            ooxml_core::Slot {
+                names: &[ooxml_core::QName::new(NS_C, "varyColors")],
+                wildcard: None,
+                max_each: Some(1),
+                max_total: Some(1),
+            },
+            ooxml_core::Slot {
+                names: &[ooxml_core::QName::new(NS_C, "ser")],
+                wildcard: None,
+                max_each: None,
+                max_total: None,
+            },
+            ooxml_core::Slot {
+                names: &[ooxml_core::QName::new(NS_C, "dLbls")],
+                wildcard: None,
+                max_each: Some(1),
+                max_total: Some(1),
+            },
+            ooxml_core::Slot {
+                names: &[ooxml_core::QName::new(NS_C, "firstSliceAng")],
+                wildcard: None,
+                max_each: Some(1),
+                max_total: Some(1),
+            },
+            ooxml_core::Slot {
+                names: &[ooxml_core::QName::new(NS_C, "extLst")],
+                wildcard: None,
+                max_each: Some(1),
+                max_total: Some(1),
+            },
+        ],
+    );
+}
+impl ooxml_core::ChildOf<PieChart> for VaryColors {}
+impl ooxml_core::ChildOf<PieChart> for DataLabels {}
+impl ooxml_core::ChildOf<PieChart> for FirstSliceAngle {}
+impl ooxml_core::ChildOf<PieChart> for PieChartSeries {}
+/// Read-only view of [`PieChart`].
+#[derive(Clone, Debug)]
+pub struct PieChartView<'a>(pub ooxml_core::Lens<'a, PieChart>);
+impl<'a> PieChartView<'a> {
+    /// First `c:varyColors` child.
+    pub fn vary_colors(&self) -> Option<VaryColorsView<'a>> {
+        self.0.child::<VaryColors>().map(VaryColorsView)
+    }
+    /// First `c:dLbls` child.
+    pub fn data_labels(&self) -> Option<DataLabelsView<'a>> {
+        self.0.child::<DataLabels>().map(DataLabelsView)
+    }
+    /// First `c:firstSliceAng` child.
+    pub fn first_slice_angle(&self) -> Option<FirstSliceAngleView<'a>> {
+        self.0.child::<FirstSliceAngle>().map(FirstSliceAngleView)
+    }
+    /// `c:ser` children in document order.
+    pub fn pie_chart_series_iter(&self) -> impl Iterator<Item = PieChartSeriesView<'a>> {
+        self.0.children::<PieChartSeries>().map(PieChartSeriesView)
+    }
+    /// The underlying raw node.
+    pub fn raw(&self) -> &'a ooxml_core::RawNode {
+        self.0.raw()
+    }
+}
+/// `c:CT_PieSer/c:ser` — Pie Chart Series.
+#[derive(Debug)]
+pub enum PieChartSeries {}
+impl ooxml_core::ElementSpec for PieChartSeries {
+    const QNAME: ooxml_core::QName = ooxml_core::QName::new(NS_C, "ser");
+    const SDK_NAME: &'static str = "c:CT_PieSer/c:ser";
+    const ATTRS: &'static [ooxml_core::AttrSpec] = &[];
+    const CONTENT: ooxml_core::Content = ooxml_core::Content::Slots(
+        &[
+            ooxml_core::Slot {
+                names: &[ooxml_core::QName::new(NS_C, "idx")],
+                wildcard: None,
+                max_each: Some(1),
+                max_total: Some(1),
+            },
+            ooxml_core::Slot {
+                names: &[ooxml_core::QName::new(NS_C, "order")],
+                wildcard: None,
+                max_each: Some(1),
+                max_total: Some(1),
+            },
+            ooxml_core::Slot {
+                names: &[ooxml_core::QName::new(NS_C, "tx")],
+                wildcard: None,
+                max_each: Some(1),
+                max_total: Some(1),
+            },
+            ooxml_core::Slot {
+                names: &[ooxml_core::QName::new(NS_C, "spPr")],
+                wildcard: None,
+                max_each: Some(1),
+                max_total: Some(1),
+            },
+            ooxml_core::Slot {
+                names: &[ooxml_core::QName::new(NS_C, "pictureOptions")],
+                wildcard: None,
+                max_each: Some(1),
+                max_total: Some(1),
+            },
+            ooxml_core::Slot {
+                names: &[ooxml_core::QName::new(NS_C, "explosion")],
+                wildcard: None,
+                max_each: Some(1),
+                max_total: Some(1),
+            },
+            ooxml_core::Slot {
+                names: &[ooxml_core::QName::new(NS_C, "dPt")],
+                wildcard: None,
+                max_each: None,
+                max_total: None,
+            },
+            ooxml_core::Slot {
+                names: &[ooxml_core::QName::new(NS_C, "dLbls")],
+                wildcard: None,
+                max_each: Some(1),
+                max_total: Some(1),
+            },
+            ooxml_core::Slot {
+                names: &[ooxml_core::QName::new(NS_C, "cat")],
+                wildcard: None,
+                max_each: Some(1),
+                max_total: Some(1),
+            },
+            ooxml_core::Slot {
+                names: &[ooxml_core::QName::new(NS_C, "val")],
+                wildcard: None,
+                max_each: Some(1),
+                max_total: Some(1),
+            },
+            ooxml_core::Slot {
+                names: &[ooxml_core::QName::new(NS_C, "extLst")],
+                wildcard: None,
+                max_each: Some(1),
+                max_total: Some(1),
+            },
+        ],
+    );
+}
+impl ooxml_core::ChildOf<PieChartSeries> for ChartShapeProperties {}
+impl ooxml_core::ChildOf<PieChartSeries> for CategoryAxisData {}
+impl ooxml_core::ChildOf<PieChartSeries> for DataLabels {}
+impl ooxml_core::ChildOf<PieChartSeries> for Values {}
+impl ooxml_core::ChildOf<PieChartSeries> for SeriesText {}
+impl ooxml_core::ChildOf<PieChartSeries> for Index {}
+impl ooxml_core::ChildOf<PieChartSeries> for Order {}
+/// Read-only view of [`PieChartSeries`].
+#[derive(Clone, Debug)]
+pub struct PieChartSeriesView<'a>(pub ooxml_core::Lens<'a, PieChartSeries>);
+impl<'a> PieChartSeriesView<'a> {
+    /// First `c:spPr` child.
+    pub fn chart_shape_properties(&self) -> Option<ChartShapePropertiesView<'a>> {
+        self.0.child::<ChartShapeProperties>().map(ChartShapePropertiesView)
+    }
+    /// First `c:cat` child.
+    pub fn category_axis_data(&self) -> Option<CategoryAxisDataView<'a>> {
+        self.0.child::<CategoryAxisData>().map(CategoryAxisDataView)
+    }
+    /// First `c:dLbls` child.
+    pub fn data_labels(&self) -> Option<DataLabelsView<'a>> {
+        self.0.child::<DataLabels>().map(DataLabelsView)
+    }
+    /// First `c:val` child.
+    pub fn values(&self) -> Option<ValuesView<'a>> {
+        self.0.child::<Values>().map(ValuesView)
+    }
+    /// First `c:tx` child.
+    pub fn series_text(&self) -> Option<SeriesTextView<'a>> {
+        self.0.child::<SeriesText>().map(SeriesTextView)
+    }
+    /// First `c:idx` child.
+    pub fn index(&self) -> Option<IndexView<'a>> {
+        self.0.child::<Index>().map(IndexView)
+    }
+    /// First `c:order` child.
+    pub fn order(&self) -> Option<OrderView<'a>> {
+        self.0.child::<Order>().map(OrderView)
+    }
+    /// The underlying raw node.
+    pub fn raw(&self) -> &'a ooxml_core::RawNode {
+        self.0.raw()
+    }
+}
+/// `c:CT_PlotArea/c:plotArea` — Plot data and formatting.
+#[derive(Debug)]
+pub enum PlotArea {}
+impl ooxml_core::ElementSpec for PlotArea {
+    const QNAME: ooxml_core::QName = ooxml_core::QName::new(NS_C, "plotArea");
+    const SDK_NAME: &'static str = "c:CT_PlotArea/c:plotArea";
+    const ATTRS: &'static [ooxml_core::AttrSpec] = &[];
+    const CONTENT: ooxml_core::Content = ooxml_core::Content::Slots(
+        &[
+            ooxml_core::Slot {
+                names: &[ooxml_core::QName::new(NS_C, "layout")],
+                wildcard: None,
+                max_each: Some(1),
+                max_total: Some(1),
+            },
+            ooxml_core::Slot {
+                names: &[
+                    ooxml_core::QName::new(NS_C, "areaChart"),
+                    ooxml_core::QName::new(NS_C, "area3DChart"),
+                    ooxml_core::QName::new(NS_C, "lineChart"),
+                    ooxml_core::QName::new(NS_C, "line3DChart"),
+                    ooxml_core::QName::new(NS_C, "stockChart"),
+                    ooxml_core::QName::new(NS_C, "radarChart"),
+                    ooxml_core::QName::new(NS_C, "scatterChart"),
+                    ooxml_core::QName::new(NS_C, "pieChart"),
+                    ooxml_core::QName::new(NS_C, "pie3DChart"),
+                    ooxml_core::QName::new(NS_C, "doughnutChart"),
+                    ooxml_core::QName::new(NS_C, "barChart"),
+                    ooxml_core::QName::new(NS_C, "bar3DChart"),
+                    ooxml_core::QName::new(NS_C, "ofPieChart"),
+                    ooxml_core::QName::new(NS_C, "surfaceChart"),
+                    ooxml_core::QName::new(NS_C, "surface3DChart"),
+                    ooxml_core::QName::new(NS_C, "bubbleChart"),
+                ],
+                wildcard: None,
+                max_each: None,
+                max_total: None,
+            },
+            ooxml_core::Slot {
+                names: &[
+                    ooxml_core::QName::new(NS_C, "valAx"),
+                    ooxml_core::QName::new(NS_C, "catAx"),
+                    ooxml_core::QName::new(NS_C, "dateAx"),
+                    ooxml_core::QName::new(NS_C, "serAx"),
+                ],
+                wildcard: None,
+                max_each: Some(4),
+                max_total: Some(4),
+            },
+            ooxml_core::Slot {
+                names: &[ooxml_core::QName::new(NS_C, "dTable")],
+                wildcard: None,
+                max_each: Some(1),
+                max_total: Some(1),
+            },
+            ooxml_core::Slot {
+                names: &[ooxml_core::QName::new(NS_C, "spPr")],
+                wildcard: None,
+                max_each: Some(1),
+                max_total: Some(1),
+            },
+            ooxml_core::Slot {
+                names: &[ooxml_core::QName::new(NS_C, "extLst")],
+                wildcard: None,
+                max_each: Some(1),
+                max_total: Some(1),
+            },
+        ],
+    );
+}
+impl ooxml_core::ChildOf<PlotArea> for AreaChart {}
+impl ooxml_core::ChildOf<PlotArea> for BarChart {}
+impl ooxml_core::ChildOf<PlotArea> for CategoryAxis {}
+impl ooxml_core::ChildOf<PlotArea> for Layout {}
+impl ooxml_core::ChildOf<PlotArea> for LineChart {}
+impl ooxml_core::ChildOf<PlotArea> for PieChart {}
+impl ooxml_core::ChildOf<PlotArea> for ScatterChart {}
+impl ooxml_core::ChildOf<PlotArea> for ValueAxis {}
+/// Read-only view of [`PlotArea`].
+#[derive(Clone, Debug)]
+pub struct PlotAreaView<'a>(pub ooxml_core::Lens<'a, PlotArea>);
+impl<'a> PlotAreaView<'a> {
+    /// `c:areaChart` children in document order.
+    pub fn area_chart_iter(&self) -> impl Iterator<Item = AreaChartView<'a>> {
+        self.0.children::<AreaChart>().map(AreaChartView)
+    }
+    /// `c:barChart` children in document order.
+    pub fn bar_chart_iter(&self) -> impl Iterator<Item = BarChartView<'a>> {
+        self.0.children::<BarChart>().map(BarChartView)
+    }
+    /// `c:catAx` children in document order.
+    pub fn category_axis_iter(&self) -> impl Iterator<Item = CategoryAxisView<'a>> {
+        self.0.children::<CategoryAxis>().map(CategoryAxisView)
+    }
+    /// First `c:layout` child.
+    pub fn layout(&self) -> Option<LayoutView<'a>> {
+        self.0.child::<Layout>().map(LayoutView)
+    }
+    /// `c:lineChart` children in document order.
+    pub fn line_chart_iter(&self) -> impl Iterator<Item = LineChartView<'a>> {
+        self.0.children::<LineChart>().map(LineChartView)
+    }
+    /// `c:pieChart` children in document order.
+    pub fn pie_chart_iter(&self) -> impl Iterator<Item = PieChartView<'a>> {
+        self.0.children::<PieChart>().map(PieChartView)
+    }
+    /// `c:scatterChart` children in document order.
+    pub fn scatter_chart_iter(&self) -> impl Iterator<Item = ScatterChartView<'a>> {
+        self.0.children::<ScatterChart>().map(ScatterChartView)
+    }
+    /// `c:valAx` children in document order.
+    pub fn value_axis_iter(&self) -> impl Iterator<Item = ValueAxisView<'a>> {
+        self.0.children::<ValueAxis>().map(ValueAxisView)
+    }
+    /// The underlying raw node.
+    pub fn raw(&self) -> &'a ooxml_core::RawNode {
+        self.0.raw()
+    }
+}
+/// `c:CT_PrintSettings/c:printSettings` — Defines the PrintSettings Class.
+#[derive(Debug)]
+pub enum PrintSettings {}
+impl ooxml_core::ElementSpec for PrintSettings {
+    const QNAME: ooxml_core::QName = ooxml_core::QName::new(NS_C, "printSettings");
+    const SDK_NAME: &'static str = "c:CT_PrintSettings/c:printSettings";
+    const ATTRS: &'static [ooxml_core::AttrSpec] = &[];
+    const CONTENT: ooxml_core::Content = ooxml_core::Content::Slots(
+        &[
+            ooxml_core::Slot {
+                names: &[ooxml_core::QName::new(NS_C, "headerFooter")],
+                wildcard: None,
+                max_each: Some(1),
+                max_total: Some(1),
+            },
+            ooxml_core::Slot {
+                names: &[ooxml_core::QName::new(NS_C, "pageMargins")],
+                wildcard: None,
+                max_each: Some(1),
+                max_total: Some(1),
+            },
+            ooxml_core::Slot {
+                names: &[ooxml_core::QName::new(NS_C, "pageSetup")],
+                wildcard: None,
+                max_each: Some(1),
+                max_total: Some(1),
+            },
+            ooxml_core::Slot {
+                names: &[ooxml_core::QName::new(NS_C, "legacyDrawingHF")],
+                wildcard: None,
+                max_each: Some(1),
+                max_total: Some(1),
+            },
+        ],
+    );
+}
+impl ooxml_core::ChildOf<PrintSettings> for HeaderFooter {}
+impl ooxml_core::ChildOf<PrintSettings> for PageMargins {}
+impl ooxml_core::ChildOf<PrintSettings> for PageSetup {}
+/// Read-only view of [`PrintSettings`].
+#[derive(Clone, Debug)]
+pub struct PrintSettingsView<'a>(pub ooxml_core::Lens<'a, PrintSettings>);
+impl<'a> PrintSettingsView<'a> {
+    /// First `c:headerFooter` child.
+    pub fn header_footer(&self) -> Option<HeaderFooterView<'a>> {
+        self.0.child::<HeaderFooter>().map(HeaderFooterView)
+    }
+    /// First `c:pageMargins` child.
+    pub fn page_margins(&self) -> Option<PageMarginsView<'a>> {
+        self.0.child::<PageMargins>().map(PageMarginsView)
+    }
+    /// First `c:pageSetup` child.
+    pub fn page_setup(&self) -> Option<PageSetupView<'a>> {
+        self.0.child::<PageSetup>().map(PageSetupView)
+    }
+    /// The underlying raw node.
+    pub fn raw(&self) -> &'a ooxml_core::RawNode {
+        self.0.raw()
+    }
+}
+/// `c:CT_RelId/c:chart` — Reference to Chart Part.
+#[derive(Debug)]
+pub enum ChartReference {}
+impl ChartReference {
+    /// `r:id`
+    pub const ATTR_R_ID: ooxml_core::QName = ooxml_core::QName::new(NS_R, "id");
+}
+impl ooxml_core::ElementSpec for ChartReference {
+    const QNAME: ooxml_core::QName = ooxml_core::QName::new(NS_C, "chart");
+    const SDK_NAME: &'static str = "c:CT_RelId/c:chart";
+    const ATTRS: &'static [ooxml_core::AttrSpec] = &[
+        ooxml_core::AttrSpec {
+            name: ChartReference::ATTR_R_ID,
+            ty: ooxml_core::SimpleType::String,
+            default: None,
+        },
+    ];
+    const CONTENT: ooxml_core::Content = ooxml_core::Content::Empty;
+}
+/// Read-only view of [`ChartReference`].
+#[derive(Clone, Debug)]
+pub struct ChartReferenceView<'a>(pub ooxml_core::Lens<'a, ChartReference>);
+impl<'a> ChartReferenceView<'a> {
+    /// `r:id` — Relationship Reference
+    pub fn id(&self) -> Option<&'a str> {
+        self.0.attr(ChartReference::ATTR_R_ID)
+    }
+    /// The underlying raw node.
+    pub fn raw(&self) -> &'a ooxml_core::RawNode {
+        self.0.raw()
+    }
+}
+/// `c:CT_Scaling/c:scaling` — Scaling.
+#[derive(Debug)]
+pub enum Scaling {}
+impl ooxml_core::ElementSpec for Scaling {
+    const QNAME: ooxml_core::QName = ooxml_core::QName::new(NS_C, "scaling");
+    const SDK_NAME: &'static str = "c:CT_Scaling/c:scaling";
+    const ATTRS: &'static [ooxml_core::AttrSpec] = &[];
+    const CONTENT: ooxml_core::Content = ooxml_core::Content::Slots(
+        &[
+            ooxml_core::Slot {
+                names: &[ooxml_core::QName::new(NS_C, "logBase")],
+                wildcard: None,
+                max_each: Some(1),
+                max_total: Some(1),
+            },
+            ooxml_core::Slot {
+                names: &[ooxml_core::QName::new(NS_C, "orientation")],
+                wildcard: None,
+                max_each: Some(1),
+                max_total: Some(1),
+            },
+            ooxml_core::Slot {
+                names: &[ooxml_core::QName::new(NS_C, "max")],
+                wildcard: None,
+                max_each: Some(1),
+                max_total: Some(1),
+            },
+            ooxml_core::Slot {
+                names: &[ooxml_core::QName::new(NS_C, "min")],
+                wildcard: None,
+                max_each: Some(1),
+                max_total: Some(1),
+            },
+            ooxml_core::Slot {
+                names: &[ooxml_core::QName::new(NS_C, "extLst")],
+                wildcard: None,
+                max_each: Some(1),
+                max_total: Some(1),
+            },
+        ],
+    );
+}
+impl ooxml_core::ChildOf<Scaling> for Orientation {}
+/// Read-only view of [`Scaling`].
+#[derive(Clone, Debug)]
+pub struct ScalingView<'a>(pub ooxml_core::Lens<'a, Scaling>);
+impl<'a> ScalingView<'a> {
+    /// First `c:orientation` child.
+    pub fn orientation(&self) -> Option<OrientationView<'a>> {
+        self.0.child::<Orientation>().map(OrientationView)
+    }
+    /// The underlying raw node.
+    pub fn raw(&self) -> &'a ooxml_core::RawNode {
+        self.0.raw()
+    }
+}
+/// `c:CT_ScatterChart/c:scatterChart` — Scatter Charts.
+#[derive(Debug)]
+pub enum ScatterChart {}
+impl ooxml_core::ElementSpec for ScatterChart {
+    const QNAME: ooxml_core::QName = ooxml_core::QName::new(NS_C, "scatterChart");
+    const SDK_NAME: &'static str = "c:CT_ScatterChart/c:scatterChart";
+    const ATTRS: &'static [ooxml_core::AttrSpec] = &[];
+    const CONTENT: ooxml_core::Content = ooxml_core::Content::Slots(
+        &[
+            ooxml_core::Slot {
+                names: &[ooxml_core::QName::new(NS_C, "scatterStyle")],
+                wildcard: None,
+                max_each: Some(1),
+                max_total: Some(1),
+            },
+            ooxml_core::Slot {
+                names: &[ooxml_core::QName::new(NS_C, "varyColors")],
+                wildcard: None,
+                max_each: Some(1),
+                max_total: Some(1),
+            },
+            ooxml_core::Slot {
+                names: &[ooxml_core::QName::new(NS_C, "ser")],
+                wildcard: None,
+                max_each: None,
+                max_total: None,
+            },
+            ooxml_core::Slot {
+                names: &[ooxml_core::QName::new(NS_C, "dLbls")],
+                wildcard: None,
+                max_each: Some(1),
+                max_total: Some(1),
+            },
+            ooxml_core::Slot {
+                names: &[ooxml_core::QName::new(NS_C, "axId")],
+                wildcard: None,
+                max_each: Some(2),
+                max_total: Some(2),
+            },
+            ooxml_core::Slot {
+                names: &[ooxml_core::QName::new(NS_C, "extLst")],
+                wildcard: None,
+                max_each: Some(1),
+                max_total: Some(1),
+            },
+        ],
+    );
+}
+impl ooxml_core::ChildOf<ScatterChart> for VaryColors {}
+impl ooxml_core::ChildOf<ScatterChart> for DataLabels {}
+impl ooxml_core::ChildOf<ScatterChart> for ScatterChartSeries {}
+impl ooxml_core::ChildOf<ScatterChart> for ScatterStyle {}
+impl ooxml_core::ChildOf<ScatterChart> for AxisId {}
+/// Read-only view of [`ScatterChart`].
+#[derive(Clone, Debug)]
+pub struct ScatterChartView<'a>(pub ooxml_core::Lens<'a, ScatterChart>);
+impl<'a> ScatterChartView<'a> {
+    /// First `c:varyColors` child.
+    pub fn vary_colors(&self) -> Option<VaryColorsView<'a>> {
+        self.0.child::<VaryColors>().map(VaryColorsView)
+    }
+    /// First `c:dLbls` child.
+    pub fn data_labels(&self) -> Option<DataLabelsView<'a>> {
+        self.0.child::<DataLabels>().map(DataLabelsView)
+    }
+    /// `c:ser` children in document order.
+    pub fn scatter_chart_series_iter(
+        &self,
+    ) -> impl Iterator<Item = ScatterChartSeriesView<'a>> {
+        self.0.children::<ScatterChartSeries>().map(ScatterChartSeriesView)
+    }
+    /// First `c:scatterStyle` child.
+    pub fn scatter_style(&self) -> Option<ScatterStyleView<'a>> {
+        self.0.child::<ScatterStyle>().map(ScatterStyleView)
+    }
+    /// `c:axId` children in document order.
+    pub fn axis_id_iter(&self) -> impl Iterator<Item = AxisIdView<'a>> {
+        self.0.children::<AxisId>().map(AxisIdView)
+    }
+    /// The underlying raw node.
+    pub fn raw(&self) -> &'a ooxml_core::RawNode {
+        self.0.raw()
+    }
+}
+/// `c:CT_ScatterSer/c:ser` — Defines the ScatterChartSeries Class.
+#[derive(Debug)]
+pub enum ScatterChartSeries {}
+impl ooxml_core::ElementSpec for ScatterChartSeries {
+    const QNAME: ooxml_core::QName = ooxml_core::QName::new(NS_C, "ser");
+    const SDK_NAME: &'static str = "c:CT_ScatterSer/c:ser";
+    const ATTRS: &'static [ooxml_core::AttrSpec] = &[];
+    const CONTENT: ooxml_core::Content = ooxml_core::Content::Slots(
+        &[
+            ooxml_core::Slot {
+                names: &[ooxml_core::QName::new(NS_C, "idx")],
+                wildcard: None,
+                max_each: Some(1),
+                max_total: Some(1),
+            },
+            ooxml_core::Slot {
+                names: &[ooxml_core::QName::new(NS_C, "order")],
+                wildcard: None,
+                max_each: Some(1),
+                max_total: Some(1),
+            },
+            ooxml_core::Slot {
+                names: &[ooxml_core::QName::new(NS_C, "tx")],
+                wildcard: None,
+                max_each: Some(1),
+                max_total: Some(1),
+            },
+            ooxml_core::Slot {
+                names: &[ooxml_core::QName::new(NS_C, "spPr")],
+                wildcard: None,
+                max_each: Some(1),
+                max_total: Some(1),
+            },
+            ooxml_core::Slot {
+                names: &[ooxml_core::QName::new(NS_C, "marker")],
+                wildcard: None,
+                max_each: Some(1),
+                max_total: Some(1),
+            },
+            ooxml_core::Slot {
+                names: &[ooxml_core::QName::new(NS_C, "dPt")],
+                wildcard: None,
+                max_each: None,
+                max_total: None,
+            },
+            ooxml_core::Slot {
+                names: &[ooxml_core::QName::new(NS_C, "dLbls")],
+                wildcard: None,
+                max_each: Some(1),
+                max_total: Some(1),
+            },
+            ooxml_core::Slot {
+                names: &[ooxml_core::QName::new(NS_C, "trendline")],
+                wildcard: None,
+                max_each: None,
+                max_total: None,
+            },
+            ooxml_core::Slot {
+                names: &[ooxml_core::QName::new(NS_C, "errBars")],
+                wildcard: None,
+                max_each: Some(2),
+                max_total: Some(2),
+            },
+            ooxml_core::Slot {
+                names: &[ooxml_core::QName::new(NS_C, "xVal")],
+                wildcard: None,
+                max_each: Some(1),
+                max_total: Some(1),
+            },
+            ooxml_core::Slot {
+                names: &[ooxml_core::QName::new(NS_C, "yVal")],
+                wildcard: None,
+                max_each: Some(1),
+                max_total: Some(1),
+            },
+            ooxml_core::Slot {
+                names: &[ooxml_core::QName::new(NS_C, "smooth")],
+                wildcard: None,
+                max_each: Some(1),
+                max_total: Some(1),
+            },
+            ooxml_core::Slot {
+                names: &[ooxml_core::QName::new(NS_C, "extLst")],
+                wildcard: None,
+                max_each: Some(1),
+                max_total: Some(1),
+            },
+        ],
+    );
+}
+impl ooxml_core::ChildOf<ScatterChartSeries> for ChartShapeProperties {}
+impl ooxml_core::ChildOf<ScatterChartSeries> for XValues {}
+impl ooxml_core::ChildOf<ScatterChartSeries> for DataLabels {}
+impl ooxml_core::ChildOf<ScatterChartSeries> for Marker {}
+impl ooxml_core::ChildOf<ScatterChartSeries> for YValues {}
+impl ooxml_core::ChildOf<ScatterChartSeries> for SeriesText {}
+impl ooxml_core::ChildOf<ScatterChartSeries> for Index {}
+impl ooxml_core::ChildOf<ScatterChartSeries> for Order {}
+/// Read-only view of [`ScatterChartSeries`].
+#[derive(Clone, Debug)]
+pub struct ScatterChartSeriesView<'a>(pub ooxml_core::Lens<'a, ScatterChartSeries>);
+impl<'a> ScatterChartSeriesView<'a> {
+    /// First `c:spPr` child.
+    pub fn chart_shape_properties(&self) -> Option<ChartShapePropertiesView<'a>> {
+        self.0.child::<ChartShapeProperties>().map(ChartShapePropertiesView)
+    }
+    /// First `c:xVal` child.
+    pub fn x_values(&self) -> Option<XValuesView<'a>> {
+        self.0.child::<XValues>().map(XValuesView)
+    }
+    /// First `c:dLbls` child.
+    pub fn data_labels(&self) -> Option<DataLabelsView<'a>> {
+        self.0.child::<DataLabels>().map(DataLabelsView)
+    }
+    /// First `c:marker` child.
+    pub fn marker(&self) -> Option<MarkerView<'a>> {
+        self.0.child::<Marker>().map(MarkerView)
+    }
+    /// First `c:yVal` child.
+    pub fn y_values(&self) -> Option<YValuesView<'a>> {
+        self.0.child::<YValues>().map(YValuesView)
+    }
+    /// First `c:tx` child.
+    pub fn series_text(&self) -> Option<SeriesTextView<'a>> {
+        self.0.child::<SeriesText>().map(SeriesTextView)
+    }
+    /// First `c:idx` child.
+    pub fn index(&self) -> Option<IndexView<'a>> {
+        self.0.child::<Index>().map(IndexView)
+    }
+    /// First `c:order` child.
+    pub fn order(&self) -> Option<OrderView<'a>> {
+        self.0.child::<Order>().map(OrderView)
+    }
+    /// The underlying raw node.
+    pub fn raw(&self) -> &'a ooxml_core::RawNode {
+        self.0.raw()
+    }
+}
+/// `c:CT_ScatterStyle/c:scatterStyle` — Defines the ScatterStyle Class.
+#[derive(Debug)]
+pub enum ScatterStyle {}
+impl ScatterStyle {
+    /// `val`
+    pub const ATTR_VAL: ooxml_core::QName = ooxml_core::QName::new("", "val");
+}
+impl ooxml_core::ElementSpec for ScatterStyle {
+    const QNAME: ooxml_core::QName = ooxml_core::QName::new(NS_C, "scatterStyle");
+    const SDK_NAME: &'static str = "c:CT_ScatterStyle/c:scatterStyle";
+    const ATTRS: &'static [ooxml_core::AttrSpec] = &[
+        ooxml_core::AttrSpec {
+            name: ScatterStyle::ATTR_VAL,
+            ty: ooxml_core::SimpleType::Enum(
+                <ScatterStyleValues as ooxml_core::EnumType>::VALUES,
+            ),
+            default: Some("marker"),
+        },
+    ];
+    const CONTENT: ooxml_core::Content = ooxml_core::Content::Empty;
+}
+/// Read-only view of [`ScatterStyle`].
+#[derive(Clone, Debug)]
+pub struct ScatterStyleView<'a>(pub ooxml_core::Lens<'a, ScatterStyle>);
+impl<'a> ScatterStyleView<'a> {
+    /// `val` — Scatter Style Value (default `marker`)
+    pub fn val(&self) -> ooxml_core::EnumValue<'a, ScatterStyleValues> {
+        self.0.attr_enum_or(ScatterStyle::ATTR_VAL, "marker")
+    }
+    /// The underlying raw node.
+    pub fn raw(&self) -> &'a ooxml_core::RawNode {
+        self.0.raw()
+    }
+}
+/// `c:CT_SerTx/c:tx` — Series Text.
+#[derive(Debug)]
+pub enum SeriesText {}
+impl ooxml_core::ElementSpec for SeriesText {
+    const QNAME: ooxml_core::QName = ooxml_core::QName::new(NS_C, "tx");
+    const SDK_NAME: &'static str = "c:CT_SerTx/c:tx";
+    const ATTRS: &'static [ooxml_core::AttrSpec] = &[];
+    const CONTENT: ooxml_core::Content = ooxml_core::Content::Slots(
+        &[
+            ooxml_core::Slot {
+                names: &[
+                    ooxml_core::QName::new(NS_C, "strRef"),
+                    ooxml_core::QName::new(NS_C, "v"),
+                ],
+                wildcard: None,
+                max_each: Some(1),
+                max_total: Some(1),
+            },
+        ],
+    );
+}
+impl ooxml_core::ChildOf<SeriesText> for StringReference {}
+impl ooxml_core::ChildOf<SeriesText> for NumericValue {}
+/// Read-only view of [`SeriesText`].
+#[derive(Clone, Debug)]
+pub struct SeriesTextView<'a>(pub ooxml_core::Lens<'a, SeriesText>);
+impl<'a> SeriesTextView<'a> {
+    /// First `c:strRef` child.
+    pub fn string_reference(&self) -> Option<StringReferenceView<'a>> {
+        self.0.child::<StringReference>().map(StringReferenceView)
+    }
+    /// First `c:v` child.
+    pub fn numeric_value(&self) -> Option<NumericValueView<'a>> {
+        self.0.child::<NumericValue>().map(NumericValueView)
+    }
+    /// The underlying raw node.
+    pub fn raw(&self) -> &'a ooxml_core::RawNode {
+        self.0.raw()
+    }
+}
+/// `c:CT_StrData/c:strCache` — Defines the StringCache Class.
+#[derive(Debug)]
+pub enum StringCache {}
+impl ooxml_core::ElementSpec for StringCache {
+    const QNAME: ooxml_core::QName = ooxml_core::QName::new(NS_C, "strCache");
+    const SDK_NAME: &'static str = "c:CT_StrData/c:strCache";
+    const ATTRS: &'static [ooxml_core::AttrSpec] = &[];
+    const CONTENT: ooxml_core::Content = ooxml_core::Content::Slots(
+        &[
+            ooxml_core::Slot {
+                names: &[ooxml_core::QName::new(NS_C, "ptCount")],
+                wildcard: None,
+                max_each: Some(1),
+                max_total: Some(1),
+            },
+            ooxml_core::Slot {
+                names: &[ooxml_core::QName::new(NS_C, "pt")],
+                wildcard: None,
+                max_each: None,
+                max_total: None,
+            },
+            ooxml_core::Slot {
+                names: &[ooxml_core::QName::new(NS_C, "extLst")],
+                wildcard: None,
+                max_each: Some(1),
+                max_total: Some(1),
+            },
+        ],
+    );
+}
+impl ooxml_core::ChildOf<StringCache> for StringPoint {}
+impl ooxml_core::ChildOf<StringCache> for PointCount {}
+/// Read-only view of [`StringCache`].
+#[derive(Clone, Debug)]
+pub struct StringCacheView<'a>(pub ooxml_core::Lens<'a, StringCache>);
+impl<'a> StringCacheView<'a> {
+    /// `c:pt` children in document order.
+    pub fn string_point_iter(&self) -> impl Iterator<Item = StringPointView<'a>> {
+        self.0.children::<StringPoint>().map(StringPointView)
+    }
+    /// First `c:ptCount` child.
+    pub fn point_count(&self) -> Option<PointCountView<'a>> {
+        self.0.child::<PointCount>().map(PointCountView)
+    }
+    /// The underlying raw node.
+    pub fn raw(&self) -> &'a ooxml_core::RawNode {
+        self.0.raw()
+    }
+}
+/// `c:CT_StrRef/c:strRef` — Defines the StringReference Class.
+#[derive(Debug)]
+pub enum StringReference {}
+impl ooxml_core::ElementSpec for StringReference {
+    const QNAME: ooxml_core::QName = ooxml_core::QName::new(NS_C, "strRef");
+    const SDK_NAME: &'static str = "c:CT_StrRef/c:strRef";
+    const ATTRS: &'static [ooxml_core::AttrSpec] = &[];
+    const CONTENT: ooxml_core::Content = ooxml_core::Content::Slots(
+        &[
+            ooxml_core::Slot {
+                names: &[ooxml_core::QName::new(NS_C, "f")],
+                wildcard: None,
+                max_each: Some(1),
+                max_total: Some(1),
+            },
+            ooxml_core::Slot {
+                names: &[ooxml_core::QName::new(NS_C, "strCache")],
+                wildcard: None,
+                max_each: Some(1),
+                max_total: Some(1),
+            },
+            ooxml_core::Slot {
+                names: &[ooxml_core::QName::new(NS_C, "extLst")],
+                wildcard: None,
+                max_each: Some(1),
+                max_total: Some(1),
+            },
+        ],
+    );
+}
+impl ooxml_core::ChildOf<StringReference> for StringCache {}
+impl ooxml_core::ChildOf<StringReference> for Formula {}
+/// Read-only view of [`StringReference`].
+#[derive(Clone, Debug)]
+pub struct StringReferenceView<'a>(pub ooxml_core::Lens<'a, StringReference>);
+impl<'a> StringReferenceView<'a> {
+    /// First `c:strCache` child.
+    pub fn string_cache(&self) -> Option<StringCacheView<'a>> {
+        self.0.child::<StringCache>().map(StringCacheView)
+    }
+    /// First `c:f` child.
+    pub fn formula(&self) -> Option<FormulaView<'a>> {
+        self.0.child::<Formula>().map(FormulaView)
+    }
+    /// The underlying raw node.
+    pub fn raw(&self) -> &'a ooxml_core::RawNode {
+        self.0.raw()
+    }
+}
+/// `c:CT_StrVal/c:pt` — String Point.
+#[derive(Debug)]
+pub enum StringPoint {}
+impl StringPoint {
+    /// `idx`
+    pub const ATTR_IDX: ooxml_core::QName = ooxml_core::QName::new("", "idx");
+}
+impl ooxml_core::ElementSpec for StringPoint {
+    const QNAME: ooxml_core::QName = ooxml_core::QName::new(NS_C, "pt");
+    const SDK_NAME: &'static str = "c:CT_StrVal/c:pt";
+    const ATTRS: &'static [ooxml_core::AttrSpec] = &[
+        ooxml_core::AttrSpec {
+            name: StringPoint::ATTR_IDX,
+            ty: ooxml_core::SimpleType::UInt32,
+            default: None,
+        },
+    ];
+    const CONTENT: ooxml_core::Content = ooxml_core::Content::Slots(
+        &[
+            ooxml_core::Slot {
+                names: &[ooxml_core::QName::new(NS_C, "v")],
+                wildcard: None,
+                max_each: Some(1),
+                max_total: Some(1),
+            },
+        ],
+    );
+}
+impl ooxml_core::ChildOf<StringPoint> for NumericValue {}
+/// Read-only view of [`StringPoint`].
+#[derive(Clone, Debug)]
+pub struct StringPointView<'a>(pub ooxml_core::Lens<'a, StringPoint>);
+impl<'a> StringPointView<'a> {
+    /// `idx` — Index
+    pub fn index(&self) -> Result<Option<u32>, ooxml_core::AttrError> {
+        self.0.attr_parsed(StringPoint::ATTR_IDX, ooxml_core::value::parse_u32)
+    }
+    /// First `c:v` child.
+    pub fn numeric_value(&self) -> Option<NumericValueView<'a>> {
+        self.0.child::<NumericValue>().map(NumericValueView)
+    }
+    /// The underlying raw node.
+    pub fn raw(&self) -> &'a ooxml_core::RawNode {
+        self.0.raw()
+    }
+}
+/// `c:CT_TextLanguageID/c:lang` — Defines the EditingLanguage Class.
+#[derive(Debug)]
+pub enum EditingLanguage {}
+impl EditingLanguage {
+    /// `val`
+    pub const ATTR_VAL: ooxml_core::QName = ooxml_core::QName::new("", "val");
+}
+impl ooxml_core::ElementSpec for EditingLanguage {
+    const QNAME: ooxml_core::QName = ooxml_core::QName::new(NS_C, "lang");
+    const SDK_NAME: &'static str = "c:CT_TextLanguageID/c:lang";
+    const ATTRS: &'static [ooxml_core::AttrSpec] = &[
+        ooxml_core::AttrSpec {
+            name: EditingLanguage::ATTR_VAL,
+            ty: ooxml_core::SimpleType::String,
+            default: None,
+        },
+    ];
+    const CONTENT: ooxml_core::Content = ooxml_core::Content::Empty;
+}
+/// Read-only view of [`EditingLanguage`].
+#[derive(Clone, Debug)]
+pub struct EditingLanguageView<'a>(pub ooxml_core::Lens<'a, EditingLanguage>);
+impl<'a> EditingLanguageView<'a> {
+    /// `val` — Language Code
+    pub fn val(&self) -> Option<&'a str> {
+        self.0.attr(EditingLanguage::ATTR_VAL)
+    }
+    /// The underlying raw node.
+    pub fn raw(&self) -> &'a ooxml_core::RawNode {
+        self.0.raw()
+    }
+}
+/// `c:CT_TickLblPos/c:tickLblPos` — Tick Label Position.
+#[derive(Debug)]
+pub enum TickLabelPosition {}
+impl TickLabelPosition {
+    /// `val`
+    pub const ATTR_VAL: ooxml_core::QName = ooxml_core::QName::new("", "val");
+}
+impl ooxml_core::ElementSpec for TickLabelPosition {
+    const QNAME: ooxml_core::QName = ooxml_core::QName::new(NS_C, "tickLblPos");
+    const SDK_NAME: &'static str = "c:CT_TickLblPos/c:tickLblPos";
+    const ATTRS: &'static [ooxml_core::AttrSpec] = &[
+        ooxml_core::AttrSpec {
+            name: TickLabelPosition::ATTR_VAL,
+            ty: ooxml_core::SimpleType::Enum(
+                <TickLabelPositionValues as ooxml_core::EnumType>::VALUES,
+            ),
+            default: Some("nextTo"),
+        },
+    ];
+    const CONTENT: ooxml_core::Content = ooxml_core::Content::Empty;
+}
+/// Read-only view of [`TickLabelPosition`].
+#[derive(Clone, Debug)]
+pub struct TickLabelPositionView<'a>(pub ooxml_core::Lens<'a, TickLabelPosition>);
+impl<'a> TickLabelPositionView<'a> {
+    /// `val` — Tick Label Position Value (default `nextTo`)
+    pub fn val(&self) -> ooxml_core::EnumValue<'a, TickLabelPositionValues> {
+        self.0.attr_enum_or(TickLabelPosition::ATTR_VAL, "nextTo")
+    }
+    /// The underlying raw node.
+    pub fn raw(&self) -> &'a ooxml_core::RawNode {
+        self.0.raw()
+    }
+}
+/// `c:CT_Title/c:title` — Title.
+#[derive(Debug)]
+pub enum Title {}
+impl ooxml_core::ElementSpec for Title {
+    const QNAME: ooxml_core::QName = ooxml_core::QName::new(NS_C, "title");
+    const SDK_NAME: &'static str = "c:CT_Title/c:title";
+    const ATTRS: &'static [ooxml_core::AttrSpec] = &[];
+    const CONTENT: ooxml_core::Content = ooxml_core::Content::Slots(
+        &[
+            ooxml_core::Slot {
+                names: &[ooxml_core::QName::new(NS_C, "tx")],
+                wildcard: None,
+                max_each: Some(1),
+                max_total: Some(1),
+            },
+            ooxml_core::Slot {
+                names: &[ooxml_core::QName::new(NS_C, "layout")],
+                wildcard: None,
+                max_each: Some(1),
+                max_total: Some(1),
+            },
+            ooxml_core::Slot {
+                names: &[ooxml_core::QName::new(NS_C, "overlay")],
+                wildcard: None,
+                max_each: Some(1),
+                max_total: Some(1),
+            },
+            ooxml_core::Slot {
+                names: &[ooxml_core::QName::new(NS_C, "spPr")],
+                wildcard: None,
+                max_each: Some(1),
+                max_total: Some(1),
+            },
+            ooxml_core::Slot {
+                names: &[ooxml_core::QName::new(NS_C, "txPr")],
+                wildcard: None,
+                max_each: Some(1),
+                max_total: Some(1),
+            },
+            ooxml_core::Slot {
+                names: &[ooxml_core::QName::new(NS_C, "extLst")],
+                wildcard: None,
+                max_each: Some(1),
+                max_total: Some(1),
+            },
+        ],
+    );
+}
+impl ooxml_core::ChildOf<Title> for ChartShapeProperties {}
+impl ooxml_core::ChildOf<Title> for Layout {}
+impl ooxml_core::ChildOf<Title> for ChartText {}
+/// Read-only view of [`Title`].
+#[derive(Clone, Debug)]
+pub struct TitleView<'a>(pub ooxml_core::Lens<'a, Title>);
+impl<'a> TitleView<'a> {
+    /// First `c:spPr` child.
+    pub fn chart_shape_properties(&self) -> Option<ChartShapePropertiesView<'a>> {
+        self.0.child::<ChartShapeProperties>().map(ChartShapePropertiesView)
+    }
+    /// First `c:layout` child.
+    pub fn layout(&self) -> Option<LayoutView<'a>> {
+        self.0.child::<Layout>().map(LayoutView)
+    }
+    /// First `c:tx` child.
+    pub fn chart_text(&self) -> Option<ChartTextView<'a>> {
+        self.0.child::<ChartText>().map(ChartTextView)
+    }
+    /// The underlying raw node.
+    pub fn raw(&self) -> &'a ooxml_core::RawNode {
+        self.0.raw()
+    }
+}
+/// `c:CT_Tx/c:tx` — Defines the ChartText Class.
+#[derive(Debug)]
+pub enum ChartText {}
+impl ooxml_core::ElementSpec for ChartText {
+    const QNAME: ooxml_core::QName = ooxml_core::QName::new(NS_C, "tx");
+    const SDK_NAME: &'static str = "c:CT_Tx/c:tx";
+    const ATTRS: &'static [ooxml_core::AttrSpec] = &[];
+    const CONTENT: ooxml_core::Content = ooxml_core::Content::Slots(
+        &[
+            ooxml_core::Slot {
+                names: &[
+                    ooxml_core::QName::new(NS_C, "strRef"),
+                    ooxml_core::QName::new(NS_C, "rich"),
+                    ooxml_core::QName::new(NS_C, "strLit"),
+                ],
+                wildcard: None,
+                max_each: Some(1),
+                max_total: Some(1),
+            },
+        ],
+    );
+}
+impl ooxml_core::ChildOf<ChartText> for StringReference {}
+/// Read-only view of [`ChartText`].
+#[derive(Clone, Debug)]
+pub struct ChartTextView<'a>(pub ooxml_core::Lens<'a, ChartText>);
+impl<'a> ChartTextView<'a> {
+    /// First `c:strRef` child.
+    pub fn string_reference(&self) -> Option<StringReferenceView<'a>> {
+        self.0.child::<StringReference>().map(StringReferenceView)
+    }
+    /// The underlying raw node.
+    pub fn raw(&self) -> &'a ooxml_core::RawNode {
+        self.0.raw()
+    }
+}
+/// `c:CT_UnsignedInt/c:axId` — Axis ID.
+#[derive(Debug)]
+pub enum AxisId {}
+impl AxisId {
+    /// `val`
+    pub const ATTR_VAL: ooxml_core::QName = ooxml_core::QName::new("", "val");
+}
+impl ooxml_core::ElementSpec for AxisId {
+    const QNAME: ooxml_core::QName = ooxml_core::QName::new(NS_C, "axId");
+    const SDK_NAME: &'static str = "c:CT_UnsignedInt/c:axId";
+    const ATTRS: &'static [ooxml_core::AttrSpec] = &[
+        ooxml_core::AttrSpec {
+            name: AxisId::ATTR_VAL,
+            ty: ooxml_core::SimpleType::UInt32,
+            default: None,
+        },
+    ];
+    const CONTENT: ooxml_core::Content = ooxml_core::Content::Empty;
+}
+/// Read-only view of [`AxisId`].
+#[derive(Clone, Debug)]
+pub struct AxisIdView<'a>(pub ooxml_core::Lens<'a, AxisId>);
+impl<'a> AxisIdView<'a> {
+    /// `val` — Integer Value
+    pub fn val(&self) -> Result<Option<u32>, ooxml_core::AttrError> {
+        self.0.attr_parsed(AxisId::ATTR_VAL, ooxml_core::value::parse_u32)
+    }
+    /// The underlying raw node.
+    pub fn raw(&self) -> &'a ooxml_core::RawNode {
+        self.0.raw()
+    }
+}
+/// `c:CT_UnsignedInt/c:crossAx` — Crossing Axis ID.
+#[derive(Debug)]
+pub enum CrossingAxis {}
+impl CrossingAxis {
+    /// `val`
+    pub const ATTR_VAL: ooxml_core::QName = ooxml_core::QName::new("", "val");
+}
+impl ooxml_core::ElementSpec for CrossingAxis {
+    const QNAME: ooxml_core::QName = ooxml_core::QName::new(NS_C, "crossAx");
+    const SDK_NAME: &'static str = "c:CT_UnsignedInt/c:crossAx";
+    const ATTRS: &'static [ooxml_core::AttrSpec] = &[
+        ooxml_core::AttrSpec {
+            name: CrossingAxis::ATTR_VAL,
+            ty: ooxml_core::SimpleType::UInt32,
+            default: None,
+        },
+    ];
+    const CONTENT: ooxml_core::Content = ooxml_core::Content::Empty;
+}
+/// Read-only view of [`CrossingAxis`].
+#[derive(Clone, Debug)]
+pub struct CrossingAxisView<'a>(pub ooxml_core::Lens<'a, CrossingAxis>);
+impl<'a> CrossingAxisView<'a> {
+    /// `val` — Integer Value
+    pub fn val(&self) -> Result<Option<u32>, ooxml_core::AttrError> {
+        self.0.attr_parsed(CrossingAxis::ATTR_VAL, ooxml_core::value::parse_u32)
+    }
+    /// The underlying raw node.
+    pub fn raw(&self) -> &'a ooxml_core::RawNode {
+        self.0.raw()
+    }
+}
+/// `c:CT_UnsignedInt/c:idx` — Index.
+#[derive(Debug)]
+pub enum Index {}
+impl Index {
+    /// `val`
+    pub const ATTR_VAL: ooxml_core::QName = ooxml_core::QName::new("", "val");
+}
+impl ooxml_core::ElementSpec for Index {
+    const QNAME: ooxml_core::QName = ooxml_core::QName::new(NS_C, "idx");
+    const SDK_NAME: &'static str = "c:CT_UnsignedInt/c:idx";
+    const ATTRS: &'static [ooxml_core::AttrSpec] = &[
+        ooxml_core::AttrSpec {
+            name: Index::ATTR_VAL,
+            ty: ooxml_core::SimpleType::UInt32,
+            default: None,
+        },
+    ];
+    const CONTENT: ooxml_core::Content = ooxml_core::Content::Empty;
+}
+/// Read-only view of [`Index`].
+#[derive(Clone, Debug)]
+pub struct IndexView<'a>(pub ooxml_core::Lens<'a, Index>);
+impl<'a> IndexView<'a> {
+    /// `val` — Integer Value
+    pub fn val(&self) -> Result<Option<u32>, ooxml_core::AttrError> {
+        self.0.attr_parsed(Index::ATTR_VAL, ooxml_core::value::parse_u32)
+    }
+    /// The underlying raw node.
+    pub fn raw(&self) -> &'a ooxml_core::RawNode {
+        self.0.raw()
+    }
+}
+/// `c:CT_UnsignedInt/c:order` — Order.
+#[derive(Debug)]
+pub enum Order {}
+impl Order {
+    /// `val`
+    pub const ATTR_VAL: ooxml_core::QName = ooxml_core::QName::new("", "val");
+}
+impl ooxml_core::ElementSpec for Order {
+    const QNAME: ooxml_core::QName = ooxml_core::QName::new(NS_C, "order");
+    const SDK_NAME: &'static str = "c:CT_UnsignedInt/c:order";
+    const ATTRS: &'static [ooxml_core::AttrSpec] = &[
+        ooxml_core::AttrSpec {
+            name: Order::ATTR_VAL,
+            ty: ooxml_core::SimpleType::UInt32,
+            default: None,
+        },
+    ];
+    const CONTENT: ooxml_core::Content = ooxml_core::Content::Empty;
+}
+/// Read-only view of [`Order`].
+#[derive(Clone, Debug)]
+pub struct OrderView<'a>(pub ooxml_core::Lens<'a, Order>);
+impl<'a> OrderView<'a> {
+    /// `val` — Integer Value
+    pub fn val(&self) -> Result<Option<u32>, ooxml_core::AttrError> {
+        self.0.attr_parsed(Order::ATTR_VAL, ooxml_core::value::parse_u32)
+    }
+    /// The underlying raw node.
+    pub fn raw(&self) -> &'a ooxml_core::RawNode {
+        self.0.raw()
+    }
+}
+/// `c:CT_UnsignedInt/c:ptCount` — Point Count.
+#[derive(Debug)]
+pub enum PointCount {}
+impl PointCount {
+    /// `val`
+    pub const ATTR_VAL: ooxml_core::QName = ooxml_core::QName::new("", "val");
+}
+impl ooxml_core::ElementSpec for PointCount {
+    const QNAME: ooxml_core::QName = ooxml_core::QName::new(NS_C, "ptCount");
+    const SDK_NAME: &'static str = "c:CT_UnsignedInt/c:ptCount";
+    const ATTRS: &'static [ooxml_core::AttrSpec] = &[
+        ooxml_core::AttrSpec {
+            name: PointCount::ATTR_VAL,
+            ty: ooxml_core::SimpleType::UInt32,
+            default: None,
+        },
+    ];
+    const CONTENT: ooxml_core::Content = ooxml_core::Content::Empty;
+}
+/// Read-only view of [`PointCount`].
+#[derive(Clone, Debug)]
+pub struct PointCountView<'a>(pub ooxml_core::Lens<'a, PointCount>);
+impl<'a> PointCountView<'a> {
+    /// `val` — Integer Value
+    pub fn val(&self) -> Result<Option<u32>, ooxml_core::AttrError> {
+        self.0.attr_parsed(PointCount::ATTR_VAL, ooxml_core::value::parse_u32)
+    }
+    /// The underlying raw node.
+    pub fn raw(&self) -> &'a ooxml_core::RawNode {
+        self.0.raw()
+    }
+}
+/// `c:CT_ValAx/c:valAx` — Value Axis.
+#[derive(Debug)]
+pub enum ValueAxis {}
+impl ooxml_core::ElementSpec for ValueAxis {
+    const QNAME: ooxml_core::QName = ooxml_core::QName::new(NS_C, "valAx");
+    const SDK_NAME: &'static str = "c:CT_ValAx/c:valAx";
+    const ATTRS: &'static [ooxml_core::AttrSpec] = &[];
+    const CONTENT: ooxml_core::Content = ooxml_core::Content::Slots(
+        &[
+            ooxml_core::Slot {
+                names: &[ooxml_core::QName::new(NS_C, "axId")],
+                wildcard: None,
+                max_each: Some(1),
+                max_total: Some(1),
+            },
+            ooxml_core::Slot {
+                names: &[ooxml_core::QName::new(NS_C, "scaling")],
+                wildcard: None,
+                max_each: Some(1),
+                max_total: Some(1),
+            },
+            ooxml_core::Slot {
+                names: &[ooxml_core::QName::new(NS_C, "delete")],
+                wildcard: None,
+                max_each: Some(1),
+                max_total: Some(1),
+            },
+            ooxml_core::Slot {
+                names: &[ooxml_core::QName::new(NS_C, "axPos")],
+                wildcard: None,
+                max_each: Some(1),
+                max_total: Some(1),
+            },
+            ooxml_core::Slot {
+                names: &[ooxml_core::QName::new(NS_C, "majorGridlines")],
+                wildcard: None,
+                max_each: Some(1),
+                max_total: Some(1),
+            },
+            ooxml_core::Slot {
+                names: &[ooxml_core::QName::new(NS_C, "minorGridlines")],
+                wildcard: None,
+                max_each: Some(1),
+                max_total: Some(1),
+            },
+            ooxml_core::Slot {
+                names: &[ooxml_core::QName::new(NS_C, "title")],
+                wildcard: None,
+                max_each: Some(1),
+                max_total: Some(1),
+            },
+            ooxml_core::Slot {
+                names: &[ooxml_core::QName::new(NS_C, "numFmt")],
+                wildcard: None,
+                max_each: Some(1),
+                max_total: Some(1),
+            },
+            ooxml_core::Slot {
+                names: &[ooxml_core::QName::new(NS_C, "majorTickMark")],
+                wildcard: None,
+                max_each: Some(1),
+                max_total: Some(1),
+            },
+            ooxml_core::Slot {
+                names: &[ooxml_core::QName::new(NS_C, "minorTickMark")],
+                wildcard: None,
+                max_each: Some(1),
+                max_total: Some(1),
+            },
+            ooxml_core::Slot {
+                names: &[ooxml_core::QName::new(NS_C, "tickLblPos")],
+                wildcard: None,
+                max_each: Some(1),
+                max_total: Some(1),
+            },
+            ooxml_core::Slot {
+                names: &[ooxml_core::QName::new(NS_C, "spPr")],
+                wildcard: None,
+                max_each: Some(1),
+                max_total: Some(1),
+            },
+            ooxml_core::Slot {
+                names: &[ooxml_core::QName::new(NS_C, "txPr")],
+                wildcard: None,
+                max_each: Some(1),
+                max_total: Some(1),
+            },
+            ooxml_core::Slot {
+                names: &[ooxml_core::QName::new(NS_C, "crossAx")],
+                wildcard: None,
+                max_each: Some(1),
+                max_total: Some(1),
+            },
+            ooxml_core::Slot {
+                names: &[
+                    ooxml_core::QName::new(NS_C, "crosses"),
+                    ooxml_core::QName::new(NS_C, "crossesAt"),
+                ],
+                wildcard: None,
+                max_each: Some(1),
+                max_total: Some(1),
+            },
+            ooxml_core::Slot {
+                names: &[ooxml_core::QName::new(NS_C, "crossBetween")],
+                wildcard: None,
+                max_each: Some(1),
+                max_total: Some(1),
+            },
+            ooxml_core::Slot {
+                names: &[ooxml_core::QName::new(NS_C, "majorUnit")],
+                wildcard: None,
+                max_each: Some(1),
+                max_total: Some(1),
+            },
+            ooxml_core::Slot {
+                names: &[ooxml_core::QName::new(NS_C, "minorUnit")],
+                wildcard: None,
+                max_each: Some(1),
+                max_total: Some(1),
+            },
+            ooxml_core::Slot {
+                names: &[ooxml_core::QName::new(NS_C, "dispUnits")],
+                wildcard: None,
+                max_each: Some(1),
+                max_total: Some(1),
+            },
+            ooxml_core::Slot {
+                names: &[ooxml_core::QName::new(NS_C, "extLst")],
+                wildcard: None,
+                max_each: Some(1),
+                max_total: Some(1),
+            },
+        ],
+    );
+}
+impl ooxml_core::ChildOf<ValueAxis> for ChartShapeProperties {}
+impl ooxml_core::ChildOf<ValueAxis> for AxisPosition {}
+impl ooxml_core::ChildOf<ValueAxis> for MajorGridlines {}
+impl ooxml_core::ChildOf<ValueAxis> for CrossBetween {}
+impl ooxml_core::ChildOf<ValueAxis> for Crosses {}
+impl ooxml_core::ChildOf<ValueAxis> for NumberingFormat {}
+impl ooxml_core::ChildOf<ValueAxis> for Scaling {}
+impl ooxml_core::ChildOf<ValueAxis> for TickLabelPosition {}
+impl ooxml_core::ChildOf<ValueAxis> for Title {}
+impl ooxml_core::ChildOf<ValueAxis> for AxisId {}
+impl ooxml_core::ChildOf<ValueAxis> for CrossingAxis {}
+/// Read-only view of [`ValueAxis`].
+#[derive(Clone, Debug)]
+pub struct ValueAxisView<'a>(pub ooxml_core::Lens<'a, ValueAxis>);
+impl<'a> ValueAxisView<'a> {
+    /// First `c:spPr` child.
+    pub fn chart_shape_properties(&self) -> Option<ChartShapePropertiesView<'a>> {
+        self.0.child::<ChartShapeProperties>().map(ChartShapePropertiesView)
+    }
+    /// First `c:axPos` child.
+    pub fn axis_position(&self) -> Option<AxisPositionView<'a>> {
+        self.0.child::<AxisPosition>().map(AxisPositionView)
+    }
+    /// First `c:majorGridlines` child.
+    pub fn major_gridlines(&self) -> Option<MajorGridlinesView<'a>> {
+        self.0.child::<MajorGridlines>().map(MajorGridlinesView)
+    }
+    /// First `c:crossBetween` child.
+    pub fn cross_between(&self) -> Option<CrossBetweenView<'a>> {
+        self.0.child::<CrossBetween>().map(CrossBetweenView)
+    }
+    /// First `c:crosses` child.
+    pub fn crosses(&self) -> Option<CrossesView<'a>> {
+        self.0.child::<Crosses>().map(CrossesView)
+    }
+    /// First `c:numFmt` child.
+    pub fn numbering_format(&self) -> Option<NumberingFormatView<'a>> {
+        self.0.child::<NumberingFormat>().map(NumberingFormatView)
+    }
+    /// First `c:scaling` child.
+    pub fn scaling(&self) -> Option<ScalingView<'a>> {
+        self.0.child::<Scaling>().map(ScalingView)
+    }
+    /// First `c:tickLblPos` child.
+    pub fn tick_label_position(&self) -> Option<TickLabelPositionView<'a>> {
+        self.0.child::<TickLabelPosition>().map(TickLabelPositionView)
+    }
+    /// First `c:title` child.
+    pub fn title(&self) -> Option<TitleView<'a>> {
+        self.0.child::<Title>().map(TitleView)
+    }
+    /// First `c:axId` child.
+    pub fn axis_id(&self) -> Option<AxisIdView<'a>> {
+        self.0.child::<AxisId>().map(AxisIdView)
+    }
+    /// First `c:crossAx` child.
+    pub fn crossing_axis(&self) -> Option<CrossingAxisView<'a>> {
+        self.0.child::<CrossingAxis>().map(CrossingAxisView)
+    }
+    /// The underlying raw node.
+    pub fn raw(&self) -> &'a ooxml_core::RawNode {
+        self.0.raw()
+    }
+}
+/// `c:ST_Xstring/c:formatCode` — Format Code.
+#[derive(Debug)]
+pub enum FormatCode {}
+impl ooxml_core::ElementSpec for FormatCode {
+    const QNAME: ooxml_core::QName = ooxml_core::QName::new(NS_C, "formatCode");
+    const SDK_NAME: &'static str = "c:ST_Xstring/c:formatCode";
+    const ATTRS: &'static [ooxml_core::AttrSpec] = &[];
+    const CONTENT: ooxml_core::Content = ooxml_core::Content::Text(
+        ooxml_core::SimpleType::String,
+    );
+}
+/// Read-only view of [`FormatCode`].
+#[derive(Clone, Debug)]
+pub struct FormatCodeView<'a>(pub ooxml_core::Lens<'a, FormatCode>);
+impl<'a> FormatCodeView<'a> {
+    /// Text content.
+    pub fn text(&self) -> std::borrow::Cow<'a, str> {
+        self.0.text()
+    }
+    /// The underlying raw node.
+    pub fn raw(&self) -> &'a ooxml_core::RawNode {
+        self.0.raw()
+    }
+}
+/// `c:ST_Xstring/c:v` — Numeric Value.
+#[derive(Debug)]
+pub enum NumericValue {}
+impl ooxml_core::ElementSpec for NumericValue {
+    const QNAME: ooxml_core::QName = ooxml_core::QName::new(NS_C, "v");
+    const SDK_NAME: &'static str = "c:ST_Xstring/c:v";
+    const ATTRS: &'static [ooxml_core::AttrSpec] = &[];
+    const CONTENT: ooxml_core::Content = ooxml_core::Content::Text(
+        ooxml_core::SimpleType::String,
+    );
+}
+/// Read-only view of [`NumericValue`].
+#[derive(Clone, Debug)]
+pub struct NumericValueView<'a>(pub ooxml_core::Lens<'a, NumericValue>);
+impl<'a> NumericValueView<'a> {
+    /// Text content.
+    pub fn text(&self) -> std::borrow::Cow<'a, str> {
+        self.0.text()
+    }
+    /// The underlying raw node.
+    pub fn raw(&self) -> &'a ooxml_core::RawNode {
+        self.0.raw()
     }
 }
 /// `dgm:CT_DataModelRoot/dgm:dataModel` — Data Model.
@@ -34910,6 +40042,8 @@ impl ooxml_core::ElementSpec for GraphicFrame {
     );
 }
 impl ooxml_core::ChildOf<GraphicFrame> for Graphic {}
+impl ooxml_core::ChildOf<GraphicFrame> for Transform {}
+impl ooxml_core::ChildOf<GraphicFrame> for NonVisualGraphicFrameProperties {}
 /// Read-only view of [`GraphicFrame`].
 #[derive(Clone, Debug)]
 pub struct GraphicFrameView<'a>(pub ooxml_core::Lens<'a, GraphicFrame>);
@@ -34930,6 +40064,18 @@ impl<'a> GraphicFrameView<'a> {
     /// First `a:graphic` child.
     pub fn graphic(&self) -> Option<GraphicView<'a>> {
         self.0.child::<Graphic>().map(GraphicView)
+    }
+    /// First `xdr:xfrm` child.
+    pub fn transform(&self) -> Option<TransformView<'a>> {
+        self.0.child::<Transform>().map(TransformView)
+    }
+    /// First `xdr:nvGraphicFramePr` child.
+    pub fn non_visual_graphic_frame_properties(
+        &self,
+    ) -> Option<NonVisualGraphicFramePropertiesView<'a>> {
+        self.0
+            .child::<NonVisualGraphicFrameProperties>()
+            .map(NonVisualGraphicFramePropertiesView)
     }
     /// The underlying raw node.
     pub fn raw(&self) -> &'a ooxml_core::RawNode {
@@ -34974,6 +40120,59 @@ impl<'a> GraphicFrameViewMut<'a> {
     /// Removes the first `a:graphic` child.
     pub fn remove_graphic(&mut self) -> bool {
         self.0.remove::<Graphic>()
+    }
+}
+/// `xdr:CT_GraphicalObjectFrameNonVisual/xdr:nvGraphicFramePr` — Non-Visual Properties for a Graphic Frame.
+#[derive(Debug)]
+pub enum NonVisualGraphicFrameProperties {}
+impl ooxml_core::ElementSpec for NonVisualGraphicFrameProperties {
+    const QNAME: ooxml_core::QName = ooxml_core::QName::new(NS_XDR, "nvGraphicFramePr");
+    const SDK_NAME: &'static str = "xdr:CT_GraphicalObjectFrameNonVisual/xdr:nvGraphicFramePr";
+    const ATTRS: &'static [ooxml_core::AttrSpec] = &[];
+    const CONTENT: ooxml_core::Content = ooxml_core::Content::Slots(
+        &[
+            ooxml_core::Slot {
+                names: &[ooxml_core::QName::new(NS_XDR, "cNvPr")],
+                wildcard: None,
+                max_each: Some(1),
+                max_total: Some(1),
+            },
+            ooxml_core::Slot {
+                names: &[ooxml_core::QName::new(NS_XDR, "cNvGraphicFramePr")],
+                wildcard: None,
+                max_each: Some(1),
+                max_total: Some(1),
+            },
+        ],
+    );
+}
+impl ooxml_core::ChildOf<NonVisualGraphicFrameProperties>
+for NonVisualGraphicFrameDrawingProperties {}
+impl ooxml_core::ChildOf<NonVisualGraphicFrameProperties>
+for NonVisualDrawingProperties {}
+/// Read-only view of [`NonVisualGraphicFrameProperties`].
+#[derive(Clone, Debug)]
+pub struct NonVisualGraphicFramePropertiesView<'a>(
+    pub ooxml_core::Lens<'a, NonVisualGraphicFrameProperties>,
+);
+impl<'a> NonVisualGraphicFramePropertiesView<'a> {
+    /// First `xdr:cNvGraphicFramePr` child.
+    pub fn non_visual_graphic_frame_drawing_properties(
+        &self,
+    ) -> Option<NonVisualGraphicFrameDrawingPropertiesView<'a>> {
+        self.0
+            .child::<NonVisualGraphicFrameDrawingProperties>()
+            .map(NonVisualGraphicFrameDrawingPropertiesView)
+    }
+    /// First `xdr:cNvPr` child.
+    pub fn non_visual_drawing_properties(
+        &self,
+    ) -> Option<NonVisualDrawingPropertiesView<'a>> {
+        self.0.child::<NonVisualDrawingProperties>().map(NonVisualDrawingPropertiesView)
+    }
+    /// The underlying raw node.
+    pub fn raw(&self) -> &'a ooxml_core::RawNode {
+        self.0.raw()
     }
 }
 /// `xdr:CT_GroupShape/xdr:grpSp` — Group Shape.
@@ -36285,6 +41484,30 @@ impl<'a> TextViewMut<'a> {
         self.0.set_text(v)
     }
 }
+/// `xsd:string/c:f` — Defines the Formula Class.
+#[derive(Debug)]
+pub enum Formula {}
+impl ooxml_core::ElementSpec for Formula {
+    const QNAME: ooxml_core::QName = ooxml_core::QName::new(NS_C, "f");
+    const SDK_NAME: &'static str = "xsd:string/c:f";
+    const ATTRS: &'static [ooxml_core::AttrSpec] = &[];
+    const CONTENT: ooxml_core::Content = ooxml_core::Content::Text(
+        ooxml_core::SimpleType::String,
+    );
+}
+/// Read-only view of [`Formula`].
+#[derive(Clone, Debug)]
+pub struct FormulaView<'a>(pub ooxml_core::Lens<'a, Formula>);
+impl<'a> FormulaView<'a> {
+    /// Text content.
+    pub fn text(&self) -> std::borrow::Cow<'a, str> {
+        self.0.text()
+    }
+    /// The underlying raw node.
+    pub fn raw(&self) -> &'a ooxml_core::RawNode {
+        self.0.raw()
+    }
+}
 const _: () = ooxml_core::schema::assert_spec::<ColIdIdentifier>();
 const _: () = ooxml_core::schema::assert_spec::<RowIdIdentifier>();
 const _: () = ooxml_core::schema::assert_spec::<HueOffset>();
@@ -36296,6 +41519,15 @@ const _: () = ooxml_core::schema::assert_spec::<Blip>();
 const _: () = ooxml_core::schema::assert_spec::<BlipFill>();
 const _: () = ooxml_core::schema::assert_child::<BlipFill, Blip>();
 const _: () = ooxml_core::schema::assert_child::<BlipFill, Stretch>();
+const _: () = ooxml_core::schema::assert_spec::<ChartShapeProperties>();
+const _: () = ooxml_core::schema::assert_child::<ChartShapeProperties, CustomGeometry>();
+const _: () = ooxml_core::schema::assert_child::<ChartShapeProperties, GradientFill>();
+const _: () = ooxml_core::schema::assert_child::<ChartShapeProperties, Outline>();
+const _: () = ooxml_core::schema::assert_child::<ChartShapeProperties, NoFill>();
+const _: () = ooxml_core::schema::assert_child::<ChartShapeProperties, ExtensionList>();
+const _: () = ooxml_core::schema::assert_child::<ChartShapeProperties, PresetGeometry>();
+const _: () = ooxml_core::schema::assert_child::<ChartShapeProperties, SolidFill>();
+const _: () = ooxml_core::schema::assert_child::<ChartShapeProperties, Transform2D>();
 const _: () = ooxml_core::schema::assert_spec::<BulletColor>();
 const _: () = ooxml_core::schema::assert_child::<BulletColor, HslColor>();
 const _: () = ooxml_core::schema::assert_child::<BulletColor, PresetColor>();
@@ -36494,6 +41726,8 @@ const _: () = ooxml_core::schema::assert_child::<GraphicData, Table>();
 const _: () = ooxml_core::schema::assert_child::<GraphicData, TableStyleList>();
 const _: () = ooxml_core::schema::assert_child::<GraphicData, HyperlinkColor>();
 const _: () = ooxml_core::schema::assert_child::<GraphicData, SVGBlip>();
+const _: () = ooxml_core::schema::assert_child::<GraphicData, ChartSpace>();
+const _: () = ooxml_core::schema::assert_child::<GraphicData, ChartReference>();
 const _: () = ooxml_core::schema::assert_child::<GraphicData, DgmDataModelRoot>();
 const _: () = ooxml_core::schema::assert_child::<GraphicData, DspDrawing>();
 #[cfg(all(feature = "dml", feature = "pml"))]
@@ -36704,6 +41938,17 @@ const _: () = ooxml_core::schema::assert_child::<Underline, PresetDash>();
 const _: () = ooxml_core::schema::assert_child::<Underline, SolidFill>();
 const _: () = ooxml_core::schema::assert_spec::<LinearGradientFill>();
 const _: () = ooxml_core::schema::assert_spec::<NoFill>();
+const _: () = ooxml_core::schema::assert_spec::<
+    NonVisualGraphicFrameDrawingProperties,
+>();
+const _: () = ooxml_core::schema::assert_child::<
+    NonVisualGraphicFrameDrawingProperties,
+    GraphicFrameLocks,
+>();
+const _: () = ooxml_core::schema::assert_child::<
+    NonVisualGraphicFrameDrawingProperties,
+    ExtensionList,
+>();
 const _: () = ooxml_core::schema::assert_spec::<NonVisualPictureDrawingProperties>();
 const _: () = ooxml_core::schema::assert_child::<
     NonVisualPictureDrawingProperties,
@@ -37954,9 +43199,234 @@ const _: () = ooxml_core::schema::assert_child::<TopBorder, Outline>();
 const _: () = ooxml_core::schema::assert_spec::<Transform2D>();
 const _: () = ooxml_core::schema::assert_child::<Transform2D, Offset>();
 const _: () = ooxml_core::schema::assert_child::<Transform2D, Extents>();
+const _: () = ooxml_core::schema::assert_spec::<Transform>();
+const _: () = ooxml_core::schema::assert_child::<Transform, Offset>();
+const _: () = ooxml_core::schema::assert_child::<Transform, Extents>();
 const _: () = ooxml_core::schema::assert_spec::<TableStyleId>();
 const _: () = ooxml_core::schema::assert_spec::<HyperlinkColor>();
 const _: () = ooxml_core::schema::assert_spec::<SVGBlip>();
+const _: () = ooxml_core::schema::assert_spec::<AreaChart>();
+const _: () = ooxml_core::schema::assert_child::<AreaChart, AreaChartSeries>();
+const _: () = ooxml_core::schema::assert_child::<AreaChart, VaryColors>();
+const _: () = ooxml_core::schema::assert_child::<AreaChart, DataLabels>();
+const _: () = ooxml_core::schema::assert_child::<AreaChart, Grouping>();
+const _: () = ooxml_core::schema::assert_child::<AreaChart, AxisId>();
+const _: () = ooxml_core::schema::assert_spec::<AreaChartSeries>();
+const _: () = ooxml_core::schema::assert_child::<
+    AreaChartSeries,
+    ChartShapeProperties,
+>();
+const _: () = ooxml_core::schema::assert_child::<AreaChartSeries, CategoryAxisData>();
+const _: () = ooxml_core::schema::assert_child::<AreaChartSeries, DataLabels>();
+const _: () = ooxml_core::schema::assert_child::<AreaChartSeries, Values>();
+const _: () = ooxml_core::schema::assert_child::<AreaChartSeries, SeriesText>();
+const _: () = ooxml_core::schema::assert_child::<AreaChartSeries, Index>();
+const _: () = ooxml_core::schema::assert_child::<AreaChartSeries, Order>();
+const _: () = ooxml_core::schema::assert_spec::<CategoryAxisData>();
+const _: () = ooxml_core::schema::assert_child::<CategoryAxisData, NumberReference>();
+const _: () = ooxml_core::schema::assert_child::<CategoryAxisData, StringReference>();
+const _: () = ooxml_core::schema::assert_spec::<XValues>();
+const _: () = ooxml_core::schema::assert_child::<XValues, NumberReference>();
+const _: () = ooxml_core::schema::assert_child::<XValues, StringReference>();
+const _: () = ooxml_core::schema::assert_spec::<AxisPosition>();
+const _: () = ooxml_core::schema::assert_spec::<BarChart>();
+const _: () = ooxml_core::schema::assert_child::<BarChart, BarDirection>();
+const _: () = ooxml_core::schema::assert_child::<BarChart, BarGrouping>();
+const _: () = ooxml_core::schema::assert_child::<BarChart, BarChartSeries>();
+const _: () = ooxml_core::schema::assert_child::<BarChart, VaryColors>();
+const _: () = ooxml_core::schema::assert_child::<BarChart, DataLabels>();
+const _: () = ooxml_core::schema::assert_child::<BarChart, Overlap>();
+const _: () = ooxml_core::schema::assert_child::<BarChart, AxisId>();
+const _: () = ooxml_core::schema::assert_spec::<BarDirection>();
+const _: () = ooxml_core::schema::assert_spec::<BarGrouping>();
+const _: () = ooxml_core::schema::assert_spec::<BarChartSeries>();
+const _: () = ooxml_core::schema::assert_child::<BarChartSeries, ChartShapeProperties>();
+const _: () = ooxml_core::schema::assert_child::<BarChartSeries, CategoryAxisData>();
+const _: () = ooxml_core::schema::assert_child::<BarChartSeries, DataLabels>();
+const _: () = ooxml_core::schema::assert_child::<BarChartSeries, Values>();
+const _: () = ooxml_core::schema::assert_child::<BarChartSeries, SeriesText>();
+const _: () = ooxml_core::schema::assert_child::<BarChartSeries, Index>();
+const _: () = ooxml_core::schema::assert_child::<BarChartSeries, Order>();
+const _: () = ooxml_core::schema::assert_spec::<AutoLabeled>();
+const _: () = ooxml_core::schema::assert_spec::<ShowMarker>();
+const _: () = ooxml_core::schema::assert_spec::<PlotVisibleOnly>();
+const _: () = ooxml_core::schema::assert_spec::<ShowCategoryName>();
+const _: () = ooxml_core::schema::assert_spec::<ShowPercent>();
+const _: () = ooxml_core::schema::assert_spec::<ShowSeriesName>();
+const _: () = ooxml_core::schema::assert_spec::<ShowValue>();
+const _: () = ooxml_core::schema::assert_spec::<VaryColors>();
+const _: () = ooxml_core::schema::assert_spec::<CategoryAxis>();
+const _: () = ooxml_core::schema::assert_child::<CategoryAxis, ChartShapeProperties>();
+const _: () = ooxml_core::schema::assert_child::<CategoryAxis, AxisPosition>();
+const _: () = ooxml_core::schema::assert_child::<CategoryAxis, AutoLabeled>();
+const _: () = ooxml_core::schema::assert_child::<CategoryAxis, MajorGridlines>();
+const _: () = ooxml_core::schema::assert_child::<CategoryAxis, Crosses>();
+const _: () = ooxml_core::schema::assert_child::<CategoryAxis, LabelAlignment>();
+const _: () = ooxml_core::schema::assert_child::<CategoryAxis, LabelOffset>();
+const _: () = ooxml_core::schema::assert_child::<CategoryAxis, NumberingFormat>();
+const _: () = ooxml_core::schema::assert_child::<CategoryAxis, Scaling>();
+const _: () = ooxml_core::schema::assert_child::<CategoryAxis, TickLabelPosition>();
+const _: () = ooxml_core::schema::assert_child::<CategoryAxis, Title>();
+const _: () = ooxml_core::schema::assert_child::<CategoryAxis, AxisId>();
+const _: () = ooxml_core::schema::assert_child::<CategoryAxis, CrossingAxis>();
+const _: () = ooxml_core::schema::assert_spec::<Chart>();
+const _: () = ooxml_core::schema::assert_child::<Chart, PlotVisibleOnly>();
+const _: () = ooxml_core::schema::assert_child::<Chart, Legend>();
+const _: () = ooxml_core::schema::assert_child::<Chart, PlotArea>();
+const _: () = ooxml_core::schema::assert_child::<Chart, Title>();
+const _: () = ooxml_core::schema::assert_spec::<MajorGridlines>();
+const _: () = ooxml_core::schema::assert_child::<MajorGridlines, ChartShapeProperties>();
+const _: () = ooxml_core::schema::assert_spec::<ChartSpace>();
+const _: () = ooxml_core::schema::assert_child::<ChartSpace, Chart>();
+const _: () = ooxml_core::schema::assert_child::<ChartSpace, PrintSettings>();
+const _: () = ooxml_core::schema::assert_child::<ChartSpace, EditingLanguage>();
+const _: () = ooxml_core::schema::assert_spec::<CrossBetween>();
+const _: () = ooxml_core::schema::assert_spec::<Crosses>();
+const _: () = ooxml_core::schema::assert_spec::<DataLabels>();
+const _: () = ooxml_core::schema::assert_child::<DataLabels, ChartShapeProperties>();
+const _: () = ooxml_core::schema::assert_child::<DataLabels, ShowCategoryName>();
+const _: () = ooxml_core::schema::assert_child::<DataLabels, ShowPercent>();
+const _: () = ooxml_core::schema::assert_child::<DataLabels, ShowSeriesName>();
+const _: () = ooxml_core::schema::assert_child::<DataLabels, ShowValue>();
+const _: () = ooxml_core::schema::assert_child::<DataLabels, NumberingFormat>();
+const _: () = ooxml_core::schema::assert_spec::<FirstSliceAngle>();
+const _: () = ooxml_core::schema::assert_spec::<Grouping>();
+const _: () = ooxml_core::schema::assert_spec::<HeaderFooter>();
+const _: () = ooxml_core::schema::assert_spec::<Layout>();
+const _: () = ooxml_core::schema::assert_spec::<LabelAlignment>();
+const _: () = ooxml_core::schema::assert_spec::<LabelOffset>();
+const _: () = ooxml_core::schema::assert_spec::<Legend>();
+const _: () = ooxml_core::schema::assert_child::<Legend, ChartShapeProperties>();
+const _: () = ooxml_core::schema::assert_child::<Legend, Layout>();
+const _: () = ooxml_core::schema::assert_child::<Legend, LegendPosition>();
+const _: () = ooxml_core::schema::assert_spec::<LegendPosition>();
+const _: () = ooxml_core::schema::assert_spec::<LineChart>();
+const _: () = ooxml_core::schema::assert_child::<LineChart, ShowMarker>();
+const _: () = ooxml_core::schema::assert_child::<LineChart, VaryColors>();
+const _: () = ooxml_core::schema::assert_child::<LineChart, DataLabels>();
+const _: () = ooxml_core::schema::assert_child::<LineChart, Grouping>();
+const _: () = ooxml_core::schema::assert_child::<LineChart, LineChartSeries>();
+const _: () = ooxml_core::schema::assert_child::<LineChart, AxisId>();
+const _: () = ooxml_core::schema::assert_spec::<LineChartSeries>();
+const _: () = ooxml_core::schema::assert_child::<
+    LineChartSeries,
+    ChartShapeProperties,
+>();
+const _: () = ooxml_core::schema::assert_child::<LineChartSeries, CategoryAxisData>();
+const _: () = ooxml_core::schema::assert_child::<LineChartSeries, DataLabels>();
+const _: () = ooxml_core::schema::assert_child::<LineChartSeries, Marker>();
+const _: () = ooxml_core::schema::assert_child::<LineChartSeries, Values>();
+const _: () = ooxml_core::schema::assert_child::<LineChartSeries, SeriesText>();
+const _: () = ooxml_core::schema::assert_child::<LineChartSeries, Index>();
+const _: () = ooxml_core::schema::assert_child::<LineChartSeries, Order>();
+const _: () = ooxml_core::schema::assert_spec::<Marker>();
+const _: () = ooxml_core::schema::assert_child::<Marker, ChartShapeProperties>();
+const _: () = ooxml_core::schema::assert_child::<Marker, Symbol>();
+const _: () = ooxml_core::schema::assert_spec::<Symbol>();
+const _: () = ooxml_core::schema::assert_spec::<NumberingCache>();
+const _: () = ooxml_core::schema::assert_child::<NumberingCache, NumericPoint>();
+const _: () = ooxml_core::schema::assert_child::<NumberingCache, PointCount>();
+const _: () = ooxml_core::schema::assert_child::<NumberingCache, FormatCode>();
+const _: () = ooxml_core::schema::assert_spec::<Values>();
+const _: () = ooxml_core::schema::assert_child::<Values, NumberReference>();
+const _: () = ooxml_core::schema::assert_spec::<YValues>();
+const _: () = ooxml_core::schema::assert_child::<YValues, NumberReference>();
+const _: () = ooxml_core::schema::assert_spec::<NumberingFormat>();
+const _: () = ooxml_core::schema::assert_spec::<NumberReference>();
+const _: () = ooxml_core::schema::assert_child::<NumberReference, NumberingCache>();
+const _: () = ooxml_core::schema::assert_child::<NumberReference, Formula>();
+const _: () = ooxml_core::schema::assert_spec::<NumericPoint>();
+const _: () = ooxml_core::schema::assert_child::<NumericPoint, NumericValue>();
+const _: () = ooxml_core::schema::assert_spec::<Orientation>();
+const _: () = ooxml_core::schema::assert_spec::<Overlap>();
+const _: () = ooxml_core::schema::assert_spec::<PageMargins>();
+const _: () = ooxml_core::schema::assert_spec::<PageSetup>();
+const _: () = ooxml_core::schema::assert_spec::<PieChart>();
+const _: () = ooxml_core::schema::assert_child::<PieChart, VaryColors>();
+const _: () = ooxml_core::schema::assert_child::<PieChart, DataLabels>();
+const _: () = ooxml_core::schema::assert_child::<PieChart, FirstSliceAngle>();
+const _: () = ooxml_core::schema::assert_child::<PieChart, PieChartSeries>();
+const _: () = ooxml_core::schema::assert_spec::<PieChartSeries>();
+const _: () = ooxml_core::schema::assert_child::<PieChartSeries, ChartShapeProperties>();
+const _: () = ooxml_core::schema::assert_child::<PieChartSeries, CategoryAxisData>();
+const _: () = ooxml_core::schema::assert_child::<PieChartSeries, DataLabels>();
+const _: () = ooxml_core::schema::assert_child::<PieChartSeries, Values>();
+const _: () = ooxml_core::schema::assert_child::<PieChartSeries, SeriesText>();
+const _: () = ooxml_core::schema::assert_child::<PieChartSeries, Index>();
+const _: () = ooxml_core::schema::assert_child::<PieChartSeries, Order>();
+const _: () = ooxml_core::schema::assert_spec::<PlotArea>();
+const _: () = ooxml_core::schema::assert_child::<PlotArea, AreaChart>();
+const _: () = ooxml_core::schema::assert_child::<PlotArea, BarChart>();
+const _: () = ooxml_core::schema::assert_child::<PlotArea, CategoryAxis>();
+const _: () = ooxml_core::schema::assert_child::<PlotArea, Layout>();
+const _: () = ooxml_core::schema::assert_child::<PlotArea, LineChart>();
+const _: () = ooxml_core::schema::assert_child::<PlotArea, PieChart>();
+const _: () = ooxml_core::schema::assert_child::<PlotArea, ScatterChart>();
+const _: () = ooxml_core::schema::assert_child::<PlotArea, ValueAxis>();
+const _: () = ooxml_core::schema::assert_spec::<PrintSettings>();
+const _: () = ooxml_core::schema::assert_child::<PrintSettings, HeaderFooter>();
+const _: () = ooxml_core::schema::assert_child::<PrintSettings, PageMargins>();
+const _: () = ooxml_core::schema::assert_child::<PrintSettings, PageSetup>();
+const _: () = ooxml_core::schema::assert_spec::<ChartReference>();
+const _: () = ooxml_core::schema::assert_spec::<Scaling>();
+const _: () = ooxml_core::schema::assert_child::<Scaling, Orientation>();
+const _: () = ooxml_core::schema::assert_spec::<ScatterChart>();
+const _: () = ooxml_core::schema::assert_child::<ScatterChart, VaryColors>();
+const _: () = ooxml_core::schema::assert_child::<ScatterChart, DataLabels>();
+const _: () = ooxml_core::schema::assert_child::<ScatterChart, ScatterChartSeries>();
+const _: () = ooxml_core::schema::assert_child::<ScatterChart, ScatterStyle>();
+const _: () = ooxml_core::schema::assert_child::<ScatterChart, AxisId>();
+const _: () = ooxml_core::schema::assert_spec::<ScatterChartSeries>();
+const _: () = ooxml_core::schema::assert_child::<
+    ScatterChartSeries,
+    ChartShapeProperties,
+>();
+const _: () = ooxml_core::schema::assert_child::<ScatterChartSeries, XValues>();
+const _: () = ooxml_core::schema::assert_child::<ScatterChartSeries, DataLabels>();
+const _: () = ooxml_core::schema::assert_child::<ScatterChartSeries, Marker>();
+const _: () = ooxml_core::schema::assert_child::<ScatterChartSeries, YValues>();
+const _: () = ooxml_core::schema::assert_child::<ScatterChartSeries, SeriesText>();
+const _: () = ooxml_core::schema::assert_child::<ScatterChartSeries, Index>();
+const _: () = ooxml_core::schema::assert_child::<ScatterChartSeries, Order>();
+const _: () = ooxml_core::schema::assert_spec::<ScatterStyle>();
+const _: () = ooxml_core::schema::assert_spec::<SeriesText>();
+const _: () = ooxml_core::schema::assert_child::<SeriesText, StringReference>();
+const _: () = ooxml_core::schema::assert_child::<SeriesText, NumericValue>();
+const _: () = ooxml_core::schema::assert_spec::<StringCache>();
+const _: () = ooxml_core::schema::assert_child::<StringCache, StringPoint>();
+const _: () = ooxml_core::schema::assert_child::<StringCache, PointCount>();
+const _: () = ooxml_core::schema::assert_spec::<StringReference>();
+const _: () = ooxml_core::schema::assert_child::<StringReference, StringCache>();
+const _: () = ooxml_core::schema::assert_child::<StringReference, Formula>();
+const _: () = ooxml_core::schema::assert_spec::<StringPoint>();
+const _: () = ooxml_core::schema::assert_child::<StringPoint, NumericValue>();
+const _: () = ooxml_core::schema::assert_spec::<EditingLanguage>();
+const _: () = ooxml_core::schema::assert_spec::<TickLabelPosition>();
+const _: () = ooxml_core::schema::assert_spec::<Title>();
+const _: () = ooxml_core::schema::assert_child::<Title, ChartShapeProperties>();
+const _: () = ooxml_core::schema::assert_child::<Title, Layout>();
+const _: () = ooxml_core::schema::assert_child::<Title, ChartText>();
+const _: () = ooxml_core::schema::assert_spec::<ChartText>();
+const _: () = ooxml_core::schema::assert_child::<ChartText, StringReference>();
+const _: () = ooxml_core::schema::assert_spec::<AxisId>();
+const _: () = ooxml_core::schema::assert_spec::<CrossingAxis>();
+const _: () = ooxml_core::schema::assert_spec::<Index>();
+const _: () = ooxml_core::schema::assert_spec::<Order>();
+const _: () = ooxml_core::schema::assert_spec::<PointCount>();
+const _: () = ooxml_core::schema::assert_spec::<ValueAxis>();
+const _: () = ooxml_core::schema::assert_child::<ValueAxis, ChartShapeProperties>();
+const _: () = ooxml_core::schema::assert_child::<ValueAxis, AxisPosition>();
+const _: () = ooxml_core::schema::assert_child::<ValueAxis, MajorGridlines>();
+const _: () = ooxml_core::schema::assert_child::<ValueAxis, CrossBetween>();
+const _: () = ooxml_core::schema::assert_child::<ValueAxis, Crosses>();
+const _: () = ooxml_core::schema::assert_child::<ValueAxis, NumberingFormat>();
+const _: () = ooxml_core::schema::assert_child::<ValueAxis, Scaling>();
+const _: () = ooxml_core::schema::assert_child::<ValueAxis, TickLabelPosition>();
+const _: () = ooxml_core::schema::assert_child::<ValueAxis, Title>();
+const _: () = ooxml_core::schema::assert_child::<ValueAxis, AxisId>();
+const _: () = ooxml_core::schema::assert_child::<ValueAxis, CrossingAxis>();
+const _: () = ooxml_core::schema::assert_spec::<FormatCode>();
+const _: () = ooxml_core::schema::assert_spec::<NumericValue>();
 const _: () = ooxml_core::schema::assert_spec::<DgmDataModelRoot>();
 const _: () = ooxml_core::schema::assert_child::<
     DgmDataModelRoot,
@@ -37993,6 +43463,20 @@ const _: () = ooxml_core::schema::assert_child::<WorksheetDrawing, OneCellAnchor
 const _: () = ooxml_core::schema::assert_child::<WorksheetDrawing, TwoCellAnchor>();
 const _: () = ooxml_core::schema::assert_spec::<GraphicFrame>();
 const _: () = ooxml_core::schema::assert_child::<GraphicFrame, Graphic>();
+const _: () = ooxml_core::schema::assert_child::<GraphicFrame, Transform>();
+const _: () = ooxml_core::schema::assert_child::<
+    GraphicFrame,
+    NonVisualGraphicFrameProperties,
+>();
+const _: () = ooxml_core::schema::assert_spec::<NonVisualGraphicFrameProperties>();
+const _: () = ooxml_core::schema::assert_child::<
+    NonVisualGraphicFrameProperties,
+    NonVisualGraphicFrameDrawingProperties,
+>();
+const _: () = ooxml_core::schema::assert_child::<
+    NonVisualGraphicFrameProperties,
+    NonVisualDrawingProperties,
+>();
 const _: () = ooxml_core::schema::assert_spec::<GroupShape>();
 const _: () = ooxml_core::schema::assert_child::<GroupShape, GraphicFrame>();
 const _: () = ooxml_core::schema::assert_child::<GroupShape, GroupShape>();
@@ -38047,3 +43531,4 @@ const _: () = ooxml_core::schema::assert_child::<
     RichValueRelRelationship,
 >();
 const _: () = ooxml_core::schema::assert_spec::<Text>();
+const _: () = ooxml_core::schema::assert_spec::<Formula>();

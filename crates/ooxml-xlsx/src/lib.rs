@@ -74,6 +74,8 @@ mod images;
 mod comments;
 pub use comments::{Comment, Note, NoteBox, NoteEditAs, NoteSource, Person, PersonId};
 pub use images::{Anchor, CellImage, EditAs, Image, ImageInfo, ImageMedia, Marker, Size};
+mod charts;
+pub use charts::{Chart, ChartMarker, ChartType, DataLabels, LegendPosition, Series, Stacking};
 mod index;
 mod journal;
 mod layout;
