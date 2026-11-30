@@ -232,6 +232,50 @@ fn m4b_s_less_cells_in_a_styled_column_derive_from_xf0() {
     assert!(b7.contains(r#"numFmtId="14""#) && b7.contains(r#"fontId="1""#), "a missing cell keeps the column default: {b7}");
 }
 
+/// Reads match the writes (owner decision 2026-11-30, J0 reads): an existing
+/// cell without `s` reads xf 0, like Excel. `styled` selects the workbook
+/// with the styled row (`m4b_workbook(true)`) or the styled column; `(r, c)`
+/// is an s-less cell under that default, `(pr, pc)` one outside it.
+fn m4b_reads_use_xf0(styled: bool, r: u32, c: u32, pr: u32, pc: u32) {
+    let mut wb = m4b_workbook(styled);
+    {
+        let mut ws = wb.worksheet().unwrap();
+        ws.cell_mut(r, c).unwrap().set_number(1.0).unwrap();
+        ws.cell_mut(pr, pc).unwrap().set_number(2.0).unwrap();
+        // the cell under the default reads exactly like one outside it
+        assert_eq!(ws.cell_font(r, c).unwrap(), ws.cell_font(pr, pc).unwrap());
+        assert_eq!(ws.cell_fill(r, c).unwrap(), ws.cell_fill(pr, pc).unwrap());
+        assert_eq!(ws.number_format(r, c).unwrap(), ws.number_format(pr, pc).unwrap());
+        // and that is xf 0: not bold, no red fill, General
+        assert!(!ws.cell_font(r, c).unwrap().unwrap().bold);
+        assert_ne!(ws.cell_fill(r, c).unwrap(), ws.cell_fill(0, 0).unwrap());
+        assert_eq!(ws.number_format(r, c).unwrap(), None);
+        // a missing cell still reads as missing, whatever the default
+        for (mr, mc) in [(r, c + 5), (pr + 7, pc)] {
+            assert_eq!(ws.cell_font(mr, mc).unwrap(), None);
+            assert_eq!(ws.cell_fill(mr, mc).unwrap(), None);
+            assert_eq!(ws.number_format(mr, mc).unwrap(), None);
+            assert!(ws.cell_alignment(mr, mc).unwrap().is_empty());
+            assert_eq!(ws.format(mr, mc).unwrap(), None);
+        }
+        // writes and reads agree: General stays General under a patch
+        assert_eq!(ws.number_format(r, c).unwrap(), None);
+        ws.cell_mut(r, c).unwrap().set_font(&Font { bold: true, ..Font::default() }).unwrap();
+        assert_eq!(ws.number_format(r, c).unwrap(), None);
+        assert!(ws.cell_font(r, c).unwrap().unwrap().bold);
+    }
+}
+
+#[test]
+fn m4b_reads_of_s_less_cells_in_a_styled_row_use_xf0() {
+    m4b_reads_use_xf0(true, 5, 1, 1, 1);
+}
+
+#[test]
+fn m4b_reads_of_s_less_cells_in_a_styled_column_use_xf0() {
+    m4b_reads_use_xf0(false, 4, 1, 3, 3);
+}
+
 // ------------------------------------------------------------ m4
 
 #[test]

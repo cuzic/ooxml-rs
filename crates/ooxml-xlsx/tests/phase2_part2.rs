@@ -469,7 +469,9 @@ fn column_style_survives_reopen_and_clears_independently_of_width() {
     sheet.set_column_style_index(1, 3, style).unwrap();
     sheet.set_column_style_index(2, 2, 0).unwrap();
     sheet.cell_mut(1, 1).unwrap().set_number(12.0).unwrap();
-    assert!(sheet.cell_font(1, 1).unwrap().unwrap().bold);
+    // owner decision 2026-11-30 (J0 reads): the cell itself reads xf 0 now,
+    // not the column default; the column style below still survives the reopen
+    assert!(!sheet.cell_font(1, 1).unwrap().unwrap().bold);
     sheet.cell_mut(1, 1).unwrap().set_font(&bold()).unwrap();
     // owner decision 2026-11-30 (J0): an existing s-less cell derives from
     // xf 0, so the patch keeps General (read as None) instead of the column's 0.000

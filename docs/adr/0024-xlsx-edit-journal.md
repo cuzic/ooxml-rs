@@ -484,7 +484,11 @@ moved revision 7's §4.2 `start`, §4.4, §7, §7.1, §7.2 and the Commit-time p
   reverts the incidental change `e9b7138d` made to `registry_cell_state`
   and matches oracle 1's fixed case (`set_number(5)` then `set_datetime(d)`
   gives numFmt 14 with the default font). Covered by `fixed_46`, `fixed_47`
-  and the M4b integration tests.
+  and the M4b integration tests. The public read APIs follow the same rule
+  (same decision): an existing s-less cell reads xf 0 through
+  `effective_cell_style_index`, `cell_font`, `cell_fill`, `number_format`
+  and the rest. This is a public-API behavior change; the wasm adapters
+  inherit it with no code change.
 
 ## Context
 
