@@ -86,6 +86,10 @@ pub enum CalcPolicy {
     /// `fullCalcOnLoad`. **Excel only**: LibreOffice, calamine and pandas
     /// show the stale values.
     KeepStaleCaches,
+    /// Strip nothing, set no flag and change nothing about calcChain at
+    /// write (keyed, barrier or structural ops); [`Workbook::finish_calc`]
+    /// applies R3 once at the save (ADR-0024 C3, J1).
+    Deferred,
 }
 
 /// `calcPr` as opened (and as changed by edits).
