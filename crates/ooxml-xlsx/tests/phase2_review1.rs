@@ -141,6 +141,97 @@ fn m4_missing_cells_start_from_the_row_or_column_style() {
     assert!(xfs[s_of("D7")].contains(r#"fontId="0""#), "a row s without customFormat is not applied: {}", xfs[s_of("D7")]);
 }
 
+// ------------------------------------------------------------ M4b
+
+/// Owner decision 2026-11-30 (oracle 1 seed `14c6073e…`, J0): like Excel, an
+/// existing cell without `s` shows xf 0, so a preserving op (`set_datetime`,
+/// a patch) derives from xf 0, never from the row/column default. Only a
+/// missing cell starts from the row/column default (M4 above).
+fn m4b_workbook(styled_row: bool) -> Workbook {
+    let mut wb = Workbook::new().unwrap();
+    {
+        let mut ws = wb.worksheet().unwrap();
+        ws.cell_mut(0, 0)
+            .unwrap()
+            .set_number_with_format(
+                1.0,
+                &Format::new().set_bold().set_background_color(Color::rgb(0xFF0000)),
+            )
+            .unwrap();
+        if styled_row {
+            ws.set_row_style_index(5, 1).unwrap();
+        } else {
+            ws.set_column_style_index(1, 1, 1).unwrap();
+        }
+    }
+    wb
+}
+
+fn m4b_xfs(out: &[u8]) -> Vec<String> {
+    table(&styles(out), "cellXfs").split("<xf ").skip(1).map(str::to_owned).collect()
+}
+
+fn m4b_s_of(out: &[u8], r: &str) -> usize {
+    let xml = sheet_xml(out);
+    let a = xml.find(&format!(r#"<c r="{r}""#)).unwrap();
+    let t = &xml[a..a + xml[a..].find('>').unwrap()];
+    t.split(r#"s=""#).nth(1).map(|v| v[..v.find('"').unwrap()].parse::<usize>().unwrap()).unwrap()
+}
+
+#[test]
+fn m4b_s_less_cells_in_a_styled_row_derive_from_xf0() {
+    let d = ExcelDateTime::from_ymd(2024, 1, 2).unwrap();
+    let mut wb = m4b_workbook(true);
+    {
+        let mut ws = wb.worksheet().unwrap();
+        ws.cell_mut(5, 1).unwrap().set_number(1.0).unwrap(); // s-less B6
+        ws.cell_mut(5, 1).unwrap().set_datetime(d).unwrap();
+        ws.cell_mut(5, 2).unwrap().set_number(2.0).unwrap(); // s-less C6
+        ws.cell_mut(5, 2).unwrap().set_num_format("0.000").unwrap();
+        ws.cell_mut(5, 3).unwrap().set_datetime(d).unwrap(); // missing D6
+    }
+    let out = wb.to_bytes().unwrap();
+    let xfs = m4b_xfs(&out);
+    let b6 = &xfs[m4b_s_of(&out, "B6")];
+    assert!(b6.contains(r#"numFmtId="14""#), "a date format: {b6}");
+    for (id, group) in [("fontId=\"0\"", "font"), ("fillId=\"0\"", "fill"), ("borderId=\"0\"", "border")] {
+        assert!(b6.contains(id), "no row {group} inherited: {b6}");
+    }
+    assert!(!b6.contains("fontId=\"1\"") && !b6.contains("fillId=\"1\""), "from xf 0, not the row style: {b6}");
+    let c6 = &xfs[m4b_s_of(&out, "C6")];
+    assert!(c6.contains(r#"fontId="0""#) && c6.contains(r#"fillId="0""#), "the patch starts from xf 0: {c6}");
+    assert!(styles(&out).contains(r#"formatCode="0.000""#));
+    let d6 = &xfs[m4b_s_of(&out, "D6")];
+    assert!(d6.contains(r#"numFmtId="14""#) && d6.contains(r#"fontId="1""#), "a missing cell keeps the row default: {d6}");
+}
+
+#[test]
+fn m4b_s_less_cells_in_a_styled_column_derive_from_xf0() {
+    let d = ExcelDateTime::from_ymd(2024, 1, 2).unwrap();
+    let mut wb = m4b_workbook(false);
+    {
+        let mut ws = wb.worksheet().unwrap();
+        ws.cell_mut(4, 1).unwrap().set_number(1.0).unwrap(); // s-less B5
+        ws.cell_mut(4, 1).unwrap().set_datetime(d).unwrap();
+        ws.cell_mut(3, 1).unwrap().set_number(2.0).unwrap(); // s-less B4
+        ws.cell_mut(3, 1).unwrap().set_num_format("0.0000").unwrap();
+        ws.cell_mut(6, 1).unwrap().set_datetime(d).unwrap(); // missing B7
+    }
+    let out = wb.to_bytes().unwrap();
+    let xfs = m4b_xfs(&out);
+    let b5 = &xfs[m4b_s_of(&out, "B5")];
+    assert!(b5.contains(r#"numFmtId="14""#), "a date format: {b5}");
+    for (id, group) in [("fontId=\"0\"", "font"), ("fillId=\"0\"", "fill"), ("borderId=\"0\"", "border")] {
+        assert!(b5.contains(id), "no column {group} inherited: {b5}");
+    }
+    assert!(!b5.contains("fontId=\"1\"") && !b5.contains("fillId=\"1\""), "from xf 0, not the column style: {b5}");
+    let b4 = &xfs[m4b_s_of(&out, "B4")];
+    assert!(b4.contains(r#"fontId="0""#) && b4.contains(r#"fillId="0""#), "the patch starts from xf 0: {b4}");
+    assert!(styles(&out).contains(r#"formatCode="0.0000""#));
+    let b7 = &xfs[m4b_s_of(&out, "B7")];
+    assert!(b7.contains(r#"numFmtId="14""#) && b7.contains(r#"fontId="1""#), "a missing cell keeps the column default: {b7}");
+}
+
 // ------------------------------------------------------------ m4
 
 #[test]

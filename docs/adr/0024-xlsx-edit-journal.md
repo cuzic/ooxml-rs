@@ -425,6 +425,14 @@ moved revision 7's §4.2 `start`, §4.4, §7, §7.1, §7.2 and the Commit-time p
   a multi-call session flags less than sequential's sticky per-call flag.
   (c) Style seeds are filtered by append-time sensitivity (the save-time
   workbook state must not decide, or the save over-strips).
+- **Style derivation base for s-less cells (J0, oracle 1 seed `14c6073e…`,
+  owner decision 2026-11-30).** Like Excel, an existing cell without `s`
+  shows xf 0, so a preserving op (`EnsureDate`, a patch) derives from xf 0;
+  the row/column default applies only when no cell element exists. This
+  reverts the incidental change `e9b7138d` made to `registry_cell_state`
+  and matches oracle 1's fixed case (`set_number(5)` then `set_datetime(d)`
+  gives numFmt 14 with the default font). Covered by `fixed_46`, `fixed_47`
+  and the M4b integration tests.
 
 ## Context
 

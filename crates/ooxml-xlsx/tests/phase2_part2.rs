@@ -471,7 +471,9 @@ fn column_style_survives_reopen_and_clears_independently_of_width() {
     sheet.cell_mut(1, 1).unwrap().set_number(12.0).unwrap();
     assert!(sheet.cell_font(1, 1).unwrap().unwrap().bold);
     sheet.cell_mut(1, 1).unwrap().set_font(&bold()).unwrap();
-    assert_eq!(sheet.number_format(1, 1).unwrap().as_deref(), Some("0.000"));
+    // owner decision 2026-11-30 (J0): an existing s-less cell derives from
+    // xf 0, so the patch keeps General (read as None) instead of the column's 0.000
+    assert_eq!(sheet.number_format(1, 1).unwrap(), None);
     let mut reopened = Workbook::from_bytes(book.to_bytes().unwrap()).unwrap();
     let sheet = reopened.worksheet().unwrap();
     assert_eq!(sheet.column_style_index(1).unwrap(), style);
