@@ -425,6 +425,20 @@ moved revision 7's §4.2 `start`, §4.4, §7, §7.1, §7.2 and the Commit-time p
   a multi-call session flags less than sequential's sticky per-call flag.
   (c) Style seeds are filtered by append-time sensitivity (the save-time
   workbook state must not decide, or the save over-strips).
+- **R4 `sst` implementation (C4a).** The running delta needs no new
+  bookkeeping: the registry's `refs` is already exact (counted fresh at
+  activation, kept current by every write, restore and structural op), so
+  `@count` is the Base's `@count` plus `refs` minus the Base's refs. No
+  `main`-path behavior changes: the only divergence from what `main`
+  writes is on stale-`@count` bases, where the sequential side is not
+  held (F4). `uniqueCount` is the item count but stays absent when the
+  Base lacks it (mirroring `main`, which never adds it); an unparsable
+  `@count` reads as the Base's refs (as if well-formed: the sequential
+  side repairs it on write). Canonical order is document order over the
+  sheets in workbook order, which equals `(sheet, row, column)` order for
+  well-formed files; the J1 oracle must traverse the same way. The
+  Base-node return uses the new `Package::reset_part` (which refuses
+  replaced and detached parts, changing nothing).
 
 ## Context
 
