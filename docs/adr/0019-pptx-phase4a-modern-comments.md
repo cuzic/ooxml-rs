@@ -1277,6 +1277,10 @@ can be revisited.
   existing modern comment part but lacks `p14:creationId`. PowerPoint writes
   this form when it converts legacy comments, with `cId="0"` in the slide
   moniker (items 10 and 11 above). The refusal preserves the input bytes.
+- **Decided (owner, 2026-11-30):** `add_comment` does not write `cId="0"`.
+  Appending to a PowerPoint-converted legacy comment part on a slide without
+  `p14:creationId` keeps the current `UnsupportedContent` refusal
+  (`Err ⇒ byte-identical`).
 - If an existing slide-level `p:extLst` rebinds `r` to another namespace, the
   lens declares the relationships namespace on `p188:commentRel` as
   `xmlns:r1` and writes `r1:id`. This is valid XML with the same expanded
@@ -1296,9 +1300,8 @@ can be revisited.
   `Local` default (`userId` = name, `providerId="None"`) stays until then.
   The legacy conversion's `userId="Anonymous_<name>"` (item 10) is another
   PowerPoint-written `providerId="None"` form for F8 to compare.
-- **Owner decision pending**: should `add_comment` write `cId="0"` when
-  appending to a PowerPoint-converted legacy comment part on a slide without
-  `p14:creationId`?
+  PR #144 merges with §4's provisional default; if F8 changes the default
+  form, a follow-up PR will follow (owner decision 2026-11-30).
 - **M10** (item 5): whether a random author id is recognised as the account.
 - The `ac:context@hash` and author-id algorithms (items 4 and 5).
 - Mention and link markup in `txBody` (§5), and why
