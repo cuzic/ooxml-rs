@@ -377,6 +377,7 @@ dependencies = [
 name = "ooxml-pptx"
 version = "0.1.0"
 dependencies = [
+ "getrandom",
  "iri-string",
  "ooxml-core",
  "ooxml-schema",
