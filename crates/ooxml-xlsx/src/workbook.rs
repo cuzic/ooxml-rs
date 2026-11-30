@@ -87,8 +87,10 @@ pub enum CalcPolicy {
     /// show the stale values.
     KeepStaleCaches,
     /// Strip nothing, set no flag and change nothing about calcChain at
-    /// write (keyed, barrier or structural ops); [`Workbook::finish_calc`]
-    /// applies R3 once at the save (ADR-0024 C3, J1).
+    /// write (keyed, barrier or structural ops); the Journal's Commit
+    /// finishes the calculation (ADR-0024 C3, J1). Journal-internal until
+    /// then: without a finish step the caches stay stale with no flag.
+    #[doc(hidden)]
     Deferred,
 }
 

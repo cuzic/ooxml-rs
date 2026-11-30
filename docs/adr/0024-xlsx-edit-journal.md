@@ -414,6 +414,18 @@ moved revision 7's §4.2 `start`, §4.4, §7, §7.1, §7.2 and the Commit-time p
   until J2, then is dropped unless it found a bug the sequential reference did not. Sections
   headed "(proposed, revision 8)" lose that mark; no rule changes.
 
+## Post-acceptance notes
+
+- **R3 clarifications (C3a, PR #175 round 1).** (a) "Nothing is subtracted"
+  holds only for writes without a cache: a written cell holding `f`+`<v>` (a
+  caller-supplied cache) is stripped when one of its inputs was written later
+  (per-cell last-write order); otherwise sequential's per-call strips and the
+  session diverge. (b) The flag follows the sequential others-rule over the
+  session's written set, i.e. one-batch-equivalent: a multi-call session
+  flags less than sequential's sticky per-call flag. (c) Style seeds are
+  filtered by append-time sensitivity (the save-time workbook state must not
+  decide, or the save over-strips).
+
 ## Context
 
 ADR-0021 and ADR-0022 built the SheetJS CE 0.20.3 and ExcelJS 4.4.0 compatible adapters on a
