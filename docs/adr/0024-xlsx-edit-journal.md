@@ -433,8 +433,13 @@ moved revision 7's §4.2 `start`, §4.4, §7, §7.1, §7.2 and the Commit-time p
   so session items cannot survive a structural op; activation fails only
   on a part no session write could have used, and then nothing compacts.
   The m1 Base-node return additionally requires the Base's `uniqueCount`
-  to agree with its item count (`uniqueCount` is truth-anchored, unlike
-  `@count`): a stale Base re-renders repaired.
+  to agree with its item count — but only when the session appended
+  (round 5, K1): like `main`, which rewrites `uniqueCount` only on
+  append, a session that appended nothing leaves a stale Base alone. An
+  unparsable `uniqueCount` counts as inaccurate (round 5, K2), unlike
+  `@count`. The non-m1 path likewise rewrites `uniqueCount` only after
+  an append (round 5, K3): the J1 oracle holds a side that appended
+  nothing to its Base value.
   No `main`-path behavior changes: the only divergence from what `main`
   writes is on stale-`@count` bases, where the sequential side is not
   held (F4). `uniqueCount` is the item count but stays absent when the
