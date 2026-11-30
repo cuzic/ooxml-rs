@@ -7,6 +7,25 @@
 #[derive(Debug, thiserror::Error)]
 #[non_exhaustive]
 pub enum Error {
+    #[error("legacy comments exist in this presentation")]
+    LegacyCommentsInDeck,
+    #[error("unsupported comment anchor: {0}")]
+    UnsupportedCommentAnchor(String),
+    #[error("comment part {part}: {reason}")]
+    CommentPartNotEditable { part: String, reason: String },
+    #[error("authors part {part}: {reason}")]
+    AuthorsPartNotEditable { part: String, reason: String },
+    #[error("invalid comment author: {reason}")]
+    InvalidCommentAuthor { reason: String },
+    #[error("empty comment text")]
+    EmptyCommentText,
+    #[error("invalid comment language")]
+    InvalidCommentLang,
+    #[error("comment time is outside years 1970–9999 UTC")]
+    InvalidCommentTime,
+    #[error("comment GUID allocation failed: {0}")]
+    Random(String),
+
     /// The target uses a script or data scheme.
     #[error("unsafe hyperlink scheme")]
     UnsafeLinkScheme,
@@ -418,6 +437,15 @@ impl Error {
     /// breaking change recorded in the owning ADR (ADR-0023 §8).
     pub fn kind(&self) -> &'static str {
         match self {
+            Error::LegacyCommentsInDeck => "LegacyCommentsInDeck",
+            Error::UnsupportedCommentAnchor(..) => "UnsupportedCommentAnchor",
+            Error::CommentPartNotEditable { .. } => "CommentPartNotEditable",
+            Error::AuthorsPartNotEditable { .. } => "AuthorsPartNotEditable",
+            Error::InvalidCommentAuthor { .. } => "InvalidCommentAuthor",
+            Error::EmptyCommentText => "EmptyCommentText",
+            Error::InvalidCommentLang => "InvalidCommentLang",
+            Error::InvalidCommentTime => "InvalidCommentTime",
+            Error::Random(..) => "Random",
             Error::UnsafeLinkScheme => "UnsafeLinkScheme",
             Error::InvalidLinkUrl => "InvalidLinkUrl",
             Error::UnsupportedAction => "UnsupportedAction",
@@ -504,6 +532,15 @@ impl Error {
     /// The A1 cell the error is about, for variants that carry one.
     pub fn cell(&self) -> Option<&str> {
         match self {
+            Error::LegacyCommentsInDeck => None,
+            Error::UnsupportedCommentAnchor(..) => None,
+            Error::CommentPartNotEditable { .. } => None,
+            Error::AuthorsPartNotEditable { .. } => None,
+            Error::InvalidCommentAuthor { .. } => None,
+            Error::EmptyCommentText => None,
+            Error::InvalidCommentLang => None,
+            Error::InvalidCommentTime => None,
+            Error::Random(..) => None,
             Error::UnsafeLinkScheme => None,
             Error::InvalidLinkUrl => None,
             Error::UnsupportedAction => None,
@@ -593,6 +630,15 @@ impl Error {
 #[doc(hidden)]
 pub fn __error_samples() -> Vec<(Error, Option<&'static str>)> {
     vec![
+        (Error::LegacyCommentsInDeck, None),
+        (Error::UnsupportedCommentAnchor(String::from("x")), None),
+        (Error::CommentPartNotEditable { part: String::from("x"), reason: String::from("x") }, None),
+        (Error::AuthorsPartNotEditable { part: String::from("x"), reason: String::from("x") }, None),
+        (Error::InvalidCommentAuthor { reason: String::from("x") }, None),
+        (Error::EmptyCommentText, None),
+        (Error::InvalidCommentLang, None),
+        (Error::InvalidCommentTime, None),
+        (Error::Random(String::from("x")), None),
         (Error::UnsafeLinkScheme, None),
         (Error::InvalidLinkUrl, None),
         (Error::UnsupportedAction, None),
