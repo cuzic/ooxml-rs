@@ -1226,6 +1226,7 @@ impl Workbook {
         let seq_of: HashMap<(usize, CellIndex), u64> =
             written.iter().map(|&(s, at, seq)| ((s, at), seq)).collect();
         let cached: HashSet<(usize, CellIndex)> = cached.iter().copied().collect();
+        debug_assert!(cached.iter().all(|k| seq_of.contains_key(k)), "cached must be written cells");
         let mut rects: Vec<Rect> = seeds.iter().map(|&(s, at)| Rect::cell(s, at.row, at.col)).collect();
         rects.extend(style_seeds.iter().map(|&(s, at)| Rect::cell(s, at.row, at.col)));
         let deps = self.dependents_of_seeds(&[], rects);
@@ -3058,6 +3059,13 @@ mod finish_calc_tests {
         assert_eq!(value_of(&mut def, 0, "F1"), CellValue::Number(8.0));
         assert!(def.pkg.contains("xl/calcChain.xml"));
         assert!(!def.calc.full_calc_on_load);
+        // insert_rows above a formula moves it (chain=true): still kept.
+        let mut def = Workbook::from_bytes(input.clone()).unwrap();
+        def.set_calc_policy(CalcPolicy::Deferred);
+        def.worksheet_by_index(0).unwrap().insert_rows(0, 1).unwrap();
+        assert_eq!(value_of(&mut def, 0, "B2"), CellValue::Number(2.0));
+        assert!(def.pkg.contains("xl/calcChain.xml"));
+        assert!(!def.calc.full_calc_on_load);
         // delete_sheet keeps calcChain too.
         let mut def = Workbook::from_bytes(input).unwrap();
         def.set_calc_policy(CalcPolicy::Deferred);
@@ -3118,10 +3126,14 @@ mod finish_calc_tests {
 
     #[test]
     fn deferred_write_refuses_like_sequential() {
-        // Validity runs at append under Deferred too (§4.5): a dependent on
-        // a sheet whose rows are out of order refuses the write, byte-identical.
+        // Validity runs at append under Deferred too (§4.5): the dependent
+        // lives on Sheet2 with scrambled rows while the write targets
+        // healthy Sheet1, so only the strip walk can refuse.
         let mut base = Workbook::from_bytes(cached_pair()).unwrap();
-        base.worksheet_by_index(0).unwrap().cell_mut(1, 0).unwrap().set_number(5.0).unwrap();
+        base.add_sheet("S2", 1).unwrap();
+        base.worksheet_by_index(1).unwrap().cell_mut(0, 1).unwrap()
+            .set_formula_with_result("Sheet1!A1*2", CellValue::Number(2.0)).unwrap();
+        base.worksheet_by_index(1).unwrap().cell_mut(1, 0).unwrap().set_number(5.0).unwrap();
         let mut bytes = base.to_bytes().unwrap();
         let mut rows: Vec<(String, Vec<u8>)> = Vec::new();
         {
@@ -3134,7 +3146,7 @@ mod finish_calc_tests {
                 rows.push((name, buf));
             }
         }
-        let sheet = rows.iter_mut().find(|(n, _)| n == "xl/worksheets/sheet1.xml").unwrap();
+        let sheet = rows.iter_mut().find(|(n, _)| n == "xl/worksheets/sheet2.xml").unwrap();
         let xml = String::from_utf8(sheet.1.clone()).unwrap();
         // Swap the first two <row> blocks so r= goes out of order.
         let first = xml.find("<row ").expect("row 1");
