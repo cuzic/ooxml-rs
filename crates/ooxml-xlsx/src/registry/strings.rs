@@ -342,7 +342,30 @@ impl Workbook {
         if self.registries.strings.is_none() {
             match SharedStrings::activate(self) {
                 Ok(reg) => self.registries.strings = reg,
-                Err(_) => return Ok(()),
+                Err(_) => {
+                    // No session write could have used this part (any string
+                    // write would have activated it first and hit the same
+                    // error), so when it parses it holds no session item.
+                    debug_assert!({
+                        let part = self
+                            .pkg
+                            .relationships(&self.workbook_part)
+                            .ok()
+                            .and_then(|rels| {
+                                rels.by_type(crate::workbook::REL_SHARED_STRINGS)
+                                    .next()
+                                    .and_then(|r| rels.resolve(r))
+                            })
+                            .filter(|p| self.pkg.contains(p));
+                        part.is_none_or(|part| {
+                            self.pkg.xml_part(&part).is_ok_and(|doc| {
+                                doc.root().elements().filter(|e| e.is(sml::SharedStringItem::QNAME)).count()
+                                    <= base.entries as usize
+                            })
+                        })
+                    });
+                    return Ok(());
+                }
             }
         }
         let Some(mut reg) = self.registries.strings.take() else { return Ok(()) };
