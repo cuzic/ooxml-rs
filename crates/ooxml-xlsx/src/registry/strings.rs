@@ -358,7 +358,7 @@ impl Workbook {
                             })
                             .filter(|p| self.pkg.contains(p));
                         part.is_none_or(|part| {
-                            self.pkg.xml_part(&part).is_ok_and(|doc| {
+                            self.pkg.xml_part(&part).map_or(true, |doc| {
                                 doc.root().elements().filter(|e| e.is(sml::SharedStringItem::QNAME)).count()
                                     <= base.entries as usize
                             })
