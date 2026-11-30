@@ -10,9 +10,9 @@
 //!   counted at activation and kept current by every later write. An
 //!   absent attribute stays absent.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
-use ooxml_core::{ChildOf, ElementSpec, LensMut, Package, PartNameRequest, QName, RawNode, RegistryPlan, Target, XmlDocument};
+use ooxml_core::{ChildOf, ElementSpec, LensMut, Package, PartNameRequest, QName, RawNode, RegistryPlan, Target, XmlDocument, value::{parse_i64, parse_u32}};
 use ooxml_schema::sml;
 
 use super::format::{Font, Underline};
@@ -269,6 +269,235 @@ impl SharedStrings {
     }
 }
 
+/// The Base `sst` counts for R4 compaction, taken at Journal open.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct BaseSstCounts {
+    /// `si` items in the Base: session items start at this index.
+    pub(crate) entries: u32,
+    /// `t="s"` cells in the Base: the base of the running delta.
+    pub(crate) refs: i64,
+    /// The Base's `@count` value. `None` iff the Base's `sst` has no
+    /// `@count`; an unparsable value reads as `refs` (as if well-formed:
+    /// the sequential side repairs it to the counted refs on write).
+    pub(crate) count: Option<i64>,
+}
+
+impl Workbook {
+    /// Counts the Base `sst` without activating the registry: the `si`
+    /// items, the `t="s"` cells over every census sheet part, and the
+    /// `@count` value. `None` when the workbook has no shared-string part.
+    /// Parsing alone never changes the saved output.
+    // The Journal's Commit (J1) is the first caller.
+    #[cfg_attr(not(test), expect(dead_code))]
+    pub(crate) fn base_sst_counts(&mut self) -> Result<Option<BaseSstCounts>> {
+        let rels = self.pkg.relationships(&self.workbook_part)?;
+        let Some(part) = rels
+            .by_type(crate::workbook::REL_SHARED_STRINGS)
+            .next()
+            .and_then(|r| rels.resolve(r))
+            .filter(|p| self.pkg.contains(p))
+        else {
+            return Ok(None);
+        };
+        let mut refs = 0i64;
+        for p in census_sheet_parts(self) {
+            refs += scan_sheet(&self.pkg.read_part(&p)?)?.shared as i64;
+        }
+        let doc = self.pkg.xml_part(&part)?;
+        let root = doc.root();
+        if !root.is(sml::SharedStringTable::QNAME) {
+            return Err(Error::Malformed(format!("{part}: root is not sst")));
+        }
+        let entries = root.elements().filter(|e| e.is(sml::SharedStringItem::QNAME)).count() as u32;
+        let count = root.attr(QName::new("", "count")).map(|v| parse_i64(v).unwrap_or(refs));
+        Ok(Some(BaseSstCounts { entries, refs, count }))
+    }
+
+    /// R4 `sst` compaction (ADR-0024 C4) on the shadow: drops the session
+    /// `si` items no `t="s"` cell references and renumbers the survivors
+    /// canonically — appended after the Base's items in first-reference
+    /// order over the sheets in workbook order — rewriting the `v` of the
+    /// cells that use them and rebuilding the reverse lookup, so the shadow
+    /// keeps the output's numbering after the save. Base items keep their
+    /// numbers and are never dropped, referenced or not; only `v` at or
+    /// above the Base's item count is ever rewritten. `uniqueCount` is the
+    /// item count (an absent attribute stays absent, as on `main`);
+    /// `@count` is the Base's count plus the running change in `t="s"`
+    /// cells (absent iff the Base's `sst` has none). When no session item
+    /// survives and the change is back to zero, the part goes back to its
+    /// Base node, clean, and raw-copies on save.
+    ///
+    /// Cells with an unparsable or out-of-range `v` reference nothing and
+    /// keep their bytes. The element and lens ops below cannot fail: paths
+    /// and indices come from the live tree in this call, and attribute and
+    /// text values are writer-produced digits.
+    // The Journal's Commit (J1) is the first caller.
+    #[cfg_attr(not(test), expect(dead_code))]
+    pub(crate) fn compact_sst(&mut self, base: &BaseSstCounts) -> Result<()> {
+        let Some(mut reg) = self.registries.strings.take() else { return Ok(()) };
+        let result = self.compact_sst_inner(base, &mut reg);
+        self.registries.strings = Some(reg);
+        result
+    }
+
+    fn compact_sst_inner(&mut self, base: &BaseSstCounts, reg: &mut SharedStrings) -> Result<()> {
+        // Session items only append, and nothing adds `@count`.
+        debug_assert!(base.entries <= reg.entries, "the Base cannot hold more items");
+        debug_assert_eq!(reg.has_count, base.count.is_some(), "the Base decides `@count`");
+        // Referenced session items in first-reference order, with the cells
+        // to rewrite per part. Base items keep their numbers whatever they
+        // reference, so only `v` at or above the Base's count is recorded.
+        let mut order: Vec<u32> = Vec::new();
+        let mut seen: HashSet<u32> = HashSet::new();
+        let mut counted = 0i64;
+        let mut rewrites: Vec<(String, Vec<([usize; 3], u32)>)> = Vec::new();
+        for part in census_sheet_parts(self) {
+            let mut cells: Vec<([usize; 3], u32)> = Vec::new();
+            {
+                let doc = self.pkg.xml_part(&part)?;
+                for (di, data) in doc.root().indexed_elements().filter(|(_, d)| d.is(sml::SheetData::QNAME)) {
+                    for (ri, row) in data.indexed_elements().filter(|(_, r)| r.is(sml::Row::QNAME)) {
+                        for (ci, cell) in row.indexed_elements().filter(|(_, c)| c.is(sml::Cell::QNAME)) {
+                            if !cell.attr(sml::Cell::ATTR_T).is_some_and(|t| t.trim() == "s") {
+                                continue;
+                            }
+                            counted += 1;
+                            let v = cell.elements().find(|e| e.is(sml::CellValue::QNAME)).map(|v| v.text());
+                            if let Some(v) = v.as_deref().and_then(parse_u32)
+                                && v >= base.entries
+                                && v < reg.entries
+                            {
+                                if seen.insert(v) {
+                                    order.push(v);
+                                }
+                                cells.push(([di, ri, ci], v));
+                            }
+                        }
+                    }
+                }
+            }
+            if !cells.is_empty() {
+                rewrites.push((part, cells));
+            }
+        }
+        // The running delta is exact: activation counted fresh, and every
+        // write, restore and structural op keeps it current.
+        debug_assert_eq!(counted, reg.refs, "the counted `t=\"s\"` cells are the running refs");
+        // No surviving session item and no change: back to the Base node.
+        // Nothing above mutates, so a refusal here changes nothing.
+        if order.is_empty() && reg.refs == base.refs {
+            self.pkg.reset_part(&reg.part)?;
+            reg.entries = base.entries;
+            reg.reuse.retain(|_, &mut i| i < base.entries);
+            if let Some(cache) = self.shared_strings.as_mut() {
+                cache.truncate(base.entries as usize);
+            }
+            return Ok(());
+        }
+        let mut new_index: HashMap<u32, u32> = HashMap::with_capacity(order.len());
+        for (pos, &old) in order.iter().enumerate() {
+            new_index.insert(old, base.entries + pos as u32);
+        }
+        // Drop the unreferenced session items and put the survivors in
+        // canonical order, unless they already are. `si` ordinals (not child
+        // positions: an `extLst` may sit anywhere) decide.
+        let pre_entries = reg.entries;
+        {
+            let doc = self.pkg.xml_part(&reg.part)?;
+            let si_at: Vec<usize> = doc
+                .root()
+                .children()
+                .iter()
+                .enumerate()
+                .filter(|(_, c)| c.as_element().is_some_and(|n| n.is(sml::SharedStringItem::QNAME)))
+                .map(|(i, _)| i)
+                .collect();
+            debug_assert_eq!(si_at.len() as u32, reg.entries, "one child per item");
+            let canonical = si_at.len() == base.entries as usize + order.len()
+                && order.iter().enumerate().all(|(pos, &old)| old == base.entries + pos as u32);
+            if !canonical {
+                let survivors: Vec<RawNode> = order
+                    .iter()
+                    .map(|&old| {
+                        si_at
+                            .get(old as usize)
+                            .and_then(|&i| doc.root().children()[i].as_element().cloned())
+                            .ok_or_else(|| Error::Malformed(format!("{}: `si` {old} is gone", reg.part)))
+                    })
+                    .collect::<Result<_>>()?;
+                let doc = self.pkg.xml_part_mut(&reg.part)?;
+                for &i in si_at[base.entries as usize..].iter().rev() {
+                    doc.remove_element_at(&[i], |_, _| false)
+                        .ok_or_else(|| Error::Malformed(format!("{}: `si` child {i} is gone", reg.part)))?;
+                }
+                let mut pos = 0;
+                for (i, c) in doc.root().children().iter().enumerate() {
+                    if c.as_element().is_some_and(|n| n.is(sml::SharedStringItem::QNAME)) {
+                        pos = i + 1;
+                    }
+                }
+                for (k, node) in survivors.into_iter().enumerate() {
+                    if !doc.insert_element_at(&[], pos + k, node) {
+                        return Err(Error::Malformed(format!("{}: cannot insert `si` survivor", reg.part)));
+                    }
+                }
+            }
+        }
+        reg.entries = base.entries + order.len() as u32;
+        // Rewrite the survivors' `v` (`set_text` skips identical values).
+        for (part, cells) in &rewrites {
+            let doc = self.pkg.xml_part_mut(part)?;
+            for (path, old) in cells {
+                let new = new_index[old];
+                if new == *old {
+                    continue;
+                }
+                let ws = doc.lens_mut::<sml::Worksheet>()?;
+                let sd = ws.into_child_at::<sml::SheetData>(path[0]).ok_or_else(|| Error::Malformed(format!("{part}: sheetData is gone")))?;
+                let row = sd.into_child_at::<sml::Row>(path[1]).ok_or_else(|| Error::Malformed(format!("{part}: row is gone")))?;
+                let cell = row.into_child_at::<sml::Cell>(path[2]).ok_or_else(|| Error::Malformed(format!("{part}: cell is gone")))?;
+                let mut c = sml::CellViewMut(cell);
+                let mut v = c.cell_value_mut().ok_or_else(|| Error::Malformed(format!("{part}: `v` is gone")))?;
+                v.0.set_text(new.format_into(&mut core::fmt::NumBuffer::new()))?;
+            }
+        }
+        // Counts: the item count, and the Base's count plus the running change.
+        {
+            let doc = self.pkg.xml_part_mut(&reg.part)?;
+            let mut sst = doc.lens_mut::<sml::SharedStringTable>()?;
+            if reg.has_unique {
+                sst.set_attr(QName::new("", "uniqueCount"), reg.entries.format_into(&mut core::fmt::NumBuffer::new()))?;
+            }
+            if let Some(base_count) = base.count {
+                let count = base_count + (reg.refs - base.refs);
+                sst.set_attr(QName::new("", "count"), count.max(0).format_into(&mut core::fmt::NumBuffer::new()))?;
+            }
+        }
+        // The reverse lookup and the decoded cache follow the new numbering.
+        // Every session item has exactly one key: appends dedupe by bytes.
+        let mut old_key: HashMap<u32, String> = HashMap::with_capacity(reg.reuse.len());
+        for (bytes, &i) in reg.reuse.iter() {
+            old_key.entry(i).or_insert_with(|| bytes.clone());
+        }
+        reg.reuse.retain(|_, &mut i| i < base.entries);
+        for (pos, &old) in order.iter().enumerate() {
+            if let Some(key) = old_key.remove(&old) {
+                reg.reuse.insert(key, base.entries + pos as u32);
+            }
+        }
+        if let Some(cache) = self.shared_strings.as_mut() {
+            debug_assert_eq!(cache.len() as u32, pre_entries, "the cache covers every item");
+            let mut swapped: Vec<String> = Vec::with_capacity(reg.entries as usize);
+            swapped.extend(cache.iter().take(base.entries as usize).cloned());
+            for &old in &order {
+                swapped.push(cache.get(old as usize).expect("cache covers every item").clone());
+            }
+            *cache = swapped;
+        }
+        Ok(())
+    }
+}
+
 fn sheet_cell_paths(doc: &XmlDocument, predicate: impl Fn(&RawNode) -> bool) -> Vec<[usize; 3]> {
     let mut paths = Vec::new();
     for (data_index, data) in doc.root().indexed_elements().filter(|(_, data)| data.is(sml::SheetData::QNAME)) {
@@ -459,4 +688,315 @@ pub(crate) fn share(wb: &Workbook, package: &Package) -> Result<Option<Package>>
         output.set_part(&part, bytes)?;
     }
     Ok(Some(output))
+}
+
+#[cfg(test)]
+mod compact_tests {
+    //! R4 `sst` compaction (ADR-0024 C4a): session items drop unless
+    //! referenced, survivors renumber canonically, counts follow the Base
+    //! plus the running change, and an unchanged part keeps its bytes.
+
+    use super::*;
+    use crate::reference::CellIndex;
+
+    fn at(cell: &str) -> CellIndex {
+        CellIndex::parse(cell).unwrap()
+    }
+
+    fn part_of(bytes: &[u8], name: &str) -> Vec<u8> {
+        let mut zip = zip::ZipArchive::new(std::io::Cursor::new(bytes)).unwrap();
+        let mut buf = Vec::new();
+        std::io::Read::read_to_end(&mut zip.by_name(name).unwrap(), &mut buf).unwrap();
+        buf
+    }
+
+    fn sst_of(bytes: &[u8]) -> String {
+        String::from_utf8(part_of(bytes, "xl/sharedStrings.xml")).unwrap()
+    }
+
+    fn sheet_of(bytes: &[u8], name: &str) -> String {
+        String::from_utf8(part_of(bytes, name)).unwrap()
+    }
+
+    /// The base workbook: `A1 = "a"` on one sheet.
+    fn base_one_string() -> Vec<u8> {
+        let mut wb = Workbook::new().unwrap();
+        wb.worksheet_by_index(0).unwrap().cell_mut(0, 0).unwrap().set_string("a").unwrap();
+        wb.to_bytes().unwrap()
+    }
+
+    fn with_part(base: &[u8], name: &str, content: &[u8]) -> Vec<u8> {
+        let mut zip = zip::ZipArchive::new(std::io::Cursor::new(base)).unwrap();
+        let names: Vec<String> = zip.file_names().map(|n| n.unwrap().into_owned()).collect();
+        let mut out = std::io::Cursor::new(Vec::new());
+        {
+            let mut w = zip::ZipWriter::new(&mut out);
+            for n in names {
+                w.start_file(&n, zip::write::SimpleFileOptions::default()).unwrap();
+                if n == name {
+                    std::io::Write::write_all(&mut w, content).unwrap();
+                } else {
+                    let mut buf = Vec::new();
+                    std::io::Read::read_to_end(&mut zip.by_name(&n).unwrap(), &mut buf).unwrap();
+                    std::io::Write::write_all(&mut w, &buf).unwrap();
+                }
+            }
+            w.finish().unwrap();
+        }
+        out.into_inner()
+    }
+
+    /// `si` texts in part order (`<si><t>..</t></si>` items only).
+    fn si_texts(sst: &str) -> Vec<String> {
+        sst.split("<si>")
+            .skip(1)
+            .map(|si| {
+                let t = si.split("<t>").nth(1).unwrap_or("").split("</t>").next().unwrap_or("");
+                t.to_owned()
+            })
+            .collect()
+    }
+
+    fn attr(xml: &str, name: &str) -> Option<String> {
+        let pat = format!("{name}=\"");
+        let i = xml.find(&pat)? + pat.len();
+        Some(xml[i..].split('"').next().unwrap_or("").to_owned())
+    }
+
+    fn string_of(wb: &mut Workbook, sheet: usize, cell: &str) -> String {
+        let at = at(cell);
+        let v = wb.worksheet_by_index(sheet).unwrap().cell(at.row, at.col).unwrap().unwrap().value().unwrap();
+        match v {
+            crate::CellValue::String(s) => s,
+            other => panic!("{cell} is not a string: {other:?}"),
+        }
+    }
+
+    #[test]
+    fn all_dropped_returns_to_base_bytes() {
+        let base = base_one_string();
+        let base_sst = sst_of(&base);
+        let mut wb = Workbook::from_bytes(base.clone()).unwrap();
+        let counts = wb.base_sst_counts().unwrap().unwrap();
+        assert_eq!(counts, BaseSstCounts { entries: 1, refs: 1, count: Some(1) });
+        wb.worksheet_by_index(0).unwrap().cell_mut(0, 2).unwrap().set_string("y").unwrap();
+        wb.worksheet_by_index(0).unwrap().cell_mut(0, 2).unwrap().set_number(2.0).unwrap();
+        wb.compact_sst(&counts).unwrap();
+        assert_eq!(sst_of(&wb.to_bytes().unwrap()), base_sst);
+        // The registry stays usable: numbering continues at the Base count.
+        wb.worksheet_by_index(0).unwrap().cell_mut(0, 3).unwrap().set_string("new").unwrap();
+        let out = wb.to_bytes().unwrap();
+        assert_eq!(si_texts(&sst_of(&out)), ["a", "new"]);
+        assert!(sheet_of(&out, "xl/worksheets/sheet1.xml").contains("<c r=\"D1\" t=\"s\"><v>1</v></c>"));
+    }
+
+    #[test]
+    fn survivors_renumber_canonically_and_rewrite_v() {
+        let base = base_one_string();
+        let mut wb = Workbook::from_bytes(base).unwrap();
+        let counts = wb.base_sst_counts().unwrap().unwrap();
+        // Written late-first: Z9 takes `si` 1, A2 takes `si` 2.
+        wb.worksheet_by_index(0).unwrap().cell_mut(8, 25).unwrap().set_string("late").unwrap();
+        wb.worksheet_by_index(0).unwrap().cell_mut(1, 0).unwrap().set_string("early").unwrap();
+        wb.compact_sst(&counts).unwrap();
+        let out = wb.to_bytes().unwrap();
+        // Canonical order swaps them: A2 first.
+        assert_eq!(si_texts(&sst_of(&out)), ["a", "early", "late"]);
+        let sheet = sheet_of(&out, "xl/worksheets/sheet1.xml");
+        assert!(sheet.contains("<c r=\"A2\" t=\"s\"><v>1</v></c>"), "{sheet}");
+        assert!(sheet.contains("<c r=\"Z9\" t=\"s\"><v>2</v></c>"), "{sheet}");
+        let sst = sst_of(&out);
+        assert_eq!(attr(&sst, "uniqueCount").as_deref(), Some("3"));
+        assert_eq!(attr(&sst, "count").as_deref(), Some("3"));
+        assert_eq!(string_of(&mut wb, 0, "A2"), "early");
+        assert_eq!(string_of(&mut wb, 0, "Z9"), "late");
+    }
+
+    #[test]
+    fn reuse_and_cache_follow_the_new_numbering() {
+        let base = base_one_string();
+        let mut wb = Workbook::from_bytes(base).unwrap();
+        let counts = wb.base_sst_counts().unwrap().unwrap();
+        wb.worksheet_by_index(0).unwrap().cell_mut(8, 25).unwrap().set_string("late").unwrap();
+        wb.worksheet_by_index(0).unwrap().cell_mut(1, 0).unwrap().set_string("early").unwrap();
+        wb.compact_sst(&counts).unwrap();
+        // The same bytes reuse the compacted index; a new string appends.
+        wb.worksheet_by_index(0).unwrap().cell_mut(2, 0).unwrap().set_string("late").unwrap();
+        wb.worksheet_by_index(0).unwrap().cell_mut(3, 0).unwrap().set_string("fresh").unwrap();
+        let out = wb.to_bytes().unwrap();
+        assert_eq!(si_texts(&sst_of(&out)), ["a", "early", "late", "fresh"]);
+        let sheet = sheet_of(&out, "xl/worksheets/sheet1.xml");
+        assert!(sheet.contains("<c r=\"A3\" t=\"s\"><v>2</v></c>"), "{sheet}");
+        assert!(sheet.contains("<c r=\"A4\" t=\"s\"><v>3</v></c>"), "{sheet}");
+        assert_eq!(string_of(&mut wb, 0, "A3"), "late");
+        assert_eq!(string_of(&mut wb, 0, "A4"), "fresh");
+    }
+
+    #[test]
+    fn count_is_base_plus_delta_not_recounted() {
+        let base = with_part(&base_one_string(), "xl/sharedStrings.xml", br#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<sst xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" count="10" uniqueCount="1"><si><t>a</t></si></sst>"#);
+        let mut wb = Workbook::from_bytes(base).unwrap();
+        let counts = wb.base_sst_counts().unwrap().unwrap();
+        assert_eq!(counts, BaseSstCounts { entries: 1, refs: 1, count: Some(10) });
+        wb.worksheet_by_index(0).unwrap().cell_mut(0, 1).unwrap().set_string("y").unwrap();
+        wb.compact_sst(&counts).unwrap();
+        let sst = sst_of(&wb.to_bytes().unwrap());
+        assert_eq!(attr(&sst, "uniqueCount").as_deref(), Some("2"));
+        assert_eq!(attr(&sst, "count").as_deref(), Some("11"));
+    }
+
+    #[test]
+    fn absent_attrs_stay_absent() {
+        let sst = sst_of(&base_one_string()).replace(r#" count="1" uniqueCount="1""#, "");
+        assert!(!sst.contains("count="));
+        let base = with_part(&base_one_string(), "xl/sharedStrings.xml", sst.as_bytes());
+        let mut wb = Workbook::from_bytes(base).unwrap();
+        let counts = wb.base_sst_counts().unwrap().unwrap();
+        assert_eq!(counts, BaseSstCounts { entries: 1, refs: 1, count: None });
+        wb.worksheet_by_index(0).unwrap().cell_mut(0, 1).unwrap().set_string("y").unwrap();
+        wb.compact_sst(&counts).unwrap();
+        let sst = sst_of(&wb.to_bytes().unwrap());
+        assert!(!sst.contains("count="), "{sst}");
+        assert!(!sst.contains("uniqueCount="), "{sst}");
+        assert_eq!(si_texts(&sst), ["a", "y"]);
+    }
+
+    #[test]
+    fn unparsable_count_reads_as_refs() {
+        let sst = sst_of(&base_one_string()).replace(r#"count="1""#, r#"count="abc""#);
+        let base = with_part(&base_one_string(), "xl/sharedStrings.xml", sst.as_bytes());
+        let mut wb = Workbook::from_bytes(base).unwrap();
+        let counts = wb.base_sst_counts().unwrap().unwrap();
+        assert_eq!(counts, BaseSstCounts { entries: 1, refs: 1, count: Some(1) });
+        wb.worksheet_by_index(0).unwrap().cell_mut(0, 1).unwrap().set_string("y").unwrap();
+        wb.compact_sst(&counts).unwrap();
+        let sst = sst_of(&wb.to_bytes().unwrap());
+        assert_eq!(attr(&sst, "count").as_deref(), Some("2"));
+    }
+
+    #[test]
+    fn bad_v_cells_are_left_alone() {
+        let sheet = sheet_of(&base_one_string(), "xl/worksheets/sheet1.xml").replace(
+            "</sheetData>",
+            r#"<row r="9"><c r="B9" t="s"><v>abc</v></c><c r="C9" t="s"><v>99</v></c><c r="D9" t="s"/></row></sheetData>"#,
+        );
+        let base = with_part(&base_one_string(), "xl/worksheets/sheet1.xml", sheet.as_bytes());
+        let mut wb = Workbook::from_bytes(base).unwrap();
+        let counts = wb.base_sst_counts().unwrap().unwrap();
+        assert_eq!(counts, BaseSstCounts { entries: 1, refs: 4, count: Some(1) });
+        wb.worksheet_by_index(0).unwrap().cell_mut(0, 4).unwrap().set_string("y").unwrap();
+        wb.compact_sst(&counts).unwrap();
+        let out = wb.to_bytes().unwrap();
+        assert_eq!(si_texts(&sst_of(&out)), ["a", "y"]);
+        assert_eq!(attr(&sst_of(&out), "count").as_deref(), Some("2"));
+        let sheet = sheet_of(&out, "xl/worksheets/sheet1.xml");
+        assert!(sheet.contains("<c r=\"B9\" t=\"s\"><v>abc</v></c>"), "{sheet}");
+        assert!(sheet.contains("<c r=\"C9\" t=\"s\"><v>99</v></c>"), "{sheet}");
+        assert!(sheet.contains("<c r=\"D9\" t=\"s\"/>"), "{sheet}");
+        assert!(sheet.contains("<c r=\"E1\" t=\"s\"><v>1</v></c>"), "{sheet}");
+    }
+
+    #[test]
+    fn canonical_order_runs_across_sheets() {
+        let mut base_wb = Workbook::new().unwrap();
+        base_wb.add_sheet("S2", 1).unwrap();
+        let base = base_wb.to_bytes().unwrap();
+        let mut wb = Workbook::from_bytes(base).unwrap();
+        let counts = wb.base_sst_counts().unwrap().unwrap();
+        assert_eq!(counts, BaseSstCounts { entries: 0, refs: 0, count: Some(0) });
+        wb.worksheet_by_index(1).unwrap().cell_mut(0, 0).unwrap().set_string("s2").unwrap();
+        wb.worksheet_by_index(0).unwrap().cell_mut(0, 0).unwrap().set_string("s1").unwrap();
+        wb.compact_sst(&counts).unwrap();
+        let out = wb.to_bytes().unwrap();
+        assert_eq!(si_texts(&sst_of(&out)), ["s1", "s2"]);
+        assert!(sheet_of(&out, "xl/worksheets/sheet1.xml").contains("<c r=\"A1\" t=\"s\"><v>0</v></c>"));
+        assert!(sheet_of(&out, "xl/worksheets/sheet2.xml").contains("<c r=\"A1\" t=\"s\"><v>1</v></c>"));
+    }
+
+    #[test]
+    fn write_then_restore_compacts_to_base() {
+        use crate::snapshot::RestoreStyle;
+        let base = base_one_string();
+        let base_sst = sst_of(&base);
+        let mut wb = Workbook::from_bytes(base).unwrap();
+        let counts = wb.base_sst_counts().unwrap().unwrap();
+        let snap = wb.snapshot_cell(0, at("A1")).unwrap();
+        wb.worksheet_by_index(0).unwrap().cell_mut(0, 1).unwrap().set_string("y").unwrap();
+        wb.worksheet_by_index(0).unwrap().cell_mut(0, 0).unwrap().set_string("z").unwrap();
+        wb.restore_cell(0, at("A1"), &snap, RestoreStyle::Snapshot).unwrap();
+        wb.worksheet_by_index(0).unwrap().cell_mut(0, 1).unwrap().set_number(1.0).unwrap();
+        wb.compact_sst(&counts).unwrap();
+        assert_eq!(sst_of(&wb.to_bytes().unwrap()), base_sst);
+        assert_eq!(string_of(&mut wb, 0, "A1"), "a");
+    }
+
+    #[test]
+    fn base_items_are_never_dropped() {
+        let mut base_wb = Workbook::new().unwrap();
+        base_wb.worksheet_by_index(0).unwrap().cell_mut(0, 0).unwrap().set_string("x").unwrap();
+        base_wb.worksheet_by_index(0).unwrap().cell_mut(0, 1).unwrap().set_string("y").unwrap();
+        let base = base_wb.to_bytes().unwrap();
+        let mut wb = Workbook::from_bytes(base).unwrap();
+        let counts = wb.base_sst_counts().unwrap().unwrap();
+        assert_eq!(counts, BaseSstCounts { entries: 2, refs: 2, count: Some(2) });
+        wb.worksheet_by_index(0).unwrap().cell_mut(0, 0).unwrap().set_number(5.0).unwrap();
+        wb.worksheet_by_index(0).unwrap().cell_mut(0, 2).unwrap().set_string("z").unwrap();
+        wb.compact_sst(&counts).unwrap();
+        let out = wb.to_bytes().unwrap();
+        assert_eq!(si_texts(&sst_of(&out)), ["x", "y", "z"]);
+        let sst = sst_of(&out);
+        assert_eq!(attr(&sst, "uniqueCount").as_deref(), Some("3"));
+        assert_eq!(attr(&sst, "count").as_deref(), Some("2"));
+        let sheet = sheet_of(&out, "xl/worksheets/sheet1.xml");
+        assert!(!sheet.contains("<c r=\"A1\" t=\"s\">"), "{sheet}");
+        assert!(sheet.contains("<c r=\"C1\" t=\"s\"><v>2</v></c>"), "{sheet}");
+    }
+
+    #[test]
+    fn numbers_only_session_keeps_bytes() {
+        let base = base_one_string();
+        let base_sst = sst_of(&base);
+        let mut wb = Workbook::from_bytes(base).unwrap();
+        let counts = wb.base_sst_counts().unwrap().unwrap();
+        wb.worksheet_by_index(0).unwrap().cell_mut(0, 3).unwrap().set_number(1.0).unwrap();
+        wb.worksheet_by_index(0).unwrap().cell_mut(0, 4).unwrap().set_number(2.0).unwrap();
+        wb.compact_sst(&counts).unwrap();
+        assert_eq!(sst_of(&wb.to_bytes().unwrap()), base_sst);
+    }
+
+    #[test]
+    fn no_sst_part_has_no_counts() {
+        let base = base_one_string();
+        let mut zip = zip::ZipArchive::new(std::io::Cursor::new(&base)).unwrap();
+        let names: Vec<String> = zip.file_names().map(|n| n.unwrap().into_owned()).collect();
+        let mut out = std::io::Cursor::new(Vec::new());
+        {
+            let mut w = zip::ZipWriter::new(&mut out);
+            for n in names {
+                if n == "xl/sharedStrings.xml" {
+                    continue;
+                }
+                let mut buf = Vec::new();
+                std::io::Read::read_to_end(&mut zip.by_name(&n).unwrap(), &mut buf).unwrap();
+                let mut text = String::from_utf8(buf).unwrap();
+                if n == "xl/_rels/workbook.xml.rels" {
+                    text = text.replace(r#"<Relationship Id="rId4" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/sharedStrings" Target="sharedStrings.xml"/>"#, "");
+                }
+                if n == "[Content_Types].xml" {
+                    text = text.replace(r#"<Override PartName="/xl/sharedStrings.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sharedStrings+xml"/>"#, "");
+                }
+                w.start_file(&n, zip::write::SimpleFileOptions::default()).unwrap();
+                std::io::Write::write_all(&mut w, text.as_bytes()).unwrap();
+            }
+            w.finish().unwrap();
+        }
+        let base = out.into_inner();
+        let mut wb = Workbook::from_bytes(base).unwrap();
+        assert_eq!(wb.base_sst_counts().unwrap(), None);
+        // Strings stay inline without a table; nothing compacts.
+        wb.worksheet_by_index(0).unwrap().cell_mut(0, 1).unwrap().set_string("y").unwrap();
+        let sheet = sheet_of(&wb.to_bytes().unwrap(), "xl/worksheets/sheet1.xml");
+        assert!(sheet.contains("inlineStr"), "{sheet}");
+    }
 }
