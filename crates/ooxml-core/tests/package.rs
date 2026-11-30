@@ -907,3 +907,32 @@ fn round5_gaps() {
     let mut pkg = Package::from_bytes(b.clone()).unwrap();
     assert_refused(&mut pkg, &b, "xl/%5Frels/x.xml.rels", &[], |x| *x == RemoveRefusal::RegistryPart);
 }
+
+#[test]
+fn reset_part_forgets_edits_and_raw_copies() {
+    let input = std::fs::read(FIXTURE).unwrap();
+    let mut pkg = Package::from_bytes(input.clone()).unwrap();
+    pkg.xml_part_mut(SHEET1).unwrap().lens_mut::<Worksheet>().unwrap().set_attr(QName::new("", "probe"), "1").unwrap();
+    assert_eq!(pkg.state(SHEET1), Some(PartStateKind::Parsed { dirty: true }));
+    pkg.reset_part(SHEET1).unwrap();
+    assert_eq!(pkg.state(SHEET1), Some(PartStateKind::Raw));
+    // The part re-parses from the original bytes, without the edit.
+    let sheet = pkg.xml_part(SHEET1).unwrap();
+    assert!(sheet.root().attr(QName::new("", "probe")).is_none());
+    assert_eq!(entries(&pkg.to_bytes().unwrap()), entries(&input));
+    // Resetting a Raw part is a no-op.
+    pkg.reset_part(SHEET1).unwrap();
+    assert_eq!(entries(&pkg.to_bytes().unwrap()), entries(&input));
+}
+
+#[test]
+fn reset_part_refusals_change_nothing() {
+    let input = std::fs::read(FIXTURE).unwrap();
+    let mut pkg = Package::from_bytes(input.clone()).unwrap();
+    assert_matches!(pkg.reset_part("xl/missing.xml"), Err(Error::PartNotFound(_)));
+    assert_eq!(pkg.to_bytes().unwrap(), input);
+    pkg.set_part(SHEET1, b"<x/>".to_vec()).unwrap();
+    let replaced = pkg.to_bytes().unwrap();
+    assert_matches!(pkg.reset_part(SHEET1), Err(Error::Package(_)));
+    assert_eq!(pkg.to_bytes().unwrap(), replaced);
+}

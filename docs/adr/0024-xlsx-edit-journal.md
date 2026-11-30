@@ -425,6 +425,58 @@ moved revision 7's §4.2 `start`, §4.4, §7, §7.1, §7.2 and the Commit-time p
   a multi-call session flags less than sequential's sticky per-call flag.
   (c) Style seeds are filtered by append-time sensitivity (the save-time
   workbook state must not decide, or the save over-strips).
+- **R3 contract fix (C3a, PR #175 round 5).** (a) above reads "last write";
+  it must read "last *content* write": a style-only write neither supplies
+  a cache nor advances the cell's seq, so `written` maps content-written
+  cells to content seqs and `cached` is decided by the last content write.
+  The style write's own append seq still travels in `style_seeds`: a
+  sensitive style write on a precedent strips a session cache when the
+  style write is later. Each style seed is walked separately, minus its
+  own cell (as one sequential style write is).
+- **R3 exclusion fix (C3a follow-up, PR #178 round 1).** The exclusion set
+  also covers result ranges: an excluded array anchor keeps its whole
+  range (sequential keeps a later cached array write whole). The keys of
+  `written` are exactly the content-changed seeds: a cell restored to the
+  Base is dropped from `written` (or the flag would miss it), as is any
+  style-only write.
+- **J1 open question (PR #178 round 2, B1).** R2 restores a formula whose
+  state equals its snapshot's (§4.4; the cache is not compared), dropping a
+  supplied cache (`set_number` then `set_formula_with_result` with the same
+  text): with a changed input, `finish_calc` then strips it while
+  sequential keeps it (conservative, but oracle 1's subset clause fails);
+  without one, the snapshot's cache is kept instead of the supplied one
+  (oracle 1 passes). J1 decides whether R2 compares a supplied cache when
+  the op carries one, and covers it with an oracle-1 fixed case. (Two
+  `finish_calc` tests pass such writes as seeds anyway — a same-text
+  rewrite with a new cache
+  (`written_cache_survives_unless_an_input_was_written_later`) and one with
+  an empty result (`identical_rewrite_sets_no_flag`) — inputs J1 cannot
+  produce under current R2.)
+- **R4 `sst` implementation (C4a).** `@count` is the Base's `@count` plus
+  the change in `t="s"` cells, counted over every sheet (the oracle's own
+  formula); the running `refs` — exact across writes and restores, but a
+  structural op resets the registries — is cross-checked, not trusted
+  (round 1, F2). Compact re-activates an inactive registry (round 1, F1),
+  so session items cannot survive a structural op; activation fails only
+  on a part no session write could have used, and then nothing compacts.
+  The m1 Base-node return additionally requires the Base's `uniqueCount`
+  to agree with its item count — but only when the session appended
+  (round 5, K1): like `main`, which rewrites `uniqueCount` only on
+  append, a session that appended nothing leaves a stale Base alone. An
+  unparsable `uniqueCount` counts as inaccurate (round 5, K2), unlike
+  `@count`. The non-m1 path likewise rewrites `uniqueCount` only after
+  an append (round 5, K3): the J1 oracle holds a side that appended
+  nothing to its Base value.
+  No `main`-path behavior changes: the only divergence from what `main`
+  writes is on stale-`@count` bases, where the sequential side is not
+  held (F4). `uniqueCount` is the item count but stays absent when the
+  Base lacks it (mirroring `main`, which never adds it); an unparsable
+  `@count` reads as the Base's refs (as if well-formed: the sequential
+  side repairs it on write). Canonical order is document order over the
+  sheets in workbook order, which equals `(sheet, row, column)` order for
+  well-formed files; the J1 oracle must traverse the same way. The
+  Base-node return uses the new `Package::reset_part` (which refuses
+  replaced and detached parts, changing nothing).
 - **Style derivation base for s-less cells (J0, oracle 1 seed `14c6073e…`,
   owner decision 2026-11-30).** Like Excel, an existing cell without `s`
   shows xf 0, so a preserving op (`EnsureDate`, a patch) derives from xf 0;
