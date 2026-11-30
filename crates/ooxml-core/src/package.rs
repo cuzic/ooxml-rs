@@ -455,6 +455,29 @@ impl Package {
         Ok(())
     }
 
+    /// Forgets a part's parsed edits: drops its tree so it reads and saves
+    /// from its original bytes again (ADR-0024 C4: a registry part left with
+    /// no session item goes back to its Base node, clean, and raw-copies on
+    /// save). A part that was never parsed is already there. Refuses with
+    /// [`Error::PartNotFound`] for a name that is not a part, and with
+    /// [`Error::Package`] for a replaced or detached part, whose original
+    /// bytes are not its content; both change nothing.
+    pub fn reset_part(&mut self, name: &str) -> Result<()> {
+        let i = self.find(name).ok_or_else(|| Error::PartNotFound(name.into()))?;
+        if self.parts[i].detached {
+            return Err(Error::Package(format!("part {name:?} is detached and has no original bytes")));
+        }
+        match self.parts[i].state {
+            PartState::Parsed(_) => {
+                self.parts[i].state = PartState::Raw;
+                self.touch();
+                Ok(())
+            }
+            PartState::Raw => Ok(()),
+            PartState::Replaced(_) => Err(Error::Package(format!("part {name:?} was replaced and cannot go back"))),
+        }
+    }
+
     /// Removes a part together with its registrations: every internal
     /// relationship (in any relationships part) that resolves to it, and every
     /// `Override` for it in `[Content_Types].xml`. A `Default` is never
