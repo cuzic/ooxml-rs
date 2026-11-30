@@ -3826,4 +3826,38 @@ mod compact_styles_tests {
         assert_eq!(styles_of(&out_f), styles_of(&out_l));
         assert_eq!(sheet_of(&out_f, "xl/worksheets/sheet1.xml"), sheet_of(&out_l, "xl/worksheets/sheet1.xml"));
     }
+
+    /// m1: with a single Base fill (`none`), the reserved gray125 pins at
+    /// fill 1 even when a surviving `xf` referenced it after a session fill.
+    #[test]
+    fn m1_reserved_fill1_pin_after_session_fill() {
+        let fresh = Workbook::new().unwrap().to_bytes().unwrap();
+        let styles = styles_of(&fresh);
+        let start = styles.find("<fills").unwrap();
+        let end = styles.find("</fills>").unwrap() + "</fills>".len();
+        let one_fill = format!(
+            "{}<fills count=\"1\"><fill><patternFill patternType=\"none\"/></fill></fills>{}",
+            &styles[..start],
+            &styles[end..]
+        );
+        let base = with_part(&fresh, "xl/styles.xml", one_fill.as_bytes());
+        let mut wb = Workbook::from_bytes(base).unwrap();
+        let counts = wb.base_style_counts().unwrap();
+        assert_eq!(counts.fills, 1);
+        let red = crate::Fill::Pattern { pattern: "solid".into(), fg: Some(crate::Color::rgb(0xFF0000)), bg: None };
+        let gray = crate::Fill::Pattern { pattern: "gray125".into(), fg: None, bg: None };
+        wb.worksheet_by_index(0).unwrap().cell_mut(0, 0).unwrap().set_fill(&red).unwrap();
+        // Reuses the reserved gray125 `main` appended at fill 1.
+        wb.worksheet_by_index(0).unwrap().cell_mut(0, 1).unwrap().set_fill(&gray).unwrap();
+        wb.compact_styles(&counts).unwrap();
+        assert_eq!((s_of(&mut wb, "A1"), s_of(&mut wb, "B1")), (1, 2));
+        let styles = styles_of(&wb.to_bytes().unwrap());
+        let fills = entry_bytes(&styles, "fills", sml::Fill::QNAME);
+        assert_eq!(fills.len(), 3);
+        assert!(fills[0].contains("patternType=\"none\""), "{styles}");
+        assert!(fills[1].contains("patternType=\"gray125\""), "{styles}");
+        assert!(fills[2].contains("FFFF0000"), "{styles}");
+        let xfs = entry_bytes(&styles, "cellXfs", sml::CellFormat::QNAME);
+        assert!(xfs[1].contains("fillId=\"2\"") && xfs[2].contains("fillId=\"1\""), "{styles}");
+    }
 }
