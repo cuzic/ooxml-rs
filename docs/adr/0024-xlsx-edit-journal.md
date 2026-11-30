@@ -417,14 +417,14 @@ moved revision 7's §4.2 `start`, §4.4, §7, §7.1, §7.2 and the Commit-time p
 ## Post-acceptance notes
 
 - **R3 clarifications (C3a, PR #175 round 1).** (a) "Nothing is subtracted"
-  holds only for writes without a cache: a written cell holding `f`+`<v>` (a
-  caller-supplied cache) is stripped when one of its inputs was written later
-  (per-cell last-write order); otherwise sequential's per-call strips and the
-  session diverge. (b) The flag follows the sequential others-rule over the
-  session's written set, i.e. one-batch-equivalent: a multi-call session
-  flags less than sequential's sticky per-call flag. (c) Style seeds are
-  filtered by append-time sensitivity (the save-time workbook state must not
-  decide, or the save over-strips).
+  holds only for writes without a cache: a written cell whose last write
+  supplied a cache is stripped when one of its inputs was written later
+  (per-cell last-write order); style-only and restored cells strip like any
+  other dependent. (b) The flag is set when dependents beyond the written
+  cells exist or anything was actually stripped, i.e. one-batch-equivalent:
+  a multi-call session flags less than sequential's sticky per-call flag.
+  (c) Style seeds are filtered by append-time sensitivity (the save-time
+  workbook state must not decide, or the save over-strips).
 
 ## Context
 
