@@ -3,7 +3,7 @@ try {
   const name = location.search.slice(1);
   const api = await import('./dist/' + name + '/bundle.mjs');
   const input = await (await fetch('./57523.xlsx')).arrayBuffer();
-  const Workbook = name === 'exceljs-default' ? api.default.Workbook : api.Workbook;
+  const Workbook = name.startsWith('exceljs-default') ? api.default.Workbook : api.Workbook;
   if (Workbook) {
     const workbook = await new Workbook().xlsx.load(input);
     workbook.worksheets[0].getCell('B2').value = 42817;

@@ -6,10 +6,11 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { Readable, Writable } from 'node:stream';
 import { pipeline } from 'node:stream/promises';
-import ExcelJS, { DocumentType, ErrorValue, FormulaType, ModelContainer, ReadingOrder, RelationshipType, ValueType, Workbook, stream } from '@ooxml-rs/xlsx/exceljs';
+import ExcelJS, * as excelJSModule from '@ooxml-rs/xlsx/exceljs';
 import * as SheetJS from '@ooxml-rs/xlsx/sheetjs';
 
-const namedExcelJS = { Workbook, ModelContainer, stream, ValueType, FormulaType, RelationshipType, DocumentType, ReadingOrder, ErrorValue };
+const { default: _default, ...namedExcelJS } = excelJSModule;
+const { FormulaType, ModelContainer, ValueType, Workbook, stream } = namedExcelJS;
 assert.deepEqual(Object.keys(ExcelJS).sort(), Object.keys(namedExcelJS).sort());
 for (const [key, value] of Object.entries(namedExcelJS)) assert.equal(ExcelJS[key], value, key);
 

@@ -8,6 +8,7 @@ import { gzipSync } from 'node:zlib';
 const project = process.cwd();
 const require = createRequire(resolve(project, 'package.json'));
 const webpack = require('webpack');
+assert.equal(require('exceljs/package.json').version, '4.4.0');
 const inputDir = resolve(project, 'sources');
 await mkdir(inputDir, { recursive: true });
 
@@ -31,6 +32,7 @@ const pairedFixtures = {
   ssf: "export { SSF } from '@ooxml-rs/xlsx/sheetjs';",
   ...fixtures,
   'exceljs-reference': fixtures.exceljs.replace('@ooxml-rs/xlsx/exceljs', 'exceljs'),
+  'exceljs-default-reference': "export { default } from 'exceljs';",
   'sheetjs-reference': fixtures.sheetjs.replace('@ooxml-rs/xlsx/sheetjs', 'xlsx'),
 };
 
@@ -51,18 +53,28 @@ for (const [name, source] of Object.entries(pairedFixtures)) {
       else resolve(result);
     }));
   });
-  const result = stats.toJson({ all: false, assets: true, errors: true, modules: true, nestedModules: true });
+  const result = stats.toJson({ all: false, assets: true, errors: true, modules: true, nestedModules: true, usedExports: true });
   assert.equal(stats.hasErrors(), false, JSON.stringify(result.errors));
   function flatten(modules) {
-    return modules.flatMap((module) => [module.name, ...flatten(module.modules ?? [])]);
+    return modules.flatMap((module) => [module, ...flatten(module.modules ?? [])]);
   }
-  const names = flatten(result.modules ?? []).filter(Boolean);
+  const modules = flatten(result.modules ?? []);
+  const names = modules.map(module => module.name).filter(Boolean);
   for (const adapter of ['exceljs', 'sheetjs']) {
     assert.equal(names.some((module) => module.endsWith('/src/' + adapter + '.js')),
       name === adapter || name === 'both' || adapter === 'exceljs' && name === 'exceljs-default', names.join('\n'));
   }
   if (name === 'exceljs-default') {
     assert.ok(!names.some(module => /exceljs-(?:node|stream-.*-node)\.js$/.test(module)), names.join('\n'));
+  }
+  if (name === 'exceljs' || name === 'exceljs-default') {
+    const adapter = modules.find(module => module.name?.endsWith('/src/exceljs.js'));
+    const bundle = await readFile(resolve(path, 'bundle.mjs'), 'utf8');
+    // RelationshipType is a public key of the namespace and is unused by Workbook.
+    const namespaceKey = /\bRelationshipType\b/;
+    if (name === 'exceljs') assert.deepEqual(adapter.usedExports, ['Workbook']);
+    assert.equal(namespaceKey.test(bundle), name === 'exceljs-default',
+      name + ': unexpected default namespace retention');
   }
   const reference = name.endsWith('-reference');
   const assets = await readdir(path);
