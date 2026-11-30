@@ -698,6 +698,7 @@ mod compact_tests {
 
     use super::*;
     use crate::reference::CellIndex;
+    use ooxml_core::PartStateKind;
 
     fn at(cell: &str) -> CellIndex {
         CellIndex::parse(cell).unwrap()
@@ -783,6 +784,8 @@ mod compact_tests {
         wb.worksheet_by_index(0).unwrap().cell_mut(0, 2).unwrap().set_number(2.0).unwrap();
         wb.compact_sst(&counts).unwrap();
         assert_eq!(sst_of(&wb.to_bytes().unwrap()), base_sst);
+        // Back to the Base node, not re-rendered: raw-copies on save.
+        assert_eq!(wb.pkg.state("xl/sharedStrings.xml"), Some(PartStateKind::Raw));
         // The registry stays usable: numbering continues at the Base count.
         wb.worksheet_by_index(0).unwrap().cell_mut(0, 3).unwrap().set_string("new").unwrap();
         let out = wb.to_bytes().unwrap();
@@ -928,6 +931,7 @@ mod compact_tests {
         wb.worksheet_by_index(0).unwrap().cell_mut(0, 1).unwrap().set_number(1.0).unwrap();
         wb.compact_sst(&counts).unwrap();
         assert_eq!(sst_of(&wb.to_bytes().unwrap()), base_sst);
+        assert_eq!(wb.pkg.state("xl/sharedStrings.xml"), Some(PartStateKind::Raw));
         assert_eq!(string_of(&mut wb, 0, "A1"), "a");
     }
 
@@ -963,6 +967,7 @@ mod compact_tests {
         wb.worksheet_by_index(0).unwrap().cell_mut(0, 4).unwrap().set_number(2.0).unwrap();
         wb.compact_sst(&counts).unwrap();
         assert_eq!(sst_of(&wb.to_bytes().unwrap()), base_sst);
+        assert_eq!(wb.pkg.state("xl/sharedStrings.xml"), Some(PartStateKind::Parsed { dirty: false }));
     }
 
     #[test]
