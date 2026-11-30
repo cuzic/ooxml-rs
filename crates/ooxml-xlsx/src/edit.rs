@@ -99,6 +99,35 @@ pub(crate) struct DepSet {
     pub(crate) cells: Vec<(usize, CellIndex)>,
 }
 
+/// Unions dependent sets from separate walks, deduplicated as one walk
+/// would be (ADR-0024 C3: the content walk plus one walk per style seed).
+fn union_deps(first: DepSet, rest: impl IntoIterator<Item = DepSet>) -> DepSet {
+    let mut formulas: Vec<usize> = Vec::new();
+    let mut seen_fids: HashSet<usize> = HashSet::new();
+    let mut results: Vec<(usize, Rect)> = Vec::new();
+    let mut seen_results: HashSet<usize> = HashSet::new();
+    let mut cells: Vec<(usize, CellIndex)> = Vec::new();
+    let mut seen_cells: HashSet<(usize, CellIndex)> = HashSet::new();
+    for d in std::iter::once(first).chain(rest) {
+        for f in d.formulas {
+            if seen_fids.insert(f) {
+                formulas.push(f);
+            }
+        }
+        for (f, r) in d.results {
+            if seen_results.insert(f) {
+                results.push((f, r));
+            }
+        }
+        for k in d.cells {
+            if seen_cells.insert(k) {
+                cells.push(k);
+            }
+        }
+    }
+    DepSet { formulas, results, cells }
+}
+
 /// The shared-formula hand-off (§4.2).
 #[derive(Debug)]
 struct HandOff {
@@ -1199,26 +1228,33 @@ impl Workbook {
     }
 
     /// Applies R3 once (ADR-0024 C3, keyed/barrier ops): strips the
-    /// dependents of the content-changed `seeds` (plus `style_seeds`, which
-    /// the caller pre-filters by append-time sensitivity: a style write only
-    /// matters when the workbook was sensitive at that write), sets
-    /// `fullCalcOnLoad` and removes calcChain per the R3 rules.
-    /// `written` maps every cell written this session to its last-write seq;
-    /// `cached` is the written cells whose last write supplied a cache
-    /// (formula, array or shared writes with `Some` result). Only cached
-    /// cells are ever excluded from the strip — style-only and restored
-    /// cells holding a Base cache strip like any other dependent — and a
-    /// cached cell is stripped when one of its inputs was written later.
-    /// The flag follows dependents-beyond-written plus actually-stripped
-    /// (one-batch-equivalent); `formula_set_changed` is whether a
-    /// content-changed cell gained or lost a formula. Structural records
-    /// join in J2.
+    /// dependents of the content-changed `seeds` plus the sensitive style
+    /// writes in `style_seeds` (which the caller pre-filters by append-time
+    /// sensitivity: a style write only matters when the workbook was
+    /// sensitive at that write), sets `fullCalcOnLoad` and removes calcChain
+    /// per the R3 rules.
+    /// `written` maps every content-written cell to its last *content*-write
+    /// seq; `cached` is the written cells whose last content write supplied
+    /// a cache (formula, array or shared writes with `Some` result). A
+    /// style-only write appears in neither: it neither supplies a cache nor
+    /// advances the cell's seq, and carries only its own append seq in
+    /// `style_seeds` (duplicates are harmless: the same rect walked twice
+    /// unions to itself, so the caller may pass the last write only). Only
+    /// cached cells are ever excluded from the strip — cells holding a Base
+    /// cache strip like any other dependent — and a cached cell is stripped
+    /// when one of its inputs was written later. Each style seed strips its
+    /// dependents but never its own cell, as one sequential style write
+    /// does; one walk per style seed keeps that exact when two style writes
+    /// cover each other. The flag follows dependents-beyond-written plus
+    /// actually-stripped (one-batch-equivalent); `formula_set_changed` is
+    /// whether a content-changed cell gained or lost a formula. Structural
+    /// records join in J2.
     // The Journal's Commit (J1) is the first caller.
     #[cfg_attr(not(test), expect(dead_code))]
     pub(crate) fn finish_calc(
         &mut self,
         seeds: &[(usize, CellIndex)],
-        style_seeds: &[(usize, CellIndex)],
+        style_seeds: &[(usize, CellIndex, u64)],
         written: &[(usize, CellIndex, u64)],
         cached: &[(usize, CellIndex)],
         formula_set_changed: bool,
@@ -1227,12 +1263,23 @@ impl Workbook {
             written.iter().map(|&(s, at, seq)| ((s, at), seq)).collect();
         let cached: HashSet<(usize, CellIndex)> = cached.iter().copied().collect();
         debug_assert!(cached.iter().all(|k| seq_of.contains_key(k)), "cached must be written cells");
-        let mut rects: Vec<Rect> = seeds.iter().map(|&(s, at)| Rect::cell(s, at.row, at.col)).collect();
-        rects.extend(style_seeds.iter().map(|&(s, at)| Rect::cell(s, at.row, at.col)));
-        let deps = self.dependents_of_seeds(&[], rects);
+        // One walk per sensitive style write, minus its own cell (sequential
+        // excludes self per write; results stay, as sequential keeps them).
+        // Walked once and reused below: the main strip and every `later`
+        // subset union the same per-seed sets.
+        let mut styled: Vec<(u64, DepSet)> = Vec::with_capacity(style_seeds.len());
+        for &(sh, at, q) in style_seeds {
+            let mut d = self.dependents_of_seeds(&[], vec![Rect::cell(sh, at.row, at.col)]);
+            let here = (sh, at);
+            let self_fid = self.census.at(sh, at);
+            d.formulas.retain(|f| Some(*f) != self_fid);
+            d.cells.retain(|k| *k != here);
+            styled.push((q, d));
+        }
         // A cached cell is stripped when one of its inputs was written
-        // later (sequential would have stripped it then). Only the cached
-        // cells' seqs are walked.
+        // later (sequential would have stripped it then): a content input
+        // with a higher content seq, or a sensitive style input with a
+        // higher style seq. Only the cached cells' seqs are walked.
         let mut seqs: Vec<u64> = cached.iter().filter_map(|k| seq_of.get(k).copied()).collect();
         seqs.sort_unstable();
         seqs.dedup();
@@ -1240,18 +1287,19 @@ impl Workbook {
         for &s in &seqs {
             let later: Vec<Rect> = seeds
                 .iter()
-                .chain(style_seeds.iter())
-                .filter(|k| seq_of.get(k).is_some_and(|&q| q > s))
+                .filter(|k| seq_of.get(*k).is_some_and(|&q| q > s))
                 .map(|&(sh, at)| Rect::cell(sh, at.row, at.col))
                 .collect();
-            if later.is_empty() {
-                continue;
+            let mut hit: HashSet<(usize, CellIndex)> = HashSet::new();
+            if !later.is_empty() {
+                hit.extend(self.dependents_of_seeds(&[], later).cells);
             }
-            let after = self.dependents_of_seeds(&[], later);
-            strip_later.extend(
-                after.cells.iter().filter(|k| cached.contains(*k) && seq_of.get(*k) == Some(&s)).copied(),
-            );
+            hit.extend(styled.iter().filter(|(q, _)| *q > s).flat_map(|(_, d)| d.cells.iter().copied()));
+            strip_later.extend(hit.iter().filter(|k| cached.contains(*k) && seq_of.get(*k) == Some(&s)).copied());
         }
+        let content: Vec<Rect> = seeds.iter().map(|&(s, at)| Rect::cell(s, at.row, at.col)).collect();
+        let deps =
+            union_deps(self.dependents_of_seeds(&[], content), styled.into_iter().map(|(_, d)| d));
         let written_keys: HashSet<(usize, CellIndex)> = seq_of.keys().copied().collect();
         let exclusion: HashSet<(usize, CellIndex)> =
             cached.difference(&strip_later).copied().collect();
@@ -2974,11 +3022,12 @@ mod finish_calc_tests {
             seq.worksheet_by_index(0).unwrap().cell_mut(0, 0).unwrap().set_format(&format).unwrap();
             let mut def = Workbook::from_bytes(input).unwrap();
             def.set_calc_policy(CalcPolicy::Deferred);
-            // The Journal records append-time sensitivity; emulate it.
-            let style_seed = def.style_sensitive().unwrap().then_some((0, at("A1")));
+            // The Journal records append-time sensitivity; emulate it. A
+            // style-only write is in neither `written` nor `cached`.
+            let style_seed = def.style_sensitive().unwrap().then_some((0, at("A1"), 1));
             def.worksheet_by_index(0).unwrap().cell_mut(0, 0).unwrap().set_format(&format).unwrap();
-            let style_seeds: Vec<(usize, CellIndex)> = style_seed.into_iter().collect();
-            def.finish_calc(&[], &style_seeds, &[(0, at("A1"), 1)], &[], false).unwrap();
+            let style_seeds: Vec<(usize, CellIndex, u64)> = style_seed.into_iter().collect();
+            def.finish_calc(&[], &style_seeds, &[], &[], false).unwrap();
             assert_eq!(def.to_bytes().unwrap(), seq.to_bytes().unwrap(), "{name}");
             assert_eq!(def.calc.full_calc_on_load, seed_sensitive, "{name}");
         }
@@ -3183,7 +3232,8 @@ mod finish_calc_tests {
     #[test]
     fn style_written_base_cache_strips_and_flags() {
         // N1 probe 1: B1 is style-written (no cache supplied), so it is not
-        // excluded: its Base cache strips and the flag is set.
+        // excluded: its Base cache strips and the flag is set. The pair is
+        // not sensitive, so the style write passes nothing at all.
         let input = cached_pair();
         let mut seq = Workbook::from_bytes(input.clone()).unwrap();
         seq.worksheet_by_index(0).unwrap().cell_mut(0, 0).unwrap().set_number(2.0).unwrap();
@@ -3194,9 +3244,10 @@ mod finish_calc_tests {
         assert!(seq.calc.full_calc_on_load);
         let mut def = Workbook::from_bytes(input).unwrap();
         def.set_calc_policy(CalcPolicy::Deferred);
+        assert!(!def.style_sensitive().unwrap());
         def.worksheet_by_index(0).unwrap().cell_mut(0, 0).unwrap().set_number(2.0).unwrap();
         def.worksheet_by_index(0).unwrap().cell_mut(0, 1).unwrap().set_format(&format).unwrap();
-        def.finish_calc(&[(0, at("A1"))], &[], &[(0, at("A1"), 1), (0, at("B1"), 2)], &[], false).unwrap();
+        def.finish_calc(&[(0, at("A1"))], &[], &[(0, at("A1"), 1)], &[], false).unwrap();
         assert_eq!(value_of(&mut def, 0, "B1"), CellValue::Empty);
         assert!(def.calc.full_calc_on_load);
         assert_eq!(def.to_bytes().unwrap(), seq.to_bytes().unwrap());
@@ -3204,13 +3255,14 @@ mod finish_calc_tests {
 
     #[test]
     fn restored_written_cell_strips_and_flags() {
-        // N1 probe 2: B1 written away and back (restore emulated by listing
-        // it as written without a supplied cache) still strips + flags.
+        // N1 probe 2: B1 written away and restored to the Base (restore
+        // emulated by dropping it from `written`: no surviving content
+        // write) still strips + flags.
         let input = cached_pair();
         let mut def = Workbook::from_bytes(input).unwrap();
         def.set_calc_policy(CalcPolicy::Deferred);
         def.worksheet_by_index(0).unwrap().cell_mut(0, 0).unwrap().set_number(2.0).unwrap();
-        def.finish_calc(&[(0, at("A1"))], &[], &[(0, at("A1"), 1), (0, at("B1"), 3)], &[], false).unwrap();
+        def.finish_calc(&[(0, at("A1"))], &[], &[(0, at("A1"), 1)], &[], false).unwrap();
         assert_eq!(value_of(&mut def, 0, "B1"), CellValue::Empty);
         assert!(def.calc.full_calc_on_load);
     }
@@ -3232,6 +3284,43 @@ mod finish_calc_tests {
         assert!(!def.calc.full_calc_on_load);
     }
 
+    /// `cached_pair` plus `C1 = CELL("row",A1)`, so the workbook is
+    /// style-sensitive.
+    fn sensitive_pair() -> Vec<u8> {
+        let mut base = Workbook::from_bytes(cached_pair()).unwrap();
+        base.set_calc_policy(CalcPolicy::Deferred);
+        base.worksheet_by_index(0).unwrap().cell_mut(0, 2).unwrap()
+            .set_formula_with_result("CELL(\"row\",A1)", CellValue::Number(1.0)).unwrap();
+        base.to_bytes().unwrap()
+    }
+
+    /// `A1 = 1`, `C1 = A1+1`, `B1 = C1*2` (each formula holding its cache)
+    /// plus a `CELL` formula for sensitivity; nothing reads `B1`.
+    fn chain_with_cell() -> Vec<u8> {
+        let mut wb = Workbook::new().unwrap();
+        wb.set_calc_policy(CalcPolicy::Deferred);
+        let mut ws = wb.worksheet_by_index(0).unwrap();
+        ws.cell_mut(0, 0).unwrap().set_number(1.0).unwrap();
+        ws.cell_mut(0, 2).unwrap().set_formula_with_result("A1+1", CellValue::Number(2.0)).unwrap();
+        ws.cell_mut(0, 1).unwrap().set_formula_with_result("C1*2", CellValue::Number(4.0)).unwrap();
+        ws.cell_mut(0, 3).unwrap()
+            .set_formula_with_result("CELL(\"row\",A1)", CellValue::Number(1.0)).unwrap();
+        wb.to_bytes().unwrap()
+    }
+
+    /// `A1 = 1`, `B1 = B1+1` holding `2` (a self-cycle the walk can see)
+    /// plus a `CELL` formula for sensitivity.
+    fn self_cycle_with_cell() -> Vec<u8> {
+        let mut wb = Workbook::new().unwrap();
+        wb.set_calc_policy(CalcPolicy::Deferred);
+        let mut ws = wb.worksheet_by_index(0).unwrap();
+        ws.cell_mut(0, 0).unwrap().set_number(1.0).unwrap();
+        ws.cell_mut(0, 1).unwrap().set_formula_with_result("B1+1", CellValue::Number(2.0)).unwrap();
+        ws.cell_mut(0, 2).unwrap()
+            .set_formula_with_result("CELL(\"row\",A1)", CellValue::Number(1.0)).unwrap();
+        wb.to_bytes().unwrap()
+    }
+
     #[test]
     fn identical_rewrite_sets_no_flag() {
         // The degenerate case, one batch: every dependent is itself
@@ -3251,5 +3340,214 @@ mod finish_calc_tests {
         def.finish_calc(&[(0, at("A1")), (0, at("B1"))], &[], &[(0, at("A1"), 1), (0, at("B1"), 1)], &[], false).unwrap();
         assert!(!def.calc.full_calc_on_load);
         assert_eq!(def.to_bytes().unwrap(), seq.to_bytes().unwrap());
+    }
+
+    #[test]
+    fn cached_write_then_style_keeps_cache() {
+        // Round 5 M1 probe 1: input, cached write, then a style write on the
+        // cached cell. The style write is not a content write, so the cache
+        // stays (B1 = 4) with the flag set.
+        use crate::Format;
+        for (name, seed_sensitive) in [("plain", false), ("cell-func", true)] {
+            let mut base = Workbook::new().unwrap();
+            base.set_calc_policy(CalcPolicy::Deferred);
+            if seed_sensitive {
+                base.worksheet_by_index(0).unwrap().cell_mut(0, 2).unwrap()
+                    .set_formula_with_result("CELL(\"row\",A1)", CellValue::Number(1.0)).unwrap();
+            }
+            let input = base.to_bytes().unwrap();
+            let format = Format::new().set_num_format("0.00");
+            let ops = |wb: &mut Workbook| {
+                wb.worksheet_by_index(0).unwrap().cell_mut(0, 0).unwrap().set_number(2.0).unwrap();
+                wb.worksheet_by_index(0).unwrap().cell_mut(0, 1).unwrap()
+                    .set_formula_with_result("A1*2", CellValue::Number(4.0)).unwrap();
+                wb.worksheet_by_index(0).unwrap().cell_mut(0, 1).unwrap().set_format(&format).unwrap();
+            };
+            let mut seq = Workbook::from_bytes(input.clone()).unwrap();
+            ops(&mut seq);
+            assert_eq!(value_of(&mut seq, 0, "B1"), CellValue::Number(4.0), "{name}");
+            assert!(seq.calc.full_calc_on_load, "{name}");
+
+            let mut def = Workbook::from_bytes(input).unwrap();
+            def.set_calc_policy(CalcPolicy::Deferred);
+            assert_eq!(def.style_sensitive().unwrap(), seed_sensitive, "{name}");
+            ops(&mut def);
+            let style_seeds: Vec<(usize, CellIndex, u64)> =
+                seed_sensitive.then_some((0, at("B1"), 3)).into_iter().collect();
+            def.finish_calc(
+                &[(0, at("A1")), (0, at("B1"))],
+                &style_seeds,
+                &[(0, at("A1"), 1), (0, at("B1"), 2)],
+                &[(0, at("B1"))],
+                true,
+            )
+            .unwrap();
+            assert_eq!(value_of(&mut def, 0, "B1"), CellValue::Number(4.0), "{name}");
+            assert!(def.calc.full_calc_on_load, "{name}");
+            assert_eq!(def.to_bytes().unwrap(), seq.to_bytes().unwrap(), "{name}");
+        }
+    }
+
+    #[test]
+    fn cached_write_then_input_then_style_strips() {
+        // Round 5 M1 probe 2: the cached write comes first, so the later
+        // input strips it; the trailing style write changes nothing.
+        use crate::Format;
+        for (name, input) in [("plain", cached_pair()), ("cell-func", sensitive_pair())] {
+            let format = Format::new().set_num_format("0.00");
+            let ops = |wb: &mut Workbook| {
+                wb.worksheet_by_index(0).unwrap().cell_mut(0, 1).unwrap()
+                    .set_formula_with_result("A1*2", CellValue::Number(4.0)).unwrap();
+                wb.worksheet_by_index(0).unwrap().cell_mut(0, 0).unwrap().set_number(3.0).unwrap();
+                wb.worksheet_by_index(0).unwrap().cell_mut(0, 1).unwrap().set_format(&format).unwrap();
+            };
+            let mut seq = Workbook::from_bytes(input.clone()).unwrap();
+            ops(&mut seq);
+            assert_eq!(value_of(&mut seq, 0, "B1"), CellValue::Empty, "{name}");
+            assert!(seq.calc.full_calc_on_load, "{name}");
+
+            let mut def = Workbook::from_bytes(input).unwrap();
+            def.set_calc_policy(CalcPolicy::Deferred);
+            let sensitive = def.style_sensitive().unwrap();
+            ops(&mut def);
+            let style_seeds: Vec<(usize, CellIndex, u64)> =
+                sensitive.then_some((0, at("B1"), 3)).into_iter().collect();
+            def.finish_calc(
+                &[(0, at("B1")), (0, at("A1"))],
+                &style_seeds,
+                &[(0, at("B1"), 1), (0, at("A1"), 2)],
+                &[(0, at("B1"))],
+                false,
+            )
+            .unwrap();
+            assert_eq!(value_of(&mut def, 0, "B1"), CellValue::Empty, "{name}");
+            assert!(def.calc.full_calc_on_load, "{name}");
+            assert_eq!(def.to_bytes().unwrap(), seq.to_bytes().unwrap(), "{name}");
+        }
+    }
+
+    #[test]
+    fn sensitive_style_order_decides_session_cache() {
+        // A sensitive style write on a precedent strips a session cache only
+        // when the style write is later than the cached write.
+        use crate::Format;
+        let input = sensitive_pair();
+        let format = Format::new().set_num_format("0.00");
+        // Style after the cached write: stripped.
+        let mut seq = Workbook::from_bytes(input.clone()).unwrap();
+        seq.worksheet_by_index(0).unwrap().cell_mut(0, 1).unwrap()
+            .set_formula_with_result("A1*2", CellValue::Number(4.0)).unwrap();
+        seq.worksheet_by_index(0).unwrap().cell_mut(0, 0).unwrap().set_format(&format).unwrap();
+        assert_eq!(value_of(&mut seq, 0, "B1"), CellValue::Empty);
+        assert!(seq.calc.full_calc_on_load);
+        let mut def = Workbook::from_bytes(input.clone()).unwrap();
+        def.set_calc_policy(CalcPolicy::Deferred);
+        assert!(def.style_sensitive().unwrap());
+        def.worksheet_by_index(0).unwrap().cell_mut(0, 1).unwrap()
+            .set_formula_with_result("A1*2", CellValue::Number(4.0)).unwrap();
+        def.worksheet_by_index(0).unwrap().cell_mut(0, 0).unwrap().set_format(&format).unwrap();
+        def.finish_calc(&[(0, at("B1"))], &[(0, at("A1"), 2)], &[(0, at("B1"), 1)], &[(0, at("B1"))], false).unwrap();
+        assert_eq!(value_of(&mut def, 0, "B1"), CellValue::Empty);
+        assert!(def.calc.full_calc_on_load);
+        assert_eq!(def.to_bytes().unwrap(), seq.to_bytes().unwrap());
+
+        // Style before the cached write: kept.
+        let mut seq = Workbook::from_bytes(input.clone()).unwrap();
+        seq.worksheet_by_index(0).unwrap().cell_mut(0, 0).unwrap().set_format(&format).unwrap();
+        seq.worksheet_by_index(0).unwrap().cell_mut(0, 1).unwrap()
+            .set_formula_with_result("A1*2", CellValue::Number(4.0)).unwrap();
+        assert_eq!(value_of(&mut seq, 0, "B1"), CellValue::Number(4.0));
+        assert!(seq.calc.full_calc_on_load);
+        let mut def = Workbook::from_bytes(input).unwrap();
+        def.set_calc_policy(CalcPolicy::Deferred);
+        def.worksheet_by_index(0).unwrap().cell_mut(0, 0).unwrap().set_format(&format).unwrap();
+        def.worksheet_by_index(0).unwrap().cell_mut(0, 1).unwrap()
+            .set_formula_with_result("A1*2", CellValue::Number(4.0)).unwrap();
+        def.finish_calc(&[(0, at("B1"))], &[(0, at("A1"), 1)], &[(0, at("B1"), 2)], &[(0, at("B1"))], false).unwrap();
+        assert_eq!(value_of(&mut def, 0, "B1"), CellValue::Number(4.0));
+        assert!(def.calc.full_calc_on_load);
+        assert_eq!(def.to_bytes().unwrap(), seq.to_bytes().unwrap());
+    }
+
+    #[test]
+    fn covering_style_writes_strip_per_seed() {
+        // Two sensitive style writes cover the cached cell: its own (which
+        // never strips self) and its precedent's (which does). The union
+        // strips, and the content walk covering the same cell does not
+        // double-strip.
+        use crate::Format;
+        let input = chain_with_cell();
+        let format = Format::new().set_num_format("0.00");
+        let ops = |wb: &mut Workbook| {
+            wb.worksheet_by_index(0).unwrap().cell_mut(0, 0).unwrap().set_number(5.0).unwrap();
+            wb.worksheet_by_index(0).unwrap().cell_mut(0, 1).unwrap()
+                .set_formula_with_result("C1*2", CellValue::Number(12.0)).unwrap();
+            wb.worksheet_by_index(0).unwrap().cell_mut(0, 1).unwrap().set_format(&format).unwrap();
+            wb.worksheet_by_index(0).unwrap().cell_mut(0, 2).unwrap().set_format(&format).unwrap();
+        };
+        let mut seq = Workbook::from_bytes(input.clone()).unwrap();
+        ops(&mut seq);
+        assert_eq!(value_of(&mut seq, 0, "B1"), CellValue::Empty);
+        assert!(seq.calc.full_calc_on_load);
+
+        let mut def = Workbook::from_bytes(input).unwrap();
+        def.set_calc_policy(CalcPolicy::Deferred);
+        assert!(def.style_sensitive().unwrap());
+        ops(&mut def);
+        def.finish_calc(
+            &[(0, at("A1")), (0, at("B1"))],
+            &[(0, at("B1"), 3), (0, at("C1"), 4)],
+            &[(0, at("A1"), 1), (0, at("B1"), 2)],
+            &[(0, at("B1"))],
+            false,
+        )
+        .unwrap();
+        assert_eq!(value_of(&mut def, 0, "B1"), CellValue::Empty);
+        assert!(def.calc.full_calc_on_load);
+        assert_eq!(def.to_bytes().unwrap(), seq.to_bytes().unwrap());
+    }
+
+    #[test]
+    fn style_self_keep_on_self_cycle() {
+        // `B1 = B1+1`: the style seed's own walk sees the cycle, but the
+        // seed never strips its own cell, so the cache stays. (The `CELL`
+        // formula reads `Everything`, so it strips and flags on both sides.)
+        use crate::Format;
+        let input = self_cycle_with_cell();
+        let format = Format::new().set_num_format("0.00");
+        let mut seq = Workbook::from_bytes(input.clone()).unwrap();
+        seq.worksheet_by_index(0).unwrap().cell_mut(0, 1).unwrap().set_format(&format).unwrap();
+        assert_eq!(value_of(&mut seq, 0, "B1"), CellValue::Number(2.0));
+        assert_eq!(value_of(&mut seq, 0, "C1"), CellValue::Empty);
+        assert!(seq.calc.full_calc_on_load);
+
+        let mut def = Workbook::from_bytes(input).unwrap();
+        def.set_calc_policy(CalcPolicy::Deferred);
+        assert!(def.style_sensitive().unwrap());
+        def.worksheet_by_index(0).unwrap().cell_mut(0, 1).unwrap().set_format(&format).unwrap();
+        def.finish_calc(&[], &[(0, at("B1"), 1)], &[], &[], false).unwrap();
+        assert_eq!(value_of(&mut def, 0, "B1"), CellValue::Number(2.0));
+        assert_eq!(value_of(&mut def, 0, "C1"), CellValue::Empty);
+        assert!(def.calc.full_calc_on_load);
+        assert_eq!(def.to_bytes().unwrap(), seq.to_bytes().unwrap());
+    }
+
+    #[test]
+    fn union_deps_dedupes() {
+        let r = Rect::cell(0, 0, 0);
+        let first = DepSet {
+            formulas: vec![1, 2],
+            results: vec![(3, r)],
+            cells: vec![(0, at("A1")), (0, at("B1"))],
+        };
+        let second = DepSet {
+            formulas: vec![2, 4],
+            results: vec![(3, r), (5, r)],
+            cells: vec![(0, at("B1")), (0, at("C1"))],
+        };
+        let u = union_deps(first, [second]);
+        assert_eq!(u.formulas, vec![1, 2, 4]);
+        assert_eq!(u.results, vec![(3, r), (5, r)]);
+        assert_eq!(u.cells, vec![(0, at("A1")), (0, at("B1")), (0, at("C1"))]);
     }
 }

@@ -425,6 +425,14 @@ moved revision 7's §4.2 `start`, §4.4, §7, §7.1, §7.2 and the Commit-time p
   a multi-call session flags less than sequential's sticky per-call flag.
   (c) Style seeds are filtered by append-time sensitivity (the save-time
   workbook state must not decide, or the save over-strips).
+- **R3 contract fix (C3a, PR #175 round 5).** (a) above reads "last write";
+  it must read "last *content* write": a style-only write neither supplies
+  a cache nor advances the cell's seq, so `written` maps content-written
+  cells to content seqs and `cached` is decided by the last content write.
+  The style write's own append seq still travels in `style_seeds`: a
+  sensitive style write on a precedent strips a session cache when the
+  style write is later. Each style seed is walked separately, minus its
+  own cell (as one sequential style write is).
 
 ## Context
 
