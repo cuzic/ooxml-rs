@@ -425,11 +425,14 @@ moved revision 7's §4.2 `start`, §4.4, §7, §7.1, §7.2 and the Commit-time p
   a multi-call session flags less than sequential's sticky per-call flag.
   (c) Style seeds are filtered by append-time sensitivity (the save-time
   workbook state must not decide, or the save over-strips).
-- **R4 `sst` implementation (C4a).** The running delta needs no new
-  bookkeeping: the registry's `refs` is already exact (counted fresh at
-  activation, kept current by every write, restore and structural op), so
-  `@count` is the Base's `@count` plus `refs` minus the Base's refs. No
-  `main`-path behavior changes: the only divergence from what `main`
+- **R4 `sst` implementation (C4a).** `@count` is the Base's `@count` plus
+  the change in `t="s"` cells, counted over every sheet (the oracle's own
+  formula); the running `refs` — exact across writes and restores, but a
+  structural op resets the registries — is cross-checked, not trusted
+  (round 1, F2). Compact re-activates an inactive registry (round 1, F1),
+  so session items cannot survive a structural op; activation fails only
+  on a part no session write could have used, and then nothing compacts.
+  No `main`-path behavior changes: the only divergence from what `main`
   writes is on stale-`@count` bases, where the sequential side is not
   held (F4). `uniqueCount` is the item count but stays absent when the
   Base lacks it (mirroring `main`, which never adds it); an unparsable

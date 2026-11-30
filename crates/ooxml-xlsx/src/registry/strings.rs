@@ -322,18 +322,29 @@ impl Workbook {
     /// numbers and are never dropped, referenced or not; only `v` at or
     /// above the Base's item count is ever rewritten. `uniqueCount` is the
     /// item count (an absent attribute stays absent, as on `main`);
-    /// `@count` is the Base's count plus the running change in `t="s"`
-    /// cells (absent iff the Base's `sst` has none). When no session item
+    /// `@count` is the Base's count plus the change in `t="s"` cells,
+    /// counted over every sheet (the oracle's own formula; the running
+    /// `refs` is cross-checked, not trusted). When no session item
     /// survives and the change is back to zero, the part goes back to its
     /// Base node, clean, and raw-copies on save.
     ///
-    /// Cells with an unparsable or out-of-range `v` reference nothing and
-    /// keep their bytes. The element and lens ops below cannot fail: paths
-    /// and indices come from the live tree in this call, and attribute and
-    /// text values are writer-produced digits.
+    /// A structural op resets the registries, so an inactive registry is
+    /// re-activated here: session items cannot survive it. Activation fails
+    /// only on a part no session write could have used (then nothing
+    /// compacts, and the part keeps its bytes). Cells with an unparsable or
+    /// out-of-range `v` reference nothing and keep their bytes. The element
+    /// and lens ops below cannot fail: paths and indices come from the live
+    /// tree in this call, and attribute and text values are writer-produced
+    /// digits.
     // The Journal's Commit (J1) is the first caller.
     #[cfg_attr(not(test), expect(dead_code))]
     pub(crate) fn compact_sst(&mut self, base: &BaseSstCounts) -> Result<()> {
+        if self.registries.strings.is_none() {
+            match SharedStrings::activate(self) {
+                Ok(reg) => self.registries.strings = reg,
+                Err(_) => return Ok(()),
+            }
+        }
         let Some(mut reg) = self.registries.strings.take() else { return Ok(()) };
         let result = self.compact_sst_inner(base, &mut reg);
         self.registries.strings = Some(reg);
@@ -382,12 +393,12 @@ impl Workbook {
                 rewrites.push((part, cells));
             }
         }
-        // The running delta is exact: activation counted fresh, and every
-        // write, restore and structural op keeps it current.
+        // The running `refs` must agree with the fresh recount; the recount
+        // is what ships (F2).
         debug_assert_eq!(counted, reg.refs, "the counted `t=\"s\"` cells are the running refs");
         // No surviving session item and no change: back to the Base node.
         // Nothing above mutates, so a refusal here changes nothing.
-        if order.is_empty() && reg.refs == base.refs {
+        if order.is_empty() && counted == base.refs {
             self.pkg.reset_part(&reg.part)?;
             reg.entries = base.entries;
             reg.reuse.retain(|_, &mut i| i < base.entries);
@@ -471,7 +482,7 @@ impl Workbook {
                 sst.set_attr(QName::new("", "uniqueCount"), reg.entries.format_into(&mut core::fmt::NumBuffer::new()))?;
             }
             if let Some(base_count) = base.count {
-                let count = base_count + (reg.refs - base.refs);
+                let count = base_count + (counted - base.refs);
                 sst.set_attr(QName::new("", "count"), count.max(0).format_into(&mut core::fmt::NumBuffer::new()))?;
             }
         }
@@ -969,7 +980,77 @@ mod compact_tests {
         wb.worksheet_by_index(0).unwrap().cell_mut(0, 4).unwrap().set_number(2.0).unwrap();
         wb.compact_sst(&counts).unwrap();
         assert_eq!(sst_of(&wb.to_bytes().unwrap()), base_sst);
-        assert_eq!(wb.pkg.state("xl/sharedStrings.xml"), Some(PartStateKind::Parsed { dirty: false }));
+        // Activation finds no session item and no change: back to Raw.
+        assert_eq!(wb.pkg.state("xl/sharedStrings.xml"), Some(PartStateKind::Raw));
+    }
+
+    #[test]
+    fn structural_op_does_not_strand_session_items() {
+        // F1: the op resets the registries; compact re-activates and drops.
+        let base = base_one_string();
+        let base_sst = sst_of(&base);
+        let mut wb = Workbook::from_bytes(base).unwrap();
+        let counts = wb.base_sst_counts().unwrap().unwrap();
+        wb.worksheet_by_index(0).unwrap().cell_mut(4, 0).unwrap().set_string("gone").unwrap();
+        wb.worksheet_by_index(0).unwrap().delete_rows(4, 1).unwrap();
+        wb.compact_sst(&counts).unwrap();
+        assert_eq!(sst_of(&wb.to_bytes().unwrap()), base_sst);
+        assert_eq!(wb.pkg.state("xl/sharedStrings.xml"), Some(PartStateKind::Raw));
+    }
+
+    #[test]
+    fn surviving_item_after_structural_op_keeps_numbering() {
+        let base = base_one_string();
+        let mut wb = Workbook::from_bytes(base).unwrap();
+        let counts = wb.base_sst_counts().unwrap().unwrap();
+        wb.worksheet_by_index(0).unwrap().cell_mut(4, 0).unwrap().set_string("kept").unwrap();
+        wb.worksheet_by_index(0).unwrap().cell_mut(8, 3).unwrap().set_number(1.0).unwrap();
+        wb.worksheet_by_index(0).unwrap().delete_rows(8, 1).unwrap();
+        wb.compact_sst(&counts).unwrap();
+        let out = wb.to_bytes().unwrap();
+        assert_eq!(si_texts(&sst_of(&out)), ["a", "kept"]);
+        assert!(sheet_of(&out, "xl/worksheets/sheet1.xml").contains("<c r=\"A5\" t=\"s\"><v>1</v></c>"));
+        let sst = sst_of(&out);
+        assert_eq!(attr(&sst, "uniqueCount").as_deref(), Some("2"));
+        assert_eq!(attr(&sst, "count").as_deref(), Some("2"));
+        assert_eq!(string_of(&mut wb, 0, "A5"), "kept");
+    }
+
+    #[test]
+    fn removals_without_string_writes_update_count() {
+        // No session item, but the change is not zero: `@count` follows it
+        // while the unreferenced Base items stay.
+        let mut base_wb = Workbook::new().unwrap();
+        base_wb.worksheet_by_index(0).unwrap().cell_mut(0, 0).unwrap().set_string("x").unwrap();
+        base_wb.worksheet_by_index(0).unwrap().cell_mut(0, 1).unwrap().set_string("y").unwrap();
+        let base = base_wb.to_bytes().unwrap();
+        let mut wb = Workbook::from_bytes(base).unwrap();
+        let counts = wb.base_sst_counts().unwrap().unwrap();
+        wb.worksheet_by_index(0).unwrap().cell_mut(0, 0).unwrap().set_number(5.0).unwrap();
+        wb.worksheet_by_index(0).unwrap().cell_mut(0, 1).unwrap().set_number(6.0).unwrap();
+        wb.compact_sst(&counts).unwrap();
+        let out = wb.to_bytes().unwrap();
+        assert_eq!(si_texts(&sst_of(&out)), ["x", "y"]);
+        let sst = sst_of(&out);
+        assert_eq!(attr(&sst, "uniqueCount").as_deref(), Some("2"));
+        assert_eq!(attr(&sst, "count").as_deref(), Some("0"));
+        assert_eq!(wb.pkg.state("xl/sharedStrings.xml"), Some(PartStateKind::Parsed { dirty: true }));
+    }
+
+    #[test]
+    fn unusable_sst_without_writes_keeps_bytes() {
+        // F1: activation fails (AlternateContent) and no session write could
+        // have used the part, so compact leaves it alone instead of refusing.
+        let base = Workbook::new().unwrap().to_bytes().unwrap();
+        let sst = r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<sst xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006" count="0" uniqueCount="2"><si><t>a</t></si><mc:AlternateContent><mc:Choice Requires="x14"><si><t>b</t></si></mc:Choice><mc:Fallback><si><t>b</t></si></mc:Fallback></mc:AlternateContent></sst>"#;
+        let base = with_part(&base, "xl/sharedStrings.xml", sst.as_bytes());
+        let base_sst = sst_of(&base);
+        let mut wb = Workbook::from_bytes(base).unwrap();
+        let counts = wb.base_sst_counts().unwrap().unwrap();
+        wb.worksheet_by_index(0).unwrap().cell_mut(0, 0).unwrap().set_number(1.0).unwrap();
+        wb.compact_sst(&counts).unwrap();
+        assert_eq!(sst_of(&wb.to_bytes().unwrap()), base_sst);
     }
 
     #[test]
