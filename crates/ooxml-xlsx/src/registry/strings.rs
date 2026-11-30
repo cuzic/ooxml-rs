@@ -999,21 +999,27 @@ mod compact_tests {
     }
 
     #[test]
-    fn surviving_item_after_structural_op_keeps_numbering() {
+    fn surviving_items_renumber_after_structural_op() {
+        // F1: written late-first, then a row above is deleted (Z9 shifts to
+        // Z8); compact re-activates and still renumbers canonically.
         let base = base_one_string();
         let mut wb = Workbook::from_bytes(base).unwrap();
         let counts = wb.base_sst_counts().unwrap().unwrap();
-        wb.worksheet_by_index(0).unwrap().cell_mut(4, 0).unwrap().set_string("kept").unwrap();
-        wb.worksheet_by_index(0).unwrap().cell_mut(8, 3).unwrap().set_number(1.0).unwrap();
-        wb.worksheet_by_index(0).unwrap().delete_rows(8, 1).unwrap();
+        wb.worksheet_by_index(0).unwrap().cell_mut(8, 25).unwrap().set_string("late").unwrap();
+        wb.worksheet_by_index(0).unwrap().cell_mut(1, 0).unwrap().set_string("early").unwrap();
+        wb.worksheet_by_index(0).unwrap().cell_mut(6, 3).unwrap().set_number(1.0).unwrap();
+        wb.worksheet_by_index(0).unwrap().delete_rows(6, 1).unwrap();
         wb.compact_sst(&counts).unwrap();
         let out = wb.to_bytes().unwrap();
-        assert_eq!(si_texts(&sst_of(&out)), ["a", "kept"]);
-        assert!(sheet_of(&out, "xl/worksheets/sheet1.xml").contains("<c r=\"A5\" t=\"s\"><v>1</v></c>"));
+        assert_eq!(si_texts(&sst_of(&out)), ["a", "early", "late"]);
+        let sheet = sheet_of(&out, "xl/worksheets/sheet1.xml");
+        assert!(sheet.contains("<c r=\"A2\" t=\"s\"><v>1</v></c>"), "{sheet}");
+        assert!(sheet.contains("<c r=\"Z8\" t=\"s\"><v>2</v></c>"), "{sheet}");
         let sst = sst_of(&out);
-        assert_eq!(attr(&sst, "uniqueCount").as_deref(), Some("2"));
-        assert_eq!(attr(&sst, "count").as_deref(), Some("2"));
-        assert_eq!(string_of(&mut wb, 0, "A5"), "kept");
+        assert_eq!(attr(&sst, "uniqueCount").as_deref(), Some("3"));
+        assert_eq!(attr(&sst, "count").as_deref(), Some("3"));
+        assert_eq!(string_of(&mut wb, 0, "A2"), "early");
+        assert_eq!(string_of(&mut wb, 0, "Z8"), "late");
     }
 
     #[test]
