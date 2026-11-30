@@ -350,7 +350,9 @@ impl Workbook {
         let mut order: Vec<u32> = Vec::new();
         let mut seen: HashSet<u32> = HashSet::new();
         let mut counted = 0i64;
-        let mut rewrites: Vec<(String, Vec<([usize; 3], u32)>)> = Vec::new();
+        // A sheet part with the `v` cells to rewrite: child paths and old indices.
+        type Rewrites = Vec<(String, Vec<([usize; 3], u32)>)>;
+        let mut rewrites: Rewrites = Vec::new();
         for part in census_sheet_parts(self) {
             let mut cells: Vec<([usize; 3], u32)> = Vec::new();
             {
