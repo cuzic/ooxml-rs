@@ -487,8 +487,11 @@ moved revision 7's §4.2 `start`, §4.4, §7, §7.1, §7.2 and the Commit-time p
   reassign from the Base's `first_session_numfmt` (owner decision
   2026-11-30: renumber per R4, not just reorder — otherwise numeric-format
   noise burns ids and shifts later formats), skipping the Base's custom ids
-  and every `dxf` `numFmt` id (Base and session): `dxf` codes are
-  self-contained but share the namespace. Each table's `@count` becomes its
+  and every `dxf` `numFmt` id (Base and session) — except that a survivor
+  may share the id of a `dxf` carrying its own code (round 1, m1;
+  `dxf_num_fmt` already reuses a cell id for the same code at write time):
+  `dxf` codes are self-contained but share the namespace. Each table's
+  `@count` becomes its
   item count, but only for tables the session appended to, and only when the
   Base had `@count` — or the table is new with survivors — mirroring `main`,
   which rewrites `@count` only on append and never adds it; a new table left
@@ -503,10 +506,15 @@ moved revision 7's §4.2 `start`, §4.4, §7, §7.1, §7.2 and the Commit-time p
   survives: a missing `s` means `xf` 0, and without `cellStyleXfs` the
   default is `xfs[0]`, so dropping the session's `xf` 0 would renumber a
   survivor to 0 and change both the implicit look and later inheritance.
-  `dxfs` are never compacted (§4.4): the remaining oracle-11 diff is a `dxf`
-  `numFmt` id after noise — a barrier `dxf` op never joins the noise, so the
-  same `dxf` op in F and L can still take different ids when F's noise
-  consumed ids first.
+  Entry ordinals are mapped to child positions on every access (round 1,
+  B1): with whitespace or comment children (an indented Base) the two
+  differ, and survivors are inserted right after the last Base entry, so
+  Base entries keep their numbers and bytes.
+  `dxfs` are never compacted (§4.4): the remaining oracle-11 diff is a
+  `dxf`-side `numFmt` id only — a barrier `dxf` op never joins the noise,
+  so the same `dxf` op in F and L can still take different ids when F's
+  noise consumed ids first, while the cell side (`numFmts` and `cellXfs`
+  bytes) agrees.
 
 ## Context
 
