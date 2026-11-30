@@ -55,8 +55,8 @@ fn invalid_defined_name_comment_leaves_workbook_unchanged() {
     assert!(workbook.set_defined_name("Input", "$B$1", Some(0), Some("bad\u{0}comment")).is_err());
     assert_eq!(workbook.to_bytes().unwrap(), before);
     workbook.set_defined_name("Input", "$B$1", Some(0), Some("corrected")).unwrap();
-    let names = workbook.defined_name_nodes().unwrap();
-    assert_eq!(names[0].text(), "$B$1");
+    let names = workbook.defined_names().unwrap();
+    assert_eq!(names[0].formula, "$B$1");
 }
 
 #[test]
@@ -87,6 +87,8 @@ fn defined_name_batch_is_ordered_and_atomic() {
         ("Same", "$A$2", Some(0), None), ("Same", "$B$2", None, None),
         ("same", "$C$2", None, None),
     ]).unwrap();
+    // Pins the deprecated path until removal: this ordering check stays on defined_name_nodes.
+    #[expect(deprecated)]
     let names = workbook.defined_name_nodes().unwrap();
     assert_eq!(names[1].text(), "$A$2");
     assert_eq!(names[2].text(), "$C$2");

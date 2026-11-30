@@ -161,7 +161,10 @@ fn names_lens(doc: &mut XmlDocument) -> Result<Option<LensMut<'_, sml::DefinedNa
 }
 
 impl Workbook {
+    /// Deprecated: use [`Workbook::defined_names`] instead.
+    ///
     /// Reads the workbook's defined names, including local and built-in names.
+    #[deprecated(note = "use defined_names")]
     pub fn defined_name_nodes(&mut self) -> Result<Vec<ooxml_core::RawNode>> {
         let document = self.pkg.xml_part(&self.workbook_part)?;
         let workbook = document.lens::<sml::Workbook>()?;
