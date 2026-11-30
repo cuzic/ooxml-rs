@@ -1430,3 +1430,12 @@ clarifying; the decisions above are unchanged.
   memory and are to be confirmed.
 - ADR-0001, ADR-0002 (+ post-acceptance notes; PR #18 `core/detach-insert`), ADR-0004
   revision 4 (PR #13 `impl/docx-phase0`), `docs/roadmap/docx.md`.
+
+### Post-acceptance note (ADR-0020 U3)
+
+Direct formatting can add `w:rPr` to a run whose content slot contains
+`mc:AlternateContent`. In `w:rPr` or `w:pPr`, a new property can be inserted
+beside an alternate-content wrapper when no branch supplies that property's
+QName and the core rank checks permit placement. Clear, Set and attribute
+removal refuse when the property is supplied by a branch. The image and
+hyperlink placement guards from ADR-0020 §4.4 remain in effect.
