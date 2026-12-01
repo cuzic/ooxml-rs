@@ -577,7 +577,9 @@ impl<'m, 'a> Ctx<'m, 'a> {
                     .map(|rule| (rule.from.as_str(), rule.skip.as_slice()))
                     .collect();
                 let others = self.entries.iter()
-                    .filter(|(n, (a, _))| a.detach && !explicit.contains_key(n.as_str()))
+                    .filter(|(n, (a, _))| {
+                        a.detach && !automatic_pair_overridden(n, &e.name, &self.same_type)
+                    })
                     .map(|(n, (a, oe))| (n.as_str(), a.group, oe));
                 let (partners, mismatches) = same_type_partners(e, others);
                 diags.lines.extend(mismatches);
@@ -870,6 +872,14 @@ fn same_type_after_skips(from: &Entry, to: &Entry, skip: &[String]) -> bool {
         .is_some_and(|(from, to)| shape(&from) == shape(&to))
 }
 
+fn automatic_pair_overridden(from: &str, to: &str, rules: &[SameTypeRule]) -> bool {
+    rules.iter().any(|rule| {
+        (rule.from == from && rule.to == to)
+            // Moves read the bound in the opposite direction to detach.
+            || (!rule.skip.is_empty() && rule.from == to && rule.to == from)
+    })
+}
+
 /// The `SameType` partners of `e` among `others` (SDK Name, group, entry):
 /// a different entry with the same SDK complex type (the part of the SDK
 /// Name before `/`) and the same [`shape`]. Same type but different shape
@@ -990,6 +1000,20 @@ mod tests {
         let mut incomplete_attrs = to;
         incomplete_attrs.attrs_incomplete = true;
         assert!(!same_type_after_skips(&from, &incomplete_attrs, &skip));
+    }
+
+    #[test]
+    fn an_explicit_required_skip_disables_the_reverse_automatic_pair() {
+        let from = "w:CT_RPr/w:rPr";
+        let to = "w:CT_RPr/w:endRPr";
+        let rule = SameTypeRule {
+            from: from.into(),
+            to: to.into(),
+            skip: vec!["w:rPrChange".into()],
+        };
+        assert!(automatic_pair_overridden(from, to, std::slice::from_ref(&rule)));
+        assert!(automatic_pair_overridden(to, from, std::slice::from_ref(&rule)));
+        assert!(!automatic_pair_overridden("w:CT_RPr/w:otherRPr", from, &[rule]));
     }
 
 }

@@ -1175,5 +1175,7 @@ paragraph-mark-only children.
 
 Both detach modes return `RequiredSkipMissing` when the caller's skip list
 omits any required name. Moves keep every child and therefore refuse a
-required-skip relation. Existing reflexive and automatic same-complex-type
-pairs have an empty required-skip list.
+required-skip relation. Detach reads the relation from source to destination;
+moves use the reverse trait bound. An explicit required-skip rule therefore
+also suppresses an automatically inferred reverse relation. Existing
+reflexive and other automatic same-complex-type pairs have an empty list.
