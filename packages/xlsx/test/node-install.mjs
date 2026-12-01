@@ -9,6 +9,33 @@ import { pipeline } from 'node:stream/promises';
 import { FormulaType, ModelContainer, ValueType, Workbook, stream } from '@ooxml-rs/xlsx/exceljs';
 import * as SheetJS from '@ooxml-rs/xlsx/sheetjs';
 
+// Unstored merge followers read as absent, but writes to them are refused.
+{
+  const workbook = new Workbook();
+  const worksheet = workbook.addWorksheet('Merged');
+  worksheet.getCell('A1').value = 'Anchor';
+  worksheet.getCell('D4').value = true;
+  worksheet.mergeCellsWithoutStyle('A1:C1');
+  const input = new Uint8Array(await workbook.xlsx.writeBuffer());
+  const writeOptions = { bookType: 'xlsx', type: 'array' };
+
+  for (const dense of [false, true]) {
+    const loaded = SheetJS.read(input, { type: 'array', dense });
+    const merged = loaded.Sheets.Merged;
+    const cells = dense ? merged['!data'][0] : merged;
+    const follower = dense ? 1 : 'B1';
+    assert.equal(cells[follower], undefined);
+    assert.equal(Object.hasOwn(cells, follower), false);
+    assert.deepEqual(merged['!merges'].map(SheetJS.utils.encode_range), ['A1:C1']);
+    assert.deepEqual(new Uint8Array(SheetJS.write(loaded, writeOptions)), input);
+
+    cells[follower] = { t: 'n', v: 123 };
+    assert.throws(() => SheetJS.write(loaded, writeOptions), { code: 'UNSUPPORTED_CELL' });
+    delete cells[follower];
+    assert.deepEqual(new Uint8Array(SheetJS.write(loaded, writeOptions)), input);
+  }
+}
+
 const directory = fs.mkdtempSync(join(tmpdir(), 'ooxml-xlsx-test-'));
 try {
   const { XlsbSharedStrings, XlsxDocument, XlsxRowStream, XlsxZipReader, XlsxZipStream, encode_xlsx_row } = await import(new URL('../wasm/ooxml_xlsx_wasm.js',

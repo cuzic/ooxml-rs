@@ -580,8 +580,7 @@ function project(bytes, name, { sheetRows, dense, cellNF, cellText, cellDates, s
         if (!Object.hasOwn(object, key) && typeof key === 'string' && /^[A-Z]{1,3}[1-9][0-9]{0,6}$/.test(key)) {
           const [, row, column] = address(key);
           if (reference && rangeContains(reference, row, column) &&
-              (resultRanges.some((range) => rangeContains(range, row, column)) ||
-                merges.some((range) => rangeContains(range, row, column)))) {
+              resultRanges.some((range) => rangeContains(range, row, column))) {
             throw unsupported(name, key);
           }
         }
