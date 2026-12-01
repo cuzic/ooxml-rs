@@ -1103,7 +1103,7 @@ proptest! {
     #[test]
     fn sequential_equals_shadow(case in case_s()) {
         let mut tally = Tally::default();
-        drive(&case, &mut tally, &mut FaultQueue::new()).finish();
+        drive(&case, &mut tally, &mut FaultQueue::new()).finish_live();
     }
 }
 

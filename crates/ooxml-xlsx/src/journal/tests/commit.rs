@@ -611,3 +611,25 @@ fn save_cost_against_sequential_to_bytes() {
         );
     }
 }
+
+// ---- J1g: oracle 1 saves the Journal that went through faults (PR 206 m4) ----
+
+/// `finish_live` saves the Journal under test itself; a Journal that diverged
+/// from the sequential side (an op only it saw) is caught there.
+#[test]
+fn finish_live_catches_a_journal_that_diverged() {
+    let ok = std::panic::catch_unwind(|| {
+        let mut p = Pair::new(&oracle());
+        p.step(num("A1", 5.0)).unwrap();
+        p.finish_live();
+    });
+    assert!(ok.is_ok(), "the live Journal saves what a replay saves");
+    let bad = std::panic::catch_unwind(|| {
+        let mut p = Pair::new(&oracle());
+        p.step(num("A1", 5.0)).unwrap();
+        // an op the sequential side never saw
+        p.j.append(Api::Native, num("A2", 9.0)).unwrap();
+        p.finish_live();
+    });
+    assert!(bad.is_err(), "a diverged Journal passed oracle 1");
+}

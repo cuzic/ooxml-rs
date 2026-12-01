@@ -494,6 +494,20 @@ impl Pair {
         }
     }
 
+    /// [`Pair::finish`], then the Journal under test itself saves (J1g, PR 206
+    /// m4): a Journal that went through injected faults and the recoveries
+    /// that followed saves exactly what a fresh replay of the accepted ops
+    /// saves, so it meets every predicate that replay met. The Journal is
+    /// reset by the save.
+    pub(crate) fn finish_live(&mut self) -> Outputs {
+        let outs = self.finish();
+        let live = journal_save(&mut self.j);
+        if Some(&live) != outs.journal.as_ref() {
+            panic!("the live Journal's save differs from a fresh replay of the accepted ops\nops: {:#?}", self.applied);
+        }
+        outs
+    }
+
     /// P(sequential) == P(shadow), then oracle 1's validity predicates (iv)
     /// on each side's save against the Base.
     pub(crate) fn finish(&mut self) -> Outputs {
