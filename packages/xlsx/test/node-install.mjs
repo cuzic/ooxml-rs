@@ -6750,6 +6750,53 @@ try {
       }
     }
 
+    // Saved comments and links on visible cells outside !ref are read-only.
+    const withMetadata = SheetJS.utils.aoa_to_sheet([[1, 2], [3, 4]]);
+    const target = 'https://example.com/original';
+    SheetJS.utils.cell_add_comment(withMetadata.B2, 'Original note', 'Author');
+    SheetJS.utils.cell_set_hyperlink(withMetadata.B2, target, 'Original tooltip');
+    const metadataBase = SheetJS.write(SheetJS.utils.book_new(withMetadata, 'S'), writeOptions);
+    const metadataArchive = SheetJS.CFB.read(new Uint8Array(metadataBase), { type: 'array' });
+    const metadataPart = '/xl/worksheets/sheet1.xml';
+    const metadataXml = Buffer.from(SheetJS.CFB.find(metadataArchive, metadataPart).content).toString();
+    assert.match(metadataXml, /<dimension ref="A1:B2"\/>/);
+    assert.ok(SheetJS.CFB.utils.cfb_del(metadataArchive, metadataPart));
+    SheetJS.CFB.utils.cfb_add(metadataArchive, metadataPart.slice(1),
+      Buffer.from(metadataXml.replace('<dimension ref="A1:B2"/>', smaller)));
+    const metadataBytes = Uint8Array.from(SheetJS.CFB.write(metadataArchive, { type: 'array', fileType: 'zip' }));
+
+    for (const dense of [false, true]) {
+      const loaded = SheetJS.read(metadataBytes, { dense });
+      assert.equal(loaded.Sheets.S['!ref'], 'A1:A2');
+      const cell = readCell(loaded.Sheets.S, 'B2', dense);
+      assert.equal(cell.v, 4);
+      const { c: comments, l: link } = cell;
+      assert.deepEqual(comments.map(({ a, t }) => [a, t]), [['Author', 'Original note']]);
+      assert.deepEqual(link, { ref: 'B2', Target: target, Tooltip: 'Original tooltip' });
+      const assertUnchanged = () => assert.deepEqual(new Uint8Array(SheetJS.write(loaded, writeOptions)), metadataBytes);
+      const assertEditRefused = () => assert.throws(() => SheetJS.write(loaded, writeOptions),
+        { code: 'UNSUPPORTED_RANGE', message: /S!B2/ });
+      assertUnchanged();
+
+      comments[0].t = 'Changed note';
+      assertEditRefused();
+      comments[0].t = 'Original note';
+      assertUnchanged();
+      delete cell.c;
+      assertEditRefused();
+      cell.c = comments;
+      assertUnchanged();
+
+      link.Target = 'https://example.com/changed';
+      assertEditRefused();
+      link.Target = target;
+      assertUnchanged();
+      delete cell.l;
+      assertEditRefused();
+      cell.l = link;
+      assertUnchanged();
+    }
+
     // A write option cannot convert dates that were newly exposed for reading only.
     const dateBytes = dimensionBook(smaller, false, '<c r="E2" t="d"><v>2025-02-03T00:00:00Z</v></c>');
     for (const dense of [false, true]) {

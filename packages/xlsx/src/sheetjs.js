@@ -1229,7 +1229,7 @@ function pending(name, { sheet, base, reference, fullReference, ranges, grid, or
     rangeContains(editReference, row, column) && rangeContains(original, row, column);
   const checkEditRange = (key, row, column) => {
     if (!inEditRange(row, column)) {
-      throw failure('UNSUPPORTED_RANGE', `${name}!${key} is outside the original !ref`);
+      throw failure('UNSUPPORTED_RANGE', `${name}!${key} is outside the editable range`);
     }
   };
   const layoutChanges = layoutEdits(sheet, layout);

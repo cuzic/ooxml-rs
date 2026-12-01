@@ -157,8 +157,10 @@ the worksheet and formula metadata for JS projections. Formula-census
 uncertainty that Rust only identifies at workbook scope makes classification
 fail closed at that scope. The no-op adapter save still preserves the input.
 
-The SheetJS XLSX reader exposes stored cells outside an undersized
-dimension and derives the displayed range when the dimension is absent.
+The implementation proposed in PR #210 exposes stored XLSX cells outside
+an undersized dimension and derives the displayed range when the dimension
+is absent. This updates the first-milestone read projection described
+in the Decision and is pending confirmation for the compatibility profile.
 The write path keeps the former edit bounds, including the original
 declared extent and the range previously visible under a row limit.
 A missing dimension still blocks default cell edits. The explicit
