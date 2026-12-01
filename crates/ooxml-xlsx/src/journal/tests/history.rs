@@ -19,6 +19,10 @@ use super::allowed::{BaseScan, expected, locality, scan_base};
 use super::fixtures::{group_workbook, oracle_workbook, out_of_order_dependent_workbook};
 use super::*;
 use crate::journal::commit::SaveMutant;
+use crate::journal::op::{ColCall, RowCall};
+use super::barrier::{add_dxf, autofilter, cf, greater_than, link, merge, merge_clearing, remove_autofilter, remove_link, remove_validation, unmerge, validation};
+use crate::journal::op::CfMode;
+use crate::{Link, Validation};
 
 // ---- fixtures ----
 
@@ -198,6 +202,12 @@ enum FOp {
         rt: Option<u8>,
     },
     Write(Vec<(u8, WLit)>),
+    /// A row property (`Sheet1`): row, property, value selector.
+    Row(u8, u8, u8),
+    /// A column property over `first..first + len`: property, value selector.
+    Cols(u8, u8, u8, u8),
+    /// A barrier op (never noise): kind, range selector, selector.
+    Barrier(u8, u8, u8),
 }
 
 #[derive(Clone, Debug)]
@@ -331,8 +341,46 @@ fn block(c: &NCell, kind: u8, a: u8, base_s: Option<u32>) -> Vec<OpInput> {
     ops.into_iter().map(|call| cell(c.sheet, c.a1, call)).collect()
 }
 
+const RANGES: [&str; 8] = ["E1:F1", "E2:F3", "D7:E8", "A1:A3", "C1:C2", "B2:C3", "G1", "A8:B8"];
+
+/// A barrier op of F, and the cells it touches as noise must see them (a
+/// merge's range, a hyperlink's text anchor): no noise on them after it.
+fn barrier_op(kind: u8, r: u8, v: u8) -> (OpInput, Vec<String>) {
+    let range = RANGES[r as usize % RANGES.len()];
+    let cells = |text: &str| -> Vec<String> {
+        let Ok(r) = crate::CellRange::parse(text) else { return Vec::new() };
+        (r.first.row..=r.last.row)
+            .flat_map(|row| (r.first.col..=r.last.col).map(move |col| CellIndex { row, col }.to_string()))
+            .collect()
+    };
+    match kind % 11 {
+        0 => (merge(range), cells(range)),
+        1 => (merge_clearing(range), cells(range)),
+        2 => (unmerge(range), cells(range)),
+        3 => {
+            let text = v.is_multiple_of(2).then_some("go");
+            let l = if v.is_multiple_of(3) { Link::Location("Sheet2!A1".into()) } else { Link::Url("https://example.com/a".into()) };
+            let anchor = cells(range).into_iter().take(usize::from(text.is_some())).collect();
+            (link(range, l, text), anchor)
+        }
+        4 => (remove_link(range), Vec::new()),
+        5 => {
+            let val = if v.is_multiple_of(2) { Validation::list(&["a", "b"]) } else { Validation::custom("A1>0") };
+            (validation(range, val), Vec::new())
+        }
+        6 => (remove_validation(range), Vec::new()),
+        7 => {
+            let mode = [CfMode::Add, CfMode::First, CfMode::Append][usize::from(v % 3)];
+            (cf(range, greater_than(None), mode), Vec::new())
+        }
+        8 => (autofilter(range), Vec::new()),
+        9 => (remove_autofilter(), Vec::new()),
+        _ => (add_dxf(v.is_multiple_of(2)), Vec::new()),
+    }
+}
+
 /// One F op: the cells it touches, its items, and a round trip after it.
-type FPlan = (Vec<&'static str>, Vec<It>, Option<(usize, String, u8)>);
+type FPlan = (Vec<String>, Vec<It>, Option<(usize, String, u8)>);
 
 fn plan(case: &Case, scan: &BaseScan) -> Plan {
     let base = case.fx.bytes();
@@ -359,7 +407,31 @@ fn plan(case: &Case, scan: &BaseScan) -> Plan {
                 {
                     rt_item = Some((0, a1.to_owned(), *k));
                 }
-                f_ops.push((vec![a1], items, rt_item));
+                f_ops.push((vec![a1.to_owned()], items, rt_item));
+            }
+            FOp::Row(row, kind, v) => {
+                let call = match kind % 3 {
+                    0 => RowCall::Height(10.0 + f64::from(*v % 30)),
+                    1 => RowCall::Hidden(v % 2 == 0),
+                    _ => RowCall::Outline(1 + v % 3),
+                };
+                let op = OpInput { sheet: 0, kind: OpKind::Row { row: u32::from(row % 9), call } };
+                f_ops.push((Vec::new(), vec![It::F(i, op)], None));
+            }
+            FOp::Cols(first, len, kind, v) => {
+                let first = u32::from(first % 6);
+                let last = first + u32::from(len % 3);
+                let call = match kind % 3 {
+                    0 => ColCall::Width(8.0 + f64::from(*v % 20)),
+                    1 => ColCall::Hidden(v % 2 == 0),
+                    _ => ColCall::Outline(1 + v % 3),
+                };
+                let op = OpInput { sheet: 0, kind: OpKind::Cols { first, last, call } };
+                f_ops.push((Vec::new(), vec![It::F(i, op)], None));
+            }
+            FOp::Barrier(kind, r, v) => {
+                let (op, touched) = barrier_op(*kind, *r, *v);
+                f_ops.push((touched, vec![It::F(i, op)], None));
             }
             FOp::Write(cells) => {
                 let mut at_: Vec<&'static str> = Vec::new();
@@ -382,7 +454,7 @@ fn plan(case: &Case, scan: &BaseScan) -> Plan {
                     }
                 }
                 items.push(It::F(i, write_cells(&list)));
-                f_ops.push((at_, items, None));
+                f_ops.push((at_.iter().map(|a| (*a).to_owned()).collect(), items, None));
             }
         }
     }
@@ -395,7 +467,7 @@ fn plan(case: &Case, scan: &BaseScan) -> Plan {
         case.fx.table()
     };
     let touched = |a1: &str, sheet: usize| -> Option<usize> {
-        (sheet == 0).then(|| f_ops.iter().position(|(t, ..)| t.contains(&a1))).flatten()
+        (sheet == 0).then(|| f_ops.iter().position(|(t, ..)| t.iter().any(|x| x == a1))).flatten()
     };
     let mut blocks: Vec<(usize, Vec<OpInput>)> = Vec::new();
     for g in &case.noise {
@@ -509,6 +581,8 @@ struct Stats {
     noise_ops: u32,
     round_trips: u32,
     f_refused: u32,
+    /// Accepted row, column and barrier ops of F.
+    prop_ok: u32,
 }
 
 /// Runs F and L and checks oracle 11 (and oracle 4 for variants 1-3).
@@ -535,7 +609,8 @@ fn run_plan(p: &Plan, m: Option<SaveMutant>) -> Result<Stats, String> {
         };
         for (name, o, all) in [("F", &fo, false), ("L", &lo, true)] {
             let ops = ops_of(all);
-            let exp = expected(&scan, &ops.iter().collect::<Vec<_>>());
+            let mut wb = Workbook::from_bytes(p.base.clone()).map_err(|e| format!("base: {e:?}"))?;
+            let exp = expected(&mut wb, &scan, &ops.iter().collect::<Vec<_>>());
             locality(&p.base, &o.bytes, &o.changed, &exp).map_err(|e| format!("oracle 4 on {name}: {e}"))?;
         }
     }
@@ -547,7 +622,14 @@ fn run_plan(p: &Plan, m: Option<SaveMutant>) -> Result<Stats, String> {
     if strict && fo.bytes != lo.bytes {
         return Err(format!("outputs differ in bytes (P equal): {}", byte_diff(&fo.bytes, &lo.bytes)));
     }
+    let prop_ok = p
+        .items
+        .iter()
+        .filter(|it| matches!(it, It::F(i, op) if fo.f_results[*i].is_none()
+            && matches!(op.kind, OpKind::Row { .. } | OpKind::Cols { .. } | OpKind::Barrier { .. })))
+        .count();
     Ok(Stats {
+        prop_ok: u32::try_from(prop_ok).unwrap_or(u32::MAX),
         noise_ops: lo.noise_ops,
         round_trips: lo.round_trips,
         f_refused: u32::try_from(fo.f_results.iter().flatten().count()).unwrap_or(u32::MAX),
@@ -615,6 +697,9 @@ fn fop_s() -> impl Strategy<Value = FOp> {
         6 => (any::<u8>(), fcall_s(), prop::option::of(0u8..36))
             .prop_map(|(pos, call, rt)| FOp::Single { pos, call, rt }),
         1 => prop::collection::vec((any::<u8>(), wlit_s()), 1..=3).prop_map(FOp::Write),
+        1 => (any::<u8>(), any::<u8>(), any::<u8>()).prop_map(|(a, b, c)| FOp::Row(a, b, c)),
+        1 => (any::<u8>(), any::<u8>(), any::<u8>(), any::<u8>()).prop_map(|(a, b, c, d)| FOp::Cols(a, b, c, d)),
+        2 => (any::<u8>(), any::<u8>(), any::<u8>()).prop_map(|(a, b, c)| FOp::Barrier(a, b, c)),
     ]
 }
 
@@ -753,17 +838,31 @@ fn edit_part(bytes: &[u8], name: &str, from: &str, to: &str) -> Vec<u8> {
     out.finish().unwrap().into_inner()
 }
 
-/// Base, the Journal's output after `D3 = 9`, its changed set and what the op expects.
+/// The Journal's output after `ops` on `base`, the changed set and what the ops expect.
+fn journal_output(base: &[u8], ops: &[OpInput]) -> D3 {
+    let mut j = Journal::open(base.to_vec()).unwrap();
+    for op in ops {
+        j.append(Api::Native, op.clone()).unwrap_or_else(|e| panic!("{op:?}: {e:?}"));
+    }
+    let changed = j
+        .tracked_differs()
+        .into_iter()
+        .filter(|(_, d)| *d)
+        .map(|(k, _)| {
+            let (sheet, at) = index_of_key(&j, &k);
+            (sheet, at.to_string())
+        })
+        .collect();
+    let out = j.save().unwrap();
+    let mut wb = Workbook::from_bytes(base.to_vec()).unwrap();
+    let exp = expected(&mut wb, &scan_base(base), &ops.iter().collect::<Vec<_>>());
+    (base.to_vec(), out, changed, exp)
+}
+
 type D3 = (Vec<u8>, Vec<u8>, Vec<(usize, String)>, super::allowed::Expected);
 
 fn d3_output() -> D3 {
-    let base = oracle_base();
-    let mut j = Journal::open(base.clone()).unwrap();
-    let op = num("D3", 9.0);
-    j.append(Api::Native, op.clone()).unwrap();
-    let out = j.save().unwrap();
-    let exp = expected(&scan_base(&base), &[&op]);
-    (base, out, vec![(0, "D3".to_owned())], exp)
+    journal_output(&oracle_base(), &[num("D3", 9.0)])
 }
 
 #[test]
@@ -772,12 +871,55 @@ fn locality_accepts_the_journals_own_output() {
     locality(&base, &out, &changed, &exp).expect("D3, its row, the strips and the registries");
 }
 
+/// Row, column and barrier ops: the Journal's own output is inside oracle 4's
+/// rows (round 2, M1).
+#[test]
+fn locality_accepts_row_column_and_barrier_ops() {
+    use super::barrier::*;
+    let one = |name: &str, base: Vec<u8>, ops: Vec<OpInput>| {
+        let (base, out, changed, exp) = journal_output(&base, &ops);
+        locality(&base, &out, &changed, &exp).unwrap_or_else(|e| panic!("{name}: {e}"));
+    };
+    let o = oracle_base();
+    one("merge", o.clone(), vec![merge("E1:F1")]);
+    one("merge_clearing", o.clone(), vec![merge_clearing("A1:A3")]);
+    one("unmerge", o.clone(), vec![unmerge("B4:C4")]);
+    one("cf", o.clone(), vec![cf("A1:A3", greater_than(None), CfMode::Add)]);
+    one("cf first", o.clone(), vec![cf("A1:A3", greater_than(None), CfMode::Add), cf("A1:A3", greater_than(None), CfMode::First)]);
+    one("validation", o.clone(), vec![validation("A1:A3", Validation::list(&["a", "b"]))]);
+    one("hyperlink", o.clone(), vec![link("E1", Link::Url("https://example.com/a".into()), None)]);
+    one("hyperlink text", o.clone(), vec![link("D10", Link::Url("https://example.com/a".into()), Some("go"))]);
+    one("remove hyperlink", o.clone(), vec![link("E1", Link::Url("https://example.com/a".into()), None), remove_link("E1")]);
+    one("autofilter", o.clone(), vec![autofilter("A1:C5"), remove_autofilter()]);
+    one("dxf", o.clone(), vec![add_dxf(true)]);
+    one(
+        "row",
+        o.clone(),
+        vec![OpInput { sheet: 0, kind: OpKind::Row { row: 1, call: RowCall::Height(30.0) } }],
+    );
+    one(
+        "row outline",
+        o.clone(),
+        vec![OpInput { sheet: 0, kind: OpKind::Row { row: 8, call: RowCall::Outline(2) } }],
+    );
+    one(
+        "cols",
+        o.clone(),
+        vec![OpInput { sheet: 0, kind: OpKind::Cols { first: 4, last: 4, call: ColCall::Width(20.0) } }],
+    );
+    one(
+        "cols outline",
+        o,
+        vec![OpInput { sheet: 0, kind: OpKind::Cols { first: 1, last: 2, call: ColCall::Outline(1) } }],
+    );
+}
+
 #[test]
 fn locality_rejects_hand_edited_outputs() {
     let (base, out, changed, exp) = d3_output();
     let s1 = "xl/worksheets/sheet1.xml";
     let s2 = "xl/worksheets/sheet2.xml";
-    let cases: [(&str, Vec<u8>); 6] = [
+    let cases: [(&str, Vec<u8>); 8] = [
         // an unrelated Base formula rewritten (not a strip)
         ("A5 formula text", edit_part(&out, s1, "<f>1+1</f><v>2</v>", "<f>1+5</f><v>6</v>")),
         // `A1` is a formula cell on Sheet2 only: Sheet1!A1 may not change
@@ -794,6 +936,10 @@ fn locality_rejects_hand_edited_outputs() {
             edit_part(&out, s1, r#"<row r="6" s="2" customFormat="1"/>"#, r#"<row r="6"/>"#),
         ),
         ("dimension", edit_part(&out, s1, r#"<dimension ref="A1:D5"/>"#, r#"<dimension ref="A1:Z99"/>"#)),
+        // m1: the cache of a formula nothing written reaches is dropped
+        ("cache dropped on a non-dependent", edit_part(&out, s1, "<f>1+1</f><v>2</v>", "<f>1+1</f>")),
+        // an unrelated element no op touches
+        ("sheetFormatPr", edit_part(&out, s1, r#"<sheetFormatPr defaultRowHeight="15"/>"#, r#"<sheetFormatPr defaultRowHeight="16"/>"#)),
     ];
     for (name, bad) in &cases {
         assert!(locality(&base, bad, &changed, &exp).is_err(), "{name} passed oracle 4");
@@ -801,12 +947,45 @@ fn locality_rejects_hand_edited_outputs() {
     // a stray changed cell: the changed set must lie in what the ops name
     let stray = vec![(0, "D3".to_owned()), (0, "A5".to_owned())];
     assert!(locality(&base, &out, &stray, &exp).is_err(), "a changed set wider than the ops");
-    // a cache strip passes with a write, and not without one
-    let stripped = edit_part(&out, s1, "<f>1+1</f><v>2</v>", "<f>1+1</f>");
-    let stripped = edit_part(&stripped, s1, r#"<c r="A5">"#, r#"<c r="A5" t="n">"#);
-    locality(&base, &stripped, &changed, &exp).expect("a strip of a formula cell is allowed");
-    let none = super::allowed::Expected { named: exp.named.clone(), writes_content: false };
-    assert!(locality(&base, &stripped, &changed, &none).is_err(), "strips need a write");
+}
+
+/// m1: a strip is allowed on a dependent of a written cell, and a cache may
+/// not appear where the Base had none.
+#[test]
+fn locality_judges_strips_by_the_dependents_of_the_written_cells() {
+    let (base, out, changed, exp) = journal_output(&oracle_base(), &[num("A1", 9.0)]);
+    locality(&base, &out, &changed, &exp).expect("C1 and C2 depend on A1");
+    let s1 = "xl/worksheets/sheet1.xml";
+    // a dependent that kept its cache is also fine (the sequential side's strip is a subset)
+    let kept = edit_part(&out, s1, "<f>A1*2</f>", "<f>A1*2</f><v>2</v>");
+    let _ = kept;
+    // an added cache: the Base's `C1` has none here, so the output may not gain one
+    let no_cache_base = edit_part(&base, s1, "<f>A1*2</f><v>2</v>", "<f>A1*2</f>");
+    let (base2, out2, changed2, exp2) = journal_output(&no_cache_base, &[num("A1", 9.0)]);
+    locality(&base2, &out2, &changed2, &exp2).expect("nothing to strip");
+    let added = edit_part(&out2, s1, "<f>A1*2</f>", "<f>A1*2</f><v>18</v>");
+    assert!(locality(&base2, &added, &changed2, &exp2).is_err(), "an added cache passed oracle 4");
+    // a cache that is not stripped but changed
+    let changed_v = edit_part(&base, s1, r#"<c r="C2"><f>SUM(A1:A3)</f><v>6</v>"#, r#"<c r="C2"><f>SUM(A1:A3)</f><v>7</v>"#);
+    assert!(locality(&base, &changed_v, &changed, &exp).is_err(), "a changed cache passed oracle 4");
+}
+
+/// m1 / M1: a merge's output with one unrelated attribute changed fails.
+#[test]
+fn locality_rejects_a_merge_with_an_unrelated_change() {
+    use super::barrier::merge;
+    let (base, out, changed, exp) = journal_output(&oracle_base(), &[merge("E1:F1")]);
+    locality(&base, &out, &changed, &exp).expect("the merge itself");
+    let s1 = "xl/worksheets/sheet1.xml";
+    for (name, bad) in [
+        ("sheetFormatPr", edit_part(&out, s1, r#"<sheetFormatPr defaultRowHeight="15"/>"#, r#"<sheetFormatPr defaultRowHeight="15" x="1"/>"#)),
+        ("a cols width", edit_part(&out, s1, r#"width="10""#, r#"width="11""#)),
+        ("a row", edit_part(&out, s1, r#"<row r="2">"#, r#"<row r="2" ht="20" customHeight="1">"#)),
+        ("a cell", edit_part(&out, s1, r#"<c r="A1"><v>1</v></c>"#, r#"<c r="A1"><v>2</v></c>"#)),
+        ("mergeCell text", edit_part(&out, s1, r#"<mergeCell ref="B4:C4"/>"#, r#"<mergeCell ref="B4:C5"/>"#)),
+    ] {
+        assert!(locality(&base, &bad, &changed, &exp).is_err(), "{name} passed oracle 4 after a merge");
+    }
 }
 
 #[test]
@@ -821,11 +1000,13 @@ fn the_generator_exercises_noise_round_trips_and_every_variant() {
         st.noise_ops += r.noise_ops;
         st.round_trips += r.round_trips;
         st.f_refused += r.f_refused;
+        st.prop_ok += r.prop_ok;
         by_variant[case.variant as usize] += 1;
     }
     println!("{st:?} {by_variant:?}");
     assert!(st.noise_ops > 500, "{st:?}");
     assert!(st.round_trips > 10, "{st:?}");
     assert!(st.f_refused > 0, "{st:?}");
+    assert!(st.prop_ok > 100, "row, column and barrier ops reach F: {st:?}");
     assert!(by_variant[1..].iter().all(|n| *n > 10), "{by_variant:?}");
 }

@@ -11,6 +11,7 @@ use std::io::{Cursor, Read};
 use ooxml_core::{QName, RawNode, XmlDocument};
 
 use crate::journal::op::{OpInput, OpKind};
+use crate::workbook::Workbook;
 use crate::reference::CellIndex;
 
 #[path = "../../../tests/common/p4.rs"]
@@ -87,6 +88,8 @@ pub(crate) struct BaseScan {
     pub(crate) ranges: Vec<(usize, CellIndex, CellIndex)>,
     /// `c/@s` by (sheet index, A1) for cells that carry one.
     pub(crate) s: HashMap<(usize, String), u32>,
+    /// The number of worksheets.
+    pub(crate) sheets: usize,
     /// Each sheet's `dimension` range.
     pub(crate) dimension: HashMap<usize, (CellIndex, CellIndex)>,
 }
@@ -117,6 +120,7 @@ pub(crate) fn scan_base(base: &[u8]) -> BaseScan {
             continue;
         };
         let sheet = n - 1;
+        out.sheets = out.sheets.max(n);
         let doc = XmlDocument::parse(&body).expect("a worksheet");
         if let Some(d) = doc.root().elements().find(|e| e.name().local() == "dimension")
             && let Some(r) = attr(d, "ref").and_then(parse_range)
@@ -150,17 +154,41 @@ pub(crate) fn scan_base(base: &[u8]) -> BaseScan {
 /// What the case's ops allow (computed from the op list, not from the Journal).
 #[derive(Debug, Default)]
 pub(crate) struct Expected {
-    /// Every cell an op names, by (sheet, A1), plus the cells of a formula
-    /// group a named cell belongs to (a hand-off rewrites the group).
+    /// Every cell an op names (a barrier op's targets included), by (sheet,
+    /// A1), plus the cells of a formula group a named cell belongs to (a
+    /// hand-off rewrites the group).
     pub(crate) named: Vec<(usize, String)>,
-    /// Some op writes a cell: R3 may strip caches.
-    pub(crate) writes_content: bool,
+    /// R3's strip set, computed on the Base: the transitive dependents of the
+    /// cells ops write, and the named cells themselves.
+    pub(crate) strippable: Vec<(usize, String)>,
+    /// The 1-based rows row-property ops name (`Sheet1`).
+    pub(crate) rows: Vec<u32>,
+    /// The sheet-level elements row, column and barrier ops are entitled to
+    /// change on `Sheet1`, and the registry parts' (`dxfs`).
+    pub(crate) extra: Vec<Allowed>,
 }
 
-/// The cells `ops` name, with the Base's formula groups they touch.
-pub(crate) fn expected(base: &BaseScan, ops: &[&OpInput]) -> Expected {
+/// An element's row for the ops that only add (`Create`), only remove
+/// (`Remove`) or both (`Subtree`).
+fn add_remove(path: &'static str, add: bool, remove: bool) -> Option<Allowed> {
+    let kind = match (add, remove) {
+        (false, false) => return None,
+        (true, false) => Kind::Create,
+        (false, true) => Kind::Remove,
+        (true, true) => Kind::Subtree,
+    };
+    Some(Allowed { part: Part::Sheet, path, kind, only: &[] })
+}
+
+const FILTER_DB: &[(&str, p4::Val)] = &[("name", p4::Val::Is("_xlnm._FilterDatabase")), ("localSheetId", p4::Val::ThisSheet)];
+
+/// The cells `ops` name and the rows they are entitled to, from the ops
+/// alone and the Base's formulas (`wb`, opened from the Base).
+pub(crate) fn expected(wb: &mut Workbook, base: &BaseScan, ops: &[&OpInput]) -> Expected {
+    use crate::journal::op::BarrierCall as B;
     let mut e = Expected::default();
-    let mut add = |sheet: usize, at: CellIndex| {
+    let mut seeds: Vec<(usize, CellIndex)> = Vec::new();
+    let add = |e: &mut Expected, sheet: usize, at: CellIndex| {
         let a1 = at.to_string();
         if !e.named.contains(&(sheet, a1.clone())) {
             e.named.push((sheet, a1));
@@ -178,27 +206,157 @@ pub(crate) fn expected(base: &BaseScan, ops: &[&OpInput]) -> Expected {
             }
         }
     };
+    // which elements of Sheet1 each kind of barrier op reaches
+    let (mut merge_add, mut merge_rm, mut link_add, mut link_rm) = (false, false, false, false);
+    let (mut dv_add, mut dv_rm, mut cf, mut af_set, mut af_rm, mut dxf) = (false, false, false, false, false, false);
+    let (mut cols, mut outline) = (false, false);
     for op in ops {
         match &op.kind {
-            OpKind::Cell { at, .. } => add(op.sheet, *at),
+            OpKind::Cell { at, call } => {
+                add(&mut e, op.sheet, *at);
+                // an op that is not a content write may still seed R3 when styles matter
+                let _ = call;
+                seeds.push((op.sheet, *at));
+            }
             OpKind::WriteCells(cells) => {
                 for (at, _) in cells {
-                    add(op.sheet, *at);
+                    add(&mut e, op.sheet, *at);
+                    seeds.push((op.sheet, *at));
                 }
             }
-            _ => {}
+            OpKind::Row { row, call } => {
+                assert_eq!(op.sheet, 0, "oracle 4 allows row ops on Sheet1 only");
+                e.rows.push(row + 1);
+                outline |= matches!(call, crate::journal::op::RowCall::Outline(_));
+            }
+            OpKind::Cols { call, .. } => {
+                assert_eq!(op.sheet, 0, "oracle 4 allows column ops on Sheet1 only");
+                cols = true;
+                outline |= matches!(call, crate::journal::op::ColCall::Outline(_));
+            }
+            OpKind::Barrier { range, call } => {
+                if !call.workbook_scoped() {
+                    assert_eq!(op.sheet, 0, "oracle 4 allows barrier ops on Sheet1 only");
+                }
+                let parsed = range.as_deref().and_then(|t| crate::CellRange::parse(t).ok());
+                match call {
+                    B::Merge => merge_add = true,
+                    B::MergeClearing => {
+                        merge_add = true;
+                        if let Some(r) = parsed {
+                            for row in r.first.row..=r.last.row {
+                                for col in r.first.col..=r.last.col {
+                                    let at = CellIndex { row, col };
+                                    if at != r.first {
+                                        add(&mut e, op.sheet, at);
+                                        seeds.push((op.sheet, at));
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    B::Unmerge => merge_rm = true,
+                    B::SetHyperlink(_, opts) => {
+                        link_add = true;
+                        if opts.text.is_some()
+                            && let Some(r) = parsed
+                        {
+                            add(&mut e, op.sheet, r.first);
+                            seeds.push((op.sheet, r.first));
+                        }
+                    }
+                    B::RemoveHyperlink => link_rm = true,
+                    B::AddValidation(_) => dv_add = true,
+                    B::RemoveValidation => dv_rm = true,
+                    B::AddConditionalFormat(..) => cf = true,
+                    B::SetAutofilter => af_set = true,
+                    B::RemoveAutofilter => af_rm = true,
+                    B::AddDxf(_) => dxf = true,
+                }
+            }
         }
     }
-    // content and style writes both seed R3
-    e.writes_content = !ops.is_empty();
+    // R3's strip set: the dependents of every cell an op writes, on the Base
+    let names: Vec<String> = wb.sheet_names().map(str::to_owned).collect();
+    e.strippable = e.named.clone();
+    let mut deps = Vec::new();
+    for (sheet, at) in &seeds {
+        for (name, at) in wb.dependents(&names[*sheet], *at).unwrap_or_default() {
+            if let Some(i) = names.iter().position(|n| *n == name) {
+                deps.push((i, at.to_string()));
+            }
+        }
+    }
+    for d in deps {
+        if !e.strippable.contains(&d) {
+            e.strippable.push(d);
+        }
+    }
+    // sheet-level rows
+    let sheet = |path, kind| Allowed { part: Part::Sheet, path, kind, only: &[] };
+    let mut x: Vec<Allowed> = Vec::new();
+    if merge_add || merge_rm {
+        x.push(sheet("mergeCells", Kind::Container));
+        x.extend(add_remove("mergeCells/mergeCell", merge_add, merge_rm));
+    }
+    if link_add || link_rm {
+        x.extend(add_remove("hyperlinks", link_add, link_rm));
+        x.extend(add_remove("hyperlinks/hyperlink", link_add, link_rm));
+        if link_add {
+            x.push(Allowed { part: Part::SheetRels, path: "Relationship", kind: Kind::Create, only: &[] });
+        }
+    }
+    if dv_add || dv_rm {
+        if dv_rm {
+            x.push(sheet("dataValidations", Kind::Subtree));
+        } else {
+            x.push(sheet("dataValidations", Kind::Create));
+            x.push(sheet("dataValidations", Kind::EditAttrs(&["count"])));
+            x.push(sheet("dataValidations/dataValidation", Kind::Create));
+        }
+    }
+    if cf {
+        // a new block, a rule appended to a block, or priorities shifted in the others
+        x.push(sheet("conditionalFormatting", Kind::Subtree));
+    }
+    if af_set || af_rm {
+        if af_set && af_rm {
+            x.push(sheet("autoFilter", Kind::Subtree));
+        } else if af_set {
+            x.push(sheet("autoFilter", Kind::EditAttrs(&["ref"])));
+            x.push(sheet("autoFilter", Kind::Create));
+        } else {
+            x.push(sheet("autoFilter", Kind::Remove));
+        }
+        x.push(sheet("sheetPr", Kind::EditAttrs(&["filterMode"])));
+    }
+    if af_set {
+        x.push(p4::workbook("definedNames", Kind::Container));
+        x.push(p4::workbook("definedNames/definedName", Kind::Create).only(FILTER_DB));
+        x.push(p4::workbook("definedNames/definedName", Kind::EditAttrs(&["hidden"])).only(FILTER_DB));
+        x.push(p4::workbook("definedNames/definedName", Kind::Content).only(FILTER_DB));
+    }
+    if cols {
+        x.push(sheet("cols", Kind::Subtree));
+    }
+    if outline {
+        x.push(sheet("sheetFormatPr", Kind::Create));
+        x.push(sheet("sheetFormatPr", Kind::EditAttrs(&["outlineLevelRow", "outlineLevelCol"])));
+    }
+    if dxf || cf {
+        // `dxfs` is append-only
+        x.push(named(STYLES, "dxfs", COUNT));
+        x.push(named(STYLES, "dxfs/dxf", Kind::Create));
+    }
+    e.extra = x;
     e
 }
 
 /// Oracle 4: `Ok` iff the diff of `out` against `base` lies in §9.1's rows.
 /// Per sheet: the `changed` cells (the Journal's changed set, which must lie
-/// in what the ops `expect`) may change and so may their rows; the Base's
-/// formula cells may only lose their cached result, and only if some op
-/// writes content; `dimension` is the Base's grown to the changed cells;
+/// in what the ops `expect`) may change and so may their rows; R3's strip set
+/// (the dependents of the written cells on the Base) may only lose its cached
+/// result; row, column and barrier ops add their elements; `dimension` is the Base's grown to the changed cells;
 /// everything else is byte-identical.
 pub(crate) fn locality(
     base: &[u8],
@@ -217,12 +375,16 @@ pub(crate) fn locality(
         let row = CellIndex::parse(a1).expect("an A1 ref").row + 1;
         cells.push(format!("{part}!#{row}"));
     }
-    if expect.writes_content {
-        for (sheet, a1) in &scan.strip_candidates {
+    for row in &expect.rows {
+        cells.push(format!("{}!#{row}", sheet_part(0)));
+    }
+    for (sheet, a1) in &expect.strippable {
+        if !changed.contains(&(*sheet, a1.clone())) {
             cells.push(format!("{}!~{a1}", sheet_part(*sheet)));
         }
     }
-    p4::check(base, out, &sheet_part(0), ROWS, &cells)?;
+    let rows: Vec<Allowed> = ROWS.iter().copied().chain(expect.extra.iter().copied()).collect();
+    p4::check(base, out, &sheet_part(0), &rows, &cells)?;
     // `dimension`: the Base's range grown to the changed cells
     for (sheet, (a, b)) in &scan.dimension {
         let text = String::from_utf8_lossy(&part(out, &sheet_part(*sheet))).into_owned();

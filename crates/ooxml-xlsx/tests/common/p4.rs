@@ -220,6 +220,24 @@ fn find_attr(tag: &str, name: &str) -> Option<usize> {
     None
 }
 
+/// The `~` cells of `doc` (by `r`): their text and whether they hold a cached result.
+fn strip_cells(doc: &XmlDocument, src: &str, rows: &[Allowed], cells: &[String], this_sheet: Option<&str>) -> BTreeMap<String, (String, bool)> {
+    let mut out = BTreeMap::new();
+    for r in rows.iter().filter(|r| matches!(r.kind, Kind::StripCells)) {
+        for n in selected(doc.root(), r, this_sheet) {
+            for c in n.elements().flat_map(|row| row.elements().filter(|e| e.name().local() == "c").collect::<Vec<_>>()) {
+                if let Some(v) = c.attr(ooxml_core::QName::new("", "r"))
+                    && cells.iter().any(|x| x.strip_prefix('~') == Some(v))
+                {
+                    let cached = c.elements().any(|e| matches!(e.name().local(), "v" | "is"));
+                    out.insert(v.to_owned(), (src[whole(c)].to_owned(), cached));
+                }
+            }
+        }
+    }
+    out
+}
+
 /// A cell's text without its cached result: no `v` or `is` child, no `t`.
 fn strip_cache(src: &str, c: &RawNode) -> String {
     let outer = whole(c);
@@ -296,6 +314,17 @@ fn judge(input: &str, output: &str, rows: &[Allowed], cells: &[String], this_she
                     }
                 }
             }
+        }
+    }
+    // StripCells: a cell either stays as it is or loses its cached result
+    // (never gains one, never gets another)
+    let (si, so) = (strip_cells(&din, input, rows, cells, this_sheet), strip_cells(&dout, output, rows, cells, this_sheet));
+    for (r, (text_out, cached_out)) in &so {
+        if let Some((text_in, _)) = si.get(r)
+            && text_in != text_out
+            && *cached_out
+        {
+            return Err(format!("cell {r} changed but still holds a cached result (only a strip is allowed): {text_in} -> {text_out}"));
         }
     }
     // Create / Remove: compare the elements' texts as multisets. An
