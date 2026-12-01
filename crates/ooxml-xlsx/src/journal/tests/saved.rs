@@ -309,6 +309,7 @@ fn p_cache_both_halves_and_the_flag() {
     );
     let mut r = rec(Who::Sequential);
     r.targets.insert((0, at("A1")));
+    r.content_written.insert((0, at("A1")));
     // ... but the flag is missing (a cache of a cell the side did not write went)
     let (bd, od) = docs(&ok);
     failure(p_cache(&bd, &od, &r), "fullCalcOnLoad");
@@ -499,4 +500,31 @@ fn the_predicates_are_not_vacuous_on_the_sequential_side() {
     let d = Doc::of(&out.seq);
     assert!(d.full_calc_on_load());
     assert_eq!(d.cache_of((0, at("C1"))), None);
+}
+
+#[test]
+fn fixed_55_an_input_rewritten_with_its_value_then_the_dependent_rewritten() {
+    // the flag is decided per call: `A3` (same value) strips `C2`'s cache
+    // while `C2` is not written by that call; a later write of `C2`'s own
+    // text does not take the flag back (found by the generator)
+    let mut p = Pair::new(&base());
+    p.step(num("A3", 3.0)).unwrap();
+    p.step(formula("C2", "SUM(A1:A3)")).unwrap();
+    let out = p.finish();
+    assert!(Doc::of(&out.seq).full_calc_on_load());
+}
+
+#[test]
+fn fixed_54_a_style_write_does_not_make_a_cell_written_for_the_flag() {
+    // `C2 = SUM(A1:A3)`: a number format on it (a style write: not "written"
+    // in the flag's sense), then `A3` changed strips its cache, which sets
+    // `fullCalcOnLoad` although `C2` is a target of the log (found by the
+    // generator, regression seed in proptest-regressions)
+    let mut p = Pair::new(&base());
+    p.step(c1("C2", CellCall::NumFormat("0.00".into())))
+        .unwrap();
+    p.step(c1("A3", CellCall::String("y".into()))).unwrap();
+    let out = p.finish();
+    assert!(Doc::of(&out.seq).full_calc_on_load());
+    assert_eq!(cache(&out.seq, 0, "C2"), None);
 }

@@ -36,6 +36,14 @@ pub(crate) struct SideRecord {
     /// cells; a cell a conditional op skips is not one). Journal: every cell a
     /// keyed or barrier op of the log targeted.
     pub(crate) targets: BTreeSet<Cell>,
+    /// The cells a content write targeted (not a style-only write, not a
+    /// hand-off's new master; the Journal: of applied ops): the "cell the
+    /// side wrote" of the `fullCalcOnLoad` rule.
+    pub(crate) content_written: BTreeSet<Cell>,
+    /// Sequential: some call had a dependent it did not write, cached or not
+    /// (decided per call before the call ran). The Journal side reads the net
+    /// strips from the bytes instead.
+    pub(crate) unwritten_strip: bool,
     /// Journal only: its changed set (§4.4).
     pub(crate) changed: BTreeSet<Cell>,
     /// Sequential: some call changed the formula-cell set when it ran, even if
@@ -59,6 +67,8 @@ impl SideRecord {
         SideRecord {
             side,
             targets: BTreeSet::new(),
+            content_written: BTreeSet::new(),
+            unwritten_strip: false,
             changed: BTreeSet::new(),
             formula_set_changed: false,
             dynamic_formula: false,
@@ -786,9 +796,10 @@ pub(crate) fn p_cache(base: &Doc, out: &Doc, rec: &SideRecord) -> Res {
         }
     }
     // fullCalcOnLoad, in both directions
-    let stripped_unwritten = strips(base, out)
-        .into_iter()
-        .any(|c| !rec.targets.contains(&c));
+    let stripped_unwritten = rec.unwritten_strip
+        || strips(base, out)
+            .into_iter()
+            .any(|c| !rec.content_written.contains(&c));
     let set_changed = rec.formula_set_changed || base.formula_set() != out.formula_set();
     let want = base.full_calc
         || (!base.manual && (stripped_unwritten || set_changed || rec.structural_full_calc));
@@ -802,7 +813,9 @@ pub(crate) fn p_cache(base: &Doc, out: &Doc, rec: &SideRecord) -> Res {
 }
 
 /// The predicates, by name.
-pub(crate) const PREDICATES: [(&str, fn(&Doc, &Doc, &SideRecord) -> Res); 6] = [
+type Predicate = fn(&Doc, &Doc, &SideRecord) -> Res;
+
+pub(crate) const PREDICATES: [(&str, Predicate); 6] = [
     ("sst", p_sst),
     ("indices", p_indices),
     ("metadata", p_metadata),

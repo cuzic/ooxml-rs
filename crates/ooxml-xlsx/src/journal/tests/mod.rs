@@ -184,9 +184,9 @@ pub(crate) struct Outputs {
 /// (the sequential side's record; a cell a conditional op skips is not
 /// reported). Planning forgets a fresh string activation, as a refused
 /// sequential setter does, so `wb` is as before.
-fn plan_targets(wb: &mut Workbook, input: &OpInput) -> Vec<Cell> {
+fn plan_targets(wb: &mut Workbook, input: &OpInput) -> Vec<(Cell, bool)> {
     let was_active = wb.registries.strings.is_some();
-    let planned = (|| -> crate::error::Result<Vec<Cell>> {
+    let planned = (|| -> crate::error::Result<Vec<(Cell, bool)>> {
         // the sheet's table contexts, as `Journal::accept` does first
         wb.worksheet_by_index(input.sheet).map(drop)?;
         let report = match &input.kind {
@@ -214,12 +214,37 @@ fn plan_targets(wb: &mut Workbook, input: &OpInput) -> Vec<Cell> {
             }
             OpKind::Row { .. } | OpKind::Cols { .. } => Vec::new(),
         };
-        Ok(report.iter().map(|t| (t.sheet, t.at)).collect())
+        // a content write (not a style-only one, not a hand-off's new master)
+        let content = match &input.kind {
+            OpKind::Cell { call, .. } => crate::journal::op::writes_content(call),
+            _ => true,
+        };
+        Ok(report
+            .iter()
+            .map(|t| ((t.sheet, t.at), t.named && content))
+            .collect())
     })();
     if !was_active {
         wb.registries.strings = None;
     }
     planned.unwrap_or_default()
+}
+
+/// Does the call that writes the content of `targets` have a dependent it
+/// does not write (cached or not: `check_write_dependents`' `others`)? Per
+/// call, as the sequential path decides `fullCalcOnLoad`: a cell written by
+/// an earlier call is not written by this one.
+fn unwritten_strip(wb: &mut Workbook, targets: &[(Cell, bool)]) -> bool {
+    let written: BTreeSet<Cell> = targets.iter().filter(|t| t.1).map(|t| t.0).collect();
+    let mut found = false;
+    for &((sheet, at), _) in targets.iter().filter(|t| t.1) {
+        let name = wb.sheets[sheet].name.clone();
+        for (dep_sheet, dep) in wb.dependents(&name, at).unwrap_or_default() {
+            let Ok(ds) = wb.sheet_index(&dep_sheet) else { continue };
+            found |= !written.contains(&(ds, dep));
+        }
+    }
+    found
 }
 
 /// The Journal side's record, from its log and changed set. J0's vectors are
@@ -239,14 +264,20 @@ pub(crate) fn journal_record(j: &Journal) -> SideRecord {
         match &l.op {
             Op::Cell { sheet, row, col, call } => {
                 rec.targets.insert(key(*sheet, *row, *col));
+                if l.applied && crate::journal::op::writes_content(call) {
+                    rec.content_written.insert(key(*sheet, *row, *col));
+                }
                 let dynamic = l.applied && matches!(call, CellCall::DynamicFormula(_));
                 rec.dynamic_formula |= dynamic;
                 // as the sequential side counts it (see `apply_seq_recorded`)
                 rec.formula_set_changed |= dynamic;
             }
             Op::WriteCells { sheet, cells } => {
-                rec.targets
-                    .extend(cells.iter().map(|(r, c, _)| key(*sheet, *r, *c)));
+                let ids = cells.iter().map(|(r, c, _)| key(*sheet, *r, *c));
+                rec.targets.extend(ids.clone());
+                if l.applied {
+                    rec.content_written.extend(ids);
+                }
             }
             Op::Row { .. } | Op::Cols { .. } => {}
         }
@@ -277,10 +308,11 @@ impl Pair {
         let holds = |wb: &Workbook| -> Vec<bool> {
             targets
                 .iter()
-                .map(|&(s, at)| wb.census.at(s, at).is_some())
+                .map(|&((s, at), _)| wb.census.at(s, at).is_some())
                 .collect()
         };
         let before = holds(&self.seq);
+        let strips_unwritten = unwritten_strip(&mut self.seq, &targets);
         let r = super::op::apply_seq(&mut self.seq, input);
         if r.is_ok() {
             // ADR-0003 §3.3 item 2 is per call, not net: a formula set and
@@ -291,7 +323,13 @@ impl Pair {
                     &input.kind,
                     OpKind::Cell { call: CellCall::DynamicFormula(_), .. }
                 );
-            self.seq_rec.targets.extend(targets);
+            self.seq_rec.unwritten_strip |= strips_unwritten;
+            for (c, content) in targets {
+                self.seq_rec.targets.insert(c);
+                if content {
+                    self.seq_rec.content_written.insert(c);
+                }
+            }
             self.seq_rec.dynamic_formula |= matches!(
                 &input.kind,
                 OpKind::Cell { call: CellCall::DynamicFormula(_), .. }

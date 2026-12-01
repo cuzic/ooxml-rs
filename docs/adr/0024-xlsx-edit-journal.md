@@ -463,11 +463,14 @@ moved revision 7's §4.2 `start`, §4.4, §7, §7.1, §7.2 and the Commit-time p
   `JOURNAL_SAVE_ENABLED` until `Journal::save` (J1a). Readings of the
   oracle text the sequential reference fixed: (a) "the side's cell writes
   changed its formula-cell set" is per call on the sequential side (a
-  formula set and then removed still sets `fullCalcOnLoad`), and any
-  dynamic-array write counts, over a formula cell too
-  (`plan_cell_writes`); the Journal side's record mirrors the dynamic case
-  and otherwise reads the net change from the bytes (open question for
-  J1a); (b) a cell's own style change does not make its kept `<v>` stale (a
+  formula set and then removed still sets `fullCalcOnLoad`), any
+  dynamic-array write counts, over a formula cell too (`plan_cell_writes`),
+  and "a cache of a cell the side did not write was stripped" is, on
+  `main`, "a call had a dependent it does not write", cached or not, judged
+  per call (a style-only write does not make a cell written, and a cell
+  rewritten by a later call does not take the flag back); the Journal side's
+  record mirrors the dynamic case and reads the rest from the bytes, net
+  (open question for J1a); (b) a cell's own style change does not make its kept `<v>` stale (a
   style-only write exempts the written cell); input style changes count
   only under the Base's `style_sensitive()`; (c) a strip is a cache cell
   with `<v>` in the Base that is still a cache cell, without `<v>`, in the
