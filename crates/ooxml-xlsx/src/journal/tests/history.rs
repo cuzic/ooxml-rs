@@ -22,7 +22,7 @@ use crate::journal::commit::SaveMutant;
 use crate::journal::op::{ColCall, RowCall};
 use super::barrier::{add_dxf, autofilter, cf, greater_than, link, merge, merge_clearing, remove_autofilter, remove_link, remove_validation, unmerge, validation};
 use crate::journal::op::CfMode;
-use crate::{Link, Validation};
+use crate::{Link, SheetProtection, SheetState, Validation, WorkbookProtection};
 
 // ---- fixtures ----
 
@@ -353,7 +353,7 @@ fn barrier_op(kind: u8, r: u8, v: u8) -> (OpInput, Vec<String>) {
             .flat_map(|row| (r.first.col..=r.last.col).map(move |col| CellIndex { row, col }.to_string()))
             .collect()
     };
-    match kind % 11 {
+    match kind % 24 {
         0 => (merge(range), cells(range)),
         1 => (merge_clearing(range), cells(range)),
         2 => (unmerge(range), cells(range)),
@@ -375,7 +375,29 @@ fn barrier_op(kind: u8, r: u8, v: u8) -> (OpInput, Vec<String>) {
         }
         8 => (autofilter(range), Vec::new()),
         9 => (remove_autofilter(), Vec::new()),
-        _ => (add_dxf(v.is_multiple_of(2)), Vec::new()),
+        10 => (add_dxf(v.is_multiple_of(2)), Vec::new()),
+        // J1c2's sheet-level ops (no cells). Not generated: sparklines, notes,
+        // threaded comments, images and tables write other parts, which oracle 4's
+        // rows do not judge (`allowed::expected` panics on them).
+        k => {
+            use crate::journal::op::BarrierCall as B;
+            let call = match k {
+                11 => B::AddRowBreak(1 + u32::from(v % 8)),
+                12 => B::AddColBreak(1 + u32::from(v % 5)),
+                13 => B::FreezePanes(u32::from(v % 3), u32::from(v % 2) + 1),
+                14 => B::Unfreeze,
+                15 => B::SplitPanes(1500.0 + f64::from(v), 0.0),
+                16 => B::ViewSelection(Some("A1".into()), Some("B2".into()), None),
+                17 => B::Zoom(50 + u32::from(v % 100)),
+                18 => B::ShowGridlines(v.is_multiple_of(2)),
+                19 => B::RightToLeft(v.is_multiple_of(2)),
+                20 => B::ViewDisplay(Some(100), Some(v.is_multiple_of(2)), Some(true), None, None),
+                21 => if v.is_multiple_of(2) { B::ProtectSheet(SheetProtection::new()) } else { B::UnprotectSheet },
+                22 => if v.is_multiple_of(2) { B::ProtectWorkbook(WorkbookProtection::default()) } else { B::UnprotectWorkbook },
+                _ => B::SetSheetState(if v.is_multiple_of(2) { SheetState::Visible } else { SheetState::Hidden }),
+            };
+            (super::barrier::barrier(0, None, call), Vec::new())
+        }
     }
 }
 
@@ -386,6 +408,8 @@ fn plan(case: &Case, scan: &BaseScan) -> Plan {
     let base = case.fx.bytes();
     let targets = case.fx.targets(case.variant);
     let n = case.f.len();
+    // cells an earlier merge in F hides: writes to them are refused from then on
+    let mut hidden: Vec<String> = Vec::new();
     // F's ops, and the cells each touches
     let mut f_ops: Vec<FPlan> = Vec::new();
     for (i, op) in case.f.iter().enumerate() {
@@ -396,7 +420,7 @@ fn plan(case: &Case, scan: &BaseScan) -> Plan {
                 let mut items = Vec::new();
                 // variant 2: a different value before every full content op (not on
                 // cells F's op is refused on: the write before would be too, or not)
-                if case.variant == 2 && !case.fx.refuses(a1) && is_full_content(call) {
+                if case.variant == 2 && !case.fx.refuses(a1) && !hidden.iter().any(|h| h == a1) && is_full_content(call) {
                     items.push(It::Pre(c1(a1, different(&c))));
                 }
                 items.push(It::F(i, c1(a1, c)));
@@ -431,6 +455,10 @@ fn plan(case: &Case, scan: &BaseScan) -> Plan {
             }
             FOp::Barrier(kind, r, v) => {
                 let (op, touched) = barrier_op(*kind, *r, *v);
+                if matches!(kind % 24, 0 | 1) {
+                    // a merge hides every cell of its range but the anchor
+                    hidden.extend(touched.iter().skip(1).cloned());
+                }
                 f_ops.push((touched, vec![It::F(i, op)], None));
             }
             FOp::Write(cells) => {
@@ -446,7 +474,7 @@ fn plan(case: &Case, scan: &BaseScan) -> Plan {
                 let mut items = Vec::new();
                 // the same for each full content entry of a batch (a batch with
                 // a cell the API refuses is refused whole: no pre-writes then)
-                if case.variant == 2 && !at_.iter().any(|a| case.fx.refuses(a)) {
+                if case.variant == 2 && !at_.iter().any(|a| case.fx.refuses(a) || hidden.iter().any(|h| h == a)) {
                     for (a1, w) in &list {
                         if matches!(w, WriteValue::Number(_) | WriteValue::String(_) | WriteValue::Formula(_)) {
                             items.push(It::Pre(c1(a1, s("pre"))));
@@ -907,6 +935,27 @@ fn locality_accepts_row_column_and_barrier_ops() {
         o.clone(),
         vec![OpInput { sheet: 0, kind: OpKind::Cols { first: 4, last: 4, call: ColCall::Width(20.0) } }],
     );
+    // J1c2's sheet-level ops
+    let on = |call: crate::journal::op::BarrierCall| super::barrier::barrier(0, None, call);
+    use crate::journal::op::BarrierCall as B;
+    one("breaks", o.clone(), vec![on(B::AddRowBreak(3)), on(B::AddColBreak(2)), on(B::AddRowBreakSpan(8, 1, 4))]);
+    one("freeze", o.clone(), vec![on(B::FreezePanes(1, 2)), on(B::Unfreeze), on(B::SplitPanes(1800.0, 0.0))]);
+    one(
+        "selection",
+        o.clone(),
+        vec![on(B::SplitPanes(1800.0, 0.0)), on(B::ViewSelection(Some("A1".into()), Some("B2".into()), Some("topRight".into())))],
+    );
+    one("view", o.clone(), vec![on(B::Zoom(150)), on(B::ShowGridlines(false)), on(B::RightToLeft(true))]);
+    one(
+        "view display",
+        o.clone(),
+        vec![on(B::ViewDisplay(Some(120), Some(false), Some(false), Some(true), Some("pageBreakPreview".into())))],
+    );
+    one("protect sheet", o.clone(), vec![on(B::ProtectSheet(SheetProtection::new())), on(B::UnprotectSheet)]);
+    one("protect sheet only", o.clone(), vec![on(B::ProtectSheet(SheetProtection::new()))]);
+    one("protect workbook", o.clone(), vec![on(B::ProtectWorkbook(WorkbookProtection::default()))]);
+    one("unprotect workbook", o.clone(), vec![on(B::ProtectWorkbook(WorkbookProtection::default())), on(B::UnprotectWorkbook)]);
+    one("sheet state", o.clone(), vec![super::barrier::barrier(1, None, B::SetSheetState(SheetState::Hidden))]);
     one(
         "cols outline",
         o,
@@ -970,6 +1019,50 @@ fn locality_judges_strips_by_the_dependents_of_the_written_cells() {
     assert!(locality(&base, &changed_v, &changed, &exp).is_err(), "a changed cache passed oracle 4");
 }
 
+/// Round 3, M3: a Base entry no op touches may not be rewritten or removed.
+#[test]
+fn locality_rejects_changes_to_untouched_base_entries() {
+    use super::barrier::*;
+    let s1 = "xl/worksheets/sheet1.xml";
+    // a Base with a conditional format and a validation on A1:A3
+    let (_, with, ..) = journal_output(
+        &oracle_base(),
+        &[
+            cf("A1:A3", greater_than(None), CfMode::Add),
+            validation("A1:A3", Validation::list(&["a", "b"])),
+            validation("C1:C2", Validation::custom("A1>0")),
+        ],
+    );
+    // cf("E1:E2") adds a block; the Base's A1:A3 block is not rewritten
+    let (base, out, changed, exp) = journal_output(&with, &[cf("E1:E2", greater_than(None), CfMode::Add)]);
+    locality(&base, &out, &changed, &exp).expect("the new block");
+    let bad = edit_part(&out, s1, r#"<conditionalFormatting sqref="A1:A3">"#, r#"<conditionalFormatting sqref="A1:A4">"#);
+    assert!(locality(&base, &bad, &changed, &exp).is_err(), "an untouched CF block was rewritten");
+    // remove_validation("C1:C2") touches no Base entry
+    let (base, out, changed, exp) = journal_output(&with, &[remove_validation("C1:C2")]);
+    locality(&base, &out, &changed, &exp).expect("nothing removed");
+    let bad = edit_part(&out, s1, r#"allowBlank="1" sqref="A1:A3">"#, r#"allowBlank="1" sqref="A1:A4">"#);
+    assert!(locality(&base, &bad, &changed, &exp).is_err(), "an untouched DV was rewritten");
+    // an added validation leaves the Base's alone
+    let (base, out, changed, exp) = journal_output(&with, &[validation("E1:E2", Validation::custom("A1>0"))]);
+    locality(&base, &out, &changed, &exp).expect("the new validation");
+    let bad = edit_part(&out, s1, r#"allowBlank="1" sqref="A1:A3">"#, r#"allowBlank="1" sqref="A1:A4">"#);
+    assert!(locality(&base, &bad, &changed, &exp).is_err(), "an untouched DV was rewritten by an add");
+    // a column op on E leaves column B (a Base `col`) alone
+    let (base, out, changed, exp) = journal_output(
+        &oracle_base(),
+        &[OpInput { sheet: 0, kind: OpKind::Cols { first: 4, last: 4, call: ColCall::Width(20.0) } }],
+    );
+    locality(&base, &out, &changed, &exp).expect("column E");
+    let col_b = r#"<col min="2" max="2" width="10" style="1" customWidth="1"/>"#;
+    for (name, bad) in [
+        ("an untouched col deleted", edit_part(&out, s1, col_b, "")),
+        ("an untouched col rewritten", edit_part(&out, s1, r#"width="10""#, r#"width="11""#)),
+    ] {
+        assert!(locality(&base, &bad, &changed, &exp).is_err(), "{name} passed oracle 4");
+    }
+}
+
 /// m1 / M1: a merge's output with one unrelated attribute changed fails.
 #[test]
 fn locality_rejects_a_merge_with_an_unrelated_change() {
@@ -986,6 +1079,24 @@ fn locality_rejects_a_merge_with_an_unrelated_change() {
     ] {
         assert!(locality(&base, &bad, &changed, &exp).is_err(), "{name} passed oracle 4 after a merge");
     }
+}
+
+/// Round 3, M2: a merge in F hides `C2`, so the batch after it is refused; the
+/// writes before it must not reach `D2` either.
+#[test]
+fn pre_writes_skip_cells_a_merge_in_f_hides() {
+    let case = Case {
+        fx: Fx::Oracle("A1:C5"),
+        variant: 2,
+        f: vec![
+            // kind 1 is `merge_clearing`, range 5 is `B2:C3`
+            FOp::Barrier(1, 5, 0),
+            // positions 6 and 5 are `D2` and `C2`
+            FOp::Write(vec![(6, WLit::Num(0)), (5, WLit::Num(0))]),
+        ],
+        noise: vec![],
+    };
+    check_case(&case, None).unwrap_or_else(|e| panic!("{e}"));
 }
 
 #[test]

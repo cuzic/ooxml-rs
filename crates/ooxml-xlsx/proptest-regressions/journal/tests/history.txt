@@ -11,3 +11,4 @@ cc 80b34433ca517e4ee5487c890075b03d260246ccad7432d70201a180f1e4ffcb # shrinks to
 cc 67266c9f31ccbe4c4658cfb19087c1a6236fe8f1e93b5a781eda5479e0f140e9 # shrinks to case = Case { fx: Group, variant: 2, f: [Write([(122, Num(0)), (155, Num(0))])], noise: [] }
 cc cc0fb3219a7c71178e4be1ab9b297def8fadcecdf0a1270cb0879c0a44dc0c55 # shrinks to case = Case { fx: OutOfOrder, variant: 1, f: [Row(0, 44, 0)], noise: [] }
 cc efc95f9b96a1ac2fad8e24fe8a57ad8cba15851a36f6e765f9bf3bd35003d738 # shrinks to case = Case { fx: Oracle("A1:C5"), variant: 1, f: [Barrier(251, 0, 0), Barrier(173, 0, 0)], noise: [] }
+cc 0d50dc8ad2276975b1f8a62cd785e1767dc6943e8d556b11d8e7d4fe7efec9a1 # shrinks to case = Case { fx: Oracle("A1:C5"), variant: 1, f: [Barrier(215, 0, 19)], noise: [] }
