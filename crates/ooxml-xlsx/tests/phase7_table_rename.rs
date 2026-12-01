@@ -469,3 +469,35 @@ fn rename_validation_refuses_before_any_edit() {
     );
     assert_eq!(wb.to_bytes().unwrap(), before);
 }
+
+#[test]
+fn protected_header_refuses_an_ambiguous_style_index() {
+    use ooxml_xlsx::{Error, Format, SheetProtection};
+    let mut wb = sales_workbook();
+    let mut sheet = wb.worksheet().unwrap();
+    sheet
+        .cell_mut(0, 0)
+        .unwrap()
+        .set_format(&Format::new().set_unlocked())
+        .unwrap();
+    sheet
+        .cell_mut(0, 0)
+        .unwrap()
+        .set_format(&Format::new().set_bold())
+        .unwrap();
+    sheet.protect_sheet(&SheetProtection::new()).unwrap();
+    let bytes = wb.to_bytes().unwrap();
+    let styles = "xl/styles.xml";
+    let mut xml = String::from_utf8(common::part(&bytes, styles)).unwrap();
+    let tag = xml.find("<cellXfs ").unwrap();
+    let children = tag + xml[tag..].find('>').unwrap() + 1;
+    // A raw list index would now select the preceding, unlocked format.
+    xml.insert_str(children, r#"<vendor:child xmlns:vendor="urn:test"/>"#);
+    let mut wb = Workbook::from_bytes(common::p1::with_part(&bytes, styles, &xml)).unwrap();
+    let before = wb.to_bytes().unwrap();
+    std::assert_matches!(
+        wb.rename_table_column("Sales", "Column1", "Quantity"),
+        Err(Error::Core(ooxml_core::Error::UnresolvedSibling(_)))
+    );
+    assert_eq!(wb.to_bytes().unwrap(), before);
+}

@@ -157,7 +157,7 @@ impl Workbook {
         }
         let sheet_part = self.sheets[sheet].part.clone().expect("worksheet part");
         let header_changed = if table.rows.is_some() {
-            let mut worksheet = self.worksheet_by_index(sheet)?;
+            let worksheet = self.worksheet_by_index(sheet)?;
             let protected = worksheet
                 .sheet_protection_attributes()?
                 .is_some_and(|attributes| {
@@ -171,16 +171,17 @@ impl Workbook {
                 }
                 _ => true,
             };
-            if value_changes
-                && protected
-                && worksheet
-                    .cell_protection(at.row, at.col)?
-                    .is_none_or(|protection| protection.locked)
-            {
-                return Err(Error::Protected {
-                    scope: "worksheet",
-                    operation: "rename_table_column",
-                });
+            if value_changes && protected {
+                let unlocked = match worksheet.effective_cell_style_index(at.row, at.col)? {
+                    Some(index) => worksheet.wb.styles()?.directly_unlocked(index)?,
+                    None => false,
+                };
+                if !unlocked {
+                    return Err(Error::Protected {
+                        scope: "worksheet",
+                        operation: "rename_table_column",
+                    });
+                }
             }
             value_changes
         } else {
