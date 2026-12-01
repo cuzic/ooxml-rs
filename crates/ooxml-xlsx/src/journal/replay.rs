@@ -103,6 +103,25 @@ impl Journal {
                     call: *call,
                 },
             },
+            Op::Barrier {
+                sheet,
+                range,
+                call,
+            } => OpInput {
+                // a workbook-scoped call ignores the sheet
+                sheet: match sheet {
+                    Some(s) => sheet_of(*s)?,
+                    None => 0,
+                },
+                kind: OpKind::Barrier {
+                    range: match (sheet, range) {
+                        (Some(s), Some(spec)) => Some(self.range_text(*s, spec)?),
+                        (_, Some(spec)) => Some(spec.text.clone()),
+                        (_, None) => None,
+                    },
+                    call: call.clone(),
+                },
+            },
         })
     }
 
