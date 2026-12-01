@@ -141,6 +141,13 @@ Keep automatic Wasm initialization on the compatibility import path so the migra
 
 ## Implementation notes
 
+The owner approved the SheetJS merged-cell read exception on 2026-12-01.
+An unstored XLSX cell in a merge range has no own cell key and reads as
+`undefined` in both sparse and dense layouts, matching SheetJS CE 0.20.3.
+The merge range continues to guard insertion at save time. Projection of
+stored cells and guards for virtual formula results retain their existing
+behavior.
+
 The initial package uses validated byte-snapshot staging. The comparison
 candidate compiled with the Wasm crate's `transaction-spike` feature keeps
 the committed ZIP bytes and an isolated read view in Rust. It uses an
