@@ -38,7 +38,7 @@
 
 #![cfg_attr(not(test), allow(dead_code))] // the Journal (J0) is the first caller
 
-use ooxml_core::{ElementSpec, RawItem, RawNode, XmlDocument};
+use ooxml_core::{ElementSpec, LensMut, QName, RawItem, RawNode, XmlDocument};
 use ooxml_schema::sml;
 
 use crate::error::{Error, Result};
@@ -55,6 +55,57 @@ const COPIED: [ooxml_core::QName; 6] = [
     sml::Cell::ATTR_VM,
     sml::Cell::ATTR_PH,
 ];
+
+/// `CT_Cell` attribute order.
+const CELL_ATTR_ORDER: [&str; 6] = ["r", "s", "t", "cm", "vm", "ph"];
+
+/// Canonical attribute order (ADR-0024, "canonical attribute order"): the
+/// attributes of `node` in `order` (the schema's attribute order), when they
+/// are not so already. `None` when nothing is to change: already in order, or
+/// the node carries an attribute outside `order` (unknown, extension or
+/// namespaced: `QName` takes `&'static str`, so such a node keeps its bytes
+/// and the rule does not apply to it), or a repeated one.
+pub(crate) fn schema_order_plan(node: &RawNode, order: &[&'static str]) -> Option<Vec<(&'static str, String)>> {
+    let mut have: Vec<(&'static str, String)> = Vec::with_capacity(node.attrs().len());
+    for a in node.attrs() {
+        let n = a.name();
+        let local = order.iter().copied().find(|o| n.is(QName::new("", o)))?;
+        if have.iter().any(|(l, _)| *l == local) {
+            return None;
+        }
+        have.push((local, a.value().to_owned()));
+    }
+    let mut want = have.clone();
+    want.sort_by_key(|(l, _)| order.iter().position(|o| o == l));
+    (want != have).then_some(want)
+}
+
+/// Writes `plan` (from [`schema_order_plan`]): removes the attributes and sets
+/// them again in plan order, so they render in that order.
+pub(crate) fn apply_attr_order<E: ElementSpec>(
+    lens: &mut LensMut<'_, E>,
+    plan: &[(&'static str, String)],
+) -> Result<()> {
+    for (k, _) in plan {
+        lens.remove_attr(QName::new("", k))?;
+    }
+    for (k, v) in plan {
+        lens.set_attr(QName::new("", k), v)?;
+    }
+    Ok(())
+}
+
+/// Puts the attributes of the changed cell at `path` in `c` schema order
+/// (`r s t cm vm ph`).
+fn order_cell_attrs(doc: &mut XmlDocument, path: &[usize; 3]) {
+    let plan = doc.root().children()[path[0]].as_element().and_then(|e| e.children()[path[1]].as_element()).and_then(
+        |e| e.children()[path[2]].as_element().and_then(|c| schema_order_plan(c, &CELL_ATTR_ORDER)),
+    );
+    if let Some(plan) = plan {
+        let mut cell = doc.lens_mut_at::<sml::Cell>(path).expect("the located cell");
+        let _ = apply_attr_order(&mut cell, &plan);
+    }
+}
 
 /// The value of the unprefixed attribute `s` in the open tag `tag`
 /// (`<c r="A1" s="5">`), or `None` if the tag has none.
@@ -282,6 +333,7 @@ fn canonicalize_at(doc: &mut XmlDocument, path: [usize; 3]) {
         }
     }
     set_s(doc, &path, s.as_deref());
+    order_cell_attrs(doc, &path);
 }
 
 /// Sets or removes `s` on the cell at `path`; writes nothing when it already is so.
@@ -749,5 +801,38 @@ mod tests {
         let e = wb.grow_dimension(0, [at("A1")]).unwrap_err();
         assert!(matches!(e, Error::Malformed(_)), "{e:?}");
         assert_eq!(part(&mut wb), before);
+    }
+    /// J1e-2 (ADR-0024 "canonical attribute order"): a changed cell's
+    /// attributes come out `r s t cm vm ph` whichever was set first.
+    #[test]
+    fn j1e2_changed_cell_attribute_order_does_not_depend_on_history() {
+        let xml = format!("{HEAD}{}{TAIL}", r#"<row r="1"><c r="A1"><v>1</v></c></row>"#);
+        let run = |s_first: bool| {
+            let mut wb = open(&xml);
+            wb.edit_cell(0, at("A1"), CellOp::Number("9".into())).unwrap();
+            let doc = wb.pkg.xml_part_mut(PART).unwrap();
+            let mut c = doc.lens_mut_at::<sml::Cell>(&[1, 0, 0]).unwrap();
+            if s_first {
+                c.set_attr(sml::Cell::ATTR_S, "1").unwrap();
+                c.set_attr(sml::Cell::ATTR_T, "str").unwrap();
+            } else {
+                c.set_attr(sml::Cell::ATTR_T, "str").unwrap();
+                c.set_attr(sml::Cell::ATTR_S, "1").unwrap();
+            }
+            canon(&mut wb, &["A1"])
+        };
+        let (a, b) = (run(true), run(false));
+        assert_eq!(a, b);
+        assert!(a.contains(r#"<c r="A1" s="1" t="str">"#), "{a}");
+    }
+
+    /// An untouched (Base) cell keeps its attribute order, even a non-schema one.
+    #[test]
+    fn base_cell_attribute_order_is_untouched() {
+        let xml = format!("{HEAD}{}{TAIL}", r#"<row r="1"><c t="n" r="A1" s="5"><v>1</v></c><c r="B1"><v>2</v></c></row>"#);
+        let mut wb = open(&xml);
+        wb.edit_cell(0, at("B1"), CellOp::Number("3".into())).unwrap();
+        let out = canon(&mut wb, &["B1"]);
+        assert!(out.contains(r#"<c t="n" r="A1" s="5"><v>1</v></c>"#), "{out}");
     }
 }

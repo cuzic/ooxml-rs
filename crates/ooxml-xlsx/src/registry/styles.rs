@@ -1932,6 +1932,44 @@ impl Workbook {
                 }
             }
         }
+        // Canonical attribute order (ADR-0024): the survivors' attributes in
+        // schema order, whichever op created each entry first. Base entries
+        // keep their bytes; a node with an attribute outside the schema
+        // list keeps its own order.
+        for (w, base_count, count, order_of) in [
+            (Which::CellXfs, base.cell_xfs, order.len(), XF_ATTRS),
+            (Which::NumFmts, base.numfmts, numfmt_order.len(), NUMFMT_ATTRS),
+        ] {
+            if count == 0 || reg.table(w).has_ac || !reg.table(w).stable {
+                continue;
+            }
+            let mut plans = Vec::new();
+            let table_pos = {
+                let doc = self.pkg.xml_part(&part)?;
+                let Some((table_pos, items)) = table_entries(doc, w) else { continue };
+                for pos in 0..count {
+                    let Some(&at) = items.get(base_count as usize + pos) else { continue };
+                    let plan = doc.root().children()[table_pos]
+                        .as_element()
+                        .and_then(|t| t.children()[at].as_element())
+                        .and_then(|n| crate::canonical::schema_order_plan(n, order_of));
+                    if let Some(plan) = plan {
+                        plans.push((at, plan));
+                    }
+                }
+                table_pos
+            };
+            for (at, plan) in plans {
+                let doc = self.pkg.xml_part_mut(&part)?;
+                if w == Which::CellXfs {
+                    let mut l = doc.lens_mut_at::<sml::CellFormat>(&[table_pos, at])?;
+                    crate::canonical::apply_attr_order(&mut l, &plan)?;
+                } else {
+                    let mut l = doc.lens_mut_at::<sml::NumberingFormat>(&[table_pos, at])?;
+                    crate::canonical::apply_attr_order(&mut l, &plan)?;
+                }
+            }
+        }
         // Rewrite the sheets' `s`/`style` (skip identical values; untouched
         // sheets stay clean).
         for (part, refs) in &rewrites {
@@ -2352,6 +2390,8 @@ const XF_ATTRS: &[&str] = &[
     "numFmtId", "fontId", "fillId", "borderId", "xfId", "quotePrefix", "pivotButton",
     "applyNumberFormat", "applyFont", "applyFill", "applyBorder", "applyAlignment", "applyProtection",
 ];
+/// `CT_NumFmt` attribute order.
+const NUMFMT_ATTRS: &[&str] = &["numFmtId", "formatCode"];
 const ALIGNMENT_ATTRS: &[&str] =
     &["horizontal", "vertical", "textRotation", "wrapText", "indent", "relativeIndent", "justifyLastLine", "shrinkToFit", "readingOrder"];
 const PROTECTION_ATTRS: &[&str] = &["locked", "hidden"];
@@ -3859,5 +3899,64 @@ mod compact_styles_tests {
         assert!(fills[2].contains("FFFF0000"), "{styles}");
         let xfs = entry_bytes(&styles, "cellXfs", sml::CellFormat::QNAME);
         assert!(xfs[1].contains("fillId=\"2\"") && xfs[2].contains("fillId=\"1\""), "{styles}");
+    }
+    /// J1e-1 (ADR-0024 "canonical attribute order"): the same `xf` reached
+    /// by a fill then a number format, and by the reverse, is byte-identical
+    /// after compaction, with the attributes in `CT_Xf` order.
+    #[test]
+    fn j1e1_session_xf_attribute_order_does_not_depend_on_history() {
+        let base = Workbook::new().unwrap().to_bytes().unwrap();
+        let red = crate::Fill::Pattern { pattern: "solid".into(), fg: Some(crate::Color::rgb(0xFF0000)), bg: None };
+        let run = |fill_first: bool| {
+            let mut wb = Workbook::from_bytes(base.clone()).unwrap();
+            let counts = wb.base_style_counts().unwrap();
+            macro_rules! ws {
+                () => {
+                    wb.worksheet_by_index(0).unwrap().cell_mut(0, 0).unwrap()
+                };
+            }
+            if fill_first {
+                ws!().set_fill(&red).unwrap();
+                ws!().set_num_format("0.00").unwrap();
+            } else {
+                ws!().set_num_format("0.00").unwrap();
+                ws!().set_fill(&red).unwrap();
+            }
+            wb.compact_styles(&counts).unwrap();
+            let out = wb.to_bytes().unwrap();
+            (styles_of(&out), sheet_of(&out, "xl/worksheets/sheet1.xml"))
+        };
+        let (a, sa) = run(true);
+        let (b, sb) = run(false);
+        assert_eq!(a, b);
+        assert_eq!(sa, sb);
+        let xfs = entry_bytes(&a, "cellXfs", sml::CellFormat::QNAME);
+        let at_num = xfs[1].find("applyNumberFormat").expect("applyNumberFormat");
+        let at_fill = xfs[1].find("applyFill").expect("applyFill");
+        assert!(xfs[1].find("numFmtId").unwrap() < xfs[1].find("fillId").unwrap(), "{}", xfs[1]);
+        assert!(at_num < at_fill, "{}", xfs[1]);
+    }
+
+    /// Base entries keep their attribute order (and bytes) even when it is
+    /// not the schema's.
+    #[test]
+    fn base_xf_attribute_order_is_untouched() {
+        let bytes = Workbook::new().unwrap().to_bytes().unwrap();
+        let mut pkg = ooxml_core::Package::from_bytes(bytes).unwrap();
+        let mut styles = styles_of(&pkg.to_bytes().unwrap());
+        let from = styles.find("<cellXfs").unwrap();
+        let xf = styles[from..].find("<xf ").unwrap() + from;
+        let end = styles[xf..].find('>').unwrap() + xf;
+        let odd = "<xf applyFill=\"0\" xfId=\"0\" borderId=\"0\" fillId=\"0\" fontId=\"0\" numFmtId=\"0\"";
+        let close = if styles[..end].ends_with('/') { "/" } else { "" };
+        styles.replace_range(xf..end, &format!("{odd}{close}"));
+        pkg.set_part("xl/styles.xml", styles.clone().into_bytes()).unwrap();
+        let mut wb = Workbook::from_bytes(pkg.to_bytes().unwrap()).unwrap();
+        let counts = wb.base_style_counts().unwrap();
+        let red = crate::Fill::Pattern { pattern: "solid".into(), fg: Some(crate::Color::rgb(0xFF0000)), bg: None };
+        wb.worksheet_by_index(0).unwrap().cell_mut(0, 0).unwrap().set_fill(&red).unwrap();
+        wb.compact_styles(&counts).unwrap();
+        let out = styles_of(&wb.to_bytes().unwrap());
+        assert!(out.contains(odd), "{out}");
     }
 }

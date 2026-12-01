@@ -581,6 +581,24 @@ moved revision 7's §4.2 `start`, §4.4, §7, §7.1, §7.2 and the Commit-time p
   emptied and the commit mark is the last `seq`; echo records are J1d's.
   An empty log returns the Base bytes; a log of R1-skipped ops goes through
   the steps and (oracle 5) yields the Base bytes too.
+- **Canonical attribute order (J1e-1 / J1e-2, oracle 11).** Oracle 11 requires
+  byte-identical outputs for histories with equal final state, but an
+  attribute's position followed the op that set it first. At save, nodes the
+  session created or changed are written with attributes in schema (XSD)
+  order: (a) `compact_styles` (C4/R4) puts every surviving session `xf` in
+  `CT_Xf` order (`numFmtId fontId fillId borderId xfId quotePrefix
+  pivotButton applyNumberFormat applyFont applyFill applyBorder
+  applyAlignment applyProtection`) and every surviving session `numFmt` in
+  `numFmtId formatCode`; (b) `canonicalize_cells` (C7) puts each changed
+  cell's `c` attributes in `CT_Cell` order (`r s t cm vm ph`). Base items
+  and Base cells (clean nodes, not in the changed set) keep their bytes, so
+  locality holds. A node that carries an attribute outside the schema list
+  (unknown, extension or namespaced) is left as it is, since it cannot be
+  re-set from a `&'static str` name; its order is then history-dependent
+  and oracle 11's generator does not produce one. Implemented in ooxml-xlsx
+  only; Layer 2's default rendering (docx, pptx) is unchanged. Fonts,
+  fills and borders have no attribute-order degree of freedom (builders
+  write them from content in one order).
 
 ## Context
 
