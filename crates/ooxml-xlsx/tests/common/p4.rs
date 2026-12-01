@@ -29,6 +29,12 @@ pub enum Part {
     /// The edited worksheet's `.rels` part (paths from `Relationships`);
     /// the part may appear when a row allows creating in it.
     SheetRels,
+    /// Every worksheet part (not their `.rels`); for an output that edits
+    /// several sheets (ADR-0024 oracle 4).
+    AnySheet,
+    /// This part, by name (`xl/sharedStrings.xml`, `xl/styles.xml`). Its
+    /// path `""` is the root element.
+    Named(&'static str),
 }
 
 /// What may change at a path.
@@ -95,6 +101,9 @@ impl Allowed {
 }
 
 fn at_path<'n>(root: &'n RawNode, path: &str) -> Vec<&'n RawNode> {
+    if path.is_empty() {
+        return vec![root];
+    }
     let mut cur = vec![root];
     for seg in path.split('/') {
         cur = cur.iter().flat_map(|n| n.elements().filter(|e| e.name().local() == seg)).collect();
@@ -439,6 +448,8 @@ pub fn check(input: &[u8], output: &[u8], sheet_part: &str, rows: &[Allowed], ce
                 Part::Workbook => n == wb_part,
                 Part::OtherSheetCells => n.starts_with("xl/worksheets/") && !n.contains("/_rels/") && !n.eq_ignore_ascii_case(sheet_part) && r.path == "sheetData",
                 Part::CalcChainRemoval => false,
+                Part::AnySheet => n.starts_with("xl/worksheets/") && !n.contains("/_rels/"),
+                Part::Named(p) => n == p,
             })
             .collect();
         // a created sheet .rels part may be registered by core's content-type
