@@ -114,6 +114,22 @@ fn formula_splices_preserve_surrounding_markup_and_decoded_entities() {
 }
 
 #[test]
+fn chart_formula_split_around_a_comment_is_written_once() {
+    let before = book().to_bytes().unwrap();
+    let chart = text(&before, CHART).replace("Data!$B$2:$B$3", "Data!$B$2<!-- keep -->:$B$3");
+    let before = p1::with_part(&before, CHART, &chart);
+    let mut book = Workbook::from_bytes(before).unwrap();
+    book.worksheet_mut("Data")
+        .unwrap()
+        .insert_rows(1, 1)
+        .unwrap();
+    assert_eq!(
+        text(&book.to_bytes().unwrap(), CHART),
+        chart.replace("Data!$B$2<!-- keep -->:$B$3", "Data!$B$3:$B$4<!-- keep -->")
+    );
+}
+
+#[test]
 fn deleted_range_refuses_even_with_an_existing_ref_error() {
     let before = book().to_bytes().unwrap();
     let chart = text(&before, CHART).replace("Data!$B$2:$B$3", "Data!#REF!,Data!$B$2:$B$3");
