@@ -65,8 +65,8 @@ pub(crate) struct SheetIndex {
     pub(crate) sheet_data: bool,
     /// Number of child items of `sheetData` (the append position).
     pub(crate) sd_len: usize,
-    /// `mc:AlternateContent` in `worksheet` (no `sheetData`) or in `sheetData`.
-    pub(crate) alternate: Option<&'static str>,
+    /// An `mc:AlternateContent` child of `sheetData`.
+    alternate: bool,
     /// A grid element appears outside its expected parent, or there are multiple grids.
     wrapped_grid: bool,
     pub(crate) rows: std::result::Result<Vec<RowEntry>, SheetErr>,
@@ -147,11 +147,10 @@ impl SheetIndex {
         let sd = grids.next();
         let wrapped_grid = grids.next().is_some() || contains_wrapped_grid(root);
         let Some(sd) = sd else {
-            let alternate = has_ac(root).then_some("worksheet");
-            return SheetIndex { sheet_data: false, sd_len: 0, alternate, wrapped_grid, rows: Ok(Vec::new()) };
+            return SheetIndex { sheet_data: false, sd_len: 0, alternate: false, wrapped_grid, rows: Ok(Vec::new()) };
         };
         let sd_len = sd.children().len();
-        let alternate = has_ac(sd).then_some("sheetData");
+        let alternate = has_ac(sd);
         let mut rows: Vec<RowEntry> = Vec::new();
         for (i, n) in sd.indexed_elements().filter(|(_, n)| n.is(sml::Row::QNAME)) {
             let Some(r) = n.attr(sml::Row::ATTR_R) else {
@@ -210,17 +209,16 @@ impl SheetIndex {
     }
 
     /// [`Self::rows`] for operations that need to locate rows or cells.
-    /// Refuses wrapped grid elements and the existing sheet-level
-    /// `mc:AlternateContent` cases.
+    /// Refuses wrapped grid elements and `mc:AlternateContent` children of
+    /// `sheetData` that could affect row positions. Worksheet siblings that
+    /// wrap no grid elements are checked by the lens when inserting
+    /// `sheetData` (ADR-0020 §9).
     pub(crate) fn target_rows(&self, part: &str) -> Result<&[RowEntry]> {
-        match self.alternate {
-            Some("worksheet") => Err(ooxml_core::Error::UnresolvedSibling(sml::Worksheet::QNAME).into()),
-            Some(_) => Err(ooxml_core::Error::UnresolvedSibling(sml::SheetData::QNAME).into()),
-            None => {
-                self.check_edit()?;
-                self.rows(part)
-            }
+        if self.alternate {
+            return Err(ooxml_core::Error::UnresolvedSibling(sml::SheetData::QNAME).into());
         }
+        self.check_edit()?;
+        self.rows(part)
     }
 
     /// [`Self::cells`] for reading or writing a cell of the row: first
@@ -262,7 +260,7 @@ impl SheetIndex {
     pub(crate) fn sheet_data_created(&mut self) {
         self.sheet_data = true;
         self.sd_len = 0;
-        self.alternate = None;
+        self.alternate = false;
         self.rows = Ok(Vec::new());
     }
 

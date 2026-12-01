@@ -28,7 +28,7 @@ fn attr(local: &'static str) -> QName {
     QName::new("", local)
 }
 
-fn range_error(reason: &'static str) -> Error {
+pub(crate) fn range_error(reason: &'static str) -> Error {
     Error::TableRange { reason }
 }
 
@@ -377,7 +377,7 @@ impl StagedTables {
     }
 }
 
-fn column_name(name: &str) -> Result<String> {
+pub(crate) fn column_name(name: &str) -> Result<String> {
     if name.is_empty()
         || name
             .chars()
@@ -392,7 +392,7 @@ fn column_name(name: &str) -> Result<String> {
         .replace('\r', "_x000d_"))
 }
 
-fn valid_name(name: &str) -> Result<()> {
+pub(crate) fn valid_name(name: &str) -> Result<()> {
     let mut chars = name.chars();
     let valid = chars
         .next()
@@ -452,7 +452,12 @@ fn descendants(node: &ooxml_core::RawNode) -> impl Iterator<Item = &ooxml_core::
 }
 
 impl Workbook {
-    fn load_table_names(&mut self) -> Result<()> {
+    pub(crate) fn table_is_source(&self, table: &TableHeader, doc: &XmlDocument) -> Result<bool> {
+        let root = doc.lens::<TableElement>()?;
+        self.table_referenced(table, &table_names(&root), table_id(&root)?, references::Use::Source, &[])
+    }
+
+    pub(crate) fn load_table_names(&mut self) -> Result<()> {
         if self.table_names.is_some() {
             return Ok(());
         }
@@ -649,7 +654,7 @@ fn table_id(root: &ooxml_core::Lens<'_, TableElement>) -> Result<u32> {
         .ok_or_else(|| Error::Malformed("table without a valid id".into()))
 }
 
-fn table_names(root: &ooxml_core::Lens<'_, TableElement>) -> Vec<String> {
+pub(crate) fn table_names(root: &ooxml_core::Lens<'_, TableElement>) -> Vec<String> {
     ["name", "displayName"]
         .into_iter()
         .filter_map(|n| root.attr(attr(n)))
@@ -657,7 +662,7 @@ fn table_names(root: &ooxml_core::Lens<'_, TableElement>) -> Vec<String> {
         .collect()
 }
 
-fn worksheet_table(root: &ooxml_core::Lens<'_, TableElement>) -> bool {
+pub(crate) fn worksheet_table(root: &ooxml_core::Lens<'_, TableElement>) -> bool {
     root.attr(attr("tableType"))
         .is_none_or(|t| t == "worksheet")
 }

@@ -143,11 +143,11 @@ fn per_run_refusals_on_fixtures() {
 }
 
 #[test]
-fn append_into_body_with_alternate_content_is_refused() {
-    let input = fixture("sdk-HelloO14");
-    let mut doc = Document::from_bytes(input.clone()).unwrap();
-    assert_matches!(doc.append_paragraph("x"), Err(Error::Core(CoreError::UnresolvedSibling(_))));
-    assert_eq!(entries(&doc.to_bytes().unwrap()), entries(&input));
+fn append_into_body_with_alternate_content_reads_back() {
+    let mut doc = open("sdk-HelloO14").unwrap();
+    let paragraph = doc.append_paragraph("appended after alternate content").unwrap();
+    let reopened = Document::from_bytes(doc.to_bytes().unwrap()).unwrap();
+    assert_eq!(reopened.paragraph(paragraph).unwrap().text(), "appended after alternate content");
 }
 
 /// R2 on a real file: `poi-delins` with track changes switched off.
