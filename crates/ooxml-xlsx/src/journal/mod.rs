@@ -913,7 +913,7 @@ impl Journal {
         call: &BarrierCall,
     ) -> Result<Vec<CellIndex>> {
         let parsed = || range.and_then(|t| crate::CellRange::parse(t).ok());
-        match call {
+        let listed: Result<Vec<CellIndex>> = match call {
             BarrierCall::SetHyperlink(_, opts) if opts.text.is_some() => {
                 #[cfg(test)]
                 if self.barrier_mutant == Some(tests::barrier::BarrierMutant::LinkTargetLast) {
@@ -940,7 +940,45 @@ impl Journal {
                 Ok(t.write_candidates())
             }
             _ => Ok(Vec::new()),
+        };
+        // A write to a shared group's master hands the group off to its next
+        // member, a node the op never names (C1's report lists it as a target
+        // for a keyed op). The barrier ops have no plan to report from, so
+        // every member of a targeted master's group is a target too: a
+        // superset, the unchanged ones restore to themselves (J1g, found by
+        // oracle 11's 20,000-case run: a hyperlink's text over a hand-off
+        // master rewrote a node outside the changed set).
+        let mut cells = listed?;
+        #[cfg(test)]
+        if self.is_mutant(commit::SaveMutant::NoHandOffTargets) {
+            return Ok(cells);
         }
+        let masters: Vec<u32> = cells
+            .iter()
+            .filter_map(|&at| self.shadow.census.at(sheet, at).and_then(|f| self.shadow.census.get(f)))
+            .filter_map(|c| match c.kind {
+                crate::census::FKind::Shared { si, master: true } => Some(si),
+                _ => None,
+            })
+            .collect();
+        if !masters.is_empty() {
+            let members: Vec<CellIndex> = self
+                .shadow
+                .census
+                .alive()
+                .filter(|(_, c)| {
+                    c.sheet == sheet
+                        && matches!(c.kind, crate::census::FKind::Shared { si, .. } if masters.contains(&si))
+                })
+                .map(|(_, c)| c.at)
+                .collect();
+            for at in members {
+                if !cells.contains(&at) {
+                    cells.push(at);
+                }
+            }
+        }
+        Ok(cells)
     }
 
     /// A barrier op: its targets take snapshots first (so R2 sees them), then

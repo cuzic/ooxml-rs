@@ -95,6 +95,9 @@ pub(crate) enum SaveMutant {
     R3MissingIsContent,
     /// Snapshots for the op's own cell only, not every target (M2, round 7).
     OwnCellSnapshots,
+    /// A barrier op's targets without the members of a targeted master's
+    /// shared group (the hand-off's new master is then not snapshotted).
+    NoHandOffTargets,
     /// A restore that leaves the part dirty (`restore_cell` keeps the flags).
     RestoreKeepsDirty,
 }
