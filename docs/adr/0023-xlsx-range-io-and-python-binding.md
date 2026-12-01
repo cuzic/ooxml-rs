@@ -1338,8 +1338,9 @@ read it beyond its letter, the decision is recorded here; the PR bodies and
 merges with a content-bearing anchor. `Stored` uses the existing stored
 extent for the whole sheet. The selected-column append calculation counts
 stored cells in that column and content-bearing merges that span it.
-Invalid values encountered during a content check return `InvalidValue`.
-The Journal's internal reads use the settled shadow. Workbook wrappers
+Invalid values encountered during a content check return `InvalidValue`,
+including an invalid merge anchor checked by the selected-column
+`first_free_row` in Stored mode. The Journal's internal reads use the settled shadow. Workbook wrappers
 follow U2's `worksheet_ref` dependency.
 
 ### U6 — defined names (#172)

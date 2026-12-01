@@ -227,3 +227,25 @@ fn extent_reads_preserve_fixture_bytes() {
         common::assert_l1_except(&bytes, &after, &[]);
     }
 }
+
+#[test]
+fn extent_reads_keep_working_on_the_same_handle_after_a_grid_edit() {
+    let bytes = p1::book(
+        &[
+            ("First", ""),
+            ("Data", "<row r='3'><c r='D3'><v>4</v></c></row>"),
+        ],
+        "",
+        "",
+    );
+    let mut workbook = Workbook::from_bytes(bytes).unwrap();
+    let mut sheet = workbook.worksheet_mut("Data").unwrap();
+    sheet.merge("D3:E8").unwrap();
+    sheet.insert_rows(1, 1).unwrap();
+    assert_eq!(sheet.used_range(UsedRange::Values).unwrap(), range("D4:E9"));
+    assert_eq!(sheet.used_range(UsedRange::Stored).unwrap(), range("D4"));
+    assert_eq!(
+        sheet.first_free_row(Some(4), UsedRange::Values).unwrap(),
+        Some(9)
+    );
+}

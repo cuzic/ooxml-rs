@@ -774,8 +774,15 @@ impl<'wb> Worksheet<'wb> {
     /// Reads stored cells with zero-based row indices below `end`.
     /// Sheet-level errors still apply. Individual cells in later rows are not opened.
     pub fn cells_before_row(&self, end: u32) -> impl Iterator<Item = Result<CellRef<'_>>> + '_ {
+        self.cells_in_index(self.index(), end)
+    }
+
+    fn cells_in_index<'s>(
+        &'s self,
+        index: &'s SheetIndex,
+        end: u32,
+    ) -> impl Iterator<Item = Result<CellRef<'s>>> + 's {
         let part = self.part_name();
-        let index = self.index();
         let sd = sheet_data(self.doc());
         let rows: Vec<Result<&crate::index::RowEntry>> = match index.target_rows(part) {
             Ok(rows) => rows[..rows.partition_point(|row| row.row <= end)].iter().map(Ok).collect(),
@@ -1201,14 +1208,15 @@ impl Worksheet<'_> {
     pub fn used_range(&self, mode: UsedRange) -> Result<Option<CellRange>> {
         match mode {
             UsedRange::Values => self.content_extent(None, mode),
-            UsedRange::Stored => self.stored_extent(),
+            UsedRange::Stored => stored_extent(&self.extent_index(), self.part_name()),
         }
     }
 
     /// Returns the zero-based row for appending after the last qualifying row.
     ///
     /// With a column, only that column's cells and content-bearing merges
-    /// that span it count. An empty sheet or column begins at row zero.
+    /// that span it count. Checking an anchor can return `InvalidValue`
+    /// in either mode. An empty sheet or column begins at row zero.
     /// A full sheet or column returns `None`.
     pub fn first_free_row(&self, column: Option<u32>, mode: UsedRange) -> Result<Option<u32>> {
         let range = match column {
@@ -1222,16 +1230,32 @@ impl Worksheet<'_> {
         Ok((next < crate::reference::MAX_ROWS).then_some(next))
     }
 
+    // A structural edit can clear cached indexes, while the same Worksheet
+    // handle still refers to its parsed worksheet.
+    fn extent_index(&self) -> std::borrow::Cow<'_, SheetIndex> {
+        self.wb.indexes.get(&self.sheet).map_or_else(
+            || std::borrow::Cow::Owned(SheetIndex::build(self.doc())),
+            std::borrow::Cow::Borrowed,
+        )
+    }
+
     fn content_extent(&self, column: Option<u32>, mode: UsedRange) -> Result<Option<CellRange>> {
         let mut string_count = None;
         let mut merges = std::collections::HashMap::<CellIndex, CellRange>::new();
-        for &merge in &self.wb.contexts[&self.sheet].merges {
-            if column.is_none_or(|col| (merge.first.col..=merge.last.col).contains(&col)) {
-                merges.entry(merge.first).and_modify(|r| *r = r.union(merge.first).union(merge.last)).or_insert(merge);
+        let worksheet = sml::WorksheetView(self.doc().lens::<sml::Worksheet>()?);
+        if let Some(ranges) = worksheet.merge_cells() {
+            for raw in ranges.merge_cell_iter().filter_map(|range| range.reference()) {
+                let merge = CellRange::parse(raw)?;
+                if column.is_none_or(|col| (merge.first.col..=merge.last.col).contains(&col)) {
+                    merges.entry(merge.first)
+                        .and_modify(|r| *r = r.union(merge.first).union(merge.last))
+                        .or_insert(merge);
+                }
             }
         }
         let mut range: Option<CellRange> = None;
-        for cell in self.cells() {
+        let index = self.extent_index();
+        for cell in self.cells_in_index(&index, u32::MAX) {
             let cell = cell?;
             let at = cell.index();
             let merge = merges.get(&at);
