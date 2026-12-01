@@ -224,12 +224,13 @@ two paths across repeated measurements.
 
 ## Reference differences verified so far
 
-SheetJS CE 0.20.3 infers a range when dimension is absent and exposes stored
-cells outside an undersized dimension. The initial adapter uses the valid
-declared range and omits cells outside it from the JS projection, preserving
-them in the package. ExcelJS 4.4.0 keeps old cell objects readable after a
-successful reload. The adapter reports a stale handle to avoid applying
-edits to an obsolete workbook.
+The SheetJS adapter infers a display range when dimension is absent and
+exposes stored cells outside an undersized dimension. The existing edit
+bounds still apply to the newly visible cells. The adapter counts explicit
+rows when inferring the range, including leading self-closing rows that
+SheetJS CE 0.20.3 can skip. ExcelJS 4.4.0 keeps old cell objects readable
+after a successful reload. The adapter reports a stale handle to avoid
+applying edits to an obsolete workbook.
 
 ## Baseline measurements
 

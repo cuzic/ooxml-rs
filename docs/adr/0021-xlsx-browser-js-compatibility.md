@@ -157,6 +157,16 @@ the worksheet and formula metadata for JS projections. Formula-census
 uncertainty that Rust only identifies at workbook scope makes classification
 fail closed at that scope. The no-op adapter save still preserves the input.
 
+The SheetJS XLSX reader exposes stored cells outside an undersized
+dimension and derives the displayed range when the dimension is absent.
+The write path keeps the former edit bounds, including the original
+declared extent and the range previously visible under a row limit.
+A missing dimension still blocks default cell edits. The explicit
+`nodim: true` mode keeps its existing edit range. This separation also
+applies to cell comments and hyperlinks. The reader counts all explicit
+worksheet rows when deriving the range. SheetJS CE 0.20.3 can skip a
+leading self-closing row followed by another row.
+
 The ExcelJS adapter now exposes `Worksheet.id` and `Workbook.eachSheet`.
 Numeric `getWorksheet` uses the declared OOXML ID and omitted lookup
 selects the lowest ID. Enumeration remains in document order. The Rust
