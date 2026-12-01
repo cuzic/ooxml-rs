@@ -137,7 +137,12 @@ pub(crate) fn update(doc: &XmlDocument, before: &[Listed], after: &[Listed], edi
         }
     }
     let chart_titles = listed_names(after, SheetKind::Chartsheet);
-    if !chart_titles.is_empty() && listed_names(before, SheetKind::Chartsheet).is_empty() {
+    // Only an insertion may create or fill a Charts block. Unhiding an
+    // existing chart sheet keeps the ADR-0009 missing-block behavior.
+    if after.len() > before.len()
+        && !chart_titles.is_empty()
+        && listed_names(before, SheetKind::Chartsheet).is_empty()
+    {
         match new_blocks.iter_mut().find(|(label, _)| label == "Charts") {
             Some((_, titles)) if titles.is_empty() => *titles = chart_titles,
             Some(_) => return Ok(None),
