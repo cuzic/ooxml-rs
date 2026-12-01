@@ -1,10 +1,14 @@
 //! Journal tests: oracle 1 before save (J0a), the fixed cases, R2 and key
 //! white-box tests, oracle 10's append cost.
 
+pub(crate) mod barrier;
+mod barrier2;
+mod commit;
 mod fixed;
 pub(crate) mod fixtures;
 mod keys;
 mod measure;
+mod normalized;
 mod oracle1;
 pub(crate) mod poi;
 mod r2;

@@ -1,5 +1,5 @@
 import {
-  autofilterEndpointSettings, borderSides, cellAlignmentSettings, cellBorderDiagonalSettings, cellBorderSettings, cellBorderSideSettings, cellFontDefaults, cellHyperlinkSettings, cellProtectionSettings,
+  ErrorValue, autofilterEndpointSettings, borderSides, cellAlignmentSettings, cellBorderDiagonalSettings, cellBorderSettings, cellBorderSideSettings, cellFontDefaults, cellHyperlinkSettings, cellProtectionSettings,
   cellModelSettings, cellNoteDefaults, cellNoteMarginDefaults, cellNoteMarginsSettings, cellNoteProtectionDefaults, cellNoteProtectionSettings, cellNoteSettings, columnModelSettings, cellRichTextSettings, checkedCellNote, checkedConditionalModelDxf, checkedConditionalThresholdGte, checkedWorkbookRevision, checkedWorksheetCreationState, checkedWorksheetModelId, corePropertyKinds, isCorePropertyDate, isCorePropertyText, checkedCellNumberFormat, checkedRowNumberFormat, checkedColumnNumberFormat, checkedDefaultColWidth,
   checkedDefaultRowHeight, checkedFillFormulaMode, checkedFillFormulaResults, checkedFillFormulaText, formulaRectangleSettings,
   checkedOutline, checkedPageMargins, checkedPrintReference, checkedRowDescent, checkedValidationModel, conditionalDataBarSettings, conditionalIconSetSettings, defaultCellStyleSettings, extendedDataBarFields, extendedDataBarSettings, gradientCenterSettings, gradientFillSettings, gradientStopSettings,
@@ -20,7 +20,6 @@ import {
   worksheetIterationSettings, worksheetMediaSettings, worksheetModelSettings, worksheetOutlineSettings, worksheetSettings, worksheetViewReadDefaults, worksheetViewSettings,
   zipCompressionSettings, zipDeflateSettings, zipLevelSettings, zipOutputSettings,
 } from './exceljs-options.generated.js';
-export { ErrorValue } from './exceljs-options.generated.js';
 import { dateFromIso, isoCellText } from './sheetjs-date.js';
 import { address, applyStreamingHyperlinks, applyStreamingNotes, copyInput, data, decodeBase64, failure, imageFileReader, prepareImageFile, prepareStreamingCellModel, registerStreamingStyle, replaceCellNames, rustCall, scalar, translateStreamingFormula, validateStreamingRowStyle } from './contract.js';
 import { csvTextOf, effectiveTypeOf, excelDateMillis, formulaErrorCode, FormulaType, projectCellModel, textOf, typeOf, ValueType } from './exceljs-cell-value.js';
@@ -1202,7 +1201,7 @@ function readView(entries) {
   return view;
 }
 
-export { ValueType, FormulaType } from './exceljs-cell-value.js';
+export { ErrorValue, FormulaType, ValueType };
 export const RelationshipType = {
   None: 0, OfficeDocument: 1, Worksheet: 2, CalcChain: 3,
   SharedStrings: 4, Styles: 5, Theme: 6, Hyperlink: 7,
@@ -5750,3 +5749,5 @@ export class Workbook {
     this.worksheets.forEach((sheet) => iteratee(sheet, sheet.id));
   }
 }
+
+export default { Workbook, ValueType, FormulaType, RelationshipType, DocumentType, ReadingOrder, ErrorValue };

@@ -92,6 +92,7 @@ static TABLE: &[((&str, &str), Category)] = &[
     (("xlsx", "ReferenceDeleted"), Category::Refused),
     (("xlsx", "ArrayFormulaSplit"), Category::Refused),
     (("xlsx", "InvalidSparklineGroup"), Category::InvalidInput),
+    (("xlsx", "InvalidChart"), Category::InvalidInput),
     (("xlsx", "PartNotEditable"), Category::Refused),
     (("xlsx", "Protected"), Category::Refused),
     (("xlsx", "NoteExists"), Category::Refused),
@@ -276,6 +277,9 @@ static TABLE: &[((&str, &str), Category)] = &[
     (("docx", "NoSuchParagraph"), Category::NotFound),
     (("docx", "NoSuchRun"), Category::NotFound),
     // --- pptx ---
+    (("pptx", "CommentNotFound"), Category::NotFound),
+    (("pptx", "CommentBodyNotPlain"), Category::Refused),
+    (("pptx", "CommentClosed"), Category::Refused),
     (("pptx", "LegacyCommentsInDeck"), Category::Refused),
     (("pptx", "UnsupportedCommentAnchor"), Category::Refused),
     (("pptx", "CommentPartNotEditable"), Category::Refused),

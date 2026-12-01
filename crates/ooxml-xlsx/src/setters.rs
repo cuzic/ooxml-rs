@@ -769,22 +769,19 @@ impl crate::worksheet::Worksheet<'_> {
         self.number_format_parts_for_style(style)
     }
 
-    /// Reads the explicit cell format, falling back to the row and column defaults.
+    /// Reads the cell's own format: its `s`, or 0 for an existing cell
+    /// without `s` (like Excel, and like a preserving write derives it).
+    /// `None` for a missing cell. Row/column defaults are read separately
+    /// ([`Self::row_style_index`], [`Self::column_style_index`]).
     pub fn effective_cell_style_index(&self, row: u32, col: u32) -> Result<Option<u32>> {
         let Some(cell) = self.cell(row, col)? else { return Ok(None) };
         self.effective_style_for_cell(&cell).map(Some)
     }
 
-    /// Resolves the effective style using a cell view from this worksheet.
+    /// Resolves the style using a cell view from this worksheet: the cell's
+    /// own `s`, or 0 when it has none.
     pub fn effective_style_for_cell(&self, cell: &crate::CellRef<'_>) -> Result<u32> {
-        if cell.raw().attr(sml::Cell::ATTR_S).is_some() {
-            return cell.style_index();
-        }
-        let at = cell.index();
-        match self.row_style_index(at.row)? {
-            Some(index) => Ok(index),
-            None => self.column_style_index(at.col),
-        }
+        cell.style_index()
     }
 
     fn number_format_parts_for_style(&mut self, s: u32) -> Result<(Option<u32>, Option<String>)> {

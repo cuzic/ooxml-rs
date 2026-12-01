@@ -1,0 +1,8 @@
+# Seeds for failure cases proptest has generated in the past. It is
+# automatically read and these particular cases re-run before any
+# novel cases are generated.
+#
+# It is recommended to check this file in to source control so that
+# everyone who runs the test benefits from these saved cases.
+cc b53a1bfbe0f8838a4ad82d24ab96b12d9984cb0065a9385e3d7b2b5be1ab03f4 # shrinks to case = Case { fx: Group, ops: [SharedBait], fault: None }, step = 0, panic = false
+cc 3e7ca6083e869a4060f80a78da4f3f6c5faaaab3718bdbe38b14b4b7b1d8719f # shrinks to case = Case { fx: OutOfOrder, ops: [Content(Hot(0), Revert)], fault: None }, step = 0, panic = false

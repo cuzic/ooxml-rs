@@ -85,7 +85,7 @@ fn t5_set_run_text_reads_back() {
 
 #[test]
 fn t5_append_reads_back_as_the_last_body_text() {
-    for stem in writable().filter(|s| *s != "sdk-HelloO14") {
+    for stem in writable() {
         let input = fixture(stem);
         let before = texts(&input);
         let mut doc = Document::from_bytes(input).unwrap();

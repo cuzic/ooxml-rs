@@ -7,6 +7,12 @@
 #[derive(Debug, thiserror::Error)]
 #[non_exhaustive]
 pub enum Error {
+    #[error("comment {id} was not found")]
+    CommentNotFound { id: String },
+    #[error("comment {id} has a non-plain text body")]
+    CommentBodyNotPlain { id: String },
+    #[error("comment thread {id} is closed")]
+    CommentClosed { id: String },
     #[error("legacy comments exist in this presentation")]
     LegacyCommentsInDeck,
     #[error("unsupported comment anchor: {0}")]
@@ -437,6 +443,9 @@ impl Error {
     /// breaking change recorded in the owning ADR (ADR-0023 §8).
     pub fn kind(&self) -> &'static str {
         match self {
+            Error::CommentNotFound { .. } => "CommentNotFound",
+            Error::CommentBodyNotPlain { .. } => "CommentBodyNotPlain",
+            Error::CommentClosed { .. } => "CommentClosed",
             Error::LegacyCommentsInDeck => "LegacyCommentsInDeck",
             Error::UnsupportedCommentAnchor(..) => "UnsupportedCommentAnchor",
             Error::CommentPartNotEditable { .. } => "CommentPartNotEditable",
@@ -532,6 +541,9 @@ impl Error {
     /// The A1 cell the error is about, for variants that carry one.
     pub fn cell(&self) -> Option<&str> {
         match self {
+            Error::CommentNotFound { .. } => None,
+            Error::CommentBodyNotPlain { .. } => None,
+            Error::CommentClosed { .. } => None,
             Error::LegacyCommentsInDeck => None,
             Error::UnsupportedCommentAnchor(..) => None,
             Error::CommentPartNotEditable { .. } => None,
@@ -630,6 +642,9 @@ impl Error {
 #[doc(hidden)]
 pub fn __error_samples() -> Vec<(Error, Option<&'static str>)> {
     vec![
+        (Error::CommentNotFound { id: String::from("x") }, None),
+        (Error::CommentBodyNotPlain { id: String::from("x") }, None),
+        (Error::CommentClosed { id: String::from("x") }, None),
         (Error::LegacyCommentsInDeck, None),
         (Error::UnsupportedCommentAnchor(String::from("x")), None),
         (Error::CommentPartNotEditable { part: String::from("x"), reason: String::from("x") }, None),

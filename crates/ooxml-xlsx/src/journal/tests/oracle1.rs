@@ -9,7 +9,9 @@ use proptest::prelude::*;
 
 use super::fixtures::{group_workbook, oracle_workbook, out_of_order_dependent_workbook};
 use super::*;
-use crate::journal::op::{ColCall, OpKind, RowCall, WriteValue};
+use super::{barrier, barrier2};
+use crate::journal::op::{BarrierCall, CfMode, ColCall, OpKind, RowCall, WriteValue};
+use crate::{CfOperator, Link, LinkOptions, Rule, RuleKind, Validation};
 use crate::workbook::ApplyStep;
 use crate::journal::project::{self, BaseCell, Val as PVal};
 
@@ -19,6 +21,9 @@ enum Fx {
     Group,
     /// `Sheet2` depends on `Sheet1!A1` and has its rows out of order.
     OutOfOrder,
+    /// The oracle workbook plus a style-sensitive `E1 = CELL("format",A1)`
+    /// with a cache (J1f).
+    Sensitive,
 }
 
 impl Fx {
@@ -27,6 +32,7 @@ impl Fx {
             Fx::Oracle(dim) => oracle_workbook(dim),
             Fx::Group => group_workbook("A1:H6"),
             Fx::OutOfOrder => out_of_order_dependent_workbook(),
+            Fx::Sensitive => super::normalized::sensitive_workbook(),
         }
     }
 
@@ -36,6 +42,7 @@ impl Fx {
             Fx::Oracle(_) => &["B5", "C3", "C1", "A3", "D7", "B6", "C4", "D1", "D2"],
             Fx::Group => &["C2", "D2", "E3", "C3", "G2", "G3", "A2"],
             Fx::OutOfOrder => &["A1", "A1", "B1", "A2"],
+            Fx::Sensitive => &["A1", "C1", "E1", "A3", "A5", "C3", "D1", "B5", "C2"],
         }
     }
 }
@@ -106,7 +113,53 @@ enum GenOp {
     /// `shared` (Oracle) or `value` (Group).
     SharedBait,
     RowCol(Rc),
+    /// A barrier op (J1c1): the call and the indices into the tables of
+    /// `Resolver::barrier`.
+    Barrier(BGen),
 }
+
+/// One barrier call, drawn by index (`r` into [`RANGES`], the rest into the
+/// small tables of `Resolver::barrier`).
+#[derive(Clone, Debug)]
+enum BGen {
+    Merge(u8),
+    MergeClearing(u8),
+    Unmerge(u8),
+    Link { r: u8, kind: u8, text: u8 },
+    RemoveLink(u8),
+    Validation { r: u8, kind: u8 },
+    RemoveValidation(u8),
+    Cf { r: u8, mode: u8, dxf: u8 },
+    Filter(u8),
+    RemoveFilter,
+    Dxf(u8),
+    // ---- J1c2 ----
+    Spark(u8),
+    Note { cell: u8, kind: u8 },
+    Thread(u8),
+    Image { kind: u8, at: u8 },
+    Table { kind: u8, r: u8 },
+    Break { kind: u8, n: u8 },
+    View(u8, u8),
+    State { sheet2: bool, s: u8 },
+    Prot(u8),
+}
+
+/// Cells the note and image calls draw (a missing cell, a merged one, an
+/// existing one).
+const NOTE_CELLS: [&str; 5] = ["A1", "C3", "D10", "B4", "H1"];
+
+/// Ranges the table calls draw: a free area, an existing header text, a
+/// range over numbers, one beside the merge, a totals-row one.
+const TABLE_RANGES: [&str; 6] = ["E1:G4", "B1:B3", "A1:C5", "H7:J9", "E1:E4", "G1:G2"];
+
+/// Ranges and `sqref`s the barrier ops draw: merges and hidden values of
+/// both fixtures, a missing cell outside the dimension, lower case and `$`
+/// spellings, several ranges, and a text that does not parse.
+const RANGES: [&str; 14] = [
+    "B3:C3", "B5:C5", "A1:B2", "B4:C4", "D10", "A6:B6", "C2:E3", "A1:A3", "B1:B2", "D2:E2",
+    "a1:a3", "$A$1:A3 C1:C2", "G2:G3", "A1:",
+];
 
 /// A row or column property op (values are indices into the tables in `resolve`).
 #[derive(Clone, Debug)]
@@ -129,10 +182,10 @@ type Fault = Option<(usize, u8, bool)>;
 /// Faults waiting for a turn: each case attempts the front fault (its own
 /// joins the back), and an unfired fault rotates to the back, so a fault
 /// waiting on a rare op never starves the rest.
-type FaultQueue = std::collections::VecDeque<(usize, u8, bool)>;
+pub(super) type FaultQueue = std::collections::VecDeque<(usize, u8, bool)>;
 
 #[derive(Clone, Debug)]
-struct Case {
+pub(super) struct Case {
     fx: Fx,
     ops: Vec<GenOp>,
     fault: Fault,
@@ -225,6 +278,43 @@ fn op_s() -> impl Strategy<Value = GenOp> {
         7 => (0u8..5).prop_map(GenOp::Bait),
         7 => Just(GenOp::SharedBait),
         8 => rc_s().prop_map(GenOp::RowCol),
+        14 => bgen_s().prop_map(GenOp::Barrier),
+    ]
+}
+
+fn bgen_s() -> impl Strategy<Value = BGen> {
+    prop_oneof![40 => bgen1_s(), 27 => bgen2_s()]
+}
+
+fn bgen1_s() -> impl Strategy<Value = BGen> {
+    let r = 0u8..RANGES.len() as u8;
+    prop_oneof![
+        4 => r.clone().prop_map(BGen::Merge),
+        5 => r.clone().prop_map(BGen::MergeClearing),
+        3 => r.clone().prop_map(BGen::Unmerge),
+        6 => (r.clone(), 0u8..5, 0u8..3).prop_map(|(r, kind, text)| BGen::Link { r, kind, text }),
+        2 => r.clone().prop_map(BGen::RemoveLink),
+        5 => (r.clone(), 0u8..5).prop_map(|(r, kind)| BGen::Validation { r, kind }),
+        2 => r.clone().prop_map(BGen::RemoveValidation),
+        6 => (r.clone(), 0u8..3, 0u8..6).prop_map(|(r, mode, dxf)| BGen::Cf { r, mode, dxf }),
+        3 => r.prop_map(BGen::Filter),
+        1 => Just(BGen::RemoveFilter),
+        3 => (0u8..3).prop_map(BGen::Dxf),
+    ]
+}
+
+/// The J1c2 barrier ops.
+fn bgen2_s() -> impl Strategy<Value = BGen> {
+    prop_oneof![
+        2 => (0u8..3).prop_map(BGen::Spark),
+        4 => (0u8..5, 0u8..3).prop_map(|(cell, kind)| BGen::Note { cell, kind }),
+        1 => (0u8..5).prop_map(BGen::Thread),
+        2 => (0u8..2, 0u8..5).prop_map(|(kind, at)| BGen::Image { kind, at }),
+        5 => (0u8..4, 0u8..6).prop_map(|(kind, r)| BGen::Table { kind, r }),
+        3 => (0u8..3, 0u8..8).prop_map(|(kind, n)| BGen::Break { kind, n }),
+        5 => (0u8..9, 0u8..2).prop_map(|(a, b)| BGen::View(a, b)),
+        2 => (any::<bool>(), 0u8..3).prop_map(|(sheet2, s)| BGen::State { sheet2, s }),
+        3 => (0u8..4).prop_map(BGen::Prot),
     ]
 }
 
@@ -247,7 +337,13 @@ fn fault_s() -> impl Strategy<Value = Fault> {
     Just(None)
 }
 
-fn case_s() -> impl Strategy<Value = Case> {
+/// Oracle 1's ops over the style-sensitive fixture.
+pub(super) fn sensitive_case_s() -> impl Strategy<Value = Case> {
+    (prop::collection::vec(op_s(), 1..=32), fault_s())
+        .prop_map(|(ops, fault)| Case { fx: Fx::Sensitive, ops, fault })
+}
+
+pub(super) fn case_s() -> impl Strategy<Value = Case> {
     let fx = prop_oneof![
         3 => Just(Fx::Oracle("A1:C5")),
         1 => Just(Fx::Oracle("A1:A2")),
@@ -269,6 +365,9 @@ struct Resolver {
     written: HashMap<(usize, CellIndex), CellCall>,
     /// `SharedBait` occurrences so far: odd ones write away, even ones back.
     shared_bait: u32,
+    /// The ranges barrier adds named so far (index into [`RANGES`]): merges,
+    /// hyperlinks, validations; a removal usually picks one of them.
+    added: [Vec<u8>; 3],
 }
 
 impl Resolver {
@@ -287,6 +386,179 @@ impl Resolver {
             targets: Vec::new(),
             written: HashMap::new(),
             shared_bait: 0,
+            added: Default::default(),
+        }
+    }
+
+    /// A barrier op from its draw. A hyperlink's text goes in its anchor, so
+    /// the anchor is recorded as a place later ops may revisit.
+    fn barrier(&mut self, b: &BGen) -> OpInput {
+        let range = |r: &u8| RANGES[usize::from(*r) % RANGES.len()];
+        // an add remembers its range; a removal picks one of them 3 times in 4
+        let remember = |added: &mut Vec<u8>, r: u8| {
+            added.push(r);
+            r
+        };
+        let recall = |added: &[u8], r: u8| {
+            if !r.is_multiple_of(4) && !added.is_empty() {
+                added[usize::from(r) % added.len()]
+            } else {
+                r
+            }
+        };
+        match b {
+            BGen::Merge(r) | BGen::MergeClearing(r) => {
+                let r = remember(&mut self.added[0], *r);
+                let call = if matches!(b, BGen::Merge(_)) {
+                    BarrierCall::Merge
+                } else {
+                    BarrierCall::MergeClearing
+                };
+                barrier::barrier(0, Some(range(&r)), call)
+            }
+            BGen::Unmerge(r) => {
+                let r = recall(&self.added[0], *r);
+                barrier::barrier(0, Some(range(&r)), BarrierCall::Unmerge)
+            }
+            BGen::Link { r, kind, text } => {
+                let r = &remember(&mut self.added[1], *r);
+                let link = match kind {
+                    0 => Link::Url("https://example.com/a".into()),
+                    1 => Link::Location("Sheet2!A1".into()),
+                    2 => Link::File("a b.xlsx".into()),
+                    3 => Link::Location("Nope!A1".into()),
+                    _ => Link::Url("no scheme".into()),
+                };
+                let text = match text {
+                    0 => None,
+                    1 => Some("x".to_owned()),
+                    _ => Some("link".to_owned()),
+                };
+                if text.is_some()
+                    && let Some(first) = range(r).split_ascii_whitespace().next()
+                    && let Ok(a) = crate::CellRange::parse(first)
+                {
+                    self.targets.push((0, a.first));
+                }
+                barrier::barrier(
+                    0,
+                    Some(range(r)),
+                    BarrierCall::SetHyperlink(
+                        link,
+                        LinkOptions {
+                            text,
+                            ..LinkOptions::default()
+                        },
+                    ),
+                )
+            }
+            BGen::RemoveLink(r) => {
+                let r = recall(&self.added[1], *r);
+                barrier::barrier(0, Some(range(&r)), BarrierCall::RemoveHyperlink)
+            }
+            BGen::Validation { r, kind } => {
+                let r = &remember(&mut self.added[2], *r);
+                let v = match kind {
+                    0 => Validation::list(&["a", "b"]),
+                    1 => Validation::custom("A1>0"),
+                    2 => Validation::custom("Sheet2!A1>0"),
+                    3 => Validation::list(&["a,b"]),
+                    _ => Validation::any(),
+                };
+                barrier::barrier(0, Some(range(r)), BarrierCall::AddValidation(v))
+            }
+            BGen::RemoveValidation(r) => {
+                let r = recall(&self.added[2], *r);
+                barrier::barrier(0, Some(range(&r)), BarrierCall::RemoveValidation)
+            }
+            BGen::Cf { r, mode, dxf } => {
+                // dxf 0 and 1 may or may not exist yet; 2 and up: no format
+                let rule = Rule::new(RuleKind::CellIs(CfOperator::GreaterThan, "1".into(), None));
+                let rule = if *dxf < 2 { rule.with_dxf(u32::from(*dxf)) } else { rule };
+                let mode = [CfMode::Add, CfMode::First, CfMode::Append][usize::from(*mode) % 3];
+                barrier::barrier(0, Some(range(r)), BarrierCall::AddConditionalFormat(rule, mode))
+            }
+            BGen::Filter(r) => barrier::barrier(0, Some(range(r)), BarrierCall::SetAutofilter),
+            BGen::RemoveFilter => barrier::barrier(0, None, BarrierCall::RemoveAutofilter),
+            BGen::Dxf(k) => barrier::add_dxf(*k % 2 == 0),
+            other => self.barrier2(other),
+        }
+    }
+
+    /// The J1c2 barrier ops from their draws (no call that is Unsupported:
+    /// the sequential side would accept it).
+    fn barrier2(&mut self, b: &BGen) -> OpInput {
+        use crate::{Anchor, Col, Image, Note, SheetProtection, SheetState, SparklineGroup, SparklineType, Table, TableStyle, Total, WorkbookProtection};
+        let on = |sheet: usize, call: BarrierCall| barrier::barrier(sheet, None, call);
+        let cell = |k: &u8| NOTE_CELLS[usize::from(*k) % NOTE_CELLS.len()];
+        match b {
+            BGen::Spark(k) => {
+                let mut g = SparklineGroup::new(SparklineType::Line);
+                g = match k {
+                    0 => g.add("D1", "Sheet1!A1:C1"),
+                    1 => g.add("E2", "Sheet2!A1:A1").add("E3", "Sheet1!A2:C2"),
+                    _ => g.add("D1", "A1:C1"),
+                };
+                on(0, BarrierCall::AddSparklines(g))
+            }
+            BGen::Note { cell: c, kind } => {
+                let call = match kind {
+                    0 => BarrierCall::AddNote(Note::new("n").author("Ana")),
+                    1 => BarrierCall::SetNoteText("changed".into()),
+                    _ => BarrierCall::RemoveNote,
+                };
+                barrier::barrier(0, Some(cell(c)), call)
+            }
+            BGen::Thread(c) => barrier::barrier(0, Some(cell(c)), BarrierCall::RemoveCommentThread),
+            BGen::Image { kind: 0, at: a } => {
+                let anchor = Anchor::one_cell(crate::Marker::from(at(cell(a))), crate::Size::Natural);
+                on(0, BarrierCall::InsertImage(anchor, Image::from_bytes(barrier2::png()).unwrap()))
+            }
+            BGen::Image { at: a, .. } => on(0, BarrierCall::RemoveImage(barrier2::IMAGE_IDS[usize::from(*a % 2)])),
+            BGen::Table { kind: 0, r } => {
+                let range = TABLE_RANGES[usize::from(*r) % TABLE_RANGES.len()];
+                let t = Table::new(crate::CellRange::parse(range).unwrap());
+                let t = match r % 3 {
+                    0 => t,
+                    1 => t.columns([Col::new("Amount").total(Total::Sum)]).totals_row(true),
+                    _ => t.header_row(false),
+                };
+                on(0, BarrierCall::AddTable(t))
+            }
+            BGen::Table { kind: 1, r } => on(0, BarrierCall::RemoveTable(format!("Table{}", r % 3 + 1))),
+            BGen::Table { kind: 2, r } => on(
+                0,
+                BarrierCall::SetTableStyle(format!("Table{}", r % 3 + 1), Some(TableStyle::Medium(2)), [true, false, true, false]),
+            ),
+            BGen::Table { r, .. } => on(0, BarrierCall::SetTableFilterButton(format!("Table{}", r % 3 + 1), u32::from(r % 2), false)),
+            BGen::Break { kind: 0, n } => on(0, BarrierCall::AddRowBreak(u32::from(*n))),
+            BGen::Break { kind: 1, n } => on(0, BarrierCall::AddColBreak(u32::from(*n))),
+            BGen::Break { n, .. } => on(0, BarrierCall::AddRowBreakSpan(u32::from(*n), 1, u32::from(*n % 4))),
+            BGen::View(k, s) => {
+                let sheet = usize::from(*s);
+                match k {
+                    0 => on(sheet, BarrierCall::FreezePanes(1, 1)),
+                    1 => on(sheet, BarrierCall::FreezePanes(0, 0)),
+                    2 => on(sheet, BarrierCall::Unfreeze),
+                    3 => on(sheet, BarrierCall::SplitPanes(1800.0, 600.0)),
+                    4 => on(sheet, BarrierCall::ViewSelection(Some("A1".into()), Some("B2".into()), Some("topRight".into()))),
+                    5 => on(sheet, BarrierCall::Zoom(if *s == 0 { 150 } else { 5 })),
+                    6 => on(sheet, BarrierCall::ViewDisplay(Some(120), Some(false), None, Some(true), Some("pageBreakPreview".into()))),
+                    7 => on(sheet, BarrierCall::ShowGridlines(*s == 0)),
+                    _ => on(sheet, BarrierCall::RightToLeft(true)),
+                }
+            }
+            BGen::State { sheet2, s } => on(
+                usize::from(*sheet2),
+                BarrierCall::SetSheetState([SheetState::Hidden, SheetState::VeryHidden, SheetState::Visible][usize::from(*s) % 3]),
+            ),
+            BGen::Prot(k) => match k {
+                0 => on(0, BarrierCall::ProtectSheet(SheetProtection::new())),
+                1 => on(0, BarrierCall::UnprotectSheet),
+                2 => on(0, BarrierCall::ProtectWorkbook(WorkbookProtection::default().password("pw").with_salt([3; 16]))),
+                _ => on(0, BarrierCall::UnprotectWorkbook),
+            },
+            _ => unreachable!("part one's draws are handled in `barrier`"),
         }
     }
 
@@ -428,6 +700,7 @@ impl Resolver {
                     kind: OpKind::Cell { at: p.1, call },
                 }
             }
+            GenOp::Barrier(b) => self.barrier(b),
             GenOp::RowCol(rc) => {
                 let sheet = usize::from(rc.sheet2);
                 if rc.row {
@@ -483,7 +756,7 @@ impl Resolver {
                 // "x"; Group A2 holds a number; OutOfOrder A1 refuses, so
                 // the bait is a refusal or a skip there)
                 let p = match self.fx {
-                    Fx::Oracle(_) => (0, at("B1")),
+                    Fx::Oracle(_) | Fx::Sensitive => (0, at("B1")),
                     Fx::Group => (0, at("A2")),
                     Fx::OutOfOrder => (0, at("A1")),
                 };
@@ -522,11 +795,17 @@ fn cases() -> u32 {
 
 /// What a case did, for the coverage test.
 #[derive(Default)]
-struct Tally {
+pub(super) struct Tally {
+    /// Reads a caller wants to make at fixed points (J1f).
+    pub(super) hooks: Hooks,
     ok: u32,
     refused: u32,
     rc_ok: u32,
     rc_refused: u32,
+    barrier_ok: u32,
+    barrier_refused: u32,
+    /// accepted barrier ops by call name
+    barrier_kinds: std::collections::BTreeMap<&'static str, u32>,
     clear_ok: u32,
     dynamic_ok: u32,
     session_ok: u32,
@@ -555,6 +834,16 @@ fn reachable(kind: &OpKind) -> Vec<ApplyStep> {
     use ApplyStep::*;
     match kind {
         OpKind::Row { .. } | OpKind::Cols { .. } => vec![RangeFeature],
+        // the cell writes of `merge_clearing` and of a hyperlink's text
+        OpKind::Barrier {
+            call: BarrierCall::MergeClearing | BarrierCall::SetHyperlink(..),
+            ..
+        }
+        | OpKind::Barrier {
+            call: BarrierCall::AddTable(_),
+            ..
+        } => vec![Target],
+        OpKind::Barrier { .. } => vec![],
         OpKind::Cell {
             call: CellCall::DynamicFormula(_),
             ..
@@ -572,6 +861,7 @@ fn family(kind: &OpKind) -> (bool, bool, bool) {
     // (row/col, clear, dynamic)
     match kind {
         OpKind::Row { .. } | OpKind::Cols { .. } => (true, false, false),
+        OpKind::Barrier { .. } => (false, false, false),
         OpKind::Cell {
             call: CellCall::ClearValue,
             ..
@@ -586,6 +876,49 @@ fn family(kind: &OpKind) -> (bool, bool, bool) {
             false,
         ),
         _ => (false, false, false),
+    }
+}
+
+fn barrier_name(c: &BarrierCall) -> &'static str {
+    match c {
+        BarrierCall::Merge => "merge",
+        BarrierCall::MergeClearing => "merge_clearing",
+        BarrierCall::Unmerge => "unmerge",
+        BarrierCall::SetHyperlink(_, o) if o.text.is_some() => "hyperlink+text",
+        BarrierCall::SetHyperlink(..) => "hyperlink",
+        BarrierCall::RemoveHyperlink => "remove_hyperlink",
+        BarrierCall::AddValidation(_) => "validation",
+        BarrierCall::RemoveValidation => "remove_validation",
+        BarrierCall::AddConditionalFormat(..) => "cf",
+        BarrierCall::SetAutofilter => "autofilter",
+        BarrierCall::RemoveAutofilter => "remove_autofilter",
+        BarrierCall::AddDxf(_) => "dxf",
+        BarrierCall::AddSparklines(_) => "sparklines",
+        BarrierCall::AddNote(_) => "add_note",
+        BarrierCall::SetNoteText(_) => "set_note_text",
+        BarrierCall::RemoveNote => "remove_note",
+        BarrierCall::RemoveCommentThread => "remove_comment_thread",
+        BarrierCall::InsertImage(..) => "insert_image",
+        BarrierCall::RemoveImage(_) => "remove_image",
+        BarrierCall::AddTable(_) => "add_table",
+        BarrierCall::RemoveTable(_) => "remove_table",
+        BarrierCall::SetTableStyle(..) => "table_style",
+        BarrierCall::SetTableFilterButton(..) => "table_filter_button",
+        BarrierCall::AddRowBreak(_) | BarrierCall::AddRowBreakSpan(..) | BarrierCall::AddColBreak(_) => "break",
+        BarrierCall::FreezePanes(..) => "freeze",
+        BarrierCall::SplitPanes(..) => "split",
+        BarrierCall::Unfreeze => "unfreeze",
+        BarrierCall::ViewSelection(..) => "view_selection",
+        BarrierCall::Zoom(_) => "zoom",
+        BarrierCall::ViewDisplay(..) => "view_display",
+        BarrierCall::ShowGridlines(_) => "gridlines",
+        BarrierCall::RightToLeft(_) => "rtl",
+        BarrierCall::SetSheetState(_) => "sheet_state",
+        BarrierCall::ProtectSheet(_) => "protect_sheet",
+        BarrierCall::UnprotectSheet => "unprotect_sheet",
+        BarrierCall::ProtectWorkbook(_) => "protect_workbook",
+        BarrierCall::UnprotectWorkbook => "unprotect_workbook",
+        BarrierCall::Unsupported(_) => "unsupported",
     }
 }
 
@@ -613,8 +946,8 @@ fn tally_skip(tally: &mut Tally, p: &Pair, input: &OpInput) {
             | CellCall::NamedStyle(_) => tally.skip_style += 1,
             _ => tally.skip_content += 1,
         },
-        OpKind::Row { .. } | OpKind::Cols { .. } => {
-            unreachable!("row/col ops bypass R1 and are always applied (C2)")
+        OpKind::Row { .. } | OpKind::Cols { .. } | OpKind::Barrier { .. } => {
+            unreachable!("row/col and barrier ops bypass R1 and are always applied (C2)")
         }
     }
 }
@@ -623,7 +956,17 @@ fn tally_skip(tally: &mut Tally, p: &Pair, input: &OpInput) {
 /// returns `Internal` the sequential side skips the op and the Journal is as
 /// it was before; otherwise the usual checks apply. `carried` is the
 /// round-robin fault queue (see [`FaultQueue`]).
-fn drive(case: &Case, tally: &mut Tally, carried: &mut FaultQueue) -> Pair {
+/// Read points inside `drive`: after each accepted or refused op, and
+/// around the recovery of a call that panicked (`before_settle` runs on the
+/// Journal exactly as the panic left it, `after_settle` once recovery ran).
+#[derive(Default)]
+pub(super) struct Hooks {
+    pub(super) after_op: Option<fn(&mut Journal)>,
+    pub(super) before_settle: Option<fn(&mut Journal)>,
+    pub(super) after_settle: Option<fn(&mut Journal)>,
+}
+
+pub(super) fn drive(case: &Case, tally: &mut Tally, carried: &mut FaultQueue) -> Pair {
     let mut r = Resolver::new(case.fx);
     let mut p = Pair::new(&case.fx.bytes());
     if let Some(f) = case.fault {
@@ -658,8 +1001,15 @@ fn drive(case: &Case, tally: &mut Tally, carried: &mut FaultQueue) -> Pair {
                 p.j.shadow_mut().fault = None;
                 let internal = match &rj {
                     Err(_) => {
-                        // the next call would recover; do it now
+                        // the next call would recover; do it now (a hook
+                        // may read first, as a caller's next call could)
+                        if let Some(h) = tally.hooks.before_settle {
+                            h(&mut p.j);
+                        }
                         p.j.settle().expect("recovery by replay");
+                        if let Some(h) = tally.hooks.after_settle {
+                            h(&mut p.j);
+                        }
                         true
                     }
                     Ok(Err(JournalError::Internal { .. })) => {
@@ -710,8 +1060,15 @@ fn drive(case: &Case, tally: &mut Tally, carried: &mut FaultQueue) -> Pair {
             }
             _ => p.step(input.clone()),
         };
+        if let Some(h) = tally.hooks.after_op {
+            h(&mut p.j);
+        }
         match result {
             Ok(()) => {
+                if let OpKind::Barrier { call, .. } = &input.kind {
+                    tally.barrier_ok += 1;
+                    *tally.barrier_kinds.entry(barrier_name(call)).or_default() += 1;
+                }
                 tally.ok += 1;
                 tally_skip(tally, &p, &input);
                 tally.rc_ok += u32::from(rc);
@@ -723,6 +1080,7 @@ fn drive(case: &Case, tally: &mut Tally, carried: &mut FaultQueue) -> Pair {
                 ));
             }
             Err(_) => {
+                tally.barrier_refused += u32::from(matches!(input.kind, OpKind::Barrier { .. }));
                 tally.refused += 1;
                 tally.rc_refused += u32::from(rc);
             }
@@ -772,6 +1130,16 @@ fn the_generator_hits_every_op_family_and_some_refusals() {
         }
         content += p.j.stats().content;
         p.finish();
+        // oracle 12 (PR 199 m2): replaying the generated sequence, barrier
+        // ops included, rebuilds the shadow byte for byte (§3.2)
+        let mut p = p;
+        let before = p.j.shadow().to_bytes().unwrap();
+        p.j.rebuild().expect("replay of a generated sequence");
+        assert!(
+            p.j.shadow().to_bytes().unwrap() == before,
+            "replay changed the shadow\nops: {:#?}",
+            case.ops
+        );
     }
     // R2 is actually exercised: full restores on every string kind and on
     // formulas, and content-only restores. R1 absorbs the write-backs that
@@ -785,7 +1153,7 @@ fn the_generator_hits_every_op_family_and_some_refusals() {
         "full restores {full:?}"
     );
     assert!(content >= 10, "content restores {content}");
-    assert_eq!(families.len(), 7);
+    assert_eq!(families.len(), 8);
     let t = &tally;
     println!(
         "ok {} refused {}; row/col ok {} refused {}; clear ok {}; dynamic ok {}; faults fired {} recovered {}; steps {:?}",
@@ -810,6 +1178,16 @@ fn the_generator_hits_every_op_family_and_some_refusals() {
     );
     assert!(t.ok > 1000 && t.refused > 100, "ok {}, refused {}", t.ok, t.refused);
     assert!(t.rc_ok > 50 && t.rc_refused > 10, "row/col {} {}", t.rc_ok, t.rc_refused);
+    println!("barrier ok {} refused {}: {:?}", t.barrier_ok, t.barrier_refused, t.barrier_kinds);
+    assert!(t.barrier_ok > 100 && t.barrier_refused > 30, "barrier {} {}", t.barrier_ok, t.barrier_refused);
+    // the removals (`remove_hyperlink`, `remove_validation`) are accepted only on a range that holds one: fixed
+    // cases b05 and b09 cover them, the generated stream (reshaped by J1c2's arms) may not
+    for kind in [
+        "merge", "merge_clearing", "unmerge", "hyperlink", "hyperlink+text",
+        "validation", "cf", "autofilter", "remove_autofilter", "dxf",
+    ] {
+        assert!(t.barrier_kinds.contains_key(kind), "no accepted {kind}: {:?}", t.barrier_kinds);
+    }
     assert!(t.clear_ok > 20, "clear {}", t.clear_ok);
     assert!(t.dynamic_ok > 10, "dynamic {}", t.dynamic_ok);
     assert!(t.session_ok > 10, "session xf {}", t.session_ok);
@@ -817,5 +1195,81 @@ fn the_generator_hits_every_op_family_and_some_refusals() {
     {
         assert!(t.fired > 10 && t.recovered > 10, "faults {} {}", t.fired, t.recovered);
         assert_eq!(t.steps.len(), 7, "steps fired: {:?}", t.steps);
+    }
+}
+
+/// J1c2's kinds are all accepted somewhere: cases of only those ops (a
+/// removal usually follows its add within a case).
+#[test]
+fn the_generator_accepts_every_part_two_barrier_kind() {
+    use proptest::strategy::ValueTree;
+    use proptest::test_runner::TestRunner;
+    let mut runner = TestRunner::deterministic();
+    let ops = prop::collection::vec(bgen2_s().prop_map(GenOp::Barrier), 12..=40);
+    let mut tally = Tally::default();
+    let mut carried = FaultQueue::new();
+    for _ in 0..32 {
+        let ops = ops.new_tree(&mut runner).unwrap().current();
+        let case = Case { fx: Fx::Oracle("A1:C5"), ops, fault: None };
+        let mut p = drive(&case, &mut tally, &mut carried);
+        p.finish();
+        let before = p.j.shadow().to_bytes().unwrap();
+        p.j.rebuild().expect("replay");
+        assert!(p.j.shadow().to_bytes().unwrap() == before, "replay changed the shadow\nops: {ops:#?}", ops = case.ops);
+    }
+    println!("part two: {:?}", tally.barrier_kinds);
+    for kind in [
+        "sparklines", "add_note", "set_note_text", "remove_note", "insert_image", "remove_image",
+        "add_table", "remove_table", "table_style", "table_filter_button", "break", "freeze",
+        "split", "unfreeze", "view_selection", "zoom", "view_display", "gridlines", "rtl",
+        "sheet_state", "protect_sheet", "unprotect_sheet", "protect_workbook", "unprotect_workbook",
+    ] {
+        assert!(tally.barrier_kinds.contains_key(kind), "no accepted {kind}: {:?}", tally.barrier_kinds);
+    }
+    assert!(tally.barrier_refused > 20, "refused {}", tally.barrier_refused);
+}
+
+/// m2: a fixed mixed sequence (keyed ops between the adds and the removals and
+/// edits that need them) accepts every removal and edit kind, which the
+/// fixed-seed random stream no longer guarantees; strict, with replay.
+#[test]
+fn a_mixed_sequence_accepts_every_removal_and_edit_kind() {
+    let num = |w, v| GenOp::Content(w, Value::Lit(Lit::Number(v)));
+    let b = GenOp::Barrier;
+    let ops = vec![
+        b(BGen::Image { kind: 0, at: 0 }),
+        b(BGen::Image { kind: 1, at: 0 }),
+        b(BGen::Link { r: 7, kind: 0, text: 0 }),
+        num(Where::Hot(0), 2.0),
+        b(BGen::RemoveLink(1)),
+        b(BGen::Validation { r: 7, kind: 0 }),
+        num(Where::Hot(1), 3.0),
+        b(BGen::RemoveValidation(1)),
+        b(BGen::Note { cell: 1, kind: 0 }),
+        num(Where::Hot(2), 4.0),
+        b(BGen::Note { cell: 1, kind: 1 }),
+        b(BGen::Note { cell: 1, kind: 2 }),
+        b(BGen::Table { kind: 0, r: 0 }),
+        num(Where::Hot(3), 5.0),
+        b(BGen::Table { kind: 2, r: 0 }),
+        b(BGen::Table { kind: 3, r: 0 }),
+        b(BGen::Table { kind: 1, r: 0 }),
+        b(BGen::View(3, 0)),
+        b(BGen::View(4, 0)),
+        b(BGen::View(0, 0)),
+        b(BGen::View(8, 0)),
+    ];
+    let case = Case { fx: Fx::Oracle("A1:C5"), ops, fault: None };
+    let mut tally = Tally::default();
+    let mut p = drive(&case, &mut tally, &mut FaultQueue::new());
+    p.finish();
+    let before = p.j.shadow().to_bytes().unwrap();
+    p.j.rebuild().expect("replay");
+    assert!(p.j.shadow().to_bytes().unwrap() == before, "replay changed the shadow");
+    for kind in [
+        "remove_hyperlink", "remove_validation", "remove_note", "set_note_text", "remove_image",
+        "remove_table", "table_style", "table_filter_button", "view_selection", "freeze", "rtl",
+    ] {
+        assert!(tally.barrier_kinds.contains_key(kind), "no accepted {kind}: {:?}", tally.barrier_kinds);
     }
 }

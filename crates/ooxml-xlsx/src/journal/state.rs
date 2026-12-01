@@ -7,7 +7,8 @@ use std::collections::BTreeMap;
 
 use ooxml_core::{QName, RawItem, RawNode};
 
-use crate::cell_state::{FormulaState, StringState};
+use crate::cell_state::{FormulaState, RichRun, StringState};
+use crate::formula::translate::translate;
 use crate::error::Result;
 use crate::reference::CellIndex;
 use crate::workbook::{REL_SHARED_STRINGS, Workbook};
@@ -181,6 +182,130 @@ pub(crate) fn state_of(
         s,
         content,
     })
+}
+
+/// A cell's content as P compares it (ADR-0024 §4.4 "content compared as P
+/// compares it", R3's seeds): storage is not a type (shared and inline text,
+/// `5` and `5.0`), a shared member's text is expanded from its master, and
+/// the group's own attributes (`t`, `si`, and `ref` of a normal or shared
+/// formula) are ignored; caches and phonetics are not part of it.
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) enum PContent {
+    Empty,
+    Number(u64),
+    Bool(bool),
+    Error(String),
+    Str {
+        text: String,
+        runs: Option<Vec<RichRun>>,
+    },
+    /// A storage type or a literal P does not model: the raw `t` and `v`.
+    Raw(String, String),
+    Formula {
+        text: String,
+        kind: PKind,
+        ca: bool,
+        aca: bool,
+        bx: bool,
+        other: Vec<(String, String, String)>,
+        cm: Option<String>,
+    },
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) enum PKind {
+    /// `normal` and `shared`: the group is storage.
+    Plain,
+    Array(String),
+    DataTable {
+        reference: String,
+        dt2d: bool,
+        dtr: bool,
+        del1: bool,
+        del2: bool,
+        r1: Option<String>,
+        r2: Option<String>,
+    },
+    Other(String),
+}
+
+impl PContent {
+    pub(crate) fn is_formula(&self) -> bool {
+        matches!(self, PContent::Formula { .. })
+    }
+}
+
+/// `c`'s content as P compares it. `wb`'s census gives a shared member's
+/// master (the state the cell is in now, so call it before an op for the
+/// snapshot and after it for the current cell).
+pub(crate) fn p_content(wb: &Workbook, sheet: usize, at: CellIndex, c: &CellState) -> PContent {
+    match &c.content {
+        Content::Empty => PContent::Empty,
+        Content::Value { t, v } => match t.as_str() {
+            "n" => v
+                .trim()
+                .parse::<f64>()
+                .map_or_else(|_| PContent::Raw(t.clone(), v.clone()), |n| PContent::Number(n.to_bits())),
+            "b" => match v.trim() {
+                "1" | "true" => PContent::Bool(true),
+                "0" | "false" => PContent::Bool(false),
+                _ => PContent::Raw(t.clone(), v.clone()),
+            },
+            "e" => PContent::Error(v.clone()),
+            "str" => PContent::Str {
+                text: v.clone(),
+                runs: None,
+            },
+            _ => PContent::Raw(t.clone(), v.clone()),
+        },
+        Content::Str { text, string, .. } => PContent::Str {
+            text: text.clone(),
+            runs: string.runs.clone(),
+        },
+        Content::Formula { f, cm } => {
+            let mut text = f.text.clone();
+            if f.t == "shared"
+                && text.is_empty()
+                && let Some(si) = f.si.as_deref().and_then(|s| s.trim().parse::<u32>().ok())
+                && let Some(m) = wb
+                    .census
+                    .master_of(sheet, si)
+                    .and_then(|fid| wb.census.get(fid))
+            {
+                let env = &wb.env;
+                text = translate(
+                    &m.text,
+                    i64::from(at.row) - i64::from(m.at.row),
+                    i64::from(at.col) - i64::from(m.at.col),
+                    &|t: &str| env.is_name(t),
+                )
+                .unwrap_or_else(|e| format!("<untranslatable: {e}>"));
+            }
+            let kind = match f.t.as_str() {
+                "normal" | "shared" => PKind::Plain,
+                "array" => PKind::Array(f.reference.clone().unwrap_or_default()),
+                "dataTable" => PKind::DataTable {
+                    reference: f.reference.clone().unwrap_or_default(),
+                    dt2d: f.dt2d,
+                    dtr: f.dtr,
+                    del1: f.del1,
+                    del2: f.del2,
+                    r1: f.r1.clone(),
+                    r2: f.r2.clone(),
+                },
+                other => PKind::Other(other.to_owned()),
+            };
+            PContent::Formula {
+                text,
+                kind,
+                ca: f.ca,
+                aca: f.aca,
+                bx: f.bx,
+                other: f.other.clone(),
+                cm: cm.clone(),
+            }
+        }
+    }
 }
 
 /// The text of the `i`th `si` of the shared-string table, as it is now.

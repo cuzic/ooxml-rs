@@ -1129,3 +1129,79 @@ follows the existing shared-master rules (ADR-0003 §4.2). A master's declared
 range may cover other formula cells (members of another group, an array);
 reads resolve each cell through the census and Excel opens the result, so this
 is allowed and recorded here rather than refused (PR #170 review round 1, m2).
+
+### Post-acceptance note — P5e-1 (Issue #109, worksheet charts)
+
+Implements §7.1 only: `Chart`, `ChartType` (Bar, Column, Line, Pie, Scatter,
+Area), `Series` (values, categories, name), stacking, markers, axis titles,
+legend position, data labels, title, and
+`Worksheet::insert_chart(anchor, &chart)` returning the shape id. Chart
+sheets (§7.4) and cache refresh (§7.2) are P5e-2 and P5e-3. The parts,
+relationships and `graphicFrame` anchor follow §2.1–§2.2 and §7.1 (one
+`RegistryPlan`, the P5a shape-number allocator, `Chart {n}` names, no
+`chartStyle`/`chartColorStyle` parts, no `mc:AlternateContent`). The
+76-entry `c:`/`xdr` allowlist addition is read-only: charts are built from
+fixed rust_xlsxwriter-order templates and validated through the typed
+views in tests.
+
+Small decisions (sources and forms):
+
+- Builders follow the §7.1 example; `Chart::series` appends, so repeated
+  calls add series. New public types are `#[non_exhaustive]`.
+- Series references accept a sheet-qualified A1 cell, range, whole column
+  or whole row, normalized absolute with ADR-0009 quoting; whole columns
+  and rows keep their compact `$A:$C` form in `c:f` and read only the
+  sheet's used range (last existing row and column from the index, never
+  the dimension element; empty sheets cache nothing) for the cache.
+  A 2-D range flattens row-major into the regular cache (no
+  `multiLvlStrRef`, which §7.2 reserves for refresh refusals).
+- A series name is a reference when it parses as one (then a `strRef`
+  with a cache), else literal text (`tx/v`), as rust_xlsxwriter's
+  `ChartTitle::set_name`. A reference-looking name whose sheet is missing
+  or not a worksheet refuses (`NoSuchSheet`/`NotAWorksheet`) rather than
+  silently becoming literal. Chart and axis titles are literal-only;
+  empty titles and names omit their elements (rust_xlsxwriter parity).
+- Number caches format with `format_f64` (Rust `Display`, as
+  rust_xlsxwriter's cache). Booleans write `TRUE`/`FALSE` and errors
+  their text in string caches, and are missing points in number caches.
+  `t="d"` dates contribute their serial (via the existing ISO parser and
+  the workbook's date system) in number caches and their ISO text in
+  string caches; an unparsable date is a missing point. Empty cells are
+  missing in number caches and empty points in string caches
+  (rust_xlsxwriter parity).
+- The category axis is `numRef` exactly when every category cell holds a
+  number or a date, else `strRef`. This differs from rust_xlsxwriter for
+  all-empty or boolean-only categories (it writes `numRef` there).
+- Markers are type-only (no size option). Line series default to
+  `symbol="none"`; `Automatic` omits the element
+  (rust_xlsxwriter `add_series` parity).
+- Data labels mirror rust_xlsxwriter's default quirk: a label with
+  neither category nor percent set still shows values, so a series-name
+  label alone writes `showVal` plus `showSerName`.
+- Stacking on pie/scatter charts, axis titles on pie charts, and scatter
+  series without categories are refused (`InvalidChart`), the last as
+  rust_xlsxwriter's `validate` does. No smooth option (out of §7.1's list).
+- One-cell anchors need `Size::Emu`; `Size::Natural` is refused because
+  charts have no intrinsic size (whether a 480×288pt rust_xlsxwriter-style
+  default is wanted is an open question). Other anchor rules mirror
+  pictures, including an explicit `editAs`.
+- Frames are always named `Chart {n}` (no caller-name option).
+- Y-axis titles rotate −90° on every type including column charts.
+  rust_xlsxwriter omits the rotation on column charts only (its column
+  initializer lacks the flag the other five set); that renders column
+  y titles horizontally, so this template deviates on that one attribute.
+- `c:rich` and `c:txPr` stay out of the allowlist: both are
+  `a:CT_TextBody`, whose class name is taken by `a:txBody`, so listing
+  either would rename the existing public `TextBody`. Title text is
+  validated through raw navigation plus the rust_xlsxwriter comparison.
+- Axis ids are rust_xlsxwriter's fixed 50010001/50010002. Chart text uses
+  `<>&` escaping with raw quotes (rust_xlsxwriter parity, matching what
+  sheet rename writes).
+- New refusal `InvalidChart { reason }` (caller-input category in the
+  Python binding). Malformed series references reuse `InvalidFormula`
+  (the sparkline precedent); missing sheets reuse `NoSuchSheet`.
+  Non-`Automatic` markers on bar, column, pie and area series refuse:
+  their `c:ser` has no `c:marker` (PR #193 round 1, M2).
+
+Chart insertion is not in ADR-0024's Journal op list. It lands as a
+sequential API; adding it as a Journal barrier op is a follow-up.

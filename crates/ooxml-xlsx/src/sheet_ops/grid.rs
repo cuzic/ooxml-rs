@@ -215,6 +215,18 @@ impl FormulaContext<'_> {
         part: &str,
         location: &str,
     ) -> Result<Option<String>> {
+        self.rewrite_formula(text, own, name, part, location, false)
+    }
+
+    fn rewrite_formula(
+        &self,
+        text: &str,
+        own: Option<usize>,
+        name: Option<&str>,
+        part: &str,
+        location: &str,
+        chart: bool,
+    ) -> Result<Option<String>> {
         let refuse = || Error::UnrewritableReference {
             part: part.into(),
             location: location.into(),
@@ -227,9 +239,10 @@ impl FormulaContext<'_> {
             if reference.area == Area::RefError {
                 continue;
             }
+            let unqualified_chart = chart && reference.prefix == Prefix::None;
             let applies = match &reference.prefix {
                 Prefix::None if name.is_some() => return Err(refuse()),
-                Prefix::None => own == Some(self.edited),
+                Prefix::None => unqualified_chart || own == Some(self.edited),
                 Prefix::Sheet(sheet) => self.sheet(sheet) == Some(self.edited),
                 Prefix::Sheets(first, last) => self
                     .sheet(first)
@@ -247,23 +260,28 @@ impl FormulaContext<'_> {
             }
             let outcome =
                 shift_area(reference.area, self.band.axis, self.band.shift).map_err(|_| {
-                    Error::ShiftOffSheet {
-                        what: format!("{part} {location}"),
+                    if unqualified_chart {
+                        refuse()
+                    } else {
+                        Error::ShiftOffSheet {
+                            what: format!("{part} {location}"),
+                        }
                     }
                 })?;
             if outcome == AreaOutcome::Unchanged {
                 continue;
             }
-            if matches!(reference.prefix, Prefix::Sheets(..) | Prefix::External) {
+            if unqualified_chart || matches!(reference.prefix, Prefix::Sheets(..) | Prefix::External) {
                 return Err(refuse());
             }
             if outcome == AreaOutcome::Deleted
-                && name.is_some_and(|n| {
-                    matches!(
-                        n,
-                        "_xlnm.Print_Area" | "_xlnm.Print_Titles" | "_xlnm._FilterDatabase"
-                    )
-                })
+                && (chart
+                    || name.is_some_and(|n| {
+                        matches!(
+                            n,
+                            "_xlnm.Print_Area" | "_xlnm.Print_Titles" | "_xlnm._FilterDatabase"
+                        )
+                    }))
             {
                 return Err(Error::ReferenceDeleted {
                     part: part.into(),

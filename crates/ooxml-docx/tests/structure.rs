@@ -162,6 +162,21 @@ fn append_moves_the_last_section_with_its_references() {
 }
 
 #[test]
+fn append_cannot_move_the_last_section_next_to_same_slot_alternate_content() {
+    let body = format!(
+        r#"<mc:AlternateContent xmlns:mc="{}"><mc:Choice Requires="w"><w:p/></mc:Choice><mc:Fallback><w:p/></mc:Fallback></mc:AlternateContent><w:p><w:pPr><w:sectPr><w:pgSz w:w="11906"/></w:sectPr></w:pPr><w:r><w:t>last</w:t></w:r></w:p>"#,
+        ooxml_core::name::MC_NS,
+    );
+    let input = package(&document_xml(&body), &[]);
+    let mut doc = Document::from_bytes(input.clone()).unwrap();
+    assert_matches!(
+        doc.append_paragraph("new"),
+        Err(Error::Core(CoreError::UnresolvedSibling(q))) if q == ooxml_core::QName::new(W_NS, "body")
+    );
+    assert_eq!(doc.to_bytes().unwrap(), input);
+}
+
+#[test]
 fn insert_like_neighbour_refuses_paragraph_local_namespace() {
     let mut doc = open(r#"<w:p xmlns:x="urn:x"><w:pPr><w:jc w:val="left" x:a="1"/></w:pPr></w:p><w:p/>"#);
     assert_matches!(

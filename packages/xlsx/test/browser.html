@@ -1847,6 +1847,8 @@
       'Rejected number format changed workbook bytes');
     numFmtSheet.getColumn(1).numFmt = '0.000';
     numFmtSheet.getCell('A2').value = 14;
+    // A2 is created after the column format: a value write that creates a
+    // cell writes the column default as `s` (owner decision 2026-12-01)
     check(numFmtSheet.getColumn(1).numFmt === '0.000' && numFmtSheet.getCell('A1').numFmt === '0.000' &&
       numFmtSheet.getCell('A2').numFmt === '0.000', 'column format did not apply to existing and future cells');
     numFmtSheet.getCell('A2').font = { name: 'Arial', bold: true };
@@ -1882,6 +1884,7 @@
     numFmtSheet.getRow(6).numFmt = '0.000000';
     numFmtSheet.getCell('A6').value = 16;
     const rowNumFmt = (await new Workbook().xlsx.load(await numFmtBook.xlsx.writeBuffer())).getWorksheet('Column formats');
+    // A6 is created after the row format (owner decision 2026-12-01)
     check(rowNumFmt.getRow(6).numFmt === '0.000000' && rowNumFmt.getCell('A6').numFmt === '0.000000' &&
       rowNumFmt.getCell('B6').numFmt === '0.000000' && rowNumFmt.getCell('B6').font.bold,
       'row number format did not apply to future and existing cells');
@@ -1903,6 +1906,7 @@
     numFmtSheet.getRow(9).font = { name: 'Arial', bold: true };
     numFmtSheet.getCell('A9').value = 21;
     const defaultFonts = (await new Workbook().xlsx.load(await numFmtBook.xlsx.writeBuffer())).getWorksheet('Column formats');
+    // B8 and A9 carry the column and row defaults applied before their creation.
     check(defaultFonts.getColumn(2).font.italic && defaultFonts.getCell('B8').font.italic &&
       defaultFonts.getCell('B8').numFmt === '0.0000' &&
       defaultFonts.getRow(9).font.bold && defaultFonts.getCell('A9').font.bold,
@@ -1915,6 +1919,7 @@
     defaultFonts.getRow(9).style.alignment = { wrapText: true };
     defaultFonts.getColumn(2).alignment = { horizontal: 'right' };
     defaultFonts.getCell('B10').value = 30;
+    // B10 is created after the column alignment (owner decision 2026-12-01)
     check(defaultFonts.getRow(9).alignment.wrapText && defaultFonts.getCell('A9').alignment.wrapText &&
       defaultFonts.getCell('B8').alignment.horizontal === 'right' && defaultFonts.getCell('B10').alignment.horizontal === 'right' &&
       defaultFonts.getCell('B8').font.bold && defaultFonts.getCell('B8').numFmt === '0.0',
@@ -1922,6 +1927,7 @@
     defaultFonts.getRow(9).style.protection = { locked: false };
     defaultFonts.getColumn(2).protection = { hidden: true };
     defaultFonts.getCell('B11').value = 31;
+    // B11 is created after the column protection (owner decision 2026-12-01)
     check(!defaultFonts.getRow(9).protection.locked && !defaultFonts.getCell('A9').protection.locked &&
       defaultFonts.getCell('B8').protection.hidden && defaultFonts.getCell('B11').protection.hidden &&
       defaultFonts.getCell('B8').alignment.horizontal === 'right', 'row and column protection did not inherit correctly');
@@ -1931,6 +1937,7 @@
       stops: [{ position: 0, color: { argb: 'FF000000' } }, { position: 1, color: { argb: 'FFFFFFFF' } }],
     };
     defaultFonts.getCell('B12').value = 32;
+    // B12 is created after the column fill (owner decision 2026-12-01)
     check(defaultFonts.getRow(9).fill.pattern === 'darkGrid' && defaultFonts.getCell('A9').fill.fgColor.argb === 'FF123456' &&
       defaultFonts.getColumn(2).fill.degree === 45 && defaultFonts.getCell('B8').fill.degree === 45 &&
       defaultFonts.getCell('B12').fill.degree === 45 && defaultFonts.getCell('B8').protection.hidden,
@@ -1938,6 +1945,7 @@
     defaultFonts.getRow(9).style.border = { bottom: { style: 'thin' } };
     defaultFonts.getColumn(2).border = { left: { style: 'double', color: { argb: 'FF556677' } } };
     defaultFonts.getCell('B13').value = 33;
+    // B13 is created after the column border (owner decision 2026-12-01)
     check(defaultFonts.getRow(9).border.bottom.style === 'thin' && defaultFonts.getCell('A9').border.bottom.style === 'thin' &&
       defaultFonts.getCell('B8').border.left.color.argb === 'FF556677' && defaultFonts.getCell('B13').border.left.style === 'double' &&
       defaultFonts.getCell('B13').fill.degree === 45, 'row and column borders did not preserve existing fill');

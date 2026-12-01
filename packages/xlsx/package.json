@@ -7,10 +7,10 @@
     "./exceljs": {
       "import": {
         "node": {
-          "types": "./src/exceljs-node.d.ts",
+          "types": "./src/exceljs-node-entry.d.ts",
           "default": "./src/exceljs-node.js"
         },
-        "types": "./src/exceljs.d.ts",
+        "types": "./src/exceljs-entry.d.ts",
         "default": "./src/exceljs.js"
       }
     },

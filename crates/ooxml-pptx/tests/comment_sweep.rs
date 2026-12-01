@@ -5,10 +5,10 @@
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 
-use ooxml_core::{Package, opc::rels_part_name};
+use ooxml_core::{EnumValue, Package, opc::rels_part_name};
 use ooxml_pptx::{
-    Anchor, AuthorIdentity, CommentAnchor, CommentAuthor, Error, NewComment, Presentation,
-    ShapeKind,
+    Anchor, AuthorIdentity, CommentAnchor, CommentAuthor, CommentId, Error, NewComment,
+    Presentation, ShapeKind,
 };
 use sha2::{Digest, Sha256};
 
@@ -77,9 +77,33 @@ fn check_locality(input_bytes: Vec<u8>, output_bytes: &[u8], output: &Package, s
     if !input.contains(&authors) {
         allowed.push(&main_rels_part);
     }
-    let mut input_zip = zip::ZipArchive::new(std::io::Cursor::new(input_bytes)).unwrap();
-    let mut output_zip = zip::ZipArchive::new(std::io::Cursor::new(output_bytes)).unwrap();
-    for part in input.part_names().filter(|part| !allowed.contains(part)) {
+    compare_parts(&input_bytes, output_bytes, &allowed);
+}
+
+fn compare_parts(before: &[u8], after: &[u8], allowed: &[&str]) {
+    let mut input_zip = zip::ZipArchive::new(std::io::Cursor::new(before)).unwrap();
+    let mut output_zip = zip::ZipArchive::new(std::io::Cursor::new(after)).unwrap();
+    let input_parts: BTreeSet<_> = input_zip
+        .file_names()
+        .map(|name| name.unwrap().into_owned())
+        .collect();
+    let output_parts: BTreeSet<_> = output_zip
+        .file_names()
+        .map(|name| name.unwrap().into_owned())
+        .collect();
+    for part in input_parts
+        .difference(&output_parts)
+        .chain(output_parts.difference(&input_parts))
+    {
+        assert!(
+            allowed.contains(&part.as_str()),
+            "unexpected added or removed part {part}"
+        );
+    }
+    for part in input_parts
+        .intersection(&output_parts)
+        .filter(|part| !allowed.contains(&part.as_str()))
+    {
         // The sweep includes packages whose untouched entries have bad CRCs.
         // ZIP raw readers compare what the lossless writer passes through.
         let mut original = input_zip.by_name_raw(part.as_bytes()).unwrap();
@@ -91,14 +115,100 @@ fn check_locality(input_bytes: Vec<u8>, output_bytes: &[u8], output: &Package, s
         std::io::Read::read_to_end(&mut saved, &mut saved_bytes).unwrap();
         assert_eq!(original_bytes, saved_bytes, "changed {part}");
     }
-    for part in output.part_names().filter(|part| !input.contains(part)) {
-        assert!(allowed.contains(&part), "unexpected new part {part}");
+}
+
+fn check_lifecycle(
+    mut deck: Presentation,
+    mut before: Vec<u8>,
+    source: &str,
+    id: &CommentId,
+    label: &str,
+) {
+    use ooxml_schema::pml::CommentStatus;
+
+    let rels = deck.package().relationships(source).unwrap();
+    let part = rels.resolve(rels.by_type(MODERN).next().unwrap()).unwrap();
+    let slide_rels = rels_part_name(Some(source));
+    let mut reply = None;
+    for operation in [
+        "reply",
+        "edit",
+        "resolve",
+        "unresolve",
+        "delete-reply",
+        "delete-thread",
+    ] {
+        let result = match operation {
+            "reply" => deck
+                .reply_to_comment(0, id, new_comment())
+                .map(|reply_id| reply = Some(reply_id)),
+            "edit" => deck.set_comment_text(0, reply.as_ref().unwrap(), "Edited\r\nreply\u{b}more"),
+            "resolve" => deck.set_comment_resolved(0, id, true),
+            "unresolve" => deck.set_comment_resolved(0, id, false),
+            "delete-reply" => deck.delete_comment(0, reply.as_ref().unwrap()),
+            "delete-thread" => deck.delete_comment(0, id),
+            _ => unreachable!(),
+        };
+        let saved = deck.to_bytes().unwrap();
+        if let Err(error) = result {
+            assert_eq!(
+                before, saved,
+                "{label} {operation} changed the package on refusal"
+            );
+            panic!("{label} {operation} unexpectedly refused: {error}");
+        }
+        if operation == "delete-thread" && !deck.package().contains(&part) {
+            compare_parts(
+                &before,
+                &saved,
+                &[&part, source, &slide_rels, "[Content_Types].xml"],
+            );
+        } else {
+            compare_parts(&before, &saved, &[&part]);
+        }
+
+        let mut reopened = Presentation::from_bytes(saved.clone()).unwrap();
+        let view = reopened.deck().unwrap();
+        let slide = view.slide(0).unwrap();
+        let comments = slide.comments().unwrap();
+        let thread = comments.iter().find(|entry| entry.id == Some(id.as_str()));
+        if operation == "delete-thread" {
+            assert!(thread.is_none());
+        } else {
+            let thread = thread.unwrap();
+            if operation == "resolve" {
+                assert_eq!(
+                    thread.status,
+                    Some(EnumValue::Known(CommentStatus::Resolved))
+                );
+            } else {
+                assert!(thread.status.is_none());
+            }
+            if operation == "delete-reply" {
+                assert!(thread.replies.is_empty());
+            } else {
+                let [stored] = thread.replies.as_slice() else {
+                    panic!("{label}: wrong number of replies")
+                };
+                assert_eq!(stored.id, reply.as_ref().map(CommentId::as_str));
+                assert_eq!(stored.author.as_ref().unwrap().name, "Corpus Author");
+                assert_eq!(
+                    stored.text,
+                    if operation == "reply" {
+                        "Corpus comment"
+                    } else {
+                        "Edited\nreply\u{b}more"
+                    }
+                );
+            }
+        }
+        before = saved;
     }
 }
 
 #[test]
 #[ignore = "requires the external pinned ADR-0019 corpora"]
-fn add_comments_to_corpus() {
+fn comment_lifecycle_on_corpus() {
     let roots = std::env::var_os("COMMENT_CORPUS").expect("set COMMENT_CORPUS");
     let artifacts = std::env::var_os("COMMENT_CORPUS_ORACLE_DIR").map(PathBuf::from);
     if let Some(dir) = &artifacts {
@@ -204,6 +314,7 @@ fn add_comments_to_corpus() {
                         cases.push((case, source.clone()));
                     }
                     check_locality(before, &saved, reopened.package(), &source);
+                    check_lifecycle(reopened, saved, &source, &id, &format!("{hash}-{step}"));
                     added += 1;
                 }
                 Err(error) => {
@@ -229,8 +340,9 @@ fn add_comments_to_corpus() {
     let extra: Vec<_> = actual.difference(&allowlist).collect();
     let stale: Vec<_> = allowlist.difference(&actual).collect();
     println!(
-        "{} distinct packages; {unopened} open skips; {unavailable} no readable first slide; {legacy} legacy skips; {added} adds; {} refusals; {} unallowlisted; {} stale",
+        "{} distinct packages; {unopened} open skips; {unavailable} no readable first slide; {legacy} legacy skips; {added} adds and {} subsequent lifecycle operations; {} refusals; {} unallowlisted; {} stale",
         seen.len(),
+        added * 6,
         actual.len(),
         extra.len(),
         stale.len()

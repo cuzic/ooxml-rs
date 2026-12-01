@@ -1,0 +1,292 @@
+//! Commit under Q7 (A′) (ADR-0024 §7.2, §9.3, §10.1): the shadow is
+//! serialized once and then reopened from the output. R3 (`finish_calc`),
+//! R4 (`compact_sst`, `compact_styles`), C5 (`grow_dimension`) and C7
+//! (`canonicalize_cells`) run on the shadow first; C6's rebase is not here
+//! (the reopen replaces it, so every later restore reads the new Base).
+//!
+//! A save that fails or panics in steps 2-7 leaves the Base, the log and
+//! the id vectors as they were; the shadow is rebuilt by replay from the old
+//! Base (the stale mark is set before step 2 changes anything).
+
+use std::collections::BTreeMap;
+use std::sync::Arc;
+
+use super::replay::Mark;
+use super::state::{p_content, state_of};
+use super::{CellKey, Journal, JournalError};
+use crate::error::Result;
+use crate::reference::CellIndex;
+
+/// The inputs of R3's `finish_calc` (§7.1), read off the tracked cells.
+#[derive(Debug, Default)]
+pub(crate) struct CalcInputs {
+    /// The content-changed cells (as P compares content).
+    pub(crate) seeds: Vec<(usize, CellIndex)>,
+    /// Sensitive-at-append style writes of cells still style-changed.
+    pub(crate) style_seeds: Vec<(usize, CellIndex, u64)>,
+    /// `seeds` with the seq of each cell's last content write.
+    pub(crate) written: Vec<(usize, CellIndex, u64)>,
+    /// Always empty in J1: a call that supplies a cache is `Unsupported`.
+    pub(crate) cached: Vec<(usize, CellIndex)>,
+    /// A content-changed cell gained or lost a formula.
+    pub(crate) formula_set_changed: bool,
+}
+
+/// Where a test makes a save fail or panic (after the step's work, before
+/// the next).
+#[cfg(test)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum SaveStep {
+    FinishCalc,
+    Compact,
+    Dimension,
+    Canonical,
+    Serialize,
+    Reopen,
+    /// Just before the state is exchanged.
+    Swap,
+}
+
+/// A deliberately wrong save, one per piece of J1a's code (oracle 9).
+#[cfg(test)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum SaveMutant {
+    /// No `finish_calc` (R3 removed).
+    NoR3,
+    /// No registry compaction (R4 removed).
+    NoR4,
+    /// No canonical cell form (C7 off).
+    NoC7,
+    /// `dimension` grown by every tracked cell, restored ones included.
+    DimensionByTracked,
+    /// The stale mark is set after step 2 instead of before it.
+    StaleAfterStep2,
+    /// The shadow is kept, not reopened from the output.
+    NoReopen,
+    /// The log is emptied before serialization has succeeded.
+    PublishEarly,
+}
+
+impl Journal {
+    /// The last `seq` the Base includes (0 before the first save).
+    pub(crate) fn commit_mark(&self) -> u64 {
+        self.commit_mark
+    }
+
+    /// A cell key in today's indices; `None` for a dead id (J2).
+    pub(super) fn cell_index(&self, k: &CellKey) -> Option<(usize, CellIndex)> {
+        let sheet = self.sheet_index_of(k.sheet)?;
+        let row = self.rows.get(&k.sheet)?.index_of(k.row)?;
+        let col = self.cols.get(&k.sheet)?.index_of(k.col)?;
+        Some((sheet, CellIndex { row, col }))
+    }
+
+    /// R3's inputs (§7.1). A cell restored to its snapshot has neither seed
+    /// (`write_back` cleared them); a style seed needs the cell to still
+    /// differ.
+    pub(crate) fn calc_inputs(&mut self) -> Result<CalcInputs> {
+        let mut out = CalcInputs::default();
+        let keys: Vec<CellKey> = self.tracked.keys().copied().collect();
+        for k in keys {
+            let Some((sheet, at)) = self.cell_index(&k) else {
+                continue;
+            };
+            let t = &self.tracked[&k];
+            let (content_seq, style_seq, differs) =
+                (t.content_seq, t.style_seqs.last().copied(), t.differs);
+            if let Some(q) = content_seq {
+                out.seeds.push((sheet, at));
+                out.written.push((sheet, at, q));
+                let snap = self.shadow.snapshot_cell(sheet, at)?;
+                let cur = state_of(&mut self.shadow, sheet, at, snap.node())?;
+                let cur_p = p_content(&self.shadow, sheet, at, &cur);
+                if cur_p.is_formula() != self.tracked[&k].base_p.is_formula() {
+                    out.formula_set_changed = true;
+                }
+            }
+            if differs && let Some(q) = style_seq {
+                out.style_seeds.push((sheet, at, q));
+            }
+        }
+        debug_assert!(
+            out.cached.is_empty(),
+            "J1 has no call that supplies a cache (Unsupported), so no written cell is cached"
+        );
+        Ok(out)
+    }
+
+    /// The changed cells (§4.4: `differs`) per sheet index.
+    fn changed_by_sheet(&self, all_tracked: bool) -> BTreeMap<usize, Vec<CellIndex>> {
+        let mut by: BTreeMap<usize, Vec<CellIndex>> = BTreeMap::new();
+        for (k, t) in &self.tracked {
+            if (t.differs || all_tracked)
+                && let Some((sheet, at)) = self.cell_index(k)
+            {
+                by.entry(sheet).or_default().push(at);
+            }
+        }
+        by
+    }
+
+    #[cfg(test)]
+    fn is_mutant(&self, m: SaveMutant) -> bool {
+        self.mutant == Some(m)
+    }
+
+    #[cfg(test)]
+    fn save_fault_point(&mut self, step: SaveStep) -> Result<()> {
+        #[cfg(feature = "fault-injection")]
+        if let Some((at, panic)) = self.save_fault
+            && at == step
+        {
+            self.save_fault = None;
+            assert!(!panic, "injected panic after {step:?}");
+            return Err(crate::error::Error::Malformed(format!(
+                "injected save failure after {step:?}"
+            )));
+        }
+        let _ = step;
+        Ok(())
+    }
+
+    /// Commit (§7.2). `Ok` is the output, which is the new Base; `Err`
+    /// leaves the Base and the log as they were (the shadow is rebuilt by
+    /// replay). A panic leaves the stale mark, and the next call rebuilds.
+    pub(crate) fn save(&mut self) -> std::result::Result<Vec<u8>, JournalError> {
+        if self.broken {
+            return Err(JournalError::Broken);
+        }
+        self.settle()?;
+        self.generation += 1;
+        // 1. empty log since the commit mark: the Base bytes (GetPut)
+        if self.log.is_empty() {
+            return Ok(self.base.to_vec());
+        }
+        let mark = Mark {
+            log_len: self.log.len(),
+            next_seq: self.next_seq,
+        };
+        // 2. mark the shadow stale before anything changes it
+        #[cfg(test)]
+        let late_mark = self.is_mutant(SaveMutant::StaleAfterStep2);
+        #[cfg(not(test))]
+        let late_mark = false;
+        if !late_mark {
+            self.stale = Some(mark);
+        }
+        let r = self.save_inner(mark);
+        match r {
+            Ok(bytes) => {
+                self.stale = None;
+                Ok(bytes)
+            }
+            Err(source) => {
+                let seq = self.log.last().map_or(0, |o| o.seq);
+                Err(self.recover(mark, seq, source))
+            }
+        }
+    }
+
+    fn save_inner(&mut self, mark: Mark) -> Result<Vec<u8>> {
+        // R3 (step 2)
+        let inputs = self.calc_inputs()?;
+        #[cfg(test)]
+        let skip_r3 = self.is_mutant(SaveMutant::NoR3);
+        #[cfg(not(test))]
+        let skip_r3 = false;
+        if !skip_r3 {
+            self.shadow.finish_calc(
+                &inputs.seeds,
+                &inputs.style_seeds,
+                &inputs.written,
+                &inputs.cached,
+                inputs.formula_set_changed,
+            )?;
+        }
+        #[cfg(test)]
+        self.save_fault_point(SaveStep::FinishCalc)?;
+        #[cfg(test)]
+        if self.is_mutant(SaveMutant::StaleAfterStep2) {
+            self.stale = Some(mark);
+        }
+        #[cfg(not(test))]
+        let _ = mark;
+        // R4 (step 3): `sst` first, then the style tables
+        #[cfg(test)]
+        let skip_r4 = self.is_mutant(SaveMutant::NoR4);
+        #[cfg(not(test))]
+        let skip_r4 = false;
+        if !skip_r4 {
+            if let Some(counts) = self.base_sst {
+                self.shadow.compact_sst(&counts)?;
+            }
+            self.shadow.compact_styles(&self.base_counts)?;
+        }
+        #[cfg(test)]
+        self.save_fault_point(SaveStep::Compact)?;
+        // C5 (step 4): `dimension` grows by the changed set only
+        #[cfg(test)]
+        let all_tracked = self.is_mutant(SaveMutant::DimensionByTracked);
+        #[cfg(not(test))]
+        let all_tracked = false;
+        for (sheet, cells) in self.changed_by_sheet(all_tracked) {
+            self.shadow.grow_dimension(sheet, cells)?;
+        }
+        #[cfg(test)]
+        self.save_fault_point(SaveStep::Dimension)?;
+        // C7 (step 5)
+        #[cfg(test)]
+        let skip_c7 = self.is_mutant(SaveMutant::NoC7);
+        #[cfg(not(test))]
+        let skip_c7 = false;
+        if !skip_c7 {
+            for (sheet, cells) in self.changed_by_sheet(false) {
+                self.shadow.canonicalize_cells(sheet, cells)?;
+            }
+        }
+        #[cfg(test)]
+        self.save_fault_point(SaveStep::Canonical)?;
+        // step 6: serialize once
+        #[cfg(test)]
+        if self.is_mutant(SaveMutant::PublishEarly) {
+            self.log.clear();
+        }
+        let bytes = self.shadow.to_bytes()?;
+        #[cfg(test)]
+        self.save_fault_point(SaveStep::Serialize)?;
+        // step 7 under (A′): the shadow is reopened from the output, so its
+        // parse source and spans are the new Base's (what C6 will do in place)
+        let new_base: Arc<[u8]> = Arc::from(bytes.as_slice());
+        #[cfg(test)]
+        let keep_shadow = self.is_mutant(SaveMutant::NoReopen);
+        #[cfg(not(test))]
+        let keep_shadow = false;
+        let reopened = if keep_shadow {
+            None
+        } else {
+            let mut shadow = Journal::open_shadow(&new_base)?;
+            let counts = shadow.base_style_counts()?;
+            let sst = shadow.base_sst_counts()?;
+            Some((shadow, counts, sst))
+        };
+        #[cfg(test)]
+        self.save_fault_point(SaveStep::Reopen)?;
+        #[cfg(test)]
+        self.save_fault_point(SaveStep::Swap)?;
+        // §10.1, the minimal part: nothing below can fail. The Base is the
+        // output, the log is empty, the commit mark is the last seq, the
+        // snapshots and their marks are dropped. (Echo records and the key
+        // index after a save are J1d.)
+        self.base = new_base;
+        if let Some((shadow, counts, sst)) = reopened {
+            self.shadow = shadow;
+            self.base_counts = counts;
+            self.base_sst = sst;
+        }
+        self.log.clear();
+        self.keys.clear();
+        self.tracked.clear();
+        self.commit_mark = self.next_seq - 1;
+        Ok(bytes)
+    }
+}
