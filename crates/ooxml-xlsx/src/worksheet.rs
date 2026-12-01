@@ -37,6 +37,15 @@ pub struct Worksheet<'wb> {
     pub(crate) workbook_view_id: u32,
 }
 
+/// Selects which cells contribute to a worksheet extent.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum UsedRange {
+    /// Cells with content and merges whose anchor has content.
+    Values,
+    /// Stored cells, including empty cells with styles.
+    Stored,
+}
+
 /// A decoded cell value.
 #[derive(Clone, Debug, PartialEq)]
 pub enum CellValue {
@@ -171,6 +180,43 @@ impl<'a> CellRef<'a> {
             EnumValue::Unknown(raw) => return Err(bad(format!("unknown cell type t={raw:?}"))),
         })
     }
+
+    /// Tests content without materializing the value of a string cell.
+    pub(crate) fn has_extent_content(&self, strings: Option<&crate::workbook::SharedStringItems<'_>>) -> Result<bool> {
+        if self.view.cell_formula().is_some() {
+            return Ok(true);
+        }
+        let t = self.data_type();
+        if t == EnumValue::Known(CellValues::InlineString) {
+            return Ok(self.view.inline_string().is_some());
+        }
+        let Some(value) = self.view.cell_value() else {
+            return Ok(false);
+        };
+        let bad = |message| Error::InvalidValue { cell: self.reference().to_owned(), message };
+        match t {
+            EnumValue::Known(CellValues::Number) => {
+                let value = value.text();
+                ooxml_core::value::parse_f64(&value).ok_or_else(|| bad(format!("{value:?} is not a number")))?;
+            }
+            EnumValue::Known(CellValues::SharedString) => {
+                let value = value.text();
+                let index = ooxml_core::value::parse_u32(&value)
+                    .ok_or_else(|| bad(format!("shared-string index {value:?}")))?;
+                let strings = strings.ok_or_else(|| bad("no shared-string table".into()))?;
+                strings.get(index).ok_or_else(|| bad(format!("shared-string index {index} out of range")))?;
+            }
+            EnumValue::Known(CellValues::Boolean) => {
+                let value = value.text();
+                ooxml_core::value::parse_bool(&value).ok_or_else(|| bad(format!("{value:?} is not a boolean")))?;
+            }
+            EnumValue::Known(CellValues::Error | CellValues::String | CellValues::Date) => {}
+            EnumValue::Known(CellValues::InlineString) => unreachable!(),
+            EnumValue::Unknown(raw) => return Err(bad(format!("unknown cell type t={raw:?}"))),
+        }
+        Ok(true)
+    }
+
 }
 
 /// Finds the row and cell through the sheet's [`SheetIndex`] (ADR-0002
@@ -1083,6 +1129,13 @@ impl Worksheet<'_> {
     }
 
     /// The declared worksheet extent, if present and valid.
+    ///
+    /// | Method | Source |
+    /// | --- | --- |
+    /// | [`used_range`](Self::used_range) | Cells with content and their merges, or stored extent |
+    /// | [`stored_extent`](Self::stored_extent) | Stored cells and the first and last stored rows |
+    /// | [`declared_bound`](Self::declared_bound) | A declared range suitable as a read bound |
+    /// | [`declared_range`](Self::declared_range) | Any valid declared range |
     pub fn declared_range(&self) -> Option<CellRange> {
         self.doc()
             .root()
@@ -1098,6 +1151,13 @@ impl Worksheet<'_> {
     /// emit whatever the data), a reversed, absolute or invalid one, or no
     /// `dimension` at all is not a bound; readers then derive the extent from
     /// the stored rows and cells ([`Worksheet::stored_extent`]).
+    ///
+    /// | Method | Source |
+    /// | --- | --- |
+    /// | [`used_range`](Self::used_range) | Cells with content and their merges, or stored extent |
+    /// | [`stored_extent`](Self::stored_extent) | Stored cells and the first and last stored rows |
+    /// | [`declared_bound`](Self::declared_bound) | A declared range suitable as a read bound |
+    /// | [`declared_range`](Self::declared_range) | Any valid declared range |
     pub fn declared_bound(&self) -> Option<CellRange> {
         self.doc()
             .root()
@@ -1110,8 +1170,77 @@ impl Worksheet<'_> {
     /// The extent of the stored worksheet data: every `row` element (with or
     /// without cells) and every stored cell, empty ones included. `None` when
     /// the sheet stores no cell. One pass over the row and cell index.
+    ///
+    /// | Method | Source |
+    /// | --- | --- |
+    /// | [`used_range`](Self::used_range) | Cells with content and their merges, or stored extent |
+    /// | [`stored_extent`](Self::stored_extent) | Stored cells and the first and last stored rows |
+    /// | [`declared_bound`](Self::declared_bound) | A declared range suitable as a read bound |
+    /// | [`declared_range`](Self::declared_range) | Any valid declared range |
     pub fn stored_extent(&self) -> Result<Option<CellRange>> {
         stored_extent(self.index(), self.part_name())
+    }
+
+    /// Returns the selected used range. A sheet with no qualifying cells has no range.
+    ///
+    /// | Method | Source |
+    /// | --- | --- |
+    /// | [`used_range`](Self::used_range) | Cells with content and their merges, or stored extent |
+    /// | [`stored_extent`](Self::stored_extent) | Stored cells and the first and last stored rows |
+    /// | [`declared_bound`](Self::declared_bound) | A declared range suitable as a read bound |
+    /// | [`declared_range`](Self::declared_range) | Any valid declared range |
+    pub fn used_range(&self, mode: UsedRange) -> Result<Option<CellRange>> {
+        match mode {
+            UsedRange::Values => self.content_extent(None, mode),
+            UsedRange::Stored => self.stored_extent(),
+        }
+    }
+
+    /// Returns the zero-based row for appending after the last qualifying row.
+    ///
+    /// With a column, only that column's cells and content-bearing merges
+    /// that span it count. An empty sheet or column begins at row zero.
+    /// A full sheet or column returns `None`.
+    pub fn first_free_row(&self, column: Option<u32>, mode: UsedRange) -> Result<Option<u32>> {
+        let range = match column {
+            Some(col) => {
+                CellIndex::new(0, col)?;
+                self.content_extent(Some(col), mode)?
+            }
+            None => self.used_range(mode)?,
+        };
+        let next = range.map_or(0, |range| range.last.row + 1);
+        Ok((next < crate::reference::MAX_ROWS).then_some(next))
+    }
+
+    fn content_extent(&self, column: Option<u32>, mode: UsedRange) -> Result<Option<CellRange>> {
+        let strings = self.wb.shared_string_items()?;
+        let mut merges = std::collections::HashMap::<CellIndex, CellRange>::new();
+        for &merge in &self.wb.contexts[&self.sheet].merges {
+            if column.is_none_or(|col| (merge.first.col..=merge.last.col).contains(&col)) {
+                merges.entry(merge.first).and_modify(|r| *r = r.union(merge.first).union(merge.last)).or_insert(merge);
+            }
+        }
+        let mut range: Option<CellRange> = None;
+        for cell in self.cells() {
+            let cell = cell?;
+            let at = cell.index();
+            let merge = merges.get(&at);
+            let in_column = column.is_none_or(|col| at.col == col);
+            if !in_column && merge.is_none() {
+                continue;
+            }
+            let has_content = (mode == UsedRange::Values || merge.is_some())
+                && cell.has_extent_content(strings.as_ref())?;
+            if in_column && (mode == UsedRange::Stored || has_content) {
+                let point = CellRange { first: at, last: at };
+                range = Some(range.map_or(point, |current| current.union(at)));
+            }
+            if has_content && let Some(&merge) = merge {
+                range = Some(range.map_or(merge, |current| current.union(merge.first).union(merge.last)));
+            }
+        }
+        Ok(range)
     }
 
     /// Lists array formula anchors with their result ranges, text and spill metadata.
