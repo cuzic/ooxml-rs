@@ -6699,10 +6699,10 @@ try {
   }
 
   {
-    // Missing, single-cell, oversized, smaller and unusable <dimension>: CE 0.20.3 ignores a
-    // ref without "first:last" (or reversed/absolute) and derives !ref from every <row>
-    // element plus the inserted cells' columns; with nodim, from the cells only.
-    // Expected values come from 0.20.3 reading the same bytes.
+    // CE 0.20.3 infers a range when <dimension> is absent and exposes stored cells
+    // outside an undersized declaration. The adapter omits those cells by default
+    // and preserves their XML. nodim projects the stored cells in both cases.
+    // Where they agree, the expectations below come from CE 0.20.3 reading the same bytes.
     const dimensionBase = SheetJS.write(SheetJS.utils.book_new(SheetJS.utils.aoa_to_sheet([[1]]), 'S'), { type: 'array', bookType: 'xlsx' });
     const dimensionBook = (head) => {
       const archive = SheetJS.CFB.read(new Uint8Array(dimensionBase), { type: 'array' });
@@ -6720,46 +6720,85 @@ try {
       ? sheet['!data'].flatMap((row, r) => (row ?? []).map((cell, c) => cell ? SheetJS.utils.encode_cell({ r, c }) : undefined).filter(Boolean))
       : Object.keys(sheet).filter((key) => key[0] !== '!');
     const derived = { '': 'A1:C5', dense: 'A1:C5', sheetRows: 'A1:B2', nodim: 'A1:C3', sheetStubs: 'A1:D5' };
+    const missingHead = '';
+    const singleCellHead = '<dimension ref="A1"/>';
+    const reversedHead = '<dimension ref="C3:A1"/>';
+    const absoluteHead = '<dimension ref="$A$1:$B$2"/>';
+    const smallerHead = '<dimension ref="A1:A2"/>';
     const expectations = {
-      '': derived, '<dimension ref="A1"/>': derived, '<dimension ref="C3:A1"/>': derived, '<dimension ref="$A$1:$B$2"/>': derived,
+      [missingHead]: { '': undefined, dense: undefined, sheetRows: undefined, nodim: 'A1:C3', sheetStubs: undefined },
+      [singleCellHead]: derived,
+      [reversedHead]: derived,
+      [absoluteHead]: derived,
       '<dimension ref="A1:Z99"/>': { '': 'A1:Z99', dense: 'A1:Z99', sheetRows: 'A1:B2', nodim: 'A1:C3', sheetStubs: 'A1:Z99' },
-      '<dimension ref="A1:A2"/>': { '': 'A1:A2', dense: 'A1:A2', sheetRows: 'A1:A2', nodim: 'A1:C3', sheetStubs: 'A1:A2' },
+      [smallerHead]: { '': 'A1:A2', dense: 'A1:A2', sheetRows: 'A1:A2', nodim: 'A1:C3', sheetStubs: 'A1:A2' },
     };
     for (const [head, refs] of Object.entries(expectations)) {
       const bytes = dimensionBook(head);
       for (const [option, ref] of Object.entries(refs)) {
         const options = option === '' ? {} : option === 'sheetRows' ? { sheetRows: 2 } : { [option]: true };
-        const sheet = SheetJS.read(bytes, options).Sheets.S;
-        assert.equal(sheet['!ref'], ref, `${head} ${option}`);
-        assert.equal(sheet['!fullref'], option === 'sheetRows' && head.includes('Z99') ? 'A1:Z99' : undefined, `${head} ${option}`);
-        // Cells outside a range dimension stay as keys, as in 0.20.3.
-        assert.deepEqual(cellKeys(sheet), option === 'sheetRows' ? ['A1', 'B1', 'A2', 'B2']
-          : option === 'sheetStubs' ? ['A1', 'B1', 'A2', 'B2', 'D2', 'C3'] : ['A1', 'B1', 'A2', 'B2', 'C3'], `${head} ${option}`);
+        const book = SheetJS.read(bytes, options);
+        const sheet = book.Sheets.S;
+        const label = `${head || 'missing dimension'} ${option || 'default'}`;
+        assert.equal(sheet['!ref'], ref, label);
+        assert.equal(Object.hasOwn(sheet, '!ref'), ref !== undefined, label);
+        assert.equal(sheet['!fullref'], option === 'sheetRows' && head.includes('Z99') ? 'A1:Z99' : undefined, label);
+        let keys = ['A1', 'B1', 'A2', 'B2', 'C3'];
+        if (option !== 'nodim') {
+          if (head === missingHead) keys = [];
+          else if (head === smallerHead) keys = ['A1', 'A2'];
+          else if (option === 'sheetRows') keys = ['A1', 'B1', 'A2', 'B2'];
+          else if (option === 'sheetStubs') keys = ['A1', 'B1', 'A2', 'B2', 'D2', 'C3'];
+        }
+        assert.deepEqual(cellKeys(sheet), keys, label);
+        assert.deepEqual(new Uint8Array(SheetJS.write(book, { type: 'array' })), bytes, label);
       }
-      // A no-edit save is byte-identical: the original <dimension> (or its absence) is kept.
-      assert.deepEqual(new Uint8Array(SheetJS.write(SheetJS.read(bytes), { type: 'array' })), bytes);
     }
-    const noDimension = SheetJS.read(dimensionBook('')).Sheets.S;
-    assert.equal(SheetJS.utils.sheet_to_csv(noDimension), 'a,b,\n1,2,\n,,3\n,,\n,,');
-    assert.equal(JSON.stringify(SheetJS.utils.sheet_to_json(noDimension, { header: 1 })), '[["a","b"],[1,2],[null,null,3],[],[]]');
-    // Edits inside the derived !ref are written; no <dimension> is invented, and a single-cell
-    // one that must grow covers the stored rows and cells (A1:C5 here, not just the edits).
-    for (const [head, dimension, ref] of [['', undefined, 'A1:C5'], ['<dimension ref="A1"/>', '<dimension ref="A1:D5"/>', 'A1:D5']]) {
-      const book = SheetJS.read(dimensionBook(head));
+    const noDimension = SheetJS.read(dimensionBook(missingHead), { nodim: true }).Sheets.S;
+    assert.equal(SheetJS.utils.sheet_to_csv(noDimension), 'a,b,\n1,2,\n,,3');
+    assert.equal(JSON.stringify(SheetJS.utils.sheet_to_json(noDimension, { header: 1 })), '[["a","b"],[1,2],[null,null,3]]');
+
+    const singleCell = SheetJS.read(dimensionBook(singleCellHead)).Sheets.S;
+    assert.equal(SheetJS.utils.sheet_to_csv(singleCell), 'a,b,\n1,2,\n,,3\n,,\n,,');
+    assert.equal(JSON.stringify(SheetJS.utils.sheet_to_json(singleCell, { header: 1 })), '[["a","b"],[1,2],[null,null,3],[],[]]');
+
+    // A present declaration that cannot be used as the projection range falls
+    // back to an editable data range. With nodim a missing declaration does too.
+    for (const [head, options, dimension, ref] of [
+      [missingHead, { nodim: true }, undefined, 'A1:C3'],
+      [singleCellHead, {}, '<dimension ref="A1:D5"/>', 'A1:D5'],
+      [reversedHead, {}, reversedHead, 'A1:C5'],
+      [absoluteHead, {}, '<dimension ref="A1:D5"/>', 'A1:D5'],
+    ]) {
+      const book = SheetJS.read(dimensionBook(head), options);
       book.Sheets.S.B2 = { t: 'n', v: 20 };
       book.Sheets.S.C1 = { t: 's', v: 'new' };
       const output = SheetJS.write(book, { type: 'array' });
       assert.equal(dimensionXml(output), dimension);
-      const reread = SheetJS.read(output).Sheets.S;
+      const reread = SheetJS.read(output, options).Sheets.S;
       assert.deepEqual([reread['!ref'], reread.B2.v, reread.C1.v, reread.C3.v], [ref, 20, 'new', 3]);
-      // Outside the derived !ref (or outside a smaller range dimension) edits are refused.
-      const outside = SheetJS.read(dimensionBook(head));
-      outside.Sheets.S.D9 = { t: 'n', v: 9 };
-      assert.throws(() => SheetJS.write(outside, { type: 'array' }), { code: 'UNSUPPORTED_RANGE' });
     }
-    const smaller = SheetJS.read(dimensionBook('<dimension ref="A1:A2"/>'));
-    smaller.Sheets.S.B2 = { t: 'n', v: 20 };
-    assert.throws(() => SheetJS.write(smaller, { type: 'array' }), { code: 'UNSUPPORTED_RANGE' });
+    // A missing dimension provides no default edit range. With nodim, the
+    // projection does not expand the edit boundary of a valid smaller range.
+    for (const [head, options, key] of [
+      [missingHead, {}, 'B2'],
+      [missingHead, { nodim: true }, 'D9'],
+      [singleCellHead, {}, 'D9'],
+      [reversedHead, {}, 'D9'],
+      [absoluteHead, {}, 'D9'],
+      [smallerHead, {}, 'B2'],
+      [smallerHead, { nodim: true }, 'B2'],
+    ]) {
+      const bytes = dimensionBook(head);
+      const book = SheetJS.read(bytes, options);
+      const sheet = book.Sheets.S;
+      const previous = sheet[key];
+      sheet[key] = { t: 'n', v: 9 };
+      assert.throws(() => SheetJS.write(book, { type: 'array' }), { code: 'UNSUPPORTED_RANGE' });
+      if (previous === undefined) delete sheet[key];
+      else sheet[key] = previous;
+      assert.deepEqual(new Uint8Array(SheetJS.write(book, { type: 'array' })), bytes);
+    }
   }
 
   {

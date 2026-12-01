@@ -164,6 +164,19 @@ the worksheet and formula metadata for JS projections. Formula-census
 uncertainty that Rust only identifies at workbook scope makes classification
 fail closed at that scope. The no-op adapter save still preserves the input.
 
+In the current SheetJS adapter, a missing worksheet dimension omits the
+stored cells and provides no edit range by default. With `nodim: true`,
+the adapter projects the stored cells and permits edits within the
+derived range while leaving the dimension element absent. A present
+single-cell, reversed, or absolute reference that cannot serve as the
+projection range falls back to a data-derived range, which also bounds
+edits. A valid but undersized declaration continues to bound edits with
+`nodim: true`, even when the projection includes cells beyond it.
+The first-milestone Decision refuses edits for missing or invalid ranges.
+The Node distribution tests characterize the current fallback behavior
+pending a decision on which of those cases the compatibility profile
+will support.
+
 The ExcelJS adapter now exposes `Worksheet.id` and `Workbook.eachSheet`.
 Numeric `getWorksheet` uses the declared OOXML ID and omitted lookup
 selects the lowest ID. Enumeration remains in document order. The Rust
