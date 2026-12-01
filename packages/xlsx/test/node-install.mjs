@@ -6610,6 +6610,52 @@ try {
   }
 
   {
+    // Limit the rows exposed by cellStyles while retaining the full layout on save.
+    const output = { bookType: 'xlsx', type: 'array' };
+    const base = SheetJS.write(SheetJS.utils.book_new(SheetJS.utils.aoa_to_sheet([[1]]), 'S'), output);
+    const archive = SheetJS.CFB.read(new Uint8Array(base), { type: 'array' });
+    const part = '/xl/worksheets/sheet1.xml';
+    const outsidePaired = '<row r="3" ht="25" customHeight="1" outlineLevel="2"><c r="A3"><v>3</v></c></row>';
+    const outsideShort = '<row r="4" ht="27" customHeight="1" hidden="1"/>';
+    assert.ok(SheetJS.CFB.utils.cfb_del(archive, part));
+    SheetJS.CFB.utils.cfb_add(archive, part.slice(1), Buffer.from(
+      '<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">'
+      + '<dimension ref="A1:D4"/><cols><col min="1" max="1" width="9" customWidth="1"/>'
+      + '<col min="4" max="4" width="11" customWidth="1" hidden="1"/></cols><sheetData>'
+      + '<row r="1" ht="17" customHeight="1" hidden="1" outlineLevel="1"><c r="A1"><v>1</v></c></row>'
+      + '<row r="2" ht="23" customHeight="1"/>'
+      + outsidePaired + outsideShort + '</sheetData></worksheet>',
+    ));
+    const input = Uint8Array.from(SheetJS.CFB.write(archive, { type: 'array', fileType: 'zip' }));
+    const full = SheetJS.read(input, { cellStyles: true }).Sheets.S;
+    const expectedRows = [{ hpt: 17, hpx: 17, hidden: true, level: 1 }, { hpt: 23, hpx: 23 }];
+    assert.equal(full['!cols'][0].width, 9);
+    assert.equal(full['!cols'][3].width, 11);
+
+    for (const dense of [false, true]) {
+      const loaded = SheetJS.read(input, { cellStyles: true, sheetRows: 2, dense });
+      const limited = loaded.Sheets.S;
+      assert.deepEqual(limited['!rows'], expectedRows);
+      assert.deepEqual(limited['!cols'], full['!cols']);
+      assert.deepEqual(new Uint8Array(SheetJS.write(loaded, output)), input);
+
+      const visible = dense ? limited['!data'][0][0] : limited.A1;
+      visible.v = 10;
+      limited['!rows'][0].hpt = 19;
+      const written = new Uint8Array(SheetJS.write(loaded, output));
+      const updated = SheetJS.read(written, { cellStyles: true }).Sheets.S;
+      assert.equal(updated.A1.v, 10);
+      assert.deepEqual(updated['!rows'][0], { ...expectedRows[0], hpt: 19, hpx: 19 });
+      assert.deepEqual(updated['!rows'].slice(1), full['!rows'].slice(1));
+      assert.deepEqual(updated['!cols'], full['!cols']);
+      const writtenArchive = SheetJS.CFB.read(written, { type: 'array' });
+      const xml = Buffer.from(SheetJS.CFB.find(writtenArchive, part).content).toString();
+      assert.ok(xml.includes(outsidePaired));
+      assert.ok(xml.includes(outsideShort));
+    }
+  }
+
+  {
     // XLSX Workbook metadata and !cols raw attributes. Expected values are CE 0.20.3's
     // for the same patched package (keys that need Rust are absent, see the plan ledger).
     const output = { bookType: 'xlsx', type: 'array' };
