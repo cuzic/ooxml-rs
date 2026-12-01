@@ -4407,6 +4407,37 @@ try {
       }
     }
 
+    // Mixed range and single-cell links keep document order. A range alone
+    // does not materialize missing cells on a sheet without a dimension.
+    const rangeLink = '<hyperlink ref="A1:B2" location="H!A1"/>';
+    const singleLink = '<hyperlink ref="B1" location="H!C1"/>';
+    for (const rangeLast of [false, true]) {
+      const orderedLinks = rangeLast ? singleLink + rangeLink : rangeLink + singleLink;
+      const bytes = patch(links, {
+        'xl/worksheets/sheet1.xml': () => '<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">'
+          + '<sheetData><row r="1"><c r="A1"><v>1</v></c><c r="C1"><v>3</v></c></row></sheetData>'
+          + '<hyperlinks>' + orderedLinks + '<hyperlink ref="D3" location="H!A1"/>'
+          + '<hyperlink ref="D3" location="H!C1"/></hyperlinks></worksheet>',
+      });
+      for (const dense of [false, true]) {
+        const loaded = SheetJS.read(bytes, { dense });
+        const sheet = loaded.Sheets.H;
+        const anchor = at(sheet, 'A1');
+        const overlapping = at(sheet, 'B1');
+        const duplicate = at(sheet, 'D3');
+        assert.equal(sheet['!ref'], 'A1:C1');
+        assert.equal(anchor.v, 1);
+        assert.deepEqual([anchor.l.ref, anchor.l.Target], ['A1:B2', '#H!A1']);
+        assert.equal(overlapping.t, 'z');
+        assert.deepEqual([overlapping.l.ref, overlapping.l.Target], rangeLast ? ['A1:B2', '#H!A1'] : ['B1', '#H!C1']);
+        assert.equal(duplicate.t, 'z');
+        assert.deepEqual([duplicate.l.ref, duplicate.l.Target], ['D3', '#H!C1']);
+        assert.equal(at(sheet, 'A2'), undefined);
+        assert.equal(at(sheet, 'B2'), undefined);
+        assert.deepEqual(new Uint8Array(SheetJS.write(loaded, output)), bytes);
+      }
+    }
+
     // A comment on a missing cell widens !ref; VML-only Note shapes stub without widening it.
     const noted = SheetJS.utils.aoa_to_sheet([['a', 'b'], [1, null], [3, 4]]);
     SheetJS.utils.cell_add_comment(noted.A1, 'near', 'X');

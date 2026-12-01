@@ -228,6 +228,10 @@ The SheetJS adapter infers a display range when dimension is absent and
 exposes stored cells outside an undersized dimension. The existing edit
 bounds still apply to the newly visible cells. Dates outside those bounds
 retain their stored representation when a write specifies `cellDates`.
+On sheets without a usable dimension, single-cell links expose blank
+cells. SheetJS CE 0.20.3 also materializes blank cells across multi-cell
+links. The adapter exposes those links on existing cells without
+allocating new cells for the range.
 The adapter counts explicit
 rows when inferring the range, including leading self-closing rows that
 SheetJS CE 0.20.3 can skip. ExcelJS 4.4.0 keeps old cell objects readable
