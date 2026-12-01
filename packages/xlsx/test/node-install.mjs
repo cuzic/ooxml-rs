@@ -4892,6 +4892,7 @@ try {
     const script = new URL('data:text/javascript,' + encodeURIComponent(`
       import { parentPort, workerData } from 'node:worker_threads';
       const { read } = await import(workerData.module);
+      parentPort.postMessage({ ready: true });
       for (const nodim of [false, true]) {
         try {
           void read(workerData.bytes, { nodim }).Sheets.H;
@@ -4909,8 +4910,13 @@ try {
     try {
       const reports = await new Promise((resolve, reject) => {
         const received = [];
-        deadline = setTimeout(() => reject(new Error('Full-sheet hyperlink projection exceeded 10 seconds')), 10000);
+        deadline = setTimeout(() => reject(new Error('Full-sheet hyperlink worker initialization exceeded 30 seconds')), 30000);
         worker.on('message', message => {
+          if (message.ready) {
+            clearTimeout(deadline);
+            deadline = setTimeout(() => reject(new Error('Full-sheet hyperlink projection exceeded 10 seconds')), 10000);
+            return;
+          }
           received.push(message);
           if (received.length === 2) resolve(received);
         });
