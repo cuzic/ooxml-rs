@@ -336,10 +336,10 @@ function project(bytes, name, { sheetRows, dense, cellNF, cellText, cellDates, s
     } finally {
       cells.free();
     }
-    // CE 0.20.3 derives !ref from the data when there is no usable dimension.
-    const deriveFromData = nodim || looseDeclared !== undefined;
-    const original = declared ?? (deriveFromData && extent.length
-      ? encode_range({ s: { r: extent[0], c: extent[1] }, e: { r: extent[2], c: extent[3] } }) : undefined);
+    const dataReference = extent.length
+      ? encode_range({ s: { r: extent[0], c: extent[1] }, e: { r: extent[2], c: extent[3] } }) : undefined;
+    // Preserve the existing edit bounds even when the reader exposes more cells.
+    const original = declared ?? (nodim || looseDeclared !== undefined ? dataReference : undefined);
     const storedCellCount = values.length;
     // Shared-string markup (`r`) and HTML, read once per distinct item.
     const sharedIndices = [...new Set(sharedStrings.filter((_, index) => index % 2))];
@@ -355,13 +355,17 @@ function project(bytes, name, { sheetRows, dense, cellNF, cellText, cellDates, s
     const linkedCells = new Map();
     const bounds = !nodim && original && (notes.size || links.length) ? decode_range(original) : undefined;
     const clipped = nodim || bounds;
-    if (notes.size || (links.length && clipped)) {
+    const projectUnclippedLinkStubs = !nodim && looseDeclared === undefined;
+    const isSingleCellLink = ({ s, e }) => s.r === e.r && s.c === e.c;
+    const allLinksIndexed = projectUnclippedLinkStubs && links.every(isSingleCellLink);
+    if (notes.size || (links.length && (clipped || projectUnclippedLinkStubs))) {
       const stubs = new Set();
       const rowLimit = sheetRows ? sheetRows - 1 : 1048575;
       const lastRow = Math.min(bounds?.e.r ?? 1048575, rowLimit);
       // CE 0.20.3 drops comments at rows >= sheetRows and stubs the rest,
-      // widening !ref (below). VML-only Note shapes and links make stubs
-      // that never widen it; those stay clipped to !ref and sheetRows.
+      // widening !ref (below). VML-only Note shapes and hyperlinks do not
+      // widen !ref. Without a usable dimension, expose single-cell links
+      // even beyond sheetRows, as CE does, without expanding range links.
       for (const key of notes.keys()) {
         const [, row, column] = address(key);
         if (row <= rowLimit) stubs.add(row * 16384 + column);
@@ -372,8 +376,15 @@ function project(bytes, name, { sheetRows, dense, cellNF, cellText, cellDates, s
           stubs.add(row * 16384 + column);
         }
       }
-      for (const entry of clipped ? links : []) {
+      for (const entry of links) {
         const { s, e } = entry;
+        if (projectUnclippedLinkStubs && isSingleCellLink(entry)) {
+          const coordinate = s.r * 16384 + s.c;
+          linkedCells.set(coordinate, entry);
+          stubs.add(coordinate);
+          continue;
+        }
+        if (!clipped) continue;
         const firstColumn = Math.max(s.c, bounds?.s.c ?? 0);
         const lastColumn = Math.min(e.c, bounds?.e.c ?? 16383);
         if (firstColumn > lastColumn) continue;
@@ -437,22 +448,25 @@ function project(bytes, name, { sheetRows, dense, cellNF, cellText, cellDates, s
     }
     if (layout.columns) target['!cols'] = layout.columns.map((entry) => ({ ...entry }));
     if (declared !== undefined || nodim) target['!ref'] = declared;
-    let maxRow = 0;
+    const declaredRange = !nodim && declared && sheetRows ? decode_range(declared) : undefined;
+    const truncateDeclared = declaredRange && declaredRange.e.r >= sheetRows;
+    let maxRow = truncateDeclared ? extent[2] ?? 0 : 0;
     let maxColumn = 0;
+    let editMaxRow = 0;
+    let editMaxColumn = 0;
     let specialIndex = 0;
     let formulaIndex = 0;
     let noteExtent;
     for (let index = 0; index < values.length; index += 1) {
       const row = coordinates[index * 2];
       const column = coordinates[index * 2 + 1];
-      // Advance metadata cursors before clipping cells.
+      // Resolve each metadata offset before projecting the cell.
       const formulaOffset = formulaValues[formulaIndex] === index ? formulaIndex : undefined;
       if (formulaOffset !== undefined) formulaIndex += 5;
       const sharedOffset = sharedStrings[sharedIndex] === index ? sharedIndex : undefined;
       if (sharedOffset !== undefined) sharedIndex += 2;
       const specialOffset = specialValues[specialIndex] === index ? specialIndex : undefined;
       if (specialOffset !== undefined) specialIndex += 3;
-      if (!nodim && index < storedCellCount && (declared === undefined ? looseDeclared === undefined : !rangeContains(declared, row, column))) continue;
       const key = encode_cell({ r: row, c: column });
       const value = values[index];
       const style = formatStyles?.[index];
@@ -486,7 +500,7 @@ function project(bytes, name, { sheetRows, dense, cellNF, cellText, cellDates, s
       const comments = notes.get(key);
       const covered = nodim || (bounds && row >= bounds.s.r && row <= bounds.e.r &&
         column >= bounds.s.c && column <= bounds.e.c);
-      const linked = covered ? linkedCells.get(row * 16384 + column)
+      const linked = covered || allLinksIndexed ? linkedCells.get(row * 16384 + column)
         : links.findLast(({ s, e }) => row >= s.r && row <= e.r && column >= s.c && column <= e.c);
       // Only a comment on an otherwise missing cell widens !ref in CE 0.20.3.
       // The sheetRows extent still counts link/VML stubs so they stay editable.
@@ -494,6 +508,12 @@ function project(bytes, name, { sheetRows, dense, cellNF, cellText, cellDates, s
       if (nodim ? stored || array || widening : sheetRows) {
         maxRow = Math.max(maxRow, row);
         maxColumn = Math.max(maxColumn, column);
+      }
+      // The edit bounds still use the coordinates visible before read clipping was removed.
+      if (truncateDeclared && (!stored || (row >= declaredRange.s.r && row <= declaredRange.e.r &&
+        column >= declaredRange.s.c && column <= declaredRange.e.c))) {
+        editMaxRow = Math.max(editMaxRow, row);
+        editMaxColumn = Math.max(editMaxColumn, column);
       }
       if (widening && !nodim) {
         noteExtent ??= { s: { r: row, c: column }, e: { r: row, c: column } };
@@ -553,26 +573,36 @@ function project(bytes, name, { sheetRows, dense, cellNF, cellText, cellDates, s
         base.set(key, { t, v: date ? date.getTime() : cell.v, z: cell.z, linked, comments, fill, isoDate: isoDate !== undefined, isoTime: isoDate?.getTime() });
       }
     }
-    let reference = original;
+    let reference = declared ?? dataReference;
     let fullReference;
+    let editReference = original;
     if (nodim) {
       reference = encode_range({ s: { r: 0, c: 0 }, e: { r: maxRow, c: maxColumn } });
-    } else if (original && sheetRows) {
-      const extent = decode_range(original);
-      if (extent.e.r >= sheetRows) {
-        extent.e.r = Math.min(sheetRows - 1, maxRow);
-        extent.e.c = Math.min(extent.e.c, maxColumn);
-        extent.s.r = Math.min(extent.s.r, extent.e.r);
-        extent.s.c = Math.min(extent.s.c, extent.e.c);
-        fullReference = original;
-        reference = encode_range(extent);
+      editReference = reference;
+    } else if (truncateDeclared) {
+      if (!extent.length) {
+        const lastRow = document.row_numbers(name).findLast(row => row <= sheetRows);
+        if (lastRow !== undefined) maxRow = Math.max(maxRow, lastRow - 1);
       }
+      const truncateRange = (row, column) => {
+        const r = Math.min(sheetRows - 1, row);
+        const c = Math.min(declaredRange.e.c, column);
+        return encode_range({ s: { r: Math.min(declaredRange.s.r, r), c: Math.min(declaredRange.s.c, c) }, e: { r, c } });
+      };
+      fullReference = declared;
+      reference = truncateRange(maxRow, maxColumn);
+      editReference = truncateRange(editMaxRow, editMaxColumn);
     }
     if (noteExtent) {
-      const extent = reference === undefined ? noteExtent : decode_range(reference);
-      extendRange(extent, noteExtent.s.r, noteExtent.s.c);
-      extendRange(extent, noteExtent.e.r, noteExtent.e.c);
-      reference = encode_range(extent);
+      const includeNotes = (range) => {
+        if (range === undefined) return encode_range(noteExtent);
+        const extent = decode_range(range);
+        extendRange(extent, noteExtent.s.r, noteExtent.s.c);
+        extendRange(extent, noteExtent.e.r, noteExtent.e.c);
+        return encode_range(extent);
+      };
+      reference = includeNotes(reference);
+      editReference = includeNotes(editReference);
     }
     if (reference !== undefined) {
       target['!ref'] = reference;
@@ -593,7 +623,7 @@ function project(bytes, name, { sheetRows, dense, cellNF, cellText, cellDates, s
         return Reflect.get(object, key);
       },
     });
-    return { sheet, base, reference, fullReference, ranges, grid, date1904, original, autofilter, merges, layout, margins: margins.length ? margins : undefined };
+    return { sheet, base, reference, fullReference, editReference, ranges, grid, date1904, original, autofilter, merges, layout, margins: margins.length ? margins : undefined };
   });
 }
 
@@ -1201,7 +1231,7 @@ function applyArrayFormulas(document, name, anchors) {
   }
 }
 
-function pending(name, { sheet, base, reference, fullReference, ranges, grid, original, autofilter, merges, layout, margins }, date1904, cellDates) {
+function pending(name, { sheet, base, reference, fullReference, ranges, grid, original, editReference, autofilter, merges, layout, margins }, date1904, cellDates) {
   const changes = [];
   const arrayAnchors = new Map();
   const arrayFollowers = new Set();
@@ -1211,6 +1241,13 @@ function pending(name, { sheet, base, reference, fullReference, ranges, grid, or
   if (data(sheet, '!fullref') !== fullReference || Object.hasOwn(sheet, '!fullref') !== (fullReference !== undefined)) {
     throw failure('UNSUPPORTED_RANGE', `${name}: the original !fullref must be preserved`);
   }
+  const inEditRange = (row, column) => editReference && original &&
+    rangeContains(editReference, row, column) && rangeContains(original, row, column);
+  const checkEditRange = (key, row, column) => {
+    if (!inEditRange(row, column)) {
+      throw failure('UNSUPPORTED_RANGE', `${name}!${key} is outside the editable range`);
+    }
+  };
   const layoutChanges = layoutEdits(sheet, layout);
   const cells = cellDescriptors(sheet, grid);
   for (const key of base.keys()) {
@@ -1233,7 +1270,10 @@ function pending(name, { sheet, base, reference, fullReference, ranges, grid, or
         const previousComments = before.comments ?? [];
         const comments = changedCellComments(before.metadataCell, previousComments);
         const link = changedCellLink(before.metadataCell, before.linked, name, key);
-        if (comments !== undefined || link !== undefined) changes.push({ row, column, comments, previousComments, link });
+        if (comments !== undefined || link !== undefined) {
+          checkEditRange(key, row, column);
+          changes.push({ row, column, comments, previousComments, link });
+        }
       }
       continue;
     }
@@ -1299,7 +1339,8 @@ function pending(name, { sheet, base, reference, fullReference, ranges, grid, or
       const milliseconds = Date.prototype.getTime.call(input);
       if (!Number.isFinite(milliseconds)) throw failure('INVALID_VALUE', 'Expected a valid Date');
       const writeIso = cellDates ?? before?.isoDate;
-      if (removedFormula || milliseconds !== before?.v || Boolean(writeIso) !== Boolean(before?.isoDate)) {
+      const changeStorage = Boolean(writeIso) !== Boolean(before?.isoDate) && inEditRange(row, column);
+      if (removedFormula || milliseconds !== before?.v || changeStorage) {
         if (writeIso) explicitDate = isoCellText(input);
         else value = serialFromDate(milliseconds, date1904);
       }
@@ -1309,12 +1350,10 @@ function pending(name, { sheet, base, reference, fullReference, ranges, grid, or
       const next = scalar(input, true);
       if (cellType(next) !== type) throw failure('INVALID_VALUE', `${name}!${key} has mismatched t and v`);
       if (removedFormula || before?.t !== type || !Object.is(before.v, next)) value = next;
-      else if (cellDates === false && before.isoDate) value = serialFromDate(before.isoTime, date1904);
+      else if (cellDates === false && before.isoDate && inEditRange(row, column)) value = serialFromDate(before.isoTime, date1904);
     }
     if (array === undefined && value === undefined && explicitDate === undefined && formula === undefined && error === undefined && format === undefined && link === undefined && comments === undefined) continue;
-    if (!reference || !rangeContains(reference, row, column) || !original || !rangeContains(original, row, column)) {
-      throw failure('UNSUPPORTED_RANGE', `${name}!${key} is outside the original !ref`);
-    }
+    checkEditRange(key, row, column);
     if (ranges.some((range) => rangeContains(range, row, column))) {
       throw unsupported(name, key);
     }
@@ -1325,9 +1364,8 @@ function pending(name, { sheet, base, reference, fullReference, ranges, grid, or
   checkArrayFollowers(arrayAnchors, arrayFollowers);
   for (const array of arrayAnchors.keys()) {
     const { s, e } = decode_range(array);
-    if ([s, e].some(({ r, c }) => !rangeContains(reference, r, c) || !rangeContains(original, r, c))) {
-      throw failure('UNSUPPORTED_RANGE', `${name}!${array} is outside the original !ref`);
-    }
+    checkEditRange(array, s.r, s.c);
+    checkEditRange(array, e.r, e.c);
   }
   const filter = readAutofilter(sheet);
   const nextMerges = readMerges(sheet);

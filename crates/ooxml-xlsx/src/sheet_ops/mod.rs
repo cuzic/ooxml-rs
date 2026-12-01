@@ -29,7 +29,7 @@ use ooxml_schema::sml::{self, SheetStateValues};
 
 use crate::census::{FKind, SheetKind};
 use crate::defined_names::{is_builtin, raw_defined_names};
-use crate::edit::strip_cells;
+use crate::edit::{set_full_calc_on_load, strip_cells};
 use crate::error::{Error, Result};
 use crate::formula::lexer::{Prefix, TokKind, lex};
 use crate::formula::precedents::{Rect, fold};
@@ -470,10 +470,7 @@ impl Workbook {
         // C3: Deferred sets nothing at write (the strip records join in J2).
         if self.policy != CalcPolicy::Deferred && !self.calc.manual && !self.calc.full_calc_on_load {
             let wb_part = self.workbook_part.clone();
-            let doc = change.doc(&mut self.pkg, &wb_part)?;
-            let mut wb = doc.lens_mut::<sml::Workbook>()?;
-            let mut calc = wb.get_or_insert::<sml::CalculationProperties>()?;
-            calc.set_attr(sml::CalculationProperties::ATTR_FULL_CALC_ON_LOAD, "1")?;
+            set_full_calc_on_load(change.doc(&mut self.pkg, &wb_part)?)?;
         }
         Ok(())
     }
