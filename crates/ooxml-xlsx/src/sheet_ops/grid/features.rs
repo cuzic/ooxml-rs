@@ -7,6 +7,7 @@ use ooxml_core::{Content, LensMut, RawItem, SimpleType};
 
 const MC: &str = "http://schemas.openxmlformats.org/markup-compatibility/2006";
 const DRAWING_NS: &str = "http://schemas.openxmlformats.org/drawingml/2006/spreadsheetDrawing";
+const DRAWING_ROOT: QName = QName::new(DRAWING_NS, "wsDr");
 const CT_DRAWING: &str = "application/vnd.openxmlformats-officedocument.drawing+xml";
 const REL_DRAWING: &str =
     "http://schemas.openxmlformats.org/officeDocument/2006/relationships/drawing";
@@ -1066,9 +1067,9 @@ pub(super) fn objects(
         let move_anchors = own
             && direct_drawings.contains(&name)
             && !shared_objects.contains(&name)
-            && doc.root().is(QName::new(DRAWING_NS, "wsDr"));
+            && doc.root().is(DRAWING_ROOT);
         if own && !move_anchors {
-            check_object(doc.root(), ctx.band, &name)?;
+            check_object(doc.root(), ctx.band, &name, false)?;
         }
         if own {
             let registered_mapping_root = kind == PartKind::SingleXmlCells
@@ -1153,7 +1154,7 @@ impl Planner<'_, '_> {
             if !anchor.is(QName::new(DRAWING_NS, "twoCellAnchor"))
                 || !matches!(anchor.attr(attr("editAs")).map(str::trim), None | Some("twoCell"))
             {
-                check_object(anchor, band, self.part)?;
+                check_object(anchor, band, self.part, true)?;
                 continue;
             }
             let parse = |local| {
@@ -1204,14 +1205,14 @@ impl Planner<'_, '_> {
                 }
             }
             for child in anchor.elements() {
-                check_object(child, band, self.part)?;
+                check_object(child, band, self.part, false)?;
             }
         }
         Ok(())
     }
 }
 
-fn check_object(node: &RawNode, band: Band, part: &str) -> Result<()> {
+fn check_object(node: &RawNode, band: Band, part: &str, direct_drawing_child: bool) -> Result<()> {
     let local = node.name().local();
     if matches!(local, "comment" | "threadedComment" | "location")
         && let Some(reference) = node.attr(attr("ref"))
@@ -1220,7 +1221,12 @@ fn check_object(node: &RawNode, band: Band, part: &str) -> Result<()> {
     }
     if node.name().ns() == DRAWING_NS
         && matches!(local, "oneCellAnchor" | "twoCellAnchor")
-        && node.attr(attr("editAs")) != Some("absolute")
+        && !node.attr(attr("editAs")).is_some_and(|mode| {
+            // ST_EditAs is an xsd:token. Apply its surrounding-whitespace
+            // rule to the standard direct anchor without altering its XML.
+            mode == "absolute"
+                || direct_drawing_child && local == "twoCellAnchor" && mode.trim_ascii() == "absolute"
+        })
     {
         let coordinate = match band.axis {
             Axis::Row => "row",
@@ -1264,8 +1270,9 @@ fn check_object(node: &RawNode, band: Band, part: &str) -> Result<()> {
             check_marker(band, marker, part)?;
         }
     }
+    let drawing_root = node.is(DRAWING_ROOT);
     for child in node.elements() {
-        check_object(child, band, part)?;
+        check_object(child, band, part, drawing_root)?;
     }
     Ok(())
 }
