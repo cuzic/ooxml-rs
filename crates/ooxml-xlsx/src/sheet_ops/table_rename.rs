@@ -556,6 +556,14 @@ impl Scan<'_> {
             | (PartKind::ChartEx, CHART_EX_NS, "v", None)
             | (PartKind::PivotCache, crate::SML_NS, "cacheField", Some("name"))
             | (PartKind::PivotCache, crate::SML_NS, "s", Some("v")) => true,
+            (PartKind::ChartEx, CHART_EX_NS, "pt", None) => {
+                matches!(
+                    path,
+                    [.., (dimension_ns, dimension), (level_ns, level), _]
+                        if dimension_ns == CHART_EX_NS && dimension == "strDim"
+                            && level_ns == CHART_EX_NS && level == "lvl"
+                )
+            }
             (PartKind::Worksheet | PartKind::Other, crate::SML_NS, header, None) => {
                 matches!(
                     header,
