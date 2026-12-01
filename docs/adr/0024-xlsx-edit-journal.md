@@ -518,18 +518,36 @@ moved revision 7's §4.2 `start`, §4.4, §7, §7.1, §7.2 and the Commit-time p
   noise consumed ids first, while the cell side (`numFmts` and `cellXfs`
   bytes) agrees.
 - **Style derivation base for s-less cells (J0, oracle 1 seed `14c6073e…`,
-  owner decision 2026-11-30).** Like Excel, an existing cell without `s`
-  shows xf 0, so a preserving op (`EnsureDate`, a patch) derives from xf 0;
-  the row/column default applies only when no cell element exists. This
-  reverts the incidental change `e9b7138d` made to `registry_cell_state`
-  and matches oracle 1's fixed case (`set_number(5)` then `set_datetime(d)`
-  gives numFmt 14 with the default font). Covered by `fixed_46`, `fixed_47`
-  and the M4b integration tests. The public read APIs follow the same rule
-  (same decision): an existing s-less cell reads xf 0 through
-  `effective_cell_style_index`, `cell_font`, `cell_fill`, `number_format`
-  and the rest. This is a public-API behavior change; the wasm adapters
-  inherit it with no code change. The wasm ExcelJS/SheetJS compatibility
-  layer follows the same rule (owner decision), and its tests were updated.
+  owner decisions 2026-11-30 and 2026-12-01; rewritten in PR #182 round 1).**
+  Three rules.
+  1. A value write that *creates* a cell (a setter or `write_cells`, with no
+     style of its own) writes the row's or column's default as `s`
+     (`missing_cell_style`: the row's `s` under `customFormat`, else the
+     covering `col/@style`); a default of 0 writes nothing. Like Excel and
+     ExcelJS. The rule lives in `plan_cell_writes`, so the Journal's
+     sequential and shadow sides, which share the planner, agree. An
+     explicit style (`set_style_index`, a patch, a styled `write_cells`)
+     is applied as before, and a write to an existing cell never changes
+     its `s`.
+  2. An existing cell without `s` shows xf 0 (as Excel does), for reads
+     (`effective_cell_style_index`, `cell_font`, `cell_fill`,
+     `number_format` and the rest) and for the base of a preserving op
+     (`EnsureDate`, a patch).
+  3. The row/column default is read only when no cell element exists (a
+     missing cell reads as missing, and a preserving op that creates it
+     starts from the default).
+  This reverts the incidental change `e9b7138d` made to
+  `registry_cell_state`. Oracle 1's fixed case "`set_number(5)` then
+  `set_datetime(d)` gives numFmt 14 with the default font" now holds only
+  where the row or column has no default: under a default, `set_number`
+  already wrote it as `s`, so `set_datetime` keeps the default's font (the
+  oracle compares the sequential side with the shadow, which agree).
+  Covered by `fixed_46` to `fixed_50` and the M4/M4b/M1 integration tests;
+  the wasm ExcelJS/SheetJS compatibility layer follows the same rules
+  (tests restored to read the row/column style for cells created after it).
+  The read-API change is public; the wasm adapters inherit it with no code
+  change. `reset_merge_follower_styles` also treats an existing s-less
+  follower as xf 0 (PR #182 round 1, M2).
 
 ## Context
 

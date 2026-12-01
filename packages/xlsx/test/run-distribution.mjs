@@ -1307,7 +1307,9 @@ try {
     SheetJS.CFB.utils.cfb_add(inheritedArchive, inheritedPart, new TextEncoder().encode(inheritedStyleXml));
     const inheritedBytes = new Uint8Array(SheetJS.CFB.write(inheritedArchive, { type: 'array', fileType: 'zip' }));
     const inheritedCells = SheetJS.read(inheritedBytes, { cellNF: true, dateNF: 'yyyy-mm-dd' }).Sheets.Sheet1;
-    // owner decision 2026-11-30: an existing s-less cell reads xf 0
+    // A2 and B3 are existing cells (written before the row/column styles were
+    // patched into the XML) without `s`: they read xf 0 (owner decision
+    // 2026-11-30). Only cells created afterwards take the default (2026-12-01).
     if (inheritedCells.A2.z !== 'General' || inheritedCells.A2.w !== '45293' ||
         inheritedCells.B3.z !== 'General' || inheritedCells.B3.w !== '7') {
       throw new Error('XLSX s-less cells did not read xf 0 under row or column defaults: ' +

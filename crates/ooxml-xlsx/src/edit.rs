@@ -893,6 +893,19 @@ impl Workbook {
             };
             let mut target_plan = plan_target(doc, index, &part, at, &op)?;
             let old_cell = registry_cell_state(doc, at, &target_plan);
+            // A write that creates a cell with no style of its own writes the
+            // row/column default as `s` (as Excel and ExcelJS do; owner
+            // decision 2026-12-01); 0 is not written. An existing cell keeps
+            // its `s`.
+            if extra.style.is_none()
+                && !matches!(op, CellOp::StyleOnly | CellOp::ClearValue | CellOp::RemoveFormula)
+                && located_cell(doc, &target_plan.loc).is_none()
+            {
+                let inherited = missing_cell_style(doc, &target_plan.loc, at);
+                if inherited != 0 {
+                    target_plan.style = Some(inherited);
+                }
+            }
             self.plan_registries(old_cell, &mut target_plan, &op, extra, &mut registry)?;
             formula_set_changes |= unshifted && match op {
                 CellOp::Formula(..) => target.is_none(),

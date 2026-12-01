@@ -147,7 +147,7 @@ fn m4_missing_cells_start_from_the_row_or_column_style() {
 /// existing cell without `s` shows xf 0, so a preserving op (`set_datetime`,
 /// a patch) derives from xf 0, never from the row/column default. Only a
 /// missing cell starts from the row/column default (M4 above).
-fn m4b_workbook(styled_row: bool) -> Workbook {
+fn m4b_workbook(styled_row: bool, s_less: &[(u32, u32, f64)]) -> Workbook {
     let mut wb = Workbook::new().unwrap();
     {
         let mut ws = wb.worksheet().unwrap();
@@ -158,6 +158,12 @@ fn m4b_workbook(styled_row: bool) -> Workbook {
                 &Format::new().set_bold().set_background_color(Color::rgb(0xFF0000)),
             )
             .unwrap();
+        // the s-less cells exist before the row/column gets its style, so
+        // they are written without `s` (a value write that creates a cell
+        // under a default writes the default: owner decision 2026-12-01)
+        for &(r, c, v) in s_less {
+            ws.cell_mut(r, c).unwrap().set_number(v).unwrap();
+        }
         if styled_row {
             ws.set_row_style_index(5, 1).unwrap();
         } else {
@@ -181,12 +187,10 @@ fn m4b_s_of(out: &[u8], r: &str) -> usize {
 #[test]
 fn m4b_s_less_cells_in_a_styled_row_derive_from_xf0() {
     let d = ExcelDateTime::from_ymd(2024, 1, 2).unwrap();
-    let mut wb = m4b_workbook(true);
+    let mut wb = m4b_workbook(true, &[(5, 1, 1.0), (5, 2, 2.0)]); // s-less B6, C6
     {
         let mut ws = wb.worksheet().unwrap();
-        ws.cell_mut(5, 1).unwrap().set_number(1.0).unwrap(); // s-less B6
         ws.cell_mut(5, 1).unwrap().set_datetime(d).unwrap();
-        ws.cell_mut(5, 2).unwrap().set_number(2.0).unwrap(); // s-less C6
         ws.cell_mut(5, 2).unwrap().set_num_format("0.000").unwrap();
         ws.cell_mut(5, 3).unwrap().set_datetime(d).unwrap(); // missing D6
     }
@@ -208,12 +212,10 @@ fn m4b_s_less_cells_in_a_styled_row_derive_from_xf0() {
 #[test]
 fn m4b_s_less_cells_in_a_styled_column_derive_from_xf0() {
     let d = ExcelDateTime::from_ymd(2024, 1, 2).unwrap();
-    let mut wb = m4b_workbook(false);
+    let mut wb = m4b_workbook(false, &[(4, 1, 1.0), (3, 1, 2.0)]); // s-less B5, B4
     {
         let mut ws = wb.worksheet().unwrap();
-        ws.cell_mut(4, 1).unwrap().set_number(1.0).unwrap(); // s-less B5
         ws.cell_mut(4, 1).unwrap().set_datetime(d).unwrap();
-        ws.cell_mut(3, 1).unwrap().set_number(2.0).unwrap(); // s-less B4
         ws.cell_mut(3, 1).unwrap().set_num_format("0.0000").unwrap();
         ws.cell_mut(6, 1).unwrap().set_datetime(d).unwrap(); // missing B7
     }
@@ -237,11 +239,9 @@ fn m4b_s_less_cells_in_a_styled_column_derive_from_xf0() {
 /// with the styled row (`m4b_workbook(true)`) or the styled column; `(r, c)`
 /// is an s-less cell under that default, `(pr, pc)` one outside it.
 fn m4b_reads_use_xf0(styled: bool, r: u32, c: u32, pr: u32, pc: u32) {
-    let mut wb = m4b_workbook(styled);
+    let mut wb = m4b_workbook(styled, &[(r, c, 1.0), (pr, pc, 2.0)]);
     {
         let mut ws = wb.worksheet().unwrap();
-        ws.cell_mut(r, c).unwrap().set_number(1.0).unwrap();
-        ws.cell_mut(pr, pc).unwrap().set_number(2.0).unwrap();
         // the cell under the default reads exactly like one outside it
         assert_eq!(ws.cell_font(r, c).unwrap(), ws.cell_font(pr, pc).unwrap());
         assert_eq!(ws.cell_fill(r, c).unwrap(), ws.cell_fill(pr, pc).unwrap());
@@ -274,6 +274,67 @@ fn m4b_reads_of_s_less_cells_in_a_styled_row_use_xf0() {
 #[test]
 fn m4b_reads_of_s_less_cells_in_a_styled_column_use_xf0() {
     m4b_reads_use_xf0(false, 4, 1, 3, 3);
+}
+
+// ------------------------------------------------------------ M2 (PR #182 round 1)
+
+/// An existing follower without `s` shows xf 0, so it is reset like one with
+/// `s="0"`; an absent one already shows the row default.
+#[test]
+fn reset_merge_follower_styles_resets_an_existing_s_less_follower() {
+    let mut wb = m4b_workbook(true, &[(5, 2, 1.0), (5, 3, 2.0)]); // s-less C6, D6
+    {
+        let mut ws = wb.worksheet().unwrap();
+        ws.cell_mut(5, 3).unwrap().set_style_index(0).unwrap(); // D6: s="0"
+        ws.merge_preserving_covered_values("B6:E6").unwrap();
+        ws.reset_merge_follower_styles(ooxml_xlsx::CellRange::parse("B6:E6").unwrap()).unwrap();
+    }
+    let out = wb.to_bytes().unwrap();
+    let mut wb = Workbook::from_bytes(out).unwrap();
+    let mut ws = wb.worksheet().unwrap();
+    for col in [2, 3] {
+        assert_eq!(ws.effective_cell_style_index(5, col).unwrap(), Some(1), "follower col {col}");
+    }
+    // E6 has no cell element: it shows the row default, which is the same style
+    assert_eq!(ws.effective_cell_style_index(5, 4).unwrap(), None);
+    assert_eq!(ws.row_style_index(5).unwrap(), Some(1));
+    assert!(ws.cell_font(5, 2).unwrap().unwrap().bold, "C6 shows the row style");
+}
+
+// ------------------------------------------------------------ M1 (PR #182 round 1)
+
+/// Owner decision 2026-12-01: a value write that creates a cell writes the
+/// row/column default as `s` (Excel, ExcelJS); an existing cell keeps its `s`.
+#[test]
+fn m1_value_writes_that_create_a_cell_write_the_row_or_column_default() {
+    use ooxml_xlsx::{CellIndex, CellWrite};
+    for styled_row in [true, false] {
+        let mut wb = m4b_workbook(styled_row, &[]);
+        let (a, b, c) = if styled_row { ((5, 1), (5, 2), (5, 3)) } else { ((3, 1), (4, 1), (5, 1)) };
+        {
+            let mut ws = wb.worksheet().unwrap();
+            ws.cell_mut(a.0, a.1).unwrap().set_number(1.0).unwrap();
+            ws.write_cells(&[(CellIndex { row: b.0, col: b.1 }, CellWrite::Number(2.0))]).unwrap();
+            ws.cell_mut(c.0, c.1).unwrap().set_string("x").unwrap();
+            for (r, col) in [a, b, c] {
+                assert_eq!(ws.effective_cell_style_index(r, col).unwrap(), Some(1), "{r},{col}");
+                assert!(ws.cell_font(r, col).unwrap().unwrap().bold);
+            }
+        }
+        let out = wb.to_bytes().unwrap();
+        let mut wb = Workbook::from_bytes(out.clone()).unwrap();
+        let ws = wb.worksheet().unwrap();
+        for (r, col) in [a, b, c] {
+            assert_eq!(ws.cell(r, col).unwrap().unwrap().style_index().unwrap(), 1);
+        }
+        // a cell outside the default gets no `s`, and a rewrite keeps `s`
+        let mut wb = Workbook::from_bytes(out).unwrap();
+        let mut ws = wb.worksheet().unwrap();
+        ws.cell_mut(a.0, a.1).unwrap().set_number(9.0).unwrap();
+        ws.cell_mut(10, 10).unwrap().set_number(1.0).unwrap();
+        assert_eq!(ws.cell(a.0, a.1).unwrap().unwrap().style_index().unwrap(), 1);
+        assert_eq!(ws.cell(10, 10).unwrap().unwrap().raw().attr(ooxml_schema::sml::Cell::ATTR_S), None);
+    }
 }
 
 // ------------------------------------------------------------ m4
