@@ -492,12 +492,14 @@ pub(crate) fn validate_formula_text(text: &str) -> Result<()> {
     }
 }
 
+/// The `t="s"` flag and the current style a plan derives from: an
+/// existing cell without `s` reads 0 (Excel shows xf 0 there); only a
+/// missing cell falls back to the row/column default ([`missing_cell_style`]).
 fn registry_cell_state(doc: &XmlDocument, at: CellIndex, target: &TargetPlan) -> (bool, u32) {
     match located_cell(doc, &target.loc) {
         Some(c) => (
             c.attr(sml::Cell::ATTR_T).is_some_and(|t| t.trim() == "s"),
-            c.attr(sml::Cell::ATTR_S).map(|value| ooxml_core::value::parse_u32(value).unwrap_or(0))
-                .unwrap_or_else(|| missing_cell_style(doc, &target.loc, at)),
+            c.attr(sml::Cell::ATTR_S).and_then(ooxml_core::value::parse_u32).unwrap_or(0),
         ),
         None => (false, missing_cell_style(doc, &target.loc, at)),
     }
@@ -891,6 +893,19 @@ impl Workbook {
             };
             let mut target_plan = plan_target(doc, index, &part, at, &op)?;
             let old_cell = registry_cell_state(doc, at, &target_plan);
+            // A write that creates a cell with no style of its own writes the
+            // row/column default as `s` (as Excel and ExcelJS do; owner
+            // decision 2026-12-01); 0 is not written. An existing cell keeps
+            // its `s`.
+            if extra.style.is_none()
+                && !matches!(op, CellOp::StyleOnly | CellOp::ClearValue | CellOp::RemoveFormula)
+                && located_cell(doc, &target_plan.loc).is_none()
+            {
+                let inherited = missing_cell_style(doc, &target_plan.loc, at);
+                if inherited != 0 {
+                    target_plan.style = Some(inherited);
+                }
+            }
             self.plan_registries(old_cell, &mut target_plan, &op, extra, &mut registry)?;
             formula_set_changes |= unshifted && match op {
                 CellOp::Formula(..) => target.is_none(),
