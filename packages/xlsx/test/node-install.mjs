@@ -3809,6 +3809,60 @@ try {
     assert.equal(reopened.C4.v, 6);
   }
   assert.equal(SheetJS.read(cutoffBytes, { sheetRows: 2 ** 32 + 1 }).Sheets.Sheet1.C4.v, 6);
+
+  {
+    // Empty explicit rows count toward a truncated dimension without a full row export.
+    const archive = SheetJS.CFB.read(new Uint8Array(cutoffBytes), { type: 'array' });
+    const part = '/xl/worksheets/sheet1.xml';
+    assert.ok(SheetJS.CFB.utils.cfb_del(archive, part));
+    SheetJS.CFB.utils.cfb_add(archive, part.slice(1), Buffer.from(
+      '<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">'
+      + '<dimension ref="A1:D8"/><sheetData><row r="2"/><row r="3"></row><row r="4"/>'
+      + '<row r="8"><c r="D8"><v>8</v></c></row></sheetData></worksheet>',
+    ));
+    const input = Uint8Array.from(SheetJS.CFB.write(archive, { type: 'array', fileType: 'zip' }));
+    const document = new XlsxDocument(input);
+    try {
+      for (const [limit, nodim, rowBounds, extent] of [
+        [1, false, [], []],
+        [2, false, [1, 1], []],
+        [4, false, [1, 3], []],
+        [0, false, [1, 7], [1, 3, 7, 3]],
+        [0, true, [], [7, 3, 7, 3]],
+      ]) {
+        const cells = document.sparse_cells('Sheet1', false, nodim, limit, false, false);
+        try {
+          assert.deepEqual([...cells.take_row_bounds()], rowBounds);
+          assert.deepEqual([...cells.take_extent()], extent);
+        } finally {
+          cells.free();
+        }
+      }
+    } finally {
+      document.free();
+    }
+
+    const original = XlsxDocument.prototype.row_numbers;
+    let rowNumberCalls = 0;
+    XlsxDocument.prototype.row_numbers = function (name) {
+      rowNumberCalls += 1;
+      return original.call(this, name);
+    };
+    try {
+      for (const dense of [false, true]) {
+        const loaded = SheetJS.read(input, { sheetRows: 4, dense });
+        const view = loaded.Sheets.Sheet1;
+        assert.equal(view['!ref'], 'A1:A4');
+        assert.equal(view['!fullref'], 'A1:D8');
+        if (dense) assert.deepEqual(view['!data'], []);
+        else assert.deepEqual(Object.keys(view).filter(key => !key.startsWith('!')), []);
+        assert.deepEqual(new Uint8Array(SheetJS.write(loaded, { type: 'array' })), input);
+      }
+      assert.equal(rowNumberCalls, 0);
+    } finally {
+      XlsxDocument.prototype.row_numbers = original;
+    }
+  }
   assert.equal(SheetJS.default.utils, SheetJS.utils);
   const { CFB } = SheetJS;
   assert.equal(CFB, SheetJS.default.CFB);

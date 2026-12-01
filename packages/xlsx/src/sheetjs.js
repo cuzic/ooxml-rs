@@ -300,6 +300,8 @@ function project(bytes, name, { sheetRows, dense, cellNF, cellText, cellDates, s
     // A usable declared extent (`A1:B2`); a missing or single-cell `dimension` is not one.
     const declared = document.sheet_range(name);
     const looseDeclared = document.sheet_declared_range(name);
+    const declaredRange = !nodim && declared && sheetRows ? decode_range(declared) : undefined;
+    const truncateDeclared = declaredRange && declaredRange.e.r >= sheetRows;
     const autofilter = document.autofilter(name);
     const margins = document.explicit_margins(name);
     const merges = document.merged_ranges(name);
@@ -324,8 +326,10 @@ function project(bytes, name, { sheetRows, dense, cellNF, cellText, cellDates, s
     let fillStyles;
     let sharedStrings;
     let extent;
+    let lastExplicitRow;
     try {
       extent = cells.take_extent();
+      if (truncateDeclared && !extent.length) lastExplicitRow = cells.take_row_bounds()[1];
       coordinates = cells.take_coordinates();
       sharedStrings = cells.take_shared_strings();
       values = cells.take_values();
@@ -448,9 +452,7 @@ function project(bytes, name, { sheetRows, dense, cellNF, cellText, cellDates, s
     }
     if (layout.columns) target['!cols'] = layout.columns.map((entry) => ({ ...entry }));
     if (declared !== undefined || nodim) target['!ref'] = declared;
-    const declaredRange = !nodim && declared && sheetRows ? decode_range(declared) : undefined;
-    const truncateDeclared = declaredRange && declaredRange.e.r >= sheetRows;
-    let maxRow = truncateDeclared ? extent[2] ?? 0 : 0;
+    let maxRow = truncateDeclared ? extent[2] ?? lastExplicitRow ?? 0 : 0;
     let maxColumn = 0;
     let editMaxRow = 0;
     let editMaxColumn = 0;
@@ -580,10 +582,6 @@ function project(bytes, name, { sheetRows, dense, cellNF, cellText, cellDates, s
       reference = encode_range({ s: { r: 0, c: 0 }, e: { r: maxRow, c: maxColumn } });
       editReference = reference;
     } else if (truncateDeclared) {
-      if (!extent.length) {
-        const lastRow = document.row_numbers(name).findLast(row => row <= sheetRows);
-        if (lastRow !== undefined) maxRow = Math.max(maxRow, lastRow - 1);
-      }
       const truncateRange = (row, column) => {
         const r = Math.min(sheetRows - 1, row);
         const c = Math.min(declaredRange.e.c, column);
