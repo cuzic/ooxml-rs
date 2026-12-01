@@ -21,6 +21,9 @@ enum Fx {
     Group,
     /// `Sheet2` depends on `Sheet1!A1` and has its rows out of order.
     OutOfOrder,
+    /// The oracle workbook plus a style-sensitive `E1 = CELL("format",A1)`
+    /// with a cache (J1f).
+    Sensitive,
 }
 
 impl Fx {
@@ -29,6 +32,7 @@ impl Fx {
             Fx::Oracle(dim) => oracle_workbook(dim),
             Fx::Group => group_workbook("A1:H6"),
             Fx::OutOfOrder => out_of_order_dependent_workbook(),
+            Fx::Sensitive => super::normalized::sensitive_workbook(),
         }
     }
 
@@ -38,6 +42,7 @@ impl Fx {
             Fx::Oracle(_) => &["B5", "C3", "C1", "A3", "D7", "B6", "C4", "D1", "D2"],
             Fx::Group => &["C2", "D2", "E3", "C3", "G2", "G3", "A2"],
             Fx::OutOfOrder => &["A1", "A1", "B1", "A2"],
+            Fx::Sensitive => &["A1", "C1", "E1", "A3", "A5", "C3", "D1", "B5", "C2"],
         }
     }
 }
@@ -177,10 +182,10 @@ type Fault = Option<(usize, u8, bool)>;
 /// Faults waiting for a turn: each case attempts the front fault (its own
 /// joins the back), and an unfired fault rotates to the back, so a fault
 /// waiting on a rare op never starves the rest.
-type FaultQueue = std::collections::VecDeque<(usize, u8, bool)>;
+pub(super) type FaultQueue = std::collections::VecDeque<(usize, u8, bool)>;
 
 #[derive(Clone, Debug)]
-struct Case {
+pub(super) struct Case {
     fx: Fx,
     ops: Vec<GenOp>,
     fault: Fault,
@@ -332,7 +337,13 @@ fn fault_s() -> impl Strategy<Value = Fault> {
     Just(None)
 }
 
-fn case_s() -> impl Strategy<Value = Case> {
+/// Oracle 1's ops over the style-sensitive fixture.
+pub(super) fn sensitive_case_s() -> impl Strategy<Value = Case> {
+    (prop::collection::vec(op_s(), 1..=32), fault_s())
+        .prop_map(|(ops, fault)| Case { fx: Fx::Sensitive, ops, fault })
+}
+
+pub(super) fn case_s() -> impl Strategy<Value = Case> {
     let fx = prop_oneof![
         3 => Just(Fx::Oracle("A1:C5")),
         1 => Just(Fx::Oracle("A1:A2")),
@@ -745,7 +756,7 @@ impl Resolver {
                 // "x"; Group A2 holds a number; OutOfOrder A1 refuses, so
                 // the bait is a refusal or a skip there)
                 let p = match self.fx {
-                    Fx::Oracle(_) => (0, at("B1")),
+                    Fx::Oracle(_) | Fx::Sensitive => (0, at("B1")),
                     Fx::Group => (0, at("A2")),
                     Fx::OutOfOrder => (0, at("A1")),
                 };
@@ -784,7 +795,9 @@ fn cases() -> u32 {
 
 /// What a case did, for the coverage test.
 #[derive(Default)]
-struct Tally {
+pub(super) struct Tally {
+    /// Reads a caller wants to make at fixed points (J1f).
+    pub(super) hooks: Hooks,
     ok: u32,
     refused: u32,
     rc_ok: u32,
@@ -943,7 +956,17 @@ fn tally_skip(tally: &mut Tally, p: &Pair, input: &OpInput) {
 /// returns `Internal` the sequential side skips the op and the Journal is as
 /// it was before; otherwise the usual checks apply. `carried` is the
 /// round-robin fault queue (see [`FaultQueue`]).
-fn drive(case: &Case, tally: &mut Tally, carried: &mut FaultQueue) -> Pair {
+/// Read points inside `drive`: after each accepted or refused op, and
+/// around the recovery of a call that panicked (`before_settle` runs on the
+/// Journal exactly as the panic left it, `after_settle` once recovery ran).
+#[derive(Default)]
+pub(super) struct Hooks {
+    pub(super) after_op: Option<fn(&mut Journal)>,
+    pub(super) before_settle: Option<fn(&mut Journal)>,
+    pub(super) after_settle: Option<fn(&mut Journal)>,
+}
+
+pub(super) fn drive(case: &Case, tally: &mut Tally, carried: &mut FaultQueue) -> Pair {
     let mut r = Resolver::new(case.fx);
     let mut p = Pair::new(&case.fx.bytes());
     if let Some(f) = case.fault {
@@ -978,8 +1001,15 @@ fn drive(case: &Case, tally: &mut Tally, carried: &mut FaultQueue) -> Pair {
                 p.j.shadow_mut().fault = None;
                 let internal = match &rj {
                     Err(_) => {
-                        // the next call would recover; do it now
+                        // the next call would recover; do it now (a hook
+                        // may read first, as a caller's next call could)
+                        if let Some(h) = tally.hooks.before_settle {
+                            h(&mut p.j);
+                        }
                         p.j.settle().expect("recovery by replay");
+                        if let Some(h) = tally.hooks.after_settle {
+                            h(&mut p.j);
+                        }
                         true
                     }
                     Ok(Err(JournalError::Internal { .. })) => {
@@ -1030,6 +1060,9 @@ fn drive(case: &Case, tally: &mut Tally, carried: &mut FaultQueue) -> Pair {
             }
             _ => p.step(input.clone()),
         };
+        if let Some(h) = tally.hooks.after_op {
+            h(&mut p.j);
+        }
         match result {
             Ok(()) => {
                 if let OpKind::Barrier { call, .. } = &input.kind {

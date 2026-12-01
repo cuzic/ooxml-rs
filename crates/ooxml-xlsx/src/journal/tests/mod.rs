@@ -8,6 +8,7 @@ mod fixed;
 pub(crate) mod fixtures;
 mod keys;
 mod measure;
+mod normalized;
 mod oracle1;
 pub(crate) mod poi;
 mod r2;
