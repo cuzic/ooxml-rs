@@ -22,6 +22,14 @@ pub enum Error {
         /// Object or feature that blocks the edit.
         place: String,
     },
+    /// A deletion fully contains an anchored drawing object.
+    #[error("deletion fully contains {what} in {part}")]
+    ObjectInDeletedRange {
+        /// OPC drawing part containing the object.
+        part: String,
+        /// The kind of anchor that would be deleted.
+        what: String,
+    },
     /// A structural edit would delete a required reference.
     #[error("structural edit would delete the reference at {location} in {part}")]
     ReferenceDeleted {
@@ -736,6 +744,7 @@ impl Error {
             Error::InvalidStructuralBand { .. } => "InvalidStructuralBand",
             Error::ShiftOffSheet { .. } => "ShiftOffSheet",
             Error::StructureBlocked { .. } => "StructureBlocked",
+            Error::ObjectInDeletedRange { .. } => "ObjectInDeletedRange",
             Error::ReferenceDeleted { .. } => "ReferenceDeleted",
             Error::ArrayFormulaSplit { .. } => "ArrayFormulaSplit",
             Error::InvalidSparklineGroup => "InvalidSparklineGroup",
@@ -853,6 +862,7 @@ impl Error {
             Error::InvalidStructuralBand { .. } => None,
             Error::ShiftOffSheet { .. } => None,
             Error::StructureBlocked { .. } => None,
+            Error::ObjectInDeletedRange { .. } => None,
             Error::ReferenceDeleted { .. } => None,
             Error::ArrayFormulaSplit { cell, .. } => Some(cell.as_str()),
             Error::InvalidSparklineGroup => None,
@@ -974,6 +984,7 @@ pub fn __error_samples() -> Vec<(Error, Option<&'static str>)> {
         (Error::InvalidStructuralBand { at: 0, count: 0 }, None),
         (Error::ShiftOffSheet { what: String::from("x") }, None),
         (Error::StructureBlocked { part: String::from("x"), place: String::from("x") }, None),
+        (Error::ObjectInDeletedRange { part: String::from("x"), what: String::from("twoCellAnchor") }, None),
         (Error::ReferenceDeleted { part: String::from("x"), location: String::from("x") }, None),
         (Error::ArrayFormulaSplit { cell: String::from("B2") }, Some("B2")),
         (Error::InvalidSparklineGroup, None),
