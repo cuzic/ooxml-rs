@@ -915,6 +915,9 @@ pub(super) fn drive(case: &Case, tally: &mut Tally, carried: &mut FaultQueue) ->
             }
             _ => p.step(input.clone()),
         };
+        if let Some(h) = tally.hooks.after_op {
+            h(&mut p.j);
+        }
         match result {
             Ok(()) => {
                 if let OpKind::Barrier { call, .. } = &input.kind {

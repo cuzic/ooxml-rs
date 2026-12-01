@@ -73,7 +73,7 @@ impl Journal {
     }
 
     /// Refreshes the cached `calc_inputs()` for the current generation.
-    fn refresh_inputs(&mut self) -> Result<()> {
+    pub(super) fn refresh_inputs(&mut self) -> Result<()> {
         let key = self.cache_generation();
         if !self.calc_cache.as_ref().is_some_and(|c| c.generation == key) {
             let inputs = self.calc_inputs()?;

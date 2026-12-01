@@ -78,7 +78,7 @@ fn cases() -> u32 {
 
 /// The cached inputs equal a fresh `calc_inputs()` (the cache never lies).
 fn cache_is_fresh(j: &mut Journal) {
-    let _ = j.read_normalized(0, at("A1")).unwrap();
+    j.refresh_inputs().unwrap();
     let cached = format!("{:?}", j.calc_cache.as_ref().expect("cached").inputs);
     let fresh = format!("{:?}", j.calc_inputs().unwrap());
     assert_eq!(cached, fresh, "the calc-inputs cache is stale");
