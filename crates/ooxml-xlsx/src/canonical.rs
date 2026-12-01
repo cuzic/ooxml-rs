@@ -131,40 +131,61 @@ fn source_attrs(tag: &str) -> Option<Vec<(String, String)>> {
     }
 }
 
-/// Did the session set, add, remove or change an attribute of `node`? A
-/// node without a span was created in the session. A Base node whose open
-/// tag cannot be read counts as untouched (its attributes stay as they are).
-/// A Base node whose attributes equal the Base's (a row that only gained or
-/// lost children, a value restored) is untouched.
-pub(crate) fn attrs_touched(doc: &XmlDocument, node: &RawNode) -> bool {
-    let Some(span) = node.span() else { return true };
-    let Some(src) = doc.source().get(span.start..span.open_end).and_then(source_attrs) else { return false };
-    let mut now: Vec<(String, String)> = node
-        .attrs()
-        .iter()
-        .map(|a| {
-            let n = a.name();
-            (n.prefix().map_or_else(|| n.local().to_owned(), |p| format!("{p}:{}", n.local())), a.value().to_owned())
-        })
-        .collect();
-    let mut src = src;
+/// How to order the attributes of a node the session touched.
+pub(crate) enum AttrRule {
+    /// Leave the node as it is (a Base node whose open tag cannot be read).
+    Skip,
+    /// Schema order, then the rest by namespace URI and local name: the node
+    /// was created, or its attribute set or values differ from the Base's.
+    Schema,
+    /// The attribute set and values equal the Base node's: restore the Base
+    /// open tag's order (`prefix:local` names, in source order), so the tag is
+    /// byte-identical to the Base's however the attributes were removed and
+    /// set again.
+    Base(Vec<String>),
+}
+
+fn qualified(a: &ooxml_core::RawAttr) -> String {
+    let n = a.name();
+    n.prefix().map_or_else(|| n.local().to_owned(), |p| format!("{p}:{}", n.local()))
+}
+
+/// The rule for `node`; see [`AttrRule`].
+pub(crate) fn attr_rule(doc: &XmlDocument, node: &RawNode) -> AttrRule {
+    let Some(span) = node.span() else { return AttrRule::Schema };
+    let Some(src) = doc.source().get(span.start..span.open_end).and_then(source_attrs) else {
+        return AttrRule::Skip;
+    };
+    let mut now: Vec<(String, String)> = node.attrs().iter().map(|a| (qualified(a), a.value().to_owned())).collect();
+    let mut sorted = src.clone();
     now.sort();
-    src.sort();
-    now != src
+    sorted.sort();
+    if now == sorted {
+        AttrRule::Base(src.into_iter().map(|(n, _)| n).collect())
+    } else {
+        AttrRule::Schema
+    }
+}
+
+/// Applies `rule` to the element `lens` is on.
+pub(crate) fn apply_rule<E: ElementSpec>(lens: &mut LensMut<'_, E>, order: &[&str], rule: &AttrRule) -> bool {
+    match rule {
+        AttrRule::Skip => false,
+        AttrRule::Schema => reorder_attrs(lens, order),
+        AttrRule::Base(names) => lens.sort_attrs_by_key(|a| names.iter().position(|n| *n == qualified(a))),
+    }
 }
 
 /// Puts the attributes of the changed cell at `path` in `c` schema order
-/// (`r s t cm vm ph`), when the session changed its attributes.
+/// (`r s t cm vm ph`), or restores the Base order when the attributes equal the Base's.
 fn order_cell_attrs(doc: &mut XmlDocument, path: &[usize; 3]) {
-    let touched = doc.root().children()[path[0]]
+    let rule = doc.root().children()[path[0]]
         .as_element()
         .and_then(|e| e.children()[path[1]].as_element())
         .and_then(|e| e.children()[path[2]].as_element())
-        .is_some_and(|c| attrs_touched(doc, c));
-    if touched {
-        let mut cell = doc.lens_mut_at::<sml::Cell>(path).expect("the located cell");
-        reorder_attrs(&mut cell, &CELL_ATTR_ORDER);
-    }
+        .map_or(AttrRule::Skip, |c| attr_rule(doc, c));
+    let mut cell = doc.lens_mut_at::<sml::Cell>(path).expect("the located cell");
+    apply_rule(&mut cell, &CELL_ATTR_ORDER, &rule);
 }
 
 /// The value of the unprefixed attribute `s` in the open tag `tag`
@@ -333,21 +354,21 @@ impl Workbook {
             if !matches!(self.pkg.state(&part), Some(ooxml_core::PartStateKind::Parsed { dirty: true })) {
                 continue;
             }
-            let mut rows: Vec<[usize; 2]> = Vec::new();
-            let mut cols: Vec<[usize; 2]> = Vec::new();
+            let mut rows: Vec<([usize; 2], AttrRule)> = Vec::new();
+            let mut cols: Vec<([usize; 2], AttrRule)> = Vec::new();
             {
                 let doc = self.pkg.xml_part(&part)?;
                 for (ci, group) in doc.root().indexed_elements() {
                     if group.is(sml::Columns::QNAME) {
                         for (ii, col) in group.indexed_elements().filter(|(_, c)| c.is(sml::Column::QNAME)) {
-                            if col.own_dirty() && attrs_touched(doc, col) {
-                                cols.push([ci, ii]);
+                            if col.own_dirty() {
+                                cols.push(([ci, ii], attr_rule(doc, col)));
                             }
                         }
                     } else if group.is(sml::SheetData::QNAME) {
                         for (ri, row) in group.indexed_elements().filter(|(_, r)| r.is(sml::Row::QNAME)) {
-                            if row.own_dirty() && attrs_touched(doc, row) {
-                                rows.push([ci, ri]);
+                            if row.own_dirty() {
+                                rows.push(([ci, ri], attr_rule(doc, row)));
                             }
                         }
                     }
@@ -357,11 +378,11 @@ impl Workbook {
                 continue;
             }
             let doc = self.pkg.xml_part_mut(&part)?;
-            for path in cols {
-                reorder_attrs(&mut doc.lens_mut_at::<sml::Column>(&path)?, &COL_ATTR_ORDER);
+            for (path, rule) in cols {
+                apply_rule(&mut doc.lens_mut_at::<sml::Column>(&path)?, &COL_ATTR_ORDER, &rule);
             }
-            for path in rows {
-                reorder_attrs(&mut doc.lens_mut_at::<sml::Row>(&path)?, &ROW_ATTR_ORDER);
+            for (path, rule) in rows {
+                apply_rule(&mut doc.lens_mut_at::<sml::Row>(&path)?, &ROW_ATTR_ORDER, &rule);
             }
         }
         Ok(())
@@ -1077,5 +1098,53 @@ mod tests {
         wb.canonicalize_rows_cols().unwrap();
         let out = part(&mut wb);
         assert!(out.contains(r#"<row customHeight="1" ht="30" r="3">"#), "{out}");
+    }
+    /// M1 (round 3): an attribute removed and set again with the same value
+    /// goes back to its Base position: the bytes equal the no-op history's.
+    #[test]
+    fn m1_round3_removed_and_re_added_row_attributes_return_to_the_base_order() {
+        let rows = r#"<row r="1" spans="1:2" ht="20" hidden="1" customHeight="1"><c r="A1"><v>1</v></c></row>"#;
+        let noop = layout_run(rows, |_| {});
+        let hidden = layout_run(rows, |w| {
+            w.set_row_hidden(0, false).unwrap();
+            w.set_row_hidden(0, true).unwrap();
+        });
+        assert_eq!(hidden, noop);
+        let rows = r#"<row r="1" outlineLevel="1" spans="1:2"><c r="A1"><v>1</v></c></row>"#;
+        let noop = layout_run(rows, |_| {});
+        let outline = layout_run(rows, |w| {
+            w.set_row_outline(0, 0).unwrap();
+            w.set_row_outline(0, 1).unwrap();
+        });
+        let tag = |x: &str| x[x.find("<row").unwrap()..].split('>').next().unwrap().to_owned();
+        assert_eq!(tag(&outline), tag(&noop));
+        assert_eq!(tag(&outline), r#"<row r="1" outlineLevel="1" spans="1:2""#);
+    }
+
+    /// M1 (round 3): the same on a cell's `t`.
+    #[test]
+    fn m1_round3_a_cell_attribute_set_again_returns_to_the_base_order() {
+        let xml = format!(
+            "{HEAD}{}{TAIL}",
+            r#"<row r="1"><c r="A1" t="d" s="1"><v>2020-01-02T00:00:00Z</v></c></row>"#
+        );
+        let date = || CellOp::Date("2020-01-02T00:00:00Z".into());
+        let mut a = open(&xml);
+        a.edit_cell(0, at("A1"), date()).unwrap();
+        let a = canon(&mut a, &["A1"]);
+        let mut b = open(&xml);
+        b.edit_cell(0, at("A1"), CellOp::Number("3".into())).unwrap();
+        b.edit_cell(0, at("A1"), date()).unwrap();
+        let b = canon(&mut b, &["A1"]);
+        assert_eq!(a, b);
+        assert!(a.contains(r#"<c r="A1" t="d" s="1">"#), "{a}");
+    }
+
+    /// A touched Base row whose attributes differ from the Base's goes to schema order.
+    #[test]
+    fn m1_round3_a_changed_base_row_goes_to_schema_order() {
+        let rows = r#"<row ht="20" r="1" customHeight="1"><c r="A1"><v>1</v></c></row>"#;
+        let out = layout_run(rows, |w| w.set_row_hidden(0, true).unwrap());
+        assert!(out.contains(r#"<row r="1" ht="20" hidden="1" customHeight="1">"#), "{out}");
     }
 }

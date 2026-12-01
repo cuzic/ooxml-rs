@@ -606,12 +606,17 @@ moved revision 7's §4.2 `start`, §4.4, §7, §7.1, §7.2 and the Commit-time p
   freedom. The reorder moves the existing attribute entries as parsed
   (`LensMut::sort_attrs_by_key`, a new ooxml-core method that no existing
   path calls), so it cannot fail or panic and values such as `&#1;` are not
-  re-checked; a node is ordered only when the session set, added, removed or
-  changed an attribute of it (a Base row that only gained or lost children
-  keeps its tag; so does a Base node whose open tag cannot be read). Order:
-  the schema attributes first, in schema order, then every other attribute
-  (unknown, extension, namespaced such as `x14ac:dyDescent`) by namespace URI
-  then local name. Base items, Base cells and untouched Base rows/cols keep
+  re-checked. A node the session touched (a changed cell, a row or col with
+  a dirty own tag, a surviving session `xf`/`numFmt`) is ordered by one rule:
+  with no Base counterpart, or with an attribute set or values that differ
+  from the Base node's, in schema order, the schema attributes first and then
+  every other attribute (unknown, extension, namespaced such as
+  `x14ac:dyDescent`) by namespace URI
+  then local name; with the same attribute set and values as the Base node
+  (an attribute removed and set again, a row that only gained or lost
+  children), in the Base open tag's order, so the tag is byte-identical to
+  the Base's. A Base node whose open tag cannot be read is left as it is.
+  Base items, Base cells and untouched Base rows/cols keep
   their bytes, so locality holds. Known limit: a tag that core re-renders
   writes a non-Char attribute value (`&#1;` in the input) as the raw
   character, as it did before this note. Not covered: other elements that
