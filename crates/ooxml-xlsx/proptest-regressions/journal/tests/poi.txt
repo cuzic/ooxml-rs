@@ -5,3 +5,4 @@
 # It is recommended to check this file in to source control so that
 # everyone who runs the test benefits from these saved cases.
 cc 3bc4a650a0628764774ed922e20dbb6e1f16b92bc6267f45318dd2eb0c09364f # shrinks to [Write(Ws(0), [(Dim(0, 0, 0), Formula("A1*2"))], false)]
+cc ca7af95f0a458a0ffa67e5a030f641d3713b789353b042f5a06f847cdf7203fe # shrinks to [Content(Other(24), Hot(0), Repeat), Style(Ws(0), Earlier(0), Index(true, 0)), Content(Ws(22), Earlier(2), Revert), Content(Ws(38), Hot(50), Revert), Style(Ws(14), Earlier(47), Index(false, 1)), Style(Ws(1), Hot(2), Index(true, 7)), Style(Ws(58), Dim(0, 182, 976), Font(false)), TwoHalf(Ws(9), Dim(6, 339, 171), 0), Style(Ws(51), Hot(21), Format), Content(Ws(5), Earlier(19), Lit(Number(3.0))), Style(Ws(50), Earlier(9), NumFmt(false))]
