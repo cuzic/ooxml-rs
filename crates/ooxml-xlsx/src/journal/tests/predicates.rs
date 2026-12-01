@@ -44,8 +44,9 @@ pub(crate) struct SideRecord {
     /// (decided per call before the call ran). The Journal side reads the net
     /// strips from the bytes instead.
     pub(crate) unwritten_strip: bool,
-    /// The cells a style call (a style field among its writes) targeted: the
-    /// Journal's applied ops, the sequential side's accepted calls.
+    /// The cells a style call that found the workbook style-sensitive
+    /// changed (one that leaves the cell's state as it is changes nothing, on
+    /// either side): recorded on the sequential side, shared with the Journal.
     pub(crate) style_targets: BTreeSet<Cell>,
     /// Journal only: its changed set (§4.4).
     pub(crate) changed: BTreeSet<Cell>,

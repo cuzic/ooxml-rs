@@ -186,9 +186,9 @@ pub(crate) struct Outputs {
 /// (the sequential side's record; a cell a conditional op skips is not
 /// reported). Planning forgets a fresh string activation, as a refused
 /// sequential setter does, so `wb` is as before.
-fn plan_targets(wb: &mut Workbook, input: &OpInput) -> Vec<(Cell, bool)> {
+fn plan_targets(wb: &mut Workbook, input: &OpInput) -> (Vec<(Cell, bool)>, BTreeSet<Cell>) {
     let was_active = wb.registries.strings.is_some();
-    let planned = (|| -> crate::error::Result<Vec<(Cell, bool)>> {
+    let planned = (|| -> crate::error::Result<(Vec<(Cell, bool)>, BTreeSet<Cell>)> {
         // the sheet's table contexts, as `Journal::accept` does first
         wb.worksheet_by_index(input.sheet).map(drop)?;
         let report = match &input.kind {
@@ -223,7 +223,10 @@ fn plan_targets(wb: &mut Workbook, input: &OpInput) -> Vec<(Cell, bool)> {
                 } else {
                     barrier_cells(wb, input.sheet, range.as_deref(), call)?
                 };
-                return Ok(cells.into_iter().map(|at| ((input.sheet, at), true)).collect());
+                return Ok((
+                    cells.into_iter().map(|at| ((input.sheet, at), true)).collect(),
+                    BTreeSet::new(),
+                ));
             }
         };
         // a content write (not a style-only one, not a hand-off's new master)
@@ -231,10 +234,21 @@ fn plan_targets(wb: &mut Workbook, input: &OpInput) -> Vec<(Cell, bool)> {
             OpKind::Cell { call, .. } => crate::journal::op::writes_content(call),
             _ => true,
         };
-        Ok(report
+        // targets whose state the call leaves as it is (the cell exists and
+        // the plan's content and style equal its current ones): on the
+        // sequential side too they change nothing
+        let unchanged = report
             .iter()
-            .map(|t| ((t.sheet, t.at), t.named && content))
-            .collect())
+            .filter(|t| t.exists && t.state_same && t.node_same)
+            .map(|t| (t.sheet, t.at))
+            .collect();
+        Ok((
+            report
+                .iter()
+                .map(|t| ((t.sheet, t.at), t.named && content))
+                .collect(),
+            unchanged,
+        ))
     })();
     if !was_active {
         wb.registries.strings = None;
@@ -282,6 +296,8 @@ fn barrier_cells(
                 .collect(),
             None => Vec::new(),
         },
+        // the cells `add_table` writes: a superset (`Table::write_candidates`)
+        BarrierCall::AddTable(t) => t.write_candidates(),
         _ => Vec::new(),
     })
 }
@@ -346,7 +362,7 @@ impl Pair {
     /// The sequential call, recording the cells its plan targets (kept when
     /// the call is accepted).
     pub(crate) fn apply_seq_recorded(&mut self, input: &OpInput) -> Result<(), Error> {
-        let targets = plan_targets(&mut self.seq, input);
+        let (targets, unchanged) = plan_targets(&mut self.seq, input);
         let holds = |wb: &Workbook| -> Vec<bool> {
             targets
                 .iter()
@@ -370,11 +386,21 @@ impl Pair {
                     &input.kind,
                     OpKind::Cell { call: CellCall::DynamicFormula(_), .. }
                 );
-            self.seq_rec.unwritten_strip |= strips_unwritten;
+            // a new table sets the flag by itself (`plan_cell_writes`: `new_table`)
+            let new_table = matches!(
+                &input.kind,
+                OpKind::Barrier { call: super::op::BarrierCall::AddTable(_), .. }
+            );
+            self.seq_rec.unwritten_strip |= strips_unwritten || new_table;
             if style_call && sensitive {
-                self.seq_rec
-                    .style_targets
-                    .extend(targets.iter().map(|t| t.0));
+                // only a call that changed the cell's state is a seed: one
+                // that leaves it as it is changes nothing (R1 skips it)
+                self.seq_rec.style_targets.extend(
+                    targets
+                        .iter()
+                        .map(|t| t.0)
+                        .filter(|c| !unchanged.contains(c)),
+                );
             }
             for (c, content) in targets {
                 self.seq_rec.targets.insert(c);

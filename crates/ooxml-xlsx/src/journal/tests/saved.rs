@@ -763,3 +763,19 @@ fn fixed_62_round2_m1_style_index_equal_to_the_row_default_still_creates_the_cel
         assert!(Doc::of(o).full_calc_on_load());
     }
 }
+
+#[test]
+fn fixed_63_round3_m1_a_style_call_that_changes_nothing_is_no_seed() {
+    // A2 is created by a value write with the row's `s="1"` (#182);
+    // `StyleIndex(1)` then leaves it as it is (R1 skips it on the Journal
+    // side), and the `ClearValue` leaves a cell the resolved style of which is
+    // the row's: no style seed, the Journal keeps `B1`'s cache
+    let mut p = Pair::new(&styled_row_workbook());
+    p.step(num("A2", 5.0)).unwrap();
+    p.step(c1("A2", CellCall::StyleIndex(1))).unwrap();
+    p.step(c1("A2", CellCall::ClearValue)).unwrap();
+    let out = p.finish();
+    let j = out.journal.expect("the Journal side");
+    assert!(cache(&j, 0, "B1").is_some(), "B1 keeps its cache");
+    assert!(!Doc::of(&j).full_calc_on_load());
+}

@@ -484,7 +484,8 @@ moved revision 7's §4.2 `start`, §4.4, §7, §7.1, §7.2 and the Commit-time p
   Oracle rule for a cell the Base lacks (round 2, M1): it is a style-only
   change when a style call that found the workbook style-sensitive (decided
   per call on the sequential side's state, C3a (c); a session formula can
-  make it so) targeted it and it is present in the output (C3b (d); existence is a
+  make it so) changed it (a call that leaves the cell's state as it is,
+  which R1 skips, is no seed) and it differs from the Base and it is present in the output (C3b (d); existence is a
   difference, §4.4), whatever its `s`: `StyleIndex(0)` and `StyleIndex(1)` on
   a missing cell in a styled row both make it a style seed (both sides strip
   and flag). A cell a value write created and a `ClearValue` emptied, with no
