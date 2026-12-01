@@ -473,7 +473,7 @@ moved revision 7's §4.2 `start`, §4.4, §7, §7.1, §7.2 and the Commit-time p
   decided over the net content-changed cells (§4.4: a cell restored to its
   Base is not one) and the bytes; (b) a cell's own style change does not make its kept `<v>` stale (a
   style-only write exempts the written cell); input style changes count
-  only under the Base's `style_sensitive()`; (c) a strip is a cache cell
+  only when the workbook was `style_sensitive()` at that call; (c) a strip is a cache cell
   with `<v>` in the Base that is still a cache cell, without `<v>`, in the
   output (array result cells included); (d) a clause of a predicate the Base itself
   fails (a stale `uniqueCount` in a third-party Base) is waived, that clause
@@ -481,6 +481,17 @@ moved revision 7's §4.2 `start`, §4.4, §7, §7.1, §7.2 and the Commit-time p
   does not count them (round 1, M2); (e') oracle 1 saves a replay of the
   accepted ops on a fresh Journal, not a Journal that went through injected
   faults and recovery: that save is left to J1g (round 1, m4).
+  Oracle rule for a cell the Base lacks (round 2, M1): it is a style-only
+  change when a style call that found the workbook style-sensitive (decided
+  per call on the sequential side's state, C3a (c); a session formula can
+  make it so) targeted it and it is present in the output (C3b (d); existence is a
+  difference, §4.4), whatever its `s`: `StyleIndex(0)` and `StyleIndex(1)` on
+  a missing cell in a styled row both make it a style seed (both sides strip
+  and flag). A cell a value write created and a `ClearValue` emptied, with no
+  style call, is not one: the Journal keeps its dependents' caches. R3's
+  "style-only changed cells" could also be read as "present in the output but
+  not in the Base"; the oracle takes C3b (d), which the product implements
+  (open question for the owner).
   **Journal side wired (J1a merged).** `fullCalcOnLoad` is held to R3's
   clause (set iff the Base had it, a cache of a cell the log did not write
   was stripped or a dependent beyond the net content-changed cells exists

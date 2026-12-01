@@ -44,6 +44,9 @@ pub(crate) struct SideRecord {
     /// (decided per call before the call ran). The Journal side reads the net
     /// strips from the bytes instead.
     pub(crate) unwritten_strip: bool,
+    /// The cells a style call (a style field among its writes) targeted: the
+    /// Journal's applied ops, the sequential side's accepted calls.
+    pub(crate) style_targets: BTreeSet<Cell>,
     /// Journal only: its changed set (§4.4).
     pub(crate) changed: BTreeSet<Cell>,
     /// Sequential: some call changed the formula-cell set when it ran, even if
@@ -68,6 +71,7 @@ impl SideRecord {
             side,
             targets: BTreeSet::new(),
             content_written: BTreeSet::new(),
+            style_targets: BTreeSet::new(),
             unwritten_strip: false,
             changed: BTreeSet::new(),
             formula_set_changed: false,
@@ -105,6 +109,10 @@ struct RawSheet {
     result_ranges: Vec<(CellIndex, CellIndex)>,
     row_s: Vec<u32>,
     col_style: Vec<u32>,
+    /// 1-based row -> `s`, for a row with `customFormat`.
+    row_default: BTreeMap<u32, u32>,
+    /// 1-based `(min, max, style)` of each `col`.
+    col_default: Vec<(u32, u32, u32)>,
     dxf_ids: Vec<u32>,
 }
 
@@ -303,6 +311,10 @@ impl Doc {
             }
             if let Some(cols) = local(&root, "cols") {
                 sh.col_style = cols.elements().filter_map(|c| num(c, "style")).collect();
+                sh.col_default = cols
+                    .elements()
+                    .filter_map(|c| Some((num(c, "min")?, num(c, "max")?, num(c, "style")?)))
+                    .collect();
             }
             walk(&root, &mut |n| {
                 if let Some(id) = num(n, "dxfId") {
@@ -312,6 +324,11 @@ impl Doc {
             if let Some(sd) = local(&root, "sheetData") {
                 for row in sd.elements() {
                     sh.row_s.extend(num::<u32>(row, "s"));
+                    if let (Some(r), Some(s)) = (num::<u32>(row, "r"), num::<u32>(row, "s"))
+                        && truthy(attr(row, "customFormat"))
+                    {
+                        sh.row_default.insert(r, s);
+                    }
                     for c in row.elements() {
                         let Some(at) = attr(c, "r").and_then(|r| CellIndex::parse(r).ok()) else {
                             continue;
@@ -408,6 +425,22 @@ impl Doc {
             .collect()
     }
 
+    /// R3's style-only change (C3b (d)): a style call that found the workbook
+    /// style-sensitive (`rec.style_targets`) targeted the cell, and the cell
+    /// differs from the Base's: its resolved style differs, or the Base lacks
+    /// it and the output has it (existence is a difference, §4.4, so
+    /// `StyleIndex(0)` and `StyleIndex(1)` on a missing cell in a styled row
+    /// both count). The raw `s` of a created cell is not read. `self` is the
+    /// output.
+    fn style_seed(&self, base: &Doc, c: Cell, rec: &SideRecord) -> bool {
+        rec.style_targets.contains(&c)
+            && match (base.content.get(&c), self.content.get(&c)) {
+                (Some(a), Some(b)) => a.style != b.style,
+                (None, _) => self.raw(c).is_some(),
+                (Some(_), None) => true,
+            }
+    }
+
     /// Does the cell's content differ from `other`'s (value, formula text;
     /// the resolved style when `style`)? A missing cell and an empty one
     /// without a formula are the same content.
@@ -421,16 +454,7 @@ impl Doc {
                     || a.formula_shape != b.formula_shape
                     || (style && a.style != b.style)
             }
-            // a cell created (or gone) with a non-default style is a style
-            // change when styles count
-            (Some(x), None) | (None, Some(x)) => {
-                !empty(x)
-                    || (style
-                        && [self.raw(c), other.raw(c)]
-                            .into_iter()
-                            .flatten()
-                            .any(|r| r.s.unwrap_or(0) != 0))
-            }
+            (Some(x), None) | (None, Some(x)) => !empty(x),
         }
     }
 }
@@ -770,7 +794,6 @@ pub(crate) fn strips(base: &Doc, out: &Doc) -> BTreeSet<Cell> {
 /// `fullCalcOnLoad` in both directions.
 pub(crate) fn p_cache(base: &Doc, out: &Doc, rec: &SideRecord) -> Res {
     let mut bwb = Workbook::from_bytes(base.bytes.clone()).expect("Base workbook");
-    let style = bwb.style_sensitive().unwrap_or(true);
     let base_caches = base.caches();
     let kept = out.caches();
     // half 1: a kept `<v>` is byte-equal to the Base's for that cell id
@@ -808,7 +831,7 @@ pub(crate) fn p_cache(base: &Doc, out: &Doc, rec: &SideRecord) -> Res {
         .copied()
         .collect::<BTreeSet<_>>()
         .into_iter()
-        .filter(|c| out.content_differs(base, *c, style))
+        .filter(|c| out.content_differs(base, *c, false) || out.style_seed(base, *c, rec))
         .collect();
     let mut owb = Workbook::from_bytes(out.bytes.clone()).expect("output workbook");
     // the dependents (transitively) of the net content-changed cells, on the

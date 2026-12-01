@@ -711,3 +711,55 @@ fn fixed_59_barrier_ops_run_through_both_sides() {
     .unwrap();
     p.finish();
 }
+
+/// `B1 = CELL("color", A2)` (style-sensitive), `C1 = B1+1`; row 2 is a
+/// styled row (`s="1" customFormat="1"`) with no cells.
+fn styled_row_workbook() -> Vec<u8> {
+    let s = r#"<dimension ref="A1:C2"/><sheetData><row r="1"><c r="A1"><v>1</v></c><c r="B1"><f>CELL("color",A2)</f><v>0</v></c><c r="C1"><f>B1+1</f><v>1</v></c></row><row r="2" s="1" customFormat="1"/></sheetData>"#;
+    package(
+        &[("Sheet1", s.to_owned())],
+        &[plain("x")],
+        None,
+        &custom_styles(false),
+    )
+}
+
+#[test]
+fn fixed_60_round2_m1_style_index_zero_on_a_missing_cell_in_a_styled_row_is_a_style_seed() {
+    let mut p = Pair::new(&styled_row_workbook());
+    p.step(c1("A2", CellCall::StyleIndex(0))).unwrap();
+    let out = p.finish();
+    for o in [Some(&out.seq), out.journal.as_ref()].into_iter().flatten() {
+        assert_eq!(cache(o, 0, "B1"), None);
+        assert_eq!(cache(o, 0, "C1"), None);
+        assert!(Doc::of(o).full_calc_on_load());
+    }
+}
+
+#[test]
+fn fixed_61_round2_m1_a_value_written_then_cleared_is_no_style_change() {
+    // A2 is created with the row's default `s` (#182) and emptied: the
+    // resolved style is what a missing cell shows, and no style call ran, so
+    // the Journal keeps `B1`'s cache (the sequential side stripped it at the
+    // write)
+    let mut p = Pair::new(&styled_row_workbook());
+    p.step(num("A2", 5.0)).unwrap();
+    p.step(c1("A2", CellCall::ClearValue)).unwrap();
+    let out = p.finish();
+    assert_eq!(cache(&out.seq, 0, "B1"), None);
+    let j = out.journal.expect("the Journal side");
+    assert!(cache(&j, 0, "B1").is_some(), "B1 keeps its cache");
+    assert!(!Doc::of(&j).full_calc_on_load());
+}
+
+#[test]
+fn fixed_62_round2_m1_style_index_equal_to_the_row_default_still_creates_the_cell() {
+    // the product counts the created cell (existence is a difference), so
+    // both sides strip and flag, as for `StyleIndex(0)`
+    let mut p = Pair::new(&styled_row_workbook());
+    p.step(c1("A2", CellCall::StyleIndex(1))).unwrap();
+    let out = p.finish();
+    for o in [Some(&out.seq), out.journal.as_ref()].into_iter().flatten() {
+        assert!(Doc::of(o).full_calc_on_load());
+    }
+}

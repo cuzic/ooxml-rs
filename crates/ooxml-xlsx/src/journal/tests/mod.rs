@@ -354,6 +354,11 @@ impl Pair {
         };
         let before = holds(&self.seq);
         let strips_unwritten = unwritten_strip(&mut self.seq, &targets);
+        // R3 (c): a style write is a seed only if the workbook was
+        // style-sensitive when the call found it
+        let style_call = matches!(&input.kind, OpKind::Cell { call, .. }
+            if super::op::fields(call).iter().any(|f| matches!(f, super::op::Field::Style(_))));
+        let sensitive = style_call && self.seq.style_sensitive().unwrap_or(true);
         let r = super::op::apply_seq(&mut self.seq, input);
         if r.is_ok() {
             // ADR-0003 §3.3 item 2 is per call, not net: a formula set and
@@ -365,6 +370,11 @@ impl Pair {
                     OpKind::Cell { call: CellCall::DynamicFormula(_), .. }
                 );
             self.seq_rec.unwritten_strip |= strips_unwritten;
+            if style_call && sensitive {
+                self.seq_rec
+                    .style_targets
+                    .extend(targets.iter().map(|t| t.0));
+            }
             for (c, content) in targets {
                 self.seq_rec.targets.insert(c);
                 if content {
@@ -474,7 +484,10 @@ impl Pair {
                 let _ = j.append(Api::Native, input.clone());
             }
             // the record first: a save empties the log
-            let rec = journal_record(&j);
+            let mut rec = journal_record(&j);
+            // the same ops found the same workbook state: a style call is a
+            // seed on the Journal side when it was on the sequential side
+            rec.style_targets = self.seq_rec.style_targets.clone();
             let out = journal_save(&mut j);
             // (iii): the two outputs have equal projections
             if let Some(d) = first_diff(&a, &project(&out)) {
