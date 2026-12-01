@@ -132,7 +132,7 @@ impl Journal {
                 let Key::Cell { row, col, .. } = key else {
                     return None;
                 };
-                // the last item for the cell wins, as the call applied them
+                // one item per cell (a duplicate cell is rejected by the call)
                 let at = cells.iter().rposition(|(r, c, _)| (r, c) == (row, col))?;
                 Echo::Write(&items[at].1)
             }
@@ -207,6 +207,7 @@ impl Journal {
     }
 
     fn dimension_settled(&mut self, sheet: usize) -> Result<Option<CellRange>> {
+        self.shadow.worksheet_by_index(sheet)?;
         let cells = self.changed_by_sheet(self.mutant_dimension_by_tracked()).remove(&sheet).unwrap_or_default();
         Ok(self
             .shadow

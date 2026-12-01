@@ -231,6 +231,13 @@ fn dimension_scenario(by_tracked: bool) {
 }
 
 #[test]
+fn dimension_of_a_missing_sheet_is_an_error_not_a_panic() {
+    let base = oracle_workbook("A1:A2");
+    let mut j = open(&base);
+    assert!(matches!(j.dimension(9), Err(JournalError::Op(Error::NoSuchSheet(_)))));
+}
+
+#[test]
 fn the_view_dimension_is_the_one_the_save_writes() {
     dimension_scenario(false);
 }

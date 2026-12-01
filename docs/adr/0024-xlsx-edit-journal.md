@@ -624,6 +624,18 @@ moved revision 7's §4.2 `start`, §4.4, §7, §7.1, §7.2 and the Commit-time p
   whether a shifted Base row counts as changed). Implemented in ooxml-xlsx
   plus that one additive ooxml-core method; Layer 2's default rendering (docx,
   pptx) is unchanged.
+- **J1d: echo View and F12 reads (PR #248).** (a) An echo ends per style
+  group (§4.3): a later write to one group does not end the echo of another.
+  The echo records, their key index and the raw inputs are cleared at save
+  (§10.1's "echo survives save" is deferred to J3). (b) A barrier op is not
+  echoed. It ends the `Content` echo of a cell whose state it changed (for
+  example `merge_clearing`, or `add_table` over a header cell); a cell it did
+  not change keeps its echo. (c) View reads (`echo`, `style_index`,
+  `resolved_style`, `dimension`) refuse a Broken Journal and settle a stale
+  shadow first, as `read_normalized` does; a sheet index out of range is
+  `Op(NoSuchSheet)`, not a panic. (d) A session `xf` index reads as `Session`
+  until saved, never as a number; a session style equal to a Base `xf` reads
+  as `Base(i)`, consistent with the save-time dedup.
 
 ## Context
 
