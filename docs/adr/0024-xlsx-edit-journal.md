@@ -581,24 +581,33 @@ moved revision 7's §4.2 `start`, §4.4, §7, §7.1, §7.2 and the Commit-time p
   emptied and the commit mark is the last `seq`; echo records are J1d's.
   An empty log returns the Base bytes; a log of R1-skipped ops goes through
   the steps and (oracle 5) yields the Base bytes too.
-- **Canonical attribute order (J1e-1 / J1e-2, oracle 11).** Oracle 11 requires
-  byte-identical outputs for histories with equal final state, but an
-  attribute's position followed the op that set it first. At save, nodes the
-  session created or changed are written with attributes in schema (XSD)
-  order: (a) `compact_styles` (C4/R4) puts every surviving session `xf` in
-  `CT_Xf` order (`numFmtId fontId fillId borderId xfId quotePrefix
-  pivotButton applyNumberFormat applyFont applyFill applyBorder
-  applyAlignment applyProtection`) and every surviving session `numFmt` in
-  `numFmtId formatCode`; (b) `canonicalize_cells` (C7) puts each changed
-  cell's `c` attributes in `CT_Cell` order (`r s t cm vm ph`). Base items
-  and Base cells (clean nodes, not in the changed set) keep their bytes, so
-  locality holds. A node that carries an attribute outside the schema list
-  (unknown, extension or namespaced) is left as it is, since it cannot be
-  re-set from a `&'static str` name; its order is then history-dependent
-  and oracle 11's generator does not produce one. Implemented in ooxml-xlsx
-  only; Layer 2's default rendering (docx, pptx) is unchanged. Fonts,
-  fills and borders have no attribute-order degree of freedom (builders
-  write them from content in one order).
+- **Canonical attribute order (J1e-1 / J1e-2, oracle 11; PR #217).** Oracle 11
+  requires byte-identical outputs for histories with equal final state, but an
+  attribute's position followed the op that set it first. At save, exactly
+  these nodes are written with attributes in schema (XSD) order:
+  (a) surviving session `xf` (`CT_Xf`: `numFmtId fontId fillId borderId xfId
+  quotePrefix pivotButton applyNumberFormat applyFont applyFill applyBorder
+  applyAlignment applyProtection`) and session `numFmt` (`numFmtId
+  formatCode`), by `compact_styles` (C4/R4); (b) changed cells' `c`
+  (`CT_Cell`: `r s t cm vm ph`), by `canonicalize_cells` (C7); (c) rows and
+  cols whose own tag is dirty (created, attribute edited, or a self-closing
+  Base node that gained a child, which is re-rendered anyway), by
+  `canonicalize_rows_cols` (`CT_Row`: `r spans s customFormat ht hidden
+  customHeight outlineLevel collapsed thickTop thickBot ph`; `CT_Col`: `min
+  max width style hidden bestFit customWidth phonetic outlineLevel
+  collapsed`). The registry reuses an `xf` by its rendered bytes, so two
+  entries that differ only in attribute order can both exist; `compact_styles`
+  merges survivors that are equal once their attributes are in canonical
+  order into the first-referenced one and rewrites the sheets' `s` to it.
+  Fonts, fills and borders are built from content in one attribute order and
+  have no such freedom. Base items, Base cells and untouched Base rows/cols
+  keep their bytes, so locality holds. A node that carries an attribute
+  outside the schema list (unknown, extension or namespaced) is left as it is
+  (`QName` takes `&'static str`); its order stays history-dependent. Not
+  covered: other elements that Row/Cols or cell ops touch, and rows shifted by
+  structural ops (J2 must say whether a shifted Base row counts as changed).
+  Implemented in ooxml-xlsx only; Layer 2's default rendering (docx, pptx) is
+  unchanged.
 
 ## Context
 

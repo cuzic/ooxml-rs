@@ -56,8 +56,19 @@ const COPIED: [ooxml_core::QName; 6] = [
     sml::Cell::ATTR_PH,
 ];
 
+/// `CT_Row` attribute order.
+const ROW_ATTR_ORDER: [&str; 12] = [
+    "r", "spans", "s", "customFormat", "ht", "hidden", "customHeight", "outlineLevel", "collapsed", "thickTop",
+    "thickBot", "ph",
+];
+/// `CT_Col` attribute order.
+const COL_ATTR_ORDER: [&str; 10] =
+    ["min", "max", "width", "style", "hidden", "bestFit", "customWidth", "phonetic", "outlineLevel", "collapsed"];
 /// `CT_Cell` attribute order.
 const CELL_ATTR_ORDER: [&str; 6] = ["r", "s", "t", "cm", "vm", "ph"];
+
+/// Attribute names and values in the order to write them.
+pub(crate) type AttrPlan = Vec<(&'static str, String)>;
 
 /// Canonical attribute order (ADR-0024, "canonical attribute order"): the
 /// attributes of `node` in `order` (the schema's attribute order), when they
@@ -65,7 +76,7 @@ const CELL_ATTR_ORDER: [&str; 6] = ["r", "s", "t", "cm", "vm", "ph"];
 /// the node carries an attribute outside `order` (unknown, extension or
 /// namespaced: `QName` takes `&'static str`, so such a node keeps its bytes
 /// and the rule does not apply to it), or a repeated one.
-pub(crate) fn schema_order_plan(node: &RawNode, order: &[&'static str]) -> Option<Vec<(&'static str, String)>> {
+pub(crate) fn schema_order_plan(node: &RawNode, order: &[&'static str]) -> Option<AttrPlan> {
     let mut have: Vec<(&'static str, String)> = Vec::with_capacity(node.attrs().len());
     for a in node.attrs() {
         let n = a.name();
@@ -103,7 +114,9 @@ fn order_cell_attrs(doc: &mut XmlDocument, path: &[usize; 3]) {
     );
     if let Some(plan) = plan {
         let mut cell = doc.lens_mut_at::<sml::Cell>(path).expect("the located cell");
-        let _ = apply_attr_order(&mut cell, &plan);
+        // the plan holds the node's own (valid) attribute values under names
+        // that were just removed, so setting them again cannot fail
+        apply_attr_order(&mut cell, &plan).expect("re-setting the node's own attributes");
     }
 }
 
@@ -253,6 +266,60 @@ impl Workbook {
                 .sheet_dimension_mut()
                 .expect("dimension exists")
                 .set_reference(&grown.to_string())?;
+        }
+        Ok(())
+    }
+}
+
+impl Workbook {
+    /// Puts the attributes of the rows and cols the session created or
+    /// changed in schema order (`CT_Row`, `CT_Col`; ADR-0024 "canonical
+    /// attribute order"), on every worksheet part that has edited nodes. A
+    /// node counts as changed when its own tag is dirty (`own_dirty`:
+    /// created, an attribute edited, or a self-closing Base node that gained
+    /// a child, which is re-rendered anyway); Base rows and cols that were
+    /// not touched keep their bytes. A node with an attribute outside the
+    /// schema list keeps its order.
+    pub(crate) fn canonicalize_rows_cols(&mut self) -> Result<()> {
+        self.check_poisoned()?;
+        for part in crate::registry::census_sheet_parts(self) {
+            if !matches!(self.pkg.state(&part), Some(ooxml_core::PartStateKind::Parsed { dirty: true })) {
+                continue;
+            }
+            let mut rows: Vec<([usize; 2], AttrPlan)> = Vec::new();
+            let mut cols: Vec<([usize; 2], AttrPlan)> = Vec::new();
+            {
+                let doc = self.pkg.xml_part(&part)?;
+                for (ci, group) in doc.root().indexed_elements() {
+                    if group.is(sml::Columns::QNAME) {
+                        for (ii, col) in group.indexed_elements().filter(|(_, c)| c.is(sml::Column::QNAME)) {
+                            if col.own_dirty()
+                                && let Some(plan) = schema_order_plan(col, &COL_ATTR_ORDER)
+                            {
+                                cols.push(([ci, ii], plan));
+                            }
+                        }
+                    } else if group.is(sml::SheetData::QNAME) {
+                        for (ri, row) in group.indexed_elements().filter(|(_, r)| r.is(sml::Row::QNAME)) {
+                            if row.own_dirty()
+                                && let Some(plan) = schema_order_plan(row, &ROW_ATTR_ORDER)
+                            {
+                                rows.push(([ci, ri], plan));
+                            }
+                        }
+                    }
+                }
+            }
+            if rows.is_empty() && cols.is_empty() {
+                continue;
+            }
+            let doc = self.pkg.xml_part_mut(&part)?;
+            for (path, plan) in cols {
+                apply_attr_order(&mut doc.lens_mut_at::<sml::Column>(&path)?, &plan)?;
+            }
+            for (path, plan) in rows {
+                apply_attr_order(&mut doc.lens_mut_at::<sml::Row>(&path)?, &plan)?;
+            }
         }
         Ok(())
     }
@@ -834,5 +901,70 @@ mod tests {
         wb.edit_cell(0, at("B1"), CellOp::Number("3".into())).unwrap();
         let out = canon(&mut wb, &["B1"]);
         assert!(out.contains(r#"<c t="n" r="A1" s="5"><v>1</v></c>"#), "{out}");
+    }
+    fn layout_run(rows: &str, f: impl Fn(&mut crate::worksheet::Worksheet<'_>)) -> String {
+        let xml = format!("{HEAD}{rows}{TAIL}");
+        let mut wb = open(&xml);
+        f(&mut wb.worksheet_by_index(0).unwrap());
+        wb.canonicalize_rows_cols().unwrap();
+        part(&mut wb)
+    }
+
+    /// M2 (round 1): row attributes come out in `CT_Row` order whichever op ran first.
+    #[test]
+    fn m2_row_attribute_order_does_not_depend_on_history() {
+        let base = r#"<row r="9"><c r="A9"><v>1</v></c></row>"#;
+        let a = layout_run(base, |w| {
+            w.set_row_hidden(8, true).unwrap();
+            w.set_row_height(8, 20.0).unwrap();
+        });
+        let b = layout_run(base, |w| {
+            w.set_row_height(8, 20.0).unwrap();
+            w.set_row_hidden(8, true).unwrap();
+        });
+        assert_eq!(a, b);
+        assert!(a.contains(r#"<row r="9" ht="20" hidden="1" customHeight="1">"#), "{a}");
+        let c = layout_run(base, |w| {
+            w.set_row_outline(8, 1).unwrap();
+            w.set_row_height(8, 20.0).unwrap();
+        });
+        let d = layout_run(base, |w| {
+            w.set_row_height(8, 20.0).unwrap();
+            w.set_row_outline(8, 1).unwrap();
+        });
+        assert_eq!(c, d);
+    }
+
+    /// M2 (round 1): col attributes in `CT_Col` order.
+    #[test]
+    fn m2_col_attribute_order_does_not_depend_on_history() {
+        let base = r#"<row r="1"><c r="A1"><v>1</v></c></row>"#;
+        let a = layout_run(base, |w| {
+            w.set_column_outline(4, 4, 1).unwrap();
+            w.set_column_width(4, 4, 20.0).unwrap();
+        });
+        let b = layout_run(base, |w| {
+            w.set_column_width(4, 4, 20.0).unwrap();
+            w.set_column_outline(4, 4, 1).unwrap();
+        });
+        assert_eq!(a, b);
+        let c = layout_run(base, |w| {
+            w.set_column_hidden(5, 5, true).unwrap();
+            w.set_column_width(5, 5, 20.0).unwrap();
+        });
+        let d = layout_run(base, |w| {
+            w.set_column_width(5, 5, 20.0).unwrap();
+            w.set_column_hidden(5, 5, true).unwrap();
+        });
+        assert_eq!(c, d);
+        assert!(c.contains(r#"width="20" hidden="1" customWidth="1""#), "{c}");
+    }
+
+    /// Base rows that the session did not touch keep their attribute order.
+    #[test]
+    fn base_row_attribute_order_is_untouched() {
+        let rows = r#"<row ht="20" r="1" customHeight="1"><c r="A1"><v>1</v></c></row><row r="2"><c r="A2"><v>1</v></c></row>"#;
+        let out = layout_run(rows, |w| w.set_row_hidden(1, true).unwrap());
+        assert!(out.contains(r#"<row ht="20" r="1" customHeight="1">"#), "{out}");
     }
 }

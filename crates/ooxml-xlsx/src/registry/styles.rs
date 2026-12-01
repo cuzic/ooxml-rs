@@ -1582,6 +1582,33 @@ impl Workbook {
             order.retain(|&x| x != 0);
             order.insert(0, 0);
         }
+        // Survivors that are the same `xf` once their attributes are in
+        // canonical order merge into the first-referenced one (ADR-0024
+        // "canonical attribute order"): the registry reuses an entry by its
+        // rendered bytes, so the same format reached through different op
+        // orders can sit in two entries that differ only in attribute order.
+        // The sheets' references to a merged entry follow the survivor.
+        let mut merged: Vec<(u32, u32)> = Vec::new();
+        if order.len() > 1 {
+            let t = reg.table(Which::CellXfs);
+            if !t.has_ac && t.stable {
+                let doc = self.pkg.xml_part(&reg.part)?;
+                if let Some((table_pos, items)) = table_entries(doc, Which::CellXfs)
+                    && let Some(table) = doc.root().children()[table_pos].as_element()
+                {
+                    let node = |old: u32| items.get(old as usize).and_then(|&i| table.children()[i].as_element());
+                    let mut reps: Vec<u32> = Vec::with_capacity(order.len());
+                    for &old in &order {
+                        let dup = node(old).and_then(|n| reps.iter().copied().find(|&r| node(r).is_some_and(|m| same_xf(m, n))));
+                        match dup {
+                            Some(r) => merged.push((old, r)),
+                            None => reps.push(old),
+                        }
+                    }
+                    order = reps;
+                }
+            }
+        }
         let xf_of = |reg: &Styles, i: u32| -> (u32, u32, u32, u32) {
             reg.xfs.get(i as usize).cloned().flatten().map_or((0, 0, 0, 0), |x| {
                 (parse_id(x.get("numFmtId")), parse_id(x.get("fontId")), parse_id(x.get("fillId")), parse_id(x.get("borderId")))
@@ -1673,6 +1700,10 @@ impl Workbook {
         let mut new_xf: HashMap<u32, u32> = HashMap::with_capacity(order.len());
         for (pos, &old) in order.iter().enumerate() {
             new_xf.insert(old, base.cell_xfs + pos as u32);
+        }
+        for &(dup, rep) in &merged {
+            let to = new_xf[&rep];
+            new_xf.insert(dup, to);
         }
         let mut new_font: HashMap<u32, u32> = HashMap::with_capacity(font_order.len());
         for (pos, &old) in font_order.iter().enumerate() {
@@ -2390,6 +2421,19 @@ const XF_ATTRS: &[&str] = &[
     "numFmtId", "fontId", "fillId", "borderId", "xfId", "quotePrefix", "pivotButton",
     "applyNumberFormat", "applyFont", "applyFill", "applyBorder", "applyAlignment", "applyProtection",
 ];
+/// Whether two `xf` entries are the same format: the same attributes in any
+/// order, and structurally equal children.
+fn same_xf(a: &RawNode, b: &RawNode) -> bool {
+    a.name() == b.name()
+        && a.attrs().len() == b.attrs().len()
+        && a.attrs().iter().all(|x| b.attrs().iter().any(|y| x.name() == y.name() && x.value() == y.value()))
+        && a.children().len() == b.children().len()
+        && a.children().iter().zip(b.children()).all(|(x, y)| match (x, y) {
+            (ooxml_core::RawItem::Element(x), ooxml_core::RawItem::Element(y)) => x.structurally_eq(y),
+            _ => false,
+        })
+}
+
 /// `CT_NumFmt` attribute order.
 const NUMFMT_ATTRS: &[&str] = &["numFmtId", "formatCode"];
 const ALIGNMENT_ATTRS: &[&str] =
@@ -3958,5 +4002,40 @@ mod compact_styles_tests {
         wb.compact_styles(&counts).unwrap();
         let out = styles_of(&wb.to_bytes().unwrap());
         assert!(out.contains(odd), "{out}");
+    }
+    /// M1 (round 1): the same format reached through different op orders on
+    /// two cells ends as one `xf`, with the same `s`, as when both cells
+    /// were written in the same order.
+    #[test]
+    fn m1_survivors_identical_after_canonical_order_merge() {
+        let base = Workbook::new().unwrap().to_bytes().unwrap();
+        let red = crate::Fill::Pattern { pattern: "solid".into(), fg: Some(crate::Color::rgb(0xFF0000)), bg: None };
+        let run = |second_reversed: bool| {
+            let mut wb = Workbook::from_bytes(base.clone()).unwrap();
+            let counts = wb.base_style_counts().unwrap();
+            macro_rules! cell {
+                ($r:expr) => {
+                    wb.worksheet_by_index(0).unwrap().cell_mut($r, 0).unwrap()
+                };
+            }
+            cell!(0).set_fill(&red).unwrap();
+            cell!(0).set_num_format("0.00").unwrap();
+            if second_reversed {
+                cell!(1).set_num_format("0.00").unwrap();
+                cell!(1).set_fill(&red).unwrap();
+            } else {
+                cell!(1).set_fill(&red).unwrap();
+                cell!(1).set_num_format("0.00").unwrap();
+            }
+            wb.compact_styles(&counts).unwrap();
+            let s = (s_of(&mut wb, "A1"), s_of(&mut wb, "A2"));
+            let out = wb.to_bytes().unwrap();
+            (s, styles_of(&out), sheet_of(&out, "xl/worksheets/sheet1.xml"))
+        };
+        let a = run(true);
+        let b = run(false);
+        assert_eq!(a, b);
+        assert_eq!(a.0, (1, 1));
+        assert_eq!(table_count(&a.1, "cellXfs").as_deref(), Some("2"));
     }
 }
