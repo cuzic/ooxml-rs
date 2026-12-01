@@ -4609,6 +4609,177 @@ try {
       }
     }
 
+    // Limit dimensionless range-link stubs to the existing display range and row limit.
+    const firstRangeLink = '<hyperlink ref="B1:C3" location="H!A1" display="Shown" tooltip="First"/>';
+    const secondRangeLink = '<hyperlink ref="C2:E4" location="H!D3" tooltip="Second"/>';
+    for (const reverse of [false, true]) {
+      const ordered = reverse ? secondRangeLink + firstRangeLink : firstRangeLink + secondRangeLink;
+      const bytes = patch(links, {
+        'xl/worksheets/sheet1.xml': () => '<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">'
+          + '<sheetData><row r="1"><c r="A1"><v>1</v></c></row><row r="2"><c r="B2"><v>20</v></c></row>'
+          + '<row r="3"><c r="D3"><v>4</v></c></row></sheetData><hyperlinks>' + ordered + '</hyperlinks></worksheet>',
+      });
+      const fullKeys = ['A1', 'B1', 'B2', 'B3', 'C1', 'C2', 'C3', 'D2', 'D3'];
+      const limitedKeys = ['A1', 'B1', 'B2'];
+      for (const dense of [false, true]) {
+        for (const options of [{}, { nodim: true }, { sheetRows: 2 }, { sheetRows: 2, nodim: true },
+          { sheetStubs: true }, { sheetRows: 2, sheetStubs: true }]) {
+          const loaded = SheetJS.read(bytes, { ...options, dense });
+          const sheet = loaded.Sheets.H;
+          const keys = dense
+            ? sheet['!data'].flatMap((row, r) => row.map((_, c) => SheetJS.utils.encode_cell({ r, c })))
+            : Object.keys(sheet).filter(key => !key.startsWith('!'));
+          assert.deepEqual(keys.sort(), options.sheetRows ? limitedKeys : fullKeys);
+          assert.equal(sheet['!ref'], options.sheetRows ? 'A1:B2' : 'A1:D3');
+          assert.equal(sheet['!fullref'], undefined);
+          assert.deepEqual(at(sheet, 'B1'), { t: 'z', l: {
+            ref: 'B1:C3', location: 'H!A1', display: 'Shown', Target: '#H!A1',
+            Rel: { Target: '#H!A1', TargetMode: 'Internal' }, Tooltip: 'First',
+          } });
+          assert.equal(at(sheet, 'B2').v, 20);
+          assert.equal(at(sheet, 'B2').l, at(sheet, 'B1').l);
+          if (!options.sheetRows) {
+            assert.equal(at(sheet, 'D3').v, 4);
+            assert.equal(at(sheet, 'C2').l.Target, reverse ? '#H!A1' : '#H!D3');
+            assert.equal(at(sheet, 'C3').l, at(sheet, 'C2').l);
+          }
+          assert.deepEqual(new Uint8Array(SheetJS.write(loaded, output)), bytes);
+        }
+
+        const loaded = SheetJS.read(bytes, { dense });
+        const stub = at(loaded.Sheets.H, 'B1');
+        stub.t = 'n';
+        stub.v = 9;
+        assert.throws(() => SheetJS.write(loaded, output), { code: 'UNSUPPORTED_RANGE', message: /H!B1/ });
+        stub.t = 'z';
+        delete stub.v;
+        assert.deepEqual(new Uint8Array(SheetJS.write(loaded, output)), bytes);
+      }
+    }
+
+    // An empty sheet has no stored display extent to expand, even with nodim.
+    const onlyRange = patch(links, {
+      'xl/worksheets/sheet1.xml': () => '<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">'
+        + '<sheetData/><hyperlinks><hyperlink ref="A1:B2" location="H!A1"/></hyperlinks></worksheet>',
+    });
+    for (const dense of [false, true]) {
+      for (const nodim of [false, true]) {
+        const loaded = SheetJS.read(onlyRange, { dense, nodim });
+        const sheet = loaded.Sheets.H;
+        assert.equal(sheet['!ref'], nodim ? 'A1' : undefined);
+        assert.equal(at(sheet, 'A1'), undefined);
+        assert.equal(at(sheet, 'B2'), undefined);
+        assert.deepEqual(new Uint8Array(SheetJS.write(loaded, output)), onlyRange);
+      }
+    }
+
+    // Preserve the nodim extent contributed by linked array followers without
+    // materializing them beyond the display range used for hyperlink expansion.
+    const linkedArray = patch(links, {
+      'xl/worksheets/sheet1.xml': () => '<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">'
+        + '<sheetData><row r="2"><c r="B2"><f t="array" ref="B2:D4">1+2</f><v>3</v></c></row></sheetData>'
+        + '<hyperlinks><hyperlink ref="B2:D4" location="H!A1"/></hyperlinks></worksheet>',
+    });
+    for (const dense of [false, true]) {
+      for (const sheetRows of [0, 3]) {
+        const loaded = SheetJS.read(linkedArray, { dense, nodim: true, sheetRows });
+        const sheet = loaded.Sheets.H;
+        assert.equal(sheet['!ref'], sheetRows ? 'A1:D3' : 'A1:D4');
+        assert.equal(at(sheet, 'B2').F, 'B2:D4');
+        assert.equal(at(sheet, 'B2').l.Target, '#H!A1');
+        for (const key of ['C2', 'D2', 'B3', 'C3', 'D3', 'B4', 'C4', 'D4']) {
+          const { r, c } = SheetJS.utils.decode_cell(key);
+          const cells = dense ? sheet['!data'][r] : sheet;
+          assert.equal(cells !== undefined && Object.hasOwn(cells, dense ? c : key), false, key);
+        }
+        assert.deepEqual(new Uint8Array(SheetJS.write(loaded, output)), linkedArray);
+      }
+    }
+
+    // Partial links overlap two array ranges, but only their intersections
+    // contribute to the nodim extent. The second array crosses the row limit.
+    const partiallyLinkedArrays = patch(links, {
+      'xl/worksheets/sheet1.xml': () => '<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">'
+        + '<sheetData><row r="2"><c r="B2"><f t="array" ref="B2:E4">1+2</f><v>3</v></c></row>'
+        + '<row r="5"><c r="C5"><f t="array" ref="C5:H8">2+3</f><v>5</v></c></row></sheetData>'
+        + '<hyperlinks><hyperlink ref="C2:D4" location="H!B2"/>'
+        + '<hyperlink ref="F5:G8" location="H!C5"/></hyperlinks></worksheet>',
+    });
+    for (const dense of [false, true]) {
+      const loaded = SheetJS.read(partiallyLinkedArrays, { dense, nodim: true, sheetRows: 6 });
+      const sheet = loaded.Sheets.H;
+      assert.equal(sheet['!ref'], 'A1:G6');
+      assert.equal(at(sheet, 'C4').F, 'B2:E4');
+      assert.equal(at(sheet, 'C4').l.Target, '#H!B2');
+      for (const key of ['D2', 'D4', 'F5', 'G6', 'G7']) {
+        const { r, c } = SheetJS.utils.decode_cell(key);
+        const cells = dense ? sheet['!data'][r] : sheet;
+        assert.equal(cells !== undefined && Object.hasOwn(cells, dense ? c : key), false, key);
+      }
+      assert.deepEqual(new Uint8Array(SheetJS.write(loaded, output)), partiallyLinkedArrays);
+    }
+
+    // A note on a missing cell widens the pre-link display range only when unlinked.
+    const noteExtent = SheetJS.utils.aoa_to_sheet([[1]]);
+    noteExtent.D4 = { t: 'z', c: [{ a: 'Test', t: 'Notes-only extent' }] };
+    noteExtent['!ref'] = 'A1:D4';
+    const noteExtentBytes = SheetJS.write(SheetJS.utils.book_new(noteExtent, 'H'), output);
+    for (const linkedNote of [false, true]) {
+      const bytes = patch(noteExtentBytes, {
+        'xl/worksheets/sheet1.xml': (xml) => xml.replace(/<dimension[^>]+\/>/, '')
+          .replace(/<sheetData>.*?<\/sheetData>/s,
+            '<sheetData><row r="1"><c r="A1"><v>1</v></c></row></sheetData>'
+            + '<hyperlinks><hyperlink ref="B2:C3" location="H!A1"/>'
+            + (linkedNote ? '<hyperlink ref="D4" location="H!A1"/>' : '') + '</hyperlinks>'),
+      });
+      for (const dense of [false, true]) {
+        const loaded = SheetJS.read(bytes, { dense });
+        const sheet = loaded.Sheets.H;
+        assert.equal(sheet['!ref'], linkedNote ? 'A1' : 'A1:D4');
+        for (const key of ['B2', 'C3']) {
+          if (linkedNote) assert.equal(at(sheet, key), undefined);
+          else assert.equal(at(sheet, key)?.l?.Target, '#H!A1');
+        }
+        const note = at(sheet, 'D4');
+        assert.equal(note.c[0].t, 'Notes-only extent');
+        assert.equal(note.l?.Target, linkedNote ? '#H!A1' : undefined);
+        assert.deepEqual(new Uint8Array(SheetJS.write(loaded, output)), bytes);
+      }
+    }
+
+    const oversized = patch(links, {
+      'xl/worksheets/sheet1.xml': () => '<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">'
+        + '<sheetData><row r="1"><c r="A1"><v>1</v></c></row><row r="61681"><c r="Q61681"><v>2</v></c></row></sheetData>'
+        + '<hyperlinks><hyperlink ref="A1:Q61681" location="H!A1"/></hyperlinks></worksheet>',
+    });
+    assert.throws(() => SheetJS.read(oversized).Sheets.H, {
+      code: 'SHEET_READ_REFUSED', message: /XLSX hyperlink cell limit exceeded/,
+    });
+    const clippedWorkbook = SheetJS.read(oversized, { sheetRows: 1 });
+    assert.equal(clippedWorkbook.Sheets.H['!ref'], 'A1');
+    assert.equal(clippedWorkbook.Sheets.H.A1.l.Target, '#H!A1');
+    assert.equal(clippedWorkbook.Sheets.H.B1, undefined);
+    assert.deepEqual(new Uint8Array(SheetJS.write(clippedWorkbook, output)), oversized);
+
+    // The Wasm entry counts clipped areas before allocation, including overlap.
+    const project = (bounds, ranges, limit = 0) => XlsxDocument.project_range_link_cells(
+      Uint32Array.from(bounds), Uint32Array.from(ranges), limit,
+    );
+    const maximum = [0, 0, 1023, 1023];
+    assert.deepEqual([...project([], maximum)], []);
+    const atLimit = project(maximum, maximum);
+    assert.equal(atLimit.length, 3 * 1048576);
+    assert.deepEqual([...atLimit.subarray(0, 3)], [0, 0, 0]);
+    assert.deepEqual([...atLimit.subarray(-3)], [1023, 1023, 0]);
+    const overLimit = [0, 0, 61680, 16];
+    assert.throws(() => project(overLimit, overLimit), /XLSX hyperlink cell limit exceeded/);
+    assert.throws(() => project(maximum, [...maximum, 0, 0, 0, 1]), /XLSX hyperlink cell limit exceeded/);
+    const clipped = project([2, 3, 5, 7], [0, 0, 1048575, 16383, 2, 3, 2, 4], 4);
+    assert.deepEqual([...clipped], [
+      2, 3, 1, 2, 4, 1, 2, 5, 0, 2, 6, 0, 2, 7, 0,
+      3, 3, 0, 3, 4, 0, 3, 5, 0, 3, 6, 0, 3, 7, 0,
+    ]);
+
     // A comment on a missing cell widens !ref; VML-only Note shapes stub without widening it.
     const noted = SheetJS.utils.aoa_to_sheet([['a', 'b'], [1, null], [3, 4]]);
     SheetJS.utils.cell_add_comment(noted.A1, 'near', 'X');

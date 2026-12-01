@@ -214,6 +214,16 @@ and self-closing rows. The field is available even when the cell extent is
 empty. With dimension inference disabled by `nodim`, the field is empty.
 The public cell extent and edit bounds retain their existing meanings.
 
+On worksheets without a usable dimension, the XLSX Wasm projection
+clips multi-cell hyperlinks to the display bounds before expansion and to
+the read row limit. It counts assignments after clipping, including
+overlaps, with the shared XLSB limit of 1,048,576 per sheet. Exceeding the
+limit refuses the read with `XLSX hyperlink cell limit exceeded` before
+returning any expanded cells. The last matching link wins. The adapter
+keeps the existing link metadata, single-cell link handling, displayed
+range and edit bounds. SheetJS CE 0.20.3 can expand outside the approved
+bounds and expose additional external-link fields.
+
 The XLSX sparse projection transfers numeric row and column pairs
 alongside the cell values. JavaScript builds public addresses once and
 appends comment-only cells in the same coordinate representation.
