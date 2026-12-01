@@ -355,13 +355,17 @@ function project(bytes, name, { sheetRows, dense, cellNF, cellText, cellDates, s
     const linkedCells = new Map();
     const bounds = !nodim && original && (notes.size || links.length) ? decode_range(original) : undefined;
     const clipped = nodim || bounds;
-    if (notes.size || (links.length && clipped)) {
+    const projectUnclippedLinkStubs = !nodim && looseDeclared === undefined;
+    const isSingleCellLink = ({ s, e }) => s.r === e.r && s.c === e.c;
+    const allLinksIndexed = projectUnclippedLinkStubs && links.every(isSingleCellLink);
+    if (notes.size || (links.length && (clipped || projectUnclippedLinkStubs))) {
       const stubs = new Set();
       const rowLimit = sheetRows ? sheetRows - 1 : 1048575;
       const lastRow = Math.min(bounds?.e.r ?? 1048575, rowLimit);
       // CE 0.20.3 drops comments at rows >= sheetRows and stubs the rest,
-      // widening !ref (below). VML-only Note shapes and links make stubs
-      // that never widen it; those stay clipped to !ref and sheetRows.
+      // widening !ref (below). VML-only Note shapes and hyperlinks do not
+      // widen !ref. Without a usable dimension, expose single-cell links
+      // even beyond sheetRows, as CE does, without expanding range links.
       for (const key of notes.keys()) {
         const [, row, column] = address(key);
         if (row <= rowLimit) stubs.add(row * 16384 + column);
@@ -372,8 +376,15 @@ function project(bytes, name, { sheetRows, dense, cellNF, cellText, cellDates, s
           stubs.add(row * 16384 + column);
         }
       }
-      for (const entry of clipped ? links : []) {
+      for (const entry of links) {
         const { s, e } = entry;
+        if (projectUnclippedLinkStubs && isSingleCellLink(entry)) {
+          const coordinate = s.r * 16384 + s.c;
+          linkedCells.set(coordinate, entry);
+          stubs.add(coordinate);
+          continue;
+        }
+        if (!clipped) continue;
         const firstColumn = Math.max(s.c, bounds?.s.c ?? 0);
         const lastColumn = Math.min(e.c, bounds?.e.c ?? 16383);
         if (firstColumn > lastColumn) continue;
@@ -483,7 +494,7 @@ function project(bytes, name, { sheetRows, dense, cellNF, cellText, cellDates, s
       const comments = notes.get(key);
       const covered = nodim || (bounds && row >= bounds.s.r && row <= bounds.e.r &&
         column >= bounds.s.c && column <= bounds.e.c);
-      const linked = covered ? linkedCells.get(row * 16384 + column)
+      const linked = covered || allLinksIndexed ? linkedCells.get(row * 16384 + column)
         : links.findLast(({ s, e }) => row >= s.r && row <= e.r && column >= s.c && column <= e.c);
       // Only a comment on an otherwise missing cell widens !ref in CE 0.20.3.
       // The sheetRows extent still counts link/VML stubs so they stay editable.
