@@ -9,7 +9,7 @@ import { pipeline } from 'node:stream/promises';
 import { createCsv } from './exceljs-csv-node.js';
 import { workbookImageFileSettings } from './exceljs-options.generated.js';
 import { imageFileReader, prepareImageFile } from './contract.js';
-import { Workbook as BrowserWorkbook } from './exceljs.js';
+import browserExcelJS, { Workbook as BrowserWorkbook } from './exceljs.js';
 import { WorkbookWriter as StreamingWorkbookWriter } from './exceljs-stream-writer-node.js';
 import { WorkbookReader } from './exceljs-stream-reader-node.js';
 
@@ -115,3 +115,5 @@ export class ModelContainer {
     return workbook.xlsx[method](...args);
   }
 }
+
+export default { ...browserExcelJS, Workbook, ModelContainer, stream };
