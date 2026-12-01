@@ -46,7 +46,15 @@ try {
       + '</sheetData></worksheet>',
     ));
     const input = Uint8Array.from(SheetJS.CFB.write(archive, { type: 'array', fileType: 'zip' }));
-    const expected = [
+    const expectedA = [
+      { t: 'n', v: 2, f: '1+1', w: '2' },
+      { t: 'e', v: 42, w: '#N/A' },
+      { t: 's', v: 'before', h: 'before', r: '<t>before</t>', w: 'before' },
+      { t: 'n', v: 6, f: '3+3', F: 'A4:A5', w: '6' },
+      { t: 'n', v: 7, F: 'A4:A5', w: '7' },
+      { t: 'n', v: 43831, w: '43831' },
+    ];
+    const expectedB = [
       { t: 'n', v: 4, f: '2+2', w: '4' },
       { t: 'e', v: 7, w: '#DIV/0!' },
       { t: 's', v: 'after', h: 'after', r: '<t>after</t>', w: 'after' },
@@ -59,15 +67,18 @@ try {
       const loaded = SheetJS.read(input, { type: 'array', dense });
       const sheet = loaded.Sheets.Projection;
       assert.equal(sheet['!ref'], 'B1:B6');
-      for (const [row, cell] of expected.entries()) {
+      for (const [row, cell] of expectedB.entries()) {
         const cells = dense ? sheet['!data'][row] : sheet;
-        assert.equal(Object.hasOwn(cells, dense ? 0 : `A${row + 1}`), true);
+        assert.deepEqual(cells[dense ? 0 : `A${row + 1}`], expectedA[row]);
         assert.deepEqual(cells[dense ? 1 : `B${row + 1}`], cell);
       }
       assert.deepEqual(new Uint8Array(SheetJS.write(loaded, writeOptions)), input);
 
       const dated = SheetJS.read(input, { type: 'array', dense, cellDates: true });
       const datedSheet = dated.Sheets.Projection;
+      const firstDate = dense ? datedSheet['!data'][5][0] : datedSheet.A6;
+      assert.equal(firstDate.t, 'd');
+      assert.deepEqual(firstDate.v, new Date('2020-01-01T00:00:00Z'));
       const date = dense ? datedSheet['!data'][5][1] : datedSheet.B6;
       assert.equal(date.t, 'd');
       assert.deepEqual(date.v, new Date('2020-01-02T00:00:00Z'));
