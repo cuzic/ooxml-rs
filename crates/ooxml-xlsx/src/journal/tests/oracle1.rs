@@ -9,7 +9,9 @@ use proptest::prelude::*;
 
 use super::fixtures::{group_workbook, oracle_workbook, out_of_order_dependent_workbook};
 use super::*;
-use crate::journal::op::{ColCall, OpKind, RowCall, WriteValue};
+use super::barrier;
+use crate::journal::op::{BarrierCall, CfMode, ColCall, OpKind, RowCall, WriteValue};
+use crate::{CfOperator, Link, LinkOptions, Rule, RuleKind, Validation};
 use crate::workbook::ApplyStep;
 use crate::journal::project::{self, BaseCell, Val as PVal};
 
@@ -106,7 +108,35 @@ enum GenOp {
     /// `shared` (Oracle) or `value` (Group).
     SharedBait,
     RowCol(Rc),
+    /// A barrier op (J1c1): the call and the indices into the tables of
+    /// `Resolver::barrier`.
+    Barrier(BGen),
 }
+
+/// One barrier call, drawn by index (`r` into [`RANGES`], the rest into the
+/// small tables of `Resolver::barrier`).
+#[derive(Clone, Debug)]
+enum BGen {
+    Merge(u8),
+    MergeClearing(u8),
+    Unmerge(u8),
+    Link { r: u8, kind: u8, text: u8 },
+    RemoveLink(u8),
+    Validation { r: u8, kind: u8 },
+    RemoveValidation(u8),
+    Cf { r: u8, mode: u8, dxf: u8 },
+    Filter(u8),
+    RemoveFilter,
+    Dxf(u8),
+}
+
+/// Ranges and `sqref`s the barrier ops draw: merges and hidden values of
+/// both fixtures, a missing cell outside the dimension, lower case and `$`
+/// spellings, several ranges, and a text that does not parse.
+const RANGES: [&str; 14] = [
+    "B3:C3", "B5:C5", "A1:B2", "B4:C4", "D10", "A6:B6", "C2:E3", "A1:A3", "B1:B2", "D2:E2",
+    "a1:a3", "$A$1:A3 C1:C2", "G2:G3", "A1:",
+];
 
 /// A row or column property op (values are indices into the tables in `resolve`).
 #[derive(Clone, Debug)]
@@ -225,6 +255,24 @@ fn op_s() -> impl Strategy<Value = GenOp> {
         7 => (0u8..5).prop_map(GenOp::Bait),
         7 => Just(GenOp::SharedBait),
         8 => rc_s().prop_map(GenOp::RowCol),
+        14 => bgen_s().prop_map(GenOp::Barrier),
+    ]
+}
+
+fn bgen_s() -> impl Strategy<Value = BGen> {
+    let r = 0u8..RANGES.len() as u8;
+    prop_oneof![
+        4 => r.clone().prop_map(BGen::Merge),
+        5 => r.clone().prop_map(BGen::MergeClearing),
+        3 => r.clone().prop_map(BGen::Unmerge),
+        6 => (r.clone(), 0u8..5, 0u8..3).prop_map(|(r, kind, text)| BGen::Link { r, kind, text }),
+        2 => r.clone().prop_map(BGen::RemoveLink),
+        5 => (r.clone(), 0u8..5).prop_map(|(r, kind)| BGen::Validation { r, kind }),
+        2 => r.clone().prop_map(BGen::RemoveValidation),
+        6 => (r.clone(), 0u8..3, 0u8..6).prop_map(|(r, mode, dxf)| BGen::Cf { r, mode, dxf }),
+        3 => r.prop_map(BGen::Filter),
+        1 => Just(BGen::RemoveFilter),
+        3 => (0u8..3).prop_map(BGen::Dxf),
     ]
 }
 
@@ -269,6 +317,9 @@ struct Resolver {
     written: HashMap<(usize, CellIndex), CellCall>,
     /// `SharedBait` occurrences so far: odd ones write away, even ones back.
     shared_bait: u32,
+    /// The ranges barrier adds named so far (index into [`RANGES`]): merges,
+    /// hyperlinks, validations; a removal usually picks one of them.
+    added: [Vec<u8>; 3],
 }
 
 impl Resolver {
@@ -287,6 +338,101 @@ impl Resolver {
             targets: Vec::new(),
             written: HashMap::new(),
             shared_bait: 0,
+            added: Default::default(),
+        }
+    }
+
+    /// A barrier op from its draw. A hyperlink's text goes in its anchor, so
+    /// the anchor is recorded as a place later ops may revisit.
+    fn barrier(&mut self, b: &BGen) -> OpInput {
+        let range = |r: &u8| RANGES[usize::from(*r) % RANGES.len()];
+        // an add remembers its range; a removal picks one of them 3 times in 4
+        let remember = |added: &mut Vec<u8>, r: u8| {
+            added.push(r);
+            r
+        };
+        let recall = |added: &[u8], r: u8| {
+            if !r.is_multiple_of(4) && !added.is_empty() {
+                added[usize::from(r) % added.len()]
+            } else {
+                r
+            }
+        };
+        match b {
+            BGen::Merge(r) | BGen::MergeClearing(r) => {
+                let r = remember(&mut self.added[0], *r);
+                let call = if matches!(b, BGen::Merge(_)) {
+                    BarrierCall::Merge
+                } else {
+                    BarrierCall::MergeClearing
+                };
+                barrier::barrier(0, Some(range(&r)), call)
+            }
+            BGen::Unmerge(r) => {
+                let r = recall(&self.added[0], *r);
+                barrier::barrier(0, Some(range(&r)), BarrierCall::Unmerge)
+            }
+            BGen::Link { r, kind, text } => {
+                let r = &remember(&mut self.added[1], *r);
+                let link = match kind {
+                    0 => Link::Url("https://example.com/a".into()),
+                    1 => Link::Location("Sheet2!A1".into()),
+                    2 => Link::File("a b.xlsx".into()),
+                    3 => Link::Location("Nope!A1".into()),
+                    _ => Link::Url("no scheme".into()),
+                };
+                let text = match text {
+                    0 => None,
+                    1 => Some("x".to_owned()),
+                    _ => Some("link".to_owned()),
+                };
+                if text.is_some()
+                    && let Some(first) = range(r).split_ascii_whitespace().next()
+                    && let Ok(a) = crate::CellRange::parse(first)
+                {
+                    self.targets.push((0, a.first));
+                }
+                barrier::barrier(
+                    0,
+                    Some(range(r)),
+                    BarrierCall::SetHyperlink(
+                        link,
+                        LinkOptions {
+                            text,
+                            ..LinkOptions::default()
+                        },
+                    ),
+                )
+            }
+            BGen::RemoveLink(r) => {
+                let r = recall(&self.added[1], *r);
+                barrier::barrier(0, Some(range(&r)), BarrierCall::RemoveHyperlink)
+            }
+            BGen::Validation { r, kind } => {
+                let r = &remember(&mut self.added[2], *r);
+                let v = match kind {
+                    0 => Validation::list(&["a", "b"]),
+                    1 => Validation::custom("A1>0"),
+                    2 => Validation::custom("Sheet2!A1>0"),
+                    3 => Validation::list(&["a,b"]),
+                    _ => Validation::any(),
+                };
+                barrier::barrier(0, Some(range(r)), BarrierCall::AddValidation(v))
+            }
+            BGen::RemoveValidation(r) => {
+                let r = recall(&self.added[2], *r);
+                barrier::barrier(0, Some(range(&r)), BarrierCall::RemoveValidation)
+            }
+            BGen::Cf { r, mode, dxf } => {
+                // dxf 0 and 1 may or may not exist yet; 2 and up: no format
+                let rule = Rule::new(RuleKind::CellIs(CfOperator::GreaterThan, "1".into(), None));
+                let rule = if *dxf < 2 { rule.with_dxf(u32::from(*dxf)) } else { rule };
+                let mode = [CfMode::Add, CfMode::First, CfMode::Append][usize::from(*mode) % 3];
+                barrier::barrier(0, Some(range(r)), BarrierCall::AddConditionalFormat(rule, mode))
+            }
+            BGen::Filter(r) => barrier::barrier(0, Some(range(r)), BarrierCall::SetAutofilter),
+            BGen::RemoveFilter => barrier::barrier(0, None, BarrierCall::RemoveAutofilter),
+            BGen::Dxf(k) => barrier::add_dxf(*k % 2 == 0),
         }
     }
 
@@ -428,6 +574,7 @@ impl Resolver {
                     kind: OpKind::Cell { at: p.1, call },
                 }
             }
+            GenOp::Barrier(b) => self.barrier(b),
             GenOp::RowCol(rc) => {
                 let sheet = usize::from(rc.sheet2);
                 if rc.row {
@@ -527,6 +674,10 @@ struct Tally {
     refused: u32,
     rc_ok: u32,
     rc_refused: u32,
+    barrier_ok: u32,
+    barrier_refused: u32,
+    /// accepted barrier ops by call name
+    barrier_kinds: std::collections::BTreeMap<&'static str, u32>,
     clear_ok: u32,
     dynamic_ok: u32,
     session_ok: u32,
@@ -555,6 +706,12 @@ fn reachable(kind: &OpKind) -> Vec<ApplyStep> {
     use ApplyStep::*;
     match kind {
         OpKind::Row { .. } | OpKind::Cols { .. } => vec![RangeFeature],
+        // the cell writes of `merge_clearing` and of a hyperlink's text
+        OpKind::Barrier {
+            call: BarrierCall::MergeClearing | BarrierCall::SetHyperlink(..),
+            ..
+        } => vec![Target],
+        OpKind::Barrier { .. } => vec![],
         OpKind::Cell {
             call: CellCall::DynamicFormula(_),
             ..
@@ -572,6 +729,7 @@ fn family(kind: &OpKind) -> (bool, bool, bool) {
     // (row/col, clear, dynamic)
     match kind {
         OpKind::Row { .. } | OpKind::Cols { .. } => (true, false, false),
+        OpKind::Barrier { .. } => (false, false, false),
         OpKind::Cell {
             call: CellCall::ClearValue,
             ..
@@ -586,6 +744,23 @@ fn family(kind: &OpKind) -> (bool, bool, bool) {
             false,
         ),
         _ => (false, false, false),
+    }
+}
+
+fn barrier_name(c: &BarrierCall) -> &'static str {
+    match c {
+        BarrierCall::Merge => "merge",
+        BarrierCall::MergeClearing => "merge_clearing",
+        BarrierCall::Unmerge => "unmerge",
+        BarrierCall::SetHyperlink(_, o) if o.text.is_some() => "hyperlink+text",
+        BarrierCall::SetHyperlink(..) => "hyperlink",
+        BarrierCall::RemoveHyperlink => "remove_hyperlink",
+        BarrierCall::AddValidation(_) => "validation",
+        BarrierCall::RemoveValidation => "remove_validation",
+        BarrierCall::AddConditionalFormat(..) => "cf",
+        BarrierCall::SetAutofilter => "autofilter",
+        BarrierCall::RemoveAutofilter => "remove_autofilter",
+        BarrierCall::AddDxf(_) => "dxf",
     }
 }
 
@@ -613,8 +788,8 @@ fn tally_skip(tally: &mut Tally, p: &Pair, input: &OpInput) {
             | CellCall::NamedStyle(_) => tally.skip_style += 1,
             _ => tally.skip_content += 1,
         },
-        OpKind::Row { .. } | OpKind::Cols { .. } => {
-            unreachable!("row/col ops bypass R1 and are always applied (C2)")
+        OpKind::Row { .. } | OpKind::Cols { .. } | OpKind::Barrier { .. } => {
+            unreachable!("row/col and barrier ops bypass R1 and are always applied (C2)")
         }
     }
 }
@@ -712,6 +887,10 @@ fn drive(case: &Case, tally: &mut Tally, carried: &mut FaultQueue) -> Pair {
         };
         match result {
             Ok(()) => {
+                if let OpKind::Barrier { call, .. } = &input.kind {
+                    tally.barrier_ok += 1;
+                    *tally.barrier_kinds.entry(barrier_name(call)).or_default() += 1;
+                }
                 tally.ok += 1;
                 tally_skip(tally, &p, &input);
                 tally.rc_ok += u32::from(rc);
@@ -723,6 +902,7 @@ fn drive(case: &Case, tally: &mut Tally, carried: &mut FaultQueue) -> Pair {
                 ));
             }
             Err(_) => {
+                tally.barrier_refused += u32::from(matches!(input.kind, OpKind::Barrier { .. }));
                 tally.refused += 1;
                 tally.rc_refused += u32::from(rc);
             }
@@ -772,6 +952,16 @@ fn the_generator_hits_every_op_family_and_some_refusals() {
         }
         content += p.j.stats().content;
         p.finish();
+        // oracle 12 (PR 199 m2): replaying the generated sequence, barrier
+        // ops included, rebuilds the shadow byte for byte (§3.2)
+        let mut p = p;
+        let before = p.j.shadow().to_bytes().unwrap();
+        p.j.rebuild().expect("replay of a generated sequence");
+        assert!(
+            p.j.shadow().to_bytes().unwrap() == before,
+            "replay changed the shadow\nops: {:#?}",
+            case.ops
+        );
     }
     // R2 is actually exercised: full restores on every string kind and on
     // formulas, and content-only restores. R1 absorbs the write-backs that
@@ -785,7 +975,7 @@ fn the_generator_hits_every_op_family_and_some_refusals() {
         "full restores {full:?}"
     );
     assert!(content >= 10, "content restores {content}");
-    assert_eq!(families.len(), 7);
+    assert_eq!(families.len(), 8);
     let t = &tally;
     println!(
         "ok {} refused {}; row/col ok {} refused {}; clear ok {}; dynamic ok {}; faults fired {} recovered {}; steps {:?}",
@@ -810,6 +1000,14 @@ fn the_generator_hits_every_op_family_and_some_refusals() {
     );
     assert!(t.ok > 1000 && t.refused > 100, "ok {}, refused {}", t.ok, t.refused);
     assert!(t.rc_ok > 50 && t.rc_refused > 10, "row/col {} {}", t.rc_ok, t.rc_refused);
+    println!("barrier ok {} refused {}: {:?}", t.barrier_ok, t.barrier_refused, t.barrier_kinds);
+    assert!(t.barrier_ok > 100 && t.barrier_refused > 30, "barrier {} {}", t.barrier_ok, t.barrier_refused);
+    for kind in [
+        "merge", "merge_clearing", "unmerge", "hyperlink", "hyperlink+text", "remove_hyperlink",
+        "validation", "remove_validation", "cf", "autofilter", "remove_autofilter", "dxf",
+    ] {
+        assert!(t.barrier_kinds.contains_key(kind), "no accepted {kind}: {:?}", t.barrier_kinds);
+    }
     assert!(t.clear_ok > 20, "clear {}", t.clear_ok);
     assert!(t.dynamic_ok > 10, "dynamic {}", t.dynamic_ok);
     assert!(t.session_ok > 10, "session xf {}", t.session_ok);
