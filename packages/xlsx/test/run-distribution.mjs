@@ -1307,9 +1307,10 @@ try {
     SheetJS.CFB.utils.cfb_add(inheritedArchive, inheritedPart, new TextEncoder().encode(inheritedStyleXml));
     const inheritedBytes = new Uint8Array(SheetJS.CFB.write(inheritedArchive, { type: 'array', fileType: 'zip' }));
     const inheritedCells = SheetJS.read(inheritedBytes, { cellNF: true, dateNF: 'yyyy-mm-dd' }).Sheets.Sheet1;
-    if (inheritedCells.A2.z !== 'm/d/yy' || inheritedCells.A2.w !== '2024-01-02' ||
-        inheritedCells.B3.z !== '0.00' || inheritedCells.B3.w !== '7.00') {
-      throw new Error('XLSX format cache lost inherited row or column formats: ' +
+    // owner decision 2026-11-30: an existing s-less cell reads xf 0
+    if (inheritedCells.A2.z !== 'General' || inheritedCells.A2.w !== '45293' ||
+        inheritedCells.B3.z !== 'General' || inheritedCells.B3.w !== '7') {
+      throw new Error('XLSX s-less cells did not read xf 0 under row or column defaults: ' +
         JSON.stringify([inheritedCells.A2, inheritedCells.B3]));
     }
     const dateOnly = { cellDates: true, cellNF: false, cellText: false };

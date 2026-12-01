@@ -488,7 +488,8 @@ moved revision 7's §4.2 `start`, §4.4, §7, §7.1, §7.2 and the Commit-time p
   (same decision): an existing s-less cell reads xf 0 through
   `effective_cell_style_index`, `cell_font`, `cell_fill`, `number_format`
   and the rest. This is a public-API behavior change; the wasm adapters
-  inherit it with no code change.
+  inherit it with no code change. The wasm ExcelJS/SheetJS compatibility
+  layer follows the same rule (owner decision), and its tests were updated.
 
 ## Context
 
