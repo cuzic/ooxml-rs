@@ -105,6 +105,25 @@ impl Journal {
                     call: *call,
                 },
             },
+            Op::Barrier {
+                sheet,
+                range,
+                call,
+            } => OpInput {
+                // a workbook-scoped call ignores the sheet
+                sheet: match sheet {
+                    Some(s) => sheet_of(*s)?,
+                    None => 0,
+                },
+                kind: OpKind::Barrier {
+                    range: match (sheet, range) {
+                        (Some(s), Some(spec)) => Some(self.range_text(*s, spec)?),
+                        (_, Some(spec)) => Some(spec.text.clone()),
+                        (_, None) => None,
+                    },
+                    call: call.clone(),
+                },
+            },
         })
     }
 
@@ -113,6 +132,7 @@ impl Journal {
     /// consumed), and replays what is left. Always returns `Internal`; the
     /// Journal is `broken` only if the replay failed.
     pub(super) fn recover(&mut self, mark: Mark, seq: u64, source: Error) -> JournalError {
+        self.generation += 1;
         self.log.truncate(mark.log_len);
         self.next_seq = mark.next_seq;
         self.stale = None;
@@ -148,6 +168,7 @@ impl Journal {
     /// returns `Ok` clears it again (§3.2, §9.3): a panic part-way leaves the
     /// half-rebuilt state refused (`Broken`), never accepted.
     fn replay(&mut self) -> Result<()> {
+        self.generation += 1;
         let was_broken = std::mem::replace(&mut self.broken, true);
         let r = self.replay_inner();
         if r.is_ok() {

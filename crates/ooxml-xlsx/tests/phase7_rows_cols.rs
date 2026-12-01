@@ -296,6 +296,7 @@ const OPERATIONS: [(&str, Edit); 4] = [
 fn rows_and_columns_corpus() {
     let corpus = std::env::var_os("OOXML_XLSX_CORPUS").expect("set OOXML_XLSX_CORPUS");
     let output = std::env::var_os("OOXML_XLSX_CORPUS_OUTPUT").map(std::path::PathBuf::from);
+    let mut chart_edits = 0;
     let mut counts = std::collections::BTreeMap::<String, usize>::new();
     let mut files = std::fs::read_dir(corpus)
         .unwrap()
@@ -320,7 +321,12 @@ fn rows_and_columns_corpus() {
                     .worksheet_mut(sheet)
                     .and_then(|mut ws| edit(&mut ws, 1, 1));
                 match result {
-                    Ok(_) => {
+                    Ok(report) => {
+                        chart_edits += usize::from(report.rewritten.iter().any(|entry| {
+                            wb.package()
+                                .content_type(&entry.part)
+                                .is_some_and(|content_type| content_type.ends_with("chart+xml"))
+                        }));
                         let bytes = wb.to_bytes().unwrap();
                         Workbook::from_bytes(bytes.clone()).unwrap();
                         if let Some(output) = &output {
@@ -348,7 +354,7 @@ fn rows_and_columns_corpus() {
             }
         }
     }
-    println!("{counts:#?}");
+    println!("{counts:#?}\noperations with rewritten chart references: {chart_edits}");
 }
 
 #[test]
