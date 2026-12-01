@@ -16,6 +16,7 @@
 pub(crate) mod commit;
 pub(crate) mod ids;
 pub(crate) mod op;
+mod normalized;
 mod replay;
 pub(crate) mod state;
 
@@ -106,6 +107,11 @@ pub(crate) struct Journal {
     keys: HashMap<Key, Vec<u64>>,
     tracked: BTreeMap<CellKey, Tracked>,
     broken: bool,
+    /// `calc_inputs()` for the current log (normalized reads, J1f).
+    calc_cache: Option<normalized::CalcCache>,
+    /// Bumped on every append, recovery, replay and save (and, in J3, every
+    /// truncate): the calc-inputs cache is valid for one generation.
+    generation: u64,
     /// Set while a call runs; a call that panicked leaves it (§3.3).
     stale: Option<Mark>,
     #[cfg(test)]
@@ -126,6 +132,8 @@ pub(crate) struct Journal {
     save_fault: Option<(commit::SaveStep, bool)>,
     #[cfg(test)]
     mutant: Option<commit::SaveMutant>,
+    #[cfg(test)]
+    norm_mutant: Option<normalized::NormMutant>,
 }
 
 /// R2's restores by kind of the snapshot's content (test coverage only).
@@ -194,6 +202,8 @@ impl Journal {
             keys: HashMap::new(),
             tracked: BTreeMap::new(),
             broken: false,
+            calc_cache: None,
+            generation: 0,
             stale: None,
             #[cfg(test)]
             stats: RestoreStats::default(),
@@ -209,6 +219,8 @@ impl Journal {
             save_fault: None,
             #[cfg(test)]
             mutant: None,
+            #[cfg(test)]
+            norm_mutant: None,
         })
     }
 
@@ -266,6 +278,7 @@ impl Journal {
             return Err(JournalError::Broken);
         }
         self.settle()?;
+        self.generation += 1;
         let mark = Mark {
             log_len: self.log.len(),
             next_seq: self.next_seq,
