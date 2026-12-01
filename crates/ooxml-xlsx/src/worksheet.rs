@@ -182,16 +182,13 @@ impl<'a> CellRef<'a> {
     }
 
     /// Tests content without materializing the value of a string cell.
-    pub(crate) fn has_extent_content(&self, strings: Option<&crate::workbook::SharedStringItems<'_>>) -> Result<bool> {
-        if self.view.cell_formula().is_some() {
-            return Ok(true);
-        }
+    pub(crate) fn has_extent_content(&self, string_count: &mut Option<usize>) -> Result<bool> {
         let t = self.data_type();
         if t == EnumValue::Known(CellValues::InlineString) {
-            return Ok(self.view.inline_string().is_some());
+            return Ok(self.view.inline_string().is_some() || self.view.cell_formula().is_some());
         }
         let Some(value) = self.view.cell_value() else {
-            return Ok(false);
+            return Ok(self.view.cell_formula().is_some());
         };
         let bad = |message| Error::InvalidValue { cell: self.reference().to_owned(), message };
         match t {
@@ -203,8 +200,21 @@ impl<'a> CellRef<'a> {
                 let value = value.text();
                 let index = ooxml_core::value::parse_u32(&value)
                     .ok_or_else(|| bad(format!("shared-string index {value:?}")))?;
-                let strings = strings.ok_or_else(|| bad("no shared-string table".into()))?;
-                strings.get(index).ok_or_else(|| bad(format!("shared-string index {index} out of range")))?;
+                let count = match *string_count {
+                    Some(count) => count,
+                    None => {
+                        let count = self
+                            .workbook
+                            .shared_string_items()?
+                            .ok_or_else(|| bad("no shared-string table".into()))?
+                            .len();
+                        *string_count = Some(count);
+                        count
+                    }
+                };
+                if index as usize >= count {
+                    return Err(bad(format!("shared-string index {index} out of range")));
+                }
             }
             EnumValue::Known(CellValues::Boolean) => {
                 let value = value.text();
@@ -216,7 +226,6 @@ impl<'a> CellRef<'a> {
         }
         Ok(true)
     }
-
 }
 
 /// Finds the row and cell through the sheet's [`SheetIndex`] (ADR-0002
@@ -1214,7 +1223,7 @@ impl Worksheet<'_> {
     }
 
     fn content_extent(&self, column: Option<u32>, mode: UsedRange) -> Result<Option<CellRange>> {
-        let strings = self.wb.shared_string_items()?;
+        let mut string_count = None;
         let mut merges = std::collections::HashMap::<CellIndex, CellRange>::new();
         for &merge in &self.wb.contexts[&self.sheet].merges {
             if column.is_none_or(|col| (merge.first.col..=merge.last.col).contains(&col)) {
@@ -1231,7 +1240,7 @@ impl Worksheet<'_> {
                 continue;
             }
             let has_content = (mode == UsedRange::Values || merge.is_some())
-                && cell.has_extent_content(strings.as_ref())?;
+                && cell.has_extent_content(&mut string_count)?;
             if in_column && (mode == UsedRange::Stored || has_content) {
                 let point = CellRange { first: at, last: at };
                 range = Some(range.map_or(point, |current| current.union(at)));

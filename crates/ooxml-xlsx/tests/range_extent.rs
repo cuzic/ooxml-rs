@@ -135,6 +135,7 @@ fn shared_empty_strings_count_and_undecodable_values_refuse() {
         "<c r='C3'><v>bad</v></c>",
         "<c r='C3' t='s'><v>99</v></c>",
         "<c r='C3' t='b'><v>maybe</v></c>",
+        "<c r='C3'><f>1+2</f><v>bad</v></c>",
     ] {
         let mut wb =
             Workbook::from_bytes(book(&format!("<row r='3'>{cell}</row>"), "A1", "")).unwrap();
@@ -144,9 +145,34 @@ fn shared_empty_strings_count_and_undecodable_values_refuse() {
             sheet.used_range(UsedRange::Values),
             Err(Error::InvalidValue { cell, .. }) if cell == "C3"
         );
+        std::assert_matches!(
+            sheet.first_free_row(Some(2), UsedRange::Values),
+            Err(Error::InvalidValue { cell, .. }) if cell == "C3"
+        );
         assert_eq!(sheet.used_range(UsedRange::Stored).unwrap(), range("C3"));
+        assert_eq!(
+            sheet.first_free_row(Some(2), UsedRange::Stored).unwrap(),
+            Some(3)
+        );
         assert_eq!(wb.to_bytes().unwrap(), before);
     }
+}
+
+#[test]
+fn shared_string_index_is_checked_against_table_length() {
+    let mut wb = Workbook::new().unwrap();
+    wb.worksheet().unwrap().write_string(4, 2, "value").unwrap();
+    let bytes = wb.to_bytes().unwrap();
+    let sheet = text(&bytes, SHEET).replace("<v>0</v>", "<v>1</v>");
+    let bytes = p1::with_part(&bytes, SHEET, &sheet);
+    let mut wb = Workbook::from_bytes(bytes.clone()).unwrap();
+    let sheet = wb.worksheet().unwrap();
+    std::assert_matches!(
+        sheet.used_range(UsedRange::Values),
+        Err(Error::InvalidValue { cell, .. }) if cell == "C5"
+    );
+    assert_eq!(sheet.used_range(UsedRange::Stored).unwrap(), range("C5"));
+    assert_eq!(wb.to_bytes().unwrap(), bytes);
 }
 
 #[test]
@@ -171,5 +197,33 @@ fn measure_one_million_cells() {
         let actual = sheet.used_range(mode).unwrap();
         eprintln!("{mode:?}: {:?}", start.elapsed());
         assert_eq!(actual, range("A1:CV10000"));
+    }
+}
+
+#[test]
+fn extent_reads_preserve_fixture_bytes() {
+    for name in common::all_zip_fixtures() {
+        let bytes = common::read(&name);
+        let mut workbook = match Workbook::from_bytes(bytes.clone()) {
+            Ok(workbook) => workbook,
+            Err(Error::Core(ooxml_core::Error::StrictNotSupported(_))) => continue,
+            Err(err) => panic!("{name}: {err}"),
+        };
+        // Compare with the ordinary no-edit save, which may reserialize ZIP
+        // metadata even when every original package entry is preserved.
+        let before = workbook.to_bytes().unwrap();
+        for index in 0..workbook.sheet_names().count() {
+            let Ok(sheet) = workbook.worksheet_by_index(index) else {
+                continue;
+            };
+            for mode in [UsedRange::Values, UsedRange::Stored] {
+                let _ = sheet.used_range(mode);
+                let _ = sheet.first_free_row(None, mode);
+                let _ = sheet.first_free_row(Some(0), mode);
+            }
+        }
+        let after = workbook.to_bytes().unwrap();
+        assert!(after == before, "{name}: extent reads changed bytes");
+        common::assert_l1_except(&bytes, &after, &[]);
     }
 }
