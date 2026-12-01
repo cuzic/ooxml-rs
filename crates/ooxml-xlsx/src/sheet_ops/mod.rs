@@ -15,6 +15,7 @@ pub(crate) mod grid;
 mod names;
 
 mod scan;
+mod table_rename;
 
 /// The one sheet-prefix quoting rule (ADR-0009 §6 "Quoting"), shared by
 /// every writer of `Sheet!` prefixes (issue #112).

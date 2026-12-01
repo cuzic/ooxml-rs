@@ -2,6 +2,7 @@
 
 use std::ops::Range;
 
+use super::lexer::{Prefix, TokKind, lex};
 use super::precedents::fold;
 
 pub(crate) fn specifier(name: &str, nested: bool) -> String {
@@ -126,9 +127,187 @@ pub(crate) fn parse(text: &str) -> Option<Items> {
     }
 }
 
+#[derive(Clone, Copy)]
+pub(crate) enum Rename<'a> {
+    Table {
+        names: &'a [String],
+        new: &'a str,
+    },
+    Column {
+        tables: &'a [String],
+        old: &'a str,
+        new: &'a str,
+        implicit: bool,
+    },
+}
+
+#[derive(Debug, PartialEq, Eq)]
+pub(crate) enum RewriteError {
+    Lex,
+    Column,
+}
+
+/// Rewrites the reference tokens while copying surrounding formula spelling.
+pub(crate) fn rewrite_formula(
+    text: &str,
+    rename: Rename<'_>,
+) -> Result<Option<String>, RewriteError> {
+    let mut output = String::new();
+    let mut copied = 0;
+    for token in lex(text).map_err(|_| RewriteError::Lex)? {
+        let raw = &text[token.start..token.end];
+        let replacement = match (&token.kind, rename) {
+            (
+                TokKind::Name {
+                    prefix: Prefix::None,
+                    name,
+                },
+                Rename::Table { names, new },
+            ) if names.contains(&fold(name)) => Some(new.to_owned()),
+            (TokKind::Opaque, _) => rewrite_reference(raw, rename)?,
+            _ => None,
+        };
+        if let Some(replacement) = replacement {
+            output.push_str(&text[copied..token.start]);
+            output.push_str(&replacement);
+            copied = token.end;
+        }
+    }
+    if copied == 0 {
+        return Ok(None);
+    }
+    output.push_str(&text[copied..]);
+    Ok(Some(output))
+}
+
+fn rewrite_reference(text: &str, rename: Rename<'_>) -> Result<Option<String>, RewriteError> {
+    let Some((name, brackets)) = text.split_once('[') else {
+        return Ok(None);
+    };
+    // An external [n]Table[Column] token has an empty prefix before the
+    // first bracket, just like a table-less local reference. Keep it whole.
+    if name.is_empty()
+        && brackets.split_once(']').is_some_and(|(index, tail)| {
+            !index.is_empty()
+                && index.bytes().all(|byte| byte.is_ascii_digit())
+                && tail
+                    .split_once('[')
+                    .is_some_and(|(table, _)| !table.is_empty())
+        })
+    {
+        return Ok(None);
+    }
+
+    match rename {
+        Rename::Table { names, new } if !name.is_empty() && names.contains(&fold(name)) => {
+            Ok(Some(format!("{new}[{brackets}")))
+        }
+        Rename::Column {
+            tables,
+            old,
+            new,
+            implicit,
+        } if (!name.is_empty() && tables.contains(&fold(name)))
+            || (name.is_empty() && implicit) =>
+        {
+            let items = parse(text).ok_or(RewriteError::Column)?;
+            Ok(rewrite_column_specifiers(text, items, old, new))
+        }
+        _ => Ok(None),
+    }
+}
+
+fn rewrite_column_specifiers(text: &str, items: Items, old: &str, new: &str) -> Option<String> {
+    let mut rewritten = String::new();
+    let mut copied = 0;
+    let outer = items.table_span.end;
+    for (column, span) in items.columns.into_iter().zip(items.column_spans) {
+        if fold(&column) != old {
+            continue;
+        }
+        let prefix = &text[outer + 1..span.start];
+        if matches!(prefix, "" | "@") {
+            // A simple [Column] or [@Column] can require an extra bracket
+            // pair after the rename. Keep @ in the outer item.
+            let rendered = specifier(new, false);
+            rewritten.push_str(&text[..outer]);
+            if prefix.is_empty() {
+                rewritten.push_str(&rendered);
+            } else {
+                rewritten.push_str("[@");
+                rewritten.push_str(&rendered[1..rendered.len() - 1]);
+                rewritten.push(']');
+            }
+            return Some(rewritten);
+        }
+        let rendered = specifier(new, true);
+        rewritten.push_str(&text[copied..span.start]);
+        rewritten.push_str(&rendered[1..rendered.len() - 1]);
+        copied = span.end;
+    }
+    if copied == 0 {
+        return None;
+    }
+    rewritten.push_str(&text[copied..]);
+    Some(rewritten)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn table_rename_copies_brackets_and_nonlocal_tokens() {
+        let rename = Rename::Table {
+            names: &["sales".into()],
+            new: "Revenue",
+        };
+        let input = r#"SUM(Sales[[#Headers],[Q1]], SALES, Sales2[Q1], [1]Sales[Q1], Other!Sales, "Sales[Q1]")"#;
+        let expected = r#"SUM(Revenue[[#Headers],[Q1]], Revenue, Sales2[Q1], [1]Sales[Q1], Other!Sales, "Sales[Q1]")"#;
+        assert_eq!(
+            rewrite_formula(input, rename).unwrap().as_deref(),
+            Some(expected)
+        );
+        // [0] refers to this workbook, so a structured form the lexer
+        // cannot resolve must not be treated as an external reference.
+        assert_eq!(
+            rewrite_formula("[0]Sales[Q1]", rename),
+            Err(RewriteError::Lex)
+        );
+    }
+
+    #[test]
+    fn column_rename_preserves_selector_spacing_and_rewrites_both_range_ends() {
+        let rename = Rename::Column {
+            tables: &["sales".into()],
+            old: "q1",
+            new: "#Q[1]",
+            implicit: true,
+        };
+        let input =
+            "Sales[[#Data], [Q1] : [q1]] + [@Q1] + [@[Q1]] + [Q1] + [1]Sales[Q1] + Other[Q1]";
+        let expected = "Sales[[#Data], ['#Q'[1']] : ['#Q'[1']]] + [@['#Q'[1']]] + [@['#Q'[1']]] + [['#Q'[1']]] + [1]Sales[Q1] + Other[Q1]";
+        assert_eq!(
+            rewrite_formula(input, rename).unwrap().as_deref(),
+            Some(expected)
+        );
+    }
+
+    #[test]
+    fn column_rename_requires_a_target_and_parseable_column_structure() {
+        let rename = Rename::Column {
+            tables: &["sales".into()],
+            old: "q1",
+            new: "Q2",
+            implicit: false,
+        };
+        assert_eq!(rewrite_formula("[@Q1] + Other[Q1]", rename), Ok(None));
+        assert_eq!(
+            rewrite_formula("Sales[#Unknown]", rename),
+            Err(RewriteError::Column)
+        );
+        assert_eq!(rewrite_formula("Sales[Q1", rename), Err(RewriteError::Lex));
+    }
 
     #[test]
     fn token_spans_cover_the_original_spelling() {

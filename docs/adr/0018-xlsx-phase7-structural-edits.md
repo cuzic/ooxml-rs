@@ -1854,3 +1854,14 @@ coordinates, six with OLE objects, two with direct controls, two with
 top-level `mc:AlternateContent`, and one with data consolidation. The
 earlier subtotal of eight for OLE, controls and AlternateContent missed
 the two direct controls that the survey counts separately.
+
+
+### P7c implementation note — table and column renames
+
+The owner clarified §3.7 for §6. Renaming a column with a changed header cell
+seeds that cell for cache invalidation. Together with the existing
+`Everything` formulas, its direct and transitive dependents are checked and
+their caches are stripped under the workbook's calculation policy. Table
+renames and column renames with no header value change keep the
+`Everything`-only rule. An absolute reference to a renamed header therefore
+has no stale cached text after save, even before Excel recalculates.
