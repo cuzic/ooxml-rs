@@ -165,7 +165,10 @@ single-cell, reversed, or absolute reference that cannot serve as the
 projection range falls back to a data-derived range, which also bounds
 edits. A valid but undersized declaration continues to bound edits with
 `nodim: true`, even when the projection includes cells beyond it.
-The Node distribution tests record these observed behaviors.
+The first-milestone Decision refuses edits for missing or invalid ranges.
+The Node distribution tests characterize the current fallback behavior
+pending a decision on which of those cases the compatibility profile
+will support.
 
 The ExcelJS adapter now exposes `Worksheet.id` and `Workbook.eachSheet`.
 Numeric `getWorksheet` uses the declared OOXML ID and omitted lookup
