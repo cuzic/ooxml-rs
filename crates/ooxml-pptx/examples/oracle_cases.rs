@@ -23,6 +23,8 @@ mod styles_theme_case;
 
 #[path = "../tests/oracle/comments_case.rs"]
 mod comments_case;
+#[path = "../tests/oracle/comment_lifecycle_case.rs"]
+mod comment_lifecycle_case;
 
 use std::path::PathBuf;
 
@@ -73,6 +75,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         comments.push((name, fixture, prepared));
     }
     std::fs::write(out.join("comments.json"), serde_json::to_vec(&comments)?)?;
+    comment_lifecycle_case::lifecycle_cases(&out)?;
     alternate_table_style_case(&out)?;
     let edits: usize = cases.iter().map(|c| c.edits.len()).sum();
     println!("{} cases, {edits} edits written to {}", cases.len(), out.display());

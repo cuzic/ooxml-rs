@@ -157,6 +157,13 @@ impl SheetProtection {
     /// The attributes of `sheetProtection` this protection writes, in schema
     /// order, plus the names it manages (to remove when not written). Errors:
     /// [`Error::InvalidSpinCount`], [`Error::Random`].
+    /// Does the call write the same bytes every time? A SHA-512 password
+    /// without a salt draws one from the OS, so a replay would differ
+    /// (ADR-0024 §3.2); the Journal refuses such a call.
+    pub(crate) fn replayable(&self) -> bool {
+        self.password.as_deref().is_none_or(|_| self.legacy || self.salt.is_some())
+    }
+
     pub(crate) fn attributes(&self) -> Result<Vec<(&'static str, String)>> {
         let mut out: Vec<(&'static str, String)> = Vec::new();
         if let Some(pw) = &self.password {
@@ -369,6 +376,11 @@ impl WorkbookProtection {
     pub fn legacy_hash(mut self) -> Self {
         self.legacy = true;
         self
+    }
+
+    /// See [`SheetProtection::replayable`].
+    pub(crate) fn replayable(&self) -> bool {
+        self.password.as_deref().is_none_or(|_| self.legacy || self.salt.is_some())
     }
 
     pub(crate) fn attributes(&self) -> Result<Vec<(&'static str, String)>> {

@@ -426,7 +426,15 @@ function project(bytes, name, { sheetRows, dense, cellNF, cellText, cellDates, s
     const grid = dense ? [] : undefined;
     if (grid) target['!data'] = grid;
     const layout = cellStyles ? sheetLayout(document.sheet_layout(name)) : {};
-    if (layout.rows) target['!rows'] = layout.rows.map((entry) => ({ ...entry }));
+    if (layout.rows) {
+      // Keep the complete layout for write comparisons.
+      const rows = [];
+      for (const index of Object.keys(layout.rows)) {
+        if (sheetRows && Number(index) >= sheetRows) break;
+        rows[index] = { ...layout.rows[index] };
+      }
+      if (rows.length) target['!rows'] = rows;
+    }
     if (layout.columns) target['!cols'] = layout.columns.map((entry) => ({ ...entry }));
     if (declared !== undefined || nodim) target['!ref'] = declared;
     const declaredRange = !nodim && declared && sheetRows ? decode_range(declared) : undefined;
@@ -441,11 +449,16 @@ function project(bytes, name, { sheetRows, dense, cellNF, cellText, cellDates, s
     for (let index = 0; index < values.length; index += 1) {
       const row = coordinates[index * 2];
       const column = coordinates[index * 2 + 1];
+      // Resolve each metadata offset before projecting the cell.
+      const formulaOffset = formulaValues[formulaIndex] === index ? formulaIndex : undefined;
+      if (formulaOffset !== undefined) formulaIndex += 5;
+      const sharedOffset = sharedStrings[sharedIndex] === index ? sharedIndex : undefined;
+      if (sharedOffset !== undefined) sharedIndex += 2;
+      const specialOffset = specialValues[specialIndex] === index ? specialIndex : undefined;
+      if (specialOffset !== undefined) specialIndex += 3;
       const key = encode_cell({ r: row, c: column });
       const value = values[index];
       const style = formatStyles?.[index];
-      const formulaOffset = formulaValues[formulaIndex] === index ? formulaIndex : undefined;
-      if (formulaOffset !== undefined) formulaIndex += 5;
       const formulaId = formulaOffset === undefined ? undefined : formulaValues[formulaOffset + 1];
       const formulaResult = formulaOffset === undefined ? undefined : formulaValues.slice(formulaOffset + 2, formulaOffset + 5);
       const array = typeof formulaId === 'number' ? arrays[formulaId]
@@ -453,17 +466,10 @@ function project(bytes, name, { sheetRows, dense, cellNF, cellText, cellDates, s
         : undefined;
       let error;
       let isoText;
-      let sharedItem;
-      if (sharedStrings[sharedIndex] === index) {
-        sharedItem = sharedStrings[sharedIndex + 1];
-        sharedIndex += 2;
-      }
-      if (specialValues[specialIndex] === index) {
-        if (!array) {
-          if (specialValues[specialIndex + 1]) isoText = specialValues[specialIndex + 2];
-          else error = specialValues[specialIndex + 2];
-        }
-        specialIndex += 3;
+      const sharedItem = sharedOffset === undefined ? undefined : sharedStrings[sharedOffset + 1];
+      if (specialOffset !== undefined && !array) {
+        if (specialValues[specialOffset + 1]) isoText = specialValues[specialOffset + 2];
+        else error = specialValues[specialOffset + 2];
       }
       const isoDate = dateFromIso(isoText, date1904);
       let storage = target;
@@ -599,8 +605,7 @@ function project(bytes, name, { sheetRows, dense, cellNF, cellText, cellDates, s
         if (!Object.hasOwn(object, key) && typeof key === 'string' && /^[A-Z]{1,3}[1-9][0-9]{0,6}$/.test(key)) {
           const [, row, column] = address(key);
           if (reference && rangeContains(reference, row, column) &&
-              (resultRanges.some((range) => rangeContains(range, row, column)) ||
-                merges.some((range) => rangeContains(range, row, column)))) {
+              resultRanges.some((range) => rangeContains(range, row, column))) {
             throw unsupported(name, key);
           }
         }

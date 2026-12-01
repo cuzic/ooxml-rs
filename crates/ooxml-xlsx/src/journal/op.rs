@@ -9,7 +9,11 @@ use crate::registry::styles::{BaseStyleCounts, StyleRequest, XfContent};
 use crate::setters::error_value;
 use crate::workbook::Workbook;
 use crate::worksheet::{format_number, plan_inline_write};
-use crate::{Border, CellWrite, ExcelDateTime, Fill, Font, Format};
+use crate::{
+    Anchor, Border, CellRange, CellWrite, DxfFormat, ExcelDateTime, Fill, Font, Format, Image, Link,
+    LinkOptions, Note, Rule, SheetProtection, SheetState, SparklineGroup, Table, TableStyle,
+    Validation, WorkbookProtection,
+};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Api {
@@ -33,7 +37,6 @@ pub(crate) struct OpInput {
 }
 
 #[derive(Clone, Debug)]
-#[expect(clippy::large_enum_variant, reason = "ops are few and short-lived")]
 pub(crate) enum OpKind {
     Cell {
         at: CellIndex,
@@ -50,6 +53,186 @@ pub(crate) enum OpKind {
         last: u32,
         call: ColCall,
     },
+    /// A barrier op (§4.1): ordered by `seq`, never restored by R2. `range` is
+    /// the range or `sqref` text as the caller gave it; `None` for the calls
+    /// that name none ([`BarrierCall::RemoveAutofilter`], [`BarrierCall::AddDxf`]).
+    /// [`BarrierCall::AddDxf`] is workbook-scoped: `OpInput::sheet` is ignored.
+    Barrier {
+        range: Option<String>,
+        call: BarrierCall,
+    },
+}
+
+/// Where a conditional format goes among the sheet's rules.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum CfMode {
+    /// `add_conditional_format`: a new block, lowest priority.
+    Add,
+    /// `add_conditional_format_first`: priority 1.
+    First,
+    /// `append_conditional_format_rule`: into the last block on the range.
+    Append,
+}
+
+/// One barrier-op call with its non-range arguments (§4.1 part A, first half
+/// of the barrier class: J1c1).
+#[derive(Clone, Debug)]
+#[expect(clippy::large_enum_variant, reason = "ops are few and short-lived")]
+pub(crate) enum BarrierCall {
+    Merge,
+    MergeClearing,
+    Unmerge,
+    SetHyperlink(Link, LinkOptions),
+    RemoveHyperlink,
+    AddValidation(Validation),
+    RemoveValidation,
+    AddConditionalFormat(Rule, CfMode),
+    SetAutofilter,
+    RemoveAutofilter,
+    /// Workbook-scoped; the logged op returns its index only on the sequential side.
+    AddDxf(DxfFormat),
+    // ---- J1c2: the second half of the barrier class ----
+    /// `add_sparklines`.
+    AddSparklines(SparklineGroup),
+    /// `add_note`; the range text is the note's cell.
+    AddNote(Note),
+    /// `set_note_text`; the range text is the note's cell.
+    SetNoteText(String),
+    /// `remove_note`; the range text is the note's cell.
+    RemoveNote,
+    /// `remove_comment_thread`; the range text is the thread's cell.
+    RemoveCommentThread,
+    /// `insert_image` (the sequential call returns the image id).
+    InsertImage(Anchor, Image),
+    /// `remove_image` by the id `insert_image` returned.
+    RemoveImage(u32),
+    /// `add_table`: writes header, totals and calculated-column cells.
+    AddTable(Table),
+    RemoveTable(String),
+    /// `set_table_style(name, theme, [first col, last col, row stripes, col stripes])`.
+    SetTableStyle(String, Option<TableStyle>, [bool; 4]),
+    SetTableFilterButton(String, u32, bool),
+    /// `add_row_break` (0-based row the break comes before).
+    AddRowBreak(u32),
+    AddRowBreakSpan(u32, u32, u32),
+    AddColBreak(u32),
+    FreezePanes(u32, u32),
+    SplitPanes(f64, f64),
+    Unfreeze,
+    /// `set_view_selection(top_left, active_cell, active_pane)`.
+    ViewSelection(Option<String>, Option<String>, Option<String>),
+    Zoom(u32),
+    /// `set_view_display(normal_zoom, ruler, headings, selected, style)`.
+    ViewDisplay(Option<u32>, Option<bool>, Option<bool>, Option<bool>, Option<String>),
+    ShowGridlines(bool),
+    RightToLeft(bool),
+    /// `set_sheet_state` of the op's sheet.
+    SetSheetState(SheetState),
+    ProtectSheet(SheetProtection),
+    UnprotectSheet,
+    /// Workbook-scoped.
+    ProtectWorkbook(WorkbookProtection),
+    /// Workbook-scoped.
+    UnprotectWorkbook,
+    /// A call the Journal does not take (J1c2): `append` refuses it with
+    /// [`super::JournalError::Unsupported`] before anything is touched. It is
+    /// never logged. The name is one of [`UNSUPPORTED`].
+    Unsupported(&'static str),
+}
+
+/// The calls the Journal refuses, with the reason (ADR-0024 §4.1 part B and
+/// J1 owner decisions).
+pub(crate) const UNSUPPORTED: &[(&str, &str)] = &[
+    ("set_calc_policy", "the shadow's calc policy is the Journal's (R3); the Base's calcPr decides at the save"),
+    ("add_comment", "draws a random comment id and a clock timestamp: a replay would not rebuild the same bytes"),
+    ("reply", "draws a random comment id and a clock timestamp: a replay would not rebuild the same bytes"),
+    ("protect_sheet_salted_by_os", "a SHA-512 password without a salt draws an OS salt: a replay would differ (give one with `with_salt`)"),
+    ("protect_workbook_salted_by_os", "a SHA-512 password without a salt draws an OS salt: a replay would differ (give one with `with_salt`)"),
+    ("set_table_column_total", "writes the totals cell of an existing table (targets need the table's range); not in J1c2"),
+    ("append_table_rows", "moves cells below the table: structural (J2)"),
+    ("insert_table_rows", "moves cells below the table: structural (J2)"),
+    ("remove_table_rows", "moves cells below the table: structural (J2)"),
+    ("append_table_column", "moves cells right of the table: structural (J2)"),
+    ("insert_table_column", "moves cells right of the table: structural (J2)"),
+    ("remove_table_columns", "moves cells right of the table: structural (J2)"),
+    ("replace_table_columns", "writes whole columns and moves cells: structural (J2)"),
+    ("with_result", "supplies a formula cache: Unsupported in J1 (owner decision 1)"),
+];
+
+/// Why `op` is [`UNSUPPORTED`].
+pub(crate) fn unsupported_reason(op: &str) -> &'static str {
+    UNSUPPORTED
+        .iter()
+        .find(|(o, _)| *o == op)
+        .map_or("not supported", |(_, why)| why)
+}
+
+impl BarrierCall {
+    /// Does the call take no sheet (workbook scope)?
+    pub(crate) fn workbook_scoped(&self) -> bool {
+        matches!(
+            self,
+            BarrierCall::AddDxf(_) | BarrierCall::ProtectWorkbook(_) | BarrierCall::UnprotectWorkbook
+        )
+    }
+
+    /// Does the call take a range text?
+    pub(crate) fn takes_range(&self) -> bool {
+        use BarrierCall::*;
+        matches!(
+            self,
+            Merge
+                | MergeClearing
+                | Unmerge
+                | SetHyperlink(..)
+                | RemoveHyperlink
+                | AddValidation(_)
+                | RemoveValidation
+                | AddConditionalFormat(..)
+                | SetAutofilter
+                | AddNote(_)
+                | SetNoteText(_)
+                | RemoveNote
+                | RemoveCommentThread
+        )
+    }
+
+    /// Is the call one the Journal refuses?
+    pub(crate) fn unsupported(&self) -> Option<&'static str> {
+        match self {
+            BarrierCall::Unsupported(op) => Some(op),
+            BarrierCall::ProtectSheet(p) if !p.replayable() => Some("protect_sheet_salted_by_os"),
+            BarrierCall::ProtectWorkbook(p) if !p.replayable() => Some("protect_workbook_salted_by_os"),
+            _ => None,
+        }
+    }
+}
+
+/// A range corner by ids (§5.4).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct IdRange {
+    pub(crate) first: (RowId, ColId),
+    pub(crate) last: (RowId, ColId),
+}
+
+/// The ranges a barrier op names, anchored by corner ids (§5.4), with the
+/// text as given. `ranges` is `None` when the text does not parse as ranges
+/// (a call such as `remove_validation` compares text and may accept it); the
+/// text is then all replay has.
+#[derive(Clone, Debug)]
+pub(crate) struct RangeSpec {
+    pub(crate) text: String,
+    pub(crate) ranges: Option<Vec<IdRange>>,
+}
+
+/// The ranges of a space-separated list (`sqref`), or of one range text,
+/// if every item parses.
+pub(crate) fn parse_ranges(text: &str) -> Option<Vec<CellRange>> {
+    let v: Option<Vec<CellRange>> = text
+        .split_ascii_whitespace()
+        .map(|t| CellRange::parse(t).ok())
+        .collect();
+    v.filter(|v| !v.is_empty())
 }
 
 /// One row-property setter with its argument.
@@ -143,7 +326,6 @@ pub(crate) enum WriteValue {
 
 /// An op as logged: positions by id.
 #[derive(Clone, Debug)]
-#[expect(clippy::large_enum_variant, reason = "ops are few and short-lived")]
 pub(crate) enum Op {
     Cell {
         sheet: SheetId,
@@ -166,6 +348,13 @@ pub(crate) enum Op {
         first: ColId,
         last: ColId,
         call: ColCall,
+    },
+    /// A barrier op; `sheet` is `None` for a workbook-scoped call, `range`
+    /// for a call that names none.
+    Barrier {
+        sheet: Option<SheetId>,
+        range: Option<RangeSpec>,
+        call: BarrierCall,
     },
 }
 
@@ -215,6 +404,8 @@ pub(crate) enum Key {
         id: ColId,
         prop: ColProp,
     },
+    /// A barrier op's own key: its `seq` (ordered, never folded; §4.1).
+    Barrier(u64),
 }
 
 const ALL_STYLE: [Field; 6] = [
@@ -387,6 +578,7 @@ pub(crate) fn apply_seq(wb: &mut Workbook, input: &OpInput) -> Result<()> {
                 ColCall::Outline(l) => ws.set_column_outline(*first, *last, *l),
             }
         }
+        OpKind::Barrier { range, call } => apply_barrier(wb, input.sheet, range.as_deref(), call),
         OpKind::Cell { at, call } => {
             if let CellCall::StyleXf(x, base) = call {
                 // by content, crate-private (T5b): the one non-public call
@@ -425,5 +617,85 @@ pub(crate) fn apply_seq(wb: &mut Workbook, input: &OpInput) -> Result<()> {
                 CellCall::NamedStyle(n) => c.set_named_style(n),
             }
         }
+    }
+}
+
+/// One barrier call by its sequential API. `range` is `Some` exactly when
+/// [`BarrierCall::takes_range`] (the constructors and `input_of` keep it so).
+fn apply_barrier(
+    wb: &mut Workbook,
+    sheet: usize,
+    range: Option<&str>,
+    call: &BarrierCall,
+) -> Result<()> {
+    match call {
+        BarrierCall::AddDxf(d) => return wb.add_differential_format(d).map(drop),
+        BarrierCall::ProtectWorkbook(p) => return wb.protect_workbook(p),
+        BarrierCall::UnprotectWorkbook => return wb.unprotect_workbook().map(drop),
+        BarrierCall::SetSheetState(state) => {
+            let name = wb.worksheet_by_index(sheet)?.name().to_owned();
+            return wb.set_sheet_state(&name, *state);
+        }
+        BarrierCall::Unsupported(op) => unreachable!("{op}: refused before it is applied"),
+        _ => {}
+    }
+    let mut ws = wb.worksheet_by_index(sheet)?;
+    match call {
+        BarrierCall::RemoveAutofilter => return ws.remove_autofilter().map(drop),
+        BarrierCall::AddSparklines(g) => return ws.add_sparklines(g.clone()),
+        BarrierCall::InsertImage(a, i) => return ws.insert_image(*a, i).map(drop),
+        BarrierCall::RemoveImage(id) => return ws.remove_image(*id),
+        BarrierCall::AddTable(t) => return ws.add_table(t.clone()).map(drop),
+        BarrierCall::RemoveTable(n) => return ws.remove_table(n),
+        BarrierCall::SetTableStyle(n, theme, flags) => return ws.set_table_style(n, *theme, *flags),
+        BarrierCall::SetTableFilterButton(n, col, on) => {
+            return ws.set_table_filter_button(n, *col, *on);
+        }
+        BarrierCall::AddRowBreak(r) => return ws.add_row_break(*r).map(drop),
+        BarrierCall::AddRowBreakSpan(r, a, b) => return ws.add_row_break_span(*r, *a, *b).map(drop),
+        BarrierCall::AddColBreak(c) => return ws.add_col_break(*c).map(drop),
+        BarrierCall::FreezePanes(r, c) => return ws.freeze_panes(*r, *c),
+        BarrierCall::SplitPanes(x, y) => return ws.split_panes_at(*x, *y),
+        BarrierCall::Unfreeze => return ws.unfreeze().map(drop),
+        BarrierCall::ViewSelection(t, a, p) => {
+            return ws.set_view_selection(t.as_deref(), a.as_deref(), p.as_deref());
+        }
+        BarrierCall::Zoom(z) => return ws.set_zoom(*z),
+        BarrierCall::ViewDisplay(z, ru, h, sel, st) => {
+            return ws.set_view_display(*z, *ru, *h, *sel, st.as_deref());
+        }
+        BarrierCall::ShowGridlines(b) => return ws.set_show_gridlines(*b),
+        BarrierCall::RightToLeft(b) => return ws.set_right_to_left(*b),
+        BarrierCall::ProtectSheet(p) => return ws.protect_sheet(p),
+        BarrierCall::UnprotectSheet => return ws.unprotect_sheet().map(drop),
+        _ => {}
+    }
+    let r = range.expect("a ranged barrier call carries its range");
+    // the cell of a note call
+    let cell = || CellIndex::parse(r.trim());
+    match call {
+        BarrierCall::AddNote(n) => return ws.add_note(cell()?, n.clone()),
+        BarrierCall::SetNoteText(t) => return ws.set_note_text(cell()?, t),
+        BarrierCall::RemoveNote => return ws.remove_note(cell()?),
+        BarrierCall::RemoveCommentThread => return ws.remove_comment_thread(cell()?),
+        _ => {}
+    }
+    match call {
+        BarrierCall::Merge => ws.merge(r),
+        BarrierCall::MergeClearing => ws.merge_clearing(r),
+        BarrierCall::Unmerge => ws.unmerge(r),
+        BarrierCall::SetHyperlink(link, opts) => ws.set_hyperlink(r, link, opts),
+        BarrierCall::RemoveHyperlink => ws.remove_hyperlink(r),
+        BarrierCall::AddValidation(v) => ws.add_validation(r, v),
+        BarrierCall::RemoveValidation => ws.remove_validation(r),
+        BarrierCall::AddConditionalFormat(rule, CfMode::Add) => ws.add_conditional_format(r, rule),
+        BarrierCall::AddConditionalFormat(rule, CfMode::First) => {
+            ws.add_conditional_format_first(r, rule)
+        }
+        BarrierCall::AddConditionalFormat(rule, CfMode::Append) => {
+            ws.append_conditional_format_rule(r, rule)
+        }
+        BarrierCall::SetAutofilter => ws.set_autofilter(r),
+        _ => unreachable!("handled above"),
     }
 }

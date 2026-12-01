@@ -242,8 +242,12 @@ All numbers come from `spikes/docx/design_facts.py` and `phase0_gate.py`. "POI" 
 **Decision.**
 
 - Phase0's `append_paragraph` is `body.insert::<P>()`. The slot rule places it before the final `w:sectPr`, or at the end of the body when there is none (`poi-55733`).
-- An appended paragraph never carries a `sectPr`, so it joins the **last** section.
-- An `mc:AlternateContent` child of `w:body` makes the insert `Err(UnresolvedSibling)` (ADR-0002 §4.3 Phase0 rule).
+- An appended paragraph joins the **last** section. If the last paragraph holds that section's
+  `sectPr` and the body has no final `sectPr`, Phase2 moves the paragraph-level `sectPr` to the
+  appended paragraph.
+- ADR-0020 U3 allows a plain append next to rankable body-level `mc:AlternateContent`, as in
+  `sdk-HelloO14`. Moving the section still uses a positional insert, which refuses a same-slot
+  wrapper. See the [ADR-0004 U3 note](../adr/0004-docx-phase0.md#post-acceptance-note-adr-0020-u3).
 - Inserting a section break (moving properties into a new `pPr/sectPr`) is Phase2.
 
 ### Q7. Other open-time hazards found on the way
