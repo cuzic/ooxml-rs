@@ -37,3 +37,70 @@ first_free_row(Some(c), Stored) checks the content of merge anchors and always l
 ## Follow-up reproduction
 
 At `9fc2cc70`, opening a second worksheet, merging `D3:E8`, inserting a row, and calling `used_range(Values)` on the same worksheet handle panics because the grid rebuild cleared its context. `CellRef::value()` accepts the stored ISO-date string as `CellValue::Date`, which matches the U3 content check.
+
+
+---
+
+## Opus 追加パス（9fc2cc70、round 1 の 2 本目）
+
+上の review（e2ed7b4b を読んだもの）と並行して、9fc2cc70 をプローブで確かめた。上の「Follow-up reproduction」の
+同一ハンドルでの grid 再構築後の panic は、このパスでは見落としていた。21ed2464 の修正（`extent_index` と、
+`mergeCells` を XML から読む `content_extent`、回帰テスト `extent_reads_keep_working_on_the_same_handle_after_a_grid_edit`）は
+コードを読んで確認した（プローブでの再実行はしていない）。XML から読む結合は `load_context` と同じ規則
+（`CellRange::parse` の `?`）なので、新しい拒否は増えていない。
+21ed2464 の ADR note で `Stored` の列指定時の `InvalidValue` は記録されたが、下の m3 の「列指定ありの答え > 列指定なし」は残っている。
+
+対象: impl/0023-u3-extent @ 9fc2cc701d8aa15f953a050f30d469cc707ae2a8
+
+### 結論（先に）
+`Values` の「中身あり」判定は `CellRef::value()` と全ケースで一致し、`Stored` は `stored_extent()` と完全に一致し、
+Journal 版は settle 済みの shadow を読んで逐次の `Workbook` と一致した。読み取り後の `to_bytes` も不変。
+このパスでは Blocker/Major を見つけなかった（上の panic は見落とし。21ed2464 で修正済み）。残りは、ADR §4 の文言どおりに実装した結果として `Stored` モードの列指定あり/なしが食い違う点（仕様の穴）と、
+変異表の不足。converged: yes。
+
+### 前ラウンドの解消状況
+（round 1 のため無し）
+
+### 確認したこと（プローブ。コミットしない）
+- 「中身あり」の境界: `t="str"` の空 `v`、`t="inlineStr"` の空 `is`、空 sst 項目への `t="s"` は中身あり。`s` だけのセル、
+  `is` の無い `t="inlineStr"`（`v` だけ）、`v` の無い未知の `t` は中身なし。いずれも `value()` の `Empty` 判定と一致。
+- `InvalidValue`: 数値でない `v`、空の `v`（`t="n"`）、範囲外の sst index、sst part が無いときの `t="s"`、未知の `t`、
+  不正な bool、`f` 付きで不正な cache。いずれも `Values` で `InvalidValue`、`Stored` では Ok。`t="d"` の不正値は
+  `value()` と同じく検証しない（Date(raw) を返すのと一致）。sst は `shared_string_items().len()` を 1 回だけ取り、文字列を複製しない。
+- 結合範囲: アンカーが空文字列の結合は広げる（A2:C9）。アンカーが style-only の結合は広げない。アンカーが保存されておらず
+  メンバーにだけ値がある結合は広げない（ADR どおり）。最終行まで伸びる結合は `first_free_row(None, Values)` が `None`。
+- 列指定: 途中に空白がある列は最後の行の次（B2・B9 → 9）。列 c をまたぐ、別列にアンカーのある結合も数える。
+- Journal: 空文字列（sst・inline）、数式、`A1` への書き込み（C1 の cache strip が保留）、`M2:N40` の merge barrier、
+  `ClearValue`（アンカーと空文字列セル）、style だけの書き込みの操作列で、各ステップごとに両 mode・6 列について
+  `Journal::used_range`/`first_free_row` と逐次 `Workbook` が一致。読み取りの前後で `Journal::save` のバイトが同一。
+  範囲外のシートは `JournalError::Op(NoSuchSheet)`。
+
+### Findings
+#### m3（Minor）: `Stored` モードで、列指定ありの答えが列指定なしの答えを超え、列指定ありだけ値の復号エラーになる
+- 根拠: `<c r="A2" t="str"><v/></c>` + `<mergeCell ref="A2:C9"/>` で `first_free_row(None, Stored) = Some(2)`、
+  `first_free_row(Some(0), Stored) = Some(9)`。結合が `A2:B1048576` なら列なしは `Some(2)`、列 0 は `None`（満杯）。
+  アンカーが `<v>bad</v>` だと `used_range(Stored)`・`first_free_row(None, Stored)` は Ok なのに、
+  `first_free_row(Some(c), Stored)` は `InvalidValue`（`worksheet.rs` の `content_extent` が `Stored` でも結合アンカーに
+  `has_extent_content` を呼ぶ）。ADR §4 の文言（列なし = `used_range(mode)`、列あり = 「中身のある結合」を mode に関わらず数える）の
+  字義どおりで、実装の誤りではないが、「列で絞った答え ≤ シート全体の答え」が `Stored` で成り立たない。
+- 修正案: 挙動を固定するテスト（上の 3 ケース）を足し、PR 本文の Open questions と ADR-0023 U3 note に「`Stored` の列なしは
+  `stored_extent` のみで結合を含まない」ことを明記して owner に判断を仰ぐ（`Stored` でも列なしに中身ある結合を足すか、現状を正とするか）。
+
+#### m4（Minor）: 変異表に `first_free_row` と結合の拡大の変異が無い
+- 根拠: PR 本文の表は 3 行（style-only を数える、Journal が Base を読む、数式で検証を省く）。Issue #223 の例
+  「結合範囲で広げない」「最初の空き行を返す」「最終行で `None` の代わりに 1,048,576」「空文字列を中身なし」に当たる行が無い。
+  テスト（`merge_anchors_and_column_gaps_determine_the_append_row`、`final_row_is_full_and_invalid_column_is_rejected`、
+  `values_and_stored_ranges_ignore_the_declared_dimension` の D4/F7）を読む限り落ちるはずだが、表に記録が無い。
+- 修正案: 上の 4 変異を手で入れて落ちるテスト名を表に追記する。
+
+#### n2（nit）: 4 関数の表が `dimension` を出典として書いていない
+- 根拠: `declared_bound`/`declared_range` の行が「A declared range …」だけで、`dimension/@ref` が書き手任せのメタデータで
+  答えに使わないこと（ADR §3）が表から読めない。
+- 修正案: Source 列に `dimension/@ref` と、`used_range(Values)` が style-only を数えないことを入れる。
+
+#### n3（nit）: PR 本文の Verification が「in progress」のまま
+- 根拠: レビュー時点で `test, clippy, codegen --check` は pending、他の CI は pass。
+- 修正案: ゲートの結果で本文を更新する。
+
+### 判定
+converged: yes（このパス: Blocker 0 / Major 0 / Minor 2 / nit 2。上の review と合わせ、21ed2464 時点で未解消の Blocker/Major なし。m3・m4・n2・n3 は follow-up 可）
