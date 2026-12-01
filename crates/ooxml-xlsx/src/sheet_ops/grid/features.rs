@@ -3,7 +3,7 @@ use crate::formula::precedents::Env;
 use crate::formula::structural::{rewrite_range, rewrite_sqref};
 use crate::locations::{self, PartKind, Syntax};
 use crate::x14::{NS_X14, NS_XM};
-use ooxml_core::{Content, LensMut, SimpleType};
+use ooxml_core::{Content, LensMut, RawItem, SimpleType};
 
 const MC: &str = "http://schemas.openxmlformats.org/markup-compatibility/2006";
 
@@ -167,6 +167,7 @@ struct Planner<'a, 'b> {
     env: &'a Env,
     report: &'b mut StructuralEditReport,
     edits: Features,
+    chart_edits: Vec<(std::ops::Range<usize>, String)>,
     removed_cf_links: HashSet<String>,
 }
 
@@ -331,8 +332,12 @@ impl Planner<'_, '_> {
                 && matches!(row.syntax, Syntax::Formula | Syntax::Sqref)
             {
                 let before = node.text();
-                let result = self.value(node, row, None, &before, site)?;
-                remove_node |= self.apply_value(node, path, None, &before, result)?;
+                if row.id == 47 {
+                    self.chart_formula(node, &before)?;
+                } else {
+                    let result = self.value(node, row, None, &before, site)?;
+                    remove_node |= self.apply_value(node, path, None, &before, result)?;
+                }
             }
         }
         if !remove_node {
@@ -411,6 +416,32 @@ impl Planner<'_, '_> {
         Ok(remove_node)
     }
 
+    fn chart_formula(&mut self, node: &RawNode, before: &str) -> Result<()> {
+        let local = node.name().local();
+        let Some(after) = self
+            .ctx
+            .rewrite_formula(before, None, None, self.part, local, true)?
+        else {
+            return Ok(());
+        };
+        let refuse = || Error::UnrewritableReference {
+            part: self.part.into(),
+            location: local.into(),
+        };
+        if node.elements().next().is_some() {
+            return Err(refuse());
+        }
+        record(self.report, self.part, local.into(), before, &after);
+        let mut replacement = after;
+        for child in node.children() {
+            if let RawItem::Text(text) = child {
+                let span = text.span().ok_or_else(refuse)?;
+                self.chart_edits.push((span, std::mem::take(&mut replacement)));
+            }
+        }
+        Ok(())
+    }
+
     fn apply_value(
         &mut self,
         node: &RawNode,
@@ -459,7 +490,7 @@ impl Planner<'_, '_> {
             if after == before {
                 return Ok(Rewrite::Keep);
             }
-            if matches!(row.id, 30 | 42 | 46 | 47 | 48 | 55 | 56 | 70) {
+            if matches!(row.id, 30 | 42 | 46 | 48 | 55 | 56 | 70) {
                 return Err(self.blocked(local));
             }
             if row.id == 21 && after.contains("#REF!") && !before.contains("#REF!") {
@@ -818,6 +849,7 @@ pub(super) fn plan(
         env,
         report,
         edits: Features::default(),
+        chart_edits: Vec::new(),
         removed_cf_links: HashSet::new(),
     };
     if sheet == ctx.edited {
@@ -905,13 +937,25 @@ pub(super) fn objects(
         {
             continue;
         }
-        let doc = match wb.pkg.xml_part(&name) {
+        let chart_doc;
+        let parsed = if chart {
+            // Charts inserted or rewritten in this session have staged bytes.
+            // Parse the current part so successive grid edits see the last rewrite.
+            chart_doc = wb
+                .pkg
+                .read_part(&name)
+                .and_then(|bytes| XmlDocument::parse_with(&bytes, &wb.pkg.parse_options()));
+            chart_doc.as_ref().map_err(ToString::to_string)
+        } else {
+            wb.pkg.xml_part(&name).map_err(|error| error.to_string())
+        };
+        let doc = match parsed {
             Ok(doc) => doc,
             Err(_) if !own && kind == PartKind::Vml => continue,
-            Err(error) => {
+            Err(reason) => {
                 return Err(Error::PartNotEditable {
                     part: name,
-                    reason: error.to_string(),
+                    reason,
                 });
             }
         };
@@ -928,6 +972,7 @@ pub(super) fn objects(
             env: &wb.env,
             report,
             edits: Features::default(),
+            chart_edits: Vec::new(),
             removed_cf_links: HashSet::new(),
         };
         planner.scan(
@@ -936,7 +981,20 @@ pub(super) fn objects(
             &mut Vec::new(),
             Site::default(),
         )?;
-        if !planner.edits.is_empty() {
+        if !planner.chart_edits.is_empty() {
+            let source = doc.source();
+            let mut edits = planner.chart_edits;
+            edits.sort_by_key(|(span, _)| span.start);
+            let mut output = String::with_capacity(source.len());
+            let mut previous_end = 0;
+            for (span, replacement) in edits {
+                output.push_str(&source[previous_end..span.start]);
+                output.push_str(&quick_xml::escape::partial_escape(replacement).replace('\r', "&#13;"));
+                previous_end = span.end;
+            }
+            output.push_str(&source[previous_end..]);
+            change.bytes.insert(name, output.into_bytes());
+        } else if !planner.edits.is_empty() {
             planner.edits.rewrite(change.doc(&mut wb.pkg, &name)?)?;
         }
     }
