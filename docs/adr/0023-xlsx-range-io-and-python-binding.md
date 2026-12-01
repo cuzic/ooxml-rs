@@ -1330,6 +1330,42 @@ read it beyond its letter, the decision is recorded here; the PR bodies and
 - `NameInUse.cell()` is `None` (its field is `Sheet!A1` / `defined name X`, not an A1
   reference).
 
+### U2 — workbook-scoped writes
+
+- `Workbook::worksheet_ref` resolves `SheetRef` with the existing
+  worksheet name and index rules. `Workbook::write_cells` and
+  `Workbook::write_cells_with_styles` resolve the target once, then use the
+  corresponding worksheet batch.
+- `DateKind` is exposed for typed writes. `CellWrite` is non-exhaustive.
+  `DateTime` and `Duration` preserve a matching number format and otherwise replace only that format. The
+  style base follows ADR-0024's note on s-less cells. An explicit style
+  slot in `write_cells_with_styles` supplies the requested style index.
+- `DateTime(_, Elapsed)` and non-finite or negative durations return
+  `InvalidArgument` with the cell address. Unrepresentable dates return
+  `DateOutOfRange`. Workbook sheet resolution returns `NoSuchSheet` for a
+  missing or ambiguous reference and `NotAWorksheet` for other sheet kinds.
+- Journal single-cell calls support `IsoDate`, kind-specific `DateTime`,
+  and `Duration`. Caller-supplied formula caches remain `Unsupported`
+  per ADR-0024's J1a owner decision.
+
+Issue #209 open-question decisions:
+
+- Test the last representable day in each date system: serial 2,958,465
+  in 1900 and 2,957,003 in 1904. The civil date corresponding to serial
+  2,958,465 in the 1904 system is refused with `DateOutOfRange`.
+- Keep `is_date_format`. AM/PM and A/P modify time tokens in a custom
+  format. On their own, both give `DateKind` of `None`. The legacy
+  classifier recognizes the M in AM/PM, so a format with AM/PM as its
+  sole temporal evidence is an exception to the §5.2 equivalence.
+- Issue #209's protected-sheet refusal case was withdrawn. Workbook batches
+  delegate to the existing worksheet batch, which allows value writes on
+  protected sheets. Oracle 2's protected-sheet case applies to paths with an
+  existing protection guard.
+- For locale-dependent built-ins, use the ja-JP column of ECMA-376 Part 1
+  §18.8.30. IDs 34, 35, 52, 53, 55, and 56 are Date in this column.
+  In zh-TW and zh-CN, IDs 34, 35, 55, and 56 are Time. In zh-TW,
+  IDs 52 and 53 are also Time.
+
 ### U6 — defined names (#172)
 
 - `SheetRef` (§2) landed here, ahead of U2, for the `scope` argument; `worksheet_ref` did

@@ -9,7 +9,9 @@ use crate::index::{Located, SheetIndex, located_cell, sheet_data};
 use crate::error::{Error, Result};
 use crate::escape;
 use crate::reference::{CellIndex, CellRange};
+use crate::registry::styles::StyleRequest;
 use crate::workbook::Workbook;
+use crate::{DateKind, ExcelDateTime};
 
 /// A worksheet of a [`Workbook`], borrowed from it mutably: an edit can
 /// reach other sheets, `workbook.xml` and the package (ADR-0003 §6).
@@ -831,6 +833,7 @@ pub(crate) fn format_number(v: f64) -> String {
 
 /// One cell of a [`Worksheet::write_cells`] batch.
 #[derive(Clone, Copy, Debug, PartialEq)]
+#[non_exhaustive]
 pub enum CellWrite<'a> {
     /// As [`CellMut::set_number`].
     Number(f64),
@@ -838,6 +841,16 @@ pub enum CellWrite<'a> {
     String(&'a str),
     /// As [`CellMut::set_iso_date`].
     IsoDate(&'a str),
+    /// Writes a serial in the workbook's date system. Preserves a matching
+    /// number format, or selects built-in 14 (date), 21 (time), or 22 (both).
+    /// [`CellMut::set_datetime`] preserves any date or time format.
+    /// Errors: [`Error::DateOutOfRange`] and [`Error::InvalidArgument`] for
+    /// [`DateKind::Elapsed`].
+    DateTime(ExcelDateTime, DateKind),
+    /// Writes a finite, nonnegative duration in days. Preserves an elapsed
+    /// format, or selects built-in 46. Invalid durations return
+    /// [`Error::InvalidArgument`].
+    Duration(f64),
     /// As [`CellMut::set_error`].
     Error(&'a str),
     /// As [`CellMut::set_bool`].
@@ -898,16 +911,29 @@ impl<'wb> Worksheet<'wb> {
     }
 
     /// Writes cell contents together with optional explicit style indexes.
+    /// A `Some` slot uses that style, and a `None` slot uses the value's
+    /// usual style rules.
     pub fn write_cells_with_styles(
         &mut self, writes: &[(CellIndex, CellWrite<'_>)], styles: &[Option<u32>],
     ) -> Result<()> {
         if writes.len() != styles.len() {
             return Err(Error::invalid_argument(None, "expected one style slot per cell write".into()));
         }
+        let was_active = self.wb.registries.strings.is_some();
+        let result = self.write_cells_with_styles_inner(writes, styles);
+        self.wb.forget_activation_on_error(was_active, &result);
+        result
+    }
+
+    fn write_cells_with_styles_inner(
+        &mut self, writes: &[(CellIndex, CellWrite<'_>)], styles: &[Option<u32>],
+    ) -> Result<()> {
         self.wb.check_editable()?;
         let mut ops = self.prepare_cell_writes(writes)?;
         for ((_, _, _, extra), style) in ops.iter_mut().zip(styles) {
-            extra.style = style.map(crate::registry::styles::StyleRequest::Index);
+            if let Some(index) = style {
+                extra.style = Some(StyleRequest::Index(*index));
+            }
         }
         self.wb.write_with_headers(ops)
     }
@@ -938,6 +964,25 @@ impl Workbook {
                     return Err(Error::InvalidNumber(v));
                 }
                 (CellOp::Number(format_number(v)), Default::default())
+            }
+            CellWrite::DateTime(value, kind) => {
+                if kind == DateKind::Elapsed {
+                    return Err(Error::invalid_argument(Some(at.to_string()), "use Duration for elapsed time".into()));
+                }
+                let serial = value.serial(self.date1904()?).ok_or(Error::DateOutOfRange)?;
+                (CellOp::Number(format_number(serial)), Extra {
+                    style: Some(StyleRequest::EnsureDate(Some(kind))),
+                    ..Extra::default()
+                })
+            }
+            CellWrite::Duration(days) => {
+                if !days.is_finite() || days < 0.0 {
+                    return Err(Error::invalid_argument(Some(at.to_string()), "duration must be finite and nonnegative".into()));
+                }
+                (CellOp::Number(format_number(days)), Extra {
+                    style: Some(StyleRequest::EnsureDate(Some(DateKind::Elapsed))),
+                    ..Extra::default()
+                })
             }
             CellWrite::String(s) => self.plan_string_write(s)?,
             CellWrite::Formula(t) => (
