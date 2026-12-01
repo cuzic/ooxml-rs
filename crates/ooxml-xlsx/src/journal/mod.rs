@@ -30,8 +30,9 @@ use std::sync::Arc;
 
 use ids::{AxisVec, ColId, Epoch, IdCounter, RowId, SheetId};
 use op::{
-    Api, CellCall, Field, Key, LoggedOp, Op, OpInput, OpKind, Origin, WriteValue, apply_seq,
-    cell_write, col_prop, fields, plan_call, row_prop, writes_content,
+    Api, BarrierCall, CellCall, Field, IdRange, Key, LoggedOp, Op, OpInput, OpKind, Origin,
+    RangeSpec, WriteValue, apply_seq, cell_write, col_prop, fields, parse_ranges, plan_call,
+    row_prop, writes_content,
 };
 use replay::Mark;
 use state::{CellState, PContent, p_content, state_of};
@@ -120,6 +121,9 @@ pub(crate) struct Journal {
     fail_restore_once: Option<bool>,
     #[cfg(test)]
     drop_fresh_once: bool,
+    /// Hand mutants of the barrier ops (`tests/barrier.rs`).
+    #[cfg(test)]
+    barrier_mutant: Option<tests::barrier::BarrierMutant>,
     /// Test hooks (`commit.rs`).
     #[cfg(all(test, feature = "fault-injection"))]
     save_fault: Option<(commit::SaveStep, bool)>,
@@ -205,6 +209,8 @@ impl Journal {
             fail_restore_once: None,
             #[cfg(test)]
             drop_fresh_once: false,
+            #[cfg(test)]
+            barrier_mutant: None,
             #[cfg(all(test, feature = "fault-injection"))]
             save_fault: None,
             #[cfg(test)]
@@ -380,10 +386,15 @@ impl Journal {
     }
 
     fn accept_inner(&mut self, input: &OpInput, seq: u64) -> std::result::Result<Accepted, JournalError> {
-        if let Err(e) = self.shadow.worksheet_by_index(input.sheet).map(drop) {
+        let workbook_scoped =
+            matches!(&input.kind, OpKind::Barrier { call, .. } if call.workbook_scoped());
+        if !workbook_scoped
+            && let Err(e) = self.shadow.worksheet_by_index(input.sheet).map(drop)
+        {
             return Err(JournalError::Op(e));
         }
         match &input.kind {
+            OpKind::Barrier { range, call } => self.accept_barrier(input, range.as_deref(), call, seq),
             // row/column properties target no cell (§4.4) and R1 never
             // skips them: no plan, the sequential call directly, as before C1
             OpKind::Row { .. } | OpKind::Cols { .. } => {
@@ -687,6 +698,8 @@ impl Journal {
                     });
                 }
             }
+            // a barrier op's key is its seq, pushed by `accept_barrier`
+            Op::Barrier { .. } => {}
             Op::Row { sheet, id, call } => out.push(Key::Row {
                 sheet: *sheet,
                 id: *id,
@@ -716,6 +729,184 @@ impl Journal {
             }
         }
         out
+    }
+
+    /// The ranges of `text` anchored by corner ids (§5.4); the text only
+    /// when it does not parse as ranges.
+    fn range_spec(&self, sheet: SheetId, text: &str) -> RangeSpec {
+        let (rows, cols) = (&self.rows[&sheet], &self.cols[&sheet]);
+        let ranges = parse_ranges(text).map(|v| {
+            v.iter()
+                .map(|r| IdRange {
+                    first: (rows.id_at(r.first.row), cols.id_at(r.first.col)),
+                    last: (rows.id_at(r.last.row), cols.id_at(r.last.col)),
+                })
+                .collect()
+        });
+        RangeSpec {
+            text: text.to_owned(),
+            ranges,
+        }
+    }
+
+    /// A logged range back in today's coordinates (§3.2, §5.4): the text as
+    /// given while its corners still read as parsed, else the ranges as they
+    /// stand now.
+    pub(super) fn range_text(&self, sheet: SheetId, spec: &RangeSpec) -> std::result::Result<String, Error> {
+        let dead = || Error::Malformed("dead id".into());
+        let Some(ranges) = &spec.ranges else {
+            return Ok(spec.text.clone());
+        };
+        let (rows, cols) = (
+            self.rows.get(&sheet).ok_or_else(dead)?,
+            self.cols.get(&sheet).ok_or_else(dead)?,
+        );
+        let corner = |(r, c): (RowId, ColId)| -> std::result::Result<CellIndex, Error> {
+            Ok(CellIndex {
+                row: rows.index_of(r).ok_or_else(dead)?,
+                col: cols.index_of(c).ok_or_else(dead)?,
+            })
+        };
+        let mut now = Vec::with_capacity(ranges.len());
+        for r in ranges {
+            now.push(crate::CellRange {
+                first: corner(r.first)?,
+                last: corner(r.last)?,
+            });
+        }
+        #[cfg(test)]
+        let keep_text = self.barrier_mutant != Some(tests::barrier::BarrierMutant::ReplayCanonical);
+        #[cfg(not(test))]
+        let keep_text = true;
+        if keep_text && parse_ranges(&spec.text).as_deref() == Some(now.as_slice()) {
+            return Ok(spec.text.clone());
+        }
+        Ok(now.iter().map(ToString::to_string).collect::<Vec<_>>().join(" "))
+    }
+
+    /// The cells a barrier call writes through the cell plan, read before it
+    /// runs (§4.4 "targets"): a hyperlink's anchor when it has `text`, and the
+    /// hidden cells `merge_clearing` clears. `Err` if they cannot be read.
+    fn barrier_targets(
+        &mut self,
+        sheet: usize,
+        range: Option<&str>,
+        call: &BarrierCall,
+    ) -> Result<Vec<CellIndex>> {
+        let parsed = || range.and_then(|t| crate::CellRange::parse(t).ok());
+        match call {
+            BarrierCall::SetHyperlink(_, opts) if opts.text.is_some() => {
+                #[cfg(test)]
+                if self.barrier_mutant == Some(tests::barrier::BarrierMutant::LinkTargetLast) {
+                    return Ok(parsed().map(|r| r.last).into_iter().collect());
+                }
+                Ok(parsed().map(|r| r.first).into_iter().collect())
+            }
+            BarrierCall::MergeClearing => match parsed() {
+                Some(r) => Ok(self
+                    .shadow
+                    .filled_cells(sheet, &r)?
+                    .into_iter()
+                    .filter(|&c| c != r.first)
+                    .collect()),
+                None => Ok(Vec::new()),
+            },
+            _ => Ok(Vec::new()),
+        }
+    }
+
+    /// A barrier op: its targets take snapshots first (so R2 sees them), then
+    /// its one sequential call runs; nothing is skipped (R1 never judges a
+    /// barrier op) and nothing but the cells it writes is restored (§4.1). A
+    /// refusal leaves the Journal as it was.
+    fn accept_barrier(
+        &mut self,
+        input: &OpInput,
+        range: Option<&str>,
+        call: &BarrierCall,
+        seq: u64,
+    ) -> std::result::Result<Accepted, JournalError> {
+        let cells = self.barrier_targets(input.sheet, range, call);
+        let targets_read = cells.is_ok();
+        #[allow(unused_mut)]
+        let mut cells = cells.unwrap_or_default();
+        #[cfg(test)]
+        match self.barrier_mutant {
+            // no target at all: nothing is snapshotted, tracked or restored
+            Some(tests::barrier::BarrierMutant::NoTargets) => cells.clear(),
+            // a merge_clearing that forgets the first hidden cell
+            Some(tests::barrier::BarrierMutant::DropFirstHidden) if !cells.is_empty() => {
+                cells.remove(0);
+            }
+            _ => {}
+        }
+        let mut fresh: Vec<(CellKey, Tracked)> = Vec::new();
+        let mut snapshot_ok = targets_read;
+        for &at in &cells {
+            let key = self.cell_key(input.sheet, at);
+            if self.tracked.contains_key(&key) || fresh.iter().any(|(k, _)| *k == key) {
+                continue;
+            }
+            let tracked = self
+                .shadow
+                .snapshot_cell(input.sheet, at)
+                .and_then(|snap| {
+                    let state = state_of(&mut self.shadow, input.sheet, at, snap.node())?;
+                    let base_p = p_content(&self.shadow, input.sheet, at, &state);
+                    Ok(Tracked {
+                        snap,
+                        state,
+                        differs: false,
+                        base_p,
+                        content_seq: None,
+                        style_seqs: Vec::new(),
+                    })
+                });
+            match tracked {
+                Ok(t) => fresh.push((key, t)),
+                Err(_) => {
+                    snapshot_ok = false;
+                    fresh.clear();
+                    break;
+                }
+            }
+        }
+        if let Err(e) = apply_seq(&mut self.shadow, input) {
+            if self.shadow.check_poisoned().is_err() {
+                return Err(JournalError::Internal { seq, source: e });
+            }
+            return Err(JournalError::Op(e));
+        }
+        if !snapshot_ok {
+            // the sequential call needed the index its targets were read
+            // through, so it cannot have been accepted
+            return Err(JournalError::Internal {
+                seq,
+                source: Error::Malformed("a barrier op was accepted, its targets unread".into()),
+            });
+        }
+        self.tracked.extend(fresh);
+        let op = self.op_of(input).map_err(|source| JournalError::Internal { seq, source })?;
+        #[cfg(test)]
+        let keyed = self.barrier_mutant != Some(tests::barrier::BarrierMutant::NoKey);
+        #[cfg(not(test))]
+        let keyed = true;
+        if keyed {
+            self.keys.entry(Key::Barrier(seq)).or_default().push(seq);
+        }
+        Ok(Accepted {
+            op,
+            targets: cells
+                .into_iter()
+                .map(|at| Target { at, named: true })
+                .collect(),
+            snapshot_failed: false,
+            applied: true,
+            // R3 (c) concerns style writes of the keyed cell calls only; a
+            // barrier's targets are content seeds (`r2`: content written,
+            // named), never style seeds
+            style_sensitive: false,
+        })
     }
 
     /// The serialized sheet part (`None` if it cannot be read), to tell
@@ -823,8 +1014,24 @@ impl Journal {
     /// `Ok`): a refused out-of-range op never reaches the id vectors, and
     /// an R1 skip reads them with no apply at all.
     fn op_of(&mut self, input: &OpInput) -> Result<Op> {
+        // a workbook-scoped barrier call (`add_differential_format`) ignores
+        // the sheet index, as the sequential call does: it may be out of range
+        if let OpKind::Barrier { call, .. } = &input.kind
+            && call.workbook_scoped()
+        {
+            return Ok(Op::Barrier {
+                sheet: None,
+                range: None,
+                call: call.clone(),
+            });
+        }
         let sheet = self.sheets[input.sheet];
         Ok(match &input.kind {
+            OpKind::Barrier { range, call } => Op::Barrier {
+                sheet: Some(sheet),
+                range: range.as_deref().map(|t| self.range_spec(sheet, t)),
+                call: call.clone(),
+            },
             OpKind::Cell { at, call } => {
                 let k = self.cell_key(input.sheet, *at);
                 Op::Cell {
