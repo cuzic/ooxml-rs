@@ -4378,7 +4378,7 @@ try {
       const bytes = patch(links, {
         'xl/worksheets/sheet1.xml': () => '<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">' +
           '<sheetData>' + rows + '</sheetData><hyperlinks><hyperlink ref="B1" location="H!A1"/>' +
-          '<hyperlink ref="D2" location="H!C1"/></hyperlinks></worksheet>',
+          '<hyperlink ref="D2" location="H!A1"/><hyperlink ref="D2" location="H!C1"/></hyperlinks></worksheet>',
       });
       for (const dense of [false, true]) {
         for (const options of [{}, { sheetRows: 1 }, { sheetStubs: true }]) {
