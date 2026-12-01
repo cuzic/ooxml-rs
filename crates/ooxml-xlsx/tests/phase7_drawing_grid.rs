@@ -194,3 +194,30 @@ fn drawing_at_grid_limit_cannot_be_shifted_off_sheet() {
     std::assert_matches!(sheet.insert_cols(6, 1), Err(Error::ShiftOffSheet { .. }));
     assert_eq!(wb.to_bytes().unwrap(), before);
 }
+
+#[test]
+fn absolute_anchors_keep_drawing_bytes_in_both_axes() {
+    let native = concat!(
+        "<xdr:absoluteAnchor><xdr:pos x='212' y='463'/><xdr:ext cx='2420' cy='1710'/>",
+        "<xdr:sp><xdr:nvSpPr><xdr:cNvPr id='2' name='Pinned'/><xdr:cNvSpPr/>",
+        "</xdr:nvSpPr><xdr:spPr/></xdr:sp><xdr:clientData/></xdr:absoluteAnchor>",
+    );
+    let padded = anchor(" editAs=' &#x9;absolute&#xA; '", 1, FROM, TO) + native;
+    for anchors in [native, &padded] {
+        let before = book(anchors, false);
+        let original = text(&before, DRAWING);
+        let mut wb = Workbook::from_bytes(before.clone()).unwrap();
+        let mut sheet = wb.worksheet_mut("Data").unwrap();
+        for result in [
+            sheet.insert_rows(1, 1),
+            sheet.insert_cols(2, 1),
+            sheet.delete_rows(1, 5),
+            sheet.delete_cols(2, 5),
+        ] {
+            assert!(result.unwrap().rewritten.iter().all(|item| item.part != DRAWING));
+        }
+        let after = wb.to_bytes().unwrap();
+        assert_l1_except(&before, &after, &[DATA]);
+        assert_eq!(text(&after, DRAWING), original);
+    }
+}

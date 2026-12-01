@@ -1889,7 +1889,9 @@ coordinate and offset values in the drawing part.
 
 The same grid plan stages the changed drawing and worksheets. Wrapped and
 shared drawings, one-cell anchors, and VML keep the existing refusal policy.
-Absolute anchors remain unchanged.
+Absolute anchors remain unchanged. For direct standard two-cell anchors,
+absolute mode also accepts surrounding XML whitespace under `ST_EditAs`'s
+`xsd:token` rule while preserving the original attribute spelling.
 
 ### P7b implementation note — standard chart references
 
