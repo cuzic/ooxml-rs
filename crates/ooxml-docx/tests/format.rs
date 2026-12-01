@@ -615,3 +615,73 @@ fn property_creation_refuses_same_slot_alternate_content() {
     let mut doc = open(&format!("<w:p><w:r><w:rPr>{}</w:rPr><w:t>anchor</w:t></w:r></w:p>", ac("<w:b/>")));
     assert_matches!(refused(&mut doc, |d| d.format_run(r(0, 0), &bold())), Error::Core(CoreError::UnresolvedSibling(_)));
 }
+
+fn alternate_content(choice: &str, fallback: &str) -> String {
+    format!(
+        r#"<mc:AlternateContent xmlns:mc="{}"><mc:Choice Requires="w">{choice}</mc:Choice><mc:Fallback>{fallback}</mc:Fallback></mc:AlternateContent>"#,
+        ooxml_core::name::MC_NS
+    )
+}
+
+#[test]
+fn drawing_runs_accept_direct_formatting_without_changing_the_drawing() {
+    use ooxml_core::name::MC_ALTERNATE_CONTENT;
+
+    for stem in ["sdk-complex2010", "poi-shapes-with-text"] {
+        let mut doc = Document::from_bytes(fixture(stem)).unwrap();
+        if stem == "sdk-complex2010" {
+            doc.enable_update_fields_on_open().unwrap();
+        }
+        let before = doc.to_bytes().unwrap();
+        let at = doc.paragraphs().flat_map(|p| p.runs().collect::<Vec<_>>())
+            .find(|run| run.raw().elements().any(|e| e.is(MC_ALTERNATE_CONTENT)))
+            .unwrap_or_else(|| panic!("{stem}: missing drawing run")).run_ref();
+
+        doc.format_run(at, &bold()).unwrap_or_else(|e| panic!("{stem}: {e}"));
+        let after = doc.to_bytes().unwrap();
+        let reopened = Document::from_bytes(after.clone()).unwrap();
+        let main = reopened.main_part_name();
+        let node = reopened.run_at(at).unwrap().raw();
+        let bold = node.elements().find(|n| n.is(wml::RunProperties::QNAME)).unwrap()
+            .elements().find(|n| n.is(wml::Bold::QNAME)).unwrap();
+        let span = bold.span().unwrap();
+        let mut xml = part(&after, main);
+        assert_eq!(&xml[span.start..span.end()], b"<w:b/>", "{stem}");
+        xml.drain(span.start..span.end());
+        assert_eq!(xml, part(&before, main), "{stem}");
+        let unaffected = |bytes: &[u8]| entries(bytes).into_iter().filter(|entry| entry.0 != main).collect::<Vec<_>>();
+        assert_eq!(unaffected(&before), unaffected(&after), "{stem}");
+    }
+}
+
+#[test]
+fn new_properties_can_be_inserted_next_to_alternate_content() {
+    let drawing = alternate_content("<w:drawing/>", "<w:pict/>");
+    let other_run_prop = alternate_content("<w:i/>", "<w:i/>");
+    let other_para_prop = alternate_content("<w:keepLines/>", "<w:keepLines/>");
+    let body = format!("<w:p><w:pPr>{other_para_prop}</w:pPr><w:r>{drawing}</w:r><w:r><w:rPr>{other_run_prop}</w:rPr><w:t>text</w:t></w:r></w:p>");
+    let mut doc = open(&body);
+    doc.format_run(r(0, 0), &bold()).unwrap();
+    doc.format_run(r(0, 1), &bold()).unwrap();
+    let para = ParagraphFormat { keep_next: Prop::Set(true), ..ParagraphFormat::default() };
+    doc.format_paragraph(p(0), &para).unwrap();
+
+    let actual = body_of(&doc);
+    assert!(actual.contains(&format!("<w:r><w:rPr><w:b/></w:rPr>{drawing}</w:r>")), "{actual}");
+    assert_eq!(actual.replace("<w:rPr><w:b/></w:rPr>", "").replace("<w:b/>", "").replace("<w:keepNext/>", ""), body);
+    let reopened = Document::from_bytes(doc.to_bytes().unwrap()).unwrap();
+    assert_eq!(body_of(&reopened), actual);
+}
+
+#[test]
+fn property_changes_refuse_a_value_supplied_by_any_branch() {
+    let bold_branch = alternate_content("<w:i/>", "<w:b w:val=\"0\"/>");
+    let spacing_branch = alternate_content("<w:spacing w:before=\"40\"/>", "<w:spacing w:before=\"50\"/>");
+    let mut doc = open(&format!("<w:p><w:pPr>{spacing_branch}</w:pPr><w:r><w:rPr>{bold_branch}</w:rPr><w:t>text</w:t></w:r></w:p>"));
+    for prop in [Prop::Clear, Prop::Set(true)] {
+        let run = RunFormat { bold: prop, ..RunFormat::default() };
+        assert_matches!(refused(&mut doc, |d| d.format_run(r(0, 0), &run)), Error::Core(CoreError::UnresolvedSibling(q)) if q == wml::RunProperties::QNAME);
+    }
+    let para = ParagraphFormat { space_before: Prop::Clear, ..ParagraphFormat::default() };
+    assert_matches!(refused(&mut doc, |d| d.format_paragraph(p(0), &para)), Error::Core(CoreError::UnresolvedSibling(q)) if q == wml::ParagraphProperties::QNAME);
+}

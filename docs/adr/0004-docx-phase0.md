@@ -871,3 +871,11 @@ return `InsideRevision` for a run carrying `rPrChange`, for a run in a
 paragraph carrying `pPrChange` or a paragraph-mark revision, and for a
 run inside an active move or custom XML revision range. These refusals
 leave the package byte-identical.
+
+### Post-acceptance note (ADR-0020 U3)
+
+A1 now uses the core rank rule when `append_paragraph` inserts a body
+paragraph. A rankable `mc:AlternateContent` sibling (as in
+`sdk-HelloO14.docx`) permits the append and keeps its original bytes.
+Unresolved placements and the positional checks for moving a section break
+still apply. Run text restrictions, including R4, are unchanged.

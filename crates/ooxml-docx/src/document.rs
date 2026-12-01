@@ -641,8 +641,8 @@ impl Document {
     /// Errors, before any change: [`Self::write_gate_for`]
     /// ([`Operation::Append`]), [`Error::InvalidXmlChar`],
     /// [`Error::NoBody`], [`Error::InsideField`] (the body ends inside an
-    /// unterminated field), A1 `Core(UnresolvedSibling)` (the body has an
-    /// `mc:AlternateContent` child), A2 [`Error::SectionBreakAtEnd`] only
+    /// unterminated field), `Core(UnresolvedSibling)` (the body
+    /// has unresolved child placement), A2 [`Error::SectionBreakAtEnd`] only
     /// when the body ends with a paragraph carrying `w:pPr/w:sectPr` inside a
     /// table or content control. Since Phase2 (ADR-0011 §6), when that
     /// paragraph is a body child, its `w:sectPr` moves to the new paragraph
@@ -656,13 +656,6 @@ impl Document {
         let b = index.body.ok_or(Error::NoBody)?;
         if index.open_fields_at_end > 0 {
             return Err(Error::InsideField);
-        }
-        // The format-level lift is scheduled for ADR-0020 U3.
-        let root = self.story_root_node(StoryIndex::MAIN);
-        if root.children()[b].as_element().is_some_and(|body| {
-            body.elements().any(|node| node.is(ooxml_core::name::MC_ALTERNATE_CONTENT))
-        }) {
-            return Err(ooxml_core::Error::UnresolvedSibling(Body::QNAME).into());
         }
         if ends_with_section_break(self.story_root_node(StoryIndex::MAIN), index) {
             // Phase2 lifts A2 (ADR-0011 §6): the last section's sectPr moves to
