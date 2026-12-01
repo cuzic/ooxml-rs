@@ -399,33 +399,21 @@ function project(bytes, name, { sheetRows, dense, cellNF, cellText, cellDates, s
           stubs.add(row * 16384 + column);
         }
       }
-      for (const entry of links) {
-        const { s, e } = entry;
-        if (missingDimension) {
-          if (isSingleCellLink(entry) && (projectUnclippedLinkStubs || s.r <= rowLimit)) {
-            const coordinate = s.r * 16384 + s.c;
-            linkedCells.set(coordinate, entry);
-            stubs.add(coordinate);
-          }
-          continue;
+      if (missingDimension) {
+        for (const entry of links) {
+          if (!isSingleCellLink(entry) || (!projectUnclippedLinkStubs && entry.s.r > rowLimit)) continue;
+          const coordinate = entry.s.r * 16384 + entry.s.c;
+          linkedCells.set(coordinate, entry);
+          stubs.add(coordinate);
         }
-        if (!clipped) continue;
-        const firstColumn = Math.max(s.c, bounds?.s.c ?? 0);
-        const lastColumn = Math.min(e.c, bounds?.e.c ?? 16383);
-        if (firstColumn > lastColumn) continue;
-        const endRow = Math.min(e.r, lastRow);
-        for (let row = Math.max(s.r, bounds?.s.r ?? 0); row <= endRow; row++) {
-          for (let column = firstColumn; column <= lastColumn; column++) {
-            const coordinate = row * 16384 + column;
-            linkedCells.set(coordinate, entry);
-            stubs.add(coordinate);
-          }
-        }
+        if (linkBounds && nodim) linkBounds.s = { r: 0, c: 0 };
       }
-      if (linkBounds) {
-        if (nodim) linkBounds.s = { r: 0, c: 0 };
+      const expansionBounds = missingDimension ? linkBounds : bounds ?? (nodim
+        ? { s: { r: 0, c: 0 }, e: { r: 1048575, c: 16383 } } : undefined);
+      if (expansionBounds && links.length) {
+        const { s, e } = expansionBounds;
         const projected = XlsxDocument.project_range_link_cells(
-          Uint32Array.of(linkBounds.s.r, linkBounds.s.c, linkBounds.e.r, linkBounds.e.c),
+          Uint32Array.of(s.r, s.c, e.r, e.c),
           Uint32Array.from(links.flatMap(({ s, e }) => [s.r, s.c, e.r, e.c])),
           Math.min(sheetRows, 1048576),
         );
