@@ -234,38 +234,53 @@ fn inserts_sheet_data_before_wrapped_controls() {
     );
 }
 
-#[test]
-fn implicit_recalculation_refuses_direct_and_wrapped_calc_properties() {
-    use ooxml_xlsx::{CellRange, Result, Table};
-
+fn workbook_with_conflicting_calc_properties() -> Vec<u8> {
     let input = workbook_with_branch(r#"<calcPr calcMode="manual"/>"#, "</workbook>");
     let xml = String::from_utf8(part(&input, WORKBOOK)).unwrap();
     let xml = xml.replace("<mc:AlternateContent", "<calcPr/><mc:AlternateContent");
     let input = with_part(input, WORKBOOK, xml);
     let sheet = format!(
-        r#"<worksheet xmlns="{SML}"><sheetData><row r="1"><c r="A1"><v>1</v></c><c r="B1"><f>INDIRECT("A1")</f><v>1</v></c></row></sheetData></worksheet>"#
+        r#"<worksheet xmlns="{SML}"><sheetData><row r="1"><c r="A1"><v>1</v></c><c r="B1" t="str"><f>CELL("address",A1)</f><v>$A$1</v></c></row></sheetData></worksheet>"#
     );
-    let input = with_part(input, SHEET, sheet);
+    with_part(input, SHEET, sheet)
+}
 
-    // The direct cell path and the table path that stages a RegistryPlan
-    // both request recalculation, and neither may edit the direct calcPr.
-    type Edit = fn(&mut Workbook) -> Result<()>;
-    let edits: [Edit; 3] = [
-        |book| book.worksheet()?.cell_mut(0, 0)?.set_number(2.0),
-        |book| book.worksheet()?.cell_mut(0, 0)?.set_formula("1+2"),
-        |book| {
-            book.worksheet()?
-                .add_table(Table::new(CellRange::parse("D1:D2")?).name("Sales"))
-                .map(drop)
-        },
-    ];
-    for edit in edits {
-        let mut workbook = Workbook::from_bytes(input.clone()).unwrap();
-        let before = workbook.to_bytes().unwrap();
-        std::assert_matches!(
-            edit(&mut workbook),
-            Err(Error::Core(ooxml_core::Error::UnresolvedSibling(_)))
-        );
-        assert_eq!(workbook.to_bytes().unwrap(), before);
-    }
+fn assert_conflicting_calculation_refused(
+    edit: impl FnOnce(&mut Workbook) -> ooxml_xlsx::Result<()>,
+) {
+    let input = workbook_with_conflicting_calc_properties();
+    let mut workbook = Workbook::from_bytes(input).unwrap();
+    let before = workbook.to_bytes().unwrap();
+    std::assert_matches!(
+        edit(&mut workbook),
+        Err(Error::Core(ooxml_core::Error::UnresolvedSibling(_)))
+    );
+    assert_eq!(workbook.to_bytes().unwrap(), before);
+}
+
+#[test]
+fn implicit_recalculation_refuses_direct_and_wrapped_calc_properties() {
+    use ooxml_xlsx::{CellRange, Table};
+
+    assert_conflicting_calculation_refused(|book| {
+        book.worksheet()?.cell_mut(0, 0)?.set_number(2.0)
+    });
+    assert_conflicting_calculation_refused(|book| {
+        book.worksheet()?.cell_mut(0, 0)?.set_formula("1+2")
+    });
+    assert_conflicting_calculation_refused(|book| {
+        book.worksheet()?
+            .add_table(Table::new(CellRange::parse("D1:D2")?).name("Sales"))
+            .map(drop)
+    });
+}
+
+#[test]
+fn row_insertion_refuses_direct_and_wrapped_calc_properties() {
+    assert_conflicting_calculation_refused(|book| book.worksheet()?.insert_rows(0, 1).map(drop));
+}
+
+#[test]
+fn sheet_rename_refuses_direct_and_wrapped_calc_properties() {
+    assert_conflicting_calculation_refused(|book| book.rename_sheet("Sheet1", "Report").map(drop));
 }
