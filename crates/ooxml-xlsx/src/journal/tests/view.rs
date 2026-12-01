@@ -42,14 +42,14 @@ fn view_law_echoes_the_input_until_the_key_is_written_again() {
     let mut j = open(&oracle());
     let q1 = put(&mut j, num("A2", 7.0));
     let key = k(&j, "A2", Field::Content);
-    assert_eq!(j.echo_seq(&key), Some(q1));
-    assert_matches!(j.echo(&key), Some(Echo::Cell(CellCall::Number(v))) if *v == 7.0);
+    assert_eq!(j.echo_seq(&key).unwrap(), Some(q1));
+    assert_matches!(j.echo(&key).unwrap(), Some(Echo::Cell(CellCall::Number(v))) if *v == 7.0);
     // a second write ends the first echo and echoes itself
     let q2 = put(&mut j, c1("A2", CellCall::String("hi".into())));
-    assert_eq!(j.echo_seq(&key), Some(q2));
-    assert_matches!(j.echo(&key), Some(Echo::Cell(CellCall::String(s))) if s == "hi");
+    assert_eq!(j.echo_seq(&key).unwrap(), Some(q2));
+    assert_matches!(j.echo(&key).unwrap(), Some(Echo::Cell(CellCall::String(s))) if s == "hi");
     // a key never written has no echo
-    assert_eq!(j.echo_seq(&k(&j, "B2", Field::Content)), None);
+    assert_eq!(j.echo_seq(&k(&j, "B2", Field::Content)).unwrap(), None);
 }
 
 #[test]
@@ -63,11 +63,11 @@ fn write_cells_echoes_its_item_for_the_cell() {
         ]),
     );
     assert_matches!(
-        j.echo(&k(&j, "A2", Field::Content)),
+        j.echo(&k(&j, "A2", Field::Content)).unwrap(),
         Some(Echo::Write(WriteValue::Number(v))) if *v == 5.0
     );
     assert_matches!(
-        j.echo(&k(&j, "B3", Field::Content)),
+        j.echo(&k(&j, "B3", Field::Content)).unwrap(),
         Some(Echo::Write(WriteValue::String(s))) if s == "x"
     );
 }
@@ -78,14 +78,14 @@ fn an_op_r1_skipped_still_echoes() {
     let q = put(&mut j, num("A1", 1.0)); // the Base value: a no-op
     assert!(!j.log().last().unwrap().applied);
     let key = k(&j, "A1", Field::Content);
-    assert_eq!(j.echo_seq(&key), Some(q));
-    assert_matches!(j.echo(&key), Some(Echo::Cell(CellCall::Number(v))) if *v == 1.0);
+    assert_eq!(j.echo_seq(&key).unwrap(), Some(q));
+    assert_matches!(j.echo(&key).unwrap(), Some(Echo::Cell(CellCall::Number(v))) if *v == 1.0);
     // and it ends the echo of an earlier write
     let q2 = put(&mut j, num("A1", 4.0));
     let q3 = put(&mut j, num("A1", 4.0));
     assert!(!j.log().last().unwrap().applied);
     assert_ne!(q2, q3);
-    assert_eq!(j.echo_seq(&key), Some(q3));
+    assert_eq!(j.echo_seq(&key).unwrap(), Some(q3));
 }
 
 // ---- per group (F3) ----
@@ -97,24 +97,24 @@ fn per_group_scenario(per_cell: bool) {
     let font = put(&mut j, c1("A2", CellCall::Font(italic())));
     let fill = put(&mut j, c1("A2", CellCall::Fill(red())));
     // a style patch never ends a value echo; set_fill never ends a font echo
-    assert_eq!(j.echo_seq(&k(&j, "A2", Field::Content)), Some(v));
-    assert_eq!(j.echo_seq(&k(&j, "A2", FONT)), Some(font));
-    assert_eq!(j.echo_seq(&k(&j, "A2", FILL)), Some(fill));
+    assert_eq!(j.echo_seq(&k(&j, "A2", Field::Content)).unwrap(), Some(v));
+    assert_eq!(j.echo_seq(&k(&j, "A2", FONT)).unwrap(), Some(font));
+    assert_eq!(j.echo_seq(&k(&j, "A2", FILL)).unwrap(), Some(fill));
     // set_font again ends only the font echo
     let font2 = put(&mut j, c1("A2", CellCall::Font(bold())));
-    assert_eq!(j.echo_seq(&k(&j, "A2", FONT)), Some(font2));
-    assert_eq!(j.echo_seq(&k(&j, "A2", FILL)), Some(fill));
+    assert_eq!(j.echo_seq(&k(&j, "A2", FONT)).unwrap(), Some(font2));
+    assert_eq!(j.echo_seq(&k(&j, "A2", FILL)).unwrap(), Some(fill));
     // a value write ends no style echo
     put(&mut j, num("A2", 8.0));
-    assert_eq!(j.echo_seq(&k(&j, "A2", FILL)), Some(fill));
+    assert_eq!(j.echo_seq(&k(&j, "A2", FILL)).unwrap(), Some(fill));
     // a full style ends every group, and not the value
     let full = put(&mut j, c1("A2", CellCall::Format(full_format())));
     for f in [FONT, FILL, NUMFMT, BORDER] {
-        assert_eq!(j.echo_seq(&k(&j, "A2", f)), Some(full), "{f:?}");
+        assert_eq!(j.echo_seq(&k(&j, "A2", f)).unwrap(), Some(full), "{f:?}");
     }
-    assert_ne!(j.echo_seq(&k(&j, "A2", Field::Content)), Some(full));
+    assert_ne!(j.echo_seq(&k(&j, "A2", Field::Content)).unwrap(), Some(full));
     // another cell is untouched
-    assert_eq!(j.echo_seq(&k(&j, "A3", FONT)), None);
+    assert_eq!(j.echo_seq(&k(&j, "A3", FONT)).unwrap(), None);
 }
 
 #[test]
@@ -134,8 +134,8 @@ fn a_date_write_ends_the_numfmt_echo_only() {
     let n = put(&mut j, c1("A2", CellCall::NumFormat("0.0".into())));
     let f = put(&mut j, c1("A2", CellCall::Font(italic())));
     let d = put(&mut j, c1("A2", CellCall::DateTime(date())));
-    assert_eq!(j.echo_seq(&k(&j, "A2", NUMFMT)), Some(d));
-    assert_eq!(j.echo_seq(&k(&j, "A2", FONT)), Some(f));
+    assert_eq!(j.echo_seq(&k(&j, "A2", NUMFMT)).unwrap(), Some(d));
+    assert_eq!(j.echo_seq(&k(&j, "A2", FONT)).unwrap(), Some(f));
     assert_ne!(n, d);
 }
 
@@ -143,11 +143,11 @@ fn a_date_write_ends_the_numfmt_echo_only() {
 fn a_failed_append_leaves_no_echo_and_the_save_clears_them() {
     let mut j = open(&oracle());
     assert!(j.append(Api::Native, num("A2", f64::NAN)).is_err());
-    assert_eq!(j.echo_seq(&k(&j, "A2", Field::Content)), None);
+    assert_eq!(j.echo_seq(&k(&j, "A2", Field::Content)).unwrap(), None);
     put(&mut j, num("A2", 3.0));
     j.save().unwrap();
     // §10.1 under (A′): the echo records of J1 do not survive a save (J3)
-    assert_eq!(j.echo_seq(&k(&j, "A2", Field::Content)), None);
+    assert_eq!(j.echo_seq(&k(&j, "A2", Field::Content)).unwrap(), None);
 }
 
 // ---- F12 ----
@@ -258,4 +258,86 @@ fn mutant_dimension_grown_by_a_restored_cell_is_killed() {
     assert_eq!(j.dimension(0).unwrap().unwrap().to_string(), "A1:C3");
     let r = std::panic::catch_unwind(|| dimension_scenario(true));
     assert!(r.is_err(), "the by-tracked mutant survived");
+}
+
+// ---- the merge with J1c / J1f ----
+
+/// A barrier op is not echoed, but a cell it changes ends that cell's
+/// `Content` echo; a cell it leaves as it was keeps it.
+fn barrier_scenario(keep: bool) {
+    use crate::journal::tests::barrier::merge_clearing;
+    let mut j = open(&oracle());
+    j.mutant_barrier_keeps_echo = keep;
+    put(&mut j, num("B2", 7.0));
+    let c2 = put(&mut j, c1("C2", CellCall::Font(italic())));
+    put(&mut j, merge_clearing("A2:C2"));
+    // B2 was cleared by the merge: no echo, the normalized read
+    assert_eq!(j.echo_seq(&k(&j, "B2", Field::Content)).unwrap(), None);
+    // a style echo of a merged cell is not ended (the merge writes content)
+    assert_eq!(j.echo_seq(&k(&j, "C2", FONT)).unwrap(), Some(c2));
+    // after an unmerge a new write echoes again
+    put(&mut j, crate::journal::tests::barrier::unmerge("A2:C2"));
+    let again = put(&mut j, num("B2", 8.0));
+    assert_eq!(j.echo_seq(&k(&j, "B2", Field::Content)).unwrap(), Some(again));
+}
+
+#[test]
+fn a_barrier_op_ends_the_echo_of_a_cell_it_changes() {
+    barrier_scenario(false);
+}
+
+#[test]
+fn mutant_barrier_keeps_echo_is_killed() {
+    let r = std::panic::catch_unwind(|| barrier_scenario(true));
+    assert!(r.is_err(), "the barrier-keeps-echo mutant survived");
+}
+
+#[test]
+fn a_broken_journal_refuses_view_reads() {
+    let mut j = open(&oracle());
+    put(&mut j, num("A2", 7.0));
+    let key = k(&j, "A2", Field::Content);
+    j.broken = true;
+    assert_matches!(j.echo_seq(&key), Err(JournalError::Broken));
+    assert_matches!(j.echo(&key), Err(JournalError::Broken));
+    assert_matches!(j.style_index(0, at("A2")), Err(JournalError::Broken));
+    assert_matches!(j.resolved_style(0, at("A2")), Err(JournalError::Broken));
+    assert_matches!(j.dimension(0), Err(JournalError::Broken));
+}
+
+/// A panic part-way through a write, then a View read with nothing between:
+/// the read settles first, so it is the pre-panic read (without the settle
+/// it reads the poisoned shadow).
+#[cfg(feature = "fault-injection")]
+fn view_panic_probe(no_settle: bool) -> Result<Option<crate::CellRange>, JournalError> {
+    use crate::workbook::ApplyStep;
+    let mut j = open(&oracle_workbook("A1:C5"));
+    j.mutant_view_no_settle = no_settle;
+    let q = put(&mut j, num("A1", 5.0));
+    j.shadow_mut().inject_apply_panic(ApplyStep::LaterTarget);
+    let r = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        j.append(
+            Api::Native,
+            write_cells(&[("A1", WriteValue::Number(100.0)), ("H20", WriteValue::Number(200.0))]),
+        )
+    }));
+    assert!(r.is_err(), "the injected panic unwinds");
+    let dim = j.dimension(0);
+    if !no_settle {
+        assert_eq!(j.echo_seq(&k(&j, "A1", Field::Content)).unwrap(), Some(q));
+        assert_eq!(j.resolved_style(0, at("H20")).unwrap(), None);
+    }
+    dim
+}
+
+#[cfg(feature = "fault-injection")]
+#[test]
+fn a_view_read_after_a_panicked_write_is_the_pre_panic_read() {
+    let dim = view_panic_probe(false).expect("the read settles");
+    assert_eq!(dim.unwrap().to_string(), "A1:C5");
+    let m = view_panic_probe(true);
+    assert!(
+        !matches!(&m, Ok(Some(d)) if d.to_string() == "A1:C5"),
+        "the no-settle mutant survived: {m:?}"
+    );
 }

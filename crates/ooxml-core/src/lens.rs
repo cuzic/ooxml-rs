@@ -1346,6 +1346,30 @@ impl<'a, E: ElementSpec> LensMut<'a, E> {
         Ok(true)
     }
 
+    /// Reorders the attributes by a stable sort on `key`, moving the entries
+    /// as they are (names, prefixes and values keep their parsed text, so
+    /// nothing is re-escaped or re-checked). Returns whether the order
+    /// changed; an unchanged order marks nothing dirty. Namespace
+    /// declarations are attributes like any other here: a caller that must not
+    /// move them gives them the lowest keys.
+    pub fn sort_attrs_by_key<K: Ord>(&mut self, mut key: impl FnMut(&crate::xml::RawAttr) -> K) -> bool {
+        let node = self.node_mut();
+        let mut attrs = std::mem::take(&mut node.attrs).into_vec();
+        let mut keyed: Vec<(K, usize)> = attrs.iter().enumerate().map(|(i, a)| (key(a), i)).collect();
+        keyed.sort_by(|a, b| a.0.cmp(&b.0).then(a.1.cmp(&b.1)));
+        let changed = keyed.iter().enumerate().any(|(pos, (_, i))| pos != *i);
+        if changed {
+            let mut slots: Vec<Option<crate::xml::RawAttr>> = attrs.into_iter().map(Some).collect();
+            attrs = keyed.iter().map(|(_, i)| slots[*i].take().expect("each index once")).collect();
+        }
+        node.attrs = attrs.into_boxed_slice();
+        if changed {
+            node.mark_own_dirty();
+            self.mark_path();
+        }
+        changed
+    }
+
     // ---- text ----
 
     /// Replaces the text content of a `Content::Text` element. If `value` has

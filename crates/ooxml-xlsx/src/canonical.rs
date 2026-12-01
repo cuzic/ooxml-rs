@@ -38,7 +38,7 @@
 
 #![cfg_attr(not(test), allow(dead_code))] // the Journal (J0) is the first caller
 
-use ooxml_core::{ElementSpec, RawItem, RawNode, XmlDocument};
+use ooxml_core::{ElementSpec, LensMut, RawItem, RawNode, XmlDocument};
 use ooxml_schema::sml;
 
 use crate::error::{Error, Result};
@@ -55,6 +55,138 @@ const COPIED: [ooxml_core::QName; 6] = [
     sml::Cell::ATTR_VM,
     sml::Cell::ATTR_PH,
 ];
+
+/// `CT_Row` attribute order.
+const ROW_ATTR_ORDER: [&str; 12] = [
+    "r", "spans", "s", "customFormat", "ht", "hidden", "customHeight", "outlineLevel", "collapsed", "thickTop",
+    "thickBot", "ph",
+];
+/// `CT_Col` attribute order.
+const COL_ATTR_ORDER: [&str; 10] =
+    ["min", "max", "width", "style", "hidden", "bestFit", "customWidth", "phonetic", "outlineLevel", "collapsed"];
+/// `CT_Cell` attribute order.
+const CELL_ATTR_ORDER: [&str; 6] = ["r", "s", "t", "cm", "vm", "ph"];
+
+/// The key of an attribute in canonical order (ADR-0024 "canonical
+/// attribute order"): the unprefixed attributes named in `order` first, in
+/// `order`; every other attribute (unknown, extension, namespaced) after them,
+/// by namespace URI then local name; equal keys keep their relative order.
+fn attr_key(a: &ooxml_core::RawAttr, order: &[&str]) -> (usize, String, String) {
+    let n = a.name();
+    match order.iter().position(|o| n.ns().is_empty() && n.prefix().is_none() && *o == n.local()) {
+        Some(p) => (p, String::new(), String::new()),
+        None => (order.len(), n.ns().to_owned(), n.local().to_owned()),
+    }
+}
+
+/// Puts the attributes of the element `lens` is on in canonical order. The
+/// entries are moved as parsed, so nothing is re-escaped or rejected: this
+/// cannot fail, and values such as `&#1;` keep their text. Returns whether
+/// the order changed.
+pub(crate) fn reorder_attrs<E: ElementSpec>(lens: &mut LensMut<'_, E>, order: &[&str]) -> bool {
+    lens.sort_attrs_by_key(|a| attr_key(a, order))
+}
+
+/// Attributes of an open tag as `(prefix:local, unescaped value)`; `None`
+/// when the tag cannot be read (then the caller leaves the node alone).
+fn source_attrs(tag: &str) -> Option<Vec<(String, String)>> {
+    let b = tag.as_bytes();
+    let mut i = 1;
+    while i < b.len() && !b[i].is_ascii_whitespace() && b[i] != b'/' && b[i] != b'>' {
+        i += 1;
+    }
+    let mut out = Vec::new();
+    loop {
+        while i < b.len() && b[i].is_ascii_whitespace() {
+            i += 1;
+        }
+        if matches!(b.get(i), Some(b'/' | b'>') | None) {
+            return Some(out);
+        }
+        let name_start = i;
+        while i < b.len() && !b[i].is_ascii_whitespace() && !matches!(b[i], b'=' | b'/' | b'>') {
+            i += 1;
+        }
+        let name = tag.get(name_start..i).filter(|n| !n.is_empty())?;
+        while i < b.len() && b[i].is_ascii_whitespace() {
+            i += 1;
+        }
+        if b.get(i) != Some(&b'=') {
+            return None;
+        }
+        i += 1;
+        while i < b.len() && b[i].is_ascii_whitespace() {
+            i += 1;
+        }
+        let quote = *b.get(i)?;
+        if quote != b'"' && quote != b'\'' {
+            return None;
+        }
+        let v_start = i + 1;
+        let v_len = tag.get(v_start..)?.find(quote as char)?;
+        let raw = &tag[v_start..v_start + v_len];
+        let value = quick_xml::escape::unescape(raw).ok()?.into_owned();
+        out.push((name.to_owned(), value));
+        i = v_start + v_len + 1;
+    }
+}
+
+/// How to order the attributes of a node the session touched.
+pub(crate) enum AttrRule {
+    /// Leave the node as it is (a Base node whose open tag cannot be read).
+    Skip,
+    /// Schema order, then the rest by namespace URI and local name: the node
+    /// was created, or its attribute set or values differ from the Base's.
+    Schema,
+    /// The attribute set and values equal the Base node's: restore the Base
+    /// open tag's order (`prefix:local` names, in source order), so the tag is
+    /// byte-identical to the Base's however the attributes were removed and
+    /// set again.
+    Base(Vec<String>),
+}
+
+fn qualified(a: &ooxml_core::RawAttr) -> String {
+    let n = a.name();
+    n.prefix().map_or_else(|| n.local().to_owned(), |p| format!("{p}:{}", n.local()))
+}
+
+/// The rule for `node`; see [`AttrRule`].
+pub(crate) fn attr_rule(doc: &XmlDocument, node: &RawNode) -> AttrRule {
+    let Some(span) = node.span() else { return AttrRule::Schema };
+    let Some(src) = doc.source().get(span.start..span.open_end).and_then(source_attrs) else {
+        return AttrRule::Skip;
+    };
+    let mut now: Vec<(String, String)> = node.attrs().iter().map(|a| (qualified(a), a.value().to_owned())).collect();
+    let mut sorted = src.clone();
+    now.sort();
+    sorted.sort();
+    if now == sorted {
+        AttrRule::Base(src.into_iter().map(|(n, _)| n).collect())
+    } else {
+        AttrRule::Schema
+    }
+}
+
+/// Applies `rule` to the element `lens` is on.
+pub(crate) fn apply_rule<E: ElementSpec>(lens: &mut LensMut<'_, E>, order: &[&str], rule: &AttrRule) -> bool {
+    match rule {
+        AttrRule::Skip => false,
+        AttrRule::Schema => reorder_attrs(lens, order),
+        AttrRule::Base(names) => lens.sort_attrs_by_key(|a| names.iter().position(|n| *n == qualified(a))),
+    }
+}
+
+/// Puts the attributes of the changed cell at `path` in `c` schema order
+/// (`r s t cm vm ph`), or restores the Base order when the attributes equal the Base's.
+fn order_cell_attrs(doc: &mut XmlDocument, path: &[usize; 3]) {
+    let rule = doc.root().children()[path[0]]
+        .as_element()
+        .and_then(|e| e.children()[path[1]].as_element())
+        .and_then(|e| e.children()[path[2]].as_element())
+        .map_or(AttrRule::Skip, |c| attr_rule(doc, c));
+    let mut cell = doc.lens_mut_at::<sml::Cell>(path).expect("the located cell");
+    apply_rule(&mut cell, &CELL_ATTR_ORDER, &rule);
+}
 
 /// The value of the unprefixed attribute `s` in the open tag `tag`
 /// (`<c r="A1" s="5">`), or `None` if the tag has none.
@@ -227,6 +359,56 @@ impl Workbook {
     }
 }
 
+impl Workbook {
+    /// Puts the attributes of the rows and cols the session created or
+    /// changed in schema order (`CT_Row`, `CT_Col`; ADR-0024 "canonical
+    /// attribute order"), on every worksheet part that has edited nodes. A
+    /// node counts as changed when its own tag is dirty (`own_dirty`:
+    /// created, an attribute edited, or a self-closing Base node that gained
+    /// a child, which is re-rendered anyway); Base rows and cols that were
+    /// not touched keep their bytes. A node with an attribute outside the
+    /// schema list keeps its order.
+    pub(crate) fn canonicalize_rows_cols(&mut self) -> Result<()> {
+        self.check_poisoned()?;
+        for part in crate::registry::census_sheet_parts(self) {
+            if !matches!(self.pkg.state(&part), Some(ooxml_core::PartStateKind::Parsed { dirty: true })) {
+                continue;
+            }
+            let mut rows: Vec<([usize; 2], AttrRule)> = Vec::new();
+            let mut cols: Vec<([usize; 2], AttrRule)> = Vec::new();
+            {
+                let doc = self.pkg.xml_part(&part)?;
+                for (ci, group) in doc.root().indexed_elements() {
+                    if group.is(sml::Columns::QNAME) {
+                        for (ii, col) in group.indexed_elements().filter(|(_, c)| c.is(sml::Column::QNAME)) {
+                            if col.own_dirty() {
+                                cols.push(([ci, ii], attr_rule(doc, col)));
+                            }
+                        }
+                    } else if group.is(sml::SheetData::QNAME) {
+                        for (ri, row) in group.indexed_elements().filter(|(_, r)| r.is(sml::Row::QNAME)) {
+                            if row.own_dirty() {
+                                rows.push(([ci, ri], attr_rule(doc, row)));
+                            }
+                        }
+                    }
+                }
+            }
+            if rows.is_empty() && cols.is_empty() {
+                continue;
+            }
+            let doc = self.pkg.xml_part_mut(&part)?;
+            for (path, rule) in cols {
+                apply_rule(&mut doc.lens_mut_at::<sml::Column>(&path)?, &COL_ATTR_ORDER, &rule);
+            }
+            for (path, rule) in rows {
+                apply_rule(&mut doc.lens_mut_at::<sml::Row>(&path)?, &ROW_ATTR_ORDER, &rule);
+            }
+        }
+        Ok(())
+    }
+}
+
 /// What to do with one changed cell.
 struct Plan {
     /// The target `s`: `None` = absent.
@@ -302,6 +484,7 @@ fn canonicalize_at(doc: &mut XmlDocument, path: [usize; 3]) {
         }
     }
     set_s(doc, &path, s.as_deref());
+    order_cell_attrs(doc, &path);
 }
 
 /// Sets or removes `s` on the cell at `path`; writes nothing when it already is so.
@@ -769,5 +952,219 @@ mod tests {
         let e = wb.grow_dimension(0, [at("A1")]).unwrap_err();
         assert!(matches!(e, Error::Malformed(_)), "{e:?}");
         assert_eq!(part(&mut wb), before);
+    }
+    /// J1e-2 (ADR-0024 "canonical attribute order"): a changed cell's
+    /// attributes come out `r s t cm vm ph` whichever was set first.
+    #[test]
+    fn j1e2_changed_cell_attribute_order_does_not_depend_on_history() {
+        let xml = format!("{HEAD}{}{TAIL}", r#"<row r="1"><c r="A1"><v>1</v></c></row>"#);
+        let run = |s_first: bool| {
+            let mut wb = open(&xml);
+            wb.edit_cell(0, at("A1"), CellOp::Number("9".into())).unwrap();
+            let doc = wb.pkg.xml_part_mut(PART).unwrap();
+            let mut c = doc.lens_mut_at::<sml::Cell>(&[1, 0, 0]).unwrap();
+            if s_first {
+                c.set_attr(sml::Cell::ATTR_S, "1").unwrap();
+                c.set_attr(sml::Cell::ATTR_T, "str").unwrap();
+            } else {
+                c.set_attr(sml::Cell::ATTR_T, "str").unwrap();
+                c.set_attr(sml::Cell::ATTR_S, "1").unwrap();
+            }
+            canon(&mut wb, &["A1"])
+        };
+        let (a, b) = (run(true), run(false));
+        assert_eq!(a, b);
+        assert!(a.contains(r#"<c r="A1" s="1" t="str">"#), "{a}");
+    }
+
+    /// An untouched (Base) cell keeps its attribute order, even a non-schema one.
+    #[test]
+    fn base_cell_attribute_order_is_untouched() {
+        let xml = format!("{HEAD}{}{TAIL}", r#"<row r="1"><c t="n" r="A1" s="5"><v>1</v></c><c r="B1"><v>2</v></c></row>"#);
+        let mut wb = open(&xml);
+        wb.edit_cell(0, at("B1"), CellOp::Number("3".into())).unwrap();
+        let out = canon(&mut wb, &["B1"]);
+        assert!(out.contains(r#"<c t="n" r="A1" s="5"><v>1</v></c>"#), "{out}");
+    }
+    fn layout_run(rows: &str, f: impl Fn(&mut crate::worksheet::Worksheet<'_>)) -> String {
+        let xml = format!("{HEAD}{rows}{TAIL}");
+        let mut wb = open(&xml);
+        f(&mut wb.worksheet_by_index(0).unwrap());
+        wb.canonicalize_rows_cols().unwrap();
+        part(&mut wb)
+    }
+
+    /// M2 (round 1): row attributes come out in `CT_Row` order whichever op ran first.
+    #[test]
+    fn m2_row_attribute_order_does_not_depend_on_history() {
+        let base = r#"<row r="9"><c r="A9"><v>1</v></c></row>"#;
+        let a = layout_run(base, |w| {
+            w.set_row_hidden(8, true).unwrap();
+            w.set_row_height(8, 20.0).unwrap();
+        });
+        let b = layout_run(base, |w| {
+            w.set_row_height(8, 20.0).unwrap();
+            w.set_row_hidden(8, true).unwrap();
+        });
+        assert_eq!(a, b);
+        assert!(a.contains(r#"<row r="9" ht="20" hidden="1" customHeight="1">"#), "{a}");
+        let c = layout_run(base, |w| {
+            w.set_row_outline(8, 1).unwrap();
+            w.set_row_height(8, 20.0).unwrap();
+        });
+        let d = layout_run(base, |w| {
+            w.set_row_height(8, 20.0).unwrap();
+            w.set_row_outline(8, 1).unwrap();
+        });
+        assert_eq!(c, d);
+    }
+
+    /// M2 (round 1): col attributes in `CT_Col` order.
+    #[test]
+    fn m2_col_attribute_order_does_not_depend_on_history() {
+        let base = r#"<row r="1"><c r="A1"><v>1</v></c></row>"#;
+        let a = layout_run(base, |w| {
+            w.set_column_outline(4, 4, 1).unwrap();
+            w.set_column_width(4, 4, 20.0).unwrap();
+        });
+        let b = layout_run(base, |w| {
+            w.set_column_width(4, 4, 20.0).unwrap();
+            w.set_column_outline(4, 4, 1).unwrap();
+        });
+        assert_eq!(a, b);
+        let c = layout_run(base, |w| {
+            w.set_column_hidden(5, 5, true).unwrap();
+            w.set_column_width(5, 5, 20.0).unwrap();
+        });
+        let d = layout_run(base, |w| {
+            w.set_column_width(5, 5, 20.0).unwrap();
+            w.set_column_hidden(5, 5, true).unwrap();
+        });
+        assert_eq!(c, d);
+        assert!(c.contains(r#"width="20" hidden="1" customWidth="1""#), "{c}");
+    }
+
+    /// Base rows that the session did not touch keep their attribute order.
+    #[test]
+    fn base_row_attribute_order_is_untouched() {
+        let rows = r#"<row ht="20" r="1" customHeight="1"><c r="A1"><v>1</v></c></row><row r="2"><c r="A2"><v>1</v></c></row>"#;
+        let out = layout_run(rows, |w| w.set_row_hidden(1, true).unwrap());
+        assert!(out.contains(r#"<row ht="20" r="1" customHeight="1">"#), "{out}");
+    }
+    /// M2 (round 2): a row with `x14ac:dyDescent` (Excel 2010+) is ordered too:
+    /// schema attributes first, the rest after, whichever op ran first.
+    #[test]
+    fn m2_x14ac_rows_of_a_fixture_do_not_depend_on_history() {
+        let path = format!(
+            "{}/../../reference/fixtures/xlsx/poi/workbookProtection-sheet_password-2013.xlsx",
+            env!("CARGO_MANIFEST_DIR")
+        );
+        let bytes = std::fs::read(path).unwrap();
+        let run = |hidden_first: bool| {
+            let mut wb = Workbook::from_bytes(bytes.clone()).unwrap();
+            {
+                let mut w = wb.worksheet_by_index(0).unwrap();
+                if hidden_first {
+                    w.set_row_hidden(0, true).unwrap();
+                    w.set_row_outline(0, 1).unwrap();
+                } else {
+                    w.set_row_outline(0, 1).unwrap();
+                    w.set_row_hidden(0, true).unwrap();
+                }
+            }
+            wb.canonicalize_rows_cols().unwrap();
+            wb.pkg.xml_part(PART).unwrap().serialize()
+        };
+        let (a, b) = (run(true), run(false));
+        assert_eq!(a, b);
+        let row = &a[a.find("<row r=\"1\"").unwrap()..];
+        let row = &row[..row.find('>').unwrap()];
+        assert!(row.find("hidden=").unwrap() < row.find("outlineLevel=").unwrap(), "{row}");
+        assert!(row.find("outlineLevel=").unwrap() < row.find("x14ac:dyDescent").unwrap(), "{row}");
+    }
+
+    /// M3 (round 2): an attribute value that is a character reference to a
+    /// non-Char (`&#1;`) is moved, not re-set: no panic, no error, the text kept.
+    #[test]
+    fn m3_a_non_char_reference_in_a_cell_attribute_is_kept_and_does_not_panic() {
+        let xml = format!("{HEAD}{}{TAIL}", r#"<row r="1"><c s="0" r="A1" ph="&#1;"><v>1</v></c></row>"#);
+        let mut wb = open(&xml);
+        wb.edit_cell(0, at("A1"), CellOp::Number("5".into())).unwrap();
+        set_s(&mut wb, [1, 0, 0], "1");
+        let out = canon(&mut wb, &["A1"]);
+        assert!(out.contains("<c r=\"A1\" s=\"1\" ph=\"\u{1}\">"), "{out}");
+    }
+
+    /// M3 (round 2): the same on a row; the save still works.
+    #[test]
+    fn m3_a_non_char_reference_in_a_row_attribute_does_not_fail_the_save() {
+        let rows = r#"<row spans="&#1;" r="1"><c r="A1"><v>1</v></c></row>"#;
+        let out = layout_run(rows, |w| w.set_row_hidden(0, true).unwrap());
+        // (core renders a re-rendered tag's non-Char value as the raw
+        // character; that is unchanged by this PR)
+        let row = &out[out.find("<row").unwrap()..];
+        let row = &row[..row.find('>').unwrap()];
+        assert!(row.starts_with(r#"<row r="1" spans=""#) && row.ends_with(r#"" hidden="1""#), "{row:?}");
+    }
+
+    /// m1 (round 2): a Base row whose own attributes the session did not
+    /// touch keeps its order, self-closing or not, when it gains cells.
+    #[test]
+    fn m1_a_row_that_only_gained_a_child_keeps_its_attribute_order() {
+        let rows = r#"<row customHeight="1" ht="30" r="3"/>"#;
+        let xml = format!("{HEAD}{rows}{TAIL}");
+        let mut wb = open(&xml);
+        wb.edit_cell(0, at("B3"), CellOp::Number("1".into())).unwrap();
+        wb.canonicalize_rows_cols().unwrap();
+        let out = part(&mut wb);
+        assert!(out.contains(r#"<row customHeight="1" ht="30" r="3">"#), "{out}");
+    }
+    /// M1 (round 3): an attribute removed and set again with the same value
+    /// goes back to its Base position: the bytes equal the no-op history's.
+    #[test]
+    fn m1_round3_removed_and_re_added_row_attributes_return_to_the_base_order() {
+        let rows = r#"<row r="1" spans="1:2" ht="20" hidden="1" customHeight="1"><c r="A1"><v>1</v></c></row>"#;
+        let noop = layout_run(rows, |_| {});
+        let hidden = layout_run(rows, |w| {
+            w.set_row_hidden(0, false).unwrap();
+            w.set_row_hidden(0, true).unwrap();
+        });
+        assert_eq!(hidden, noop);
+        let rows = r#"<row r="1" outlineLevel="1" spans="1:2"><c r="A1"><v>1</v></c></row>"#;
+        let noop = layout_run(rows, |_| {});
+        let outline = layout_run(rows, |w| {
+            w.set_row_outline(0, 0).unwrap();
+            w.set_row_outline(0, 1).unwrap();
+        });
+        let tag = |x: &str| x[x.find("<row").unwrap()..].split('>').next().unwrap().to_owned();
+        assert_eq!(tag(&outline), tag(&noop));
+        assert_eq!(tag(&outline), r#"<row r="1" outlineLevel="1" spans="1:2""#);
+    }
+
+    /// M1 (round 3): the same on a cell's `t`.
+    #[test]
+    fn m1_round3_a_cell_attribute_set_again_returns_to_the_base_order() {
+        let xml = format!(
+            "{HEAD}{}{TAIL}",
+            r#"<row r="1"><c r="A1" t="d" s="1"><v>2020-01-02T00:00:00Z</v></c></row>"#
+        );
+        let date = || CellOp::Date("2020-01-02T00:00:00Z".into());
+        let mut a = open(&xml);
+        a.edit_cell(0, at("A1"), date()).unwrap();
+        let a = canon(&mut a, &["A1"]);
+        let mut b = open(&xml);
+        b.edit_cell(0, at("A1"), CellOp::Number("3".into())).unwrap();
+        b.edit_cell(0, at("A1"), date()).unwrap();
+        let b = canon(&mut b, &["A1"]);
+        assert_eq!(a, b);
+        assert!(a.contains(r#"<c r="A1" t="d" s="1">"#), "{a}");
+    }
+
+    /// A touched Base row whose attributes differ from the Base's goes to schema order.
+    #[test]
+    fn m1_round3_a_changed_base_row_goes_to_schema_order() {
+        let rows = r#"<row ht="20" r="1" customHeight="1"><c r="A1"><v>1</v></c></row>"#;
+        let out = layout_run(rows, |w| w.set_row_hidden(0, true).unwrap());
+        assert!(out.contains(r#"<row r="1" ht="20" hidden="1" customHeight="1">"#), "{out}");
     }
 }

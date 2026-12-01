@@ -157,6 +157,7 @@ impl Journal {
             return Err(JournalError::Broken);
         }
         self.settle()?;
+        self.generation += 1;
         // 1. empty log since the commit mark: the Base bytes (GetPut)
         if self.log.is_empty() {
             return Ok(self.base.to_vec());
@@ -243,6 +244,8 @@ impl Journal {
                 self.shadow.canonicalize_cells(sheet, cells)?;
             }
         }
+        // canonical attribute order of the rows and cols the session touched
+        self.shadow.canonicalize_rows_cols()?;
         #[cfg(test)]
         self.save_fault_point(SaveStep::Canonical)?;
         // step 6: serialize once

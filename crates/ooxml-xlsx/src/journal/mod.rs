@@ -14,8 +14,10 @@
 #![cfg_attr(test, allow(dead_code))]
 
 pub(crate) mod commit;
+mod extent;
 pub(crate) mod ids;
 pub(crate) mod op;
+mod normalized;
 mod replay;
 pub(crate) mod state;
 mod view;
@@ -51,7 +53,12 @@ use crate::workbook::Workbook;
 pub(crate) enum JournalError {
     /// The sequential call refused the op (nothing changed).
     Op(Error),
-    // (an `Unsupported { op }` variant returns when ADR-0024 P3-P6 enter the op set)
+    /// A call the Journal does not take (J1c2, [`op::UNSUPPORTED`]): nothing
+    /// was touched, nothing logged, no `seq` consumed.
+    Unsupported {
+        op: &'static str,
+        reason: &'static str,
+    },
     /// The shadow was poisoned or a restore failed: the call was undone by
     /// replay (the op is not logged and `seq` is not consumed). If the replay
     /// failed too, the Journal is broken.
@@ -113,6 +120,11 @@ pub(crate) struct Journal {
     raw_input: BTreeMap<u64, OpInput>,
     tracked: BTreeMap<CellKey, Tracked>,
     broken: bool,
+    /// `calc_inputs()` for the current log (normalized reads, J1f).
+    calc_cache: Option<normalized::CalcCache>,
+    /// Bumped on every append, recovery, replay and save (and, in J3, every
+    /// truncate): the calc-inputs cache is valid for one generation.
+    generation: u64,
     /// Set while a call runs; a call that panicked leaves it (§3.3).
     stale: Option<Mark>,
     #[cfg(test)]
@@ -140,6 +152,14 @@ pub(crate) struct Journal {
     mutant_expose_session_xf: bool,
     #[cfg(test)]
     mutant_dimension_by_tracked: bool,
+    /// A View read that skips `enter_read` (no broken check, no settle).
+    #[cfg(test)]
+    mutant_view_no_settle: bool,
+    /// A barrier op that ends no echo of the cells it changed.
+    #[cfg(test)]
+    mutant_barrier_keeps_echo: bool,
+    #[cfg(test)]
+    norm_mutant: Option<normalized::NormMutant>,
 }
 
 /// R2's restores by kind of the snapshot's content (test coverage only).
@@ -210,6 +230,8 @@ impl Journal {
             raw_input: BTreeMap::new(),
             tracked: BTreeMap::new(),
             broken: false,
+            calc_cache: None,
+            generation: 0,
             stale: None,
             #[cfg(test)]
             stats: RestoreStats::default(),
@@ -231,6 +253,12 @@ impl Journal {
             mutant_expose_session_xf: false,
             #[cfg(test)]
             mutant_dimension_by_tracked: false,
+            #[cfg(test)]
+            mutant_view_no_settle: false,
+            #[cfg(test)]
+            mutant_barrier_keeps_echo: false,
+            #[cfg(test)]
+            norm_mutant: None,
         })
     }
 
@@ -288,6 +316,7 @@ impl Journal {
             return Err(JournalError::Broken);
         }
         self.settle()?;
+        self.generation += 1;
         let mark = Mark {
             log_len: self.log.len(),
             next_seq: self.next_seq,
@@ -402,6 +431,19 @@ impl Journal {
     }
 
     fn accept_inner(&mut self, input: &OpInput, seq: u64) -> std::result::Result<Accepted, JournalError> {
+        #[cfg(test)]
+        let allow_unsalted = self.barrier_mutant == Some(tests::barrier::BarrierMutant::AllowUnsalted);
+        #[cfg(not(test))]
+        let allow_unsalted = false;
+        if let OpKind::Barrier { call, .. } = &input.kind
+            && let Some(op) = call.unsupported()
+            && !(allow_unsalted && op.ends_with("_salted_by_os"))
+        {
+            return Err(JournalError::Unsupported {
+                op,
+                reason: op::unsupported_reason(op),
+            });
+        }
         let workbook_scoped =
             matches!(&input.kind, OpKind::Barrier { call, .. } if call.workbook_scoped());
         if !workbook_scoped
@@ -827,6 +869,15 @@ impl Journal {
                     .collect()),
                 None => Ok(Vec::new()),
             },
+            // the cells `add_table` writes (§4.4 "targets"); a superset, see
+            // `Table::write_candidates`
+            BarrierCall::AddTable(t) => {
+                #[cfg(test)]
+                if self.barrier_mutant == Some(tests::barrier::BarrierMutant::TableNoTargets) {
+                    return Ok(Vec::new());
+                }
+                Ok(t.write_candidates())
+            }
             _ => Ok(Vec::new()),
         }
     }
@@ -855,6 +906,26 @@ impl Journal {
                 cells.remove(0);
             }
             _ => {}
+        }
+        // A barrier op is not echoed: it has no Session raw input for a cell
+        // key (its only key is `Key::Barrier(seq)`), so a cell it writes
+        // reads normalized. It does end the `Content` echo of every target
+        // whose state it changed (§6.1, "its key is written again"); an
+        // `add_table` candidate it left as it was (a header already holding
+        // its text) keeps its echo. Only targets with a live echo are read.
+        // A state that cannot be read counts as changed.
+        let mut echoed: Vec<(Key, CellIndex, Option<CellState>)> = Vec::new();
+        for &at in &cells {
+            let key = self.field_key(input.sheet, at, Field::Content);
+            if self.live_echo_seq(&key).is_none() || echoed.iter().any(|(k, ..)| *k == key) {
+                continue;
+            }
+            let before = self
+                .shadow
+                .snapshot_cell(input.sheet, at)
+                .and_then(|snap| state_of(&mut self.shadow, input.sheet, at, snap.node()))
+                .ok();
+            echoed.push((key, at, before));
         }
         let mut fresh: Vec<(CellKey, Tracked)> = Vec::new();
         let mut snapshot_ok = targets_read;
@@ -902,6 +973,20 @@ impl Journal {
             });
         }
         self.tracked.extend(fresh);
+        #[cfg(test)]
+        if self.mutant_barrier_keeps_echo {
+            echoed.clear();
+        }
+        for (key, at, before) in echoed {
+            let after = self
+                .shadow
+                .snapshot_cell(input.sheet, at)
+                .and_then(|snap| state_of(&mut self.shadow, input.sheet, at, snap.node()))
+                .ok();
+            if before.is_none() || after != before {
+                self.end_echo(&key, seq);
+            }
+        }
         let op = self.op_of(input).map_err(|source| JournalError::Internal { seq, source })?;
         #[cfg(test)]
         let keyed = self.barrier_mutant != Some(tests::barrier::BarrierMutant::NoKey);

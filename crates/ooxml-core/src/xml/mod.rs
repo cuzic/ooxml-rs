@@ -578,6 +578,33 @@ fn preserve_attribute_spelling_on_edited_start_tag() {
 }
 
 #[cfg(test)]
+#[test]
+fn sort_attrs_by_key_leaves_an_ordered_node_clean_and_marks_a_moved_one_dirty() {
+    use crate::name::QName;
+    use crate::schema::{AttrSpec, Content};
+
+    struct Root;
+    impl ElementSpec for Root {
+        const QNAME: QName = QName::new("", "root");
+        const SDK_NAME: &'static str = "root";
+        const ATTRS: &'static [AttrSpec] = &[];
+        const CONTENT: Content = Content::Empty;
+    }
+
+    let input = r#"<root a="1" b="&#65;" c="3"/>"#;
+    let mut doc = XmlDocument::parse(input.as_bytes()).unwrap();
+    // already in key order: nothing changes, nothing is dirty
+    assert!(!doc.lens_mut::<Root>().unwrap().sort_attrs_by_key(|a| a.name().local().to_owned()));
+    assert!(!doc.is_dirty());
+    assert!(!doc.root().own_dirty() && !doc.root().subtree_dirty());
+    assert_eq!(doc.serialize(), input);
+    // moved: dirty, values kept
+    assert!(doc.lens_mut::<Root>().unwrap().sort_attrs_by_key(|a| std::cmp::Reverse(a.name().local().to_owned())));
+    assert!(doc.is_dirty() && doc.root().own_dirty());
+    assert_eq!(doc.serialize(), r#"<root c="3" b="A" a="1"/>"#);
+}
+
+#[cfg(test)]
 mod deferred_oracle;
 
 #[cfg(test)]

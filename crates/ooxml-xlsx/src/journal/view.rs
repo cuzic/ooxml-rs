@@ -10,7 +10,7 @@
 //! above `t`, which is why the ending op's seq is what is stored.
 
 use super::op::{CellCall, ColCall, Field, Key, Op, RowCall, WriteValue};
-use super::{CellKey, Journal};
+use super::{CellKey, Journal, JournalError};
 use crate::error::Result;
 use crate::reference::{CellIndex, CellRange};
 use crate::{Border, Fill, Font, Protection};
@@ -73,18 +73,39 @@ impl Journal {
         }
     }
 
-    /// J2's hook: the echo of `key`'s live writers ends with op `by` (id
-    /// death, a structural op rewriting a session formula, §6.1).
-    #[expect(dead_code, reason = "J2 calls it")]
+    /// The echo of `key`'s live writers ends with op `by`: a barrier op that
+    /// changed the cell (`accept_barrier`); in J2, id death and a structural
+    /// op rewriting a session formula (§6.1).
     pub(super) fn end_echo(&mut self, key: &Key, by: u64) {
         for &q in self.keys.get(key).map_or(&[][..], Vec::as_slice) {
             self.echo_ends.entry((*key, q)).or_insert(by);
         }
     }
 
+    /// Every View read's entry, as `read_normalized`'s (§10.3): refuse a
+    /// broken Journal, then settle a stale or poisoned shadow by replay, so
+    /// a read right after a panic part-way through a write is the pre-panic
+    /// read (the key index included: an interrupted append may have pushed
+    /// keys for a seq it never logged).
+    fn enter_read(&mut self) -> std::result::Result<(), JournalError> {
+        #[cfg(test)]
+        if self.mutant_view_no_settle {
+            return Ok(());
+        }
+        if self.broken {
+            return Err(JournalError::Broken);
+        }
+        self.settle()
+    }
+
     /// The seq whose input `key` echoes: the newest writer whose echo has
     /// not ended (`None`: read the normalized form).
-    pub(crate) fn echo_seq(&self, key: &Key) -> Option<u64> {
+    pub(crate) fn echo_seq(&mut self, key: &Key) -> std::result::Result<Option<u64>, JournalError> {
+        self.enter_read()?;
+        Ok(self.live_echo_seq(key))
+    }
+
+    pub(super) fn live_echo_seq(&self, key: &Key) -> Option<u64> {
         self.keys
             .get(key)?
             .iter()
@@ -95,8 +116,13 @@ impl Journal {
 
     /// The echo of `key`: the caller's input for that key (a `write_cells`
     /// item for its cell), as it gave it. An op R1 skipped echoes too.
-    pub(crate) fn echo(&self, key: &Key) -> Option<Echo<'_>> {
-        let seq = self.echo_seq(key)?;
+    pub(crate) fn echo(&mut self, key: &Key) -> std::result::Result<Option<Echo<'_>>, JournalError> {
+        self.enter_read()?;
+        Ok(self.echo_settled(key))
+    }
+
+    fn echo_settled(&self, key: &Key) -> Option<Echo<'_>> {
+        let seq = self.live_echo_seq(key)?;
         let raw = self.raw_input.get(&seq)?;
         let i = self.log.binary_search_by_key(&seq, |o| o.seq).ok()?;
         use super::op::OpKind;
@@ -118,7 +144,16 @@ impl Journal {
 
     /// F12: the cell's `xf` index, only when it names a Base item. `None`
     /// for a missing cell.
-    pub(crate) fn style_index(&mut self, sheet: usize, at: CellIndex) -> Result<Option<StyleRead>> {
+    pub(crate) fn style_index(
+        &mut self,
+        sheet: usize,
+        at: CellIndex,
+    ) -> std::result::Result<Option<StyleRead>, JournalError> {
+        self.enter_read()?;
+        self.style_index_settled(sheet, at).map_err(JournalError::Op)
+    }
+
+    fn style_index_settled(&mut self, sheet: usize, at: CellIndex) -> Result<Option<StyleRead>> {
         let ws = self.shadow.worksheet_by_index(sheet)?;
         let Some(i) = ws.effective_cell_style_index(at.row, at.col)? else {
             return Ok(None);
@@ -140,7 +175,12 @@ impl Journal {
         &mut self,
         sheet: usize,
         at: CellIndex,
-    ) -> Result<Option<ResolvedStyle>> {
+    ) -> std::result::Result<Option<ResolvedStyle>, JournalError> {
+        self.enter_read()?;
+        self.resolved_style_settled(sheet, at).map_err(JournalError::Op)
+    }
+
+    fn resolved_style_settled(&mut self, sheet: usize, at: CellIndex) -> Result<Option<ResolvedStyle>> {
         let mut ws = self.shadow.worksheet_by_index(sheet)?;
         if ws.effective_cell_style_index(at.row, at.col)?.is_none() {
             return Ok(None);
@@ -158,7 +198,15 @@ impl Journal {
     /// §6.1: the `dimension` the next save writes, by C5's own rule (the
     /// shadow's element grown by the changed set; a cell R1 skipped or R2
     /// restored is not in it). `None` for a sheet without `dimension`.
-    pub(crate) fn dimension(&mut self, sheet: usize) -> Result<Option<CellRange>> {
+    pub(crate) fn dimension(
+        &mut self,
+        sheet: usize,
+    ) -> std::result::Result<Option<CellRange>, JournalError> {
+        self.enter_read()?;
+        self.dimension_settled(sheet).map_err(JournalError::Op)
+    }
+
+    fn dimension_settled(&mut self, sheet: usize) -> Result<Option<CellRange>> {
         let cells = self.changed_by_sheet(self.mutant_dimension_by_tracked()).remove(&sheet).unwrap_or_default();
         Ok(self
             .shadow

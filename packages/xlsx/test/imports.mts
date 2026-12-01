@@ -1,7 +1,13 @@
-import * as ExcelJS from '@ooxml-rs/xlsx/exceljs';
+import defaultExcelJS, * as ExcelJS from '@ooxml-rs/xlsx/exceljs';
 import * as XLSX from '@ooxml-rs/xlsx/sheetjs';
 const stringCodepage: XLSX.CodepageTable = { utils: { decode: () => '', encode: (_page, text) => text } };
 
+const defaultWorkbook: defaultExcelJS.Workbook = new defaultExcelJS.Workbook();
+const defaultSheet: defaultExcelJS.Worksheet = defaultWorkbook.addWorksheet('Default import');
+const defaultReader: defaultExcelJS.ModelContainer = new defaultExcelJS.ModelContainer(defaultWorkbook.model);
+const defaultWriteFile: ExcelJS.Workbook['xlsx']['writeFile'] = defaultWorkbook.xlsx.writeFile;
+const defaultReaderOptions: defaultExcelJS.StreamingWorkbookReaderOptions = { worksheets: 'emit' };
+const defaultStream: typeof ExcelJS.stream = defaultExcelJS.stream;
 const writer = new ExcelJS.stream.xlsx.WorkbookWriter({ filename: 'large.xlsx', useSharedStrings: true, useStyles: true, zip: { comment: "Archive comment", forceZip64: true, forceLocalTime: true, zlib: { level: 9 } } });
 writer.properties.date1904 = true;
 const writingSheet = writer.addWorksheet('Data', { useSharedStrings: false, properties: { outlineLevelRow: 1 } });

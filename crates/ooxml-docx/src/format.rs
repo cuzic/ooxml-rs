@@ -1,10 +1,10 @@
 //! Direct formatting (ADR-0007 §4) and style references (§5's setters).
 //!
 //! Every setter plans its writes over the read model, dry-runs every
-//! insertion against the unchanged tree (`check_insert_at`, which for these
-//! bounded slots places against the whole parent, so producers' out-of-order
-//! `w:rPr`/`w:pPr` refuse), checks that every new `w:` attribute will find
-//! a prefixed WML binding in scope (review n4), and only then writes.
+//! insertion against the unchanged tree, checks that every new `w:`
+//! attribute has a prefixed WML binding in scope (review n4), and only then
+//! writes. For parents with alternate content, the dry run uses the same
+//! rank-based placement as the write (ADR-0020 U3).
 
 use ooxml_core::name::MC_ALTERNATE_CONTENT;
 use ooxml_core::{ChildOf, Content, ElementSpec, LensMut, QName, RawNode};
@@ -348,6 +348,17 @@ fn reads_on(e: &RawNode) -> Option<bool> {
     }
 }
 
+/// A branch can supply the requested direct child without exposing it in
+/// the parent's direct child list. Only nested compatibility wrappers
+/// preserve this relationship to the parent.
+fn branch_supplies(parent: &RawNode, qname: QName) -> bool {
+    parent.elements().filter(|e| e.is(MC_ALTERNATE_CONTENT)).any(|ac| {
+        ac.elements().any(|branch| {
+            branch.elements().any(|child| child.is(qname)) || branch_supplies(branch, qname)
+        })
+    })
+}
+
 impl<'a> Planner<'a> {
     pub(crate) fn new(container: Option<&'a RawNode>) -> Self {
         Planner { container, plan: ContainerPlan::default() }
@@ -356,13 +367,15 @@ impl<'a> Planner<'a> {
     /// The single existing element of `kind`, if its siblings can be resolved.
     fn existing(&self, kind: Kind) -> Result<Option<(usize, &'a RawNode)>> {
         let Some(c) = self.container else { return Ok(None) };
-        if c.elements().any(|e| e.is(MC_ALTERNATE_CONTENT)) {
-            let parent = if c.is(RunProperties::QNAME) { RunProperties::QNAME } else { ParagraphProperties::QNAME };
-            return Err(Error::Core(ooxml_core::Error::UnresolvedSibling(parent)));
-        }
         let q = kind.qname();
         let mut found = c.indexed_elements().filter(|(_, e)| e.is(q));
         let first = found.next();
+        // U3 permits a new sibling, while retaining the existing direct
+        // property edit guard and refusing properties supplied by a branch.
+        if branch_supplies(c, q) || (first.is_some() && c.elements().any(|e| e.is(MC_ALTERNATE_CONTENT))) {
+            let parent = if c.is(RunProperties::QNAME) { RunProperties::QNAME } else { ParagraphProperties::QNAME };
+            return Err(Error::Core(ooxml_core::Error::UnresolvedSibling(parent)));
+        }
         if found.next().is_some() {
             return Err(Error::DuplicateProperty { name: format!("w:{}", q.local) });
         }
@@ -686,6 +699,9 @@ macro_rules! dispatch {
 }
 
 fn check_one<E: ElementSpec, C: ChildOf<E>>(parent: &LensMut<'_, E>, idx: usize) -> ooxml_core::Result<()> {
+    if parent.node().elements().any(|e| e.is(MC_ALTERNATE_CONTENT)) {
+        return parent.check_insert::<C>();
+    }
     parent.check_insert_at::<C>(idx)
 }
 
@@ -797,7 +813,7 @@ impl Document {
         let info = data.index.paragraphs.get(at.para.index).and_then(|p| p.runs.get(at.run)).ok_or_else(missing)?;
         let path = data.index.path(info.frame);
         let r = node_at(self.story_root_node(at.para.story), &path);
-        if r.elements().any(|e| e.is(MC_ALTERNATE_CONTENT)) {
+        if branch_supplies(r, RunProperties::QNAME) {
             return Err(Error::Core(ooxml_core::Error::UnresolvedSibling(R::QNAME)));
         }
         Ok((r.elements().find(|e| is::<RunProperties>(e)), path))
@@ -864,7 +880,7 @@ impl Document {
                     }
                     None => {
                         let idx = slot_index::<R>(r.node(), RunProperties::QNAME);
-                        r.check_insert_at::<RunProperties>(idx)?;
+                        check_one::<R, RunProperties>(r, idx)?;
                     }
                 }
                 Ok(())

@@ -28,7 +28,7 @@ fn attr(local: &'static str) -> QName {
     QName::new("", local)
 }
 
-fn range_error(reason: &'static str) -> Error {
+pub(crate) fn range_error(reason: &'static str) -> Error {
     Error::TableRange { reason }
 }
 
@@ -53,6 +53,35 @@ pub struct Table {
 }
 
 impl Table {
+    /// The cells `add_table` may write (ADR-0024 §4.4 targets): the header
+    /// cells, the totals cells of columns with a total, and the data cells of
+    /// calculated columns. A superset of what the call writes (it skips a
+    /// header already holding its text): the Journal snapshots all of them.
+    pub(crate) fn write_candidates(&self) -> Vec<CellIndex> {
+        if !self.write_cells || self.range.first.col > self.range.last.col {
+            return Vec::new();
+        }
+        let r = self.range;
+        let first_data = r.first.row.saturating_add(u32::from(self.headers));
+        let last_data = r.last.row.saturating_sub(u32::from(self.totals));
+        let mut out = Vec::new();
+        for (i, col) in (r.first.col..=r.last.col).enumerate() {
+            if self.headers {
+                out.push(CellIndex { row: r.first.row, col });
+            }
+            let def = self.columns.as_ref().and_then(|c| c.get(i));
+            if let Some(def) = def {
+                if self.totals && def.total.is_some() {
+                    out.push(CellIndex { row: r.last.row, col });
+                }
+                if def.formula.is_some() {
+                    out.extend((first_data..=last_data).map(|row| CellIndex { row, col }));
+                }
+            }
+        }
+        out
+    }
+
     /// Creates a table with a header and banded rows.
     pub fn new(range: CellRange) -> Self {
         Self {
@@ -348,7 +377,7 @@ impl StagedTables {
     }
 }
 
-fn column_name(name: &str) -> Result<String> {
+pub(crate) fn column_name(name: &str) -> Result<String> {
     if name.is_empty()
         || name
             .chars()
@@ -363,7 +392,7 @@ fn column_name(name: &str) -> Result<String> {
         .replace('\r', "_x000d_"))
 }
 
-fn valid_name(name: &str) -> Result<()> {
+pub(crate) fn valid_name(name: &str) -> Result<()> {
     let mut chars = name.chars();
     let valid = chars
         .next()
@@ -423,7 +452,12 @@ fn descendants(node: &ooxml_core::RawNode) -> impl Iterator<Item = &ooxml_core::
 }
 
 impl Workbook {
-    fn load_table_names(&mut self) -> Result<()> {
+    pub(crate) fn table_is_source(&self, table: &TableHeader, doc: &XmlDocument) -> Result<bool> {
+        let root = doc.lens::<TableElement>()?;
+        self.table_referenced(table, &table_names(&root), table_id(&root)?, references::Use::Source, &[])
+    }
+
+    pub(crate) fn load_table_names(&mut self) -> Result<()> {
         if self.table_names.is_some() {
             return Ok(());
         }
@@ -620,7 +654,7 @@ fn table_id(root: &ooxml_core::Lens<'_, TableElement>) -> Result<u32> {
         .ok_or_else(|| Error::Malformed("table without a valid id".into()))
 }
 
-fn table_names(root: &ooxml_core::Lens<'_, TableElement>) -> Vec<String> {
+pub(crate) fn table_names(root: &ooxml_core::Lens<'_, TableElement>) -> Vec<String> {
     ["name", "displayName"]
         .into_iter()
         .filter_map(|n| root.attr(attr(n)))
@@ -628,7 +662,7 @@ fn table_names(root: &ooxml_core::Lens<'_, TableElement>) -> Vec<String> {
         .collect()
 }
 
-fn worksheet_table(root: &ooxml_core::Lens<'_, TableElement>) -> bool {
+pub(crate) fn worksheet_table(root: &ooxml_core::Lens<'_, TableElement>) -> bool {
     root.attr(attr("tableType"))
         .is_none_or(|t| t == "worksheet")
 }
