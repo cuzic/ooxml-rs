@@ -1,6 +1,6 @@
 # ADR-0025: Word `Document::new()`: blank Transitional document
 
-- Status: **Proposed** (draft revision 2). The owner decisions of issue #192 are **inputs**, not
+- Status: **Proposed** (draft revision 3). The owner decisions of issue #192 are **inputs**, not
   acceptance. Fields marked **PENDING-M*n*** need the Word measurement of §11 before acceptance.
 - Related: ADR-0001 (From-scratch path), ADR-0004 §1 (deferral, owner 2026-11-16), ADR-0007
   "Out of this ADR" item 10 and Q10, ADR-0011 (registries, lazily created parts), ADR-0012 §8
@@ -34,7 +34,8 @@ What the template contains changes how existing APIs behave on a new document (r
 | `append_paragraph` inserts before the body-level `w:sectPr` | ADR-0004 §1, ADR-0011 §6 | a body-level `sectPr` avoids every A2 case |
 
 There is no public API that creates a table (`tables.rs` has row and column operations on existing
-tables only). Table creation is therefore **not** in this ADR's smoke matrix (§9). Neither are
+tables only). The smoke matrix seeds a test-only table and verifies an ordinary table edit
+(§9). No new table-creation API is in scope. Neither are
 `TableGrid` or table styles beyond `TableNormal`.
 
 ## Decision
@@ -50,9 +51,8 @@ user's printer and system settings; Phase4 drawing and chart features; Python co
 binding ADR, for `Document` and `Presentation` together); unrelated Core refactoring; turning a
 `.dotx` into a `.docx` or exposing public page-setup and language setters for existing documents.
 
-The owner's requested table acceptance case remains open (R1-M2). Existing APIs edit tables,
-but none creates a table. Decide whether to defer this coverage, verify editing a table
-seeded in a test-only copy of a newly created document, or specify minimal table creation.
+For table acceptance (R1-M2), the owner selected editing a minimal test-only table seeded
+into a copy of a newly created document. No table-creation API is in scope (see §9).
 
 ### 2. API
 
@@ -123,24 +123,26 @@ impl LanguageProfile {
 The template is a constant, so steps 2 and 5 do not fail in practice. They still return `Result`,
 as pptx does, and a unit test asserts `new()` is `Ok`.
 
-#### 2.2 Option-to-value mapping (R1-M1 pending)
+#### 2.2 Option-to-value mapping (owner decision, R1-M1)
 
-The two candidates below both keep paper selection independent and language explicit.
-D2 and D3 select the reference rows. R1-M1 decides whether language also selects layout
-defaults. Before acceptance, complete the selected mapping with measured preset
-values and pin all four A4/Letter × Japanese/US English combinations in §9.
+`Paper` selects the section geometry. `LanguageProfile` writes language tags only.
+All four A4/Letter × Japanese/US English combinations use independent selections and
+the same fixed layout defaults. The profile evidence in §11 supplies the pending
+values. Do not infer layout from the presence of an East Asian language tag.
 
-| Target | Tags-only | Language-and-layout |
-|---|---|---|
-| `document.xml:sectPr/pgSz` width and height, all seven `pgMar` attributes, `cols@space` | `Paper` selects one matched measurement set (§5.1, D2) | Same |
-| `document.xml:sectPr/docGrid@type,@linePitch` | Fixed measured template values, including an absent type | Explicit layout preset fields, including an absent type |
-| `settings.xml:defaultTabStop@val` and `characterSpacingControl@val` | Fixed measured template values | Explicit layout preset fields |
-| `styles.xml:docDefaults` sizes, kerning and paragraph spacing | Fixed measured template values | Explicit layout preset fields |
-| `styles.xml:docDefaults/w:rPrDefault/w:rPr/w:lang` and `settings.xml:themeFontLang` | Language sends `val`, `eastAsia` and `bidi` to both targets | Same tags plus the independently specified layout fields |
-| `docProps/core.xml` created and modified | Resolved creation time (§7) | Same |
+| Target | Source |
+|---|---|
+| `document.xml:sectPr/pgSz` width/height, all seven `pgMar` attributes, and `cols@space` | `Paper` selects the dimensions, margins and column spacing from one reference per paper size (§5.1). |
+| `document.xml:sectPr/docGrid@type,@linePitch` | Fixed measured template values, including omission of `type` if selected. |
+| `settings.xml:defaultTabStop@val` and `characterSpacingControl@val` | Fixed measured template values. |
+| `styles.xml:docDefaults` sizes, kerning and paragraph spacing | Fixed measured template values. |
+| `styles.xml:docDefaults/w:rPrDefault/w:rPr/w:lang` and `settings.xml:themeFontLang` | `LanguageProfile` writes `val`, `eastAsia` and `bidi` to both targets. |
+| `docProps/core.xml` created and modified | Resolved creation time (§7). |
 
-The presence of an East Asian language tag does not select a grid or any other layout
-property. Word's en-US observation contained that tag without an explicit grid type.
+For a fixed language, changing paper changes only the section geometry above. For a
+fixed paper, changing language changes only the specified tag attributes. Test both
+directions on the four combinations. A Japanese language override on Letter does not
+adopt the A4 section geometry. English on A4 retains the A4 geometry.
 
 ### 3. Template: parts, relationships, content types
 
@@ -274,15 +276,12 @@ template serves every language profile.
 The numeric heading values and visibility above are provisional en-US Flat OPC values.
 Derive final color fallbacks from the chosen theme (D9). Paired character styles remain D8.
 
-- **Heading count: 1–3.** Proposed reading of "basic headings". 4–9 are left to a later
-  `add_style` with ADR-0007 §5's Phase2 built-in creation. This is **decision D1** (owner confirms
-  1–3, or 1–9 as python-docx does).
-- **No linked character styles** (`Heading1Char`, `w:link`). Word creates them on demand when a
-  user applies character formatting via a linked style *(u)*. Leaving them out keeps the set
-  minimal. Check W4 records whether Word adds them on save.
-- The `w:name` spellings (`heading 1`, `Normal Table`, `Default Paragraph Font`, `No List`,
-  `Hyperlink`) are Word's built-in names. Source: ECMA-376 Part 1 §17.7.4 and Word-written
-  styles (M2 confirms exact spelling and case).
+- **Heading count: 1–3 (owner, D1).** The template defines Heading 1–3. Heading 4–9
+  remain outside the initial style set. Whether to include the three matching linked
+  character styles remains D8, based on W4.
+
+- The built-in names (`heading 1`, `Normal Table`, `Default Paragraph Font`, `No List`,
+  `Hyperlink`) come from the Word style evidence, with the saved reference check pending M2.
 - Not included (owner: small set): Title, List Paragraph, Table Grid, the note and comment styles.
   The note and comment styles are created by name on first use.
 
@@ -314,14 +313,13 @@ Derive final color fallbacks from the chosen theme (D9). Paired character styles
 - Margins come from the measured Word blank **for that paper size** (§11), not from memory.
   Candidates such as 1440 all round for Letter, or 1985/1701/1701/1701 with header and footer 851
   for Japanese A4, are recorded only as hypotheses for M1 to confirm or refute.
-- **Decision D2:** if Word's A4 margins differ between the ja-JP and en-GB/en-US-with-A4
-  configurations, is the A4 preset bound to the Japanese measurement (the owner's primary use) or
-  to a language-neutral one? Proposed: the ja-JP measurement, because A4 is the default and the
-  default language profile is Japanese (§6, D3). This is recorded explicitly.
-- The A4 reference selected in D2 provides both `pgSz` and the margins. Use the
-  same dimensions for the Rust, python-docx and LibreOffice checks.
-- Apply `docGrid@type` and `linePitch` by the explicit §2.2 mapping. No inference
-  from `east_asian`.
+- **Owner decision D2.** Use one saved Japanese-UI A4 reference (B-ja-A4) for both
+  page dimensions and all A4 margins and column spacing. Use B-en-Letter for the
+  corresponding Letter attributes. Confirm the exact values from the paired
+  measurements before acceptance. Use the same geometry for the Rust, python-docx,
+  and LibreOffice checks.
+- `docGrid@type` and `linePitch` are fixed template layout fields (§2.2). The
+  selected language tag does not populate or remove them.
 
 #### 5.2 `word/settings.xml`
 
@@ -358,17 +356,18 @@ unless the M1/M3 measurement shows they change layout.
     engineering choice differs from the observed profile, which omitted the theme value.
     The effective theme resolver uses `themeFontLang@w:bidi` to match the script.
 
-- **Presets (PENDING-M3 values from the Word measurement):**
+- **Language presets (PENDING-M3).**
 
-  | Preset | `w:val` | `w:eastAsia` | `w:bidi` | Grid type observed or pending (attribution open) | Basis |
-  |---|---|---|---|---|---|
-  | `japanese()` | PENDING (hypothesis `en-US`) | `ja-JP` | PENDING (hypothesis `ar-SA`) | `lines` (hypothesis) | Word ja-JP blank |
-  | `english_us()` | `en-US` | PENDING (hypothesis: absent or Word's value) | PENDING | none | Word en-US blank |
+  | Preset | `w:val` | `w:eastAsia` | `w:bidi` | Reference |
+  |---|---|---|---|---|
+  | `japanese()` (default, D3) | PENDING | PENDING | PENDING | B-ja-A4 |
+  | `english_us()` | PENDING | PENDING | PENDING | B-en-Letter |
 
-- **Default profile: decision D3.** The owner decided the language is explicit and the default is
-  based on measurement, but did not fix which. Proposed: `japanese()`, matching A4 as the default
-  and the owner's Japanese checks. The alternative is `english_us()`, with Japanese requested
-  explicitly.
+- **Owner decision D3.** Use the measured Japanese preset as a constant default and
+  allow English or caller-supplied tags explicitly. Read the text defaults' language
+  attributes from each source, then apply them to both targets as specified in §2.2.
+  Do not infer them at runtime.
+
 - **Theme (`word/theme/theme1.xml`).** Derived from the repository's own pptx theme
   (`crates/ooxml-pptx/template/parts/ppt/theme/theme1.xml`): same `clrScheme`, `fmtScheme` and
   authorship.
@@ -504,6 +503,7 @@ unless the M1/M3 measurement shows they change layout.
    | `set_paragraph_style(Heading1)`, `set_run_style(Hyperlink)` | template styles | document |
    | `add_style` | template `styles.xml` | styles |
    | `create_list` + `apply_list` | **lazy** `numbering.xml` + rel + Override | document, numbering, `document.xml.rels`, Content Types |
+   | `insert_rows` on the table in a test-only seeded copy | seeded copy, see below | document |
    | `insert_hyperlink` (external) | template Hyperlink style + lazy rel | document, rels |
    | `insert_image` (PNG) | **lazy** media + Default | document, rels, Content Types, media |
    | `add_footnote`, `add_endnote` | **lazy** both note parts + separators + settings `footnotePr`/`endnotePr` + note styles | document, footnotes, endnotes, styles, settings, rels, Content Types |
@@ -516,7 +516,14 @@ unless the M1/M3 measurement shows they change layout.
 
    No row may return `NotIgnorable`, `NoStylesPart`, `NoSettingsPart` or `UnknownStyle`.
    Test the effective complex-script face for each preset and direct theme fallback
-   when Bidi is absent. Table coverage depends on R1-M2 (§1).
+   when Bidi is absent.
+
+   For the table row, insert a minimal Transitional table with a two-column grid and
+   one row of two cells before `sectPr` in a test-only copy of each saved baseline.
+   Treat the seeded package as the comparison input for locality and refusals. Open
+   it through `Document::from_bytes`, add one row using the existing `insert_rows`
+   API, save and reopen. Assert row count, grid width and unchanged contents of the
+   original row. The constructor and released library expose no table-creation path.
 8. **Mutations** (each must fail a test):
    - drop `compatSetting`;
    - swap two `settings.xml` children;
@@ -577,7 +584,7 @@ and channel, Windows version, Office UI language, editing languages and Windows 
 - **B-ja-A4:** Word in Japanese, Windows region Japan. File → New → Blank document, then save
   immediately as "Word Document (*.docx)" without typing.
 - **B-en-Letter:** Word in English (United States), Windows region United States. Same steps.
-- **B-en-A4 (optional, for D2):** Word in English, region United Kingdom.
+- **B-en-A4 (optional comparison):** Word in English, region United Kingdom.
 - **B-cursor:** from the ooxml-rs blank of this ADR, opened in Word, saved without typing. Shows
   what Word adds to a body with only `sectPr` (W2).
 
@@ -629,8 +636,8 @@ It extracts:
   file-level provenance (configuration and Word build), never the files themselves.
 - Each PENDING-M*n* cell in §5 and §6 is replaced by the measured value and its source column
   (B-ja-A4 / B-en-Letter …).
-- Where Word's value differs between configurations, the ADR states which preset takes which
-  (D2, D3).
+- Preserve the owner-selected source pairing (D2, D3). Report any differences across
+  configurations and use the selected reference when filling the measured preset values.
 - Compare A4 against the nominal 11906 × 16838. Use the measured dimensions from the
   reference selected for the A4 margins in D2 and record any difference.
 
@@ -706,11 +713,27 @@ Applying Heading 1–3 and inserting a hyperlink added the `Hyperlink` style and
   with no visible modal window during SaveAs. The result supports style choices for this
   one configured profile. Saved samples, Japanese-profile defaults and W1–W7 remain open.
 
+#### 11.3 Historical saved OOXML corroboration
+
+Read-only ZIP/XML inspection of pinned Open XML SDK test assets found these independent
+saved examples. The Application and AppVersion values are package metadata. The assets do
+not establish the UI, default template, or exact sequence used to create each file.
+
+| Asset | Reported Word | Observation |
+|---|---|---|
+| [Empty/empty.docx](https://github.com/dotnet/Open-XML-SDK/blob/431ab05cf160248cc3885a4a766026d4f8243792/test/DocumentFormat.OpenXml.Tests.Assets/assets/TestDataStorage/v2FxTestFiles/wordprocessing/Empty/empty.docx) | 12 | Body contains only `sectPr`. A4 11906 × 16838, all dimensions in twips. Text defaults include East Asian `zh-CN`. |
+| [Of16-10-SymEx.docx](https://github.com/dotnet/Open-XML-SDK/blob/431ab05cf160248cc3885a4a766026d4f8243792/test/DocumentFormat.OpenXml.Tests.Assets/assets/TestFiles/Of16-10-SymEx.docx) | 16 | Mode 15. English-tagged Letter with 1440-twip side margins. Text Bidi is `ar-SA` while theme Bidi is absent, which independently agrees with the pattern in §11.1. |
+| [Comment003.docx](https://github.com/dotnet/Open-XML-SDK/blob/431ab05cf160248cc3885a4a766026d4f8243792/test/DocumentFormat.OpenXml.Tests.Assets/assets/TestDataStorage/O15Conformance/WD/CommentExTest/Comments-Sample-15-12-01/Comment003.docx) and [Comment015.docx](https://github.com/dotnet/Open-XML-SDK/blob/431ab05cf160248cc3885a4a766026d4f8243792/test/DocumentFormat.OpenXml.Tests.Assets/assets/TestDataStorage/O15Conformance/WD/CommentExTest/Comments-Sample-15-12-01/Comment015.docx) | 15 | Both use East Asian `ja-JP` and A4 11906 × 16838. The first has four 1440-twip margins. The second has top 1985, other sides 1701, header 851 and footer 992. |
+
+The examples demonstrate why the A4 measurement must include geometry and layout
+together. They leave the fresh locale-qualified blanks and current Word UI checks pending.
+The files remained outside the repository and were never opened in Office.
+
 ### 12. Alternatives
 
 1. **Open python-docx's `default.docx`.** Rejected: copied third-party and Microsoft markup;
    Letter; ADR-0012 Alternative 5.
-2. **One empty paragraph, like Word.** Rejected by the owner: `append_paragraph` would leave a
+2. **One empty paragraph, as in the observed Word blank.** Rejected by the owner: `append_paragraph` would leave a
    leading empty line.
 3. **One template per paper and language.** Rejected: combinatorial. Options touch only attribute
    values, which the lens can set on one template.
@@ -735,10 +758,6 @@ Applying Heading 1–3 and inserting a hyperlink added the `Hyperlink` style and
 
 ## Open Questions (before acceptance)
 
-- **D1:** headings 1–3 (proposed) or 1–9.
-- **D2:** the source of the A4 preset margins and grid when the ja-JP and en-A4 measurements
-  differ. Proposed: ja-JP.
-- **D3:** the default `LanguageProfile`. Proposed: `japanese()`.
 - **D4:** the time range `1970..=9999` with rejection (proposed), or xlsx's acceptance of
   pre-1970 times.
 - **D5:** whether `fontTable.xml` is added up front or only if W1/W5/W6 need it. Proposed: only if
@@ -754,8 +773,13 @@ Applying Heading 1–3 and inserting a hyperlink added the `Hyperlink` style and
 
 - **D9 (proposed engineering decision):** retain the repository's Calibri theme generation,
   leaving Aptos for a later option. Validate the theme's direct color fallbacks.
-- **R1-M1 (owner):** choose the option mapping in §2.2 alongside D2 and D3.
-- **R1-M2 (owner):** choose table acceptance scope in §1.
+### Recorded owner decisions (2026-12-01)
+
+- **R1-M1 / D2 / D3:** Language options write tags only. Paper controls dimensions,
+  margins and columns. A4 and the Japanese default language use the Japanese-UI
+  reference. The measured numeric and language values remain pending.
+- **R1-M2:** The table smoke test uses a test-only seeded table and existing editing APIs.
+- **D1:** Include Heading 1–3.
 
 ## Evidence pending
 
@@ -763,8 +787,8 @@ The interactive VM supplied preliminary Word evidence in §11.1 and §11.2. The 
 and a document window verified against that process. Its task and scratch files were removed,
 and the pre-existing Word process was left running.
 
-- **M1 and M3** still require the saved reference blanks B-ja-A4 and B-en-Letter for a
-  locale comparison and final preset choice. Optional B-en-A4 can supplement the direct
+- **M1 and M3** still require the saved reference blanks B-ja-A4 and B-en-Letter to
+  fill and compare the selected preset values. Optional B-en-A4 can supplement the direct
   A4 observation in §11.1.
 - **M2** still needs saved-blank and Japanese style-use comparison. §11.2 supplies preliminary English-UI style values.
 - **W1–W7** Word manual checks.
