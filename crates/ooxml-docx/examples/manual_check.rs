@@ -293,6 +293,18 @@ fn phase1(out: &Path, cases: &mut Vec<Case>) -> Result<(), Box<dyn std::error::E
         "Open question 2: does line 1 show spaces inside the brackets (\"[ unpreserved edges ]\") like line 2, or not (\"[unpreserved edges]\")? Line 3 must look like line 2.",
     );
     phase1_part2(out, &mut push)?;
+    let file = "20b-empty-cell-mark-format.docx";
+    let body = r#"<w:tbl><w:tblPr/><w:tblGrid><w:gridCol w:w="3200"/><w:gridCol w:w="3200"/></w:tblGrid><w:tr><w:tc><w:tcPr><w:tcW w:w="3200" w:type="dxa"/></w:tcPr><w:p><w:pPr><w:rPr><w:b/><w:color w:val="C00000"/><w:sz w:val="32"/></w:rPr></w:pPr></w:p></w:tc><w:tc><w:tcPr><w:tcW w:w="3200" w:type="dxa"/></w:tcPr><w:p><w:r><w:t>Adjacent regular text</w:t></w:r></w:p></w:tc></w:tr></w:tbl>"#;
+    let mut doc = synthetic(body)?;
+    let cell = ooxml_docx::CellRef::new(ooxml_docx::StoryIndex::MAIN, 0, 0, 0);
+    doc.set_cell_text(cell, "Inherited mark formatting", &Default::default())?;
+    save(&doc, out, file)?;
+    push(
+        file,
+        "",
+        "Filled an empty first cell whose paragraph mark was bold, dark red and 16 pt".into(),
+        "Open without repair. The first cell shows Inherited mark formatting in bold dark red, 16 pt. The second cell shows Adjacent regular text in its original formatting.",
+    );
     phase2_part1(out, &mut push)?;
     phase2_part2(out, &mut push)?;
     Ok(())

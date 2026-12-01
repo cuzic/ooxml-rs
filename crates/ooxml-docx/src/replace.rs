@@ -12,21 +12,21 @@
 use std::ops::Range;
 use std::sync::Arc;
 
-use ooxml_core::{RawItem, RawNode};
+use ooxml_core::{Detached, ElementSpec, Lens, QName, RawItem, RawNode, RegistryPlan};
 use ooxml_schema::wml::{
-    Break, CarriageReturn, LastRenderedPageBreak, NoBreakHyphen, ParagraphProperties, Run as R, RunProperties,
+    Break, CarriageReturn, LastRenderedPageBreak, NS_W, NS_W14, NoBreakHyphen, Paragraph as P, ParagraphMarkRunProperties, ParagraphProperties, Run as R, RunProperties,
     SoftHyphen, TabChar, Text,
 };
 
 use crate::RunContext;
 use crate::body::{Mode, Wrapper, descend};
-use crate::document::{Document, Paragraph, set_t};
+use crate::document::{Document, Paragraph, on_off, set_t, story_para, write_pieces};
 use crate::error::{Error, Result};
 use crate::fields::Operation;
 use crate::names::{
     ANCHORS, BOOKMARK_END, BOOKMARK_START, HINT, LANG, NO_PROOF, PROOF_ERR, RFONTS, VAL, W_ID, display_name, is,
 };
-use crate::story::{DocumentId, ParaRef, RunRef, StoryId, StoryIndex};
+use crate::story::{DocumentId, ParaRef, RunRef, StoryId, StoryIndex, StoryKind};
 use crate::text::{Piece, map_text, run_text};
 
 /// How the formatting of the runs a match spans must compare (ADR-0007
@@ -46,6 +46,14 @@ pub enum RunFormatting {
     IgnoreInvisible,
     /// Anything: the first run's formatting wins.
     FirstRun,
+}
+
+/// Options for replacing the text of a whole paragraph or a simple table cell
+/// (ADR-0007 §3). The first run retains its formatting.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub struct TextOptions {
+    /// How the selected runs' formatting must compare.
+    pub formatting: RunFormatting,
 }
 
 /// What `replace` does with a refused match (ADR-0007 §1.4).
@@ -268,7 +276,24 @@ struct FlowRun<'d> {
 
 enum Event {
     Boundary(String),
+    GroupEdge(String),
+    NonTextRun(String),
     Anchor { marker: String, id: Option<String> },
+}
+
+impl Event {
+    fn boundary(&self) -> Option<&str> {
+        match self {
+            Self::Boundary(name) | Self::GroupEdge(name) | Self::NonTextRun(name) => Some(name),
+            Self::Anchor { .. } => None,
+        }
+    }
+}
+
+struct OpenedGroup {
+    wrapper: Wrapper,
+    opening: usize,
+    initial_runs: usize,
 }
 
 struct Flow<'d> {
@@ -347,13 +372,16 @@ impl<'d> Flow<'d> {
         let mut out = Flow { para: p.para_ref(), text: String::new(), runs: Vec::new(), events: Vec::new() };
         let mut next_run = 0usize;
         // (element, mode for its children, next child item, wrapper it opened)
-        let mut stack: Vec<(&'d RawNode, Mode, usize, Option<Wrapper>)> = vec![(p.raw(), Mode::Inline, 0, None)];
+        let mut stack: Vec<(&'d RawNode, Mode, usize, Option<OpenedGroup>)> = vec![(p.raw(), Mode::Inline, 0, None)];
         while let Some(top) = stack.last_mut() {
             let (node, mode, i) = (top.0, top.1, top.2);
             let Some(item) = node.children().get(i) else {
                 let (.., w) = stack.pop().expect("non-empty");
-                if let Some(w) = w {
-                    out.events.push((out.text.len(), Event::Boundary(format!("the end of {}", w.qname()))));
+                if let Some(OpenedGroup { wrapper, opening, initial_runs }) = w {
+                    if initial_runs == out.runs.len() {
+                        out.events[opening].1 = Event::Boundary(wrapper.qname().into());
+                    }
+                    out.events.push((out.text.len(), Event::GroupEdge(format!("the end of {}", wrapper.qname()))));
                 }
                 continue;
             };
@@ -376,10 +404,12 @@ impl<'d> Flow<'d> {
                     stack.push((c, Mode::Run, 0, None));
                 }
                 Some((child_mode, w)) => {
-                    if let Some(w) = w {
-                        out.events.push((out.text.len(), Event::Boundary(w.qname().into())));
-                    }
-                    stack.push((c, child_mode, 0, w));
+                    let group = w.map(|wrapper| {
+                        let opening = out.events.len();
+                        out.events.push((out.text.len(), Event::GroupEdge(wrapper.qname().into())));
+                        OpenedGroup { wrapper, opening, initial_runs: out.runs.len() }
+                    });
+                    stack.push((c, child_mode, 0, group));
                 }
                 None if mode == Mode::Inline => match classify_inline(node, i, c) {
                     Class::Ignore => {}
@@ -419,7 +449,7 @@ impl<'d> Flow<'d> {
             debug_assert_eq!(pos, start + text.len());
         } else if text.is_empty() {
             let why = status.as_ref().err().map(ToString::to_string).unwrap_or_default();
-            self.events.push((start, Event::Boundary(format!("w:r ({why})"))));
+            self.events.push((start, Event::NonTextRun(format!("w:r ({why})"))));
         }
         self.text.push_str(&text);
         self.runs.push(FlowRun { node: run.node, range: start..self.text.len(), status, children });
@@ -436,8 +466,8 @@ impl<'d> Flow<'d> {
             r.status.clone()?;
         }
         let inside = |pos: usize| m.start < pos && pos < m.end;
-        if let Some((_, Event::Boundary(b))) = self.events.iter().find(|(p, e)| inside(*p) && matches!(e, Event::Boundary(_))) {
-            return Err(RefusalReason::MatchCrossesBoundary { boundary: b.clone() });
+        if let Some(boundary) = self.events.iter().filter(|(p, _)| inside(*p)).find_map(|(_, e)| e.boundary()) {
+            return Err(RefusalReason::MatchCrossesBoundary { boundary: boundary.into() });
         }
         if let Some((_, Event::Anchor { marker, id })) = self.events.iter().find(|(p, e)| inside(*p) && matches!(e, Event::Anchor { .. })) {
             return Err(RefusalReason::MarkerInsideMatch { marker: marker.clone(), id: id.clone() });
@@ -811,6 +841,56 @@ fn check_needle(needle: &str) -> Result<()> {
     map_text(needle).map(drop)
 }
 
+const MARK_MATH: QName = QName::new(NS_W, "oMath");
+const MARK_ONLY: [QName; 8] = [
+    QName::new(NS_W, "ins"),
+    QName::new(NS_W, "del"),
+    QName::new(NS_W, "moveFrom"),
+    QName::new(NS_W, "moveTo"),
+    QName::new(NS_W14, "conflictIns"),
+    QName::new(NS_W14, "conflictDel"),
+    MARK_MATH,
+    QName::new(NS_W, "rPrChange"),
+];
+
+fn mark_run_properties(paragraph: &Lens<'_, P>) -> Result<Option<Detached<RunProperties>>> {
+    let duplicate = |name: &str| Error::DuplicateProperty { name: name.into() };
+    if paragraph.children::<ParagraphProperties>().count() > 1 {
+        return Err(duplicate("w:pPr"));
+    }
+    let Some(ppr) = paragraph.child::<ParagraphProperties>() else { return Ok(None) };
+    if ppr.children::<ParagraphMarkRunProperties>().count() > 1 {
+        return Err(duplicate("w:rPr"));
+    }
+    let Some(mark) = ppr.child::<ParagraphMarkRunProperties>() else { return Ok(None) };
+    let slots = ParagraphMarkRunProperties::CONTENT.slots().expect("paragraph mark property slots");
+    let mut previous = 0;
+    let mut seen = std::collections::HashSet::new();
+    for child in mark.raw().elements() {
+        if !child.is(MARK_MATH) && MARK_ONLY.iter().any(|q| child.is(*q)) {
+            return Err(Error::InsideRevision { context: RunContext::Direct });
+        }
+        let name = child.name();
+        match name.local() {
+            _ if name.ns() != NS_W => return Err(Error::UnsupportedMarkProperties { child: display_name(child) }),
+            "eastAsianLayout" | "fitText" => return Err(Error::UnsupportedMarkProperties { child: display_name(child) }),
+            "vanish" | "specVanish" | "webHidden" if on_off(child) => return Err(Error::MarkHidden),
+            _ => {}
+        }
+        if !seen.insert(name.local()) {
+            return Err(duplicate(&display_name(child)));
+        }
+        let Some(slot) = slots.iter().position(|s| s.names.iter().any(|q| child.is(*q))) else {
+            return Err(ooxml_core::Error::UnresolvedSibling(ParagraphMarkRunProperties::QNAME).into());
+        };
+        if slot < previous {
+            return Err(ooxml_core::Error::UnresolvedSibling(ParagraphMarkRunProperties::QNAME).into());
+        }
+        previous = slot;
+    }
+    Ok(Some(mark.detach_as::<RunProperties>(&MARK_ONLY)?))
+}
+
 impl Document {
     /// The paragraphs `scope` covers, in document order.
     fn scoped(&self, scope: &Scope) -> Result<Vec<ParaRef>> {
@@ -827,6 +907,107 @@ impl Document {
 
     fn flow(&self, p: ParaRef) -> Option<Flow<'_>> {
         Some(Flow::build(&self.paragraph_at(p)?))
+    }
+
+    /// Replaces all text of one paragraph, keeping the first run's
+    /// formatting (ADR-0007 §3.1). An empty paragraph can inherit its
+    /// paragraph mark formatting when a run is inserted.
+    pub fn set_paragraph_text(&mut self, p: ParaRef, text: &str, opts: &TextOptions) -> Result<()> {
+        self.write_gate_for(Operation::Text)?;
+        if self.stories.get(p.story.0).is_none() {
+            return Err(Error::NoSuchStory);
+        }
+        let pieces = map_text(text)?;
+        let flow = self.flow(p).ok_or(Error::NoSuchParagraph(p.index))?;
+        let range = 0..flow.text.len();
+        for (position, event) in &flow.events {
+            let outside = *position == range.start || *position == range.end;
+            if outside
+                && let Event::Boundary(boundary) = event
+            {
+                return Err(Error::ParagraphNotSimple { boundary: boundary.clone() });
+            }
+            if outside && !range.is_empty()
+                && let Event::NonTextRun(boundary) = event
+            {
+                return Err(Error::ParagraphNotSimple { boundary: boundary.clone() });
+            }
+        }
+        if !range.is_empty() {
+            let refused = flow.classify(&range, opts.formatting).err()
+                .map(|reason| Refusal { para: p, range: range.clone(), reason })
+                .into_iter().collect();
+            let noop = flow.text == text;
+            return self.execute(vec![(p, vec![(Edit { range, pieces }, noop)])], refused, OnRefused::Refuse).map(drop);
+        }
+        if flow.runs.is_empty() {
+            return if pieces.is_empty() { Ok(()) } else { self.insert_text_run(p, &pieces) };
+        }
+        let Some(run) = flow.runs.iter().position(|run| run.status.is_ok()) else {
+            let boundary = flow.events.iter().find_map(|(_, event)| event.boundary()).unwrap_or("w:r");
+            return Err(Error::ParagraphNotSimple { boundary: boundary.into() });
+        };
+        if pieces.is_empty() {
+            return Ok(());
+        }
+        self.with_run(RunRef::new(p, run), |lens| {
+            let region = RegionOps { insert_at: lens.node().children().len(), inserts: pieces, ..RegionOps::default() };
+            let plan = RunPlan { run: RunRef::new(p, run), regions: vec![region], edits: Vec::new() };
+            dry_run(lens, &plan)?;
+            apply(lens, &plan)
+        })?;
+        self.bump(p);
+        Ok(())
+    }
+
+    fn insert_text_run(&mut self, at: ParaRef, pieces: &[Piece]) -> Result<()> {
+        let paragraph = self.paragraph_at(at).ok_or(Error::NoSuchParagraph(at.index))?;
+        if paragraph.info.starts_in_field {
+            return Err(Error::InsideField);
+        }
+        let mut active_ranges = std::collections::BTreeSet::new();
+        for (kind, id, start) in paragraph.raw().elements().filter_map(crate::revisions::range_marker) {
+            if start {
+                active_ranges.insert((kind, id));
+            } else {
+                active_ranges.remove(&(kind, id));
+            }
+        }
+        if paragraph.info.in_revision_range || !active_ranges.is_empty() {
+            return Err(Error::InsideRevision { context: RunContext::Direct });
+        }
+        let wrappers = paragraph.data.index.wrappers(paragraph.info.frame);
+        if let Some(wrapper) = wrappers.iter().find(|w| w.is_revision()) {
+            return Err(Error::InsideRevision { context: wrapper.context() });
+        }
+        if let Some(wrapper) = wrappers.first() {
+            return Err(Error::UnsupportedContext { ancestor: wrapper.qname() });
+        }
+        let kind = paragraph.data.id.kind;
+        if paragraph.in_separator_note() {
+            let ancestor = if kind == StoryKind::Endnotes { "w:endnote (separator)" } else { "w:footnote (separator)" };
+            return Err(Error::UnsupportedContext { ancestor });
+        }
+        let part = paragraph.data.id.part.clone();
+        let path = paragraph.data.index.path(paragraph.info.frame);
+        let source = self.pkg.parsed_part(&part).expect("parsed story");
+        let properties = mark_run_properties(&source.lens_at::<P>(&path)?)?;
+        crate::revisions::check_path(source.root(), &path)?;
+        let mut xml = source.clone();
+        let Some((mut paragraph, [])) = story_para(&mut xml, kind, &path)? else {
+            return Err(Error::NoSuchParagraph(at.index));
+        };
+        let mut run = paragraph.insert::<R>()?;
+        if let Some(properties) = properties {
+            run.insert_detached(&properties)?;
+        }
+        write_pieces(&mut run, pieces)?;
+        let mut plan = RegistryPlan::new(&self.pkg);
+        plan.stage_part(&self.pkg, &part, xml)?;
+        self.pkg.apply(plan)?;
+        self.reindex(at.story);
+        self.bump(at);
+        Ok(())
     }
 
     /// Every occurrence of `needle` in the paragraphs `opts.scope` covers
