@@ -51,7 +51,12 @@ use crate::workbook::Workbook;
 pub(crate) enum JournalError {
     /// The sequential call refused the op (nothing changed).
     Op(Error),
-    // (an `Unsupported { op }` variant returns when ADR-0024 P3-P6 enter the op set)
+    /// A call the Journal does not take (J1c2, [`op::UNSUPPORTED`]): nothing
+    /// was touched, nothing logged, no `seq` consumed.
+    Unsupported {
+        op: &'static str,
+        reason: &'static str,
+    },
     /// The shadow was poisoned or a restore failed: the call was undone by
     /// replay (the op is not logged and `seq` is not consumed). If the replay
     /// failed too, the Journal is broken.
@@ -391,6 +396,19 @@ impl Journal {
     }
 
     fn accept_inner(&mut self, input: &OpInput, seq: u64) -> std::result::Result<Accepted, JournalError> {
+        #[cfg(test)]
+        let allow_unsalted = self.barrier_mutant == Some(tests::barrier::BarrierMutant::AllowUnsalted);
+        #[cfg(not(test))]
+        let allow_unsalted = false;
+        if let OpKind::Barrier { call, .. } = &input.kind
+            && let Some(op) = call.unsupported()
+            && !(allow_unsalted && op.ends_with("_salted_by_os"))
+        {
+            return Err(JournalError::Unsupported {
+                op,
+                reason: op::unsupported_reason(op),
+            });
+        }
         let workbook_scoped =
             matches!(&input.kind, OpKind::Barrier { call, .. } if call.workbook_scoped());
         if !workbook_scoped
@@ -816,6 +834,15 @@ impl Journal {
                     .collect()),
                 None => Ok(Vec::new()),
             },
+            // the cells `add_table` writes (§4.4 "targets"); a superset, see
+            // `Table::write_candidates`
+            BarrierCall::AddTable(t) => {
+                #[cfg(test)]
+                if self.barrier_mutant == Some(tests::barrier::BarrierMutant::TableNoTargets) {
+                    return Ok(Vec::new());
+                }
+                Ok(t.write_candidates())
+            }
             _ => Ok(Vec::new()),
         }
     }

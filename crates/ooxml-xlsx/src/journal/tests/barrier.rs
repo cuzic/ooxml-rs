@@ -23,6 +23,10 @@ pub(crate) enum BarrierMutant {
     NoKey,
     /// Replay writes ranges from their ids, not from the text as given.
     ReplayCanonical,
+    /// `add_table` has no target (J1c2).
+    TableNoTargets,
+    /// A salted-by-the-OS password protection is accepted (J1c2).
+    AllowUnsalted,
 }
 
 pub(crate) fn barrier(sheet: usize, range: Option<&str>, call: BarrierCall) -> OpInput {
@@ -109,7 +113,7 @@ fn group() -> Vec<u8> {
 
 /// A refusal: the same error kind on both sides (checked by `Pair::step`),
 /// and every byte of both workbooks as it was (`Err` => byte-identical).
-fn refuse(p: &mut Pair, op: OpInput) -> Error {
+pub(crate) fn refuse(p: &mut Pair, op: OpInput) -> Error {
     let (seq_before, shadow_before) = (
         p.seq.to_bytes().unwrap(),
         p.j.shadow().to_bytes().unwrap(),
@@ -122,7 +126,7 @@ fn refuse(p: &mut Pair, op: OpInput) -> Error {
     e
 }
 
-fn barrier_seqs(j: &Journal) -> Vec<u64> {
+pub(crate) fn barrier_seqs(j: &Journal) -> Vec<u64> {
     let mut v: Vec<u64> = j
         .keys()
         .iter()
@@ -135,7 +139,7 @@ fn barrier_seqs(j: &Journal) -> Vec<u64> {
 
 /// Replay rebuilds the shadow byte for byte (§3.2): `input_of` round-trips
 /// every logged barrier op.
-fn assert_replays(p: &mut Pair) {
+pub(crate) fn assert_replays(p: &mut Pair) {
     let before = p.j.shadow().to_bytes().unwrap();
     p.j.rebuild().expect("replay");
     assert!(p.j.shadow().to_bytes().unwrap() == before, "replay changed the shadow");

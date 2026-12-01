@@ -10,8 +10,9 @@ use crate::setters::error_value;
 use crate::workbook::Workbook;
 use crate::worksheet::{format_number, plan_inline_write};
 use crate::{
-    Border, CellRange, CellWrite, DxfFormat, ExcelDateTime, Fill, Font, Format, Link, LinkOptions, Rule,
-    Validation,
+    Anchor, Border, CellRange, CellWrite, DxfFormat, ExcelDateTime, Fill, Font, Format, Image, Link,
+    LinkOptions, Note, Rule, SheetProtection, SheetState, SparklineGroup, Table, TableStyle,
+    Validation, WorkbookProtection,
 };
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -90,17 +91,120 @@ pub(crate) enum BarrierCall {
     RemoveAutofilter,
     /// Workbook-scoped; the logged op returns its index only on the sequential side.
     AddDxf(DxfFormat),
+    // ---- J1c2: the second half of the barrier class ----
+    /// `add_sparklines`.
+    AddSparklines(SparklineGroup),
+    /// `add_note`; the range text is the note's cell.
+    AddNote(Note),
+    /// `set_note_text`; the range text is the note's cell.
+    SetNoteText(String),
+    /// `remove_note`; the range text is the note's cell.
+    RemoveNote,
+    /// `remove_comment_thread`; the range text is the thread's cell.
+    RemoveCommentThread,
+    /// `insert_image` (the sequential call returns the image id).
+    InsertImage(Anchor, Image),
+    /// `remove_image` by the id `insert_image` returned.
+    RemoveImage(u32),
+    /// `add_table`: writes header, totals and calculated-column cells.
+    AddTable(Table),
+    RemoveTable(String),
+    /// `set_table_style(name, theme, [first col, last col, row stripes, col stripes])`.
+    SetTableStyle(String, Option<TableStyle>, [bool; 4]),
+    SetTableFilterButton(String, u32, bool),
+    /// `add_row_break` (0-based row the break comes before).
+    AddRowBreak(u32),
+    AddRowBreakSpan(u32, u32, u32),
+    AddColBreak(u32),
+    FreezePanes(u32, u32),
+    SplitPanes(f64, f64),
+    Unfreeze,
+    /// `set_view_selection(top_left, active_cell, active_pane)`.
+    ViewSelection(Option<String>, Option<String>, Option<String>),
+    Zoom(u32),
+    /// `set_view_display(normal_zoom, ruler, headings, selected, style)`.
+    ViewDisplay(Option<u32>, Option<bool>, Option<bool>, Option<bool>, Option<String>),
+    ShowGridlines(bool),
+    RightToLeft(bool),
+    /// `set_sheet_state` of the op's sheet.
+    SetSheetState(SheetState),
+    ProtectSheet(SheetProtection),
+    UnprotectSheet,
+    /// Workbook-scoped.
+    ProtectWorkbook(WorkbookProtection),
+    /// Workbook-scoped.
+    UnprotectWorkbook,
+    /// A call the Journal does not take (J1c2): `append` refuses it with
+    /// [`super::JournalError::Unsupported`] before anything is touched. It is
+    /// never logged. The name is one of [`UNSUPPORTED`].
+    Unsupported(&'static str),
+}
+
+/// The calls the Journal refuses, with the reason (ADR-0024 §4.1 part B and
+/// J1 owner decisions).
+pub(crate) const UNSUPPORTED: &[(&str, &str)] = &[
+    ("set_calc_policy", "the shadow's calc policy is the Journal's (R3); the Base's calcPr decides at the save"),
+    ("add_comment", "draws a random comment id and a clock timestamp: a replay would not rebuild the same bytes"),
+    ("reply", "draws a random comment id and a clock timestamp: a replay would not rebuild the same bytes"),
+    ("protect_sheet_salted_by_os", "a SHA-512 password without a salt draws an OS salt: a replay would differ (give one with `with_salt`)"),
+    ("protect_workbook_salted_by_os", "a SHA-512 password without a salt draws an OS salt: a replay would differ (give one with `with_salt`)"),
+    ("set_table_column_total", "writes the totals cell of an existing table (targets need the table's range); not in J1c2"),
+    ("append_table_rows", "moves cells below the table: structural (J2)"),
+    ("insert_table_rows", "moves cells below the table: structural (J2)"),
+    ("remove_table_rows", "moves cells below the table: structural (J2)"),
+    ("append_table_column", "moves cells right of the table: structural (J2)"),
+    ("insert_table_column", "moves cells right of the table: structural (J2)"),
+    ("remove_table_columns", "moves cells right of the table: structural (J2)"),
+    ("replace_table_columns", "writes whole columns and moves cells: structural (J2)"),
+    ("with_result", "supplies a formula cache: Unsupported in J1 (owner decision 1)"),
+];
+
+/// Why `op` is [`UNSUPPORTED`].
+pub(crate) fn unsupported_reason(op: &str) -> &'static str {
+    UNSUPPORTED
+        .iter()
+        .find(|(o, _)| *o == op)
+        .map_or("not supported", |(_, why)| why)
 }
 
 impl BarrierCall {
     /// Does the call take no sheet (workbook scope)?
     pub(crate) fn workbook_scoped(&self) -> bool {
-        matches!(self, BarrierCall::AddDxf(_))
+        matches!(
+            self,
+            BarrierCall::AddDxf(_) | BarrierCall::ProtectWorkbook(_) | BarrierCall::UnprotectWorkbook
+        )
     }
 
     /// Does the call take a range text?
     pub(crate) fn takes_range(&self) -> bool {
-        !matches!(self, BarrierCall::RemoveAutofilter | BarrierCall::AddDxf(_))
+        use BarrierCall::*;
+        matches!(
+            self,
+            Merge
+                | MergeClearing
+                | Unmerge
+                | SetHyperlink(..)
+                | RemoveHyperlink
+                | AddValidation(_)
+                | RemoveValidation
+                | AddConditionalFormat(..)
+                | SetAutofilter
+                | AddNote(_)
+                | SetNoteText(_)
+                | RemoveNote
+                | RemoveCommentThread
+        )
+    }
+
+    /// Is the call one the Journal refuses?
+    pub(crate) fn unsupported(&self) -> Option<&'static str> {
+        match self {
+            BarrierCall::Unsupported(op) => Some(op),
+            BarrierCall::ProtectSheet(p) if !p.replayable() => Some("protect_sheet_salted_by_os"),
+            BarrierCall::ProtectWorkbook(p) if !p.replayable() => Some("protect_workbook_salted_by_os"),
+            _ => None,
+        }
     }
 }
 
@@ -524,14 +628,58 @@ fn apply_barrier(
     range: Option<&str>,
     call: &BarrierCall,
 ) -> Result<()> {
-    if let BarrierCall::AddDxf(d) = call {
-        return wb.add_differential_format(d).map(drop);
+    match call {
+        BarrierCall::AddDxf(d) => return wb.add_differential_format(d).map(drop),
+        BarrierCall::ProtectWorkbook(p) => return wb.protect_workbook(p),
+        BarrierCall::UnprotectWorkbook => return wb.unprotect_workbook().map(drop),
+        BarrierCall::SetSheetState(state) => {
+            let name = wb.worksheet_by_index(sheet)?.name().to_owned();
+            return wb.set_sheet_state(&name, *state);
+        }
+        BarrierCall::Unsupported(op) => unreachable!("{op}: refused before it is applied"),
+        _ => {}
     }
     let mut ws = wb.worksheet_by_index(sheet)?;
-    if let BarrierCall::RemoveAutofilter = call {
-        return ws.remove_autofilter().map(drop);
+    match call {
+        BarrierCall::RemoveAutofilter => return ws.remove_autofilter().map(drop),
+        BarrierCall::AddSparklines(g) => return ws.add_sparklines(g.clone()),
+        BarrierCall::InsertImage(a, i) => return ws.insert_image(*a, i).map(drop),
+        BarrierCall::RemoveImage(id) => return ws.remove_image(*id),
+        BarrierCall::AddTable(t) => return ws.add_table(t.clone()).map(drop),
+        BarrierCall::RemoveTable(n) => return ws.remove_table(n),
+        BarrierCall::SetTableStyle(n, theme, flags) => return ws.set_table_style(n, *theme, *flags),
+        BarrierCall::SetTableFilterButton(n, col, on) => {
+            return ws.set_table_filter_button(n, *col, *on);
+        }
+        BarrierCall::AddRowBreak(r) => return ws.add_row_break(*r).map(drop),
+        BarrierCall::AddRowBreakSpan(r, a, b) => return ws.add_row_break_span(*r, *a, *b).map(drop),
+        BarrierCall::AddColBreak(c) => return ws.add_col_break(*c).map(drop),
+        BarrierCall::FreezePanes(r, c) => return ws.freeze_panes(*r, *c),
+        BarrierCall::SplitPanes(x, y) => return ws.split_panes_at(*x, *y),
+        BarrierCall::Unfreeze => return ws.unfreeze().map(drop),
+        BarrierCall::ViewSelection(t, a, p) => {
+            return ws.set_view_selection(t.as_deref(), a.as_deref(), p.as_deref());
+        }
+        BarrierCall::Zoom(z) => return ws.set_zoom(*z),
+        BarrierCall::ViewDisplay(z, ru, h, sel, st) => {
+            return ws.set_view_display(*z, *ru, *h, *sel, st.as_deref());
+        }
+        BarrierCall::ShowGridlines(b) => return ws.set_show_gridlines(*b),
+        BarrierCall::RightToLeft(b) => return ws.set_right_to_left(*b),
+        BarrierCall::ProtectSheet(p) => return ws.protect_sheet(p),
+        BarrierCall::UnprotectSheet => return ws.unprotect_sheet().map(drop),
+        _ => {}
     }
     let r = range.expect("a ranged barrier call carries its range");
+    // the cell of a note call
+    let cell = || CellIndex::parse(r.trim());
+    match call {
+        BarrierCall::AddNote(n) => return ws.add_note(cell()?, n.clone()),
+        BarrierCall::SetNoteText(t) => return ws.set_note_text(cell()?, t),
+        BarrierCall::RemoveNote => return ws.remove_note(cell()?),
+        BarrierCall::RemoveCommentThread => return ws.remove_comment_thread(cell()?),
+        _ => {}
+    }
     match call {
         BarrierCall::Merge => ws.merge(r),
         BarrierCall::MergeClearing => ws.merge_clearing(r),
@@ -548,6 +696,6 @@ fn apply_barrier(
             ws.append_conditional_format_rule(r, rule)
         }
         BarrierCall::SetAutofilter => ws.set_autofilter(r),
-        BarrierCall::RemoveAutofilter | BarrierCall::AddDxf(_) => unreachable!("handled above"),
+        _ => unreachable!("handled above"),
     }
 }
