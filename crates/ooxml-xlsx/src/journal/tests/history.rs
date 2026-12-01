@@ -15,8 +15,8 @@ use std::mem::{Discriminant, discriminant};
 
 use proptest::prelude::*;
 
-use super::allowed::{BaseScan, locality, scan_base};
-use super::fixtures::{group_workbook, oracle_workbook};
+use super::allowed::{BaseScan, expected, locality, scan_base};
+use super::fixtures::{group_workbook, oracle_workbook, out_of_order_dependent_workbook};
 use super::*;
 use crate::journal::commit::SaveMutant;
 
@@ -26,6 +26,9 @@ use crate::journal::commit::SaveMutant;
 enum Fx {
     Oracle(&'static str),
     Group,
+    /// `Sheet2` depends on `Sheet1!A1` and has its rows out of order: writes
+    /// to `Sheet1!A1` are refused.
+    OutOfOrder,
 }
 
 /// A cell the noise may touch: its sheet, A1, and the call that writes its
@@ -35,10 +38,13 @@ struct NCell {
     sheet: usize,
     a1: &'static str,
     put: Option<CellCall>,
+    /// The Base has no such cell: its Base content is empty (§4.4), and R2
+    /// with a missing snapshot is to remove the `c` again.
+    missing: bool,
 }
 
 fn nc(sheet: usize, a1: &'static str, put: Option<CellCall>) -> NCell {
-    NCell { sheet, a1, put }
+    NCell { sheet, a1, put, missing: false }
 }
 
 fn s(t: &str) -> CellCall {
@@ -54,6 +60,7 @@ impl Fx {
         match self {
             Fx::Oracle(dim) => oracle_workbook(dim),
             Fx::Group => group_workbook("A1:H6"),
+            Fx::OutOfOrder => out_of_order_dependent_workbook(),
         }
     }
 
@@ -85,16 +92,31 @@ impl Fx {
                 nc(0, "A3", Some(Number(2.0))),
                 nc(0, "B4", Some(f("D3+1"))),
                 nc(0, "A6", Some(Number(5.0))),
+                // a merge's non-anchor cell: value writes are refused (`MergedCell`), so style blocks only
+                nc(0, "B6", None),
                 nc(1, "A1", Some(f("Sheet1!C2*2"))),
             ],
+            // every write in `Sheet2` and to `Sheet1!A1` is refused: no noise,
+            // but F's refusals are compared with L's
+            Fx::OutOfOrder => Vec::new(),
         }
+    }
+
+    /// `Sheet1` cells the Base lacks.
+    fn missing(self) -> Vec<NCell> {
+        let lacking: &[&'static str] = match self {
+            Fx::Oracle(_) => &["D3", "E5", "B2", "A8"],
+            Fx::Group => &["F4", "E5", "B2", "A8"],
+            Fx::OutOfOrder => &[],
+        };
+        lacking.iter().map(|a1| NCell { sheet: 0, a1, put: None, missing: true }).collect()
     }
 
     /// Shared and array members and masters (variant 4), with the call that
     /// writes back the text each holds.
     fn excluded(self) -> Vec<NCell> {
         match self {
-            Fx::Oracle(_) => Vec::new(),
+            Fx::Oracle(_) | Fx::OutOfOrder => Vec::new(),
             Fx::Group => vec![
                 nc(0, "C2", Some(f("$A2+C$1"))),
                 nc(0, "D2", Some(f("$A2+D$1"))),
@@ -108,10 +130,20 @@ impl Fx {
         }
     }
 
+    /// Cells a write is refused on (shared and array members, the cell the
+    /// out-of-order dependent reads, a merge's non-anchor cell).
+    fn refuses(self, a1: &str) -> bool {
+        self.excluded().iter().any(|e| e.a1 == a1) || (matches!(self, Fx::OutOfOrder) && a1 == "A1")
+            || (matches!(self, Fx::Group) && a1 == "B6") // a merge's non-anchor cell
+    }
+
     /// Where F writes: the table's `Sheet1` cells, the excluded ones (not in
     /// variant 4) and a few cells the Base lacks.
     fn targets(self, variant: u8) -> Vec<&'static str> {
         let mut v: Vec<&'static str> = self.table().iter().filter(|c| c.sheet == 0).map(|c| c.a1).collect();
+        if let Fx::OutOfOrder = self {
+            v.extend(["A1", "B1"]);
+        }
         if variant != 4 {
             v.extend(self.excluded().iter().map(|c| c.a1));
         }
@@ -119,6 +151,7 @@ impl Fx {
         let lacking = match self {
             Fx::Oracle(_) => ["D3", "E5", "B2", "A8"],
             Fx::Group => ["F4", "E5", "B2", "A8"],
+            Fx::OutOfOrder => ["B2", "C1", "A3", "A8"],
         };
         let extra: Vec<&'static str> = lacking.into_iter().filter(|a| !v.contains(a)).collect();
         v.extend(extra);
@@ -161,8 +194,6 @@ enum FOp {
     Single {
         pos: u8,
         call: FCall,
-        /// Variant 2: a different value is written first.
-        pre: bool,
         /// Variant 3: a style round trip after it (the patch's selector).
         rt: Option<u8>,
     },
@@ -242,6 +273,8 @@ enum It {
     F(usize, OpInput),
     /// A noise op.
     N(OpInput),
+    /// Variant 2's write of a different value before an F op (not strict).
+    Pre(OpInput),
     /// A style round trip: `patch`, then the index the cell has when it runs.
     Rt { sheet: usize, a1: String, patch: CellCall },
 }
@@ -260,22 +293,35 @@ fn different(call: &CellCall) -> CellCall {
     }
 }
 
+fn change_value(a: u8) -> CellCall {
+    match a % 7 {
+        0 => CellCall::Number(5.5),
+        1 => s("n1"),
+        2 => CellCall::StringInline("n2".into()),
+        3 => CellCall::Bool(true),
+        4 => CellCall::Error("#N/A".into()),
+        5 => f("2+3"),
+        _ => CellCall::Number(-1.0),
+    }
+}
+
 /// The noise block on `c`: a change and a write-back, a patch and a
 /// write-back of the Base index, a write of the Base value, or a write of
 /// the Base index.
 fn block(c: &NCell, kind: u8, a: u8, base_s: Option<u32>) -> Vec<OpInput> {
     let idx = CellCall::StyleIndex(base_s.unwrap_or(0));
+    if c.missing {
+        // a value then back to empty, or a patch then index 0
+        let ops = if kind.is_multiple_of(2) {
+            vec![change_value(a), CellCall::ClearValue]
+        } else {
+            vec![patch(a, a / 6), idx]
+        };
+        return ops.into_iter().map(|call| cell(c.sheet, c.a1, call)).collect();
+    }
     let ops = match (kind % 4, &c.put) {
         (0, Some(put)) => {
-            let change = match a % 7 {
-                0 => CellCall::Number(5.5),
-                1 => s("n1"),
-                2 => CellCall::StringInline("n2".into()),
-                3 => CellCall::Bool(true),
-                4 => CellCall::Error("#N/A".into()),
-                5 => f("2+3"),
-                _ => CellCall::Number(-1.0),
-            };
+            let change = change_value(a);
             vec![change, put.clone()]
         }
         (2, Some(put)) => vec![put.clone()],
@@ -296,15 +342,14 @@ fn plan(case: &Case, scan: &BaseScan) -> Plan {
     let mut f_ops: Vec<FPlan> = Vec::new();
     for (i, op) in case.f.iter().enumerate() {
         match op {
-            FOp::Single { pos, call, pre, rt } => {
+            FOp::Single { pos, call, rt } => {
                 let a1 = targets[*pos as usize % targets.len()];
                 let c = call_of(call);
                 let mut items = Vec::new();
-                // F's op may be refused on a shared or array member; the write before
-                // it must then not be accepted either, so it skips those cells
-                let excluded = case.fx.excluded().iter().any(|e| e.a1 == a1);
-                if case.variant == 2 && *pre && !excluded && is_full_content(call) {
-                    items.push(It::N(c1(a1, different(&c))));
+                // variant 2: a different value before every full content op (not on
+                // cells F's op is refused on: the write before would be too, or not)
+                if case.variant == 2 && !case.fx.refuses(a1) && is_full_content(call) {
+                    items.push(It::Pre(c1(a1, different(&c))));
                 }
                 items.push(It::F(i, c1(a1, c)));
                 let mut rt_item = None;
@@ -326,13 +371,29 @@ fn plan(case: &Case, scan: &BaseScan) -> Plan {
                         list.push((a1, wvalue(w)));
                     }
                 }
-                let op = write_cells(&list);
-                f_ops.push((at_, vec![It::F(i, op)], None));
+                let mut items = Vec::new();
+                // the same for each full content entry of a batch (a batch with
+                // a cell the API refuses is refused whole: no pre-writes then)
+                if case.variant == 2 && !at_.iter().any(|a| case.fx.refuses(a)) {
+                    for (a1, w) in &list {
+                        if matches!(w, WriteValue::Number(_) | WriteValue::String(_) | WriteValue::Formula(_)) {
+                            items.push(It::Pre(c1(a1, s("pre"))));
+                        }
+                    }
+                }
+                items.push(It::F(i, write_cells(&list)));
+                f_ops.push((at_, items, None));
             }
         }
     }
     // noise: where each block may go
-    let pool: Vec<NCell> = if case.variant == 4 { case.fx.excluded() } else { case.fx.table() };
+    let pool: Vec<NCell> = if case.variant == 4 {
+        case.fx.excluded()
+    } else {
+        // not `fx.missing()`: ADR §4.4 says R2 does not remove the empty `c` a
+        // write creates (see `twenty_k::a_cell_the_base_lacks_is_not_restored_to_missing`)
+        case.fx.table()
+    };
     let touched = |a1: &str, sheet: usize| -> Option<usize> {
         (sheet == 0).then(|| f_ops.iter().position(|(t, ..)| t.contains(&a1))).flatten()
     };
@@ -372,8 +433,8 @@ type Refusal = Option<Discriminant<Error>>;
 
 struct Out {
     bytes: Vec<u8>,
-    /// A1 refs of the changed set (`differs`), before the save.
-    changed: Vec<String>,
+    /// The changed set (`differs`) by (sheet, A1), before the save.
+    changed: Vec<(usize, String)>,
     /// F's ops' results, by F index.
     f_results: Vec<Refusal>,
     noise_ops: u32,
@@ -393,6 +454,10 @@ fn drive(base: &[u8], items: &[It], with_noise: bool, strict: bool, m: Option<Sa
                     Err(e) => return Err(format!("F op {i} {op:?}: {e:?}")),
                 };
                 f_results.push(r);
+            }
+            It::Pre(op) if with_noise => {
+                noise_ops += 1;
+                let _ = j.append(Api::Native, op.clone());
             }
             It::N(op) if with_noise => {
                 noise_ops += 1;
@@ -430,7 +495,10 @@ fn drive(base: &[u8], items: &[It], with_noise: bool, strict: bool, m: Option<Sa
         .tracked_differs()
         .into_iter()
         .filter(|(_, d)| *d)
-        .map(|(k, _)| index_of_key(&j, &k).1.to_string())
+        .map(|(k, _)| {
+            let (sheet, at) = index_of_key(&j, &k);
+            (sheet, at.to_string())
+        })
         .collect();
     let bytes = j.save().map_err(|e| format!("save: {e:?}"))?;
     Ok(Out { bytes, changed, f_results, noise_ops, round_trips })
@@ -452,8 +520,23 @@ fn run_plan(p: &Plan, m: Option<SaveMutant>) -> Result<Stats, String> {
         return Err(format!("F's refusals differ: {:?} vs {:?}", fo.f_results, lo.f_results));
     }
     if strict {
-        for (name, o) in [("F", &fo), ("L", &lo)] {
-            locality(&p.base, &o.bytes, &o.changed).map_err(|e| format!("oracle 4 on {name}: {e}"))?;
+        // oracle 4, with the cells the ops name taken from the op list
+        let scan = scan_base(&p.base);
+        let ops_of = |all: bool| -> Vec<OpInput> {
+            p.items
+                .iter()
+                .filter_map(|it| match it {
+                    It::F(_, op) => Some(op.clone()),
+                    It::N(op) | It::Pre(op) if all => Some(op.clone()),
+                    It::Rt { sheet, a1, patch } if all => Some(cell(*sheet, a1, patch.clone())),
+                    _ => None,
+                })
+                .collect()
+        };
+        for (name, o, all) in [("F", &fo, false), ("L", &lo, true)] {
+            let ops = ops_of(all);
+            let exp = expected(&scan, &ops.iter().collect::<Vec<_>>());
+            locality(&p.base, &o.bytes, &o.changed, &exp).map_err(|e| format!("oracle 4 on {name}: {e}"))?;
         }
     }
     let d = first_diff(&project(&fo.bytes), &project(&lo.bytes));
@@ -529,8 +612,8 @@ fn wlit_s() -> impl Strategy<Value = WLit> {
 
 fn fop_s() -> impl Strategy<Value = FOp> {
     prop_oneof![
-        6 => (any::<u8>(), fcall_s(), any::<bool>(), prop::option::of(0u8..36))
-            .prop_map(|(pos, call, pre, rt)| FOp::Single { pos, call, pre, rt }),
+        6 => (any::<u8>(), fcall_s(), prop::option::of(0u8..36))
+            .prop_map(|(pos, call, rt)| FOp::Single { pos, call, rt }),
         1 => prop::collection::vec((any::<u8>(), wlit_s()), 1..=3).prop_map(FOp::Write),
     ]
 }
@@ -545,6 +628,7 @@ fn case_s() -> impl Strategy<Value = Case> {
         1 => (Just(Fx::Oracle("A1:A2")), 1u8..=3),
         1 => (Just(Fx::Oracle("A1")), 1u8..=3),
         4 => (Just(Fx::Group), 1u8..=4),
+        1 => (Just(Fx::OutOfOrder), 1u8..=3),
     ];
     (
         fx,
@@ -633,7 +717,7 @@ fn mutant_dimension_by_restored_cell_is_killed() {
 
 #[test]
 fn a_noise_block_on_every_table_cell_is_history_independent() {
-    for fx in [Fx::Oracle("A1:C5"), Fx::Oracle("A1:A2"), Fx::Group] {
+    for fx in [Fx::Oracle("A1:C5"), Fx::Oracle("A1:A2"), Fx::Group, Fx::OutOfOrder] {
         let scan = scan_base(&fx.bytes());
         for c in fx.table() {
             for kind in 0..4 {
@@ -648,15 +732,81 @@ fn a_noise_block_on_every_table_cell_is_history_independent() {
     }
 }
 
-#[test]
-fn locality_rejects_a_stray_change() {
-    // oracle 4 itself: a change to a cell no op names is outside the rows
+// ---- oracle 4 on its own: the output of `D3 = 9`, hand-edited ----
+
+/// `bytes` with `f` applied to the text of part `name`.
+fn edit_part(bytes: &[u8], name: &str, from: &str, to: &str) -> Vec<u8> {
+    use std::io::Write;
+    let mut out = zip::ZipWriter::new(std::io::Cursor::new(Vec::new()));
+    let opts = zip::write::SimpleFileOptions::default();
+    for (n, body) in super::allowed::entries(bytes) {
+        let body = if n == name {
+            let t = String::from_utf8(body).unwrap();
+            assert!(t.contains(from), "{name} lacks {from}");
+            t.replacen(from, to, 1).into_bytes()
+        } else {
+            body
+        };
+        out.start_file(n, opts).unwrap();
+        out.write_all(&body).unwrap();
+    }
+    out.finish().unwrap().into_inner()
+}
+
+/// Base, the Journal's output after `D3 = 9`, its changed set and what the op expects.
+type D3 = (Vec<u8>, Vec<u8>, Vec<(usize, String)>, super::allowed::Expected);
+
+fn d3_output() -> D3 {
     let base = oracle_base();
     let mut j = Journal::open(base.clone()).unwrap();
-    j.append(Api::Native, num("D3", 9.0)).unwrap();
+    let op = num("D3", 9.0);
+    j.append(Api::Native, op.clone()).unwrap();
     let out = j.save().unwrap();
-    locality(&base, &out, &["D3".into()]).expect("the changed cell is allowed");
-    assert!(locality(&base, &out, &[]).is_err(), "D3 needs its row");
+    let exp = expected(&scan_base(&base), &[&op]);
+    (base, out, vec![(0, "D3".to_owned())], exp)
+}
+
+#[test]
+fn locality_accepts_the_journals_own_output() {
+    let (base, out, changed, exp) = d3_output();
+    locality(&base, &out, &changed, &exp).expect("D3, its row, the strips and the registries");
+}
+
+#[test]
+fn locality_rejects_hand_edited_outputs() {
+    let (base, out, changed, exp) = d3_output();
+    let s1 = "xl/worksheets/sheet1.xml";
+    let s2 = "xl/worksheets/sheet2.xml";
+    let cases: [(&str, Vec<u8>); 6] = [
+        // an unrelated Base formula rewritten (not a strip)
+        ("A5 formula text", edit_part(&out, s1, "<f>1+1</f><v>2</v>", "<f>1+5</f><v>6</v>")),
+        // `A1` is a formula cell on Sheet2 only: Sheet1!A1 may not change
+        ("Sheet1!A1 value", edit_part(&out, s1, r#"<c r="A1"><v>1</v></c>"#, r#"<c r="A1"><v>99</v></c>"#)),
+        // `D3` is changed on Sheet1 only: Sheet2 may not gain one
+        (
+            "Sheet2!D3 created",
+            edit_part(&out, s2, "</row></sheetData>", r#"</row><row r="3"><c r="D3"><v>1</v></c></row></sheetData>"#),
+        ),
+        // a row no op touched
+        ("row attributes", edit_part(&out, s1, r#"<row r="5">"#, r#"<row r="5" ht="40" customHeight="1">"#)),
+        (
+            "row 6 attributes dropped",
+            edit_part(&out, s1, r#"<row r="6" s="2" customFormat="1"/>"#, r#"<row r="6"/>"#),
+        ),
+        ("dimension", edit_part(&out, s1, r#"<dimension ref="A1:D5"/>"#, r#"<dimension ref="A1:Z99"/>"#)),
+    ];
+    for (name, bad) in &cases {
+        assert!(locality(&base, bad, &changed, &exp).is_err(), "{name} passed oracle 4");
+    }
+    // a stray changed cell: the changed set must lie in what the ops name
+    let stray = vec![(0, "D3".to_owned()), (0, "A5".to_owned())];
+    assert!(locality(&base, &out, &stray, &exp).is_err(), "a changed set wider than the ops");
+    // a cache strip passes with a write, and not without one
+    let stripped = edit_part(&out, s1, "<f>1+1</f><v>2</v>", "<f>1+1</f>");
+    let stripped = edit_part(&stripped, s1, r#"<c r="A5">"#, r#"<c r="A5" t="n">"#);
+    locality(&base, &stripped, &changed, &exp).expect("a strip of a formula cell is allowed");
+    let none = super::allowed::Expected { named: exp.named.clone(), writes_content: false };
+    assert!(locality(&base, &stripped, &changed, &none).is_err(), "strips need a write");
 }
 
 #[test]

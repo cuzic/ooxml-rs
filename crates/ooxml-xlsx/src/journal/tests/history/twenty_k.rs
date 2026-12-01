@@ -32,9 +32,9 @@ fn xf_attribute_order_does_not_depend_on_history() {
         fx: Fx::Group,
         variant: 3,
         f: vec![
-            FOp::Single { pos: 142, call: FCall::Style(2, 2), pre: false, rt: None },
-            FOp::Single { pos: 16, call: FCall::Date, pre: false, rt: Some(2) },
-            FOp::Single { pos: 202, call: FCall::Date, pre: false, rt: Some(0) },
+            FOp::Single { pos: 142, call: FCall::Style(2, 2), rt: None },
+            FOp::Single { pos: 16, call: FCall::Date, rt: Some(2) },
+            FOp::Single { pos: 202, call: FCall::Date, rt: Some(0) },
         ],
         noise: vec![],
     };
@@ -53,11 +53,36 @@ fn cell_attribute_order_does_not_depend_on_history() {
         fx: Fx::Group,
         variant: 3,
         f: vec![
-            FOp::Single { pos: 9, call: FCall::Num(0), pre: false, rt: Some(0) },
-            FOp::Single { pos: 229, call: FCall::Str(0), pre: false, rt: None },
-            FOp::Single { pos: 149, call: FCall::Style(0, 0), pre: false, rt: None },
+            FOp::Single { pos: 9, call: FCall::Num(0), rt: Some(0) },
+            FOp::Single { pos: 229, call: FCall::Str(0), rt: None },
+            FOp::Single { pos: 149, call: FCall::Style(0, 0), rt: None },
         ],
         noise: vec![],
     };
     check_case(&case, None).unwrap_or_else(|e| panic!("{e}"));
+}
+
+/// Open question (J1e-3), from PR #217's review: noise on a cell the Base
+/// lacks. A value written and then cleared leaves an empty `<c r="D3"/>`
+/// (`<c r="B2" s="1"/>` under `B`'s column style) where F has no cell, so
+/// the outputs differ in bytes and in P (a missing cell and an empty `c` are
+/// different). ADR-0024 §4.4 says exactly this ("the created `c` still
+/// differs from `None` in presence, so it is in the changed set and R2 does
+/// not remove it"), and oracle 11's noise is limited to cells R2 can restore,
+/// so the generator has no such block; this fixed case shows the behaviour.
+/// If the ADR wants R2 to remove such a `c` (restore to a `None` snapshot),
+/// `write_back`'s `cur == t.state` must compare content only for a missing
+/// snapshot, and this test becomes the check.
+#[test]
+#[ignore = "open question J1e-3: a cell the Base lacks keeps an empty c after a write and a clear (ADR §4.4)"]
+fn a_cell_the_base_lacks_is_not_restored_to_missing() {
+    for a1 in ["D3", "B2"] {
+        for ops in [
+            vec![c1(a1, CellCall::Number(5.5)), c1(a1, CellCall::ClearValue)],
+            vec![c1(a1, s("n1")), c1(a1, CellCall::ClearValue)],
+        ] {
+            let p = item_ops(&oracle_base(), vec![], noise(ops.clone()), 1);
+            run_plan(&p, None).unwrap_or_else(|e| panic!("{a1} {ops:?}: {e}"));
+        }
+    }
 }
