@@ -25,6 +25,89 @@ pub(crate) struct Graph {
     /// (sheet, row bucket) -> (rectangle, formula id).
     buckets: BTreeMap<(usize, u32), Vec<(Rect, usize)>>,
     wide: Vec<(Rect, usize)>,
+    /// The writer index for backward walks (ADR-0024 C3b `would_strip`):
+    /// built on first use and dropped whenever the census or the graph
+    /// changes (with the `Everything` closure, and by
+    /// [`forget_reverse`](Self::forget_reverse)).
+    reverse: std::cell::OnceCell<Reverse>,
+}
+
+/// Where each formula writes, for walking precedents backwards: the
+/// formula's own cell, its result range and, for a dynamic (or
+/// `#SPILL!`-cached) anchor, its potential spill area — exactly the rects
+/// [`mark`](mark()) queues, so that a precedent rect finds the formulas the
+/// forward walk would reach it from. Indexed by row bucket like the
+/// forward index; plus the first master of each shared `si`.
+#[derive(Clone, Debug, Default)]
+pub(crate) struct Reverse {
+    by_si: HashMap<(usize, u32), usize>,
+    buckets: BTreeMap<(usize, u32), Vec<(Rect, usize)>>,
+    wide: Vec<(Rect, usize)>,
+}
+
+#[cfg(test)]
+thread_local! {
+    /// Test-only work counter for `would_strip` (C3b): formulas the
+    /// backward walk visits, writer-index entries it examines, and formulas
+    /// the forward walks mark.
+    pub(crate) static CONE_WORK: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
+#[inline]
+fn count_work(_n: usize) {
+    #[cfg(test)]
+    CONE_WORK.with(|w| w.set(w.get() + _n));
+}
+
+impl Reverse {
+    fn build(census: &Census) -> Self {
+        let mut rev = Reverse::default();
+        for (fid, c) in census.alive() {
+            if let FKind::Shared { si, master: true } = c.kind {
+                rev.by_si.entry((c.sheet, si)).or_insert(fid);
+            }
+            let mut put = |r: Rect| {
+                let (b1, b2) = (r.r1 / BUCKET_ROWS, r.r2 / BUCKET_ROWS);
+                if b2 - b1 >= MAX_BUCKETS {
+                    rev.wide.push((r, fid));
+                } else {
+                    for b in b1..=b2 {
+                        rev.buckets.entry((r.sheet, b)).or_default().push((r, fid));
+                    }
+                }
+            };
+            put(Rect::cell(c.sheet, c.at.row, c.at.col));
+            if let Some(r) = c.result_range() {
+                put(rect_of(c.sheet, r));
+            }
+            if let Some(r) = spill_queue_rect(c) {
+                put(r);
+            }
+        }
+        rev
+    }
+
+    /// The first master of `si` on `sheet` (as in [`Graph::build`]).
+    pub(crate) fn master_of(&self, sheet: usize, si: u32) -> Option<usize> {
+        self.by_si.get(&(sheet, si)).copied()
+    }
+
+    /// Every formula writing into `r` (its cell, result range or spill
+    /// area intersects `r`); may repeat an id.
+    fn writers(&self, r: &Rect, mut f: impl FnMut(usize)) {
+        let (b1, b2) = (r.r1 / BUCKET_ROWS, r.r2 / BUCKET_ROWS);
+        for (_, v) in self.buckets.range((r.sheet, b1)..=(r.sheet, b2)) {
+            count_work(v.len());
+            v.iter().filter(|(w, _)| w.intersects(r)).for_each(|&(_, fid)| f(fid));
+        }
+        count_work(self.wide.len());
+        self.wide.iter().filter(|(w, _)| w.intersects(r)).for_each(|&(_, fid)| f(fid));
+    }
+
+    /// [`writers`](Self::writers), collected.
+    pub(crate) fn writers_of(&self, r: &Rect, out: &mut Vec<usize>) {
+        self.writers(r, |f| out.push(f));
+    }
 }
 
 /// The result of a dependents search.
@@ -39,6 +122,36 @@ pub(crate) struct Dependents {
 
 fn rect_of(sheet: usize, r: CellRange) -> Rect {
     Rect { sheet, r1: r.first.row, c1: r.first.col, r2: r.last.row, c2: r.last.col }
+}
+
+/// The result rects of a dependent anchor, as recorded for stripping: the
+/// array/data-table range plus, for a dynamic (or `#SPILL!`-cached) anchor,
+/// its own range. The forward walk ([`mark`](mark())) and the per-cell
+/// `would_strip` share this; the walk additionally queues the spill area
+/// ([`spill_queue_rect`]), which is never stripped.
+pub(crate) fn anchor_result_rects(c: &FCell) -> Vec<Rect> {
+    let mut out = Vec::new();
+    if let Some(r) = c.result_range() {
+        out.push(rect_of(c.sheet, r));
+    }
+    if (c.dynamic || c.spill_error) && let Some(r) = c.range {
+        out.push(rect_of(c.sheet, r));
+    }
+    out
+}
+
+/// The potential spill area a dynamic (or `#SPILL!`-cached) anchor makes
+/// stale, to the sheet's end (R2-M1 (1)): queued by the forward walk so
+/// that readers of a future spill are dependents, and consulted by the
+/// per-cell `would_strip` for the same readers.
+pub(crate) fn spill_queue_rect(c: &FCell) -> Option<Rect> {
+    (c.dynamic || c.spill_error).then_some(Rect {
+        sheet: c.sheet,
+        r1: c.at.row,
+        c1: c.at.col,
+        r2: MAX_ROWS - 1,
+        c2: MAX_COLS - 1,
+    })
 }
 
 /// Precedents of one formula cell (§2.3: `ca`, data tables and `#SPILL!`
@@ -99,10 +212,77 @@ impl Graph {
     /// formula may have been part of.
     pub(crate) fn forget_everything_closure(&mut self) {
         self.everything_closure = std::cell::OnceCell::new();
+        self.forget_reverse();
+    }
+
+    /// Drops the writer index (C3b), which any change to a formula's
+    /// position, kind or range makes stale.
+    pub(crate) fn forget_reverse(&mut self) {
+        self.reverse = std::cell::OnceCell::new();
+    }
+
+    /// The writer index, built on first use.
+    pub(crate) fn reverse(&self, census: &Census) -> &Reverse {
+        self.reverse.get_or_init(|| Reverse::build(census))
+    }
+
+    /// The backward cone of `starts` (ADR-0024 C3b): every formula some
+    /// start reads transitively, through a cell, a result range or a spill
+    /// area — the formulas a forward walk can pass through on its way to a
+    /// start. An `Everything` formula is included but not expanded: it is
+    /// a dependent of every walk whatever it reads. As a mask over formula
+    /// ids for [`dependents_within`](Self::dependents_within). Cost is the
+    /// cone's formulas, each parsed once, and one writer-index lookup per
+    /// precedent rectangle.
+    pub(crate) fn cone(&self, env: &Env, census: &Census, starts: &[usize]) -> Vec<bool> {
+        let rev = self.reverse(census);
+        let lookup = |sheet: usize, si: u32| rev.master_of(sheet, si);
+        let mut masters = HashMap::new();
+        let mut inside = vec![false; census.cells.len()];
+        let mut stack = Vec::new();
+        for &fid in starts {
+            if census.get(fid).is_some() && !inside[fid] {
+                inside[fid] = true;
+                stack.push(fid);
+            }
+        }
+        while let Some(fid) = stack.pop() {
+            count_work(1);
+            let c = census.get(fid).expect("alive");
+            let Prec::Cells(rects) = precedents_of(env, census, c, &lookup, &mut masters) else { continue };
+            for r in &rects {
+                rev.writers(r, |w| {
+                    if !inside[w] && census.get(w).is_some() {
+                        inside[w] = true;
+                        stack.push(w);
+                    }
+                });
+            }
+        }
+        inside
+    }
+
+    /// [`dependents`](Self::dependents) restricted to the formulas in
+    /// `scope` (a [`cone`](Self::cone)): equal to `dependents(seeds)` on
+    /// every formula of the cone, since every forward path into the cone
+    /// runs inside it (or starts at an `Everything` formula in it).
+    pub(crate) fn dependents_within(&self, census: &Census, seeds: Vec<Rect>, scope: &[bool]) -> Dependents {
+        // Out-of-scope formulas count as already seen, so the walk never
+        // marks them.
+        let mut seen: Vec<bool> = scope.iter().map(|s| !s).collect();
+        let mut out = Dependents::default();
+        let mut queue = Vec::new();
+        for &fid in &self.everything {
+            mark(census, fid, &mut seen, &mut out, &mut queue);
+        }
+        queue.extend(seeds);
+        self.walk(census, &mut seen, &mut out, queue);
+        out
     }
 
     pub(crate) fn add(&mut self, fid: usize, p: Prec) {
         self.everything_closure = std::cell::OnceCell::new();
+        self.forget_reverse();
         match p {
             Prec::Everything => self.everything.push(fid),
             Prec::Cells(rects) => {
@@ -167,18 +347,17 @@ fn mark(census: &Census, fid: usize, seen: &mut [bool], out: &mut Dependents, qu
     }
     let Some(c) = census.get(fid) else { return };
     seen[fid] = true;
+    count_work(1);
     out.formulas.push(fid);
     queue.push(Rect::cell(c.sheet, c.at.row, c.at.col));
-    if let Some(r) = c.result_range() {
-        let r = rect_of(c.sheet, r);
+    for r in anchor_result_rects(c) {
         out.results.push((fid, r));
-        queue.push(r);
     }
-    if c.dynamic || c.spill_error {
-        // R2-M1 (1): the potential spill area, to the sheet's end.
-        if let Some(r) = c.range {
-            out.results.push((fid, rect_of(c.sheet, r)));
-        }
-        queue.push(Rect { sheet: c.sheet, r1: c.at.row, c1: c.at.col, r2: MAX_ROWS - 1, c2: MAX_COLS - 1 });
+    if let Some(r) = c.result_range() {
+        queue.push(rect_of(c.sheet, r));
+    }
+    // R2-M1 (1): the potential spill area, to the sheet's end.
+    if let Some(r) = spill_queue_rect(c) {
+        queue.push(r);
     }
 }
