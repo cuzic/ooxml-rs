@@ -11,7 +11,8 @@
 //!   any other block (e.g. "Named Ranges") keeps its titles, except that a
 //!   rename rewrites sheet-prefixed titles (`'Old'!Print_Area`) and a delete
 //!   drops titles prefixed with the deleted sheet.
-//! - Labels are never changed and blocks are never created. A block that an
+//! - Adding the first chart sheet can create a Charts block. Existing labels
+//!   are preserved. A block that an
 //!   operation empties is removed with its pair, as Excel writes it (no
 //!   count-0 pairs; PR #55 review m1). If the result would need a block that
 //!   does not exist (a kind with sheets to list and no block, where the old
@@ -135,7 +136,16 @@ pub(crate) fn update(doc: &XmlDocument, before: &[Listed], after: &[Listed], edi
             }
         }
     }
-    // a kind that now has sheets to list but no block: structure would be invented
+    let chart_titles = listed_names(after, SheetKind::Chartsheet);
+    if !chart_titles.is_empty() && listed_names(before, SheetKind::Chartsheet).is_empty() {
+        match new_blocks.iter_mut().find(|(label, _)| label == "Charts") {
+            Some((_, titles)) if titles.is_empty() => *titles = chart_titles,
+            Some(_) => return Ok(None),
+            None => new_blocks.push(("Charts".into(), chart_titles)),
+        }
+        covered.push(SheetKind::Chartsheet);
+    }
+    // Other kinds that are missing a block retain the existing policy.
     for k in kinds {
         if !covered.contains(&k) && !listed_names(after, k).is_empty() && listed_names(before, k).is_empty() {
             return Ok(None);
@@ -160,11 +170,17 @@ fn write(doc: &mut XmlDocument, blocks: &[(String, Vec<String>)], gone: &[usize]
     {
         let mut hp = props::HeadingPairsViewMut(doc.lens_mut_at(&hp_path)?);
         let mut v = hp.vt_vector_mut().expect("recognized");
-        for (bi, (_, t)) in blocks.iter().enumerate() {
+        let old_variants = v.as_view().variant_iter().count();
+        for (bi, (label, t)) in blocks.iter().enumerate() {
             if gone.contains(&bi) {
                 continue;
             }
             let n = 2 * bi + 1;
+            if n >= old_variants {
+                v.insert_variant()?.get_or_insert_vtlpstr()?.set_text(label)?;
+                v.insert_variant()?.get_or_insert_vt_int32()?.set_text(&t.len().to_string())?;
+                continue;
+            }
             let var = v.0.nth_child_mut::<props::Variant>(n).expect("recognized");
             let mut var = props::VariantViewMut(var);
             let mut i4 = var.vt_int32_mut().expect("recognized");

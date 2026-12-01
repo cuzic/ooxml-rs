@@ -2292,3 +2292,376 @@ fn corpus_sweep() {
     }
     assert!(results.contains_key("chart success"), "{results:?}");
 }
+
+const CHARTSHEET: &str = "xl/chartsheets/sheet1.xml";
+const CHARTSHEET_CT: &str =
+    "application/vnd.openxmlformats-officedocument.spreadsheetml.chartsheet+xml";
+const WORKBOOK_RELS: &str = "xl/_rels/workbook.xml.rels";
+const CONTENT_TYPES: &str = "[Content_Types].xml";
+
+fn chart_sheet_book() -> Chart {
+    Chart::new(ChartType::Column)
+        .series(full_series())
+        .title("Sales")
+}
+
+fn assert_registry_appends(before: &Package, after: &Package, part: &str, appended: usize) {
+    let old = before.read_part(part).unwrap();
+    let mut new = after.read_part(part).unwrap();
+    let xml = XmlDocument::parse(&new).unwrap();
+    let before_xml = XmlDocument::parse(&old).unwrap();
+    let old_count = before_xml.root().elements().count();
+    let nodes: Vec<_> = xml.root().elements().collect();
+    assert_eq!(nodes.len(), old_count + appended, "{part}");
+    let start = nodes[old_count - 1].span().unwrap().end();
+    let end = nodes.last().unwrap().span().unwrap().end();
+    new.drain(start..end);
+    assert_eq!(new, old, "{part}");
+}
+
+fn assert_new_chart_sheet(before: &Package, after: &Workbook) {
+    use ooxmlsdk::sdk::SdkType as _;
+    let pkg = after.package();
+    let sheet = pkg
+        .part_names()
+        .find(|p| !before.contains(p) && pkg.content_type(p) == Some(CHARTSHEET_CT))
+        .unwrap();
+    let workbook = after.workbook_part();
+    let workbook_rels = ooxml_core::opc::rels_part_name(Some(workbook));
+    let rels = pkg.relationships(workbook).unwrap();
+    let rel = rels
+        .iter()
+        .find(|rel| rels.resolve(rel).as_deref() == Some(sheet))
+        .unwrap();
+    assert!(rel.rel_type.ends_with("/chartsheet"), "{rel:?}");
+    let old_rels = before.relationships(workbook).unwrap();
+    assert!(!old_rels.iter().any(|old| old.id == rel.id));
+    let old_wb = XmlDocument::parse(&before.read_part(workbook).unwrap()).unwrap();
+    let new_wb = XmlDocument::parse(&pkg.read_part(workbook).unwrap()).unwrap();
+    let sheet_ids = |doc: &XmlDocument| {
+        doc.root()
+            .elements()
+            .find(|e| e.name().local() == "sheets").unwrap()
+            .elements()
+            .map(|e| e.attr(QName::new("", "sheetId")).unwrap().parse::<u32>().unwrap())
+            .collect::<Vec<_>>()
+    };
+    let old_ids = sheet_ids(&old_wb);
+    let new_ids = sheet_ids(&new_wb);
+    assert_eq!(new_ids.len(), old_ids.len() + 1);
+    assert!(new_ids.iter().max() > old_ids.iter().max());
+    let rels = pkg.relationships(sheet).unwrap();
+    assert_eq!(rels.iter().count(), 1);
+    let rel = rels.iter().next().unwrap();
+    assert!(rel.rel_type.ends_with("/drawing"));
+    let drawing = rels.resolve(rel).unwrap();
+    let rels = pkg.relationships(&drawing).unwrap();
+    assert_eq!(rels.iter().count(), 1);
+    let rel = rels.iter().next().unwrap();
+    assert!(rel.rel_type.ends_with("/chart"));
+    let chart = rels.resolve(rel).unwrap();
+    let sheet_rels = ooxml_core::opc::rels_part_name(Some(sheet));
+    let drawing_rels = ooxml_core::opc::rels_part_name(Some(&drawing));
+    let app = pkg.package_relationships()
+        .by_type("http://schemas.openxmlformats.org/officeDocument/2006/relationships/extended-properties")
+        .next()
+        .and_then(|rel| pkg.package_relationships().resolve(rel));
+    unchanged_except(
+        before,
+        pkg,
+        &[
+            workbook,
+            &workbook_rels,
+            app.as_deref().unwrap_or("docProps/app.xml"),
+            CONTENT_TYPES,
+            sheet,
+            &sheet_rels,
+            &drawing,
+            &drawing_rels,
+            &chart,
+        ],
+    );
+    assert_registry_appends(before, pkg, &workbook_rels, 1);
+    let overrides = [sheet, &drawing, &chart, &sheet_rels, &drawing_rels]
+        .into_iter()
+        .filter(|part| {
+            let ext = part.rsplit_once('.').unwrap().1;
+            let ty = pkg.content_type(part).unwrap();
+            !before.content_types().defaults().iter().any(|(e, t)| {
+                e.eq_ignore_ascii_case(ext) && t.eq_ignore_ascii_case(ty)
+            })
+        })
+        .count();
+    assert_registry_appends(before, pkg, CONTENT_TYPES, overrides);
+    ooxmlsdk::schemas::schemas_openxmlformats_org_spreadsheetml_2006_main::Chartsheet::from_bytes(
+        &pkg.read_part(sheet).unwrap(),
+    )
+    .unwrap();
+    ooxmlsdk::schemas::schemas_openxmlformats_org_drawingml_2006_spreadsheet_drawing::WorksheetDrawing::from_bytes(
+        &pkg.read_part(&drawing).unwrap(),
+    ).unwrap();
+    ooxmlsdk::schemas::schemas_openxmlformats_org_drawingml_2006_chart::ChartSpace::from_bytes(
+        &pkg.read_part(&chart).unwrap(),
+    )
+    .unwrap();
+    let xml = XmlDocument::parse(&pkg.read_part(&drawing).unwrap()).unwrap();
+    let anchors: Vec<_> = xml.root().elements().collect();
+    assert_eq!(anchors.len(), 1);
+    assert!(anchors[0].is(QName::new(XDR, "absoluteAnchor")));
+    let frame = anchors[0]
+        .elements()
+        .find(|e| e.is(QName::new(XDR, "graphicFrame")))
+        .unwrap();
+    let ids: Vec<_> = frame
+        .elements()
+        .next()
+        .unwrap()
+        .elements()
+        .filter(|e| e.is(QName::new(XDR, "cNvPr")))
+        .map(|e| {
+            e.attr(QName::new("", "id"))
+                .unwrap()
+                .parse::<u32>()
+                .unwrap()
+        })
+        .collect();
+    assert_eq!(ids, [2]);
+    assert_refs_lex_in(after, &[chart]);
+}
+
+fn app_headings(wb: &Workbook) -> (Vec<String>, Vec<String>) {
+    let xml = XmlDocument::parse(&wb.package().read_part("docProps/app.xml").unwrap()).unwrap();
+    let vector = |name| {
+        xml.root()
+            .elements()
+            .find(|n| n.name().local() == name)
+            .unwrap()
+            .elements()
+            .next()
+            .unwrap()
+    };
+    let headings = vector("HeadingPairs")
+        .elements()
+        .map(|v| v.elements().next().unwrap().text().into_owned())
+        .collect();
+    let titles = vector("TitlesOfParts")
+        .elements()
+        .map(|v| v.text().into_owned())
+        .collect();
+    (headings, titles)
+}
+
+#[test]
+fn chart_sheet_matches_rx_and_keeps_unrelated_parts() {
+    let mut wb = data_book();
+    let baseline = wb.to_bytes().unwrap();
+    let mut rx = rust_xlsxwriter::Workbook::new();
+    rx_data(rx.add_worksheet());
+    let mut chart = rust_xlsxwriter::Chart::new(rust_xlsxwriter::ChartType::Column);
+    chart
+        .add_series()
+        .set_values("Sheet1!$B$2:$B$4")
+        .set_categories("Sheet1!$A$2:$A$4")
+        .set_name("Sheet1!$B$1");
+    chart.title().set_name("Sales");
+    rx.add_chartsheet()
+        .set_name("Plot")
+        .unwrap()
+        .set_zoom_to_fit(true)
+        .insert_chart(0, 0, &chart)
+        .unwrap();
+    let expected = rx.save_to_buffer().unwrap();
+
+    wb.add_chart_sheet("Plot", &chart_sheet_book(), 1).unwrap();
+    let wb = Workbook::from_bytes(wb.to_bytes().unwrap()).unwrap();
+    assert_eq!(wb.sheet_names().collect::<Vec<_>>(), ["Sheet1", "Plot"]);
+    assert_new_chart_sheet(&Package::from_bytes(baseline).unwrap(), &wb);
+    for part in [CHARTSHEET, DRAWING, CHART] {
+        assert_same_structure(&chart_xml(&wb, part), &rx_part(&expected, part));
+    }
+    let (headings, titles) = app_headings(&wb);
+    assert_eq!(headings, ["Worksheets", "1", "Charts", "1"]);
+    assert_eq!(titles, ["Sheet1", "Plot"]);
+}
+
+#[test]
+fn chart_sheet_ids_and_structural_operations() {
+    let mut wb = data_book();
+    wb.add_sheet("Removed", 1).unwrap();
+    wb.delete_sheet("Removed").unwrap();
+    wb.add_chart_sheet("Plot", &chart_sheet_book(), 0).unwrap();
+    let workbook = XmlDocument::parse(&wb.package().read_part("xl/workbook.xml").unwrap()).unwrap();
+    let sheets = workbook
+        .root()
+        .elements()
+        .find(|e| e.name().local() == "sheets")
+        .unwrap();
+    let plot = sheets.elements().next().unwrap();
+    assert_eq!(plot.attr(QName::new("", "sheetId")), Some("3"));
+    assert_eq!(
+        plot.attr(QName::new(
+            "http://schemas.openxmlformats.org/officeDocument/2006/relationships",
+            "id"
+        )),
+        Some("rId6")
+    );
+
+    let rewrites = wb.rename_sheet("Sheet1", "Source data").unwrap();
+    assert!(
+        rewrites
+            .iter()
+            .any(|edit| edit.part == CHART && edit.before == "Sheet1!$B$2:$B$4")
+    );
+    assert!(chart_xml(&wb, CHART).contains("<c:f>'Source data'!$B$2:$B$4</c:f>"));
+    wb.rename_sheet("Plot", "Renamed").unwrap();
+    wb.move_sheet(0, 1).unwrap();
+    let mut wb = Workbook::from_bytes(wb.to_bytes().unwrap()).unwrap();
+    assert_eq!(
+        wb.sheet_names().collect::<Vec<_>>(),
+        ["Source data", "Renamed"]
+    );
+    assert_eq!(app_headings(&wb).1, ["Source data", "Renamed"]);
+
+    wb.delete_sheet("Renamed").unwrap();
+    let wb = Workbook::from_bytes(wb.to_bytes().unwrap()).unwrap();
+    assert_eq!(wb.sheet_names().collect::<Vec<_>>(), ["Source data"]);
+    assert_eq!(app_headings(&wb).0, ["Worksheets", "1"]);
+    for part in [
+        CHARTSHEET,
+        DRAWING,
+        CHART,
+        "xl/chartsheets/_rels/sheet1.xml.rels",
+        "xl/drawings/_rels/drawing1.xml.rels",
+    ] {
+        assert!(!wb.package().contains(part), "{part}");
+        assert!(!chart_xml(&wb, CONTENT_TYPES).contains(part), "{part}");
+    }
+    assert!(!chart_xml(&wb, WORKBOOK_RELS).contains("chartsheet"));
+}
+
+#[test]
+fn chart_sheet_refusals_leave_every_byte() {
+    let baseline = data_book().to_bytes().unwrap();
+    let chart = chart_sheet_book();
+    let missing = Chart::new(ChartType::Column).series(Series::values("Missing!$A$1"));
+    let empty = Chart::new(ChartType::Column);
+    for (name, position, chart, error) in [
+        ("sheet1", 1, &chart, "DuplicateSheetName"),
+        ("Illegal/Name", 1, &chart, "InvalidSheetName"),
+        ("Plot", 2, &chart, "NoSuchSheet"),
+        ("Plot", 1, &missing, "NoSuchSheet"),
+        ("Plot", 1, &empty, "InvalidChart"),
+    ] {
+        let mut wb = Workbook::from_bytes(baseline.clone()).unwrap();
+        assert_eq!(
+            wb.add_chart_sheet(name, chart, position)
+                .unwrap_err()
+                .kind(),
+            error
+        );
+        assert_eq!(wb.to_bytes().unwrap(), baseline);
+    }
+}
+
+#[cfg(feature = "fault-injection")]
+#[test]
+fn chart_sheet_stale_plan_and_post_apply_faults() {
+    use ooxml_xlsx::ApplyStep;
+    let baseline = data_book().to_bytes().unwrap();
+    let chart = chart_sheet_book();
+    let mut wb = Workbook::from_bytes(baseline.clone()).unwrap();
+    wb.inject_apply_failure(ApplyStep::StaleRegistryPlan);
+    std::assert_matches!(
+        wb.add_chart_sheet("Plot", &chart, 1),
+        Err(Error::Core(ooxml_core::Error::RegistryRefused {
+            reason: ooxml_core::RegistryRefusal::StalePlan,
+            ..
+        }))
+    );
+    assert_eq!(wb.to_bytes().unwrap(), baseline);
+    wb.add_chart_sheet("Plot", &chart, 1).unwrap();
+
+    for step in [ApplyStep::StructuralRebuild, ApplyStep::StructuralReindex] {
+        let mut wb = Workbook::from_bytes(baseline.clone()).unwrap();
+        wb.inject_apply_failure(step);
+        std::assert_matches!(
+            wb.add_chart_sheet("Plot", &chart, 1),
+            Err(Error::Poisoned(_))
+        );
+        std::assert_matches!(wb.to_bytes(), Err(Error::Poisoned(_)));
+
+        let mut wb = Workbook::from_bytes(baseline.clone()).unwrap();
+        wb.inject_apply_panic(step);
+        assert!(
+            std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                wb.add_chart_sheet("Plot", &chart, 1)
+            }))
+            .is_err()
+        );
+        std::assert_matches!(wb.to_bytes(), Err(Error::Poisoned(_)));
+    }
+}
+
+#[test]
+#[ignore = "needs a local corpus: OOXML_XLSX_CORPUS=<dir>"]
+fn chart_sheet_corpus_sweep() {
+    use std::collections::BTreeMap;
+    let dir = std::env::var("OOXML_XLSX_CORPUS").expect("OOXML_XLSX_CORPUS");
+    let mut files: Vec<_> = std::fs::read_dir(dir)
+        .unwrap()
+        .map(|entry| entry.unwrap().path())
+        .filter(|path| {
+            path.extension()
+                .is_some_and(|ext| ext == "xlsx" || ext == "xlsm")
+        })
+        .collect();
+    files.sort();
+    let mut results = BTreeMap::new();
+    for path in files {
+        let input = std::fs::read(&path).unwrap();
+        let mut wb = match Workbook::from_bytes(input.clone()) {
+            Ok(wb) => wb,
+            Err(error) => {
+                *results.entry(format!("open {}", error.kind())).or_insert(0) += 1;
+                continue;
+            }
+        };
+        let position = wb.sheet_names().count();
+        let first_worksheet = (0..position).find_map(|index| match wb.worksheet_by_index(index) {
+            Err(Error::NotAWorksheet(_)) => None,
+            result => Some(result.map(|ws| ws.name().replace('\'', "''"))),
+        });
+        let source = match first_worksheet.unwrap_or(Err(Error::NoVisibleWorksheet)) {
+            Ok(source) => source,
+            Err(error) => {
+                *results
+                    .entry(format!("worksheet {}", error.kind()))
+                    .or_insert(0) += 1;
+                assert_eq!(wb.to_bytes().unwrap(), input, "{}", path.display());
+                continue;
+            }
+        };
+        let chart = Chart::new(ChartType::Column)
+            .series(Series::values(format!("'{source}'!$A$1:$A$3")))
+            .title("Sweep");
+        let name = (1..)
+            .map(|n| format!("Chart sweep {n}"))
+            .find(|name| !wb.sheet_names().any(|old| old.eq_ignore_ascii_case(name)))
+            .unwrap();
+        match wb.add_chart_sheet(&name, &chart, position) {
+            Ok(()) => {
+                let reopened = Workbook::from_bytes(wb.to_bytes().unwrap())
+                    .unwrap_or_else(|error| panic!("{}: {error}", path.display()));
+                assert_eq!(reopened.sheet_names().last(), Some(name.as_str()));
+                assert_new_chart_sheet(&Package::from_bytes(input).unwrap(), &reopened);
+                *results.entry("success".into()).or_insert(0) += 1;
+            }
+            Err(error) => {
+                assert_eq!(wb.to_bytes().unwrap(), input, "{}: {error}", path.display());
+                *results.entry(format!("add {}", error.kind())).or_insert(0) += 1;
+            }
+        }
+    }
+    println!("chart sheet corpus sweep: {results:?}");
+    assert!(!results.is_empty());
+}

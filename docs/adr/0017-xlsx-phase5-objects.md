@@ -1197,3 +1197,28 @@ Small decisions (sources and forms):
 
 Chart insertion is not in ADR-0024's Journal op list. It lands as a
 sequential API; adding it as a Journal barrier op is a follow-up.
+
+### Post-acceptance note — P5e-2 (Issue #194, chart sheets)
+
+`Workbook::add_chart_sheet(name, &chart, position) -> Result<()>` implements §7.4
+and shares ADR-0009 §4's name and position checks, sheet and relationship ID
+allocation, workbook view remapping, and extended-properties update. A
+recognized `docProps/app.xml` can gain a `Charts` heading and its first title.
+Worksheet counts follow the worksheets. Chart-sheet addition preserves
+worksheet bytes, including cached cell values, per Test oracle 1. The
+structural dependency check can request recalculation in `workbook.xml`
+under the existing calculation policy.
+
+The chart definition, formula handling and caches reuse P5e-1 (§7.1).
+rust_xlsxwriter 0.102's chart-sheet output supplies the chart-sheet child
+order, landscape absolute anchor (0,0 and 9308969 × 6078325 EMU), and
+`a:graphicFrameLocks noGrp="1"`. The view enables `zoomToFit`. Printing
+uses the chart sheet's page margins. Its chart part omits `c:printSettings`.
+The fresh drawing uses the §2.2 shape allocator's empty-drawing baseline.
+
+All package changes are staged in one `RegistryPlan` (§2.1). The remaining
+apply steps rebuild the workbook and its indexes under the structural fault
+hooks. An injected `StalePlan` leaves the workbook editable and byte-identical.
+
+The ADR-0024 Journal op list has no chart-sheet addition. This API is
+sequential. Adding a Journal barrier op is a follow-up.
