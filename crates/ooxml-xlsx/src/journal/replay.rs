@@ -26,7 +26,9 @@ impl Journal {
     /// both use it, so a replayed shadow cannot differ in policy.
     pub(super) fn open_shadow(base: &Arc<[u8]>) -> Result<Workbook> {
         let mut shadow = Workbook::from_bytes(base.clone())?;
-        shadow.set_calc_policy(CalcPolicy::KeepStaleCaches);
+        // R3 (ADR-0024 §7.1): no strip, flag or calcChain step at write; the
+        // save's `finish_calc` decides once (J1; the J0 shadow kept stale caches)
+        shadow.set_calc_policy(CalcPolicy::Deferred);
         // the strip is deferred (C3's), its refusals are not: ADR §4.5
         shadow.validate_strips = true;
         // cell writes leave `dimension` to the save (ADR-0024 C5)
@@ -189,7 +191,7 @@ impl Journal {
             );
             #[cfg(not(test))]
             drop(acc.op);
-            self.r2(&input, &acc.targets, acc.snapshot_failed, logged.seq)
+            self.r2(&input, &acc.targets, acc.snapshot_failed, logged.seq, acc.style_sensitive)
                 .map_err(as_error)?;
         }
         Ok(())
@@ -197,7 +199,7 @@ impl Journal {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     #[cfg(feature = "fault-injection")]
     use std::panic::{AssertUnwindSafe, catch_unwind};
 
@@ -214,22 +216,22 @@ mod tests {
     #[cfg(feature = "fault-injection")]
     use crate::workbook::ApplyStep;
 
-    fn oracle() -> Vec<u8> {
+    pub(crate) fn oracle() -> Vec<u8> {
         oracle_workbook("A1:C5")
     }
 
-    fn group() -> Vec<u8> {
+    pub(crate) fn group() -> Vec<u8> {
         group_workbook("A1:H6")
     }
 
-    fn row(row: u32, call: RowCall) -> OpInput {
+    pub(crate) fn row(row: u32, call: RowCall) -> OpInput {
         OpInput {
             sheet: 0,
             kind: OpKind::Row { row, call },
         }
     }
 
-    fn cols(first: u32, last: u32, call: ColCall) -> OpInput {
+    pub(crate) fn cols(first: u32, last: u32, call: ColCall) -> OpInput {
         OpInput {
             sheet: 0,
             kind: OpKind::Cols { first, last, call },
@@ -237,7 +239,7 @@ mod tests {
     }
 
     /// Appends every op; the accepted ones, in order.
-    fn feed(j: &mut Journal, ops: &[OpInput]) -> Vec<OpInput> {
+    pub(crate) fn feed(j: &mut Journal, ops: &[OpInput]) -> Vec<OpInput> {
         let mut ok = Vec::new();
         for op in ops {
             if j.append(Api::Native, op.clone()).is_ok() {
@@ -248,7 +250,7 @@ mod tests {
     }
 
     /// A journal that never failed, fed the same accepted inputs.
-    fn twin(base: &[u8], ops: &[OpInput]) -> Journal {
+    pub(crate) fn twin(base: &[u8], ops: &[OpInput]) -> Journal {
         let mut t = Journal::open(base.to_vec()).unwrap();
         for op in ops {
             t.append(Api::Native, op.clone())
@@ -259,7 +261,7 @@ mod tests {
 
     /// What replay must reproduce for a cell: the census entry, `vm`
     /// membership, the row index entry, and the dependents of its inputs.
-    fn derived(j: &mut Journal, k: &CellKey) -> String {
+    pub(crate) fn derived(j: &mut Journal, k: &CellKey) -> String {
         let (sheet, at) = index_of_key(j, k);
         let wb = j.shadow_mut();
         let part = wb.sheets[sheet].part.clone().unwrap();
@@ -284,7 +286,7 @@ mod tests {
     }
 
     /// White-box equality of a (recovered or rebuilt) Journal with its twin.
-    fn same(live: &mut Journal, twin: &mut Journal) {
+    pub(crate) fn same(live: &mut Journal, twin: &mut Journal) {
         let log = |j: &Journal| {
             j.log()
                 .iter()
@@ -294,10 +296,11 @@ mod tests {
         assert_eq!(log(live), log(twin), "log");
         assert_eq!(live.next_seq(), twin.next_seq(), "next_seq");
         assert_eq!(live.keys(), twin.keys(), "keys");
-        let tracked = |j: &Journal| -> Vec<(CellKey, bool, Option<Tree>, CellState)> {
+        type Row = (CellKey, bool, Option<Tree>, CellState, Option<u64>, Vec<u64>);
+        let tracked = |j: &Journal| -> Vec<Row> {
             j.tracked
                 .iter()
-                .map(|(k, t)| (*k, t.differs, t.snap.node().map(crate::journal::state::tree), t.state.clone()))
+                .map(|(k, t)| (*k, t.differs, t.snap.node().map(crate::journal::state::tree), t.state.clone(), t.content_seq, t.style_seqs.clone()))
                 .collect()
         };
         assert_eq!(tracked(live), tracked(twin), "tracked");
@@ -318,7 +321,7 @@ mod tests {
 
     /// 12 valid ops on the oracle fixture: hand-offs of nothing, full and
     /// content restores, row/col, P1, dynamic. `blue` is left unused.
-    fn oracle_prefix() -> Vec<OpInput> {
+    pub(crate) fn oracle_prefix() -> Vec<OpInput> {
         vec![
             num("A1", 9.0),
             num("A1", 1.0), // full restore
@@ -335,7 +338,7 @@ mod tests {
         ]
     }
 
-    fn group_prefix() -> Vec<OpInput> {
+    pub(crate) fn group_prefix() -> Vec<OpInput> {
         vec![
             num("A2", 3.0),
             c1("C3", CellCall::Font(bold())),
