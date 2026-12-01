@@ -43,6 +43,13 @@ impl<S: ElementSpec> MoveSource<S> {
     pub fn path(&self) -> &[usize] {
         &self.path
     }
+
+    fn check_unfiltered_for<C: ElementSpec>(&self) -> Result<()>
+    where
+        S: SameType<C>,
+    {
+        super::check_required_skips(S::REQUIRED_SKIP, &[])
+    }
 }
 
 impl<S: ElementSpec> Clone for MoveSource<S> {
@@ -188,6 +195,7 @@ impl<E: ElementSpec> LensMut<'_, E> {
         from: &MoveSource<impl SameType<C>>,
         before: impl FnMut(usize, &RawNode) -> bool,
     ) -> Result<()> {
+        from.check_unfiltered_for::<C>()?;
         self.plan_move::<C>(from.path(), super::InsertPosition::Before(before)).map(|_| ())
     }
 
@@ -195,9 +203,9 @@ impl<E: ElementSpec> LensMut<'_, E> {
     /// `C`'s slot, before the first existing child of the slot for which
     /// `before(index_in_slot, child)` is `true` (else at the end of the
     /// slot), and returns a lens on it. The source's spec `S` must have
-    /// `C`'s complex type (`S: SameType<C>`, as for
-    /// [`Lens::detach_as`]): a same-named element of another type (e.g.
-    /// `w:pPr/w:rPr` vs `w:r/w:rPr`) would not fit `C`'s slot. Refusals: those
+    /// `C`'s complex type (`S: SameType<C>` with an empty required-skip list).
+    /// A move carries the whole subtree and refuses any conversion that
+    /// requires child skips. Other refusals: those
     /// of [`Self::check_move_in_by`], all before any change.
     ///
     /// ```compile_fail
@@ -236,6 +244,7 @@ impl<E: ElementSpec> LensMut<'_, E> {
         from: &MoveSource<impl SameType<C>>,
         before: impl FnMut(usize, &RawNode) -> bool,
     ) -> Result<LensMut<'_, C>> {
+        from.check_unfiltered_for::<C>()?;
         self.move_with_placement::<C>(from.path(), super::InsertPosition::Before(before))
     }
 
@@ -260,6 +269,7 @@ impl<E: ElementSpec> LensMut<'_, E> {
 
     /// [`Self::move_in_by`] to the end of `C`'s slot.
     pub fn move_in<C: ChildOf<E>>(&mut self, from: &MoveSource<impl SameType<C>>) -> Result<LensMut<'_, C>> {
+        from.check_unfiltered_for::<C>()?;
         self.move_with_placement::<C>(from.path(), super::APPEND)
     }
 

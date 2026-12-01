@@ -13612,6 +13612,41 @@ impl ooxml_core::ChildOf<ParagraphMarkRunProperties> for Deleted {}
 impl ooxml_core::ChildOf<ParagraphMarkRunProperties> for Inserted {}
 impl ooxml_core::ChildOf<ParagraphMarkRunProperties> for Underline {}
 impl ooxml_core::ChildOf<ParagraphMarkRunProperties> for VerticalTextAlignment {}
+impl ooxml_core::schema::__private::Sealed for ParagraphMarkRunProperties {}
+impl ooxml_core::Detachable for ParagraphMarkRunProperties {
+    const UNIQUE_ATTRS: &'static [ooxml_core::UniqueAttr] = &[
+        ooxml_core::UniqueAttr {
+            element: ooxml_core::QName::new(NS_A, "defRPr"),
+            attr: ooxml_core::QName::new("", "smtId"),
+            default: Some("0"),
+        },
+        ooxml_core::UniqueAttr {
+            element: ooxml_core::QName::new(NS_A, "endParaRPr"),
+            attr: ooxml_core::QName::new("", "smtId"),
+            default: Some("0"),
+        },
+        ooxml_core::UniqueAttr {
+            element: ooxml_core::QName::new(NS_A, "rPr"),
+            attr: ooxml_core::QName::new("", "smtId"),
+            default: Some("0"),
+        },
+        ooxml_core::UniqueAttr {
+            element: ooxml_core::QName::new(NS_CS, "defRPr"),
+            attr: ooxml_core::QName::new("", "smtId"),
+            default: Some("0"),
+        },
+        ooxml_core::UniqueAttr {
+            element: ooxml_core::QName::new(NS_A, "cont"),
+            attr: ooxml_core::QName::new("", "name"),
+            default: None,
+        },
+        ooxml_core::UniqueAttr {
+            element: ooxml_core::QName::new(NS_A, "effectDag"),
+            attr: ooxml_core::QName::new("", "name"),
+            default: None,
+        },
+    ];
+}
 /// Read-only view of [`ParagraphMarkRunProperties`].
 #[derive(Clone, Debug)]
 pub struct ParagraphMarkRunPropertiesView<'a>(
@@ -14773,6 +14808,18 @@ impl ooxml_core::Detachable for RunProperties {
             attr: ooxml_core::QName::new("", "name"),
             default: None,
         },
+    ];
+}
+impl ooxml_core::SameType<ParagraphMarkRunProperties> for RunProperties {
+    const REQUIRED_SKIP: &'static [ooxml_core::QName] = &[
+        ooxml_core::QName::new(NS_W, "ins"),
+        ooxml_core::QName::new(NS_W, "del"),
+        ooxml_core::QName::new(NS_W, "moveFrom"),
+        ooxml_core::QName::new(NS_W, "moveTo"),
+        ooxml_core::QName::new(NS_W14, "conflictIns"),
+        ooxml_core::QName::new(NS_W14, "conflictDel"),
+        ooxml_core::QName::new(NS_W, "oMath"),
+        ooxml_core::QName::new(NS_W, "rPrChange"),
     ];
 }
 /// Read-only view of [`RunProperties`].

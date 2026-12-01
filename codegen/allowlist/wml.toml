@@ -212,6 +212,7 @@ names = [
     "w:CT_RPrOriginal/w:rPr",
     "w:CT_PPrExtended/w:pPr",
     "w:CT_RPr/w:rPr",
+    "w:CT_ParaRPr/w:rPr", # ADR-0007 §8.2
     "w:CT_NumLvl/w:lvlOverride",
     "w:CT_PPr/w:pPr",
     "w:CT_SectPr/w:sectPr",
@@ -223,3 +224,11 @@ names = [
     "w:CT_TcPr/w:tcPr",
     "w:CT_TblPrEx/w:tblPrEx",
 ]
+
+
+# ADR-0007 §8.2: copy paragraph-mark formatting into a run.
+[[detach.same_type]]
+from = "w:CT_ParaRPr/w:rPr"
+to = "w:CT_RPr/w:rPr"
+skip = ["w:ins", "w:del", "w:moveFrom", "w:moveTo", "w14:conflictIns", "w14:conflictDel",
+        "w:oMath", "w:rPrChange"]
