@@ -129,10 +129,10 @@ type Fault = Option<(usize, u8, bool)>;
 /// Faults waiting for a turn: each case attempts the front fault (its own
 /// joins the back), and an unfired fault rotates to the back, so a fault
 /// waiting on a rare op never starves the rest.
-type FaultQueue = std::collections::VecDeque<(usize, u8, bool)>;
+pub(super) type FaultQueue = std::collections::VecDeque<(usize, u8, bool)>;
 
 #[derive(Clone, Debug)]
-struct Case {
+pub(super) struct Case {
     fx: Fx,
     ops: Vec<GenOp>,
     fault: Fault,
@@ -247,7 +247,7 @@ fn fault_s() -> impl Strategy<Value = Fault> {
     Just(None)
 }
 
-fn case_s() -> impl Strategy<Value = Case> {
+pub(super) fn case_s() -> impl Strategy<Value = Case> {
     let fx = prop_oneof![
         3 => Just(Fx::Oracle("A1:C5")),
         1 => Just(Fx::Oracle("A1:A2")),
@@ -522,7 +522,7 @@ fn cases() -> u32 {
 
 /// What a case did, for the coverage test.
 #[derive(Default)]
-struct Tally {
+pub(super) struct Tally {
     ok: u32,
     refused: u32,
     rc_ok: u32,
@@ -623,7 +623,7 @@ fn tally_skip(tally: &mut Tally, p: &Pair, input: &OpInput) {
 /// returns `Internal` the sequential side skips the op and the Journal is as
 /// it was before; otherwise the usual checks apply. `carried` is the
 /// round-robin fault queue (see [`FaultQueue`]).
-fn drive(case: &Case, tally: &mut Tally, carried: &mut FaultQueue) -> Pair {
+pub(super) fn drive(case: &Case, tally: &mut Tally, carried: &mut FaultQueue) -> Pair {
     let mut r = Resolver::new(case.fx);
     let mut p = Pair::new(&case.fx.bytes());
     if let Some(f) = case.fault {
