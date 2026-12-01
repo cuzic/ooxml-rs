@@ -32,6 +32,13 @@
     ]
   },
   "docx/20-update-fields-toc.docx": {"text": ["APPENDED after the opt-in"]},
+  "docx/20b-empty-cell-mark-format.docx": {"text": ["Inherited mark formatting", "Adjacent regular text"],
+    "xml": [
+      ["word/document.xml", ".//w:tc/w:p/w:r/w:rPr/w:b", 1],
+      ["word/document.xml", ".//w:tc/w:p/w:r/w:rPr/w:color[@w:val='C00000']", 1],
+      ["word/document.xml", ".//w:tc/w:p/w:r/w:rPr/w:sz[@w:val='32']", 1]
+    ]
+  },
   "docx/21-section-break-next-page.docx": {"text": ["Paragraph 3.", "Paragraph 4."],
     "xml": [
       ["word/document.xml", ".//w:pPr/w:sectPr", 1],
