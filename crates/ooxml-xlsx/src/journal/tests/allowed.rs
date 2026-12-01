@@ -246,7 +246,8 @@ pub(crate) fn expected(wb: &mut Workbook, base: &BaseScan, ops: &[&OpInput]) -> 
     let (mut cf_add, mut cf_first, mut cf_append): (bool, bool, Vec<String>) = (false, false, Vec::new());
     let (mut af_set, mut af_rm, mut dxf) = (false, false, false);
     let (mut cols, mut outline) = (false, false);
-    let (mut panes, mut view, mut view_display, mut breaks, mut state) = (false, false, false, false, false);
+    let (mut panes, mut view, mut view_display, mut breaks) = (false, false, false, false);
+    let mut state: Vec<usize> = Vec::new();
     let (mut prot, mut unprot, mut wprot, mut wunprot) = (false, false, false, false);
     for op in ops {
         match &op.kind {
@@ -318,7 +319,7 @@ pub(crate) fn expected(wb: &mut Workbook, base: &BaseScan, ops: &[&OpInput]) -> 
                     B::FreezePanes(..) | B::SplitPanes(..) | B::Unfreeze | B::ViewSelection(..) => panes = true,
                     B::Zoom(_) | B::ShowGridlines(_) | B::RightToLeft(_) => view = true,
                     B::ViewDisplay(..) => view_display = true,
-                    B::SetSheetState(_) => state = true,
+                    B::SetSheetState(_) => state.push(op.sheet),
                     B::ProtectSheet(_) => prot = true,
                     B::UnprotectSheet => unprot = true,
                     B::ProtectWorkbook(_) => wprot = true,
@@ -434,8 +435,12 @@ pub(crate) fn expected(wb: &mut Workbook, base: &BaseScan, ops: &[&OpInput]) -> 
             .only(adr14_rows::VIEW0),
         );
     }
-    if state {
-        x.push(p4::workbook("sheets/sheet", Kind::EditAttrs(&["state"])));
+    if !state.is_empty() {
+        // only the `state` of the sheets the ops name
+        let names: Vec<String> = wb.sheet_names().map(str::to_owned).collect();
+        for i in &state {
+            x.push(p4::workbook("sheets/sheet", Kind::EditAttrs(&["state"])).only(sel("name", &names[*i])));
+        }
         // hiding the active sheet moves the active tab
         x.push(p4::workbook("bookViews/workbookView", Kind::EditAttrs(&["activeTab", "firstSheet"])));
         // and the selected tab of every sheet's view

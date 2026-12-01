@@ -956,6 +956,11 @@ fn locality_accepts_row_column_and_barrier_ops() {
     one("protect workbook", o.clone(), vec![on(B::ProtectWorkbook(WorkbookProtection::default()))]);
     one("unprotect workbook", o.clone(), vec![on(B::ProtectWorkbook(WorkbookProtection::default())), on(B::UnprotectWorkbook)]);
     one("sheet state", o.clone(), vec![super::barrier::barrier(1, None, B::SetSheetState(SheetState::Hidden))]);
+    // round 4, m1: only the named sheet's `state` may change
+    let (base, out, changed, exp) =
+        journal_output(&o, &[super::barrier::barrier(1, None, B::SetSheetState(SheetState::Hidden))]);
+    let hide_sheet1 = edit_part(&out, "xl/workbook.xml", r#"<sheet name="Sheet1""#, r#"<sheet name="Sheet1" state="hidden""#);
+    assert!(locality(&base, &hide_sheet1, &changed, &exp).is_err(), "hiding Sheet1 passed after the op hid Sheet2");
     one(
         "cols outline",
         o,
