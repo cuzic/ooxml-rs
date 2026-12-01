@@ -350,6 +350,30 @@ fn p_strip_subset_of_the_sequential_set() {
     p_strip_subset(&b, &b, &stripped).expect("the Journal strips less");
     p_strip_subset(&b, &stripped, &stripped).expect("equal");
     failure(p_strip_subset(&b, &stripped, &b), "the Journal strips");
+    // value-preserving formula removal (the documented divergence): `D3`
+    // loses its shared `f` and keeps 22; `B4 = D3+1` may be stripped by R3
+    let g = group_workbook("A1:H6");
+    let removed = rezip_replace(
+        &g,
+        SHEET1,
+        r#"<c r="D3"><f t="shared" si="0"/><v>22</v></c>"#,
+        r#"<c r="D3"><v>22</v></c>"#,
+    );
+    let b4 = rezip_replace(
+        &removed,
+        SHEET1,
+        r#"<f>D3+1</f><v>23</v>"#,
+        r#"<f>D3+1</f>"#,
+    );
+    p_strip_subset(&g, &b4, &removed).expect("a dependent of the removal");
+    // ... and nothing else
+    let h1 = rezip_replace(
+        &b4,
+        "xl/worksheets/sheet2.xml",
+        r#"<f>Sheet1!C2*2</f><v>22</v>"#,
+        r#"<f>Sheet1!C2*2</f>"#,
+    );
+    failure(p_strip_subset(&g, &h1, &removed), "the Journal strips");
 }
 
 // ---- fixed cases whose claim is about the cache or `dimension` ----
@@ -527,4 +551,76 @@ fn fixed_54_a_style_write_does_not_make_a_cell_written_for_the_flag() {
     let out = p.finish();
     assert!(Doc::of(&out.seq).full_calc_on_load());
     assert_eq!(cache(&out.seq, 0, "C2"), None);
+}
+
+#[test]
+fn fixed_56_a_row_property_alone_strips_nothing_even_with_volatile_formulas() {
+    // J1b found: `finish_calc` with no seed still strips every `Everything`
+    // (volatile) formula; a Row op writes no cell
+    let fx = super::poi::fixtures();
+    let b = fx
+        .iter()
+        .find(|(n, _)| n.contains("MatrixFormulaEvalTestData"))
+        .expect("the fixture")
+        .1
+        .clone();
+    let mut p = Pair::new(&b);
+    p.step(OpInput {
+        sheet: 0,
+        kind: OpKind::Row {
+            row: 60,
+            call: crate::journal::op::RowCall::Hidden(false),
+        },
+    })
+    .unwrap();
+    let out = p.finish();
+    let j = out.journal.expect("the Journal side");
+    assert!(!Doc::of(&j).full_calc_on_load());
+    assert!(Doc::of(&j).caches().len() > 100, "the caches are kept");
+}
+
+// ---- the Journal side kills the save mutants it has switches for ----
+
+use crate::journal::commit::SaveMutant;
+
+/// Does `finish` fail with `m` on, and pass without it?
+fn kills(m: SaveMutant, base: &[u8], ops: Vec<OpInput>) {
+    let run = |mutant: Option<SaveMutant>| {
+        std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            let mut p = Pair::new(base);
+            p.mutant = mutant;
+            for op in &ops {
+                let _ = p.step(op.clone());
+            }
+            p.finish();
+        }))
+    };
+    assert!(run(None).is_ok(), "the scenario passes unmutated");
+    assert!(run(Some(m)).is_err(), "{m:?} survives");
+}
+
+#[test]
+fn mutant_no_r3_is_killed_by_the_cache_predicate() {
+    kills(SaveMutant::NoR3, &base(), vec![num("A1", 5.0)]);
+}
+
+#[test]
+fn mutant_no_r4_is_killed_by_the_unreferenced_session_item_predicate() {
+    // a session string written and then overwritten by a number
+    kills(
+        SaveMutant::NoR4,
+        &base(),
+        vec![c1("A2", CellCall::String("session".into())), num("A2", 9.0)],
+    );
+}
+
+#[test]
+fn mutant_dimension_by_tracked_is_killed_by_the_dimension_predicate() {
+    // `C3` written and restored under `A1:A2`: no changed cell, so the
+    // Base's `dimension` bytes
+    kills(
+        SaveMutant::DimensionByTracked,
+        &oracle_workbook("A1:A2"),
+        vec![num("C3", 9.0), num("C3", 7.0)],
+    );
 }

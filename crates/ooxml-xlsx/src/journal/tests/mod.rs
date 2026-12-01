@@ -1,6 +1,7 @@
 //! Journal tests: oracle 1 before save (J0a), the fixed cases, R2 and key
 //! white-box tests, oracle 10's append cost.
 
+mod commit;
 mod fixed;
 pub(crate) mod fixtures;
 mod keys;
@@ -16,7 +17,7 @@ use std::mem::discriminant;
 
 use super::ids::{ColId, RowId};
 use super::op::{Api, CellCall, Key, Op, OpInput, OpKind, WriteValue, cell_write, plan_call};
-use predicates::{Cell, SideRecord, Who};
+use predicates::{Cell, Doc, SideRecord, Who};
 use super::project::{first_diff, project};
 use super::state::tree;
 use super::{CellKey, Journal, JournalError};
@@ -159,24 +160,22 @@ pub(crate) struct Pair {
     pub(crate) base: Vec<u8>,
     /// What the sequential side did: the cells its calls' plans targeted.
     pub(crate) seq_rec: SideRecord,
+    /// A `SaveMutant` for the Journal that `finish` saves (mutation checks).
+    pub(crate) mutant: Option<crate::journal::commit::SaveMutant>,
 }
 
-/// Is the Journal side of oracle 1's save predicates wired? **TODO(J1a)**:
-/// `Journal::save` lands in J1a; set this to `true` and make
-/// [`journal_save`] call it. Until then only the sequential side is held to
-/// the predicates ([`Pair::finish`]).
-pub(crate) const JOURNAL_SAVE_ENABLED: bool = false;
+/// Is the Journal side of oracle 1's save predicates wired (J1a landed)?
+pub(crate) const JOURNAL_SAVE_ENABLED: bool = true;
 
-/// The Journal's save output. **TODO(J1a)**: `j.save().expect("accepted => saves")`.
-#[expect(unused_variables, reason = "J1a wires Journal::save here")]
+/// The Journal's save output: an accepted Journal saves (oracle 3).
 pub(crate) fn journal_save(j: &mut Journal) -> Vec<u8> {
-    unimplemented!("J1a: call Journal::save (see JOURNAL_SAVE_ENABLED)")
+    j.save().expect("accepted => saves")
 }
 
 /// The saved bytes of each side, for assertions a fixed case adds.
 pub(crate) struct Outputs {
     pub(crate) seq: Vec<u8>,
-    /// `Some` once [`JOURNAL_SAVE_ENABLED`].
+    /// `Some` when [`JOURNAL_SAVE_ENABLED`].
     pub(crate) journal: Option<Vec<u8>>,
 }
 
@@ -269,8 +268,6 @@ pub(crate) fn journal_record(j: &Journal) -> SideRecord {
                 }
                 let dynamic = l.applied && matches!(call, CellCall::DynamicFormula(_));
                 rec.dynamic_formula |= dynamic;
-                // as the sequential side counts it (see `apply_seq_recorded`)
-                rec.formula_set_changed |= dynamic;
             }
             Op::WriteCells { sheet, cells } => {
                 let ids = cells.iter().map(|(r, c, _)| key(*sheet, *r, *c));
@@ -298,6 +295,7 @@ impl Pair {
             applied: Vec::new(),
             base: base.to_vec(),
             seq_rec: SideRecord::new(Who::Sequential),
+            mutant: None,
         }
     }
 
@@ -424,14 +422,31 @@ impl Pair {
         }
         let mut journal = None;
         if JOURNAL_SAVE_ENABLED {
+            // A save resets the Journal under test, which the tests that call
+            // `finish` go on to inspect: save a replay of the accepted ops
+            // on a fresh Journal over the same Base (refusals refuse again).
+            let mut j = Journal::open(self.base.clone()).unwrap();
+            j.mutant = self.mutant;
+            for input in &self.applied {
+                let _ = j.append(Api::Native, input.clone());
+            }
             // the record first: a save empties the log
-            let rec = journal_record(&self.j);
-            let out = journal_save(&mut self.j);
+            let rec = journal_record(&j);
+            let out = journal_save(&mut j);
+            // (iii): the two outputs have equal projections
+            if let Some(d) = first_diff(&a, &project(&out)) {
+                panic!("P(sequential) != P(Journal save) at {d}\nops: {:#?}", self.applied);
+            }
             if let Err(e) = predicates::check_side(&self.base, &out, &rec) {
                 panic!("Journal side: {e}\nops: {:#?}", self.applied);
             }
             if let Err(e) = predicates::p_strip_subset(&self.base, &out, &seq_out) {
                 panic!("{e}\nops: {:#?}", self.applied);
+            }
+            // the sequential flag is sticky per call: it is set whenever the
+            // Journal's is (R3 flags less, C3a (b))
+            if Doc::of(&out).full_calc_on_load() && !Doc::of(&seq_out).full_calc_on_load() {
+                panic!("the Journal sets fullCalcOnLoad and the sequential side does not\nops: {:#?}", self.applied);
             }
             journal = Some(out);
         }

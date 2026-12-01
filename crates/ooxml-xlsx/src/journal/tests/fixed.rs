@@ -756,6 +756,86 @@ fn fixed_44_b1_identity_write_to_a_diverged_header_is_applied() {
     p.finish();
 }
 
+/// J0 (oracle 1 seed `14c6073e…`): content, then a full style, then a
+/// datetime on the missing `B6` in the `customFormat` row 6. A preserving
+/// op on the existing s-less cell derives from xf 0 on both sides (like
+/// Excel), never from the row default, so skipping the `set_style_index(0)`
+/// changes nothing.
+#[test]
+fn fixed_46_j0_style_then_datetime_on_a_created_cell_in_a_formatted_row() {
+    run(
+        &base(),
+        [
+            num("B6", 1.0),
+            c1("B6", CellCall::StyleIndex(0)),
+            c1("B6", CellCall::DateTime(date())),
+        ],
+    );
+}
+
+#[test]
+fn fixed_47_r2_restore_of_s0_on_an_s_less_cell_in_a_formatted_row() {
+    // Base: B6 holds 1 with no `s`, and row 6 has a non-zero default style.
+    let mut wb = crate::Workbook::new().unwrap();
+    wb.worksheet().unwrap().cell_mut(0, 0).unwrap()
+        .set_font(&crate::Font { bold: true, ..crate::Font::default() }).unwrap();
+    wb.worksheet().unwrap().cell_mut(5, 1).unwrap().set_number(1.0).unwrap();
+    wb.worksheet().unwrap().set_row_style_index(5, 1).unwrap();
+    let bytes = wb.to_bytes().unwrap();
+    let mut p = Pair::new(&bytes);
+    p.step(c1("B6", CellCall::StyleIndex(0))).unwrap();
+    p.step(c1("B6", CellCall::DateTime(date()))).unwrap();
+    p.finish();
+}
+
+/// The `s` the sequential side holds for a cell (`None` = no `s`).
+fn seq_s(p: &mut Pair, row: u32, col: u32) -> Option<String> {
+    p.seq
+        .worksheet()
+        .unwrap()
+        .cell(row, col)
+        .unwrap()
+        .and_then(|c| c.raw().attr(ooxml_schema::sml::Cell::ATTR_S).map(str::to_owned))
+}
+
+/// Owner decision 2026-12-01: a value write that creates a cell writes the
+/// row's default as `s`; a preserving op afterwards derives from it. Both
+/// sides agree (R1's style half sees the created `s`).
+#[test]
+fn fixed_48_a_created_cell_takes_the_row_default_then_a_datetime() {
+    let mut p = Pair::new(&base());
+    p.step(num("B6", 1.0)).unwrap();
+    assert_eq!(seq_s(&mut p, 5, 1).as_deref(), Some("2"), "row 6 is `s=2`");
+    p.step(c1("B6", CellCall::DateTime(date()))).unwrap();
+    p.step(num("B6", 3.0)).unwrap();
+    p.finish();
+}
+
+#[test]
+fn fixed_49_a_created_cell_takes_the_column_default_then_a_datetime() {
+    let mut p = Pair::new(&base());
+    p.step(num("B7", 1.0)).unwrap();
+    assert_eq!(seq_s(&mut p, 6, 1).as_deref(), Some("1"), "column B is `style=1`");
+    p.step(c1("B7", CellCall::DateTime(date()))).unwrap();
+    // an unstyled column and row: nothing is written
+    p.step(num("E7", 1.0)).unwrap();
+    assert_eq!(seq_s(&mut p, 6, 4), None);
+    p.finish();
+}
+
+#[test]
+fn fixed_50_write_cells_and_a_clear_after_a_value_on_created_cells() {
+    let mut p = Pair::new(&base());
+    p.step(write_cells(&[("C6", WriteValue::Number(1.0)), ("B8", WriteValue::String("x".into()))]))
+        .unwrap();
+    assert_eq!(seq_s(&mut p, 5, 2).as_deref(), Some("2"));
+    assert_eq!(seq_s(&mut p, 7, 1).as_deref(), Some("1"));
+    p.step(c1("C6", CellCall::ClearValue)).unwrap();
+    p.step(c1("C6", CellCall::NumFormat("0.00".into()))).unwrap();
+    p.step(num("C6", 2.0)).unwrap();
+    p.finish();
+}
+
 /// B1 (post-merge review): a `v` spelling a fresh reservation is dangling,
 /// not the item. The table holds one item (`a` at 0); A1's `v` is 1, which
 /// is what `set_string("fresh")` reserves. The sequential side appends the

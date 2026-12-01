@@ -401,7 +401,7 @@ impl Doc {
     }
 
     /// Cached cells that hold a `<v>`.
-    fn caches(&self) -> BTreeMap<Cell, (Option<String>, String)> {
+    pub(crate) fn caches(&self) -> BTreeMap<Cell, (Option<String>, String)> {
         self.all_cells()
             .filter(|(k, _)| self.is_cache_cell(*k))
             .filter_map(|(k, c)| c.v.clone().map(|v| (k, (c.t.clone(), v))))
@@ -768,6 +768,7 @@ pub(crate) fn p_cache(base: &Doc, out: &Doc, rec: &SideRecord) -> Res {
         .filter(|c| out.content_differs(base, *c, style))
         .collect();
     let mut owb = Workbook::from_bytes(out.bytes.clone()).expect("output workbook");
+    let mut beyond = false;
     for y in &changed {
         for (wb, doc) in [(&mut bwb, base), (&mut owb, out)] {
             let Some(name) = doc.sheets.get(&y.0).map(|s| s.name.clone()) else {
@@ -777,6 +778,7 @@ pub(crate) fn p_cache(base: &Doc, out: &Doc, rec: &SideRecord) -> Res {
                 let Some(si) = out.sheet_by_name(&sheet) else {
                     continue;
                 };
+                beyond |= !rec.content_written.contains(&(si, at));
                 if kept.contains_key(&(si, at)) {
                     return Err(format!(
                         "cache: {sheet}!{at} keeps a <v> but {name}!{} changed in content",
@@ -796,11 +798,25 @@ pub(crate) fn p_cache(base: &Doc, out: &Doc, rec: &SideRecord) -> Res {
         }
     }
     // fullCalcOnLoad, in both directions
-    let stripped_unwritten = rec.unwritten_strip
-        || strips(base, out)
-            .into_iter()
-            .any(|c| !rec.content_written.contains(&c));
-    let set_changed = rec.formula_set_changed || base.formula_set() != out.formula_set();
+    // sequential: decided per call (sticky), recorded by the harness. The
+    // Journal (R3, C3a (b)): once, as one edit: anything stripped, or a
+    // dependent of a content-changed cell that the log does not write
+    let stripped_unwritten = match rec.side {
+        Who::Sequential => {
+            rec.unwritten_strip
+                || strips(base, out)
+                    .into_iter()
+                    .any(|c| !rec.content_written.contains(&c))
+        }
+        Who::Journal => {
+            beyond
+                || strips(base, out)
+                    .into_iter()
+                    .any(|c| !rec.content_written.contains(&c))
+        }
+    };
+    let set_changed = (rec.side == Who::Sequential && rec.formula_set_changed)
+        || base.formula_set() != out.formula_set();
     let want = base.full_calc
         || (!base.manual && (stripped_unwritten || set_changed || rec.structural_full_calc));
     if out.full_calc != want {
@@ -850,12 +866,33 @@ pub(crate) fn check_docs(b: &Doc, o: &Doc, rec: &SideRecord) -> Result<Vec<&'sta
     Ok(waived)
 }
 
-/// The Journal's strip set is a subset of the sequential one.
+/// The Journal's strip set is a subset of the sequential one, **modulo
+/// value-preserving formula removal** (a known ADR divergence): a cell that
+/// held `f` and `<v>` in the Base and holds the same `t`/`<v>` without `f` in
+/// the output is a content-changed seed for R3 (§4.4: P sees a formula lost)
+/// but not for `main`, whose `remove_formula` keeps the value, so its
+/// dependents are valid and the sequential side strips none. R3 strips them
+/// (safe, conservative); they are allowed here and only they.
 pub(crate) fn p_strip_subset(base: &[u8], journal_out: &[u8], seq_out: &[u8]) -> Res {
-    let base = Doc::of(base);
-    let j = strips(&base, &Doc::of(journal_out));
-    let s = strips(&base, &Doc::of(seq_out));
-    match j.difference(&s).next() {
+    let (b, jo) = (Doc::of(base), Doc::of(journal_out));
+    let j = strips(&b, &jo);
+    let s = strips(&b, &Doc::of(seq_out));
+    let base_caches = b.caches();
+    let mut bwb = Workbook::from_bytes(b.bytes.clone()).expect("Base workbook");
+    let mut allowed: BTreeSet<Cell> = BTreeSet::new();
+    for (c, v) in &base_caches {
+        let kept_value = jo
+            .raw(*c)
+            .is_some_and(|x| !x.has_f && x.v.as_ref() == Some(&v.1) && x.t == v.0);
+        if kept_value && let Some(sh) = b.sheets.get(&c.0) {
+            for (name, at) in bwb.dependents(&sh.name.clone(), c.1).unwrap_or_default() {
+                if let Some(i) = b.sheet_by_name(&name) {
+                    allowed.insert((i, at));
+                }
+            }
+        }
+    }
+    match j.difference(&s).find(|c| !allowed.contains(*c)) {
         None => Ok(()),
         Some(c) => Err(format!(
             "strip subset: the Journal strips sheet {} {} and the sequential side does not",

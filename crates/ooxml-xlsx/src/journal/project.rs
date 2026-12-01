@@ -549,13 +549,19 @@ fn read(bytes: &[u8]) -> (Model, Vec<BaseCell>) {
         } else if name == "xl/workbook.xml" {
             let mut t = tree(pkg.xml_part(name).expect("part").root());
             if let Tree::El { children, .. } = &mut t {
-                for c in children {
+                for c in &mut *children {
                     if el_name(c).is_some_and(|n| n.ends_with("calcPr"))
                         && let Tree::El { attrs, .. } = c
                     {
                         attrs.remove("fullCalcOnLoad");
                     }
                 }
+                // a `calcPr` the flag alone created is the flag's too (the
+                // Journal's shadow defers it to the save, ADR-0024 R3)
+                children.retain(|c| {
+                    !matches!(c, Tree::El { name, attrs, children }
+                        if name.ends_with("}calcPr") && attrs.is_empty() && children.is_empty())
+                });
             }
             format!("{t:?}")
         } else if Some(name) == styles_part.as_ref() {

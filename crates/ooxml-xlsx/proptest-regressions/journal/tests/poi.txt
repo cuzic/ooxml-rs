@@ -24,3 +24,5 @@ cc cac5370bcad533fd72d7f93517d1ac964c5a5f10b9a95564c55c0078f81b410e # shrinks to
 cc 1b4318b009bbaab06cbfd6af7a699aaec89d6afbfebb35e17f4388522b8c64d5 # shrinks to [Style(Ws(0), Hot(0), Font(false))]
 cc e1c0e5277f39274466f98356c0e49c10d806691e3cbd547f6798134d96ddb8ae # shrinks to [Write(Ws(0), [(Hot(36), Formula("A1*2"))], false)]
 cc b833f37501408e8f8c771cc836dabb7c61e6067f3d3558de97c5ee2d83e9e654 # shrinks to [Content(Ws(0), Hot(0), Revert)]
+cc 3bc4a650a0628764774ed922e20dbb6e1f16b92bc6267f45318dd2eb0c09364f # shrinks to [Write(Ws(0), [(Dim(0, 0, 0), Formula("A1*2"))], false)]
+cc 52f956954586bde8703af9f5ac99bffdb39844ba630abcbb45469c8d428ceacc # shrinks to [Content(Ws(0), Dim(0, 0, 389), Revert)]
