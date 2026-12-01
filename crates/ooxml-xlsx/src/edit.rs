@@ -3282,7 +3282,11 @@ mod finish_calc_tests {
 
         let result = wb.finish_calc(&[(0, at("A1"))], &[], &[(0, at("A1"), 1)], &[], false);
 
-        std::assert_matches!(result, Err(Error::Core(ooxml_core::Error::UnresolvedSibling(_))));
+        std::assert_matches!(
+            result,
+            Err(Error::Core(ooxml_core::Error::UnresolvedSibling(q)))
+                if q == sml::Workbook::QNAME
+        );
         assert!(wb.census.get(b1).unwrap().has_cache);
         assert!(!wb.calc.full_calc_on_load);
         assert_eq!(value_of(&mut wb, 0, "B1"), CellValue::Number(2.0));
