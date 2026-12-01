@@ -14,6 +14,9 @@ pub(crate) mod poi;
 mod predicates;
 mod r2;
 mod saved;
+mod view;
+mod allowed;
+mod history;
 
 use std::collections::{BTreeSet, HashMap};
 use std::mem::discriminant;

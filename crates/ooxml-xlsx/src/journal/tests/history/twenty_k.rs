@@ -1,0 +1,88 @@
+//! The 20,000-case run of oracle 11, by hand:
+//! `OOXML_J1_CASES=20000 cargo test --release -p ooxml-xlsx --lib history_independence_20k -- --ignored`.
+//! Its own regression file (`proptest-regressions/journal/tests/history/twenty_k.txt`)
+//! keeps the seeds of differences that are still open, so the default 256-case
+//! run in CI does not replay them.
+
+use super::*;
+
+proptest! {
+    #![proptest_config(ProptestConfig::with_cases(
+        std::env::var("OOXML_J1_CASES").ok().and_then(|v| v.parse().ok()).unwrap_or(20_000)
+    ))]
+
+    #[test]
+    #[ignore = "20,000 cases: run by hand (OOXML_J1_CASES)"]
+    fn history_independence_20k(case in case_s()) {
+        check_case(&case, None).map_err(TestCaseError::fail)?;
+    }
+}
+
+/// Open question (J1e-1): the shrunk case of a 20,000-case difference. F
+/// bolds nothing and writes a fill (E1) and two dates (F4, E1); L adds a
+/// style round trip on F4 (a red fill, then back), which creates the
+/// `xf` {numFmt 14, red fill} first, with `applyNumberFormat applyFill` in
+/// that order. F's own date on E1 (red fill) then finds that `xf` by
+/// content, while F alone creates it as `applyFill applyNumberFormat`. The
+/// parts are equal in P and differ in the attribute order of one `xf`.
+#[test]
+#[ignore = "open question J1e-1: an xf's attribute order depends on which op created it first"]
+fn xf_attribute_order_does_not_depend_on_history() {
+    let case = Case {
+        fx: Fx::Group,
+        variant: 3,
+        f: vec![
+            FOp::Single { pos: 142, call: FCall::Style(2, 2), rt: None },
+            FOp::Single { pos: 16, call: FCall::Date, rt: Some(2) },
+            FOp::Single { pos: 202, call: FCall::Date, rt: Some(0) },
+        ],
+        noise: vec![],
+    };
+    check_case(&case, None).unwrap_or_else(|e| panic!("{e}"));
+}
+
+/// Open question (J1e-2): `D2` (a shared master) is written with a number,
+/// then a string, then `set_font`; L adds a style round trip on `D2` after
+/// the first write. The cell's attributes come out `s="1" t="s"` in L and
+/// `t="s" s="1"` in F: the order in which `s` and `t` are set follows the
+/// history. Equal in P.
+#[test]
+#[ignore = "open question J1e-2: a cell's s/t attribute order depends on history"]
+fn cell_attribute_order_does_not_depend_on_history() {
+    let case = Case {
+        fx: Fx::Group,
+        variant: 3,
+        f: vec![
+            FOp::Single { pos: 9, call: FCall::Num(0), rt: Some(0) },
+            FOp::Single { pos: 229, call: FCall::Str(0), rt: None },
+            FOp::Single { pos: 149, call: FCall::Style(0, 0), rt: None },
+        ],
+        noise: vec![],
+    };
+    check_case(&case, None).unwrap_or_else(|e| panic!("{e}"));
+}
+
+/// Open question (J1e-3), from PR #217's review: noise on a cell the Base
+/// lacks. A value written and then cleared leaves an empty `<c r="D3"/>`
+/// (`<c r="B2" s="1"/>` under `B`'s column style) where F has no cell, so
+/// the outputs differ in bytes and in P (a missing cell and an empty `c` are
+/// different). ADR-0024 §4.4 says exactly this ("the created `c` still
+/// differs from `None` in presence, so it is in the changed set and R2 does
+/// not remove it"), and oracle 11's noise is limited to cells R2 can restore,
+/// so the generator has no such block; this fixed case shows the behaviour.
+/// If the ADR wants R2 to remove such a `c` (restore to a `None` snapshot),
+/// `write_back`'s `cur == t.state` must compare content only for a missing
+/// snapshot, and this test becomes the check.
+#[test]
+#[ignore = "open question J1e-3: a cell the Base lacks keeps an empty c after a write and a clear (ADR §4.4)"]
+fn a_cell_the_base_lacks_is_not_restored_to_missing() {
+    for a1 in ["D3", "B2"] {
+        for ops in [
+            vec![c1(a1, CellCall::Number(5.5)), c1(a1, CellCall::ClearValue)],
+            vec![c1(a1, s("n1")), c1(a1, CellCall::ClearValue)],
+        ] {
+            let p = item_ops(&oracle_base(), vec![], noise(ops.clone()), 1);
+            run_plan(&p, None).unwrap_or_else(|e| panic!("{a1} {ops:?}: {e}"));
+        }
+    }
+}

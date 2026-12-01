@@ -6,13 +6,87 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { Readable, Writable } from 'node:stream';
 import { pipeline } from 'node:stream/promises';
-import { FormulaType, ModelContainer, ValueType, Workbook, stream } from '@ooxml-rs/xlsx/exceljs';
+import { Worker } from 'node:worker_threads';
+import ExcelJS, * as excelJSModule from '@ooxml-rs/xlsx/exceljs';
 import * as SheetJS from '@ooxml-rs/xlsx/sheetjs';
+
+const { default: _default, ...namedExcelJS } = excelJSModule;
+const { FormulaType, ModelContainer, ValueType, Workbook, stream } = namedExcelJS;
+assert.deepEqual(Object.keys(ExcelJS).sort(), Object.keys(namedExcelJS).sort());
+for (const [key, value] of Object.entries(namedExcelJS)) assert.equal(ExcelJS[key], value, key);
+
+const defaultBook = new ExcelJS.Workbook();
+defaultBook.addWorksheet('Default import').getCell('A1').value = 42;
+const reopenedDefaultBook = await new ExcelJS.Workbook().xlsx.load(await defaultBook.xlsx.writeBuffer());
+assert.equal(reopenedDefaultBook.getWorksheet('Default import').getCell('A1').value, 42);
 
 const directory = fs.mkdtempSync(join(tmpdir(), 'ooxml-xlsx-test-'));
 try {
   const { XlsbSharedStrings, XlsxDocument, XlsxRowStream, XlsxZipReader, XlsxZipStream, encode_xlsx_row } = await import(new URL('../wasm/ooxml_xlsx_wasm.js',
     import.meta.resolve('@ooxml-rs/xlsx/exceljs')));
+
+  // Stored cells on both sides of the declared boundary keep their metadata.
+  {
+    const writeOptions = { bookType: 'xlsx', type: 'array' };
+    const strings = SheetJS.utils.aoa_to_sheet([['before', 'after']]);
+    const base = SheetJS.write(SheetJS.utils.book_new(strings, 'Projection'), { ...writeOptions, bookSST: true });
+    const archive = SheetJS.CFB.read(new Uint8Array(base), { type: 'array' });
+    const part = 'xl/worksheets/sheet1.xml';
+    assert.ok(SheetJS.CFB.utils.cfb_del(archive, `/${part}`));
+    SheetJS.CFB.utils.cfb_add(archive, part, Buffer.from(
+      '<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">'
+      + '<dimension ref="B1:B6"/><sheetData>'
+      + '<row r="1"><c r="A1"><f>1+1</f><v>2</v></c><c r="B1"><f>2+2</f><v>4</v></c></row>'
+      + '<row r="2"><c r="A2" t="e"><v>#N/A</v></c><c r="B2" t="e"><v>#DIV/0!</v></c></row>'
+      + '<row r="3"><c r="A3" t="s"><v>0</v></c><c r="B3" t="s"><v>1</v></c></row>'
+      + '<row r="4"><c r="A4"><f t="array" ref="A4:A5">3+3</f><v>6</v></c>'
+      + '<c r="B4"><f t="array" ref="B4:B5">4+4</f><v>8</v></c></row>'
+      + '<row r="5"><c r="A5"><v>7</v></c><c r="B5"><v>9</v></c></row>'
+      + '<row r="6"><c r="A6" t="d"><v>2020-01-01T00:00:00Z</v></c>'
+      + '<c r="B6" t="d"><v>2020-01-02T00:00:00Z</v></c></row>'
+      + '</sheetData></worksheet>',
+    ));
+    const input = Uint8Array.from(SheetJS.CFB.write(archive, { type: 'array', fileType: 'zip' }));
+    const expectedA = [
+      { t: 'n', v: 2, f: '1+1', w: '2' },
+      { t: 'e', v: 42, w: '#N/A' },
+      { t: 's', v: 'before', h: 'before', r: '<t>before</t>', w: 'before' },
+      { t: 'n', v: 6, f: '3+3', F: 'A4:A5', w: '6' },
+      { t: 'n', v: 7, F: 'A4:A5', w: '7' },
+      { t: 'n', v: 43831, w: '43831' },
+    ];
+    const expectedB = [
+      { t: 'n', v: 4, f: '2+2', w: '4' },
+      { t: 'e', v: 7, w: '#DIV/0!' },
+      { t: 's', v: 'after', h: 'after', r: '<t>after</t>', w: 'after' },
+      { t: 'n', v: 8, f: '4+4', F: 'B4:B5', w: '8' },
+      { t: 'n', v: 9, F: 'B4:B5', w: '9' },
+      { t: 'n', v: 43832, w: '43832' },
+    ];
+
+    for (const dense of [false, true]) {
+      const loaded = SheetJS.read(input, { type: 'array', dense });
+      const sheet = loaded.Sheets.Projection;
+      assert.equal(sheet['!ref'], 'B1:B6');
+      for (const [row, cell] of expectedB.entries()) {
+        const cells = dense ? sheet['!data'][row] : sheet;
+        assert.deepEqual(cells[dense ? 0 : `A${row + 1}`], expectedA[row]);
+        assert.deepEqual(cells[dense ? 1 : `B${row + 1}`], cell);
+      }
+      assert.deepEqual(new Uint8Array(SheetJS.write(loaded, writeOptions)), input);
+
+      const dated = SheetJS.read(input, { type: 'array', dense, cellDates: true });
+      const datedSheet = dated.Sheets.Projection;
+      const firstDate = dense ? datedSheet['!data'][5][0] : datedSheet.A6;
+      assert.equal(firstDate.t, 'd');
+      assert.deepEqual(firstDate.v, new Date('2020-01-01T00:00:00Z'));
+      const date = dense ? datedSheet['!data'][5][1] : datedSheet.B6;
+      assert.equal(date.t, 'd');
+      assert.deepEqual(date.v, new Date('2020-01-02T00:00:00Z'));
+      assert.deepEqual(new Uint8Array(SheetJS.write(dated, writeOptions)), input);
+    }
+  }
+
   const rowLifecycleBook = new Workbook();
   const rowLifecycleSheet = rowLifecycleBook.addWorksheet('Row lifecycle');
   const destroyedRow = rowLifecycleSheet.getRow(1);
@@ -28,6 +102,60 @@ try {
   await assert.rejects(rowLifecycleBook.xlsx.writeBuffer(), TypeError);
   rowLifecycleBook.removeWorksheet(rowLifecycleSheet.id);
   assert.equal((await new Workbook().xlsx.load(await rowLifecycleBook.xlsx.writeBuffer())).worksheets.length, 0);
+
+  // Unstored merge followers read as absent, but writes to them are refused.
+  {
+    const workbook = new Workbook();
+    const worksheet = workbook.addWorksheet('Merged');
+    worksheet.getCell('A1').value = 'Anchor';
+    worksheet.getCell('D4').value = true;
+    worksheet.mergeCellsWithoutStyle('A1:C1');
+    const input = new Uint8Array(await workbook.xlsx.writeBuffer());
+    const writeOptions = { bookType: 'xlsx', type: 'array' };
+
+    for (const dense of [false, true]) {
+      const loaded = SheetJS.read(input, { type: 'array', dense });
+      const merged = loaded.Sheets.Merged;
+      const cells = dense ? merged['!data'][0] : merged;
+      const follower = dense ? 1 : 'B1';
+      assert.equal(cells[follower], undefined);
+      assert.equal(Object.hasOwn(cells, follower), false);
+      assert.deepEqual(merged['!merges'].map(SheetJS.utils.encode_range), ['A1:C1']);
+      assert.deepEqual(new Uint8Array(SheetJS.write(loaded, writeOptions)), input);
+
+      cells[follower] = { t: 'n', v: 123 };
+      assert.throws(() => SheetJS.write(loaded, writeOptions), { code: 'UNSUPPORTED_CELL' });
+      delete cells[follower];
+      assert.deepEqual(new Uint8Array(SheetJS.write(loaded, writeOptions)), input);
+    }
+
+    // Insert an overlapping array range and a stored merge follower directly in the package.
+    const archive = SheetJS.CFB.read(input, { type: 'array' });
+    assert.ok(SheetJS.CFB.utils.cfb_del(archive, '/xl/worksheets/sheet1.xml'));
+    SheetJS.CFB.utils.cfb_add(archive, 'xl/worksheets/sheet1.xml', Buffer.from(
+      '<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">'
+      + '<dimension ref="A1:C3"/><sheetData>'
+      + '<row r="1"><c r="A1"><f t="array" ref="A1:C1">1+2</f><v>3</v></c></row>'
+      + '<row r="2"><c r="A2"><v>4</v></c><c r="B2"><v>7</v></c></row>'
+      + '<row r="3"><c r="A3"><f t="array" ref="A3:C3">2+3</f><v>5</v></c></row>'
+      + '</sheetData><mergeCells count="2"><mergeCell ref="A1:C1"/><mergeCell ref="A2:C2"/></mergeCells>'
+      + '</worksheet>',
+    ));
+    const mixedInput = Uint8Array.from(SheetJS.CFB.write(archive, { type: 'array', fileType: 'zip' }));
+    const mixedLoaded = SheetJS.read(mixedInput, { type: 'array' });
+    const mixed = mixedLoaded.Sheets.Merged;
+    assert.deepEqual(mixed['!merges'].map(SheetJS.utils.encode_range), ['A1:C1', 'A2:C2']);
+    for (const follower of ['B3', 'B1']) {
+      assert.equal(Object.hasOwn(mixed, follower), false);
+      assert.throws(() => mixed[follower], { code: 'UNSUPPORTED_CELL' }, follower);
+    }
+    assert.equal(mixed.B2.t, 'n');
+    assert.equal(mixed.B2.v, 7);
+    mixed.B2.v = 123;
+    assert.throws(() => SheetJS.write(mixedLoaded, writeOptions), { code: 'UNSUPPORTED_CELL' });
+    mixed.B2.v = 7;
+    assert.deepEqual(new Uint8Array(SheetJS.write(mixedLoaded, writeOptions)), mixedInput);
+  }
 
   const rowDestroyFile = join(directory, 'destroyed-streaming-row.xlsx');
   const rowDestroyWriter = new stream.xlsx.WorkbookWriter({ filename: rowDestroyFile });
@@ -1850,8 +1978,9 @@ try {
   // Sheet properties as ExcelJS 4.4.0 writes them (sheets made with frozen views,
   // tabSelected and outlineProperties; with nothing; with a zoomed view). 4.4.0
   // reports no tabSelected for a loaded view, no outlineProperties when outlinePr
-  // is absent, and an empty calcProperties. A declared tabSelected="1" stays true
-  // here (4.4.0 drops it). Missing views/headerFooter (null in 4.4.0) are open.
+  // is absent, and an empty calcProperties. The adapter exposes fullCalcOnLoad
+  // as a boolean, and keeps a declared tabSelected="1" (4.4.0 drops it).
+  // Missing views/headerFooter (null in 4.4.0) are open.
   {
     const propertyBook = new Workbook();
     for (const name of ['Set', 'Plain', 'View', 'Zero']) propertyBook.addWorksheet(name).getCell('A1').value = 0;
@@ -1893,15 +2022,15 @@ try {
       assert.equal(sheet.model.properties.outlineProperties, undefined);
     }
     assert.deepEqual(setSheet.model.properties.outlineProperties, { summaryBelow: false, summaryRight: undefined });
-    assert.equal(propertyLoaded.calcProperties.fullCalcOnLoad, undefined);
-    assert.equal(JSON.stringify(propertyLoaded.calcProperties), '{}');
+    assert.equal(propertyLoaded.calcProperties.fullCalcOnLoad, false);
+    assert.equal(JSON.stringify(propertyLoaded.calcProperties), '{"fullCalcOnLoad":false}');
     // The same in session: fresh sheets and workbooks.
     const freshBook = new Workbook();
     const freshSheet = freshBook.addWorksheet('Fresh', { views: [{ state: 'frozen', xSplit: 1, ySplit: 1 }] });
     assert.equal(freshSheet.properties.outlineProperties, undefined);
     assert.equal(Object.hasOwn(freshSheet.views[0], 'tabSelected'), false);
-    assert.equal(JSON.stringify(freshBook.calcProperties), '{}');
-    assert.equal(JSON.stringify(new Workbook().calcProperties), '{}');
+    assert.equal(JSON.stringify(freshBook.calcProperties), '{"fullCalcOnLoad":false}');
+    assert.equal(JSON.stringify(new Workbook().calcProperties), '{"fullCalcOnLoad":false}');
     freshSheet.properties.outlineProperties = { summaryRight: false };
     assert.deepEqual(freshSheet.properties.outlineProperties, { summaryBelow: undefined, summaryRight: false });
     freshSheet.views = [{ tabSelected: true }];
@@ -3692,6 +3821,60 @@ try {
     assert.equal(reopened.C4.v, 6);
   }
   assert.equal(SheetJS.read(cutoffBytes, { sheetRows: 2 ** 32 + 1 }).Sheets.Sheet1.C4.v, 6);
+
+  {
+    // Empty explicit rows count toward a truncated dimension without a full row export.
+    const archive = SheetJS.CFB.read(new Uint8Array(cutoffBytes), { type: 'array' });
+    const part = '/xl/worksheets/sheet1.xml';
+    assert.ok(SheetJS.CFB.utils.cfb_del(archive, part));
+    SheetJS.CFB.utils.cfb_add(archive, part.slice(1), Buffer.from(
+      '<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">'
+      + '<dimension ref="A1:D8"/><sheetData><row r="2"/><row r="3"></row><row r="4"/>'
+      + '<row r="8"><c r="D8"><v>8</v></c></row></sheetData></worksheet>',
+    ));
+    const input = Uint8Array.from(SheetJS.CFB.write(archive, { type: 'array', fileType: 'zip' }));
+    const document = new XlsxDocument(input);
+    try {
+      for (const [limit, nodim, rowBounds, extent] of [
+        [1, false, [], []],
+        [2, false, [1, 1], []],
+        [4, false, [1, 3], []],
+        [0, false, [1, 7], [1, 3, 7, 3]],
+        [0, true, [], [7, 3, 7, 3]],
+      ]) {
+        const cells = document.sparse_cells('Sheet1', false, nodim, limit, false, false);
+        try {
+          assert.deepEqual([...cells.take_row_bounds()], rowBounds);
+          assert.deepEqual([...cells.take_extent()], extent);
+        } finally {
+          cells.free();
+        }
+      }
+    } finally {
+      document.free();
+    }
+
+    const original = XlsxDocument.prototype.row_numbers;
+    let rowNumberCalls = 0;
+    XlsxDocument.prototype.row_numbers = function (name) {
+      rowNumberCalls += 1;
+      return original.call(this, name);
+    };
+    try {
+      for (const dense of [false, true]) {
+        const loaded = SheetJS.read(input, { sheetRows: 4, dense });
+        const view = loaded.Sheets.Sheet1;
+        assert.equal(view['!ref'], 'A1:A4');
+        assert.equal(view['!fullref'], 'A1:D8');
+        if (dense) assert.deepEqual(view['!data'], []);
+        else assert.deepEqual(Object.keys(view).filter(key => !key.startsWith('!')), []);
+        assert.deepEqual(new Uint8Array(SheetJS.write(loaded, { type: 'array' })), input);
+      }
+      assert.equal(rowNumberCalls, 0);
+    } finally {
+      XlsxDocument.prototype.row_numbers = original;
+    }
+  }
   assert.equal(SheetJS.default.utils, SheetJS.utils);
   const { CFB } = SheetJS;
   assert.equal(CFB, SheetJS.default.CFB);
@@ -4370,6 +4553,394 @@ try {
     const written = SheetJS.read(SheetJS.write(SheetJS.utils.book_new(shaped, 'W'), output)).Sheets.W;
     assert.deepEqual(written.A1.l, { ref: 'A1', Target: 'https://e.com/a' });
     assert.deepEqual(written.B1.l, { ref: 'B1', location: 'W!A1', Target: '#W!A1', Rel: { Target: '#W!A1', TargetMode: 'Internal' }, Tooltip: 'tip' });
+
+    // A dimensionless sheet projects single-cell links like CE 0.20.3,
+    // even when the linked coordinate is empty or beyond the row limit.
+    for (const hasCells of [false, true]) {
+      const rows = hasCells ? '<row r="1"><c r="A1"><v>1</v></c><c r="C1"><v>3</v></c></row>' : '';
+      const bytes = patch(links, {
+        'xl/worksheets/sheet1.xml': () => '<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">' +
+          '<sheetData>' + rows + '</sheetData><hyperlinks><hyperlink ref="B1" location="H!A1"/>' +
+          '<hyperlink ref="D2" location="H!A1"/><hyperlink ref="D2" location="H!C1"/></hyperlinks></worksheet>',
+      });
+      for (const dense of [false, true]) {
+        for (const options of [{}, { sheetRows: 1 }, { sheetStubs: true }]) {
+          const loaded = SheetJS.read(bytes, { ...options, dense });
+          const sheet = loaded.Sheets.H;
+          assert.equal(sheet['!ref'], hasCells ? 'A1:C1' : undefined);
+          assert.deepEqual(new Uint8Array(SheetJS.write(loaded, output)), bytes);
+          for (const [key, location] of [['B1', 'H!A1'], ['D2', 'H!C1']]) {
+            const cell = at(sheet, key);
+            assert.deepEqual(cell, { t: 'z', l: { ref: key, location, Target: '#' + location,
+              Rel: { Target: '#' + location, TargetMode: 'Internal' } } });
+            const link = cell.l;
+            cell.l = { ...link, Tooltip: 'Changed' };
+            assert.throws(() => SheetJS.write(loaded, output), { code: 'UNSUPPORTED_RANGE', message: new RegExp('H!' + key) });
+            delete cell.l;
+            assert.throws(() => SheetJS.write(loaded, output), { code: 'UNSUPPORTED_RANGE', message: new RegExp('H!' + key) });
+            cell.l = link;
+            cell.t = 'n';
+            cell.v = 9;
+            assert.throws(() => SheetJS.write(loaded, output), { code: 'UNSUPPORTED_RANGE', message: new RegExp('H!' + key) });
+            cell.t = 'z';
+            delete cell.v;
+            assert.deepEqual(new Uint8Array(SheetJS.write(loaded, output)), bytes);
+          }
+        }
+      }
+    }
+
+    // Mixed range and single-cell links keep document order. A range alone
+    // does not materialize missing cells on a sheet without a dimension.
+    const rangeLink = '<hyperlink ref="A1:B2" location="H!A1"/>';
+    const singleLink = '<hyperlink ref="B1" location="H!C1"/>';
+    for (const rangeLast of [false, true]) {
+      const orderedLinks = rangeLast ? singleLink + rangeLink : rangeLink + singleLink;
+      const bytes = patch(links, {
+        'xl/worksheets/sheet1.xml': () => '<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">'
+          + '<sheetData><row r="1"><c r="A1"><v>1</v></c><c r="C1"><v>3</v></c></row></sheetData>'
+          + '<hyperlinks>' + orderedLinks + '<hyperlink ref="D3" location="H!A1"/>'
+          + '<hyperlink ref="D3" location="H!C1"/></hyperlinks></worksheet>',
+      });
+      for (const dense of [false, true]) {
+        const loaded = SheetJS.read(bytes, { dense });
+        const sheet = loaded.Sheets.H;
+        const anchor = at(sheet, 'A1');
+        const overlapping = at(sheet, 'B1');
+        const duplicate = at(sheet, 'D3');
+        assert.equal(sheet['!ref'], 'A1:C1');
+        assert.equal(anchor.v, 1);
+        assert.deepEqual([anchor.l.ref, anchor.l.Target], ['A1:B2', '#H!A1']);
+        assert.equal(overlapping.t, 'z');
+        assert.deepEqual([overlapping.l.ref, overlapping.l.Target], rangeLast ? ['A1:B2', '#H!A1'] : ['B1', '#H!C1']);
+        assert.equal(duplicate.t, 'z');
+        assert.deepEqual([duplicate.l.ref, duplicate.l.Target], ['D3', '#H!C1']);
+        assert.equal(at(sheet, 'A2'), undefined);
+        assert.equal(at(sheet, 'B2'), undefined);
+        assert.deepEqual(new Uint8Array(SheetJS.write(loaded, output)), bytes);
+      }
+    }
+
+    // Limit dimensionless range-link stubs to the existing display range and row limit.
+    const firstRangeLink = '<hyperlink ref="B1:C3" location="H!A1" display="Shown" tooltip="First"/>';
+    const secondRangeLink = '<hyperlink ref="C2:E4" location="H!D3" tooltip="Second"/>';
+    for (const reverse of [false, true]) {
+      const ordered = reverse ? secondRangeLink + firstRangeLink : firstRangeLink + secondRangeLink;
+      const bytes = patch(links, {
+        'xl/worksheets/sheet1.xml': () => '<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">'
+          + '<sheetData><row r="1"><c r="A1"><v>1</v></c></row><row r="2"><c r="B2"><v>20</v></c></row>'
+          + '<row r="3"><c r="D3"><v>4</v></c></row></sheetData><hyperlinks>' + ordered + '</hyperlinks></worksheet>',
+      });
+      const fullKeys = ['A1', 'B1', 'B2', 'B3', 'C1', 'C2', 'C3', 'D2', 'D3'];
+      const limitedKeys = ['A1', 'B1', 'B2'];
+      for (const dense of [false, true]) {
+        for (const options of [{}, { nodim: true }, { sheetRows: 2 }, { sheetRows: 2, nodim: true },
+          { sheetStubs: true }, { sheetRows: 2, sheetStubs: true }]) {
+          const loaded = SheetJS.read(bytes, { ...options, dense });
+          const sheet = loaded.Sheets.H;
+          const keys = dense
+            ? sheet['!data'].flatMap((row, r) => row.map((_, c) => SheetJS.utils.encode_cell({ r, c })))
+            : Object.keys(sheet).filter(key => !key.startsWith('!'));
+          assert.deepEqual(keys.sort(), options.sheetRows ? limitedKeys : fullKeys);
+          assert.equal(sheet['!ref'], options.sheetRows ? 'A1:B2' : 'A1:D3');
+          assert.equal(sheet['!fullref'], undefined);
+          assert.deepEqual(at(sheet, 'B1'), { t: 'z', l: {
+            ref: 'B1:C3', location: 'H!A1', display: 'Shown', Target: '#H!A1',
+            Rel: { Target: '#H!A1', TargetMode: 'Internal' }, Tooltip: 'First',
+          } });
+          assert.equal(at(sheet, 'B2').v, 20);
+          assert.equal(at(sheet, 'B2').l, at(sheet, 'B1').l);
+          if (!options.sheetRows) {
+            assert.equal(at(sheet, 'D3').v, 4);
+            assert.equal(at(sheet, 'C2').l.Target, reverse ? '#H!A1' : '#H!D3');
+            assert.equal(at(sheet, 'C3').l, at(sheet, 'C2').l);
+          }
+          assert.deepEqual(new Uint8Array(SheetJS.write(loaded, output)), bytes);
+        }
+
+        const loaded = SheetJS.read(bytes, { dense });
+        const stub = at(loaded.Sheets.H, 'B1');
+        stub.t = 'n';
+        stub.v = 9;
+        assert.throws(() => SheetJS.write(loaded, output), { code: 'UNSUPPORTED_RANGE', message: /H!B1/ });
+        stub.t = 'z';
+        delete stub.v;
+        assert.deepEqual(new Uint8Array(SheetJS.write(loaded, output)), bytes);
+      }
+    }
+
+    // An empty sheet has no stored display extent to expand, even with nodim.
+    const onlyRange = patch(links, {
+      'xl/worksheets/sheet1.xml': () => '<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">'
+        + '<sheetData/><hyperlinks><hyperlink ref="A1:B2" location="H!A1"/></hyperlinks></worksheet>',
+    });
+    for (const dense of [false, true]) {
+      for (const nodim of [false, true]) {
+        const loaded = SheetJS.read(onlyRange, { dense, nodim });
+        const sheet = loaded.Sheets.H;
+        assert.equal(sheet['!ref'], nodim ? 'A1' : undefined);
+        assert.equal(at(sheet, 'A1'), undefined);
+        assert.equal(at(sheet, 'B2'), undefined);
+        assert.deepEqual(new Uint8Array(SheetJS.write(loaded, output)), onlyRange);
+      }
+    }
+
+    // Preserve the nodim extent contributed by linked array followers without
+    // materializing them beyond the display range used for hyperlink expansion.
+    const linkedArray = patch(links, {
+      'xl/worksheets/sheet1.xml': () => '<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">'
+        + '<sheetData><row r="2"><c r="B2"><f t="array" ref="B2:D4">1+2</f><v>3</v></c></row></sheetData>'
+        + '<hyperlinks><hyperlink ref="B2:D4" location="H!A1"/></hyperlinks></worksheet>',
+    });
+    for (const dense of [false, true]) {
+      for (const sheetRows of [0, 3]) {
+        const loaded = SheetJS.read(linkedArray, { dense, nodim: true, sheetRows });
+        const sheet = loaded.Sheets.H;
+        assert.equal(sheet['!ref'], sheetRows ? 'A1:D3' : 'A1:D4');
+        assert.equal(at(sheet, 'B2').F, 'B2:D4');
+        assert.equal(at(sheet, 'B2').l.Target, '#H!A1');
+        for (const key of ['C2', 'D2', 'B3', 'C3', 'D3', 'B4', 'C4', 'D4']) {
+          const { r, c } = SheetJS.utils.decode_cell(key);
+          const cells = dense ? sheet['!data'][r] : sheet;
+          assert.equal(cells !== undefined && Object.hasOwn(cells, dense ? c : key), false, key);
+        }
+        assert.deepEqual(new Uint8Array(SheetJS.write(loaded, output)), linkedArray);
+      }
+    }
+
+    // Partial links overlap two array ranges, but only their intersections
+    // contribute to the nodim extent. The second array crosses the row limit.
+    const partiallyLinkedArrays = patch(links, {
+      'xl/worksheets/sheet1.xml': () => '<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">'
+        + '<sheetData><row r="2"><c r="B2"><f t="array" ref="B2:E4">1+2</f><v>3</v></c></row>'
+        + '<row r="5"><c r="C5"><f t="array" ref="C5:H8">2+3</f><v>5</v></c></row></sheetData>'
+        + '<hyperlinks><hyperlink ref="C2:D4" location="H!B2"/>'
+        + '<hyperlink ref="F5:G8" location="H!C5"/></hyperlinks></worksheet>',
+    });
+    for (const dense of [false, true]) {
+      const loaded = SheetJS.read(partiallyLinkedArrays, { dense, nodim: true, sheetRows: 6 });
+      const sheet = loaded.Sheets.H;
+      assert.equal(sheet['!ref'], 'A1:G6');
+      assert.equal(at(sheet, 'C4').F, 'B2:E4');
+      assert.equal(at(sheet, 'C4').l.Target, '#H!B2');
+      for (const key of ['D2', 'D4', 'F5', 'G6', 'G7']) {
+        const { r, c } = SheetJS.utils.decode_cell(key);
+        const cells = dense ? sheet['!data'][r] : sheet;
+        assert.equal(cells !== undefined && Object.hasOwn(cells, dense ? c : key), false, key);
+      }
+      assert.deepEqual(new Uint8Array(SheetJS.write(loaded, output)), partiallyLinkedArrays);
+    }
+
+    // A note on a missing cell widens the pre-link display range only when unlinked.
+    const noteExtent = SheetJS.utils.aoa_to_sheet([[1]]);
+    noteExtent.D4 = { t: 'z', c: [{ a: 'Test', t: 'Notes-only extent' }] };
+    noteExtent['!ref'] = 'A1:D4';
+    const noteExtentBytes = SheetJS.write(SheetJS.utils.book_new(noteExtent, 'H'), output);
+    for (const linkedNote of [false, true]) {
+      const bytes = patch(noteExtentBytes, {
+        'xl/worksheets/sheet1.xml': (xml) => xml.replace(/<dimension[^>]+\/>/, '')
+          .replace(/<sheetData>.*?<\/sheetData>/s,
+            '<sheetData><row r="1"><c r="A1"><v>1</v></c></row></sheetData>'
+            + '<hyperlinks><hyperlink ref="B2:C3" location="H!A1"/>'
+            + (linkedNote ? '<hyperlink ref="D4" location="H!A1"/>' : '') + '</hyperlinks>'),
+      });
+      for (const dense of [false, true]) {
+        const loaded = SheetJS.read(bytes, { dense });
+        const sheet = loaded.Sheets.H;
+        assert.equal(sheet['!ref'], linkedNote ? 'A1' : 'A1:D4');
+        for (const key of ['B2', 'C3']) {
+          if (linkedNote) assert.equal(at(sheet, key), undefined);
+          else assert.equal(at(sheet, key)?.l?.Target, '#H!A1');
+        }
+        const note = at(sheet, 'D4');
+        assert.equal(note.c[0].t, 'Notes-only extent');
+        assert.equal(note.l?.Target, linkedNote ? '#H!A1' : undefined);
+        assert.deepEqual(new Uint8Array(SheetJS.write(loaded, output)), bytes);
+      }
+    }
+
+    const oversized = patch(links, {
+      'xl/worksheets/sheet1.xml': () => '<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">'
+        + '<sheetData><row r="1"><c r="A1"><v>1</v></c></row><row r="61681"><c r="Q61681"><v>2</v></c></row></sheetData>'
+        + '<hyperlinks><hyperlink ref="A1:Q61681" location="H!A1"/></hyperlinks></worksheet>',
+    });
+    assert.throws(() => SheetJS.read(oversized).Sheets.H, {
+      code: 'SHEET_READ_REFUSED', message: /XLSX hyperlink cell limit exceeded/,
+    });
+    const clippedWorkbook = SheetJS.read(oversized, { sheetRows: 1 });
+    assert.equal(clippedWorkbook.Sheets.H['!ref'], 'A1');
+    assert.equal(clippedWorkbook.Sheets.H.A1.l.Target, '#H!A1');
+    assert.equal(clippedWorkbook.Sheets.H.B1, undefined);
+    assert.deepEqual(new Uint8Array(SheetJS.write(clippedWorkbook, output)), oversized);
+
+    // The Wasm entry counts clipped areas before allocation, including overlap.
+    const project = (bounds, ranges, limit = 0) => XlsxDocument.project_range_link_cells(
+      Uint32Array.from(bounds), Uint32Array.from(ranges), limit,
+    );
+    const maximum = [0, 0, 1023, 1023];
+    assert.deepEqual([...project([], maximum)], []);
+    const atLimit = project(maximum, maximum);
+    assert.equal(atLimit.length, 3 * 1048576);
+    assert.deepEqual([...atLimit.subarray(0, 3)], [0, 0, 0]);
+    assert.deepEqual([...atLimit.subarray(-3)], [1023, 1023, 0]);
+    const overLimit = [0, 0, 61680, 16];
+    assert.throws(() => project(overLimit, overLimit), /XLSX hyperlink cell limit exceeded/);
+    assert.throws(() => project(maximum, [...maximum, 0, 0, 0, 1]), /XLSX hyperlink cell limit exceeded/);
+    const clipped = project([2, 3, 5, 7], [0, 0, 1048575, 16383, 2, 3, 2, 4], 4);
+    assert.deepEqual([...clipped], [
+      2, 3, 1, 2, 4, 1, 2, 5, 0, 2, 6, 0, 2, 7, 0,
+      3, 3, 0, 3, 4, 0, 3, 5, 0, 3, 6, 0, 3, 7, 0,
+    ]);
+
+    const linkFixture = (dimension, rows, hyperlinks) => patch(links, {
+      'xl/worksheets/sheet1.xml': () => '<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">'
+        + `<dimension ref="${dimension}"/><sheetData>${rows}</sheetData><hyperlinks>${hyperlinks}</hyperlinks></worksheet>`,
+    });
+
+    // Compare projection order and last-link identity against the original JS loop.
+    const declared = SheetJS.utils.decode_range('B2:F6');
+    const stored = [[0, 0, 1], [2, 3, 2], [6, 6, 3]];
+    const storedRows = stored.map(([r, c, value]) =>
+      `<row r="${r + 1}"><c r="${SheetJS.utils.encode_cell({ r, c })}"><v>${value}</v></c></row>`).join('');
+    let seed = 0x241;
+    const random = (limit) => {
+      seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0;
+      return (seed >>> 16) % limit;
+    };
+    const covers = ({ s, e }, r, c) => r >= s.r && r <= e.r && c >= s.c && c <= e.c;
+    const oldProjection = (ranges, bounds, sheetRows) => {
+      const linked = new Map();
+      const rowLimit = sheetRows ? sheetRows - 1 : 1048575;
+      for (const [index, { s, e }] of ranges.entries()) {
+        const firstCol = Math.max(s.c, bounds?.s.c ?? 0);
+        const lastCol = Math.min(e.c, bounds?.e.c ?? 16383);
+        const lastRow = Math.min(e.r, bounds?.e.r ?? 1048575, rowLimit);
+        for (let r = Math.max(s.r, bounds?.s.r ?? 0); r <= lastRow; r++) {
+          for (let c = firstCol; c <= lastCol; c++) {
+            linked.set(SheetJS.utils.encode_cell({ r, c }), index);
+          }
+        }
+      }
+      const expected = new Map();
+      for (const [r, c, value] of stored) {
+        if (r > rowLimit) continue;
+        const key = SheetJS.utils.encode_cell({ r, c });
+        const index = !bounds || covers(bounds, r, c)
+          ? linked.get(key) : ranges.findLastIndex(range => covers(range, r, c));
+        expected.set(key, [value, index >= 0 ? index : undefined]);
+        linked.delete(key);
+      }
+      for (const [key, index] of linked) expected.set(key, [undefined, index]);
+      return expected;
+    };
+
+    for (let sample = 0; sample < 12; sample++) {
+      const ranges = ['A1:D4', 'D3:G7'].map(SheetJS.utils.decode_range);
+      for (let i = 0; i < 6; i++) {
+        const [first, last] = [random(9), random(9)].sort((a, b) => a - b);
+        const [left, right] = [random(9), random(9)].sort((a, b) => a - b);
+        ranges.push({ s: { r: first, c: left }, e: { r: last, c: right } });
+      }
+      const hyperlinks = ranges.map((range, index) =>
+        `<hyperlink ref="${SheetJS.utils.encode_range(range)}" location="H!A1" tooltip="Link ${index}"/>`).join('');
+      const bytes = linkFixture('B2:F6', storedRows, hyperlinks);
+
+      for (const nodim of [false, true]) {
+        for (const sheetRows of [0, 3, 5, 7]) {
+          const expected = oldProjection(ranges, nodim ? undefined : declared, sheetRows);
+          for (const dense of [false, true]) {
+            const loaded = SheetJS.read(bytes, { nodim, sheetRows, dense });
+            const sheet = loaded.Sheets.H;
+            const keys = dense
+              ? sheet['!data'].flatMap((row, r) => row.map((_, c) => SheetJS.utils.encode_cell({ r, c }))).sort()
+              : Object.keys(sheet).filter(key => !key.startsWith('!'));
+            const expectedKeys = [...expected.keys()];
+            if (dense) expectedKeys.sort();
+            const context = JSON.stringify({ sample, nodim, sheetRows, dense });
+            assert.deepEqual(keys, expectedKeys, context);
+            for (const [key, [value, index]] of expected) {
+              const cell = at(sheet, key);
+              assert.deepEqual([cell.t, cell.v, cell.l?.Tooltip],
+                [value === undefined ? 'z' : 'n', value, index === undefined ? undefined : `Link ${index}`], `${context} ${key}`);
+            }
+            if (sample === 0) assert.deepEqual(new Uint8Array(SheetJS.write(loaded, output)), bytes, context);
+          }
+        }
+      }
+    }
+
+    const editable = linkFixture('B2:F6', storedRows, '<hyperlink ref="B2:C3" location="H!A1" tooltip="Original"/>');
+    for (const nodim of [false, true]) {
+      const loaded = SheetJS.read(editable, { nodim });
+      const link = loaded.Sheets.H.B2.l;
+      link.Tooltip = 'Changed';
+      assert.throws(() => SheetJS.write(loaded, output), { code: 'UNSUPPORTED_CELL' });
+      link.Tooltip = 'Original';
+      assert.deepEqual(new Uint8Array(SheetJS.write(loaded, output)), editable);
+    }
+
+    const exactRange = `A1:${SheetJS.utils.encode_col(1023)}1024`;
+    const exact = linkFixture(exactRange, '<row r="1"><c r="A1"><v>1</v></c></row>',
+      `<hyperlink ref="${exactRange}" location="H!A1"/>`);
+    const tooWide = linkFixture('A1:Q61681', '<row r="1"><c r="A1"><v>1</v></c></row>',
+      '<hyperlink ref="A1:Q61681" location="H!A1"/>');
+    const capError = { code: 'SHEET_READ_REFUSED', message: /XLSX hyperlink cell limit exceeded/ };
+    for (const nodim of [false, true]) {
+      const exactSheet = SheetJS.read(exact, { dense: true, nodim }).Sheets.H;
+      assert.equal(exactSheet['!data'].length, 1024);
+      assert.equal(exactSheet['!data'][1023].length, 1024);
+      assert.equal(exactSheet['!data'][1023][1023].l.Target, '#H!A1');
+      assert.throws(() => SheetJS.read(tooWide, { nodim }).Sheets.H, capError);
+      const clipped = SheetJS.read(tooWide, { nodim, sheetRows: 1 });
+      assert.equal(clipped.Sheets.H.Q1.l.Target, '#H!A1');
+      assert.equal(clipped.Sheets.H.Q2, undefined);
+      assert.deepEqual(new Uint8Array(SheetJS.write(clipped, output)), tooWide);
+    }
+
+    // Projecting a full-sheet range must fail within the worker deadline.
+    const fullRange = 'A1:XFD1048576';
+    const fullSheet = linkFixture(fullRange, '', `<hyperlink ref="${fullRange}" location="H!A1"/>`);
+    const script = new URL('data:text/javascript,' + encodeURIComponent(`
+      import { parentPort, workerData } from 'node:worker_threads';
+      const { read } = await import(workerData.module);
+      parentPort.postMessage({ ready: true });
+      for (const nodim of [false, true]) {
+        try {
+          void read(workerData.bytes, { nodim }).Sheets.H;
+          parentPort.postMessage({ nodim });
+        } catch (error) {
+          parentPort.postMessage({ nodim, code: error.code, message: error.message });
+        }
+      }
+    `));
+    const worker = new Worker(script, {
+      workerData: { module: import.meta.resolve('@ooxml-rs/xlsx/sheetjs'), bytes: fullSheet },
+      resourceLimits: { maxOldGenerationSizeMb: 128 },
+    });
+    let deadline;
+    try {
+      const reports = await new Promise((resolve, reject) => {
+        const received = [];
+        deadline = setTimeout(() => reject(new Error('Full-sheet hyperlink worker initialization exceeded 30 seconds')), 30000);
+        worker.on('message', message => {
+          if (message.ready) {
+            clearTimeout(deadline);
+            deadline = setTimeout(() => reject(new Error('Full-sheet hyperlink projection exceeded 10 seconds')), 10000);
+            return;
+          }
+          received.push(message);
+          if (received.length === 2) resolve(received);
+        });
+        worker.once('error', reject);
+        worker.once('exit', () => reject(new Error('Full-sheet hyperlink worker exited before reporting')));
+      });
+      assert.deepEqual(reports.map(({ nodim, code }) => [nodim, code]),
+        [[false, capError.code], [true, capError.code]]);
+      for (const { message } of reports) assert.match(message, capError.message);
+    } finally {
+      clearTimeout(deadline);
+      await worker.terminate();
+    }
 
     // A comment on a missing cell widens !ref; VML-only Note shapes stub without widening it.
     const noted = SheetJS.utils.aoa_to_sheet([['a', 'b'], [1, null], [3, 4]]);
@@ -6493,6 +7064,52 @@ try {
   }
 
   {
+    // Limit the rows exposed by cellStyles while retaining the full layout on save.
+    const output = { bookType: 'xlsx', type: 'array' };
+    const base = SheetJS.write(SheetJS.utils.book_new(SheetJS.utils.aoa_to_sheet([[1]]), 'S'), output);
+    const archive = SheetJS.CFB.read(new Uint8Array(base), { type: 'array' });
+    const part = '/xl/worksheets/sheet1.xml';
+    const outsidePaired = '<row r="3" ht="25" customHeight="1" outlineLevel="2"><c r="A3"><v>3</v></c></row>';
+    const outsideShort = '<row r="4" ht="27" customHeight="1" hidden="1"/>';
+    assert.ok(SheetJS.CFB.utils.cfb_del(archive, part));
+    SheetJS.CFB.utils.cfb_add(archive, part.slice(1), Buffer.from(
+      '<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">'
+      + '<dimension ref="A1:D4"/><cols><col min="1" max="1" width="9" customWidth="1"/>'
+      + '<col min="4" max="4" width="11" customWidth="1" hidden="1"/></cols><sheetData>'
+      + '<row r="1" ht="17" customHeight="1" hidden="1" outlineLevel="1"><c r="A1"><v>1</v></c></row>'
+      + '<row r="2" ht="23" customHeight="1"/>'
+      + outsidePaired + outsideShort + '</sheetData></worksheet>',
+    ));
+    const input = Uint8Array.from(SheetJS.CFB.write(archive, { type: 'array', fileType: 'zip' }));
+    const full = SheetJS.read(input, { cellStyles: true }).Sheets.S;
+    const expectedRows = [{ hpt: 17, hpx: 17, hidden: true, level: 1 }, { hpt: 23, hpx: 23 }];
+    assert.equal(full['!cols'][0].width, 9);
+    assert.equal(full['!cols'][3].width, 11);
+
+    for (const dense of [false, true]) {
+      const loaded = SheetJS.read(input, { cellStyles: true, sheetRows: 2, dense });
+      const limited = loaded.Sheets.S;
+      assert.deepEqual(limited['!rows'], expectedRows);
+      assert.deepEqual(limited['!cols'], full['!cols']);
+      assert.deepEqual(new Uint8Array(SheetJS.write(loaded, output)), input);
+
+      const visible = dense ? limited['!data'][0][0] : limited.A1;
+      visible.v = 10;
+      limited['!rows'][0].hpt = 19;
+      const written = new Uint8Array(SheetJS.write(loaded, output));
+      const updated = SheetJS.read(written, { cellStyles: true }).Sheets.S;
+      assert.equal(updated.A1.v, 10);
+      assert.deepEqual(updated['!rows'][0], { ...expectedRows[0], hpt: 19, hpx: 19 });
+      assert.deepEqual(updated['!rows'].slice(1), full['!rows'].slice(1));
+      assert.deepEqual(updated['!cols'], full['!cols']);
+      const writtenArchive = SheetJS.CFB.read(written, { type: 'array' });
+      const xml = Buffer.from(SheetJS.CFB.find(writtenArchive, part).content).toString();
+      assert.ok(xml.includes(outsidePaired));
+      assert.ok(xml.includes(outsideShort));
+    }
+  }
+
+  {
     // XLSX Workbook metadata and !cols raw attributes. Expected values are CE 0.20.3's
     // for the same patched package (keys that need Rust are absent, see the plan ledger).
     const output = { bookType: 'xlsx', type: 'array' };
@@ -6636,65 +7253,225 @@ try {
   {
     // Missing, single-cell, oversized, smaller and unusable <dimension>: CE 0.20.3 ignores a
     // ref without "first:last" (or reversed/absolute) and derives !ref from every <row>
-    // element plus the inserted cells' columns; with nodim, from the cells only.
-    // Expected values come from 0.20.3 reading the same bytes.
+    // element plus the projected cells' columns. With nodim, it uses the cells only.
+    // The read expectations come from 0.20.3 reading the same bytes.
     const dimensionBase = SheetJS.write(SheetJS.utils.book_new(SheetJS.utils.aoa_to_sheet([[1]]), 'S'), { type: 'array', bookType: 'xlsx' });
-    const dimensionBook = (head) => {
+    const dimensionBook = (head, { array = false, row2 } = {}) => {
       const archive = SheetJS.CFB.read(new Uint8Array(dimensionBase), { type: 'array' });
       const xml = '<?xml version="1.0" encoding="UTF-8" standalone="yes"?><worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">'
         + head + '<sheetData><row r="1"><c r="A1" t="inlineStr"><is><t>a</t></is></c><c r="B1" t="inlineStr"><is><t>b</t></is></c></row>'
-        + '<row r="2"><c r="A2"><v>1</v></c><c r="B2"><v>2</v></c><c r="D2" s="0"/></row>'
-        + '<row r="3"><c r="C3"><v>3</v></c></row><row r="5" ht="20" customHeight="1"/></sheetData></worksheet>';
+        + '<row r="2">' + (row2 ?? '<c r="A2"><v>1</v></c><c r="B2"><v>2</v></c><c r="D2" s="0"/>') + '</row>'
+        + (array ? '<row r="3"><c r="C3"><f t="array" ref="C3:D3">1+2</f><v>3</v></c><c r="D3"><v>4</v></c></row>'
+          : '<row r="3"><c r="C3"><v>3</v></c></row>')
+        + '<row r="5" ht="20" customHeight="1"/></sheetData></worksheet>';
       assert.ok(SheetJS.CFB.utils.cfb_del(archive, '/xl/worksheets/sheet1.xml'));
       SheetJS.CFB.utils.cfb_add(archive, 'xl/worksheets/sheet1.xml', Buffer.from(xml));
       return Uint8Array.from(SheetJS.CFB.write(archive, { type: 'array', fileType: 'zip' }));
     };
-    const dimensionXml = (bytes) => Buffer.from(SheetJS.CFB.find(SheetJS.CFB.read(new Uint8Array(bytes), { type: 'array' }),
-      '/xl/worksheets/sheet1.xml').content).toString().match(/<dimension[^>]*>/)?.[0];
+    const dimensionSheetXml = (bytes) => Buffer.from(SheetJS.CFB.find(SheetJS.CFB.read(new Uint8Array(bytes), { type: 'array' }),
+      '/xl/worksheets/sheet1.xml').content).toString();
+    const dimensionXml = (bytes) => dimensionSheetXml(bytes).match(/<dimension[^>]*>/)?.[0];
     const cellKeys = (sheet) => sheet['!data']
       ? sheet['!data'].flatMap((row, r) => (row ?? []).map((cell, c) => cell ? SheetJS.utils.encode_cell({ r, c }) : undefined).filter(Boolean))
       : Object.keys(sheet).filter((key) => key[0] !== '!');
-    const derived = { '': 'A1:C5', dense: 'A1:C5', sheetRows: 'A1:B2', nodim: 'A1:C3', sheetStubs: 'A1:D5' };
-    const expectations = {
-      '': derived, '<dimension ref="A1"/>': derived, '<dimension ref="C3:A1"/>': derived, '<dimension ref="$A$1:$B$2"/>': derived,
-      '<dimension ref="A1:Z99"/>': { '': 'A1:Z99', dense: 'A1:Z99', sheetRows: 'A1:B2', nodim: 'A1:C3', sheetStubs: 'A1:Z99' },
-      '<dimension ref="A1:A2"/>': { '': 'A1:A2', dense: 'A1:A2', sheetRows: 'A1:A2', nodim: 'A1:C3', sheetStubs: 'A1:A2' },
+    const missing = '';
+    const single = '<dimension ref="A1"/>';
+    const smaller = '<dimension ref="A1:A2"/>';
+    const oversized = '<dimension ref="A1:Z99"/>';
+    const reversed = '<dimension ref="C3:A1"/>';
+    const absolute = '<dimension ref="$A$1:$B$2"/>';
+    const fullKeys = ['A1', 'B1', 'A2', 'B2', 'C3'];
+    const firstTwoRows = ['A1', 'B1', 'A2', 'B2'];
+    const fullStubKeys = [...firstTwoRows, 'D2', 'C3'];
+    const derived = ['A1:C5', 'A1:B2', 'A1:B1', 'A1:D5', 'A1:D2'];
+    const readModes = [
+      [{}, fullKeys],
+      [{ sheetRows: 2 }, firstTwoRows],
+      [{ sheetRows: 1 }, ['A1', 'B1']],
+      [{ sheetStubs: true }, fullStubKeys],
+      [{ sheetRows: 2, sheetStubs: true }, [...firstTwoRows, 'D2']],
+      [{ nodim: true }, fullKeys],
+    ];
+    const expectations = [
+      [missing, derived], [single, derived], [reversed, derived], [absolute, derived],
+      [oversized, ['A1:Z99', 'A1:B2', 'A1:B1', 'A1:Z99', 'A1:D2']],
+      [smaller, ['A1:A2', 'A1:A2', 'A1', 'A1:A2', 'A1:A2']],
+    ];
+    const writeOptions = { type: 'array', bookType: 'xlsx' };
+    const readCell = (sheet, key, dense) => {
+      if (!dense) return sheet[key];
+      const { r, c } = SheetJS.utils.decode_cell(key);
+      return sheet['!data'][r]?.[c];
     };
-    for (const [head, refs] of Object.entries(expectations)) {
+    for (const [head, refs] of expectations) {
       const bytes = dimensionBook(head);
-      for (const [option, ref] of Object.entries(refs)) {
-        const options = option === '' ? {} : option === 'sheetRows' ? { sheetRows: 2 } : { [option]: true };
-        const sheet = SheetJS.read(bytes, options).Sheets.S;
-        assert.equal(sheet['!ref'], ref, `${head} ${option}`);
-        assert.equal(sheet['!fullref'], option === 'sheetRows' && head.includes('Z99') ? 'A1:Z99' : undefined, `${head} ${option}`);
-        // Cells outside a range dimension stay as keys, as in 0.20.3.
-        assert.deepEqual(cellKeys(sheet), option === 'sheetRows' ? ['A1', 'B1', 'A2', 'B2']
-          : option === 'sheetStubs' ? ['A1', 'B1', 'A2', 'B2', 'D2', 'C3'] : ['A1', 'B1', 'A2', 'B2', 'C3'], `${head} ${option}`);
+      for (const dense of [false, true]) {
+        for (const [index, [options, keys]] of readModes.entries()) {
+          const loaded = SheetJS.read(bytes, { ...options, dense });
+          const sheet = loaded.Sheets.S;
+          const context = JSON.stringify({ head, dense, ...options });
+          const fullRef = head === oversized && options.sheetRows ? 'A1:Z99'
+            : head === smaller && options.sheetRows === 1 ? 'A1:A2' : undefined;
+          assert.equal(sheet['!ref'], options.nodim ? 'A1:C3' : refs[index], context);
+          assert.equal(sheet['!fullref'], fullRef, context);
+          assert.equal(Object.hasOwn(sheet, '!fullref'), fullRef !== undefined, context);
+          assert.deepEqual(cellKeys(sheet), keys, context);
+          if (keys.includes('D2')) assert.deepEqual(readCell(sheet, 'D2', dense), { t: 'z' }, context);
+          assert.deepEqual(new Uint8Array(SheetJS.write(loaded, writeOptions)), bytes, context);
+        }
       }
-      // A no-edit save is byte-identical: the original <dimension> (or its absence) is kept.
-      assert.deepEqual(new Uint8Array(SheetJS.write(SheetJS.read(bytes), { type: 'array' })), bytes);
     }
-    const noDimension = SheetJS.read(dimensionBook('')).Sheets.S;
+    const noDimension = SheetJS.read(dimensionBook(missing)).Sheets.S;
     assert.equal(SheetJS.utils.sheet_to_csv(noDimension), 'a,b,\n1,2,\n,,3\n,,\n,,');
     assert.equal(JSON.stringify(SheetJS.utils.sheet_to_json(noDimension, { header: 1 })), '[["a","b"],[1,2],[null,null,3],[],[]]');
-    // Edits inside the derived !ref are written; no <dimension> is invented, and a single-cell
-    // one that must grow covers the stored rows and cells (A1:C5 here, not just the edits).
-    for (const [head, dimension, ref] of [['', undefined, 'A1:C5'], ['<dimension ref="A1"/>', '<dimension ref="A1:D5"/>', 'A1:D5']]) {
-      const book = SheetJS.read(dimensionBook(head));
-      book.Sheets.S.B2 = { t: 'n', v: 20 };
-      book.Sheets.S.C1 = { t: 's', v: 'new' };
-      const output = SheetJS.write(book, { type: 'array' });
+
+    // nodim preserves editing within the stored cell extent if the dimension is absent.
+    for (const [head, options, dimension, ref] of [
+      [missing, { nodim: true }, undefined, 'A1:C3'],
+      [single, {}, '<dimension ref="A1:D5"/>', 'A1:D5'],
+      [reversed, {}, reversed, 'A1:C5'],
+      [absolute, {}, '<dimension ref="A1:D5"/>', 'A1:D5'],
+    ]) {
+      const loaded = SheetJS.read(dimensionBook(head), options);
+      loaded.Sheets.S.B2 = { t: 'n', v: 20 };
+      loaded.Sheets.S.C1 = { t: 's', v: 'new' };
+      const output = SheetJS.write(loaded, writeOptions);
       assert.equal(dimensionXml(output), dimension);
-      const reread = SheetJS.read(output).Sheets.S;
+      const reread = SheetJS.read(output, options).Sheets.S;
       assert.deepEqual([reread['!ref'], reread.B2.v, reread.C1.v, reread.C3.v], [ref, 20, 'new', 3]);
-      // Outside the derived !ref (or outside a smaller range dimension) edits are refused.
-      const outside = SheetJS.read(dimensionBook(head));
-      outside.Sheets.S.D9 = { t: 'n', v: 9 };
-      assert.throws(() => SheetJS.write(outside, { type: 'array' }), { code: 'UNSUPPORTED_RANGE' });
     }
-    const smaller = SheetJS.read(dimensionBook('<dimension ref="A1:A2"/>'));
-    smaller.Sheets.S.B2 = { t: 'n', v: 20 };
-    assert.throws(() => SheetJS.write(smaller, { type: 'array' }), { code: 'UNSUPPORTED_RANGE' });
+
+    // The broader read projection provides no new authorization to edit cells.
+    for (const dense of [false, true]) {
+      for (const [head, options] of [[missing, {}], [smaller, {}], [smaller, { nodim: true }]]) {
+        const bytes = dimensionBook(head, { array: true });
+        const loaded = SheetJS.read(bytes, { ...options, dense });
+        const sheet = loaded.Sheets.S;
+        const scalar = readCell(sheet, 'B2', dense);
+        assert.equal(scalar.v, 2);
+        scalar.v = 20;
+        assert.throws(() => SheetJS.write(loaded, writeOptions), { code: 'UNSUPPORTED_RANGE', message: /S!B2/ });
+        scalar.v = 2;
+        assert.deepEqual(new Uint8Array(SheetJS.write(loaded, writeOptions)), bytes);
+
+        const array = readCell(sheet, 'C3', dense);
+        assert.equal(array.F, 'C3:D3');
+        SheetJS.utils.cell_add_comment(array, 'Not editable', 'Author');
+        assert.throws(() => SheetJS.write(loaded, writeOptions), { code: 'UNSUPPORTED_RANGE', message: /S!C3/ });
+        delete array.c;
+        assert.deepEqual(new Uint8Array(SheetJS.write(loaded, writeOptions)), bytes);
+
+        SheetJS.utils.cell_set_hyperlink(array, 'https://example.com/');
+        assert.throws(() => SheetJS.write(loaded, writeOptions), { code: 'UNSUPPORTED_RANGE', message: /S!C3/ });
+        delete array.l;
+        assert.deepEqual(new Uint8Array(SheetJS.write(loaded, writeOptions)), bytes);
+      }
+    }
+
+    // Saved comments and links on visible cells outside !ref are read-only.
+    const withMetadata = SheetJS.utils.aoa_to_sheet([[1, 2], [3, 4]]);
+    const target = 'https://example.com/original';
+    SheetJS.utils.cell_add_comment(withMetadata.B2, 'Original note', 'Author');
+    SheetJS.utils.cell_set_hyperlink(withMetadata.B2, target, 'Original tooltip');
+    const metadataBase = SheetJS.write(SheetJS.utils.book_new(withMetadata, 'S'), writeOptions);
+    const metadataArchive = SheetJS.CFB.read(new Uint8Array(metadataBase), { type: 'array' });
+    const metadataPart = '/xl/worksheets/sheet1.xml';
+    const metadataXml = Buffer.from(SheetJS.CFB.find(metadataArchive, metadataPart).content).toString();
+    assert.match(metadataXml, /<dimension ref="A1:B2"\/>/);
+    assert.ok(SheetJS.CFB.utils.cfb_del(metadataArchive, metadataPart));
+    SheetJS.CFB.utils.cfb_add(metadataArchive, metadataPart.slice(1),
+      Buffer.from(metadataXml.replace('<dimension ref="A1:B2"/>', smaller)));
+    const metadataBytes = Uint8Array.from(SheetJS.CFB.write(metadataArchive, { type: 'array', fileType: 'zip' }));
+
+    for (const dense of [false, true]) {
+      const loaded = SheetJS.read(metadataBytes, { dense });
+      assert.equal(loaded.Sheets.S['!ref'], 'A1:A2');
+      const cell = readCell(loaded.Sheets.S, 'B2', dense);
+      assert.equal(cell.v, 4);
+      const { c: comments, l: link } = cell;
+      assert.deepEqual(comments.map(({ a, t }) => [a, t]), [['Author', 'Original note']]);
+      assert.deepEqual(link, { ref: 'B2', Target: target, Tooltip: 'Original tooltip' });
+      const assertUnchanged = () => assert.deepEqual(new Uint8Array(SheetJS.write(loaded, writeOptions)), metadataBytes);
+      const assertEditRefused = () => assert.throws(() => SheetJS.write(loaded, writeOptions),
+        { code: 'UNSUPPORTED_RANGE', message: /S!B2/ });
+      assertUnchanged();
+
+      comments[0].t = 'Changed note';
+      assertEditRefused();
+      comments[0].t = 'Original note';
+      assertUnchanged();
+      delete cell.c;
+      assertEditRefused();
+      cell.c = comments;
+      assertUnchanged();
+
+      link.Target = 'https://example.com/changed';
+      assertEditRefused();
+      link.Target = target;
+      assertUnchanged();
+      delete cell.l;
+      assertEditRefused();
+      cell.l = link;
+      assertUnchanged();
+    }
+
+    // A date write option applies only to cells within the original edit range.
+    const insideIso = '<c r="A2" t="d"><v>2025-02-02T00:00:00Z</v></c>';
+    const outsideIso = '<c r="E2" t="d"><v>2025-02-03T00:00:00Z</v></c>';
+    const dateBytes = dimensionBook(smaller, { row2: insideIso + outsideIso });
+    for (const dense of [false, true]) {
+      for (const cellDates of [false, true]) {
+        const loaded = SheetJS.read(dateBytes, { dense, cellDates });
+        const inside = readCell(loaded.Sheets.S, 'A2', dense);
+        const outside = readCell(loaded.Sheets.S, 'E2', dense);
+        const originalValue = outside.v;
+        assert.deepEqual([inside.t, outside.t], cellDates ? ['d', 'd'] : ['n', 'n']);
+        assert.deepEqual([inside.v, originalValue], cellDates
+          ? [new Date('2025-02-02T00:00:00Z'), new Date('2025-02-03T00:00:00Z')] : [45690, 45691]);
+        assert.deepEqual(new Uint8Array(SheetJS.write(loaded, writeOptions)), dateBytes);
+
+        for (const writeCellDates of [false, true]) {
+          const dateWriteOptions = { ...writeOptions, cellDates: writeCellDates };
+          const expected = new Uint8Array(SheetJS.write(loaded, dateWriteOptions));
+          if (writeCellDates) {
+            assert.deepEqual(expected, dateBytes);
+          } else {
+            const xml = dimensionSheetXml(expected);
+            const converted = xml.match(/<c r="A2"[^>]*>[\s\S]*?<\/c>/)?.[0];
+            assert.match(converted, /<v>45690<\/v>/);
+            assert.doesNotMatch(converted, /\bt="d"/);
+            assert.ok(xml.includes(outsideIso));
+          }
+          outside.v = cellDates ? new Date('2025-02-04T00:00:00Z') : originalValue + 1;
+          assert.throws(() => SheetJS.write(loaded, dateWriteOptions), { code: 'UNSUPPORTED_RANGE', message: /S!E2/ });
+          outside.v = originalValue;
+          assert.deepEqual(new Uint8Array(SheetJS.write(loaded, dateWriteOptions)), expected);
+        }
+      }
+    }
+
+    // Rows limited by sheetRows can display a wider range when stub cells lie
+    // beyond the declared dimension. The old clipped edit range still applies.
+    const clippedBytes = dimensionBook('<dimension ref="A1:C99"/>');
+    const clipped = SheetJS.read(clippedBytes, { sheetRows: 2, sheetStubs: true });
+    const clippedSheet = clipped.Sheets.S;
+    assert.equal(clippedSheet['!ref'], 'A1:C2');
+    assert.equal(clippedSheet['!fullref'], 'A1:C99');
+    assert.deepEqual(clippedSheet.D2, { t: 'z' });
+    assert.equal(clippedSheet.C2, undefined);
+    clippedSheet.C2 = { t: 'n', v: 9 };
+    assert.throws(() => SheetJS.write(clipped, writeOptions), { code: 'UNSUPPORTED_RANGE', message: /S!C2/ });
+    delete clippedSheet.C2;
+    assert.deepEqual(new Uint8Array(SheetJS.write(clipped, writeOptions)), clippedBytes);
+
+    for (const [head, options] of [[missing, { nodim: true }], [single, {}], [reversed, {}], [absolute, {}]]) {
+      const bytes = dimensionBook(head);
+      const loaded = SheetJS.read(bytes, options);
+      loaded.Sheets.S.D9 = { t: 'n', v: 9 };
+      assert.throws(() => SheetJS.write(loaded, writeOptions), { code: 'UNSUPPORTED_RANGE', message: /S!D9/ });
+      delete loaded.Sheets.S.D9;
+      assert.deepEqual(new Uint8Array(SheetJS.write(loaded, writeOptions)), bytes);
+    }
   }
 
   {

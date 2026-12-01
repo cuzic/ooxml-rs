@@ -360,25 +360,33 @@ pub(crate) fn lex(text: &str) -> Result<Vec<Token>, LexError> {
             '[' => {
                 // `[n]` external prefix, or a structured reference `[…]`.
                 let digits = b[i + 1..].iter().take_while(|b| b.is_ascii_digit()).count();
-                let external_end = if digits > 0 && b.get(i + 1 + digits) == Some(&b']') {
-                    let after_bracket = i + 2 + digits;
-                    let k = text[after_bracket..].find(|ch: char| !(is_name_char(ch) || ch == ':'))
-                        .map_or(text.len(), |k| after_bracket + k);
-                    if b.get(k) == Some(&b'!') {
-                        Some(k)
-                    } else if text[after_bracket..].starts_with(is_name_char) {
-                        return Err(err(k, "external reference without '!'"));
-                    } else {
-                        None
+                let external = if digits > 0 && b.get(i + 1 + digits) == Some(&b']') {
+                    let name_start = i + 2 + digits;
+                    let suffix = &text[name_start..];
+                    let n = suffix.find(|ch: char| !(is_name_char(ch) || ch == ':'))
+                        .unwrap_or(suffix.len());
+                    let end = name_start + n;
+                    match b.get(end) {
+                        Some(b'!') => Some((end, true)),
+                        Some(b'[') if suffix.starts_with(is_name_start) && !suffix[..n].contains(':')
+                            && b[i + 1..name_start - 1].iter().any(|digit| *digit != b'0') =>
+                        {
+                            Some((end, false))
+                        }
+                        _ if suffix.starts_with(is_name_char) => return Err(err(end, "external reference without '!'")),
+                        _ => None,
                     }
                 } else {
                     None
                 };
-                if let Some(k) = external_end {
+                if let Some((k, true)) = external {
                     let j = k + 1;
                     let (kind, n) = after_bang(text, j, Prefix::External, start)?;
                     i = j + n;
                     kind
+                } else if let Some((k, false)) = external {
+                    i = skip_brackets(b, k).ok_or_else(|| err(start, "unbalanced '['"))?;
+                    TokKind::Opaque
                 } else {
                     i = skip_brackets(b, i).ok_or_else(|| err(start, "unbalanced '['"))?;
                     TokKind::Opaque

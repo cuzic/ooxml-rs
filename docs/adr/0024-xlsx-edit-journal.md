@@ -637,6 +637,61 @@ moved revision 7's §4.2 `start`, §4.4, §7, §7.1, §7.2 and the Commit-time p
   emptied and the commit mark is the last `seq`; echo records are J1d's.
   An empty log returns the Base bytes; a log of R1-skipped ops goes through
   the steps and (oracle 5) yields the Base bytes too.
+- **Canonical attribute order (J1e-1 / J1e-2, oracle 11; PR #217).** Oracle 11
+  requires byte-identical outputs for histories with equal final state, but an
+  attribute's position followed the op that set it first. At save, exactly
+  these nodes are written with attributes in schema (XSD) order:
+  (a) surviving session `xf` (`CT_Xf`: `numFmtId fontId fillId borderId xfId
+  quotePrefix pivotButton applyNumberFormat applyFont applyFill applyBorder
+  applyAlignment applyProtection`) and session `numFmt` (`numFmtId
+  formatCode`), by `compact_styles` (C4/R4); (b) changed cells' `c`
+  (`CT_Cell`: `r s t cm vm ph`), by `canonicalize_cells` (C7); (c) rows and
+  cols whose own tag is dirty (created, attribute edited, or a self-closing
+  Base node that gained a child, which is re-rendered anyway), by
+  `canonicalize_rows_cols` (`CT_Row`: `r spans s customFormat ht hidden
+  customHeight outlineLevel collapsed thickTop thickBot ph`; `CT_Col`: `min
+  max width style hidden bestFit customWidth phonetic outlineLevel
+  collapsed`). The registry reuses an `xf` by its rendered bytes, so two
+  entries that differ only in attribute order can both exist; `compact_styles`
+  merges survivors that are equal once their attributes are in canonical
+  order into the first-referenced one and rewrites the sheets' `s` to it.
+  A surviving session `xf` that equals a Base `xf` (same attributes in any
+  order, same children) maps to the Base's lowest equal number and its
+  session entry is dropped (the Base's bytes do not change). Fonts, fills and
+  borders are built from content in one attribute order and have no such
+  freedom. The reorder moves the existing attribute entries as parsed
+  (`LensMut::sort_attrs_by_key`, a new ooxml-core method that no existing
+  path calls), so it cannot fail or panic and values such as `&#1;` are not
+  re-checked. A node the session touched (a changed cell, a row or col with
+  a dirty own tag, a surviving session `xf`/`numFmt`) is ordered by one rule:
+  with no Base counterpart, or with an attribute set or values that differ
+  from the Base node's, in schema order, the schema attributes first and then
+  every other attribute (unknown, extension, namespaced such as
+  `x14ac:dyDescent`) by namespace URI
+  then local name; with the same attribute set and values as the Base node
+  (an attribute removed and set again, a row that only gained or lost
+  children), in the Base open tag's order, so the tag is byte-identical to
+  the Base's. A Base node whose open tag cannot be read is left as it is.
+  Base items, Base cells and untouched Base rows/cols keep
+  their bytes, so locality holds. Known limit: a tag that core re-renders
+  writes a non-Char attribute value (`&#1;` in the input) as the raw
+  character, as it did before this note. Not covered: other elements that
+  Row/Cols or cell ops touch, and rows shifted by structural ops (J2 must say
+  whether a shifted Base row counts as changed). Implemented in ooxml-xlsx
+  plus that one additive ooxml-core method; Layer 2's default rendering (docx,
+  pptx) is unchanged.
+- **J1d: echo View and F12 reads (PR #248).** (a) An echo ends per style
+  group (§4.3): a later write to one group does not end the echo of another.
+  The echo records, their key index and the raw inputs are cleared at save
+  (§10.1's "echo survives save" is deferred to J3). (b) A barrier op is not
+  echoed. It ends the `Content` echo of a cell whose state it changed (for
+  example `merge_clearing`, or `add_table` over a header cell); a cell it did
+  not change keeps its echo. (c) View reads (`echo`, `style_index`,
+  `resolved_style`, `dimension`) refuse a Broken Journal and settle a stale
+  shadow first, as `read_normalized` does; a sheet index out of range is
+  `Op(NoSuchSheet)`, not a panic. (d) A session `xf` index reads as `Session`
+  until saved, never as a number; a session style equal to a Base `xf` reads
+  as `Base(i)`, consistent with the save-time dedup.
 
 ## Context
 

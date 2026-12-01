@@ -65,6 +65,8 @@ pub(crate) enum SaveMutant {
     NoReopen,
     /// The log is emptied before serialization has succeeded.
     PublishEarly,
+    /// R2 removed: no write-back restores a cell (J1e, oracle 11).
+    NoR2,
 }
 
 impl Journal {
@@ -116,7 +118,7 @@ impl Journal {
     }
 
     /// The changed cells (§4.4: `differs`) per sheet index.
-    fn changed_by_sheet(&self, all_tracked: bool) -> BTreeMap<usize, Vec<CellIndex>> {
+    pub(super) fn changed_by_sheet(&self, all_tracked: bool) -> BTreeMap<usize, Vec<CellIndex>> {
         let mut by: BTreeMap<usize, Vec<CellIndex>> = BTreeMap::new();
         for (k, t) in &self.tracked {
             if (t.differs || all_tracked)
@@ -129,7 +131,7 @@ impl Journal {
     }
 
     #[cfg(test)]
-    fn is_mutant(&self, m: SaveMutant) -> bool {
+    pub(super) fn is_mutant(&self, m: SaveMutant) -> bool {
         self.mutant == Some(m)
     }
 
@@ -252,6 +254,8 @@ impl Journal {
                 self.shadow.canonicalize_cells(sheet, cells)?;
             }
         }
+        // canonical attribute order of the rows and cols the session touched
+        self.shadow.canonicalize_rows_cols()?;
         #[cfg(test)]
         self.save_fault_point(SaveStep::Canonical)?;
         // step 6: serialize once
@@ -293,6 +297,8 @@ impl Journal {
         }
         self.log.clear();
         self.keys.clear();
+        self.echo_ends.clear();
+        self.raw_input.clear();
         self.tracked.clear();
         self.commit_mark = self.next_seq - 1;
         Ok(bytes)
