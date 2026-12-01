@@ -452,6 +452,29 @@ moved revision 7's §4.2 `start`, §4.4, §7, §7.1, §7.2 and the Commit-time p
   (`written_cache_survives_unless_an_input_was_written_later`) and one with
   an empty result (`identical_rewrite_sets_no_flag`) — inputs J1 cannot
   produce under current R2.)
+- **J1b: oracle 1 save-side predicates (PR #NN).** Owner decision
+  (2026-12-01): a call that supplies a cache is `Unsupported` in the J1
+  Journal, so `finish_calc`'s `cached` is empty and the B1 question above is
+  closed by refusing; the oracle-1 fixed case "`set_number` then the
+  same-text `set_formula` keeps the snapshot's cache" (fixed_48) holds the
+  Journal side to the snapshot's `<v>`. The predicates are pure functions in
+  `journal/tests/predicates.rs` (Base, output, side record), run on the
+  sequential side by `Pair::finish`; the Journal side is behind
+  `JOURNAL_SAVE_ENABLED` until `Journal::save` (J1a). Readings of the
+  oracle text the sequential reference fixed: (a) "the side's cell writes
+  changed its formula-cell set" is per call on the sequential side (a
+  formula set and then removed still sets `fullCalcOnLoad`), and any
+  dynamic-array write counts, over a formula cell too
+  (`plan_cell_writes`); the Journal side's record mirrors the dynamic case
+  and otherwise reads the net change from the bytes (open question for
+  J1a); (b) a cell's own style change does not make its kept `<v>` stale (a
+  style-only write exempts the written cell); input style changes count
+  only under the Base's `style_sensitive()`; (c) a strip is a cache cell
+  with `<v>` in the Base that is still a cache cell, without `<v>`, in the
+  output (array result cells included); (d) a predicate the Base itself
+  fails (a stale `uniqueCount` in a third-party Base) is waived;
+  (e) "no unreferenced session item" assumes R4 numbers the Base's items
+  first, so an entry past the Base's count is a session item.
 - **R4 `sst` implementation (C4a).** `@count` is the Base's `@count` plus
   the change in `t="s"` cells, counted over every sheet (the oracle's own
   formula); the running `refs` — exact across writes and restores, but a
