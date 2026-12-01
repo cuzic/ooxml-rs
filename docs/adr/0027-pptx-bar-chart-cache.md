@@ -31,13 +31,13 @@ The proposed API is `Presentation::bar_chart(&mut self, slide: usize, frame_id: 
 | --- | --- |
 | Shape ID in the existing slide shape traversal, including group members | Reuse `ShapeNotFound` and `AmbiguousShapeId`. Reuse `InsideAlternateContent` for a shape inside MC. |
 | Graphic frame with standard chart graphic-data URI and exactly one direct chart child | Require `http://schemas.openxmlformats.org/drawingml/2006/chart` as the URI value and namespace of `chart`. Require a nonempty `id` attribute in `http://schemas.openxmlformats.org/officeDocument/2006/relationships`. Otherwise return proposed `NotAChart`. |
-| Internal slide relation with that ID | Require the relationship type `http://schemas.openxmlformats.org/officeDocument/2006/relationships/chart` and a resolvable present target. Follow SmartArt's precedent of relying on the relationship type and root rather than checking the content type separately. Use proposed `ChartPartUnavailable` for a missing, ambiguous, external, unreadable or wrong-type relationship or target. |
+| Internal slide relation with that ID | Require the relationship type `http://schemas.openxmlformats.org/officeDocument/2006/relationships/chart` and a resolvable present target. Follow SmartArt's precedent of relying on the relationship type and root rather than checking the content type separately. Use proposed `ChartPartUnavailable` for a missing, ambiguous, wrong-type or external relationship, a missing target, or a target XML parse failure. |
 | Root and plot type | Require Transitional `c:chartSpace`. Return `UnsupportedContent` for a non-Transitional or wrong root and when there is no 2D bar group. |
 | Data shape or lexical violation | Use proposed `ChartCacheMalformed` with group, series and role context where available. |
 
 Return groups and series in XML order. Each bar group needs one `c:barDir`; a missing `val` defaults to `col`. An absent `c:grouping` stays absent; a present grouping with omitted `val` defaults to `clustered`. Report unknown enum lexemes explicitly. A valid group may have no series.
 
-Require one direct `c:chart` and one direct `c:plotArea`. Each bar series requires one `c:idx` and one `c:order`; `c:tx`, `c:cat` and `c:val` each occur at most once. A present role must have exactly one variant allowed for that role by the vendored chart XSD. References require one `c:f` and at most one matching cache. In each cache require at most one `c:ptCount` and at most one cache-level `c:formatCode` (numeric only). Each point requires one unqualified `idx` and one direct `c:v`. Match by expanded name. Require `c:v`, `c:f` and `c:formatCode` to have no element child. Comments and processing instructions may be ignored.
+Require one direct `c:chart` and one direct `c:plotArea`. Missing or duplicated direct nodes are `ChartCacheMalformed`, except that a chartSpace-level AlternateContent with any Transitional `c:chart` descendant is `UnsupportedContent` before cardinality validation. Each bar series requires one `c:idx` and one `c:order`; `c:tx`, `c:cat` and `c:val` each occur at most once. A present role must have exactly one variant allowed for that role by the vendored chart XSD. References require one `c:f` and at most one matching cache. In each cache require at most one `c:ptCount` and at most one cache-level `c:formatCode` (numeric only). Each point requires one unqualified `idx` and one direct `c:v`. Match by expanded name. Require `c:v`, `c:f` and `c:formatCode` to have no element child. Comments and processing instructions are ignored.
 
 Refuse AlternateContent directly on the lookup/data path (chart/plotArea/group/series/role/source/cache and text positions) and foreign children at those positions. Ignore unrelated chartSpace style wrappers, title/style subtrees and `c:extLst` contents. Document that filtered series in chart extensions are outside the visible result.
 
@@ -49,6 +49,8 @@ A cache exposes the optional declared `ptCount`, cache-level number format where
 
 The proposed numeric contract preserves the decoded value string and a finite f64 parsed only after validating a decimal/exponent lexical grammar. Use the full-string ASCII grammar `[+-]?(?:[0-9]+(?:\.[0-9]*)?|\.[0-9]+)(?:[eE][+-]?[0-9]+)?`. Refuse whitespace, non-finite keywords and overflow to infinity. Accept finite rounding, underflow and signed zero. Do not interpret formats as dates. Revisit the numeric projection before acceptance.
 
+The proposed `kind()` strings are `NotAChart`, `ChartPartUnavailable`, `ChartCacheMalformed` and `UnsupportedContent`; each has `cell() = None`. The error projection would map `NotAChart` to `InvalidInput` and the other three to `Refused`. This projection does not expose a Python chart API.
+
 ## Open owner choices
 
 | Question | Recommendation |
@@ -57,6 +59,7 @@ The proposed numeric contract preserves the decoded value string and a finite f6
 | Q2. Literal sources | Include schema-valid `c:strLit` and `c:numLit`, plus literal series `c:v`. Keep absent roles explicit and retain the source formula for unsupported multi-level categories. |
 | Q3. Numeric result | Include both the saved string and a strictly parsed finite f64, with raw format codes. If raw-only is preferred, specify the malformed-number behavior independently of conversion. |
 | Q4. External-data metadata | Defer it. Return source formulas without resolving them. |
+| Q5. Error projection | Approve the proposed variants, stable kinds, empty cell and InvalidInput/Refused mapping. |
 
 The sparse representation is a deliberate change from Opus's proposed dense Vec indexed by declared count. Either `ptCount` or an index can be an untrusted u32. Returning the explicit points bounds allocation by the data actually available to read.
 
@@ -69,3 +72,5 @@ Review the resolved chart and role variant tables against vendored dml-chart.xsd
 Claude Opus completed a read-only herdr-cocla review of the #234 intake on 2026-12-01 (0 Blocker, 4 Major, 4 Minor). This proposal incorporates its scoping, relationship, lexical and fixture findings. The [issue review summary](https://github.com/cuzic/ooxml-rs/issues/234#issuecomment-7303956568) records dispositions and the remaining decisions. Review this revision after owner disposition and before setting Accepted.
 
 The exact draft review of `fd1ddfe` found 0 Blocker, 3 Major, 3 Minor and 1 nit. Revision 2 specifies the numeric grammar (M1), API and lookup gates (M2), supported data-path cardinalities (M3), XML decoding and unsigned integers (m1), bar defaults (m2), and sparse point alignment (m3). The independent census explicitly selected direct frames. The reviewer also searched group frames and found the same 185 chart references. Opus withdrew the dense allocation recommendation.
+
+[Round 2](../reviews/pr236-round2.md) reviewed `e5cb056` and found 0 Blocker, 0 Major, 2 Minor and 1 nit. Revision 3 resolves the root and chartSpace wrapper outcomes, records the proposed error projection and makes comment/PI treatment explicit. [Round 1](../reviews/pr236-round1.md) records the original findings.
