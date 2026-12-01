@@ -200,6 +200,14 @@ pub(crate) fn refuse_alternate_content(n: &RawNode, parent: QName) -> Result<()>
     Ok(())
 }
 
+/// Whether an alternate branch can contribute this child to the parent.
+pub(crate) fn branch_has_child(parent: &RawNode, name: QName) -> bool {
+    parent.elements()
+        .filter(|node| node.is(MC_ALTERNATE_CONTENT))
+        .flat_map(RawNode::elements)
+        .any(|branch| branch.elements().any(|node| node.is(name)) || branch_has_child(branch, name))
+}
+
 /// Greedy append preflight for a proposed list of children (ADR-0002 §4.1).
 /// It checks schema order and slot limits and skips unlisted children.
 /// Lists with AlternateContent are refused here because this planner relies
@@ -1430,7 +1438,7 @@ mod tests {
     use ooxml_core::{ChildOf, ElementSpec, XmlDocument};
     use ooxml_schema::sml;
 
-    const NS: &str = r#"xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006""#;
+    const NS: &str = r#"xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main""#;
 
     /// Compares the dry run with ooxml-core's real insertion for `C` in `P`
     /// on one shape (Phase0 review round 3, R3-1: the copy must not drift).
@@ -1447,12 +1455,12 @@ mod tests {
     /// `check_insertable` agrees with ooxml-core's `place` on every
     /// parent/child pair the write path inserts, over generated shapes:
     /// every ordering of up to three of the parent's listed children
-    /// (including duplicates), an `mc:AlternateContent`, an unlisted child.
+    /// (including duplicates) and an unlisted child. Lists containing
+    /// `mc:AlternateContent` are stricter in the local planner (ADR-0020 §8).
     #[test]
     fn dry_run_matches_core_for_every_inserted_pair() {
         fn shapes(names: &[&str]) -> Vec<String> {
             let mut atoms: Vec<String> = names.iter().map(|n| format!("<{n}/>")).collect();
-            atoms.push("<mc:AlternateContent/>".into());
             atoms.push(r#"<foo xmlns="urn:x"/>"#.into());
             let mut out = vec![String::new()];
             for a in &atoms {

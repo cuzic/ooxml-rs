@@ -862,6 +862,14 @@ check; CF priority `max + 1`; a salt option with the OS CSPRNG by default and sp
 4. **Salt.** *Proposed default:* `Protection::with_salt([u8; 16])` as a public option (the salt
    is not secret), the OS CSPRNG by default, `with_spin_count` up to 10,000,000.
 
+## Post-acceptance note — AlternateContent placement (ADR-0020 U2)
+
+Creating `definedNames` for an autofilter follows the sibling slot rules in
+[ADR-0020 §9](0020-alternatecontent-rank.md#9-which-refusals-each-format-can-lift).
+A workbook can retain the `mc:AlternateContent` that wraps its absolute path
+while gaining the new `definedNames` element. A `definedNames` inside an
+alternate branch still counts toward the workbook's singleton limit.
+
 ## Sources
 
 - ECMA-376 Part 1, 5th ed., §18.3 (worksheet) and §18.2 (workbook) elements, read through the
