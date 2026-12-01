@@ -1035,11 +1035,7 @@ impl Workbook {
         // C3: Deferred sets nothing at write (the strip records join in J2).
         let deferred = self.policy == CalcPolicy::Deferred;
         if !deferred && !self.calc.manual && !self.calc.full_calc_on_load && !deps.formulas.is_empty() {
-            let mut lens = change
-                .doc(&mut self.pkg, &book)?
-                .lens_mut::<sml::Workbook>()?;
-            lens.get_or_insert::<sml::CalculationProperties>()?
-                .set_attr(attr("fullCalcOnLoad"), "1")?;
+            crate::edit::set_full_calc_on_load(change.doc(&mut self.pkg, &book)?)?;
         }
         let delta = -(grid.deleted_strings + strip.shared_refs);
         if delta != 0 {

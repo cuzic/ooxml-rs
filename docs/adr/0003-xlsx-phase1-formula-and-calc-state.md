@@ -1060,6 +1060,8 @@ This permits insertion alongside an `mc:AlternateContent` wrapping
 `x15ac:absPath`. The public recalculation flag setter checks the slot before
 entering the apply phase, so a wrapped `calcPr` that occupies the slot causes
 an atomic refusal. Clearing a flag on a wrapped `calcPr` is also refused.
+Implicit recalculation updates use the same check. A direct `calcPr` with
+a peer in an alternate branch is refused before any edit or cache strip.
 When a worksheet has no direct or wrapped grid, a cell edit can insert
 `sheetData` next to a ranked worksheet sibling that wraps controls. The
 lens preflight decides where to place the new grid.

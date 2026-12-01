@@ -5,7 +5,7 @@
 
 use std::collections::{HashMap, HashSet};
 
-use ooxml_core::{ElementSpec, QName, RawNode, XmlDocument};
+use ooxml_core::{ElementSpec, LensMut, QName, RawNode, XmlDocument};
 use ooxml_schema::sml;
 
 use crate::cell_state::{FormulaState, rich_state_of_runs};
@@ -468,8 +468,24 @@ pub(crate) fn strip_cells(doc: &mut XmlDocument, positions: &[(usize, usize)]) -
     Ok(shared)
 }
 
-fn set_full_calc_on_load(doc: &mut XmlDocument) -> Result<()> {
+fn check_calculation_properties(
+    workbook: &LensMut<'_, sml::Workbook>,
+    allow_insert: bool,
+) -> Result<()> {
+    let root = workbook.node();
+    let calc = sml::CalculationProperties::QNAME;
+    // Insertion already counts branch-only calcPr through the lens. Updating
+    // a direct child or clearing a flag must also check the branches.
+    if (!allow_insert || root.elements().any(|node| node.is(calc))) && branch_has_child(root, calc) {
+        return Err(ooxml_core::Error::UnresolvedSibling(sml::Workbook::QNAME).into());
+    }
+    Ok(())
+}
+
+/// Sets the recalculation flag with the branch check used by the public setter.
+pub(crate) fn set_full_calc_on_load(doc: &mut XmlDocument) -> Result<()> {
     let mut workbook = doc.lens_mut::<sml::Workbook>()?;
+    check_calculation_properties(&workbook, true)?;
     let mut calc = workbook.get_or_insert::<sml::CalculationProperties>()?;
     calc.set_attr(sml::CalculationProperties::ATTR_FULL_CALC_ON_LOAD, "1")?;
     Ok(())
@@ -515,12 +531,7 @@ impl Workbook {
         let part = self.workbook_part.clone();
         let doc = self.pkg.xml_part_mut(&part)?;
         let workbook = doc.lens_mut::<sml::Workbook>()?;
-        let calc = sml::CalculationProperties::QNAME;
-        if (!enabled || workbook.node().elements().any(|node| node.is(calc)))
-            && branch_has_child(workbook.node(), calc)
-        {
-            return Err(ooxml_core::Error::UnresolvedSibling(sml::Workbook::QNAME).into());
-        }
+        check_calculation_properties(&workbook, enabled)?;
         if enabled == self.calc.full_calc_on_load {
             return Ok(());
         }
@@ -1329,6 +1340,18 @@ impl Workbook {
             !self.census.get(*fid).is_some_and(|c| exclusion.contains(&(c.sheet, c.at)))
         });
         let strip = self.plan_strip(&deps, &exclusion)?;
+        let stripped = strip.sheets.iter().any(|(_, positions)| !positions.is_empty());
+        let others = deps.cells.iter().any(|k| !written_keys.contains(k));
+        let staged_workbook = if !self.calc.manual
+            && !self.calc.full_calc_on_load
+            && (others || stripped || formula_set_changed)
+        {
+            let mut doc = self.pkg.xml_part(&self.workbook_part)?.clone();
+            set_full_calc_on_load(&mut doc)?;
+            Some(doc)
+        } else {
+            None
+        };
         for (part, positions) in &strip.sheets {
             strip_cells(self.pkg.xml_part_mut(part)?, positions)?;
         }
@@ -1343,10 +1366,8 @@ impl Workbook {
             }
         }
         SharedStrings::apply(self, &[], -strip.shared_refs, strip.shared_refs != 0)?;
-        let stripped = strip.sheets.iter().any(|(_, positions)| !positions.is_empty());
-        let others = deps.cells.iter().any(|k| !written_keys.contains(k));
-        if !self.calc.manual && !self.calc.full_calc_on_load && (others || stripped || formula_set_changed) {
-            set_full_calc_on_load(self.pkg.xml_part_mut(&self.workbook_part.clone())?)?;
+        if let Some(doc) = staged_workbook {
+            *self.pkg.xml_part_mut(&self.workbook_part)? = doc;
             self.calc.full_calc_on_load = true;
         }
         if formula_set_changed && let Some(p) = self.calc_chain.clone() {

@@ -133,6 +133,8 @@ fn autofilter_refuses_when_a_direct_defined_names_has_a_wrapped_peer() {
 
 #[test]
 fn adds_note_to_macro_fixture_with_wrapped_controls() {
+    // Report already has a legacy drawing. Adding the note must preserve
+    // the worksheet, including its wrapped controls.
     let input = read("poi/62629_target.xlsm");
     let mut book = Workbook::from_bytes(input.clone()).unwrap();
     let at = a1("Z100");
@@ -230,4 +232,40 @@ fn inserts_sheet_data_before_wrapped_controls() {
             .unwrap(),
         output
     );
+}
+
+#[test]
+fn implicit_recalculation_refuses_direct_and_wrapped_calc_properties() {
+    use ooxml_xlsx::{CellRange, Result, Table};
+
+    let input = workbook_with_branch(r#"<calcPr calcMode="manual"/>"#, "</workbook>");
+    let xml = String::from_utf8(part(&input, WORKBOOK)).unwrap();
+    let xml = xml.replace("<mc:AlternateContent", "<calcPr/><mc:AlternateContent");
+    let input = with_part(input, WORKBOOK, xml);
+    let sheet = format!(
+        r#"<worksheet xmlns="{SML}"><sheetData><row r="1"><c r="A1"><v>1</v></c><c r="B1"><f>INDIRECT("A1")</f><v>1</v></c></row></sheetData></worksheet>"#
+    );
+    let input = with_part(input, SHEET, sheet);
+
+    // The direct cell path and the table path that stages a RegistryPlan
+    // both request recalculation, and neither may edit the direct calcPr.
+    type Edit = fn(&mut Workbook) -> Result<()>;
+    let edits: [Edit; 3] = [
+        |book| book.worksheet()?.cell_mut(0, 0)?.set_number(2.0),
+        |book| book.worksheet()?.cell_mut(0, 0)?.set_formula("1+2"),
+        |book| {
+            book.worksheet()?
+                .add_table(Table::new(CellRange::parse("D1:D2")?).name("Sales"))
+                .map(drop)
+        },
+    ];
+    for edit in edits {
+        let mut workbook = Workbook::from_bytes(input.clone()).unwrap();
+        let before = workbook.to_bytes().unwrap();
+        std::assert_matches!(
+            edit(&mut workbook),
+            Err(Error::Core(ooxml_core::Error::UnresolvedSibling(_)))
+        );
+        assert_eq!(workbook.to_bytes().unwrap(), before);
+    }
 }
