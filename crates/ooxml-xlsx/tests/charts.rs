@@ -2626,6 +2626,14 @@ fn chart_sheet_corpus_sweep() {
                 continue;
             }
         };
+        // Saving an unedited third-party ZIP may normalize its envelope.
+        // Compare both saved archives and the input's original OPC entries.
+        let baseline = wb.to_bytes().unwrap();
+        let assert_refused = |wb: &Workbook, error: &Error| {
+            let saved = wb.to_bytes().unwrap();
+            assert!(saved == baseline, "{}: {error}", path.display());
+            common::assert_l1_except(&input, &saved, &[]);
+        };
         let position = wb.sheet_names().count();
         let first_worksheet = (0..position).find_map(|index| match wb.worksheet_by_index(index) {
             Err(Error::NotAWorksheet(_)) => None,
@@ -2637,7 +2645,7 @@ fn chart_sheet_corpus_sweep() {
                 *results
                     .entry(format!("worksheet {}", error.kind()))
                     .or_insert(0) += 1;
-                assert_eq!(wb.to_bytes().unwrap(), input, "{}", path.display());
+                assert_refused(&wb, &error);
                 continue;
             }
         };
@@ -2657,7 +2665,7 @@ fn chart_sheet_corpus_sweep() {
                 *results.entry("success".into()).or_insert(0) += 1;
             }
             Err(error) => {
-                assert_eq!(wb.to_bytes().unwrap(), input, "{}: {error}", path.display());
+                assert_refused(&wb, &error);
                 *results.entry(format!("add {}", error.kind())).or_insert(0) += 1;
             }
         }
