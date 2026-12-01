@@ -1,6 +1,6 @@
 # ADR-0025: Word `Document::new()`: blank Transitional document
 
-- Status: **Proposed** (draft revision 4). The owner decisions of issue #192 are **inputs**, not
+- Status: **Proposed** (draft revision 5). The owner decisions of issue #192 are **inputs**, not
   acceptance. Fields marked **PENDING-M*n*** need the Word measurement of §11 before acceptance.
 - Related: ADR-0001 (From-scratch path), ADR-0004 §1 (deferral, owner 2026-11-16), ADR-0007
   "Out of this ADR" item 10 and Q10, ADR-0011 (registries, lazily created parts), ADR-0012 §8
@@ -269,7 +269,7 @@ template serves every language profile.
 | `Normal` | paragraph | `Normal` | 1 | — | — | `w:qFormat`. No direct properties (all in `docDefaults`) | ECMA-376 Part 1 §17.7.4 (style definitions; exact section to cite); `ParagraphSpec::Plain` targets it |
 | `DefaultParagraphFont` | character | `Default Paragraph Font` | 1 | — | — | `uiPriority 1`, `semiHidden`, `unhideWhenUsed` | default character style; Hyperlink is based on it |
 | `TableNormal` | table | `Normal Table` | 1 | — | — | `uiPriority 99`, `semiHidden`, `unhideWhenUsed`, `w:tblPr` with indent and cell margins from B-ja-A4 (PENDING-M2) | default table style (`w:default`), needed when tables come later; `effective.rs` reads table style rules |
-| `NoList` | numbering | `No List` | 1 | — | — | `uiPriority 99`, `semiHidden`, `unhideWhenUsed` | default numbering style in the en-US Flat OPC. List APIs do not refer to it |
+| `NoList` | numbering | `No List` | 1 | — | — | `uiPriority 99`, `semiHidden`, `unhideWhenUsed` | default numbering style from B-ja-A4 (PENDING-M2). §11.2 is comparison evidence. List APIs do not refer to it |
 | `Heading1` | paragraph | `heading 1` | — | `Normal` | `Normal` | `qFormat`, `uiPriority 9`, `outlineLvl 0`. Measure keep rules, spacing, font references, sizes and gallery visibility in the Japanese reference (PENDING-M2) | owner: basic headings; Word maps by the lower-case built-in name |
 | `Heading2` | paragraph | `heading 2` | — | `Normal` | `Normal` | `outlineLvl 1`. Measure spacing, font references, sizes and gallery visibility in the Japanese reference (PENDING-M2) | |
 | `Heading3` | paragraph | `heading 3` | — | `Normal` | `Normal` | `outlineLvl 2`. Measure spacing, font references, sizes and gallery visibility in the Japanese reference (PENDING-M2) | |
@@ -467,8 +467,13 @@ unless the M1/M3 measurement shows they change layout.
     repository and read as untrusted input (`python3 -I`, no entity resolution, DTD parts
     skipped).
   - Numbers and names taken from them are recorded as facts with their source row in §5 and §6.
-- Each template part is validated once in the spike against the ECMA-376 Transitional XSDs in
-  `reference/` (`xmllint --noout --schema`, offline). The result is recorded in the PR.
+- Validate each template part against the ECMA-376 Transitional XSDs in `reference/`
+  with network access disabled. The bundled schemas import the XML namespace without
+  a location. In scratch, provide the [W3C XML namespace schema](https://www.w3.org/2001/xml.xsd)
+  with the SHA-256 pinned in §11.4 and resolve that import to the local file through an XML
+  catalog or explicit local schema locations in scratch copies. Check the pinned hash first,
+  disable external entity resolution, and record the validator, hash check and results in the
+  PR. Do not alter the bundled XSDs.
 
 ### 9. Tests (in `crates/ooxml-docx/tests/new_document.rs`)
 
