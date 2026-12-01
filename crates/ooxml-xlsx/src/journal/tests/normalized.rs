@@ -8,10 +8,12 @@
 use proptest::prelude::*;
 
 use super::fixtures::{large_workbook, oracle_workbook};
-use super::oracle1::{FaultQueue, Tally, case_s, drive};
+use super::oracle1::{FaultQueue, Hooks, Tally, case_s, drive, sensitive_case_s};
 use super::*;
 use crate::journal::commit::SaveMutant;
 use crate::journal::normalized::{NormMutant, NormalizedCell};
+use crate::journal::JournalError;
+use crate::journal::op::WriteValue;
 use crate::worksheet::CellValue;
 
 /// A refused read (an out-of-order sheet) compares by its error text.
@@ -25,7 +27,7 @@ fn read_grid(j: &mut Journal) -> Grid {
         for row in 0..8 {
             for col in 0..9 {
                 let p = CellIndex { row, col };
-                let c = j.read_normalized(sheet, p).map_err(|e| e.to_string());
+                let c = j.read_normalized(sheet, p).map_err(|e| format!("{e:?}"));
                 out.push(((sheet, p), c));
             }
         }
@@ -88,51 +90,92 @@ const STEPS: [crate::journal::commit::SaveStep; 7] = {
     [FinishCalc, Compact, Dimension, Canonical, Serialize, Reopen, Swap]
 };
 
+thread_local! {
+    /// The grid read just before a recovery, for the hook after it.
+    static PRE: std::cell::RefCell<Option<Grid>> = const { std::cell::RefCell::new(None) };
+}
+
+/// Reads between writes: the reads change nothing the next read or the save
+/// sees (m2).
+fn read_after_op(j: &mut Journal) {
+    let _ = read_grid(j);
+}
+
+/// A read of the Journal exactly as a panic left it, then after recovery:
+/// both are the pre-panic state (M1).
+fn read_before_settle(j: &mut Journal) {
+    PRE.with(|p| *p.borrow_mut() = Some(read_grid(j)));
+}
+
+fn read_after_settle(j: &mut Journal) {
+    let pre = PRE.with(|p| p.borrow_mut().take()).expect("a read before");
+    let post = read_grid(j);
+    if let Some(d) = first_diff_grid(&pre, &post) {
+        panic!("a read before the recovery differs from one after it: {d}");
+    }
+}
+
+fn law_case(case: &super::oracle1::Case, step: usize, panic: bool) {
+    let mut tally = Tally::default();
+    tally.hooks = Hooks {
+        after_op: Some(read_after_op),
+        before_settle: Some(read_before_settle),
+        after_settle: Some(read_after_settle),
+    };
+    let mut p = drive(case, &mut tally, &mut FaultQueue::new());
+    let j = &mut p.j;
+    let before = read_grid(j);
+    cache_is_fresh(j);
+    // replay clause: a forced rebuild
+    j.rebuild().expect("rebuild");
+    let rebuilt = read_grid(j);
+    if let Some(d) = first_diff_grid(&before, &rebuilt) {
+        panic!("a rebuild changed a normalized read: {d}\nops: {:#?}", p.applied);
+    }
+    // replay clause: a failed save
+    #[cfg(feature = "fault-injection")]
+    if !j.log().is_empty() {
+        j.save_fault = Some((STEPS[step], false));
+        assert!(j.save().is_err(), "an injected fault fails the save");
+        let after = read_grid(j);
+        if let Some(d) = first_diff_grid(&before, &after) {
+            panic!("a failed save at {:?} changed a read: {d}", STEPS[step]);
+        }
+        if panic {
+            j.save_fault = Some((STEPS[step], true));
+            let r = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| j.save()));
+            assert!(r.is_err(), "an injected panic unwinds");
+            // read first: the read settles the stale shadow itself
+            let after = read_grid(j);
+            if let Some(d) = first_diff_grid(&before, &after) {
+                panic!("a panicked save at {:?} changed a read: {d}", STEPS[step]);
+            }
+        }
+    }
+    #[cfg(not(feature = "fault-injection"))]
+    let _ = (step, panic);
+    // the Reload law
+    if let Err(d) = reload_law(j) {
+        panic!("Reload law: {d}\nops: {:#?}", p.applied);
+    }
+}
+
 proptest! {
     #![proptest_config(ProptestConfig::with_cases(cases()))]
 
-    /// Oracle 2's Reload law over oracle 1's generator, and the replay
-    /// clause: a forced rebuild and a failed save leave normalized reads as
-    /// they were.
+    /// Oracle 2's Reload law over oracle 1's generator, with reads between
+    /// the writes, before a recovery and after it, and the replay clause: a
+    /// forced rebuild and a failed save leave normalized reads as they were.
     #[test]
     fn reload_law_and_replay_clause(case in case_s(), step in 0usize..7, panic in any::<bool>()) {
-        let mut p = drive(&case, &mut Tally::default(), &mut FaultQueue::new());
-        let j = &mut p.j;
-        let before = read_grid(j);
-        cache_is_fresh(j);
-        // replay clause: a forced rebuild
-        j.rebuild().expect("rebuild");
-        let rebuilt = read_grid(j);
-        if let Some(d) = first_diff_grid(&before, &rebuilt) {
-            panic!("a rebuild changed a normalized read: {d}\nops: {:#?}", p.applied);
-        }
-        // replay clause: a failed save
-        #[cfg(feature = "fault-injection")]
-        if !j.log().is_empty() {
-            j.save_fault = Some((STEPS[step], false));
-            assert!(j.save().is_err(), "an injected fault fails the save");
-            let after = read_grid(j);
-            if let Some(d) = first_diff_grid(&before, &after) {
-                panic!("a failed save at {:?} changed a read: {d}", STEPS[step]);
-            }
-            if panic {
-                j.save_fault = Some((STEPS[step], true));
-                let r = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| j.save()));
-                assert!(r.is_err(), "an injected panic unwinds");
-                let after = read_grid(j);
-                if let Some(d) = first_diff_grid(&before, &after) {
-                    panic!("a panicked save at {:?} changed a read: {d}", STEPS[step]);
-                }
-            }
-        }
-        #[cfg(not(feature = "fault-injection"))]
-        let _ = (step, panic);
-        // the Reload law
-        let before = read_grid(j);
-        if let Err(d) = reload_law(j) {
-            panic!("Reload law: {d}\nops: {:#?}", p.applied);
-        }
-        let _ = before;
+        law_case(&case, step, panic);
+    }
+
+    /// The same over a style-sensitive workbook (`CELL`), where style writes
+    /// are seeds (m2).
+    #[test]
+    fn reload_law_on_a_style_sensitive_workbook(case in sensitive_case_s(), step in 0usize..7, panic in any::<bool>()) {
+        law_case(&case, step, panic);
     }
 }
 
@@ -184,7 +227,7 @@ fn a_restored_formula_under_a_changed_precedent_is_stripped() {
 }
 
 /// `E1 = CELL("format", A1)` with a cache: style-sensitive.
-fn sensitive_workbook() -> Vec<u8> {
+pub(super) fn sensitive_workbook() -> Vec<u8> {
     let mut wb = Workbook::from_bytes(oracle_workbook("A1:C5")).unwrap();
     wb.worksheet()
         .unwrap()
@@ -339,4 +382,66 @@ fn would_strip_cost() {
         wb.to_bytes().unwrap().len()
     };
     println!("(sequential to_bytes of the Base, {seq} bytes: {:?})", t.elapsed());
+}
+
+/// M1: a panic part-way through a write, then a read with nothing between:
+/// the read settles the stale, poisoned shadow and returns the pre-panic
+/// value; with the settle removed it does not.
+#[cfg(feature = "fault-injection")]
+fn panic_probe(norm: Option<NormMutant>) -> Result<NormalizedCell, JournalError> {
+    use crate::workbook::ApplyStep;
+    let mut j = journal_with(&oracle_workbook("A1:C5"), norm, &[num("A3", 30.0)]);
+    j.shadow_mut().inject_apply_panic(ApplyStep::LaterTarget);
+    let r = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        j.append(
+            Api::Native,
+            write_cells(&[("A1", WriteValue::Number(100.0)), ("A2", WriteValue::Number(200.0))]),
+        )
+    }));
+    assert!(r.is_err(), "the injected panic unwinds");
+    j.read_normalized(0, at("A1"))
+}
+
+#[cfg(feature = "fault-injection")]
+#[test]
+fn a_read_after_a_panicked_write_is_the_pre_panic_read() {
+    let a1 = panic_probe(None).expect("the read settles");
+    assert_eq!(a1.value, CellValue::Number(1.0));
+    // the mutant (no settle) reads the poisoned shadow
+    let m = panic_probe(Some(NormMutant::NoSettle));
+    assert!(
+        !matches!(&m, Ok(c) if c.value == CellValue::Number(1.0)),
+        "NoSettle survived: {m:?}"
+    );
+}
+
+/// A broken Journal refuses a read like every other call.
+#[test]
+fn a_broken_journal_refuses_a_normalized_read() {
+    let mut j = journal_with(&oracle_workbook("A1:C5"), None, &[num("A1", 2.0)]);
+    j.broken = true;
+    assert!(matches!(j.read_normalized(0, at("A1")), Err(JournalError::Broken)));
+}
+
+/// m1: after the log is cut and a different op appended, the log has the
+/// old length and the old commit mark, and the cache must not be reused.
+#[test]
+fn the_calc_cache_does_not_survive_a_cut_log() {
+    for (m, stale) in [(None, false), (Some(NormMutant::OldCacheKey), true)] {
+        let mut j = journal_with(&oracle_workbook("A1:C5"), m, &[num("A1", 9.0)]);
+        let _ = j.read_normalized(0, at("C1")).unwrap();
+        // what J3's `truncate(0)` does: the log emptied, the shadow replayed
+        j.log.clear();
+        j.next_seq = 1;
+        j.rebuild().unwrap();
+        j.append(Api::Native, num("A3", 10.0)).unwrap();
+        let _ = j.read_normalized(0, at("C1")).unwrap();
+        let cached = format!("{:?}", j.calc_cache.as_ref().unwrap().inputs);
+        let fresh = format!("{:?}", j.calc_inputs().unwrap());
+        assert_eq!(cached != fresh, stale, "mutant {m:?}: cache {cached} vs fresh {fresh}");
+        if m.is_none() {
+            // C1 = A1*2 is not under A3's change, and reads its cache
+            assert_eq!(value(&mut j, 0, "C1"), CellValue::Number(2.0));
+        }
+    }
 }

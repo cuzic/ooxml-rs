@@ -16,7 +16,7 @@
 //! format.
 
 use super::state::{PContent, p_content, state_of};
-use super::{Journal, commit::CalcInputs};
+use super::{Journal, JournalError, commit::CalcInputs};
 use crate::error::Result;
 use crate::reference::CellIndex;
 use crate::registry::read::FormatRead;
@@ -45,28 +45,40 @@ pub(crate) enum NormMutant {
     DropRestoredCache,
     /// `would_strip` runs on inputs without the style seeds.
     NoStyleSeeds,
+    /// The read skips `settle()` and the broken check (PR 215 M1).
+    NoSettle,
+    /// The calc-inputs cache is keyed by `(log length, commit mark)` (m1).
+    OldCacheKey,
 }
 
 /// `calc_inputs()` as of a log length and commit mark.
 pub(super) struct CalcCache {
-    log_len: usize,
-    mark: u64,
+    generation: u64,
     pub(super) inputs: CalcInputs,
 }
 
 impl Journal {
-    /// The cached `calc_inputs()` for the current log.
+    #[cfg(test)]
+    fn cache_generation(&self) -> u64 {
+        // the old key `(log length, mark)`: blind to truncation and replay
+        if self.norm_mutant == Some(NormMutant::OldCacheKey) {
+            return self.log.len() as u64 * 1_000_003 + self.commit_mark;
+        }
+        self.generation
+    }
+
+    #[cfg(not(test))]
+    fn cache_generation(&self) -> u64 {
+        self.generation
+    }
+
+    /// Refreshes the cached `calc_inputs()` for the current generation.
     fn refresh_inputs(&mut self) -> Result<()> {
-        let key = (self.log.len(), self.commit_mark);
-        if !self
-            .calc_cache
-            .as_ref()
-            .is_some_and(|c| (c.log_len, c.mark) == key)
-        {
+        let key = self.cache_generation();
+        if !self.calc_cache.as_ref().is_some_and(|c| c.generation == key) {
             let inputs = self.calc_inputs()?;
             self.calc_cache = Some(CalcCache {
-                log_len: key.0,
-                mark: key.1,
+                generation: key,
                 inputs,
             });
         }
@@ -74,7 +86,29 @@ impl Journal {
     }
 
     /// The normalized read of the cell at today's position `(sheet, at)`.
-    pub(crate) fn read_normalized(&mut self, sheet: usize, at: CellIndex) -> Result<NormalizedCell> {
+    ///
+    /// Like every Journal read it first refuses a broken Journal and settles
+    /// a stale or poisoned shadow by replay (§10.3), so a read right after a
+    /// panic part-way through a write is the pre-panic read.
+    pub(crate) fn read_normalized(
+        &mut self,
+        sheet: usize,
+        at: CellIndex,
+    ) -> std::result::Result<NormalizedCell, JournalError> {
+        #[cfg(test)]
+        let enter = self.norm_mutant != Some(NormMutant::NoSettle);
+        #[cfg(not(test))]
+        let enter = true;
+        if enter {
+            if self.broken {
+                return Err(JournalError::Broken);
+            }
+            self.settle()?;
+        }
+        self.read_settled(sheet, at).map_err(JournalError::Op)
+    }
+
+    fn read_settled(&mut self, sheet: usize, at: CellIndex) -> Result<NormalizedCell> {
         let snap = self.shadow.snapshot_cell(sheet, at)?;
         let state = state_of(&mut self.shadow, sheet, at, snap.node())?;
         let mut content = p_content(&self.shadow, sheet, at, &state);

@@ -109,6 +109,9 @@ pub(crate) struct Journal {
     broken: bool,
     /// `calc_inputs()` for the current log (normalized reads, J1f).
     calc_cache: Option<normalized::CalcCache>,
+    /// Bumped on every append, recovery, replay and save (and, in J3, every
+    /// truncate): the calc-inputs cache is valid for one generation.
+    generation: u64,
     /// Set while a call runs; a call that panicked leaves it (§3.3).
     stale: Option<Mark>,
     #[cfg(test)]
@@ -200,6 +203,7 @@ impl Journal {
             tracked: BTreeMap::new(),
             broken: false,
             calc_cache: None,
+            generation: 0,
             stale: None,
             #[cfg(test)]
             stats: RestoreStats::default(),
@@ -274,6 +278,7 @@ impl Journal {
             return Err(JournalError::Broken);
         }
         self.settle()?;
+        self.generation += 1;
         let mark = Mark {
             log_len: self.log.len(),
             next_seq: self.next_seq,
