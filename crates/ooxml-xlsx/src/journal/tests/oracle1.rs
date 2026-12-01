@@ -786,7 +786,7 @@ impl Resolver {
     }
 }
 
-fn cases() -> u32 {
+pub(super) fn cases() -> u32 {
     std::env::var("OOXML_J0_CASES")
         .ok()
         .and_then(|v| v.parse().ok())
