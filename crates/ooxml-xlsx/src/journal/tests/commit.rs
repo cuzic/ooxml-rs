@@ -20,7 +20,7 @@ use crate::journal::replay::tests::{row, same, twin};
 use crate::journal::tests::fixtures::oracle_workbook;
 
 /// Every entry of a package, by name.
-fn parts(bytes: &[u8]) -> BTreeMap<String, Vec<u8>> {
+pub(super) fn parts(bytes: &[u8]) -> BTreeMap<String, Vec<u8>> {
     let mut z = zip::ZipArchive::new(Cursor::new(bytes)).expect("a package");
     let mut out = BTreeMap::new();
     for i in 0..z.len() {
@@ -33,7 +33,7 @@ fn parts(bytes: &[u8]) -> BTreeMap<String, Vec<u8>> {
     out
 }
 
-fn text(p: &BTreeMap<String, Vec<u8>>, name: &str) -> String {
+pub(super) fn text(p: &BTreeMap<String, Vec<u8>>, name: &str) -> String {
     String::from_utf8(
         p.get(name)
             .unwrap_or_else(|| panic!("no part {name}"))
@@ -42,13 +42,13 @@ fn text(p: &BTreeMap<String, Vec<u8>>, name: &str) -> String {
     .unwrap()
 }
 
-fn open(base: &[u8], m: Option<SaveMutant>) -> Journal {
+pub(super) fn open(base: &[u8], m: Option<SaveMutant>) -> Journal {
     let mut j = Journal::open(base.to_vec()).unwrap();
     j.mutant = m;
     j
 }
 
-fn run_ops(j: &mut Journal, ops: &[OpInput]) {
+pub(super) fn run_ops(j: &mut Journal, ops: &[OpInput]) {
     for op in ops {
         j.append(Api::Native, op.clone())
             .unwrap_or_else(|e| panic!("{op:?}: {e:?}"));
@@ -65,14 +65,14 @@ fn seq_output(base: &[u8], ops: &[OpInput]) -> Vec<u8> {
 }
 
 /// A part of the output of a Journal over `base` after `ops`.
-fn saved(base: &[u8], ops: &[OpInput], m: Option<SaveMutant>) -> Vec<u8> {
+pub(super) fn saved(base: &[u8], ops: &[OpInput], m: Option<SaveMutant>) -> Vec<u8> {
     let mut j = open(base, m);
     run_ops(&mut j, ops);
     j.save().unwrap()
 }
 
 /// Does any part of the shadow's worksheets hold a dirty node?
-fn sheets_dirty(j: &mut Journal) -> bool {
+pub(super) fn sheets_dirty(j: &mut Journal) -> bool {
     let n = j.shadow().sheets.len();
     (0..n).any(|i| {
         let part = j.shadow().sheets[i].part.clone().unwrap();

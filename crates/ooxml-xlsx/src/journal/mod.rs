@@ -487,27 +487,7 @@ impl Journal {
                 let was_active = self.shadow.registries.strings.is_some();
                 let (op, extra) = match plan_call(&mut self.shadow, *at, call) {
                     Ok(p) => p,
-                    Err(e) => {
-                        #[cfg(test)]
-                        if self.is_mutant(commit::SaveMutant::R1BeforeValidation)
-                            && matches!(e, Error::MergedCell { .. } | Error::ArrayResultCell { .. })
-                        {
-                            // the mutant judges R1 before validation: the write is
-                            // "the same value", so it is skipped, not refused (F13)
-                            let op = self.op_of(input).map_err(|source| JournalError::Internal { seq, source })?;
-                            for key in self.keys_of(&op) {
-                                self.push_key(key, seq);
-                            }
-                            return Ok(Accepted {
-                                op,
-                                targets: Vec::new(),
-                                snapshot_failed: false,
-                                applied: false,
-                                style_sensitive: false,
-                            });
-                        }
-                        return Err(self.plan_err(was_active, e));
-                    }
+                    Err(e) => return Err(self.plan_err(was_active, e)),
                 };
                 self.accept_headers(input, vec![(input.sheet, *at, op, extra)], was_active, seq)
             }
@@ -526,6 +506,14 @@ impl Journal {
                 }
                 self.accept_headers(input, prepared, was_active, seq)
             }
+        }
+    }
+
+    /// Forgets a fresh string activation (a skipped or refused op leaves none).
+    #[cfg(test)]
+    fn forget_fresh_activation(&mut self, was_active: bool) {
+        if !was_active {
+            self.shadow.registries.strings = None;
         }
     }
 
@@ -550,7 +538,28 @@ impl Journal {
     ) -> std::result::Result<Accepted, JournalError> {
         let (staged, plan) = match self.shadow.plan_with_headers(prepared) {
             Ok(p) => p,
-            Err(e) => return Err(self.plan_err(was_active, e)),
+            Err(e) => {
+                #[cfg(test)]
+                if self.is_mutant(commit::SaveMutant::R1BeforeValidation)
+                    && matches!(e, Error::MergedCell { .. } | Error::ArrayResultCell { .. })
+                {
+                    // the mutant judges R1 before validation: the write is
+                    // "the same value", so it is skipped, not refused (F13)
+                    self.forget_fresh_activation(was_active);
+                    let op = self.op_of(input).map_err(|source| JournalError::Internal { seq, source })?;
+                    for key in self.keys_of(&op) {
+                        self.push_key(key, seq);
+                    }
+                    return Ok(Accepted {
+                        op,
+                        targets: Vec::new(),
+                        snapshot_failed: false,
+                        applied: false,
+                        style_sensitive: false,
+                    });
+                }
+                return Err(self.plan_err(was_active, e));
+            }
         };
         self.accept_decided(input, Staged::Headers(staged), plan, was_active, seq)
     }
