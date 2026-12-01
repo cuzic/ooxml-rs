@@ -569,6 +569,16 @@ impl Styles {
         self.tables.get(&w).expect("all tables read")
     }
 
+    /// Whether an index-stable cell format explicitly unlocks the cell.
+    pub(crate) fn directly_unlocked(&self, index: u32) -> Result<bool> {
+        self.table(Which::CellXfs).require_stable()?;
+        Ok(self.xfs.get(index as usize).and_then(Option::as_ref)
+            .and_then(|xf| xf.protection.as_ref())
+            .is_some_and(|attributes| attributes.iter().any(|(name, value)| {
+                name == "locked" && matches!(value.trim(), "0" | "false")
+            })))
+    }
+
     /// Entries in `cellXfs`.
     pub(crate) fn xf_count(&self) -> u32 {
         self.table(Which::CellXfs).count

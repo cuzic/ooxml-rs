@@ -700,5 +700,14 @@
       ["xl/charts/chart1.xml", ".//{http://schemas.openxmlformats.org/drawingml/2006/chart}ptCount[@val='1']", 2],
       ["xl/charts/chart1.xml", ".//{http://schemas.openxmlformats.org/drawingml/2006/chart}numCache/{http://schemas.openxmlformats.org/drawingml/2006/chart}pt/{http://schemas.openxmlformats.org/drawingml/2006/chart}v[.='30']", 1]
     ]
+  },
+  "xlsx/50-p7c-table-renames.xlsx": {"sheets": {"Sheet1": {"A1": "Quantity", "A2": 2.0, "A3": 3.0}},
+    "formulas": {"Sheet1!D1": ["str", "Quantity"], "Sheet1!E1": ["n", "5"]},
+    "xml": [
+      ["xl/tables/table1.xml", ".[@name='Revenue'][@displayName='Revenue']", 1],
+      ["xl/tables/table1.xml", ".//x:tableColumns/x:tableColumn[@name='Quantity']", 1],
+      ["xl/worksheets/sheet1.xml", ".//x:c[@r='D1']/x:f[.='$A$1']", 1],
+      ["xl/worksheets/sheet1.xml", ".//x:c[@r='E1']/x:f[.='SUM(Revenue[Quantity])']", 1]
+    ]
   }
 }
