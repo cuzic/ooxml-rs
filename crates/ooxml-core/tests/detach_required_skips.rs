@@ -122,6 +122,20 @@ fn an_unfiltered_move_cannot_use_a_required_skip_pair() {
         .move_source();
     let mut parent = doc.lens_mut::<Container>().unwrap();
     std::assert_matches!(
+        parent.check_move_in_by::<Mark>(&source, |_, _| panic!("no move should be planned")),
+        Err(Error::NotDetachable {
+            reason: DetachRefusal::RequiredSkipMissing,
+            ..
+        })
+    );
+    std::assert_matches!(
+        parent.move_in_by::<Mark>(&source, |_, _| panic!("no move should be planned")),
+        Err(Error::NotDetachable {
+            reason: DetachRefusal::RequiredSkipMissing,
+            ..
+        })
+    );
+    std::assert_matches!(
         parent.move_in::<Mark>(&source),
         Err(Error::NotDetachable {
             reason: DetachRefusal::RequiredSkipMissing,
