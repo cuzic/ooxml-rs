@@ -303,11 +303,15 @@ mod tests {
             names: &["sales".into()],
             new: "Revenue",
         };
-        let input = r#"SUM(Sales[[#Headers],[Q1]], SALES, Sales2[Q1], [1]Sales[Q1], Other!Sales, "Sales[Q1]")"#;
-        let expected = r#"SUM(Revenue[[#Headers],[Q1]], Revenue, Sales2[Q1], [1]Sales[Q1], Other!Sales, "Sales[Q1]")"#;
+        let input = r#"SUM(Sales[[#Headers],[Q1]], SALES, Sales2[Q1], [1]Sales[Q1], Other!Unrelated, "Sales[Q1]")"#;
+        let expected = r#"SUM(Revenue[[#Headers],[Q1]], Revenue, Sales2[Q1], [1]Sales[Q1], Other!Unrelated, "Sales[Q1]")"#;
         assert_eq!(
             rewrite_formula(input, rename).unwrap().as_deref(),
             Some(expected)
+        );
+        assert_eq!(
+            rewrite_formula("Other!Sales", rename),
+            Err(RewriteError::Qualified)
         );
         // [0] refers to this workbook, so a structured form the lexer
         // cannot resolve must not be treated as an external reference.

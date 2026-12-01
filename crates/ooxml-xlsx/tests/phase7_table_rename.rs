@@ -567,6 +567,8 @@ fn table_rename_preserves_literal_labels_in_registered_part_kinds() {
     let cache = r#"<pivotCacheDefinition xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><cacheFields count="1"><cacheField name="Sales"><sharedItems count="1"><s v="Sales"/></sharedItems></cacheField></cacheFields></pivotCacheDefinition>"#;
     let records = r#"<pivotCacheRecords xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" count="1"><r><s v="Sales"/></r></pivotCacheRecords>"#;
     let drawing = r#"<xdr:wsDr xmlns:xdr="http://schemas.openxmlformats.org/drawingml/2006/spreadsheetDrawing" xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main"><xdr:sp><xdr:txBody><a:p><a:r><a:t>Sales</a:t></a:r></a:p></xdr:txBody></xdr:sp></xdr:wsDr>"#;
+    let chart_ex = r#"<cx:chartSpace xmlns:cx="http://schemas.microsoft.com/office/drawing/2014/chartex"><cx:chart><cx:title><cx:tx><cx:txData><cx:v>Sales</cx:v></cx:txData></cx:tx></cx:title></cx:chart></cx:chartSpace>"#;
+    let chart_sheet = r#"<chartsheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><headerFooter><oddFooter>Sales</oddFooter></headerFooter></chartsheet>"#;
     let chart_part = "xl/charts/chart1.xml";
     let mut wb = sales_workbook();
     for (path, content_type, xml) in [
@@ -574,6 +576,16 @@ fn table_rename_preserves_literal_labels_in_registered_part_kinds() {
             chart_part,
             "application/vnd.openxmlformats-officedocument.drawingml.chart+xml",
             chart,
+        ),
+        (
+            "xl/charts/chartEx1.xml",
+            "application/vnd.ms-office.chartex+xml",
+            chart_ex,
+        ),
+        (
+            "xl/chartsheets/sheet1.xml",
+            "application/vnd.openxmlformats-officedocument.spreadsheetml.chartsheet+xml",
+            chart_sheet,
         ),
         (
             "xl/drawings/drawing1.xml",
@@ -598,7 +610,7 @@ fn table_rename_preserves_literal_labels_in_registered_part_kinds() {
     let sheet = String::from_utf8(common::part(&bytes, &sheet_part)).unwrap();
     let sheet = sheet.replace(
         "<tableParts",
-        "<headerFooter><oddHeader>Sales</oddHeader></headerFooter><tableParts",
+        r#"<headerFooter><oddHeader>Sales</oddHeader></headerFooter><customSheetViews><customSheetView guid="{00000000-0000-0000-0000-000000000001}"><headerFooter><firstFooter>Sales</firstFooter></headerFooter></customSheetView></customSheetViews><tableParts"#,
     );
     wb = Workbook::from_bytes(common::p1::with_part(&bytes, &sheet_part, &sheet)).unwrap();
 

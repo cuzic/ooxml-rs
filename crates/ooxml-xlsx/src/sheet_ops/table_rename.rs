@@ -20,6 +20,7 @@ use crate::{CellIndex, CellRange, Error, Result};
 
 const DRAWING_NS: &str = "http://schemas.openxmlformats.org/drawingml/2006/main";
 const CHART_NS: &str = "http://schemas.openxmlformats.org/drawingml/2006/chart";
+const CHART_EX_NS: &str = "http://schemas.microsoft.com/office/drawing/2014/chartex";
 const TABLE: &str = "application/vnd.openxmlformats-officedocument.spreadsheetml.table+xml";
 const PIVOT_CACHE: &str =
     "application/vnd.openxmlformats-officedocument.spreadsheetml.pivotcachedefinition+xml";
@@ -552,9 +553,10 @@ impl Scan<'_> {
                 None,
             )
             | (PartKind::Chart, CHART_NS, "v", None)
+            | (PartKind::ChartEx, CHART_EX_NS, "v", None)
             | (PartKind::PivotCache, crate::SML_NS, "cacheField", Some("name"))
             | (PartKind::PivotCache, crate::SML_NS, "s", Some("v")) => true,
-            (PartKind::Worksheet, crate::SML_NS, header, None) => {
+            (PartKind::Worksheet | PartKind::Other, crate::SML_NS, header, None) => {
                 matches!(
                     header,
                     "oddHeader"
@@ -563,9 +565,12 @@ impl Scan<'_> {
                         | "evenFooter"
                         | "firstHeader"
                         | "firstFooter"
-                ) && path.get(1).is_some_and(|(namespace, local)| {
+                ) && path.first().is_some_and(|(namespace, root)| {
+                    namespace == crate::SML_NS
+                        && matches!(root.as_str(), "worksheet" | "chartsheet")
+                }) && path.iter().rev().nth(1).is_some_and(|(namespace, local)| {
                     namespace == crate::SML_NS && local == "headerFooter"
-                }) && path.len() == 3
+                })
             }
             _ => false,
         }
