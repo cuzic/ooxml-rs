@@ -698,7 +698,7 @@ moved revision 7's §4.2 `start`, §4.4, §7, §7.1, §7.2 and the Commit-time p
   oracle 1 with the save (`oracle1_20k`: P, both sides' predicates and the
   live Journal's save equal to a replay's, injected faults included)
   20,000 cases in 518 s. The same run over the style-sensitive workbook
-  (`oracle1_sensitive_20k`) found one oracle-side blocker, below. (b) *Found
+  (`oracle1_sensitive_20k`) found one oracle-side question, (c). (b) *Found
   and fixed in J1g* (each has a regression test, a hand mutant where code
   changed): oracle 11's variant 4 ran noise on a shared member after F had
   written it (generator, fixed); variant 4's F and L can refuse differently
@@ -711,17 +711,13 @@ moved revision 7's §4.2 `start`, §4.4, §7, §7.1, §7.2 and the Commit-time p
   master's group (a superset; unchanged members restore to themselves); and
   `calc_strip_deps` ran an empty content walk that returned the `Everything`
   formulas, so a style write on `E1 = CELL("format", A1)` stripped `E1`'s own
-  cache (sequential keeps it): no content seed, no content walk. (c) *Open,
-  blocks J1 acceptance until decided:* oracle 1's Journal side takes the
-  sequential side's per-call style targets, but R2 clears a style seed when
-  the cell's style is reverted (`A1` font while `E1 = CELL("format", A1)`
-  exists, `E1` overwritten, `A1`'s style reverted, `A1` font again: sequential
-  strips `C1 = A1*2`, the Journal keeps it, which is right because nothing
-  reads a style any more). Either the oracle's Journal side must follow R2's
-  clearing (per-cell style-equals-Base after each call) or R3 (c) must seed by
-  the cell's final style difference; `ignored` test
-  `a_style_seed_the_journal_cleared_by_a_revert_is_still_demanded_by_the_oracle`.
-  (d) *Oracle 4* now judges the part-writing barrier ops: from the op list it
+  cache (sequential keeps it): no content seed, no content walk. (c) *Style seeds are net:* a reverted style write is not a seed (§4.4,
+  §7.1 R3). Oracle 1's Journal side therefore expects a strip only for the cells a
+  sensitive style call targeted whose final resolved style differs from the Base's
+  (`E1 = CELL("format", A1)` overwritten, `A1`'s font written and reverted, font
+  again: the Journal keeps `C1`'s Base cache, which is right); the sequential side
+  stripped at the first call, an allowed direction. Seed `4d9f914f…` is the
+  regression test `a_reverted_style_write_is_not_a_style_seed`. (d) *Oracle 4* now judges the part-writing barrier ops: from the op list it
   allows the parts they add, change and remove by name prefix (`xl/comments`,
   `xl/drawings/`, `xl/media/`, `xl/tables/`, `xl/threadedComments/`,
   `xl/persons/`; their bytes are P's business), their `[Content_Types].xml`,
@@ -793,8 +789,8 @@ moved revision 7's §4.2 `start`, §4.4, §7, §7.1, §7.2 and the Commit-time p
   (round 8 M4) (C6). **Oracle clauses deferred:** truncate rollback, the
   splice and flush part-way refusals, oracle 3's structural fault points
   (J2-J3). **Known differences left in J1:** J1e-3 (a cell the Base lacks keeps
-  an empty `c` after a write and a clear, ADR §4.4; owner's decision pending;
-  the ignored test `a_cell_the_base_lacks_is_not_restored_to_missing`);
+  an empty `c` after a write and a clear, ADR §4.4; decided: excluded from oracle 11's
+  noise by design, which only touches R2-restorable cells; the ignored test `a_cell_the_base_lacks_is_not_restored_to_missing`);
   variant 4 skips cases whose refusals differ; the save cost is 6x under (A′).
 
 ## Context
