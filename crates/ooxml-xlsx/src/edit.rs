@@ -12,11 +12,11 @@ use crate::cell_state::{FormulaState, rich_state_of_runs};
 use crate::census::{FCell, FKind, SheetKind};
 use crate::error::{Error, Result};
 use crate::journal::state::{CellState, Content, state_of};
-use crate::formula::parse::{Expr, parse};
-use crate::formula::precedents::{Prec, Rect};
+use crate::formula::parse::parse;
+use crate::formula::precedents::Rect;
 use crate::formula::structural::{Axis, Shift};
 use crate::formula::translate::translate;
-use crate::graph::{Graph, anchor_result_rects, precedents_of, spill_queue_rect};
+use crate::graph::{Graph, anchor_result_rects, precedents_of};
 use crate::reference::{CellIndex, CellRange, MAX_COLS, MAX_ROWS};
 use crate::registry::strings::{SharedStrings, StringPlan};
 use crate::registry::styles::{StylePlan, StyleRequest, Styles};
@@ -600,7 +600,15 @@ impl Workbook {
     /// Dependents of a structural edit (ADR-0009 §12): the formulas `fids`
     /// themselves (their text or meaning changes), everything reading them
     /// or the `rects`, and the closure of every `Everything` formula.
-    pub(crate) fn dependents_of_seeds(&mut self, fids: &[usize], mut rects: Vec<Rect>) -> DepSet {
+    pub(crate) fn dependents_of_seeds(&mut self, fids: &[usize], rects: Vec<Rect>) -> DepSet {
+        self.dependents_of_seeds_in(fids, rects, None)
+    }
+
+    /// [`dependents_of_seeds`](Self::dependents_of_seeds), or with `scope`
+    /// (a [`Graph::cone`]) its restriction to the cone's formulas: exact on
+    /// every formula of the cone and on every cell of their result ranges
+    /// (ADR-0024 C3b `would_strip`).
+    fn dependents_of_seeds_in(&mut self, fids: &[usize], mut rects: Vec<Rect>, scope: Option<&[bool]>) -> DepSet {
         self.graph();
         let g = self.graph.as_ref().expect("built");
         for &fid in fids {
@@ -611,7 +619,10 @@ impl Workbook {
                 }
             }
         }
-        let mut d = g.dependents(&self.census, rects);
+        let mut d = match scope {
+            None => g.dependents(&self.census, rects),
+            Some(scope) => g.dependents_within(&self.census, rects, scope),
+        };
         for &fid in fids {
             if self.census.get(fid).is_some() && !d.formulas.contains(&fid) {
                 d.formulas.push(fid);
@@ -1295,6 +1306,24 @@ impl Workbook {
     /// validity) leaves the bytes identical.
     #[cfg_attr(not(test), expect(dead_code))]
     pub(crate) fn plan_calc_strips(&mut self, inputs: &CalcInputs) -> Result<CalcStripPlan> {
+        let (deps, exclusion, others) = self.calc_strip_deps(inputs, None);
+        let strip = self.plan_strip(&deps, &exclusion)?;
+        let cells = strip.cells.iter().copied().collect();
+        Ok(CalcStripPlan { plan: strip, cells, others })
+    }
+
+    /// The rule of [`plan_calc_strips`](Self::plan_calc_strips) up to the
+    /// strip test: the dependents (excluded anchors' result rects already
+    /// dropped), the cached exclusion and the `others` flag. With `scope`
+    /// (a [`Graph::cone`]), every walk is restricted to the cone, which
+    /// keeps the answer exact for the cone's formulas, their positions and
+    /// their result cells — what [`would_strip`](Self::would_strip) asks.
+    #[cfg_attr(not(test), expect(dead_code))]
+    fn calc_strip_deps(
+        &mut self,
+        inputs: &CalcInputs,
+        scope: Option<&[bool]>,
+    ) -> (DepSet, HashSet<(usize, CellIndex)>, bool) {
         let seq_of = inputs.seq_of();
         let cached = inputs.cached_set();
         debug_assert!(cached.iter().all(|k| seq_of.contains_key(k)), "cached must be written cells");
@@ -1308,7 +1337,7 @@ impl Workbook {
         // subset union the same per-seed sets.
         let mut styled: Vec<(u64, DepSet)> = Vec::with_capacity(inputs.style_seeds.len());
         for &(sh, at, q) in inputs.style_seeds {
-            let mut d = self.dependents_of_seeds(&[], vec![Rect::cell(sh, at.row, at.col)]);
+            let mut d = self.dependents_of_seeds_in(&[], vec![Rect::cell(sh, at.row, at.col)], scope);
             let here = (sh, at);
             let self_fid = self.census.at(sh, at);
             d.formulas.retain(|f| Some(*f) != self_fid);
@@ -1332,14 +1361,14 @@ impl Workbook {
                 .collect();
             let mut hit: HashSet<(usize, CellIndex)> = HashSet::new();
             if !later.is_empty() {
-                hit.extend(self.dependents_of_seeds(&[], later).cells);
+                hit.extend(self.dependents_of_seeds_in(&[], later, scope).cells);
             }
             hit.extend(styled.iter().filter(|(q, _)| *q > s).flat_map(|(_, d)| d.cells.iter().copied()));
             strip_later.extend(hit.iter().filter(|k| cached.contains(*k) && seq_of.get(*k) == Some(&s)).copied());
         }
         let content: Vec<Rect> = inputs.seeds.iter().map(|&(s, at)| Rect::cell(s, at.row, at.col)).collect();
         let mut deps =
-            union_deps(self.dependents_of_seeds(&[], content), styled.into_iter().map(|(_, d)| d));
+            union_deps(self.dependents_of_seeds_in(&[], content, scope), styled.into_iter().map(|(_, d)| d));
         let written_keys: HashSet<(usize, CellIndex)> = seq_of.keys().copied().collect();
         let exclusion: HashSet<(usize, CellIndex)> =
             cached.difference(&strip_later).copied().collect();
@@ -1349,10 +1378,8 @@ impl Workbook {
         deps.results.retain(|(fid, _)| {
             !self.census.get(*fid).is_some_and(|c| exclusion.contains(&(c.sheet, c.at)))
         });
-        let strip = self.plan_strip(&deps, &exclusion)?;
-        let cells = strip.cells.iter().copied().collect();
         let others = deps.cells.iter().any(|k| !written_keys.contains(k));
-        Ok(CalcStripPlan { plan: strip, cells, others })
+        (deps, exclusion, others)
     }
 
     /// Applies R3 once (ADR-0024 C3, keyed/barrier ops): strips the
@@ -1437,19 +1464,29 @@ impl Workbook {
 
     /// Whether `finish_calc` would strip this one cell for these `inputs`
     /// (ADR-0024 C3b): `cell ∈ pending_strips(inputs)`, answered without
-    /// building the whole set. The reachability half walks the cell's
-    /// precedents backwards ([`reaches`](Self::reaches), through
-    /// [`precedents_of`], `Everything` counting as all cells); the cached
-    /// exclusion with strip-later and the strip test are the shared
-    /// definitions ([`plan_calc_strips`](Self::plan_calc_strips),
-    /// [`plan_strip`](Self::plan_strip)), asked for this cell only. Read-only
-    /// like [`pending_strips`](Self::pending_strips).
+    /// building the whole set. It runs the shared rule
+    /// ([`calc_strip_deps`](Self::calc_strip_deps), then
+    /// [`plan_strip`](Self::plan_strip)) with every walk restricted to the
+    /// backward cone ([`Graph::cone`]) of the formulas that decide this
+    /// cell: the formula at the cell, the anchors whose result rects cover
+    /// it, and the formulas and anchors at those anchors' positions (whose
+    /// cached exclusion the rule consults). Inside the cone the restricted
+    /// walks equal the whole-set walks, so the answer is the set's own; the
+    /// strip test is then asked for this cell only. Read-only like
+    /// [`pending_strips`](Self::pending_strips).
     ///
-    /// Cost is proportional to the formulas visited (each at most once)
-    /// with one census scan per precedent rectangle — quadratic in the
-    /// formula count in the worst case, times one plus the style-seed count
-    /// (one walk per seed, minus its own cell) — plus one `plan_strip` over
-    /// the target's own sheet per formula/result question.
+    /// Cost: the cone's formulas (each parsed once, one indexed writer
+    /// lookup per precedent rectangle), the restricted walks (one per style
+    /// seed plus one per cached-cell seq, as in the whole set, each bounded
+    /// by the cone), and one strip test on this cell's sheet. At worst — a
+    /// cell reading every formula — about what `pending_strips` costs; a
+    /// cell with a small cone is far cheaper. The writer index is built on
+    /// first use and cached with the graph.
+    ///
+    /// Errors: the strip validity is checked only on the sheets this
+    /// question touches, so when `pending_strips` is `Err` because of
+    /// another sheet, `would_strip` for a cell elsewhere may still answer
+    /// `Ok` (and never changes the bytes either way).
     #[cfg_attr(not(test), expect(dead_code))]
     pub(crate) fn would_strip(
         &mut self,
@@ -1457,176 +1494,47 @@ impl Workbook {
         sheet: usize,
         cell: CellIndex,
     ) -> Result<bool> {
-        let seq_of = inputs.seq_of();
-        let cached = inputs.cached_set();
         let here = (sheet, cell);
-        // A formula cell: dependent, not excluded, and holding a cache.
-        if let Some(fid) = self.census.at(sheet, cell)
-            && self.dependent_of_inputs(inputs, here)
-            && self.strip_singleton(vec![fid], Vec::new(), self.excluded(inputs, &seq_of, &cached, here), here)?
-        {
-            return Ok(true);
-        }
-        // A result cell: some covering anchor is dependent and retained, and
-        // the cell holds a cache. (An excluded anchor's whole range is
-        // dropped, as in `plan_calc_strips`.)
-        let mut rects = Vec::new();
-        for (fid, r) in self.anchors_covering(sheet, cell) {
+        self.graph();
+        // The deciding formulas: the cell's own formula and covering anchors,
+        // plus the formulas and anchors at those anchors' positions.
+        let covering = self.anchors_covering(sheet, cell);
+        let mut starts: Vec<usize> = self.census.at(sheet, cell).into_iter().collect();
+        for &(fid, _) in &covering {
+            starts.push(fid);
             let c = self.census.get(fid).expect("alive");
-            if self.dependent_of_inputs(inputs, (c.sheet, c.at))
-                && self.excluded(inputs, &seq_of, &cached, (c.sheet, c.at)).is_empty()
-            {
-                rects.push((fid, r));
-            }
+            let (s, at) = (c.sheet, c.at);
+            starts.extend(self.census.at(s, at));
+            starts.extend(self.anchors_covering(s, at).into_iter().map(|(f, _)| f));
         }
-        if rects.is_empty() {
+        if starts.is_empty() {
             return Ok(false);
         }
-        self.strip_singleton(Vec::new(), rects, HashSet::new(), here)
-    }
-
-    /// One cell through the shared [`plan_strip`](Self::plan_strip): whether
-    /// `here` is among the stripped cells. The caller's `formulas`/`results`
-    /// carry the dependent verdict and `exclusion` the cached verdict, so the
-    /// census flags (`has_cache`, `results_stripped`), the tree's
-    /// `v`/`t`/`is` test and the validity errors are the shared definitions.
-    #[cfg_attr(not(test), expect(dead_code))]
-    fn strip_singleton(
-        &mut self,
-        formulas: Vec<usize>,
-        results: Vec<(usize, Rect)>,
-        exclusion: HashSet<(usize, CellIndex)>,
-        here: (usize, CellIndex),
-    ) -> Result<bool> {
-        let deps = DepSet { formulas, results, cells: vec![here] };
+        let g = self.graph.as_ref().expect("built");
+        let scope = g.cone(&self.env, &self.census, &starts);
+        let (mut deps, exclusion, _) = self.calc_strip_deps(inputs, Some(&scope));
+        // The strip test for this cell only: its own formula and the result
+        // rects covering it.
+        deps.formulas.retain(|&f| self.census.get(f).is_some_and(|c| (c.sheet, c.at) == here));
+        deps.results.retain(|(_, r)| r.contains(sheet, cell.row, cell.col));
+        deps.cells = vec![here];
         Ok(self.plan_strip(&deps, &exclusion)?.cells.contains(&here))
-    }
-
-    /// Whether a cached cell keeps its cache (ADR-0024 C3b): in `cached` and
-    /// with no later input reading it stale. As a set for `plan_strip`'s
-    /// formula arm (`{cell}` or `{}`); result rects never consult it (their
-    /// anchor's rect is dropped instead, as in `plan_calc_strips`).
-    #[cfg_attr(not(test), expect(dead_code))]
-    fn excluded(
-        &self,
-        inputs: &CalcInputs,
-        seq_of: &HashMap<(usize, CellIndex), u64>,
-        cached: &HashSet<(usize, CellIndex)>,
-        cell: (usize, CellIndex),
-    ) -> HashSet<(usize, CellIndex)> {
-        if cached.contains(&cell) && !self.strip_later_cell(inputs, seq_of, cell) {
-            HashSet::from([cell])
-        } else {
-            HashSet::new()
-        }
-    }
-
-    /// Whether the cell is a dependent of the content seeds or of some style
-    /// seed (minus its own cell, as one sequential style write): the
-    /// [`plan_calc_strips`](Self::plan_calc_strips) union, answered per cell
-    /// through [`reaches`](Self::reaches).
-    #[cfg_attr(not(test), expect(dead_code))]
-    fn dependent_of_inputs(&self, inputs: &CalcInputs, target: (usize, CellIndex)) -> bool {
-        let content: Vec<Rect> =
-            inputs.seeds.iter().map(|&(s, at)| Rect::cell(s, at.row, at.col)).collect();
-        if self.reaches(target, &content) {
-            return true;
-        }
-        inputs.style_seeds.iter().any(|&(sh, at, _)| {
-            (sh, at) != target && self.reaches(target, &[Rect::cell(sh, at.row, at.col)])
-        })
-    }
-
-    /// Whether a cached cell (content seq `seq_of[cell]`) is stripped because
-    /// a later input reads it stale: some later content seed, or some later
-    /// style seed (minus its own cell). The
-    /// [`plan_calc_strips`](Self::plan_calc_strips) strip-later set,
-    /// answered per cell through [`reaches`](Self::reaches).
-    #[cfg_attr(not(test), expect(dead_code))]
-    fn strip_later_cell(
-        &self,
-        inputs: &CalcInputs,
-        seq_of: &HashMap<(usize, CellIndex), u64>,
-        target: (usize, CellIndex),
-    ) -> bool {
-        let Some(&s) = seq_of.get(&target) else { return false };
-        let later: Vec<Rect> = inputs
-            .seeds
-            .iter()
-            .filter(|k| seq_of.get(*k).is_some_and(|&q| q > s))
-            .map(|&(sh, at)| Rect::cell(sh, at.row, at.col))
-            .collect();
-        if !later.is_empty() && self.reaches(target, &later) {
-            return true;
-        }
-        inputs.style_seeds.iter().any(|&(sh, at, q)| {
-            q > s && (sh, at) != target && self.reaches(target, &[Rect::cell(sh, at.row, at.col)])
-        })
-    }
-
-    /// Backward reachability (ADR-0024 C3b): whether the formula cell
-    /// `target` is in `dependents(rects).cells` (ADR-0003 §3.2) — it reads
-    /// some of `rects` transitively, or it is in the `Everything` closure
-    /// (itself `Everything`, or reading one transitively through a cell, a
-    /// result range or a spill area). Precedents come from
-    /// [`precedents_of`], the same function the forward walk builds on, with
-    /// the same first-master-wins lookup; `Everything` counts as reading all
-    /// of `rects`. A cell without a formula reads nothing (`false`): its
-    /// strip question is its anchor's.
-    #[cfg_attr(not(test), expect(dead_code))]
-    fn reaches(&self, target: (usize, CellIndex), rects: &[Rect]) -> bool {
-        let Some(start) = self.census.at(target.0, target.1) else { return false };
-        // First master of an `si` wins, as in `Graph::build`.
-        let mut by_si: HashMap<(usize, u32), usize> = HashMap::new();
-        for (fid, c) in self.census.alive() {
-            if let FKind::Shared { si, master: true } = c.kind {
-                by_si.entry((c.sheet, si)).or_insert(fid);
-            }
-        }
-        let lookup = |sheet: usize, si: u32| by_si.get(&(sheet, si)).copied();
-        let mut masters: HashMap<usize, Option<Expr>> = HashMap::new();
-        let mut precedents: HashMap<usize, Prec> = HashMap::new();
-        let mut seen: HashSet<usize> = HashSet::from([start]);
-        let mut stack = vec![start];
-        while let Some(fid) = stack.pop() {
-            let c = self.census.get(fid).expect("alive");
-            let p = if let Some(p) = precedents.get(&fid) {
-                p.clone()
-            } else {
-                let p = precedents_of(&self.env, &self.census, c, &lookup, &mut masters);
-                precedents.insert(fid, p.clone());
-                p
-            };
-            let Prec::Cells(rs) = &p else {
-                // `Everything` reads every seed, and its readers are the
-                // closure the forward walk always includes.
-                return true;
-            };
-            for r in rs {
-                if rects.iter().any(|s| s.intersects(r)) {
-                    return true;
-                }
-                for (fid2, c2) in self.census.alive() {
-                    let hit = r.contains(c2.sheet, c2.at.row, c2.at.col)
-                        || anchor_result_rects(c2).iter().any(|a| a.intersects(r))
-                        || spill_queue_rect(c2).is_some_and(|s| s.intersects(r));
-                    if hit && seen.insert(fid2) {
-                        stack.push(fid2);
-                    }
-                }
-            }
-        }
-        false
     }
 
     /// Every anchor whose recorded result rects contain `(sheet, cell)`,
     /// with the containing rects (the anchor cell itself included: its range
     /// covers it). The rects are [`anchor_result_rects`], the same ones the
-    /// forward walk records.
-    #[cfg_attr(not(test), expect(dead_code))]
-    fn anchors_covering(&self, sheet: usize, cell: CellIndex) -> Vec<(usize, Rect)> {
+    /// forward walk records; candidates come from the graph's writer index.
+    fn anchors_covering(&mut self, sheet: usize, cell: CellIndex) -> Vec<(usize, Rect)> {
+        self.graph();
+        let g = self.graph.as_ref().expect("built");
+        let mut cands = Vec::new();
+        g.reverse(&self.census).writers_of(&Rect::cell(sheet, cell.row, cell.col), &mut cands);
+        cands.sort_unstable();
+        cands.dedup();
         let mut out = Vec::new();
-        for (fid, c) in self.census.alive() {
+        for fid in cands {
+            let Some(c) = self.census.get(fid) else { continue };
             for r in anchor_result_rects(c) {
                 if r.contains(sheet, cell.row, cell.col) {
                     out.push((fid, r));
@@ -1775,6 +1683,12 @@ impl Workbook {
             if let Some(Some(c)) = self.census.cells.get_mut(fid) {
                 c.results_stripped = true;
             }
+        }
+        // The writer index (C3b) reads the census's masters and positions.
+        if let Some(g) = self.graph.as_mut()
+            && (!handoffs.is_empty() || writes.iter().any(|w| w.target.is_some()))
+        {
+            g.forget_reverse();
         }
         for (_, h) in handoffs {
             if let Some(Some(c)) = self.census.cells.get_mut(h.new_master) {
@@ -4736,5 +4650,124 @@ mod pending_strips_tests {
         wb.set_calc_policy(CalcPolicy::Deferred);
         assert!(!wb.would_strip(&inputs, 0, at("A1")).unwrap());
         assert_eq!(wb.to_bytes().unwrap(), bytes);
+    }
+
+    #[test]
+    fn would_strip_style_seed_on_cyclic_array_anchor() {
+        // PR #197 round 1 M1: the style seed sits on an array anchor that
+        // reaches itself through `C1`. The rule drops the seed's own cell
+        // but keeps its result range, so B1:B3 and C1 all strip (and G1,
+        // the `CELL` formula, which every walk includes).
+        let base = synthetic("o1_arrays.xlsx");
+        let part = "xl/worksheets/sheet1.xml";
+        let base = rewrite_part(&base, part, ">A1:A3*2</f>", ">A1:A3*2+C1</f>");
+        let base = rewrite_part(&base, part, "<f>B2+1</f>", "<f>B1+1</f>");
+        let base = rewrite_part(&base, part, "<f>1+1</f>", "<f>CELL(\"row\",A1)</f>");
+        let pending = check(&base, |_| {}, &[], &[(0, at("B1"), 1)], &[], &[], false);
+        assert_eq!(
+            pending,
+            HashSet::from([(0, at("B1")), (0, at("B2")), (0, at("B3")), (0, at("C1")), (0, at("G1"))])
+        );
+    }
+
+    /// `A1 = 1` and `A{k} = A{k-1}+1` (cached) for `k` in `2..=n`.
+    fn chain(n: u32) -> Vec<u8> {
+        let mut wb = Workbook::new().unwrap();
+        wb.worksheet_by_index(0).unwrap().cell_mut(0, 0).unwrap().set_number(1.0).unwrap();
+        let bytes = wb.to_bytes().unwrap();
+        let mut rows = String::new();
+        for k in 2..=n {
+            rows.push_str(&format!("<row r=\"{k}\"><c r=\"A{k}\"><f>A{}+1</f><v>{k}</v></c></row>", k - 1));
+        }
+        rows.push_str("</sheetData>");
+        rewrite_part(&bytes, "xl/worksheets/sheet1.xml", "</sheetData>", &rows)
+    }
+
+    fn cone_work() -> usize {
+        crate::graph::CONE_WORK.with(|w| w.replace(0))
+    }
+
+    #[test]
+    fn would_strip_cost_follows_the_cone() {
+        // PR #197 round 1 M2: one cell's question walks its precedent cone
+        // through the writer index, not the census per precedent rectangle.
+        let n = 4000;
+        let mut wb = Workbook::from_bytes(chain(n)).unwrap();
+        wb.set_calc_policy(CalcPolicy::Deferred);
+        let seeds = [(0, at("A1"))];
+        let written = [(0, at("A1"), 1)];
+        let inputs = CalcInputs::new(&seeds, &[], &written, &[]);
+        // Build the graph and the writer index outside the measurement.
+        assert!(!wb.would_strip(&inputs, 0, at("B1")).unwrap());
+        cone_work();
+        assert!(wb.would_strip(&inputs, 0, at("A5")).unwrap());
+        let near = cone_work();
+        // Cone A2..A5 plus A1's lookup, one 64-row bucket per lookup.
+        assert!(near > 0, "the backward walk did not run");
+        assert!(near <= 10 * 64, "near cell: {near} units of work");
+        assert!(wb.would_strip(&inputs, 0, CellIndex { row: n - 1, col: 0 }).unwrap());
+        let far = cone_work();
+        assert!(far <= 4 * 64 * n as usize, "far cell: {far} units of work");
+        // A content seed after the target leaves it alone, cheaply.
+        let late = [(0, CellIndex { row: n - 2, col: 0 })];
+        let late_w = [(0, CellIndex { row: n - 2, col: 0 }, 1)];
+        let inputs = CalcInputs::new(&late, &[], &late_w, &[]);
+        assert!(!wb.would_strip(&inputs, 0, at("A5")).unwrap());
+        assert!(cone_work() <= 10 * 64);
+    }
+
+    #[test]
+    fn would_strip_after_hand_off_and_removal() {
+        // The writer index is cached on the graph: a hand-off (new master)
+        // and a removed formula must drop it.
+        let base = synthetic("o1_shared.xlsx");
+        let mut wb = Workbook::from_bytes(base).unwrap();
+        wb.set_calc_policy(CalcPolicy::Deferred);
+        let seeds = [(0, at("A4"))];
+        let written = [(0, at("A4"), 1)];
+        let inputs = CalcInputs::new(&seeds, &[], &written, &[]);
+        assert!(wb.would_strip(&inputs, 0, at("B4")).unwrap());
+        // B2 is si=0's master: overwriting it hands the group to B3.
+        wb.worksheet_by_index(0).unwrap().cell_mut(1, 1).unwrap().set_number(7.0).unwrap();
+        wb.worksheet_by_index(0).unwrap().cell_mut(2, 2).unwrap().set_number(7.0).unwrap();
+        let pending = wb.pending_strips(&inputs).unwrap();
+        for (sheet, cell) in all_cells(&mut wb) {
+            assert_eq!(
+                wb.would_strip(&inputs, sheet, cell).unwrap(),
+                pending.contains(&(sheet, cell)),
+                "would_strip({cell}) after the hand-off"
+            );
+        }
+        assert!(pending.contains(&(0, at("B4"))) && pending.contains(&(0, at("H9"))));
+    }
+
+    /// Timings for the PR body (`cargo test --release -- --ignored
+    /// would_strip_timing --nocapture`): a 20,000-formula chain.
+    #[test]
+    #[ignore = "timing probe"]
+    fn would_strip_timing() {
+        let n = 20_000;
+        let bytes = chain(n);
+        let seeds = [(0, at("A1"))];
+        let written = [(0, at("A1"), 1)];
+        let inputs = CalcInputs::new(&seeds, &[], &written, &[]);
+        let mut wb = Workbook::from_bytes(bytes).unwrap();
+        wb.set_calc_policy(CalcPolicy::Deferred);
+        let t = std::time::Instant::now();
+        let p = wb.pending_strips(&inputs).unwrap();
+        eprintln!("pending_strips (cold graph): {:?} ({} cells)", t.elapsed(), p.len());
+        let t = std::time::Instant::now();
+        wb.pending_strips(&inputs).unwrap();
+        eprintln!("pending_strips (warm): {:?}", t.elapsed());
+        let far = CellIndex { row: n - 1, col: 0 };
+        let t = std::time::Instant::now();
+        assert!(wb.would_strip(&inputs, 0, far).unwrap());
+        eprintln!("would_strip far, first (builds writer index): {:?}", t.elapsed());
+        let t = std::time::Instant::now();
+        assert!(wb.would_strip(&inputs, 0, far).unwrap());
+        eprintln!("would_strip far (warm): {:?}", t.elapsed());
+        let t = std::time::Instant::now();
+        assert!(wb.would_strip(&inputs, 0, at("A5")).unwrap());
+        eprintln!("would_strip near A5 (warm): {:?}", t.elapsed());
     }
 }

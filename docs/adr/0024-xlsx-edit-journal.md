@@ -440,6 +440,7 @@ moved revision 7's §4.2 `start`, §4.4, §7, §7.1, §7.2 and the Commit-time p
   Base is dropped from `written` (or the flag would miss it), as is any
   style-only write.
 - **C3b: `Workbook::style_sensitive()` is public** (J1's View seeds style writes by append-time sensitivity).
+- **C3b: `would_strip(cell)` runs R3's own rule restricted to the cell's backward cone** (PR #197 round 1 M1/M2): the deciding formulas are the cell's formula, the anchors covering it and the formulas/anchors at those anchors' positions; walks inside the cone equal the whole-set walks, and precedents are found through a writer index cached on the graph. Cost is the cone (a 20,000-formula chain: about 15 µs for a near cell, about `pending_strips` for the far end). The strip validity is checked only on the sheets the question touches, so when `pending_strips` is `Err` because of another sheet, `would_strip` for a cell elsewhere may answer `Ok` (m1); the View treats the save-time `Err` as the authority.
 - **J1 open question (PR #178 round 2, B1).** R2 restores a formula whose
   state equals its snapshot's (§4.4; the cache is not compared), dropping a
   supplied cache (`set_number` then `set_formula_with_result` with the same
