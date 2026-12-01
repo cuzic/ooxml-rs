@@ -12,11 +12,11 @@ use crate::cell_state::{FormulaState, rich_state_of_runs};
 use crate::census::{FCell, FKind, SheetKind};
 use crate::error::{Error, Result};
 use crate::journal::state::{CellState, Content, state_of};
-use crate::formula::parse::parse;
-use crate::formula::precedents::Rect;
+use crate::formula::parse::{Expr, parse};
+use crate::formula::precedents::{Prec, Rect};
 use crate::formula::structural::{Axis, Shift};
 use crate::formula::translate::translate;
-use crate::graph::{Graph, precedents_of};
+use crate::graph::{Graph, anchor_result_rects, precedents_of, spill_queue_rect};
 use crate::reference::{CellIndex, CellRange, MAX_COLS, MAX_ROWS};
 use crate::registry::strings::{SharedStrings, StringPlan};
 use crate::registry::styles::{StylePlan, StyleRequest, Styles};
@@ -197,10 +197,64 @@ pub(crate) struct CellWritePlan {
 #[derive(Debug, Default)]
 pub(crate) struct StripPlan {
     pub(crate) sheets: Vec<(String, Vec<(usize, usize)>)>,
+    /// The stripped cells as (sheet, cell), in the same order as the
+    /// positions above (ADR-0024 C3b: what `pending_strips` returns).
+    pub(crate) cells: Vec<(usize, CellIndex)>,
     /// Stripped cells that had `t="s"`.
     pub(crate) shared_refs: i64,
     fids: Vec<usize>,
     anchors: Vec<usize>,
+}
+
+/// The R3 inputs of one save (ADR-0024 C3b): the content-changed `seeds`,
+/// the sensitive style writes (`style_seeds`, each with its own append
+/// seq), `written` (every content-written cell with its last content-write
+/// seq) and `cached` (the written cells whose last content write supplied
+/// a cache). One type for [`Workbook::finish_calc`]'s strip decision,
+/// [`Workbook::pending_strips`] and [`Workbook::would_strip`]; see
+/// `finish_calc`'s doc for the contract.
+#[derive(Clone, Copy, Debug)]
+#[cfg_attr(not(test), expect(dead_code))]
+pub(crate) struct CalcInputs<'a> {
+    pub(crate) seeds: &'a [(usize, CellIndex)],
+    pub(crate) style_seeds: &'a [(usize, CellIndex, u64)],
+    pub(crate) written: &'a [(usize, CellIndex, u64)],
+    pub(crate) cached: &'a [(usize, CellIndex)],
+}
+
+#[cfg_attr(not(test), expect(dead_code))]
+impl<'a> CalcInputs<'a> {
+    pub(crate) fn new(
+        seeds: &'a [(usize, CellIndex)],
+        style_seeds: &'a [(usize, CellIndex, u64)],
+        written: &'a [(usize, CellIndex, u64)],
+        cached: &'a [(usize, CellIndex)],
+    ) -> Self {
+        CalcInputs { seeds, style_seeds, written, cached }
+    }
+
+    /// `written` as content cell → last content-write seq.
+    fn seq_of(&self) -> HashMap<(usize, CellIndex), u64> {
+        self.written.iter().map(|&(s, at, seq)| ((s, at), seq)).collect()
+    }
+
+    /// The cached written cells.
+    fn cached_set(&self) -> HashSet<(usize, CellIndex)> {
+        self.cached.iter().copied().collect()
+    }
+}
+
+/// R3's strip decision, planned but not applied (ADR-0024 C3b).
+#[cfg_attr(not(test), expect(dead_code))]
+#[derive(Debug)]
+pub(crate) struct CalcStripPlan {
+    /// The strip itself, for `finish_calc` to apply.
+    pub(crate) plan: StripPlan,
+    /// The cells the plan strips, as (sheet, cell).
+    pub(crate) cells: HashSet<(usize, CellIndex)>,
+    /// Whether the dependents reach beyond the written cells (one arm of
+    /// the `fullCalcOnLoad` rule).
+    pub(crate) others: bool,
 }
 
 /// C1's per-target report (ADR-0024 §7.4 C1): what R1's conditions (a/b/c)
@@ -601,11 +655,16 @@ impl Workbook {
         Ok(self.registries.styles.as_ref().expect("activated"))
     }
 
-    /// Does some formula or defined name use a function whose result can
-    /// depend on a cell's format (`CELL`, `INFO`, `GET.CELL`,
-    /// `GET.FORMULA`), or a function that is not on Phase1's allowlist
-    /// (ADR-0006 §7)? Then a style-only write is handled like a value write.
-    pub(crate) fn style_sensitive(&mut self) -> Result<bool> {
+    /// Whether a style-only write can change a formula result (ADR-0006
+    /// §7): some cell formula or defined name uses `CELL`, `INFO`,
+    /// `GET.CELL` or `GET.FORMULA`, or a function that is not on ADR-0003's
+    /// precise allowlist (UDFs, `_xll.` add-in functions, unknown functions),
+    /// or a formula or defined-name text does not lex. Then a style-only
+    /// write is handled like a value write to that cell.
+    ///
+    /// The result is cached; writes that add or remove a formula,
+    /// structural edits, and restores invalidate the cache.
+    pub fn style_sensitive(&mut self) -> Result<bool> {
         if let Some(v) = self.style_sensitive {
             return Ok(v);
         }
@@ -1227,6 +1286,75 @@ impl Workbook {
         Ok(Some(HandOff { new_master, text, range, loc }))
     }
 
+    /// R3's strip decision (ADR-0024 C3b), shared by [`finish_calc`](Self::finish_calc),
+    /// [`pending_strips`](Self::pending_strips) and [`would_strip`](Self::would_strip):
+    /// the dependents of the content seeds plus one walk per style seed
+    /// (minus its own cell), the cached exclusion with strip-later, and the
+    /// [`plan_strip`](Self::plan_strip) strip test. Read-only: it plans but
+    /// never applies, so a dry run dirties no part and an `Err` (the strip
+    /// validity) leaves the bytes identical.
+    #[cfg_attr(not(test), expect(dead_code))]
+    pub(crate) fn plan_calc_strips(&mut self, inputs: &CalcInputs) -> Result<CalcStripPlan> {
+        let seq_of = inputs.seq_of();
+        let cached = inputs.cached_set();
+        debug_assert!(cached.iter().all(|k| seq_of.contains_key(k)), "cached must be written cells");
+        debug_assert!(
+            seq_of.keys().copied().collect::<HashSet<_>>() == inputs.seeds.iter().copied().collect::<HashSet<_>>(),
+            "written keys must be exactly the content-changed seeds"
+        );
+        // One walk per sensitive style write, minus its own cell (sequential
+        // excludes self per write; results stay, as sequential keeps them).
+        // Walked once and reused below: the main strip and every `later`
+        // subset union the same per-seed sets.
+        let mut styled: Vec<(u64, DepSet)> = Vec::with_capacity(inputs.style_seeds.len());
+        for &(sh, at, q) in inputs.style_seeds {
+            let mut d = self.dependents_of_seeds(&[], vec![Rect::cell(sh, at.row, at.col)]);
+            let here = (sh, at);
+            let self_fid = self.census.at(sh, at);
+            d.formulas.retain(|f| Some(*f) != self_fid);
+            d.cells.retain(|k| *k != here);
+            styled.push((q, d));
+        }
+        // A cached cell is stripped when one of its inputs was written
+        // later (sequential would have stripped it then): a content input
+        // with a higher content seq, or a sensitive style input with a
+        // higher style seq. Only the cached cells' seqs are walked.
+        let mut seqs: Vec<u64> = cached.iter().filter_map(|k| seq_of.get(k).copied()).collect();
+        seqs.sort_unstable();
+        seqs.dedup();
+        let mut strip_later: HashSet<(usize, CellIndex)> = HashSet::new();
+        for &s in &seqs {
+            let later: Vec<Rect> = inputs
+                .seeds
+                .iter()
+                .filter(|k| seq_of.get(*k).is_some_and(|&q| q > s))
+                .map(|&(sh, at)| Rect::cell(sh, at.row, at.col))
+                .collect();
+            let mut hit: HashSet<(usize, CellIndex)> = HashSet::new();
+            if !later.is_empty() {
+                hit.extend(self.dependents_of_seeds(&[], later).cells);
+            }
+            hit.extend(styled.iter().filter(|(q, _)| *q > s).flat_map(|(_, d)| d.cells.iter().copied()));
+            strip_later.extend(hit.iter().filter(|k| cached.contains(*k) && seq_of.get(*k) == Some(&s)).copied());
+        }
+        let content: Vec<Rect> = inputs.seeds.iter().map(|&(s, at)| Rect::cell(s, at.row, at.col)).collect();
+        let mut deps =
+            union_deps(self.dependents_of_seeds(&[], content), styled.into_iter().map(|(_, d)| d));
+        let written_keys: HashSet<(usize, CellIndex)> = seq_of.keys().copied().collect();
+        let exclusion: HashSet<(usize, CellIndex)> =
+            cached.difference(&strip_later).copied().collect();
+        // `plan_strip` strips result rects without consulting the exclusion
+        // set, so drop the rects of excluded anchors first: sequential keeps
+        // a later cached array write whole, spill cells included.
+        deps.results.retain(|(fid, _)| {
+            !self.census.get(*fid).is_some_and(|c| exclusion.contains(&(c.sheet, c.at)))
+        });
+        let strip = self.plan_strip(&deps, &exclusion)?;
+        let cells = strip.cells.iter().copied().collect();
+        let others = deps.cells.iter().any(|k| !written_keys.contains(k));
+        Ok(CalcStripPlan { plan: strip, cells, others })
+    }
+
     /// Applies R3 once (ADR-0024 C3, keyed/barrier ops): strips the
     /// dependents of the content-changed `seeds` plus the sensitive style
     /// writes in `style_seeds` (which the caller pre-filters by append-time
@@ -1252,7 +1380,9 @@ impl Workbook {
     /// dependents-beyond-written plus actually-stripped
     /// (one-batch-equivalent); `formula_set_changed` is whether a
     /// content-changed cell gained or lost a formula. Structural records
-    /// join in J2.
+    /// join in J2. C3b: the strip decision is [`plan_calc_strips`](Self::plan_calc_strips),
+    /// shared with `pending_strips` and `would_strip`; only the apply step
+    /// below is `finish_calc`'s own.
     // The Journal's Commit (J1) is the first caller.
     #[cfg_attr(not(test), expect(dead_code))]
     pub(crate) fn finish_calc(
@@ -1263,61 +1393,12 @@ impl Workbook {
         cached: &[(usize, CellIndex)],
         formula_set_changed: bool,
     ) -> Result<()> {
-        let seq_of: HashMap<(usize, CellIndex), u64> =
-            written.iter().map(|&(s, at, seq)| ((s, at), seq)).collect();
-        let cached: HashSet<(usize, CellIndex)> = cached.iter().copied().collect();
-        debug_assert!(cached.iter().all(|k| seq_of.contains_key(k)), "cached must be written cells");
-        debug_assert!(
-            seq_of.keys().copied().collect::<HashSet<_>>() == seeds.iter().copied().collect::<HashSet<_>>(),
-            "written keys must be exactly the content-changed seeds"
-        );
-        // One walk per sensitive style write, minus its own cell (sequential
-        // excludes self per write; results stay, as sequential keeps them).
-        // Walked once and reused below: the main strip and every `later`
-        // subset union the same per-seed sets.
-        let mut styled: Vec<(u64, DepSet)> = Vec::with_capacity(style_seeds.len());
-        for &(sh, at, q) in style_seeds {
-            let mut d = self.dependents_of_seeds(&[], vec![Rect::cell(sh, at.row, at.col)]);
-            let here = (sh, at);
-            let self_fid = self.census.at(sh, at);
-            d.formulas.retain(|f| Some(*f) != self_fid);
-            d.cells.retain(|k| *k != here);
-            styled.push((q, d));
-        }
-        // A cached cell is stripped when one of its inputs was written
-        // later (sequential would have stripped it then): a content input
-        // with a higher content seq, or a sensitive style input with a
-        // higher style seq. Only the cached cells' seqs are walked.
-        let mut seqs: Vec<u64> = cached.iter().filter_map(|k| seq_of.get(k).copied()).collect();
-        seqs.sort_unstable();
-        seqs.dedup();
-        let mut strip_later: HashSet<(usize, CellIndex)> = HashSet::new();
-        for &s in &seqs {
-            let later: Vec<Rect> = seeds
-                .iter()
-                .filter(|k| seq_of.get(*k).is_some_and(|&q| q > s))
-                .map(|&(sh, at)| Rect::cell(sh, at.row, at.col))
-                .collect();
-            let mut hit: HashSet<(usize, CellIndex)> = HashSet::new();
-            if !later.is_empty() {
-                hit.extend(self.dependents_of_seeds(&[], later).cells);
-            }
-            hit.extend(styled.iter().filter(|(q, _)| *q > s).flat_map(|(_, d)| d.cells.iter().copied()));
-            strip_later.extend(hit.iter().filter(|k| cached.contains(*k) && seq_of.get(*k) == Some(&s)).copied());
-        }
-        let content: Vec<Rect> = seeds.iter().map(|&(s, at)| Rect::cell(s, at.row, at.col)).collect();
-        let mut deps =
-            union_deps(self.dependents_of_seeds(&[], content), styled.into_iter().map(|(_, d)| d));
-        let written_keys: HashSet<(usize, CellIndex)> = seq_of.keys().copied().collect();
-        let exclusion: HashSet<(usize, CellIndex)> =
-            cached.difference(&strip_later).copied().collect();
-        // `plan_strip` strips result rects without consulting the exclusion
-        // set, so drop the rects of excluded anchors first: sequential keeps
-        // a later cached array write whole, spill cells included.
-        deps.results.retain(|(fid, _)| {
-            !self.census.get(*fid).is_some_and(|c| exclusion.contains(&(c.sheet, c.at)))
-        });
-        let strip = self.plan_strip(&deps, &exclusion)?;
+        // C3b keeps this signature, so `finish_calc_tests` passes
+        // unmodified; the decision is the shared one.
+        let inputs = CalcInputs::new(seeds, style_seeds, written, cached);
+        let decided = self.plan_calc_strips(&inputs)?;
+        let strip = decided.plan;
+        let others = decided.others;
         for (part, positions) in &strip.sheets {
             strip_cells(self.pkg.xml_part_mut(part)?, positions)?;
         }
@@ -1333,7 +1414,6 @@ impl Workbook {
         }
         SharedStrings::apply(self, &[], -strip.shared_refs, strip.shared_refs != 0)?;
         let stripped = strip.sheets.iter().any(|(_, positions)| !positions.is_empty());
-        let others = deps.cells.iter().any(|k| !written_keys.contains(k));
         if !self.calc.manual && !self.calc.full_calc_on_load && (others || stripped || formula_set_changed) {
             set_full_calc_on_load(self.pkg.xml_part_mut(&self.workbook_part.clone())?)?;
             self.calc.full_calc_on_load = true;
@@ -1343,6 +1423,217 @@ impl Workbook {
             self.calc_chain = None;
         }
         Ok(())
+    }
+
+    /// The cells `finish_calc` would strip for these `inputs` (ADR-0024 C3b):
+    /// the shared [`plan_calc_strips`](Self::plan_calc_strips) decision, as
+    /// (sheet, cell). Read-only: no part is dirtied and `to_bytes()` is
+    /// unchanged, so the View can ask ahead of the save. An `Err` is the
+    /// strip validity, as in `finish_calc`, and likewise changes nothing.
+    #[cfg_attr(not(test), expect(dead_code))]
+    pub(crate) fn pending_strips(&mut self, inputs: &CalcInputs) -> Result<HashSet<(usize, CellIndex)>> {
+        Ok(self.plan_calc_strips(inputs)?.cells)
+    }
+
+    /// Whether `finish_calc` would strip this one cell for these `inputs`
+    /// (ADR-0024 C3b): `cell ∈ pending_strips(inputs)`, answered without
+    /// building the whole set. The reachability half walks the cell's
+    /// precedents backwards ([`reaches`](Self::reaches), through
+    /// [`precedents_of`], `Everything` counting as all cells); the cached
+    /// exclusion with strip-later and the strip test are the shared
+    /// definitions ([`plan_calc_strips`](Self::plan_calc_strips),
+    /// [`plan_strip`](Self::plan_strip)), asked for this cell only. Read-only
+    /// like [`pending_strips`](Self::pending_strips).
+    ///
+    /// Cost is proportional to the formulas visited (each at most once)
+    /// with one census scan per precedent rectangle — quadratic in the
+    /// formula count in the worst case, times one plus the style-seed count
+    /// (one walk per seed, minus its own cell) — plus one `plan_strip` over
+    /// the target's own sheet per formula/result question.
+    #[cfg_attr(not(test), expect(dead_code))]
+    pub(crate) fn would_strip(
+        &mut self,
+        inputs: &CalcInputs,
+        sheet: usize,
+        cell: CellIndex,
+    ) -> Result<bool> {
+        let seq_of = inputs.seq_of();
+        let cached = inputs.cached_set();
+        let here = (sheet, cell);
+        // A formula cell: dependent, not excluded, and holding a cache.
+        if let Some(fid) = self.census.at(sheet, cell)
+            && self.dependent_of_inputs(inputs, here)
+            && self.strip_singleton(vec![fid], Vec::new(), self.excluded(inputs, &seq_of, &cached, here), here)?
+        {
+            return Ok(true);
+        }
+        // A result cell: some covering anchor is dependent and retained, and
+        // the cell holds a cache. (An excluded anchor's whole range is
+        // dropped, as in `plan_calc_strips`.)
+        let mut rects = Vec::new();
+        for (fid, r) in self.anchors_covering(sheet, cell) {
+            let c = self.census.get(fid).expect("alive");
+            if self.dependent_of_inputs(inputs, (c.sheet, c.at))
+                && self.excluded(inputs, &seq_of, &cached, (c.sheet, c.at)).is_empty()
+            {
+                rects.push((fid, r));
+            }
+        }
+        if rects.is_empty() {
+            return Ok(false);
+        }
+        self.strip_singleton(Vec::new(), rects, HashSet::new(), here)
+    }
+
+    /// One cell through the shared [`plan_strip`](Self::plan_strip): whether
+    /// `here` is among the stripped cells. The caller's `formulas`/`results`
+    /// carry the dependent verdict and `exclusion` the cached verdict, so the
+    /// census flags (`has_cache`, `results_stripped`), the tree's
+    /// `v`/`t`/`is` test and the validity errors are the shared definitions.
+    #[cfg_attr(not(test), expect(dead_code))]
+    fn strip_singleton(
+        &mut self,
+        formulas: Vec<usize>,
+        results: Vec<(usize, Rect)>,
+        exclusion: HashSet<(usize, CellIndex)>,
+        here: (usize, CellIndex),
+    ) -> Result<bool> {
+        let deps = DepSet { formulas, results, cells: vec![here] };
+        Ok(self.plan_strip(&deps, &exclusion)?.cells.contains(&here))
+    }
+
+    /// Whether a cached cell keeps its cache (ADR-0024 C3b): in `cached` and
+    /// with no later input reading it stale. As a set for `plan_strip`'s
+    /// formula arm (`{cell}` or `{}`); result rects never consult it (their
+    /// anchor's rect is dropped instead, as in `plan_calc_strips`).
+    #[cfg_attr(not(test), expect(dead_code))]
+    fn excluded(
+        &self,
+        inputs: &CalcInputs,
+        seq_of: &HashMap<(usize, CellIndex), u64>,
+        cached: &HashSet<(usize, CellIndex)>,
+        cell: (usize, CellIndex),
+    ) -> HashSet<(usize, CellIndex)> {
+        if cached.contains(&cell) && !self.strip_later_cell(inputs, seq_of, cell) {
+            HashSet::from([cell])
+        } else {
+            HashSet::new()
+        }
+    }
+
+    /// Whether the cell is a dependent of the content seeds or of some style
+    /// seed (minus its own cell, as one sequential style write): the
+    /// [`plan_calc_strips`](Self::plan_calc_strips) union, answered per cell
+    /// through [`reaches`](Self::reaches).
+    #[cfg_attr(not(test), expect(dead_code))]
+    fn dependent_of_inputs(&self, inputs: &CalcInputs, target: (usize, CellIndex)) -> bool {
+        let content: Vec<Rect> =
+            inputs.seeds.iter().map(|&(s, at)| Rect::cell(s, at.row, at.col)).collect();
+        if self.reaches(target, &content) {
+            return true;
+        }
+        inputs.style_seeds.iter().any(|&(sh, at, _)| {
+            (sh, at) != target && self.reaches(target, &[Rect::cell(sh, at.row, at.col)])
+        })
+    }
+
+    /// Whether a cached cell (content seq `seq_of[cell]`) is stripped because
+    /// a later input reads it stale: some later content seed, or some later
+    /// style seed (minus its own cell). The
+    /// [`plan_calc_strips`](Self::plan_calc_strips) strip-later set,
+    /// answered per cell through [`reaches`](Self::reaches).
+    #[cfg_attr(not(test), expect(dead_code))]
+    fn strip_later_cell(
+        &self,
+        inputs: &CalcInputs,
+        seq_of: &HashMap<(usize, CellIndex), u64>,
+        target: (usize, CellIndex),
+    ) -> bool {
+        let Some(&s) = seq_of.get(&target) else { return false };
+        let later: Vec<Rect> = inputs
+            .seeds
+            .iter()
+            .filter(|k| seq_of.get(*k).is_some_and(|&q| q > s))
+            .map(|&(sh, at)| Rect::cell(sh, at.row, at.col))
+            .collect();
+        if !later.is_empty() && self.reaches(target, &later) {
+            return true;
+        }
+        inputs.style_seeds.iter().any(|&(sh, at, q)| {
+            q > s && (sh, at) != target && self.reaches(target, &[Rect::cell(sh, at.row, at.col)])
+        })
+    }
+
+    /// Backward reachability (ADR-0024 C3b): whether the formula cell
+    /// `target` is in `dependents(rects).cells` (ADR-0003 §3.2) — it reads
+    /// some of `rects` transitively, or it is in the `Everything` closure
+    /// (itself `Everything`, or reading one transitively through a cell, a
+    /// result range or a spill area). Precedents come from
+    /// [`precedents_of`], the same function the forward walk builds on, with
+    /// the same first-master-wins lookup; `Everything` counts as reading all
+    /// of `rects`. A cell without a formula reads nothing (`false`): its
+    /// strip question is its anchor's.
+    #[cfg_attr(not(test), expect(dead_code))]
+    fn reaches(&self, target: (usize, CellIndex), rects: &[Rect]) -> bool {
+        let Some(start) = self.census.at(target.0, target.1) else { return false };
+        // First master of an `si` wins, as in `Graph::build`.
+        let mut by_si: HashMap<(usize, u32), usize> = HashMap::new();
+        for (fid, c) in self.census.alive() {
+            if let FKind::Shared { si, master: true } = c.kind {
+                by_si.entry((c.sheet, si)).or_insert(fid);
+            }
+        }
+        let lookup = |sheet: usize, si: u32| by_si.get(&(sheet, si)).copied();
+        let mut masters: HashMap<usize, Option<Expr>> = HashMap::new();
+        let mut precedents: HashMap<usize, Prec> = HashMap::new();
+        let mut seen: HashSet<usize> = HashSet::from([start]);
+        let mut stack = vec![start];
+        while let Some(fid) = stack.pop() {
+            let c = self.census.get(fid).expect("alive");
+            let p = if let Some(p) = precedents.get(&fid) {
+                p.clone()
+            } else {
+                let p = precedents_of(&self.env, &self.census, c, &lookup, &mut masters);
+                precedents.insert(fid, p.clone());
+                p
+            };
+            let Prec::Cells(rs) = &p else {
+                // `Everything` reads every seed, and its readers are the
+                // closure the forward walk always includes.
+                return true;
+            };
+            for r in rs {
+                if rects.iter().any(|s| s.intersects(r)) {
+                    return true;
+                }
+                for (fid2, c2) in self.census.alive() {
+                    let hit = r.contains(c2.sheet, c2.at.row, c2.at.col)
+                        || anchor_result_rects(c2).iter().any(|a| a.intersects(r))
+                        || spill_queue_rect(c2).is_some_and(|s| s.intersects(r));
+                    if hit && seen.insert(fid2) {
+                        stack.push(fid2);
+                    }
+                }
+            }
+        }
+        false
+    }
+
+    /// Every anchor whose recorded result rects contain `(sheet, cell)`,
+    /// with the containing rects (the anchor cell itself included: its range
+    /// covers it). The rects are [`anchor_result_rects`], the same ones the
+    /// forward walk records.
+    #[cfg_attr(not(test), expect(dead_code))]
+    fn anchors_covering(&self, sheet: usize, cell: CellIndex) -> Vec<(usize, Rect)> {
+        let mut out = Vec::new();
+        for (fid, c) in self.census.alive() {
+            for r in anchor_result_rects(c) {
+                if r.contains(sheet, cell.row, cell.col) {
+                    out.push((fid, r));
+                }
+            }
+        }
+        out
     }
 
     /// One pass over each affected sheet's `sheetData`, finding every
@@ -1378,7 +1669,9 @@ impl Workbook {
             let (positions, shared) = strip_positions(doc, index, &part, s, &want, &rs)?;
             plan.shared_refs += shared;
             if !positions.is_empty() {
-                plan.sheets.push((part, positions));
+                let (items, cells): (Vec<_>, Vec<_>) = positions.into_iter().unzip();
+                plan.cells.extend(cells.into_iter().map(|at| (s, at)));
+                plan.sheets.push((part, items));
             }
         }
         Ok(plan)
@@ -1557,8 +1850,13 @@ impl Workbook {
     }
 }
 
+/// A stripped cell: its (row item, cell item) position in `sheetData`
+/// plus its address.
+type StripPosition = ((usize, usize), CellIndex);
+
 /// Positions (row item, cell item) in `sheetData` of the wanted cells that
-/// have a `v`, `t` or `is`. Every wanted formula cell must be found.
+/// have a `v`, `t` or `is`, each with its address. Every wanted formula
+/// cell must be found.
 fn strip_positions(
     doc: &XmlDocument,
     index: &SheetIndex,
@@ -1566,7 +1864,7 @@ fn strip_positions(
     sheet: usize,
     want: &HashSet<CellIndex>,
     rects: &[Rect],
-) -> Result<(Vec<(usize, usize)>, i64)> {
+) -> Result<(Vec<StripPosition>, i64)> {
     let mut out = Vec::new();
     let mut shared = 0i64;
     let mut found = HashSet::new();
@@ -1605,7 +1903,7 @@ fn strip_positions(
                 || c.elements().any(|e| e.is(sml::CellValue::QNAME) || e.is(sml::InlineString::QNAME));
             if has {
                 shared += i64::from(c.attr(sml::Cell::ATTR_T).is_some_and(|t| t.trim() == "s"));
-                out.push((e.item, ci));
+                out.push(((e.item, ci), idx));
             }
         }
     }
@@ -3621,5 +3919,822 @@ mod finish_calc_tests {
         assert_eq!(u.formulas, vec![1, 2, 4]);
         assert_eq!(u.results, vec![(3, r), (5, r)]);
         assert_eq!(u.cells, vec![(0, at("A1")), (0, at("B1")), (0, at("C1"))]);
+    }
+}
+
+#[cfg(test)]
+mod pending_strips_tests {
+    //! `pending_strips` / `would_strip` agreement with `finish_calc`
+    //! (ADR-0024 C3b): the pending set is what `finish_calc` strips (the
+    //! reads-diff around it), `would_strip` matches membership on every
+    //! stored cell, and both probes change nothing.
+    //!
+    //! Each `finish_calc_tests` scenario replays here through [`check`]
+    //! (that module stays unmodified); the task's extra cases follow it.
+
+    use super::*;
+    use crate::{CellRange, CellValue, CellWrite, Format};
+
+    fn at(cell: &str) -> CellIndex {
+        CellIndex::parse(cell).unwrap()
+    }
+
+    fn value_of(wb: &mut Workbook, sheet: usize, cell: CellIndex) -> CellValue {
+        wb.worksheet_by_index(sheet).unwrap().cell(cell.row, cell.col).unwrap().unwrap().value().unwrap()
+    }
+
+    fn synthetic(name: &str) -> Vec<u8> {
+        std::fs::read(format!("{}/../../reference/fixtures/xlsx/synthetic/{name}", env!("CARGO_MANIFEST_DIR"))).unwrap()
+    }
+
+    /// Sheet1 with `A1 = 1` and `B1 = A1*2` holding a cached `2`.
+    fn cached_pair() -> Vec<u8> {
+        let mut wb = Workbook::new().unwrap();
+        wb.set_calc_policy(CalcPolicy::Deferred);
+        let mut ws = wb.worksheet_by_index(0).unwrap();
+        ws.cell_mut(0, 0).unwrap().set_number(1.0).unwrap();
+        ws.cell_mut(0, 1).unwrap().set_formula_with_result("A1*2", CellValue::Number(2.0)).unwrap();
+        wb.to_bytes().unwrap()
+    }
+
+    /// `cached_pair` plus `C1 = CELL("row",A1)`, so style-sensitive.
+    fn sensitive_pair() -> Vec<u8> {
+        let mut base = Workbook::from_bytes(cached_pair()).unwrap();
+        base.set_calc_policy(CalcPolicy::Deferred);
+        base.worksheet_by_index(0).unwrap().cell_mut(0, 2).unwrap()
+            .set_formula_with_result("CELL(\"row\",A1)", CellValue::Number(1.0)).unwrap();
+        base.to_bytes().unwrap()
+    }
+
+    /// `A1 = 1`, `C1 = A1+1`, `B1 = C1*2` (each formula holding its cache)
+    /// plus a `CELL` formula for sensitivity; nothing reads `B1`.
+    fn chain_with_cell() -> Vec<u8> {
+        let mut wb = Workbook::new().unwrap();
+        wb.set_calc_policy(CalcPolicy::Deferred);
+        let mut ws = wb.worksheet_by_index(0).unwrap();
+        ws.cell_mut(0, 0).unwrap().set_number(1.0).unwrap();
+        ws.cell_mut(0, 2).unwrap().set_formula_with_result("A1+1", CellValue::Number(2.0)).unwrap();
+        ws.cell_mut(0, 1).unwrap().set_formula_with_result("C1*2", CellValue::Number(4.0)).unwrap();
+        ws.cell_mut(0, 3).unwrap()
+            .set_formula_with_result("CELL(\"row\",A1)", CellValue::Number(1.0)).unwrap();
+        wb.to_bytes().unwrap()
+    }
+
+    /// `A1 = 1`, `B1 = B1+1` holding `2` (a self-cycle the walk can see)
+    /// plus a `CELL` formula for sensitivity.
+    fn self_cycle_with_cell() -> Vec<u8> {
+        let mut wb = Workbook::new().unwrap();
+        wb.set_calc_policy(CalcPolicy::Deferred);
+        let mut ws = wb.worksheet_by_index(0).unwrap();
+        ws.cell_mut(0, 0).unwrap().set_number(1.0).unwrap();
+        ws.cell_mut(0, 1).unwrap().set_formula_with_result("B1+1", CellValue::Number(2.0)).unwrap();
+        ws.cell_mut(0, 2).unwrap()
+            .set_formula_with_result("CELL(\"row\",A1)", CellValue::Number(1.0)).unwrap();
+        wb.to_bytes().unwrap()
+    }
+
+    /// Every stored cell of every worksheet.
+    fn all_cells(wb: &mut Workbook) -> Vec<(usize, CellIndex)> {
+        let mut out = Vec::new();
+        for sheet in 0..wb.sheets.len() {
+            if !matches!(wb.sheets[sheet].kind, SheetKind::Worksheet) {
+                continue;
+            }
+            let Some(part) = wb.sheets[sheet].part.clone() else { continue };
+            wb.ensure_index(sheet).unwrap();
+            let index = wb.indexes.get(&sheet).unwrap();
+            for e in index.rows(&part).unwrap() {
+                for &(col, _) in index.cells(e, &part).unwrap() {
+                    out.push((sheet, CellIndex { row: e.row - 1, col }));
+                }
+            }
+        }
+        out
+    }
+
+    /// Every parsed part is clean: no dirty node or flag.
+    fn assert_clean(wb: &Workbook) {
+        for name in wb.pkg.part_names() {
+            if let Some(doc) = wb.pkg.parsed_part(name) {
+                assert!(!doc.is_dirty(), "{name} is dirty");
+                assert!(!doc.root().subtree_dirty(), "{name} has a dirty subtree");
+            }
+        }
+    }
+
+    /// The agreement harness: `ops` run under Deferred on `base`, with the
+    /// Journal's R3 inputs for them. Asserts (1) `pending_strips` is what
+    /// `finish_calc` strips (the reads-diff around it), (2) `would_strip`
+    /// matches membership on every stored cell (plus a missing cell, which
+    /// strips nothing), (3) both probes leave bytes and dirty flags
+    /// unchanged. Returns the pending set for exact-set assertions.
+    fn check(
+        base: &[u8],
+        ops: impl Fn(&mut Workbook),
+        seeds: &[(usize, CellIndex)],
+        style_seeds: &[(usize, CellIndex, u64)],
+        written: &[(usize, CellIndex, u64)],
+        cached: &[(usize, CellIndex)],
+        formula_set_changed: bool,
+    ) -> HashSet<(usize, CellIndex)> {
+        let inputs = CalcInputs::new(seeds, style_seeds, written, cached);
+        // The session's post-ops state, frozen to bytes (the ops themselves
+        // legitimately dirty the tree; the probes below open it fresh).
+        let mut session = Workbook::from_bytes(base).unwrap();
+        session.set_calc_policy(CalcPolicy::Deferred);
+        ops(&mut session);
+        let manual = session.calc.manual;
+        let state = session.to_bytes().unwrap();
+
+        let mut probe = Workbook::from_bytes(state.clone()).unwrap();
+        probe.set_calc_policy(CalcPolicy::Deferred);
+        probe.calc.manual = manual;
+        assert_clean(&probe);
+        let pending = probe.pending_strips(&inputs).unwrap();
+        assert_eq!(probe.to_bytes().unwrap(), state, "pending_strips changes bytes");
+        assert_clean(&probe);
+        let cells = all_cells(&mut probe);
+        assert!(!cells.is_empty(), "the probe book holds no stored cell");
+        for &(sheet, cell) in &cells {
+            assert_eq!(
+                probe.would_strip(&inputs, sheet, cell).unwrap(),
+                pending.contains(&(sheet, cell)),
+                "would_strip(sheet {sheet}, {cell})"
+            );
+        }
+        assert!(!probe.would_strip(&inputs, 0, at("XFD1048576")).unwrap(), "a missing cell strips nothing");
+        assert_eq!(probe.to_bytes().unwrap(), state, "would_strip changes bytes");
+        assert_clean(&probe);
+
+        let mut fin = Workbook::from_bytes(state).unwrap();
+        fin.set_calc_policy(CalcPolicy::Deferred);
+        fin.calc.manual = manual;
+        let cells = all_cells(&mut fin);
+        let before: Vec<CellValue> = cells.iter().map(|&(s, c)| value_of(&mut fin, s, c)).collect();
+        fin.finish_calc(seeds, style_seeds, written, cached, formula_set_changed).unwrap();
+        let after: Vec<CellValue> = cells.iter().map(|&(s, c)| value_of(&mut fin, s, c)).collect();
+        let stripped: HashSet<(usize, CellIndex)> = cells
+            .into_iter()
+            .zip(before.into_iter().zip(after))
+            .filter(|(_, (b, a))| *b != CellValue::Empty && *a == CellValue::Empty)
+            .map(|(k, _)| k)
+            .collect();
+        assert_eq!(pending, stripped, "pending != stripped-by-finish");
+        pending
+    }
+
+    #[test]
+    fn pending_matches_finish_input_write() {
+        // Covers `deferred_write_strips_nothing_and_sets_no_flag`,
+        // `finish_matches_sequential_strip_and_flag` and
+        // `restored_written_cell_strips_and_flags` (same scenario: the
+        // restore is emulated by the inputs).
+        let base = cached_pair();
+        check(
+            &base,
+            |wb| {
+                wb.worksheet_by_index(0).unwrap().cell_mut(0, 0).unwrap().set_number(2.0).unwrap();
+            },
+            &[(0, at("A1"))],
+            &[],
+            &[(0, at("A1"), 1)],
+            &[],
+            false,
+        );
+    }
+
+    #[test]
+    fn pending_matches_finish_no_dependents() {
+        // Covers `finish_with_no_dependents_changes_nothing`.
+        let mut wb = Workbook::new().unwrap();
+        wb.worksheet_by_index(0).unwrap().cell_mut(0, 0).unwrap().set_number(1.0).unwrap();
+        let base = wb.to_bytes().unwrap();
+        check(
+            &base,
+            |wb| {
+                wb.worksheet_by_index(0).unwrap().cell_mut(0, 1).unwrap().set_number(2.0).unwrap();
+            },
+            &[(0, at("B1"))],
+            &[],
+            &[(0, at("B1"), 1)],
+            &[],
+            false,
+        );
+    }
+
+    #[test]
+    fn pending_matches_finish_style_only() {
+        // Covers `style_only_write_strips_only_when_sensitive` (both books).
+        for (seed_sensitive, base) in [(false, cached_pair()), (true, sensitive_pair())] {
+            let format = Format::new().set_num_format("0.00");
+            let style_seeds: Vec<(usize, CellIndex, u64)> =
+                seed_sensitive.then_some((0, at("A1"), 1)).into_iter().collect();
+            check(
+                &base,
+                |wb| {
+                    wb.worksheet_by_index(0).unwrap().cell_mut(0, 0).unwrap().set_format(&format).unwrap();
+                },
+                &[],
+                &style_seeds,
+                &[],
+                &[],
+                false,
+            );
+        }
+    }
+
+    #[test]
+    fn pending_matches_finish_formula_add() {
+        // Covers `formula_add_removes_chain_and_flags`.
+        let base = synthetic("o1_arrays.xlsx");
+        check(
+            &base,
+            |wb| {
+                wb.worksheet_by_index(0).unwrap().cell_mut(0, 0).unwrap().set_formula("B2+1").unwrap();
+            },
+            &[(0, at("A1"))],
+            &[],
+            &[(0, at("A1"), 1)],
+            &[],
+            true,
+        );
+    }
+
+    #[test]
+    fn pending_matches_finish_manual() {
+        // Covers `manual_mode_strips_without_flag`.
+        let base = cached_pair();
+        check(
+            &base,
+            |wb| {
+                wb.calc.manual = true;
+                wb.worksheet_by_index(0).unwrap().cell_mut(0, 0).unwrap().set_number(2.0).unwrap();
+            },
+            &[(0, at("A1"))],
+            &[],
+            &[(0, at("A1"), 1)],
+            &[],
+            false,
+        );
+    }
+
+    #[test]
+    fn pending_matches_finish_array_results() {
+        // Covers `array_results_strip_like_sequential`.
+        let range = CellRange::parse("H2:I3").unwrap();
+        let mut base = Workbook::from_bytes(cached_pair()).unwrap();
+        base.set_calc_policy(CalcPolicy::Deferred);
+        base.worksheet_by_index(0).unwrap().cell_mut(0, 25).unwrap().set_number(1.0).unwrap();
+        base.worksheet_by_index(0).unwrap().cell_mut(1, 7).unwrap()
+            .set_array_formula_with_result("Z1+2", range, false, CellValue::Number(3.0)).unwrap();
+        let base = base.to_bytes().unwrap();
+        check(
+            &base,
+            |wb| {
+                wb.worksheet_by_index(0).unwrap().cell_mut(0, 25).unwrap().set_number(9.0).unwrap();
+            },
+            &[(0, at("Z1"))],
+            &[],
+            &[(0, at("Z1"), 1)],
+            &[],
+            false,
+        );
+    }
+
+    #[test]
+    fn pending_matches_finish_structural_no_seeds() {
+        // Covers `structural_op_under_deferred_strips_nothing`: no content
+        // write, so no seeds (structural records join in C3c).
+        let base = synthetic("o1_arrays.xlsx");
+        check(
+            &base,
+            |wb| {
+                wb.worksheet_by_index(0).unwrap().delete_rows(8, 1).unwrap();
+            },
+            &[],
+            &[],
+            &[],
+            &[],
+            false,
+        );
+        check(
+            &base,
+            |wb| {
+                wb.worksheet_by_index(0).unwrap().insert_rows(0, 1).unwrap();
+            },
+            &[],
+            &[],
+            &[],
+            &[],
+            false,
+        );
+        check(
+            &base,
+            |wb| {
+                wb.add_sheet("Spare", 1).unwrap();
+                wb.delete_sheet("Spare").unwrap();
+            },
+            &[],
+            &[],
+            &[],
+            &[],
+            false,
+        );
+    }
+
+    #[test]
+    fn pending_matches_finish_written_cache_orders() {
+        // Covers `written_cache_survives_unless_an_input_was_written_later`
+        // (all three orders).
+        let base = cached_pair();
+        let cached = CellValue::Number(4.0);
+        let edits = [
+            (at("A1"), CellWrite::Number(2.0)),
+            (at("B1"), CellWrite::FormulaWithResult("A1*2", &cached)),
+        ];
+        check(
+            &base,
+            |wb| {
+                wb.worksheet_by_index(0).unwrap().write_cells_with_styles(&edits, &[None, None]).unwrap();
+            },
+            &[(0, at("A1")), (0, at("B1"))],
+            &[],
+            &[(0, at("A1"), 1), (0, at("B1"), 1)],
+            &[(0, at("B1"))],
+            false,
+        );
+        check(
+            &base,
+            |wb| {
+                wb.worksheet_by_index(0).unwrap().cell_mut(0, 0).unwrap().set_number(2.0).unwrap();
+                wb.worksheet_by_index(0).unwrap().cell_mut(0, 1).unwrap()
+                    .set_formula_with_result("A1*2", CellValue::Number(4.0)).unwrap();
+            },
+            &[(0, at("A1")), (0, at("B1"))],
+            &[],
+            &[(0, at("A1"), 1), (0, at("B1"), 2)],
+            &[(0, at("B1"))],
+            false,
+        );
+        check(
+            &base,
+            |wb| {
+                wb.worksheet_by_index(0).unwrap().cell_mut(0, 1).unwrap()
+                    .set_formula_with_result("A1*2", CellValue::Number(4.0)).unwrap();
+                wb.worksheet_by_index(0).unwrap().cell_mut(0, 0).unwrap().set_number(2.0).unwrap();
+            },
+            &[(0, at("B1")), (0, at("A1"))],
+            &[],
+            &[(0, at("B1"), 1), (0, at("A1"), 2)],
+            &[(0, at("B1"))],
+            false,
+        );
+    }
+
+    #[test]
+    fn pending_matches_finish_style_written_base_cache() {
+        // Covers `style_written_base_cache_strips_and_flags`.
+        let base = cached_pair();
+        let format = Format::new().set_num_format("0.00");
+        check(
+            &base,
+            |wb| {
+                wb.worksheet_by_index(0).unwrap().cell_mut(0, 0).unwrap().set_number(2.0).unwrap();
+                wb.worksheet_by_index(0).unwrap().cell_mut(0, 1).unwrap().set_format(&format).unwrap();
+            },
+            &[(0, at("A1"))],
+            &[],
+            &[(0, at("A1"), 1)],
+            &[],
+            false,
+        );
+    }
+
+    #[test]
+    fn pending_matches_finish_multi_call() {
+        // Covers `multi_call_session_flags_like_one_batch`.
+        let base = cached_pair();
+        check(
+            &base,
+            |wb| {
+                wb.worksheet_by_index(0).unwrap().cell_mut(0, 0).unwrap().set_number(2.0).unwrap();
+                wb.worksheet_by_index(0).unwrap().cell_mut(0, 1).unwrap().set_formula("A1*3").unwrap();
+            },
+            &[(0, at("A1")), (0, at("B1"))],
+            &[],
+            &[(0, at("A1"), 1), (0, at("B1"), 2)],
+            &[],
+            false,
+        );
+    }
+
+    #[test]
+    fn pending_matches_finish_identical_rewrite() {
+        // Covers `identical_rewrite_sets_no_flag`.
+        let base = cached_pair();
+        let empty = CellValue::Empty;
+        let edits = [
+            (at("A1"), CellWrite::Number(2.0)),
+            (at("B1"), CellWrite::FormulaWithResult("A1*2", &empty)),
+        ];
+        check(
+            &base,
+            |wb| {
+                wb.worksheet_by_index(0).unwrap().write_cells_with_styles(&edits, &[None, None]).unwrap();
+            },
+            &[(0, at("A1")), (0, at("B1"))],
+            &[],
+            &[(0, at("A1"), 1), (0, at("B1"), 1)],
+            &[],
+            false,
+        );
+    }
+
+    #[test]
+    fn pending_matches_finish_cached_then_style() {
+        // Covers `cached_write_then_style_keeps_cache` (round 5 order 1).
+        for seed_sensitive in [false, true] {
+            let mut wb = Workbook::new().unwrap();
+            wb.set_calc_policy(CalcPolicy::Deferred);
+            if seed_sensitive {
+                wb.worksheet_by_index(0).unwrap().cell_mut(0, 2).unwrap()
+                    .set_formula_with_result("CELL(\"row\",A1)", CellValue::Number(1.0)).unwrap();
+            }
+            let base = wb.to_bytes().unwrap();
+            let format = Format::new().set_num_format("0.00");
+            let style_seeds: Vec<(usize, CellIndex, u64)> =
+                seed_sensitive.then_some((0, at("B1"), 3)).into_iter().collect();
+            check(
+                &base,
+                |wb| {
+                    wb.worksheet_by_index(0).unwrap().cell_mut(0, 0).unwrap().set_number(2.0).unwrap();
+                    wb.worksheet_by_index(0).unwrap().cell_mut(0, 1).unwrap()
+                        .set_formula_with_result("A1*2", CellValue::Number(4.0)).unwrap();
+                    wb.worksheet_by_index(0).unwrap().cell_mut(0, 1).unwrap().set_format(&format).unwrap();
+                },
+                &[(0, at("A1")), (0, at("B1"))],
+                &style_seeds,
+                &[(0, at("A1"), 1), (0, at("B1"), 2)],
+                &[(0, at("B1"))],
+                true,
+            );
+        }
+    }
+
+    #[test]
+    fn pending_matches_finish_cached_then_input_then_style() {
+        // Covers `cached_write_then_input_then_style_strips` (round 5
+        // order 2).
+        for (sensitive, base) in [(false, cached_pair()), (true, sensitive_pair())] {
+            let format = Format::new().set_num_format("0.00");
+            let style_seeds: Vec<(usize, CellIndex, u64)> =
+                sensitive.then_some((0, at("B1"), 3)).into_iter().collect();
+            check(
+                &base,
+                |wb| {
+                    wb.worksheet_by_index(0).unwrap().cell_mut(0, 1).unwrap()
+                        .set_formula_with_result("A1*2", CellValue::Number(4.0)).unwrap();
+                    wb.worksheet_by_index(0).unwrap().cell_mut(0, 0).unwrap().set_number(3.0).unwrap();
+                    wb.worksheet_by_index(0).unwrap().cell_mut(0, 1).unwrap().set_format(&format).unwrap();
+                },
+                &[(0, at("B1")), (0, at("A1"))],
+                &style_seeds,
+                &[(0, at("B1"), 1), (0, at("A1"), 2)],
+                &[(0, at("B1"))],
+                false,
+            );
+        }
+    }
+
+    #[test]
+    fn pending_matches_finish_sensitive_style_order() {
+        // Covers `sensitive_style_order_decides_session_cache` (both orders).
+        let base = sensitive_pair();
+        let format = Format::new().set_num_format("0.00");
+        check(
+            &base,
+            |wb| {
+                wb.worksheet_by_index(0).unwrap().cell_mut(0, 1).unwrap()
+                    .set_formula_with_result("A1*2", CellValue::Number(4.0)).unwrap();
+                wb.worksheet_by_index(0).unwrap().cell_mut(0, 0).unwrap().set_format(&format).unwrap();
+            },
+            &[(0, at("B1"))],
+            &[(0, at("A1"), 2)],
+            &[(0, at("B1"), 1)],
+            &[(0, at("B1"))],
+            false,
+        );
+        check(
+            &base,
+            |wb| {
+                wb.worksheet_by_index(0).unwrap().cell_mut(0, 0).unwrap().set_format(&format).unwrap();
+                wb.worksheet_by_index(0).unwrap().cell_mut(0, 1).unwrap()
+                    .set_formula_with_result("A1*2", CellValue::Number(4.0)).unwrap();
+            },
+            &[(0, at("B1"))],
+            &[(0, at("A1"), 1)],
+            &[(0, at("B1"), 2)],
+            &[(0, at("B1"))],
+            false,
+        );
+    }
+
+    #[test]
+    fn pending_matches_finish_covering_styles() {
+        // Covers `covering_style_writes_strip_per_seed`.
+        let base = chain_with_cell();
+        let format = Format::new().set_num_format("0.00");
+        check(
+            &base,
+            |wb| {
+                wb.worksheet_by_index(0).unwrap().cell_mut(0, 0).unwrap().set_number(5.0).unwrap();
+                wb.worksheet_by_index(0).unwrap().cell_mut(0, 1).unwrap()
+                    .set_formula_with_result("C1*2", CellValue::Number(12.0)).unwrap();
+                wb.worksheet_by_index(0).unwrap().cell_mut(0, 1).unwrap().set_format(&format).unwrap();
+                wb.worksheet_by_index(0).unwrap().cell_mut(0, 2).unwrap().set_format(&format).unwrap();
+            },
+            &[(0, at("A1")), (0, at("B1"))],
+            &[(0, at("B1"), 3), (0, at("C1"), 4)],
+            &[(0, at("A1"), 1), (0, at("B1"), 2)],
+            &[(0, at("B1"))],
+            false,
+        );
+    }
+
+    #[test]
+    fn pending_matches_finish_style_self_cycle() {
+        // Covers `style_self_keep_on_self_cycle`.
+        let base = self_cycle_with_cell();
+        let format = Format::new().set_num_format("0.00");
+        check(
+            &base,
+            |wb| {
+                wb.worksheet_by_index(0).unwrap().cell_mut(0, 1).unwrap().set_format(&format).unwrap();
+            },
+            &[],
+            &[(0, at("B1"), 1)],
+            &[],
+            &[],
+            false,
+        );
+    }
+
+    #[test]
+    fn pending_matches_finish_cached_array_orders() {
+        // Covers `cached_array_write_order_decides` (both orders).
+        let base = cached_pair();
+        let range = CellRange::parse("H2:I3").unwrap();
+        check(
+            &base,
+            |wb| {
+                wb.worksheet_by_index(0).unwrap().cell_mut(0, 25).unwrap().set_number(1.0).unwrap();
+                wb.worksheet_by_index(0).unwrap().cell_mut(1, 7).unwrap()
+                    .set_array_formula_with_result("Z1+2", range, false, CellValue::Number(3.0)).unwrap();
+            },
+            &[(0, at("Z1")), (0, at("H2"))],
+            &[],
+            &[(0, at("Z1"), 1), (0, at("H2"), 2)],
+            &[(0, at("H2"))],
+            true,
+        );
+        check(
+            &base,
+            |wb| {
+                wb.worksheet_by_index(0).unwrap().cell_mut(1, 7).unwrap()
+                    .set_array_formula_with_result("Z1+2", range, false, CellValue::Number(3.0)).unwrap();
+                wb.worksheet_by_index(0).unwrap().cell_mut(0, 25).unwrap().set_number(1.0).unwrap();
+            },
+            &[(0, at("H2")), (0, at("Z1"))],
+            &[],
+            &[(0, at("H2"), 1), (0, at("Z1"), 2)],
+            &[(0, at("H2"))],
+            true,
+        );
+    }
+
+    /// `A1 = 1`, `B1 = A1*2`, `C1 = B1*3`, each formula holding its cache.
+    fn transitive_chain() -> Vec<u8> {
+        let mut wb = Workbook::new().unwrap();
+        wb.set_calc_policy(CalcPolicy::Deferred);
+        let mut ws = wb.worksheet_by_index(0).unwrap();
+        ws.cell_mut(0, 0).unwrap().set_number(1.0).unwrap();
+        ws.cell_mut(0, 1).unwrap().set_formula_with_result("A1*2", CellValue::Number(2.0)).unwrap();
+        ws.cell_mut(0, 2).unwrap().set_formula_with_result("B1*3", CellValue::Number(6.0)).unwrap();
+        wb.to_bytes().unwrap()
+    }
+
+    /// `Sheet1!A1 = 1`, `Sheet2!A1 = Sheet1!A1*2` holding a cached `2`.
+    fn cross_sheet() -> Vec<u8> {
+        let mut wb = Workbook::new().unwrap();
+        wb.set_calc_policy(CalcPolicy::Deferred);
+        wb.add_sheet("S2", 1).unwrap();
+        wb.worksheet_by_index(0).unwrap().cell_mut(0, 0).unwrap().set_number(1.0).unwrap();
+        wb.worksheet_by_index(1).unwrap().cell_mut(0, 0).unwrap()
+            .set_formula_with_result("Sheet1!A1*2", CellValue::Number(2.0)).unwrap();
+        wb.to_bytes().unwrap()
+    }
+
+    /// `A1 = 1`, `B1 = A1*2` cached, `C1 = INDIRECT("A1")+1` cached
+    /// (`INDIRECT` with text is `Everything`).
+    fn indirect_book() -> Vec<u8> {
+        let mut wb = Workbook::new().unwrap();
+        wb.set_calc_policy(CalcPolicy::Deferred);
+        let mut ws = wb.worksheet_by_index(0).unwrap();
+        ws.cell_mut(0, 0).unwrap().set_number(1.0).unwrap();
+        ws.cell_mut(0, 1).unwrap().set_formula_with_result("A1*2", CellValue::Number(2.0)).unwrap();
+        ws.cell_mut(0, 2).unwrap()
+            .set_formula_with_result("INDIRECT(\"A1\")+1", CellValue::Number(2.0)).unwrap();
+        wb.to_bytes().unwrap()
+    }
+
+    /// Rewrites one part of a package: replaces `needle` by `replacement`
+    /// (exactly once), re-zips, returns the bytes.
+    fn rewrite_part(bytes: &[u8], part: &str, needle: &str, replacement: &str) -> Vec<u8> {
+        let mut rows: Vec<(String, Vec<u8>)> = Vec::new();
+        {
+            let mut zip = zip::ZipArchive::new(std::io::Cursor::new(bytes)).unwrap();
+            let names: Vec<String> = zip.file_names().map(|n| n.expect("name").into_owned()).collect();
+            for name in names {
+                let mut buf = Vec::new();
+                std::io::Read::read_to_end(&mut zip.by_name(&name).unwrap(), &mut buf).unwrap();
+                rows.push((name, buf));
+            }
+        }
+        let entry = rows.iter_mut().find(|(n, _)| n == part).unwrap();
+        let xml = String::from_utf8(entry.1.clone()).unwrap();
+        assert_eq!(xml.matches(needle).count(), 1, "needle {needle:?} not unique in {part}");
+        entry.1 = xml.replacen(needle, replacement, 1).into_bytes();
+        let mut out = std::io::Cursor::new(Vec::new());
+        {
+            let mut zip = zip::ZipWriter::new(&mut out);
+            for (name, buf) in &rows {
+                zip.start_file(name, zip::write::SimpleFileOptions::default()).unwrap();
+                std::io::Write::write_all(&mut zip, buf).unwrap();
+            }
+            zip.finish().unwrap();
+        }
+        out.into_inner()
+    }
+
+    #[test]
+    fn pending_transitive_chain() {
+        let base = transitive_chain();
+        let pending = check(
+            &base,
+            |wb| {
+                wb.worksheet_by_index(0).unwrap().cell_mut(0, 0).unwrap().set_number(5.0).unwrap();
+            },
+            &[(0, at("A1"))],
+            &[],
+            &[(0, at("A1"), 1)],
+            &[],
+            false,
+        );
+        assert_eq!(pending, HashSet::from([(0, at("B1")), (0, at("C1"))]));
+    }
+
+    #[test]
+    fn pending_cross_sheet() {
+        let base = cross_sheet();
+        let pending = check(
+            &base,
+            |wb| {
+                wb.worksheet_by_index(0).unwrap().cell_mut(0, 0).unwrap().set_number(5.0).unwrap();
+            },
+            &[(0, at("A1"))],
+            &[],
+            &[(0, at("A1"), 1)],
+            &[],
+            false,
+        );
+        assert_eq!(pending, HashSet::from([(1, at("A1"))]));
+    }
+
+    #[test]
+    fn pending_everything_indirect() {
+        // An unrelated input still strips the `INDIRECT` formula, and keeps
+        // the ordinary dependent.
+        let base = indirect_book();
+        let pending = check(
+            &base,
+            |wb| {
+                wb.worksheet_by_index(0).unwrap().cell_mut(8, 25).unwrap().set_number(5.0).unwrap();
+            },
+            &[(0, at("Z9"))],
+            &[],
+            &[(0, at("Z9"), 1)],
+            &[],
+            false,
+        );
+        assert_eq!(pending, HashSet::from([(0, at("C1"))]));
+    }
+
+    #[test]
+    fn pending_everything_ca() {
+        // `f/@ca` (volatile) is `Everything`: an unrelated input strips it.
+        let base = rewrite_part(&cached_pair(), "xl/worksheets/sheet1.xml", "<f>A1*2</f>", "<f ca=\"1\">A1*2</f>");
+        let pending = check(
+            &base,
+            |wb| {
+                wb.worksheet_by_index(0).unwrap().cell_mut(8, 25).unwrap().set_number(5.0).unwrap();
+            },
+            &[(0, at("Z9"))],
+            &[],
+            &[(0, at("Z9"), 1)],
+            &[],
+            false,
+        );
+        assert_eq!(pending, HashSet::from([(0, at("B1"))]));
+    }
+
+    #[test]
+    fn pending_style_seed_unrelated_sensitive() {
+        // A style seed on an unrelated cell strips only the `Everything`
+        // formula of a sensitive book.
+        let base = sensitive_pair();
+        let format = Format::new().set_num_format("0.00");
+        let pending = check(
+            &base,
+            |wb| {
+                wb.worksheet_by_index(0).unwrap().cell_mut(8, 25).unwrap().set_format(&format).unwrap();
+            },
+            &[],
+            &[(0, at("Z9"), 1)],
+            &[],
+            &[],
+            false,
+        );
+        assert_eq!(pending, HashSet::from([(0, at("C1"))]));
+    }
+
+    /// `cached_pair` plus `S2!B1 = Sheet1!A1*2` (cached) and `S2!A2 = 5`,
+    /// with the first two `<row>` blocks of `sheet2.xml` swapped, so the
+    /// strip validity refuses there (as in
+    /// `deferred_write_refuses_like_sequential`).
+    fn scrambled_cross_sheet() -> Vec<u8> {
+        let mut base = Workbook::from_bytes(cached_pair()).unwrap();
+        base.add_sheet("S2", 1).unwrap();
+        base.worksheet_by_index(1).unwrap().cell_mut(0, 1).unwrap()
+            .set_formula_with_result("Sheet1!A1*2", CellValue::Number(2.0)).unwrap();
+        base.worksheet_by_index(1).unwrap().cell_mut(1, 0).unwrap().set_number(5.0).unwrap();
+        let bytes = base.to_bytes().unwrap();
+        let mut rows: Vec<(String, Vec<u8>)> = Vec::new();
+        {
+            let mut zip = zip::ZipArchive::new(std::io::Cursor::new(&bytes)).unwrap();
+            let names: Vec<String> = zip.file_names().map(|n| n.expect("name").into_owned()).collect();
+            for name in names {
+                let mut buf = Vec::new();
+                std::io::Read::read_to_end(&mut zip.by_name(&name).unwrap(), &mut buf).unwrap();
+                rows.push((name, buf));
+            }
+        }
+        let sheet = rows.iter_mut().find(|(n, _)| n == "xl/worksheets/sheet2.xml").unwrap();
+        let xml = String::from_utf8(sheet.1.clone()).unwrap();
+        let first = xml.find("<row ").expect("row 1");
+        let second = xml[first + 5..].find("<row ").expect("row 2") + first + 5;
+        let end1 = xml[first..].find("</row>").expect("end 1") + first + "</row>".len();
+        let end2 = xml[second..].find("</row>").expect("end 2") + second + "</row>".len();
+        let mut swapped = String::with_capacity(xml.len());
+        swapped.push_str(&xml[..first]);
+        swapped.push_str(&xml[second..end2]);
+        swapped.push_str(&xml[end1..second]);
+        swapped.push_str(&xml[first..end1]);
+        swapped.push_str(&xml[end2..]);
+        sheet.1 = swapped.into_bytes();
+        let mut out = std::io::Cursor::new(Vec::new());
+        {
+            let mut zip = zip::ZipWriter::new(&mut out);
+            for (name, buf) in &rows {
+                zip.start_file(name, zip::write::SimpleFileOptions::default()).unwrap();
+                std::io::Write::write_all(&mut zip, buf).unwrap();
+            }
+            zip.finish().unwrap();
+        }
+        out.into_inner()
+    }
+
+    #[test]
+    fn pending_and_would_err_byte_identical() {
+        // The probes' only `Err` is the strip validity; it changes nothing.
+        let bytes = scrambled_cross_sheet();
+        let seeds = [(0, at("A1"))];
+        let written = [(0, at("A1"), 1)];
+        let inputs = CalcInputs::new(&seeds, &[], &written, &[]);
+        let mut wb = Workbook::from_bytes(bytes.clone()).unwrap();
+        wb.set_calc_policy(CalcPolicy::Deferred);
+        assert!(wb.pending_strips(&inputs).is_err());
+        assert_eq!(wb.to_bytes().unwrap(), bytes);
+        assert_clean(&wb);
+
+        let mut wb = Workbook::from_bytes(bytes.clone()).unwrap();
+        wb.set_calc_policy(CalcPolicy::Deferred);
+        assert!(wb.would_strip(&inputs, 1, at("B1")).is_err());
+        assert_eq!(wb.to_bytes().unwrap(), bytes);
+        assert_clean(&wb);
+
+        let mut wb = Workbook::from_bytes(bytes.clone()).unwrap();
+        wb.set_calc_policy(CalcPolicy::Deferred);
+        assert!(!wb.would_strip(&inputs, 0, at("A1")).unwrap());
+        assert_eq!(wb.to_bytes().unwrap(), bytes);
     }
 }

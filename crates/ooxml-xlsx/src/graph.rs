@@ -41,6 +41,36 @@ fn rect_of(sheet: usize, r: CellRange) -> Rect {
     Rect { sheet, r1: r.first.row, c1: r.first.col, r2: r.last.row, c2: r.last.col }
 }
 
+/// The result rects of a dependent anchor, as recorded for stripping: the
+/// array/data-table range plus, for a dynamic (or `#SPILL!`-cached) anchor,
+/// its own range. The forward walk ([`mark`](mark())) and the per-cell
+/// `would_strip` share this; the walk additionally queues the spill area
+/// ([`spill_queue_rect`]), which is never stripped.
+pub(crate) fn anchor_result_rects(c: &FCell) -> Vec<Rect> {
+    let mut out = Vec::new();
+    if let Some(r) = c.result_range() {
+        out.push(rect_of(c.sheet, r));
+    }
+    if (c.dynamic || c.spill_error) && let Some(r) = c.range {
+        out.push(rect_of(c.sheet, r));
+    }
+    out
+}
+
+/// The potential spill area a dynamic (or `#SPILL!`-cached) anchor makes
+/// stale, to the sheet's end (R2-M1 (1)): queued by the forward walk so
+/// that readers of a future spill are dependents, and consulted by the
+/// per-cell `would_strip` for the same readers.
+pub(crate) fn spill_queue_rect(c: &FCell) -> Option<Rect> {
+    (c.dynamic || c.spill_error).then_some(Rect {
+        sheet: c.sheet,
+        r1: c.at.row,
+        c1: c.at.col,
+        r2: MAX_ROWS - 1,
+        c2: MAX_COLS - 1,
+    })
+}
+
 /// Precedents of one formula cell (§2.3: `ca`, data tables and `#SPILL!`
 /// give `Everything`; shared members are their master's tree translated).
 pub(crate) fn precedents_of(
@@ -169,16 +199,14 @@ fn mark(census: &Census, fid: usize, seen: &mut [bool], out: &mut Dependents, qu
     seen[fid] = true;
     out.formulas.push(fid);
     queue.push(Rect::cell(c.sheet, c.at.row, c.at.col));
-    if let Some(r) = c.result_range() {
-        let r = rect_of(c.sheet, r);
+    for r in anchor_result_rects(c) {
         out.results.push((fid, r));
-        queue.push(r);
     }
-    if c.dynamic || c.spill_error {
-        // R2-M1 (1): the potential spill area, to the sheet's end.
-        if let Some(r) = c.range {
-            out.results.push((fid, rect_of(c.sheet, r)));
-        }
-        queue.push(Rect { sheet: c.sheet, r1: c.at.row, c1: c.at.col, r2: MAX_ROWS - 1, c2: MAX_COLS - 1 });
+    if let Some(r) = c.result_range() {
+        queue.push(rect_of(c.sheet, r));
+    }
+    // R2-M1 (1): the potential spill area, to the sheet's end.
+    if let Some(r) = spill_queue_rect(c) {
+        queue.push(r);
     }
 }

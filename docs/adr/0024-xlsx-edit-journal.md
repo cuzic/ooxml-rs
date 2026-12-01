@@ -439,6 +439,7 @@ moved revision 7's §4.2 `start`, §4.4, §7, §7.1, §7.2 and the Commit-time p
   `written` are exactly the content-changed seeds: a cell restored to the
   Base is dropped from `written` (or the flag would miss it), as is any
   style-only write.
+- **C3b: `Workbook::style_sensitive()` is public** (J1's View seeds style writes by append-time sensitivity).
 - **J1 open question (PR #178 round 2, B1).** R2 restores a formula whose
   state equals its snapshot's (§4.4; the cache is not compared), dropping a
   supplied cache (`set_number` then `set_formula_with_result` with the same
