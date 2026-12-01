@@ -519,6 +519,7 @@ pub struct XlsxSparseCells {
     formulas: Vec<JsValue>,
     shared_strings: Vec<u32>,
     extent: Vec<u32>,
+    row_bounds: Vec<u32>,
 }
 
 #[wasm_bindgen]
@@ -529,6 +530,12 @@ impl XlsxSparseCells {
     /// cells), or only from the projected cells when the dimension is ignored.
     pub fn take_extent(&mut self) -> Vec<u32> {
         std::mem::take(&mut self.extent)
+    }
+
+    /// The zero-based first and last explicit worksheet rows within the row
+    /// limit, or empty when there are no rows or the dimension is ignored.
+    pub fn take_row_bounds(&mut self) -> Vec<u32> {
+        std::mem::take(&mut self.row_bounds)
     }
 
     pub fn take_coordinates(&mut self) -> Vec<u32> {
@@ -3489,14 +3496,17 @@ impl XlsxDocument {
                 }
             }
         }
+        if !ignore_dimension {
+            let mut rows = sheet.row_numbers().map_err(js_error)?.take_while(|&row| row <= end);
+            if let Some(first) = rows.next() {
+                let last = rows.last().unwrap_or(first);
+                entries.row_bounds = vec![first - 1, last - 1];
+            }
+        }
         if let Some(mut range) = extent {
-            if !ignore_dimension {
-                // Every `row` element read counts, as the stored row span.
-                let mut rows = sheet.row_numbers().map_err(js_error)?.take_while(|&row| row <= end);
-                if let Some(top) = rows.next() {
-                    range.first.row = range.first.row.min(top - 1);
-                    range.last.row = range.last.row.max(rows.last().unwrap_or(top) - 1);
-                }
+            if let [first, last] = entries.row_bounds.as_slice() {
+                range.first.row = range.first.row.min(*first);
+                range.last.row = range.last.row.max(*last);
             }
             entries.extent = vec![range.first.row, range.first.col, range.last.row, range.last.col];
         }
