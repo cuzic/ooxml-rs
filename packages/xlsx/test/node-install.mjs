@@ -462,7 +462,10 @@ try {
   emptyBook.calcProperties.fullCalcOnLoad = true;
   const emptyWriter = new stream.xlsx.WorkbookWriter({ creator: 'Empty author', zip: { store: true } });
   await emptyWriter.commit();
-  for (const bytes of [await emptyBook.xlsx.writeBuffer({ zip: { compression: 'STORE' } }), emptyWriter.stream.read()]) {
+  const emptyStreamBytes = emptyWriter.stream.read();
+  assert.ok(Buffer.isBuffer(emptyStreamBytes));
+  assert.equal(emptyWriter.stream.read(), null);
+  for (const bytes of [await emptyBook.xlsx.writeBuffer({ zip: { compression: 'STORE' } }), emptyStreamBytes]) {
     const emptyReader = new stream.xlsx.WorkbookReader(Readable.from([bytes]));
     const streamedSheets = [];
     for await (const sheet of emptyReader) streamedSheets.push(sheet);
@@ -481,6 +484,67 @@ try {
       archive.free();
     }
   }
+
+  {
+    // The default writer stream drains all remaining ZIP bytes in one
+    // unsized read after commit, even for a multi-chunk STORE archive.
+    const rowText = 'uncompressed row '.repeat(1024);
+    const makeWriter = () => {
+      const writer = new stream.xlsx.WorkbookWriter({ zip: { store: true } });
+      const sheet = writer.addWorksheet('Buffered output');
+      for (let row = 1; row <= 12; row++) sheet.addRow([rowText, row]).commit();
+      return writer;
+    };
+    const assertArchive = async (bytes) => {
+      assert.ok(Buffer.isBuffer(bytes) && bytes.length > 65536);
+      assert.equal(bytes.readUInt16LE(8), 0);
+      assert.equal(bytes.readUInt32LE(bytes.length - 22), 0x06054b50);
+      const reopened = await new Workbook().xlsx.load(bytes);
+      const sheet = reopened.getWorksheet('Buffered output');
+      assert.equal(sheet.getCell('A1').value, rowText);
+      assert.equal(sheet.getCell('A12').value, rowText);
+      assert.equal(sheet.getCell('B12').value, 12);
+    };
+
+    const unsized = makeWriter();
+    await unsized.commit();
+    await assertArchive(unsized.stream.read());
+    assert.equal(unsized.stream.read(), null);
+
+    const sized = makeWriter();
+    await sized.commit();
+    const prefix = sized.stream.read(37);
+    assert.equal(prefix.length, 37);
+    const remainder = sized.stream.read();
+    assert.ok(Buffer.isBuffer(remainder));
+    await assertArchive(Buffer.concat([prefix, remainder]));
+    assert.equal(sized.stream.read(), null);
+
+    const encoded = makeWriter();
+    encoded.stream.setEncoding('latin1');
+    await encoded.commit();
+    const text = encoded.stream.read();
+    assert.equal(typeof text, 'string');
+    await assertArchive(Buffer.from(text, 'latin1'));
+    assert.equal(encoded.stream.read(), null);
+
+    const piped = makeWriter();
+    const chunks = [];
+    let committed = false;
+    let receivedBeforeCommit = false;
+    const transfer = pipeline(piped.stream, new Writable({
+      write(chunk, _encoding, callback) {
+        chunks.push(chunk);
+        if (!committed) receivedBeforeCommit = true;
+        callback();
+      },
+    }));
+    await Promise.all([transfer, piped.commit().then(() => { committed = true; })]);
+    assert.ok(receivedBeforeCommit);
+    assert.ok(chunks.length > 1);
+    await assertArchive(Buffer.concat(chunks));
+  }
+
   const emptyWithoutStrings = await emptyBook.xlsx.writeBuffer({ useStyles: false, useSharedStrings: false });
   const emptyWithoutStringsArchive = new XlsxZipReader(emptyWithoutStrings.length,
     (offset, length) => emptyWithoutStrings.subarray(offset, offset + length));

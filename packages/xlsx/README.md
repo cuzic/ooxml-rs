@@ -24,6 +24,11 @@ In Node.js it also exposes `ModelContainer` and `stream`.
 In Node.js, ExcelJS exposes `workbook.xlsx.readFile` and `writeFile`.
 The `read` and `write` methods accept Node.js streams as well as Web
 Streams. The Node.js `writeBuffer` returns a `Buffer`.
+With the default in-memory `WorkbookWriter` stream, one unsized, non-flowing
+`writer.stream.read()` after `await writer.commit()` returns all unread
+XLSX bytes. A sized read still uses the Node stream's normal behavior.
+Caller-supplied streams and filename output keep their own delivery
+behavior.
 The Node.js entry also exposes `workbook.csv` for stream and file
 reads, stream and file writes, and buffer output. In browsers,
 `workbook.csv.read` accepts a Web ReadableStream of bytes,
