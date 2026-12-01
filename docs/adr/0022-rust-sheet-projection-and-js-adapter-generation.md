@@ -224,6 +224,13 @@ keeps the existing link metadata, single-cell link handling, displayed
 range and edit bounds. SheetJS CE 0.20.3 can expand outside the approved
 bounds and expose additional external-link fields.
 
+Worksheets with a declared dimension use the same Wasm budget after
+clipping hyperlinks to the existing projection bounds and row limit.
+With `nodim`, the existing untrimmed worksheet bounds apply before the
+row limit. A declared-dimension worksheet that previously expanded more
+than 1,048,576 assignments now refuses the read with the same error.
+Coordinate order and last-link precedence are preserved within budget.
+
 The XLSX sparse projection transfers numeric row and column pairs
 alongside the cell values. JavaScript builds public addresses once and
 appends comment-only cells in the same coordinate representation.
