@@ -1,0 +1,7 @@
+# Seeds for failure cases proptest has generated in the past. It is
+# automatically read and these particular cases re-run before any
+# novel cases are generated.
+#
+# It is recommended to check this file in to source control so that
+# everyone who runs the test benefits from these saved cases.
+cc 3bc4a650a0628764774ed922e20dbb6e1f16b92bc6267f45318dd2eb0c09364f # shrinks to [Write(Ws(0), [(Dim(0, 0, 0), Formula("A1*2"))], false)]
