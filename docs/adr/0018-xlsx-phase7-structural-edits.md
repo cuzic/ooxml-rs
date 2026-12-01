@@ -1820,6 +1820,18 @@ markup). Invalid ranges return false and empty ranges succeed without dirtying
 the tree. The fuzz oracle compares the bulk operation with descending
 `remove_at` calls.
 
+### P7b implementation note — pivot cache source ranges
+
+Grid inserts and deletes apply §3.6.5 to L50 through the existing object
+planner and RegistryPlan. A local worksheet source's ref moves only when
+the same cells all translate by the same distance. An insertion inside the
+ref or a deletion intersecting it refuses with `StructureBlocked`, including
+where sticky boundaries would hide the change to the records' source.
+The attribute writer may normalize the edited ref's quote delimiters.
+The rest of the definition, the cache records and pivot table parts retain
+their bytes. Sources identified by a name or relationship keep the prior guard. Pivot table locations
+on the edited worksheet retain their L52 guard.
+
 ### P7a implementation note — worksheet grid edits
 
 The four worksheet methods use zero-based coordinates and return a

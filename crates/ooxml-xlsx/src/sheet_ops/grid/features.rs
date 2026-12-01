@@ -105,6 +105,7 @@ elements! {
     XmSqref: NS_XM, "sqref";
     TableFormula: crate::SML_NS, "calculatedColumnFormula";
     TotalsFormula: crate::SML_NS, "totalsRowFormula";
+    PivotWorksheetSource: crate::SML_NS, "worksheetSource";
 }
 
 fn apply_update<E: ElementSpec>(mut lens: LensMut<'_, E>, edit: &Update) -> Result<()> {
@@ -214,6 +215,61 @@ impl Planner<'_, '_> {
         Ok(())
     }
 
+    fn pivot_source(
+        &mut self,
+        node: &RawNode,
+        path: &[usize],
+        names: &[(String, String)],
+    ) -> Result<()> {
+        if (self.kind != PartKind::PivotCache && self.sheet != Some(self.ctx.edited))
+            || node
+                .attr(sml::WorksheetSource::ATTR_SHEET)
+                .and_then(|sheet| self.ctx.sheet(sheet))
+                != Some(self.ctx.edited)
+        {
+            return Ok(());
+        }
+        let Some(before) = node.attr(sml::WorksheetSource::ATTR_REF) else {
+            return Ok(());
+        };
+        let band = self.ctx.band;
+        let range = CellRange::parse(before)?;
+        let place = "worksheetSource";
+        if band.index(range.last) < band.at {
+            return Ok(());
+        }
+        if locations::find(self.kind, names, Some("ref"), None).is_none_or(|row| row.id != 50)
+            || node.attr(sml::WorksheetSource::ATTR_NAME).is_some()
+            || node.attr(sml::WorksheetSource::ATTR_R_ID).is_some()
+        {
+            return band.blocked(range, self.part, place);
+        }
+
+        let first_movable = match band.shift {
+            Shift::Insert { .. } => band.at,
+            Shift::Delete { .. } => band.at + band.count,
+        };
+        if band.index(range.first) < first_movable {
+            return Err(self.blocked(place));
+        }
+
+        let expected = CellRange {
+            first: band.cell(range.first)?.ok_or_else(|| self.blocked(place))?,
+            last: band.cell(range.last)?.ok_or_else(|| self.blocked(place))?,
+        };
+        let Rewrite::New(after) = rewrite_range(before, band.axis, band.shift)
+            .map_err(|error| rewrite_error(error, self.part, place))?
+        else {
+            return Err(self.blocked(place));
+        };
+        // In particular, a sticky endpoint may leave the recorded source
+        // covering a different set even when the start moves.
+        if CellRange::parse(&after)? != expected {
+            return Err(self.blocked(place));
+        }
+        self.add(node, path, Some("ref"), before, after)
+    }
+
     fn scan<'n>(
         &mut self,
         node: &'n RawNode,
@@ -227,6 +283,9 @@ impl Planner<'_, '_> {
             return Ok(false);
         }
         names.push((ns.into(), local.into()));
+        if local == "worksheetSource" {
+            self.pivot_source(node, path, names)?;
+        }
         if node.is(tag("ext")) {
             site.extension = node.attr(attr("uri"));
         }
@@ -912,14 +971,18 @@ pub(super) fn objects(
             .content_type(&name)
             .unwrap_or_default()
             .to_ascii_lowercase();
-        let kind = locations::additional_part(&content_type);
+        let pivot_cache = content_type.ends_with("pivotcachedefinition+xml");
+        let kind = if pivot_cache {
+            PartKind::PivotCache
+        } else {
+            locations::additional_part(&content_type)
+        };
         let owner = ownership.get(&name).copied();
         let own = owner == Some(ctx.edited);
         let local_object = content_type.ends_with("comments+xml")
             || content_type.ends_with("threadedcomments+xml")
             || content_type.ends_with("pivottable+xml")
             || content_type.ends_with("tablesinglecells+xml");
-        let pivot_cache = content_type.ends_with("pivotcachedefinition+xml");
         let chart = content_type.ends_with("chart+xml");
         if !(own && local_object
             || pivot_cache
@@ -960,7 +1023,7 @@ pub(super) fn objects(
             }
         };
         let object_kind = if chart { PartKind::Chart } else { kind };
-        if own || pivot_cache {
+        if own {
             check_object(doc.root(), own, ctx, &name)?;
         }
         let mut planner = Planner {
@@ -1013,11 +1076,8 @@ pub(super) fn objects(
 fn check_object(node: &RawNode, own: bool, ctx: &FormulaContext<'_>, part: &str) -> Result<()> {
     let local = node.name().local();
     let band = ctx.band;
-    if ((own && matches!(local, "comment" | "threadedComment" | "location"))
-        || (local == "worksheetSource"
-            && node
-                .attr(attr("sheet"))
-                .is_some_and(|sheet| ctx.sheet(sheet) == Some(ctx.edited))))
+    if own
+        && matches!(local, "comment" | "threadedComment" | "location")
         && let Some(reference) = node.attr(attr("ref"))
     {
         band.blocked(CellRange::parse(reference)?, part, local)?;
