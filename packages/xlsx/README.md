@@ -235,9 +235,15 @@ exposes stored cells outside an undersized dimension. The existing edit
 bounds still apply to the newly visible cells. Dates outside those bounds
 retain their stored representation when a write specifies `cellDates`.
 On sheets without a usable dimension, single-cell links expose blank
-cells. SheetJS CE 0.20.3 also materializes blank cells across multi-cell
-links. The adapter exposes those links on existing cells without
-allocating new cells for the range.
+cells. Multi-cell links add blank cells only inside the display range
+before link expansion and within `sheetRows`, including with `nodim`.
+The adapter keeps `!ref` and the edit bounds. SheetJS CE 0.20.3 can
+expose link stubs outside these bounds. The adapter keeps its existing
+external-link metadata fields and decodes XML entities in attributes
+where the reference can expose their XML spelling.
+The XLSX hyperlink range projection refuses reads over 1,048,576
+assignments per sheet after clipping. The budget includes overlapping
+assignments and applies to declared dimensions and `nodim`.
 The adapter counts explicit
 rows when inferring the range, including leading self-closing rows that
 SheetJS CE 0.20.3 can skip. ExcelJS 4.4.0 keeps old cell objects readable

@@ -29,6 +29,12 @@ pub enum Part {
     /// The edited worksheet's `.rels` part (paths from `Relationships`);
     /// the part may appear when a row allows creating in it.
     SheetRels,
+    /// Every worksheet part (not their `.rels`); for an output that edits
+    /// several sheets (ADR-0024 oracle 4).
+    AnySheet,
+    /// This part, by name (`xl/sharedStrings.xml`, `xl/styles.xml`). Its
+    /// path `""` is the root element.
+    Named(&'static str),
 }
 
 /// What may change at a path.
@@ -50,6 +56,12 @@ pub enum Kind {
     /// The `sheetData/row/c` elements at the cells given to the oracle may
     /// change (a composed Phase1 cell write or strip).
     Cells,
+    /// The cells named `~A1` in the list may lose their cached result (`v`,
+    /// `is`, `t`); nothing else of them may change (ADR-0024 R3's strips).
+    StripCells,
+    /// The start and end tags of the rows named `#5` in the list may change
+    /// (their children are judged by the other rows).
+    RowTags,
 }
 
 /// A value an [`Allowed::only`] selector compares an attribute with.
@@ -95,6 +107,9 @@ impl Allowed {
 }
 
 fn at_path<'n>(root: &'n RawNode, path: &str) -> Vec<&'n RawNode> {
+    if path.is_empty() {
+        return vec![root];
+    }
     let mut cur = vec![root];
     for seg in path.split('/') {
         cur = cur.iter().flat_map(|n| n.elements().filter(|e| e.name().local() == seg)).collect();
@@ -205,6 +220,39 @@ fn find_attr(tag: &str, name: &str) -> Option<usize> {
     None
 }
 
+/// The `~` cells of `doc` (by `r`): their text and whether they hold a cached result.
+fn strip_cells(doc: &XmlDocument, src: &str, rows: &[Allowed], cells: &[String], this_sheet: Option<&str>) -> BTreeMap<String, (String, bool)> {
+    let mut out = BTreeMap::new();
+    for r in rows.iter().filter(|r| matches!(r.kind, Kind::StripCells)) {
+        for n in selected(doc.root(), r, this_sheet) {
+            for c in n.elements().flat_map(|row| row.elements().filter(|e| e.name().local() == "c").collect::<Vec<_>>()) {
+                if let Some(v) = c.attr(ooxml_core::QName::new("", "r"))
+                    && cells.iter().any(|x| x.strip_prefix('~') == Some(v))
+                {
+                    let cached = c.elements().any(|e| matches!(e.name().local(), "v" | "is"));
+                    out.insert(v.to_owned(), (src[whole(c)].to_owned(), cached));
+                }
+            }
+        }
+    }
+    out
+}
+
+/// A cell's text without its cached result: no `v` or `is` child, no `t`.
+fn strip_cache(src: &str, c: &RawNode) -> String {
+    let outer = whole(c);
+    let open = open_tag(c);
+    let mut text = src[outer.clone()].to_owned();
+    let mut kids: Vec<Range<usize>> = c.elements().filter(|e| matches!(e.name().local(), "v" | "is")).map(whole).collect();
+    kids.sort_by_key(|r| std::cmp::Reverse(r.start));
+    for k in kids {
+        text.replace_range(k.start - outer.start..k.end - outer.start, "");
+    }
+    let tag_len = open.end - open.start;
+    let tag = strip_attrs(&text[..tag_len], &["t"]);
+    format!("{tag}{}", &text[tag_len..])
+}
+
 /// The residue of one part's text under the allowed changes; also checks
 /// the Create/Remove multiset rules.
 fn judge(input: &str, output: &str, rows: &[Allowed], cells: &[String], this_sheet: Option<&str>) -> Result<(String, String), String> {
@@ -245,8 +293,38 @@ fn judge(input: &str, output: &str, rows: &[Allowed], cells: &[String], this_she
                             }
                         }
                     }
+                    Kind::StripCells => {
+                        for row in n.elements().filter(|e| e.name().local() == "row") {
+                            for c in row.elements().filter(|e| e.name().local() == "c") {
+                                if c.attr(ooxml_core::QName::new("", "r")).is_some_and(|v| cells.iter().any(|x| x.strip_prefix('~') == Some(v))) {
+                                    norm.push((whole(c), strip_cache(src, c)));
+                                }
+                            }
+                        }
+                    }
+                    Kind::RowTags => {
+                        for row in n.elements().filter(|e| e.name().local() == "row") {
+                            if row.attr(ooxml_core::QName::new("", "r")).is_some_and(|v| cells.iter().any(|x| x.strip_prefix('#') == Some(v))) {
+                                cut.push(open_tag(row));
+                                if let Some(c) = close_tag(row) {
+                                    cut.push(c);
+                                }
+                            }
+                        }
+                    }
                 }
             }
+        }
+    }
+    // StripCells: a cell either stays as it is or loses its cached result
+    // (never gains one, never gets another)
+    let (si, so) = (strip_cells(&din, input, rows, cells, this_sheet), strip_cells(&dout, output, rows, cells, this_sheet));
+    for (r, (text_out, cached_out)) in &so {
+        if let Some((text_in, _)) = si.get(r)
+            && text_in != text_out
+            && *cached_out
+        {
+            return Err(format!("cell {r} changed but still holds a cached result (only a strip is allowed): {text_in} -> {text_out}"));
         }
     }
     // Create / Remove: compare the elements' texts as multisets. An
@@ -386,7 +464,7 @@ fn subtree_key(doc: &XmlDocument, src: &str, n: &RawNode, path: &str, rows: &[Al
 }
 
 /// Checks `output` against `input` under `rows`. `sheet_part` is the edited
-/// worksheet; `cells` the cells a `Kind::Cells` row allows (A1 refs).
+/// worksheet; `cells` the cells a `Kind::Cells` row allows (A1 refs; `part!A1` limits one to a part, `~A1` strips, `#5` rows).
 pub fn check(input: &[u8], output: &[u8], sheet_part: &str, rows: &[Allowed], cells: &[String]) -> Result<(), String> {
     let wb_part = "xl/workbook.xml";
     let names_in: Vec<String> = entries(input).into_iter().map(|e| e.0).collect();
@@ -439,6 +517,8 @@ pub fn check(input: &[u8], output: &[u8], sheet_part: &str, rows: &[Allowed], ce
                 Part::Workbook => n == wb_part,
                 Part::OtherSheetCells => n.starts_with("xl/worksheets/") && !n.contains("/_rels/") && !n.eq_ignore_ascii_case(sheet_part) && r.path == "sheetData",
                 Part::CalcChainRemoval => false,
+                Part::AnySheet => n.starts_with("xl/worksheets/") && !n.contains("/_rels/"),
+                Part::Named(p) => n == p,
             })
             .collect();
         // a created sheet .rels part may be registered by core's content-type
@@ -465,7 +545,15 @@ pub fn check(input: &[u8], output: &[u8], sheet_part: &str, rows: &[Allowed], ce
         }
         let rows_here = if rows_here.is_empty() { vec![Allowed { part: Part::OtherSheetCells, path: "sheetData", kind: Kind::Cells, only: &[] }] } else { rows_here };
         let this_sheet = local_sheet_id(output, sheet_part);
-        let (ra, rb) = judge(&String::from_utf8_lossy(&a), &String::from_utf8_lossy(&b), &rows_here, cells, this_sheet.as_deref())?;
+        // an entry `P!X` (X may start with `~` or `#`) names a cell or row of part `P` only
+        let cells_here: Vec<String> = cells
+            .iter()
+            .filter_map(|c| match c.split_once('!') {
+                Some((p, x)) => p.eq_ignore_ascii_case(n).then(|| x.to_owned()),
+                None => Some(c.clone()),
+            })
+            .collect();
+        let (ra, rb) = judge(&String::from_utf8_lossy(&a), &String::from_utf8_lossy(&b), &rows_here, &cells_here, this_sheet.as_deref())?;
         if ra != rb {
             let at = ra.bytes().zip(rb.bytes()).position(|(x, y)| x != y).unwrap_or(ra.len().min(rb.len()));
             let lo = at.saturating_sub(60);
