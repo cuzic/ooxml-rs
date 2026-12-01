@@ -215,6 +215,18 @@ impl FormulaContext<'_> {
         part: &str,
         location: &str,
     ) -> Result<Option<String>> {
+        self.rewrite_formula(text, own, name, part, location, false)
+    }
+
+    fn rewrite_formula(
+        &self,
+        text: &str,
+        own: Option<usize>,
+        name: Option<&str>,
+        part: &str,
+        location: &str,
+        preserve_target: bool,
+    ) -> Result<Option<String>> {
         let refuse = || Error::UnrewritableReference {
             part: part.into(),
             location: location.into(),
@@ -258,12 +270,13 @@ impl FormulaContext<'_> {
                 return Err(refuse());
             }
             if outcome == AreaOutcome::Deleted
-                && name.is_some_and(|n| {
-                    matches!(
-                        n,
-                        "_xlnm.Print_Area" | "_xlnm.Print_Titles" | "_xlnm._FilterDatabase"
-                    )
-                })
+                && (preserve_target
+                    || name.is_some_and(|n| {
+                        matches!(
+                            n,
+                            "_xlnm.Print_Area" | "_xlnm.Print_Titles" | "_xlnm._FilterDatabase"
+                        )
+                    }))
             {
                 return Err(Error::ReferenceDeleted {
                     part: part.into(),

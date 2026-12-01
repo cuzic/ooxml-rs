@@ -1854,3 +1854,14 @@ coordinates, six with OLE objects, two with direct controls, two with
 top-level `mc:AlternateContent`, and one with data consolidation. The
 earlier subtotal of eight for OLE, controls and AlternateContent missed
 the two direct controls that the survey counts separately.
+
+### P7b implementation note — standard chart references
+
+Grid insertion and deletion apply §3.6.4 through the existing L47 dispatch in
+every standard chart part, including charts on a different sheet. The grid
+registry plan stages only the changed formula text spans. Cache fields and
+chart markup outside those spans retain their bytes. Replacement formula text
+is XML-escaped from its decoded value. A completely deleted chart reference
+returns `ReferenceDeleted` before applying the registry plan, even if another
+token in the formula is already `#REF!`. Other P7b objects retain their
+existing behavior pending their own implementation.
