@@ -7,13 +7,16 @@ mod keys;
 mod measure;
 mod oracle1;
 pub(crate) mod poi;
+mod predicates;
 mod r2;
+mod saved;
 
-use std::collections::HashMap;
+use std::collections::{BTreeSet, HashMap};
 use std::mem::discriminant;
 
 use super::ids::{ColId, RowId};
-use super::op::{Api, CellCall, Key, OpInput, OpKind, WriteValue};
+use super::op::{Api, CellCall, Key, Op, OpInput, OpKind, WriteValue, cell_write, plan_call};
+use predicates::{Cell, SideRecord, Who};
 use super::project::{first_diff, project};
 use super::state::tree;
 use super::{CellKey, Journal, JournalError};
@@ -152,6 +155,108 @@ pub(crate) struct Pair {
     pub(crate) seq: Workbook,
     pub(crate) j: Journal,
     pub(crate) applied: Vec<OpInput>,
+    /// The Base's bytes, for the save-side predicates.
+    pub(crate) base: Vec<u8>,
+    /// What the sequential side did: the cells its calls' plans targeted.
+    pub(crate) seq_rec: SideRecord,
+}
+
+/// Is the Journal side of oracle 1's save predicates wired? **TODO(J1a)**:
+/// `Journal::save` lands in J1a; set this to `true` and make
+/// [`journal_save`] call it. Until then only the sequential side is held to
+/// the predicates ([`Pair::finish`]).
+pub(crate) const JOURNAL_SAVE_ENABLED: bool = false;
+
+/// The Journal's save output. **TODO(J1a)**: `j.save().expect("accepted => saves")`.
+#[expect(unused_variables, reason = "J1a wires Journal::save here")]
+pub(crate) fn journal_save(j: &mut Journal) -> Vec<u8> {
+    unimplemented!("J1a: call Journal::save (see JOURNAL_SAVE_ENABLED)")
+}
+
+/// The saved bytes of each side, for assertions a fixed case adds.
+pub(crate) struct Outputs {
+    pub(crate) seq: Vec<u8>,
+    /// `Some` once [`JOURNAL_SAVE_ENABLED`].
+    pub(crate) journal: Option<Vec<u8>>,
+}
+
+/// The cells the plan of `input` targets on `wb`, planned before applying
+/// (the sequential side's record; a cell a conditional op skips is not
+/// reported). Planning forgets a fresh string activation, as a refused
+/// sequential setter does, so `wb` is as before.
+fn plan_targets(wb: &mut Workbook, input: &OpInput) -> Vec<Cell> {
+    let was_active = wb.registries.strings.is_some();
+    let planned = (|| -> crate::error::Result<Vec<Cell>> {
+        // the sheet's table contexts, as `Journal::accept` does first
+        wb.worksheet_by_index(input.sheet).map(drop)?;
+        let report = match &input.kind {
+            OpKind::Cell {
+                at,
+                call: CellCall::DynamicFormula(t),
+            } => {
+                CellIndex::new(at.row, at.col)?;
+                wb.plan_dynamic_formula(input.sheet, *at, t)?.1.report(wb)?
+            }
+            OpKind::Cell { at, call } => {
+                let (op, extra) = plan_call(wb, *at, call)?;
+                wb.plan_with_headers(vec![(input.sheet, *at, op, extra)])?
+                    .1
+                    .report(wb)?
+            }
+            OpKind::WriteCells(cells) => {
+                wb.check_editable()?;
+                let mut prepared = Vec::with_capacity(cells.len());
+                for (at, v) in cells {
+                    let (op, extra) = wb.plan_write_value(*at, cell_write(v))?;
+                    prepared.push((input.sheet, *at, op, extra));
+                }
+                wb.plan_with_headers(prepared)?.1.report(wb)?
+            }
+            OpKind::Row { .. } | OpKind::Cols { .. } => Vec::new(),
+        };
+        Ok(report.iter().map(|t| (t.sheet, t.at)).collect())
+    })();
+    if !was_active {
+        wb.registries.strings = None;
+    }
+    planned.unwrap_or_default()
+}
+
+/// The Journal side's record, from its log and changed set. J0's vectors are
+/// identity, so a cell's id is its Base position.
+pub(crate) fn journal_record(j: &Journal) -> SideRecord {
+    let mut rec = SideRecord::new(Who::Journal);
+    let key = |sheet, row, col| {
+        let (RowId::Base(r), ColId::Base(c)) = (row, col) else {
+            panic!("J0 keeps identity vectors")
+        };
+        (
+            j.sheet_index_of(sheet).expect("a sheet"),
+            CellIndex { row: r - 1, col: c - 1 },
+        )
+    };
+    for l in j.log() {
+        match &l.op {
+            Op::Cell { sheet, row, col, call } => {
+                rec.targets.insert(key(*sheet, *row, *col));
+                let dynamic = l.applied && matches!(call, CellCall::DynamicFormula(_));
+                rec.dynamic_formula |= dynamic;
+                // as the sequential side counts it (see `apply_seq_recorded`)
+                rec.formula_set_changed |= dynamic;
+            }
+            Op::WriteCells { sheet, cells } => {
+                rec.targets
+                    .extend(cells.iter().map(|(r, c, _)| key(*sheet, *r, *c)));
+            }
+            Op::Row { .. } | Op::Cols { .. } => {}
+        }
+    }
+    rec.changed = j
+        .changed_cells()
+        .iter()
+        .map(|k| index_of_key(j, k))
+        .collect::<BTreeSet<_>>();
+    rec
 }
 
 impl Pair {
@@ -160,14 +265,46 @@ impl Pair {
             seq: Workbook::from_bytes(base.to_vec()).unwrap(),
             j: Journal::open(base.to_vec()).unwrap(),
             applied: Vec::new(),
+            base: base.to_vec(),
+            seq_rec: SideRecord::new(Who::Sequential),
         }
+    }
+
+    /// The sequential call, recording the cells its plan targets (kept when
+    /// the call is accepted).
+    pub(crate) fn apply_seq_recorded(&mut self, input: &OpInput) -> Result<(), Error> {
+        let targets = plan_targets(&mut self.seq, input);
+        let holds = |wb: &Workbook| -> Vec<bool> {
+            targets
+                .iter()
+                .map(|&(s, at)| wb.census.at(s, at).is_some())
+                .collect()
+        };
+        let before = holds(&self.seq);
+        let r = super::op::apply_seq(&mut self.seq, input);
+        if r.is_ok() {
+            // ADR-0003 §3.3 item 2 is per call, not net: a formula set and
+            // then removed still set `fullCalcOnLoad`
+            // (a dynamic write counts even over a formula: `plan_cell_writes`)
+            self.seq_rec.formula_set_changed |= before != holds(&self.seq)
+                || matches!(
+                    &input.kind,
+                    OpKind::Cell { call: CellCall::DynamicFormula(_), .. }
+                );
+            self.seq_rec.targets.extend(targets);
+            self.seq_rec.dynamic_formula |= matches!(
+                &input.kind,
+                OpKind::Cell { call: CellCall::DynamicFormula(_), .. }
+            );
+        }
+        r
     }
 
     /// One op on both sides, with (i), the refusal-leaves-nothing check and
     /// the write-back invariant. Returns the sequential result.
     pub(crate) fn step(&mut self, input: OpInput) -> Result<(), Error> {
         let before = state_of_journal(&self.j);
-        let rs = super::op::apply_seq(&mut self.seq, &input);
+        let rs = self.apply_seq_recorded(&input);
         let rj = self.j.append(Api::Native, input.clone());
         self.applied.push(input.clone());
         match (&rs, &rj) {
@@ -225,12 +362,44 @@ impl Pair {
         }
     }
 
-    /// P(sequential) == P(shadow).
-    pub(crate) fn finish(&self) {
+    /// [`Pair::finish`] without the save predicates, for a Base the
+    /// predicates cannot read (a dangling shared-string index).
+    pub(crate) fn finish_p_only(&self) {
         let a = project(&self.seq.to_bytes().unwrap());
         let b = project(&self.j.shadow().to_bytes().unwrap());
         if let Some(d) = first_diff(&a, &b) {
             panic!("P differs at {d}\nops: {:#?}", self.applied);
+        }
+    }
+
+    /// P(sequential) == P(shadow), then oracle 1's validity predicates (iv)
+    /// on each side's save against the Base.
+    pub(crate) fn finish(&mut self) -> Outputs {
+        let seq_out = self.seq.to_bytes().unwrap();
+        let a = project(&seq_out);
+        let b = project(&self.j.shadow().to_bytes().unwrap());
+        if let Some(d) = first_diff(&a, &b) {
+            panic!("P differs at {d}\nops: {:#?}", self.applied);
+        }
+        if let Err(e) = predicates::check_side(&self.base, &seq_out, &self.seq_rec) {
+            panic!("sequential side: {e}\nops: {:#?}", self.applied);
+        }
+        let mut journal = None;
+        if JOURNAL_SAVE_ENABLED {
+            // the record first: a save empties the log
+            let rec = journal_record(&self.j);
+            let out = journal_save(&mut self.j);
+            if let Err(e) = predicates::check_side(&self.base, &out, &rec) {
+                panic!("Journal side: {e}\nops: {:#?}", self.applied);
+            }
+            if let Err(e) = predicates::p_strip_subset(&self.base, &out, &seq_out) {
+                panic!("{e}\nops: {:#?}", self.applied);
+            }
+            journal = Some(out);
+        }
+        Outputs {
+            seq: seq_out,
+            journal,
         }
     }
 }

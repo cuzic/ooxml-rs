@@ -1,0 +1,852 @@
+//! Oracle 1's validity predicates (ADR-0024 "Test oracles" 1 (iv)): pure
+//! functions over a Base's bytes, one side's output bytes and that side's
+//! record. They are what justifies P's exclusions (the `sst`, style tables,
+//! metadata part, `dimension`, calcChain and the cached values).
+//!
+//! The sequential side is held to the "both" rows; the Journal side is held to
+//! those and to the "Journal side only" ones ([`Who`]).
+//!
+//! Scope of J1b: the op set has no structural op yet, so the structural
+//! inputs of [`SideRecord`] are empty and their clauses are exercised only by
+//! hand-built records (the unit tests below), until J2.
+
+use std::collections::{BTreeMap, BTreeSet};
+
+use ooxml_core::{Package, QName, RawNode};
+
+use crate::census::SheetKind;
+use crate::journal::project::{BaseCell, Val, base_cells};
+use crate::reference::CellIndex;
+use crate::workbook::{REL_CALC_CHAIN, REL_METADATA, REL_SHARED_STRINGS, Workbook};
+
+/// `(sheet index, cell)`: a cell's id while no structural op exists.
+pub(crate) type Cell = (usize, CellIndex);
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Who {
+    Sequential,
+    Journal,
+}
+
+/// What a side did, as the predicates need it.
+#[derive(Clone, Debug)]
+pub(crate) struct SideRecord {
+    pub(crate) side: Who,
+    /// Sequential: every cell the plan of a call it ran targets (its written
+    /// cells; a cell a conditional op skips is not one). Journal: every cell a
+    /// keyed or barrier op of the log targeted.
+    pub(crate) targets: BTreeSet<Cell>,
+    /// Journal only: its changed set (§4.4).
+    pub(crate) changed: BTreeSet<Cell>,
+    /// Sequential: some call changed the formula-cell set when it ran, even if
+    /// a later call put it back (ADR-0003 §3.3 item 2). The Journal side's is
+    /// the net change, read from the bytes.
+    pub(crate) formula_set_changed: bool,
+    /// The side's log or calls hold a `set_dynamic_formula`.
+    pub(crate) dynamic_formula: bool,
+    /// A structural op ran (none in J1).
+    pub(crate) structural_ops: bool,
+    /// J2: cells a structural op's ADR strips (by id), the structural direction.
+    pub(crate) structural_strips: BTreeSet<Cell>,
+    /// J2: a structural op met its ADR's calcChain condition.
+    pub(crate) structural_calc_chain: bool,
+    /// J2: a structural op met its ADR's `fullCalcOnLoad` condition.
+    pub(crate) structural_full_calc: bool,
+}
+
+impl SideRecord {
+    pub(crate) fn new(side: Who) -> SideRecord {
+        SideRecord {
+            side,
+            targets: BTreeSet::new(),
+            changed: BTreeSet::new(),
+            formula_set_changed: false,
+            dynamic_formula: false,
+            structural_ops: false,
+            structural_strips: BTreeSet::new(),
+            structural_calc_chain: false,
+            structural_full_calc: false,
+        }
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Reading an output
+// ---------------------------------------------------------------------------
+
+#[derive(Clone, Debug, Default)]
+struct RawCell {
+    s: Option<u32>,
+    t: Option<String>,
+    cm: Option<u32>,
+    vm: Option<u32>,
+    has_f: bool,
+    v: Option<String>,
+}
+
+#[derive(Clone, Debug, Default)]
+struct RawSheet {
+    name: String,
+    /// The `dimension` element's `ref`, and the element as a tree.
+    dim_ref: Option<String>,
+    dim_tree: Option<String>,
+    cells: BTreeMap<CellIndex, RawCell>,
+    /// Array and data-table `ref` ranges.
+    result_ranges: Vec<(CellIndex, CellIndex)>,
+    row_s: Vec<u32>,
+    col_style: Vec<u32>,
+    dxf_ids: Vec<u32>,
+}
+
+/// A parsed output.
+pub(crate) struct Doc {
+    bytes: Vec<u8>,
+    sheets: BTreeMap<usize, RawSheet>,
+    content: BTreeMap<Cell, BaseCell>,
+    sst_items: Option<usize>,
+    sst_count: Option<u64>,
+    sst_unique: Option<u64>,
+    has_styles: bool,
+    cell_xfs: usize,
+    /// `(numFmtId, fontId, fillId, borderId)` of each `cellXfs/xf`.
+    xfs: Vec<(u32, u32, u32, u32)>,
+    fonts: usize,
+    fills: usize,
+    borders: usize,
+    dxfs: usize,
+    /// Custom `numFmts` ids and every `numFmtId` read outside `numFmts`.
+    num_fmts: BTreeSet<u32>,
+    num_fmt_refs: BTreeSet<u32>,
+    /// `dxfId`-like attributes of table parts.
+    table_dxf_ids: Vec<u32>,
+    has_metadata: bool,
+    cell_meta: usize,
+    value_meta: usize,
+    calc_chain: Option<Vec<u8>>,
+    full_calc: bool,
+    manual: bool,
+}
+
+fn local<'a>(n: &'a RawNode, name: &str) -> Option<&'a RawNode> {
+    n.elements().find(|e| e.name().local() == name)
+}
+
+fn attr<'a>(n: &'a RawNode, name: &'static str) -> Option<&'a str> {
+    n.attr(QName::new("", name))
+}
+
+fn num<T: std::str::FromStr>(n: &RawNode, name: &'static str) -> Option<T> {
+    attr(n, name).and_then(|v| v.trim().parse().ok())
+}
+
+fn related(pkg: &Package, wb: &Workbook, ty: &str) -> Option<String> {
+    let rels = pkg.relationships(wb.workbook_part()).ok()?;
+    rels.by_type(ty)
+        .next()
+        .and_then(|r| rels.resolve(r))
+        .filter(|p| pkg.contains(p))
+}
+
+const REL_STYLES: &str =
+    "http://schemas.openxmlformats.org/officeDocument/2006/relationships/styles";
+
+fn walk(n: &RawNode, f: &mut dyn FnMut(&RawNode)) {
+    f(n);
+    for e in n.elements() {
+        walk(e, f);
+    }
+}
+
+fn truthy(v: Option<&str>) -> bool {
+    matches!(v.map(str::trim), Some("1" | "true"))
+}
+
+impl Doc {
+    pub(crate) fn of(bytes: &[u8]) -> Doc {
+        let mut pkg = Package::from_bytes(bytes.to_vec()).expect("package");
+        let wb = Workbook::from_bytes(bytes.to_vec()).expect("workbook");
+        let mut d = Doc {
+            bytes: bytes.to_vec(),
+            sheets: BTreeMap::new(),
+            // an output with a dangling `s` or `t="s"` index (what the
+            // index predicates exist to catch) cannot be resolved: no content
+            content: std::panic::catch_unwind(|| base_cells(bytes))
+                .unwrap_or_default()
+                .into_iter()
+                .map(|c| ((c.sheet, c.at), c))
+                .collect(),
+            sst_items: None,
+            sst_count: None,
+            sst_unique: None,
+            has_styles: false,
+            cell_xfs: 0,
+            xfs: Vec::new(),
+            fonts: 0,
+            fills: 0,
+            borders: 0,
+            dxfs: 0,
+            num_fmts: BTreeSet::new(),
+            num_fmt_refs: BTreeSet::new(),
+            table_dxf_ids: Vec::new(),
+            has_metadata: false,
+            cell_meta: 0,
+            value_meta: 0,
+            calc_chain: None,
+            full_calc: false,
+            manual: false,
+        };
+        // workbook.xml: calcPr
+        let root = pkg
+            .xml_part(wb.workbook_part())
+            .expect("workbook")
+            .root()
+            .clone();
+        if let Some(c) = local(&root, "calcPr") {
+            d.full_calc = truthy(attr(c, "fullCalcOnLoad"));
+            d.manual = attr(c, "calcMode") == Some("manual");
+        }
+        // shared strings
+        if let Some(p) = related(&pkg, &wb, REL_SHARED_STRINGS) {
+            let root = pkg.xml_part(&p).expect("sst").root().clone();
+            d.sst_items = Some(root.elements().filter(|e| e.name().local() == "si").count());
+            d.sst_count = num(&root, "count");
+            d.sst_unique = num(&root, "uniqueCount");
+        }
+        // styles
+        if let Some(p) = related(&pkg, &wb, REL_STYLES) {
+            d.has_styles = true;
+            let root = pkg.xml_part(&p).expect("styles").root().clone();
+            let count = |name: &str| local(&root, name).map_or(0, |n| n.elements().count());
+            d.fonts = count("fonts");
+            d.fills = count("fills");
+            d.borders = count("borders");
+            d.dxfs = count("dxfs");
+            if let Some(x) = local(&root, "cellXfs") {
+                for xf in x.elements() {
+                    d.xfs.push((
+                        num(xf, "numFmtId").unwrap_or(0),
+                        num(xf, "fontId").unwrap_or(0),
+                        num(xf, "fillId").unwrap_or(0),
+                        num(xf, "borderId").unwrap_or(0),
+                    ));
+                }
+                d.cell_xfs = d.xfs.len();
+            }
+            if let Some(n) = local(&root, "numFmts") {
+                d.num_fmts = n.elements().filter_map(|e| num(e, "numFmtId")).collect();
+            }
+            for e in root.elements().filter(|e| e.name().local() != "numFmts") {
+                walk(e, &mut |n| {
+                    if let Some(id) = num(n, "numFmtId") {
+                        d.num_fmt_refs.insert(id);
+                    }
+                });
+            }
+        }
+        // metadata
+        if let Some(p) = related(&pkg, &wb, REL_METADATA) {
+            d.has_metadata = true;
+            let root = pkg.xml_part(&p).expect("metadata").root().clone();
+            let bks = |name: &str| {
+                local(&root, name).map_or(0, |n| {
+                    n.elements().filter(|e| e.name().local() == "bk").count()
+                })
+            };
+            d.cell_meta = bks("cellMetadata");
+            d.value_meta = bks("valueMetadata");
+        }
+        // calcChain
+        if let Some(p) = related(&pkg, &wb, REL_CALC_CHAIN) {
+            d.calc_chain = Some(pkg.read_part(&p).expect("calcChain").to_vec());
+        }
+        // table parts
+        let names: Vec<String> = pkg.part_names().map(str::to_owned).collect();
+        for n in names
+            .iter()
+            .filter(|n| n.starts_with("xl/tables/") && n.ends_with(".xml"))
+        {
+            let root = pkg.xml_part(n).expect("table").root().clone();
+            walk(&root, &mut |e| {
+                for a in e.attrs() {
+                    if a.name().local().to_ascii_lowercase().ends_with("dxfid")
+                        && let Ok(i) = a.value().trim().parse()
+                    {
+                        d.table_dxf_ids.push(i);
+                    }
+                }
+            });
+        }
+        // worksheets
+        for (i, s) in wb.sheets.iter().enumerate() {
+            if s.kind != SheetKind::Worksheet {
+                continue;
+            }
+            let Some(part) = s.part.clone() else { continue };
+            let root = pkg.xml_part(&part).expect("worksheet").root().clone();
+            let mut sh = RawSheet {
+                name: s.name.clone(),
+                ..RawSheet::default()
+            };
+            if let Some(dim) = local(&root, "dimension") {
+                sh.dim_ref = attr(dim, "ref").map(str::to_owned);
+                sh.dim_tree = Some(format!("{:?}", crate::journal::state::tree(dim)));
+            }
+            if let Some(cols) = local(&root, "cols") {
+                sh.col_style = cols.elements().filter_map(|c| num(c, "style")).collect();
+            }
+            walk(&root, &mut |n| {
+                if let Some(id) = num(n, "dxfId") {
+                    sh.dxf_ids.push(id);
+                }
+            });
+            if let Some(sd) = local(&root, "sheetData") {
+                for row in sd.elements() {
+                    sh.row_s.extend(num::<u32>(row, "s"));
+                    for c in row.elements() {
+                        let Some(at) = attr(c, "r").and_then(|r| CellIndex::parse(r).ok()) else {
+                            continue;
+                        };
+                        let f = local(c, "f");
+                        if let Some(f) = f
+                            && matches!(attr(f, "t"), Some("array" | "dataTable"))
+                            && let Some(r) = attr(f, "ref")
+                        {
+                            let (a, b) = r.split_once(':').unwrap_or((r, r));
+                            if let (Ok(a), Ok(b)) = (CellIndex::parse(a), CellIndex::parse(b)) {
+                                sh.result_ranges.push((a, b));
+                            }
+                        }
+                        sh.cells.insert(
+                            at,
+                            RawCell {
+                                s: num(c, "s"),
+                                t: attr(c, "t").map(str::to_owned),
+                                cm: num(c, "cm"),
+                                vm: num(c, "vm"),
+                                has_f: f.is_some(),
+                                v: local(c, "v").map(|v| v.text().into_owned()),
+                            },
+                        );
+                    }
+                }
+            }
+            d.sheets.insert(i, sh);
+        }
+        d
+    }
+
+    pub(crate) fn cache_of(&self, c: Cell) -> Option<(Option<String>, String)> {
+        self.caches().remove(&c)
+    }
+
+    pub(crate) fn dimension(&self, sheet: usize) -> Option<String> {
+        self.sheets.get(&sheet).and_then(|s| s.dim_ref.clone())
+    }
+
+    pub(crate) fn full_calc_on_load(&self) -> bool {
+        self.full_calc
+    }
+
+    fn sheet_by_name(&self, name: &str) -> Option<usize> {
+        self.sheets
+            .iter()
+            .find(|(_, s)| s.name == name)
+            .map(|(i, _)| *i)
+    }
+
+    fn raw(&self, c: Cell) -> Option<&RawCell> {
+        self.sheets.get(&c.0).and_then(|s| s.cells.get(&c.1))
+    }
+
+    /// Does the cell hold a cached value: an `f` cell or an array / data-table
+    /// result cell?
+    fn is_cache_cell(&self, c: Cell) -> bool {
+        let Some(s) = self.sheets.get(&c.0) else {
+            return false;
+        };
+        s.cells.get(&c.1).is_some_and(|x| x.has_f)
+            || s.result_ranges.iter().any(|(a, b)| {
+                (a.row..=b.row).contains(&c.1.row) && (a.col..=b.col).contains(&c.1.col)
+            })
+    }
+
+    fn all_cells(&self) -> impl Iterator<Item = (Cell, &RawCell)> {
+        self.sheets
+            .iter()
+            .flat_map(|(i, s)| s.cells.iter().map(move |(at, c)| ((*i, *at), c)))
+    }
+
+    /// The cells holding a formula.
+    fn formula_set(&self) -> BTreeSet<Cell> {
+        self.all_cells()
+            .filter(|(_, c)| c.has_f)
+            .map(|(k, _)| k)
+            .collect()
+    }
+
+    fn shared_string_cells(&self) -> usize {
+        self.all_cells()
+            .filter(|(_, c)| c.t.as_deref() == Some("s"))
+            .count()
+    }
+
+    /// Cached cells that hold a `<v>`.
+    fn caches(&self) -> BTreeMap<Cell, (Option<String>, String)> {
+        self.all_cells()
+            .filter(|(k, _)| self.is_cache_cell(*k))
+            .filter_map(|(k, c)| c.v.clone().map(|v| (k, (c.t.clone(), v))))
+            .collect()
+    }
+
+    /// Does the cell's content differ from `other`'s (value, formula text;
+    /// the resolved style when `style`)? A missing cell and an empty one
+    /// without a formula are the same content.
+    fn content_differs(&self, other: &Doc, c: Cell, style: bool) -> bool {
+        let empty = |x: &BaseCell| x.value == Val::Empty && x.formula.is_none();
+        match (self.content.get(&c), other.content.get(&c)) {
+            (None, None) => false,
+            (Some(a), Some(b)) => {
+                a.value != b.value || a.formula != b.formula || (style && a.style != b.style)
+            }
+            (Some(x), None) | (None, Some(x)) => !empty(x),
+        }
+    }
+}
+
+// ---------------------------------------------------------------------------
+// The predicates. Each returns the failure as text.
+// ---------------------------------------------------------------------------
+
+type Res = Result<(), String>;
+
+/// `sst`: `@uniqueCount` = item count; every index in range; Journal side:
+/// `@count` as R4 states it (review round 7, m2; round 8, n2).
+pub(crate) fn p_sst(base: &Doc, out: &Doc, rec: &SideRecord) -> Res {
+    let items = out.sst_items.unwrap_or(0);
+    if let (Some(u), Some(_)) = (out.sst_unique, out.sst_items)
+        && u as usize != items
+    {
+        return Err(format!("sst: uniqueCount {u} != {items} items"));
+    }
+    for ((sheet, at), c) in out.all_cells() {
+        if c.t.as_deref() == Some("s") {
+            let i: usize =
+                c.v.as_deref()
+                    .and_then(|v| v.trim().parse().ok())
+                    .ok_or_else(|| {
+                        format!("sst: sheet {sheet} {at}: a t=\"s\" cell without an index")
+                    })?;
+            if i >= items {
+                return Err(format!(
+                    "sst: sheet {sheet} {at}: index {i} >= {items} items"
+                ));
+            }
+        }
+    }
+    if rec.side == Who::Journal {
+        let (nb, no) = (
+            base.shared_string_cells() as i64,
+            out.shared_string_cells() as i64,
+        );
+        match (base.sst_items, base.sst_count) {
+            // the Base has a part with `count`: the count follows the cells
+            (Some(_), Some(bc)) => {
+                let want = bc as i64 + (no - nb);
+                if out.sst_count.map(|c| c as i64) != Some(want) {
+                    return Err(format!(
+                        "sst: count {:?}, expected {want} (Base {bc}, {nb} -> {no} t=\"s\" cells)",
+                        out.sst_count
+                    ));
+                }
+            }
+            // a part without `count`: absent in the output too
+            (Some(_), None) => {
+                if out.sst_count.is_some() {
+                    return Err("sst: count present, the Base's has none".into());
+                }
+            }
+            // no part: counts as 0
+            (None, _) => {
+                if let Some(c) = out.sst_count
+                    && c as i64 != no - nb
+                {
+                    return Err(format!("sst: count {c}, expected {}", no - nb));
+                }
+            }
+        }
+    }
+    Ok(())
+}
+
+/// Every `s`, `dxfId`, `cm` and `vm` in range; Journal side: no unreferenced
+/// session item (R4).
+pub(crate) fn p_indices(base: &Doc, out: &Doc, rec: &SideRecord) -> Res {
+    if out.has_styles {
+        for (sheet, sh) in &out.sheets {
+            let s_values = sh
+                .cells
+                .iter()
+                .filter_map(|(at, c)| c.s.map(|s| (format!("{at}"), s)))
+                .chain(sh.row_s.iter().map(|s| ("a row".to_owned(), *s)))
+                .chain(sh.col_style.iter().map(|s| ("a col".to_owned(), *s)));
+            for (what, s) in s_values {
+                if s as usize >= out.cell_xfs {
+                    return Err(format!(
+                        "indices: sheet {sheet} {what}: s={s} >= {} cellXfs",
+                        out.cell_xfs
+                    ));
+                }
+            }
+        }
+    }
+    let dxf_ids = out
+        .sheets
+        .values()
+        .flat_map(|s| s.dxf_ids.iter())
+        .chain(out.table_dxf_ids.iter());
+    for id in dxf_ids {
+        if *id as usize >= out.dxfs {
+            return Err(format!("indices: dxfId {id} >= {} dxfs", out.dxfs));
+        }
+    }
+    for ((sheet, at), c) in out.all_cells() {
+        if let Some(cm) = c.cm
+            && !(1..=out.cell_meta).contains(&(cm as usize))
+        {
+            return Err(format!(
+                "indices: sheet {sheet} {at}: cm={cm}, {} cellMetadata blocks",
+                out.cell_meta
+            ));
+        }
+        if let Some(vm) = c.vm
+            && !(1..=out.value_meta).contains(&(vm as usize))
+        {
+            return Err(format!(
+                "indices: sheet {sheet} {at}: vm={vm}, {} valueMetadata blocks",
+                out.value_meta
+            ));
+        }
+    }
+    if rec.side == Who::Journal {
+        unreferenced_session_items(base, out)?;
+    }
+    Ok(())
+}
+
+/// R4: an item numbered past the Base's counts is used by something.
+fn unreferenced_session_items(base: &Doc, out: &Doc) -> Res {
+    if out.has_styles {
+        let used_xf: BTreeSet<u32> = out
+            .sheets
+            .values()
+            .flat_map(|s| {
+                s.cells
+                    .values()
+                    .filter_map(|c| c.s)
+                    .chain(s.row_s.iter().copied())
+                    .chain(s.col_style.iter().copied())
+            })
+            .collect();
+        for i in base.cell_xfs..out.cell_xfs {
+            if !used_xf.contains(&(i as u32)) {
+                return Err(format!("unreferenced: cellXfs entry {i} (a session item)"));
+            }
+        }
+        let by = |pick: fn(&(u32, u32, u32, u32)) -> u32| -> BTreeSet<u32> {
+            out.xfs.iter().map(pick).collect()
+        };
+        for (name, from, to, used) in [
+            ("fonts", base.fonts, out.fonts, by(|x| x.1)),
+            ("fills", base.fills, out.fills, by(|x| x.2)),
+            ("borders", base.borders, out.borders, by(|x| x.3)),
+        ] {
+            for i in from..to {
+                if !used.contains(&(i as u32)) {
+                    return Err(format!("unreferenced: {name} entry {i} (a session item)"));
+                }
+            }
+        }
+        for id in out.num_fmts.difference(&base.num_fmts) {
+            if !out.num_fmt_refs.contains(id) && !out.xfs.iter().any(|x| x.0 == *id) {
+                return Err(format!("unreferenced: numFmt {id} (a session item)"));
+            }
+        }
+        let used_dxf: BTreeSet<u32> = out
+            .sheets
+            .values()
+            .flat_map(|s| s.dxf_ids.iter().copied())
+            .chain(out.table_dxf_ids.iter().copied())
+            .collect();
+        for i in base.dxfs..out.dxfs {
+            if !used_dxf.contains(&(i as u32)) {
+                return Err(format!("unreferenced: dxfs entry {i} (a session item)"));
+            }
+        }
+    }
+    if let Some(items) = out.sst_items {
+        let used: BTreeSet<usize> = out
+            .all_cells()
+            .filter(|(_, c)| c.t.as_deref() == Some("s"))
+            .filter_map(|(_, c)| c.v.as_deref().and_then(|v| v.trim().parse().ok()))
+            .collect();
+        for i in base.sst_items.unwrap_or(0)..items {
+            if !used.contains(&i) {
+                return Err(format!("unreferenced: sst item {i} (a session item)"));
+            }
+        }
+    }
+    Ok(())
+}
+
+/// The metadata part's presence.
+pub(crate) fn p_metadata(base: &Doc, out: &Doc, rec: &SideRecord) -> Res {
+    if base.has_metadata && !out.has_metadata {
+        return Err("metadata: the Base's part was dropped".into());
+    }
+    if !base.has_metadata && out.has_metadata && !rec.dynamic_formula {
+        return Err("metadata: a part appeared without a set_dynamic_formula".into());
+    }
+    Ok(())
+}
+
+/// `dimension/@ref`, both rules (review round 8, M3).
+pub(crate) fn p_dimension(base: &Doc, out: &Doc, rec: &SideRecord) -> Res {
+    let covers = |sh: &RawSheet, at: CellIndex| -> Option<bool> {
+        let r = sh.dim_ref.as_deref()?;
+        let (a, b) = r.split_once(':').unwrap_or((r, r));
+        let (a, b) = (CellIndex::parse(a).ok()?, CellIndex::parse(b).ok()?);
+        Some((a.row..=b.row).contains(&at.row) && (a.col..=b.col).contains(&at.col))
+    };
+    for (i, sh) in &out.sheets {
+        let Some(bs) = base.sheets.get(i) else {
+            continue;
+        };
+        if sh.dim_tree.is_some() != bs.dim_tree.is_some() {
+            return Err(format!(
+                "dimension: sheet {i}: present {}, the Base's {}",
+                sh.dim_tree.is_some(),
+                bs.dim_tree.is_some()
+            ));
+        }
+        if sh.dim_tree.is_none() {
+            continue;
+        }
+        let must: Vec<CellIndex> = match rec.side {
+            // every surviving cell it wrote
+            Who::Sequential => rec
+                .targets
+                .iter()
+                .filter(|(s, _)| s == i)
+                .map(|(_, at)| *at)
+                .collect(),
+            // every surviving cell of the changed set, and every surviving
+            // cell the log targeted that differs from the Base's
+            Who::Journal => rec
+                .changed
+                .iter()
+                .filter(|(s, _)| s == i)
+                .map(|(_, at)| *at)
+                .chain(
+                    rec.targets
+                        .iter()
+                        .filter(|&&(s, at)| {
+                            s == *i
+                                && (!base.content.contains_key(&(s, at))
+                                    || cell_differs(base, out, (s, at)))
+                        })
+                        .map(|(_, at)| *at),
+                )
+                .collect(),
+        };
+        for at in must {
+            if sh.cells.contains_key(&at) && covers(sh, at) == Some(false) {
+                return Err(format!(
+                    "dimension: sheet {i}: {at} is outside {:?}",
+                    sh.dim_ref
+                ));
+            }
+        }
+        if rec.side == Who::Journal
+            && !rec.structural_ops
+            && !rec.changed.iter().any(|(s, _)| s == i)
+            && sh.dim_tree != bs.dim_tree
+        {
+            return Err(format!(
+                "dimension: sheet {i}: no changed cell, yet {:?} is not the Base's {:?}",
+                sh.dim_ref, bs.dim_ref
+            ));
+        }
+    }
+    Ok(())
+}
+
+/// Value, type, resolved style, presence or formula-ness differ.
+fn cell_differs(base: &Doc, out: &Doc, c: Cell) -> bool {
+    match (base.content.get(&c), out.content.get(&c)) {
+        (Some(a), Some(b)) => {
+            a.value != b.value || a.style != b.style || a.formula.is_some() != b.formula.is_some()
+        }
+        (None, None) => false,
+        _ => true,
+    }
+}
+
+/// calcChain: present only if the formula-cell set equals the Base's and no
+/// structural op met its ADR's condition, and then byte-equal.
+pub(crate) fn p_calc_chain(base: &Doc, out: &Doc, rec: &SideRecord) -> Res {
+    let Some(bytes) = &out.calc_chain else {
+        return Ok(());
+    };
+    if base.formula_set() != out.formula_set() {
+        return Err("calcChain: kept although the formula-cell set changed".into());
+    }
+    if rec.structural_calc_chain {
+        return Err("calcChain: kept although a structural op met its condition".into());
+    }
+    if base.calc_chain.as_ref() != Some(bytes) {
+        return Err("calcChain: not byte-equal to the Base's".into());
+    }
+    Ok(())
+}
+
+/// Cells whose Base cache a side removed: a cache cell with `<v>` in the Base,
+/// still a cache cell in the output, without `<v>`.
+pub(crate) fn strips(base: &Doc, out: &Doc) -> BTreeSet<Cell> {
+    let out_caches = out.caches();
+    base.caches()
+        .into_keys()
+        .filter(|c| out.is_cache_cell(*c) && out.raw(*c).is_some() && !out_caches.contains_key(c))
+        .collect()
+}
+
+/// The cache predicate (both halves, the structural direction) and
+/// `fullCalcOnLoad` in both directions.
+pub(crate) fn p_cache(base: &Doc, out: &Doc, rec: &SideRecord) -> Res {
+    let mut bwb = Workbook::from_bytes(base.bytes.clone()).expect("Base workbook");
+    let style = bwb.style_sensitive().unwrap_or(true);
+    let base_caches = base.caches();
+    let kept = out.caches();
+    // half 1: a kept `<v>` is byte-equal to the Base's for that cell id
+    for (c, v) in &kept {
+        if base_caches.get(c) != Some(v) {
+            return Err(format!(
+                "cache: sheet {} {}: kept <v> {v:?}, the Base's is {:?}",
+                c.0,
+                c.1,
+                base_caches.get(c)
+            ));
+        }
+    }
+    // half 2: no cell it reads differs in content. The cell's own value or
+    // formula counts (a kept `<v>` over it is stale); its own style does not
+    // (a style-only write exempts the written cell, ADR-0003)
+    for c in kept.keys() {
+        if out.content_differs(base, *c, false) {
+            return Err(format!(
+                "cache: sheet {} {}: kept <v> but the cell's own content differs",
+                c.0, c.1
+            ));
+        }
+    }
+    let changed: Vec<Cell> = out
+        .content
+        .keys()
+        .chain(base.content.keys())
+        .copied()
+        .collect::<BTreeSet<_>>()
+        .into_iter()
+        .filter(|c| out.content_differs(base, *c, style))
+        .collect();
+    let mut owb = Workbook::from_bytes(out.bytes.clone()).expect("output workbook");
+    for y in &changed {
+        for (wb, doc) in [(&mut bwb, base), (&mut owb, out)] {
+            let Some(name) = doc.sheets.get(&y.0).map(|s| s.name.clone()) else {
+                continue;
+            };
+            for (sheet, at) in wb.dependents(&name, y.1).unwrap_or_default() {
+                let Some(si) = out.sheet_by_name(&sheet) else {
+                    continue;
+                };
+                if kept.contains_key(&(si, at)) {
+                    return Err(format!(
+                        "cache: {sheet}!{at} keeps a <v> but {name}!{} changed in content",
+                        y.1
+                    ));
+                }
+            }
+        }
+    }
+    // the structural direction: a cell the side's structural ops strip has no <v>
+    for c in &rec.structural_strips {
+        if out.raw(*c).is_some_and(|x| x.has_f) && kept.contains_key(c) {
+            return Err(format!(
+                "cache: sheet {} {}: a structural op strips it, yet it keeps a <v>",
+                c.0, c.1
+            ));
+        }
+    }
+    // fullCalcOnLoad, in both directions
+    let stripped_unwritten = strips(base, out)
+        .into_iter()
+        .any(|c| !rec.targets.contains(&c));
+    let set_changed = rec.formula_set_changed || base.formula_set() != out.formula_set();
+    let want = base.full_calc
+        || (!base.manual && (stripped_unwritten || set_changed || rec.structural_full_calc));
+    if out.full_calc != want {
+        return Err(format!(
+            "fullCalcOnLoad: {} in the output, expected {want} (Base {}, unwritten strip {stripped_unwritten}, formula set changed {set_changed}, manual {})",
+            out.full_calc, base.full_calc, base.manual
+        ));
+    }
+    Ok(())
+}
+
+/// The predicates, by name.
+pub(crate) const PREDICATES: [(&str, fn(&Doc, &Doc, &SideRecord) -> Res); 6] = [
+    ("sst", p_sst),
+    ("indices", p_indices),
+    ("metadata", p_metadata),
+    ("dimension", p_dimension),
+    ("calcChain", p_calc_chain),
+    ("cache", p_cache),
+];
+
+/// Every predicate, for one side. A predicate the Base itself fails (a
+/// third-party Base with a stale `uniqueCount`, say) is waived: it is not the
+/// writer's doing. The waived names are returned.
+pub(crate) fn check_side(
+    base: &[u8],
+    out: &[u8],
+    rec: &SideRecord,
+) -> Result<Vec<&'static str>, String> {
+    let (b, o) = (Doc::of(base), Doc::of(out));
+    check_docs(&b, &o, rec)
+}
+
+pub(crate) fn check_docs(b: &Doc, o: &Doc, rec: &SideRecord) -> Result<Vec<&'static str>, String> {
+    let mut waived = Vec::new();
+    for (name, p) in PREDICATES {
+        if let Err(e) = p(b, o, rec) {
+            if p(b, b, &SideRecord::new(rec.side)).is_err() {
+                waived.push(name);
+            } else {
+                return Err(e);
+            }
+        }
+    }
+    Ok(waived)
+}
+
+/// The Journal's strip set is a subset of the sequential one.
+pub(crate) fn p_strip_subset(base: &[u8], journal_out: &[u8], seq_out: &[u8]) -> Res {
+    let base = Doc::of(base);
+    let j = strips(&base, &Doc::of(journal_out));
+    let s = strips(&base, &Doc::of(seq_out));
+    match j.difference(&s).next() {
+        None => Ok(()),
+        Some(c) => Err(format!(
+            "strip subset: the Journal strips sheet {} {} and the sequential side does not",
+            c.0, c.1
+        )),
+    }
+}

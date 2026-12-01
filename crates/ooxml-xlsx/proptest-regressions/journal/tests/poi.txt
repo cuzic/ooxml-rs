@@ -1,0 +1,24 @@
+# Seeds for failure cases proptest has generated in the past. It is
+# automatically read and these particular cases re-run before any
+# novel cases are generated.
+#
+# It is recommended to check this file in to source control so that
+# everyone who runs the test benefits from these saved cases.
+cc 3adefdbd1d31263f9bf3b04382ae162d3718365351bb7e053d70b7a4c9f6d090 # shrinks to [Content(Ws(0), Hot(0), Lit(Str("x")))]
+cc 6d721d2f0b32f5578d0ff8f901ca68f186371c30018ce2bd01e9e7b6ec4f7012 # shrinks to [Write(Ws(27), [(Hot(0), Str("x"))], true)]
+cc e43958b20d067fc7080765114682ad431f332a4a762e9803d8194c0c5f8d59a7 # shrinks to [Content(Ws(9), Hot(0), Lit(Str("x")))]
+cc d4e378468d89e9b92f6a208aef6bb6567fe5ad73cb4c8e7d40e15a3e95ccb88f # shrinks to [Content(Ws(38), Hot(0), Lit(Str("x")))]
+cc c16b74b45c4b886ffb7f0175994df973a613486bd1f0b1d021c5bbb05a7c7805 # shrinks to [Content(Ws(0), Hot(8), Lit(Formula("A1*2"))), Content(Ws(0), Hot(8), Lit(Number(1.0)))]
+cc a8b49fbf82b41172d60713ce913c892549bf22cd0bae216bc30395d0d7232640 # shrinks to [TwoHalf(Ws(0), Hot(0), 0)]
+cc ecdbfa732b89c2f8459e0d63e305fa9daa23edd8134b921b671c249f584c7755 # shrinks to [Content(Ws(54), Dim(2, 245, 0), Revert)]
+cc 5a362f6fb4113c0acdc168c973d523b4f4eab96f77ef2b503cc4b4350472401d # shrinks to [Content(Ws(3), Hot(0), Lit(Str("x")))]
+cc 39f10d3e68bb604eae37445da96fdff0337154717fc456361f7bc9ef90f0a12c # shrinks to [Content(Ws(0), Hot(0), Repeat), Write(Ws(0), [(Earlier(0), Formula("A1*2"))], false)]
+cc 19f357d8f2b19fa286ec0a0053cefdbf68e092ae8c966bc23e6e1d98985a446d # shrinks to [Content(Ws(11), Hot(0), Revert)]
+cc 9435e159cdd83e0736c85f4ad7c17aa05e0b72a1ec2cd67322378b531da10747 # shrinks to [Content(Ws(0), Hot(0), Lit(Formula("A1*2"))), TwoHalf(Ws(40), Hot(37), 3)]
+cc 46e9c5773777d77c53cd98b913ed34cd1ede290bd9fb233ce8851e2dc9c1e899 # shrinks to [Write(Ws(0), [(Hot(0), Formula("A1*2"))], false), Content(Ws(11), Hot(60), Revert)]
+cc d1d2581481ef2d59e49ee748ff415eac09698a1ec5f5f4f2ed876a67f8c5760f # shrinks to [Content(Ws(1), Hot(10), Revert), Style(Ws(62), Hot(32), Font(true)), Write(Ws(43), [(Earlier(21), Number(0.5)), (Earlier(60), Formula("A1*2")), (Earlier(59), Number(7.0))], false), Content(Ws(24), Hot(55), Revert), Style(Ws(33), Hot(25), NumFmt(false)), Content(Ws(56), Earlier(13), Lit(Formula("SUM(A1:A3)"))), Content(Ws(22), Earlier(47), Lit(Rich(true)))]
+cc ebdf9d26bbecfdc78912ab24b2c8505bd3c89ebcbe1642cd39390e628d4c6309 # shrinks to [Content(Ws(0), Hot(0), Revert), Style(Ws(0), Earlier(12), Format), Content(Ws(57), Hot(53), Revert), TwoHalf(Ws(49), Earlier(27), 2), Style(Ws(54), Earlier(47), Border), TwoHalf(Ws(3), Earlier(54), 0)]
+cc 33878fc3c7af868901f95cf370f696f68f4fd9ad2563711c8d20a449bb0ce141 # shrinks to [Content(Ws(0), Hot(23), Revert), Write(Ws(53), [(Hot(11), Remove)], false), TwoHalf(Ws(39), Earlier(6), 2), Style(Ws(34), Earlier(49), Format), Style(Ws(55), Dim(6, 864, 259), Border), Content(Ws(23), Dim(4, 702, 248), Repeat), Style(Ws(44), Hot(42), Format), Content(Other(47), Dim(6, 670, 407), Lit(DateTime)), Style(Ws(33), Hot(51), Border), Content(Ws(21), Earlier(36), Revert)]
+cc 9d86b1b7234cb2bdcfb8d0a5969d0ecbf4497a6581be537c8f548689cc20ffd1 # shrinks to [Write(Ws(0), [(Hot(0), Formula("A1*2"))], false), Content(Ws(0), Hot(0), Revert)]
+cc cac5370bcad533fd72d7f93517d1ac964c5a5f10b9a95564c55c0078f81b410e # shrinks to [Content(Ws(11), Hot(0), Lit(Str("x")))]
+cc 1b4318b009bbaab06cbfd6af7a699aaec89d6afbfebb35e17f4388522b8c64d5 # shrinks to [Style(Ws(0), Hot(0), Font(false))]
