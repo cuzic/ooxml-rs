@@ -2,6 +2,7 @@
 //! white-box tests, oracle 10's append cost.
 
 pub(crate) mod barrier;
+mod commit;
 mod fixed;
 pub(crate) mod fixtures;
 mod keys;

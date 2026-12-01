@@ -463,13 +463,10 @@ fn mutant_replay_canonical_range_is_killed() {
     killed(BarrierMutant::ReplayCanonical);
 }
 
-/// A defect already on `main` (found by J1c1's generator, not caused by it):
-/// `set_style_index(0)` on an existing s-less cell under a `col/@style`, then
-/// a style patch. The shadow and the sequential workbook differ in P. It is
-/// the s-less style derivation PR #182 changes; run it with `--ignored` after
-/// that merges and drop the `ignore` and the generator's workaround.
+/// A defect J1c1's generator found on `main` before PR #182 (existing s-less
+/// cells are xf 0): `set_style_index(0)` on an existing s-less cell under a
+/// `col/@style`, then a style patch.
 #[test]
-#[ignore = "defect on main before J1c1; see the PR's Open questions"]
 fn fixed_known_s_less_style_index_zero_then_fill_under_a_column_style() {
     run(
         &base(),
@@ -478,4 +475,20 @@ fn fixed_known_s_less_style_index_zero_then_fill_under_a_column_style() {
             c1("B1", CellCall::Fill(red())),
         ],
     );
+}
+
+/// m1 (PR 199 round 1): `add_differential_format` is workbook-scoped and the
+/// sequential call ignores the sheet index, so an out-of-range one is `Ok` on
+/// both sides and must not panic in `op_of`; the log keeps no sheet.
+#[test]
+fn add_dxf_with_an_out_of_range_sheet_matches_sequential() {
+    let mut input = add_dxf(true);
+    input.sheet = 99;
+    let mut p = run(&base(), []);
+    p.step(input).unwrap();
+    assert!(matches!(
+        p.j.log().last().unwrap().op,
+        Op::Barrier { sheet: None, range: None, call: BarrierCall::AddDxf(_) }
+    ));
+    p.step(add_dxf(false)).unwrap();
 }

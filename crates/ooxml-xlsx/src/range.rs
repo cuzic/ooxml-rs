@@ -633,14 +633,12 @@ impl Worksheet<'_> {
         let Some(last_row) = merges.iter().map(|range| range.last.row).max() else {
             return Ok(());
         };
-        // Explicit formats need a reset. Unstored followers need a write only
+        // Every stored follower whose shown xf (`s`, or 0 when it has none) differs
+        // from the inherited one needs a reset. Unstored followers need a write only
         // when an inherited row style must be combined with a column style.
         let mut requests = std::collections::BTreeMap::new();
         for cell in self.cells_before_row(last_row + 1) {
             let cell = cell?;
-            if cell.raw().attr(sml::Cell::ATTR_S).is_none() {
-                continue;
-            }
             let at = cell.index();
             if !merges.iter().any(|range| at != range.first && range.contains(at)) {
                 continue;

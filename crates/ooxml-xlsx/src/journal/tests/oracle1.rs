@@ -550,14 +550,6 @@ impl Resolver {
                         CellCall::NumFormat(if *b { "0.00" } else { "0.000" }.into())
                     }
                     StyleK::Format => CellCall::Format(full_format()),
-                    // Not on column B of the oracle fixture (bold `col/@style`):
-                    // `set_style_index(0)` on an existing s-less cell there, then
-                    // any style patch, differs in P on `main` today (the s-less
-                    // style derivation PR #182 changes; Open questions of the
-                    // J1c1 PR, ignored test `fixed_known_...` in barrier.rs).
-                    StyleK::Index(0) if matches!(self.fx, Fx::Oracle(_)) && p.1.col == 1 => {
-                        CellCall::StyleIndex(3)
-                    }
                     StyleK::Index(i) => CellCall::StyleIndex(*i),
                     StyleK::Session(k) => CellCall::StyleIndex(self.base_xfs + k),
                     StyleK::Named(b) => {
@@ -960,6 +952,16 @@ fn the_generator_hits_every_op_family_and_some_refusals() {
         }
         content += p.j.stats().content;
         p.finish();
+        // oracle 12 (PR 199 m2): replaying the generated sequence, barrier
+        // ops included, rebuilds the shadow byte for byte (§3.2)
+        let mut p = p;
+        let before = p.j.shadow().to_bytes().unwrap();
+        p.j.rebuild().expect("replay of a generated sequence");
+        assert!(
+            p.j.shadow().to_bytes().unwrap() == before,
+            "replay changed the shadow\nops: {:#?}",
+            case.ops
+        );
     }
     // R2 is actually exercised: full restores on every string kind and on
     // formulas, and content-only restores. R1 absorbs the write-backs that

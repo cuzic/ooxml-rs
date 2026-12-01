@@ -2,17 +2,18 @@
 //! keyed ops on cells (content and style) planned on a shadow workbook and
 //! logged by id, with R1's no-op test after validation (§4.5) on C1's plan
 //! report and the snapshot-and-write-back rule R2 on C2's snapshots. No
-//! save, no Commit, no structural ops (J1, J2).
+//! structural ops (J2). J1a adds the Commit under Q7 (A′) (`commit.rs`).
 //!
 //! Stand-ins, until their core APIs land (decisions A2, A16 of the task):
 //! C8's typed cell-state reads are `state.rs`'s raw reads; C3's deferred
-//! caches are the shadow's `KeepStaleCaches` policy.
+//! caches are the shadow's `Deferred` policy and the save's `finish_calc` (J1a).
 //!
 //! Nothing here is public API.
 
 #![cfg_attr(not(test), expect(dead_code))]
 #![cfg_attr(test, allow(dead_code))]
 
+pub(crate) mod commit;
 pub(crate) mod ids;
 pub(crate) mod op;
 mod replay;
@@ -33,12 +34,13 @@ use op::{
     row_prop, writes_content,
 };
 use replay::Mark;
-use state::{CellState, state_of};
+use state::{CellState, PContent, p_content, state_of};
 
 use crate::dynamic::MetaAction;
 use crate::edit::{CellOp, CellWritePlan, Extra};
 use crate::error::{Error, Result};
 use crate::reference::{CellIndex, MAX_COLS, MAX_ROWS};
+use crate::registry::strings::BaseSstCounts;
 use crate::registry::styles::BaseStyleCounts;
 use crate::snapshot::{CellSnapshot, RestoreStyle};
 use crate::tables::StagedTables;
@@ -71,6 +73,16 @@ struct Tracked {
     state: CellState,
     /// The cell differs from its snapshot state now (§4.4 "changed").
     differs: bool,
+    /// The snapshot's content as P compares it, read when it was taken
+    /// (a shared member's text expanded from the master of that time).
+    base_p: PContent,
+    /// R3's content seed: the seq of the last content write while the
+    /// cell's content differs from the snapshot's as P compares it.
+    content_seq: Option<u64>,
+    /// R3's style seeds: the seqs of the style writes made while the
+    /// workbook was style-sensitive at append time (§7.1 R3 (c)); empty
+    /// when the cell is back in its snapshot state.
+    style_seqs: Vec<u64>,
 }
 
 pub(crate) struct Journal {
@@ -79,6 +91,10 @@ pub(crate) struct Journal {
     /// The style table sizes of the Base, read once at open (T5b): `Base(i)`
     /// components of a logged `xf` are checked against them.
     base_counts: BaseStyleCounts,
+    /// The Base's `sst` counts for R4 (`None`: no shared-string part).
+    base_sst: Option<BaseSstCounts>,
+    /// The last seq the Base includes: 0 at open, `next_seq - 1` after a save.
+    commit_mark: u64,
     /// Shadow sheet index to id.
     sheets: Vec<SheetId>,
     rows: HashMap<SheetId, AxisVec<RowId>>,
@@ -105,6 +121,11 @@ pub(crate) struct Journal {
     /// Hand mutants of the barrier ops (`tests/barrier.rs`).
     #[cfg(test)]
     barrier_mutant: Option<tests::barrier::BarrierMutant>,
+    /// Test hooks (`commit.rs`).
+    #[cfg(all(test, feature = "fault-injection"))]
+    save_fault: Option<(commit::SaveStep, bool)>,
+    #[cfg(test)]
+    mutant: Option<commit::SaveMutant>,
 }
 
 /// R2's restores by kind of the snapshot's content (test coverage only).
@@ -147,6 +168,7 @@ impl Journal {
         let base: Arc<[u8]> = base.into();
         let mut shadow = Journal::open_shadow(&base)?;
         let base_counts = shadow.base_style_counts()?;
+        let base_sst = shadow.base_sst_counts()?;
         let sheets = sheet_ids(&mut shadow)?;
         // identity vectors for every sheet, so a refused op creates nothing
         let rows = sheets
@@ -161,6 +183,8 @@ impl Journal {
             base,
             shadow,
             base_counts,
+            base_sst,
+            commit_mark: 0,
             sheets,
             rows,
             cols,
@@ -181,6 +205,10 @@ impl Journal {
             drop_fresh_once: false,
             #[cfg(test)]
             barrier_mutant: None,
+            #[cfg(all(test, feature = "fault-injection"))]
+            save_fault: None,
+            #[cfg(test)]
+            mutant: None,
         })
     }
 
@@ -324,7 +352,7 @@ impl Journal {
             applied: acc.applied,
             op: acc.op,
         });
-        self.r2(input, &acc.targets, acc.snapshot_failed, seq)?;
+        self.r2(input, &acc.targets, acc.snapshot_failed, seq, acc.style_sensitive)?;
         Ok(seq)
     }
 
@@ -332,6 +360,24 @@ impl Journal {
     /// replay: the plan, R1's test, skip or apply, the key index. Nothing
     /// is logged here. `Err(Op)` changed nothing.
     fn accept(&mut self, input: &OpInput, seq: u64) -> std::result::Result<Accepted, JournalError> {
+        // R3 (c): whether a style write is a seed is decided by the workbook
+        // as the call finds it, not at the save (the sequential plan asks
+        // `style_sensitive()` before it applies, too)
+        let sensitive = match &input.kind {
+            OpKind::Cell { call, .. }
+                if fields(call).iter().any(|f| matches!(f, Field::Style(_)))
+                    && self.shadow.worksheet_by_index(input.sheet).is_ok() =>
+            {
+                self.shadow.style_sensitive().map_err(JournalError::Op)?
+            }
+            _ => false,
+        };
+        let mut acc = self.accept_inner(input, seq)?;
+        acc.style_sensitive = sensitive;
+        Ok(acc)
+    }
+
+    fn accept_inner(&mut self, input: &OpInput, seq: u64) -> std::result::Result<Accepted, JournalError> {
         let workbook_scoped =
             matches!(&input.kind, OpKind::Barrier { call, .. } if call.workbook_scoped());
         if !workbook_scoped
@@ -359,6 +405,7 @@ impl Journal {
                     targets: Vec::new(),
                     snapshot_failed: false,
                     applied: true,
+                    style_sensitive: false,
                 })
             }
             OpKind::Cell {
@@ -478,6 +525,7 @@ impl Journal {
                 targets: Vec::new(),
                 snapshot_failed: false,
                 applied: false,
+                style_sensitive: false,
             });
         }
         let targets: Vec<Target> = report.iter().map(|t| Target { at: t.at, named: t.named }).collect();
@@ -498,14 +546,20 @@ impl Journal {
                 }
             };
             match state_of(&mut self.shadow, input.sheet, t.at, snap.node()) {
-                Ok(state) => fresh.push((
-                    key,
-                    Tracked {
-                        snap,
-                        state,
-                        differs: false,
-                    },
-                )),
+                Ok(state) => {
+                    let base_p = p_content(&self.shadow, input.sheet, t.at, &state);
+                    fresh.push((
+                        key,
+                        Tracked {
+                            snap,
+                            state,
+                            differs: false,
+                            base_p,
+                            content_seq: None,
+                            style_seqs: Vec::new(),
+                        },
+                    ));
+                }
                 Err(e) => {
                     snapshot_error = Some(e);
                     fresh.clear();
@@ -565,6 +619,7 @@ impl Journal {
             targets,
             snapshot_failed,
             applied: true,
+            style_sensitive: false,
         })
     }
 
@@ -575,7 +630,11 @@ impl Journal {
         targets: &[Target],
         snapshot_failed: bool,
         seq: u64,
+        style_sensitive: bool,
     ) -> std::result::Result<(), JournalError> {
+        let style_written = style_sensitive
+            && matches!(&input.kind, OpKind::Cell { call, .. }
+                if fields(call).iter().any(|f| matches!(f, Field::Style(_))));
         let content_written = match &input.kind {
             OpKind::Cell { call, .. } => writes_content(call),
             _ => true,
@@ -590,7 +649,7 @@ impl Journal {
                 // a no-op on a sheet that cannot be indexed: nothing changed
                 continue;
             }
-            self.write_back(input.sheet, t.at, key, seq, content_written)?;
+            self.write_back(input.sheet, t.at, key, seq, (content_written, style_written, t.named))?;
         }
         Ok(())
     }
@@ -785,10 +844,14 @@ impl Journal {
                 .snapshot_cell(input.sheet, at)
                 .and_then(|snap| {
                     let state = state_of(&mut self.shadow, input.sheet, at, snap.node())?;
+                    let base_p = p_content(&self.shadow, input.sheet, at, &state);
                     Ok(Tracked {
                         snap,
                         state,
                         differs: false,
+                        base_p,
+                        content_seq: None,
+                        style_seqs: Vec::new(),
                     })
                 });
             match tracked {
@@ -831,6 +894,10 @@ impl Journal {
                 .collect(),
             snapshot_failed: false,
             applied: true,
+            // R3 (c) concerns style writes of the keyed cell calls only; a
+            // barrier's targets are content seeds (`r2`: content written,
+            // named), never style seeds
+            style_sensitive: false,
         })
     }
 
@@ -849,7 +916,7 @@ impl Journal {
         at: CellIndex,
         key: CellKey,
         seq: u64,
-        content_written: bool,
+        (content_written, style_written, named): (bool, bool, bool),
     ) -> std::result::Result<(), JournalError> {
         let internal = |source| JournalError::Internal { seq, source };
         let cur = self
@@ -858,9 +925,13 @@ impl Journal {
             .map_err(internal)
             .and_then(|s| state_of(&mut self.shadow, sheet, at, s.node()).map_err(internal));
         let cur = cur?;
+        // R3's content seed (§7.1): content compared as P compares it
+        let cur_p = content_written.then(|| p_content(&self.shadow, sheet, at, &cur));
         let t = self.tracked.get_mut(&key).expect("a target is tracked");
         let r = if cur == t.state {
             t.differs = false;
+            t.content_seq = None;
+            t.style_seqs.clear();
             if cur.present || t.state.present {
                 #[cfg(test)]
                 {
@@ -884,6 +955,10 @@ impl Journal {
             }
         } else if cur.present && t.state.present && cur.content == t.state.content {
             t.differs = true;
+            t.content_seq = None;
+            if style_written {
+                t.style_seqs.push(seq);
+            }
             if content_written {
                 #[cfg(test)]
                 {
@@ -906,6 +981,20 @@ impl Journal {
             }
         } else {
             t.differs = true;
+            if let Some(p) = &cur_p {
+                // a hand-off's new master is written without being named:
+                // it keeps the seq of its own last content write
+                t.content_seq = if *p == t.base_p {
+                    None
+                } else if named || t.content_seq.is_none() {
+                    Some(seq)
+                } else {
+                    t.content_seq
+                };
+            }
+            if style_written {
+                t.style_seqs.push(seq);
+            }
             Ok(())
         };
         r.map_err(internal)
@@ -917,10 +1006,21 @@ impl Journal {
     /// `Ok`): a refused out-of-range op never reaches the id vectors, and
     /// an R1 skip reads them with no apply at all.
     fn op_of(&mut self, input: &OpInput) -> Result<Op> {
+        // a workbook-scoped barrier call (`add_differential_format`) ignores
+        // the sheet index, as the sequential call does: it may be out of range
+        if let OpKind::Barrier { call, .. } = &input.kind
+            && call.workbook_scoped()
+        {
+            return Ok(Op::Barrier {
+                sheet: None,
+                range: None,
+                call: call.clone(),
+            });
+        }
         let sheet = self.sheets[input.sheet];
         Ok(match &input.kind {
             OpKind::Barrier { range, call } => Op::Barrier {
-                sheet: (!call.workbook_scoped()).then_some(sheet),
+                sheet: Some(sheet),
                 range: range.as_deref().map(|t| self.range_spec(sheet, t)),
                 call: call.clone(),
             },
@@ -999,6 +1099,9 @@ struct Accepted {
     targets: Vec<Target>,
     snapshot_failed: bool,
     applied: bool,
+    /// The workbook was style-sensitive when a call with a style half
+    /// was appended (R3 (c)).
+    style_sensitive: bool,
 }
 
 /// `sheet/@sheetId` of every sheet, in workbook order.
