@@ -426,7 +426,15 @@ function project(bytes, name, { sheetRows, dense, cellNF, cellText, cellDates, s
     const grid = dense ? [] : undefined;
     if (grid) target['!data'] = grid;
     const layout = cellStyles ? sheetLayout(document.sheet_layout(name)) : {};
-    if (layout.rows) target['!rows'] = layout.rows.map((entry) => ({ ...entry }));
+    if (layout.rows) {
+      // Keep the complete layout for write comparisons.
+      const rows = [];
+      for (const index of Object.keys(layout.rows)) {
+        if (sheetRows && Number(index) >= sheetRows) break;
+        rows[index] = { ...layout.rows[index] };
+      }
+      if (rows.length) target['!rows'] = rows;
+    }
     if (layout.columns) target['!cols'] = layout.columns.map((entry) => ({ ...entry }));
     if (declared !== undefined || nodim) target['!ref'] = declared;
     let maxRow = 0;
