@@ -454,6 +454,62 @@ moved revision 7's §4.2 `start`, §4.4, §7, §7.1, §7.2 and the Commit-time p
   (`written_cache_survives_unless_an_input_was_written_later`) and one with
   an empty result (`identical_rewrite_sets_no_flag`) — inputs J1 cannot
   produce under current R2.)
+- **J1b: oracle 1 save-side predicates (PR #206).** Owner decision
+  (2026-12-01): a call that supplies a cache is `Unsupported` in the J1
+  Journal, so `finish_calc`'s `cached` is empty and the B1 question above is
+  closed by refusing; the oracle-1 fixed case "`set_number` then the
+  same-text `set_formula` keeps the snapshot's cache" (fixed_48) holds the
+  Journal side to the snapshot's `<v>`. The predicates are pure functions in
+  `journal/tests/predicates.rs` (Base, output, side record), run on both
+  sides by `Pair::finish`. Readings of the
+  oracle text the sequential reference fixed: (a) "the side's cell writes
+  changed its formula-cell set" is per call on the sequential side (a
+  formula set and then removed still sets `fullCalcOnLoad`), any
+  dynamic-array write counts, over a formula cell too (`plan_cell_writes`),
+  and "a cache of a cell the side did not write was stripped" is, on
+  `main`, "a call had a dependent it does not write", cached or not, judged
+  per call (a style-only write does not make a cell written, and a cell
+  rewritten by a later call does not take the flag back); the Journal side is
+  decided over the net content-changed cells (§4.4: a cell restored to its
+  Base is not one) and the bytes; (b) a cell's own style change does not make its kept `<v>` stale (a
+  style-only write exempts the written cell); input style changes count
+  only when the workbook was `style_sensitive()` at that call; (c) a strip is a cache cell
+  with `<v>` in the Base that is still a cache cell, without `<v>`, in the
+  output (array result cells included); (d) a clause of a predicate the Base itself
+  fails (a stale `uniqueCount` in a third-party Base) is waived, that clause
+  only; `dxfs` are append-only and outside R4, so the unreferenced-item check
+  does not count them (round 1, M2); (e') oracle 1 saves a replay of the
+  accepted ops on a fresh Journal, not a Journal that went through injected
+  faults and recovery: that save is left to J1g (round 1, m4).
+  Oracle rule for a cell the Base lacks (round 2, M1): it is a style-only
+  change when a style call that found the workbook style-sensitive (decided
+  per call on the sequential side's state, C3a (c); a session formula can
+  make it so) changed it (a call that leaves the cell's state as it is,
+  which R1 skips, is no seed) and it differs from the Base and it is present in the output (C3b (d); existence is a
+  difference, §4.4), whatever its `s`: `StyleIndex(0)` and `StyleIndex(1)` on
+  a missing cell in a styled row both make it a style seed (both sides strip
+  and flag). A cell a value write created and a `ClearValue` emptied, with no
+  style call, is not one: the Journal keeps its dependents' caches. R3's
+  "style-only changed cells" could also be read as "present in the output but
+  not in the Base"; the oracle takes C3b (d), which the product implements
+  (open question for the owner).
+  **Journal side wired (J1a merged).** `fullCalcOnLoad` is held to R3's
+  clause (set iff the Base had it, a cache of a cell the log did not write
+  was stripped or a dependent beyond the net content-changed cells exists
+  (C3a (b)), or the net formula-cell set changed), and the sequential flag must be set
+  whenever the Journal's is (the sequential side may flag more). Two
+  findings: (1) `Journal::save` ran `finish_calc` with no seed, which strips
+  every `Everything` (volatile) formula's cache and sets the flag; a row
+  property alone stripped 195 caches of a POI workbook (fixed in `commit.rs`:
+  no seed, style seed or formula-set change, no `finish_calc`; fixed_56).
+  (2) "Journal strips ⊆ sequential strips" does not hold for a
+  value-preserving `remove_formula`: R3 seeds the cell (P sees a formula
+  lost) and strips its dependents, `main` keeps the value and strips none
+  (xlookup.xlsx, one op). The predicate allows exactly the dependents of
+  such a cell; the ADR should say "content-changed" excludes a formula
+  removal that keeps the value, or the subset clause should name this case.
+  (e) "no unreferenced session item" assumes R4 numbers the Base's items
+  first, so an entry past the Base's count is a session item.
 - **R4 `sst` implementation (C4a).** `@count` is the Base's `@count` plus
   the change in `t="s"` cells, counted over every sheet (the oracle's own
   formula); the running `refs` — exact across writes and restores, but a
