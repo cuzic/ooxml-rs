@@ -9,7 +9,10 @@ use crate::registry::styles::{BaseStyleCounts, StyleRequest, XfContent};
 use crate::setters::error_value;
 use crate::workbook::Workbook;
 use crate::worksheet::{format_number, plan_inline_write};
-use crate::{Border, CellWrite, ExcelDateTime, Fill, Font, Format};
+use crate::{
+    Border, CellRange, CellWrite, DxfFormat, ExcelDateTime, Fill, Font, Format, Link, LinkOptions, Rule,
+    Validation,
+};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Api {
@@ -33,7 +36,6 @@ pub(crate) struct OpInput {
 }
 
 #[derive(Clone, Debug)]
-#[expect(clippy::large_enum_variant, reason = "ops are few and short-lived")]
 pub(crate) enum OpKind {
     Cell {
         at: CellIndex,
@@ -50,6 +52,83 @@ pub(crate) enum OpKind {
         last: u32,
         call: ColCall,
     },
+    /// A barrier op (§4.1): ordered by `seq`, never restored by R2. `range` is
+    /// the range or `sqref` text as the caller gave it; `None` for the calls
+    /// that name none ([`BarrierCall::RemoveAutofilter`], [`BarrierCall::AddDxf`]).
+    /// [`BarrierCall::AddDxf`] is workbook-scoped: `OpInput::sheet` is ignored.
+    Barrier {
+        range: Option<String>,
+        call: BarrierCall,
+    },
+}
+
+/// Where a conditional format goes among the sheet's rules.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum CfMode {
+    /// `add_conditional_format`: a new block, lowest priority.
+    Add,
+    /// `add_conditional_format_first`: priority 1.
+    First,
+    /// `append_conditional_format_rule`: into the last block on the range.
+    Append,
+}
+
+/// One barrier-op call with its non-range arguments (§4.1 part A, first half
+/// of the barrier class: J1c1).
+#[derive(Clone, Debug)]
+#[expect(clippy::large_enum_variant, reason = "ops are few and short-lived")]
+pub(crate) enum BarrierCall {
+    Merge,
+    MergeClearing,
+    Unmerge,
+    SetHyperlink(Link, LinkOptions),
+    RemoveHyperlink,
+    AddValidation(Validation),
+    RemoveValidation,
+    AddConditionalFormat(Rule, CfMode),
+    SetAutofilter,
+    RemoveAutofilter,
+    /// Workbook-scoped; the logged op returns its index only on the sequential side.
+    AddDxf(DxfFormat),
+}
+
+impl BarrierCall {
+    /// Does the call take no sheet (workbook scope)?
+    pub(crate) fn workbook_scoped(&self) -> bool {
+        matches!(self, BarrierCall::AddDxf(_))
+    }
+
+    /// Does the call take a range text?
+    pub(crate) fn takes_range(&self) -> bool {
+        !matches!(self, BarrierCall::RemoveAutofilter | BarrierCall::AddDxf(_))
+    }
+}
+
+/// A range corner by ids (§5.4).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct IdRange {
+    pub(crate) first: (RowId, ColId),
+    pub(crate) last: (RowId, ColId),
+}
+
+/// The ranges a barrier op names, anchored by corner ids (§5.4), with the
+/// text as given. `ranges` is `None` when the text does not parse as ranges
+/// (a call such as `remove_validation` compares text and may accept it); the
+/// text is then all replay has.
+#[derive(Clone, Debug)]
+pub(crate) struct RangeSpec {
+    pub(crate) text: String,
+    pub(crate) ranges: Option<Vec<IdRange>>,
+}
+
+/// The ranges of a space-separated list (`sqref`), or of one range text,
+/// if every item parses.
+pub(crate) fn parse_ranges(text: &str) -> Option<Vec<CellRange>> {
+    let v: Option<Vec<CellRange>> = text
+        .split_ascii_whitespace()
+        .map(|t| CellRange::parse(t).ok())
+        .collect();
+    v.filter(|v| !v.is_empty())
 }
 
 /// One row-property setter with its argument.
@@ -143,7 +222,6 @@ pub(crate) enum WriteValue {
 
 /// An op as logged: positions by id.
 #[derive(Clone, Debug)]
-#[expect(clippy::large_enum_variant, reason = "ops are few and short-lived")]
 pub(crate) enum Op {
     Cell {
         sheet: SheetId,
@@ -166,6 +244,13 @@ pub(crate) enum Op {
         first: ColId,
         last: ColId,
         call: ColCall,
+    },
+    /// A barrier op; `sheet` is `None` for a workbook-scoped call, `range`
+    /// for a call that names none.
+    Barrier {
+        sheet: Option<SheetId>,
+        range: Option<RangeSpec>,
+        call: BarrierCall,
     },
 }
 
@@ -215,6 +300,8 @@ pub(crate) enum Key {
         id: ColId,
         prop: ColProp,
     },
+    /// A barrier op's own key: its `seq` (ordered, never folded; §4.1).
+    Barrier(u64),
 }
 
 const ALL_STYLE: [Field; 6] = [
@@ -387,6 +474,7 @@ pub(crate) fn apply_seq(wb: &mut Workbook, input: &OpInput) -> Result<()> {
                 ColCall::Outline(l) => ws.set_column_outline(*first, *last, *l),
             }
         }
+        OpKind::Barrier { range, call } => apply_barrier(wb, input.sheet, range.as_deref(), call),
         OpKind::Cell { at, call } => {
             if let CellCall::StyleXf(x, base) = call {
                 // by content, crate-private (T5b): the one non-public call
@@ -425,5 +513,41 @@ pub(crate) fn apply_seq(wb: &mut Workbook, input: &OpInput) -> Result<()> {
                 CellCall::NamedStyle(n) => c.set_named_style(n),
             }
         }
+    }
+}
+
+/// One barrier call by its sequential API. `range` is `Some` exactly when
+/// [`BarrierCall::takes_range`] (the constructors and `input_of` keep it so).
+fn apply_barrier(
+    wb: &mut Workbook,
+    sheet: usize,
+    range: Option<&str>,
+    call: &BarrierCall,
+) -> Result<()> {
+    if let BarrierCall::AddDxf(d) = call {
+        return wb.add_differential_format(d).map(drop);
+    }
+    let mut ws = wb.worksheet_by_index(sheet)?;
+    if let BarrierCall::RemoveAutofilter = call {
+        return ws.remove_autofilter().map(drop);
+    }
+    let r = range.expect("a ranged barrier call carries its range");
+    match call {
+        BarrierCall::Merge => ws.merge(r),
+        BarrierCall::MergeClearing => ws.merge_clearing(r),
+        BarrierCall::Unmerge => ws.unmerge(r),
+        BarrierCall::SetHyperlink(link, opts) => ws.set_hyperlink(r, link, opts),
+        BarrierCall::RemoveHyperlink => ws.remove_hyperlink(r),
+        BarrierCall::AddValidation(v) => ws.add_validation(r, v),
+        BarrierCall::RemoveValidation => ws.remove_validation(r),
+        BarrierCall::AddConditionalFormat(rule, CfMode::Add) => ws.add_conditional_format(r, rule),
+        BarrierCall::AddConditionalFormat(rule, CfMode::First) => {
+            ws.add_conditional_format_first(r, rule)
+        }
+        BarrierCall::AddConditionalFormat(rule, CfMode::Append) => {
+            ws.append_conditional_format_rule(r, rule)
+        }
+        BarrierCall::SetAutofilter => ws.set_autofilter(r),
+        BarrierCall::RemoveAutofilter | BarrierCall::AddDxf(_) => unreachable!("handled above"),
     }
 }
