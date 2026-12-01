@@ -226,7 +226,9 @@ two paths across repeated measurements.
 
 The SheetJS adapter infers a display range when dimension is absent and
 exposes stored cells outside an undersized dimension. The existing edit
-bounds still apply to the newly visible cells. The adapter counts explicit
+bounds still apply to the newly visible cells. Dates outside those bounds
+retain their stored representation when a write specifies `cellDates`.
+The adapter counts explicit
 rows when inferring the range, including leading self-closing rows that
 SheetJS CE 0.20.3 can skip. ExcelJS 4.4.0 keeps old cell objects readable
 after a successful reload. The adapter reports a stale handle to avoid

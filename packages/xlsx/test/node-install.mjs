@@ -6639,11 +6639,11 @@ try {
     // element plus the projected cells' columns. With nodim, it uses the cells only.
     // The read expectations come from 0.20.3 reading the same bytes.
     const dimensionBase = SheetJS.write(SheetJS.utils.book_new(SheetJS.utils.aoa_to_sheet([[1]]), 'S'), { type: 'array', bookType: 'xlsx' });
-    const dimensionBook = (head, array = false, extraCells = '') => {
+    const dimensionBook = (head, { array = false, row2 } = {}) => {
       const archive = SheetJS.CFB.read(new Uint8Array(dimensionBase), { type: 'array' });
       const xml = '<?xml version="1.0" encoding="UTF-8" standalone="yes"?><worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">'
         + head + '<sheetData><row r="1"><c r="A1" t="inlineStr"><is><t>a</t></is></c><c r="B1" t="inlineStr"><is><t>b</t></is></c></row>'
-        + '<row r="2"><c r="A2"><v>1</v></c><c r="B2"><v>2</v></c><c r="D2" s="0"/>' + extraCells + '</row>'
+        + '<row r="2">' + (row2 ?? '<c r="A2"><v>1</v></c><c r="B2"><v>2</v></c><c r="D2" s="0"/>') + '</row>'
         + (array ? '<row r="3"><c r="C3"><f t="array" ref="C3:D3">1+2</f><v>3</v></c><c r="D3"><v>4</v></c></row>'
           : '<row r="3"><c r="C3"><v>3</v></c></row>')
         + '<row r="5" ht="20" customHeight="1"/></sheetData></worksheet>';
@@ -6651,8 +6651,9 @@ try {
       SheetJS.CFB.utils.cfb_add(archive, 'xl/worksheets/sheet1.xml', Buffer.from(xml));
       return Uint8Array.from(SheetJS.CFB.write(archive, { type: 'array', fileType: 'zip' }));
     };
-    const dimensionXml = (bytes) => Buffer.from(SheetJS.CFB.find(SheetJS.CFB.read(new Uint8Array(bytes), { type: 'array' }),
-      '/xl/worksheets/sheet1.xml').content).toString().match(/<dimension[^>]*>/)?.[0];
+    const dimensionSheetXml = (bytes) => Buffer.from(SheetJS.CFB.find(SheetJS.CFB.read(new Uint8Array(bytes), { type: 'array' }),
+      '/xl/worksheets/sheet1.xml').content).toString();
+    const dimensionXml = (bytes) => dimensionSheetXml(bytes).match(/<dimension[^>]*>/)?.[0];
     const cellKeys = (sheet) => sheet['!data']
       ? sheet['!data'].flatMap((row, r) => (row ?? []).map((cell, c) => cell ? SheetJS.utils.encode_cell({ r, c }) : undefined).filter(Boolean))
       : Object.keys(sheet).filter((key) => key[0] !== '!');
@@ -6726,7 +6727,7 @@ try {
     // The broader read projection provides no new authorization to edit cells.
     for (const dense of [false, true]) {
       for (const [head, options] of [[missing, {}], [smaller, {}], [smaller, { nodim: true }]]) {
-        const bytes = dimensionBook(head, true);
+        const bytes = dimensionBook(head, { array: true });
         const loaded = SheetJS.read(bytes, { ...options, dense });
         const sheet = loaded.Sheets.S;
         const scalar = readCell(sheet, 'B2', dense);
@@ -6797,22 +6798,37 @@ try {
       assertUnchanged();
     }
 
-    // A write option cannot convert dates that were newly exposed for reading only.
-    const dateBytes = dimensionBook(smaller, false, '<c r="E2" t="d"><v>2025-02-03T00:00:00Z</v></c>');
+    // A date write option applies only to cells within the original edit range.
+    const insideIso = '<c r="A2" t="d"><v>2025-02-02T00:00:00Z</v></c>';
+    const outsideIso = '<c r="E2" t="d"><v>2025-02-03T00:00:00Z</v></c>';
+    const dateBytes = dimensionBook(smaller, { row2: insideIso + outsideIso });
     for (const dense of [false, true]) {
       for (const cellDates of [false, true]) {
         const loaded = SheetJS.read(dateBytes, { dense, cellDates });
-        const cell = readCell(loaded.Sheets.S, 'E2', dense);
-        const originalValue = cell.v;
-        assert.equal(cell.t, cellDates ? 'd' : 'n');
-        if (cellDates) assert.equal(originalValue.toISOString(), '2025-02-03T00:00:00.000Z');
+        const inside = readCell(loaded.Sheets.S, 'A2', dense);
+        const outside = readCell(loaded.Sheets.S, 'E2', dense);
+        const originalValue = outside.v;
+        assert.deepEqual([inside.t, outside.t], cellDates ? ['d', 'd'] : ['n', 'n']);
+        assert.deepEqual([inside.v, originalValue], cellDates
+          ? [new Date('2025-02-02T00:00:00Z'), new Date('2025-02-03T00:00:00Z')] : [45690, 45691]);
+        assert.deepEqual(new Uint8Array(SheetJS.write(loaded, writeOptions)), dateBytes);
+
         for (const writeCellDates of [false, true]) {
           const dateWriteOptions = { ...writeOptions, cellDates: writeCellDates };
-          assert.deepEqual(new Uint8Array(SheetJS.write(loaded, dateWriteOptions)), dateBytes);
-          cell.v = cellDates ? new Date('2025-02-04T00:00:00Z') : originalValue + 1;
+          const expected = new Uint8Array(SheetJS.write(loaded, dateWriteOptions));
+          if (writeCellDates) {
+            assert.deepEqual(expected, dateBytes);
+          } else {
+            const xml = dimensionSheetXml(expected);
+            const converted = xml.match(/<c r="A2"[^>]*>[\s\S]*?<\/c>/)?.[0];
+            assert.match(converted, /<v>45690<\/v>/);
+            assert.doesNotMatch(converted, /\bt="d"/);
+            assert.ok(xml.includes(outsideIso));
+          }
+          outside.v = cellDates ? new Date('2025-02-04T00:00:00Z') : originalValue + 1;
           assert.throws(() => SheetJS.write(loaded, dateWriteOptions), { code: 'UNSUPPORTED_RANGE', message: /S!E2/ });
-          cell.v = originalValue;
-          assert.deepEqual(new Uint8Array(SheetJS.write(loaded, dateWriteOptions)), dateBytes);
+          outside.v = originalValue;
+          assert.deepEqual(new Uint8Array(SheetJS.write(loaded, dateWriteOptions)), expected);
         }
       }
     }

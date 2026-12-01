@@ -165,7 +165,9 @@ The write path keeps the former edit bounds, including the original
 declared extent and the range previously visible under a row limit.
 A missing dimension still blocks default cell edits. The explicit
 `nodim: true` mode keeps its existing edit range. This separation also
-applies to cell comments and hyperlinks. The reader counts all explicit
+applies to cell comments and hyperlinks. Save-time date conversion applies
+within the edit range. A stored date outside it keeps its original XML
+representation. The reader counts all explicit
 worksheet rows when deriving the range. SheetJS CE 0.20.3 can skip a
 leading self-closing row followed by another row.
 
