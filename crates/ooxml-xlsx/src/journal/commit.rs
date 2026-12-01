@@ -65,6 +65,8 @@ pub(crate) enum SaveMutant {
     NoReopen,
     /// The log is emptied before serialization has succeeded.
     PublishEarly,
+    /// R2 removed: no write-back restores a cell (J1e, oracle 11).
+    NoR2,
 }
 
 impl Journal {
@@ -129,7 +131,7 @@ impl Journal {
     }
 
     #[cfg(test)]
-    fn is_mutant(&self, m: SaveMutant) -> bool {
+    pub(super) fn is_mutant(&self, m: SaveMutant) -> bool {
         self.mutant == Some(m)
     }
 

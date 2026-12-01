@@ -1,0 +1,14 @@
+# Seeds for failure cases proptest has generated in the past. It is
+# automatically read and these particular cases re-run before any
+# novel cases are generated.
+#
+# It is recommended to check this file in to source control so that
+# everyone who runs the test benefits from these saved cases.
+cc 17e7bf4816726dfda07f55a64fdd5fb3898a2468ffd70eb80a33bb345db09ad7 # shrinks to case = Case { fx: Oracle("A1"), variant: 3, f: [Single { pos: 236, call: RemoveFormula, pre: false, rt: Some(0) }], noise: [] }
+cc 1ebcf0e65550676adf42e4e1a1f32b7aef32e1500dd3b351ee3d83dffdff40f8 # shrinks to case = Case { fx: Group, variant: 2, f: [Single { pos: 166, call: Num(0), pre: true, rt: None }], noise: [] }
+cc 28b6cf5582810edb581b76b41d1d6aa63faed04ae1cf29f9fca992036e5c725c # shrinks to case = Case { fx: Group, variant: 4, f: [Single { pos: 0, call: Num(0), pre: false, rt: None }, Single { pos: 0, call: Num(0), pre: false, rt: None }, Single { pos: 0, call: Num(0), pre: false, rt: None }, Single { pos: 0, call: Num(0), pre: false, rt: None }, Single { pos: 0, call: Num(0), pre: false, rt: None }, Single { pos: 0, call: Num(0), pre: false, rt: None }, Single { pos: 56, call: Style(0, 0), pre: false, rt: None }, Single { pos: 0, call: Num(0), pre: false, rt: None }], noise: [NoiseG { cell: 108, block: 1, a: 0, slot: 124 }] }
+cc 80b34433ca517e4ee5487c890075b03d260246ccad7432d70201a180f1e4ffcb # shrinks to case = Case { fx: Group, variant: 1, f: [], noise: [NoiseG { cell: 158, block: 2, a: 0, slot: 0 }] }
+cc 67266c9f31ccbe4c4658cfb19087c1a6236fe8f1e93b5a781eda5479e0f140e9 # shrinks to case = Case { fx: Group, variant: 2, f: [Write([(122, Num(0)), (155, Num(0))])], noise: [] }
+cc cc0fb3219a7c71178e4be1ab9b297def8fadcecdf0a1270cb0879c0a44dc0c55 # shrinks to case = Case { fx: OutOfOrder, variant: 1, f: [Row(0, 44, 0)], noise: [] }
+cc efc95f9b96a1ac2fad8e24fe8a57ad8cba15851a36f6e765f9bf3bd35003d738 # shrinks to case = Case { fx: Oracle("A1:C5"), variant: 1, f: [Barrier(251, 0, 0), Barrier(173, 0, 0)], noise: [] }
+cc 0d50dc8ad2276975b1f8a62cd785e1767dc6943e8d556b11d8e7d4fe7efec9a1 # shrinks to case = Case { fx: Oracle("A1:C5"), variant: 1, f: [Barrier(215, 0, 19)], noise: [] }
