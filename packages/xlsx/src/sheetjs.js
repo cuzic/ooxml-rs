@@ -300,6 +300,8 @@ function project(bytes, name, { sheetRows, dense, cellNF, cellText, cellDates, s
     // A usable declared extent (`A1:B2`); a missing or single-cell `dimension` is not one.
     const declared = document.sheet_range(name);
     const looseDeclared = document.sheet_declared_range(name);
+    const declaredRange = !nodim && declared && sheetRows ? decode_range(declared) : undefined;
+    const truncateDeclared = declaredRange && declaredRange.e.r >= sheetRows;
     const autofilter = document.autofilter(name);
     const margins = document.explicit_margins(name);
     const merges = document.merged_ranges(name);
@@ -324,8 +326,10 @@ function project(bytes, name, { sheetRows, dense, cellNF, cellText, cellDates, s
     let fillStyles;
     let sharedStrings;
     let extent;
+    let lastExplicitRow;
     try {
       extent = cells.take_extent();
+      if (truncateDeclared && !extent.length) lastExplicitRow = cells.take_row_bounds()[1];
       coordinates = cells.take_coordinates();
       sharedStrings = cells.take_shared_strings();
       values = cells.take_values();
@@ -355,20 +359,39 @@ function project(bytes, name, { sheetRows, dense, cellNF, cellText, cellDates, s
     const linkedCells = new Map();
     const bounds = !nodim && original && (notes.size || links.length) ? decode_range(original) : undefined;
     const clipped = nodim || bounds;
-    const projectUnclippedLinkStubs = !nodim && looseDeclared === undefined;
+    const missingDimension = looseDeclared === undefined;
+    const projectUnclippedLinkStubs = !nodim && missingDimension;
     const isSingleCellLink = ({ s, e }) => s.r === e.r && s.c === e.c;
-    const allLinksIndexed = projectUnclippedLinkStubs && links.every(isSingleCellLink);
+    const allLinksIndexed = missingDimension && links.every(isSingleCellLink);
+    const projectRangeLinks = missingDimension && !allLinksIndexed;
+    let linkBounds = projectRangeLinks && dataReference ? decode_range(dataReference) : undefined;
+    const rowLimit = sheetRows ? sheetRows - 1 : 1048575;
+    const covers = ({ s, e }, row, column) =>
+      row >= s.r && row <= e.r && column >= s.c && column <= e.c;
     if (notes.size || (links.length && (clipped || projectUnclippedLinkStubs))) {
       const stubs = new Set();
-      const rowLimit = sheetRows ? sheetRows - 1 : 1048575;
       const lastRow = Math.min(bounds?.e.r ?? 1048575, rowLimit);
       // CE 0.20.3 drops comments at rows >= sheetRows and stubs the rest,
       // widening !ref (below). VML-only Note shapes and hyperlinks do not
-      // widen !ref. Without a usable dimension, expose single-cell links
-      // even beyond sheetRows, as CE does, without expanding range links.
+      // widen !ref. Without a dimension, single-cell links can also have
+      // stubs outside the bounds that apply to range links.
       for (const key of notes.keys()) {
         const [, row, column] = address(key);
         if (row <= rowLimit) stubs.add(row * 16384 + column);
+      }
+      if (projectRangeLinks && stubs.size) {
+        for (let index = 0; index < coordinates.length && stubs.size; index += 2) {
+          stubs.delete(coordinates[index] * 16384 + coordinates[index + 1]);
+        }
+        // Include only notes that can extend the display before link stubs exist.
+        for (const coordinate of stubs) {
+          const row = Math.floor(coordinate / 16384);
+          const column = coordinate % 16384;
+          const array = arrays.some(entry => covers(entry, row, column));
+          if (array ? !nodim : links.some(entry => covers(entry, row, column))) continue;
+          linkBounds ??= { s: { r: row, c: column }, e: { r: row, c: column } };
+          extendRange(linkBounds, row, column);
+        }
       }
       for (const key of clipped ? notes.vmlOnly : []) {
         const [, row, column] = address(key);
@@ -376,25 +399,28 @@ function project(bytes, name, { sheetRows, dense, cellNF, cellText, cellDates, s
           stubs.add(row * 16384 + column);
         }
       }
-      for (const entry of links) {
-        const { s, e } = entry;
-        if (projectUnclippedLinkStubs && isSingleCellLink(entry)) {
-          const coordinate = s.r * 16384 + s.c;
+      if (missingDimension) {
+        for (const entry of links) {
+          if (!isSingleCellLink(entry) || (!projectUnclippedLinkStubs && entry.s.r > rowLimit)) continue;
+          const coordinate = entry.s.r * 16384 + entry.s.c;
           linkedCells.set(coordinate, entry);
           stubs.add(coordinate);
-          continue;
         }
-        if (!clipped) continue;
-        const firstColumn = Math.max(s.c, bounds?.s.c ?? 0);
-        const lastColumn = Math.min(e.c, bounds?.e.c ?? 16383);
-        if (firstColumn > lastColumn) continue;
-        const endRow = Math.min(e.r, lastRow);
-        for (let row = Math.max(s.r, bounds?.s.r ?? 0); row <= endRow; row++) {
-          for (let column = firstColumn; column <= lastColumn; column++) {
-            const coordinate = row * 16384 + column;
-            linkedCells.set(coordinate, entry);
-            stubs.add(coordinate);
-          }
+        if (linkBounds && nodim) linkBounds.s = { r: 0, c: 0 };
+      }
+      const expansionBounds = missingDimension ? linkBounds : bounds ?? (nodim
+        ? { s: { r: 0, c: 0 }, e: { r: 1048575, c: 16383 } } : undefined);
+      if (expansionBounds && links.length) {
+        const { s, e } = expansionBounds;
+        const projected = XlsxDocument.project_range_link_cells(
+          Uint32Array.of(s.r, s.c, e.r, e.c),
+          Uint32Array.from(links.flatMap(({ s, e }) => [s.r, s.c, e.r, e.c])),
+          Math.min(sheetRows, 1048576),
+        );
+        for (let index = 0; index < projected.length; index += 3) {
+          const coordinate = projected[index] * 16384 + projected[index + 1];
+          linkedCells.set(coordinate, links[projected[index + 2]]);
+          stubs.add(coordinate);
         }
       }
       for (let index = 0; index < coordinates.length && stubs.size; index += 2) {
@@ -412,6 +438,7 @@ function project(bytes, name, { sheetRows, dense, cellNF, cellText, cellDates, s
         coordinates = combined;
       }
     }
+    const projectedBounds = missingDimension ? linkBounds : bounds;
     const formats = new Map();
     const formatForStyle = style => {
       if (!numberFormats) return {};
@@ -448,9 +475,7 @@ function project(bytes, name, { sheetRows, dense, cellNF, cellText, cellDates, s
     }
     if (layout.columns) target['!cols'] = layout.columns.map((entry) => ({ ...entry }));
     if (declared !== undefined || nodim) target['!ref'] = declared;
-    const declaredRange = !nodim && declared && sheetRows ? decode_range(declared) : undefined;
-    const truncateDeclared = declaredRange && declaredRange.e.r >= sheetRows;
-    let maxRow = truncateDeclared ? extent[2] ?? 0 : 0;
+    let maxRow = truncateDeclared ? extent[2] ?? lastExplicitRow ?? 0 : 0;
     let maxColumn = 0;
     let editMaxRow = 0;
     let editMaxColumn = 0;
@@ -498,10 +523,10 @@ function project(bytes, name, { sheetRows, dense, cellNF, cellText, cellDates, s
         fill = fills.get(fillStyle);
       }
       const comments = notes.get(key);
-      const covered = nodim || (bounds && row >= bounds.s.r && row <= bounds.e.r &&
-        column >= bounds.s.c && column <= bounds.e.c);
+      const covered = (!missingDimension && nodim) || (projectedBounds && covers(projectedBounds, row, column) &&
+        (!missingDimension || row <= rowLimit));
       const linked = covered || allLinksIndexed ? linkedCells.get(row * 16384 + column)
-        : links.findLast(({ s, e }) => row >= s.r && row <= e.r && column >= s.c && column <= e.c);
+        : links.findLast(entry => covers(entry, row, column));
       // Only a comment on an otherwise missing cell widens !ref in CE 0.20.3.
       // The sheetRows extent still counts link/VML stubs so they stay editable.
       const widening = !stored && !array && comments !== undefined && !linked;
@@ -577,13 +602,25 @@ function project(bytes, name, { sheetRows, dense, cellNF, cellText, cellDates, s
     let fullReference;
     let editReference = original;
     if (nodim) {
+      if (missingDimension && !allLinksIndexed && arrays.length) {
+        // Range links formerly contributed unstored array followers to this extent.
+        for (const link of links) {
+          if (isSingleCellLink(link)) continue;
+          const lastRow = Math.min(link.e.r, rowLimit);
+          if (lastRow <= maxRow && link.e.c <= maxColumn) continue;
+          for (const array of arrays) {
+            const bottom = Math.min(lastRow, array.e.r);
+            const right = Math.min(link.e.c, array.e.c);
+            if (bottom >= Math.max(link.s.r, array.s.r) && right >= Math.max(link.s.c, array.s.c)) {
+              maxRow = Math.max(maxRow, bottom);
+              maxColumn = Math.max(maxColumn, right);
+            }
+          }
+        }
+      }
       reference = encode_range({ s: { r: 0, c: 0 }, e: { r: maxRow, c: maxColumn } });
       editReference = reference;
     } else if (truncateDeclared) {
-      if (!extent.length) {
-        const lastRow = document.row_numbers(name).findLast(row => row <= sheetRows);
-        if (lastRow !== undefined) maxRow = Math.max(maxRow, lastRow - 1);
-      }
       const truncateRange = (row, column) => {
         const r = Math.min(sheetRows - 1, row);
         const c = Math.min(declaredRange.e.c, column);

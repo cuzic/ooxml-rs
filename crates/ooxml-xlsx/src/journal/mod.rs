@@ -20,6 +20,7 @@ pub(crate) mod op;
 mod normalized;
 mod replay;
 pub(crate) mod state;
+mod view;
 
 #[cfg(test)]
 mod project;
@@ -111,6 +112,12 @@ pub(crate) struct Journal {
     /// The seq of the next op; the first is 1.
     next_seq: u64,
     keys: HashMap<Key, Vec<u64>>,
+    /// `(key, ended op's seq)` to the seq that ended that echo (§4.3, §6.3);
+    /// derived like `keys`, view.rs.
+    echo_ends: HashMap<(Key, u64), u64>,
+    /// The caller's input of each live op since the commit mark, for echo
+    /// reads (§6.1), view.rs.
+    raw_input: BTreeMap<u64, OpInput>,
     tracked: BTreeMap<CellKey, Tracked>,
     broken: bool,
     /// `calc_inputs()` for the current log (normalized reads, J1f).
@@ -138,6 +145,19 @@ pub(crate) struct Journal {
     save_fault: Option<(commit::SaveStep, bool)>,
     #[cfg(test)]
     mutant: Option<commit::SaveMutant>,
+    /// View mutants (view.rs tests).
+    #[cfg(test)]
+    mutant_echo_per_cell: bool,
+    #[cfg(test)]
+    mutant_expose_session_xf: bool,
+    #[cfg(test)]
+    mutant_dimension_by_tracked: bool,
+    /// A View read that skips `enter_read` (no broken check, no settle).
+    #[cfg(test)]
+    mutant_view_no_settle: bool,
+    /// A barrier op that ends no echo of the cells it changed.
+    #[cfg(test)]
+    mutant_barrier_keeps_echo: bool,
     #[cfg(test)]
     norm_mutant: Option<normalized::NormMutant>,
 }
@@ -206,6 +226,8 @@ impl Journal {
             log: Vec::new(),
             next_seq: 1,
             keys: HashMap::new(),
+            echo_ends: HashMap::new(),
+            raw_input: BTreeMap::new(),
             tracked: BTreeMap::new(),
             broken: false,
             calc_cache: None,
@@ -225,6 +247,16 @@ impl Journal {
             save_fault: None,
             #[cfg(test)]
             mutant: None,
+            #[cfg(test)]
+            mutant_echo_per_cell: false,
+            #[cfg(test)]
+            mutant_expose_session_xf: false,
+            #[cfg(test)]
+            mutant_dimension_by_tracked: false,
+            #[cfg(test)]
+            mutant_view_no_settle: false,
+            #[cfg(test)]
+            mutant_barrier_keeps_echo: false,
             #[cfg(test)]
             norm_mutant: None,
         })
@@ -326,6 +358,7 @@ impl Journal {
         api: Api,
         input: &OpInput,
     ) -> std::result::Result<u64, JournalError> {
+        let raw = input.clone();
         // P2 (F12): a session `xf` is logged and applied by content, live and
         // in replay alike; an index past the table stays an index, refused by
         // the sequential call as usual
@@ -364,6 +397,7 @@ impl Journal {
         let seq = self.next_seq;
         let acc = self.accept(input, seq)?;
         self.next_seq += 1;
+        self.raw_input.insert(seq, raw);
         self.log.push(LoggedOp {
             seq,
             origin: Origin::Session { seq, api },
@@ -430,7 +464,7 @@ impl Journal {
                 }
                 let op = self.op_of(input).map_err(|source| JournalError::Internal { seq, source })?;
                 for key in self.keys_of(&op) {
-                    self.keys.entry(key).or_default().push(seq);
+                    self.push_key(key, seq);
                 }
                 Ok(Accepted {
                     op,
@@ -550,7 +584,7 @@ impl Journal {
             }
             let op = self.op_of(input).map_err(|source| JournalError::Internal { seq, source })?;
             for key in self.keys_of(&op) {
-                self.keys.entry(key).or_default().push(seq);
+                self.push_key(key, seq);
             }
             return Ok(Accepted {
                 op,
@@ -644,7 +678,7 @@ impl Journal {
         self.tracked.extend(fresh);
         let op = self.op_of(input).map_err(|source| JournalError::Internal { seq, source })?;
         for key in self.keys_of(&op) {
-            self.keys.entry(key).or_default().push(seq);
+            self.push_key(key, seq);
         }
         Ok(Accepted {
             op,
@@ -873,6 +907,26 @@ impl Journal {
             }
             _ => {}
         }
+        // A barrier op is not echoed: it has no Session raw input for a cell
+        // key (its only key is `Key::Barrier(seq)`), so a cell it writes
+        // reads normalized. It does end the `Content` echo of every target
+        // whose state it changed (§6.1, "its key is written again"); an
+        // `add_table` candidate it left as it was (a header already holding
+        // its text) keeps its echo. Only targets with a live echo are read.
+        // A state that cannot be read counts as changed.
+        let mut echoed: Vec<(Key, CellIndex, Option<CellState>)> = Vec::new();
+        for &at in &cells {
+            let key = self.field_key(input.sheet, at, Field::Content);
+            if self.live_echo_seq(&key).is_none() || echoed.iter().any(|(k, ..)| *k == key) {
+                continue;
+            }
+            let before = self
+                .shadow
+                .snapshot_cell(input.sheet, at)
+                .and_then(|snap| state_of(&mut self.shadow, input.sheet, at, snap.node()))
+                .ok();
+            echoed.push((key, at, before));
+        }
         let mut fresh: Vec<(CellKey, Tracked)> = Vec::new();
         let mut snapshot_ok = targets_read;
         for &at in &cells {
@@ -919,6 +973,20 @@ impl Journal {
             });
         }
         self.tracked.extend(fresh);
+        #[cfg(test)]
+        if self.mutant_barrier_keeps_echo {
+            echoed.clear();
+        }
+        for (key, at, before) in echoed {
+            let after = self
+                .shadow
+                .snapshot_cell(input.sheet, at)
+                .and_then(|snap| state_of(&mut self.shadow, input.sheet, at, snap.node()))
+                .ok();
+            if before.is_none() || after != before {
+                self.end_echo(&key, seq);
+            }
+        }
         let op = self.op_of(input).map_err(|source| JournalError::Internal { seq, source })?;
         #[cfg(test)]
         let keyed = self.barrier_mutant != Some(tests::barrier::BarrierMutant::NoKey);
@@ -968,8 +1036,23 @@ impl Journal {
         let cur = cur?;
         // R3's content seed (§7.1): content compared as P compares it
         let cur_p = content_written.then(|| p_content(&self.shadow, sheet, at, &cur));
+        #[cfg(test)]
+        let no_r2 = self.is_mutant(commit::SaveMutant::NoR2);
+        #[cfg(not(test))]
+        let no_r2 = false;
         let t = self.tracked.get_mut(&key).expect("a target is tracked");
-        let r = if cur == t.state {
+        let r = if no_r2 {
+            // the `NoR2` mutant: a write-back keeps the applied node and
+            // the cell stays changed, with its seeds
+            t.differs = true;
+            if content_written {
+                t.content_seq = Some(seq);
+            }
+            if style_written {
+                t.style_seqs.push(seq);
+            }
+            Ok(())
+        } else if cur == t.state {
             t.differs = false;
             t.content_seq = None;
             t.style_seqs.clear();

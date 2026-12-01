@@ -20,6 +20,7 @@ pub mod o3cases;
 pub mod p1;
 pub mod residual;
 pub mod p4;
+pub mod adr14_rows;
 
 pub const ROOT: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../../reference");
 
