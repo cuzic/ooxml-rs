@@ -1861,7 +1861,11 @@ Grid insertion and deletion apply §3.6.4 through the existing L47 dispatch in
 every standard chart part, including charts on a different sheet. The grid
 registry plan stages only the changed formula text spans. Cache fields and
 chart markup outside those spans retain their bytes. Replacement formula text
-is XML-escaped from its decoded value. A completely deleted chart reference
+is XML-escaped from its decoded value, which can change entity spelling within
+a replaced span. An unqualified chart reference can stay unchanged when the
+edit cannot affect its position. Otherwise the edit returns
+`UnrewritableReference` because the formula does not identify a target sheet.
+A completely deleted chart reference
 returns `ReferenceDeleted` before applying the registry plan, even if another
 token in the formula is already `#REF!`. Other P7b objects retain their
 existing behavior pending their own implementation.

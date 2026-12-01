@@ -142,3 +142,110 @@ fn unsupported_chart_reference_refuses_without_committing_any_splice() {
     );
     assert_eq!(book.to_bytes().unwrap(), before);
 }
+
+#[test]
+fn ambiguous_unqualified_chart_reference_refuses_when_its_position_could_change() {
+    let before = book().to_bytes().unwrap();
+    let chart = text(&before, CHART).replace("Data!$B$2:$B$3", "$B$2:$B$3");
+    let before = p1::with_part(&before, CHART, &chart);
+    let mut book = Workbook::from_bytes(before.clone()).unwrap();
+    std::assert_matches!(
+        book.worksheet_mut("Data").unwrap().insert_rows(1, 1),
+        Err(Error::UnrewritableReference { part, .. }) if part == CHART
+    );
+    assert_eq!(book.to_bytes().unwrap(), before);
+
+    book.worksheet_mut("Data")
+        .unwrap()
+        .insert_rows(3, 1)
+        .unwrap();
+    assert_eq!(text(&book.to_bytes().unwrap(), CHART), chart);
+}
+
+#[test]
+fn qualified_external_references_keep_their_position_and_ambiguous_references_refuse() {
+    for (formula, refuses) in [
+        ("[1]Data!$B$2:$B$3", false),
+        ("[0]Data!$B$2:$B$3", true),
+        ("Data:Plot!$B$2:$B$3", true),
+    ] {
+        let before = book().to_bytes().unwrap();
+        let chart = text(&before, CHART).replace("Data!$B$2:$B$3", formula);
+        let before = p1::with_part(&before, CHART, &chart);
+        let mut book = Workbook::from_bytes(before.clone()).unwrap();
+        let result = book.worksheet_mut("Data").unwrap().insert_rows(1, 1);
+        if refuses {
+            std::assert_matches!(
+                result,
+                Err(Error::UnrewritableReference { part, .. }) if part == CHART
+            );
+            assert_eq!(book.to_bytes().unwrap(), before);
+        } else {
+            result.unwrap();
+            assert_eq!(text(&book.to_bytes().unwrap(), CHART), chart);
+        }
+    }
+}
+
+#[test]
+fn deleting_some_rows_shrinks_a_chart_range_inside_cdata() {
+    let before = book().to_bytes().unwrap();
+    let formula = "Data!$B$2:$B$3";
+    let chart = text(&before, CHART).replace(formula, &format!("<![CDATA[{formula}]]>"));
+    let before = p1::with_part(&before, CHART, &chart);
+    let mut book = Workbook::from_bytes(before).unwrap();
+    book.worksheet_mut("Data")
+        .unwrap()
+        .delete_rows(2, 1)
+        .unwrap();
+    assert_eq!(
+        text(&book.to_bytes().unwrap(), CHART),
+        chart.replace(&format!("<![CDATA[{formula}]]>"), "Data!$B$2:$B$2")
+    );
+}
+
+#[test]
+fn chart_on_a_chartsheet_can_reference_the_edited_worksheet() {
+    let before = book().to_bytes().unwrap();
+    let plot = "xl/worksheets/sheet2.xml";
+    let sheet = text(&before, plot);
+    let drawing_start = sheet.find("<drawing").unwrap();
+    let drawing_end = drawing_start + sheet[drawing_start..].find("/>").unwrap() + 2;
+    let chart_sheet = format!(
+        r#"<chartsheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><sheetViews><sheetView workbookViewId="0"/></sheetViews>{}</chartsheet>"#,
+        &sheet[drawing_start..drawing_end]
+    );
+    let types = text(&before, "[Content_Types].xml");
+    let types = types.replace(
+        &format!(r#"PartName="/{plot}" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml""#),
+        &format!(r#"PartName="/{plot}" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.chartsheet+xml""#),
+    );
+    assert!(types.contains("spreadsheetml.chartsheet+xml"));
+    let rels_part = "xl/_rels/workbook.xml.rels";
+    let rels = text(&before, rels_part).replace(
+        "relationships/worksheet\" Target=\"worksheets/sheet2.xml\"",
+        "relationships/chartsheet\" Target=\"worksheets/sheet2.xml\"",
+    );
+    assert!(rels.contains("relationships/chartsheet"));
+    let before = common::rebuild(
+        &before,
+        &[
+            (plot, chart_sheet.into_bytes()),
+            ("[Content_Types].xml", types.into_bytes()),
+            (rels_part, rels.into_bytes()),
+        ],
+    );
+    let chart = text(&before, CHART);
+    let mut book = Workbook::from_bytes(before.clone()).unwrap();
+    std::assert_matches!(book.worksheet_mut("Plot"), Err(Error::NotAWorksheet(_)));
+    book.worksheet_mut("Data")
+        .unwrap()
+        .insert_rows(1, 1)
+        .unwrap();
+    let after = book.to_bytes().unwrap();
+    assert_eq!(
+        text(&after, CHART),
+        chart.replace("Data!$B$2:$B$3", "Data!$B$3:$B$4")
+    );
+    assert_l1_except(&before, &after, &[DATA, CHART]);
+}
