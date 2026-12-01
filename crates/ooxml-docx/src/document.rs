@@ -896,18 +896,13 @@ impl<'d> Paragraph<'d> {
 
     /// What holds the paragraph.
     pub fn container(&self) -> Container {
-        if let Some((table, row, cell)) = self.table_context()
-            && let Some(reference) = self.doc.cell_reference(self.story, table, row, cell)
-        {
-            return Container::Cell(reference);
-        }
         let note = self.info.note.map(|n| &self.data.index.notes[n as usize]);
         match (self.data.id.kind, note) {
             (k @ (StoryKind::Footnotes | StoryKind::Endnotes), Some(n)) => {
                 Container::Note { kind: k, id: n.id.clone(), separator: n.separator }
             }
             (StoryKind::Comments, Some(n)) => Container::Comment { id: n.id.clone() },
-            _ => Container::Body,
+            _ => self.cell_ref().map_or(Container::Body, Container::Cell),
         }
     }
 
@@ -918,6 +913,13 @@ impl<'d> Paragraph<'d> {
     /// The `w:p` element.
     pub fn raw(&self) -> &'d RawNode {
         node_at(self.root, &self.data.index.path(self.info.frame))
+    }
+
+    /// The closest enclosing table cell, including in a note or comment.
+    /// Use [`Self::container`] for the surrounding note or comment identity.
+    pub fn cell_ref(&self) -> Option<crate::CellRef> {
+        let (table, row, cell) = self.table_context()?;
+        self.doc.cell_reference(self.story, table, row, cell)
     }
 
     pub(crate) fn table_context(&self) -> Option<(&'d RawNode, &'d RawNode, &'d RawNode)> {

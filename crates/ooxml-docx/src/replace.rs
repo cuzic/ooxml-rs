@@ -277,14 +277,13 @@ struct FlowRun<'d> {
 enum Event {
     Boundary(String),
     GroupEdge(String),
-    NonTextRun(String),
     Anchor { marker: String, id: Option<String> },
 }
 
 impl Event {
     fn boundary(&self) -> Option<&str> {
         match self {
-            Self::Boundary(name) | Self::GroupEdge(name) | Self::NonTextRun(name) => Some(name),
+            Self::Boundary(name) | Self::GroupEdge(name) => Some(name),
             Self::Anchor { .. } => None,
         }
     }
@@ -449,7 +448,7 @@ impl<'d> Flow<'d> {
             debug_assert_eq!(pos, start + text.len());
         } else if text.is_empty() {
             let why = status.as_ref().err().map(ToString::to_string).unwrap_or_default();
-            self.events.push((start, Event::NonTextRun(format!("w:r ({why})"))));
+            self.events.push((start, Event::Boundary(format!("w:r ({why})"))));
         }
         self.text.push_str(&text);
         self.runs.push(FlowRun { node: run.node, range: start..self.text.len(), status, children });
@@ -924,11 +923,6 @@ impl Document {
             let outside = *position == range.start || *position == range.end;
             if outside
                 && let Event::Boundary(boundary) = event
-            {
-                return Err(Error::ParagraphNotSimple { boundary: boundary.clone() });
-            }
-            if outside && !range.is_empty()
-                && let Event::NonTextRun(boundary) = event
             {
                 return Err(Error::ParagraphNotSimple { boundary: boundary.clone() });
             }

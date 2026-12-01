@@ -109,10 +109,9 @@ fn empty_paragraph_copies_and_keeps_the_mark() {
 
 #[test]
 fn empty_flow_reuses_first_settable_run_and_preserves_zero_width_content() {
-    let mut doc =
-        open(r#"<w:p><w:r><w:drawing/></w:r><w:r><w:rPr><w:b/></w:rPr><w:lastRenderedPageBreak/></w:r><w:r/></w:p>"#);
+    let mut doc = open(r#"<w:p><w:r><w:rPr><w:b/></w:rPr><w:lastRenderedPageBreak/></w:r><w:r/></w:p>"#);
     doc.set_paragraph_text(para(0), "new", &Default::default()).unwrap();
-    assert_eq!(doc.paragraph(0).unwrap().run_count(), 3);
+    assert_eq!(doc.paragraph(0).unwrap().run_count(), 2);
     assert!(main_xml(&doc).contains("<w:rPr><w:b/></w:rPr><w:lastRenderedPageBreak/><w:t>new</w:t>"));
 }
 
@@ -153,6 +152,7 @@ fn mark_and_non_text_refusals_are_byte_identical() {
         "<w:p><w:sdt/></w:p>",
         r#"<w:p><mc:AlternateContent xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"/></w:p>"#,
         "<w:p><w:r><w:t>old</w:t></w:r><w:r><w:drawing/></w:r></w:p>",
+        "<w:p><w:r><w:drawing/></w:r><w:r/></w:p>",
     ] {
         for new in ["", "new"] {
             assert_matches!(
@@ -174,7 +174,7 @@ fn cell_addressing_counts_wrapped_nodes_nested_tables_and_merge_axes() {
             <w:tc><w:tcPr><w:hMerge w:val="continue"/></w:tcPr><w:p/></w:tc>
             <w:tc><w:tbl><w:tr><w:tc><w:p/></w:tc></w:tr></w:tbl><w:p/></w:tc>
         </w:tr>
-        </w:tbl><w:tbl><w:tr><w:tc><w:p/></w:tc></w:tr></w:tbl>"#;
+        </w:tbl><w:tbl><w:tr><w:tc><w:p/></w:tc></w:tr><w:tr><w:tc><w:p/></w:tc></w:tr></w:tbl>"#;
     let mut doc = open(body);
     let c = doc.cell_at(cell(0, 1, 0)).unwrap();
     assert_eq!((c.grid_column(), c.grid_span()), (2, 3));
@@ -194,8 +194,10 @@ fn cell_addressing_counts_wrapped_nodes_nested_tables_and_merge_axes() {
             .tables()
             .map(|t| t.row_count())
             .collect::<Vec<_>>(),
-        [2, 1, 1]
+        [2, 1, 2]
     );
+    assert_eq!(doc.table_row_count(cell(1, 0, 0).table()), Some(1));
+    assert_eq!(doc.table_row_count(cell(2, 0, 0).table()), Some(2));
     for (target, kind) in [
         (cell(0, 0, 0), "UnsupportedContext"),
         (cell(0, 1, 0), "UnsupportedContext"),
@@ -225,7 +227,7 @@ fn cell_addressing_counts_wrapped_nodes_nested_tables_and_merge_axes() {
     );
     assert!(
         main_xml(&reopened).ends_with(
-            "<w:tbl><w:tr><w:tc><w:p><w:r><w:t>next</w:t></w:r></w:p></w:tc></w:tr></w:tbl></w:body></w:document>"
+            "<w:tbl><w:tr><w:tc><w:p><w:r><w:t>next</w:t></w:r></w:p></w:tc></w:tr><w:tr><w:tc><w:p/></w:tc></w:tr></w:tbl></w:body></w:document>"
         )
     );
 }
@@ -235,7 +237,7 @@ fn fixture_cells_round_trip_or_refuse_unchanged() {
     let mut counts = std::collections::BTreeMap::new();
     for stem in common::ALL {
         let path = PathBuf::from(common::DIR).join(format!("{stem}.docx"));
-        let Ok(doc) = Document::open(path) else { continue };
+        let Ok(mut doc) = Document::open(path) else { continue };
         if doc.write_gate_for(ooxml_docx::Operation::Text).is_err() {
             continue;
         }
@@ -252,30 +254,41 @@ fn fixture_cells_round_trip_or_refuse_unchanged() {
             })
             .collect();
         let bytes = doc.to_bytes().unwrap();
+        let opts = TextOptions::default();
+        let mut edited = std::collections::HashSet::new();
         for target in targets {
-            let mut doc = Document::from_bytes(bytes.clone()).unwrap();
-            let outcome = match doc.set_cell_text(target, "Fixture cell text", &Default::default()) {
+            let outcome = match doc.set_cell_text(target, "Fixture cell text", &opts) {
                 Ok(()) => {
-                    let reopened = Document::from_bytes(doc.to_bytes().unwrap()).unwrap();
-                    let matching = reopened
-                        .stories()
-                        .nth(target.table().story().get())
-                        .unwrap()
-                        .paragraphs()
-                        .any(|p| p.container() == Container::Cell(target) && p.text() == "Fixture cell text");
-                    assert!(matching, "{stem} {target:?}");
+                    edited.insert(target);
                     "Settable"
                 }
                 Err(e) => {
-                    assert_eq!(doc.to_bytes().unwrap(), bytes, "{stem} {target:?}");
+                    // Isolate every refusal on the original fixture so changes
+                    // to other cells cannot mask modifications by this call.
+                    let mut original = Document::from_bytes(bytes.clone()).unwrap();
+                    let same_error = original.set_cell_text(target, "Fixture cell text", &opts).unwrap_err();
+                    assert_eq!(same_error.kind(), e.kind(), "{stem} {target:?}");
+                    assert_eq!(original.to_bytes().unwrap(), bytes, "{stem} {target:?}");
                     e.kind()
                 }
             };
             *counts.entry(outcome).or_insert(0) += 1;
         }
+        if !edited.is_empty() {
+            let reopened = Document::from_bytes(doc.to_bytes().unwrap()).unwrap();
+            for p in reopened.stories().flat_map(|story| story.paragraphs()) {
+                if let Some(target) = p.cell_ref()
+                    && edited.remove(&target)
+                {
+                    assert_eq!(p.text(), "Fixture cell text", "{stem} {target:?}");
+                }
+            }
+            assert!(edited.is_empty(), "{stem}: missing cells {edited:?}");
+        }
     }
     eprintln!("fixture cell outcomes: {counts:?}");
-    assert!(counts.get("Settable").copied().unwrap_or_default() > 0);
+    assert_eq!(counts.values().sum::<usize>(), 667);
+    assert_eq!(counts.get("Settable"), Some(&633));
 }
 
 #[test]
@@ -338,4 +351,25 @@ fn empty_cell_mark_and_value_read_back_through_docx_rs() {
         .unwrap();
     let json = docx_rs::read_docx(&doc.to_bytes().unwrap()).unwrap().json();
     assert!(json.contains("Mark inheritance"));
+}
+
+#[test]
+fn a_footnote_table_paragraph_exposes_note_identity_and_cell_address() {
+    let body = r#"<w:p><w:r><w:footnoteReference w:id="1"/></w:r></w:p>"#;
+    let note = format!(
+        r#"<w:footnotes xmlns:w="{}"><w:footnote w:id="1"><w:tbl><w:tr><w:tc><w:p/></w:tc></w:tr></w:tbl></w:footnote></w:footnotes>"#,
+        common::W_NS
+    );
+    let mut doc = Document::from_bytes(package(&document_xml(body), &[("footnotes", "footnotes.xml", &note)])).unwrap();
+    let story = doc
+        .stories()
+        .find(|story| story.id().kind() == ooxml_docx::StoryKind::Footnotes)
+        .unwrap();
+    let paragraph = story.paragraph(0).unwrap();
+    let address = CellRef::new(story.index(), 0, 0, 0);
+    assert_matches!(paragraph.container(), Container::Note { id: Some(id), separator: false, .. } if id == "1");
+    assert_eq!(paragraph.cell_ref(), Some(address));
+    let reference = paragraph.para_ref();
+    doc.set_cell_text(address, "Note table value", &Default::default()).unwrap();
+    assert_eq!(doc.paragraph_at(reference).unwrap().text(), "Note table value");
 }

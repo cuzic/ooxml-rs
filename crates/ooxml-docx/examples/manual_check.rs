@@ -294,7 +294,7 @@ fn phase1(out: &Path, cases: &mut Vec<Case>) -> Result<(), Box<dyn std::error::E
     );
     phase1_part2(out, &mut push)?;
     let file = "20b-empty-cell-mark-format.docx";
-    let body = r#"<w:tbl><w:tblPr/><w:tblGrid><w:gridCol w:w="3200"/><w:gridCol w:w="3200"/></w:tblGrid><w:tr><w:tc><w:tcPr><w:tcW w:w="3200" w:type="dxa"/></w:tcPr><w:p><w:pPr><w:rPr><w:b/><w:color w:val="C00000"/><w:sz w:val="32"/></w:rPr></w:pPr></w:p></w:tc><w:tc><w:tcPr><w:tcW w:w="3200" w:type="dxa"/></w:tcPr><w:p><w:r><w:t>Adjacent regular text</w:t></w:r></w:p></w:tc></w:tr></w:tbl>"#;
+    let body = r#"<w:p><w:r><w:t>Paragraph mark formatting in a table cell</w:t></w:r></w:p><w:tbl><w:tblPr/><w:tblGrid><w:gridCol w:w="3200"/><w:gridCol w:w="3200"/></w:tblGrid><w:tr><w:tc><w:tcPr><w:tcW w:w="3200" w:type="dxa"/></w:tcPr><w:p><w:pPr><w:rPr><w:b/><w:color w:val="C00000"/><w:sz w:val="32"/></w:rPr></w:pPr></w:p></w:tc><w:tc><w:tcPr><w:tcW w:w="3200" w:type="dxa"/></w:tcPr><w:p><w:r><w:t>Adjacent regular text</w:t></w:r></w:p></w:tc></w:tr></w:tbl><w:p/>"#;
     let mut doc = synthetic(body)?;
     let cell = ooxml_docx::CellRef::new(ooxml_docx::StoryIndex::MAIN, 0, 0, 0);
     doc.set_cell_text(cell, "Inherited mark formatting", &Default::default())?;

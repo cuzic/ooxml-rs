@@ -101,6 +101,9 @@ doc.save("report-formatted.docx")?;
   paragraph, keeping the first run's formatting. An empty paragraph inherits its paragraph
   mark's safe formatting.
 - `Story::tables()` discovers tables in document order, including nested tables.
+  Existing `TableRef` lookups also now visit nested tables before later siblings, so indices
+  can shift for documents with nested tables. `Paragraph::cell_ref()` also works in notes
+  and comments, where `Paragraph::container()` preserves the note or comment identity.
   `Document::cell_at(CellRef)` reads the grid position, span and merge state.
   `set_cell_text(CellRef, text, &TextOptions)` edits a cell with one paragraph. Row and cell
   wrappers count in addresses. Edits to wrapped cells, merge continuations and cells with
