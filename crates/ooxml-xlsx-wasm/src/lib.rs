@@ -534,6 +534,7 @@ impl XlsxSparseCells {
 
     /// The zero-based first and last explicit worksheet rows within the row
     /// limit, or empty when there are no rows or the dimension is ignored.
+    /// Callers that do not need these bounds may leave them in the projection.
     pub fn take_row_bounds(&mut self) -> Vec<u32> {
         std::mem::take(&mut self.row_bounds)
     }
