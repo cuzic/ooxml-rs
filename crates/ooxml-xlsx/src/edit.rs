@@ -1404,8 +1404,16 @@ impl Workbook {
             strip_later.extend(hit.iter().filter(|k| cached.contains(*k) && seq_of.get(*k) == Some(&s)).copied());
         }
         let content: Vec<Rect> = inputs.seeds.iter().map(|&(s, at)| Rect::cell(s, at.row, at.col)).collect();
-        let mut deps =
-            union_deps(self.dependents_of_seeds_in(&[], content, scope), styled.into_iter().map(|(_, d)| d));
+        // No content seed, no content walk: an empty walk still returns the
+        // `Everything` formulas, which would put a style seed's own cell back
+        // (`set_font` on `E1 = CELL("format", A1)` strips nothing sequentially;
+        // J1g, oracle 1's 20,000-case run on the style-sensitive workbook)
+        let content_deps = if content.is_empty() {
+            DepSet::default()
+        } else {
+            self.dependents_of_seeds_in(&[], content, scope)
+        };
+        let mut deps = union_deps(content_deps, styled.into_iter().map(|(_, d)| d));
         let written_keys: HashSet<(usize, CellIndex)> = seq_of.keys().copied().collect();
         let exclusion: HashSet<(usize, CellIndex)> =
             cached.difference(&strip_later).copied().collect();

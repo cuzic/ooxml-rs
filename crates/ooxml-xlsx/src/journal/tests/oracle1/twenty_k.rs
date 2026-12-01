@@ -54,3 +54,15 @@ fn a_style_seed_the_journal_cleared_by_a_revert_is_still_demanded_by_the_oracle(
     };
     drive(&case, &mut Tally::default(), &mut FaultQueue::new()).finish_live();
 }
+
+/// J1g (20,000-case run of oracle 1 over the style-sensitive workbook): a style
+/// write on `E1 = CELL("format", A1)` itself strips nothing sequentially (a
+/// style seed never strips its own cell), but `finish_calc`'s empty content
+/// walk still returned the `Everything` formulas, `E1` among them. Fixed in
+/// `calc_strip_deps`; the mutant (the walk back) is caught by this case.
+#[test]
+fn a_style_write_on_a_style_reading_formula_keeps_its_cache() {
+    let mut p = Pair::new(&super::super::normalized::sensitive_workbook());
+    p.step(cell(0, "E1", CellCall::Font(italic()))).unwrap();
+    p.finish_live();
+}
