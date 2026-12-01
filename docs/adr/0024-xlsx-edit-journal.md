@@ -439,6 +439,8 @@ moved revision 7's §4.2 `start`, §4.4, §7, §7.1, §7.2 and the Commit-time p
   `written` are exactly the content-changed seeds: a cell restored to the
   Base is dropped from `written` (or the flag would miss it), as is any
   style-only write.
+- **C3b: `Workbook::style_sensitive()` is public** (J1's View seeds style writes by append-time sensitivity).
+- **C3b: `would_strip(cell)` runs R3's own rule restricted to the cell's backward cone** (PR #197 round 1 M1/M2): the deciding formulas are the cell's formula, the anchors covering it and the formulas/anchors at those anchors' positions; walks inside the cone equal the whole-set walks, and precedents are found through a writer index cached on the graph. Cost is the cone (a 20,000-formula chain: about 15 µs for a near cell, about `pending_strips` for the far end). The strip validity is checked only on the sheets the question touches, so when `pending_strips` is `Err` because of another sheet, `would_strip` for a cell elsewhere may answer `Ok` (m1); the View treats the save-time `Err` as the authority.
 - **J1 open question (PR #178 round 2, B1).** R2 restores a formula whose
   state equals its snapshot's (§4.4; the cache is not compared), dropping a
   supplied cache (`set_number` then `set_formula_with_result` with the same
@@ -458,9 +460,8 @@ moved revision 7's §4.2 `start`, §4.4, §7, §7.1, §7.2 and the Commit-time p
   closed by refusing; the oracle-1 fixed case "`set_number` then the
   same-text `set_formula` keeps the snapshot's cache" (fixed_48) holds the
   Journal side to the snapshot's `<v>`. The predicates are pure functions in
-  `journal/tests/predicates.rs` (Base, output, side record), run on the
-  sequential side by `Pair::finish`; the Journal side is behind
-  `JOURNAL_SAVE_ENABLED` until `Journal::save` (J1a). Readings of the
+  `journal/tests/predicates.rs` (Base, output, side record), run on both
+  sides by `Pair::finish`. Readings of the
   oracle text the sequential reference fixed: (a) "the side's cell writes
   changed its formula-cell set" is per call on the sequential side (a
   formula set and then removed still sets `fullCalcOnLoad`), any
@@ -468,18 +469,22 @@ moved revision 7's §4.2 `start`, §4.4, §7, §7.1, §7.2 and the Commit-time p
   and "a cache of a cell the side did not write was stripped" is, on
   `main`, "a call had a dependent it does not write", cached or not, judged
   per call (a style-only write does not make a cell written, and a cell
-  rewritten by a later call does not take the flag back); the Journal side's
-  record mirrors the dynamic case and reads the rest from the bytes, net
-  (open question for J1a); (b) a cell's own style change does not make its kept `<v>` stale (a
+  rewritten by a later call does not take the flag back); the Journal side is
+  decided over the net content-changed cells (§4.4: a cell restored to its
+  Base is not one) and the bytes; (b) a cell's own style change does not make its kept `<v>` stale (a
   style-only write exempts the written cell); input style changes count
   only under the Base's `style_sensitive()`; (c) a strip is a cache cell
   with `<v>` in the Base that is still a cache cell, without `<v>`, in the
-  output (array result cells included); (d) a predicate the Base itself
-  fails (a stale `uniqueCount` in a third-party Base) is waived;
+  output (array result cells included); (d) a clause of a predicate the Base itself
+  fails (a stale `uniqueCount` in a third-party Base) is waived, that clause
+  only; `dxfs` are append-only and outside R4, so the unreferenced-item check
+  does not count them (round 1, M2); (e') oracle 1 saves a replay of the
+  accepted ops on a fresh Journal, not a Journal that went through injected
+  faults and recovery: that save is left to J1g (round 1, m4).
   **Journal side wired (J1a merged).** `fullCalcOnLoad` is held to R3's
   clause (set iff the Base had it, a cache of a cell the log did not write
-  was stripped or a dependent beyond the written cells exists (C3a (b)), or
-  the net formula-cell set changed), and the sequential flag must be set
+  was stripped or a dependent beyond the net content-changed cells exists
+  (C3a (b)), or the net formula-cell set changed), and the sequential flag must be set
   whenever the Journal's is (the sequential side may flag more). Two
   findings: (1) `Journal::save` ran `finish_calc` with no seed, which strips
   every `Everything` (volatile) formula's cache and sets the flag; a row

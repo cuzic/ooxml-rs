@@ -88,6 +88,8 @@ pub(crate) struct BaseCell {
     pub(crate) inline: bool,
     /// The resolved style (by content, not index), debug form.
     pub(crate) style: String,
+    /// The formula's kind and attributes (`ca`, array range, data table), debug form.
+    pub(crate) formula_shape: String,
 }
 
 pub(crate) fn project(bytes: &[u8]) -> Model {
@@ -861,6 +863,9 @@ fn cells_and_rows(
                 group,
                 inline: attr(c, "t") == Some("inlineStr"),
                 style: style_text,
+                formula_shape: formula
+                    .as_ref()
+                    .map_or_default(|(_, k, a)| format!("{k:?} {a:?}")),
                 value,
                 formula: formula.map(|(t, _, _)| t),
             });

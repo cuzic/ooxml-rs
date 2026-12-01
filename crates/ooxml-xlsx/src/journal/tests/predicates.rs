@@ -416,9 +416,21 @@ impl Doc {
         match (self.content.get(&c), other.content.get(&c)) {
             (None, None) => false,
             (Some(a), Some(b)) => {
-                a.value != b.value || a.formula != b.formula || (style && a.style != b.style)
+                a.value != b.value
+                    || a.formula != b.formula
+                    || a.formula_shape != b.formula_shape
+                    || (style && a.style != b.style)
             }
-            (Some(x), None) | (None, Some(x)) => !empty(x),
+            // a cell created (or gone) with a non-default style is a style
+            // change when styles count
+            (Some(x), None) | (None, Some(x)) => {
+                !empty(x)
+                    || (style
+                        && [self.raw(c), other.raw(c)]
+                            .into_iter()
+                            .flatten()
+                            .any(|r| r.s.unwrap_or(0) != 0))
+            }
         }
     }
 }
@@ -429,61 +441,83 @@ impl Doc {
 
 type Res = Result<(), String>;
 
+thread_local! {
+    /// Clauses a Base that itself fails them is excused from (per clause).
+    static WAIVED: std::cell::RefCell<Vec<String>> = const { std::cell::RefCell::new(Vec::new()) };
+}
+
+/// One clause of a predicate: skipped when waived, its failure tagged.
+fn clause(tag: &str, f: impl FnOnce() -> Res) -> Res {
+    if WAIVED.with(|w| w.borrow().iter().any(|t| t == tag)) {
+        return Ok(());
+    }
+    f().map_err(|e| format!("[{tag}] {e}"))
+}
+
 /// `sst`: `@uniqueCount` = item count; every index in range; Journal side:
 /// `@count` as R4 states it (review round 7, m2; round 8, n2).
 pub(crate) fn p_sst(base: &Doc, out: &Doc, rec: &SideRecord) -> Res {
     let items = out.sst_items.unwrap_or(0);
-    if let (Some(u), Some(_)) = (out.sst_unique, out.sst_items)
-        && u as usize != items
-    {
-        return Err(format!("sst: uniqueCount {u} != {items} items"));
-    }
-    for ((sheet, at), c) in out.all_cells() {
-        if c.t.as_deref() == Some("s") {
-            let i: usize =
-                c.v.as_deref()
-                    .and_then(|v| v.trim().parse().ok())
-                    .ok_or_else(|| {
-                        format!("sst: sheet {sheet} {at}: a t=\"s\" cell without an index")
-                    })?;
-            if i >= items {
-                return Err(format!(
-                    "sst: sheet {sheet} {at}: index {i} >= {items} items"
-                ));
-            }
+    clause("sst/unique", || {
+        if let (Some(u), Some(_)) = (out.sst_unique, out.sst_items)
+            && u as usize != items
+        {
+            return Err(format!("sst: uniqueCount {u} != {items} items"));
         }
-    }
-    if rec.side == Who::Journal {
-        let (nb, no) = (
-            base.shared_string_cells() as i64,
-            out.shared_string_cells() as i64,
-        );
-        match (base.sst_items, base.sst_count) {
-            // the Base has a part with `count`: the count follows the cells
-            (Some(_), Some(bc)) => {
-                let want = bc as i64 + (no - nb);
-                if out.sst_count.map(|c| c as i64) != Some(want) {
+        Ok(())
+    })?;
+    clause("sst/index", || {
+        for ((sheet, at), c) in out.all_cells() {
+            if c.t.as_deref() == Some("s") {
+                let i: usize =
+                    c.v.as_deref()
+                        .and_then(|v| v.trim().parse().ok())
+                        .ok_or_else(|| {
+                            format!("sst: sheet {sheet} {at}: a t=\"s\" cell without an index")
+                        })?;
+                if i >= items {
                     return Err(format!(
-                        "sst: count {:?}, expected {want} (Base {bc}, {nb} -> {no} t=\"s\" cells)",
-                        out.sst_count
+                        "sst: sheet {sheet} {at}: index {i} >= {items} items"
                     ));
                 }
             }
-            // a part without `count`: absent in the output too
-            (Some(_), None) => {
-                if out.sst_count.is_some() {
-                    return Err("sst: count present, the Base's has none".into());
-                }
-            }
-            // no part: counts as 0
-            (None, _) => {
-                if let Some(c) = out.sst_count
-                    && c as i64 != no - nb
-                {
-                    return Err(format!("sst: count {c}, expected {}", no - nb));
-                }
-            }
         }
+        Ok(())
+    })?;
+    if rec.side == Who::Journal {
+        clause("sst/count", || {
+            let (nb, no) = (
+                base.shared_string_cells() as i64,
+                out.shared_string_cells() as i64,
+            );
+            match (base.sst_items, base.sst_count) {
+                // the Base has a part with `count`: the count follows the cells
+                (Some(_), Some(bc)) => {
+                    let want = bc as i64 + (no - nb);
+                    if out.sst_count.map(|c| c as i64) != Some(want) {
+                        return Err(format!(
+                            "sst: count {:?}, expected {want} (Base {bc}, {nb} -> {no} t=\"s\" cells)",
+                            out.sst_count
+                        ));
+                    }
+                }
+                // a part without `count`: absent in the output too
+                (Some(_), None) => {
+                    if out.sst_count.is_some() {
+                        return Err("sst: count present, the Base's has none".into());
+                    }
+                }
+                // no part: counts as 0
+                (None, _) => {
+                    if let Some(c) = out.sst_count
+                        && c as i64 != no - nb
+                    {
+                        return Err(format!("sst: count {c}, expected {}", no - nb));
+                    }
+                }
+            }
+            Ok(())
+        })?;
     }
     Ok(())
 }
@@ -491,54 +525,63 @@ pub(crate) fn p_sst(base: &Doc, out: &Doc, rec: &SideRecord) -> Res {
 /// Every `s`, `dxfId`, `cm` and `vm` in range; Journal side: no unreferenced
 /// session item (R4).
 pub(crate) fn p_indices(base: &Doc, out: &Doc, rec: &SideRecord) -> Res {
-    if out.has_styles {
-        for (sheet, sh) in &out.sheets {
-            let s_values = sh
-                .cells
-                .iter()
-                .filter_map(|(at, c)| c.s.map(|s| (format!("{at}"), s)))
-                .chain(sh.row_s.iter().map(|s| ("a row".to_owned(), *s)))
-                .chain(sh.col_style.iter().map(|s| ("a col".to_owned(), *s)));
-            for (what, s) in s_values {
-                if s as usize >= out.cell_xfs {
-                    return Err(format!(
-                        "indices: sheet {sheet} {what}: s={s} >= {} cellXfs",
-                        out.cell_xfs
-                    ));
+    clause("idx/s", || {
+        if out.has_styles {
+            for (sheet, sh) in &out.sheets {
+                let s_values = sh
+                    .cells
+                    .iter()
+                    .filter_map(|(at, c)| c.s.map(|s| (format!("{at}"), s)))
+                    .chain(sh.row_s.iter().map(|s| ("a row".to_owned(), *s)))
+                    .chain(sh.col_style.iter().map(|s| ("a col".to_owned(), *s)));
+                for (what, s) in s_values {
+                    if s as usize >= out.cell_xfs {
+                        return Err(format!(
+                            "indices: sheet {sheet} {what}: s={s} >= {} cellXfs",
+                            out.cell_xfs
+                        ));
+                    }
                 }
             }
         }
-    }
-    let dxf_ids = out
-        .sheets
-        .values()
-        .flat_map(|s| s.dxf_ids.iter())
-        .chain(out.table_dxf_ids.iter());
-    for id in dxf_ids {
-        if *id as usize >= out.dxfs {
-            return Err(format!("indices: dxfId {id} >= {} dxfs", out.dxfs));
+        Ok(())
+    })?;
+    clause("idx/dxf", || {
+        let dxf_ids = out
+            .sheets
+            .values()
+            .flat_map(|s| s.dxf_ids.iter())
+            .chain(out.table_dxf_ids.iter());
+        for id in dxf_ids {
+            if *id as usize >= out.dxfs {
+                return Err(format!("indices: dxfId {id} >= {} dxfs", out.dxfs));
+            }
         }
-    }
-    for ((sheet, at), c) in out.all_cells() {
-        if let Some(cm) = c.cm
-            && !(1..=out.cell_meta).contains(&(cm as usize))
-        {
-            return Err(format!(
-                "indices: sheet {sheet} {at}: cm={cm}, {} cellMetadata blocks",
-                out.cell_meta
-            ));
+        Ok(())
+    })?;
+    clause("idx/meta", || {
+        for ((sheet, at), c) in out.all_cells() {
+            if let Some(cm) = c.cm
+                && !(1..=out.cell_meta).contains(&(cm as usize))
+            {
+                return Err(format!(
+                    "indices: sheet {sheet} {at}: cm={cm}, {} cellMetadata blocks",
+                    out.cell_meta
+                ));
+            }
+            if let Some(vm) = c.vm
+                && !(1..=out.value_meta).contains(&(vm as usize))
+            {
+                return Err(format!(
+                    "indices: sheet {sheet} {at}: vm={vm}, {} valueMetadata blocks",
+                    out.value_meta
+                ));
+            }
         }
-        if let Some(vm) = c.vm
-            && !(1..=out.value_meta).contains(&(vm as usize))
-        {
-            return Err(format!(
-                "indices: sheet {sheet} {at}: vm={vm}, {} valueMetadata blocks",
-                out.value_meta
-            ));
-        }
-    }
+        Ok(())
+    })?;
     if rec.side == Who::Journal {
-        unreferenced_session_items(base, out)?;
+        clause("idx/unref", || unreferenced_session_items(base, out))?;
     }
     Ok(())
 }
@@ -581,17 +624,7 @@ fn unreferenced_session_items(base: &Doc, out: &Doc) -> Res {
                 return Err(format!("unreferenced: numFmt {id} (a session item)"));
             }
         }
-        let used_dxf: BTreeSet<u32> = out
-            .sheets
-            .values()
-            .flat_map(|s| s.dxf_ids.iter().copied())
-            .chain(out.table_dxf_ids.iter().copied())
-            .collect();
-        for i in base.dxfs..out.dxfs {
-            if !used_dxf.contains(&(i as u32)) {
-                return Err(format!("unreferenced: dxfs entry {i} (a session item)"));
-            }
-        }
+        // `dxfs` are append-only and outside R4 (ADR §4.4): not counted
     }
     if let Some(items) = out.sst_items {
         let used: BTreeSet<usize> = out
@@ -641,6 +674,20 @@ pub(crate) fn p_dimension(base: &Doc, out: &Doc, rec: &SideRecord) -> Res {
         if sh.dim_tree.is_none() {
             continue;
         }
+        // from the op list's targets and the bytes, not from the Journal's
+        // own changed set (round 1, m2)
+        let differing: Vec<CellIndex> = rec
+            .targets
+            .iter()
+            .filter(|&&(s, at)| {
+                s == *i
+                    && (!base.content.contains_key(&(s, at))
+                        || cell_differs(base, out, (s, at))
+                        // formula text too: no structural op rewrites it in J1
+                        || out.content_differs(base, (s, at), true))
+            })
+            .map(|(_, at)| *at)
+            .collect();
         let must: Vec<CellIndex> = match rec.side {
             // every surviving cell it wrote
             Who::Sequential => rec
@@ -649,24 +696,8 @@ pub(crate) fn p_dimension(base: &Doc, out: &Doc, rec: &SideRecord) -> Res {
                 .filter(|(s, _)| s == i)
                 .map(|(_, at)| *at)
                 .collect(),
-            // every surviving cell of the changed set, and every surviving
-            // cell the log targeted that differs from the Base's
-            Who::Journal => rec
-                .changed
-                .iter()
-                .filter(|(s, _)| s == i)
-                .map(|(_, at)| *at)
-                .chain(
-                    rec.targets
-                        .iter()
-                        .filter(|&&(s, at)| {
-                            s == *i
-                                && (!base.content.contains_key(&(s, at))
-                                    || cell_differs(base, out, (s, at)))
-                        })
-                        .map(|(_, at)| *at),
-                )
-                .collect(),
+            // every surviving cell the log targeted that differs from the Base's
+            Who::Journal => differing.clone(),
         };
         for at in must {
             if sh.cells.contains_key(&at) && covers(sh, at) == Some(false) {
@@ -676,15 +707,21 @@ pub(crate) fn p_dimension(base: &Doc, out: &Doc, rec: &SideRecord) -> Res {
                 ));
             }
         }
-        if rec.side == Who::Journal
-            && !rec.structural_ops
-            && !rec.changed.iter().any(|(s, _)| s == i)
-            && sh.dim_tree != bs.dim_tree
-        {
-            return Err(format!(
-                "dimension: sheet {i}: no changed cell, yet {:?} is not the Base's {:?}",
-                sh.dim_ref, bs.dim_ref
-            ));
+        if rec.side == Who::Journal {
+            // the changed set must contain what differs (it feeds C5)
+            for at in &differing {
+                if sh.cells.contains_key(at) && !rec.changed.contains(&(*i, *at)) {
+                    return Err(format!(
+                        "dimension: sheet {i}: {at} differs from the Base but is not in the changed set"
+                    ));
+                }
+            }
+            if !rec.structural_ops && differing.is_empty() && sh.dim_tree != bs.dim_tree {
+                return Err(format!(
+                    "dimension: sheet {i}: no cell differs, yet {:?} is not the Base's {:?}",
+                    sh.dim_ref, bs.dim_ref
+                ));
+            }
         }
     }
     Ok(())
@@ -737,28 +774,34 @@ pub(crate) fn p_cache(base: &Doc, out: &Doc, rec: &SideRecord) -> Res {
     let base_caches = base.caches();
     let kept = out.caches();
     // half 1: a kept `<v>` is byte-equal to the Base's for that cell id
-    for (c, v) in &kept {
-        if base_caches.get(c) != Some(v) {
-            return Err(format!(
-                "cache: sheet {} {}: kept <v> {v:?}, the Base's is {:?}",
-                c.0,
-                c.1,
-                base_caches.get(c)
-            ));
+    clause("cache/half1", || {
+        for (c, v) in &kept {
+            if base_caches.get(c) != Some(v) {
+                return Err(format!(
+                    "cache: sheet {} {}: kept <v> {v:?}, the Base's is {:?}",
+                    c.0,
+                    c.1,
+                    base_caches.get(c)
+                ));
+            }
         }
-    }
+        Ok(())
+    })?;
     // half 2: no cell it reads differs in content. The cell's own value or
     // formula counts (a kept `<v>` over it is stale); its own style does not
     // (a style-only write exempts the written cell, ADR-0003)
-    for c in kept.keys() {
-        if out.content_differs(base, *c, false) {
-            return Err(format!(
-                "cache: sheet {} {}: kept <v> but the cell's own content differs",
-                c.0, c.1
-            ));
+    clause("cache/own", || {
+        for c in kept.keys() {
+            if out.content_differs(base, *c, false) {
+                return Err(format!(
+                    "cache: sheet {} {}: kept <v> but the cell's own content differs",
+                    c.0, c.1
+                ));
+            }
         }
-    }
-    let changed: Vec<Cell> = out
+        Ok(())
+    })?;
+    let changed: BTreeSet<Cell> = out
         .content
         .keys()
         .chain(base.content.keys())
@@ -768,19 +811,30 @@ pub(crate) fn p_cache(base: &Doc, out: &Doc, rec: &SideRecord) -> Res {
         .filter(|c| out.content_differs(base, *c, style))
         .collect();
     let mut owb = Workbook::from_bytes(out.bytes.clone()).expect("output workbook");
-    let mut beyond = false;
+    // the dependents (transitively) of the net content-changed cells, on the
+    // Base's graph and the output's; a failed graph read is a failure
+    let mut deps_all: BTreeSet<Cell> = BTreeSet::new();
+    let mut violation: Option<String> = None;
+    let mut graph_error: Option<String> = None;
     for y in &changed {
         for (wb, doc) in [(&mut bwb, base), (&mut owb, out)] {
             let Some(name) = doc.sheets.get(&y.0).map(|s| s.name.clone()) else {
                 continue;
             };
-            for (sheet, at) in wb.dependents(&name, y.1).unwrap_or_default() {
+            let deps = match wb.dependents(&name, y.1) {
+                Ok(d) => d,
+                Err(e) => {
+                    graph_error.get_or_insert(format!("cache: dependents of {name}!{}: {e}", y.1));
+                    continue;
+                }
+            };
+            for (sheet, at) in deps {
                 let Some(si) = out.sheet_by_name(&sheet) else {
                     continue;
                 };
-                beyond |= !rec.content_written.contains(&(si, at));
+                deps_all.insert((si, at));
                 if kept.contains_key(&(si, at)) {
-                    return Err(format!(
+                    violation.get_or_insert(format!(
                         "cache: {sheet}!{at} keeps a <v> but {name}!{} changed in content",
                         y.1
                     ));
@@ -788,19 +842,25 @@ pub(crate) fn p_cache(base: &Doc, out: &Doc, rec: &SideRecord) -> Res {
             }
         }
     }
+    clause("cache/graph", || graph_error.clone().map_or(Ok(()), Err))?;
+    clause("cache/deps", || violation.clone().map_or(Ok(()), Err))?;
     // the structural direction: a cell the side's structural ops strip has no <v>
-    for c in &rec.structural_strips {
-        if out.raw(*c).is_some_and(|x| x.has_f) && kept.contains_key(c) {
-            return Err(format!(
-                "cache: sheet {} {}: a structural op strips it, yet it keeps a <v>",
-                c.0, c.1
-            ));
+    clause("cache/structural", || {
+        for c in &rec.structural_strips {
+            if out.raw(*c).is_some_and(|x| x.has_f) && kept.contains_key(c) {
+                return Err(format!(
+                    "cache: sheet {} {}: a structural op strips it, yet it keeps a <v>",
+                    c.0, c.1
+                ));
+            }
         }
-    }
+        Ok(())
+    })?;
     // fullCalcOnLoad, in both directions
     // sequential: decided per call (sticky), recorded by the harness. The
-    // Journal (R3, C3a (b)): once, as one edit: anything stripped, or a
-    // dependent of a content-changed cell that the log does not write
+    // Journal (R3, C3a (b)): once, as one edit, over the net content-changed
+    // cells (a cell restored to its Base is not one, §4.4): a dependent
+    // beyond them exists (stripped or not)
     let stripped_unwritten = match rec.side {
         Who::Sequential => {
             rec.unwritten_strip
@@ -808,27 +868,23 @@ pub(crate) fn p_cache(base: &Doc, out: &Doc, rec: &SideRecord) -> Res {
                     .into_iter()
                     .any(|c| !rec.content_written.contains(&c))
         }
-        Who::Journal => {
-            beyond
-                || strips(base, out)
-                    .into_iter()
-                    .any(|c| !rec.content_written.contains(&c))
-        }
+        Who::Journal => deps_all.iter().any(|c| !changed.contains(c)),
     };
     let set_changed = (rec.side == Who::Sequential && rec.formula_set_changed)
         || base.formula_set() != out.formula_set();
     let want = base.full_calc
         || (!base.manual && (stripped_unwritten || set_changed || rec.structural_full_calc));
-    if out.full_calc != want {
-        return Err(format!(
-            "fullCalcOnLoad: {} in the output, expected {want} (Base {}, unwritten strip {stripped_unwritten}, formula set changed {set_changed}, manual {})",
-            out.full_calc, base.full_calc, base.manual
-        ));
-    }
-    Ok(())
+    clause("cache/flag", || {
+        if out.full_calc != want {
+            return Err(format!(
+                "fullCalcOnLoad: {} in the output, expected {want} (Base {}, unwritten strip {stripped_unwritten}, formula set changed {set_changed}, manual {})",
+                out.full_calc, base.full_calc, base.manual
+            ));
+        }
+        Ok(())
+    })
 }
 
-/// The predicates, by name.
 type Predicate = fn(&Doc, &Doc, &SideRecord) -> Res;
 
 pub(crate) const PREDICATES: [(&str, Predicate); 6] = [
@@ -843,27 +899,51 @@ pub(crate) const PREDICATES: [(&str, Predicate); 6] = [
 /// Every predicate, for one side. A predicate the Base itself fails (a
 /// third-party Base with a stale `uniqueCount`, say) is waived: it is not the
 /// writer's doing. The waived names are returned.
-pub(crate) fn check_side(
-    base: &[u8],
-    out: &[u8],
-    rec: &SideRecord,
-) -> Result<Vec<&'static str>, String> {
+pub(crate) fn check_side(base: &[u8], out: &[u8], rec: &SideRecord) -> Result<Vec<String>, String> {
     let (b, o) = (Doc::of(base), Doc::of(out));
     check_docs(&b, &o, rec)
 }
 
-pub(crate) fn check_docs(b: &Doc, o: &Doc, rec: &SideRecord) -> Result<Vec<&'static str>, String> {
-    let mut waived = Vec::new();
-    for (name, p) in PREDICATES {
-        if let Err(e) = p(b, o, rec) {
-            if p(b, b, &SideRecord::new(rec.side)).is_err() {
-                waived.push(name);
-            } else {
-                return Err(e);
+pub(crate) fn check_docs(b: &Doc, o: &Doc, rec: &SideRecord) -> Result<Vec<String>, String> {
+    // clauses the Base itself fails are waived, one by one
+    WAIVED.with(|w| w.borrow_mut().clear());
+    let empty = SideRecord::new(rec.side);
+    'again: for _ in 0..32 {
+        for (name, p) in PREDICATES {
+            if let Err(e) = p(b, b, &empty) {
+                let tag = e
+                    .strip_prefix('[')
+                    .and_then(|t| t.split_once(']'))
+                    .map_or(name.to_owned(), |(t, _)| t.to_owned());
+                let fresh = WAIVED.with(|w| {
+                    let mut w = w.borrow_mut();
+                    let fresh = !w.contains(&tag);
+                    if fresh {
+                        w.push(tag);
+                    }
+                    fresh
+                });
+                if fresh {
+                    continue 'again;
+                }
             }
         }
+        break;
     }
-    Ok(waived)
+    let waived = WAIVED.with(|w| w.borrow().clone());
+    let mut result = Ok(waived);
+    for (name, p) in PREDICATES {
+        if let Err(e) = p(b, o, rec) {
+            result = Err(if e.starts_with('[') {
+                e
+            } else {
+                format!("[{name}] {e}")
+            });
+            break;
+        }
+    }
+    WAIVED.with(|w| w.borrow_mut().clear());
+    result
 }
 
 /// The Journal's strip set is a subset of the sequential one, **modulo
@@ -885,7 +965,10 @@ pub(crate) fn p_strip_subset(base: &[u8], journal_out: &[u8], seq_out: &[u8]) ->
             .raw(*c)
             .is_some_and(|x| !x.has_f && x.v.as_ref() == Some(&v.1) && x.t == v.0);
         if kept_value && let Some(sh) = b.sheets.get(&c.0) {
-            for (name, at) in bwb.dependents(&sh.name.clone(), c.1).unwrap_or_default() {
+            for (name, at) in bwb
+                .dependents(&sh.name.clone(), c.1)
+                .map_err(|e| format!("strip subset: dependents of {}!{}: {e}", sh.name, c.1))?
+            {
                 if let Some(i) = b.sheet_by_name(&name) {
                     allowed.insert((i, at));
                 }

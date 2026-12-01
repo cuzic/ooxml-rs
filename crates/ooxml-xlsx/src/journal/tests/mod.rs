@@ -1,6 +1,7 @@
 //! Journal tests: oracle 1 before save (J0a), the fixed cases, R2 and key
 //! white-box tests, oracle 10's append cost.
 
+pub(crate) mod barrier;
 mod commit;
 mod fixed;
 pub(crate) mod fixtures;
@@ -212,6 +213,16 @@ fn plan_targets(wb: &mut Workbook, input: &OpInput) -> Vec<(Cell, bool)> {
                 wb.plan_with_headers(prepared)?.1.report(wb)?
             }
             OpKind::Row { .. } | OpKind::Cols { .. } => Vec::new(),
+            // a barrier op writes cells through the cell plan only for a
+            // hyperlink with text and `merge_clearing` (§4.4 "targets")
+            OpKind::Barrier { range, call } => {
+                let cells = if call.workbook_scoped() {
+                    Vec::new()
+                } else {
+                    barrier_cells(wb, input.sheet, range.as_deref(), call)?
+                };
+                return Ok(cells.into_iter().map(|at| ((input.sheet, at), true)).collect());
+            }
         };
         // a content write (not a style-only one, not a hand-off's new master)
         let content = match &input.kind {
@@ -246,6 +257,33 @@ fn unwritten_strip(wb: &mut Workbook, targets: &[(Cell, bool)]) -> bool {
     found
 }
 
+/// The cells a barrier call writes through the cell plan, read before it
+/// runs: a hyperlink's anchor when it has `text`, and the value-holding cells
+/// `merge_clearing` hides (`Journal::barrier_targets`, on the sequential side).
+fn barrier_cells(
+    wb: &mut Workbook,
+    sheet: usize,
+    range: Option<&str>,
+    call: &super::op::BarrierCall,
+) -> crate::error::Result<Vec<CellIndex>> {
+    use super::op::BarrierCall;
+    let parsed = || range.and_then(|t| crate::CellRange::parse(t).ok());
+    Ok(match call {
+        BarrierCall::SetHyperlink(_, opts) if opts.text.is_some() => {
+            parsed().map(|r| r.first).into_iter().collect()
+        }
+        BarrierCall::MergeClearing => match parsed() {
+            Some(r) => wb
+                .filled_cells(sheet, &r)?
+                .into_iter()
+                .filter(|&c| c != r.first)
+                .collect(),
+            None => Vec::new(),
+        },
+        _ => Vec::new(),
+    })
+}
+
 /// The Journal side's record, from its log and changed set. J0's vectors are
 /// identity, so a cell's id is its Base position.
 pub(crate) fn journal_record(j: &Journal) -> SideRecord {
@@ -276,9 +314,13 @@ pub(crate) fn journal_record(j: &Journal) -> SideRecord {
                     rec.content_written.extend(ids);
                 }
             }
-            Op::Row { .. } | Op::Cols { .. } => {}
+            Op::Row { .. } | Op::Cols { .. } | Op::Barrier { .. } => {}
         }
     }
+    // the cells a barrier op wrote are tracked (snapshotted) when it is
+    // appended: every tracked cell is a target of the log
+    rec.targets
+        .extend(j.tracked_differs().iter().map(|(k, _)| index_of_key(j, k)));
     rec.changed = j
         .changed_cells()
         .iter()

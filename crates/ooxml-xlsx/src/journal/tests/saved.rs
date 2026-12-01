@@ -1,8 +1,7 @@
 //! Oracle 1's save-side predicates (J1b): each predicate fails on the
 //! violation it exists for (hand-built outputs, so each is a mutation of
 //! the writer), and the fixed cases that need the cache and `dimension`
-//! claims. The sequential side is checked by [`Pair::finish`]; the Journal
-//! side joins once `JOURNAL_SAVE_ENABLED` (J1a).
+//! claims. Both sides are checked by [`Pair::finish`].
 
 use super::fixed::rezip_replace;
 use super::fixtures::{
@@ -202,8 +201,21 @@ fn p_dimension_journal_rules() {
     );
     let mut r = rec(Who::Journal);
     r.changed.insert((0, at("F9")));
+    r.targets.insert((0, at("F9")));
     let (bd, od) = docs(&out);
     failure(p_dimension(&bd, &od, &r), "F9");
+    // a cell that differs but is missing from the changed set
+    let mut r = rec(Who::Journal);
+    r.targets.insert((0, at("F9")));
+    let wide = rezip_replace(
+        &out,
+        SHEET1,
+        r#"<dimension ref="A1:C5"/>"#,
+        r#"<dimension ref="A1:F9"/>"#,
+    );
+    let (wbd, wod) = docs(&wide);
+    failure(p_dimension(&wbd, &wod, &r), "not in the changed set");
+    let (bd, od) = docs(&out);
     // rule 2, without the changed set: a targeted cell that differs from the
     // Base (here: it has no Base cell) must be covered all the same
     let mut r = rec(Who::Journal);
@@ -221,7 +233,7 @@ fn p_dimension_journal_rules() {
         r#"<dimension ref="A1:D9"/>"#,
     );
     let (bd, od) = docs(&out);
-    failure(p_dimension(&bd, &od, &rec(Who::Journal)), "no changed cell");
+    failure(p_dimension(&bd, &od, &rec(Who::Journal)), "no cell differs");
     p_dimension(&bd, &od, &rec(Who::Sequential)).expect("the sequential side may grow it");
 }
 
@@ -623,4 +635,79 @@ fn mutant_dimension_by_tracked_is_killed_by_the_dimension_predicate() {
         &oracle_workbook("A1:A2"),
         vec![num("C3", 9.0), num("C3", 7.0)],
     );
+}
+
+#[test]
+fn fixed_57_m1_a_restored_formula_whose_input_changed_sets_the_flag() {
+    // round 1, M1: C1 is restored to its snapshot (R2), A1 is a seed, so
+    // `finish_calc` strips C1 and flags; "written" is the net content-changed
+    // set, not every cell the log targeted
+    for ops in [
+        vec![num("C1", 5.0), num("A1", 9.0), formula("C1", "A1*2")],
+        vec![num("A1", 9.0), num("C1", 5.0), formula("C1", "A1*2")],
+    ] {
+        let mut p = Pair::new(&base());
+        for op in ops {
+            p.step(op).unwrap();
+        }
+        let out = p.finish();
+        for o in [Some(&out.seq), out.journal.as_ref()].into_iter().flatten() {
+            assert!(Doc::of(o).full_calc_on_load());
+            assert_eq!(cache(o, 0, "C1"), None);
+        }
+    }
+}
+
+fn sensitive_workbook() -> Vec<u8> {
+    let s = r#"<dimension ref="A1:C1"/><sheetData><row r="1"><c r="A1"><v>1</v></c><c r="B1"><f>CELL("color",A1)</f><v>0</v></c><c r="C1"><f>B1+1</f><v>1</v></c></row></sheetData>"#;
+    package(
+        &[("Sheet1", s.to_owned())],
+        &[plain("x")],
+        None,
+        &custom_styles(false),
+    )
+}
+
+#[test]
+fn fixed_58_m1_a_style_only_write_in_a_style_sensitive_workbook_strips_and_flags() {
+    // round 1, m1: the style seed alone must reach `finish_calc` (the guard in
+    // `save` must not look at content seeds only)
+    let mut p = Pair::new(&sensitive_workbook());
+    p.step(c1("A1", CellCall::Font(italic()))).unwrap();
+    let out = p.finish();
+    for o in [Some(&out.seq), out.journal.as_ref()].into_iter().flatten() {
+        assert_eq!(cache(o, 0, "B1"), None, "B1 reads A1's style");
+        assert_eq!(cache(o, 0, "C1"), None);
+        assert!(Doc::of(o).full_calc_on_load());
+    }
+}
+
+#[test]
+fn fixed_59_barrier_ops_run_through_both_sides() {
+    // round 1, M2: hyperlink with text (a cell write) and a merge_clearing
+    use crate::journal::op::BarrierCall;
+    let mut p = Pair::new(&oracle_workbook("A1:A2"));
+    p.step(OpInput {
+        sheet: 0,
+        kind: OpKind::Barrier {
+            range: Some("B3:C3".into()),
+            call: BarrierCall::MergeClearing,
+        },
+    })
+    .unwrap();
+    p.step(OpInput {
+        sheet: 0,
+        kind: OpKind::Barrier {
+            range: Some("D10".into()),
+            call: BarrierCall::SetHyperlink(
+                crate::Link::Url("https://example.com".into()),
+                crate::LinkOptions {
+                    text: Some("go".into()),
+                    ..Default::default()
+                },
+            ),
+        },
+    })
+    .unwrap();
+    p.finish();
 }
