@@ -452,7 +452,7 @@ moved revision 7's §4.2 `start`, §4.4, §7, §7.1, §7.2 and the Commit-time p
   (`written_cache_survives_unless_an_input_was_written_later`) and one with
   an empty result (`identical_rewrite_sets_no_flag`) — inputs J1 cannot
   produce under current R2.)
-- **J1b: oracle 1 save-side predicates (PR #NN).** Owner decision
+- **J1b: oracle 1 save-side predicates (PR #206).** Owner decision
   (2026-12-01): a call that supplies a cache is `Unsupported` in the J1
   Journal, so `finish_calc`'s `cached` is empty and the B1 question above is
   closed by refusing; the oracle-1 fixed case "`set_number` then the
