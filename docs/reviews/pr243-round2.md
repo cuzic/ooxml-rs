@@ -1,7 +1,9 @@
 # PR #243 — Opus review, round 2
 
 Claude Opus, read-only via herdr-cocla. Recorded by Codex.
-Reviewed commit: 50022a1bff202c8fd7ef9fb71c08dc1820424eac.
+対象: ci/xlsx-node-tests @ 50022a1bff202c8fd7ef9fb71c08dc1820424eac
+
+converged: yes
 
 PR #243 round 2 at 50022a1: converged, 0 Blocker, 0 Major. The owner's comment #7305447902 (author_association OWNER) chose option (a) and narrowed #229's rule. M1 is fixed: the PR body is reworded, and a dedicated single-read test runs on Node <26 and is skipped on ≥26 with an explicit #245 message; #245's body records when to remove the skip. m1 is fixed: the Node 26 job log shows 'ℹ tests 88 / pass 88 / fail 0'. m2 is fixed: wasm-bindgen is cached at ~/.cargo/bin under the key wasm-bindgen-cli-Linux-X64-0.2.130 (first run a miss, then 'Cache saved'), with rust-cache cache-bin disabled. m3 is deferred to #245 as instructed. All 9 checks pass on 50022a1. Two nits remain; the PR is still a draft and must be marked ready before merge-pr. #252 is a follow-up that removes the skip.
 
