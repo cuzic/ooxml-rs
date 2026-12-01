@@ -501,3 +501,116 @@ fn protected_header_refuses_an_ambiguous_style_index() {
     );
     assert_eq!(wb.to_bytes().unwrap(), before);
 }
+
+fn workbook_with_table_formula(formula: &str) -> Workbook {
+    let mut wb = sales_workbook();
+    wb.worksheet()
+        .unwrap()
+        .cell_mut(1, 1)
+        .unwrap()
+        .set_formula("SUM([@Column1])")
+        .unwrap();
+    let bytes = wb.to_bytes().unwrap();
+    let part = wb.worksheet_part();
+    let sheet = String::from_utf8(common::part(&bytes, part)).unwrap();
+    let sheet = sheet.replace("SUM([@Column1])", formula);
+    Workbook::from_bytes(common::p1::with_part(&bytes, part, &sheet)).unwrap()
+}
+
+#[test]
+fn column_rename_preserves_external_qualified_brackets_in_a_local_table() {
+    let mut wb = workbook_with_table_formula("SUM([1]!Sales[Column1])+SUM([@Column1])");
+    wb.rename_table_column("Sales", "Column1", "Quantity")
+        .unwrap();
+    let output = wb.to_bytes().unwrap();
+    let formulas = common::p1::calamine_formulas(&output);
+    assert_eq!(
+        formulas["Sheet1"][&(1, 1)],
+        "SUM([1]!Sales[Column1])+SUM([@Quantity])"
+    );
+}
+
+#[test]
+fn ambiguous_qualified_table_references_are_refused_atomically() {
+    for formula in ["[0]!Sales", "Sheet1!Sales[Column1]"] {
+        let mut wb = workbook_with_table_formula(formula);
+        let before = wb.to_bytes().unwrap();
+        std::assert_matches!(
+            wb.rename_table("Sales", "Revenue"),
+            Err(ooxml_xlsx::Error::UnrewritableReference { .. })
+        );
+        assert_eq!(wb.to_bytes().unwrap(), before);
+    }
+    for formula in ["[0]!Sales[Column1]", "Sheet1!Sales[Column1]"] {
+        let mut wb = workbook_with_table_formula(formula);
+        let before = wb.to_bytes().unwrap();
+        std::assert_matches!(
+            wb.rename_table_column("Sales", "Column1", "Quantity"),
+            Err(ooxml_xlsx::Error::UnrewritableReference { .. })
+        );
+        assert_eq!(wb.to_bytes().unwrap(), before);
+    }
+}
+
+#[test]
+fn unparseable_column_reference_reports_the_requested_spelling() {
+    let mut wb = workbook_with_table_formula("Sales[#Unknown]");
+    let before = wb.to_bytes().unwrap();
+    std::assert_matches!(wb.rename_table_column("Sales", "CoLuMn1", "Quantity"),
+        Err(ooxml_xlsx::Error::ColumnInUse(column)) if column == "CoLuMn1");
+    assert_eq!(wb.to_bytes().unwrap(), before);
+}
+
+#[test]
+fn table_rename_preserves_literal_labels_in_registered_part_kinds() {
+    let chart = r#"<c:chartSpace xmlns:c="http://schemas.openxmlformats.org/drawingml/2006/chart" xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main"><c:chart><c:title><c:tx><c:rich><a:bodyPr/><a:p><a:r><a:t>Sales</a:t></a:r></a:p></c:rich></c:tx></c:title><c:plotArea><c:barChart><c:ser><c:cat><c:strRef><c:f>Sales[Column1]</c:f><c:strCache><c:pt idx="0"><c:v>Sales</c:v></c:pt></c:strCache></c:strRef></c:cat></c:ser></c:barChart></c:plotArea></c:chart></c:chartSpace>"#;
+    let cache = r#"<pivotCacheDefinition xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><cacheFields count="1"><cacheField name="Sales"><sharedItems count="1"><s v="Sales"/></sharedItems></cacheField></cacheFields></pivotCacheDefinition>"#;
+    let records = r#"<pivotCacheRecords xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" count="1"><r><s v="Sales"/></r></pivotCacheRecords>"#;
+    let drawing = r#"<xdr:wsDr xmlns:xdr="http://schemas.openxmlformats.org/drawingml/2006/spreadsheetDrawing" xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main"><xdr:sp><xdr:txBody><a:p><a:r><a:t>Sales</a:t></a:r></a:p></xdr:txBody></xdr:sp></xdr:wsDr>"#;
+    let chart_part = "xl/charts/chart1.xml";
+    let mut wb = sales_workbook();
+    for (path, content_type, xml) in [
+        (
+            chart_part,
+            "application/vnd.openxmlformats-officedocument.drawingml.chart+xml",
+            chart,
+        ),
+        (
+            "xl/drawings/drawing1.xml",
+            "application/vnd.openxmlformats-officedocument.drawing+xml",
+            drawing,
+        ),
+        (
+            "xl/pivotCache/pivotCacheDefinition1.xml",
+            "application/vnd.openxmlformats-officedocument.spreadsheetml.pivotCacheDefinition+xml",
+            cache,
+        ),
+        (
+            "xl/pivotCache/pivotCacheRecords1.xml",
+            "application/vnd.openxmlformats-officedocument.spreadsheetml.pivotCacheRecords+xml",
+            records,
+        ),
+    ] {
+        wb = workbook_with_part(&wb, path, content_type, xml);
+    }
+    let bytes = wb.to_bytes().unwrap();
+    let sheet_part = wb.worksheet_part().to_owned();
+    let sheet = String::from_utf8(common::part(&bytes, &sheet_part)).unwrap();
+    let sheet = sheet.replace(
+        "<tableParts",
+        "<headerFooter><oddHeader>Sales</oddHeader></headerFooter><tableParts",
+    );
+    wb = Workbook::from_bytes(common::p1::with_part(&bytes, &sheet_part, &sheet)).unwrap();
+
+    let before = wb.to_bytes().unwrap();
+    let changes = wb.rename_table("Sales", "Revenue").unwrap();
+    assert_eq!(changes.len(), 1);
+    let after = wb.to_bytes().unwrap();
+    common::assert_l1_except(&before, &after, &[chart_part, "xl/tables/table1.xml"]);
+    assert_eq!(
+        common::part(&after, chart_part),
+        chart
+            .replace("Sales[Column1]", "Revenue[Column1]")
+            .as_bytes()
+    );
+}

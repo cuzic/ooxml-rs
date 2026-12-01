@@ -145,17 +145,49 @@ pub(crate) enum Rename<'a> {
 pub(crate) enum RewriteError {
     Lex,
     Column,
+    Qualified,
 }
 
-/// Rewrites the reference tokens while copying surrounding formula spelling.
+/// Rewrites reference tokens while copying the surrounding decoded formula text.
 pub(crate) fn rewrite_formula(
     text: &str,
     rename: Rename<'_>,
 ) -> Result<Option<String>, RewriteError> {
     let mut output = String::new();
     let mut copied = 0;
+    let mut qualified_end = None;
+    let aliases = match rename {
+        Rename::Table { names, .. } => names,
+        Rename::Column { tables, .. } => tables,
+    };
     for token in lex(text).map_err(|_| RewriteError::Lex)? {
         let raw = &text[token.start..token.end];
+        if qualified_end.take() == Some(token.start) && raw.starts_with('[') {
+            qualified_end = Some(token.end);
+            continue;
+        }
+
+        // The lexer can split `[1]!Sales[Q1]` into a qualified name and a
+        // separately opaque bracket. That bracket cannot be table-less.
+        let qualifier = match &token.kind {
+            TokKind::Name { prefix, name } => Some((prefix, Some(name.as_str()))),
+            TokKind::Ref(reference) => Some((&reference.prefix, None)),
+            _ => None,
+        };
+        if let Some((prefix, name)) = qualifier
+            && *prefix != Prefix::None
+        {
+            qualified_end = Some(token.end);
+            let external = *prefix == Prefix::External && !names_current_workbook(raw);
+            if !external
+                && name.is_some_and(|name| aliases.contains(&fold(name)))
+                && (matches!(rename, Rename::Table { .. }) || text[token.end..].starts_with('['))
+            {
+                return Err(RewriteError::Qualified);
+            }
+            continue;
+        }
+
         let replacement = match (&token.kind, rename) {
             (
                 TokKind::Name {
@@ -178,6 +210,14 @@ pub(crate) fn rewrite_formula(
     }
     output.push_str(&text[copied..]);
     Ok(Some(output))
+}
+
+fn names_current_workbook(token: &str) -> bool {
+    token
+        .trim_start_matches('\'')
+        .strip_prefix('[')
+        .and_then(|token| token.split_once(']'))
+        .is_some_and(|(index, _)| !index.is_empty() && index.bytes().all(|digit| digit == b'0'))
 }
 
 fn rewrite_reference(text: &str, rename: Rename<'_>) -> Result<Option<String>, RewriteError> {
@@ -218,6 +258,7 @@ fn rewrite_reference(text: &str, rename: Rename<'_>) -> Result<Option<String>, R
 }
 
 fn rewrite_column_specifiers(text: &str, items: Items, old: &str, new: &str) -> Option<String> {
+    let old = fold(old);
     let mut rewritten = String::new();
     let mut copied = 0;
     let outer = items.table_span.end;

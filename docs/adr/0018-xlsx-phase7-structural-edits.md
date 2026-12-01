@@ -1865,3 +1865,12 @@ their caches are stripped under the workbook's calculation policy. Table
 renames and column renames with no header value change keep the
 `Everything`-only rule. An absolute reference to a renamed header therefore
 has no stale cached text after save, even before Excel recalculates.
+
+A qualified external structured reference is preserved even when the lexer
+returns its book-qualified name and brackets separately. A qualified
+same-workbook or sheet name that may resolve to the renamed table refuses
+when its resolution cannot be established. Display labels and cached
+literal values at known chart, drawing, pivot, header and footer positions
+do not participate in reference matching. A formula rewrite preserves
+unmodified tokens and whitespace in decoded formula text. Its edited XML
+value can differ in its entity spellings.

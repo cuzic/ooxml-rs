@@ -18,9 +18,13 @@ use crate::tables::{column_name, range_error, table_names, valid_name, worksheet
 use crate::workbook::{TableHeader, Workbook};
 use crate::{CellIndex, CellRange, Error, Result};
 
+const DRAWING_NS: &str = "http://schemas.openxmlformats.org/drawingml/2006/main";
+const CHART_NS: &str = "http://schemas.openxmlformats.org/drawingml/2006/chart";
 const TABLE: &str = "application/vnd.openxmlformats-officedocument.spreadsheetml.table+xml";
 const PIVOT_CACHE: &str =
     "application/vnd.openxmlformats-officedocument.spreadsheetml.pivotcachedefinition+xml";
+const PIVOT_RECORDS: &str =
+    "application/vnd.openxmlformats-officedocument.spreadsheetml.pivotcacherecords+xml";
 
 impl Workbook {
     /// Renames a worksheet table and its supported workbook references.
@@ -192,7 +196,7 @@ impl Workbook {
             &table.part,
             Rename::Column {
                 tables: &aliases,
-                old: &old_key,
+                old,
                 new,
                 implicit: false,
             },
@@ -347,7 +351,7 @@ impl Workbook {
                 match ct.as_str() {
                     CT_CHART => PartKind::Chart,
                     TABLE => PartKind::Table,
-                    PIVOT_CACHE => PartKind::PivotCache,
+                    PIVOT_CACHE | PIVOT_RECORDS => PartKind::PivotCache,
                     _ => locations::additional_part(&ct),
                 }
             };
@@ -531,6 +535,42 @@ impl Scan<'_> {
         Ok(())
     }
 
+    /// Schema fields carrying labels or cached values. Formula-bearing
+    /// fields on the same parts still go through the location registry.
+    fn is_display_data(
+        &self,
+        node: &RawNode,
+        path: &[(String, String)],
+        attribute: Option<&str>,
+    ) -> bool {
+        let name = node.name();
+        match (self.kind, name.ns(), name.local(), attribute) {
+            (
+                PartKind::Chart | PartKind::ChartEx | PartKind::Drawing | PartKind::ChartShapes,
+                DRAWING_NS,
+                "t",
+                None,
+            )
+            | (PartKind::Chart, CHART_NS, "v", None)
+            | (PartKind::PivotCache, crate::SML_NS, "cacheField", Some("name"))
+            | (PartKind::PivotCache, crate::SML_NS, "s", Some("v")) => true,
+            (PartKind::Worksheet, crate::SML_NS, header, None) => {
+                matches!(
+                    header,
+                    "oddHeader"
+                        | "oddFooter"
+                        | "evenHeader"
+                        | "evenFooter"
+                        | "firstHeader"
+                        | "firstFooter"
+                ) && path.get(1).is_some_and(|(namespace, local)| {
+                    namespace == crate::SML_NS && local == "headerFooter"
+                }) && path.len() == 3
+            }
+            _ => false,
+        }
+    }
+
     fn value(
         &mut self,
         node: &RawNode,
@@ -550,6 +590,10 @@ impl Scan<'_> {
                 .iter()
                 .any(|(namespace, local)| namespace == crate::SML_NS && local == "c")
         {
+            return Ok(());
+        }
+
+        if self.is_display_data(node, path, attribute) {
             return Ok(());
         }
 
@@ -609,7 +653,7 @@ impl Scan<'_> {
                 }
                 let replacement = match structured::rewrite_formula(text, edit) {
                     Ok(replacement) => replacement,
-                    Err(RewriteError::Lex) => return Err(error()),
+                    Err(RewriteError::Lex | RewriteError::Qualified) => return Err(error()),
                     Err(RewriteError::Column) => {
                         let Rename::Column { old, .. } = edit else {
                             unreachable!()
@@ -629,6 +673,8 @@ impl Scan<'_> {
             return Ok(());
         };
         let range = value_span(self.source, node, attribute).ok_or_else(error)?;
+        // The decoded formula text keeps its spacing and untouched tokens.
+        // This XML value can use different entity spellings when re-escaped.
         let escaped = quick_xml::escape::partial_escape(&after).replace('\r', "&#13;");
         let encoded = match attribute.map(|_| self.source.as_bytes()[range.start - 1]) {
             Some(quote) => {
