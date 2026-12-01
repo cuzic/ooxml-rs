@@ -3262,6 +3262,34 @@ mod finish_calc_tests {
     }
 
     #[test]
+    fn finish_calc_refusal_keeps_cached_dependents() {
+        let mut wb = Workbook::from_bytes(cached_pair()).unwrap();
+        let workbook_part = wb.workbook_part.clone();
+        let xml = wb.pkg.xml_part(&workbook_part).unwrap().serialize();
+        let branch = concat!(
+            r#"<calcPr/><mc:AlternateContent xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006">"#,
+            r#"<mc:Choice xmlns:x15ac="http://schemas.microsoft.com/office/spreadsheetml/2010/11/ac" Requires="x15ac">"#,
+            "<calcPr/></mc:Choice></mc:AlternateContent></workbook>",
+        );
+        let xml = xml.replace("</workbook>", branch);
+        wb.pkg.set_part(&workbook_part, xml.into_bytes()).unwrap();
+        let mut wb = Workbook::from_bytes(wb.to_bytes().unwrap()).unwrap();
+        wb.set_calc_policy(CalcPolicy::Deferred);
+        wb.worksheet_by_index(0).unwrap().cell_mut(0, 0).unwrap().set_number(2.0).unwrap();
+        let before = wb.to_bytes().unwrap();
+        let b1 = wb.census.at(0, at("B1")).unwrap();
+        assert!(wb.census.get(b1).unwrap().has_cache);
+
+        let result = wb.finish_calc(&[(0, at("A1"))], &[], &[(0, at("A1"), 1)], &[], false);
+
+        std::assert_matches!(result, Err(Error::Core(ooxml_core::Error::UnresolvedSibling(_))));
+        assert!(wb.census.get(b1).unwrap().has_cache);
+        assert!(!wb.calc.full_calc_on_load);
+        assert_eq!(value_of(&mut wb, 0, "B1"), CellValue::Number(2.0));
+        assert_eq!(wb.to_bytes().unwrap(), before);
+    }
+
+    #[test]
     fn finish_with_no_dependents_changes_nothing() {
         let mut wb = Workbook::new().unwrap();
         wb.worksheet_by_index(0).unwrap().cell_mut(0, 0).unwrap().set_number(1.0).unwrap();
