@@ -1195,3 +1195,48 @@ fn the_generator_accepts_every_part_two_barrier_kind() {
     }
     assert!(tally.barrier_refused > 20, "refused {}", tally.barrier_refused);
 }
+
+/// m2: a fixed mixed sequence (keyed ops between the adds and the removals and
+/// edits that need them) accepts every removal and edit kind, which the
+/// fixed-seed random stream no longer guarantees; strict, with replay.
+#[test]
+fn a_mixed_sequence_accepts_every_removal_and_edit_kind() {
+    let num = |w, v| GenOp::Content(w, Value::Lit(Lit::Number(v)));
+    let b = GenOp::Barrier;
+    let ops = vec![
+        b(BGen::Image { kind: 0, at: 0 }),
+        b(BGen::Image { kind: 1, at: 0 }),
+        b(BGen::Link { r: 7, kind: 0, text: 0 }),
+        num(Where::Hot(0), 2.0),
+        b(BGen::RemoveLink(1)),
+        b(BGen::Validation { r: 7, kind: 0 }),
+        num(Where::Hot(1), 3.0),
+        b(BGen::RemoveValidation(1)),
+        b(BGen::Note { cell: 1, kind: 0 }),
+        num(Where::Hot(2), 4.0),
+        b(BGen::Note { cell: 1, kind: 1 }),
+        b(BGen::Note { cell: 1, kind: 2 }),
+        b(BGen::Table { kind: 0, r: 0 }),
+        num(Where::Hot(3), 5.0),
+        b(BGen::Table { kind: 2, r: 0 }),
+        b(BGen::Table { kind: 3, r: 0 }),
+        b(BGen::Table { kind: 1, r: 0 }),
+        b(BGen::View(3, 0)),
+        b(BGen::View(4, 0)),
+        b(BGen::View(0, 0)),
+        b(BGen::View(8, 0)),
+    ];
+    let case = Case { fx: Fx::Oracle("A1:C5"), ops, fault: None };
+    let mut tally = Tally::default();
+    let mut p = drive(&case, &mut tally, &mut FaultQueue::new());
+    p.finish();
+    let before = p.j.shadow().to_bytes().unwrap();
+    p.j.rebuild().expect("replay");
+    assert!(p.j.shadow().to_bytes().unwrap() == before, "replay changed the shadow");
+    for kind in [
+        "remove_hyperlink", "remove_validation", "remove_note", "set_note_text", "remove_image",
+        "remove_table", "table_style", "table_filter_button", "view_selection", "freeze", "rtl",
+    ] {
+        assert!(tally.barrier_kinds.contains_key(kind), "no accepted {kind}: {:?}", tally.barrier_kinds);
+    }
+}

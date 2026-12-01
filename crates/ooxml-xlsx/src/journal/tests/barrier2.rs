@@ -354,7 +354,15 @@ fn c12_unsalted_passwords_and_the_listed_calls_are_unsupported() {
         on(0, BarrierCall::ProtectWorkbook(WorkbookProtection::default().password("pw"))),
         "protect_workbook_salted_by_os",
     );
-    // the legacy hash and an empty password are deterministic
+    // the workbook's empty password is not `None` (it still draws a salt): M1
+    unsupported(
+        &mut p,
+        on(0, BarrierCall::ProtectWorkbook(WorkbookProtection::default().password(""))),
+        "protect_workbook_salted_by_os",
+    );
+    p.step(on(0, BarrierCall::ProtectWorkbook(WorkbookProtection::default().password("").with_salt([5; 16]))))
+        .unwrap();
+    // the legacy hash and the sheet's empty password (`None`) are deterministic
     p.step(on(0, BarrierCall::ProtectSheet(SheetProtection::new().password("pw").legacy_hash())))
         .unwrap();
     p.step(on(0, BarrierCall::ProtectSheet(SheetProtection::new().password(""))))
@@ -435,4 +443,38 @@ fn mutant_unsalted_password_accepted_is_killed() {
 #[test]
 fn mutant_no_barrier_key_is_killed_by_part_two() {
     killed(BarrierMutant::NoKey);
+}
+
+/// m1: a Base with a threaded comment, so `remove_comment_thread` is accepted.
+fn thread_base() -> Vec<u8> {
+    let mut wb = Workbook::from_bytes(base()).unwrap();
+    let who = wb.person("Ana", crate::PersonId::None).unwrap();
+    wb.worksheet_by_index(0)
+        .unwrap()
+        .add_comment(at("B2"), crate::Comment::new("hi").by(&who))
+        .unwrap();
+    wb.to_bytes().unwrap()
+}
+
+#[test]
+fn c14_remove_comment_thread_is_accepted_replayed_and_saved() {
+    let thread = thread_base();
+    let mut p = Pair::new(&thread);
+    // a thread's note cannot be edited as a legacy note
+    assert!(matches!(
+        refuse(&mut p, cell_call("B2", BarrierCall::SetNoteText("x".into()))),
+        Error::ThreadedComment
+    ));
+    p.step(cell_call("B2", BarrierCall::RemoveCommentThread)).unwrap();
+    p.step(cell_call("B2", BarrierCall::AddNote(Note::new("n").author("Ana")))).unwrap();
+    p.finish();
+    assert_eq!(p.j.open_snapshots(), 0);
+    assert_replays(&mut p);
+    save_matches(
+        &thread,
+        &[
+            cell_call("B2", BarrierCall::RemoveCommentThread),
+            cell_call("B2", BarrierCall::AddNote(Note::new("n").author("Ana"))),
+        ],
+    );
 }

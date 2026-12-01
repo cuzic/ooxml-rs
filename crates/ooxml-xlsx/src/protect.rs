@@ -161,7 +161,7 @@ impl SheetProtection {
     /// without a salt draws one from the OS, so a replay would differ
     /// (ADR-0024 §3.2); the Journal refuses such a call.
     pub(crate) fn replayable(&self) -> bool {
-        self.password.as_deref().is_none_or(|p| p.is_empty() || self.legacy || self.salt.is_some())
+        self.password.as_deref().is_none_or(|_| self.legacy || self.salt.is_some())
     }
 
     pub(crate) fn attributes(&self) -> Result<Vec<(&'static str, String)>> {
@@ -380,7 +380,7 @@ impl WorkbookProtection {
 
     /// See [`SheetProtection::replayable`].
     pub(crate) fn replayable(&self) -> bool {
-        self.password.as_deref().is_none_or(|p| p.is_empty() || self.legacy || self.salt.is_some())
+        self.password.as_deref().is_none_or(|_| self.legacy || self.salt.is_some())
     }
 
     pub(crate) fn attributes(&self) -> Result<Vec<(&'static str, String)>> {
