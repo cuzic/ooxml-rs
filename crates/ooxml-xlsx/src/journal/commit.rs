@@ -159,6 +159,7 @@ impl Journal {
             return Err(JournalError::Broken);
         }
         self.settle()?;
+        self.generation += 1;
         // 1. empty log since the commit mark: the Base bytes (GetPut)
         if self.log.is_empty() {
             return Ok(self.base.to_vec());
