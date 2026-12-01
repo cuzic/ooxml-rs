@@ -300,6 +300,8 @@ function project(bytes, name, { sheetRows, dense, cellNF, cellText, cellDates, s
     // A usable declared extent (`A1:B2`); a missing or single-cell `dimension` is not one.
     const declared = document.sheet_range(name);
     const looseDeclared = document.sheet_declared_range(name);
+    const declaredRange = !nodim && declared && sheetRows ? decode_range(declared) : undefined;
+    const truncateDeclared = declaredRange && declaredRange.e.r >= sheetRows;
     const autofilter = document.autofilter(name);
     const margins = document.explicit_margins(name);
     const merges = document.merged_ranges(name);
@@ -324,8 +326,10 @@ function project(bytes, name, { sheetRows, dense, cellNF, cellText, cellDates, s
     let fillStyles;
     let sharedStrings;
     let extent;
+    let lastExplicitRow;
     try {
       extent = cells.take_extent();
+      if (truncateDeclared && !extent.length) lastExplicitRow = cells.take_row_bounds()[1];
       coordinates = cells.take_coordinates();
       sharedStrings = cells.take_shared_strings();
       values = cells.take_values();
@@ -355,13 +359,17 @@ function project(bytes, name, { sheetRows, dense, cellNF, cellText, cellDates, s
     const linkedCells = new Map();
     const bounds = !nodim && original && (notes.size || links.length) ? decode_range(original) : undefined;
     const clipped = nodim || bounds;
-    if (notes.size || (links.length && clipped)) {
+    const projectUnclippedLinkStubs = !nodim && looseDeclared === undefined;
+    const isSingleCellLink = ({ s, e }) => s.r === e.r && s.c === e.c;
+    const allLinksIndexed = projectUnclippedLinkStubs && links.every(isSingleCellLink);
+    if (notes.size || (links.length && (clipped || projectUnclippedLinkStubs))) {
       const stubs = new Set();
       const rowLimit = sheetRows ? sheetRows - 1 : 1048575;
       const lastRow = Math.min(bounds?.e.r ?? 1048575, rowLimit);
       // CE 0.20.3 drops comments at rows >= sheetRows and stubs the rest,
-      // widening !ref (below). VML-only Note shapes and links make stubs
-      // that never widen it; those stay clipped to !ref and sheetRows.
+      // widening !ref (below). VML-only Note shapes and hyperlinks do not
+      // widen !ref. Without a usable dimension, expose single-cell links
+      // even beyond sheetRows, as CE does, without expanding range links.
       for (const key of notes.keys()) {
         const [, row, column] = address(key);
         if (row <= rowLimit) stubs.add(row * 16384 + column);
@@ -372,8 +380,15 @@ function project(bytes, name, { sheetRows, dense, cellNF, cellText, cellDates, s
           stubs.add(row * 16384 + column);
         }
       }
-      for (const entry of clipped ? links : []) {
+      for (const entry of links) {
         const { s, e } = entry;
+        if (projectUnclippedLinkStubs && isSingleCellLink(entry)) {
+          const coordinate = s.r * 16384 + s.c;
+          linkedCells.set(coordinate, entry);
+          stubs.add(coordinate);
+          continue;
+        }
+        if (!clipped) continue;
         const firstColumn = Math.max(s.c, bounds?.s.c ?? 0);
         const lastColumn = Math.min(e.c, bounds?.e.c ?? 16383);
         if (firstColumn > lastColumn) continue;
@@ -437,9 +452,7 @@ function project(bytes, name, { sheetRows, dense, cellNF, cellText, cellDates, s
     }
     if (layout.columns) target['!cols'] = layout.columns.map((entry) => ({ ...entry }));
     if (declared !== undefined || nodim) target['!ref'] = declared;
-    const declaredRange = !nodim && declared && sheetRows ? decode_range(declared) : undefined;
-    const truncateDeclared = declaredRange && declaredRange.e.r >= sheetRows;
-    let maxRow = truncateDeclared ? extent[2] ?? 0 : 0;
+    let maxRow = truncateDeclared ? extent[2] ?? lastExplicitRow ?? 0 : 0;
     let maxColumn = 0;
     let editMaxRow = 0;
     let editMaxColumn = 0;
@@ -489,7 +502,7 @@ function project(bytes, name, { sheetRows, dense, cellNF, cellText, cellDates, s
       const comments = notes.get(key);
       const covered = nodim || (bounds && row >= bounds.s.r && row <= bounds.e.r &&
         column >= bounds.s.c && column <= bounds.e.c);
-      const linked = covered ? linkedCells.get(row * 16384 + column)
+      const linked = covered || allLinksIndexed ? linkedCells.get(row * 16384 + column)
         : links.findLast(({ s, e }) => row >= s.r && row <= e.r && column >= s.c && column <= e.c);
       // Only a comment on an otherwise missing cell widens !ref in CE 0.20.3.
       // The sheetRows extent still counts link/VML stubs so they stay editable.
@@ -569,10 +582,6 @@ function project(bytes, name, { sheetRows, dense, cellNF, cellText, cellDates, s
       reference = encode_range({ s: { r: 0, c: 0 }, e: { r: maxRow, c: maxColumn } });
       editReference = reference;
     } else if (truncateDeclared) {
-      if (!extent.length) {
-        const lastRow = document.row_numbers(name).findLast(row => row <= sheetRows);
-        if (lastRow !== undefined) maxRow = Math.max(maxRow, lastRow - 1);
-      }
       const truncateRange = (row, column) => {
         const r = Math.min(sheetRows - 1, row);
         const c = Math.min(declaredRange.e.c, column);

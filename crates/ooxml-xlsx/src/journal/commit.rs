@@ -246,6 +246,8 @@ impl Journal {
                 self.shadow.canonicalize_cells(sheet, cells)?;
             }
         }
+        // canonical attribute order of the rows and cols the session touched
+        self.shadow.canonicalize_rows_cols()?;
         #[cfg(test)]
         self.save_fault_point(SaveStep::Canonical)?;
         // step 6: serialize once

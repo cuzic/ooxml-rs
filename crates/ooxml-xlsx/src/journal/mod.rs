@@ -14,6 +14,7 @@
 #![cfg_attr(test, allow(dead_code))]
 
 pub(crate) mod commit;
+mod extent;
 pub(crate) mod ids;
 pub(crate) mod op;
 mod normalized;

@@ -1031,6 +1031,10 @@ pub(crate) struct SharedStringItems<'a> {
 }
 
 impl<'a> SharedStringItems<'a> {
+    pub(crate) fn len(&self) -> usize {
+        self.positions.len()
+    }
+
     /// The `index`-th `si` element, `None` when out of range.
     pub(crate) fn get(&self, index: u32) -> Option<&'a ooxml_core::RawNode> {
         let position = *self.positions.get(index as usize)?;
