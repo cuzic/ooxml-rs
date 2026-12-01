@@ -1777,6 +1777,15 @@ defaults, which the owner may still override. Q12 was changed to fail closed (re
   `reference/fixtures/xlsx/calamine/`; synthetic fixtures in
   `reference/fixtures/xlsx/synthetic/`.
 
+### P7b implementation note — single XML cell mappings
+
+Grid insertions and deletions apply the cell rule to L54 in a standard
+mapping part owned by the edited worksheet. Only the moved `singleXmlCell/@r`
+attribute changes. A deleted mapped cell returns `ReferenceDeleted` before
+applying the plan. A shared part or a mapping at an unregistered XML path
+keeps the existing structural guard. Relationship targets naming the same
+OPC part are treated as shared even when their part-name spellings differ.
+
 ### P7-pre implementation note — sheet operations and bulk removal
 
 The sheet-name dispatch matches qualified XML element paths and checks the

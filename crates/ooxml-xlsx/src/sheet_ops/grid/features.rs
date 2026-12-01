@@ -1,6 +1,6 @@
 use super::*;
 use crate::formula::precedents::Env;
-use crate::formula::structural::{rewrite_range, rewrite_sqref};
+use crate::formula::structural::{rewrite_cell, rewrite_range, rewrite_sqref};
 use crate::locations::{self, PartKind, Syntax};
 use crate::x14::{NS_X14, NS_XM};
 use ooxml_core::{Content, LensMut, SimpleType};
@@ -59,6 +59,7 @@ macro_rules! elements {
 
 elements! {
     WorksheetRoot: crate::SML_NS, "worksheet";
+    SingleXmlCell: crate::SML_NS, "singleXmlCell";
     Dimension: crate::SML_NS, "dimension";
     SheetView: crate::SML_NS, "sheetView";
     CustomSheetView: crate::SML_NS, "customSheetView";
@@ -473,6 +474,19 @@ impl Planner<'_, '_> {
         if row.syntax == Syntax::Location && row.id == 14 {
             return self.hyperlink(before);
         }
+        if row.id == 54 {
+            if self.sheet != Some(self.ctx.edited) {
+                return Ok(Rewrite::Keep);
+            }
+            let change = rewrite_cell(before, band.axis, band.shift).map_err(map)?;
+            return match change {
+                Rewrite::Remove => Err(Error::ReferenceDeleted {
+                    part: self.part.into(),
+                    location: format!("{local}@r"),
+                }),
+                _ => Ok(change),
+            };
+        }
         if !self.own() {
             return Ok(Rewrite::Keep);
         }
@@ -856,19 +870,30 @@ pub(super) fn objects(
     report: &mut StructuralEditReport,
 ) -> Result<()> {
     let mut ownership = HashMap::new();
+    let mut shared_mappings = HashSet::new();
     for (sheet, entry) in wb.sheets.iter().enumerate() {
         if let Some(name) = &entry.part {
             let rels = wb.pkg.relationships(name)?;
             for rel in rels.iter() {
                 if let Some(target) = rels.resolve(rel) {
-                    ownership
-                        .entry(target)
-                        .and_modify(|owner| {
-                            if sheet == ctx.edited {
-                                *owner = sheet;
-                            }
-                        })
-                        .or_insert(sheet);
+                    let target = match wb.pkg.part_name(&target) {
+                        Some(name) if name != target && wb.pkg.content_type(name).is_some_and(|ct| {
+                            ct.eq_ignore_ascii_case(locations::CT_SINGLE_XML_CELLS)
+                        }) => name.to_owned(),
+                        _ => target,
+                    };
+                    if let Some(owner) = ownership.get_mut(&target) {
+                        if *owner != sheet && wb.pkg.content_type(&target).is_some_and(|ct| {
+                            ct.eq_ignore_ascii_case(locations::CT_SINGLE_XML_CELLS)
+                        }) {
+                            shared_mappings.insert(target);
+                        }
+                        if sheet == ctx.edited {
+                            *owner = sheet;
+                        }
+                    } else {
+                        ownership.insert(target, sheet);
+                    }
                 }
             }
         }
@@ -918,6 +943,12 @@ pub(super) fn objects(
         let object_kind = if chart { PartKind::Chart } else { kind };
         if own || pivot_cache {
             check_object(doc.root(), own, ctx, &name)?;
+        }
+        if own {
+            let registered_mapping_root = kind == PartKind::SingleXmlCells
+                && doc.root().is(tag("singleXmlCells"))
+                && !shared_mappings.contains(&name);
+            check_unregistered_mappings(doc.root(), ctx.band, &name, registered_mapping_root)?;
         }
         let mut planner = Planner {
             doc,
@@ -1013,22 +1044,30 @@ fn check_object(node: &RawNode, own: bool, ctx: &FormulaContext<'_>, part: &str)
             check_marker(band, marker, part)?;
         }
     }
-    if own
-        && local == "singleXmlCell"
+    for child in node.elements() {
+        check_object(child, own, ctx, part)?;
+    }
+    Ok(())
+}
+
+fn check_unregistered_mappings(
+    node: &RawNode,
+    band: Band,
+    part: &str,
+    registered_mapping: bool,
+) -> Result<()> {
+    if node.name().local() == "singleXmlCell"
+        && !registered_mapping
         && let Some(reference) = node.attr(attr("r"))
     {
         let cell = CellIndex::parse(reference)?;
-        band.blocked(
-            CellRange {
-                first: cell,
-                last: cell,
-            },
-            part,
-            local,
-        )?;
+        band.blocked(CellRange { first: cell, last: cell }, part, "singleXmlCell")?;
     }
     for child in node.elements() {
-        check_object(child, own, ctx, part)?;
+        let registered_child = registered_mapping
+            && node.is(tag("singleXmlCells"))
+            && child.is(SingleXmlCell::QNAME);
+        check_unregistered_mappings(child, band, part, registered_child)?;
     }
     Ok(())
 }
