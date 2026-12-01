@@ -208,6 +208,12 @@ cutoff, 36 alternating reads per adapter compared the value-transfer
 change with and without the index shortcut. Median was 142.53 →
 134.40 ms and p95 was 187.59 → 162.27 ms. Projected sheets matched.
 
+The XLSX sparse projection also returns the zero-based first and last
+explicit worksheet row within the requested row limit, including empty
+and self-closing rows. The field is available even when the cell extent is
+empty. With dimension inference disabled by `nodim`, the field is empty.
+The public cell extent and edit bounds retain their existing meanings.
+
 The XLSX sparse projection transfers numeric row and column pairs
 alongside the cell values. JavaScript builds public addresses once and
 appends comment-only cells in the same coordinate representation.
