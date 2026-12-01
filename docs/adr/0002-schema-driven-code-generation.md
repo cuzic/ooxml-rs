@@ -1162,3 +1162,18 @@ differ; it is identified by relationship type.)
   https://ecma-international.org/wp-content/uploads/Ecma_text_copyright_policy_version_3.pdf
 - Reviews: `docs/adr/0002-opus-review-round1.md`, `docs/adr/0002-opus-review-round2.md`,
   `docs/adr/0002-opus-review-round3.md`, `docs/adr/0002-opus-review-round4.md`
+
+
+### Required skips for typed detachment (ADR-0007 §8.2)
+
+A detachable schema allowlist may declare a directional `[[detach.same_type]]`
+rule. The generator compares the resolved attribute model, completeness, and
+ordered child slots after removing the named children from both ends. It
+emits the type relation with its required child skips only when the shapes
+agree. The paragraph-mark to run-properties policy removes eight revision or
+paragraph-mark-only children.
+
+Both detach modes return `RequiredSkipMissing` when the caller's skip list
+omits any required name. Moves keep every child and therefore refuse a
+required-skip relation. Existing reflexive and automatic same-complex-type
+pairs have an empty required-skip list.

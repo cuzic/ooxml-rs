@@ -6,7 +6,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write as _;
 
 use crate::Res;
-use crate::config::{Access, Allowed, GROUPS};
+use crate::config::{Access, Allowed, GROUPS, SameTypeRule};
 use crate::lower::{ANY, LSlot};
 use crate::model::{ContentModel, Diagnostics, Entry, Model, Ty};
 
@@ -155,6 +155,7 @@ pub struct Ctx<'m, 'a> {
     /// `[detach] unique_attrs`, resolved: (element `prefix:local`, attribute
     /// `(ns, prefix, local)`, XSD default), for every SDK entry of the type.
     pub unique_attrs: Vec<UniqueAttrSpec>,
+    same_type: Vec<SameTypeRule>,
 }
 
 /// A resolved `[detach] unique_attrs` entry: element `prefix:local`,
@@ -162,7 +163,13 @@ pub struct Ctx<'m, 'a> {
 pub type UniqueAttrSpec = (String, (String, String, String), Option<String>);
 
 impl<'m, 'a> Ctx<'m, 'a> {
-    pub fn new(model: &'m Model<'a>, allow: &BTreeMap<String, Allowed>, unique: &[String], diags: &mut Diagnostics) -> Res<Self> {
+    pub fn new(
+        model: &'m Model<'a>,
+        allow: &BTreeMap<String, Allowed>,
+        unique: &[String],
+        same_type: &[SameTypeRule],
+        diags: &mut Diagnostics,
+    ) -> Res<Self> {
         let mut unique_attrs = Vec::new();
         for u in unique {
             let (ct, attr) = u.split_once('@').ok_or_else(|| format!("unique_attrs entry {u:?}: expected \"<complex type>@<attribute>\""))?;
@@ -271,7 +278,29 @@ impl<'m, 'a> Ctx<'m, 'a> {
             )
             .into());
         }
-        Ok(Ctx { model, entries, type_names, enum_names, unique_attrs })
+        let mut seen = BTreeSet::new();
+        for rule in same_type {
+            if rule.from == rule.to || !seen.insert((&rule.from, &rule.to)) {
+                return Err(format!("invalid or repeated detach.same_type pair: {} -> {}", rule.from, rule.to).into());
+            }
+            for name in [&rule.from, &rule.to] {
+                if !entries.get(name).is_some_and(|(entry, _)| entry.detach) {
+                    return Err(format!("detach.same_type: {name} is not a detachable entry").into());
+                }
+            }
+            let unique: BTreeSet<_> = rule.skip.iter().collect();
+            if unique.len() != rule.skip.len() {
+                return Err(format!("detach.same_type: repeated skip in {} -> {}", rule.from, rule.to).into());
+            }
+            let from = &entries[&rule.from].1;
+            let to = &entries[&rule.to].1;
+            for skip in &rule.skip {
+                if !from.child_names.iter().chain(&to.child_names).any(|child| crate::model::element_part(child) == skip) {
+                    return Err(format!("detach.same_type: {skip} is not a child of {} or {}", rule.from, rule.to).into());
+                }
+            }
+        }
+        Ok(Ctx { model, entries, type_names, enum_names, unique_attrs, same_type: same_type.to_vec() })
     }
 
     fn ns_const(prefix: &str) -> String {
@@ -543,13 +572,38 @@ impl<'m, 'a> Ctx<'m, 'a> {
                     "impl ooxml_core::schema::__private::Sealed for {ty} {{}}\nimpl ooxml_core::Detachable for {ty} {{ const UNIQUE_ATTRS: &'static [ooxml_core::UniqueAttr] = &[{}]; }}",
                     list.join(", ")
                 );
-                let others = self.entries.iter().filter(|(_, (a, _))| a.detach).map(|(n, (a, oe))| (n.as_str(), a.group, oe));
+                let explicit: BTreeMap<_, _> = self.same_type.iter()
+                    .filter(|rule| rule.to == e.name)
+                    .map(|rule| (rule.from.as_str(), rule.skip.as_slice()))
+                    .collect();
+                let others = self.entries.iter()
+                    .filter(|(n, (a, _))| a.detach && !explicit.contains_key(n.as_str()))
+                    .map(|(n, (a, oe))| (n.as_str(), a.group, oe));
                 let (partners, mismatches) = same_type_partners(e, others);
                 diags.lines.extend(mismatches);
                 for (other, ogroup) in partners {
                     let cfg = if ogroup == group { String::new() } else { format!("#[cfg(all(feature = \"{group}\", feature = \"{ogroup}\"))]") };
                     let op = self.type_path(group, other);
                     let _ = writeln!(body, "{cfg} impl ooxml_core::SameType<{op}> for {ty} {{}}");
+                }
+                for (from, skip) in explicit {
+                    let (allowed, source) = &self.entries[from];
+                    if !same_type_after_skips(source, e, skip) {
+                        diags.push(format!("SameTypeMismatch {from} {}: different resolved shape after skips; no SameType", e.name));
+                        continue;
+                    }
+                    let source_group = allowed.group;
+                    let cfg = if source_group == group { String::new() } else {
+                        format!("#[cfg(all(feature = \"{group}\", feature = \"{source_group}\"))]")
+                    };
+                    let source_type = self.type_path(group, from);
+                    let required = skip.iter().map(|qname| {
+                        self.qname_expr(qname, &mut used)
+                            .ok_or_else(|| format!("detach.same_type: {qname}: unknown prefix").into())
+                    }).collect::<Res<Vec<_>>>()?;
+                    let _ = writeln!(body,
+                        "{cfg} impl ooxml_core::SameType<{source_type}> for {ty} {{ const REQUIRED_SKIP: &'static [ooxml_core::QName] = &[{}]; }}",
+                        required.join(", "));
                 }
             }
 
@@ -786,6 +840,36 @@ fn shape(e: &Entry) -> String {
     format!("{attrs:?} {} {:?} {:?}", e.attrs_incomplete, e.content, e.child_names)
 }
 
+/// Compares the resolved shapes after dropping each named direct child.
+fn same_type_after_skips(from: &Entry, to: &Entry, skip: &[String]) -> bool {
+    fn retained(entry: &Entry, skip: &[String]) -> Option<Entry> {
+        let mut filtered = entry.clone();
+        match &mut filtered.content {
+            ContentModel::Slots(slots) => {
+                for slot in &mut *slots {
+                    slot.names.retain(|(name, _)| !skip.contains(name));
+                    slot.sdk_names.retain(|name| {
+                        !skip.iter().any(|skip| skip == crate::model::element_part(name))
+                    });
+                }
+                slots.retain(|slot| !slot.names.is_empty());
+                if slots.is_empty() {
+                    filtered.content = ContentModel::Empty;
+                }
+            }
+            ContentModel::Unsupported { .. } => return None,
+            ContentModel::Empty | ContentModel::Text(_) => {}
+        }
+        filtered.child_names.retain(|name| {
+            !skip.iter().any(|skip| skip == crate::model::element_part(name))
+        });
+        Some(filtered)
+    }
+
+    retained(from, skip).zip(retained(to, skip))
+        .is_some_and(|(from, to)| shape(&from) == shape(&to))
+}
+
 /// The `SameType` partners of `e` among `others` (SDK Name, group, entry):
 /// a different entry with the same SDK complex type (the part of the SDK
 /// Name before `/`) and the same [`shape`]. Same type but different shape
@@ -850,4 +934,62 @@ mod tests {
         assert_eq!(diags.len(), 1);
         assert!(diags[0].starts_with("SameTypeMismatch a:CT_T/a:rPr a:CT_T/a:defRPr"), "{diags:?}");
     }
+
+    fn test_slot(children: &[(&str, &str)]) -> LSlot {
+        LSlot {
+            names: children.iter().map(|(qname, _)| ((*qname).to_owned(), Some(1))).collect(),
+            total: Some(1),
+            any_ns: None,
+            sdk_names: children.iter().map(|(_, name)| (*name).to_owned()).collect(),
+        }
+    }
+
+    #[test]
+    fn explicit_same_type_compares_both_sides_after_removing_skips() {
+        let first = test_slot(&[("w:b", "w:CT_OnOff/w:b")]);
+        let skip_choice = test_slot(&[
+            ("w14:conflictIns", "w:CT_Track/w14:conflictIns"),
+            ("w14:conflictDel", "w:CT_Track/w14:conflictDel"),
+        ]);
+        let last = test_slot(&[("w:i", "w:CT_OnOff/w:i")]);
+        let mut from = entry("w:CT_ParaRPr/w:rPr", "id");
+        let mut to = entry("w:CT_RPr/w:rPr", "id");
+        from.content = ContentModel::Slots(vec![
+            first.clone(),
+            skip_choice,
+            last.clone(),
+            test_slot(&[("w:rPrChange", "w:CT_MarkChange/w:rPrChange")]),
+        ]);
+        to.content = ContentModel::Slots(vec![
+            first,
+            last,
+            test_slot(&[("w:rPrChange", "w:CT_RunChange/w:rPrChange")]),
+        ]);
+        for item in [&mut from, &mut to] {
+            let ContentModel::Slots(slots) = &item.content else { unreachable!() };
+            item.child_names = slots.iter().flat_map(|slot| slot.sdk_names.iter().cloned()).collect();
+        }
+        let skip = ["w14:conflictIns", "w14:conflictDel", "w:rPrChange"].map(str::to_owned);
+        assert!(same_type_after_skips(&from, &to, &skip));
+        assert!(!same_type_after_skips(&from, &to, &skip[..2]));
+
+        let mut different_slots = to.clone();
+        let ContentModel::Slots(slots) = &mut different_slots.content else { unreachable!() };
+        slots.swap(0, 1);
+        assert!(!same_type_after_skips(&from, &different_slots, &skip));
+
+        let mut different_limits = to.clone();
+        let ContentModel::Slots(slots) = &mut different_limits.content else { unreachable!() };
+        slots[0].total = Some(2);
+        assert!(!same_type_after_skips(&from, &different_limits, &skip));
+
+        let mut different_attrs = to.clone();
+        different_attrs.attrs[0].default = Some("0".into());
+        assert!(!same_type_after_skips(&from, &different_attrs, &skip));
+
+        let mut incomplete_attrs = to;
+        incomplete_attrs.attrs_incomplete = true;
+        assert!(!same_type_after_skips(&from, &incomplete_attrs, &skip));
+    }
+
 }

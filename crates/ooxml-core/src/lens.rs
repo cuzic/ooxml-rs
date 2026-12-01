@@ -188,7 +188,8 @@ impl<'a, E: ElementSpec> Lens<'a, E> {
     /// (opted in per allowlist, never id-bearing subtrees) can be detached.
     /// Element and attribute names keep their namespace URIs; prefixes are
     /// chosen again at the destination. Direct children (only) whose name
-    /// is in `skip` are left out with their whole subtree.
+    /// is in `skip` are left out with their whole subtree. Missing a required
+    /// child name for the conversion refuses before copying.
     ///
     /// Refused, before anything is copied ([`Error::NotDetachable`] with a
     /// [`DetachRefusal`] and the offending name), when the kept subtree has:
@@ -205,6 +206,7 @@ impl<'a, E: ElementSpec> Lens<'a, E> {
         E: Detachable,
         C: SameType<E> + Detachable,
     {
+        check_required_skips(C::REQUIRED_SKIP, skip)?;
         let ctx = ancestor_context(self.root, &self.path[..self.path.len().saturating_sub(1)], !self.path.is_empty());
         let text_inherits_space = self.node.xml_space_preserve().is_none() && has_text(self.node);
         if ctx.preserve && text_inherits_space {
@@ -383,6 +385,16 @@ impl<C: ElementSpec> Detached<C> {
         let decls = declarations(root, parent_path);
         with_prefixes(self.root.clone(), &decls, parent.name.prefix()).map(|_| ())
     }
+}
+
+fn check_required_skips(required: &[QName], skip: &[QName]) -> Result<()> {
+    if let Some(name) = required.iter().find(|name| !skip.contains(name)) {
+        return Err(Error::NotDetachable {
+            reason: DetachRefusal::RequiredSkipMissing,
+            name: name.to_string(),
+        });
+    }
+    Ok(())
 }
 
 fn not_detachable(reason: DetachRefusal, name: &XName) -> Error {
