@@ -705,7 +705,7 @@ fn fixed_43_spec42_dynamic_and_remove_on_a_formula_apply() {
 /// Re-zips `bytes` with one string replaced in `part`: builds files no
 /// public call produces (here, a header cell the column name disagrees
 /// with, as a third-party writer may leave it).
-fn rezip_replace(bytes: &[u8], part: &str, from: &str, to: &str) -> Vec<u8> {
+pub(crate) fn rezip_replace(bytes: &[u8], part: &str, from: &str, to: &str) -> Vec<u8> {
     use std::io::{Cursor, Read, Write};
     let mut z = zip::ZipArchive::new(Cursor::new(bytes)).expect("a package");
     let mut out = zip::ZipWriter::new(Cursor::new(Vec::new()));
@@ -854,11 +854,11 @@ fn fixed_45_b1_dangling_v_spelling_a_fresh_reservation_is_applied() {
     let mut p = Pair::new(&bytes);
     p.step(c1("A1", CellCall::String("fresh".into()))).unwrap();
     assert!(last_applied(&p), "the append is real: a skip would drop it");
-    p.finish();
+    p.finish_p_only();
     // an empty table: `v` 0 is dangling too
     let bytes = package(&[("Sheet1", sheet("0"))], &[], None, &styles);
     let mut p = Pair::new(&bytes);
     p.step(c1("A1", CellCall::String("fresh".into()))).unwrap();
     assert!(last_applied(&p), "index 0 of an empty table is dangling");
-    p.finish();
+    p.finish_p_only();
 }
