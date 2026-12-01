@@ -1850,8 +1850,9 @@ try {
   // Sheet properties as ExcelJS 4.4.0 writes them (sheets made with frozen views,
   // tabSelected and outlineProperties; with nothing; with a zoomed view). 4.4.0
   // reports no tabSelected for a loaded view, no outlineProperties when outlinePr
-  // is absent, and an empty calcProperties. A declared tabSelected="1" stays true
-  // here (4.4.0 drops it). Missing views/headerFooter (null in 4.4.0) are open.
+  // is absent, and an empty calcProperties. The adapter exposes fullCalcOnLoad
+  // as a boolean, and keeps a declared tabSelected="1" (4.4.0 drops it).
+  // Missing views/headerFooter (null in 4.4.0) are open.
   {
     const propertyBook = new Workbook();
     for (const name of ['Set', 'Plain', 'View', 'Zero']) propertyBook.addWorksheet(name).getCell('A1').value = 0;
@@ -1893,15 +1894,15 @@ try {
       assert.equal(sheet.model.properties.outlineProperties, undefined);
     }
     assert.deepEqual(setSheet.model.properties.outlineProperties, { summaryBelow: false, summaryRight: undefined });
-    assert.equal(propertyLoaded.calcProperties.fullCalcOnLoad, undefined);
-    assert.equal(JSON.stringify(propertyLoaded.calcProperties), '{}');
+    assert.equal(propertyLoaded.calcProperties.fullCalcOnLoad, false);
+    assert.equal(JSON.stringify(propertyLoaded.calcProperties), '{"fullCalcOnLoad":false}');
     // The same in session: fresh sheets and workbooks.
     const freshBook = new Workbook();
     const freshSheet = freshBook.addWorksheet('Fresh', { views: [{ state: 'frozen', xSplit: 1, ySplit: 1 }] });
     assert.equal(freshSheet.properties.outlineProperties, undefined);
     assert.equal(Object.hasOwn(freshSheet.views[0], 'tabSelected'), false);
-    assert.equal(JSON.stringify(freshBook.calcProperties), '{}');
-    assert.equal(JSON.stringify(new Workbook().calcProperties), '{}');
+    assert.equal(JSON.stringify(freshBook.calcProperties), '{"fullCalcOnLoad":false}');
+    assert.equal(JSON.stringify(new Workbook().calcProperties), '{"fullCalcOnLoad":false}');
     freshSheet.properties.outlineProperties = { summaryRight: false };
     assert.deepEqual(freshSheet.properties.outlineProperties, { summaryBelow: undefined, summaryRight: false });
     freshSheet.views = [{ tabSelected: true }];
