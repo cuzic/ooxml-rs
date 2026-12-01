@@ -5,7 +5,6 @@ import { syncBuiltinESMExports } from 'node:module';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { Readable, Writable } from 'node:stream';
-// A single Readable.read() can return only the first ZIP chunk.
 import { buffer as collectStream } from 'node:stream/consumers';
 import { pipeline } from 'node:stream/promises';
 import ExcelJS, * as excelJSModule from '@ooxml-rs/xlsx/exceljs';
@@ -20,6 +19,22 @@ const defaultBook = new ExcelJS.Workbook();
 defaultBook.addWorksheet('Default import').getCell('A1').value = 42;
 const reopenedDefaultBook = await new ExcelJS.Workbook().xlsx.load(await defaultBook.xlsx.writeBuffer());
 assert.equal(reopenedDefaultBook.getWorksheet('Default import').getCell('A1').value, 42);
+
+// On Node 26+, the adapter's default writer stream returns only the first ZIP
+// chunk from one read() after commit(). Remove this skip when #245 is fixed.
+if (Number(process.versions.node.split('.')[0]) >= 26) {
+  console.log('SKIP: WorkbookWriter.stream single read truncates the ZIP on Node 26+ (#245)');
+} else {
+  const writer = new stream.xlsx.WorkbookWriter({ creator: 'Empty author', zip: { store: true } });
+  await writer.commit();
+  const bytes = writer.stream.read();
+  // This archive has no ZIP comment, so its EOCD is the last 22 bytes.
+  assert.ok(Buffer.isBuffer(bytes) && bytes.length >= 22, 'single read must return ZIP bytes');
+  assert.equal(bytes.readUInt32LE(bytes.length - 22), 0x06054b50, 'single read must include the ZIP EOCD');
+  const reopened = await new Workbook().xlsx.load(bytes);
+  assert.equal(reopened.creator, 'Empty author');
+  console.log('PASS: WorkbookWriter.stream single read returns a complete ZIP');
+}
 
 const directory = fs.mkdtempSync(join(tmpdir(), 'ooxml-xlsx-test-'));
 try {
