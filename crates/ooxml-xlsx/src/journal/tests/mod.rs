@@ -12,6 +12,8 @@ mod normalized;
 mod oracle1;
 pub(crate) mod poi;
 mod r2;
+mod allowed;
+mod history;
 
 use std::collections::HashMap;
 use std::mem::discriminant;

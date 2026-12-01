@@ -968,8 +968,23 @@ impl Journal {
         let cur = cur?;
         // R3's content seed (§7.1): content compared as P compares it
         let cur_p = content_written.then(|| p_content(&self.shadow, sheet, at, &cur));
+        #[cfg(test)]
+        let no_r2 = self.is_mutant(commit::SaveMutant::NoR2);
+        #[cfg(not(test))]
+        let no_r2 = false;
         let t = self.tracked.get_mut(&key).expect("a target is tracked");
-        let r = if cur == t.state {
+        let r = if no_r2 {
+            // the `NoR2` mutant: a write-back keeps the applied node and
+            // the cell stays changed, with its seeds
+            t.differs = true;
+            if content_written {
+                t.content_seq = Some(seq);
+            }
+            if style_written {
+                t.style_seqs.push(seq);
+            }
+            Ok(())
+        } else if cur == t.state {
             t.differs = false;
             t.content_seq = None;
             t.style_seqs.clear();
