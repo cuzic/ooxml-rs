@@ -6637,6 +6637,7 @@ try {
     // CE 0.20.3 infers a range when <dimension> is absent and exposes stored cells
     // outside an undersized declaration. The adapter omits those cells by default
     // and preserves their XML. nodim projects the stored cells in both cases.
+    // Where they agree, the expectations below come from CE 0.20.3 reading the same bytes.
     const dimensionBase = SheetJS.write(SheetJS.utils.book_new(SheetJS.utils.aoa_to_sheet([[1]]), 'S'), { type: 'array', bookType: 'xlsx' });
     const dimensionBook = (head) => {
       const archive = SheetJS.CFB.read(new Uint8Array(dimensionBase), { type: 'array' });
@@ -6656,12 +6657,14 @@ try {
     const derived = { '': 'A1:C5', dense: 'A1:C5', sheetRows: 'A1:B2', nodim: 'A1:C3', sheetStubs: 'A1:D5' };
     const missingHead = '';
     const singleCellHead = '<dimension ref="A1"/>';
+    const reversedHead = '<dimension ref="C3:A1"/>';
+    const absoluteHead = '<dimension ref="$A$1:$B$2"/>';
     const smallerHead = '<dimension ref="A1:A2"/>';
     const expectations = {
       [missingHead]: { '': undefined, dense: undefined, sheetRows: undefined, nodim: 'A1:C3', sheetStubs: undefined },
       [singleCellHead]: derived,
-      '<dimension ref="C3:A1"/>': derived,
-      '<dimension ref="$A$1:$B$2"/>': derived,
+      [reversedHead]: derived,
+      [absoluteHead]: derived,
       '<dimension ref="A1:Z99"/>': { '': 'A1:Z99', dense: 'A1:Z99', sheetRows: 'A1:B2', nodim: 'A1:C3', sheetStubs: 'A1:Z99' },
       [smallerHead]: { '': 'A1:A2', dense: 'A1:A2', sheetRows: 'A1:A2', nodim: 'A1:C3', sheetStubs: 'A1:A2' },
     };
@@ -6690,11 +6693,17 @@ try {
     assert.equal(SheetJS.utils.sheet_to_csv(noDimension), 'a,b,\n1,2,\n,,3');
     assert.equal(JSON.stringify(SheetJS.utils.sheet_to_json(noDimension, { header: 1 })), '[["a","b"],[1,2],[null,null,3]]');
 
-    // The derived range is editable with nodim for a missing dimension and by
-    // default for a single-cell placeholder. The missing XML element stays absent.
+    const singleCell = SheetJS.read(dimensionBook(singleCellHead)).Sheets.S;
+    assert.equal(SheetJS.utils.sheet_to_csv(singleCell), 'a,b,\n1,2,\n,,3\n,,\n,,');
+    assert.equal(JSON.stringify(SheetJS.utils.sheet_to_json(singleCell, { header: 1 })), '[["a","b"],[1,2],[null,null,3],[],[]]');
+
+    // A present declaration that cannot be used as the projection range falls
+    // back to an editable data range. With nodim a missing declaration does too.
     for (const [head, options, dimension, ref] of [
       [missingHead, { nodim: true }, undefined, 'A1:C3'],
       [singleCellHead, {}, '<dimension ref="A1:D5"/>', 'A1:D5'],
+      [reversedHead, {}, reversedHead, 'A1:C5'],
+      [absoluteHead, {}, '<dimension ref="A1:D5"/>', 'A1:D5'],
     ]) {
       const book = SheetJS.read(dimensionBook(head), options);
       book.Sheets.S.B2 = { t: 'n', v: 20 };
@@ -6710,6 +6719,8 @@ try {
       [missingHead, {}, 'B2'],
       [missingHead, { nodim: true }, 'D9'],
       [singleCellHead, {}, 'D9'],
+      [reversedHead, {}, 'D9'],
+      [absoluteHead, {}, 'D9'],
       [smallerHead, {}, 'B2'],
       [smallerHead, { nodim: true }, 'B2'],
     ]) {
