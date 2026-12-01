@@ -186,9 +186,12 @@ pub(crate) struct Outputs {
 /// (the sequential side's record; a cell a conditional op skips is not
 /// reported). Planning forgets a fresh string activation, as a refused
 /// sequential setter does, so `wb` is as before.
-fn plan_targets(wb: &mut Workbook, input: &OpInput) -> (Vec<(Cell, bool)>, BTreeSet<Cell>) {
+/// `(cell, content write)` targets, and the targets the call leaves as they are.
+type Planned = (Vec<(Cell, bool)>, BTreeSet<Cell>);
+
+fn plan_targets(wb: &mut Workbook, input: &OpInput) -> Planned {
     let was_active = wb.registries.strings.is_some();
-    let planned = (|| -> crate::error::Result<(Vec<(Cell, bool)>, BTreeSet<Cell>)> {
+    let planned = (|| -> crate::error::Result<Planned> {
         // the sheet's table contexts, as `Journal::accept` does first
         wb.worksheet_by_index(input.sheet).map(drop)?;
         let report = match &input.kind {
