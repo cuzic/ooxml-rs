@@ -81,7 +81,16 @@ For the browser compatibility entry points, test automatic Wasm initialization d
 
 Classify from Rust cell, style, shared-string and worksheet metadata before projecting values. A scalar-looking cache under a formula, a merge participant, a rich shared or inline string, an error, an explicit date or an ExcelJS date-formatted numeric cell belongs in the known-unsupported category. SheetJS's ordinary numeric date serials can be projected as numbers under the supported read defaults once verified. Include covered coordinates without a local cell or formula node when a merge, array or spill span declares them. Keep these spans as ranges for edit checks. Sparse enumeration lists stored cells, with virtual covered coordinates guarded at access and edit time without allocating a cell for every coordinate. A plain object may represent the supported subset, with an accessor or proxy where the access contract requires it. If metadata or enumeration cannot establish a complete edit classification, apply the incomplete-classification row. Read-only/no-op save remains available without materializing the affected sheet. Rust workbook-wide guards still apply.
 
-For SheetJS, use a valid original worksheet `<dimension>` as `!ref`. Exclude original cells outside it from the JS projection and preserve them in the package. Missing or invalid ranges make that worksheet ineligible for edits in this milestone. Preserve the original range, including blank margins, and accept insertion only within it. Reject deletion or modification of `!ref` before applying edits. The browser spike must check missing and undersized ranges against the reference release and document any projection differences. Non-worksheet entries are preserved in the package. An attempted grid access produces an unsupported-sheet error.
+For SheetJS, a usable original worksheet `<dimension>` supplies the display
+range, subject to read options such as `sheetRows` and `nodim`. The reader
+derives the display range when the declaration is absent and projects
+stored cells outside an undersized declaration. The original edit bounds
+remain in effect, including the former range under `sheetRows`. A missing
+dimension blocks default cell edits, while `nodim: true` retains its existing
+derived edit range. The writer rejects deletion or modification of `!ref`
+or `!fullref` before applying edits. Non-worksheet entries are preserved
+in the package. An attempted grid access produces an unsupported-sheet
+error.
 
 Validate the JS input before crossing the Wasm boundary. Accept primitive finite numbers, booleans where enabled, and well-formed UTF-16 strings. Normalize signed zero to zero and test the saved representation. Reject isolated surrogates, non-finite numbers, coercions, mismatched SheetJS `t` and `v`, and coordinates outside XLSX bounds. Preserve empty strings and valid supplementary characters. Initial scope excludes formatting, dense SheetJS, detached worksheet objects, node file and stream APIs, other formats, and unlisted public methods.
 
@@ -141,6 +150,13 @@ Keep automatic Wasm initialization on the compatibility import path so the migra
 
 ## Implementation notes
 
+The owner approved the SheetJS merged-cell read exception on 2026-12-01.
+An unstored XLSX cell in a merge range has no own cell key and reads as
+`undefined` in both sparse and dense layouts, matching SheetJS CE 0.20.3.
+The merge range continues to guard insertion at save time. Projection of
+stored cells and guards for virtual formula results retain their existing
+behavior.
+
 The initial package uses validated byte-snapshot staging. The comparison
 candidate compiled with the Wasm crate's `transaction-spike` feature keeps
 the committed ZIP bytes and an isolated read view in Rust. It uses an
@@ -156,6 +172,13 @@ The Rust API adds `Workbook::worksheet_names`, `Worksheet::declared_range`,
 the worksheet and formula metadata for JS projections. Formula-census
 uncertainty that Rust only identifies at workbook scope makes classification
 fail closed at that scope. The no-op adapter save still preserves the input.
+
+The owner approved the SheetJS dimension read profile on 2026-12-01
+(PR #210). The edit bounds apply to cell values, comments, and hyperlinks.
+Save-time date conversion applies within the edit range. A stored date
+outside it keeps its original XML representation. The reader counts all
+explicit worksheet rows when deriving the range. SheetJS CE 0.20.3 can
+skip a leading self-closing row followed by another row.
 
 The ExcelJS adapter now exposes `Worksheet.id` and `Workbook.eachSheet`.
 Numeric `getWorksheet` uses the declared OOXML ID and omitted lookup

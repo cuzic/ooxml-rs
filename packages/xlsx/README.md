@@ -17,6 +17,10 @@ SheetJS reads BIFF5 and BIFF8 workbooks through `read` or
 `parse_xlscfb`. Use `bookType: 'biff5'`, `'biff8'`, or `'xls'` to write
 legacy workbooks with cell values and number formats.
 
+Both ExcelJS entries support `import ExcelJS from '@ooxml-rs/xlsx/exceljs'`.
+The default object exposes the same `Workbook` and enums as named imports.
+In Node.js it also exposes `ModelContainer` and `stream`.
+
 In Node.js, ExcelJS exposes `workbook.xlsx.readFile` and `writeFile`.
 The `read` and `write` methods accept Node.js streams as well as Web
 Streams. The Node.js `writeBuffer` returns a `Buffer`.
@@ -200,9 +204,11 @@ tarball in a scratch project together with webpack 5.113.0, TypeScript
 SheetJS CDN. Generate fixtures under the scratch project's `fixtures` folder
 using the script below, then run `node /path/to/packages/xlsx/test/bundle.mjs` from that
 project. Serve the scratch project over HTTP and open `/bundles.html?exceljs`,
-`/bundles.html?sheetjs`, and `/bundles.html?both`. Copy `test/imports.mts`
-into the scratch project and run
-`npx tsc --noEmit --strict --target es2022 --module nodenext imports.mts`. To run all distribution probes, use
+`/bundles.html?exceljs-default`, `/bundles.html?sheetjs`, and `/bundles.html?both`.
+Copy `test/imports.mts` into the scratch project and run
+`npx tsc --noEmit --strict --target es2022 --module nodenext imports.mts`.
+Copy `test/imports-browser.mts` to the same project and run `npx tsc --noEmit --strict --target es2022 --module esnext
+--moduleResolution bundler imports-browser.mts`. To run all distribution probes, use
 `node /path/to/test/run-distribution.mjs chromium http://127.0.0.1:8124`
 and repeat with `firefox`. Use `OOXML_BROWSER_BINARY` if Playwright needs a
 specific executable.
@@ -224,12 +230,25 @@ two paths across repeated measurements.
 
 ## Reference differences verified so far
 
-SheetJS CE 0.20.3 infers a range when dimension is absent and exposes stored
-cells outside an undersized dimension. The initial adapter uses the valid
-declared range and omits cells outside it from the JS projection, preserving
-them in the package. ExcelJS 4.4.0 keeps old cell objects readable after a
-successful reload. The adapter reports a stale handle to avoid applying
-edits to an obsolete workbook.
+The SheetJS adapter infers a display range when dimension is absent and
+exposes stored cells outside an undersized dimension. The existing edit
+bounds still apply to the newly visible cells. Dates outside those bounds
+retain their stored representation when a write specifies `cellDates`.
+On sheets without a usable dimension, single-cell links expose blank
+cells. Multi-cell links add blank cells only inside the display range
+before link expansion and within `sheetRows`, including with `nodim`.
+The adapter keeps `!ref` and the edit bounds. SheetJS CE 0.20.3 can
+expose link stubs outside these bounds. The adapter keeps its existing
+external-link metadata fields and decodes XML entities in attributes
+where the reference can expose their XML spelling.
+The XLSX hyperlink range projection refuses reads over 1,048,576
+assignments per sheet after clipping. The budget includes overlapping
+assignments and applies to declared dimensions and `nodim`.
+The adapter counts explicit
+rows when inferring the range, including leading self-closing rows that
+SheetJS CE 0.20.3 can skip. ExcelJS 4.4.0 keeps old cell objects readable
+after a successful reload. The adapter reports a stale handle to avoid
+applying edits to an obsolete workbook.
 
 ## Baseline measurements
 

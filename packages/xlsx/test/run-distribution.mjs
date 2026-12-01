@@ -19,7 +19,18 @@ async function passing(page, path) {
 
 try {
   const page = await browser.newPage();
-  for (const adapter of ['exceljs-reference', 'exceljs', 'sheetjs-reference', 'sheetjs', 'both']) await passing(page, '/bundles.html?' + adapter);
+  for (const adapter of ['exceljs-reference', 'exceljs', 'exceljs-default-reference', 'exceljs-default',
+    'sheetjs-reference', 'sheetjs', 'both']) {
+    await passing(page, '/bundles.html?' + adapter);
+  }
+  const [actualExcelJS, referenceExcelJS] = await page.evaluate(async () => {
+    const { default: actual } = await import('./dist/exceljs-default/bundle.mjs');
+    const { default: reference } = await import('./dist/exceljs-default-reference/bundle.mjs');
+    const describe = (api) => Object.fromEntries(Object.entries(api)
+      .map(([key, value]) => [key, typeof value === 'function' ? typeof value : value]));
+    return [describe(actual), describe(reference)];
+  });
+  assert.deepEqual(actualExcelJS, referenceExcelJS);
   await passing(page, '/deployment/bundles.html?both');
   await passing(page, '/reference.html');
   assert.deepEqual(await page.evaluate(() => globalThis.xlsxReference), {

@@ -249,6 +249,12 @@
   "pptx/M1-slide-comment.pptx": {"text": []},
   "pptx/M2-title-comment.pptx": {"text": []},
   "pptx/M3-shape-without-creation-id.pptx": {"text": []},
+  "pptx/M4-comment-reply.pptx": {"text": []},
+  "pptx/M5-comment-resolved.pptx": {"text": []},
+  "pptx/M5-comment-reopened.pptx": {"text": []},
+  "pptx/M6-last-thread-deleted.pptx": {"text": []},
+  "pptx/M7-comment-text-edited.pptx": {"text": []},
+  "pptx/M8-legacy-comments-preserved.pptx": {"text": []},
   "pptx/M9-new-slide-comment.pptx": {"text": []},
   "pptx/M11-nested-picture-comment.pptx": {"text": []},
   "pptx/01-title-and-body.pptx": {"text": ["Edited title — 編集済み", "Third line"]},
@@ -693,6 +699,15 @@
       ["xl/charts/chart1.xml", ".//{http://schemas.openxmlformats.org/drawingml/2006/chart}ptCount[@val='3']", 3],
       ["xl/charts/chart1.xml", ".//{http://schemas.openxmlformats.org/drawingml/2006/chart}ptCount[@val='1']", 2],
       ["xl/charts/chart1.xml", ".//{http://schemas.openxmlformats.org/drawingml/2006/chart}numCache/{http://schemas.openxmlformats.org/drawingml/2006/chart}pt/{http://schemas.openxmlformats.org/drawingml/2006/chart}v[.='30']", 1]
+    ]
+  },
+  "xlsx/50-p7c-table-renames.xlsx": {"sheets": {"Sheet1": {"A1": "Quantity", "A2": 2.0, "A3": 3.0}},
+    "formulas": {"Sheet1!D1": ["str", "Quantity"], "Sheet1!E1": ["n", "5"]},
+    "xml": [
+      ["xl/tables/table1.xml", ".[@name='Revenue'][@displayName='Revenue']", 1],
+      ["xl/tables/table1.xml", ".//x:tableColumns/x:tableColumn[@name='Quantity']", 1],
+      ["xl/worksheets/sheet1.xml", ".//x:c[@r='D1']/x:f[.='$A$1']", 1],
+      ["xl/worksheets/sheet1.xml", ".//x:c[@r='E1']/x:f[.='SUM(Revenue[Quantity])']", 1]
     ]
   }
 }

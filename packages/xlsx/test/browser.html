@@ -1906,12 +1906,11 @@
     numFmtSheet.getRow(9).font = { name: 'Arial', bold: true };
     numFmtSheet.getCell('A9').value = 21;
     const defaultFonts = (await new Workbook().xlsx.load(await numFmtBook.xlsx.writeBuffer())).getWorksheet('Column formats');
-    // B8 already existed without `s`: xf 0 (owner decision 2026-11-30); A9 is
-    // created after the row font, so it carries the row default (2026-12-01)
-    check(defaultFonts.getColumn(2).font.italic && defaultFonts.getCell('B8').font === undefined &&
-      defaultFonts.getCell('B8').numFmt === undefined &&
+    // B8 and A9 carry the column and row defaults applied before their creation.
+    check(defaultFonts.getColumn(2).font.italic && defaultFonts.getCell('B8').font.italic &&
+      defaultFonts.getCell('B8').numFmt === '0.0000' &&
       defaultFonts.getRow(9).font.bold && defaultFonts.getCell('A9').font.bold,
-      'row and column fonts did not persist');
+      'row and column fonts did not persist or superseded other styles');
     defaultFonts.getRow(9).style = { font: { name: 'Arial', italic: true }, numFmt: '0.00' };
     defaultFonts.getColumn(2).defn = { style: { font: { name: 'Arial', bold: true }, numFmt: '0.0' } };
     check(defaultFonts.getCell('A9').font.italic && defaultFonts.getCell('A9').numFmt === '0.00' &&

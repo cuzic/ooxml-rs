@@ -89,12 +89,19 @@ pub(crate) struct Location {
     scope: Scope,
     pub(crate) rename: Rule,
     pub(crate) delete: Rule,
-    #[cfg_attr(not(test), expect(dead_code, reason = "structural dispatch is wired in P7a–d"))]
     rules: &'static OperationRules,
     extension: Option<&'static str>,
 }
 
 impl Location {
+    pub(crate) fn table_rename_rule(&self) -> Rule {
+        match self.rules.table_rename.as_bytes().first() {
+            Some(b'R') => Rule::Rewrite,
+            Some(b'X') => Rule::Refuse,
+            _ => Rule::Unaffected,
+        }
+    }
+
     pub(crate) fn sheet_rule(&self, deleting: bool) -> Rule {
         if deleting { self.delete } else { self.rename }
     }
@@ -519,8 +526,12 @@ pub(crate) fn find(
     })
 }
 
+pub(crate) const CT_SINGLE_XML_CELLS: &str =
+    "application/vnd.openxmlformats-officedocument.spreadsheetml.tablesinglecells+xml";
+
 pub(crate) fn additional_part(content_type: &str) -> PartKind {
     match content_type {
+        CT_SINGLE_XML_CELLS => PartKind::SingleXmlCells,
         "application/vnd.openxmlformats-officedocument.spreadsheetml.table+xml" => PartKind::Table,
         "application/vnd.openxmlformats-officedocument.spreadsheetml.connections+xml" => {
             PartKind::Connections
