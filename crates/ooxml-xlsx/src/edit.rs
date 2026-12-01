@@ -1688,7 +1688,7 @@ impl Workbook {
         if let Some(g) = self.graph.as_mut()
             && (!handoffs.is_empty() || writes.iter().any(|w| w.target.is_some()))
         {
-            g.forget_reverse();
+            g.forget_everything_closure(); // also drops the writer index
         }
         for (_, h) in handoffs {
             if let Some(Some(c)) = self.census.cells.get_mut(h.new_master) {
@@ -4739,6 +4739,63 @@ mod pending_strips_tests {
             );
         }
         assert!(pending.contains(&(0, at("B4"))) && pending.contains(&(0, at("H9"))));
+    }
+
+    /// Every stored cell: live `would_strip`, live `pending_strips` and the
+    /// reopened book's `pending_strips` agree.
+    fn assert_live_matches_reopen(wb: &mut Workbook, inputs: &CalcInputs<'_>) {
+        let live = wb.pending_strips(inputs).unwrap();
+        let mut reopened = Workbook::from_bytes(wb.to_bytes().unwrap()).unwrap();
+        reopened.set_calc_policy(CalcPolicy::Deferred);
+        assert_eq!(live, reopened.pending_strips(inputs).unwrap(), "live pending_strips vs reopen");
+        for (sheet, cell) in all_cells(wb) {
+            assert_eq!(wb.would_strip(inputs, sheet, cell).unwrap(), live.contains(&(sheet, cell)), "would_strip({cell})");
+        }
+    }
+
+    #[test]
+    fn everything_closure_dropped_when_formula_overwritten() {
+        // A1 = 1, B1 = A1*2 with f/@ca (`Everything`), C1 = B1+1 (cached). Warm the caches, then
+        // overwrite B1 with a value: the stale `Everything` closure would
+        // still strip C1.
+        let mut base = Workbook::from_bytes(cached_pair()).unwrap();
+        base.set_calc_policy(CalcPolicy::Deferred);
+        base.worksheet_by_index(0).unwrap().cell_mut(0, 2).unwrap()
+            .set_formula_with_result("B1+1", CellValue::Number(3.0)).unwrap();
+        let bytes = rewrite_part(&base.to_bytes().unwrap(), "xl/worksheets/sheet1.xml", "<f>A1*2</f>", "<f ca=\"1\">A1*2</f>");
+        let mut wb = Workbook::from_bytes(bytes).unwrap();
+        wb.set_calc_policy(CalcPolicy::Deferred);
+        let seeds = [(0, at("A1"))];
+        let written = [(0, at("A1"), 1)];
+        let inputs = CalcInputs::new(&seeds, &[], &written, &[]);
+        let before = wb.pending_strips(&inputs).unwrap();
+        assert!(before.contains(&(0, at("C1"))), "C1 follows the volatile B1");
+        wb.worksheet_by_index(0).unwrap().cell_mut(0, 1).unwrap().set_number(5.0).unwrap();
+        let after = wb.pending_strips(&inputs).unwrap();
+        assert!(!after.contains(&(0, at("C1"))), "stale Everything closure strips C1");
+        assert_live_matches_reopen(&mut wb, &inputs);
+    }
+
+    #[test]
+    fn writer_index_dropped_when_formula_added() {
+        // B9 is a plain value and C1 = B9+1 reads it. Warm the writer index
+        // (it lists no formula at B9), then make B9 = A1+1: C1 now follows
+        // the written A1 through B9, which only a rebuilt index sees.
+        let mut base = Workbook::from_bytes(cached_pair()).unwrap();
+        base.set_calc_policy(CalcPolicy::Deferred);
+        let mut ws = base.worksheet_by_index(0).unwrap();
+        ws.cell_mut(8, 1).unwrap().set_number(5.0).unwrap();
+        ws.cell_mut(0, 2).unwrap().set_formula_with_result("B9+1", CellValue::Number(6.0)).unwrap();
+        let mut wb = Workbook::from_bytes(base.to_bytes().unwrap()).unwrap();
+        wb.set_calc_policy(CalcPolicy::Deferred);
+        let seeds = [(0, at("A1"))];
+        let written = [(0, at("A1"), 1)];
+        let inputs = CalcInputs::new(&seeds, &[], &written, &[]);
+        assert!(!wb.would_strip(&inputs, 0, at("C1")).unwrap(), "C1 does not follow A1 yet");
+        wb.worksheet_by_index(0).unwrap().cell_mut(8, 1).unwrap()
+            .set_formula_with_result("A1+1", CellValue::Number(2.0)).unwrap();
+        assert!(wb.would_strip(&inputs, 0, at("C1")).unwrap(), "C1 follows A1 through the new B9");
+        assert_live_matches_reopen(&mut wb, &inputs);
     }
 
     /// Timings for the PR body (`cargo test --release -- --ignored
