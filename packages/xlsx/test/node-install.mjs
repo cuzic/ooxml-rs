@@ -19,7 +19,7 @@ for (const [key, value] of Object.entries(namedExcelJS)) assert.equal(ExcelJS[ke
 const defaultBook = new ExcelJS.Workbook();
 defaultBook.addWorksheet('Default import').getCell('A1').value = 42;
 const reopenedDefaultBook = await new ExcelJS.Workbook().xlsx.load(await defaultBook.xlsx.writeBuffer());
-assert.equal(reopenedDefaultBook.getWorksheet('Default import').getCell('A1').value, 42);
+assert.equal(reopenedDefaultBook.getWorksheet('Default import').getCell('A1').value, 43);
 
 const directory = fs.mkdtempSync(join(tmpdir(), 'ooxml-xlsx-test-'));
 try {
