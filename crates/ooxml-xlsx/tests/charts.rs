@@ -2484,6 +2484,217 @@ fn chart_sheet_matches_rx_and_keeps_unrelated_parts() {
     assert_eq!(titles, ["Sheet1", "Plot"]);
 }
 
+fn sheet_function_book(calc: &str) -> Vec<u8> {
+    common::p1::book(
+        &[(
+            "Sheet1",
+            r#"<row r="1"><c r="A1"><v>10</v></c><c r="B1"><f>_xlfn.SHEETS()</f><v>1</v></c></row><row r="2"><c r="B2"><f>_xlfn.SHEET(Sheet1!A1)</f><v>1</v></c></row>"#,
+        )],
+        "",
+        calc,
+    )
+}
+
+#[test]
+fn chart_sheet_invalidation_matches_worksheet_addition() {
+    use ooxml_xlsx::CalcPolicy;
+
+    let input = sheet_function_book("");
+    let chart = Chart::new(ChartType::Column).series(Series::values("Sheet1!$A$1"));
+    for policy in [
+        CalcPolicy::StripDependentCaches,
+        CalcPolicy::KeepStaleCaches,
+    ] {
+        let mut worksheet = Workbook::from_bytes(input.clone()).unwrap();
+        let mut chartsheet = Workbook::from_bytes(input.clone()).unwrap();
+        if policy == CalcPolicy::KeepStaleCaches {
+            worksheet.set_calc_policy(policy);
+            chartsheet.set_calc_policy(policy);
+        }
+        worksheet.add_sheet("Plot", 0).unwrap();
+        chartsheet.add_chart_sheet("Plot", &chart, 0).unwrap();
+
+        let bytes = chartsheet.to_bytes().unwrap();
+        assert_eq!(
+            common::part(&bytes, SHEET),
+            chart_xml(&worksheet, SHEET).as_bytes()
+        );
+        assert!(common::text(&bytes, "xl/workbook.xml").contains("fullCalcOnLoad=\"1\""));
+        let mut reopened = Workbook::from_bytes(bytes).unwrap();
+        let sheet = reopened.worksheet_by_name("Sheet1").unwrap();
+        for (row, formula) in ["_xlfn.SHEETS()", "_xlfn.SHEET(Sheet1!A1)"]
+            .into_iter()
+            .enumerate()
+        {
+            let cell = sheet.cell(row as u32, 1).unwrap().unwrap();
+            assert_eq!(cell.formula().as_deref(), Some(formula));
+            let cached = if policy == CalcPolicy::KeepStaleCaches {
+                CellValue::Number(1.0)
+            } else {
+                CellValue::Empty
+            };
+            assert_eq!(cell.value().unwrap(), cached);
+        }
+    }
+}
+
+#[test]
+fn chart_sheet_iterative_calculation_refuses_without_changes() {
+    let input = sheet_function_book(r#"<calcPr iterate="1"/>"#);
+    let mut wb = Workbook::from_bytes(input.clone()).unwrap();
+    let chart = Chart::new(ChartType::Column).series(Series::values("Sheet1!$A$1"));
+    std::assert_matches!(
+        wb.add_chart_sheet("Plot", &chart, 0),
+        Err(Error::IterativeCalculation)
+    );
+    assert_eq!(wb.to_bytes().unwrap(), input);
+}
+
+#[test]
+fn chart_sheet_extended_properties_order() {
+    for existing_chart in [false, true] {
+        let mut rx = rust_xlsxwriter::Workbook::new();
+        rx_data(rx.add_worksheet());
+        rx.define_name("SalesData", "=Sheet1!$B$2:$B$4").unwrap();
+        if existing_chart {
+            let mut chart = rust_xlsxwriter::Chart::new(rust_xlsxwriter::ChartType::Column);
+            chart.add_series().set_values("Sheet1!$B$2:$B$4");
+            rx.add_chartsheet()
+                .set_name("Existing")
+                .unwrap()
+                .insert_chart(0, 0, &chart)
+                .unwrap();
+        }
+        let mut wb = Workbook::from_bytes(rx.save_to_buffer().unwrap()).unwrap();
+        wb.add_chart_sheet("Plot", &chart_sheet_book(), 0).unwrap();
+        let wb = Workbook::from_bytes(wb.to_bytes().unwrap()).unwrap();
+        let (headings, titles) = app_headings(&wb);
+        assert_eq!(
+            headings,
+            [
+                "Worksheets",
+                "1",
+                "Charts",
+                if existing_chart { "2" } else { "1" },
+                "Named Ranges",
+                "1"
+            ]
+        );
+        let mut expected = vec!["Sheet1", "Plot"];
+        if existing_chart {
+            expected.push("Existing");
+        }
+        expected.push("SalesData");
+        assert_eq!(titles, expected);
+    }
+}
+
+#[test]
+fn chart_sheet_addition_keeps_absent_extended_properties_absent() {
+    let mut wb = Workbook::from_bytes(sheet_function_book("")).unwrap();
+    let chart = Chart::new(ChartType::Column).series(Series::values("Sheet1!$A$1"));
+    wb.add_chart_sheet("Plot", &chart, 0).unwrap();
+    let wb = Workbook::from_bytes(wb.to_bytes().unwrap()).unwrap();
+    assert_eq!(wb.sheet_names().collect::<Vec<_>>(), ["Plot", "Sheet1"]);
+    assert!(!wb.package().contains("docProps/app.xml"));
+    assert!(
+        wb.package()
+            .package_relationships()
+            .iter()
+            .all(|r| !r.rel_type.ends_with("/extended-properties"))
+    );
+}
+
+#[test]
+fn new_chart_sheet_cannot_be_used_as_a_worksheet_or_series_source() {
+    let mut wb = data_book();
+    wb.add_chart_sheet("Plot", &chart_sheet_book(), 1).unwrap();
+    let input = wb.to_bytes().unwrap();
+    let mut wb = Workbook::from_bytes(input.clone()).unwrap();
+
+    std::assert_matches!(wb.worksheet_by_name("Plot"), Err(Error::NotAWorksheet(name)) if name == "Plot");
+    let chart = Chart::new(ChartType::Column).series(Series::values("Plot!$A$1:$A$3"));
+    std::assert_matches!(wb.add_chart_sheet("Other", &chart, 2), Err(Error::NotAWorksheet(name)) if name == "Plot");
+    assert_eq!(wb.to_bytes().unwrap(), input);
+}
+
+#[test]
+fn chart_numbering_is_shared_across_additions_and_chart_sheet_deletion() {
+    let mut wb = data_book();
+    let embedded = Chart::new(ChartType::Column)
+        .series(full_series())
+        .title("Embedded");
+    let sheet_chart = chart_sheet_book();
+    wb.worksheet_by_name("Sheet1")
+        .unwrap()
+        .insert_chart(anchor(), &embedded)
+        .unwrap();
+    let chart1 = chart_xml(&wb, CHART);
+
+    wb.add_chart_sheet("Plot", &sheet_chart, 1).unwrap();
+    assert!(chart_xml(&wb, "xl/charts/chart2.xml").contains("Sales"));
+    wb.delete_sheet("Plot").unwrap();
+    assert!(!wb.package().contains("xl/charts/chart2.xml"));
+    wb.add_chart_sheet("Replacement", &sheet_chart, 1).unwrap();
+    wb.worksheet_by_name("Sheet1")
+        .unwrap()
+        .insert_chart(anchor(), &embedded)
+        .unwrap();
+
+    let wb = Workbook::from_bytes(wb.to_bytes().unwrap()).unwrap();
+    assert_eq!(chart_xml(&wb, CHART), chart1);
+    assert!(!wb.package().contains("xl/charts/chart2.xml"));
+    assert!(chart_xml(&wb, "xl/charts/chart3.xml").contains("Sales"));
+    assert!(chart_xml(&wb, "xl/charts/chart4.xml").contains("Embedded"));
+    let drawing_rels = "xl/drawings/_rels/drawing1.xml.rels";
+    let chart_sheet_drawing_rels = "xl/drawings/_rels/drawing3.xml.rels";
+    assert!(chart_xml(&wb, drawing_rels).contains("/chart1.xml"));
+    assert!(chart_xml(&wb, drawing_rels).contains("/chart4.xml"));
+    assert!(chart_xml(&wb, chart_sheet_drawing_rels).contains("/chart3.xml"));
+}
+
+#[test]
+fn deletes_existing_excel_chart_sheet_and_its_package_entries() {
+    let mut wb =
+        Workbook::from_bytes(include_bytes!("fixtures/WithChartSheet.xlsx").to_vec()).unwrap();
+    assert_eq!(wb.sheet_names().last(), Some("Chart2"));
+    let removed = [
+        CHARTSHEET,
+        DRAWING,
+        CHART,
+        "xl/chartsheets/_rels/sheet1.xml.rels",
+        "xl/drawings/_rels/drawing1.xml.rels",
+    ];
+    for part in removed {
+        assert!(wb.package().contains(part), "{part}");
+    }
+    wb.delete_sheet("Chart2").unwrap();
+
+    let wb = Workbook::from_bytes(wb.to_bytes().unwrap()).unwrap();
+    let sheets = ["Sheet1", "Sheet6", "Sheet5", "Sheet4", "Sheet3", "Sheet2"];
+    assert_eq!(wb.sheet_names().collect::<Vec<_>>(), sheets);
+    assert_eq!(
+        app_headings(&wb),
+        (
+            vec!["Worksheets".into(), "6".into()],
+            sheets.map(str::to_owned).to_vec()
+        )
+    );
+    for part in removed {
+        assert!(!wb.package().contains(part), "{part}");
+        assert!(!chart_xml(&wb, CONTENT_TYPES).contains(part), "{part}");
+        assert!(
+            wb.package()
+                .incoming_relationships(part)
+                .unwrap()
+                .is_empty(),
+            "{part}"
+        );
+    }
+    assert!(!chart_xml(&wb, WORKBOOK_RELS).contains("Id=\"rId7\""));
+    assert!(wb.package().contains("xl/pivotTables/pivotTable2.xml"));
+}
+
 #[test]
 fn chart_sheet_ids_and_structural_operations() {
     let mut wb = data_book();

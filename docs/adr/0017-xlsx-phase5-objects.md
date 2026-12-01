@@ -888,7 +888,7 @@ ws.cell_mut(r, c)?.set_dynamic_formula("SORT(A2:A10)")?;
    | table | `tableParts`/`tablePart`, header/totals/column cells, their dependents' caches on this sheet | table part, sheet `.rels`, CT, `sst` (Phase2 appends and `count`), **`workbook.xml` `calcPr`, calcChain removed** (when formula cells are written), **other sheets with dependents (`v`/`is` removed only)** (review r2-m6) |
    | header sync | the header cell, its dependents' caches on this sheet | the table part (`tableColumn/@name`), `sst` (append and `count`), `workbook.xml`/calcChain if there are dependents, other sheets with dependents (`v`/`is` removed only) |
    | chart | as image | chart part, drawing, rels, CT |
-   | chart sheet | — | chartsheet part, drawing, chart, **`workbook.xml`, workbook `.rels`, `app.xml`**, CT |
+   | chart sheet | — | chartsheet part, drawing, chart, **`workbook.xml`, workbook `.rels`, `app.xml`**, CT; dependent worksheet formula caches (`v`/`is` removal, as for `add_sheet`) |
    | sparkline | `extLst` only | — |
    | dynamic array | the cell, its dependents' caches on this sheet | `metadata.xml` (blocks in their slots), workbook `.rels`, CT, **`workbook.xml`, calcChain removed**, other sheets with dependents (`v`/`is` removed only) |
    | cache refresh | — | `c:numCache`/`c:strCache` content of the refreshed charts |
@@ -1203,11 +1203,16 @@ sequential API; adding it as a Journal barrier op is a follow-up.
 `Workbook::add_chart_sheet(name, &chart, position) -> Result<()>` implements §7.4
 and shares ADR-0009 §4's name and position checks, sheet and relationship ID
 allocation, workbook view remapping, and extended-properties update. A
-recognized `docProps/app.xml` can gain a `Charts` heading and its first title.
-Worksheet counts follow the worksheets. Chart-sheet addition preserves
-worksheet bytes, including cached cell values, per Test oracle 1. The
-structural dependency check can request recalculation in `workbook.xml`
-under the existing calculation policy.
+recognized `docProps/app.xml` can gain a `Charts` heading and its first title
+after the worksheet block (the exception to ADR-0009 §11). Worksheet counts
+follow the worksheets. Chart-sheet addition follows `add_sheet` for structural
+calculation invalidation. Under the default `StripDependentCaches` policy,
+it removes affected formula caches (including sheet-count and sheet-position
+callers) per Test oracle 1.
+
+`Workbook::delete_sheet` now also accepts chart sheets present in the input
+package. It removes their unshared dependent parts and associated relationships
+and content type overrides through the existing sheet-deletion cascade.
 
 The chart definition, formula handling and caches reuse P5e-1 (§7.1).
 rust_xlsxwriter 0.102's chart-sheet output supplies the chart-sheet child

@@ -452,13 +452,6 @@ impl Workbook {
     /// staged clones, and `calcPr/@fullCalcOnLoad` is set; ADR-0003 §5
     /// guards apply (ADR-0009 §12). Sheets in `gone` are skipped.
     fn invalidate(&mut self, change: &mut Change, fids: &[usize], rects: Vec<Rect>, gone: &[usize]) -> Result<()> {
-        self.invalidate_structural(change, fids, rects, gone, true)
-    }
-
-    fn invalidate_structural(
-        &mut self, change: &mut Change, fids: &[usize], rects: Vec<Rect>, gone: &[usize],
-        strip_caches: bool,
-    ) -> Result<()> {
         let deps = self.dependents_of_seeds(fids, rects);
         let live: Vec<usize> = deps.formulas.iter().copied().filter(|f| self.census.get(*f).is_some_and(|c| !gone.contains(&c.sheet))).collect();
         for &fid in &live {
@@ -476,7 +469,7 @@ impl Workbook {
         if self.calc.iterate {
             return Err(Error::IterativeCalculation);
         }
-        if strip_caches && self.policy == CalcPolicy::StripDependentCaches {
+        if self.policy == CalcPolicy::StripDependentCaches {
             let strip = self.plan_strip(&deps, &HashSet::new())?;
             for (part, positions) in &strip.sheets {
                 if gone.iter().any(|&g| self.sheets[g].part.as_deref() == Some(part.as_str())) {
@@ -721,9 +714,7 @@ impl Workbook {
         let mut change = Change::default();
         let chart = chart.map(|chart| ChartSheet::prepare(self, chart)).transpose()?;
         let seeds = self.three_d_and_sheet_callers();
-        // Chart-sheet locality keeps worksheet caches on disk. The same
-        // structural seeds still request recalculation through workbook.xml.
-        self.invalidate_structural(&mut change, &seeds, Vec::new(), &[], chart.is_none())?;
+        self.invalidate(&mut change, &seeds, Vec::new(), &[])?;
         // ids
         let reserved = self.reserved_sheet_ids()?;
         let sheet_id = match id {

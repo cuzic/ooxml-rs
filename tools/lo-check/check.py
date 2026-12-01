@@ -224,7 +224,6 @@ def check_content(source, expected, profile, scratch, resaved):
                 kind = "str" if isinstance(value, str) else "n"
                 require(same_value(kind, str(value), actual),
                         f"{name}!{address}: expected {value!r}, got {actual!r}")
-        return
     if source.suffix == ".docx":
         path = convert(profile, source, scratch / "txt", "txt:Text (encoded):UTF8")
         require_text(path.read_text(encoding="utf-8-sig"), expected["text"])
@@ -235,7 +234,7 @@ def check_content(source, expected, profile, scratch, resaved):
             require(text.count("\f") == expected["pages"], f"expected {expected['pages']} pages")
             if not expected["text"]:
                 require(not text.strip(), "expected a text-free deck")
-        require_text(text, expected.get("pdf_text", expected["text"]))
+        require_text(text, expected["pdf_text"] if "pdf_text" in expected else expected["text"])
 
 
 def require_text(text, expected):

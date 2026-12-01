@@ -1,6 +1,6 @@
 //! `docProps/app.xml` upkeep (ADR-0009 §11): `HeadingPairs` and
 //! `TitlesOfParts` follow a structural operation, but only for a recognized
-//! shape, and structure is never invented.
+//! shape. Adding the first chart sheet can create a Charts block.
 //!
 //! - **Recognized shape:** `HeadingPairs` is a `vt:vector` of (`vt:lpstr`
 //!   label, `vt:i4` count) variant pairs; `TitlesOfParts` is a `vt:lpstr`
@@ -22,6 +22,8 @@
 //!   as they are (review m2).
 //! - Recognition includes each vector's `size` (equal to its child count)
 //!   and `baseType` (`variant` / `lpstr`) (review m3).
+
+use core::fmt::NumBuffer;
 
 use ooxml_core::{ElementSpec, QName, XmlDocument};
 use ooxml_schema::props;
@@ -139,6 +141,7 @@ pub(crate) fn update(doc: &XmlDocument, before: &[Listed], after: &[Listed], edi
     let chart_titles = listed_names(after, SheetKind::Chartsheet);
     // Only an insertion may create or fill a Charts block. Unhiding an
     // existing chart sheet keeps the ADR-0009 missing-block behavior.
+    let mut new_charts = Vec::new();
     if after.len() > before.len()
         && !chart_titles.is_empty()
         && listed_names(before, SheetKind::Chartsheet).is_empty()
@@ -146,7 +149,7 @@ pub(crate) fn update(doc: &XmlDocument, before: &[Listed], after: &[Listed], edi
         match new_blocks.iter_mut().find(|(label, _)| label == "Charts") {
             Some((_, titles)) if titles.is_empty() => *titles = chart_titles,
             Some(_) => return Ok(None),
-            None => new_blocks.push(("Charts".into(), chart_titles)),
+            None => new_charts = chart_titles,
         }
         covered.push(SheetKind::Chartsheet);
     }
@@ -156,41 +159,37 @@ pub(crate) fn update(doc: &XmlDocument, before: &[Listed], after: &[Listed], edi
             return Ok(None);
         }
     }
-    if new_blocks == old {
+    if new_blocks == old && new_charts.is_empty() {
         return Ok(None);
     }
     // a block the operation emptied goes, with its pair (review m1)
     let gone: Vec<usize> = (0..old.len()).filter(|&i| !old[i].1.is_empty() && new_blocks[i].1.is_empty()).collect();
     let mut out = doc.clone();
-    write(&mut out, &new_blocks, &gone)?;
+    write(&mut out, &new_blocks, &gone, &new_charts)?;
     Ok(Some(out))
 }
 
 /// Writes `blocks` (one per existing pair); the pairs of `gone` (emptied
-/// blocks) are removed.
-fn write(doc: &mut XmlDocument, blocks: &[(String, Vec<String>)], gone: &[usize]) -> Result<()> {
+/// blocks) are removed. A new Charts block follows the worksheet block.
+fn write(doc: &mut XmlDocument, blocks: &[(String, Vec<String>)], gone: &[usize], new_charts: &[String]) -> Result<()> {
     let titles: Vec<&String> = blocks.iter().flat_map(|(_, t)| t).collect();
     let hp_path = [property_index::<props::HeadingPairs>(doc).expect("recognized")];
     let tp_path = [property_index::<props::TitlesOfParts>(doc).expect("recognized")];
     {
         let mut hp = props::HeadingPairsViewMut(doc.lens_mut_at(&hp_path)?);
         let mut v = hp.vt_vector_mut().expect("recognized");
-        let old_variants = v.as_view().variant_iter().count();
-        for (bi, (label, t)) in blocks.iter().enumerate() {
+        for (bi, (_, t)) in blocks.iter().enumerate() {
             if gone.contains(&bi) {
                 continue;
             }
             let n = 2 * bi + 1;
-            if n >= old_variants {
-                v.insert_variant()?.get_or_insert_vtlpstr()?.set_text(label)?;
-                v.insert_variant()?.get_or_insert_vt_int32()?.set_text(&t.len().to_string())?;
-                continue;
-            }
             let var = v.0.nth_child_mut::<props::Variant>(n).expect("recognized");
             let mut var = props::VariantViewMut(var);
             let mut i4 = var.vt_int32_mut().expect("recognized");
-            if i4.as_view().0.text().trim() != t.len().to_string() {
-                i4.set_text(&t.len().to_string())?;
+            let mut buffer = NumBuffer::new();
+            let count = t.len().format_into(&mut buffer);
+            if i4.as_view().0.text().trim() != count {
+                i4.set_text(count)?;
             }
         }
         for &bi in gone.iter().rev() {
@@ -198,6 +197,16 @@ fn write(doc: &mut XmlDocument, blocks: &[(String, Vec<String>)], gone: &[usize]
                 let idx = v.0.node().indexed_elements().filter(|(_, e)| e.is(props::Variant::QNAME)).nth(k).map(|(i, _)| i).expect("recognized");
                 v.0.remove_at(idx);
             }
+        }
+        if !new_charts.is_empty() {
+            let parent = v.0.node();
+            let index = parent.indexed_elements().nth(2).map_or(parent.children().len(), |(i, _)| i);
+            props::VariantViewMut(v.0.insert_at::<props::Variant>(index)?)
+                .get_or_insert_vtlpstr()?
+                .set_text("Charts")?;
+            props::VariantViewMut(v.0.insert_at::<props::Variant>(index + 1)?)
+                .get_or_insert_vt_int32()?
+                .set_text(new_charts.len().format_into(&mut NumBuffer::new()))?;
         }
     }
     let mut tp = props::TitlesOfPartsViewMut(doc.lens_mut_at(&tp_path)?);
@@ -217,12 +226,21 @@ fn write(doc: &mut XmlDocument, blocks: &[(String, Vec<String>)], gone: &[usize]
         let idx = v.0.node().indexed_elements().filter(|(_, e)| e.is(props::VTLPSTR::QNAME)).nth(i).map(|(k, _)| k).expect("counted");
         v.0.remove_at(idx);
     }
-    if v.as_view().size().ok().flatten() != Some(titles.len() as u32) {
-        v.set_size(titles.len() as u32)?;
+    if !new_charts.is_empty() {
+        let parent = v.0.node();
+        let index = parent.indexed_elements().nth(blocks[0].1.len())
+            .map_or(parent.children().len(), |(i, _)| i);
+        for (offset, title) in new_charts.iter().enumerate() {
+            props::VTLPSTRViewMut(v.0.insert_at::<props::VTLPSTR>(index + offset)?).set_text(title)?;
+        }
+    }
+    let title_count = (titles.len() + new_charts.len()) as u32;
+    if v.as_view().size().ok().flatten() != Some(title_count) {
+        v.set_size(title_count)?;
     }
     let mut hp = props::HeadingPairsViewMut(doc.lens_mut_at(&hp_path)?);
     let mut hv = hp.vt_vector_mut().expect("recognized");
-    let pairs = 2 * (blocks.len() - gone.len()) as u32;
+    let pairs = 2 * (blocks.len() - gone.len() + usize::from(!new_charts.is_empty())) as u32;
     if hv.as_view().size().ok().flatten() != Some(pairs) {
         hv.set_size(pairs)?;
     }
