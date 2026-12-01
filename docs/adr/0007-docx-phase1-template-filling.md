@@ -1437,5 +1437,8 @@ Direct formatting can add `w:rPr` to a run whose content slot contains
 `mc:AlternateContent`. In `w:rPr` or `w:pPr`, a new property can be inserted
 beside an alternate-content wrapper when no branch supplies that property's
 QName and the core rank checks permit placement. Clear, Set and attribute
-removal refuse when the property is supplied by a branch. The image and
-hyperlink placement guards from ADR-0020 §4.4 remain in effect.
+removal refuse when the property is supplied by a branch. U3 also retains
+the conservative refusal for changing an existing direct property when its
+property container has an alternate-content child, even when no branch
+supplies the property's QName. The image and hyperlink placement guards
+from ADR-0020 §4.4 remain in effect.
