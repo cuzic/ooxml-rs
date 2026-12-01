@@ -6,6 +6,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { Readable, Writable } from 'node:stream';
 import { pipeline } from 'node:stream/promises';
+import { Worker } from 'node:worker_threads';
 import ExcelJS, * as excelJSModule from '@ooxml-rs/xlsx/exceljs';
 import * as SheetJS from '@ooxml-rs/xlsx/sheetjs';
 
@@ -46,7 +47,15 @@ try {
       + '</sheetData></worksheet>',
     ));
     const input = Uint8Array.from(SheetJS.CFB.write(archive, { type: 'array', fileType: 'zip' }));
-    const expected = [
+    const expectedA = [
+      { t: 'n', v: 2, f: '1+1', w: '2' },
+      { t: 'e', v: 42, w: '#N/A' },
+      { t: 's', v: 'before', h: 'before', r: '<t>before</t>', w: 'before' },
+      { t: 'n', v: 6, f: '3+3', F: 'A4:A5', w: '6' },
+      { t: 'n', v: 7, F: 'A4:A5', w: '7' },
+      { t: 'n', v: 43831, w: '43831' },
+    ];
+    const expectedB = [
       { t: 'n', v: 4, f: '2+2', w: '4' },
       { t: 'e', v: 7, w: '#DIV/0!' },
       { t: 's', v: 'after', h: 'after', r: '<t>after</t>', w: 'after' },
@@ -59,15 +68,18 @@ try {
       const loaded = SheetJS.read(input, { type: 'array', dense });
       const sheet = loaded.Sheets.Projection;
       assert.equal(sheet['!ref'], 'B1:B6');
-      for (const [row, cell] of expected.entries()) {
+      for (const [row, cell] of expectedB.entries()) {
         const cells = dense ? sheet['!data'][row] : sheet;
-        assert.equal(Object.hasOwn(cells, dense ? 0 : `A${row + 1}`), true);
+        assert.deepEqual(cells[dense ? 0 : `A${row + 1}`], expectedA[row]);
         assert.deepEqual(cells[dense ? 1 : `B${row + 1}`], cell);
       }
       assert.deepEqual(new Uint8Array(SheetJS.write(loaded, writeOptions)), input);
 
       const dated = SheetJS.read(input, { type: 'array', dense, cellDates: true });
       const datedSheet = dated.Sheets.Projection;
+      const firstDate = dense ? datedSheet['!data'][5][0] : datedSheet.A6;
+      assert.equal(firstDate.t, 'd');
+      assert.deepEqual(firstDate.v, new Date('2020-01-01T00:00:00Z'));
       const date = dense ? datedSheet['!data'][5][1] : datedSheet.B6;
       assert.equal(date.t, 'd');
       assert.deepEqual(date.v, new Date('2020-01-02T00:00:00Z'));
@@ -4863,6 +4875,156 @@ try {
       2, 3, 1, 2, 4, 1, 2, 5, 0, 2, 6, 0, 2, 7, 0,
       3, 3, 0, 3, 4, 0, 3, 5, 0, 3, 6, 0, 3, 7, 0,
     ]);
+
+    const linkFixture = (dimension, rows, hyperlinks) => patch(links, {
+      'xl/worksheets/sheet1.xml': () => '<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">'
+        + `<dimension ref="${dimension}"/><sheetData>${rows}</sheetData><hyperlinks>${hyperlinks}</hyperlinks></worksheet>`,
+    });
+
+    // Compare projection order and last-link identity against the original JS loop.
+    const declared = SheetJS.utils.decode_range('B2:F6');
+    const stored = [[0, 0, 1], [2, 3, 2], [6, 6, 3]];
+    const storedRows = stored.map(([r, c, value]) =>
+      `<row r="${r + 1}"><c r="${SheetJS.utils.encode_cell({ r, c })}"><v>${value}</v></c></row>`).join('');
+    let seed = 0x241;
+    const random = (limit) => {
+      seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0;
+      return (seed >>> 16) % limit;
+    };
+    const covers = ({ s, e }, r, c) => r >= s.r && r <= e.r && c >= s.c && c <= e.c;
+    const oldProjection = (ranges, bounds, sheetRows) => {
+      const linked = new Map();
+      const rowLimit = sheetRows ? sheetRows - 1 : 1048575;
+      for (const [index, { s, e }] of ranges.entries()) {
+        const firstCol = Math.max(s.c, bounds?.s.c ?? 0);
+        const lastCol = Math.min(e.c, bounds?.e.c ?? 16383);
+        const lastRow = Math.min(e.r, bounds?.e.r ?? 1048575, rowLimit);
+        for (let r = Math.max(s.r, bounds?.s.r ?? 0); r <= lastRow; r++) {
+          for (let c = firstCol; c <= lastCol; c++) {
+            linked.set(SheetJS.utils.encode_cell({ r, c }), index);
+          }
+        }
+      }
+      const expected = new Map();
+      for (const [r, c, value] of stored) {
+        if (r > rowLimit) continue;
+        const key = SheetJS.utils.encode_cell({ r, c });
+        const index = !bounds || covers(bounds, r, c)
+          ? linked.get(key) : ranges.findLastIndex(range => covers(range, r, c));
+        expected.set(key, [value, index >= 0 ? index : undefined]);
+        linked.delete(key);
+      }
+      for (const [key, index] of linked) expected.set(key, [undefined, index]);
+      return expected;
+    };
+
+    for (let sample = 0; sample < 12; sample++) {
+      const ranges = ['A1:D4', 'D3:G7'].map(SheetJS.utils.decode_range);
+      for (let i = 0; i < 6; i++) {
+        const [first, last] = [random(9), random(9)].sort((a, b) => a - b);
+        const [left, right] = [random(9), random(9)].sort((a, b) => a - b);
+        ranges.push({ s: { r: first, c: left }, e: { r: last, c: right } });
+      }
+      const hyperlinks = ranges.map((range, index) =>
+        `<hyperlink ref="${SheetJS.utils.encode_range(range)}" location="H!A1" tooltip="Link ${index}"/>`).join('');
+      const bytes = linkFixture('B2:F6', storedRows, hyperlinks);
+
+      for (const nodim of [false, true]) {
+        for (const sheetRows of [0, 3, 5, 7]) {
+          const expected = oldProjection(ranges, nodim ? undefined : declared, sheetRows);
+          for (const dense of [false, true]) {
+            const loaded = SheetJS.read(bytes, { nodim, sheetRows, dense });
+            const sheet = loaded.Sheets.H;
+            const keys = dense
+              ? sheet['!data'].flatMap((row, r) => row.map((_, c) => SheetJS.utils.encode_cell({ r, c }))).sort()
+              : Object.keys(sheet).filter(key => !key.startsWith('!'));
+            const expectedKeys = [...expected.keys()];
+            if (dense) expectedKeys.sort();
+            const context = JSON.stringify({ sample, nodim, sheetRows, dense });
+            assert.deepEqual(keys, expectedKeys, context);
+            for (const [key, [value, index]] of expected) {
+              const cell = at(sheet, key);
+              assert.deepEqual([cell.t, cell.v, cell.l?.Tooltip],
+                [value === undefined ? 'z' : 'n', value, index === undefined ? undefined : `Link ${index}`], `${context} ${key}`);
+            }
+            if (sample === 0) assert.deepEqual(new Uint8Array(SheetJS.write(loaded, output)), bytes, context);
+          }
+        }
+      }
+    }
+
+    const editable = linkFixture('B2:F6', storedRows, '<hyperlink ref="B2:C3" location="H!A1" tooltip="Original"/>');
+    for (const nodim of [false, true]) {
+      const loaded = SheetJS.read(editable, { nodim });
+      const link = loaded.Sheets.H.B2.l;
+      link.Tooltip = 'Changed';
+      assert.throws(() => SheetJS.write(loaded, output), { code: 'UNSUPPORTED_CELL' });
+      link.Tooltip = 'Original';
+      assert.deepEqual(new Uint8Array(SheetJS.write(loaded, output)), editable);
+    }
+
+    const exactRange = `A1:${SheetJS.utils.encode_col(1023)}1024`;
+    const exact = linkFixture(exactRange, '<row r="1"><c r="A1"><v>1</v></c></row>',
+      `<hyperlink ref="${exactRange}" location="H!A1"/>`);
+    const tooWide = linkFixture('A1:Q61681', '<row r="1"><c r="A1"><v>1</v></c></row>',
+      '<hyperlink ref="A1:Q61681" location="H!A1"/>');
+    const capError = { code: 'SHEET_READ_REFUSED', message: /XLSX hyperlink cell limit exceeded/ };
+    for (const nodim of [false, true]) {
+      const exactSheet = SheetJS.read(exact, { dense: true, nodim }).Sheets.H;
+      assert.equal(exactSheet['!data'].length, 1024);
+      assert.equal(exactSheet['!data'][1023].length, 1024);
+      assert.equal(exactSheet['!data'][1023][1023].l.Target, '#H!A1');
+      assert.throws(() => SheetJS.read(tooWide, { nodim }).Sheets.H, capError);
+      const clipped = SheetJS.read(tooWide, { nodim, sheetRows: 1 });
+      assert.equal(clipped.Sheets.H.Q1.l.Target, '#H!A1');
+      assert.equal(clipped.Sheets.H.Q2, undefined);
+      assert.deepEqual(new Uint8Array(SheetJS.write(clipped, output)), tooWide);
+    }
+
+    // Projecting a full-sheet range must fail within the worker deadline.
+    const fullRange = 'A1:XFD1048576';
+    const fullSheet = linkFixture(fullRange, '', `<hyperlink ref="${fullRange}" location="H!A1"/>`);
+    const script = new URL('data:text/javascript,' + encodeURIComponent(`
+      import { parentPort, workerData } from 'node:worker_threads';
+      const { read } = await import(workerData.module);
+      parentPort.postMessage({ ready: true });
+      for (const nodim of [false, true]) {
+        try {
+          void read(workerData.bytes, { nodim }).Sheets.H;
+          parentPort.postMessage({ nodim });
+        } catch (error) {
+          parentPort.postMessage({ nodim, code: error.code, message: error.message });
+        }
+      }
+    `));
+    const worker = new Worker(script, {
+      workerData: { module: import.meta.resolve('@ooxml-rs/xlsx/sheetjs'), bytes: fullSheet },
+      resourceLimits: { maxOldGenerationSizeMb: 128 },
+    });
+    let deadline;
+    try {
+      const reports = await new Promise((resolve, reject) => {
+        const received = [];
+        deadline = setTimeout(() => reject(new Error('Full-sheet hyperlink worker initialization exceeded 30 seconds')), 30000);
+        worker.on('message', message => {
+          if (message.ready) {
+            clearTimeout(deadline);
+            deadline = setTimeout(() => reject(new Error('Full-sheet hyperlink projection exceeded 10 seconds')), 10000);
+            return;
+          }
+          received.push(message);
+          if (received.length === 2) resolve(received);
+        });
+        worker.once('error', reject);
+        worker.once('exit', () => reject(new Error('Full-sheet hyperlink worker exited before reporting')));
+      });
+      assert.deepEqual(reports.map(({ nodim, code }) => [nodim, code]),
+        [[false, capError.code], [true, capError.code]]);
+      for (const { message } of reports) assert.match(message, capError.message);
+    } finally {
+      clearTimeout(deadline);
+      await worker.terminate();
+    }
 
     // A comment on a missing cell widens !ref; VML-only Note shapes stub without widening it.
     const noted = SheetJS.utils.aoa_to_sheet([['a', 'b'], [1, null], [3, 4]]);

@@ -246,6 +246,9 @@ The adapter keeps `!ref` and the edit bounds. SheetJS CE 0.20.3 can
 expose link stubs outside these bounds. The adapter keeps its existing
 external-link metadata fields and decodes XML entities in attributes
 where the reference can expose their XML spelling.
+The XLSX hyperlink range projection refuses reads over 1,048,576
+assignments per sheet after clipping. The budget includes overlapping
+assignments and applies to declared dimensions and `nodim`.
 The adapter counts explicit
 rows when inferring the range, including leading self-closing rows that
 SheetJS CE 0.20.3 can skip. ExcelJS 4.4.0 keeps old cell objects readable
