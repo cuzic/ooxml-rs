@@ -6639,11 +6639,11 @@ try {
     // element plus the projected cells' columns. With nodim, it uses the cells only.
     // The read expectations come from 0.20.3 reading the same bytes.
     const dimensionBase = SheetJS.write(SheetJS.utils.book_new(SheetJS.utils.aoa_to_sheet([[1]]), 'S'), { type: 'array', bookType: 'xlsx' });
-    const dimensionBook = (head, array = false) => {
+    const dimensionBook = (head, array = false, extraCells = '') => {
       const archive = SheetJS.CFB.read(new Uint8Array(dimensionBase), { type: 'array' });
       const xml = '<?xml version="1.0" encoding="UTF-8" standalone="yes"?><worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">'
         + head + '<sheetData><row r="1"><c r="A1" t="inlineStr"><is><t>a</t></is></c><c r="B1" t="inlineStr"><is><t>b</t></is></c></row>'
-        + '<row r="2"><c r="A2"><v>1</v></c><c r="B2"><v>2</v></c><c r="D2" s="0"/></row>'
+        + '<row r="2"><c r="A2"><v>1</v></c><c r="B2"><v>2</v></c><c r="D2" s="0"/>' + extraCells + '</row>'
         + (array ? '<row r="3"><c r="C3"><f t="array" ref="C3:D3">1+2</f><v>3</v></c><c r="D3"><v>4</v></c></row>'
           : '<row r="3"><c r="C3"><v>3</v></c></row>')
         + '<row r="5" ht="20" customHeight="1"/></sheetData></worksheet>';
@@ -6747,6 +6747,26 @@ try {
         assert.throws(() => SheetJS.write(loaded, writeOptions), { code: 'UNSUPPORTED_RANGE', message: /S!C3/ });
         delete array.l;
         assert.deepEqual(new Uint8Array(SheetJS.write(loaded, writeOptions)), bytes);
+      }
+    }
+
+    // A write option cannot convert dates that were newly exposed for reading only.
+    const dateBytes = dimensionBook(smaller, false, '<c r="E2" t="d"><v>2025-02-03T00:00:00Z</v></c>');
+    for (const dense of [false, true]) {
+      for (const cellDates of [false, true]) {
+        const loaded = SheetJS.read(dateBytes, { dense, cellDates });
+        const cell = readCell(loaded.Sheets.S, 'E2', dense);
+        const originalValue = cell.v;
+        assert.equal(cell.t, cellDates ? 'd' : 'n');
+        if (cellDates) assert.equal(originalValue.toISOString(), '2025-02-03T00:00:00.000Z');
+        for (const writeCellDates of [false, true]) {
+          const dateWriteOptions = { ...writeOptions, cellDates: writeCellDates };
+          assert.deepEqual(new Uint8Array(SheetJS.write(loaded, dateWriteOptions)), dateBytes);
+          cell.v = cellDates ? new Date('2025-02-04T00:00:00Z') : originalValue + 1;
+          assert.throws(() => SheetJS.write(loaded, dateWriteOptions), { code: 'UNSUPPORTED_RANGE', message: /S!E2/ });
+          cell.v = originalValue;
+          assert.deepEqual(new Uint8Array(SheetJS.write(loaded, dateWriteOptions)), dateBytes);
+        }
       }
     }
 

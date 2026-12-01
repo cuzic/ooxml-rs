@@ -1225,8 +1225,10 @@ function pending(name, { sheet, base, reference, fullReference, ranges, grid, or
   if (data(sheet, '!fullref') !== fullReference || Object.hasOwn(sheet, '!fullref') !== (fullReference !== undefined)) {
     throw failure('UNSUPPORTED_RANGE', `${name}: the original !fullref must be preserved`);
   }
+  const inEditRange = (row, column) => editReference && original &&
+    rangeContains(editReference, row, column) && rangeContains(original, row, column);
   const checkEditRange = (key, row, column) => {
-    if (!editReference || !rangeContains(editReference, row, column) || !original || !rangeContains(original, row, column)) {
+    if (!inEditRange(row, column)) {
       throw failure('UNSUPPORTED_RANGE', `${name}!${key} is outside the original !ref`);
     }
   };
@@ -1321,7 +1323,8 @@ function pending(name, { sheet, base, reference, fullReference, ranges, grid, or
       const milliseconds = Date.prototype.getTime.call(input);
       if (!Number.isFinite(milliseconds)) throw failure('INVALID_VALUE', 'Expected a valid Date');
       const writeIso = cellDates ?? before?.isoDate;
-      if (removedFormula || milliseconds !== before?.v || Boolean(writeIso) !== Boolean(before?.isoDate)) {
+      const changeStorage = Boolean(writeIso) !== Boolean(before?.isoDate) && inEditRange(row, column);
+      if (removedFormula || milliseconds !== before?.v || changeStorage) {
         if (writeIso) explicitDate = isoCellText(input);
         else value = serialFromDate(milliseconds, date1904);
       }
@@ -1331,7 +1334,7 @@ function pending(name, { sheet, base, reference, fullReference, ranges, grid, or
       const next = scalar(input, true);
       if (cellType(next) !== type) throw failure('INVALID_VALUE', `${name}!${key} has mismatched t and v`);
       if (removedFormula || before?.t !== type || !Object.is(before.v, next)) value = next;
-      else if (cellDates === false && before.isoDate) value = serialFromDate(before.isoTime, date1904);
+      else if (cellDates === false && before.isoDate && inEditRange(row, column)) value = serialFromDate(before.isoTime, date1904);
     }
     if (array === undefined && value === undefined && explicitDate === undefined && formula === undefined && error === undefined && format === undefined && link === undefined && comments === undefined) continue;
     checkEditRange(key, row, column);
