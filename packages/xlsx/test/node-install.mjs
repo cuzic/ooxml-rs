@@ -4696,6 +4696,29 @@ try {
       }
     }
 
+    // Partial links overlap two array ranges, but only their intersections
+    // contribute to the nodim extent. The second array crosses the row limit.
+    const partiallyLinkedArrays = patch(links, {
+      'xl/worksheets/sheet1.xml': () => '<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">'
+        + '<sheetData><row r="2"><c r="B2"><f t="array" ref="B2:E4">1+2</f><v>3</v></c></row>'
+        + '<row r="5"><c r="C5"><f t="array" ref="C5:H8">2+3</f><v>5</v></c></row></sheetData>'
+        + '<hyperlinks><hyperlink ref="C2:D4" location="H!B2"/>'
+        + '<hyperlink ref="F5:G8" location="H!C5"/></hyperlinks></worksheet>',
+    });
+    for (const dense of [false, true]) {
+      const loaded = SheetJS.read(partiallyLinkedArrays, { dense, nodim: true, sheetRows: 6 });
+      const sheet = loaded.Sheets.H;
+      assert.equal(sheet['!ref'], 'A1:G6');
+      assert.equal(at(sheet, 'C4').F, 'B2:E4');
+      assert.equal(at(sheet, 'C4').l.Target, '#H!B2');
+      for (const key of ['D2', 'D4', 'F5', 'G6', 'G7']) {
+        const { r, c } = SheetJS.utils.decode_cell(key);
+        const cells = dense ? sheet['!data'][r] : sheet;
+        assert.equal(cells !== undefined && Object.hasOwn(cells, dense ? c : key), false, key);
+      }
+      assert.deepEqual(new Uint8Array(SheetJS.write(loaded, output)), partiallyLinkedArrays);
+    }
+
     // A note on a missing cell widens the pre-link display range only when unlinked.
     const noteExtent = SheetJS.utils.aoa_to_sheet([[1]]);
     noteExtent.D4 = { t: 'z', c: [{ a: 'Test', t: 'Notes-only extent' }] };
