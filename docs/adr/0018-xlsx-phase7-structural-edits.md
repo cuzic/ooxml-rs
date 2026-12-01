@@ -1876,6 +1876,21 @@ top-level `mc:AlternateContent`, and one with data consolidation. The
 earlier subtotal of eight for OLE, controls and AlternateContent missed
 the two direct controls that the survey counts separately.
 
+### P7b implementation note — direct two-cell drawing anchors
+
+Grid edits implement L44 for direct `xdr:twoCellAnchor` children of a standard
+worksheet drawing owned by the edited sheet, with `editAs` omitted or `twoCell`.
+Insertion moves each marker independently. Deleting a single marker clamps it
+to the first surviving coordinate and clears that axis's offset. If both markers
+are in the deleted band, the edit returns `ObjectInDeletedRange` before apply.
+The error has kind `ObjectInDeletedRange`, no cell, and maps to Python
+`RefusedError`. Grid bounds remain checked. The change report lists only altered
+coordinate and offset values in the drawing part.
+
+The same grid plan stages the changed drawing and worksheets. Wrapped and
+shared drawings, one-cell anchors, and VML keep the existing refusal policy.
+Absolute anchors remain unchanged.
+
 ### P7b implementation note — standard chart references
 
 Grid insertion and deletion apply §3.6.4 through the existing L47 dispatch in
