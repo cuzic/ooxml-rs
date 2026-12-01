@@ -116,7 +116,7 @@ impl Journal {
     }
 
     /// The changed cells (§4.4: `differs`) per sheet index.
-    fn changed_by_sheet(&self, all_tracked: bool) -> BTreeMap<usize, Vec<CellIndex>> {
+    pub(super) fn changed_by_sheet(&self, all_tracked: bool) -> BTreeMap<usize, Vec<CellIndex>> {
         let mut by: BTreeMap<usize, Vec<CellIndex>> = BTreeMap::new();
         for (k, t) in &self.tracked {
             if (t.differs || all_tracked)
@@ -284,6 +284,8 @@ impl Journal {
         }
         self.log.clear();
         self.keys.clear();
+        self.echo_ends.clear();
+        self.raw_input.clear();
         self.tracked.clear();
         self.commit_mark = self.next_seq - 1;
         Ok(bytes)

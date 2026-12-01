@@ -18,6 +18,7 @@ pub(crate) mod ids;
 pub(crate) mod op;
 mod replay;
 pub(crate) mod state;
+mod view;
 
 #[cfg(test)]
 mod project;
@@ -103,6 +104,12 @@ pub(crate) struct Journal {
     /// The seq of the next op; the first is 1.
     next_seq: u64,
     keys: HashMap<Key, Vec<u64>>,
+    /// `(key, ended op's seq)` to the seq that ended that echo (§4.3, §6.3);
+    /// derived like `keys`, view.rs.
+    echo_ends: HashMap<(Key, u64), u64>,
+    /// The caller's input of each live op since the commit mark, for echo
+    /// reads (§6.1), view.rs.
+    raw_input: BTreeMap<u64, OpInput>,
     tracked: BTreeMap<CellKey, Tracked>,
     broken: bool,
     /// Set while a call runs; a call that panicked leaves it (§3.3).
@@ -122,6 +129,13 @@ pub(crate) struct Journal {
     save_fault: Option<(commit::SaveStep, bool)>,
     #[cfg(test)]
     mutant: Option<commit::SaveMutant>,
+    /// View mutants (view.rs tests).
+    #[cfg(test)]
+    mutant_echo_per_cell: bool,
+    #[cfg(test)]
+    mutant_expose_session_xf: bool,
+    #[cfg(test)]
+    mutant_dimension_by_tracked: bool,
 }
 
 /// R2's restores by kind of the snapshot's content (test coverage only).
@@ -188,6 +202,8 @@ impl Journal {
             log: Vec::new(),
             next_seq: 1,
             keys: HashMap::new(),
+            echo_ends: HashMap::new(),
+            raw_input: BTreeMap::new(),
             tracked: BTreeMap::new(),
             broken: false,
             stale: None,
@@ -203,6 +219,12 @@ impl Journal {
             save_fault: None,
             #[cfg(test)]
             mutant: None,
+            #[cfg(test)]
+            mutant_echo_per_cell: false,
+            #[cfg(test)]
+            mutant_expose_session_xf: false,
+            #[cfg(test)]
+            mutant_dimension_by_tracked: false,
         })
     }
 
@@ -301,6 +323,7 @@ impl Journal {
         api: Api,
         input: &OpInput,
     ) -> std::result::Result<u64, JournalError> {
+        let raw = input.clone();
         // P2 (F12): a session `xf` is logged and applied by content, live and
         // in replay alike; an index past the table stays an index, refused by
         // the sequential call as usual
@@ -339,6 +362,7 @@ impl Journal {
         let seq = self.next_seq;
         let acc = self.accept(input, seq)?;
         self.next_seq += 1;
+        self.raw_input.insert(seq, raw);
         self.log.push(LoggedOp {
             seq,
             origin: Origin::Session { seq, api },
@@ -387,7 +411,7 @@ impl Journal {
                 }
                 let op = self.op_of(input).map_err(|source| JournalError::Internal { seq, source })?;
                 for key in self.keys_of(&op) {
-                    self.keys.entry(key).or_default().push(seq);
+                    self.push_key(key, seq);
                 }
                 Ok(Accepted {
                     op,
@@ -507,7 +531,7 @@ impl Journal {
             }
             let op = self.op_of(input).map_err(|source| JournalError::Internal { seq, source })?;
             for key in self.keys_of(&op) {
-                self.keys.entry(key).or_default().push(seq);
+                self.push_key(key, seq);
             }
             return Ok(Accepted {
                 op,
@@ -601,7 +625,7 @@ impl Journal {
         self.tracked.extend(fresh);
         let op = self.op_of(input).map_err(|source| JournalError::Internal { seq, source })?;
         for key in self.keys_of(&op) {
-            self.keys.entry(key).or_default().push(seq);
+            self.push_key(key, seq);
         }
         Ok(Accepted {
             op,

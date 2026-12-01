@@ -178,17 +178,43 @@ impl Workbook {
         sheet: usize,
         cells: impl IntoIterator<Item = CellIndex>,
     ) -> Result<()> {
+        let Some((range, grown)) = self.grown_dimension(sheet, cells)? else {
+            return Ok(());
+        };
+        if grown != range {
+            let part = self.sheets[sheet]
+                .part
+                .clone()
+                .ok_or_else(|| Error::Malformed("worksheet part".into()))?;
+            let doc = self.pkg.xml_part_mut(&part)?;
+            sml::WorksheetViewMut(doc.lens_mut::<sml::Worksheet>()?)
+                .sheet_dimension_mut()
+                .expect("dimension exists")
+                .set_reference(&grown.to_string())?;
+        }
+        Ok(())
+    }
+
+    /// `(current, grown)` of `sheet`'s `dimension/@ref` for `cells`: the one
+    /// rule behind [`Self::grow_dimension`] (what the save writes) and the
+    /// Journal's `dimension` read (J1d). `None` when the sheet has no
+    /// `dimension`. Changes nothing.
+    pub(crate) fn grown_dimension(
+        &mut self,
+        sheet: usize,
+        cells: impl IntoIterator<Item = CellIndex>,
+    ) -> Result<Option<(CellRange, CellRange)>> {
         self.check_poisoned()?;
         let part = self.sheets[sheet]
             .part
             .clone()
             .ok_or_else(|| Error::Malformed("worksheet part".into()))?;
-        let doc = self.pkg.xml_part_mut(&part)?;
+        let doc = self.pkg.xml_part(&part)?;
         let Some(r) = sml::WorksheetView(doc.lens::<sml::Worksheet>()?)
             .sheet_dimension()
             .map(|d| d.reference().map(str::to_owned))
         else {
-            return Ok(());
+            return Ok(None);
         };
         let Some(Ok(range)) = r.as_deref().map(CellRange::parse) else {
             return Err(Error::Malformed(format!(
@@ -197,13 +223,7 @@ impl Workbook {
             )));
         };
         let grown = cells.into_iter().fold(range, |acc, c| acc.union(c));
-        if grown != range {
-            sml::WorksheetViewMut(doc.lens_mut::<sml::Worksheet>()?)
-                .sheet_dimension_mut()
-                .expect("dimension exists")
-                .set_reference(&grown.to_string())?;
-        }
-        Ok(())
+        Ok(Some((range, grown)))
     }
 }
 
