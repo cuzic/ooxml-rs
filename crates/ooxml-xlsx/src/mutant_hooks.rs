@@ -1,0 +1,45 @@
+//! Test-only mutant switches for code outside the Journal (ADR-0024 oracle 9,
+//! J1g's ledger). Thread-local, so tests running in parallel do not see each
+//! other's switch; a [`Guard`] sets one and clears it on drop.
+
+use std::cell::Cell;
+
+/// A deliberately wrong piece of the workbook layer.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Hook {
+    /// `restore_cell` keeps the dirty flags of the nodes it puts back (C2).
+    KeepDirty,
+    /// `restore_cell` does not put back the cell's census entry (round 8, M2).
+    NoDerived,
+    /// R3's strip test without array result cells (`adr_r3_formula_only`).
+    FormulaOnly,
+    /// C7 keeps `s="0"` on a created cell (`mutant_c7_created_keeps_s0`).
+    C7KeepsS0,
+    /// C4 does not return an unchanged `sharedStrings` part to its Base node (m1).
+    NoSstReset,
+}
+
+thread_local! {
+    static ON: Cell<Option<Hook>> = const { Cell::new(None) };
+}
+
+/// Whether `h` is switched on in this thread.
+pub(crate) fn on(h: Hook) -> bool {
+    ON.get() == Some(h)
+}
+
+/// Switches `h` on until dropped.
+pub(crate) struct Guard;
+
+impl Guard {
+    pub(crate) fn set(h: Hook) -> Guard {
+        ON.set(Some(h));
+        Guard
+    }
+}
+
+impl Drop for Guard {
+    fn drop(&mut self) {
+        ON.set(None);
+    }
+}

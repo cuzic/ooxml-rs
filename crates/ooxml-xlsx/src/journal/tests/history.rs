@@ -390,7 +390,7 @@ fn barrier_op(kind: u8, r: u8, v: u8) -> (OpInput, Vec<String>) {
         // (J1g: oracle 4 judges the parts and relationships they add)
         k => {
             use crate::journal::op::BarrierCall as B;
-            use super::barrier2::{cell_call, image, spark, table};
+            use super::barrier2::{cell_call, image, spark};
             const NOTE_AT: [&str; 4] = ["C3", "E2", "D10", "A8"];
             let note_at = NOTE_AT[usize::from(v) % NOTE_AT.len()];
             let call = match k {

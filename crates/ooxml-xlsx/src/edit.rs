@@ -1605,7 +1605,11 @@ impl Workbook {
                 plan.fids.push(fid);
             }
         }
-        for &(fid, r) in &deps.results {
+        #[cfg(test)]
+        let formula_only = crate::mutant_hooks::on(crate::mutant_hooks::Hook::FormulaOnly);
+        #[cfg(not(test))]
+        let formula_only = false;
+        for &(fid, r) in deps.results.iter().filter(|_| !formula_only) {
             if !self.census.get(fid).expect("alive").results_stripped {
                 rects.entry(r.sheet).or_default().push(r);
                 plan.anchors.push(fid);
