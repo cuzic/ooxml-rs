@@ -526,8 +526,12 @@ pub(crate) fn find(
     })
 }
 
+pub(crate) const CT_SINGLE_XML_CELLS: &str =
+    "application/vnd.openxmlformats-officedocument.spreadsheetml.tablesinglecells+xml";
+
 pub(crate) fn additional_part(content_type: &str) -> PartKind {
     match content_type {
+        CT_SINGLE_XML_CELLS => PartKind::SingleXmlCells,
         "application/vnd.openxmlformats-officedocument.spreadsheetml.table+xml" => PartKind::Table,
         "application/vnd.openxmlformats-officedocument.spreadsheetml.connections+xml" => {
             PartKind::Connections

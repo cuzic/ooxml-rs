@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Check added modern comments against their input packages and SDK schema."""
+"""Check modern comment changes against their input packages and SDK schema."""
 from collections import Counter
 from datetime import datetime
 import json
@@ -250,6 +250,120 @@ def check(before, after, schemas, *, selected_slide=None):
             assert before.read(part) == after.read(part), part
 
 
+def lifecycle(before, after, operation, thread_id, target_id, schemas):
+    """Verify one operation, comparing the XML against the exact pre-edit deck."""
+    old_types, new_types = overrides(before), overrides(after)
+    main = main_part(before)
+    [slide_part] = [
+        source for source in slides(before, main)
+        if any(kind == REL + "comments" for kind, _ in relationships(before, source).values())
+    ]
+    [(rid, comment_part)] = [
+        (rid, part) for rid, (kind, part) in relationships(before, slide_part).items()
+        if kind == REL + "comments"
+    ]
+    [author_part] = [part for kind, part in relationships(before, main).values() if kind == REL + "authors"]
+    changed = {comment_part}
+    removed = set()
+    old_root = read(before, comment_part)
+    old_thread = next(thread for thread in old_root if thread.get("id") == thread_id)
+    old_list = old_thread.find("p188:replyLst", NS)
+    if operation == "delete-thread":
+        assert len(old_root) == 1 and old_list is None
+        changed.update({slide_part, rels_part(slide_part), "[Content_Types].xml"})
+        removed.add(comment_part)
+        assert new_types == {part: ct for part, ct in old_types.items() if part != comment_part}
+        assert relationships(after, slide_part) == {
+            key: edge for key, edge in relationships(before, slide_part).items() if key != rid
+        }
+        old_slide = read(before, slide_part)
+        ext_list = old_slide.find("p:extLst", NS)
+        [ext] = [
+            ext for ext in ext_list
+            if any(node.get(tag("r:id")) == rid for node in ext.findall("p188:commentRel", NS))
+        ]
+        ext_list.remove(ext)
+        if not len(ext_list):
+            old_slide.remove(ext_list)
+        assert ET.tostring(read(after, slide_part)) == ET.tostring(old_slide)
+    else:
+        new_root = read(after, comment_part)
+        new_thread = next(thread for thread in new_root if thread.get("id") == thread_id)
+        new_list = new_thread.find("p188:replyLst", NS)
+        assert new_types == old_types
+        if operation == "reply":
+            changed.add(author_part)
+            new_ids = ids(after, new_types) - ids(before, old_types)
+            assert all(count == 1 and GUID.fullmatch(value) for value, count in new_ids.items())
+            assert not new_ids.keys() & ids(before, old_types).keys()
+            assert old_list is None
+            [reply] = list(new_list)
+            assert reply.get("id") == target_id
+            assert reply.get("created") == "2026-11-16T09:50:45.123", reply.get("created")
+            assert reply.get("status") is None
+            assert new_ids[target_id] == 1
+            old_authors = read(before, author_part)
+            new_authors = read(after, author_part)
+            [author] = list(new_authors)[len(old_authors):]
+            assert key(author) == ("AD", "oracle@example.com")
+            assert author.get("name") == "山田 花子"
+            assert new_ids[author.attrib["id"]] == 1 and len(new_ids) == 2
+            assert reply.get("authorId") == author.attrib["id"]
+            check_sdk(new_thread, schemas)
+            check_sdk(author, schemas)
+            new_authors.remove(author)
+            assert ET.tostring(old_authors) == ET.tostring(new_authors)
+            assert paragraph_text(reply) == [["First reply"], ["Next line", None, "continued"]]
+            new_thread.remove(new_list)
+        elif operation == "edit":
+            [old_reply] = list(old_list)
+            [new_reply] = list(new_list)
+            assert old_reply.get("id") == new_reply.get("id") == target_id
+            assert paragraph_text(new_reply) == [["Edited reply"], ["Line", None, "continued"]]
+            check_sdk(new_reply, schemas)
+            for reply in (old_reply, new_reply):
+                body = reply.find("p188:txBody", NS)
+                for paragraph in body.findall("a:p", NS):
+                    body.remove(paragraph)
+        elif operation in {"resolve", "unresolve"}:
+            if operation == "resolve":
+                assert new_thread.attrib.pop("status") == "resolved"
+                assert new_thread.attrib.pop("complete") == "100000"
+            else:
+                assert old_thread.attrib.pop("status") == "resolved"
+                assert old_thread.attrib.pop("complete") == "100000"
+        elif operation == "delete-reply":
+            [old_reply] = list(old_list)
+            assert old_reply.get("id") == target_id
+            assert new_list is None
+            old_thread.remove(old_list)
+        else:
+            raise AssertionError(operation)
+        assert ET.tostring(old_root) == ET.tostring(new_root)
+    old_parts, new_parts = set(before.namelist()), set(after.namelist())
+    assert new_parts == old_parts - removed
+    for part in old_parts - changed:
+        assert before.read(part) == after.read(part), part
+
+
+def paragraph_text(item):
+    return [
+        [None if child.tag == tag("a:br") else child.findtext("a:t", namespaces=NS) for child in para]
+        for para in item.findall("p188:txBody/a:p", NS)
+    ]
+
+
+def check_lifecycle(out, schemas):
+    cases = json.loads((out / "comment-lifecycle.json").read_text())
+    for operation, thread_id, target_id in cases:
+        input_file = out / f"lifecycle-{operation}.input.pptx"
+        output_file = out / f"lifecycle-{operation}.pptx"
+        with ZipFile(input_file) as before, ZipFile(output_file) as after:
+            lifecycle(before, after, operation, thread_id, target_id, schemas)
+        assert structure(input_file) == structure(output_file), operation
+    print(f"{len(cases)} modern comment lifecycle cases passed")
+
+
 def load_schemas():
     sdk = Path(__file__).resolve().parents[4] / "reference/openxml-sdk-data/schemas"
     data = json.loads((sdk / "schemas_microsoft_com_office_powerpoint_2018_8_main.json").read_text())
@@ -278,7 +392,8 @@ def main(out, fixtures):
             check(before, after, schemas)
         previous, current = structure(input_file), structure(output_file)
         assert previous == current, name
-    print(f"{len(cases)} modern comment cases passed")
+    print(f"{len(cases)} modern comment additions passed")
+    check_lifecycle(out, schemas)
 
 
 if __name__ == "__main__":

@@ -66,8 +66,8 @@ fn e3_fill_without_color() {
     let out = check_edit(name, &input, a1("B2"), &W::Num(5.0));
     let xml = sheet_xml(&out);
     assert!(
-        xml.contains(r#"<row r="2" spans="2:9" ht="15.75" thickBot="1" x14ac:dyDescent="0.3"><c r="B2"><v>5</v></c></row>"#),
-        "row 2 re-rendered with its attributes"
+        xml.contains(r#"<row r="2" spans="2:9" ht="15.75" thickBot="1" x14ac:dyDescent="0.3"><c r="B2" s="35"><v>5</v></c></row>"#),
+        "row 2 re-rendered with its attributes; the new cell takes column B's style (owner decision 2026-12-01)"
     );
     let cells: Vec<_> = existing_cells(&input).into_iter().step_by(26).take(20).collect();
     assert_eq!(cells.len(), 20);

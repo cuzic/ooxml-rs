@@ -439,6 +439,8 @@ moved revision 7's §4.2 `start`, §4.4, §7, §7.1, §7.2 and the Commit-time p
   `written` are exactly the content-changed seeds: a cell restored to the
   Base is dropped from `written` (or the flag would miss it), as is any
   style-only write.
+- **C3b: `Workbook::style_sensitive()` is public** (J1's View seeds style writes by append-time sensitivity).
+- **C3b: `would_strip(cell)` runs R3's own rule restricted to the cell's backward cone** (PR #197 round 1 M1/M2): the deciding formulas are the cell's formula, the anchors covering it and the formulas/anchors at those anchors' positions; walks inside the cone equal the whole-set walks, and precedents are found through a writer index cached on the graph. Cost is the cone (a 20,000-formula chain: about 15 µs for a near cell, about `pending_strips` for the far end). The strip validity is checked only on the sheets the question touches, so when `pending_strips` is `Err` because of another sheet, `would_strip` for a cell elsewhere may answer `Ok` (m1); the View treats the save-time `Err` as the authority.
 - **J1 open question (PR #178 round 2, B1).** R2 restores a formula whose
   state equals its snapshot's (§4.4; the cache is not compared), dropping a
   supplied cache (`set_number` then `set_formula_with_result` with the same
@@ -517,6 +519,68 @@ moved revision 7's §4.2 `start`, §4.4, §7, §7.1, §7.2 and the Commit-time p
   so the same `dxf` op in F and L can still take different ids when F's
   noise consumed ids first, while the cell side (`numFmts` and `cellXfs`
   bytes) agrees.
+- **Style derivation base for s-less cells (J0, oracle 1 seed `14c6073e…`,
+  owner decisions 2026-11-30 and 2026-12-01; rewritten in PR #182 round 1).**
+  Three rules.
+  1. A value write that *creates* a cell (a setter or `write_cells`, with no
+     style of its own) writes the row's or column's default as `s`
+     (`missing_cell_style`: the row's `s` under `customFormat`, else the
+     covering `col/@style`); a default of 0 writes nothing. Like Excel and
+     ExcelJS. The rule lives in `plan_cell_writes`, so the Journal's
+     sequential and shadow sides, which share the planner, agree. An
+     explicit style (`set_style_index`, a patch, a styled `write_cells`)
+     is applied as before, and a write to an existing cell never changes
+     its `s`.
+  2. An existing cell without `s` shows xf 0 (as Excel does), for reads
+     (`effective_cell_style_index`, `cell_font`, `cell_fill`,
+     `number_format` and the rest) and for the base of a preserving op
+     (`EnsureDate`, a patch).
+  3. The row/column default is read only when no cell element exists (a
+     missing cell reads as missing, and a preserving op that creates it
+     starts from the default).
+  This reverts the incidental change `e9b7138d` made to
+  `registry_cell_state`. Oracle 1's fixed case "`set_number(5)` then
+  `set_datetime(d)` gives numFmt 14 with the default font" now holds only
+  where the row or column has no default: under a default, `set_number`
+  already wrote it as `s`, so `set_datetime` keeps the default's font (the
+  oracle compares the sequential side with the shadow, which agree).
+  Covered by `fixed_46` to `fixed_50` and the M4/M4b/M1 integration tests;
+  the wasm ExcelJS/SheetJS compatibility layer follows the same rules
+  (tests restored to read the row/column style for cells created after it).
+  The read-API change is public; the wasm adapters inherit it with no code
+  change. `reset_merge_follower_styles` also treats an existing s-less
+  follower as xf 0 (PR #182 round 1, M2).
+- **J1a Commit under (A′) (owner decisions 2026-12-01).** (a) The Journal
+  has no call that supplies a cache (`set_formula_with_result`,
+  `set_array_formula_with_result`, `set_table_column_total_with_result`, …):
+  such a call is `Unsupported` in J1, as P7 is. `finish_calc`'s `cached` is
+  therefore always empty (`debug_assert!` in `calc_inputs`), which settles
+  the open question above: R2 restores a formula whose state equals its
+  snapshot's and the snapshot's cache **stays** (`set_number` then the
+  same-text `set_formula` leaves the Base's `<v>`; with a changed input
+  `finish_calc` strips it, as it strips any dependent). The oracle-1 fixed
+  case for it is J1b's; J1a's test is
+  `set_number_then_the_same_set_formula_keeps_the_snapshot_cache`.
+  (b) J1 ships under Q7 (A′): the save serializes the shadow, then reopens
+  it from the output (`open_shadow(output)`), so the shadow's parse source,
+  spans and census are the new Base's; C6 replaces the reopen later. The
+  save cost against sequential `to_bytes` is reported (oracle 10), not a
+  gate. (c) `set_calc_policy` is `Unsupported` in the J1 Journal; manual mode
+  is read from the Base's `calcPr` at `finish_calc`. (d) The shadow runs
+  `CalcPolicy::Deferred`; R3's seeds are tracked at append: `content_seq` is
+  the seq of the last content write while the cell's content differs from
+  its snapshot **as P compares it** (`state::p_content`: storage is not a
+  type, a shared member's text is expanded from its master at that time,
+  group attributes ignored, caches and phonetics not compared), cleared by a
+  full or content restore; `style_seqs` holds the seqs of style writes made
+  while `style_sensitive()` was true when the call was appended (judged
+  before the call applies, as the sequential plan does) and is cleared by a
+  full restore. A style seed is passed when the cell still differs.
+  `formula_set_changed` is a seed whose formula-ness differs from its
+  snapshot's. (e) After a save the log, the key index and the snapshots are
+  emptied and the commit mark is the last `seq`; echo records are J1d's.
+  An empty log returns the Base bytes; a log of R1-skipped ops goes through
+  the steps and (oracle 5) yields the Base bytes too.
 
 ## Context
 
