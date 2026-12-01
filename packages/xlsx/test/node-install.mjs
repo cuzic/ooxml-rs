@@ -34,6 +34,33 @@ import * as SheetJS from '@ooxml-rs/xlsx/sheetjs';
     delete cells[follower];
     assert.deepEqual(new Uint8Array(SheetJS.write(loaded, writeOptions)), input);
   }
+
+  // Insert an overlapping array range and a stored merge follower directly in the package.
+  const archive = SheetJS.CFB.read(input, { type: 'array' });
+  assert.ok(SheetJS.CFB.utils.cfb_del(archive, '/xl/worksheets/sheet1.xml'));
+  SheetJS.CFB.utils.cfb_add(archive, 'xl/worksheets/sheet1.xml', Buffer.from(
+    '<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">'
+    + '<dimension ref="A1:C3"/><sheetData>'
+    + '<row r="1"><c r="A1"><f t="array" ref="A1:C1">1+2</f><v>3</v></c></row>'
+    + '<row r="2"><c r="A2"><v>4</v></c><c r="B2"><v>7</v></c></row>'
+    + '<row r="3"><c r="A3"><f t="array" ref="A3:C3">2+3</f><v>5</v></c></row>'
+    + '</sheetData><mergeCells count="2"><mergeCell ref="A1:C1"/><mergeCell ref="A2:C2"/></mergeCells>'
+    + '</worksheet>',
+  ));
+  const mixedInput = Uint8Array.from(SheetJS.CFB.write(archive, { type: 'array', fileType: 'zip' }));
+  const mixedLoaded = SheetJS.read(mixedInput, { type: 'array' });
+  const mixed = mixedLoaded.Sheets.Merged;
+  assert.deepEqual(mixed['!merges'].map(SheetJS.utils.encode_range), ['A1:C1', 'A2:C2']);
+  for (const follower of ['B3', 'B1']) {
+    assert.equal(Object.hasOwn(mixed, follower), false);
+    assert.throws(() => mixed[follower], { code: 'UNSUPPORTED_CELL' }, follower);
+  }
+  assert.equal(mixed.B2.t, 'n');
+  assert.equal(mixed.B2.v, 7);
+  mixed.B2.v = 123;
+  assert.throws(() => SheetJS.write(mixedLoaded, writeOptions), { code: 'UNSUPPORTED_CELL' });
+  mixed.B2.v = 7;
+  assert.deepEqual(new Uint8Array(SheetJS.write(mixedLoaded, writeOptions)), mixedInput);
 }
 
 const directory = fs.mkdtempSync(join(tmpdir(), 'ooxml-xlsx-test-'));
