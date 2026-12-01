@@ -6,8 +6,18 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { Readable, Writable } from 'node:stream';
 import { pipeline } from 'node:stream/promises';
-import { FormulaType, ModelContainer, ValueType, Workbook, stream } from '@ooxml-rs/xlsx/exceljs';
+import ExcelJS, * as excelJSModule from '@ooxml-rs/xlsx/exceljs';
 import * as SheetJS from '@ooxml-rs/xlsx/sheetjs';
+
+const { default: _default, ...namedExcelJS } = excelJSModule;
+const { FormulaType, ModelContainer, ValueType, Workbook, stream } = namedExcelJS;
+assert.deepEqual(Object.keys(ExcelJS).sort(), Object.keys(namedExcelJS).sort());
+for (const [key, value] of Object.entries(namedExcelJS)) assert.equal(ExcelJS[key], value, key);
+
+const defaultBook = new ExcelJS.Workbook();
+defaultBook.addWorksheet('Default import').getCell('A1').value = 42;
+const reopenedDefaultBook = await new ExcelJS.Workbook().xlsx.load(await defaultBook.xlsx.writeBuffer());
+assert.equal(reopenedDefaultBook.getWorksheet('Default import').getCell('A1').value, 42);
 
 const directory = fs.mkdtempSync(join(tmpdir(), 'ooxml-xlsx-test-'));
 try {
