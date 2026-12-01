@@ -599,15 +599,26 @@ moved revision 7's §4.2 `start`, §4.4, §7, §7.1, §7.2 and the Commit-time p
   entries that differ only in attribute order can both exist; `compact_styles`
   merges survivors that are equal once their attributes are in canonical
   order into the first-referenced one and rewrites the sheets' `s` to it.
-  Fonts, fills and borders are built from content in one attribute order and
-  have no such freedom. Base items, Base cells and untouched Base rows/cols
-  keep their bytes, so locality holds. A node that carries an attribute
-  outside the schema list (unknown, extension or namespaced) is left as it is
-  (`QName` takes `&'static str`); its order stays history-dependent. Not
-  covered: other elements that Row/Cols or cell ops touch, and rows shifted by
-  structural ops (J2 must say whether a shifted Base row counts as changed).
-  Implemented in ooxml-xlsx only; Layer 2's default rendering (docx, pptx) is
-  unchanged.
+  A surviving session `xf` that equals a Base `xf` (same attributes in any
+  order, same children) maps to the Base's lowest equal number and its
+  session entry is dropped (the Base's bytes do not change). Fonts, fills and
+  borders are built from content in one attribute order and have no such
+  freedom. The reorder moves the existing attribute entries as parsed
+  (`LensMut::sort_attrs_by_key`, a new ooxml-core method that no existing
+  path calls), so it cannot fail or panic and values such as `&#1;` are not
+  re-checked; a node is ordered only when the session set, added, removed or
+  changed an attribute of it (a Base row that only gained or lost children
+  keeps its tag; so does a Base node whose open tag cannot be read). Order:
+  the schema attributes first, in schema order, then every other attribute
+  (unknown, extension, namespaced such as `x14ac:dyDescent`) by namespace URI
+  then local name. Base items, Base cells and untouched Base rows/cols keep
+  their bytes, so locality holds. Known limit: a tag that core re-renders
+  writes a non-Char attribute value (`&#1;` in the input) as the raw
+  character, as it did before this note. Not covered: other elements that
+  Row/Cols or cell ops touch, and rows shifted by structural ops (J2 must say
+  whether a shifted Base row counts as changed). Implemented in ooxml-xlsx
+  plus that one additive ooxml-core method; Layer 2's default rendering (docx,
+  pptx) is unchanged.
 
 ## Context
 

@@ -1588,8 +1588,11 @@ impl Workbook {
         // rendered bytes, so the same format reached through different op
         // orders can sit in two entries that differ only in attribute order.
         // The sheets' references to a merged entry follow the survivor.
+        // A survivor equal to a Base `xf` maps to the Base's (lowest) number
+        // and its session entry is dropped; the Base's bytes do not change.
         let mut merged: Vec<(u32, u32)> = Vec::new();
-        if order.len() > 1 {
+        let mut merged_base: Vec<(u32, u32)> = Vec::new();
+        if !order.is_empty() {
             let t = reg.table(Which::CellXfs);
             if !t.has_ac && t.stable {
                 let doc = self.pkg.xml_part(&reg.part)?;
@@ -1599,10 +1602,16 @@ impl Workbook {
                     let node = |old: u32| items.get(old as usize).and_then(|&i| table.children()[i].as_element());
                     let mut reps: Vec<u32> = Vec::with_capacity(order.len());
                     for &old in &order {
-                        let dup = node(old).and_then(|n| reps.iter().copied().find(|&r| node(r).is_some_and(|m| same_xf(m, n))));
-                        match dup {
-                            Some(r) => merged.push((old, r)),
-                            None => reps.push(old),
+                        let Some(n) = node(old) else {
+                            reps.push(old);
+                            continue;
+                        };
+                        if let Some(b) = (0..base.cell_xfs).find(|&b| node(b).is_some_and(|m| same_xf(m, n))) {
+                            merged_base.push((old, b));
+                        } else if let Some(r) = reps.iter().copied().find(|&r| node(r).is_some_and(|m| same_xf(m, n))) {
+                            merged.push((old, r));
+                        } else {
+                            reps.push(old);
                         }
                     }
                     order = reps;
@@ -1685,6 +1694,7 @@ impl Workbook {
             cur(reg, w) > base_count && base.count_accurate & bit == 0
         });
         if order.is_empty()
+            && merged_base.is_empty()
             && font_order.is_empty()
             && fill_order.is_empty()
             && border_order.is_empty()
@@ -1704,6 +1714,9 @@ impl Workbook {
         for &(dup, rep) in &merged {
             let to = new_xf[&rep];
             new_xf.insert(dup, to);
+        }
+        for &(dup, b) in &merged_base {
+            new_xf.insert(dup, b);
         }
         let mut new_font: HashMap<u32, u32> = HashMap::with_capacity(font_order.len());
         for (pos, &old) in font_order.iter().enumerate() {
@@ -1964,9 +1977,8 @@ impl Workbook {
             }
         }
         // Canonical attribute order (ADR-0024): the survivors' attributes in
-        // schema order, whichever op created each entry first. Base entries
-        // keep their bytes; a node with an attribute outside the schema
-        // list keeps its own order.
+        // schema order, whichever op created each entry first (entries are
+        // moved as they are; Base entries keep their bytes).
         for (w, base_count, count, order_of) in [
             (Which::CellXfs, base.cell_xfs, order.len(), XF_ATTRS),
             (Which::NumFmts, base.numfmts, numfmt_order.len(), NUMFMT_ATTRS),
@@ -1974,30 +1986,14 @@ impl Workbook {
             if count == 0 || reg.table(w).has_ac || !reg.table(w).stable {
                 continue;
             }
-            let mut plans = Vec::new();
-            let table_pos = {
-                let doc = self.pkg.xml_part(&part)?;
-                let Some((table_pos, items)) = table_entries(doc, w) else { continue };
-                for pos in 0..count {
-                    let Some(&at) = items.get(base_count as usize + pos) else { continue };
-                    let plan = doc.root().children()[table_pos]
-                        .as_element()
-                        .and_then(|t| t.children()[at].as_element())
-                        .and_then(|n| crate::canonical::schema_order_plan(n, order_of));
-                    if let Some(plan) = plan {
-                        plans.push((at, plan));
-                    }
-                }
-                table_pos
-            };
-            for (at, plan) in plans {
+            let Some((table_pos, items)) = table_entries(self.pkg.xml_part(&part)?, w) else { continue };
+            for pos in 0..count {
+                let Some(&at) = items.get(base_count as usize + pos) else { continue };
                 let doc = self.pkg.xml_part_mut(&part)?;
                 if w == Which::CellXfs {
-                    let mut l = doc.lens_mut_at::<sml::CellFormat>(&[table_pos, at])?;
-                    crate::canonical::apply_attr_order(&mut l, &plan)?;
+                    crate::canonical::reorder_attrs(&mut doc.lens_mut_at::<sml::CellFormat>(&[table_pos, at])?, order_of);
                 } else {
-                    let mut l = doc.lens_mut_at::<sml::NumberingFormat>(&[table_pos, at])?;
-                    crate::canonical::apply_attr_order(&mut l, &plan)?;
+                    crate::canonical::reorder_attrs(&mut doc.lens_mut_at::<sml::NumberingFormat>(&[table_pos, at])?, order_of);
                 }
             }
         }
@@ -4036,6 +4032,43 @@ mod compact_styles_tests {
         let b = run(false);
         assert_eq!(a, b);
         assert_eq!(a.0, (1, 1));
+        assert_eq!(table_count(&a.1, "cellXfs").as_deref(), Some("2"));
+    }
+    /// M1 (round 2): a session `xf` equal to a Base `xf` maps to the Base's
+    /// number, whichever order the ops ran in.
+    #[test]
+    fn m1_round2_session_xf_equal_to_a_base_xf_merges_into_it() {
+        let red = crate::Fill::Pattern { pattern: "solid".into(), fg: Some(crate::Color::rgb(0xFF0000)), bg: None };
+        // a Base that already holds the format (a reopened earlier output)
+        let mut first = Workbook::new().unwrap();
+        let c0 = first.base_style_counts().unwrap();
+        first.worksheet_by_index(0).unwrap().cell_mut(0, 0).unwrap().set_num_format("0.00").unwrap();
+        first.worksheet_by_index(0).unwrap().cell_mut(0, 0).unwrap().set_fill(&red).unwrap();
+        first.compact_styles(&c0).unwrap();
+        let base = first.to_bytes().unwrap();
+        let run = |fill_first: bool| {
+            let mut wb = Workbook::from_bytes(base.clone()).unwrap();
+            let counts = wb.base_style_counts().unwrap();
+            macro_rules! b5 {
+                () => {
+                    wb.worksheet_by_index(0).unwrap().cell_mut(4, 1).unwrap()
+                };
+            }
+            if fill_first {
+                b5!().set_fill(&red).unwrap();
+                b5!().set_num_format("0.00").unwrap();
+            } else {
+                b5!().set_num_format("0.00").unwrap();
+                b5!().set_fill(&red).unwrap();
+            }
+            wb.compact_styles(&counts).unwrap();
+            let s = s_of(&mut wb, "B5");
+            let out = wb.to_bytes().unwrap();
+            (s, styles_of(&out), sheet_of(&out, "xl/worksheets/sheet1.xml"))
+        };
+        let (a, b) = (run(true), run(false));
+        assert_eq!(a, b);
+        assert_eq!(a.0, 1, "the Base's number");
         assert_eq!(table_count(&a.1, "cellXfs").as_deref(), Some("2"));
     }
 }
