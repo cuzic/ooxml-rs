@@ -274,7 +274,7 @@ template serves every language profile.
 
 | `Paper` | `pgSz` w × h | Basis | `pgMar` top / right / bottom / left / header / footer / gutter | `cols@space` | `docGrid` |
 |---|---|---|---|---|---|
-| `A4` (default) | 11906 × 16838 | 210 × 297 mm × 1440/25.4 = 11905.5 × 16837.8, rounded half-up; Word's own rounding **PENDING-M1** | **PENDING-M1** | PENDING-M1 | PENDING-M1 |
+| `A4` (default) | 11906 × 16838 | Nominal conversion of 210 × 297 mm at 1440 twips/in. One Word profile produced 11907 × 16839; final preset **PENDING-M1** (see §11.1) | **PENDING-M1** | PENDING-M1 | PENDING-M1 |
 | `Letter` | 12240 × 15840 | 8.5 × 11 in × 1440 (exact) | **PENDING-M1** | PENDING-M1 | PENDING-M1 |
 
 - No orientation attribute (portrait is the default, ECMA §17.6.13).
@@ -588,6 +588,42 @@ It extracts:
 - A4 dimensions are confirmed against the computed 11906 × 16838. If Word writes otherwise, the
   measured value wins and the difference is noted.
 
+#### 11.1 Preliminary Word measurement, English UI
+
+On 2026-12-01 an isolated Microsoft Word process (Word 16.0, build 16.0.20326) created a
+blank document through the installed profile with Windows UI culture `en-US` and Office UI
+language 1033. The probe used Word's `PageSetup` and read-only `Document.WordOpenXML` for the
+blank and for explicit A4 and Letter on that same document. It compared the object-model
+dimensions in twips to `w:pgSz` and `w:pgMar` in Word's Flat OPC. Both representations agreed
+on the values below. [WordOpenXML reference](https://learn.microsoft.com/en-us/office/vba/api/word.document.wordopenxml)
+
+| Case | Width × height (twips) | Top / right / bottom / left | Header / footer / gutter | Column space | Grid |
+|---|---|---|---|---|---|
+| Blank on this profile | 12240 × 15840 (Letter) | 1440 / 1440 / 1440 / 1440 | 720 / 720 / 0 | 720 | line pitch 360, no explicit type |
+| Explicit A4 | 11907 × 16839 | 1440 / 1440 / 1440 / 1440 | 720 / 720 / 0 | 720 | line pitch 360, no explicit type |
+| Explicit Letter | 12240 × 15840 | 1440 / 1440 / 1440 / 1440 | 720 / 720 / 0 | 720 | line pitch 360, no explicit type |
+
+- Body children were `p`, `sectPr`. The proposal retains the owner's choice to omit the
+  initial paragraph in the ooxml-rs template. Word's handling of that template remains W2.
+- `docDefaults` language attributes were `val=en-US`, `eastAsia=ja-JP`, and `bidi=ar-SA`.
+  `themeFontLang` carried the same `val` and `eastAsia`, with no `bidi`. Settings had
+  `compatibilityMode=15` and `characterSpacingControl=doNotCompress`. This raises D7.
+- The Word theme used Aptos Display/Aptos for the major/minor Latin faces. The direct
+  `ea` and `cs` face values were empty. The major/minor script overrides observed were
+  Jpan 游ゴシック Light/游明朝, Hang 맑은 고딕/맑은 고딕, Hans 等线 Light/等线, and
+  Hant 新細明體/新細明體.
+- The Word-exported settings placed `compat` before `themeFontLang` and
+  `clrSchemeMapping`. Flat OPC contained font and web settings parts. That shows what Word
+  produced, while W1/W5 will determine whether the template needs those optional parts.
+- The `latentStyles@count` attribute was 376. The extraction did not validate individual
+  styles; the saved-blank and style-use comparisons in M2 remain pending.
+
+This is one configured English-UI profile with Japanese East Asian defaults. The explicit A4
+row measures a paper change in that profile. The data does not represent an independent
+Japanese-UI or factory-default profile. SaveAs2 stalled during the separate saved-DOCX probe,
+so these values are Flat OPC and object-model observations. They do not verify the saved
+DOCX package, Word repair dialog, compatibility-mode indicator, or another locale.
+
 ### 12. Alternatives
 
 1. **Open python-docx's `default.docx`.** Rejected: copied third-party and Microsoft markup;
@@ -627,16 +663,21 @@ It extracts:
   needed.
 - **D6:** the follow-up fixed built-in-name table for `add_style` (§4.3). Proposed: a separate
   ADR-0007 note.
+- **D7:** should one language profile write different values to `docDefaults` and
+  `themeFontLang` where the measurements differ? In §11.1 the text defaults carry a
+  `bidi` language while the theme defaults omit it. Resolve the application rule after the
+  two saved reference profiles are available.
 
 ## Evidence pending
 
-An interactive Word measurement attempt on 2026-12-01 reached its four-minute task limit
-before writing any blank or measurement output. A Word process was visible in the interactive
-session and its ownership could not be established. The task, scratch files and desktop lock
-were released without closing that process. Retry §11 in an idle Word desktop or collect the
-locale-specific blanks from the owner. The attempt supplies no measurements.
+The interactive VM supplied preliminary Word evidence in §11.1. The probe used a new process
+and a document window verified against that process. Its task and scratch files were removed,
+and the pre-existing Word process was left running.
 
-- **M1, M2, M3** from B-ja-A4, B-en-Letter, optional B-en-A4, and B-ja-styles / B-en-styles.
+- **M1 and M3** still require the saved reference blanks B-ja-A4 and B-en-Letter for a
+  locale comparison and final preset choice. Optional B-en-A4 can supplement the direct
+  A4 observation in §11.1.
+- **M2** from the saved blanks and B-ja-styles / B-en-styles.
 - **W1–W7** Word manual checks.
 - **L1/L2** LibreOffice CI.
 - The XSD validation run (§8).
