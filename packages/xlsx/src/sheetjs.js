@@ -437,12 +437,17 @@ function project(bytes, name, { sheetRows, dense, cellNF, cellText, cellDates, s
     for (let index = 0; index < values.length; index += 1) {
       const row = coordinates[index * 2];
       const column = coordinates[index * 2 + 1];
-      const key = encode_cell({ r: row, c: column });
-      if (!nodim && index < storedCellCount && (declared === undefined ? looseDeclared === undefined : !rangeContains(declared, row, column))) continue;
-      const value = values[index];
-      const style = formatStyles?.[index];
+      // Advance metadata cursors before clipping cells.
       const formulaOffset = formulaValues[formulaIndex] === index ? formulaIndex : undefined;
       if (formulaOffset !== undefined) formulaIndex += 5;
+      const sharedOffset = sharedStrings[sharedIndex] === index ? sharedIndex : undefined;
+      if (sharedOffset !== undefined) sharedIndex += 2;
+      const specialOffset = specialValues[specialIndex] === index ? specialIndex : undefined;
+      if (specialOffset !== undefined) specialIndex += 3;
+      if (!nodim && index < storedCellCount && (declared === undefined ? looseDeclared === undefined : !rangeContains(declared, row, column))) continue;
+      const key = encode_cell({ r: row, c: column });
+      const value = values[index];
+      const style = formatStyles?.[index];
       const formulaId = formulaOffset === undefined ? undefined : formulaValues[formulaOffset + 1];
       const formulaResult = formulaOffset === undefined ? undefined : formulaValues.slice(formulaOffset + 2, formulaOffset + 5);
       const array = typeof formulaId === 'number' ? arrays[formulaId]
@@ -450,17 +455,10 @@ function project(bytes, name, { sheetRows, dense, cellNF, cellText, cellDates, s
         : undefined;
       let error;
       let isoText;
-      let sharedItem;
-      if (sharedStrings[sharedIndex] === index) {
-        sharedItem = sharedStrings[sharedIndex + 1];
-        sharedIndex += 2;
-      }
-      if (specialValues[specialIndex] === index) {
-        if (!array) {
-          if (specialValues[specialIndex + 1]) isoText = specialValues[specialIndex + 2];
-          else error = specialValues[specialIndex + 2];
-        }
-        specialIndex += 3;
+      const sharedItem = sharedOffset === undefined ? undefined : sharedStrings[sharedOffset + 1];
+      if (specialOffset !== undefined && !array) {
+        if (specialValues[specialOffset + 1]) isoText = specialValues[specialOffset + 2];
+        else error = specialValues[specialOffset + 2];
       }
       const isoDate = dateFromIso(isoText, date1904);
       let storage = target;
