@@ -528,6 +528,26 @@ try {
     await assertArchive(Buffer.from(text, 'latin1'));
     assert.equal(encoded.stream.read(), null);
 
+    const iterated = makeWriter();
+    await iterated.commit();
+    const iteratedChunks = [];
+    for await (const chunk of iterated.stream) iteratedChunks.push(chunk);
+    await assertArchive(Buffer.concat(iteratedChunks));
+
+    const readable = makeWriter();
+    const readableChunks = [];
+    const drained = new Promise((resolve, reject) => {
+      readable.stream.once('end', resolve);
+      readable.stream.once('error', reject);
+    });
+    await readable.commit();
+    readable.stream.on('readable', () => {
+      let chunk;
+      while ((chunk = readable.stream.read()) !== null) readableChunks.push(chunk);
+    });
+    await drained;
+    await assertArchive(Buffer.concat(readableChunks));
+
     const piped = makeWriter();
     const chunks = [];
     let committed = false;

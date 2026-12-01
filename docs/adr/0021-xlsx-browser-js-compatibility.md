@@ -153,8 +153,11 @@ Keep automatic Wasm initialization on the compatibility import path so the migra
 The default Node ExcelJS streaming writer exposes an in-memory Duplex.
 After commit, an unsized, non-flowing read returns all unread XLSX bytes,
 including on Node 26. Sized reads and flowing consumption use the Node
-stream behavior. Caller-supplied streams and filename output retain
-their existing delivery behavior.
+stream behavior. After commit, async iteration and `readable` handlers
+can receive the remaining bytes in a single chunk. A paused stream with
+a `data` listener can still emit individual chunks during that read.
+Caller-supplied streams and filename output retain their existing delivery
+behavior.
 
 The owner approved the SheetJS merged-cell read exception on 2026-12-01.
 An unstored XLSX cell in a merge range has no own cell key and reads as
