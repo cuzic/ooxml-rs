@@ -80,6 +80,49 @@ const ROWS: &[Allowed] = &[
     named(STYLES, "cellXfs/xf", Kind::Create),
 ];
 
+const CT: &str = "[Content_Types].xml";
+const WB_RELS: &str = "xl/_rels/workbook.xml.rels";
+
+const fn prefix(p: &'static str) -> Allowed {
+    Allowed { part: Part::Prefix(p), path: "", kind: Kind::Subtree, only: &[] }
+}
+
+const fn on_sheet(path: &'static str, kind: Kind) -> Allowed {
+    Allowed { part: Part::Sheet, path, kind, only: &[] }
+}
+
+/// What every part-writing op may touch beyond its own parts: the content
+/// types and the sheet's relationships.
+const PART_OPS: &[Allowed] = &[
+    named(CT, "Override", Kind::Subtree),
+    named(CT, "Default", Kind::Subtree),
+    Allowed { part: Part::SheetRels, path: "Relationship", kind: Kind::Create, only: &[] },
+    Allowed { part: Part::SheetRels, path: "Relationship", kind: Kind::Subtree, only: &[] },
+];
+
+const SPARKLINES: &[Allowed] = &[
+    on_sheet("", Kind::EditAttrs(&["xmlns:x14", "xmlns:xm", "xmlns:mc", "mc:Ignorable"])),
+    on_sheet("extLst", Kind::Container),
+    on_sheet("extLst/ext", Kind::Create),
+];
+
+const NOTES: &[Allowed] = &[
+    prefix("xl/comments"),
+    prefix("xl/drawings/"),
+    prefix("xl/threadedComments/"),
+    prefix("xl/persons/"),
+    on_sheet("legacyDrawing", Kind::Subtree),
+    named(WB_RELS, "Relationship", Kind::Subtree),
+];
+
+const IMAGES: &[Allowed] = &[prefix("xl/media/"), prefix("xl/drawings/"), on_sheet("drawing", Kind::Subtree)];
+
+const TABLES: &[Allowed] = &[
+    prefix("xl/tables/"),
+    on_sheet("tableParts", Kind::Container),
+    on_sheet("tableParts/tablePart", Kind::Subtree),
+];
+
 /// What a Base says about its cells.
 #[derive(Debug, Default)]
 pub(crate) struct BaseScan {
@@ -248,6 +291,7 @@ pub(crate) fn expected(wb: &mut Workbook, base: &BaseScan, ops: &[&OpInput]) -> 
     let (mut cols, mut outline) = (false, false);
     let (mut panes, mut view, mut view_display, mut breaks) = (false, false, false, false);
     let mut state: Vec<usize> = Vec::new();
+    let (mut spark, mut notes, mut images, mut tables) = (false, false, false, false);
     let (mut prot, mut unprot, mut wprot, mut wunprot) = (false, false, false, false);
     for op in ops {
         match &op.kind {
@@ -324,23 +368,22 @@ pub(crate) fn expected(wb: &mut Workbook, base: &BaseScan, ops: &[&OpInput]) -> 
                     B::UnprotectSheet => unprot = true,
                     B::ProtectWorkbook(_) => wprot = true,
                     B::UnprotectWorkbook => wunprot = true,
-                    // Not covered by oracle 4: these write other parts (drawings,
-                    // comments and their VML, tables, `extLst` sparklines) with
-                    // their own relationships and content types, which the
-                    // ADR-0014 rows of `p4` do not judge. The generator does not
-                    // emit them; J1c2's own tests cover them before the save.
-                    B::AddSparklines(_)
-                    | B::AddNote(_)
-                    | B::SetNoteText(_)
-                    | B::RemoveNote
-                    | B::RemoveCommentThread
-                    | B::InsertImage(..)
-                    | B::RemoveImage(_)
-                    | B::AddTable(_)
-                    | B::RemoveTable(_)
-                    | B::SetTableStyle(..)
-                    | B::SetTableFilterButton(..)
-                    | B::Unsupported(_) => panic!("oracle 4 does not cover {call:?}"),
+                    // The part-writing ops (J1g): each adds, changes or removes
+                    // other parts and their relationships, judged by prefix (the
+                    // parts' own bytes are P's business) plus the sheet-level
+                    // elements that point at them.
+                    B::AddSparklines(_) => spark = true,
+                    B::AddNote(_) | B::SetNoteText(_) | B::RemoveNote | B::RemoveCommentThread => notes = true,
+                    B::InsertImage(..) | B::RemoveImage(_) => images = true,
+                    B::AddTable(t) => {
+                        tables = true;
+                        for at in t.write_candidates() {
+                            add(&mut e, op.sheet, at);
+                            seeds.push((op.sheet, at));
+                        }
+                    }
+                    B::RemoveTable(_) | B::SetTableStyle(..) | B::SetTableFilterButton(..) => tables = true,
+                    B::Unsupported(_) => panic!("oracle 4 does not cover {call:?}"),
                 }
             }
         }
@@ -459,6 +502,21 @@ pub(crate) fn expected(wb: &mut Workbook, base: &BaseScan, ops: &[&OpInput]) -> 
         x.extend_from_slice(adr14_rows::PROTECT_WORKBOOK);
     } else if wunprot {
         x.push(p4::workbook("workbookProtection", Kind::Remove));
+    }
+    if spark || notes || images || tables {
+        x.extend_from_slice(PART_OPS);
+    }
+    if spark {
+        x.extend_from_slice(SPARKLINES);
+    }
+    if notes {
+        x.extend_from_slice(NOTES);
+    }
+    if images {
+        x.extend_from_slice(IMAGES);
+    }
+    if tables {
+        x.extend_from_slice(TABLES);
     }
     if dxf || cf_add || cf_first || !cf_append.is_empty() {
         // `dxfs` is append-only

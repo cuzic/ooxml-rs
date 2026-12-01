@@ -33,6 +33,8 @@ enum Fx {
     /// `Sheet2` depends on `Sheet1!A1` and has its rows out of order: writes
     /// to `Sheet1!A1` are refused.
     OutOfOrder,
+    /// `Oracle("A1:C5")` with a threaded comment on `B2` (`remove_comment_thread`).
+    Thread,
 }
 
 /// A cell the noise may touch: its sheet, A1, and the call that writes its
@@ -65,6 +67,7 @@ impl Fx {
             Fx::Oracle(dim) => oracle_workbook(dim),
             Fx::Group => group_workbook("A1:H6"),
             Fx::OutOfOrder => out_of_order_dependent_workbook(),
+            Fx::Thread => super::barrier2::thread_base(),
         }
     }
 
@@ -72,7 +75,7 @@ impl Fx {
     fn table(self) -> Vec<NCell> {
         use CellCall::{Bool, Number, StringInline};
         match self {
-            Fx::Oracle(_) => vec![
+            Fx::Oracle(_) | Fx::Thread => vec![
                 nc(0, "A1", Some(Number(1.0))),
                 nc(0, "B1", Some(s("x"))),
                 nc(0, "C1", Some(f("A1*2"))),
@@ -110,6 +113,7 @@ impl Fx {
     fn missing(self) -> Vec<NCell> {
         let lacking: &[&'static str] = match self {
             Fx::Oracle(_) => &["D3", "E5", "B2", "A8"],
+            Fx::Thread => &["D3", "E5", "E4", "A8"],
             Fx::Group => &["F4", "E5", "B2", "A8"],
             Fx::OutOfOrder => &[],
         };
@@ -120,7 +124,7 @@ impl Fx {
     /// writes back the text each holds.
     fn excluded(self) -> Vec<NCell> {
         match self {
-            Fx::Oracle(_) | Fx::OutOfOrder => Vec::new(),
+            Fx::Oracle(_) | Fx::OutOfOrder | Fx::Thread => Vec::new(),
             Fx::Group => vec![
                 nc(0, "C2", Some(f("$A2+C$1"))),
                 nc(0, "D2", Some(f("$A2+D$1"))),
@@ -154,6 +158,7 @@ impl Fx {
         // cells the Base lacks (`D3` is a shared member in the group workbook)
         let lacking = match self {
             Fx::Oracle(_) => ["D3", "E5", "B2", "A8"],
+            Fx::Thread => ["D3", "E5", "E4", "A8"],
             Fx::Group => ["F4", "E5", "B2", "A8"],
             Fx::OutOfOrder => ["B2", "C1", "A3", "A8"],
         };
@@ -345,6 +350,10 @@ const RANGES: [&str; 8] = ["E1:F1", "E2:F3", "D7:E8", "A1:A3", "C1:C2", "B2:C3",
 
 /// A barrier op of F, and the cells it touches as noise must see them (a
 /// merge's range, a hyperlink's text anchor): no noise on them after it.
+fn barrier_kind(kind: u8) -> u8 {
+    if kind >= 150 { 24 + (kind - 150) % 9 } else { kind % 24 }
+}
+
 fn barrier_op(kind: u8, r: u8, v: u8) -> (OpInput, Vec<String>) {
     let range = RANGES[r as usize % RANGES.len()];
     let cells = |text: &str| -> Vec<String> {
@@ -353,7 +362,8 @@ fn barrier_op(kind: u8, r: u8, v: u8) -> (OpInput, Vec<String>) {
             .flat_map(|row| (r.first.col..=r.last.col).map(move |col| CellIndex { row, col }.to_string()))
             .collect()
     };
-    match kind % 24 {
+    // kinds 150.. are the part-writing ops (24..=32), about 40% of the draws
+    match barrier_kind(kind) {
         0 => (merge(range), cells(range)),
         1 => (merge_clearing(range), cells(range)),
         2 => (unmerge(range), cells(range)),
@@ -376,11 +386,13 @@ fn barrier_op(kind: u8, r: u8, v: u8) -> (OpInput, Vec<String>) {
         8 => (autofilter(range), Vec::new()),
         9 => (remove_autofilter(), Vec::new()),
         10 => (add_dxf(v.is_multiple_of(2)), Vec::new()),
-        // J1c2's sheet-level ops (no cells). Not generated: sparklines, notes,
-        // threaded comments, images and tables write other parts, which oracle 4's
-        // rows do not judge (`allowed::expected` panics on them).
+        // J1c2's sheet-level ops (no cells), and the part-writing ones
+        // (J1g: oracle 4 judges the parts and relationships they add)
         k => {
             use crate::journal::op::BarrierCall as B;
+            use super::barrier2::{cell_call, image, spark, table};
+            const NOTE_AT: [&str; 4] = ["C3", "E2", "D10", "A8"];
+            let note_at = NOTE_AT[usize::from(v) % NOTE_AT.len()];
             let call = match k {
                 11 => B::AddRowBreak(1 + u32::from(v % 8)),
                 12 => B::AddColBreak(1 + u32::from(v % 5)),
@@ -394,6 +406,23 @@ fn barrier_op(kind: u8, r: u8, v: u8) -> (OpInput, Vec<String>) {
                 20 => B::ViewDisplay(Some(100), Some(v.is_multiple_of(2)), Some(true), None, None),
                 21 => if v.is_multiple_of(2) { B::ProtectSheet(SheetProtection::new()) } else { B::UnprotectSheet },
                 22 => if v.is_multiple_of(2) { B::ProtectWorkbook(WorkbookProtection::default()) } else { B::UnprotectWorkbook },
+                24 => return (spark(&[("H1", "Sheet1!A1:C1")]), Vec::new()),
+                25 => return (cell_call(note_at, B::AddNote(crate::Note::new("n").author("Ana"))), Vec::new()),
+                26 => return (cell_call(note_at, B::SetNoteText("changed".into())), Vec::new()),
+                27 => return (cell_call(note_at, B::RemoveNote), Vec::new()),
+                28 => return (image(note_at), Vec::new()),
+                32 => return (cell_call("B2", B::RemoveCommentThread), Vec::new()),
+                29 => {
+                    // a table on a free block; the cells it writes (a superset)
+                    // are the cells it touches
+                    let text = ["H1:I4", "G7:H9"][usize::from(v) % 2];
+                    let t = crate::Table::new(crate::CellRange::parse(text).expect("a range"))
+                        .columns([crate::Col::new("Item"), crate::Col::new("Amount")]);
+                    let touched = t.write_candidates().into_iter().map(|c| c.to_string()).collect();
+                    return (super::barrier::barrier(0, None, B::AddTable(t)), touched);
+                }
+                30 => B::SetTableStyle("Table1".into(), Some(crate::TableStyle::Medium(2)), [true, false, true, false]),
+                31 => B::RemoveTable(format!("Table{}", 1 + v % 2)),
                 _ => B::SetSheetState(if v.is_multiple_of(2) { SheetState::Visible } else { SheetState::Hidden }),
             };
             (super::barrier::barrier(0, None, call), Vec::new())
@@ -455,7 +484,7 @@ fn plan(case: &Case, scan: &BaseScan) -> Plan {
             }
             FOp::Barrier(kind, r, v) => {
                 let (op, touched) = barrier_op(*kind, *r, *v);
-                if matches!(kind % 24, 0 | 1) {
+                if matches!(barrier_kind(*kind), 0 | 1) {
                     // a merge hides every cell of its range but the anchor
                     hidden.extend(touched.iter().skip(1).cloned());
                 }
@@ -506,7 +535,9 @@ fn plan(case: &Case, scan: &BaseScan) -> Plan {
         let first = touched(c.a1, c.sheet);
         let limit = match (case.variant, first) {
             (1 | 3, Some(_)) => continue, // F writes it: not this variant's noise
-            (2, Some(i)) => i,
+            // before F's first op on the cell: after it the Base text is not a write-back
+            // (the 20,000-case run found variant 4 writing it after a hyperlink's text)
+            (2 | 4, Some(i)) => i,
             _ => n,
         };
         let base_s = scan.s.get(&(c.sheet, c.a1.to_owned())).copied();
@@ -611,6 +642,8 @@ struct Stats {
     f_refused: u32,
     /// Accepted row, column and barrier ops of F.
     prop_ok: u32,
+    /// Accepted part-writing barrier ops of F (sparklines, notes, threads, images, tables).
+    part_ok: u32,
 }
 
 /// Runs F and L and checks oracle 11 (and oracle 4 for variants 1-3).
@@ -644,7 +677,7 @@ fn run_plan(p: &Plan, m: Option<SaveMutant>) -> Result<Stats, String> {
     }
     let d = first_diff(&project(&fo.bytes), &project(&lo.bytes));
     if let Some(d) = &d {
-        let d: String = d.chars().take(600).collect();
+        let d: String = d.chars().take(std::env::var("OOXML_J1_DIFF").ok().and_then(|v| v.parse().ok()).unwrap_or(600)).collect();
         return Err(format!("P differs at {d}"));
     }
     if strict && fo.bytes != lo.bytes {
@@ -656,7 +689,19 @@ fn run_plan(p: &Plan, m: Option<SaveMutant>) -> Result<Stats, String> {
         .filter(|it| matches!(it, It::F(i, op) if fo.f_results[*i].is_none()
             && matches!(op.kind, OpKind::Row { .. } | OpKind::Cols { .. } | OpKind::Barrier { .. })))
         .count();
+    let part_ok = p
+        .items
+        .iter()
+        .filter(|it| {
+            use crate::journal::op::BarrierCall as B;
+            matches!(it, It::F(i, OpInput { kind: OpKind::Barrier { call, .. }, .. }) if fo.f_results[*i].is_none()
+                && matches!(call, B::AddSparklines(_) | B::AddNote(_) | B::SetNoteText(_) | B::RemoveNote
+                    | B::RemoveCommentThread | B::InsertImage(..) | B::RemoveImage(_) | B::AddTable(_)
+                    | B::RemoveTable(_) | B::SetTableStyle(..) | B::SetTableFilterButton(..)))
+        })
+        .count();
     Ok(Stats {
+        part_ok: u32::try_from(part_ok).unwrap_or(u32::MAX),
         prop_ok: u32::try_from(prop_ok).unwrap_or(u32::MAX),
         noise_ops: lo.noise_ops,
         round_trips: lo.round_trips,
@@ -742,6 +787,7 @@ fn case_s() -> impl Strategy<Value = Case> {
         1 => (Just(Fx::Oracle("A1")), 1u8..=3),
         4 => (Just(Fx::Group), 1u8..=4),
         1 => (Just(Fx::OutOfOrder), 1u8..=3),
+        1 => (Just(Fx::Thread), 1u8..=3),
     ];
     (
         fx,
@@ -830,7 +876,7 @@ fn mutant_dimension_by_restored_cell_is_killed() {
 
 #[test]
 fn a_noise_block_on_every_table_cell_is_history_independent() {
-    for fx in [Fx::Oracle("A1:C5"), Fx::Oracle("A1:A2"), Fx::Group, Fx::OutOfOrder] {
+    for fx in [Fx::Oracle("A1:C5"), Fx::Oracle("A1:A2"), Fx::Group, Fx::OutOfOrder, Fx::Thread] {
         let scan = scan_base(&fx.bytes());
         for c in fx.table() {
             for kind in 0..4 {
@@ -966,6 +1012,66 @@ fn locality_accepts_row_column_and_barrier_ops() {
         o,
         vec![OpInput { sheet: 0, kind: OpKind::Cols { first: 1, last: 2, call: ColCall::Outline(1) } }],
     );
+}
+
+/// J1g (J1c2 follow-up): oracle 4 judges the part-writing ops too. Each
+/// op's own output lies inside the rows `expected` derives from the op list
+/// (the parts and relationships they add), and a stray part or element does
+/// not.
+#[test]
+fn locality_accepts_the_part_writing_ops() {
+    use super::barrier2::{cell_call, image, on, spark, table, thread_base};
+    use crate::journal::op::BarrierCall as B;
+    use crate::{Col, Note, Total};
+    let one = |name: &str, base: Vec<u8>, ops: Vec<OpInput>| {
+        let (base, out, changed, exp) = journal_output(&base, &ops);
+        locality(&base, &out, &changed, &exp).unwrap_or_else(|e| panic!("{name}: {e}"));
+    };
+    let o = oracle_base();
+    let note = |t: &str| B::AddNote(Note::new(t).author("Ana"));
+    one("sparklines", o.clone(), vec![spark(&[("D1", "Sheet1!A1:C1"), ("D2", "Sheet1!A2:C2")])]);
+    one("note", o.clone(), vec![cell_call("C3", note("hi"))]);
+    one(
+        "notes add, text, remove",
+        o.clone(),
+        vec![
+            cell_call("C3", note("hi")),
+            cell_call("D10", note("far")),
+            cell_call("C3", B::SetNoteText("changed".into())),
+            cell_call("D10", B::RemoveNote),
+        ],
+    );
+    one("note added and removed", o.clone(), vec![cell_call("C3", note("hi")), cell_call("C3", B::RemoveNote)]);
+    one("image", o.clone(), vec![image("E2"), image("F3")]);
+    one("table", o.clone(), vec![table("E1:F4", |t| t)]);
+    one(
+        "table with totals and a style",
+        o.clone(),
+        vec![
+            table("E1:F5", |t| t.columns([Col::new("Item"), Col::new("Amount").total(Total::Sum)]).totals_row(true)),
+            on(0, B::SetTableStyle("Table1".into(), Some(crate::TableStyle::Medium(2)), [true, false, true, false])),
+            on(0, B::SetTableFilterButton("Table1".into(), 0, false)),
+        ],
+    );
+    one("table added and removed", o.clone(), vec![table("E1:F4", |t| t), on(0, B::RemoveTable("Table1".into()))]);
+    one("thread removed", thread_base(), vec![cell_call("B2", B::RemoveCommentThread)]);
+    // a stray part or element is not allowed by the ops that name none of them
+    let (base, out, changed, exp) = journal_output(&o, &[cell_call("C3", note("hi"))]);
+    let stray_part = {
+        let mut z = zip::ZipArchive::new(std::io::Cursor::new(out.clone())).unwrap();
+        let mut w = zip::ZipWriter::new(std::io::Cursor::new(Vec::new()));
+        for i in 0..z.len() {
+            let f = z.by_index_raw(i).unwrap();
+            w.raw_copy_file(f).unwrap();
+        }
+        w.start_file("xl/media/stray.png", zip::write::SimpleFileOptions::default()).unwrap();
+        std::io::Write::write_all(&mut w, b"x").unwrap();
+        w.finish().unwrap().into_inner()
+    };
+    assert!(locality(&base, &stray_part, &changed, &exp).is_err(), "an image part appeared under a note op");
+    let (base, out, changed, exp) = journal_output(&o, &[spark(&[("D1", "Sheet1!A1:C1")])]);
+    let no_tail = edit_part(&out, "xl/worksheets/sheet1.xml", "<sheetFormatPr defaultRowHeight=\"15\"/>", "<sheetFormatPr defaultRowHeight=\"16\"/>");
+    assert!(locality(&base, &no_tail, &changed, &exp).is_err(), "a stray edit under a sparkline op");
 }
 
 #[test]
@@ -1117,6 +1223,7 @@ fn the_generator_exercises_noise_round_trips_and_every_variant() {
         st.round_trips += r.round_trips;
         st.f_refused += r.f_refused;
         st.prop_ok += r.prop_ok;
+        st.part_ok += r.part_ok;
         by_variant[case.variant as usize] += 1;
     }
     println!("{st:?} {by_variant:?}");
@@ -1124,5 +1231,6 @@ fn the_generator_exercises_noise_round_trips_and_every_variant() {
     assert!(st.round_trips > 10, "{st:?}");
     assert!(st.f_refused > 0, "{st:?}");
     assert!(st.prop_ok > 100, "row, column and barrier ops reach F: {st:?}");
+    assert!(st.part_ok > 20, "part-writing ops reach F: {st:?}");
     assert!(by_variant[1..].iter().all(|n| *n > 10), "{by_variant:?}");
 }

@@ -86,3 +86,22 @@ fn a_cell_the_base_lacks_is_not_restored_to_missing() {
         }
     }
 }
+
+/// J1g (20,000-case run of oracle 11): a generator bug, fixed. Variant 4's
+/// noise (excluded cells, compared in P only) ran after F's hyperlink with
+/// text had written the anchor `E2` (a shared member of `C2:E3`); the "write
+/// back" of the Base formula then changed the cell, so F and L differed in P.
+/// Noise on a cell F writes now goes before F's first op there, as in variant 2.
+#[test]
+fn noise_on_a_shared_member_before_a_hyperlink_text_anchor() {
+    let case = Case {
+        fx: Fx::Group,
+        variant: 4,
+        f: vec![
+            FOp::Single { pos: 0, call: FCall::Num(0), rt: None },
+            FOp::Barrier(27, 89, 84),
+        ],
+        noise: vec![NoiseG { cell: 210, block: 0, a: 0, slot: 53 }],
+    };
+    check_case(&case, None).unwrap_or_else(|e| panic!("{e}"));
+}

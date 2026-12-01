@@ -35,6 +35,11 @@ pub enum Part {
     /// This part, by name (`xl/sharedStrings.xml`, `xl/styles.xml`). Its
     /// path `""` is the root element.
     Named(&'static str),
+    /// Every part whose name starts with this prefix, by name: such a part
+    /// may appear, change and disappear whole (a note's comments and VML
+    /// parts, a drawing, a table part; ADR-0024 oracle 4). Its content is
+    /// judged by the other oracles, not here.
+    Prefix(&'static str),
 }
 
 /// What may change at a path.
@@ -471,8 +476,9 @@ pub fn check(input: &[u8], output: &[u8], sheet_part: &str, rows: &[Allowed], ce
     let names_out: Vec<String> = entries(output).into_iter().map(|e| e.0).collect();
     let calc_removal = rows.iter().any(|r| r.part == Part::CalcChainRemoval);
     let other_cells = rows.iter().any(|r| r.part == Part::OtherSheetCells);
+    let prefixed = |n: &str| rows.iter().any(|r| matches!(r.part, Part::Prefix(p) if n.starts_with(p)));
     for n in &names_in {
-        if !names_out.contains(n) && !(calc_removal && n.ends_with("calcChain.xml")) {
+        if !names_out.contains(n) && !(calc_removal && n.ends_with("calcChain.xml")) && !prefixed(n) {
             return Err(format!("part {n} disappeared"));
         }
     }
@@ -482,11 +488,14 @@ pub fn check(input: &[u8], output: &[u8], sheet_part: &str, rows: &[Allowed], ce
     };
     let rels_may_appear = rows.iter().any(|r| r.part == Part::SheetRels && matches!(r.kind, Kind::Create));
     for n in &names_out {
-        if !names_in.contains(n) && !(rels_may_appear && n.eq_ignore_ascii_case(&rels_part)) {
+        if !names_in.contains(n) && !(rels_may_appear && n.eq_ignore_ascii_case(&rels_part)) && !prefixed(n) {
             return Err(format!("part {n} appeared"));
         }
     }
     for n in &names_out {
+        if prefixed(n) {
+            continue;
+        }
         let b = part(output, n);
         let a = if names_in.contains(n) {
             part(input, n)
@@ -519,6 +528,7 @@ pub fn check(input: &[u8], output: &[u8], sheet_part: &str, rows: &[Allowed], ce
                 Part::CalcChainRemoval => false,
                 Part::AnySheet => n.starts_with("xl/worksheets/") && !n.contains("/_rels/"),
                 Part::Named(p) => n == p,
+                Part::Prefix(_) => false,
             })
             .collect();
         // a created sheet .rels part may be registered by core's content-type
@@ -526,7 +536,7 @@ pub fn check(input: &[u8], output: &[u8], sheet_part: &str, rows: &[Allowed], ce
         let rels_created = rels_may_appear && !names_in.iter().any(|x| x.eq_ignore_ascii_case(&rels_part));
         let calc_side_effect = calc_removal && (n == "[Content_Types].xml" || n == "xl/_rels/workbook.xml.rels");
         let ct_side_effect = rels_created && n == "[Content_Types].xml";
-        if calc_side_effect || ct_side_effect {
+        if (calc_side_effect || ct_side_effect) && rows_here.is_empty() {
             let rels_name = format!("/{rels_part}").to_ascii_lowercase();
             let strip = |s: &str| {
                 s.split('<')
