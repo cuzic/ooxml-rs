@@ -566,10 +566,10 @@ It extracts:
     `Hyperlink` (when present): `type`, `default`, `name`, `basedOn`, `next`, `link`,
     `uiPriority`, `semiHidden`, `unhideWhenUsed`, `qFormat`, and every `pPr`/`rPr`/`tblPr`
     property with its attributes;
-  - whether the blank contains `Heading1` and `Hyperlink` at all. Word usually adds them only on
-    first use *(u)*. If absent, the owner applies Heading 1–3 and inserts a hyperlink in a copy
-    of B-ja-A4 and of B-en-Letter, saves, and the script reads those copies (**B-ja-styles**,
-    **B-en-styles**).
+  - whether the blank already contains `Heading1` and `Hyperlink`. Apply Heading 1–3 and
+    insert a hyperlink in copies of B-ja-A4 and B-en-Letter, save, and compare the generated
+    styles (**B-ja-styles**, **B-en-styles**). The English-UI probe found headings in the
+    blank and Hyperlink after use (§11.2).
 - **M3 (language, theme):**
   - `w:lang` in `docDefaults`, and `themeFontLang`;
   - in `theme1.xml`: `majorFont`/`minorFont` `latin`/`ea`/`cs` typefaces and every
@@ -615,14 +615,50 @@ on the values below. [WordOpenXML reference](https://learn.microsoft.com/en-us/o
 - The Word-exported settings placed `compat` before `themeFontLang` and
   `clrSchemeMapping`. Flat OPC contained font and web settings parts. That shows what Word
   produced, while W1/W5 will determine whether the template needs those optional parts.
-- The `latentStyles@count` attribute was 376. The extraction did not validate individual
-  styles; the saved-blank and style-use comparisons in M2 remain pending.
+- The `latentStyles@count` attribute was 376. See §11.2 for a subsequent comparison of
+  individual styles before and after use.
 
 This is one configured English-UI profile with Japanese East Asian defaults. The explicit A4
 row measures a paper change in that profile. The data does not represent an independent
 Japanese-UI or factory-default profile. SaveAs2 stalled during the separate saved-DOCX probe,
 so these values are Flat OPC and object-model observations. They do not verify the saved
 DOCX package, Word repair dialog, compatibility-mode indicator, or another locale.
+
+#### 11.2 Preliminary built-in style observation, English UI
+
+On the same Word build and UI language as §11.1, a fresh blank Word document exported
+`Normal` (paragraph), `DefaultParagraphFont` (character), `TableNormal` (table)
+and `NoList` (numbering) as the default for their respective types. The blank already
+contained Heading 1–9 and their linked character styles. It did not contain `Hyperlink`.
+Applying Heading 1–3 and inserting a hyperlink added the `Hyperlink` style and cleared
+`semiHidden` from the applied Heading 2 and 3 paragraph styles.
+
+| Style | Based on / next | Link | Space before / after (twips) | Outline | Size (half-points) |
+|---|---|---|---|---|---|
+| Heading1 | Normal / Normal | Heading1Char | 360 / 80 | 0 | 40 |
+| Heading2 | Normal / Normal | Heading2Char | 160 / 80 | 1 | 32 |
+| Heading3 | Normal / Normal | Heading3Char | 160 / 80 | 2 | 28 |
+| Hyperlink | DefaultParagraphFont / — | — | — | — | — |
+
+- The headings keep with next and keep lines. All three used the `accent1` theme color
+  with fallback `0F4761` and `themeShade=BF`. Heading1 and Heading2 declared major theme
+  font references for all four script slots. Heading3 declared only East Asian and
+  complex-script major references in its own run properties.
+- Hyperlink used `themeColor=hyperlink` with fallback `467886`, single underline and
+  `uiPriority=99`. The fallback values are observations of this Word theme. Derive the
+  template's final fallback values from its chosen color scheme.
+- Document default size and complex-script size were both 24 half-points, kerning was
+  2 half-points, and default paragraph spacing was `after=160`, `line=278`,
+  `lineRule=auto`. Word also exported an extension for standard contextual ligatures.
+  The proposed handwritten template omits this extension pending the layout comparison.
+- `latentStyles` carried 376 exceptions. Its defaults were unlocked, UI priority 99,
+  visible, and without `unhideWhenUsed` or `qFormat`. This observation documents the
+  omitted Word inventory. It does not propose importing it.
+- The probe measured an isolated Word process's unsaved Flat OPC before and after applying
+  styles. Both SaveAs2 and a separate SaveAs attempt with recent-file tracking disabled
+  stopped making progress and wrote no DOCX. The owned Word window remained enabled
+  with no visible modal window during SaveAs. The result supports style choices for this
+  one configured profile. Saved samples, Japanese-profile defaults and W1–W7 remain open.
 
 ### 12. Alternatives
 
@@ -667,6 +703,9 @@ DOCX package, Word repair dialog, compatibility-mode indicator, or another local
   `themeFontLang` where the measurements differ? In §11.1 the text defaults carry a
   `bidi` language while the theme defaults omit it. Resolve the application rule after the
   two saved reference profiles are available.
+- **D8:** keep basic headings as standalone paragraph styles or include their matched
+  linked character styles? Word emitted pairs in §11.2. Check whether Word preserves
+  the standalone representation in W4 before selecting the final small style set.
 
 ## Evidence pending
 
@@ -677,7 +716,7 @@ and the pre-existing Word process was left running.
 - **M1 and M3** still require the saved reference blanks B-ja-A4 and B-en-Letter for a
   locale comparison and final preset choice. Optional B-en-A4 can supplement the direct
   A4 observation in §11.1.
-- **M2** from the saved blanks and B-ja-styles / B-en-styles.
+- **M2** still needs saved-blank and Japanese style-use comparison. §11.2 supplies preliminary English-UI style values.
 - **W1–W7** Word manual checks.
 - **L1/L2** LibreOffice CI.
 - The XSD validation run (§8).
