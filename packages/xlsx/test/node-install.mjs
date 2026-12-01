@@ -14,7 +14,7 @@ try {
   const { XlsbSharedStrings, XlsxDocument, XlsxRowStream, XlsxZipReader, XlsxZipStream, encode_xlsx_row } = await import(new URL('../wasm/ooxml_xlsx_wasm.js',
     import.meta.resolve('@ooxml-rs/xlsx/exceljs')));
 
-  // Stored cells outside !ref still occupy slots in the formula, error, and shared string projections.
+  // Stored cells outside !ref still occupy slots in the formula, special-value, and shared string projections.
   {
     const writeOptions = { bookType: 'xlsx', type: 'array' };
     const strings = SheetJS.utils.aoa_to_sheet([['before', 'after']]);
@@ -24,10 +24,15 @@ try {
     assert.ok(SheetJS.CFB.utils.cfb_del(archive, `/${part}`));
     SheetJS.CFB.utils.cfb_add(archive, part, Buffer.from(
       '<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">'
-      + '<dimension ref="B1:B3"/><sheetData>'
+      + '<dimension ref="B1:B6"/><sheetData>'
       + '<row r="1"><c r="A1"><f>1+1</f><v>2</v></c><c r="B1"><f>2+2</f><v>4</v></c></row>'
       + '<row r="2"><c r="A2" t="e"><v>#N/A</v></c><c r="B2" t="e"><v>#DIV/0!</v></c></row>'
       + '<row r="3"><c r="A3" t="s"><v>0</v></c><c r="B3" t="s"><v>1</v></c></row>'
+      + '<row r="4"><c r="A4"><f t="array" ref="A4:A5">3+3</f><v>6</v></c>'
+      + '<c r="B4"><f t="array" ref="B4:B5">4+4</f><v>8</v></c></row>'
+      + '<row r="5"><c r="A5"><v>7</v></c><c r="B5"><v>9</v></c></row>'
+      + '<row r="6"><c r="A6" t="d"><v>2020-01-01T00:00:00Z</v></c>'
+      + '<c r="B6" t="d"><v>2020-01-02T00:00:00Z</v></c></row>'
       + '</sheetData></worksheet>',
     ));
     const input = Uint8Array.from(SheetJS.CFB.write(archive, { type: 'array', fileType: 'zip' }));
@@ -35,18 +40,28 @@ try {
       { t: 'n', v: 4, f: '2+2', w: '4' },
       { t: 'e', v: 7, w: '#DIV/0!' },
       { t: 's', v: 'after', h: 'after', r: '<t>after</t>', w: 'after' },
+      { t: 'n', v: 8, f: '4+4', F: 'B4:B5', w: '8' },
+      { t: 'n', v: 9, F: 'B4:B5', w: '9' },
+      { t: 'n', v: 43832, w: '43832' },
     ];
 
     for (const dense of [false, true]) {
       const loaded = SheetJS.read(input, { type: 'array', dense });
       const sheet = loaded.Sheets.Projection;
-      assert.equal(sheet['!ref'], 'B1:B3');
+      assert.equal(sheet['!ref'], 'B1:B6');
       for (const [row, cell] of expected.entries()) {
         const cells = dense ? sheet['!data'][row] : sheet;
         assert.equal(Object.hasOwn(cells, dense ? 0 : `A${row + 1}`), false);
         assert.deepEqual(cells[dense ? 1 : `B${row + 1}`], cell);
       }
       assert.deepEqual(new Uint8Array(SheetJS.write(loaded, writeOptions)), input);
+
+      const dated = SheetJS.read(input, { type: 'array', dense, cellDates: true });
+      const datedSheet = dated.Sheets.Projection;
+      const date = dense ? datedSheet['!data'][5][1] : datedSheet.B6;
+      assert.equal(date.t, 'd');
+      assert.deepEqual(date.v, new Date('2020-01-02T00:00:00Z'));
+      assert.deepEqual(new Uint8Array(SheetJS.write(dated, writeOptions)), input);
     }
   }
 
