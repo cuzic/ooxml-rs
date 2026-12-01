@@ -13,6 +13,43 @@ const directory = fs.mkdtempSync(join(tmpdir(), 'ooxml-xlsx-test-'));
 try {
   const { XlsbSharedStrings, XlsxDocument, XlsxRowStream, XlsxZipReader, XlsxZipStream, encode_xlsx_row } = await import(new URL('../wasm/ooxml_xlsx_wasm.js',
     import.meta.resolve('@ooxml-rs/xlsx/exceljs')));
+
+  // Stored cells outside !ref still occupy slots in the formula, error, and shared string projections.
+  {
+    const writeOptions = { bookType: 'xlsx', type: 'array' };
+    const strings = SheetJS.utils.aoa_to_sheet([['before', 'after']]);
+    const base = SheetJS.write(SheetJS.utils.book_new(strings, 'Projection'), { ...writeOptions, bookSST: true });
+    const archive = SheetJS.CFB.read(new Uint8Array(base), { type: 'array' });
+    const part = 'xl/worksheets/sheet1.xml';
+    assert.ok(SheetJS.CFB.utils.cfb_del(archive, `/${part}`));
+    SheetJS.CFB.utils.cfb_add(archive, part, Buffer.from(
+      '<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">'
+      + '<dimension ref="B1:B3"/><sheetData>'
+      + '<row r="1"><c r="A1"><f>1+1</f><v>2</v></c><c r="B1"><f>2+2</f><v>4</v></c></row>'
+      + '<row r="2"><c r="A2" t="e"><v>#N/A</v></c><c r="B2" t="e"><v>#DIV/0!</v></c></row>'
+      + '<row r="3"><c r="A3" t="s"><v>0</v></c><c r="B3" t="s"><v>1</v></c></row>'
+      + '</sheetData></worksheet>',
+    ));
+    const input = Uint8Array.from(SheetJS.CFB.write(archive, { type: 'array', fileType: 'zip' }));
+    const expected = [
+      { t: 'n', v: 4, f: '2+2', w: '4' },
+      { t: 'e', v: 7, w: '#DIV/0!' },
+      { t: 's', v: 'after', h: 'after', r: '<t>after</t>', w: 'after' },
+    ];
+
+    for (const dense of [false, true]) {
+      const loaded = SheetJS.read(input, { type: 'array', dense });
+      const sheet = loaded.Sheets.Projection;
+      assert.equal(sheet['!ref'], 'B1:B3');
+      for (const [row, cell] of expected.entries()) {
+        const cells = dense ? sheet['!data'][row] : sheet;
+        assert.equal(Object.hasOwn(cells, dense ? 0 : `A${row + 1}`), false);
+        assert.deepEqual(cells[dense ? 1 : `B${row + 1}`], cell);
+      }
+      assert.deepEqual(new Uint8Array(SheetJS.write(loaded, writeOptions)), input);
+    }
+  }
+
   const rowLifecycleBook = new Workbook();
   const rowLifecycleSheet = rowLifecycleBook.addWorksheet('Row lifecycle');
   const destroyedRow = rowLifecycleSheet.getRow(1);
