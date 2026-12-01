@@ -65,7 +65,9 @@ pub use core_props::{encode_document_properties, package_document_properties};
 mod edit;
 mod dynamic;
 mod error;
-mod escape;
+/// ST_Xstring escapes (test hook for chart cache assertions; not API).
+#[doc(hidden)]
+pub mod escape;
 mod formula;
 mod graph;
 mod condfmt;
@@ -74,6 +76,8 @@ mod images;
 mod comments;
 pub use comments::{Comment, Note, NoteBox, NoteEditAs, NoteSource, Person, PersonId};
 pub use images::{Anchor, CellImage, EditAs, Image, ImageInfo, ImageMedia, Marker, Size};
+mod charts;
+pub use charts::{Chart, ChartMarker, ChartType, DataLabels, LegendPosition, Series, Stacking};
 mod index;
 mod journal;
 mod layout;

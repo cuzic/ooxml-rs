@@ -634,5 +634,65 @@
     "xml": [
       ["xl/worksheets/sheet1.xml", ".//x:c[@r='C1'][@cm='1']/x:f[@t='array'][@ref='C1']", 1]
     ]
+  },
+  "xlsx/44-p5e1-chart-column.xlsx": {"sheets": {"Sheet1": {"A1": "Cat", "B1": "Values", "A2": "a", "B2": 10.0, "B4": 30.0, "D4": 3.0}},
+    "pdf_text": ["Column sales"],
+    "xml": [
+      ["xl/charts/chart1.xml", ".//{http://schemas.openxmlformats.org/drawingml/2006/chart}barChart", 1],
+      ["xl/charts/chart1.xml", ".//{http://schemas.openxmlformats.org/drawingml/2006/chart}barDir[@val='col']", 1],
+      ["xl/charts/chart1.xml", ".//{http://schemas.openxmlformats.org/drawingml/2006/chart}f[.='Sheet1!$B$2:$B$4']", 1],
+      ["xl/charts/chart1.xml", ".//{http://schemas.openxmlformats.org/drawingml/2006/chart}ptCount[@val='3']", 2],
+      ["xl/charts/chart1.xml", ".//{http://schemas.openxmlformats.org/drawingml/2006/chart}numCache/{http://schemas.openxmlformats.org/drawingml/2006/chart}pt/{http://schemas.openxmlformats.org/drawingml/2006/chart}v[.='10']", 1]
+    ]
+  },
+  "xlsx/45-p5e1-chart-bar.xlsx": {"sheets": {"Sheet1": {"A1": "Cat", "B1": "Values", "A2": "a", "B2": 10.0, "B4": 30.0, "D4": 3.0}},
+    "pdf_text": ["Bar sales"],
+    "xml": [
+      ["xl/charts/chart1.xml", ".//{http://schemas.openxmlformats.org/drawingml/2006/chart}barChart", 1],
+      ["xl/charts/chart1.xml", ".//{http://schemas.openxmlformats.org/drawingml/2006/chart}barDir[@val='bar']", 1],
+      ["xl/charts/chart1.xml", ".//{http://schemas.openxmlformats.org/drawingml/2006/chart}f[.='Sheet1!$B$2:$B$4']", 1],
+      ["xl/charts/chart1.xml", ".//{http://schemas.openxmlformats.org/drawingml/2006/chart}ptCount[@val='3']", 2],
+      ["xl/charts/chart1.xml", ".//{http://schemas.openxmlformats.org/drawingml/2006/chart}numCache/{http://schemas.openxmlformats.org/drawingml/2006/chart}pt/{http://schemas.openxmlformats.org/drawingml/2006/chart}v[.='20']", 1]
+    ]
+  },
+  "xlsx/46-p5e1-chart-line.xlsx": {"sheets": {"Sheet1": {"A1": "Cat", "B1": "Values", "A2": "a", "B2": 10.0, "B4": 30.0, "D4": 3.0}},
+    "pdf_text": ["Line sales"],
+    "xml": [
+      ["xl/charts/chart1.xml", ".//{http://schemas.openxmlformats.org/drawingml/2006/chart}lineChart", 1],
+      ["xl/charts/chart1.xml", ".//{http://schemas.openxmlformats.org/drawingml/2006/chart}symbol[@val='circle']", 1],
+      ["xl/charts/chart1.xml", ".//{http://schemas.openxmlformats.org/drawingml/2006/chart}showVal", 1],
+      ["xl/charts/chart1.xml", ".//{http://schemas.openxmlformats.org/drawingml/2006/chart}f[.='Sheet1!$B$2:$B$4']", 1],
+      ["xl/charts/chart1.xml", ".//{http://schemas.openxmlformats.org/drawingml/2006/chart}ptCount[@val='3']", 2]
+    ]
+  },
+  "xlsx/47-p5e1-chart-pie.xlsx": {"sheets": {"Sheet1": {"A1": "Cat", "B1": "Values", "A2": "a", "B2": 10.0, "B4": 30.0, "D4": 3.0}},
+    "pdf_text": ["Pie share"],
+    "xml": [
+      ["xl/charts/chart1.xml", ".//{http://schemas.openxmlformats.org/drawingml/2006/chart}pieChart", 1],
+      ["xl/charts/chart1.xml", ".//{http://schemas.openxmlformats.org/drawingml/2006/chart}showPercent", 1],
+      ["xl/charts/chart1.xml", ".//{http://schemas.openxmlformats.org/drawingml/2006/chart}f[.='Sheet1!$B$2:$B$4']", 1],
+      ["xl/charts/chart1.xml", ".//{http://schemas.openxmlformats.org/drawingml/2006/chart}ptCount[@val='3']", 2],
+      ["xl/charts/chart1.xml", ".//{http://schemas.openxmlformats.org/drawingml/2006/chart}strCache/{http://schemas.openxmlformats.org/drawingml/2006/chart}pt/{http://schemas.openxmlformats.org/drawingml/2006/chart}v[.='a']", 1]
+    ]
+  },
+  "xlsx/48-p5e1-chart-scatter.xlsx": {"sheets": {"Sheet1": {"A1": "Cat", "B1": "Values", "A2": "a", "B2": 10.0, "B4": 30.0, "D4": 3.0}},
+    "pdf_text": ["Scatter"],
+    "xml": [
+      ["xl/charts/chart1.xml", ".//{http://schemas.openxmlformats.org/drawingml/2006/chart}scatterChart", 1],
+      ["xl/charts/chart1.xml", ".//{http://schemas.openxmlformats.org/drawingml/2006/chart}xVal/{http://schemas.openxmlformats.org/drawingml/2006/chart}numRef", 1],
+      ["xl/charts/chart1.xml", ".//{http://schemas.openxmlformats.org/drawingml/2006/chart}f[.='Sheet1!$D$2:$D$4']", 1],
+      ["xl/charts/chart1.xml", ".//{http://schemas.openxmlformats.org/drawingml/2006/chart}f[.='Sheet1!$B$2:$B$4']", 1],
+      ["xl/charts/chart1.xml", ".//{http://schemas.openxmlformats.org/drawingml/2006/chart}ptCount[@val='3']", 2]
+    ]
+  },
+  "xlsx/49-p5e1-chart-area.xlsx": {"sheets": {"Sheet1": {"A1": "Cat", "B1": "Values", "A2": "a", "B2": 10.0, "B4": 30.0, "D4": 3.0}},
+    "pdf_text": ["Area growth"],
+    "xml": [
+      ["xl/charts/chart1.xml", ".//{http://schemas.openxmlformats.org/drawingml/2006/chart}areaChart", 1],
+      ["xl/charts/chart1.xml", ".//{http://schemas.openxmlformats.org/drawingml/2006/chart}f[.='Sheet1!$C$2:$C$4']", 1],
+      ["xl/charts/chart1.xml", ".//{http://schemas.openxmlformats.org/drawingml/2006/chart}ptCount[@val='3']", 3],
+      ["xl/charts/chart1.xml", ".//{http://schemas.openxmlformats.org/drawingml/2006/chart}ptCount[@val='1']", 2],
+      ["xl/charts/chart1.xml", ".//{http://schemas.openxmlformats.org/drawingml/2006/chart}numCache/{http://schemas.openxmlformats.org/drawingml/2006/chart}pt/{http://schemas.openxmlformats.org/drawingml/2006/chart}v[.='30']", 1]
+    ]
   }
 }

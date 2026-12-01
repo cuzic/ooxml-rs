@@ -48,40 +48,8 @@ impl Position {
         svg: Option<&str>,
         hyperlink: Option<&str>,
     ) -> String {
-        let (tag, behavior) = match self.anchor {
-            Anchor::OneCell { .. } => ("oneCellAnchor", ""),
-            Anchor::TwoCell { edit_as, .. } => (
-                "twoCellAnchor",
-                match edit_as {
-                    EditAs::OneCell => " editAs=\"oneCell\"",
-                    EditAs::TwoCell => " editAs=\"twoCell\"",
-                    EditAs::Absolute => " editAs=\"absolute\"",
-                },
-            ),
-            Anchor::Absolute { .. } => ("absoluteAnchor", ""),
-            Anchor::Unresolved => unreachable!("validated anchor"),
-        };
-        let mut xml =
-            format!("<xdr:{tag} xmlns:xdr=\"{XDR}\" xmlns:a=\"{A}\" xmlns:r=\"{R}\"{behavior}>");
+        let (mut xml, tag) = anchor_open(&self.anchor, self.extent);
         let (cx, cy) = self.extent;
-        match self.anchor {
-            Anchor::OneCell { from, .. } => {
-                write_marker(&mut xml, "from", from);
-                write!(xml, "<xdr:ext cx=\"{cx}\" cy=\"{cy}\"/>").unwrap();
-            }
-            Anchor::TwoCell { from, to, .. } => {
-                write_marker(&mut xml, "from", from);
-                write_marker(&mut xml, "to", to);
-            }
-            Anchor::Absolute { x, y, .. } => {
-                write!(
-                    xml,
-                    "<xdr:pos x=\"{x}\" y=\"{y}\"/><xdr:ext cx=\"{cx}\" cy=\"{cy}\"/>"
-                )
-                .unwrap();
-            }
-            Anchor::Unresolved => unreachable!("validated anchor"),
-        }
         write!(xml, "<xdr:pic><xdr:nvPicPr><xdr:cNvPr id=\"{id}\"").unwrap();
         if let Some(name) = &image.name {
             write_xstring_attribute(&mut xml, "name", name);
@@ -128,13 +96,54 @@ fn write_xstring_attribute(xml: &mut String, name: &str, value: &str) {
     write!(xml, " {name}=\"{escaped}\"").unwrap();
 }
 
+/// The anchor opening tag (with its namespace declarations) and the
+/// coordinate children, shared by pictures and chart frames. Returns the
+/// XML and the tag name for the closing tag. The anchor must be validated.
+pub(crate) fn anchor_open(anchor: &Anchor, extent: (u64, u64)) -> (String, &'static str) {
+    let (tag, behavior) = match anchor {
+        Anchor::OneCell { .. } => ("oneCellAnchor", ""),
+        Anchor::TwoCell { edit_as, .. } => (
+            "twoCellAnchor",
+            match edit_as {
+                EditAs::OneCell => " editAs=\"oneCell\"",
+                EditAs::TwoCell => " editAs=\"twoCell\"",
+                EditAs::Absolute => " editAs=\"absolute\"",
+            },
+        ),
+        Anchor::Absolute { .. } => ("absoluteAnchor", ""),
+        Anchor::Unresolved => unreachable!("validated anchor"),
+    };
+    let mut xml =
+        format!("<xdr:{tag} xmlns:xdr=\"{XDR}\" xmlns:a=\"{A}\" xmlns:r=\"{R}\"{behavior}>");
+    let (cx, cy) = extent;
+    match anchor {
+        Anchor::OneCell { from, .. } => {
+            write_marker(&mut xml, "from", *from);
+            write!(xml, "<xdr:ext cx=\"{cx}\" cy=\"{cy}\"/>").unwrap();
+        }
+        Anchor::TwoCell { from, to, .. } => {
+            write_marker(&mut xml, "from", *from);
+            write_marker(&mut xml, "to", *to);
+        }
+        Anchor::Absolute { x, y, .. } => {
+            write!(
+                xml,
+                "<xdr:pos x=\"{x}\" y=\"{y}\"/><xdr:ext cx=\"{cx}\" cy=\"{cy}\"/>"
+            )
+            .unwrap();
+        }
+        Anchor::Unresolved => unreachable!("validated anchor"),
+    }
+    (xml, tag)
+}
+
 fn write_marker(xml: &mut String, tag: &str, marker: Marker) {
     let Marker { cell, x, y } = marker;
     let CellIndex { row, col } = cell;
     write!(xml, "<xdr:{tag}><xdr:col>{col}</xdr:col><xdr:colOff>{x}</xdr:colOff><xdr:row>{row}</xdr:row><xdr:rowOff>{y}</xdr:rowOff></xdr:{tag}>").unwrap();
 }
 
-pub(super) fn append(doc: Option<&XmlDocument>, anchor: &str) -> String {
+pub(crate) fn append(doc: Option<&XmlDocument>, anchor: &str) -> String {
     let Some(doc) = doc else {
         return format!("<xdr:wsDr xmlns:xdr=\"{XDR}\">{anchor}</xdr:wsDr>");
     };

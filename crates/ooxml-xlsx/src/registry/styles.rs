@@ -25,7 +25,7 @@ use ooxml_core::{ChildOf, ElementSpec, LensMut, QName, RawNode, XmlDocument};
 use ooxml_schema::sml;
 
 use super::format::{Alignment, BUILTIN, Border, Color, DxfFormat, Fill, Font, Format, NumFormat, Protection, Side, Underline, is_date_format};
-use super::{Table, limit, render};
+use super::{Table, census_sheet_parts, limit, render};
 use crate::error::{Error, Result};
 use crate::workbook::Workbook;
 
@@ -188,6 +188,25 @@ pub(crate) struct BaseStyleCounts {
     pub(crate) cell_xfs: u32,
     /// The first `numFmtId` a session may create.
     pub(crate) first_session_numfmt: u32,
+    /// Entries in `numFmts` at open (0 when the table is absent).
+    pub(crate) numfmts: u32,
+    /// Entries in `dxfs` at open. `dxfs` are never compacted; a session
+    /// append there vetoes the Base-node return.
+    pub(crate) dxfs: u32,
+    /// Bit per table in [`BASE_TABLES`] order: the Base had the element.
+    pub(crate) exists: u8,
+    /// Bit per table: the Base's element had `@count`.
+    pub(crate) has_count: u8,
+    /// Bit per table: the Base's `@count` (when present) equaled its item
+    /// count. Absent counts as accurate; unparsable as inaccurate.
+    pub(crate) count_accurate: u8,
+}
+
+/// The compacted tables in [`BaseStyleCounts`] bit order.
+const BASE_TABLES: [Which; 5] = [Which::NumFmts, Which::Fonts, Which::Fills, Which::Borders, Which::CellXfs];
+
+fn base_bit(w: Which) -> u8 {
+    1 << BASE_TABLES.iter().position(|&t| t == w).expect("compacted table")
 }
 
 /// A font, fill or border of an `xf`: the file's own entry by index, or a
@@ -1231,13 +1250,65 @@ impl Workbook {
     /// stale count would read them back as `Session` values. The Journal keeps
     /// the counts together with its Base.
     pub(crate) fn base_style_counts(&mut self) -> Result<BaseStyleCounts> {
-        let st = self.styles()?;
+        let (fonts, fills, borders, cell_xfs, numfmts, dxfs, first_session_numfmt, exists_set, count_set, part) = {
+            let st = self.styles()?;
+            (
+                st.table(Which::Fonts).count,
+                st.table(Which::Fills).count,
+                st.table(Which::Borders).count,
+                st.table(Which::CellXfs).count,
+                st.table(Which::NumFmts).count,
+                st.table(Which::Dxfs).count,
+                st.next_numfmt,
+                st.exists.clone(),
+                st.count_attr.clone(),
+                st.part.clone(),
+            )
+        };
+        // The `@count` values the file has now (an unparsable one counts as
+        // inaccurate, like `sst`'s `uniqueCount`).
+        let doc = self.pkg.xml_part(&part)?;
+        let root = doc.root();
+        let mut exists = 0u8;
+        let mut has_count = 0u8;
+        let mut count_accurate = 0u8;
+        for w in BASE_TABLES {
+            let bit = base_bit(w);
+            let entries = match w {
+                Which::NumFmts => numfmts,
+                Which::Fonts => fonts,
+                Which::Fills => fills,
+                Which::Borders => borders,
+                Which::CellXfs => cell_xfs,
+                Which::Dxfs => unreachable!("not compacted"),
+            };
+            if exists_set.contains(&w) {
+                exists |= bit;
+            }
+            let node = table_node(root, w.name());
+            let has = count_set.contains(&w);
+            if has {
+                has_count |= bit;
+            }
+            let accurate = !has
+                || node.and_then(|n| n.attr(QName::new("", "count"))).is_some_and(|v| {
+                    ooxml_core::value::parse_u32(v) == Some(entries)
+                });
+            if accurate {
+                count_accurate |= bit;
+            }
+        }
         Ok(BaseStyleCounts {
-            fonts: st.table(Which::Fonts).count,
-            fills: st.table(Which::Fills).count,
-            borders: st.table(Which::Borders).count,
-            cell_xfs: st.table(Which::CellXfs).count,
-            first_session_numfmt: st.next_numfmt,
+            fonts,
+            fills,
+            borders,
+            cell_xfs,
+            first_session_numfmt,
+            numfmts,
+            dxfs,
+            exists,
+            has_count,
+            count_accurate,
         })
     }
 
@@ -1317,6 +1388,653 @@ impl Workbook {
             Part::Session(super::read::border_from_node(node("borders", border)?).map_err(|_| unreadable("borders", border))?)
         };
         Ok(XfContent { attrs, num_fmt, font, fill, border, alignment, protection })
+    }
+}
+
+// ------------------------------------------------------------ R4 styles compaction (C4b)
+
+/// One explicit style reference in a sheet: where, and the old `xf` index.
+#[derive(Clone, Copy, Debug)]
+enum StyleRef {
+    Cell { data: usize, row: usize, cell: usize, old: u32 },
+    Row { data: usize, row: usize, old: u32 },
+    Col { cols: usize, col: usize, old: u32 },
+}
+
+/// One table's reorder, fully planned from a read-only snapshot: `items`
+/// maps entry ordinals to child positions, and `survivors` holds the cloned
+/// entries in canonical order. Executing it — removing `items[base_count..]`
+/// in reverse, then appending the survivors at the end of the table's
+/// children, where `main` appends — cannot fail on the live tree, and
+/// leaves Base entries and any text/markup between them untouched.
+struct ReorderPlan {
+    table_pos: usize,
+    items: Vec<usize>,
+    base_count: u32,
+    survivors: Vec<RawNode>,
+}
+
+fn entry_qname(w: Which) -> QName {
+    match w {
+        Which::NumFmts => sml::NumberingFormat::QNAME,
+        Which::Fonts => sml::Font::QNAME,
+        Which::Fills => sml::Fill::QNAME,
+        Which::Borders => sml::Border::QNAME,
+        Which::CellXfs => sml::CellFormat::QNAME,
+        Which::Dxfs => sml::DifferentialFormat::QNAME,
+    }
+}
+
+/// The table's item index among the stylesheet children, with the item
+/// indices of its entry children in order.
+fn table_entries(doc: &XmlDocument, w: Which) -> Option<(usize, Vec<usize>)> {
+    let entry = entry_qname(w);
+    for (ti, t) in doc.root().indexed_elements() {
+        if t.name().ns() == crate::SML_NS && t.name().local() == w.name() {
+            let items: Vec<usize> =
+                t.indexed_elements().filter(|(_, e)| e.is(entry)).map(|(i, _)| i).collect();
+            return Some((ti, items));
+        }
+    }
+    None
+}
+
+fn parse_id(v: Option<&str>) -> u32 {
+    v.and_then(ooxml_core::value::parse_u32).unwrap_or(0)
+}
+
+impl Workbook {
+    /// R4 `styles` compaction (ADR-0024 C4b) on the shadow: drops the session
+    /// `cellXfs`/font/fill/border/custom-`numFmt` items nothing references and
+    /// renumbers the survivors canonically — appended after the Base's items
+    /// in first-reference order — rewriting the `s`/`style` of the sheet
+    /// references and the `xf` ids that use them, and rebuilding the reverse
+    /// lookups, so the shadow keeps the output's numbering after the save.
+    /// Base items keep their numbers and are never dropped, referenced or
+    /// not; only `s` at or above the Base's `cellXfs` count is ever rewritten.
+    /// Entry ordinals are mapped to child positions on every access, so an
+    /// indented Base (whitespace or comments between entries) compacts like
+    /// a packed one. `dxfs` are never compacted (§4.4); their `numFmt` ids
+    /// reserve that namespace except that a survivor may share the id of a
+    /// `dxf` carrying its own code. Each table's `@count` becomes its item
+    /// count, unless the
+    /// Base lacked the attribute (then none is added), mirroring `main`, which
+    /// rewrites `@count` only when it appends. When no session item survives,
+    /// no session `dxf` was appended and every appended table's Base `@count`
+    /// was accurate, the part goes back to its Base node, clean, and
+    /// raw-copies on save.
+    ///
+    /// A structural op resets the registries, so an inactive registry is
+    /// re-activated here: session items cannot survive it. Activation fails
+    /// only on a part no session write could have used (then nothing
+    /// compacts, and the part keeps its bytes). References with an unparsable
+    /// or out-of-range `s` keep their bytes. The element and lens ops below
+    /// cannot fail: paths and indices come from the live tree in this call,
+    /// and attribute values are writer-produced digits.
+    // The Journal's Commit (J1) is the first caller.
+    #[cfg_attr(not(test), expect(dead_code))]
+    pub(crate) fn compact_styles(&mut self, base: &BaseStyleCounts) -> Result<()> {
+        if self.registries.styles.is_none() {
+            match Styles::activate(self) {
+                Ok(reg) => self.registries.styles = Some(reg),
+                Err(_) => {
+                    // No session write could have used this part (any style
+                    // write would have activated it first and hit the same
+                    // error), so when it parses it holds no session item.
+                    return Ok(());
+                }
+            }
+        }
+        let mut reg = self.registries.styles.take().expect("activated");
+        let result = self.compact_styles_inner(base, &mut reg);
+        match &result {
+            Ok(()) => {
+                // The state after the save must equal a fresh activation of
+                // the output (oracles 12, 13): rebuild it. This cannot fail
+                // when the pre-compact activation succeeded: the edits keep
+                // the root, add no `mc:AlternateContent` and write digits.
+                match Styles::activate(self) {
+                    Ok(fresh) => self.registries.styles = Some(fresh),
+                    Err(e) => {
+                        self.registries.styles = Some(reg);
+                        return Err(e);
+                    }
+                }
+            }
+            Err(_) => self.registries.styles = Some(reg),
+        }
+        result
+    }
+
+    fn compact_styles_inner(&mut self, base: &BaseStyleCounts, reg: &mut Styles) -> Result<()> {
+        // Session items only append, and nothing adds `@count` to a table the
+        // Base had without one.
+        debug_assert!(base.fonts <= reg.table(Which::Fonts).count, "the Base cannot hold more fonts");
+        debug_assert!(base.fills <= reg.table(Which::Fills).count, "the Base cannot hold more fills");
+        debug_assert!(base.borders <= reg.table(Which::Borders).count, "the Base cannot hold more borders");
+        debug_assert!(base.cell_xfs <= reg.table(Which::CellXfs).count, "the Base cannot hold more xfs");
+        debug_assert!(base.numfmts <= reg.table(Which::NumFmts).count, "the Base cannot hold more numFmts");
+        debug_assert!(base.dxfs <= reg.table(Which::Dxfs).count, "the Base cannot hold more dxfs");
+        let cur_xfs = reg.table(Which::CellXfs).count;
+        // Referenced session `xf`s in first-reference order, with the sheet
+        // references to rewrite per part. Base items keep their numbers, so
+        // only `s` at or above the Base's count is recorded. Document order
+        // over the sheets in workbook order; within a sheet the `col`s (which
+        // precede `sheetData`) come first, then each row's `s` before its
+        // cells'. `row/@s` counts however `customFormat` reads (R4).
+        let mut order: Vec<u32> = Vec::new();
+        let mut seen: HashSet<u32> = HashSet::new();
+        let mut rewrites: Vec<(String, Vec<StyleRef>)> = Vec::new();
+        for part in census_sheet_parts(self) {
+            let mut refs: Vec<StyleRef> = Vec::new();
+            {
+                let doc = self.pkg.xml_part(&part)?;
+                for (ci, cols) in doc.root().indexed_elements().filter(|(_, e)| e.is(sml::Columns::QNAME)) {
+                    for (ii, col) in cols.indexed_elements().filter(|(_, e)| e.is(sml::Column::QNAME)) {
+                        if let Some(v) = col.attr(sml::Column::ATTR_STYLE).and_then(ooxml_core::value::parse_u32)
+                            && v >= base.cell_xfs
+                            && v < cur_xfs
+                        {
+                            if seen.insert(v) {
+                                order.push(v);
+                            }
+                            refs.push(StyleRef::Col { cols: ci, col: ii, old: v });
+                        }
+                    }
+                }
+                for (di, data) in doc.root().indexed_elements().filter(|(_, d)| d.is(sml::SheetData::QNAME)) {
+                    for (ri, row) in data.indexed_elements().filter(|(_, r)| r.is(sml::Row::QNAME)) {
+                        if let Some(v) = row.attr(sml::Row::ATTR_S).and_then(ooxml_core::value::parse_u32)
+                            && v >= base.cell_xfs
+                            && v < cur_xfs
+                        {
+                            if seen.insert(v) {
+                                order.push(v);
+                            }
+                            refs.push(StyleRef::Row { data: di, row: ri, old: v });
+                        }
+                        for (ii, cell) in row.indexed_elements().filter(|(_, c)| c.is(sml::Cell::QNAME)) {
+                            if let Some(v) = cell.attr(sml::Cell::ATTR_S).and_then(ooxml_core::value::parse_u32)
+                                && v >= base.cell_xfs
+                                && v < cur_xfs
+                            {
+                                if seen.insert(v) {
+                                    order.push(v);
+                                }
+                                refs.push(StyleRef::Cell { data: di, row: ri, cell: ii, old: v });
+                            }
+                        }
+                    }
+                }
+            }
+            if !refs.is_empty() {
+                rewrites.push((part, refs));
+            }
+        }
+        // A missing `s` means `xf` 0. When the Base has no `cellXfs` table,
+        // `xf` 0 is the session's reserved default: dropping it would
+        // renumber a surviving `xf` to 0 and change both the implicit look
+        // and the inherited default (no `cellStyleXfs` reads `xfs[0]`).
+        // Reserved entries pin to the head no matter how they were
+        // referenced: like Base entries they keep their numbers and sit
+        // outside the canonical order; the other survivors follow behind.
+        if base.cell_xfs == 0 && !order.is_empty() && cur_xfs > 0 {
+            order.retain(|&x| x != 0);
+            order.insert(0, 0);
+        }
+        let xf_of = |reg: &Styles, i: u32| -> (u32, u32, u32, u32) {
+            reg.xfs.get(i as usize).cloned().flatten().map_or((0, 0, 0, 0), |x| {
+                (parse_id(x.get("numFmtId")), parse_id(x.get("fontId")), parse_id(x.get("fillId")), parse_id(x.get("borderId")))
+            })
+        };
+        let cur = |reg: &Styles, w: Which| reg.table(w).count;
+        // Session fonts, fills, borders and custom `numFmt`s referenced by a
+        // surviving `xf`, at their first referencing `xf`. Base `xf`s never
+        // reference a session item: a dangling Base reference would have
+        // refused the session's append, so only surviving session `xf`s are
+        // scanned (plus the pinned reserved entries below).
+        let mut font_order: Vec<u32> = Vec::new();
+        let mut fill_order: Vec<u32> = Vec::new();
+        let mut border_order: Vec<u32> = Vec::new();
+        let mut numfmt_order: Vec<u32> = Vec::new();
+        let mut font_seen: HashSet<u32> = HashSet::new();
+        let mut fill_seen: HashSet<u32> = HashSet::new();
+        let mut border_seen: HashSet<u32> = HashSet::new();
+        let mut numfmt_seen: HashSet<u32> = HashSet::new();
+        for &xf in &order {
+            let (num, font, fill, border) = xf_of(reg, xf);
+            if font >= base.fonts && font < cur(reg, Which::Fonts) && font_seen.insert(font) {
+                font_order.push(font);
+            }
+            if fill >= base.fills && fill < cur(reg, Which::Fills) && fill_seen.insert(fill) {
+                fill_order.push(fill);
+            }
+            if border >= base.borders && border < cur(reg, Which::Borders) && border_seen.insert(border) {
+                border_order.push(border);
+            }
+            if num >= base.first_session_numfmt && numfmt_seen.insert(num) {
+                numfmt_order.push(num);
+            }
+        }
+        // Reserved leading entries `main` always creates with the table: font
+        // 0, border 0, fills 0/1. A table that survives keeps them at the
+        // head even when no surviving `xf` names them (a later `main` write
+        // from this output would create them again) — and even when one was
+        // referenced after another survivor.
+        if !order.is_empty() {
+            if base.fonts == 0 && cur(reg, Which::Fonts) > 0 {
+                font_order.retain(|&x| x != 0);
+                font_order.insert(0, 0);
+            }
+            if base.borders == 0 && cur(reg, Which::Borders) > 0 {
+                border_order.retain(|&x| x != 0);
+                border_order.insert(0, 0);
+            }
+            if base.fills < 2 && cur(reg, Which::Fills) > base.fills {
+                for pinned in [1u32, 0] {
+                    if pinned >= base.fills {
+                        fill_order.retain(|&x| x != pinned);
+                        fill_order.insert(0, pinned);
+                    }
+                }
+            }
+        }
+        let numfmts_appended = cur(reg, Which::NumFmts) > base.numfmts;
+        // No surviving session item, no session `dxf`, and every appended
+        // table's Base `@count` accurate: back to the Base node. A stale Base
+        // `@count` on an appended table re-renders repaired instead, as
+        // `main`'s append did. Nothing above mutates, so a refusal here
+        // changes nothing.
+        let no_session_dxf = cur(reg, Which::Dxfs) == base.dxfs;
+        let stale_appended = BASE_TABLES.iter().any(|&w| {
+            let (base_count, bit) = match w {
+                Which::NumFmts => (base.numfmts, base_bit(w)),
+                Which::Fonts => (base.fonts, base_bit(w)),
+                Which::Fills => (base.fills, base_bit(w)),
+                Which::Borders => (base.borders, base_bit(w)),
+                Which::CellXfs => (base.cell_xfs, base_bit(w)),
+                Which::Dxfs => unreachable!("not compacted"),
+            };
+            cur(reg, w) > base_count && base.count_accurate & bit == 0
+        });
+        if order.is_empty()
+            && font_order.is_empty()
+            && fill_order.is_empty()
+            && border_order.is_empty()
+            && numfmt_order.is_empty()
+            && no_session_dxf
+            && !stale_appended
+        {
+            self.pkg.reset_part(&reg.part)?;
+            return Ok(());
+        }
+        // New numbers: session `xf`s, fonts, fills and borders append after
+        // the Base's in canonical order.
+        let mut new_xf: HashMap<u32, u32> = HashMap::with_capacity(order.len());
+        for (pos, &old) in order.iter().enumerate() {
+            new_xf.insert(old, base.cell_xfs + pos as u32);
+        }
+        let mut new_font: HashMap<u32, u32> = HashMap::with_capacity(font_order.len());
+        for (pos, &old) in font_order.iter().enumerate() {
+            new_font.insert(old, base.fonts + pos as u32);
+        }
+        let mut new_fill: HashMap<u32, u32> = HashMap::with_capacity(fill_order.len());
+        for (pos, &old) in fill_order.iter().enumerate() {
+            new_fill.insert(old, base.fills + pos as u32);
+        }
+        let mut new_border: HashMap<u32, u32> = HashMap::with_capacity(border_order.len());
+        for (pos, &old) in border_order.iter().enumerate() {
+            new_border.insert(old, base.borders + pos as u32);
+        }
+        // Custom `numFmt` ids reassign from the session's first id. The
+        // Base's custom ids are always skipped; a `dxf` id is skipped unless
+        // the `dxf` carries the survivor's own code (`dxf` codes are
+        // self-contained but share the namespace, and `dxf_num_fmt` already
+        // reuses a cell `numFmt` id for the same code at write time). The
+        // `dxf`s themselves are never touched.
+        let mut base_reserved: HashSet<u32> = HashSet::new();
+        let mut dxf_codes: HashMap<u32, String> = HashMap::new();
+        let mut dxf_codeless: HashSet<u32> = HashSet::new();
+        let mut numfmt_entries: Vec<(u32, String)> = Vec::new();
+        {
+            let doc = self.pkg.xml_part(&reg.part)?;
+            if let Some(t) = table_node(doc.root(), "numFmts") {
+                for e in t.elements().filter(|e| e.is(sml::NumberingFormat::QNAME)) {
+                    if let (Some(id), Some(code)) =
+                        (e.attr(QName::new("", "numFmtId")).and_then(ooxml_core::value::parse_u32), e.attr(QName::new("", "formatCode")))
+                    {
+                        numfmt_entries.push((id, code.to_owned()));
+                    }
+                }
+            }
+            for (i, (id, _)) in numfmt_entries.iter().enumerate() {
+                if (i as u32) < base.numfmts {
+                    base_reserved.insert(*id);
+                }
+            }
+            if let Some(t) = table_node(doc.root(), "dxfs") {
+                for dxf in t.elements().filter(|e| e.is(sml::DifferentialFormat::QNAME)) {
+                    let Some(n) = dxf.elements().find(|e| e.is(sml::NumberingFormat::QNAME)) else { continue };
+                    let Some(id) = n.attr(QName::new("", "numFmtId")).and_then(ooxml_core::value::parse_u32) else { continue };
+                    match n.attr(QName::new("", "formatCode")) {
+                        Some(code) => {
+                            dxf_codes.entry(id).or_insert_with(|| code.to_owned());
+                        }
+                        None => {
+                            dxf_codeless.insert(id);
+                        }
+                    }
+                }
+            }
+        }
+        // Every survivor must exist in the table; checked before any mutation.
+        for &old in &numfmt_order {
+            if !numfmt_entries.iter().any(|(id, _)| *id == old) {
+                return Err(Error::Malformed(format!("{}: `numFmtId {old}` is gone", reg.part)));
+            }
+        }
+        let numfmt_code: HashMap<u32, String> = numfmt_entries.into_iter().collect();
+        let mut new_numfmt: HashMap<u32, u32> = HashMap::with_capacity(numfmt_order.len());
+        let mut assigned: HashSet<u32> = HashSet::new();
+        let mut next_id = base.first_session_numfmt;
+        for &old in &numfmt_order {
+            let code = numfmt_code.get(&old);
+            while base_reserved.contains(&next_id)
+                || dxf_codeless.contains(&next_id)
+                || assigned.contains(&next_id)
+                || dxf_codes.get(&next_id).is_some_and(|d| Some(d) != code)
+            {
+                next_id = next_id.checked_add(1).ok_or(Error::NumFmtIdExhausted)?;
+            }
+            if next_id > 65_535 {
+                return Err(Error::NumFmtIdExhausted);
+            }
+            assigned.insert(next_id);
+            new_numfmt.insert(old, next_id);
+            next_id = next_id.saturating_add(1);
+        }
+        // Drop the unreferenced session entries and put the survivors in
+        // canonical order, unless they already are. Tables `main` could not
+        // have appended to (an `mc:AlternateContent` child, or not
+        // index-stable) hold no session item and are left alone.
+        //
+        // Entry ordinals are mapped to child positions through `items` on
+        // every access: with whitespace or comment children (an indented
+        // Base) the two differ, and Base entries must keep their numbers
+        // and bytes. All fallible lookups run before the first mutation
+        // (two phases), so `Err` leaves the tree unchanged.
+        let part = reg.part.clone();
+        let mut plans: Vec<(Which, ReorderPlan)> = Vec::new();
+        for (w, base_count, survivors) in [
+            (Which::Fonts, base.fonts, &font_order),
+            (Which::Fills, base.fills, &fill_order),
+            (Which::Borders, base.borders, &border_order),
+            (Which::CellXfs, base.cell_xfs, &order),
+        ] {
+            let t = reg.table(w);
+            if t.has_ac || !t.stable {
+                debug_assert_eq!(cur(reg, w), base_count, "{} holds no session item", w.name());
+                continue;
+            }
+            if cur(reg, w) == base_count {
+                debug_assert!(survivors.is_empty(), "{} holds no session item", w.name());
+                continue;
+            }
+            let doc = self.pkg.xml_part(&part)?;
+            let (table_pos, items) =
+                table_entries(doc, w).ok_or_else(|| Error::Malformed(format!("{part}: `{}` is gone", w.name())))?;
+            // `<=`: equal through the public API (append-only); fewer only
+            // when the tree was edited behind the registry's back, which the
+            // lookups below report as `Err` before any mutation.
+            debug_assert!(items.len() <= cur(reg, w) as usize, "at most one entry per {}", w.name());
+            let canonical = items.len() == base_count as usize + survivors.len()
+                && survivors.iter().enumerate().all(|(pos, &old)| old == base_count + pos as u32);
+            if canonical {
+                continue;
+            }
+            let table = doc.root().children()[table_pos]
+                .as_element()
+                .ok_or_else(|| Error::Malformed(format!("{part}: `{}` is gone", w.name())))?;
+            let mut nodes = Vec::with_capacity(survivors.len());
+            for &old in survivors.iter() {
+                let node = items
+                    .get(old as usize)
+                    .and_then(|&i| table.children()[i].as_element().cloned())
+                    .ok_or_else(|| Error::Malformed(format!("{part}: `{}[{old}]` is gone", w.name())))?;
+                nodes.push(node);
+            }
+            plans.push((w, ReorderPlan { table_pos, items, base_count, survivors: nodes }));
+        }
+        // The `numFmts` table: survivors by old id, then new ids.
+        if numfmts_appended || !numfmt_order.is_empty() {
+            let t = reg.table(Which::NumFmts);
+            if !t.has_ac && t.stable {
+                let doc = self.pkg.xml_part(&part)?;
+                let (table_pos, items) = table_entries(doc, Which::NumFmts)
+                    .ok_or_else(|| Error::Malformed(format!("{part}: `numFmts` is gone")))?;
+                let table = doc.root().children()[table_pos]
+                    .as_element()
+                    .ok_or_else(|| Error::Malformed(format!("{part}: `numFmts` is gone")))?;
+                // Old ids in table order.
+                let old_ids: Vec<Option<u32>> = items
+                    .iter()
+                    .map(|&i| {
+                        table.children()[i]
+                            .as_element()
+                            .and_then(|n| n.attr(QName::new("", "numFmtId")))
+                            .and_then(ooxml_core::value::parse_u32)
+                    })
+                    .collect();
+                let session_ids: Vec<u32> =
+                    old_ids.iter().skip(base.numfmts as usize).filter_map(|&id| id).collect();
+                let canonical = session_ids.len() == numfmt_order.len()
+                    && session_ids == numfmt_order
+                    && numfmt_order.iter().all(|old| new_numfmt.get(old) == Some(old));
+                if !canonical {
+                    let mut nodes = Vec::with_capacity(numfmt_order.len());
+                    for &old in numfmt_order.iter() {
+                        let node = old_ids
+                            .iter()
+                            .position(|&id| id == Some(old))
+                            .and_then(|pos| items.get(pos))
+                            .and_then(|&i| table.children()[i].as_element().cloned())
+                            .ok_or_else(|| Error::Malformed(format!("{part}: `numFmtId {old}` is gone")))?;
+                        nodes.push(node);
+                    }
+                    plans.push((
+                        Which::NumFmts,
+                        ReorderPlan { table_pos, items, base_count: base.numfmts, survivors: nodes },
+                    ));
+                }
+            }
+        }
+        // Execute the reorders. Removals run in reverse so earlier child
+        // positions stay valid; the survivors append at the end of the
+        // table's children — where `main` appends, past any trailing
+        // whitespace or comments — so reorder histories agree byte-for-byte
+        // with canonical ones (whose session entries already trail, by
+        // append-only). No text is added or removed, and Base entries keep
+        // their positions and bytes. Positions come from the live tree, so
+        // the element ops below cannot fail.
+        for (w, plan) in plans {
+            let ReorderPlan { table_pos, items, base_count, survivors } = plan;
+            let doc = self.pkg.xml_part_mut(&part)?;
+            for &i in items[base_count as usize..].iter().rev() {
+                doc.remove_element_at(&[table_pos, i], |_, _| false)
+                    .ok_or_else(|| Error::Malformed(format!("{part}: `{}[{i}]` is gone", w.name())))?;
+            }
+            let start = doc
+                .root()
+                .children()[table_pos]
+                .as_element()
+                .map(|t| t.children().len())
+                .ok_or_else(|| Error::Malformed(format!("{part}: `{}` is gone", w.name())))?;
+            for (k, node) in survivors.into_iter().enumerate() {
+                if !doc.insert_element_at(&[table_pos], start + k, node) {
+                    return Err(Error::Malformed(format!("{part}: cannot insert `{}` survivor", w.name())));
+                }
+            }
+        }
+        // New ids on the `numFmt` survivors (skip identical values), each at
+        // its child position from a fresh entry map.
+        if !numfmt_order.is_empty() {
+            let t = reg.table(Which::NumFmts);
+            if !t.has_ac && t.stable {
+                for (pos, &old) in numfmt_order.iter().enumerate() {
+                    let new = new_numfmt[&old];
+                    if new == old {
+                        continue;
+                    }
+                    let (table_pos, at) = {
+                        let doc = self.pkg.xml_part(&part)?;
+                        let (table_pos, items) = table_entries(doc, Which::NumFmts)
+                            .ok_or_else(|| Error::Malformed(format!("{part}: `numFmts` is gone")))?;
+                        let at = items
+                            .get(base.numfmts as usize + pos)
+                            .copied()
+                            .ok_or_else(|| Error::Malformed(format!("{part}: `numFmt` survivor {pos} is gone")))?;
+                        (table_pos, at)
+                    };
+                    let doc = self.pkg.xml_part_mut(&part)?;
+                    let mut n = doc.lens_mut_at::<sml::NumberingFormat>(&[table_pos, at])?;
+                    n.set_attr(QName::new("", "numFmtId"), new.format_into(&mut core::fmt::NumBuffer::new()))?;
+                }
+            }
+        }
+        // Rewrite the survivors' `xf` ids (skip identical values), each at
+        // its child position from a fresh entry map.
+        if !order.is_empty() {
+            let (table_pos, items) = {
+                let doc = self.pkg.xml_part(&part)?;
+                table_entries(doc, Which::CellXfs).ok_or_else(|| Error::Malformed(format!("{part}: `cellXfs` is gone")))?
+            };
+            for (pos, &old) in order.iter().enumerate() {
+                let (num, font, fill, border) = xf_of(reg, old);
+                let want = [
+                    ("numFmtId", num, new_numfmt.get(&num).copied().unwrap_or(num)),
+                    ("fontId", font, new_font.get(&font).copied().unwrap_or(font)),
+                    ("fillId", fill, new_fill.get(&fill).copied().unwrap_or(fill)),
+                    ("borderId", border, new_border.get(&border).copied().unwrap_or(border)),
+                ];
+                if want.iter().all(|(_, o, n)| o == n) {
+                    continue;
+                }
+                let at = items
+                    .get(base.cell_xfs as usize + pos)
+                    .copied()
+                    .ok_or_else(|| Error::Malformed(format!("{part}: `cellXfs` survivor {pos} is gone")))?;
+                let doc = self.pkg.xml_part_mut(&part)?;
+                let mut xf = doc.lens_mut_at::<sml::CellFormat>(&[table_pos, at])?;
+                for (k, o, n) in want {
+                    if o != n {
+                        xf.set_attr(QName::new("", k), n.format_into(&mut core::fmt::NumBuffer::new()))?;
+                    }
+                }
+            }
+        }
+        // Rewrite the sheets' `s`/`style` (skip identical values; untouched
+        // sheets stay clean).
+        for (part, refs) in &rewrites {
+            let changes: Vec<(StyleRef, u32)> = refs
+                .iter()
+                .filter_map(|r| {
+                    let old = match *r {
+                        StyleRef::Cell { old, .. } | StyleRef::Row { old, .. } | StyleRef::Col { old, .. } => old,
+                    };
+                    new_xf.get(&old).copied().filter(|&new| new != old).map(|new| (*r, new))
+                })
+                .collect();
+            if changes.is_empty() {
+                continue;
+            }
+            let doc = self.pkg.xml_part_mut(part)?;
+            for (r, new) in changes {
+                let text = new.format_into(&mut core::fmt::NumBuffer::new()).to_owned();
+                match r {
+                    StyleRef::Cell { data, row, cell, .. } => {
+                        doc.lens_mut_at::<sml::Cell>(&[data, row, cell])?.set_attr(sml::Cell::ATTR_S, &text)?;
+                    }
+                    StyleRef::Row { data, row, .. } => {
+                        doc.lens_mut_at::<sml::Row>(&[data, row])?.set_attr(sml::Row::ATTR_S, &text)?;
+                    }
+                    StyleRef::Col { cols, col, .. } => {
+                        doc.lens_mut_at::<sml::Column>(&[cols, col])?.set_attr(sml::Column::ATTR_STYLE, &text)?;
+                    }
+                }
+            }
+        }
+        // Counts: the item count, but only for tables the session appended
+        // to — and only when the Base had `@count`, or the table is new with
+        // survivors (as `main` writes it). A new table left empty goes away.
+        let new_counts = [
+            (Which::NumFmts, base.numfmts + numfmt_order.len() as u32),
+            (Which::Fonts, base.fonts + font_order.len() as u32),
+            (Which::Fills, base.fills + fill_order.len() as u32),
+            (Which::Borders, base.borders + border_order.len() as u32),
+            (Which::CellXfs, base.cell_xfs + order.len() as u32),
+        ];
+        let mut drop_tables: Vec<usize> = Vec::new();
+        for (w, new_count) in new_counts {
+            let base_count = match w {
+                Which::NumFmts => base.numfmts,
+                Which::Fonts => base.fonts,
+                Which::Fills => base.fills,
+                Which::Borders => base.borders,
+                Which::CellXfs => base.cell_xfs,
+                Which::Dxfs => unreachable!("not compacted"),
+            };
+            if cur(reg, w) == base_count {
+                continue;
+            }
+            let bit = base_bit(w);
+            let base_exists = base.exists & bit != 0;
+            if !base_exists && new_count == 0 {
+                if let Some((table_pos, _)) = table_entries(self.pkg.xml_part(&part)?, w) {
+                    drop_tables.push(table_pos);
+                }
+                continue;
+            }
+            if new_count == cur(reg, w) {
+                continue;
+            }
+            if base_exists && base.has_count & bit == 0 {
+                continue;
+            }
+            let (table_pos, current) = {
+                let doc = self.pkg.xml_part(&part)?;
+                let (table_pos, _) = table_entries(doc, w).ok_or_else(|| Error::Malformed(format!("{part}: `{}` is gone", w.name())))?;
+                let cur_attr = doc.root().children()[table_pos]
+                    .as_element()
+                    .and_then(|n| n.attr(QName::new("", "count")))
+                    .map(str::to_owned);
+                (table_pos, cur_attr)
+            };
+            let want = new_count.to_string();
+            if current.as_deref() == Some(want.as_str()) {
+                continue;
+            }
+            let doc = self.pkg.xml_part_mut(&part)?;
+            macro_rules! set_count {
+                ($t:ty) => {{
+                    doc.lens_mut_at::<$t>(&[table_pos])?.set_attr(QName::new("", "count"), &want)?;
+                }};
+            }
+            match w {
+                Which::NumFmts => set_count!(sml::NumberingFormats),
+                Which::Fonts => set_count!(sml::Fonts),
+                Which::Fills => set_count!(sml::Fills),
+                Which::Borders => set_count!(sml::Borders),
+                Which::CellXfs => set_count!(sml::CellFormats),
+                Which::Dxfs => unreachable!("not compacted"),
+            }
+        }
+        drop_tables.sort_unstable_by(|a, b| b.cmp(a));
+        for table_pos in drop_tables {
+            let doc = self.pkg.xml_part_mut(&part)?;
+            doc.remove_element_at(&[table_pos], |_, _| false)
+                .ok_or_else(|| Error::Malformed(format!("{part}: table is gone")))?;
+        }
+        Ok(())
     }
 }
 
@@ -2125,5 +2843,1021 @@ mod xf_content_tests {
         let before = wb.to_bytes().unwrap();
         assert!(matches!(wb.xf_content(0, &base), Err(Error::NotExpressible(_))));
         assert_eq!(wb.to_bytes().unwrap(), before);
+    }
+}
+
+#[cfg(test)]
+mod compact_styles_tests {
+    //! R4 `styles` compaction (ADR-0024 C4b): session items drop unless
+    //! referenced, survivors renumber canonically, `dxf` ids are skipped,
+    //! counts follow `main`'s rules, and an unchanged part keeps its bytes.
+
+    use super::*;
+    use crate::reference::CellIndex;
+    use ooxml_core::PartStateKind;
+
+    fn at(cell: &str) -> CellIndex {
+        CellIndex::parse(cell).unwrap()
+    }
+
+    fn part_of(bytes: &[u8], name: &str) -> Vec<u8> {
+        let mut zip = zip::ZipArchive::new(std::io::Cursor::new(bytes)).unwrap();
+        let mut buf = Vec::new();
+        std::io::Read::read_to_end(&mut zip.by_name(name).unwrap(), &mut buf).unwrap();
+        buf
+    }
+
+    fn styles_of(bytes: &[u8]) -> String {
+        String::from_utf8(part_of(bytes, "xl/styles.xml")).unwrap()
+    }
+
+    fn sheet_of(bytes: &[u8], name: &str) -> String {
+        String::from_utf8(part_of(bytes, name)).unwrap()
+    }
+
+    fn with_part(base: &[u8], name: &str, content: &[u8]) -> Vec<u8> {
+        let mut zip = zip::ZipArchive::new(std::io::Cursor::new(base)).unwrap();
+        let names: Vec<String> = zip.file_names().map(|n| n.unwrap().into_owned()).collect();
+        let mut out = std::io::Cursor::new(Vec::new());
+        {
+            let mut w = zip::ZipWriter::new(&mut out);
+            for n in names {
+                w.start_file(&n, zip::write::SimpleFileOptions::default()).unwrap();
+                if n == name {
+                    std::io::Write::write_all(&mut w, content).unwrap();
+                } else {
+                    let mut buf = Vec::new();
+                    std::io::Read::read_to_end(&mut zip.by_name(&n).unwrap(), &mut buf).unwrap();
+                    std::io::Write::write_all(&mut w, &buf).unwrap();
+                }
+            }
+            w.finish().unwrap();
+        }
+        out.into_inner()
+    }
+
+    /// The `count` attribute of the `<table>` element in `styles.xml`.
+    fn table_count(styles: &str, table: &str) -> Option<String> {
+        let start = styles.find(&format!("<{table}"))?;
+        let end = styles[start..].find('>')? + start;
+        let tag = &styles[start..end];
+        let pat = "count=\"";
+        let i = tag.find(pat)? + pat.len();
+        Some(tag[i..].split('"').next().unwrap_or("").to_owned())
+    }
+
+    fn s_of(wb: &mut Workbook, a1: &str) -> u32 {
+        let c = at(a1);
+        wb.worksheet_by_index(0).unwrap().cell(c.row, c.col).unwrap().unwrap_or_else(|| panic!("no cell {a1}")).style_index().unwrap()
+    }
+
+    fn xf_font_ids(styles: &str) -> Vec<String> {
+        // `fontId` of each `<xf>` in `<cellXfs>`, in order.
+        let start = styles.find("<cellXfs").expect("cellXfs");
+        let end = styles[start..].find("</cellXfs>").expect("cellXfs end") + start;
+        let body = &styles[start..end];
+        body.split("<xf ")
+            .skip(1)
+            .map(|xf| {
+                let pat = "fontId=\"";
+                match xf.find(pat) {
+                    Some(i) => xf[i + pat.len()..].split('"').next().unwrap_or("?").to_owned(),
+                    None => "(none)".to_owned(),
+                }
+            })
+            .collect()
+    }
+
+    fn font_bold_italic(styles: &str) -> Vec<String> {
+        // Each `<font>` in `<fonts>`: whether it has `<b/>` / `<i/>`.
+        let start = styles.find("<fonts").expect("fonts");
+        let end = styles[start..].find("</fonts>").expect("fonts end") + start;
+        let body = &styles[start..end];
+        body.split("<font>").skip(1).map(|f| {
+            let b = f.contains("<b/>");
+            let i = f.contains("<i/>");
+            format!("b={b} i={i}")
+        }).collect()
+    }
+
+    fn numfmt_ids(styles: &str) -> Vec<(String, String)> {
+        // `(numFmtId, formatCode)` of each `<numFmt>` in `<numFmts>`.
+        let Some(start) = styles.find("<numFmts") else { return Vec::new() };
+        let end = styles[start..].find("</numFmts>").expect("numFmts end") + start;
+        let body = &styles[start..end];
+        body.split("<numFmt ").skip(1).map(|e| {
+            let id = e.split("numFmtId=\"").nth(1).unwrap_or("?\"").split('"').next().unwrap_or("?").to_owned();
+            let code = e.split("formatCode=\"").nth(1).unwrap_or("?\"").split('"').next().unwrap_or("?").to_owned();
+            (id, code)
+        }).collect()
+    }
+
+    fn dxf_numfmts(styles: &str) -> Vec<(String, String)> {
+        let Some(start) = styles.find("<dxfs") else { return Vec::new() };
+        let end = styles[start..].find("</dxfs>").expect("dxfs end") + start;
+        let body = &styles[start..end];
+        body.split("<numFmt ").skip(1).map(|e| {
+            let id = e.split("numFmtId=\"").nth(1).unwrap_or("?\"").split('"').next().unwrap_or("?").to_owned();
+            let code = e.split("formatCode=\"").nth(1).unwrap_or("?\"").split('"').next().unwrap_or("?").to_owned();
+            (id, code)
+        }).collect()
+    }
+
+    /// T1: write then write back drops everything; the part keeps its bytes.
+    #[test]
+    fn t1_write_then_write_back_returns_to_base_bytes() {
+        let base = Workbook::new().unwrap().to_bytes().unwrap();
+        let base_styles = styles_of(&base);
+        let mut wb = Workbook::from_bytes(base).unwrap();
+        let counts = wb.base_style_counts().unwrap();
+        assert_eq!((counts.fonts, counts.fills, counts.borders, counts.cell_xfs, counts.numfmts), (1, 2, 1, 1, 0));
+        assert_eq!(counts.first_session_numfmt, 164);
+        let f = crate::Format::new().set_bold().set_num_format("0.00\"t1\"");
+        wb.worksheet_by_index(0).unwrap().cell_mut(0, 0).unwrap().set_format(&f).unwrap();
+        assert_eq!(s_of(&mut wb, "A1"), 1);
+        wb.worksheet_by_index(0).unwrap().cell_mut(0, 0).unwrap().set_style_index(0).unwrap();
+        wb.compact_styles(&counts).unwrap();
+        assert_eq!(styles_of(&wb.to_bytes().unwrap()), base_styles);
+        // Back to the Base bytes (rebuilt registry parses clean, so the part
+        // raw-copies on save either way).
+        assert!(matches!(
+            wb.pkg.state("xl/styles.xml"),
+            Some(PartStateKind::Raw) | Some(PartStateKind::Parsed { dirty: false })
+        ));
+        // The registry stays usable: numbering continues at the Base count.
+        wb.worksheet_by_index(0).unwrap().cell_mut(0, 1).unwrap().set_format(&f).unwrap();
+        assert_eq!(s_of(&mut wb, "B1"), 1);
+        let out = wb.to_bytes().unwrap();
+        assert_eq!(numfmt_ids(&styles_of(&out)), [("164".to_owned(), "0.00&quot;t1&quot;".to_owned())]);
+    }
+
+    /// T2: survivors renumber canonically; the sheets' `s` follows.
+    #[test]
+    fn t2_survivors_renumber_canonically_and_rewrite_s() {
+        let base = Workbook::new().unwrap().to_bytes().unwrap();
+        let mut wb = Workbook::from_bytes(base).unwrap();
+        let counts = wb.base_style_counts().unwrap();
+        // Written late-first: Z9 takes `xf` 1, A2 takes `xf` 2.
+        let bold = crate::Format::new().set_bold();
+        let italic = crate::Format::new().set_italic();
+        wb.worksheet_by_index(0).unwrap().cell_mut(8, 25).unwrap().set_format(&bold).unwrap();
+        wb.worksheet_by_index(0).unwrap().cell_mut(1, 0).unwrap().set_format(&italic).unwrap();
+        assert_eq!((s_of(&mut wb, "Z9"), s_of(&mut wb, "A2")), (1, 2));
+        wb.compact_styles(&counts).unwrap();
+        // Canonical order swaps them: A2 first.
+        assert_eq!((s_of(&mut wb, "A2"), s_of(&mut wb, "Z9")), (1, 2));
+        let out = wb.to_bytes().unwrap();
+        let styles = styles_of(&out);
+        assert_eq!(font_bold_italic(&styles), ["b=false i=false", "b=false i=true", "b=true i=false"]);
+        assert_eq!(xf_font_ids(&styles), ["0", "1", "2"]);
+        assert_eq!(table_count(&styles, "fonts").as_deref(), Some("3"));
+        assert_eq!(table_count(&styles, "cellXfs").as_deref(), Some("3"));
+        let sheet = sheet_of(&out, "xl/worksheets/sheet1.xml");
+        assert!(sheet.contains("<c r=\"A2\" s=\"1\"/>"), "{sheet}");
+        assert!(sheet.contains("<c r=\"Z9\" s=\"2\"/>"), "{sheet}");
+    }
+
+    /// T3: the same final state from two histories compacts byte-identically,
+    /// with `numFmt` ids from the session's first id.
+    #[test]
+    fn t3_history_independence_with_numfmt_noise() {
+        let base = Workbook::new().unwrap().to_bytes().unwrap();
+        let fa = crate::Format::new().set_bold().set_num_format("0.00\"a\"");
+        let fb = crate::Format::new().set_italic().set_num_format("0.00\"b\"");
+        // History A: direct, A1 then B1.
+        let mut a = Workbook::from_bytes(base.clone()).unwrap();
+        let counts_a = a.base_style_counts().unwrap();
+        a.worksheet_by_index(0).unwrap().cell_mut(0, 0).unwrap().set_number_with_format(1.0, &fa).unwrap();
+        a.worksheet_by_index(0).unwrap().cell_mut(0, 1).unwrap().set_number_with_format(2.0, &fb).unwrap();
+        a.compact_styles(&counts_a).unwrap();
+        let out_a = a.to_bytes().unwrap();
+        // History B: junk on A1, then B1, then A1 overwritten (B1 first).
+        let mut b = Workbook::from_bytes(base).unwrap();
+        let counts_b = b.base_style_counts().unwrap();
+        let junk = crate::Format::new().set_underline(crate::Underline::Single).set_num_format("0.99\"junk\"");
+        b.worksheet_by_index(0).unwrap().cell_mut(0, 0).unwrap().set_number_with_format(9.0, &junk).unwrap();
+        b.worksheet_by_index(0).unwrap().cell_mut(0, 1).unwrap().set_number_with_format(2.0, &fb).unwrap();
+        b.worksheet_by_index(0).unwrap().cell_mut(0, 0).unwrap().set_number_with_format(1.0, &fa).unwrap();
+        b.compact_styles(&counts_b).unwrap();
+        let out_b = b.to_bytes().unwrap();
+        assert_eq!(styles_of(&out_a), styles_of(&out_b));
+        assert_eq!(
+            sheet_of(&out_a, "xl/worksheets/sheet1.xml"),
+            sheet_of(&out_b, "xl/worksheets/sheet1.xml")
+        );
+        // The junk `numFmt` is gone; ids start at the session's first id in
+        // canonical (cell) order: A1's code first.
+        assert_eq!(
+            numfmt_ids(&styles_of(&out_a)),
+            [("164".to_owned(), "0.00&quot;a&quot;".to_owned()), ("165".to_owned(), "0.00&quot;b&quot;".to_owned())]
+        );
+    }
+
+    /// T4: a `dxf` `numFmt` reserves its id; the `dxf` itself never changes.
+    #[test]
+    fn t4_dxf_numfmt_ids_are_skipped_and_dxfs_untouched() {
+        let base = Workbook::new().unwrap().to_bytes().unwrap();
+        let mut wb = Workbook::from_bytes(base).unwrap();
+        let counts = wb.base_style_counts().unwrap();
+        // The `dxf` takes 164; the cells take 165 and 166.
+        let mut dxf = crate::DxfFormat::new();
+        dxf.num_format = Some(crate::NumFormat::Code("0.00\"d\"".into()));
+        let dxf_id = wb.add_differential_format(&dxf).unwrap();
+        assert_eq!(dxf_id, 0);
+        wb.worksheet_by_index(0).unwrap().cell_mut(0, 0).unwrap().set_num_format("0.00\"c1\"").unwrap();
+        wb.worksheet_by_index(0).unwrap().cell_mut(0, 1).unwrap().set_num_format("0.00\"c2\"").unwrap();
+        let before_dxf = dxf_numfmts(&styles_of(&wb.to_bytes().unwrap()));
+        assert_eq!(before_dxf, [("164".to_owned(), "0.00&quot;d&quot;".to_owned())]);
+        // Revert A1: its `numFmt` (165) drops, B1's (166) must skip the dxf's
+        // 164 and land on 165.
+        wb.worksheet_by_index(0).unwrap().cell_mut(0, 0).unwrap().set_style_index(0).unwrap();
+        wb.compact_styles(&counts).unwrap();
+        let out = wb.to_bytes().unwrap();
+        let styles = styles_of(&out);
+        assert_eq!(dxf_numfmts(&styles), [("164".to_owned(), "0.00&quot;d&quot;".to_owned())]);
+        assert_eq!(numfmt_ids(&styles), [("165".to_owned(), "0.00&quot;c2&quot;".to_owned())]);
+        assert_eq!(s_of(&mut wb, "B1"), 1);
+        // The `dxf` table keeps its count; the session `dxf` stays.
+        assert_eq!(table_count(&styles, "dxfs").as_deref(), Some("1"));
+    }
+
+    /// T5: Base entries keep their numbers and bytes; a session `xf` over
+    /// Base components still resolves.
+    #[test]
+    fn t5_base_entries_keep_numbers_and_bytes() {
+        let mut base_wb = Workbook::new().unwrap();
+        base_wb.worksheet_by_index(0).unwrap().cell_mut(0, 0).unwrap()
+            .set_number_with_format(1.0, &crate::Format::new().set_bold().set_num_format("0.0\"base\"")).unwrap();
+        let base = base_wb.to_bytes().unwrap();
+        let base_styles = styles_of(&base);
+        let base_xf_entries: Vec<String> = {
+            let start = base_styles.find("<cellXfs").unwrap();
+            let end = base_styles[start..].find("</cellXfs>").unwrap() + start;
+            base_styles[start..end].split("<xf ").skip(1).map(|e| format!("<xf {e}")).collect()
+        };
+        let mut wb = Workbook::from_bytes(base).unwrap();
+        let counts = wb.base_style_counts().unwrap();
+        assert_eq!((counts.cell_xfs, counts.numfmts), (2, 1));
+        // A session `xf` reusing the Base bold font (no new font), plus one
+        // with a new italic font, written late-first.
+        let same_bold = crate::Font { bold: true, ..crate::Font::default() };
+        wb.worksheet_by_index(0).unwrap().cell_mut(8, 8).unwrap().set_font(&same_bold).unwrap();
+        wb.worksheet_by_index(0).unwrap().cell_mut(1, 1).unwrap()
+            .set_font(&crate::Font { italic: true, ..crate::Font::default() }).unwrap();
+        wb.compact_styles(&counts).unwrap();
+        let out = wb.to_bytes().unwrap();
+        let styles = styles_of(&out);
+        // Base `xf`s first, byte-identical; Base `numFmt` untouched.
+        let start = styles.find("<cellXfs").unwrap();
+        let end = styles[start..].find("</cellXfs>").unwrap() + start;
+        let compacted_entries: Vec<String> =
+            styles[start..end].split("<xf ").skip(1).map(|e| format!("<xf {e}")).collect();
+        assert_eq!(compacted_entries.len(), 4, "{styles}");
+        assert_eq!(&compacted_entries[..2], &base_xf_entries[..]);
+        assert_eq!(numfmt_ids(&styles)[0], ("164".to_owned(), "0.0&quot;base&quot;".to_owned()));
+        // The late-written Base-reuse `xf` sorts canonically after the
+        // earlier cell's: B2 (italic) is `xf` 2, I9 (Base bold) is `xf` 3.
+        assert_eq!((s_of(&mut wb, "B2"), s_of(&mut wb, "I9")), (2, 3));
+        // The Base-reuse `xf` still points at the Base font.
+        let ids = xf_font_ids(&styles);
+        assert_eq!(ids.len(), 4);
+        assert_eq!((ids[0].as_str(), ids[1].as_str()), ("0", "1"));
+    }
+
+    /// T6: `@count` is the item count; an absent Base attribute stays absent.
+    #[test]
+    fn t6_counts_follow_main_rules() {
+        let base = Workbook::new().unwrap().to_bytes().unwrap();
+        // Absent `@count` on `fonts` stays absent after an append + compact.
+        let styles = styles_of(&base).replace("<fonts count=\"1\">", "<fonts>");
+        let base = with_part(&base, "xl/styles.xml", styles.as_bytes());
+        let mut wb = Workbook::from_bytes(base).unwrap();
+        let counts = wb.base_style_counts().unwrap();
+        wb.worksheet_by_index(0).unwrap().cell_mut(8, 25).unwrap().set_font(&crate::Font { bold: true, ..crate::Font::default() }).unwrap();
+        wb.worksheet_by_index(0).unwrap().cell_mut(1, 0).unwrap().set_font(&crate::Font { italic: true, ..crate::Font::default() }).unwrap();
+        wb.worksheet_by_index(0).unwrap().cell_mut(8, 25).unwrap().set_style_index(0).unwrap();
+        wb.compact_styles(&counts).unwrap();
+        let styles = styles_of(&wb.to_bytes().unwrap());
+        assert!(styles.contains("<fonts>"), "{styles}");
+        assert!(!styles.contains("<fonts count="), "{styles}");
+        assert_eq!(font_bold_italic(&styles), ["b=false i=false", "b=false i=true"]);
+        assert_eq!(table_count(&styles, "cellXfs").as_deref(), Some("2"));
+        // Fills and borders with survivors keep accurate counts.
+        let mut wb = Workbook::from_bytes(Workbook::new().unwrap().to_bytes().unwrap()).unwrap();
+        let counts = wb.base_style_counts().unwrap();
+        wb.worksheet_by_index(0).unwrap().cell_mut(0, 0).unwrap()
+            .set_fill(&crate::Fill::Pattern { pattern: "solid".into(), fg: Some(crate::Color::rgb(0xFF0000)), bg: None }).unwrap();
+        wb.worksheet_by_index(0).unwrap().cell_mut(0, 1).unwrap().set_border(&crate::Border {
+            top: Some(crate::Side { style: "thin".into(), color: None }),
+            ..crate::Border::default()
+        }).unwrap();
+        wb.compact_styles(&counts).unwrap();
+        let styles = styles_of(&wb.to_bytes().unwrap());
+        assert_eq!(table_count(&styles, "fills").as_deref(), Some("3"));
+        assert_eq!(table_count(&styles, "borders").as_deref(), Some("2"));
+        assert_eq!(table_count(&styles, "cellXfs").as_deref(), Some("3"));
+        // A stale Base `@count` on an appended table re-renders repaired
+        // instead of returning to the Base node.
+        let base = Workbook::new().unwrap().to_bytes().unwrap();
+        let styles = styles_of(&base).replace("<fonts count=\"1\">", "<fonts count=\"99\">");
+        let base = with_part(&base, "xl/styles.xml", styles.as_bytes());
+        let mut wb = Workbook::from_bytes(base).unwrap();
+        let counts = wb.base_style_counts().unwrap();
+        wb.worksheet_by_index(0).unwrap().cell_mut(0, 0).unwrap().set_font(&crate::Font { bold: true, ..crate::Font::default() }).unwrap();
+        wb.worksheet_by_index(0).unwrap().cell_mut(0, 0).unwrap().set_style_index(0).unwrap();
+        wb.compact_styles(&counts).unwrap();
+        let styles = styles_of(&wb.to_bytes().unwrap());
+        assert_eq!(table_count(&styles, "fonts").as_deref(), Some("1"));
+        assert_eq!(wb.pkg.state("xl/styles.xml"), Some(PartStateKind::Parsed { dirty: true }));
+        // A new `numFmts` table left empty goes away when other tables keep
+        // session items.
+        let mut wb = Workbook::from_bytes(Workbook::new().unwrap().to_bytes().unwrap()).unwrap();
+        let counts = wb.base_style_counts().unwrap();
+        wb.worksheet_by_index(0).unwrap().cell_mut(0, 0).unwrap().set_num_format("0.00\"gone\"").unwrap();
+        wb.worksheet_by_index(0).unwrap().cell_mut(0, 1).unwrap().set_font(&crate::Font { bold: true, ..crate::Font::default() }).unwrap();
+        wb.worksheet_by_index(0).unwrap().cell_mut(0, 0).unwrap().set_style_index(0).unwrap();
+        wb.compact_styles(&counts).unwrap();
+        let styles = styles_of(&wb.to_bytes().unwrap());
+        assert!(!styles.contains("<numFmts"), "{styles}");
+        assert_eq!(table_count(&styles, "cellXfs").as_deref(), Some("2"));
+    }
+
+    /// T7: after compact the same content dedupes onto the renumbered `xf`,
+    /// and the registry equals a fresh activation of the output.
+    #[test]
+    fn t7_reuse_follows_compaction_and_registry_matches_reactivation() {
+        let base = Workbook::new().unwrap().to_bytes().unwrap();
+        let mut wb = Workbook::from_bytes(base).unwrap();
+        let counts = wb.base_style_counts().unwrap();
+        let bold = crate::Format::new().set_bold();
+        let italic = crate::Format::new().set_italic();
+        wb.worksheet_by_index(0).unwrap().cell_mut(8, 25).unwrap().set_format(&bold).unwrap();
+        wb.worksheet_by_index(0).unwrap().cell_mut(1, 0).unwrap().set_format(&italic).unwrap();
+        wb.compact_styles(&counts).unwrap();
+        // The same bytes reuse the compacted index; no duplicate `xf`.
+        wb.worksheet_by_index(0).unwrap().cell_mut(2, 0).unwrap().set_format(&bold).unwrap();
+        assert_eq!(s_of(&mut wb, "A3"), s_of(&mut wb, "Z9"));
+        let out = wb.to_bytes().unwrap();
+        assert_eq!(table_count(&styles_of(&out), "cellXfs").as_deref(), Some("3"));
+        // The registry state equals a fresh activation of the output.
+        let live = wb.base_style_counts().unwrap();
+        let mut fresh = Workbook::from_bytes(out).unwrap();
+        assert_eq!(live, fresh.base_style_counts().unwrap());
+    }
+
+    /// T8: `row/@s` and `col/@style` keep a session item alive, however
+    /// `customFormat` reads.
+    #[test]
+    fn t8_row_and_column_styles_keep_session_items() {
+        let base = Workbook::new().unwrap().to_bytes().unwrap();
+        let mut wb = Workbook::from_bytes(base).unwrap();
+        let counts = wb.base_style_counts().unwrap();
+        let bold = crate::Format::new().set_bold();
+        wb.worksheet_by_index(0).unwrap().cell_mut(0, 0).unwrap().set_format(&bold).unwrap();
+        let s = s_of(&mut wb, "A1");
+        assert_eq!(s, 1);
+        wb.worksheet_by_index(0).unwrap().set_row_style_index(4, s).unwrap();
+        wb.worksheet_by_index(0).unwrap().set_column_style_index(2, 2, s).unwrap();
+        // The row keeps its `s` but loses `customFormat`: still a reference.
+        {
+            use ooxml_core::QName;
+            let part = wb.sheets[0].part.clone().unwrap();
+            let target: Option<[usize; 2]> = {
+                let doc = wb.pkg.xml_part(&part).unwrap();
+                let mut found = None;
+                for (di, data) in doc.root().indexed_elements().filter(|(_, d)| d.is(sml::SheetData::QNAME)) {
+                    for (ri, row) in data.indexed_elements().filter(|(_, r)| r.is(sml::Row::QNAME)) {
+                        if row.attr(QName::new("", "r")) == Some("5") {
+                            found = Some([di, ri]);
+                        }
+                    }
+                }
+                found
+            };
+            let [di, ri] = target.expect("row 5");
+            wb.pkg.xml_part_mut(&part).unwrap().lens_mut_at::<sml::Row>(&[di, ri]).unwrap()
+                .remove_attr(QName::new("", "customFormat")).unwrap();
+        }
+        // The cell no longer references the session `xf`; the row and column do.
+        wb.worksheet_by_index(0).unwrap().cell_mut(0, 0).unwrap().set_style_index(0).unwrap();
+        wb.compact_styles(&counts).unwrap();
+        let out = wb.to_bytes().unwrap();
+        let styles = styles_of(&out);
+        assert_eq!(table_count(&styles, "cellXfs").as_deref(), Some("2"));
+        assert_eq!(font_bold_italic(&styles), ["b=false i=false", "b=true i=false"]);
+        let sheet = sheet_of(&out, "xl/worksheets/sheet1.xml");
+        assert!(sheet.contains("s=\"1\""), "{sheet}");
+        assert!(sheet.contains("style=\"1\""), "{sheet}");
+    }
+
+    /// T9: a Base without `cellStyleXfs` (and an empty one) keeps its default.
+    #[test]
+    fn t9_base_without_cell_style_xfs_keeps_its_default() {
+        // Empty `styleSheet`: the session's `xf` 0 is the reserved default
+        // and must survive alongside the referenced `xf` 1.
+        let base = Workbook::new().unwrap().to_bytes().unwrap();
+        let decl = r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?>"#;
+        let ns = crate::SML_NS;
+        let empty = format!(r#"{decl}<styleSheet xmlns="{ns}"/>"#);
+        let base = with_part(&base, "xl/styles.xml", empty.as_bytes());
+        let mut wb = Workbook::from_bytes(base).unwrap();
+        let counts = wb.base_style_counts().unwrap();
+        assert_eq!((counts.fonts, counts.cell_xfs, counts.numfmts), (0, 0, 0));
+        wb.worksheet_by_index(0).unwrap().cell_mut(0, 0).unwrap().set_format(&crate::Format::new().set_bold()).unwrap();
+        assert_eq!(s_of(&mut wb, "A1"), 1);
+        wb.compact_styles(&counts).unwrap();
+        let styles = styles_of(&wb.to_bytes().unwrap());
+        assert_eq!(table_count(&styles, "cellXfs").as_deref(), Some("2"));
+        assert_eq!(xf_font_ids(&styles), ["0", "1"]);
+        assert_eq!(font_bold_italic(&styles), ["b=false i=false", "b=true i=false"]);
+        assert_eq!(s_of(&mut wb, "A1"), 1);
+        // Unset groups of a later write still inherit the plain default, not
+        // the surviving bold `xf`.
+        wb.worksheet_by_index(0).unwrap().cell_mut(0, 1).unwrap().set_num_format("0.00\"t9\"").unwrap();
+        let styles = styles_of(&wb.to_bytes().unwrap());
+        let ids = xf_font_ids(&styles);
+        assert_eq!(ids[2].as_str(), "0");
+        // A Base with `cellXfs` but no `cellStyleXfs`: the Base `xf` 0 stays
+        // the default through compaction.
+        let base = Workbook::new().unwrap().to_bytes().unwrap();
+        let styles = styles_of(&base);
+        let no_csx = styles
+            .replace(r#"<cellStyleXfs count="1"><xf numFmtId="0" fontId="0" fillId="0" borderId="0"/></cellStyleXfs>"#, "");
+        let base = with_part(&base, "xl/styles.xml", no_csx.as_bytes());
+        let mut wb = Workbook::from_bytes(base).unwrap();
+        let counts = wb.base_style_counts().unwrap();
+        wb.worksheet_by_index(0).unwrap().cell_mut(0, 0).unwrap().set_format(&crate::Format::new().set_bold()).unwrap();
+        wb.compact_styles(&counts).unwrap();
+        assert_eq!(s_of(&mut wb, "A1"), 1);
+        wb.worksheet_by_index(0).unwrap().cell_mut(1, 0).unwrap().set_num_format("0.00\"t9b\"").unwrap();
+        let styles = styles_of(&wb.to_bytes().unwrap());
+        assert_eq!(xf_font_ids(&styles)[2].as_str(), "0");
+    }
+
+    /// T10: sheets nothing rewrote stay clean.
+    #[test]
+    fn t10_untouched_sheets_stay_clean() {
+        let mut base_wb = Workbook::new().unwrap();
+        base_wb.add_sheet("S2", 1).unwrap();
+        let base = base_wb.to_bytes().unwrap();
+        let mut wb = Workbook::from_bytes(base).unwrap();
+        let counts = wb.base_style_counts().unwrap();
+        // Late-first on sheet 1 only, so compaction rewrites there.
+        wb.worksheet_by_index(0).unwrap().cell_mut(8, 25).unwrap().set_format(&crate::Format::new().set_bold()).unwrap();
+        wb.worksheet_by_index(0).unwrap().cell_mut(1, 0).unwrap().set_format(&crate::Format::new().set_italic()).unwrap();
+        wb.compact_styles(&counts).unwrap();
+        let _ = wb.to_bytes().unwrap();
+        let s2_part = wb.sheets[1].part.clone().unwrap();
+        assert!(
+            matches!(wb.pkg.state(&s2_part), Some(PartStateKind::Raw) | Some(PartStateKind::Parsed { dirty: false })),
+            "sheet 2 must stay clean"
+        );
+        assert_eq!((s_of(&mut wb, "A2")), 1);
+    }
+
+    /// `Err` ⇒ byte-identical: a `reset_part` refusal changes nothing.
+    #[test]
+    fn err_reset_refusal_changes_nothing() {
+        let base = Workbook::new().unwrap().to_bytes().unwrap();
+        let mut wb = Workbook::from_bytes(base).unwrap();
+        let counts = wb.base_style_counts().unwrap();
+        wb.worksheet_by_index(0).unwrap().cell_mut(0, 0).unwrap().set_format(&crate::Format::new().set_bold()).unwrap();
+        wb.worksheet_by_index(0).unwrap().cell_mut(0, 0).unwrap().set_style_index(0).unwrap();
+        // Replace the part wholesale so the Base-node return refuses.
+        let part = styles_part(&wb).unwrap().unwrap();
+        wb.pkg.set_part(&part, b"<replaced/>".to_vec()).unwrap();
+        let before = wb.to_bytes().unwrap();
+        assert!(wb.compact_styles(&counts).is_err());
+        assert_eq!(wb.to_bytes().unwrap(), before);
+    }
+
+    /// An indented `styles.xml`: whitespace before every element plus one
+    /// comment, so entry ordinals and child positions differ.
+    fn indented(styles: &str) -> String {
+        styles
+            .replace("><", ">\n  <")
+            .replace("<cellXfs>", "<cellXfs><!-- c4b-probe -->")
+            .replace("<cellXfs count=\"1\">", "<cellXfs count=\"1\"><!-- c4b-probe -->")
+    }
+
+    /// The entry element bytes of one table, in ordinal order.
+    fn entry_bytes(styles: &str, table: &str, entry: QName) -> Vec<String> {
+        let doc = XmlDocument::parse(styles.as_bytes()).unwrap();
+        let root = doc.root();
+        let t = root.elements().find(|e| e.name().local() == table).unwrap_or_else(|| panic!("no {table}"));
+        t.elements()
+            .filter(|e| e.is(entry))
+            .map(|e| {
+                let sp = e.span().unwrap();
+                styles[sp.start..sp.end()].to_owned()
+            })
+            .collect()
+    }
+
+    fn poi_52348() -> Vec<u8> {
+        std::fs::read(format!("{}/../../reference/fixtures/xlsx/poi/52348.xlsx", env!("CARGO_MANIFEST_DIR"))).unwrap()
+    }
+
+    /// `styles.xml` with one whole table removed.
+    fn without_table(styles: &str, table: &str) -> String {
+        let start = styles.find(&format!("<{table}")).unwrap();
+        let end_tag = format!("</{table}>");
+        let end = styles.find(&end_tag).unwrap() + end_tag.len();
+        format!("{}{}", &styles[..start], &styles[end..])
+    }
+
+    fn empty_stylesheet() -> Vec<u8> {
+        let fresh = Workbook::new().unwrap().to_bytes().unwrap();
+        let decl = r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?>"#;
+        let empty = format!(r#"{decl}<styleSheet xmlns="{}"/>"#, crate::SML_NS);
+        with_part(&fresh, "xl/styles.xml", empty.as_bytes())
+    }
+
+    /// B1: reorder (the T2 procedure) on an indented Base keeps every Base
+    /// entry's number and bytes; the `s`-less look (`xf` 0) is unchanged.
+    #[test]
+    fn b1_indented_reorder() {
+        let fresh = Workbook::new().unwrap().to_bytes().unwrap();
+        let base = with_part(&fresh, "xl/styles.xml", indented(&styles_of(&fresh)).as_bytes());
+        let base_styles = styles_of(&base);
+        let base_xfs = entry_bytes(&base_styles, "cellXfs", sml::CellFormat::QNAME);
+        let base_fonts = entry_bytes(&base_styles, "fonts", sml::Font::QNAME);
+        assert_eq!((base_xfs.len(), base_fonts.len()), (1, 1));
+        let mut wb = Workbook::from_bytes(base).unwrap();
+        let counts = wb.base_style_counts().unwrap();
+        let bold = crate::Format::new().set_bold();
+        let italic = crate::Format::new().set_italic();
+        wb.worksheet_by_index(0).unwrap().cell_mut(8, 25).unwrap().set_format(&bold).unwrap();
+        wb.worksheet_by_index(0).unwrap().cell_mut(1, 0).unwrap().set_format(&italic).unwrap();
+        wb.worksheet_by_index(0).unwrap().cell_mut(2, 2).unwrap().set_number(3.0).unwrap();
+        wb.compact_styles(&counts).unwrap();
+        assert_eq!((s_of(&mut wb, "A2"), s_of(&mut wb, "Z9")), (1, 2));
+        let out = wb.to_bytes().unwrap();
+        let styles = styles_of(&out);
+        let xfs = entry_bytes(&styles, "cellXfs", sml::CellFormat::QNAME);
+        let fonts = entry_bytes(&styles, "fonts", sml::Font::QNAME);
+        assert_eq!(xfs.len(), 3);
+        assert_eq!(fonts.len(), 3);
+        assert_eq!(&xfs[..1], &base_xfs[..]);
+        assert_eq!(&fonts[..1], &base_fonts[..]);
+        assert!(fonts[1].contains("<i/>") && fonts[2].contains("<b/>"), "{styles}");
+        assert!(xfs[1].contains("fontId=\"1\"") && xfs[2].contains("fontId=\"2\""), "{styles}");
+        // The `s`-less cell still has no `s`, and `xf` 0 still resolves it.
+        let sheet = sheet_of(&out, "xl/worksheets/sheet1.xml");
+        let c3 = sheet.find("<c r=\"C3\"").map(|i| &sheet[i..sheet[i..].find('>').unwrap() + i]).unwrap();
+        assert!(!c3.contains("s="), "{c3}");
+    }
+
+    /// B1: `numFmt` renumbering on an indented Base rewrites the survivor's
+    /// entry and its `xf`, leaving Base entries alone.
+    #[test]
+    fn b1_indented_numfmt_renumber() {
+        let fresh = Workbook::new().unwrap().to_bytes().unwrap();
+        let base = with_part(&fresh, "xl/styles.xml", indented(&styles_of(&fresh)).as_bytes());
+        let base_styles = styles_of(&base);
+        let base_xfs = entry_bytes(&base_styles, "cellXfs", sml::CellFormat::QNAME);
+        let mut wb = Workbook::from_bytes(base).unwrap();
+        let counts = wb.base_style_counts().unwrap();
+        assert_eq!(counts.first_session_numfmt, 164);
+        wb.worksheet_by_index(0).unwrap().cell_mut(0, 0).unwrap().set_num_format("0.00\"x\"").unwrap();
+        wb.worksheet_by_index(0).unwrap().cell_mut(0, 1).unwrap().set_num_format("0.00\"y\"").unwrap();
+        wb.worksheet_by_index(0).unwrap().cell_mut(0, 0).unwrap().set_style_index(0).unwrap();
+        wb.compact_styles(&counts).unwrap();
+        assert_eq!(s_of(&mut wb, "B1"), 1);
+        let styles = styles_of(&wb.to_bytes().unwrap());
+        assert_eq!(numfmt_ids(&styles), [("164".to_owned(), "0.00&quot;y&quot;".to_owned())]);
+        let xfs = entry_bytes(&styles, "cellXfs", sml::CellFormat::QNAME);
+        assert_eq!(xfs.len(), 2);
+        assert_eq!(&xfs[..1], &base_xfs[..]);
+        assert!(xfs[1].contains("numFmtId=\"164\""), "{styles}");
+        assert_eq!(table_count(&styles, "numFmts").as_deref(), Some("1"));
+    }
+
+    /// B1: `xf` id rewrites (with a `dxf` in play) land on the survivor, on
+    /// an indented Base: no dangling reference, Base `xf` 0 untouched.
+    #[test]
+    fn b1_indented_xf_rewrite_with_dxf() {
+        // Probe 3: the `dxf` shares the cell code, so the survivor keeps 164.
+        let fresh = Workbook::new().unwrap().to_bytes().unwrap();
+        let base = with_part(&fresh, "xl/styles.xml", indented(&styles_of(&fresh)).as_bytes());
+        let mut wb = Workbook::from_bytes(base).unwrap();
+        let counts = wb.base_style_counts().unwrap();
+        wb.worksheet_by_index(0).unwrap().cell_mut(0, 0).unwrap().set_num_format("0.0\"x\"").unwrap();
+        let mut dxf = crate::DxfFormat::new();
+        dxf.num_format = Some(crate::NumFormat::Code("0.0\"x\"".into()));
+        wb.add_differential_format(&dxf).unwrap();
+        wb.compact_styles(&counts).unwrap();
+        let styles = styles_of(&wb.to_bytes().unwrap());
+        assert_eq!(numfmt_ids(&styles), [("164".to_owned(), "0.0&quot;x&quot;".to_owned())]);
+        assert_eq!(dxf_numfmts(&styles), [("164".to_owned(), "0.0&quot;x&quot;".to_owned())]);
+        let xfs = entry_bytes(&styles, "cellXfs", sml::CellFormat::QNAME);
+        assert!(xfs[0].contains("numFmtId=\"0\""), "{styles}");
+        assert!(xfs[1].contains("numFmtId=\"164\""), "{styles}");
+        // A different-code `dxf` forces a real rewrite (166 -> 165).
+        let fresh = Workbook::new().unwrap().to_bytes().unwrap();
+        let base = with_part(&fresh, "xl/styles.xml", indented(&styles_of(&fresh)).as_bytes());
+        let base_xf0 = entry_bytes(&styles_of(&base), "cellXfs", sml::CellFormat::QNAME).remove(0);
+        let mut wb = Workbook::from_bytes(base).unwrap();
+        let counts = wb.base_style_counts().unwrap();
+        let mut dxf = crate::DxfFormat::new();
+        dxf.num_format = Some(crate::NumFormat::Code("0.00\"d\"".into()));
+        wb.add_differential_format(&dxf).unwrap();
+        wb.worksheet_by_index(0).unwrap().cell_mut(0, 0).unwrap().set_num_format("0.00\"c1\"").unwrap();
+        wb.worksheet_by_index(0).unwrap().cell_mut(0, 1).unwrap().set_num_format("0.00\"c2\"").unwrap();
+        wb.worksheet_by_index(0).unwrap().cell_mut(0, 0).unwrap().set_style_index(0).unwrap();
+        wb.compact_styles(&counts).unwrap();
+        let styles = styles_of(&wb.to_bytes().unwrap());
+        assert_eq!(numfmt_ids(&styles), [("165".to_owned(), "0.00&quot;c2&quot;".to_owned())]);
+        assert_eq!(dxf_numfmts(&styles), [("164".to_owned(), "0.00&quot;d&quot;".to_owned())]);
+        let xfs = entry_bytes(&styles, "cellXfs", sml::CellFormat::QNAME);
+        assert_eq!(xfs[0], base_xf0);
+        assert!(xfs[1].contains("numFmtId=\"165\""), "{styles}");
+        assert_eq!(s_of(&mut wb, "B1"), 1);
+    }
+
+    /// B1: reorder on `poi/52348.xlsx` (indented, no `@count`s): all 35 Base
+    /// `xf`s keep their numbers and bytes.
+    #[test]
+    fn b1_poi_reorder() {
+        let base = poi_52348();
+        let base_styles = styles_of(&base);
+        let base_xfs = entry_bytes(&base_styles, "cellXfs", sml::CellFormat::QNAME);
+        let base_fonts = entry_bytes(&base_styles, "fonts", sml::Font::QNAME);
+        let base_fills = entry_bytes(&base_styles, "fills", sml::Fill::QNAME);
+        let base_borders = entry_bytes(&base_styles, "borders", sml::Border::QNAME);
+        let base_numfmts = entry_bytes(&base_styles, "numFmts", sml::NumberingFormat::QNAME);
+        let mut wb = Workbook::from_bytes(base).unwrap();
+        assert!(wb.edit_refusal().is_none());
+        let counts = wb.base_style_counts().unwrap();
+        assert_eq!((counts.cell_xfs, counts.fonts, counts.fills, counts.borders, counts.numfmts), (35, 3, 36, 18, 3));
+        wb.worksheet_by_index(0).unwrap().cell_mut(8, 25).unwrap().set_format(&crate::Format::new().set_bold()).unwrap();
+        wb.worksheet_by_index(0).unwrap().cell_mut(1, 0).unwrap().set_format(&crate::Format::new().set_italic()).unwrap();
+        wb.compact_styles(&counts).unwrap();
+        let mut c = |r: u32, col: u32| {
+            wb.worksheet_by_index(0).unwrap().cell(r, col).unwrap().unwrap().style_index().unwrap()
+        };
+        assert_eq!((c(1, 0), c(8, 25)), (35, 36));
+        let styles = styles_of(&wb.to_bytes().unwrap());
+        let xfs = entry_bytes(&styles, "cellXfs", sml::CellFormat::QNAME);
+        assert_eq!(xfs.len(), 37);
+        assert_eq!(&xfs[..35], &base_xfs[..]);
+        assert_eq!(&entry_bytes(&styles, "fonts", sml::Font::QNAME)[..3], &base_fonts[..]);
+        assert_eq!(&entry_bytes(&styles, "fills", sml::Fill::QNAME)[..36], &base_fills[..]);
+        assert_eq!(&entry_bytes(&styles, "borders", sml::Border::QNAME)[..18], &base_borders[..]);
+        assert_eq!(&entry_bytes(&styles, "numFmts", sml::NumberingFormat::QNAME)[..3], &base_numfmts[..]);
+        // No `@count` in the Base, none added.
+        for t in ["numFmts", "fonts", "fills", "borders", "cellXfs"] {
+            assert_eq!(table_count(&styles, t), None, "{t}");
+        }
+    }
+
+    /// B1: `numFmt` renumbering on `poi/52348.xlsx`.
+    #[test]
+    fn b1_poi_numfmt_renumber() {
+        let base = poi_52348();
+        let base_styles = styles_of(&base);
+        let base_xfs = entry_bytes(&base_styles, "cellXfs", sml::CellFormat::QNAME);
+        let mut wb = Workbook::from_bytes(base).unwrap();
+        let counts = wb.base_style_counts().unwrap();
+        let first = counts.first_session_numfmt;
+        wb.worksheet_by_index(0).unwrap().cell_mut(0, 0).unwrap().set_num_format("0.00\"x\"").unwrap();
+        wb.worksheet_by_index(0).unwrap().cell_mut(0, 1).unwrap().set_num_format("0.00\"y\"").unwrap();
+        wb.worksheet_by_index(0).unwrap().cell_mut(0, 0).unwrap().set_style_index(0).unwrap();
+        wb.compact_styles(&counts).unwrap();
+        let styles = styles_of(&wb.to_bytes().unwrap());
+        let ids = numfmt_ids(&styles);
+        assert_eq!(ids.len(), 4);
+        assert_eq!(ids[3], (first.to_string(), "0.00&quot;y&quot;".to_owned()));
+        let xfs = entry_bytes(&styles, "cellXfs", sml::CellFormat::QNAME);
+        assert_eq!(xfs.len(), 36);
+        assert_eq!(&xfs[..35], &base_xfs[..]);
+        assert!(xfs[35].contains(&format!("numFmtId=\"{first}\"")), "{styles}");
+    }
+
+    /// B1: `xf` id rewrites with a `dxf` on `poi/52348.xlsx`: same-code
+    /// sharing keeps 164-free numbering, different-code forces a rewrite.
+    #[test]
+    fn b1_poi_xf_rewrite_with_dxf() {
+        let base = poi_52348();
+        let base_xf0 = entry_bytes(&styles_of(&base), "cellXfs", sml::CellFormat::QNAME).remove(0);
+        let mut wb = Workbook::from_bytes(base).unwrap();
+        let counts = wb.base_style_counts().unwrap();
+        let first = counts.first_session_numfmt;
+        wb.worksheet_by_index(0).unwrap().cell_mut(0, 0).unwrap().set_num_format("0.0\"x\"").unwrap();
+        let mut dxf = crate::DxfFormat::new();
+        dxf.num_format = Some(crate::NumFormat::Code("0.0\"x\"".into()));
+        wb.add_differential_format(&dxf).unwrap();
+        wb.compact_styles(&counts).unwrap();
+        let styles = styles_of(&wb.to_bytes().unwrap());
+        let ids = numfmt_ids(&styles);
+        assert_eq!(ids.len(), 4);
+        assert_eq!(ids[3], (first.to_string(), "0.0&quot;x&quot;".to_owned()));
+        assert_eq!(dxf_numfmts(&styles), [(first.to_string(), "0.0&quot;x&quot;".to_owned())]);
+        let xfs = entry_bytes(&styles, "cellXfs", sml::CellFormat::QNAME);
+        assert_eq!(xfs[0], base_xf0);
+        assert!(xfs[35].contains(&format!("numFmtId=\"{first}\"")), "{styles}");
+        // A different-code `dxf` forces a real rewrite on the survivor.
+        let base = poi_52348();
+        let base_xf0 = entry_bytes(&styles_of(&base), "cellXfs", sml::CellFormat::QNAME).remove(0);
+        let mut wb = Workbook::from_bytes(base).unwrap();
+        let counts = wb.base_style_counts().unwrap();
+        let first = counts.first_session_numfmt;
+        let mut dxf = crate::DxfFormat::new();
+        dxf.num_format = Some(crate::NumFormat::Code("0.00\"d\"".into()));
+        wb.add_differential_format(&dxf).unwrap();
+        wb.worksheet_by_index(0).unwrap().cell_mut(0, 0).unwrap().set_num_format("0.00\"c1\"").unwrap();
+        wb.worksheet_by_index(0).unwrap().cell_mut(0, 1).unwrap().set_num_format("0.00\"c2\"").unwrap();
+        wb.worksheet_by_index(0).unwrap().cell_mut(0, 0).unwrap().set_style_index(0).unwrap();
+        wb.compact_styles(&counts).unwrap();
+        let styles = styles_of(&wb.to_bytes().unwrap());
+        let ids = numfmt_ids(&styles);
+        assert_eq!(ids.len(), 4);
+        assert_eq!(ids[3], ((first + 1).to_string(), "0.00&quot;c2&quot;".to_owned()));
+        assert_eq!(dxf_numfmts(&styles), [(first.to_string(), "0.00&quot;d&quot;".to_owned())]);
+        let xfs = entry_bytes(&styles, "cellXfs", sml::CellFormat::QNAME);
+        assert_eq!(xfs[0], base_xf0);
+        assert!(xfs[35].contains(&format!("numFmtId=\"{}\"", first + 1)), "{styles}");
+    }
+
+    /// m1: with no noise, a cell `numFmt` and a same-code `dxf` share one id.
+    #[test]
+    fn m1_same_code_dxf_id_shared() {
+        let base = Workbook::new().unwrap().to_bytes().unwrap();
+        let mut wb = Workbook::from_bytes(base).unwrap();
+        let counts = wb.base_style_counts().unwrap();
+        wb.worksheet_by_index(0).unwrap().cell_mut(0, 0).unwrap().set_num_format("0.00\"x\"").unwrap();
+        let mut dxf = crate::DxfFormat::new();
+        dxf.num_format = Some(crate::NumFormat::Code("0.00\"x\"".into()));
+        wb.add_differential_format(&dxf).unwrap();
+        wb.compact_styles(&counts).unwrap();
+        let styles = styles_of(&wb.to_bytes().unwrap());
+        assert_eq!(numfmt_ids(&styles), [("164".to_owned(), "0.00&quot;x&quot;".to_owned())]);
+        assert_eq!(dxf_numfmts(&styles), [("164".to_owned(), "0.00&quot;x&quot;".to_owned())]);
+        assert_eq!(s_of(&mut wb, "A1"), 1);
+    }
+
+    /// m1: the review's F/L histories agree on the cell side (`numFmts` and
+    /// `cellXfs` bytes); only the `dxf` id differs.
+    #[test]
+    fn m1_f_l_cell_side_bytes_equal() {
+        fn table_body(styles: &str, table: &str) -> String {
+            let start = styles.find(&format!("<{table}")).unwrap();
+            let end = styles.find(&format!("</{table}>")).unwrap() + table.len() + 3;
+            styles[start..end].to_owned()
+        }
+        let base = Workbook::new().unwrap().to_bytes().unwrap();
+        // F: A1 with X, and a dxf with X (shares 164 at write time).
+        let mut f = Workbook::from_bytes(base.clone()).unwrap();
+        let counts = f.base_style_counts().unwrap();
+        f.worksheet_by_index(0).unwrap().cell_mut(0, 0).unwrap().set_num_format("0.00\"x\"").unwrap();
+        let mut dxf = crate::DxfFormat::new();
+        dxf.num_format = Some(crate::NumFormat::Code("0.00\"x\"".into()));
+        f.add_differential_format(&dxf).unwrap();
+        f.compact_styles(&counts).unwrap();
+        let out_f = styles_of(&f.to_bytes().unwrap());
+        // L: noise Y (164) written back, A1 with X (165), dxf with X (165).
+        let mut l = Workbook::from_bytes(base).unwrap();
+        let counts = l.base_style_counts().unwrap();
+        l.worksheet_by_index(0).unwrap().cell_mut(4, 4).unwrap().set_num_format("0.99\"y\"").unwrap();
+        l.worksheet_by_index(0).unwrap().cell_mut(4, 4).unwrap().set_style_index(0).unwrap();
+        l.worksheet_by_index(0).unwrap().cell_mut(0, 0).unwrap().set_num_format("0.00\"x\"").unwrap();
+        let mut dxf = crate::DxfFormat::new();
+        dxf.num_format = Some(crate::NumFormat::Code("0.00\"x\"".into()));
+        l.add_differential_format(&dxf).unwrap();
+        l.compact_styles(&counts).unwrap();
+        let out_l = styles_of(&l.to_bytes().unwrap());
+        assert_eq!(table_body(&out_f, "numFmts"), table_body(&out_l, "numFmts"));
+        assert_eq!(table_body(&out_f, "cellXfs"), table_body(&out_l, "cellXfs"));
+        assert_eq!(dxf_numfmts(&out_f), [("164".to_owned(), "0.00&quot;x&quot;".to_owned())]);
+        assert_eq!(dxf_numfmts(&out_l), [("165".to_owned(), "0.00&quot;x&quot;".to_owned())]);
+    }
+
+    /// A compact that fails part-way (here: a session `xf` deleted behind
+    /// its back) leaves the tree byte-identical: every fallible lookup runs
+    /// before the first mutation.
+    #[test]
+    fn err_failed_compact_leaves_tree_unchanged() {
+        let base = Workbook::new().unwrap().to_bytes().unwrap();
+        let mut wb = Workbook::from_bytes(base).unwrap();
+        let counts = wb.base_style_counts().unwrap();
+        // Late-first, so the fonts table would reorder before cellXfs fails.
+        wb.worksheet_by_index(0).unwrap().cell_mut(8, 25).unwrap().set_format(&crate::Format::new().set_bold()).unwrap();
+        wb.worksheet_by_index(0).unwrap().cell_mut(1, 0).unwrap().set_format(&crate::Format::new().set_italic()).unwrap();
+        // Delete the second session `xf` entry behind the registry's back.
+        let part = styles_part(&wb).unwrap().unwrap();
+        let (table_pos, at) = {
+            let doc = wb.pkg.xml_part(&part).unwrap();
+            let (table_pos, items) = table_entries(doc, Which::CellXfs).unwrap();
+            (table_pos, items[1])
+        };
+        wb.pkg.xml_part_mut(&part).unwrap().remove_element_at(&[table_pos, at], |_, _| false).unwrap();
+        let before = wb.to_bytes().unwrap();
+        assert!(wb.compact_styles(&counts).is_err());
+        assert_eq!(wb.to_bytes().unwrap(), before);
+    }
+
+    /// M1: on an empty `styleSheet`, an explicitly referenced reserved `xf`
+    /// 0 still pins to the head: the `s`-less look stays the default, fills
+    /// 0/1 stay none/gray125, and the red fill survives on A1.
+    #[test]
+    fn m1_reserved_pin_with_explicit_zero() {
+        let mut wb = Workbook::from_bytes(empty_stylesheet()).unwrap();
+        let counts = wb.base_style_counts().unwrap();
+        assert_eq!((counts.fonts, counts.fills, counts.borders, counts.cell_xfs), (0, 0, 0, 0));
+        let red = crate::Format::new().set_bold().set_background_color(crate::Color::rgb(0xFF0000));
+        wb.worksheet_by_index(0).unwrap().cell_mut(0, 0).unwrap().set_format(&red).unwrap();
+        wb.worksheet_by_index(0).unwrap().cell_mut(0, 1).unwrap().set_style_index(0).unwrap();
+        wb.worksheet_by_index(0).unwrap().cell_mut(0, 2).unwrap().set_number(1.0).unwrap();
+        wb.compact_styles(&counts).unwrap();
+        assert_eq!((s_of(&mut wb, "A1"), s_of(&mut wb, "B1")), (1, 0));
+        let out = wb.to_bytes().unwrap();
+        let styles = styles_of(&out);
+        let xfs = entry_bytes(&styles, "cellXfs", sml::CellFormat::QNAME);
+        let fonts = entry_bytes(&styles, "fonts", sml::Font::QNAME);
+        let fills = entry_bytes(&styles, "fills", sml::Fill::QNAME);
+        assert_eq!((xfs.len(), fonts.len(), fills.len()), (2, 2, 3));
+        // `xf` 0 is the default: no bold, no red.
+        assert!(xfs[0].contains("fontId=\"0\"") && xfs[0].contains("fillId=\"0\""), "{styles}");
+        assert!(!xfs[0].contains("applyFont") && !xfs[0].contains("applyFill"), "{styles}");
+        assert!(!fonts[0].contains("<b/>"), "{styles}");
+        // Fills 0/1 are none/gray125; the red fill survives for A1.
+        assert!(fills[0].contains("patternType=\"none\""), "{styles}");
+        assert!(fills[1].contains("patternType=\"gray125\""), "{styles}");
+        assert!(fills[2].contains("FFFF0000"), "{styles}");
+        assert!(xfs[1].contains("fillId=\"2\"") && xfs[1].contains("fontId=\"1\""), "{styles}");
+        // C1 still has no `s`, so it resolves through the default `xf` 0.
+        let sheet = sheet_of(&out, "xl/worksheets/sheet1.xml");
+        let c1 = sheet.find("<c r=\"C1\"").map(|i| &sheet[i..sheet[i..].find('>').unwrap() + i]).unwrap();
+        assert!(!c1.contains("s="), "{c1}");
+    }
+
+    /// M1: with no Base `fonts` table, font 0 pins to the head even when a
+    /// surviving `xf` referenced it after another font.
+    #[test]
+    fn m1_reserved_pin_without_fonts_table() {
+        let fresh = Workbook::new().unwrap().to_bytes().unwrap();
+        let no_fonts = without_table(&styles_of(&fresh), "fonts");
+        assert!(!no_fonts.contains("<fonts"));
+        let base = with_part(&fresh, "xl/styles.xml", no_fonts.as_bytes());
+        let mut wb = Workbook::from_bytes(base).unwrap();
+        let counts = wb.base_style_counts().unwrap();
+        assert_eq!(counts.fonts, 0);
+        wb.worksheet_by_index(0).unwrap().cell_mut(0, 0).unwrap().set_format(&crate::Format::new().set_bold()).unwrap();
+        // Fill-only: the font inherits the default id 0, after font 1.
+        wb.worksheet_by_index(0).unwrap().cell_mut(0, 1).unwrap()
+            .set_format(&crate::Format::new().set_background_color(crate::Color::rgb(0xFF0000))).unwrap();
+        wb.compact_styles(&counts).unwrap();
+        assert_eq!((s_of(&mut wb, "A1"), s_of(&mut wb, "B1")), (1, 2));
+        let styles = styles_of(&wb.to_bytes().unwrap());
+        let fonts = entry_bytes(&styles, "fonts", sml::Font::QNAME);
+        assert_eq!(fonts.len(), 2);
+        assert!(!fonts[0].contains("<b/>") && fonts[1].contains("<b/>"), "{styles}");
+        let xfs = entry_bytes(&styles, "cellXfs", sml::CellFormat::QNAME);
+        assert!(xfs[1].contains("fontId=\"1\"") && xfs[2].contains("fontId=\"0\""), "{styles}");
+    }
+
+    /// M1: with no Base `borders` table, border 0 pins to the head even when
+    /// a surviving `xf` referenced it after another border.
+    #[test]
+    fn m1_reserved_pin_without_borders_table() {
+        let fresh = Workbook::new().unwrap().to_bytes().unwrap();
+        let no_borders = without_table(&styles_of(&fresh), "borders");
+        assert!(!no_borders.contains("<borders"));
+        let base = with_part(&fresh, "xl/styles.xml", no_borders.as_bytes());
+        let mut wb = Workbook::from_bytes(base).unwrap();
+        let counts = wb.base_style_counts().unwrap();
+        assert_eq!(counts.borders, 0);
+        wb.worksheet_by_index(0).unwrap().cell_mut(0, 0).unwrap().set_format(&crate::Format::new().set_border("thin")).unwrap();
+        wb.worksheet_by_index(0).unwrap().cell_mut(0, 1).unwrap()
+            .set_format(&crate::Format::new().set_background_color(crate::Color::rgb(0xFF0000))).unwrap();
+        wb.compact_styles(&counts).unwrap();
+        assert_eq!((s_of(&mut wb, "A1"), s_of(&mut wb, "B1")), (1, 2));
+        let styles = styles_of(&wb.to_bytes().unwrap());
+        let borders = entry_bytes(&styles, "borders", sml::Border::QNAME);
+        assert_eq!(borders.len(), 2);
+        assert!(!borders[0].contains("style=\"thin\"") && borders[1].contains("style=\"thin\""), "{styles}");
+        let xfs = entry_bytes(&styles, "cellXfs", sml::CellFormat::QNAME);
+        assert!(xfs[1].contains("borderId=\"1\"") && xfs[2].contains("borderId=\"0\""), "{styles}");
+    }
+
+    /// M2: on an indented Base, a reorder history and a canonical history
+    /// agree byte-for-byte (`styles.xml` and the sheet).
+    #[test]
+    fn m2_indented_fl_bytes_equal() {
+        let fresh = Workbook::new().unwrap().to_bytes().unwrap();
+        let base = with_part(&fresh, "xl/styles.xml", indented(&styles_of(&fresh)).as_bytes());
+        let mut f = Workbook::from_bytes(base.clone()).unwrap();
+        let counts = f.base_style_counts().unwrap();
+        f.worksheet_by_index(0).unwrap().cell_mut(0, 0).unwrap().set_format(&crate::Format::new().set_bold()).unwrap();
+        f.compact_styles(&counts).unwrap();
+        let out_f = f.to_bytes().unwrap();
+        let mut l = Workbook::from_bytes(base).unwrap();
+        let counts = l.base_style_counts().unwrap();
+        l.worksheet_by_index(0).unwrap().cell_mut(0, 0).unwrap().set_format(&crate::Format::new().set_italic()).unwrap();
+        l.worksheet_by_index(0).unwrap().cell_mut(0, 0).unwrap().set_style_index(0).unwrap();
+        l.worksheet_by_index(0).unwrap().cell_mut(0, 0).unwrap().set_format(&crate::Format::new().set_bold()).unwrap();
+        l.compact_styles(&counts).unwrap();
+        let out_l = l.to_bytes().unwrap();
+        assert_eq!(styles_of(&out_f), styles_of(&out_l));
+        assert_eq!(sheet_of(&out_f, "xl/worksheets/sheet1.xml"), sheet_of(&out_l, "xl/worksheets/sheet1.xml"));
+    }
+
+    /// M2: the same, with `numFmt` noise exercising renumbering.
+    #[test]
+    fn m2_indented_fl_bytes_equal_numfmt() {
+        let fresh = Workbook::new().unwrap().to_bytes().unwrap();
+        let base = with_part(&fresh, "xl/styles.xml", indented(&styles_of(&fresh)).as_bytes());
+        let mut f = Workbook::from_bytes(base.clone()).unwrap();
+        let counts = f.base_style_counts().unwrap();
+        f.worksheet_by_index(0).unwrap().cell_mut(0, 0).unwrap().set_num_format("0.00\"x\"").unwrap();
+        f.compact_styles(&counts).unwrap();
+        let out_f = f.to_bytes().unwrap();
+        let mut l = Workbook::from_bytes(base).unwrap();
+        let counts = l.base_style_counts().unwrap();
+        l.worksheet_by_index(0).unwrap().cell_mut(0, 0).unwrap().set_num_format("0.99\"y\"").unwrap();
+        l.worksheet_by_index(0).unwrap().cell_mut(0, 0).unwrap().set_style_index(0).unwrap();
+        l.worksheet_by_index(0).unwrap().cell_mut(0, 0).unwrap().set_num_format("0.00\"x\"").unwrap();
+        l.compact_styles(&counts).unwrap();
+        let out_l = l.to_bytes().unwrap();
+        assert_eq!(styles_of(&out_f), styles_of(&out_l));
+        assert_eq!(sheet_of(&out_f, "xl/worksheets/sheet1.xml"), sheet_of(&out_l, "xl/worksheets/sheet1.xml"));
+        assert_eq!(numfmt_ids(&styles_of(&out_f)), [("164".to_owned(), "0.00&quot;x&quot;".to_owned())]);
+    }
+
+    /// M2: F/L byte equality on `poi/52348.xlsx`.
+    #[test]
+    fn m2_poi_fl_bytes_equal() {
+        let base = poi_52348();
+        let mut f = Workbook::from_bytes(base.clone()).unwrap();
+        let counts = f.base_style_counts().unwrap();
+        f.worksheet_by_index(0).unwrap().cell_mut(0, 0).unwrap().set_format(&crate::Format::new().set_bold()).unwrap();
+        f.compact_styles(&counts).unwrap();
+        let out_f = f.to_bytes().unwrap();
+        let mut l = Workbook::from_bytes(base).unwrap();
+        let counts = l.base_style_counts().unwrap();
+        l.worksheet_by_index(0).unwrap().cell_mut(0, 0).unwrap().set_format(&crate::Format::new().set_italic()).unwrap();
+        l.worksheet_by_index(0).unwrap().cell_mut(0, 0).unwrap().set_style_index(0).unwrap();
+        l.worksheet_by_index(0).unwrap().cell_mut(0, 0).unwrap().set_format(&crate::Format::new().set_bold()).unwrap();
+        l.compact_styles(&counts).unwrap();
+        let out_l = l.to_bytes().unwrap();
+        assert_eq!(styles_of(&out_f), styles_of(&out_l));
+        assert_eq!(sheet_of(&out_f, "xl/worksheets/sheet1.xml"), sheet_of(&out_l, "xl/worksheets/sheet1.xml"));
+    }
+
+    /// M2: F/L byte equality with `numFmt` noise on `poi/52348.xlsx`.
+    #[test]
+    fn m2_poi_fl_bytes_equal_numfmt() {
+        // Z9 is free (implicit `xf` 0), so both histories derive the final
+        // `xf` from the same base; A1's Base style would make L's
+        // post-`set_style_index(0)` derivation differ from F's.
+        let base = poi_52348();
+        let mut f = Workbook::from_bytes(base.clone()).unwrap();
+        let counts = f.base_style_counts().unwrap();
+        f.worksheet_by_index(0).unwrap().cell_mut(8, 25).unwrap().set_num_format("0.00\"x\"").unwrap();
+        f.compact_styles(&counts).unwrap();
+        let out_f = f.to_bytes().unwrap();
+        let mut l = Workbook::from_bytes(base).unwrap();
+        let counts = l.base_style_counts().unwrap();
+        l.worksheet_by_index(0).unwrap().cell_mut(8, 25).unwrap().set_num_format("0.99\"y\"").unwrap();
+        l.worksheet_by_index(0).unwrap().cell_mut(8, 25).unwrap().set_style_index(0).unwrap();
+        l.worksheet_by_index(0).unwrap().cell_mut(8, 25).unwrap().set_num_format("0.00\"x\"").unwrap();
+        l.compact_styles(&counts).unwrap();
+        let out_l = l.to_bytes().unwrap();
+        assert_eq!(styles_of(&out_f), styles_of(&out_l));
+        assert_eq!(sheet_of(&out_f, "xl/worksheets/sheet1.xml"), sheet_of(&out_l, "xl/worksheets/sheet1.xml"));
+    }
+
+    /// m1: with a single Base fill (`none`), the reserved gray125 pins at
+    /// fill 1 even when a surviving `xf` referenced it after a session fill.
+    #[test]
+    fn m1_reserved_fill1_pin_after_session_fill() {
+        let fresh = Workbook::new().unwrap().to_bytes().unwrap();
+        let styles = styles_of(&fresh);
+        let start = styles.find("<fills").unwrap();
+        let end = styles.find("</fills>").unwrap() + "</fills>".len();
+        let one_fill = format!(
+            "{}<fills count=\"1\"><fill><patternFill patternType=\"none\"/></fill></fills>{}",
+            &styles[..start],
+            &styles[end..]
+        );
+        let base = with_part(&fresh, "xl/styles.xml", one_fill.as_bytes());
+        let mut wb = Workbook::from_bytes(base).unwrap();
+        let counts = wb.base_style_counts().unwrap();
+        assert_eq!(counts.fills, 1);
+        let red = crate::Fill::Pattern { pattern: "solid".into(), fg: Some(crate::Color::rgb(0xFF0000)), bg: None };
+        let gray = crate::Fill::Pattern { pattern: "gray125".into(), fg: None, bg: None };
+        wb.worksheet_by_index(0).unwrap().cell_mut(0, 0).unwrap().set_fill(&red).unwrap();
+        // Reuses the reserved gray125 `main` appended at fill 1.
+        wb.worksheet_by_index(0).unwrap().cell_mut(0, 1).unwrap().set_fill(&gray).unwrap();
+        wb.compact_styles(&counts).unwrap();
+        assert_eq!((s_of(&mut wb, "A1"), s_of(&mut wb, "B1")), (1, 2));
+        let styles = styles_of(&wb.to_bytes().unwrap());
+        let fills = entry_bytes(&styles, "fills", sml::Fill::QNAME);
+        assert_eq!(fills.len(), 3);
+        assert!(fills[0].contains("patternType=\"none\""), "{styles}");
+        assert!(fills[1].contains("patternType=\"gray125\""), "{styles}");
+        assert!(fills[2].contains("FFFF0000"), "{styles}");
+        let xfs = entry_bytes(&styles, "cellXfs", sml::CellFormat::QNAME);
+        assert!(xfs[1].contains("fillId=\"2\"") && xfs[2].contains("fillId=\"1\""), "{styles}");
     }
 }

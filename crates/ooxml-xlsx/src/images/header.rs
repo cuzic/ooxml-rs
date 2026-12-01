@@ -1,7 +1,7 @@
 use super::{Error, Format, Result};
 
 const EMU_PER_INCH: f64 = 914_400.0;
-pub(super) const MAX_EMU: u64 = 27_273_042_316_900;
+pub(crate) const MAX_EMU: u64 = 27_273_042_316_900;
 
 pub(super) fn read(bytes: &[u8]) -> Result<(Format, (u64, u64))> {
     let (format, dimensions) = if bytes.starts_with(b"\x89PNG\r\n\x1a\n") {
@@ -28,7 +28,7 @@ pub(super) fn read(bytes: &[u8]) -> Result<(Format, (u64, u64))> {
     Ok((format, dimensions.ok_or(Error::ImageSize)?))
 }
 
-pub(super) fn valid_extent(width: u64, height: u64) -> bool {
+pub(crate) fn valid_extent(width: u64, height: u64) -> bool {
     (1..=MAX_EMU).contains(&width) && (1..=MAX_EMU).contains(&height)
 }
 

@@ -13,7 +13,7 @@
 use std::fmt::Write as _;
 use std::path::{Path, PathBuf};
 
-use ooxml_xlsx::{SparklineGroup, SparklineType, Comment, Note, PersonId, CellRange, Col, Table, TableStyle, Total, Anchor, Border, CellIndex, Image, Size, CellValue, Color, ExcelDateTime, Fill, Font, Format, Result, Side, Tint, Underline, Workbook, Worksheet};
+use ooxml_xlsx::{SparklineGroup, SparklineType, Comment, Note, PersonId, CellRange, Col, Table, TableStyle, Total, Anchor, Border, CellIndex, Image, Size, CellValue, Color, ExcelDateTime, Fill, Font, Format, Result, Side, Tint, Underline, Workbook, Worksheet, Chart, ChartMarker, ChartType, DataLabels, Series};
 
 type BoxResult<T> = std::result::Result<T, Box<dyn std::error::Error>>;
 /// (original for `originals/`, edited output)
@@ -490,6 +490,129 @@ fn main() -> std::result::Result<(), Box<dyn std::error::Error>> {
     dynamic.save(out_dir.join("43-p5d-dynamic-array.xlsx"))?;
     md.push_str("- [ ] Open `43-p5d-dynamic-array.xlsx` without repair. C1 spills the sorted values 1, 2, 3 into C1:C3. Save and reopen.\n");
 
+    md.push_str("\n## Phase 5e-1 — worksheet charts (ADR-0017)\n\n");
+    type P5e1Case = (&'static str, &'static str, Box<dyn Fn() -> Chart>);
+    let charts: &[P5e1Case] = &[
+        (
+            "44-p5e1-chart-column.xlsx",
+            "a column chart titled ‘Column sales’ with the Categories/Amount axis titles",
+            Box::new(|| {
+                Chart::new(ChartType::Column)
+                    .series(
+                        Series::values("Sheet1!$B$2:$B$4")
+                            .categories("Sheet1!$A$2:$A$4")
+                            .name("Sheet1!$B$1"),
+                    )
+                    .title("Column sales")
+                    .x_axis_title("Categories")
+                    .y_axis_title("Amount")
+            }),
+        ),
+        (
+            "45-p5e1-chart-bar.xlsx",
+            "a bar chart titled ‘Bar sales’ (the Amount axis is horizontal)",
+            Box::new(|| {
+                Chart::new(ChartType::Bar)
+                    .series(
+                        Series::values("Sheet1!$B$2:$B$4")
+                            .categories("Sheet1!$A$2:$A$4")
+                            .name("Sheet1!$B$1"),
+                    )
+                    .title("Bar sales")
+                    .x_axis_title("Amount")
+                    .y_axis_title("Categories")
+            }),
+        ),
+        (
+            "46-p5e1-chart-line.xlsx",
+            "a line chart titled ‘Line sales’ with circle markers and value labels",
+            Box::new(|| {
+                Chart::new(ChartType::Line)
+                    .series(
+                        Series::values("Sheet1!$B$2:$B$4")
+                            .categories("Sheet1!$A$2:$A$4")
+                            .name("Sheet1!$B$1")
+                            .marker(ChartMarker::Circle)
+                            .data_labels(DataLabels::new().value()),
+                    )
+                    .title("Line sales")
+                    .x_axis_title("Categories")
+                    .y_axis_title("Amount")
+            }),
+        ),
+        (
+            "47-p5e1-chart-pie.xlsx",
+            "a pie chart titled ‘Pie share’ with percentage labels",
+            Box::new(|| {
+                Chart::new(ChartType::Pie)
+                    .series(
+                        Series::values("Sheet1!$B$2:$B$4")
+                            .categories("Sheet1!$A$2:$A$4")
+                            .name("Sheet1!$B$1")
+                            .data_labels(DataLabels::new().percent()),
+                    )
+                    .title("Pie share")
+            }),
+        ),
+        (
+            "48-p5e1-chart-scatter.xlsx",
+            "a scatter chart titled ‘Scatter’ over the numeric D column",
+            Box::new(|| {
+                Chart::new(ChartType::Scatter)
+                    .series(
+                        Series::values("Sheet1!$B$2:$B$4")
+                            .categories("Sheet1!$D$2:$D$4")
+                            .name("Sheet1!$B$1"),
+                    )
+                    .title("Scatter")
+                    .x_axis_title("Input")
+                    .y_axis_title("Output")
+            }),
+        ),
+        (
+            "49-p5e1-chart-area.xlsx",
+            "an area chart titled ‘Area growth’ with two series",
+            Box::new(|| {
+                Chart::new(ChartType::Area)
+                    .series(
+                        Series::values("Sheet1!$B$2:$B$4")
+                            .categories("Sheet1!$A$2:$A$4")
+                            .name("Sheet1!$B$1"),
+                    )
+                    .series(Series::values("Sheet1!$C$2:$C$4").name("Sheet1!$C$1"))
+                    .title("Area growth")
+                    .x_axis_title("Categories")
+                    .y_axis_title("Amount")
+            }),
+        ),
+    ];
+    for (out, look, build) in charts {
+        let mut wb = Workbook::new()?;
+        let mut ws = wb.worksheet()?;
+        for (col, text) in ["Cat", "Values", "More", "Nums"].into_iter().enumerate() {
+            ws.write_string(0, col as u32, text)?;
+        }
+        for (row, (cat, b, c)) in [("a", 10.0, 1.0), ("b", 20.0, 2.0), ("c", 30.0, 3.0)]
+            .into_iter()
+            .enumerate()
+        {
+            let row = row as u32 + 1;
+            ws.write_string(row, 0, cat)?;
+            ws.write_number(row, 1, b)?;
+            ws.write_number(row, 2, c)?;
+            ws.write_number(row, 3, b / 10.0)?;
+        }
+        wb.worksheet()?.insert_chart(
+            Anchor::two_cell(CellIndex::parse("F2")?, CellIndex::parse("K12")?),
+            &build(),
+        )?;
+        wb.save(out_dir.join(out))?;
+        writeln!(
+            md,
+            "- [ ] Open `{out}` without repair. F2:K12 holds {look}. Save and reopen."
+        )?;
+    }
+
     md.push_str(CHECKLIST_TAIL);
     std::fs::write(out_dir.join("CHECKLIST.md"), md)?;
     // Self-check before handing the bundle over: every output re-opens with
@@ -500,7 +623,22 @@ fn main() -> std::result::Result<(), Box<dyn std::error::Error>> {
         .chain(P2_CASES.iter().map(|c| c.out))
         .chain(P3_CASES.iter().map(|c| c.out))
         .chain(P4_CASES.iter().map(|c| c.out))
-        .chain(["32-p5a-images.xlsx", P5B_CASE.out, "40-p5c-note.xlsx", "41-p5c-thread.xlsx", "42-p5d-sparklines.xlsx", "43-p5d-dynamic-array.xlsx"])
+        .chain([
+            "32-p5a-images.xlsx",
+            P5B_CASE.out,
+            "40-p5c-note.xlsx",
+            "41-p5c-thread.xlsx",
+            "42-p5d-sparklines.xlsx",
+            "43-p5d-dynamic-array.xlsx",
+        ])
+        .chain([
+            "44-p5e1-chart-column.xlsx",
+            "45-p5e1-chart-bar.xlsx",
+            "46-p5e1-chart-line.xlsx",
+            "47-p5e1-chart-pie.xlsx",
+            "48-p5e1-chart-scatter.xlsx",
+            "49-p5e1-chart-area.xlsx",
+        ])
         .collect();
     for out in &outs {
         let path = out_dir.join(out);

@@ -37,6 +37,14 @@ pub enum Error {
     /// The sparkline group is empty or has a non-finite custom axis bound.
     #[error("sparkline group must have entries and finite custom axis bounds")]
     InvalidSparklineGroup,
+    /// A chart definition that cannot be written (ADR-0017 §7.1): no
+    /// series, an anchor without an explicit size, stacking or axis
+    /// titles on a chart type that has neither, or text XML cannot carry.
+    #[error("invalid chart: {reason}")]
+    InvalidChart {
+        /// Why the definition is refused.
+        reason: String,
+    },
     /// The object container cannot be edited safely.
     #[error("cannot edit {part}: {reason}")]
     PartNotEditable {
@@ -731,6 +739,7 @@ impl Error {
             Error::ReferenceDeleted { .. } => "ReferenceDeleted",
             Error::ArrayFormulaSplit { .. } => "ArrayFormulaSplit",
             Error::InvalidSparklineGroup => "InvalidSparklineGroup",
+            Error::InvalidChart { .. } => "InvalidChart",
             Error::PartNotEditable { .. } => "PartNotEditable",
             Error::Protected { .. } => "Protected",
             Error::NoteExists => "NoteExists",
@@ -847,6 +856,7 @@ impl Error {
             Error::ReferenceDeleted { .. } => None,
             Error::ArrayFormulaSplit { cell, .. } => Some(cell.as_str()),
             Error::InvalidSparklineGroup => None,
+            Error::InvalidChart { .. } => None,
             Error::PartNotEditable { .. } => None,
             Error::Protected { .. } => None,
             Error::NoteExists => None,
@@ -967,6 +977,7 @@ pub fn __error_samples() -> Vec<(Error, Option<&'static str>)> {
         (Error::ReferenceDeleted { part: String::from("x"), location: String::from("x") }, None),
         (Error::ArrayFormulaSplit { cell: String::from("B2") }, Some("B2")),
         (Error::InvalidSparklineGroup, None),
+        (Error::InvalidChart { reason: String::from("x") }, None),
         (Error::PartNotEditable { part: String::from("x"), reason: String::from("x") }, None),
         (Error::Protected { scope: "x", operation: "x" }, None),
         (Error::NoteExists, None),
