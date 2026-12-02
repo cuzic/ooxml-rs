@@ -407,6 +407,16 @@ pub(super) fn drive_with_mutant(case: &Case, mutant: Option<crate::journal::comm
 }
 
 pub(super) fn case_s() -> impl Strategy<Value = Case> {
+    case_over(op_s())
+}
+
+/// [`case_s`] without structural ops (the coverage floors of the keyed
+/// families were set on it; the structural generator has its own).
+pub(super) fn keyed_case_s() -> impl Strategy<Value = Case> {
+    case_over(keyed_op_s().boxed())
+}
+
+fn case_over(op: BoxedStrategy<GenOp>) -> impl Strategy<Value = Case> {
     let fx = prop_oneof![
         3 => Just(Fx::Oracle("A1:C5")),
         1 => Just(Fx::Oracle("A1:A2")),
@@ -414,7 +424,21 @@ pub(super) fn case_s() -> impl Strategy<Value = Case> {
         3 => Just(Fx::Group),
         1 => Just(Fx::OutOfOrder),
     ];
-    (fx, prop::collection::vec(op_s(), 1..=32), fault_s())
+    (fx, prop::collection::vec(op, 1..=32), fault_s())
+        .prop_map(|(fx, ops, fault)| Case { fx, ops, fault })
+}
+
+/// Oracle 1 with structural ops drawn half the time, over the fixtures with
+/// position-dependent formulas, a calcChain and a shared group (J2b): short
+/// cases, many of them.
+pub(super) fn structural_case_s() -> impl Strategy<Value = Case> {
+    let fx = prop_oneof![
+        3 => Just(Fx::Position),
+        3 => Just(Fx::Oracle("A1:C5")),
+        2 => Just(Fx::Group),
+    ];
+    let op = prop_oneof![1 => keyed_op_s(), 1 => sgen_s().prop_map(GenOp::Structural)];
+    (fx, prop::collection::vec(op, 1..=10), fault_s())
         .prop_map(|(fx, ops, fault)| Case { fx, ops, fault })
 }
 
@@ -852,6 +876,14 @@ impl Resolver {
     }
 }
 
+/// The structural generator's case count (`OOXML_J2B_CASES`; J2b: 500 in CI, 2,000 by hand: 0.33 s a case in a debug build).
+pub(super) fn structural_cases() -> u32 {
+    std::env::var("OOXML_J2B_CASES")
+        .ok()
+        .and_then(|v| v.parse().ok())
+        .unwrap_or(500)
+}
+
 pub(super) fn cases() -> u32 {
     std::env::var("OOXML_J0_CASES")
         .ok()
@@ -1209,6 +1241,40 @@ proptest! {
     }
 }
 
+proptest! {
+    #![proptest_config(ProptestConfig::with_cases(structural_cases()))]
+
+    /// Oracle 1 with the save over the structural generator (J2b): P, every
+    /// predicate on both sides (the structural direction, the probe, the
+    /// calcChain and flag clauses), the live Journal's save equal to a replay's.
+    #[test]
+    fn oracle1_with_structural_ops(case in structural_case_s()) {
+        let mut tally = Tally::default();
+        drive(&case, &mut tally, &mut FaultQueue::new()).finish_live();
+        super::probe_report();
+    }
+}
+
+/// The structural generator draws both axes, insert and delete, and its ops
+/// are accepted and refused (and reaches the probe).
+#[test]
+fn the_structural_generator_accepts_and_refuses_structural_ops() {
+    use proptest::strategy::ValueTree;
+    use proptest::test_runner::TestRunner;
+    let mut runner = TestRunner::deterministic();
+    let (mut drawn, mut accepted) = (0usize, 0usize);
+    let mut kinds = std::collections::HashSet::new();
+    for _ in 0..120 {
+        let case = structural_case_s().new_tree(&mut runner).unwrap().current();
+        drawn += case.ops.iter().filter(|o| matches!(o, GenOp::Structural(_))).count();
+        let p = drive(&case, &mut Tally::default(), &mut FaultQueue::new());
+        accepted += p.struct_log.len();
+        kinds.extend(p.struct_log.iter().map(|(_, o)| (o.axis == super::model::Axis::Row, o.insert, o.sheet)));
+    }
+    assert!(drawn >= 150 && accepted >= 100 && drawn - accepted >= 1, "drawn {drawn}, accepted {accepted}");
+    assert!(kinds.len() >= 6, "{kinds:?}");
+}
+
 #[test]
 fn the_generator_hits_every_op_family_and_some_refusals() {
     use proptest::strategy::ValueTree;
@@ -1222,7 +1288,7 @@ fn the_generator_hits_every_op_family_and_some_refusals() {
     let mut content = 0;
     let mut carried = FaultQueue::new();
     for _ in 0..256 {
-        let case = case_s().new_tree(&mut runner).unwrap().current();
+        let case = keyed_case_s().new_tree(&mut runner).unwrap().current();
         for op in &case.ops {
             families.insert(std::mem::discriminant(op));
         }

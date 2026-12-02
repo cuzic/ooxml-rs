@@ -152,12 +152,21 @@ fn qualified(a: &ooxml_core::RawAttr) -> String {
 
 /// The rule for `node`; see [`AttrRule`].
 pub(crate) fn attr_rule(doc: &XmlDocument, node: &RawNode) -> AttrRule {
+    attr_rule_ignoring(doc, node, &[])
+}
+
+/// [`attr_rule`] comparing the attribute sets without the `ignored` names: a
+/// Base row a structural op shifted differs from its Base tag by `r` alone
+/// and is not "changed" for attribute order (ADR-0024 decision 7, J2b).
+pub(crate) fn attr_rule_ignoring(doc: &XmlDocument, node: &RawNode, ignored: &[&str]) -> AttrRule {
     let Some(span) = node.span() else { return AttrRule::Schema };
     let Some(src) = doc.source().get(span.start..span.open_end).and_then(source_attrs) else {
         return AttrRule::Skip;
     };
     let mut now: Vec<(String, String)> = node.attrs().iter().map(|a| (qualified(a), a.value().to_owned())).collect();
+    now.retain(|(n, _)| !ignored.contains(&n.as_str()));
     let mut sorted = src.clone();
+    sorted.retain(|(n, _)| !ignored.contains(&n.as_str()));
     now.sort();
     sorted.sort();
     if now == sorted {
@@ -388,7 +397,11 @@ impl Workbook {
                     } else if group.is(sml::SheetData::QNAME) {
                         for (ri, row) in group.indexed_elements().filter(|(_, r)| r.is(sml::Row::QNAME)) {
                             if row.own_dirty() {
-                                rows.push(([ci, ri], attr_rule(doc, row)));
+                                #[cfg(test)]
+                                let keep = crate::mutant_hooks::on(crate::mutant_hooks::Hook::ShiftedRowIsChanged);
+                                #[cfg(not(test))]
+                                let keep = false;
+                                rows.push(([ci, ri], attr_rule_ignoring(doc, row, if keep { &[] } else { &["r"] })));
                             }
                         }
                     }

@@ -17,6 +17,9 @@ pub(crate) enum Hook {
     C7KeepsS0,
     /// C4 does not return an unchanged `sharedStrings` part to its Base node (m1).
     NoSstReset,
+    /// A Base row a structural op shifted counts as changed for attribute
+    /// order (decision 7, J2b).
+    ShiftedRowIsChanged,
 }
 
 thread_local! {

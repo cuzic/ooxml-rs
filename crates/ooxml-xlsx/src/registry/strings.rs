@@ -380,6 +380,26 @@ impl Workbook {
         result
     }
 
+    /// The `t="s"` cells of every sheet, counted directly (R4's own count;
+    /// ADR-0024 §7.1: `sst_cells_removed` is cross-checked against it).
+    #[cfg(test)]
+    pub(crate) fn count_shared_cells(&mut self) -> Result<i64> {
+        let mut n = 0;
+        for part in census_sheet_parts(self) {
+            let doc = self.pkg.xml_part(&part)?;
+            for data in doc.root().elements().filter(|d| d.is(sml::SheetData::QNAME)) {
+                for row in data.elements().filter(|r| r.is(sml::Row::QNAME)) {
+                    n += row
+                        .elements()
+                        .filter(|c| c.is(sml::Cell::QNAME))
+                        .filter(|c| c.attr(sml::Cell::ATTR_T).is_some_and(|t| t.trim() == "s"))
+                        .count() as i64;
+                }
+            }
+        }
+        Ok(n)
+    }
+
     fn compact_sst_inner(&mut self, base: &BaseSstCounts, reg: &mut SharedStrings) -> Result<()> {
         // Session items only append, and nothing adds `@count`.
         debug_assert!(base.entries <= reg.entries, "the Base cannot hold more items");

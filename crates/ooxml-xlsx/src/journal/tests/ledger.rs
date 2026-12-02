@@ -57,7 +57,7 @@ fn kills_with(name: &str, scenario: impl Fn(Option<M>)) {
     assert!(ok.is_ok(), "{name}: the scenario fails unmutated");
 }
 
-fn kills(m: M, scenario: impl Fn(Option<M>)) {
+pub(super) fn kills(m: M, scenario: impl Fn(Option<M>)) {
     kills_with(&format!("{m:?}"), &scenario);
     assert!(caught(|| scenario(Some(m))), "{m:?} survives (or only an internal assertion fired)");
 }
@@ -78,7 +78,7 @@ fn oracle1(base: &[u8], ops: &[OpInput]) -> impl Fn(Option<M>) {
 }
 
 /// A hook mutant (outside the Journal) with `scenario`.
-fn kills_hook(h: Hook, scenario: impl Fn()) {
+pub(super) fn kills_hook(h: Hook, scenario: impl Fn()) {
     install_panic_hook();
     assert!(catch_unwind(AssertUnwindSafe(&scenario)).is_ok(), "{h:?}: the scenario fails unmutated");
     assert!(
