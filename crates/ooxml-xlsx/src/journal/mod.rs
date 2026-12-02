@@ -20,6 +20,7 @@ pub(crate) mod op;
 mod normalized;
 mod replay;
 pub(crate) mod state;
+mod sheets;
 mod splice;
 mod structural;
 mod view;
@@ -124,6 +125,7 @@ struct MapMark {
     rows: HashMap<SheetId, AxisVec<RowId>>,
     cols: HashMap<SheetId, AxisVec<ColId>>,
     dead: Vec<(SheetId, Axis, Run)>,
+    dead_sheets: Vec<SheetId>,
 }
 
 pub(crate) struct Journal {
@@ -145,6 +147,12 @@ pub(crate) struct Journal {
     /// inserts) since the first open: the tombstone set of §5.5. Cleared by
     /// nothing in J2 (compaction is J3).
     dead: Vec<(SheetId, Axis, Run)>,
+    /// The ids of the sheets a sheet op deleted (§5.5, §5.6): never reissued,
+    /// and a logged op that names one is a `StaleHandle`.
+    dead_sheets: Vec<SheetId>,
+    /// The `StructuralCalc` of each sheet op in the log, by `seq`, its strips
+    /// named by id (`sheets.rs`); J2b applies them at the save.
+    calcs: BTreeMap<u64, sheets::LoggedCalc>,
     /// The id maps at the commit mark; replay rebuilds from them.
     mark_maps: MapMark,
     /// The structural epoch (§4.4): one counter for the workbook, the number
@@ -216,6 +224,9 @@ pub(crate) struct Journal {
     /// Hand mutants of the structural ops (`tests/structural.rs`).
     #[cfg(test)]
     structural_mutant: Option<tests::structural::StructuralMutant>,
+    /// Hand mutants of the sheet ops (`tests/sheets.rs`).
+    #[cfg(test)]
+    sheet_mutant: Option<sheets::SheetMutant>,
     /// Hand mutants of splice and echo ends (`tests/splice.rs`).
     #[cfg(test)]
     splice_mutant: Option<tests::splice::SpliceMutant>,
@@ -281,6 +292,7 @@ impl Journal {
             rows: rows.clone(),
             cols: cols.clone(),
             dead: Vec::new(),
+            dead_sheets: Vec::new(),
         };
         Ok(Journal {
             base,
@@ -293,6 +305,8 @@ impl Journal {
             cols,
             ids: IdCounter::new(),
             dead: Vec::new(),
+            dead_sheets: Vec::new(),
+            calcs: BTreeMap::new(),
             mark_maps,
             epoch: Epoch(0),
             carried: BTreeMap::new(),
@@ -338,6 +352,8 @@ impl Journal {
             norm_mutant: None,
             #[cfg(test)]
             structural_mutant: None,
+            #[cfg(test)]
+            sheet_mutant: None,
             #[cfg(test)]
             splice_mutant: None,
             #[cfg(all(test, feature = "fault-injection"))]
@@ -390,6 +406,10 @@ impl Journal {
     /// though the sequential API may accept it: part B is outside oracle 1 (i),
     /// F8); `Err(Internal)` has undone the call by
     /// replay (§3.2, §9.3), so the Journal is as it was unless it is `broken`.
+    ///
+    /// A sheet call the sequential API takes as a no-op (`move_sheet(i, i)`, a
+    /// rename to the same name) is validated and leaves no trace: it is not
+    /// logged and `Ok` carries the **previous** op's seq (0 if none).
     pub(crate) fn append(
         &mut self,
         api: Api,
@@ -477,6 +497,19 @@ impl Journal {
             }
             _ => input,
         };
+        // a no-op sheet call: validated by the sequential call, no trace
+        if self.is_sheet_noop(input) {
+            return match op::apply_seq(&mut self.shadow, input) {
+                Ok(()) => {
+                    self.shadow.take_structural_calc();
+                    Ok(self.next_seq - 1)
+                }
+                Err(e) if self.shadow.check_poisoned().is_err() => {
+                    Err(JournalError::Internal { seq: self.next_seq, source: e })
+                }
+                Err(e) => Err(JournalError::Op(e)),
+            };
+        }
         let seq = self.next_seq;
         // the epoch whose coordinates the payload is written in: a structural
         // op's own step is in the epoch before it
@@ -543,8 +576,8 @@ impl Journal {
                 reason: op::unsupported_reason(op),
             });
         }
-        let workbook_scoped =
-            matches!(&input.kind, OpKind::Barrier { call, .. } if call.workbook_scoped());
+        let workbook_scoped = matches!(&input.kind, OpKind::Sheet(_))
+            || matches!(&input.kind, OpKind::Barrier { call, .. } if call.workbook_scoped());
         if !workbook_scoped
             && let Err(e) = self.shadow.worksheet_by_index(input.sheet).map(drop)
         {
@@ -554,6 +587,7 @@ impl Journal {
             OpKind::Barrier { range, call } => self.accept_barrier(input, range.as_deref(), call, seq),
             OpKind::Structural { .. } => self.accept_structural(input, seq, fresh),
             OpKind::Splice { .. } => self.accept_splice(input, seq, fresh),
+            OpKind::Sheet(_) => self.accept_sheet(input, seq, fresh),
             // row/column properties target no cell (§4.4) and R1 never
             // skips them: no plan, the sequential call directly, as before C1
             OpKind::Row { .. } | OpKind::Cols { .. } => {
@@ -915,7 +949,7 @@ impl Journal {
             }
             // a barrier op's key is its seq, pushed by `accept_barrier`; a
             // structural op's, by `accept_structural`
-            Op::Barrier { .. } | Op::Structural { .. } | Op::Splice { .. } => {}
+            Op::Barrier { .. } | Op::Structural { .. } | Op::Splice { .. } | Op::Sheet { .. } => {}
             Op::Row { sheet, id, call } => out.push(Key::Row {
                 sheet: *sheet,
                 id: *id,
@@ -1376,7 +1410,7 @@ impl Journal {
         }
         let sheet = self.sheets[input.sheet];
         Ok(match &input.kind {
-            OpKind::Structural { .. } | OpKind::Splice { .. } => {
+            OpKind::Structural { .. } | OpKind::Splice { .. } | OpKind::Sheet(_) => {
                 unreachable!("a structural op or splice is logged by its own accept")
             }
             OpKind::Barrier { range, call } => Op::Barrier {

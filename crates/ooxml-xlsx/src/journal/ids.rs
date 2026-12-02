@@ -205,6 +205,18 @@ impl<I: AxisId> AxisVec<I> {
         v
     }
 
+    /// One run of `run`'s ids: the axis of a sheet the session added (§5.6).
+    pub(crate) fn from_run(run: Run) -> Self {
+        let mut v = AxisVec {
+            len: run.len(),
+            runs: vec![run],
+            starts: Vec::new(),
+            _id: PhantomData,
+        };
+        v.restart();
+        v
+    }
+
     pub(crate) fn len(&self) -> u32 {
         self.len
     }
