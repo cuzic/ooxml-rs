@@ -863,6 +863,30 @@ fn fixed_45_b1_dangling_v_spelling_a_fresh_reservation_is_applied() {
     p.finish_p_only();
 }
 
+#[test]
+fn workbook_batch_temporal_calls_match_the_sequential_oracle() {
+    let input = Workbook::new().unwrap().to_bytes().unwrap();
+    let mut p = Pair::new(&input);
+    let time = crate::ExcelDateTime::from_hms(6, 0, 0.0).unwrap();
+    p.step(num("D5", 0.25)).unwrap();
+    for (at, call) in [
+        ("A5", CellCall::IsoDate("2025-06-01T05:04:03.012Z".into())),
+        ("B5", CellCall::DateTimeKind(date(), crate::DateKind::DateTime)),
+        ("C5", CellCall::Duration(25.0 / 24.0)),
+        ("D5", CellCall::DateTimeKind(time, crate::DateKind::Time)),
+    ] {
+        p.step(c1(at, call)).unwrap();
+    }
+    p.finish();
+    let expected = p.j.shadow().to_bytes().unwrap();
+    p.j.stale = Some(crate::journal::replay::Mark {
+        log_len: p.j.log().len(),
+        next_seq: p.j.next_seq(),
+    });
+    p.j.settle().unwrap();
+    assert!(p.j.shadow().to_bytes().unwrap() == expected);
+}
+
 /// J2h-1 (PR #263's open question): a style write on a volatile cached
 /// formula, `B5 = OFFSET(A1,2,0)`, with no content seed in the session. R3
 /// walks each style seed minus its own cell (§7.1, C3a contract fix), so the

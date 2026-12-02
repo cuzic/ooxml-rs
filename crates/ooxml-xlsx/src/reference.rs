@@ -104,8 +104,7 @@ impl fmt::Display for CellRange {
     }
 }
 
-/// How workbook-scoped APIs address a sheet (ADR-0023 §2; introduced early
-/// for [`crate::Workbook::resolve_defined_name`], the rest of §2 lands in U2).
+/// How workbook-scoped APIs address a sheet, as in [`crate::Workbook::worksheet_ref`].
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum SheetRef<'a> {
     /// Exact match first, then a unique case-insensitive match: the rules of

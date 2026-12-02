@@ -1,7 +1,7 @@
 //! Typed keyed ops (ADR-0024 §4.1 part A, cells), their origins, the keys
 //! they write (§4.2, §4.3) and the one sequential call that applies an op.
 
-use super::ids::{ColId, Epoch, RowId, SheetId};
+use super::ids::{Axis, ColId, Epoch, RowId, Run, SheetId, StepKind, StepMap};
 use crate::edit::{CellOp, Extra};
 use crate::error::Result;
 use crate::reference::CellIndex;
@@ -10,7 +10,7 @@ use crate::setters::error_value;
 use crate::workbook::Workbook;
 use crate::worksheet::{format_number, plan_inline_write};
 use crate::{
-    Anchor, Border, CellRange, CellWrite, DxfFormat, ExcelDateTime, Fill, Font, Format, Image, Link,
+    Anchor, Border, CellRange, CellWrite, DateKind, DxfFormat, ExcelDateTime, Fill, Font, Format, Image, Link,
     LinkOptions, Note, Rule, SheetProtection, SheetState, SparklineGroup, Table, TableStyle,
     Validation, WorkbookProtection,
 };
@@ -60,6 +60,14 @@ pub(crate) enum OpKind {
     Barrier {
         range: Option<String>,
         call: BarrierCall,
+    },
+    /// `insert_rows`, `delete_rows`, `insert_cols` or `delete_cols` of the
+    /// op's sheet (§4.1 structural; 0-based `at`, in today's coordinates).
+    Structural {
+        axis: Axis,
+        kind: StepKind,
+        at: u32,
+        count: u32,
     },
 }
 
@@ -149,13 +157,13 @@ pub(crate) const UNSUPPORTED: &[(&str, &str)] = &[
     ("protect_sheet_salted_by_os", "a SHA-512 password without a salt draws an OS salt: a replay would differ (give one with `with_salt`)"),
     ("protect_workbook_salted_by_os", "a SHA-512 password without a salt draws an OS salt: a replay would differ (give one with `with_salt`)"),
     ("set_table_column_total", "writes the totals cell of an existing table (targets need the table's range); not in J1c2"),
-    ("append_table_rows", "moves cells below the table: structural (J2)"),
-    ("insert_table_rows", "moves cells below the table: structural (J2)"),
-    ("remove_table_rows", "moves cells below the table: structural (J2)"),
-    ("append_table_column", "moves cells right of the table: structural (J2)"),
-    ("insert_table_column", "moves cells right of the table: structural (J2)"),
-    ("remove_table_columns", "moves cells right of the table: structural (J2)"),
-    ("replace_table_columns", "writes whole columns and moves cells: structural (J2)"),
+    ("append_table_rows", "moves cells below the table: not taken by the Journal (owner decision, J2)"),
+    ("insert_table_rows", "moves cells below the table: not taken by the Journal (owner decision, J2)"),
+    ("remove_table_rows", "moves cells below the table: not taken by the Journal (owner decision, J2)"),
+    ("append_table_column", "moves cells right of the table: not taken by the Journal (owner decision, J2)"),
+    ("insert_table_column", "moves cells right of the table: not taken by the Journal (owner decision, J2)"),
+    ("remove_table_columns", "moves cells right of the table: not taken by the Journal (owner decision, J2)"),
+    ("replace_table_columns", "writes whole columns and moves cells: not taken by the Journal (owner decision, J2)"),
     ("with_result", "supplies a formula cache: Unsupported in J1 (owner decision 1)"),
 ];
 
@@ -291,6 +299,9 @@ pub(crate) enum CellCall {
     Bool(bool),
     Error(String),
     DateTime(ExcelDateTime),
+    IsoDate(String),
+    DateTimeKind(ExcelDateTime, DateKind),
+    Duration(f64),
     Formula(String),
     RemoveFormula,
     /// P1: `CellMut::clear_value` (a conditional content op).
@@ -355,6 +366,14 @@ pub(crate) enum Op {
         sheet: Option<SheetId>,
         range: Option<RangeSpec>,
         call: BarrierCall,
+    },
+    /// A row or column insert or delete: the step map (§5.3, in the
+    /// coordinates of the epoch it ran in) and the `New` ids it allocated,
+    /// which a replay reuses and never draws again (§3.2, §5.1).
+    Structural {
+        sheet: SheetId,
+        step: StepMap,
+        fresh: Vec<Run>,
     },
 }
 
@@ -438,8 +457,8 @@ pub(crate) fn fields(call: &CellCall) -> &'static [Field] {
     use CellCall::*;
     match call {
         Number(_) | String(_) | StringInline(_) | RichString(_) | Bool(_) | Error(_)
-        | Formula(_) | RemoveFormula | ClearValue | DynamicFormula(_) => &CONTENT,
-        DateTime(_) => &DATE,
+        | IsoDate(_) | Formula(_) | RemoveFormula | ClearValue | DynamicFormula(_) => &CONTENT,
+        DateTime(_) | DateTimeKind(..) | Duration(_) => &DATE,
         NumberWithFormat(..)
         | StringWithFormat(..)
         | FormulaWithFormat(..)
@@ -467,6 +486,15 @@ pub(crate) fn cell_write(v: &WriteValue) -> CellWrite<'_> {
         WriteValue::Formula(t) => CellWrite::Formula(t),
         WriteValue::RemoveFormula => CellWrite::RemoveFormula,
         WriteValue::ClearValue => CellWrite::ClearValue,
+    }
+}
+
+fn temporal_write(call: &CellCall) -> Option<CellWrite<'_>> {
+    match call {
+        CellCall::IsoDate(value) => Some(CellWrite::IsoDate(value)),
+        CellCall::DateTimeKind(value, kind) => Some(CellWrite::DateTime(*value, *kind)),
+        CellCall::Duration(days) => Some(CellWrite::Duration(*days)),
+        _ => None,
     }
 }
 
@@ -504,8 +532,11 @@ pub(crate) fn plan_call(wb: &mut Workbook, at: CellIndex, call: &CellCall) -> Re
             let serial = d.serial(wb.date1904()?).ok_or(crate::error::Error::DateOutOfRange)?;
             (
                 CellOp::Number(format_number(serial)),
-                style(StyleRequest::EnsureDate),
+                style(StyleRequest::EnsureDate(None)),
             )
+        }
+        IsoDate(_) | DateTimeKind(..) | Duration(_) => {
+            return wb.plan_write_value(at, temporal_write(call).unwrap());
         }
         Formula(t) => (
             CellOp::Formula(t.strip_prefix('=').unwrap_or(t).to_owned(), None),
@@ -579,6 +610,21 @@ pub(crate) fn apply_seq(wb: &mut Workbook, input: &OpInput) -> Result<()> {
             }
         }
         OpKind::Barrier { range, call } => apply_barrier(wb, input.sheet, range.as_deref(), call),
+        OpKind::Structural {
+            axis,
+            kind,
+            at,
+            count,
+        } => {
+            let mut ws = wb.worksheet_by_index(input.sheet)?;
+            match (axis, kind) {
+                (Axis::Row, StepKind::Insert) => ws.insert_rows(*at, *count),
+                (Axis::Row, StepKind::Delete) => ws.delete_rows(*at, *count),
+                (Axis::Col, StepKind::Insert) => ws.insert_cols(*at, *count),
+                (Axis::Col, StepKind::Delete) => ws.delete_cols(*at, *count),
+            }
+            .map(drop)
+        }
         OpKind::Cell { at, call } => {
             if let CellCall::StyleXf(x, base) = call {
                 // by content, crate-private (T5b): the one non-public call
@@ -586,6 +632,9 @@ pub(crate) fn apply_seq(wb: &mut Workbook, input: &OpInput) -> Result<()> {
                 return wb.set_cell_xf(input.sheet, *at, x, base);
             }
             let mut ws = wb.worksheet_by_index(input.sheet)?;
+            if let Some(value) = temporal_write(call) {
+                return ws.write_cells(&[(*at, value)]);
+            }
             let c = ws.cell_mut(at.row, at.col)?;
             match call {
                 CellCall::Number(v) => c.set_number(*v),
@@ -599,6 +648,9 @@ pub(crate) fn apply_seq(wb: &mut Workbook, input: &OpInput) -> Result<()> {
                 CellCall::Bool(b) => c.set_bool(*b),
                 CellCall::Error(e) => c.set_error(e),
                 CellCall::DateTime(d) => c.set_datetime(*d),
+                CellCall::IsoDate(_) | CellCall::DateTimeKind(..) | CellCall::Duration(_) => {
+                    unreachable!("handled above")
+                }
                 CellCall::Formula(t) => c.set_formula(t),
                 CellCall::RemoveFormula => c.remove_formula(),
                 CellCall::ClearValue => c.clear_value(),

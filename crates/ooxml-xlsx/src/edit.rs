@@ -2900,7 +2900,7 @@ mod tests {
         let serial_text = crate::worksheet::format_number(serial);
         let ensure_date = || Extra {
             string: None,
-            style: Some(StyleRequest::EnsureDate),
+            style: Some(StyleRequest::EnsureDate(None)),
         };
         // the same serial on a date-formatted cell: both halves same
         wb.worksheet().unwrap().cell_mut(0, 0).unwrap().set_datetime(d).unwrap();
