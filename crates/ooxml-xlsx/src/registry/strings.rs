@@ -457,7 +457,15 @@ impl Workbook {
         let no_reset = crate::mutant_hooks::on(crate::mutant_hooks::Hook::NoSstReset);
         #[cfg(not(test))]
         let no_reset = false;
-        if !no_reset && order.is_empty() && counted == base.refs && (!appended || base.unique_accurate) {
+        // A detached part (a sheet op's registry plan re-registered it) has no
+        // Base node to go back to: it takes the compaction below instead, which
+        // leaves the same items (J2c, review round 1 M1).
+        if !no_reset
+            && order.is_empty()
+            && counted == base.refs
+            && (!appended || base.unique_accurate)
+            && !self.pkg.is_detached(&reg.part)
+        {
             self.pkg.reset_part(&reg.part)?;
             reg.entries = base.entries;
             reg.reuse.retain(|_, &mut i| i < base.entries);

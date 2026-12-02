@@ -9,7 +9,7 @@
 use std::sync::Arc;
 
 use super::ids::{ColId, HandleId, RowId, SheetId};
-use super::op::{Op, OpInput, OpKind};
+use super::op::{Op, OpInput, OpKind, SheetCall, SheetLogged};
 use super::{Journal, JournalError};
 use crate::error::{Error, Result};
 use crate::reference::CellIndex;
@@ -118,6 +118,7 @@ impl Journal {
                     count: step.count,
                 },
             },
+            Op::Sheet { call, .. } => self.sheet_input_of(call)?,
             Op::Splice { sheet, steps } => self.splice_input(sheet_of(*sheet)?, *sheet, steps)?,
             Op::Barrier {
                 sheet,
@@ -139,6 +140,35 @@ impl Journal {
                 },
             },
         })
+    }
+
+    /// A logged sheet op in today's indices and names.
+    fn sheet_input_of(&self, call: &SheetLogged) -> std::result::Result<OpInput, JournalError> {
+        let index = |s: SheetId| {
+            self.sheet_index_of(s)
+                .ok_or(JournalError::StaleHandle { id: HandleId::Sheet(s) })
+        };
+        let name = |i: usize| self.shadow.sheets[i].name.clone();
+        let (sheet, call) = match call {
+            SheetLogged::Add { name, position, req_id, .. } => (
+                0,
+                SheetCall::Add { name: name.clone(), position: *position, id: *req_id },
+            ),
+            SheetLogged::AddChart { name, chart, position, .. } => (
+                0,
+                SheetCall::AddChart { name: name.clone(), chart: chart.clone(), position: *position },
+            ),
+            SheetLogged::Delete { sheet, mode } => {
+                let i = index(*sheet)?;
+                (i, SheetCall::Delete { name: name(i), mode: *mode })
+            }
+            SheetLogged::Rename { sheet, new_name } => {
+                let i = index(*sheet)?;
+                (i, SheetCall::Rename { name: name(i), new_name: new_name.clone() })
+            }
+            SheetLogged::Move { sheet, to } => (index(*sheet)?, SheetCall::Move { to: *to }),
+        };
+        Ok(OpInput { sheet, kind: OpKind::Sheet(call) })
     }
 
     /// Undoes the call that failed with `source`: truncates the log to
@@ -209,6 +239,8 @@ impl Journal {
         self.rows = self.mark_maps.rows.clone();
         self.cols = self.mark_maps.cols.clone();
         self.dead = self.mark_maps.dead.clone();
+        self.dead_sheets = self.mark_maps.dead_sheets.clone();
+        self.calcs.clear();
         self.epoch = super::ids::Epoch(0);
         self.carried.clear();
         self.dead_fx_changed = false;
@@ -242,7 +274,7 @@ impl Journal {
             let input = self.input_of(&logged.op).map_err(as_error)?;
             let splice_runs: Vec<super::ids::Run>;
             let fresh: Option<&[super::ids::Run]> = match &logged.op {
-                Op::Structural { fresh, .. } => Some(fresh),
+                Op::Structural { fresh, .. } | Op::Sheet { fresh, .. } => Some(fresh),
                 Op::Splice { steps, .. } => {
                     splice_runs = steps
                         .iter()
@@ -364,7 +396,7 @@ pub(crate) mod tests {
         for s in &j.sheets {
             out.push_str(&format!("{s:?} {:?} {:?}\n", j.rows[s], j.cols[s]));
         }
-        out.push_str(&format!("{:?}", j.dead));
+        out.push_str(&format!("{:?} {:?}", j.dead, j.dead_sheets));
         out
     }
 
@@ -383,6 +415,7 @@ pub(crate) mod tests {
         // a refused call discards ids unissued, §4.5)
         assert_eq!(maps(live), maps(twin), "id maps");
         assert_eq!(live.epoch, twin.epoch, "epoch");
+        assert_eq!(live.calcs, twin.calcs, "sheet-op records");
         assert_eq!(live.carried, twin.carried, "carried marks");
         assert_eq!(live.dead_fx_changed, twin.dead_fx_changed, "dead_fx_changed");
         type Row = (CellKey, bool, Option<Tree>, CellState, Option<u64>, Vec<u64>);

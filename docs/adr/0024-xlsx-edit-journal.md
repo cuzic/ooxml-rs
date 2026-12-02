@@ -793,6 +793,17 @@ moved revision 7's §4.2 `start`, §4.4, §7, §7.1, §7.2 and the Commit-time p
   byte-equal in 80 of 159 such cases in the 400-case run: 241 byte-asserted,
   159 P-only). Oracle 1's predicates by id are J2h's, the strips a structural
   op records are J2b's; this harness compares P, which excludes caches.
+  refused call, a no-op call (`move_sheet(i, i)`, a rename to the byte-identical name) runs the
+  sequential validation and leaves no trace: not logged, no seq, no epoch, no marks (§9.2; round 1, m1). A deleted sheet's cells whose formula-ness
+  differs from the Base's set `dead_fx_changed`. (d) *Echo ends* call J2d's hooks: every key of a
+  deleted sheet ends (`end_dead_sheet_echoes`), and `end_rewritten_echoes` runs for every sheet op.
+  (e) *Records:* each op's `StructuralCalc` (`take_structural_calc`) is stored in `Journal.calcs`
+  by `seq` as a `LoggedCalc` (strips named by id with the vectors from before the op; chain, full
+  calc and `sst` count as recorded); a replay rebuilds them, a save clears them. `// TODO(J2b)`
+  in `sheets.rs` marks the consumer: J2b applies them in `save_inner` and adds the row/column
+  ops' records beside them. The round 8 m1 mutants are tests of the stored record. Sheet-op
+  fixed cases (3-D ranges, calcChain, strict delete, rename) compare P with the sequential
+  calls and the refusals byte for byte. Round 1, M1: `delete_sheet`'s registry plan leaves `sharedStrings.xml` detached (no original bytes), and R4's Base-node return (`reset_part`) refused it, so a save after a session string on a deleted sheet failed `Internal`; `compact_sst` now takes its ordinary compaction for a detached part (new `Package::is_detached`), which keeps `Err => byte-identical` (nothing is mutated before the refusal) and m1's semantics for attached parts; the strip and flag outputs are J2b's and oracle 1's.
 - **J1 acceptance (J1g).** (a) *Runs* (release, `OOXML_J1_CASES=20000`,
   `#[ignore]`d, by hand): oracle 11 (history independence, all four variants,
   with oracle 4 and part-writing barrier ops in F) 20,000 cases in 155 s;

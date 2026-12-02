@@ -181,7 +181,7 @@ impl Journal {
     /// from its snapshot gets (or keeps) a carried mark, with a carried
     /// content mark if its content differed; one that is back (R2 restored
     /// it) gets none. Dead cells leave the sets. `own` is the op's sheet.
-    fn close_epoch(&mut self, own: super::ids::SheetId) {
+    pub(super) fn close_epoch(&mut self, own: super::ids::SheetId) {
         let tracked = std::mem::take(&mut self.tracked);
         for (k, t) in tracked {
             #[cfg(test)]
@@ -263,18 +263,29 @@ impl Journal {
             .filter(|k| k.sheet == sid)
             .copied()
             .collect();
+        let keys: Vec<CellKey> = keys
+            .into_iter()
+            .filter(|k| {
+                self.cell_index(k).is_some_and(|(_, at)| {
+                    band.contains(&match step.axis {
+                        Axis::Row => at.row,
+                        Axis::Col => at.col,
+                    })
+                })
+            })
+            .collect();
+        self.formula_changed_among(&keys)
+    }
+
+    /// Did any of these cells (live, tracked or carried) change formula-ness
+    /// against its Base? Reads only.
+    pub(super) fn formula_changed_among(&mut self, keys: &[CellKey]) -> Result<bool> {
         let mut changed = false;
         for k in keys {
-            let Some((s, at)) = self.cell_index(&k) else {
+            let Some((s, at)) = self.cell_index(k) else {
                 continue;
             };
-            let pos = match step.axis {
-                Axis::Row => at.row,
-                Axis::Col => at.col,
-            };
-            if !band.contains(&pos) {
-                continue;
-            }
+            let k = *k;
             let base_formula = match (self.carried.get(&k), self.tracked.get(&k)) {
                 (Some(c), _) => c.base_formula,
                 (None, Some(t)) => t.base_p.is_formula(),

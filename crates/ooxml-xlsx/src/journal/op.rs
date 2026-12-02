@@ -10,7 +10,7 @@ use crate::setters::error_value;
 use crate::workbook::Workbook;
 use crate::worksheet::{format_number, plan_inline_write};
 use crate::{
-    Anchor, Border, CellRange, CellWrite, DateKind, DxfFormat, ExcelDateTime, Fill, Font, Format, Image, Link,
+    Anchor, Chart, Border, CellRange, CellWrite, DateKind, DxfFormat, ExcelDateTime, Fill, Font, Format, Image, Link,
     LinkOptions, Note, Rule, SheetProtection, SheetState, SparklineGroup, Table, TableStyle,
     Validation, WorkbookProtection,
 };
@@ -69,6 +69,10 @@ pub(crate) enum OpKind {
         at: u32,
         count: u32,
     },
+    /// A sheet op (§4.1 structural, J2c): `add_sheet`, `add_chart_sheet`,
+    /// `add_worksheet`, `delete_sheet*`, `rename_sheet`, `move_sheet`. Workbook
+    /// scoped except for `Move`, whose `OpInput::sheet` is the sheet moved.
+    Sheet(SheetCall),
     /// A splice (§8.2, Q2 (A)): `delete(at, delete)` if `delete > 0`, then
     /// `insert(at, values.len())` if any, then the new lines' cell writes
     /// (values only). `values[i]` is the new line `i`'s `(index on the other
@@ -96,6 +100,64 @@ pub(crate) fn splice_cells(axis: Axis, at: u32, values: &[Vec<(u32, WriteValue)>
         }
     }
     out
+}
+
+/// One sheet-op call with its arguments, as the caller gives it. A sheet is
+/// named as the sequential call names it (`Delete`, `Rename`) or is the
+/// op's `sheet` index (`Move`); the logged form ([`SheetLogged`]) has its id.
+#[derive(Clone, Debug)]
+pub(crate) enum SheetCall {
+    /// `add_sheet` / `add_sheet_with_id`.
+    Add {
+        name: String,
+        position: usize,
+        id: Option<u32>,
+    },
+    /// `add_chart_sheet`.
+    AddChart {
+        name: String,
+        chart: Box<Chart>,
+        position: usize,
+    },
+    /// `add_worksheet`: refused on every opened file (ADR-0001 R2-B1), so it
+    /// is never logged; it is here so the refusal is the sequential call's.
+    AddWorksheet,
+    Delete { name: String, mode: DeleteMode },
+    Rename { name: String, new_name: String },
+    /// `move_sheet(input.sheet, to)`.
+    Move { to: usize },
+}
+
+/// Which `delete_sheet*` call.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum DeleteMode {
+    /// `delete_sheet`.
+    Lenient,
+    /// `delete_sheet_strict`.
+    Strict,
+    /// `delete_sheet_allow_empty`.
+    AllowEmpty,
+}
+
+/// A sheet op as logged: the sheet by id (§5.6). The `New` ids an add drew are
+/// in the op's `fresh` (sheet, rows, columns), which a replay reuses.
+#[derive(Clone, Debug)]
+pub(crate) enum SheetLogged {
+    Add {
+        id: SheetId,
+        name: String,
+        position: usize,
+        req_id: Option<u32>,
+    },
+    AddChart {
+        id: SheetId,
+        name: String,
+        chart: Box<Chart>,
+        position: usize,
+    },
+    Delete { sheet: SheetId, mode: DeleteMode },
+    Rename { sheet: SheetId, new_name: String },
+    Move { sheet: SheetId, to: usize },
 }
 
 /// Where a conditional format goes among the sheet's rules.
@@ -409,6 +471,12 @@ pub(crate) enum Op {
         sheet: SheetId,
         steps: Vec<SpliceStep>,
     },
+    /// A sheet op (J2c): by sheet id, with the `New` ids an add drew
+    /// (`[sheet, rows, columns]`; empty for the other calls).
+    Sheet {
+        call: SheetLogged,
+        fresh: Vec<Run>,
+    },
 }
 
 /// One sub-step of a logged splice. The structural steps are in the
@@ -669,6 +737,19 @@ pub(crate) fn apply_seq(wb: &mut Workbook, input: &OpInput) -> Result<()> {
             }
         }
         OpKind::Barrier { range, call } => apply_barrier(wb, input.sheet, range.as_deref(), call),
+        OpKind::Sheet(call) => match call {
+            SheetCall::Add { name, position, id } => wb.add_sheet_with_id(name, *position, *id),
+            SheetCall::AddChart { name, chart, position } => wb.add_chart_sheet(name, chart, *position),
+            SheetCall::AddWorksheet => wb.add_worksheet().map(drop),
+            SheetCall::Delete { name, mode } => match mode {
+                DeleteMode::Lenient => wb.delete_sheet(name),
+                DeleteMode::Strict => wb.delete_sheet_strict(name),
+                DeleteMode::AllowEmpty => wb.delete_sheet_allow_empty(name),
+            }
+            .map(drop),
+            SheetCall::Rename { name, new_name } => wb.rename_sheet(name, new_name).map(drop),
+            SheetCall::Move { to } => wb.move_sheet(input.sheet, *to),
+        },
         OpKind::Structural {
             axis,
             kind,

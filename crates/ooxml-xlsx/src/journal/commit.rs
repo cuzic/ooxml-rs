@@ -515,6 +515,7 @@ impl Journal {
         // a save clears every mark and starts epoch 0 (§10.1); ids keep their
         // names, so the vectors stay, and are the maps a replay starts from
         self.carried.clear();
+        self.calcs.clear();
         self.dead_fx_changed = false;
         self.epoch = super::ids::Epoch(0);
         self.mark_maps = super::MapMark {
@@ -522,6 +523,7 @@ impl Journal {
             rows: self.rows.clone(),
             cols: self.cols.clone(),
             dead: self.dead.clone(),
+            dead_sheets: self.dead_sheets.clone(),
         };
         #[cfg(test)]
         self.skipped.clear();
