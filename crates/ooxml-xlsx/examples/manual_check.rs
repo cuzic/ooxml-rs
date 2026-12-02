@@ -613,6 +613,28 @@ fn main() -> std::result::Result<(), Box<dyn std::error::Error>> {
         )?;
     }
 
+    let rename_out = "50-p7c-table-renames.xlsx";
+    let mut rename = Workbook::new()?;
+    let mut sheet = rename.worksheet()?;
+    sheet.add_table(
+        Table::new(CellRange::parse("A1:B3")?)
+            .name("Sales")
+            .columns([Col::new("Units"), Col::new("Region")])
+    )?;
+    sheet.write_number(1, 0, 2.0)?;
+    sheet.write_number(2, 0, 3.0)?;
+    sheet.cell_mut(0, 3)?.set_formula_with_result("$A$1", CellValue::String("Units".into()))?;
+    sheet.cell_mut(0, 4)?.set_formula_with_result("SUM(Sales[Units])", CellValue::Number(5.0))?;
+    rename.save(originals.join(rename_out))?;
+    rename.rename_table("Sales", "Revenue")?;
+    rename.rename_table_column("Revenue", "Units", "Quantity")?;
+    rename.save(out_dir.join(rename_out))?;
+    md.push_str("\n## Phase 7c — table and column renames (ADR-0018)\n\n");
+    writeln!(
+        md,
+        "- [ ] Open `{rename_out}` without repair. The table is named Revenue and its first header reads Quantity. D1 displays Quantity after recalculation. E1 displays 5 and its formula is `=SUM(Revenue[Quantity])`. Save and reopen."
+    )?;
+
     md.push_str(CHECKLIST_TAIL);
     std::fs::write(out_dir.join("CHECKLIST.md"), md)?;
     // Self-check before handing the bundle over: every output re-opens with
@@ -638,6 +660,7 @@ fn main() -> std::result::Result<(), Box<dyn std::error::Error>> {
             "47-p5e1-chart-pie.xlsx",
             "48-p5e1-chart-scatter.xlsx",
             "49-p5e1-chart-area.xlsx",
+            rename_out,
         ])
         .collect();
     for out in &outs {

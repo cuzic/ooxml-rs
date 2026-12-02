@@ -28,6 +28,57 @@ jobs:
       - name: cargo xtask pptx-template --check
         run: cargo xtask pptx-template --check
 
+  xlsx-types:
+    name: XLSX package types (TypeScript 5.9.3)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '26'
+      - name: Check installed package types
+        run: |
+          package_dir="$GITHUB_WORKSPACE/packages/xlsx"
+          scratch_dir="$(mktemp -d)"
+          cd "$scratch_dir"
+          tarball="$(npm pack "$package_dir" --quiet)"
+          # Align fast-csv's transitive Node declarations with the test compiler.
+          printf '{"private":true,"overrides":{"@types/node":"26.6.6"}}\n' > package.json
+          npm install --ignore-scripts --no-package-lock "./$tarball" typescript@5.9.3 @types/node@26.6.6
+          cp "$package_dir/test/imports.mts" "$package_dir/test/imports-browser.mts" .
+          ./node_modules/.bin/tsc --noEmit --strict --target es2022 --module nodenext imports.mts
+          ./node_modules/.bin/tsc --noEmit --strict --target es2022 --module esnext --moduleResolution bundler imports-browser.mts
+
+  xlsx-node:
+    name: XLSX package tests (Node 26)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '26'
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.13'
+      - uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: "1.99"
+          targets: wasm32-unknown-unknown
+      - uses: Swatinem/rust-cache@v2
+        with:
+          cache-bin: false
+      - name: Cache wasm-bindgen CLI
+        id: wasm-bindgen
+        uses: actions/cache@v4
+        with:
+          path: ~/.cargo/bin/wasm-bindgen
+          key: wasm-bindgen-cli-${{ runner.os }}-${{ runner.arch }}-0.2.130
+      - name: Install wasm-bindgen CLI
+        if: steps.wasm-bindgen.outputs.cache-hit != 'true'
+        run: cargo install wasm-bindgen-cli --version 0.2.130 --locked
+      - name: Test the packed XLSX package
+        run: bash packages/xlsx/test/ci-node.sh
+
   pptx-readback:
     # ADR-0005 §7 T3, independent half: python-pptx (pinned) reads every
     # edited output and its input; check.py compares with the expected

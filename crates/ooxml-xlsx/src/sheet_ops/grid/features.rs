@@ -1,11 +1,16 @@
 use super::*;
 use crate::formula::precedents::Env;
-use crate::formula::structural::{rewrite_range, rewrite_sqref};
+use crate::formula::structural::{rewrite_cell, rewrite_range, rewrite_sqref};
 use crate::locations::{self, PartKind, Syntax};
 use crate::x14::{NS_X14, NS_XM};
-use ooxml_core::{Content, LensMut, SimpleType};
+use ooxml_core::{Content, LensMut, RawItem, SimpleType};
 
 const MC: &str = "http://schemas.openxmlformats.org/markup-compatibility/2006";
+const DRAWING_NS: &str = "http://schemas.openxmlformats.org/drawingml/2006/spreadsheetDrawing";
+const DRAWING_ROOT: QName = QName::new(DRAWING_NS, "wsDr");
+const CT_DRAWING: &str = "application/vnd.openxmlformats-officedocument.drawing+xml";
+const REL_DRAWING: &str =
+    "http://schemas.openxmlformats.org/officeDocument/2006/relationships/drawing";
 
 #[derive(Default)]
 pub(super) struct Features {
@@ -59,6 +64,7 @@ macro_rules! elements {
 
 elements! {
     WorksheetRoot: crate::SML_NS, "worksheet";
+    SingleXmlCell: crate::SML_NS, "singleXmlCell";
     Dimension: crate::SML_NS, "dimension";
     SheetView: crate::SML_NS, "sheetView";
     CustomSheetView: crate::SML_NS, "customSheetView";
@@ -105,6 +111,11 @@ elements! {
     XmSqref: NS_XM, "sqref";
     TableFormula: crate::SML_NS, "calculatedColumnFormula";
     TotalsFormula: crate::SML_NS, "totalsRowFormula";
+    PivotWorksheetSource: crate::SML_NS, "worksheetSource";
+    DrawingCol: DRAWING_NS, "col";
+    DrawingColOffset: DRAWING_NS, "colOff";
+    DrawingRow: DRAWING_NS, "row";
+    DrawingRowOffset: DRAWING_NS, "rowOff";
 }
 
 fn apply_update<E: ElementSpec>(mut lens: LensMut<'_, E>, edit: &Update) -> Result<()> {
@@ -167,6 +178,7 @@ struct Planner<'a, 'b> {
     env: &'a Env,
     report: &'b mut StructuralEditReport,
     edits: Features,
+    chart_edits: Vec<(std::ops::Range<usize>, String)>,
     removed_cf_links: HashSet<String>,
 }
 
@@ -213,6 +225,61 @@ impl Planner<'_, '_> {
         Ok(())
     }
 
+    fn pivot_source(
+        &mut self,
+        node: &RawNode,
+        path: &[usize],
+        names: &[(String, String)],
+    ) -> Result<()> {
+        if (self.kind != PartKind::PivotCache && self.sheet != Some(self.ctx.edited))
+            || node
+                .attr(sml::WorksheetSource::ATTR_SHEET)
+                .and_then(|sheet| self.ctx.sheet(sheet))
+                != Some(self.ctx.edited)
+        {
+            return Ok(());
+        }
+        let Some(before) = node.attr(sml::WorksheetSource::ATTR_REF) else {
+            return Ok(());
+        };
+        let band = self.ctx.band;
+        let range = CellRange::parse(before)?;
+        let place = "worksheetSource";
+        if band.index(range.last) < band.at {
+            return Ok(());
+        }
+        if locations::find(self.kind, names, Some("ref"), None).is_none_or(|row| row.id != 50)
+            || node.attr(sml::WorksheetSource::ATTR_NAME).is_some()
+            || node.attr(sml::WorksheetSource::ATTR_R_ID).is_some()
+        {
+            return band.blocked(range, self.part, place);
+        }
+
+        let first_movable = match band.shift {
+            Shift::Insert { .. } => band.at,
+            Shift::Delete { .. } => band.at + band.count,
+        };
+        if band.index(range.first) < first_movable {
+            return Err(self.blocked(place));
+        }
+
+        let expected = CellRange {
+            first: band.cell(range.first)?.ok_or_else(|| self.blocked(place))?,
+            last: band.cell(range.last)?.ok_or_else(|| self.blocked(place))?,
+        };
+        let Rewrite::New(after) = rewrite_range(before, band.axis, band.shift)
+            .map_err(|error| rewrite_error(error, self.part, place))?
+        else {
+            return Err(self.blocked(place));
+        };
+        // In particular, a sticky endpoint may leave the recorded source
+        // covering a different set even when the start moves.
+        if CellRange::parse(&after)? != expected {
+            return Err(self.blocked(place));
+        }
+        self.add(node, path, Some("ref"), before, after)
+    }
+
     fn scan<'n>(
         &mut self,
         node: &'n RawNode,
@@ -226,6 +293,9 @@ impl Planner<'_, '_> {
             return Ok(false);
         }
         names.push((ns.into(), local.into()));
+        if local == "worksheetSource" {
+            self.pivot_source(node, path, names)?;
+        }
         if node.is(tag("ext")) {
             site.extension = node.attr(attr("uri"));
         }
@@ -331,8 +401,12 @@ impl Planner<'_, '_> {
                 && matches!(row.syntax, Syntax::Formula | Syntax::Sqref)
             {
                 let before = node.text();
-                let result = self.value(node, row, None, &before, site)?;
-                remove_node |= self.apply_value(node, path, None, &before, result)?;
+                if row.id == 47 {
+                    self.chart_formula(node, &before)?;
+                } else {
+                    let result = self.value(node, row, None, &before, site)?;
+                    remove_node |= self.apply_value(node, path, None, &before, result)?;
+                }
             }
         }
         if !remove_node {
@@ -411,6 +485,32 @@ impl Planner<'_, '_> {
         Ok(remove_node)
     }
 
+    fn chart_formula(&mut self, node: &RawNode, before: &str) -> Result<()> {
+        let local = node.name().local();
+        let Some(after) = self
+            .ctx
+            .rewrite_formula(before, None, None, self.part, local, true)?
+        else {
+            return Ok(());
+        };
+        let refuse = || Error::UnrewritableReference {
+            part: self.part.into(),
+            location: local.into(),
+        };
+        if node.elements().next().is_some() {
+            return Err(refuse());
+        }
+        record(self.report, self.part, local.into(), before, &after);
+        let mut replacement = after;
+        for child in node.children() {
+            if let RawItem::Text(text) = child {
+                let span = text.span().ok_or_else(refuse)?;
+                self.chart_edits.push((span, std::mem::take(&mut replacement)));
+            }
+        }
+        Ok(())
+    }
+
     fn apply_value(
         &mut self,
         node: &RawNode,
@@ -459,7 +559,7 @@ impl Planner<'_, '_> {
             if after == before {
                 return Ok(Rewrite::Keep);
             }
-            if matches!(row.id, 30 | 42 | 46 | 47 | 48 | 55 | 56 | 70) {
+            if matches!(row.id, 30 | 42 | 46 | 48 | 55 | 56 | 70) {
                 return Err(self.blocked(local));
             }
             if row.id == 21 && after.contains("#REF!") && !before.contains("#REF!") {
@@ -472,6 +572,19 @@ impl Planner<'_, '_> {
         }
         if row.syntax == Syntax::Location && row.id == 14 {
             return self.hyperlink(before);
+        }
+        if row.id == 54 {
+            if self.sheet != Some(self.ctx.edited) {
+                return Ok(Rewrite::Keep);
+            }
+            let change = rewrite_cell(before, band.axis, band.shift).map_err(map)?;
+            return match change {
+                Rewrite::Remove => Err(Error::ReferenceDeleted {
+                    part: self.part.into(),
+                    location: format!("{local}@r"),
+                }),
+                _ => Ok(change),
+            };
         }
         if !self.own() {
             return Ok(Rewrite::Keep);
@@ -818,6 +931,7 @@ pub(super) fn plan(
         env,
         report,
         edits: Features::default(),
+        chart_edits: Vec::new(),
         removed_cf_links: HashSet::new(),
     };
     if sheet == ctx.edited {
@@ -856,19 +970,37 @@ pub(super) fn objects(
     report: &mut StructuralEditReport,
 ) -> Result<()> {
     let mut ownership = HashMap::new();
+    let mut shared_objects = HashSet::new();
+    let mut direct_drawings = HashSet::new();
     for (sheet, entry) in wb.sheets.iter().enumerate() {
         if let Some(name) = &entry.part {
             let rels = wb.pkg.relationships(name)?;
             for rel in rels.iter() {
                 if let Some(target) = rels.resolve(rel) {
-                    ownership
-                        .entry(target)
-                        .and_modify(|owner| {
-                            if sheet == ctx.edited {
-                                *owner = sheet;
-                            }
-                        })
-                        .or_insert(sheet);
+                    let resolved = wb.pkg.part_name(&target).unwrap_or(&target);
+                    let content_type = wb.pkg.content_type(resolved).unwrap_or_default();
+                    let drawing = content_type.eq_ignore_ascii_case(CT_DRAWING);
+                    let mapping = content_type.eq_ignore_ascii_case(locations::CT_SINGLE_XML_CELLS);
+                    // These parts may be edited only when no other sheet refers
+                    // to them. Compare by the package name, including aliases.
+                    let target = if (mapping || drawing) && resolved != target {
+                        resolved.to_owned()
+                    } else {
+                        target
+                    };
+                    if sheet == ctx.edited && drawing && rel.rel_type == REL_DRAWING {
+                        direct_drawings.insert(target.clone());
+                    }
+                    if let Some(owner) = ownership.get_mut(&target) {
+                        if *owner != sheet && (mapping || drawing) {
+                            shared_objects.insert(target);
+                        }
+                        if sheet == ctx.edited {
+                            *owner = sheet;
+                        }
+                    } else {
+                        ownership.insert(target, sheet);
+                    }
                 }
             }
         }
@@ -880,14 +1012,18 @@ pub(super) fn objects(
             .content_type(&name)
             .unwrap_or_default()
             .to_ascii_lowercase();
-        let kind = locations::additional_part(&content_type);
+        let pivot_cache = content_type.ends_with("pivotcachedefinition+xml");
+        let kind = if pivot_cache {
+            PartKind::PivotCache
+        } else {
+            locations::additional_part(&content_type)
+        };
         let owner = ownership.get(&name).copied();
         let own = owner == Some(ctx.edited);
         let local_object = content_type.ends_with("comments+xml")
             || content_type.ends_with("threadedcomments+xml")
             || content_type.ends_with("pivottable+xml")
             || content_type.ends_with("tablesinglecells+xml");
-        let pivot_cache = content_type.ends_with("pivotcachedefinition+xml");
         let chart = content_type.ends_with("chart+xml");
         if !(own && local_object
             || pivot_cache
@@ -905,19 +1041,41 @@ pub(super) fn objects(
         {
             continue;
         }
-        let doc = match wb.pkg.xml_part(&name) {
+        let chart_doc;
+        let parsed = if chart {
+            // Charts inserted or rewritten in this session have staged bytes.
+            // Parse the current part so successive grid edits see the last rewrite.
+            chart_doc = wb
+                .pkg
+                .read_part(&name)
+                .and_then(|bytes| XmlDocument::parse_with(&bytes, &wb.pkg.parse_options()));
+            chart_doc.as_ref().map_err(ToString::to_string)
+        } else {
+            wb.pkg.xml_part(&name).map_err(|error| error.to_string())
+        };
+        let doc = match parsed {
             Ok(doc) => doc,
             Err(_) if !own && kind == PartKind::Vml => continue,
-            Err(error) => {
+            Err(reason) => {
                 return Err(Error::PartNotEditable {
                     part: name,
-                    reason: error.to_string(),
+                    reason,
                 });
             }
         };
         let object_kind = if chart { PartKind::Chart } else { kind };
-        if own || pivot_cache {
-            check_object(doc.root(), own, ctx, &name)?;
+        let move_anchors = own
+            && direct_drawings.contains(&name)
+            && !shared_objects.contains(&name)
+            && doc.root().is(DRAWING_ROOT);
+        if own && !move_anchors {
+            check_object(doc.root(), ctx.band, &name, false)?;
+        }
+        if own {
+            let registered_mapping_root = kind == PartKind::SingleXmlCells
+                && doc.root().is(tag("singleXmlCells"))
+                && !shared_objects.contains(&name);
+            check_unregistered_mappings(doc.root(), ctx.band, &name, registered_mapping_root)?;
         }
         let mut planner = Planner {
             doc,
@@ -928,15 +1086,32 @@ pub(super) fn objects(
             env: &wb.env,
             report,
             edits: Features::default(),
+            chart_edits: Vec::new(),
             removed_cf_links: HashSet::new(),
         };
+        if move_anchors {
+            planner.drawing_anchors()?;
+        }
         planner.scan(
             doc.root(),
             &mut Vec::new(),
             &mut Vec::new(),
             Site::default(),
         )?;
-        if !planner.edits.is_empty() {
+        if !planner.chart_edits.is_empty() {
+            let source = doc.source();
+            let mut edits = planner.chart_edits;
+            edits.sort_by_key(|(span, _)| span.start);
+            let mut output = String::with_capacity(source.len());
+            let mut previous_end = 0;
+            for (span, replacement) in edits {
+                output.push_str(&source[previous_end..span.start]);
+                output.push_str(&quick_xml::escape::partial_escape(replacement).replace('\r', "&#13;"));
+                previous_end = span.end;
+            }
+            output.push_str(&source[previous_end..]);
+            change.bytes.insert(name, output.into_bytes());
+        } else if !planner.edits.is_empty() {
             planner.edits.rewrite(change.doc(&mut wb.pkg, &name)?)?;
         }
     }
@@ -952,23 +1127,106 @@ pub(super) fn objects(
     Ok(())
 }
 
-fn check_object(node: &RawNode, own: bool, ctx: &FormulaContext<'_>, part: &str) -> Result<()> {
+fn drawing_child<'a>(node: &'a RawNode, local: &'static str) -> Option<(usize, &'a RawNode)> {
+    let mut children = node
+        .indexed_elements()
+        .filter(|(_, child)| child.is(QName::new(DRAWING_NS, local)));
+    let child = children.next()?;
+    children.next().is_none().then_some(child)
+}
+
+struct DrawingMarker<'a> {
+    marker: &'a RawNode,
+    field: &'a RawNode,
+    path: [usize; 3],
+    index: u32,
+    shifted: Option<u32>,
+}
+
+impl Planner<'_, '_> {
+    fn drawing_anchors(&mut self) -> Result<()> {
+        let band = self.ctx.band;
+        let (coordinate, offset) = match band.axis {
+            Axis::Row => ("row", "rowOff"),
+            Axis::Column => ("col", "colOff"),
+        };
+        for (anchor_idx, anchor) in self.doc.root().indexed_elements() {
+            if !anchor.is(QName::new(DRAWING_NS, "twoCellAnchor"))
+                || !matches!(anchor.attr(attr("editAs")).map(str::trim), None | Some("twoCell"))
+            {
+                check_object(anchor, band, self.part, true)?;
+                continue;
+            }
+            let parse = |local| {
+                let (marker_idx, marker) =
+                    drawing_child(anchor, local).ok_or_else(|| self.blocked("anchor"))?;
+                let (coordinate_idx, field) =
+                    drawing_child(marker, coordinate).ok_or_else(|| self.blocked("anchor"))?;
+                let index = field
+                    .text()
+                    .trim()
+                    .parse::<u32>()
+                    .map_err(|_| self.blocked("anchor"))?;
+                Ok::<_, Error>(DrawingMarker {
+                    marker,
+                    field,
+                    path: [anchor_idx, marker_idx, coordinate_idx],
+                    index,
+                    shifted: band.after(index, self.part)?,
+                })
+            };
+            let from = parse("from")?;
+            let to = parse("to")?;
+            if from.shifted.is_none() && to.shifted.is_none() {
+                return Err(Error::ObjectInDeletedRange {
+                    part: self.part.into(),
+                    what: "twoCellAnchor".into(),
+                });
+            }
+            for marker in [from, to] {
+                let next = marker.shifted.unwrap_or(band.at);
+                if next != marker.index {
+                    self.add(
+                        marker.field,
+                        &marker.path,
+                        None,
+                        &marker.field.text(),
+                        next.to_string(),
+                    )?;
+                }
+                if marker.shifted.is_none() {
+                    let (offset_idx, field) =
+                        drawing_child(marker.marker, offset).ok_or_else(|| self.blocked("anchor"))?;
+                    let before = field.text();
+                    if before.trim() != "0" {
+                        let [anchor_idx, marker_idx, _] = marker.path;
+                        self.add(field, &[anchor_idx, marker_idx, offset_idx], None, &before, "0".into())?;
+                    }
+                }
+            }
+            for child in anchor.elements() {
+                check_object(child, band, self.part, false)?;
+            }
+        }
+        Ok(())
+    }
+}
+
+fn check_object(node: &RawNode, band: Band, part: &str, direct_drawing_child: bool) -> Result<()> {
     let local = node.name().local();
-    let band = ctx.band;
-    if ((own && matches!(local, "comment" | "threadedComment" | "location"))
-        || (local == "worksheetSource"
-            && node
-                .attr(attr("sheet"))
-                .is_some_and(|sheet| ctx.sheet(sheet) == Some(ctx.edited))))
+    if matches!(local, "comment" | "threadedComment" | "location")
         && let Some(reference) = node.attr(attr("ref"))
     {
         band.blocked(CellRange::parse(reference)?, part, local)?;
     }
-    const DRAWING_NS: &str = "http://schemas.openxmlformats.org/drawingml/2006/spreadsheetDrawing";
-    if own
-        && node.name().ns() == DRAWING_NS
+    if node.name().ns() == DRAWING_NS
         && matches!(local, "oneCellAnchor" | "twoCellAnchor")
-        && node.attr(attr("editAs")) != Some("absolute")
+        && !node.attr(attr("editAs")).is_some_and(|mode| {
+            // ST_EditAs is an xsd:token. Apply its surrounding-whitespace
+            // rule to the standard direct anchor without altering its XML.
+            mode == "absolute"
+                || direct_drawing_child && local == "twoCellAnchor" && mode.trim_ascii() == "absolute"
+        })
     {
         let coordinate = match band.axis {
             Axis::Row => "row",
@@ -987,8 +1245,7 @@ fn check_object(node: &RawNode, own: bool, ctx: &FormulaContext<'_>, part: &str)
             }
         }
     }
-    if own
-        && node.name().ns() == "urn:schemas-microsoft-com:office:excel"
+    if node.name().ns() == "urn:schemas-microsoft-com:office:excel"
         && matches!(
             (band.axis, local),
             (Axis::Row, "Row") | (Axis::Column, "Column")
@@ -996,7 +1253,7 @@ fn check_object(node: &RawNode, own: bool, ctx: &FormulaContext<'_>, part: &str)
     {
         check_marker(band, &node.text(), part)?;
     }
-    if own && local == "Anchor" && node.name().ns() == "urn:schemas-microsoft-com:office:excel" {
+    if local == "Anchor" && node.name().ns() == "urn:schemas-microsoft-com:office:excel" {
         let text = node.text();
         let markers: Vec<_> = text.split(',').collect();
         let coordinate = match band.axis {
@@ -1013,22 +1270,31 @@ fn check_object(node: &RawNode, own: bool, ctx: &FormulaContext<'_>, part: &str)
             check_marker(band, marker, part)?;
         }
     }
-    if own
-        && local == "singleXmlCell"
+    let drawing_root = node.is(DRAWING_ROOT);
+    for child in node.elements() {
+        check_object(child, band, part, drawing_root)?;
+    }
+    Ok(())
+}
+
+fn check_unregistered_mappings(
+    node: &RawNode,
+    band: Band,
+    part: &str,
+    registered_mapping: bool,
+) -> Result<()> {
+    if node.name().local() == "singleXmlCell"
+        && !registered_mapping
         && let Some(reference) = node.attr(attr("r"))
     {
         let cell = CellIndex::parse(reference)?;
-        band.blocked(
-            CellRange {
-                first: cell,
-                last: cell,
-            },
-            part,
-            local,
-        )?;
+        band.blocked(CellRange { first: cell, last: cell }, part, "singleXmlCell")?;
     }
     for child in node.elements() {
-        check_object(child, own, ctx, part)?;
+        let registered_child = registered_mapping
+            && node.is(tag("singleXmlCells"))
+            && child.is(SingleXmlCell::QNAME);
+        check_unregistered_mappings(child, band, part, registered_child)?;
     }
     Ok(())
 }

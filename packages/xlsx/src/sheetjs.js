@@ -300,6 +300,8 @@ function project(bytes, name, { sheetRows, dense, cellNF, cellText, cellDates, s
     // A usable declared extent (`A1:B2`); a missing or single-cell `dimension` is not one.
     const declared = document.sheet_range(name);
     const looseDeclared = document.sheet_declared_range(name);
+    const declaredRange = !nodim && declared && sheetRows ? decode_range(declared) : undefined;
+    const truncateDeclared = declaredRange && declaredRange.e.r >= sheetRows;
     const autofilter = document.autofilter(name);
     const margins = document.explicit_margins(name);
     const merges = document.merged_ranges(name);
@@ -324,8 +326,10 @@ function project(bytes, name, { sheetRows, dense, cellNF, cellText, cellDates, s
     let fillStyles;
     let sharedStrings;
     let extent;
+    let lastExplicitRow;
     try {
       extent = cells.take_extent();
+      if (truncateDeclared && !extent.length) lastExplicitRow = cells.take_row_bounds()[1];
       coordinates = cells.take_coordinates();
       sharedStrings = cells.take_shared_strings();
       values = cells.take_values();
@@ -336,10 +340,10 @@ function project(bytes, name, { sheetRows, dense, cellNF, cellText, cellDates, s
     } finally {
       cells.free();
     }
-    // CE 0.20.3 derives !ref from the data when there is no usable dimension.
-    const deriveFromData = nodim || looseDeclared !== undefined;
-    const original = declared ?? (deriveFromData && extent.length
-      ? encode_range({ s: { r: extent[0], c: extent[1] }, e: { r: extent[2], c: extent[3] } }) : undefined);
+    const dataReference = extent.length
+      ? encode_range({ s: { r: extent[0], c: extent[1] }, e: { r: extent[2], c: extent[3] } }) : undefined;
+    // Preserve the existing edit bounds even when the reader exposes more cells.
+    const original = declared ?? (nodim || looseDeclared !== undefined ? dataReference : undefined);
     const storedCellCount = values.length;
     // Shared-string markup (`r`) and HTML, read once per distinct item.
     const sharedIndices = [...new Set(sharedStrings.filter((_, index) => index % 2))];
@@ -355,16 +359,39 @@ function project(bytes, name, { sheetRows, dense, cellNF, cellText, cellDates, s
     const linkedCells = new Map();
     const bounds = !nodim && original && (notes.size || links.length) ? decode_range(original) : undefined;
     const clipped = nodim || bounds;
-    if (notes.size || (links.length && clipped)) {
+    const missingDimension = looseDeclared === undefined;
+    const projectUnclippedLinkStubs = !nodim && missingDimension;
+    const isSingleCellLink = ({ s, e }) => s.r === e.r && s.c === e.c;
+    const allLinksIndexed = missingDimension && links.every(isSingleCellLink);
+    const projectRangeLinks = missingDimension && !allLinksIndexed;
+    let linkBounds = projectRangeLinks && dataReference ? decode_range(dataReference) : undefined;
+    const rowLimit = sheetRows ? sheetRows - 1 : 1048575;
+    const covers = ({ s, e }, row, column) =>
+      row >= s.r && row <= e.r && column >= s.c && column <= e.c;
+    if (notes.size || (links.length && (clipped || projectUnclippedLinkStubs))) {
       const stubs = new Set();
-      const rowLimit = sheetRows ? sheetRows - 1 : 1048575;
       const lastRow = Math.min(bounds?.e.r ?? 1048575, rowLimit);
       // CE 0.20.3 drops comments at rows >= sheetRows and stubs the rest,
-      // widening !ref (below). VML-only Note shapes and links make stubs
-      // that never widen it; those stay clipped to !ref and sheetRows.
+      // widening !ref (below). VML-only Note shapes and hyperlinks do not
+      // widen !ref. Without a dimension, single-cell links can also have
+      // stubs outside the bounds that apply to range links.
       for (const key of notes.keys()) {
         const [, row, column] = address(key);
         if (row <= rowLimit) stubs.add(row * 16384 + column);
+      }
+      if (projectRangeLinks && stubs.size) {
+        for (let index = 0; index < coordinates.length && stubs.size; index += 2) {
+          stubs.delete(coordinates[index] * 16384 + coordinates[index + 1]);
+        }
+        // Include only notes that can extend the display before link stubs exist.
+        for (const coordinate of stubs) {
+          const row = Math.floor(coordinate / 16384);
+          const column = coordinate % 16384;
+          const array = arrays.some(entry => covers(entry, row, column));
+          if (array ? !nodim : links.some(entry => covers(entry, row, column))) continue;
+          linkBounds ??= { s: { r: row, c: column }, e: { r: row, c: column } };
+          extendRange(linkBounds, row, column);
+        }
       }
       for (const key of clipped ? notes.vmlOnly : []) {
         const [, row, column] = address(key);
@@ -372,18 +399,28 @@ function project(bytes, name, { sheetRows, dense, cellNF, cellText, cellDates, s
           stubs.add(row * 16384 + column);
         }
       }
-      for (const entry of clipped ? links : []) {
-        const { s, e } = entry;
-        const firstColumn = Math.max(s.c, bounds?.s.c ?? 0);
-        const lastColumn = Math.min(e.c, bounds?.e.c ?? 16383);
-        if (firstColumn > lastColumn) continue;
-        const endRow = Math.min(e.r, lastRow);
-        for (let row = Math.max(s.r, bounds?.s.r ?? 0); row <= endRow; row++) {
-          for (let column = firstColumn; column <= lastColumn; column++) {
-            const coordinate = row * 16384 + column;
-            linkedCells.set(coordinate, entry);
-            stubs.add(coordinate);
-          }
+      if (missingDimension) {
+        for (const entry of links) {
+          if (!isSingleCellLink(entry) || (!projectUnclippedLinkStubs && entry.s.r > rowLimit)) continue;
+          const coordinate = entry.s.r * 16384 + entry.s.c;
+          linkedCells.set(coordinate, entry);
+          stubs.add(coordinate);
+        }
+        if (linkBounds && nodim) linkBounds.s = { r: 0, c: 0 };
+      }
+      const expansionBounds = missingDimension ? linkBounds : bounds ?? (nodim
+        ? { s: { r: 0, c: 0 }, e: { r: 1048575, c: 16383 } } : undefined);
+      if (expansionBounds && links.length) {
+        const { s, e } = expansionBounds;
+        const projected = XlsxDocument.project_range_link_cells(
+          Uint32Array.of(s.r, s.c, e.r, e.c),
+          Uint32Array.from(links.flatMap(({ s, e }) => [s.r, s.c, e.r, e.c])),
+          Math.min(sheetRows, 1048576),
+        );
+        for (let index = 0; index < projected.length; index += 3) {
+          const coordinate = projected[index] * 16384 + projected[index + 1];
+          linkedCells.set(coordinate, links[projected[index + 2]]);
+          stubs.add(coordinate);
         }
       }
       for (let index = 0; index < coordinates.length && stubs.size; index += 2) {
@@ -401,6 +438,7 @@ function project(bytes, name, { sheetRows, dense, cellNF, cellText, cellDates, s
         coordinates = combined;
       }
     }
+    const projectedBounds = missingDimension ? linkBounds : bounds;
     const formats = new Map();
     const formatForStyle = style => {
       if (!numberFormats) return {};
@@ -426,23 +464,37 @@ function project(bytes, name, { sheetRows, dense, cellNF, cellText, cellDates, s
     const grid = dense ? [] : undefined;
     if (grid) target['!data'] = grid;
     const layout = cellStyles ? sheetLayout(document.sheet_layout(name)) : {};
-    if (layout.rows) target['!rows'] = layout.rows.map((entry) => ({ ...entry }));
+    if (layout.rows) {
+      // Keep the complete layout for write comparisons.
+      const rows = [];
+      for (const index of Object.keys(layout.rows)) {
+        if (sheetRows && Number(index) >= sheetRows) break;
+        rows[index] = { ...layout.rows[index] };
+      }
+      if (rows.length) target['!rows'] = rows;
+    }
     if (layout.columns) target['!cols'] = layout.columns.map((entry) => ({ ...entry }));
     if (declared !== undefined || nodim) target['!ref'] = declared;
-    let maxRow = 0;
+    let maxRow = truncateDeclared ? extent[2] ?? lastExplicitRow ?? 0 : 0;
     let maxColumn = 0;
+    let editMaxRow = 0;
+    let editMaxColumn = 0;
     let specialIndex = 0;
     let formulaIndex = 0;
     let noteExtent;
     for (let index = 0; index < values.length; index += 1) {
       const row = coordinates[index * 2];
       const column = coordinates[index * 2 + 1];
-      const key = encode_cell({ r: row, c: column });
-      if (!nodim && index < storedCellCount && (declared === undefined ? looseDeclared === undefined : !rangeContains(declared, row, column))) continue;
-      const value = values[index];
-      const style = formatStyles?.[index];
+      // Resolve each metadata offset before projecting the cell.
       const formulaOffset = formulaValues[formulaIndex] === index ? formulaIndex : undefined;
       if (formulaOffset !== undefined) formulaIndex += 5;
+      const sharedOffset = sharedStrings[sharedIndex] === index ? sharedIndex : undefined;
+      if (sharedOffset !== undefined) sharedIndex += 2;
+      const specialOffset = specialValues[specialIndex] === index ? specialIndex : undefined;
+      if (specialOffset !== undefined) specialIndex += 3;
+      const key = encode_cell({ r: row, c: column });
+      const value = values[index];
+      const style = formatStyles?.[index];
       const formulaId = formulaOffset === undefined ? undefined : formulaValues[formulaOffset + 1];
       const formulaResult = formulaOffset === undefined ? undefined : formulaValues.slice(formulaOffset + 2, formulaOffset + 5);
       const array = typeof formulaId === 'number' ? arrays[formulaId]
@@ -450,17 +502,10 @@ function project(bytes, name, { sheetRows, dense, cellNF, cellText, cellDates, s
         : undefined;
       let error;
       let isoText;
-      let sharedItem;
-      if (sharedStrings[sharedIndex] === index) {
-        sharedItem = sharedStrings[sharedIndex + 1];
-        sharedIndex += 2;
-      }
-      if (specialValues[specialIndex] === index) {
-        if (!array) {
-          if (specialValues[specialIndex + 1]) isoText = specialValues[specialIndex + 2];
-          else error = specialValues[specialIndex + 2];
-        }
-        specialIndex += 3;
+      const sharedItem = sharedOffset === undefined ? undefined : sharedStrings[sharedOffset + 1];
+      if (specialOffset !== undefined && !array) {
+        if (specialValues[specialOffset + 1]) isoText = specialValues[specialOffset + 2];
+        else error = specialValues[specialOffset + 2];
       }
       const isoDate = dateFromIso(isoText, date1904);
       let storage = target;
@@ -478,16 +523,22 @@ function project(bytes, name, { sheetRows, dense, cellNF, cellText, cellDates, s
         fill = fills.get(fillStyle);
       }
       const comments = notes.get(key);
-      const covered = nodim || (bounds && row >= bounds.s.r && row <= bounds.e.r &&
-        column >= bounds.s.c && column <= bounds.e.c);
-      const linked = covered ? linkedCells.get(row * 16384 + column)
-        : links.findLast(({ s, e }) => row >= s.r && row <= e.r && column >= s.c && column <= e.c);
+      const covered = (!missingDimension && nodim) || (projectedBounds && covers(projectedBounds, row, column) &&
+        (!missingDimension || row <= rowLimit));
+      const linked = covered || allLinksIndexed ? linkedCells.get(row * 16384 + column)
+        : links.findLast(entry => covers(entry, row, column));
       // Only a comment on an otherwise missing cell widens !ref in CE 0.20.3.
       // The sheetRows extent still counts link/VML stubs so they stay editable.
       const widening = !stored && !array && comments !== undefined && !linked;
       if (nodim ? stored || array || widening : sheetRows) {
         maxRow = Math.max(maxRow, row);
         maxColumn = Math.max(maxColumn, column);
+      }
+      // The edit bounds still use the coordinates visible before read clipping was removed.
+      if (truncateDeclared && (!stored || (row >= declaredRange.s.r && row <= declaredRange.e.r &&
+        column >= declaredRange.s.c && column <= declaredRange.e.c))) {
+        editMaxRow = Math.max(editMaxRow, row);
+        editMaxColumn = Math.max(editMaxColumn, column);
       }
       if (widening && !nodim) {
         noteExtent ??= { s: { r: row, c: column }, e: { r: row, c: column } };
@@ -547,26 +598,48 @@ function project(bytes, name, { sheetRows, dense, cellNF, cellText, cellDates, s
         base.set(key, { t, v: date ? date.getTime() : cell.v, z: cell.z, linked, comments, fill, isoDate: isoDate !== undefined, isoTime: isoDate?.getTime() });
       }
     }
-    let reference = original;
+    let reference = declared ?? dataReference;
     let fullReference;
+    let editReference = original;
     if (nodim) {
-      reference = encode_range({ s: { r: 0, c: 0 }, e: { r: maxRow, c: maxColumn } });
-    } else if (original && sheetRows) {
-      const extent = decode_range(original);
-      if (extent.e.r >= sheetRows) {
-        extent.e.r = Math.min(sheetRows - 1, maxRow);
-        extent.e.c = Math.min(extent.e.c, maxColumn);
-        extent.s.r = Math.min(extent.s.r, extent.e.r);
-        extent.s.c = Math.min(extent.s.c, extent.e.c);
-        fullReference = original;
-        reference = encode_range(extent);
+      if (missingDimension && !allLinksIndexed && arrays.length) {
+        // Range links formerly contributed unstored array followers to this extent.
+        for (const link of links) {
+          if (isSingleCellLink(link)) continue;
+          const lastRow = Math.min(link.e.r, rowLimit);
+          if (lastRow <= maxRow && link.e.c <= maxColumn) continue;
+          for (const array of arrays) {
+            const bottom = Math.min(lastRow, array.e.r);
+            const right = Math.min(link.e.c, array.e.c);
+            if (bottom >= Math.max(link.s.r, array.s.r) && right >= Math.max(link.s.c, array.s.c)) {
+              maxRow = Math.max(maxRow, bottom);
+              maxColumn = Math.max(maxColumn, right);
+            }
+          }
+        }
       }
+      reference = encode_range({ s: { r: 0, c: 0 }, e: { r: maxRow, c: maxColumn } });
+      editReference = reference;
+    } else if (truncateDeclared) {
+      const truncateRange = (row, column) => {
+        const r = Math.min(sheetRows - 1, row);
+        const c = Math.min(declaredRange.e.c, column);
+        return encode_range({ s: { r: Math.min(declaredRange.s.r, r), c: Math.min(declaredRange.s.c, c) }, e: { r, c } });
+      };
+      fullReference = declared;
+      reference = truncateRange(maxRow, maxColumn);
+      editReference = truncateRange(editMaxRow, editMaxColumn);
     }
     if (noteExtent) {
-      const extent = reference === undefined ? noteExtent : decode_range(reference);
-      extendRange(extent, noteExtent.s.r, noteExtent.s.c);
-      extendRange(extent, noteExtent.e.r, noteExtent.e.c);
-      reference = encode_range(extent);
+      const includeNotes = (range) => {
+        if (range === undefined) return encode_range(noteExtent);
+        const extent = decode_range(range);
+        extendRange(extent, noteExtent.s.r, noteExtent.s.c);
+        extendRange(extent, noteExtent.e.r, noteExtent.e.c);
+        return encode_range(extent);
+      };
+      reference = includeNotes(reference);
+      editReference = includeNotes(editReference);
     }
     if (reference !== undefined) {
       target['!ref'] = reference;
@@ -580,15 +653,14 @@ function project(bytes, name, { sheetRows, dense, cellNF, cellText, cellDates, s
         if (!Object.hasOwn(object, key) && typeof key === 'string' && /^[A-Z]{1,3}[1-9][0-9]{0,6}$/.test(key)) {
           const [, row, column] = address(key);
           if (reference && rangeContains(reference, row, column) &&
-              (resultRanges.some((range) => rangeContains(range, row, column)) ||
-                merges.some((range) => rangeContains(range, row, column)))) {
+              resultRanges.some((range) => rangeContains(range, row, column))) {
             throw unsupported(name, key);
           }
         }
         return Reflect.get(object, key);
       },
     });
-    return { sheet, base, reference, fullReference, ranges, grid, date1904, original, autofilter, merges, layout, margins: margins.length ? margins : undefined };
+    return { sheet, base, reference, fullReference, editReference, ranges, grid, date1904, original, autofilter, merges, layout, margins: margins.length ? margins : undefined };
   });
 }
 
@@ -1196,7 +1268,7 @@ function applyArrayFormulas(document, name, anchors) {
   }
 }
 
-function pending(name, { sheet, base, reference, fullReference, ranges, grid, original, autofilter, merges, layout, margins }, date1904, cellDates) {
+function pending(name, { sheet, base, reference, fullReference, ranges, grid, original, editReference, autofilter, merges, layout, margins }, date1904, cellDates) {
   const changes = [];
   const arrayAnchors = new Map();
   const arrayFollowers = new Set();
@@ -1206,6 +1278,13 @@ function pending(name, { sheet, base, reference, fullReference, ranges, grid, or
   if (data(sheet, '!fullref') !== fullReference || Object.hasOwn(sheet, '!fullref') !== (fullReference !== undefined)) {
     throw failure('UNSUPPORTED_RANGE', `${name}: the original !fullref must be preserved`);
   }
+  const inEditRange = (row, column) => editReference && original &&
+    rangeContains(editReference, row, column) && rangeContains(original, row, column);
+  const checkEditRange = (key, row, column) => {
+    if (!inEditRange(row, column)) {
+      throw failure('UNSUPPORTED_RANGE', `${name}!${key} is outside the editable range`);
+    }
+  };
   const layoutChanges = layoutEdits(sheet, layout);
   const cells = cellDescriptors(sheet, grid);
   for (const key of base.keys()) {
@@ -1228,7 +1307,10 @@ function pending(name, { sheet, base, reference, fullReference, ranges, grid, or
         const previousComments = before.comments ?? [];
         const comments = changedCellComments(before.metadataCell, previousComments);
         const link = changedCellLink(before.metadataCell, before.linked, name, key);
-        if (comments !== undefined || link !== undefined) changes.push({ row, column, comments, previousComments, link });
+        if (comments !== undefined || link !== undefined) {
+          checkEditRange(key, row, column);
+          changes.push({ row, column, comments, previousComments, link });
+        }
       }
       continue;
     }
@@ -1294,7 +1376,8 @@ function pending(name, { sheet, base, reference, fullReference, ranges, grid, or
       const milliseconds = Date.prototype.getTime.call(input);
       if (!Number.isFinite(milliseconds)) throw failure('INVALID_VALUE', 'Expected a valid Date');
       const writeIso = cellDates ?? before?.isoDate;
-      if (removedFormula || milliseconds !== before?.v || Boolean(writeIso) !== Boolean(before?.isoDate)) {
+      const changeStorage = Boolean(writeIso) !== Boolean(before?.isoDate) && inEditRange(row, column);
+      if (removedFormula || milliseconds !== before?.v || changeStorage) {
         if (writeIso) explicitDate = isoCellText(input);
         else value = serialFromDate(milliseconds, date1904);
       }
@@ -1304,12 +1387,10 @@ function pending(name, { sheet, base, reference, fullReference, ranges, grid, or
       const next = scalar(input, true);
       if (cellType(next) !== type) throw failure('INVALID_VALUE', `${name}!${key} has mismatched t and v`);
       if (removedFormula || before?.t !== type || !Object.is(before.v, next)) value = next;
-      else if (cellDates === false && before.isoDate) value = serialFromDate(before.isoTime, date1904);
+      else if (cellDates === false && before.isoDate && inEditRange(row, column)) value = serialFromDate(before.isoTime, date1904);
     }
     if (array === undefined && value === undefined && explicitDate === undefined && formula === undefined && error === undefined && format === undefined && link === undefined && comments === undefined) continue;
-    if (!reference || !rangeContains(reference, row, column) || !original || !rangeContains(original, row, column)) {
-      throw failure('UNSUPPORTED_RANGE', `${name}!${key} is outside the original !ref`);
-    }
+    checkEditRange(key, row, column);
     if (ranges.some((range) => rangeContains(range, row, column))) {
       throw unsupported(name, key);
     }
@@ -1320,9 +1401,8 @@ function pending(name, { sheet, base, reference, fullReference, ranges, grid, or
   checkArrayFollowers(arrayAnchors, arrayFollowers);
   for (const array of arrayAnchors.keys()) {
     const { s, e } = decode_range(array);
-    if ([s, e].some(({ r, c }) => !rangeContains(reference, r, c) || !rangeContains(original, r, c))) {
-      throw failure('UNSUPPORTED_RANGE', `${name}!${array} is outside the original !ref`);
-    }
+    checkEditRange(array, s.r, s.c);
+    checkEditRange(array, e.r, e.c);
   }
   const filter = readAutofilter(sheet);
   const nextMerges = readMerges(sheet);

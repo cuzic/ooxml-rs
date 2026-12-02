@@ -641,8 +641,8 @@ impl Document {
     /// Errors, before any change: [`Self::write_gate_for`]
     /// ([`Operation::Append`]), [`Error::InvalidXmlChar`],
     /// [`Error::NoBody`], [`Error::InsideField`] (the body ends inside an
-    /// unterminated field), A1 `Core(UnresolvedSibling)` (the body has an
-    /// `mc:AlternateContent` child), A2 [`Error::SectionBreakAtEnd`] only
+    /// unterminated field), `Core(UnresolvedSibling)` (the body
+    /// has unresolved child placement), A2 [`Error::SectionBreakAtEnd`] only
     /// when the body ends with a paragraph carrying `w:pPr/w:sectPr` inside a
     /// table or content control. Since Phase2 (ADR-0011 §6), when that
     /// paragraph is a body child, its `w:sectPr` moves to the new paragraph
@@ -656,13 +656,6 @@ impl Document {
         let b = index.body.ok_or(Error::NoBody)?;
         if index.open_fields_at_end > 0 {
             return Err(Error::InsideField);
-        }
-        // The format-level lift is scheduled for ADR-0020 U3.
-        let root = self.story_root_node(StoryIndex::MAIN);
-        if root.children()[b].as_element().is_some_and(|body| {
-            body.elements().any(|node| node.is(ooxml_core::name::MC_ALTERNATE_CONTENT))
-        }) {
-            return Err(ooxml_core::Error::UnresolvedSibling(Body::QNAME).into());
         }
         if ends_with_section_break(self.story_root_node(StoryIndex::MAIN), index) {
             // Phase2 lifts A2 (ADR-0011 §6): the last section's sectPr moves to
@@ -683,7 +676,7 @@ impl Document {
     }
 }
 
-fn on_off(e: &RawNode) -> bool {
+pub(crate) fn on_off(e: &RawNode) -> bool {
     e.attr(VAL).is_none_or(|v| ooxml_core::value::parse_on_off(v) != Some(false))
 }
 
@@ -786,7 +779,7 @@ where
 /// The paragraph on `path` (from the story part's root) and the rest of
 /// the path below it. `Ok(None)` when the path does not lead to a paragraph
 /// through the story root, a note or comment, `w:body` and tables.
-fn story_para<'a, 'p>(xml: &'a mut XmlDocument, kind: StoryKind, path: &'p [usize]) -> Result<Option<(LensMut<'a, P>, &'p [usize])>> {
+pub(crate) fn story_para<'a, 'p>(xml: &'a mut XmlDocument, kind: StoryKind, path: &'p [usize]) -> Result<Option<(LensMut<'a, P>, &'p [usize])>> {
     let Some((&first, rest)) = path.split_first() else { return Ok(None) };
     Ok(match kind {
         StoryKind::Main => xml.lens_mut::<wml::Document>()?.into_child_at::<Body>(first).and_then(|b| para_in(b, rest)),
@@ -909,7 +902,7 @@ impl<'d> Paragraph<'d> {
                 Container::Note { kind: k, id: n.id.clone(), separator: n.separator }
             }
             (StoryKind::Comments, Some(n)) => Container::Comment { id: n.id.clone() },
-            _ => Container::Body,
+            _ => self.cell_ref().map_or(Container::Body, Container::Cell),
         }
     }
 
@@ -920,6 +913,13 @@ impl<'d> Paragraph<'d> {
     /// The `w:p` element.
     pub fn raw(&self) -> &'d RawNode {
         node_at(self.root, &self.data.index.path(self.info.frame))
+    }
+
+    /// The closest enclosing table cell, including in a note or comment.
+    /// Use [`Self::container`] for the surrounding note or comment identity.
+    pub fn cell_ref(&self) -> Option<crate::CellRef> {
+        let (table, row, cell) = self.table_context()?;
+        self.doc.cell_reference(self.story, table, row, cell)
     }
 
     pub(crate) fn table_context(&self) -> Option<(&'d RawNode, &'d RawNode, &'d RawNode)> {

@@ -693,6 +693,61 @@ fn section_header_ref_is_moved_with_the_original_mark() {
 }
 
 #[test]
+fn tracked_formatting_of_a_drawing_run_preserves_both_branches() {
+    let drawing = r#"<mc:AlternateContent><mc:Choice Requires="w"><w:drawing/></mc:Choice><mc:Fallback><w:pict/></mc:Fallback></mc:AlternateContent>"#;
+    for old in ["", "<w:rPr><w:i/></w:rPr>"] {
+        let input = docx(&format!("<w:p><w:r>{old}{drawing}</w:r></w:p>"), None, None);
+        let original = xml(&input);
+        let mut doc = Document::from_bytes(input.clone()).unwrap();
+        doc.track_changes(author(), None)
+            .unwrap()
+            .set_run_properties(r(0, 0), &bold())
+            .unwrap();
+        let output = doc.to_bytes().unwrap();
+        let edited = xml(&output);
+        let allowed = if old.is_empty() {
+            let at = original.find(drawing).unwrap();
+            at..at
+        } else {
+            span(&original, "rPr", 0)
+        };
+        assert_local(&original, &edited, allowed);
+        assert_eq!(edited.matches(drawing).count(), 1);
+        assert!(edited.contains("<w:rPrChange "));
+        assert_eq!(
+            format_view(&edited, false, "r", "rPr", "rPrChange"),
+            format_view(&original, true, "r", "rPr", "rPrChange"),
+        );
+
+        let mut baseline = Document::from_bytes(input).unwrap();
+        baseline.format_run(r(0, 0), &bold()).unwrap();
+        let untracked = xml(&baseline.to_bytes().unwrap());
+        assert_eq!(
+            format_view(&edited, true, "r", "rPr", "rPrChange"),
+            format_view(&untracked, true, "r", "rPr", "rPrChange"),
+        );
+        assert_eq!(Document::from_bytes(output.clone()).unwrap().to_bytes().unwrap(), output);
+    }
+}
+
+#[test]
+fn tracked_formatting_refuses_to_snapshot_alternate_content() {
+    let body = r#"<w:p><w:r><w:rPr><mc:AlternateContent><mc:Choice Requires="w"><w:i/></mc:Choice><mc:Fallback><w:i/></mc:Fallback></mc:AlternateContent></w:rPr><w:t>Old</w:t></w:r></w:p>"#;
+    let input = docx(body, None, None);
+    let mut doc = Document::from_bytes(input.clone()).unwrap();
+    assert_matches!(
+        doc.track_changes(author(), None)
+            .unwrap()
+            .set_run_properties(r(0, 0), &bold()),
+        Err(Error::Core(ooxml_core::Error::NotDetachable {
+            reason: ooxml_core::DetachRefusal::AlternateContent,
+            ..
+        }))
+    );
+    assert_eq!(doc.to_bytes().unwrap(), input);
+}
+
+#[test]
 fn ignorable_old_formatting_is_refused_before_write() {
     let body = r#"<w:p xmlns:w14="http://schemas.microsoft.com/office/word/2010/wordml" mc:Ignorable="w14"><w:r><w:rPr><w14:ligatures w14:val="standard"/></w:rPr><w:t>Old</w:t></w:r></w:p>"#;
     let input = docx(body, None, None);

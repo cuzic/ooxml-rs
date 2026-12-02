@@ -519,6 +519,7 @@ pub struct XlsxSparseCells {
     formulas: Vec<JsValue>,
     shared_strings: Vec<u32>,
     extent: Vec<u32>,
+    row_bounds: Vec<u32>,
 }
 
 #[wasm_bindgen]
@@ -529,6 +530,13 @@ impl XlsxSparseCells {
     /// cells), or only from the projected cells when the dimension is ignored.
     pub fn take_extent(&mut self) -> Vec<u32> {
         std::mem::take(&mut self.extent)
+    }
+
+    /// The zero-based first and last explicit worksheet rows within the row
+    /// limit, or empty when there are no rows or the dimension is ignored.
+    /// Callers that do not need these bounds may leave them in the projection.
+    pub fn take_row_bounds(&mut self) -> Vec<u32> {
+        std::mem::take(&mut self.row_bounds)
     }
 
     pub fn take_coordinates(&mut self) -> Vec<u32> {
@@ -3489,14 +3497,17 @@ impl XlsxDocument {
                 }
             }
         }
+        if !ignore_dimension {
+            let mut rows = sheet.row_numbers().map_err(js_error)?.take_while(|&row| row <= end);
+            if let Some(first) = rows.next() {
+                let last = rows.last().unwrap_or(first);
+                entries.row_bounds = vec![first - 1, last - 1];
+            }
+        }
         if let Some(mut range) = extent {
-            if !ignore_dimension {
-                // Every `row` element read counts, as the stored row span.
-                let mut rows = sheet.row_numbers().map_err(js_error)?.take_while(|&row| row <= end);
-                if let Some(top) = rows.next() {
-                    range.first.row = range.first.row.min(top - 1);
-                    range.last.row = range.last.row.max(rows.last().unwrap_or(top) - 1);
-                }
+            if let [first, last] = entries.row_bounds.as_slice() {
+                range.first.row = range.first.row.min(*first);
+                range.last.row = range.last.row.max(*last);
             }
             entries.extent = vec![range.first.row, range.first.col, range.last.row, range.last.col];
         }
@@ -4118,6 +4129,67 @@ impl XlsxDocument {
             }
         }
         Ok(values)
+    }
+
+    /// Expands hyperlinks within the supplied display bounds and row limit.
+    /// Input rectangles are zero-based [top, left, bottom, right]. The
+    /// result is [row, column, link index] triples in first-encounter order.
+    /// Overlapping coordinates use the last link in input order.
+    pub fn project_range_link_cells(
+        bounds: &[u32],
+        ranges: &[u32],
+        row_limit: u32,
+    ) -> Result<Vec<u32>, JsError> {
+        use ooxml_xlsx::xlsb::{MAX_HYPERLINK_CELLS, Range, hyperlink_cell_count};
+        use std::collections::HashMap;
+
+        let (ranges, remainder) = ranges.as_chunks::<4>();
+        if !remainder.is_empty() {
+            return Err(JsError::new("Invalid XLSX hyperlink coordinates"));
+        }
+        if bounds.is_empty() {
+            return Ok(Vec::new());
+        }
+        let &[top, left, bottom, right] = bounds else {
+            return Err(JsError::new("Invalid XLSX hyperlink projection bounds"));
+        };
+        let bottom = if row_limit == 0 { bottom } else { bottom.min(row_limit - 1) };
+        let bottom = bottom.min(1_048_575);
+        let right = right.min(16_383);
+        let mut clipped = Vec::new();
+        let mut assignments = 0;
+        for (index, &[first_row, first_col, last_row, last_col]) in ranges.iter().enumerate() {
+            let first_row = first_row.max(top);
+            let first_col = first_col.max(left);
+            let last_row = last_row.min(bottom);
+            let last_col = last_col.min(right);
+            if first_row > last_row || first_col > last_col {
+                continue;
+            }
+            assignments += hyperlink_cell_count(Range([first_row, last_row, first_col, last_col]))
+                .map_err(zip_io_error)?;
+            if assignments > MAX_HYPERLINK_CELLS {
+                return Err(JsError::new("XLSX hyperlink cell limit exceeded"));
+            }
+            clipped.push((index as u32, first_row, first_col, last_row, last_col));
+        }
+
+        let mut cells = Vec::with_capacity(assignments as usize * 3);
+        let mut offsets = HashMap::with_capacity(assignments as usize);
+        for (index, first_row, first_col, last_row, last_col) in clipped {
+            for row in first_row..=last_row {
+                for column in first_col..=last_col {
+                    let key = row * 16_384 + column;
+                    let offset = offsets.entry(key).or_insert_with(|| {
+                        let offset = cells.len() + 2;
+                        cells.extend([row, column, index]);
+                        offset
+                    });
+                    cells[*offset] = index;
+                }
+            }
+        }
+        Ok(cells)
     }
 
     pub fn cell_hyperlink(

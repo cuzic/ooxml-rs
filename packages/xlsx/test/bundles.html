@@ -3,10 +3,11 @@ try {
   const name = location.search.slice(1);
   const api = await import('./dist/' + name + '/bundle.mjs');
   const input = await (await fetch('./57523.xlsx')).arrayBuffer();
-  if (api.Workbook) {
-    const workbook = await new api.Workbook().xlsx.load(input);
+  const Workbook = name.startsWith('exceljs-default') ? api.default.Workbook : api.Workbook;
+  if (Workbook) {
+    const workbook = await new Workbook().xlsx.load(input);
     workbook.worksheets[0].getCell('B2').value = 42817;
-    const reopened = await new api.Workbook().xlsx.load(await workbook.xlsx.writeBuffer());
+    const reopened = await new Workbook().xlsx.load(await workbook.xlsx.writeBuffer());
     if (reopened.worksheets[0].getCell('B2').value !== 42817) throw Error('ExcelJS');
   }
   if (api.read) {

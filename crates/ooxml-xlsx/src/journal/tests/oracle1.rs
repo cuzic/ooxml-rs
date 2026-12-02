@@ -1047,7 +1047,7 @@ pub(super) fn drive(case: &Case, tally: &mut Tally, carried: &mut FaultQueue) ->
                 // so it is re-armed at the next op.
                 pending = Some((i + 1, step, panic));
                 let rj = rj.unwrap();
-                let rs = crate::journal::op::apply_seq(&mut p.seq, &input);
+                let rs = p.apply_seq_recorded(&input);
                 p.applied.push(input.clone());
                 match (&rs, &rj) {
                     (Ok(()), Ok(_)) => p.check_accepted(&input, &before),
@@ -1126,7 +1126,7 @@ fn the_generator_hits_every_op_family_and_some_refusals() {
         for op in &case.ops {
             families.insert(std::mem::discriminant(op));
         }
-        let p = drive(&case, &mut tally, &mut carried);
+        let mut p = drive(&case, &mut tally, &mut carried);
         for (k, n) in &p.j.stats().full {
             *full.entry(k).or_default() += n;
         }

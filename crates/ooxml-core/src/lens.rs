@@ -188,7 +188,8 @@ impl<'a, E: ElementSpec> Lens<'a, E> {
     /// (opted in per allowlist, never id-bearing subtrees) can be detached.
     /// Element and attribute names keep their namespace URIs; prefixes are
     /// chosen again at the destination. Direct children (only) whose name
-    /// is in `skip` are left out with their whole subtree.
+    /// is in `skip` are left out with their whole subtree. Missing a required
+    /// child name for the conversion refuses before copying.
     ///
     /// Refused, before anything is copied ([`Error::NotDetachable`] with a
     /// [`DetachRefusal`] and the offending name), when the kept subtree has:
@@ -205,6 +206,7 @@ impl<'a, E: ElementSpec> Lens<'a, E> {
         E: Detachable,
         C: SameType<E> + Detachable,
     {
+        check_required_skips(C::REQUIRED_SKIP, skip)?;
         let ctx = ancestor_context(self.root, &self.path[..self.path.len().saturating_sub(1)], !self.path.is_empty());
         let text_inherits_space = self.node.xml_space_preserve().is_none() && has_text(self.node);
         if ctx.preserve && text_inherits_space {
@@ -383,6 +385,16 @@ impl<C: ElementSpec> Detached<C> {
         let decls = declarations(root, parent_path);
         with_prefixes(self.root.clone(), &decls, parent.name.prefix()).map(|_| ())
     }
+}
+
+fn check_required_skips(required: &[QName], skip: &[QName]) -> Result<()> {
+    if let Some(name) = required.iter().find(|name| !skip.contains(name)) {
+        return Err(Error::NotDetachable {
+            reason: DetachRefusal::RequiredSkipMissing,
+            name: name.to_string(),
+        });
+    }
+    Ok(())
 }
 
 fn not_detachable(reason: DetachRefusal, name: &XName) -> Error {
@@ -1344,6 +1356,30 @@ impl<'a, E: ElementSpec> LensMut<'a, E> {
         node.mark_own_dirty();
         self.mark_path();
         Ok(true)
+    }
+
+    /// Reorders the attributes by a stable sort on `key`, moving the entries
+    /// as they are (names, prefixes and values keep their parsed text, so
+    /// nothing is re-escaped or re-checked). Returns whether the order
+    /// changed; an unchanged order marks nothing dirty. Namespace
+    /// declarations are attributes like any other here: a caller that must not
+    /// move them gives them the lowest keys.
+    pub fn sort_attrs_by_key<K: Ord>(&mut self, mut key: impl FnMut(&crate::xml::RawAttr) -> K) -> bool {
+        let node = self.node_mut();
+        let mut attrs = std::mem::take(&mut node.attrs).into_vec();
+        let mut keyed: Vec<(K, usize)> = attrs.iter().enumerate().map(|(i, a)| (key(a), i)).collect();
+        keyed.sort_by(|a, b| a.0.cmp(&b.0).then(a.1.cmp(&b.1)));
+        let changed = keyed.iter().enumerate().any(|(pos, (_, i))| pos != *i);
+        if changed {
+            let mut slots: Vec<Option<crate::xml::RawAttr>> = attrs.into_iter().map(Some).collect();
+            attrs = keyed.iter().map(|(_, i)| slots[*i].take().expect("each index once")).collect();
+        }
+        node.attrs = attrs.into_boxed_slice();
+        if changed {
+            node.mark_own_dirty();
+            self.mark_path();
+        }
+        changed
     }
 
     // ---- text ----

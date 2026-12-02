@@ -1374,6 +1374,28 @@ clarifying; the decisions above are unchanged.
     `ParagraphFormat` on every paragraph and a style on the first five paragraphs. Saving and
     reopening found no panic, no reopen failure and no text change (counts in the PR).
 
+### Part 3 (§3 and §8.2)
+
+- `set_paragraph_text` and `set_cell_text` take the same Rust `TextOptions`. A full nonempty
+  range uses the Phase1 part 1 planning and refusal machinery. At the edges, a non-text node or
+  an empty inline wrapper refuses with `ParagraphNotSimple`. A whole range inside one
+  hyperlink retains that hyperlink. For an empty text flow, the first settable run keeps its
+  zero-width children. An empty paragraph gets a new run only when there is text to insert.
+- Copying the paragraph mark uses all eight required `SameType` skips. A skipped `w:oMath`
+  is retained on the mark. Tracking, hidden properties, group properties, duplicate and
+  out-of-order properties, and Core detach refusals are checked before staging the story write.
+- `Story::tables` and `Document::cell_at` expose document-order table, row and cell addresses with
+  wrapped positions included. Existing `TableRef` APIs now use pre-order too. A table nested
+  in an earlier sibling can therefore take an index previously used by a later sibling.
+  `Paragraph::cell_ref` reports the closest enclosing cell. `Paragraph::container` retains
+  note or comment identity inside those stories and reports the cell in other stories.
+  Cells reaching a continuation on either merge axis, a row or cell wrapper, or any content
+  beyond a single paragraph and range markers refuse. This release adds no Python editing
+  operations. The typed Rust errors use the existing Python error taxonomy.
+- **Fixture sweep (T8).** 633 of 667 cells are settable. The prototype reported 635.
+  The two cells it accepted in `sdk-coverpage1` are under a content control and the production
+  paragraph context gate refuses them. Each refusal preserves the original ZIP bytes.
+
 ## Sources
 
 - Spike and every number: `spikes/docx-phase1/README.md` (scripts `replace_sim.py`,
@@ -1430,3 +1452,15 @@ clarifying; the decisions above are unchanged.
   memory and are to be confirmed.
 - ADR-0001, ADR-0002 (+ post-acceptance notes; PR #18 `core/detach-insert`), ADR-0004
   revision 4 (PR #13 `impl/docx-phase0`), `docs/roadmap/docx.md`.
+
+### Post-acceptance note (ADR-0020 U3)
+
+Direct formatting can add `w:rPr` to a run whose content slot contains
+`mc:AlternateContent`. In `w:rPr` or `w:pPr`, a new property can be inserted
+beside an alternate-content wrapper when no branch supplies that property's
+QName and the core rank checks permit placement. Clear, Set and attribute
+removal refuse when the property is supplied by a branch. U3 also retains
+the conservative refusal for changing an existing direct property when its
+property container has an alternate-content child, even when no branch
+supplies the property's QName. The image and hyperlink placement guards
+from ADR-0020 §4.4 remain in effect.

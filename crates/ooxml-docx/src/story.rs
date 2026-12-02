@@ -118,6 +118,8 @@ pub enum Container {
     /// The main story's body or a header or footer (tables, content
     /// controls and custom XML included).
     Body,
+    /// A paragraph inside a table cell in the body, a header or a footer.
+    Cell(crate::CellRef),
     /// A footnote or endnote, with its `w:id` as written.
     Note {
         /// [`StoryKind::Footnotes`] or [`StoryKind::Endnotes`].

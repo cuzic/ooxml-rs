@@ -127,7 +127,7 @@ pub use formula::future::add_future_prefixes;
 /// Text and optional font for one rich-text run.
 pub type RichTextRun = (String, Option<Font>);
 
-pub use worksheet::{CellMut, CellRef, CellValue, CellWrite, Worksheet};
+pub use worksheet::{CellMut, CellRef, CellValue, CellWrite, UsedRange, Worksheet};
 pub use protect::{Allow, DEFAULT_SPIN_COUNT, MAX_SPIN_COUNT, SheetProtection, SheetProtectionModel, WorkbookProtection};
 
 /// Test hook (not API): does `text` lex and parse, and does translating it

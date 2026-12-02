@@ -1,0 +1,247 @@
+//! The Journal's View reads (ADR-0024 §6.1, §6.3, §4.3): echo, the F12
+//! style reads and `dimension`.
+//!
+//! Echo bookkeeping: the key index (`keys`) lists the seqs that wrote a key;
+//! `echo_ends` maps `(key, seq)` to the seq of the op that ended that op's
+//! echo. A later write to the same key ends the earlier one's echo (per
+//! style group, so a style patch ends no value echo and `set_fill` ends no
+//! `font` echo). J2 ends echoes by id death and by structural ops through
+//! [`Journal::end_echo`]; J3's `truncate(t)` clears every end with a seq
+//! above `t`, which is why the ending op's seq is what is stored.
+
+use super::op::{CellCall, ColCall, Field, Key, Op, RowCall, WriteValue};
+use super::{CellKey, Journal, JournalError};
+use crate::error::Result;
+use crate::reference::{CellIndex, CellRange};
+use crate::{Border, Fill, Font, Protection};
+
+/// The index of a cell's style as the View may show it (F12).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum StyleRead {
+    /// An `xf` of the Base, in the Base's numbering.
+    Base(u32),
+    /// An `xf` made in this session: it has no index until a save.
+    Session,
+}
+
+/// A cell's style resolved to its parts (§6.1): all that an adapter needs.
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) struct ResolvedStyle {
+    pub(crate) num_fmt: Option<String>,
+    pub(crate) font: Option<Font>,
+    pub(crate) fill: Option<Fill>,
+    pub(crate) border: Option<Border>,
+    pub(crate) alignment: Vec<(String, String)>,
+    pub(crate) protection: Option<Protection>,
+}
+
+/// What an echo returns: the caller's input for that key, as given.
+#[derive(Clone, Debug)]
+pub(crate) enum Echo<'a> {
+    Cell(&'a CellCall),
+    Write(&'a WriteValue),
+    Row(&'a RowCall),
+    Col(&'a ColCall),
+}
+
+impl Journal {
+    /// Appends `seq` to the key's list and ends the echo of the key's
+    /// previous writer, if it was still live.
+    pub(super) fn push_key(&mut self, key: Key, seq: u64) {
+        let list = self.keys.entry(key).or_default();
+        if let Some(&prev) = list.last() {
+            #[cfg(test)]
+            let per_cell = self.mutant_echo_per_cell;
+            #[cfg(not(test))]
+            let per_cell = false;
+            if !per_cell {
+                self.echo_ends.entry((key, prev)).or_insert(seq);
+            }
+        }
+        list.push(seq);
+        #[cfg(test)]
+        if self.mutant_echo_per_cell
+            && let Key::Cell { sheet, row, col, .. } = key
+        {
+            // mutant: a write ends the echo of every group of the cell
+            for field in ALL_FIELDS {
+                let k = Key::Cell { sheet, row, col, field };
+                if let Some(prev) = self.keys.get(&k).and_then(|l| l.iter().rev().find(|&&q| q != seq)).copied() {
+                    self.echo_ends.entry((k, prev)).or_insert(seq);
+                }
+            }
+        }
+    }
+
+    /// The echo of `key`'s live writers ends with op `by`: a barrier op that
+    /// changed the cell (`accept_barrier`); in J2, id death and a structural
+    /// op rewriting a session formula (§6.1).
+    pub(super) fn end_echo(&mut self, key: &Key, by: u64) {
+        for &q in self.keys.get(key).map_or(&[][..], Vec::as_slice) {
+            self.echo_ends.entry((*key, q)).or_insert(by);
+        }
+    }
+
+    /// Every View read's entry, as `read_normalized`'s (§10.3): refuse a
+    /// broken Journal, then settle a stale or poisoned shadow by replay, so
+    /// a read right after a panic part-way through a write is the pre-panic
+    /// read (the key index included: an interrupted append may have pushed
+    /// keys for a seq it never logged).
+    fn enter_read(&mut self) -> std::result::Result<(), JournalError> {
+        #[cfg(test)]
+        if self.mutant_view_no_settle {
+            return Ok(());
+        }
+        if self.broken {
+            return Err(JournalError::Broken);
+        }
+        self.settle()
+    }
+
+    /// The seq whose input `key` echoes: the newest writer whose echo has
+    /// not ended (`None`: read the normalized form).
+    pub(crate) fn echo_seq(&mut self, key: &Key) -> std::result::Result<Option<u64>, JournalError> {
+        self.enter_read()?;
+        Ok(self.live_echo_seq(key))
+    }
+
+    pub(super) fn live_echo_seq(&self, key: &Key) -> Option<u64> {
+        self.keys
+            .get(key)?
+            .iter()
+            .rev()
+            .find(|&&q| !self.echo_ends.contains_key(&(*key, q)))
+            .copied()
+    }
+
+    /// The echo of `key`: the caller's input for that key (a `write_cells`
+    /// item for its cell), as it gave it. An op R1 skipped echoes too.
+    pub(crate) fn echo(&mut self, key: &Key) -> std::result::Result<Option<Echo<'_>>, JournalError> {
+        self.enter_read()?;
+        Ok(self.echo_settled(key))
+    }
+
+    fn echo_settled(&self, key: &Key) -> Option<Echo<'_>> {
+        let seq = self.live_echo_seq(key)?;
+        let raw = self.raw_input.get(&seq)?;
+        let i = self.log.binary_search_by_key(&seq, |o| o.seq).ok()?;
+        use super::op::OpKind;
+        Some(match (&raw.kind, &self.log[i].op) {
+            (OpKind::Cell { call, .. }, _) => Echo::Cell(call),
+            (OpKind::WriteCells(items), Op::WriteCells { cells, .. }) => {
+                let Key::Cell { row, col, .. } = key else {
+                    return None;
+                };
+                // one item per cell (a duplicate cell is rejected by the call)
+                let at = cells.iter().rposition(|(r, c, _)| (r, c) == (row, col))?;
+                Echo::Write(&items[at].1)
+            }
+            (OpKind::Row { call, .. }, _) => Echo::Row(call),
+            (OpKind::Cols { call, .. }, _) => Echo::Col(call),
+            _ => return None,
+        })
+    }
+
+    /// F12: the cell's `xf` index, only when it names a Base item. `None`
+    /// for a missing cell.
+    pub(crate) fn style_index(
+        &mut self,
+        sheet: usize,
+        at: CellIndex,
+    ) -> std::result::Result<Option<StyleRead>, JournalError> {
+        self.enter_read()?;
+        self.style_index_settled(sheet, at).map_err(JournalError::Op)
+    }
+
+    fn style_index_settled(&mut self, sheet: usize, at: CellIndex) -> Result<Option<StyleRead>> {
+        let ws = self.shadow.worksheet_by_index(sheet)?;
+        let Some(i) = ws.effective_cell_style_index(at.row, at.col)? else {
+            return Ok(None);
+        };
+        #[cfg(test)]
+        if self.mutant_expose_session_xf {
+            return Ok(Some(StyleRead::Base(i)));
+        }
+        Ok(Some(if i < self.base_counts.cell_xfs {
+            StyleRead::Base(i)
+        } else {
+            StyleRead::Session
+        }))
+    }
+
+    /// F12: the cell's style resolved to its parts, with no index. `None`
+    /// for a missing cell.
+    pub(crate) fn resolved_style(
+        &mut self,
+        sheet: usize,
+        at: CellIndex,
+    ) -> std::result::Result<Option<ResolvedStyle>, JournalError> {
+        self.enter_read()?;
+        self.resolved_style_settled(sheet, at).map_err(JournalError::Op)
+    }
+
+    fn resolved_style_settled(&mut self, sheet: usize, at: CellIndex) -> Result<Option<ResolvedStyle>> {
+        let mut ws = self.shadow.worksheet_by_index(sheet)?;
+        if ws.effective_cell_style_index(at.row, at.col)?.is_none() {
+            return Ok(None);
+        }
+        Ok(Some(ResolvedStyle {
+            num_fmt: ws.number_format(at.row, at.col)?,
+            font: ws.cell_font(at.row, at.col)?,
+            fill: ws.cell_fill(at.row, at.col)?,
+            border: ws.cell_border(at.row, at.col)?,
+            alignment: ws.cell_alignment(at.row, at.col)?,
+            protection: ws.cell_protection(at.row, at.col)?,
+        }))
+    }
+
+    /// §6.1: the `dimension` the next save writes, by C5's own rule (the
+    /// shadow's element grown by the changed set; a cell R1 skipped or R2
+    /// restored is not in it). `None` for a sheet without `dimension`.
+    pub(crate) fn dimension(
+        &mut self,
+        sheet: usize,
+    ) -> std::result::Result<Option<CellRange>, JournalError> {
+        self.enter_read()?;
+        self.dimension_settled(sheet).map_err(JournalError::Op)
+    }
+
+    fn dimension_settled(&mut self, sheet: usize) -> Result<Option<CellRange>> {
+        self.shadow.worksheet_by_index(sheet)?;
+        let cells = self.changed_by_sheet(self.mutant_dimension_by_tracked()).remove(&sheet).unwrap_or_default();
+        Ok(self
+            .shadow
+            .grown_dimension(sheet, cells)?
+            .map(|(_, grown)| grown))
+    }
+
+    /// The `Key` of a cell field, through the id vectors.
+    pub(crate) fn field_key(&self, sheet: usize, at: CellIndex, field: Field) -> Key {
+        let CellKey { sheet, row, col } = self.cell_key(sheet, at);
+        Key::Cell { sheet, row, col, field }
+    }
+}
+
+#[cfg(test)]
+const ALL_FIELDS: [Field; 7] = {
+    use super::op::StyleGroup::*;
+    [
+        Field::Content,
+        Field::Style(NumFmt),
+        Field::Style(Font),
+        Field::Style(Fill),
+        Field::Style(Border),
+        Field::Style(Alignment),
+        Field::Style(Protection),
+    ]
+};
+
+
+impl Journal {
+    fn mutant_dimension_by_tracked(&self) -> bool {
+        #[cfg(test)]
+        return self.mutant_dimension_by_tracked;
+        #[cfg(not(test))]
+        false
+    }
+}

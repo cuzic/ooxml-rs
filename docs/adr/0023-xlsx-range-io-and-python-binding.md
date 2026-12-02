@@ -1366,6 +1366,19 @@ Issue #209 open-question decisions:
   In zh-TW and zh-CN, IDs 34, 35, 55, and 56 are Time. In zh-TW,
   IDs 52 and 53 are also Time.
 
+### U3 — extent (#223)
+
+`Worksheet::used_range(UsedRange)` and
+`Worksheet::first_free_row(Option<u32>, UsedRange)` read the stored grid.
+`Values` checks cell content without cloning shared strings and includes
+merges with a content-bearing anchor. `Stored` uses the existing stored
+extent for the whole sheet. The selected-column append calculation counts
+stored cells in that column and content-bearing merges that span it.
+Invalid values encountered during a content check return `InvalidValue`,
+including an invalid merge anchor checked by the selected-column
+`first_free_row` in Stored mode. The Journal's internal reads use the settled shadow. Workbook wrappers
+follow U2's `worksheet_ref` dependency.
+
 ### U6 — defined names (#172)
 
 - `SheetRef` (§2) landed here, ahead of U2, for the `scope` argument; `worksheet_ref` did

@@ -1777,6 +1777,15 @@ defaults, which the owner may still override. Q12 was changed to fail closed (re
   `reference/fixtures/xlsx/calamine/`; synthetic fixtures in
   `reference/fixtures/xlsx/synthetic/`.
 
+### P7b implementation note — single XML cell mappings
+
+Grid insertions and deletions apply the cell rule to L54 in a standard
+mapping part owned by the edited worksheet. Only the moved `singleXmlCell/@r`
+attribute changes. A deleted mapped cell returns `ReferenceDeleted` before
+applying the plan. A shared part or a mapping at an unregistered XML path
+keeps the existing structural guard. Relationship targets naming the same
+OPC part are treated as shared even when their part-name spellings differ.
+
 ### P7-pre implementation note — sheet operations and bulk removal
 
 The sheet-name dispatch matches qualified XML element paths and checks the
@@ -1820,6 +1829,18 @@ markup). Invalid ranges return false and empty ranges succeed without dirtying
 the tree. The fuzz oracle compares the bulk operation with descending
 `remove_at` calls.
 
+### P7b implementation note — pivot cache source ranges
+
+Grid inserts and deletes apply §3.6.5 to L50 through the existing object
+planner and RegistryPlan. A local worksheet source's ref moves only when
+the same cells all translate by the same distance. An insertion inside the
+ref or a deletion intersecting it refuses with `StructureBlocked`, including
+where sticky boundaries would hide the change to the records' source.
+The attribute writer may normalize the edited ref's quote delimiters.
+The rest of the definition, the cache records and pivot table parts retain
+their bytes. Sources identified by a name or relationship keep the prior guard. Pivot table locations
+on the edited worksheet retain their L52 guard.
+
 ### P7a implementation note — worksheet grid edits
 
 The four worksheet methods use zero-based coordinates and return a
@@ -1854,3 +1875,54 @@ coordinates, six with OLE objects, two with direct controls, two with
 top-level `mc:AlternateContent`, and one with data consolidation. The
 earlier subtotal of eight for OLE, controls and AlternateContent missed
 the two direct controls that the survey counts separately.
+
+### P7b implementation note — direct two-cell drawing anchors
+
+Grid edits implement L44 for direct `xdr:twoCellAnchor` children of a standard
+worksheet drawing owned by the edited sheet, with `editAs` omitted or `twoCell`.
+Insertion moves each marker independently. Deleting a single marker clamps it
+to the first surviving coordinate and clears that axis's offset. If both markers
+are in the deleted band, the edit returns `ObjectInDeletedRange` before apply.
+The error has kind `ObjectInDeletedRange`, no cell, and maps to Python
+`RefusedError`. Grid bounds remain checked. The change report lists only altered
+coordinate and offset values in the drawing part.
+
+The same grid plan stages the changed drawing and worksheets. Wrapped and
+shared drawings, one-cell anchors, and VML keep the existing refusal policy.
+Absolute anchors remain unchanged. For direct standard two-cell anchors,
+absolute mode also accepts surrounding XML whitespace under `ST_EditAs`'s
+`xsd:token` rule while preserving the original attribute spelling.
+
+### P7b implementation note — standard chart references
+
+Grid insertion and deletion apply §3.6.4 through the existing L47 dispatch in
+every standard chart part, including charts on a different sheet. The grid
+registry plan stages only the changed formula text spans. Cache fields and
+chart markup outside those spans retain their bytes. Replacement formula text
+is XML-escaped from its decoded value, which can change entity spelling within
+a replaced span. An unqualified chart reference can stay unchanged when the
+edit cannot affect its position. Otherwise the edit returns
+`UnrewritableReference` because the formula does not identify a target sheet.
+A completely deleted chart reference
+returns `ReferenceDeleted` before applying the registry plan, even if another
+token in the formula is already `#REF!`. Other P7b objects retain their
+existing behavior pending their own implementation.
+
+### P7c implementation note — table and column renames
+
+The owner clarified §3.7 for §6. Renaming a column with a changed header cell
+seeds that cell for cache invalidation. Together with the existing
+`Everything` formulas, its direct and transitive dependents are checked and
+their caches are stripped under the workbook's calculation policy. Table
+renames and column renames with no header value change keep the
+`Everything`-only rule. An absolute reference to a renamed header therefore
+has no stale cached text after save, even before Excel recalculates.
+
+A qualified external structured reference is preserved even when the lexer
+returns its book-qualified name and brackets separately. A qualified
+same-workbook or sheet name that may resolve to the renamed table refuses
+when its resolution cannot be established. Display labels and cached
+literal values at known chart, drawing, pivot, header and footer positions
+do not participate in reference matching. A formula rewrite preserves
+unmodified tokens and whitespace in decoded formula text. Its edited XML
+value can differ in its entity spellings.

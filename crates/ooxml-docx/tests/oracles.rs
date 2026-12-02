@@ -49,9 +49,7 @@ fn t3_passthrough() {
         let input = fixture(stem);
         let mut doc = Document::from_bytes(input.clone()).unwrap();
         let main = doc.main_part_name().to_owned();
-        if doc.append_paragraph("T3").is_err() {
-            continue; // sdk-HelloO14 (A1)
-        }
+        doc.append_paragraph("T3").unwrap_or_else(|e| panic!("{stem}: {e}"));
         let (a, b) = (entries(&input), entries(&doc.to_bytes().unwrap()));
         assert_eq!(a.len(), b.len());
         for (x, y) in a.iter().zip(&b) {
@@ -190,7 +188,7 @@ fn t2_every_settable_run() {
 #[test]
 fn t2_append_is_a_pure_insertion() {
     let mut n = 0;
-    for stem in writable().filter(|s| *s != "sdk-HelloO14") {
+    for stem in writable() {
         let mut doc = Document::from_bytes(fixture(stem)).unwrap();
         let main = doc.main_part_name().to_owned();
         let before = doc.package().read_part(&main).unwrap();
@@ -214,5 +212,5 @@ fn t2_append_is_a_pure_insertion() {
         assert!(in_slot_order::<wml::Body>(body), "T6 {stem}");
         n += 1;
     }
-    assert_eq!(n, 18);
+    assert_eq!(n, 19);
 }
