@@ -24,7 +24,7 @@ use ooxml_core::name::MC_ALTERNATE_CONTENT;
 use ooxml_core::{ChildOf, ElementSpec, LensMut, QName, RawNode, XmlDocument};
 use ooxml_schema::sml;
 
-use super::format::{Alignment, BUILTIN, Border, Color, DxfFormat, Fill, Font, Format, NumFormat, Protection, Side, Underline, is_date_format};
+use super::format::{Alignment, BUILTIN, Border, Color, DateKind, DxfFormat, Fill, Font, Format, NumFormat, Protection, Side, Underline, date_kind, is_date_format};
 use super::{Table, census_sheet_parts, limit, render};
 use crate::error::{Error, Result};
 use crate::workbook::Workbook;
@@ -169,9 +169,9 @@ pub(crate) enum StyleRequest {
     BorderOnly(Box<Border>),
     ProtectionOnly(Protection),
     AlignmentOnly(Alignment),
-    /// The cell's current `xf` if its number format is a date or time
-    /// format, else that `xf` with built-in 14 (ADR-0006 §6).
-    EnsureDate,
+    /// Preserve a matching number format and otherwise replace only that group.
+    /// None uses the legacy setter rule (any date/time format, or built-in 14).
+    EnsureDate(Option<DateKind>),
     /// An `xf` given by its content (components by value or by `Base`
     /// index), not by a session index.
     Xf(Box<XfContent>, BaseStyleCounts),
@@ -662,13 +662,25 @@ impl Styles {
                 spec.set("applyProtection", "1");
                 p.xf(wb, spec)?
             }
-            StyleRequest::EnsureDate => {
+            StyleRequest::EnsureDate(kind) => {
                 let (id, code) = p.next.num_format_of(current);
                 let custom = id.filter(|i| p.next.codes.contains_key(i)).and(code);
-                if is_date_format(id, custom.as_deref()) && p.next.table(Which::CellXfs).stable {
+                let code = custom.as_deref();
+                let keep = match kind {
+                    Some(kind) => date_kind(id, code) == Some(*kind),
+                    None => is_date_format(id, code),
+                };
+                if keep && p.next.table(Which::CellXfs).stable {
                     current
                 } else {
-                    p.derive(wb, &Group::NumFormat(&NumFormat::DefaultDate), current)?
+                    let format = match kind {
+                        None => NumFormat::DefaultDate,
+                        Some(DateKind::Date) => NumFormat::Builtin(14),
+                        Some(DateKind::Time) => NumFormat::Builtin(21),
+                        Some(DateKind::DateTime) => NumFormat::Builtin(22),
+                        Some(DateKind::Elapsed) => NumFormat::Builtin(46),
+                    };
+                    p.derive(wb, &Group::NumFormat(&format), current)?
                 }
             }
         };

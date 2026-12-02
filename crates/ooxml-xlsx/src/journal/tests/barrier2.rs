@@ -478,3 +478,10 @@ fn c14_remove_comment_thread_is_accepted_replayed_and_saved() {
         ],
     );
 }
+
+#[test]
+fn supplying_a_formula_result_is_unsupported() {
+    let mut p = Pair::new(&base());
+    assert!(UNSUPPORTED.iter().any(|(op, _)| *op == "with_result"));
+    unsupported(&mut p, on(0, BarrierCall::Unsupported("with_result")), "with_result");
+}
