@@ -793,8 +793,19 @@ moved revision 7's §4.2 `start`, §4.4, §7, §7.1, §7.2 and the Commit-time p
   byte-equal in 80 of 159 such cases in the 400-case run: 241 byte-asserted,
   159 P-only). Oracle 1's predicates by id are J2h's, the strips a structural
   op records are J2b's; this harness compares P, which excludes caches.
-  refused call, a no-op call (`move_sheet(i, i)`, a rename to the byte-identical name) runs the
-  sequential validation and leaves no trace: not logged, no seq, no epoch, no marks (§9.2; round 1, m1). A deleted sheet's cells whose formula-ness
+- **J2c: sheet ops in the Journal.** (a) `OpKind::Sheet(SheetCall)`: `Add` (`add_sheet`,
+  `add_sheet_with_id`), `AddChart` (`add_chart_sheet`), `AddWorksheet` (always refused on an
+  opened file, never logged), `Delete { mode: Lenient | Strict | AllowEmpty }`, `Rename`, `Move`
+  (`OpInput::sheet` is the sheet moved). Logged as `Op::Sheet { call: SheetLogged, fresh }` with
+  the sheet by `SheetId`; replay turns the id back into today's index and name. (b) *Ids:* a new
+  sheet draws one `New` id for the sheet and one `New` run per axis (`[sheet, rows, cols]`, logged
+  as `fresh`, reused by replay); rename and move keep the id; `delete_sheet` kills it
+  (`Journal.dead_sheets`, part of the commit-mark maps; the sheet's vectors leave the maps). A
+  logged op that names a dead sheet is `StaleHandle`, so a delete's own logged op is stale once it
+  ran (replay resolves ops in order). (c) *Epoch:* every sheet op closes every open snapshot and
+  bumps the one epoch counter; a no-op call (`move_sheet(i, i)`, a rename to the byte-identical name) runs the
+  sequential validation and leaves no trace: not logged, no seq, no epoch, no marks (§9.2; round 1,
+  m1; `append` returns the previous op's seq, 0 if none). A deleted sheet's cells whose formula-ness
   differs from the Base's set `dead_fx_changed`. (d) *Echo ends* call J2d's hooks: every key of a
   deleted sheet ends (`end_dead_sheet_echoes`), and `end_rewritten_echoes` runs for every sheet op.
   (e) *Records:* each op's `StructuralCalc` (`take_structural_calc`) is stored in `Journal.calcs`
@@ -803,8 +814,8 @@ moved revision 7's §4.2 `start`, §4.4, §7, §7.1, §7.2 and the Commit-time p
   in `sheets.rs` marks the consumer: J2b applies them in `save_inner` and adds the row/column
   ops' records beside them. The round 8 m1 mutants are tests of the stored record. Sheet-op
   fixed cases (3-D ranges, calcChain, strict delete, rename) compare P with the sequential
-  calls and the refusals byte for byte. Round 1, M1: `delete_sheet`'s registry plan leaves `sharedStrings.xml` detached (no original bytes), and R4's Base-node return (`reset_part`) refused it, so a save after a session string on a deleted sheet failed `Internal`; `compact_sst` now takes its ordinary compaction for a detached part (new `Package::is_detached`), which keeps `Err => byte-identical` (nothing is mutated before the refusal) and m1's semantics for attached parts; the strip and flag outputs are J2b's and oracle 1's.
-- **J2b: structural ops in the Commit, oracle 1 with them (PR "stacked on #263").**
+  calls and the refusals byte for byte. Round 1, M1: `delete_sheet`'s registry plan leaves `sharedStrings.xml` detached (no original bytes), and R4's Base-node return (`reset_part`) refused it, so a save after a session string on a deleted sheet failed `Internal`; `compact_sst` now takes its ordinary compaction for a detached part (new `Package::is_detached`), which keeps `Err => byte-identical` and m1's semantics for attached parts. The strip and flag outputs are J2b's and oracle 1's.
+- **J2b: structural ops in the Commit, oracle 1 with them (PR #268).**
   (a) *Records.* A row/column op's `StructuralCalc` is taken (`take_structural_calc`)
   in `accept_structural` before the vectors move, mapped to ids (`IdCalc`) and logged
   in the op (`Op::Structural.calc`, `SpliceStep::Structural.calc`: a splice logs one
