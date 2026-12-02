@@ -16,7 +16,7 @@ pub(crate) mod poi;
 mod predicates;
 mod r2;
 mod saved;
-mod structural;
+mod by_id;
 mod view;
 mod allowed;
 mod history;
@@ -194,6 +194,8 @@ pub(crate) const STRUCTURAL_OPS: bool = false;
 
 /// Probe clause skips: cases whose probe refused a structural op (counted,
 /// round 9, M1).
+pub(crate) static PROBE_CASES: std::sync::atomic::AtomicU32 =
+    std::sync::atomic::AtomicU32::new(0);
 pub(crate) static PROBE_SKIPPED: std::sync::atomic::AtomicU32 =
     std::sync::atomic::AtomicU32::new(0);
 
@@ -547,6 +549,35 @@ impl Pair {
         rs
     }
 
+    /// The Journal side's record: its log and changed set, the style seeds,
+    /// the probe, and the sequential side's structural record (round 1, M1).
+    /// The structural direction is "checked by id against the sequential
+    /// reference's own record" on the **Journal's output**, so the sequential
+    /// strips go in here. TODO(J2b): `structural_calc_chain` and
+    /// `structural_full_calc` are "of the side": take them from the Journal's
+    /// own `StructuralCalc` (C3c's `take_structural_calc()`); until then they
+    /// are the sequential side's, which the ADR's conditions make equal.
+    pub(crate) fn journal_side_record(&self, j: &Journal) -> SideRecord {
+        let mut rec = journal_record(j);
+        // Style seeds are net (§4.4, §7.1 R3; J1g): a sensitive style call's
+        // target counts only while its style differs from the Base's; a
+        // write R2 reverted is not a seed, so the Journal may keep the
+        // dependent's Base cache
+        rec.style_targets = self.net_style.clone();
+        rec.structural_ops = !self.struct_log.is_empty();
+        rec.structural_strips = self.seq_rec.structural_strips.clone();
+        rec.structural_calc_chain = self.seq_rec.structural_calc_chain;
+        rec.structural_full_calc = self.seq_rec.structural_full_calc;
+        (rec.probe_strips, rec.probe_refused) = self.probe();
+        if rec.structural_ops {
+            PROBE_CASES.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+            if rec.probe_refused {
+                PROBE_SKIPPED.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+            }
+        }
+        rec
+    }
+
     /// The probe (round 9, M1): the Base with only the log's structural
     /// ops applied in order, and the cells each stripped, by id.
     pub(crate) fn probe(&self) -> (BTreeSet<Cell>, bool) {
@@ -646,17 +677,7 @@ impl Pair {
                 journal_structural(&mut j, op).expect("accepted => replays");
             }
             // the record first: a save empties the log
-            let mut rec = journal_record(&j);
-            // Style seeds are net (§4.4, §7.1 R3; J1g): a sensitive style call's
-            // target counts only while its style differs from the Base's; a
-            // write R2 reverted is not a seed, so the Journal may keep the
-            // dependent's Base cache
-            rec.style_targets = self.net_style.clone();
-            rec.structural_ops = !self.struct_log.is_empty();
-            (rec.probe_strips, rec.probe_refused) = self.probe();
-            if rec.probe_refused {
-                PROBE_SKIPPED.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-            }
+            let rec = self.journal_side_record(&j);
             let out = {
                 let _g = self.journal_hook.map(crate::mutant_hooks::Guard::set);
                 journal_save(&mut j)
@@ -700,4 +721,15 @@ pub(crate) fn run(base: &[u8], ops: impl IntoIterator<Item = OpInput>) -> Pair {
     }
     p.finish();
     p
+}
+
+/// `(skipped, total)` probe counts of the cases with a structural op (round 1,
+/// m1). Panics when more than half of at least 20 cases skipped the clause: it
+/// would be mostly off.
+pub(crate) fn probe_report() -> (u32, u32) {
+    use std::sync::atomic::Ordering::Relaxed;
+    let (skipped, total) = (PROBE_SKIPPED.load(Relaxed), PROBE_CASES.load(Relaxed));
+    eprintln!("probe clause skipped in {skipped} of {total} cases with a structural op");
+    assert!(total < 20 || skipped * 2 <= total, "the probe clause is mostly skipped");
+    (skipped, total)
 }

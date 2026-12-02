@@ -429,7 +429,11 @@ impl Doc {
 
     /// The id of the cell at a position of this output.
     fn id(&self, pos: Cell) -> Cell {
-        self.fwd.get(&pos).copied().unwrap_or(pos)
+        match (self.fwd.get(&pos), &self.model) {
+            (Some(id), _) => *id,
+            (None, Some(m)) => m.id_of(pos),
+            (None, None) => pos,
+        }
     }
 
     /// The position of a cell id in this output (`None`: no such cell here).

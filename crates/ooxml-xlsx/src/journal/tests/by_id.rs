@@ -251,3 +251,21 @@ fn the_position_fixture_passes_oracle_1_on_fixed_keyed_ops() {
         run(&position_workbook_flat(), ops);
     }
 }
+
+#[test]
+fn the_journal_side_record_carries_the_sequential_structural_record() {
+    // round 1, M1: `finish` builds the Journal's record through this; the
+    // structural direction then runs on the real set against the Journal's output
+    let (p, out) = after_insert();
+    let j = Journal::open(p.base.clone()).unwrap();
+    let rec = p.journal_side_record(&j);
+    assert_eq!(rec.side, Who::Journal);
+    assert_eq!(rec.structural_strips, p.seq_rec.structural_strips);
+    assert!(rec.structural_calc_chain && rec.structural_full_calc);
+    let stale = with_stale_cache(&out);
+    let e = check_side_in(&p.base, &stale, &rec, &p.model).expect_err("stale cache");
+    assert!(e.contains("structural op strips it"), "{e}");
+    let (total_before, _) = (super::PROBE_CASES.load(std::sync::atomic::Ordering::Relaxed), 0);
+    assert!(total_before >= 1);
+    super::probe_report();
+}
