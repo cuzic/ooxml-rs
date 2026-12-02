@@ -27,6 +27,13 @@ pub(crate) const FRESH: u32 = 1 << 21;
 const MAX_ROWS: u32 = 1 << 20;
 const MAX_COLS: u32 = 1 << 14;
 
+/// Once an op has touched a row axis the model keeps its first `ROW_WINDOW`
+/// positions (the harness never looks further: the fixtures and the
+/// generator stay in the first rows, and the cost of 2^20 entries per op is
+/// what bounded the case count in a debug build). A position past the window
+/// of a touched axis panics instead of answering.
+const ROW_WINDOW: u32 = 1 << 14;
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Axis {
     Row,
@@ -64,6 +71,10 @@ impl StructOp {
 pub(crate) struct Model {
     axes: BTreeMap<(usize, bool), Vec<u32>>,
     next_fresh: u32,
+    /// id -> position per axis, built on first use after an `apply` (a lookup
+    /// aid for the debug-build cost of scanning the vector per cell; the
+    /// vectors above stay the model).
+    inverse: std::cell::RefCell<BTreeMap<(usize, bool), std::collections::HashMap<u32, u32>>>,
 }
 
 impl Model {
@@ -92,7 +103,11 @@ impl Model {
     /// Run `op` on the vectors. Call it only for an op the sequential API
     /// accepted (a refused op changes nothing).
     pub(crate) fn apply(&mut self, op: &StructOp) {
-        let limit = Model::limit(op.axis) as usize;
+        let limit = match op.axis {
+            Axis::Row => ROW_WINDOW,
+            Axis::Col => MAX_COLS,
+        } as usize;
+        self.inverse.borrow_mut().clear();
         let key = (op.sheet, op.axis == Axis::Col);
         let mut v = self
             .axes
@@ -115,10 +130,12 @@ impl Model {
     }
 
     fn line(&self, sheet: usize, axis: Axis, pos: u32) -> u32 {
-        self.axes
-            .get(&(sheet, axis == Axis::Col))
-            .and_then(|v| v.get(pos as usize).copied())
-            .unwrap_or(pos)
+        match self.axes.get(&(sheet, axis == Axis::Col)) {
+            Some(v) => *v
+                .get(pos as usize)
+                .unwrap_or_else(|| panic!("the model's window ends at {}: position {pos}", v.len())),
+            None => pos,
+        }
     }
 
     /// The id of the cell at `pos` now.
@@ -135,7 +152,13 @@ impl Model {
     /// The position of a line id now, if it is alive.
     fn position(&self, sheet: usize, axis: Axis, id: u32) -> Option<u32> {
         match self.axes.get(&(sheet, axis == Axis::Col)) {
-            Some(v) => v.iter().position(|&x| x == id).map(|p| p as u32),
+            Some(v) => self
+                .inverse
+                .borrow_mut()
+                .entry((sheet, axis == Axis::Col))
+                .or_insert_with(|| v.iter().enumerate().map(|(p, &x)| (x, p as u32)).collect())
+                .get(&id)
+                .copied(),
             None => (id < Model::limit(axis)).then_some(id),
         }
     }

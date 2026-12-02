@@ -566,6 +566,8 @@ enum G {
     Other(u8),
     Ins(bool, u8, u8),
     Del(bool, u8, u8),
+    /// An insert (`true`) or delete on `Sheet2` (round 1, m1: NoR2 shows across it).
+    OnSheet2(bool, bool, u8, u8),
     Splice(bool, u8, u8, Vec<Vec<(u8, u8)>>),
 }
 
@@ -595,6 +597,15 @@ fn input_of_g(g: &G) -> OpInput {
             sheet: 0,
             kind: OpKind::Structural { axis: axis(*r), kind: StepKind::Delete, at: u32::from(*at % 9), count: u32::from(n % 2 + 1) },
         },
+        G::OnSheet2(r, ins, at, n) => OpInput {
+            sheet: 1,
+            kind: OpKind::Structural {
+                axis: axis(*r),
+                kind: if *ins { StepKind::Insert } else { StepKind::Delete },
+                at: u32::from(*at % 9),
+                count: u32::from(n % 2 + 1),
+            },
+        },
         G::Splice(r, at, d, lines) => splice(
             axis(*r),
             u32::from(*at % 9),
@@ -615,6 +626,7 @@ fn g_s() -> impl Strategy<Value = G> {
         1 => any::<u8>().prop_map(G::Other),
         2 => (any::<bool>(), any::<u8>(), any::<u8>()).prop_map(|(a, b, c)| G::Ins(a, b, c)),
         2 => (any::<bool>(), any::<u8>(), any::<u8>()).prop_map(|(a, b, c)| G::Del(a, b, c)),
+        2 => (any::<bool>(), any::<bool>(), any::<u8>(), any::<u8>()).prop_map(|(a, b, c, d)| G::OnSheet2(a, b, c, d)),
         3 => (any::<bool>(), any::<u8>(), any::<u8>(), prop::collection::vec(prop::collection::vec((any::<u8>(), any::<u8>()), 0..3), 0..3))
             .prop_map(|(a, b, c, d)| G::Splice(a, b, c, d)),
     ]
@@ -944,13 +956,14 @@ fn oracle_11_counts_across_epochs() {
 }
 
 /// A hand mutant of the save (R2 removed) fails oracle 11 across epochs: the
-/// harness sees noise that was not restored, in an epoch and across one.
+/// noise cell on `Sheet1` is changed and written back, a structural op on
+/// another sheet (`Sheet2`) closes the epoch without stripping the noise
+/// cell's dependents, so unmutated F and the noisy run are byte-equal and
+/// `NoR2` differs. (A structural op on `Sheet1` itself strips them in both
+/// runs, which hides the mutant there; round 1, m1.)
 #[test]
 fn mutant_r2_removed_is_killed_across_epochs() {
-    // a change and its write-back inside one epoch, before and after a structural op
-    let gs = [G::Num(0, 5, 1), G::Ins(true, 1, 0), G::Num(6, 5, 2)];
-    // (a spanning block is P-only, which a missing R2 cannot change: the write-back
-    // writes the Base value; the byte comparison belongs to the closed ones)
+    let gs = [G::Num(0, 5, 1), G::OnSheet2(true, true, 5, 0), G::Num(6, 5, 2)];
     for b in [Block { cell: 0, change: 0, a: 0, b: 0 }, Block { cell: 2, change: 1, a: 2, b: 2 }] {
         let mut counts = Counts::default();
         assert!(oracle_11_case(&gs, std::slice::from_ref(&b), &mut counts, None).is_ok(), "{b:?}");

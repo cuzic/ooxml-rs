@@ -33,6 +33,9 @@ pub(crate) enum StructuralMutant {
     NoRecover,
     /// A structural op drops the style seeds of the cells it closes (round 1 M1).
     DropCarriedStyleSeeds,
+    /// The op's calc record is not logged (round 8, M6: structural strip
+    /// records dropped).
+    CalcDropped,
 }
 
 /// `text` with the rows of its A1 references past the step shifted, as a
