@@ -219,5 +219,5 @@ pub(crate) fn probe_strips(
 #[derive(Clone, Debug)]
 pub(crate) enum ProbeOp {
     Struct(StructOp),
-    Sheet(crate::journal::op::OpInput),
+    Sheet(Box<crate::journal::op::OpInput>),
 }

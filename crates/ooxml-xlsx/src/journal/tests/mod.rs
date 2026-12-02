@@ -5,6 +5,7 @@ pub(crate) mod barrier;
 mod barrier2;
 mod commit;
 mod ledger;
+mod ledger_j2;
 mod fixed;
 pub(crate) mod fixtures;
 mod keys;
@@ -726,7 +727,7 @@ impl Pair {
                 ops.push(model::ProbeOp::Struct(*op));
             }
             if matches!(input.kind, OpKind::Sheet(_)) && self.sheet_accepted.contains(&n) {
-                ops.push(model::ProbeOp::Sheet(input.clone()));
+                ops.push(model::ProbeOp::Sheet(Box::new(input.clone())));
             }
         }
         ops.extend(next.map(|(_, o)| model::ProbeOp::Struct(*o)));

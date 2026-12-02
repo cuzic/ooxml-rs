@@ -485,6 +485,19 @@ pub(super) fn structural_case_s() -> impl Strategy<Value = Case> {
         .prop_map(|(fx, ops, fault)| Case { fx, ops, fault })
 }
 
+/// Cases made to carry marks across epochs (J2e's ledger): cell writes (and
+/// style writes) between row and column ops, so a cell is written, closed by a
+/// structural op, restored in a later epoch or killed with its row or column.
+pub(super) fn carried_case_s() -> impl Strategy<Value = Case> {
+    let fx = prop_oneof![Just(Fx::Oracle("A1:C5")), Just(Fx::Position), Just(Fx::Group)];
+    let op = prop_oneof![
+        3 => (where_s(), value_s()).prop_map(|(w, v)| GenOp::Content(w, v)),
+        1 => (where_s(), style_s()).prop_map(|(w, s)| GenOp::Style(w, s)),
+        3 => sgen_s().prop_map(GenOp::Structural),
+    ];
+    (fx, prop::collection::vec(op, 2..=8)).prop_map(|(fx, ops)| Case { fx, ops, fault: None })
+}
+
 /// Resolves a generated case against its fixture's Base.
 struct Resolver {
     fx: Fx,
@@ -941,6 +954,8 @@ pub(super) struct Tally {
     pub(super) hooks: Hooks,
     /// A hand mutant for the whole case (J1g's ledger over generated cases).
     pub(super) mutant: Option<crate::journal::commit::SaveMutant>,
+    /// A hand mutant of the structural ops (J2e's ledger over generated cases).
+    pub(super) struct_mutant: Option<super::structural::StructuralMutant>,
     ok: u32,
     refused: u32,
     rc_ok: u32,
@@ -1118,6 +1133,8 @@ pub(super) fn drive(case: &Case, tally: &mut Tally, carried: &mut FaultQueue) ->
     let mut p = Pair::new(&case.fx.bytes());
     p.mutant = tally.mutant;
     p.j.mutant = tally.mutant;
+    p.struct_mutant = tally.struct_mutant;
+    p.j.structural_mutant = tally.struct_mutant;
     if let Some(f) = case.fault {
         carried.push_back(f);
     }

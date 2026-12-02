@@ -309,7 +309,7 @@ fn generated_kills(m: M, n: u32) -> u32 {
     let mut runner = TestRunner::deterministic();
     let mut killed = 0;
     for _ in 0..n {
-        let case = super::oracle1::case_s().new_tree(&mut runner).unwrap().current();
+        let case = super::oracle1::keyed_case_s().new_tree(&mut runner).unwrap().current();
         killed += u32::from(caught(|| {
             let mut tally = super::oracle1::Tally::default();
             tally.mutant = Some(m);

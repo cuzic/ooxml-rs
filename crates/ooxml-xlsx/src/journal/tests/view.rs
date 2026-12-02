@@ -369,8 +369,10 @@ fn check_dimension(case: &super::oracle1::Case) -> Result<(), String> {
         return Err("reading `dimension` changed the Journal".into());
     }
     let out = p.j.save().unwrap();
+    let mut saved = Workbook::from_bytes(out.clone()).unwrap();
     for (i, v) in view.iter().enumerate() {
-        let part = format!("xl/worksheets/sheet{}.xml", i + 1);
+        // sheet ops name a new sheet's part by the registry, not by its index
+        let part = saved.worksheet_by_index(i).map_or_else(|_| format!("xl/worksheets/sheet{}.xml", i + 1), |w| w.part_name().trim_start_matches('/').to_owned());
         let text = String::from_utf8_lossy(&super::allowed::part(&out, &part)).into_owned();
         let written = text
             .split_once("<dimension ref=\"")
