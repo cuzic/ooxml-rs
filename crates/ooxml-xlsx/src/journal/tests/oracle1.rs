@@ -987,6 +987,8 @@ fn tally_skip(tally: &mut Tally, p: &Pair, input: &OpInput) {
         OpKind::WriteCells(_) => tally.skip_cells += 1,
         OpKind::Cell { call, .. } => match call {
             CellCall::DateTime(_)
+            | CellCall::DateTimeKind(..)
+            | CellCall::Duration(_)
             | CellCall::NumberWithFormat(..)
             | CellCall::StringWithFormat(..)
             | CellCall::FormulaWithFormat(..)

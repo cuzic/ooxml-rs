@@ -14,8 +14,8 @@ use crate::error::{Error, Result};
 use crate::formula::precedents::{Env, NameDef, Scope, fold};
 use crate::graph::Graph;
 use crate::index::SheetIndex;
-use crate::reference::{CellIndex, CellRange};
-use crate::worksheet::{Worksheet, text_of};
+use crate::reference::{CellIndex, CellRange, SheetRef};
+use crate::worksheet::{CellWrite, Worksheet, text_of};
 use crate::core_props;
 
 pub(crate) const REL_WORKSHEET: &str = "http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet";
@@ -511,6 +511,32 @@ impl Workbook {
     pub fn worksheet_by_name(&mut self, name: &str) -> Result<Worksheet<'_>> {
         let i = self.sheet_index(name)?;
         self.worksheet_at(i)
+    }
+
+    /// Resolves a worksheet by name or workbook position, including hidden sheets.
+    ///
+    /// An exact name wins over a unique case-insensitive match. A missing or
+    /// ambiguous reference returns [`Error::NoSuchSheet`]. A sheet of another
+    /// kind returns [`Error::NotAWorksheet`].
+    pub fn worksheet_ref(&mut self, sheet: SheetRef<'_>) -> Result<Worksheet<'_>> {
+        match sheet {
+            SheetRef::Name(name) => self.worksheet_by_name(name),
+            SheetRef::Index(index) => self.worksheet_by_index(index),
+        }
+    }
+
+    /// Writes an atomic batch to the specified worksheet.
+    /// See [`Worksheet::write_cells`] for the edit guards.
+    pub fn write_cells(&mut self, sheet: SheetRef<'_>, writes: &[(CellIndex, CellWrite<'_>)]) -> Result<()> {
+        self.worksheet_ref(sheet)?.write_cells(writes)
+    }
+
+    /// Writes an atomic batch to the specified worksheet with optional explicit styles.
+    /// See [`Worksheet::write_cells_with_styles`].
+    pub fn write_cells_with_styles(
+        &mut self, sheet: SheetRef<'_>, writes: &[(CellIndex, CellWrite<'_>)], styles: &[Option<u32>],
+    ) -> Result<()> {
+        self.worksheet_ref(sheet)?.write_cells_with_styles(writes, styles)
     }
 
     pub(crate) fn sheet_index(&self, name: &str) -> Result<usize> {

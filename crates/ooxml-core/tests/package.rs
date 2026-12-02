@@ -5,7 +5,7 @@ use std::assert_matches;
 use std::io::{Cursor, Read, Write};
 use std::path::PathBuf;
 
-use ooxml_core::{Error, LeafStep, Package, PartStateKind, QName, RemoveRefusal};
+use ooxml_core::{Error, LeafStep, Package, ParseOptions, PartNameRequest, PartStateKind, QName, RegistryPlan, RegistryRefusal, RemoveRefusal, XmlDocument};
 use zip::ZipArchive;
 use zip::write::SimpleFileOptions;
 
@@ -935,4 +935,114 @@ fn reset_part_refusals_change_nothing() {
     let replaced = pkg.to_bytes().unwrap();
     assert_matches!(pkg.reset_part(SHEET1), Err(Error::Package(_)));
     assert_eq!(pkg.to_bytes().unwrap(), replaced);
+}
+
+#[test]
+fn uncached_parse_reads_current_content_in_every_part_state() {
+    let input = std::fs::read(FIXTURE).unwrap();
+    let mut pkg = Package::from_bytes(input.clone()).unwrap();
+    let check_parse = |pkg: &Package, name: &str, state| {
+        let generation = pkg.generation();
+        let saved = pkg.to_bytes().unwrap();
+        assert_eq!(pkg.parse_part(name).unwrap().serialize().as_bytes(), pkg.read_part(name).unwrap());
+        assert_eq!(pkg.state(name), Some(state));
+        assert_eq!(pkg.generation(), generation);
+        assert_eq!(pkg.to_bytes().unwrap(), saved);
+    };
+
+    check_parse(&pkg, SHEET1, PartStateKind::Raw);
+    let cached = pkg.xml_part(SHEET1).unwrap() as *const XmlDocument;
+    let parsed = pkg.parse_part(SHEET1).unwrap();
+    assert_ne!(cached, &raw const parsed);
+    assert_eq!(cached, pkg.parsed_part(SHEET1).unwrap() as *const XmlDocument);
+    check_parse(&pkg, SHEET1, PartStateKind::Parsed { dirty: false });
+
+    let core = "docProps/core.xml";
+    let path = [
+        LeafStep { ns: "http://schemas.openxmlformats.org/package/2006/metadata/core-properties", local: "coreProperties", index: 0 },
+        LeafStep { ns: "http://purl.org/dc/elements/1.1/", local: "creator", index: 0 },
+    ];
+    pkg.xml_part_mut(core).unwrap().set_leaf_text(&path, "updated").unwrap();
+    check_parse(&pkg, core, PartStateKind::Parsed { dirty: true });
+
+    pkg.set_part(SHEET1, b"<replacement/>").unwrap();
+    check_parse(&pkg, SHEET1, PartStateKind::Replaced);
+
+    let new = pkg.add_part(PartNameRequest::Exact("xl/added.xml".into()), "application/xml",
+        XmlDocument::parse(b"<added/>").unwrap()).unwrap();
+    check_parse(&pkg, &new, PartStateKind::Parsed { dirty: false });
+
+    let mut plan = RegistryPlan::new(&pkg);
+    plan.stage_part(&pkg, SHEET1, XmlDocument::parse(b"<detached/>").unwrap()).unwrap();
+    pkg.apply(plan).unwrap();
+    check_parse(&pkg, SHEET1, PartStateKind::Parsed { dirty: false });
+
+    assert_matches!(pkg.parse_part("absent.xml"), Err(Error::PartNotFound(_)));
+}
+
+#[test]
+fn uncached_parse_applies_explicit_options_even_with_a_cached_tree() {
+    const ROW: QName = QName::new(SML, "row");
+    let mut pkg = Package::from_bytes(std::fs::read(FIXTURE).unwrap()).unwrap();
+    pkg.xml_part(SHEET1).unwrap();
+    let before = pkg.to_bytes().unwrap();
+    let generation = pkg.generation();
+
+    let options = ParseOptions::default().with_defer(&[ROW]).with_count(&[ROW]);
+    let parsed = pkg.parse_part_with(SHEET1, &options).unwrap();
+    assert_eq!(parsed.census(ROW), Some(2));
+    assert!(parsed.root().elements().find(|child| child.name().local() == "sheetData")
+        .unwrap().elements().all(|row| row.is_deferred()));
+    assert_eq!(pkg.parsed_part(SHEET1).unwrap().census(ROW), None);
+    assert_matches!(pkg.parse_part_with(SHEET1, &options.with_max_part_bytes(1)),
+        Err(Error::PartTooLarge { limit: 1, .. }));
+    assert_matches!(pkg.parse_part_with(SHEET1, &options.with_max_depth(1)),
+        Err(Error::TooDeep { limit: 1, .. }));
+    assert!(pkg.parse_part_with("[Content_Types].xml", &options.with_max_depth(1)).is_ok());
+    assert_eq!(pkg.generation(), generation);
+    assert_eq!(pkg.to_bytes().unwrap(), before);
+}
+
+#[test]
+fn release_stales_a_plan_that_edits_the_cached_registry() {
+    let input = std::fs::read(FIXTURE).unwrap();
+    let mut pkg = Package::from_bytes(input.clone()).unwrap();
+    let registry = "[Content_Types].xml";
+    pkg.xml_part(registry).unwrap();
+    let mut plan = RegistryPlan::new(&pkg);
+    plan.add_part(&pkg, PartNameRequest::Exact("custom/probe.xml".into()), "application/vnd.probe+xml",
+        XmlDocument::parse(b"<probe/>").unwrap()).unwrap();
+    let generation = pkg.generation();
+
+    assert!(pkg.release_part(registry));
+    assert_matches!(pkg.apply(plan), Err(Error::RegistryRefused { reason: RegistryRefusal::StalePlan, .. }));
+    assert_eq!(pkg.generation(), generation + 1);
+    assert_eq!(pkg.state(registry), Some(PartStateKind::Raw));
+    assert_eq!(pkg.to_bytes().unwrap(), input);
+}
+
+#[test]
+fn release_refusals_leave_current_bytes_and_generation_intact() {
+    let mut pkg = Package::from_bytes(std::fs::read(FIXTURE).unwrap()).unwrap();
+    let core = "docProps/core.xml";
+    let path = [
+        LeafStep { ns: "http://schemas.openxmlformats.org/package/2006/metadata/core-properties", local: "coreProperties", index: 0 },
+        LeafStep { ns: "http://purl.org/dc/elements/1.1/", local: "creator", index: 0 },
+    ];
+    pkg.xml_part_mut(core).unwrap().set_leaf_text(&path, "updated").unwrap();
+    pkg.set_part(SHEET1, b"<replaced/>").unwrap();
+    let added = pkg.add_part(PartNameRequest::Exact("xl/nonrelease.xml".into()), "application/xml",
+        XmlDocument::parse(b"<added/>").unwrap()).unwrap();
+    let detached = "docProps/app.xml";
+    let mut plan = RegistryPlan::new(&pkg);
+    plan.stage_part(&pkg, detached, XmlDocument::parse(b"<detached/>").unwrap()).unwrap();
+    pkg.apply(plan).unwrap();
+
+    let saved = pkg.to_bytes().unwrap();
+    let generation = pkg.generation();
+    for name in ["absent.xml", "xl/workbook.xml", SHEET1, "docProps/app.xml", &added, detached, core] {
+        assert!(!pkg.release_part(name), "{name}");
+    }
+    assert_eq!(pkg.generation(), generation);
+    assert_eq!(pkg.to_bytes().unwrap(), saved);
 }

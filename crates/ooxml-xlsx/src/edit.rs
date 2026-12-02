@@ -224,8 +224,11 @@ pub(crate) struct CalcInputs<'a> {
     /// ([`StructuralCalc::strips`], mapped to the current coordinates by the
     /// caller): each is stripped when it still holds an `f` and a cache, and
     /// a recorded result cell takes its anchor's result range with it (ADR-0024
-    /// §7.1 R3's structural clause).
-    pub(crate) structural: &'a [(usize, CellIndex)],
+    /// §7.1 R3's structural clause). The third field is the append seq of the
+    /// structural op that recorded the cell: a `cached` cell is kept only if
+    /// its cached write came after every such op that strips it (the same
+    /// strip-later rule as the content and style seeds).
+    pub(crate) structural: &'a [(usize, CellIndex, u64)],
     /// Some structural op met its ADR's `fullCalcOnLoad` condition
     /// ([`StructuralCalc::needs_full_calc`]); manual mode is applied here.
     pub(crate) structural_full_calc: bool,
@@ -256,7 +259,7 @@ impl<'a> CalcInputs<'a> {
     /// These inputs plus the session's structural records (ADR-0024 C3c).
     pub(crate) fn with_structural(
         mut self,
-        strips: &'a [(usize, CellIndex)],
+        strips: &'a [(usize, CellIndex, u64)],
         full_calc: bool,
         chain: bool,
     ) -> Self {
@@ -1422,6 +1425,14 @@ impl Workbook {
         seqs.sort_unstable();
         seqs.dedup();
         let mut strip_later: HashSet<(usize, CellIndex)> = HashSet::new();
+        // structural strips by op seq: a later structural op strips a cached
+        // write just as a later content seed does
+        let mut structural_hits: Vec<(u64, Vec<(usize, CellIndex)>)> = Vec::new();
+        if !seqs.is_empty() {
+            for &(sh, at, q) in inputs.structural {
+                structural_hits.push((q, self.structural_hit_cells(sh, at)));
+            }
+        }
         for &s in &seqs {
             let later: Vec<Rect> = inputs
                 .seeds
@@ -1434,6 +1445,7 @@ impl Workbook {
                 hit.extend(self.dependents_of_seeds_in(&[], later, scope).cells);
             }
             hit.extend(styled.iter().filter(|(q, _)| *q > s).flat_map(|(_, d)| d.cells.iter().copied()));
+            hit.extend(structural_hits.iter().filter(|(q, _)| *q > s).flat_map(|(_, c)| c.iter().copied()));
             strip_later.extend(hit.iter().filter(|k| cached.contains(*k) && seq_of.get(*k) == Some(&s)).copied());
         }
         let content: Vec<Rect> = inputs.seeds.iter().map(|&(s, at)| Rect::cell(s, at.row, at.col)).collect();
@@ -1447,10 +1459,8 @@ impl Workbook {
             self.dependents_of_seeds_in(&[], content, scope)
         };
         let structural = self.structural_deps(inputs);
-        let mut deps = union_deps(
-            content_deps,
-            styled.into_iter().map(|(_, d)| d).chain(std::iter::once(structural)),
-        );
+        let mut deps =
+            union_deps(content_deps, styled.into_iter().map(|(_, d)| d).chain(std::iter::once(structural)));
         let written_keys: HashSet<(usize, CellIndex)> = seq_of.keys().copied().collect();
         let exclusion: HashSet<(usize, CellIndex)> =
             cached.difference(&strip_later).copied().collect();
@@ -1464,6 +1474,22 @@ impl Workbook {
         (deps, exclusion, others)
     }
 
+    /// The cells a structural entry strips, as formula-cell positions: the
+    /// formula at the cell, or for a result cell the covering anchors' own
+    /// cells (what a cached write at one of them is judged against).
+    fn structural_hit_cells(&mut self, sheet: usize, at: CellIndex) -> Vec<(usize, CellIndex)> {
+        if self.census.at(sheet, at).is_some() {
+            return vec![(sheet, at)];
+        }
+        let mut out = Vec::new();
+        for (fid, _) in self.anchors_covering(sheet, at) {
+            if let Some(c) = self.census.get(fid) {
+                out.push((c.sheet, c.at));
+            }
+        }
+        out
+    }
+
     /// The strip candidates of the session's structural records (ADR-0024
     /// C3c): the formula at each recorded cell (the strip test keeps only
     /// those that still hold a cache), and for a recorded cell with no
@@ -1474,7 +1500,7 @@ impl Workbook {
         let mut d = DepSet::default();
         let mut formulas = HashSet::new();
         let mut anchors = HashSet::new();
-        for &(sheet, at) in inputs.structural {
+        for &(sheet, at, _) in inputs.structural {
             if let Some(fid) = self.census.at(sheet, at) {
                 if formulas.insert(fid) {
                     d.formulas.push(fid);
@@ -2972,7 +2998,7 @@ mod tests {
         let serial_text = crate::worksheet::format_number(serial);
         let ensure_date = || Extra {
             string: None,
-            style: Some(StyleRequest::EnsureDate),
+            style: Some(StyleRequest::EnsureDate(None)),
         };
         // the same serial on a date-formatted cell: both halves same
         wb.worksheet().unwrap().cell_mut(0, 0).unwrap().set_datetime(d).unwrap();

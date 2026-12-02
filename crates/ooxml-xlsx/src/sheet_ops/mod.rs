@@ -132,7 +132,9 @@ struct Invalidated {
 impl Workbook {
     /// Takes the record of the last successful structural op (ADR-0024 C3c),
     /// leaving `None`. The next structural op starts from `None`, so a
-    /// refused call never leaves a record behind.
+    /// refused call never leaves a record behind. Last-record semantics: a
+    /// caller must take the record after **every** structural op, or an
+    /// untaken one is lost when the next op starts.
     #[cfg_attr(not(test), expect(dead_code))]
     pub(crate) fn take_structural_calc(&mut self) -> Option<StructuralCalc> {
         self.structural_calc.take()
@@ -535,6 +537,12 @@ impl Workbook {
         let mut strips = Vec::new();
         if self.plans_structural_strip() {
             let strip = self.plan_strip(&deps, &HashSet::new())?;
+            if self.policy != CalcPolicy::StripDependentCaches && strip.shared_refs != 0 {
+                // validity only: sequential reads the shared-string part to
+                // lower its count, so an unreadable one refuses there too
+                let mut scratch = Change { removed_shared_refs: strip.shared_refs, ..Change::default() };
+                self.stage_shared_string_count(&mut scratch)?;
+            }
             let gone_part = |part: &str| gone.iter().any(|&g| self.sheets[g].part.as_deref() == Some(part));
             strips = strip.cells.iter().copied().filter(|(s, _)| !gone.contains(s)).collect();
             if self.policy == CalcPolicy::StripDependentCaches {
