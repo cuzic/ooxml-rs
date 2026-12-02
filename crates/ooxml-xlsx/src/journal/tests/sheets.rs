@@ -290,7 +290,6 @@ fn p_equals_the_sequential_calls_for_every_sheet_op() {
         // rename: a formula text and a name follow
         vec![ren("Sb", "Sx")],
         vec![ren("Sb", "Sd")],
-        vec![ren("Sc", "Sc")],
         // delete: calcChain, 3-D range endpoints
         vec![del("Sd")],
         vec![del("Sc")],
@@ -414,8 +413,7 @@ fn replay_reproduces_vectors_records_and_bytes() {
         cell(0, "A1", CellCall::String("hi".into())),
         del("Sn"),
     ];
-    let base = book();
-    let mut live = Journal::open(base.clone()).unwrap();
+    let mut live = Journal::open(book()).unwrap();
     for op in &ops {
         // sheet indexes in the inputs are the caller's, today's: the ops are
         // written against the sheet order at their moment
@@ -423,12 +421,11 @@ fn replay_reproduces_vectors_records_and_bytes() {
     }
     let accepted = live.log().len();
     assert!(accepted >= 8, "{accepted}");
-    let mut twin = Journal::open(base).unwrap();
-    twin.mutant = live.mutant;
+    // the logged ops round-trip through `input_of` (a dead sheet's are stale)
     for l in live.log().to_vec() {
-        // the twin takes the same accepted ops from the log
-        let input = live.input_of(&l.op);
-        let _ = input;
+        if let Err(e) = live.input_of(&l.op) {
+            assert!(matches!(e, JournalError::StaleHandle { .. }), "{e:?}");
+        }
     }
     let before = bytes(&live);
     let recorded = live.calcs.clone();
@@ -442,7 +439,6 @@ fn replay_reproduces_vectors_records_and_bytes() {
     }
     same(&mut live, &mut t2);
     assert!(bytes(&t2) == before);
-    drop(twin);
 }
 
 #[test]
@@ -506,9 +502,10 @@ fn every_sheet_op_stores_its_record_by_id() {
     let seq = j4.append(Api::Native, ren("Sb", "Sx")).unwrap();
     let r4 = record(&j4, seq);
     assert!(!r4.removes_calc_chain);
-    // a no-op rename records nothing
-    let seq = j4.append(Api::Native, ren("Sx", "Sx")).unwrap();
-    assert!(j4.structural_calcs().get(&seq).is_none());
+    // a no-op rename records nothing (and is not logged, `a_no_op_sheet_call_leaves_no_trace`)
+    let n = j4.structural_calcs().len();
+    j4.append(Api::Native, ren("Sx", "Sx")).unwrap();
+    assert_eq!(j4.structural_calcs().len(), n);
 }
 
 fn j2_fresh() -> Journal {
@@ -749,4 +746,133 @@ mod faults {
         }
         assert!(reached >= 4, "panics reached {reached} sheet ops");
     }
+}
+
+// ---------------------------------------------------------------------
+// review round 1: M1 (sst after a sheet delete), m1 (no-op calls)
+
+/// The save of a Journal and the sequential output reopened, compared by P.
+fn save_equals_sequential(ops: &[OpInput]) {
+    let mut j = j();
+    let mut seq = Workbook::from_bytes(book()).unwrap();
+    for op in ops {
+        let a = crate::journal::op::apply_seq(&mut seq, op);
+        let b = j.append(Api::Native, op.clone());
+        assert_eq!(a.is_ok(), b.is_ok(), "{op:?}: {a:?} / {b:?}");
+    }
+    let out = j.save().unwrap_or_else(|e| panic!("save after {ops:?}: {e:?}"));
+    Workbook::from_bytes(out.clone()).expect("the output reopens");
+    let seq_out = Workbook::from_bytes(seq.to_bytes().unwrap()).unwrap().to_bytes().unwrap();
+    if let Some(d) = crate::journal::project::first_diff(
+        &crate::journal::project::project(&seq_out),
+        &crate::journal::project::project(&out),
+    ) {
+        panic!("P differs at {d}\nops: {ops:?}");
+    }
+}
+
+#[test]
+fn m1_a_string_written_on_a_sheet_that_is_then_deleted_saves() {
+    save_equals_sequential(&[cell(1, "A3", CellCall::String("s".into())), del("Sb")]);
+    save_equals_sequential(&[add("Q", 0), cell(0, "A1", CellCall::String("s".into())), del("Q")]);
+    // a string that survives on another sheet
+    save_equals_sequential(&[
+        cell(0, "A9", CellCall::String("keep".into())),
+        cell(1, "A3", CellCall::String("gone".into())),
+        del("Sb"),
+    ]);
+}
+
+#[test]
+fn m1_the_save_of_a_detached_sst_is_deterministic_and_replays() {
+    let mut j = j();
+    j.append(Api::Native, cell(1, "A3", CellCall::String("s".into()))).unwrap();
+    j.append(Api::Native, del("Sb")).unwrap();
+    let a = j.save().unwrap();
+    let mut j2 = self::j();
+    j2.append(Api::Native, cell(1, "A3", CellCall::String("s".into()))).unwrap();
+    j2.append(Api::Native, del("Sb")).unwrap();
+    j2.rebuild().unwrap();
+    assert!(j2.save().unwrap() == a);
+}
+
+/// A few hundred random sequences of sheet ops and string, number and
+/// formula writes, saved part-way and at the end.
+#[test]
+fn random_sheet_ops_with_strings_save_and_equal_sequential() {
+    let mut state = 0x2545F4914F6CDD1Du64;
+    let mut next = move |n: u64| {
+        state ^= state << 13;
+        state ^= state >> 7;
+        state ^= state << 17;
+        state % n
+    };
+    for case in 0..300 {
+        let mut j = j();
+        let mut seq = Workbook::from_bytes(book()).unwrap();
+        let mut serial = 0;
+        let mut log: Vec<OpInput> = Vec::new();
+        for step in 0..(2 + next(8)) {
+            let n = j.shadow().sheets.len();
+            let pick = |k: u64| (k % n.max(1) as u64) as usize;
+            let op = match next(8) {
+                0 => {
+                    serial += 1;
+                    add(&format!("N{serial}"), pick(next(9)))
+                }
+                1 => del(&names(&j)[pick(next(9))]),
+                2 => {
+                    serial += 1;
+                    ren(&names(&j)[pick(next(9))], &format!("R{serial}"))
+                }
+                3 => mv(pick(next(9)), pick(next(9))),
+                4 | 5 => cell(pick(next(9)), &format!("A{}", 1 + next(8)), CellCall::String(format!("s{}", next(3)))),
+                6 => cell(pick(next(9)), &format!("A{}", 1 + next(8)), CellCall::Number(next(5) as f64)),
+                _ => cell(pick(next(9)), &format!("B{}", 1 + next(8)), CellCall::Formula(format!("SUM(Sa!A1:A{})", 1 + next(5)))),
+            };
+            let a = crate::journal::op::apply_seq(&mut seq, &op);
+            let b = j.append(Api::Native, op.clone());
+            assert_eq!(a.is_ok(), b.is_ok(), "case {case}: {op:?}: {a:?} / {b:?}");
+            if a.is_ok() {
+                log.push(op);
+            }
+            if step == 3 && next(2) == 0 {
+                // a save part-way: the Journal and the sequential output restart from it
+                let out = j.save().unwrap_or_else(|e| panic!("case {case}: {log:?}: {e:?}"));
+                seq = Workbook::from_bytes(seq.to_bytes().unwrap()).unwrap();
+                let _ = out;
+            }
+        }
+        let out = j.save().unwrap_or_else(|e| panic!("case {case}: {log:?}: {e:?}"));
+        Workbook::from_bytes(out.clone()).unwrap_or_else(|e| panic!("case {case}: reopen: {e:?}"));
+        let seq_out = Workbook::from_bytes(seq.to_bytes().unwrap()).unwrap().to_bytes().unwrap();
+        if let Some(d) = crate::journal::project::first_diff(
+            &crate::journal::project::project(&seq_out),
+            &crate::journal::project::project(&out),
+        ) {
+            panic!("case {case}: P differs at {d}\nops: {log:?}");
+        }
+    }
+}
+
+#[test]
+fn a_no_op_sheet_call_leaves_no_trace() {
+    for (what, op) in [("move_sheet(i, i)", mv(1, 1)), ("rename to the same name", ren("Sc", "Sc"))] {
+        let mut j = j();
+        j.append(Api::Native, num("A3", 9.0)).unwrap();
+        let f = fp(&mut j);
+        let b = bytes(&j);
+        assert_eq!(j.open_snapshots(), 1);
+        j.append(Api::Native, op).unwrap();
+        assert_eq!(fp(&mut j), f, "{what}: log, epoch, keys, marks, records unchanged");
+        assert_eq!(j.open_snapshots(), 1, "{what}: the snapshot stays open");
+        assert!(bytes(&j) == b);
+        assert!(j.carried.is_empty());
+    }
+    // validation still runs: an out-of-range move is refused, a case-only rename is not a no-op
+    let mut j = j();
+    assert!(matches!(j.append(Api::Native, mv(9, 9)), Err(JournalError::Op(_))));
+    j.append(Api::Native, ren("Sc", "SC")).unwrap();
+    assert_eq!(j.log().len(), 1);
+    assert_eq!(names(&j)[2], "SC");
 }

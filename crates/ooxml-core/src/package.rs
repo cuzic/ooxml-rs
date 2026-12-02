@@ -498,6 +498,13 @@ impl Package {
         Ok(())
     }
 
+    /// Whether the part is detached: re-registered by a registry plan, so it
+    /// has no original bytes to go back to ([`Self::reset_part`] refuses it).
+    /// `false` for a name that is not a part.
+    pub fn is_detached(&self, name: &str) -> bool {
+        self.find(name).is_some_and(|i| self.parts[i].detached)
+    }
+
     /// Forgets a part's parsed edits: drops its tree so it reads and saves
     /// from its original bytes again (ADR-0024 C4: a registry part left with
     /// no session item goes back to its Base node, clean, and raw-copies on

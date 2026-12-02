@@ -80,6 +80,19 @@ impl Journal {
         }
     }
 
+    /// A sheet call the sequential API takes as a no-op (`move_sheet(i, i)`,
+    /// a rename to the byte-identical name) leaves no trace (§9.2): its own
+    /// validation runs, and nothing is logged, closed or consumed.
+    pub(super) fn is_sheet_noop(&mut self, input: &super::op::OpInput) -> bool {
+        match &input.kind {
+            OpKind::Sheet(SheetCall::Move { to }) => input.sheet == *to && input.sheet < self.sheets.len(),
+            OpKind::Sheet(SheetCall::Rename { name, new_name }) => {
+                self.shadow.sheet_index(name).is_ok_and(|i| self.shadow.sheets[i].name == *new_name)
+            }
+            _ => false,
+        }
+    }
+
     pub(super) fn accept_sheet(
         &mut self,
         input: &super::op::OpInput,
@@ -172,7 +185,7 @@ impl Journal {
             self.end_dead_sheet_echoes(sid, seq);
         }
         self.end_rewritten_echoes(&formula_before, seq).map_err(internal)?;
-        #[allow(unused_mut)]
+        #[cfg_attr(not(test), expect(unused_mut))]
         let mut calc = calc;
         #[cfg(test)]
         if self.sheet_mutant == Some(SheetMutant::DeleteKeepsChain)

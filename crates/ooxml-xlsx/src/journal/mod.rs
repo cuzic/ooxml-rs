@@ -493,6 +493,19 @@ impl Journal {
             }
             _ => input,
         };
+        // a no-op sheet call: validated by the sequential call, no trace
+        if self.is_sheet_noop(input) {
+            return match op::apply_seq(&mut self.shadow, input) {
+                Ok(()) => {
+                    self.shadow.take_structural_calc();
+                    Ok(self.next_seq - 1)
+                }
+                Err(e) if self.shadow.check_poisoned().is_err() => {
+                    Err(JournalError::Internal { seq: self.next_seq, source: e })
+                }
+                Err(e) => Err(JournalError::Op(e)),
+            };
+        }
         let seq = self.next_seq;
         // the epoch whose coordinates the payload is written in: a structural
         // op's own step is in the epoch before it

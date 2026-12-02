@@ -724,83 +724,8 @@ moved revision 7's §4.2 `start`, §4.4, §7, §7.1, §7.2 and the Commit-time p
   -> Option<StructuralCalc>` (`pub(crate)`) hands back the record of the last successful
   structural op (the four row/column ops, `add_sheet`, `add_chart_sheet`, `move_sheet`, `rename_sheet`,
   `delete_sheet*`), under every policy; the public `StructuralEditReport` is unchanged. A
-  refused call, a no-op call (`move_sheet(i, i)`, a rename to the same name) and the next
-  structural call all leave `None`. Table renames call the same `invalidate` and record
-  nothing. (b) `strips` are `(sheet, cell)` in the coordinates **before** the op (sheet
-  indices included; `delete_sheet` leaves out the deleted sheet's own cells); the Journal maps
-  them to ids with the vectors from before the op. Under plain `KeepStaleCaches` (no
-  `validate_strips`) no strip is planned, so `strips` is empty there. `needs_full_calc` is the
-  raw condition (any dependent formula, cached or not; ADR-0018 §3.7, ADR-0009 §12); manual
-  mode and an already-set flag are applied at the save. `removes_calc_chain` is "a formula
-  cell moved or deleted" for row/column ops and always true for `delete_sheet`.
-  `sst_cells_removed` counts the `t="s"` cells the op deleted (the cells of a deleted sheet;
-  the grid's deleted cells), not the cells a strip cleared: C4a counts directly, so round 7's
-  `mutant_no_sst_removed` is "not applicable (C4a counts directly)". (c) Under `Deferred`
-  every structural op runs `plan_strip` for validity (and for the record) and applies
-  nothing, so it refuses exactly where the sequential op does; `edit_grid` and `invalidate`
-  planned only under `StripDependentCaches` before. (d) `CalcInputs` gains `structural`,
-  `structural_full_calc` and `structural_chain` (set with `with_structural`; `new` is
-  unchanged), consumed by `plan_calc_strips`, `would_strip` and the new
-  `finish_calc_with(&inputs, formula_set_changed)` (`finish_calc` calls it). `structural` is
-  the live recorded cells in current coordinates: a cell holding a formula is a strip
-  candidate (the strip test keeps those with a cache), and a recorded cell with no formula
-  takes its covering anchors' result ranges (array and spill results). After
-  `finish_calc_with` the output equals the sequential op's, bytes included (tests: the 14
-  ops over 14 oracle and POI fixtures, row/column ops on the second sheet included).
-  (e) Round 1, M1: each `structural` entry is `(sheet, cell, seq)` with the append seq of the
-  op that recorded it, and joins the strip-later rule of R3: a `cached` cell is excluded from
-  the strip only if no structural op that strips it (the formula at the entry, or the anchor
-  covering a recorded result cell) came after its cached write. One rule for `finish_calc_with`,
-  `pending_strips` and `would_strip`. Both orders are fixed cases. (f) Round 1, m1: under
-  `Deferred` the planned strip's `t="s"` count still forces the shared-string read the sequential
-  op makes, so an unreadable part refuses under both policies. (g) The caller must take the
-  record after every structural op (last-record semantics).
-- **J2d: splice, echo ends, oracle 11 across epochs.** (a) *Splice* is
-  `OpKind::Splice { axis, at, delete, values }` (`values[i]`: the new line `i`'s
-  `(index on the other axis, value)` pairs, values only: no styles or heights),
-  logged as one `Op::Splice { sheet, steps }` under one `seq`; the steps are
-  `Structural { step, fresh }` (delete, then insert, each as `accept_structural`
-  runs it: one epoch each, so a splice of both bumps the epoch twice and is
-  `born` before both) and `Write { cells, applied }` (one `write_cells` by id,
-  through the ordinary accept and R2). A call with `delete = 0` and no values is
-  logged with no steps. Replay runs the structural steps with their logged `fresh`
-  runs and re-derives the writes' input from the log (`splice_input`). The
-  sequential reference (`apply_seq`) is the same three calls. (b) *Atomicity:* a
-  refusal of the first sub-step changes nothing; one of a later sub-step undoes
-  the call by `recover` (replay from the commit-mark maps), then returns the
-  refusal as `Op`; log, key index, `seq`, vectors, tombstones, echo ends,
-  snapshots and shadow are as before, the id counter has only grown. (c) *Echo
-  ends* (§6.1) are stored as the ending op's `seq` and rebuilt by replay: by id
-  death (every key whose row, column or sheet-line id is in a dead run of the
-  step: cell, row and column keys) and by a structural op after which the
-  shadow's text of a session formula (a live `Content` echo from `set_formula`,
-  `set_dynamic_formula`, a `*_with_format` formula, a `write_cells` or splice
-  formula) differs from its text just before the op; a splice is one op, so the
-  net text after both its steps is judged once (a delete and an insert that
-  cancel leave the echo live; round 1, m1).
-  The ends are computed in `accept_structural`, so every structural step (and
-  J2c's sheet ops, which must call the same two hooks) ends them. `generation`
-  needs no extra bump: every append and every replay already bumps it, and an
-  end changes no calc input. (d) *Oracle 11 across epochs* (`tests/splice.rs`):
-  noise is a block of two keyed ops on a Base constant cell, named by its Base
-  ids, that F never writes and whose id survives F; F has row and column
-  inserts and deletes and splices. A block whose change and write-back are in one
-  epoch is byte-identical; a block that spans a structural op is P-equal (and
-  byte-equal in 80 of 159 such cases in the 400-case run: 241 byte-asserted,
-  159 P-only). Oracle 1's predicates by id are J2h's, the strips a structural
-  op records are J2b's; this harness compares P, which excludes caches.
-- **J2c: sheet ops in the Journal.** (a) `OpKind::Sheet(SheetCall)`: `Add` (`add_sheet`,
-  `add_sheet_with_id`), `AddChart` (`add_chart_sheet`), `AddWorksheet` (always refused on an
-  opened file, never logged), `Delete { mode: Lenient | Strict | AllowEmpty }`, `Rename`, `Move`
-  (`OpInput::sheet` is the sheet moved). Logged as `Op::Sheet { call: SheetLogged, fresh }` with
-  the sheet by `SheetId`; replay turns the id back into today's index and name. (b) *Ids:* a new
-  sheet draws one `New` id for the sheet and one `New` run per axis (`[sheet, rows, cols]`, logged
-  as `fresh`, reused by replay); rename and move keep the id; `delete_sheet` kills it
-  (`Journal.dead_sheets`, part of the commit-mark maps; the sheet's vectors leave the maps). A
-  logged op that names a dead sheet is `StaleHandle`, so a delete's own logged op is stale once it
-  ran (replay resolves ops in order). (c) *Epoch:* every sheet op closes every open snapshot and
-  bumps the one epoch counter; a no-op call (`move_sheet(i, i)`, rename to the same name) is
-  logged and closes the epoch too (conservative). A deleted sheet's cells whose formula-ness
+  refused call, a no-op call (`move_sheet(i, i)`, a rename to the byte-identical name) runs the
+  sequential validation and leaves no trace: not logged, no seq, no epoch, no marks (§9.2; round 1, m1). A deleted sheet's cells whose formula-ness
   differs from the Base's set `dead_fx_changed`. (d) *Echo ends* call J2d's hooks: every key of a
   deleted sheet ends (`end_dead_sheet_echoes`), and `end_rewritten_echoes` runs for every sheet op.
   (e) *Records:* each op's `StructuralCalc` (`take_structural_calc`) is stored in `Journal.calcs`
@@ -809,7 +734,7 @@ moved revision 7's §4.2 `start`, §4.4, §7, §7.1, §7.2 and the Commit-time p
   in `sheets.rs` marks the consumer: J2b applies them in `save_inner` and adds the row/column
   ops' records beside them. The round 8 m1 mutants are tests of the stored record. Sheet-op
   fixed cases (3-D ranges, calcChain, strict delete, rename) compare P with the sequential
-  calls and the refusals byte for byte; the strip and flag outputs are J2b's and oracle 1's.
+  calls and the refusals byte for byte. Round 1, M1: `delete_sheet`'s registry plan leaves `sharedStrings.xml` detached (no original bytes), and R4's Base-node return (`reset_part`) refused it, so a save after a session string on a deleted sheet failed `Internal`; `compact_sst` now takes its ordinary compaction for a detached part (new `Package::is_detached`), which keeps `Err => byte-identical` (nothing is mutated before the refusal) and m1's semantics for attached parts; the strip and flag outputs are J2b's and oracle 1's.
 - **J1 acceptance (J1g).** (a) *Runs* (release, `OOXML_J1_CASES=20000`,
   `#[ignore]`d, by hand): oracle 11 (history independence, all four variants,
   with oracle 4 and part-writing barrier ops in F) 20,000 cases in 155 s;
