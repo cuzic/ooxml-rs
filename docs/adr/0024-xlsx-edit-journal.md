@@ -692,6 +692,34 @@ moved revision 7's §4.2 `start`, §4.4, §7, §7.1, §7.2 and the Commit-time p
   `Op(NoSuchSheet)`, not a panic. (d) A session `xf` index reads as `Session`
   until saved, never as a number; a session style equal to a Base `xf` reads
   as `Base(i)`, consistent with the save-time dedup.
+- **J2a: row and column structural ops in the Journal (no calc).** The four ops
+  (`insert_rows`, `delete_rows`, `insert_cols`, `delete_cols`) are logged as
+  `Op::Structural { sheet, step: StepMap, fresh }`, with `fresh` the one `New` run
+  the op drew from the counter; a replay starts from the id maps of the commit
+  mark (kept in the Journal, replaced at every save: ids keep their names) and
+  re-applies each op with its own logged ids, so the counter is never drawn in a
+  replay. The shadow's ADR-0018 operation validates and applies the op (a refusal
+  is `Op(..)` and changes nothing, the counter included: ids are drawn after
+  acceptance); the vectors take the step map; no step map touches formula text.
+  The epoch is one counter for the workbook (`born` is the epoch the payload is
+  written in, so a structural op is born before its own bump); a save resets it to 0.
+  **Every** structural op closes every open snapshot of the workbook. The carried
+  marks are a separate map `Journal.carried` (`Carry { content_seq, base_formula }`),
+  not a field of `Tracked`: a closed cell has no snapshot. A closed cell that
+  differed keeps (or gets) a mark with the seq of its last content write; a restore
+  in a later epoch does not clear it; a save clears all. Carried cells are in
+  `changed_by_sheet` (so in `dimension` and C7) and in `calc_inputs` as content
+  seeds when they carry a content mark. `dead_fx_changed` records, before the op
+  runs, whether a cell the op kills (the deleted band, or the lines an insert
+  pushes off) had a formula-ness different from the Base's; `calc_inputs` ORs it
+  into `formula_set_changed`. `input_of` returns `StaleHandle { id }` for an id not
+  on its axis (a killed row or column, or a sheet). Tombstones (`Journal.dead`) are
+  kept for the oracle and for J3's compaction. The table row/column ops stay
+  `Unsupported` (owner decision; reasons reworded). Left for later slices:
+  `StructuralCalc` and its save conditions (J2b: `nothing_written` in `commit.rs`
+  must count a structural op, and the hook in `accept_structural` reads
+  `take_structural_calc()` before the vectors move), echo ends by id death and by a
+  rewritten session formula (J2d), sheet ops (J2c), splice (J2d).
 
 ## Context
 

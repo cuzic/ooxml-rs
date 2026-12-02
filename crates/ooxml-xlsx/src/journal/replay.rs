@@ -8,6 +8,7 @@
 
 use std::sync::Arc;
 
+use super::ids::{ColId, HandleId, RowId, SheetId};
 use super::op::{Op, OpInput, OpKind};
 use super::{Journal, JournalError};
 use crate::error::{Error, Result};
@@ -36,22 +37,25 @@ impl Journal {
         Ok(shadow)
     }
 
-    /// A logged op in today's indices. An id that is not on its axis is a
-    /// dead id (J2 turns this into `StaleHandle`).
-    pub(crate) fn input_of(&self, op: &Op) -> std::result::Result<OpInput, Error> {
-        let dead = || Error::Malformed("dead id".into());
-        let sheet_of = |s| self.sheet_index_of(s).ok_or_else(dead);
-        let row_of = |sheet, id| {
+    /// A logged op in today's indices. An id that is not on its axis was
+    /// killed by a structural delete or a sheet op: [`JournalError::StaleHandle`]
+    /// (§5.5).
+    pub(crate) fn input_of(&self, op: &Op) -> std::result::Result<OpInput, JournalError> {
+        let sheet_of = |s: SheetId| {
+            self.sheet_index_of(s)
+                .ok_or(JournalError::StaleHandle { id: HandleId::Sheet(s) })
+        };
+        let row_of = |sheet, id: RowId| {
             self.rows
                 .get(&sheet)
                 .and_then(|v| v.index_of(id))
-                .ok_or_else(dead)
+                .ok_or(JournalError::StaleHandle { id: HandleId::Row(id) })
         };
-        let col_of = |sheet, id| {
+        let col_of = |sheet, id: ColId| {
             self.cols
                 .get(&sheet)
                 .and_then(|v| v.index_of(id))
-                .ok_or_else(dead)
+                .ok_or(JournalError::StaleHandle { id: HandleId::Col(id) })
         };
         Ok(match op {
             Op::Cell {
@@ -105,6 +109,15 @@ impl Journal {
                     call: *call,
                 },
             },
+            Op::Structural { sheet, step, .. } => OpInput {
+                sheet: sheet_of(*sheet)?,
+                kind: OpKind::Structural {
+                    axis: step.axis,
+                    kind: step.kind,
+                    at: step.at,
+                    count: step.count,
+                },
+            },
             Op::Barrier {
                 sheet,
                 range,
@@ -137,6 +150,11 @@ impl Journal {
         drop(self.raw_input.split_off(&mark.next_seq));
         self.next_seq = mark.next_seq;
         self.stale = None;
+        // mutant: the shadow is kept after a failed call (round 2 M4)
+        #[cfg(test)]
+        if self.structural_mutant == Some(super::tests::structural::StructuralMutant::NoRecover) {
+            return JournalError::Internal { seq, source };
+        }
         match self.replay() {
             Ok(()) => JournalError::Internal { seq, source },
             Err(e) => {
@@ -183,6 +201,16 @@ impl Journal {
         let stats = self.stats.clone();
         let fresh = Journal::open_shadow(&self.base)?;
         self.shadow = fresh;
+        // the id maps of the commit mark; every structural op in the log is
+        // re-applied in order, with its own logged ids (the counter is never
+        // reset, §5.1)
+        self.sheets = self.mark_maps.sheets.clone();
+        self.rows = self.mark_maps.rows.clone();
+        self.cols = self.mark_maps.cols.clone();
+        self.dead = self.mark_maps.dead.clone();
+        self.epoch = super::ids::Epoch(0);
+        self.carried.clear();
+        self.dead_fx_changed = false;
         self.tracked.clear();
         self.keys.clear();
         self.echo_ends.clear();
@@ -205,8 +233,13 @@ impl Journal {
         };
         for i in 0..self.log.len() {
             let logged = self.log[i].clone();
-            let input = self.input_of(&logged.op)?;
-            let acc = self.accept(&input, logged.seq).map_err(as_error)?;
+            let input = self.input_of(&logged.op).map_err(as_error)?;
+            let fresh: Option<&[super::ids::Run]> = match &logged.op {
+                Op::Structural { fresh, .. } => Some(fresh),
+                _ => None,
+            };
+            debug_assert_eq!(self.epoch, logged.born, "a replayed op is born in its epoch");
+            let acc = self.accept(&input, logged.seq, fresh).map_err(as_error)?;
             debug_assert_eq!(
                 format!("{:?}", acc.op),
                 format!("{:?}", logged.op),
@@ -308,6 +341,16 @@ pub(crate) mod tests {
         format!("{fcell:?} {vm} {located:?} {cells:?}")
     }
 
+    /// The vectors of every sheet, in sheet order, and the tombstones.
+    pub(crate) fn maps(j: &Journal) -> String {
+        let mut out = String::new();
+        for s in &j.sheets {
+            out.push_str(&format!("{s:?} {:?} {:?}\n", j.rows[s], j.cols[s]));
+        }
+        out.push_str(&format!("{:?}", j.dead));
+        out
+    }
+
     /// White-box equality of a (recovered or rebuilt) Journal with its twin.
     pub(crate) fn same(live: &mut Journal, twin: &mut Journal) {
         let log = |j: &Journal| {
@@ -319,6 +362,12 @@ pub(crate) mod tests {
         assert_eq!(log(live), log(twin), "log");
         assert_eq!(live.next_seq(), twin.next_seq(), "next_seq");
         assert_eq!(live.keys(), twin.keys(), "keys");
+        // J2a: the id maps, the epoch and the marks (the id counter may differ:
+        // a refused call discards ids unissued, §4.5)
+        assert_eq!(maps(live), maps(twin), "id maps");
+        assert_eq!(live.epoch, twin.epoch, "epoch");
+        assert_eq!(live.carried, twin.carried, "carried marks");
+        assert_eq!(live.dead_fx_changed, twin.dead_fx_changed, "dead_fx_changed");
         type Row = (CellKey, bool, Option<Tree>, CellState, Option<u64>, Vec<u64>);
         let tracked = |j: &Journal| -> Vec<Row> {
             j.tracked

@@ -14,6 +14,7 @@ pub(crate) mod poi;
 mod predicates;
 mod r2;
 mod saved;
+pub(crate) mod structural;
 mod view;
 mod allowed;
 mod history;
@@ -120,18 +121,9 @@ pub(crate) fn full_format() -> Format {
     Format::new().set_bold().set_num_format("0.0%")
 }
 
-/// A sheet's cell back from its key under identity vectors (J0a never moves a line).
+/// A sheet's cell back from its key, through the id vectors (a dead id panics).
 pub(crate) fn index_of_key(j: &Journal, k: &CellKey) -> (usize, CellIndex) {
-    let (RowId::Base(r), ColId::Base(c)) = (k.row, k.col) else {
-        panic!("J0a keeps identity vectors")
-    };
-    (
-        j.sheet_index_of(k.sheet).expect("a sheet"),
-        CellIndex {
-            row: r - 1,
-            col: c - 1,
-        },
-    )
+    j.cell_index(k).expect("a live cell")
 }
 
 /// What a refused op must leave alone (oracle 1, step 3).
@@ -220,7 +212,7 @@ fn plan_targets(wb: &mut Workbook, input: &OpInput) -> Planned {
                 }
                 wb.plan_with_headers(prepared)?.1.report(wb)?
             }
-            OpKind::Row { .. } | OpKind::Cols { .. } => Vec::new(),
+            OpKind::Row { .. } | OpKind::Cols { .. } | OpKind::Structural { .. } => Vec::new(),
             // a barrier op writes cells through the cell plan only for a
             // hyperlink with text and `merge_clearing` (§4.4 "targets")
             OpKind::Barrier { range, call } => {
@@ -338,7 +330,7 @@ pub(crate) fn journal_record(j: &Journal) -> SideRecord {
                     rec.content_written.extend(ids);
                 }
             }
-            Op::Row { .. } | Op::Cols { .. } | Op::Barrier { .. } => {}
+            Op::Row { .. } | Op::Cols { .. } | Op::Barrier { .. } | Op::Structural { .. } => {}
         }
     }
     // the cells a barrier op wrote are tracked (snapshotted) when it is

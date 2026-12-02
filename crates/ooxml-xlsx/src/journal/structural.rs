@@ -1,0 +1,237 @@
+//! Row and column structural ops in the Journal (ADR-0024 §4.1, §4.4, §5.2,
+//! §5.3, §5.5; J2a).
+//!
+//! The shadow's own ADR-0018 operation validates and applies the op and
+//! rewrites every formula; the step map only updates the id vectors (§5.3).
+//! Every structural op closes **every** open snapshot in the workbook (§4.4,
+//! the epoch rule): a closed cell that is not back in its snapshot state
+//! keeps a carried mark, the others are dropped, and the cell's next write
+//! takes a new snapshot. Cells whose ids die leave the maps.
+//!
+//! Not here (J2b): the op's `StructuralCalc` record (strips, calcChain,
+//! `fullCalcOnLoad`, `sst/@count`); see [`Journal::accept_structural`]'s hook.
+
+use super::ids::{Axis, Epoch, Run, StepKind, StepMap};
+use super::op::{Key, Op, OpInput, OpKind};
+use super::state::{p_content, state_of};
+use super::{Accepted, CellKey, Carry, Journal, JournalError};
+use crate::error::{Error, Result};
+
+impl Journal {
+    /// A row or column insert or delete: the shadow applies it (a refusal is
+    /// the sequential call's and changes nothing), then the vectors take the
+    /// step map, the epoch closes every snapshot, and the op is logged with
+    /// the `New` ids it allocated (a replay passes them as `fresh`, §3.2).
+    pub(super) fn accept_structural(
+        &mut self,
+        input: &OpInput,
+        seq: u64,
+        fresh: Option<&[Run]>,
+    ) -> std::result::Result<Accepted, JournalError> {
+        let OpKind::Structural {
+            axis,
+            kind,
+            at,
+            count,
+        } = input.kind
+        else {
+            unreachable!("accept_structural is called for structural ops");
+        };
+        let internal = |source| JournalError::Internal { seq, source };
+        let sheet = self.sheets[input.sheet];
+        let step = StepMap {
+            axis,
+            kind,
+            at,
+            count,
+        };
+        // read-only, before the shadow moves the cells: did a dying cell's
+        // formula-ness differ from the Base's (R3's calcChain test)?
+        let dying_fx = self.dying_formula_changed(input.sheet, &step).map_err(internal)?;
+        // validation and application: the sequential call
+        if let Err(e) = super::op::apply_seq(&mut self.shadow, input) {
+            if self.shadow.check_poisoned().is_err() {
+                return Err(JournalError::Internal { seq, source: e });
+            }
+            return Err(JournalError::Op(e));
+        }
+        // J2b hook: the op's `StructuralCalc` (strips by id with the vectors
+        // from before this op, calcChain, fullCalcOnLoad, `sst/@count`) is
+        // read from `Workbook::take_structural_calc()` here, before the
+        // vectors change, and logged next to the op.
+        let run = self.structural_ids(count, fresh);
+        let vec_err = || Error::Malformed("a structural op on a sheet without id maps".into());
+        let dead = match axis {
+            Axis::Row => {
+                let v = self.rows.get_mut(&sheet).ok_or_else(vec_err).map_err(internal)?;
+                match kind {
+                    StepKind::Insert => v.insert_run(at, run),
+                    StepKind::Delete => v.delete_run(at, run),
+                }
+            }
+            Axis::Col => {
+                let v = self.cols.get_mut(&sheet).ok_or_else(vec_err).map_err(internal)?;
+                match kind {
+                    StepKind::Insert => v.insert_run(at, run),
+                    StepKind::Delete => v.delete_run(at, run),
+                }
+            }
+        };
+        // mutant: the step map applied to the logged formula text (§5.3)
+        #[cfg(test)]
+        if self.structural_mutant == Some(super::tests::structural::StructuralMutant::StepMapOnText) {
+            for logged in &mut self.log {
+                if let Op::Cell { sheet: s, call: super::op::CellCall::Formula(t), .. } = &mut logged.op
+                    && *s == sheet
+                    && axis == Axis::Row
+                {
+                    *t = super::tests::structural::shift_text(t, at, count, kind);
+                }
+            }
+        }
+        self.dead.extend(dead.into_iter().map(|r| (sheet, axis, r)));
+        self.dead_fx_changed |= dying_fx;
+        self.close_epoch(sheet);
+        self.epoch = Epoch(self.epoch.0 + 1);
+        self.keys.entry(Key::Barrier(seq)).or_default().push(seq);
+        Ok(Accepted {
+            op: Op::Structural {
+                sheet,
+                step,
+                fresh: vec![run],
+            },
+            targets: Vec::new(),
+            snapshot_failed: false,
+            applied: true,
+            style_sensitive: false,
+        })
+    }
+
+    /// The `New` ids of a step: the logged ones in a replay, else drawn from
+    /// the counter (never reused, §5.1).
+    fn structural_ids(&mut self, count: u32, fresh: Option<&[Run]>) -> Run {
+        #[cfg(test)]
+        {
+            use super::tests::structural::StructuralMutant as M;
+            match self.structural_mutant {
+                // a replay that draws again instead of reusing the logged ids
+                Some(M::ReplayDraws) => return Run::fresh(&mut self.ids, count),
+                // ids handed out without moving the counter
+                Some(M::NoCounterAdvance) => {
+                    let saved = self.ids.clone();
+                    let run = fresh.and_then(|f| f.first().copied()).unwrap_or_else(|| Run::fresh(&mut self.ids, count));
+                    self.ids = saved;
+                    return run;
+                }
+                _ => {}
+            }
+        }
+        match fresh.and_then(|f| f.first().copied()) {
+            Some(run) => {
+                debug_assert_eq!(run.len(), count, "a logged step keeps its length");
+                run
+            }
+            None => Run::fresh(&mut self.ids, count),
+        }
+    }
+
+    /// §4.4: closes every open snapshot of the workbook. A cell that differs
+    /// from its snapshot gets (or keeps) a carried mark, with a carried
+    /// content mark if its content differed; one that is back (R2 restored
+    /// it) gets none. Dead cells leave the sets. `own` is the op's sheet.
+    fn close_epoch(&mut self, own: super::ids::SheetId) {
+        let tracked = std::mem::take(&mut self.tracked);
+        for (k, t) in tracked {
+            #[cfg(test)]
+            if self.structural_mutant == Some(super::tests::structural::StructuralMutant::OwnSheetOnly)
+                && k.sheet != own
+            {
+                // mutant: only the op's own sheet is closed
+                self.tracked.insert(k, t);
+                continue;
+            }
+            #[cfg(not(test))]
+            let _ = own;
+            if self.cell_index(&k).is_none() {
+                continue;
+            }
+            if t.differs {
+                let base_formula = self
+                    .carried
+                    .get(&k)
+                    .map_or_else(|| t.base_p.is_formula(), |c| c.base_formula);
+                let prev = self.carried.get(&k).and_then(|c| c.content_seq);
+                self.carried.insert(
+                    k,
+                    Carry {
+                        content_seq: t.content_seq.or(prev),
+                        base_formula,
+                    },
+                );
+            }
+        }
+        // a carried cell whose id died is gone with it
+        let dead: Vec<CellKey> = self
+            .carried
+            .keys()
+            .filter(|k| self.cell_index(k).is_none())
+            .copied()
+            .collect();
+        for k in dead {
+            self.carried.remove(&k);
+        }
+        let live: Vec<CellKey> = self
+            .tracked
+            .keys()
+            .filter(|k| self.cell_index(k).is_none())
+            .copied()
+            .collect();
+        for k in live {
+            self.tracked.remove(&k);
+        }
+    }
+
+    /// Does a cell the step kills (`step`'s deleted band, or the lines an
+    /// insert pushes off the sheet) hold a formula-ness different from its
+    /// Base's? Reads only.
+    fn dying_formula_changed(&mut self, sheet: usize, step: &StepMap) -> Result<bool> {
+        let sid = self.sheets[sheet];
+        let len = match step.axis {
+            Axis::Row => self.rows[&sid].len(),
+            Axis::Col => self.cols[&sid].len(),
+        };
+        let band = match step.kind {
+            StepKind::Delete => step.at..step.at.saturating_add(step.count),
+            StepKind::Insert => len.saturating_sub(step.count)..len,
+        };
+        let keys: Vec<CellKey> = self
+            .tracked
+            .keys()
+            .chain(self.carried.keys())
+            .filter(|k| k.sheet == sid)
+            .copied()
+            .collect();
+        let mut changed = false;
+        for k in keys {
+            let Some((s, at)) = self.cell_index(&k) else {
+                continue;
+            };
+            let pos = match step.axis {
+                Axis::Row => at.row,
+                Axis::Col => at.col,
+            };
+            if !band.contains(&pos) {
+                continue;
+            }
+            let base_formula = match (self.carried.get(&k), self.tracked.get(&k)) {
+                (Some(c), _) => c.base_formula,
+                (None, Some(t)) => t.base_p.is_formula(),
+                (None, None) => continue,
+            };
+            let snap = self.shadow.snapshot_cell(s, at)?;
+            let cur = state_of(&mut self.shadow, s, at, snap.node())?;
+            changed |= p_content(&self.shadow, s, at, &cur).is_formula() != base_formula;
+        }
+        Ok(changed)
+    }
+}
