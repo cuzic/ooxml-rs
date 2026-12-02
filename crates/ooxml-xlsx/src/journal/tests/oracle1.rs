@@ -786,7 +786,7 @@ impl Resolver {
     }
 }
 
-fn cases() -> u32 {
+pub(super) fn cases() -> u32 {
     std::env::var("OOXML_J0_CASES")
         .ok()
         .and_then(|v| v.parse().ok())
@@ -798,6 +798,8 @@ fn cases() -> u32 {
 pub(super) struct Tally {
     /// Reads a caller wants to make at fixed points (J1f).
     pub(super) hooks: Hooks,
+    /// A hand mutant for the whole case (J1g's ledger over generated cases).
+    pub(super) mutant: Option<crate::journal::commit::SaveMutant>,
     ok: u32,
     refused: u32,
     rc_ok: u32,
@@ -971,6 +973,8 @@ pub(super) struct Hooks {
 pub(super) fn drive(case: &Case, tally: &mut Tally, carried: &mut FaultQueue) -> Pair {
     let mut r = Resolver::new(case.fx);
     let mut p = Pair::new(&case.fx.bytes());
+    p.mutant = tally.mutant;
+    p.j.mutant = tally.mutant;
     if let Some(f) = case.fault {
         carried.push_back(f);
     }
@@ -1098,6 +1102,8 @@ pub(super) fn drive(case: &Case, tally: &mut Tally, carried: &mut FaultQueue) ->
     p
 }
 
+mod twenty_k;
+
 proptest! {
     #![proptest_config(ProptestConfig::with_cases(cases()))]
 
@@ -1105,7 +1111,7 @@ proptest! {
     #[test]
     fn sequential_equals_shadow(case in case_s()) {
         let mut tally = Tally::default();
-        drive(&case, &mut tally, &mut FaultQueue::new()).finish();
+        drive(&case, &mut tally, &mut FaultQueue::new()).finish_live();
     }
 }
 

@@ -442,7 +442,7 @@ fn fixed_48_the_same_text_formula_after_a_constant_keeps_the_snapshots_cache() {
     }
 }
 
-fn match_workbook() -> Vec<u8> {
+pub(super) fn match_workbook() -> Vec<u8> {
     let a = r#"<dimension ref="A1"/><sheetData><row r="1"><c r="A1"><f>MATCH(7,B!A:A,0)</f><v>3</v></c></row></sheetData>"#;
     let b = r#"<dimension ref="A1:A6"/><sheetData><row r="1"><c r="A1"><v>1</v></c></row><row r="2"><c r="A2"><v>2</v></c></row><row r="3"><c r="A3"><v>7</v></c></row><row r="6"><c r="A6"><v>9</v></c></row></sheetData>"#;
     package(
