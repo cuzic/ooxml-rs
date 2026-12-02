@@ -370,31 +370,74 @@ impl Package {
     /// The current (decompressed) content of a part: original bytes, the
     /// serialized tree, or the replacement bytes.
     pub fn read_part(&self, name: &str) -> Result<Vec<u8>> {
-        let part = self.get(name)?;
+        self.read_current(self.get(name)?, self.parse_options.max_part_bytes)
+    }
+
+    fn read_current(&self, part: &Part, limit: u64) -> Result<Vec<u8>> {
         match &part.state {
-            PartState::Raw => self.read_original(part),
-            PartState::Parsed(d) if !d.is_dirty() && !part.detached => self.read_original(part),
+            PartState::Raw => self.read_original_with_limit(part, limit),
+            PartState::Parsed(d) if !d.is_dirty() && !part.detached => {
+                self.read_original_with_limit(part, limit)
+            }
             PartState::Parsed(d) => Ok(d.serialize().into_bytes()),
             PartState::Replaced(b) => Ok(b.clone()),
         }
     }
 
-    fn ensure_parsed(&mut self, name: &str, mut options: ParseOptions) -> Result<usize> {
+    fn parse_current(&self, part: &Part, mut options: ParseOptions) -> Result<XmlDocument> {
+        options.max_depth = options.max_depth.min(self.parse_options.max_depth);
+        if is_opc_metadata(&part.name) {
+            options.max_depth = options.max_depth.max(crate::xml::DEFAULT_MAX_DEPTH);
+        }
+        let limit = self.parse_options.max_part_bytes.min(options.max_part_bytes);
+        let bytes = self.read_current(part, limit)?;
+        if options.defer.is_empty() {
+            XmlDocument::parse_with(&bytes, &options)
+        } else {
+            XmlDocument::parse_inflated(bytes, &options)
+        }
+    }
+
+    /// Parses the current content of a part into a fresh, owned XML tree.
+    ///
+    /// The part state and package generation are unchanged. An existing
+    /// cached tree is left in place.
+    pub fn parse_part(&self, name: &str) -> Result<XmlDocument> {
+        self.parse_part_with(name, &self.parse_options)
+    }
+
+    /// Parses the current content with explicit options, without caching it.
+    ///
+    /// The stricter package and explicit depth limits apply, subject to the
+    /// OPC metadata depth floor. When the bytes come from the original ZIP
+    /// entry, the stricter per-part inflation limit applies.
+    pub fn parse_part_with(&self, name: &str, options: &ParseOptions) -> Result<XmlDocument> {
+        self.parse_current(self.get(name)?, *options)
+    }
+
+    /// Releases a clean cached tree that is backed by the original ZIP entry.
+    ///
+    /// Returns whether the tree was released. On success, previously built
+    /// registry plans for this package become stale.
+    pub fn release_part(&mut self, name: &str) -> bool {
+        let Some(i) = self.find(name) else {
+            return false;
+        };
+        let part = &mut self.parts[i];
+        if part.detached || !matches!(&part.state, PartState::Parsed(doc) if !doc.is_dirty()) {
+            return false;
+        }
+        part.state = PartState::Raw;
+        self.touch();
+        true
+    }
+
+    fn ensure_parsed(&mut self, name: &str, options: ParseOptions) -> Result<usize> {
         let i = self.find(name).ok_or_else(|| Error::PartNotFound(name.into()))?;
         match self.parts[i].state {
             PartState::Parsed(_) => {}
             PartState::Raw => {
-                options.max_depth = options.max_depth.min(self.parse_options.max_depth);
-                if is_opc_metadata(name) {
-                    options.max_depth = options.max_depth.max(crate::xml::DEFAULT_MAX_DEPTH);
-                }
-                let limit = self.parse_options.max_part_bytes.min(options.max_part_bytes);
-                let bytes = self.read_original_with_limit(&self.parts[i], limit)?;
-                let doc = if options.defer.is_empty() {
-                    XmlDocument::parse_with(&bytes, &options)?
-                } else {
-                    XmlDocument::parse_inflated(bytes, &options)?
-                };
+                let doc = self.parse_current(&self.parts[i], options)?;
                 self.parts[i].state = PartState::Parsed(doc);
             }
             PartState::Replaced(_) => {
@@ -580,18 +623,6 @@ impl Package {
     /// (ASCII case-insensitive, percent-decoded).
     fn find_ci(&self, name: &str) -> Option<usize> {
         self.parts.iter().position(|p| same_part_name(&p.name, name))
-    }
-
-    /// Parses a `Raw` part for planning with the package's parse options
-    /// (the tree is installed by apply, so parsing never changes a part's
-    /// state on refusal).
-    fn parse_raw(&self, i: usize) -> std::result::Result<XmlDocument, String> {
-        let bytes = self.read_original(&self.parts[i]).map_err(|e| e.to_string())?;
-        let mut options = self.parse_options;
-        if is_opc_metadata(&self.parts[i].name) {
-            options.max_depth = options.max_depth.max(crate::xml::DEFAULT_MAX_DEPTH);
-        }
-        XmlDocument::parse_with(&bytes, &options).map_err(|e| e.to_string())
     }
 
     /// The relationships parts of the package, each with whom it belongs to
