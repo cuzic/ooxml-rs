@@ -69,6 +69,33 @@ pub(crate) enum OpKind {
         at: u32,
         count: u32,
     },
+    /// A splice (§8.2, Q2 (A)): `delete(at, delete)` if `delete > 0`, then
+    /// `insert(at, values.len())` if any, then the new lines' cell writes
+    /// (values only). `values[i]` is the new line `i`'s `(index on the other
+    /// axis, value)` pairs. One call, one `seq`, atomic (§4.5).
+    Splice {
+        axis: Axis,
+        at: u32,
+        delete: u32,
+        values: Vec<Vec<(u32, WriteValue)>>,
+    },
+}
+
+/// The cell writes of a splice, row-major over its new lines, in today's
+/// coordinates after the delete and the insert.
+pub(crate) fn splice_cells(axis: Axis, at: u32, values: &[Vec<(u32, WriteValue)>]) -> Vec<(CellIndex, WriteValue)> {
+    let mut out = Vec::new();
+    for (i, line) in values.iter().enumerate() {
+        let main = at.saturating_add(u32::try_from(i).unwrap_or(u32::MAX));
+        for (cross, v) in line {
+            let ix = match axis {
+                Axis::Row => CellIndex { row: main, col: *cross },
+                Axis::Col => CellIndex { row: *cross, col: main },
+            };
+            out.push((ix, v.clone()));
+        }
+    }
+    out
 }
 
 /// Where a conditional format goes among the sheet's rules.
@@ -375,6 +402,27 @@ pub(crate) enum Op {
         step: StepMap,
         fresh: Vec<Run>,
     },
+    /// A splice: its sub-steps in order, under one `seq` (§8.2, Q2 (A)).
+    // TODO(J2b): a splice's two structural steps each yield a `StructuralCalc`
+    // record (C3c's hook reads it in `accept_structural`); `SpliceStep::Structural`
+    // must carry its own record, as `Op::Structural` will.
+    Splice {
+        sheet: SheetId,
+        steps: Vec<SpliceStep>,
+    },
+}
+
+/// One sub-step of a logged splice. The structural steps are in the
+/// coordinates of the epoch each runs in (the insert after the delete); the
+/// write is by id.
+#[derive(Clone, Debug)]
+pub(crate) enum SpliceStep {
+    Structural { step: StepMap, fresh: Run },
+    /// The new lines' writes; `applied` is R1's verdict on them.
+    Write {
+        cells: Vec<(RowId, ColId, WriteValue)>,
+        applied: bool,
+    },
 }
 
 #[derive(Clone, Debug)]
@@ -624,6 +672,33 @@ pub(crate) fn apply_seq(wb: &mut Workbook, input: &OpInput) -> Result<()> {
                 (Axis::Col, StepKind::Delete) => ws.delete_cols(*at, *count),
             }
             .map(drop)
+        }
+        OpKind::Splice { axis, at, delete, values } => {
+            // the sequential reference: the same three calls
+            if *delete > 0 {
+                let mut ws = wb.worksheet_by_index(input.sheet)?;
+                match axis {
+                    Axis::Row => ws.delete_rows(*at, *delete),
+                    Axis::Col => ws.delete_cols(*at, *delete),
+                }
+                .map(drop)?;
+            }
+            if !values.is_empty() {
+                let n = u32::try_from(values.len()).unwrap_or(u32::MAX);
+                let mut ws = wb.worksheet_by_index(input.sheet)?;
+                match axis {
+                    Axis::Row => ws.insert_rows(*at, n),
+                    Axis::Col => ws.insert_cols(*at, n),
+                }
+                .map(drop)?;
+            }
+            let cells = splice_cells(*axis, *at, values);
+            let writes: Vec<(CellIndex, CellWrite<'_>)> =
+                cells.iter().map(|(at, w)| (*at, cell_write(w))).collect();
+            if writes.is_empty() {
+                return Ok(());
+            }
+            wb.worksheet_by_index(input.sheet)?.write_cells(&writes)
         }
         OpKind::Cell { at, call } => {
             if let CellCall::StyleXf(x, base) = call {

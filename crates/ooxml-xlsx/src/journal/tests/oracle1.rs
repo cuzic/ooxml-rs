@@ -837,7 +837,7 @@ fn reachable(kind: &OpKind) -> Vec<ApplyStep> {
     match kind {
         OpKind::Row { .. } | OpKind::Cols { .. } => vec![RangeFeature],
         // the generator draws no structural op until J2b; `structural.rs` injects its own faults
-        OpKind::Structural { .. } => vec![],
+        OpKind::Structural { .. } | OpKind::Splice { .. } => vec![],
         // the cell writes of `merge_clearing` and of a hyperlink's text
         OpKind::Barrier {
             call: BarrierCall::MergeClearing | BarrierCall::SetHyperlink(..),
@@ -952,7 +952,7 @@ fn tally_skip(tally: &mut Tally, p: &Pair, input: &OpInput) {
             | CellCall::NamedStyle(_) => tally.skip_style += 1,
             _ => tally.skip_content += 1,
         },
-        OpKind::Row { .. } | OpKind::Cols { .. } | OpKind::Barrier { .. } | OpKind::Structural { .. } => {
+        OpKind::Row { .. } | OpKind::Cols { .. } | OpKind::Barrier { .. } | OpKind::Structural { .. } | OpKind::Splice { .. } => {
             unreachable!("row/col and barrier ops bypass R1 and are always applied (C2)")
         }
     }
