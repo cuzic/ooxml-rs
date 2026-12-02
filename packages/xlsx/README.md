@@ -197,11 +197,17 @@ the public API definitions for function signatures and overloads.
 
 ## Build and verify
 
-Install the Rust `wasm32-unknown-unknown` target and wasm-bindgen CLI
-0.2.130, then run `bash packages/xlsx/build.sh` from the repository root.
-Run `node --test packages/xlsx/test/contract.test.js` for the JS input
-contract. Serve the repository root over HTTP and open
-`/packages/xlsx/test/browser.html` for the native ESM smoke test.
+With Node 26 and Python 3 installed, install the Rust
+`wasm32-unknown-unknown` target and wasm-bindgen CLI 0.2.130. Run
+`bash packages/xlsx/test/ci-node.sh` from the repository root for the
+same Node checks that CI runs. The script builds the Wasm package, packs
+and installs it in a temporary npm project, prepares fixture files, and
+runs the packed Node ESM and source JS contract tests. It removes the
+temporary project on exit.
+
+For a build alone, run `bash packages/xlsx/build.sh`. Serve the repository
+root over HTTP and open `/packages/xlsx/test/browser.html` for the native
+ESM smoke test.
 
 For distribution verification, pack `packages/xlsx` with npm, install the
 tarball in a scratch project together with webpack 5.113.0, TypeScript

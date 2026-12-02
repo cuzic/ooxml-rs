@@ -1,0 +1,8 @@
+# Seeds for failure cases proptest has generated in the past. It is
+# automatically read and these particular cases re-run before any
+# novel cases are generated.
+#
+# It is recommended to check this file in to source control so that
+# everyone who runs the test benefits from these saved cases.
+cc d1ebb0a8b546c4b856346585deae4366549fed6fa3d465e90154a2584b0a7847 # shrinks to case = Case { fx: Group, variant: 3, f: [Single { pos: 142, call: Style(2, 2), pre: false, rt: None }, Single { pos: 16, call: Date, pre: false, rt: Some(2) }, Single { pos: 202, call: Date, pre: false, rt: Some(0) }], noise: [] }
+cc 80ad0ede76329e76cd48f9123f0b4503e2ed8c9b096a0feee4d09ffc9669f472 # shrinks to case = Case { fx: Group, variant: 3, f: [Single { pos: 9, call: Num(0), pre: false, rt: Some(0) }, Single { pos: 229, call: Str(0), pre: false, rt: None }, Single { pos: 149, call: Style(0, 0), pre: false, rt: None }], noise: [] }

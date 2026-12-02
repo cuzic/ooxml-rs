@@ -186,15 +186,18 @@ pub trait ChildOf<P: ElementSpec>: ElementSpec {}
 /// right for the node: [`Lens::cast`](crate::Lens::cast) can re-type a node
 /// to another spec with the same QName, and is the caller's responsibility.
 /// Every spec is `SameType` of itself (blanket impl); `ooxml-schema`
-/// generates the other pairs, only between [`Detachable`] entries with the
-/// same SDK complex type and the same resolved attributes and content
-/// (e.g. `a:endParaRPr` and `a:rPr`, both `a:CT_TextCharacterProperties`).
+/// generates other pairs between [`Detachable`] entries with the same SDK
+/// complex type and resolved shape, or from an explicit rule whose shapes
+/// agree after excluding [`Self::REQUIRED_SKIP`].
 /// Used by [`Lens::detach_as`](crate::Lens::detach_as).
 #[diagnostic::on_unimplemented(
     message = "`{Self}` does not have the same schema type as `{S}`",
-    note = "`SameType` is generated only for detachable elements sharing an SDK complex type"
+    note = "`SameType` requires a matching SDK type or an explicit checked detach rule"
 )]
-pub trait SameType<S: ElementSpec>: ElementSpec {}
+pub trait SameType<S: ElementSpec>: ElementSpec {
+    /// Direct children the caller must omit for this conversion.
+    const REQUIRED_SKIP: &'static [QName] = &[];
+}
 
 /// The element may be copied with [`Lens::detach_as`](crate::Lens::detach_as)
 /// (ADR-0002 post-acceptance note "detach/insert"). Generated only for the

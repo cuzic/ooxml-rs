@@ -5,6 +5,7 @@ import { syncBuiltinESMExports } from 'node:module';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { Readable, Writable } from 'node:stream';
+import { buffer as collectStream } from 'node:stream/consumers';
 import { pipeline } from 'node:stream/promises';
 import { Worker } from 'node:worker_threads';
 import ExcelJS, * as excelJSModule from '@ooxml-rs/xlsx/exceljs';
@@ -19,6 +20,18 @@ const defaultBook = new ExcelJS.Workbook();
 defaultBook.addWorksheet('Default import').getCell('A1').value = 42;
 const reopenedDefaultBook = await new ExcelJS.Workbook().xlsx.load(await defaultBook.xlsx.writeBuffer());
 assert.equal(reopenedDefaultBook.getWorksheet('Default import').getCell('A1').value, 42);
+
+{
+  const writer = new stream.xlsx.WorkbookWriter({ creator: 'Empty author', zip: { store: true } });
+  await writer.commit();
+  const bytes = writer.stream.read();
+  // This archive has no ZIP comment, so its EOCD is the last 22 bytes.
+  assert.ok(Buffer.isBuffer(bytes) && bytes.length >= 22, 'single read must return ZIP bytes');
+  assert.equal(bytes.readUInt32LE(bytes.length - 22), 0x06054b50, 'single read must include the ZIP EOCD');
+  const reopened = await new Workbook().xlsx.load(bytes);
+  assert.equal(reopened.creator, 'Empty author');
+  console.log('PASS: WorkbookWriter.stream single read returns a complete ZIP');
+}
 
 const directory = fs.mkdtempSync(join(tmpdir(), 'ooxml-xlsx-test-'));
 try {
@@ -474,10 +487,7 @@ try {
   emptyBook.calcProperties.fullCalcOnLoad = true;
   const emptyWriter = new stream.xlsx.WorkbookWriter({ creator: 'Empty author', zip: { store: true } });
   await emptyWriter.commit();
-  const emptyStreamBytes = emptyWriter.stream.read();
-  assert.ok(Buffer.isBuffer(emptyStreamBytes));
-  assert.equal(emptyWriter.stream.read(), null);
-  for (const bytes of [await emptyBook.xlsx.writeBuffer({ zip: { compression: 'STORE' } }), emptyStreamBytes]) {
+  for (const bytes of [await emptyBook.xlsx.writeBuffer({ zip: { compression: 'STORE' } }), await collectStream(emptyWriter.stream)]) {
     const emptyReader = new stream.xlsx.WorkbookReader(Readable.from([bytes]));
     const streamedSheets = [];
     for await (const sheet of emptyReader) streamedSheets.push(sheet);
@@ -2289,7 +2299,7 @@ try {
   const richInline = richWriter.addWorksheet('Inline', { useSharedStrings: false });
   richInline.addRow([authoredRich]).commit();
   await richWriter.commit();
-  const streamedRichBytes = richWriter.stream.read();
+  const streamedRichBytes = await collectStream(richWriter.stream);
   const streamedRich = await new Workbook().xlsx.load(streamedRichBytes);
   assert.deepEqual(streamedRich.getWorksheet('Shared').getCell('A1').value, authoredRich);
   assert.deepEqual(streamedRich.getWorksheet('Shared').getCell('C1').value, differentlyStyled);
@@ -2356,7 +2366,7 @@ try {
     formatCell.value = 3;
     formatCell.numFmt = '0.000';
     await formatWriter.commit();
-    const formatRoundTrip = await new Workbook().xlsx.load(formatWriter.stream.read());
+    const formatRoundTrip = await new Workbook().xlsx.load(await collectStream(formatWriter.stream));
     assert.equal(formatRoundTrip.getWorksheet('Formats').getCell('A1').numFmt,
       useStyles ? '0.000' : undefined);
   }
@@ -2373,7 +2383,7 @@ try {
   formattedEmpty.numFmt = '0.00';
   formattedEmpty.commit();
   await inheritedWriter.commit();
-  const inheritedBytes = inheritedWriter.stream.read();
+  const inheritedBytes = await collectStream(inheritedWriter.stream);
   const inheritedResult = (await new Workbook().xlsx.load(inheritedBytes)).getWorksheet('Inheritance');
   assert.equal(inheritedResult.getColumn(1).numFmt, '0.000');
   assert.equal(inheritedResult.getColumn(1).font.bold, true);
@@ -2402,7 +2412,7 @@ try {
   assert.throws(() => misalignedArray.commit(), /array formula must start at its anchor cell/);
   misalignedArray.getCell(2).value = null;
   await arrayWriter.commit();
-  const arrayBytes = arrayWriter.stream.read();
+  const arrayBytes = await collectStream(arrayWriter.stream);
   const arrayDocument = new XlsxDocument(arrayBytes);
   try {
     const xml = Buffer.from(arrayDocument.zip_entry_bytes('xl/worksheets/sheet1.xml')).toString();
@@ -2454,7 +2464,7 @@ try {
   ]);
   secondMaster.commit();
   await sharedFormulaWriter.commit();
-  const sharedFormulaBytes = sharedFormulaWriter.stream.read();
+  const sharedFormulaBytes = await collectStream(sharedFormulaWriter.stream);
   const sharedFormulaDocument = new XlsxDocument(sharedFormulaBytes);
   try {
     const xml = Buffer.from(sharedFormulaDocument.zip_entry_bytes('xl/worksheets/sheet1.xml')).toString();
@@ -2582,7 +2592,7 @@ try {
       sheet.addRow([`Group ${index % 16}: ${'spreadsheet streaming '.repeat(7)}`, index]).commit();
     }
     await writer.commit();
-    const bytes = writer.stream.read();
+    const bytes = await collectStream(writer.stream);
     const result = await new Workbook().xlsx.load(bytes);
     assert.equal(result.getWorksheet('Compression options').getCell('B256').value, 255);
     return bytes;
@@ -2702,7 +2712,7 @@ try {
   spoolTwo.addRow([bufferedRow]).commit();
   spoolTwo.addRow([bufferedRow]).commit();
   await spoolWriter.commit();
-  const spoolResult = await new Workbook().xlsx.load(spoolWriter.stream.read());
+  const spoolResult = await new Workbook().xlsx.load(await collectStream(spoolWriter.stream));
   assert.equal(spoolResult.getWorksheet('Spool One').getCell('A1').value, 'first row');
   assert.equal(spoolResult.getWorksheet('Spool One').getCell('B2').value, wideRow);
   assert.equal(spoolResult.getWorksheet('Spool Two').getCell('A1').value, 'after switch');
@@ -2720,7 +2730,7 @@ try {
   streamedLinks.commit();
   hyperlinkWriter.addWorksheet('Target');
   await hyperlinkWriter.commit();
-  const streamedLinkBytes = hyperlinkWriter.stream.read();
+  const streamedLinkBytes = await collectStream(hyperlinkWriter.stream);
   const hyperlinkZip = new XlsxZipReader(streamedLinkBytes.length,
     (offset, length) => streamedLinkBytes.subarray(offset, offset + length));
   try {
@@ -3178,7 +3188,7 @@ try {
   });
   assert.deepEqual(preferredTab.properties.tabColor, { argb: 'FF654321' });
   await legacyTabWriter.commit();
-  const legacyTabRead = await new Workbook().xlsx.load(legacyTabWriter.stream.read());
+  const legacyTabRead = await new Workbook().xlsx.load(await collectStream(legacyTabWriter.stream));
   assert.deepEqual(legacyTabRead.getWorksheet('Legacy').properties.tabColor, { argb: 'FF123456' });
   assert.deepEqual(legacyTabRead.getWorksheet('Preferred').properties.tabColor, { argb: 'FF654321' });
 
@@ -3191,7 +3201,7 @@ try {
   const streamingHidden = streamingStateBook.addWorksheet('Hidden', { state: 'veryHidden' });
   assert.equal(streamingHidden.state, 'veryHidden');
   await streamingStateBook.commit();
-  const streamingStateRead = await new Workbook().xlsx.load(streamingStateBook.stream.read());
+  const streamingStateRead = await new Workbook().xlsx.load(await collectStream(streamingStateBook.stream));
   assert.equal(streamingStateRead.getWorksheet('Hidden').state, 'veryHidden');
 
   const beforeInvalidState = await stateWorkbook.xlsx.writeBuffer();
@@ -5340,7 +5350,7 @@ try {
   assert.equal(backgroundWriter.getImage(base64Background).name, 'image1.png');
   otherSheet.addBackgroundImage(base64Background);
   await backgroundWriter.commit();
-  const backgroundResult = await new Workbook().xlsx.load(backgroundWriter.stream.read());
+  const backgroundResult = await new Workbook().xlsx.load(await collectStream(backgroundWriter.stream));
   assert.equal(backgroundResult.getWorksheet('Background').getCell('A1').value, 'Retained streamed row');
   for (const sheet of backgroundResult.worksheets) {
     assert.deepEqual(Buffer.from(backgroundResult.getImage(sheet.getBackgroundImageId()).buffer), png);
@@ -5362,7 +5372,7 @@ try {
   streamValidationSheet.commit();
   assert.throws(() => { constrainedCell.dataValidation = null; }, /already committed/);
   await validationWriter.commit();
-  const streamedValidationBytes = validationWriter.stream.read();
+  const streamedValidationBytes = await collectStream(validationWriter.stream);
   const validationReadBack = await new Workbook().xlsx.load(streamedValidationBytes);
   const readValidationSheet = validationReadBack.getWorksheet('Stream validations');
   assert.equal(readValidationSheet.getCell('A1').value, 3);
@@ -5400,7 +5410,7 @@ try {
   assert.equal(standaloneNoteSheet.startedData, true);
   assert.equal(standaloneNoteSheet.hasComments, true);
   await standaloneNoteWriter.commit();
-  const standaloneNoteRead = await new Workbook().xlsx.load(standaloneNoteWriter.stream.read());
+  const standaloneNoteRead = await new Workbook().xlsx.load(await collectStream(standaloneNoteWriter.stream));
   assert.equal(standaloneNoteRead.getWorksheet('Only note').getCell('A1').note, 'Retained');
   const noteDate = new Date('2025-03-15T00:00:00Z');
   const noteAtEdgeBook = new Workbook();
@@ -5433,7 +5443,7 @@ try {
   assert.equal(streamedNoteSheet.hasComments, true);
   assert.throws(() => { noteRow.getCell(1).note = 'Too late'; }, /has been committed/);
   await noteWriter.commit();
-  const streamedNoteBytes = noteWriter.stream.read();
+  const streamedNoteBytes = await collectStream(noteWriter.stream);
   const streamedNoteZip = new XlsxZipReader(streamedNoteBytes.length,
     (offset, length) => streamedNoteBytes.subarray(offset, offset + length));
   try {
@@ -5473,7 +5483,7 @@ try {
   metadataWriter.lastPrinted = printedAt;
   assert.throws(() => { metadataWriter.modified = new Date(NaN); }, { code: 'INVALID_VALUE' });
   await metadataWriter.commit();
-  const streamedMetadataBytes = metadataWriter.stream.read();
+  const streamedMetadataBytes = await collectStream(metadataWriter.stream);
   const metadataReadBack = await new Workbook().xlsx.load(streamedMetadataBytes);
   assert.equal(metadataReadBack.creator, 'Final author');
   assert.equal(metadataReadBack.lastModifiedBy, 'Final editor');
@@ -5492,7 +5502,7 @@ try {
     firstSheet: 1, activeTab: 0, visibility: 'visible' });
   workbookViewWriter.views[0].activeTab = 1;
   await workbookViewWriter.commit();
-  const workbookViewBytes = workbookViewWriter.stream.read();
+  const workbookViewBytes = await collectStream(workbookViewWriter.stream);
   const streamedWorkbookView = await new Workbook().xlsx.load(workbookViewBytes);
   assert.deepEqual(streamedWorkbookView.views, [
     { x: 25, y: 50, width: 14000, height: 22000, firstSheet: 1, activeTab: 1, visibility: 'visible' },
@@ -5515,7 +5525,7 @@ try {
     assert.throws(() => { dateSystemWriter.properties = { date1904: false }; }, { code: 'INVALID_VALUE' });
     assert.equal(dateSystemWriter.properties.date1904, true);
     await dateSystemWriter.commit();
-    const dateSystemBytes = dateSystemWriter.stream.read();
+    const dateSystemBytes = await collectStream(dateSystemWriter.stream);
     const dateSystemBook = await new Workbook().xlsx.load(dateSystemBytes);
     assert.equal(dateSystemBook.properties.date1904, true);
     const dates = dateSystemBook.getWorksheet('1904 dates');
@@ -5568,7 +5578,7 @@ try {
   definedNameWriter.calcProperties.fullCalcOnLoad = true;
   assert.throws(() => { definedNameWriter.calcProperties = { fullCalcOnLoad: 'true' }; }, { code: 'INVALID_VALUE' });
   await definedNameWriter.commit();
-  const streamedNameBytes = definedNameWriter.stream.read();
+  const streamedNameBytes = await collectStream(definedNameWriter.stream);
   const calculationZip = new XlsxZipReader(streamedNameBytes.length,
     (offset, length) => streamedNameBytes.subarray(offset, offset + length));
   try {
@@ -5627,7 +5637,7 @@ try {
   assert.throws(() => { headerColumn.header = ['Too late']; }, /header row has been committed/);
   assert.deepEqual(headerColumn.header, ['Amount', 'USD']);
   await headerWriter.commit();
-  const headerBytes = headerWriter.stream.read();
+  const headerBytes = await collectStream(headerWriter.stream);
   const headerReadBack = await new Workbook().xlsx.load(headerBytes);
   assert.equal(headerReadBack.getWorksheet('Updated headers').getCell('B1').value, 'Amount');
   assert.equal(headerReadBack.getWorksheet('Updated headers').getCell('B2').value, 'USD');
@@ -5674,7 +5684,7 @@ try {
   });
   assert.deepEqual(denseColumn, [[2, null], [3, false], [4, null], [5, 0]]);
   await columnIterationWriter.commit();
-  const columnIterationResult = await new Workbook().xlsx.load(columnIterationWriter.stream.read());
+  const columnIterationResult = await new Workbook().xlsx.load(await collectStream(columnIterationWriter.stream));
   assert.equal(columnIterationResult.getWorksheet('Column iteration').getCell('B4').value, 7);
 
   const displayWriter = new stream.xlsx.WorkbookWriter();
@@ -5730,7 +5740,7 @@ try {
   displayRow.getCell(12).value = new Date('2025-03-15T00:00:00Z');
   assert.equal(displayRow.getCell(12).toCsvString(), '2025-03-15T00:00:00.000Z');
   await displayWriter.commit();
-  const displayBook = await new Workbook().xlsx.load(displayWriter.stream.read());
+  const displayBook = await new Workbook().xlsx.load(await collectStream(displayWriter.stream));
   assert.deepEqual(displayTexts.map((_, index) => displayBook.getWorksheet('Cell display').getCell(1, index + 1).text),
     displayTexts);
 
@@ -5791,7 +5801,7 @@ try {
   assert.deepEqual(pendingRows, [2, 3, 4]);
   assert.equal(lookupSheet.findCell('B4'), undefined);
   await lookupWriter.commit();
-  const lookupResult = await new Workbook().xlsx.load(lookupWriter.stream.read());
+  const lookupResult = await new Workbook().xlsx.load(await collectStream(lookupWriter.stream));
   assert.equal(lookupResult.getWorksheet('Lookup').getCell('B4').value, 0);
 
   const viewWriter = new stream.xlsx.WorkbookWriter();
@@ -5818,7 +5828,7 @@ try {
   activeStreamSheet.commit();
   activeStreamSheet.state = 'veryHidden';
   await viewWriter.commit();
-  const streamedViewBytes = viewWriter.stream.read();
+  const streamedViewBytes = await collectStream(viewWriter.stream);
   const streamViewBook = await new Workbook().xlsx.load(streamedViewBytes);
   assert.equal(streamViewBook.getWorksheet('Active stream').state, 'veryHidden');
   const streamViewResult = streamViewBook.getWorksheet('Hidden stream');
@@ -5855,7 +5865,7 @@ try {
   await dimensionsWriter.commit();
   assert.equal(dimensionsSheet.dimensions.shortRange, 'B4:G10');
   assert.equal(emptyMergedSheet.dimensions.shortRange, 'D4:F6');
-  const dimensionsBytes = dimensionsWriter.stream.read();
+  const dimensionsBytes = await collectStream(dimensionsWriter.stream);
   const dimensionArchive = new XlsxDocument(dimensionsBytes);
   try {
     const xml = Buffer.from(dimensionArchive.zip_entry_bytes('xl/worksheets/sheet1.xml')).toString();
@@ -5887,7 +5897,7 @@ try {
   printStreamSheet.headerFooter = { oddHeader: '&CUpdated' };
   printStreamSheet.headerFooter.oddFooter = '&RPage &P';
   await printWriter.commit();
-  const streamedPrintBytes = printWriter.stream.read();
+  const streamedPrintBytes = await collectStream(printWriter.stream);
   const streamPrintBook = await new Workbook().xlsx.load(streamedPrintBytes);
   const streamPrintResult = streamPrintBook.getWorksheet('Stream print');
   assert.equal(streamPrintResult.getCell('A1').value, 'Print me');
@@ -5925,7 +5935,7 @@ try {
   const clearedFilterSheet = filterWriter.addWorksheet('Cleared filter', { autoFilter: 'A1:A2' });
   clearedFilterSheet.autoFilter = null;
   await filterWriter.commit();
-  const streamedFilterBytes = filterWriter.stream.read();
+  const streamedFilterBytes = await collectStream(filterWriter.stream);
   const streamedFilterBook = await new Workbook().xlsx.load(streamedFilterBytes);
   const reloadedStreamFilter = streamedFilterBook.getWorksheet('Filtered stream');
   assert.equal(reloadedStreamFilter.autoFilter, 'A1:B2');
@@ -5953,7 +5963,7 @@ try {
   assert.throws(() => conditionalSheet.removeConditionalFormatting(), /already committed/);
 
   await conditionalWriter.commit();
-  const conditionalBytes = conditionalWriter.stream.read();
+  const conditionalBytes = await collectStream(conditionalWriter.stream);
   const conditionalBook = await new Workbook().xlsx.load(conditionalBytes);
   const conditionalResult = conditionalBook.getWorksheet('Conditional');
   assert.equal(conditionalResult.getCell('A1').value, 12);
@@ -5983,7 +5993,7 @@ try {
   unlocked.unprotect();
   assert.equal(unlocked.sheetProtection, null);
   await protectionWriter.commit();
-  const protectionBytes = protectionWriter.stream.read();
+  const protectionBytes = await collectStream(protectionWriter.stream);
   const protectionResult = await new Workbook().xlsx.load(protectionBytes);
   assert.equal(protectionResult.getWorksheet('Secured').getCell('A1').value, 'Committed before protection');
   assert.deepEqual(protectionResult.getWorksheet('Secured').sheetProtection, streamProtection);
