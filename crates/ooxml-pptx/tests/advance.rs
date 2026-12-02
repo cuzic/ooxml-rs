@@ -361,30 +361,56 @@ fn rejects_ambiguous_and_incomplete_carriers_before_noop_or_edit() {
 
 #[test]
 fn rejects_unproven_ancestors_for_both_requests() {
-    for (part, end) in [(LAYOUT, "</p:sldLayout>"), (MASTER, "</p:sldMaster>")] {
-        let inherited = patch(animation(), part, |text| {
-            text.replace(end, &format!("<p:transition/>{end}"))
-        });
-        let malformed_wrapper = patch(animation(), part, |text| {
-            text.replace(end, &format!("{}{end}", wrapper("<m:Fallback/>")))
-        });
-        for pair in [TIMER, DEFAULT] {
-            reject(inherited.clone(), 0, pair, "UnsupportedContent");
-            reject(malformed_wrapper.clone(), 0, pair, "UnsupportedContent");
+    let reject_both = |input: Vec<u8>| {
+        reject(input.clone(), 0, TIMER, "UnsupportedContent");
+        reject(input, 0, DEFAULT, "UnsupportedContent");
+    };
+    for (part, root) in [(LAYOUT, "sldLayout"), (MASTER, "sldMaster")] {
+        let end = format!("</p:{root}>");
+        let wrapped = wrapper(&choice("<p:transition/>"));
+        let malformed = wrapper("<m:Fallback/>");
+        for element in ["<p:transition/>", &wrapped, &malformed] {
+            reject_both(patch(animation(), part, |text| {
+                text.replace(&end, &format!("{element}{end}"))
+            }));
+        }
+        reject_both(patch(animation(), part, |text| {
+            text.replace(&format!("p:{root}"), "p:unexpectedRoot")
+        }));
+        reject_both(patch(animation(), part, |_| "<unclosed".into()));
+    }
+
+    for (part, expected, target) in [
+        (
+            SLIDE_RELS,
+            "slideLayout",
+            "../slideLayouts/slideLayout1.xml",
+        ),
+        (
+            LAYOUT_RELS,
+            "slideMaster",
+            "../slideMasters/slideMaster1.xml",
+        ),
+    ] {
+        let relationship = format!(
+            r#"<Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/{expected}" Target="{target}"/>"#
+        );
+        let duplicate = relationship.replace("rId1", "rId42");
+        for replacement in [
+            String::new(),
+            format!("{relationship}{duplicate}"),
+            relationship.replace(target, "../missing.xml"),
+            relationship.replace("/>", r#" TargetMode="External"/>"#),
+            relationship.replace("/>", r#" TargetMode="not-internal"/>"#),
+        ] {
+            reject_both(patch(animation(), part, |text| {
+                assert!(text.contains(&relationship));
+                text.replace(&relationship, &replacement)
+            }));
         }
     }
-    for (part, expected) in [(SLIDE_RELS, "slideLayout"), (LAYOUT_RELS, "slideMaster")] {
-        for mode in ["External", "not-internal"] {
-            let changed = patch(animation(), part, |text| {
-                let index = text.find(&format!("/relationships/{expected}\"")).unwrap();
-                let close = index + text[index..].find("/>").unwrap();
-                format!("{} TargetMode=\"{mode}\"{}", &text[..close], &text[close..])
-            });
-            for pair in [TIMER, DEFAULT] {
-                reject(changed.clone(), 0, pair, "UnsupportedContent");
-            }
-        }
-    }
+
+    reject_both(patch(animation(), LAYOUT_RELS, |_| "<unclosed".into()));
 }
 
 #[test]

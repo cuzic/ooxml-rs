@@ -12,6 +12,13 @@ TRANSITION = P + "}transition"
 WRAPPER = MC + "}AlternateContent"
 OPENING = re.compile(rb"""<(?:[^"'<>]|"[^"]*"|'[^']*')*>""")
 
+ATTRIBUTE = re.compile(rb"""[ \t\r\n]+([^ \t\r\n=]+)[ \t\r\n]*=[ \t\r\n]*(?:"[^"]*"|'[^']*')""")
+
+
+def unaffected_spellings(opening):
+    return [attr.group() for attr in ATTRIBUTE.finditer(opening)
+            if attr.group(1) not in (b"advClick", b"advTm")]
+
 
 def inspect(data):
     if re.search(rb"<!\s*(?:DOCTYPE|ENTITY)\b", data, re.I) or b"\0" in data:
@@ -69,9 +76,8 @@ def main(outdir, fixtures, site=None):
             assert mask(after_xml, new, b"") == before_xml, name
         else:
             assert len(old) == len(new), name
-            for (_, old_attrs), (_, new_attrs) in zip(old, new):
-                untouched = lambda attrs: {k: v for k, v in attrs.items() if k not in ("advClick", "advTm")}
-                assert untouched(old_attrs) == untouched(new_attrs), name
+            for ((a, b), _), ((c, d), _) in zip(old, new):
+                assert unaffected_spellings(before_xml[a:b]) == unaffected_spellings(after_xml[c:d]), name
             assert mask(before_xml, old, b"<transition>") == mask(after_xml, new, b"<transition>"), name
         assert readback.dump(str(before_path), site) == readback.dump(str(after_path), site), name
     print(f"ADR-0026 PowerPoint advance: {len(manifest)} XML and python-pptx read-back cases")
