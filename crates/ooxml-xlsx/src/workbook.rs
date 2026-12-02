@@ -19,7 +19,7 @@ use crate::worksheet::{CellWrite, Worksheet, text_of};
 use crate::core_props;
 
 pub(crate) const REL_WORKSHEET: &str = "http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet";
-const REL_CHARTSHEET: &str = "http://schemas.openxmlformats.org/officeDocument/2006/relationships/chartsheet";
+pub(crate) const REL_CHARTSHEET: &str = "http://schemas.openxmlformats.org/officeDocument/2006/relationships/chartsheet";
 const XML_WORKBOOK_TYPES: &[(&str, &str)] = &[
     ("xlsx", "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml"),
     ("xlsm", "application/vnd.ms-excel.sheet.macroEnabled.main+xml"),

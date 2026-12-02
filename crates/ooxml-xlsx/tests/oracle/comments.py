@@ -1,4 +1,4 @@
-"""Openpyxl 3.1.5 read-back for the P5c manual-check workbooks."""
+"""Openpyxl 3.1.5 read-back for P5c comments and P5e-2 chart sheets."""
 import re
 import sys
 from pathlib import Path
@@ -22,3 +22,10 @@ with (out / "41-p5c-thread.xlsx").open("rb") as source:
     ), note.author
     wb.close()
 print("openpyxl read the P5c note and threaded fallback")
+
+with (out / "51-p5e2-chartsheet.xlsx").open("rb") as source:
+    wb = load_workbook(source)
+    assert wb.sheetnames == ["Sheet1", "Sales chart"], wb.sheetnames
+    assert [sheet.title for sheet in wb.chartsheets] == ["Sales chart"]
+    wb.close()
+print("openpyxl read the P5e-2 chart sheet")

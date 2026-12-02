@@ -28,18 +28,20 @@ use ooxml_core::{ElementSpec, LensMut, Package, PartNameRequest, RegistryPlan, T
 use ooxml_schema::sml::{self, SheetStateValues};
 
 use crate::census::{FKind, SheetKind};
+use crate::charts::{CHARTSHEET_ROOT, Chart, ChartSheet};
 use crate::defined_names::{is_builtin, raw_defined_names};
 use crate::edit::{set_full_calc_on_load, strip_cells};
 use crate::error::{Error, Result};
 use crate::formula::lexer::{Prefix, TokKind, lex};
 use crate::formula::precedents::{Rect, fold};
 use crate::reference::{MAX_COLS, MAX_ROWS};
-use crate::workbook::{CalcPolicy, REL_CALC_CHAIN, REL_WORKSHEET, Workbook};
+use crate::workbook::{CalcPolicy, REL_CALC_CHAIN, REL_CHARTSHEET, REL_WORKSHEET, Workbook};
 use app_xml::Listed;
 use names::{PrefixEdit, Unrewritable, rewrite_formula, rewrite_location, validate_sheet_name};
 use crate::locations::{self, PartKind, Rule, Syntax};
 use scan::scan_part;
 
+const CT_CHARTSHEET: &str = "application/vnd.openxmlformats-officedocument.spreadsheetml.chartsheet+xml";
 const CT_WORKSHEET: &str = "application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml";
 const REL_REVISIONS: &str = "http://schemas.openxmlformats.org/officeDocument/2006/relationships/revisionHeaders";
 const CT_CHART: &str = "application/vnd.openxmlformats-officedocument.drawingml.chart+xml";
@@ -106,6 +108,16 @@ struct Change {
 }
 
 impl Change {
+    fn stage(mut self, pkg: &Package, plan: &mut RegistryPlan) -> Result<Self> {
+        for (part, doc) in std::mem::take(&mut self.docs) {
+            plan.stage_part(pkg, &part, doc)?;
+        }
+        for (part, bytes) in std::mem::take(&mut self.bytes) {
+            plan.stage_part(pkg, &part, bytes)?;
+        }
+        Ok(self)
+    }
+
     fn doc(&mut self, pkg: &mut Package, part: &str) -> Result<&mut XmlDocument> {
         if !self.docs.contains_key(part) {
             let d = pkg.xml_part(part)?.clone();
@@ -520,12 +532,7 @@ impl Workbook {
     /// succeeded, so a failure or a panic in between leaves it refusing
     /// every edit and save.
     fn finish(&mut self, mut plan: RegistryPlan, change: Change) -> Result<Vec<RewrittenLocation>> {
-        for (part, doc) in change.docs {
-            plan.stage_part(&self.pkg, &part, doc)?;
-        }
-        for (part, b) in change.bytes {
-            plan.stage_part(&self.pkg, &part, b)?;
-        }
+        let change = change.stage(&self.pkg, &mut plan)?;
         self.poisoned = Some("a structural edit was interrupted".into());
         let r = (|| -> Result<()> {
             self.fault_point(crate::workbook::ApplyStep::StructuralApply)?;
@@ -686,6 +693,16 @@ impl Workbook {
     /// Adds a worksheet with a requested nonzero OOXML ID, if unreserved.
     /// With no requested ID, uses the usual allocator.
     pub fn add_sheet_with_id(&mut self, name: &str, position: usize, id: Option<u32>) -> Result<()> {
+        self.add_sheet_part(name, position, id, None)
+    }
+
+    /// Adds a chart sheet at a zero-based position in workbook order.
+    /// The series read their source data from existing worksheets.
+    pub fn add_chart_sheet(&mut self, name: &str, chart: &Chart, position: usize) -> Result<()> {
+        self.add_sheet_part(name, position, None, Some(chart))
+    }
+
+    fn add_sheet_part(&mut self, name: &str, position: usize, id: Option<u32>, chart: Option<&Chart>) -> Result<()> {
         self.sheet_structure_guard("add_sheet")?;
         self.check_new_name(name, None)?;
         if position > self.sheets.len() {
@@ -693,6 +710,7 @@ impl Workbook {
         }
         let wb_part = self.workbook_part.clone();
         let mut change = Change::default();
+        let chart = chart.map(|chart| ChartSheet::prepare(self, chart)).transpose()?;
         let seeds = self.three_d_and_sheet_callers();
         self.invalidate(&mut change, &seeds, Vec::new(), &[])?;
         // ids
@@ -703,9 +721,14 @@ impl Workbook {
             None => reserved.iter().copied().max().unwrap_or(0).checked_add(1)
                 .ok_or(Error::Malformed("sheetId exhausted".into()))?,
         };
-        let dir = self.worksheet_dir();
-        let row_height = self.default_row_height()?;
-        let content = NEW_SHEET.replace("{h}", &row_height);
+        let (name_pattern, content_type, relationship, kind, content) = if chart.is_some() {
+            ("xl/chartsheets/sheet{}.xml".into(), CT_CHARTSHEET, REL_CHARTSHEET,
+                SheetKind::Chartsheet, CHARTSHEET_ROOT.to_owned())
+        } else {
+            let dir = self.worksheet_dir();
+            let content = NEW_SHEET.replace("{h}", &self.default_row_height()?);
+            (format!("{dir}/sheet{{}}.xml"), CT_WORKSHEET, REL_WORKSHEET, SheetKind::Worksheet, content)
+        };
         let pos32 = position as u32;
         {
             let doc = change.doc(&mut self.pkg, &wb_part)?;
@@ -715,9 +738,13 @@ impl Workbook {
             Self::remap_views(doc, &|i| if i >= pos32 { i + 1 } else { i }, &visible)?;
         }
         // the plan: part, relationship, then the <sheet> with its r:id
+        let doc = XmlDocument::parse(content.as_bytes())?;
         let mut plan = RegistryPlan::new(&self.pkg);
-        let part = plan.add_part(&self.pkg, PartNameRequest::Numbered(format!("{dir}/sheet{{}}.xml")), CT_WORKSHEET, XmlDocument::parse(content.as_bytes())?)?;
-        let rid = plan.add_relationship(&self.pkg, Some(&wb_part), REL_WORKSHEET, Target::Part(part.clone()))?;
+        let part = plan.add_part(&self.pkg, PartNameRequest::Numbered(name_pattern), content_type, doc)?;
+        let rid = plan.add_relationship(&self.pkg, Some(&wb_part), relationship, Target::Part(part.clone()))?;
+        if let Some(chart) = chart {
+            chart.stage(self, &mut plan, &part)?;
+        }
         {
             let doc = change.doc(&mut self.pkg, &wb_part)?;
             if self.sheets.is_empty() && !doc.root().elements().any(|node| node.is(sml::Sheets::QNAME)) {
@@ -744,8 +771,15 @@ impl Workbook {
         }
         let before = self.listed()?;
         let mut after = before.clone();
-        after.insert(position, Listed { name: name.to_owned(), kind: SheetKind::Worksheet, very_hidden: false });
+        after.insert(position, Listed { name: name.to_owned(), kind, very_hidden: false });
         self.stage_app_xml(&mut change, &before, &after, None, None)?;
+        if kind == SheetKind::Chartsheet {
+            change.stage(&self.pkg, &mut plan)?;
+            return self.apply_registry_edit(plan, |wb| {
+                wb.fault_point(crate::workbook::ApplyStep::StructuralRebuild)?;
+                wb.rebuild()
+            });
+        }
         self.finish(plan, change).map(drop)
     }
 
@@ -1482,7 +1516,7 @@ impl Workbook {
         Ok(package)
     }
 
-    /// Deletes a worksheet with the parts it owns (ADR-0009 §5): drawings,
+    /// Deletes a worksheet or chart sheet with the parts it owns (ADR-0009 §5): drawings,
     /// charts, comments, VML, tables, printer settings, images, unless
     /// another part also uses them. References to it become a bare `#REF!`;
     /// 3-D endpoints move inward; names local to it are removed;
@@ -1506,7 +1540,7 @@ impl Workbook {
         self.delete(sheet, true, false)
     }
 
-    /// Deletes a worksheet, allowing the workbook to have zero sheets afterward.
+    /// Deletes a worksheet or chart sheet, allowing zero sheets afterward.
     /// A nonempty workbook still needs a visible worksheet.
     pub fn delete_sheet_allow_empty(&mut self, sheet: &str) -> Result<Vec<RewrittenLocation>> {
         self.delete(sheet, false, true)
@@ -1516,13 +1550,14 @@ impl Workbook {
         self.sheet_structure_guard("delete_sheet")?;
         let d = self.sheet_pos(sheet)?;
         let entry = self.sheets[d].clone();
-        match entry.kind {
-            SheetKind::Worksheet => {}
-            SheetKind::MacroSheet | SheetKind::DialogSheet | SheetKind::Chartsheet | SheetKind::Other => {
+        let sheet_relationship = match entry.kind {
+            SheetKind::Worksheet => REL_WORKSHEET,
+            SheetKind::Chartsheet => REL_CHARTSHEET,
+            SheetKind::MacroSheet | SheetKind::DialogSheet | SheetKind::Other => {
                 return Err(Error::NotAWorksheet(entry.name.clone()));
             }
-        }
-        let part = entry.part.clone().expect("worksheet");
+        };
+        let part = entry.part.clone().ok_or_else(|| malformed("missing sheet part"))?;
         let mut visible: Vec<bool> = self.sheets.iter().map(|s| s.visible).collect();
         visible.remove(d);
         let kinds: Vec<SheetKind> = self.sheets.iter().enumerate().filter(|(i, _)| *i != d).map(|(_, s)| s.kind).collect();
@@ -1550,7 +1585,7 @@ impl Workbook {
         let edit = PrefixEdit::Delete { deleted: d, order, names, worksheet };
         self.closed_world_scan(&entry.name, &skip, &edit)?;
         let mut change = Change { allow_empty: allow_empty && visible.is_empty(), ..Change::default() };
-        if set.iter().any(|p| same_name(p, &part)) {
+        if entry.kind == SheetKind::Worksheet && set.iter().any(|p| same_name(p, &part)) {
             change.removed_shared_refs = crate::registry::scan_sheet(&self.pkg.read_part(&part)?)?.shared as i64;
         }
         let ename = entry.name.clone();
@@ -1601,7 +1636,7 @@ impl Workbook {
         let removed_table_max = self.removed_table_max(&set);
         let out = self.commit(change, move |plan, pkg| {
             let names: Vec<&str> = set_refs.iter().map(String::as_str).collect();
-            plan.remove_parts(pkg, &names, &[REL_WORKSHEET])?;
+            plan.remove_parts(pkg, &names, &[sheet_relationship])?;
             if !keep_chain && let Some(cc) = &calc_chain {
                 plan.remove_parts(pkg, &[cc.as_str()], &[REL_CALC_CHAIN])?;
             }
