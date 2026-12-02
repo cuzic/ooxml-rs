@@ -789,6 +789,27 @@ moved revision 7's §4.2 `start`, §4.4, §7, §7.1, §7.2 and the Commit-time p
   byte-equal in 80 of 159 such cases in the 400-case run: 241 byte-asserted,
   159 P-only). Oracle 1's predicates by id are J2h's, the strips a structural
   op records are J2b's; this harness compares P, which excludes caches.
+- **J2c: sheet ops in the Journal.** (a) `OpKind::Sheet(SheetCall)`: `Add` (`add_sheet`,
+  `add_sheet_with_id`), `AddChart` (`add_chart_sheet`), `AddWorksheet` (always refused on an
+  opened file, never logged), `Delete { mode: Lenient | Strict | AllowEmpty }`, `Rename`, `Move`
+  (`OpInput::sheet` is the sheet moved). Logged as `Op::Sheet { call: SheetLogged, fresh }` with
+  the sheet by `SheetId`; replay turns the id back into today's index and name. (b) *Ids:* a new
+  sheet draws one `New` id for the sheet and one `New` run per axis (`[sheet, rows, cols]`, logged
+  as `fresh`, reused by replay); rename and move keep the id; `delete_sheet` kills it
+  (`Journal.dead_sheets`, part of the commit-mark maps; the sheet's vectors leave the maps). A
+  logged op that names a dead sheet is `StaleHandle`, so a delete's own logged op is stale once it
+  ran (replay resolves ops in order). (c) *Epoch:* every sheet op closes every open snapshot and
+  bumps the one epoch counter; a no-op call (`move_sheet(i, i)`, rename to the same name) is
+  logged and closes the epoch too (conservative). A deleted sheet's cells whose formula-ness
+  differs from the Base's set `dead_fx_changed`. (d) *Echo ends* call J2d's hooks: every key of a
+  deleted sheet ends (`end_dead_sheet_echoes`), and `end_rewritten_echoes` runs for every sheet op.
+  (e) *Records:* each op's `StructuralCalc` (`take_structural_calc`) is stored in `Journal.calcs`
+  by `seq` as a `LoggedCalc` (strips named by id with the vectors from before the op; chain, full
+  calc and `sst` count as recorded); a replay rebuilds them, a save clears them. `// TODO(J2b)`
+  in `sheets.rs` marks the consumer: J2b applies them in `save_inner` and adds the row/column
+  ops' records beside them. The round 8 m1 mutants are tests of the stored record. Sheet-op
+  fixed cases (3-D ranges, calcChain, strict delete, rename) compare P with the sequential
+  calls and the refusals byte for byte; the strip and flag outputs are J2b's and oracle 1's.
 - **J1 acceptance (J1g).** (a) *Runs* (release, `OOXML_J1_CASES=20000`,
   `#[ignore]`d, by hand): oracle 11 (history independence, all four variants,
   with oracle 4 and part-writing barrier ops in F) 20,000 cases in 155 s;

@@ -20,6 +20,7 @@ mod view;
 mod allowed;
 mod history;
 pub(crate) mod splice;
+mod sheets;
 
 use std::collections::{BTreeSet, HashMap};
 use std::mem::discriminant;
@@ -220,7 +221,7 @@ fn plan_targets(wb: &mut Workbook, input: &OpInput) -> Planned {
                 }
                 wb.plan_with_headers(prepared)?.1.report(wb)?
             }
-            OpKind::Row { .. } | OpKind::Cols { .. } | OpKind::Structural { .. } | OpKind::Splice { .. } => Vec::new(),
+            OpKind::Row { .. } | OpKind::Cols { .. } | OpKind::Structural { .. } | OpKind::Splice { .. } | OpKind::Sheet(_) => Vec::new(),
             // a barrier op writes cells through the cell plan only for a
             // hyperlink with text and `merge_clearing` (§4.4 "targets")
             OpKind::Barrier { range, call } => {
@@ -349,7 +350,7 @@ pub(crate) fn journal_record(j: &Journal) -> SideRecord {
                     }
                 }
             }
-            Op::Row { .. } | Op::Cols { .. } | Op::Barrier { .. } | Op::Structural { .. } => {}
+            Op::Row { .. } | Op::Cols { .. } | Op::Barrier { .. } | Op::Structural { .. } | Op::Sheet { .. } => {}
         }
     }
     // the cells a barrier op wrote are tracked (snapshotted) when it is
