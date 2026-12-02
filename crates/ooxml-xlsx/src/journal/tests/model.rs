@@ -1,0 +1,186 @@
+//! The test-side naive vector model (ADR-0024 oracle 1, review round 7 M6).
+//!
+//! Oracle 1's predicates align cells **by Base id** across structural ops.
+//! This model is where ids come from on the test side. It deliberately does
+//! not use the Journal's vectors (`journal::ids`, step maps): each (sheet,
+//! axis) is one dense `Vec<u32>` over the whole axis, position -> id, with
+//! `Vec::splice` and `Vec::drain` for the ops. A test that shared the
+//! Journal's vectors would agree with the Journal's own bugs.
+//!
+//! Id encoding: a Base line `p` (0-based) has id `p`; every other id is
+//! `FRESH + n` (a line a structural op inserted, or one scrolled in at the
+//! far end). An id is carried as a `CellIndex { row: row id, col: col id }`,
+//! so a `(sheet, CellIndex)` [`Cell`] of a record is a cell's id.
+//!
+//! The axes are created lazily: an axis no structural op touched is the
+//! identity, so the model costs nothing for a case without structural ops.
+
+use std::collections::BTreeMap;
+
+use super::predicates::Cell;
+use crate::reference::CellIndex;
+use crate::workbook::Workbook;
+
+/// Ids at or above this are not Base lines (a Base row is below 2^20).
+pub(crate) const FRESH: u32 = 1 << 21;
+
+const MAX_ROWS: u32 = 1 << 20;
+const MAX_COLS: u32 = 1 << 14;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Axis {
+    Row,
+    Col,
+}
+
+/// A structural op as the harness names it (the Journal has no `OpKind` for
+/// it until J2a; the sequential side runs it through `Worksheet`'s methods).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct StructOp {
+    pub(crate) sheet: usize,
+    pub(crate) axis: Axis,
+    pub(crate) insert: bool,
+    /// Zero-based line of the first line inserted before / deleted.
+    pub(crate) at: u32,
+    pub(crate) count: u32,
+}
+
+impl StructOp {
+    /// The sequential call (`Err` leaves the workbook as it was).
+    pub(crate) fn apply_seq(&self, wb: &mut Workbook) -> crate::error::Result<()> {
+        let mut ws = wb.worksheet_by_index(self.sheet)?;
+        match (self.axis, self.insert) {
+            (Axis::Row, true) => ws.insert_rows(self.at, self.count),
+            (Axis::Row, false) => ws.delete_rows(self.at, self.count),
+            (Axis::Col, true) => ws.insert_cols(self.at, self.count),
+            (Axis::Col, false) => ws.delete_cols(self.at, self.count),
+        }
+        .map(drop)
+    }
+}
+
+/// Position -> id for every sheet's rows and columns.
+#[derive(Clone, Debug, Default)]
+pub(crate) struct Model {
+    axes: BTreeMap<(usize, bool), Vec<u32>>,
+    next_fresh: u32,
+}
+
+impl Model {
+    pub(crate) fn identity() -> Model {
+        Model::default()
+    }
+
+    /// No structural op has run: every id is its position.
+    pub(crate) fn is_identity(&self) -> bool {
+        self.axes.is_empty()
+    }
+
+    fn limit(axis: Axis) -> u32 {
+        match axis {
+            Axis::Row => MAX_ROWS,
+            Axis::Col => MAX_COLS,
+        }
+    }
+
+    fn fresh(&mut self) -> u32 {
+        let id = FRESH + self.next_fresh;
+        self.next_fresh += 1;
+        id
+    }
+
+    /// Run `op` on the vectors. Call it only for an op the sequential API
+    /// accepted (a refused op changes nothing).
+    pub(crate) fn apply(&mut self, op: &StructOp) {
+        let limit = Model::limit(op.axis) as usize;
+        let key = (op.sheet, op.axis == Axis::Col);
+        let mut v = self
+            .axes
+            .remove(&key)
+            .unwrap_or_else(|| (0..limit as u32).collect());
+        let (at, count) = (op.at as usize, op.count as usize);
+        if op.insert {
+            let fresh: Vec<u32> = (0..count).map(|_| self.fresh()).collect();
+            v.splice(at..at, fresh);
+            v.truncate(limit);
+        } else {
+            let end = (at + count).min(v.len());
+            v.drain(at.min(end)..end);
+            while v.len() < limit {
+                let id = self.fresh();
+                v.push(id);
+            }
+        }
+        self.axes.insert(key, v);
+    }
+
+    fn line(&self, sheet: usize, axis: Axis, pos: u32) -> u32 {
+        self.axes
+            .get(&(sheet, axis == Axis::Col))
+            .and_then(|v| v.get(pos as usize).copied())
+            .unwrap_or(pos)
+    }
+
+    /// The id of the cell at `pos` now.
+    pub(crate) fn id_of(&self, (sheet, pos): Cell) -> Cell {
+        (
+            sheet,
+            CellIndex {
+                row: self.line(sheet, Axis::Row, pos.row),
+                col: self.line(sheet, Axis::Col, pos.col),
+            },
+        )
+    }
+
+    /// The position of a line id now, if it is alive.
+    fn position(&self, sheet: usize, axis: Axis, id: u32) -> Option<u32> {
+        match self.axes.get(&(sheet, axis == Axis::Col)) {
+            Some(v) => v.iter().position(|&x| x == id).map(|p| p as u32),
+            None => (id < Model::limit(axis)).then_some(id),
+        }
+    }
+
+    /// The position of a cell id now, or `None` if one of its lines died.
+    pub(crate) fn pos_of(&self, (sheet, id): Cell) -> Option<Cell> {
+        Some((
+            sheet,
+            CellIndex {
+                row: self.position(sheet, Axis::Row, id.row)?,
+                col: self.position(sheet, Axis::Col, id.col)?,
+            },
+        ))
+    }
+}
+
+/// The id of a Journal `New(n)` line in this encoding: `FRESH + n`. J2b
+/// reconciles it with the model's own counter (the PR's open questions).
+pub(crate) fn new_line_id(n: u64) -> u32 {
+    FRESH + u32::try_from(n).expect("a test-sized id")
+}
+
+/// The probe of oracle 1 (round 9, M1): `base` with only `ops` applied, in
+/// order, on a sequential workbook; the cells each strips (by id) and whether
+/// a call was refused (the probe then stops, and the clause is skipped).
+///
+/// The strips are read by diffing the output around each op, not from C3c's
+/// `Workbook::take_structural_calc()` record, so the probe is independent of
+/// the Journal's own bookkeeping; J2b can cross-check the two.
+pub(crate) fn probe_strips(
+    base: &[u8],
+    ops: &[StructOp],
+) -> (std::collections::BTreeSet<Cell>, bool) {
+    use super::predicates::{Doc, strips};
+    let mut wb = Workbook::from_bytes(base.to_vec()).expect("Base workbook");
+    let mut model = Model::identity();
+    let mut found = std::collections::BTreeSet::new();
+    for op in ops {
+        let before = Doc::of_model(&wb.to_bytes().expect("bytes"), &model);
+        if op.apply_seq(&mut wb).is_err() {
+            return (found, true);
+        }
+        model.apply(op);
+        let after = Doc::of_model(&wb.to_bytes().expect("bytes"), &model);
+        found.extend(strips(&before, &after));
+    }
+    (found, false)
+}

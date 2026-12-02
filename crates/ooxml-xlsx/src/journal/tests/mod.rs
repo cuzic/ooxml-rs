@@ -9,12 +9,14 @@ mod fixed;
 pub(crate) mod fixtures;
 mod keys;
 mod measure;
+mod model;
 mod normalized;
 mod oracle1;
 pub(crate) mod poi;
 mod predicates;
 mod r2;
 mod saved;
+mod by_id;
 pub(crate) mod structural;
 mod view;
 mod allowed;
@@ -26,6 +28,7 @@ use std::mem::discriminant;
 
 use super::ids::{ColId, RowId};
 use super::op::{Api, CellCall, Key, Op, OpInput, OpKind, WriteValue, cell_write, plan_call};
+use model::{Model, StructOp};
 use predicates::{Cell, Doc, SideRecord, Who};
 use super::project::{first_diff, project};
 use super::state::tree;
@@ -168,6 +171,32 @@ pub(crate) struct Pair {
     pub(crate) journal_hook: Option<crate::mutant_hooks::Hook>,
     /// A `SaveMutant` for the Journal that `finish` saves (mutation checks).
     pub(crate) mutant: Option<crate::journal::commit::SaveMutant>,
+    /// The test-side vectors (J2h): position -> id after the structural ops
+    /// the sequential side accepted; the records are keyed by id through it.
+    pub(crate) model: Model,
+    /// The structural ops both sides accepted, each with the number of
+    /// `applied` ops before it (the Journal's log order).
+    pub(crate) struct_log: Vec<(usize, StructOp)>,
+}
+
+/// Does the generator draw structural ops, and does [`Pair`] run them on the
+/// Journal? OFF until J2b: the Journal has no structural op before J2a, and
+/// its Commit does not carry one before J2b. The sequential side, the model,
+/// the records and the probe work with it off (unit tests in `structural.rs`).
+pub(crate) const STRUCTURAL_OPS: bool = false;
+
+// Probe clause skips: cases whose probe refused a structural op are counted
+// (round 9, M1).
+thread_local! {
+    /// `(skipped, total)` of this thread's cases with a structural op: a
+    /// proptest run is one thread, so a run's counts are not another test's.
+    static PROBE_COUNTS: std::cell::Cell<(u32, u32)> = const { std::cell::Cell::new((0, 0)) };
+}
+
+/// The Journal's append of a structural op. J2b fills it in (J2a adds
+/// `OpKind::Structural`); it is reachable only under [`STRUCTURAL_OPS`].
+fn journal_structural(_j: &mut Journal, _op: &StructOp) -> Result<(), JournalError> {
+    unimplemented!("J2b wires the Journal's structural ops into oracle 1")
 }
 
 /// Is the Journal side of oracle 1's save predicates wired (J1a landed)?
@@ -312,13 +341,20 @@ fn barrier_cells(
 /// identity, so a cell's id is its Base position.
 pub(crate) fn journal_record(j: &Journal) -> SideRecord {
     let mut rec = SideRecord::new(Who::Journal);
+    // a Journal line id is a test id: `Base(r)` is the Base's row `r - 1`
+    // (0-based), `New(n)` is `FRESH + n` (J2b reconciles it with the model's)
     let key = |sheet, row, col| {
-        let (RowId::Base(r), ColId::Base(c)) = (row, col) else {
-            panic!("J0 keeps identity vectors")
+        let line_row = match row {
+            RowId::Base(r) => r - 1,
+            RowId::New(n) => model::new_line_id(n),
+        };
+        let line_col = match col {
+            ColId::Base(c) => c - 1,
+            ColId::New(n) => model::new_line_id(n),
         };
         (
             j.sheet_index_of(sheet).expect("a sheet"),
-            CellIndex { row: r - 1, col: c - 1 },
+            CellIndex { row: line_row, col: line_col },
         )
     };
     for l in j.log() {
@@ -376,6 +412,8 @@ impl Pair {
             net_style: BTreeSet::new(),
             journal_hook: None,
             mutant: None,
+            model: Model::identity(),
+            struct_log: Vec::new(),
         }
     }
 
@@ -383,6 +421,10 @@ impl Pair {
     /// the call is accepted).
     pub(crate) fn apply_seq_recorded(&mut self, input: &OpInput) -> Result<(), Error> {
         let (targets, unchanged) = plan_targets(&mut self.seq, input);
+        // positions now; the record is keyed by id (J2h)
+        let ids = |(c, content): &(Cell, bool)| (self.model.id_of(*c), *content);
+        let id_targets: Vec<(Cell, bool)> = targets.iter().map(ids).collect();
+        let id_unchanged: BTreeSet<Cell> = unchanged.iter().map(|c| self.model.id_of(*c)).collect();
         let holds = |wb: &Workbook| -> Vec<bool> {
             targets
                 .iter()
@@ -416,28 +458,30 @@ impl Pair {
                 // only a call that changed the cell's state is a seed: one
                 // that leaves it as it is changes nothing (R1 skips it)
                 self.seq_rec.style_targets.extend(
-                    targets
+                    id_targets
                         .iter()
                         .map(|t| t.0)
-                        .filter(|c| !unchanged.contains(c)),
+                        .filter(|c| !id_unchanged.contains(c)),
                 );
             }
             if style_call {
                 // net: a cell whose style is back at the Base's after this call
                 // is no seed (R2 restores it, §4.4)
                 if sensitive {
-                    self.net_style.extend(targets.iter().map(|t| t.0).filter(|c| !unchanged.contains(c)));
+                    self.net_style.extend(
+                        id_targets.iter().map(|t| t.0).filter(|c| !id_unchanged.contains(c)),
+                    );
                 }
                 for (sheet, at) in targets.iter().map(|t| t.0) {
                     let idx = |wb: &mut Workbook| {
                         wb.worksheet_by_index(sheet).ok().and_then(|w| w.effective_cell_style_index(at.row, at.col).ok()).flatten()
                     };
                     if idx(&mut self.seq) == idx(&mut self.base_wb) {
-                        self.net_style.remove(&(sheet, at));
+                        self.net_style.remove(&self.model.id_of((sheet, at)));
                     }
                 }
             }
-            for (c, content) in targets {
+            for (c, content) in id_targets {
                 self.seq_rec.targets.insert(c);
                 if content {
                     self.seq_rec.content_written.insert(c);
@@ -475,6 +519,93 @@ impl Pair {
             _ => panic!("{input:?}: sequential {rs:?}, Journal {rj:?}"),
         }
         rs
+    }
+
+    /// One structural op: the sequential call, recording by id the cells it
+    /// stripped (white-box, by diffing the output around the call: the
+    /// structural direction's record, round 8, M6), then the model. With
+    /// [`STRUCTURAL_OPS`] on, the Journal runs it too and must refuse
+    /// exactly when the sequential call does.
+    pub(crate) fn step_structural(&mut self, op: StructOp) -> Result<(), Error> {
+        let before_bytes = self.seq.to_bytes().unwrap();
+        let before = Doc::of_model(&before_bytes, &self.model);
+        let _ = self.seq.take_structural_calc();
+        let rs = op.apply_seq(&mut self.seq);
+        match &rs {
+            Ok(()) => {
+                let calc = self.seq.take_structural_calc().expect("an accepted op records");
+                // the record is in coordinates before the op: ids by the old vectors
+                let strips = calc.strips.iter().map(|&c| self.model.id_of(c)).collect();
+                self.model.apply(&op);
+                let after = Doc::of_model(&self.seq.to_bytes().unwrap(), &self.model);
+                self.seq_rec.note_structural(
+                    &before,
+                    &after,
+                    strips,
+                    calc.removes_calc_chain,
+                    calc.needs_full_calc,
+                );
+                self.struct_log.push((self.applied.len(), op));
+            }
+            // Err => byte-identical
+            Err(_) => assert_eq!(
+                self.seq.to_bytes().unwrap(),
+                before_bytes,
+                "{op:?}: a refused structural op changed the workbook"
+            ),
+        }
+        if STRUCTURAL_OPS {
+            let rj = journal_structural(&mut self.j, &op);
+            match (&rs, &rj) {
+                (Ok(()), Ok(())) | (Err(_), Err(_)) => {}
+                _ => panic!("{op:?}: sequential {rs:?}, Journal {rj:?}"),
+            }
+        }
+        rs
+    }
+
+    /// The Journal side's record: its log and changed set, the style seeds,
+    /// the probe, and the sequential side's structural record (round 1, M1).
+    /// The structural direction is "checked by id against the sequential
+    /// reference's own record" on the **Journal's output**, so the sequential
+    /// strips go in here. TODO(J2b): `structural_calc_chain` and
+    /// `structural_full_calc` are "of the side": take them from the Journal's
+    /// own `StructuralCalc` (C3c's `take_structural_calc()`); until then they
+    /// are the sequential side's, which the ADR's conditions make equal.
+    pub(crate) fn journal_side_record(&self, j: &Journal) -> SideRecord {
+        let mut rec = journal_record(j);
+        // Style seeds are net (§4.4, §7.1 R3; J1g): a sensitive style call's
+        // target counts only while its style differs from the Base's; a
+        // write R2 reverted is not a seed, so the Journal may keep the
+        // dependent's Base cache
+        rec.style_targets = self.net_style.clone();
+        rec.structural_ops = !self.struct_log.is_empty();
+        // The sequential op's record lists the cells holding a cache when it
+        // ran; one an earlier write already stripped is missing (round 1, M2:
+        // write A1, revert, insert a row: `OFFSET(A1,2,0)` moves, its Base
+        // `<v>` is stale, and the Journal nets A1 back and may keep it). The
+        // probe starts from the Base, so it adds those cells.
+        rec.structural_strips = self.seq_rec.structural_strips.clone();
+        rec.structural_calc_chain = self.seq_rec.structural_calc_chain;
+        rec.structural_full_calc = self.seq_rec.structural_full_calc;
+        (rec.probe_strips, rec.probe_refused) = self.probe();
+        if !rec.probe_refused {
+            rec.structural_strips.extend(rec.probe_strips.iter().copied());
+        }
+        if rec.structural_ops {
+            PROBE_COUNTS.with(|c| {
+                let (skipped, total) = c.get();
+                c.set((skipped + u32::from(rec.probe_refused), total + 1));
+            });
+        }
+        rec
+    }
+
+    /// The probe (round 9, M1): the Base with only the log's structural
+    /// ops applied in order, and the cells each stripped, by id.
+    pub(crate) fn probe(&self) -> (BTreeSet<Cell>, bool) {
+        let ops: Vec<StructOp> = self.struct_log.iter().map(|(_, o)| *o).collect();
+        model::probe_strips(&self.base, &ops)
     }
 
     /// After an accepted op: the write-back invariant, plus R1's skip
@@ -546,7 +677,9 @@ impl Pair {
         if let Some(d) = first_diff(&a, &b) {
             panic!("P differs at {d}\nops: {:#?}", self.applied);
         }
-        if let Err(e) = predicates::check_side(&self.base, &seq_out, &self.seq_rec) {
+        if let Err(e) =
+            predicates::check_side_in(&self.base, &seq_out, &self.seq_rec, &self.model)
+        {
             panic!("sequential side: {e}\nops: {:#?}", self.applied);
         }
         let mut journal = None;
@@ -556,16 +689,18 @@ impl Pair {
             // on a fresh Journal over the same Base (refusals refuse again).
             let mut j = Journal::open(self.base.clone()).unwrap();
             j.mutant = self.mutant;
-            for input in &self.applied {
+            let mut next = self.struct_log.iter().peekable();
+            for (n, input) in self.applied.iter().enumerate() {
+                while let Some((_, op)) = next.next_if(|(at, _)| *at <= n) {
+                    journal_structural(&mut j, op).expect("accepted => replays");
+                }
                 let _ = j.append(Api::Native, input.clone());
             }
+            for (_, op) in next {
+                journal_structural(&mut j, op).expect("accepted => replays");
+            }
             // the record first: a save empties the log
-            let mut rec = journal_record(&j);
-            // Style seeds are net (§4.4, §7.1 R3; J1g): a sensitive style call's
-            // target counts only while its style differs from the Base's; a
-            // write R2 reverted is not a seed, so the Journal may keep the
-            // dependent's Base cache
-            rec.style_targets = self.net_style.clone();
+            let rec = self.journal_side_record(&j);
             let out = {
                 let _g = self.journal_hook.map(crate::mutant_hooks::Guard::set);
                 journal_save(&mut j)
@@ -574,10 +709,12 @@ impl Pair {
             if let Some(d) = first_diff(&a, &project(&out)) {
                 panic!("P(sequential) != P(Journal save) at {d}\nops: {:#?}", self.applied);
             }
-            if let Err(e) = predicates::check_side(&self.base, &out, &rec) {
+            if let Err(e) = predicates::check_side_in(&self.base, &out, &rec, &self.model) {
                 panic!("Journal side: {e}\nops: {:#?}", self.applied);
             }
-            if let Err(e) = predicates::p_strip_subset(&self.base, &out, &seq_out) {
+            if let Err(e) =
+                predicates::p_strip_subset_in(&self.base, &out, &seq_out, &self.model)
+            {
                 panic!("{e}\nops: {:#?}", self.applied);
             }
             // the sequential flag is sticky per call: it is set whenever the
@@ -607,4 +744,14 @@ pub(crate) fn run(base: &[u8], ops: impl IntoIterator<Item = OpInput>) -> Pair {
     }
     p.finish();
     p
+}
+
+/// `(skipped, total)` probe counts of this thread's cases with a structural op
+/// (round 1 m1; round 2 m2). Panics when more than half of at least 20 cases
+/// skipped the clause: it would be mostly off. A generated run calls it after
+/// each case.
+pub(crate) fn probe_report() -> (u32, u32) {
+    let (skipped, total) = PROBE_COUNTS.with(std::cell::Cell::get);
+    assert!(total < 20 || skipped * 2 <= total, "the probe clause is skipped in {skipped} of {total} cases");
+    (skipped, total)
 }
