@@ -55,7 +55,8 @@ round 1 の M1・m1・m2・m3・n1 は、修正コミット ceb2e559 でどれ�
 ## 確認して問題が無かったこと
 - ADR-0017 の Test oracle 1 の chart sheet 行と P5e-2 の注記が、M1 の決定（`add_sheet` と同じ除去）に書き換わっている。
 - CI は a054c2ef で全 9 ジョブ緑（CI 46891387815、LibreOffice 46891387814）。
-- 他の open PR（#196, #230, #252, #256, #257, #258）は `sheet_ops/app_xml.rs`、`tools/lo-check/`、`manual_check.rs` のケース番号に触れていない。
+- 他の open PR（#196, #230, #252, #256, #257, #258）は `sheet_ops/` に触れていない。#258 は `tools/lo-check/expected.json` に
+  pptx のエントリ（`"text": []`、`pages` なし）を足すだけで、xlsx のキーやケース番号、`check.py` とはぶつからない。
 
 ## 判定
 converged: yes（Blocker 0 / Major 0 / Minor 0 / nit 2）
