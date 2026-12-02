@@ -556,13 +556,14 @@ fn main() -> std::result::Result<(), Box<dyn std::error::Error>> {
         ),
         (
             "48-p5e1-chart-scatter.xlsx",
-            "a scatter chart titled ‘Scatter’ over the numeric D column",
+            "a scatter chart titled ‘Scatter’ with circle markers over the numeric D column",
             Box::new(|| {
                 Chart::new(ChartType::Scatter)
                     .series(
                         Series::values("Sheet1!$B$2:$B$4")
                             .categories("Sheet1!$D$2:$D$4")
-                            .name("Sheet1!$B$1"),
+                            .name("Sheet1!$B$1")
+                            .marker(ChartMarker::Circle),
                     )
                     .title("Scatter")
                     .x_axis_title("Input")
