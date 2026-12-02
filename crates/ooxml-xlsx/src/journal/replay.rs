@@ -118,6 +118,7 @@ impl Journal {
                     count: step.count,
                 },
             },
+            Op::Splice { sheet, steps } => self.splice_input(sheet_of(*sheet)?, *sheet, steps)?,
             Op::Barrier {
                 sheet,
                 range,
@@ -238,8 +239,19 @@ impl Journal {
         for i in 0..n {
             let logged = self.log[i].clone();
             let input = self.input_of(&logged.op).map_err(as_error)?;
+            let splice_runs: Vec<super::ids::Run>;
             let fresh: Option<&[super::ids::Run]> = match &logged.op {
                 Op::Structural { fresh, .. } => Some(fresh),
+                Op::Splice { steps, .. } => {
+                    splice_runs = steps
+                        .iter()
+                        .filter_map(|s| match s {
+                            super::op::SpliceStep::Structural { fresh, .. } => Some(*fresh),
+                            super::op::SpliceStep::Write { .. } => None,
+                        })
+                        .collect();
+                    Some(&splice_runs)
+                }
                 _ => None,
             };
             debug_assert_eq!(self.epoch, logged.born, "a replayed op is born in its epoch");

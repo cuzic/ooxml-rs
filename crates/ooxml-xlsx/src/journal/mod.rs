@@ -20,6 +20,7 @@ pub(crate) mod op;
 mod normalized;
 mod replay;
 pub(crate) mod state;
+mod splice;
 mod structural;
 mod view;
 
@@ -212,6 +213,9 @@ pub(crate) struct Journal {
     /// Hand mutants of the structural ops (`tests/structural.rs`).
     #[cfg(test)]
     structural_mutant: Option<tests::structural::StructuralMutant>,
+    /// Hand mutants of splice and echo ends (`tests/splice.rs`).
+    #[cfg(test)]
+    splice_mutant: Option<tests::splice::SpliceMutant>,
 }
 
 /// R2's restores by kind of the snapshot's content (test coverage only).
@@ -326,6 +330,8 @@ impl Journal {
             norm_mutant: None,
             #[cfg(test)]
             structural_mutant: None,
+            #[cfg(test)]
+            splice_mutant: None,
         })
     }
 
@@ -537,6 +543,7 @@ impl Journal {
         match &input.kind {
             OpKind::Barrier { range, call } => self.accept_barrier(input, range.as_deref(), call, seq),
             OpKind::Structural { .. } => self.accept_structural(input, seq, fresh),
+            OpKind::Splice { .. } => self.accept_splice(input, seq, fresh),
             // row/column properties target no cell (§4.4) and R1 never
             // skips them: no plan, the sequential call directly, as before C1
             OpKind::Row { .. } | OpKind::Cols { .. } => {
@@ -898,7 +905,7 @@ impl Journal {
             }
             // a barrier op's key is its seq, pushed by `accept_barrier`; a
             // structural op's, by `accept_structural`
-            Op::Barrier { .. } | Op::Structural { .. } => {}
+            Op::Barrier { .. } | Op::Structural { .. } | Op::Splice { .. } => {}
             Op::Row { sheet, id, call } => out.push(Key::Row {
                 sheet: *sheet,
                 id: *id,
@@ -1359,8 +1366,8 @@ impl Journal {
         }
         let sheet = self.sheets[input.sheet];
         Ok(match &input.kind {
-            OpKind::Structural { .. } => {
-                unreachable!("a structural op is logged by `accept_structural`")
+            OpKind::Structural { .. } | OpKind::Splice { .. } => {
+                unreachable!("a structural op or splice is logged by its own accept")
             }
             OpKind::Barrier { range, call } => Op::Barrier {
                 sheet: Some(sheet),

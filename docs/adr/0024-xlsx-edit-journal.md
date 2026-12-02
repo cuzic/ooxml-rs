@@ -720,6 +720,39 @@ moved revision 7's §4.2 `start`, §4.4, §7, §7.1, §7.2 and the Commit-time p
   must count a structural op, and the hook in `accept_structural` reads
   `take_structural_calc()` before the vectors move), echo ends by id death and by a
   rewritten session formula (J2d), sheet ops (J2c), splice (J2d).
+- **J2d: splice, echo ends, oracle 11 across epochs.** (a) *Splice* is
+  `OpKind::Splice { axis, at, delete, values }` (`values[i]`: the new line `i`'s
+  `(index on the other axis, value)` pairs, values only: no styles or heights),
+  logged as one `Op::Splice { sheet, steps }` under one `seq`; the steps are
+  `Structural { step, fresh }` (delete, then insert, each as `accept_structural`
+  runs it: one epoch each, so a splice of both bumps the epoch twice and is
+  `born` before both) and `Write { cells, applied }` (one `write_cells` by id,
+  through the ordinary accept and R2). A call with `delete = 0` and no values is
+  logged with no steps. Replay runs the structural steps with their logged `fresh`
+  runs and re-derives the writes' input from the log (`splice_input`). The
+  sequential reference (`apply_seq`) is the same three calls. (b) *Atomicity:* a
+  refusal of the first sub-step changes nothing; one of a later sub-step undoes
+  the call by `recover` (replay from the commit-mark maps), then returns the
+  refusal as `Op`; log, key index, `seq`, vectors, tombstones, echo ends,
+  snapshots and shadow are as before, the id counter has only grown. (c) *Echo
+  ends* (§6.1) are stored as the ending op's `seq` and rebuilt by replay: by id
+  death (every key whose row, column or sheet-line id is in a dead run of the
+  step: cell, row and column keys) and by a structural op after which the
+  shadow's text of a session formula (a live `Content` echo from `set_formula`,
+  `set_dynamic_formula`, a `*_with_format` formula, a `write_cells` or splice
+  formula) differs from its text just before the step; a formula whose
+  delete step and insert step cancel in one splice is ended by the first step.
+  The ends are computed in `accept_structural`, so every structural step (and
+  J2c's sheet ops, which must call the same two hooks) ends them. `generation`
+  needs no extra bump: every append and every replay already bumps it, and an
+  end changes no calc input. (d) *Oracle 11 across epochs* (`tests/splice.rs`):
+  noise is a block of two keyed ops on a Base constant cell, named by its Base
+  ids, that F never writes and whose id survives F; F has row and column
+  inserts and deletes and splices. A block whose change and write-back are in one
+  epoch is byte-identical; a block that spans a structural op is P-equal (and
+  byte-equal in 80 of 159 such cases in the 400-case run: 241 byte-asserted,
+  159 P-only). Oracle 1's predicates by id are J2h's, the strips a structural
+  op records are J2b's; this harness compares P, which excludes caches.
 - **J1 acceptance (J1g).** (a) *Runs* (release, `OOXML_J1_CASES=20000`,
   `#[ignore]`d, by hand): oracle 11 (history independence, all four variants,
   with oracle 4 and part-writing barrier ops in F) 20,000 cases in 155 s;

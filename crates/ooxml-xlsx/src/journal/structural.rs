@@ -48,6 +48,8 @@ impl Journal {
         // read-only, before the shadow moves the cells: did a dying cell's
         // formula-ness differ from the Base's (R3's calcChain test)?
         let dying_fx = self.dying_formula_changed(input.sheet, &step).map_err(internal)?;
+        // the session formulas' texts, to see which this op rewrites (§6.1)
+        let formula_before = self.formula_echo_texts().map_err(internal)?;
         // validation and application: the sequential call
         if let Err(e) = super::op::apply_seq(&mut self.shadow, input) {
             if self.shadow.check_poisoned().is_err() {
@@ -89,11 +91,19 @@ impl Journal {
                 }
             }
         }
+        // §6.1: an echo ends by its id's death and by this op rewriting the
+        // shadow's text of its session formula (stored as this op's seq)
+        self.end_dead_echoes(sheet, axis, &dead, seq);
+        self.end_rewritten_echoes(&formula_before, seq).map_err(internal)?;
         self.dead.extend(dead.into_iter().map(|r| (sheet, axis, r)));
         self.dead_fx_changed |= dying_fx;
         self.close_epoch(sheet);
         self.epoch = Epoch(self.epoch.0 + 1);
-        self.keys.entry(Key::Barrier(seq)).or_default().push(seq);
+        // (a splice's two steps share one `seq` and one key)
+        let own = self.keys.entry(Key::Barrier(seq)).or_default();
+        if own.last() != Some(&seq) {
+            own.push(seq);
+        }
         Ok(Accepted {
             op: Op::Structural {
                 sheet,
