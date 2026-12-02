@@ -123,25 +123,47 @@ impl Journal {
     /// differ.
     pub(crate) fn calc_inputs(&mut self) -> Result<CalcInputs> {
         let mut out = CalcInputs::default();
-        let keys: Vec<CellKey> = self.tracked.keys().copied().collect();
+        let mut keys: Vec<CellKey> = self.tracked.keys().copied().collect();
+        keys.extend(self.carried.keys().filter(|k| !self.tracked.contains_key(k)));
         for k in keys {
             let Some((sheet, at)) = self.cell_index(&k) else {
                 continue;
             };
-            let t = &self.tracked[&k];
-            let (content_seq, style_seq, differs) =
-                (t.content_seq, t.style_seqs.last().copied(), t.differs);
-            if let Some(q) = content_seq {
+            let (content_seq, style_seq, differs, base_p_formula) = match self.tracked.get(&k) {
+                Some(t) => (
+                    t.content_seq,
+                    t.style_seqs.last().copied(),
+                    t.differs,
+                    Some(t.base_p.is_formula()),
+                ),
+                None => (None, None, false, None),
+            };
+            // §4.4: a carried content mark is a content change; R3 starts its
+            // strip set at the content-changed cells
+            let carried = self.carried.get(&k).copied();
+            let content_seq = content_seq.or(carried.and_then(|c| c.content_seq));
+            let base_formula = carried.map(|c| c.base_formula).or(base_p_formula);
+            if let (Some(q), Some(base_formula)) = (content_seq, base_formula) {
                 out.seeds.push((sheet, at));
                 out.written.push((sheet, at, q));
                 let snap = self.shadow.snapshot_cell(sheet, at)?;
                 let cur = state_of(&mut self.shadow, sheet, at, snap.node())?;
                 let cur_p = p_content(&self.shadow, sheet, at, &cur);
-                if cur_p.is_formula() != self.tracked[&k].base_p.is_formula() {
+                if cur_p.is_formula() != base_formula {
                     out.formula_set_changed = true;
                 }
             }
-            if differs && let Some(q) = style_seq {
+            if let Some(c) = carried {
+                // a cell with a carried mark: the net rule against the Base's
+                // style (J1g), the seq from this epoch or the carried one
+                if let Some(q) = style_seq.filter(|_| differs).or(c.style_seq) {
+                    let snap = self.shadow.snapshot_cell(sheet, at)?;
+                    let cur = state_of(&mut self.shadow, sheet, at, snap.node())?;
+                    if cur.s != c.base_s {
+                        out.style_seeds.push((sheet, at, q));
+                    }
+                }
+            } else if differs && let Some(q) = style_seq {
                 out.style_seeds.push((sheet, at, q));
             }
             #[cfg(test)]
@@ -154,6 +176,9 @@ impl Journal {
                 out.cached.push((sheet, at));
             }
         }
+        // a dead id's formula change is still a formula-set change
+        // (`adr_dead_mark_drops_fx`)
+        out.formula_set_changed |= self.dead_fx_changed;
         #[cfg(test)]
         let mutated = self.is_mutant(SaveMutant::R3SubtractChanged);
         #[cfg(not(test))]
@@ -170,6 +195,17 @@ impl Journal {
         let mut by: BTreeMap<usize, Vec<CellIndex>> = BTreeMap::new();
         for (k, t) in &self.tracked {
             if (t.differs || all_tracked)
+                && let Some((sheet, at)) = self.cell_index(k)
+            {
+                by.entry(sheet).or_default().push(at);
+            }
+        }
+        // a carried mark keeps the cell in the changed set, and its row in
+        // `dimension` (§4.4, §7.2 step 4)
+        for k in self.carried.keys() {
+            // a tracked cell that differs is listed above; a restored one
+            // (R2 in a later epoch) is in the set by its mark alone
+            if !self.tracked.get(k).is_some_and(|t| t.differs || all_tracked)
                 && let Some((sheet, at)) = self.cell_index(k)
             {
                 by.entry(sheet).or_default().push(at);
@@ -254,8 +290,9 @@ impl Journal {
         // written, so nothing is stripped and no flag is set. (`finish_calc`
         // would still strip every `Everything` formula, volatile ones among
         // them, which no write justifies: a row-property op alone stripped
-        // 195 caches of a POI workbook; J1b, oracle 1.) J2's structural
-        // records will need their own condition here.
+        // 195 caches of a POI workbook; J1b, oracle 1.) J2b: a log with a
+        // structural op needs its record (strips, calcChain, `fullCalcOnLoad`)
+        // in this condition; J2a records none (marked hook).
         let nothing_written =
             inputs.seeds.is_empty() && inputs.style_seeds.is_empty() && !inputs.formula_set_changed;
         if !skip_r3 && !nothing_written {
@@ -354,6 +391,17 @@ impl Journal {
         self.echo_ends.clear();
         self.raw_input.clear();
         self.tracked.clear();
+        // a save clears every mark and starts epoch 0 (§10.1); ids keep their
+        // names, so the vectors stay, and are the maps a replay starts from
+        self.carried.clear();
+        self.dead_fx_changed = false;
+        self.epoch = super::ids::Epoch(0);
+        self.mark_maps = super::MapMark {
+            sheets: self.sheets.clone(),
+            rows: self.rows.clone(),
+            cols: self.cols.clone(),
+            dead: self.dead.clone(),
+        };
         #[cfg(test)]
         self.skipped.clear();
         self.commit_mark = self.next_seq - 1;

@@ -29,9 +29,42 @@ pub(crate) enum ColId {
     New(u64),
 }
 
-/// The structural epoch of a Base; always `Epoch(0)` in J0.
+/// The structural epoch (§4.4): one counter for the whole workbook, bumped by
+/// every structural op, back to `Epoch(0)` at a save (the Base is epoch 0).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub(crate) struct Epoch(pub(crate) u32);
+
+/// The axis of a row or column step.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub(crate) enum Axis {
+    Row,
+    Col,
+}
+
+/// Insert or delete.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub(crate) enum StepKind {
+    Insert,
+    Delete,
+}
+
+/// A structural op's step map (§5.3): axis, kind, 0-based `at`, `count`. It
+/// updates the id vectors only; it is never applied to formula text.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub(crate) struct StepMap {
+    pub(crate) axis: Axis,
+    pub(crate) kind: StepKind,
+    pub(crate) at: u32,
+    pub(crate) count: u32,
+}
+
+/// An id the Journal refused to resolve (§5.5 `StaleHandle`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum HandleId {
+    Sheet(SheetId),
+    Row(RowId),
+    Col(ColId),
+}
 
 /// Mints ids: monotone, one per Journal, never reset.
 #[derive(Clone, Debug, Default)]
@@ -93,9 +126,27 @@ pub(crate) enum Run {
 }
 
 impl Run {
-    fn len(self) -> u32 {
+    /// A run of `len` fresh ids drawn from the counter.
+    pub(crate) fn fresh(ids: &mut IdCounter, len: u32) -> Run {
+        Run::New {
+            first: ids.take(u64::from(len)),
+            len,
+        }
+    }
+
+    pub(crate) fn len(self) -> u32 {
         match self {
             Run::Base { len, .. } | Run::New { len, .. } => len,
+        }
+    }
+
+    /// Is `id` one of the run's ids?
+    pub(crate) fn has<I: AxisId>(self, id: I) -> bool {
+        match self {
+            Run::Base { first, len } => id.as_base().is_some_and(|n| (first..first + len).contains(&n)),
+            Run::New { first, len } => id
+                .as_new()
+                .is_some_and(|n| (first..first + u64::from(len)).contains(&n)),
         }
     }
 
@@ -243,33 +294,53 @@ impl<I: AxisId> AxisVec<I> {
     /// Inserts `n` new ids at `at`; the last `n` ids are pushed off the end
     /// and returned (they die).
     pub(crate) fn insert(&mut self, at: u32, n: u32, ids: &mut IdCounter) -> Vec<Run> {
+        if n == 0 {
+            return Vec::new();
+        }
+        self.insert_run(at, Run::fresh(ids, n))
+    }
+
+    /// [`AxisVec::insert`] with the new ids given (a replay reuses the ids
+    /// the op drew when it first ran, §3.2).
+    pub(crate) fn insert_run(&mut self, at: u32, fresh: Run) -> Vec<Run> {
+        let n = fresh.len();
         if !self.ok(at, n) || n == 0 {
             return Vec::new();
         }
-        self.splice_in(
-            at,
-            Run::New {
-                first: ids.take(u64::from(n)),
-                len: n,
-            },
-        );
+        self.splice_in(at, fresh);
         self.cut_out(self.len - n, n)
     }
 
     /// Kills the ids at `[at, at + n)` and appends `n` new ids at the end.
     pub(crate) fn delete(&mut self, at: u32, n: u32, ids: &mut IdCounter) -> Vec<Run> {
+        if n == 0 {
+            return Vec::new();
+        }
+        self.delete_run(at, Run::fresh(ids, n))
+    }
+
+    /// [`AxisVec::delete`] with the new ids given.
+    pub(crate) fn delete_run(&mut self, at: u32, fresh: Run) -> Vec<Run> {
+        let n = fresh.len();
         if !self.ok(at, n) || n == 0 {
             return Vec::new();
         }
         let dead = self.cut_out(at, n);
-        self.splice_in(
-            self.len,
-            Run::New {
-                first: ids.take(u64::from(n)),
-                len: n,
-            },
-        );
+        self.splice_in(self.len, fresh);
         dead
+    }
+
+    /// The ids of the positions `[at, at + n)`, as runs.
+    pub(crate) fn runs_in(&self, at: u32, n: u32) -> Vec<Run> {
+        let mut out = Vec::new();
+        for (r, &start) in self.runs.iter().zip(&self.starts) {
+            let end = start + r.len();
+            let (lo, hi) = (start.max(at), end.min(at + n));
+            if lo < hi {
+                out.push(r.split(lo - start).1.split(hi - lo).0);
+            }
+        }
+        out
     }
 }
 
