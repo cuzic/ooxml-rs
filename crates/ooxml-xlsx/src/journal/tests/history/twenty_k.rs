@@ -18,7 +18,7 @@ proptest! {
     }
 }
 
-/// Open question (J1e-1): the shrunk case of a 20,000-case difference. F
+/// J1e-1 (fixed by PR #217, canonical attribute order): the shrunk case of a 20,000-case difference. F
 /// bolds nothing and writes a fill (E1) and two dates (F4, E1); L adds a
 /// style round trip on F4 (a red fill, then back), which creates the
 /// `xf` {numFmt 14, red fill} first, with `applyNumberFormat applyFill` in
@@ -26,7 +26,6 @@ proptest! {
 /// content, while F alone creates it as `applyFill applyNumberFormat`. The
 /// parts are equal in P and differ in the attribute order of one `xf`.
 #[test]
-#[ignore = "open question J1e-1: an xf's attribute order depends on which op created it first"]
 fn xf_attribute_order_does_not_depend_on_history() {
     let case = Case {
         fx: Fx::Group,
@@ -41,13 +40,12 @@ fn xf_attribute_order_does_not_depend_on_history() {
     check_case(&case, None).unwrap_or_else(|e| panic!("{e}"));
 }
 
-/// Open question (J1e-2): `D2` (a shared master) is written with a number,
+/// J1e-2 (fixed by PR #217): `D2` (a shared master) is written with a number,
 /// then a string, then `set_font`; L adds a style round trip on `D2` after
 /// the first write. The cell's attributes come out `s="1" t="s"` in L and
 /// `t="s" s="1"` in F: the order in which `s` and `t` are set follows the
 /// history. Equal in P.
 #[test]
-#[ignore = "open question J1e-2: a cell's s/t attribute order depends on history"]
 fn cell_attribute_order_does_not_depend_on_history() {
     let case = Case {
         fx: Fx::Group,
@@ -85,4 +83,67 @@ fn a_cell_the_base_lacks_is_not_restored_to_missing() {
             run_plan(&p, None).unwrap_or_else(|e| panic!("{a1} {ops:?}: {e}"));
         }
     }
+}
+
+/// J1g (20,000-case run of oracle 11): a generator bug, fixed. Variant 4's
+/// noise (excluded cells, compared in P only) ran after F's hyperlink with
+/// text had written the anchor `E2` (a shared member of `C2:E3`); the "write
+/// back" of the Base formula then changed the cell, so F and L differed in P.
+/// Noise on a cell F writes now goes before F's first op there, as in variant 2.
+#[test]
+fn noise_on_a_shared_member_before_a_hyperlink_text_anchor() {
+    let case = Case {
+        fx: Fx::Group,
+        variant: 4,
+        f: vec![
+            FOp::Single { pos: 0, call: FCall::Num(0), rt: None },
+            FOp::Barrier(27, 89, 84),
+        ],
+        noise: vec![NoiseG { cell: 210, block: 0, a: 0, slot: 53 }],
+    };
+    check_case(&case, None).unwrap_or_else(|e| panic!("{e}"));
+}
+
+/// J1g (20,000-case run of oracle 11, `cc 2a8ba8ae...`): variant 4's noise
+/// writes the Base text back on `C2`, a shared member, which splits the group;
+/// F's `merge_clearing("C1:C2")` is then refused in L and accepted in F. The
+/// sequential API refuses by group storage, so the two histories are not
+/// comparable and the case is skipped, not failed.
+#[test]
+fn variant_4_cases_with_different_refusals_are_skipped() {
+    let case = Case {
+        fx: Fx::Group,
+        variant: 4,
+        f: vec![
+            FOp::Single { pos: 0, call: FCall::Num(0), rt: None },
+            FOp::Single { pos: 0, call: FCall::Num(0), rt: None },
+            FOp::Barrier(25, 172, 0),
+        ],
+        noise: vec![NoiseG { cell: 153, block: 0, a: 0, slot: 12 }],
+    };
+    check_case(&case, None).unwrap_or_else(|e| panic!("{e}"));
+}
+
+/// J1g (20,000-case run of oracle 11, `cc 33695a7a...`): oracle 4 on F alone
+/// (no noise). F writes `C2` (a shared member), then the master `D2` (the
+/// group hands off to `E2`), then a hyperlink with text on `E2` (it hands off
+/// again, to `C3`). A barrier op's targets were its named cells only, so the
+/// new master `C3` was rewritten outside the changed set. Fixed: a targeted
+/// master's whole group is a target (`Journal::barrier_targets`).
+#[test]
+fn a_barrier_write_over_a_hand_off_master_tracks_the_new_master() {
+    let case = Case {
+        fx: Fx::Group,
+        variant: 1,
+        f: vec![
+            FOp::Write(vec![(219, WLit::Num(0))]),
+            FOp::Single { pos: 199, call: FCall::Num(0), rt: None },
+            FOp::Barrier(27, 17, 104),
+        ],
+        noise: vec![],
+    };
+    check_case(&case, None).unwrap_or_else(|e| panic!("{e}"));
+    // and the mutant that names no group member is caught by it
+    let r = std::panic::catch_unwind(|| check_case(&case, Some(SaveMutant::NoHandOffTargets)));
+    assert!(r.map_or(true, |r| r.is_err()), "NoHandOffTargets survives");
 }

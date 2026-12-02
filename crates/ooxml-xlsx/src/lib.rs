@@ -80,6 +80,8 @@ mod charts;
 pub use charts::{Chart, ChartMarker, ChartType, DataLabels, LegendPosition, Series, Stacking};
 mod index;
 mod journal;
+#[cfg(test)]
+mod mutant_hooks;
 mod layout;
 pub mod xlsb;
 mod locations;

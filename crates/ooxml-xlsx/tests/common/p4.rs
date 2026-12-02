@@ -35,6 +35,11 @@ pub enum Part {
     /// This part, by name (`xl/sharedStrings.xml`, `xl/styles.xml`). Its
     /// path `""` is the root element.
     Named(&'static str),
+    /// Every part whose name starts with this prefix, by name: such a part
+    /// may appear, change and disappear whole (a note's comments and VML
+    /// parts, a drawing, a table part; ADR-0024 oracle 4). Its content is
+    /// judged by the other oracles, not here.
+    Prefix(&'static str),
 }
 
 /// What may change at a path.
@@ -69,6 +74,8 @@ pub enum Kind {
 pub enum Val {
     /// This exact text.
     Is(&'static str),
+    /// Text that starts with this.
+    StartsWith(&'static str),
     /// The edited sheet's position in `<sheets>` (a `localSheetId`).
     ThisSheet,
 }
@@ -126,6 +133,7 @@ fn selected<'n>(root: &'n RawNode, r: &Allowed, this_sheet: Option<&str>) -> Vec
                 let got = n.attr(ooxml_core::QName::new("", a));
                 match v {
                     Val::Is(t) => got == Some(*t),
+                    Val::StartsWith(t) => got.is_some_and(|g| g.starts_with(*t)),
                     Val::ThisSheet => got.is_some() && got == this_sheet,
                 }
             })
@@ -471,8 +479,9 @@ pub fn check(input: &[u8], output: &[u8], sheet_part: &str, rows: &[Allowed], ce
     let names_out: Vec<String> = entries(output).into_iter().map(|e| e.0).collect();
     let calc_removal = rows.iter().any(|r| r.part == Part::CalcChainRemoval);
     let other_cells = rows.iter().any(|r| r.part == Part::OtherSheetCells);
+    let prefixed = |n: &str| rows.iter().any(|r| matches!(r.part, Part::Prefix(p) if n.starts_with(p)));
     for n in &names_in {
-        if !names_out.contains(n) && !(calc_removal && n.ends_with("calcChain.xml")) {
+        if !names_out.contains(n) && !(calc_removal && n.ends_with("calcChain.xml")) && !prefixed(n) {
             return Err(format!("part {n} disappeared"));
         }
     }
@@ -482,11 +491,14 @@ pub fn check(input: &[u8], output: &[u8], sheet_part: &str, rows: &[Allowed], ce
     };
     let rels_may_appear = rows.iter().any(|r| r.part == Part::SheetRels && matches!(r.kind, Kind::Create));
     for n in &names_out {
-        if !names_in.contains(n) && !(rels_may_appear && n.eq_ignore_ascii_case(&rels_part)) {
+        if !names_in.contains(n) && !(rels_may_appear && n.eq_ignore_ascii_case(&rels_part)) && !prefixed(n) {
             return Err(format!("part {n} appeared"));
         }
     }
     for n in &names_out {
+        if prefixed(n) {
+            continue;
+        }
         let b = part(output, n);
         let a = if names_in.contains(n) {
             part(input, n)
@@ -519,6 +531,7 @@ pub fn check(input: &[u8], output: &[u8], sheet_part: &str, rows: &[Allowed], ce
                 Part::CalcChainRemoval => false,
                 Part::AnySheet => n.starts_with("xl/worksheets/") && !n.contains("/_rels/"),
                 Part::Named(p) => n == p,
+                Part::Prefix(_) => false,
             })
             .collect();
         // a created sheet .rels part may be registered by core's content-type
@@ -536,9 +549,13 @@ pub fn check(input: &[u8], output: &[u8], sheet_part: &str, rows: &[Allowed], ce
                     .join("<")
             };
             if strip(&drop_indentation(&String::from_utf8_lossy(&a))) != strip(&drop_indentation(&String::from_utf8_lossy(&b))) {
-                return Err(format!("{n}: more than the calcChain or sheet .rels entries changed"));
+                // more than the calcChain / sheet .rels entries: only a row naming this part can allow it
+                if rows_here.is_empty() {
+                    return Err(format!("{n}: more than the calcChain or sheet .rels entries changed"));
+                }
+            } else {
+                continue;
             }
-            continue;
         }
         if rows_here.is_empty() && !(other_cells && n.starts_with("xl/worksheets/")) {
             return Err(format!("part {n} changed, and no row allows it"));

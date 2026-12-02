@@ -4,6 +4,7 @@
 pub(crate) mod barrier;
 mod barrier2;
 mod commit;
+mod ledger;
 mod fixed;
 pub(crate) mod fixtures;
 mod keys;
@@ -166,6 +167,12 @@ pub(crate) struct Pair {
     pub(crate) base: Vec<u8>,
     /// What the sequential side did: the cells its calls' plans targeted.
     pub(crate) seq_rec: SideRecord,
+    /// The Base, to compare styles against (net style seeds, J1g).
+    base_wb: Workbook,
+    /// Cells a sensitive style call targeted whose style is not back at the Base's.
+    net_style: BTreeSet<Cell>,
+    /// A workbook-layer mutant switched on around the Journal's save only.
+    pub(crate) journal_hook: Option<crate::mutant_hooks::Hook>,
     /// A `SaveMutant` for the Journal that `finish` saves (mutation checks).
     pub(crate) mutant: Option<crate::journal::commit::SaveMutant>,
 }
@@ -361,6 +368,9 @@ impl Pair {
             applied: Vec::new(),
             base: base.to_vec(),
             seq_rec: SideRecord::new(Who::Sequential),
+            base_wb: Workbook::from_bytes(base.to_vec()).unwrap(),
+            net_style: BTreeSet::new(),
+            journal_hook: None,
             mutant: None,
         }
     }
@@ -407,6 +417,21 @@ impl Pair {
                         .map(|t| t.0)
                         .filter(|c| !unchanged.contains(c)),
                 );
+            }
+            if style_call {
+                // net: a cell whose style is back at the Base's after this call
+                // is no seed (R2 restores it, §4.4)
+                if sensitive {
+                    self.net_style.extend(targets.iter().map(|t| t.0).filter(|c| !unchanged.contains(c)));
+                }
+                for (sheet, at) in targets.iter().map(|t| t.0) {
+                    let idx = |wb: &mut Workbook| {
+                        wb.worksheet_by_index(sheet).ok().and_then(|w| w.effective_cell_style_index(at.row, at.col).ok()).flatten()
+                    };
+                    if idx(&mut self.seq) == idx(&mut self.base_wb) {
+                        self.net_style.remove(&(sheet, at));
+                    }
+                }
             }
             for (c, content) in targets {
                 self.seq_rec.targets.insert(c);
@@ -494,6 +519,20 @@ impl Pair {
         }
     }
 
+    /// [`Pair::finish`], then the Journal under test itself saves (J1g, PR 206
+    /// m4): a Journal that went through injected faults and the recoveries
+    /// that followed saves exactly what a fresh replay of the accepted ops
+    /// saves, so it meets every predicate that replay met. The Journal is
+    /// reset by the save.
+    pub(crate) fn finish_live(&mut self) -> Outputs {
+        let outs = self.finish();
+        let live = journal_save(&mut self.j);
+        if Some(&live) != outs.journal.as_ref() {
+            panic!("the live Journal's save differs from a fresh replay of the accepted ops\nops: {:#?}", self.applied);
+        }
+        outs
+    }
+
     /// P(sequential) == P(shadow), then oracle 1's validity predicates (iv)
     /// on each side's save against the Base.
     pub(crate) fn finish(&mut self) -> Outputs {
@@ -518,10 +557,15 @@ impl Pair {
             }
             // the record first: a save empties the log
             let mut rec = journal_record(&j);
-            // the same ops found the same workbook state: a style call is a
-            // seed on the Journal side when it was on the sequential side
-            rec.style_targets = self.seq_rec.style_targets.clone();
-            let out = journal_save(&mut j);
+            // Style seeds are net (§4.4, §7.1 R3; J1g): a sensitive style call's
+            // target counts only while its style differs from the Base's; a
+            // write R2 reverted is not a seed, so the Journal may keep the
+            // dependent's Base cache
+            rec.style_targets = self.net_style.clone();
+            let out = {
+                let _g = self.journal_hook.map(crate::mutant_hooks::Guard::set);
+                journal_save(&mut j)
+            };
             // (iii): the two outputs have equal projections
             if let Some(d) = first_diff(&a, &project(&out)) {
                 panic!("P(sequential) != P(Journal save) at {d}\nops: {:#?}", self.applied);

@@ -427,7 +427,11 @@ fn plan(doc: &XmlDocument, path: &[usize; 3]) -> Option<Plan> {
         return None;
     }
     let cur_s = cell.attr(sml::Cell::ATTR_S);
-    let s = if is_xf0(cur_s) {
+    #[cfg(test)]
+    let keeps_s0 = crate::mutant_hooks::on(crate::mutant_hooks::Hook::C7KeepsS0);
+    #[cfg(not(test))]
+    let keeps_s0 = false;
+    let s = if is_xf0(cur_s) && !keeps_s0 {
         (base_has_s(doc, cell) == Some(true)).then(|| "0".to_owned())
     } else {
         cur_s.map(str::to_owned)
