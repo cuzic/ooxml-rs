@@ -886,3 +886,52 @@ fn workbook_batch_temporal_calls_match_the_sequential_oracle() {
     p.j.settle().unwrap();
     assert!(p.j.shadow().to_bytes().unwrap() == expected);
 }
+
+/// J2h-1 (PR #263's open question): a style write on a volatile cached
+/// formula, `B5 = OFFSET(A1,2,0)`, with no content seed in the session. R3
+/// walks each style seed minus its own cell (§7.1, C3a contract fix), so the
+/// Journal keeps `B5`'s cache, as the sequential style write does. Before
+/// J1g's `calc_strip_deps` fix the empty content walk returned the
+/// `Everything` formulas, `B5` among them, and the Journal stripped it. The
+/// duplicated `write_cells` the shrinker kept is refused on both sides
+/// (`DuplicateCellWrite`, ADR-0003 P5-pre), so it seeds nothing.
+#[test]
+fn fixed_51_j2h1_a_style_write_on_a_volatile_formula_keeps_its_own_cache() {
+    let fx = super::fixtures::position_workbook_flat();
+    // the shrunk J2h case: a refused batch, then a border on `B5`
+    let mut p = Pair::new(&fx);
+    let r = p.step(write_cells(&[
+        ("A1", WriteValue::RemoveFormula),
+        ("B5", WriteValue::RemoveFormula),
+        ("B5", WriteValue::Number(1.0)),
+    ]));
+    assert!(matches!(r, Err(Error::DuplicateCellWrite { .. })), "{r:?}");
+    p.step(c1("B5", CellCall::Border(thin()))).unwrap();
+    p.finish();
+    // the style write alone, on each volatile formula
+    for a1 in ["B5", "B6", "B3"] {
+        let mut p = Pair::new(&fx);
+        p.step(c1(a1, CellCall::Font(italic()))).unwrap();
+        p.finish();
+    }
+}
+
+/// J2h-1, the POI form (`poi::sequential_equals_shadow_on_the_poi_fixtures`,
+/// seed `e82071aa…`): `xlookup.xlsx`, a font on `Sheet2!F2` (an `XLOOKUP`,
+/// an `Everything` formula), then a refused `write_cells` on `Sheet1`
+/// (its array anchor `C2`, named twice). The Journal keeps `F2`'s cache, as the sequential side does.
+#[test]
+fn fixed_52_j2h1_a_style_write_on_an_xlookup_keeps_its_own_cache() {
+    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../reference/fixtures/xlsx/poi/xlookup.xlsx");
+    let bytes = std::fs::read(path).expect("the POI fixture");
+    let mut p = Pair::new(&bytes);
+    p.step(cell(1, "F2", CellCall::Font(italic()))).unwrap();
+    let r = p.step(write_cells(&[
+        ("C2", WriteValue::Number(1.0)),
+        ("C2", WriteValue::Number(1.0)),
+    ]));
+    // `Sheet1!C2` is an array anchor: refused before the duplicate is seen
+    assert!(matches!(r, Err(Error::ArrayAnchor { .. })), "{r:?}");
+    p.finish();
+}

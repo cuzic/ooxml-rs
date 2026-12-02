@@ -366,6 +366,7 @@ pub(crate) fn expected(wb: &mut Workbook, base: &BaseScan, ops: &[&OpInput]) -> 
                 e.col_ranges.push((first + 1, last + 1));
                 outline |= matches!(call, crate::journal::op::ColCall::Outline(_));
             }
+            OpKind::Structural { .. } => panic!("oracle 4's allowed set has no structural op yet (J2e)"),
             OpKind::Barrier { range, call } => {
                 if !call.workbook_scoped() && !matches!(call, B::SetSheetState(_)) {
                     assert_eq!(op.sheet, 0, "oracle 4 allows barrier ops on Sheet1 only");

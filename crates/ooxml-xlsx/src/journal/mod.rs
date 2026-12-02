@@ -20,6 +20,7 @@ pub(crate) mod op;
 mod normalized;
 mod replay;
 pub(crate) mod state;
+mod structural;
 mod view;
 
 #[cfg(test)]
@@ -30,7 +31,7 @@ mod tests;
 use std::collections::{BTreeMap, HashMap};
 use std::sync::Arc;
 
-use ids::{AxisVec, ColId, Epoch, IdCounter, RowId, SheetId};
+use ids::{Axis, AxisVec, ColId, Epoch, HandleId, IdCounter, RowId, Run, SheetId};
 use op::{
     Api, BarrierCall, CellCall, Field, IdRange, Key, LoggedOp, Op, OpInput, OpKind, Origin,
     RangeSpec, WriteValue, apply_seq, cell_write, col_prop, fields, parse_ranges, plan_call,
@@ -63,6 +64,9 @@ pub(crate) enum JournalError {
     /// replay (the op is not logged and `seq` is not consumed). If the replay
     /// failed too, the Journal is broken.
     Internal { seq: u64, source: Error },
+    /// An op named an id that is no longer on its axis (§5.5): a row or
+    /// column a structural delete killed, or a sheet. Nothing changed.
+    StaleHandle { id: HandleId },
     /// After a replay failed (§9.3); `truncate` and reload are J3.
     Broken,
 }
@@ -93,6 +97,34 @@ struct Tracked {
     style_seqs: Vec<u64>,
 }
 
+/// A carried mark (§4.4): the cell was changed when a structural op closed its
+/// snapshot. Sticky until the cell's id dies or a save clears every mark; a
+/// restore (R2) in a later epoch does not touch it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct Carry {
+    /// The seq of the last content write while the content differed from the
+    /// snapshot's as P compares it: the carried *content* mark (R3's seed).
+    pub(crate) content_seq: Option<u64>,
+    /// Whether the cell was a formula in the Base (for R3's calcChain test,
+    /// inherited by the next snapshot of the cell).
+    pub(crate) base_formula: bool,
+    /// The seq of the last sensitive-at-append style write while the cell
+    /// differed (R3's style seed, §7.1 (c)); it counts only while the cell's
+    /// style is not the Base's (net rule, J1g).
+    pub(crate) style_seq: Option<u64>,
+    /// The cell's `s` at the Base (inherited by later snapshots).
+    pub(crate) base_s: u32,
+}
+
+/// The id maps as of the commit mark: what a replay starts from (§3.2).
+#[derive(Clone, Debug)]
+struct MapMark {
+    sheets: Vec<SheetId>,
+    rows: HashMap<SheetId, AxisVec<RowId>>,
+    cols: HashMap<SheetId, AxisVec<ColId>>,
+    dead: Vec<(SheetId, Axis, Run)>,
+}
+
 pub(crate) struct Journal {
     base: Arc<[u8]>,
     shadow: Workbook,
@@ -108,6 +140,20 @@ pub(crate) struct Journal {
     rows: HashMap<SheetId, AxisVec<RowId>>,
     cols: HashMap<SheetId, AxisVec<ColId>>,
     ids: IdCounter,
+    /// The ids killed by structural deletes (and pushed off the end by
+    /// inserts) since the first open: the tombstone set of §5.5. Cleared by
+    /// nothing in J2 (compaction is J3).
+    dead: Vec<(SheetId, Axis, Run)>,
+    /// The id maps at the commit mark; replay rebuilds from them.
+    mark_maps: MapMark,
+    /// The structural epoch (§4.4): one counter for the workbook, the number
+    /// of structural ops since the commit mark.
+    epoch: Epoch,
+    /// Carried marks of cells whose snapshot a structural op closed.
+    carried: BTreeMap<CellKey, Carry>,
+    /// A cell whose id died had a formula-ness different from the Base's
+    /// (R3's calcChain test; the cell itself is gone).
+    dead_fx_changed: bool,
     log: Vec<LoggedOp>,
     /// The seq of the next op; the first is 1.
     next_seq: u64,
@@ -163,6 +209,9 @@ pub(crate) struct Journal {
     mutant_barrier_keeps_echo: bool,
     #[cfg(test)]
     norm_mutant: Option<normalized::NormMutant>,
+    /// Hand mutants of the structural ops (`tests/structural.rs`).
+    #[cfg(test)]
+    structural_mutant: Option<tests::structural::StructuralMutant>,
 }
 
 /// R2's restores by kind of the snapshot's content (test coverage only).
@@ -208,14 +257,20 @@ impl Journal {
         let base_sst = shadow.base_sst_counts()?;
         let sheets = sheet_ids(&mut shadow)?;
         // identity vectors for every sheet, so a refused op creates nothing
-        let rows = sheets
+        let rows: HashMap<SheetId, AxisVec<RowId>> = sheets
             .iter()
             .map(|s| (*s, AxisVec::base(MAX_ROWS)))
             .collect();
-        let cols = sheets
+        let cols: HashMap<SheetId, AxisVec<ColId>> = sheets
             .iter()
             .map(|s| (*s, AxisVec::base(MAX_COLS)))
             .collect();
+        let mark_maps = MapMark {
+            sheets: sheets.clone(),
+            rows: rows.clone(),
+            cols: cols.clone(),
+            dead: Vec::new(),
+        };
         Ok(Journal {
             base,
             shadow,
@@ -226,6 +281,11 @@ impl Journal {
             rows,
             cols,
             ids: IdCounter::new(),
+            dead: Vec::new(),
+            mark_maps,
+            epoch: Epoch(0),
+            carried: BTreeMap::new(),
+            dead_fx_changed: false,
             log: Vec::new(),
             next_seq: 1,
             keys: HashMap::new(),
@@ -264,6 +324,8 @@ impl Journal {
             mutant_barrier_keeps_echo: false,
             #[cfg(test)]
             norm_mutant: None,
+            #[cfg(test)]
+            structural_mutant: None,
         })
     }
 
@@ -400,13 +462,16 @@ impl Journal {
             _ => input,
         };
         let seq = self.next_seq;
-        let acc = self.accept(input, seq)?;
+        // the epoch whose coordinates the payload is written in: a structural
+        // op's own step is in the epoch before it
+        let born = self.epoch;
+        let acc = self.accept(input, seq, None)?;
         self.next_seq += 1;
         self.raw_input.insert(seq, raw);
         self.log.push(LoggedOp {
             seq,
             origin: Origin::Session { seq, api },
-            born: Epoch(0),
+            born,
             applied: acc.applied,
             op: acc.op,
         });
@@ -417,7 +482,15 @@ impl Journal {
     /// Everything up to and including the keys, shared by `append` and
     /// replay: the plan, R1's test, skip or apply, the key index. Nothing
     /// is logged here. `Err(Op)` changed nothing.
-    fn accept(&mut self, input: &OpInput, seq: u64) -> std::result::Result<Accepted, JournalError> {
+    ///
+    /// `fresh` is the `New` ids a replayed structural op drew when it first
+    /// ran (§3.2); `None` live, when the op draws from the counter.
+    fn accept(
+        &mut self,
+        input: &OpInput,
+        seq: u64,
+        fresh: Option<&[Run]>,
+    ) -> std::result::Result<Accepted, JournalError> {
         // R3 (c): whether a style write is a seed is decided by the workbook
         // as the call finds it, not at the save (the sequential plan asks
         // `style_sensitive()` before it applies, too)
@@ -430,12 +503,17 @@ impl Journal {
             }
             _ => false,
         };
-        let mut acc = self.accept_inner(input, seq)?;
+        let mut acc = self.accept_inner(input, seq, fresh)?;
         acc.style_sensitive = sensitive;
         Ok(acc)
     }
 
-    fn accept_inner(&mut self, input: &OpInput, seq: u64) -> std::result::Result<Accepted, JournalError> {
+    fn accept_inner(
+        &mut self,
+        input: &OpInput,
+        seq: u64,
+        fresh: Option<&[Run]>,
+    ) -> std::result::Result<Accepted, JournalError> {
         #[cfg(test)]
         let allow_unsalted = self.barrier_mutant == Some(tests::barrier::BarrierMutant::AllowUnsalted);
         #[cfg(not(test))]
@@ -458,6 +536,7 @@ impl Journal {
         }
         match &input.kind {
             OpKind::Barrier { range, call } => self.accept_barrier(input, range.as_deref(), call, seq),
+            OpKind::Structural { .. } => self.accept_structural(input, seq, fresh),
             // row/column properties target no cell (§4.4) and R1 never
             // skips them: no plan, the sequential call directly, as before C1
             OpKind::Row { .. } | OpKind::Cols { .. } => {
@@ -817,8 +896,9 @@ impl Journal {
                     });
                 }
             }
-            // a barrier op's key is its seq, pushed by `accept_barrier`
-            Op::Barrier { .. } => {}
+            // a barrier op's key is its seq, pushed by `accept_barrier`; a
+            // structural op's, by `accept_structural`
+            Op::Barrier { .. } | Op::Structural { .. } => {}
             Op::Row { sheet, id, call } => out.push(Key::Row {
                 sheet: *sheet,
                 id: *id,
@@ -871,19 +951,27 @@ impl Journal {
     /// A logged range back in today's coordinates (§3.2, §5.4): the text as
     /// given while its corners still read as parsed, else the ranges as they
     /// stand now.
-    pub(super) fn range_text(&self, sheet: SheetId, spec: &RangeSpec) -> std::result::Result<String, Error> {
-        let dead = || Error::Malformed("dead id".into());
+    pub(super) fn range_text(
+        &self,
+        sheet: SheetId,
+        spec: &RangeSpec,
+    ) -> std::result::Result<String, JournalError> {
         let Some(ranges) = &spec.ranges else {
             return Ok(spec.text.clone());
         };
+        let sheet_err = || JournalError::StaleHandle { id: HandleId::Sheet(sheet) };
         let (rows, cols) = (
-            self.rows.get(&sheet).ok_or_else(dead)?,
-            self.cols.get(&sheet).ok_or_else(dead)?,
+            self.rows.get(&sheet).ok_or_else(sheet_err)?,
+            self.cols.get(&sheet).ok_or_else(sheet_err)?,
         );
-        let corner = |(r, c): (RowId, ColId)| -> std::result::Result<CellIndex, Error> {
+        let corner = |(r, c): (RowId, ColId)| -> std::result::Result<CellIndex, JournalError> {
             Ok(CellIndex {
-                row: rows.index_of(r).ok_or_else(dead)?,
-                col: cols.index_of(c).ok_or_else(dead)?,
+                row: rows
+                    .index_of(r)
+                    .ok_or(JournalError::StaleHandle { id: HandleId::Row(r) })?,
+                col: cols
+                    .index_of(c)
+                    .ok_or(JournalError::StaleHandle { id: HandleId::Col(c) })?,
             })
         };
         let mut now = Vec::with_capacity(ranges.len());
@@ -1156,6 +1244,12 @@ impl Journal {
             }
             Ok(())
         } else if cur == t.state {
+            // a restore ends the current difference only: a carried mark
+            // stays (§4.4, review round 8 M3)
+            #[cfg(test)]
+            if self.structural_mutant == Some(tests::structural::StructuralMutant::RestoreClearsCarried) {
+                self.carried.remove(&key);
+            }
             t.differs = false;
             t.content_seq = None;
             t.style_seqs.clear();
@@ -1265,6 +1359,9 @@ impl Journal {
         }
         let sheet = self.sheets[input.sheet];
         Ok(match &input.kind {
+            OpKind::Structural { .. } => {
+                unreachable!("a structural op is logged by `accept_structural`")
+            }
             OpKind::Barrier { range, call } => Op::Barrier {
                 sheet: Some(sheet),
                 range: range.as_deref().map(|t| self.range_spec(sheet, t)),
@@ -1398,11 +1495,19 @@ impl Journal {
     }
 
     pub(crate) fn changed_cells(&self) -> Vec<CellKey> {
-        self.tracked
+        // the changed set (§4.4): a current difference or a carried mark
+        let mut out: Vec<CellKey> = self
+            .tracked
             .iter()
             .filter(|(_, t)| t.differs)
             .map(|(k, _)| *k)
-            .collect()
+            .collect();
+        for k in self.carried.keys() {
+            if !out.contains(k) {
+                out.push(*k);
+            }
+        }
+        out
     }
 
     pub(crate) fn open_snapshots(&self) -> usize {
