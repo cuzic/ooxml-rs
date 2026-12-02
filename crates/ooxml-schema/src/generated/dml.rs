@@ -34349,6 +34349,38 @@ impl<'a> AutoLabeledView<'a> {
         self.0.raw()
     }
 }
+/// `c:CT_Boolean/c:delete` — Delete.
+#[derive(Debug)]
+pub enum Delete {}
+impl Delete {
+    /// `val`
+    pub const ATTR_VAL: ooxml_core::QName = ooxml_core::QName::new("", "val");
+}
+impl ooxml_core::ElementSpec for Delete {
+    const QNAME: ooxml_core::QName = ooxml_core::QName::new(NS_C, "delete");
+    const SDK_NAME: &'static str = "c:CT_Boolean/c:delete";
+    const ATTRS: &'static [ooxml_core::AttrSpec] = &[
+        ooxml_core::AttrSpec {
+            name: Delete::ATTR_VAL,
+            ty: ooxml_core::SimpleType::Boolean,
+            default: Some("true"),
+        },
+    ];
+    const CONTENT: ooxml_core::Content = ooxml_core::Content::Empty;
+}
+/// Read-only view of [`Delete`].
+#[derive(Clone, Debug)]
+pub struct DeleteView<'a>(pub ooxml_core::Lens<'a, Delete>);
+impl<'a> DeleteView<'a> {
+    /// `val` — Boolean Value (default `true`)
+    pub fn val(&self) -> Result<bool, ooxml_core::AttrError> {
+        self.0.attr_parsed_or(Delete::ATTR_VAL, "true", ooxml_core::value::parse_bool)
+    }
+    /// The underlying raw node.
+    pub fn raw(&self) -> &'a ooxml_core::RawNode {
+        self.0.raw()
+    }
+}
 /// `c:CT_Boolean/c:marker` — Defines the ShowMarker Class.
 #[derive(Debug)]
 pub enum ShowMarker {}
@@ -34419,6 +34451,43 @@ impl<'a> PlotVisibleOnlyView<'a> {
         self.0.raw()
     }
 }
+/// `c:CT_Boolean/c:showBubbleSize` — Show Bubble Size.
+#[derive(Debug)]
+pub enum ShowBubbleSize {}
+impl ShowBubbleSize {
+    /// `val`
+    pub const ATTR_VAL: ooxml_core::QName = ooxml_core::QName::new("", "val");
+}
+impl ooxml_core::ElementSpec for ShowBubbleSize {
+    const QNAME: ooxml_core::QName = ooxml_core::QName::new(NS_C, "showBubbleSize");
+    const SDK_NAME: &'static str = "c:CT_Boolean/c:showBubbleSize";
+    const ATTRS: &'static [ooxml_core::AttrSpec] = &[
+        ooxml_core::AttrSpec {
+            name: ShowBubbleSize::ATTR_VAL,
+            ty: ooxml_core::SimpleType::Boolean,
+            default: Some("true"),
+        },
+    ];
+    const CONTENT: ooxml_core::Content = ooxml_core::Content::Empty;
+}
+/// Read-only view of [`ShowBubbleSize`].
+#[derive(Clone, Debug)]
+pub struct ShowBubbleSizeView<'a>(pub ooxml_core::Lens<'a, ShowBubbleSize>);
+impl<'a> ShowBubbleSizeView<'a> {
+    /// `val` — Boolean Value (default `true`)
+    pub fn val(&self) -> Result<bool, ooxml_core::AttrError> {
+        self.0
+            .attr_parsed_or(
+                ShowBubbleSize::ATTR_VAL,
+                "true",
+                ooxml_core::value::parse_bool,
+            )
+    }
+    /// The underlying raw node.
+    pub fn raw(&self) -> &'a ooxml_core::RawNode {
+        self.0.raw()
+    }
+}
 /// `c:CT_Boolean/c:showCatName` — Show Category Name.
 #[derive(Debug)]
 pub enum ShowCategoryName {}
@@ -34447,6 +34516,43 @@ impl<'a> ShowCategoryNameView<'a> {
         self.0
             .attr_parsed_or(
                 ShowCategoryName::ATTR_VAL,
+                "true",
+                ooxml_core::value::parse_bool,
+            )
+    }
+    /// The underlying raw node.
+    pub fn raw(&self) -> &'a ooxml_core::RawNode {
+        self.0.raw()
+    }
+}
+/// `c:CT_Boolean/c:showLegendKey` — Show Legend Key.
+#[derive(Debug)]
+pub enum ShowLegendKey {}
+impl ShowLegendKey {
+    /// `val`
+    pub const ATTR_VAL: ooxml_core::QName = ooxml_core::QName::new("", "val");
+}
+impl ooxml_core::ElementSpec for ShowLegendKey {
+    const QNAME: ooxml_core::QName = ooxml_core::QName::new(NS_C, "showLegendKey");
+    const SDK_NAME: &'static str = "c:CT_Boolean/c:showLegendKey";
+    const ATTRS: &'static [ooxml_core::AttrSpec] = &[
+        ooxml_core::AttrSpec {
+            name: ShowLegendKey::ATTR_VAL,
+            ty: ooxml_core::SimpleType::Boolean,
+            default: Some("true"),
+        },
+    ];
+    const CONTENT: ooxml_core::Content = ooxml_core::Content::Empty;
+}
+/// Read-only view of [`ShowLegendKey`].
+#[derive(Clone, Debug)]
+pub struct ShowLegendKeyView<'a>(pub ooxml_core::Lens<'a, ShowLegendKey>);
+impl<'a> ShowLegendKeyView<'a> {
+    /// `val` — Boolean Value (default `true`)
+    pub fn val(&self) -> Result<bool, ooxml_core::AttrError> {
+        self.0
+            .attr_parsed_or(
+                ShowLegendKey::ATTR_VAL,
                 "true",
                 ooxml_core::value::parse_bool,
             )
@@ -34741,6 +34847,7 @@ impl ooxml_core::ElementSpec for CategoryAxis {
 impl ooxml_core::ChildOf<CategoryAxis> for ChartShapeProperties {}
 impl ooxml_core::ChildOf<CategoryAxis> for AxisPosition {}
 impl ooxml_core::ChildOf<CategoryAxis> for AutoLabeled {}
+impl ooxml_core::ChildOf<CategoryAxis> for Delete {}
 impl ooxml_core::ChildOf<CategoryAxis> for MajorGridlines {}
 impl ooxml_core::ChildOf<CategoryAxis> for Crosses {}
 impl ooxml_core::ChildOf<CategoryAxis> for LabelAlignment {}
@@ -34766,6 +34873,10 @@ impl<'a> CategoryAxisView<'a> {
     /// First `c:auto` child.
     pub fn auto_labeled(&self) -> Option<AutoLabeledView<'a>> {
         self.0.child::<AutoLabeled>().map(AutoLabeledView)
+    }
+    /// First `c:delete` child.
+    pub fn delete(&self) -> Option<DeleteView<'a>> {
+        self.0.child::<Delete>().map(DeleteView)
     }
     /// First `c:majorGridlines` child.
     pub fn major_gridlines(&self) -> Option<MajorGridlinesView<'a>> {
@@ -35227,7 +35338,10 @@ impl ooxml_core::ElementSpec for DataLabels {
     );
 }
 impl ooxml_core::ChildOf<DataLabels> for ChartShapeProperties {}
+impl ooxml_core::ChildOf<DataLabels> for Delete {}
+impl ooxml_core::ChildOf<DataLabels> for ShowBubbleSize {}
 impl ooxml_core::ChildOf<DataLabels> for ShowCategoryName {}
+impl ooxml_core::ChildOf<DataLabels> for ShowLegendKey {}
 impl ooxml_core::ChildOf<DataLabels> for ShowPercent {}
 impl ooxml_core::ChildOf<DataLabels> for ShowSeriesName {}
 impl ooxml_core::ChildOf<DataLabels> for ShowValue {}
@@ -35242,11 +35356,23 @@ impl<'a> DataLabelsView<'a> {
     ) -> impl Iterator<Item = ChartShapePropertiesView<'a>> {
         self.0.children::<ChartShapeProperties>().map(ChartShapePropertiesView)
     }
+    /// `c:delete` children in document order.
+    pub fn delete_iter(&self) -> impl Iterator<Item = DeleteView<'a>> {
+        self.0.children::<Delete>().map(DeleteView)
+    }
+    /// `c:showBubbleSize` children in document order.
+    pub fn show_bubble_size_iter(&self) -> impl Iterator<Item = ShowBubbleSizeView<'a>> {
+        self.0.children::<ShowBubbleSize>().map(ShowBubbleSizeView)
+    }
     /// `c:showCatName` children in document order.
     pub fn show_category_name_iter(
         &self,
     ) -> impl Iterator<Item = ShowCategoryNameView<'a>> {
         self.0.children::<ShowCategoryName>().map(ShowCategoryNameView)
+    }
+    /// `c:showLegendKey` children in document order.
+    pub fn show_legend_key_iter(&self) -> impl Iterator<Item = ShowLegendKeyView<'a>> {
+        self.0.children::<ShowLegendKey>().map(ShowLegendKeyView)
     }
     /// `c:showPercent` children in document order.
     pub fn show_percent_iter(&self) -> impl Iterator<Item = ShowPercentView<'a>> {
@@ -38014,6 +38140,7 @@ impl ooxml_core::ElementSpec for ValueAxis {
 }
 impl ooxml_core::ChildOf<ValueAxis> for ChartShapeProperties {}
 impl ooxml_core::ChildOf<ValueAxis> for AxisPosition {}
+impl ooxml_core::ChildOf<ValueAxis> for Delete {}
 impl ooxml_core::ChildOf<ValueAxis> for MajorGridlines {}
 impl ooxml_core::ChildOf<ValueAxis> for CrossBetween {}
 impl ooxml_core::ChildOf<ValueAxis> for Crosses {}
@@ -38034,6 +38161,10 @@ impl<'a> ValueAxisView<'a> {
     /// First `c:axPos` child.
     pub fn axis_position(&self) -> Option<AxisPositionView<'a>> {
         self.0.child::<AxisPosition>().map(AxisPositionView)
+    }
+    /// First `c:delete` child.
+    pub fn delete(&self) -> Option<DeleteView<'a>> {
+        self.0.child::<Delete>().map(DeleteView)
     }
     /// First `c:majorGridlines` child.
     pub fn major_gridlines(&self) -> Option<MajorGridlinesView<'a>> {
@@ -43248,9 +43379,12 @@ const _: () = ooxml_core::schema::assert_child::<BarChartSeries, SeriesText>();
 const _: () = ooxml_core::schema::assert_child::<BarChartSeries, Index>();
 const _: () = ooxml_core::schema::assert_child::<BarChartSeries, Order>();
 const _: () = ooxml_core::schema::assert_spec::<AutoLabeled>();
+const _: () = ooxml_core::schema::assert_spec::<Delete>();
 const _: () = ooxml_core::schema::assert_spec::<ShowMarker>();
 const _: () = ooxml_core::schema::assert_spec::<PlotVisibleOnly>();
+const _: () = ooxml_core::schema::assert_spec::<ShowBubbleSize>();
 const _: () = ooxml_core::schema::assert_spec::<ShowCategoryName>();
+const _: () = ooxml_core::schema::assert_spec::<ShowLegendKey>();
 const _: () = ooxml_core::schema::assert_spec::<ShowPercent>();
 const _: () = ooxml_core::schema::assert_spec::<ShowSeriesName>();
 const _: () = ooxml_core::schema::assert_spec::<ShowValue>();
@@ -43259,6 +43393,7 @@ const _: () = ooxml_core::schema::assert_spec::<CategoryAxis>();
 const _: () = ooxml_core::schema::assert_child::<CategoryAxis, ChartShapeProperties>();
 const _: () = ooxml_core::schema::assert_child::<CategoryAxis, AxisPosition>();
 const _: () = ooxml_core::schema::assert_child::<CategoryAxis, AutoLabeled>();
+const _: () = ooxml_core::schema::assert_child::<CategoryAxis, Delete>();
 const _: () = ooxml_core::schema::assert_child::<CategoryAxis, MajorGridlines>();
 const _: () = ooxml_core::schema::assert_child::<CategoryAxis, Crosses>();
 const _: () = ooxml_core::schema::assert_child::<CategoryAxis, LabelAlignment>();
@@ -43284,7 +43419,10 @@ const _: () = ooxml_core::schema::assert_spec::<CrossBetween>();
 const _: () = ooxml_core::schema::assert_spec::<Crosses>();
 const _: () = ooxml_core::schema::assert_spec::<DataLabels>();
 const _: () = ooxml_core::schema::assert_child::<DataLabels, ChartShapeProperties>();
+const _: () = ooxml_core::schema::assert_child::<DataLabels, Delete>();
+const _: () = ooxml_core::schema::assert_child::<DataLabels, ShowBubbleSize>();
 const _: () = ooxml_core::schema::assert_child::<DataLabels, ShowCategoryName>();
+const _: () = ooxml_core::schema::assert_child::<DataLabels, ShowLegendKey>();
 const _: () = ooxml_core::schema::assert_child::<DataLabels, ShowPercent>();
 const _: () = ooxml_core::schema::assert_child::<DataLabels, ShowSeriesName>();
 const _: () = ooxml_core::schema::assert_child::<DataLabels, ShowValue>();
@@ -43416,6 +43554,7 @@ const _: () = ooxml_core::schema::assert_spec::<PointCount>();
 const _: () = ooxml_core::schema::assert_spec::<ValueAxis>();
 const _: () = ooxml_core::schema::assert_child::<ValueAxis, ChartShapeProperties>();
 const _: () = ooxml_core::schema::assert_child::<ValueAxis, AxisPosition>();
+const _: () = ooxml_core::schema::assert_child::<ValueAxis, Delete>();
 const _: () = ooxml_core::schema::assert_child::<ValueAxis, MajorGridlines>();
 const _: () = ooxml_core::schema::assert_child::<ValueAxis, CrossBetween>();
 const _: () = ooxml_core::schema::assert_child::<ValueAxis, Crosses>();
