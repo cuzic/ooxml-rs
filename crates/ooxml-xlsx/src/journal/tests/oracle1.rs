@@ -1170,12 +1170,10 @@ proptest! {
     #![proptest_config(ProptestConfig::with_cases(cases()))]
 
     /// [`sequential_equals_shadow`] over the position-dependent fixture.
-    /// Ignored: it finds a J1 divergence (the PR's open questions), shrunk to
-    /// `write_cells([B5 = 1, B5 = 1])` then a font on `B5`, whose cache `B5`
-    /// (`OFFSET`) the Journal strips and the sequential side does not
-    /// (`strip subset`). The seed is in `proptest-regressions`.
+    /// Its first run found the pre-J1g self-strip divergence (`write_cells`
+    /// `[B5 = 1, B5 = 1]`, then a font on `B5`); the seed stays in
+    /// `proptest-regressions`.
     #[test]
-    #[ignore = "J2h finding: strip subset on a duplicated write_cells target (open question J2h-1)"]
     fn sequential_equals_shadow_on_the_position_fixture(case in position_case_s()) {
         let mut tally = Tally::default();
         drive(&case, &mut tally, &mut FaultQueue::new()).finish();
