@@ -197,6 +197,54 @@ pub(crate) fn oracle_workbook(dim: &str) -> Vec<u8> {
     )
 }
 
+/// The position-dependent workbook (J2h, round 8 M6): formulas whose result
+/// changes under a structural op although no cell they read changes. `Sheet1`
+/// (dimension `A1:C8`), defined name `MyRange` = `Sheet1!$A$2:$A$4`:
+///
+/// | | A | B | C |
+/// |---|---|---|---|
+/// | 1 | 1 | `=ROW()` (1) | `=SUM(A:A)` (19, a whole column) |
+/// | 2 | 2 | `=COLUMN()` (2) | `=ROWS(MyRange)` (3, a name through `ROWS`) |
+/// | 3 | 3 | `=CELL("address",A3)` ("$A$3") | `=SUM(8:8)` (4, a whole row) |
+/// | 4 | 4 | `=ADDRESS(1,1)` ("$A$1") | `=SUM(MyRange)` (9) |
+/// | 5 | 5 | `=OFFSET(A1,2,0)` (3) | |
+/// | 6 | | `=INDIRECT("A2")` (2) | |
+/// | 8 | 4 | | |
+///
+/// `Sheet2!A1` = `SUM(Sheet1:Sheet2!A2)` (12, a 3-D range), `Sheet2!A2` = 10.
+/// A calcChain lists the formulas.
+pub(crate) fn position_workbook() -> Vec<u8> {
+    position_workbook_in(true)
+}
+
+/// [`position_workbook`] without the 3-D range (`Sheet2!A1` = `Sheet1!A2+Sheet2!A2`):
+/// the generator's fixture, because a write on `Sheet1!A2` makes the Journal
+/// strip the 3-D dependent and the sequential side not (J2h finding, the PR's
+/// open questions).
+pub(crate) fn position_workbook_flat() -> Vec<u8> {
+    position_workbook_in(false)
+}
+
+fn position_workbook_in(three_d: bool) -> Vec<u8> {
+    let s1 = r#"<dimension ref="A1:C8"/><sheetViews><sheetView workbookViewId="0"/></sheetViews><sheetFormatPr defaultRowHeight="15"/><sheetData><row r="1"><c r="A1"><v>1</v></c><c r="B1"><f>ROW()</f><v>1</v></c><c r="C1"><f>SUM(A:A)</f><v>19</v></c></row><row r="2"><c r="A2"><v>2</v></c><c r="B2"><f>COLUMN()</f><v>2</v></c><c r="C2"><f>ROWS(MyRange)</f><v>3</v></c></row><row r="3"><c r="A3"><v>3</v></c><c r="B3" t="str"><f>CELL("address",A3)</f><v>$A$3</v></c><c r="C3"><f>SUM(8:8)</f><v>4</v></c></row><row r="4"><c r="A4"><v>4</v></c><c r="B4" t="str"><f>ADDRESS(1,1)</f><v>$A$1</v></c><c r="C4"><f>SUM(MyRange)</f><v>9</v></c></row><row r="5"><c r="A5"><v>5</v></c><c r="B5"><f>OFFSET(A1,2,0)</f><v>3</v></c></row><row r="6"><c r="B6"><f>INDIRECT("A2")</f><v>2</v></c></row><row r="8"><c r="A8"><v>4</v></c></row></sheetData>"#.to_owned();
+    let f = if three_d { "SUM(Sheet1:Sheet2!A2)" } else { "Sheet1!A2+Sheet2!A2" };
+    let s2 = format!(r#"<dimension ref="A1:A2"/><sheetData><row r="1"><c r="A1"><f>{f}</f><v>12</v></c></row><row r="2"><c r="A2"><v>10</v></c></row></sheetData>"#);
+    let bytes = package(
+        &[("Sheet1", s1), ("Sheet2", s2)],
+        &[plain("x")],
+        Some(
+            r#"<c r="B1"/><c r="C1"/><c r="B2"/><c r="C2"/><c r="B3"/><c r="C3"/><c r="B4"/><c r="C4"/><c r="B5"/><c r="B6"/><c r="A1" i="2"/>"#,
+        ),
+        &custom_styles(false),
+    );
+    super::fixed::rezip_replace(
+        &bytes,
+        "xl/workbook.xml",
+        r#"<calcPr calcId="191029"/>"#,
+        r#"<definedNames><definedName name="MyRange">Sheet1!$A$2:$A$4</definedName></definedNames><calcPr calcId="191029"/>"#,
+    )
+}
+
 /// A workbook whose `Sheet2` depends on `Sheet1!A1` but has its rows out of
 /// order: `edit_refusal()` is `None`, and the strip of that dependent's cache
 /// is refused (`OutOfOrder`), so a write to `Sheet1!A1` is refused under the
@@ -362,6 +410,7 @@ fn every_fixture_is_editable() {
         ("group", group_workbook("A1:H6")),
         ("large", large_workbook(20)),
         ("meta", meta_workbook()),
+        ("position", position_workbook()),
     ] {
         let wb = Workbook::from_bytes(bytes).unwrap_or_else(|e| panic!("{name}: {e}"));
         assert!(
