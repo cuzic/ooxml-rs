@@ -1,6 +1,6 @@
 import type { EventEmitter } from 'node:events';
 import type { Buffer } from 'node:buffer';
-import type { Readable, Writable } from 'node:stream';
+import type { Duplex, Readable, Writable } from 'node:stream';
 import type { ParserOptionsArgs } from 'fast-csv';
 import {
   Workbook as BrowserWorkbook, type Cell as BrowserCell, type Column as BrowserColumn,
@@ -452,6 +452,12 @@ export const stream: {
       new (input: string | Readable, options?: StreamingWorkbookReaderOptions): StreamingWorkbookReader;
       readonly Options: { [Key in keyof Required<StreamingWorkbookReaderOptions>]: NonNullable<StreamingWorkbookReaderOptions[Key]>[] };
     };
-    WorkbookWriter: new (options?: StreamingWorkbookWriterOptions) => StreamingWorkbookWriter;
+    WorkbookWriter: {
+      new (options?: Omit<StreamingWorkbookWriterOptions, 'stream' | 'filename'> & {
+        stream?: undefined;
+        filename?: undefined;
+      }): StreamingWorkbookWriter & { readonly stream: Duplex };
+      new (options?: StreamingWorkbookWriterOptions): StreamingWorkbookWriter;
+    };
   };
 };

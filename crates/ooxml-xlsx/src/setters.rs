@@ -599,10 +599,14 @@ impl CellMut<'_, '_> {
     /// built-in 14 (`mm-dd-yy`, shown in the user's short-date form); every
     /// other part of the style is kept. Errors: [`Error::DateOutOfRange`]
     /// plus those of [`Self::set_number`].
+    ///
+    /// The existing date or time format is kept. A batch write with
+    /// [`crate::CellWrite::DateTime`] and [`crate::DateKind::Date`] selects
+    /// built-in 14 when the existing temporal format is of a different kind.
     pub fn set_datetime(self, value: ExcelDateTime) -> Result<()> {
         let ws = &mut *self.ws;
         let serial = value.serial(ws.wb.date1904()?).ok_or(Error::DateOutOfRange)?;
-        self.edit(CellOp::Number(crate::worksheet::format_number(serial)), Some(StyleRequest::EnsureDate))
+        self.edit(CellOp::Number(crate::worksheet::format_number(serial)), Some(StyleRequest::EnsureDate(None)))
     }
 
     /// Writes a date/time with a format (whose number format should be a

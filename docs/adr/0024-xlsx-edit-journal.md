@@ -694,7 +694,7 @@ moved revision 7's §4.2 `start`, §4.4, §7, §7.1, §7.2 and the Commit-time p
   as `Base(i)`, consistent with the save-time dedup.
 - **C3c: the structural part of C3 (J2 slice 1).** (a) `Workbook::take_structural_calc()
   -> Option<StructuralCalc>` (`pub(crate)`) hands back the record of the last successful
-  structural op (the four row/column ops, `add_sheet`, `move_sheet`, `rename_sheet`,
+  structural op (the four row/column ops, `add_sheet`, `add_chart_sheet`, `move_sheet`, `rename_sheet`,
   `delete_sheet*`), under every policy; the public `StructuralEditReport` is unchanged. A
   refused call, a no-op call (`move_sheet(i, i)`, a rename to the same name) and the next
   structural call all leave `None`. Table renames call the same `invalidate` and record
@@ -717,8 +717,121 @@ moved revision 7's §4.2 `start`, §4.4, §7, §7.1, §7.2 and the Commit-time p
   the live recorded cells in current coordinates: a cell holding a formula is a strip
   candidate (the strip test keeps those with a cache), and a recorded cell with no formula
   takes its covering anchors' result ranges (array and spill results). After
-  `finish_calc_with` the output equals the sequential op's, bytes included (tests: the 10
-  ops over 14 oracle and POI fixtures).
+  `finish_calc_with` the output equals the sequential op's, bytes included (tests: the 14
+  ops over 14 oracle and POI fixtures, row/column ops on the second sheet included).
+  (e) Round 1, M1: each `structural` entry is `(sheet, cell, seq)` with the append seq of the
+  op that recorded it, and joins the strip-later rule of R3: a `cached` cell is excluded from
+  the strip only if no structural op that strips it (the formula at the entry, or the anchor
+  covering a recorded result cell) came after its cached write. One rule for `finish_calc_with`,
+  `pending_strips` and `would_strip`. Both orders are fixed cases. (f) Round 1, m1: under
+  `Deferred` the planned strip's `t="s"` count still forces the shared-string read the sequential
+  op makes, so an unreadable part refuses under both policies. (g) The caller must take the
+  record after every structural op (last-record semantics).
+- **J1 acceptance (J1g).** (a) *Runs* (release, `OOXML_J1_CASES=20000`,
+  `#[ignore]`d, by hand): oracle 11 (history independence, all four variants,
+  with oracle 4 and part-writing barrier ops in F) 20,000 cases in 155 s;
+  oracle 1 with the save (`oracle1_20k`: P, both sides' predicates and the
+  live Journal's save equal to a replay's, injected faults included)
+  20,000 cases in 518 s. The same run over the style-sensitive workbook
+  (`oracle1_sensitive_20k`) found one oracle-side question, (c). (b) *Found
+  and fixed in J1g* (each has a regression test, a hand mutant where code
+  changed): oracle 11's variant 4 ran noise on a shared member after F had
+  written it (generator, fixed); variant 4's F and L can refuse differently
+  because a sequential API refuses by group storage (`SharedFormulaMaster` for
+  `merge_clearing` over a split group), so only a difference in that kind is counted and
+  skipped, any other refusal difference fails (a known difference); a barrier op that wrote a shared group's master (a hyperlink's
+  text over a hand-off master, `merge_clearing`, `add_table`) did not snapshot
+  the new master, which was then rewritten outside the changed set (oracle 4
+  caught it): `Journal::barrier_targets` now adds every member of a targeted
+  master's group (a superset; unchanged members restore to themselves); and
+  `calc_strip_deps` ran an empty content walk that returned the `Everything`
+  formulas, so a style write on `E1 = CELL("format", A1)` stripped `E1`'s own
+  cache (sequential keeps it): no content seed, no content walk. (c) *Style seeds are net:* a reverted style write is not a seed (§4.4,
+  §7.1 R3). Oracle 1's Journal side therefore expects a strip only for the cells a
+  sensitive style call targeted whose final resolved style differs from the Base's
+  (`E1 = CELL("format", A1)` overwritten, `A1`'s font written and reverted, font
+  again: the Journal keeps `C1`'s Base cache, which is right); the sequential side
+  stripped at the first call, an allowed direction. Seed `4d9f914f…` is the
+  regression test `a_reverted_style_write_is_not_a_style_seed`. (d) *Oracle 4* now judges the part-writing barrier ops: from the op list it
+  allows, per kind of op, the parts it adds, changes and removes by name (notes:
+  `xl/comments*`, `xl/drawings/vmlDrawing*`; images: `xl/media/`,
+  `xl/drawings/drawing*`; tables: `xl/tables/`; threads: `xl/threadedComments/`,
+  `xl/persons/`; their bytes are P's business), the `[Content_Types].xml` overrides and
+  defaults by `PartName` and `Extension`, the sheet relationships (and, for a thread, the
+  workbook's person relationship) by `Type`, and the sheet elements that point
+  at them (`legacyDrawing`, `drawing`, `tableParts`, the sparkline `extLst/ext`),
+  and the cells `add_table` writes; oracle 11's F draws them (a threaded-comment
+  fixture included). (e) *View and save:* a generated check (oracle 1's
+  generator, faults included) that `dimension` reads what the next save
+  writes and that reading changes nothing. (f) *Oracle 10* (no gate), save
+  cost under (A′) against a sequential `to_bytes` (2,000 ops, release): 10,000
+  rows 67.7 ms sequential, 410.9 ms Journal (6.07x), 146.1 ms without the
+  reopen (2.16x); 100,000 rows 672 ms, 4,127 ms (6.14x), 1,267 ms (1.88x). The
+  reopen is the whole excess over the 2x target (the spike's 4.64x was lower
+  than this build's); C6 removes it. (g) *Mutant ledger* (every switch is a
+  `#[cfg(test)]` field of `Journal` or a thread-local hook in
+  `mutant_hooks.rs`; `tests/ledger.rs`). A kill counts only when an oracle or a test assertion
+  fails (a panic whose location is in the Journal tests or the p4 judge), not an internal
+  `debug_assert!` of the code under test (round 1, M1):
+
+  | # | Mutant (ADR source) | Switch | Caught by |
+  | --- | --- | --- | --- |
+  | 1 | R1 removed (§7.1; oracle 9) | `SaveMutant::NoR1` | `ledger::mutant_no_r1_is_killed` (oracle 5 white-box: a skipped op is not applied and leaves no dirty node) |
+  | 2 | R1 judged before validation (round 5 F13) | `R1BeforeValidation` | `ledger::mutant_r1_before_validation_is_killed` (merge follower and array result cell, oracle 1 refusal equivalence) |
+  | 3 | R1 (b) dropped: skip on shared/array cells (round 8 M1; `mutant_r1_skip_group`, `mutant_r1_group_cells`) | `R1SkipGroup` | **Equivalent in J1**: `ledger::mutant_r1_skip_group_is_equivalent_in_j1` (six fixed cases) and 0 of 1,500 generated cases tell it from the rule |
+  | 4 | R1 skipping part of a `write_cells` (round 9 m5) | `R1AnyCell` | `ledger::mutant_r1_any_cell_is_killed` |
+  | 5 | R1 (a) dropped: no-op on a missing cell whose `xf` equals the default (round 5 M1) | `R1MissingAsNoop` | `ledger::mutant_r1_missing_as_noop_is_killed` |
+  | 6 | `dimension` grown by a skipped cell (§4.4 / C5) | `SkipGrowsDimension` | `ledger::mutant_skip_grows_dimension_is_killed` (oracle 1 dimension predicate) |
+  | 7 | `dimension` grown by a restored cell (C5) | `DimensionByTracked` (also "dimension grown by the shadow's writes", C5: every cell the shadow wrote is tracked, so the mutant is the same code) | `commit::mutant_dimension_by_restored_cell_is_killed`, `saved::mutant_dimension_by_tracked_is_killed_by_the_dimension_predicate`, `history::mutant_dimension_by_restored_cell_is_killed`, `view::mutant_dimension_grown_by_a_restored_cell_is_killed` (and the View's generated check) |
+  | 8 | R2 removed | `NoR2` | `history::mutant_r2_removed_is_killed` (oracle 11) |
+  | 9 | `restore_cell` keeps the dirty flags (C2) | `Hook::KeepDirty` | `ledger::mutant_restore_keeps_dirty_flags_is_killed` |
+  | 10 | `restore_cell` does not put back the derived state (round 8 M2) | `Hook::NoDerived` | `ledger::mutant_restore_without_derived_state_is_killed` (oracle 1's `has_cache` fixed case) |
+  | 11 | R3 removed | `NoR3` | `commit::mutant_no_r3_is_killed`, `saved::mutant_no_r3_is_killed_by_the_cache_predicate` |
+  | 12 | R3 subtracting the whole changed set (round 7 B1) | `R3SubtractChanged` | `ledger::mutant_r3_subtract_changed_set_is_killed` (`A1` 5, `set_font(C1)`: the style-only changed `C1` is a seed and an excluded written, cached cell, as revision 8 did; the full cache predicate fails `[cache/deps] C1 keeps a <v> but A1 changed`; no internal assertion is involved) |
+  | 13 | R3 subtracting a hand-off's new master (round 9 M2) | `R3HandoffSeeded` | `ledger::mutant_r3_hand_off_new_master_seeded_is_killed` (strip subset); 17 of 1,500 generated cases |
+  | 14 | R3 seeded by raw equality (`adr_r3_seed_raw`) | `R3SeedRaw` | `ledger::mutant_r3_seed_raw_is_killed` (`fullCalcOnLoad` predicate); 25 of 1,500 generated cases |
+  | 15 | A cell a style patch created counts as content (`adr_missing_is_content`) | `R3MissingIsContent` | `ledger::mutant_r3_missing_is_content_is_killed` (strip subset, `set_font` on missing `B!A7`) |
+  | 16 | R3's strip test without array result cells (`adr_r3_formula_only`) | `Hook::FormulaOnly` | `ledger::mutant_r3_formula_only_is_killed` (`G2:G3`; the hook is on only around the Journal's save, so the Journal side's cache predicate kills it) |
+  | 17 | "Subtract the content-changed cells" (`mutant_r3_subtract_content`) | none | **Equivalent** (ADR §9 item 9): J1's `written` already is the content-changed set, so there is nothing to mutate |
+  | 18 | R4 removed | `NoR4` | `commit::mutant_no_r4_is_killed`, `saved::mutant_no_r4_is_killed_by_the_unreferenced_session_item_predicate`, `history::mutant_r4_removed_is_killed` |
+  | 19 | C4 leaves a reverted registry part dirty (round 9 m1) | `Hook::NoSstReset` | `ledger::mutant_c4_keeps_a_reverted_sst_dirty_is_killed` |
+  | 20 | C7 off | `NoC7` | `commit::mutant_no_c7_is_killed`, `history::mutant_c7_off_is_killed` |
+  | 21 | C7 keeps `s="0"` on a created cell (`mutant_c7_created_keeps_s0`) | `Hook::C7KeepsS0` | `ledger::mutant_c7_created_keeps_s0_is_killed` |
+  | 22 | Snapshots for the op's own cell only (round 7 M2) | `OwnCellSnapshots` | `ledger::mutant_snapshots_for_the_ops_own_cell_only_is_killed` (oracle 4 on the hand-off) |
+  | 22b | A recovery (replay) that drops the last logged op (follow-up (b)) | `RecoveryDropsLastOp` | `ledger::mutant_recovery_drops_the_last_op_is_killed` (`P differs` after a rebuild) |
+  | 23 | Stale mark set after step 2 (round 7 m4) | `StaleAfterStep2` | `commit::mutant_stale_mark_after_step_2_is_killed` (oracle 3) |
+  | 24 | Output published before serialization succeeds | `PublishEarly` | `commit::mutant_publish_before_serialization_is_killed` |
+  | 25 | No `rebase_after_save` (round 7 M1; under (A′): no reopen) | `NoReopen` | `commit::mutant_no_reopen_is_killed` (oracle 12 white-box: the shadow is a fresh open of the output); the byte-level cases M1/M4 hold with the mutant too and need C6 to bite |
+  | 26 | Strip made by a save dropped by a later style-only write (round 7) | none under (A′) | Not applicable: the shadow is the output, there is no strip record to lose (`commit` M1/M4 cases) |
+  | 27 | Echo ended per cell, not per group (F3) | `mutant_echo_per_cell` | `view::mutant_echo_ended_per_cell_is_killed` |
+  | 28 | Session `xf` index exposed (F12) | `mutant_expose_session_xf` | `view::mutant_session_xf_index_exposed_is_killed` |
+  | 29 | Barrier ops: no targets, first hidden cell dropped, link target last, no key, canonical range text on replay, table without targets, unsalted password, echo kept | `BarrierMutant::*`, `mutant_barrier_keeps_echo` | `barrier::mutant_*_is_killed` (5), `barrier2::mutant_*` (3), `view::mutant_barrier_keeps_echo_is_killed` |
+  | 30 | Normalized reads: stale cache key, no settle, ignored strip, dropped restored cache, no style seeds | `NormMutant::*` | `normalized::each_normalized_mutant_breaks_the_reload_law` and the panic probes |
+
+  **Equivalent** (nothing in J1 tells it from the rule): R1 (b) dropped
+  (`mutant_r1_skip_group`, `mutant_r1_group_cells`; six fixed cases and 0 of
+  1,500 generated cases), and "subtract the content-changed cells" (J1's
+  `written` already is that set). **Not applicable under (A′):** "a strip made
+  by a save dropped by a later style-only write" and "no `rebase_after_save`"
+  as byte-level cases (the reopen is the rebase; `NoReopen` is caught by the
+  white-box comparison, and M1/M4 hold with it too until C6). **Deferred**
+  (they need J2-J4): `adr_dead_mark_drops_fx`, structural strip records and the
+  calcChain after a moved formula (round 7 M3), a structural op closing only
+  its own sheet's snapshots (round 9 M1), sheet ops recording no strips and
+  `delete_sheet` not removing calcChain (round 8 m1), a restore that clears the
+  carried mark (round 8 M3), C7 skipping a cell restored to a later epoch's
+  snapshot (round 9 m3), `sst/@count` not decremented by a structural delete
+  (round 7 m2), folding at append or at compaction, reusing a dead id, mapping
+  session formula text through step maps, keeping the shadow after a part-way
+  refusal (J2); every `truncate_fast` mutant (round 7 M4, round 8 M5, round 9
+  m2, "re-applies without restoring first"), a `truncate` inside a call
+  (round 9 m5) and truncating below the commit mark (J3); C6's span walk
+  (round 8 M4) (C6). **Oracle clauses deferred:** truncate rollback, the
+  splice and flush part-way refusals, oracle 3's structural fault points
+  (J2-J3). **Known differences left in J1:** J1e-3 (a cell the Base lacks keeps
+  an empty `c` after a write and a clear, ADR §4.4; decided: excluded from oracle 11's
+  noise by design, which only touches R2-restorable cells; the ignored test `a_cell_the_base_lacks_is_not_restored_to_missing`);
+  variant 4 skips cases whose refusals differ; the save cost is 6x under (A′).
 
 ## Context
 

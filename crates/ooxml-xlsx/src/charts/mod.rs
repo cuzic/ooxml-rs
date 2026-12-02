@@ -1,4 +1,4 @@
-//! Worksheet charts (ADR-0017 §7.1).
+//! Worksheet charts and chart sheets (ADR-0017 §7.1 and §7.4).
 //!
 //! ```rust
 //! # fn main() -> ooxml_xlsx::Result<()> {
@@ -377,7 +377,7 @@ struct Prepared {
 
 /// Validates the definition, resolves every reference, and builds the
 /// chart part. Everything that can refuse does so here, before the plan.
-fn prepare(wb: &mut Workbook, anchor: &Anchor, chart: &Chart) -> Result<Prepared> {
+fn prepare(wb: &mut Workbook, anchor: Option<&Anchor>, chart: &Chart) -> Result<Prepared> {
     if chart.series.is_empty() {
         return Err(invalid("a chart needs at least one series"));
     }
@@ -391,7 +391,7 @@ fn prepare(wb: &mut Workbook, anchor: &Anchor, chart: &Chart) -> Result<Prepared
     {
         return Err(invalid("pie charts have no axes to title"));
     }
-    let extent = chart_extent(anchor)?;
+    let extent = anchor.map(chart_extent).transpose()?.unwrap_or((9_308_969, 6_078_325));
     let title = chart
         .title
         .as_deref()
@@ -494,15 +494,60 @@ fn prepare(wb: &mut Workbook, anchor: &Anchor, chart: &Chart) -> Result<Prepared
         });
     }
     let xml = template::chart_part(
-        chart.ty,
-        chart.stacking,
+        chart,
         title.as_deref(),
-        chart.legend,
         x_title.as_deref(),
         y_title.as_deref(),
         &prepared,
+        anchor.is_some(),
     );
     Ok(Prepared { xml, extent })
+}
+
+pub(crate) const CHARTSHEET_ROOT: &str =
+    r#"<chartsheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"/>"#;
+
+pub(crate) struct ChartSheet {
+    prepared: Prepared,
+    shape_id: u32,
+}
+
+impl ChartSheet {
+    pub(crate) fn prepare(wb: &mut Workbook, chart: &Chart) -> Result<Self> {
+        Ok(Self {
+            prepared: prepare(wb, None, chart)?,
+            shape_id: crate::images::drawing_shape_max(None) + 1,
+        })
+    }
+
+    pub(crate) fn stage(self, wb: &Workbook, plan: &mut RegistryPlan, sheet: &str) -> Result<()> {
+        let drawing = plan.add_part(
+            &wb.pkg,
+            PartNameRequest::Numbered("xl/drawings/drawing{}.xml".into()),
+            DRAWING_TYPE,
+            crate::images::drawing::append(None, "").into_bytes(),
+        )?;
+        let chart_rel = stage_chart_part(wb, plan, &drawing, self.prepared.xml)?;
+        let anchor = template::absolute_frame(self.prepared.extent, self.shape_id, &chart_rel);
+        let drawing_xml = crate::images::drawing::append(None, &anchor);
+        plan.stage_part(&wb.pkg, &drawing, XmlDocument::parse(drawing_xml.as_bytes())?)?;
+        let drawing_rel = plan.add_relationship(&wb.pkg, Some(sheet), REL_DRAWING, Target::Part(drawing))?;
+        let sheet_xml = format!(
+            r#"<chartsheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="{R}"><sheetPr/><sheetViews><sheetView workbookViewId="0" zoomToFit="1"/></sheetViews><pageMargins left="0.7" right="0.7" top="0.75" bottom="0.75" header="0.3" footer="0.3"/><drawing r:id="{drawing_rel}"/></chartsheet>"#,
+        );
+        plan.stage_part(&wb.pkg, sheet, XmlDocument::parse(sheet_xml.as_bytes())?)?;
+        Ok(())
+    }
+}
+
+fn stage_chart_part(wb: &Workbook, plan: &mut RegistryPlan, drawing: &str, xml: String) -> Result<String> {
+    let chart_part = plan.add_part(
+        &wb.pkg,
+        PartNameRequest::Numbered("xl/charts/chart{}.xml".into()),
+        CHART_TYPE,
+        xml.into_bytes(),
+    )?;
+    Ok(plan.add_relationship(&wb.pkg, Some(drawing), REL_CHART, Target::Part(chart_part))?)
 }
 
 impl Worksheet<'_> {
@@ -513,7 +558,7 @@ impl Worksheet<'_> {
         let wb = &mut *self.wb;
         wb.check_editable()?;
         let sheet = wb.sheets[self.sheet].part.clone().expect("worksheet");
-        let prepared = prepare(wb, &anchor, chart)?;
+        let prepared = prepare(wb, Some(&anchor), chart)?;
         let target = drawing_target(&mut wb.pkg, &sheet)?;
         let existing = target
             .as_deref()
@@ -548,14 +593,7 @@ impl Worksheet<'_> {
             )?;
             (part, Some(rel))
         };
-        let chart_part = plan.add_part(
-            &wb.pkg,
-            PartNameRequest::Numbered("xl/charts/chart{}.xml".into()),
-            CHART_TYPE,
-            prepared.xml.into_bytes(),
-        )?;
-        let chart_rel =
-            plan.add_relationship(&wb.pkg, Some(&part), REL_CHART, Target::Part(chart_part))?;
+        let chart_rel = stage_chart_part(wb, &mut plan, &part, prepared.xml)?;
         let anchor_xml = template::frame_anchor(&anchor, prepared.extent, id, &chart_rel);
         let drawing = crate::images::drawing::append(existing.as_ref(), &anchor_xml);
         let drawing = XmlDocument::parse_with(drawing.as_bytes(), &wb.pkg.parse_options())?;

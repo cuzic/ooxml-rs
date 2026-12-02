@@ -755,6 +755,100 @@ pub(crate) const BUILTIN: &[(u16, &str)] = &[
     (49, "@"),
 ];
 
+/// The temporal interpretation of a number format.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum DateKind {
+    /// A calendar date.
+    Date,
+    /// A time of day.
+    Time,
+    /// A calendar date and time of day.
+    DateTime,
+    /// An elapsed duration.
+    Elapsed,
+}
+
+pub(crate) fn date_kind(builtin_id: Option<u32>, code: Option<&str>) -> Option<DateKind> {
+    if let Some(code) = code {
+        return custom_date_kind(code);
+    }
+    // ECMA-376 Part 1 §18.8.30 (numFmt), including its zh-TW/zh-CN
+    // and ja-JP/ko-KR locale tables for IDs 27–36 and 50–58.
+    // Use the ja-JP column when a locale is unavailable. In zh-TW and
+    // zh-CN, 34–35 and 55–56 are Time; in zh-TW, 52–53 are also Time.
+    // https://learn.microsoft.com/dotnet/api/documentformat.openxml.spreadsheet.numberingformat
+    match builtin_id {
+        Some(14..=17 | 27..=31 | 34..=36 | 50..=58) => Some(DateKind::Date),
+        Some(18..=21 | 32 | 33 | 45 | 47) => Some(DateKind::Time),
+        Some(22) => Some(DateKind::DateTime),
+        Some(46) => Some(DateKind::Elapsed),
+        _ => None,
+    }
+}
+
+fn custom_date_kind(code: &str) -> Option<DateKind> {
+    let mut chars = code.chars();
+    let mut quoted = false;
+    let mut bracket = None::<String>;
+    let mut tokens = Vec::new();
+    while let Some(c) = chars.next() {
+        match c {
+            '\\' | '_' | '*' if !quoted => {
+                chars.next();
+            }
+            '"' => quoted = !quoted,
+            '[' if !quoted => bracket = Some(String::new()),
+            ']' if let Some(token) = bracket.take() => {
+                if !token.is_empty() && token.bytes().all(|b| matches!(b, b'h' | b'm' | b's')) {
+                    return Some(DateKind::Elapsed);
+                }
+            }
+            ';' if !quoted && bracket.is_none() => break,
+            c if let Some(token) = &mut bracket => token.push(c.to_ascii_lowercase()),
+            'a' | 'A' if !quoted => {
+                // AM/PM and A/P modify a time token. They contribute no
+                // temporal kind on their own, including their internal M.
+                let rest = chars.as_str();
+                if rest.get(..4).is_some_and(|s| s.eq_ignore_ascii_case("M/PM")) {
+                    chars = rest[4..].chars();
+                } else if rest.get(..2).is_some_and(|s| s.eq_ignore_ascii_case("/P")) {
+                    chars = rest[2..].chars();
+                }
+            }
+            'e' | 'E' if !quoted && chars.as_str().starts_with(['+', '-']) => {}
+            c if !quoted && matches!(c.to_ascii_lowercase(), 'y' | 'm' | 'd' | 'h' | 's' | 'g' | 'e') => {
+                let token = c.to_ascii_lowercase();
+                // A run such as "mmm" is one month/minute token. Two runs
+                // separated by a literal can have different meanings.
+                while chars.clone().next().is_some_and(|c| c.eq_ignore_ascii_case(&token)) {
+                    chars.next();
+                }
+                tokens.push(token);
+            }
+            _ => {}
+        }
+    }
+    let mut date = false;
+    let mut time = false;
+    for (i, token) in tokens.iter().enumerate() {
+        match token {
+            'h' | 's' => time = true,
+            'm' if (i > 0 && tokens[i - 1] == 'h') || tokens.get(i + 1) == Some(&'s') => time = true,
+            'm' | 'y' | 'd' => date = true,
+            _ => {}
+        }
+    }
+    // Era markers qualify a format with other temporal evidence. The
+    // legacy classifier does not recognise era markers on their own.
+    date |= time && tokens.iter().any(|token| matches!(token, 'e' | 'g'));
+    match (date, time) {
+        (true, true) => Some(DateKind::DateTime),
+        (true, false) => Some(DateKind::Date),
+        (false, true) => Some(DateKind::Time),
+        (false, false) => None,
+    }
+}
+
 /// Is this a date or time number format? calamine's rule
 /// (`src/formats.rs`): built-in ids 14–22, 27–36, 45, 47, 50–58 (46 is a
 /// duration), or a custom code with date/time tokens outside quoted text
@@ -815,6 +909,57 @@ mod tests {
         assert!(is_date_format(Some(14), None));
         assert!(!is_date_format(Some(46), None));
         assert!(!is_date_format(Some(2), None));
+    }
+
+    #[test]
+    fn builtin_date_kinds_match_the_ja_jp_table() {
+        use DateKind::{Date, DateTime, Elapsed, Time};
+        for (id, expected) in [
+            (0, None), (13, None), (14, Some(Date)), (15, Some(Date)),
+            (16, Some(Date)), (17, Some(Date)), (18, Some(Time)),
+            (19, Some(Time)), (20, Some(Time)), (21, Some(Time)),
+            (22, Some(DateTime)), (23, None),
+            (27, Some(Date)), (28, Some(Date)), (29, Some(Date)), (30, Some(Date)),
+            (31, Some(Date)), (32, Some(Time)), (33, Some(Time)), (34, Some(Date)),
+            (35, Some(Date)), (36, Some(Date)), (45, Some(Time)),
+            (46, Some(Elapsed)), (47, Some(Time)), (48, None),
+            (50, Some(Date)), (51, Some(Date)), (52, Some(Date)), (53, Some(Date)),
+            (54, Some(Date)), (55, Some(Date)), (56, Some(Date)), (57, Some(Date)),
+            (58, Some(Date)),
+        ] {
+            let kind = date_kind(Some(id), None);
+            assert_eq!(kind, expected, "{id}");
+            assert_eq!(is_date_format(Some(id), None), kind.is_some_and(|k| k != Elapsed), "{id}");
+        }
+    }
+
+    #[test]
+    fn custom_temporal_formats_use_only_the_first_section() {
+        use DateKind::{Date, DateTime, Elapsed, Time};
+        for (code, expected) in [
+            ("[h]:mm", Some(Elapsed)),
+            ("[mm]:ss", Some(Elapsed)),
+            ("[SS].000", Some(Elapsed)),
+            ("h:mm AM/PM", Some(Time)),
+            ("h:mm A/P", Some(Time)),
+            ("mm:ss", Some(Time)),
+            ("m mm:ss", Some(DateTime)),
+            ("[$-411]e hh", Some(DateTime)),
+            ("yyyy-mm-dd hh:mm", Some(DateTime)),
+            (r#"[$-411]ggge"年"m"月"d"日""#, Some(Date)),
+            (r#"[Blue][>=1]m/d;[h]:mm"#, Some(Date)),
+            (r#""yyyy-mm-dd" 0"#, None),
+            (r#"\y \m \d _s *h 0"#, None),
+            (r#"[Red][<=99]0;yyyy"#, None),
+            ("General", None),
+            ("A/P", None),
+        ] {
+            let kind = date_kind(None, Some(code));
+            assert_eq!(kind, expected, "{code}");
+            assert_eq!(kind.is_some(), is_date_format(None, Some(code)), "{code}");
+        }
+        assert_eq!(date_kind(None, Some("AM/PM")), None);
+        assert!(is_date_format(None, Some("AM/PM")));
     }
 
     #[test]

@@ -31,15 +31,15 @@ pub(crate) fn png() -> Vec<u8> {
 /// The shape ids of a sheet's first two images.
 pub(crate) const IMAGE_IDS: [u32; 2] = [2, 3];
 
-fn on(sheet: usize, call: BarrierCall) -> OpInput {
+pub(crate) fn on(sheet: usize, call: BarrierCall) -> OpInput {
     barrier(sheet, None, call)
 }
 
-fn cell_call(a1: &str, call: BarrierCall) -> OpInput {
+pub(crate) fn cell_call(a1: &str, call: BarrierCall) -> OpInput {
     barrier(0, Some(a1), call)
 }
 
-fn spark(entries: &[(&str, &str)]) -> OpInput {
+pub(crate) fn spark(entries: &[(&str, &str)]) -> OpInput {
     let mut g = SparklineGroup::new(SparklineType::Column);
     for (d, s) in entries {
         g = g.add(*d, *s);
@@ -47,11 +47,11 @@ fn spark(entries: &[(&str, &str)]) -> OpInput {
     on(0, BarrierCall::AddSparklines(g))
 }
 
-fn table(range: &str, f: impl FnOnce(Table) -> Table) -> OpInput {
+pub(crate) fn table(range: &str, f: impl FnOnce(Table) -> Table) -> OpInput {
     on(0, BarrierCall::AddTable(f(Table::new(CellRange::parse(range).unwrap()))))
 }
 
-fn image(at: &str) -> OpInput {
+pub(crate) fn image(at: &str) -> OpInput {
     let anchor = Anchor::one_cell(at_marker(at), crate::Size::Natural);
     on(0, BarrierCall::InsertImage(anchor, Image::from_bytes(png()).unwrap()))
 }
@@ -446,7 +446,7 @@ fn mutant_no_barrier_key_is_killed_by_part_two() {
 }
 
 /// m1: a Base with a threaded comment, so `remove_comment_thread` is accepted.
-fn thread_base() -> Vec<u8> {
+pub(crate) fn thread_base() -> Vec<u8> {
     let mut wb = Workbook::from_bytes(base()).unwrap();
     let who = wb.person("Ana", crate::PersonId::None).unwrap();
     wb.worksheet_by_index(0)
@@ -477,4 +477,11 @@ fn c14_remove_comment_thread_is_accepted_replayed_and_saved() {
             cell_call("B2", BarrierCall::AddNote(Note::new("n").author("Ana"))),
         ],
     );
+}
+
+#[test]
+fn supplying_a_formula_result_is_unsupported() {
+    let mut p = Pair::new(&base());
+    assert!(UNSUPPORTED.iter().any(|(op, _)| *op == "with_result"));
+    unsupported(&mut p, on(0, BarrierCall::Unsupported("with_result")), "with_result");
 }

@@ -1055,6 +1055,7 @@ impl Workbook {
             Default::default()
         };
         let record_strips = planned.cells.clone();
+        let planned_shared_refs = planned.shared_refs;
         let needs_full_calc = !deps.formulas.is_empty();
         let strip = if self.policy == CalcPolicy::StripDependentCaches { planned } else { Default::default() };
         // C3: Deferred sets nothing at write (the record carries the flags).
@@ -1064,7 +1065,9 @@ impl Workbook {
         }
         let deleted_strings = grid.deleted_strings;
         let delta = -(deleted_strings + strip.shared_refs);
-        if delta != 0 {
+        // under Deferred the strip is not applied, but the sequential op reads
+        // the shared strings for it, so the read must succeed here too
+        if delta != 0 || planned_shared_refs != 0 {
             self.shared_strings_active()?;
         }
         let mut registry = RegistryPlan::new(&self.pkg);

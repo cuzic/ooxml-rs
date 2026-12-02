@@ -879,3 +879,13 @@ package and per-part depth limits, then applies the OPC metadata depth
 floor. `content_span` refers to the original source, which can be stale
 after editing children. `release_children` retains an expanded child
 list when any descendant has opted into preserving attribute spelling.
+
+## Post-acceptance note — Stage 3a, Core uncached reads
+
+The owner approved delivering the Core §5 methods as their own PR. Stage 3a
+has no save compression or PowerPoint cache-policy changes. Those remain
+separate decisions. The Core uncached read parses current bytes under the
+same depth floor as cached reads and uses the stricter per-part limit for
+ZIP inflation. Release drops only a clean original-backed tree. Added and
+detached parts retain their current content. Only successful release
+advances the generation and invalidates existing registry plans.
