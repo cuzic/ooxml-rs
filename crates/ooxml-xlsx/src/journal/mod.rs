@@ -406,6 +406,10 @@ impl Journal {
     /// though the sequential API may accept it: part B is outside oracle 1 (i),
     /// F8); `Err(Internal)` has undone the call by
     /// replay (§3.2, §9.3), so the Journal is as it was unless it is `broken`.
+    ///
+    /// A sheet call the sequential API takes as a no-op (`move_sheet(i, i)`, a
+    /// rename to the same name) is validated and leaves no trace: it is not
+    /// logged and `Ok` carries the **previous** op's seq (0 if none).
     pub(crate) fn append(
         &mut self,
         api: Api,
