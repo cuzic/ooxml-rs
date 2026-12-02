@@ -135,17 +135,18 @@ fn unchanged_other_parts(input: &[u8], output: &[u8], changed: &str) {
     for index in 0..before.len() {
         let mut old = before.by_index_raw(index).unwrap();
         let mut new = after.by_index_raw(index).unwrap();
-        assert_eq!(old.name(), new.name());
-        if old.name() == changed {
+        let name = old.name().unwrap().into_owned();
+        assert_eq!(name, new.name().unwrap());
+        if name == changed {
             continue;
         }
-        assert_eq!(old.crc32(), new.crc32(), "{}", old.name());
-        assert_eq!(old.compression(), new.compression(), "{}", old.name());
+        assert_eq!(old.crc32(), new.crc32(), "{name}");
+        assert_eq!(old.compression(), new.compression(), "{name}");
         let mut previous = Vec::new();
         let mut current = Vec::new();
         old.read_to_end(&mut previous).unwrap();
         new.read_to_end(&mut current).unwrap();
-        assert!(previous == current, "{} changed", old.name());
+        assert!(previous == current, "{name} changed");
     }
 }
 
