@@ -150,6 +150,17 @@ impl Run {
         }
     }
 
+    /// The offset of `id` in the run (`None` when it is not one of its ids).
+    pub(crate) fn offset_of<I: AxisId>(self, id: I) -> Option<u32> {
+        if !self.has(id) {
+            return None;
+        }
+        match self {
+            Run::Base { first, .. } => id.as_base().map(|n| n - first),
+            Run::New { first, .. } => id.as_new().and_then(|n| u32::try_from(n - first).ok()),
+        }
+    }
+
     /// The first `at` ids and the rest.
     fn split(self, at: u32) -> (Run, Run) {
         match self {

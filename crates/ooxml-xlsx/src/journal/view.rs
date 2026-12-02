@@ -9,7 +9,7 @@
 //! [`Journal::end_echo`]; J3's `truncate(t)` clears every end with a seq
 //! above `t`, which is why the ending op's seq is what is stored.
 
-use super::op::{CellCall, ColCall, Field, Key, Op, RowCall, WriteValue};
+use super::op::{CellCall, ColCall, Field, Key, Op, RowCall, SpliceStep, WriteValue};
 use super::{CellKey, Journal, JournalError};
 use crate::error::Result;
 use crate::reference::{CellIndex, CellRange};
@@ -82,6 +82,99 @@ impl Journal {
         }
     }
 
+    /// §6.1: the echoes of every key whose row or column id is in `dead` end
+    /// with op `by` (the structural op that killed the id).
+    pub(super) fn end_dead_echoes(
+        &mut self,
+        sheet: super::ids::SheetId,
+        axis: super::ids::Axis,
+        dead: &[super::ids::Run],
+        by: u64,
+    ) {
+        use super::ids::Axis;
+        #[cfg(test)]
+        if self.splice_mutant == Some(super::tests::splice::SpliceMutant::EchoKeptOnDeath) {
+            return;
+        }
+        let killed: Vec<Key> = self
+            .keys
+            .keys()
+            .filter(|k| match (k, axis) {
+                (Key::Cell { sheet: s, row, .. }, Axis::Row) => *s == sheet && dead.iter().any(|r| r.has(*row)),
+                (Key::Cell { sheet: s, col, .. }, Axis::Col) => *s == sheet && dead.iter().any(|r| r.has(*col)),
+                (Key::Row { sheet: s, id, .. }, Axis::Row) => *s == sheet && dead.iter().any(|r| r.has(*id)),
+                (Key::Col { sheet: s, id, .. }, Axis::Col) => *s == sheet && dead.iter().any(|r| r.has(*id)),
+                _ => false,
+            })
+            .copied()
+            .collect();
+        for k in killed {
+            self.end_echo(&k, by);
+        }
+    }
+
+    /// The session formulas whose echo is live, with the shadow's formula
+    /// text now: the keys of the formula ops since the commit mark (§6.1).
+    pub(super) fn formula_echo_texts(&mut self) -> Result<Vec<(Key, Option<String>)>> {
+        let keys: Vec<Key> = self
+            .keys
+            .keys()
+            .filter(|k| matches!(k, Key::Cell { field: Field::Content, .. }) && self.echoes_a_formula(k))
+            .copied()
+            .collect();
+        let mut out = Vec::with_capacity(keys.len());
+        for k in keys {
+            let text = self.formula_text_of(&k)?;
+            out.push((k, text));
+        }
+        Ok(out)
+    }
+
+    /// Does the live echo of `key` come from a formula write?
+    fn echoes_a_formula(&self, key: &Key) -> bool {
+        matches!(
+            self.echo_settled(key),
+            Some(
+                Echo::Cell(CellCall::Formula(_) | CellCall::DynamicFormula(_) | CellCall::FormulaWithFormat(..))
+                    | Echo::Write(WriteValue::Formula(_))
+            )
+        )
+    }
+
+    /// The formula text the shadow holds at the cell `key` names: `None` when
+    /// the row, column or sheet is no longer on its axis.
+    fn formula_text_of(&mut self, key: &Key) -> Result<Option<String>> {
+        let Key::Cell { sheet, row, col, .. } = key else {
+            return Ok(None);
+        };
+        let (Some(si), Some(r), Some(c)) = (
+            self.sheet_index_of(*sheet),
+            self.rows.get(sheet).and_then(|v| v.index_of(*row)),
+            self.cols.get(sheet).and_then(|v| v.index_of(*col)),
+        ) else {
+            return Ok(None);
+        };
+        let ws = self.shadow.worksheet_by_index(si)?;
+        Ok(ws.cell(r, c)?.and_then(|cell| cell.formula()))
+    }
+
+    /// §6.1: after a structural op, the echo of a session formula whose text
+    /// in the shadow changed ends with op `by`.
+    pub(super) fn end_rewritten_echoes(&mut self, before: &[(Key, Option<String>)], by: u64) -> Result<()> {
+        #[cfg(test)]
+        if self.splice_mutant == Some(super::tests::splice::SpliceMutant::EchoKeptOnRewrite) {
+            return Ok(());
+        }
+        for (key, was) in before {
+            let now = self.formula_text_of(key)?;
+            // an id that died ended with its death, not here
+            if now.is_some() && now != *was {
+                self.end_echo(key, by);
+            }
+        }
+        Ok(())
+    }
+
     /// Every View read's entry, as `read_normalized`'s (§10.3): refuse a
     /// broken Journal, then settle a stale or poisoned shadow by replay, so
     /// a read right after a panic part-way through a write is the pre-panic
@@ -135,6 +228,18 @@ impl Journal {
                 // one item per cell (a duplicate cell is rejected by the call)
                 let at = cells.iter().rposition(|(r, c, _)| (r, c) == (row, col))?;
                 Echo::Write(&items[at].1)
+            }
+            (OpKind::Splice { values, .. }, Op::Splice { steps, .. }) => {
+                let Key::Cell { row, col, .. } = key else {
+                    return None;
+                };
+                let cells = steps.iter().find_map(|s| match s {
+                    SpliceStep::Write { cells, .. } => Some(cells),
+                    SpliceStep::Structural { .. } => None,
+                })?;
+                let i = cells.iter().rposition(|(r, c, _)| (r, c) == (row, col))?;
+                // the write cells are the input's values, row-major
+                Echo::Write(&values.iter().flatten().nth(i)?.1)
             }
             (OpKind::Row { call, .. }, _) => Echo::Row(call),
             (OpKind::Cols { call, .. }, _) => Echo::Col(call),
