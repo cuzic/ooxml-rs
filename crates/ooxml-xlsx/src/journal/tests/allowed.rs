@@ -80,6 +80,99 @@ const ROWS: &[Allowed] = &[
     named(STYLES, "cellXfs/xf", Kind::Create),
 ];
 
+const CT: &str = "[Content_Types].xml";
+const WB_RELS: &str = "xl/_rels/workbook.xml.rels";
+
+const fn prefix(p: &'static str) -> Allowed {
+    Allowed { part: Part::Prefix(p), path: "", kind: Kind::Subtree, only: &[] }
+}
+
+const fn on_sheet(path: &'static str, kind: Kind) -> Allowed {
+    Allowed { part: Part::Sheet, path, kind, only: &[] }
+}
+
+const fn prefixed(p: &'static str) -> Allowed {
+    prefix(p)
+}
+
+const fn rel_row(path: &'static str, part: Part, only: &'static [(&'static str, Val)]) -> Allowed {
+    Allowed { part, path, kind: Kind::Subtree, only }
+}
+
+const fn ct_override(only: &'static [(&'static str, Val)]) -> Allowed {
+    Allowed { part: Part::Named(CT), path: "Override", kind: Kind::Subtree, only }
+}
+
+const fn ct_default(only: &'static [(&'static str, Val)]) -> Allowed {
+    Allowed { part: Part::Named(CT), path: "Default", kind: Kind::Subtree, only }
+}
+
+/// The sheet's relationships may be created (the part itself, once).
+const SHEET_RELS_MAY_APPEAR: Allowed =
+    Allowed { part: Part::SheetRels, path: "Relationship", kind: Kind::Create, only: &[] };
+
+// Each family names what it may add or change: its parts by name, its
+// relationships by `Type`, its content types by `PartName` or `Extension`, and
+// the sheet elements that point at them. Nothing else (the workbook's other
+// relationships, another part's override) may change under it (round 1, m3).
+
+const SPARKLINES: &[Allowed] = &[
+    on_sheet("", Kind::EditAttrs(&["xmlns:x14", "xmlns:xm", "xmlns:mc", "mc:Ignorable"])),
+    on_sheet("extLst", Kind::Container),
+    on_sheet("extLst/ext", Kind::Create),
+];
+
+const NOTES: &[Allowed] = &[
+    prefixed("xl/comments"),
+    prefixed("xl/drawings/vmlDrawing"),
+    on_sheet("legacyDrawing", Kind::Subtree),
+    SHEET_RELS_MAY_APPEAR,
+    rel_row("Relationship", Part::SheetRels, &[("Type", Val::Is("http://schemas.openxmlformats.org/officeDocument/2006/relationships/comments"))]),
+    rel_row("Relationship", Part::SheetRels, &[("Type", Val::Is("http://schemas.openxmlformats.org/officeDocument/2006/relationships/vmlDrawing"))]),
+    ct_override(&[("PartName", Val::StartsWith("/xl/comments"))]),
+    ct_default(&[("Extension", Val::Is("vml"))]),
+];
+
+/// A threaded comment's removal also touches the threaded part and the persons part.
+const THREADS: &[Allowed] = &[
+    prefixed("xl/threadedComments/"),
+    prefixed("xl/persons/"),
+    rel_row("Relationship", Part::SheetRels, &[("Type", Val::Is("http://schemas.microsoft.com/office/2017/10/relationships/threadedComment"))]),
+    rel_row("Relationship", Part::Named(WB_RELS), &[("Type", Val::Is("http://schemas.microsoft.com/office/2017/10/relationships/person"))]),
+    ct_override(&[("PartName", Val::StartsWith("/xl/threadedComments/"))]),
+    ct_override(&[("PartName", Val::StartsWith("/xl/persons/"))]),
+];
+
+const IMAGES: &[Allowed] = &[
+    prefixed("xl/media/"),
+    prefixed("xl/drawings/drawing"),
+    prefixed("xl/drawings/_rels/drawing"),
+    on_sheet("drawing", Kind::Subtree),
+    SHEET_RELS_MAY_APPEAR,
+    rel_row("Relationship", Part::SheetRels, &[("Type", Val::Is("http://schemas.openxmlformats.org/officeDocument/2006/relationships/drawing"))]),
+    ct_override(&[("PartName", Val::StartsWith("/xl/drawings/drawing"))]),
+    ct_default(&[("Extension", Val::Is("png"))]),
+    ct_default(&[("Extension", Val::Is("jpeg"))]),
+    ct_default(&[("Extension", Val::Is("gif"))]),
+];
+
+/// Cell writes (a table's header, a note's anchor cell removal) may drop the
+/// calcChain (ADR-0003 §7), which a part op's own content-type and relationship
+/// rows would otherwise hide from the calcChain special case.
+const CALC_CHAIN: &[Allowed] = &[
+    ct_override(&[("PartName", Val::Is("/xl/calcChain.xml"))]),
+    rel_row("Relationship", Part::Named(WB_RELS), &[("Type", Val::Is("http://schemas.openxmlformats.org/officeDocument/2006/relationships/calcChain"))]),
+];
+
+const TABLES: &[Allowed] = &[
+    prefixed("xl/tables/"),
+    on_sheet("tableParts", Kind::Container),
+    on_sheet("tableParts/tablePart", Kind::Subtree),
+    SHEET_RELS_MAY_APPEAR,
+    rel_row("Relationship", Part::SheetRels, &[("Type", Val::Is("http://schemas.openxmlformats.org/officeDocument/2006/relationships/table"))]),
+    ct_override(&[("PartName", Val::StartsWith("/xl/tables/"))]),
+];
+
 /// What a Base says about its cells.
 #[derive(Debug, Default)]
 pub(crate) struct BaseScan {
@@ -248,6 +341,7 @@ pub(crate) fn expected(wb: &mut Workbook, base: &BaseScan, ops: &[&OpInput]) -> 
     let (mut cols, mut outline) = (false, false);
     let (mut panes, mut view, mut view_display, mut breaks) = (false, false, false, false);
     let mut state: Vec<usize> = Vec::new();
+    let (mut spark, mut notes, mut threads, mut images, mut tables) = (false, false, false, false, false);
     let (mut prot, mut unprot, mut wprot, mut wunprot) = (false, false, false, false);
     for op in ops {
         match &op.kind {
@@ -324,23 +418,23 @@ pub(crate) fn expected(wb: &mut Workbook, base: &BaseScan, ops: &[&OpInput]) -> 
                     B::UnprotectSheet => unprot = true,
                     B::ProtectWorkbook(_) => wprot = true,
                     B::UnprotectWorkbook => wunprot = true,
-                    // Not covered by oracle 4: these write other parts (drawings,
-                    // comments and their VML, tables, `extLst` sparklines) with
-                    // their own relationships and content types, which the
-                    // ADR-0014 rows of `p4` do not judge. The generator does not
-                    // emit them; J1c2's own tests cover them before the save.
-                    B::AddSparklines(_)
-                    | B::AddNote(_)
-                    | B::SetNoteText(_)
-                    | B::RemoveNote
-                    | B::RemoveCommentThread
-                    | B::InsertImage(..)
-                    | B::RemoveImage(_)
-                    | B::AddTable(_)
-                    | B::RemoveTable(_)
-                    | B::SetTableStyle(..)
-                    | B::SetTableFilterButton(..)
-                    | B::Unsupported(_) => panic!("oracle 4 does not cover {call:?}"),
+                    // The part-writing ops (J1g): each adds, changes or removes
+                    // other parts and their relationships, judged by prefix (the
+                    // parts' own bytes are P's business) plus the sheet-level
+                    // elements that point at them.
+                    B::AddSparklines(_) => spark = true,
+                    B::AddNote(_) | B::SetNoteText(_) | B::RemoveNote => notes = true,
+                    B::RemoveCommentThread => threads = true,
+                    B::InsertImage(..) | B::RemoveImage(_) => images = true,
+                    B::AddTable(t) => {
+                        tables = true;
+                        for at in t.write_candidates() {
+                            add(&mut e, op.sheet, at);
+                            seeds.push((op.sheet, at));
+                        }
+                    }
+                    B::RemoveTable(_) | B::SetTableStyle(..) | B::SetTableFilterButton(..) => tables = true,
+                    B::Unsupported(_) => panic!("oracle 4 does not cover {call:?}"),
                 }
             }
         }
@@ -459,6 +553,25 @@ pub(crate) fn expected(wb: &mut Workbook, base: &BaseScan, ops: &[&OpInput]) -> 
         x.extend_from_slice(adr14_rows::PROTECT_WORKBOOK);
     } else if wunprot {
         x.push(p4::workbook("workbookProtection", Kind::Remove));
+    }
+    if spark {
+        x.extend_from_slice(SPARKLINES);
+    }
+    if spark || notes || threads || images || tables {
+        x.extend_from_slice(CALC_CHAIN);
+    }
+    if notes {
+        x.extend_from_slice(NOTES);
+    }
+    if threads {
+        x.extend_from_slice(THREADS);
+        x.extend_from_slice(NOTES);
+    }
+    if images {
+        x.extend_from_slice(IMAGES);
+    }
+    if tables {
+        x.extend_from_slice(TABLES);
     }
     if dxf || cf_add || cf_first || !cf_append.is_empty() {
         // `dxfs` is append-only

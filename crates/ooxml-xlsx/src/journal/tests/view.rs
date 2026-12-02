@@ -4,6 +4,8 @@
 
 use std::assert_matches;
 
+use proptest::prelude::*;
+
 use super::*;
 use crate::journal::op::{Field, StyleGroup};
 use crate::journal::replay::tests::oracle;
@@ -347,4 +349,47 @@ fn a_view_read_after_a_panicked_write_is_the_pre_panic_read() {
         !matches!(&m, Ok(Some(d)) if d.to_string() == "A1:C5"),
         "the no-settle mutant survived: {m:?}"
     );
+}
+
+// ---- the View's dimension against the save, over oracle 1's generator ----
+
+/// `dimension` reads what the save writes on every sheet, and reading changes
+/// nothing.
+fn check_dimension(case: &super::oracle1::Case) -> Result<(), String> {
+    let mut p = super::oracle1::drive(
+        case,
+        &mut super::oracle1::Tally::default(),
+        &mut super::oracle1::FaultQueue::new(),
+    );
+    let sheets = p.seq.sheet_names().count();
+    let before = state_of_journal(&p.j);
+    let view: Vec<Option<String>> =
+        (0..sheets).map(|i| p.j.dimension(i).unwrap().map(|r| r.to_string())).collect();
+    if state_of_journal(&p.j) != before {
+        return Err("reading `dimension` changed the Journal".into());
+    }
+    let out = p.j.save().unwrap();
+    for (i, v) in view.iter().enumerate() {
+        let part = format!("xl/worksheets/sheet{}.xml", i + 1);
+        let text = String::from_utf8_lossy(&super::allowed::part(&out, &part)).into_owned();
+        let written = text
+            .split_once("<dimension ref=\"")
+            .and_then(|(_, r)| r.split_once('"'))
+            .map(|(r, _)| r.to_owned());
+        if *v != written {
+            return Err(format!("sheet {i}: the View reads {v:?}, the save writes {written:?}\nops: {:#?}", p.applied));
+        }
+    }
+    Ok(())
+}
+
+proptest! {
+    #![proptest_config(ProptestConfig::with_cases(super::oracle1::cases()))]
+
+    /// PR #248, m3: over every generated case (barrier ops, row and column
+    /// ops and the generator's injected faults included).
+    #[test]
+    fn the_view_dimension_is_the_saves_for_generated_cases(case in super::oracle1::case_s()) {
+        check_dimension(&case).map_err(TestCaseError::fail)?;
+    }
 }
