@@ -352,6 +352,14 @@
       ["ppt/theme/theme1.xml", "./a:themeElements/a:fontScheme/a:majorFont/a:latin[@typeface='Georgia']", 1]
     ]
   },
+  "pptx/advance-direct.pptx": {"text": []},
+  "pptx/advance-wrapped-playback.pptx": {"text": []},
+  "pptx/advance-wrapped.pptx": {"text": []},
+  "pptx/advance-branch-effects.pptx": {"text": []},
+  "pptx/advance-legacy-choice.pptx": {"text": []},
+  "pptx/advance-insert.pptx": {"text": []},
+  "pptx/advance-zero.pptx": {"text": []},
+  "pptx/advance-click-only.pptx": {"text": []},
   "pptx/SA1-smartart-data-and-cache.pptx": {"text": ["Smart Art", "Secon d line"]},
   "pptx/SA2-smartart-fake-cache.pptx": {"text": ["CACH EONLY"]},
   "pptx/SA3-smartart-cache-dropped.pptx": {"text": ["No cache"]},
