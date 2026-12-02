@@ -9,7 +9,7 @@ use std::fmt::Write as _;
 use crate::escape::encode;
 use crate::images::{Anchor, drawing::anchor_open};
 
-use super::{ChartType, DataLabels, LegendPosition, Stacking};
+use super::{Chart, ChartType, DataLabels, LegendPosition, Stacking};
 
 pub(crate) const CHART_NS: &str = "http://schemas.openxmlformats.org/drawingml/2006/chart";
 pub(crate) const GRAPHIC_DATA_URI: &str = "http://schemas.openxmlformats.org/drawingml/2006/chart";
@@ -313,14 +313,14 @@ fn push_legend(xml: &mut String, position: LegendPosition, pie: bool) {
 /// Builds the chart part in rust_xlsxwriter's element order. Titles and
 /// literals must be non-empty and valid XML text (checked before building).
 pub(crate) fn chart_part(
-    ty: ChartType,
-    stacking: Option<Stacking>,
+    chart: &Chart,
     title: Option<&str>,
-    legend: Option<LegendPosition>,
     x_title: Option<&str>,
     y_title: Option<&str>,
     series: &[PreparedSeries],
+    print_settings: bool,
 ) -> String {
+    let Chart { ty, stacking, legend, .. } = *chart;
     let mut xml = String::from(
         "<c:chartSpace xmlns:c=\"http://schemas.openxmlformats.org/drawingml/2006/chart\" \
          xmlns:a=\"http://schemas.openxmlformats.org/drawingml/2006/main\" \
@@ -445,11 +445,15 @@ pub(crate) fn chart_part(
     if let Some(position) = legend {
         push_legend(&mut xml, position, ty == ChartType::Pie);
     }
-    xml.push_str(
-        "<c:plotVisOnly val=\"1\"/></c:chart><c:printSettings><c:headerFooter/>\
-         <c:pageMargins b=\"0.75\" l=\"0.7\" r=\"0.7\" t=\"0.75\" header=\"0.3\" footer=\"0.3\"/>\
-         <c:pageSetup/></c:printSettings></c:chartSpace>",
-    );
+    xml.push_str("<c:plotVisOnly val=\"1\"/></c:chart>");
+    if print_settings {
+        xml.push_str(
+            "<c:printSettings><c:headerFooter/>\
+             <c:pageMargins b=\"0.75\" l=\"0.7\" r=\"0.7\" t=\"0.75\" header=\"0.3\" footer=\"0.3\"/>\
+             <c:pageSetup/></c:printSettings>",
+        );
+    }
+    xml.push_str("</c:chartSpace>");
     xml
 }
 
@@ -457,11 +461,22 @@ pub(crate) fn chart_part(
 /// `nvGraphicFramePr`, `xfrm`, `graphic`, `clientData`). The frame name is
 /// `Chart {n}` with n = id − 1 (ADR-0017 §2.2).
 pub(crate) fn frame_anchor(anchor: &Anchor, extent: (u64, u64), id: u32, rel: &str) -> String {
-    let (mut xml, tag) = anchor_open(anchor, extent);
+    let (xml, tag) = anchor_open(anchor, extent);
+    frame(xml, tag, id, rel, "<xdr:cNvGraphicFramePr/>")
+}
+
+pub(crate) fn absolute_frame((cx, cy): (u64, u64), id: u32, rel: &str) -> String {
+    let (xml, tag) = anchor_open(&Anchor::absolute(0, 0, cx, cy), (cx, cy));
+    frame(xml, tag, id, rel,
+        r#"<xdr:cNvGraphicFramePr><a:graphicFrameLocks noGrp="1"/></xdr:cNvGraphicFramePr>"#,
+    )
+}
+
+fn frame(mut xml: String, tag: &str, id: u32, rel: &str, frame_pr: &str) -> String {
     write!(
         xml,
         "<xdr:graphicFrame macro=\"\"><xdr:nvGraphicFramePr>\
-         <xdr:cNvPr id=\"{id}\" name=\"Chart {}\"/><xdr:cNvGraphicFramePr/>\
+         <xdr:cNvPr id=\"{id}\" name=\"Chart {}\"/>{frame_pr}\
          </xdr:nvGraphicFramePr>\
          <xdr:xfrm><a:off x=\"0\" y=\"0\"/><a:ext cx=\"0\" cy=\"0\"/></xdr:xfrm>\
          <a:graphic><a:graphicData uri=\"{GRAPHIC_DATA_URI}\">\
