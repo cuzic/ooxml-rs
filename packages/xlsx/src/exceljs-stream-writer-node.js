@@ -68,6 +68,18 @@ function rangesOverlap(left, right) {
 }
 
 class BufferedOutput extends Duplex {
+  read(size) {
+    // Node 26 may return just one chunk from an unsized, non-flowing read.
+    // ExcelJS's completed in-memory writer returns all remaining bytes.
+    const first = super.read(size);
+    if (first === null || size !== undefined || !this.writableFinished ||
+        this.readableFlowing === true || this.readableLength === 0) return first;
+    const chunks = [first];
+    let chunk;
+    while ((chunk = super.read()) !== null) chunks.push(chunk);
+    return typeof first === 'string' ? chunks.join('') : Buffer.concat(chunks);
+  }
+
   _read() {}
   _write(chunk, _encoding, done) {
     this.push(chunk);

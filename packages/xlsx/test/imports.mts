@@ -1,3 +1,4 @@
+import { Writable, type Duplex } from 'node:stream';
 import defaultExcelJS, * as ExcelJS from '@ooxml-rs/xlsx/exceljs';
 import * as XLSX from '@ooxml-rs/xlsx/sheetjs';
 const stringCodepage: XLSX.CodepageTable = { utils: { decode: () => '', encode: (_page, text) => text } };
@@ -8,7 +9,19 @@ const defaultReader: defaultExcelJS.ModelContainer = new defaultExcelJS.ModelCon
 const defaultWriteFile: ExcelJS.Workbook['xlsx']['writeFile'] = defaultWorkbook.xlsx.writeFile;
 const defaultReaderOptions: defaultExcelJS.StreamingWorkbookReaderOptions = { worksheets: 'emit' };
 const defaultStream: typeof ExcelJS.stream = defaultExcelJS.stream;
+const memoryWriter = new ExcelJS.stream.xlsx.WorkbookWriter();
+const memoryStream: Duplex = memoryWriter.stream;
+memoryWriter.stream.read();
+const configuredMemoryWriter = new defaultExcelJS.stream.xlsx.WorkbookWriter({ creator: 'Author', zip: { store: true } });
+configuredMemoryWriter.stream.read();
+const externalWriter = new ExcelJS.stream.xlsx.WorkbookWriter({ stream: new Writable() });
+const externalStream: Writable | undefined = externalWriter.stream;
+// @ts-expect-error A caller-supplied Writable need not be readable.
+externalWriter.stream?.read();
 const writer = new ExcelJS.stream.xlsx.WorkbookWriter({ filename: 'large.xlsx', useSharedStrings: true, useStyles: true, zip: { comment: "Archive comment", forceZip64: true, forceLocalTime: true, zlib: { level: 9 } } });
+const filenameStream: Writable | undefined = writer.stream;
+// @ts-expect-error File output does not expose the in-memory readable stream.
+writer.stream?.read();
 writer.properties.date1904 = true;
 const writingSheet = writer.addWorksheet('Data', { useSharedStrings: false, properties: { outlineLevelRow: 1 } });
 const streamStarted: boolean = writingSheet.startedData;
