@@ -876,3 +876,75 @@ fn a_no_op_sheet_call_leaves_no_trace() {
     assert_eq!(j.log().len(), 1);
     assert_eq!(names(&j)[2], "SC");
 }
+
+// ---------------------------------------------------------------------
+// J2b: the records are applied at the save
+
+/// The calc state of an output: calcChain, `fullCalcOnLoad`, every cache.
+type Caches = std::collections::BTreeMap<(usize, CellIndex), (Option<String>, String)>;
+
+fn calc_state(bytes: &[u8]) -> (bool, bool, Caches) {
+    let parts = super::commit::parts(bytes);
+    let doc = super::predicates::Doc::of(bytes);
+    (
+        parts.contains_key("xl/calcChain.xml"),
+        super::commit::text(&parts, "xl/workbook.xml").contains("fullCalcOnLoad"),
+        doc.caches(),
+    )
+}
+
+fn calc_cases() -> Vec<Vec<OpInput>> {
+    vec![
+        vec![mv(2, 0)],
+        vec![mv(1, 3)],
+        vec![mv(3, 1)],
+        vec![add("Sn", 2)],
+        vec![add("Sn", 4)],
+        vec![ren("Sb", "Sx")],
+        vec![del("Sd")],
+        vec![del("Sc")],
+        vec![del("Sb")],
+        vec![del("Sa")],
+        vec![del_strict("Sc")],
+        vec![num("A3", 1.0), add("Sn", 2), cell(2, "A1", CellCall::Number(8.0)), ren("Sn", "Sm"), del("Sd")],
+    ]
+}
+
+/// What a sheet op strips, the calcChain it removes and the flag it sets are
+/// the sequential call's (R3's structural clauses; sheet ops are logged in
+/// `Journal.calcs` and the Commit applies them).
+fn sheet_ops_save_the_sequential_calc_state(m: Option<SheetMutant>) {
+    for ops in calc_cases() {
+        let mut j = j();
+        j.sheet_mutant = m;
+        let mut seq = Workbook::from_bytes(book()).unwrap();
+        for op in &ops {
+            let a = crate::journal::op::apply_seq(&mut seq, op);
+            let b = j.append(Api::Native, op.clone());
+            assert_eq!(a.is_ok(), b.is_ok(), "{op:?}");
+        }
+        let seq_out = Workbook::from_bytes(seq.to_bytes().unwrap()).unwrap().to_bytes().unwrap();
+        let out = j.save().unwrap();
+        let (a, b) = (calc_state(&seq_out), calc_state(&out));
+        // a sequence with a cell write strips by its seeds too, and the
+        // Journal strips no more than the sequential side
+        if ops.len() == 1 {
+            assert_eq!(a, b, "{ops:?}");
+        } else {
+            assert_eq!((a.0, a.1), (b.0, b.1), "{ops:?}");
+        }
+    }
+}
+
+#[test]
+fn the_save_applies_the_sheet_ops_calc_records() {
+    sheet_ops_save_the_sequential_calc_state(None);
+}
+
+#[test]
+fn mutant_sheet_ops_without_strips_or_chain_removal_are_killed_at_the_save() {
+    for m in [SheetMutant::NoStrips, SheetMutant::DeleteKeepsChain] {
+        let r = std::panic::catch_unwind(|| sheet_ops_save_the_sequential_calc_state(Some(m)));
+        assert!(r.is_err(), "{m:?} survives the save");
+    }
+}

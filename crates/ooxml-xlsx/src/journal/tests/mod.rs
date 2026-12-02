@@ -22,6 +22,7 @@ mod view;
 mod allowed;
 mod history;
 pub(crate) mod splice;
+mod structural_calc;
 mod sheets;
 
 use std::collections::{BTreeSet, HashMap};
@@ -172,6 +173,8 @@ pub(crate) struct Pair {
     pub(crate) journal_hook: Option<crate::mutant_hooks::Hook>,
     /// A `SaveMutant` for the Journal that `finish` saves (mutation checks).
     pub(crate) mutant: Option<crate::journal::commit::SaveMutant>,
+    /// A structural mutant for the Journal that `finish` saves.
+    pub(crate) struct_mutant: Option<structural::StructuralMutant>,
     /// The test-side vectors (J2h): position -> id after the structural ops
     /// the sequential side accepted; the records are keyed by id through it.
     pub(crate) model: Model,
@@ -351,19 +354,21 @@ fn barrier_cells(
 
 /// The structural records of the log: the calcChain and `fullCalcOnLoad`
 /// conditions, and the strips as test ids.
+fn log_test_id(j: &Journal, sheet: super::ids::SheetId, row: RowId, col: ColId) -> Cell {
+    let line_row = match row {
+        RowId::Base(r) => r - 1,
+        RowId::New(n) => model::new_line_id(n),
+    };
+    let line_col = match col {
+        ColId::Base(c) => c - 1,
+        ColId::New(n) => model::new_line_id(n),
+    };
+    (j.sheet_index_of(sheet).expect("a sheet"), CellIndex { row: line_row, col: line_col })
+}
+
 fn log_calc_flags(j: &Journal) -> (bool, bool, Vec<Cell>) {
     use crate::journal::op::{IdCalc, SpliceStep};
-    let test_id = |sheet, row, col| {
-        let line_row = match row {
-            RowId::Base(r) => r - 1,
-            RowId::New(n) => model::new_line_id(n),
-        };
-        let line_col = match col {
-            ColId::Base(c) => c - 1,
-            ColId::New(n) => model::new_line_id(n),
-        };
-        (j.sheet_index_of(sheet).expect("a sheet"), CellIndex { row: line_row, col: line_col })
-    };
+    let test_id = |sheet, row, col| log_test_id(j, sheet, row, col);
     let (mut chain, mut full, mut strips) = (false, false, Vec::new());
     let mut add = |c: &IdCalc| {
         chain |= c.removes_calc_chain;
@@ -461,6 +466,7 @@ impl Pair {
             net_style: BTreeSet::new(),
             journal_hook: None,
             mutant: None,
+            struct_mutant: None,
             model: Model::identity(),
             struct_log: Vec::new(),
         }
@@ -637,19 +643,35 @@ impl Pair {
         rec.structural_strips = self.seq_rec.structural_strips.clone();
         // the two flags are "of the side": the Journal's own records (§4.2
         // `calc`), which the ADR's conditions make equal to the sequential side's
-        let (chain, full, strips) = log_calc_flags(j);
-        assert_eq!(chain, self.seq_rec.structural_calc_chain, "the logged calcChain flag");
-        assert_eq!(full, self.seq_rec.structural_full_calc, "the logged fullCalcOnLoad flag");
-        // every cell the sequential op stripped is in a logged record (the
-        // shadow runs under `Deferred`, so its records list at least those)
-        let logged: BTreeSet<Cell> = strips.into_iter().collect();
-        assert!(
-            self.seq_rec.structural_strips.is_subset(&logged),
-            "the Journal's records lack {:?}",
-            self.seq_rec.structural_strips.difference(&logged).collect::<Vec<_>>()
-        );
+        // (a Journal that holds none of the ops, as the hand-built record tests
+        // pass, falls back to the sequential side's)
+        let logged_ops = j.log().iter().any(|l| matches!(l.op, Op::Structural { .. } | Op::Splice { .. }));
+        let (chain, full) = if logged_ops {
+            let (chain, full, strips) = log_calc_flags(j);
+            assert_eq!(chain, self.seq_rec.structural_calc_chain, "the logged calcChain flag");
+            assert_eq!(full, self.seq_rec.structural_full_calc, "the logged fullCalcOnLoad flag");
+            // every cell the sequential op stripped is in a logged record (the
+            // shadow runs under `Deferred`, so its records list at least those)
+            let logged: BTreeSet<Cell> = strips.into_iter().collect();
+            assert!(
+                self.seq_rec.structural_strips.is_subset(&logged),
+                "the Journal's records lack {:?}",
+                self.seq_rec.structural_strips.difference(&logged).collect::<Vec<_>>()
+            );
+            (chain, full)
+        } else {
+            (self.seq_rec.structural_calc_chain, self.seq_rec.structural_full_calc)
+        };
         rec.structural_calc_chain = chain;
         rec.structural_full_calc = full;
+        rec.dead_formula_changed = j.dead_fx_changed;
+        rec.carried_content = j
+            .carried
+            .iter()
+            .filter(|(_, c)| c.content_seq.is_some())
+            .filter(|(k, _)| j.cell_index(k).is_some())
+            .map(|(k, _)| log_test_id(j, k.sheet, k.row, k.col))
+            .collect();
         (rec.probe_strips, rec.probe_refused) = self.probe();
         if !rec.probe_refused {
             rec.structural_strips.extend(rec.probe_strips.iter().copied());
@@ -751,6 +773,7 @@ impl Pair {
             // on a fresh Journal over the same Base (refusals refuse again).
             let mut j = Journal::open(self.base.clone()).unwrap();
             j.mutant = self.mutant;
+            j.structural_mutant = self.struct_mutant;
             let mut next = self.struct_log.iter().peekable();
             for (n, input) in self.applied.iter().enumerate() {
                 while let Some((_, op)) = next.next_if(|(at, _)| *at <= n) {

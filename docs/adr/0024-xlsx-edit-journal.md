@@ -804,6 +804,48 @@ moved revision 7's §4.2 `start`, §4.4, §7, §7.1, §7.2 and the Commit-time p
   ops' records beside them. The round 8 m1 mutants are tests of the stored record. Sheet-op
   fixed cases (3-D ranges, calcChain, strict delete, rename) compare P with the sequential
   calls and the refusals byte for byte. Round 1, M1: `delete_sheet`'s registry plan leaves `sharedStrings.xml` detached (no original bytes), and R4's Base-node return (`reset_part`) refused it, so a save after a session string on a deleted sheet failed `Internal`; `compact_sst` now takes its ordinary compaction for a detached part (new `Package::is_detached`), which keeps `Err => byte-identical` (nothing is mutated before the refusal) and m1's semantics for attached parts; the strip and flag outputs are J2b's and oracle 1's.
+- **J2b: structural ops in the Commit, oracle 1 with them (PR "stacked on #263").**
+  (a) *Records.* A row/column op's `StructuralCalc` is taken (`take_structural_calc`)
+  in `accept_structural` before the vectors move, mapped to ids (`IdCalc`) and logged
+  in the op (`Op::Structural.calc`, `SpliceStep::Structural.calc`: a splice logs one
+  per structural sub-step); a sheet op's stays in `Journal.calcs` by seq (J2c). A
+  replay re-derives them. (b) *Save.* `calc_inputs` maps the records' strips to live
+  ids (a dead id is dropped), each with its op's seq, ORs `needs_full_calc` (raw;
+  manual mode is `finish_calc_with`'s) and `removes_calc_chain`, and `finish_calc_with`
+  runs when the log holds a structural record even with no seed (`nothing_written`
+  counted none before). `dead_fx_changed` joins `formula_set_changed` as in J2a.
+  Normalized reads pass the same records to `would_strip`. (c) *R4.* `sst_cells_removed`
+  is summed and, in test builds, cross-checked at the save over a log that writes no
+  cell (`t="s"` cells now = the Base's minus the sum); C4a still counts directly, so
+  round 7's `mutant_no_sst_removed` is not applicable. (d) *Decision 7.* A Base row a
+  structural op shifted differs from its Base open tag by `r` alone and is not changed
+  for attribute order (`attr_rule_ignoring`): it keeps the Base's order; columns are
+  unchanged. (e) *C5, C7.* The changed set already holds carried cells (J2a), so a
+  cell written in an earlier epoch stays in `dimension` and is canonicalized by C7.
+  (f) *Oracle 1.* `STRUCTURAL_OPS` is on; the Journal side's record is keyed by id
+  (the changed set, targets and carried content marks through the test-id encoding),
+  its calcChain and `fullCalcOnLoad` conditions are the Journal's own logged
+  records (asserted equal to the sequential side's, and the sequential strips a
+  subset of the logged ones). Two predicate rules were made explicit: a carried content
+  mark seeds R3 though the cell is back at its Base (§4.4), so the `fullCalcOnLoad`
+  predicate counts it among the content-changed cells; and a formula cell a structural
+  op deletes is not a write that changed the formula-cell set (only a dead id whose
+  last write changed its formula-ness is, `dead_fx_changed`), so it does not by
+  itself set the flag; the sequential side's formula-set diff at a structural op is
+  dropped for the same reason. The test-side model keeps the first 16,384 rows of a
+  touched axis (the cost of 2^20 entries per op bounded the case count in a debug
+  build). (g) *Tests and mutants* (`tests/structural_calc.rs`, `sheets.rs`):
+  round 7 M3 `ChainKept`, round 8 M6 `StructuralStripsDropped` and `CalcDropped`
+  (record not logged), `DeadMarkDropsFx`, round 7 m3 `C7SkipsCarried`,
+  `NothingWrittenIgnoresStructural`, `Hook::ShiftedRowIsChanged`,
+  `NormMutant::NoStructural`, and J2c's `SheetMutant::NoStrips` and
+  `DeleteKeepsChain` now at the save; round 7 m2 is not applicable. J2d's
+  `NoR2`-across-epochs kill is narrowed: with a structural op in F the records
+  strip the noise cell's dependents in both runs, so the mutant is no longer visible
+  there (`mutant_r2_removed_is_killed_in_an_epoch` keeps the in-epoch kill on an F
+  without one and states the equivalence). The generator's coverage floors for the
+  keyed families run on a keyed-only case strategy; the structural generator has its
+  own floor test.
 - **J1 acceptance (J1g).** (a) *Runs* (release, `OOXML_J1_CASES=20000`,
   `#[ignore]`d, by hand): oracle 11 (history independence, all four variants,
   with oracle 4 and part-writing barrier ops in F) 20,000 cases in 155 s;
@@ -892,8 +934,11 @@ moved revision 7's §4.2 `start`, §4.4, §7, §7.1, §7.2 and the Commit-time p
   by a save dropped by a later style-only write" and "no `rebase_after_save`"
   as byte-level cases (the reopen is the rebase; `NoReopen` is caught by the
   white-box comparison, and M1/M4 hold with it too until C6). **Deferred**
-  (they need J2-J4): `adr_dead_mark_drops_fx`, structural strip records and the
-  calcChain after a moved formula (round 7 M3), a structural op closing only
+  (they need J2-J4; J2b has taken the rows marked "J2b" in its note below:
+  `adr_dead_mark_drops_fx`, structural strip records, the calcChain after a
+  moved formula (round 7 M3), C7 skipping a cell restored to a later epoch's
+  snapshot, sheet ops recording no strips or not removing calcChain, and
+  round 7 m2 as not applicable): a structural op closing only
   its own sheet's snapshots (round 9 M1), sheet ops recording no strips and
   `delete_sheet` not removing calcChain (round 8 m1), a restore that clears the
   carried mark (round 8 M3), C7 skipping a cell restored to a later epoch's

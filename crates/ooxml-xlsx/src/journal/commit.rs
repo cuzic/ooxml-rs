@@ -134,6 +134,9 @@ pub(crate) enum SaveMutant {
     DeadMarkDropsFx,
     /// C7 skips a cell restored to a later epoch's snapshot (round 7, m3).
     C7SkipsCarried,
+    /// `nothing_written` ignores the structural records (a structural-only
+    /// log skips R3).
+    NothingWrittenIgnoresStructural,
 }
 
 impl Journal {
@@ -254,6 +257,18 @@ impl Journal {
                 }
             }
         };
+        // sheet ops keep their records beside the log, by seq (J2c)
+        for (&seq, c) in &self.calcs {
+            add(
+                seq,
+                &super::op::IdCalc {
+                    strips: c.strips.iter().map(|k| (k.sheet, k.row, k.col)).collect(),
+                    removes_calc_chain: c.removes_calc_chain,
+                    needs_full_calc: c.needs_full_calc,
+                    sst_cells_removed: c.sst_cells_removed,
+                },
+            );
+        }
         for l in &self.log {
             match &l.op {
                 Op::Structural { calc, .. } => add(l.seq, calc),
@@ -278,7 +293,7 @@ impl Journal {
         let writes = self.log.iter().any(|l| match &l.op {
             Op::Cell { .. } | Op::WriteCells { .. } | Op::Barrier { .. } => true,
             Op::Splice { steps, .. } => steps.iter().any(|s| matches!(s, SpliceStep::Write { .. })),
-            Op::Row { .. } | Op::Cols { .. } | Op::Structural { .. } => false,
+            Op::Row { .. } | Op::Cols { .. } | Op::Structural { .. } | Op::Sheet { .. } => false,
         });
         if writes {
             return Ok(());
@@ -321,6 +336,13 @@ impl Journal {
             }
         }
         by
+    }
+
+    fn is_mutant_ignoring_structural(&self) -> bool {
+        #[cfg(test)]
+        return self.is_mutant(SaveMutant::NothingWrittenIgnoresStructural);
+        #[cfg(not(test))]
+        false
     }
 
     /// C7's cells: the changed set. Under the `C7SkipsCarried` mutant a cell
@@ -418,7 +440,7 @@ impl Journal {
         let nothing_written = inputs.seeds.is_empty()
             && inputs.style_seeds.is_empty()
             && !inputs.formula_set_changed
-            && !inputs.has_structural();
+            && (!inputs.has_structural() || self.is_mutant_ignoring_structural());
         if !skip_r3 && !nothing_written {
             self.shadow
                 .finish_calc_with(&inputs.as_edit(), inputs.formula_set_changed)?;

@@ -49,6 +49,8 @@ pub(crate) enum NormMutant {
     NoSettle,
     /// The calc-inputs cache is keyed by `(log length, commit mark)` (m1).
     OldCacheKey,
+    /// `would_strip` runs on inputs without the structural records (J2b).
+    NoStructural,
 }
 
 /// `calc_inputs()` as of a log length and commit mark.
@@ -162,15 +164,24 @@ impl Journal {
         #[cfg(not(test))]
         let no_style = false;
         self.refresh_inputs()?;
-        let inputs = &self.calc_cache.as_ref().expect("refreshed").inputs;
+        let inputs_s = &self.calc_cache.as_ref().expect("refreshed").inputs;
+        let inputs = inputs_s;
         let style_seeds = if no_style { &[][..] } else { &inputs.style_seeds[..] };
         let inputs = crate::edit::CalcInputs::new(
             &inputs.seeds,
             style_seeds,
             &inputs.written,
             &inputs.cached,
-        )
-        .with_structural(&inputs.structural, inputs.structural_full_calc, inputs.structural_chain);
+        );
+        #[cfg(test)]
+        let no_structural = self.norm_mutant == Some(NormMutant::NoStructural);
+        #[cfg(not(test))]
+        let no_structural = false;
+        let inputs = if no_structural {
+            inputs
+        } else {
+            inputs.with_structural(&inputs_s.structural, inputs_s.structural_full_calc, inputs_s.structural_chain)
+        };
         // `inputs` borrows `self.calc_cache`; `would_strip` needs the shadow
         // alone, a disjoint field
         self.shadow.would_strip(&inputs, sheet, at)

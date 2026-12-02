@@ -12,6 +12,7 @@
 //! the echoes of what died or was rewritten (the J2d hooks), and records
 //! the op's `StructuralCalc` by id, for J2b to apply at the save.
 
+#[cfg(test)]
 use std::collections::BTreeMap;
 
 use super::ids::{AxisVec, Epoch, Run, SheetId};
@@ -49,11 +50,9 @@ pub(crate) enum SheetMutant {
 
 impl Journal {
     /// The records the sheet ops logged, by `seq`.
-    // TODO(J2b): `save_inner` reads these (with the row/column ops' own, which
-    // J2b adds beside them): strips by id into `CalcInputs::structural`,
-    // `removes_calc_chain`, `needs_full_calc`, and `nothing_written` in
-    // `commit.rs` must count a log with a record.
-    #[cfg_attr(not(test), expect(dead_code))]
+    /// `save_inner` reads these through `structural_inputs` (J2b), with the
+    /// row/column ops' own records, which are logged in the op.
+    #[cfg(test)]
     pub(crate) fn structural_calcs(&self) -> &BTreeMap<u64, LoggedCalc> {
         &self.calcs
     }

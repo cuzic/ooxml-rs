@@ -375,7 +375,9 @@ fn check_dimension(case: &super::oracle1::Case) -> Result<(), String> {
         let written = text
             .split_once("<dimension ref=\"")
             .and_then(|(_, r)| r.split_once('"'))
-            .map(|(r, _)| r.to_owned());
+            // a structural op writes the range in full (`A1:A1`); the View shows
+            // the range as `CellRange` prints it
+            .map(|(r, _)| crate::CellRange::parse(r).map_or_else(|_| r.to_owned(), |c| c.to_string()));
         if *v != written {
             return Err(format!("sheet {i}: the View reads {v:?}, the save writes {written:?}\nops: {:#?}", p.applied));
         }

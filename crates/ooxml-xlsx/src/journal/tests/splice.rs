@@ -943,17 +943,24 @@ fn oracle_11_counts_across_epochs() {
     assert!(counts.blocks_closed > 20 && counts.blocks_spanning > 20, "{counts:?}");
 }
 
-/// A hand mutant of the save (R2 removed) fails oracle 11 across epochs: the
-/// harness sees noise that was not restored, in an epoch and across one.
+/// A hand mutant of the save (R2 removed) fails oracle 11: the harness sees
+/// noise that was not restored, in an epoch. Since J2b the structural ops of F
+/// record strips, and a structural op strips every formula its ADR names, the
+/// dependents of the noise cell among them, so across a structural op F and the
+/// noisy run hold the same caches and `NoR2` is not visible there (it is not
+/// observable through anything else: the cell's node bytes are the Base's
+/// text either way). The in-epoch kill is on an F without a structural op.
 #[test]
-fn mutant_r2_removed_is_killed_across_epochs() {
-    // a change and its write-back inside one epoch, before and after a structural op
-    let gs = [G::Num(0, 5, 1), G::Ins(true, 1, 0), G::Num(6, 5, 2)];
-    // (a spanning block is P-only, which a missing R2 cannot change: the write-back
-    // writes the Base value; the byte comparison belongs to the closed ones)
+fn mutant_r2_removed_is_killed_in_an_epoch() {
+    let gs = [G::Num(0, 5, 1), G::Num(6, 5, 2)];
     for b in [Block { cell: 0, change: 0, a: 0, b: 0 }, Block { cell: 2, change: 1, a: 2, b: 2 }] {
         let mut counts = Counts::default();
         assert!(oracle_11_case(&gs, std::slice::from_ref(&b), &mut counts, None).is_ok(), "{b:?}");
         assert!(oracle_11_case(&gs, std::slice::from_ref(&b), &mut counts, Some(SaveMutant::NoR2)).is_err(), "{b:?} survived NoR2");
     }
+    // with a structural op in F the noise is invisible, mutant or not
+    let gs = [G::Num(0, 5, 1), G::Ins(true, 1, 0), G::Num(6, 5, 2)];
+    let b = Block { cell: 0, change: 0, a: 0, b: 0 };
+    let mut counts = Counts::default();
+    assert!(oracle_11_case(&gs, std::slice::from_ref(&b), &mut counts, Some(SaveMutant::NoR2)).is_ok());
 }

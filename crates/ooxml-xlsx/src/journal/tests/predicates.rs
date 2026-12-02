@@ -73,6 +73,13 @@ pub(crate) struct SideRecord {
     /// Journal only: the cells the **probe** (the Base with only the log's
     /// structural ops applied, in order) saw stripped, by id (round 9, M1).
     pub(crate) probe_strips: BTreeSet<Cell>,
+    /// Journal only: a cell a structural op killed held a formula-ness
+    /// different from the Base's (R3, `adr_dead_mark_drops_fx`).
+    pub(crate) dead_formula_changed: bool,
+    /// Journal only: the cells whose carried mark has a content mark (§4.4: a
+    /// structural op closed a snapshot while the content differed; R3 seeds
+    /// them though a later write put them back).
+    pub(crate) carried_content: BTreeSet<Cell>,
     /// Journal only: the probe refused a structural op, so the probe clause
     /// is skipped for the case (and counted by the harness).
     pub(crate) probe_refused: bool,
@@ -105,7 +112,6 @@ impl SideRecord {
         self.structural_strips.extend(strips_by_id);
         self.structural_calc_chain |= removes_calc_chain;
         self.structural_full_calc |= needs_full_calc;
-        self.formula_set_changed |= before.formula_set() != after.formula_set();
     }
 
     pub(crate) fn new(side: Who) -> SideRecord {
@@ -123,6 +129,8 @@ impl SideRecord {
             structural_calc_chain: false,
             structural_full_calc: false,
             probe_strips: BTreeSet::new(),
+            carried_content: BTreeSet::new(),
+            dead_formula_changed: false,
             probe_refused: false,
         }
     }
@@ -944,6 +952,7 @@ pub(crate) fn p_cache(base: &Doc, out: &Doc, rec: &SideRecord) -> Res {
         .collect::<BTreeSet<_>>()
         .into_iter()
         .filter(|c| out.content_differs(base, *c, false) || out.style_seed(base, *c, rec))
+        .chain(rec.carried_content.iter().copied())
         .collect();
     let mut owb = Workbook::from_bytes(out.bytes.clone()).expect("output workbook");
     // the dependents (transitively) of the net content-changed cells, on the
@@ -1030,8 +1039,19 @@ pub(crate) fn p_cache(base: &Doc, out: &Doc, rec: &SideRecord) -> Res {
         }
         Who::Journal => deps_all.iter().any(|c| !changed.contains(c)),
     };
+    // a structural op that deletes a formula cell is not a write that changed
+    // the set (ADR-0003 §3.3 item 2: the flag is `calc.needs_full_calc`'s
+    // business): the ids that died are left out of the comparison, except
+    // through a write (`dead_formula_changed`, the sequential side's sticky
+    // flag, ADR §7.1 R3 "dead ids included")
+    let live_base: BTreeSet<Cell> = base
+        .formula_set()
+        .into_iter()
+        .filter(|c| out.pos(*c).is_some())
+        .collect();
     let set_changed = (rec.side == Who::Sequential && rec.formula_set_changed)
-        || base.formula_set() != out.formula_set();
+        || (rec.side == Who::Journal && rec.dead_formula_changed)
+        || live_base != out.formula_set();
     let want = base.full_calc
         || (!base.manual && (stripped_unwritten || set_changed || rec.structural_full_calc));
     clause("cache/flag", || {

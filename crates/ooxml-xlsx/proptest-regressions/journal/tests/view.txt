@@ -1,0 +1,7 @@
+# Seeds for failure cases proptest has generated in the past. It is
+# automatically read and these particular cases re-run before any
+# novel cases are generated.
+#
+# It is recommended to check this file in to source control so that
+# everyone who runs the test benefits from these saved cases.
+cc bbb9e01a54dfca116a5e934233cbcbb00515663811298d2f754e9de0a96e501d # shrinks to case = Case { fx: OutOfOrder, ops: [Structural(SGen { sheet2: true, row: true, insert: false, at: 0, count: 1 })], fault: None }
