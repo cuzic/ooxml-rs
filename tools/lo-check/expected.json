@@ -352,6 +352,14 @@
       ["ppt/theme/theme1.xml", "./a:themeElements/a:fontScheme/a:majorFont/a:latin[@typeface='Georgia']", 1]
     ]
   },
+  "pptx/advance-direct.pptx": {"text": []},
+  "pptx/advance-wrapped-playback.pptx": {"text": []},
+  "pptx/advance-wrapped.pptx": {"text": []},
+  "pptx/advance-branch-effects.pptx": {"text": []},
+  "pptx/advance-legacy-choice.pptx": {"text": []},
+  "pptx/advance-insert.pptx": {"text": []},
+  "pptx/advance-zero.pptx": {"text": []},
+  "pptx/advance-click-only.pptx": {"text": []},
   "pptx/SA1-smartart-data-and-cache.pptx": {"text": ["Smart Art", "Secon d line"]},
   "pptx/SA2-smartart-fake-cache.pptx": {"text": ["CACH EONLY"]},
   "pptx/SA3-smartart-cache-dropped.pptx": {"text": ["No cache"]},
@@ -715,6 +723,16 @@
       ["xl/tables/table1.xml", ".//x:tableColumns/x:tableColumn[@name='Quantity']", 1],
       ["xl/worksheets/sheet1.xml", ".//x:c[@r='D1']/x:f[.='$A$1']", 1],
       ["xl/worksheets/sheet1.xml", ".//x:c[@r='E1']/x:f[.='SUM(Revenue[Quantity])']", 1]
+    ]
+  },
+  "xlsx/51-p5e2-chartsheet.xlsx": {"sheets": {"Sheet1": {"A1": "North", "B3": 30.0}, "Sales chart": {}},
+    "pdf_text": ["Regional sales"],
+    "xml": [
+      ["xl/chartsheets/sheet1.xml", "./x:drawing", 1],
+      ["xl/drawings/drawing1.xml", "./{http://schemas.openxmlformats.org/drawingml/2006/spreadsheetDrawing}absoluteAnchor", 1],
+      ["xl/charts/chart1.xml", ".//{http://schemas.openxmlformats.org/drawingml/2006/chart}barChart", 1],
+      ["xl/charts/chart1.xml", ".//{http://schemas.openxmlformats.org/drawingml/2006/chart}barDir[@val='col']", 1],
+      ["xl/charts/chart1.xml", ".//{http://schemas.openxmlformats.org/drawingml/2006/chart}f[.='Sheet1!$B$1:$B$3']", 1]
     ]
   }
 }

@@ -643,7 +643,7 @@ impl RegistryPlan {
         let not_editable = |reason: String| RegistryRefusal::RegistryNotEditable { part: pkg.parts[i].name.clone(), reason };
         let tree = match &pkg.parts[i].state {
             PartState::Parsed(d) => d.clone(),
-            PartState::Raw => pkg.parse_raw(i).map_err(not_editable)?,
+            PartState::Raw => pkg.parse_current(&pkg.parts[i], pkg.parse_options).map_err(|error| not_editable(error.to_string()))?,
             PartState::Replaced(_) => return Err(not_editable("replaced wholesale; cannot be edited in place".into())),
         };
         if !tree.root().is(root) {

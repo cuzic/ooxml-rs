@@ -1084,3 +1084,10 @@ positions in extension content are preserved during these sheet operations.
 The positional extension check in ADR-0018 §2.2 is reserved for structural
 edits. This preserves the existing result for workbook extensions and for
 sort and filter extension ranges (L74).
+
+### Post-acceptance note — chart sheet extended properties (ADR-0017 P5e-2)
+
+Chart-sheet addition is an exception to §11's missing-block rule. In a
+recognized `docProps/app.xml`, it can create a Charts block immediately after
+the worksheet block, inserting the corresponding titles in the same order.
+An absent app.xml remains absent.

@@ -10,7 +10,7 @@ use crate::setters::error_value;
 use crate::workbook::Workbook;
 use crate::worksheet::{format_number, plan_inline_write};
 use crate::{
-    Anchor, Border, CellRange, CellWrite, DxfFormat, ExcelDateTime, Fill, Font, Format, Image, Link,
+    Anchor, Border, CellRange, CellWrite, DateKind, DxfFormat, ExcelDateTime, Fill, Font, Format, Image, Link,
     LinkOptions, Note, Rule, SheetProtection, SheetState, SparklineGroup, Table, TableStyle,
     Validation, WorkbookProtection,
 };
@@ -299,6 +299,9 @@ pub(crate) enum CellCall {
     Bool(bool),
     Error(String),
     DateTime(ExcelDateTime),
+    IsoDate(String),
+    DateTimeKind(ExcelDateTime, DateKind),
+    Duration(f64),
     Formula(String),
     RemoveFormula,
     /// P1: `CellMut::clear_value` (a conditional content op).
@@ -454,8 +457,8 @@ pub(crate) fn fields(call: &CellCall) -> &'static [Field] {
     use CellCall::*;
     match call {
         Number(_) | String(_) | StringInline(_) | RichString(_) | Bool(_) | Error(_)
-        | Formula(_) | RemoveFormula | ClearValue | DynamicFormula(_) => &CONTENT,
-        DateTime(_) => &DATE,
+        | IsoDate(_) | Formula(_) | RemoveFormula | ClearValue | DynamicFormula(_) => &CONTENT,
+        DateTime(_) | DateTimeKind(..) | Duration(_) => &DATE,
         NumberWithFormat(..)
         | StringWithFormat(..)
         | FormulaWithFormat(..)
@@ -483,6 +486,15 @@ pub(crate) fn cell_write(v: &WriteValue) -> CellWrite<'_> {
         WriteValue::Formula(t) => CellWrite::Formula(t),
         WriteValue::RemoveFormula => CellWrite::RemoveFormula,
         WriteValue::ClearValue => CellWrite::ClearValue,
+    }
+}
+
+fn temporal_write(call: &CellCall) -> Option<CellWrite<'_>> {
+    match call {
+        CellCall::IsoDate(value) => Some(CellWrite::IsoDate(value)),
+        CellCall::DateTimeKind(value, kind) => Some(CellWrite::DateTime(*value, *kind)),
+        CellCall::Duration(days) => Some(CellWrite::Duration(*days)),
+        _ => None,
     }
 }
 
@@ -520,8 +532,11 @@ pub(crate) fn plan_call(wb: &mut Workbook, at: CellIndex, call: &CellCall) -> Re
             let serial = d.serial(wb.date1904()?).ok_or(crate::error::Error::DateOutOfRange)?;
             (
                 CellOp::Number(format_number(serial)),
-                style(StyleRequest::EnsureDate),
+                style(StyleRequest::EnsureDate(None)),
             )
+        }
+        IsoDate(_) | DateTimeKind(..) | Duration(_) => {
+            return wb.plan_write_value(at, temporal_write(call).unwrap());
         }
         Formula(t) => (
             CellOp::Formula(t.strip_prefix('=').unwrap_or(t).to_owned(), None),
@@ -617,6 +632,9 @@ pub(crate) fn apply_seq(wb: &mut Workbook, input: &OpInput) -> Result<()> {
                 return wb.set_cell_xf(input.sheet, *at, x, base);
             }
             let mut ws = wb.worksheet_by_index(input.sheet)?;
+            if let Some(value) = temporal_write(call) {
+                return ws.write_cells(&[(*at, value)]);
+            }
             let c = ws.cell_mut(at.row, at.col)?;
             match call {
                 CellCall::Number(v) => c.set_number(*v),
@@ -630,6 +648,9 @@ pub(crate) fn apply_seq(wb: &mut Workbook, input: &OpInput) -> Result<()> {
                 CellCall::Bool(b) => c.set_bool(*b),
                 CellCall::Error(e) => c.set_error(e),
                 CellCall::DateTime(d) => c.set_datetime(*d),
+                CellCall::IsoDate(_) | CellCall::DateTimeKind(..) | CellCall::Duration(_) => {
+                    unreachable!("handled above")
+                }
                 CellCall::Formula(t) => c.set_formula(t),
                 CellCall::RemoveFormula => c.remove_formula(),
                 CellCall::ClearValue => c.clear_value(),
