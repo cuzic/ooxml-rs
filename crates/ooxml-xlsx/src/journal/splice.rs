@@ -71,11 +71,11 @@ impl Journal {
             };
             let logged = fresh.as_mut().and_then(Iterator::next);
             match self.accept_structural(&step, seq, logged.as_ref().map(std::slice::from_ref)) {
-                Ok(Accepted { op: Op::Structural { step, fresh, .. }, .. }) => {
+                Ok(Accepted { op: Op::Structural { step, fresh, calc, .. }, .. }) => {
                     let [run] = fresh[..] else {
                         unreachable!("a structural step logs one run");
                     };
-                    steps.push(SpliceStep::Structural { step, fresh: run });
+                    steps.push(SpliceStep::Structural { step, fresh: run, calc });
                     #[cfg(all(test, feature = "fault-injection"))]
                     if let Some((at, panic)) = self.splice_fault_after_first.take() {
                         self.shadow.fault = Some((at, panic));
@@ -152,7 +152,7 @@ impl Journal {
         let (mut axis, mut at, mut delete) = (Axis::Row, 0, 0);
         let mut insert: Option<(u32, Run)> = None;
         for s in steps {
-            if let SpliceStep::Structural { step, fresh } = s {
+            if let SpliceStep::Structural { step, fresh, .. } = s {
                 (axis, at) = (step.axis, step.at);
                 match step.kind {
                     StepKind::Delete => delete = step.count,

@@ -180,10 +180,9 @@ pub(crate) struct Pair {
 }
 
 /// Does the generator draw structural ops, and does [`Pair`] run them on the
-/// Journal? OFF until J2b: the Journal has no structural op before J2a, and
-/// its Commit does not carry one before J2b. The sequential side, the model,
-/// the records and the probe work with it off (unit tests in `structural.rs`).
-pub(crate) const STRUCTURAL_OPS: bool = false;
+/// Journal? On since J2b: the Journal logs them (J2a), records their calc
+/// state (`IdCalc`) and its Commit applies it (R3 structural clauses).
+pub(crate) const STRUCTURAL_OPS: bool = true;
 
 // Probe clause skips: cases whose probe refused a structural op are counted
 // (round 9, M1).
@@ -193,10 +192,22 @@ thread_local! {
     static PROBE_COUNTS: std::cell::Cell<(u32, u32)> = const { std::cell::Cell::new((0, 0)) };
 }
 
-/// The Journal's append of a structural op. J2b fills it in (J2a adds
-/// `OpKind::Structural`); it is reachable only under [`STRUCTURAL_OPS`].
-fn journal_structural(_j: &mut Journal, _op: &StructOp) -> Result<(), JournalError> {
-    unimplemented!("J2b wires the Journal's structural ops into oracle 1")
+/// The Journal's append of a structural op (`OpKind::Structural`, §4.1).
+fn journal_structural(j: &mut Journal, op: &StructOp) -> Result<(), JournalError> {
+    use crate::journal::ids::{Axis as JAxis, StepKind};
+    let input = OpInput {
+        sheet: op.sheet,
+        kind: OpKind::Structural {
+            axis: match op.axis {
+                model::Axis::Row => JAxis::Row,
+                model::Axis::Col => JAxis::Col,
+            },
+            kind: if op.insert { StepKind::Insert } else { StepKind::Delete },
+            at: op.at,
+            count: op.count,
+        },
+    };
+    j.append(Api::Native, input).map(drop)
 }
 
 /// Is the Journal side of oracle 1's save predicates wired (J1a landed)?
@@ -337,6 +348,43 @@ fn barrier_cells(
     })
 }
 
+/// The structural records of the log: the calcChain and `fullCalcOnLoad`
+/// conditions, and the strips as test ids.
+fn log_calc_flags(j: &Journal) -> (bool, bool, Vec<Cell>) {
+    use crate::journal::op::{IdCalc, SpliceStep};
+    let test_id = |sheet, row, col| {
+        let line_row = match row {
+            RowId::Base(r) => r - 1,
+            RowId::New(n) => model::new_line_id(n),
+        };
+        let line_col = match col {
+            ColId::Base(c) => c - 1,
+            ColId::New(n) => model::new_line_id(n),
+        };
+        (j.sheet_index_of(sheet).expect("a sheet"), CellIndex { row: line_row, col: line_col })
+    };
+    let (mut chain, mut full, mut strips) = (false, false, Vec::new());
+    let mut add = |c: &IdCalc| {
+        chain |= c.removes_calc_chain;
+        full |= c.needs_full_calc;
+        strips.extend(c.strips.iter().map(|&(s, r, c)| test_id(s, r, c)));
+    };
+    for l in j.log() {
+        match &l.op {
+            Op::Structural { calc, .. } => add(calc),
+            Op::Splice { steps, .. } => {
+                for st in steps {
+                    if let SpliceStep::Structural { calc, .. } = st {
+                        add(calc);
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
+    (chain, full, strips)
+}
+
 /// The Journal side's record, from its log and changed set. J0's vectors are
 /// identity, so a cell's id is its Base position.
 pub(crate) fn journal_record(j: &Journal) -> SideRecord {
@@ -391,11 +439,11 @@ pub(crate) fn journal_record(j: &Journal) -> SideRecord {
     // the cells a barrier op wrote are tracked (snapshotted) when it is
     // appended: every tracked cell is a target of the log
     rec.targets
-        .extend(j.tracked_differs().iter().map(|(k, _)| index_of_key(j, k)));
+        .extend(j.tracked_differs().iter().map(|(k, _)| key(k.sheet, k.row, k.col)));
     rec.changed = j
         .changed_cells()
         .iter()
-        .map(|k| index_of_key(j, k))
+        .map(|k| key(k.sheet, k.row, k.col))
         .collect::<BTreeSet<_>>();
     rec
 }
@@ -586,8 +634,21 @@ impl Pair {
         // `<v>` is stale, and the Journal nets A1 back and may keep it). The
         // probe starts from the Base, so it adds those cells.
         rec.structural_strips = self.seq_rec.structural_strips.clone();
-        rec.structural_calc_chain = self.seq_rec.structural_calc_chain;
-        rec.structural_full_calc = self.seq_rec.structural_full_calc;
+        // the two flags are "of the side": the Journal's own records (§4.2
+        // `calc`), which the ADR's conditions make equal to the sequential side's
+        let (chain, full, strips) = log_calc_flags(j);
+        assert_eq!(chain, self.seq_rec.structural_calc_chain, "the logged calcChain flag");
+        assert_eq!(full, self.seq_rec.structural_full_calc, "the logged fullCalcOnLoad flag");
+        // every cell the sequential op stripped is in a logged record (the
+        // shadow runs under `Deferred`, so its records list at least those)
+        let logged: BTreeSet<Cell> = strips.into_iter().collect();
+        assert!(
+            self.seq_rec.structural_strips.is_subset(&logged),
+            "the Journal's records lack {:?}",
+            self.seq_rec.structural_strips.difference(&logged).collect::<Vec<_>>()
+        );
+        rec.structural_calc_chain = chain;
+        rec.structural_full_calc = full;
         (rec.probe_strips, rec.probe_refused) = self.probe();
         if !rec.probe_refused {
             rec.structural_strips.extend(rec.probe_strips.iter().copied());

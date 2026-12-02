@@ -30,6 +30,29 @@ pub(crate) struct CalcInputs {
     pub(crate) cached: Vec<(usize, CellIndex)>,
     /// A content-changed cell gained or lost a formula.
     pub(crate) formula_set_changed: bool,
+    /// The live cells of the log's structural strip records, in today's
+    /// coordinates, each with the seq of the op that recorded it (§7.1 R3).
+    pub(crate) structural: Vec<(usize, CellIndex, u64)>,
+    /// Some structural op met its ADR's `fullCalcOnLoad` condition (raw: manual
+    /// mode and an already-set flag are applied at the save).
+    pub(crate) structural_full_calc: bool,
+    /// Some structural op met its ADR's calcChain condition.
+    pub(crate) structural_chain: bool,
+    /// Sum of the records' `sst_cells_removed` (R4's cross-check).
+    pub(crate) sst_cells_removed: u64,
+}
+
+impl CalcInputs {
+    /// The workbook layer's view of these inputs.
+    pub(crate) fn as_edit(&self) -> crate::edit::CalcInputs<'_> {
+        crate::edit::CalcInputs::new(&self.seeds, &self.style_seeds, &self.written, &self.cached)
+            .with_structural(&self.structural, self.structural_full_calc, self.structural_chain)
+    }
+
+    /// A structural op of the log leaves a record `finish_calc` must apply.
+    fn has_structural(&self) -> bool {
+        !self.structural.is_empty() || self.structural_full_calc || self.structural_chain
+    }
 }
 
 /// Where a test makes a save fail or panic (after the step's work, before
@@ -102,6 +125,15 @@ pub(crate) enum SaveMutant {
     RecoveryDropsLastOp,
     /// A restore that leaves the part dirty (`restore_cell` keeps the flags).
     RestoreKeepsDirty,
+    // ---- J2b: the structural save clauses ----
+    /// calcChain kept after a moved or deleted formula (round 7, M3).
+    ChainKept,
+    /// The structural strip records dropped at the save (round 8, M6).
+    StructuralStripsDropped,
+    /// A dead id's formula change dropped (`adr_dead_mark_drops_fx`).
+    DeadMarkDropsFx,
+    /// C7 skips a cell restored to a later epoch's snapshot (round 7, m3).
+    C7SkipsCarried,
 }
 
 impl Journal {
@@ -178,7 +210,14 @@ impl Journal {
         }
         // a dead id's formula change is still a formula-set change
         // (`adr_dead_mark_drops_fx`)
-        out.formula_set_changed |= self.dead_fx_changed;
+        #[cfg(test)]
+        let drop_dead = self.is_mutant(SaveMutant::DeadMarkDropsFx);
+        #[cfg(not(test))]
+        let drop_dead = false;
+        if !drop_dead {
+            out.formula_set_changed |= self.dead_fx_changed;
+        }
+        self.structural_inputs(&mut out);
         #[cfg(test)]
         let mutated = self.is_mutant(SaveMutant::R3SubtractChanged);
         #[cfg(not(test))]
@@ -188,6 +227,70 @@ impl Journal {
             "J1 has no call that supplies a cache (Unsupported), so no written cell is cached"
         );
         Ok(out)
+    }
+
+    /// The log's structural records (§4.2 `calc`) mapped to live ids: a strip
+    /// whose id died is gone with it. Each entry carries its op's seq.
+    fn structural_inputs(&self, out: &mut CalcInputs) {
+        use super::op::{Op, SpliceStep};
+        let mut add = |seq: u64, c: &super::op::IdCalc| {
+            #[cfg(test)]
+            let skip_chain = self.is_mutant(SaveMutant::ChainKept);
+            #[cfg(not(test))]
+            let skip_chain = false;
+            #[cfg(test)]
+            let skip_strips = self.is_mutant(SaveMutant::StructuralStripsDropped);
+            #[cfg(not(test))]
+            let skip_strips = false;
+            out.structural_chain |= c.removes_calc_chain && !skip_chain;
+            out.structural_full_calc |= c.needs_full_calc;
+            out.sst_cells_removed += c.sst_cells_removed;
+            if skip_strips {
+                return;
+            }
+            for &(sheet, row, col) in &c.strips {
+                if let Some((s, at)) = self.cell_index(&CellKey { sheet, row, col }) {
+                    out.structural.push((s, at, seq));
+                }
+            }
+        };
+        for l in &self.log {
+            match &l.op {
+                Op::Structural { calc, .. } => add(l.seq, calc),
+                Op::Splice { steps, .. } => {
+                    for st in steps {
+                        if let SpliceStep::Structural { calc, .. } = st {
+                            add(l.seq, calc);
+                        }
+                    }
+                }
+                _ => {}
+            }
+        }
+    }
+
+    /// R4's cross-check (§7.1): over a log that writes no cell, the `t="s"`
+    /// cells of the shadow are the Base's minus what the structural records
+    /// say they deleted. (C4a counts directly; this only tests the record.)
+    #[cfg(test)]
+    fn check_sst_removed(&mut self, inputs: &CalcInputs) -> Result<()> {
+        use super::op::{Op, SpliceStep};
+        let writes = self.log.iter().any(|l| match &l.op {
+            Op::Cell { .. } | Op::WriteCells { .. } | Op::Barrier { .. } => true,
+            Op::Splice { steps, .. } => steps.iter().any(|s| matches!(s, SpliceStep::Write { .. })),
+            Op::Row { .. } | Op::Cols { .. } | Op::Structural { .. } => false,
+        });
+        if writes {
+            return Ok(());
+        }
+        let base = self.base_sst.map_or(0, |b| b.refs);
+        let now = self.shadow.count_shared_cells()?;
+        assert_eq!(
+            now,
+            base - i64::try_from(inputs.sst_cells_removed).unwrap_or(i64::MAX),
+            "`sst_cells_removed` does not match the cells the structural ops deleted"
+        );
+        Ok(())
     }
 
     /// The changed cells (§4.4: `differs`) per sheet index.
@@ -215,6 +318,26 @@ impl Journal {
         if self.is_mutant(SaveMutant::SkipGrowsDimension) {
             for &(sheet, at) in &self.skipped {
                 by.entry(sheet).or_default().push(at);
+            }
+        }
+        by
+    }
+
+    /// C7's cells: the changed set. Under the `C7SkipsCarried` mutant a cell
+    /// that is in it only by a carried mark (restored to a later epoch's
+    /// snapshot) is left out (round 7, m3).
+    fn c7_cells(&self) -> BTreeMap<usize, Vec<CellIndex>> {
+        #[cfg_attr(not(test), allow(unused_mut))]
+        let mut by = self.changed_by_sheet(false);
+        #[cfg(test)]
+        if self.is_mutant(SaveMutant::C7SkipsCarried) {
+            for k in self.carried.keys() {
+                if !self.tracked.get(k).is_some_and(|t| t.differs)
+                    && let Some((sheet, at)) = self.cell_index(k)
+                    && let Some(v) = by.get_mut(&sheet)
+                {
+                    v.retain(|c| *c != at);
+                }
             }
         }
         by
@@ -290,20 +413,18 @@ impl Journal {
         // written, so nothing is stripped and no flag is set. (`finish_calc`
         // would still strip every `Everything` formula, volatile ones among
         // them, which no write justifies: a row-property op alone stripped
-        // 195 caches of a POI workbook; J1b, oracle 1.) J2b: a log with a
-        // structural op needs its record (strips, calcChain, `fullCalcOnLoad`)
-        // in this condition; J2a records none (marked hook).
-        let nothing_written =
-            inputs.seeds.is_empty() && inputs.style_seeds.is_empty() && !inputs.formula_set_changed;
+        // 195 caches of a POI workbook; J1b, oracle 1.) A structural op's
+        // record (strips, calcChain, `fullCalcOnLoad`) is a reason to run it.
+        let nothing_written = inputs.seeds.is_empty()
+            && inputs.style_seeds.is_empty()
+            && !inputs.formula_set_changed
+            && !inputs.has_structural();
         if !skip_r3 && !nothing_written {
-            self.shadow.finish_calc(
-                &inputs.seeds,
-                &inputs.style_seeds,
-                &inputs.written,
-                &inputs.cached,
-                inputs.formula_set_changed,
-            )?;
+            self.shadow
+                .finish_calc_with(&inputs.as_edit(), inputs.formula_set_changed)?;
         }
+        #[cfg(test)]
+        self.check_sst_removed(&inputs)?;
         #[cfg(test)]
         self.save_fault_point(SaveStep::FinishCalc)?;
         #[cfg(test)]
@@ -341,7 +462,7 @@ impl Journal {
         #[cfg(not(test))]
         let skip_c7 = false;
         if !skip_c7 {
-            for (sheet, cells) in self.changed_by_sheet(false) {
+            for (sheet, cells) in self.c7_cells() {
                 self.shadow.canonicalize_cells(sheet, cells)?;
             }
         }

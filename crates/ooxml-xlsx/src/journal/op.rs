@@ -401,11 +401,10 @@ pub(crate) enum Op {
         sheet: SheetId,
         step: StepMap,
         fresh: Vec<Run>,
+        /// The op's calc record, strips by id (§4.2 `calc`).
+        calc: IdCalc,
     },
     /// A splice: its sub-steps in order, under one `seq` (§8.2, Q2 (A)).
-    // TODO(J2b): a splice's two structural steps each yield a `StructuralCalc`
-    // record (C3c's hook reads it in `accept_structural`); `SpliceStep::Structural`
-    // must carry its own record, as `Op::Structural` will.
     Splice {
         sheet: SheetId,
         steps: Vec<SpliceStep>,
@@ -417,12 +416,24 @@ pub(crate) enum Op {
 /// write is by id.
 #[derive(Clone, Debug)]
 pub(crate) enum SpliceStep {
-    Structural { step: StepMap, fresh: Run },
+    Structural { step: StepMap, fresh: Run, calc: IdCalc },
     /// The new lines' writes; `applied` is R1's verdict on them.
     Write {
         cells: Vec<(RowId, ColId, WriteValue)>,
         applied: bool,
     },
+}
+
+/// A structural op's [`crate::sheet_ops::StructuralCalc`] with its strips
+/// mapped to ids by the vectors from before the op (§4.2 `calc`, J2b).
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub(crate) struct IdCalc {
+    /// The cells the op's ADR strips, by id.
+    pub(crate) strips: Vec<(SheetId, RowId, ColId)>,
+    pub(crate) removes_calc_chain: bool,
+    pub(crate) needs_full_calc: bool,
+    /// `t="s"` cells the op deleted (R4's cross-check).
+    pub(crate) sst_cells_removed: u64,
 }
 
 #[derive(Clone, Debug)]

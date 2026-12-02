@@ -704,8 +704,12 @@ moved revision 7's §4.2 `start`, §4.4, §7, §7.1, §7.2 and the Commit-time p
   The epoch is one counter for the workbook (`born` is the epoch the payload is
   written in, so a structural op is born before its own bump); a save resets it to 0.
   **Every** structural op closes every open snapshot of the workbook. The carried
-  marks are a separate map `Journal.carried` (`Carry { content_seq, base_formula }`),
-  not a field of `Tracked`: a closed cell has no snapshot. A closed cell that
+  marks are a separate map `Journal.carried`
+  (`Carry { content_seq, base_formula, style_seq, base_s }`: the seq of the last
+  content write while the content differed, whether the Base cell was a formula,
+  the seq of the last sensitive-at-append style write while the cell differed, and
+  the Base's `s`, which the net style rule compares against), not a field of
+  `Tracked`: a closed cell has no snapshot. A closed cell that
   differed keeps (or gets) a mark with the seq of its last content write; a restore
   in a later epoch does not clear it; a save clears all. Carried cells are in
   `changed_by_sheet` (so in `dimension` and C7) and in `calc_inputs` as content

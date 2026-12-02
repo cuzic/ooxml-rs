@@ -169,7 +169,8 @@ impl Journal {
             style_seeds,
             &inputs.written,
             &inputs.cached,
-        );
+        )
+        .with_structural(&inputs.structural, inputs.structural_full_calc, inputs.structural_chain);
         // `inputs` borrows `self.calc_cache`; `would_strip` needs the shadow
         // alone, a disjoint field
         self.shadow.would_strip(&inputs, sheet, at)

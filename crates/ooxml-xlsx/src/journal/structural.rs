@@ -8,11 +8,11 @@
 //! keeps a carried mark, the others are dropped, and the cell's next write
 //! takes a new snapshot. Cells whose ids die leave the maps.
 //!
-//! Not here (J2b): the op's `StructuralCalc` record (strips, calcChain,
-//! `fullCalcOnLoad`, `sst/@count`); see [`Journal::accept_structural`]'s hook.
+//! The op's `StructuralCalc` record (J2b) is mapped to ids before the vectors
+//! move and logged with the op (`IdCalc`); the save reads it (`calc_inputs`).
 
 use super::ids::{Axis, Epoch, Run, StepKind, StepMap};
-use super::op::{Key, Op, OpInput, OpKind};
+use super::op::{IdCalc, Key, Op, OpInput, OpKind};
 use super::state::{p_content, state_of};
 use super::{Accepted, CellKey, Carry, Journal, JournalError};
 use crate::error::{Error, Result};
@@ -58,10 +58,11 @@ impl Journal {
             }
             return Err(JournalError::Op(e));
         }
-        // J2b hook: the op's `StructuralCalc` (strips by id with the vectors
-        // from before this op, calcChain, fullCalcOnLoad, `sst/@count`) is
-        // read from `Workbook::take_structural_calc()` here, before the
-        // vectors change, and logged next to the op.
+        // the op's `StructuralCalc` (§4.2 `calc`): strips by id with the vectors
+        // from before this op, so it is read here, before they change; it is
+        // logged next to the op and read again at the save and by the View
+        let rec = self.shadow.take_structural_calc();
+        let calc = self.id_calc(rec);
         let run = self.structural_ids(count, fresh);
         let vec_err = || Error::Malformed("a structural op on a sheet without id maps".into());
         let dead = match axis {
@@ -112,12 +113,40 @@ impl Journal {
                 sheet,
                 step,
                 fresh: vec![run],
+                calc,
             },
             targets: Vec::new(),
             snapshot_failed: false,
             applied: true,
             style_sensitive: false,
         })
+    }
+
+    /// A record's strips by id, with the vectors as they are now (before the
+    /// op's own step map moves them). No record (a no-op call) is the empty one.
+    fn id_calc(&self, rec: Option<crate::sheet_ops::StructuralCalc>) -> IdCalc {
+        let Some(rec) = rec else { return IdCalc::default() };
+        #[cfg(test)]
+        if self.structural_mutant == Some(super::tests::structural::StructuralMutant::CalcDropped) {
+            return IdCalc::default();
+        }
+        let strips = rec
+            .strips
+            .iter()
+            .filter_map(|&(s, at)| {
+                let sheet = *self.sheets.get(s)?;
+                let row = self.rows.get(&sheet)?;
+                let col = self.cols.get(&sheet)?;
+                (at.row < row.len() && at.col < col.len())
+                    .then(|| (sheet, row.id_at(at.row), col.id_at(at.col)))
+            })
+            .collect();
+        IdCalc {
+            strips,
+            removes_calc_chain: rec.removes_calc_chain,
+            needs_full_calc: rec.needs_full_calc,
+            sst_cells_removed: rec.sst_cells_removed,
+        }
     }
 
     /// The `New` ids of a step: the logged ones in a replay, else drawn from

@@ -135,7 +135,6 @@ impl Workbook {
     /// refused call never leaves a record behind. Last-record semantics: a
     /// caller must take the record after **every** structural op, or an
     /// untaken one is lost when the next op starts.
-    #[cfg_attr(not(test), expect(dead_code))]
     pub(crate) fn take_structural_calc(&mut self) -> Option<StructuralCalc> {
         self.structural_calc.take()
     }
