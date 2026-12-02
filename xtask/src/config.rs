@@ -51,6 +51,16 @@ pub struct DetachSection {
     pub names: Vec<String>,
     #[serde(default)]
     pub unique_attrs: Vec<String>,
+    #[serde(default)]
+    pub same_type: Vec<SameTypeRule>,
+}
+
+#[derive(Clone, Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct SameTypeRule {
+    pub from: String,
+    pub to: String,
+    pub skip: Vec<String>,
 }
 
 #[derive(Debug, Default, Deserialize)]
@@ -79,11 +89,13 @@ pub struct Allowed {
 pub struct Allowlists {
     pub entries: BTreeMap<String, Allowed>,
     pub unique_attrs: Vec<String>,
+    pub same_type: Vec<SameTypeRule>,
 }
 
 pub fn load_allowlists(dir: &Path) -> Res<Allowlists> {
     let mut out = BTreeMap::new();
     let mut unique_attrs = Vec::new();
+    let mut same_type = Vec::new();
     for &g in GROUPS {
         let p = dir.join(format!("{g}.toml"));
         let f: AllowlistFile = toml::from_str(&std::fs::read_to_string(&p)?).map_err(|e| format!("{}: {e}", p.display()))?;
@@ -103,9 +115,10 @@ pub fn load_allowlists(dir: &Path) -> Res<Allowlists> {
                 _ => return Err(format!("{}: [detach] entry {n:?} must also be in [write] or [read] of this file", p.display()).into()),
             }
         }
-        unique_attrs.extend(f.detach.unique_attrs.iter().cloned());
+        unique_attrs.extend(f.detach.unique_attrs);
+        same_type.extend(f.detach.same_type);
     }
-    Ok(Allowlists { entries: out, unique_attrs })
+    Ok(Allowlists { entries: out, unique_attrs, same_type })
 }
 
 /// One `[[override]]` entry. Every entry needs `reason` and `evidence`.

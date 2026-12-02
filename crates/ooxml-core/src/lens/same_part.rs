@@ -184,7 +184,7 @@ impl<E: ElementSpec> Lens<'_, E> {
     /// relationship ids (`r:id`, `r:embed`, …) and namespace declarations
     /// included — and can be inserted only into this document
     /// ([`LensMut::insert_same_part`]). Direct children named in `skip` are
-    /// left out.
+    /// left out. All required child skips for the conversion must be listed.
     ///
     /// Still refused ([`Error::NotDetachable`]): Markup Compatibility
     /// content; an attribute listed in [`Detachable::UNIQUE_ATTRS`] with a
@@ -201,6 +201,7 @@ impl<E: ElementSpec> Lens<'_, E> {
         E: Detachable,
         C: SameType<E> + Detachable,
     {
+        super::check_required_skips(C::REQUIRED_SKIP, skip)?;
         // A rename keeps the namespace (and so the prefix); `SameType` pairs
         // across namespaces are not supported (review P49R2-m1).
         const { assert!(str_eq(C::QNAME.ns, E::QNAME.ns), "a same-part copy cannot be renamed into another namespace") };

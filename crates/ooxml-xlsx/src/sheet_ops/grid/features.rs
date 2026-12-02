@@ -6,6 +6,11 @@ use crate::x14::{NS_X14, NS_XM};
 use ooxml_core::{Content, LensMut, RawItem, SimpleType};
 
 const MC: &str = "http://schemas.openxmlformats.org/markup-compatibility/2006";
+const DRAWING_NS: &str = "http://schemas.openxmlformats.org/drawingml/2006/spreadsheetDrawing";
+const DRAWING_ROOT: QName = QName::new(DRAWING_NS, "wsDr");
+const CT_DRAWING: &str = "application/vnd.openxmlformats-officedocument.drawing+xml";
+const REL_DRAWING: &str =
+    "http://schemas.openxmlformats.org/officeDocument/2006/relationships/drawing";
 
 #[derive(Default)]
 pub(super) struct Features {
@@ -107,6 +112,10 @@ elements! {
     TableFormula: crate::SML_NS, "calculatedColumnFormula";
     TotalsFormula: crate::SML_NS, "totalsRowFormula";
     PivotWorksheetSource: crate::SML_NS, "worksheetSource";
+    DrawingCol: DRAWING_NS, "col";
+    DrawingColOffset: DRAWING_NS, "colOff";
+    DrawingRow: DRAWING_NS, "row";
+    DrawingRowOffset: DRAWING_NS, "rowOff";
 }
 
 fn apply_update<E: ElementSpec>(mut lens: LensMut<'_, E>, edit: &Update) -> Result<()> {
@@ -961,23 +970,30 @@ pub(super) fn objects(
     report: &mut StructuralEditReport,
 ) -> Result<()> {
     let mut ownership = HashMap::new();
-    let mut shared_mappings = HashSet::new();
+    let mut shared_objects = HashSet::new();
+    let mut direct_drawings = HashSet::new();
     for (sheet, entry) in wb.sheets.iter().enumerate() {
         if let Some(name) = &entry.part {
             let rels = wb.pkg.relationships(name)?;
             for rel in rels.iter() {
                 if let Some(target) = rels.resolve(rel) {
-                    let target = match wb.pkg.part_name(&target) {
-                        Some(name) if name != target && wb.pkg.content_type(name).is_some_and(|ct| {
-                            ct.eq_ignore_ascii_case(locations::CT_SINGLE_XML_CELLS)
-                        }) => name.to_owned(),
-                        _ => target,
+                    let resolved = wb.pkg.part_name(&target).unwrap_or(&target);
+                    let content_type = wb.pkg.content_type(resolved).unwrap_or_default();
+                    let drawing = content_type.eq_ignore_ascii_case(CT_DRAWING);
+                    let mapping = content_type.eq_ignore_ascii_case(locations::CT_SINGLE_XML_CELLS);
+                    // These parts may be edited only when no other sheet refers
+                    // to them. Compare by the package name, including aliases.
+                    let target = if (mapping || drawing) && resolved != target {
+                        resolved.to_owned()
+                    } else {
+                        target
                     };
+                    if sheet == ctx.edited && drawing && rel.rel_type == REL_DRAWING {
+                        direct_drawings.insert(target.clone());
+                    }
                     if let Some(owner) = ownership.get_mut(&target) {
-                        if *owner != sheet && wb.pkg.content_type(&target).is_some_and(|ct| {
-                            ct.eq_ignore_ascii_case(locations::CT_SINGLE_XML_CELLS)
-                        }) {
-                            shared_mappings.insert(target);
+                        if *owner != sheet && (mapping || drawing) {
+                            shared_objects.insert(target);
                         }
                         if sheet == ctx.edited {
                             *owner = sheet;
@@ -1048,13 +1064,17 @@ pub(super) fn objects(
             }
         };
         let object_kind = if chart { PartKind::Chart } else { kind };
-        if own {
-            check_object(doc.root(), own, ctx, &name)?;
+        let move_anchors = own
+            && direct_drawings.contains(&name)
+            && !shared_objects.contains(&name)
+            && doc.root().is(DRAWING_ROOT);
+        if own && !move_anchors {
+            check_object(doc.root(), ctx.band, &name, false)?;
         }
         if own {
             let registered_mapping_root = kind == PartKind::SingleXmlCells
                 && doc.root().is(tag("singleXmlCells"))
-                && !shared_mappings.contains(&name);
+                && !shared_objects.contains(&name);
             check_unregistered_mappings(doc.root(), ctx.band, &name, registered_mapping_root)?;
         }
         let mut planner = Planner {
@@ -1069,6 +1089,9 @@ pub(super) fn objects(
             chart_edits: Vec::new(),
             removed_cf_links: HashSet::new(),
         };
+        if move_anchors {
+            planner.drawing_anchors()?;
+        }
         planner.scan(
             doc.root(),
             &mut Vec::new(),
@@ -1104,20 +1127,106 @@ pub(super) fn objects(
     Ok(())
 }
 
-fn check_object(node: &RawNode, own: bool, ctx: &FormulaContext<'_>, part: &str) -> Result<()> {
+fn drawing_child<'a>(node: &'a RawNode, local: &'static str) -> Option<(usize, &'a RawNode)> {
+    let mut children = node
+        .indexed_elements()
+        .filter(|(_, child)| child.is(QName::new(DRAWING_NS, local)));
+    let child = children.next()?;
+    children.next().is_none().then_some(child)
+}
+
+struct DrawingMarker<'a> {
+    marker: &'a RawNode,
+    field: &'a RawNode,
+    path: [usize; 3],
+    index: u32,
+    shifted: Option<u32>,
+}
+
+impl Planner<'_, '_> {
+    fn drawing_anchors(&mut self) -> Result<()> {
+        let band = self.ctx.band;
+        let (coordinate, offset) = match band.axis {
+            Axis::Row => ("row", "rowOff"),
+            Axis::Column => ("col", "colOff"),
+        };
+        for (anchor_idx, anchor) in self.doc.root().indexed_elements() {
+            if !anchor.is(QName::new(DRAWING_NS, "twoCellAnchor"))
+                || !matches!(anchor.attr(attr("editAs")).map(str::trim), None | Some("twoCell"))
+            {
+                check_object(anchor, band, self.part, true)?;
+                continue;
+            }
+            let parse = |local| {
+                let (marker_idx, marker) =
+                    drawing_child(anchor, local).ok_or_else(|| self.blocked("anchor"))?;
+                let (coordinate_idx, field) =
+                    drawing_child(marker, coordinate).ok_or_else(|| self.blocked("anchor"))?;
+                let index = field
+                    .text()
+                    .trim()
+                    .parse::<u32>()
+                    .map_err(|_| self.blocked("anchor"))?;
+                Ok::<_, Error>(DrawingMarker {
+                    marker,
+                    field,
+                    path: [anchor_idx, marker_idx, coordinate_idx],
+                    index,
+                    shifted: band.after(index, self.part)?,
+                })
+            };
+            let from = parse("from")?;
+            let to = parse("to")?;
+            if from.shifted.is_none() && to.shifted.is_none() {
+                return Err(Error::ObjectInDeletedRange {
+                    part: self.part.into(),
+                    what: "twoCellAnchor".into(),
+                });
+            }
+            for marker in [from, to] {
+                let next = marker.shifted.unwrap_or(band.at);
+                if next != marker.index {
+                    self.add(
+                        marker.field,
+                        &marker.path,
+                        None,
+                        &marker.field.text(),
+                        next.to_string(),
+                    )?;
+                }
+                if marker.shifted.is_none() {
+                    let (offset_idx, field) =
+                        drawing_child(marker.marker, offset).ok_or_else(|| self.blocked("anchor"))?;
+                    let before = field.text();
+                    if before.trim() != "0" {
+                        let [anchor_idx, marker_idx, _] = marker.path;
+                        self.add(field, &[anchor_idx, marker_idx, offset_idx], None, &before, "0".into())?;
+                    }
+                }
+            }
+            for child in anchor.elements() {
+                check_object(child, band, self.part, false)?;
+            }
+        }
+        Ok(())
+    }
+}
+
+fn check_object(node: &RawNode, band: Band, part: &str, direct_drawing_child: bool) -> Result<()> {
     let local = node.name().local();
-    let band = ctx.band;
-    if own
-        && matches!(local, "comment" | "threadedComment" | "location")
+    if matches!(local, "comment" | "threadedComment" | "location")
         && let Some(reference) = node.attr(attr("ref"))
     {
         band.blocked(CellRange::parse(reference)?, part, local)?;
     }
-    const DRAWING_NS: &str = "http://schemas.openxmlformats.org/drawingml/2006/spreadsheetDrawing";
-    if own
-        && node.name().ns() == DRAWING_NS
+    if node.name().ns() == DRAWING_NS
         && matches!(local, "oneCellAnchor" | "twoCellAnchor")
-        && node.attr(attr("editAs")) != Some("absolute")
+        && !node.attr(attr("editAs")).is_some_and(|mode| {
+            // ST_EditAs is an xsd:token. Apply its surrounding-whitespace
+            // rule to the standard direct anchor without altering its XML.
+            mode == "absolute"
+                || direct_drawing_child && local == "twoCellAnchor" && mode.trim_ascii() == "absolute"
+        })
     {
         let coordinate = match band.axis {
             Axis::Row => "row",
@@ -1136,8 +1245,7 @@ fn check_object(node: &RawNode, own: bool, ctx: &FormulaContext<'_>, part: &str)
             }
         }
     }
-    if own
-        && node.name().ns() == "urn:schemas-microsoft-com:office:excel"
+    if node.name().ns() == "urn:schemas-microsoft-com:office:excel"
         && matches!(
             (band.axis, local),
             (Axis::Row, "Row") | (Axis::Column, "Column")
@@ -1145,7 +1253,7 @@ fn check_object(node: &RawNode, own: bool, ctx: &FormulaContext<'_>, part: &str)
     {
         check_marker(band, &node.text(), part)?;
     }
-    if own && local == "Anchor" && node.name().ns() == "urn:schemas-microsoft-com:office:excel" {
+    if local == "Anchor" && node.name().ns() == "urn:schemas-microsoft-com:office:excel" {
         let text = node.text();
         let markers: Vec<_> = text.split(',').collect();
         let coordinate = match band.axis {
@@ -1162,8 +1270,9 @@ fn check_object(node: &RawNode, own: bool, ctx: &FormulaContext<'_>, part: &str)
             check_marker(band, marker, part)?;
         }
     }
+    let drawing_root = node.is(DRAWING_ROOT);
     for child in node.elements() {
-        check_object(child, own, ctx, part)?;
+        check_object(child, band, part, drawing_root)?;
     }
     Ok(())
 }

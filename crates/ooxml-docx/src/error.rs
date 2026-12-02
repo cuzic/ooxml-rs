@@ -368,6 +368,46 @@ pub enum Error {
     #[error("no table {0}")]
     NoSuchTable(usize),
 
+    /// The table has no cell at the requested row and cell indices.
+    #[error("no cell {cell} in row {row}")]
+    NoSuchCell {
+        /// Row index.
+        row: usize,
+        /// Cell index within the row.
+        cell: usize,
+    },
+
+    /// A non-text element prevents replacing the whole paragraph.
+    #[error("paragraph contains a non-text boundary ({boundary})")]
+    ParagraphNotSimple {
+        /// The non-text boundary.
+        boundary: String,
+    },
+
+    /// The paragraph mark formatting would hide a newly inserted run.
+    #[error("the paragraph mark has hidden formatting")]
+    MarkHidden,
+
+    /// The paragraph mark property cannot be copied to a new run.
+    #[error("cannot copy paragraph mark property {child}")]
+    UnsupportedMarkProperties {
+        /// The property QName.
+        child: String,
+    },
+
+    /// The cell continues a vertical or horizontal merge.
+    #[error("the cell is a merge continuation")]
+    MergedContinuation,
+
+    /// The cell cannot be edited as a single paragraph.
+    #[error("cell is not a single paragraph ({paragraphs} paragraphs, {tables} tables)")]
+    CellNotSimple {
+        /// The number of direct paragraphs.
+        paragraphs: usize,
+        /// The number of direct tables.
+        tables: usize,
+    },
+
     /// Removed content holds a footnote or endnote reference (ADR-0011 §7,
     /// review M6).
     #[error("the removed content holds a note reference")]
@@ -506,6 +546,12 @@ impl Error {
             Error::UnknownBookmark { .. } => "UnknownBookmark",
             Error::NestedHyperlink => "NestedHyperlink",
             Error::InconsistentGrid => "InconsistentGrid",
+            Error::NoSuchCell { .. } => "NoSuchCell",
+            Error::ParagraphNotSimple { .. } => "ParagraphNotSimple",
+            Error::MarkHidden => "MarkHidden",
+            Error::UnsupportedMarkProperties { .. } => "UnsupportedMarkProperties",
+            Error::MergedContinuation => "MergedContinuation",
+            Error::CellNotSimple { .. } => "CellNotSimple",
             Error::NoSuchTable(..) => "NoSuchTable",
             Error::WouldRemoveNote => "WouldRemoveNote",
             Error::RevisionInRange { .. } => "RevisionInRange",
@@ -592,6 +638,12 @@ impl Error {
             Error::UnknownBookmark { .. } => None,
             Error::NestedHyperlink => None,
             Error::InconsistentGrid => None,
+            Error::NoSuchCell { .. } => None,
+            Error::ParagraphNotSimple { .. } => None,
+            Error::MarkHidden => None,
+            Error::UnsupportedMarkProperties { .. } => None,
+            Error::MergedContinuation => None,
+            Error::CellNotSimple { .. } => None,
             Error::NoSuchTable(..) => None,
             Error::WouldRemoveNote => None,
             Error::RevisionInRange { .. } => None,
@@ -689,6 +741,12 @@ pub fn __error_samples() -> Vec<(Error, Option<&'static str>)> {
         (Error::UnknownBookmark { name: String::from("x") }, None),
         (Error::NestedHyperlink, None),
         (Error::InconsistentGrid, None),
+        (Error::NoSuchCell { row: 0, cell: 0 }, None),
+        (Error::ParagraphNotSimple { boundary: String::from("w:drawing") }, None),
+        (Error::MarkHidden, None),
+        (Error::UnsupportedMarkProperties { child: String::from("w:fitText") }, None),
+        (Error::MergedContinuation, None),
+        (Error::CellNotSimple { paragraphs: 0, tables: 0 }, None),
         (Error::NoSuchTable(0), None),
         (Error::WouldRemoveNote, None),
         (Error::RevisionInRange { element: String::from("x") }, None),

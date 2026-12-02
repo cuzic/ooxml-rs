@@ -86,6 +86,10 @@ pub(crate) struct BaseCell {
     pub(crate) group: bool,
     /// The text is stored inline (`t="inlineStr"`), so a revert writes it inline.
     pub(crate) inline: bool,
+    /// The resolved style (by content, not index), debug form.
+    pub(crate) style: String,
+    /// The formula's kind and attributes (`ca`, array range, data table), debug form.
+    pub(crate) formula_shape: String,
 }
 
 pub(crate) fn project(bytes: &[u8]) -> Model {
@@ -836,11 +840,13 @@ fn cells_and_rows(
             };
             let cm = block("cm", |m| &m.cell);
             let vm = block("vm", |m| &m.value);
+            let style = styles.resolve(attr(c, "s").unwrap_or("0"));
+            let style_text = format!("{style:?}");
             let model = (
                 &value,
                 &raw_value,
                 &formula,
-                styles.resolve(attr(c, "s").unwrap_or("0")),
+                style,
                 h1_attrs,
                 h1_children,
                 cm,
@@ -856,6 +862,10 @@ fn cells_and_rows(
                 at,
                 group,
                 inline: attr(c, "t") == Some("inlineStr"),
+                style: style_text,
+                formula_shape: formula
+                    .as_ref()
+                    .map_or_default(|(_, k, a)| format!("{k:?} {a:?}")),
                 value,
                 formula: formula.map(|(t, _, _)| t),
             });

@@ -118,7 +118,7 @@ impl Journal {
     }
 
     /// The changed cells (§4.4: `differs`) per sheet index.
-    fn changed_by_sheet(&self, all_tracked: bool) -> BTreeMap<usize, Vec<CellIndex>> {
+    pub(super) fn changed_by_sheet(&self, all_tracked: bool) -> BTreeMap<usize, Vec<CellIndex>> {
         let mut by: BTreeMap<usize, Vec<CellIndex>> = BTreeMap::new();
         for (k, t) in &self.tracked {
             if (t.differs || all_tracked)
@@ -196,7 +196,15 @@ impl Journal {
         let skip_r3 = self.is_mutant(SaveMutant::NoR3);
         #[cfg(not(test))]
         let skip_r3 = false;
-        if !skip_r3 {
+        // No seed, no style seed and no formula-set change: nothing was
+        // written, so nothing is stripped and no flag is set. (`finish_calc`
+        // would still strip every `Everything` formula, volatile ones among
+        // them, which no write justifies: a row-property op alone stripped
+        // 195 caches of a POI workbook; J1b, oracle 1.) J2's structural
+        // records will need their own condition here.
+        let nothing_written =
+            inputs.seeds.is_empty() && inputs.style_seeds.is_empty() && !inputs.formula_set_changed;
+        if !skip_r3 && !nothing_written {
             self.shadow.finish_calc(
                 &inputs.seeds,
                 &inputs.style_seeds,
@@ -289,6 +297,8 @@ impl Journal {
         }
         self.log.clear();
         self.keys.clear();
+        self.echo_ends.clear();
+        self.raw_input.clear();
         self.tracked.clear();
         self.commit_mark = self.next_seq - 1;
         Ok(bytes)

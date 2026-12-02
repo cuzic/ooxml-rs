@@ -16,8 +16,9 @@ use ooxml_schema::wml::{
 use crate::document::{Document, node_at};
 use crate::error::{Error, Result};
 use crate::fields::Operation;
-use crate::names::is;
-use crate::story::StoryIndex;
+use crate::names::{ANCHORS, is};
+use crate::replace::TextOptions;
+use crate::story::{Story, StoryIndex};
 use crate::revisions::{Marks, REVISION_NS, TrackedChanges, check_deletable_paragraph, check_path, delete_paragraph_runs, mark_paragraph, range_marker};
 
 const fn w(local: &'static str) -> QName {
@@ -47,6 +48,195 @@ impl TableRef {
     pub fn index(self) -> usize {
         self.index
     }
+}
+
+/// A table cell addressed by story, table, row and cell indices (ADR-0007 §3.3).
+/// All indices are zero-based. Rows and cells in wrappers count.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub struct CellRef {
+    story: StoryIndex,
+    table: usize,
+    row: usize,
+    cell: usize,
+}
+
+impl CellRef {
+    /// Creates a reference, checked when used.
+    pub fn new(story: StoryIndex, table: usize, row: usize, cell: usize) -> Self {
+        Self { story, table, row, cell }
+    }
+
+    /// The cell's table.
+    pub fn table(self) -> TableRef {
+        TableRef::new(self.story, self.table)
+    }
+
+    /// The cell's row index.
+    pub fn row(self) -> usize {
+        self.row
+    }
+
+    /// The index within the row.
+    pub fn index(self) -> usize {
+        self.cell
+    }
+}
+
+/// The state of a merge on one axis.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum CellMerge {
+    /// The first cell of a merged region.
+    Restart,
+    /// A cell covered by the merged region.
+    Continue,
+}
+
+/// A read-only table cell (ADR-0007 §3.3).
+#[derive(Clone, Copy, Debug)]
+pub struct Cell<'a> {
+    reference: CellRef,
+    node: &'a RawNode,
+    column: usize,
+    span: usize,
+    vertical: Option<CellMerge>,
+    horizontal: Option<CellMerge>,
+}
+
+impl<'a> Cell<'a> {
+    /// This cell's document indices.
+    pub fn cell_ref(&self) -> CellRef {
+        self.reference
+    }
+
+    /// The source `w:tc`.
+    pub fn raw(&self) -> &'a RawNode {
+        self.node
+    }
+
+    /// The zero-based grid column, including omitted leading columns.
+    pub fn grid_column(&self) -> usize {
+        self.column
+    }
+
+    /// The number of grid columns spanned.
+    pub fn grid_span(&self) -> usize {
+        self.span
+    }
+
+    /// The state of the vertical merge, when present.
+    pub fn vertical_merge(&self) -> Option<CellMerge> {
+        self.vertical
+    }
+
+    /// The state of the legacy horizontal merge, when present.
+    pub fn horizontal_merge(&self) -> Option<CellMerge> {
+        self.horizontal
+    }
+}
+
+/// A read-only table in a story (ADR-0007 §3.3).
+#[derive(Clone, Copy, Debug)]
+pub struct Table<'a> {
+    reference: TableRef,
+    node: &'a RawNode,
+}
+
+struct RowCells<'a> {
+    row: &'a RawNode,
+    wrapper: Option<&'static str>,
+    cells: Vec<(&'a RawNode, Option<&'static str>)>,
+}
+
+impl<'a> Table<'a> {
+    /// The index of this table in its story.
+    pub fn table_ref(&self) -> TableRef {
+        self.reference
+    }
+
+    /// The source `w:tbl`.
+    pub fn raw(&self) -> &'a RawNode {
+        self.node
+    }
+
+    /// Number of rows, including rows in wrappers.
+    pub fn row_count(&self) -> usize {
+        wrapped_children(self.node, w("tr")).len()
+    }
+
+    /// Number of cells in a row, including cells in wrappers.
+    pub fn cell_count(&self, row: usize) -> Option<usize> {
+        self.row_cells(row).map(|r| r.cells.len())
+    }
+
+    fn row_cells(&self, row: usize) -> Option<RowCells<'a>> {
+        let (row, wrapper) = *wrapped_children(self.node, w("tr")).get(row)?;
+        Some(RowCells { row, wrapper, cells: wrapped_children(row, w("tc")) })
+    }
+
+    /// Reads a cell and its geometry. Invalid geometry is reported as
+    /// [`Error::InconsistentGrid`].
+    pub fn cell(&self, row: usize, cell: usize) -> Result<Cell<'a>> {
+        let missing = || Error::NoSuchCell { row, cell };
+        let cells = self.row_cells(row).ok_or_else(missing)?;
+        let (node, _) = *cells.cells.get(cell).ok_or_else(missing)?;
+        let mut column = decimal(child(cells.row, "trPr").and_then(|n| child(n, "gridBefore")))?;
+        for (prior, _) in &cells.cells[..cell] {
+            column = column.checked_add(cell_span(prior)?).ok_or(Error::InconsistentGrid)?;
+        }
+        Ok(Cell {
+            reference: CellRef::new(self.reference.story, self.reference.index, row, cell),
+            node,
+            column,
+            span: cell_span(node)?,
+            vertical: cell_merge(node, "vMerge"),
+            horizontal: cell_merge(node, "hMerge"),
+        })
+    }
+}
+
+impl<'a> Story<'a> {
+    /// Tables in document order, including nested tables.
+    pub fn tables(&self) -> impl Iterator<Item = Table<'a>> + use<'a> {
+        let story = self.index;
+        let root = self.root;
+        self.doc.table_paths(story).into_iter().enumerate()
+            .map(move |(index, path)| Table { reference: TableRef::new(story, index), node: node_at(root, &path) })
+    }
+}
+
+/// Index only the requested level. A nested table's rows belong to that
+/// table, and SDT metadata belongs to the control itself.
+fn wrapped_children(root: &RawNode, target: QName) -> Vec<(&RawNode, Option<&'static str>)> {
+    let mut found = Vec::new();
+    let mut stack = vec![(root.elements(), None)];
+    while let Some((children, wrapper)) = stack.last_mut() {
+        let Some(child_node) = children.next() else {
+            stack.pop();
+            continue;
+        };
+        let inherited = *wrapper;
+        if child_node.is(target) {
+            found.push((child_node, inherited));
+        } else if child_node.is(w("customXml")) {
+            stack.push((child_node.elements(), inherited.or(Some("w:customXml"))));
+        } else if child_node.is(w("sdt"))
+            && let Some(content) = child(child_node, "sdtContent")
+        {
+            stack.push((content.elements(), inherited.or(Some("w:sdt"))));
+        }
+    }
+    found
+}
+
+fn cell_merge(cell: &RawNode, axis: &'static str) -> Option<CellMerge> {
+    child(cell, "tcPr").and_then(|n| child(n, axis)).map(|merge| match merge.attr(VAL) {
+        Some("restart") => CellMerge::Restart,
+        _ => CellMerge::Continue,
+    })
+}
+
+fn cell_span(cell: &RawNode) -> Result<usize> {
+    decimal(child(cell, "tcPr").and_then(|n| child(n, "gridSpan"))).map(|span| span.max(1))
 }
 
 /// Which existing row a new row copies (ADR-0011 §7.1).
@@ -339,6 +529,9 @@ impl Document {
         let mut out = Vec::new();
         let mut stack: Vec<(Vec<usize>, &RawNode)> = vec![(Vec::new(), root)];
         while let Some((path, n)) = stack.pop() {
+            if n.is(w("tbl")) {
+                out.push(path.clone());
+            }
             let mut kids = Vec::new();
             for (i, c) in n.indexed_elements() {
                 // block flow: body, cells, notes, comments, sdtContent, customXml, rows
@@ -352,9 +545,6 @@ impl Document {
                 if descend {
                     let mut p = path.clone();
                     p.push(i);
-                    if c.is(w("tbl")) {
-                        out.push(p.clone());
-                    }
                     kids.push((p, c));
                 }
             }
@@ -366,6 +556,72 @@ impl Document {
     /// Number of tables in a story (document order, nested included).
     pub fn table_count(&self, story: StoryIndex) -> usize {
         self.stories.get(story.0).map_or(0, |_| self.table_paths(story).len())
+    }
+
+    pub(crate) fn cell_reference(
+        &self,
+        story: StoryIndex,
+        table: &RawNode,
+        row: &RawNode,
+        cell: &RawNode,
+    ) -> Option<CellRef> {
+        let root = self.story_root_node(story);
+        let table_index = self.table_paths(story).iter().position(|path| std::ptr::eq(node_at(root, path), table))?;
+        let row_index = wrapped_children(table, w("tr")).iter().position(|(node, _)| std::ptr::eq(*node, row))?;
+        let cell_index = wrapped_children(row, w("tc")).iter().position(|(node, _)| std::ptr::eq(*node, cell))?;
+        Some(CellRef::new(story, table_index, row_index, cell_index))
+    }
+
+    fn read_table(&self, reference: TableRef) -> Result<Table<'_>> {
+        if self.stories.get(reference.story.0).is_none() {
+            return Err(Error::NoSuchStory);
+        }
+        let path = self.table_paths(reference.story).into_iter().nth(reference.index).ok_or(Error::NoSuchTable(reference.index))?;
+        Ok(Table { reference, node: node_at(self.story_root_node(reference.story), &path) })
+    }
+
+    /// Reads the cell addressed by `at`, including its grid position and
+    /// merge state (ADR-0007 §3.3).
+    pub fn cell_at(&self, at: CellRef) -> Result<Cell<'_>> {
+        self.read_table(at.table())?.cell(at.row, at.cell)
+    }
+
+    /// Replaces the text of a simple cell's single paragraph (ADR-0007
+    /// §3.3). Range markers and cell properties are kept.
+    pub fn set_cell_text(&mut self, at: CellRef, text: &str, opts: &TextOptions) -> Result<()> {
+        self.write_gate_for(Operation::Text)?;
+        let table = self.read_table(at.table())?;
+        let missing = || Error::NoSuchCell { row: at.row, cell: at.cell };
+        let cells = table.row_cells(at.row).ok_or_else(missing)?;
+        let (cell, cell_wrapper) = *cells.cells.get(at.cell).ok_or_else(missing)?;
+        if let Some(ancestor) = cells.wrapper.or(cell_wrapper) {
+            return Err(Error::UnsupportedContext { ancestor });
+        }
+        if [cell_merge(cell, "vMerge"), cell_merge(cell, "hMerge")].contains(&Some(CellMerge::Continue)) {
+            return Err(Error::MergedContinuation);
+        }
+        let mut paragraphs = 0;
+        let mut tables = 0;
+        let mut paragraph = None;
+        let mut unsupported = cell.children().iter().any(|item| matches!(item, RawItem::Text(text) if !text.is_whitespace()));
+        for node in cell.elements() {
+            if is::<P>(node) {
+                paragraphs += 1;
+                paragraph = Some(node);
+            } else if node.is(w("tbl")) {
+                tables += 1;
+            } else if !(is::<TableCellProperties>(node) || node.name().ns() == NS_W && ANCHORS.contains(&node.name().local())) {
+                unsupported = true;
+            }
+        }
+        let not_simple = || Error::CellNotSimple { paragraphs, tables };
+        if unsupported || paragraphs != 1 || tables != 0 {
+            return Err(not_simple());
+        }
+        let paragraph = paragraph.expect("one paragraph");
+        let story = self.stories().nth(at.story.0).expect("checked by read_table");
+        let para = story.paragraphs().find(|p| std::ptr::eq(p.raw(), paragraph)).ok_or_else(not_simple)?.para_ref();
+        self.set_paragraph_text(para, text, opts)
     }
 
     /// The table's row count (direct `w:tr` children).
