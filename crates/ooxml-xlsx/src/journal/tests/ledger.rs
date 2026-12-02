@@ -323,7 +323,11 @@ fn generated_kills(m: M, n: u32) -> u32 {
 /// (R3's seeds), and the equivalent one it never catches (R1 (b)).
 #[test]
 fn the_generated_cases_catch_r3_seed_mutants_and_never_r1_group() {
-    assert!(generated_kills(M::R3SeedRaw, 150) > 0, "R3SeedRaw");
+    // R3SeedRaw: a fixed generator-shaped case. The draws of `case_s` differ
+    // by feature set, so a count of random draws was order-/build-dependent.
+    let case = super::oracle1::group_member_revert_case();
+    super::oracle1::drive_with_mutant(&case, None);
+    assert!(caught(|| super::oracle1::drive_with_mutant(&case, Some(M::R3SeedRaw))), "R3SeedRaw");
     assert!(generated_kills(M::R3HandoffSeeded, 150) > 0, "R3HandoffSeeded");
     assert_eq!(generated_kills(M::R1SkipGroup, 150), 0, "R1SkipGroup became observable");
 }
