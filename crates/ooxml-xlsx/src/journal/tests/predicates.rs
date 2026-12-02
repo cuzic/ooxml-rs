@@ -79,16 +79,32 @@ pub(crate) struct SideRecord {
 }
 
 impl SideRecord {
-    /// A structural op the sequential side ran, seen from the outputs around
-    /// it (`before` and `after` keyed by id, `after` under the new vectors):
-    /// the cells it stripped (alive, still `f`, `<v>` gone), whether it
-    /// removed the calcChain, set `fullCalcOnLoad` or changed the formula-cell
-    /// set (ADR-0018 §3.7, ADR-0009 §12, by id).
-    pub(crate) fn note_structural(&mut self, before: &Doc, after: &Doc) {
+    /// A structural op the sequential side ran. `strips`, `removes_calc_chain`
+    /// and `needs_full_calc` are the white-box record of the op itself
+    /// (`Workbook::take_structural_calc()`: ADR-0018 §3.7, ADR-0009 §12), with
+    /// the strips already mapped to ids by the vectors from before the op. It
+    /// lists a cell whose `<v>` was already gone too (round 1, M2), which a
+    /// diff of the outputs cannot see. `before` and `after` (keyed by id,
+    /// `after` under the new vectors) give the formula-set change and are a
+    /// cross-check: every cell the diff saw stripped is in `strips`.
+    pub(crate) fn note_structural(
+        &mut self,
+        before: &Doc,
+        after: &Doc,
+        strips_by_id: BTreeSet<Cell>,
+        removes_calc_chain: bool,
+        needs_full_calc: bool,
+    ) {
+        let seen = strips(before, after);
+        assert!(
+            seen.is_subset(&strips_by_id),
+            "the op stripped {:?} that its record does not list",
+            seen.difference(&strips_by_id).collect::<Vec<_>>()
+        );
         self.structural_ops = true;
-        self.structural_strips.extend(strips(before, after));
-        self.structural_calc_chain |= before.calc_chain.is_some() && after.calc_chain.is_none();
-        self.structural_full_calc |= !before.full_calc && after.full_calc;
+        self.structural_strips.extend(strips_by_id);
+        self.structural_calc_chain |= removes_calc_chain;
+        self.structural_full_calc |= needs_full_calc;
         self.formula_set_changed |= before.formula_set() != after.formula_set();
     }
 

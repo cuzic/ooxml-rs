@@ -797,6 +797,33 @@ moved revision 7's §4.2 `start`, §4.4, §7, §7.1, §7.2 and the Commit-time p
   an empty `c` after a write and a clear, ADR §4.4; decided: excluded from oracle 11's
   noise by design, which only touches R2-restorable cells; the ignored test `a_cell_the_base_lacks_is_not_restored_to_missing`);
   variant 4 skips cases whose refusals differ; the save cost is 6x under (A′).
+- **C3c: the structural part of C3 (J2 slice 1).** (a) `Workbook::take_structural_calc()
+  -> Option<StructuralCalc>` (`pub(crate)`) hands back the record of the last successful
+  structural op (the four row/column ops, `add_sheet`, `move_sheet`, `rename_sheet`,
+  `delete_sheet*`), under every policy; the public `StructuralEditReport` is unchanged. A
+  refused call, a no-op call (`move_sheet(i, i)`, a rename to the same name) and the next
+  structural call all leave `None`. Table renames call the same `invalidate` and record
+  nothing. (b) `strips` are `(sheet, cell)` in the coordinates **before** the op (sheet
+  indices included; `delete_sheet` leaves out the deleted sheet's own cells); the Journal maps
+  them to ids with the vectors from before the op. Under plain `KeepStaleCaches` (no
+  `validate_strips`) no strip is planned, so `strips` is empty there. `needs_full_calc` is the
+  raw condition (any dependent formula, cached or not; ADR-0018 §3.7, ADR-0009 §12); manual
+  mode and an already-set flag are applied at the save. `removes_calc_chain` is "a formula
+  cell moved or deleted" for row/column ops and always true for `delete_sheet`.
+  `sst_cells_removed` counts the `t="s"` cells the op deleted (the cells of a deleted sheet;
+  the grid's deleted cells), not the cells a strip cleared: C4a counts directly, so round 7's
+  `mutant_no_sst_removed` is "not applicable (C4a counts directly)". (c) Under `Deferred`
+  every structural op runs `plan_strip` for validity (and for the record) and applies
+  nothing, so it refuses exactly where the sequential op does; `edit_grid` and `invalidate`
+  planned only under `StripDependentCaches` before. (d) `CalcInputs` gains `structural`,
+  `structural_full_calc` and `structural_chain` (set with `with_structural`; `new` is
+  unchanged), consumed by `plan_calc_strips`, `would_strip` and the new
+  `finish_calc_with(&inputs, formula_set_changed)` (`finish_calc` calls it). `structural` is
+  the live recorded cells in current coordinates: a cell holding a formula is a strip
+  candidate (the strip test keeps those with a cache), and a recorded cell with no formula
+  takes its covering anchors' result ranges (array and spill results). After
+  `finish_calc_with` the output equals the sequential op's, bytes included (tests: the 10
+  ops over 14 oracle and POI fixtures).
 
 ## Context
 

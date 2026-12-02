@@ -220,6 +220,18 @@ pub(crate) struct CalcInputs<'a> {
     pub(crate) style_seeds: &'a [(usize, CellIndex, u64)],
     pub(crate) written: &'a [(usize, CellIndex, u64)],
     pub(crate) cached: &'a [(usize, CellIndex)],
+    /// The live cells of the session's structural strip records
+    /// ([`StructuralCalc::strips`], mapped to the current coordinates by the
+    /// caller): each is stripped when it still holds an `f` and a cache, and
+    /// a recorded result cell takes its anchor's result range with it (ADR-0024
+    /// §7.1 R3's structural clause).
+    pub(crate) structural: &'a [(usize, CellIndex)],
+    /// Some structural op met its ADR's `fullCalcOnLoad` condition
+    /// ([`StructuralCalc::needs_full_calc`]); manual mode is applied here.
+    pub(crate) structural_full_calc: bool,
+    /// Some structural op met its ADR's calcChain condition
+    /// ([`StructuralCalc::removes_calc_chain`]).
+    pub(crate) structural_chain: bool,
 }
 
 #[cfg_attr(not(test), expect(dead_code))]
@@ -230,7 +242,28 @@ impl<'a> CalcInputs<'a> {
         written: &'a [(usize, CellIndex, u64)],
         cached: &'a [(usize, CellIndex)],
     ) -> Self {
-        CalcInputs { seeds, style_seeds, written, cached }
+        CalcInputs {
+            seeds,
+            style_seeds,
+            written,
+            cached,
+            structural: &[],
+            structural_full_calc: false,
+            structural_chain: false,
+        }
+    }
+
+    /// These inputs plus the session's structural records (ADR-0024 C3c).
+    pub(crate) fn with_structural(
+        mut self,
+        strips: &'a [(usize, CellIndex)],
+        full_calc: bool,
+        chain: bool,
+    ) -> Self {
+        self.structural = strips;
+        self.structural_full_calc = full_calc;
+        self.structural_chain = chain;
+        self
     }
 
     /// `written` as content cell → last content-write seq.
@@ -1413,7 +1446,11 @@ impl Workbook {
         } else {
             self.dependents_of_seeds_in(&[], content, scope)
         };
-        let mut deps = union_deps(content_deps, styled.into_iter().map(|(_, d)| d));
+        let structural = self.structural_deps(inputs);
+        let mut deps = union_deps(
+            content_deps,
+            styled.into_iter().map(|(_, d)| d).chain(std::iter::once(structural)),
+        );
         let written_keys: HashSet<(usize, CellIndex)> = seq_of.keys().copied().collect();
         let exclusion: HashSet<(usize, CellIndex)> =
             cached.difference(&strip_later).copied().collect();
@@ -1425,6 +1462,32 @@ impl Workbook {
         });
         let others = deps.cells.iter().any(|k| !written_keys.contains(k));
         (deps, exclusion, others)
+    }
+
+    /// The strip candidates of the session's structural records (ADR-0024
+    /// C3c): the formula at each recorded cell (the strip test keeps only
+    /// those that still hold a cache), and for a recorded cell with no
+    /// formula the anchors whose result range covers it (an array or spill
+    /// result cell; such a cell cannot be overwritten, so its range is
+    /// still the anchor's). `cells` stays empty: these never raise `others`.
+    fn structural_deps(&mut self, inputs: &CalcInputs) -> DepSet {
+        let mut d = DepSet::default();
+        let mut formulas = HashSet::new();
+        let mut anchors = HashSet::new();
+        for &(sheet, at) in inputs.structural {
+            if let Some(fid) = self.census.at(sheet, at) {
+                if formulas.insert(fid) {
+                    d.formulas.push(fid);
+                }
+            } else {
+                for (fid, r) in self.anchors_covering(sheet, at) {
+                    if anchors.insert(fid) {
+                        d.results.push((fid, r));
+                    }
+                }
+            }
+        }
+        d
     }
 
     /// Applies R3 once (ADR-0024 C3, keyed/barrier ops): strips the
@@ -1468,13 +1531,22 @@ impl Workbook {
         // C3b keeps this signature, so `finish_calc_tests` passes
         // unmodified; the decision is the shared one.
         let inputs = CalcInputs::new(seeds, style_seeds, written, cached);
-        let decided = self.plan_calc_strips(&inputs)?;
+        self.finish_calc_with(&inputs, formula_set_changed)
+    }
+
+    /// [`finish_calc`](Self::finish_calc) over [`CalcInputs`], which may carry
+    /// the session's structural records (ADR-0024 C3c): their strips join the
+    /// strip set, `structural_full_calc` joins the `fullCalcOnLoad` rule and
+    /// `structural_chain` the calcChain rule.
+    #[cfg_attr(not(test), expect(dead_code))]
+    pub(crate) fn finish_calc_with(&mut self, inputs: &CalcInputs, formula_set_changed: bool) -> Result<()> {
+        let decided = self.plan_calc_strips(inputs)?;
         let strip = decided.plan;
         let others = decided.others;
         let stripped = strip.sheets.iter().any(|(_, positions)| !positions.is_empty());
         let staged_workbook = if !self.calc.manual
             && !self.calc.full_calc_on_load
-            && (others || stripped || formula_set_changed)
+            && (others || stripped || formula_set_changed || inputs.structural_full_calc)
         {
             let mut doc = self.pkg.xml_part(&self.workbook_part)?.clone();
             set_full_calc_on_load(&mut doc)?;
@@ -1500,7 +1572,7 @@ impl Workbook {
             *self.pkg.xml_part_mut(&self.workbook_part)? = doc;
             self.calc.full_calc_on_load = true;
         }
-        if formula_set_changed && let Some(p) = self.calc_chain.clone() {
+        if (formula_set_changed || inputs.structural_chain) && let Some(p) = self.calc_chain.clone() {
             self.pkg.remove_part(&p, &[REL_CALC_CHAIN])?;
             self.calc_chain = None;
         }

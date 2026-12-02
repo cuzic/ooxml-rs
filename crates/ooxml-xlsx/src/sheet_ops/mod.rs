@@ -16,6 +16,8 @@ mod names;
 
 mod scan;
 mod table_rename;
+#[cfg(test)]
+mod structural_calc_tests;
 
 /// The one sheet-prefix quoting rule (ADR-0009 §6 "Quoting"), shared by
 /// every writer of `Sheet!` prefixes (issue #112).
@@ -30,6 +32,7 @@ use ooxml_schema::sml::{self, SheetStateValues};
 use crate::census::{FKind, SheetKind};
 use crate::charts::{CHARTSHEET_ROOT, Chart, ChartSheet};
 use crate::defined_names::{is_builtin, raw_defined_names};
+use crate::CellIndex;
 use crate::edit::{set_full_calc_on_load, strip_cells};
 use crate::error::{Error, Result};
 use crate::formula::lexer::{Prefix, TokKind, lex};
@@ -93,6 +96,62 @@ pub struct RewrittenLocation {
     pub before: String,
     /// The text after.
     pub after: String,
+}
+
+/// What one structural op decided about calculation state, handed back for
+/// the Journal's save to apply once (ADR-0024 §4.2 `StructuralCalc`, C3c).
+/// Recorded under every policy by [`Workbook::take_structural_calc`]'s
+/// producers (the row/column ops and `add_sheet`, `move_sheet`,
+/// `rename_sheet`, `delete_sheet`); `Err` and no-op calls record nothing.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub(crate) struct StructuralCalc {
+    /// The cells the op's own ADR strips sequentially (ADR-0018 §3.7;
+    /// ADR-0009 §12), as (sheet, cell) in the coordinates **before** the
+    /// op: the cells `plan_strip` finds holding a cache. Empty under
+    /// `KeepStaleCaches` without `validate_strips` (no plan runs there).
+    /// `delete_sheet` leaves out the deleted sheet's own cells.
+    pub(crate) strips: Vec<(usize, CellIndex)>,
+    /// The op meets its ADR's condition for removing `calcChain.xml`: a
+    /// formula cell moved or deleted (ADR-0018 §3.7), or `delete_sheet`.
+    pub(crate) removes_calc_chain: bool,
+    /// The op meets its ADR's `fullCalcOnLoad` condition: any formula among
+    /// its dependents, cached or not. Raw: manual mode and an already-set
+    /// flag are applied at the save.
+    pub(crate) needs_full_calc: bool,
+    /// `t="s"` cells the op deleted (`sst/@count`, R4).
+    pub(crate) sst_cells_removed: u64,
+}
+
+/// What [`Workbook::invalidate`] decided.
+#[derive(Default)]
+struct Invalidated {
+    strips: Vec<(usize, CellIndex)>,
+    needs_full_calc: bool,
+}
+
+impl Workbook {
+    /// Takes the record of the last successful structural op (ADR-0024 C3c),
+    /// leaving `None`. The next structural op starts from `None`, so a
+    /// refused call never leaves a record behind.
+    #[cfg_attr(not(test), expect(dead_code))]
+    pub(crate) fn take_structural_calc(&mut self) -> Option<StructuralCalc> {
+        self.structural_calc.take()
+    }
+
+    /// Whether a structural op plans its strip (for validity and the
+    /// record): every policy but plain `KeepStaleCaches`.
+    pub(crate) fn plans_structural_strip(&self) -> bool {
+        self.policy != CalcPolicy::KeepStaleCaches || self.validate_strips
+    }
+
+    fn record_structural(&mut self, inv: Invalidated, removes_calc_chain: bool, sst_cells_removed: i64) {
+        self.structural_calc = Some(StructuralCalc {
+            strips: inv.strips,
+            removes_calc_chain,
+            needs_full_calc: inv.needs_full_calc,
+            sst_cells_removed: u64::try_from(sst_cells_removed).unwrap_or(0),
+        });
+    }
 }
 
 /// The staged clones of one operation, one per part.
@@ -452,7 +511,7 @@ impl Workbook {
     /// (and every `Everything` formula) lose their cached values in the
     /// staged clones, and `calcPr/@fullCalcOnLoad` is set; ADR-0003 §5
     /// guards apply (ADR-0009 §12). Sheets in `gone` are skipped.
-    fn invalidate(&mut self, change: &mut Change, fids: &[usize], rects: Vec<Rect>, gone: &[usize]) -> Result<()> {
+    fn invalidate(&mut self, change: &mut Change, fids: &[usize], rects: Vec<Rect>, gone: &[usize]) -> Result<Invalidated> {
         let deps = self.dependents_of_seeds(fids, rects);
         let live: Vec<usize> = deps.formulas.iter().copied().filter(|f| self.census.get(*f).is_some_and(|c| !gone.contains(&c.sheet))).collect();
         for &fid in &live {
@@ -465,26 +524,35 @@ impl Workbook {
             return Err(Error::RichValueCell { cell: c.to_string() });
         }
         if live.is_empty() {
-            return Ok(());
+            return Ok(Invalidated::default());
         }
         if self.calc.iterate {
             return Err(Error::IterativeCalculation);
         }
-        if self.policy == CalcPolicy::StripDependentCaches {
+        // C3c: the plan runs under Deferred too (validity, so the refusals
+        // equal the sequential ones, and the record); only the strip policy
+        // applies it.
+        let mut strips = Vec::new();
+        if self.plans_structural_strip() {
             let strip = self.plan_strip(&deps, &HashSet::new())?;
-            for (part, positions) in &strip.sheets {
-                if gone.iter().any(|&g| self.sheets[g].part.as_deref() == Some(part.as_str())) {
-                    continue;
+            let gone_part = |part: &str| gone.iter().any(|&g| self.sheets[g].part.as_deref() == Some(part));
+            strips = strip.cells.iter().copied().filter(|(s, _)| !gone.contains(s)).collect();
+            if self.policy == CalcPolicy::StripDependentCaches {
+                let skip: Vec<bool> = strip.sheets.iter().map(|(part, _)| gone_part(part)).collect();
+                for ((part, positions), skip) in strip.sheets.iter().zip(skip) {
+                    if skip {
+                        continue;
+                    }
+                    change.removed_shared_refs += strip_cells(change.doc(&mut self.pkg, part)?, positions)?;
                 }
-                change.removed_shared_refs += strip_cells(change.doc(&mut self.pkg, part)?, positions)?;
             }
         }
-        // C3: Deferred sets nothing at write (the strip records join in J2).
+        // C3: Deferred sets nothing at write (the record carries the flag).
         if self.policy != CalcPolicy::Deferred && !self.calc.manual && !self.calc.full_calc_on_load {
             let wb_part = self.workbook_part.clone();
             set_full_calc_on_load(change.doc(&mut self.pkg, &wb_part)?)?;
         }
-        Ok(())
+        Ok(Invalidated { strips, needs_full_calc: true })
     }
 
     /// Updates the optional count in the same plan as the sheet changes.
@@ -703,6 +771,7 @@ impl Workbook {
     }
 
     fn add_sheet_part(&mut self, name: &str, position: usize, id: Option<u32>, chart: Option<&Chart>) -> Result<()> {
+        self.structural_calc = None;
         self.sheet_structure_guard("add_sheet")?;
         self.check_new_name(name, None)?;
         if position > self.sheets.len() {
@@ -712,7 +781,7 @@ impl Workbook {
         let mut change = Change::default();
         let chart = chart.map(|chart| ChartSheet::prepare(self, chart)).transpose()?;
         let seeds = self.three_d_and_sheet_callers();
-        self.invalidate(&mut change, &seeds, Vec::new(), &[])?;
+        let inv = self.invalidate(&mut change, &seeds, Vec::new(), &[])?;
         // ids
         let reserved = self.reserved_sheet_ids()?;
         let sheet_id = match id {
@@ -775,12 +844,15 @@ impl Workbook {
         self.stage_app_xml(&mut change, &before, &after, None, None)?;
         if kind == SheetKind::Chartsheet {
             change.stage(&self.pkg, &mut plan)?;
-            return self.apply_registry_edit(plan, |wb| {
+            self.apply_registry_edit(plan, |wb| {
                 wb.fault_point(crate::workbook::ApplyStep::StructuralRebuild)?;
                 wb.rebuild()
-            });
+            })?;
+        } else {
+            self.finish(plan, change)?;
         }
-        self.finish(plan, change).map(drop)
+        self.record_structural(inv, false, 0);
+        Ok(())
     }
 
     fn reserved_sheet_ids(&mut self) -> Result<HashSet<u32>> {
@@ -860,6 +932,7 @@ impl Workbook {
     /// `docProps/app.xml` is kept consistent when its shape is recognized
     /// (ADR-0009 §11); otherwise it is left byte-identical.
     pub fn move_sheet(&mut self, from: usize, to: usize) -> Result<()> {
+        self.structural_calc = None;
         self.sheet_structure_guard("move_sheet")?;
         let n = self.sheets.len();
         if from >= n || to >= n {
@@ -879,7 +952,7 @@ impl Workbook {
         self.check_three_d_order(&newpos)?;
         let mut change = Change::default();
         let seeds = self.three_d_and_sheet_callers();
-        self.invalidate(&mut change, &seeds, Vec::new(), &[])?;
+        let inv = self.invalidate(&mut change, &seeds, Vec::new(), &[])?;
         let wb_part = self.workbook_part.clone();
         let visible: Vec<bool> = perm.iter().map(|&o| self.sheets[o].visible).collect();
         {
@@ -901,7 +974,9 @@ impl Workbook {
         let before = self.listed()?;
         let after: Vec<Listed> = perm.iter().map(|&o| before[o].clone()).collect();
         self.stage_app_xml(&mut change, &before, &after, None, None)?;
-        self.commit(change, |_, _| Ok(())).map(drop)
+        self.commit(change, |_, _| Ok(()))?;
+        self.record_structural(inv, false, 0);
+        Ok(())
     }
 
     /// Refuses a permutation that reverses any 3-D reference.
@@ -1075,6 +1150,7 @@ impl Workbook {
     /// `docProps/app.xml` is kept consistent when its shape is recognized
     /// (ADR-0009 §11); otherwise it is left byte-identical.
     pub fn rename_sheet(&mut self, sheet: &str, new_name: &str) -> Result<Vec<RewrittenLocation>> {
+        self.structural_calc = None;
         self.sheet_structure_guard("rename_sheet")?;
         let i = self.sheet_pos(sheet)?;
         let old = self.sheets[i].name.clone();
@@ -1096,7 +1172,7 @@ impl Workbook {
         let seeds = self.formulas_where(&|t| {
             lex(t).is_ok_and(|toks| toks.iter().any(|k| matches!(&k.kind, TokKind::Func(f) if f == "CELL" || f == "INFO")))
         });
-        self.invalidate(&mut change, &seeds, Vec::new(), &[])?;
+        let inv = self.invalidate(&mut change, &seeds, Vec::new(), &[])?;
         let wb_part = self.workbook_part.clone();
         {
             let doc = change.doc(&mut self.pkg, &wb_part)?;
@@ -1130,12 +1206,14 @@ impl Workbook {
                 after: after.clone(),
             });
         }
-        self.commit(change, |plan, pkg| {
+        let out = self.commit(change, |plan, pkg| {
             for (src, id, _, after) in &targets {
                 plan.set_relationship_target(pkg, src.as_deref(), id, after)?;
             }
             Ok(())
-        })
+        })?;
+        self.record_structural(inv, false, 0);
+        Ok(out)
     }
 
     /// `(source, Id, old target, new target)` of every internal `#Sheet!…`
@@ -1547,6 +1625,7 @@ impl Workbook {
     }
 
     fn delete(&mut self, sheet: &str, strict: bool, allow_empty: bool) -> Result<Vec<RewrittenLocation>> {
+        self.structural_calc = None;
         self.sheet_structure_guard("delete_sheet")?;
         let d = self.sheet_pos(sheet)?;
         let entry = self.sheets[d].clone();
@@ -1588,6 +1667,9 @@ impl Workbook {
         if entry.kind == SheetKind::Worksheet && set.iter().any(|p| same_name(p, &part)) {
             change.removed_shared_refs = crate::registry::scan_sheet(&self.pkg.read_part(&part)?)?.shared as i64;
         }
+        // the `t="s"` cells the delete takes with the sheet (the strips of
+        // `invalidate` add to the field under the strip policy only)
+        let sst_removed = change.removed_shared_refs;
         let ename = entry.name.clone();
         let mentions = move |t: &str| names::mentions_prefix(t, &ename);
         self.rewrite_everywhere(&mut change, &edit, &mentions, &[d], &skip)?;
@@ -1605,7 +1687,7 @@ impl Workbook {
         let whole = Rect { sheet: d, r1: 0, c1: 0, r2: MAX_ROWS - 1, c2: MAX_COLS - 1 };
         let mut seeds = self.three_d_and_sheet_callers();
         seeds.retain(|f| self.census.get(*f).is_some_and(|c| c.sheet != d));
-        self.invalidate(&mut change, &seeds, vec![whole], &[d])?;
+        let inv = self.invalidate(&mut change, &seeds, vec![whole], &[d])?;
         // workbook.xml
         let wb_part = self.workbook_part.clone();
         let d32 = d as u32;
@@ -1644,6 +1726,7 @@ impl Workbook {
         })?;
         self.removed_sheet_ids.push(sheet_id);
         self.forget_removed_tables(&set, removed_table_max);
+        self.record_structural(inv, true, sst_removed);
         Ok(out)
     }
 

@@ -524,12 +524,22 @@ impl Pair {
     pub(crate) fn step_structural(&mut self, op: StructOp) -> Result<(), Error> {
         let before_bytes = self.seq.to_bytes().unwrap();
         let before = Doc::of_model(&before_bytes, &self.model);
+        let _ = self.seq.take_structural_calc();
         let rs = op.apply_seq(&mut self.seq);
         match &rs {
             Ok(()) => {
+                let calc = self.seq.take_structural_calc().expect("an accepted op records");
+                // the record is in coordinates before the op: ids by the old vectors
+                let strips = calc.strips.iter().map(|&c| self.model.id_of(c)).collect();
                 self.model.apply(&op);
                 let after = Doc::of_model(&self.seq.to_bytes().unwrap(), &self.model);
-                self.seq_rec.note_structural(&before, &after);
+                self.seq_rec.note_structural(
+                    &before,
+                    &after,
+                    strips,
+                    calc.removes_calc_chain,
+                    calc.needs_full_calc,
+                );
                 self.struct_log.push((self.applied.len(), op));
             }
             // Err => byte-identical
@@ -565,10 +575,18 @@ impl Pair {
         // dependent's Base cache
         rec.style_targets = self.net_style.clone();
         rec.structural_ops = !self.struct_log.is_empty();
+        // The sequential op's record lists the cells holding a cache when it
+        // ran; one an earlier write already stripped is missing (round 1, M2:
+        // write A1, revert, insert a row: `OFFSET(A1,2,0)` moves, its Base
+        // `<v>` is stale, and the Journal nets A1 back and may keep it). The
+        // probe starts from the Base, so it adds those cells.
         rec.structural_strips = self.seq_rec.structural_strips.clone();
         rec.structural_calc_chain = self.seq_rec.structural_calc_chain;
         rec.structural_full_calc = self.seq_rec.structural_full_calc;
         (rec.probe_strips, rec.probe_refused) = self.probe();
+        if !rec.probe_refused {
+            rec.structural_strips.extend(rec.probe_strips.iter().copied());
+        }
         if rec.structural_ops {
             PROBE_CASES.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
             if rec.probe_refused {

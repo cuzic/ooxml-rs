@@ -218,6 +218,9 @@ pub struct Workbook {
     /// the refusals the strip can raise match `StripDependentCaches`. Only
     /// the Journal's shadow sets it; the public policy is unchanged.
     pub(crate) validate_strips: bool,
+    /// The record of the last successful structural op (ADR-0024 C3c),
+    /// taken by [`Workbook::take_structural_calc`].
+    pub(crate) structural_calc: Option<crate::sheet_ops::StructuralCalc>,
     /// Cell writes leave `dimension` alone (ADR-0024 C5): the Journal grows it
     /// once at save ([`Workbook::grow_dimension`]). A malformed `dimension/@ref`
     /// is still refused, so the shadow refuses when the sequential workbook
@@ -266,6 +269,7 @@ impl Workbook {
             calc_chain: self.calc_chain.clone(),
             policy: self.policy,
             validate_strips: self.validate_strips,
+            structural_calc: self.structural_calc.clone(),
             freeze_dimension: self.freeze_dimension,
             poisoned: self.poisoned.clone(),
             registries: self.registries.clone(),
@@ -397,6 +401,7 @@ impl Workbook {
             calc_chain: l.calc_chain,
             policy: CalcPolicy::default(),
             validate_strips: false,
+            structural_calc: None,
             freeze_dimension: false,
             poisoned: None,
             registries: Default::default(),

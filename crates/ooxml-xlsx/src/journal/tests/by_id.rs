@@ -265,7 +265,43 @@ fn the_journal_side_record_carries_the_sequential_structural_record() {
     let stale = with_stale_cache(&out);
     let e = check_side_in(&p.base, &stale, &rec, &p.model).expect_err("stale cache");
     assert!(e.contains("structural op strips it"), "{e}");
-    let (total_before, _) = (super::PROBE_CASES.load(std::sync::atomic::Ordering::Relaxed), 0);
+    let (total_before, _) = (
+        super::PROBE_CASES.load(std::sync::atomic::Ordering::Relaxed),
+        0,
+    );
     assert!(total_before >= 1);
     super::probe_report();
+}
+
+#[test]
+fn a_cell_stripped_earlier_is_still_in_the_journal_records_structural_set() {
+    // round 1, M2: write A1, revert it, then insert a row. The writes strip
+    // the dependents' caches, so the sequential op's own record
+    // (`take_structural_calc`: cells holding a cache when the op ran) lacks
+    // `B5 = OFFSET(A1,2,0)`, which moved and changed value; the Journal nets
+    // A1 back to its Base and may keep B5's Base `<v>`. The probe starts from
+    // the Base, so the Journal side's structural set (the record plus the
+    // probe) has it, and a kept Base `<v>` there fails.
+    let mut p = Pair::new(&position_workbook_flat());
+    p.step(num("A1", 7.0)).unwrap();
+    p.step(num("A1", 1.0)).unwrap();
+    p.step_structural(op(0, Axis::Row, true, 1, 1)).unwrap();
+    assert!(!p.seq_rec.structural_strips.contains(&id("B5")));
+    let j = Journal::open(p.base.clone()).unwrap();
+    let rec = p.journal_side_record(&j);
+    assert!(
+        rec.structural_strips.contains(&id("B5")),
+        "{:?}",
+        rec.structural_strips
+    );
+    // a Journal output that kept B5's Base cache (3), moved to B6, fails
+    let out = p.seq.to_bytes().unwrap();
+    let stale = rezip_replace(
+        &out,
+        SHEET1,
+        r#"<c r="B6"><f>OFFSET(A1,2,0)</f></c>"#,
+        r#"<c r="B6"><f>OFFSET(A1,2,0)</f><v>3</v></c>"#,
+    );
+    let e = check_side_in(&p.base, &stale, &rec, &p.model).expect_err("stale OFFSET cache");
+    assert!(e.contains("B5") || e.contains("structural"), "{e}");
 }

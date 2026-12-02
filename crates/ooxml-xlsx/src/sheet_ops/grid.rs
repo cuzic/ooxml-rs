@@ -5,7 +5,7 @@ use std::collections::{BTreeMap, HashMap, HashSet};
 use ooxml_core::{ElementSpec, QName, RawItem, RawNode, RegistryPlan, XmlDocument};
 use ooxml_schema::sml;
 
-use super::{Change, NthAt, RewrittenLocation, names_lens, same_name};
+use super::{Change, Invalidated, NthAt, RewrittenLocation, names_lens, same_name};
 use crate::defined_names::raw_defined_names;
 use crate::census::{FKind, SheetKind};
 use crate::edit::strip_cells;
@@ -944,6 +944,7 @@ impl Workbook {
         shift: Shift,
         operation: &'static str,
     ) -> Result<StructuralEditReport> {
+        self.structural_calc = None;
         let band = Band::new(axis, shift)?;
         self.structural_guard()?;
         let part = self.sheets[sheet].part.clone().expect("worksheet part");
@@ -1045,17 +1046,24 @@ impl Workbook {
             index != sheet || band.cell(cell).is_ok_and(|pos| pos.is_some())
         });
         self.check_write_dependents(&deps, &HashSet::new(), None)?;
-        let strip = if self.policy == CalcPolicy::StripDependentCaches {
+        // C3c: the plan runs under Deferred too (validity, so the refusals
+        // equal the sequential ones, and the record); only the strip policy
+        // applies it.
+        let planned = if self.plans_structural_strip() {
             self.plan_strip(&deps, &HashSet::new())?
         } else {
             Default::default()
         };
-        // C3: Deferred sets nothing at write (the strip records join in J2).
+        let record_strips = planned.cells.clone();
+        let needs_full_calc = !deps.formulas.is_empty();
+        let strip = if self.policy == CalcPolicy::StripDependentCaches { planned } else { Default::default() };
+        // C3: Deferred sets nothing at write (the record carries the flags).
         let deferred = self.policy == CalcPolicy::Deferred;
         if !deferred && !self.calc.manual && !self.calc.full_calc_on_load && !deps.formulas.is_empty() {
             crate::edit::set_full_calc_on_load(change.doc(&mut self.pkg, &book)?)?;
         }
-        let delta = -(grid.deleted_strings + strip.shared_refs);
+        let deleted_strings = grid.deleted_strings;
+        let delta = -(deleted_strings + strip.shared_refs);
         if delta != 0 {
             self.shared_strings_active()?;
         }
@@ -1093,6 +1101,11 @@ impl Workbook {
             wb.fault_point(Step::StructuralRebuild)?;
             wb.rebuild()
         })?;
+        self.record_structural(
+            Invalidated { strips: record_strips, needs_full_calc },
+            chain,
+            deleted_strings,
+        );
         Ok(report)
     }
 }
