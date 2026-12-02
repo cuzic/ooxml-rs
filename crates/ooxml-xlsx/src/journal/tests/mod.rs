@@ -171,6 +171,8 @@ pub(crate) struct Pair {
     base_wb: Workbook,
     /// Cells a sensitive style call targeted whose style is not back at the Base's.
     net_style: BTreeSet<Cell>,
+    /// A workbook-layer mutant switched on around the Journal's save only.
+    pub(crate) journal_hook: Option<crate::mutant_hooks::Hook>,
     /// A `SaveMutant` for the Journal that `finish` saves (mutation checks).
     pub(crate) mutant: Option<crate::journal::commit::SaveMutant>,
 }
@@ -368,6 +370,7 @@ impl Pair {
             seq_rec: SideRecord::new(Who::Sequential),
             base_wb: Workbook::from_bytes(base.to_vec()).unwrap(),
             net_style: BTreeSet::new(),
+            journal_hook: None,
             mutant: None,
         }
     }
@@ -559,7 +562,10 @@ impl Pair {
             // write R2 reverted is not a seed, so the Journal may keep the
             // dependent's Base cache
             rec.style_targets = self.net_style.clone();
-            let out = journal_save(&mut j);
+            let out = {
+                let _g = self.journal_hook.map(crate::mutant_hooks::Guard::set);
+                journal_save(&mut j)
+            };
             // (iii): the two outputs have equal projections
             if let Some(d) = first_diff(&a, &project(&out)) {
                 panic!("P(sequential) != P(Journal save) at {d}\nops: {:#?}", self.applied);

@@ -74,6 +74,8 @@ pub enum Kind {
 pub enum Val {
     /// This exact text.
     Is(&'static str),
+    /// Text that starts with this.
+    StartsWith(&'static str),
     /// The edited sheet's position in `<sheets>` (a `localSheetId`).
     ThisSheet,
 }
@@ -131,6 +133,7 @@ fn selected<'n>(root: &'n RawNode, r: &Allowed, this_sheet: Option<&str>) -> Vec
                 let got = n.attr(ooxml_core::QName::new("", a));
                 match v {
                     Val::Is(t) => got == Some(*t),
+                    Val::StartsWith(t) => got.is_some_and(|g| g.starts_with(*t)),
                     Val::ThisSheet => got.is_some() && got == this_sheet,
                 }
             })
@@ -536,7 +539,7 @@ pub fn check(input: &[u8], output: &[u8], sheet_part: &str, rows: &[Allowed], ce
         let rels_created = rels_may_appear && !names_in.iter().any(|x| x.eq_ignore_ascii_case(&rels_part));
         let calc_side_effect = calc_removal && (n == "[Content_Types].xml" || n == "xl/_rels/workbook.xml.rels");
         let ct_side_effect = rels_created && n == "[Content_Types].xml";
-        if (calc_side_effect || ct_side_effect) && rows_here.is_empty() {
+        if calc_side_effect || ct_side_effect {
             let rels_name = format!("/{rels_part}").to_ascii_lowercase();
             let strip = |s: &str| {
                 s.split('<')
@@ -546,9 +549,13 @@ pub fn check(input: &[u8], output: &[u8], sheet_part: &str, rows: &[Allowed], ce
                     .join("<")
             };
             if strip(&drop_indentation(&String::from_utf8_lossy(&a))) != strip(&drop_indentation(&String::from_utf8_lossy(&b))) {
-                return Err(format!("{n}: more than the calcChain or sheet .rels entries changed"));
+                // more than the calcChain / sheet .rels entries: only a row naming this part can allow it
+                if rows_here.is_empty() {
+                    return Err(format!("{n}: more than the calcChain or sheet .rels entries changed"));
+                }
+            } else {
+                continue;
             }
-            continue;
         }
         if rows_here.is_empty() && !(other_cells && n.starts_with("xl/worksheets/")) {
             return Err(format!("part {n} changed, and no row allows it"));

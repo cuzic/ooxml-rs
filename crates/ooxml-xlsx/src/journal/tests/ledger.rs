@@ -4,7 +4,9 @@
 //! the switch on. The table in the ADR's "J1 acceptance" note maps each mutant
 //! to its test; mutants that need J2-J4 machinery are listed there as deferred.
 
+use std::cell::RefCell;
 use std::panic::{AssertUnwindSafe, catch_unwind};
+use std::sync::Once;
 
 use super::allowed::{expected, locality, scan_base};
 use super::commit::{open, run_ops, saved, sheets_dirty, text, parts};
@@ -22,16 +24,42 @@ fn group() -> Vec<u8> {
     group_workbook("A1:H6")
 }
 
-/// `scenario` passes unmutated and fails with `m` on (a panic is a failure).
+thread_local! {
+    /// The file of the last panic on this thread.
+    static LAST_PANIC: RefCell<Option<String>> = const { RefCell::new(None) };
+}
+
+fn install_panic_hook() {
+    static ONCE: Once = Once::new();
+    ONCE.call_once(|| {
+        let prev = std::panic::take_hook();
+        std::panic::set_hook(Box::new(move |info| {
+            LAST_PANIC.with(|l| *l.borrow_mut() = info.location().map(|l| l.file().replace('\\', "/")));
+            prev(info);
+        }));
+    });
+}
+
+/// `f` panics from a test assertion or an oracle (the Journal tests' own files
+/// and the shared p4 judge), not from an internal `debug_assert!` or `assert!`
+/// of the code under test (round 1, M1): an incidental panic is no kill.
+fn caught(f: impl FnOnce()) -> bool {
+    install_panic_hook();
+    LAST_PANIC.with(|l| *l.borrow_mut() = None);
+    let r = catch_unwind(AssertUnwindSafe(f));
+    r.is_err() && LAST_PANIC.with(|l| l.borrow().as_deref().is_some_and(|f| f.contains("journal/tests/") || f.contains("tests/common/")))
+}
+
+/// `scenario` passes unmutated and an oracle fails it with `m` on.
 fn kills_with(name: &str, scenario: impl Fn(Option<M>)) {
+    install_panic_hook();
     let ok = catch_unwind(AssertUnwindSafe(|| scenario(None)));
     assert!(ok.is_ok(), "{name}: the scenario fails unmutated");
 }
 
 fn kills(m: M, scenario: impl Fn(Option<M>)) {
     kills_with(&format!("{m:?}"), &scenario);
-    let r = catch_unwind(AssertUnwindSafe(|| scenario(Some(m))));
-    assert!(r.is_err(), "{m:?} survives");
+    assert!(caught(|| scenario(Some(m))), "{m:?} survives (or only an internal assertion fired)");
 }
 
 /// Oracle 1 (with the save) over `ops`: the sequential side and the Journal
@@ -51,12 +79,15 @@ fn oracle1(base: &[u8], ops: &[OpInput]) -> impl Fn(Option<M>) {
 
 /// A hook mutant (outside the Journal) with `scenario`.
 fn kills_hook(h: Hook, scenario: impl Fn()) {
+    install_panic_hook();
     assert!(catch_unwind(AssertUnwindSafe(&scenario)).is_ok(), "{h:?}: the scenario fails unmutated");
-    let r = catch_unwind(AssertUnwindSafe(|| {
-        let _g = Guard::set(h);
-        scenario();
-    }));
-    assert!(r.is_err(), "{h:?} survives");
+    assert!(
+        caught(|| {
+            let _g = Guard::set(h);
+            scenario();
+        }),
+        "{h:?} survives (or only an internal assertion fired)"
+    );
 }
 
 fn italic_c1() -> OpInput {
@@ -194,12 +225,19 @@ fn mutant_r3_missing_is_content_is_killed() {
     kills(M::R3MissingIsContent, oracle1(&match_workbook(), &[cell(1, "A7", CellCall::Font(bold()))]));
 }
 
-/// `adr_r3_formula_only`: the strip test without array result cells.
+/// `adr_r3_formula_only`: the strip test without array result cells. Only the
+/// Journal's save runs with the hook (the sequential reference is the
+/// unmutated rule), so the Journal side's cache predicate is what kills it.
 #[test]
 fn mutant_r3_formula_only_is_killed() {
-    kills_hook(Hook::FormulaOnly, || {
-        oracle1(&group(), &[num("A2", 99.0)])(None);
-    });
+    let run = |hook: Option<Hook>| {
+        let mut p = Pair::new(&group());
+        p.journal_hook = hook;
+        let _ = p.step(num("A2", 99.0));
+        p.finish();
+    };
+    run(None);
+    assert!(caught(|| run(Some(Hook::FormulaOnly))), "FormulaOnly survives");
 }
 
 // ---- §7.1 R4 and C7 ----
@@ -272,12 +310,11 @@ fn generated_kills(m: M, n: u32) -> u32 {
     let mut killed = 0;
     for _ in 0..n {
         let case = super::oracle1::case_s().new_tree(&mut runner).unwrap().current();
-        let r = catch_unwind(AssertUnwindSafe(|| {
+        killed += u32::from(caught(|| {
             let mut tally = super::oracle1::Tally::default();
             tally.mutant = Some(m);
             super::oracle1::drive(&case, &mut tally, &mut super::oracle1::FaultQueue::new()).finish();
         }));
-        killed += u32::from(r.is_err());
     }
     killed
 }
@@ -289,4 +326,20 @@ fn the_generated_cases_catch_r3_seed_mutants_and_never_r1_group() {
     assert!(generated_kills(M::R3SeedRaw, 150) > 0, "R3SeedRaw");
     assert!(generated_kills(M::R3HandoffSeeded, 150) > 0, "R3HandoffSeeded");
     assert_eq!(generated_kills(M::R1SkipGroup, 150), 0, "R1SkipGroup became observable");
+}
+
+// ---- follow-up (b): a recovery that drops the last op ----
+
+/// Oracle 1 saves the Journal that went through a recovery: a replay that drops
+/// the last logged op leaves a shadow that differs from the sequential side.
+#[test]
+fn mutant_recovery_drops_the_last_op_is_killed() {
+    kills(M::RecoveryDropsLastOp, |m| {
+        let mut p = Pair::new(&oracle());
+        p.j.mutant = m;
+        p.step(num("A1", 5.0)).unwrap();
+        p.step(num("A2", 9.0)).unwrap();
+        p.j.rebuild().unwrap();
+        p.finish_live();
+    });
 }

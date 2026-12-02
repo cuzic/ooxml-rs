@@ -702,9 +702,9 @@ moved revision 7's §4.2 `start`, §4.4, §7, §7.1, §7.2 and the Commit-time p
   and fixed in J1g* (each has a regression test, a hand mutant where code
   changed): oracle 11's variant 4 ran noise on a shared member after F had
   written it (generator, fixed); variant 4's F and L can refuse differently
-  because a sequential API refuses by group storage (`merge_clearing` over a
-  split group), so such a case is counted and skipped, not judged (a known
-  difference); a barrier op that wrote a shared group's master (a hyperlink's
+  because a sequential API refuses by group storage (`SharedFormulaMaster` for
+  `merge_clearing` over a split group), so only a difference in that kind is counted and
+  skipped, any other refusal difference fails (a known difference); a barrier op that wrote a shared group's master (a hyperlink's
   text over a hand-off master, `merge_clearing`, `add_table`) did not snapshot
   the new master, which was then rewritten outside the changed set (oracle 4
   caught it): `Journal::barrier_targets` now adds every member of a targeted
@@ -718,10 +718,12 @@ moved revision 7's §4.2 `start`, §4.4, §7, §7.1, §7.2 and the Commit-time p
   again: the Journal keeps `C1`'s Base cache, which is right); the sequential side
   stripped at the first call, an allowed direction. Seed `4d9f914f…` is the
   regression test `a_reverted_style_write_is_not_a_style_seed`. (d) *Oracle 4* now judges the part-writing barrier ops: from the op list it
-  allows the parts they add, change and remove by name prefix (`xl/comments`,
-  `xl/drawings/`, `xl/media/`, `xl/tables/`, `xl/threadedComments/`,
-  `xl/persons/`; their bytes are P's business), their `[Content_Types].xml`,
-  sheet and workbook relationship entries, and the sheet elements that point
+  allows, per kind of op, the parts it adds, changes and removes by name (notes:
+  `xl/comments*`, `xl/drawings/vmlDrawing*`; images: `xl/media/`,
+  `xl/drawings/drawing*`; tables: `xl/tables/`; threads: `xl/threadedComments/`,
+  `xl/persons/`; their bytes are P's business), the `[Content_Types].xml` overrides and
+  defaults by `PartName` and `Extension`, the sheet relationships (and, for a thread, the
+  workbook's person relationship) by `Type`, and the sheet elements that point
   at them (`legacyDrawing`, `drawing`, `tableParts`, the sparkline `extLst/ext`),
   and the cells `add_table` writes; oracle 11's F draws them (a threaded-comment
   fixture included). (e) *View and save:* a generated check (oracle 1's
@@ -733,7 +735,9 @@ moved revision 7's §4.2 `start`, §4.4, §7, §7.1, §7.2 and the Commit-time p
   reopen is the whole excess over the 2x target (the spike's 4.64x was lower
   than this build's); C6 removes it. (g) *Mutant ledger* (every switch is a
   `#[cfg(test)]` field of `Journal` or a thread-local hook in
-  `mutant_hooks.rs`; `tests/ledger.rs`):
+  `mutant_hooks.rs`; `tests/ledger.rs`). A kill counts only when an oracle or a test assertion
+  fails (a panic whose location is in the Journal tests or the p4 judge), not an internal
+  `debug_assert!` of the code under test (round 1, M1):
 
   | # | Mutant (ADR source) | Switch | Caught by |
   | --- | --- | --- | --- |
@@ -743,22 +747,23 @@ moved revision 7's §4.2 `start`, §4.4, §7, §7.1, §7.2 and the Commit-time p
   | 4 | R1 skipping part of a `write_cells` (round 9 m5) | `R1AnyCell` | `ledger::mutant_r1_any_cell_is_killed` |
   | 5 | R1 (a) dropped: no-op on a missing cell whose `xf` equals the default (round 5 M1) | `R1MissingAsNoop` | `ledger::mutant_r1_missing_as_noop_is_killed` |
   | 6 | `dimension` grown by a skipped cell (§4.4 / C5) | `SkipGrowsDimension` | `ledger::mutant_skip_grows_dimension_is_killed` (oracle 1 dimension predicate) |
-  | 7 | `dimension` grown by a restored cell (C5) | `DimensionByTracked` | `commit::mutant_dimension_by_restored_cell_is_killed`, `saved::mutant_dimension_by_tracked_is_killed_by_the_dimension_predicate`, `history::mutant_dimension_by_restored_cell_is_killed`, `view::mutant_dimension_grown_by_a_restored_cell_is_killed` (and the View's generated check) |
+  | 7 | `dimension` grown by a restored cell (C5) | `DimensionByTracked` (also "dimension grown by the shadow's writes", C5: every cell the shadow wrote is tracked, so the mutant is the same code) | `commit::mutant_dimension_by_restored_cell_is_killed`, `saved::mutant_dimension_by_tracked_is_killed_by_the_dimension_predicate`, `history::mutant_dimension_by_restored_cell_is_killed`, `view::mutant_dimension_grown_by_a_restored_cell_is_killed` (and the View's generated check) |
   | 8 | R2 removed | `NoR2` | `history::mutant_r2_removed_is_killed` (oracle 11) |
   | 9 | `restore_cell` keeps the dirty flags (C2) | `Hook::KeepDirty` | `ledger::mutant_restore_keeps_dirty_flags_is_killed` |
   | 10 | `restore_cell` does not put back the derived state (round 8 M2) | `Hook::NoDerived` | `ledger::mutant_restore_without_derived_state_is_killed` (oracle 1's `has_cache` fixed case) |
   | 11 | R3 removed | `NoR3` | `commit::mutant_no_r3_is_killed`, `saved::mutant_no_r3_is_killed_by_the_cache_predicate` |
-  | 12 | R3 subtracting the whole changed set (round 7 B1) | `R3SubtractChanged` | `ledger::mutant_r3_subtract_changed_set_is_killed` (`A1` 5, `set_font(C1)`: the full cache predicate) |
+  | 12 | R3 subtracting the whole changed set (round 7 B1) | `R3SubtractChanged` | `ledger::mutant_r3_subtract_changed_set_is_killed` (`A1` 5, `set_font(C1)`: the style-only changed `C1` is a seed and an excluded written, cached cell, as revision 8 did; the full cache predicate fails `[cache/deps] C1 keeps a <v> but A1 changed`; no internal assertion is involved) |
   | 13 | R3 subtracting a hand-off's new master (round 9 M2) | `R3HandoffSeeded` | `ledger::mutant_r3_hand_off_new_master_seeded_is_killed` (strip subset); 17 of 1,500 generated cases |
   | 14 | R3 seeded by raw equality (`adr_r3_seed_raw`) | `R3SeedRaw` | `ledger::mutant_r3_seed_raw_is_killed` (`fullCalcOnLoad` predicate); 25 of 1,500 generated cases |
   | 15 | A cell a style patch created counts as content (`adr_missing_is_content`) | `R3MissingIsContent` | `ledger::mutant_r3_missing_is_content_is_killed` (strip subset, `set_font` on missing `B!A7`) |
-  | 16 | R3's strip test without array result cells (`adr_r3_formula_only`) | `Hook::FormulaOnly` | `ledger::mutant_r3_formula_only_is_killed` (`G2:G3`) |
+  | 16 | R3's strip test without array result cells (`adr_r3_formula_only`) | `Hook::FormulaOnly` | `ledger::mutant_r3_formula_only_is_killed` (`G2:G3`; the hook is on only around the Journal's save, so the Journal side's cache predicate kills it) |
   | 17 | "Subtract the content-changed cells" (`mutant_r3_subtract_content`) | none | **Equivalent** (ADR §9 item 9): J1's `written` already is the content-changed set, so there is nothing to mutate |
   | 18 | R4 removed | `NoR4` | `commit::mutant_no_r4_is_killed`, `saved::mutant_no_r4_is_killed_by_the_unreferenced_session_item_predicate`, `history::mutant_r4_removed_is_killed` |
   | 19 | C4 leaves a reverted registry part dirty (round 9 m1) | `Hook::NoSstReset` | `ledger::mutant_c4_keeps_a_reverted_sst_dirty_is_killed` |
   | 20 | C7 off | `NoC7` | `commit::mutant_no_c7_is_killed`, `history::mutant_c7_off_is_killed` |
   | 21 | C7 keeps `s="0"` on a created cell (`mutant_c7_created_keeps_s0`) | `Hook::C7KeepsS0` | `ledger::mutant_c7_created_keeps_s0_is_killed` |
   | 22 | Snapshots for the op's own cell only (round 7 M2) | `OwnCellSnapshots` | `ledger::mutant_snapshots_for_the_ops_own_cell_only_is_killed` (oracle 4 on the hand-off) |
+  | 22b | A recovery (replay) that drops the last logged op (follow-up (b)) | `RecoveryDropsLastOp` | `ledger::mutant_recovery_drops_the_last_op_is_killed` (`P differs` after a rebuild) |
   | 23 | Stale mark set after step 2 (round 7 m4) | `StaleAfterStep2` | `commit::mutant_stale_mark_after_step_2_is_killed` (oracle 3) |
   | 24 | Output published before serialization succeeds | `PublishEarly` | `commit::mutant_publish_before_serialization_is_killed` |
   | 25 | No `rebase_after_save` (round 7 M1; under (A′): no reopen) | `NoReopen` | `commit::mutant_no_reopen_is_killed` (oracle 12 white-box: the shadow is a fresh open of the output); the byte-level cases M1/M4 hold with the mutant too and need C6 to bite |

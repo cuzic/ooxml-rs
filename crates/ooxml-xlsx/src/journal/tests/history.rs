@@ -560,7 +560,27 @@ fn plan(case: &Case, scan: &BaseScan) -> Plan {
 
 // ---- driving ----
 
-type Refusal = Option<Discriminant<Error>>;
+/// Refusals that depend on how a shared or array group is stored (variant 4 only).
+const GROUP_STORAGE_REFUSALS: &[&str] = &["SharedFormulaMaster"];
+
+/// F and L differ only in refusals that depend on group storage.
+fn group_storage_difference(f: &[Refusal], l: &[Refusal]) -> bool {
+    f.len() == l.len()
+        && f.iter().zip(l).all(|(a, b)| {
+            a == b || [a, b].iter().filter_map(|r| r.as_ref()).all(|(_, n)| GROUP_STORAGE_REFUSALS.contains(&n.as_str()))
+        })
+}
+
+#[test]
+fn only_group_storage_refusal_differences_are_skipped() {
+    let r = |n: &str| Some((discriminant(&Error::NoSuchNote), n.to_owned()));
+    assert!(group_storage_difference(&[None], &[r("SharedFormulaMaster")]));
+    assert!(!group_storage_difference(&[None], &[r("MergedCell")]), "another refusal must fail");
+    assert!(!group_storage_difference(&[r("MergedCell")], &[r("SharedFormulaMaster")]));
+}
+
+/// A refusal: its kind and the variant's name.
+type Refusal = Option<(Discriminant<Error>, String)>;
 
 struct Out {
     bytes: Vec<u8>,
@@ -581,7 +601,7 @@ fn drive(base: &[u8], items: &[It], with_noise: bool, strict: bool, m: Option<Sa
             It::F(i, op) => {
                 let r = match j.append(Api::Native, op.clone()) {
                     Ok(_) => None,
-                    Err(JournalError::Op(e)) => Some(discriminant(&e)),
+                    Err(JournalError::Op(e)) => Some((discriminant(&e), format!("{e:?}").split(|c: char| !c.is_alphanumeric()).next().unwrap_or_default().to_owned())),
                     Err(e) => return Err(format!("F op {i} {op:?}: {e:?}")),
                 };
                 f_results.push(r);
@@ -654,12 +674,11 @@ fn run_plan(p: &Plan, m: Option<SaveMutant>) -> Result<Stats, String> {
     let fo = drive(&p.base, &p.items, false, strict, m)?;
     let lo = drive(&p.base, &p.items, true, strict, m)?;
     if fo.f_results != lo.f_results {
-        if !strict {
-            // Variant 4 writes shared and array members, whose group storage
-            // then differs between F and L (a split group): a sequential API
-            // refuses by that storage, so a refusal may differ (merge_clearing
-            // over a split group's cell, found by the 20,000-case run). The two
-            // histories are not comparable; the case is counted, not judged.
+        // Variant 4 writes shared and array members, whose group storage then
+        // differs between F and L (a split group): a sequential API refuses by
+        // that storage, so a *group-storage* refusal may differ (found by the
+        // 20,000-case run). Any other difference is a failure (round 1, m2).
+        if !strict && group_storage_difference(&fo.f_results, &lo.f_results) {
             return Ok(Stats { skipped: 1, ..Stats::default() });
         }
         return Err(format!("F's refusals differ: {:?} vs {:?}", fo.f_results, lo.f_results));
@@ -1066,20 +1085,31 @@ fn locality_accepts_the_part_writing_ops() {
     );
     one("table added and removed", o.clone(), vec![table("E1:F4", |t| t), on(0, B::RemoveTable("Table1".into()))]);
     one("thread removed", thread_base(), vec![cell_call("B2", B::RemoveCommentThread)]);
-    // a stray part or element is not allowed by the ops that name none of them
-    let (base, out, changed, exp) = journal_output(&o, &[cell_call("C3", note("hi"))]);
-    let stray_part = {
-        let mut z = zip::ZipArchive::new(std::io::Cursor::new(out.clone())).unwrap();
+    // a stray part, relationship or override is not allowed by the ops that name
+    // none of them (round 1, m3)
+    let add_entry = |out: &[u8], name: &str| {
+        let mut z = zip::ZipArchive::new(std::io::Cursor::new(out.to_vec())).unwrap();
         let mut w = zip::ZipWriter::new(std::io::Cursor::new(Vec::new()));
         for i in 0..z.len() {
             let f = z.by_index_raw(i).unwrap();
             w.raw_copy_file(f).unwrap();
         }
-        w.start_file("xl/media/stray.png", zip::write::SimpleFileOptions::default()).unwrap();
+        w.start_file(name, zip::write::SimpleFileOptions::default()).unwrap();
         std::io::Write::write_all(&mut w, b"x").unwrap();
         w.finish().unwrap().into_inner()
     };
-    assert!(locality(&base, &stray_part, &changed, &exp).is_err(), "an image part appeared under a note op");
+    let (base, out, changed, exp) = journal_output(&o, &[cell_call("C3", note("hi"))]);
+    assert!(locality(&base, &add_entry(&out, "xl/media/stray.png"), &changed, &exp).is_err(), "an image part appeared under a note op");
+    let styles_rel = edit_part(&out, "xl/_rels/workbook.xml.rels", r#"Target="styles.xml""#, r#"Target="styles2.xml""#);
+    assert!(locality(&base, &styles_rel, &changed, &exp).is_err(), "the styles relationship changed under a note op");
+    let (base, out, changed, exp) = journal_output(&o, &[image("E2")]);
+    locality(&base, &out, &changed, &exp).expect("the image op's own output");
+    let styles_ct = edit_part(&out, "[Content_Types].xml", r#"PartName="/xl/styles.xml""#, r#"PartName="/xl/styles2.xml""#);
+    assert!(locality(&base, &styles_ct, &changed, &exp).is_err(), "the styles override changed under an image op");
+    let other_sheet = add_entry(&out, "xl/worksheets/_rels/sheet2.xml.rels");
+    assert!(locality(&base, &other_sheet, &changed, &exp).is_err(), "another sheet's rels appeared under an image op");
+    let other_drawing = add_entry(&out, "xl/drawings/other/drawing9.xml");
+    assert!(locality(&base, &other_drawing, &changed, &exp).is_err(), "a stray drawing part appeared");
     let (base, out, changed, exp) = journal_output(&o, &[spark(&[("D1", "Sheet1!A1:C1")])]);
     let no_tail = edit_part(&out, "xl/worksheets/sheet1.xml", "<sheetFormatPr defaultRowHeight=\"15\"/>", "<sheetFormatPr defaultRowHeight=\"16\"/>");
     assert!(locality(&base, &no_tail, &changed, &exp).is_err(), "a stray edit under a sparkline op");

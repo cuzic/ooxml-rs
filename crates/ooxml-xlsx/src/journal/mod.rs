@@ -945,7 +945,11 @@ impl Journal {
         // member, a node the op never names (C1's report lists it as a target
         // for a keyed op). The barrier ops have no plan to report from, so
         // every member of a targeted master's group is a target too: a
-        // superset, the unchanged ones restore to themselves (J1g, found by
+        // superset, the unchanged ones restore to themselves. Unlike a keyed
+        // hand-off (the new master is `named: false` and keeps its own seq),
+        // every member is `named: true`; the seq of a member whose P differs
+        // from the Base's is only read for cached cells, none in J1 (J2 must
+        // revisit this before a call that supplies a cache lands) (J1g, found by
         // oracle 11's 20,000-case run: a hyperlink's text over a hand-off
         // master rewrote a node outside the changed set).
         let mut cells = listed?;

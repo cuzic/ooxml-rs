@@ -98,6 +98,8 @@ pub(crate) enum SaveMutant {
     /// A barrier op's targets without the members of a targeted master's
     /// shared group (the hand-off's new master is then not snapshotted).
     NoHandOffTargets,
+    /// A replay (recovery) that drops the last logged op.
+    RecoveryDropsLastOp,
     /// A restore that leaves the part dirty (`restore_cell` keeps the flags).
     RestoreKeepsDirty,
 }
@@ -144,12 +146,20 @@ impl Journal {
             }
             #[cfg(test)]
             if self.is_mutant(SaveMutant::R3SubtractChanged) && differs && content_seq.is_none() {
-                // B1: the whole changed set is subtracted, a style-only change too
-                out.written.push((sheet, at, style_seq.unwrap_or(0)));
+                // B1 (revision 8): the whole changed set is subtracted from the
+                // strip set, a style-only changed cell too; it is excluded as a
+                // written, cached cell whose last write is later than any input
+                out.seeds.push((sheet, at));
+                out.written.push((sheet, at, u64::MAX));
+                out.cached.push((sheet, at));
             }
         }
+        #[cfg(test)]
+        let mutated = self.is_mutant(SaveMutant::R3SubtractChanged);
+        #[cfg(not(test))]
+        let mutated = false;
         debug_assert!(
-            out.cached.is_empty(),
+            out.cached.is_empty() || mutated,
             "J1 has no call that supplies a cache (Unsupported), so no written cell is cached"
         );
         Ok(out)
