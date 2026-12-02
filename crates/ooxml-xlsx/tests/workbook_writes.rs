@@ -429,3 +429,72 @@ fn explicit_style_refusal_is_atomic_with_temporal_and_string_writes() {
     std::assert_matches!(result, Err(ooxml_xlsx::Error::StyleIndexOutOfRange { .. }));
     assert!(workbook.to_bytes().unwrap() == input);
 }
+
+#[test]
+fn typed_temporal_writes_use_custom_fallbacks_for_redefined_builtins() {
+    const STYLES: &str = "xl/styles.xml";
+    let blank = Workbook::new().unwrap().to_bytes().unwrap();
+    let styles = String::from_utf8(part(&blank, STYLES)).unwrap();
+    assert!(!styles.contains("<numFmts"));
+    let date = ExcelDateTime::from_ymd(2026, 12, 1).unwrap();
+    let time = ExcelDateTime::from_hms(12, 30, 0.0).unwrap();
+    let duration = 25.0 / 24.0;
+    let cases = [
+        (14, "yyyy-mm-dd", CellWrite::DateTime(date, DateKind::Date)),
+        (21, "h:mm:ss", CellWrite::DateTime(time, DateKind::Time)),
+        (22, "m/d/yyyy h:mm", CellWrite::DateTime(date, DateKind::DateTime)),
+        (46, "[h]:mm:ss", CellWrite::Duration(duration)),
+    ];
+
+    for (builtin, code, write) in cases {
+        for preexisting in [false, true] {
+            let existing = if preexisting {
+                format!(r#"<numFmt numFmtId="170" formatCode="{code}"/>"#)
+            } else {
+                String::new()
+            };
+            let count = 1 + usize::from(preexisting);
+            let formats = format!(
+                r#"<numFmts count="{count}"><numFmt numFmtId="{builtin}" formatCode="0.000"/>{existing}</numFmts>"#,
+            );
+            let styles = styles.replacen("<fonts", &format!("{formats}<fonts"), 1);
+            let input = with_part(&blank, STYLES, &styles);
+            let mut book = Workbook::from_bytes(input).unwrap();
+            for address in ["A1", "A2"] {
+                book.write_cells(SheetRef::Index(0), &[(at(address), write)])
+                    .unwrap();
+            }
+            let output = book.to_bytes().unwrap();
+            let styles_doc = ooxml_core::XmlDocument::parse(&part(&output, STYLES)).unwrap();
+            let formats = styles_doc.root().elements()
+                .find(|child| child.name().local() == "numFmts").unwrap();
+            assert_eq!(formats.elements().count(), 2, "built-in {builtin}");
+            let mut book = Workbook::from_bytes(output).unwrap();
+            let mut sheet = book.worksheet().unwrap();
+            let id = if preexisting { 170 } else { 164 };
+            for row in 0..2 {
+                assert_eq!(
+                    sheet.number_format_parts(row, 0).unwrap(),
+                    (Some(id), Some(code.into())),
+                );
+                match write {
+                    CellWrite::DateTime(_, DateKind::Time) => {
+                        // Serial readback supplies the epoch date for a time-only write.
+                        let expected = ExcelDateTime::from_serial(12.5 / 24.0, false);
+                        assert_eq!(sheet.datetime(row, 0).unwrap(), expected);
+                    }
+                    CellWrite::DateTime(expected, _) => {
+                        assert_eq!(sheet.datetime(row, 0).unwrap(), Some(expected));
+                    }
+                    CellWrite::Duration(expected) => {
+                        assert_eq!(
+                            sheet.cell(row, 0).unwrap().unwrap().value().unwrap(),
+                            CellValue::Number(expected),
+                        );
+                    }
+                    _ => unreachable!(),
+                }
+            }
+        }
+    }
+}
