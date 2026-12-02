@@ -1,8 +1,8 @@
 //! Worksheet notes and threaded comments (ADR-0017 §§4–5).
 
 mod notes;
-mod threads;
-mod vml;
+pub(crate) mod threads;
+pub(crate) mod vml;
 mod xml;
 
 pub use notes::{Note, NoteBox, NoteEditAs};

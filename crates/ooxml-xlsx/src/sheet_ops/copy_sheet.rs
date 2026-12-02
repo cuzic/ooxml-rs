@@ -1,0 +1,366 @@
+//! Worksheet copying within a workbook (ADR-0018 §4).
+
+mod identities;
+mod parts;
+mod references;
+
+use std::collections::BTreeMap;
+
+use ooxml_core::{
+    ElementSpec, PartContent, PartNameRequest, QName, RegistryPlan, Target, XmlDocument,
+};
+use ooxml_schema::sml;
+
+use crate::census::SheetKind;
+use crate::formula::precedents::Rect;
+use crate::images::{OFFICE, part_error, walk};
+use crate::{Error, MAX_COLS, MAX_ROWS, Result, SheetRef, StructuralEditReport, Workbook};
+
+use super::{Change, R_NS, REL_CALC_CHAIN, REL_WORKSHEET};
+use identities::Identities;
+use parts::Kind;
+use references::{Patches, References, TableCopy};
+
+struct PartCopy {
+    source: String,
+    name: String,
+    content_type: String,
+    content: PartContent,
+}
+
+impl Workbook {
+    /// Copies a worksheet and its owned parts within this workbook, inserting
+    /// the visible, unselected result at the zero-based workbook position.
+    /// Sheet-qualified cell formulas and internal hyperlinks keep their
+    /// targets. See ADR-0018 §4 for supported contents and cache handling.
+    pub fn copy_sheet(
+        &mut self,
+        source: SheetRef<'_>,
+        new_name: &str,
+        position: usize,
+    ) -> Result<StructuralEditReport> {
+        self.structural_calc = None;
+        self.sheet_structure_guard("copy_sheet")?;
+        self.check_new_name(new_name, None)?;
+        if position > self.sheets.len() {
+            return Err(Error::NoSuchSheet(format!("#{position}")));
+        }
+        let source_index = self.worksheet_ref(source)?.sheet;
+        let source_name = self.sheets[source_index].name.clone();
+        let source_part = self.sheets[source_index]
+            .part
+            .clone()
+            .ok_or_else(|| Error::NoSuchSheet(source_name.clone()))?;
+        let source_part = self
+            .pkg
+            .part_name(&source_part)
+            .ok_or_else(|| Error::NoSuchSheet(source_name.clone()))?
+            .to_owned();
+        let mut shadow = self.fork();
+        #[cfg(feature = "fault-injection")]
+        {
+            shadow.fault = None;
+        }
+        let sheet_id = shadow
+            .reserved_sheet_ids()?
+            .into_iter()
+            .max()
+            .unwrap_or(0)
+            .checked_add(1)
+            .ok_or_else(|| Error::Malformed("sheetId exhausted".into()))?;
+        let graph = parts::collect(&shadow.pkg, &source_part)?;
+        let mut ids = Identities::prepare(&mut shadow, &graph)?;
+        let tables: Vec<TableCopy> = ids.tables.values().cloned().collect();
+        let refs = References {
+            source_name: &source_name,
+            new_name,
+            tables: &tables,
+        };
+        let mut change = Change::default();
+        let mut copies = Vec::new();
+        for (part, kind) in graph {
+            let content_type = shadow
+                .pkg
+                .content_type(&part)
+                .ok_or_else(|| part_error(&part, "part lacks a content type"))?
+                .to_owned();
+            let original = shadow.pkg.read_part(&part)?;
+            let bytes = if matches!(kind, Kind::PrinterSettings | Kind::CustomProperty) {
+                original
+            } else {
+                let doc = XmlDocument::parse_with(&original, &shadow.pkg.parse_options())?;
+                check_relationship_ids(&shadow, &doc, &part)?;
+                let mut patches = Patches::default();
+                ids.apply(&mut shadow, &doc, &part, kind, &mut patches)?;
+                refs.apply(&doc, &part, kind, &mut patches, &mut change.rewritten)?;
+                patches.apply(doc.source()).into_bytes()
+            };
+            let content = if matches!(kind, Kind::PrinterSettings | Kind::CustomProperty) {
+                PartContent::Bytes(bytes)
+            } else {
+                PartContent::Xml(XmlDocument::parse_with(
+                    &bytes,
+                    &shadow.pkg.parse_options(),
+                )?)
+            };
+            let name = if kind == Kind::Worksheet {
+                let PartContent::Xml(doc) = &content else {
+                    unreachable!("worksheet XML")
+                };
+                change.added_shared_refs =
+                    crate::registry::scan_sheet(doc.source().as_bytes())?.shared as i64;
+                format!("{}/sheet{{}}.xml", self.worksheet_dir())
+            } else {
+                numbered(&part)
+            };
+            copies.push(PartCopy {
+                source: part,
+                name,
+                content_type,
+                content,
+            });
+        }
+        let mut preview = RegistryPlan::new(&shadow.pkg);
+        let (_, rid) = stage_copies(&shadow, &mut preview, &source_part, &copies)?;
+        shadow.stage_sheet_insertion(
+            &mut change,
+            new_name,
+            position,
+            sheet_id,
+            SheetKind::Worksheet,
+            &rid,
+        )?;
+        let book = shadow.workbook_part.clone();
+        copy_local_names(
+            &mut change,
+            &mut shadow,
+            &book,
+            source_index,
+            position,
+            &refs,
+        )?;
+
+        // Resolve copied local names and newly resolving references in the
+        // post-insertion workbook. Previewing on a fork keeps ordinary
+        // refusals on the live package byte-identical.
+        for (part, doc) in &change.docs {
+            preview.stage_part(&shadow.pkg, part, doc.clone())?;
+        }
+        for (part, bytes) in &change.bytes {
+            preview.stage_part(&shadow.pkg, part, bytes.clone())?;
+        }
+        // An unresolved reference can cease to be Everything after insertion,
+        // including when a copied local name resolves to a constant.
+        let formerly_everything: Vec<_> = shadow
+            .dependents_of_seeds(&[], Vec::new())
+            .formulas
+            .into_iter()
+            .filter_map(|id| shadow.census.get(id))
+            .map(|cell| (cell.sheet + usize::from(cell.sheet >= position), cell.at))
+            .collect();
+        shadow.pkg.apply(preview)?;
+        shadow.rebuild()?;
+        let chain_changed = shadow
+            .census
+            .alive()
+            .any(|(_, cell)| cell.sheet == position);
+        let mut seeds = shadow.three_d_and_sheet_callers();
+        seeds.extend(
+            formerly_everything
+                .into_iter()
+                .filter_map(|(sheet, at)| shadow.census.at(sheet, at)),
+        );
+        seeds.sort_unstable();
+        seeds.dedup();
+        let sheet_rect = Rect {
+            sheet: position,
+            r1: 0,
+            c1: 0,
+            r2: MAX_ROWS - 1,
+            c2: MAX_COLS - 1,
+        };
+        let invalidated = shadow.invalidate(&mut change, &seeds, vec![sheet_rect], &[])?;
+        self.stage_shared_string_count(&mut change)?;
+
+        let mut plan = RegistryPlan::new(&self.pkg);
+        let (copied, live_rid) = stage_copies(self, &mut plan, &source_part, &copies)?;
+        debug_assert_eq!(live_rid, rid);
+        for rewrite in &mut change.rewritten {
+            if let Some(destination) = copied.get(&rewrite.part) {
+                rewrite.part = destination.clone();
+            }
+        }
+        let removed = change.removed_shared_refs;
+        let change = change.stage(&self.pkg, &mut plan)?;
+        if chain_changed
+            && self.policy != crate::CalcPolicy::Deferred
+            && let Some(part) = &self.calc_chain
+        {
+            plan.remove_parts(&self.pkg, &[part.as_str()], &[REL_CALC_CHAIN])?;
+        }
+        let rewritten = self.finish(plan, change)?;
+        self.comment_guids = shadow.comment_guids;
+        self.comment_guids_scanned = shadow.comment_guids_scanned;
+        self.vml_block_high = ids.vml_block();
+        self.table_names = None;
+        self.record_structural(invalidated, chain_changed, removed);
+        Ok(StructuralEditReport {
+            rewritten,
+            removed: Vec::new(),
+        })
+    }
+}
+
+fn stage_copies(
+    wb: &Workbook,
+    plan: &mut RegistryPlan,
+    worksheet: &str,
+    copies: &[PartCopy],
+) -> Result<(BTreeMap<String, String>, String)> {
+    let mut map = BTreeMap::new();
+    for copy in copies {
+        let name = plan.add_part(
+            &wb.pkg,
+            PartNameRequest::Numbered(copy.name.clone()),
+            &copy.content_type,
+            copy.content.clone(),
+        )?;
+        map.insert(copy.source.clone(), name);
+    }
+    // Relationship IDs are scoped to a source part. The original lexical
+    // ID names map to the same names in the new relationship domains.
+    let targets: Vec<_> = map
+        .iter()
+        .map(|(old, new)| (old.as_str(), new.as_str()))
+        .collect();
+    for (from, to) in &targets {
+        plan.copy_relationships(&wb.pkg, from, to, &targets, &[])?;
+    }
+    let rid = plan.add_relationship(
+        &wb.pkg,
+        Some(&wb.workbook_part),
+        REL_WORKSHEET,
+        Target::Part(map[worksheet].clone()),
+    )?;
+    Ok((map, rid))
+}
+
+fn numbered(part: &str) -> String {
+    let (dir, file) = part
+        .rsplit_once('/')
+        .map_or(("", part), |(dir, file)| (dir, file));
+    let (stem, extension) = file
+        .rsplit_once('.')
+        .map_or((file, ""), |(stem, extension)| (stem, extension));
+    let stem = stem.trim_end_matches(|c: char| c.is_ascii_digit());
+    let stem = if stem.is_empty() { "copy" } else { stem };
+    let prefix = if dir.is_empty() {
+        String::new()
+    } else {
+        format!("{dir}/")
+    };
+    if extension.is_empty() {
+        format!("{prefix}{stem}{{}}")
+    } else {
+        format!("{prefix}{stem}{{}}.{extension}")
+    }
+}
+
+fn check_relationship_ids(wb: &Workbook, doc: &XmlDocument, part: &str) -> Result<()> {
+    let rels = wb.pkg.relationships(part)?;
+    for node in walk(doc.root()) {
+        for attr in node.attrs() {
+            let name = attr.name();
+            if (name.ns() == R_NS || (name.ns() == OFFICE && name.local() == "relid"))
+                && !attr.value().is_empty()
+                && rels.by_id(attr.value()).is_none()
+            {
+                return Err(part_error(
+                    part,
+                    format!("unresolved relationship id {}", attr.value()),
+                ));
+            }
+        }
+    }
+    Ok(())
+}
+
+fn copy_local_names(
+    change: &mut Change,
+    wb: &mut Workbook,
+    part: &str,
+    source: usize,
+    destination: usize,
+    refs: &References<'_>,
+) -> Result<()> {
+    let doc = change.doc(&mut wb.pkg, part)?;
+    let serialized = doc.serialize();
+    let parsed = XmlDocument::parse_with(serialized.as_bytes(), &wb.pkg.parse_options())?;
+    let Some(names) = parsed
+        .root()
+        .elements()
+        .find(|n| n.is(sml::DefinedNames::QNAME))
+    else {
+        return Ok(());
+    };
+    let from = if source >= destination {
+        source + 1
+    } else {
+        source
+    };
+    let mut insert = String::new();
+    for node in names
+        .elements()
+        .filter(|node| node.is(sml::DefinedName::QNAME))
+    {
+        if node
+            .attr(QName::new("", "localSheetId"))
+            .and_then(|s| s.trim().parse::<usize>().ok())
+            != Some(from)
+        {
+            continue;
+        }
+        let before = node.text();
+        let label = format!(
+            "defined name {}",
+            node.attr(QName::new("", "name")).unwrap_or_default()
+        );
+        let mut patches = Patches::default();
+        patches.value(
+            &parsed,
+            node,
+            Some("localSheetId"),
+            &destination.to_string(),
+            part,
+        )?;
+        if let Some(after) = refs.rewrite(part, &before, &label, true)? {
+            patches.value(&parsed, node, None, &after, part)?;
+            change.rewritten.push(super::RewrittenLocation {
+                part: part.to_owned(),
+                location: label,
+                before: before.into_owned(),
+                after,
+            });
+        }
+        let span = node.span().expect("parsed child");
+        for (range, _) in &mut patches.0 {
+            range.start -= span.start;
+            range.end -= span.start;
+        }
+        insert.push_str(&patches.apply(&serialized[span.start..span.end()]));
+    }
+    if !insert.is_empty() {
+        let end = names
+            .span()
+            .and_then(|span| span.close)
+            .expect("nonempty names")
+            .0;
+        let mut patched = serialized;
+        patched.insert_str(end, &insert);
+        change.docs.insert(
+            part.to_owned(),
+            XmlDocument::parse_with(patched.as_bytes(), &wb.pkg.parse_options())?,
+        );
+    }
+    Ok(())
+}

@@ -217,7 +217,7 @@ fn random_bytes(_wb: &Workbook) -> Result<[u8; 16]> {
     Ok(bytes)
 }
 
-pub(super) fn guid(wb: &mut Workbook) -> Result<String> {
+pub(crate) fn guid(wb: &mut Workbook) -> Result<String> {
     if !wb.comment_guids_scanned {
         wb.comment_guids.extend(known_ids(&wb.pkg)?);
         wb.comment_guids_scanned = true;

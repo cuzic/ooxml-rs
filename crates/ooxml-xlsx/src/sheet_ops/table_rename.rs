@@ -723,7 +723,7 @@ impl Scan<'_> {
     }
 }
 
-fn value_span(source: &str, node: &RawNode, attribute: Option<&str>) -> Option<Range<usize>> {
+pub(super) fn value_span(source: &str, node: &RawNode, attribute: Option<&str>) -> Option<Range<usize>> {
     let span = node.span()?;
     if let Some(attribute) = attribute {
         let mut reader = quick_xml::Reader::from_str(&source[span.start..span.open_end]);
