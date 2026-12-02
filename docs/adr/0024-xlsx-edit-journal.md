@@ -840,10 +840,11 @@ moved revision 7's §4.2 `start`, §4.4, §7, §7.1, §7.2 and the Commit-time p
   `NothingWrittenIgnoresStructural`, `Hook::ShiftedRowIsChanged`,
   `NormMutant::NoStructural`, and J2c's `SheetMutant::NoStrips` and
   `DeleteKeepsChain` now at the save; round 7 m2 is not applicable. J2d's
-  `NoR2`-across-epochs kill is narrowed: with a structural op in F the records
-  strip the noise cell's dependents in both runs, so the mutant is no longer visible
-  there (`mutant_r2_removed_is_killed_in_an_epoch` keeps the in-epoch kill on an F
-  without one and states the equivalence). The generator's coverage floors for the
+  `NoR2`-across-epochs kill holds with a structural op on another sheet (oracle 11's
+  generator now draws them): a structural op on the noise cell's own sheet strips
+  its dependents in both runs and hides the mutant there (round 1, m1).
+  `DeadMarkDropsFx` and `C7SkipsCarried` are killed by fixed cases only (J2e records
+  it). The generator's coverage floors for the
   keyed families run on a keyed-only case strategy; the structural generator has its
   own floor test.
 - **J1 acceptance (J1g).** (a) *Runs* (release, `OOXML_J1_CASES=20000`,

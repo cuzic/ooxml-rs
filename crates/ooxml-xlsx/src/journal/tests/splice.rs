@@ -566,6 +566,8 @@ enum G {
     Other(u8),
     Ins(bool, u8, u8),
     Del(bool, u8, u8),
+    /// An insert (`true`) or delete on `Sheet2` (round 1, m1: NoR2 shows across it).
+    OnSheet2(bool, bool, u8, u8),
     Splice(bool, u8, u8, Vec<Vec<(u8, u8)>>),
 }
 
@@ -595,6 +597,15 @@ fn input_of_g(g: &G) -> OpInput {
             sheet: 0,
             kind: OpKind::Structural { axis: axis(*r), kind: StepKind::Delete, at: u32::from(*at % 9), count: u32::from(n % 2 + 1) },
         },
+        G::OnSheet2(r, ins, at, n) => OpInput {
+            sheet: 1,
+            kind: OpKind::Structural {
+                axis: axis(*r),
+                kind: if *ins { StepKind::Insert } else { StepKind::Delete },
+                at: u32::from(*at % 9),
+                count: u32::from(n % 2 + 1),
+            },
+        },
         G::Splice(r, at, d, lines) => splice(
             axis(*r),
             u32::from(*at % 9),
@@ -615,6 +626,7 @@ fn g_s() -> impl Strategy<Value = G> {
         1 => any::<u8>().prop_map(G::Other),
         2 => (any::<bool>(), any::<u8>(), any::<u8>()).prop_map(|(a, b, c)| G::Ins(a, b, c)),
         2 => (any::<bool>(), any::<u8>(), any::<u8>()).prop_map(|(a, b, c)| G::Del(a, b, c)),
+        2 => (any::<bool>(), any::<bool>(), any::<u8>(), any::<u8>()).prop_map(|(a, b, c, d)| G::OnSheet2(a, b, c, d)),
         3 => (any::<bool>(), any::<u8>(), any::<u8>(), prop::collection::vec(prop::collection::vec((any::<u8>(), any::<u8>()), 0..3), 0..3))
             .prop_map(|(a, b, c, d)| G::Splice(a, b, c, d)),
     ]
@@ -943,24 +955,18 @@ fn oracle_11_counts_across_epochs() {
     assert!(counts.blocks_closed > 20 && counts.blocks_spanning > 20, "{counts:?}");
 }
 
-/// A hand mutant of the save (R2 removed) fails oracle 11: the harness sees
-/// noise that was not restored, in an epoch. Since J2b the structural ops of F
-/// record strips, and a structural op strips every formula its ADR names, the
-/// dependents of the noise cell among them, so across a structural op F and the
-/// noisy run hold the same caches and `NoR2` is not visible there (it is not
-/// observable through anything else: the cell's node bytes are the Base's
-/// text either way). The in-epoch kill is on an F without a structural op.
+/// A hand mutant of the save (R2 removed) fails oracle 11 across epochs: the
+/// noise cell on `Sheet1` is changed and written back, a structural op on
+/// another sheet (`Sheet2`) closes the epoch without stripping the noise
+/// cell's dependents, so unmutated F and the noisy run are byte-equal and
+/// `NoR2` differs. (A structural op on `Sheet1` itself strips them in both
+/// runs, which hides the mutant there; round 1, m1.)
 #[test]
-fn mutant_r2_removed_is_killed_in_an_epoch() {
-    let gs = [G::Num(0, 5, 1), G::Num(6, 5, 2)];
+fn mutant_r2_removed_is_killed_across_epochs() {
+    let gs = [G::Num(0, 5, 1), G::OnSheet2(true, true, 5, 0), G::Num(6, 5, 2)];
     for b in [Block { cell: 0, change: 0, a: 0, b: 0 }, Block { cell: 2, change: 1, a: 2, b: 2 }] {
         let mut counts = Counts::default();
         assert!(oracle_11_case(&gs, std::slice::from_ref(&b), &mut counts, None).is_ok(), "{b:?}");
         assert!(oracle_11_case(&gs, std::slice::from_ref(&b), &mut counts, Some(SaveMutant::NoR2)).is_err(), "{b:?} survived NoR2");
     }
-    // with a structural op in F the noise is invisible, mutant or not
-    let gs = [G::Num(0, 5, 1), G::Ins(true, 1, 0), G::Num(6, 5, 2)];
-    let b = Block { cell: 0, change: 0, a: 0, b: 0 };
-    let mut counts = Counts::default();
-    assert!(oracle_11_case(&gs, std::slice::from_ref(&b), &mut counts, Some(SaveMutant::NoR2)).is_ok());
 }
