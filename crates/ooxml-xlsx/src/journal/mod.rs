@@ -152,7 +152,7 @@ pub(crate) struct Journal {
     dead_sheets: Vec<SheetId>,
     /// The `StructuralCalc` of each sheet op in the log, by `seq`, its strips
     /// named by id (`sheets.rs`); J2b applies them at the save.
-    calcs: BTreeMap<u64, sheets::LoggedCalc>,
+    pub(crate) calcs: BTreeMap<u64, sheets::LoggedCalc>,
     /// The id maps at the commit mark; replay rebuilds from them.
     mark_maps: MapMark,
     /// The structural epoch (§4.4): one counter for the workbook, the number

@@ -324,17 +324,21 @@ fn change_value(a: u8) -> CellCall {
 /// write-back of the Base index, a write of the Base value, or a write of
 /// the Base index.
 fn block(c: &NCell, kind: u8, a: u8, base_s: Option<u32>) -> Vec<OpInput> {
+    block_calls(c, kind, a, base_s).into_iter().map(|call| cell(c.sheet, c.a1, call)).collect()
+}
+
+/// The calls of [`block`], without the cell's address.
+fn block_calls(c: &NCell, kind: u8, a: u8, base_s: Option<u32>) -> Vec<CellCall> {
     let idx = CellCall::StyleIndex(base_s.unwrap_or(0));
     if c.missing {
         // a value then back to empty, or a patch then index 0
-        let ops = if kind.is_multiple_of(2) {
+        return if kind.is_multiple_of(2) {
             vec![change_value(a), CellCall::ClearValue]
         } else {
             vec![patch(a, a / 6), idx]
         };
-        return ops.into_iter().map(|call| cell(c.sheet, c.a1, call)).collect();
     }
-    let ops = match (kind % 4, &c.put) {
+    match (kind % 4, &c.put) {
         (0, Some(put)) => {
             let change = change_value(a);
             vec![change, put.clone()]
@@ -342,8 +346,7 @@ fn block(c: &NCell, kind: u8, a: u8, base_s: Option<u32>) -> Vec<OpInput> {
         (2, Some(put)) => vec![put.clone()],
         (3, _) => vec![idx],
         _ => vec![patch(a, a / 6), idx],
-    };
-    ops.into_iter().map(|call| cell(c.sheet, c.a1, call)).collect()
+    }
 }
 
 const RANGES: [&str; 8] = ["E1:F1", "E2:F3", "D7:E8", "A1:A3", "C1:C2", "B2:C3", "G1", "A8:B8"];
@@ -433,6 +436,83 @@ fn barrier_op(kind: u8, r: u8, v: u8) -> (OpInput, Vec<String>) {
 /// One F op: the cells it touches, its items, and a round trip after it.
 type FPlan = (Vec<String>, Vec<It>, Option<(usize, String, u8)>);
 
+/// One F op's plan (the cells it touches, its items, a round trip after it);
+/// `hidden` collects the cells a merge of F hides.
+fn f_plan_of(case: &Case, targets: &[&'static str], i: usize, op: &FOp, hidden: &mut Vec<String>) -> FPlan {
+    match op {
+        FOp::Single { pos, call, rt } => {
+            let a1 = targets[*pos as usize % targets.len()];
+            let c = call_of(call);
+            let mut items = Vec::new();
+            // variant 2: a different value before every full content op (not on
+            // cells F's op is refused on: the write before would be too, or not)
+            if case.variant == 2 && !case.fx.refuses(a1) && !hidden.iter().any(|h| h == a1) && is_full_content(call) {
+                items.push(It::Pre(c1(a1, different(&c))));
+            }
+            items.push(It::F(i, c1(a1, c)));
+            let mut rt_item = None;
+            if case.variant == 3
+                && is_content(call)
+                && let Some(k) = rt
+            {
+                rt_item = Some((0, a1.to_owned(), *k));
+            }
+            (vec![a1.to_owned()], items, rt_item)
+        }
+        FOp::Row(row, kind, v) => {
+            let call = match kind % 3 {
+                0 => RowCall::Height(10.0 + f64::from(*v % 30)),
+                1 => RowCall::Hidden(v % 2 == 0),
+                _ => RowCall::Outline(1 + v % 3),
+            };
+            let op = OpInput { sheet: 0, kind: OpKind::Row { row: u32::from(row % 9), call } };
+            (Vec::new(), vec![It::F(i, op)], None)
+        }
+        FOp::Cols(first, len, kind, v) => {
+            let first = u32::from(first % 6);
+            let last = first + u32::from(len % 3);
+            let call = match kind % 3 {
+                0 => ColCall::Width(8.0 + f64::from(*v % 20)),
+                1 => ColCall::Hidden(v % 2 == 0),
+                _ => ColCall::Outline(1 + v % 3),
+            };
+            let op = OpInput { sheet: 0, kind: OpKind::Cols { first, last, call } };
+            (Vec::new(), vec![It::F(i, op)], None)
+        }
+        FOp::Barrier(kind, r, v) => {
+            let (op, touched) = barrier_op(*kind, *r, *v);
+            if matches!(barrier_kind(*kind), 0 | 1) {
+                // a merge hides every cell of its range but the anchor
+                hidden.extend(touched.iter().skip(1).cloned());
+            }
+            (touched, vec![It::F(i, op)], None)
+        }
+        FOp::Write(cells) => {
+            let mut at_: Vec<&'static str> = Vec::new();
+            let mut list = Vec::new();
+            for (pos, w) in cells {
+                let a1 = targets[*pos as usize % targets.len()];
+                if !at_.contains(&a1) {
+                    at_.push(a1);
+                    list.push((a1, wvalue(w)));
+                }
+            }
+            let mut items = Vec::new();
+            // the same for each full content entry of a batch (a batch with
+            // a cell the API refuses is refused whole: no pre-writes then)
+            if case.variant == 2 && !at_.iter().any(|a| case.fx.refuses(a) || hidden.iter().any(|h| h == a)) {
+                for (a1, w) in &list {
+                    if matches!(w, WriteValue::Number(_) | WriteValue::String(_) | WriteValue::Formula(_)) {
+                        items.push(It::Pre(c1(a1, s("pre"))));
+                    }
+                }
+            }
+            items.push(It::F(i, write_cells(&list)));
+            (at_.iter().map(|a| (*a).to_owned()).collect(), items, None)
+        }
+    }
+}
+
 fn plan(case: &Case, scan: &BaseScan) -> Plan {
     let base = case.fx.bytes();
     let targets = case.fx.targets(case.variant);
@@ -442,78 +522,7 @@ fn plan(case: &Case, scan: &BaseScan) -> Plan {
     // F's ops, and the cells each touches
     let mut f_ops: Vec<FPlan> = Vec::new();
     for (i, op) in case.f.iter().enumerate() {
-        match op {
-            FOp::Single { pos, call, rt } => {
-                let a1 = targets[*pos as usize % targets.len()];
-                let c = call_of(call);
-                let mut items = Vec::new();
-                // variant 2: a different value before every full content op (not on
-                // cells F's op is refused on: the write before would be too, or not)
-                if case.variant == 2 && !case.fx.refuses(a1) && !hidden.iter().any(|h| h == a1) && is_full_content(call) {
-                    items.push(It::Pre(c1(a1, different(&c))));
-                }
-                items.push(It::F(i, c1(a1, c)));
-                let mut rt_item = None;
-                if case.variant == 3
-                    && is_content(call)
-                    && let Some(k) = rt
-                {
-                    rt_item = Some((0, a1.to_owned(), *k));
-                }
-                f_ops.push((vec![a1.to_owned()], items, rt_item));
-            }
-            FOp::Row(row, kind, v) => {
-                let call = match kind % 3 {
-                    0 => RowCall::Height(10.0 + f64::from(*v % 30)),
-                    1 => RowCall::Hidden(v % 2 == 0),
-                    _ => RowCall::Outline(1 + v % 3),
-                };
-                let op = OpInput { sheet: 0, kind: OpKind::Row { row: u32::from(row % 9), call } };
-                f_ops.push((Vec::new(), vec![It::F(i, op)], None));
-            }
-            FOp::Cols(first, len, kind, v) => {
-                let first = u32::from(first % 6);
-                let last = first + u32::from(len % 3);
-                let call = match kind % 3 {
-                    0 => ColCall::Width(8.0 + f64::from(*v % 20)),
-                    1 => ColCall::Hidden(v % 2 == 0),
-                    _ => ColCall::Outline(1 + v % 3),
-                };
-                let op = OpInput { sheet: 0, kind: OpKind::Cols { first, last, call } };
-                f_ops.push((Vec::new(), vec![It::F(i, op)], None));
-            }
-            FOp::Barrier(kind, r, v) => {
-                let (op, touched) = barrier_op(*kind, *r, *v);
-                if matches!(barrier_kind(*kind), 0 | 1) {
-                    // a merge hides every cell of its range but the anchor
-                    hidden.extend(touched.iter().skip(1).cloned());
-                }
-                f_ops.push((touched, vec![It::F(i, op)], None));
-            }
-            FOp::Write(cells) => {
-                let mut at_: Vec<&'static str> = Vec::new();
-                let mut list = Vec::new();
-                for (pos, w) in cells {
-                    let a1 = targets[*pos as usize % targets.len()];
-                    if !at_.contains(&a1) {
-                        at_.push(a1);
-                        list.push((a1, wvalue(w)));
-                    }
-                }
-                let mut items = Vec::new();
-                // the same for each full content entry of a batch (a batch with
-                // a cell the API refuses is refused whole: no pre-writes then)
-                if case.variant == 2 && !at_.iter().any(|a| case.fx.refuses(a) || hidden.iter().any(|h| h == a)) {
-                    for (a1, w) in &list {
-                        if matches!(w, WriteValue::Number(_) | WriteValue::String(_) | WriteValue::Formula(_)) {
-                            items.push(It::Pre(c1(a1, s("pre"))));
-                        }
-                    }
-                }
-                items.push(It::F(i, write_cells(&list)));
-                f_ops.push((at_.iter().map(|a| (*a).to_owned()).collect(), items, None));
-            }
-        }
+        f_ops.push(f_plan_of(case, &targets, i, op, &mut hidden));
     }
     // noise: where each block may go
     let pool: Vec<NCell> = if case.variant == 4 {
@@ -844,6 +853,7 @@ proptest! {
     }
 }
 
+mod across;
 mod twenty_k;
 
 // ---- fixed cases and mutants ----
@@ -1110,6 +1120,15 @@ fn locality_accepts_the_part_writing_ops() {
     assert!(locality(&base, &other_sheet, &changed, &exp).is_err(), "another sheet's rels appeared under an image op");
     let other_drawing = add_entry(&out, "xl/drawings/other/drawing9.xml");
     assert!(locality(&base, &other_drawing, &changed, &exp).is_err(), "a stray drawing part appeared");
+    // PR #257 round 2 m1: the sheet's relationships may appear only with the family's
+    // own `Type` (an unrelated hyperlink relationship under an image op fails)
+    let stray_rel = edit_part(
+        &out,
+        "xl/worksheets/_rels/sheet1.xml.rels",
+        "</Relationships>",
+        r#"<Relationship Id="rId99" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/hyperlink" Target="https://example.com/" TargetMode="External"/></Relationships>"#,
+    );
+    assert!(locality(&base, &stray_rel, &changed, &exp).is_err(), "an unrelated hyperlink relationship passed under an image op");
     let (base, out, changed, exp) = journal_output(&o, &[spark(&[("D1", "Sheet1!A1:C1")])]);
     let no_tail = edit_part(&out, "xl/worksheets/sheet1.xml", "<sheetFormatPr defaultRowHeight=\"15\"/>", "<sheetFormatPr defaultRowHeight=\"16\"/>");
     assert!(locality(&base, &no_tail, &changed, &exp).is_err(), "a stray edit under a sparkline op");
