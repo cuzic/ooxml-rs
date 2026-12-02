@@ -524,13 +524,14 @@ fn growth_stops_on_repeat() {
 #[test]
 fn style_alternate_content() {
     let input = read("poi/style-alternate-content.xlsx");
-    let mut wb = Workbook::from_bytes(input.clone()).unwrap();
+    let mut wb = Workbook::from_bytes(input).unwrap();
+    let before = wb.to_bytes().unwrap();
     {
         let mut ws = wb.worksheet().unwrap();
         let e = ws.cell_mut(30, 0).unwrap().set_number_with_format(1.0, &Format::new().set_bold()).unwrap_err();
         assert!(matches!(e, Error::Core(ooxml_core::Error::UnresolvedSibling(_))), "{e:?}");
     }
-    assert_l1_except(&input, &wb.to_bytes().unwrap(), &[]);
+    assert_eq!(wb.to_bytes().unwrap(), before);
     let mut ws = wb.worksheet().unwrap();
     ws.cell_mut(30, 0).unwrap().set_style_index(28).unwrap();
     assert!(matches!(ws.cell_mut(30, 0).unwrap().set_style_index(29), Err(Error::StyleIndexOutOfRange { index: 29, count: 29 })));
@@ -583,9 +584,11 @@ fn sst_with_alternate_content_refuses_shared_writes() {
 <sst xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006" count="0" uniqueCount="2"><si><t>a</t></si><mc:AlternateContent><mc:Choice Requires="x14"><si><t>b</t></si></mc:Choice><mc:Fallback><si><t>b</t></si></mc:Fallback></mc:AlternateContent></sst>"#;
     let input = p1::with_part(&base, "xl/sharedStrings.xml", sst);
     let mut wb = Workbook::from_bytes(input.clone()).unwrap();
+    let before = wb.to_bytes().unwrap();
     for text in ["new", "a"] {
-        let e = guarded(&mut wb, |wb| wb.worksheet().unwrap().cell_mut(0, 0).unwrap().set_string(text));
+        let e = wb.worksheet().unwrap().cell_mut(0, 0).unwrap().set_string(text);
         assert!(matches!(e, Err(Error::Core(ooxml_core::Error::UnresolvedSibling(_)))), "{text}: {e:?}");
+        assert_eq!(wb.to_bytes().unwrap(), before);
     }
     // the inline form is unaffected
     wb.worksheet().unwrap().cell_mut(0, 0).unwrap().set_string_inline("new").unwrap();

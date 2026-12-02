@@ -23,7 +23,7 @@ with (out / "41-p5c-thread.xlsx").open("rb") as source:
     wb.close()
 print("openpyxl read the P5c note and threaded fallback")
 
-with (out / "50-p5e2-chartsheet.xlsx").open("rb") as source:
+with (out / "51-p5e2-chartsheet.xlsx").open("rb") as source:
     wb = load_workbook(source)
     assert wb.sheetnames == ["Sheet1", "Sales chart"], wb.sheetnames
     assert [sheet.title for sheet in wb.chartsheets] == ["Sales chart"]

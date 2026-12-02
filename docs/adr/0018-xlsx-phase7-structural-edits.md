@@ -1876,6 +1876,23 @@ top-level `mc:AlternateContent`, and one with data consolidation. The
 earlier subtotal of eight for OLE, controls and AlternateContent missed
 the two direct controls that the survey counts separately.
 
+### P7b implementation note — direct two-cell drawing anchors
+
+Grid edits implement L44 for direct `xdr:twoCellAnchor` children of a standard
+worksheet drawing owned by the edited sheet, with `editAs` omitted or `twoCell`.
+Insertion moves each marker independently. Deleting a single marker clamps it
+to the first surviving coordinate and clears that axis's offset. If both markers
+are in the deleted band, the edit returns `ObjectInDeletedRange` before apply.
+The error has kind `ObjectInDeletedRange`, no cell, and maps to Python
+`RefusedError`. Grid bounds remain checked. The change report lists only altered
+coordinate and offset values in the drawing part.
+
+The same grid plan stages the changed drawing and worksheets. Wrapped and
+shared drawings, one-cell anchors, and VML keep the existing refusal policy.
+Absolute anchors remain unchanged. For direct standard two-cell anchors,
+absolute mode also accepts surrounding XML whitespace under `ST_EditAs`'s
+`xsd:token` rule while preserving the original attribute spelling.
+
 ### P7b implementation note — standard chart references
 
 Grid insertion and deletion apply §3.6.4 through the existing L47 dispatch in
@@ -1890,3 +1907,22 @@ A completely deleted chart reference
 returns `ReferenceDeleted` before applying the registry plan, even if another
 token in the formula is already `#REF!`. Other P7b objects retain their
 existing behavior pending their own implementation.
+
+### P7c implementation note — table and column renames
+
+The owner clarified §3.7 for §6. Renaming a column with a changed header cell
+seeds that cell for cache invalidation. Together with the existing
+`Everything` formulas, its direct and transitive dependents are checked and
+their caches are stripped under the workbook's calculation policy. Table
+renames and column renames with no header value change keep the
+`Everything`-only rule. An absolute reference to a renamed header therefore
+has no stale cached text after save, even before Excel recalculates.
+
+A qualified external structured reference is preserved even when the lexer
+returns its book-qualified name and brackets separately. A qualified
+same-workbook or sheet name that may resolve to the renamed table refuses
+when its resolution cannot be established. Display labels and cached
+literal values at known chart, drawing, pivot, header and footer positions
+do not participate in reference matching. A formula rewrite preserves
+unmodified tokens and whitespace in decoded formula text. Its edited XML
+value can differ in its entity spellings.

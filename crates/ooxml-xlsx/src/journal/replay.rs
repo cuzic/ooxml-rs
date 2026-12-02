@@ -134,6 +134,7 @@ impl Journal {
     pub(super) fn recover(&mut self, mark: Mark, seq: u64, source: Error) -> JournalError {
         self.generation += 1;
         self.log.truncate(mark.log_len);
+        drop(self.raw_input.split_off(&mark.next_seq));
         self.next_seq = mark.next_seq;
         self.stale = None;
         match self.replay() {
@@ -184,6 +185,7 @@ impl Journal {
         self.shadow = fresh;
         self.tracked.clear();
         self.keys.clear();
+        self.echo_ends.clear();
         #[cfg(all(test, feature = "fault-injection"))]
         {
             self.shadow.fault = self.replay_fault.take();

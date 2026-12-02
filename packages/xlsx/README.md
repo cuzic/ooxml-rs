@@ -192,11 +192,17 @@ the public API definitions for function signatures and overloads.
 
 ## Build and verify
 
-Install the Rust `wasm32-unknown-unknown` target and wasm-bindgen CLI
-0.2.130, then run `bash packages/xlsx/build.sh` from the repository root.
-Run `node --test packages/xlsx/test/contract.test.js` for the JS input
-contract. Serve the repository root over HTTP and open
-`/packages/xlsx/test/browser.html` for the native ESM smoke test.
+With Node 26 and Python 3 installed, install the Rust
+`wasm32-unknown-unknown` target and wasm-bindgen CLI 0.2.130. Run
+`bash packages/xlsx/test/ci-node.sh` from the repository root for the
+same Node checks that CI runs. The script builds the Wasm package, packs
+and installs it in a temporary npm project, prepares fixture files, and
+runs the packed Node ESM and source JS contract tests. It removes the
+temporary project on exit.
+
+For a build alone, run `bash packages/xlsx/build.sh`. Serve the repository
+root over HTTP and open `/packages/xlsx/test/browser.html` for the native
+ESM smoke test.
 
 For distribution verification, pack `packages/xlsx` with npm, install the
 tarball in a scratch project together with webpack 5.113.0, TypeScript
@@ -230,12 +236,25 @@ two paths across repeated measurements.
 
 ## Reference differences verified so far
 
-SheetJS CE 0.20.3 infers a range when dimension is absent and exposes stored
-cells outside an undersized dimension. The initial adapter uses the valid
-declared range and omits cells outside it from the JS projection, preserving
-them in the package. ExcelJS 4.4.0 keeps old cell objects readable after a
-successful reload. The adapter reports a stale handle to avoid applying
-edits to an obsolete workbook.
+The SheetJS adapter infers a display range when dimension is absent and
+exposes stored cells outside an undersized dimension. The existing edit
+bounds still apply to the newly visible cells. Dates outside those bounds
+retain their stored representation when a write specifies `cellDates`.
+On sheets without a usable dimension, single-cell links expose blank
+cells. Multi-cell links add blank cells only inside the display range
+before link expansion and within `sheetRows`, including with `nodim`.
+The adapter keeps `!ref` and the edit bounds. SheetJS CE 0.20.3 can
+expose link stubs outside these bounds. The adapter keeps its existing
+external-link metadata fields and decodes XML entities in attributes
+where the reference can expose their XML spelling.
+The XLSX hyperlink range projection refuses reads over 1,048,576
+assignments per sheet after clipping. The budget includes overlapping
+assignments and applies to declared dimensions and `nodim`.
+The adapter counts explicit
+rows when inferring the range, including leading self-closing rows that
+SheetJS CE 0.20.3 can skip. ExcelJS 4.4.0 keeps old cell objects readable
+after a successful reload. The adapter reports a stale handle to avoid
+applying edits to an obsolete workbook.
 
 ## Baseline measurements
 

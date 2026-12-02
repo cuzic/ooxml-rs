@@ -344,6 +344,8 @@ impl std::fmt::Display for MoveRefusal {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[non_exhaustive]
 pub enum DetachRefusal {
+    /// The caller did not omit every child required by the type conversion.
+    RequiredSkipMissing,
     /// An `mc:AlternateContent` element in the subtree (ADR-0002 §4.3:
     /// branches are not edited).
     AlternateContent,
@@ -383,6 +385,7 @@ pub enum DetachRefusal {
 impl std::fmt::Display for DetachRefusal {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.write_str(match self {
+            DetachRefusal::RequiredSkipMissing => "a required direct-child skip is missing",
             DetachRefusal::AlternateContent => "mc:AlternateContent in the subtree",
             DetachRefusal::MarkupCompatibility => "markup-compatibility element or attribute in the subtree",
             DetachRefusal::RelationshipAttribute => "relationship (r:) attribute in the subtree",
