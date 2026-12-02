@@ -17,6 +17,9 @@ use crate::read::{self, ShapePath, Slide, SlideInfo, TextBodyRef, find_by_id, ra
 use crate::refs::SlideRefs;
 use crate::text;
 
+mod advance;
+pub use advance::Advance;
+
 mod links;
 pub use links::{FieldMut, LinkSpec, SlideLinkTarget};
 
