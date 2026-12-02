@@ -6,9 +6,12 @@
 //! The sequential side is held to the "both" rows; the Journal side is held to
 //! those and to the "Journal side only" ones ([`Who`]).
 //!
-//! Scope of J1b: the op set has no structural op yet, so the structural
-//! inputs of [`SideRecord`] are empty and their clauses are exercised only by
-//! hand-built records (the unit tests below), until J2.
+//! Cells are aligned **by Base id** (J2h): a [`Cell`] is `(sheet, id)`, where
+//! the id of a Base cell is its Base position and a cell in an output is
+//! mapped to its id through the test-side [`Model`] (`Doc::of_model`). Until
+//! the Journal has structural ops the model is the identity, so positions and
+//! ids coincide. The structural clauses (the structural direction, the probe)
+//! are exercised by hand-built records in `structural.rs`.
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -16,10 +19,13 @@ use ooxml_core::{Package, QName, RawNode};
 
 use crate::census::SheetKind;
 use crate::journal::project::{BaseCell, Val, base_cells};
+use super::model::{FRESH, Model};
 use crate::reference::CellIndex;
 use crate::workbook::{REL_CALC_CHAIN, REL_METADATA, REL_SHARED_STRINGS, Workbook};
 
-/// `(sheet index, cell)`: a cell's id while no structural op exists.
+/// `(sheet index, cell id)`: the id's row and column are the Base position
+/// of the lines the cell sat on (see `model.rs`), so a Base cell's id is its
+/// Base position.
 pub(crate) type Cell = (usize, CellIndex);
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -64,9 +70,28 @@ pub(crate) struct SideRecord {
     pub(crate) structural_calc_chain: bool,
     /// J2: a structural op met its ADR's `fullCalcOnLoad` condition.
     pub(crate) structural_full_calc: bool,
+    /// Journal only: the cells the **probe** (the Base with only the log's
+    /// structural ops applied, in order) saw stripped, by id (round 9, M1).
+    pub(crate) probe_strips: BTreeSet<Cell>,
+    /// Journal only: the probe refused a structural op, so the probe clause
+    /// is skipped for the case (and counted by the harness).
+    pub(crate) probe_refused: bool,
 }
 
 impl SideRecord {
+    /// A structural op the sequential side ran, seen from the outputs around
+    /// it (`before` and `after` keyed by id, `after` under the new vectors):
+    /// the cells it stripped (alive, still `f`, `<v>` gone), whether it
+    /// removed the calcChain, set `fullCalcOnLoad` or changed the formula-cell
+    /// set (ADR-0018 §3.7, ADR-0009 §12, by id).
+    pub(crate) fn note_structural(&mut self, before: &Doc, after: &Doc) {
+        self.structural_ops = true;
+        self.structural_strips.extend(strips(before, after));
+        self.structural_calc_chain |= before.calc_chain.is_some() && after.calc_chain.is_none();
+        self.structural_full_calc |= !before.full_calc && after.full_calc;
+        self.formula_set_changed |= before.formula_set() != after.formula_set();
+    }
+
     pub(crate) fn new(side: Who) -> SideRecord {
         SideRecord {
             side,
@@ -81,6 +106,8 @@ impl SideRecord {
             structural_strips: BTreeSet::new(),
             structural_calc_chain: false,
             structural_full_calc: false,
+            probe_strips: BTreeSet::new(),
+            probe_refused: false,
         }
     }
 }
@@ -144,6 +171,12 @@ pub(crate) struct Doc {
     calc_chain: Option<Vec<u8>>,
     full_calc: bool,
     manual: bool,
+    /// Position -> id and id -> position for the cells present (J2h). Empty
+    /// when the model is the identity.
+    fwd: BTreeMap<Cell, Cell>,
+    back: BTreeMap<Cell, Cell>,
+    /// The vectors the ids come from (`None`: the identity).
+    model: Option<Model>,
 }
 
 fn local<'a>(n: &'a RawNode, name: &str) -> Option<&'a RawNode> {
@@ -182,6 +215,12 @@ fn truthy(v: Option<&str>) -> bool {
 
 impl Doc {
     pub(crate) fn of(bytes: &[u8]) -> Doc {
+        Doc::of_model(bytes, &Model::identity())
+    }
+
+    /// The output's cells keyed by their id under `model` (the vectors after
+    /// the structural ops the output went through).
+    pub(crate) fn of_model(bytes: &[u8], model: &Model) -> Doc {
         let mut pkg = Package::from_bytes(bytes.to_vec()).expect("package");
         let wb = Workbook::from_bytes(bytes.to_vec()).expect("workbook");
         let mut d = Doc {
@@ -213,6 +252,9 @@ impl Doc {
             calc_chain: None,
             full_calc: false,
             manual: false,
+            fwd: BTreeMap::new(),
+            back: BTreeMap::new(),
+            model: None,
         };
         // workbook.xml: calcPr
         let root = pkg
@@ -360,7 +402,43 @@ impl Doc {
             }
             d.sheets.insert(i, sh);
         }
+        if !model.is_identity() {
+            let present: BTreeSet<Cell> = d
+                .content
+                .keys()
+                .copied()
+                .chain(
+                    d.sheets
+                        .iter()
+                        .flat_map(|(i, s)| s.cells.keys().map(move |at| (*i, *at))),
+                )
+                .collect();
+            for pos in present {
+                let id = model.id_of(pos);
+                d.fwd.insert(pos, id);
+                d.back.insert(id, pos);
+            }
+            d.model = Some(model.clone());
+            d.content = std::mem::take(&mut d.content)
+                .into_iter()
+                .map(|(pos, c)| (d.fwd[&pos], c))
+                .collect();
+        }
         d
+    }
+
+    /// The id of the cell at a position of this output.
+    fn id(&self, pos: Cell) -> Cell {
+        self.fwd.get(&pos).copied().unwrap_or(pos)
+    }
+
+    /// The position of a cell id in this output (`None`: no such cell here).
+    fn pos(&self, id: Cell) -> Option<Cell> {
+        match &self.model {
+            // a Base line's id is its position; any other id is not one
+            None => (id.1.row < FRESH && id.1.col < FRESH).then_some(id),
+            Some(m) => self.back.get(&id).copied().or_else(|| m.pos_of(id)),
+        }
     }
 
     pub(crate) fn cache_of(&self, c: Cell) -> Option<(Option<String>, String)> {
@@ -383,29 +461,33 @@ impl Doc {
     }
 
     fn raw(&self, c: Cell) -> Option<&RawCell> {
-        self.sheets.get(&c.0).and_then(|s| s.cells.get(&c.1))
+        let (sheet, at) = self.pos(c)?;
+        self.sheets.get(&sheet).and_then(|s| s.cells.get(&at))
     }
 
     /// Does the cell hold a cached value: an `f` cell or an array / data-table
     /// result cell?
     fn is_cache_cell(&self, c: Cell) -> bool {
-        let Some(s) = self.sheets.get(&c.0) else {
+        let Some((sheet, at)) = self.pos(c) else {
             return false;
         };
-        s.cells.get(&c.1).is_some_and(|x| x.has_f)
+        let Some(s) = self.sheets.get(&sheet) else {
+            return false;
+        };
+        s.cells.get(&at).is_some_and(|x| x.has_f)
             || s.result_ranges.iter().any(|(a, b)| {
-                (a.row..=b.row).contains(&c.1.row) && (a.col..=b.col).contains(&c.1.col)
+                (a.row..=b.row).contains(&at.row) && (a.col..=b.col).contains(&at.col)
             })
     }
 
     fn all_cells(&self) -> impl Iterator<Item = (Cell, &RawCell)> {
         self.sheets
             .iter()
-            .flat_map(|(i, s)| s.cells.iter().map(move |(at, c)| ((*i, *at), c)))
+            .flat_map(move |(i, s)| s.cells.iter().map(move |(at, c)| (self.id((*i, *at)), c)))
     }
 
     /// The cells holding a formula.
-    fn formula_set(&self) -> BTreeSet<Cell> {
+    pub(crate) fn formula_set(&self) -> BTreeSet<Cell> {
         self.all_cells()
             .filter(|(_, c)| c.has_f)
             .map(|(k, _)| k)
@@ -445,14 +527,19 @@ impl Doc {
     /// Does the cell's content differ from `other`'s (value, formula text;
     /// the resolved style when `style`)? A missing cell and an empty one
     /// without a formula are the same content.
-    fn content_differs(&self, other: &Doc, c: Cell, style: bool) -> bool {
+    pub(crate) fn content_differs(&self, other: &Doc, c: Cell, style: bool) -> bool {
+        self.content_differs_in(other, c, style, true)
+    }
+
+    /// [`Doc::content_differs`], with the formula text compared or not (a
+    /// structural op rewrites it without a write).
+    fn content_differs_in(&self, other: &Doc, c: Cell, style: bool, formula: bool) -> bool {
         let empty = |x: &BaseCell| x.value == Val::Empty && x.formula.is_none();
         match (self.content.get(&c), other.content.get(&c)) {
             (None, None) => false,
             (Some(a), Some(b)) => {
                 a.value != b.value
-                    || a.formula != b.formula
-                    || a.formula_shape != b.formula_shape
+                    || (formula && (a.formula != b.formula || a.formula_shape != b.formula_shape))
                     || (style && a.style != b.style)
             }
             (Some(x), None) | (None, Some(x)) => !empty(x),
@@ -708,8 +795,9 @@ pub(crate) fn p_dimension(base: &Doc, out: &Doc, rec: &SideRecord) -> Res {
                 s == *i
                     && (!base.content.contains_key(&(s, at))
                         || cell_differs(base, out, (s, at))
-                        // formula text too: no structural op rewrites it in J1
-                        || out.content_differs(base, (s, at), true))
+                        // formula text too, unless a structural op ran: it
+                        // rewrites formula text without a write (round 8, M3)
+                        || out.content_differs_in(base, (s, at), true, !rec.structural_ops))
             })
             .map(|(_, at)| *at)
             .collect();
@@ -725,7 +813,10 @@ pub(crate) fn p_dimension(base: &Doc, out: &Doc, rec: &SideRecord) -> Res {
             Who::Journal => differing.clone(),
         };
         for at in must {
-            if sh.cells.contains_key(&at) && covers(sh, at) == Some(false) {
+            let pos = out.pos((*i, at)).filter(|p| sh.cells.contains_key(&p.1));
+            if let Some((_, pat)) = pos
+                && covers(sh, pat) == Some(false)
+            {
                 return Err(format!(
                     "dimension: sheet {i}: {at} is outside {:?}",
                     sh.dim_ref
@@ -735,7 +826,7 @@ pub(crate) fn p_dimension(base: &Doc, out: &Doc, rec: &SideRecord) -> Res {
         if rec.side == Who::Journal {
             // the changed set must contain what differs (it feeds C5)
             for at in &differing {
-                if sh.cells.contains_key(at) && !rec.changed.contains(&(*i, *at)) {
+                if out.raw((*i, *at)).is_some() && !rec.changed.contains(&(*i, *at)) {
                     return Err(format!(
                         "dimension: sheet {i}: {at} differs from the Base but is not in the changed set"
                     ));
@@ -842,25 +933,32 @@ pub(crate) fn p_cache(base: &Doc, out: &Doc, rec: &SideRecord) -> Res {
     let mut graph_error: Option<String> = None;
     for y in &changed {
         for (wb, doc) in [(&mut bwb, base), (&mut owb, out)] {
+            // the cell's position in this workbook; a cell with none (a dead
+            // or not-yet-existing id) has no dependents here
+            let Some((_, ypos)) = doc.pos(*y) else {
+                continue;
+            };
             let Some(name) = doc.sheets.get(&y.0).map(|s| s.name.clone()) else {
                 continue;
             };
-            let deps = match wb.dependents(&name, y.1) {
+            let deps = match wb.dependents(&name, ypos) {
                 Ok(d) => d,
                 Err(e) => {
-                    graph_error.get_or_insert(format!("cache: dependents of {name}!{}: {e}", y.1));
+                    graph_error.get_or_insert(format!("cache: dependents of {name}!{ypos}: {e}"));
                     continue;
                 }
             };
             for (sheet, at) in deps {
-                let Some(si) = out.sheet_by_name(&sheet) else {
+                let Some(si) = doc.sheet_by_name(&sheet) else {
                     continue;
                 };
-                deps_all.insert((si, at));
-                if kept.contains_key(&(si, at)) {
+                // a dependent in the Base's graph is a Base position, in the
+                // output's an output one: both become ids
+                let dep = doc.id((si, at));
+                deps_all.insert(dep);
+                if kept.contains_key(&dep) {
                     violation.get_or_insert(format!(
-                        "cache: {sheet}!{at} keeps a <v> but {name}!{} changed in content",
-                        y.1
+                        "cache: {sheet}!{at} keeps a <v> but {name}!{ypos} changed in content"
                     ));
                 }
             }
@@ -874,6 +972,24 @@ pub(crate) fn p_cache(base: &Doc, out: &Doc, rec: &SideRecord) -> Res {
             if out.raw(*c).is_some_and(|x| x.has_f) && kept.contains_key(c) {
                 return Err(format!(
                     "cache: sheet {} {}: a structural op strips it, yet it keeps a <v>",
+                    c.0, c.1
+                ));
+            }
+        }
+        Ok(())
+    })?;
+    // the probe clause (round 9, M1), independent of the sequential record:
+    // a cell a log op targeted that the probe (the Base with only the log's
+    // structural ops) stripped has no <v> either. Skipped when the probe
+    // refused an op (the harness counts those cases).
+    clause("cache/probe", || {
+        if rec.side != Who::Journal || rec.probe_refused {
+            return Ok(());
+        }
+        for c in rec.targets.intersection(&rec.probe_strips) {
+            if out.raw(*c).is_some_and(|x| x.has_f) && kept.contains_key(c) {
+                return Err(format!(
+                    "cache: sheet {} {}: a structural op of the log strips it (probe), yet it keeps a <v>",
                     c.0, c.1
                 ));
             }
@@ -924,7 +1040,18 @@ pub(crate) const PREDICATES: [(&str, Predicate); 6] = [
 /// third-party Base with a stale `uniqueCount`, say) is waived: it is not the
 /// writer's doing. The waived names are returned.
 pub(crate) fn check_side(base: &[u8], out: &[u8], rec: &SideRecord) -> Result<Vec<String>, String> {
-    let (b, o) = (Doc::of(base), Doc::of(out));
+    check_side_in(base, out, rec, &Model::identity())
+}
+
+/// [`check_side`] for an output that went through the structural ops `model`
+/// holds: its cells are aligned with the Base's by id.
+pub(crate) fn check_side_in(
+    base: &[u8],
+    out: &[u8],
+    rec: &SideRecord,
+    model: &Model,
+) -> Result<Vec<String>, String> {
+    let (b, o) = (Doc::of(base), Doc::of_model(out, model));
     check_docs(&b, &o, rec)
 }
 
@@ -978,9 +1105,19 @@ pub(crate) fn check_docs(b: &Doc, o: &Doc, rec: &SideRecord) -> Result<Vec<Strin
 /// dependents are valid and the sequential side strips none. R3 strips them
 /// (safe, conservative); they are allowed here and only they.
 pub(crate) fn p_strip_subset(base: &[u8], journal_out: &[u8], seq_out: &[u8]) -> Res {
-    let (b, jo) = (Doc::of(base), Doc::of(journal_out));
+    p_strip_subset_in(base, journal_out, seq_out, &Model::identity())
+}
+
+/// [`p_strip_subset`] for outputs that went through `model`'s structural ops.
+pub(crate) fn p_strip_subset_in(
+    base: &[u8],
+    journal_out: &[u8],
+    seq_out: &[u8],
+    model: &Model,
+) -> Res {
+    let (b, jo) = (Doc::of(base), Doc::of_model(journal_out, model));
     let j = strips(&b, &jo);
-    let s = strips(&b, &Doc::of(seq_out));
+    let s = strips(&b, &Doc::of_model(seq_out, model));
     let base_caches = b.caches();
     let mut bwb = Workbook::from_bytes(b.bytes.clone()).expect("Base workbook");
     let mut allowed: BTreeSet<Cell> = BTreeSet::new();

@@ -7,7 +7,10 @@ use std::collections::HashMap;
 
 use proptest::prelude::*;
 
-use super::fixtures::{group_workbook, oracle_workbook, out_of_order_dependent_workbook};
+use super::fixtures::{
+    group_workbook, oracle_workbook, out_of_order_dependent_workbook, position_workbook_flat,
+};
+use super::model::{Axis, StructOp};
 use super::*;
 use super::{barrier, barrier2};
 use crate::journal::op::{BarrierCall, CfMode, ColCall, OpKind, RowCall, WriteValue};
@@ -24,6 +27,9 @@ enum Fx {
     /// The oracle workbook plus a style-sensitive `E1 = CELL("format",A1)`
     /// with a cache (J1f).
     Sensitive,
+    /// Position-dependent formulas, whole-column and whole-row references,
+    /// a named range and a 3-D range (J2h, round 8 M6).
+    Position,
 }
 
 impl Fx {
@@ -33,6 +39,7 @@ impl Fx {
             Fx::Group => group_workbook("A1:H6"),
             Fx::OutOfOrder => out_of_order_dependent_workbook(),
             Fx::Sensitive => super::normalized::sensitive_workbook(),
+            Fx::Position => position_workbook_flat(),
         }
     }
 
@@ -43,6 +50,7 @@ impl Fx {
             Fx::Group => &["C2", "D2", "E3", "C3", "G2", "G3", "A2"],
             Fx::OutOfOrder => &["A1", "A1", "B1", "A2"],
             Fx::Sensitive => &["A1", "C1", "E1", "A3", "A5", "C3", "D1", "B5", "C2"],
+            Fx::Position => &["A1", "A2", "A8", "B1", "C1", "B5", "C2", "A4"],
         }
     }
 }
@@ -116,6 +124,37 @@ enum GenOp {
     /// A barrier op (J1c1): the call and the indices into the tables of
     /// `Resolver::barrier`.
     Barrier(BGen),
+    /// A row or column insert or delete (J2h; drawn only under
+    /// `STRUCTURAL_OPS`).
+    Structural(SGen),
+}
+
+/// One structural op, drawn small and biased to the fixtures' boundaries.
+#[derive(Clone, Debug)]
+struct SGen {
+    sheet2: bool,
+    row: bool,
+    insert: bool,
+    at: u32,
+    count: u32,
+}
+
+impl SGen {
+    fn op(&self) -> StructOp {
+        StructOp {
+            sheet: usize::from(self.sheet2),
+            axis: if self.row { Axis::Row } else { Axis::Col },
+            insert: self.insert,
+            at: self.at,
+            count: self.count,
+        }
+    }
+}
+
+fn sgen_s() -> impl Strategy<Value = SGen> {
+    (any::<bool>(), any::<bool>(), any::<bool>(), 0u32..10, 1u32..=3).prop_map(
+        |(sheet2, row, insert, at, count)| SGen { sheet2: sheet2 && at % 3 == 0, row, insert, at, count },
+    )
 }
 
 /// One barrier call, drawn by index (`r` into [`RANGES`], the rest into the
@@ -269,7 +308,18 @@ fn rc_s() -> impl Strategy<Value = Rc> {
         })
 }
 
-fn op_s() -> impl Strategy<Value = GenOp> {
+fn op_s() -> BoxedStrategy<GenOp> {
+    let keyed = keyed_op_s();
+    // structural ops about 1 in 5 (ADR-0024 oracle 1, generator), once the
+    // Journal runs them
+    if super::STRUCTURAL_OPS {
+        prop_oneof![4 => keyed, 1 => sgen_s().prop_map(GenOp::Structural)].boxed()
+    } else {
+        keyed.boxed()
+    }
+}
+
+fn keyed_op_s() -> impl Strategy<Value = GenOp> {
     prop_oneof![
         42 => (where_s(), value_s()).prop_map(|(w, v)| GenOp::Content(w, v)),
         8 => (prop::collection::vec((where_s(), wval_s()), 1..=3), 0u32..10).prop_map(|(c, d)| GenOp::Write(c, d == 0)),
@@ -759,6 +809,7 @@ impl Resolver {
                     Fx::Oracle(_) | Fx::Sensitive => (0, at("B1")),
                     Fx::Group => (0, at("A2")),
                     Fx::OutOfOrder => (0, at("A1")),
+                    Fx::Position => (0, at("A2")),
                 };
                 self.shared_bait += 1;
                 self.targets.push(p);
@@ -772,6 +823,8 @@ impl Resolver {
                     kind: OpKind::Cell { at: p.1, call },
                 }
             }
+            // `drive` runs a structural op itself (it is not an `OpInput`)
+            GenOp::Structural(_) => unreachable!("a structural op has no OpInput"),
         }
     }
 
@@ -976,6 +1029,10 @@ pub(super) fn drive(case: &Case, tally: &mut Tally, carried: &mut FaultQueue) ->
         .pop_front()
         .map(|(at, k, panic)| (at, ALL_STEPS[usize::from(k) % ALL_STEPS.len()], panic));
     for (i, op) in case.ops.iter().enumerate() {
+        if let GenOp::Structural(s) = op {
+            let _ = p.step_structural(s.op());
+            continue;
+        }
         let input = r.resolve(op);
         let (rc, clear, dynamic) = family(&input.kind);
         // the fault goes to the first op at or after its index that can
@@ -1094,6 +1151,29 @@ pub(super) fn drive(case: &Case, tally: &mut Tally, carried: &mut FaultQueue) ->
         carried.push_back((at, k, panic));
     }
     p
+}
+
+/// Cases over the position-dependent fixture (J2h). Its own strategy, so the
+/// draws of [`case_s`] (and its coverage tests) are what they were.
+fn position_case_s() -> impl Strategy<Value = Case> {
+    (prop::collection::vec(op_s(), 1..=32), fault_s())
+        .prop_map(|(ops, fault)| Case { fx: Fx::Position, ops, fault })
+}
+
+proptest! {
+    #![proptest_config(ProptestConfig::with_cases(cases()))]
+
+    /// [`sequential_equals_shadow`] over the position-dependent fixture.
+    /// Ignored: it finds a J1 divergence (the PR's open questions), shrunk to
+    /// `write_cells([B5 = 1, B5 = 1])` then a font on `B5`, whose cache `B5`
+    /// (`OFFSET`) the Journal strips and the sequential side does not
+    /// (`strip subset`). The seed is in `proptest-regressions`.
+    #[test]
+    #[ignore = "J2h finding: strip subset on a duplicated write_cells target (open question J2h-1)"]
+    fn sequential_equals_shadow_on_the_position_fixture(case in position_case_s()) {
+        let mut tally = Tally::default();
+        drive(&case, &mut tally, &mut FaultQueue::new()).finish();
+    }
 }
 
 proptest! {

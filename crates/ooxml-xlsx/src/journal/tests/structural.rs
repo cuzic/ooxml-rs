@@ -1,0 +1,253 @@
+//! J2h: oracle 1 by id. The test-side model, the records keyed by id, the
+//! structural direction (round 8, M6) and the probe clause (round 9, M1),
+//! with hand-built outputs (each is a mutation of the writer) and the
+//! sequential side held to the predicates through real structural ops.
+//!
+//! The Journal has no structural op yet (J2a, J2b), so these tests run the
+//! sequential side and the harness only; `STRUCTURAL_OPS` stays off.
+
+use super::fixed::rezip_replace;
+use super::fixtures::{group_workbook, oracle_workbook, position_workbook, position_workbook_flat};
+use super::model::{Axis, FRESH, Model, StructOp, probe_strips};
+use super::predicates::{Doc, SideRecord, Who, check_side_in, p_cache};
+use super::*;
+
+const SHEET1: &str = "xl/worksheets/sheet1.xml";
+
+fn op(sheet: usize, axis: Axis, insert: bool, at: u32, count: u32) -> StructOp {
+    StructOp {
+        sheet,
+        axis,
+        insert,
+        at,
+        count,
+    }
+}
+
+/// A cell id from a Base position: `id("C4")` is column C, row 4 of the Base.
+fn id(a1: &str) -> Cell {
+    (0, at(a1))
+}
+
+/// The position-dependent workbook after `insert_rows(2, 1)` on `Sheet1`
+/// (before the third row): its Pair and the sequential output.
+fn after_insert() -> (Pair, Vec<u8>) {
+    let mut p = Pair::new(&position_workbook());
+    p.step_structural(op(0, Axis::Row, true, 2, 1))
+        .expect("accepted");
+    let out = p.seq.to_bytes().unwrap();
+    (p, out)
+}
+
+// ---- the model ----
+
+#[test]
+fn the_model_maps_positions_to_ids_through_insert_and_delete() {
+    let mut m = Model::identity();
+    assert_eq!(m.id_of(id("B5")), id("B5"));
+    m.apply(&op(0, Axis::Row, true, 2, 2));
+    // rows 0 and 1 stay, 2 and 3 are new, the old row 2 is now at 4
+    assert_eq!(m.id_of((0, at("A1"))), id("A1"));
+    assert_eq!(m.id_of((0, at("A5"))), id("A3"));
+    assert!(m.id_of((0, at("A3"))).1.row >= FRESH);
+    assert_ne!(m.id_of((0, at("A3"))), m.id_of((0, at("A4"))));
+    // another sheet and the columns are untouched
+    assert_eq!(m.id_of((1, at("A5"))), (1, at("A5")));
+    assert_eq!(m.id_of((0, at("C1"))), id("C1"));
+    // delete the old row 2 (now at 4): its id is dead, the next row moves up
+    m.apply(&op(0, Axis::Row, false, 4, 1));
+    assert_eq!(m.pos_of(id("A3")), None);
+    assert_eq!(m.pos_of(id("A4")), Some((0, at("A5"))));
+    assert_eq!(m.id_of((0, at("A5"))), id("A4"));
+    // columns
+    m.apply(&op(0, Axis::Col, true, 0, 1));
+    assert_eq!(m.id_of((0, at("B1"))), id("A1"));
+    assert_eq!(m.pos_of(id("A1")), Some((0, at("B1"))));
+}
+
+#[test]
+fn no_id_is_issued_twice_across_ops() {
+    let mut m = Model::identity();
+    for k in 0..8u32 {
+        m.apply(&op(0, Axis::Row, k % 3 != 2, 3 + k, 1 + k % 3));
+        let ids: std::collections::BTreeSet<u32> = (0..4000)
+            .map(|r| m.id_of((0, CellIndex { row: r, col: 0 })).1.row)
+            .collect();
+        assert_eq!(ids.len(), 4000, "after op {k}: two positions share an id");
+    }
+}
+
+// ---- the record, by id ----
+
+#[test]
+fn the_sequential_record_names_the_stripped_cells_by_base_id() {
+    let (p, _) = after_insert();
+    let r = &p.seq_rec;
+    assert!(r.structural_ops);
+    // C4 `SUM(MyRange)` moved to C5 and was stripped; it is named by the Base's id
+    assert!(
+        r.structural_strips.contains(&id("C4")),
+        "{:?}",
+        r.structural_strips
+    );
+    // B1 `ROW()` is above the insertion: not stripped
+    assert!(!r.structural_strips.contains(&id("B1")));
+    // the position C5 is not an id of a stripped cell
+    assert!(!r.structural_strips.contains(&(0, at("C5"))));
+    assert!(r.structural_calc_chain && r.structural_full_calc);
+}
+
+#[test]
+fn a_moved_cell_aligns_with_its_base_cell_by_id_only() {
+    let (p, out) = after_insert();
+    let base = Doc::of(&p.base);
+    let by_id = Doc::of_model(&out, &p.model);
+    let by_pos = Doc::of(&out);
+    // A3 = 3 moved to A4
+    assert!(!by_id.content_differs(&base, id("A3"), true));
+    assert!(by_pos.content_differs(&base, id("A3"), true));
+    // the inserted row's cells have no Base cell and are empty
+    assert!(!by_id.content_differs(&base, (0, at("A3")), true));
+}
+
+#[test]
+fn a_refused_structural_op_leaves_the_model_log_and_workbook_alone() {
+    // a 3-D range that would change makes the sequential call refuse
+    let mut p = Pair::new(&position_workbook());
+    let before = p.seq.to_bytes().unwrap();
+    p.step_structural(op(0, Axis::Row, true, 0, 1))
+        .expect_err("a 3-D range refuses");
+    assert_eq!(p.seq.to_bytes().unwrap(), before);
+    assert!(p.model.is_identity() && p.struct_log.is_empty());
+    assert!(!p.seq_rec.structural_ops);
+}
+
+#[test]
+fn the_sequential_side_satisfies_every_predicate_through_structural_ops() {
+    let runs: Vec<(&str, Vec<u8>, Vec<StructOp>)> = vec![
+        (
+            "position: insert, delete, columns",
+            position_workbook(),
+            vec![
+                op(0, Axis::Row, true, 2, 1),
+                op(0, Axis::Row, false, 6, 1),
+                op(0, Axis::Col, true, 3, 2),
+                op(0, Axis::Row, false, 2, 2),
+            ],
+        ),
+        (
+            "oracle",
+            oracle_workbook("A1:C5"),
+            vec![
+                op(0, Axis::Row, true, 2, 1),
+                op(0, Axis::Col, false, 3, 1),
+                op(0, Axis::Row, false, 0, 1),
+            ],
+        ),
+        (
+            "group",
+            group_workbook("A1:H6"),
+            vec![op(0, Axis::Row, true, 5, 2), op(0, Axis::Col, true, 7, 1)],
+        ),
+    ];
+    for (name, base, ops) in runs {
+        let mut p = Pair::new(&base);
+        let mut accepted = 0;
+        for o in ops {
+            accepted += usize::from(p.step_structural(o).is_ok());
+        }
+        assert!(accepted > 0, "{name}: no op was accepted");
+        let out = p.seq.to_bytes().unwrap();
+        check_side_in(&p.base, &out, &p.seq_rec, &p.model)
+            .unwrap_or_else(|e| panic!("{name}: {e}"));
+    }
+}
+
+// ---- the structural direction ----
+
+/// The sequential output after `insert_rows`, with `C5 = SUM(MyRange)` given
+/// back the cache the Base held at `C4`: the stale `<v>` a Journal that
+/// skipped the structural strip would write.
+fn with_stale_cache(out: &[u8]) -> Vec<u8> {
+    rezip_replace(
+        out,
+        SHEET1,
+        r#"<c r="C5"><f>SUM(MyRange)</f></c>"#,
+        r#"<c r="C5"><f>SUM(MyRange)</f><v>9</v></c>"#,
+    )
+}
+
+#[test]
+fn the_structural_direction_fails_a_cell_the_sequential_op_stripped() {
+    let (p, out) = after_insert();
+    let stale = with_stale_cache(&out);
+    let (b, o) = (Doc::of(&p.base), Doc::of_model(&stale, &p.model));
+    // every cell it reads is equal, yet the cache is stale
+    let e = p_cache(&b, &o, &p.seq_rec).expect_err("a stripped cell keeps its cache");
+    assert!(e.contains("structural op strips it"), "{e}");
+    // the unmutated output passes
+    let (b, o) = (Doc::of(&p.base), Doc::of_model(&out, &p.model));
+    p_cache(&b, &o, &p.seq_rec).expect("the sequential output");
+}
+
+// ---- the probe ----
+
+#[test]
+fn the_probe_equals_the_sequential_record_without_keyed_ops() {
+    let (p, _) = after_insert();
+    let (strips, refused) = p.probe();
+    assert!(!refused);
+    assert_eq!(strips, p.seq_rec.structural_strips);
+}
+
+#[test]
+fn the_probe_clause_fails_a_targeted_cell_the_probe_stripped() {
+    let (p, out) = after_insert();
+    let stale = with_stale_cache(&out);
+    let (b, o) = (Doc::of(&p.base), Doc::of_model(&stale, &p.model));
+    // a Journal's record: no structural record of its own (the sequential
+    // side's lists only cells that held a formula when the op ran), a log op
+    // targeted C4, and the probe saw it stripped
+    let mut rec = SideRecord::new(Who::Journal);
+    rec.targets.insert(id("C4"));
+    (rec.probe_strips, rec.probe_refused) = p.probe();
+    let e = p_cache(&b, &o, &rec).expect_err("the probe stripped it");
+    assert!(e.contains("(probe)"), "{e}");
+    // a cell no log op targeted is not held to the clause
+    rec.targets.clear();
+    rec.targets.insert(id("A1"));
+    p_cache(&b, &o, &rec).expect("not targeted");
+    // a refused probe skips the clause
+    rec.targets.insert(id("C4"));
+    rec.probe_refused = true;
+    p_cache(&b, &o, &rec).expect("probe refused");
+    // the sequential side is not held to it
+    rec.probe_refused = false;
+    rec.side = Who::Sequential;
+    p_cache(&b, &o, &rec).expect("Journal clause only");
+}
+
+#[test]
+fn the_probe_stops_at_a_refused_structural_op() {
+    // the first op is refused (a 3-D range would change); the probe reports
+    // it and keeps what the earlier ops stripped
+    let ops = [op(0, Axis::Row, true, 2, 1), op(0, Axis::Row, true, 0, 1)];
+    let (strips, refused) = probe_strips(&position_workbook(), &ops);
+    assert!(refused);
+    assert!(strips.contains(&id("C4")));
+    let (strips, refused) = probe_strips(&position_workbook(), &ops[1..]);
+    assert!(refused && strips.is_empty());
+}
+
+// ---- the position fixture through oracle 1 (keyed ops only) ----
+
+#[test]
+fn the_position_fixture_passes_oracle_1_on_fixed_keyed_ops() {
+    for ops in [
+        vec![num("A2", 9.0), formula("C5", "A2*2")],
+        vec![num("B5", 7.0), remove_formula("B6"), num("A8", 1.0)],
+        vec![formula("A2", "ROW()+1"), num("A2", 2.0)],
+    ] {
+        run(&position_workbook_flat(), ops);
+    }
+}
