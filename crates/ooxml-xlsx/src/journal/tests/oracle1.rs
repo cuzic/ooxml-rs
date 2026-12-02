@@ -393,6 +393,19 @@ pub(super) fn sensitive_case_s() -> impl Strategy<Value = Case> {
         .prop_map(|(ops, fault)| Case { fx: Fx::Sensitive, ops, fault })
 }
 
+/// The generated shape that kills `R3SeedRaw` (a group member's own text
+/// written back), built directly: the draws of [`case_s`] differ between
+/// feature sets (`fault-injection`), so the ledger must not rely on reaching it.
+pub(super) fn group_member_revert_case() -> Case {
+    Case { fx: Fx::Group, ops: vec![GenOp::Content(Where::Hot(0), Value::Revert)], fault: None }
+}
+
+/// Drives `case` with `mutant` on and the oracles' save-side checks.
+pub(super) fn drive_with_mutant(case: &Case, mutant: Option<crate::journal::commit::SaveMutant>) {
+    let mut tally = Tally { mutant, ..Tally::default() };
+    drive(case, &mut tally, &mut FaultQueue::new()).finish();
+}
+
 pub(super) fn case_s() -> impl Strategy<Value = Case> {
     let fx = prop_oneof![
         3 => Just(Fx::Oracle("A1:C5")),
