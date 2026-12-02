@@ -212,6 +212,7 @@ impl Journal {
         self.epoch = super::ids::Epoch(0);
         self.carried.clear();
         self.dead_fx_changed = false;
+        self.in_splice = false;
         self.tracked.clear();
         self.keys.clear();
         self.echo_ends.clear();

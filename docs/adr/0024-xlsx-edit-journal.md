@@ -740,8 +740,9 @@ moved revision 7's §4.2 `start`, §4.4, §7, §7.1, §7.2 and the Commit-time p
   step: cell, row and column keys) and by a structural op after which the
   shadow's text of a session formula (a live `Content` echo from `set_formula`,
   `set_dynamic_formula`, a `*_with_format` formula, a `write_cells` or splice
-  formula) differs from its text just before the step; a formula whose
-  delete step and insert step cancel in one splice is ended by the first step.
+  formula) differs from its text just before the op; a splice is one op, so the
+  net text after both its steps is judged once (a delete and an insert that
+  cancel leave the echo live; round 1, m1).
   The ends are computed in `accept_structural`, so every structural step (and
   J2c's sheet ops, which must call the same two hooks) ends them. `generation`
   needs no extra bump: every append and every replay already bumps it, and an

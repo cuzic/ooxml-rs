@@ -49,7 +49,8 @@ impl Journal {
         // formula-ness differ from the Base's (R3's calcChain test)?
         let dying_fx = self.dying_formula_changed(input.sheet, &step).map_err(internal)?;
         // the session formulas' texts, to see which this op rewrites (§6.1)
-        let formula_before = self.formula_echo_texts().map_err(internal)?;
+        // (inside a splice the net text after the whole call is judged, once)
+        let formula_before = if self.in_splice { Vec::new() } else { self.formula_echo_texts().map_err(internal)? };
         // validation and application: the sequential call
         if let Err(e) = super::op::apply_seq(&mut self.shadow, input) {
             if self.shadow.check_poisoned().is_err() {
@@ -94,7 +95,9 @@ impl Journal {
         // §6.1: an echo ends by its id's death and by this op rewriting the
         // shadow's text of its session formula (stored as this op's seq)
         self.end_dead_echoes(sheet, axis, &dead, seq);
-        self.end_rewritten_echoes(&formula_before, seq).map_err(internal)?;
+        if !self.in_splice {
+            self.end_rewritten_echoes(&formula_before, seq).map_err(internal)?;
+        }
         self.dead.extend(dead.into_iter().map(|r| (sheet, axis, r)));
         self.dead_fx_changed |= dying_fx;
         self.close_epoch(sheet);

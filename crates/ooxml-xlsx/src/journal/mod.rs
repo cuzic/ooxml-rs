@@ -155,6 +155,9 @@ pub(crate) struct Journal {
     /// A cell whose id died had a formula-ness different from the Base's
     /// (R3's calcChain test; the cell itself is gone).
     dead_fx_changed: bool,
+    /// A splice is running: its structural steps leave the rewritten-formula
+    /// check to the splice (net text after the whole call, §6.1).
+    in_splice: bool,
     log: Vec<LoggedOp>,
     /// The seq of the next op; the first is 1.
     next_seq: u64,
@@ -216,6 +219,10 @@ pub(crate) struct Journal {
     /// Hand mutants of splice and echo ends (`tests/splice.rs`).
     #[cfg(test)]
     splice_mutant: Option<tests::splice::SpliceMutant>,
+    /// Test hook: arm this fault on the shadow right after a splice's first
+    /// structural step succeeded (so it fires in the second step).
+    #[cfg(all(test, feature = "fault-injection"))]
+    splice_fault_after_first: Option<(crate::workbook::ApplyStep, bool)>,
 }
 
 /// R2's restores by kind of the snapshot's content (test coverage only).
@@ -290,6 +297,7 @@ impl Journal {
             epoch: Epoch(0),
             carried: BTreeMap::new(),
             dead_fx_changed: false,
+            in_splice: false,
             log: Vec::new(),
             next_seq: 1,
             keys: HashMap::new(),
@@ -332,6 +340,8 @@ impl Journal {
             structural_mutant: None,
             #[cfg(test)]
             splice_mutant: None,
+            #[cfg(all(test, feature = "fault-injection"))]
+            splice_fault_after_first: None,
         })
     }
 

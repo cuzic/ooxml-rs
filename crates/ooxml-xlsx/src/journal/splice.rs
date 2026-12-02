@@ -23,6 +23,32 @@ impl Journal {
         seq: u64,
         fresh: Option<&[Run]>,
     ) -> std::result::Result<Accepted, JournalError> {
+        #[cfg(test)]
+        let per_step = self.splice_mutant == Some(super::tests::splice::SpliceMutant::PerStepRewrite);
+        #[cfg(not(test))]
+        let per_step = false;
+        // §6.1: a splice is one op; judge the rewrite on the net text
+        let before = if per_step {
+            Vec::new()
+        } else {
+            self.formula_echo_texts().map_err(|source| JournalError::Internal { seq, source })?
+        };
+        self.in_splice = !per_step;
+        let r = self.accept_splice_steps(input, seq, fresh);
+        self.in_splice = false;
+        let acc = r?;
+        if !per_step && let Err(source) = self.end_rewritten_echoes(&before, seq) {
+            return Err(JournalError::Internal { seq, source });
+        }
+        Ok(acc)
+    }
+
+    fn accept_splice_steps(
+        &mut self,
+        input: &OpInput,
+        seq: u64,
+        fresh: Option<&[Run]>,
+    ) -> std::result::Result<Accepted, JournalError> {
         let OpKind::Splice { axis, at, delete, values } = &input.kind else {
             unreachable!("accept_splice is called for splices");
         };
@@ -50,6 +76,10 @@ impl Journal {
                         unreachable!("a structural step logs one run");
                     };
                     steps.push(SpliceStep::Structural { step, fresh: run });
+                    #[cfg(all(test, feature = "fault-injection"))]
+                    if let Some((at, panic)) = self.splice_fault_after_first.take() {
+                        self.shadow.fault = Some((at, panic));
+                    }
                 }
                 Ok(_) => unreachable!("a structural step is logged as one"),
                 Err(e) => return Err(self.splice_refused(e, mark, seq, !steps.is_empty())),

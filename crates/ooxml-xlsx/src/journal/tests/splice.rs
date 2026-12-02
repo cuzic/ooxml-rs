@@ -27,6 +27,9 @@ pub(crate) enum SpliceMutant {
     EchoKeptOnDeath,
     /// An echo is not ended by a structural op rewriting its session formula.
     EchoKeptOnRewrite,
+    /// The rewritten-formula check runs per structural sub-step, not on the
+    /// net text after the whole splice.
+    PerStepRewrite,
 }
 
 fn base() -> Vec<u8> {
@@ -357,34 +360,52 @@ mod faults {
     use super::*;
     use crate::workbook::ApplyStep;
 
-    /// A fault in any sub-step of a splice, and in a later op's replay, is
-    /// undone by replay: the twin's state, and the same seq for the retry.
+    /// A fault (an `Err` or a panic) in the insert step, after the delete was
+    /// applied, or in the write after both, is undone by replay: the twin's
+    /// state, and the same seq for the retry.
     #[test]
-    fn a_fault_in_a_splice_is_undone_by_replay() {
+    fn a_fault_in_a_later_splice_step_is_undone_by_replay() {
         let steps = [
-            ApplyStep::StructuralRebuild, // the delete's, then the insert's
+            ApplyStep::StructuralRebuild,
             ApplyStep::StructuralReindex,
             ApplyStep::Target,
             ApplyStep::LaterTarget,
         ];
         for step in steps {
-            let prefix = &with_last_row()[1..];
-            let mut j = open(&base());
-            feed(&mut j, prefix);
-            let before = counter(&j);
-            j.shadow_mut().inject_apply_failure(step);
-            let op = splice(Axis::Row, 2, 1, vec![vec![(0, wn(1.0)), (1, wn(2.0))], vec![(0, wn(3.0))]]);
-            let r = j.append(Api::Native, op.clone());
-            assert!(matches!(r, Err(JournalError::Internal { .. })), "{step:?}: {r:?}");
-            assert!(!j.broken, "{step:?}");
-            let mut t = twin(&base(), prefix);
-            same(&mut j, &mut t);
-            assert!(counter(&j) >= before);
-            // the retry gets the seq the failed call would have had
-            let q = j.append(Api::Native, op.clone()).unwrap();
-            assert_eq!(q, 4, "{step:?}");
-            t.append(Api::Native, op).unwrap();
-            same(&mut j, &mut t);
+            for panic in [false, true] {
+                let prefix = &with_last_row()[1..];
+                let mut j = open(&base());
+                feed(&mut j, prefix);
+                let before = fp(&mut j);
+                let out = bytes(&j);
+                // armed once the delete step has succeeded: fires in a later step
+                j.splice_fault_after_first = Some((step, panic));
+                let op = splice(Axis::Row, 2, 1, vec![vec![(0, wn(1.0)), (1, wn(2.0))], vec![(0, wn(3.0))]]);
+                let r = if panic {
+                    let r = catch(|| j.append(Api::Native, op.clone()));
+                    assert!(r.is_err(), "{step:?}: the injected panic got out");
+                    j.settle().unwrap();
+                    Err(())
+                } else {
+                    let r = j.append(Api::Native, op.clone());
+                    assert!(matches!(r, Err(JournalError::Internal { .. })), "{step:?}: {r:?}");
+                    Ok(())
+                };
+                let _ = r;
+                assert!(!j.broken, "{step:?}");
+                // the delete really was applied before the fault: ids were drawn
+                assert!(counter(&j) > 0);
+                assert_eq!(first_difference(&before, &fp(&mut j)), None, "{step:?} panic={panic}");
+                assert!(bytes(&j) == out, "{step:?} panic={panic}: the shadow kept a step");
+                let mut t = twin(&base(), prefix);
+                same(&mut j, &mut t);
+                let q = j.append(Api::Native, op.clone()).unwrap();
+                assert_eq!(q, 4, "{step:?}");
+                t.append(Api::Native, op).unwrap();
+                // (the retry's ids are new ones: the counter only grows, so the
+                // logs differ in ids; the shadows do not)
+                assert!(bytes(&j) == bytes(&t), "{step:?} panic={panic}: the retry differs");
+            }
         }
     }
 }
@@ -471,6 +492,38 @@ fn a_splice_written_formula_echo_ends_when_a_later_op_rewrites_it() {
     j.append(Api::Native, splice(Axis::Row, 0, 0, vec![vec![]])).unwrap();
     assert_eq!(j.echo_seq(&k1).unwrap(), None);
     assert!(j.echo_seq(&k2).unwrap().is_some(), "`1+1` has no reference to rewrite");
+}
+
+/// m1: a splice is one op, judged on the net text. Deleting row 2 and
+/// inserting a row at row 2 leaves `B5*2` as it was: the echo stays.
+fn cancelling_check(m: Option<SpliceMutant>) -> Result<(), String> {
+    let mut j = open(&base());
+    j.splice_mutant = m;
+    j.append(Api::Native, formula("E1", "B5*2")).unwrap();
+    let k = key(&j, 0, "E1");
+    j.append(Api::Native, splice(Axis::Row, 1, 1, vec![vec![]])).unwrap();
+    if formula_at(&mut j, 0, 0, 4).as_deref() != Some("B5*2") {
+        return Err("the net text changed".into());
+    }
+    if j.echo_seq(&k).unwrap() != Some(1) {
+        return Err("a cancelling splice ended the echo".into());
+    }
+    // an insert alone is a rewrite; and a splice that nets a rewrite ends it
+    j.append(Api::Native, splice(Axis::Row, 1, 0, vec![vec![]])).unwrap();
+    if j.echo_seq(&k).unwrap().is_some() {
+        return Err("a net rewrite kept the echo".into());
+    }
+    Ok(())
+}
+
+#[test]
+fn a_splice_whose_steps_cancel_a_rewrite_keeps_the_echo() {
+    cancelling_check(None).unwrap();
+}
+
+#[test]
+fn mutant_per_step_rewrite_check_is_killed() {
+    assert!(cancelling_check(Some(SpliceMutant::PerStepRewrite)).is_err());
 }
 
 fn echo_ends_check(m: Option<SpliceMutant>) -> Result<(), String> {
@@ -633,7 +686,6 @@ fn view_law_case(gs: &[G]) -> Result<(usize, usize), String> {
             written.retain(|w| w.key != k);
             written.push(Written { key: k, seq, text: text.filter(|_| !matches!(input.kind, OpKind::Cell { call: CellCall::Number(_) | CellCall::String(_), .. })), ended: false });
         }
-        let delete_and_insert = matches!(&input.kind, OpKind::Splice { delete, values, .. } if *delete > 0 && !values.is_empty());
         for w in &mut written {
             if w.ended || w.seq == seq {
                 // the write itself: live
@@ -652,9 +704,6 @@ fn view_law_case(gs: &[G]) -> Result<(usize, usize), String> {
             match (w.ended, live) {
                 (false, Some(q)) if q == w.seq => {}
                 (true, None) => {}
-                // a splice's delete step may rewrite a formula that its insert
-                // step rewrites back: the end is real, the text is the same
-                (false, None) if delete_and_insert && w.text.is_some() => w.ended = true,
                 (e, l) => return Err(format!("step {n} {g:?}: key {:?} ended={e} echo={l:?} (writer {})", w.key, w.seq)),
             }
         }

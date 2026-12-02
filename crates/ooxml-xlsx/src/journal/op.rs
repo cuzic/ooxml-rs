@@ -403,6 +403,9 @@ pub(crate) enum Op {
         fresh: Vec<Run>,
     },
     /// A splice: its sub-steps in order, under one `seq` (§8.2, Q2 (A)).
+    // TODO(J2b): a splice's two structural steps each yield a `StructuralCalc`
+    // record (C3c's hook reads it in `accept_structural`); `SpliceStep::Structural`
+    // must carry its own record, as `Op::Structural` will.
     Splice {
         sheet: SheetId,
         steps: Vec<SpliceStep>,
