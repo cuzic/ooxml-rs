@@ -570,15 +570,19 @@ fn vml_numbers(pkg: &Package, part: &str) -> Result<HashSet<u32>> {
         .collect())
 }
 
-pub(crate) fn shape_max(wb: &mut Workbook, sheet: &str, drawing: Option<&XmlDocument>) -> Result<u32> {
-    let drawing_max = drawing
+pub(crate) fn drawing_shape_max(drawing: Option<&XmlDocument>) -> u32 {
+    drawing
         .into_iter()
         .flat_map(|doc| walk(doc.root()))
         .filter(|node| node.is(xdr("cNvPr")))
         .filter_map(|node| node.attr(attr("id"))?.trim().parse::<u32>().ok())
         .max()
         .unwrap_or(1)
-        .max(1);
+        .max(1)
+}
+
+pub(crate) fn shape_max(wb: &mut Workbook, sheet: &str, drawing: Option<&XmlDocument>) -> Result<u32> {
+    let drawing_max = drawing_shape_max(drawing);
     let high = wb
         .objects
         .shape_high_water

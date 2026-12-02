@@ -635,6 +635,22 @@ fn main() -> std::result::Result<(), Box<dyn std::error::Error>> {
         "- [ ] Open `{rename_out}` without repair. The table is named Revenue and its first header reads Quantity. D1 displays Quantity after recalculation. E1 displays 5 and its formula is `=SUM(Revenue[Quantity])`. Save and reopen."
     )?;
 
+    md.push_str("\n## Phase 5e-2 — chart sheet (ADR-0017)\n\n");
+    let mut wb = Workbook::new()?;
+    let mut ws = wb.worksheet()?;
+    for (row, (category, sales)) in [("North", 10.0), ("South", 20.0), ("West", 30.0)]
+        .into_iter().enumerate()
+    {
+        ws.write_string(row as u32, 0, category)?;
+        ws.write_number(row as u32, 1, sales)?;
+    }
+    let chart = Chart::new(ChartType::Column)
+        .series(Series::values("Sheet1!$B$1:$B$3").categories("Sheet1!$A$1:$A$3"))
+        .title("Regional sales");
+    wb.add_chart_sheet("Sales chart", &chart, 1)?;
+    wb.save(out_dir.join("51-p5e2-chartsheet.xlsx"))?;
+    md.push_str("- [ ] Open `51-p5e2-chartsheet.xlsx` without repair. The Sales chart tab displays a column chart titled ‘Regional sales’ using the data on Sheet1. Save and reopen.\n");
+
     md.push_str(CHECKLIST_TAIL);
     std::fs::write(out_dir.join("CHECKLIST.md"), md)?;
     // Self-check before handing the bundle over: every output re-opens with
@@ -661,6 +677,7 @@ fn main() -> std::result::Result<(), Box<dyn std::error::Error>> {
             "48-p5e1-chart-scatter.xlsx",
             "49-p5e1-chart-area.xlsx",
             rename_out,
+            "51-p5e2-chartsheet.xlsx",
         ])
         .collect();
     for out in &outs {
