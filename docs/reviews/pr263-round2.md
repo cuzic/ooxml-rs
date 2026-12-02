@@ -67,6 +67,7 @@ ADR のプローブ節（targets のみ）より厳しいが、cache の他の�
 - 修正案: 次の push で本文を直す。
 
 ## 確認したこと
+- レビュー中に push された ca676851（position fixture の proptest の `#[ignore]` を外すだけ、テストのみ）も見た。緑かどうかは CI で確かめる。
 - 本番コード差分なし（`git diff --stat origin/core/xlsx-ej-c3c...HEAD`: tests 6 ファイル、proptest-regressions 1 行、review ファイル）。
 - 無変異で `journal::tests::by_id` 13 passed。journal::tests 全体は上の 2 つの変異下で実行（259 件、11 ignored）。全体の緑は CI を見る。
 - `note_structural` の assert（差分で見た strip ⊆ 記録）は、再現と 3 つの fixture の逐次実行で成り立つ。
