@@ -1,0 +1,8 @@
+# Seeds for failure cases proptest has generated in the past. It is
+# automatically read and these particular cases re-run before any
+# novel cases are generated.
+#
+# It is recommended to check this file in to source control so that
+# everyone who runs the test benefits from these saved cases.
+cc 4d9f914f89ff88d0921c2c3f0db5f38fee16b8c383fafa7aa7740ab8944ed6fc # shrinks to case = Case { fx: Sensitive, ops: [Bait(2), Style(Earlier(0), Font(false)), Content(Earlier(0), Revert), Content(Hot(0), Revert), Content(Earlier(0), Revert), Content(Hot(1), Revert), Content(Hot(0), Revert), Content(Hot(1), Revert), Content(Hot(0), Revert), Bait(0), Write([(Hot(1), Number(1.0))], true), TwoHalf(Hot(2), 0), Content(Hot(0), Revert), Content(Hot(1), Revert), Content(Hot(1), Revert), Style(Hot(0), Font(false)), Style(Earlier(0), Index(0)), Style(Earlier(0), Font(false))], fault: None }
+cc 96b0b838852a915601543d8342ab2caa6af5f1c7f9e5257f621f5a40e2269576 # shrinks to case = Case { fx: Sensitive, ops: [Style(Hot(2), Font(false)), Style(Earlier(0), Font(false))], fault: None }

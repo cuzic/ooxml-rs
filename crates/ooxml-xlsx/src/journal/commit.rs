@@ -67,6 +67,41 @@ pub(crate) enum SaveMutant {
     PublishEarly,
     /// R2 removed: no write-back restores a cell (J1e, oracle 11).
     NoR2,
+    // ---- J1g's ledger: one switch per §7.1 / oracle-9 mutant J1 can hold ----
+    /// R1 removed: every op is applied (and then restored by R2).
+    NoR1,
+    /// R1 judged before validation: a plan refusal on a merge follower or an
+    /// array result cell is absorbed as a skipped op (F13).
+    R1BeforeValidation,
+    /// R1 (b) dropped: a write on a shared or array cell may be skipped
+    /// (`mutant_r1_skip_group` / `mutant_r1_group_cells`).
+    R1SkipGroup,
+    /// R1 skipping part of a `write_cells`: a batch is skipped when any of
+    /// its cells is a no-op.
+    R1AnyCell,
+    /// R1 (a) dropped: an op on a missing cell is a no-op when its `xf`
+    /// equals the row or column default.
+    R1MissingAsNoop,
+    /// `dimension` grown by a cell R1 skipped.
+    SkipGrowsDimension,
+    /// R3 subtracting the whole changed set (style-only cells too; B1).
+    R3SubtractChanged,
+    /// R3 subtracting a hand-off's new master (M2, round 9).
+    R3HandoffSeeded,
+    /// R3 seeded by §4.4's raw equality, not P's (`adr_r3_seed_raw`).
+    R3SeedRaw,
+    /// A cell created by a style patch counted as a content change
+    /// (`adr_missing_is_content`).
+    R3MissingIsContent,
+    /// Snapshots for the op's own cell only, not every target (M2, round 7).
+    OwnCellSnapshots,
+    /// A barrier op's targets without the members of a targeted master's
+    /// shared group (the hand-off's new master is then not snapshotted).
+    NoHandOffTargets,
+    /// A replay (recovery) that drops the last logged op.
+    RecoveryDropsLastOp,
+    /// A restore that leaves the part dirty (`restore_cell` keeps the flags).
+    RestoreKeepsDirty,
 }
 
 impl Journal {
@@ -118,15 +153,38 @@ impl Journal {
                     out.formula_set_changed = true;
                 }
             }
-            if differs && let Some(q) = style_seq {
+            if let Some(c) = carried {
+                // a cell with a carried mark: the net rule against the Base's
+                // style (J1g), the seq from this epoch or the carried one
+                if let Some(q) = style_seq.filter(|_| differs).or(c.style_seq) {
+                    let snap = self.shadow.snapshot_cell(sheet, at)?;
+                    let cur = state_of(&mut self.shadow, sheet, at, snap.node())?;
+                    if cur.s != c.base_s {
+                        out.style_seeds.push((sheet, at, q));
+                    }
+                }
+            } else if differs && let Some(q) = style_seq {
                 out.style_seeds.push((sheet, at, q));
+            }
+            #[cfg(test)]
+            if self.is_mutant(SaveMutant::R3SubtractChanged) && differs && content_seq.is_none() {
+                // B1 (revision 8): the whole changed set is subtracted from the
+                // strip set, a style-only changed cell too; it is excluded as a
+                // written, cached cell whose last write is later than any input
+                out.seeds.push((sheet, at));
+                out.written.push((sheet, at, u64::MAX));
+                out.cached.push((sheet, at));
             }
         }
         // a dead id's formula change is still a formula-set change
         // (`adr_dead_mark_drops_fx`)
         out.formula_set_changed |= self.dead_fx_changed;
+        #[cfg(test)]
+        let mutated = self.is_mutant(SaveMutant::R3SubtractChanged);
+        #[cfg(not(test))]
+        let mutated = false;
         debug_assert!(
-            out.cached.is_empty(),
+            out.cached.is_empty() || mutated,
             "J1 has no call that supplies a cache (Unsupported), so no written cell is cached"
         );
         Ok(out)
@@ -150,6 +208,12 @@ impl Journal {
             if !self.tracked.get(k).is_some_and(|t| t.differs || all_tracked)
                 && let Some((sheet, at)) = self.cell_index(k)
             {
+                by.entry(sheet).or_default().push(at);
+            }
+        }
+        #[cfg(test)]
+        if self.is_mutant(SaveMutant::SkipGrowsDimension) {
+            for &(sheet, at) in &self.skipped {
                 by.entry(sheet).or_default().push(at);
             }
         }
@@ -338,6 +402,8 @@ impl Journal {
             cols: self.cols.clone(),
             dead: self.dead.clone(),
         };
+        #[cfg(test)]
+        self.skipped.clear();
         self.commit_mark = self.next_seq - 1;
         Ok(bytes)
     }

@@ -31,6 +31,8 @@ pub(crate) enum StructuralMutant {
     StepMapOnText,
     /// The shadow is kept after a failed call (round 2 M4).
     NoRecover,
+    /// A structural op drops the style seeds of the cells it closes (round 1 M1).
+    DropCarriedStyleSeeds,
 }
 
 /// `text` with the rows of its A1 references past the step shifted, as a
@@ -1040,4 +1042,65 @@ fn the_generator_reaches_markers_merges_refusals_and_deaths() {
     assert!(marks > 200, "markers read back: {marks}");
     assert!(deaths > 100, "deletes: {deaths}");
     assert!(merges > 20, "merge extents checked by corner ids: {merges}");
+}
+
+// ---------------------------------------------------------------------
+// round 1: carried style seeds (M1) and the changed set (m1)
+
+fn style_seeds(j: &mut Journal) -> Vec<(usize, crate::reference::CellIndex, u64)> {
+    j.calc_inputs().unwrap().style_seeds
+}
+
+fn sensitive() -> Vec<u8> {
+    super::normalized::sensitive_workbook()
+}
+
+/// M1: `E1 = CELL("format", A1)` cached; bold on `A1`, then an insert far
+/// away: the style seed survives the structural op and the save strips `E1`.
+#[test]
+fn m1_a_sensitive_style_write_before_a_structural_op_stays_a_seed() {
+    let mut j = Journal::open(sensitive()).unwrap();
+    j.append(Api::Native, c1("A1", CellCall::Font(bold()))).unwrap();
+    assert_eq!(style_seeds(&mut j), vec![(0, at("A1"), 1)]);
+    j.append(Api::Native, ins_rows(50, 1)).unwrap();
+    assert_eq!(style_seeds(&mut j), vec![(0, at("A1"), 1)], "the carried mark keeps it");
+    let out = j.save().unwrap();
+    let mut wb = Workbook::from_bytes(out).unwrap();
+    let e1 = wb.worksheet().unwrap().cell(0, 4).unwrap().unwrap().value().unwrap();
+    assert_eq!(e1, crate::CellValue::Empty, "the sequential side strips E1 too");
+}
+
+/// The net rule: the style written back to the Base's after the op is no seed.
+#[test]
+fn m1_a_style_reverted_after_the_structural_op_is_not_a_seed() {
+    let mut j = Journal::open(sensitive()).unwrap();
+    j.append(Api::Native, c1("A1", CellCall::Font(bold()))).unwrap();
+    j.append(Api::Native, ins_rows(50, 1)).unwrap();
+    j.append(Api::Native, c1("A1", CellCall::Format(crate::Format::new()))).unwrap();
+    assert_eq!(style_seeds(&mut j), vec![], "the net style is the Base's");
+    // and a later style change counts again
+    j.append(Api::Native, c1("A1", CellCall::Font(italic()))).unwrap();
+    assert_eq!(style_seeds(&mut j).len(), 1);
+}
+
+#[test]
+fn m1_mutant_dropping_carried_style_seeds_is_caught() {
+    let mut j = Journal::open(sensitive()).unwrap();
+    mutant(&mut j, StructuralMutant::DropCarriedStyleSeeds);
+    j.append(Api::Native, c1("A1", CellCall::Font(bold()))).unwrap();
+    j.append(Api::Native, ins_rows(50, 1)).unwrap();
+    assert_eq!(style_seeds(&mut j), vec![]);
+}
+
+/// m1: the changed set of the test helpers includes a carried, restored cell.
+#[test]
+fn m1_changed_cells_include_carried_marks() {
+    let mut j = Journal::open(base()).unwrap();
+    j.append(Api::Native, num("A1", 9.0)).unwrap();
+    j.append(Api::Native, ins_rows(50, 1)).unwrap();
+    j.append(Api::Native, num("A1", 8.0)).unwrap();
+    j.append(Api::Native, num("A1", 9.0)).unwrap(); // restored to the epoch-1 snapshot
+    let k = j.cell_key(0, at("A1"));
+    assert!(j.changed_cells().contains(&k));
+    assert!(super::journal_record(&j).changed.contains(&(0, at("A1"))));
 }

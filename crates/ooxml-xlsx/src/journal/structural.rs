@@ -156,16 +156,26 @@ impl Journal {
                 continue;
             }
             if t.differs {
-                let base_formula = self
-                    .carried
-                    .get(&k)
-                    .map_or_else(|| t.base_p.is_formula(), |c| c.base_formula);
-                let prev = self.carried.get(&k).and_then(|c| c.content_seq);
+                let prev = self.carried.get(&k).copied();
+                let base_formula = prev.map_or_else(|| t.base_p.is_formula(), |c| c.base_formula);
+                let base_s = prev.map_or(t.state.s, |c| c.base_s);
+                #[cfg(test)]
+                let drop_style = self.structural_mutant
+                    == Some(super::tests::structural::StructuralMutant::DropCarriedStyleSeeds);
+                #[cfg(not(test))]
+                let drop_style = false;
+                let style_seq = if drop_style {
+                    None
+                } else {
+                    t.style_seqs.last().copied().or(prev.and_then(|c| c.style_seq))
+                };
                 self.carried.insert(
                     k,
                     Carry {
-                        content_seq: t.content_seq.or(prev),
+                        content_seq: t.content_seq.or(prev.and_then(|c| c.content_seq)),
                         base_formula,
+                        style_seq,
+                        base_s,
                     },
                 );
             }

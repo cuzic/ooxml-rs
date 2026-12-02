@@ -433,7 +433,11 @@ impl Workbook {
         // disagrees with its item count (`uniqueCount` is truth-anchored,
         // so that Base must re-render repaired). Nothing above mutates, so
         // a refusal here changes nothing.
-        if order.is_empty() && counted == base.refs && (!appended || base.unique_accurate) {
+        #[cfg(test)]
+        let no_reset = crate::mutant_hooks::on(crate::mutant_hooks::Hook::NoSstReset);
+        #[cfg(not(test))]
+        let no_reset = false;
+        if !no_reset && order.is_empty() && counted == base.refs && (!appended || base.unique_accurate) {
             self.pkg.reset_part(&reg.part)?;
             reg.entries = base.entries;
             reg.reuse.retain(|_, &mut i| i < base.entries);

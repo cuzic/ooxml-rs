@@ -108,6 +108,12 @@ pub(crate) struct Carry {
     /// Whether the cell was a formula in the Base (for R3's calcChain test,
     /// inherited by the next snapshot of the cell).
     pub(crate) base_formula: bool,
+    /// The seq of the last sensitive-at-append style write while the cell
+    /// differed (R3's style seed, §7.1 (c)); it counts only while the cell's
+    /// style is not the Base's (net rule, J1g).
+    pub(crate) style_seq: Option<u64>,
+    /// The cell's `s` at the Base (inherited by later snapshots).
+    pub(crate) base_s: u32,
 }
 
 /// The id maps as of the commit mark: what a replay starts from (§3.2).
@@ -185,6 +191,9 @@ pub(crate) struct Journal {
     save_fault: Option<(commit::SaveStep, bool)>,
     #[cfg(test)]
     mutant: Option<commit::SaveMutant>,
+    /// Cells R1 skipped (read only by the `SkipGrowsDimension` mutant).
+    #[cfg(test)]
+    skipped: Vec<(usize, CellIndex)>,
     /// View mutants (view.rs tests).
     #[cfg(test)]
     mutant_echo_per_cell: bool,
@@ -301,6 +310,8 @@ impl Journal {
             save_fault: None,
             #[cfg(test)]
             mutant: None,
+            #[cfg(test)]
+            skipped: Vec::new(),
             #[cfg(test)]
             mutant_echo_per_cell: false,
             #[cfg(test)]
@@ -577,6 +588,14 @@ impl Journal {
         }
     }
 
+    /// Forgets a fresh string activation (a skipped or refused op leaves none).
+    #[cfg(test)]
+    fn forget_fresh_activation(&mut self, was_active: bool) {
+        if !was_active {
+            self.shadow.registries.strings = None;
+        }
+    }
+
     /// A prep or plan refusal: forget a fresh string activation, as the
     /// sequential setters do, and return the refusal. Nothing else changed.
     fn plan_err(&mut self, was_active: bool, e: Error) -> JournalError {
@@ -598,7 +617,28 @@ impl Journal {
     ) -> std::result::Result<Accepted, JournalError> {
         let (staged, plan) = match self.shadow.plan_with_headers(prepared) {
             Ok(p) => p,
-            Err(e) => return Err(self.plan_err(was_active, e)),
+            Err(e) => {
+                #[cfg(test)]
+                if self.is_mutant(commit::SaveMutant::R1BeforeValidation)
+                    && matches!(e, Error::MergedCell { .. } | Error::ArrayResultCell { .. })
+                {
+                    // the mutant judges R1 before validation: the write is
+                    // "the same value", so it is skipped, not refused (F13)
+                    self.forget_fresh_activation(was_active);
+                    let op = self.op_of(input).map_err(|source| JournalError::Internal { seq, source })?;
+                    for key in self.keys_of(&op) {
+                        self.push_key(key, seq);
+                    }
+                    return Ok(Accepted {
+                        op,
+                        targets: Vec::new(),
+                        snapshot_failed: false,
+                        applied: false,
+                        style_sensitive: false,
+                    });
+                }
+                return Err(self.plan_err(was_active, e));
+            }
         };
         self.accept_decided(input, Staged::Headers(staged), plan, was_active, seq)
     }
@@ -640,12 +680,28 @@ impl Journal {
         let report = plan
             .report(&mut self.shadow)
             .map_err(|source| JournalError::Internal { seq, source })?;
-        if !report.is_empty()
-            && staged.is_empty()
-            && report
-                .iter()
-                .all(|t| t.exists && !t.group_or_array && t.state_same && t.node_same && t.validation_same)
-        {
+        // the hand mutants of R1's conjuncts (J1g, oracle 9)
+        #[cfg(test)]
+        let (m_missing, m_group, m_any, m_no_r1) = {
+            use commit::SaveMutant as M;
+            (
+                self.is_mutant(M::R1MissingAsNoop),
+                self.is_mutant(M::R1SkipGroup),
+                self.is_mutant(M::R1AnyCell),
+                self.is_mutant(M::NoR1),
+            )
+        };
+        #[cfg(not(test))]
+        let (m_missing, m_group, m_any, m_no_r1) = (false, false, false, false);
+        let skippable = |t: &crate::edit::TargetReport| {
+            (t.exists || m_missing)
+                && (!t.group_or_array || m_group)
+                && t.state_same
+                && t.node_same
+                && t.validation_same
+        };
+        let skip = if m_any { report.iter().any(skippable) } else { report.iter().all(skippable) };
+        if !m_no_r1 && !report.is_empty() && staged.is_empty() && skip {
             // R1 skip (a call is skipped only whole, §7.1): no snapshots,
             // no apply, no R2. Keys are pushed (echo needs them); a fresh
             // string activation is forgotten, so the skipped op is invisible
@@ -655,6 +711,8 @@ impl Journal {
             if !was_active {
                 self.shadow.registries.strings = None;
             }
+            #[cfg(test)]
+            self.skipped.extend(report.iter().map(|t| (t.sheet, t.at)));
             let op = self.op_of(input).map_err(|source| JournalError::Internal { seq, source })?;
             for key in self.keys_of(&op) {
                 self.push_key(key, seq);
@@ -667,7 +725,16 @@ impl Journal {
                 style_sensitive: false,
             });
         }
-        let targets: Vec<Target> = report.iter().map(|t| Target { at: t.at, named: t.named }).collect();
+        #[cfg(test)]
+        let own_only = self.is_mutant(commit::SaveMutant::OwnCellSnapshots);
+        #[cfg(not(test))]
+        let own_only = false;
+        // (the `OwnCellSnapshots` mutant keeps only the cells the op names, not a hand-off's new master)
+        let targets: Vec<Target> = report
+            .iter()
+            .filter(|t| !own_only || t.named)
+            .map(|t| Target { at: t.at, named: t.named })
+            .collect();
         // snapshots of the targets not yet tracked (kept local until the op is accepted)
         let mut fresh: Vec<(CellKey, Tracked)> = Vec::new();
         let mut snapshot_error = None;
@@ -934,7 +1001,7 @@ impl Journal {
         call: &BarrierCall,
     ) -> Result<Vec<CellIndex>> {
         let parsed = || range.and_then(|t| crate::CellRange::parse(t).ok());
-        match call {
+        let listed: Result<Vec<CellIndex>> = match call {
             BarrierCall::SetHyperlink(_, opts) if opts.text.is_some() => {
                 #[cfg(test)]
                 if self.barrier_mutant == Some(tests::barrier::BarrierMutant::LinkTargetLast) {
@@ -961,7 +1028,49 @@ impl Journal {
                 Ok(t.write_candidates())
             }
             _ => Ok(Vec::new()),
+        };
+        // A write to a shared group's master hands the group off to its next
+        // member, a node the op never names (C1's report lists it as a target
+        // for a keyed op). The barrier ops have no plan to report from, so
+        // every member of a targeted master's group is a target too: a
+        // superset, the unchanged ones restore to themselves. Unlike a keyed
+        // hand-off (the new master is `named: false` and keeps its own seq),
+        // every member is `named: true`; the seq of a member whose P differs
+        // from the Base's is only read for cached cells, none in J1 (J2 must
+        // revisit this before a call that supplies a cache lands) (J1g, found by
+        // oracle 11's 20,000-case run: a hyperlink's text over a hand-off
+        // master rewrote a node outside the changed set).
+        let mut cells = listed?;
+        #[cfg(test)]
+        if self.is_mutant(commit::SaveMutant::NoHandOffTargets) {
+            return Ok(cells);
         }
+        let masters: Vec<u32> = cells
+            .iter()
+            .filter_map(|&at| self.shadow.census.at(sheet, at).and_then(|f| self.shadow.census.get(f)))
+            .filter_map(|c| match c.kind {
+                crate::census::FKind::Shared { si, master: true } => Some(si),
+                _ => None,
+            })
+            .collect();
+        if !masters.is_empty() {
+            let members: Vec<CellIndex> = self
+                .shadow
+                .census
+                .alive()
+                .filter(|(_, c)| {
+                    c.sheet == sheet
+                        && matches!(c.kind, crate::census::FKind::Shared { si, .. } if masters.contains(&si))
+                })
+                .map(|(_, c)| c.at)
+                .collect();
+            for at in members {
+                if !cells.contains(&at) {
+                    cells.push(at);
+                }
+            }
+        }
+        Ok(cells)
     }
 
     /// A barrier op: its targets take snapshots first (so R2 sees them), then
@@ -1193,10 +1302,29 @@ impl Journal {
             }
         } else {
             t.differs = true;
+            #[cfg(test)]
+            if self.mutant == Some(commit::SaveMutant::R3MissingIsContent)
+                && !content_written
+                && !t.state.present
+                && cur.present
+            {
+                // a cell a style patch created counts as a content change
+                t.content_seq = Some(seq);
+            }
             if let Some(p) = &cur_p {
                 // a hand-off's new master is written without being named:
                 // it keeps the seq of its own last content write
-                t.content_seq = if *p == t.base_p {
+                #[cfg(test)]
+                let seeded_by_mutant = {
+                    use commit::SaveMutant as M;
+                    *p == t.base_p
+                        && ((self.mutant == Some(M::R3HandoffSeeded) && !named) || (self.mutant == Some(M::R3SeedRaw) && named))
+                };
+                #[cfg(not(test))]
+                let seeded_by_mutant = false;
+                t.content_seq = if seeded_by_mutant {
+                    Some(seq)
+                } else if *p == t.base_p {
                     None
                 } else if named || t.content_seq.is_none() {
                     Some(seq)
@@ -1367,11 +1495,19 @@ impl Journal {
     }
 
     pub(crate) fn changed_cells(&self) -> Vec<CellKey> {
-        self.tracked
+        // the changed set (§4.4): a current difference or a carried mark
+        let mut out: Vec<CellKey> = self
+            .tracked
             .iter()
             .filter(|(_, t)| t.differs)
             .map(|(k, _)| *k)
-            .collect()
+            .collect();
+        for k in self.carried.keys() {
+            if !out.contains(k) {
+                out.push(*k);
+            }
+        }
+        out
     }
 
     pub(crate) fn open_snapshots(&self) -> usize {

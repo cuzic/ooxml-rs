@@ -231,7 +231,11 @@ impl Journal {
             JournalError::Op(e) | JournalError::Internal { source: e, .. } => e,
             other => Error::Malformed(format!("replay: {other:?}")),
         };
-        for i in 0..self.log.len() {
+        #[cfg(test)]
+        let n = self.log.len() - usize::from(self.is_mutant(super::commit::SaveMutant::RecoveryDropsLastOp) && !self.log.is_empty());
+        #[cfg(not(test))]
+        let n = self.log.len();
+        for i in 0..n {
             let logged = self.log[i].clone();
             let input = self.input_of(&logged.op).map_err(as_error)?;
             let fresh: Option<&[super::ids::Run]> = match &logged.op {
