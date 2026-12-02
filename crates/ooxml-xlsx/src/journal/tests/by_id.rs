@@ -265,12 +265,8 @@ fn the_journal_side_record_carries_the_sequential_structural_record() {
     let stale = with_stale_cache(&out);
     let e = check_side_in(&p.base, &stale, &rec, &p.model).expect_err("stale cache");
     assert!(e.contains("structural op strips it"), "{e}");
-    let (total_before, _) = (
-        super::PROBE_CASES.load(std::sync::atomic::Ordering::Relaxed),
-        0,
-    );
-    assert!(total_before >= 1);
-    super::probe_report();
+    let (skipped, total) = super::probe_report();
+    assert!(total >= 1 && skipped <= total);
 }
 
 #[test]
@@ -304,4 +300,30 @@ fn a_cell_stripped_earlier_is_still_in_the_journal_records_structural_set() {
     );
     let e = check_side_in(&p.base, &stale, &rec, &p.model).expect_err("stale OFFSET cache");
     assert!(e.contains("B5") || e.contains("structural"), "{e}");
+}
+
+#[test]
+fn the_sequential_record_reaches_the_journal_record_when_the_probe_refuses() {
+    // round 2, m1: on the 3-D fixture the probe (the Base with only the
+    // structural ops) refuses the insert, but the sequential side, where
+    // `Sheet2!A1 = 5` first removed the 3-D formula, accepts it. The Journal's
+    // structural set is then the sequential record alone.
+    let mut p = Pair::new(&position_workbook());
+    p.step(cell(1, "A1", CellCall::Number(5.0))).unwrap();
+    p.step_structural(op(0, Axis::Row, true, 0, 1)).unwrap();
+    let j = Journal::open(p.base.clone()).unwrap();
+    let rec = p.journal_side_record(&j);
+    assert!(rec.probe_refused);
+    assert!(!p.seq_rec.structural_strips.is_empty());
+    assert_eq!(rec.structural_strips, p.seq_rec.structural_strips);
+    // a Journal output that kept `SUM(MyRange)`'s Base cache (C4, now C5)
+    let out = p.seq.to_bytes().unwrap();
+    let stale = rezip_replace(
+        &out,
+        SHEET1,
+        r#"<c r="C5"><f>SUM(MyRange)</f></c>"#,
+        r#"<c r="C5"><f>SUM(MyRange)</f><v>9</v></c>"#,
+    );
+    let e = check_side_in(&p.base, &stale, &rec, &p.model).expect_err("stale cache");
+    assert!(e.contains("[cache/structural]"), "{e}");
 }

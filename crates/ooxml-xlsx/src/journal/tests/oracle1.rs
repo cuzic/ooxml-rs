@@ -1177,6 +1177,8 @@ proptest! {
     fn sequential_equals_shadow_on_the_position_fixture(case in position_case_s()) {
         let mut tally = Tally::default();
         drive(&case, &mut tally, &mut FaultQueue::new()).finish();
+        // the probe's skip rate over this run (counts are per thread)
+        super::probe_report();
     }
 }
 mod twenty_k;

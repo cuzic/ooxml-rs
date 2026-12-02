@@ -192,12 +192,13 @@ pub(crate) struct Pair {
 /// the records and the probe work with it off (unit tests in `structural.rs`).
 pub(crate) const STRUCTURAL_OPS: bool = false;
 
-/// Probe clause skips: cases whose probe refused a structural op (counted,
-/// round 9, M1).
-pub(crate) static PROBE_CASES: std::sync::atomic::AtomicU32 =
-    std::sync::atomic::AtomicU32::new(0);
-pub(crate) static PROBE_SKIPPED: std::sync::atomic::AtomicU32 =
-    std::sync::atomic::AtomicU32::new(0);
+// Probe clause skips: cases whose probe refused a structural op are counted
+// (round 9, M1).
+thread_local! {
+    /// `(skipped, total)` of this thread's cases with a structural op: a
+    /// proptest run is one thread, so a run's counts are not another test's.
+    static PROBE_COUNTS: std::cell::Cell<(u32, u32)> = const { std::cell::Cell::new((0, 0)) };
+}
 
 /// The Journal's append of a structural op. J2b fills it in (J2a adds
 /// `OpKind::Structural`); it is reachable only under [`STRUCTURAL_OPS`].
@@ -588,10 +589,10 @@ impl Pair {
             rec.structural_strips.extend(rec.probe_strips.iter().copied());
         }
         if rec.structural_ops {
-            PROBE_CASES.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-            if rec.probe_refused {
-                PROBE_SKIPPED.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-            }
+            PROBE_COUNTS.with(|c| {
+                let (skipped, total) = c.get();
+                c.set((skipped + u32::from(rec.probe_refused), total + 1));
+            });
         }
         rec
     }
@@ -741,13 +742,12 @@ pub(crate) fn run(base: &[u8], ops: impl IntoIterator<Item = OpInput>) -> Pair {
     p
 }
 
-/// `(skipped, total)` probe counts of the cases with a structural op (round 1,
-/// m1). Panics when more than half of at least 20 cases skipped the clause: it
-/// would be mostly off.
+/// `(skipped, total)` probe counts of this thread's cases with a structural op
+/// (round 1 m1; round 2 m2). Panics when more than half of at least 20 cases
+/// skipped the clause: it would be mostly off. A generated run calls it after
+/// each case.
 pub(crate) fn probe_report() -> (u32, u32) {
-    use std::sync::atomic::Ordering::Relaxed;
-    let (skipped, total) = (PROBE_SKIPPED.load(Relaxed), PROBE_CASES.load(Relaxed));
-    eprintln!("probe clause skipped in {skipped} of {total} cases with a structural op");
-    assert!(total < 20 || skipped * 2 <= total, "the probe clause is mostly skipped");
+    let (skipped, total) = PROBE_COUNTS.with(std::cell::Cell::get);
+    assert!(total < 20 || skipped * 2 <= total, "the probe clause is skipped in {skipped} of {total} cases");
     (skipped, total)
 }
