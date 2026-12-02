@@ -300,3 +300,54 @@ fn axis_vec_cost() {
         );
     }
 }
+
+/// Oracle 10, J1g: the save under (A′) against a sequential `to_bytes`, on
+/// the same ops (ADR-0024 §7.3's target is 2x; no gate). `OOXML_J1G_ROWS` is
+/// a comma-separated list (default `10000,100000`), `OOXML_J0_OPS` the ops.
+///
+/// `cargo test -p ooxml-xlsx --release --lib journal::tests::measure::save_cost -- --ignored --nocapture`
+#[test]
+#[ignore = "a measurement, not a gate"]
+fn save_cost() {
+    use crate::journal::commit::SaveMutant;
+    let n = env("OOXML_J0_OPS", 2_000);
+    let rows: Vec<u32> = std::env::var("OOXML_J1G_ROWS")
+        .unwrap_or_else(|_| "10000,100000".into())
+        .split(',')
+        .filter_map(|v| v.trim().parse().ok())
+        .collect();
+    println!("profile: {}, ops {n}", profile());
+    for rows in rows {
+        let base = large_workbook(rows);
+        let ops = ops(rows, n);
+        let (mut seq, mut save, mut keep, mut bytes) = (Vec::new(), Vec::new(), Vec::new(), 0);
+        for _ in 0..3 {
+            // sequential: the ops through the public path, then one `to_bytes`
+            let mut wb = Workbook::from_bytes(base.clone()).unwrap();
+            for op in &ops {
+                let _ = super::super::op::apply_seq(&mut wb, op);
+            }
+            seq.push(micros(|| bytes = wb.to_bytes().unwrap().len()) / 1e3);
+            // the Journal: append all, then the save (steps 2-7, reopen included)
+            for no_reopen in [false, true] {
+                let mut j = Journal::open(base.clone()).unwrap();
+                if no_reopen {
+                    j.mutant = Some(SaveMutant::NoReopen);
+                }
+                for op in &ops {
+                    let _ = j.append(Api::Native, op.clone());
+                }
+                let t = micros(|| drop(j.save().unwrap())) / 1e3;
+                if no_reopen { keep.push(t) } else { save.push(t) }
+            }
+        }
+        let (s, j, k) = (median(seq), median(save), median(keep));
+        println!(
+            "rows {rows} ({} KiB base, {} KiB out): sequential to_bytes {s:.1} ms; Journal::save {j:.1} ms ({:.2}x), without the reopen {k:.1} ms ({:.2}x)",
+            base.len() / 1024,
+            bytes / 1024,
+            j / s,
+            k / s
+        );
+    }
+}

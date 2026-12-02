@@ -151,7 +151,11 @@ impl Workbook {
     pub(crate) fn restore_cell(&mut self, sheet: usize, at: CellIndex, snapshot: &CellSnapshot, style: RestoreStyle) -> Result<()> {
         let (part, spot) = self.cell_spot(sheet, at)?;
         let marks = &snapshot.marks;
-        let clean = |depth: usize, n: &RawNode| marks.get(depth).and_then(Option::as_ref).is_some_and(|m| m.allows_clean(n));
+        #[cfg(test)]
+        let keep_dirty = crate::mutant_hooks::on(crate::mutant_hooks::Hook::KeepDirty);
+        #[cfg(not(test))]
+        let keep_dirty = false;
+        let clean = |depth: usize, n: &RawNode| !keep_dirty && marks.get(depth).and_then(Option::as_ref).is_some_and(|m| m.allows_clean(n));
         let row_no = at.row + 1;
         // `t="s"` references the cell holds now (the registry's `count`)
         let shared_before = {
@@ -230,7 +234,11 @@ impl Workbook {
         if let Some(g) = self.graph.as_mut() {
             g.forget_everything_closure(); // an `Everything` formula may be gone
         }
-        if let Some((c, prec)) = &snapshot.formula {
+        #[cfg(test)]
+        let no_derived = crate::mutant_hooks::on(crate::mutant_hooks::Hook::NoDerived);
+        #[cfg(not(test))]
+        let no_derived = false;
+        if let Some((c, prec)) = snapshot.formula.as_ref().filter(|_| !no_derived) {
             let fid = self.census.push(c.clone());
             if let Some(g) = self.graph.as_mut() {
                 g.add(fid, prec.clone());
