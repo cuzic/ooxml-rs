@@ -127,15 +127,25 @@ fn without_transition_openings(text: &str) -> (String, usize) {
 }
 
 fn unchanged_other_parts(input: &[u8], output: &[u8], changed: &str) {
-    let before = Package::from_bytes(input.to_vec()).unwrap();
-    let after = Package::from_bytes(output.to_vec()).unwrap();
-    assert!(before.part_names().eq(after.part_names()));
-    for name in before.part_names().filter(|name| *name != changed) {
-        assert_eq!(
-            before.read_part(name).unwrap(),
-            after.read_part(name).unwrap(),
-            "{name}"
-        );
+    use std::io::{Cursor, Read};
+
+    let mut before = zip::ZipArchive::new(Cursor::new(input)).unwrap();
+    let mut after = zip::ZipArchive::new(Cursor::new(output)).unwrap();
+    assert_eq!(before.len(), after.len());
+    for index in 0..before.len() {
+        let mut old = before.by_index_raw(index).unwrap();
+        let mut new = after.by_index_raw(index).unwrap();
+        assert_eq!(old.name(), new.name());
+        if old.name() == changed {
+            continue;
+        }
+        assert_eq!(old.crc32(), new.crc32(), "{}", old.name());
+        assert_eq!(old.compression(), new.compression(), "{}", old.name());
+        let mut previous = Vec::new();
+        let mut current = Vec::new();
+        old.read_to_end(&mut previous).unwrap();
+        new.read_to_end(&mut current).unwrap();
+        assert!(previous == current, "{} changed", old.name());
     }
 }
 
