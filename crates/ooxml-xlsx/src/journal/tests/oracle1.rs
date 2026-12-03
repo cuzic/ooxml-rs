@@ -135,7 +135,7 @@ enum GenOp {
 
 /// One sheet op, drawn by kind and a name index.
 #[derive(Clone, Debug)]
-struct SheetG {
+pub(super) struct SheetG {
     kind: u8,
     which: u8,
     name: u8,
@@ -152,7 +152,7 @@ const SHEET_NAMES: [&str; 5] = ["Extra", "Renamed", "A B", "Sheet2", "Extra2"];
 
 impl SheetG {
     /// The call against the sequential workbook's sheets now (`None`: nothing to do).
-    fn input(&self, names: &[String]) -> Option<OpInput> {
+    pub(super) fn input(&self, names: &[String]) -> Option<OpInput> {
         use crate::journal::op::{DeleteMode, SheetCall};
         let n = names.len();
         let name = SHEET_NAMES[usize::from(self.name) % SHEET_NAMES.len()].to_owned();
@@ -1305,6 +1305,8 @@ pub(super) fn drive(case: &Case, tally: &mut Tally, carried: &mut FaultQueue) ->
 pub(super) enum Step {
     Op(OpInput),
     Structural(StructOp),
+    /// Drawn against the sheets the runner holds when it gets there (`SheetG::input`).
+    Sheet(SheetG),
 }
 
 /// A case's steps resolved against its fixture's Base, no sequential side.
@@ -1314,6 +1316,7 @@ pub(super) fn steps_of(case: &Case) -> Vec<Step> {
         .iter()
         .map(|op| match op {
             GenOp::Structural(s) => Step::Structural(s.op()),
+            GenOp::SheetOp(g) => Step::Sheet(g.clone()),
             _ => Step::Op(r.resolve(op)),
         })
         .collect()
@@ -1331,7 +1334,7 @@ pub(super) fn paired_case_s(structural: bool) -> BoxedStrategy<(Case, Case)> {
         .prop_flat_map(move |c1| {
             let fx = c1.fx;
             let op: BoxedStrategy<GenOp> = if structural {
-                prop_oneof![1 => keyed_op_s().boxed(), 1 => sgen_s().prop_map(GenOp::Structural).boxed()].boxed()
+                prop_oneof![1 => keyed_op_s().boxed(), 1 => struct_or_sheet_s().boxed()].boxed()
             } else {
                 op_s()
             };
