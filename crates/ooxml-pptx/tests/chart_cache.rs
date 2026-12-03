@@ -1,6 +1,6 @@
 use ooxml_core::Package;
 use ooxml_pptx::{BarChart, ChartCache, ChartSetting, ChartSource, Presentation};
-use ooxml_schema::dml::BarDirectionValues;
+use ooxml_schema::dml::{BarDirectionValues, BarGroupingValues};
 
 const SLIDE: &str = "ppt/slides/slide1.xml";
 const RELS: &str = "ppt/slides/_rels/slide1.xml.rels";
@@ -68,6 +68,10 @@ fn reads_saved_poi_series_without_following_the_workbook() {
     assert_eq!(
         group.direction,
         ChartSetting::Known(BarDirectionValues::Bar)
+    );
+    assert_eq!(
+        group.grouping,
+        Some(ChartSetting::Known(BarGroupingValues::Clustered))
     );
     let [series] = &group.series[..] else {
         panic!("one series")
@@ -139,6 +143,33 @@ fn chart_cache_ignores_chart_group_and_cache_extensions() {
             xml.replacen(&closing, &format!("{extension}{closing}"), 1)
         });
         assert_eq!(read(input, 2).expect(parent), expected, "{parent}");
+    }
+}
+
+#[test]
+fn reads_bar_grouping_defaults_and_stored_values() {
+    use BarGroupingValues::{Clustered, PercentStacked, Stacked, Standard};
+    use ChartSetting::{Known, Unknown};
+
+    for (element, expected) in [
+        ("", None),
+        ("<c:grouping/>", Some(Known(Clustered))),
+        (r#"<c:grouping val="standard"/>"#, Some(Known(Standard))),
+        (r#"<c:grouping val="stacked"/>"#, Some(Known(Stacked))),
+        (
+            r#"<c:grouping val="percentStacked"/>"#,
+            Some(Known(PercentStacked)),
+        ),
+        (
+            r#"<c:grouping val="futureGrouping"/>"#,
+            Some(Unknown("futureGrouping".into())),
+        ),
+    ] {
+        let chart = read(raw_chart(&bars(element)), 2).unwrap();
+        let [group] = chart.groups.as_slice() else {
+            panic!("expected one group for {element:?}");
+        };
+        assert_eq!(group.grouping, expected, "{element:?}");
     }
 }
 

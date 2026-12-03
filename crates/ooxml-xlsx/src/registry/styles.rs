@@ -526,18 +526,41 @@ impl Styles {
         Arc::make_mut(&mut st.tables.get_mut(&Which::Fills).expect("read").reuse).retain(|k, i| *i >= 2 || (*i == 0 && *k == none_key) || (*i == 1 && *k == gray_key));
         // number formats
         if let Some(n) = table_node(root, "numFmts") {
+            let use_smallest = !st.table(Which::NumFmts).has_ac;
+            let mut exact_by_id = HashMap::new();
             for e in n.elements().filter(|e| e.is(sml::NumberingFormat::QNAME)) {
-                let (Some(id), Some(code)) = (e.attr(QName::new("", "numFmtId")).and_then(|v| v.trim().parse::<u32>().ok()), e.attr(QName::new("", "formatCode"))) else {
+                let Some(id) = e.attr(QName::new("", "numFmtId")).and_then(|v| v.trim().parse::<u32>().ok()) else {
                     continue;
                 };
+                let code = e.attr(QName::new("", "formatCode"));
+                let exact = code.filter(|_| e.attrs().len() == 2 && e.elements().next().is_none());
+                if use_smallest && id >= 164 {
+                    // An incomplete, non-exact or conflicting record disqualifies the ID.
+                    exact_by_id.entry(id).and_modify(|prior| {
+                        if *prior != exact {
+                            *prior = None;
+                        }
+                    }).or_insert(exact);
+                }
+                let Some(code) = code else { continue };
                 Arc::make_mut(&mut st.codes).insert(id, code.to_owned());
                 if id < 164 {
                     Arc::make_mut(&mut st.redefined).insert(id);
                 } else {
                     st.custom_count += 1;
-                    if e.attrs().len() == 2 && e.elements().next().is_none() {
+                    if exact.is_some() {
                         Arc::make_mut(&mut st.custom_codes).entry(code.to_owned()).or_insert(id);
                     }
+                }
+            }
+            // Keep the first-entry policy when the current choice is ambiguous.
+            let choices = Arc::make_mut(&mut st.custom_codes);
+            for (&id, &code) in &exact_by_id {
+                if let Some(code) = code
+                    && let Some(choice) = choices.get_mut(code)
+                    && exact_by_id.get(choice).copied().flatten() == Some(code)
+                {
+                    *choice = (*choice).min(id);
                 }
             }
         }
