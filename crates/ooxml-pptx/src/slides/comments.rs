@@ -965,6 +965,10 @@ fn replacement_paragraphs(
     xml
 }
 
+fn is_ordinary_whitespace(item: &ooxml_core::RawItem) -> bool {
+    matches!(item, ooxml_core::RawItem::Text(t) if t.is_whitespace() && !t.is_cdata())
+}
+
 fn drop_comment_rel_for(doc: &mut XmlDocument, part: &str, rid: &str) -> Result<bool> {
     let mut root = doc.lens_mut::<pml::Slide>()?;
     let Some(list_index) = root
@@ -986,7 +990,8 @@ fn drop_comment_rel_for(doc: &mut XmlDocument, part: &str, rid: &str) -> Result<
         if ext.elements().any(|rel| {
             rel.is(pml::CommentRelationship::QNAME) && rel.attr(q(R_NS, "id")) == Some(rid)
         }) {
-            if ext.elements().count() != 1 {
+            let content = ext.children().iter().filter(|item| !is_ordinary_whitespace(item));
+            if content.count() != 1 {
                 return Err(
                     CommentPart::Threads.error(part, "comment extension contains other children")
                 );
@@ -1000,9 +1005,7 @@ fn drop_comment_rel_for(doc: &mut XmlDocument, part: &str, rid: &str) -> Result<
     for index in indexes.into_iter().rev() {
         list.remove_at(index);
     }
-    if list.node().children().iter().all(
-        |item| matches!(item, ooxml_core::RawItem::Text(t) if t.is_whitespace() && !t.is_cdata()),
-    ) {
+    if list.node().children().iter().all(is_ordinary_whitespace) {
         root.remove_at(list_index);
     }
     Ok(true)
@@ -1730,21 +1733,78 @@ mod tests {
     }
 
     #[test]
-    fn last_thread_deletion_preserves_extension_list_markup() {
+    fn last_thread_deletion_refuses_unrelated_children_inside_comment_extension() {
+        for marker in [
+            "<?preserve data?>",
+            "<!-- retain -->",
+            "unmodeled text",
+            "<![CDATA[ ]]>",
+            "<![CDATA[unmodeled text]]>",
+            r#"<foreign:metadata xmlns:foreign="urn:metadata"/>"#,
+        ] {
+            let mut deck = open("project/powerpoint-shape-comment.pptx");
+            let thread = existing_thread(&mut deck);
+            let (slide, _, _) = thread_part(&deck);
+            patch_xml(
+                &mut deck,
+                &slide,
+                "<p188:commentRel ",
+                &format!("{marker}<p188:commentRel "),
+            );
+            refuses(
+                &mut deck,
+                |e| assert_matches!(e, Error::CommentPartNotEditable { reason, .. } if reason == "comment extension contains other children"),
+                |d| d.delete_comment(0, &thread),
+            );
+        }
+    }
+
+    #[test]
+    fn last_thread_deletion_accepts_formatting_whitespace_in_comment_extension() {
         let mut deck = open("project/powerpoint-shape-comment.pptx");
         let thread = existing_thread(&mut deck);
-        let (slide, _, _) = thread_part(&deck);
-        // SYNTHETIC: lexical siblings in the slide-level extension list.
-        let marker = "<!-- preserve --><?test preserve?>";
+        let (slide, part, rid) = thread_part(&deck);
+        let mut control = open("project/powerpoint-shape-comment.pptx");
+        control.delete_comment(0, &thread).unwrap();
+        patch_xml(&mut deck, &slide, "<p188:commentRel ", "\n  <p188:commentRel ");
         patch_xml(
             &mut deck,
             &slide,
-            "</p:extLst></p:sld>",
-            &format!("{marker}</p:extLst></p:sld>"),
+            &format!(r#"r:id="{rid}"/></p:ext></p:extLst></p:sld>"#),
+            &format!("r:id=\"{rid}\"/>\r\n\t</p:ext>\n</p:extLst></p:sld>"),
         );
         deck.delete_comment(0, &thread).unwrap();
-        let xml = String::from_utf8(deck.pkg.read_part(&slide).unwrap()).unwrap();
-        assert!(xml.contains(&format!("<p:extLst>{marker}</p:extLst></p:sld>")));
+        let saved = Presentation::from_bytes(deck.to_bytes().unwrap()).unwrap();
+        assert!(!saved.pkg.contains(&part));
+        assert!(saved.pkg.content_type(&part).is_none());
+        assert!(saved.pkg.relationships(&slide).unwrap().by_id(&rid).is_none());
+        assert_eq!(saved.pkg.read_part(&slide).unwrap(), control.pkg.read_part(&slide).unwrap());
+    }
+
+    #[test]
+    fn last_thread_deletion_preserves_extension_list_markup() {
+        // SYNTHETIC: lexical siblings in the slide-level extension list,
+        // with and without a second extension that itself contains a PI.
+        for marker in [
+            "<!-- preserve --><?test preserve?>",
+            concat!(
+                "<!-- preserve --><?test preserve?>",
+                r#"<p:ext uri="urn:unrelated"><?test inside-unrelated?></p:ext>"#,
+            ),
+        ] {
+            let mut deck = open("project/powerpoint-shape-comment.pptx");
+            let thread = existing_thread(&mut deck);
+            let (slide, _, _) = thread_part(&deck);
+            patch_xml(
+                &mut deck,
+                &slide,
+                "</p:extLst></p:sld>",
+                &format!("{marker}</p:extLst></p:sld>"),
+            );
+            deck.delete_comment(0, &thread).unwrap();
+            let xml = String::from_utf8(deck.pkg.read_part(&slide).unwrap()).unwrap();
+            assert!(xml.contains(&format!("<p:extLst>{marker}</p:extLst></p:sld>")));
+        }
     }
 
     #[test]
