@@ -249,6 +249,42 @@ fn page_setup_margins_print_header_footer_breaks() {
 // ---- workbook protection (§11) ----
 
 #[test]
+fn replacing_workbook_protection_preserves_revision_attributes() {
+    const PART: &str = "xl/workbook.xml";
+    let base = book(&[("S", "")], "", "");
+    for revision in [
+        r#"lockRevision="true" revisionsPassword="ABCD" revisionsPasswordCharacterSet="windows-1252""#,
+        r#"lockRevision="1" revisionsAlgorithmName="SHA-512" revisionsHashValue="AQID" revisionsSaltValue="BAUG" revisionsSpinCount="10""#,
+    ] {
+        let kept = format!(r#"{revision} xmlns:ext="urn:example:protection" mc:Ignorable="ext" ext:tag="keep""#);
+        let original = format!(
+            r#"<workbookProtection {kept} workbookAlgorithmName="SHA-512" workbookHashValue="AAAA" workbookSaltValue="AQID" workbookSpinCount="20" lockStructure="1"/>"#,
+        );
+        let xml = text(&base, PART).replacen("<sheets>", &format!("{original}<sheets>"), 1);
+        let input = with_part(&base, PART, &xml);
+        let mut workbook = Workbook::from_bytes(input.clone()).unwrap();
+
+        for (protection, managed) in [
+            (
+                WorkbookProtection::new().password("password").legacy_hash(),
+                r#"workbookPassword="83AF" lockStructure="1""#,
+            ),
+            (
+                WorkbookProtection::new().lock_windows(true),
+                r#"lockStructure="1" lockWindows="1""#,
+            ),
+        ] {
+            workbook.protect_workbook(&protection).unwrap();
+            let output = workbook.to_bytes().unwrap();
+            let expected = format!(r#"<workbookProtection {kept} {managed}/>"#);
+            assert_eq!(text(&output, PART), xml.replace(&original, &expected));
+            assert_l1_except(&input, &output, &[PART]);
+            workbook = Workbook::from_bytes(output).unwrap();
+        }
+    }
+}
+
+#[test]
 fn workbook_protection_and_legacy_hash() {
     let input = book(&[("S", "")], "", "");
     let mut wb = Workbook::from_bytes(input.clone()).unwrap();
