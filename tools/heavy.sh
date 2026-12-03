@@ -10,5 +10,7 @@ export CARGO_BUILD_JOBS="${CARGO_BUILD_JOBS:-8}"
 export OOXML_HEAVY=1
 # A fixed path, not $TMPDIR: every worktree and sandbox must share it.
 lock="/tmp/ooxml-rs-heavy-$(id -u).lock"
-flock -n -o -E 75 "$lock" true || echo "heavy.sh: waiting for another heavy command" >&2
-exec flock -o "$lock" "$@"
+exec 9>"$lock"
+flock -n 9 || { echo "heavy.sh: waiting for another heavy command" >&2; flock 9; }
+# The command inherits fd 9, so the lock lasts as long as it (and its children) run.
+exec "$@"

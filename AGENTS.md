@@ -26,6 +26,7 @@ cargo xtask codegen --check
 ```
 
 - 3 つとも **CI で**通ること（CI は毎 PR、この 3 つを workspace 全体で回す）。手元で workspace 全体を回す必要はない。
+  main と衝突している PR では CI が走らないので、先に main を取り込む。
 - 手元では、push する前に次を通す（「手元のビルドの負荷」も読む）:
   - 触ったクレートのテストと clippy:
     `cargo test -p <crate> --all-features` と `cargo clippy -p <crate> --all-targets --all-features -- -D warnings`
@@ -53,7 +54,8 @@ cargo xtask codegen --check
 
 - cargo の並列数は 8 を標準にする: `export CARGO_BUILD_JOBS=8`（CI には設定しない）。
 - workspace 全体のテストと clippy、ADR が求める長時間の oracle（20,000 ケースなど）、性能計測は、
-  `tools/heavy.sh <コマンド>` で実行する。同じユーザーの中で 1 本ずつ順番に走り、並列数も 8 になる。
+  `tools/heavy.sh <コマンド>` で実行する。同じユーザーの中で 1 本ずつ順番に走る。
+  `CARGO_BUILD_JOBS` が未設定なら 8 にする（設定済みの値はそのまま使う）。これはビルドの並列数で、テストのスレッド数は変えない。
 - 順番待ちは長くなることがある。時間制限のある実行環境では、バックグラウンドで実行して完了を待つ。
 - `heavy.sh` が止めるのは `heavy.sh` どうしの重なりだけ。性能計測の前には `uptime` で負荷を確かめ、
   負荷平均を計測値と一緒に報告する。負荷が高いときは測り直す。
