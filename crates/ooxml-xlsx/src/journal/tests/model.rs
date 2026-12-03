@@ -190,7 +190,7 @@ pub(crate) fn new_line_id(n: u64) -> u32 {
 /// the Journal's own bookkeeping; J2b can cross-check the two.
 pub(crate) fn probe_strips(
     base: &[u8],
-    ops: &[StructOp],
+    ops: &[ProbeOp],
 ) -> (std::collections::BTreeSet<Cell>, bool) {
     use super::predicates::{Doc, strips};
     let mut wb = Workbook::from_bytes(base.to_vec()).expect("Base workbook");
@@ -198,12 +198,26 @@ pub(crate) fn probe_strips(
     let mut found = std::collections::BTreeSet::new();
     for op in ops {
         let before = Doc::of_model(&wb.to_bytes().expect("bytes"), &model);
-        if op.apply_seq(&mut wb).is_err() {
+        let r = match op {
+            ProbeOp::Struct(op) => op.apply_seq(&mut wb),
+            ProbeOp::Sheet(input) => crate::journal::op::apply_seq(&mut wb, input),
+        };
+        if r.is_err() {
             return (found, true);
         }
-        model.apply(op);
+        if let ProbeOp::Struct(op) = op {
+            model.apply(op);
+        }
         let after = Doc::of_model(&wb.to_bytes().expect("bytes"), &model);
         found.extend(strips(&before, &after));
     }
     (found, false)
+}
+
+/// One op of the probe's replay: a structural op or a sheet op (the sheet ops
+/// the generator draws leave the sheets' indices as they are).
+#[derive(Clone, Debug)]
+pub(crate) enum ProbeOp {
+    Struct(StructOp),
+    Sheet(Box<crate::journal::op::OpInput>),
 }

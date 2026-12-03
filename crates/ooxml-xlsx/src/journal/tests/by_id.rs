@@ -231,7 +231,7 @@ fn the_probe_clause_fails_a_targeted_cell_the_probe_stripped() {
 fn the_probe_stops_at_a_refused_structural_op() {
     // the first op is refused (a 3-D range would change); the probe reports
     // it and keeps what the earlier ops stripped
-    let ops = [op(0, Axis::Row, true, 2, 1), op(0, Axis::Row, true, 0, 1)];
+    let ops = [op(0, Axis::Row, true, 2, 1), op(0, Axis::Row, true, 0, 1)].map(super::model::ProbeOp::Struct);
     let (strips, refused) = probe_strips(&position_workbook(), &ops);
     assert!(refused);
     assert!(strips.contains(&id("C4")));

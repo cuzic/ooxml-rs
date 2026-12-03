@@ -107,9 +107,16 @@ const fn ct_default(only: &'static [(&'static str, Val)]) -> Allowed {
     Allowed { part: Part::Named(CT), path: "Default", kind: Kind::Subtree, only }
 }
 
-/// The sheet's relationships may be created (the part itself, once).
-const SHEET_RELS_MAY_APPEAR: Allowed =
-    Allowed { part: Part::SheetRels, path: "Relationship", kind: Kind::Create, only: &[] };
+/// The sheet's relationships part may be created, for relationships of one
+/// `Type` (J2e, PR #257 round 2 m1: the row used to allow any relationship).
+const fn rels_may_appear(only: &'static [(&'static str, Val)]) -> Allowed {
+    Allowed { part: Part::SheetRels, path: "Relationship", kind: Kind::Create, only }
+}
+
+const T_COMMENTS: &[(&str, Val)] = &[("Type", Val::Is("http://schemas.openxmlformats.org/officeDocument/2006/relationships/comments"))];
+const T_VML: &[(&str, Val)] = &[("Type", Val::Is("http://schemas.openxmlformats.org/officeDocument/2006/relationships/vmlDrawing"))];
+const T_DRAWING: &[(&str, Val)] = &[("Type", Val::Is("http://schemas.openxmlformats.org/officeDocument/2006/relationships/drawing"))];
+const T_TABLE: &[(&str, Val)] = &[("Type", Val::Is("http://schemas.openxmlformats.org/officeDocument/2006/relationships/table"))];
 
 // Each family names what it may add or change: its parts by name, its
 // relationships by `Type`, its content types by `PartName` or `Extension`, and
@@ -126,7 +133,8 @@ const NOTES: &[Allowed] = &[
     prefixed("xl/comments"),
     prefixed("xl/drawings/vmlDrawing"),
     on_sheet("legacyDrawing", Kind::Subtree),
-    SHEET_RELS_MAY_APPEAR,
+    rels_may_appear(T_COMMENTS),
+    rels_may_appear(T_VML),
     rel_row("Relationship", Part::SheetRels, &[("Type", Val::Is("http://schemas.openxmlformats.org/officeDocument/2006/relationships/comments"))]),
     rel_row("Relationship", Part::SheetRels, &[("Type", Val::Is("http://schemas.openxmlformats.org/officeDocument/2006/relationships/vmlDrawing"))]),
     ct_override(&[("PartName", Val::StartsWith("/xl/comments"))]),
@@ -148,7 +156,7 @@ const IMAGES: &[Allowed] = &[
     prefixed("xl/drawings/drawing"),
     prefixed("xl/drawings/_rels/drawing"),
     on_sheet("drawing", Kind::Subtree),
-    SHEET_RELS_MAY_APPEAR,
+    rels_may_appear(T_DRAWING),
     rel_row("Relationship", Part::SheetRels, &[("Type", Val::Is("http://schemas.openxmlformats.org/officeDocument/2006/relationships/drawing"))]),
     ct_override(&[("PartName", Val::StartsWith("/xl/drawings/drawing"))]),
     ct_default(&[("Extension", Val::Is("png"))]),
@@ -168,7 +176,7 @@ const TABLES: &[Allowed] = &[
     prefixed("xl/tables/"),
     on_sheet("tableParts", Kind::Container),
     on_sheet("tableParts/tablePart", Kind::Subtree),
-    SHEET_RELS_MAY_APPEAR,
+    rels_may_appear(T_TABLE),
     rel_row("Relationship", Part::SheetRels, &[("Type", Val::Is("http://schemas.openxmlformats.org/officeDocument/2006/relationships/table"))]),
     ct_override(&[("PartName", Val::StartsWith("/xl/tables/"))]),
 ];
