@@ -707,7 +707,10 @@ impl Document {
         self.table_gate()?;
         let plan = self.plan_insert_rows(t, at, count, template, false)?;
         let part = &self.stories[t.story.0].id.part;
-        plan.write(self.pkg.xml_part_mut(part)?, count, None)?;
+        // A template property can refuse after the new row is inserted.
+        let mut staged = self.pkg.parsed_part(part).expect("story part is parsed").clone();
+        plan.write(&mut staged, count, None)?;
+        *self.pkg.xml_part_mut(part)? = staged;
         self.table_changed(t.story, &plan.path);
         Ok(())
     }
@@ -1181,8 +1184,9 @@ impl Document {
         }
         let width = grid.cols[grid_cols.clone()].iter().try_fold(0u64, |sum, col| sum.checked_add(grid_width(col)?));
         let row_ks: Vec<usize> = rows.clone().collect();
-        let xml = self.pkg.xml_part_mut(&part)?;
-        let mut tl = crate::structure::table_lens(xml, kind, &path)?.ok_or(Error::NoSuchTable(t.index))?;
+        // Merging removes cells before writing properties that can refuse.
+        let mut staged = doc.clone();
+        let mut tl = crate::structure::table_lens(&mut staged, kind, &path)?.ok_or(Error::NoSuchTable(t.index))?;
         for (n, (row_k, (_, items))) in row_ks.iter().zip(plan.iter()).enumerate() {
             let mut row = tl.nth_child_mut::<TableRow>(*row_k).expect("row");
             for &item in items[1..].iter().rev() {
@@ -1208,6 +1212,7 @@ impl Document {
                 }
             }
         }
+        *self.pkg.xml_part_mut(&part)? = staged;
         self.table_changed(t.story, &path);
         Ok(())
     }
