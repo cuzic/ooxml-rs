@@ -287,8 +287,8 @@ impl Workbook {
     /// Applies defined name edits with their optional scopes and comments in order.
     ///
     /// Creating a name that fails lexical validation returns [Error::InvalidName].
-    /// Existing names can still be updated or removed. An error leaves the
-    /// workbook unchanged.
+    /// Existing names can still be updated or removed. Validation refusals
+    /// leave the workbook unchanged.
     pub fn set_defined_names<'a>(&mut self, edits: impl IntoIterator<Item = (&'a str, &'a str, Option<u32>, Option<&'a str>)>) -> Result<()> {
         self.check_editable()?;
         let part = self.workbook_part.clone();
