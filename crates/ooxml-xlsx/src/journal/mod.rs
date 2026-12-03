@@ -600,6 +600,11 @@ impl Journal {
         let mut acc = self.accept_inner(input, seq, fresh)?;
         acc.style_sensitive = sensitive;
         acc.fast.style_sensitive = sensitive;
+        // a barrier op's or a splice's targets are cells a cut op may touch
+        // again: `truncate_fast` must see that it would have to apply them
+        if acc.fast.cells.is_empty() {
+            acc.fast.cells = acc.targets.iter().map(|t| self.cell_key(input.sheet, t.at)).collect();
+        }
         Ok(acc)
     }
 
