@@ -51,6 +51,8 @@ pub(crate) enum TruncMutant {
     FastNoGenerationBump,
     /// `truncate_fast` takes a cut op that is not eligible for the fast path.
     FastTakesIneligible,
+    /// `truncate_fast` restores the oldest snapshot first (PR #302 M1).
+    FastRestoresOldestFirst,
     /// A failure inside `truncate_fast` is returned, not replayed.
     FastNoFallback,
 }
@@ -267,7 +269,19 @@ impl Journal {
         self.fast_fault_point(0)?;
         #[cfg(test)]
         let mut skip_one = self.trunc_mutant == Some(TruncMutant::FastSkipsOneRestore);
-        for &(k, only_cut) in &plan.cells {
+        // newest snapshot first: a snapshot sees the ancestors the writes
+        // before it left dirty or created, so restoring the older ones last
+        // lets an ancestor go clean and a session row go away (PR #302 M1, M2)
+        let mut order: Vec<(CellKey, bool)> = plan.cells.clone();
+        #[cfg(test)]
+        let oldest_first = self.trunc_mutant == Some(TruncMutant::FastRestoresOldestFirst);
+        #[cfg(not(test))]
+        let oldest_first = false;
+        order.sort_by_key(|(k, _)| self.tracked.get(k).map_or(0, |t| t.since));
+        if !oldest_first {
+            order.reverse();
+        }
+        for &(k, only_cut) in &order {
             let (sheet, at) = self
                 .cell_index(&k)
                 .ok_or_else(|| Error::Malformed("a cut op's cell has no position".into()))?;

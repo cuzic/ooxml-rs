@@ -252,7 +252,9 @@ fn a_journal_broken_by_a_replay_fault_recovers_by_truncate_at() {
     let mark = j.current_seq();
     put(&mut j, num("A3", 33.0));
     put(&mut j, num("A4", 44.0));
-    // the truncation's own replay fails: eager, so `truncate` says so
+    // the truncation's own replay fails: eager, so `truncate` says so (the fast
+    // path would not replay this cut at all: it is switched off here)
+    j.fast_off = true;
     j.replay_fault = Some((ApplyStep::Target, false));
     let r = j.truncate(mark + 1);
     assert_matches!(r, Err(JournalError::Internal { .. }));

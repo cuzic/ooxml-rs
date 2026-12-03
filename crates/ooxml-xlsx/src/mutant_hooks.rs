@@ -20,6 +20,8 @@ pub(crate) enum Hook {
     /// A Base row a structural op shifted counts as changed for attribute
     /// order (decision 7, J2b).
     ShiftedRowIsChanged,
+    /// `restore_cell` drops an empty session row even when its snapshot saw the row (PR #302 M2).
+    DropSeenRow,
 }
 
 thread_local! {

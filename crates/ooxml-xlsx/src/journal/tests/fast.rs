@@ -90,21 +90,17 @@ fn white_box(j: &mut Journal) -> (String, BTreeMap<usize, String>) {
         vm_derived.push(format!("{fcell:?} {}", wb.census.vm_cells.contains(&(sheet, at))));
     }
     writeln!(out, "derived {vm_derived:?}").unwrap();
+    // which parts a save would write again (PR #302 M1: a cut that leaves a
+    // sheet dirty changes the bytes)
+    let parts: Vec<String> = j.shadow().sheets.iter().filter_map(|e| e.part.clone()).collect();
+    let mut dirty = Vec::new();
+    for part in parts {
+        let d = j.shadow_mut().pkg.xml_part(&part).is_ok_and(|d| d.is_dirty());
+        dirty.push(format!("{part}:{d}"));
+    }
+    writeln!(out, "dirty {dirty:?}").unwrap();
     let indexes = j.shadow().indexes.iter().map(|(s, i)| (*s, format!("{i:?}"))).collect();
     (out, indexes)
-}
-
-/// `(row, cells)` of the rows of an index (its `Debug` text) that hold a cell.
-fn index_cells(text: &str) -> Vec<String> {
-    text.split("RowEntry {")
-        .skip(1)
-        .filter_map(|r| {
-            let row = r.split(',').next()?.to_owned();
-            let cells = &r[r.find("cells:")?..];
-            let cells = cells.split(" }").next()?.to_owned();
-            (cells != "cells: Ok([])").then(|| format!("{row} {cells}"))
-        })
-        .collect()
 }
 
 /// `Err` names the first difference between the two Journals' states.
@@ -114,20 +110,13 @@ fn compare(a: &mut Journal, b: &mut Journal) -> Result<(), String> {
         let d = wa.lines().zip(wb.lines()).find(|(x, y)| x != y).map(|(x, y)| format!("fast:   {x}\nreplay: {y}"));
         return Err(format!("white-box state: {}", d.unwrap_or_else(|| "length".into())));
     }
-    // The row indexes, only for the sheets both have built one for, and only
-    // the rows that hold a cell: a row element the session created and its
-    // cells then left (a structural delete) is kept by a replay and dropped by
-    // the restore of a cell later put there (`restore_cell`'s session-row rule,
-    // which R2 applies the same way), an empty element the output does not
-    // show (F11: shadow nodes are history-dependent).
+    // The row indexes, whole (PR #302 M2: an empty session row counts), for
+    // the sheets both have built one for.
     for (s, x) in &ia {
         if let Some(y) = ib.get(s)
             && x != y
         {
-            let (nx, ny) = (index_cells(x), index_cells(y));
-            if nx != ny {
-                return Err(format!("row index of sheet {s}\nfast:   {nx:#?}\nreplay: {ny:#?}"));
-            }
+            return Err(format!("row index of sheet {s}\nfast:   {x}\nreplay: {y}"));
         }
     }
     let (oa, ob) = (observe(a), observe(b));
@@ -135,6 +124,20 @@ fn compare(a: &mut Journal, b: &mut Journal) -> Result<(), String> {
         return Err(format!("reads, echoes or counters differ\nfast:\n{oa}\nreplay:\n{ob}"));
     }
     Ok(())
+}
+
+thread_local! {
+    /// A mutant the fast cuts of `oracle14` run under (the tests that show the
+    /// oracle kills it).
+    static ORACLE_MUTANT: std::cell::Cell<(Option<TruncMutant>, Option<crate::mutant_hooks::Hook>)> = const { std::cell::Cell::new((None, None)) };
+}
+
+/// `j.truncate(t)` under the thread's oracle mutant.
+fn mutated_truncate(j: &mut Journal, t: u64) -> Result<(), JournalError> {
+    let (m, hook) = ORACLE_MUTANT.get();
+    j.trunc_mutant = m;
+    let _g = hook.map(crate::mutant_hooks::Guard::set);
+    j.truncate(t)
 }
 
 /// What a case's cut did, for the coverage test.
@@ -166,22 +169,36 @@ impl std::ops::AddAssign for Counts {
 /// Runs `case` twice, cuts both at the end of the first `k` steps (one by
 /// `truncate`, the other with the fast path off), compares them, runs the cut
 /// steps again on both and compares again, and saves both.
-fn oracle14(case: &Case, k: usize, near_end: bool, save_at: Option<usize>) -> Result<Counts, String> {
+fn oracle14(case: &Case, k: usize, near_end: bool, save_at: Option<usize>, ragged: bool) -> Result<Counts, String> {
     // Driving a case runs oracle 1's per-op assertions; one of them fails for a
     // case this generator can draw at about 1 in 1,000 (an `add_table` over an
     // array result cell: the sequential call says `ArrayResultCell`, the
-    // Journal `TableRange`; it does not involve a truncation, see the PR's
-    // open questions). Such a case is skipped here, and counted.
-    let Ok((base, steps)) = std::panic::catch_unwind(|| steps_of(case)) else {
-        return Ok(Counts { driver_panics: 1, ..Counts::default() });
+    // Journal `TableRange`; it does not involve a truncation, J3e's). Only that
+    // panic is skipped, and counted; any other one fails the test.
+    let (base, steps) = match std::panic::catch_unwind(|| steps_of(case)) {
+        Ok(x) => x,
+        Err(payload) => {
+            let msg = payload.downcast_ref::<String>().map(String::as_str).or_else(|| payload.downcast_ref::<&str>().copied()).unwrap_or("");
+            if msg.contains("ArrayResultCell") && msg.contains("TableRange") {
+                return Ok(Counts { driver_panics: 1, ..Counts::default() });
+            }
+            std::panic::resume_unwind(payload);
+        }
     };
+    let base = if ragged { ragged_base(&base) } else { base };
+    oracle14_on(&base, &steps, k, near_end, save_at)
+}
+
+/// Oracle 14 over a Base and the steps taken on it.
+fn oracle14_on(base: &[u8], steps: &[Step], k: usize, near_end: bool, save_at: Option<usize>) -> Result<Counts, String> {
+    let base = base.to_vec();
     let n = steps.len();
     let k = if near_end { n.saturating_sub(1 + k % 2) } else { k % (n + 1) };
     let save_at = save_at.map(|m| m % (n + 1));
     let mut c = Counts { structural: u32::from(steps.iter().any(|s| matches!(s, Step::Structural(_)))), ..Counts::default() };
-    let t = build(&base, &steps, k, save_at.filter(|&m| m <= k)).current_seq();
-    let mut a = build(&base, &steps, n, save_at);
-    let mut b = build(&base, &steps, n, save_at);
+    let t = build(&base, steps, k, save_at.filter(|&m| m <= k)).current_seq();
+    let mut a = build(&base, steps, n, save_at);
+    let mut b = build(&base, steps, n, save_at);
     b.fast_off = true;
     if a.commit_mark > t {
         c.refused = 1;
@@ -189,7 +206,7 @@ fn oracle14(case: &Case, k: usize, near_end: bool, save_at: Option<usize>) -> Re
     }
     c.saved_before = u32::from(a.commit_mark > 0);
     c.cut = u32::from(a.current_seq() > t);
-    let (ra, rb) = (a.truncate(t), b.truncate(t));
+    let (ra, rb) = (mutated_truncate(&mut a, t), b.truncate(t));
     if format!("{ra:?}") != format!("{rb:?}") {
         return Err(format!("results: {ra:?} vs {rb:?}"));
     }
@@ -198,6 +215,21 @@ fn oracle14(case: &Case, k: usize, near_end: bool, save_at: Option<usize>) -> Re
     c.replayed = a.fast_stats.ineligible + a.fast_stats.fell_back;
     assert_eq!(a.fast_stats.fell_back, 0, "the fast path failed inside");
     compare(&mut a, &mut b).map_err(|e| format!("after the cut: {e}"))?;
+    // saved right after the cut, on both sides (further ops would overwrite
+    // what a stale dirty flag or an empty row changed), on Journals of their
+    // own so that the further ops below still run on unsaved ones (M3)
+    {
+        let mut a2 = build(&base, steps, n, save_at);
+        let mut b2 = build(&base, steps, n, save_at);
+        b2.fast_off = true;
+        mutated_truncate(&mut a2, t).map_err(|e| format!("{e:?}"))?;
+        b2.truncate(t).map_err(|e| format!("{e:?}"))?;
+        match (a2.save(), b2.save()) {
+            (Ok(x), Ok(y)) if x == y => {}
+            (Err(x), Err(y)) if format!("{x:?}") == format!("{y:?}") => {}
+            (x, y) => return Err(format!("the bytes saved right after the cut differ: {:?} vs {:?}", x.map(|v| v.len()), y.map(|v| v.len()))),
+        }
+    }
     // the same further ops on both: the cut steps again
     for step in &steps[k..] {
         let (x, y) = match step {
@@ -235,14 +267,14 @@ proptest! {
 
     /// Oracle 14 over the keyed and barrier generator.
     #[test]
-    fn truncate_fast_equals_replay(case in case_s(), k in 0usize..40, near in any::<bool>(), save_at in prop::option::of(0usize..12)) {
-        if let Err(e) = oracle14(&case, k, near, save_at) { panic!("{e}\n{case:#?}"); }
+    fn truncate_fast_equals_replay(case in case_s(), k in 0usize..40, near in any::<bool>(), save_at in prop::option::of(0usize..12), ragged in any::<bool>()) {
+        if let Err(e) = oracle14(&case, k, near, save_at, ragged) { panic!("{e}\n{case:#?}"); }
     }
 
     /// The same over cases with structural ops (cuts after a kept one).
     #[test]
-    fn truncate_fast_equals_replay_with_structural_ops(case in structural_case_s(), k in 0usize..40, near in any::<bool>(), save_at in prop::option::of(0usize..12)) {
-        if let Err(e) = oracle14(&case, k, near, save_at) { panic!("{e}\n{case:#?}"); }
+    fn truncate_fast_equals_replay_with_structural_ops(case in structural_case_s(), k in 0usize..40, near in any::<bool>(), save_at in prop::option::of(0usize..12), ragged in any::<bool>()) {
+        if let Err(e) = oracle14(&case, k, near, save_at, ragged) { panic!("{e}\n{case:#?}"); }
     }
 }
 
@@ -253,14 +285,20 @@ proptest! {
 
     #[test]
     #[ignore = "2,000 cases: run by hand (OOXML_J3_CASES, release)"]
-    fn oracle14_2k(case in case_s(), k in 0usize..40, near in any::<bool>(), save_at in prop::option::of(0usize..12)) {
-        if let Err(e) = oracle14(&case, k, near, save_at) { panic!("{e}\n{case:#?}"); }
+    fn oracle14_2k(case in case_s(), k in 0usize..40, near in any::<bool>(), save_at in prop::option::of(0usize..12), ragged in any::<bool>()) {
+        if let Err(e) = oracle14(&case, k, near, save_at, ragged) { panic!("{e}\n{case:#?}"); }
     }
 
     #[test]
     #[ignore = "2,000 cases: run by hand (OOXML_J3_CASES, release)"]
-    fn oracle14_structural_2k(case in structural_case_s(), k in 0usize..40, near in any::<bool>(), save_at in prop::option::of(0usize..12)) {
-        if let Err(e) = oracle14(&case, k, near, save_at) { panic!("{e}\n{case:#?}"); }
+    fn oracle14_ragged_2k(steps in ragged_steps_s().prop_map(|s| accepted_only(&ragged_keyed_base(), s)), k in 0usize..12, near in any::<bool>(), save_at in prop::option::of(0usize..10)) {
+        if let Err(e) = oracle14_on(&ragged_keyed_base(), &steps, k, near, save_at) { panic!("{e}\n{steps:#?}"); }
+    }
+
+    #[test]
+    #[ignore = "2,000 cases: run by hand (OOXML_J3_CASES, release)"]
+    fn oracle14_structural_2k(case in structural_case_s(), k in 0usize..40, near in any::<bool>(), save_at in prop::option::of(0usize..12), ragged in any::<bool>()) {
+        if let Err(e) = oracle14(&case, k, near, save_at, ragged) { panic!("{e}\n{case:#?}"); }
     }
 }
 
@@ -277,7 +315,8 @@ fn oracle14_generators_take_the_fast_path_often_enough() {
         let k = (0usize..40).new_tree(&mut runner).unwrap().current();
         let near = any::<bool>().new_tree(&mut runner).unwrap().current();
         let save_at = prop::option::of(0usize..12).new_tree(&mut runner).unwrap().current();
-        total += oracle14(&case, k, near, save_at).unwrap_or_else(|e| panic!("{e}\n{case:#?}"));
+        let ragged = any::<bool>().new_tree(&mut runner).unwrap().current();
+        total += oracle14(&case, k, near, save_at, ragged).unwrap_or_else(|e| panic!("{e}\n{case:#?}"));
     }
     eprintln!("oracle 14 coverage over 400 draws: {total:?}");
     assert!(total.cut >= 100, "{total:?}");
@@ -286,6 +325,118 @@ fn oracle14_generators_take_the_fast_path_often_enough() {
     assert!(total.replayed >= 20, "{total:?}");
     assert!(total.saved_before >= 20, "{total:?}");
     assert!(total.structural >= 50, "{total:?}");
+    // only the known `add_table` difference is skipped, rarely
+    assert!(total.driver_panics <= 4, "{total:?}");
+}
+
+/// `base` with its first sheet's formatting made ragged (single quotes, a
+/// space before `/>`, empty rows at the end), so that nodes are not in the
+/// canonical form a re-render would give them: a stale dirty flag then shows
+/// in the saved bytes (PR #302 M1/M3).
+fn ragged_base(base: &[u8]) -> Vec<u8> {
+    use std::io::{Cursor, Read, Write};
+    let mut z = zip::ZipArchive::new(Cursor::new(base)).expect("a package");
+    let mut out = zip::ZipWriter::new(Cursor::new(Vec::new()));
+    for i in 0..z.len() {
+        let mut f = z.by_index(i).expect("an entry");
+        let name = f.name().expect("a name").into_owned();
+        let mut body = Vec::new();
+        f.read_to_end(&mut body).expect("bytes");
+        if name == "xl/worksheets/sheet1.xml" {
+            let t = String::from_utf8(body).expect("text");
+            let t = t.replace("</sheetData>", "<row r='30' /><row r='31' s='1' customFormat='1' /></sheetData>").replace("<sheetData>", "<sheetData >");
+            body = t.replace(r#"<row r="6" s="2" customFormat="1"/>"#, "<row r='6'  s='2' customFormat='1' />").into_bytes();
+        }
+        out.start_file(name, zip::write::SimpleFileOptions::default()).expect("zip");
+        out.write_all(&body).expect("zip");
+    }
+    out.finish().expect("zip").into_inner()
+}
+
+/// The Base of the keyed generator: containers that are empty or in a form a
+/// re-render would change (no canonical text), so that a stale dirty flag or
+/// an extra empty row shows in the bytes.
+fn ragged_keyed_base() -> Vec<u8> {
+    ragged_package(&["<sheetData ><row r='1' ><c r='A1'><v>1</v></c></row><row r='3' /></sheetData>", "<sheetData />"])
+}
+
+/// Keyed ops (and a few structural ones) on a small grid of the ragged Base.
+fn ragged_steps_s() -> impl Strategy<Value = Vec<Step>> {
+    use super::model::{Axis, StructOp};
+    let cell_s = (0usize..2, 0usize..2, 1u32..5).prop_map(|(sheet, col, row)| (sheet, format!("{}{row}", ["A", "B"][col])));
+    let keyed = (cell_s, 0u8..5, 0u8..30).prop_map(|((sheet, a1), what, v)| {
+        let call = match what {
+            0 => CellCall::Number(f64::from(v)),
+            1 => CellCall::String(format!("s{v}")),
+            2 => CellCall::Font(bold()),
+            3 => CellCall::ClearValue,
+            _ => CellCall::Formula("A1+1".into()),
+        };
+        Step::Input(Box::new(cell(sheet, &a1, call)))
+    });
+    let structural = (0usize..2, any::<bool>(), any::<bool>(), 0u32..4).prop_map(|(sheet, row, insert, at)| {
+        Step::Structural(StructOp { sheet, axis: if row { Axis::Row } else { Axis::Col }, insert, at, count: 1 })
+    });
+    prop::collection::vec(prop_oneof![9 => keyed, 1 => structural], 2..10)
+}
+
+/// `steps` without the structural ops a Journal refuses (`build` expects the
+/// accepted ones); the keyed ones stay, a refusal there is repeated by both sides.
+fn accepted_only(base: &[u8], steps: Vec<Step>) -> Vec<Step> {
+    let mut j = open(base);
+    steps
+        .into_iter()
+        .filter(|s| match s {
+            Step::Input(i) => {
+                let _ = j.append(Api::Native, (**i).clone());
+                true
+            }
+            Step::Structural(o) => journal_structural(&mut j, o).is_ok(),
+        })
+        .collect()
+}
+
+proptest! {
+    #![proptest_config(ProptestConfig::with_cases(cases()))]
+
+    /// Oracle 14 over a ragged Base and mostly keyed ops: the cut cells share
+    /// empty containers, which is where M1 and M2 live.
+    #[test]
+    fn truncate_fast_equals_replay_on_a_ragged_base(steps in ragged_steps_s().prop_map(|s| accepted_only(&ragged_keyed_base(), s)), k in 0usize..12, near in any::<bool>(), save_at in prop::option::of(0usize..10)) {
+        if let Err(e) = oracle14_on(&ragged_keyed_base(), &steps, k, near, save_at) { panic!("{e}\n{steps:#?}"); }
+    }
+}
+
+/// Oracle 14 kills the M1 and M2 mutants (PR #302 round 1, M3): over
+/// deterministic draws, the comparison right after the cut fails with the
+/// mutant on and passes with it off.
+#[test]
+fn oracle14_kills_the_m1_and_m2_mutants() {
+    use proptest::strategy::{Strategy, ValueTree};
+    use proptest::test_runner::TestRunner;
+    let run = |m: Option<TruncMutant>, hook: Option<crate::mutant_hooks::Hook>| -> Option<String> {
+        ORACLE_MUTANT.set((m, hook));
+        let mut runner = TestRunner::deterministic();
+        let mut found = None;
+        for _ in 0..1500 {
+            let steps = accepted_only(&ragged_keyed_base(), ragged_steps_s().new_tree(&mut runner).unwrap().current());
+            let k = (0usize..12).new_tree(&mut runner).unwrap().current();
+            let near = any::<bool>().new_tree(&mut runner).unwrap().current();
+            let save_at = prop::option::of(0usize..10).new_tree(&mut runner).unwrap().current();
+            if let Err(e) = oracle14_on(&ragged_keyed_base(), &steps, k, near, save_at) {
+                found = Some(e);
+                break;
+            }
+        }
+        ORACLE_MUTANT.set((None, None));
+        found
+    };
+    assert_eq!(run(None, None), None, "the oracle fails unmutated");
+    let m1 = run(Some(TruncMutant::FastRestoresOldestFirst), None);
+    assert!(m1.is_some(), "M1 (oldest snapshot first) survives oracle 14");
+    let m2 = run(None, Some(crate::mutant_hooks::Hook::DropSeenRow));
+    assert!(m2.is_some(), "M2 (a seen session row dropped) survives oracle 14");
+    eprintln!("M1: {}\nM2: {}", m1.unwrap().lines().next().unwrap_or(""), m2.unwrap().lines().next().unwrap_or(""));
 }
 
 // ---- fixed cases ----
@@ -695,5 +846,198 @@ fn truncate_one_op_timing() {
         fast.sort();
         replay.sort();
         eprintln!("{ops} ops in a {rows}-row sheet, truncate 1 op: fast {:?} (median), replay {:?} (median)", fast[2], replay[2]);
+    }
+}
+
+// ---- PR #302 round 1: M1, M2, M3 ----
+
+/// A package with the given worksheet bodies (`Sheet1`, `Sheet2`, ...).
+fn ragged_package(bodies: &[&str]) -> Vec<u8> {
+    let names = ["Sheet1", "Sheet2", "Sheet3"];
+    let sheets: Vec<(&str, String)> = bodies.iter().enumerate().map(|(i, b)| (names[i], (*b).to_owned())).collect();
+    super::fixtures::package(&sheets, &[], None, &super::fixtures::custom_styles(false))
+}
+
+/// Two Journals over `base` that took `ops`; `a` (fast) and `b` (replay) are
+/// cut at `t`, compared, and saved right after the cut: the bytes must be
+/// equal. `m` switches a mutant on for the fast cut only.
+fn cut_and_save(base: &[u8], ops: &[OpInput], t: u64, m: Option<TruncMutant>, hook: Option<crate::mutant_hooks::Hook>) {
+    let make = |off: bool| {
+        let mut j = open(base);
+        j.fast_off = off;
+        for op in ops {
+            let _ = j.append(Api::Native, op.clone());
+        }
+        j
+    };
+    let (mut a, mut b) = (make(false), make(true));
+    a.trunc_mutant = m;
+    {
+        let _g = hook.map(crate::mutant_hooks::Guard::set);
+        a.truncate(t).unwrap();
+    }
+    b.truncate(t).unwrap();
+    compare(&mut a, &mut b).unwrap();
+    assert!(a.save().unwrap() == b.save().unwrap(), "the bytes saved right after the cut differ");
+}
+
+/// M1: two new cells in one self-closing `sheetData` (and one self-closing
+/// row), cut: no dirty sheet stays, the bytes are replay's.
+#[test]
+fn m1_two_cells_in_one_empty_container_leave_nothing_dirty() {
+    let sd = |m: Option<TruncMutant>| {
+        let base = ragged_package(&["<sheetData />", "<sheetData />", "<sheetData />"]);
+        let ops = [cell(2, "A1", CellCall::Number(5.0)), cell(1, "A1", CellCall::Number(1.0)), cell(1, "A2", CellCall::Number(1.0))];
+        cut_and_save(&base, &ops, 1, m, None);
+    };
+    let row = |m: Option<TruncMutant>| {
+        let base = ragged_package(&["<sheetData><row r='3' /></sheetData>", "<sheetData />"]);
+        let ops = [cell(1, "A1", CellCall::Number(5.0)), num("A3", 1.0), num("B3", 2.0)];
+        cut_and_save(&base, &ops, 1, m, None);
+    };
+    sd(None);
+    row(None);
+    // the oldest snapshot first leaves the parent dirty (killed by `compare`'s dirty flags and the bytes)
+    assert!(super::ledger::caught(|| sd(Some(TruncMutant::FastRestoresOldestFirst))), "sheetData: survives");
+    assert!(super::ledger::caught(|| row(Some(TruncMutant::FastRestoresOldestFirst))), "row: survives");
+}
+
+/// M2: a row a snapshot saw (made by an earlier kept op, then emptied by a
+/// kept structural op) stays as an empty element, as after a replay.
+#[test]
+fn m2_a_row_a_snapshot_saw_stays() {
+    use crate::journal::ids::{Axis as IAxis, StepKind};
+    let del_a = OpInput { sheet: 0, kind: OpKind::Structural { axis: IAxis::Col, kind: StepKind::Delete, at: 0, count: 1 } };
+    let run = |hook: Option<crate::mutant_hooks::Hook>| {
+        let ops = [num("A8", 1.0), del_a.clone(), num("B8", 2.0)];
+        cut_and_save(&oracle(), &ops, 2, None, hook);
+    };
+    run(None);
+    assert!(super::ledger::caught(|| run(Some(crate::mutant_hooks::Hook::DropSeenRow))), "the seen row is dropped");
+}
+
+// ---- the reviewer's random comparison (PR #302 round 1), kept ----
+
+/// A small deterministic generator (xorshift64*).
+struct Rng(u64);
+
+impl Rng {
+    fn next(&mut self) -> u64 {
+        self.0 ^= self.0 >> 12;
+        self.0 ^= self.0 << 25;
+        self.0 ^= self.0 >> 27;
+        self.0.wrapping_mul(0x2545_F491_4F6C_DD1D)
+    }
+    fn below(&mut self, n: u64) -> u64 {
+        self.next() % n
+    }
+}
+
+/// An op on one of the first `sheets` sheets: a keyed one on a small grid, or
+/// (with chance `hard` percent) one the fast path never takes.
+fn random_op(r: &mut Rng, sheets: usize, hard: u64) -> OpInput {
+    use crate::journal::ids::{Axis as IAxis, StepKind};
+    let sheet = r.below(sheets as u64) as usize;
+    let a1 = format!("{}{}", ["A", "B", "C", "D"][r.below(4) as usize], 1 + r.below(9));
+    if r.below(100) < hard {
+        return match r.below(4) {
+            0 | 1 => {
+                let axis = if r.below(2) == 0 { IAxis::Row } else { IAxis::Col };
+                let kind = if r.below(2) == 0 { StepKind::Insert } else { StepKind::Delete };
+                OpInput { sheet, kind: OpKind::Structural { axis, kind, at: r.below(6) as u32, count: 1 + r.below(2) as u32 } }
+            }
+            2 => OpInput { sheet, kind: OpKind::Row { row: 1 + r.below(9) as u32, call: crate::journal::op::RowCall::Height(20.0) } },
+            _ => cell(sheet, &a1, CellCall::DynamicFormula("A1:A2".into())),
+        };
+    }
+    let call = match r.below(7) {
+        0 => CellCall::Number(r.below(50) as f64),
+        1 => CellCall::String(format!("s{}", r.below(5))),
+        2 => CellCall::Formula(format!("{}+1", ["A1", "B2", "C3"][r.below(3) as usize])),
+        3 => CellCall::Font(if r.below(2) == 0 { bold() } else { italic() }),
+        4 => CellCall::Fill(red()),
+        5 => CellCall::ClearValue,
+        _ => CellCall::Bool(r.below(2) == 0),
+    };
+    cell(sheet, &a1, call)
+}
+
+/// One random case: appends, cuts at random call boundaries (after which the
+/// cut ops' successors are drawn anew), saves; the fast and the replaying
+/// Journal agree on every result, on the state (`compare`) after every cut and
+/// on the bytes of every save.
+fn random_case(seed: u64) -> Result<(u32, u32), String> {
+    let mut r = Rng(seed.wrapping_mul(0x9E37_79B9_7F4A_7C15) | 1);
+    let ragged_two = ragged_package(&["<sheetData />", "<sheetData />"]);
+    let ragged_rows = ragged_package(&["<sheetData><row r='3' /><row r='5' ></row></sheetData>", "<sheetData >\n</sheetData>"]);
+    let bases = [ragged_two, ragged_rows, oracle(), group(), super::fixtures::position_workbook(), ragged_base(&oracle())];
+    let base = &bases[r.below(bases.len() as u64) as usize];
+    let hard = [0, 5, 15][r.below(3) as usize];
+    let (mut a, mut b) = (open(base), open(base));
+    b.fast_off = true;
+    let sheets = a.shadow().sheets.len().min(2);
+    let steps = 4 + r.below(14);
+    let mut cuts = 0;
+    for step in 0..steps {
+        let what = r.below(10);
+        let ctx = |e: String| format!("seed {seed} step {step}: {e}");
+        if what < 6 {
+            let op = random_op(&mut r, sheets, hard);
+            let (x, y) = (a.append(Api::Native, op.clone()).map(drop), b.append(Api::Native, op.clone()).map(drop));
+            if format!("{x:?}") != format!("{y:?}") {
+                return Err(ctx(format!("{op:?}: {x:?} vs {y:?}")));
+            }
+        } else if what < 9 {
+            let (lo, hi) = (a.commit_mark, a.current_seq());
+            let t = lo + r.below(hi - lo + 1);
+            let (x, y) = (a.truncate(t), b.truncate(t));
+            if format!("{x:?}") != format!("{y:?}") {
+                return Err(ctx(format!("truncate({t}): {x:?} vs {y:?}")));
+            }
+            if x.is_ok() && hi > t {
+                cuts += 1;
+                compare(&mut a, &mut b).map_err(|e| ctx(format!("after truncate({t}): {e}")))?;
+                if r.below(3) == 0 {
+                    let (x, y) = (a.save(), b.save());
+                    if x.as_ref().ok() != y.as_ref().ok() {
+                        return Err(ctx(format!("the bytes saved right after truncate({t}) differ")));
+                    }
+                }
+            }
+        } else {
+            let (x, y) = (a.save(), b.save());
+            if x.as_ref().ok() != y.as_ref().ok() {
+                return Err(ctx("the bytes of a save differ".into()));
+            }
+        }
+    }
+    compare(&mut a, &mut b).map_err(|e| format!("seed {seed}: at the end: {e}"))?;
+    if a.save().ok() != b.save().ok() {
+        return Err(format!("seed {seed}: the final bytes differ"));
+    }
+    Ok((cuts, a.fast_stats.fast))
+}
+
+/// The reviewer's random comparison, 10,000 cases by default
+/// (`OOXML_J3_RANDOM`; release).
+#[test]
+#[ignore = "10,000 random cases: run by hand in release"]
+fn random_cuts_agree_with_replay() {
+    let n: u64 = std::env::var("OOXML_J3_RANDOM").ok().and_then(|v| v.parse().ok()).unwrap_or(10_000);
+    let (mut cuts, mut fast) = (0, 0);
+    for seed in 0..n {
+        let (c, f) = random_case(seed).unwrap_or_else(|e| panic!("{e}"));
+        cuts += c;
+        fast += f;
+    }
+    eprintln!("{n} cases: {cuts} cuts that cut something, {fast} fast");
+    assert!(fast * 3 >= cuts, "the fast path is rarely taken: {fast} of {cuts}");
+}
+
+/// A short run in CI.
+#[test]
+fn random_cuts_agree_with_replay_short() {
+    for seed in 0..150 {
+        random_case(seed).unwrap_or_else(|e| panic!("{e}"));
     }
 }

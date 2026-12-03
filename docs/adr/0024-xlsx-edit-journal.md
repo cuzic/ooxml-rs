@@ -803,7 +803,18 @@ moved revision 7's §4.2 `start`, §4.4, §7, §7.1, §7.2 and the Commit-time p
   then the cut ops are taken again on both and the results, the states and the saves agree.
   Mutants: `FastKeepsKeys`, `FastKeepsEnds`, `FastSkipsOneRestore`, `FastSkipsReapply`,
   `FastKeepsTracked`, `FastNoGenerationBump`, `FastTakesIneligible`, `FastNoFallback`
-  (`the_fast_path_mutants_are_killed`).
+  (`the_fast_path_mutants_are_killed`). (f) *Round 1 (PR #302, M1/M2/M3).* The cells are
+  restored **newest snapshot first** (a snapshot sees the ancestors the writes before it
+  left dirty or created; restoring the older ones last lets an ancestor go clean), and
+  `restore_cell` drops an empty session row only when its own snapshot saw no row. Oracle 14
+  also saves right after the cut, on Journals of their own (the further-ops phase still
+  runs on unsaved ones), compares each sheet part's dirty flag and the whole row index, and
+  runs over a ragged Base (single quotes, `<sheetData />`, empty rows) with a keyed-ops
+  generator. Mutants `FastRestoresOldestFirst` (M1) and `Hook::DropSeenRow` (M2), killed by
+  `oracle14_kills_the_m1_and_m2_mutants` and the fixed cases
+  `m1_two_cells_in_one_empty_container_leave_nothing_dirty`,
+  `m2_a_row_a_snapshot_saw_stays`. The reviewer's random comparison is kept as the ignored
+  `random_cuts_agree_with_replay`.
 - **J2d: splice, echo ends, oracle 11 across epochs.** (a) *Splice* is
   `OpKind::Splice { axis, at, delete, values }` (`values[i]`: the new line `i`'s
   `(index on the other axis, value)` pairs, values only: no styles or heights),
