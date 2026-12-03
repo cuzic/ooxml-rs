@@ -316,6 +316,11 @@ pub(crate) struct TargetReport {
 }
 
 impl CellWritePlan {
+    /// Whether applying this write plan can install style table changes.
+    pub(crate) fn has_style_plan(&self) -> bool {
+        self.registry.styles.is_some()
+    }
+
     /// Reports every target: one per `PlannedWrite`, plus each hand-off's new
     /// master (from `HandOff.new_master`, resolved to `(sheet, at)` through
     /// the census). A cell both named and handed off (a `StyleOnly` write at
@@ -724,9 +729,12 @@ impl Workbook {
         Ok(self.registries.styles.as_ref().expect("activated"))
     }
 
-    /// The style tables' sizes (see `Styles::growth_mark`), activating the
-    /// registry if it is not yet (a scan, no change to the package). `None`
-    /// when it cannot be activated.
+    /// The active style tables' sizes, without activating the registry.
+    pub(crate) fn cached_style_growth_mark(&self) -> Option<[u32; 7]> {
+        self.registries.styles.as_ref().map(Styles::growth_mark)
+    }
+
+    #[cfg(test)]
     pub(crate) fn style_growth_mark(&mut self) -> Option<[u32; 7]> {
         self.styles().ok().map(Styles::growth_mark)
     }
