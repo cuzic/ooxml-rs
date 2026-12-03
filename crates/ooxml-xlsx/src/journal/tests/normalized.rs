@@ -17,7 +17,7 @@ use crate::journal::op::WriteValue;
 use crate::worksheet::CellValue;
 
 /// A refused read (an out-of-order sheet) compares by its error text.
-type Grid = Vec<((usize, CellIndex), Result<NormalizedCell, String>)>;
+pub(super) type Grid = Vec<((usize, CellIndex), Result<NormalizedCell, String>)>;
 
 /// Both fixture sheets' used range plus one row and one column around it
 /// (every fixture's used range is within A1:H6).
@@ -35,7 +35,7 @@ fn read_grid(j: &mut Journal) -> Grid {
     out
 }
 
-fn first_diff_grid(a: &Grid, b: &Grid) -> Option<String> {
+pub(super) fn first_diff_grid(a: &Grid, b: &Grid) -> Option<String> {
     a.iter().zip(b).find_map(|((p, x), (_, y))| {
         (x != y).then(|| format!("{p:?}: {x:?} != {y:?}"))
     })
@@ -420,7 +420,7 @@ fn a_read_after_a_panicked_write_is_the_pre_panic_read() {
 fn a_broken_journal_refuses_a_normalized_read() {
     let mut j = journal_with(&oracle_workbook("A1:C5"), None, &[num("A1", 2.0)]);
     j.broken = true;
-    assert!(matches!(j.read_normalized(0, at("A1")), Err(JournalError::Broken)));
+    assert!(matches!(j.read_normalized(0, at("A1")), Err(JournalError::Broken { .. })));
 }
 
 /// m1: after the log is cut and a different op appended, the log has the
@@ -430,10 +430,8 @@ fn the_calc_cache_does_not_survive_a_cut_log() {
     for (m, stale) in [(None, false), (Some(NormMutant::OldCacheKey), true)] {
         let mut j = journal_with(&oracle_workbook("A1:C5"), m, &[num("A1", 9.0)]);
         let _ = j.read_normalized(0, at("C1")).unwrap();
-        // what J3's `truncate(0)` does: the log emptied, the shadow replayed
-        j.log.clear();
-        j.next_seq = 1;
-        j.rebuild().unwrap();
+        // the log emptied and the shadow replayed, by the real call
+        j.truncate(0).unwrap();
         j.append(Api::Native, num("A3", 10.0)).unwrap();
         let _ = j.read_normalized(0, at("C1")).unwrap();
         let cached = format!("{:?}", j.calc_cache.as_ref().unwrap().inputs);

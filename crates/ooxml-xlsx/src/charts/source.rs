@@ -9,7 +9,11 @@
 //! a number series becoming a missing point (covered by `ptCount`, with no
 //! `pt`), never 0.
 
+use std::collections::HashSet;
+
 use ooxml_core::value::first_invalid_xml_char;
+
+use crate::edit::CalcInputs;
 
 use crate::census::SheetKind;
 use crate::error::{Error, Result};
@@ -169,6 +173,51 @@ pub(crate) struct Datum {
     pub has_formula: bool,
 }
 
+/// A chart shares one pending strip plan across all series and text reads.
+pub(super) enum CacheMask<'a> {
+    None,
+    Planned(HashSet<(usize, CellIndex)>),
+    PerCell(CalcInputs<'a>, &'a std::cell::Cell<bool>),
+}
+
+impl<'a> CacheMask<'a> {
+    pub(super) fn new(wb: &mut Workbook, inputs: Option<(CalcInputs<'a>, &'a std::cell::Cell<bool>)>) -> Self {
+        let Some((inputs, projection_failed)) = inputs else {
+            return Self::None;
+        };
+        if inputs.seeds.is_empty() && inputs.style_seeds.is_empty() && inputs.structural.is_empty() {
+            return Self::None;
+        }
+        match wb.pending_strips(&inputs) {
+            Ok(strips) => Self::Planned(strips),
+            // A bad strip on another sheet does not make a source cell
+            // unreadable. Ask only about referenced cells in this case.
+            Err(_) => Self::PerCell(inputs, projection_failed),
+        }
+    }
+
+    pub(super) fn read_range(
+        &self,
+        wb: &mut Workbook,
+        sheet: usize,
+        range: Option<CellRange>,
+    ) -> Result<Vec<Datum>> {
+        match self {
+            Self::None => read_range(wb, sheet, range),
+            _ => read_range_masked(wb, sheet, range, self),
+        }
+    }
+
+    fn strips(&self, wb: &mut Workbook, sheet: usize, at: CellIndex) -> Result<bool> {
+        match self {
+            Self::None => Ok(false),
+            Self::Planned(strips) => Ok(strips.contains(&(sheet, at))),
+            Self::PerCell(inputs, failed) => wb.would_strip(inputs, sheet, at)
+                .inspect_err(|_| failed.set(true)),
+        }
+    }
+}
+
 /// Reads `range` row by row. A missing cell reads as an empty value without
 /// a formula. Corrupt cells refuse with the read error. A `None` range (a
 /// whole column or row on an empty sheet) reads no cells.
@@ -177,30 +226,41 @@ pub(crate) fn read_range(
     sheet: usize,
     range: Option<CellRange>,
 ) -> Result<Vec<Datum>> {
+    read_range_masked(wb, sheet, range, &CacheMask::None)
+}
+
+fn read_range_masked(
+    wb: &mut Workbook,
+    sheet: usize,
+    range: Option<CellRange>,
+    mask: &CacheMask<'_>,
+) -> Result<Vec<Datum>> {
     let Some(range) = range else {
         return Ok(Vec::new());
     };
     wb.load_context(sheet)?;
     let rows = range.last.row - range.first.row + 1;
     let cols = range.last.col - range.first.col + 1;
+    let too_large = || Error::InvalidChart {
+        reason: "series range is too large to cache".into(),
+    };
+    // The chart schema stores ptCount as an unsigned 32-bit integer.
+    let count = rows.checked_mul(cols).ok_or_else(too_large)?;
     let mut out = Vec::new();
-    out.try_reserve_exact(rows as usize * cols as usize)
-        .map_err(|_| Error::InvalidChart {
-            reason: "series range is too large to cache".into(),
-        })?;
+    out.try_reserve_exact(count as usize)
+        .map_err(|_| too_large())?;
     for row in range.first.row..=range.last.row {
         for col in range.first.col..=range.last.col {
+            let masked = mask.strips(wb, sheet, CellIndex { row, col })?;
             let ws = Worksheet::new(&mut *wb, sheet);
-            match ws.cell(row, col)? {
-                None => out.push(Datum {
-                    value: CellValue::Empty,
-                    has_formula: false,
-                }),
-                Some(found) => out.push(Datum {
-                    value: found.value()?,
+            let datum = match ws.cell(row, col)? {
+                None => Datum { value: CellValue::Empty, has_formula: false },
+                Some(found) => Datum {
+                    value: if masked { CellValue::Empty } else { found.value()? },
                     has_formula: found.formula().is_some(),
-                }),
-            }
+                },
+            };
+            out.push(datum);
         }
     }
     Ok(out)

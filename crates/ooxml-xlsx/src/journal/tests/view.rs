@@ -142,14 +142,16 @@ fn a_date_write_ends_the_numfmt_echo_only() {
 }
 
 #[test]
-fn a_failed_append_leaves_no_echo_and_the_save_clears_them() {
+fn a_failed_append_leaves_no_echo_and_the_save_keeps_the_live_one() {
     let mut j = open(&oracle());
     assert!(j.append(Api::Native, num("A2", f64::NAN)).is_err());
     assert_eq!(j.echo_seq(&k(&j, "A2", Field::Content)).unwrap(), None);
     put(&mut j, num("A2", 3.0));
     j.save().unwrap();
-    // §10.1 under (A′): the echo records of J1 do not survive a save (J3)
-    assert_eq!(j.echo_seq(&k(&j, "A2", Field::Content)).unwrap(), None);
+    // §10.1 (J3a): the live echo survives the save as a record; the failed
+    // append left none
+    assert_eq!(j.echo_seq(&k(&j, "A2", Field::Content)).unwrap(), Some(1));
+    assert_eq!(j.records().len(), 1);
 }
 
 // ---- F12 ----
@@ -307,11 +309,11 @@ fn a_broken_journal_refuses_view_reads() {
     put(&mut j, num("A2", 7.0));
     let key = k(&j, "A2", Field::Content);
     j.broken = true;
-    assert_matches!(j.echo_seq(&key), Err(JournalError::Broken));
-    assert_matches!(j.echo(&key), Err(JournalError::Broken));
-    assert_matches!(j.style_index(0, at("A2")), Err(JournalError::Broken));
-    assert_matches!(j.resolved_style(0, at("A2")), Err(JournalError::Broken));
-    assert_matches!(j.dimension(0), Err(JournalError::Broken));
+    assert_matches!(j.echo_seq(&key), Err(JournalError::Broken { .. }));
+    assert_matches!(j.echo(&key), Err(JournalError::Broken { .. }));
+    assert_matches!(j.style_index(0, at("A2")), Err(JournalError::Broken { .. }));
+    assert_matches!(j.resolved_style(0, at("A2")), Err(JournalError::Broken { .. }));
+    assert_matches!(j.dimension(0), Err(JournalError::Broken { .. }));
 }
 
 /// A panic part-way through a write, then a View read with nothing between:
@@ -369,8 +371,10 @@ fn check_dimension(case: &super::oracle1::Case) -> Result<(), String> {
         return Err("reading `dimension` changed the Journal".into());
     }
     let out = p.j.save().unwrap();
+    let mut saved = Workbook::from_bytes(out.clone()).unwrap();
     for (i, v) in view.iter().enumerate() {
-        let part = format!("xl/worksheets/sheet{}.xml", i + 1);
+        // sheet ops name a new sheet's part by the registry, not by its index
+        let part = saved.worksheet_by_index(i).map_or_else(|_| format!("xl/worksheets/sheet{}.xml", i + 1), |w| w.part_name().trim_start_matches('/').to_owned());
         let text = String::from_utf8_lossy(&super::allowed::part(&out, &part)).into_owned();
         let written = text
             .split_once("<dimension ref=\"")

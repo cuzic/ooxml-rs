@@ -248,6 +248,47 @@ fn distinguishes_missing_empty_and_unsupported_sources() {
 }
 
 #[test]
+fn reads_numeric_category_reference_and_cached_points() {
+    // This category cache shape occurs in the pinned ShapeCrawler 021 deck.
+    let source = series(
+        r#"<c:cat><c:numRef><c:f>Графики!$D$189:$F$189</c:f>
+          <c:numCache><c:formatCode>General</c:formatCode><c:ptCount val="3"/>
+            <c:pt idx="0"><c:v>2015</c:v></c:pt>
+            <c:pt idx="1"><c:v>2016</c:v></c:pt>
+            <c:pt idx="2"><c:v>2017</c:v></c:pt>
+          </c:numCache></c:numRef></c:cat>"#,
+    );
+    let chart = read(raw_chart(&bars(&source)), 2).unwrap();
+    let categories = &chart.groups[0].series[0].categories;
+    let ChartSource::Ref {
+        formula,
+        cache:
+            Some(ChartCache::Numbers {
+                declared_count,
+                format_code,
+                points,
+            }),
+    } = categories
+    else {
+        panic!("expected numeric categories, got {categories:?}");
+    };
+    assert_eq!(formula, "Графики!$D$189:$F$189");
+    assert_eq!(*declared_count, Some(3));
+    assert_eq!(format_code.as_deref(), Some("General"));
+    assert_eq!(
+        points
+            .iter()
+            .map(|point| (point.idx, point.value.raw.as_str(), point.value.value))
+            .collect::<Vec<_>>(),
+        [
+            (0, "2015", 2015.0),
+            (1, "2016", 2016.0),
+            (2, "2017", 2017.0)
+        ]
+    );
+}
+
+#[test]
 fn malformed_values_keep_context_and_bytes() {
     for text in [
         "", " 1", "1 ", "NaN", "INF", "1e999", "1e", "1.2.3", "--2", "７",
@@ -329,6 +370,37 @@ fn rejects_ambiguous_or_unsupported_data_paths() {
         )
     });
     reject(input, 2, "UnsupportedContent");
+}
+
+#[test]
+fn rejects_alternate_content_at_each_direct_chart_scope() {
+    for (parent, wrapped) in [
+        ("chart", "<c:title/>"),
+        ("plotArea", "<c:lineChart/>"),
+        (
+            "barChart",
+            "<c:ser><c:idx val=\"4\"/><c:order val=\"3\"/></c:ser>",
+        ),
+    ] {
+        let input = changed(CHART, |_| {
+            let chart = format!(
+                r#"<c:chartSpace xmlns:c="{C}" xmlns:mc="{MC}" xmlns:feature="urn:future">
+                  <c:chart><c:plotArea>{}</c:plotArea></c:chart>
+                </c:chartSpace>"#,
+                bars(&series(""))
+            );
+            let closing = format!("</c:{parent}>");
+            let wrapper = format!(
+                r#"<mc:AlternateContent><mc:Choice Requires="feature">{wrapped}</mc:Choice>
+                  <mc:Fallback>{wrapped}</mc:Fallback></mc:AlternateContent>"#
+            );
+            assert_eq!(chart.matches(&closing).count(), 1);
+            chart.replacen(&closing, &format!("{wrapper}{closing}"), 1)
+        });
+        let error = read(input, 2).expect_err(parent);
+        assert_eq!(error.kind(), "UnsupportedContent", "{parent}: {error:?}");
+        assert!(error.cell().is_none(), "{parent}: {error:?}");
+    }
 }
 
 #[test]

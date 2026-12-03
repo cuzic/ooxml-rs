@@ -683,7 +683,7 @@ moved revision 7's §4.2 `start`, §4.4, §7, §7.1, §7.2 and the Commit-time p
 - **J1d: echo View and F12 reads (PR #248).** (a) An echo ends per style
   group (§4.3): a later write to one group does not end the echo of another.
   The echo records, their key index and the raw inputs are cleared at save
-  (§10.1's "echo survives save" is deferred to J3). (b) A barrier op is not
+  (§10.1's "echo survives save" is J3a's). (b) A barrier op is not
   echoed. It ends the `Content` echo of a cell whose state it changed (for
   example `merge_clearing`, or `add_table` over a header cell); a cell it did
   not change keeps its echo. (c) View reads (`echo`, `style_index`,
@@ -759,6 +759,24 @@ moved revision 7's §4.2 `start`, §4.4, §7, §7.1, §7.2 and the Commit-time p
   `Deferred` the planned strip's `t="s"` count still forces the shared-string read the sequential
   op makes, so an unreadable part refuses under both policies. (g) The caller must take the
   record after every structural op (last-record semantics).
+- **J3a: echo records and the rest of §10.1 (oracle 7).** (a) A save leaves an
+  `EchoRecord { seq, api, value }` for each key whose echo is live, holding an
+  owned value for that key (the key's `write_cells` item, not the whole call);
+  an ended echo is dropped, an older record whose echo is still live is carried
+  over. After a save the key index is seeded from the records (one `seq` per
+  key, no ends), so a later write or end finds the record's `seq` like any
+  other, and a replay seeds it the same way (records change only at a save, so
+  no copy of them is kept in the commit-mark maps). An echo whose `seq` is at or
+  below the commit mark reads its record. (b) §6.1's "for the session formula
+  ops since the commit mark" is corrected (owner decision, 2026-12-02): a
+  structural op that rewrites a formula's text ends the echo of a **record**
+  too, since a record's formula is the text the Base holds. (c) A save clears
+  the tombstones `dead` and `dead_sheets` (the vectors and the counter keep ids
+  unissued). (d) Oracle 7 is generated over `case_s` and `structural_case_s`
+  (`OOXML_J3_CASES`, 256 in CI): two saves are byte-equal, every echo live
+  before the save reads the same after it, after the second save and after a
+  replay, and every key resolves to the same index. Mutants:
+  `FoldOriginsAtCompaction`, `SaveKeepsEndedRecord`, `ReplayDropsRecords`.
 - **J2d: splice, echo ends, oracle 11 across epochs.** (a) *Splice* is
   `OpKind::Splice { axis, at, delete, values }` (`values[i]`: the new line `i`'s
   `(index on the other axis, value)` pairs, values only: no styles or heights),
@@ -858,6 +876,141 @@ moved revision 7's §4.2 `start`, §4.4, §7, §7.1, §7.2 and the Commit-time p
   it). The generator's coverage floors for the
   keyed families run on a keyed-only case strategy; the structural generator has its
   own floor test.
+- **J2e validation.** PR #278 closes chart-sheet acceptance once merged with
+  green CI. Generated chart-sheet coverage remains a J3e follow-up. (a) *Runs* (release, `#[ignore]`d, by hand, one run each;
+  these measurements predate #285 and #294;
+  durations on a shared 32-core host with the workspace tests running beside the first):
+  oracle 1 with structural ops and sheet ops (`oracle1_20k`, `OOXML_J1_CASES=20000`: P,
+  both sides' predicates by id, the structural direction and the probe, the live Journal's
+  save equal to a replay's, injected faults) 20,000 cases in 866 s, no failure (the run that first found the chart-sheet difference, (d), ran with chart sheets drawn; it was excluded from the generator before these runs);
+  oracle 11 across structural ops, all four variants (`history_across_structural_20k`,
+  `OOXML_J2_CASES=20000`, `tests/history/across.rs`): 19,998 cases compared and 2
+  skipped (variant 4's group-storage refusal difference, as in J1g), 13,924 byte-asserted
+  (every noise block inside one epoch; variants 1-3) and 6,074 P-only (a block spanning a
+  structural op, or variant 4), 3,957 of those P-only cases also byte-equal; 55,370 blocks
+  closed in one epoch, 4,752 spanning; 29,414 accepted structural ops and splices in F;
+  cases by variant 5,893 / 5,858 / 6,001 / 2,246; 174 s, no failure. The same over the style-sensitive workbook (`oracle1_sensitive_20k`): 20,000 cases in 992 s, no failure.
+  (b) *Harness changes.* Oracle 11's across-epochs harness names a noise cell by its Base id and finds
+  its position when the block runs (the Journal's vectors answer; the test supplies no
+  position), splits a block's change and write-back over F's ops, drops a cell F kills or
+  touches (by `tracked` / `carried` / keys, first touch per F op), draws a formula cell's
+  write-back only before F's first structural op (a structural op rewrites its Base text, so
+  writing it back is no longer a write-back), and runs variant 2's `Pre` only where F's own run
+  accepted the op. Oracle 4's allowed-diff walk is not run there (its expectation is
+  computed by sequential calls, which have no structural family). Oracle 1's generator draws
+  sheet ops (one in four of the structural slot): `add_sheet` (appended), `delete_sheet`
+  of an appended sheet (all three modes) and `rename_sheet` of any sheet; sheet ops
+  record their `StructuralCalc` on the sequential side, are compared by id like the
+  row/column ops, and run in the probe. `Doc` compares formula text with sheet names put
+  back (a rename rewrites text, not content). `move_sheet` and `delete_sheet` of a Base sheet
+  are not drawn: the harness's cell ids carry the sheet *index*, so they need a sheet-id map
+  in the test model (J2c's fixed cases cover them). PR #257 round 2 m1: oracle 4's
+  `SHEET_RELS_MAY_APPEAR` is now one row per relationship `Type` of the family
+  (`rels_may_appear`), with a negative test (an unrelated hyperlink relationship under an
+  image op fails; the old row passes it). (c) *Ledger* (`tests/ledger.rs`, `ledger_j2.rs`).
+  The J2 rows, each killed by the named fixed case unless it says otherwise:
+  J2a `ReplayDraws` `mutant_a_replay_that_draws_ids_again_is_caught`; `NoCounterAdvance`
+  `mutant_ids_issued_twice_are_caught`; `OwnSheetOnly` `mutant_closing_only_the_own_sheet_is_caught`
+  and (sheet ops) `mutant_closing_only_the_own_sheet_misses_a_sheet_op`; `RestoreClearsCarried`
+  `m3_round_8_f20_stays_in_the_dimension`; `StepMapOnText`
+  `mutant_step_map_on_text_is_caught_by_replay`; `NoRecover`
+  `mutant_a_shadow_kept_after_a_failure_is_caught`; `DropCarriedStyleSeeds`
+  `m1_mutant_dropping_carried_style_seeds_is_caught`. C3c's record mutants (empty record,
+  `needs_full_calc` dropped, `delete_sheet`'s `removes_calc_chain = false`)
+  `record_matches_sequential_on_fixtures`, `uncached_formula_still_needs_full_calc`,
+  `delete_sheet_removes_calc_chain`. J2b `ChainKept`
+  `mutant_calc_chain_kept_after_a_moved_formula_is_killed`; `StructuralStripsDropped`
+  `mutant_structural_strip_records_dropped_is_killed`; `CalcDropped`
+  `mutant_unlogged_calc_is_killed`; `NothingWrittenIgnoresStructural`
+  `mutant_nothing_written_ignoring_structural_is_killed`; `ShiftedRowIsChanged`
+  `mutant_a_shifted_row_counted_as_changed_is_killed`; `NormMutant::NoStructural`
+  `mutant_a_normalized_read_without_the_structural_records_is_killed`; `DeadMarkDropsFx`
+  `mutant_dead_mark_drops_fx_is_killed` and `C7SkipsCarried`
+  `mutant_c7_skipping_a_cell_restored_to_a_later_epoch_is_killed` (**fixed cases only**: 0 of
+  1,600 cases of a write-then-structural generator and 0 of 400 of the general one). J2c `NoStrips`,
+  `DeleteKeepsChain` `mutant_sheet_ops_without_strips_or_chain_removal_are_killed_at_the_save`;
+  `ReuseDeadId` `mutant_a_dead_sheet_id_reused_is_caught`; `EchoKeptOnDelete`
+  `mutant_an_echo_not_ended_on_sheet_deletion_is_caught`. J2d `PartWayKeepsSteps`,
+  `EchoKeptOnDeath`, `EchoKeptOnRewrite`, `PerStepRewrite` (`tests/splice.rs`
+  `mutant_part_way_refusal_keeping_a_step_is_killed`, `mutant_echo_kept_on_death_is_killed`,
+  `mutant_echo_kept_on_text_rewrite_is_killed`, `mutant_per_step_rewrite_check_is_killed`);
+  `NoR2` across epochs `mutant_r2_removed_is_killed_across_epochs`. Round 7 m2
+  (`mutant_no_sst_removed`) is not applicable (C4a counts directly). *Generated cases*
+  (`ledger_j2::the_generated_structural_cases_kill_these_mutants`, 400 cases each, by hand):
+  `ChainKept` 145, `StructuralStripsDropped` 300, `NothingWrittenIgnoresStructural` 123,
+  `CalcDropped` 316, `ReplayDraws` 2 (of 400); `NoR2` across structural ops is killed by
+  oracle 11's generated cases (`the_generated_cases_catch_no_r2_across_structural_ops`);
+  0 for `DeadMarkDropsFx`, `C7SkipsCarried`, `StepMapOnText`, `OwnSheetOnly`,
+  `RestoreClearsCarried`, `DropCarriedStyleSeeds` (they are replay, snapshot and `dimension`
+  checks that oracle 1's predicates do not make; fixed cases only). (d) *Remaining known
+  differences.* A chart sheet added after a structural op built its `numCache` from cached
+  `<v>`s that the sequential op stripped and the Deferred shadow had not, so P differed in
+  `xl/charts/chartN.xml`; PR #278 closes this blocker (the chart reads the R3 inputs
+  immediately before its operation; the owner decisions of 2026-12-03 are in the "J2e
+  chart-sheet cache validation" note below), and
+  `a_chart_sheet_after_a_structural_op_matches_the_sequential_call` is no longer
+  `#[ignore]`d; the generator still leaves chart sheets out (`CHART_SHEETS`, J3e); the J1 differences
+  (J1e-3; variant 4's group-storage refusals). (e) *Deferred to J3 and J4:* `truncate`
+  and `truncate_fast` across an epoch (J3), the echo records' rest of §10.1, the id-addressing
+  handles (`StaleHandle` callers, raw barrier coordinates by id; J4), sheet-id maps in oracle 1's
+  model (for `move_sheet` and Base sheet deletion), oracle 4 across structural ops.
+- **J2e chart-sheet cache validation (PR #278; closes the J2e chart-sheet blocker).** Under the R3
+  rules, a chart sheet reads cells as of its operation's input prefix. One
+  strip plan is shared by all series, categories and name reads. An invalid
+  strip on a different sheet falls back to checking the referenced cells.
+  Errors constructing the projection or validating a referenced strip are
+  internal Journal failures. Existing chart definition refusals remain
+  operation errors.
+  A masked cache is never decoded, and the worksheet is not modified by
+  this projection. A replay excludes structural records at or after the
+  chart operation. The masking and prefix mutants are covered by
+  `keyed_write_then_chart_sheet_masks_array_and_formula_cache_reads` and
+  `chart_sheet_rebuild_masks_only_records_before_its_operation`. Sequential
+  parity across normalized net-zero writes is not exact; the allowed difference
+  and the oracle 11 rule for chart-input overlap follow.
+  **Allowed difference (PR #278 M1, owner decision).** When an input (a
+  value or a style seed) is written and reverted before the chart, the
+  Journal's net rule (R3) keeps the Base caches while the sequential side
+  stripped them at the first write. The chart's cache may then differ, but
+  only where the sequential side has no point and the Journal's equals the
+  Base cache of a cell whose content and inputs are back to Base (oracle 1's
+  cache predicate, "Journal strips are a subset of sequential strips"). Whether
+  a point is stale is judged at the time of AddChart, not on the final output:
+  the Journal's chart parts equal, byte for byte, the chart a plain sequential
+  `Workbook` builds when it opens `save(prefix)`, where `prefix` is a fresh
+  Journal that ran exactly the ops before the chart (and whose own save is held
+  to the sequential run by oracle 1's predicates). Against the real sequential
+  run the difference is then only the points described next. The comparison is structural and strict: the only
+  permitted difference is a `c:pt` of the exact form
+  `<c:pt idx="i"><c:v>v</c:v></c:pt>` that the Journal's `numCache` has and the
+  sequential one lacks; `ptCount`, `formatCode`, a point with another
+  attribute or child, anything after the run of points, and every other byte of
+  the chart are equal, and the `idx` of the points of each cache are strictly
+  increasing on both sides, `idx` is written canonically (no `00`) and lies inside the referenced range. Tests (`journal/tests/sheets.rs`):
+  `a_chart_after_an_input_written_and_reverted_may_keep_the_base_caches`,
+  `a_chart_after_a_style_written_and_reverted_may_keep_the_base_caches`,
+  `the_chart_allowance_is_exact` (the comparison rejects a value that is not the
+  Base cache, an extra point, a changed sequential point, duplicate or reordered
+  points, an extra `c:pt` attribute, trailing content, a changed `ptCount`, and
+  any other chart difference),
+  `the_stale_cache_mutant_fails_the_prefix_comparison` (the stale-cache mutant
+  is rejected for an input not reverted, one put back only after the chart, a
+  style input, and an unreverted style on a cell absent from the Base read by
+  `CELL("format",B9)`),
+  `a_write_straddling_the_chart_has_the_stated_caches_on_both_sides` and, for
+  owner decision (2), `noise_straddling_a_chart_makes_f_and_l_differ_in_the_chart_only`
+  (F and L differ in the chart part only; both caches are stated).
+  **Owner decisions (2026-12-03).** (1) M1: the difference is allowed; R3's net
+  semantics stay and the product is unchanged; the comparison accepts exactly the
+  case above. The ignored regression `chart_sheet_after_a_reverted_input_matches_sequential`
+  became the passing allowance tests. (2) Oracle 11: P equality of F and L is
+  required only for noise that does not overlap a chart's source cells or their
+  precedents. The oracle 11 generator (`tests/history.rs`) does not draw chart
+  sheets on this branch, so the rule is not generated here (to be assigned to
+  J3e); overlapping noise is covered by the fixed-order test
+  `noise_overlapping_a_chart_source_is_net_zero_in_both_outputs` (noise on a
+  precedent and on a source cell, before and after the chart, written back to its
+  Base content: F and L are equal in P).
 - **J1 acceptance (J1g).** (a) *Runs* (release, `OOXML_J1_CASES=20000`,
   `#[ignore]`d, by hand): oracle 11 (history independence, all four variants,
   with oracle 4 and part-writing barrier ops in F) 20,000 cases in 155 s;

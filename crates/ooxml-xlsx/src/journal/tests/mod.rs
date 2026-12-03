@@ -4,7 +4,9 @@
 pub(crate) mod barrier;
 mod barrier2;
 mod commit;
+mod compaction;
 mod ledger;
+mod ledger_j2;
 mod fixed;
 pub(crate) mod fixtures;
 mod keys;
@@ -17,8 +19,10 @@ mod predicates;
 mod r2;
 mod saved;
 mod by_id;
+mod bisim;
 pub(crate) mod structural;
 mod view;
+mod truncate;
 mod allowed;
 mod history;
 pub(crate) mod splice;
@@ -181,6 +185,8 @@ pub(crate) struct Pair {
     /// The structural ops both sides accepted, each with the number of
     /// `applied` ops before it (the Journal's log order).
     pub(crate) struct_log: Vec<(usize, StructOp)>,
+    /// Indices into `applied` of the sheet ops the sequential side accepted.
+    pub(crate) sheet_accepted: BTreeSet<usize>,
 }
 
 /// Does the generator draw structural ops, and does [`Pair`] run them on the
@@ -197,7 +203,7 @@ thread_local! {
 }
 
 /// The Journal's append of a structural op (`OpKind::Structural`, §4.1).
-fn journal_structural(j: &mut Journal, op: &StructOp) -> Result<(), JournalError> {
+pub(super) fn journal_structural(j: &mut Journal, op: &StructOp) -> Result<(), JournalError> {
     use crate::journal::ids::{Axis as JAxis, StepKind};
     let input = OpInput {
         sheet: op.sheet,
@@ -367,22 +373,28 @@ fn log_test_id(j: &Journal, sheet: super::ids::SheetId, row: RowId, col: ColId) 
 }
 
 fn log_calc_flags(j: &Journal) -> (bool, bool, Vec<Cell>) {
-    use crate::journal::op::{IdCalc, SpliceStep};
+    use crate::journal::op::SpliceStep;
     let test_id = |sheet, row, col| log_test_id(j, sheet, row, col);
     let (mut chain, mut full, mut strips) = (false, false, Vec::new());
-    let mut add = |c: &IdCalc| {
-        chain |= c.removes_calc_chain;
-        full |= c.needs_full_calc;
-        strips.extend(c.strips.iter().map(|&(s, r, c)| test_id(s, r, c)));
+    let mut add = |rc: bool, nf: bool, s: Vec<Cell>| {
+        chain |= rc;
+        full |= nf;
+        strips.extend(s);
     };
     for l in j.log() {
         match &l.op {
-            Op::Structural { calc, .. } => add(calc),
+            Op::Structural { calc, .. } => add(calc.removes_calc_chain, calc.needs_full_calc, calc.strips.iter().map(|&(s, r, c)| test_id(s, r, c)).collect()),
             Op::Splice { steps, .. } => {
                 for st in steps {
                     if let SpliceStep::Structural { calc, .. } = st {
-                        add(calc);
+                        add(calc.removes_calc_chain, calc.needs_full_calc, calc.strips.iter().map(|&(s, r, c)| test_id(s, r, c)).collect());
                     }
+                }
+            }
+            Op::Sheet { .. } => {
+                // a sheet op's record is kept by seq (J2c); a no-op call logs nothing
+                if let Some(c) = j.calcs.get(&l.seq) {
+                    add(c.removes_calc_chain, c.needs_full_calc, c.strips.iter().map(|k| test_id(k.sheet, k.row, k.col)).collect());
                 }
             }
             _ => {}
@@ -469,6 +481,7 @@ impl Pair {
             struct_mutant: None,
             model: Model::identity(),
             struct_log: Vec::new(),
+            sheet_accepted: BTreeSet::new(),
         }
     }
 
@@ -554,10 +567,30 @@ impl Pair {
     /// the write-back invariant. Returns the sequential result.
     pub(crate) fn step(&mut self, input: OpInput) -> Result<(), Error> {
         let before = state_of_journal(&self.j);
+        let sheet_op = matches!(input.kind, OpKind::Sheet(_));
+        let log_len = self.j.log().len();
+        let doc_before = sheet_op.then(|| Doc::of_model(&self.seq.to_bytes().unwrap(), &self.model));
+        let _ = self.seq.take_structural_calc();
         let rs = self.apply_seq_recorded(&input);
+        if sheet_op
+            && rs.is_ok()
+            && let Some(calc) = self.seq.take_structural_calc()
+        {
+            // a sheet op's record (J2e): strips by id, in the coordinates before the op
+            // (the generator only appends and deletes appended sheets, so the sheet
+            // indices of the model's sheets stay)
+            let strips = calc.strips.iter().map(|&c| self.model.id_of(c)).collect();
+            let after = Doc::of_model(&self.seq.to_bytes().unwrap(), &self.model);
+            self.seq_rec.note_structural(doc_before.as_ref().unwrap(), &after, strips, calc.removes_calc_chain, calc.needs_full_calc);
+        }
         let rj = self.j.append(Api::Native, input.clone());
+        if sheet_op && rs.is_ok() {
+            self.sheet_accepted.insert(self.applied.len());
+        }
         self.applied.push(input.clone());
         match (&rs, &rj) {
+            // a no-op sheet call (a rename to the same name) leaves no trace (J2c)
+            (Ok(()), Ok(_)) if sheet_op && self.j.log().len() == log_len => {}
             (Ok(()), Ok(_)) => self.check_accepted(&input, &before),
             (Err(es), Err(JournalError::Op(ej))) => {
                 assert_eq!(
@@ -634,7 +667,7 @@ impl Pair {
         // write R2 reverted is not a seed, so the Journal may keep the
         // dependent's Base cache
         rec.style_targets = self.net_style.clone();
-        rec.structural_ops = !self.struct_log.is_empty();
+        rec.structural_ops = !self.struct_log.is_empty() || !self.sheet_accepted.is_empty();
         // The sequential op's record lists the cells holding a cache when it
         // ran; one an earlier write already stripped is missing (round 1, M2:
         // write A1, revert, insert a row: `OFFSET(A1,2,0)` moves, its Base
@@ -645,7 +678,7 @@ impl Pair {
         // `calc`), which the ADR's conditions make equal to the sequential side's
         // (a Journal that holds none of the ops, as the hand-built record tests
         // pass, falls back to the sequential side's)
-        let logged_ops = j.log().iter().any(|l| matches!(l.op, Op::Structural { .. } | Op::Splice { .. }));
+        let logged_ops = j.log().iter().any(|l| matches!(l.op, Op::Structural { .. } | Op::Splice { .. } | Op::Sheet { .. }));
         let (chain, full) = if logged_ops {
             let (chain, full, strips) = log_calc_flags(j);
             assert_eq!(chain, self.seq_rec.structural_calc_chain, "the logged calcChain flag");
@@ -688,7 +721,19 @@ impl Pair {
     /// The probe (round 9, M1): the Base with only the log's structural
     /// ops applied in order, and the cells each stripped, by id.
     pub(crate) fn probe(&self) -> (BTreeSet<Cell>, bool) {
-        let ops: Vec<StructOp> = self.struct_log.iter().map(|(_, o)| *o).collect();
+        // the structural ops and the accepted sheet ops, in order (`struct_log` holds
+        // the number of ops applied before each structural op)
+        let mut ops: Vec<model::ProbeOp> = Vec::new();
+        let mut next = self.struct_log.iter().peekable();
+        for (n, input) in self.applied.iter().enumerate() {
+            while let Some((_, op)) = next.next_if(|(at, _)| *at <= n) {
+                ops.push(model::ProbeOp::Struct(*op));
+            }
+            if matches!(input.kind, OpKind::Sheet(_)) && self.sheet_accepted.contains(&n) {
+                ops.push(model::ProbeOp::Sheet(Box::new(input.clone())));
+            }
+        }
+        ops.extend(next.map(|(_, o)| model::ProbeOp::Struct(*o)));
         model::probe_strips(&self.base, &ops)
     }
 

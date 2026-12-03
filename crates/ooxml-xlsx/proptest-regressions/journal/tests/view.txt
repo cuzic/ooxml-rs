@@ -5,3 +5,4 @@
 # It is recommended to check this file in to source control so that
 # everyone who runs the test benefits from these saved cases.
 cc bbb9e01a54dfca116a5e934233cbcbb00515663811298d2f754e9de0a96e501d # shrinks to case = Case { fx: OutOfOrder, ops: [Structural(SGen { sheet2: true, row: true, insert: false, at: 0, count: 1 })], fault: None }
+cc 987bef2774ce7187441ef90b9ed5192a918993bde7abd5561293cfdf8249df2d # shrinks to case = Case { fx: Oracle("A1:C5"), ops: [SheetOp(SheetG { kind: 32, which: 0, name: 14 }), SheetOp(SheetG { kind: 148, which: 0, name: 0 }), SheetOp(SheetG { kind: 16, which: 0, name: 74 })], fault: None }

@@ -9,7 +9,9 @@
 //! [`Journal::end_echo`]; J3's `truncate(t)` clears every end with a seq
 //! above `t`, which is why the ending op's seq is what is stored.
 
-use super::op::{CellCall, ColCall, Field, Key, Op, RowCall, SpliceStep, WriteValue};
+use std::collections::HashMap;
+
+use super::op::{Api, CellCall, ColCall, Field, Key, Op, Origin, RowCall, SpliceStep, WriteValue};
 use super::{CellKey, Journal, JournalError};
 use crate::error::Result;
 use crate::reference::{CellIndex, CellRange};
@@ -44,7 +46,105 @@ pub(crate) enum Echo<'a> {
     Col(&'a ColCall),
 }
 
+/// The caller's input for one key, owned (an [`Echo`] that outlives its op).
+#[derive(Clone, Debug)]
+pub(crate) enum EchoValue {
+    Cell(Box<CellCall>),
+    Write(WriteValue),
+    Row(RowCall),
+    Col(ColCall),
+}
+
+impl EchoValue {
+    pub(crate) fn as_echo(&self) -> Echo<'_> {
+        match self {
+            EchoValue::Cell(c) => Echo::Cell(c.as_ref()),
+            EchoValue::Write(w) => Echo::Write(w),
+            EchoValue::Row(r) => Echo::Row(r),
+            EchoValue::Col(c) => Echo::Col(c),
+        }
+    }
+}
+
+impl From<Echo<'_>> for EchoValue {
+    fn from(e: Echo<'_>) -> Self {
+        match e {
+            Echo::Cell(c) => EchoValue::Cell(Box::new(c.clone())),
+            Echo::Write(w) => EchoValue::Write(w.clone()),
+            Echo::Row(r) => EchoValue::Row(*r),
+            Echo::Col(c) => EchoValue::Col(*c),
+        }
+    }
+}
+
+/// An echo kept across a save (§10.1): `seq` is the op that wrote the key,
+/// at or below the commit mark; the op itself is in the Base now.
+#[derive(Clone, Debug)]
+pub(crate) struct EchoRecord {
+    pub(crate) seq: u64,
+    pub(crate) api: Api,
+    pub(crate) value: EchoValue,
+}
+
 impl Journal {
+    /// The key index and the ends as the commit mark leaves them: each
+    /// record's key lists the record's `seq`, nothing has ended.
+    pub(super) fn seed_keys(&mut self, replay: bool) {
+        self.keys.clear();
+        self.echo_ends.clear();
+        #[cfg(not(test))]
+        let _ = replay;
+        #[cfg(test)]
+        if replay && self.is_mutant(super::commit::SaveMutant::ReplayDropsRecords) {
+            return;
+        }
+        for (key, r) in &self.records {
+            self.keys.insert(*key, vec![r.seq]);
+        }
+    }
+
+    /// §10.1: the records the save leaves. Each key whose echo is live
+    /// keeps its input (an older record is carried over); an ended echo is
+    /// dropped. Reads only: the save installs the result after it cannot fail.
+    pub(super) fn compact_records(&self) -> HashMap<Key, EchoRecord> {
+        #[cfg(test)]
+        if self.is_mutant(super::commit::SaveMutant::FoldOriginsAtCompaction) {
+            return HashMap::new();
+        }
+        #[cfg(test)]
+        let keep_ended = self.is_mutant(super::commit::SaveMutant::SaveKeepsEndedRecord);
+        #[cfg(not(test))]
+        let keep_ended = false;
+        let mut out = HashMap::new();
+        for (key, list) in &self.keys {
+            let seq = if keep_ended { list.last().copied() } else { self.live_echo_seq(key) };
+            let Some(seq) = seq else { continue };
+            let rec = if seq <= self.commit_mark {
+                #[cfg(test)]
+                let drop = self.is_mutant(super::commit::SaveMutant::DropRecordsAtCompaction);
+                #[cfg(not(test))]
+                let drop = false;
+                if drop { None } else { self.records.get(key).filter(|r| r.seq == seq).cloned() }
+            } else {
+                self.echo_at(key, seq).map(|e| EchoRecord {
+                    seq,
+                    api: self.log_api(seq).unwrap_or(Api::Native),
+                    value: e.into(),
+                })
+            };
+            if let Some(rec) = rec {
+                out.insert(*key, rec);
+            }
+        }
+        out
+    }
+
+    fn log_api(&self, seq: u64) -> Option<Api> {
+        let i = self.log.binary_search_by_key(&seq, |o| o.seq).ok()?;
+        let Origin::Session { api, .. } = self.log[i].origin;
+        Some(api)
+    }
+
     /// Appends `seq` to the key's list and ends the echo of the key's
     /// previous writer, if it was still live.
     pub(super) fn push_key(&mut self, key: Key, seq: u64) {
@@ -114,7 +214,8 @@ impl Journal {
     }
 
     /// The session formulas whose echo is live, with the shadow's formula
-    /// text now: the keys of the formula ops since the commit mark (§6.1).
+    /// text now: the keys whose live echo is a formula write, session ops and
+    /// records alike (§6.1, owner decision 2).
     pub(super) fn formula_echo_texts(&mut self) -> Result<Vec<(Key, Option<String>)>> {
         let keys: Vec<Key> = self
             .keys
@@ -186,7 +287,7 @@ impl Journal {
             return Ok(());
         }
         if self.broken {
-            return Err(JournalError::Broken);
+            return Err(JournalError::Broken { at: self.commit_mark });
         }
         self.settle()
     }
@@ -216,6 +317,15 @@ impl Journal {
 
     fn echo_settled(&self, key: &Key) -> Option<Echo<'_>> {
         let seq = self.live_echo_seq(key)?;
+        if seq <= self.commit_mark {
+            // an echo record of the Base's session (§10.1)
+            return self.records.get(key).filter(|r| r.seq == seq).map(|r| r.value.as_echo());
+        }
+        self.echo_at(key, seq)
+    }
+
+    /// The input `seq` gave `key`, from the live raw input.
+    fn echo_at(&self, key: &Key, seq: u64) -> Option<Echo<'_>> {
         let raw = self.raw_input.get(&seq)?;
         let i = self.log.binary_search_by_key(&seq, |o| o.seq).ok()?;
         use super::op::OpKind;

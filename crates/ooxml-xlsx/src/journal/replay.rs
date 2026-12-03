@@ -246,8 +246,7 @@ impl Journal {
         self.dead_fx_changed = false;
         self.in_splice = false;
         self.tracked.clear();
-        self.keys.clear();
-        self.echo_ends.clear();
+        self.seed_keys(true);
         #[cfg(all(test, feature = "fault-injection"))]
         {
             self.shadow.fault = self.replay_fault.take();
@@ -655,7 +654,7 @@ pub(crate) mod tests {
         assert!(matches!(r, Err(JournalError::Internal { .. })), "{r:?}");
         assert!(j.broken);
         let r = j.append(Api::Native, num("A3", 4.0));
-        assert!(matches!(r, Err(JournalError::Broken)), "{r:?}");
+        assert!(matches!(r, Err(JournalError::Broken { .. })), "{r:?}");
     }
 
     /// M1 (round 1): a panic inside a recovery's replay must not leave a
@@ -673,7 +672,7 @@ pub(crate) mod tests {
         assert!(r.is_err(), "the panic got out of the replay");
         assert!(j.broken, "a replay that did not finish keeps the mark");
         let r = j.append(Api::Native, c1("C1", CellCall::Number(2.0)));
-        assert!(matches!(r, Err(JournalError::Broken)), "{r:?}");
+        assert!(matches!(r, Err(JournalError::Broken { .. })), "{r:?}");
         // an explicit rebuild succeeds and equals the twin
         j.rebuild().unwrap();
         let mut t = twin(

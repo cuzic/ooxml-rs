@@ -19,6 +19,7 @@ pub(crate) mod ids;
 pub(crate) mod op;
 mod normalized;
 mod replay;
+mod truncate;
 pub(crate) mod state;
 mod sheets;
 mod splice;
@@ -69,8 +70,19 @@ pub(crate) enum JournalError {
     /// An op named an id that is no longer on its axis (§5.5): a row or
     /// column a structural delete killed, or a sheet. Nothing changed.
     StaleHandle { id: HandleId },
-    /// After a replay failed (§9.3); `truncate` and reload are J3.
-    Broken,
+    /// After a replay failed (§9.3): every call but `truncate(seq)` with
+    /// `seq <= at` is refused. `at` is the commit mark in J3 (a failed flush,
+    /// §11, will set the flush's start `seq`).
+    Broken { at: u64 },
+    /// `truncate(seq)` below the commit mark (§10.3): committed ops are in
+    /// the Base. Nothing changed.
+    TruncateBeforeCommit { seq: u64, committed: u64 },
+    /// `truncate(seq)` at a `seq` inside a call of several ops (§10.3):
+    /// `call_end` is where that call ends. Nothing changed.
+    TruncateInsideCall { seq: u64, call_end: u64 },
+    /// `truncate(seq)` past the last op (owner decision 2026-12-02): `last`
+    /// is the last `seq` there is. Nothing changed.
+    TruncatePastEnd { seq: u64, last: u64 },
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
@@ -152,7 +164,7 @@ pub(crate) struct Journal {
     dead_sheets: Vec<SheetId>,
     /// The `StructuralCalc` of each sheet op in the log, by `seq`, its strips
     /// named by id (`sheets.rs`); J2b applies them at the save.
-    calcs: BTreeMap<u64, sheets::LoggedCalc>,
+    pub(crate) calcs: BTreeMap<u64, sheets::LoggedCalc>,
     /// The id maps at the commit mark; replay rebuilds from them.
     mark_maps: MapMark,
     /// The structural epoch (§4.4): one counter for the workbook, the number
@@ -173,6 +185,11 @@ pub(crate) struct Journal {
     /// `(key, ended op's seq)` to the seq that ended that echo (§4.3, §6.3);
     /// derived like `keys`, view.rs.
     echo_ends: HashMap<(Key, u64), u64>,
+    /// The echo records of the commit mark (§10.1): each live echo at the
+    /// last save, by key, with a `seq` at or below the mark. The key index
+    /// starts from them (`seed_keys`), so a later write or an end finds the
+    /// record's `seq` there. Changed only by a save.
+    records: HashMap<Key, view::EchoRecord>,
     /// The caller's input of each live op since the commit mark, for echo
     /// reads (§6.1), view.rs.
     raw_input: BTreeMap<u64, OpInput>,
@@ -234,6 +251,9 @@ pub(crate) struct Journal {
     /// structural step succeeded (so it fires in the second step).
     #[cfg(all(test, feature = "fault-injection"))]
     splice_fault_after_first: Option<(crate::workbook::ApplyStep, bool)>,
+    /// Hand mutants of `truncate` (`tests/truncate.rs`).
+    #[cfg(test)]
+    trunc_mutant: Option<truncate::TruncMutant>,
 }
 
 /// R2's restores by kind of the snapshot's content (test coverage only).
@@ -316,6 +336,7 @@ impl Journal {
             next_seq: 1,
             keys: HashMap::new(),
             echo_ends: HashMap::new(),
+            records: HashMap::new(),
             raw_input: BTreeMap::new(),
             tracked: BTreeMap::new(),
             broken: false,
@@ -358,6 +379,8 @@ impl Journal {
             splice_mutant: None,
             #[cfg(all(test, feature = "fault-injection"))]
             splice_fault_after_first: None,
+            #[cfg(test)]
+            trunc_mutant: None,
         })
     }
 
@@ -416,7 +439,7 @@ impl Journal {
         input: OpInput,
     ) -> std::result::Result<u64, JournalError> {
         if self.broken {
-            return Err(JournalError::Broken);
+            return Err(JournalError::Broken { at: self.commit_mark });
         }
         self.settle()?;
         self.generation += 1;
@@ -1567,6 +1590,10 @@ impl Journal {
 
     pub(crate) fn next_seq(&self) -> u64 {
         self.next_seq
+    }
+
+    pub(crate) fn records(&self) -> &HashMap<Key, view::EchoRecord> {
+        &self.records
     }
 
     pub(crate) fn keys(&self) -> &HashMap<Key, Vec<u64>> {

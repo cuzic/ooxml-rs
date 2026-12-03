@@ -50,6 +50,59 @@ fn unchanged_package_is_passed_through() {
     assert_eq!(entries(&out), entries(&input), "name, method, CRC and compressed bytes must match, in order");
 }
 
+fn assert_stored_registry_edit(input: &[u8], saved: &[u8], changed: &str) {
+    let after = entries(saved);
+    for original in entries(input) {
+        let updated = after.iter().find(|entry| entry.0 == original.0).unwrap();
+        if original.0 == changed {
+            assert_eq!(original.1, zip::CompressionMethod::Stored);
+            assert_eq!(updated.1, original.1, "{changed}: method changed");
+            assert_ne!(updated.3, original.3, "{changed}: edit was not written");
+        } else {
+            assert_eq!(updated, &original, "{}: passthrough changed", original.0);
+        }
+    }
+}
+
+#[test]
+fn editing_real_content_types_keeps_its_stored_method() {
+    let input = include_bytes!("../../../reference/fixtures/xlsx/poi/59746_NoRowNums.xlsx");
+    let mut pkg = Package::from_bytes(input.as_slice()).unwrap();
+    let content_type = "application/vnd.probe+xml";
+    let part = pkg.add_part(
+        PartNameRequest::Exact("custom/probe.xml".into()),
+        content_type,
+        XmlDocument::parse(b"<probe/>").unwrap(),
+    ).unwrap();
+
+    let saved = pkg.to_bytes().unwrap();
+    assert_stored_registry_edit(input, &saved, "[Content_Types].xml");
+    let reopened = Package::from_bytes(saved).unwrap();
+    assert_eq!(reopened.content_type(&part), Some(content_type));
+    assert_eq!(reopened.read_part(&part).unwrap(), b"<probe/>");
+}
+
+#[test]
+fn editing_real_package_relationships_keeps_its_stored_method() {
+    let input = include_bytes!("../../../reference/fixtures/docx/poi-Bug60341.docx");
+    let mut pkg = Package::from_bytes(input.as_slice()).unwrap();
+    let main = pkg.main_document_part().unwrap().to_owned();
+    let relation_type = "urn:probe";
+    let id = pkg.add_relationship(
+        None,
+        relation_type,
+        ooxml_core::Target::Part(main.clone()),
+    ).unwrap();
+
+    let saved = pkg.to_bytes().unwrap();
+    assert_stored_registry_edit(input, &saved, "_rels/.rels");
+    let reopened = Package::from_bytes(saved).unwrap();
+    let rels = reopened.package_relationships();
+    let relation = rels.by_id(&id).unwrap();
+    assert_eq!(relation.rel_type, relation_type);
+    assert_eq!(rels.resolve(relation).as_deref(), Some(main.as_str()));
+}
+
 #[test]
 fn explicit_zip_compression_preserves_part_contents() {
     let input = std::fs::read(FIXTURE).unwrap();
@@ -1004,6 +1057,41 @@ fn uncached_parse_applies_explicit_options_even_with_a_cached_tree() {
 }
 
 #[test]
+fn explicit_uncached_options_cannot_raise_package_limits() {
+    let large = format!("<root>{}</root>", "x".repeat(512));
+    let input = zip_of(&[
+        ("[Content_Types].xml", CT_MIN),
+        ("large.xml", &large),
+        ("nested.xml", "<root><child/></root>"),
+    ]);
+    let package_options = ParseOptions::default()
+        .with_max_part_bytes(512)
+        .with_max_depth(1);
+    let pkg = Package::from_bytes_with(input, package_options).unwrap();
+    let before = pkg.to_bytes().unwrap();
+    let generation = pkg.generation();
+    let explicit_options = ParseOptions::default()
+        .with_max_part_bytes(1024)
+        .with_max_depth(4);
+
+    assert_matches!(
+        pkg.parse_part_with("large.xml", &explicit_options),
+        Err(Error::PartTooLarge { limit: 512, .. })
+    );
+    assert_matches!(
+        pkg.parse_part_with("nested.xml", &explicit_options),
+        Err(Error::TooDeep { limit: 1, .. })
+    );
+    assert!(
+        pkg.parse_part_with("[Content_Types].xml", &explicit_options)
+            .is_ok()
+    );
+    assert!(pkg.part_names().all(|name| pkg.state(name) == Some(PartStateKind::Raw)));
+    assert_eq!(pkg.generation(), generation);
+    assert_eq!(pkg.to_bytes().unwrap(), before);
+}
+
+#[test]
 fn release_stales_a_plan_that_edits_the_cached_registry() {
     let input = std::fs::read(FIXTURE).unwrap();
     let mut pkg = Package::from_bytes(input.clone()).unwrap();
@@ -1045,4 +1133,40 @@ fn release_refusals_leave_current_bytes_and_generation_intact() {
     }
     assert_eq!(pkg.generation(), generation);
     assert_eq!(pkg.to_bytes().unwrap(), saved);
+}
+
+#[test]
+fn nested_relationships_keep_the_opc_depth_floor() {
+    const RELS: &str = "xl/_rels/workbook.xml.rels";
+    let input = std::fs::read(FIXTURE).unwrap();
+    let options = ParseOptions::default().with_max_depth(1);
+    let mut pkg = Package::from_bytes_with(input.clone(), options).unwrap();
+    let before = pkg.to_bytes().unwrap();
+    let generation = pkg.generation();
+    let original_xml = decompressed(&input, RELS);
+    assert_eq!(pkg.state(RELS), Some(PartStateKind::Raw));
+
+    for read in [pkg.parse_part(RELS), pkg.parse_part_with(RELS, &options)] {
+        let doc = read.unwrap();
+        assert_eq!(doc.max_depth(), ooxml_core::DEFAULT_MAX_DEPTH);
+        assert_eq!(doc.serialize().as_bytes(), original_xml);
+    }
+    assert_matches!(
+        pkg.parse_part(SHEET1),
+        Err(Error::TooDeep { limit: 1, .. })
+    );
+    assert_eq!(pkg.state(RELS), Some(PartStateKind::Raw));
+    assert_eq!(pkg.generation(), generation);
+    assert_eq!(pkg.to_bytes().unwrap(), before);
+
+    let cached = pkg.xml_part(RELS).unwrap();
+    assert_eq!(cached.max_depth(), ooxml_core::DEFAULT_MAX_DEPTH);
+    assert_eq!(cached.serialize().as_bytes(), original_xml);
+    assert_eq!(pkg.state(RELS), Some(PartStateKind::Parsed { dirty: false }));
+    assert_eq!(pkg.generation(), generation);
+    let mut original = entries(&input);
+    let mut saved = entries(&pkg.to_bytes().unwrap());
+    original.sort_unstable_by(|a, b| a.0.cmp(&b.0));
+    saved.sort_unstable_by(|a, b| a.0.cmp(&b.0));
+    assert_eq!(saved, original);
 }

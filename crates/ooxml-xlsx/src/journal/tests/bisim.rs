@@ -1,0 +1,326 @@
+//! J3c: oracle 13 generated (ADR-0024 Test oracle 13, §10.1, §10.2). Bisimulation
+//! after a save: run a first session L1 on a Journal and save it; open the
+//! output as a second Journal J2; run the same second session L2 on both. The
+//! refusals (variant and message), the normalized reads over the used range plus
+//! one row and one column before and after L2, the next outputs (in P and in
+//! bytes) and, white-box, the census, the row index and the dependents of every
+//! cell read are equal.
+//!
+//! Under Q7 (A′) the shadow is reopened after a save, so the comparison mostly
+//! holds by construction; it is C6's gate when the shadow is kept.
+
+use proptest::prelude::*;
+
+use super::fixtures::oracle_workbook;
+use super::normalized::{Grid, first_diff_grid};
+use super::oracle1::{FaultQueue, Step, Tally, drive, paired_case_s, Case};
+use super::*;
+use crate::UsedRange;
+use crate::journal::commit::SaveMutant;
+
+fn cases() -> u32 {
+    std::env::var("OOXML_J3C_CASES")
+        .ok()
+        .and_then(|v| v.parse().ok())
+        .unwrap_or(256)
+}
+
+/// The sheets of every fixture (`Sheet1`, `Sheet2`).
+const SHEETS: usize = 2;
+
+/// Reads over the used range of each sheet plus one row and one column (the
+/// larger of the two Journals' ranges), by position, and the extents.
+fn read_all(j: &mut Journal, dims: &[(u32, u32); SHEETS]) -> Grid {
+    let mut out = Vec::new();
+    for (sheet, &(rows, cols)) in dims.iter().enumerate() {
+        for row in 0..rows {
+            for col in 0..cols {
+                let p = CellIndex { row, col };
+                let c = j.read_normalized(sheet, p).map_err(|e| format!("{e:?}"));
+                out.push(((sheet, p), c));
+            }
+        }
+    }
+    out
+}
+
+fn extent(j: &mut Journal, sheet: usize) -> String {
+    format!(
+        "{:?} {:?}",
+        j.used_range(sheet, UsedRange::Stored).map_err(|e| format!("{e:?}")),
+        j.used_range(sheet, UsedRange::Values).map_err(|e| format!("{e:?}"))
+    )
+}
+
+fn dims_of(j: &mut Journal, sheet: usize) -> (u32, u32) {
+    match j.used_range(sheet, UsedRange::Stored) {
+        Ok(Some(r)) => (r.last.row + 2, r.last.col + 2),
+        _ => (2, 2),
+    }
+}
+
+/// The derived state a later refusal or strip reads, for a cell by position:
+/// its census entry, `vm` membership, row index entry and dependents.
+fn derived_at(j: &mut Journal, sheet: usize, at: CellIndex) -> String {
+    let wb = j.shadow_mut();
+    let part = wb.sheets[sheet].part.clone().unwrap();
+    let fcell = wb
+        .census
+        .at(sheet, at)
+        .and_then(|f| wb.census.get(f))
+        .map(|c| format!("{c:?}"));
+    let vm = wb.census.vm_cells.contains(&(sheet, at));
+    let located = wb
+        .indexes
+        .get(&sheet)
+        .map(|i| format!("{:?}", i.locate(&part, at)));
+    let mut cells: Vec<String> = wb
+        .compute_dependents(sheet, at)
+        .cells
+        .iter()
+        .map(|(s, c)| format!("{s}!{c}"))
+        .collect();
+    cells.sort();
+    format!("{fcell:?} {vm} {located:?} {cells:?}")
+}
+
+/// Compares the two Journals' reads and derived state; `Err` names the first
+/// difference.
+fn compare(live: &mut Journal, j2: &mut Journal, when: &str) -> Result<(), String> {
+    let mut dims = [(0, 0); SHEETS];
+    for (s, d) in dims.iter_mut().enumerate() {
+        let (a, b) = (extent(live, s), extent(j2, s));
+        if a != b {
+            return Err(format!("{when}: used range of sheet {s}: {a} != {b}"));
+        }
+        let (x, y) = (dims_of(live, s), dims_of(j2, s));
+        *d = (x.0.max(y.0), x.1.max(y.1));
+    }
+    let (a, b) = (read_all(live, &dims), read_all(j2, &dims));
+    if let Some(d) = first_diff_grid(&a, &b) {
+        return Err(format!("{when}: normalized read {d}"));
+    }
+    for (sheet, &(rows, cols)) in dims.iter().enumerate() {
+        for row in 0..rows {
+            for col in 0..cols {
+                let p = CellIndex { row, col };
+                let (x, y) = (derived_at(live, sheet, p), derived_at(j2, sheet, p));
+                if x != y {
+                    return Err(format!("{when}: derived state of {sheet}!{p}: {x} != {y}"));
+                }
+            }
+        }
+    }
+    let (x, y) = (super::commit::sheets_dirty(live), super::commit::sheets_dirty(j2));
+    if x != y {
+        return Err(format!("{when}: dirty nodes {x} != {y}"));
+    }
+    let (x, y) = (live.shadow().__index_fingerprint(), j2.shadow().__index_fingerprint());
+    if x != y {
+        return Err(format!("{when}: index fingerprint {x:?} != {y:?}"));
+    }
+    Ok(())
+}
+
+thread_local! {
+    /// `(accepted, refused, accepted structural, accepted sheet ops, sheet draws with nothing to do, refused sheet ops)` of L2 steps on this thread.
+    static COVER: std::cell::Cell<[u32; 6]> = const { std::cell::Cell::new([0; 6]) };
+}
+
+fn cover(i: usize) {
+    COVER.with(|c| {
+        let mut v = c.get();
+        v[i] += 1;
+        c.set(v);
+    });
+}
+
+fn apply(j: &mut Journal, step: &Step) -> Result<(), String> {
+    match step {
+        Step::Op(op) => j.append(Api::Native, op.clone()).map(drop),
+        Step::Structural(s) => journal_structural(j, s),
+        Step::Sheet(_) => unreachable!("`bisimulate` resolves a sheet step to an op first"),
+    }
+    .map_err(|e| format!("{e:?}"))
+}
+
+/// A sheet step as the call against the sheets `live` holds now (`None`: nothing to do, as in `drive`).
+fn resolve(live: &Journal, step: &Step) -> Option<Step> {
+    match step {
+        Step::Sheet(g) => {
+            let names: Vec<String> = live.shadow().sheet_names().map(str::to_owned).collect();
+            g.input(&names).map(Step::Op)
+        }
+        s => Some(s.clone()),
+    }
+}
+
+/// Oracle 13 over a saved `live` and the L2 `steps`. `skip_on_j2` is the
+/// harness's own mutant: it drops that L2 step on J2 only.
+fn bisimulate(
+    live: &mut Journal,
+    steps: &[Step],
+    skip_on_j2: Option<usize>,
+) -> Result<(Vec<u8>, Vec<u8>), String> {
+    let out1 = live.save().map_err(|e| format!("save of L1: {e:?}"))?;
+    let mut j2 = Journal::open(out1.clone()).map_err(|e| format!("open of the output: {e:?}"))?;
+    compare(live, &mut j2, "before L2")?;
+    for (i, step) in steps.iter().enumerate() {
+        let is_sheet = matches!(step, Step::Sheet(_));
+        // both sides run the one call, drawn against the (equal) sheets they hold
+        let Some(step) = &resolve(live, step) else {
+            cover(4);
+            continue;
+        };
+        let a = apply(live, step);
+        let b = if skip_on_j2 == Some(i) { a.clone() } else { apply(&mut j2, step) };
+        if is_sheet {
+            cover(if a.is_ok() { 3 } else { 5 });
+        }
+        match (&a, step) {
+            (Ok(()), Step::Structural(_)) => cover(2),
+            (Ok(()), _) => cover(0),
+            (Err(_), _) => cover(1),
+        }
+        if a != b {
+            return Err(format!("refusals of {step:?}: {a:?} != {b:?}"));
+        }
+    }
+    compare(live, &mut j2, "after L2")?;
+    let (a, b) = (live.save().map_err(|e| format!("{e:?}")), j2.save().map_err(|e| format!("{e:?}")));
+    match (a, b) {
+        (Ok(a), Ok(b)) => {
+            if let Some(d) = first_diff(&project(&a), &project(&b)) {
+                return Err(format!("the next outputs differ in P at {d}"));
+            }
+            if a != b {
+                return Err("the next outputs differ in bytes".into());
+            }
+            Ok((out1, a))
+        }
+        (a, b) => Err(format!("the next saves: {:?} != {:?}", a.map(drop), b.map(drop))),
+    }
+}
+
+fn run_case(l1: &Case, l2: &Case, mutant: Option<SaveMutant>, skip: Option<usize>) -> Result<(), String> {
+    let mut tally = Tally::default();
+    tally.mutant = mutant;
+    let mut p = drive(l1, &mut tally, &mut FaultQueue::new());
+    bisimulate(&mut p.j, &super::oracle1::steps_of(l2), skip)
+        .map(drop)
+        .map_err(|e| format!("{e}\nL1: {l1:#?}\nL2: {l2:#?}"))
+}
+
+proptest! {
+    #![proptest_config(ProptestConfig::with_cases(cases()))]
+
+    /// Oracle 13 over oracle 1's generator.
+    #[test]
+    fn bisimulation_after_a_save((l1, l2) in paired_case_s(false)) {
+        if let Err(e) = run_case(&l1, &l2, None, None) { panic!("{e}"); }
+    }
+
+    /// The same over the structural generator (position-dependent fixtures).
+    #[test]
+    fn bisimulation_after_a_save_with_structural_ops((l1, l2) in paired_case_s(true)) {
+        if let Err(e) = run_case(&l1, &l2, None, None) { panic!("{e}"); }
+    }
+}
+
+// ---- fixed cases ----
+
+fn run_ops(j: &mut Journal, ops: &[OpInput]) {
+    for op in ops {
+        j.append(Api::Native, op.clone()).unwrap_or_else(|e| panic!("{op:?}: {e:?}"));
+    }
+}
+
+fn steps(ops: &[OpInput]) -> Vec<Step> {
+    ops.iter().cloned().map(Step::Op).collect()
+}
+
+/// Round 7 M1: session 1 sets `A1` 5 then 6 and saves; L2 writes 7 then 6.
+/// The next output is the first output, byte for byte (the write-back restores it).
+#[test]
+fn m1_a_saved_cell_written_and_back_in_the_second_session() {
+    let mut live = Journal::open(oracle_workbook("A1:C5")).unwrap();
+    run_ops(&mut live, &[num("A1", 5.0), num("A1", 6.0)]);
+    let (first, next) = bisimulate(&mut live, &steps(&[num("A1", 7.0), num("A1", 6.0)]), None).unwrap();
+    assert!(next == first, "M1: L2 is a net no-op");
+}
+
+/// Round 8 M4: session 1 writes `A1` and `A3` and saves; L2 writes `A5` (later
+/// in the same part, a clean node whose span the save moved) and back.
+#[test]
+fn m4_a_later_clean_node_written_and_back_in_the_second_session() {
+    let mut live = Journal::open(oracle_workbook("A1:C5")).unwrap();
+    run_ops(&mut live, &[num("A1", 6.0), num("A3", 4.5)]);
+    let (first, next) = bisimulate(&mut live, &steps(&[num("A5", 8.0), formula("A5", "1+1")]), None).unwrap();
+    assert!(next == first, "M4: L2 is a net no-op");
+}
+
+/// A refusal in L2 is the same refusal on both.
+#[test]
+fn a_refusal_is_the_same_refusal_after_a_save() {
+    let mut live = Journal::open(oracle_workbook("A1:C5")).unwrap();
+    run_ops(&mut live, &[num("A1", 6.0)]);
+    let bad = c1("A1", CellCall::Formula(String::new()));
+    bisimulate(&mut live, &steps(&[bad, num("A2", 1.0)]), None).unwrap();
+}
+
+// ---- mutants of the comparison itself ----
+
+/// A divergence the oracle must see: J2 misses one L2 op (the harness's own
+/// switch). The next outputs or the reads differ.
+#[test]
+fn a_dropped_l2_op_on_one_side_is_seen() {
+    let mut live = Journal::open(oracle_workbook("A1:C5")).unwrap();
+    run_ops(&mut live, &[num("A1", 6.0)]);
+    let r = bisimulate(&mut live, &steps(&[num("A2", 99.0)]), Some(0));
+    assert!(r.is_err(), "a skipped op on J2 went unseen: {:?}", r.map(drop));
+}
+
+/// The kept-shadow save (C6's absence): the white-box comparison sees that the
+/// shadow is not a fresh open of the output.
+#[test]
+fn a_kept_shadow_is_not_a_fresh_open() {
+    let mut live = Journal::open(oracle_workbook("A1:C5")).unwrap();
+    live.mutant = Some(SaveMutant::NoReopen);
+    run_ops(
+        &mut live,
+        &[num("A1", 6.0), c1("B3", CellCall::String("new".into())), formula("A3", "A1+1")],
+    );
+    let r = bisimulate(&mut live, &[], None);
+    assert!(r.is_err(), "NoReopen survived the bisimulation: {:?}", r.map(drop));
+    let mut ok = Journal::open(oracle_workbook("A1:C5")).unwrap();
+    run_ops(&mut ok, &[num("A1", 6.0), c1("B3", CellCall::String("new".into())), formula("A3", "A1+1")]);
+    bisimulate(&mut ok, &[], None).unwrap();
+}
+
+/// The generators reach what the oracle is about: accepted and refused L2 ops,
+/// accepted structural ones in L2, and a second session after a non-empty first.
+#[test]
+fn the_generators_reach_refusals_and_structural_ops_in_the_second_session() {
+    use proptest::strategy::ValueTree;
+    use proptest::test_runner::TestRunner;
+    let mut runner = TestRunner::deterministic();
+    let mut non_empty_l1 = 0;
+    for structural in [false, true] {
+        let s = paired_case_s(structural);
+        let sheet_before = COVER.with(std::cell::Cell::get)[3];
+        for _ in 0..60 {
+            let (l1, l2) = s.new_tree(&mut runner).unwrap().current();
+            let mut tally = Tally::default();
+            let mut p = drive(&l1, &mut tally, &mut FaultQueue::new());
+            non_empty_l1 += usize::from(!p.j.log().is_empty());
+            bisimulate(&mut p.j, &super::oracle1::steps_of(&l2), None).unwrap();
+        }
+        // each generator's second session runs sheet ops on both sides (none is filtered out)
+        let sheet_ok = COVER.with(std::cell::Cell::get)[3] - sheet_before;
+        assert!(sheet_ok > 0, "structural={structural}: no accepted sheet op in the second sessions");
+    }
+    let [ok, refused, structural_ok, sheet_ok, _, sheet_refused] = COVER.with(std::cell::Cell::get);
+    assert!(ok > 100 && refused > 10 && structural_ok > 5 && non_empty_l1 > 100, "{ok} {refused} {structural_ok} {non_empty_l1}");
+    // J2e: the second session runs sheet ops on both sides (none is filtered out)
+    assert!(sheet_ok > 5 && sheet_refused > 0, "sheet ops in L2: {sheet_ok} accepted, {sheet_refused} refused");
+}

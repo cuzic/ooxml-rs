@@ -137,6 +137,15 @@ pub(crate) enum SaveMutant {
     /// `nothing_written` ignores the structural records (a structural-only
     /// log skips R3).
     NothingWrittenIgnoresStructural,
+    // ---- J3a: compaction (oracle 7) ----
+    /// The save folds the origins away: no echo record is kept (§10.1).
+    FoldOriginsAtCompaction,
+    /// The save keeps the record of an echo that has ended.
+    SaveKeepsEndedRecord,
+    /// A replay does not restore the records' keys and ends.
+    ReplayDropsRecords,
+    /// A save drops the records of earlier saves it should carry over.
+    DropRecordsAtCompaction,
 }
 
 impl Journal {
@@ -157,6 +166,12 @@ impl Journal {
     /// (`write_back` cleared them); a style seed needs the cell to still
     /// differ.
     pub(crate) fn calc_inputs(&mut self) -> Result<CalcInputs> {
+        self.calc_inputs_before(None)
+    }
+
+    /// The tracked and carried cells reflect the shadow's current prefix.
+    /// Replay keeps the full structural log, so exclude its later entries.
+    pub(super) fn calc_inputs_before(&mut self, before: Option<u64>) -> Result<CalcInputs> {
         let mut out = CalcInputs::default();
         let mut keys: Vec<CellKey> = self.tracked.keys().copied().collect();
         keys.extend(self.carried.keys().filter(|k| !self.tracked.contains_key(k)));
@@ -220,7 +235,7 @@ impl Journal {
         if !drop_dead {
             out.formula_set_changed |= self.dead_fx_changed;
         }
-        self.structural_inputs(&mut out);
+        self.structural_inputs(&mut out, before);
         #[cfg(test)]
         let mutated = self.is_mutant(SaveMutant::R3SubtractChanged);
         #[cfg(not(test))]
@@ -234,9 +249,12 @@ impl Journal {
 
     /// The log's structural records (§4.2 `calc`) mapped to live ids: a strip
     /// whose id died is gone with it. Each entry carries its op's seq.
-    fn structural_inputs(&self, out: &mut CalcInputs) {
+    fn structural_inputs(&self, out: &mut CalcInputs, before: Option<u64>) {
         use super::op::{Op, SpliceStep};
         let mut add = |seq: u64, c: &super::op::IdCalc| {
+            if before.is_some_and(|end| seq >= end) {
+                return;
+            }
             #[cfg(test)]
             let skip_chain = self.is_mutant(SaveMutant::ChainKept);
             #[cfg(not(test))]
@@ -391,7 +409,7 @@ impl Journal {
     /// replay). A panic leaves the stale mark, and the next call rebuilds.
     pub(crate) fn save(&mut self) -> std::result::Result<Vec<u8>, JournalError> {
         if self.broken {
-            return Err(JournalError::Broken);
+            return Err(JournalError::Broken { at: self.commit_mark });
         }
         self.settle()?;
         self.generation += 1;
@@ -521,17 +539,18 @@ impl Journal {
         self.save_fault_point(SaveStep::Swap)?;
         // §10.1, the minimal part: nothing below can fail. The Base is the
         // output, the log is empty, the commit mark is the last seq, the
-        // snapshots and their marks are dropped. (Echo records and the key
-        // index after a save are J1d.)
+        // snapshots and their marks are dropped. The live echoes stay as records
+        // and the key index is seeded from them (J3a).
+        let records = self.compact_records();
         self.base = new_base;
         if let Some((shadow, counts, sst)) = reopened {
             self.shadow = shadow;
             self.base_counts = counts;
             self.base_sst = sst;
         }
+        self.records = records;
+        self.seed_keys(false);
         self.log.clear();
-        self.keys.clear();
-        self.echo_ends.clear();
         self.raw_input.clear();
         self.tracked.clear();
         // a save clears every mark and starts epoch 0 (§10.1); ids keep their
@@ -540,6 +559,10 @@ impl Journal {
         self.calcs.clear();
         self.dead_fx_changed = false;
         self.epoch = super::ids::Epoch(0);
+        // the tombstones are the ids killed this epoch: the vectors keep the
+        // counter's names, so a dead id is never reissued (§5.5, §10.1)
+        self.dead.clear();
+        self.dead_sheets.clear();
         self.mark_maps = super::MapMark {
             sheets: self.sheets.clone(),
             rows: self.rows.clone(),
