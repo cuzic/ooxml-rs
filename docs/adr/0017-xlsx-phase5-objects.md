@@ -1186,6 +1186,12 @@ Small decisions (sources and forms):
   with the requested values and the value fallback above. These explicit
   defaults deliberately diverge from rust_xlsxwriter's omissions, which
   Excel can render as hidden axes, point colors, or extra label text.
+- Issue #274 writes `c:overlay val="0"` on chart titles, axis titles and
+  legends, and `c:majorTickMark val="out"` plus `c:minorTickMark val="none"`
+  on every axis. rust_xlsxwriter omits these elements. In the Microsoft 365
+  Excel resave of case 44 from PR #262, the omissions became overlay and
+  crossing tick marks. Scatter series write `c:spPr` before `c:marker`
+  as required by `CT_ScatterSer`, reversing rust_xlsxwriter's order.
 - Stacking on pie/scatter charts, axis titles on pie charts, and scatter
   series without categories are refused (`InvalidChart`), the last as
   rust_xlsxwriter's `validate` does. No smooth option (out of §7.1's list).
