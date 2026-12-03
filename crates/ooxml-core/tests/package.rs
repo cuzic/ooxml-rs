@@ -50,6 +50,59 @@ fn unchanged_package_is_passed_through() {
     assert_eq!(entries(&out), entries(&input), "name, method, CRC and compressed bytes must match, in order");
 }
 
+fn assert_stored_registry_edit(input: &[u8], saved: &[u8], changed: &str) {
+    let after = entries(saved);
+    for original in entries(input) {
+        let updated = after.iter().find(|entry| entry.0 == original.0).unwrap();
+        if original.0 == changed {
+            assert_eq!(original.1, zip::CompressionMethod::Stored);
+            assert_eq!(updated.1, original.1, "{changed}: method changed");
+            assert_ne!(updated.3, original.3, "{changed}: edit was not written");
+        } else {
+            assert_eq!(updated, &original, "{}: passthrough changed", original.0);
+        }
+    }
+}
+
+#[test]
+fn editing_real_content_types_keeps_its_stored_method() {
+    let input = include_bytes!("../../../reference/fixtures/xlsx/poi/59746_NoRowNums.xlsx");
+    let mut pkg = Package::from_bytes(input.as_slice()).unwrap();
+    let content_type = "application/vnd.probe+xml";
+    let part = pkg.add_part(
+        PartNameRequest::Exact("custom/probe.xml".into()),
+        content_type,
+        XmlDocument::parse(b"<probe/>").unwrap(),
+    ).unwrap();
+
+    let saved = pkg.to_bytes().unwrap();
+    assert_stored_registry_edit(input, &saved, "[Content_Types].xml");
+    let reopened = Package::from_bytes(saved).unwrap();
+    assert_eq!(reopened.content_type(&part), Some(content_type));
+    assert_eq!(reopened.read_part(&part).unwrap(), b"<probe/>");
+}
+
+#[test]
+fn editing_real_package_relationships_keeps_its_stored_method() {
+    let input = include_bytes!("../../../reference/fixtures/docx/poi-Bug60341.docx");
+    let mut pkg = Package::from_bytes(input.as_slice()).unwrap();
+    let main = pkg.main_document_part().unwrap().to_owned();
+    let relation_type = "urn:probe";
+    let id = pkg.add_relationship(
+        None,
+        relation_type,
+        ooxml_core::Target::Part(main.clone()),
+    ).unwrap();
+
+    let saved = pkg.to_bytes().unwrap();
+    assert_stored_registry_edit(input, &saved, "_rels/.rels");
+    let reopened = Package::from_bytes(saved).unwrap();
+    let rels = reopened.package_relationships();
+    let relation = rels.by_id(&id).unwrap();
+    assert_eq!(relation.rel_type, relation_type);
+    assert_eq!(rels.resolve(relation).as_deref(), Some(main.as_str()));
+}
+
 #[test]
 fn explicit_zip_compression_preserves_part_contents() {
     let input = std::fs::read(FIXTURE).unwrap();

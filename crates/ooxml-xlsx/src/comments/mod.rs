@@ -1,9 +1,12 @@
 //! Worksheet notes and threaded comments (ADR-0017 §§4–5).
 
+mod grid;
 mod notes;
 mod threads;
 mod vml;
 mod xml;
+
+pub(crate) use grid::plan_note_grid;
 
 pub use notes::{Note, NoteBox, NoteEditAs};
 pub use threads::{Comment, Person, PersonId};
