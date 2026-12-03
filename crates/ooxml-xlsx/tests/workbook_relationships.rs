@@ -126,7 +126,15 @@ fn missing_external_and_colliding_aliases_stay_unavailable() {
         );
         if second == EXACT {
             assert!(wb.worksheet_by_name("Second").is_ok());
-            assert!(wb.delete_sheet("Second").is_err());
+            assert_matches!(
+                wb.delete_sheet("Second"),
+                Err(Error::Core(ooxml_core::Error::RegistryRefused {
+                    reason: ooxml_core::RegistryRefusal::Remove(
+                        ooxml_core::RemoveRefusal::StillReferenced { source, id },
+                    ),
+                    ..
+                })) if source == "xl/workbook.xml" && id == "rId1"
+            );
         } else if second == PERCENT_ALIAS {
             assert_matches!(wb.worksheet_by_name("Second"), Err(Error::NotAWorksheet(_)));
         }
