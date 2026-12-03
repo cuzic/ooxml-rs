@@ -55,6 +55,8 @@ pub(crate) enum TruncMutant {
     FastRestoresOldestFirst,
     /// The growth mark of a call is never recorded (owner decision 2026-12-03).
     FastNoGrowthMark,
+    /// A kept call reports style table growth during fast reapplication.
+    ForceKeptStyleGrowth,
     /// A failure inside `truncate_fast` is returned, not replayed.
     FastNoFallback,
 }
@@ -322,7 +324,7 @@ impl Journal {
         let reapply: &[u64] = &plan.reapply;
         // the kept ops' keys are in the index already
         self.quiet_keys = true;
-        let styles_before = self.shadow.style_growth_mark();
+        let mut grew_styles = false;
         for &q in reapply {
             let i = self
                 .log
@@ -335,6 +337,7 @@ impl Journal {
             };
             let input = self.input_of(&logged.op).map_err(as_error)?;
             let acc = self.accept(&input, q, None).map_err(as_error)?;
+            grew_styles |= acc.fast.grew_styles;
             if acc.applied != logged.applied {
                 return Err(Error::Malformed("a kept op decides differently on its restored cell".into()));
             }
@@ -345,7 +348,7 @@ impl Journal {
         self.quiet_keys = false;
         // a kept op that grows a style table when applied again would leave an
         // item a replay does not: replay instead
-        if self.shadow.style_growth_mark() != styles_before {
+        if grew_styles {
             return Err(Error::Malformed("a kept op grew a style table when applied again".into()));
         }
         self.fast_fault_point(2)?;

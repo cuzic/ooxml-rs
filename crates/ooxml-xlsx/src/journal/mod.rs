@@ -902,7 +902,11 @@ impl Journal {
         let part_before = snapshot_error
             .as_ref()
             .map(|_| self.sheet_part_text(input.sheet));
-        let styles_before = self.shadow.style_growth_mark();
+        let has_style_plan = plan.has_style_plan();
+        let observe_style_tables = has_style_plan || cfg!(test);
+        let styles_before = observe_style_tables
+            .then(|| self.shadow.cached_style_growth_mark())
+            .flatten();
         let applied = match staged {
             Staged::Headers(staged) => self.shadow.apply_with_headers(staged, plan),
             Staged::Dynamic(action) => {
@@ -937,10 +941,20 @@ impl Journal {
         if std::mem::take(&mut self.drop_fresh_once) {
             fresh.clear();
         }
-        // an unreadable style registry before or after counts as growth
-        let grew_styles = styles_before.is_none() || self.shadow.style_growth_mark() != styles_before;
+        // Only the style plan can change these tables. A style write
+        // normally activated the registry during planning; if we cannot
+        // compare its marks, fall back to replay on a cut.
+        let styles_after = observe_style_tables
+            .then(|| self.shadow.cached_style_growth_mark())
+            .flatten();
+        let grew_styles = has_style_plan && (styles_before.is_none() || styles_after != styles_before);
         #[cfg(test)]
-        let grew_styles = grew_styles && self.trunc_mutant != Some(truncate::TruncMutant::FastNoGrowthMark);
+        if let (Some(before), Some(after)) = (styles_before, styles_after) {
+            assert_eq!(grew_styles, before != after);
+        }
+        #[cfg(test)]
+        let grew_styles = (grew_styles && self.trunc_mutant != Some(truncate::TruncMutant::FastNoGrowthMark))
+            || (self.quiet_keys && self.trunc_mutant == Some(truncate::TruncMutant::ForceKeptStyleGrowth));
         self.tracked.extend(fresh);
         let op = self.op_of(input).map_err(|source| JournalError::Internal { seq, source })?;
         for key in self.keys_of(&op) {
@@ -1583,7 +1597,7 @@ pub(crate) struct Fast {
     /// The call appended to a style table (owner decision 2026-12-03): a cut of
     /// it replays, because a restore leaves the item, and a raw `StyleIndex`
     /// naming it would be taken. Judged at append from the registry's sizes
-    /// before and after, so a replay recomputes it.
+    /// before and after a style plan. Replay does not replace the stored mark.
     pub(crate) grew_styles: bool,
 }
 
