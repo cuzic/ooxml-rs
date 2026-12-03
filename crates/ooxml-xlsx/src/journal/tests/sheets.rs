@@ -725,6 +725,41 @@ mod faults {
         assert!(reached >= 4, "faults reached {reached} sheet ops");
     }
 
+    /// A panic inside the Journal's AddChart: the Journal stays usable and
+    /// saves what a Journal that never attempted the chart saves (before and
+    /// after a following write).
+    #[test]
+    fn a_panic_in_add_chart_leaves_the_journal_as_if_never_attempted() {
+        let mut reached = 0;
+        let steps = [ApplyStep::RemoveCalcChain, ApplyStep::CalcPr, ApplyStep::Strip, ApplyStep::Registry, ApplyStep::StructuralApply, ApplyStep::StructuralRebuild];
+        for step in steps {
+            for pre in [vec![], vec![num("A1", 5.0)]] {
+                let open = || Journal::open(oracle_workbook("A1:C5")).unwrap();
+                let mut j = open();
+                let ok = feed(&mut j, &pre);
+                j.shadow_mut().inject_apply_panic(step);
+                if catch_unwind(AssertUnwindSafe(|| j.append(Api::Native, chart_over("Sheet1!$C$1:$C$3")))).is_err() {
+                    reached += 1;
+                    let mut never = twin(&oracle_workbook("A1:C5"), &ok);
+                    assert_eq!(j.save().unwrap(), never.save().unwrap(), "{step:?}: save after the panic");
+                    // and again with a following write, on fresh journals
+                    let mut j = open();
+                    feed(&mut j, &pre);
+                    j.shadow_mut().inject_apply_panic(step);
+                    let _ = catch_unwind(AssertUnwindSafe(|| j.append(Api::Native, chart_over("Sheet1!$C$1:$C$3"))));
+                    let next = num("A7", 6.0);
+                    j.append(Api::Native, next.clone()).unwrap();
+                    let mut all = ok;
+                    all.push(next);
+                    let mut t = twin(&oracle_workbook("A1:C5"), &all);
+                    same(&mut j, &mut t);
+                    assert_eq!(j.save().unwrap(), t.save().unwrap(), "{step:?}: save after a later write");
+                }
+            }
+        }
+        assert!(reached >= 1, "no panic reached AddChart");
+    }
+
     #[test]
     fn a_panic_in_a_sheet_op_is_undone_on_the_next_call() {
         let mut reached = 0;
@@ -995,22 +1030,31 @@ fn a_chart_sheet_in_the_replayed_shadow_is_the_same() {
 
 // ---- PR 278 M1: the allowed net-zero difference -----------------------------
 
-/// `<c:pt idx="i"><c:v>v</c:v></c:pt>` of one cache, as (idx, text).
-fn cache_points(seg: &str) -> Vec<(usize, String)> {
-    let mut out = Vec::new();
-    let mut rest = seg;
-    while let Some(i) = rest.find("<c:pt idx=\"") {
-        rest = &rest[i + 11..];
-        let idx: usize = rest[..rest.find('"').unwrap()].parse().unwrap();
-        let v = &rest[rest.find("<c:v>").unwrap() + 5..];
-        out.push((idx, v[..v.find("</c:v>").unwrap()].to_owned()));
-    }
-    out
-}
-
-/// The chart without its numeric points, and each `numRef`'s formula and points.
+/// Each `numRef`'s formula and its points (idx, text).
 type NumRefs = Vec<(String, Vec<(usize, String)>)>;
 
+/// One point of exactly the form `<c:pt idx="i"><c:v>v</c:v></c:pt>` at the
+/// start of `s`: (idx, text, bytes consumed). Another attribute or child
+/// makes it no point (it then stays in the skeleton).
+fn strict_point(s: &str) -> Option<(usize, String, usize)> {
+    const HEAD: &str = "<c:pt idx=\"";
+    const MID: &str = "\"><c:v>";
+    const TAIL: &str = "</c:v></c:pt>";
+    let r = s.strip_prefix(HEAD)?;
+    let q = r.find('"')?;
+    let idx: usize = r[..q].parse().ok()?;
+    let r = r[q..].strip_prefix(MID)?;
+    let v = &r[..r.find('<')?];
+    r[v.len()..].strip_prefix(TAIL)?;
+    Some((idx, v.to_owned(), HEAD.len() + q + MID.len() + v.len() + TAIL.len()))
+}
+
+/// The chart with the first run of consecutive strict points of every
+/// `numCache` cut out (a `\u{1}` marks the spot), and each `numRef`'s formula
+/// and points. Everything else, in its place and byte for byte, is the
+/// skeleton: `ptCount`, `formatCode`, a point of another form, whatever
+/// follows the run (`extLst`, a second run, other caches), and every other
+/// part of the chart.
 fn chart_cache_parts(xml: &str) -> (String, NumRefs) {
     let mut skeleton = String::new();
     let mut refs = Vec::new();
@@ -1020,40 +1064,49 @@ fn chart_cache_parts(xml: &str) -> (String, NumRefs) {
         let seg = &rest[i..end];
         let f = seg[seg.find("<c:f>").unwrap() + 5..seg.find("</c:f>").unwrap()].to_owned();
         let cache = seg.find("<c:numCache>").unwrap();
-        skeleton.push_str(&rest[..i + cache]);
-        let pts_from = seg.find("<c:pt idx=").or_else(|| seg.find("</c:numCache>")).unwrap();
-        skeleton.push_str(&seg[cache..pts_from]);
-        skeleton.push_str("</c:numCache>");
-        refs.push((f, cache_points(seg)));
-        rest = &rest[end..];
+        let from = seg[cache..].find("<c:pt ").map(|k| k + cache).or_else(|| seg.find("</c:numCache>")).unwrap();
+        skeleton.push_str(&rest[..i + from]);
+        skeleton.push('\u{1}');
+        let mut pts = Vec::new();
+        let mut at = from;
+        while let Some((idx, v, n)) = strict_point(&seg[at..]) {
+            pts.push((idx, v));
+            at += n;
+        }
+        refs.push((f, pts));
+        rest = &rest[i + at..];
     }
     skeleton.push_str(rest);
     (skeleton, refs)
 }
 
-/// The allowance of PR 278 M1 (ADR-0024 note), exactly: a chart-cache value
-/// may differ only where the sequential side has no value and the Journal's
-/// equals `base(formula, idx)`, the Base cache of a cell whose content and
-/// inputs are back to Base (oracle 1's cache predicate). Everything else of
-/// the chart is equal.
+/// The allowance of PR 278 M1 (ADR-0024 note), exactly. The Journal's chart
+/// equals the sequential one byte for byte, except that a numCache may hold
+/// `c:pt` elements the sequential one lacks (the `ptCount`, `formatCode` and
+/// everything else are equal, nothing follows from the missing points). Such
+/// a point is allowed only if `base(formula, idx)` is its value: the Base
+/// cache of a cell whose content and inputs (style-sensitive ones included)
+/// are back to Base. Within one cache the points of both sides have strictly
+/// increasing `idx` (no duplicate, no reordering), and the Journal's points
+/// the sequential side has are the sequential ones.
 fn chart_cache_allowed(base: &dyn Fn(&str, usize) -> Option<String>, seq: &str, journal: &str) -> Result<(), String> {
     let (s_skel, s_refs) = chart_cache_parts(seq);
     let (j_skel, j_refs) = chart_cache_parts(journal);
     if s_skel != j_skel || s_refs.len() != j_refs.len() {
-        return Err("the charts differ outside their numeric points".into());
+        return Err("the charts differ outside their points".into());
     }
     for ((f, sp), (_, jp)) in s_refs.iter().zip(&j_refs) {
-        for (idx, v) in sp {
-            if !jp.contains(&(*idx, v.clone())) {
-                return Err(format!("{f}[{idx}]: the sequential value {v} is not the Journal's"));
-            }
+        let increasing = |p: &[(usize, String)]| p.windows(2).all(|w| w[0].0 < w[1].0);
+        if !increasing(sp) || !increasing(jp) {
+            return Err(format!("{f}: duplicate or reordered points"));
         }
-        for (idx, v) in jp {
-            if sp.iter().any(|(i, _)| i == idx) {
-                continue;
-            }
+        let shared: Vec<_> = jp.iter().filter(|(i, _)| sp.iter().any(|(j, _)| j == i)).cloned().collect();
+        if &shared != sp {
+            return Err(format!("{f}: the sequential points {sp:?} are not the Journal's {shared:?}"));
+        }
+        for (idx, v) in jp.iter().filter(|(i, _)| !sp.iter().any(|(j, _)| j == i)) {
             if base(f, *idx).as_deref() != Some(v.as_str()) {
-                return Err(format!("{f}[{idx}]: the Journal's {v} is not the Base cache"));
+                return Err(format!("{f}[{idx}]: the Journal's {v} is not the Base cache of a cell back to Base"));
             }
         }
     }
@@ -1061,14 +1114,20 @@ fn chart_cache_allowed(base: &dyn Fn(&str, usize) -> Option<String>, seq: &str, 
 }
 
 /// P(sequential) == P(Journal shadow), except for chart-cache points the
-/// allowance accepts.
-fn finish_allowing_chart_caches(p: &Pair, base: &[u8]) {
+/// allowance accepts: `Ok` with the number of chart parts compared.
+fn chart_allowance(p: &Pair, base: &[u8]) -> Result<usize, String> {
+    use super::predicates::{Doc, source_back_to_base};
     use crate::journal::project::{diff_keys, project};
     let seq = p.seq.to_bytes().unwrap();
     let jr = p.j.shadow().to_bytes().unwrap();
     let keys = diff_keys(&project(&seq), &project(&jr));
-    assert!(!keys.is_empty(), "no difference at all: the case does not test the allowance");
-    assert!(keys.iter().all(|k| k.starts_with("xl/charts/chart")), "P differs outside the chart caches: {keys:?}");
+    if keys.is_empty() {
+        return Err("no difference at all: the case does not test the allowance".into());
+    }
+    if !keys.iter().all(|k| k.starts_with("xl/charts/chart")) {
+        return Err(format!("P differs outside the chart caches: {keys:?}"));
+    }
+    let (base_doc, out_doc) = (Doc::of(base), Doc::of(&jr));
     let base_wb = std::cell::RefCell::new(Workbook::from_bytes(base.to_vec()).unwrap());
     let lookup = move |f: &str, idx: usize| -> Option<String> {
         // `Sheet1!$C$1:$C$3`: one column or one row
@@ -1076,6 +1135,9 @@ fn finish_allowing_chart_caches(p: &Pair, base: &[u8]) {
         let (a, b) = range.replace('$', "").split_once(':').map(|(a, b)| (a.to_owned(), b.to_owned()))?;
         let (a, b) = (at(&a), at(&b));
         let (row, col) = if a.col == b.col { (a.row + idx as u32, a.col) } else { (a.row, a.col + idx as u32) };
+        let src = crate::reference::CellIndex { row, col };
+        // the cell and all its inputs, content and style, are back to Base
+        source_back_to_base(&base_doc, &out_doc, sheet, src).ok()?;
         let mut base_wb = base_wb.borrow_mut();
         let i = base_wb.sheet_index(sheet).ok()?;
         match base_wb.worksheet_by_index(i).ok()?.cell(row, col).ok()??.value().ok()? {
@@ -1085,8 +1147,13 @@ fn finish_allowing_chart_caches(p: &Pair, base: &[u8]) {
     };
     for k in &keys {
         let read = |bytes: &[u8]| String::from_utf8(Workbook::from_bytes(bytes.to_vec()).unwrap().pkg.read_part(k).unwrap().to_vec()).unwrap();
-        chart_cache_allowed(&lookup, &read(&seq), &read(&jr)).unwrap();
+        chart_cache_allowed(&lookup, &read(&seq), &read(&jr)).map_err(|e| format!("{k}: {e}"))?;
     }
+    Ok(keys.len())
+}
+
+fn finish_allowing_chart_caches(p: &Pair, base: &[u8]) {
+    chart_allowance(p, base).unwrap();
 }
 
 #[test]
@@ -1107,6 +1174,72 @@ fn the_chart_allowance_is_exact() {
     assert!(chart_cache_allowed(&base, &chart(&pt(0, "2"), ""), &chart("", "")).is_err());
     // anything else of the chart
     assert!(chart_cache_allowed(&base, &chart("", "a"), &chart(&pt(0, "2"), "b")).is_err());
+    // m4: only the missing point may differ. A second point of the same idx
+    let dup = format!("{}{}", pt(0, "2"), pt(0, "99"));
+    assert!(chart_cache_allowed(&base, &chart("", ""), &chart(&dup, "")).is_err());
+    assert!(chart_cache_allowed(&base, &chart(&pt(0, "2"), ""), &chart(&dup, "")).is_err());
+    // reordered points (the second is the Base cache too)
+    let base2 = |_: &str, i: usize| (i < 2).then(|| "2".to_owned());
+    let (p0, p1) = (pt(0, "2"), pt(1, "2"));
+    assert_eq!(chart_cache_allowed(&base2, &chart("", ""), &chart(&format!("{p0}{p1}"), "")), Ok(()));
+    assert!(chart_cache_allowed(&base2, &chart("", ""), &chart(&format!("{p1}{p0}"), "")).is_err());
+    assert!(chart_cache_allowed(&base2, &chart(&format!("{p1}{p0}"), ""), &chart(&format!("{p1}{p0}"), "")).is_err());
+    // an extra attribute on the point
+    let attr = "<c:pt idx=\"0\" formatCode=\"0.0\"><c:v>2</c:v></c:pt>";
+    assert!(chart_cache_allowed(&base, &chart("", ""), &chart(attr, "")).is_err());
+    // content after the points inside the cache, or a second cache run
+    let trail = format!("{}<c:extLst/>", pt(0, "2"));
+    assert!(chart_cache_allowed(&base, &chart("", ""), &chart(&trail, "")).is_err());
+    let later = format!("{}<c:extLst/>{}", pt(0, "2"), pt(1, "2"));
+    assert!(chart_cache_allowed(&base2, &chart("", ""), &chart(&later, "")).is_err());
+    // a changed ptCount does not follow from a missing point
+    let count = chart(&pt(0, "2"), "").replace("ptCount val=\"3\"", "ptCount val=\"1\"");
+    assert!(chart_cache_allowed(&base, &chart("", ""), &count).is_err());
+}
+
+#[test]
+fn the_chart_allowance_needs_the_cell_and_its_inputs_back_to_base() {
+    // M3: the original defect. A1 is 5 (not reverted), the stale-cache mutant
+    // keeps the Base's 2 and 6 for C1 and C2: not accepted
+    let base = oracle_workbook("A1:C5");
+    let mut p = Pair::new(&base);
+    p.j.sheet_mutant = Some(SheetMutant::ChartReadsStaleCache);
+    p.step(num("A1", 5.0)).unwrap();
+    p.step(chart_over("Sheet1!$C$1:$C$3")).unwrap();
+    let e = chart_allowance(&p, &base).unwrap_err();
+    assert!(e.contains("not the Base cache of a cell back to Base"), "{e}");
+    // the style input of a style-sensitive workbook, not reverted
+    use super::normalized::sensitive_workbook;
+    let base = sensitive_workbook();
+    let mut p = Pair::new(&base);
+    p.j.sheet_mutant = Some(SheetMutant::ChartReadsStaleCache);
+    p.step(c1("A1", CellCall::Font(bold()))).unwrap();
+    p.step(chart_over("Sheet1!$C$1:$E$1")).unwrap();
+    let e = chart_allowance(&p, &base).unwrap_err();
+    assert!(e.contains("not the Base cache of a cell back to Base"), "{e}");
+}
+
+#[test]
+fn a_write_straddling_the_chart_has_the_stated_caches_on_both_sides() {
+    // m5: A1 = 9 before add_chart_sheet, its revert after. C1 = A1*2 and
+    // C2 = SUM(A1:A3) are stripped by the first write on both sides; the chart
+    // caches only C3 = 7 (idx 2). The later revert does not touch the chart.
+    let base = oracle_workbook("A1:C5");
+    let mut p = Pair::new(&base);
+    p.step(num("A1", 9.0)).unwrap();
+    p.step(chart_over("Sheet1!$C$1:$C$3")).unwrap();
+    p.step(num("A1", 1.0)).unwrap();
+    let chart = |bytes: Vec<u8>| {
+        let wb = Workbook::from_bytes(bytes).unwrap();
+        let name = wb.pkg.part_names().find(|n| n.starts_with("xl/charts/chart")).unwrap().to_owned();
+        String::from_utf8(wb.pkg.read_part(&name).unwrap().to_vec()).unwrap()
+    };
+    let (_, s) = chart_cache_parts(&chart(p.seq.to_bytes().unwrap()));
+    let (_, j) = chart_cache_parts(&chart(p.j.shadow().to_bytes().unwrap()));
+    let want = vec![("Sheet1!$C$1:$C$3".to_owned(), vec![(2, "7".to_owned())])];
+    assert_eq!(s, want, "sequential");
+    assert_eq!(j, want, "Journal");
+    p.finish();
 }
 
 #[test]
