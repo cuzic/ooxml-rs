@@ -462,10 +462,12 @@ fn table_children<'a>(parent: &'a RawNode, name: &'static str) -> Vec<&'a RawNod
     for element in parent.elements() {
         if element.is(w(name)) {
             result.push(element);
-        } else if matches!(
-            element.name().local(),
-            "sdt" | "sdtContent" | "customXml" | "ins" | "del" | "moveTo" | "moveFrom"
-        ) {
+        } else if element.name().ns() == NS_W
+            && matches!(
+                element.name().local(),
+                "sdt" | "sdtContent" | "customXml" | "ins" | "del" | "moveTo" | "moveFrom"
+            )
+        {
             result.extend(table_children(element, name));
         }
     }

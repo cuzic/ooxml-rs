@@ -813,6 +813,65 @@ fn table_banding_uses_grid_columns_and_vertical_merge_start() {
 }
 
 #[test]
+fn conditional_table_formatting_uses_only_wordprocessingml_wrappers() {
+    let styles = format!(
+        r#"<w:styles xmlns:w="{W_NS}">
+        <w:style w:type="table" w:styleId="T">
+          <w:tblStylePr w:type="firstRow"><w:rPr><w:b/></w:rPr></w:tblStylePr>
+          <w:tblStylePr w:type="firstCol"><w:rPr><w:i/></w:rPr></w:tblStylePr>
+          <w:tblStylePr w:type="band1Horz"><w:rPr><w:color w:val="112233"/></w:rPr></w:tblStylePr>
+          <w:tblStylePr w:type="band2Horz"><w:rPr><w:color w:val="445566"/></w:rPr></w:tblStylePr>
+        </w:style></w:styles>"#
+    );
+    let body = format!(
+        r#"<w:tbl xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"
+             xmlns:x="urn:foreign" xmlns:alias="{W_NS}" mc:Ignorable="x">
+           <w:tblPr><w:tblStyle w:val="T"/><w:tblLook w:val="04A0"/></w:tblPr>
+           <w:tblGrid><w:gridCol/><w:gridCol/></w:tblGrid>
+           <x:customXml><w:tr><w:tc><w:p><w:r><w:t>hidden row</w:t></w:r></w:p></w:tc></w:tr></x:customXml>
+           <alias:customXml alias:element="row"><w:tr>
+             <x:sdt><w:tc><w:p><w:r><w:t>hidden cell</w:t></w:r></w:p></w:tc></x:sdt>
+             <alias:customXml alias:element="cell">
+               <w:tc><w:p><w:r><w:t>A</w:t></w:r></w:p></w:tc>
+             </alias:customXml>
+             <w:tc><w:p><w:r><w:t>B</w:t></w:r></w:p></w:tc>
+           </w:tr></alias:customXml>
+           <w:tr>
+             <w:tc><w:p><w:r><w:t>C</w:t></w:r></w:p></w:tc>
+             <w:tc><w:p><w:r><w:t>D</w:t></w:r></w:p></w:tc>
+           </w:tr>
+        </w:tbl>"#
+    );
+    let input = package(&document(&body), &[("styles", "styles.xml", &styles)]);
+    let doc = Document::from_bytes(input.clone()).unwrap();
+    let formatting: Vec<_> = doc
+        .paragraphs()
+        .map(|paragraph| {
+            let run = paragraph.run(0).unwrap().effective().unwrap();
+            (
+                paragraph.text(),
+                run.toggle("b").is_some_and(|toggle| toggle.value),
+                run.toggle("i").is_some_and(|toggle| toggle.value),
+                run.properties
+                    .value("color")
+                    .filter(|value| value.provenance == Provenance::TableStyle)
+                    .map(|value| value.value.clone()),
+            )
+        })
+        .collect();
+    assert_eq!(
+        formatting,
+        [
+            ("A".into(), true, true, None),
+            ("B".into(), true, false, None),
+            ("C".into(), false, true, Some("112233".into())),
+            ("D".into(), false, false, Some("112233".into())),
+        ]
+    );
+    assert_eq!(doc.to_bytes().unwrap(), input);
+}
+
+#[test]
 fn creating_a_missing_companion_keeps_existing_separator_ids() {
     let footnotes = format!(
         r#"<w:footnotes xmlns:w="{W_NS}">

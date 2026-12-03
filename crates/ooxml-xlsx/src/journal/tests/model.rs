@@ -66,9 +66,12 @@ impl StructOp {
     }
 }
 
-/// Position -> id for every sheet's rows and columns.
+/// Position -> Base sheet id, and position -> line id on each Base sheet.
 #[derive(Clone, Debug, Default)]
 pub(crate) struct Model {
+    /// A permutation of a prefix of the Base sheet positions. Unlisted
+    /// positions are identity. Generated Move cases neither add nor delete.
+    sheets: Vec<usize>,
     axes: BTreeMap<(usize, bool), Vec<u32>>,
     next_fresh: u32,
     /// id -> position per axis, built on first use after an `apply` (a lookup
@@ -82,9 +85,30 @@ impl Model {
         Model::default()
     }
 
-    /// No structural op has run: every id is its position.
+    /// Every sheet and line id is at its Base position.
     pub(crate) fn is_identity(&self) -> bool {
-        self.axes.is_empty()
+        self.axes.is_empty() && self.sheets.iter().copied().eq(0..self.sheets.len())
+    }
+
+    pub(super) fn sheet_id(&self, position: usize) -> usize {
+        self.sheets.get(position).copied().unwrap_or(position)
+    }
+
+    pub(super) fn sheet_position(&self, id: usize) -> usize {
+        self.sheets.iter().position(|&sheet| sheet == id).unwrap_or(id)
+    }
+
+    /// Update the independent model after an accepted sheet operation.
+    pub(super) fn apply_sheet(&mut self, input: &crate::journal::op::OpInput) {
+        use crate::journal::op::{OpKind, SheetCall};
+        if let OpKind::Sheet(SheetCall::Move { to }) = input.kind
+            && input.sheet != to
+        {
+            self.sheets.extend(self.sheets.len()..=input.sheet.max(to));
+            let id = self.sheets.remove(input.sheet);
+            self.sheets.insert(to, id);
+            self.inverse.borrow_mut().clear();
+        }
     }
 
     fn limit(axis: Axis) -> u32 {
@@ -108,7 +132,7 @@ impl Model {
             Axis::Col => MAX_COLS,
         } as usize;
         self.inverse.borrow_mut().clear();
-        let key = (op.sheet, op.axis == Axis::Col);
+        let key = (self.sheet_id(op.sheet), op.axis == Axis::Col);
         let mut v = self
             .axes
             .remove(&key)
@@ -140,6 +164,7 @@ impl Model {
 
     /// The id of the cell at `pos` now.
     pub(crate) fn id_of(&self, (sheet, pos): Cell) -> Cell {
+        let sheet = self.sheet_id(sheet);
         (
             sheet,
             CellIndex {
@@ -166,7 +191,7 @@ impl Model {
     /// The position of a cell id now, or `None` if one of its lines died.
     pub(crate) fn pos_of(&self, (sheet, id): Cell) -> Option<Cell> {
         Some((
-            sheet,
+            self.sheet_position(sheet),
             CellIndex {
                 row: self.position(sheet, Axis::Row, id.row)?,
                 col: self.position(sheet, Axis::Col, id.col)?,
@@ -205,8 +230,9 @@ pub(crate) fn probe_strips(
         if r.is_err() {
             return (found, true);
         }
-        if let ProbeOp::Struct(op) = op {
-            model.apply(op);
+        match op {
+            ProbeOp::Struct(op) => model.apply(op),
+            ProbeOp::Sheet(input) => model.apply_sheet(input),
         }
         let after = Doc::of_model(&wb.to_bytes().expect("bytes"), &model);
         found.extend(strips(&before, &after));
@@ -214,8 +240,7 @@ pub(crate) fn probe_strips(
     (found, false)
 }
 
-/// One op of the probe's replay: a structural op or a sheet op (the sheet ops
-/// the generator draws leave the sheets' indices as they are).
+/// One op of the probe's replay: a structural op or a sheet op.
 #[derive(Clone, Debug)]
 pub(crate) enum ProbeOp {
     Struct(StructOp),
