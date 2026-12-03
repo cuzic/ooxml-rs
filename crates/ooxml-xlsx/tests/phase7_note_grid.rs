@@ -143,16 +143,48 @@ fn insert_then_delete_restore_original_note_and_box_bytes() {
 #[test]
 fn affected_unsupported_shapes_and_ambiguous_ownership_refuse_atomically() {
     let note = shape(2, 2, ANCHOR, "Note", 1025);
-    let mut shapes = vec![
-        (shape(2, 2, ANCHOR, "Pict", 1026), false),
-        (note.clone() + &shape(2, 2, ANCHOR, "Note", 1026), false),
-        (note.clone() + &shape(2, 2, ANCHOR, "Pict", 1026), false),
+    let cases = [
+        (
+            shape(2, 2, ANCHOR, "Pict", 1026),
+            "missing or ambiguous VML note shape",
+        ),
+        (
+            note.clone() + &shape(2, 2, ANCHOR, "Note", 1026),
+            "missing or ambiguous VML note shape",
+        ),
+        (note.clone() + &shape(8, 8, ANCHOR, "Pict", 1026), "anchor"),
+        (note.clone() + &shape(8, 8, ANCHOR, "Note", 1026), "anchor"),
+        (
+            format!("<v:group>{note}</v:group>"),
+            "missing or ambiguous VML note shape",
+        ),
+        (
+            format!(
+                "<mc:AlternateContent xmlns:mc='http://schemas.openxmlformats.org/markup-compatibility/2006'><mc:Fallback>{note}</mc:Fallback></mc:AlternateContent>"
+            ),
+            "missing or ambiguous VML note shape",
+        ),
     ];
-    shapes.push((note, true));
-    for (vml, shared) in shapes {
-        let input = book(&comments("C3", false), &vml, shared);
+    for (vml, expected) in cases {
+        let input = book(&comments("C3", false), &vml, false);
         let mut wb = Workbook::from_bytes(input.clone()).unwrap();
-        assert!(wb.worksheet_mut("Data").unwrap().insert_rows(0, 1).is_err());
+        std::assert_matches!(wb.worksheet_mut("Data").unwrap().insert_rows(0, 1),
+            Err(Error::StructureBlocked { part, place }) if part == VML && place == expected);
+        assert_eq!(wb.to_bytes().unwrap(), input);
+    }
+    let shared_vml = book(&comments("C3", false), &note, true);
+    let mut pkg = Package::from_bytes(book(&comments("C3", false), &note, false)).unwrap();
+    pkg.add_relationship(
+        Some(OTHER),
+        &format!("{REL}/comments"),
+        Target::Part(NOTES.into()),
+    )
+    .unwrap();
+    let shared_notes = pkg.to_bytes().unwrap();
+    for (input, shared) in [(shared_vml, VML), (shared_notes, NOTES)] {
+        let mut wb = Workbook::from_bytes(input.clone()).unwrap();
+        std::assert_matches!(wb.worksheet_mut("Data").unwrap().insert_rows(0, 1),
+            Err(Error::PartNotEditable { part, reason }) if part == shared && reason == "part ownership is ambiguous");
         assert_eq!(wb.to_bytes().unwrap(), input);
     }
 }
@@ -278,4 +310,89 @@ fn inserting_between_note_and_box_moves_only_the_box() {
         text(&after, VML),
         text(&input, VML).replace(anchor, " 3, 21, 5, 31, 5, 22, 7, 32 ")
     );
+}
+
+#[test]
+fn unusual_unaffected_anchor_leaves_prior_grid_behavior_intact() {
+    let anchors = [
+        "1, 15.5, 0, 2, 3, 15, 4, 4",
+        "1, 15, 0, 2, <!-- keep -->3, 15, 4, 4",
+    ];
+    for anchor in anchors {
+        let input = book(
+            &comments("A1", false),
+            &shape(0, 0, anchor, "Note", 1025),
+            false,
+        );
+        let mut wb = Workbook::from_bytes(input.clone()).unwrap();
+        wb.worksheet_mut("Data")
+            .unwrap()
+            .insert_rows(100, 1)
+            .unwrap();
+        let after = wb.to_bytes().unwrap();
+        assert_l1_except(&input, &after, &[SHEET]);
+    }
+}
+
+#[test]
+fn a_thread_position_is_enough_to_block_a_box_only_move() {
+    let thread_id = "{157E3577-FE2A-405F-AE72-F7B42253EF31}";
+    for uid in [
+        None,
+        Some(thread_id),
+        Some("{BB755AF2-0493-4CF0-836D-7F7B65C04CC9}"),
+    ] {
+        let mut notes = comments("C3", false);
+        if let Some(uid) = uid {
+            notes = notes.replace("<comment ref=", &format!("<comment xmlns:xr='http://schemas.microsoft.com/office/spreadsheetml/2014/revision' xr:uid='{uid}' ref="));
+        }
+        let anchor = "3, 21, 3, 31, 5, 22, 5, 32";
+        let mut pkg =
+            Package::from_bytes(book(&notes, &shape(2, 2, anchor, "Note", 1025), false)).unwrap();
+        let part = "xl/threadedComments/threadedComment1.xml";
+        pkg.add_part(
+            PartNameRequest::Exact(part.into()),
+            "application/vnd.ms-excel.threadedcomments+xml",
+            format!("<ThreadedComments xmlns='http://schemas.microsoft.com/office/spreadsheetml/2018/threadedcomments'><threadedComment ref='C3' id='{thread_id}'/></ThreadedComments>").into_bytes(),
+        ).unwrap();
+        pkg.add_relationship(
+            Some(SHEET),
+            "http://schemas.microsoft.com/office/2017/10/relationships/threadedComment",
+            Target::Part(part.into()),
+        )
+        .unwrap();
+        let input = pkg.to_bytes().unwrap();
+        let mut wb = Workbook::from_bytes(input.clone()).unwrap();
+        std::assert_matches!(wb.worksheet_mut("Data").unwrap().insert_rows(3, 1),
+            Err(Error::StructureBlocked { part, place }) if part == NOTES && place == "threaded comment fallback");
+        assert_eq!(wb.to_bytes().unwrap(), input);
+    }
+}
+
+#[test]
+fn column_refusals_keep_the_archive_identical() {
+    let input = book(
+        &comments("C3", false),
+        &shape(2, 2, ANCHOR, "Note", 1025),
+        false,
+    );
+    for col in [1, 2, 5] {
+        let mut wb = Workbook::from_bytes(input.clone()).unwrap();
+        std::assert_matches!(
+            wb.worksheet_mut("Data").unwrap().delete_cols(col, 1),
+            Err(Error::StructureBlocked { .. })
+        );
+        assert_eq!(wb.to_bytes().unwrap(), input);
+    }
+    let input = book(
+        &comments("C3", false),
+        &shape(2, 2, &ANCHOR.replace("5, 22", "16383, 22"), "Note", 1025),
+        false,
+    );
+    let mut wb = Workbook::from_bytes(input.clone()).unwrap();
+    std::assert_matches!(
+        wb.worksheet_mut("Data").unwrap().insert_cols(0, 1),
+        Err(Error::ShiftOffSheet { .. })
+    );
+    assert_eq!(wb.to_bytes().unwrap(), input);
 }

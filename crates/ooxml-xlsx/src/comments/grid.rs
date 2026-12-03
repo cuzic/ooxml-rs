@@ -188,42 +188,57 @@ pub(crate) fn plan_note_grid(
             }
             continue;
         };
-        let anchor_text =
-            text_span(&vml_doc, anchor).ok_or_else(|| blocked(&vml_part, "note anchor"))?;
-        let fields: Vec<_> = anchor_text.split(',').collect();
+        let text = anchor.text();
+        let fields: Vec<_> = text.split(',').collect();
         let [_, _, _, _, _, _, _, _] = fields.as_slice() else {
             return Err(blocked(&vml_part, "note anchor"));
         };
-        if fields
-            .iter()
-            .any(|field| field.trim().parse::<i32>().is_err())
-        {
-            return Err(blocked(&vml_part, "note anchor"));
-        }
         let mut corners = Vec::new();
         for position in [anchor_index, anchor_index + 4] {
-            let before = fields[position].trim();
-            let old = before
+            let old = fields[position]
+                .trim()
                 .parse::<u32>()
                 .map_err(|_| blocked(&vml_part, "note anchor"))?;
             let next = shift(old, "note anchor")?
                 .ok_or_else(|| blocked(&vml_part, "note anchor deletion"))?;
             if old != next {
-                corners.push((before, next));
+                corners.push((position, next));
             }
         }
         if !moved && corners.is_empty() {
             continue;
         }
-        if thread_part.is_none() {
-            thread_part = Some(threads::read(pkg, sheet)?);
+        let source =
+            text_span(&vml_doc, anchor).ok_or_else(|| blocked(&vml_part, "note anchor"))?;
+        let raw_fields: Vec<_> = source.split(',').collect();
+        if raw_fields.len() != fields.len()
+            || raw_fields
+                .iter()
+                .any(|field| field.trim().parse::<i32>().is_err())
+        {
+            return Err(blocked(&vml_part, "note anchor"));
         }
-        if let Some(Some((_, thread))) = &thread_part
-            && thread
-                .root()
-                .elements()
-                .filter_map(|entry| entry.attr(xml::attr("id")))
-                .any(|id| comments.iter().any(|note| notes::is_fallback(note, id)))
+        if thread_part.is_none() {
+            let mut cells = HashSet::new();
+            let mut ids = HashSet::new();
+            if let Some((_, thread)) = threads::read(pkg, sheet)? {
+                for entry in
+                    crate::images::walk(thread.root()).filter(|entry| entry.is(threads::ENTRY))
+                {
+                    if let Some(reference) = entry.attr(xml::attr("ref")) {
+                        cells.insert(CellIndex::parse(reference)?);
+                    }
+                    ids.extend(entry.attr(xml::attr("id")).map(str::to_ascii_uppercase));
+                }
+            }
+            thread_part = Some((cells, ids));
+        }
+        let (thread_cells, thread_ids) = thread_part.as_ref().expect("thread index loaded");
+        if thread_cells.contains(&at)
+            || comments
+                .iter()
+                .filter_map(|note| note.attr(notes::UID))
+                .any(|uid| thread_ids.contains(&uid.to_ascii_uppercase()))
         {
             return Err(blocked(&notes_part, "threaded comment fallback"));
         }
@@ -244,8 +259,13 @@ pub(crate) fn plan_note_grid(
                 .trim();
             shape_edits.replace(field, coordinate, before, shifted.to_string())?;
         }
-        for (before, after) in corners {
-            shape_edits.replace(anchor, "Anchor", before, after.to_string())?;
+        for (position, after) in corners {
+            shape_edits.replace(
+                anchor,
+                "Anchor",
+                raw_fields[position].trim(),
+                after.to_string(),
+            )?;
         }
     }
     if !comment_edits.patches.is_empty() || !shape_edits.patches.is_empty() {

@@ -969,9 +969,15 @@ pub(super) fn objects(
     change: &mut Change,
     report: &mut StructuralEditReport,
 ) -> Result<()> {
-    let mut note_patches: HashMap<_, _> = crate::comments::plan_note_grid(
-        &mut wb.pkg, part, ctx.band.axis, |index, what| ctx.band.after(index, what),
-    )?.into_iter().map(|patch| (patch.part.clone(), patch)).collect();
+    let mut note_patches: BTreeMap<_, _> = crate::comments::plan_note_grid(
+        &mut wb.pkg,
+        part,
+        ctx.band.axis,
+        |index, what| ctx.band.after(index, what),
+    )?
+    .into_iter()
+    .map(|patch| (patch.part.clone(), patch))
+    .collect();
     let mut ownership = HashMap::new();
     let mut shared_objects = HashSet::new();
     let mut direct_drawings = HashSet::new();
@@ -1074,7 +1080,10 @@ pub(super) fn objects(
         let note_patch = own.then(|| note_patches.remove(&name)).flatten();
         if own && !move_anchors {
             check_object_with_notes(
-                doc.root(), ctx.band, &name, false,
+                doc.root(),
+                ctx.band,
+                &name,
+                false,
                 note_patch.as_ref().map(|patch| &patch.handled),
             )?;
         }
@@ -1237,7 +1246,10 @@ fn check_object(node: &RawNode, band: Band, part: &str, direct_drawing_child: bo
 }
 
 fn check_object_with_notes(
-    node: &RawNode, band: Band, part: &str, direct_drawing_child: bool,
+    node: &RawNode,
+    band: Band,
+    part: &str,
+    direct_drawing_child: bool,
     handled: Option<&HashSet<usize>>,
 ) -> Result<()> {
     let local = node.name().local();
