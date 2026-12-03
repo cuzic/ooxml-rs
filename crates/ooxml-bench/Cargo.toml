@@ -29,6 +29,11 @@ name = "breakdown"
 harness = false
 test = false
 
+[[bench]]
+name = "read_range"
+harness = false
+test = false
+
 [dependencies]
 ooxml-core = { workspace = true }
 ooxml-xlsx = { path = "../ooxml-xlsx" }
