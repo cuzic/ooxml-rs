@@ -736,5 +736,12 @@
       ["xl/charts/chart1.xml", ".//{http://schemas.openxmlformats.org/drawingml/2006/chart}barDir[@val='col']", 1],
       ["xl/charts/chart1.xml", ".//{http://schemas.openxmlformats.org/drawingml/2006/chart}f[.='Sheet1!$B$1:$B$3']", 1]
     ]
+  },
+  "xlsx/52-p5e3-chart-refresh.xlsx": {"sheets": {"Sheet1": {"A1": "North", "B1": 42.0, "B3": 30.0}, "Sales chart": {}},
+    "pdf_text": ["Regional sales"],
+    "xml": [
+      ["xl/charts/chart1.xml", ".//{http://schemas.openxmlformats.org/drawingml/2006/chart}numCache/{http://schemas.openxmlformats.org/drawingml/2006/chart}ptCount[@val='3']", 1],
+      ["xl/charts/chart1.xml", ".//{http://schemas.openxmlformats.org/drawingml/2006/chart}numCache/{http://schemas.openxmlformats.org/drawingml/2006/chart}pt[@idx='0']/{http://schemas.openxmlformats.org/drawingml/2006/chart}v[.='42']", 1]
+    ]
   }
 }
