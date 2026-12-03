@@ -445,7 +445,11 @@ impl Planner<'_, '_> {
                     || ns == NS_X14 && local == "conditionalFormatting" && child.is(XmSqref::QNAME))
                 {
                     alive += 1;
-                    manual += usize::from(matches!(child.attr(attr("man")), Some("1" | "true")));
+                    manual += usize::from(
+                        child.is(BreakItem::QNAME)
+                            && child.attr(attr("man")).and_then(ooxml_core::value::parse_bool)
+                                == Some(true),
+                    );
                 }
                 path.pop();
             }
