@@ -8,7 +8,7 @@ use std::assert_matches;
 use std::collections::BTreeMap;
 use std::io::{Cursor, Read, Write};
 
-use ooxml_pptx::{Error, LayoutRef, Presentation};
+use ooxml_pptx::{Error, LayoutRef, LinkEvent, LinkTarget, Presentation};
 
 const FIX: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../../reference/fixtures/pptx");
 
@@ -768,6 +768,63 @@ fn duplicate_copies_notes_and_keeps_ids() {
     );
     assert!(nr.contains("notesMaster"), "notes master shared");
     check_structure(&out);
+}
+
+#[test]
+fn duplicate_keeps_self_jump_on_original() {
+    const SLIDE: &str = "ppt/slides/slide1.xml";
+    const SLIDE_REL: &str = "http://schemas.openxmlformats.org/officeDocument/2006/relationships/slide";
+    const NOTES_REL: &str = "http://schemas.openxmlformats.org/officeDocument/2006/relationships/notesSlide";
+    const ACTION: &str = "ppaction://hlinksldjump";
+
+    // Synthetic self-jump on a real slide and notes pair.
+    let src = patch(&fixture("poi/sample.pptx"), SLIDE, |xml| {
+        let original = r#"<p:cNvPr id="2049" name="Rectangle 2"/>"#;
+        assert!(xml.contains(original));
+        xml.replacen(
+            original,
+            r#"<p:cNvPr id="2049" name="Rectangle 2"><a:hlinkClick r:id="rId3" action="ppaction://hlinksldjump"/></p:cNvPr>"#,
+            1,
+        )
+    });
+    let src = patch(&src, "ppt/slides/_rels/slide1.xml.rels", |xml| {
+        assert!(xml.contains("</Relationships>"));
+        xml.replacen(
+            "</Relationships>",
+            &format!(r#"<Relationship Id="rId3" Type="{SLIDE_REL}" Target="slide1.xml"/></Relationships>"#),
+            1,
+        )
+    });
+
+    let mut p = Presentation::from_bytes(src).unwrap();
+    let original_id = ids(&p)[0];
+    let copy = p.duplicate_slide(0, None).unwrap().as_slide().info().clone();
+    assert_ne!(copy.slide_id, original_id);
+    let saved = p.to_bytes().unwrap();
+    check_structure(&saved);
+
+    let mut reopened = Presentation::from_bytes(saved).unwrap();
+    let deck = reopened.deck().unwrap();
+    assert_eq!(deck.slide(1).unwrap().info().slide_id, copy.slide_id);
+    for index in [0, 1] {
+        let slide = deck.slide(index).unwrap();
+        let shape = slide.slide().shapes().into_iter().find(|shape| shape.id().ok() == Some(2049)).unwrap();
+        let link = slide.shape_action(&shape, LinkEvent::Click).unwrap();
+        assert_eq!(link.rel_id, Some("rId3"));
+        assert_eq!(link.action, Some(ACTION));
+        assert_eq!(link.target, LinkTarget::Slide { slide_id: original_id, index: 0 }, "jump on slide {index}");
+    }
+
+    let pkg = reopened.package();
+    let copy_rels = pkg.relationships(&copy.part_name).unwrap();
+    let jump = copy_rels.by_id("rId3").unwrap();
+    assert_eq!(jump.rel_type, SLIDE_REL);
+    assert_eq!(copy_rels.resolve(jump).as_deref(), Some(SLIDE));
+
+    let notes = copy_rels.resolve(copy_rels.by_type(NOTES_REL).next().unwrap()).unwrap();
+    let notes_rels = pkg.relationships(&notes).unwrap();
+    let backlink = notes_rels.by_type(SLIDE_REL).next().unwrap();
+    assert_eq!(notes_rels.resolve(backlink).as_deref(), Some(copy.part_name.as_str()));
 }
 
 #[test]
