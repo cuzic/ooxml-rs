@@ -913,12 +913,15 @@ pub enum CellWrite<'a> {
     IsoDate(&'a str),
     /// Writes a serial in the workbook's date system. Preserves a matching
     /// number format, or selects built-in 14 (date), 21 (time), or 22 (both).
+    /// If the selected ID is redefined, uses the matching custom code
+    /// `yyyy-mm-dd`, `h:mm:ss`, or `m/d/yyyy h:mm`, respectively.
     /// [`CellMut::set_datetime`] preserves any date or time format.
     /// Errors: [`Error::DateOutOfRange`] and [`Error::InvalidArgument`] for
     /// [`DateKind::Elapsed`].
     DateTime(ExcelDateTime, DateKind),
     /// Writes a finite, nonnegative duration in days. Preserves an elapsed
-    /// format, or selects built-in 46. Invalid durations return
+    /// format, or selects built-in 46. If 46 is redefined, uses the custom
+    /// code `[h]:mm:ss`. Invalid durations return
     /// [`Error::InvalidArgument`].
     Duration(f64),
     /// As [`CellMut::set_error`].

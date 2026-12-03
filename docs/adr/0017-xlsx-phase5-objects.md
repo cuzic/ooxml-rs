@@ -1186,6 +1186,12 @@ Small decisions (sources and forms):
   with the requested values and the value fallback above. These explicit
   defaults deliberately diverge from rust_xlsxwriter's omissions, which
   Excel can render as hidden axes, point colors, or extra label text.
+- Issue #274 writes `c:overlay val="0"` on chart titles, axis titles and
+  legends, and `c:majorTickMark val="out"` plus `c:minorTickMark val="none"`
+  on every axis. rust_xlsxwriter omits these elements. In the Microsoft 365
+  Excel resave of case 44 from PR #262, the omissions became overlay and
+  crossing tick marks. Scatter series write `c:spPr` before `c:marker`
+  as required by `CT_ScatterSer`, reversing rust_xlsxwriter's order.
 - Stacking on pie/scatter charts, axis titles on pie charts, and scatter
   series without categories are refused (`InvalidChart`), the last as
   rust_xlsxwriter's `validate` does. No smooth option (out of §7.1's list).
@@ -1243,3 +1249,24 @@ hooks. An injected `StalePlan` leaves the workbook editable and byte-identical.
 
 The ADR-0024 Journal op list has no chart-sheet addition. This API is
 sequential. Adding a Journal barrier op is a follow-up.
+
+### Post-acceptance note — P5e-3 (Issue #207, chart cache refresh)
+
+`Workbook::refresh_chart_caches() -> Result<usize>` implements §7.2 and Q6.
+It enumerates classic chart parts by content type (including chart-sheet
+parts), counts parts whose bytes change, and stages them in one
+`RegistryPlan` (§2.1). There is no in-place write after registry apply.
+Unsupported sources return `ChartNotRefreshable` (§11). Chart parts that
+cannot be parsed or safely spliced return `PartNotEditable`.
+
+The existing reference determines the cache type. Refresh shares P5e-1's
+bounded A1 reference parser, worksheet reads, point conversion and ST_Xstring
+serialization (§7.1 and PR #193 round 2). It replaces the `ptCount` and `pt`
+spans, dropping any per-point `formatCode` attributes on rewritten points.
+The cache's own `formatCode`, `extLst`, and other bytes are retained. An empty
+self-closing cache is expanded to hold its points. References without a
+cache, literal data, and chartEx parts are preserved. Neither the cache type
+nor the formula is rewritten.
+
+The ADR-0024 Journal op list has no cache refresh. The API is sequential.
+Adding a Journal op is a follow-up.
