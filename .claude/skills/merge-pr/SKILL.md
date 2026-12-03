@@ -36,33 +36,17 @@ Claude（または owner）が行う。main の取り込みや衝突解消は自
    - マージコミットの `--remerge-diff` は空であること。ただし生成物の再生成だけなら CI の `codegen --check` で可。
    - それ以外（新機能、Major 級の変更、説明の無いコミット、手書きの衝突解消）があれば、マージせずに
      `$R..$SHA` の差分だけを短く再レビューする。
-2. **main との関係を確認する**（owner 決定 2026-12-03）。PR の CI は、push した時点の main と PR を合わせた
-   マージ結果（`refs/pull/NN/merge`）を試している。そのため、その後に main が進んでも、次のすべてを満たせば
-   取り込みなしでマージしてよい。満たさなければ、Codex に main の取り込みを依頼し（`codex-task`）、取り込み後は手順 1 からやり直す。
-   - `mergeable` が CONFLICTING でなく、`git merge-tree --write-tree "$SHA" origin/main` が衝突なしで終わる。
-   - CI が走った後の main の変更が、PR が触ったファイルと重ならない。
-   - 手順 3 の CI 全緑が、この `SHA` に対するものである。
-
-   **この確認は、手順 3 で CI を待った後、手順 4 の `gh pr merge` の直前に行う**（CI を待つ間にも main は進む）。
-   手順 1 の時点では、CONFLICTING でないことだけを見ておけばよい。
-   確かめ方（`SHA` は手順 1 の値。`B` は PR が最後に取り込んだ main で、CI はこれ以降の main と合わせて走っている）:
-
-   ```sh
-   SHA=<手順 1 の SHA>; : "${SHA:?}"
-   git fetch origin || exit 1
-   B=$(git merge-base "$SHA" origin/main) || exit 1
-   git merge-tree --write-tree "$SHA" origin/main >/dev/null || { echo "衝突あり: 取り込みを依頼する"; exit 1; }
-   comm -12 <(git diff --name-only --no-renames "$B" origin/main | sort) \
-     <(git diff --name-only --no-renames "$B" "$SHA" | sort)          # 空でなければ取り込みを依頼する
-   ```
-
-   `git diff` が失敗したとき（`B` が取れない、fetch できない）は、出力が空でもマージしない
-   （`comm` の終了コードには出ないので、エラー出力を見る）。
-   **積み上げ PR を main に付け替えた直後**は、base の変更だけでは CI が走り直さない。checks は下の PR のブランチとの
-   マージ結果を試したままなので、この規則は使わず、Codex に main を取り込んでもらい、その head の CI を待つ。
-   これで見えないのは、別々のファイルにまたがる食い違い（PR が変えた API を、main に入った別のコードが使う、など）。
-   それはマージ後の main の CI で見つかる。マージしたら main の CI の結果を確かめ、赤ならマージした側が原因を調べ、
-   直す PR を出す。
+2. **main との関係を確認する**（owner 決定 2026-12-03）。CONFLICTING なら、Codex に main の取り込みを依頼し
+   （`codex-task`）、取り込み後は手順 1 からやり直す。そうでなければ、その後に main が進んでも取り込まずに手順 3 へ進む。
+   PR の CI は、push した時点の main と PR を合わせたマージ結果（`refs/pull/NN/merge`）を試している。
+   CI を待つ間に main が PR と同じファイルを変えていないかは、手順 4 のマージのコマンドの中で確かめる
+   （衝突するか、同じファイルが変わっていれば、そこで止まるので、取り込みを依頼して手順 1 からやり直す）。
+   - **積み上げ PR を main に付け替えてから head への push が無い**とき、checks は下の PR のブランチとのマージ結果を
+     試したままで、base の変更だけでは CI が走り直さない。この場合は取り込まずに進めず、Codex に main を取り込んでもらい、
+     その head の CI を待つ。
+   - これで見えないのは、別々のファイルにまたがる食い違い（PR が変えた API を、main に入った別のコードが使う、など）。
+     それはマージ後の main の CI で見つかる。マージしたら main の CI の結果を確かめ、赤ならマージした側が原因を調べ、
+     直す PR を出す。
 3. **CI 全緑を確かめる**。`gh pr merge` は CI が赤でも通るので、必ずこのゲートを通す。
    CI は 10 分近くかかるので、Bash ツールの `timeout` を 600000 にするか、バックグラウンドで実行して完了通知を待つ:
 
@@ -82,8 +66,17 @@ Claude（または owner）が行う。main の取り込みや衝突解消は自
 
    ```sh
    PR=NN; SHA=<手順 1 の SHA>; : "${PR:?}" "${SHA:?}"
+   git fetch origin || exit 1
+   B=$(git merge-base "$SHA" origin/main) || exit 1                 # PR が最後に取り込んだ main
+   git merge-tree --write-tree "$SHA" origin/main >/dev/null || { echo "衝突あり: 取り込みを依頼する"; exit 1; }
+   main_files=$(git diff --name-only --no-renames "$B" origin/main) || exit 1
+   pr_files=$(git diff --name-only --no-renames "$B" "$SHA") || exit 1
+   both=$(comm -12 <(sort <<<"$main_files") <(sort <<<"$pr_files"))
+   [ -z "$both" ] || { echo "CI の後に main が PR と同じファイルを変えた: 取り込みを依頼する"; echo "$both"; exit 1; }
    gh pr merge "$PR" --merge --match-head-commit "$SHA"
    ```
+
+   確認とマージを 1 回の呼び出しで続けて行い、間を空けない。
 
    `SHA` が空だと gh は head を固定しないので、`${SHA:?}` で必ず止める。
    手順 1 の後に head が動いていればマージは拒否されるので、手順 1 からやり直す。
@@ -99,13 +92,17 @@ Claude（または owner）が行う。main の取り込みや衝突解消は自
 6. CI が落ちた原因が PR と無関係（flaky など）なら、マージせずに原因を直す PR を別に作る。
    **例外（owner 決定 2026-12-03）**: 次のすべてを満たすときだけ、失敗したジョブを 1 回だけ再実行してよい
    （`gh run rerun <run> --failed`）。
-   - 落ちたのが、Issue になっている既知のバグのテスト 1 つだけで、失敗のメッセージと縮小後の入力の形がその Issue と同じ。
-   - PR が、そのバグに関わるコードに触れていない（同じメッセージで落ちる別の回帰を入れた PR を通さないため）。
+   - 落ちたのが、Issue になっている既知のバグのテスト 1 つだけで、失敗のメッセージ・fixture・縮小後の入力がその Issue と同じ。
+   - PR が、そのバグが通るコードにまったく触れていない（同じ文言で落ちる別の回帰を通さないため）。
 
    再実行で緑になれば、手順 2〜4 をやり直してマージし、そのことと Issue 番号を PR のコメントに書く。再実行でも落ちたら、マージしない。
-   いま該当するのは #319 だけ: テストは `journal::tests::poi::sequential_equals_shadow_on_the_poi_fixtures`、メッセージは
-   `fullCalcOnLoad: true in the output, expected false`、縮小後の `ops` に `StyleIndex` か `Style(…, Index(…))` の書き込みがある。
-   PR が `crates/ooxml-xlsx/src/journal/`、`edit.rs`、`graph.rs`、`registry/styles.rs` のどれかに触れていれば、例外にしない。
+   いま該当するのは #319 だけで、条件は次のとおり。
+   - テストが `journal::tests::poi::sequential_equals_shadow_on_the_poi_fixtures` で、ほかに失敗が無い。
+   - 失敗のメッセージが `MatrixFormulaEvalTestData.xlsx: Journal side:` で始まり、`fullCalcOnLoad: true in the output, expected false` を含む
+     （`sequential side:` なら別の回帰として扱う）。
+   - 縮小後の `ops` の最後が `StyleIndex` の書き込みか `Style(…, Index(true, …))`。
+   - PR が `crates/ooxml-xlsx/src/`、`crates/ooxml-core/src/`、`crates/ooxml-schema/` のどれにも触れていない。
+
    #322 が入ったら、この例外を消す。
 7. **マージ後の片付け**（手順 5 でブランチを消した後に行う。ストレージが逼迫するので必ずやる）。
    作業中のものを消さないよう、次の条件を**すべて**満たすものだけを消す:
