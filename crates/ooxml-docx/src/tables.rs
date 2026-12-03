@@ -845,8 +845,9 @@ impl Document {
             check_cell_property_revisions(tc)?;
             repairs.push((next.item, c.item));
         }
-        let xml = self.pkg.xml_part_mut(&part)?;
-        let mut tl = crate::structure::table_lens(xml, kind, &path)?.ok_or(Error::NoSuchTable(t.index))?;
+        // A later merge repair can refuse after an earlier one succeeds.
+        let mut staged = doc.clone();
+        let mut tl = crate::structure::table_lens(&mut staged, kind, &path)?.ok_or(Error::NoSuchTable(t.index))?;
         for (ri, ci) in &repairs {
             let mut r = tl.nth_child_mut::<TableRow>(grid.rows.iter().position(|x| x.item == *ri).expect("row")).expect("row");
             let cpos = r.node().children()[..*ci].iter().filter(|x| x.as_element().is_some_and(is::<TableCell>)).count();
@@ -857,6 +858,7 @@ impl Document {
         for r in grid.rows[range].iter().rev() {
             tl.remove_at(r.item);
         }
+        *self.pkg.xml_part_mut(&part)? = staged;
         self.table_changed(t.story, &path);
         Ok(())
     }
@@ -1184,8 +1186,9 @@ impl Document {
         }
         let width = grid.cols[grid_cols.clone()].iter().try_fold(0u64, |sum, col| sum.checked_add(grid_width(col)?));
         let row_ks: Vec<usize> = rows.clone().collect();
-        let xml = self.pkg.xml_part_mut(&part)?;
-        let mut tl = crate::structure::table_lens(xml, kind, &path)?.ok_or(Error::NoSuchTable(t.index))?;
+        // Merging removes cells before writing properties that can refuse.
+        let mut staged = doc.clone();
+        let mut tl = crate::structure::table_lens(&mut staged, kind, &path)?.ok_or(Error::NoSuchTable(t.index))?;
         for (n, (row_k, (_, items))) in row_ks.iter().zip(plan.iter()).enumerate() {
             let mut row = tl.nth_child_mut::<TableRow>(*row_k).expect("row");
             for &item in items[1..].iter().rev() {
@@ -1211,6 +1214,7 @@ impl Document {
                 }
             }
         }
+        *self.pkg.xml_part_mut(&part)? = staged;
         self.table_changed(t.story, &path);
         Ok(())
     }

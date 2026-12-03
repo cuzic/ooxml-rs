@@ -213,6 +213,49 @@ fn reads_row_page_breaks_from_worksheet_xml() {
 }
 
 #[test]
+fn counts_existing_manual_page_breaks_by_xml_boolean_value() {
+    const PART: &str = "xl/worksheets/sheet1.xml";
+    let breaks = concat!(
+        r#"<brk id="1" max="20" man="&#x9;true&#xA;"/>"#,
+        r#"<brk id="2" max="20" man=" 1 "/>"#,
+        r#"<brk id="3" max="20" man=" false "/>"#,
+        r#"<brk id="4" max="20" man=" 0 "/>"#,
+        r#"<brk id="5" max="20"/>"#,
+        "<brk id=\"6\" max=\"20\" man=\"\u{a0}true\"/>",
+        r#"<brk id="8" max="20" man="yes"/>"#,
+    );
+    let original = format!(
+        r#"<rowBreaks count="7" manualBreakCount="2">{breaks}</rowBreaks><colBreaks count="7" manualBreakCount="2">{breaks}</colBreaks>"#,
+    );
+    let input = sheet_with("", &original, "");
+    let mut workbook = Workbook::from_bytes(input.clone()).unwrap();
+    {
+        let mut sheet = workbook.worksheet().unwrap();
+        assert!(sheet.add_row_break(9).unwrap());
+        assert!(sheet.add_row_break_span(11, 2, 5).unwrap());
+        assert!(sheet.add_col_break(9).unwrap());
+    }
+    let output = workbook.to_bytes().unwrap();
+    let replacement = format!(concat!(
+        r#"<rowBreaks count="9" manualBreakCount="4">{breaks}"#,
+        r#"<brk id="9" max="16383" man="1"/><brk id="11" min="2" max="5" man="1"/></rowBreaks>"#,
+        r#"<colBreaks count="8" manualBreakCount="3">{breaks}"#,
+        r#"<brk id="9" max="1048575" man="1"/></colBreaks>"#,
+    ), breaks = breaks);
+    assert_eq!(sheet_xml(&output), sheet_xml(&input).replace(&original, &replacement));
+    assert_l1_except(&input, &output, &[PART]);
+    let mut reopened = Workbook::from_bytes(output.clone()).unwrap();
+    let mut sheet = reopened.worksheet().unwrap();
+    assert_eq!(
+        sheet.row_page_breaks().unwrap().iter().filter(|entry| entry.manual).map(|entry| entry.id).collect::<Vec<_>>(),
+        [1, 2, 9, 11],
+    );
+    assert!(!sheet.add_row_break(1).unwrap());
+    assert!(!sheet.add_col_break(2).unwrap());
+    assert_eq!(reopened.to_bytes().unwrap(), output);
+}
+
+#[test]
 fn page_setup_margins_print_header_footer_breaks() {
     let input = sheet_with("", r#"<pageSetup paperSize="9" r:id="rId1" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"/>"#, "");
     let (wb, r) = try_on(&input, |ws| {
