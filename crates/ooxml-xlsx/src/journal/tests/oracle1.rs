@@ -141,11 +141,9 @@ pub(super) struct SheetG {
     name: u8,
 }
 
-/// A chart sheet added after a structural op reads the cells' cached values
-/// when it is built, and the Journal's shadow (`Deferred`) has not stripped
-/// the cells the op's strip record names, so its `numCache` differs from the
-/// sequential call's (J2e finding, `a_chart_sheet_after_a_structural_op_...`).
-/// The generator leaves chart sheets out until that is decided.
+/// Fixed tests cover chart-sheet cache parity and the accepted net-zero
+/// difference. Generated chart-sheet coverage needs the same allowance
+/// in the generated comparison (J3e).
 const CHART_SHEETS: bool = false;
 
 const SHEET_NAMES: [&str; 5] = ["Extra", "Renamed", "A B", "Sheet2", "Extra2"];
@@ -1581,14 +1579,232 @@ fn a_mixed_sequence_accepts_every_removal_and_edit_kind() {
     }
 }
 
-/// J2e finding (open): a chart sheet added after a structural op builds its
+fn chart_sheet(series: crate::Series) -> OpInput {
+    let chart = crate::Chart::new(crate::ChartType::Column).series(series);
+    OpInput {
+        sheet: 0,
+        kind: OpKind::Sheet(crate::journal::op::SheetCall::AddChart {
+            name: "Plot".into(),
+            chart: Box::new(chart),
+            position: 2,
+        }),
+    }
+}
+
+fn keyed_write_then_chart_sheet(unmasked: bool) -> Pair {
+    let mut p = Pair::new(&group_workbook("A1:H6"));
+    if unmasked {
+        p.j.sheet_mutant = Some(crate::journal::sheets::SheetMutant::ChartReadsStaleCache);
+    }
+    p.step(OpInput {
+        sheet: 0,
+        kind: OpKind::Cell { at: CellIndex { row: 1, col: 0 }, call: CellCall::Number(9.0) },
+    }).unwrap();
+    p.step(chart_sheet(
+        crate::Series::values("Sheet1!$G$2:$G$3")
+            .categories("Sheet1!$A$2:$A$3")
+            .name("Sheet1!$G$2"),
+    )).unwrap();
+    p
+}
+
+#[test]
+fn keyed_write_then_chart_sheet_masks_array_and_formula_cache_reads() {
+    keyed_write_then_chart_sheet(false).finish_live();
+    let p = keyed_write_then_chart_sheet(true);
+    let seq = project::project(&p.seq.to_bytes().unwrap());
+    let journal = project::project(&p.j.shadow().to_bytes().unwrap());
+    let difference = first_diff(&seq, &journal).expect("unmasked chart cache must change P");
+    assert!(difference.contains("xl/charts/chart1.xml"), "{difference}");
+}
+
+#[test]
+fn chart_sheet_refusal_with_pending_cache_strips_preserves_bytes() {
+    let base = oracle_workbook("A1:C5");
+    let mut p = Pair::new(&base);
+    p.step(OpInput {
+        sheet: 0,
+        kind: OpKind::Cell { at: CellIndex { row: 0, col: 0 }, call: CellCall::Number(9.0) },
+    }).unwrap();
+    let before = p.j.shadow().to_bytes().unwrap();
+    assert!(p.step(chart_sheet(crate::Series::values("Missing!$A$1"))).is_err());
+    assert_eq!(p.j.shadow().to_bytes().unwrap(), before);
+    p.finish_live();
+}
+
+#[test]
+fn chart_sheet_masks_malformed_cache_before_decoding() {
+    for (ty, value) in [("", "abc"), (r#" t="s""#, "9999")] {
+        let sheet = format!(
+            r#"<sheetData><row r="1"><c r="A1"><v>1</v></c><c r="C1"{ty}><f>A1*2</f><v>{value}</v></c></row></sheetData>"#,
+        );
+        let base = fixtures::package(
+            &[("Sheet1", sheet), ("Sheet2", "<sheetData/>".into())],
+            &[fixtures::plain("known")],
+            None,
+            &fixtures::custom_styles(false),
+        );
+        let mut j = Journal::open(base.clone()).unwrap();
+        let mut seq = Workbook::from_bytes(base).unwrap();
+        let write = num("A1", 9.0);
+        let add = chart_sheet(crate::Series::values("Sheet1!$C$1"));
+        for op in [write, add] {
+            crate::journal::op::apply_seq(&mut seq, &op).unwrap();
+            j.append(Api::Native, op).unwrap();
+        }
+        chart_parts_match(&seq, j.shadow());
+    }
+}
+
+fn chart_part(wb: &Workbook) -> Vec<u8> {
+    let package = ooxml_core::Package::from_bytes(wb.to_bytes().unwrap()).unwrap();
+    package.read_part("xl/charts/chart1.xml").unwrap()
+}
+
+fn chart_parts_match(first: &Workbook, second: &Workbook) {
+    assert_eq!(chart_part(first), chart_part(second));
+}
+
+#[test]
+fn chart_sheet_rebuild_masks_only_records_before_its_operation() {
+    use crate::journal::sheets::SheetMutant;
+    let base = oracle_workbook("A1:C5");
+    let make = |mutant| {
+        let mut j = Journal::open(base.clone()).unwrap();
+        j.sheet_mutant = mutant;
+        let add = chart_sheet(crate::Series::values("Sheet2!$A$1"));
+        j.append(Api::Native, add).unwrap();
+        let chart = chart_part(j.shadow());
+        journal_structural(&mut j, &StructOp { sheet: 0, axis: Axis::Col, insert: false, at: 0, count: 2 }).unwrap();
+        j.append(Api::Native, num("A1", 9.0)).unwrap();
+        assert_eq!(chart_part(j.shadow()), chart, "later source changes must not recache a chart");
+        let before = j.shadow().to_bytes().unwrap();
+        j.rebuild().unwrap();
+        (before, j.shadow().to_bytes().unwrap())
+    };
+    let (live, rebuilt) = make(None);
+    assert_eq!(live, rebuilt);
+    let (live, rebuilt) = make(Some(SheetMutant::ChartReadsFutureStrips));
+    assert_ne!(live, rebuilt, "including future strips must change rebuild output");
+}
+
+/// Manual release measurement. Both paths read the same formulas after insertion.
+#[test]
+#[ignore = "manual chart source scaling measurement"]
+fn chart_sheet_structural_mask_cost() {
+    use std::fmt::Write as _;
+    use std::time::Instant;
+
+    for rows in [1000, 2000, 4000] {
+        let mut xml = "<sheetData>".to_owned();
+        for row in 1..=rows {
+            write!(xml, r#"<row r="{row}"><c r="A{row}"><v>1</v></c><c r="C{row}"><f>A{row}*2</f><v>2</v></c></row>"#).unwrap();
+        }
+        xml.push_str("</sheetData>");
+        let base = fixtures::package(
+            &[("Sheet1", xml), ("Sheet2", "<sheetData/>".into())],
+            &[],
+            None,
+            &fixtures::custom_styles(false),
+        );
+        let mut j = Journal::open(base.clone()).unwrap();
+        let mut seq = Workbook::from_bytes(base).unwrap();
+        let structural = OpInput {
+            sheet: 0,
+            kind: OpKind::Structural {
+                axis: crate::journal::ids::Axis::Row,
+                kind: crate::journal::ids::StepKind::Insert,
+                at: 0,
+                count: 1,
+            },
+        };
+        crate::journal::op::apply_seq(&mut seq, &structural).unwrap();
+        j.append(Api::Native, structural).unwrap();
+
+        let add = chart_sheet(crate::Series::values(format!("Sheet1!$C$2:$C${}", rows + 1)));
+        let start = Instant::now();
+        crate::journal::op::apply_seq(&mut seq, &add).unwrap();
+        let sequential = start.elapsed();
+        let start = Instant::now();
+        j.append(Api::Native, add).unwrap();
+        eprintln!("{rows} formula cells: sequential {sequential:?}, Journal {:?}", start.elapsed());
+        chart_parts_match(&seq, j.shadow());
+    }
+}
+
+#[test]
+fn chart_sheet_limits_strip_errors_to_source_cells() {
+    use crate::journal::commit::CalcInputs;
+
+    let base = out_of_order_dependent_workbook();
+    let mut workbook = Workbook::from_bytes(base.clone()).unwrap();
+    let at = CellIndex { row: 0, col: 0 };
+    let inputs = || CalcInputs {
+        seeds: vec![(0, at)],
+        written: vec![(0, at, 1)],
+        ..CalcInputs::default()
+    };
+    assert!(workbook.pending_strips(&inputs().as_edit()).is_err());
+    let chart = |reference| crate::Chart::new(crate::ChartType::Column)
+        .series(crate::Series::values(reference));
+    let bad = chart("Sheet2!$A$1");
+    let projection_failed = std::cell::Cell::new(false);
+    let pending = || Some(crate::charts::ChartCacheInputs {
+        inputs: Ok(inputs()),
+        projection_failed: &projection_failed,
+    });
+    assert!(workbook.add_chart_sheet_with_inputs("Plot", &bad, 2, pending()).is_err());
+    assert!(projection_failed.get());
+    assert_eq!(workbook.to_bytes().unwrap(), base);
+
+    let good = chart("Sheet1!$A$1");
+    projection_failed.set(false);
+    workbook.add_chart_sheet_with_inputs("Plot", &good, 2, pending()).unwrap();
+    assert!(!projection_failed.get());
+}
+
+#[cfg(feature = "fault-injection")]
+#[test]
+fn chart_sheet_failure_restores_pending_sources_for_retry() {
+    let base = oracle_workbook("A1:C5");
+    let mut j = Journal::open(base.clone()).unwrap();
+    let write = num("A1", 9.0);
+    let add = chart_sheet(crate::Series::values("Sheet1!$C$1"));
+    j.append(Api::Native, write.clone()).unwrap();
+    let before = j.shadow().to_bytes().unwrap();
+    j.shadow_mut().inject_apply_failure(ApplyStep::StructuralRebuild);
+    assert!(matches!(j.append(Api::Native, add.clone()), Err(JournalError::Internal { .. })));
+    assert_eq!(j.shadow().to_bytes().unwrap(), before);
+    j.append(Api::Native, add.clone()).unwrap();
+
+    let mut sequential = Workbook::from_bytes(base).unwrap();
+    crate::journal::op::apply_seq(&mut sequential, &write).unwrap();
+    crate::journal::op::apply_seq(&mut sequential, &add).unwrap();
+    chart_parts_match(&sequential, j.shadow());
+}
+
+
+#[test]
+fn chart_sheet_projection_errors_are_internal_and_preserve_bytes() {
+    let mut journal = Journal::open(oracle_workbook("A1:C5")).unwrap();
+    journal.append(Api::Native, num("A1", 9.0)).unwrap();
+    journal.sheet_mutant = Some(crate::journal::sheets::SheetMutant::ChartProjectionFails);
+    let before = journal.shadow().to_bytes().unwrap();
+    let add = chart_sheet(crate::Series::values("Sheet1!$C$1"));
+    assert!(matches!(
+        journal.append(Api::Native, add),
+        Err(JournalError::Internal { .. })
+    ));
+    assert_eq!(journal.shadow().to_bytes().unwrap(), before);
+}
+
+/// J2e finding (fixed by PR #278): a chart sheet added after a structural op builds its
 /// `numCache` from the cells' cached values. The sequential op has stripped
 /// the cells its record names (`C1 = A1*2` after `delete_cols(0, 2)`), the
 /// Journal's shadow (`Deferred`) has not, so P differs in `xl/charts/chart1.xml`.
-/// Listed as a J2 acceptance blocker in the PR; the generator leaves chart
-/// sheets out ([`CHART_SHEETS`]).
+/// It was a J2 acceptance blocker; the chart now reads the R3 inputs before its
+/// operation. The generator still leaves chart sheets out ([`CHART_SHEETS`]).
 #[test]
-#[ignore = "J2e open question: a chart sheet's cache after a structural op"]
 fn a_chart_sheet_after_a_structural_op_matches_the_sequential_call() {
     use crate::journal::op::SheetCall;
     let chart = crate::Chart::new(crate::ChartType::Column).series(crate::Series::values("Sheet1!$A$1:$A$3"));

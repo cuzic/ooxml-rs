@@ -876,8 +876,8 @@ moved revision 7's §4.2 `start`, §4.4, §7, §7.1, §7.2 and the Commit-time p
   it). The generator's coverage floors for the
   keyed families run on a keyed-only case strategy; the structural generator has its
   own floor test.
-- **J2e validation.** Chart-sheet acceptance remains open until PR #278 is
-  integrated and verified. (a) *Runs* (release, `#[ignore]`d, by hand, one run each;
+- **J2e validation.** PR #278 closes chart-sheet acceptance once merged with
+  green CI. Generated chart-sheet coverage remains a J3e follow-up. (a) *Runs* (release, `#[ignore]`d, by hand, one run each;
   these measurements predate #285 and #294;
   durations on a shared 32-core host with the workspace tests running beside the first):
   oracle 1 with structural ops and sheet ops (`oracle1_20k`, `OOXML_J1_CASES=20000`: P,
@@ -943,14 +943,74 @@ moved revision 7's §4.2 `start`, §4.4, §7, §7.1, §7.2 and the Commit-time p
   0 for `DeadMarkDropsFx`, `C7SkipsCarried`, `StepMapOnText`, `OwnSheetOnly`,
   `RestoreClearsCarried`, `DropCarriedStyleSeeds` (they are replay, snapshot and `dimension`
   checks that oracle 1's predicates do not make; fixed cases only). (d) *Remaining known
-  differences.* A chart sheet added after a structural op builds its `numCache` from cached
-  `<v>`s that the sequential op stripped and the Deferred shadow has not, so P differs in
-  `xl/charts/chartN.xml` (open: `a_chart_sheet_after_a_structural_op_matches_the_sequential_call`,
-  `#[ignore]`d; the generator leaves chart sheets out, `CHART_SHEETS`); the J1 differences
+  differences.* A chart sheet added after a structural op built its `numCache` from cached
+  `<v>`s that the sequential op stripped and the Deferred shadow had not, so P differed in
+  `xl/charts/chartN.xml`; PR #278 closes this blocker (the chart reads the R3 inputs
+  immediately before its operation; the owner decisions of 2026-12-03 are in the "J2e
+  chart-sheet cache validation" note below), and
+  `a_chart_sheet_after_a_structural_op_matches_the_sequential_call` is no longer
+  `#[ignore]`d; the generator still leaves chart sheets out (`CHART_SHEETS`, J3e); the J1 differences
   (J1e-3; variant 4's group-storage refusals). (e) *Deferred to J3 and J4:* `truncate`
   and `truncate_fast` across an epoch (J3), the echo records' rest of §10.1, the id-addressing
   handles (`StaleHandle` callers, raw barrier coordinates by id; J4), sheet-id maps in oracle 1's
   model (for `move_sheet` and Base sheet deletion), oracle 4 across structural ops.
+- **J2e chart-sheet cache validation (PR #278; closes the J2e chart-sheet blocker).** Under the R3
+  rules, a chart sheet reads cells as of its operation's input prefix. One
+  strip plan is shared by all series, categories and name reads. An invalid
+  strip on a different sheet falls back to checking the referenced cells.
+  Errors constructing the projection or validating a referenced strip are
+  internal Journal failures. Existing chart definition refusals remain
+  operation errors.
+  A masked cache is never decoded, and the worksheet is not modified by
+  this projection. A replay excludes structural records at or after the
+  chart operation. The masking and prefix mutants are covered by
+  `keyed_write_then_chart_sheet_masks_array_and_formula_cache_reads` and
+  `chart_sheet_rebuild_masks_only_records_before_its_operation`. Sequential
+  parity across normalized net-zero writes is not exact; the allowed difference
+  and the oracle 11 rule for chart-input overlap follow.
+  **Allowed difference (PR #278 M1, owner decision).** When an input (a
+  value or a style seed) is written and reverted before the chart, the
+  Journal's net rule (R3) keeps the Base caches while the sequential side
+  stripped them at the first write. The chart's cache may then differ, but
+  only where the sequential side has no point and the Journal's equals the
+  Base cache of a cell whose content and inputs are back to Base (oracle 1's
+  cache predicate, "Journal strips are a subset of sequential strips"). Whether
+  a point is stale is judged at the time of AddChart, not on the final output:
+  the Journal's chart parts equal, byte for byte, the chart a plain sequential
+  `Workbook` builds when it opens `save(prefix)`, where `prefix` is a fresh
+  Journal that ran exactly the ops before the chart (and whose own save is held
+  to the sequential run by oracle 1's predicates). Against the real sequential
+  run the difference is then only the points described next. The comparison is structural and strict: the only
+  permitted difference is a `c:pt` of the exact form
+  `<c:pt idx="i"><c:v>v</c:v></c:pt>` that the Journal's `numCache` has and the
+  sequential one lacks; `ptCount`, `formatCode`, a point with another
+  attribute or child, anything after the run of points, and every other byte of
+  the chart are equal, and the `idx` of the points of each cache are strictly
+  increasing on both sides, `idx` is written canonically (no `00`) and lies inside the referenced range. Tests (`journal/tests/sheets.rs`):
+  `a_chart_after_an_input_written_and_reverted_may_keep_the_base_caches`,
+  `a_chart_after_a_style_written_and_reverted_may_keep_the_base_caches`,
+  `the_chart_allowance_is_exact` (the comparison rejects a value that is not the
+  Base cache, an extra point, a changed sequential point, duplicate or reordered
+  points, an extra `c:pt` attribute, trailing content, a changed `ptCount`, and
+  any other chart difference),
+  `the_stale_cache_mutant_fails_the_prefix_comparison` (the stale-cache mutant
+  is rejected for an input not reverted, one put back only after the chart, a
+  style input, and an unreverted style on a cell absent from the Base read by
+  `CELL("format",B9)`),
+  `a_write_straddling_the_chart_has_the_stated_caches_on_both_sides` and, for
+  owner decision (2), `noise_straddling_a_chart_makes_f_and_l_differ_in_the_chart_only`
+  (F and L differ in the chart part only; both caches are stated).
+  **Owner decisions (2026-12-03).** (1) M1: the difference is allowed; R3's net
+  semantics stay and the product is unchanged; the comparison accepts exactly the
+  case above. The ignored regression `chart_sheet_after_a_reverted_input_matches_sequential`
+  became the passing allowance tests. (2) Oracle 11: P equality of F and L is
+  required only for noise that does not overlap a chart's source cells or their
+  precedents. The oracle 11 generator (`tests/history.rs`) does not draw chart
+  sheets on this branch, so the rule is not generated here (to be assigned to
+  J3e); overlapping noise is covered by the fixed-order test
+  `noise_overlapping_a_chart_source_is_net_zero_in_both_outputs` (noise on a
+  precedent and on a source cell, before and after the chart, written back to its
+  Base content: F and L are equal in P).
 - **J1 acceptance (J1g).** (a) *Runs* (release, `OOXML_J1_CASES=20000`,
   `#[ignore]`d, by hand): oracle 11 (history independence, all four variants,
   with oracle 4 and part-writing barrier ops in F) 20,000 cases in 155 s;
