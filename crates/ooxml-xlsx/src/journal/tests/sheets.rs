@@ -1154,7 +1154,7 @@ fn chart_allowance(p: &Pair, base: &[u8]) -> Result<usize, String> {
     )
 }
 
-fn chart_output_allowance(seq: &[u8], journal: &[u8], base: &[u8]) -> Result<usize, String> {
+pub(super) fn chart_output_allowance(seq: &[u8], journal: &[u8], base: &[u8]) -> Result<usize, String> {
     use crate::journal::project::{diff_keys, project};
     let keys = diff_keys(&project(seq), &project(journal));
     if !keys.iter().all(|k| k.starts_with("xl/charts/chart")) {

@@ -141,11 +141,6 @@ pub(super) struct SheetG {
     name: u8,
 }
 
-/// Fixed tests cover chart-sheet cache parity and the accepted net-zero
-/// difference. Generated chart-sheet coverage needs the same allowance
-/// in the generated comparison (J3e).
-const CHART_SHEETS: bool = false;
-
 const SHEET_NAMES: [&str; 5] = ["Extra", "Renamed", "A B", "Sheet2", "Extra2"];
 
 impl SheetG {
@@ -156,10 +151,13 @@ impl SheetG {
         let name = SHEET_NAMES[usize::from(self.name) % SHEET_NAMES.len()].to_owned();
         let call = match self.kind % 8 {
             0..=2 => SheetCall::Add { name, position: n, id: None },
-            // chart sheets: see `CHART_SHEETS`
-            3 if !CHART_SHEETS => SheetCall::Add { name, position: n, id: None },
+            // a chart sheet over `Sheet1!A1:A3` (J3e-a: owner decisions 4 and 5 of 2026-12-03; the
+            // comparison allows the net-zero cache difference and judges the chart against
+            // `save(prefix)`, see `Pair::check_chart_over_saved_prefix`)
             3 => {
-                let chart = crate::Chart::new(crate::ChartType::Column).series(crate::Series::values("Sheet1!$A$1:$A$3"));
+                // constants, formulas with caches (`A1*2`, `SUM(A1:A3)`), an array's results
+                let src = ["Sheet1!$A$1:$A$3", "Sheet1!$C$1:$C$3", "Sheet1!$G$2:$G$3"][usize::from(self.which) % 3];
+                let chart = crate::Chart::new(crate::ChartType::Column).series(crate::Series::values(src));
                 SheetCall::AddChart { name, chart: Box::new(chart), position: n }
             }
             // an appended sheet only
@@ -506,6 +504,22 @@ pub(super) fn structural_case_s() -> impl Strategy<Value = Case> {
     let op = prop_oneof![1 => keyed_op_s(), 1 => struct_or_sheet_s()];
     (fx, prop::collection::vec(op, 1..=10), fault_s())
         .prop_map(|(fx, ops, fault)| Case { fx, ops, fault })
+}
+
+/// A keyed case with a chart sheet drawn in at a random place (J3e-a): the sources are
+/// constants, formulas with caches and an array's results, so a write to their inputs
+/// before the chart makes the Journal's chart caches differ from a stale read.
+pub(super) fn chart_case_s() -> impl Strategy<Value = Case> {
+    (keyed_case_s(), any::<prop::sample::Index>(), sheet_g_s(), prop::option::of(any::<prop::sample::Index>()))
+        .prop_map(|(mut case, at, g, again)| {
+            let chart = |g: &SheetG| GenOp::SheetOp(SheetG { kind: 3, which: g.which, name: g.name });
+            case.ops.insert(at.index(case.ops.len() + 1), chart(&g));
+            if let Some(a) = again {
+                // a second one, or a delete/rename of the first, after more ops
+                case.ops.insert(a.index(case.ops.len() + 1), GenOp::SheetOp(SheetG { kind: g.kind, which: g.which.wrapping_add(1), name: g.name.wrapping_add(1) }));
+            }
+            case
+        })
 }
 
 /// Cases made to carry marks across epochs (J2e's ledger): cell writes (and
@@ -979,6 +993,10 @@ pub(super) struct Tally {
     pub(super) mutant: Option<crate::journal::commit::SaveMutant>,
     /// A hand mutant of the structural ops (J2e's ledger over generated cases).
     pub(super) struct_mutant: Option<super::structural::StructuralMutant>,
+    /// A hand mutant of the sheet ops (J3e-a: the chart sheets of the generated cases).
+    pub(super) sheet_mutant: Option<crate::journal::sheets::SheetMutant>,
+    /// Accepted chart sheets (`AddChart`).
+    pub(super) charts_ok: u32,
     ok: u32,
     refused: u32,
     rc_ok: u32,
@@ -1158,6 +1176,7 @@ pub(super) fn drive(case: &Case, tally: &mut Tally, carried: &mut FaultQueue) ->
     p.j.mutant = tally.mutant;
     p.struct_mutant = tally.struct_mutant;
     p.j.structural_mutant = tally.struct_mutant;
+    p.j.sheet_mutant = tally.sheet_mutant;
     if let Some(f) = case.fault {
         carried.push_back(f);
     }
@@ -1172,7 +1191,8 @@ pub(super) fn drive(case: &Case, tally: &mut Tally, carried: &mut FaultQueue) ->
         if let GenOp::SheetOp(g) = op {
             let names: Vec<String> = p.seq.sheet_names().map(str::to_owned).collect();
             if let Some(input) = g.input(&names) {
-                let _ = p.step(input);
+                let chart = super::is_add_chart(&input);
+                tally.charts_ok += u32::from(p.step(input).is_ok() && chart);
             }
             continue;
         }
@@ -1390,6 +1410,51 @@ proptest! {
         drive(&case, &mut tally, &mut FaultQueue::new()).finish_live();
         super::probe_report();
     }
+}
+
+proptest! {
+    #![proptest_config(ProptestConfig::with_cases(structural_cases()))]
+
+    /// Oracle 1 over cases with a chart sheet (J3e-a): every chart equals the chart a plain
+    /// workbook builds over `save(prefix)` (at the `AddChart` step, `Pair::step`), P differs
+    /// at most in the chart caches the net rule allows, and the save meets the predicates.
+    #[test]
+    fn oracle1_with_chart_sheets(case in chart_case_s()) {
+        let mut tally = Tally::default();
+        drive(&case, &mut tally, &mut FaultQueue::new()).finish_live();
+    }
+
+    /// The same over the structural generator, which draws sheet ops (chart sheets among them).
+    #[test]
+    fn oracle1_with_structural_chart_sheets(case in structural_case_s()) {
+        let mut tally = Tally::default();
+        drive(&case, &mut tally, &mut FaultQueue::new()).finish_live();
+    }
+}
+
+/// The chart-sheet generators reach accepted chart sheets, and the stale-cache mutant
+/// (`ChartReadsStaleCache`) is caught by generated cases, not only by the fixed ones.
+#[test]
+fn the_generated_chart_sheets_are_accepted_and_kill_the_stale_cache_mutant() {
+    use proptest::strategy::ValueTree;
+    use proptest::test_runner::TestRunner;
+    let mut runner = TestRunner::deterministic();
+    let (mut accepted, mut killed) = (0, 0);
+    for i in 0..300 {
+        let case = if i % 3 == 2 { structural_case_s().new_tree(&mut runner).unwrap().current() } else { chart_case_s().new_tree(&mut runner).unwrap().current() };
+        let mut tally = Tally::default();
+        drive(&case, &mut tally, &mut FaultQueue::new()).finish();
+        accepted += tally.charts_ok;
+        let case2 = case.clone();
+        killed += u32::from(std::panic::catch_unwind(std::panic::AssertUnwindSafe(move || {
+            let mut tally = Tally::default();
+            tally.sheet_mutant = Some(crate::journal::sheets::SheetMutant::ChartReadsStaleCache);
+            drive(&case2, &mut tally, &mut FaultQueue::new()).finish();
+        })).is_err());
+    }
+    println!("chart sheets accepted {accepted}, stale-cache mutant killed in {killed} cases");
+    assert!(accepted >= 100, "{accepted} accepted chart sheets");
+    assert!(killed >= 5, "the stale-cache mutant survives the generated cases: {killed}");
 }
 
 /// The structural generator draws both axes, insert and delete, and its ops
@@ -1611,11 +1676,11 @@ fn keyed_write_then_chart_sheet(unmasked: bool) -> Pair {
 #[test]
 fn keyed_write_then_chart_sheet_masks_array_and_formula_cache_reads() {
     keyed_write_then_chart_sheet(false).finish_live();
-    let p = keyed_write_then_chart_sheet(true);
-    let seq = project::project(&p.seq.to_bytes().unwrap());
-    let journal = project::project(&p.j.shadow().to_bytes().unwrap());
-    let difference = first_diff(&seq, &journal).expect("unmasked chart cache must change P");
-    assert!(difference.contains("xl/charts/chart1.xml"), "{difference}");
+    // the unmasked (stale-cache) mutant: the chart is judged against `save(prefix)` at the
+    // `AddChart` step (J3e-a), before `finish` would see the difference in P
+    let e = std::panic::catch_unwind(|| keyed_write_then_chart_sheet(true)).err().expect("the stale chart cache is seen at the step");
+    let msg = e.downcast_ref::<String>().cloned().unwrap_or_default();
+    assert!(msg.contains("differs from the plain chart over save(prefix)"), "{msg}");
 }
 
 #[test]
@@ -1803,7 +1868,7 @@ fn chart_sheet_projection_errors_are_internal_and_preserve_bytes() {
 /// the cells its record names (`C1 = A1*2` after `delete_cols(0, 2)`), the
 /// Journal's shadow (`Deferred`) has not, so P differs in `xl/charts/chart1.xml`.
 /// It was a J2 acceptance blocker; the chart now reads the R3 inputs before its
-/// operation. The generator still leaves chart sheets out ([`CHART_SHEETS`]).
+/// operation. The generator draws chart sheets since J3e-a.
 #[test]
 fn a_chart_sheet_after_a_structural_op_matches_the_sequential_call() {
     use crate::journal::op::SheetCall;

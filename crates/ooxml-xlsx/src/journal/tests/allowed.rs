@@ -116,6 +116,7 @@ const fn rels_may_appear(only: &'static [(&'static str, Val)]) -> Allowed {
 const T_COMMENTS: &[(&str, Val)] = &[("Type", Val::Is("http://schemas.openxmlformats.org/officeDocument/2006/relationships/comments"))];
 const T_VML: &[(&str, Val)] = &[("Type", Val::Is("http://schemas.openxmlformats.org/officeDocument/2006/relationships/vmlDrawing"))];
 const T_DRAWING: &[(&str, Val)] = &[("Type", Val::Is("http://schemas.openxmlformats.org/officeDocument/2006/relationships/drawing"))];
+const T_HYPERLINK: &[(&str, Val)] = &[("Type", Val::Is("http://schemas.openxmlformats.org/officeDocument/2006/relationships/hyperlink"))];
 const T_TABLE: &[(&str, Val)] = &[("Type", Val::Is("http://schemas.openxmlformats.org/officeDocument/2006/relationships/table"))];
 
 // Each family names what it may add or change: its parts by name, its
@@ -476,7 +477,8 @@ pub(crate) fn expected(wb: &mut Workbook, base: &BaseScan, ops: &[&OpInput]) -> 
         parent(&mut x, "hyperlinks", &links);
         per_range(&mut x, "hyperlinks/hyperlink", "ref", &links);
         if links.iter().any(|l| l.1) {
-            x.push(Allowed { part: Part::SheetRels, path: "Relationship", kind: Kind::Create, only: &[] });
+            // PR #270 round 1 m4: an external link's relationship, by `Type`
+            x.push(rels_may_appear(T_HYPERLINK));
         }
     }
     if !dvs.is_empty() {

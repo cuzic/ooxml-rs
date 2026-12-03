@@ -569,17 +569,35 @@ impl Doc {
     /// A formula of this output with the sheet names it holds put back to `other`'s
     /// (a rename rewrites the text of every reference to the sheet; sheet indices
     /// are stable under the sheet ops the generator draws).
-    fn unrenamed(&self, f: Option<&str>, other: &Doc) -> Option<String> {
+    pub(super) fn unrenamed(&self, f: Option<&str>, other: &Doc) -> Option<String> {
         let quote = |n: &str| -> String {
             if n.chars().all(|c| c.is_alphanumeric() || c == '_') { n.to_owned() } else { format!("'{}'", n.replace('\'', "''")) }
         };
-        let mut t = f?.to_owned();
-        for (mine, theirs) in self.names.iter().zip(&other.names) {
-            if mine != theirs {
-                t = t.replace(&format!("{}!", quote(mine)), &format!("\u{1}{}!", quote(theirs)));
+        // by token: a name is replaced where a sheet prefix starts (not inside a
+        // longer name such as `xName!`, not inside a string literal)
+        let pairs: Vec<(String, String)> =
+            self.names.iter().zip(&other.names).filter(|(m, t)| m != t).map(|(m, t)| (format!("{}!", quote(m)), format!("{}!", quote(t)))).collect();
+        let text = f?;
+        let mut out = String::with_capacity(text.len());
+        let (mut in_string, mut prev) = (false, None::<char>);
+        let mut i = 0;
+        while i < text.len() {
+            let c = text[i..].chars().next().expect("in range");
+            if c == '"' {
+                in_string = !in_string;
             }
+            let boundary = prev.is_none_or(|p| !(p.is_alphanumeric() || matches!(p, '_' | '.' | '\'' | '!')));
+            if let Some((mine, theirs)) = (!in_string && boundary).then(|| pairs.iter().find(|(m, _)| text[i..].starts_with(m.as_str()))).flatten() {
+                out.push_str(theirs);
+                prev = Some('!');
+                i += mine.len();
+                continue;
+            }
+            out.push(c);
+            prev = Some(c);
+            i += c.len_utf8();
         }
-        Some(t.replace('\u{1}', ""))
+        Some(out)
     }
 
     /// A formula can reuse its original spelling after a rename without

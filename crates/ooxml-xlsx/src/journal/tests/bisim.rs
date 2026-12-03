@@ -111,15 +111,75 @@ fn compare(live: &mut Journal, j2: &mut Journal, when: &str) -> Result<(), Strin
             }
         }
     }
-    let (x, y) = (super::commit::sheets_dirty(live), super::commit::sheets_dirty(j2));
+    let (x, y) = (dirty_parts(live), dirty_parts(j2));
     if x != y {
-        return Err(format!("{when}: dirty nodes {x} != {y}"));
+        return Err(format!("{when}: dirty parts {x:?} != {y:?}"));
+    }
+    let (x, y) = (whole_state(live), whole_state(j2));
+    if x != y {
+        let at = x.iter().zip(&y).position(|(a, b)| a != b).unwrap_or(x.len().min(y.len()));
+        return Err(format!("{when}: {} differs: {:?} != {:?}", STATE_NAMES.get(at).unwrap_or(&"state"), x.get(at), y.get(at)));
     }
     let (x, y) = (live.shadow().__index_fingerprint(), j2.shadow().__index_fingerprint());
     if x != y {
         return Err(format!("{when}: index fingerprint {x:?} != {y:?}"));
     }
     Ok(())
+}
+
+/// Every part the shadow has parsed whose tree holds a dirty node (the save
+/// must clear them all, C6: worksheets, shared strings, styles, workbook).
+fn dirty_parts(j: &mut Journal) -> Vec<String> {
+    let pkg = &j.shadow().pkg;
+    let mut names: Vec<String> = pkg.part_names().map(str::to_owned).collect();
+    names.sort();
+    names.retain(|n| pkg.parsed_part(n).is_some_and(|d| d.root().subtree_dirty()));
+    names
+}
+
+const STATE_NAMES: [&str; 10] = [
+    "census cells",
+    "census positions",
+    "vm cells",
+    "implicit references and block",
+    "dependency graph",
+    "shared-string reverse lookup",
+    "Base counts",
+    "shared-string cache",
+    "removed sheet ids",
+    "id vectors",
+];
+
+/// The state a later edit reads that no cell read shows: the whole census, the
+/// whole dependency graph, the shared-string registry's reverse lookup, the
+/// Base counts, the deleted sheet ids and the per-sheet id vectors. Cells are
+/// named by position, not by formula id (a fresh open numbers them densely).
+fn whole_state(j: &mut Journal) -> Vec<String> {
+    let ids: Vec<_> = (0..j.sheets.len()).map(|i| j.sheet_id(i)).collect();
+    let axes: Vec<String> = ids.iter().map(|id| format!("{:?} {:?}", j.rows.get(id).map(|a| a.len()), j.cols.get(id).map(|a| a.len()))).collect();
+    let (base_counts, base_sst) = (format!("{:?}", j.base_counts), format!("{:?}", j.base_sst));
+    let wb = j.shadow();
+    let c = &wb.census;
+    let mut cells: Vec<String> = c.alive().map(|(_, f)| format!("{f:?}")).collect();
+    cells.sort();
+    let mut positions: Vec<String> = c.by_pos.iter().map(|(&(s, at), &fid)| format!("{s}!{at} -> {}", c.get(fid).map_or("dead".to_owned(), |f| format!("{}!{}", f.sheet, f.at)))).collect();
+    positions.sort();
+    let mut vm: Vec<String> = c.vm_cells.iter().map(|(s, at)| format!("{s}!{at}")).collect();
+    vm.sort();
+    let mut implicit: Vec<_> = c.implicit_references.iter().copied().collect();
+    implicit.sort();
+    vec![
+        format!("{cells:?}"),
+        format!("{positions:?}"),
+        format!("{vm:?}"),
+        format!("{implicit:?} {:?} {}", c.block, c.bx_any),
+        format!("{:?}", wb.graph.as_ref().map(|g| g.dump(c))),
+        format!("{:?}", wb.registries.strings.as_ref().map(|s| s.lookup_dump())),
+        format!("{base_counts} {base_sst}"),
+        format!("{:?}", wb.shared_strings),
+        format!("{:?}", wb.removed_sheet_ids),
+        format!("{axes:?}"),
+    ]
 }
 
 thread_local! {
@@ -162,7 +222,14 @@ fn bisimulate(
     steps: &[Step],
     skip_on_j2: Option<usize>,
 ) -> Result<(Vec<u8>, Vec<u8>), String> {
+    let ids_of = |j: &Journal| (0..j.sheets.len()).map(|i| (j.sheet_id(i), j.shadow().sheets[i].name.clone())).collect::<Vec<_>>();
+    let ids_before = ids_of(live);
     let out1 = live.save().map_err(|e| format!("save of L1: {e:?}"))?;
+    // a save keeps every sheet's id (§10.1): the id vector is not reordered or rebuilt
+    let ids_after = ids_of(live);
+    if ids_before != ids_after {
+        return Err(format!("sheet ids changed over the save: {ids_before:?} != {ids_after:?}"));
+    }
     let mut j2 = Journal::open(out1.clone()).map_err(|e| format!("open of the output: {e:?}"))?;
     compare(live, &mut j2, "before L2")?;
     for (i, step) in steps.iter().enumerate() {
@@ -269,6 +336,81 @@ fn a_refusal_is_the_same_refusal_after_a_save() {
 }
 
 // ---- mutants of the comparison itself ----
+
+/// A live-side save mutant the bisimulation must see, on a first session that
+/// touches both sheets, a string, a style and a delete.
+fn saved_with(m: SaveMutant, l2: &[OpInput]) -> Result<(Vec<u8>, Vec<u8>), String> {
+    use crate::journal::op::{DeleteMode, SheetCall};
+    let mut live = Journal::open(oracle_workbook("A1:C5")).unwrap();
+    live.mutant = Some(m);
+    let sheet = |call| OpInput { sheet: 0, kind: OpKind::Sheet(call) };
+    run_ops(
+        &mut live,
+        &[
+            num("A1", 6.0),
+            c1("B3", CellCall::String("new".into())),
+            sheet(SheetCall::Add { name: "Extra".into(), position: 2, id: None }),
+            sheet(SheetCall::Delete { name: "Extra".into(), mode: DeleteMode::Lenient }),
+        ],
+    );
+    bisimulate(&mut live, &steps(l2), None)
+}
+
+/// Round 1 m1 (PR #280): a styles or shared-strings part left dirty after the
+/// save is seen although the worksheets are clean (and the bytes agree).
+#[test]
+fn a_dirty_styles_part_after_a_save_is_seen() {
+    let r = saved_with(SaveMutant::DirtyNonSheetParts, &[]);
+    assert!(r.as_ref().is_err_and(|e| e.contains("dirty parts")), "{:?}", r.map(drop));
+    saved_with(SaveMutant::NoR2, &[]).ok();
+}
+
+/// PR #280 round 1 m2: the whole census, the whole dependency graph and the
+/// shared-string reverse lookup are compared, not only the grid's cells or the
+/// output bytes. Each stale entry lies outside the grid (or in no output) and the
+/// second session writes nothing.
+#[test]
+fn stale_derived_state_outside_the_grid_is_seen() {
+    for (m, what) in [
+        (SaveMutant::StaleCensusPosition, "census positions"),
+        (SaveMutant::StaleGraphEdge, "dependency graph"),
+        (SaveMutant::StaleSstLookup, "shared-string reverse lookup"),
+    ] {
+        let r = saved_with(m, &[]);
+        assert!(r.as_ref().is_err_and(|e| e.contains(what)), "{m:?}: {:?}", r.map(drop));
+    }
+}
+
+/// PR #270 round 2 m5: the deleted sheet ids of session 1 are not carried over
+/// the save. A fixed case: L1 adds and deletes a sheet, L2 adds one.
+#[test]
+fn stale_removed_sheet_ids_after_a_save_are_seen() {
+    use crate::journal::op::SheetCall;
+    let add = OpInput { sheet: 0, kind: OpKind::Sheet(SheetCall::Add { name: "Again".into(), position: 2, id: None }) };
+    let r = saved_with(SaveMutant::StaleRemovedSheetIds, std::slice::from_ref(&add));
+    assert!(r.as_ref().is_err_and(|e| e.contains("removed sheet ids")), "{:?}", r.map(drop));
+    // the unmutated Journal passes the same case
+    let r = saved_with(SaveMutant::NoR2, &[add]);
+    assert!(r.is_ok(), "{:?}", r.map(drop));
+}
+
+/// PR #270 round 2 m6: the Journal's `SheetId` vector keeps its order over a
+/// save. Seen by oracle 13's before/after comparison of each sheet's id.
+#[test]
+fn a_reversed_sheet_id_vector_after_a_save_is_seen() {
+    let r = saved_with(SaveMutant::ReversedSheetIds, &[]);
+    assert!(r.as_ref().is_err_and(|e| e.contains("sheet ids")), "{:?}", r.map(drop));
+    let mut j = Journal::open(oracle_workbook("A1:C5")).unwrap();
+    let before: Vec<_> = (0..2).map(|i| j.sheet_id(i)).collect();
+    run_ops(&mut j, &[num("A1", 6.0)]);
+    j.save().unwrap();
+    let after: Vec<_> = (0..2).map(|i| j.sheet_id(i)).collect();
+    assert_eq!(before, after, "the ids keep their sheets");
+    j.mutant = Some(SaveMutant::ReversedSheetIds);
+    run_ops(&mut j, &[num("A1", 7.0)]);
+    j.save().unwrap();
+    assert_ne!(before, (0..2).map(|i| j.sheet_id(i)).collect::<Vec<_>>());
+}
 
 /// A divergence the oracle must see: J2 misses one L2 op (the harness's own
 /// switch). The next outputs or the reads differ.
