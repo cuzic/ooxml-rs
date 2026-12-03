@@ -91,38 +91,31 @@ fn title_block(xml: &mut String, text: &str, vertical: bool) {
 /// covers missing points, and a missing point writes no `pt` — never 0
 /// (rust_xlsxwriter writes 0: `write_num_cache`).
 fn num_cache(xml: &mut String, points: &[Option<String>]) {
-    write!(
-        xml,
-        "<c:numCache><c:formatCode>General</c:formatCode><c:ptCount val=\"{}\"/>",
-        points.len()
-    )
-    .unwrap();
-    for (index, point) in points.iter().enumerate() {
-        if let Some(value) = point {
-            write!(
-                xml,
-                "<c:pt idx=\"{index}\"><c:v>{}</c:v></c:pt>",
-                esc(value)
-            )
-            .unwrap();
-        }
-    }
+    xml.push_str("<c:numCache><c:formatCode>General</c:formatCode>");
+    cache_points(xml, "c:", points);
     xml.push_str("</c:numCache>");
 }
 
 fn str_cache(xml: &mut String, points: &[Option<String>]) {
-    write!(xml, "<c:strCache><c:ptCount val=\"{}\"/>", points.len()).unwrap();
+    xml.push_str("<c:strCache>");
+    cache_points(xml, "c:", points);
+    xml.push_str("</c:strCache>");
+}
+
+/// Writes the replaceable children in cache order. Numeric values are
+/// already XML-safe, so the shared ST_Xstring escaping leaves them intact.
+pub(super) fn cache_points(xml: &mut String, prefix: &str, points: &[Option<String>]) {
+    write!(xml, "<{prefix}ptCount val=\"{}\"/>", points.len()).unwrap();
     for (index, point) in points.iter().enumerate() {
         if let Some(value) = point {
             write!(
                 xml,
-                "<c:pt idx=\"{index}\"><c:v>{}</c:v></c:pt>",
+                "<{prefix}pt idx=\"{index}\"><{prefix}v>{}</{prefix}v></{prefix}pt>",
                 str_value(value)
             )
             .unwrap();
         }
     }
-    xml.push_str("</c:strCache>");
 }
 
 fn num_ref(xml: &mut String, formula: &str, points: &[Option<String>]) {
