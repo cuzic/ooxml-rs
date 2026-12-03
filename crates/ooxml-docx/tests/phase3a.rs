@@ -820,7 +820,11 @@ fn explicit_zero_table_band_size_disables_only_its_axis() {
           <w:tblPr><w:tblStyleRowBandSize w:val="2"/><w:tblStyleColBandSize w:val="1"/></w:tblPr>
           <w:tblStylePr w:type="band1Horz"><w:rPr><w:color w:val="112233"/></w:rPr></w:tblStylePr>
           <w:tblStylePr w:type="band2Horz"><w:rPr><w:color w:val="445566"/></w:rPr></w:tblStylePr>
-          <w:tblStylePr w:type="band1Vert"><w:rPr><w:i/></w:rPr></w:tblStylePr>
+          <w:tblStylePr w:type="band1Vert"><w:rPr><w:sz w:val="24"/></w:rPr></w:tblStylePr>
+          <w:tblStylePr w:type="band2Vert"><w:rPr><w:sz w:val="28"/></w:rPr></w:tblStylePr>
+          <w:tblStylePr w:type="firstRow"><w:rPr><w:b/></w:rPr></w:tblStylePr>
+          <w:tblStylePr w:type="firstCol"><w:rPr><w:strike/></w:rPr></w:tblStylePr>
+          <w:tblStylePr w:type="nwCell"><w:rPr><w:caps/></w:rPr></w:tblStylePr>
         </w:style>
         <w:style w:type="table" w:styleId="RowOff">
           <w:basedOn w:val="Base"/><w:tblPr><w:tblStyleRowBandSize w:val="0"/></w:tblPr>
@@ -828,6 +832,12 @@ fn explicit_zero_table_band_size_disables_only_its_axis() {
         <w:style w:type="table" w:styleId="RowOffChild"><w:basedOn w:val="RowOff"/></w:style>
         <w:style w:type="table" w:styleId="ColumnOff">
           <w:basedOn w:val="Base"/><w:tblPr><w:tblStyleColBandSize w:val="0"/></w:tblPr>
+        </w:style>
+        <w:style w:type="table" w:styleId="RowRestored">
+          <w:basedOn w:val="RowOffChild"/><w:tblPr><w:tblStyleRowBandSize w:val="2"/></w:tblPr>
+        </w:style>
+        <w:style w:type="table" w:styleId="BothOff">
+          <w:basedOn w:val="RowOff"/><w:tblPr><w:tblStyleColBandSize w:val="0"/></w:tblPr>
         </w:style>
         </w:styles>"#
     );
@@ -843,18 +853,17 @@ fn explicit_zero_table_band_size_disables_only_its_axis() {
         Some("445566"),
         Some("445566"),
     ];
-    for (style, expected_color, expected_italic) in [
-        ("Base", colors, [true, false, true, false, true, false]),
-        (
-            "RowOffChild",
-            [None; 6],
-            [true, false, true, false, true, false],
-        ),
-        ("ColumnOff", colors, [false; 6]),
+    let sizes = [Some(24), Some(28), Some(24), Some(28), Some(24), Some(28)];
+    for (style, look, expected_color, expected_size) in [
+        ("Base", "0000", colors, sizes),
+        ("RowOffChild", "0000", [None; 6], sizes),
+        ("ColumnOff", "0000", colors, [None; 6]),
+        ("RowRestored", "0000", colors, sizes),
+        ("BothOff", "00A0", [None; 6], [None; 6]),
     ] {
         let body = format!(
             r#"<w:tbl>
-            <w:tblPr><w:tblStyle w:val="{style}"/><w:tblLook w:val="0000"/></w:tblPr>
+            <w:tblPr><w:tblStyle w:val="{style}"/><w:tblLook w:val="{look}"/></w:tblPr>
             <w:tblGrid><w:gridCol/><w:gridCol/></w:tblGrid>{row}{row}{row}</w:tbl>"#
         );
         let input = package(&document(&body), &[("styles", "styles.xml", &styles)]);
@@ -872,12 +881,29 @@ fn explicit_zero_table_band_size_disables_only_its_axis() {
                     .map(|value| value.value.as_str())
             })
             .collect();
-        let actual_italic: Vec<_> = formats
+        let actual_size: Vec<_> = formats
             .iter()
-            .map(|run| run.toggle("i").is_some_and(|value| value.value))
+            .map(|run| {
+                run.size_half_points()
+                    .filter(|value| value.provenance == Provenance::TableStyle)
+                    .map(|value| value.value)
+            })
             .collect();
         assert_eq!(actual_color, expected_color, "{style}");
-        assert_eq!(actual_italic, expected_italic, "{style}");
+        assert_eq!(actual_size, expected_size, "{style}");
+        if style == "BothOff" {
+            for (property, expected) in [
+                ("b", [true, true, false, false, false, false]),
+                ("strike", [true, false, true, false, true, false]),
+                ("caps", [true, false, false, false, false, false]),
+            ] {
+                let actual: Vec<_> = formats
+                    .iter()
+                    .map(|run| run.toggle(property).is_some_and(|value| value.value))
+                    .collect();
+                assert_eq!(actual, expected, "{property}");
+            }
+        }
         assert_eq!(doc.to_bytes().unwrap(), input, "{style}");
     }
 }
