@@ -36,10 +36,11 @@ Claude（または owner）が行う。main の取り込みや衝突解消は自
    - マージコミットの `--remerge-diff` は空であること。ただし生成物の再生成だけなら CI の `codegen --check` で可。
    - それ以外（新機能、Major 級の変更、説明の無いコミット、手書きの衝突解消）があれば、マージせずに
      `$R..$SHA` の差分だけを短く再レビューする。
-2. **main との関係を確認する**（owner 決定 2026-12-03）。CONFLICTING なら、Codex に main の取り込みを依頼し
+2. **main との関係を確認する**（owner 決定 2026-12-03）。`gh pr view NN --json mergeable --jq .mergeable` が CONFLICTING なら、Codex に main の取り込みを依頼し
    （`codex-task`）、取り込み後は手順 1 からやり直す。そうでなければ、その後に main が進んでも取り込まずに手順 3 へ進む。
    PR の CI は、push した時点の main と PR を合わせたマージ結果（`refs/pull/NN/merge`）を試している。
-   CI を待つ間に main が PR と同じファイルを変えていないかは、手順 4 のマージのコマンドの中で確かめる
+   PR が最後に取り込んだ main（`B`）以降に main が PR と同じファイルを変えていないかは、手順 4 のマージのコマンドの中で確かめる
+   （CI が既に試した変更でも止まる。安全側に倒れるだけなので、そのまま取り込みを依頼する）
    （衝突するか、同じファイルが変わっていれば、そこで止まるので、取り込みを依頼して手順 1 からやり直す）。
    - **積み上げ PR を main に付け替えてから head への push が無い**とき、checks は下の PR のブランチとのマージ結果を
      試したままで、base の変更だけでは CI が走り直さない。この場合は取り込まずに進めず、Codex に main を取り込んでもらい、
@@ -67,12 +68,12 @@ Claude（または owner）が行う。main の取り込みや衝突解消は自
    ```sh
    PR=NN; SHA=<手順 1 の SHA>; : "${PR:?}" "${SHA:?}"
    git fetch origin || exit 1
-   B=$(git merge-base "$SHA" origin/main) || exit 1                 # PR が最後に取り込んだ main
+   B=$(git merge-base "$SHA" origin/main) || { echo "merge-base が取れない"; exit 1; }   # PR が最後に取り込んだ main
    git merge-tree --write-tree "$SHA" origin/main >/dev/null || { echo "衝突あり: 取り込みを依頼する"; exit 1; }
    main_files=$(git diff --name-only --no-renames "$B" origin/main) || exit 1
    pr_files=$(git diff --name-only --no-renames "$B" "$SHA") || exit 1
    both=$(comm -12 <(sort <<<"$main_files") <(sort <<<"$pr_files"))
-   [ -z "$both" ] || { echo "CI の後に main が PR と同じファイルを変えた: 取り込みを依頼する"; echo "$both"; exit 1; }
+   [ -z "$both" ] || { echo "PR が最後に取り込んだ main 以降に、main が PR と同じファイルを変えた: 取り込みを依頼する"; echo "$both"; exit 1; }
    gh pr merge "$PR" --merge --match-head-commit "$SHA"
    ```
 
@@ -100,8 +101,10 @@ Claude（または owner）が行う。main の取り込みや衝突解消は自
    - テストが `journal::tests::poi::sequential_equals_shadow_on_the_poi_fixtures` で、ほかに失敗が無い。
    - 失敗のメッセージが `MatrixFormulaEvalTestData.xlsx: Journal side:` で始まり、`fullCalcOnLoad: true in the output, expected false` を含む
      （`sequential side:` なら別の回帰として扱う）。
-   - 縮小後の `ops` の最後が `StyleIndex` の書き込みか `Style(…, Index(true, …))`。
-   - PR が `crates/ooxml-xlsx/src/`、`crates/ooxml-core/src/`、`crates/ooxml-schema/` のどれにも触れていない。
+   - 失敗の出力の最後にある `ops:`（proptest が縮小した生成器の入力。内側の `OpInput` の列ではない）の最後の要素が
+     `Style(…, Index(true, …))`。
+   - PR が `crates/ooxml-xlsx/src/`、`crates/ooxml-core/src/`、`crates/ooxml-schema/`、`reference/fixtures/xlsx/poi/`、
+     `Cargo.toml`、`Cargo.lock` のどれにも触れていない。
 
    #322 が入ったら、この例外を消す。
 7. **マージ後の片付け**（手順 5 でブランチを消した後に行う。ストレージが逼迫するので必ずやる）。
