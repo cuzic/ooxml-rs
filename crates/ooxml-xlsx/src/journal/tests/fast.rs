@@ -1127,8 +1127,8 @@ fn a_cut_that_reused_an_xf_and_value_only_cuts_stay_fast() {
     assert_eq!(stats(&a), (1, 0, 0));
 }
 
-/// Mutants (ledger): the growth mark never recorded; the mark looking at
-/// `cellXfs` only.
+/// Kill the missing growth mark. The separate reserved-fills test kills
+/// `OnlyCellXfsMark`.
 #[test]
 fn the_growth_mark_mutants_are_killed() {
     growth_then_raw_index(None);
