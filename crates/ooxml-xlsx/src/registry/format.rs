@@ -937,6 +937,10 @@ mod tests {
     fn custom_temporal_formats_use_only_the_first_section() {
         use DateKind::{Date, DateTime, Elapsed, Time};
         for (code, expected) in [
+            ("yyyy-mm-dd", Some(Date)),
+            ("h:mm:ss", Some(Time)),
+            ("m/d/yyyy h:mm", Some(DateTime)),
+            ("[h]:mm:ss", Some(Elapsed)),
             ("[h]:mm", Some(Elapsed)),
             ("[mm]:ss", Some(Elapsed)),
             ("[SS].000", Some(Elapsed)),

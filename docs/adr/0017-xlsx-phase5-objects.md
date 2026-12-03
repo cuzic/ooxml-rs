@@ -1177,7 +1177,21 @@ Small decisions (sources and forms):
   (rust_xlsxwriter `add_series` parity).
 - Data labels mirror rust_xlsxwriter's default quirk: a label with
   neither category nor percent set still shows values, so a series-name
-  label alone writes `showVal` plus `showSerName`.
+  label alone sets `showVal` and `showSerName`.
+- Issue #260 makes chart defaults explicit for Microsoft 365 Excel. Both
+  axes write `c:delete val="0"` to keep tick labels visible. Non-pie charts
+  write `c:varyColors val="0"` for series colors and series-name legends;
+  pie charts retain `val="1"` for slice colors. Chart-level `c:dLbls`
+  sets all six display flags to 0; series with labels write all six flags
+  with the requested values and the value fallback above. These explicit
+  defaults deliberately diverge from rust_xlsxwriter's omissions, which
+  Excel can render as hidden axes, point colors, or extra label text.
+- Issue #274 writes `c:overlay val="0"` on chart titles, axis titles and
+  legends, and `c:majorTickMark val="out"` plus `c:minorTickMark val="none"`
+  on every axis. rust_xlsxwriter omits these elements. In the Microsoft 365
+  Excel resave of case 44 from PR #262, the omissions became overlay and
+  crossing tick marks. Scatter series write `c:spPr` before `c:marker`
+  as required by `CT_ScatterSer`, reversing rust_xlsxwriter's order.
 - Stacking on pie/scatter charts, axis titles on pie charts, and scatter
   series without categories are refused (`InvalidChart`), the last as
   rust_xlsxwriter's `validate` does. No smooth option (out of §7.1's list).
