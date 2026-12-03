@@ -784,18 +784,27 @@ impl<'wb> Worksheet<'wb> {
     /// Reads stored cells with zero-based row indices below `end`.
     /// Sheet-level errors still apply. Individual cells in later rows are not opened.
     pub fn cells_before_row(&self, end: u32) -> impl Iterator<Item = Result<CellRef<'_>>> + '_ {
-        self.cells_in_index(self.index(), end)
+        self.cells_in_index(self.index(), 0..end, 0..u32::MAX)
+    }
+
+    pub(crate) fn cells_in_range(&self, range: CellRange) -> impl Iterator<Item = Result<CellRef<'_>>> + '_ {
+        self.cells_in_index(self.index(), range.first.row..range.last.row + 1, range.first.col..range.last.col + 1)
     }
 
     fn cells_in_index<'s>(
         &'s self,
         index: &'s SheetIndex,
-        end: u32,
+        row_range: std::ops::Range<u32>,
+        col_range: std::ops::Range<u32>,
     ) -> impl Iterator<Item = Result<CellRef<'s>>> + 's {
         let part = self.part_name();
         let sd = sheet_data(self.doc());
         let rows: Vec<Result<&crate::index::RowEntry>> = match index.target_rows(part) {
-            Ok(rows) => rows[..rows.partition_point(|row| row.row <= end)].iter().map(Ok).collect(),
+            Ok(rows) => {
+                let first = rows.partition_point(|row| row.row <= row_range.start);
+                let end = rows.partition_point(|row| row.row <= row_range.end);
+                rows[first..end].iter().map(Ok).collect()
+            }
             Err(e) => vec![Err(e)],
         };
         rows.into_iter().flat_map(move |r| -> Box<dyn Iterator<Item = Result<CellRef<'_>>> + '_> {
@@ -808,7 +817,9 @@ impl<'wb> Worksheet<'wb> {
                 Err(err) => return Box::new(std::iter::once(Err(err))),
             };
             let row = sd.and_then(|sd| sd.children()[e.item].as_element()).expect("indexed row");
-            Box::new(cells.iter().map(move |&(col, ci)| {
+            let first = cells.partition_point(|&(col, _)| col < col_range.start);
+            let end = cells.partition_point(|&(col, _)| col < col_range.end);
+            Box::new(cells[first..end].iter().map(move |&(col, ci)| {
                 let c = row.children()[ci].as_element().expect("indexed cell");
                 refuse_alternate_content(c, sml::Cell::QNAME)?;
                 for is in c.elements().filter(|n| n.is(sml::InlineString::QNAME)) {
@@ -1311,7 +1322,7 @@ impl Worksheet<'_> {
         }
         let mut range: Option<CellRange> = None;
         let index = self.extent_index();
-        for cell in self.cells_in_index(&index, u32::MAX) {
+        for cell in self.cells_in_index(&index, 0..u32::MAX, 0..u32::MAX) {
             let cell = cell?;
             let at = cell.index();
             let merge = merges.get(&at);
@@ -1468,13 +1479,8 @@ impl Worksheet<'_> {
     pub fn shared_formula_at(&self, at: CellIndex) -> Option<(CellIndex, CellRange, &str)> {
         let census = &self.wb.census;
         let formula = census.get(census.at(self.sheet, at)?)?;
-        let crate::census::FKind::Shared { si, master } = formula.kind else { return None };
-        if formula.ambiguous_group {
-            return None;
-        }
-        let source = if master { formula } else { census.get(census.master_of(self.sheet, si)?)? };
-        let range = source.range?;
-        range.contains(at).then_some((source.at, range, &source.text))
+        let (source, range) = formula.shared_source(|si| census.get(census.master_of(self.sheet, si)?))?;
+        Some((source.at, range, &source.text))
     }
 
     /// Expands a shared formula at its requested member coordinate.
@@ -1498,7 +1504,13 @@ impl Worksheet<'_> {
         if let Some(block) = &self.wb.census.block {
             return Err(block.to_error());
         }
-        let mut ranges = self.merged_ranges();
+        let mut ranges = self.checked_merged_ranges()?;
+        ranges.extend(self.formula_result_ranges()?);
+        Ok(ranges)
+    }
+
+    pub(crate) fn checked_merged_ranges(&self) -> Result<Vec<CellRange>> {
+        let ranges = self.merged_ranges();
         let mut merge_parts = 0;
         let mut merge_entries = 0;
         for child in self.doc().root().elements() {
@@ -1519,7 +1531,6 @@ impl Worksheet<'_> {
         if merge_parts > 1 || merge_entries != ranges.len() {
             return Err(Error::Malformed(format!("{}: incomplete merge ranges", self.part_name())));
         }
-        ranges.extend(self.formula_result_ranges()?);
         Ok(ranges)
     }
 

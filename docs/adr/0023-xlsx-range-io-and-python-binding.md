@@ -1522,3 +1522,21 @@ No finding is rebutted.
 |---|---|
 | m1 | Fixed: stale-cache write-back replacing the formula is documented with workarounds (re-read or `formulas="formula"`) in §6.2 and §11.4. |
 | n1 | Fixed: superseded "shared report" wordings annotated. |
+
+### U4a post-acceptance implementation note — sequential dense reads
+
+`Worksheet::read_range` and `Workbook::read_range` return the dense
+`RangeRead` projection described in §5. The size guard reports
+`RangeTooLarge { cells, limit }` before allocating the result. The effective
+limit also accounts for the platform's maximum vector size.
+The workbook entry point resolves the sheet through `worksheet_ref`.
+
+Reads clip the row and cell indexes to the rectangle. They classify formats
+from a read-only style snapshot, share the existing verified-master rule and
+date classifier, and populate merge and formula ranges independently.
+Date-only ISO text uses midnight. Seconds without a fraction and fractional
+seconds with one or two digits are normalized to the writer's millisecond
+ISO parser. The reader accepts these stored forms with UTC or no offset.
+
+The shared read implementation accepts a cache-mask predicate for the
+normalized Journal path in U4c. Sequential reads pass an empty mask.

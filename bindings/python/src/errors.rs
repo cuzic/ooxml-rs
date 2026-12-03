@@ -115,6 +115,7 @@ static TABLE: &[((&str, &str), Category)] = &[
     (("xlsx", "OutOfOrder"), Category::MalformedFile),
     (("xlsx", "InvalidReference"), Category::InvalidInput),
     (("xlsx", "OutOfRange"), Category::InvalidInput),
+    (("xlsx", "RangeTooLarge"), Category::InvalidInput),
     (("xlsx", "InvalidNumber"), Category::InvalidInput),
     (("xlsx", "StringTooLong"), Category::InvalidInput),
     (("xlsx", "InvalidValue"), Category::MalformedFile),

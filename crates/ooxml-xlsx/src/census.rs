@@ -72,6 +72,20 @@ pub(crate) struct FCell {
 }
 
 impl FCell {
+    /// The verified master for this shared formula, with its source range.
+    pub(crate) fn shared_source<'a>(
+        &'a self,
+        find_master: impl FnOnce(u32) -> Option<&'a FCell>,
+    ) -> Option<(&'a FCell, CellRange)> {
+        let FKind::Shared { si, master } = self.kind else { return None };
+        if self.ambiguous_group {
+            return None;
+        }
+        let source = if master { self } else { find_master(si)? };
+        let range = source.range?;
+        range.contains(self.at).then_some((source, range))
+    }
+
     /// Cells other than the anchor that hold this formula's results.
     pub(crate) fn result_range(&self) -> Option<CellRange> {
         match self.kind {

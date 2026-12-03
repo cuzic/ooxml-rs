@@ -92,6 +92,7 @@ mod validation;
 mod x14;
 mod sparklines;
 pub use sparklines::{SparklineAxis, SparklineColors, SparklineEmptyCells, SparklineGroup, SparklineType};
+mod read_range;
 mod reference;
 mod sheet_ops;
 mod registry;
@@ -112,6 +113,10 @@ pub use tables::{Col, ColumnTotal, Table, TableStyle, Total};
 pub use error::{Error, Result};
 #[doc(hidden)]
 pub use error::__surface_kinds;
+pub use read_range::{
+    CellRole, DateRead, FormulaRead, FormulaRole, FormulaText, MergeRole, RangeCell, RangeRead,
+    ReadOptions, ReadValue,
+};
 pub use reference::{CellIndex, CellRange, SheetRef, MAX_COLS, MAX_ROWS};
 #[doc(hidden)]
 pub use workbook::ApplyStep;
