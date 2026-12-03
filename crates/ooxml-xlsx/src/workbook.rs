@@ -221,6 +221,11 @@ pub struct Workbook {
     /// The record of the last successful structural op (ADR-0024 C3c),
     /// taken by [`Workbook::take_structural_calc`].
     pub(crate) structural_calc: Option<crate::sheet_ops::StructuralCalc>,
+    /// The Journal's strip inputs while its shadow builds a chart sheet's
+    /// cache (ADR-0024 J2e): a cell for which [`Workbook::would_strip`] is true
+    /// reads with no value, as the sequential workbook (which strips at the
+    /// op) holds it. `None` everywhere else, so the sequential read is unchanged.
+    pub(crate) chart_strip: Option<crate::journal::commit::CalcInputs>,
     /// Cell writes leave `dimension` alone (ADR-0024 C5): the Journal grows it
     /// once at save ([`Workbook::grow_dimension`]). A malformed `dimension/@ref`
     /// is still refused, so the shadow refuses when the sequential workbook
@@ -270,6 +275,7 @@ impl Workbook {
             policy: self.policy,
             validate_strips: self.validate_strips,
             structural_calc: self.structural_calc.clone(),
+            chart_strip: None,
             freeze_dimension: self.freeze_dimension,
             poisoned: self.poisoned.clone(),
             registries: self.registries.clone(),
@@ -402,6 +408,7 @@ impl Workbook {
             policy: CalcPolicy::default(),
             validate_strips: false,
             structural_calc: None,
+            chart_strip: None,
             freeze_dimension: false,
             poisoned: None,
             registries: Default::default(),

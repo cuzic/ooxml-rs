@@ -176,14 +176,30 @@ pub(crate) fn read_range(
                     value: CellValue::Empty,
                     has_formula: false,
                 }),
-                Some(found) => out.push(Datum {
-                    value: found.value()?,
-                    has_formula: found.formula().is_some(),
-                }),
+                Some(found) => {
+                    let (value, has_formula) = (found.value()?, found.formula().is_some());
+                    out.push(Datum { value, has_formula });
+                    if !matches!(out.last().expect("pushed").value, CellValue::Empty) && would_strip_here(wb, sheet, row, col)? {
+                        // the Journal's shadow: the save strips this cache
+                        out.last_mut().expect("pushed").value = CellValue::Empty;
+                    }
+                }
             }
         }
     }
     Ok(out)
+}
+
+/// Whether the Journal's shadow would strip this cell's cache at the save
+/// (J2e); always false outside the Journal.
+fn would_strip_here(wb: &mut Workbook, sheet: usize, row: u32, col: u32) -> Result<bool> {
+    let Some(inputs) = wb.chart_strip.take() else {
+        return Ok(false);
+    };
+    let at = crate::reference::CellIndex { row, col };
+    let strip = wb.would_strip(&inputs.as_edit(), sheet, at);
+    wb.chart_strip = Some(inputs);
+    strip
 }
 
 /// A number-cache point: `Some` writes `<c:pt>`, `None` omits it. Dates

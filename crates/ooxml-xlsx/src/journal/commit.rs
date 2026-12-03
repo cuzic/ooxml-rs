@@ -18,7 +18,7 @@ use crate::error::Result;
 use crate::reference::CellIndex;
 
 /// The inputs of R3's `finish_calc` (§7.1), read off the tracked cells.
-#[derive(Debug, Default)]
+#[derive(Clone, Debug, Default)]
 pub(crate) struct CalcInputs {
     /// The content-changed cells (as P compares content).
     pub(crate) seeds: Vec<(usize, CellIndex)>,

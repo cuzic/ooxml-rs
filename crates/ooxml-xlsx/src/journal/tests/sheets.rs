@@ -6,7 +6,7 @@
 
 use std::collections::HashMap;
 
-use super::fixtures::{custom_styles, package, plain};
+use super::fixtures::{custom_styles, oracle_workbook, package, plain};
 use super::*;
 use crate::journal::ids::{Axis, Epoch, HandleId, Run, SheetId, StepKind};
 use crate::journal::op::{BarrierCall, DeleteMode, Op, SheetCall, SheetLogged};
@@ -947,4 +947,48 @@ fn mutant_sheet_ops_without_strips_or_chain_removal_are_killed_at_the_save() {
         let r = std::panic::catch_unwind(|| sheet_ops_save_the_sequential_calc_state(Some(m)));
         assert!(r.is_err(), "{m:?} survives the save");
     }
+}
+
+/// J2e blocker: a chart sheet's `numCache` reads the values the save will
+/// produce (the normalized read), as the sequential workbook, which stripped
+/// the dependents' caches at the op, holds them.
+fn chart_over(range: &str) -> OpInput {
+    let chart = crate::Chart::new(crate::ChartType::Column).series(crate::Series::values(range));
+    sheet_op(0, SheetCall::AddChart { name: "Plot".into(), chart: Box::new(chart), position: 2 })
+}
+
+#[test]
+fn a_chart_sheet_after_a_structural_op_matches_the_sequential_call() {
+    use super::model::StructOp;
+    let mut p = Pair::new(&oracle_workbook("A1:C5"));
+    p.step_structural(StructOp { sheet: 0, axis: super::model::Axis::Col, insert: false, at: 0, count: 2 }).unwrap();
+    p.step(chart_over("Sheet1!$A$1:$A$3")).unwrap();
+    p.finish();
+}
+
+#[test]
+fn a_chart_sheet_without_a_strip_keeps_the_cached_values() {
+    // nothing pending: C1:C3 keep their caches in both
+    let mut p = Pair::new(&oracle_workbook("A1:C5"));
+    p.step(chart_over("Sheet1!$C$1:$C$3")).unwrap();
+    p.finish();
+}
+
+#[test]
+fn a_chart_sheet_after_a_keyed_write_matches_the_sequential_call() {
+    // A1 = 5 strips C1 = A1*2 and C2 = SUM(A1:A3) (R3): the chart cache omits them
+    let mut p = Pair::new(&oracle_workbook("A1:C5"));
+    p.step(num("A1", 5.0)).unwrap();
+    p.step(chart_over("Sheet1!$C$1:$C$3")).unwrap();
+    p.finish();
+}
+
+#[test]
+fn a_chart_sheet_in_the_replayed_shadow_is_the_same() {
+    use super::model::StructOp;
+    let mut p = Pair::new(&oracle_workbook("A1:C5"));
+    p.step_structural(StructOp { sheet: 0, axis: super::model::Axis::Col, insert: false, at: 0, count: 2 }).unwrap();
+    p.step(chart_over("Sheet1!$A$1:$A$3")).unwrap();
+    p.j.rebuild().unwrap();
+    p.finish();
 }

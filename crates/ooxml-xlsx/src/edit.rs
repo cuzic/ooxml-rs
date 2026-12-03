@@ -214,7 +214,6 @@ pub(crate) struct StripPlan {
 /// [`Workbook::pending_strips`] and [`Workbook::would_strip`]; see
 /// `finish_calc`'s doc for the contract.
 #[derive(Clone, Copy, Debug)]
-#[cfg_attr(not(test), expect(dead_code))]
 pub(crate) struct CalcInputs<'a> {
     pub(crate) seeds: &'a [(usize, CellIndex)],
     pub(crate) style_seeds: &'a [(usize, CellIndex, u64)],
@@ -237,7 +236,6 @@ pub(crate) struct CalcInputs<'a> {
     pub(crate) structural_chain: bool,
 }
 
-#[cfg_attr(not(test), expect(dead_code))]
 impl<'a> CalcInputs<'a> {
     pub(crate) fn new(
         seeds: &'a [(usize, CellIndex)],
@@ -1391,7 +1389,6 @@ impl Workbook {
     /// (a [`Graph::cone`]), every walk is restricted to the cone, which
     /// keeps the answer exact for the cone's formulas, their positions and
     /// their result cells — what [`would_strip`](Self::would_strip) asks.
-    #[cfg_attr(not(test), expect(dead_code))]
     fn calc_strip_deps(
         &mut self,
         inputs: &CalcInputs,
@@ -1640,7 +1637,6 @@ impl Workbook {
     /// question touches, so when `pending_strips` is `Err` because of
     /// another sheet, `would_strip` for a cell elsewhere may still answer
     /// `Ok` (and never changes the bytes either way).
-    #[cfg_attr(not(test), expect(dead_code))]
     pub(crate) fn would_strip(
         &mut self,
         inputs: &CalcInputs,

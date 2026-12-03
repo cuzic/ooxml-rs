@@ -118,7 +118,14 @@ impl Journal {
         };
         let formula_before = self.formula_echo_texts().map_err(internal)?;
         // validation and application: the sequential call
-        if let Err(e) = super::op::apply_seq(&mut self.shadow, input) {
+        // J2e: a chart sheet's cache reads the values the save will produce
+        // (the sequential workbook stripped the dependents' caches at the op)
+        if matches!(call, SheetCall::AddChart { .. }) {
+            self.shadow.chart_strip = Some(self.calc_inputs().map_err(internal)?);
+        }
+        let applied = super::op::apply_seq(&mut self.shadow, input);
+        self.shadow.chart_strip = None;
+        if let Err(e) = applied {
             if self.shadow.check_poisoned().is_err() {
                 return Err(JournalError::Internal { seq, source: e });
             }
