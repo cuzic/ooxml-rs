@@ -824,6 +824,9 @@ impl Document {
         let info = data.index.paragraphs.get(at.index).ok_or(Error::NoSuchParagraph(at.index))?;
         let path = data.index.path(info.frame);
         let p = node_at(self.story_root_node(at.story), &path);
+        if branch_supplies(p, ParagraphProperties::QNAME) {
+            return Err(Error::Core(ooxml_core::Error::UnresolvedSibling(P::QNAME)));
+        }
         Ok((p.elements().find(|e| is::<ParagraphProperties>(e)), path))
     }
 
