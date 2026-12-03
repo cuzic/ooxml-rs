@@ -1914,13 +1914,15 @@ Grid edits move L46 `xdr:sp/@textlink` and `cdr:sp/@textlink` when the
 attribute is one sheet-qualified absolute cell reference and the edited
 cell survives. The change is staged with the grid and any existing anchor
 edits. The unedited attributes, displayed text and other part bytes are
-preserved; the edited attribute may use the serializer's quote and
-entity spelling. The structural report records the attribute change.
+preserved; the edited attribute's separator whitespace, quotes and
+entity spelling may be normalized. The structural report records the attribute change.
 
 A link whose target is deleted, a changed relative or compound link,
 and a changed link inside `mc:AlternateContent` keep the existing
 refusal. Native DrawingML spelling for deleted links is unresolved.
-The existing off-sheet, 3-D and external-reference rules still apply.
+Unqualified chart-shape links lack an owning worksheet and remain
+unchanged. The existing off-sheet, 3-D and external-reference rules still
+apply.
 
 ### P7c implementation note — table and column renames
 

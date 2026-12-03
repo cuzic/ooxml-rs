@@ -135,6 +135,11 @@ fn deleted_relative_unqualified_and_wrapped_links_refuse_atomically() {
             OWNER,
             false,
         ),
+        (
+            shape("xdr", &CELL_LINK.replace("$D$8", "D$8")),
+            OWNER,
+            false,
+        ),
         (shape("xdr", "$D$8"), DATA, false),
         (shape("xdr", &format!("{CELL_LINK}:$E$9")), OWNER, false),
         (wrapped, OWNER, false),
@@ -232,4 +237,40 @@ fn one_plan_moves_the_anchor_and_its_text_link() {
         .replace("$D$8", "$D$10");
     assert_eq!(text(&bytes, DRAWING), expected);
     assert_eq!(text(&bytes, CHART_SHAPES), chart);
+}
+
+#[test]
+fn an_unsupported_chart_shape_link_blocks_otherwise_planned_drawing_changes() {
+    let draw = drawing(&shape("xdr", CELL_LINK));
+    let input = book(
+        &draw,
+        &chart_shapes(&shape("cdr", &CELL_LINK.replace("$D$8", "D$8"))),
+        OWNER,
+    );
+    let mut wb = Workbook::from_bytes(input.clone()).unwrap();
+    std::assert_matches!(
+        wb.worksheet_by_index(0).unwrap().insert_rows(1, 1),
+        Err(Error::StructureBlocked { part, .. }) if part == CHART_SHAPES
+    );
+    assert_eq!(wb.to_bytes().unwrap(), input);
+}
+
+#[test]
+fn three_d_self_external_and_off_sheet_links_preserve_existing_errors() {
+    let chart = chart_shapes(&shape("cdr", "$D$8"));
+    for (value, off_sheet) in [
+        ("'Data é &amp; O''Neil:Other'!$D$8", false),
+        ("'[0]Data é &amp; O''Neil'!$D$8", false),
+        ("'Data é &amp; O''Neil'!$D$1048576", true),
+    ] {
+        let input = book(&drawing(&shape("xdr", value)), &chart, OWNER);
+        let mut wb = Workbook::from_bytes(input.clone()).unwrap();
+        let result = wb.worksheet_by_index(0).unwrap().insert_rows(1, 1);
+        if off_sheet {
+            std::assert_matches!(result, Err(Error::ShiftOffSheet { .. }));
+        } else {
+            std::assert_matches!(result, Err(Error::UnrewritableReference { .. }));
+        }
+        assert_eq!(wb.to_bytes().unwrap(), input);
+    }
 }
