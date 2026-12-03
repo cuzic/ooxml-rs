@@ -614,7 +614,7 @@ impl Styles {
     /// The number format code of a `cellXfs` index (built-in table, or
     /// the file's `numFmts`), and whether it is a date.
     pub(crate) fn num_format_of(&self, s: u32) -> (Option<u32>, Option<String>) {
-        let id = self.xfs.get(s as usize).cloned().flatten().and_then(|x| x.get("numFmtId").and_then(|v| v.parse::<u32>().ok()));
+        let id = self.xfs.get(s as usize).cloned().flatten().and_then(|x| x.get("numFmtId").and_then(|v| v.trim().parse::<u32>().ok()));
         let code = id.and_then(|i| self.codes.get(&i).cloned().or_else(|| BUILTIN.iter().find(|(b, _)| u32::from(*b) == i).map(|(_, c)| (*c).to_owned())));
         (id, code)
     }

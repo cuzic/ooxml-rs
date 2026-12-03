@@ -588,3 +588,108 @@ fn round2_custom_format_row_without_s_is_style_0() {
     let out = wb.to_bytes().unwrap();
     assert!(table(&styles(&out), "cellXfs").ends_with(r#"<xf numFmtId="164" fontId="0" fillId="0" borderId="0" xfId="0" applyNumberFormat="1"/></cellXfs>"#), "{}", styles(&out));
 }
+
+// A custom format plus a set of cell XFs with exactly the supplied lexical IDs.
+fn num_fmt_id_book(ids: &[Option<&str>], layout: &str) -> Vec<u8> {
+    use std::fmt::Write;
+    let mut xfs = XF0.to_owned();
+    for id in ids {
+        xfs.push_str("<xf");
+        if let Some(id) = id {
+            write!(xfs, r#" numFmtId="{id}""#).unwrap();
+        }
+        xfs.push_str(r#" fontId="0" fillId="0" borderId="0" xfId="0"/>"#);
+    }
+    let plain = styles(&base());
+    let old_xfs = format!(r#"<cellXfs count="1">{XF0}</cellXfs>"#);
+    assert!(plain.contains(&old_xfs), "template cell formats");
+    let new_xfs = format!(r#"<cellXfs count="{}">{xfs}</cellXfs>"#, ids.len() + 1);
+    let custom = r#"<numFmts count="1"><numFmt numFmtId="164" formatCode="yyyy/m/d"/></numFmts>"#;
+    let styles = plain
+        .replacen(&old_xfs, &new_xfs, 1)
+        .replacen("<fonts", &format!("{custom}<fonts"), 1);
+    with_sheet(&with_styles(&styles), layout)
+}
+
+#[test]
+fn spaced_num_fmt_id_reads_match_before_and_after_registry_activation() {
+    let styles_part = "xl/styles.xml";
+    let num_fmt_ids = [Some(" 164 "), Some("&#x9;164&#xA;"), Some(" 14 "), Some("164"), None, Some("999"), Some("unknown")];
+    let input = num_fmt_id_book(
+        &num_fmt_ids,
+        r#"<sheetData><row r="1"><c r="A1" s="1"><v>61</v></c><c r="B1" s="2"><v>61</v></c><c r="C1" s="3"><v>61</v></c><c r="D1" s="4"><v>61</v></c><c r="E1" s="5"><v>61</v></c><c r="F1" s="6"><v>61</v></c><c r="G1" s="7"><v>61</v></c></row></sheetData>"#,
+    );
+    let mut wb = Workbook::from_bytes(input.clone()).unwrap();
+    let read = |wb: &mut Workbook| {
+        let mut ws = wb.worksheet().unwrap();
+        let cases = [
+            (Some(164), Some("yyyy/m/d"), true),
+            (Some(164), Some("yyyy/m/d"), true),
+            (Some(14), None, true),
+            (Some(164), Some("yyyy/m/d"), true),
+            (None, None, false),
+            (Some(999), None, false),
+            (None, None, false),
+        ];
+        for (col, (id, custom, is_date)) in cases.into_iter().enumerate() {
+            let col = col as u32;
+            assert_eq!(
+                ws.number_format_parts(0, col).unwrap(),
+                (id, custom.map(str::to_owned)),
+                "cell at column {col}",
+            );
+            assert_eq!(ws.effective_cell_style_index(0, col).unwrap(), Some(col + 1));
+            assert_eq!(ws.is_date(0, col).unwrap(), is_date);
+            assert_eq!(ws.is_date_style(col + 1).unwrap(), is_date);
+            let code = ws.number_format(0, col).unwrap();
+            assert_eq!(code, ws.number_format_for_style(col + 1, None).unwrap());
+            if id != Some(14) {
+                assert_eq!(code.as_deref(), custom);
+            } else {
+                assert!(code.is_some());
+            }
+        }
+        assert_eq!(ws.number_format_for_style(99, None).unwrap(), None);
+        assert!(!ws.is_date_style(99).unwrap());
+    };
+    read(&mut wb);
+    assert!(wb.to_bytes().unwrap() == input, "read-only ZIP changed");
+    wb.worksheet().unwrap().cell_mut(1, 0).unwrap()
+        .set_number_with_format(5.0, &Format::new().set_bold()).unwrap();
+    read(&mut wb);
+    let output = wb.to_bytes().unwrap();
+    assert_l1_except(&input, &output, &[styles_part, "xl/worksheets/sheet1.xml"]);
+    let before = m4b_xfs(&input);
+    let after = m4b_xfs(&output);
+    assert_eq!(&after[..before.len() - 1], &before[..before.len() - 1]);
+    assert!(after[before.len() - 1].starts_with(before.last().unwrap().trim_end_matches("</cellXfs>")));
+}
+
+#[test]
+fn spaced_num_fmt_id_in_date_writes_keeps_existing_date_style() {
+    let input = num_fmt_id_book(
+        &[Some(" 164 "), Some(" 2 ")],
+        r#"<sheetData><row r="1"><c r="A1" s="1"><v>61</v></c><c r="B1" s="2"><v>62</v></c></row></sheetData>"#,
+    );
+    let mut wb = Workbook::from_bytes(input).unwrap();
+    let mut ws = wb.worksheet().unwrap();
+    let date = ExcelDateTime::from_ymd(2026, 12, 3).unwrap();
+    ws.cell_mut(0, 0).unwrap().set_datetime(date).unwrap();
+    ws.cell_mut(0, 1).unwrap().set_datetime(date).unwrap();
+    assert_eq!(ws.effective_cell_style_index(0, 0).unwrap(), Some(1));
+    assert_ne!(ws.effective_cell_style_index(0, 1).unwrap(), Some(2));
+    assert_eq!(ws.number_format_parts(0, 0).unwrap(), (Some(164), Some("yyyy/m/d".to_owned())));
+    assert!(ws.is_date(0, 1).unwrap());
+}
+
+#[test]
+fn spaced_num_fmt_id_keeps_the_row_group_when_resetting_merge_followers() {
+    let input = num_fmt_id_book(
+        &[Some(" 164 "), Some("2")],
+        r#"<cols><col min="2" max="2" width="9" style="2" customWidth="1"/></cols><sheetData><row r="1" s="1" customFormat="1"><c r="A1"><v>1</v></c><c r="B1" s="0"/></row></sheetData><mergeCells count="1"><mergeCell ref="A1:B1"/></mergeCells>"#,
+    );
+    let mut wb = Workbook::from_bytes(input).unwrap();
+    let mut ws = wb.worksheet().unwrap();
+    ws.reset_merge_follower_styles(ooxml_xlsx::CellRange::parse("A1:B1").unwrap()).unwrap();
+    assert_eq!(ws.number_format_parts(0, 1).unwrap(), (Some(164), Some("yyyy/m/d".to_owned())));
+}

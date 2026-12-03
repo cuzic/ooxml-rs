@@ -856,25 +856,55 @@ fn source_of_rels_part(rels: &str) -> Option<RelsSource> {
 /// Does any attribute, in any namespace (`r:id`, VML `o:relid`, Strict
 /// relationships namespace, …), carry `id` after XML unescaping and
 /// character-reference decoding? Over-matching only ever refuses a removal.
-fn refers_to_rel_id(xml: &[u8], id: &str) -> std::result::Result<bool, String> {
+fn refers_to_rel_id(xml: &[u8], id: &str, require_document: bool) -> std::result::Result<bool, String> {
+    scan_relationship_attributes(xml, require_document, |value| value == xml_trim(id))
+}
+
+/// A positive match can refuse immediately. A negative result for an XML
+/// part requires a complete document, even if the event reader reached EOF.
+fn scan_relationship_attributes(
+    xml: &[u8],
+    require_document: bool,
+    mut matches: impl FnMut(&str) -> bool,
+) -> std::result::Result<bool, String> {
     use quick_xml::XmlVersion;
     use quick_xml::events::Event;
+
     let mut reader = quick_xml::Reader::from_reader(xml);
+    let mut depth = 0usize;
+    let mut seen_root = false;
     loop {
-        match reader.read_event() {
-            Ok(Event::Start(e) | Event::Empty(e)) => {
+        let event = reader.read_event().map_err(|e| format!("not well-formed XML: {e}"))?;
+        if require_document {
+            match &event {
+                Event::Start(_) | Event::Empty(_) if depth == 0 && seen_root => {
+                    return Err("multiple XML root elements".into());
+                }
+                Event::Start(_) => {
+                    seen_root = true;
+                    depth += 1;
+                }
+                Event::Empty(_) => seen_root = true,
+                // The reader checks that end tags match their opening tags.
+                Event::End(_) => depth -= 1,
+                Event::Eof if depth != 0 => return Err("unclosed XML element at end of input".into()),
+                Event::Eof if !seen_root => return Err("missing XML root element".into()),
+                _ => {}
+            }
+        }
+        match event {
+            Event::Start(e) | Event::Empty(e) => {
                 for a in e.attributes().with_checks(true) {
                     let a = a.map_err(|e| e.to_string())?;
-                    let v = a.normalized_value(XmlVersion::Implicit1_0).map_err(|e| e.to_string())?;
-                    if xml_trim(&v) == xml_trim(id) {
+                    let value = a.normalized_value(XmlVersion::Implicit1_0).map_err(|e| e.to_string())?;
+                    if matches(xml_trim(&value)) {
                         return Ok(true);
                     }
                 }
             }
-            Ok(Event::DocType(_)) => return Err("DTD (<!DOCTYPE>) is not allowed".into()),
-            Ok(Event::Eof) => return Ok(false),
-            Ok(_) => {}
-            Err(e) => return Err(format!("not well-formed XML: {e}")),
+            Event::DocType(_) => return Err("DTD (<!DOCTYPE>) is not allowed".into()),
+            Event::Eof => return Ok(false),
+            _ => {}
         }
     }
 }

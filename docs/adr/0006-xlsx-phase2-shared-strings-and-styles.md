@@ -1029,3 +1029,12 @@ pending the owner's confirmation.
   the cell xf record defines the formatting applied to a cell"):
   <https://github.com/LibreOffice/core/blob/master/sc/source/filter/oox/stylesbuffer.cxx>
   (cited from review round 1).
+
+### Post-acceptance note — padded XF number-format IDs (#339)
+
+The active registry now parses an XF's `numFmtId` after trimming its
+surrounding whitespace, matching the existing read-only lookup. The original
+XF spelling is preserved. Date writes retain an existing date format, and
+merged-cell follower style resets retain a valid row number format when they
+combine it with column defaults. The policy for conflicting definitions of
+one custom ID is a separate unresolved question.
