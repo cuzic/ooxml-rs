@@ -191,7 +191,7 @@ fn scan_text(part: &str, text: &str, name: &str) -> Result<()> {
     Ok(())
 }
 
-fn guid_shaped(value: &str) -> bool {
+pub(super) fn guid_shaped(value: &str) -> bool {
     let value = value.trim();
     let value = value.strip_circumfix('{', '}').unwrap_or(value);
     value.len() == 36 && value.bytes().enumerate().all(|(index, byte)| {

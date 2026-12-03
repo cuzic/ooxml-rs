@@ -547,6 +547,57 @@ pub(crate) fn additional_part(content_type: &str) -> PartKind {
     }
 }
 
+/// The source XML locations that block worksheet copying (ADR-0018 §2.2).
+pub(crate) fn copy_blocker(
+    kind: PartKind,
+    path: &[(String, String)],
+    uri: Option<&str>,
+    node: &ooxml_core::RawNode,
+) -> bool {
+    LOCATIONS.iter().any(|row| {
+        row.rules.copy.starts_with('X') && matches_copy_node(row, kind, path, uri, node)
+    })
+}
+
+pub(crate) fn registered_element(
+    kind: PartKind,
+    path: &[(String, String)],
+    uri: Option<&str>,
+    node: &ooxml_core::RawNode,
+) -> bool {
+    LOCATIONS.iter().any(|row| {
+        row.matches(kind, path, row.attr, uri)
+            && row.attr.is_none_or(|attr| {
+                node.attr(ooxml_core::QName::new("", attr)).is_some_and(|value| !value.trim().is_empty())
+            })
+    })
+}
+
+fn matches_copy_node(
+    row: &Location,
+    kind: PartKind,
+    path: &[(String, String)],
+    uri: Option<&str>,
+    node: &ooxml_core::RawNode,
+) -> bool {
+    row.matches(kind, path, row.attr, uri)
+        && row.attr.is_none_or(|attr| node.attr(ooxml_core::QName::new("", attr)).is_some())
+}
+
+pub(crate) fn registered_extension_field(
+    kind: PartKind,
+    path: &[(String, String)],
+    attr: Option<&str>,
+    uri: &str,
+) -> bool {
+    let rows = extension_rows(Some(uri));
+    // L47 declares qualified chart-extension fields directly. Worksheet
+    // extensions additionally require their URI's registry entry.
+    LOCATIONS.iter().any(|row| {
+        (rows.contains(&row.id) || row.id == 47) && row.matches(kind, path, attr, Some(uri))
+    })
+}
+
 fn extension_rows(uri: Option<&str>) -> &'static [u8] {
     uri.and_then(|uri| {
         EXTENSIONS

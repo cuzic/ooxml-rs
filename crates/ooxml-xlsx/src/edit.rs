@@ -540,14 +540,21 @@ fn content_style_same(
 
 /// Removes the cached value (`v`, `is`, `t`) of the planned cells of one
 /// sheet tree (ADR-0003 §3.1; also used on Phase3's staged clones).
-pub(crate) fn strip_cells(doc: &mut XmlDocument, positions: &[(usize, usize)]) -> Result<i64> {
+pub(crate) fn strip_cells(
+    doc: &mut XmlDocument,
+    positions: &[(usize, usize)],
+    preserve_attributes: bool,
+) -> Result<i64> {
     let mut shared = 0;
     for &(ri, ci) in positions {
         let ws = doc.lens_mut::<sml::Worksheet>()?;
         let sd = ws.into_child_by::<sml::SheetData>(|_| true).ok_or_else(|| Error::Malformed("sheetData".into()))?;
         let row = sd.into_child_at::<sml::Row>(ri).ok_or_else(|| Error::Malformed("planned row".into()))?;
-        let cell = row.into_child_at::<sml::Cell>(ci).ok_or_else(|| Error::Malformed("planned cell".into()))?;
+        let mut cell = row.into_child_at::<sml::Cell>(ci).ok_or_else(|| Error::Malformed("planned cell".into()))?;
         shared += i64::from(cell.node().attr(sml::Cell::ATTR_T).is_some_and(|t| t.trim() == "s"));
+        if preserve_attributes {
+            cell.preserve_attribute_spelling();
+        }
         let mut c = sml::CellViewMut(cell);
         // every `v` and `is`, duplicates included (schema-invalid, but a
         // reader would see a survivor), as `write_cell` does (review R4-M1)
@@ -1581,7 +1588,7 @@ impl Workbook {
             None
         };
         for (part, positions) in &strip.sheets {
-            strip_cells(self.pkg.xml_part_mut(part)?, positions)?;
+            strip_cells(self.pkg.xml_part_mut(part)?, positions, false)?;
         }
         for &fid in &strip.fids {
             if let Some(Some(c)) = self.census.cells.get_mut(fid) {
@@ -1773,7 +1780,7 @@ impl Workbook {
         // write of this plan (writes come after)
         self.fault_point(Step::Strip)?;
         for (p, positions) in &strip.sheets {
-            strip_cells(self.pkg.xml_part_mut(p)?, positions)?;
+            strip_cells(self.pkg.xml_part_mut(p)?, positions, false)?;
         }
         // (iv) shared-formula hand-offs
         self.fault_point(Step::HandOff)?;

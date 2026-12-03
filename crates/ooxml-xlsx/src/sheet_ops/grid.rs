@@ -848,7 +848,7 @@ fn plan_formulas(
     Ok((edits, seeds, chain))
 }
 
-fn position_dependent(text: &str) -> bool {
+pub(super) fn position_dependent(text: &str) -> bool {
     lex(text).is_ok_and(|tokens| tokens.iter().any(|token| {
         matches!(&token.kind, TokKind::Func(name) if matches!(name.as_str(), "ROW" | "COLUMN" | "CELL" | "ADDRESS"))
     }))
@@ -1085,7 +1085,7 @@ impl Workbook {
         self.apply_registry_edit(registry, |wb| {
             wb.fault_point(Step::Strip)?;
             for (name, positions) in strip.sheets {
-                strip_cells(wb.pkg.xml_part_mut(&name)?, &positions)?;
+                strip_cells(wb.pkg.xml_part_mut(&name)?, &positions, false)?;
             }
             wb.fault_point(Step::HandOff)?;
             for (name, edits, features) in &patches {
