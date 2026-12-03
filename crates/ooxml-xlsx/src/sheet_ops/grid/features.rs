@@ -1006,6 +1006,7 @@ pub(super) fn objects(
         &mut wb.pkg,
         part,
         ctx.band.axis,
+        matches!(ctx.band.shift, Shift::Insert { .. }),
         |index, what| ctx.band.after(index, what),
     )?
     .into_iter()

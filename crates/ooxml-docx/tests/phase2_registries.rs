@@ -94,6 +94,73 @@ fn bookmark_split_id_and_removal() {
 }
 
 #[test]
+fn remove_bookmark_refuses_to_edit_either_marker_inside_alternate_content() {
+    let start = r#"<w:bookmarkStart w:id="1" w:name="Mark"/>"#;
+    let end = r#"<w:bookmarkEnd w:id="1"/>"#;
+    let direct = |markers: &str| format!("<w:p>{markers}</w:p>");
+    let ac = |choice: &str, fallback: &str| {
+        format!(
+            r#"<mc:AlternateContent xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"><mc:Choice Requires="w">{choice}</mc:Choice><mc:Fallback>{fallback}</mc:Fallback></mc:AlternateContent>"#
+        )
+    };
+    let pair = direct(&format!("{start}{end}"));
+    let unrelated = r#"<w:p><w:bookmarkStart w:id="2" w:name="Direct"/><w:bookmarkEnd w:id="2"/></w:p>"#;
+    let nested = ac(&pair, "<w:p/>");
+    let cases = [
+        ac(&pair, "<w:p/>"),
+        ac("<w:p/>", &pair),
+        format!("{}{}", direct(start), ac(&direct(end), "<w:p/>")),
+        format!("{}{}", ac("<w:p/>", &direct(start)), direct(end)),
+        ac(&nested, "<w:p/>"),
+    ];
+    for body in cases {
+        let mut doc = open(&format!("{body}{unrelated}"), &[]);
+        assert_matches!(
+            refusals(&mut doc, |d| d.remove_bookmark("Mark")),
+            Error::UnsupportedContext { ancestor: "mc:AlternateContent" }
+        );
+        doc.remove_bookmark("Direct").unwrap();
+        assert!(xml(&doc, MAIN).contains(&body));
+        assert!(!xml(&doc, MAIN).contains(r#"w:name="Direct""#));
+    }
+
+    let mut duplicate = open(&ac(&pair, &pair), &[]);
+    assert_matches!(refusals(&mut duplicate, |d| d.remove_bookmark("Mark")), Error::DuplicateBookmarkName { .. });
+    let anchor = r#"<w:p><w:hyperlink w:anchor="Mark"/></w:p>"#;
+    let mut referenced = open(&format!("{nested}{anchor}"), &[]);
+    assert_matches!(refusals(&mut referenced, |d| d.remove_bookmark("Mark")), Error::BookmarkReferenced { .. });
+    let mut unpaired = open(&ac(&direct(start), "<w:p/>"), &[]);
+    assert_matches!(refusals(&mut unpaired, |d| d.remove_bookmark("Mark")), Error::InvalidBookmark { .. });
+}
+
+#[test]
+fn remove_bookmark_preserves_the_existing_alternate_content_choice() {
+    let input = fixture("sdk-HelloO14");
+    let source = String::from_utf8(part(&input, MAIN)).unwrap();
+    let start = r#"<w:bookmarkStart w:id="0" w:name="_GoBack"/>"#;
+    let end = r#"<w:bookmarkEnd w:id="0"/>"#;
+    assert_eq!(source.matches(start).count(), 1);
+    assert_eq!(source.matches(end).count(), 1);
+
+    let without_markers = source.replace(start, "").replace(end, "");
+    let mut normal = Document::from_bytes(input.clone()).unwrap();
+    normal.remove_bookmark("_GoBack").unwrap();
+    assert_eq!(xml(&normal, MAIN), without_markers);
+
+    let choice_tag = r#"<mc:Choice Requires="wpc">"#;
+    let (prefix, rest) = without_markers.split_once(choice_tag).unwrap();
+    let (choice, suffix) = rest.split_once("</mc:Choice>").unwrap();
+    assert_eq!(choice.matches("<w:p/>").count(), 1);
+    let choice = choice.replacen("<w:p/>", &format!("<w:p>{start}{end}</w:p>"), 1);
+    let branch = format!("{prefix}{choice_tag}{choice}</mc:Choice>{suffix}");
+    let mut wrapped = Document::from_bytes(with_part(&input, MAIN, branch.as_bytes())).unwrap();
+    assert_matches!(
+        refusals(&mut wrapped, |d| d.remove_bookmark("_GoBack")),
+        Error::UnsupportedContext { ancestor: "mc:AlternateContent" }
+    );
+}
+
+#[test]
 fn bookmark_refusals_cover_dangling_and_live_references() {
     let target = r#"<w:p><w:bookmarkStart w:id="1" w:name="Mark"/><w:bookmarkEnd w:id="1"/></w:p>"#;
     let ref_field = r#"<w:p><w:r><w:fldChar w:fldCharType="begin"/></w:r><w:r><w:instrText> PAGEREF "ma</w:instrText></w:r><w:r><w:instrText>RK" \h</w:instrText></w:r><w:r><w:fldChar w:fldCharType="end"/></w:r></w:p>"#;
