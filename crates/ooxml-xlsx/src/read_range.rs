@@ -171,6 +171,7 @@ use ooxml_core::{ElementSpec, QName, RawNode};
 use ooxml_schema::sml;
 
 use crate::census::{FCell, FKind};
+use crate::graph::anchor_result_rects;
 use crate::registry::format::date_kind;
 use crate::registry::styles::styles_part;
 use crate::{CellValue, Error, Result, SheetRef, Workbook, Worksheet};
@@ -257,6 +258,25 @@ impl Worksheet<'_> {
                 .map(|(_, cell)| cell)
                 .filter(|cell| cell.sheet == self.sheet)
         };
+        // Strip coverage includes spill-error rectangles and remains relevant
+        // when the display roles are incomplete.
+        let mut strip_results = Vec::new();
+        if would_strip.is_some() {
+            for rect in formulas().flat_map(anchor_result_rects) {
+                let first_col = rect.c1.max(range.first.col);
+                let last_col = rect.c2.min(range.last.col);
+                let first_row = rect.r1.max(range.first.row);
+                let last_row = rect.r2.min(range.last.row);
+                if first_col <= last_col && first_row <= last_row {
+                    strip_results.resize(result.cells.len(), false);
+                    for row in first_row..=last_row {
+                        let start = result.offset(CellIndex { row, col: first_col });
+                        let end = result.offset(CellIndex { row, col: last_col });
+                        strip_results[start..=end].fill(true);
+                    }
+                }
+            }
+        }
         let mut masters = HashMap::new();
         let mut shared = HashMap::new();
         let mut missing_census = false;
@@ -325,7 +345,7 @@ impl Worksheet<'_> {
                 cell.formula = formulas.read(at, formula, cell);
             }
             let defer = would_strip.is_some()
-                && (cell.has_formula || array_member)
+                && (cell.has_formula || strip_results.get(idx) == Some(&true))
                 && raw.elements().any(|node| {
                     node.is(sml::CellValue::QNAME) || node.is(sml::InlineString::QNAME)
                 });

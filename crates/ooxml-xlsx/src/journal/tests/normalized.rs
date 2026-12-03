@@ -443,3 +443,88 @@ fn the_calc_cache_does_not_survive_a_cut_log() {
         }
     }
 }
+
+/// Serial range reads can be compared directly with the scalar value.
+fn check_range_scalar_reads(j: &mut Journal, sheet: usize, read: &crate::RangeRead) {
+    use crate::ReadValue;
+
+    for row in read.range.first.row..=read.range.last.row {
+        for col in read.range.first.col..=read.range.last.col {
+            let at = CellIndex { row, col };
+            let offset = (row - read.range.first.row) * read.width + col - read.range.first.col;
+            let cell = &read.cells[offset as usize];
+            let scalar = j.read_normalized(sheet, at).unwrap();
+            // In these fixtures and generated writes, dates are stored as
+            // styled numbers, so Serial preserves the scalar value directly.
+            let value = match scalar.value {
+                CellValue::Empty => ReadValue::Blank,
+                CellValue::Number(value) => ReadValue::Number(value),
+                CellValue::String(value) => ReadValue::Text(value),
+                CellValue::Bool(value) => ReadValue::Bool(value),
+                CellValue::Error(value) => ReadValue::Error(value),
+                CellValue::Date(_) => panic!("the oracle needs a projection for ISO dates"),
+            };
+            assert_eq!(
+                cell.has_formula,
+                scalar.content.is_formula(),
+                "sheet {sheet} {at}"
+            );
+            assert_eq!(cell.value, value, "sheet {sheet} {at}");
+        }
+    }
+}
+
+proptest! {
+    #![proptest_config(ProptestConfig::with_cases(cases()))]
+
+    #[test]
+    fn range_reads_follow_reload_law(case in case_s()) {
+        use crate::{DateRead, FormulaRead, ReadOptions, UsedRange};
+
+        let mut pair = drive(&case, &mut Tally::default(), &mut FaultQueue::new());
+        let sheet_count = pair.j.shadow().sheet_names().count();
+        let mut before = Vec::new();
+        let mut extents = Vec::new();
+        for sheet in 0..sheet_count {
+            let extent = pair.j.used_range(sheet, UsedRange::Stored).map_err(|e| format!("{e:?}"));
+            if let Ok(Some(range)) = extent {
+                for dates in [DateRead::Typed, DateRead::Serial] {
+                    for formulas in [FormulaRead::Omit, FormulaRead::Text] {
+                        let opts = ReadOptions { dates, formulas, ..ReadOptions::default() };
+                        let read = pair.j.read_range(sheet, range, &opts).map_err(|e| format!("{e:?}"));
+                        if dates == DateRead::Serial
+                            && formulas == FormulaRead::Omit
+                            && let Ok(read) = &read
+                        {
+                            check_range_scalar_reads(&mut pair.j, sheet, read);
+                        }
+                        before.push((sheet, range, opts, read));
+                    }
+                }
+            }
+            extents.push(extent);
+        }
+        let mut reopened = Workbook::from_bytes(pair.j.save().unwrap()).unwrap();
+        assert_eq!(reopened.sheet_names().count(), sheet_count);
+        for (sheet, extent) in extents.into_iter().enumerate() {
+            // As in read_grid, compare refusals on out-of-order sheets by
+            // their error text. A non-worksheet has no stored extent.
+            let after = reopened.worksheet_by_index(sheet)
+                .and_then(|ws| ws.used_range(UsedRange::Stored))
+                .map_err(|e| format!("{:?}", JournalError::Op(e)));
+            assert_eq!(extent, after, "{case:?}, sheet {sheet}");
+        }
+        for (sheet, range, opts, read) in before {
+            let mut after = reopened.worksheet_by_index(sheet).unwrap().read_range(range, &opts)
+                .map_err(|e| format!("{:?}", JournalError::Op(e)));
+            let mut read = read;
+            // ADR-0024 §6.1 excludes session style indices from the Reload law.
+            for result in [&mut read, &mut after].into_iter().filter_map(|result| result.as_mut().ok()) {
+                for cell in &mut result.cells {
+                    cell.style = 0;
+                }
+            }
+            assert_eq!(read, after, "{case:?}, sheet {sheet}, {range}, {opts:?}");
+        }
+    }
+}

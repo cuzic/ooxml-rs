@@ -1425,6 +1425,28 @@ of the displayed array roles. The twin oracle should cover `#SPILL!` anchors
 with a result rectangle and ordinary cached values inside it, including when
 sheet-wide array roles are incomplete. The sequential path passes no mask.
 
+### U4c — normalized Journal reads (#281)
+
+The crate-private `Journal::read_range` checks for `Broken`, settles the
+shadow, refreshes the calc inputs once, and calls the same reader as
+`Worksheet::read_range`. Range validation errors (`RangeTooLarge`,
+`OutOfRange`) propagate through `JournalError::Op`.
+
+Strip candidates come from cached formula cells and the result rectangles
+the calculation graph uses for R3. These include recorded `#SPILL!`
+rectangles even when the display role is absent or array classification is
+incomplete. A positive `would_strip` leaves the cell stored and suppresses
+its cached value and rich-text flag. Formula text, roles and style come
+from the shadow. A cache restored by R2 remains readable unless R3 would
+strip it again. The generated twin oracle uses first writes that change
+Base content, since sequential invalidation takes effect on each write
+and Journal invalidation uses net changes. The fixed R2 oracle compares
+the restored cache with the equivalent unchanged sequential Base.
+
+The style index in this internal projection is the shadow's session index.
+U8 must decide how to represent styles at its public boundary under
+ADR-0024 §6.1.
+
 ### U6 — defined names (#172)
 
 - `SheetRef` (§2) landed here, ahead of U2, for the `scope` argument; `worksheet_ref` did
