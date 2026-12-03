@@ -293,11 +293,7 @@ impl Workbook {
         self.check_editable()?;
         let part = self.workbook_part.clone();
         let doc = self.pkg.xml_part(&part)?;
-        let root = doc.lens::<sml::Workbook>()?;
-        crate::worksheet::refuse_alternate_content(root.raw(), sml::DefinedNames::QNAME)?;
-        if let Some(names) = root.child::<sml::DefinedNames>() {
-            crate::worksheet::refuse_alternate_content(names.raw(), sml::DefinedName::QNAME)?;
-        }
+        check_defined_name_edit(doc)?;
         let mut staged = None;
         for (name, formula, sheet, comment) in edits {
             if sheet.is_some_and(|index| index as usize >= self.sheets.len()) {
@@ -354,6 +350,15 @@ impl Workbook {
 
 }
 
+fn check_defined_name_edit(doc: &XmlDocument) -> Result<()> {
+    let root = doc.lens::<sml::Workbook>()?;
+    crate::worksheet::refuse_alternate_content(root.raw(), sml::DefinedNames::QNAME)?;
+    if let Some(names) = root.child::<sml::DefinedNames>() {
+        crate::worksheet::refuse_alternate_content(names.raw(), sml::DefinedName::QNAME)?;
+    }
+    Ok(())
+}
+
 fn validate_new_defined_name(name: &str) -> Result<()> {
     let invalid = |reason| Error::InvalidName { name: name.to_owned(), reason };
     if !(1..=255).contains(&name.encode_utf16().count()) {
@@ -387,42 +392,45 @@ impl crate::Worksheet<'_> {
             .map(|(_, raw)| raw.text).collect()
     }
 
-    /// Replaces a sheet-local print reference list.
+    /// Replaces a sheet-local print reference list, preserving the input order.
+    /// Validation refusals leave the workbook unchanged.
     pub fn set_print_references(&mut self, titles: bool, formulas: &[String]) -> Result<()> {
+        self.wb.check_editable()?;
         let name = if titles { "_xlnm.Print_Titles" } else { "_xlnm.Print_Area" };
         let sheet = self.sheet as u32;
         let part = self.wb.workbook_part.clone();
-        let old = self.wb.pkg.parsed_part(&part).map(raw_defined_names).unwrap_or_default();
-        let matches: Vec<_> = old.into_iter().filter(|(_, raw)| {
+        let doc = self.wb.pkg.xml_part(&part)?;
+        check_defined_name_edit(doc)?;
+        let matches: Vec<_> = raw_defined_names(doc).into_iter().filter(|(_, raw)| {
             raw.name == name && raw.local_id() == Some(sheet)
         }).collect();
         if matches.iter().map(|(_, raw)| &raw.text).eq(formulas.iter()) {
             return Ok(());
         }
-        self.wb.poisoning(|wb| {
-            let doc = wb.pkg.xml_part_mut(&part)?;
-            let mut root = doc.lens_mut::<sml::Workbook>()?;
-            let mut names = root.get_or_insert::<sml::DefinedNames>()?;
-            for (index, _) in matches.into_iter().rev() {
-                names.remove_at(index);
+
+        let mut staged = doc.clone();
+        let mut root = staged.lens_mut::<sml::Workbook>()?;
+        let mut names = root.get_or_insert::<sml::DefinedNames>()?;
+        for (index, _) in matches.into_iter().rev() {
+            names.remove_at(index);
+        }
+        for formula in formulas {
+            let mut node = sml::DefinedNameViewMut(names.insert::<sml::DefinedName>()?);
+            node.set_name(name)?;
+            node.set_local_sheet_id(sheet)?;
+            node.set_text(formula)?;
+        }
+        if names.node().elements().next().is_none() {
+            let index = root.node().indexed_elements()
+                .find(|(_, node)| node.is(sml::DefinedNames::QNAME))
+                .map(|(index, _)| index);
+            if let Some(index) = index {
+                root.remove_at(index);
             }
-            for formula in formulas {
-                let mut node = sml::DefinedNameViewMut(names.insert::<sml::DefinedName>()?);
-                node.set_name(name)?;
-                node.set_local_sheet_id(sheet)?;
-                node.set_text(formula)?;
-            }
-            if names.node().elements().next().is_none() {
-                let index = root.node().indexed_elements()
-                    .find(|(_, node)| node.is(sml::DefinedNames::QNAME))
-                    .map(|(index, _)| index);
-                if let Some(index) = index {
-                    root.remove_at(index);
-                }
-            }
-            Ok(())
-        })?;
-        self.wb.rebuild()
+        }
+        let mut plan = RegistryPlan::new(&self.wb.pkg);
+        plan.stage_part(&self.wb.pkg, &part, staged)?;
+        self.wb.finish(plan, Change::default()).map(drop)
     }
 }
 
