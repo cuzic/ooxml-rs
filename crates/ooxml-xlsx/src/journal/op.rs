@@ -918,3 +918,19 @@ fn apply_barrier(
         _ => unreachable!("handled above"),
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn typed_temporal_calls_write_content_and_number_format_fields() {
+        let date = ExcelDateTime::from_ymd(2026, 12, 1).unwrap();
+        for call in [
+            CellCall::DateTimeKind(date, DateKind::Date),
+            CellCall::Duration(25.0 / 24.0),
+        ] {
+            assert_eq!(fields(&call), &[Field::Content, Field::Style(StyleGroup::NumFmt)]);
+        }
+    }
+}

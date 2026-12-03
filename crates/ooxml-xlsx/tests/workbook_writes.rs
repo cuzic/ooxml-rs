@@ -429,3 +429,101 @@ fn explicit_style_refusal_is_atomic_with_temporal_and_string_writes() {
     std::assert_matches!(result, Err(ooxml_xlsx::Error::StyleIndexOutOfRange { .. }));
     assert!(workbook.to_bytes().unwrap() == input);
 }
+
+const TEMPORAL_STYLES: &str = "xl/styles.xml";
+
+fn new_workbook_with_builtin_style(id: u16) -> (Vec<u8>, u32) {
+    let mut book = Workbook::new().unwrap();
+    let style = book.register_streaming_style(Format::new().set_num_format_index(id)).unwrap();
+    book.worksheet().unwrap().cell_mut(0, 0).unwrap().set_style_index(style).unwrap();
+    (book.to_bytes().unwrap(), style)
+}
+
+fn with_redefined_format(bytes: &[u8], id: u16, code: &str, custom: Option<&str>) -> Vec<u8> {
+    let styles = String::from_utf8(part(bytes, TEMPORAL_STYLES)).unwrap();
+    assert!(!styles.contains("<numFmts"));
+    let existing = custom.map_or_else(String::new, |code| {
+        format!(r#"<numFmt numFmtId="170" formatCode="{code}"/>"#)
+    });
+    let count = 1 + usize::from(custom.is_some());
+    let formats = format!(
+        r#"<numFmts count="{count}"><numFmt numFmtId="{id}" formatCode="{code}"/>{existing}</numFmts>"#,
+    );
+    let styles = styles.replacen("<fonts", &format!("{formats}<fonts"), 1);
+    with_part(bytes, TEMPORAL_STYLES, &styles)
+}
+
+#[test]
+fn typed_temporal_writes_use_custom_fallbacks_for_redefined_builtins() {
+    let date = ExcelDateTime::from_ymd(2026, 12, 1).unwrap();
+    let time = ExcelDateTime::from_hms(12, 30, 0.0).unwrap();
+    let datetime = ExcelDateTime::from_serial(46_500.75, false).unwrap();
+    let duration = 25.0 / 24.0;
+    let cases = [
+        (14, "yyyy-mm-dd", CellWrite::DateTime(date, DateKind::Date)),
+        (21, "h:mm:ss", CellWrite::DateTime(time, DateKind::Time)),
+        (22, "m/d/yyyy h:mm", CellWrite::DateTime(datetime, DateKind::DateTime)),
+        (46, "[h]:mm:ss", CellWrite::Duration(duration)),
+    ];
+
+    for (builtin, code, write) in cases {
+        let (styled, _) = new_workbook_with_builtin_style(builtin);
+        for preexisting in [false, true] {
+            let input = with_redefined_format(&styled, builtin, "0.000", preexisting.then_some(code));
+            let mut book = Workbook::from_bytes(input).unwrap();
+            book.write_cells(SheetRef::Index(0), &[(at("A1"), write), (at("A2"), write)])
+                .unwrap();
+            book.write_cells(SheetRef::Index(0), &[(at("A3"), write)])
+                .unwrap();
+            let output = book.to_bytes().unwrap();
+            let styles_doc = ooxml_core::XmlDocument::parse(&part(&output, TEMPORAL_STYLES)).unwrap();
+            let formats = styles_doc.root().elements()
+                .find(|child| child.name().local() == "numFmts").unwrap();
+            assert_eq!(formats.elements().count(), 2, "built-in {builtin}");
+            let mut book = Workbook::from_bytes(output).unwrap();
+            let mut sheet = book.worksheet().unwrap();
+            let id = if preexisting { 170 } else { 164 };
+            for row in 0..3 {
+                assert_eq!(
+                    sheet.number_format_parts(row, 0).unwrap(),
+                    (Some(id), Some(code.into())),
+                );
+                match write {
+                    CellWrite::DateTime(_, DateKind::Time) => {
+                        // Serial readback supplies the epoch date for a time-only write.
+                        let expected = ExcelDateTime::from_serial(12.5 / 24.0, false);
+                        assert_eq!(sheet.datetime(row, 0).unwrap(), expected);
+                    }
+                    CellWrite::DateTime(expected, _) => {
+                        assert_eq!(sheet.datetime(row, 0).unwrap(), Some(expected));
+                    }
+                    CellWrite::Duration(expected) => {
+                        assert_eq!(
+                            sheet.cell(row, 0).unwrap().unwrap().value().unwrap(),
+                            CellValue::Number(expected),
+                        );
+                    }
+                    _ => unreachable!(),
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn typed_temporal_writes_preserve_a_matching_redefined_builtin() {
+    let (styled, style) = new_workbook_with_builtin_style(21);
+    let input = with_redefined_format(&styled, 21, "hh:mm:ss.000", None);
+    let mut book = Workbook::from_bytes(input.clone()).unwrap();
+    let time = ExcelDateTime::from_hms(12, 30, 0.0).unwrap();
+    book.write_cells(SheetRef::Index(0), &[(at("A1"), CellWrite::DateTime(time, DateKind::Time))])
+        .unwrap();
+
+    let output = book.to_bytes().unwrap();
+    assert_eq!(part(&output, TEMPORAL_STYLES), part(&input, TEMPORAL_STYLES));
+    let mut book = Workbook::from_bytes(output).unwrap();
+    let mut sheet = book.worksheet().unwrap();
+    assert_eq!(sheet.effective_cell_style_index(0, 0).unwrap(), Some(style));
+    assert_eq!(sheet.number_format_parts(0, 0).unwrap(), (Some(21), Some("hh:mm:ss.000".into())));
+    assert_eq!(sheet.datetime(0, 0).unwrap(), ExcelDateTime::from_serial(12.5 / 24.0, false));
+}
