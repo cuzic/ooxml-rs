@@ -117,18 +117,17 @@ fn refusal(e: Error) -> RegistryRefusal {
     }
 }
 
-/// Entries equal except `changed`, which may differ, and `added`, which must
-/// be appended at the end in this order.
-fn assert_l1(input: &[u8], output: &[u8], changed: &[&str], added: &[&str]) {
+/// Keep every original name except explicit removals and compare unchanged entry bytes.
+/// Added entries follow the surviving originals in their declared order.
+fn assert_l1(input: &[u8], output: &[u8], changed: &[&str], removed: &[&str], added: &[&str]) {
     let (a, b) = (entries(input), entries(output));
-    let names_b: Vec<&str> = b.iter().map(|e| e.0.as_str()).collect();
-    let expected: Vec<&str> = a.iter().map(|e| e.0.as_str()).filter(|n| names_b.contains(n)).chain(added.iter().copied()).collect();
-    assert_eq!(names_b, expected, "entry order");
-    for x in &a {
-        if let Some(y) = b.iter().find(|y| y.0 == x.0)
-            && !changed.contains(&x.0.as_str())
-        {
-            assert!(x == y, "{} must pass through unchanged", x.0);
+    let kept: Vec<_> = a.iter().filter(|entry| !removed.contains(&entry.0.as_str())).collect();
+    let expected: Vec<_> = kept.iter().map(|entry| entry.0.as_str()).chain(added.iter().copied()).collect();
+    let names: Vec<_> = b.iter().map(|entry| entry.0.as_str()).collect();
+    assert_eq!(names, expected, "entry order and membership");
+    for (original, saved) in kept.into_iter().zip(&b) {
+        if !changed.contains(&original.0.as_str()) {
+            assert_eq!(original, saved, "{} must pass through unchanged", original.0);
         }
     }
 }
@@ -154,7 +153,7 @@ fn add_part_registers_override_or_uses_default() {
     // a part whose type a Default gives exactly: no Override
     pkg.add_part(PartNameRequest::Exact("customXml/item9.xml".into()), "application/xml", b"<a/>".as_slice()).unwrap();
     let out = pkg.to_bytes().unwrap();
-    assert_l1(&input, &out, &["[Content_Types].xml"], &["xl/worksheets/sheet2.xml", "customXml/item9.xml"]);
+    assert_l1(&input, &out, &["[Content_Types].xml"], &[], &["xl/worksheets/sheet2.xml", "customXml/item9.xml"]);
     let ct = text(&out, "[Content_Types].xml");
     assert_appended(&ct_before, &ct, "</Types>");
     assert_eq!(ct.matches("<Override").count(), ct_before.matches("<Override").count() + 1);
@@ -244,7 +243,7 @@ fn related_part_and_relationship_ids() {
         .unwrap();
     assert_eq!(got, checked);
     let out = pkg.to_bytes().unwrap();
-    assert_l1(&input, &out, &["[Content_Types].xml", "xl/_rels/workbook.xml.rels"], &["xl/worksheets/sheet4.xml"]);
+    assert_l1(&input, &out, &["[Content_Types].xml", "xl/_rels/workbook.xml.rels"], &[], &["xl/worksheets/sheet4.xml"]);
     let rels = text(&out, "xl/_rels/workbook.xml.rels");
     assert_appended(&rels_before, &rels, "</Relationships>");
     assert!(rels.contains(r#"<Relationship Id="rId4" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/sheet4.xml"/>"#));
@@ -277,6 +276,7 @@ fn plan_steps_see_earlier_steps() {
         &input,
         &out,
         &["[Content_Types].xml", "xl/_rels/workbook.xml.rels"],
+        &[],
         &["xl/worksheets/sheet4.xml", "xl/worksheets/sheet5.xml", "xl/worksheets/_rels/sheet4.xml.rels"],
     );
     let again = Package::from_bytes(out.clone()).unwrap();
@@ -385,7 +385,7 @@ fn set_content_type_and_remove_relationship() {
     // remove a relationship nobody refers to
     pkg.remove_relationship(Some("xl/workbook.xml"), "R44c83fbb", &[REL_OTHER]).unwrap();
     let out = pkg.to_bytes().unwrap();
-    assert_l1(&input, &out, &["[Content_Types].xml", "xl/_rels/workbook.xml.rels"], &[]);
+    assert_l1(&input, &out, &["[Content_Types].xml", "xl/_rels/workbook.xml.rels"], &[], &[]);
     let ct = text(&out, "[Content_Types].xml");
     assert_eq!(ct, CT_BASE.replace("application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml", MACRO));
     let rels = text(&out, "xl/_rels/workbook.xml.rels");
@@ -431,9 +431,19 @@ fn remove_closed_set_with_own_relationships() {
     assert!(pkg.incoming_relationships("xl/media/image1.png").unwrap().is_empty());
     pkg.remove_parts(&["xl/media/image1.png"], &[]).unwrap();
     let out = pkg.to_bytes().unwrap();
-    assert_l1(&input, &out, &["[Content_Types].xml", "xl/_rels/workbook.xml.rels"], &[]);
-    let names: Vec<String> = entries(&out).into_iter().map(|e| e.0).collect();
-    assert_eq!(names, ["[Content_Types].xml", "_rels/.rels", "xl/workbook.xml", "xl/_rels/workbook.xml.rels", "xl/worksheets/sheet1.xml"]);
+    assert_l1(
+        &input,
+        &out,
+        &["[Content_Types].xml", "xl/_rels/workbook.xml.rels"],
+        &[
+            "xl/worksheets/sheet3.xml",
+            "xl/drawings/drawing1.xml",
+            "xl/worksheets/_rels/sheet3.xml.rels",
+            "xl/drawings/_rels/drawing1.xml.rels",
+            "xl/media/image1.png",
+        ],
+        &[],
+    );
     let ct = text(&out, "[Content_Types].xml");
     assert!(!ct.contains("sheet3") && !ct.contains("drawing1") && !ct.contains("image1") && ct.contains("<Default Extension=\"xml\""));
     // a removed name is not reused by a numbered name
@@ -630,4 +640,12 @@ fn relationship_ids_stay_above_removed_ones_in_the_session() {
     pkg.remove_relationship(Some("xl/workbook.xml"), "rId4", &[REL_WS]).unwrap();
     let id = pkg.add_relationship(Some("xl/workbook.xml"), REL_IMAGE, Target::Part("xl/worksheets/sheet1.xml".into())).unwrap();
     assert_eq!(id, "rId5");
+}
+
+#[test]
+#[should_panic(expected = "entry order and membership")]
+fn registry_zip_oracle_detects_unexpected_entry_loss() {
+    let input = build(&[("edited.xml", "<old/>"), ("unchanged.xml", "<kept/>")]);
+    let missing = build(&[("edited.xml", "<updated/>"), ("added.xml", "<new/>")]);
+    assert_l1(&input, &missing, &["edited.xml"], &[], &["added.xml"]);
 }
