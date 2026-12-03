@@ -347,7 +347,8 @@ impl Document {
             let doc = self.pkg.parsed_part(&part).expect("story parts are parsed");
             copy.check_insert_under(doc, &parent_path, 1)?;
         }
-        // dry run: the new w:p in the container, at its position
+        // Dry-run the outer paragraph and the depth of its new children.
+        let depth_limit = self.pkg.parse_options().max_depth;
         let xml = self.pkg.xml_part_mut(&part)?;
         let mut c = container_at(xml, kind, &parent_path)?.ok_or(Error::NoSuchParagraph(anchor.index))?;
         let target = item;
@@ -355,6 +356,10 @@ impl Document {
             let pos = if before { target } else { next_slot_sibling(l.node(), target) };
             l.check_insert_at::<P>(pos)?;
         });
+        // Text and explicit style each need two levels below the paragraph.
+        if (!pieces.is_empty() || matches!(spec, ParagraphSpec::Style(_))) && parent_path.len() + 4 > depth_limit {
+            return Err(Error::Core(ooxml_core::Error::TooDeep { limit: depth_limit, position: 0 }));
+        }
         // write
         on_container!(c, mut l => {
             let pos = if before { target } else { next_slot_sibling(l.node(), target) };
