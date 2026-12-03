@@ -1813,3 +1813,37 @@ fn a_chart_sheet_after_a_structural_op_matches_the_sequential_call() {
     p.step(OpInput { sheet: 0, kind: OpKind::Sheet(SheetCall::AddChart { name: "Plot".into(), chart: Box::new(chart), position: 2 }) }).unwrap();
     p.finish();
 }
+
+#[test]
+fn writing_an_old_sheet_reference_after_rename_changes_formula_content() {
+    use crate::journal::op::SheetCall;
+
+    let base = oracle_workbook("A1:C5");
+    let base_doc = Doc::of(&base);
+    let formula_cell = (1, CellIndex { row: 0, col: 0 });
+    for reuse_name in [false, true] {
+        let mut pair = Pair::new(&base);
+        pair.step(OpInput {
+            sheet: 0,
+            kind: OpKind::Sheet(SheetCall::Rename {
+                name: "Sheet1".into(),
+                new_name: "Extra2".into(),
+            }),
+        }).unwrap();
+        let renamed = Doc::of(&pair.j.shadow().to_bytes().unwrap());
+        assert!(!renamed.content_differs(&base_doc, formula_cell, false));
+        if reuse_name {
+            pair.step(OpInput {
+                sheet: 0,
+                kind: OpKind::Sheet(SheetCall::Add { name: "Sheet1".into(), position: 2, id: None }),
+            }).unwrap();
+            pair.step(cell(2, "A1", CellCall::Number(5.0))).unwrap();
+        } else {
+            pair.step(num("D7", 1.0)).unwrap();
+        }
+        pair.step(cell(1, "A1", CellCall::Formula("Sheet1!A1+1".into()))).unwrap();
+        let old_reference = Doc::of(&pair.j.shadow().to_bytes().unwrap());
+        assert!(old_reference.content_differs(&base_doc, formula_cell, false), "reuse_name={reuse_name}");
+        pair.finish_live();
+    }
+}

@@ -18,6 +18,8 @@ use std::collections::{BTreeMap, BTreeSet};
 use ooxml_core::{Package, QName, RawNode};
 
 use crate::census::SheetKind;
+use crate::formula::lexer::{Prefix, TokKind, lex};
+use crate::formula::precedents::fold;
 use crate::journal::project::{BaseCell, Val, base_cells};
 use super::model::{FRESH, Model};
 use crate::reference::CellIndex;
@@ -175,6 +177,7 @@ pub(crate) struct Doc {
     content: BTreeMap<Cell, BaseCell>,
     /// The sheets' names by index (J2e: a rename rewrites formula text, not content).
     names: Vec<String>,
+    sheet_ids: Vec<Option<u32>>,
     sst_items: Option<usize>,
     sst_count: Option<u64>,
     sst_unique: Option<u64>,
@@ -260,6 +263,7 @@ impl Doc {
                 .map(|c| ((c.sheet, c.at), c))
                 .collect(),
             names: wb.sheet_names().map(str::to_owned).collect(),
+            sheet_ids: wb.sheets.iter().map(|sheet| sheet.sheet_id).collect(),
             sst_items: None,
             sst_count: None,
             sst_unique: None,
@@ -578,6 +582,40 @@ impl Doc {
         Some(t.replace('\u{1}', ""))
     }
 
+    /// A formula can reuse its original spelling after a rename without
+    /// referring to the same sheet. The old name still resolves in the Base,
+    /// but in the output it may be missing or name a newly added sheet.
+    fn refers_to_retired_sheet(&self, formula: Option<&str>, base: &Doc) -> bool {
+        if self.names == base.names && self.sheet_ids == base.sheet_ids {
+            return false;
+        }
+        let retired = |name: &str| {
+            let name = fold(name);
+            if !base.names.iter().any(|n| fold(n) == name) {
+                return false;
+            }
+            match self.names.iter().position(|n| fold(n) == name) {
+                None => true,
+                Some(index) => self.sheet_ids[index].is_some()
+                    && !base.sheet_ids.contains(&self.sheet_ids[index]),
+            }
+        };
+        formula.and_then(|text| lex(text).ok()).is_some_and(|tokens| {
+            tokens.iter().any(|token| {
+                let prefix = match &token.kind {
+                    TokKind::Ref(r) => &r.prefix,
+                    TokKind::Name { prefix, .. } => prefix,
+                    _ => return false,
+                };
+                match prefix {
+                    Prefix::Sheet(name) => retired(name),
+                    Prefix::Sheets(first, last) => retired(first) || retired(last),
+                    _ => false,
+                }
+            })
+        })
+    }
+
     /// [`Doc::content_differs`], with the formula text compared or not (a
     /// structural op rewrites it without a write).
     fn content_differs_in(&self, other: &Doc, c: Cell, style: bool, formula: bool) -> bool {
@@ -588,7 +626,8 @@ impl Doc {
                 a.value != b.value
                     || (formula
                         && (self.unrenamed(a.formula.as_deref(), other) != b.formula.as_deref().map(str::to_owned)
-                            || a.formula_shape != b.formula_shape))
+                            || a.formula_shape != b.formula_shape
+                            || self.refers_to_retired_sheet(a.formula.as_deref(), other)))
                     || (style && a.style != b.style)
             }
             (Some(x), None) | (None, Some(x)) => !empty(x),
