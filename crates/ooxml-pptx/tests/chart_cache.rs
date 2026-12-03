@@ -113,6 +113,36 @@ fn reads_saved_poi_series_without_following_the_workbook() {
 }
 
 #[test]
+fn chart_cache_ignores_chart_group_and_cache_extensions() {
+    let expected = read(fixture(), 2).unwrap();
+    // The first extension occurs in LibreOffice's tdf114821.pptx fixture.
+    // The second has series-like content in an unrelated extension namespace.
+    let extension = r#"<c:extLst>
+      <c:ext uri="{56B9EC1D-385E-4148-901F-78D8002777C0}">
+        <c16r3:dataDisplayOptions16 xmlns:c16r3="http://schemas.microsoft.com/office/drawing/2017/03/chart">
+          <c16r3:dispNaAsBlank val="1"/>
+        </c16r3:dataDisplayOptions16>
+      </c:ext>
+      <c:ext uri="urn:example:chart-extension">
+        <x:shadowSeries xmlns:x="urn:example:chart-extension">
+          <c:ser><c:idx val="99"/><c:order val="88"/>
+            <c:val><c:numLit><c:pt idx="0"><c:v>123</c:v></c:pt></c:numLit></c:val>
+          </c:ser>
+        </x:shadowSeries>
+      </c:ext>
+    </c:extLst>"#;
+
+    for parent in ["chart", "barChart", "numCache"] {
+        let input = changed(CHART, |xml| {
+            let closing = format!("</c:{parent}>");
+            assert_eq!(xml.matches(&closing).count(), 1, "{parent}");
+            xml.replacen(&closing, &format!("{extension}{closing}"), 1)
+        });
+        assert_eq!(read(input, 2).expect(parent), expected, "{parent}");
+    }
+}
+
+#[test]
 fn keeps_document_order_and_sparse_indices_with_bounded_allocation() {
     let first = series(
         r#"<c:tx><c:v>Title &amp; _x0041_</c:v></c:tx>
