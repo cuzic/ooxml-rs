@@ -72,16 +72,38 @@ fn inserted_line_keeps_its_id_as_the_sheet_moves() {
     pair.step_structural(grid(0, Axis::Row, false)).unwrap();
     move_checked(&mut pair, 0, 2).unwrap();
     pair.step_structural(grid(2, Axis::Col, true)).unwrap();
+    pair.step(cell(2, "B2", CellCall::Number(53.0))).unwrap();
     pair.finish_live();
 }
 
+#[test]
+fn the_probe_strips_a_restored_formula_on_a_moved_sheet() {
+    let mut pair = Pair::new(&book());
+    pair.step(cell(0, "A1", CellCall::Number(101.0))).unwrap();
+    move_checked(&mut pair, 0, 2).unwrap();
+    move_checked(&mut pair, 1, 3).unwrap();
+    pair.step(cell(1, "A1", CellCall::Formula("SUM(Sb:Sd!A1)".to_owned()))).unwrap();
+    let (strips, refused) = pair.probe();
+    assert!(!refused);
+    assert!(strips.contains(&(0, at("A1"))), "probe did not follow Sa: {strips:?}");
+    pair.finish_live();
+}
+
+fn move_cases() -> u32 {
+    std::env::var("OOXML_ORACLE1_MOVE_CASES")
+        .ok()
+        .and_then(|count| count.parse().ok())
+        .unwrap_or(64)
+}
+
 proptest! {
-    #![proptest_config(ProptestConfig::with_cases(structural_cases()))]
+    #![proptest_config(ProptestConfig::with_cases(move_cases()))]
 
     #[test]
     fn generated_sheet_moves_preserve_oracle1(
         steps in prop::collection::vec((0usize..4, 0usize..5, any::<bool>(), 1i16..1000), 1..10),
         column in any::<bool>(),
+        delete in any::<bool>(),
         from in 0usize..4,
         to in 0usize..4,
     ) {
@@ -92,7 +114,9 @@ proptest! {
             let moved = move_checked(&mut pair, from, to).is_ok();
             let current = if moved { to } else { from };
             pair.step(cell(current, "C3", CellCall::Number(19.0))).unwrap();
-            let _ = pair.step_structural(grid(current, axis, false));
+            if delete {
+                let _ = pair.step_structural(grid(current, axis, false));
+            }
             if moved {
                 move_checked(&mut pair, to, from).unwrap();
             }
