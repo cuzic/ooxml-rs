@@ -693,3 +693,92 @@ fn spaced_num_fmt_id_keeps_the_row_group_when_resetting_merge_followers() {
     ws.reset_merge_follower_styles(ooxml_xlsx::CellRange::parse("A1:B1").unwrap()).unwrap();
     assert_eq!(ws.number_format_parts(0, 1).unwrap(), (Some(164), Some("yyyy/m/d".to_owned())));
 }
+
+fn num_fmt_reuse_book(entries: &[&str]) -> Vec<u8> {
+    let input = num_fmt_id_book(
+        &[Some("165")],
+        r#"<sheetData><row r="1"><c r="A1" s="1"><v>61</v></c></row></sheetData>"#,
+    );
+    let xml = styles(&input);
+    let old = table(&xml, "numFmts");
+    let new = format!(r#"<numFmts count="{}">{}</numFmts>"#, entries.len(), entries.concat());
+    p1::with_part(&input, "xl/styles.xml", &xml.replacen(old, &new, 1))
+}
+
+const DATE_164: &str = r#"<numFmt numFmtId="164" formatCode="yyyy/m/d"/>"#;
+const DATE_165: &str = r#"<numFmt numFmtId="165" formatCode="yyyy/m/d"/>"#;
+const DATE_166: &str = r#"<numFmt numFmtId="166" formatCode="yyyy/m/d"/>"#;
+const DECIMAL_164: &str = r#"<numFmt numFmtId="164" formatCode="0.0000"/>"#;
+const DECIMAL_165: &str = r#"<numFmt numFmtId="165" formatCode="0.0000"/>"#;
+const CODELESS_164: &str = r#"<numFmt numFmtId="164"/>"#;
+const OPAQUE_164: &str = r#"<numFmt numFmtId="164" formatCode="yyyy/m/d" xmlns:v="urn:test" v:extra="1"/>"#;
+const WRAPPED_164: &str = r#"<mc:AlternateContent xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"><mc:Fallback><numFmt numFmtId="164" formatCode="0.0000"/></mc:Fallback></mc:AlternateContent>"#;
+
+fn write_reusing_num_fmt(wb: &mut Workbook, col: u32) -> u32 {
+    let mut ws = wb.worksheet().unwrap();
+    ws.cell_mut(0, col).unwrap()
+        .set_number_with_format(62.0, &Format::new().set_num_format("yyyy/m/d")).unwrap();
+    ws.number_format_parts(0, col).unwrap().0.unwrap()
+}
+
+#[test]
+fn same_custom_num_fmt_code_reuses_its_smallest_exact_id() {
+    let cases: &[&[&str]] = &[
+        &[DATE_165, DATE_164],
+        &[DATE_164, DATE_165],
+        &[DATE_166, DATE_164, DATE_165],
+        &[DATE_165, DATE_164, DATE_164],
+    ];
+    for entries in cases {
+        let input = num_fmt_reuse_book(entries);
+        let mut wb = Workbook::from_bytes(input.clone()).unwrap();
+        assert!(wb.to_bytes().unwrap() == input, "no-edit ZIP changed");
+        assert_eq!(write_reusing_num_fmt(&mut wb, 1), 164, "{entries:?}");
+        assert_eq!(wb.worksheet().unwrap().number_format_parts(0, 0).unwrap().0, Some(165));
+        let output = wb.to_bytes().unwrap();
+        let output_styles = styles(&output);
+        assert_eq!(table(&output_styles, "numFmts"), table(&styles(&input), "numFmts"));
+        assert!(m4b_xfs(&output)[1].starts_with(m4b_xfs(&input)[1].trim_end_matches("</cellXfs>")));
+        let mut reopened = Workbook::from_bytes(output.clone()).unwrap();
+        assert_eq!(write_reusing_num_fmt(&mut reopened, 2), 164);
+        assert_eq!(styles(&reopened.to_bytes().unwrap()), output_styles);
+    }
+}
+
+#[test]
+fn ambiguous_or_inexact_num_fmt_candidates_keep_the_existing_reuse_choice() {
+    let cases: &[&[&str]] = &[
+        &[DATE_165, OPAQUE_164],
+        &[DATE_165, DATE_164, OPAQUE_164],
+        &[DATE_165, DATE_164, DECIMAL_164],
+        &[DATE_165, DECIMAL_164, DATE_164],
+        &[DATE_165, CODELESS_164, DATE_164],
+        &[DATE_165, DATE_164, CODELESS_164],
+        &[DATE_165, DECIMAL_165, DATE_164],
+        &[DATE_165, DATE_164, WRAPPED_164],
+    ];
+    for entries in cases {
+        let input = num_fmt_reuse_book(entries);
+        let mut wb = Workbook::from_bytes(input.clone()).unwrap();
+        assert_eq!(write_reusing_num_fmt(&mut wb, 1), 165, "{entries:?}");
+        assert_eq!(table(&styles(&wb.to_bytes().unwrap()), "numFmts"), table(&styles(&input), "numFmts"));
+    }
+}
+
+#[test]
+fn dxf_without_a_matching_dxf_code_uses_the_smallest_custom_num_fmt_id() {
+    use ooxml_xlsx::DxfFormat;
+    let input = num_fmt_reuse_book(&[DATE_165, DATE_164]);
+    let existing = r#"<dxfs count="1"><dxf><numFmt numFmtId="166" formatCode="yyyy/m/d"/></dxf></dxfs>"#;
+    for (input, want) in [
+        (input.clone(), 164),
+        (p1::with_part(&input, "xl/styles.xml", &styles(&input).replace(r#"<dxfs count="0"/>"#, existing)), 166),
+    ] {
+        let initial = styles(&input);
+        let mut wb = Workbook::from_bytes(input).unwrap();
+        wb.add_differential_format(&DxfFormat::new().set_num_format("yyyy/m/d")).unwrap();
+        let out = styles(&wb.to_bytes().unwrap());
+        assert!(table(&out, "dxfs").contains(&format!(r#"<numFmt numFmtId="{want}" formatCode="yyyy/m/d"/>"#)), "{out}");
+        assert_eq!(table(&out, "numFmts"), table(&initial, "numFmts"));
+    }
+}
