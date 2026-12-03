@@ -58,6 +58,35 @@ fn a_save_keeps_the_echo_and_a_second_save_is_the_first_output() {
     assert!(j.dead.is_empty() && j.dead_sheets.is_empty(), "the tombstones go at the save");
 }
 
+/// The commit mark uses both records carried from earlier saves and records
+/// created by the latest save when truncation replays the kept prefix.
+#[test]
+fn truncate_to_commit_restores_saved_echo_records() {
+    let mut j = open(&oracle(), None);
+    let first_seq = put(&mut j, num("A2", 7.0));
+    j.save().unwrap();
+    let second_seq = put(&mut j, num("E9", 1.0));
+    let saved = j.save().unwrap();
+    let mark = j.current_seq();
+    assert_eq!(mark, second_seq);
+
+    let first = k(&j, "A2", Field::Content);
+    let second = k(&j, "E9", Field::Content);
+    let overwrite_first = put(&mut j, num("A2", 70.0));
+    let overwrite_second = put(&mut j, num("E9", 10.0));
+    assert_eq!(j.echo_seq(&first).unwrap(), Some(overwrite_first));
+    assert_eq!(j.echo_seq(&second).unwrap(), Some(overwrite_second));
+
+    j.truncate(mark).unwrap();
+
+    assert_eq!(j.current_seq(), mark);
+    assert_eq!(j.echo_seq(&first).unwrap(), Some(first_seq));
+    assert_eq!(j.echo_seq(&second).unwrap(), Some(second_seq));
+    assert_matches!(j.echo(&first).unwrap(), Some(Echo::Cell(CellCall::Number(v))) if *v == 7.0);
+    assert_matches!(j.echo(&second).unwrap(), Some(Echo::Cell(CellCall::Number(v))) if *v == 1.0);
+    assert!(j.save().unwrap() == saved, "saving after rollback preserves the last output");
+}
+
 #[test]
 fn mutant_fold_origins_at_compaction_is_killed() {
     let scenario = |m| {
