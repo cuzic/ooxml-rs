@@ -383,11 +383,53 @@ fn validate_labels(labels: dml::DataLabelsView<'_>, shown: &[&str]) {
 /// Validates a created chart through the allowlist's typed views: the
 /// chart/plot/type spine, every series' references and caches (missing
 /// points included), markers, labels, axes, legend and print settings.
+fn assert_chart_schema_order(node: &RawNode) {
+    // Child sequences from dml-chart.xsd. Both axis types start with EG_AxShared.
+    const AX_SHARED: &str = "axId scaling delete axPos majorGridlines minorGridlines title
+                             numFmt majorTickMark minorTickMark tickLblPos spPr txPr crossAx
+                             crosses crossesAt";
+    let (prefix, sequence) = match node.name().local() {
+        "title" => ("", "tx layout overlay spPr txPr extLst"),
+        "legend" => ("", "legendPos legendEntry layout overlay spPr txPr extLst"),
+        "catAx" => (
+            AX_SHARED,
+            "auto lblAlgn lblOffset tickLblSkip tickMarkSkip noMultiLvlLbl extLst",
+        ),
+        "valAx" => (AX_SHARED, "crossBetween majorUnit minorUnit dispUnits extLst"),
+        _ => {
+            for child in node.elements().filter(|child| child.name().ns() == CHART_NS) {
+                assert_chart_schema_order(child);
+            }
+            return;
+        }
+    };
+    let mut allowed = prefix
+        .split_whitespace()
+        .chain(sequence.split_whitespace())
+        .peekable();
+    for child in node.elements() {
+        let name = child.name().local();
+        while allowed.peek().is_some_and(|&expected| expected != name) {
+            allowed.next();
+        }
+        assert!(
+            child.name().ns() == CHART_NS && allowed.peek().is_some(),
+            "{}: {name} is out of schema order",
+            node.name().local(),
+        );
+        if name != "legendEntry" {
+            allowed.next();
+        }
+        assert_chart_schema_order(child);
+    }
+}
+
 fn validate_chart(xml: &str, ty: ChartType, exp: &Expect) {
     let doc = XmlDocument::parse(xml.as_bytes()).unwrap();
     let space = dml::ChartSpaceView(ooxml_core::Lens::root(doc.root()).unwrap());
     assert_eq!(space.editing_language().unwrap().val(), Some("en-US"));
     let chart = space.chart().unwrap();
+    assert_chart_schema_order(chart.raw());
     match exp.title {
         Some(title) => assert_eq!(title_text(&chart.title().unwrap()), title),
         None => assert!(chart.title().is_none()),
@@ -2581,6 +2623,26 @@ fn app_headings(wb: &Workbook) -> (Vec<String>, Vec<String>) {
 }
 
 #[test]
+fn refresh_refuses_a_range_too_large_to_cache_without_changes() {
+    let mut wb = data_book();
+    wb.add_chart_sheet("Plot", &chart_sheet_book(), 1).unwrap();
+    let bytes = wb.to_bytes().unwrap();
+    let chart = chart_xml(&wb, CHART).replacen(
+        "Sheet1!$B$2:$B$4</c:f>",
+        "Sheet1!$A$1:$XFD$1048576</c:f>",
+        1,
+    );
+    let input = common::p1::with_part(&bytes, CHART, &chart);
+    let mut wb = Workbook::from_bytes(input.clone()).unwrap();
+    std::assert_matches!(
+        wb.refresh_chart_caches(),
+        Err(Error::ChartNotRefreshable { part, reason })
+            if part == CHART && reason == "series range is too large to cache"
+    );
+    assert_eq!(wb.to_bytes().unwrap(), input);
+}
+
+#[test]
 fn chart_sheet_matches_rx_and_keeps_unrelated_parts() {
     let mut wb = data_book();
     let baseline = wb.to_bytes().unwrap();
@@ -2605,6 +2667,8 @@ fn chart_sheet_matches_rx_and_keeps_unrelated_parts() {
     let wb = Workbook::from_bytes(wb.to_bytes().unwrap()).unwrap();
     assert_eq!(wb.sheet_names().collect::<Vec<_>>(), ["Sheet1", "Plot"]);
     assert_new_chart_sheet(&Package::from_bytes(baseline).unwrap(), &wb);
+    let doc = XmlDocument::parse(chart_xml(&wb, CHART).as_bytes()).unwrap();
+    assert_chart_schema_order(doc.root());
     for part in [CHARTSHEET, DRAWING, CHART] {
         assert_same_structure(&chart_xml(&wb, part), &rx_part(&expected, part));
     }

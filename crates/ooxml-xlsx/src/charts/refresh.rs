@@ -21,7 +21,14 @@ impl Workbook {
     /// Refreshes existing series caches from current worksheet values.
     ///
     /// Returns the number of classic chart parts whose bytes changed.
-    /// If any chart refuses refresh, no chart is changed.
+    /// Only caches for series roles `val`, `cat`, `xVal`, `yVal`, and `tx` are
+    /// updated. Bubble sizes, error bars, cell-linked chart titles, and data
+    /// labels keep their existing caches.
+    ///
+    /// If any chart refuses refresh, no chart is changed. A whole-column or
+    /// whole-row reference in a single classic chart blocks refresh for the
+    /// entire workbook, even if the chart was created with `insert_chart`.
+    /// A range too large to cache also returns [`Error::ChartNotRefreshable`].
     pub fn refresh_chart_caches(&mut self) -> Result<usize> {
         self.check_editable()?;
         let mut parts: Vec<_> = self
@@ -169,7 +176,12 @@ impl Refresh<'_> {
             return Err(part_error(self.part, "duplicate chart cache or formula"));
         }
         let date1904 = numeric && self.wb.date1904()?;
-        let points: Vec<_> = read_range(self.wb, parsed.sheet, parsed.range)?
+        let data =
+            read_range(self.wb, parsed.sheet, parsed.range).map_err(|error| match error {
+                Error::InvalidChart { reason } => self.refuse(reason),
+                other => other,
+            })?;
+        let points: Vec<_> = data
             .iter()
             .map(|datum| {
                 if numeric {
