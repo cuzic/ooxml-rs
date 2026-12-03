@@ -38,21 +38,24 @@ Claude（または owner）が行う。main の取り込みや衝突解消は自
      `$R..$SHA` の差分だけを短く再レビューする。
 2. **main との関係を確認する**。CONFLICTING、または前回の取り込み以降に main で同じ crate や生成物が
    変わっているなら、Codex に main の取り込みを依頼する（`codex-task`）。取り込み後は手順 1 からやり直す。
-   - **例外（owner 決定 2026-12-03）**: 前回の取り込み以降に main で変わったのが、PR の crate とその依存
-     （`ooxml-core`、`ooxml-schema`、生成物）の**テストと文書だけ**（`tests/` の下のファイル、`src/**/tests/` や
-     `tests.rs` のような `#[cfg(test)]` のモジュール、`docs/`）で、PR が同じファイルに触っておらず、
-     `git merge-tree` が衝突なしなら、取り込みなしでマージしてよい。本体コード、生成物、`Cargo.toml`/`Cargo.lock`、
-     PR が触ったファイルのどれかが変わっていれば、例外にしない。確かめ方（`SHA` は手順 1、`B` は前回取り込んだ
-     main の SHA、`P` は PR の crate とその依存のディレクトリ。例: `crates/ooxml-xlsx crates/ooxml-core crates/ooxml-schema codegen`）:
+   - **例外（owner 決定 2026-12-03）**: 前回の取り込み以降に main で変わったのが**テストと文書だけ**
+     （`tests/` の下のファイル、`src/**/tests/` や `tests.rs` の `#[cfg(test)]` のモジュール、`docs/`）で、
+     PR が同じファイルに触っておらず、`git merge-tree` が衝突なしなら、取り込みなしでマージしてよい。
+     crate を問わず、本体コード、生成物、`Cargo.toml`/`Cargo.lock`、PR が触ったファイルのどれかが変わっていれば、
+     例外にしない（PR の crate に依存する crate の変更も、マージ後の main のビルドを壊しうる）。
+     パスでの判定は、`src/**/tests/` と `tests.rs` が `#[cfg(test)]` で宣言されていることを前提にする。
+     確かめ方（`SHA` は手順 1 の値。`B` は PR が最後に取り込んだ main）:
 
      ```sh
-     git diff --name-only "$B" origin/main -- $P Cargo.toml Cargo.lock \
-       | grep -vE '(^|/)tests(/|\.rs$)'                            # 空なら本体コードは変わっていない
-     comm -12 <(git diff --name-only "$B" origin/main | sort) \
-       <(git diff --name-only "$(git merge-base "$SHA" origin/main)" "$SHA" | sort)   # 空なら PR と重ならない
+     set -o pipefail; SHA=<手順 1 の SHA>; : "${SHA:?}"
+     B=$(git merge-base "$SHA" origin/main) || exit 1
+     git diff --name-only --no-renames "$B" origin/main | grep -vE '(^|/)tests(/|\.rs$)|^docs/'   # 空なら OK
+     comm -12 <(git diff --name-only --no-renames "$B" origin/main | sort) \
+       <(git diff --name-only --no-renames "$B" "$SHA" | sort)                         # 空なら PR と重ならない
      git merge-tree --write-tree "$SHA" origin/main >/dev/null && echo "衝突なし"
      ```
 
+     `git diff` が失敗したとき（`B` が取れない、fetch していない）は、出力が空でも例外にしない。
      食い違いはマージ後の main の CI で見つかる。赤になったら、原因の PR の作者に直してもらう。
 3. **CI 全緑を確かめる**。`gh pr merge` は CI が赤でも通るので、必ずこのゲートを通す。
    CI は 10 分近くかかるので、Bash ツールの `timeout` を 600000 にするか、バックグラウンドで実行して完了通知を待つ:
