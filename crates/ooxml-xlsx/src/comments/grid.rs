@@ -117,14 +117,11 @@ impl ThreadIndex {
         Ok(Self { part, cells, ids })
     }
 
-    fn matches(&self, at: CellIndex, comments: &[&RawNode], notes: &notes::Notes<'_>) -> bool {
+    fn matches(&self, at: CellIndex, comments: &[&RawNode]) -> bool {
         self.cells.contains(&at)
             || comments.iter().any(|note| {
                 note.attr(notes::UID)
                     .is_some_and(|uid| self.ids.contains(&uid.to_ascii_uppercase()))
-                    || notes
-                        .author_element(note)
-                        .is_some_and(|author| author.text().starts_with("tc={"))
             })
     }
 }
@@ -355,7 +352,15 @@ pub(crate) fn plan_note_grid(
             Axis::Column => target.col = shifted,
         }
         let threads = thread_index.as_ref().expect("thread index loaded");
-        if threads.matches(at, &comments, &notes) {
+        // For insertion, a fallback marker alone is enough to require its thread.
+        // Deletion retains the legacy matching rule based on the existing thread part.
+        let marked_fallback = inserting
+            && comments.iter().any(|note| {
+                notes
+                    .author_element(note)
+                    .is_some_and(|author| author.text().starts_with("tc={"))
+            });
+        if threads.matches(at, &comments) || marked_fallback {
             let [fallback] = comments.as_slice() else {
                 return Err(blocked(&notes_part, "ambiguous threaded comment fallback"));
             };

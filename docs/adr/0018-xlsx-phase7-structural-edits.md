@@ -1971,3 +1971,6 @@ preserved. These changes enter one grid edit plan. This follows
 
 Affected threaded-comment deletions, box-only edits, and ambiguous ownership
 or compatibility wrappers continue to refuse.
+
+On insertion a fallback marker without a corresponding thread refuses.
+The marker alone does not change the pre-existing legacy deletion behavior.

@@ -625,3 +625,25 @@ fn ambiguous_thread_part_ownership_or_compatibility_markup_refuses_atomically() 
         Err(Error::StructureBlocked { part, place }) if part == THREADS && place == "wrapped threaded comment");
     assert_eq!(wb.to_bytes().unwrap(), input);
 }
+
+#[test]
+fn orphan_fallback_marker_refuses_insertion_but_keeps_legacy_deletion_behavior() {
+    let notes = comments("C3", false).replace("<author>A", &format!("<author>tc={ROOT_ID}"));
+    let input = book(&notes, &shape(2, 2, ANCHOR, "Note", 1025), false);
+    let mut wb = Workbook::from_bytes(input.clone()).unwrap();
+    std::assert_matches!(wb.worksheet_mut("Data").unwrap().insert_rows(0, 1),
+        Err(Error::StructureBlocked { part, place })
+            if part == NOTES && place == "threaded comment fallback has no thread");
+    assert_eq!(wb.to_bytes().unwrap(), input);
+
+    // The note and both corners survive deletion before them.
+    wb.worksheet_mut("Data").unwrap().delete_rows(0, 1).unwrap();
+    let after = wb.to_bytes().unwrap();
+    assert_eq!(text(&after, NOTES), notes.replace("ref='C3'", "ref='C2'"));
+    assert_eq!(
+        text(&after, VML),
+        text(&input, VML)
+            .replace(ANCHOR, " 1, 21, 0, 31,\r\n    5, 22, 4, 32 ")
+            .replace("<x:Row> 2 ", "<x:Row> 1 ")
+    );
+}
