@@ -400,7 +400,7 @@ impl Journal {
     /// replay). A panic leaves the stale mark, and the next call rebuilds.
     pub(crate) fn save(&mut self) -> std::result::Result<Vec<u8>, JournalError> {
         if self.broken {
-            return Err(JournalError::Broken);
+            return Err(JournalError::Broken { at: self.commit_mark });
         }
         self.settle()?;
         self.generation += 1;

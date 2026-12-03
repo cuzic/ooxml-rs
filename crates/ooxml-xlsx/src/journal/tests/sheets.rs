@@ -18,11 +18,11 @@ fn sheet_op(sheet: usize, call: SheetCall) -> OpInput {
     OpInput { sheet, kind: OpKind::Sheet(call) }
 }
 
-fn add(name: &str, position: usize) -> OpInput {
+pub(super) fn add(name: &str, position: usize) -> OpInput {
     sheet_op(0, SheetCall::Add { name: name.into(), position, id: None })
 }
 
-fn del(name: &str) -> OpInput {
+pub(super) fn del(name: &str) -> OpInput {
     sheet_op(0, SheetCall::Delete { name: name.into(), mode: DeleteMode::Lenient })
 }
 
@@ -30,18 +30,18 @@ fn del_strict(name: &str) -> OpInput {
     sheet_op(0, SheetCall::Delete { name: name.into(), mode: DeleteMode::Strict })
 }
 
-fn ren(name: &str, new_name: &str) -> OpInput {
+pub(super) fn ren(name: &str, new_name: &str) -> OpInput {
     sheet_op(0, SheetCall::Rename { name: name.into(), new_name: new_name.into() })
 }
 
-fn mv(from: usize, to: usize) -> OpInput {
+pub(super) fn mv(from: usize, to: usize) -> OpInput {
     sheet_op(from, SheetCall::Move { to })
 }
 
 /// `Sa` (A1 `SUM(Sb:Sd!A1)`, A2 `Sb!A1+1`, A3 5, A6 `MATCH(7,Sb!A:A,0)`, all
 /// with a cache) over `Sb`, `Sc`, `Sd` (`A1` = 1, 2, 3; `Sb!A3` = 7); a
 /// calcChain lists the three formulas.
-fn book() -> Vec<u8> {
+pub(super) fn book() -> Vec<u8> {
     let a = r#"<dimension ref="A1:A6"/><sheetData><row r="1"><c r="A1"><f>SUM(Sb:Sd!A1)</f><v>6</v></c></row><row r="2"><c r="A2"><f>Sb!A1+1</f><v>2</v></c></row><row r="3"><c r="A3"><v>5</v></c></row><row r="6"><c r="A6"><f>MATCH(7,Sb!A:A,0)</f><v>3</v></c></row></sheetData>"#;
     let b = r#"<dimension ref="A1:A3"/><sheetData><row r="1"><c r="A1"><v>1</v></c></row><row r="3"><c r="A3"><v>7</v></c></row></sheetData>"#;
     let c = r#"<dimension ref="A1"/><sheetData><row r="1"><c r="A1"><v>2</v></c></row></sheetData>"#;

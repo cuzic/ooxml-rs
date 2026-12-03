@@ -103,7 +103,7 @@ impl Journal {
         let enter = true;
         if enter {
             if self.broken {
-                return Err(JournalError::Broken);
+                return Err(JournalError::Broken { at: self.commit_mark });
             }
             self.settle()?;
         }
