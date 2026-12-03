@@ -640,3 +640,23 @@ fn dangling_and_external_header_references_do_not_expose_stories() {
         assert_eq!(doc.to_bytes().unwrap(), input);
     }
 }
+
+#[test]
+fn equivalent_footnotes_relationship_does_not_expose_a_story() {
+    let input = package(
+        &document_xml("<w:p/>"),
+        &[(
+            "footnotes",
+            "footnotes/é.xml",
+            &story_xml("footnotes", r#"<w:footnote w:id="1"><w:p/></w:footnote>"#),
+        )],
+    );
+    let exact = Document::from_bytes(input.clone()).unwrap();
+    assert!(exact.stories().any(|story| story.id().kind() == StoryKind::Footnotes));
+
+    let rels = String::from_utf8(part(&input, DOCUMENT_RELS)).unwrap();
+    let input = with_part(&input, DOCUMENT_RELS, rels.replace("é.xml", "%C3%A9.xml").as_bytes());
+    let escaped = Document::from_bytes(input.clone()).unwrap();
+    assert!(escaped.stories().all(|story| story.id().kind() != StoryKind::Footnotes));
+    assert_eq!(escaped.to_bytes().unwrap(), input);
+}
