@@ -2,19 +2,17 @@
 
 use std::collections::{BTreeMap, BTreeSet, HashSet};
 
+use ooxml_core::Package;
 use ooxml_core::opc::TargetMode;
-use ooxml_core::{Package, QName, RawNode, XmlDocument};
 
 use crate::error::{Error, Result};
-use crate::locations::CHART_NS;
+use crate::locations::PartKind;
 
 use super::super::R_NS;
 
 const MS_CHART_RELS: &str = "http://schemas.microsoft.com/office/2011/relationships/";
 const THREADED_COMMENT: &str =
     "http://schemas.microsoft.com/office/2017/10/relationships/threadedComment";
-const MC_NS: &str = "http://schemas.openxmlformats.org/markup-compatibility/2006";
-const SHEET_NS: &str = "http://schemas.openxmlformats.org/spreadsheetml/2006/main";
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(super) enum Kind {
@@ -37,11 +35,32 @@ pub(super) enum Kind {
 enum CopyTarget {
     Clone(Kind),
     Shared,
-    External,
+    Kept,
 }
 
-fn copy_target(from: Kind, rel_type: &str, target_mode: TargetMode) -> Option<CopyTarget> {
-    use CopyTarget::{Clone, External, Shared};
+impl Kind {
+    pub(super) fn locations(self) -> PartKind {
+        match self {
+            Self::Worksheet => PartKind::Worksheet,
+            Self::Table => PartKind::Table,
+            Self::Chart => PartKind::Chart,
+            Self::Drawing => PartKind::Drawing,
+            Self::ChartDrawing => PartKind::ChartShapes,
+            Self::Vml => PartKind::Vml,
+            Self::Thread => PartKind::ThreadedComments,
+            Self::Comments => PartKind::Comments,
+            _ => PartKind::Other,
+        }
+    }
+}
+
+fn copy_target(
+    from: Kind,
+    rel_type: &str,
+    target_mode: TargetMode,
+    target: &str,
+) -> Option<CopyTarget> {
+    use CopyTarget::{Clone, Kept, Shared};
 
     if rel_type == THREADED_COMMENT
         && from == Kind::Worksheet
@@ -52,11 +71,14 @@ fn copy_target(from: Kind, rel_type: &str, target_mode: TargetMode) -> Option<Co
     let standard = rel_type
         .strip_prefix(R_NS)
         .and_then(|suffix| suffix.strip_prefix('/'));
+    if matches!(from, Kind::Worksheet | Kind::Drawing)
+        && standard == Some("hyperlink")
+        && (target_mode == TargetMode::External || target.trim_start().starts_with('#'))
+    {
+        return Some(Kept);
+    }
     if target_mode == TargetMode::External {
-        return match (from, standard) {
-            (Kind::Worksheet | Kind::Drawing, Some("hyperlink")) => Some(External),
-            _ => None,
-        };
+        return None;
     }
     if from == Kind::Chart {
         match rel_type.strip_prefix(MS_CHART_RELS) {
@@ -87,50 +109,6 @@ fn blocked(part: &str, reason: &str) -> Error {
     }
 }
 
-fn has_element(node: &RawNode, q: QName) -> bool {
-    node.is(q) || node.elements().any(|child| has_element(child, q))
-}
-
-fn validate_content(pkg: &Package, part: &str, kind: Kind) -> Result<()> {
-    let read = || -> Result<XmlDocument> {
-        Ok(XmlDocument::parse_with(
-            &pkg.read_part(part)?,
-            &pkg.parse_options(),
-        )?)
-    };
-    match kind {
-        Kind::Worksheet => {
-            let doc = read()?;
-            let root = doc.root();
-            for child in root.elements() {
-                for q in [
-                    QName::new(MC_NS, "AlternateContent"),
-                    QName::new(SHEET_NS, "scenarios"),
-                    QName::new(SHEET_NS, "dataConsolidate"),
-                    QName::new(SHEET_NS, "webPublishItems"),
-                ] {
-                    if child.is(q) {
-                        return Err(Error::StructureBlocked {
-                            part: part.to_owned(),
-                            place: q.local.to_owned(),
-                        });
-                    }
-                }
-            }
-        }
-        Kind::Chart => {
-            if has_element(read()?.root(), QName::new(CHART_NS, "externalData")) {
-                return Err(blocked(part, "chart refers to an embedded workbook"));
-            }
-        }
-        Kind::Vml => {
-            read()?;
-        }
-        _ => {}
-    }
-    Ok(())
-}
-
 /// Finds the parts to clone, once per canonical OPC name. Shared media and
 /// external hyperlinks are validated but do not become nodes in this graph.
 pub(super) fn collect(pkg: &Package, source: &str) -> Result<BTreeMap<String, Kind>> {
@@ -143,18 +121,17 @@ pub(super) fn collect(pkg: &Package, source: &str) -> Result<BTreeMap<String, Ki
     let mut unsupported = BTreeSet::new();
     let mut shared = HashSet::new();
     while let Some((part, kind)) = pending.pop() {
-        validate_content(pkg, &part, kind)?;
         let rels = pkg.relationships(&part)?;
         let mut ids = HashSet::new();
         for rel in rels.iter() {
             if rel.id.trim().is_empty() || !ids.insert(rel.id.trim()) {
                 return Err(blocked(&part, "empty or duplicate relationship id"));
             }
-            let Some(edge) = copy_target(kind, &rel.rel_type, rel.target_mode) else {
+            let Some(edge) = copy_target(kind, &rel.rel_type, rel.target_mode, &rel.target) else {
                 unsupported.insert(rel.rel_type.clone());
                 continue;
             };
-            if edge == CopyTarget::External {
+            if edge == CopyTarget::Kept {
                 continue;
             }
             let Some(target) = rels.resolve(rel).and_then(|p| pkg.part_name(&p)) else {

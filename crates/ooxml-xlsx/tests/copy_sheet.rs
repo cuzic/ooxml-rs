@@ -38,7 +38,7 @@ fn cache_book(initial_count: &str) -> Vec<u8> {
         "<c r=\"B1\" t=\"s\"><f>SHEETS()</f><v>0</v></c>",
         "<c r=\"C1\"><f>Data!A1</f><v>5</v></c>",
         "<c r=\"D1\"><f>A1</f><v>5</v></c>",
-        "<c r=\"E1\"><f>Local</f><v>5</v></c></row>",
+        "<c r=\"E1\"><f>Local</f><v>5</v></c><c r=\"F1\"><f>ROW()</f><v>1</v></c></row>",
     );
     let names = concat!(
         "<definedName name='Local' localSheetId='0' comment='preserve me'>Data!$A$1</definedName>",
@@ -111,12 +111,20 @@ fn copy_retains_source_scope_and_invalidates_copy_dependencies() {
         let target_text = common::text(&output, &target);
         assert!(!target_text.contains("tabSelected") && !target_text.contains("codeName"));
         assert!(target_text.contains("<f>Data!A1</f><v>5</v>"));
-        for formula in ["SHEETS()", "A1", "Local"] {
+        for formula in ["SHEETS()", "A1", "Local", "ROW()"] {
             assert!(
                 target_text.contains(&format!("<f>{formula}</f></c>")),
                 "{target_text}"
             );
         }
+        let read_back = common::calamine_cells(&output);
+        assert_eq!(
+            read_back["Copy Here"][&(0, 0)],
+            calamine::Data::String("seed".into())
+        );
+        assert_eq!(read_back["Copy Here"][&(0, 2)], calamine::Data::Float(5.0));
+        assert!(!read_back["Copy Here"].contains_key(&(0, 3)));
+        assert!(!read_back["Data"].contains_key(&(0, 1)));
         let mut reopened = Workbook::from_bytes(output).unwrap();
         let copy = reopened.worksheet_ref(SheetRef::Index(0)).unwrap();
         assert_eq!(
@@ -300,10 +308,10 @@ fn copied_drawing_has_its_own_chart_and_shares_media() {
 #[test]
 fn copied_table_identity_and_references_follow_the_new_name() {
     const TABLE: &str = "xl/tables/table1.xml";
-    let cells = "<row r='2'><c r='B2'><f>SUM(Sales[Quantity])</f><v>4</v></c></row>";
+    let cells = "<row r='2'><c r='B2'><f>SUM(Sales[Quantity])</f><v>4</v></c><c r='C2'><f>ROWS(Sales)</f><v>2</v></c></row>";
     let input = common::p1::book(
         &[("Data", cells)],
-        r#"<definedName name="Sales2">Data!$A$1</definedName>"#,
+        r#"<definedName name="Sales2">Data!$A$1</definedName><definedName name="RowsLocal" localSheetId="0">ROWS(Sales)</definedName>"#,
         "",
     );
     let mut pkg = Package::from_bytes(input).unwrap();
@@ -326,6 +334,7 @@ fn copied_table_identity_and_references_follow_the_new_name() {
             "<tableParts count='1' xmlns:r='{R}'><tablePart r:id='{id}'/></tableParts></worksheet>"
         ),
     );
+    let new_source = new_source.replace("<tableParts", "<conditionalFormatting sqref='B2'><cfRule type='expression' priority='1'><formula>ROWS(Sales)&gt;0</formula></cfRule></conditionalFormatting><dataValidations count='1'><dataValidation type='whole' sqref='D2'><formula1>ROWS(Sales)</formula1></dataValidation></dataValidations><tableParts");
     pkg.set_part(SHEET, new_source.into_bytes()).unwrap();
     let before = pkg.to_bytes().unwrap();
     let mut wb = Workbook::from_bytes(before).unwrap();
@@ -348,6 +357,12 @@ fn copied_table_identity_and_references_follow_the_new_name() {
         let sheet = reopened.worksheet_ref(SheetRef::Name(label)).unwrap();
         let cell = sheet.cell(1, 1).unwrap().unwrap();
         assert_eq!(cell.formula().unwrap(), format!("SUM({name}[Quantity])"));
+        let bare = sheet.cell(1, 2).unwrap().unwrap();
+        assert_eq!(bare.formula().unwrap(), format!("ROWS({name})"));
+        let xml = common::text(&out, sheet.part_name());
+        assert!(xml.contains(&format!("<formula>ROWS({name})&gt;0</formula>")));
+        assert!(xml.contains(&format!("<formula1>ROWS({name})</formula1>")));
+        assert!(common::text(&out, BOOK).contains(&format!(">ROWS({name})</definedName>")));
         assert_eq!(cell.value().unwrap(), CellValue::Empty);
     }
 }
@@ -392,9 +407,32 @@ fn copy_sheet_corpus() {
         })
         .collect();
     files.sort();
+    let workers = std::thread::available_parallelism()
+        .map_or(1, usize::from)
+        .min(4);
+    let chunk_size = files.len().div_ceil(workers).max(1);
+    let results = std::thread::scope(|scope| {
+        let tasks: Vec<_> = files
+            .chunks(chunk_size)
+            .map(|chunk| scope.spawn(|| copy_corpus_chunk(chunk)))
+            .collect();
+        let mut results = BTreeMap::new();
+        for task in tasks {
+            for (status, count) in task.join().unwrap() {
+                *results.entry(status).or_insert(0) += count;
+            }
+        }
+        results
+    });
+    eprintln!("worksheet copy corpus: {results:?}");
+    assert!(results.get("accepted").copied().unwrap_or_default() > 0);
+}
+
+fn copy_corpus_chunk(files: &[std::path::PathBuf]) -> std::collections::BTreeMap<String, usize> {
+    use std::collections::BTreeMap;
     let mut results = BTreeMap::new();
     for path in files {
-        let input = std::fs::read(&path).unwrap();
+        let input = std::fs::read(path).unwrap();
         let Ok(mut book) = Workbook::from_bytes(input.clone()) else {
             *results.entry("open refusal".to_owned()).or_insert(0) += 1;
             continue;
@@ -441,8 +479,7 @@ fn copy_sheet_corpus() {
             *results.entry(result).or_insert(0) += 1;
         }
     }
-    eprintln!("worksheet copy corpus: {results:?}");
-    assert!(results.get("accepted").copied().unwrap_or_default() > 0);
+    results
 }
 
 #[test]
@@ -512,6 +549,15 @@ fn copy_preserves_people_and_rekeys_threads_and_vml() {
         .next()
         .unwrap();
     assert_eq!(note.attr(QName::new(XR, "uid")), Some(root_id));
+    let author = notes
+        .root()
+        .elements()
+        .find(|n| n.name().local() == "authors")
+        .unwrap()
+        .elements()
+        .next()
+        .unwrap();
+    assert_eq!(author.text(), format!("tc={root_id}"));
 
     let source_vml_text = String::from_utf8_lossy(&originals[2]);
     assert!(source_vml_text.contains("_x0000_s1025"));
@@ -524,4 +570,313 @@ fn copy_preserves_people_and_rekeys_threads_and_vml() {
     {
         assert_eq!(wb.package().read_part(part).unwrap(), bytes);
     }
+}
+
+fn mapped_table_book(kind: &str, map_id: u32) -> Vec<u8> {
+    const TABLE: &str = "xl/tables/table1.xml";
+    const MAPS: &str = "xl/xmlMaps.xml";
+    let input = common::p1::book(&[("Data", "")], "", "");
+    let mut pkg = Package::from_bytes(input).unwrap();
+    let ns = common::p1::SML;
+    let table = format!(
+        "<table xmlns='{ns}' id='1' name='Mapped' displayName='Mapped' ref='A1:A2' tableType='{kind}'><tableColumns count='1'><tableColumn id='1' name='Value'><xmlColumnPr mapId='{map_id}' xpath='/Data/Value' xmlDataType='string'/></tableColumn></tableColumns></table>"
+    );
+    let table_id = add_part(
+        &mut pkg,
+        SHEET,
+        "table",
+        TABLE,
+        "application/vnd.openxmlformats-officedocument.spreadsheetml.table+xml",
+        table.as_bytes(),
+    );
+    let mapping = format!(
+        "<MapInfo xmlns='{ns}' SelectionNamespaces=''><Map ID='4' Name='DataMap' RootElement='Data' SchemaID='s1'/></MapInfo>"
+    );
+    add_part(
+        &mut pkg,
+        BOOK,
+        "xmlMaps",
+        MAPS,
+        "application/xml",
+        mapping.as_bytes(),
+    );
+    let source = String::from_utf8(pkg.read_part(SHEET).unwrap()).unwrap();
+    let with_table = source.replace("</worksheet>", &format!("<tableParts count='1' xmlns:r='{R}'><tablePart r:id='{table_id}'/></tableParts></worksheet>"));
+    pkg.set_part(SHEET, with_table.into_bytes()).unwrap();
+    pkg.to_bytes().unwrap()
+}
+
+#[test]
+fn copy_resolves_mapped_tables_without_editing_workbook_maps() {
+    let input = mapped_table_book("xml", 4);
+    let mut wb = Workbook::from_bytes(input.clone()).unwrap();
+    wb.copy_sheet(SheetRef::Index(0), "Copy", 1).unwrap();
+    let output = wb.to_bytes().unwrap();
+    assert_eq!(
+        common::part(&output, "xl/xmlMaps.xml"),
+        common::part(&input, "xl/xmlMaps.xml")
+    );
+    assert_eq!(
+        common::part(&output, "xl/tables/table1.xml"),
+        common::part(&input, "xl/tables/table1.xml")
+    );
+    let table = common::text(&output, "xl/tables/table2.xml");
+    assert!(table.contains("id='2' name='Mapped2' displayName='Mapped2'"));
+    assert!(table.contains("mapId='4' xpath='/Data/Value' xmlDataType='string'"));
+    let mut reopened = Workbook::from_bytes(output).unwrap();
+    assert_eq!(
+        reopened.worksheet_ref(SheetRef::Index(1)).unwrap().name(),
+        "Copy"
+    );
+}
+
+#[test]
+fn unresolvable_mapping_and_query_table_refusals_are_byte_identical() {
+    for (kind, map) in [("xml", 5), ("queryTable", 4)] {
+        let input = mapped_table_book(kind, map);
+        let mut wb = Workbook::from_bytes(input.clone()).unwrap();
+        std::assert_matches!(
+            wb.copy_sheet(SheetRef::Index(0), "Copy", 1),
+            Err(Error::PartNotEditable { .. })
+        );
+        assert_eq!(wb.to_bytes().unwrap(), input);
+    }
+}
+
+fn replace_part(input: &[u8], part: &str, old: &str, new: &str) -> Vec<u8> {
+    common::rebuild(input, &[(part, common::patched(input, part, old, new))])
+}
+
+fn copy_must_refuse(input: Vec<u8>, expected: &str) {
+    let mut wb = Workbook::from_bytes(input.clone()).unwrap();
+    let error = wb
+        .copy_sheet(SheetRef::Name("Data"), "Copy", 1)
+        .unwrap_err();
+    assert_eq!(error.kind(), expected, "{error}");
+    assert_eq!(wb.to_bytes().unwrap(), input, "{error}");
+}
+
+#[test]
+fn copy_registry_refusals_leave_every_byte() {
+    const MC: &str = "http://schemas.openxmlformats.org/markup-compatibility/2006";
+    const X15: &str = "http://schemas.microsoft.com/office/spreadsheetml/2010/11/main";
+    let baseline = common::p1::book(&[("Data", "")], "", "");
+    for element in [
+        "<scenarios/>",
+        "<dataConsolidate/>",
+        "<webPublishItems/>",
+        "<controls/>",
+        "<oleObjects/>",
+        &format!("<m:AlternateContent xmlns:m='{MC}'/>"),
+        &format!(
+            "<extLst><ext uri='{{F7C9EE02-42E1-4005-9D12-6889AFFD525C}}'><x:webExtensions xmlns:x='{X15}'/></ext></extLst>"
+        ),
+    ] {
+        let input = replace_part(
+            &baseline,
+            SHEET,
+            "</worksheet>",
+            &format!("{element}</worksheet>"),
+        );
+        copy_must_refuse(input, "StructureBlocked");
+    }
+    for data in [
+        format!("<m:AlternateContent xmlns:m='{MC}'/>"),
+        format!("<row r='1'><m:AlternateContent xmlns:m='{MC}'/></row>"),
+        format!("<row r='1'><c r='A1'><m:AlternateContent xmlns:m='{MC}'/></c></row>"),
+    ] {
+        let input = common::p1::book(&[("Data", &data)], "", "");
+        copy_must_refuse(input, "StructureBlocked");
+    }
+    let web =
+        "<webPublishObjects><webPublishObject id='1' sourceObject='Data!A1'/></webPublishObjects>";
+    let input = common::p1::book(&[("Data", "")], "", web);
+    copy_must_refuse(input, "StructureBlocked");
+
+    let mut pkg = Package::from_bytes(baseline.clone()).unwrap();
+    let mut plan = RegistryPlan::new(&pkg);
+    plan.add_part(
+        &pkg,
+        PartNameRequest::Exact("xl/activeX/activeX1.bin".into()),
+        "application/vnd.ms-office.activeX",
+        b"opaque".as_slice(),
+    )
+    .unwrap();
+    pkg.apply(plan).unwrap();
+    copy_must_refuse(pkg.to_bytes().unwrap(), "BinaryReferencesPossible");
+
+    let mut pkg = Package::from_bytes(baseline).unwrap();
+    let ns = common::p1::SML;
+    let volatile = format!(
+        "<volTypes xmlns='{ns}'><volType type='realTimeData'><main first='topic'><tp><v>0</v><tr r='A1' s='1'/></tp></main></volType></volTypes>"
+    );
+    add_part(
+        &mut pkg,
+        BOOK,
+        "volatileDependencies",
+        "xl/volatileDependencies.xml",
+        "application/vnd.openxmlformats-officedocument.spreadsheetml.volatileDependencies+xml",
+        volatile.as_bytes(),
+    );
+    copy_must_refuse(pkg.to_bytes().unwrap(), "StructureBlocked");
+}
+
+#[test]
+fn copy_refuses_unregistered_reference_paths_under_extensions() {
+    let base = common::p1::book(&[("Data", "")], "", "");
+    for (uri, element) in [
+        (
+            "unknown",
+            "<xm:f xmlns:xm='http://schemas.microsoft.com/office/excel/2006/main'>Data!$A$1</xm:f>",
+        ),
+        ("unknown", "<foo ref='A1:B2'/>"),
+        (
+            "{05C60535-1F16-4fd2-B633-F4F36F0B64E0}",
+            "<foo><xm:f xmlns:xm='http://schemas.microsoft.com/office/excel/2006/main'>A1</xm:f></foo>",
+        ),
+    ] {
+        let extension = format!("<extLst><ext uri='{uri}'>{element}</ext></extLst>");
+        let input = replace_part(
+            &base,
+            SHEET,
+            "</worksheet>",
+            &format!("{extension}</worksheet>"),
+        );
+        copy_must_refuse(input, "UnrewritableReference");
+    }
+    let input = replace_part(
+        &base,
+        SHEET,
+        "</worksheet>",
+        "<extLst><ext uri='unknown'><foo>uninterpreted</foo></ext></extLst></worksheet>",
+    );
+    let original = common::part(&input, SHEET);
+    let mut wb = Workbook::from_bytes(input).unwrap();
+    wb.copy_sheet(SheetRef::Name("Data"), "Copy", 1).unwrap();
+    assert_eq!(
+        wb.package().read_part("xl/worksheets/sheet2.xml").unwrap(),
+        original
+    );
+}
+
+#[test]
+fn copy_refuses_vml_control_formula_and_malformed_vml() {
+    let baseline = common::p1::book(&[("Data", "")], "", "");
+    for vml in [
+        "<xml xmlns:x='urn:schemas-microsoft-com:office:excel'><x:ClientData><x:FmlaLink>Data!A1</x:FmlaLink></x:ClientData></xml>",
+        "<xml><br></xml>",
+    ] {
+        let mut pkg = Package::from_bytes(baseline.clone()).unwrap();
+        add_part(
+            &mut pkg,
+            SHEET,
+            "vmlDrawing",
+            "xl/drawings/vmlDrawing1.vml",
+            "application/vnd.openxmlformats-officedocument.vmlDrawing",
+            vml.as_bytes(),
+        );
+        let error = if vml.contains("FmlaLink") {
+            "StructureBlocked"
+        } else {
+            "PartNotEditable"
+        };
+        copy_must_refuse(pkg.to_bytes().unwrap(), error);
+    }
+}
+
+#[test]
+fn copy_preserves_internal_relationship_hyperlink() {
+    let base = common::p1::book(&[("Data", "")], "", "");
+    let mut pkg = Package::from_bytes(base).unwrap();
+    let id = pkg
+        .add_relationship(
+            Some(SHEET),
+            &format!("{R}/hyperlink"),
+            Target::External("#Data!A1".into()),
+        )
+        .unwrap();
+    let related = "xl/worksheets/_rels/sheet1.xml.rels";
+    let before = String::from_utf8(pkg.read_part(related).unwrap()).unwrap();
+    let internal = before.replace(r#" TargetMode="External""#, "");
+    assert_ne!(before, internal);
+    pkg.set_part(related, internal.as_bytes()).unwrap();
+    let xml = String::from_utf8(pkg.read_part(SHEET).unwrap()).unwrap().replace(
+        "</worksheet>",
+        &format!("<hyperlinks xmlns:r='{R}'><hyperlink ref='A1' r:id='{id}' location='Data!A1'/></hyperlinks></worksheet>"),
+    );
+    pkg.set_part(SHEET, xml.as_bytes()).unwrap();
+
+    let mut wb = Workbook::from_bytes(pkg.to_bytes().unwrap()).unwrap();
+    wb.copy_sheet(SheetRef::Name("Data"), "Copy", 1).unwrap();
+    let part = wb
+        .worksheet_ref(SheetRef::Name("Copy"))
+        .unwrap()
+        .part_name()
+        .to_owned();
+    let rels = wb.package().relationships(&part).unwrap();
+    let hyperlink = rels.by_id(&id).unwrap();
+    assert_eq!(hyperlink.target, "#Data!A1");
+    assert_eq!(hyperlink.target_mode, ooxml_core::opc::TargetMode::Internal);
+    assert_eq!(wb.package().read_part(&part).unwrap(), xml.as_bytes());
+}
+
+#[test]
+fn copy_retargets_sparklines_and_leaves_values_and_source_unchanged() {
+    const XM: &str = "http://schemas.microsoft.com/office/excel/2006/main";
+    const X14: &str = "http://schemas.microsoft.com/office/spreadsheetml/2009/9/main";
+    let input = common::p1::book(&[("Data", "")], "", "");
+    let worksheet = format!(
+        "<extLst><ext uri='{{05C60535-1F16-4fd2-B633-F4F36F0B64E0}}'><x14:sparklineGroups xmlns:x14='{X14}' xmlns:xm='{XM}'><x14:sparklineGroup><x14:sparklines><x14:sparkline><xm:f>Data!A1:A2</xm:f><xm:sqref>B1</xm:sqref></x14:sparkline></x14:sparklines></x14:sparklineGroup></x14:sparklineGroups></ext></extLst></worksheet>",
+    );
+    let input = replace_part(&input, SHEET, "</worksheet>", &worksheet);
+    let original = common::part(&input, SHEET);
+    let mut wb = Workbook::from_bytes(input).unwrap();
+    let report = wb
+        .copy_sheet(SheetRef::Name("Data"), "New Data", 1)
+        .unwrap();
+    assert_eq!(report.rewritten.len(), 1);
+    assert_eq!(report.rewritten[0].after, "'New Data'!A1:A2");
+    assert_eq!(wb.package().read_part(SHEET).unwrap(), original);
+    let part = wb
+        .worksheet_ref(SheetRef::Name("New Data"))
+        .unwrap()
+        .part_name()
+        .to_owned();
+    let expected = String::from_utf8(original)
+        .unwrap()
+        .replace("Data!A1:A2", "'New Data'!A1:A2");
+    assert_eq!(
+        wb.package().read_part(&part).unwrap(),
+        expected.into_bytes()
+    );
+}
+
+#[test]
+fn copy_preserves_active_sheet_and_updates_app_titles() {
+    use ooxml_xlsx::SheetState;
+    let mut wb = Workbook::new().unwrap();
+    wb.add_sheet("Hidden", 1).unwrap();
+    wb.set_sheet_state("Hidden", SheetState::Hidden).unwrap();
+    wb.copy_sheet(SheetRef::Name("Hidden"), "Copy", 0).unwrap();
+    assert_eq!(wb.sheet_state("Copy").unwrap(), SheetState::Visible);
+    assert_eq!(wb.sheet_state("Hidden").unwrap(), SheetState::Hidden);
+    let output = wb.to_bytes().unwrap();
+    let workbook = common::text(&output, BOOK);
+    assert!(workbook.contains("activeTab=\"1\""), "{workbook}");
+    let props = common::text(&output, "docProps/app.xml");
+    let copy = props.find(">Copy<").unwrap();
+    let original = props.find(">Sheet1<").unwrap();
+    assert!(copy < original);
+}
+
+#[test]
+fn copying_between_3d_endpoints_preserves_formula_text_and_strips_cache() {
+    let formula = "<row r='1'><c r='A1'><f>SUM(Data:End!A1)</f><v>9</v></c></row>";
+    let input = common::p1::book(&[("Data", ""), ("End", ""), ("Other", formula)], "", "");
+    let mut wb = Workbook::from_bytes(input).unwrap();
+    wb.copy_sheet(SheetRef::Name("Data"), "Inside", 1).unwrap();
+    let outer = wb.worksheet_ref(SheetRef::Name("Other")).unwrap();
+    let value = outer.cell(0, 0).unwrap().unwrap();
+    assert_eq!(value.formula().as_deref(), Some("SUM(Data:End!A1)"));
+    assert_eq!(value.value().unwrap(), CellValue::Empty);
 }

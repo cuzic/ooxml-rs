@@ -1945,3 +1945,8 @@ count reflects the net addition of copied references minus the cache
 references stripped from the old and new sheet set. A zero net change
 preserves the part exactly. An absent count remains absent, and when count is
 updated the other attributes and string entries keep their spelling.
+
+A mapped XML table can be cloned within the same workbook when its column map
+IDs resolve uniquely in the workbook XML map part. The cloned table gets a new
+table ID and name. It retains its column map IDs, and the workbook map part
+keeps its bytes. A missing or ambiguous map and query tables refuse before apply.

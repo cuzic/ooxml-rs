@@ -16,6 +16,11 @@ use super::references::{Patches, TableCopy};
 
 const XR: &str = "http://schemas.microsoft.com/office/spreadsheetml/2014/revision";
 const VML: &str = "urn:schemas-microsoft-com:vml";
+const REL_XML_MAPS: &str =
+    "http://schemas.openxmlformats.org/officeDocument/2006/relationships/xmlMaps";
+const MAP_INFO: QName = QName::new(crate::SML_NS, "MapInfo");
+const MAP: QName = QName::new(crate::SML_NS, "Map");
+const XML_COLUMN: QName = QName::new(crate::SML_NS, "xmlColumnPr");
 
 const fn attr(local: &'static str) -> QName {
     QName::new("", local)
@@ -34,6 +39,7 @@ impl Identities {
         if parts.values().any(|kind| *kind == Kind::Table) {
             wb.load_table_names()?;
             let mut id = wb.table_high_water;
+            let mut map_ids = None;
             let mut used: HashSet<_> = wb
                 .table_names
                 .as_ref()
@@ -43,10 +49,20 @@ impl Identities {
                 .cloned()
                 .collect();
             for (part, _) in parts.iter().filter(|(_, kind)| **kind == Kind::Table) {
-                let doc = wb.pkg.xml_part(part)?;
+                let bytes = wb.pkg.read_part(part)?;
+                let doc = XmlDocument::parse_with(&bytes, &wb.pkg.parse_options())?;
                 let table = doc.lens::<sml::Table>()?;
-                if !crate::tables::worksheet_table(&table) {
-                    return Err(part_error(part, "table is not a worksheet table"));
+                match table.raw().attr(attr("tableType")).map(str::trim) {
+                    None | Some("worksheet") => {}
+                    Some("xml") => {
+                        if map_ids.is_none() {
+                            map_ids = Some(workbook_xml_maps(wb)?);
+                        }
+                        validate_table_maps(table.raw(), part, map_ids.as_ref().expect("loaded"))?;
+                    }
+                    Some(kind) => {
+                        return Err(part_error(part, format!("cannot copy table type {kind}")));
+                    }
                 }
                 let old = table
                     .raw()
@@ -190,6 +206,14 @@ impl Identities {
                     }
                 }
             }
+            if node.is(sml::Author::QNAME) {
+                let author = node.text();
+                if let Some(old) = author.strip_prefix("tc=")
+                    && let Some(new) = self.thread_ids.get(&old.to_ascii_uppercase())
+                {
+                    patches.value(doc, node, None, &format!("tc={new}"), part)?;
+                }
+            }
             if node.is(sml::Comment::QNAME) {
                 for uid in node
                     .attrs()
@@ -217,10 +241,8 @@ impl Identities {
         let mut count = 0;
         let mut idmap = None;
         for node in walk(doc.root()) {
-            if node.is(QName::new(OFFICE, "idmap")) {
-                if idmap.replace(node).is_some() {
-                    return Err(part_error(part, "multiple VML id maps"));
-                }
+            if node.is(QName::new(OFFICE, "idmap")) && idmap.replace(node).is_some() {
+                return Err(part_error(part, "multiple VML id maps"));
             }
             if node.name().ns() != VML {
                 continue;
@@ -265,6 +287,55 @@ impl Identities {
     pub(super) fn vml_block(&self) -> Option<u32> {
         self.vml_block
     }
+}
+
+fn workbook_xml_maps(wb: &Workbook) -> Result<HashSet<u32>> {
+    let rels = wb.pkg.relationships(&wb.workbook_part)?;
+    let mut links = rels.by_type(REL_XML_MAPS);
+    let part = links
+        .next()
+        .and_then(|link| rels.resolve(link))
+        .filter(|part| wb.pkg.contains(part))
+        .ok_or_else(|| part_error(&wb.workbook_part, "missing workbook XML maps"))?;
+    if links.next().is_some() {
+        return Err(part_error(
+            &wb.workbook_part,
+            "ambiguous workbook XML map relationships",
+        ));
+    }
+    let xml = wb.pkg.read_part(&part)?;
+    let doc = XmlDocument::parse_with(&xml, &wb.pkg.parse_options())?;
+    if !doc.root().is(MAP_INFO) {
+        return Err(part_error(&part, "expected workbook MapInfo"));
+    }
+    let mut result = HashSet::new();
+    for map in doc.root().elements().filter(|node| node.is(MAP)) {
+        let id = map
+            .attr(attr("ID"))
+            .and_then(|id| id.trim().parse().ok())
+            .ok_or_else(|| part_error(&part, "invalid workbook XML map ID"))?;
+        if !result.insert(id) {
+            return Err(part_error(&part, "duplicate workbook XML map ID"));
+        }
+    }
+    Ok(result)
+}
+
+fn validate_table_maps(table: &RawNode, part: &str, map_ids: &HashSet<u32>) -> Result<()> {
+    let mut found = false;
+    for column in walk(table).filter(|node| node.is(XML_COLUMN)) {
+        let id = column
+            .attr(attr("mapId"))
+            .and_then(|id| id.trim().parse().ok());
+        if id.is_none_or(|id| !map_ids.contains(&id)) {
+            return Err(part_error(part, "mapped column has no workbook XML map"));
+        }
+        found = true;
+    }
+    if !found {
+        return Err(part_error(part, "XML table has no mapped columns"));
+    }
+    Ok(())
 }
 
 fn fresh(wb: &mut Workbook) -> Result<String> {

@@ -1,5 +1,6 @@
 //! Worksheet copying within a workbook (ADR-0018 §4).
 
+mod guards;
 mod identities;
 mod parts;
 mod references;
@@ -61,6 +62,7 @@ impl Workbook {
         {
             shadow.fault = None;
         }
+        guards::workbook(&mut shadow, source_index, &source_name)?;
         let sheet_id = shadow
             .reserved_sheet_ids()?
             .into_iter()
@@ -88,7 +90,9 @@ impl Workbook {
             let bytes = if matches!(kind, Kind::PrinterSettings | Kind::CustomProperty) {
                 original
             } else {
-                let doc = XmlDocument::parse_with(&original, &shadow.pkg.parse_options())?;
+                let doc = XmlDocument::parse_with(&original, &shadow.pkg.parse_options())
+                    .map_err(|error| part_error(&part, error))?;
+                guards::markup(&doc, &part, kind, &source_name)?;
                 check_relationship_ids(&shadow, &doc, &part)?;
                 let mut patches = Patches::default();
                 ids.apply(&mut shadow, &doc, &part, kind, &mut patches)?;
@@ -166,6 +170,17 @@ impl Workbook {
             .any(|(_, cell)| cell.sheet == position);
         let mut seeds = shadow.three_d_and_sheet_callers();
         seeds.extend(
+            shadow
+                .formulas_where(&super::grid::position_dependent)
+                .into_iter()
+                .filter(|id| {
+                    shadow
+                        .census
+                        .get(*id)
+                        .is_some_and(|cell| cell.sheet == position)
+                }),
+        );
+        seeds.extend(
             formerly_everything
                 .into_iter()
                 .filter_map(|(sheet, at)| shadow.census.at(sheet, at)),
@@ -179,7 +194,7 @@ impl Workbook {
             r2: MAX_ROWS - 1,
             c2: MAX_COLS - 1,
         };
-        let invalidated = shadow.invalidate(&mut change, &seeds, vec![sheet_rect], &[])?;
+        let mut invalidated = shadow.invalidate(&mut change, &seeds, vec![sheet_rect], &[])?;
         self.stage_shared_string_count(&mut change)?;
 
         let mut plan = RegistryPlan::new(&self.pkg);
@@ -190,7 +205,6 @@ impl Workbook {
                 rewrite.part = destination.clone();
             }
         }
-        let removed = change.removed_shared_refs;
         let change = change.stage(&self.pkg, &mut plan)?;
         if chain_changed
             && self.policy != crate::CalcPolicy::Deferred
@@ -203,7 +217,16 @@ impl Workbook {
         self.comment_guids_scanned = shadow.comment_guids_scanned;
         self.vml_block_high = ids.vml_block();
         self.table_names = None;
-        self.record_structural(invalidated, chain_changed, removed);
+        // StructuralCalc reports the surviving old sheets in pre-copy
+        // coordinates. New-sheet caches are handled by the copy plan itself.
+        invalidated.strips.retain_mut(|(sheet, _)| {
+            if *sheet == position {
+                return false;
+            }
+            *sheet -= usize::from(*sheet > position);
+            true
+        });
+        self.record_structural(invalidated, chain_changed, 0);
         Ok(StructuralEditReport {
             rewritten,
             removed: Vec::new(),

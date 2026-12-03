@@ -47,9 +47,6 @@ impl References<'_> {
         }
         for table in self.tables {
             let input = result.as_deref().unwrap_or(formula);
-            if !input.contains('[') {
-                break;
-            }
             if !table.aliases.iter().any(|name| fold(input).contains(name)) {
                 continue;
             }
@@ -80,6 +77,8 @@ impl References<'_> {
             Kind::Worksheet => PartKind::Worksheet,
             Kind::Chart => PartKind::Chart,
             Kind::Table => PartKind::Table,
+            Kind::Drawing => PartKind::Drawing,
+            Kind::ChartDrawing => PartKind::ChartShapes,
             _ => return Ok(()),
         };
         FormulaScan {
@@ -119,6 +118,9 @@ impl<'a> FormulaScan<'a, '_> {
         self.value(node, path, extension, None)?;
         if node.attr(QName::new("", "type")) == Some("formula") {
             self.value(node, path, extension, Some("val"))?;
+        }
+        if node.attr(QName::new("", "textlink")).is_some() {
+            self.value(node, path, extension, Some("textlink"))?;
         }
         for child in node.elements() {
             self.visit(child, path, extension)?;

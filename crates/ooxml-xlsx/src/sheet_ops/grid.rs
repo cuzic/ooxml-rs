@@ -848,7 +848,7 @@ fn plan_formulas(
     Ok((edits, seeds, chain))
 }
 
-fn position_dependent(text: &str) -> bool {
+pub(super) fn position_dependent(text: &str) -> bool {
     lex(text).is_ok_and(|tokens| tokens.iter().any(|token| {
         matches!(&token.kind, TokKind::Func(name) if matches!(name.as_str(), "ROW" | "COLUMN" | "CELL" | "ADDRESS"))
     }))
