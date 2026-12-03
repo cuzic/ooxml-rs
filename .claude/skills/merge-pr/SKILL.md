@@ -43,17 +43,23 @@ Claude（または owner）が行う。main の取り込みや衝突解消は自
    - CI が走った後の main の変更が、PR が触ったファイルと重ならない。
    - 手順 3 の CI 全緑が、この `SHA` に対するものである。
 
+   **この確認は、手順 3 で CI を待った後、手順 4 の `gh pr merge` の直前に行う**（CI を待つ間にも main は進む）。
+   手順 1 の時点では、CONFLICTING でないことだけを見ておけばよい。
    確かめ方（`SHA` は手順 1 の値。`B` は PR が最後に取り込んだ main で、CI はこれ以降の main と合わせて走っている）:
 
    ```sh
-   set -o pipefail; SHA=<手順 1 の SHA>; : "${SHA:?}"
+   SHA=<手順 1 の SHA>; : "${SHA:?}"
+   git fetch origin || exit 1
    B=$(git merge-base "$SHA" origin/main) || exit 1
    git merge-tree --write-tree "$SHA" origin/main >/dev/null || { echo "衝突あり: 取り込みを依頼する"; exit 1; }
    comm -12 <(git diff --name-only --no-renames "$B" origin/main | sort) \
      <(git diff --name-only --no-renames "$B" "$SHA" | sort)          # 空でなければ取り込みを依頼する
    ```
 
-   `git diff` が失敗したとき（`B` が取れない、fetch していない）は、出力が空でもマージしない。
+   `git diff` が失敗したとき（`B` が取れない、fetch できない）は、出力が空でもマージしない
+   （`comm` の終了コードには出ないので、エラー出力を見る）。
+   **積み上げ PR を main に付け替えた直後**は、base の変更だけでは CI が走り直さない。checks は下の PR のブランチとの
+   マージ結果を試したままなので、この規則は使わず、Codex に main を取り込んでもらい、その head の CI を待つ。
    これで見えないのは、別々のファイルにまたがる食い違い（PR が変えた API を、main に入った別のコードが使う、など）。
    それはマージ後の main の CI で見つかる。マージしたら main の CI の結果を確かめ、赤ならマージした側が原因を調べ、
    直す PR を出す。
@@ -91,10 +97,16 @@ Claude（または owner）が行う。main の取り込みや衝突解消は自
    GitHub の自動付け替えに頼らず、明示的に付け替えてからブランチを消す（以前、付け替え前の削除で
    積み上げ PR が close されたことがある）。マージが拒否されたときは付け替えない。
 6. CI が落ちた原因が PR と無関係（flaky など）なら、マージせずに原因を直す PR を別に作る。
-   **例外（owner 決定 2026-12-03）**: 落ちたのが、Issue になっている既知のバグのテストだけで、失敗のメッセージがその
-   Issue と同じなら、失敗したジョブを 1 回だけ再実行してよい（`gh run rerun <run> --failed`）。緑になればマージし、
-   そのことと Issue 番号を PR のコメントに書く。再実行でも落ちたら、マージしない。いま該当するのは #319
-   （`journal::tests::poi::sequential_equals_shadow_on_the_poi_fixtures` の `fullCalcOnLoad`）で、#322 が入ったらこの行を消す。
+   **例外（owner 決定 2026-12-03）**: 次のすべてを満たすときだけ、失敗したジョブを 1 回だけ再実行してよい
+   （`gh run rerun <run> --failed`）。
+   - 落ちたのが、Issue になっている既知のバグのテスト 1 つだけで、失敗のメッセージと縮小後の入力の形がその Issue と同じ。
+   - PR が、そのバグに関わるコードに触れていない（同じメッセージで落ちる別の回帰を入れた PR を通さないため）。
+
+   再実行で緑になれば、手順 2〜4 をやり直してマージし、そのことと Issue 番号を PR のコメントに書く。再実行でも落ちたら、マージしない。
+   いま該当するのは #319 だけ: テストは `journal::tests::poi::sequential_equals_shadow_on_the_poi_fixtures`、メッセージは
+   `fullCalcOnLoad: true in the output, expected false`、縮小後の `ops` に `StyleIndex` か `Style(…, Index(…))` の書き込みがある。
+   PR が `crates/ooxml-xlsx/src/journal/`、`edit.rs`、`graph.rs`、`registry/styles.rs` のどれかに触れていれば、例外にしない。
+   #322 が入ったら、この例外を消す。
 7. **マージ後の片付け**（手順 5 でブランチを消した後に行う。ストレージが逼迫するので必ずやる）。
    作業中のものを消さないよう、次の条件を**すべて**満たすものだけを消す:
    - **worktree**: マージしたブランチが checkout されていて、そのブランチの上流が**同じ名前の**リモートブランチ
