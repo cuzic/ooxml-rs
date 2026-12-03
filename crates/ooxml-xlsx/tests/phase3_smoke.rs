@@ -282,6 +282,26 @@ fn print_references_refuse_compatibility_wrapped_names_without_changes() {
 }
 
 #[test]
+fn print_references_edit_the_opc_equivalent_workbook_part() {
+    use common::{assert_l1_except, p1::{book, with_part}, text};
+    const PART: &str = "xl/workbook.xml";
+    let base = book(&[("S", "")], "", "");
+    let relationships = text(&base, "_rels/.rels");
+    let target = relationships.replacen(PART, "XL/WORKBOOK.XML", 1);
+    assert_ne!(target, relationships);
+    let input = with_part(&base, "_rels/.rels", &target);
+    let mut workbook = Workbook::from_bytes(input.clone()).unwrap();
+    assert_eq!(workbook.workbook_part(), PART);
+    let areas = ["S!$B$2:$D$7".into()];
+    workbook.worksheet().unwrap().set_print_references(false, &areas).unwrap();
+    let output = workbook.to_bytes().unwrap();
+    assert_l1_except(&input, &output, &[PART]);
+    let expected = r#"<definedName name="_xlnm.Print_Area" localSheetId="0">S!$B$2:$D$7</definedName>"#;
+    assert!(text(&output, PART).contains(expected));
+    assert_eq!(reopen(&workbook).worksheet().unwrap().print_references(false), areas);
+}
+
+#[test]
 fn exact_global_defined_name_lookup_ignores_local_and_builtin_names() {
     let mut workbook = Workbook::new().unwrap();
     workbook.set_defined_names([
