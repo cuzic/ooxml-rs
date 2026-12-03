@@ -307,11 +307,11 @@ fn a_broken_journal_refuses_view_reads() {
     put(&mut j, num("A2", 7.0));
     let key = k(&j, "A2", Field::Content);
     j.broken = true;
-    assert_matches!(j.echo_seq(&key), Err(JournalError::Broken));
-    assert_matches!(j.echo(&key), Err(JournalError::Broken));
-    assert_matches!(j.style_index(0, at("A2")), Err(JournalError::Broken));
-    assert_matches!(j.resolved_style(0, at("A2")), Err(JournalError::Broken));
-    assert_matches!(j.dimension(0), Err(JournalError::Broken));
+    assert_matches!(j.echo_seq(&key), Err(JournalError::Broken { .. }));
+    assert_matches!(j.echo(&key), Err(JournalError::Broken { .. }));
+    assert_matches!(j.style_index(0, at("A2")), Err(JournalError::Broken { .. }));
+    assert_matches!(j.resolved_style(0, at("A2")), Err(JournalError::Broken { .. }));
+    assert_matches!(j.dimension(0), Err(JournalError::Broken { .. }));
 }
 
 /// A panic part-way through a write, then a View read with nothing between:

@@ -286,6 +286,18 @@ pub(super) struct Case {
     fault: Fault,
 }
 
+impl Case {
+    /// The case's first `k` ops, without a fault: what oracle 8 compares a
+    /// truncated Journal with.
+    pub(super) fn prefix(&self, k: usize) -> Case {
+        Case { fx: self.fx, ops: self.ops[..k.min(self.ops.len())].to_vec(), fault: None }
+    }
+
+    pub(super) fn len(&self) -> usize {
+        self.ops.len()
+    }
+}
+
 fn where_s() -> impl Strategy<Value = Where> {
     prop_oneof![
         40 => (0usize..9).prop_map(Where::Hot),

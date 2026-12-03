@@ -19,6 +19,7 @@ pub(crate) mod ids;
 pub(crate) mod op;
 mod normalized;
 mod replay;
+mod truncate;
 pub(crate) mod state;
 mod sheets;
 mod splice;
@@ -69,8 +70,19 @@ pub(crate) enum JournalError {
     /// An op named an id that is no longer on its axis (§5.5): a row or
     /// column a structural delete killed, or a sheet. Nothing changed.
     StaleHandle { id: HandleId },
-    /// After a replay failed (§9.3); `truncate` and reload are J3.
-    Broken,
+    /// After a replay failed (§9.3): every call but `truncate(seq)` with
+    /// `seq <= at` is refused. `at` is the commit mark in J3 (a failed flush,
+    /// §11, will set the flush's start `seq`).
+    Broken { at: u64 },
+    /// `truncate(seq)` below the commit mark (§10.3): committed ops are in
+    /// the Base. Nothing changed.
+    TruncateBeforeCommit { seq: u64, committed: u64 },
+    /// `truncate(seq)` at a `seq` inside a call of several ops (§10.3):
+    /// `call_end` is where that call ends. Nothing changed.
+    TruncateInsideCall { seq: u64, call_end: u64 },
+    /// `truncate(seq)` past the last op (owner decision 2026-12-02): `last`
+    /// is the last `seq` there is. Nothing changed.
+    TruncatePastEnd { seq: u64, last: u64 },
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
@@ -234,6 +246,9 @@ pub(crate) struct Journal {
     /// structural step succeeded (so it fires in the second step).
     #[cfg(all(test, feature = "fault-injection"))]
     splice_fault_after_first: Option<(crate::workbook::ApplyStep, bool)>,
+    /// Hand mutants of `truncate` (`tests/truncate.rs`).
+    #[cfg(test)]
+    trunc_mutant: Option<truncate::TruncMutant>,
 }
 
 /// R2's restores by kind of the snapshot's content (test coverage only).
@@ -358,6 +373,8 @@ impl Journal {
             splice_mutant: None,
             #[cfg(all(test, feature = "fault-injection"))]
             splice_fault_after_first: None,
+            #[cfg(test)]
+            trunc_mutant: None,
         })
     }
 
@@ -416,7 +433,7 @@ impl Journal {
         input: OpInput,
     ) -> std::result::Result<u64, JournalError> {
         if self.broken {
-            return Err(JournalError::Broken);
+            return Err(JournalError::Broken { at: self.commit_mark });
         }
         self.settle()?;
         self.generation += 1;
