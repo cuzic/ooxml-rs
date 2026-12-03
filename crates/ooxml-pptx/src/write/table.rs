@@ -15,7 +15,8 @@ use ooxml_schema::dml::{
     self, BodyProperties, BottomBorderLineProperties, ColIdIdentifier, EndParagraphRunProperties, Extension,
     ExtensionList, GridColumn, LeftBorderLineProperties, ListStyle, NoFill, Paragraph, ParagraphProperties,
     RgbColorModelHex, RightBorderLineProperties, RowIdIdentifier, SchemeColor, SolidFill, Table, TableCell,
-    TableCellProperties, TableGrid, TableProperties, TableRow, TableStyleId, TopBorderLineProperties,
+    TableCellProperties, TableCellPropertiesViewMut, TableGrid, TableProperties, TableRow, TableStyleId,
+    TextHorizontalOverflowValues, TextVerticalValues, TopBorderLineProperties,
 };
 use ooxml_schema::pml;
 
@@ -1033,7 +1034,7 @@ impl TableMut<'_> {
             Side::Top => "marT",
             Side::Bottom => "marB",
         };
-        self.tcpr_edit(r, c, |pr| match value {
+        self.tcpr_edit(r, c, true, |mut pr| match value {
             Some(v) => pr.set_attr(QName::new("", local), &v.to_string()).map_err(Into::into),
             None => pr.remove_attr(QName::new("", local)).map(drop).map_err(Into::into),
         })
@@ -1044,9 +1045,58 @@ impl TableMut<'_> {
         if anchor.is_some_and(|a| !matches!(a, "t" | "ctr" | "b" | "just" | "dist")) {
             return Err(Error::ValueOutOfRange { what: "tcPr@anchor" });
         }
-        self.tcpr_edit(r, c, |pr| match anchor {
+        self.tcpr_edit(r, c, true, |mut pr| match anchor {
             Some(v) => pr.set_attr(QName::new("", "anchor"), v).map_err(Into::into),
             None => pr.remove_attr(QName::new("", "anchor")).map(drop).map_err(Into::into),
+        })
+    }
+
+    /// Sets the addressed cell's anchor-centering flag. Passing
+    /// `None` removes the direct setting (ADR-0013 §3).
+    pub fn set_anchor_center(&mut self, r: usize, c: usize, value: Option<bool>) -> Result<()> {
+        self.tcpr_edit(r, c, value.is_some(), |mut pr| {
+            pr.preserve_attribute_spelling();
+            if value.is_some() && pr.node().attr(TableCellProperties::ATTR_ANCHOR_CTR)
+                .and_then(ooxml_core::value::parse_bool) == value
+            {
+                return Ok(());
+            }
+            let mut props = TableCellPropertiesViewMut(pr);
+            match value {
+                Some(value) => props.set_anchor_center(value)?,
+                None => { props.remove_anchor_center()?; }
+            }
+            Ok(())
+        })
+    }
+
+    /// Sets the addressed cell's text direction. Passing `None` removes
+    /// the direct setting (ADR-0013 §3).
+    pub fn set_vertical(&mut self, r: usize, c: usize, value: Option<TextVerticalValues>) -> Result<()> {
+        self.tcpr_edit(r, c, value.is_some(), |mut pr| {
+            pr.preserve_attribute_spelling();
+            let mut props = TableCellPropertiesViewMut(pr);
+            match value {
+                Some(value) => props.set_vertical(value)?,
+                None => { props.remove_vertical()?; }
+            }
+            Ok(())
+        })
+    }
+
+    /// Sets horizontal text overflow for the addressed cell. Passing
+    /// `None` removes the direct setting (ADR-0013 §3).
+    pub fn set_horizontal_overflow(
+        &mut self, r: usize, c: usize, value: Option<TextHorizontalOverflowValues>,
+    ) -> Result<()> {
+        self.tcpr_edit(r, c, value.is_some(), |mut pr| {
+            pr.preserve_attribute_spelling();
+            let mut props = TableCellPropertiesViewMut(pr);
+            match value {
+                Some(value) => props.set_horizontal_overflow(value)?,
+                None => { props.remove_horizontal_overflow()?; }
+            }
+            Ok(())
         })
     }
 
@@ -1055,8 +1105,8 @@ impl TableMut<'_> {
         if let CellFill::Solid(col) = fill {
             check_color(col)?;
         }
-        self.tcpr_edit(r, c, |pr| {
-            remove_fills(pr);
+        self.tcpr_edit(r, c, true, |mut pr| {
+            remove_fills(&mut pr);
             match fill {
                 CellFill::Solid(col) => write_color(&mut pr.insert::<SolidFill>()?, col),
                 CellFill::None => pr.insert::<NoFill>().map(drop).map_err(Into::into),
@@ -1064,7 +1114,13 @@ impl TableMut<'_> {
         })
     }
 
-    fn tcpr_edit(&mut self, r: usize, c: usize, f: impl FnOnce(&mut LensMut<'_, TableCellProperties>) -> Result<()>) -> Result<()> {
+    fn tcpr_edit(
+        &mut self,
+        r: usize,
+        c: usize,
+        create: bool,
+        f: impl FnOnce(LensMut<'_, TableCellProperties>) -> Result<()>,
+    ) -> Result<()> {
         let g = self.grid()?;
         if r >= g.nrows || c >= g.ncols {
             return Err(Error::CellNotFound { row: r, col: c });
@@ -1073,8 +1129,13 @@ impl TableMut<'_> {
             let mut t = tbl_lens(doc, tbl)?;
             let mut tr = t.nth_child_mut::<TableRow>(r).ok_or(Error::NotATable)?;
             let mut tc = tr.nth_child_mut::<TableCell>(c).ok_or(Error::NotATable)?;
-            let mut pr = tc.get_or_insert::<TableCellProperties>()?;
-            f(&mut pr)
+            if create {
+                f(tc.get_or_insert::<TableCellProperties>()?)
+            } else if let Some(pr) = tc.child_mut::<TableCellProperties>() {
+                f(pr)
+            } else {
+                Ok(())
+            }
         })
     }
 

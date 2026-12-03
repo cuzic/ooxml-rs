@@ -668,11 +668,16 @@ impl Package {
         Relationships::parse(Some(source), &self.read_part(&self.parts[i].name)?)
     }
 
-    /// The main document part (target of the package's `officeDocument`
-    /// relationship), e.g. `xl/workbook.xml`.
+    /// The stored ZIP entry for the package's internal `officeDocument`
+    /// relationship under OPC part-name equivalence, e.g. `xl/workbook.xml`.
+    /// If no entry matches, returns the resolved target as-is.
     pub fn main_document_part(&self) -> Option<String> {
         let rel = self.package_rels.by_type(REL_OFFICE_DOCUMENT).next()?;
-        self.package_rels.resolve(rel)
+        let target = self.package_rels.resolve(rel)?;
+        if self.contains(&target) {
+            return Some(target);
+        }
+        Some(self.part_name(&target).map(str::to_owned).unwrap_or(target))
     }
 
     /// Writes the package. `Raw` and dirty-free `Parsed` parts are
