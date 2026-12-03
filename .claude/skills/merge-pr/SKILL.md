@@ -46,13 +46,13 @@ Claude（または owner）が行う。main の取り込みや衝突解消は自
    gh pr checks "$PR" --watch --interval 30 >/dev/null 2>&1   # 待つだけ。判定は下で行う
    n=$(gh pr checks "$PR" --json bucket --jq 'length') || { echo "checks を取得できない（0 件など）"; exit 1; }
    bad=$(gh pr checks "$PR" --json bucket --jq '[.[] | select(.bucket != "pass")] | length') || exit 1
-   [ "$n" -ge 2 ] && [ "$bad" -eq 0 ] || { echo "CI が全緑でない（pass 以外 $bad / 全 $n）"; exit 1; }
+   [ "$n" -ge 9 ] && [ "$bad" -eq 0 ] || { echo "CI が全緑でない（pass 以外 $bad / 全 $n）"; exit 1; }
    [ "$(gh pr view "$PR" --json mergeable --jq .mergeable)" = MERGEABLE ] || { echo "MERGEABLE でない"; exit 1; }
    ```
 
    - checks が 0 件（push 直後の "no checks reported"）、取得失敗、pending、`UNKNOWN` はすべて止まる側に倒れる。
      少し置いてからやり直す。
-   - `n -ge 2` は現在の CI のジョブ数（Rust と python-pptx）。ジョブを増減したらここも直す。
+   - `n -ge 9` は PR で回るチェックの数（`ci.yml` の 8 件と `libreoffice-check.yml` の 1 件）。ジョブや matrix を増減したら、同じ PR でここも直す。
 4. **固定した head でマージする**（`--delete-branch` は付けない）:
 
    ```sh
