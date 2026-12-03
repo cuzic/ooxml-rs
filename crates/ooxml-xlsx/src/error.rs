@@ -397,6 +397,15 @@ pub enum Error {
         reason: &'static str,
     },
 
+    /// A newly created defined name violates the lexical rules of ADR-0009 §9.
+    #[error("invalid defined name {name:?}: {reason}")]
+    InvalidName {
+        /// The name.
+        name: String,
+        /// Which rule.
+        reason: &'static str,
+    },
+
     /// Another sheet already has this name (compared as ADR-0003 folds).
     #[error("a sheet named {0:?} exists")]
     DuplicateSheetName(String),
@@ -813,6 +822,7 @@ impl Error {
             Error::MissingFunctionPrefix { .. } => "MissingFunctionPrefix",
             Error::DynamicArrayOperator { .. } => "DynamicArrayOperator",
             Error::InvalidSheetName { .. } => "InvalidSheetName",
+            Error::InvalidName { .. } => "InvalidName",
             Error::DuplicateSheetName(..) => "DuplicateSheetName",
             Error::LastVisibleSheet => "LastVisibleSheet",
             Error::SharedWorkbook => "SharedWorkbook",
@@ -933,6 +943,7 @@ impl Error {
             Error::MissingFunctionPrefix { .. } => None,
             Error::DynamicArrayOperator { .. } => None,
             Error::InvalidSheetName { .. } => None,
+            Error::InvalidName { .. } => None,
             Error::DuplicateSheetName(..) => None,
             Error::LastVisibleSheet => None,
             Error::SharedWorkbook => None,
@@ -1058,6 +1069,7 @@ pub fn __error_samples() -> Vec<(Error, Option<&'static str>)> {
         (Error::MissingFunctionPrefix { name: String::from("x"), prefix: "x" }, None),
         (Error::DynamicArrayOperator { operator: 'x', file_form: "x" }, None),
         (Error::InvalidSheetName { name: String::from("x"), reason: "x" }, None),
+        (Error::InvalidName { name: String::from("x"), reason: "x" }, None),
         (Error::DuplicateSheetName(String::from("x")), None),
         (Error::LastVisibleSheet, None),
         (Error::SharedWorkbook, None),
