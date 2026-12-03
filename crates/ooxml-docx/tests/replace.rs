@@ -9,8 +9,8 @@ use std::assert_matches;
 use common::*;
 use ooxml_core::Error as CoreError;
 use ooxml_docx::{
-    Container, Document, Error, HeaderFooterType, OnRefused, Operation, ParaRef, RefusalReason, ReplaceOptions,
-    RunFormatting, Scope, SectionUse, StoryIndex, StoryKind,
+    Container, Document, Error, HeaderFooterType, HyperlinkTarget, OnRefused, Operation, ParaRef, RefusalReason, ReplaceOptions,
+    RunFormatting, RunPosition, Scope, SectionUse, StoryIndex, StoryKind,
 };
 
 fn open(body: &str) -> Document {
@@ -478,4 +478,165 @@ fn review_52_n3_and_m2() {
     let before = doc.to_bytes().unwrap();
     assert_matches!(doc.replace_at(&m, "XY", &default()), Err(Error::EmptyNeedle));
     assert_eq!(doc.to_bytes().unwrap(), before);
+}
+
+const DOCUMENT_RELS: &str = "word/_rels/document.xml.rels";
+
+#[test]
+fn equivalent_header_and_footer_relationships_expose_writable_stories() {
+    let input = package(
+        &document_xml(
+            r#"<w:p/><w:sectPr><w:headerReference w:type="default" r:id="rIdX0"/><w:footerReference w:type="default" r:id="rIdX1"/></w:sectPr>"#,
+        ),
+        &[
+            (
+                "header",
+                "headers/é.xml",
+                &story_xml("hdr", "<w:p><w:r><w:t>Header old</w:t></w:r></w:p>"),
+            ),
+            (
+                "footer",
+                "footers/é.xml",
+                &story_xml("ftr", "<w:p><w:r><w:t>Footer old</w:t></w:r></w:p>"),
+            ),
+        ],
+    );
+    let rels = String::from_utf8(part(&input, DOCUMENT_RELS)).unwrap();
+    let escaped = with_part(
+        &input,
+        DOCUMENT_RELS,
+        rels.replace("é.xml", "%C3%A9.xml").as_bytes(),
+    );
+
+    for input in [input, escaped] {
+        let mut doc = Document::from_bytes(input.clone()).unwrap();
+        for (kind, stored, replacement) in [
+            (StoryKind::Header, "word/headers/é.xml", "Header new"),
+            (StoryKind::Footer, "word/footers/é.xml", "Footer new"),
+        ] {
+            let story = doc
+                .stories()
+                .find(|story| story.id().kind() == kind)
+                .unwrap();
+            assert_eq!(story.id().part(), stored);
+            assert_eq!(
+                story
+                    .sections()
+                    .iter()
+                    .map(|usage| (usage.section, usage.kind, usage.displayed))
+                    .collect::<Vec<_>>(),
+                [(0, HeaderFooterType::Default, true)]
+            );
+            let run = story
+                .paragraphs()
+                .next()
+                .unwrap()
+                .runs()
+                .next()
+                .unwrap()
+                .run_ref();
+            doc.set_run_text_at(run, replacement).unwrap();
+        }
+        let output = doc.to_bytes().unwrap();
+        let untouched = |bytes: &[u8]| {
+            entries(bytes)
+                .into_iter()
+                .filter(|entry| entry.0 != "word/headers/é.xml" && entry.0 != "word/footers/é.xml")
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(untouched(&output), untouched(&input));
+        let reopened = Document::from_bytes(output).unwrap();
+        for (kind, replacement) in [
+            (StoryKind::Header, "Header new"),
+            (StoryKind::Footer, "Footer new"),
+        ] {
+            let story = reopened
+                .stories()
+                .find(|story| story.id().kind() == kind)
+                .unwrap();
+            assert_eq!(story.sections().len(), 1);
+            assert_eq!(story.paragraphs().next().unwrap().text(), replacement);
+        }
+    }
+}
+
+#[test]
+fn equivalent_header_references_share_sections_and_relationship_owner() {
+    const STORED: &str = "word/headers/é.xml";
+    const OWNER_RELS: &str = "word/headers/_rels/é.xml.rels";
+    let input = package(
+        &document_xml(
+            r#"<w:p><w:pPr><w:sectPr><w:headerReference w:type="default" r:id="rIdX0"/></w:sectPr></w:pPr></w:p><w:sectPr><w:headerReference w:type="default" r:id="rIdX1"/></w:sectPr>"#,
+        ),
+        &[(
+            "header",
+            "headers/é.xml",
+            &story_xml("hdr", "<w:p><w:r><w:t>Header</w:t></w:r></w:p>"),
+        )],
+    );
+    let rels = String::from_utf8(part(&input, DOCUMENT_RELS)).unwrap().replace(
+        "</Relationships>",
+        r#"<Relationship Id="rIdX1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/header" Target="headers/%C3%A9.xml"/></Relationships>"#,
+    );
+    let input = with_part(&input, DOCUMENT_RELS, rels.as_bytes());
+    let mut doc = Document::from_bytes(input.clone()).unwrap();
+    let mut headers = doc
+        .stories()
+        .filter(|story| story.id().kind() == StoryKind::Header);
+    let header = headers.next().unwrap();
+    assert!(headers.next().is_none());
+    assert_eq!(header.id().part(), STORED);
+    assert_eq!(
+        header
+            .sections()
+            .iter()
+            .map(|usage| (usage.section, usage.kind, usage.displayed))
+            .collect::<Vec<_>>(),
+        [
+            (0, HeaderFooterType::Default, true),
+            (1, HeaderFooterType::Default, true),
+        ]
+    );
+    let paragraph = header.paragraphs().next().unwrap().para_ref();
+    drop(headers);
+    doc.insert_hyperlink(
+        RunPosition::EndOf(paragraph),
+        "Link",
+        &HyperlinkTarget::External("https://example.com/".into()),
+    )
+    .unwrap();
+    let output = doc.to_bytes().unwrap();
+    assert_eq!(part(&output, DOCUMENT_RELS), part(&input, DOCUMENT_RELS));
+    assert!(part_names(&output).contains(&OWNER_RELS.into()));
+    assert!(
+        !part_names(&output)
+            .iter()
+            .any(|name| name.contains("%C3%A9"))
+    );
+    let reopened = Document::from_bytes(output).unwrap();
+    let relationships = reopened.package().relationships(STORED).unwrap();
+    let link = relationships
+        .by_type("http://schemas.openxmlformats.org/officeDocument/2006/relationships/hyperlink")
+        .next()
+        .unwrap();
+    assert_eq!(link.target, "https://example.com/");
+    assert_eq!(link.target_mode, ooxml_core::opc::TargetMode::External);
+}
+
+#[test]
+fn dangling_and_external_header_references_do_not_expose_stories() {
+    let input = package(
+        &document_xml(r#"<w:p/><w:sectPr><w:headerReference w:type="default" r:id="rIdX0"/></w:sectPr>"#),
+        &[("header", "headers/é.xml", &story_xml("hdr", "<w:p/>"))],
+    );
+    let rels = String::from_utf8(part(&input, DOCUMENT_RELS)).unwrap();
+    for rels in [
+        rels.replace("headers/é.xml", "headers/missing%C3%A9.xml"),
+        rels.replace(r#"Target="headers/é.xml""#, r#"Target="headers/%C3%A9.xml" TargetMode="External""#),
+    ] {
+        let input = with_part(&input, DOCUMENT_RELS, rels.as_bytes());
+        let doc = Document::from_bytes(input.clone()).unwrap();
+        assert_eq!(doc.stories().count(), 1);
+        assert_eq!(doc.to_bytes().unwrap(), input);
+    }
 }
