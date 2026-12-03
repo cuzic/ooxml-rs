@@ -1083,6 +1083,14 @@ position. A WordprocessingML prefix alias has the same behavior as `w:`.
 The conditional-formatting resolver still treats unresolved markup
 compatibility containers as opaque.
 
+An explicit resolved band size of zero disables banded formatting on that
+axis (Issue #341). Absent sizes resolve to one in this library. Word's
+documented default is zero. See [MS-OI29500 column band size] and
+[MS-OI29500 row band size].
+
+[MS-OI29500 column band size]: https://learn.microsoft.com/en-us/openspecs/office_standards/ms-oi29500/6998fa34-5ceb-40a7-b3b5-ac4591c2f09e
+[MS-OI29500 row band size]: https://learn.microsoft.com/en-us/openspecs/office_standards/ms-oi29500/77519f5b-08b3-4547-9f5d-0c4d87854220
+
 `Document::add_footnote` and `Document::add_endnote` accept a
 `RunPosition` in the main document body, including table cells. Anchors in
 other stories return `UnsupportedContext`. They reject empty note bodies, invalid or ambiguous part
