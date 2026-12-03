@@ -683,3 +683,76 @@ fn comment_anchored_text_is_refused() {
     assert_eq!(pres.to_bytes().unwrap(), input);
 }
 
+fn set_subtitle_run(pres: &mut Presentation, text: &str) -> Result<(), Error> {
+    let slide = pres.slide(0)?;
+    let shape = slide.shapes().into_iter().find(|shape| shape.name() == Some("Rectangle 3")).unwrap();
+    let path = shape.path().clone();
+    pres.slide_mut(0)?.shape_mut(&path)?.text_body_mut()?.paragraph_mut(0)?.run_mut(0)?.set_text(text)
+}
+
+#[test]
+fn setting_equal_run_text_preserves_character_data_and_markup() {
+    let raw = r#"<a:r><!--outside--><?keep parent?><a:rPr lang="en-US"/><a:t>&#x41;<!--middle--><![CDATA[B]]><?keep text?>C</a:t></a:r>"#;
+    let input = deck(raw);
+    let mut pres = Presentation::from_bytes(input.clone()).unwrap();
+    set_subtitle_run(&mut pres, "ABC").unwrap();
+    assert!(pres.to_bytes().unwrap() == input);
+
+    set_subtitle_run(&mut pres, "XYZ").unwrap();
+    let mut reopened = Presentation::from_bytes(pres.to_bytes().unwrap()).unwrap();
+    assert_eq!(subtitle(&mut reopened).1, "XYZ");
+    let slide_name = "ppt/slides/slide1.xml";
+    let before = String::from_utf8(Package::from_bytes(input).unwrap().read_part(slide_name).unwrap()).unwrap();
+    let after = String::from_utf8(reopened.package().read_part(slide_name).unwrap()).unwrap();
+    assert_eq!(after, before.replacen(
+        "&#x41;<!--middle--><![CDATA[B]]><?keep text?>C",
+        "XYZ<!--middle--><?keep text?>",
+        1,
+    ));
+}
+
+#[test]
+fn setting_run_text_keeps_validation_and_missing_text_insertion() {
+    let input = deck("<a:r><a:t>A<!-- keep -->B</a:t><a:rPr/></a:r>");
+    let mut pres = Presentation::from_bytes(input.clone()).unwrap();
+    assert_matches!(set_subtitle_run(&mut pres, "AB"), Err(Error::UnsupportedContent(_)));
+    assert!(pres.to_bytes().unwrap() == input);
+
+    let input = deck("<a:r><a:t>A\n<!-- keep -->B</a:t></a:r>");
+    let mut pres = Presentation::from_bytes(input.clone()).unwrap();
+    assert_matches!(set_subtitle_run(&mut pres, "A\nB"), Err(Error::LineBreakInRun));
+    assert!(pres.to_bytes().unwrap() == input);
+
+    let input = deck(r#"<a:r><a:rPr lang="en-US"/></a:r>"#);
+    let mut pres = Presentation::from_bytes(input).unwrap();
+    set_subtitle_run(&mut pres, "").unwrap();
+    let slide = pres.package().read_part("ppt/slides/slide1.xml").unwrap();
+    assert!(String::from_utf8(slide).unwrap().contains(r#"<a:r><a:rPr lang="en-US"/><a:t/></a:r>"#));
+}
+
+#[test]
+fn setting_equal_animated_run_text_is_still_refused() {
+    let mut pkg = Package::from_bytes(cases::read_fixture("poi/45545_Comment.pptx")).unwrap();
+    let slide_name = "ppt/slides/slide1.xml";
+    let xml = String::from_utf8(pkg.read_part(slide_name).unwrap()).unwrap();
+    pkg.set_part(slide_name, xml.replace("<p:pRg ", "<p:charRg ").into_bytes()).unwrap();
+    let input = pkg.to_bytes().unwrap();
+    let mut pres = Presentation::from_bytes(input.clone()).unwrap();
+    let slide = pres.slide(0).unwrap();
+    let shape = slide.shapes().into_iter().find(|shape| shape.id().ok() == Some(584_707)).unwrap();
+    let (paragraph, text) = shape.text_body().unwrap().paragraphs().iter().enumerate().find_map(|(i, p)| {
+        p.items().into_iter().find_map(|item| match item {
+            TextItem::Run(run) => Some((i, run.text().into_owned())),
+            _ => None,
+        })
+    }).unwrap();
+    let mut slide = pres.slide_mut(0).unwrap();
+    let mut shape = slide.shape_mut_by_id(584_707).unwrap();
+    let mut body = shape.text_body_mut().unwrap();
+    let mut paragraph = body.paragraph_mut(paragraph).unwrap();
+    assert_matches!(
+        paragraph.run_mut(0).unwrap().set_text(&text),
+        Err(Error::AnimatedCharacters { shape_id: 584_707 })
+    );
+    assert!(pres.to_bytes().unwrap() == input);
+}
