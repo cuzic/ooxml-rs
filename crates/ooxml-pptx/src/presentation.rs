@@ -1,6 +1,6 @@
 //! `Presentation`: open/save, the slide list, lazy slide access (ADR-0005 §2).
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 
 use ooxml_core::{ElementSpec, Lens, Package, QName, XmlDocument};
@@ -483,13 +483,27 @@ pub(crate) fn scan_slides(pkg: &mut Package, main: &str) -> Result<Vec<SlideEntr
             ids.push((slide_id, v.relationship_id().map(String::from)));
         }
     }
-    let slides = ids
+    let mut claims = BTreeMap::<&str, usize>::new();
+    let entries: Vec<_> = ids
         .into_iter()
-        .map(|(slide_id, rid)| SlideEntry {
+        .map(|(slide_id, rid)| {
+            let target = rid.and_then(|r| rels.by_id(&r).and_then(|r| rels.resolve(r)));
+            let stored = target.as_deref().and_then(|name| pkg.part_name(name));
+            if let Some(stored) = stored {
+                *claims.entry(stored).or_default() += 1;
+            }
+            (slide_id, target, stored)
+        })
+        .collect();
+    // Preserve the existing interpretation of exact targets. A spelling
+    // alias must not introduce a second editable entry for the same part.
+    let slides = entries
+        .into_iter()
+        .map(|(slide_id, target, stored)| SlideEntry {
             slide_id,
-            part: rid
-                .and_then(|r| rels.by_id(&r).and_then(|r| rels.resolve(r)))
-                .filter(|p| pkg.contains(p)),
+            part: stored
+                .filter(|name| target.as_deref() == Some(*name) || claims[name] == 1)
+                .map(str::to_owned),
         })
         .collect();
     Ok(slides)

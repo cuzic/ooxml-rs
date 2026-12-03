@@ -232,7 +232,7 @@ impl crate::Presentation {
         let Some(props) = rels
             .by_type(REL_PRES_PROPS)
             .filter_map(|r| rels.resolve(r))
-            .find(|p| self.pkg.contains(p))
+            .find_map(|target| self.pkg.part_name(&target).map(str::to_owned))
         else {
             return Ok(());
         };
@@ -561,7 +561,12 @@ impl crate::Presentation {
         let pres_rels = self.rels_of(&main)?;
         let rids: Vec<String> = pres_rels
             .iter()
-            .filter(|r| r.target_mode == TargetMode::Internal && pres_rels.resolve(r).as_deref() == Some(part.as_str()))
+            .filter(|r| {
+                pres_rels.resolve(r)
+                    .as_deref()
+                    .and_then(|target| self.pkg.part_name(target))
+                    == Some(part.as_str())
+            })
             .map(|r| r.id.clone())
             .collect();
         let mut in_show = false;
@@ -580,7 +585,7 @@ impl crate::Presentation {
         let view_props: Option<String> = main_rels
             .by_type(REL_VIEW_PROPS)
             .filter_map(|r| main_rels.resolve(r))
-            .find(|p| self.pkg.contains(p));
+            .find_map(|target| self.pkg.part_name(&target).map(str::to_owned));
         // references by relationship
         for inc in self.pkg.incoming_relationships(&part)? {
             let src = inc.source.clone().unwrap_or_default();
@@ -636,8 +641,10 @@ impl crate::Presentation {
             let vids: Vec<String> = vrels
                 .iter()
                 .filter(|r| {
-                    r.target_mode == TargetMode::Internal
-                        && vrels.resolve(r).as_deref() == Some(part.as_str())
+                    vrels.resolve(r)
+                        .as_deref()
+                        .and_then(|target| self.pkg.part_name(target))
+                        == Some(part.as_str())
                 })
                 .map(|r| r.id.clone())
                 .collect();
