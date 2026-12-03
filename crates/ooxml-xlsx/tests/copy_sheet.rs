@@ -401,10 +401,18 @@ fn copied_drawing_has_its_own_chart_and_shares_media() {
         "<xdr:sp textlink='Data!A1'>",
     );
     copy_must_refuse(inside_linked_shape, "StructureBlocked");
-    let mut allowed = Workbook::from_bytes(inside_unlinked_shape).unwrap();
-    allowed
-        .copy_sheet(SheetRef::Name("Data"), "Copy", 1)
-        .unwrap();
+    let empty_link = replace_part(
+        &inside_unlinked_shape,
+        DRAWING,
+        "<xdr:sp>",
+        "<xdr:sp textlink=' '>",
+    );
+    for input in [inside_unlinked_shape, empty_link] {
+        let mut allowed = Workbook::from_bytes(input).unwrap();
+        allowed
+            .copy_sheet(SheetRef::Name("Data"), "Copy", 1)
+            .unwrap();
+    }
 }
 
 #[test]
@@ -430,6 +438,27 @@ fn copied_table_identity_and_references_follow_the_new_name() {
         "application/vnd.openxmlformats-officedocument.spreadsheetml.table+xml",
         table.as_bytes(),
     );
+    const DRAWING: &str = "xl/drawings/drawing1.xml";
+    const CHART: &str = "xl/charts/chart1.xml";
+    const SHAPES: &str = "xl/drawings/chartShapes1.xml";
+    const XDR: &str = "http://schemas.openxmlformats.org/drawingml/2006/spreadsheetDrawing";
+    const CDR: &str = "http://schemas.openxmlformats.org/drawingml/2006/chartDrawing";
+    let drawing_id = add_part(
+        &mut pkg, SHEET, "drawing", DRAWING, "application/vnd.openxmlformats-officedocument.drawing+xml",
+        format!("<xdr:wsDr xmlns:xdr='{XDR}'><xdr:sp textlink='Sales[[#Totals],[Quantity]]'/></xdr:wsDr>").as_bytes(),
+    );
+    add_part(
+        &mut pkg,
+        DRAWING,
+        "chart",
+        CHART,
+        "application/vnd.openxmlformats-officedocument.drawingml.chart+xml",
+        b"<c:chartSpace xmlns:c='http://schemas.openxmlformats.org/drawingml/2006/chart'/>",
+    );
+    add_part(
+        &mut pkg, CHART, "chartUserShapes", SHAPES, "application/vnd.openxmlformats-officedocument.drawingml.chartshapes+xml",
+        format!("<cdr:userShapes xmlns:cdr='{CDR}'><cdr:sp textlink='Sales[[#Totals],[Quantity]]'/></cdr:userShapes>").as_bytes(),
+    );
     let new_source = source.replace(
         "</worksheet>",
         &format!(
@@ -437,6 +466,10 @@ fn copied_table_identity_and_references_follow_the_new_name() {
         ),
     );
     let new_source = new_source.replace("<tableParts", "<conditionalFormatting sqref='B2'><cfRule type='expression' priority='1'><formula>ROWS(Sales)&gt;0</formula></cfRule></conditionalFormatting><dataValidations count='1'><dataValidation type='whole' sqref='D2'><formula1>ROWS(Sales)</formula1></dataValidation></dataValidations><tableParts");
+    let new_source = new_source.replace(
+        "<tableParts",
+        &format!("<drawing xmlns:r='{R}' r:id='{drawing_id}'/><tableParts"),
+    );
     pkg.set_part(SHEET, new_source.into_bytes()).unwrap();
     let before = pkg.to_bytes().unwrap();
     let mut wb = Workbook::from_bytes(before).unwrap();
@@ -465,6 +498,17 @@ fn copied_table_identity_and_references_follow_the_new_name() {
         assert!(xml.contains(&format!("<formula>ROWS({name})&gt;0</formula>")));
         assert!(xml.contains(&format!("<formula1>ROWS({name})</formula1>")));
         assert!(common::text(&out, BOOK).contains(&format!(">ROWS({name})</definedName>")));
+        let idx = id.parse::<u32>().unwrap();
+        for dst in [
+            format!("xl/drawings/drawing{idx}.xml"),
+            format!("xl/drawings/chartShapes{idx}.xml"),
+        ] {
+            assert!(
+                common::text(&out, &dst)
+                    .contains(&format!("textlink='{name}[[#Totals],[Quantity]]'")),
+                "{dst}"
+            );
+        }
         assert_eq!(cell.value().unwrap(), CellValue::Empty);
     }
 }

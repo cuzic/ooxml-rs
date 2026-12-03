@@ -565,7 +565,12 @@ pub(crate) fn registered_element(
     uri: Option<&str>,
     node: &ooxml_core::RawNode,
 ) -> bool {
-    LOCATIONS.iter().any(|row| matches_copy_node(row, kind, path, uri, node))
+    LOCATIONS.iter().any(|row| {
+        row.matches(kind, path, row.attr, uri)
+            && row.attr.is_none_or(|attr| {
+                node.attr(ooxml_core::QName::new("", attr)).is_some_and(|value| !value.trim().is_empty())
+            })
+    })
 }
 
 fn matches_copy_node(

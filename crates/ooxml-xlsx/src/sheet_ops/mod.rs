@@ -103,7 +103,8 @@ pub struct RewrittenLocation {
 /// the Journal's save to apply once (ADR-0024 §4.2 `StructuralCalc`, C3c).
 /// Recorded under every policy by [`Workbook::take_structural_calc`]'s
 /// producers (the row/column ops and `add_sheet`, `move_sheet`,
-/// `rename_sheet`, `delete_sheet`); `Err` and no-op calls record nothing.
+/// `rename_sheet`, `delete_sheet`, `copy_sheet`); `Err` and no-op calls
+/// record nothing.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub(crate) struct StructuralCalc {
     /// The cells the op's own ADR strips sequentially (ADR-0018 §3.7;
@@ -111,9 +112,12 @@ pub(crate) struct StructuralCalc {
     /// op: the cells `plan_strip` finds holding a cache. Empty under
     /// `KeepStaleCaches` without `validate_strips` (no plan runs there).
     /// `delete_sheet` leaves out the deleted sheet's own cells.
+    /// The `copy_sheet` record omits new-sheet cells, which have no pre-op
+    /// coordinates. The copy plan strips their caches directly.
     pub(crate) strips: Vec<(usize, CellIndex)>,
     /// The op meets its ADR's condition for removing `calcChain.xml`: a
     /// formula cell moved or deleted (ADR-0018 §3.7), or `delete_sheet`.
+    /// `copy_sheet` also invalidates the chain when it adds formula cells.
     pub(crate) removes_calc_chain: bool,
     /// The op meets its ADR's `fullCalcOnLoad` condition: any formula among
     /// its dependents, cached or not. Raw: manual mode and an already-set
