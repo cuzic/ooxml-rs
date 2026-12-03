@@ -4,6 +4,7 @@
 pub(crate) mod barrier;
 mod barrier2;
 mod commit;
+mod compaction;
 mod ledger;
 mod ledger_j2;
 mod fixed;

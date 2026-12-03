@@ -760,5 +760,12 @@
       ["xl/charts/chart1.xml", ".//{http://schemas.openxmlformats.org/drawingml/2006/chart}numCache/{http://schemas.openxmlformats.org/drawingml/2006/chart}ptCount[@val='3']", 1],
       ["xl/charts/chart1.xml", ".//{http://schemas.openxmlformats.org/drawingml/2006/chart}numCache/{http://schemas.openxmlformats.org/drawingml/2006/chart}pt[@idx='0']/{http://schemas.openxmlformats.org/drawingml/2006/chart}v[.='42']", 1]
     ]
+  },
+  "xlsx/53-p5e1-chart-no-title.xlsx": {"sheets": {"Sheet1": {"B1": "Values", "B4": 30.0}},
+    "xml": [
+      ["xl/charts/chart1.xml", ".//{http://schemas.openxmlformats.org/drawingml/2006/chart}chart/{http://schemas.openxmlformats.org/drawingml/2006/chart}title", 0],
+      ["xl/charts/chart1.xml", ".//{http://schemas.openxmlformats.org/drawingml/2006/chart}autoTitleDeleted", 0],
+      ["xl/charts/chart1.xml", ".//{http://schemas.openxmlformats.org/drawingml/2006/chart}ser", 1]
+    ]
   }
 }

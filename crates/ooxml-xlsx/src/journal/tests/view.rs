@@ -142,14 +142,16 @@ fn a_date_write_ends_the_numfmt_echo_only() {
 }
 
 #[test]
-fn a_failed_append_leaves_no_echo_and_the_save_clears_them() {
+fn a_failed_append_leaves_no_echo_and_the_save_keeps_the_live_one() {
     let mut j = open(&oracle());
     assert!(j.append(Api::Native, num("A2", f64::NAN)).is_err());
     assert_eq!(j.echo_seq(&k(&j, "A2", Field::Content)).unwrap(), None);
     put(&mut j, num("A2", 3.0));
     j.save().unwrap();
-    // §10.1 under (A′): the echo records of J1 do not survive a save (J3)
-    assert_eq!(j.echo_seq(&k(&j, "A2", Field::Content)).unwrap(), None);
+    // §10.1 (J3a): the live echo survives the save as a record; the failed
+    // append left none
+    assert_eq!(j.echo_seq(&k(&j, "A2", Field::Content)).unwrap(), Some(1));
+    assert_eq!(j.records().len(), 1);
 }
 
 // ---- F12 ----
