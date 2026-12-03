@@ -48,21 +48,29 @@ fn cache_projection(bytes: &[u8], points: bool) -> String {
                 n.name().ns() == CHART_NS && matches!(n.name().local(), "ptCount" | "pt")
             }) {
                 let span = child.span().unwrap();
-                spans.push(span.start..span.end());
+                spans.push((span.start..span.end(), String::new()));
+            }
+            let span = node.span().unwrap();
+            if !points && span.is_self_closing() {
+                spans.push((
+                    span.open_end - 2..span.open_end,
+                    format!("></{}>", node.name().display()),
+                ));
             }
         } else {
             todo.extend(node.elements());
         }
     }
-    spans.sort_by_key(|span| span.start);
+    spans.sort_by_key(|(span, _)| span.start);
     let mut out = String::new();
     let mut cursor = 0;
-    for span in spans {
+    for (span, replacement) in spans {
         out.push_str(if points {
             &source[span.clone()]
         } else {
             &source[cursor..span.start]
         });
+        out.push_str(&replacement);
         cursor = span.end;
     }
     if !points {
@@ -335,6 +343,7 @@ fn corpus_sweep() {
     files.sort_unstable();
     let (mut skipped, mut succeeded, mut with_charts, mut changed_parts) = (0, 0, 0, 0);
     let mut refusals = std::collections::BTreeMap::new();
+    let mut repacked_on_save = 0;
     for path in files {
         let input = std::fs::read(&path).unwrap();
         let Ok(mut wb) = Workbook::from_bytes(input.clone()) else {
@@ -371,17 +380,24 @@ fn corpus_sweep() {
                         cache_projection(&new, false),
                         "{path:?} {name}"
                     );
+                    let old_points = cache_projection(&old, true);
+                    let new_points = cache_projection(&new, true);
+                    let common = old_points
+                        .bytes()
+                        .zip(new_points.bytes())
+                        .take_while(|(a, b)| a == b)
+                        .count();
+                    let snippet = |text: &str| {
+                        text[text.floor_char_boundary(common.saturating_sub(36))..]
+                            .chars()
+                            .take(150)
+                            .collect::<String>()
+                    };
                     eprintln!(
                         "changed {:?} {name}: {} -> {}",
                         path.file_name().unwrap(),
-                        cache_projection(&old, true)
-                            .chars()
-                            .take(230)
-                            .collect::<String>(),
-                        cache_projection(&new, true)
-                            .chars()
-                            .take(230)
-                            .collect::<String>()
+                        snippet(&old_points),
+                        snippet(&new_points)
                     );
                 }
             }
@@ -391,12 +407,20 @@ fn corpus_sweep() {
                     _ => error.kind().into(),
                 };
                 *refusals.entry(key).or_insert(0) += 1;
-                assert_eq!(wb.to_bytes().unwrap(), input, "{path:?}: {error}");
+                // Package serialization can rewrite ZIP headers on a no-op
+                // save. Compare whole archives produced by the same writer.
+                let baseline = Workbook::from_bytes(input.clone())
+                    .unwrap()
+                    .to_bytes()
+                    .unwrap();
+                repacked_on_save += usize::from(baseline != input);
+                let output = wb.to_bytes().unwrap();
+                assert!(output == baseline, "{path:?}: {error}");
             }
         }
     }
     eprintln!(
-        "succeeded={succeeded} skipped={skipped} with_charts={with_charts} changed_parts={changed_parts} refusals={refusals:?}"
+        "succeeded={succeeded} skipped={skipped} with_charts={with_charts} changed_parts={changed_parts} repacked_on_save={repacked_on_save} refusals={refusals:?}"
     );
 }
 
