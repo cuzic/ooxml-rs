@@ -246,8 +246,7 @@ impl Journal {
         self.dead_fx_changed = false;
         self.in_splice = false;
         self.tracked.clear();
-        self.keys.clear();
-        self.echo_ends.clear();
+        self.seed_keys(true);
         #[cfg(all(test, feature = "fault-injection"))]
         {
             self.shadow.fault = self.replay_fault.take();
