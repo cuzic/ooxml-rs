@@ -840,3 +840,61 @@ fn creating_a_missing_companion_keeps_existing_separator_ids() {
             .contains("<w:endnotePr><w:endnote w:id=\"-1\"/><w:endnote w:id=\"0\"/></w:endnotePr>")
     );
 }
+
+#[test]
+fn cached_theme_shades_match_the_resolver() {
+    let input = common::fixture("sdk-coverpage1");
+    let document_part = "word/document.xml";
+    let mut document_xml = String::from_utf8(part(&input, document_part)).unwrap();
+    let original = roxmltree::Document::parse(&document_xml).unwrap();
+    let expected: Vec<_> = original
+        .descendants()
+        .filter(|node| node.has_tag_name((W_NS, "r")))
+        .map(|run| {
+            let properties = run
+                .children()
+                .find(|node| node.has_tag_name((W_NS, "rPr")))?;
+            let color = properties
+                .children()
+                .find(|node| node.has_tag_name((W_NS, "color")))?;
+            let shade = color.attribute((W_NS, "themeShade"))?;
+            let cached = color.attribute_node((W_NS, "val")).unwrap();
+            assert_matches!(
+                (color.attribute((W_NS, "themeColor")), shade, cached.value()),
+                (Some("accent3"), "BF", "76923C") | (Some("background1"), "7F", "7F7F7F")
+            );
+            Some((cached.range_value(), cached.value().to_owned()))
+        })
+        .collect();
+    assert_eq!(expected.len(), 9);
+    let colors: Vec<_> = expected
+        .iter()
+        .flatten()
+        .map(|(_, rgb)| rgb.as_str())
+        .collect();
+    assert_eq!(
+        colors,
+        ["76923C", "76923C", "76923C", "76923C", "76923C", "7F7F7F"]
+    );
+
+    // An unresolved theme falls back to w:val. Make that fallback visibly
+    // wrong on the test copy while keeping the original cache as the oracle.
+    for (span, _) in expected.iter().rev().flatten() {
+        document_xml.replace_range(span.clone(), "123456");
+    }
+    let doc =
+        Document::from_bytes(with_part(&input, document_part, document_xml.as_bytes())).unwrap();
+    let runs: Vec<_> = doc
+        .paragraphs()
+        .flat_map(|paragraph| paragraph.runs())
+        .collect();
+    assert_eq!(runs.len(), expected.len());
+    for (run, expected) in runs.into_iter().zip(expected) {
+        if let Some((_, expected)) = expected {
+            let effective = run.effective().unwrap();
+            let color = effective.properties.value("color").unwrap();
+            assert_eq!(color.value, expected, "run {:?}", run.text());
+            assert_eq!(color.provenance, Provenance::Direct);
+        }
+    }
+}
