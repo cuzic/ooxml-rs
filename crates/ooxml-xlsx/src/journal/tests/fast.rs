@@ -1281,10 +1281,12 @@ fn fast_reapply_reports_growth_and_falls_back() {
 fn style_plans_after_an_insert_observe_if_they_grow_a_table() {
     use crate::registry::styles::activation_count;
 
-    for op in [
-        c1("B1", CellCall::Font(bold())),
-        c1("B1", CellCall::DateTime(date())),
-        c1("B1", CellCall::NumberWithFormat(1.0, crate::Format::new().set_num_format("0.0000"))),
+    for (op, growing_table) in [
+        (c1("B1", CellCall::Font(bold())), None),
+        (c1("B1", CellCall::Font(italic())), Some(1)),
+        (c1("B1", CellCall::Border(thin())), Some(3)),
+        (c1("B1", CellCall::DateTime(date())), None),
+        (c1("B1", CellCall::NumberWithFormat(1.0, crate::Format::new().set_num_format("0.0000"))), Some(0)),
     ] {
         let mut j = open(&oracle());
         let before = j.shadow_mut().style_growth_mark().unwrap();
@@ -1294,8 +1296,62 @@ fn style_plans_after_an_insert_observe_if_they_grow_a_table() {
         put(&mut j, op);
         assert_eq!(activation_count() - starts, 1, "the style plan was cold");
         let after = j.shadow_mut().style_growth_mark().unwrap();
+        if let Some(table) = growing_table {
+            assert!(before[table] < after[table], "expected component growth");
+        }
         assert_eq!(j.log().last().unwrap().fast.grew_styles, before != after);
         j.truncate(cut).unwrap();
         assert_eq!(stats(&j), if before == after { (1, 0, 0) } else { (0, 1, 0) });
+    }
+}
+
+#[test]
+fn raw_style_indices_after_a_post_insert_growth_cut_match_replay() {
+    let (mut fast, mut replay) = pair(&oracle());
+    for j in [&mut fast, &mut replay] {
+        insert_first_row(j);
+        let cut = j.current_seq();
+        put(j, c1("A1", CellCall::Font(italic())));
+        j.truncate(cut).unwrap();
+    }
+    assert_eq!(stats(&fast), (0, 1, 0));
+    for index in [3, 4, 5] {
+        let op = c1("B1", CellCall::StyleIndex(index));
+        let a = fast.append(Api::Native, op.clone());
+        let b = replay.append(Api::Native, op);
+        assert_eq!(format!("{a:?}"), format!("{b:?}"));
+        if index < 4 {
+            a.unwrap();
+        } else {
+            assert_matches!(a, Err(JournalError::Op(crate::error::Error::StyleIndexOutOfRange { .. })));
+        }
+    }
+    assert!(compare_saved_bytes(fast.save(), replay.save()).unwrap());
+}
+
+#[test]
+#[cfg(feature = "fault-injection")]
+fn a_fault_in_a_cold_value_write_after_an_insert_recovers_without_activating_styles() {
+    use crate::registry::styles::activation_count;
+    use crate::workbook::ApplyStep;
+
+    for step in [ApplyStep::Registries, ApplyStep::Target] {
+        let (mut faulted, mut twin) = pair(&oracle());
+        for j in [&mut faulted, &mut twin] {
+            insert_first_row(j);
+            assert!(j.shadow().registries.styles.is_none());
+        }
+        let starts = activation_count();
+        faulted.shadow_mut().inject_apply_failure(step);
+        assert_matches!(
+            faulted.append(Api::Native, num("A2", 51.0)),
+            Err(JournalError::Internal { .. })
+        );
+        assert_eq!(faulted.current_seq(), twin.current_seq());
+        let next = num("A2", 52.0);
+        assert_eq!(put(&mut faulted, next.clone()), put(&mut twin, next));
+        assert!(faulted.shadow().registries.styles.is_none());
+        assert_eq!(activation_count(), starts);
+        assert!(compare_saved_bytes(faulted.save(), twin.save()).unwrap());
     }
 }

@@ -839,6 +839,8 @@ moved revision 7's §4.2 `start`, §4.4, §7, §7.1, §7.2 and the Commit-time p
   counts from the active registry. Value-only plans leave the registry lazy.
   The fast path checks the growth result of every re-applied call and still
   replays on growth, without replacing the original logged marks.
+  A later style write or save may still activate the style registry, and
+  shared-string writes retain their separate registry activation.
 - **J2d: splice, echo ends, oracle 11 across epochs.** (a) *Splice* is
   `OpKind::Splice { axis, at, delete, values }` (`values[i]`: the new line `i`'s
   `(index on the other axis, value)` pairs, values only: no styles or heights),
