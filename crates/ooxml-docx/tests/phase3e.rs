@@ -515,3 +515,83 @@ fn date_properties_have_an_empty_dirty_cache_without_opt_in() {
     );
     reopened.insert_field(end(0), FieldSpec::Page).unwrap();
 }
+
+#[test]
+fn ref_cache_excludes_ruby_annotations_only_for_a_surrounding_bookmark() {
+    let start = r#"<w:bookmarkStart w:id="1" w:name="Probe"/>"#;
+    let end_marker = r#"<w:bookmarkEnd w:id="1"/>"#;
+    let reading = "<w:r><w:t>Reading</w:t></w:r>";
+    let left = "<w:r><w:t>Left</w:t></w:r>";
+    let right = "<w:r><w:t>Right</w:t></w:r>";
+    let ruby = |annotation: &str| {
+        format!(
+            r#"<w:r><w:ruby xmlns:alias="{}">
+            <w:rubyPr><w:rubyAlign w:val="center"/><w:hps w:val="12"/><w:hpsRaise w:val="20"/><w:hpsBaseText w:val="20"/><w:lid w:val="ja-JP"/></w:rubyPr>
+            <alias:rt>{annotation}</alias:rt>
+            <w:rubyBase><w:r><w:t>Base</w:t><w:tab/></w:r><w:r><w:t>Tail</w:t></w:r></w:rubyBase>
+            </w:ruby></w:r>"#,
+            common::W_NS,
+        )
+    };
+    let foreign_reading = ruby(reading).replace(
+        &format!(r#"xmlns:alias="{}""#, common::W_NS),
+        r#"xmlns:alias="urn:foreign" xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006" mc:Ignorable="alias""#,
+    );
+    for (source, expected) in [
+        (
+            format!("{start}{foreign_reading}{end_marker}"),
+            "ReadingBase\tTail",
+        ),
+        (
+            format!("{start}<w:r><w:rt>{reading}</w:rt></w:r>{end_marker}"),
+            "Reading",
+        ),
+        (
+            format!("{}{right}{end_marker}", ruby(&format!("{start}{reading}"))),
+            "ReadingBase\tTailRight",
+        ),
+        (
+            format!("{start}{left}{}{right}{end_marker}", ruby(reading)),
+            "LeftBase\tTailRight",
+        ),
+        (
+            format!(
+                "{start}{left}{}{right}",
+                ruby(&format!("{reading}{end_marker}"))
+            ),
+            "Left",
+        ),
+        (ruby(&format!("{start}{reading}{end_marker}")), "Reading"),
+    ] {
+        let source = format!("<w:p>{source}</w:p>");
+        let body = format!("{source}<w:p/><w:p/>");
+        let mut doc = Document::from_bytes(common::docx(&body, Some(""), None)).unwrap();
+        doc.enable_update_fields_on_open().unwrap();
+        let before = doc.to_bytes().unwrap();
+        doc.insert_field(end(1), reference("Probe")).unwrap();
+        doc.insert_field(
+            end(2),
+            FieldSpec::PageRef {
+                bookmark: "Probe".into(),
+                hyperlink: false,
+            },
+        )
+        .unwrap();
+        let after = doc.to_bytes().unwrap();
+        assert!(
+            String::from_utf8(common::part(&after, MAIN))
+                .unwrap()
+                .contains(&source)
+        );
+        let other_entries = |bytes: &[u8]| {
+            common::entries(bytes)
+                .into_iter()
+                .filter(|entry| entry.0 != MAIN)
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(other_entries(&after), other_entries(&before));
+        let reopened = Document::from_bytes(after).unwrap();
+        assert_eq!(reopened.paragraph(1).unwrap().text(), expected, "{source}");
+        assert_eq!(reopened.paragraph(2).unwrap().text(), "?");
+    }
+}
