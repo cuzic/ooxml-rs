@@ -29,6 +29,7 @@
 //! [ADR-0008]: https://github.com/cuzic/ooxml-rs/blob/main/docs/adr/0008-pptx-phase1-deck-reading.md
 
 mod builtin_styles;
+mod chart_cache;
 mod deck;
 mod deckread;
 mod error;
@@ -44,6 +45,7 @@ mod resolve;
 mod text;
 mod write;
 
+pub use chart_cache::{BarChart, BarGroup, BarSeries, ChartCache, ChartNumber, ChartPoint, ChartSetting, ChartSource};
 pub use deck::{ChainLink, Deck, DeckSlide, PartRef, Sheet, SheetKind};
 pub use deckread::{
     Anchor, Author, Branch, Build, Comment, Effect, Link, LinkColor, LinkEvent, LinkLocation, LinkTarget, PartLinks, Section, Sections, ShowJump, Target,
