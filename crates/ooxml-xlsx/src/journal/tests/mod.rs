@@ -19,6 +19,7 @@ mod saved;
 mod by_id;
 pub(crate) mod structural;
 mod view;
+mod truncate;
 mod allowed;
 mod history;
 pub(crate) mod splice;
