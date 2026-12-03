@@ -408,6 +408,13 @@ fn relationship_scans_keep_current_xml_and_non_xml_rules() {
         ),
         ("xl/media/b.png", "PNG"),
     ]);
+    let mut package_for_removal = Package::from_bytes(input.clone()).unwrap();
+    let removed = package_for_removal
+        .remove_parts(&["xl/media/b.png"], &[IMG])
+        .unwrap();
+    assert_eq!(removed.parts, ["xl/media/b.png"]);
+    assert_eq!(package_for_removal.read_part(binary).unwrap(), b"original");
+
     let mut pkg = Package::from_bytes(input).unwrap();
     let mut plan = RegistryPlan::new(&pkg);
     plan.remove_relationship(&pkg, Some(binary), "rId1", &[IMG])
