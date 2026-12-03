@@ -140,6 +140,7 @@ static TABLE: &[((&str, &str), Category)] = &[
     (("xlsx", "MissingFunctionPrefix"), Category::InvalidInput),
     (("xlsx", "DynamicArrayOperator"), Category::InvalidInput),
     (("xlsx", "InvalidSheetName"), Category::InvalidInput),
+    (("xlsx", "InvalidName"), Category::InvalidInput),
     (("xlsx", "DuplicateSheetName"), Category::InvalidInput),
     (("xlsx", "LastVisibleSheet"), Category::Refused),
     (("xlsx", "SharedWorkbook"), Category::Refused),
