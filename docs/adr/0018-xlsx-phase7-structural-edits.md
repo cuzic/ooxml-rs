@@ -1908,6 +1908,20 @@ returns `ReferenceDeleted` before applying the registry plan, even if another
 token in the formula is already `#REF!`. Other P7b objects retain their
 existing behavior pending their own implementation.
 
+### P7b implementation note — DrawingML text links (#337)
+
+Grid edits move L46 `xdr:sp/@textlink` and `cdr:sp/@textlink` when the
+attribute is one sheet-qualified absolute cell reference and the edited
+cell survives. The change is staged with the grid and any existing anchor
+edits. The unedited attributes, displayed text and other part bytes are
+preserved; the edited attribute may use the serializer's quote and
+entity spelling. The structural report records the attribute change.
+
+A link whose target is deleted, a changed relative or compound link,
+and a changed link inside `mc:AlternateContent` keep the existing
+refusal. Native DrawingML spelling for deleted links is unresolved.
+The existing off-sheet, 3-D and external-reference rules still apply.
+
 ### P7c implementation note — table and column renames
 
 The owner clarified §3.7 for §6. Renaming a column with a changed header cell
