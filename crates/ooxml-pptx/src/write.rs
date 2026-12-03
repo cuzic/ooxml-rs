@@ -32,6 +32,7 @@ pub(crate) use table::TableSession;
 
 mod preset_geometry;
 mod shape_properties;
+mod text_box;
 pub use shape_properties::{GroupMut, ShapeFill};
 mod smartart;
 pub use smartart::{CacheReport, SmartArtMut, SmartArtNode};

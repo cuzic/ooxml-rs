@@ -7,7 +7,7 @@
 
 use std::path::Path;
 
-use ooxml_pptx::Presentation;
+use ooxml_pptx::{Presentation, Rect};
 use serde_json::{Value, json};
 
 const FIX: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../../reference/fixtures/pptx");
@@ -79,6 +79,20 @@ fn main() {
             cases.push(json!({"input": f, "output": out, "op": op, "args": args, "changed": CHANGED}));
         }
     }
+    let input = "poi/sample.pptx";
+    let mut deck = Presentation::open(format!("{FIX}/{input}")).unwrap();
+    let output = format!("{:03}.pptx", cases.len());
+    let mut slide = deck.slide_mut(0).unwrap();
+    let part = slide.info().part_name.clone();
+    let rect = Rect { x: 914_400, y: 457_200, cx: 2_743_200, cy: 914_400 };
+    let text = "New box: <first> & second\nSecond paragraph";
+    slide.add_text_box(rect, text).unwrap();
+    deck.save(Path::new(&dir).join(&output)).unwrap();
+    cases.push(json!({
+        "input": input, "output": output, "op": "add_text_box",
+        "args": {"index": 0, "rect": [rect.x, rect.y, rect.cx, rect.cy], "text": text},
+        "changed": [part],
+    }));
     std::fs::write(Path::new(&dir).join("cases.json"), serde_json::to_string_pretty(&cases).unwrap()).unwrap();
     println!("{} cases", cases.len());
 }
