@@ -303,9 +303,7 @@ fn sequence_counts_only_earlier_matching_fields_in_the_story() {
 #[test]
 fn sequence_identifier_requires_a_unicode_letter_then_word_characters() {
     let input = common::docx(PLAIN, Some(""), None);
-    for name in [
-        "", "1Fig", "_Fig", "My Fig", "Fig-1", "1図", "２表", "図 表", "図-表",
-    ] {
+    for name in ["", "1Fig", "_Fig", "My Fig", "Fig-1", "1図", "２表", "図 表", "図-表"] {
         assert_refusal(&input, true, end(0), sequence(name), |error| {
             std::assert_matches!(error, Error::InvalidValue { what: "SEQ identifier", value } if value == name);
         });
@@ -535,7 +533,23 @@ fn ref_cache_excludes_ruby_annotations_only_for_a_surrounding_bookmark() {
             common::W_NS,
         )
     };
+    let foreign_reading = ruby(reading).replace(
+        &format!(r#"xmlns:alias="{}""#, common::W_NS),
+        r#"xmlns:alias="urn:foreign" xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006" mc:Ignorable="alias""#,
+    );
     for (source, expected) in [
+        (
+            format!("{start}{foreign_reading}{end_marker}"),
+            "ReadingBase\tTail",
+        ),
+        (
+            format!("{start}<w:r><w:rt>{reading}</w:rt></w:r>{end_marker}"),
+            "Reading",
+        ),
+        (
+            format!("{}{right}{end_marker}", ruby(&format!("{start}{reading}"))),
+            "ReadingBase\tTailRight",
+        ),
         (
             format!("{start}{left}{}{right}{end_marker}", ruby(reading)),
             "LeftBase\tTailRight",
