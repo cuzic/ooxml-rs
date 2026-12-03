@@ -245,6 +245,32 @@ fn save_to_the_same_path_is_safe() {
 }
 
 #[test]
+fn save_to_the_same_path_replaces_destination() {
+    let dir = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join(format!("atomic-save-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir(&dir).unwrap();
+    let path = dir.join("book.xlsx");
+    let alias = dir.join("original.xlsx");
+    let original = std::fs::read(FIXTURE).unwrap();
+    std::fs::write(&path, &original).unwrap();
+    std::fs::hard_link(&path, &alias)
+        .unwrap_or_else(|err| panic!("cannot hard-link {} to {}: {err}", path.display(), alias.display()));
+
+    let mut pkg = Package::open(&path).unwrap();
+    pkg.xml_part_mut(SHEET1).unwrap().lens_mut::<Worksheet>().unwrap().set_attr(QName::new("", "probe"), "2").unwrap();
+    pkg.save(&path).unwrap();
+
+    // A rename leaves the alias on the original file. A write in place would change both names.
+    assert!(std::fs::read(&alias).unwrap() == original, "hard link to original was overwritten");
+    let mut saved = Package::open(&path).unwrap();
+    assert_eq!(saved.xml_part(SHEET1).unwrap().root().attr(QName::new("", "probe")), Some("2"));
+    let mut names: Vec<_> = std::fs::read_dir(&dir).unwrap().map(|entry| entry.unwrap().file_name()).collect();
+    names.sort_unstable();
+    assert_eq!(names, ["book.xlsx", "original.xlsx"]);
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+#[test]
 fn opc_registries() {
     let pkg = Package::open(FIXTURE).unwrap();
     assert_eq!(pkg.main_document_part().as_deref(), Some("xl/workbook.xml"));
