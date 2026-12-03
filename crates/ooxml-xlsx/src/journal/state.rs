@@ -500,7 +500,6 @@ mod tests {
         assert_eq!(text, "ab");
     }
 
-
     #[test]
     fn calc_xfs_resolve_equivalent_styles_with_different_component_indices() {
         let doc = style_document(r#"<fonts><font><b/></font><font><b/></font><font><i/></font></fonts><cellXfs><xf fontId="0"/><xf fontId="1"/><xf fontId="2"/></cellXfs>"#);
