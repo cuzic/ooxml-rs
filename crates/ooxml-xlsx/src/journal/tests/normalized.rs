@@ -17,7 +17,7 @@ use crate::journal::op::WriteValue;
 use crate::worksheet::CellValue;
 
 /// A refused read (an out-of-order sheet) compares by its error text.
-type Grid = Vec<((usize, CellIndex), Result<NormalizedCell, String>)>;
+pub(super) type Grid = Vec<((usize, CellIndex), Result<NormalizedCell, String>)>;
 
 /// Both fixture sheets' used range plus one row and one column around it
 /// (every fixture's used range is within A1:H6).
@@ -35,7 +35,7 @@ fn read_grid(j: &mut Journal) -> Grid {
     out
 }
 
-fn first_diff_grid(a: &Grid, b: &Grid) -> Option<String> {
+pub(super) fn first_diff_grid(a: &Grid, b: &Grid) -> Option<String> {
     a.iter().zip(b).find_map(|((p, x), (_, y))| {
         (x != y).then(|| format!("{p:?}: {x:?} != {y:?}"))
     })

@@ -207,6 +207,56 @@ fn text_views_w1_attributes_id_union_and_locality() {
 }
 
 #[test]
+fn tracked_replacement_reads_back_in_docx_rs() {
+    let input = docx(A, Some("<w:trackRevisions/>"), None);
+    let mut doc = Document::from_bytes(input.clone()).unwrap();
+    let date = LocalDateTime {
+        wall_clock: "2026-10-11T09:10:11".parse().unwrap(),
+        utc_offset_minutes: 540,
+    };
+    doc.track_changes(Author::new("T-REV Author"), Some(date))
+        .unwrap()
+        .set_run_text(0, 0, "Replacement text")
+        .unwrap();
+    let output = doc.to_bytes().unwrap();
+    assert_eq!(
+        part(&output, "word/settings.xml"),
+        part(&input, "word/settings.xml")
+    );
+
+    let external = docx_rs::read_docx(&output).expect("docx-rs reads the tracked edit");
+    let [docx_rs::DocumentChild::Paragraph(paragraph)] = external.document.children.as_slice() else {
+        panic!("expected one body paragraph");
+    };
+    let [docx_rs::ParagraphChild::Delete(deleted), docx_rs::ParagraphChild::Insert(inserted)] =
+        paragraph.children.as_slice()
+    else {
+        panic!("expected a deletion followed by an insertion");
+    };
+    assert_eq!(deleted.author, "T-REV Author");
+    assert_eq!(inserted.author, "T-REV Author");
+    assert_eq!(deleted.date, "2026-10-11T09:10:11Z");
+    assert_eq!(inserted.date, "2026-10-11T09:10:11Z");
+
+    let [docx_rs::DeleteChild::Run(old)] = deleted.children.as_slice() else {
+        panic!("expected one deleted run");
+    };
+    let [docx_rs::InsertChild::Run(new)] = inserted.children.as_slice() else {
+        panic!("expected one inserted run");
+    };
+    assert_eq!(
+        old.children,
+        [docx_rs::RunChild::DeleteText(docx_rs::DeleteText::new(
+            "Before αβ after"
+        ))]
+    );
+    assert_eq!(
+        new.children,
+        [docx_rs::RunChild::Text(docx_rs::Text::new("Replacement text"))]
+    );
+}
+
+#[test]
 fn insert_and_split_delete_text() {
     let input = docx(&format!("{A}<!-- separator -->{B}"), None, None);
     let mut doc = Document::from_bytes(input.clone()).unwrap();

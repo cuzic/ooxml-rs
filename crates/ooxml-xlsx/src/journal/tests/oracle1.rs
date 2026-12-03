@@ -1206,6 +1206,50 @@ pub(super) fn drive(case: &Case, tally: &mut Tally, carried: &mut FaultQueue) ->
     p
 }
 
+/// One resolved step of a case (J3c: a second session replays a case's steps
+/// on two Journals).
+#[derive(Clone, Debug)]
+#[expect(clippy::large_enum_variant, reason = "test-only; boxed ops would churn every use")]
+pub(super) enum Step {
+    Op(OpInput),
+    Structural(StructOp),
+}
+
+/// A case's steps resolved against its fixture's Base, no sequential side.
+pub(super) fn steps_of(case: &Case) -> Vec<Step> {
+    let mut r = Resolver::new(case.fx);
+    case.ops
+        .iter()
+        .map(|op| match op {
+            GenOp::Structural(s) => Step::Structural(s.op()),
+            _ => Step::Op(r.resolve(op)),
+        })
+        .collect()
+}
+
+/// A first session and a second one over the same fixture (J3c, oracle 13):
+/// `structural` draws the structural generator's mix, otherwise [`case_s`]'s.
+pub(super) fn paired_case_s(structural: bool) -> BoxedStrategy<(Case, Case)> {
+    let first: BoxedStrategy<Case> = if structural {
+        structural_case_s().boxed()
+    } else {
+        case_s().boxed()
+    };
+    first
+        .prop_flat_map(move |c1| {
+            let fx = c1.fx;
+            let op: BoxedStrategy<GenOp> = if structural {
+                prop_oneof![1 => keyed_op_s().boxed(), 1 => sgen_s().prop_map(GenOp::Structural).boxed()].boxed()
+            } else {
+                op_s()
+            };
+            let l2 = prop::collection::vec(op, 1..=8)
+                .prop_map(move |ops| Case { fx, ops, fault: None });
+            (Just(c1), l2)
+        })
+        .boxed()
+}
+
 /// Cases over the position-dependent fixture (J2h). Its own strategy, so the
 /// draws of [`case_s`] (and its coverage tests) are what they were.
 fn position_case_s() -> impl Strategy<Value = Case> {
