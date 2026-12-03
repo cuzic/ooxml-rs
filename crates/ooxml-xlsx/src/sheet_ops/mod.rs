@@ -170,6 +170,7 @@ struct Change {
     rewritten: Vec<RewrittenLocation>,
     removed_shared_refs: i64,
     added_shared_refs: i64,
+    preserve_cache_attr_spelling: bool,
     allow_empty: bool,
 }
 
@@ -551,12 +552,13 @@ impl Workbook {
             let gone_part = |part: &str| gone.iter().any(|&g| self.sheets[g].part.as_deref() == Some(part));
             strips = strip.cells.iter().copied().filter(|(s, _)| !gone.contains(s)).collect();
             if self.policy == CalcPolicy::StripDependentCaches {
+                let preserve = change.preserve_cache_attr_spelling;
                 let skip: Vec<bool> = strip.sheets.iter().map(|(part, _)| gone_part(part)).collect();
                 for ((part, positions), skip) in strip.sheets.iter().zip(skip) {
                     if skip {
                         continue;
                     }
-                    change.removed_shared_refs += strip_cells(change.doc(&mut self.pkg, part)?, positions)?;
+                    change.removed_shared_refs += strip_cells(change.doc(&mut self.pkg, part)?, positions, preserve)?;
                 }
             }
         }

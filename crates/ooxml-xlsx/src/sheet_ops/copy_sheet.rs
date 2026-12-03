@@ -78,7 +78,10 @@ impl Workbook {
             new_name,
             tables: &tables,
         };
-        let mut change = Change::default();
+        let mut change = Change {
+            preserve_cache_attr_spelling: true,
+            ..Change::default()
+        };
         let mut copies = Vec::new();
         for (part, kind) in graph {
             let content_type = shadow

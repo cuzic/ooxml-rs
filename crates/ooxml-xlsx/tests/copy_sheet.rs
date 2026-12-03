@@ -35,7 +35,7 @@ fn add_part(
 fn cache_book(initial_count: &str) -> Vec<u8> {
     let cells = concat!(
         "<row r=\"1\"><c r=\"A1\" t=\"s\"><v>0</v></c>",
-        "<c r=\"B1\" t=\"s\"><f>SHEETS()</f><v>0</v></c>",
+        "<c r = 'B1'  t = 's'><f>SHEETS()</f><v>0</v></c>",
         "<c r=\"C1\"><f>Data!A1</f><v>5</v></c>",
         "<c r=\"D1\"><f>A1</f><v>5</v></c>",
         "<c r=\"E1\"><f>Local</f><v>5</v></c><c r=\"F1\"><f>ROW()</f><v>1</v></c></row>",
@@ -98,8 +98,8 @@ fn copy_retains_source_scope_and_invalidates_copy_dependencies() {
         let source_before = common::text(&before, SHEET);
         let source_after = common::text(&output, SHEET);
         let expected = source_before.replace(
-            "<c r=\"B1\" t=\"s\"><f>SHEETS()</f><v>0</v></c>",
-            "<c r=\"B1\"><f>SHEETS()</f></c>",
+            "<c r = 'B1'  t = 's'><f>SHEETS()</f><v>0</v></c>",
+            "<c r = 'B1'><f>SHEETS()</f></c>",
         );
         assert_eq!(source_after, expected);
         assert!(!wb.package().contains(CHAIN));

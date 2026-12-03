@@ -1085,7 +1085,7 @@ impl Workbook {
         self.apply_registry_edit(registry, |wb| {
             wb.fault_point(Step::Strip)?;
             for (name, positions) in strip.sheets {
-                strip_cells(wb.pkg.xml_part_mut(&name)?, &positions)?;
+                strip_cells(wb.pkg.xml_part_mut(&name)?, &positions, false)?;
             }
             wb.fault_point(Step::HandOff)?;
             for (name, edits, features) in &patches {
