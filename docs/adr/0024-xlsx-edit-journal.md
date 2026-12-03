@@ -831,10 +831,14 @@ moved revision 7's §4.2 `start`, §4.4, §7, §7.1, §7.2 and the Commit-time p
   missing fills table must be populated even though the write reuses an existing xf
   (`a_cell_xfs_only_mark_misses_reserved_fill_growth`). The oracle counts successful
   immediate save comparisons, including those that took the fast path. Its random probe
-  compares errors as well as successful save bytes. The first keyed write after a
-  structural op may rebuild the style registry even for a value-only write. The round 2
+  compares errors as well as successful save bytes. Before #324, the first keyed write after a
+  structural op could rebuild the style registry even for a value-only write. The round 2
   release probe measured 101 ms versus 5.5 ms without the growth mark on a 10,000-row
-  sheet, recording a separate performance follow-up.
+  sheet, recording a separate performance follow-up. In #324, the actual cell write plan
+  identifies calls that can install style changes. Those calls compare all seven
+  counts from the active registry. Value-only plans leave the registry lazy.
+  The fast path checks the growth result of every re-applied call and still
+  replays on growth, without replacing the original logged marks.
 - **J2d: splice, echo ends, oracle 11 across epochs.** (a) *Splice* is
   `OpKind::Splice { axis, at, delete, values }` (`values[i]`: the new line `i`'s
   `(index on the other axis, value)` pairs, values only: no styles or heights),

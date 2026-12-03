@@ -1158,7 +1158,7 @@ fn the_growth_mark_mutants_are_killed() {
 }
 
 /// Fills may grow when a write reuses an existing cellXf (review round 2).
-fn reserved_fills_then_cut(growth_mark: Option<crate::mutant_hooks::Hook>) {
+fn reserved_fills_then_cut(after_insert: bool, growth_mark: Option<crate::mutant_hooks::Hook>) {
     let styles = super::fixtures::custom_styles(false)
         .replace(r#"<fills count="2"><fill><patternFill patternType="none"/></fill><fill><patternFill patternType="gray125"/></fill></fills>"#, "")
         .replacen(
@@ -1170,6 +1170,12 @@ fn reserved_fills_then_cut(growth_mark: Option<crate::mutant_hooks::Hook>) {
     let (mut fast, mut replay) = pair(&base);
     let op = c1("A1", CellCall::Fill(crate::Fill::NoFill));
     let before = fast.shadow_mut().style_growth_mark().unwrap();
+    if after_insert {
+        insert_first_row(&mut fast);
+        insert_first_row(&mut replay);
+        assert!(fast.shadow().registries.styles.is_none());
+    }
+    let cut = fast.current_seq();
     {
         let _guard = growth_mark.map(crate::mutant_hooks::Guard::set);
         put(&mut fast, op.clone());
@@ -1178,8 +1184,8 @@ fn reserved_fills_then_cut(growth_mark: Option<crate::mutant_hooks::Hook>) {
     assert_eq!((before[2], after[2]), (0, 2), "reserve the two default fills");
     assert_eq!(before[4], after[4], "reuse an existing cellXf");
     put(&mut replay, op);
-    fast.truncate(0).unwrap();
-    replay.truncate(0).unwrap();
+    fast.truncate(cut).unwrap();
+    replay.truncate(cut).unwrap();
     assert_eq!(stats(&fast), (0, 1, 0), "growing fills requires replay");
     assert_eq!(fast.shadow_mut().style_growth_mark().unwrap(), before);
     assert!(compare_saved_bytes(fast.save(), replay.save()).unwrap());
@@ -1187,9 +1193,109 @@ fn reserved_fills_then_cut(growth_mark: Option<crate::mutant_hooks::Hook>) {
 
 #[test]
 fn a_cell_xfs_only_mark_misses_reserved_fill_growth() {
-    reserved_fills_then_cut(None);
-    assert!(
-        super::ledger::caught(|| reserved_fills_then_cut(Some(crate::mutant_hooks::Hook::OnlyCellXfsMark))),
-        "cellXfs-only growth mark survives"
-    );
+    for after_insert in [false, true] {
+        reserved_fills_then_cut(after_insert, None);
+        assert!(
+            super::ledger::caught(|| reserved_fills_then_cut(after_insert, Some(crate::mutant_hooks::Hook::OnlyCellXfsMark))),
+            "cellXfs-only growth mark survives (after insert: {after_insert})"
+        );
+    }
+}
+
+fn insert_first_row(j: &mut Journal) {
+    use super::model::{Axis, StructOp};
+
+    journal_structural(j, &StructOp { sheet: 0, axis: Axis::Row, insert: true, at: 0, count: 1 })
+        .unwrap();
+}
+
+#[test]
+fn no_style_plan_leaves_the_registry_cold_during_append_and_replay() {
+    use crate::registry::styles::activation_count;
+
+    let (mut live, mut replay) = pair(&oracle());
+    let starts = activation_count();
+    for j in [&mut live, &mut replay] {
+        for _ in 0..2 {
+            insert_first_row(j);
+            for op in [
+                num("D1", 4.0),
+                formula("E1", "D1+1"),
+                c1("F1", CellCall::Bool(true)),
+                c1("D1", CellCall::ClearValue),
+            ] {
+                put(j, op);
+                assert!(!j.log().last().unwrap().fast.grew_styles);
+            }
+            assert!(j.shadow().registries.styles.is_none());
+        }
+    }
+    assert_eq!(activation_count(), starts, "append activated styles");
+    replay.rebuild().unwrap();
+    assert!(replay.shadow().registries.styles.is_none());
+    assert_eq!(activation_count(), starts, "replay activated styles");
+    assert!(compare_saved_bytes(live.save(), replay.save()).unwrap());
+}
+
+#[test]
+fn value_only_fast_cuts_leave_styles_cold() {
+    use crate::registry::styles::activation_count;
+
+    for reapply in [false, true] {
+        let (mut fast, mut replay) = pair(&oracle());
+        for j in [&mut fast, &mut replay] {
+            insert_first_row(j);
+            if reapply {
+                put(j, num("A2", 6.0));
+            }
+            put(j, num("A2", 8.0));
+        }
+        let cut = fast.current_seq() - 1;
+        let starts = activation_count();
+        fast.truncate(cut).unwrap();
+        assert_eq!(stats(&fast), (1, 0, 0));
+        assert!(fast.shadow().registries.styles.is_none());
+        assert_eq!(activation_count(), starts);
+        replay.truncate(cut).unwrap();
+        assert!(compare_saved_bytes(fast.save(), replay.save()).unwrap());
+    }
+}
+
+#[test]
+fn fast_reapply_reports_growth_and_falls_back() {
+    let (mut fast, mut replay) = pair(&oracle());
+    for j in [&mut fast, &mut replay] {
+        insert_first_row(j);
+        put(j, c1("A2", CellCall::Font(bold())));
+        put(j, num("A2", 8.0));
+    }
+    fast.trunc_mutant = Some(TruncMutant::ForceKeptStyleGrowth);
+    let cut = fast.current_seq() - 1;
+    fast.truncate(cut).unwrap();
+    replay.truncate(cut).unwrap();
+    assert_eq!(stats(&fast), (0, 0, 1));
+    assert!(compare_saved_bytes(fast.save(), replay.save()).unwrap());
+}
+
+#[test]
+fn style_plans_after_an_insert_observe_if_they_grow_a_table() {
+    use crate::registry::styles::activation_count;
+
+    for op in [
+        c1("B1", CellCall::Font(bold())),
+        c1("B1", CellCall::DateTime(date())),
+        c1("B1", CellCall::NumberWithFormat(1.0, crate::Format::new().set_num_format("0.0000"))),
+    ] {
+        let mut j = open(&oracle());
+        let before = j.shadow_mut().style_growth_mark().unwrap();
+        insert_first_row(&mut j);
+        let cut = j.current_seq();
+        let starts = activation_count();
+        put(&mut j, op);
+        assert_eq!(activation_count() - starts, 1, "the style plan was cold");
+        let after = j.shadow_mut().style_growth_mark().unwrap();
+        assert_eq!(j.log().last().unwrap().fast.grew_styles, before != after);
+        j.truncate(cut).unwrap();
+        assert_eq!(stats(&j), if before == after { (1, 0, 0) } else { (0, 1, 0) });
+    }
 }

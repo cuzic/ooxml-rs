@@ -31,6 +31,16 @@ use crate::workbook::Workbook;
 
 const REL_STYLES: &str = "http://schemas.openxmlformats.org/officeDocument/2006/relationships/styles";
 
+#[cfg(test)]
+thread_local! {
+    static ACTIVATIONS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
+#[cfg(test)]
+pub(crate) fn activation_count() -> usize {
+    ACTIVATIONS.get()
+}
+
 /// The tables a registry can grow.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub(crate) enum Which {
@@ -448,6 +458,8 @@ impl Styles {
     /// part; [`Error::UnsupportedStylesPart`] when its root is not a
     /// SpreadsheetML `styleSheet`.
     pub(crate) fn activate(wb: &mut Workbook) -> Result<Styles> {
+        #[cfg(test)]
+        ACTIVATIONS.set(ACTIVATIONS.get() + 1);
         let part = styles_part(wb)?.ok_or(Error::NoStylesPart)?;
         let ids = scan_ids(wb, &part)?;
         let max_id = ids.numfmt;
