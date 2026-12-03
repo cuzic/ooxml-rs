@@ -1,4 +1,4 @@
-//! ADR-0018 L39–L41: direct legacy notes move with the edited grid.
+//! ADR-0018 L39–L43: direct legacy notes and threaded-comment insertions.
 
 mod common;
 
@@ -9,6 +9,7 @@ use ooxml_xlsx::{CellIndex, Error, Workbook};
 const SHEET: &str = "xl/worksheets/sheet1.xml";
 const OTHER: &str = "xl/worksheets/sheet2.xml";
 const NOTES: &str = "xl/comments1.xml";
+const THREADS: &str = "xl/threadedComments/threadedComment1.xml";
 const VML: &str = "xl/drawings/vmlDrawing1.vml";
 const REL: &str = "http://schemas.openxmlformats.org/officeDocument/2006/relationships";
 const SML: &str = "http://schemas.openxmlformats.org/spreadsheetml/2006/main";
@@ -247,12 +248,6 @@ fn existing_note_fixtures_keep_refusing_unsupported_edits() {
             "dataValidation",
         ),
         ("poi/bug66827.xlsx", 0, "StructureBlocked", "anchor"),
-        (
-            "poi/64759.xlsx",
-            0,
-            "StructureBlocked",
-            "threaded comment fallback",
-        ),
     ] {
         // Normalize pre-existing ZIP envelope differences before testing refusal.
         let input = Workbook::from_bytes(common::read(source))
@@ -394,5 +389,239 @@ fn column_refusals_keep_the_archive_identical() {
         wb.worksheet_mut("Data").unwrap().insert_cols(0, 1),
         Err(Error::ShiftOffSheet { .. })
     );
+    assert_eq!(wb.to_bytes().unwrap(), input);
+}
+
+const ROOT_ID: &str = "{157E3577-FE2A-405F-AE72-F7B42253EF31}";
+const REPLY_ID: &str = "{BB755AF2-0493-4CF0-836D-7F7B65C04CC9}";
+
+fn threaded_book() -> Vec<u8> {
+    let notes = comments("C3", false)
+        .replace("<author>A", &format!("<author>tc={ROOT_ID}"))
+        .replace(
+            "<comment ref=",
+            &format!("<comment xmlns:xr='http://schemas.microsoft.com/office/spreadsheetml/2014/revision' xr:uid='{ROOT_ID}' ref="),
+        );
+    let mut pkg =
+        Package::from_bytes(book(&notes, &shape(2, 2, ANCHOR, "Note", 1025), false)).unwrap();
+    pkg.add_part(
+        PartNameRequest::Exact(THREADS.into()),
+        "application/vnd.ms-excel.threadedcomments+xml",
+        format!("<ThreadedComments xmlns='http://schemas.microsoft.com/office/spreadsheetml/2018/threadedcomments'>\r\n<threadedComment ref='C3' id='{ROOT_ID}'><text>Keep &amp; root</text></threadedComment>\r\n<threadedComment ref='C3' id='{REPLY_ID}' parentId='{ROOT_ID}'><text>Keep reply</text></threadedComment>\r\n</ThreadedComments>").into_bytes(),
+    )
+    .unwrap();
+    pkg.add_relationship(
+        Some(SHEET),
+        "http://schemas.microsoft.com/office/2017/10/relationships/threadedComment",
+        Target::Part(THREADS.into()),
+    )
+    .unwrap();
+    pkg.to_bytes().unwrap()
+}
+
+#[test]
+fn both_insertions_move_thread_replies_fallback_and_vml_with_only_local_byte_changes() {
+    let input = threaded_book();
+    let mut wb = Workbook::from_bytes(input.clone()).unwrap();
+    let mut ws = wb.worksheet_mut("Data").unwrap();
+    let row = ws.insert_rows(2, 2).unwrap();
+    let col = ws.insert_cols(0, 1).unwrap();
+    for (report, before, after) in [(row, "C3", "C5"), (col, "C5", "D5")] {
+        let thread_edits: Vec<_> = report
+            .rewritten
+            .iter()
+            .filter(|edit| edit.part == THREADS)
+            .collect();
+        assert_eq!(thread_edits.len(), 2);
+        assert!(
+            thread_edits
+                .iter()
+                .all(|edit| edit.location == "threadedComment@ref"
+                    && edit.before == before
+                    && edit.after == after)
+        );
+    }
+    let after = wb.to_bytes().unwrap();
+    assert_l1_except(&input, &after, &[SHEET, NOTES, THREADS, VML]);
+    for part in [NOTES, THREADS] {
+        assert_eq!(
+            text(&after, part),
+            text(&input, part).replace("ref='C3'", "ref='D5'")
+        );
+    }
+    assert_eq!(
+        text(&after, VML),
+        text(&input, VML)
+            .replace(ANCHOR, " 2, 21, 1, 31,\r\n    6, 22, 7, 32 ")
+            .replace("<x:Row> 2 ", "<x:Row> 4 ")
+            .replace("<x:Column> 2 ", "<x:Column> 3 ")
+    );
+    let reopened = Workbook::from_bytes(after.clone()).unwrap();
+    assert_eq!(reopened.to_bytes().unwrap(), after);
+}
+
+#[test]
+fn real_mixed_note_and_thread_fixture_moves_both_representations() {
+    let input = common::read("poi/64759.xlsx");
+    let mut wb = Workbook::from_bytes(input.clone()).unwrap();
+    wb.worksheet_by_index(0).unwrap().insert_rows(0, 1).unwrap();
+    let after = wb.to_bytes().unwrap();
+    assert_l1_except(&input, &after, &[SHEET, NOTES, THREADS, VML]);
+    assert_eq!(
+        text(&after, THREADS),
+        text(&input, THREADS).replace(r#"ref="C2""#, r#"ref="C3""#)
+    );
+    assert_eq!(
+        text(&after, NOTES),
+        text(&input, NOTES)
+            .replace(r#"ref="C2""#, r#"ref="C3""#)
+            .replace(r#"ref="B3""#, r#"ref="B4""#)
+    );
+}
+
+#[test]
+fn inconsistent_thread_and_fallback_identity_refuse_atomically() {
+    let input = threaded_book();
+    for (part, old, new, place) in [
+        (
+            THREADS,
+            format!("parentId='{ROOT_ID}'"),
+            format!("parentId='{REPLY_ID}'"),
+            "threaded comment parent",
+        ),
+        (
+            THREADS,
+            format!("id='{REPLY_ID}'"),
+            format!("id='{ROOT_ID}'"),
+            "duplicate threaded comment id",
+        ),
+        (
+            THREADS,
+            format!("ref='C3' id='{REPLY_ID}'"),
+            format!("ref='C4' id='{REPLY_ID}'"),
+            "threaded comment parent",
+        ),
+        (
+            THREADS,
+            format!(" parentId='{ROOT_ID}'"),
+            String::new(),
+            "multiple threads match the cell",
+        ),
+        (
+            NOTES,
+            format!("xr:uid='{ROOT_ID}'"),
+            format!("xr:uid='{REPLY_ID}'"),
+            "threaded comment fallback identity",
+        ),
+        (
+            NOTES,
+            format!("tc={ROOT_ID}"),
+            format!("tc={REPLY_ID}"),
+            "threaded comment fallback identity",
+        ),
+    ] {
+        let mut pkg = Package::from_bytes(input.clone()).unwrap();
+        let xml = text(&input, part);
+        assert!(xml.contains(&old));
+        pkg.set_part(part, xml.replace(&old, &new).into_bytes())
+            .unwrap();
+        let input = pkg.to_bytes().unwrap();
+        let mut wb = Workbook::from_bytes(input.clone()).unwrap();
+        let error = wb
+            .worksheet_mut("Data")
+            .unwrap()
+            .insert_rows(0, 1)
+            .unwrap_err();
+        match error {
+            Error::StructureBlocked {
+                part: found,
+                place: detail,
+            }
+            | Error::PartNotEditable {
+                part: found,
+                reason: detail,
+            } => {
+                assert_eq!((found.as_str(), detail.as_str()), (part, place));
+            }
+            other => panic!("{other:?}"),
+        }
+        assert_eq!(wb.to_bytes().unwrap(), input);
+    }
+}
+
+#[test]
+fn deleting_before_or_at_a_threaded_comment_refuses_atomically() {
+    let input = threaded_book();
+    for row in [0, 2] {
+        let mut wb = Workbook::from_bytes(input.clone()).unwrap();
+        std::assert_matches!(
+            wb.worksheet_mut("Data").unwrap().delete_rows(row, 1),
+            Err(Error::StructureBlocked { .. })
+        );
+        assert_eq!(wb.to_bytes().unwrap(), input);
+    }
+}
+
+#[test]
+fn public_thread_writer_can_reply_at_the_moved_cell_after_reopen() {
+    use ooxml_xlsx::{Comment, PersonId};
+
+    let old = CellIndex::parse("E5").unwrap();
+    let new = CellIndex::parse("F6").unwrap();
+    let mut wb = Workbook::new().unwrap();
+    let person = wb.person("Author", PersonId::None).unwrap();
+    let mut ws = wb.worksheet().unwrap();
+    ws.add_comment(old, Comment::new("Root").by(&person))
+        .unwrap();
+    ws.reply(old, Comment::new("Reply").by(&person)).unwrap();
+    let before = wb.to_bytes().unwrap();
+    let mut wb = Workbook::from_bytes(before.clone()).unwrap();
+    let mut ws = wb.worksheet().unwrap();
+    ws.insert_rows(0, 1).unwrap();
+    ws.insert_cols(0, 1).unwrap();
+    let moved = wb.to_bytes().unwrap();
+    assert_l1_except(&before, &moved, &[SHEET, NOTES, THREADS, VML]);
+    assert_eq!(
+        text(&moved, THREADS),
+        text(&before, THREADS).replace(r#"ref="E5""#, r#"ref="F6""#)
+    );
+    let mut reopened = Workbook::from_bytes(moved).unwrap();
+    let author = reopened.person("Author", PersonId::None).unwrap();
+    reopened
+        .worksheet()
+        .unwrap()
+        .reply(new, Comment::new("Reply after move").by(&author))
+        .unwrap();
+}
+
+#[test]
+fn ambiguous_thread_part_ownership_or_compatibility_markup_refuses_atomically() {
+    let input = threaded_book();
+    for owner in [SHEET, OTHER] {
+        let mut pkg = Package::from_bytes(input.clone()).unwrap();
+        let relationship = if owner == SHEET {
+            "http://schemas.microsoft.com/office/2017/10/relationships/ambiguousThread"
+        } else {
+            "http://schemas.microsoft.com/office/2017/10/relationships/threadedComment"
+        };
+        pkg.add_relationship(Some(owner), relationship, Target::Part(THREADS.into()))
+            .unwrap();
+        let input = pkg.to_bytes().unwrap();
+        let mut wb = Workbook::from_bytes(input.clone()).unwrap();
+        std::assert_matches!(wb.worksheet_mut("Data").unwrap().insert_cols(0, 1),
+            Err(Error::PartNotEditable { part, .. }) if part == THREADS);
+        assert_eq!(wb.to_bytes().unwrap(), input);
+    }
+
+    let mut pkg = Package::from_bytes(input.clone()).unwrap();
+    let wrapped = text(&input, THREADS).replace(
+        "<text>Keep reply</text>",
+        "<mc:AlternateContent xmlns:mc='http://schemas.openxmlformats.org/markup-compatibility/2006'><mc:Fallback><text>Keep reply</text></mc:Fallback></mc:AlternateContent>",
+    );
+    pkg.set_part(THREADS, wrapped.into_bytes()).unwrap();
+    let input = pkg.to_bytes().unwrap();
+    let mut wb = Workbook::from_bytes(input.clone()).unwrap();
+    std::assert_matches!(wb.worksheet_mut("Data").unwrap().insert_cols(0, 1),
+        Err(Error::StructureBlocked { part, place }) if part == THREADS && place == "wrapped threaded comment");
     assert_eq!(wb.to_bytes().unwrap(), input);
 }

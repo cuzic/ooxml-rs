@@ -245,14 +245,21 @@ pub(super) fn read(pkg: &Package, sheet: &str) -> Result<Option<(String, XmlDocu
         .transpose()
 }
 
+pub(super) fn direct_entries<'doc>(
+    part: &str,
+    doc: &'doc XmlDocument,
+) -> Result<impl Iterator<Item = &'doc RawNode>> {
+    xml::ordered(doc.root(), ROOT, &[ENTRY, EXT], part)?;
+    Ok(doc.root().elements().filter(|node| node.is(ENTRY)))
+}
+
 pub(super) fn at<'doc>(
     part: &str,
     doc: &'doc XmlDocument,
     at: CellIndex,
 ) -> Result<Vec<&'doc RawNode>> {
-    xml::ordered(doc.root(), ROOT, &[ENTRY, EXT], part)?;
     let mut entries = Vec::new();
-    for node in doc.root().elements().filter(|node| node.is(ENTRY)) {
+    for node in direct_entries(part, doc)? {
         let reference = node
             .attr(attr("ref"))
             .and_then(|at| CellIndex::parse(at).ok())

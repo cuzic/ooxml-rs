@@ -1,7 +1,8 @@
-//! Staged movement of direct legacy notes (ADR-0018 §3.6.2–3.6.3).
+//! Staged movement of direct notes and comment threads (ADR-0018 §3.6.2–3.6.3).
 
 use std::collections::{BTreeMap, HashMap, HashSet};
 
+use ooxml_core::name::MC_ALTERNATE_CONTENT;
 use ooxml_core::{Package, QName, RawNode, XmlDocument};
 
 use super::{REL_NOTES, notes, threads, vml, xml};
@@ -94,10 +95,136 @@ fn text_span<'a>(doc: &'a XmlDocument, node: &RawNode) -> Option<&'a str> {
     (!text.contains(['<', '&'])).then_some(text)
 }
 
+struct ThreadIndex {
+    part: Option<(String, XmlDocument)>,
+    cells: HashSet<CellIndex>,
+    ids: HashSet<String>,
+}
+
+impl ThreadIndex {
+    fn read(pkg: &Package, sheet: &str) -> Result<Self> {
+        let part = threads::read(pkg, sheet)?;
+        let mut cells = HashSet::new();
+        let mut ids = HashSet::new();
+        if let Some((_, doc)) = &part {
+            for entry in crate::images::walk(doc.root()).filter(|entry| entry.is(threads::ENTRY)) {
+                if let Some(reference) = entry.attr(xml::attr("ref")) {
+                    cells.insert(CellIndex::parse(reference)?);
+                }
+                ids.extend(entry.attr(xml::attr("id")).map(str::to_ascii_uppercase));
+            }
+        }
+        Ok(Self { part, cells, ids })
+    }
+
+    fn matches(&self, at: CellIndex, comments: &[&RawNode], notes: &notes::Notes<'_>) -> bool {
+        self.cells.contains(&at)
+            || comments.iter().any(|note| {
+                note.attr(notes::UID)
+                    .is_some_and(|uid| self.ids.contains(&uid.to_ascii_uppercase()))
+                    || notes
+                        .author_element(note)
+                        .is_some_and(|author| author.text().starts_with("tc={"))
+            })
+    }
+}
+
+struct ThreadMove<'a> {
+    from: CellIndex,
+    to: CellIndex,
+    fallback: &'a RawNode,
+}
+
+fn plan_thread_moves(
+    pkg: &Package,
+    sheet: &str,
+    index: Option<ThreadIndex>,
+    moves: &[ThreadMove<'_>],
+    notes: &notes::Notes<'_>,
+    notes_part: &str,
+) -> Result<Option<NoteGridPatch>> {
+    if moves.is_empty() {
+        return Ok(None);
+    }
+    let (part, doc) = index
+        .and_then(|index| index.part)
+        .ok_or_else(|| blocked(notes_part, "threaded comment fallback has no thread"))?;
+    xml::require_owner(pkg, &part, sheet)?;
+
+    // A nested thread entry or a compatibility branch can hide another
+    // representation of the thread being moved.
+    for direct in doc.root().elements() {
+        if direct.is(MC_ALTERNATE_CONTENT)
+            || direct
+                .elements()
+                .flat_map(crate::images::walk)
+                .any(|node| node.is(MC_ALTERNATE_CONTENT) || node.is(threads::ENTRY))
+        {
+            return Err(blocked(&part, "wrapped threaded comment"));
+        }
+    }
+
+    let mut by_id = HashMap::new();
+    let mut by_cell = BTreeMap::<_, Vec<_>>::new();
+    let reference = xml::attr("ref");
+    let parent_id = xml::attr("parentId");
+    for node in threads::direct_entries(&part, &doc)? {
+        let id = node
+            .attr(xml::attr("id"))
+            .filter(|id| !id.is_empty())
+            .ok_or_else(|| blocked(&part, "threaded comment id"))?;
+        if by_id.insert(id.to_ascii_uppercase(), node).is_some() {
+            return Err(blocked(&part, "duplicate threaded comment id"));
+        }
+        let cell = node
+            .attr(reference)
+            .and_then(|value| CellIndex::parse(value).ok())
+            .ok_or_else(|| blocked(&part, "threaded comment reference"))?;
+        by_cell.entry(cell).or_default().push(node);
+    }
+    for reply in by_id.values() {
+        if let Some(parent) = reply.attr(parent_id) {
+            let valid = by_id.get(&parent.to_ascii_uppercase()).is_some_and(|root| {
+                root.attr(parent_id).is_none() && root.attr(reference) == reply.attr(reference)
+            });
+            if !valid {
+                return Err(blocked(&part, "threaded comment parent"));
+            }
+        }
+    }
+
+    let mut edits = PartEdits::new(&part, &doc);
+    for movement in moves {
+        let entries = by_cell
+            .get(&movement.from)
+            .ok_or_else(|| blocked(notes_part, "threaded comment fallback has no matching cell"))?;
+        let root_id = threads::root_id(&part, entries)?;
+        let author = format!("tc={root_id}");
+        if movement.fallback.attr(notes::UID) != Some(root_id)
+            || !notes
+                .author_element(movement.fallback)
+                .is_some_and(|node| node.text() == author)
+        {
+            return Err(blocked(notes_part, "threaded comment fallback identity"));
+        }
+        for entry in entries {
+            let before = entry.attr(reference).expect("validated thread reference");
+            edits.replace(
+                entry,
+                "threadedComment@ref",
+                before,
+                movement.to.to_string(),
+            )?;
+        }
+    }
+    Ok(edits.finish())
+}
+
 pub(crate) fn plan_note_grid(
     pkg: &mut Package,
     sheet: &str,
     axis: Axis,
+    inserting: bool,
     shift: impl Fn(u32, &str) -> Result<Option<u32>>,
 ) -> Result<Vec<NoteGridPatch>> {
     // The generic object guards still run when the relationship/path cannot be
@@ -166,7 +293,8 @@ pub(crate) fn plan_note_grid(
         Axis::Row => ("Row", 2),
         Axis::Column => ("Column", 0),
     };
-    let mut thread_part = None;
+    let mut thread_index = None;
+    let mut thread_moves = Vec::new();
     for (at, comments) in entries {
         let coordinate_index = match axis {
             Axis::Row => at.row,
@@ -218,36 +346,34 @@ pub(crate) fn plan_note_grid(
         {
             return Err(blocked(&vml_part, "note anchor"));
         }
-        if thread_part.is_none() {
-            let mut cells = HashSet::new();
-            let mut ids = HashSet::new();
-            if let Some((_, thread)) = threads::read(pkg, sheet)? {
-                for entry in
-                    crate::images::walk(thread.root()).filter(|entry| entry.is(threads::ENTRY))
-                {
-                    if let Some(reference) = entry.attr(xml::attr("ref")) {
-                        cells.insert(CellIndex::parse(reference)?);
-                    }
-                    ids.extend(entry.attr(xml::attr("id")).map(str::to_ascii_uppercase));
-                }
-            }
-            thread_part = Some((cells, ids));
+        if thread_index.is_none() {
+            thread_index = Some(ThreadIndex::read(pkg, sheet)?);
         }
-        let (thread_cells, thread_ids) = thread_part.as_ref().expect("thread index loaded");
-        if thread_cells.contains(&at)
-            || comments
-                .iter()
-                .filter_map(|note| note.attr(notes::UID))
-                .any(|uid| thread_ids.contains(&uid.to_ascii_uppercase()))
-        {
-            return Err(blocked(&notes_part, "threaded comment fallback"));
+        let mut target = at;
+        match axis {
+            Axis::Row => target.row = shifted,
+            Axis::Column => target.col = shifted,
+        }
+        let threads = thread_index.as_ref().expect("thread index loaded");
+        if threads.matches(at, &comments, &notes) {
+            let [fallback] = comments.as_slice() else {
+                return Err(blocked(&notes_part, "ambiguous threaded comment fallback"));
+            };
+            if !inserting
+                || !moved
+                || crate::images::walk(client)
+                    .chain(crate::images::walk(fallback))
+                    .any(|node| node.is(MC_ALTERNATE_CONTENT))
+            {
+                return Err(blocked(&notes_part, "threaded comment fallback"));
+            }
+            thread_moves.push(ThreadMove {
+                from: at,
+                to: target,
+                fallback,
+            });
         }
         if moved {
-            let mut target = at;
-            match axis {
-                Axis::Row => target.row = shifted,
-                Axis::Column => target.col = shifted,
-            }
             for comment in comments {
                 let before = comment
                     .attr(xml::attr("ref"))
@@ -272,7 +398,9 @@ pub(crate) fn plan_note_grid(
         xml::require_owner(pkg, &notes_part, sheet)?;
         xml::require_owner(pkg, &vml_part, sheet)?;
     }
-    Ok([comment_edits.finish(), shape_edits.finish()]
+    let thread_edits =
+        plan_thread_moves(pkg, sheet, thread_index, &thread_moves, &notes, &notes_part)?;
+    Ok([comment_edits.finish(), shape_edits.finish(), thread_edits]
         .into_iter()
         .flatten()
         .collect())

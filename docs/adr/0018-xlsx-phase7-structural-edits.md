@@ -1956,3 +1956,18 @@ Deletion of a note or of a surviving note's box corner, affected threaded
 comments, and changes to notes with ambiguous shape or part ownership keep
 the existing refusal. The corner rule and the removal of last-note parts
 remain separate decisions under §3.6.2–§3.6.3.
+
+### P7b implementation note — threaded-comment insertion
+
+For row and column insertion, a direct uniquely owned threaded-comment part,
+legacy fallback and VML Note can move together when insertion changes the
+comment's cell. A single root and its direct replies must explicitly refer
+to the same cell. The fallback's revision UID and `tc=` author identify that
+root. The cell shift applies to every thread entry and the fallback, and
+the legacy Note shape follows the same cell and corner rules above.
+Identities, message text, person IDs, offsets and unrelated bytes are
+preserved. These changes enter one grid edit plan. This follows
+[MS-XLSX Reconciliation](https://learn.microsoft.com/en-us/openspecs/office_standards/ms-xlsx/0d3b99e6-9bb2-448c-be6f-f7a97a4ae7e4).
+
+Affected threaded-comment deletions, box-only edits, and ambiguous ownership
+or compatibility wrappers continue to refuse.
