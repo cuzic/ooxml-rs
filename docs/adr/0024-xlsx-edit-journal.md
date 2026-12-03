@@ -876,7 +876,8 @@ moved revision 7's §4.2 `start`, §4.4, §7, §7.1, §7.2 and the Commit-time p
   it). The generator's coverage floors for the
   keyed families run on a keyed-only case strategy; the structural generator has its
   own floor test.
-- **J2 acceptance (J2e).** (a) *Runs* (release, `#[ignore]`d, by hand, one run each;
+- **J2e validation.** Chart-sheet acceptance remains open until PR #278 is
+  integrated and verified. (a) *Runs* (release, `#[ignore]`d, by hand, one run each;
   durations on a shared 32-core host with the workspace tests running beside the first):
   oracle 1 with structural ops and sheet ops (`oracle1_20k`, `OOXML_J1_CASES=20000`: P,
   both sides' predicates by id, the structural direction and the probe, the live Journal's
