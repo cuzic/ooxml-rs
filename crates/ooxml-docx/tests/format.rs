@@ -724,10 +724,8 @@ fn paragraph_properties_can_change_beside_alternate_content_without_ppr() {
     assert_eq!(body_of(&doc), body);
 }
 
-fn nested_table_paragraph(para: &str) -> String {
-    // At the innermost cell the main story paragraph is at depth 255.
-    // In a header it is one level shallower and its run is at depth 255.
-    (0..84).fold(para.to_owned(), |body, _| {
+fn nested_table_paragraph(para: &str, tables: usize) -> String {
+    (0..tables).fold(para.to_owned(), |body, _| {
         format!(
             "<w:tbl><w:tblPr/><w:tblGrid><w:gridCol w:w='1000'/></w:tblGrid><w:tr><w:tc>{body}<w:p/></w:tc></w:tr></w:tbl>"
         )
@@ -738,7 +736,7 @@ fn nested_table_paragraph(para: &str) -> String {
 fn paragraph_format_depth_refusal_leaves_no_new_properties() {
     let styles = story_xml("styles", r#"<w:style w:type="paragraph" w:styleId="Para"/>"#);
     let input = package(
-        &document_xml(&nested_table_paragraph("<w:p/>")),
+        &document_xml(&nested_table_paragraph("<w:p/>", 84)),
         &[("styles", "styles.xml", &styles)],
     );
     let mut doc = Document::from_bytes(input.clone()).unwrap();
@@ -759,7 +757,7 @@ fn paragraph_format_depth_refusal_leaves_no_new_properties() {
 
 #[test]
 fn run_format_depth_refusal_leaves_no_new_properties() {
-    let header = story_xml("hdr", &nested_table_paragraph("<w:p><w:r><w:t>Text</w:t></w:r></w:p>"));
+    let header = story_xml("hdr", &nested_table_paragraph("<w:p><w:r><w:t>Text</w:t></w:r></w:p>", 84));
     let styles = story_xml("styles", r#"<w:style w:type="character" w:styleId="Char"/>"#);
     let input = package(
         &document_xml(r#"<w:p/><w:sectPr><w:headerReference w:type="default" r:id="rIdX0"/></w:sectPr>"#),
@@ -796,4 +794,32 @@ fn run_format_depth_refusal_leaves_no_new_properties() {
     let ppr = para.raw().elements().find(|node| node.is(wml::ParagraphProperties::QNAME)).unwrap();
     let jc = ppr.elements().find(|node| node.is(wml::Justification::QNAME)).unwrap();
     assert_eq!(jc.attr(wml::Justification::ATTR_W_VAL), Some("center"));
+}
+
+#[test]
+fn paragraph_run_format_preflights_all_run_depths() {
+    // At depth 252, the three runs are at depths 253, 254 and 255.
+    let body = nested_table_paragraph(concat!(
+        "<w:p><w:r><w:t>First</w:t></w:r>",
+        "<w:hyperlink><w:r><w:t>Second</w:t></w:r>",
+        "<w:hyperlink><w:r><w:t>Third</w:t></w:r></w:hyperlink>",
+        "</w:hyperlink></w:p>"
+    ), 83);
+    let input = package(&document_xml(&body), &[]);
+    let mut doc = Document::from_bytes(input.clone()).unwrap();
+    let bold = RunFormat { bold: Prop::Set(true), ..Default::default() };
+    let generation = doc.generation(p(0));
+    assert_matches!(
+        doc.format_paragraph_runs(p(0), &bold),
+        Err(Error::Core(CoreError::TooDeep { .. }))
+    );
+    assert_eq!(doc.generation(p(0)), generation);
+    assert!(doc.to_bytes().unwrap() == input, "Err ⇒ byte-identical");
+
+    doc.format_run(r(0, 1), &bold).unwrap();
+    let reopened = Document::from_bytes(doc.to_bytes().unwrap()).unwrap();
+    assert_eq!(reopened.paragraph_at(p(0)).unwrap().text(), "FirstSecondThird");
+    let run = reopened.run_at(r(0, 1)).unwrap();
+    let rpr = run.raw().elements().find(|node| node.is(wml::RunProperties::QNAME)).unwrap();
+    assert!(rpr.elements().any(|node| node.is(wml::Bold::QNAME)));
 }
