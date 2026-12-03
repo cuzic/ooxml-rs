@@ -707,7 +707,10 @@ impl Document {
         self.table_gate()?;
         let plan = self.plan_insert_rows(t, at, count, template, false)?;
         let part = &self.stories[t.story.0].id.part;
-        plan.write(self.pkg.xml_part_mut(part)?, count, None)?;
+        // A template property can refuse after the new row is inserted.
+        let mut staged = self.pkg.parsed_part(part).expect("story part is parsed").clone();
+        plan.write(&mut staged, count, None)?;
+        *self.pkg.xml_part_mut(part)? = staged;
         self.table_changed(t.story, &plan.path);
         Ok(())
     }

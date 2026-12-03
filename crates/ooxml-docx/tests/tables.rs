@@ -70,6 +70,59 @@ fn insert_rows_copies_the_template() {
 }
 
 #[test]
+fn insert_rows_late_copy_refusal_is_byte_identical() {
+    let input = package(
+        &format!(concat!(
+            r#"<document xmlns="{0}"><body><tbl><tblPr/><tblGrid><gridCol/></tblGrid>"#,
+            r#"<tr xmlns:w="{0}"><trPr><trHeight w:val="240"/></trPr><tc><p/></tc></tr>"#,
+            r#"</tbl><p><r><t>After</t></r></p></body></document>"#
+        ), W_NS),
+        &[],
+    );
+    let mut doc = Document::from_bytes(input.clone()).unwrap();
+    let para = doc.paragraph(1).unwrap().para_ref();
+    let generation = doc.generation(para);
+    let error = doc.insert_rows(t0(), 1, 1, RowTemplate::Above).unwrap_err();
+    assert_matches!(error, Error::Core(ooxml_core::Error::NamespaceNotInScope(ref ns)) if ns == W_NS);
+    assert!(doc.to_bytes().unwrap() == input, "Err ⇒ byte-identical");
+    assert_eq!(doc.table_row_count(t0()), Some(1));
+    assert_eq!(doc.generation(para), generation);
+}
+
+#[test]
+fn insert_rows_preserves_original_story_bytes_around_the_inserted_row() {
+    let input = package(
+        &document_xml(concat!(
+            "<w:p><w:r><w:t>Before</w:t></w:r></w:p>",
+            "<w:tbl><w:tblPr/><w:tblGrid><w:gridCol w:w='1000'/></w:tblGrid>",
+            "<w:tr w:rsidR='00000001'><w:trPr><w:trHeight w:val='240'/></w:trPr>",
+            "<w:tc><w:p><w:r><w:t>Model</w:t></w:r></w:p></w:tc></w:tr></w:tbl>",
+            "<w:p><w:r><w:t>After</w:t></w:r></w:p>"
+        )),
+        &[],
+    );
+    let mut doc = Document::from_bytes(input.clone()).unwrap();
+    doc.insert_rows(t0(), 1, 1, RowTemplate::Above).unwrap();
+    let saved = doc.to_bytes().unwrap();
+
+    let before_entries = entries(&input);
+    let after_entries = entries(&saved);
+    assert_eq!(after_entries.len(), before_entries.len());
+    for (before, after) in before_entries.iter().zip(&after_entries) {
+        if before.0 != "word/document.xml" {
+            assert_eq!(after, before);
+        }
+    }
+    let before = String::from_utf8(part(&input, "word/document.xml")).unwrap();
+    let after = String::from_utf8(part(&saved, "word/document.xml")).unwrap();
+    let row = r#"<w:tr><w:trPr><w:trHeight w:val="240"/></w:trPr><w:tc><w:p/></w:tc></w:tr>"#;
+    assert_eq!(after, before.replacen("</w:tr>", &format!("</w:tr>{row}"), 1));
+    let reopened = Document::from_bytes(saved).unwrap();
+    assert_eq!(reopened.table_row_count(t0()), Some(2));
+    assert_eq!(reopened.paragraphs().map(|para| para.text()).collect::<Vec<_>>(), ["Before", "Model", "", "After"]);
+}
+
+#[test]
 fn grid_preconditions() {
     // inconsistent: two cells in a one-column grid
     let mut doc = open(&table(&[1000], &[format!("<w:tr>{}{}</w:tr>", cell("a"), cell("b"))]));
