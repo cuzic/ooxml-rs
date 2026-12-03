@@ -16,15 +16,17 @@ fn fixture(rel: &str) -> Vec<u8> {
     std::fs::read(format!("{FIX}/{rel}")).unwrap()
 }
 
-/// `name -> (crc32, compressed bytes)`.
-fn raw_entries(b: &[u8]) -> BTreeMap<String, (u32, Vec<u8>)> {
+/// `name -> (compression method, crc32, compressed bytes)`.
+type RawEntry = (zip::CompressionMethod, u32, Vec<u8>);
+
+fn raw_entries(b: &[u8]) -> BTreeMap<String, RawEntry> {
     let mut z = zip::ZipArchive::new(Cursor::new(b)).unwrap();
     let mut out = BTreeMap::new();
     for i in 0..z.len() {
         let mut f = z.by_index_raw(i).unwrap();
         let mut v = Vec::new();
         f.read_to_end(&mut v).unwrap();
-        out.insert(f.name().unwrap().into_owned(), (f.crc32(), v));
+        out.insert(f.name().unwrap().into_owned(), (f.compression(), f.crc32(), v));
     }
     out
 }
@@ -1198,4 +1200,201 @@ fn slide_sections_refuse_wrapped_slide_id_without_changes() {
     let layout = p.layouts().unwrap().remove(0);
     assert_matches!(p.add_slide(&layout, Some(1)), Err(Error::SectionsInconsistent));
     assert_eq!(p.to_bytes().unwrap(), before);
+}
+
+const TEXT_BOX_RECT: ooxml_pptx::Rect = ooxml_pptx::Rect {
+    x: 1_000,
+    y: 2_000,
+    cx: 300_000,
+    cy: 400_000,
+};
+const FIRST_SLIDE: &str = "ppt/slides/slide1.xml";
+
+#[test]
+fn text_box_appends_after_ranked_alternate_content_and_preserves_the_slide() {
+    let input = patch(&fixture("open-xml-sdk/Of16-01.pptx"), FIRST_SLIDE, |xml| {
+        xml.replace("</p:spTree>", "\n<p:extLst/>\n</p:spTree>")
+    });
+    let mut deck = Presentation::from_bytes(input.clone()).unwrap();
+    let first_id = deck.next_shape_id(0).unwrap();
+    assert!(first_id > 7, "the branches reserve id 7");
+    let mut slide = deck.slide_mut(0).unwrap();
+    slide.add_text_box(TEXT_BOX_RECT, " <first> & \r\nsecond\u{b}third ").unwrap();
+    slide.add_text_box(TEXT_BOX_RECT, "")
+        .unwrap().text_body_mut().unwrap().set_text("from returned handle").unwrap();
+    drop(slide);
+
+    let output = deck.to_bytes().unwrap();
+    let mut before = raw_entries(&input);
+    let mut after = raw_entries(&output);
+    before.remove(FIRST_SLIDE).unwrap();
+    after.remove(FIRST_SLIDE).unwrap();
+    assert_eq!(before, after);
+    let input_xml = part(&input, FIRST_SLIDE);
+    let output_xml = part(&output, FIRST_SLIDE);
+    let at = input_xml.find("<p:extLst/>").unwrap();
+    let suffix = &input_xml[at..];
+    let inserted = output_xml.strip_prefix(&input_xml[..at]).unwrap().strip_suffix(suffix).unwrap();
+    assert!(inserted.starts_with("<p:sp>"));
+    assert_eq!(inserted.matches("<p:cNvSpPr txBox=\"1\"").count(), 2);
+
+    let mut reopened = Presentation::from_bytes(output).unwrap();
+    let slide = reopened.slide(0).unwrap();
+    let shapes = slide.shapes();
+    let [first, second] = &shapes[shapes.len() - 2..] else { unreachable!() };
+    assert_eq!(first.id().unwrap(), first_id);
+    assert_eq!(second.id().unwrap(), first_id + 1);
+    assert_eq!(first.name().unwrap(), format!("TextBox {}", first_id - 1));
+    assert!(first.is_text_box());
+    assert_eq!(first.text_body().unwrap().text(), " <first> & \nsecond\u{b}third ");
+    assert_eq!(second.text_body().unwrap().text(), "from returned handle");
+}
+
+#[test]
+fn text_box_id_reserves_modern_comment_monikers() {
+    let comment = "ppt/comments/modernComment_100_BDA71F5F.xml";
+    let input = patch(&fixture("project/powerpoint-shape-comment.pptx"), comment, |xml| {
+        assert!(xml.contains("<ac:spMk id=\"2\""));
+        xml.replace("<ac:spMk id=\"2\"", "<ac:spMk id=\"5000\"")
+    });
+    let mut deck = Presentation::from_bytes(input.clone()).unwrap();
+    assert_eq!(deck.next_shape_id(0).unwrap(), 5001);
+    let mut slide = deck.slide_mut(0).unwrap();
+    slide.add_text_box(TEXT_BOX_RECT, "").unwrap();
+    let read = slide.as_slide();
+    let shape = read.shape_by_id(5001).unwrap().unwrap();
+    assert_eq!(shape.text_body().unwrap().text(), "");
+    assert_eq!(part(&deck.to_bytes().unwrap(), comment), part(&input, comment));
+}
+
+#[test]
+fn text_box_refusals_leave_the_package_unchanged() {
+    let input = fixture("poi/sample.pptx");
+    let mut deck = Presentation::from_bytes(input.clone()).unwrap();
+    assert_matches!(
+        deck.slide_mut(0).unwrap().add_text_box(
+            ooxml_pptx::Rect { cx: -1, ..TEXT_BOX_RECT }, "text",
+        ),
+        Err(Error::ValueOutOfRange { .. })
+    );
+    assert_eq!(deck.to_bytes().unwrap(), unchanged(&input));
+    assert_matches!(
+        deck.slide_mut(0).unwrap().add_text_box(TEXT_BOX_RECT, "a\u{1}"),
+        Err(Error::InvalidXmlChar { .. })
+    );
+    assert_eq!(deck.to_bytes().unwrap(), unchanged(&input));
+
+    for id in [i32::MAX as u64, u64::MAX] {
+        let input = patch(&input, FIRST_SLIDE, |xml| {
+            xml.replacen("<p:cNvPr id=\"1\"", &format!("<p:cNvPr id=\"{id}\""), 1)
+        });
+        let mut deck = Presentation::from_bytes(input.clone()).unwrap();
+        assert_matches!(
+            deck.slide_mut(0).unwrap().add_text_box(TEXT_BOX_RECT, "text"),
+            Err(Error::ShapeIdsExhausted)
+        );
+        assert_eq!(deck.to_bytes().unwrap(), unchanged(&input));
+    }
+}
+
+#[test]
+fn text_box_refuses_unreadable_modern_comments_and_straddling_alternate_content() {
+    let input = patch(
+        &fixture("project/powerpoint-shape-comment.pptx"),
+        "ppt/comments/modernComment_100_BDA71F5F.xml",
+        |_| "<".to_owned(),
+    );
+    let mut deck = Presentation::from_bytes(input.clone()).unwrap();
+    assert!(deck.slide_mut(0).unwrap().add_text_box(TEXT_BOX_RECT, "text").is_err());
+    assert_eq!(deck.to_bytes().unwrap(), unchanged(&input));
+
+    let input = patch(&fixture("open-xml-sdk/Of16-01.pptx"), FIRST_SLIDE, |xml| {
+        xml.replace("</mc:Fallback></mc:AlternateContent></p:spTree>",
+                    "<p:extLst/></mc:Fallback></mc:AlternateContent></p:spTree>")
+    });
+    let mut deck = Presentation::from_bytes(input.clone()).unwrap();
+    let result = deck.slide_mut(0).unwrap().add_text_box(TEXT_BOX_RECT, "text").map(|_| ());
+    assert_matches!(result, Err(Error::Core(ooxml_core::Error::UnresolvedSibling(_))));
+    assert_eq!(deck.to_bytes().unwrap(), unchanged(&input));
+}
+
+#[test]
+fn text_box_declares_drawing_namespace_and_handles_extension_only_wrappers() {
+    const PREFIX: &str = concat!(
+        r#"<sld xmlns="http://schemas.openxmlformats.org/presentationml/2006/main""#,
+        r#" xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006""#,
+        r#" xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main">"#,
+        r#"<cSld><spTree><nvGrpSpPr><cNvPr id="1" name=""/><cNvGrpSpPr/><nvPr/></nvGrpSpPr><grpSpPr/>"#,
+    );
+    const EXTENSION: &str = concat!(
+        r#"<mc:AlternateContent><mc:Choice Requires="p"><extLst/>"#,
+        r#"</mc:Choice><mc:Fallback><extLst/></mc:Fallback></mc:AlternateContent>"#,
+    );
+    let input = patch(&fixture("poi/sample.pptx"), FIRST_SLIDE, |_| {
+        format!("{PREFIX}{EXTENSION}</spTree></cSld></sld>")
+    });
+    let mut deck = Presentation::from_bytes(input.clone()).unwrap();
+    let mut slide = deck.slide_mut(0).unwrap();
+    slide
+        .add_text_box(ooxml_pptx::Rect { x: -1, cx: 0, ..TEXT_BOX_RECT }, "a\rb")
+        .unwrap();
+    let slide = slide.as_slide();
+    let shape = slide.shape_by_id(2).unwrap().unwrap();
+    assert!(shape.is_text_box());
+    assert_eq!(shape.text_body().unwrap().text(), "a\nb");
+
+    let output_xml = part(&deck.to_bytes().unwrap(), FIRST_SLIDE);
+    let insertion = output_xml.strip_prefix(PREFIX).unwrap()
+        .strip_suffix(&format!("{EXTENSION}</spTree></cSld></sld>")).unwrap();
+    assert!(insertion.contains(r#"xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main""#));
+}
+
+#[test]
+fn text_box_refuses_wrapped_or_ambiguous_shape_tree_parents() {
+    const MC: &str = "http://schemas.openxmlformats.org/markup-compatibility/2006";
+    let original = fixture("poi/sample.pptx");
+    for wrap_tree in [true, false] {
+        let input = patch(&original, FIRST_SLIDE, |xml| {
+            if wrap_tree {
+                xml.replace("<p:spTree>", &format!(
+                    "<mc:AlternateContent xmlns:mc=\"{MC}\"><mc:Choice Requires=\"p\"><p:spTree>"
+                ))
+                .replace("</p:spTree>", "</p:spTree></mc:Choice></mc:AlternateContent>")
+            } else {
+                xml.replace("</p:spTree>", "</p:spTree><p:spTree/>")
+            }
+        });
+        let mut deck = Presentation::from_bytes(input.clone()).unwrap();
+        let mut slide = deck.slide_mut(0).unwrap();
+        let result = slide.add_text_box(TEXT_BOX_RECT, "text").map(|_| ());
+        if wrap_tree {
+            assert_matches!(result, Err(Error::InsideAlternateContent));
+        } else {
+            assert_matches!(result, Err(Error::UnsupportedContent(_)));
+        }
+        drop(slide);
+        assert_eq!(deck.to_bytes().unwrap(), unchanged(&input));
+    }
+}
+
+#[test]
+fn text_box_initial_text_succeeds_when_later_text_edits_are_locked() {
+    let comment = "ppt/comments/modernComment_100_BDA71F5F.xml";
+    let input = patch(&fixture("project/powerpoint-shape-comment.pptx"), comment, |xml| {
+        let start = xml.find("<ac:deMkLst ").unwrap();
+        let end = xml.find("</ac:deMkLst>").unwrap() + "</ac:deMkLst>".len();
+        format!("{}<p188:unknownAnchor/>{}", &xml[..start], &xml[end..])
+    });
+    let mut deck = Presentation::from_bytes(input.clone()).unwrap();
+    let id = deck.next_shape_id(0).unwrap();
+    let mut slide = deck.slide_mut(0).unwrap();
+    let mut shape = slide.add_text_box(TEXT_BOX_RECT, "initial text").unwrap();
+    assert_matches!(
+        shape.text_body_mut().unwrap().set_text("later text"),
+        Err(Error::CommentAnchoredText { shape_id }) if shape_id == id
+    );
+    let slide = slide.as_slide();
+    let shape = slide.shape_by_id(id).unwrap().unwrap();
+    assert_eq!(shape.text_body().unwrap().text(), "initial text");
+    assert_eq!(part(&deck.to_bytes().unwrap(), comment), part(&input, comment));
 }
