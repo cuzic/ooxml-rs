@@ -30,6 +30,14 @@ pub(crate) fn first_diff(a: &Model, b: &Model) -> Option<String> {
         .map(|k| format!("{k}: {:?} vs {:?}", a.0.get(k), b.0.get(k)))
 }
 
+/// The paths of every item that differs.
+pub(crate) fn diff_keys(a: &Model, b: &Model) -> Vec<String> {
+    let mut keys: Vec<&String> = a.0.keys().chain(b.0.keys()).collect();
+    keys.sort();
+    keys.dedup();
+    keys.into_iter().filter(|k| a.0.get(*k) != b.0.get(*k)).cloned().collect()
+}
+
 /// A cell value as P sees it: storage is not a type (decision A4).
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) enum Val {

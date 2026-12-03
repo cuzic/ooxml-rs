@@ -373,6 +373,37 @@ fn rejects_ambiguous_or_unsupported_data_paths() {
 }
 
 #[test]
+fn rejects_alternate_content_at_each_direct_chart_scope() {
+    for (parent, wrapped) in [
+        ("chart", "<c:title/>"),
+        ("plotArea", "<c:lineChart/>"),
+        (
+            "barChart",
+            "<c:ser><c:idx val=\"4\"/><c:order val=\"3\"/></c:ser>",
+        ),
+    ] {
+        let input = changed(CHART, |_| {
+            let chart = format!(
+                r#"<c:chartSpace xmlns:c="{C}" xmlns:mc="{MC}" xmlns:feature="urn:future">
+                  <c:chart><c:plotArea>{}</c:plotArea></c:chart>
+                </c:chartSpace>"#,
+                bars(&series(""))
+            );
+            let closing = format!("</c:{parent}>");
+            let wrapper = format!(
+                r#"<mc:AlternateContent><mc:Choice Requires="feature">{wrapped}</mc:Choice>
+                  <mc:Fallback>{wrapped}</mc:Fallback></mc:AlternateContent>"#
+            );
+            assert_eq!(chart.matches(&closing).count(), 1);
+            chart.replacen(&closing, &format!("{wrapper}{closing}"), 1)
+        });
+        let error = read(input, 2).expect_err(parent);
+        assert_eq!(error.kind(), "UnsupportedContent", "{parent}: {error:?}");
+        assert!(error.cell().is_none(), "{parent}: {error:?}");
+    }
+}
+
+#[test]
 fn validates_frame_and_relationships_before_reading() {
     reject(fixture(), 4000, "ShapeNotFound");
     reject(fixture(), 4, "NotAChart");

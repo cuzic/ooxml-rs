@@ -40,6 +40,12 @@ pub(crate) struct LoggedCalc {
 pub(crate) enum SheetMutant {
     /// A sheet op logs no strips (round 8, m1).
     NoStrips,
+    /// A chart reads unmasked source caches.
+    ChartReadsStaleCache,
+    /// Replay lets a future structural record mask an earlier chart.
+    ChartReadsFutureStrips,
+    /// Chart projection cannot construct the pending input set.
+    ChartProjectionFails,
     /// `delete_sheet` records `removes_calc_chain = false` (round 8, m1).
     DeleteKeepsChain,
     /// A new sheet takes the id of the last dead sheet (§5.1: never reused).
@@ -118,8 +124,36 @@ impl Journal {
         };
         let formula_before = self.formula_echo_texts().map_err(internal)?;
         // validation and application: the sequential call
-        if let Err(e) = super::op::apply_seq(&mut self.shadow, input) {
-            if self.shadow.check_poisoned().is_err() {
+        let projection_failed = std::cell::Cell::new(false);
+        let applied = match call {
+            SheetCall::AddChart { name, chart, position } => {
+                #[cfg(test)]
+                let unmasked = self.sheet_mutant == Some(SheetMutant::ChartReadsStaleCache);
+                #[cfg(not(test))]
+                let unmasked = false;
+                #[cfg(test)]
+                let includes_future = self.sheet_mutant == Some(SheetMutant::ChartReadsFutureStrips);
+                #[cfg(not(test))]
+                let includes_future = false;
+                let before = (!includes_future).then_some(seq);
+                let inputs = (!unmasked).then(|| {
+                    #[cfg(test)]
+                    let fail_projection = self.sheet_mutant == Some(SheetMutant::ChartProjectionFails);
+                    #[cfg(not(test))]
+                    let fail_projection = false;
+                    let inputs = if fail_projection {
+                        Err(Error::Malformed("injected chart projection failure".into()))
+                    } else {
+                        self.calc_inputs_before(before)
+                    };
+                    crate::charts::ChartCacheInputs { inputs, projection_failed: &projection_failed }
+                });
+                self.shadow.add_chart_sheet_with_inputs(name, chart, *position, inputs)
+            }
+            _ => super::op::apply_seq(&mut self.shadow, input),
+        };
+        if let Err(e) = applied {
+            if projection_failed.get() || self.shadow.check_poisoned().is_err() {
                 return Err(JournalError::Internal { seq, source: e });
             }
             return Err(JournalError::Op(e));
