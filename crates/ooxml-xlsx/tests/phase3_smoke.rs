@@ -1,6 +1,8 @@
 //! Phase3 smoke tests (WIP): each operation on a template workbook, saved,
 //! reopened, and checked against the reopened state.
 
+mod common;
+
 use ooxml_xlsx::{Error, SheetState, Workbook};
 
 fn reopen(wb: &Workbook) -> Workbook {
@@ -151,6 +153,120 @@ fn existing_malformed_defined_name_can_still_be_edited_and_removed() {
 
     book.set_global_defined_name("Bad Name", "").unwrap();
     assert!(reopen(&book).defined_names().unwrap().is_empty());
+}
+
+#[test]
+fn invalid_print_reference_preserves_bytes_and_allows_retry() {
+    let mut workbook = Workbook::new().unwrap();
+    let original = ["Sheet1!$A$1:$B$2".into()];
+    workbook.worksheet().unwrap().set_print_references(false, &original).unwrap();
+    let before = workbook.to_bytes().unwrap();
+
+    let mut sheet = workbook.worksheet().unwrap();
+    let err = sheet.set_print_references(false, &["Sheet1!$C$1:$D$2".into(), "Sheet1!\u{0}".into()]).unwrap_err();
+    std::assert_matches!(err, Error::Core(ooxml_core::Error::InvalidXmlChar { ch: '\0', .. }));
+    assert_eq!(sheet.print_references(false), original);
+    assert_eq!(workbook.to_bytes().unwrap(), before);
+
+    let replacement = ["Sheet1!$E$1:$F$2".into()];
+    workbook.worksheet().unwrap().set_print_references(false, &replacement).unwrap();
+    let mut reopened = reopen(&workbook);
+    assert_eq!(reopened.worksheet().unwrap().print_references(false), replacement);
+    reopened.worksheet().unwrap().set_print_references(false, &[]).unwrap();
+    assert!(!common::text(&reopened.to_bytes().unwrap(), "xl/workbook.xml").contains("<definedNames"));
+}
+
+#[cfg(feature = "fault-injection")]
+#[test]
+fn poisoned_workbook_refuses_print_reference_edits_and_no_ops() {
+    use ooxml_xlsx::ApplyStep;
+    let mut workbook = Workbook::new().unwrap();
+    let original = ["Sheet1!$A$1:$B$2".into()];
+    workbook.worksheet().unwrap().set_print_references(false, &original).unwrap();
+    workbook.__inject_fault(ApplyStep::StructuralRebuild, false);
+    std::assert_matches!(
+        workbook.set_global_defined_name("Probe", "1"),
+        Err(Error::Poisoned(_))
+    );
+    let replacement = ["Sheet1!$C$1:$D$2".into()];
+    for requested in [&original, &replacement] {
+        let result = workbook.worksheet().unwrap().set_print_references(false, requested);
+        std::assert_matches!(result, Err(Error::Poisoned(_)));
+        std::assert_matches!(workbook.to_bytes(), Err(Error::Poisoned(_)));
+    }
+}
+
+#[cfg(feature = "fault-injection")]
+#[test]
+fn interrupted_print_reference_commit_stays_poisoned() {
+    use ooxml_xlsx::ApplyStep;
+    use std::panic::{AssertUnwindSafe, catch_unwind};
+    for step in [ApplyStep::StructuralApply, ApplyStep::StructuralRebuild] {
+        for panic in [false, true] {
+            let mut workbook = Workbook::new().unwrap();
+            workbook.__inject_fault(step, panic);
+            let interrupted = catch_unwind(AssertUnwindSafe(|| {
+                workbook.worksheet().unwrap().set_print_references(true, &["Sheet1!$1:$2".into()])
+            }));
+            if panic {
+                assert!(interrupted.is_err());
+            } else {
+                std::assert_matches!(interrupted.unwrap(), Err(Error::Poisoned(_)));
+            }
+            std::assert_matches!(workbook.to_bytes(), Err(Error::Poisoned(_)));
+        }
+    }
+}
+
+#[test]
+fn print_reference_scoped_replacement_round_trips() {
+    use common::{assert_l1_except, p1::book, text};
+    const PART: &str = "xl/workbook.xml";
+    let others = concat!(
+        r#"<definedName name="Other">1</definedName>"#,
+        r#"<definedName name="_xlnm.Print_Area" localSheetId="1">B!$B$2</definedName>"#,
+        r#"<definedName name="_xlnm.Print_Titles" localSheetId="0">A!$1:$1</definedName>"#,
+    );
+    let original_area = r#"<definedName name="_xlnm.Print_Area" localSheetId="0">A!$A$1</definedName>"#;
+    let input = book(&[("A", ""), ("B", "")], &format!("{original_area}{others}"), "");
+    let mut workbook = Workbook::from_bytes(input.clone()).unwrap();
+    let areas = ["A!$C$1:$D$4".into(), "A!$F$2:$G$5".into()];
+    workbook.worksheet().unwrap().set_print_references(false, &areas).unwrap();
+    let output = workbook.to_bytes().unwrap();
+    let replacement = concat!(
+        r#"<definedName name="_xlnm.Print_Area" localSheetId="0">A!$C$1:$D$4</definedName>"#,
+        r#"<definedName name="_xlnm.Print_Area" localSheetId="0">A!$F$2:$G$5</definedName>"#,
+    );
+    let expected = text(&input, PART).replace(&format!("{original_area}{others}"), &format!("{others}{replacement}"));
+    assert_eq!(text(&output, PART), expected);
+    assert_l1_except(&input, &output, &[PART]);
+    let mut reopened = reopen(&workbook);
+    assert_eq!(workbook.__index_fingerprint(), reopened.__index_fingerprint());
+    let mut sheet = reopened.worksheet().unwrap();
+    assert_eq!(sheet.print_references(false), areas);
+    assert_eq!(sheet.print_references(true), ["A!$1:$1"]);
+    sheet.set_print_references(false, &areas).unwrap();
+    assert_eq!(reopened.to_bytes().unwrap(), output);
+    reopened.worksheet().unwrap().set_print_references(false, &[]).unwrap();
+    let cleared = reopened.to_bytes().unwrap();
+    assert_eq!(text(&cleared, PART), expected.replace(replacement, ""));
+    assert_l1_except(&input, &cleared, &[PART]);
+}
+
+#[test]
+fn print_references_refuse_compatibility_wrapped_names_without_changes() {
+    use common::p1::book;
+    let name = r#"<definedName name="_xlnm.Print_Area" localSheetId="0">S!$A$1</definedName>"#;
+    let wrap = |inner: &str| format!("<mc:AlternateContent><mc:Choice Requires=\"r\">{inner}</mc:Choice><mc:Fallback/></mc:AlternateContent>");
+    for input in [
+        book(&[("S", "")], &wrap(name), ""),
+        book(&[("S", "")], "", &wrap(&format!("<definedNames>{name}</definedNames>"))),
+    ] {
+        let mut workbook = Workbook::from_bytes(input.clone()).unwrap();
+        let result = workbook.worksheet().unwrap().set_print_references(false, &["S!$C$1".into()]);
+        std::assert_matches!(result, Err(Error::Core(ooxml_core::Error::UnresolvedSibling(_))));
+        assert_eq!(workbook.to_bytes().unwrap(), input);
+    }
 }
 
 #[test]

@@ -1108,3 +1108,15 @@ setters remains open. Some names allowed in a smaller imported Excel grid are
 references in XLSX. SheetJS and its input conversions also submit existing
 built-in names through the same setter. Those cases require a compatibility
 decision that accounts for ADR-0021.
+
+### Post-acceptance note — print-reference transaction (#397)
+
+Worksheet::set_print_references checks the workbook's edit guards before
+accepting an unchanged list. It uses the same AlternateContent refusal as
+the defined-name setter and stages the workbook part before applying the
+edit. An XML error in any supplied reference leaves every byte unchanged.
+Apply and index rebuild use the structural transaction's poisoning rule.
+
+The setter continues to accept and preserve the input order of a raw
+list for a sheet-local Print_Area or Print_Titles. An empty list clears
+that target.
