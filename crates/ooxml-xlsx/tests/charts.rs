@@ -1929,14 +1929,14 @@ fn control_chars_and_escapes_round_trip_through_caches() {
         .string_cache()
         .unwrap()
         .string_point_iter()
-        .map(|pt| ooxml_xlsx::escape::decode(&pt.numeric_value().unwrap().text()).into_owned())
+        .map(|pt| ooxml_xlsx::__xstring_decode(&pt.numeric_value().unwrap().text()).into_owned())
         .collect();
     assert_eq!(decoded, ["a\u{1}b", "_x0042_"]);
     let tx = dml::SeriesTextView(
         ooxml_core::Lens::root(child(ser.raw(), CHART_NS, "tx").unwrap()).unwrap(),
     );
     assert_eq!(
-        ooxml_xlsx::escape::decode(&tx.numeric_value().unwrap().text()),
+        ooxml_xlsx::__xstring_decode(&tx.numeric_value().unwrap().text()),
         "_x0042_"
     );
     assert_sdk_parses(&wb);
@@ -3013,3 +3013,6 @@ fn chart_sheet_corpus_sweep() {
     println!("chart sheet corpus sweep: {results:?}");
     assert!(!results.is_empty());
 }
+
+#[path = "charts/refresh.rs"]
+mod refresh;
