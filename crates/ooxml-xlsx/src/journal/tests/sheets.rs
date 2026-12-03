@@ -1120,10 +1120,17 @@ fn chart_cache_allowed(base: &dyn Fn(&str, usize) -> Option<String>, seq: &str, 
 type Lookup = Box<dyn Fn(&str, usize) -> Option<String>>;
 
 fn base_lookup(base: &[u8]) -> Lookup {
+    base_lookup_renamed(base, Vec::new())
+}
+
+/// [`base_lookup`] where a sheet the case renamed is looked up by its Base name
+/// (`renamed`: current name to Base name; sheet indices are stable under the generated sheet ops).
+fn base_lookup_renamed(base: &[u8], renamed: Vec<(String, String)>) -> Lookup {
     let base_wb = std::cell::RefCell::new(Workbook::from_bytes(base.to_vec()).unwrap());
     let base_wb_lookup = move |f: &str, idx: usize| -> Option<String> {
         // `Sheet1!$C$1:$C$3`: one column or one row
         let (sheet, range) = f.split_once('!')?;
+        let sheet = renamed.iter().find(|(now, _)| now.eq_ignore_ascii_case(sheet.trim_matches('\''))).map_or(sheet, |(_, old)| old.as_str());
         let (a, b) = range.replace('$', "").split_once(':').map(|(a, b)| (a.to_owned(), b.to_owned()))?;
         let (a, b) = (at(&a), at(&b));
         let (row, col, len) = if a.col == b.col { (a.row + idx as u32, a.col, b.row - a.row + 1) } else { (a.row, a.col + idx as u32, b.col - a.col + 1) };
@@ -1160,7 +1167,10 @@ pub(super) fn chart_output_allowance(seq: &[u8], journal: &[u8], base: &[u8]) ->
     if !keys.iter().all(|k| k.starts_with("xl/charts/chart")) {
         return Err(format!("P differs outside the chart caches: {keys:?}"));
     }
-    let lookup = base_lookup(base);
+    let names = |b: &[u8]| Workbook::from_bytes(b.to_vec()).unwrap().sheet_names().map(str::to_owned).collect::<Vec<_>>();
+    let (now, old) = (names(journal), names(base));
+    let renamed = now.into_iter().zip(old).filter(|(a, b)| a != b).collect();
+    let lookup = base_lookup_renamed(base, renamed);
     for k in &keys {
         let read = |bytes: &[u8]| String::from_utf8(Workbook::from_bytes(bytes.to_vec()).unwrap().pkg.read_part(k).unwrap().to_vec()).unwrap();
         chart_cache_allowed(&lookup, &read(seq), &read(journal)).map_err(|e| format!("{k}: {e}"))?;
