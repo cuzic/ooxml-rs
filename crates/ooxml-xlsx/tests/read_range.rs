@@ -2,7 +2,7 @@ mod common;
 
 use ooxml_core::{Package, PartNameRequest, RegistryPlan, Target};
 use ooxml_xlsx::{
-    CellIndex, CellRange, DateKind, DateRead, Error, FormulaRead, FormulaRole, FormulaText,
+    CellIndex, CellRange, DateKind, DateRead, Error, Format, FormulaRead, FormulaRole, FormulaText,
     MergeRole, ReadOptions, ReadValue, SheetRef, UsedRange, Workbook,
 };
 
@@ -291,6 +291,7 @@ fn numeric_date_projection_uses_styles_and_the_workbook_epoch() {
                 "<row r='{n}'><c r='A{n}' s='{i}'><v>{value}</v></c></row>"
             ));
         }
+        cells.push_str("<row r='24'><c r='A24' s='7'><v>-1</v></c></row>");
         let input = common::p1::book(
             &[("Data", &cells)],
             "",
@@ -305,12 +306,12 @@ fn numeric_date_projection_uses_styles_and_the_workbook_epoch() {
         );
         let mut wb = Workbook::from_bytes(input.clone()).unwrap();
         let typed = wb
-            .read_range(SheetRef::Index(0), range("A1:A23"), &ReadOptions::default())
+            .read_range(SheetRef::Index(0), range("A1:A24"), &ReadOptions::default())
             .unwrap();
         let serial = wb
             .read_range(
                 SheetRef::Index(0),
-                range("A1:A23"),
+                range("A1:A24"),
                 &options(DateRead::Serial, FormulaRead::Omit),
             )
             .unwrap();
@@ -325,7 +326,7 @@ fn numeric_date_projection_uses_styles_and_the_workbook_epoch() {
         assert_eq!(serial.cells[3].value, ReadValue::Number(60.0));
         std::assert_matches!(typed.cells[5].value, ReadValue::DateTime(d) if d.year() == Some(9999) && d.month() == 12 && d.day() == 31);
         std::assert_matches!(typed.cells[7].value, ReadValue::DateTime(d) if d.second() == 0.001);
-        for (cell, date_kind) in typed.cells[8..].iter().zip([
+        for (cell, date_kind) in typed.cells[8..23].iter().zip([
             DateKind::Date,
             DateKind::Time,
             DateKind::Time,
@@ -351,8 +352,58 @@ fn numeric_date_projection_uses_styles_and_the_workbook_epoch() {
             assert_eq!(typed.cells[8 + i].value, ReadValue::Duration(25.0 / 24.0));
             assert_eq!(serial.cells[8 + i].date_kind, Some(DateKind::Elapsed));
         }
+        assert_eq!(typed.cells[23].date_kind, Some(DateKind::Elapsed));
+        assert_eq!(typed.cells[23].value, ReadValue::Number(-1.0));
         assert_eq!(wb.to_bytes().unwrap(), input);
     }
+}
+
+#[test]
+fn active_style_registry_preserves_date_projection() {
+    let format = Format::new().set_num_format("yyyy-mm-dd");
+    let mut wb = Workbook::new().unwrap();
+    wb.worksheet()
+        .unwrap()
+        .cell_mut(0, 0)
+        .unwrap()
+        .set_number_with_format(61.0, &format)
+        .unwrap();
+
+    let mut wb = Workbook::from_bytes(wb.to_bytes().unwrap()).unwrap();
+    let mut ws = wb.worksheet().unwrap();
+    let opts = ReadOptions::default();
+    let before = ws.read_range(range("A1"), &opts).unwrap();
+    assert_eq!(before.cells[0].date_kind, Some(DateKind::Date));
+    std::assert_matches!(before.cells[0].value, ReadValue::DateTime(_));
+
+    ws.cell_mut(0, 1)
+        .unwrap()
+        .set_number_with_format(62.0, &format)
+        .unwrap();
+    let after = ws.read_range(range("A1"), &opts).unwrap();
+    assert_eq!(after.cells, before.cells);
+}
+
+#[test]
+fn value_write_strips_dependent_cache_before_range_read() {
+    let cells = "<row r='1'><c r='A1'><v>1</v></c><c r='B1'><f>A1+1</f><v>2</v></c></row>";
+    let mut wb = Workbook::from_bytes(worksheet(cells, "")).unwrap();
+    let mut ws = wb.worksheet().unwrap();
+    let area = range("A1:B1");
+    let opts = options(DateRead::Typed, FormulaRead::Text);
+    assert_eq!(
+        ws.read_range(area, &opts).unwrap().cells[1].value,
+        ReadValue::Number(2.0)
+    );
+
+    ws.cell_mut(0, 0).unwrap().set_number(4.0).unwrap();
+    let out = ws.read_range(area, &opts).unwrap();
+    assert_eq!(out.cells[0].value, ReadValue::Number(4.0));
+    assert!(out.cells[1].has_formula);
+    assert_eq!(out.cells[1].formula, FormulaText::Text("A1+1".into()));
+    assert_eq!(out.cells[1].value, ReadValue::Blank);
+    let xml = common::text(&wb.to_bytes().unwrap(), SHEET);
+    assert!(xml.contains("<f>A1+1</f></c>"));
 }
 
 #[test]
@@ -496,17 +547,19 @@ fn values_survive_incomplete_formula_census() {
     let cells = concat!(
         "<row r='1'><c r='A1'><v>42</v></c>",
         "<c r='B1'><f t='shared' si='4'/><v>17</v></c>",
-        "<c r='C1' cm='1'><v>33</v></c><c r='D1'><f>1+1</f><v>2</v></c></row>",
+        "<c r='C1' cm='1'><v>33</v></c><c r='D1'><f>1+1</f><v>2</v></c>",
+        "<c r='E1'><f t='shared' si='4' ref='E1:F1'></f><v>5</v></c></row>",
     );
     let input = worksheet(
         cells,
         "<mergeCells count='1'><mergeCell ref='A1:A2'/></mergeCells>",
     );
-    let mut wb = Workbook::from_bytes(input.clone()).unwrap();
+    let mut wb = Workbook::from_bytes(input).unwrap();
+    let before = wb.to_bytes().unwrap();
     let out = wb
         .read_range(
             SheetRef::Index(0),
-            range("A1:D1"),
+            range("A1:E1"),
             &options(DateRead::Typed, FormulaRead::Text),
         )
         .unwrap();
@@ -524,7 +577,14 @@ fn values_survive_incomplete_formula_census() {
     assert_eq!(out.cells[1].role.formula, None);
     assert!(out.cells[2].cell_metadata);
     assert_eq!(out.cells[3].formula, FormulaText::Text("1+1".into()));
-    assert_eq!(wb.to_bytes().unwrap(), input);
+    assert!(out.cells[4].has_formula);
+    assert_eq!(out.cells[4].value, ReadValue::Number(5.0));
+    assert_eq!(
+        out.cells[4].formula,
+        FormulaText::Unavailable("census incomplete")
+    );
+    assert_eq!(out.cells[4].role.formula, None);
+    assert_eq!(wb.to_bytes().unwrap(), before);
 }
 
 #[test]

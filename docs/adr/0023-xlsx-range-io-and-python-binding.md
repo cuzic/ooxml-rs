@@ -1064,8 +1064,10 @@ journal-based, so the units that implement them wait for the J series. Order:
 
 1. **No-op round trip.** For every xlsx fixture: open, `used_range` (both modes),
    `first_free_row`, `read_range` of the stored extent (all option combinations),
-   `defined_names`, `resolve_defined_name` of every name; `to_bytes` is byte-identical to the
-   input (T1/T1b). Same through the Python binding (`open` → reads → `to_bytes`).
+   `defined_names`, `resolve_defined_name` of every name. The `to_bytes` results before and
+   after reading are byte-identical, and the saved archive matches the input by
+   ADR-0001's Layer 1 criteria. Apply the same checks through the Python binding
+   (`open` → baseline `to_bytes` → reads → `to_bytes`).
 2. **Refusals are byte-identical.** Every new refusal and every existing refusal reached
    through the new workbook-scoped writes: a merge member with a changed value, an array
    member, an array anchor, a spill anchor and member, a `vm` cell, a table header, a
@@ -1384,6 +1386,45 @@ including an invalid merge anchor checked by the selected-column
 `Workbook::used_range` and `Workbook::first_free_row` resolve the sheet once
 with U2's `worksheet_ref` and delegate to the corresponding worksheet method.
 
+### U4a — sequential dense reads (#286)
+
+`Worksheet::read_range` and `Workbook::read_range` return the dense
+`RangeRead` projection described in §5. The size guard reports
+`RangeTooLarge { cells, limit }` before allocating the result. The effective
+limit also accounts for the platform's maximum vector size.
+The workbook entry point resolves the sheet through `worksheet_ref`.
+
+Reads clip the row and cell indexes to the rectangle. They classify formats
+from a read-only style snapshot, share the existing verified-master rule and
+date classifier, and populate merge and formula ranges independently.
+Date-only ISO text uses midnight. Seconds without a fraction and fractional
+seconds with one or two digits are normalized to the writer's millisecond
+ISO parser. The reader accepts these stored forms with UTC or no offset.
+
+The shared read implementation accepts a cache-mask predicate for the
+normalized Journal path in U4c. It asks the fallible predicate once per cached
+formula or array result after releasing worksheet views. Sequential reads
+pass no mask and stage no deferred projections.
+
+On 2026-12-03 the owner approved comparing complete saves before and after
+reading byte for byte, and comparing the saved archive with the input by
+ADR-0001's Layer 1 criteria. Saving without edits already changes ZIP
+container metadata in some archives.
+
+When the formula census is blocked, a shared cell with a `ref` and an empty
+formula body reports `Unavailable("census incomplete")`.
+
+A numeric time below one day is rounded to milliseconds and remains time
+only, so rounding across midnight yields 00:00. An ISO date outside the
+selected workbook serial system can still be read as a typed date. Serial
+mode refuses it with `InvalidValue`. Both modes refuse unsupported offsets
+and fractional precision finer than milliseconds.
+
+U4c must check mask candidates against the Journal strip rules independently
+of the displayed array roles. The twin oracle should cover `#SPILL!` anchors
+with a result rectangle and ordinary cached values inside it, including when
+sheet-wide array roles are incomplete. The sequential path passes no mask.
+
 ### U6 — defined names (#172)
 
 - `SheetRef` (§2) landed here, ahead of U2, for the `scope` argument; `worksheet_ref` did
@@ -1524,39 +1565,3 @@ No finding is rebutted.
 |---|---|
 | m1 | Fixed: stale-cache write-back replacing the formula is documented with workarounds (re-read or `formulas="formula"`) in §6.2 and §11.4. |
 | n1 | Fixed: superseded "shared report" wordings annotated. |
-
-### U4a post-acceptance implementation note — sequential dense reads
-
-`Worksheet::read_range` and `Workbook::read_range` return the dense
-`RangeRead` projection described in §5. The size guard reports
-`RangeTooLarge { cells, limit }` before allocating the result. The effective
-limit also accounts for the platform's maximum vector size.
-The workbook entry point resolves the sheet through `worksheet_ref`.
-
-Reads clip the row and cell indexes to the rectangle. They classify formats
-from a read-only style snapshot, share the existing verified-master rule and
-date classifier, and populate merge and formula ranges independently.
-Date-only ISO text uses midnight. Seconds without a fraction and fractional
-seconds with one or two digits are normalized to the writer's millisecond
-ISO parser. The reader accepts these stored forms with UTC or no offset.
-
-The shared read implementation accepts a cache-mask predicate for the
-normalized Journal path in U4c. It asks the fallible predicate once per cached
-formula or array result after releasing worksheet views. Sequential reads
-pass no mask and stage no deferred projections.
-
-For fixture verification, the original Layer 1 entries are compared with
-the output and the complete save is compared before and after reading.
-Existing no-read saves already rewrite ZIP envelope metadata in some
-archives. The requirement for whole-input archive equality is open.
-
-A numeric time below one day is rounded to milliseconds and remains time
-only, so rounding across midnight yields 00:00. An ISO date outside the
-selected workbook serial system can still be read as a typed date. Serial
-mode refuses it with `InvalidValue`. Both modes refuse unsupported offsets
-and fractional precision finer than milliseconds.
-
-U4c must check mask candidates against the Journal strip rules independently
-of the displayed array roles. The twin oracle should cover `#SPILL!` anchors
-with a result rectangle and ordinary cached values inside it, including when
-sheet-wide array roles are incomplete. The sequential path passes no mask.

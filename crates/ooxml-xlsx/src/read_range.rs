@@ -518,7 +518,7 @@ impl FormulaReader<'_, '_> {
             && formula
                 .attr(QName::new("", "t"))
                 .is_some_and(|kind| kind.trim() == "shared")
-            && formula.attr(QName::new("", "ref")).is_none()
+            && (formula.attr(QName::new("", "ref")).is_none() || formula.text().is_empty())
         {
             return FormulaText::Unavailable("census incomplete");
         }
