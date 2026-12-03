@@ -25,7 +25,13 @@ cargo clippy --workspace --all-targets --all-features -- -D warnings
 cargo xtask codegen --check
 ```
 
-- 3 つとも通ること。
+- 3 つとも **CI で**通ること（CI は毎 PR、この 3 つを workspace 全体で回す）。手元で workspace 全体を回す必要はない。
+  main と衝突している PR では CI が走らないので、先に main を取り込む。
+- 手元では、push する前に次を通す（「手元のビルドの負荷」も読む）:
+  - 触ったクレートのテストと clippy:
+    `cargo test -p <crate> --all-features` と `cargo clippy -p <crate> --all-targets --all-features -- -D warnings`
+  - `codegen/`、`xtask/`、生成物に触れたときは `cargo xtask codegen --check`
+- PR 本文には、手元で回したものと CI に任せたものを分けて書く。CI が終わる前に「全部通った」と書かない。
 - `ooxml-pptx` か `ooxml-core` に触れたら、CI の python-pptx オラクル（`.github/workflows/ci.yml`）も通ること。
   手元で回す場合（pip にネットワークが要る。無ければ CI に任せる）:
 
@@ -41,6 +47,18 @@ cargo xtask codegen --check
 - **局所性**: 編集は触ったノードの span の外を変えない（ADR-0001 の T1/T1b/T2）。
 - 新しい公開 API・拒否・挙動変更は、該当 ADR の post-acceptance note か PR 本文に記録する。
 - 新しいコードには、それを壊す変異（手書きでよい）を最低 1 つ用意し、テストで落ちることを確かめる。
+
+## 手元のビルドの負荷
+
+同じマシンで複数のエージェントが同時に作業する。重いコマンドを重ねると全員が遅くなり、計測値も信用できなくなる。
+
+- cargo の並列数は 8 を標準にする: `export CARGO_BUILD_JOBS=8`（CI には設定しない）。
+- workspace 全体のテストと clippy、ADR が求める長時間の oracle（20,000 ケースなど）、性能計測は、
+  `tools/heavy.sh <コマンド>` で実行する。同じユーザーの中で 1 本ずつ順番に走る。
+  `CARGO_BUILD_JOBS` が未設定なら 8 にする（設定済みの値はそのまま使う）。これはビルドの並列数で、テストのスレッド数は変えない。
+- 順番待ちは長くなることがある。時間制限のある実行環境では、バックグラウンドで実行して完了を待つ。
+- `heavy.sh` が止めるのは `heavy.sh` どうしの重なりだけ。性能計測の前には `uptime` で負荷を確かめ、
+  負荷平均を計測値と一緒に報告する。負荷が高いときは測り直す。
 
 ## 安全規則
 
