@@ -1196,3 +1196,36 @@ fn nested_relationships_keep_the_opc_depth_floor() {
     saved.sort_unstable_by(|a, b| a.0.cmp(&b.0));
     assert_eq!(saved, original);
 }
+
+#[test]
+fn main_document_part_resolves_an_equivalent_stored_entry() {
+    const MAIN: &str = "xl/workbook.xml";
+
+    for (target, extra, expected) in [
+        (MAIN, "", Some(MAIN)),
+        ("XL/WORKBOOK.XML", "", Some(MAIN)),
+        ("xl/%77orkbook.xml", "", Some(MAIN)),
+        ("xl/%2577orkbook.xml", "", Some("xl/%2577orkbook.xml")),
+        ("xl/absent.xml", "", Some("xl/absent.xml")),
+        ("XL/WORKBOOK.XML", r#" TargetMode="External""#, None),
+    ] {
+        let rels = PKG_RELS.replacen(
+            r#"Target="xl/workbook.xml""#,
+            &format!(r#"Target="{target}"{extra}"#),
+            1,
+        );
+        let input = zip_of(&[
+            ("[Content_Types].xml", CT_MIN),
+            ("_rels/.rels", &rels),
+            (MAIN, "<w/>"),
+        ]);
+        let pkg = Package::from_bytes(input).unwrap();
+        let baseline = pkg.to_bytes().unwrap();
+
+        assert_eq!(pkg.main_document_part().as_deref(), expected, "{target}{extra}");
+        assert_eq!(pkg.package_relationships().by_id("rId1").unwrap().target, target);
+        assert_eq!(pkg.contains(target), target == MAIN);
+        assert_eq!(pkg.read_part("_rels/.rels").unwrap(), rels.as_bytes());
+        assert!(pkg.to_bytes().unwrap() == baseline, "{target}{extra}: saved bytes changed");
+    }
+}
