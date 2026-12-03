@@ -2,6 +2,10 @@
 
 Validated read-only Opus review, recorded by Codex.
 
+対象: test/core-nested-relationships-depth @ 8a479c8e2700c7a3c4aac7e09dadccff543bc6f7
+
+converged: yes. Blocker 0, Major 0, Minor 0, nit 1. Required CI remains a separate gate.
+
 - Reviewed commit: `8a479c8e2700c7a3c4aac7e09dadccff543bc6f7`
 - Base: `4e14ad6dcab9c156f0dfc39134a3fe221be1cbbd`
 
