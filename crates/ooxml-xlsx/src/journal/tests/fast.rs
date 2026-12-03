@@ -5,9 +5,9 @@
 //! path fails inside. Oracle 14: after a cut by either, the Journals are the
 //! same: bytes (the saved output), normalized reads, echoes, and white-box the
 //! census, the row indexes, `tracked`, the key index and the ends; then the
-//! same further ops give equal results on both. The registries (`sharedStrings`,
-//! `styles`) are compared only through the saved bytes: the fast path leaves
-//! the items a cut op added, which the save's R4 drops (decision 8).
+//! same further ops give equal results on both. Shared strings and styles are
+//! compared through the saved bytes. R4 drops unreferenced shared strings left
+//! by a fast cut. A cut that grew a style table replays.
 
 use std::assert_matches;
 use std::collections::BTreeMap;
@@ -150,6 +150,8 @@ struct Counts {
     saved_before: u32,
     structural: u32,
     driver_panics: u32,
+    immediate_saves: u32,
+    immediate_fast_saves: u32,
 }
 
 impl std::ops::AddAssign for Counts {
@@ -161,7 +163,27 @@ impl std::ops::AddAssign for Counts {
         self.saved_before += o.saved_before;
         self.structural += o.structural;
         self.driver_panics += o.driver_panics;
+        self.immediate_saves += o.immediate_saves;
+        self.immediate_fast_saves += o.immediate_fast_saves;
     }
+}
+
+fn compare_saved_bytes(a: Result<Vec<u8>, JournalError>, b: Result<Vec<u8>, JournalError>) -> Result<bool, String> {
+    match (a, b) {
+        (Ok(a), Ok(b)) if a == b => Ok(true),
+        (Err(a), Err(b)) if format!("{a:?}") == format!("{b:?}") => Ok(false),
+        (a, b) => Err(format!("saved bytes or errors differ: {:?} vs {:?}", a.map(|v| v.len()), b.map(|v| v.len()))),
+    }
+}
+
+#[test]
+fn save_comparison_distinguishes_errors_from_successful_bytes() {
+    assert_matches!(compare_saved_bytes(Ok(vec![1]), Ok(vec![1])), Ok(true));
+    assert_matches!(
+        compare_saved_bytes(Err(JournalError::Broken { at: 1 }), Err(JournalError::Broken { at: 1 })),
+        Ok(false)
+    );
+    assert!(compare_saved_bytes(Err(JournalError::Broken { at: 1 }), Err(JournalError::Broken { at: 2 })).is_err());
 }
 
 /// Runs `case` twice, cuts both at the end of the first `k` steps (one by
@@ -222,11 +244,9 @@ fn oracle14_on(base: &[u8], steps: &[Step], k: usize, near_end: bool, save_at: O
         b2.fast_off = true;
         mutated_truncate(&mut a2, t).map_err(|e| format!("{e:?}"))?;
         b2.truncate(t).map_err(|e| format!("{e:?}"))?;
-        match (a2.save(), b2.save()) {
-            (Ok(x), Ok(y)) if x == y => {}
-            (Err(x), Err(y)) if format!("{x:?}") == format!("{y:?}") => {}
-            (x, y) => return Err(format!("the bytes saved right after the cut differ: {:?} vs {:?}", x.map(|v| v.len()), y.map(|v| v.len()))),
-        }
+        let saved = compare_saved_bytes(a2.save(), b2.save()).map_err(|e| format!("immediately after the cut: {e}"))?;
+        c.immediate_saves = u32::from(saved);
+        c.immediate_fast_saves = u32::from(saved && a2.fast_stats.fast > 0);
     }
     // the same further ops on both: the cut steps again
     for step in &steps[k..] {
@@ -313,6 +333,8 @@ fn oracle14_generators_take_the_fast_path_often_enough() {
     // (a sixth before a cut that grew a style table replayed)
     assert!(total.fast * 8 >= total.cut, "{total:?}");
     assert!(total.replayed >= 20, "{total:?}");
+    assert!(total.immediate_saves >= 200, "{total:?}");
+    assert!(total.immediate_fast_saves >= 25, "{total:?}");
     assert!(total.saved_before >= 20, "{total:?}");
     assert!(total.structural >= 50, "{total:?}");
     // only the known `add_table` difference is skipped, rarely
@@ -1000,23 +1022,16 @@ fn random_case(seed: u64) -> Result<(u32, u32), String> {
                 cuts += 1;
                 compare(&mut a, &mut b).map_err(|e| ctx(format!("after truncate({t}): {e}")))?;
                 if r.below(3) == 0 {
-                    let (x, y) = (a.save(), b.save());
-                    if x.as_ref().ok() != y.as_ref().ok() {
-                        return Err(ctx(format!("the bytes saved right after truncate({t}) differ")));
-                    }
+                    compare_saved_bytes(a.save(), b.save())
+                        .map_err(|e| ctx(format!("immediately after truncate({t}): {e}")))?;
                 }
             }
         } else {
-            let (x, y) = (a.save(), b.save());
-            if x.as_ref().ok() != y.as_ref().ok() {
-                return Err(ctx("the bytes of a save differ".into()));
-            }
+            compare_saved_bytes(a.save(), b.save()).map_err(ctx)?;
         }
     }
     compare(&mut a, &mut b).map_err(|e| format!("seed {seed}: at the end: {e}"))?;
-    if a.save().ok() != b.save().ok() {
-        return Err(format!("seed {seed}: the final bytes differ"));
-    }
+    compare_saved_bytes(a.save(), b.save()).map_err(|e| format!("seed {seed}: final save: {e}"))?;
     Ok((cuts, a.fast_stats.fast))
 }
 
@@ -1118,11 +1133,8 @@ fn a_cut_that_reused_an_xf_and_value_only_cuts_stay_fast() {
 fn the_growth_mark_mutants_are_killed() {
     growth_then_raw_index(None);
     assert!(super::ledger::caught(|| growth_then_raw_index(Some(TruncMutant::FastNoGrowthMark))), "mark not recorded: survives");
-    // The mark looking at `cellXfs` only is an equivalent mutant for the ops a
-    // cut can take: an item in another table is only reachable through a new
-    // xf naming it, so whenever one table grew `cellXfs` grew too (asserted
-    // here for each kind of call; dxfs and `dxf` codes grow only for barrier
-    // ops, which are never eligible).
+    // These ordinary new styles grow both the component table and cellXfs,
+    // so they do not by themselves distinguish a cellXfs-only mark.
     let grows = [
         c1("A1", CellCall::Font(italic())),
         c1("A1", CellCall::Fill(fill_n(7))),
@@ -1143,4 +1155,41 @@ fn the_growth_mark_mutants_are_killed() {
         put(&mut k, op);
         assert!(k.log()[0].fast.grew_styles);
     }
+}
+
+/// Fills may grow when a write reuses an existing cellXf (review round 2).
+fn reserved_fills_then_cut(growth_mark: Option<crate::mutant_hooks::Hook>) {
+    let styles = super::fixtures::custom_styles(false)
+        .replace(r#"<fills count="2"><fill><patternFill patternType="none"/></fill><fill><patternFill patternType="gray125"/></fill></fills>"#, "")
+        .replacen(
+            r#"<xf numFmtId="0" fontId="0" fillId="0" borderId="0" xfId="0"/>"#,
+            r#"<xf numFmtId="0" fontId="0" fillId="0" borderId="0" xfId="0" applyFill="1"/>"#,
+            1,
+        );
+    let base = super::fixtures::package(&[("Sheet1", "<sheetData/>".into())], &[], None, &styles);
+    let (mut fast, mut replay) = pair(&base);
+    let op = c1("A1", CellCall::Fill(crate::Fill::NoFill));
+    let before = fast.shadow_mut().style_growth_mark().unwrap();
+    {
+        let _guard = growth_mark.map(crate::mutant_hooks::Guard::set);
+        put(&mut fast, op.clone());
+    }
+    let after = fast.shadow_mut().style_growth_mark().unwrap();
+    assert_eq!((before[2], after[2]), (0, 2), "reserve the two default fills");
+    assert_eq!(before[4], after[4], "reuse an existing cellXf");
+    put(&mut replay, op);
+    fast.truncate(0).unwrap();
+    replay.truncate(0).unwrap();
+    assert_eq!(stats(&fast), (0, 1, 0), "growing fills requires replay");
+    assert_eq!(fast.shadow_mut().style_growth_mark().unwrap(), before);
+    assert!(compare_saved_bytes(fast.save(), replay.save()).unwrap());
+}
+
+#[test]
+fn a_cell_xfs_only_mark_misses_reserved_fill_growth() {
+    reserved_fills_then_cut(None);
+    assert!(
+        super::ledger::caught(|| reserved_fills_then_cut(Some(crate::mutant_hooks::Hook::OnlyCellXfsMark))),
+        "cellXfs-only growth mark survives"
+    );
 }

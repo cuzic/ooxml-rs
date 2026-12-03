@@ -795,10 +795,10 @@ moved revision 7's §4.2 `start`, §4.4, §7, §7.1, §7.2 and the Commit-time p
   thing that changes them), so the echoes are restored exactly as a replay restores them.
   (c) A failure inside the fast path (an `Err`, a poisoned shadow, a kept op deciding
   differently) falls back to replay, never breaks the Journal; a panic leaves the stale mark
-  and the next call replays. (d) The registries (`sharedStrings`, `styles`) keep the items a
-  cut op added until the save's R4 drops them: oracle 14 compares them only through output
-  bytes (designer decision 8); the census, the row indexes, `tracked`, the key index and the
-  ends are compared directly. (e) Oracle 14 is generated over `case_s` and
+  and the next call replays. (d) Shared strings added by a fast cut can remain until the
+  save's R4 drops them. Oracle 14 compares shared strings and styles through output bytes
+  (designer decision 8); the census, the row indexes, `tracked`, the key index and the ends
+  are compared directly. Style growth makes a cut replay as described in (g). (e) Oracle 14 is generated over `case_s` and
   `structural_case_s` (`OOXML_J3_CASES`; 256 in CI, 2,000 by hand): fast and replay agree,
   then the cut ops are taken again on both and the results, the states and the saves agree.
   Mutants: `FastKeepsKeys`, `FastKeepsEnds`, `FastSkipsOneRestore`, `FastSkipsReapply`,
@@ -816,18 +816,25 @@ moved revision 7's §4.2 `start`, §4.4, §7, §7.1, §7.2 and the Commit-time p
   `m2_a_row_a_snapshot_saw_stays`. The reviewer's random comparison is kept as the ignored
   `random_cuts_agree_with_replay`. (g) *Style registry growth (owner decision 2026-12-03,
   PR #302 question 1; settles m2 and m3).* A cut that **grew a style table** replays. `Fast`
-  gains `grew_styles`, judged at append (and so recomputed by every replay) from the
-  registry's table sizes before and after the call (`Styles::growth_mark`: numFmts, fonts,
-  fills, borders, cellXfs, dxfs and the codes a `dxf` took; sst growth is not observable
-  through an op and is not included). A kept op that grows a table when applied again
-  makes the fast path fall back. Rejected alternative: restoring the table lengths after a
+  gains `grew_styles`, judged at append and stored with the logged op. The mark compares
+  the registry's table sizes before and after the call (`Styles::growth_mark`: numFmts,
+  fonts, fills, borders, cellXfs, dxfs and the codes a `dxf` took). SST growth is not
+  observable through an op and is not included. Replay runs the same marking logic
+  without replacing the append-time mark in the log. The fast path defensively falls
+  back if re-applying a kept op grows a table. The reviewer found no normal input that
+  reaches this case. Rejected alternative: restoring the table lengths after a
   fast cut (needs a registry truncate with reverse lookups, `@count` and dirty flags; the
   existing `compact_styles` walks every cell). Oracle 14's further-ops phase no longer
   stops at a raw `StyleIndex`. Mutants: `FastNoGrowthMark` (killed by
   `a_cut_that_created_an_xf_replays_and_its_index_is_refused_alike`, via
-  `the_growth_mark_mutants_are_killed`); a mark on `cellXfs` only is an equivalent mutant
-  for the ops a cut can take (an item in another table is reached only through a new xf;
-  asserted in the same test; dxfs grow only for barrier ops, never eligible).
+  `the_growth_mark_mutants_are_killed`); `OnlyCellXfsMark` is killed by a workbook whose
+  missing fills table must be populated even though the write reuses an existing xf
+  (`a_cell_xfs_only_mark_misses_reserved_fill_growth`). The oracle counts successful
+  immediate save comparisons, including those that took the fast path. Its random probe
+  compares errors as well as successful save bytes. The first keyed write after a
+  structural op may rebuild the style registry even for a value-only write. The round 2
+  release probe measured 101 ms versus 5.5 ms without the growth mark on a 10,000-row
+  sheet, recording a separate performance follow-up.
 - **J2d: splice, echo ends, oracle 11 across epochs.** (a) *Splice* is
   `OpKind::Splice { axis, at, delete, values }` (`values[i]`: the new line `i`'s
   `(index on the other axis, value)` pairs, values only: no styles or heights),
