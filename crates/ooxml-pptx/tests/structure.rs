@@ -1376,3 +1376,25 @@ fn text_box_refuses_wrapped_or_ambiguous_shape_tree_parents() {
         assert_eq!(deck.to_bytes().unwrap(), unchanged(&input));
     }
 }
+
+#[test]
+fn text_box_initial_text_succeeds_when_later_text_edits_are_locked() {
+    let comment = "ppt/comments/modernComment_100_BDA71F5F.xml";
+    let input = patch(&fixture("project/powerpoint-shape-comment.pptx"), comment, |xml| {
+        let start = xml.find("<ac:deMkLst ").unwrap();
+        let end = xml.find("</ac:deMkLst>").unwrap() + "</ac:deMkLst>".len();
+        format!("{}<p188:unknownAnchor/>{}", &xml[..start], &xml[end..])
+    });
+    let mut deck = Presentation::from_bytes(input.clone()).unwrap();
+    let id = deck.next_shape_id(0).unwrap();
+    let mut slide = deck.slide_mut(0).unwrap();
+    let mut shape = slide.add_text_box(TEXT_BOX_RECT, "initial text").unwrap();
+    assert_matches!(
+        shape.text_body_mut().unwrap().set_text("later text"),
+        Err(Error::CommentAnchoredText { shape_id }) if shape_id == id
+    );
+    let slide = slide.as_slide();
+    let shape = slide.shape_by_id(id).unwrap().unwrap();
+    assert_eq!(shape.text_body().unwrap().text(), "initial text");
+    assert_eq!(part(&deck.to_bytes().unwrap(), comment), part(&input, comment));
+}

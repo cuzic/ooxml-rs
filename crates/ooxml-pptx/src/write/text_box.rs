@@ -17,7 +17,13 @@ use crate::slides::next_shape_id_in_part;
 impl SlideMut<'_> {
     /// Adds an unformatted text box at the front of this slide's z-order
     /// (ADR-0012 §4.5). The rectangle is in EMU and the text follows
-    /// [TextBodyMut::set_text].
+    /// [`TextBodyMut::set_text`].
+    ///
+    /// Errors include [`Error::ValueOutOfRange`] for an invalid rectangle,
+    /// [`Error::InvalidXmlChar`] for invalid text, and
+    /// [`Error::ShapeIdsExhausted`]. An unreadable comment part, a missing
+    /// or ambiguous shape tree, or an indeterminate z-order also refuses
+    /// before the slide changes.
     pub fn add_text_box(&mut self, rect: Rect, text: &str) -> Result<ShapeMut<'_>> {
         validate_rect(rect)?;
         let mut staged = self.doc.clone();

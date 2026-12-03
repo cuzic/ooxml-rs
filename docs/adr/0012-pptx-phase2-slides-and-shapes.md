@@ -124,7 +124,7 @@
     (media content types). The shape-id allocation they need
     (`Presentation::next_shape_id`) is in #51 (review m2).
 
-- **Post-acceptance note (text-box follow-up):** `SlideMut::add_text_box`
+- **Post-acceptance note (2026-12-03, text-box follow-up):** `SlideMut::add_text_box`
   uses ADR-0016's `ShapeMut::set_rect` rectangle bounds and
   `ValueOutOfRange` error. The initial text uses the Phase 0 body rules,
   including one empty paragraph for empty text. With ADR-0020 ranked

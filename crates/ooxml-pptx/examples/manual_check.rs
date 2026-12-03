@@ -1075,7 +1075,6 @@ fn main() -> R {
         ],
     });
 
-
     for case in advance_case::CASES {
         let mut deck = Presentation::open(fixture(case.fixture))?;
         case.edit(&mut deck)?;
