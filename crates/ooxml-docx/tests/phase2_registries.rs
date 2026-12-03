@@ -744,7 +744,7 @@ fn t_reg_random_operations_on_every_writable_fixture() {
 
             let (result, additions) = match operation {
                 0 => (
-                    doc.create_list(if level % 2 == 0 { ListTemplate::Decimal } else { ListTemplate::Bullet })
+                    doc.create_list(if level.is_multiple_of(2) { ListTemplate::Decimal } else { ListTemplate::Bullet })
                         .map(|id| lists.push(id)),
                     vec!["num", "abstract", "nsid"],
                 ),
