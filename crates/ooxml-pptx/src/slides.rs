@@ -13,6 +13,7 @@ use ooxml_schema::pml;
 
 use crate::error::{Error, Result};
 use crate::names::*;
+use crate::presentation::existing_part_name;
 use crate::write::SlideMut;
 mod notes;
 pub(crate) mod comments;
@@ -232,7 +233,7 @@ impl crate::Presentation {
         let Some(props) = rels
             .by_type(REL_PRES_PROPS)
             .filter_map(|r| rels.resolve(r))
-            .find_map(|target| self.pkg.part_name(&target).map(str::to_owned))
+            .find_map(|target| existing_part_name(&self.pkg, &target).map(str::to_owned))
         else {
             return Ok(());
         };
@@ -564,7 +565,7 @@ impl crate::Presentation {
             .filter(|r| {
                 pres_rels.resolve(r)
                     .as_deref()
-                    .and_then(|target| self.pkg.part_name(target))
+                    .and_then(|target| existing_part_name(&self.pkg, target))
                     == Some(part.as_str())
             })
             .map(|r| r.id.clone())
@@ -585,7 +586,7 @@ impl crate::Presentation {
         let view_props: Option<String> = main_rels
             .by_type(REL_VIEW_PROPS)
             .filter_map(|r| main_rels.resolve(r))
-            .find_map(|target| self.pkg.part_name(&target).map(str::to_owned));
+            .find_map(|target| existing_part_name(&self.pkg, &target).map(str::to_owned));
         // references by relationship
         for inc in self.pkg.incoming_relationships(&part)? {
             let src = inc.source.clone().unwrap_or_default();
@@ -643,7 +644,7 @@ impl crate::Presentation {
                 .filter(|r| {
                     vrels.resolve(r)
                         .as_deref()
-                        .and_then(|target| self.pkg.part_name(target))
+                        .and_then(|target| existing_part_name(&self.pkg, target))
                         == Some(part.as_str())
                 })
                 .map(|r| r.id.clone())

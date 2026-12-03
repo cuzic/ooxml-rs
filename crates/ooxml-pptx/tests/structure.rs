@@ -665,8 +665,11 @@ fn delete_refusals_leave_the_package_unchanged() {
         let mut p = Presentation::from_bytes(src.clone()).unwrap();
         let l = p.layouts().unwrap()[0].clone();
         assert_matches!(p.delete_slide(0), Err(Error::ShowRangeByPosition));
+        assert_eq!(p.to_bytes().unwrap(), before);
         assert_matches!(p.move_slide(0, 1), Err(Error::ShowRangeByPosition));
+        assert_eq!(p.to_bytes().unwrap(), before);
         assert_matches!(p.duplicate_slide(0, None), Err(Error::ShowRangeByPosition));
+        assert_eq!(p.to_bytes().unwrap(), before);
         assert_matches!(p.add_slide(&l, None), Err(Error::ShowRangeByPosition));
         assert_eq!(p.to_bytes().unwrap(), before);
     }
@@ -1230,10 +1233,14 @@ fn custom_shows_naming_the_slide_by_another_rid_refuse() {
     let src = patch(&src, "ppt/presentation.xml", |s| {
         s.replace("<p:sldSz", "<p:custShowLst><p:custShow name=\"x\" id=\"0\"><p:sldLst><p:sld r:id=\"rId98\"/></p:sldLst></p:custShow></p:custShowLst><p:sldSz")
     });
-    let alias = patch(&src, "ppt/_rels/presentation.xml.rels", |s| {
+    let show_alias = patch(&src, "ppt/_rels/presentation.xml.rels", |s| {
+        let (original, show) = s.split_once("Id=\"rId98\"").unwrap();
+        format!("{original}Id=\"rId98\"{}", show.replace("slides/slide1.xml", "slides/SLIDE1.xml"))
+    });
+    let both_aliases = patch(&show_alias, "ppt/_rels/presentation.xml.rels", |s| {
         s.replace("slides/slide1.xml", "slides/SLIDE1.xml")
     });
-    for src in [src, alias] {
+    for src in [src, show_alias, both_aliases] {
         let mut p = Presentation::from_bytes(src.clone()).unwrap();
         assert_matches!(p.delete_slide(0), Err(Error::SlideInCustomShow));
         assert_eq!(p.to_bytes().unwrap(), unchanged(&src));
@@ -1522,7 +1529,15 @@ fn an_alias_does_not_add_an_editable_entry_when_a_slide_has_multiple_claims() {
         let mut p = Presentation::from_bytes(input).unwrap();
         assert_eq!(p.slide(0).is_ok(), first_readable);
         assert_matches!(p.slide(1), Err(Error::DanglingSlide { .. }));
-        assert!(p.delete_slide(0).is_err());
+        if first_readable {
+            use ooxml_core::{RegistryRefusal, RemoveRefusal};
+            assert_matches!(p.delete_slide(0), Err(Error::Core(ooxml_core::Error::RegistryRefused {
+                reason: RegistryRefusal::Remove(RemoveRefusal::StillReferenced { ref id, .. }),
+                ..
+            })) if id == "rId3");
+        } else {
+            assert_matches!(p.delete_slide(0), Err(Error::DanglingSlide { .. }));
+        }
         assert_matches!(p.delete_slide(1), Err(Error::DanglingSlide { .. }));
         assert_eq!(p.to_bytes().unwrap(), saved);
     }
