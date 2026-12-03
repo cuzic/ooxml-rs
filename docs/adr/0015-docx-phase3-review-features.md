@@ -1078,7 +1078,9 @@ than 64 style chain returns `StyleCycle`.
 
 For a present `w:tblLook` element, any named flag in the WordprocessingML
 namespace suppresses the whole legacy `w:val` mask (Issue #348).
-Absent or malformed named flag values then use the library's false default.
+Absent named flag values then use the library's false default. The
+Microsoft note does not specify malformed values. This library resolves
+those values to false as well.
 The library resolves an omitted `w:tblLook` element to zero flags. Word's
 documented default for an omitted element is `0x04A0`. See
 [MS-OI29500 table style conditional formatting settings].
