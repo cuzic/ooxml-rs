@@ -22,6 +22,8 @@ pub(crate) enum Hook {
     ShiftedRowIsChanged,
     /// `restore_cell` drops an empty session row even when its snapshot saw the row (PR #302 M2).
     DropSeenRow,
+    /// The style growth mark looks at `cellXfs` only (PR #302 round 1, m2/m3).
+    OnlyCellXfsMark,
 }
 
 thread_local! {

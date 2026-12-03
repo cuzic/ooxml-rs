@@ -902,6 +902,7 @@ impl Journal {
         let part_before = snapshot_error
             .as_ref()
             .map(|_| self.sheet_part_text(input.sheet));
+        let styles_before = self.shadow.style_growth_mark();
         let applied = match staged {
             Staged::Headers(staged) => self.shadow.apply_with_headers(staged, plan),
             Staged::Dynamic(action) => {
@@ -936,13 +937,17 @@ impl Journal {
         if std::mem::take(&mut self.drop_fresh_once) {
             fresh.clear();
         }
+        // an unreadable style registry before or after counts as growth
+        let grew_styles = styles_before.is_none() || self.shadow.style_growth_mark() != styles_before;
+        #[cfg(test)]
+        let grew_styles = grew_styles && self.trunc_mutant != Some(truncate::TruncMutant::FastNoGrowthMark);
         self.tracked.extend(fresh);
         let op = self.op_of(input).map_err(|source| JournalError::Internal { seq, source })?;
         for key in self.keys_of(&op) {
             self.push_key(key, seq);
         }
         Ok(Accepted {
-            fast: Fast { eligible, style_sensitive: false, cells: fast_cells },
+            fast: Fast { eligible, style_sensitive: false, cells: fast_cells, grew_styles },
             op,
             targets,
             snapshot_failed,
@@ -1575,6 +1580,11 @@ pub(crate) struct Fast {
     pub(crate) style_sensitive: bool,
     /// The cells the call targeted (the keys of its restore).
     pub(crate) cells: Vec<CellKey>,
+    /// The call appended to a style table (owner decision 2026-12-03): a cut of
+    /// it replays, because a restore leaves the item, and a raw `StyleIndex`
+    /// naming it would be taken. Judged at append from the registry's sizes
+    /// before and after, so a replay recomputes it.
+    pub(crate) grew_styles: bool,
 }
 
 /// What `accept` hands on: the logged form, the targets, whether a

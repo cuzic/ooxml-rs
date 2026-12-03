@@ -149,7 +149,6 @@ struct Counts {
     refused: u32,
     saved_before: u32,
     structural: u32,
-    style_index_gap: u32,
     driver_panics: u32,
 }
 
@@ -161,7 +160,6 @@ impl std::ops::AddAssign for Counts {
         self.refused += o.refused;
         self.saved_before += o.saved_before;
         self.structural += o.structural;
-        self.style_index_gap += o.style_index_gap;
         self.driver_panics += o.driver_panics;
     }
 }
@@ -236,15 +234,6 @@ fn oracle14_on(base: &[u8], steps: &[Step], k: usize, near_end: bool, save_at: O
             Step::Input(i) => (a.append(Api::Native, (**i).clone()).map(drop), b.append(Api::Native, (**i).clone()).map(drop)),
             Step::Structural(s) => (journal_structural(&mut a, s), journal_structural(&mut b, s)),
         };
-        // Open question (PR body): the fast path keeps the style items a cut op
-        // added until the save, so a raw `StyleIndex(i)` that names one is
-        // taken by it and refused by a replay. Only this is excused; the case ends here.
-        if matches!(&y, Err(JournalError::Op(crate::error::Error::StyleIndexOutOfRange { .. })))
-            && matches!(&x, Ok(_) | Err(JournalError::Op(crate::error::Error::StyleIndexOutOfRange { .. })))
-        {
-            c.style_index_gap = 1;
-            return Ok(c);
-        }
         if format!("{x:?}") != format!("{y:?}") {
             return Err(format!("further op {step:?}: {x:?} vs {y:?}"));
         }
@@ -320,8 +309,9 @@ fn oracle14_generators_take_the_fast_path_often_enough() {
     }
     eprintln!("oracle 14 coverage over 400 draws: {total:?}");
     assert!(total.cut >= 100, "{total:?}");
-    // at least a sixth of the cuts that cut something take the fast path
-    assert!(total.fast * 6 >= total.cut, "{total:?}");
+    // at least an eighth of the cuts that cut something take the fast path
+    // (a sixth before a cut that grew a style table replayed)
+    assert!(total.fast * 8 >= total.cut, "{total:?}");
     assert!(total.replayed >= 20, "{total:?}");
     assert!(total.saved_before >= 20, "{total:?}");
     assert!(total.structural >= 50, "{total:?}");
@@ -364,12 +354,13 @@ fn ragged_keyed_base() -> Vec<u8> {
 fn ragged_steps_s() -> impl Strategy<Value = Vec<Step>> {
     use super::model::{Axis, StructOp};
     let cell_s = (0usize..2, 0usize..2, 1u32..5).prop_map(|(sheet, col, row)| (sheet, format!("{}{row}", ["A", "B"][col])));
-    let keyed = (cell_s, 0u8..5, 0u8..30).prop_map(|((sheet, a1), what, v)| {
+    let keyed = (cell_s, 0u8..6, 0u8..30).prop_map(|((sheet, a1), what, v)| {
         let call = match what {
             0 => CellCall::Number(f64::from(v)),
             1 => CellCall::String(format!("s{v}")),
             2 => CellCall::Font(bold()),
             3 => CellCall::ClearValue,
+            4 => CellCall::StyleIndex(u32::from(v) % 9),
             _ => CellCall::Formula("A1+1".into()),
         };
         Step::Input(Box::new(cell(sheet, &a1, call)))
@@ -571,7 +562,7 @@ fn a_cut_r1_skipped_op_is_fast() {
 /// replay does.
 #[test]
 fn after_a_save_cutting_to_the_mark_restores_the_echo_records() {
-    let ops = [num("A1", 1.0), c1("B2", CellCall::Font(bold())), num("A3", 4.0), num("A1", 9.0), c1("B2", CellCall::Font(italic()))];
+    let ops = [num("A1", 1.0), c1("B2", CellCall::Font(bold())), num("A3", 4.0), num("A1", 9.0), c1("A4", CellCall::Font(bold()))];
     let (a, _) = cut_both(&oracle(), &ops, Some(3), 3, None);
     assert_eq!(stats(&a), (1, 0, 0));
     let mut j = open(&oracle());
@@ -843,9 +834,19 @@ fn truncate_one_op_timing() {
             replay.push(at.elapsed());
             j.fast_off = false;
         }
+        // a cut `set_fill` that created a style item: replays (owner decision 2026-12-03)
+        let mut grew = Vec::new();
+        for r in 0..5u32 {
+            let t = j.current_seq();
+            put(&mut j, c1("E1", CellCall::Fill(fill_n(1_000 + r))));
+            let at = Instant::now();
+            j.truncate(t).unwrap();
+            grew.push(at.elapsed());
+        }
         fast.sort();
         replay.sort();
-        eprintln!("{ops} ops in a {rows}-row sheet, truncate 1 op: fast {:?} (median), replay {:?} (median)", fast[2], replay[2]);
+        grew.sort();
+        eprintln!("{ops} ops in a {rows}-row sheet, truncate 1 op: fast {:?} (median), replay {:?} (median), a cut that grew styles {:?} (median)", fast[2], replay[2], grew[2]);
     }
 }
 
@@ -950,13 +951,14 @@ fn random_op(r: &mut Rng, sheets: usize, hard: u64) -> OpInput {
             _ => cell(sheet, &a1, CellCall::DynamicFormula("A1:A2".into())),
         };
     }
-    let call = match r.below(7) {
+    let call = match r.below(8) {
         0 => CellCall::Number(r.below(50) as f64),
         1 => CellCall::String(format!("s{}", r.below(5))),
         2 => CellCall::Formula(format!("{}+1", ["A1", "B2", "C3"][r.below(3) as usize])),
         3 => CellCall::Font(if r.below(2) == 0 { bold() } else { italic() }),
         4 => CellCall::Fill(red()),
         5 => CellCall::ClearValue,
+        6 => CellCall::StyleIndex(r.below(9) as u32),
         _ => CellCall::Bool(r.below(2) == 0),
     };
     cell(sheet, &a1, call)
@@ -1039,5 +1041,106 @@ fn random_cuts_agree_with_replay() {
 fn random_cuts_agree_with_replay_short() {
     for seed in 0..150 {
         random_case(seed).unwrap_or_else(|e| panic!("{e}"));
+    }
+}
+
+
+// ---- PR #302: a cut that grew a style table replays (owner decision 2026-12-03) ----
+
+fn pair(base: &[u8]) -> (Journal, Journal) {
+    let (a, mut b) = (open(base), open(base));
+    b.fast_off = true;
+    (a, b)
+}
+
+/// A solid fill of a colour nobody else uses: `n` makes it new.
+fn fill_n(n: u32) -> crate::Fill {
+    crate::Fill::Pattern { pattern: "solid".into(), fg: Some(crate::Color::rgb(0x01_0000 + n)), bg: None }
+}
+
+/// (1) A cut `set_font` that created an xf, then `set_style_index` to it:
+/// refused alike by the fast and the replaying side.
+fn growth_then_raw_index(m: Option<TruncMutant>) {
+    let (mut a, mut b) = pair(&oracle());
+    a.trunc_mutant = m;
+    for j in [&mut a, &mut b] {
+        put(j, c1("A1", CellCall::Font(italic())));
+        j.truncate(0).unwrap();
+    }
+    let (x, y) = (a.append(Api::Native, c1("C1", CellCall::StyleIndex(4))).map(drop), b.append(Api::Native, c1("C1", CellCall::StyleIndex(4))).map(drop));
+    assert_eq!(format!("{x:?}"), format!("{y:?}"));
+    assert_matches!(y, Err(JournalError::Op(crate::error::Error::StyleIndexOutOfRange { .. })));
+    compare(&mut a, &mut b).unwrap();
+    assert!(a.save().unwrap() == b.save().unwrap());
+}
+
+#[test]
+fn a_cut_that_created_an_xf_replays_and_its_index_is_refused_alike() {
+    growth_then_raw_index(None);
+    let (mut a, _) = pair(&oracle());
+    put(&mut a, c1("A1", CellCall::Font(italic())));
+    a.truncate(0).unwrap();
+    assert_eq!(stats(&a), (0, 1, 0));
+}
+
+/// (2) The 255th rolled-back new fill: accepted, as after a replay.
+#[test]
+fn rolling_back_a_new_fill_three_hundred_times_behaves_as_after_replay() {
+    let (mut a, mut b) = pair(&oracle());
+    for n in 0..300 {
+        let op = c1("A1", CellCall::Fill(fill_n(n)));
+        let (x, y) = (a.append(Api::Native, op.clone()).map(drop), b.append(Api::Native, op).map(drop));
+        assert_eq!(format!("{x:?}"), format!("{y:?}"), "round {n}");
+        x.unwrap();
+        a.truncate(0).unwrap();
+        b.truncate(0).unwrap();
+    }
+    assert_eq!(stats(&a).0, 0);
+    compare(&mut a, &mut b).unwrap();
+    assert!(a.save().unwrap() == b.save().unwrap());
+}
+
+/// (3) A cut `set_font` that reused an existing xf, and (4) value-only cuts,
+/// stay fast.
+#[test]
+fn a_cut_that_reused_an_xf_and_value_only_cuts_stay_fast() {
+    let reuse = [c1("B2", CellCall::Font(bold()))];
+    let (a, _) = cut_both(&oracle(), &reuse, None, 0, None);
+    assert_eq!(stats(&a), (1, 0, 0));
+    let values = [num("A1", 1.0), num("B2", 2.0), formula("C3", "A1+1")];
+    let (a, _) = cut_both(&oracle(), &values, None, 1, None);
+    assert_eq!(stats(&a), (1, 0, 0));
+}
+
+/// Mutants (ledger): the growth mark never recorded; the mark looking at
+/// `cellXfs` only.
+#[test]
+fn the_growth_mark_mutants_are_killed() {
+    growth_then_raw_index(None);
+    assert!(super::ledger::caught(|| growth_then_raw_index(Some(TruncMutant::FastNoGrowthMark))), "mark not recorded: survives");
+    // The mark looking at `cellXfs` only is an equivalent mutant for the ops a
+    // cut can take: an item in another table is only reachable through a new
+    // xf naming it, so whenever one table grew `cellXfs` grew too (asserted
+    // here for each kind of call; dxfs and `dxf` codes grow only for barrier
+    // ops, which are never eligible).
+    let grows = [
+        c1("A1", CellCall::Font(italic())),
+        c1("A1", CellCall::Fill(fill_n(7))),
+        c1("A1", CellCall::Border(thin())),
+        c1("A1", CellCall::NumFormat("0.0000".into())),
+    ];
+    for op in grows {
+        let mut j = open(&oracle());
+        let before = j.shadow_mut().style_growth_mark().unwrap();
+        put(&mut j, op.clone());
+        let after = j.shadow_mut().style_growth_mark().unwrap();
+        assert_ne!(before, after, "{op:?} grew nothing");
+        assert!(after[4] > before[4], "{op:?}: a table grew without cellXfs");
+        assert!(j.log()[0].fast.grew_styles, "{op:?}");
+        // and with the mark on `cellXfs` only the cut is still replayed
+        let _g = crate::mutant_hooks::Guard::set(crate::mutant_hooks::Hook::OnlyCellXfsMark);
+        let mut k = open(&oracle());
+        put(&mut k, op);
+        assert!(k.log()[0].fast.grew_styles);
     }
 }

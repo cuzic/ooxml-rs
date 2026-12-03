@@ -53,6 +53,8 @@ pub(crate) enum TruncMutant {
     FastTakesIneligible,
     /// `truncate_fast` restores the oldest snapshot first (PR #302 M1).
     FastRestoresOldestFirst,
+    /// The growth mark of a call is never recorded (owner decision 2026-12-03).
+    FastNoGrowthMark,
     /// A failure inside `truncate_fast` is returned, not replayed.
     FastNoFallback,
 }
@@ -231,6 +233,11 @@ impl Journal {
         if cut.iter().any(|o| !o.fast.eligible && !takes_all) {
             return None;
         }
+        // a cut call that appended to a style table replays (owner decision
+        // 2026-12-03): the restore would leave the item
+        if cut.iter().any(|o| o.fast.grew_styles) {
+            return None;
+        }
         let touched: BTreeSet<CellKey> = cut.iter().flat_map(|o| o.fast.cells.iter().copied()).collect();
         // from which seq a kept op of the cell is applied again
         let mut from: BTreeMap<CellKey, u64> = BTreeMap::new();
@@ -315,6 +322,7 @@ impl Journal {
         let reapply: &[u64] = &plan.reapply;
         // the kept ops' keys are in the index already
         self.quiet_keys = true;
+        let styles_before = self.shadow.style_growth_mark();
         for &q in reapply {
             let i = self
                 .log
@@ -335,6 +343,11 @@ impl Journal {
                 .map_err(as_error)?;
         }
         self.quiet_keys = false;
+        // a kept op that grows a style table when applied again would leave an
+        // item a replay does not: replay instead
+        if self.shadow.style_growth_mark() != styles_before {
+            return Err(Error::Malformed("a kept op grew a style table when applied again".into()));
+        }
         self.fast_fault_point(2)?;
         #[cfg(test)]
         let keep_keys = self.trunc_mutant == Some(TruncMutant::FastKeepsKeys);
