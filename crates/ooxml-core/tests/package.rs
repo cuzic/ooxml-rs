@@ -247,6 +247,7 @@ fn save_to_the_same_path_is_safe() {
 #[test]
 fn save_to_the_same_path_replaces_destination() {
     let dir = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join(format!("atomic-save-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir(&dir).unwrap();
     let path = dir.join("book.xlsx");
     let alias = dir.join("original.xlsx");
