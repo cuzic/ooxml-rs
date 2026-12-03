@@ -375,13 +375,20 @@ struct Prepared {
     extent: (u64, u64),
 }
 
+/// Operation-local R3 inputs. The caller can distinguish a projection
+/// failure from a refusal of the chart definition.
+pub(crate) struct ChartCacheInputs<'a> {
+    pub(crate) inputs: Result<crate::journal::commit::CalcInputs>,
+    pub(crate) projection_failed: &'a std::cell::Cell<bool>,
+}
+
 /// Validates the definition, resolves every reference, and builds the
 /// chart part. Everything that can refuse does so here, before the plan.
 fn prepare(
     wb: &mut Workbook,
     anchor: Option<&Anchor>,
     chart: &Chart,
-    inputs: Option<Result<crate::journal::commit::CalcInputs>>,
+    inputs: Option<ChartCacheInputs<'_>>,
 ) -> Result<Prepared> {
     if chart.series.is_empty() {
         return Err(invalid("a chart needs at least one series"));
@@ -424,9 +431,17 @@ fn prepare(
         // rust_xlsxwriter refuses scatter series without X values (`validate`).
         return Err(invalid("scatter series need categories for their X values"));
     }
-    let inputs = inputs.transpose()?;
+    let inputs = inputs
+        .map(|input| {
+            let result = input.inputs.inspect_err(|_| input.projection_failed.set(true));
+            result.map(|inputs| (inputs, input.projection_failed))
+        })
+        .transpose()?;
     let date1904 = wb.date1904()?;
-    let mask = source::CacheMask::new(wb, inputs.as_ref().map(crate::journal::commit::CalcInputs::as_edit));
+    let mask = source::CacheMask::new(
+        wb,
+        inputs.as_ref().map(|(inputs, failed)| (inputs.as_edit(), *failed)),
+    );
     let mut prepared = Vec::with_capacity(chart.series.len());
     for series in &chart.series {
         // Only line and scatter series carry c:marker (PR #193 round 1, M2).
@@ -523,7 +538,7 @@ impl ChartSheet {
     pub(crate) fn prepare(
         wb: &mut Workbook,
         chart: &Chart,
-        inputs: Option<Result<crate::journal::commit::CalcInputs>>,
+        inputs: Option<ChartCacheInputs<'_>>,
     ) -> Result<Self> {
         Ok(Self {
             prepared: prepare(wb, None, chart, inputs)?,

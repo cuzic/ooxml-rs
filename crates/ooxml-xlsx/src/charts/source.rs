@@ -157,12 +157,12 @@ pub(crate) struct Datum {
 pub(super) enum CacheMask<'a> {
     None,
     Planned(HashSet<(usize, CellIndex)>),
-    PerCell(CalcInputs<'a>),
+    PerCell(CalcInputs<'a>, &'a std::cell::Cell<bool>),
 }
 
 impl<'a> CacheMask<'a> {
-    pub(super) fn new(wb: &mut Workbook, inputs: Option<CalcInputs<'a>>) -> Self {
-        let Some(inputs) = inputs else {
+    pub(super) fn new(wb: &mut Workbook, inputs: Option<(CalcInputs<'a>, &'a std::cell::Cell<bool>)>) -> Self {
+        let Some((inputs, projection_failed)) = inputs else {
             return Self::None;
         };
         if inputs.seeds.is_empty() && inputs.style_seeds.is_empty() && inputs.structural.is_empty() {
@@ -172,7 +172,7 @@ impl<'a> CacheMask<'a> {
             Ok(strips) => Self::Planned(strips),
             // A bad strip on another sheet does not make a source cell
             // unreadable. Ask only about referenced cells in this case.
-            Err(_) => Self::PerCell(inputs),
+            Err(_) => Self::PerCell(inputs, projection_failed),
         }
     }
 
@@ -192,7 +192,8 @@ impl<'a> CacheMask<'a> {
         match self {
             Self::None => Ok(false),
             Self::Planned(strips) => Ok(strips.contains(&(sheet, at))),
-            Self::PerCell(inputs) => wb.would_strip(inputs, sheet, at),
+            Self::PerCell(inputs, failed) => wb.would_strip(inputs, sheet, at)
+                .inspect_err(|_| failed.set(true)),
         }
     }
 }

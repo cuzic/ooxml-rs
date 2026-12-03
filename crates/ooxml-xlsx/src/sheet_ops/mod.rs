@@ -782,7 +782,7 @@ impl Workbook {
         name: &str,
         chart: &Chart,
         position: usize,
-        inputs: Option<Result<crate::journal::commit::CalcInputs>>,
+        inputs: Option<crate::charts::ChartCacheInputs<'_>>,
     ) -> Result<()> {
         self.add_sheet_part(name, position, None, Some(chart), inputs)
     }
@@ -793,7 +793,7 @@ impl Workbook {
         position: usize,
         id: Option<u32>,
         chart: Option<&Chart>,
-        inputs: Option<Result<crate::journal::commit::CalcInputs>>,
+        inputs: Option<crate::charts::ChartCacheInputs<'_>>,
     ) -> Result<()> {
         self.structural_calc = None;
         self.sheet_structure_guard("add_sheet")?;

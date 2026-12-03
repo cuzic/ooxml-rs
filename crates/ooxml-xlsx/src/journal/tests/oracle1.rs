@@ -1611,11 +1611,19 @@ fn chart_sheet_limits_strip_errors_to_source_cells() {
     let chart = |reference| crate::Chart::new(crate::ChartType::Column)
         .series(crate::Series::values(reference));
     let bad = chart("Sheet2!$A$1");
-    assert!(workbook.add_chart_sheet_with_inputs("Plot", &bad, 2, Some(Ok(inputs()))).is_err());
+    let projection_failed = std::cell::Cell::new(false);
+    let pending = || Some(crate::charts::ChartCacheInputs {
+        inputs: Ok(inputs()),
+        projection_failed: &projection_failed,
+    });
+    assert!(workbook.add_chart_sheet_with_inputs("Plot", &bad, 2, pending()).is_err());
+    assert!(projection_failed.get());
     assert_eq!(workbook.to_bytes().unwrap(), base);
 
     let good = chart("Sheet1!$A$1");
-    workbook.add_chart_sheet_with_inputs("Plot", &good, 2, Some(Ok(inputs()))).unwrap();
+    projection_failed.set(false);
+    workbook.add_chart_sheet_with_inputs("Plot", &good, 2, pending()).unwrap();
+    assert!(!projection_failed.get());
 }
 
 #[cfg(feature = "fault-injection")]
@@ -1636,4 +1644,29 @@ fn chart_sheet_failure_restores_pending_sources_for_retry() {
     crate::journal::op::apply_seq(&mut sequential, &write).unwrap();
     crate::journal::op::apply_seq(&mut sequential, &add).unwrap();
     chart_parts_match(&sequential, j.shadow());
+}
+
+
+#[test]
+fn chart_sheet_projection_errors_are_internal_and_preserve_bytes() {
+    let mut journal = Journal::open(oracle_workbook("A1:C5")).unwrap();
+    journal.append(Api::Native, num("A1", 9.0)).unwrap();
+    journal.sheet_mutant = Some(crate::journal::sheets::SheetMutant::ChartProjectionFails);
+    let before = journal.shadow().to_bytes().unwrap();
+    let add = chart_sheet(crate::Series::values("Sheet1!$C$1"));
+    assert!(matches!(
+        journal.append(Api::Native, add),
+        Err(JournalError::Internal { .. })
+    ));
+    assert_eq!(journal.shadow().to_bytes().unwrap(), before);
+}
+
+#[test]
+#[ignore = "M1: awaiting owner decision on net-zero chart cache parity"]
+fn chart_sheet_after_a_reverted_input_matches_sequential() {
+    let mut pair = Pair::new(&oracle_workbook("A1:C5"));
+    pair.step(num("A1", 9.0)).unwrap();
+    pair.step(num("A1", 1.0)).unwrap();
+    pair.step(chart_sheet(crate::Series::values("Sheet1!$C$1"))).unwrap();
+    pair.finish_live();
 }

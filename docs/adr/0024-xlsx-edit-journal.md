@@ -862,6 +862,9 @@ moved revision 7's §4.2 `start`, §4.4, §7, §7.1, §7.2 and the Commit-time p
   rules, a chart sheet reads cells as of its operation's input prefix. One
   strip plan is shared by all series, categories and name reads. An invalid
   strip on a different sheet falls back to checking the referenced cells.
+  Errors constructing the projection or validating a referenced strip are
+  internal Journal failures. Existing chart definition refusals remain
+  operation errors.
   A masked cache is never decoded, and the worksheet is not modified by
   this projection. A replay excludes structural records at or after the
   chart operation. The masking and prefix mutants are covered by
