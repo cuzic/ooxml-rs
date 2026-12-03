@@ -566,7 +566,6 @@ fn notes_text_box_has_no_presentation_default() {
     assert_eq!(rp.size, Lookup::Unset);
 }
 
-
 #[test]
 fn setting_equal_notes_run_text_preserves_edge_spaces_and_markup() {
     let input = patched("poi/sample.pptx", &[(NOTES1, EMPTY_BODY, r#"<a:bodyPr><a:normAutofit/></a:bodyPr><a:lstStyle/><a:p><a:r><a:t>&#x20;<!-- keep --><![CDATA[Notes ]]><?keep notes?></a:t></a:r></a:p>"#)]);

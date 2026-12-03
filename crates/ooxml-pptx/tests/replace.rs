@@ -756,3 +756,15 @@ fn setting_equal_animated_run_text_is_still_refused() {
     );
     assert!(pres.to_bytes().unwrap() == input);
 }
+
+#[test]
+fn setting_equal_run_text_with_an_element_child_keeps_existing_setter_path() {
+    let raw = r#"<a:t>A<x:marker xmlns:x="urn:example"/>B</a:t>"#;
+    let input = deck(&format!("<a:r>{raw}</a:r>"));
+    let slide_name = "ppt/slides/slide1.xml";
+    let before = String::from_utf8(Package::from_bytes(input.clone()).unwrap().read_part(slide_name).unwrap()).unwrap();
+    let mut pres = Presentation::from_bytes(input).unwrap();
+    set_subtitle_run(&mut pres, "AB").unwrap();
+    let after = String::from_utf8(pres.package().read_part(slide_name).unwrap()).unwrap();
+    assert_eq!(after, before.replacen(raw, r#"<a:t>AB<x:marker xmlns:x="urn:example"/></a:t>"#, 1));
+}
