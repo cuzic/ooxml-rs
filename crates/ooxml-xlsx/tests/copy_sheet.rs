@@ -20,13 +20,13 @@ fn add_part(
     let mut plan = RegistryPlan::new(pkg);
     plan.add_part(pkg, PartNameRequest::Exact(part.into()), content_type, data)
         .unwrap();
+    let kind = if rel.starts_with("http://") {
+        rel.to_owned()
+    } else {
+        format!("{R}/{rel}")
+    };
     let id = plan
-        .add_relationship(
-            pkg,
-            Some(source),
-            &format!("{R}/{rel}"),
-            Target::Part(part.into()),
-        )
+        .add_relationship(pkg, Some(source), &kind, Target::Part(part.into()))
         .unwrap();
     pkg.apply(plan).unwrap();
     id
@@ -226,7 +226,7 @@ fn copied_drawing_has_its_own_chart_and_shares_media() {
         format!("{drawing_open}</xdr:wsDr>").as_bytes(),
     );
     let c = format!(
-        "<c:chartSpace xmlns:c='{C}'><c:chart><c:f>Data!$A$1:$A$2</c:f></c:chart></c:chartSpace>"
+        "<c:chartSpace xmlns:c='{C}' xmlns:c15='http://schemas.microsoft.com/office/drawing/2012/chart'><c:chart><c:f>Data!$A$1:$A$2</c:f></c:chart><c:extLst><c:ext uri='{{example}}'><c15:f>Data!$B$2:$B$3</c15:f><c15:sqref>Data!$C$2:$C$3</c15:sqref></c:ext></c:extLst></c:chartSpace>"
     );
     let chart_id = add_part(
         &mut pkg,
@@ -250,6 +250,41 @@ fn copied_drawing_has_its_own_chart_and_shares_media() {
         Some(DRAWING),
         &format!("{R}/hyperlink"),
         Target::External("https://example.org/data".into()),
+    )
+    .unwrap();
+    let attachments = [
+        (
+            "http://schemas.microsoft.com/office/2011/relationships/chartStyle",
+            "xl/charts/style1.xml",
+            "application/vnd.ms-office.chartstyle+xml",
+            b"<style/>".as_slice(),
+        ),
+        (
+            "http://schemas.microsoft.com/office/2011/relationships/chartColorStyle",
+            "xl/charts/colors1.xml",
+            "application/vnd.ms-office.chartcolorstyle+xml",
+            b"<colorStyle/>".as_slice(),
+        ),
+        (
+            "themeOverride",
+            "xl/theme/themeOverride1.xml",
+            "application/vnd.openxmlformats-officedocument.themeOverride+xml",
+            b"<themeOverride/>".as_slice(),
+        ),
+        (
+            "chartUserShapes",
+            "xl/drawings/chartShapes1.xml",
+            "application/vnd.openxmlformats-officedocument.drawingml.chartshapes+xml",
+            b"<userShapes/>".as_slice(),
+        ),
+    ];
+    for (rel, part, ct, data) in attachments {
+        add_part(&mut pkg, CHART, rel, part, ct, data);
+    }
+    pkg.add_relationship(
+        Some("xl/drawings/chartShapes1.xml"),
+        &format!("{R}/image"),
+        Target::Part(IMAGE.into()),
     )
     .unwrap();
     let source = String::from_utf8(pkg.read_part(SHEET).unwrap())
@@ -288,13 +323,34 @@ fn copied_drawing_has_its_own_chart_and_shares_media() {
             .target,
         "https://example.org/data"
     );
-    assert_eq!(report.rewritten.len(), 1);
-    assert_eq!(report.rewritten[0].part, chart);
+    assert_eq!(report.rewritten.len(), 3);
+    assert!(report.rewritten.iter().all(|rewrite| rewrite.part == chart));
     assert_eq!(
         wb.package().read_part(&chart).unwrap(),
-        c.replace("Data!$A$1:$A$2", "'Other Data'!$A$1:$A$2")
-            .into_bytes(),
+        c.replace("Data!", "'Other Data'!").into_bytes(),
     );
+    let chart_rels = wb.package().relationships(&chart).unwrap();
+    for (rel, part, _, data) in attachments {
+        let rel = if rel.starts_with("http://") {
+            rel.to_owned()
+        } else {
+            format!("{R}/{rel}")
+        };
+        let cloned = chart_rels
+            .resolve(chart_rels.by_type(&rel).next().unwrap())
+            .unwrap();
+        assert_ne!(cloned, part);
+        assert_eq!(wb.package().read_part(&cloned).unwrap(), data);
+        assert_eq!(wb.package().read_part(part).unwrap(), data);
+        if rel.ends_with("/chartUserShapes") {
+            let rels = wb.package().relationships(&cloned).unwrap();
+            assert_eq!(
+                rels.resolve(rels.by_type(&format!("{R}/image")).next().unwrap())
+                    .as_deref(),
+                Some(IMAGE)
+            );
+        }
+    }
     let output = wb.to_bytes().unwrap();
     for part in [SHEET, DRAWING, CHART, IMAGE] {
         assert_eq!(
@@ -303,6 +359,52 @@ fn copied_drawing_has_its_own_chart_and_shares_media() {
             "{part}"
         );
     }
+    let dangling = replace_part(
+        &before,
+        DRAWING,
+        &format!("r:id='{chart_id}'"),
+        "r:id='missing'",
+    );
+    copy_must_refuse(dangling, "PartNotEditable");
+    let embedded = replace_part(
+        &before,
+        CHART,
+        "</c:chartSpace>",
+        "<c:externalData/></c:chartSpace>",
+    );
+    copy_must_refuse(embedded, "PartNotEditable");
+    let wrapped = replace_part(
+        &before,
+        DRAWING,
+        "</xdr:wsDr>",
+        "<m:AlternateContent xmlns:m='http://schemas.openxmlformats.org/markup-compatibility/2006'><m:Fallback><xdr:twoCellAnchor/></m:Fallback></m:AlternateContent></xdr:wsDr>",
+    );
+    copy_must_refuse(wrapped, "StructureBlocked");
+    let unknown_chart_field = replace_part(
+        &before,
+        CHART,
+        "</c:ext>",
+        "<c15:unknown>Data!$A$1</c15:unknown></c:ext>",
+    );
+    copy_must_refuse(unknown_chart_field, "UnrewritableReference");
+
+    let inside_unlinked_shape = replace_part(
+        &before,
+        DRAWING,
+        "</xdr:wsDr>",
+        "<xdr:sp><m:AlternateContent xmlns:m='http://schemas.openxmlformats.org/markup-compatibility/2006'><m:Fallback/></m:AlternateContent></xdr:sp></xdr:wsDr>",
+    );
+    let inside_linked_shape = replace_part(
+        &inside_unlinked_shape,
+        DRAWING,
+        "<xdr:sp>",
+        "<xdr:sp textlink='Data!A1'>",
+    );
+    copy_must_refuse(inside_linked_shape, "StructureBlocked");
+    let mut allowed = Workbook::from_bytes(inside_unlinked_shape).unwrap();
+    allowed
+        .copy_sheet(SheetRef::Name("Data"), "Copy", 1)
+        .unwrap();
 }
 
 #[test]
@@ -641,6 +743,29 @@ fn unresolvable_mapping_and_query_table_refusals_are_byte_identical() {
         );
         assert_eq!(wb.to_bytes().unwrap(), input);
     }
+    const MAPS: &str = "xl/xmlMaps.xml";
+    let input = mapped_table_book("xml", 4);
+    let duplicate_id = replace_part(
+        &input,
+        MAPS,
+        "</MapInfo>",
+        "<Map ID='4' Name='AlsoData' RootElement='Data' SchemaID='s1'/></MapInfo>",
+    );
+    copy_must_refuse(duplicate_id, "PartNotEditable");
+
+    let mut pkg = Package::from_bytes(input.clone()).unwrap();
+    pkg.add_relationship(
+        Some(BOOK),
+        &format!("{R}/xmlMaps"),
+        Target::Part(MAPS.into()),
+    )
+    .unwrap();
+    copy_must_refuse(pkg.to_bytes().unwrap(), "PartNotEditable");
+
+    let mut pkg = Package::from_bytes(input).unwrap();
+    pkg.remove_parts(&[MAPS], &[&format!("{R}/xmlMaps")])
+        .unwrap();
+    copy_must_refuse(pkg.to_bytes().unwrap(), "PartNotEditable");
 }
 
 fn replace_part(input: &[u8], part: &str, old: &str, new: &str) -> Vec<u8> {
@@ -719,6 +844,30 @@ fn copy_registry_refusals_leave_every_byte() {
         volatile.as_bytes(),
     );
     copy_must_refuse(pkg.to_bytes().unwrap(), "StructureBlocked");
+    let base = common::p1::book(&[("Data", ""), ("Other", "")], "", "");
+    let mut pkg = Package::from_bytes(base.clone()).unwrap();
+    let unrelated = volatile.replace("s='1'", "s='2'");
+    add_part(
+        &mut pkg,
+        BOOK,
+        "volatileDependencies",
+        "xl/volatileDependencies.xml",
+        "application/vnd.openxmlformats-officedocument.spreadsheetml.volatileDependencies+xml",
+        unrelated.as_bytes(),
+    );
+    let mut book = Workbook::from_bytes(pkg.to_bytes().unwrap()).unwrap();
+    book.copy_sheet(SheetRef::Name("Data"), "Copy", 1).unwrap();
+
+    let mut pkg = Package::from_bytes(base).unwrap();
+    add_part(
+        &mut pkg,
+        BOOK,
+        "revisionHeaders",
+        "xl/revisions/revisionHeaders.xml",
+        "application/vnd.openxmlformats-officedocument.spreadsheetml.revisionHeaders+xml",
+        b"<headers/>",
+    );
+    copy_must_refuse(pkg.to_bytes().unwrap(), "SharedWorkbook");
 }
 
 #[test]
@@ -856,10 +1005,26 @@ fn copy_preserves_active_sheet_and_updates_app_titles() {
     use ooxml_xlsx::SheetState;
     let mut wb = Workbook::new().unwrap();
     wb.add_sheet("Hidden", 1).unwrap();
+    wb.worksheet_ref(SheetRef::Name("Hidden"))
+        .unwrap()
+        .cell_mut(2, 1)
+        .unwrap()
+        .set_string("unsaved edit")
+        .unwrap();
     wb.set_sheet_state("Hidden", SheetState::Hidden).unwrap();
     wb.copy_sheet(SheetRef::Name("Hidden"), "Copy", 0).unwrap();
     assert_eq!(wb.sheet_state("Copy").unwrap(), SheetState::Visible);
     assert_eq!(wb.sheet_state("Hidden").unwrap(), SheetState::Hidden);
+    assert_eq!(
+        wb.worksheet_ref(SheetRef::Name("Copy"))
+            .unwrap()
+            .cell(2, 1)
+            .unwrap()
+            .unwrap()
+            .value()
+            .unwrap(),
+        CellValue::String("unsaved edit".into()),
+    );
     let output = wb.to_bytes().unwrap();
     let workbook = common::text(&output, BOOK);
     assert!(workbook.contains("activeTab=\"1\""), "{workbook}");

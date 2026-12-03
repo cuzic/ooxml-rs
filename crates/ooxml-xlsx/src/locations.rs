@@ -555,14 +555,28 @@ pub(crate) fn copy_blocker(
     node: &ooxml_core::RawNode,
 ) -> bool {
     LOCATIONS.iter().any(|row| {
-        row.rules.copy.starts_with('X')
-            && row.matches(kind, path, row.attr, uri)
-            && row.attr.is_none_or(|attr| node.attr(ooxml_core::QName::new("", attr)).is_some())
+        row.rules.copy.starts_with('X') && matches_copy_node(row, kind, path, uri, node)
     })
 }
 
-pub(crate) fn registered_element(kind: PartKind, path: &[(String, String)], uri: Option<&str>) -> bool {
-    LOCATIONS.iter().any(|row| row.matches(kind, path, row.attr, uri))
+pub(crate) fn registered_element(
+    kind: PartKind,
+    path: &[(String, String)],
+    uri: Option<&str>,
+    node: &ooxml_core::RawNode,
+) -> bool {
+    LOCATIONS.iter().any(|row| matches_copy_node(row, kind, path, uri, node))
+}
+
+fn matches_copy_node(
+    row: &Location,
+    kind: PartKind,
+    path: &[(String, String)],
+    uri: Option<&str>,
+    node: &ooxml_core::RawNode,
+) -> bool {
+    row.matches(kind, path, row.attr, uri)
+        && row.attr.is_none_or(|attr| node.attr(ooxml_core::QName::new("", attr)).is_some())
 }
 
 pub(crate) fn registered_extension_field(
@@ -572,7 +586,11 @@ pub(crate) fn registered_extension_field(
     uri: &str,
 ) -> bool {
     let rows = extension_rows(Some(uri));
-    LOCATIONS.iter().any(|row| rows.contains(&row.id) && row.matches(kind, path, attr, Some(uri)))
+    // L47 declares qualified chart-extension fields directly. Worksheet
+    // extensions additionally require their URI's registry entry.
+    LOCATIONS.iter().any(|row| {
+        (rows.contains(&row.id) || row.id == 47) && row.matches(kind, path, attr, Some(uri))
+    })
 }
 
 fn extension_rows(uri: Option<&str>) -> &'static [u8] {

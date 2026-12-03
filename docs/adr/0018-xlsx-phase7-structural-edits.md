@@ -1950,3 +1950,7 @@ A mapped XML table can be cloned within the same workbook when its column map
 IDs resolve uniquely in the workbook XML map part. The cloned table gets a new
 table ID and name. It retains its column map IDs, and the workbook map part
 keeps its bytes. A missing or ambiguous map and query tables refuse before apply.
+
+Registered L47 chart formula fields, including the c15 field family, are
+rewritten under chart extensions. The worksheet extension URI and path
+checks still apply, and unregistered chart extension reference fields refuse.

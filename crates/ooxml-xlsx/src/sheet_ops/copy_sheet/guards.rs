@@ -105,14 +105,16 @@ pub(super) fn markup(doc: &XmlDocument, part: &str, kind: Kind, source: &str) ->
         part,
         kind: kind.locations(),
         source,
+        has_alternate_content: doc.source().contains("AlternateContent"),
     }
-    .visit(doc.root(), &mut Vec::new(), None)
+    .visit(doc.root(), &mut Vec::new(), None, false)
 }
 
 struct GuardScan<'a> {
     part: &'a str,
     kind: PartKind,
     source: &'a str,
+    has_alternate_content: bool,
 }
 
 impl GuardScan<'_> {
@@ -121,6 +123,7 @@ impl GuardScan<'_> {
         node: &'a RawNode,
         path: &mut Vec<(String, String)>,
         extension: Option<&'a str>,
+        inside_registry: bool,
     ) -> Result<()> {
         let is_extension = node.name().local() == "ext"
             && (node.name().ns() == crate::SML_NS || node.attr(attr("uri")).is_some());
@@ -135,15 +138,15 @@ impl GuardScan<'_> {
         {
             return Err(blocked(self.part, node.name().local()));
         }
-        if node.is(MC_ALTERNATE_CONTENT)
-            && (1..path.len())
-                .any(|prefix| locations::registered_element(self.kind, &path[..prefix], uri))
-        {
+        if node.is(MC_ALTERNATE_CONTENT) && inside_registry {
             return Err(blocked(
                 self.part,
                 "AlternateContent inside a reference-bearing element",
             ));
         }
+        let inside_registry = inside_registry
+            || (self.has_alternate_content
+                && locations::registered_element(self.kind, path, uri, node));
         if let Some(uri) = uri {
             self.extension(path, None, &node.text(), uri)?;
             for attr in node.attrs() {
@@ -153,7 +156,7 @@ impl GuardScan<'_> {
             }
         }
         for child in node.elements() {
-            self.visit(child, path, uri)?;
+            self.visit(child, path, uri, inside_registry)?;
         }
         path.pop();
         Ok(())
