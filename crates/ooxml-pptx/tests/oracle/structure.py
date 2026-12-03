@@ -22,6 +22,7 @@ if sys.argv[1:2] == ["--site"]:
 from pptx import Presentation  # noqa: E402
 
 NS = {
+    "a": "http://schemas.openxmlformats.org/drawingml/2006/main",
     "p": "http://schemas.openxmlformats.org/presentationml/2006/main",
     "r": "http://schemas.openxmlformats.org/officeDocument/2006/relationships",
     "p14": "http://schemas.microsoft.com/office/powerpoint/2010/main",
@@ -228,6 +229,10 @@ def check_text_box(inp, out, args, label):
     assert shape.shape_type == MSO_SHAPE_TYPE.TEXT_BOX, label
     assert [shape.left, shape.top, shape.width, shape.height] == args["rect"], label
     assert shape.text == args["text"], label
+    geometry = shape.element.find("p:spPr/a:prstGeom", NS)
+    assert geometry is not None and geometry.get("prst") == "rect", f"{label}: expected rectangular geometry"
+    body = shape.element.find("p:txBody/a:bodyPr", NS)
+    assert body is not None and body.get("wrap") == "none", f"{label}: expected no wrap"
 
 
 def main():
