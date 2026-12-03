@@ -123,8 +123,8 @@ fn compare(live: &mut Journal, j2: &mut Journal, when: &str) -> Result<(), Strin
 }
 
 thread_local! {
-    /// `(accepted, refused, accepted structural, saves refused)` of L2 steps on this thread.
-    static COVER: std::cell::Cell<[u32; 4]> = const { std::cell::Cell::new([0; 4]) };
+    /// `(accepted, refused, accepted structural, accepted sheet ops, sheet draws with nothing to do, refused sheet ops)` of L2 steps on this thread.
+    static COVER: std::cell::Cell<[u32; 6]> = const { std::cell::Cell::new([0; 6]) };
 }
 
 fn cover(i: usize) {
@@ -139,8 +139,20 @@ fn apply(j: &mut Journal, step: &Step) -> Result<(), String> {
     match step {
         Step::Op(op) => j.append(Api::Native, op.clone()).map(drop),
         Step::Structural(s) => journal_structural(j, s),
+        Step::Sheet(_) => unreachable!("`bisimulate` resolves a sheet step to an op first"),
     }
     .map_err(|e| format!("{e:?}"))
+}
+
+/// A sheet step as the call against the sheets `live` holds now (`None`: nothing to do, as in `drive`).
+fn resolve(live: &Journal, step: &Step) -> Option<Step> {
+    match step {
+        Step::Sheet(g) => {
+            let names: Vec<String> = live.shadow().sheet_names().map(str::to_owned).collect();
+            g.input(&names).map(Step::Op)
+        }
+        s => Some(s.clone()),
+    }
 }
 
 /// Oracle 13 over a saved `live` and the L2 `steps`. `skip_on_j2` is the
@@ -154,8 +166,17 @@ fn bisimulate(
     let mut j2 = Journal::open(out1.clone()).map_err(|e| format!("open of the output: {e:?}"))?;
     compare(live, &mut j2, "before L2")?;
     for (i, step) in steps.iter().enumerate() {
+        let is_sheet = matches!(step, Step::Sheet(_));
+        // both sides run the one call, drawn against the (equal) sheets they hold
+        let Some(step) = &resolve(live, step) else {
+            cover(4);
+            continue;
+        };
         let a = apply(live, step);
         let b = if skip_on_j2 == Some(i) { a.clone() } else { apply(&mut j2, step) };
+        if is_sheet {
+            cover(if a.is_ok() { 3 } else { 5 });
+        }
         match (&a, step) {
             (Ok(()), Step::Structural(_)) => cover(2),
             (Ok(()), _) => cover(0),
@@ -286,6 +307,7 @@ fn the_generators_reach_refusals_and_structural_ops_in_the_second_session() {
     let mut non_empty_l1 = 0;
     for structural in [false, true] {
         let s = paired_case_s(structural);
+        let sheet_before = COVER.with(std::cell::Cell::get)[3];
         for _ in 0..60 {
             let (l1, l2) = s.new_tree(&mut runner).unwrap().current();
             let mut tally = Tally::default();
@@ -293,7 +315,12 @@ fn the_generators_reach_refusals_and_structural_ops_in_the_second_session() {
             non_empty_l1 += usize::from(!p.j.log().is_empty());
             bisimulate(&mut p.j, &super::oracle1::steps_of(&l2), None).unwrap();
         }
+        // each generator's second session runs sheet ops on both sides (none is filtered out)
+        let sheet_ok = COVER.with(std::cell::Cell::get)[3] - sheet_before;
+        assert!(sheet_ok > 0, "structural={structural}: no accepted sheet op in the second sessions");
     }
-    let [ok, refused, structural_ok, _] = COVER.with(std::cell::Cell::get);
+    let [ok, refused, structural_ok, sheet_ok, _, sheet_refused] = COVER.with(std::cell::Cell::get);
     assert!(ok > 100 && refused > 10 && structural_ok > 5 && non_empty_l1 > 100, "{ok} {refused} {structural_ok} {non_empty_l1}");
+    // J2e: the second session runs sheet ops on both sides (none is filtered out)
+    assert!(sheet_ok > 5 && sheet_refused > 0, "sheet ops in L2: {sheet_ok} accepted, {sheet_refused} refused");
 }

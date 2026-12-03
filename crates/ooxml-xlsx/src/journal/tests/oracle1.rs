@@ -127,6 +127,62 @@ enum GenOp {
     /// A row or column insert or delete (J2h; drawn only under
     /// `STRUCTURAL_OPS`).
     Structural(SGen),
+    /// A sheet op (J2e): add or delete (an appended sheet only) or rename. Move
+    /// and the deletion of a Base sheet shift the sheets' indices, which the
+    /// harness's cell ids carry, so those stay with J2c's fixed cases.
+    SheetOp(SheetG),
+}
+
+/// One sheet op, drawn by kind and a name index.
+#[derive(Clone, Debug)]
+pub(super) struct SheetG {
+    kind: u8,
+    which: u8,
+    name: u8,
+}
+
+/// A chart sheet added after a structural op reads the cells' cached values
+/// when it is built, and the Journal's shadow (`Deferred`) has not stripped
+/// the cells the op's strip record names, so its `numCache` differs from the
+/// sequential call's (J2e finding, `a_chart_sheet_after_a_structural_op_...`).
+/// The generator leaves chart sheets out until that is decided.
+const CHART_SHEETS: bool = false;
+
+const SHEET_NAMES: [&str; 5] = ["Extra", "Renamed", "A B", "Sheet2", "Extra2"];
+
+impl SheetG {
+    /// The call against the sequential workbook's sheets now (`None`: nothing to do).
+    pub(super) fn input(&self, names: &[String]) -> Option<OpInput> {
+        use crate::journal::op::{DeleteMode, SheetCall};
+        let n = names.len();
+        let name = SHEET_NAMES[usize::from(self.name) % SHEET_NAMES.len()].to_owned();
+        let call = match self.kind % 8 {
+            0..=2 => SheetCall::Add { name, position: n, id: None },
+            // chart sheets: see `CHART_SHEETS`
+            3 if !CHART_SHEETS => SheetCall::Add { name, position: n, id: None },
+            3 => {
+                let chart = crate::Chart::new(crate::ChartType::Column).series(crate::Series::values("Sheet1!$A$1:$A$3"));
+                SheetCall::AddChart { name, chart: Box::new(chart), position: n }
+            }
+            // an appended sheet only
+            4 | 5 if n > 2 => SheetCall::Delete {
+                name: names[n - 1].clone(),
+                mode: [DeleteMode::Lenient, DeleteMode::Strict, DeleteMode::AllowEmpty][usize::from(self.which) % 3],
+            },
+            4 | 5 => return None,
+            _ => SheetCall::Rename { name: names[usize::from(self.which) % n].clone(), new_name: name },
+        };
+        Some(OpInput { sheet: 0, kind: OpKind::Sheet(call) })
+    }
+}
+
+fn sheet_g_s() -> impl Strategy<Value = SheetG> {
+    (any::<u8>(), any::<u8>(), any::<u8>()).prop_map(|(kind, which, name)| SheetG { kind, which, name })
+}
+
+/// A structural op or a sheet op.
+fn struct_or_sheet_s() -> impl Strategy<Value = GenOp> {
+    prop_oneof![3 => sgen_s().prop_map(GenOp::Structural), 1 => sheet_g_s().prop_map(GenOp::SheetOp)]
 }
 
 /// One structural op, drawn small and biased to the fixtures' boundaries.
@@ -325,7 +381,7 @@ fn op_s() -> BoxedStrategy<GenOp> {
     // structural ops about 1 in 5 (ADR-0024 oracle 1, generator), once the
     // Journal runs them
     if super::STRUCTURAL_OPS {
-        prop_oneof![4 => keyed, 1 => sgen_s().prop_map(GenOp::Structural)].boxed()
+        prop_oneof![4 => keyed, 1 => struct_or_sheet_s()].boxed()
     } else {
         keyed.boxed()
     }
@@ -449,9 +505,22 @@ pub(super) fn structural_case_s() -> impl Strategy<Value = Case> {
         3 => Just(Fx::Oracle("A1:C5")),
         2 => Just(Fx::Group),
     ];
-    let op = prop_oneof![1 => keyed_op_s(), 1 => sgen_s().prop_map(GenOp::Structural)];
+    let op = prop_oneof![1 => keyed_op_s(), 1 => struct_or_sheet_s()];
     (fx, prop::collection::vec(op, 1..=10), fault_s())
         .prop_map(|(fx, ops, fault)| Case { fx, ops, fault })
+}
+
+/// Cases made to carry marks across epochs (J2e's ledger): cell writes (and
+/// style writes) between row and column ops, so a cell is written, closed by a
+/// structural op, restored in a later epoch or killed with its row or column.
+pub(super) fn carried_case_s() -> impl Strategy<Value = Case> {
+    let fx = prop_oneof![Just(Fx::Oracle("A1:C5")), Just(Fx::Position), Just(Fx::Group)];
+    let op = prop_oneof![
+        3 => (where_s(), value_s()).prop_map(|(w, v)| GenOp::Content(w, v)),
+        1 => (where_s(), style_s()).prop_map(|(w, s)| GenOp::Style(w, s)),
+        3 => sgen_s().prop_map(GenOp::Structural),
+    ];
+    (fx, prop::collection::vec(op, 2..=8)).prop_map(|(fx, ops)| Case { fx, ops, fault: None })
 }
 
 /// Resolves a generated case against its fixture's Base.
@@ -873,7 +942,7 @@ impl Resolver {
                 }
             }
             // `drive` runs a structural op itself (it is not an `OpInput`)
-            GenOp::Structural(_) => unreachable!("a structural op has no OpInput"),
+            GenOp::Structural(_) | GenOp::SheetOp(_) => unreachable!("`drive` runs it itself"),
         }
     }
 
@@ -910,6 +979,8 @@ pub(super) struct Tally {
     pub(super) hooks: Hooks,
     /// A hand mutant for the whole case (J1g's ledger over generated cases).
     pub(super) mutant: Option<crate::journal::commit::SaveMutant>,
+    /// A hand mutant of the structural ops (J2e's ledger over generated cases).
+    pub(super) struct_mutant: Option<super::structural::StructuralMutant>,
     ok: u32,
     refused: u32,
     rc_ok: u32,
@@ -1087,6 +1158,8 @@ pub(super) fn drive(case: &Case, tally: &mut Tally, carried: &mut FaultQueue) ->
     let mut p = Pair::new(&case.fx.bytes());
     p.mutant = tally.mutant;
     p.j.mutant = tally.mutant;
+    p.struct_mutant = tally.struct_mutant;
+    p.j.structural_mutant = tally.struct_mutant;
     if let Some(f) = case.fault {
         carried.push_back(f);
     }
@@ -1096,6 +1169,13 @@ pub(super) fn drive(case: &Case, tally: &mut Tally, carried: &mut FaultQueue) ->
     for (i, op) in case.ops.iter().enumerate() {
         if let GenOp::Structural(s) = op {
             let _ = p.step_structural(s.op());
+            continue;
+        }
+        if let GenOp::SheetOp(g) = op {
+            let names: Vec<String> = p.seq.sheet_names().map(str::to_owned).collect();
+            if let Some(input) = g.input(&names) {
+                let _ = p.step(input);
+            }
             continue;
         }
         let input = r.resolve(op);
@@ -1225,6 +1305,8 @@ pub(super) fn drive(case: &Case, tally: &mut Tally, carried: &mut FaultQueue) ->
 pub(super) enum Step {
     Op(OpInput),
     Structural(StructOp),
+    /// Drawn against the sheets the runner holds when it gets there (`SheetG::input`).
+    Sheet(SheetG),
 }
 
 /// A case's steps resolved against its fixture's Base, no sequential side.
@@ -1234,6 +1316,7 @@ pub(super) fn steps_of(case: &Case) -> Vec<Step> {
         .iter()
         .map(|op| match op {
             GenOp::Structural(s) => Step::Structural(s.op()),
+            GenOp::SheetOp(g) => Step::Sheet(g.clone()),
             _ => Step::Op(r.resolve(op)),
         })
         .collect()
@@ -1251,7 +1334,7 @@ pub(super) fn paired_case_s(structural: bool) -> BoxedStrategy<(Case, Case)> {
         .prop_flat_map(move |c1| {
             let fx = c1.fx;
             let op: BoxedStrategy<GenOp> = if structural {
-                prop_oneof![1 => keyed_op_s().boxed(), 1 => sgen_s().prop_map(GenOp::Structural).boxed()].boxed()
+                prop_oneof![1 => keyed_op_s().boxed(), 1 => struct_or_sheet_s().boxed()].boxed()
             } else {
                 op_s()
             };
@@ -1715,4 +1798,21 @@ fn chart_sheet_projection_errors_are_internal_and_preserve_bytes() {
         Err(JournalError::Internal { .. })
     ));
     assert_eq!(journal.shadow().to_bytes().unwrap(), before);
+}
+
+/// J2e finding (open): a chart sheet added after a structural op builds its
+/// `numCache` from the cells' cached values. The sequential op has stripped
+/// the cells its record names (`C1 = A1*2` after `delete_cols(0, 2)`), the
+/// Journal's shadow (`Deferred`) has not, so P differs in `xl/charts/chart1.xml`.
+/// Listed as a J2 acceptance blocker in the PR; the generator leaves chart
+/// sheets out ([`CHART_SHEETS`]).
+#[test]
+#[ignore = "J2e open question: a chart sheet's cache after a structural op"]
+fn a_chart_sheet_after_a_structural_op_matches_the_sequential_call() {
+    use crate::journal::op::SheetCall;
+    let chart = crate::Chart::new(crate::ChartType::Column).series(crate::Series::values("Sheet1!$A$1:$A$3"));
+    let mut p = Pair::new(&oracle_workbook("A1:C5"));
+    p.step_structural(StructOp { sheet: 0, axis: Axis::Col, insert: false, at: 0, count: 2 }).unwrap();
+    p.step(OpInput { sheet: 0, kind: OpKind::Sheet(SheetCall::AddChart { name: "Plot".into(), chart: Box::new(chart), position: 2 }) }).unwrap();
+    p.finish();
 }

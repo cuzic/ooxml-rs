@@ -173,6 +173,8 @@ pub(crate) struct Doc {
     bytes: Vec<u8>,
     sheets: BTreeMap<usize, RawSheet>,
     content: BTreeMap<Cell, BaseCell>,
+    /// The sheets' names by index (J2e: a rename rewrites formula text, not content).
+    names: Vec<String>,
     sst_items: Option<usize>,
     sst_count: Option<u64>,
     sst_unique: Option<u64>,
@@ -257,6 +259,7 @@ impl Doc {
                 .into_iter()
                 .map(|c| ((c.sheet, c.at), c))
                 .collect(),
+            names: wb.sheet_names().map(str::to_owned).collect(),
             sst_items: None,
             sst_count: None,
             sst_unique: None,
@@ -559,6 +562,22 @@ impl Doc {
         self.content_differs_in(other, c, style, true)
     }
 
+    /// A formula of this output with the sheet names it holds put back to `other`'s
+    /// (a rename rewrites the text of every reference to the sheet; sheet indices
+    /// are stable under the sheet ops the generator draws).
+    fn unrenamed(&self, f: Option<&str>, other: &Doc) -> Option<String> {
+        let quote = |n: &str| -> String {
+            if n.chars().all(|c| c.is_alphanumeric() || c == '_') { n.to_owned() } else { format!("'{}'", n.replace('\'', "''")) }
+        };
+        let mut t = f?.to_owned();
+        for (mine, theirs) in self.names.iter().zip(&other.names) {
+            if mine != theirs {
+                t = t.replace(&format!("{}!", quote(mine)), &format!("\u{1}{}!", quote(theirs)));
+            }
+        }
+        Some(t.replace('\u{1}', ""))
+    }
+
     /// [`Doc::content_differs`], with the formula text compared or not (a
     /// structural op rewrites it without a write).
     fn content_differs_in(&self, other: &Doc, c: Cell, style: bool, formula: bool) -> bool {
@@ -567,7 +586,9 @@ impl Doc {
             (None, None) => false,
             (Some(a), Some(b)) => {
                 a.value != b.value
-                    || (formula && (a.formula != b.formula || a.formula_shape != b.formula_shape))
+                    || (formula
+                        && (self.unrenamed(a.formula.as_deref(), other) != b.formula.as_deref().map(str::to_owned)
+                            || a.formula_shape != b.formula_shape))
                     || (style && a.style != b.style)
             }
             (Some(x), None) | (None, Some(x)) => !empty(x),
