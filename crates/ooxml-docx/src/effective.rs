@@ -915,7 +915,8 @@ impl Run<'_> {
 mod tests {
     use super::*;
 
-    // ST_Cnf lists row/column flags, vertical/horizontal bands, then corners.
+    // ST_Cnf lists row/column flags, vertical/horizontal bands, then NE/NW/SE/SW.
+    // The named attributes below use the same order as their corresponding bits.
     const CONDITIONS: [&str; 12] = [
         "firstRow",
         "lastRow",
@@ -925,10 +926,10 @@ mod tests {
         "band2Vert",
         "band1Horz",
         "band2Horz",
-        "nwCell",
         "neCell",
-        "swCell",
+        "nwCell",
         "seCell",
+        "swCell",
     ];
     const CACHE_ATTRIBUTES: [&str; 12] = [
         "firstRow",
@@ -939,28 +940,94 @@ mod tests {
         "evenVBand",
         "oddHBand",
         "evenHBand",
-        "firstRowFirstColumn",
         "firstRowLastColumn",
-        "lastRowFirstColumn",
+        "firstRowFirstColumn",
         "lastRowLastColumn",
+        "lastRowFirstColumn",
     ];
 
     fn conditional_cache(node: &RawNode) -> Option<[bool; 12]> {
+        let mut named = [false; 12];
+        let mut has_named = false;
+        for (attribute, bit) in CACHE_ATTRIBUTES.into_iter().zip(&mut named) {
+            if let Some(value) = node.attr(w(attribute)) {
+                *bit = parse_on_off(value)?;
+                has_named = true;
+            }
+        }
+        // MS-OI29500 Part 4 §14.4.10: any named attribute suppresses the entire val.
+        if has_named {
+            return Some(named);
+        }
         let binary = node.attr(w("val")).filter(|value| {
             value.len() == 12 && value.bytes().all(|byte| matches!(byte, b'0' | b'1'))
-        });
-        if binary.is_none()
-            && !CACHE_ATTRIBUTES
-                .iter()
-                .any(|&name| node.attr(w(name)).is_some())
-        {
-            return None;
+        })?;
+        Some(std::array::from_fn(|i| binary.as_bytes()[i] == b'1'))
+    }
+
+    fn decode_cache(attributes: &str) -> Option<[bool; 12]> {
+        let xml = format!(r#"<w:cnfStyle xmlns:w="{NS_W}" {attributes}/>"#);
+        let document = ooxml_core::XmlDocument::parse(xml.as_bytes()).unwrap();
+        conditional_cache(document.root())
+    }
+
+    #[test]
+    fn conditional_cache_maps_positional_and_named_conditions() {
+        let cases = [
+            ("100000000000", "firstRow", "firstRow"),
+            ("010000000000", "lastRow", "lastRow"),
+            ("001000000000", "firstColumn", "firstCol"),
+            ("000100000000", "lastColumn", "lastCol"),
+            ("000010000000", "oddVBand", "band1Vert"),
+            ("000001000000", "evenVBand", "band2Vert"),
+            ("000000100000", "oddHBand", "band1Horz"),
+            ("000000010000", "evenHBand", "band2Horz"),
+            ("000000001000", "firstRowLastColumn", "neCell"),
+            ("000000000100", "firstRowFirstColumn", "nwCell"),
+            ("000000000010", "lastRowLastColumn", "seCell"),
+            ("000000000001", "lastRowFirstColumn", "swCell"),
+        ];
+        for (mask, attribute, condition) in cases {
+            let expected = Some(CONDITIONS.map(|name| name == condition));
+            assert_eq!(decode_cache(&format!(r#"w:val="{mask}""#)), expected);
+            assert_eq!(decode_cache(&format!(r#"w:{attribute}="1""#)), expected);
         }
-        Some(std::array::from_fn(|i| {
-            node.attr(w(CACHE_ATTRIBUTES[i]))
-                .and_then(parse_on_off)
-                .unwrap_or_else(|| binary.is_some_and(|mask| mask.as_bytes()[i] == b'1'))
-        }))
+        assert_eq!(
+            decode_cache(r#"w:val="101000000100""#),
+            Some(CONDITIONS.map(|name| matches!(name, "firstRow" | "firstCol" | "nwCell"))),
+        );
+    }
+
+    #[test]
+    fn conditional_cache_ignores_the_bitmask_when_named_attributes_are_present() {
+        let first_col = Some(CONDITIONS.map(|name| name == "firstCol"));
+        assert_eq!(
+            decode_cache(r#"w:val="100000000000" w:firstColumn="1""#),
+            first_col,
+        );
+        assert_eq!(
+            decode_cache(r#"w:val="100000000000" w:firstColumn="0""#),
+            Some([false; 12]),
+        );
+        assert_eq!(
+            decode_cache(r#"w:val="invalid" w:firstColumn="1""#),
+            first_col
+        );
+        assert_eq!(
+            decode_cache(r#"w:val="100000000000" w:firstColumn="maybe""#),
+            None
+        );
+        let first_row = Some(CONDITIONS.map(|name| name == "firstRow"));
+        assert_eq!(
+            decode_cache(
+                r#"w:val="100000000000" xmlns:x="urn:foreign" x:firstRow="0" firstRow="0""#
+            ),
+            first_row,
+        );
+        assert_eq!(decode_cache(r#"w:val="10000000000""#), None);
+        assert_eq!(decode_cache(r#"w:val="1000000000000""#), None);
+        assert_eq!(decode_cache(r#"w:val="200000000000""#), None);
+        assert_eq!(decode_cache(""), None);
     }
 
     #[test]
