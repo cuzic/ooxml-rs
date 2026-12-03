@@ -1,0 +1,283 @@
+//! J3a: echo records and the rest of §10.1 (ADR-0024 oracle 7): a save keeps
+//! each live echo as a record, an ended one is dropped, a second save of an
+//! empty Journal is byte-identical, a replay after a save rebuilds the keys
+//! and ends. One mutant for each piece of code.
+
+use std::assert_matches;
+
+use proptest::prelude::*;
+
+use super::barrier::merge_clearing;
+use super::oracle1::{FaultQueue, Tally, case_s, drive, structural_case_s};
+use super::*;
+use crate::journal::commit::SaveMutant;
+use crate::journal::ids::{Axis, StepKind};
+use crate::journal::op::{Field, StyleGroup};
+use crate::journal::replay::tests::oracle;
+use crate::journal::view::Echo;
+
+const FONT: Field = Field::Style(StyleGroup::Font);
+const FILL: Field = Field::Style(StyleGroup::Fill);
+
+fn open(base: &[u8], m: Option<SaveMutant>) -> Journal {
+    let mut j = Journal::open(base.to_vec()).unwrap();
+    j.mutant = m;
+    j
+}
+
+fn put(j: &mut Journal, op: OpInput) -> u64 {
+    j.append(Api::Native, op).unwrap_or_else(|e| panic!("{e:?}"))
+}
+
+fn k(j: &Journal, a1: &str, field: Field) -> Key {
+    j.field_key(0, at(a1), field)
+}
+
+fn rows(kind: StepKind, at: u32, count: u32) -> OpInput {
+    OpInput { sheet: 0, kind: OpKind::Structural { axis: Axis::Row, kind, at, count } }
+}
+
+/// The echo as text (`None`: the normalized read).
+fn shown(j: &mut Journal, key: &Key) -> Option<String> {
+    j.echo(key).unwrap().map(|e| format!("{e:?}"))
+}
+
+// ---- fixed cases ----
+
+#[test]
+fn a_save_keeps_the_echo_and_a_second_save_is_the_first_output() {
+    let mut j = open(&oracle(), None);
+    let q = put(&mut j, num("A2", 7.0));
+    let key = k(&j, "A2", Field::Content);
+    let out = j.save().unwrap();
+    assert_eq!(j.echo_seq(&key).unwrap(), Some(q));
+    assert_matches!(j.echo(&key).unwrap(), Some(Echo::Cell(CellCall::Number(v))) if *v == 7.0);
+    assert!(j.save().unwrap() == out, "an empty Journal saves the Base");
+    assert_eq!(j.echo_seq(&key).unwrap(), Some(q));
+    assert_eq!(j.records().len(), 1);
+    assert!(j.dead.is_empty() && j.dead_sheets.is_empty(), "the tombstones go at the save");
+}
+
+#[test]
+fn mutant_fold_origins_at_compaction_is_killed() {
+    let scenario = |m| {
+        let mut j = open(&oracle(), m);
+        put(&mut j, num("A2", 7.0));
+        let key = k(&j, "A2", Field::Content);
+        j.save().unwrap();
+        assert!(j.echo_seq(&key).unwrap().is_some(), "the record survives the save");
+    };
+    scenario(None);
+    assert!(std::panic::catch_unwind(|| scenario(Some(SaveMutant::FoldOriginsAtCompaction))).is_err());
+}
+
+#[test]
+fn a_font_record_survives_set_fill_and_is_ended_by_set_font() {
+    let mut j = open(&oracle(), None);
+    let q = put(&mut j, c1("A2", CellCall::Font(italic())));
+    let (font, fill) = (k(&j, "A2", FONT), k(&j, "A2", FILL));
+    j.save().unwrap();
+    let f = put(&mut j, c1("A2", CellCall::Fill(red())));
+    assert_eq!(j.echo_seq(&font).unwrap(), Some(q), "a fill write ends no font echo");
+    assert_eq!(j.echo_seq(&fill).unwrap(), Some(f));
+    let g = put(&mut j, c1("A2", CellCall::Font(bold())));
+    assert_eq!(j.echo_seq(&font).unwrap(), Some(g), "set_font ends the record");
+    // and the new echo is the new input
+    assert_matches!(j.echo(&font).unwrap(), Some(Echo::Cell(CellCall::Font(_))));
+}
+
+/// Writes `A2 = 7` (and what `before` adds), saves, runs `after`, and says
+/// whether the key still echoes.
+fn ended_by(before: &[OpInput], after: &[OpInput], a1: &str, m: Option<SaveMutant>) -> (bool, Journal) {
+    let mut j = open(&oracle(), m);
+    for op in before {
+        put(&mut j, op.clone());
+    }
+    let key = k(&j, a1, Field::Content);
+    j.save().unwrap();
+    assert!(j.echo_seq(&key).unwrap().is_some(), "{a1} echoes after the save");
+    for op in after {
+        put(&mut j, op.clone());
+    }
+    (j.echo_seq(&key).unwrap().is_some(), j)
+}
+
+#[test]
+fn a_record_ends_by_id_death() {
+    let (live, _) = ended_by(&[num("A5", 7.0)], &[rows(StepKind::Delete, 4, 1)], "A5", None);
+    assert!(!live);
+    // a shift is not a death: the echo follows the id
+    let (live, _) = ended_by(&[num("A5", 7.0)], &[rows(StepKind::Insert, 0, 1)], "A5", None);
+    assert!(live);
+}
+
+#[test]
+fn a_record_ends_by_a_formula_rewritten_by_a_structural_op() {
+    let (live, _) = ended_by(&[formula("E1", "B5*2")], &[rows(StepKind::Insert, 1, 1)], "E1", None);
+    assert!(!live, "owner decision 2: a pre-save record ends too");
+    // a structural op that leaves the text alone keeps it
+    let (live, _) = ended_by(&[formula("E1", "B1*2")], &[rows(StepKind::Insert, 3, 1)], "E1", None);
+    assert!(live);
+}
+
+#[test]
+fn a_record_ends_by_a_barrier_op() {
+    let (live, _) = ended_by(&[num("B2", 7.0)], &[merge_clearing("A2:C2")], "B2", None);
+    assert!(!live);
+}
+
+#[test]
+fn an_ended_record_is_dropped_at_the_next_save() {
+    let scenario = |m| {
+        let (_, mut j) = ended_by(&[num("A5", 7.0)], &[rows(StepKind::Delete, 4, 1)], "A5", m);
+        assert_eq!(j.records().len(), 1, "the ended record waits for the save");
+        j.save().unwrap();
+        assert!(j.records().is_empty(), "an ended record is dropped");
+        assert!(j.keys().is_empty());
+    };
+    scenario(None);
+    assert!(std::panic::catch_unwind(|| scenario(Some(SaveMutant::SaveKeepsEndedRecord))).is_err());
+}
+
+/// The Journal's echo state, white-box.
+fn echo_state(j: &Journal) -> String {
+    let mut keys: Vec<String> = j.keys().iter().map(|(k, v)| format!("{k:?} {v:?}")).collect();
+    keys.sort();
+    let mut ends: Vec<String> = j.echo_ends.iter().map(|(k, v)| format!("{k:?} {v}")).collect();
+    ends.sort();
+    let mut recs: Vec<String> = j.records().iter().map(|(k, v)| format!("{k:?} {v:?}")).collect();
+    recs.sort();
+    format!("{keys:#?}\n{ends:#?}\n{recs:#?}")
+}
+
+#[test]
+fn a_replay_after_a_save_rebuilds_the_keys_and_the_ends() {
+    let scenario = |m| {
+        let mut j = open(&oracle(), m);
+        put(&mut j, num("A2", 7.0));
+        put(&mut j, c1("A3", CellCall::Font(italic())));
+        let (a2, a3) = (k(&j, "A2", Field::Content), k(&j, "A3", FONT));
+        j.save().unwrap();
+        put(&mut j, num("A2", 8.0)); // ends the A2 record
+        put(&mut j, c1("A3", CellCall::Fill(red())));
+        let before = echo_state(&j);
+        let echoes = (shown(&mut j, &a2), shown(&mut j, &a3));
+        j.rebuild().unwrap();
+        assert_eq!(echo_state(&j), before, "replay rebuilds the keys and ends");
+        assert_eq!((shown(&mut j, &a2), shown(&mut j, &a3)), echoes);
+        assert!(echoes.1.is_some(), "the font record is still live");
+    };
+    scenario(None);
+    assert!(std::panic::catch_unwind(|| scenario(Some(SaveMutant::ReplayDropsRecords))).is_err());
+}
+
+#[test]
+#[cfg(feature = "fault-injection")]
+fn a_failed_save_leaves_the_records_keys_and_ends_unchanged() {
+    use super::commit::STEPS;
+    for step in STEPS {
+        let mut j = open(&oracle(), None);
+        put(&mut j, num("A2", 7.0));
+        put(&mut j, c1("A3", CellCall::Font(italic())));
+        j.save().unwrap();
+        put(&mut j, num("A2", 8.0));
+        put(&mut j, c1("A4", CellCall::Font(bold())));
+        let before = echo_state(&j);
+        let base = j.base().clone();
+        j.save_fault = Some((step, false));
+        assert!(j.save().is_err(), "{step:?}");
+        assert_eq!(echo_state(&j), before, "{step:?}: Err changes no record, key or end");
+        assert!(j.base() == &base, "{step:?}");
+    }
+}
+
+// ---- oracle 7, generated ----
+
+fn j3_cases() -> u32 {
+    std::env::var("OOXML_J3_CASES").ok().and_then(|v| v.parse().ok()).unwrap_or(256)
+}
+
+/// Every key's echo, with the cell its ids resolve to.
+fn echo_view(j: &mut Journal) -> Vec<String> {
+    let mut keys: Vec<Key> = j.keys().keys().copied().collect();
+    keys.sort_by_key(|k| format!("{k:?}"));
+    let mut out = Vec::new();
+    for key in keys {
+        let seq = j.echo_seq(&key).unwrap();
+        let echo = shown(j, &key);
+        let index = match key {
+            Key::Cell { sheet, row, col, .. } => j.cell_index(&CellKey { sheet, row, col }),
+            _ => None,
+        };
+        if echo.is_some() {
+            out.push(format!("{key:?} {seq:?} {echo:?} {index:?}"));
+        }
+    }
+    out
+}
+
+/// Oracle 7 over one generated case: save twice, byte-identical; every echo
+/// live before the save reads the same after (and after a replay); a key
+/// resolves to the same index.
+fn check_compaction(case: &super::oracle1::Case, m: Option<SaveMutant>) -> Result<(), String> {
+    let mut tally = Tally::default();
+    tally.mutant = m;
+    let mut p = drive(case, &mut tally, &mut FaultQueue::new());
+    // only the live echoes: a key whose echo ended reads normalized
+    let live = |v: Vec<String>| v;
+    let before = live(echo_view(&mut p.j));
+    let out1 = p.j.save().map_err(|e| format!("{e:?}"))?;
+    let after = live(echo_view(&mut p.j));
+    if before != after {
+        return Err(format!("echoes differ across the save\nbefore {before:#?}\nafter  {after:#?}"));
+    }
+    let out2 = p.j.save().map_err(|e| format!("{e:?}"))?;
+    if out1 != out2 {
+        return Err("the second save is not the first output".into());
+    }
+    if live(echo_view(&mut p.j)) != before {
+        return Err("echoes differ across the second save".into());
+    }
+    p.j.rebuild().map_err(|e| format!("{e:?}"))?;
+    if live(echo_view(&mut p.j)) != before {
+        return Err("echoes differ across a replay".into());
+    }
+    if p.j.save().map_err(|e| format!("{e:?}"))? != out1 {
+        return Err("a save after a replay differs".into());
+    }
+    Ok(())
+}
+
+proptest! {
+    #![proptest_config(ProptestConfig::with_cases(j3_cases()))]
+
+    #[test]
+    fn oracle_7_keyed_cases(case in case_s()) {
+        check_compaction(&case, None).map_err(TestCaseError::fail)?;
+    }
+
+    #[test]
+    fn oracle_7_structural_cases(case in structural_case_s()) {
+        check_compaction(&case, None).map_err(TestCaseError::fail)?;
+    }
+}
+
+/// The generated cases catch the compaction mutants too (they reach a live
+/// echo before a save).
+#[test]
+fn generated_cases_kill_fold_and_replay_mutants() {
+    use proptest::strategy::ValueTree;
+    use proptest::test_runner::TestRunner;
+    for m in [SaveMutant::FoldOriginsAtCompaction, SaveMutant::ReplayDropsRecords] {
+        let mut runner = TestRunner::deterministic();
+        let mut killed = false;
+        for _ in 0..200 {
+            let case = case_s().new_tree(&mut runner).unwrap().current();
+            if check_compaction(&case, Some(m)).is_err() {
+                killed = true;
+                break;
+            }
+        }
+        assert!(killed, "{m:?} survived 200 generated cases");
+    }
+}

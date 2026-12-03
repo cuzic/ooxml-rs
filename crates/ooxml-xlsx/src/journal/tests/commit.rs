@@ -418,7 +418,7 @@ fn set_number_then_the_same_set_formula_keeps_the_snapshot_cache() {
 // ---- oracle 3: save rows ----
 
 #[cfg(feature = "fault-injection")]
-const STEPS: [SaveStep; 7] = [
+pub(super) const STEPS: [SaveStep; 7] = [
     SaveStep::FinishCalc,
     SaveStep::Compact,
     SaveStep::Dimension,

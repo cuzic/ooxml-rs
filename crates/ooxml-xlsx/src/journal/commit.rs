@@ -137,6 +137,13 @@ pub(crate) enum SaveMutant {
     /// `nothing_written` ignores the structural records (a structural-only
     /// log skips R3).
     NothingWrittenIgnoresStructural,
+    // ---- J3a: compaction (oracle 7) ----
+    /// The save folds the origins away: no echo record is kept (§10.1).
+    FoldOriginsAtCompaction,
+    /// The save keeps the record of an echo that has ended.
+    SaveKeepsEndedRecord,
+    /// A replay does not restore the records' keys and ends.
+    ReplayDropsRecords,
 }
 
 impl Journal {
@@ -523,15 +530,16 @@ impl Journal {
         // output, the log is empty, the commit mark is the last seq, the
         // snapshots and their marks are dropped. (Echo records and the key
         // index after a save are J1d.)
+        let records = self.compact_records();
         self.base = new_base;
         if let Some((shadow, counts, sst)) = reopened {
             self.shadow = shadow;
             self.base_counts = counts;
             self.base_sst = sst;
         }
+        self.records = records;
+        self.seed_keys(false);
         self.log.clear();
-        self.keys.clear();
-        self.echo_ends.clear();
         self.raw_input.clear();
         self.tracked.clear();
         // a save clears every mark and starts epoch 0 (§10.1); ids keep their
@@ -540,6 +548,10 @@ impl Journal {
         self.calcs.clear();
         self.dead_fx_changed = false;
         self.epoch = super::ids::Epoch(0);
+        // the tombstones are the ids killed this epoch: the vectors keep the
+        // counter's names, so a dead id is never reissued (§5.5, §10.1)
+        self.dead.clear();
+        self.dead_sheets.clear();
         self.mark_maps = super::MapMark {
             sheets: self.sheets.clone(),
             rows: self.rows.clone(),

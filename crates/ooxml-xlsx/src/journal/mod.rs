@@ -173,6 +173,11 @@ pub(crate) struct Journal {
     /// `(key, ended op's seq)` to the seq that ended that echo (§4.3, §6.3);
     /// derived like `keys`, view.rs.
     echo_ends: HashMap<(Key, u64), u64>,
+    /// The echo records of the commit mark (§10.1): each live echo at the
+    /// last save, by key, with a `seq` at or below the mark. The key index
+    /// starts from them (`seed_keys`), so a later write or an end finds the
+    /// record's `seq` there. Changed only by a save.
+    records: HashMap<Key, view::EchoRecord>,
     /// The caller's input of each live op since the commit mark, for echo
     /// reads (§6.1), view.rs.
     raw_input: BTreeMap<u64, OpInput>,
@@ -316,6 +321,7 @@ impl Journal {
             next_seq: 1,
             keys: HashMap::new(),
             echo_ends: HashMap::new(),
+            records: HashMap::new(),
             raw_input: BTreeMap::new(),
             tracked: BTreeMap::new(),
             broken: false,
@@ -1567,6 +1573,10 @@ impl Journal {
 
     pub(crate) fn next_seq(&self) -> u64 {
         self.next_seq
+    }
+
+    pub(crate) fn records(&self) -> &HashMap<Key, view::EchoRecord> {
+        &self.records
     }
 
     pub(crate) fn keys(&self) -> &HashMap<Key, Vec<u64>> {
