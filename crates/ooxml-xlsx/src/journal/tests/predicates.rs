@@ -18,6 +18,8 @@ use std::collections::{BTreeMap, BTreeSet};
 use ooxml_core::{Package, QName, RawNode};
 
 use crate::census::SheetKind;
+use crate::formula::lexer::{Prefix, TokKind, lex};
+use crate::formula::precedents::fold;
 use crate::journal::project::{BaseCell, Val, base_cells};
 use super::model::{FRESH, Model};
 use crate::reference::CellIndex;
@@ -578,6 +580,33 @@ impl Doc {
         Some(t.replace('\u{1}', ""))
     }
 
+    /// A formula can reuse its original spelling after a rename without
+    /// referring to the same sheet. The old name still resolves in the Base.
+    fn refers_to_retired_sheet(&self, formula: Option<&str>, base: &Doc) -> bool {
+        if self.names == base.names {
+            return false;
+        }
+        let retired = |name: &str| {
+            let name = fold(name);
+            !self.names.iter().any(|n| fold(n) == name)
+                && base.names.iter().any(|n| fold(n) == name)
+        };
+        formula.and_then(|text| lex(text).ok()).is_some_and(|tokens| {
+            tokens.iter().any(|token| {
+                let prefix = match &token.kind {
+                    TokKind::Ref(r) => &r.prefix,
+                    TokKind::Name { prefix, .. } => prefix,
+                    _ => return false,
+                };
+                match prefix {
+                    Prefix::Sheet(name) => retired(name),
+                    Prefix::Sheets(first, last) => retired(first) || retired(last),
+                    _ => false,
+                }
+            })
+        })
+    }
+
     /// [`Doc::content_differs`], with the formula text compared or not (a
     /// structural op rewrites it without a write).
     fn content_differs_in(&self, other: &Doc, c: Cell, style: bool, formula: bool) -> bool {
@@ -588,7 +617,8 @@ impl Doc {
                 a.value != b.value
                     || (formula
                         && (self.unrenamed(a.formula.as_deref(), other) != b.formula.as_deref().map(str::to_owned)
-                            || a.formula_shape != b.formula_shape))
+                            || a.formula_shape != b.formula_shape
+                            || self.refers_to_retired_sheet(a.formula.as_deref(), other)))
                     || (style && a.style != b.style)
             }
             (Some(x), None) | (None, Some(x)) => !empty(x),
