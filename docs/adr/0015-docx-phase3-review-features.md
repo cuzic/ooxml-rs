@@ -1076,6 +1076,13 @@ provides typed toggle and half-point size accessors. The paragraph view
 returns the paragraph mark's run formatting separately. A cyclic or longer
 than 64 style chain returns `StyleCycle`.
 
+For §8.1, conditional table formatting locates rows and grid cells through
+the existing WordprocessingML wrappers by expanded name (Issue #332). A
+foreign element with the same local name cannot shift the row or column
+position. A WordprocessingML prefix alias has the same behavior as `w:`.
+The conditional-formatting resolver still treats unresolved markup
+compatibility containers as opaque.
+
 `Document::add_footnote` and `Document::add_endnote` accept a
 `RunPosition` in the main document body, including table cells. Anchors in
 other stories return `UnsupportedContext`. They reject empty note bodies, invalid or ambiguous part
