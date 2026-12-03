@@ -388,6 +388,25 @@ pub enum Error {
     },
 
 
+    /// The selected frame does not contain one standard chart reference.
+    #[error("the shape is not a standard chart")]
+    NotAChart,
+    /// The slide relation or its chart part cannot be resolved and read.
+    #[error("the chart part is unavailable")]
+    ChartPartUnavailable,
+    /// A saved series or cache field does not conform to the read contract.
+    #[error("malformed chart data at group {group:?}, series {series:?}, role {role:?}: {reason}")]
+    ChartCacheMalformed {
+        /// Zero-based bar group if known.
+        group: Option<usize>,
+        /// Zero-based series within that group if known.
+        series: Option<usize>,
+        /// Series role, as its chart element local name.
+        role: Option<&'static str>,
+        /// The failing field or constraint.
+        reason: &'static str,
+    },
+
     // ---- Phase 1b (ADR-0013 §4/§5): SmartArt ----
     /// The graphic frame is not a SmartArt, or its data part is missing.
     #[error("the shape is not a SmartArt with a data model")]
@@ -530,6 +549,9 @@ impl Error {
             Error::NoNotesBody => "NoNotesBody",
             Error::TransformedGroup { .. } => "TransformedGroup",
             Error::BrokenChain { .. } => "BrokenChain",
+            Error::NotAChart => "NotAChart",
+            Error::ChartPartUnavailable => "ChartPartUnavailable",
+            Error::ChartCacheMalformed { .. } => "ChartCacheMalformed",
             Error::NotSmartArt => "NotSmartArt",
             Error::SmartArtNodeNotFound(..) => "SmartArtNodeNotFound",
             Error::SmartArtCacheInconsistent(..) => "SmartArtCacheInconsistent",
@@ -628,6 +650,7 @@ impl Error {
             Error::NoNotesBody => None,
             Error::TransformedGroup { .. } => None,
             Error::BrokenChain { .. } => None,
+            Error::NotAChart | Error::ChartPartUnavailable | Error::ChartCacheMalformed { .. } => None,
             Error::NotSmartArt => None,
             Error::SmartArtNodeNotFound(..) => None,
             Error::SmartArtCacheInconsistent(..) => None,
@@ -729,6 +752,9 @@ pub fn __error_samples() -> Vec<(Error, Option<&'static str>)> {
         (Error::NoNotesBody, None),
         (Error::TransformedGroup { group_id: None }, None),
         (Error::BrokenChain { from: String::from("x"), missing: crate::ChainLink::Master }, None),
+        (Error::NotAChart, None),
+        (Error::ChartPartUnavailable, None),
+        (Error::ChartCacheMalformed { group: None, series: None, role: None, reason: "sample" }, None),
         (Error::NotSmartArt, None),
         (Error::SmartArtNodeNotFound(String::from("x")), None),
         (Error::SmartArtCacheInconsistent(String::from("x")), None),
