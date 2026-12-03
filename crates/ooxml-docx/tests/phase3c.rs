@@ -1107,3 +1107,21 @@ fn tracked_paragraph_mark_refuses_same_slot_alternate_content() {
     );
     assert_eq!(doc.to_bytes().unwrap(), before);
 }
+
+#[test]
+fn tracked_paragraph_properties_supplied_by_alternate_content_refuse_clear() {
+    use ooxml_core::{ElementSpec, Error as CoreError, name::MC_NS};
+    use ooxml_schema::wml::Paragraph;
+
+    let body = format!(
+        r#"<w:p><mc:AlternateContent xmlns:mc="{MC_NS}"><mc:Choice Requires="w"/><mc:Fallback><w:pPr><w:jc w:val="right"/></w:pPr></mc:Fallback></mc:AlternateContent><w:r><w:t>text</w:t></w:r></w:p>"#
+    );
+    let input = docx(&body, None, None);
+    let mut doc = Document::from_bytes(input.clone()).unwrap();
+    let clear = ParagraphFormat { alignment: Prop::Clear, ..ParagraphFormat::default() };
+    assert_matches!(
+        doc.track_changes(author(), None).unwrap().set_paragraph_properties(p(0), &clear),
+        Err(Error::Core(CoreError::UnresolvedSibling(q))) if q == Paragraph::QNAME
+    );
+    assert_eq!(doc.to_bytes().unwrap(), input);
+}

@@ -685,3 +685,41 @@ fn property_changes_refuse_a_value_supplied_by_any_branch() {
     let para = ParagraphFormat { space_before: Prop::Clear, ..ParagraphFormat::default() };
     assert_matches!(refused(&mut doc, |d| d.format_paragraph(p(0), &para)), Error::Core(CoreError::UnresolvedSibling(q)) if q == wml::ParagraphProperties::QNAME);
 }
+
+#[test]
+fn paragraph_properties_supplied_by_alternate_content_refuse_clears() {
+    let chosen = r#"<w:pPr><w:pStyle w:val="Heading1"/><w:spacing w:before="120"/><w:jc w:val="right"/></w:pPr>"#;
+    let clear_alignment = ParagraphFormat { alignment: Prop::Clear, ..ParagraphFormat::default() };
+    let clear_spacing = ParagraphFormat { space_before: Prop::Clear, ..ParagraphFormat::default() };
+    for ac in [
+        alternate_content(chosen, ""),
+        alternate_content("", chosen),
+        alternate_content(chosen, chosen),
+        alternate_content("", &alternate_content(chosen, "")),
+    ] {
+        let mut doc = open(&format!("<w:p>{ac}<w:r><w:t>text</w:t></w:r></w:p>"));
+        for format in [&clear_alignment, &clear_spacing, &ParagraphFormat::default()] {
+            assert_matches!(
+                refused(&mut doc, |d| d.format_paragraph(p(0), format)),
+                Error::Core(CoreError::UnresolvedSibling(q)) if q == wml::Paragraph::QNAME
+            );
+        }
+        assert_matches!(
+            refused(&mut doc, |d| d.set_paragraph_style(p(0), None)),
+            Error::Core(CoreError::UnresolvedSibling(q)) if q == wml::Paragraph::QNAME
+        );
+    }
+}
+
+#[test]
+fn paragraph_properties_can_change_beside_alternate_content_without_ppr() {
+    let ac = alternate_content("<w:r/>", "<w:r/>");
+    let body = format!("<w:p><w:pPr><w:keepNext/></w:pPr>{ac}<w:r><w:t>text</w:t></w:r></w:p>");
+    let mut doc = open(&body);
+    let set = ParagraphFormat { alignment: Prop::Set(Alignment::Center), ..ParagraphFormat::default() };
+    doc.format_paragraph(p(0), &set).unwrap();
+    assert_eq!(body_of(&doc), body.replace("<w:keepNext/>", r#"<w:keepNext/><w:jc w:val="center"/>"#));
+    let clear = ParagraphFormat { alignment: Prop::Clear, ..ParagraphFormat::default() };
+    doc.format_paragraph(p(0), &clear).unwrap();
+    assert_eq!(body_of(&doc), body);
+}
