@@ -1134,3 +1134,39 @@ fn release_refusals_leave_current_bytes_and_generation_intact() {
     assert_eq!(pkg.generation(), generation);
     assert_eq!(pkg.to_bytes().unwrap(), saved);
 }
+
+#[test]
+fn nested_relationships_keep_the_opc_depth_floor() {
+    const RELS: &str = "xl/_rels/workbook.xml.rels";
+    let input = std::fs::read(FIXTURE).unwrap();
+    let options = ParseOptions::default().with_max_depth(1);
+    let mut pkg = Package::from_bytes_with(input.clone(), options).unwrap();
+    let before = pkg.to_bytes().unwrap();
+    let generation = pkg.generation();
+    let original_xml = decompressed(&input, RELS);
+    assert_eq!(pkg.state(RELS), Some(PartStateKind::Raw));
+
+    for read in [pkg.parse_part(RELS), pkg.parse_part_with(RELS, &options)] {
+        let doc = read.unwrap();
+        assert_eq!(doc.max_depth(), ooxml_core::DEFAULT_MAX_DEPTH);
+        assert_eq!(doc.serialize().as_bytes(), original_xml);
+    }
+    assert_matches!(
+        pkg.parse_part(SHEET1),
+        Err(Error::TooDeep { limit: 1, .. })
+    );
+    assert_eq!(pkg.state(RELS), Some(PartStateKind::Raw));
+    assert_eq!(pkg.generation(), generation);
+    assert_eq!(pkg.to_bytes().unwrap(), before);
+
+    let cached = pkg.xml_part(RELS).unwrap();
+    assert_eq!(cached.max_depth(), ooxml_core::DEFAULT_MAX_DEPTH);
+    assert_eq!(cached.serialize().as_bytes(), original_xml);
+    assert_eq!(pkg.state(RELS), Some(PartStateKind::Parsed { dirty: false }));
+    assert_eq!(pkg.generation(), generation);
+    let mut original = entries(&input);
+    let mut saved = entries(&pkg.to_bytes().unwrap());
+    original.sort_unstable_by(|a, b| a.0.cmp(&b.0));
+    saved.sort_unstable_by(|a, b| a.0.cmp(&b.0));
+    assert_eq!(saved, original);
+}
