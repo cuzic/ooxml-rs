@@ -7,7 +7,7 @@
 //! rank-based placement as the write (ADR-0020 U3).
 
 use ooxml_core::name::MC_ALTERNATE_CONTENT;
-use ooxml_core::{ChildOf, Content, ElementSpec, LensMut, QName, RawNode};
+use ooxml_core::{ChildOf, Content, ElementSpec, LensMut, QName, RawItem, RawNode};
 use ooxml_schema::wml::{
     Bold, BoldComplexScript, Color as ColorEl, FontSize, FontSizeComplexScript, Highlight as HighlightEl,
     Indentation, Italic, ItalicComplexScript, Justification, KeepLines, KeepNext, NS_W, Paragraph as P,
@@ -327,12 +327,16 @@ impl ContainerPlan {
     }
 }
 
-/// No element child, no attribute other than namespace declarations, no
-/// text other than whitespace.
-fn is_empty_container(n: &RawNode) -> bool {
-    n.elements().next().is_none()
-        && n.attrs().iter().all(|a| a.name().is_namespace_declaration())
-        && n.children().iter().all(|c| !matches!(c, ooxml_core::RawItem::Text(t) if !t.is_whitespace()))
+/// Skips indentation and line breaks without discarding raw XML content.
+fn has_only_layout_whitespace(node: &RawNode) -> bool {
+    node.children().iter().all(|child| {
+        matches!(child, RawItem::Text(text) if !text.is_cdata() && text.is_whitespace())
+    })
+}
+
+fn is_empty_container(node: &RawNode) -> bool {
+    node.attrs().iter().all(|attr| attr.name().is_namespace_declaration())
+        && has_only_layout_whitespace(node)
 }
 
 /// Builds `PropPlan`s against an existing container (or none).
@@ -450,7 +454,7 @@ impl<'a> Planner<'a> {
             && let Some((i, e)) = ex
         {
             let left = e.attrs().iter().filter(|a| !a.name().is_namespace_declaration()).filter(|a| !remove.iter().any(|q| a.name().is(*q))).count();
-            if left == 0 && e.elements().next().is_none() && remove.iter().any(|q| e.attr(*q).is_some()) {
+            if left == 0 && has_only_layout_whitespace(e) && remove.iter().any(|q| e.attr(*q).is_some()) {
                 self.plan.props.push(PropPlan { kind, existing: Some(i), remove_element: true, set: vec![], remove: vec![] });
                 return Ok(());
             }
