@@ -253,10 +253,10 @@ fn replacing_workbook_protection_preserves_revision_attributes() {
     const PART: &str = "xl/workbook.xml";
     let base = book(&[("S", "")], "", "");
     for revision in [
-        r#"lockRevision='true' revisionsPassword="ABCD""#,
-        r#"lockRevision='1' revisionsAlgorithmName="SHA-512" revisionsHashValue="AQID" revisionsSaltValue="BAUG" revisionsSpinCount="10""#,
+        r#"lockRevision="true" revisionsPassword="ABCD" revisionsPasswordCharacterSet="windows-1252""#,
+        r#"lockRevision="1" revisionsAlgorithmName="SHA-512" revisionsHashValue="AQID" revisionsSaltValue="BAUG" revisionsSpinCount="10""#,
     ] {
-        let kept = format!("{revision} xmlns:ext='urn:example:protection' ext:tag='keep'");
+        let kept = format!(r#"{revision} xmlns:ext="urn:example:protection" mc:Ignorable="ext" ext:tag="keep""#);
         let original = format!(
             r#"<workbookProtection {kept} workbookAlgorithmName="SHA-512" workbookHashValue="AAAA" workbookSaltValue="AQID" workbookSpinCount="20" lockStructure="1"/>"#,
         );
