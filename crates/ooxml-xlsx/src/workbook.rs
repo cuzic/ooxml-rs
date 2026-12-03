@@ -15,7 +15,7 @@ use crate::formula::precedents::{Env, NameDef, Scope, fold};
 use crate::graph::Graph;
 use crate::index::SheetIndex;
 use crate::reference::{CellIndex, CellRange, SheetRef};
-use crate::worksheet::{CellWrite, Worksheet, text_of};
+use crate::worksheet::{CellWrite, UsedRange, Worksheet, text_of};
 use crate::core_props;
 
 pub(crate) const REL_WORKSHEET: &str = "http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet";
@@ -523,6 +523,24 @@ impl Workbook {
             SheetRef::Name(name) => self.worksheet_by_name(name),
             SheetRef::Index(index) => self.worksheet_by_index(index),
         }
+    }
+
+    /// Returns the used range of the specified worksheet.
+    ///
+    /// See [`Self::worksheet_ref`] for sheet resolution and
+    /// [`Worksheet::used_range`] for the extent modes.
+    pub fn used_range(&mut self, sheet: SheetRef<'_>, mode: UsedRange) -> Result<Option<CellRange>> {
+        self.worksheet_ref(sheet)?.used_range(mode)
+    }
+
+    /// Returns the zero-based row for appending to the specified worksheet.
+    ///
+    /// See [`Self::worksheet_ref`] for sheet resolution and
+    /// [`Worksheet::first_free_row`] for column selection and full-sheet behavior.
+    pub fn first_free_row(
+        &mut self, sheet: SheetRef<'_>, column: Option<u32>, mode: UsedRange,
+    ) -> Result<Option<u32>> {
+        self.worksheet_ref(sheet)?.first_free_row(column, mode)
     }
 
     /// Writes an atomic batch to the specified worksheet.
