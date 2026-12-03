@@ -36,27 +36,27 @@ Claude（または owner）が行う。main の取り込みや衝突解消は自
    - マージコミットの `--remerge-diff` は空であること。ただし生成物の再生成だけなら CI の `codegen --check` で可。
    - それ以外（新機能、Major 級の変更、説明の無いコミット、手書きの衝突解消）があれば、マージせずに
      `$R..$SHA` の差分だけを短く再レビューする。
-2. **main との関係を確認する**。CONFLICTING、または前回の取り込み以降に main で同じ crate や生成物が
-   変わっているなら、Codex に main の取り込みを依頼する（`codex-task`）。取り込み後は手順 1 からやり直す。
-   - **例外（owner 決定 2026-12-03）**: 前回の取り込み以降に main で変わったのが**テストと文書だけ**
-     （`tests/` の下のファイル、`src/**/tests/` や `tests.rs` の `#[cfg(test)]` のモジュール、`docs/`）で、
-     PR が同じファイルに触っておらず、`git merge-tree` が衝突なしなら、取り込みなしでマージしてよい。
-     crate を問わず、本体コード、生成物、`Cargo.toml`/`Cargo.lock`、PR が触ったファイルのどれかが変わっていれば、
-     例外にしない（PR の crate に依存する crate の変更も、マージ後の main のビルドを壊しうる）。
-     パスでの判定は、`src/**/tests/` と `tests.rs` が `#[cfg(test)]` で宣言されていることを前提にする。
-     確かめ方（`SHA` は手順 1 の値。`B` は PR が最後に取り込んだ main）:
+2. **main との関係を確認する**（owner 決定 2026-12-03）。PR の CI は、push した時点の main と PR を合わせた
+   マージ結果（`refs/pull/NN/merge`）を試している。そのため、その後に main が進んでも、次のすべてを満たせば
+   取り込みなしでマージしてよい。満たさなければ、Codex に main の取り込みを依頼し（`codex-task`）、取り込み後は手順 1 からやり直す。
+   - `mergeable` が CONFLICTING でなく、`git merge-tree --write-tree "$SHA" origin/main` が衝突なしで終わる。
+   - CI が走った後の main の変更が、PR が触ったファイルと重ならない。
+   - 手順 3 の CI 全緑が、この `SHA` に対するものである。
 
-     ```sh
-     set -o pipefail; SHA=<手順 1 の SHA>; : "${SHA:?}"
-     B=$(git merge-base "$SHA" origin/main) || exit 1
-     git diff --name-only --no-renames "$B" origin/main | grep -vE '(^|/)tests(/|\.rs$)|^docs/'   # 空なら OK
-     comm -12 <(git diff --name-only --no-renames "$B" origin/main | sort) \
-       <(git diff --name-only --no-renames "$B" "$SHA" | sort)                         # 空なら PR と重ならない
-     git merge-tree --write-tree "$SHA" origin/main >/dev/null && echo "衝突なし"
-     ```
+   確かめ方（`SHA` は手順 1 の値。`B` は PR が最後に取り込んだ main で、CI はこれ以降の main と合わせて走っている）:
 
-     `git diff` が失敗したとき（`B` が取れない、fetch していない）は、出力が空でも例外にしない。
-     食い違いはマージ後の main の CI で見つかる。赤になったら、原因の PR の作者に直してもらう。
+   ```sh
+   set -o pipefail; SHA=<手順 1 の SHA>; : "${SHA:?}"
+   B=$(git merge-base "$SHA" origin/main) || exit 1
+   git merge-tree --write-tree "$SHA" origin/main >/dev/null || { echo "衝突あり: 取り込みを依頼する"; exit 1; }
+   comm -12 <(git diff --name-only --no-renames "$B" origin/main | sort) \
+     <(git diff --name-only --no-renames "$B" "$SHA" | sort)          # 空でなければ取り込みを依頼する
+   ```
+
+   `git diff` が失敗したとき（`B` が取れない、fetch していない）は、出力が空でもマージしない。
+   これで見えないのは、別々のファイルにまたがる食い違い（PR が変えた API を、main に入った別のコードが使う、など）。
+   それはマージ後の main の CI で見つかる。マージしたら main の CI の結果を確かめ、赤ならマージした側が原因を調べ、
+   直す PR を出す。
 3. **CI 全緑を確かめる**。`gh pr merge` は CI が赤でも通るので、必ずこのゲートを通す。
    CI は 10 分近くかかるので、Bash ツールの `timeout` を 600000 にするか、バックグラウンドで実行して完了通知を待つ:
 
@@ -91,6 +91,10 @@ Claude（または owner）が行う。main の取り込みや衝突解消は自
    GitHub の自動付け替えに頼らず、明示的に付け替えてからブランチを消す（以前、付け替え前の削除で
    積み上げ PR が close されたことがある）。マージが拒否されたときは付け替えない。
 6. CI が落ちた原因が PR と無関係（flaky など）なら、マージせずに原因を直す PR を別に作る。
+   **例外（owner 決定 2026-12-03）**: 落ちたのが、Issue になっている既知のバグのテストだけで、失敗のメッセージがその
+   Issue と同じなら、失敗したジョブを 1 回だけ再実行してよい（`gh run rerun <run> --failed`）。緑になればマージし、
+   そのことと Issue 番号を PR のコメントに書く。再実行でも落ちたら、マージしない。いま該当するのは #319
+   （`journal::tests::poi::sequential_equals_shadow_on_the_poi_fixtures` の `fullCalcOnLoad`）で、#322 が入ったらこの行を消す。
 7. **マージ後の片付け**（手順 5 でブランチを消した後に行う。ストレージが逼迫するので必ずやる）。
    作業中のものを消さないよう、次の条件を**すべて**満たすものだけを消す:
    - **worktree**: マージしたブランチが checkout されていて、そのブランチの上流が**同じ名前の**リモートブランチ
