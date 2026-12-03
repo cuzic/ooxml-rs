@@ -800,10 +800,17 @@ impl Pair {
     /// P(sequential) == P(shadow), then oracle 1's validity predicates (iv)
     /// on each side's save against the Base.
     pub(crate) fn finish(&mut self) -> Outputs {
+        self.finish_with_projection(|seq, actual| {
+            first_diff(&project(seq), &project(actual)).map_or(Ok(()), Err)
+        })
+    }
+
+    fn finish_with_projection(
+        &mut self,
+        compare: impl Fn(&[u8], &[u8]) -> Result<(), String>,
+    ) -> Outputs {
         let seq_out = self.seq.to_bytes().unwrap();
-        let a = project(&seq_out);
-        let b = project(&self.j.shadow().to_bytes().unwrap());
-        if let Some(d) = first_diff(&a, &b) {
+        if let Err(d) = compare(&seq_out, &self.j.shadow().to_bytes().unwrap()) {
             panic!("P differs at {d}\nops: {:#?}", self.applied);
         }
         if let Err(e) =
@@ -836,7 +843,7 @@ impl Pair {
                 journal_save(&mut j)
             };
             // (iii): the two outputs have equal projections
-            if let Some(d) = first_diff(&a, &project(&out)) {
+            if let Err(d) = compare(&seq_out, &out) {
                 panic!("P(sequential) != P(Journal save) at {d}\nops: {:#?}", self.applied);
             }
             if let Err(e) = predicates::check_side_in(&self.base, &out, &rec, &self.model) {
