@@ -115,7 +115,18 @@ fn sectioned(final_sect: &str, rels_for_header: bool) -> Document {
 fn section_breaks() {
     let s = r#"<w:sectPr><w:headerReference w:type="default" r:id="rIdX0"/><w:pgSz w:w="12240" w:h="15840"/><w:lnNumType w:countBy="1" w:restart="newSection"/><w:pgNumType w:fmt="lowerRoman" w:start="3"/><w:titlePg/></w:sectPr>"#;
     let mut doc = sectioned(s, true);
+    let untouched_entries = |bytes: &[u8]| {
+        let mut entries = entries(bytes);
+        entries.retain(|(name, ..)| name != "word/document.xml");
+        entries
+    };
+    let before = untouched_entries(&doc.to_bytes().unwrap());
     doc.insert_section_break(p(0), SectionBreak::Continuous).unwrap();
+    let saved = doc.to_bytes().unwrap();
+    assert_eq!(untouched_entries(&saved), before);
+    let reopened = Document::from_bytes(saved).unwrap();
+    assert_eq!(body_of(&reopened), body_of(&doc));
+    assert_eq!(texts(&reopened), ["one", "two"]);
     assert_eq!(
         body_of(&doc),
         r#"<w:p><w:pPr><w:sectPr><w:headerReference w:type="default" r:id="rIdX0"/><w:pgSz w:w="12240" w:h="15840"/><w:lnNumType w:countBy="1" w:restart="newSection"/><w:pgNumType w:fmt="lowerRoman" w:start="3"/><w:titlePg/></w:sectPr></w:pPr><w:r><w:t>one</w:t></w:r></w:p><w:p><w:r><w:t>two</w:t></w:r></w:p><w:sectPr><w:headerReference w:type="default" r:id="rIdX0"/><w:type w:val="continuous"/><w:pgSz w:w="12240" w:h="15840"/><w:lnNumType w:countBy="1" w:restart="continuous"/><w:pgNumType w:fmt="lowerRoman"/><w:titlePg/></w:sectPr>"#
@@ -587,4 +598,33 @@ fn run_piece_replacement_refuses_same_slot_alternate_content() {
         Err(Error::ReplaceRefused { .. })
     );
     assert_eq!(doc.to_bytes().unwrap(), before);
+}
+
+#[test]
+fn section_break_destination_whitespace_refusal_is_atomic() {
+    let mut doc = open(concat!(
+        "<w:p xml:space='preserve'/><w:p/><w:sectPr>\n",
+        "<w:pgSz w:w='12240' w:h='15840'/>\n</w:sectPr>"
+    ));
+    let generations = [doc.generation(p(0)), doc.generation(p(1))];
+    assert_matches!(
+        refused(&mut doc, |d| d.insert_section_break(p(0), SectionBreak::Continuous)),
+        Error::Core(CoreError::NotDetachable {
+            reason: ooxml_core::DetachRefusal::InheritedXmlSpace,
+            ..
+        })
+    );
+    assert_eq!([doc.generation(p(0)), doc.generation(p(1))], generations);
+}
+
+#[test]
+fn section_break_later_half_namespace_refusal_is_atomic() {
+    let input = format!(r#"<document xmlns="{W_NS}"><body><p/><p/><sectPr/></body></document>"#);
+    let mut doc = Document::from_bytes(package(&input, &[])).unwrap();
+    let generations = [doc.generation(p(0)), doc.generation(p(1))];
+    assert_matches!(
+        refused(&mut doc, |d| d.insert_section_break(p(0), SectionBreak::Continuous)),
+        Error::Core(CoreError::NamespaceNotInScope(ns)) if ns == W_NS
+    );
+    assert_eq!([doc.generation(p(0)), doc.generation(p(1))], generations);
 }
