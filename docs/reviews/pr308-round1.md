@@ -4,6 +4,7 @@
 - Recorded by: Codex
 - Date: 2026-12-03
 - Target: `a5ed74594f8116ad956a27ed08519286f8bac185`
+対象: test/pptx-chart-direct-mc @ a5ed74594f8116ad956a27ed08519286f8bac185
 - Base: `4e14ad6dcab9c156f0dfc39134a3fe221be1cbbd`
 - Job: `01a23aaa-3871-7d4b-bdd4-5dc37d622bc2`
 - Blocker: 0
