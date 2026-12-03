@@ -1386,6 +1386,7 @@ fn mutant_a_stale_chart_read_is_caught_by_the_straddling_case() {
 
 /// Independent point and dependency model for the two chart ranges of this
 /// profile. The formulas and Base values are from oracle_workbook("A1:C5").
+/// The chart-specific checks in this profile do not run Oracle 4.
 struct ChartPoint {
     cell: &'static str,
     base: u16,
@@ -1445,8 +1446,7 @@ fn check_generated_chart_history(
         return Err(format!("expected P differences {expected:?}, got {differences:?}"));
     }
     if placement != ChartNoisePlacement::Across && f.bytes != l.bytes {
-        return Err(format!("same-side noise changed bytes:
-{}", byte_diff(&f.bytes, &l.bytes)));
+        return Err(format!("same-side noise changed bytes:\n{}", byte_diff(&f.bytes, &l.bytes)));
     }
 
     let f_charts = chart_parts(&f.bytes);
