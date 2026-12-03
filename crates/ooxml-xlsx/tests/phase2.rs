@@ -1177,3 +1177,77 @@ fn from_scratch_matches_rust_xlsxwriter() {
     };
     assert_eq!(style(&a), style(&b));
 }
+
+const EXPORT_SST: &str = "xl/sharedStrings.xml";
+const EXPORT_SHEET: &str = "xl/worksheets/sheet1.xml";
+
+fn shared_string_export_fixture(item: &str) -> Vec<u8> {
+    let original = std::fs::read(format!("{ROOT}/fixtures/xlsx/poi/TwoSheetsOneHidden.xlsx")).unwrap();
+    patch_part(&original, EXPORT_SST, "<si><t>Sheet1A1</t></si>", item)
+}
+
+#[test]
+fn cell_local_export_preserves_unmodeled_xml_on_shared_strings() {
+    for (item, marker) in [
+        ("<si><?keep attached?><t>Sheet1A1</t></si>", "<?keep attached?>"),
+        ("<si><t>Sheet1A1</t><!-- keep --></si>", "<!-- keep -->"),
+        ("<si><t>Sheet1<?keep inside?>A1</t></si>", "<?keep inside?>"),
+        ("<si><t>Sheet1<!-- inside -->A1</t></si>", "<!-- inside -->"),
+        ("<si><![CDATA[ ]]><t>Sheet1A1</t></si>", "<![CDATA[ ]]>"),
+        (r#"<si><t metadata="retain">Sheet1A1</t></si>"#, r#"metadata="retain""#),
+    ] {
+        let wb = Workbook::from_bytes(shared_string_export_fixture(item)).unwrap();
+        let before = wb.to_bytes().unwrap();
+        for result in [
+            wb.to_bytes_with_string_storage(false, false, None, None),
+            wb.to_bytes_with_string_storage(false, true, None, None),
+            wb.to_bytes_without_cell_styles(Some(false), None, None),
+        ] {
+            let output = result.unwrap();
+            let xml = text(&output, EXPORT_SHEET);
+            let mut saved = Workbook::from_bytes(output).unwrap();
+            assert!(!saved.package().contains(EXPORT_SST));
+            assert!(xml.contains(r#"t="inlineStr""#), "{item}: {xml}");
+            assert!(xml.contains(marker), "{item}: {xml}");
+            let sheet = saved.worksheet_by_name("Sheet1").unwrap();
+            let value = sheet.cell(0, 0).unwrap().unwrap().value().unwrap();
+            assert_eq!(value, ooxml_xlsx::CellValue::String("Sheet1A1".into()));
+        }
+        assert_eq!(wb.to_bytes().unwrap(), before);
+    }
+}
+
+#[test]
+fn cell_local_export_keeps_plain_scalar_string_storage() {
+    for item in [
+        "<si><t> padded </t></si>",
+        "<si>\n\t<t xml:space=\"preserve\"> padded </t>\n</si>",
+        r#"<si><t xmlns:u="urn:unused"> padded </t></si>"#,
+        "<si><t><![CDATA[ padded ]]></t></si>",
+    ] {
+        let wb = Workbook::from_bytes(shared_string_export_fixture(item)).unwrap();
+        let output = wb.to_bytes_with_string_storage(false, true, None, None).unwrap();
+        let xml = text(&output, EXPORT_SHEET);
+        assert!(xml.contains(r#"t="str""#), "{item}: {xml}");
+        assert!(xml.contains(r#"<v xml:space="preserve"> padded </v>"#), "{item}: {xml}");
+    }
+}
+
+#[test]
+fn cell_local_export_refuses_to_strip_shared_string_compatibility_attributes() {
+    let source = shared_string_export_fixture(
+        r#"<si><t xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006" xmlns:u="urn:vendor" mc:Ignorable="u" u:metadata="retain">Sheet1A1</t></si>"#,
+    );
+    let wb = Workbook::from_bytes(source).unwrap();
+    let before = wb.to_bytes().unwrap();
+    for plain_as_value in [false, true] {
+        std::assert_matches!(
+            wb.to_bytes_with_string_storage(false, plain_as_value, None, None),
+            Err(Error::Core(ooxml_core::Error::NotDetachable {
+                reason: ooxml_core::DetachRefusal::NamespaceDeclaration,
+                ..
+            }))
+        );
+        assert_eq!(wb.to_bytes().unwrap(), before);
+    }
+}
