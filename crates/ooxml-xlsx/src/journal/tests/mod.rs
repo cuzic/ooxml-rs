@@ -800,8 +800,9 @@ impl Pair {
     /// P(sequential) == P(shadow), then oracle 1's validity predicates (iv)
     /// on each side's save against the Base.
     pub(crate) fn finish(&mut self) -> Outputs {
+        let sequential = std::cell::OnceCell::new();
         self.finish_with_projection(|seq, actual| {
-            first_diff(&project(seq), &project(actual)).map_or(Ok(()), Err)
+            first_diff(sequential.get_or_init(|| project(seq)), &project(actual)).map_or(Ok(()), Err)
         })
     }
 

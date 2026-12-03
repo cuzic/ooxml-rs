@@ -1355,41 +1355,33 @@ fn generated_chart_prefix(
     value: i16,
     third_row: bool,
     revert: bool,
-    insert_row: bool,
+    insert_rows: u32,
     mutant: Option<SheetMutant>,
 ) -> Result<(), String> {
     use super::model::{Axis, StructOp};
 
     let base = oracle_workbook("A1:C5");
     let mut p = Pair::new(&base);
-    if insert_row {
+    if insert_rows != 0 {
         p.step_structural(StructOp {
             sheet: 0,
             axis: Axis::Row,
             insert: true,
             at: 0,
-            count: 1,
+            count: insert_rows,
         })
         .unwrap();
     }
-    let input = match (insert_row, third_row) {
-        (false, false) => "A1",
-        (true, false) => "A2",
-        (false, true) => "A3",
-        (true, true) => "A4",
-    };
-    let range = if insert_row {
-        "Sheet1!$C$2:$C$4"
-    } else {
-        "Sheet1!$C$1:$C$3"
-    };
-    p.step(num(input, f64::from(value))).unwrap();
+    let row = if third_row { 3 } else { 1 };
+    let input = format!("A{}", row + insert_rows);
+    let range = format!("Sheet1!$C${}:$C${}", 1 + insert_rows, 3 + insert_rows);
+    p.step(num(&input, f64::from(value))).unwrap();
     if revert {
-        p.step(num(input, if third_row { 3.0 } else { 1.0 })).unwrap();
+        p.step(num(&input, f64::from(row))).unwrap();
     }
 
     let prefix = p.finish().journal.unwrap();
-    let call = chart_over(range);
+    let call = chart_over(&range);
     let mut plain = Workbook::from_bytes(prefix).unwrap();
     crate::journal::op::apply_seq(&mut plain, &call).unwrap();
     let expected = chart_parts(&plain.to_bytes().unwrap());
@@ -1405,15 +1397,22 @@ fn generated_chart_prefix(
     if chart_parts(&p.j.shadow().to_bytes().unwrap()) != expected {
         return Err("live chart differs from the plain chart over save(prefix)".into());
     }
-    let out = p.finish_with_projection(|seq, journal| {
-        chart_output_allowance(seq, journal, &base).map(|_| ())
-    });
+    let allow_base_points = revert && insert_rows == 0;
+    let out = if allow_base_points {
+        p.finish_with_projection(|seq, journal| {
+            let differences = chart_output_allowance(seq, journal, &base)?;
+            if differences == 1 {
+                Ok(())
+            } else {
+                Err(format!("expected one chart part with Base cache points, got {differences}"))
+            }
+        })
+    } else {
+        p.finish()
+    };
     let saved = out.journal.unwrap();
     assert_eq!(chart_parts(&saved), expected);
     assert_eq!(super::journal_save(&mut p.j), saved);
-    if revert {
-        assert_eq!(chart_output_allowance(&out.seq, &saved, &base)?, 1);
-    }
     Ok(())
 }
 
@@ -1421,20 +1420,23 @@ proptest::proptest! {
     #![proptest_config(proptest::test_runner::Config::with_cases(32))]
 
     #[test]
-    fn generated_add_chart_matches_the_saved_prefix(value in 4i16..1024, third_row: bool) {
-        // The structural case exercises replay across a moved source. Base cache
-        // point matching in the revert cases uses the original grid.
-        generated_chart_prefix(value, third_row, false, true, None).unwrap();
-        generated_chart_prefix(value, third_row, false, false, None).unwrap();
-        generated_chart_prefix(value, third_row, true, false, None).unwrap();
+    fn generated_add_chart_matches_the_saved_prefix(
+        value in 4i16..1024, third_row: bool, inserted in 1u32..4,
+    ) {
+        // Also compare a fresh Journal after its chart source moves. A row
+        // insertion strips the affected formula caches even if we revert the write.
+        generated_chart_prefix(value, third_row, false, inserted, None).unwrap();
+        generated_chart_prefix(value, third_row, true, inserted, None).unwrap();
+        generated_chart_prefix(value, third_row, false, 0, None).unwrap();
+        generated_chart_prefix(value, third_row, true, 0, None).unwrap();
     }
 }
 
 #[test]
 fn generated_add_chart_rejects_the_stale_cache_mutant() {
-    for insert_row in [false, true] {
+    for insert_rows in [0, 1] {
         let error =
-            generated_chart_prefix(9, false, false, insert_row, Some(SheetMutant::ChartReadsStaleCache))
+            generated_chart_prefix(9, false, false, insert_rows, Some(SheetMutant::ChartReadsStaleCache))
                 .unwrap_err();
         assert_eq!(
             error,
