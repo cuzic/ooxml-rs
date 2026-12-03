@@ -84,7 +84,7 @@ fn rich_text(xml: &mut String, text: &str, vertical: bool) {
 fn title_block(xml: &mut String, text: &str, vertical: bool) {
     xml.push_str("<c:title><c:tx>");
     rich_text(xml, text, vertical);
-    xml.push_str("</c:tx><c:layout/></c:title>");
+    xml.push_str("</c:tx><c:layout/><c:overlay val=\"0\"/></c:title>");
 }
 
 /// `c:numCache`: `formatCode` is always `General` (ADR-0017 §7.1), `ptCount`
@@ -137,21 +137,23 @@ fn str_ref(xml: &mut String, formula: &str, points: &[Option<String>]) {
     xml.push_str("</c:strRef>");
 }
 
-fn data_labels(xml: &mut String, labels: &DataLabels) {
+fn data_labels(xml: &mut String, labels: Option<&DataLabels>) {
+    // A series label with neither category nor percent still shows values.
+    // Chart-level defaults leave labels off until a series opts in.
+    let flags = [
+        ("showLegendKey", false),
+        (
+            "showVal",
+            labels.is_some_and(|labels| labels.value || (!labels.category && !labels.percent)),
+        ),
+        ("showCatName", labels.is_some_and(|labels| labels.category)),
+        ("showSerName", labels.is_some_and(|labels| labels.series_name)),
+        ("showPercent", labels.is_some_and(|labels| labels.percent)),
+        ("showBubbleSize", false),
+    ];
     xml.push_str("<c:dLbls>");
-    // rust_xlsxwriter's default (`write_data_label`): a label with no
-    // category or percent flag still shows values.
-    if labels.value || (!labels.category && !labels.percent) {
-        xml.push_str("<c:showVal val=\"1\"/>");
-    }
-    if labels.category {
-        xml.push_str("<c:showCatName val=\"1\"/>");
-    }
-    if labels.series_name {
-        xml.push_str("<c:showSerName val=\"1\"/>");
-    }
-    if labels.percent {
-        xml.push_str("<c:showPercent val=\"1\"/>");
+    for (element, enabled) in flags {
+        write!(xml, "<c:{element} val=\"{}\"/>", u8::from(enabled)).unwrap();
     }
     xml.push_str("</c:dLbls>");
 }
@@ -176,7 +178,7 @@ fn push_series(xml: &mut String, index: usize, series: &PreparedSeries) {
         write!(xml, "<c:marker><c:symbol val=\"{symbol}\"/></c:marker>").unwrap();
     }
     if let Some(labels) = &series.labels {
-        data_labels(xml, labels);
+        data_labels(xml, Some(labels));
     }
     if let Some(formula) = &series.categories_f {
         xml.push_str("<c:cat>");
@@ -192,8 +194,7 @@ fn push_series(xml: &mut String, index: usize, series: &PreparedSeries) {
     xml.push_str("</c:val></c:ser>");
 }
 
-/// `write_scatter_series` order: `idx`, `order`, `tx`, `marker`, `spPr`
-/// (a hidden 2.25pt line: `Chart::add_series`), `dLbls`, `xVal`, `yVal`.
+/// `CT_ScatterSer` puts `spPr` (a hidden 2.25pt line) before `marker`.
 /// Scatter X values are always `c:numRef` (ADR-0017 §7.1), even for text.
 fn push_scatter_series(xml: &mut String, index: usize, series: &PreparedSeries) {
     write!(
@@ -208,12 +209,12 @@ fn push_scatter_series(xml: &mut String, index: usize, series: &PreparedSeries) 
     } else if let Some(name) = &series.name_literal {
         write!(xml, "<c:tx><c:v>{}</c:v></c:tx>", str_value(name)).unwrap();
     }
+    xml.push_str("<c:spPr><a:ln w=\"28575\"><a:noFill/></a:ln></c:spPr>");
     if let MarkerXml::Symbol(symbol) = &series.marker {
         write!(xml, "<c:marker><c:symbol val=\"{symbol}\"/></c:marker>").unwrap();
     }
-    xml.push_str("<c:spPr><a:ln w=\"28575\"><a:noFill/></a:ln></c:spPr>");
     if let Some(labels) = &series.labels {
-        data_labels(xml, labels);
+        data_labels(xml, Some(labels));
     }
     // Scatter series always carry categories (checked before building).
     let formula = series.categories_f.as_deref().unwrap_or_default();
@@ -229,7 +230,7 @@ fn cat_ax(xml: &mut String, pos: &str, title: Option<&str>, vertical: bool) {
     write!(
         xml,
         "<c:catAx><c:axId val=\"{AX1}\"/><c:scaling><c:orientation val=\"minMax\"/></c:scaling>\
-         <c:axPos val=\"{pos}\"/>"
+         <c:delete val=\"0\"/><c:axPos val=\"{pos}\"/>"
     )
     .unwrap();
     if let Some(title) = title {
@@ -237,7 +238,8 @@ fn cat_ax(xml: &mut String, pos: &str, title: Option<&str>, vertical: bool) {
     }
     write!(
         xml,
-        "<c:tickLblPos val=\"nextTo\"/><c:crossAx val=\"{AX2}\"/><c:crosses val=\"autoZero\"/>\
+        "<c:majorTickMark val=\"out\"/><c:minorTickMark val=\"none\"/>\
+         <c:tickLblPos val=\"nextTo\"/><c:crossAx val=\"{AX2}\"/><c:crosses val=\"autoZero\"/>\
          <c:auto val=\"1\"/><c:lblAlgn val=\"ctr\"/><c:lblOffset val=\"100\"/></c:catAx>"
     )
     .unwrap();
@@ -263,7 +265,7 @@ fn val_ax(
     write!(
         xml,
         "<c:valAx><c:axId val=\"{id}\"/><c:scaling><c:orientation val=\"minMax\"/></c:scaling>\
-         <c:axPos val=\"{pos}\"/>"
+         <c:delete val=\"0\"/><c:axPos val=\"{pos}\"/>"
     )
     .unwrap();
     if gridlines {
@@ -274,7 +276,9 @@ fn val_ax(
     }
     write!(
         xml,
-        "<c:numFmt formatCode=\"{}\" sourceLinked=\"1\"/><c:tickLblPos val=\"nextTo\"/>\
+        "<c:numFmt formatCode=\"{}\" sourceLinked=\"1\"/>\
+         <c:majorTickMark val=\"out\"/><c:minorTickMark val=\"none\"/>\
+         <c:tickLblPos val=\"nextTo\"/>\
          <c:crossAx val=\"{cross}\"/><c:crosses val=\"autoZero\"/>\
          <c:crossBetween val=\"{between}\"/></c:valAx>",
         if percent { "0%" } else { "General" }
@@ -292,12 +296,12 @@ fn legend_pos(position: LegendPosition) -> &'static str {
     }
 }
 
-/// `write_legend`: position, layout, and — for pie charts only — the
+/// Legend position, layout, overlay, and — for pie charts only — the
 /// `txPr` with `rtl="0"` that matches Excel's output.
 fn push_legend(xml: &mut String, position: LegendPosition, pie: bool) {
     write!(
         xml,
-        "<c:legend><c:legendPos val=\"{}\"/><c:layout/>",
+        "<c:legend><c:legendPos val=\"{}\"/><c:layout/><c:overlay val=\"0\"/>",
         legend_pos(position)
     )
     .unwrap();
@@ -342,13 +346,14 @@ pub(crate) fn chart_part(
             let dir = if ty == ChartType::Bar { "bar" } else { "col" };
             write!(
                 xml,
-                "<c:barChart><c:barDir val=\"{dir}\"/><c:grouping val=\"{}\"/>",
+                "<c:barChart><c:barDir val=\"{dir}\"/><c:grouping val=\"{}\"/><c:varyColors val=\"0\"/>",
                 grouping.unwrap_or("clustered")
             )
             .unwrap();
             for (index, ser) in series.iter().enumerate() {
                 push_series(&mut xml, index, ser);
             }
+            data_labels(&mut xml, None);
             if stacking.is_some() {
                 // Stacked bars and columns overlap fully (`overlap = 100`).
                 xml.push_str("<c:overlap val=\"100\"/>");
@@ -362,13 +367,14 @@ pub(crate) fn chart_part(
         ChartType::Line => {
             write!(
                 xml,
-                "<c:lineChart><c:grouping val=\"{}\"/>",
+                "<c:lineChart><c:grouping val=\"{}\"/><c:varyColors val=\"0\"/>",
                 grouping.unwrap_or("standard")
             )
             .unwrap();
             for (index, ser) in series.iter().enumerate() {
                 push_series(&mut xml, index, ser);
             }
+            data_labels(&mut xml, None);
             xml.push_str("<c:marker val=\"1\"/>");
             write!(
                 xml,
@@ -379,13 +385,14 @@ pub(crate) fn chart_part(
         ChartType::Area => {
             write!(
                 xml,
-                "<c:areaChart><c:grouping val=\"{}\"/>",
+                "<c:areaChart><c:grouping val=\"{}\"/><c:varyColors val=\"0\"/>",
                 grouping.unwrap_or("standard")
             )
             .unwrap();
             for (index, ser) in series.iter().enumerate() {
                 push_series(&mut xml, index, ser);
             }
+            data_labels(&mut xml, None);
             write!(
                 xml,
                 "<c:axId val=\"{AX1}\"/><c:axId val=\"{AX2}\"/></c:areaChart>"
@@ -397,13 +404,17 @@ pub(crate) fn chart_part(
             for (index, ser) in series.iter().enumerate() {
                 push_series(&mut xml, index, ser);
             }
+            data_labels(&mut xml, None);
             xml.push_str("<c:firstSliceAng val=\"0\"/></c:pieChart>");
         }
         ChartType::Scatter => {
-            xml.push_str("<c:scatterChart><c:scatterStyle val=\"lineMarker\"/>");
+            xml.push_str(
+                "<c:scatterChart><c:scatterStyle val=\"lineMarker\"/><c:varyColors val=\"0\"/>",
+            );
             for (index, ser) in series.iter().enumerate() {
                 push_scatter_series(&mut xml, index, ser);
             }
+            data_labels(&mut xml, None);
             write!(
                 xml,
                 "<c:axId val=\"{AX1}\"/><c:axId val=\"{AX2}\"/></c:scatterChart>"

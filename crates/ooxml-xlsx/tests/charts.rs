@@ -142,7 +142,8 @@ fn assert_refs_lex_in(wb: &Workbook, parts: &[String]) {
 
 /// Structural comparison against rust_xlsxwriter's output: element names
 /// (namespace-aware), order, attributes and leaf text. Relationship, shape
-/// and axis ids are normalized; everything else must match exactly.
+/// and axis ids are normalized. The explicit Excel defaults are checked
+/// separately by `validate_chart` and `validate_labels`.
 fn assert_same_structure(ours: &str, rx: &str) {
     let (a, b) = (
         XmlDocument::parse(ours.as_bytes()).unwrap(),
@@ -184,7 +185,21 @@ fn assert_same_nodes(a: &RawNode, b: &RawNode) {
             "{path}"
         );
         assert_eq!(normalized(a), normalized(b), "{path} attributes");
-        let (ac, bc): (Vec<_>, Vec<_>) = (a.elements().collect(), b.elements().collect());
+        let ac: Vec<_> = a
+            .elements()
+            .filter(|node| !explicit_excel_default(a, node))
+            .collect();
+        let mut bc: Vec<_> = b.elements().collect();
+        // RX writes the scatter marker before the series shape properties.
+        if b.is(QName::new(CHART_NS, "ser"))
+            && child(b, CHART_NS, "xVal").is_some()
+            && let Some(marker) = bc.windows(2).position(|pair| {
+                pair[0].is(QName::new(CHART_NS, "marker"))
+                    && pair[1].is(QName::new(CHART_NS, "spPr"))
+            })
+        {
+            bc.swap(marker, marker + 1);
+        }
         assert_eq!(ac.len(), bc.len(), "{path}: child count");
         if ac.is_empty() {
             assert_eq!(a.text(), b.text(), "{path}: text");
@@ -195,6 +210,23 @@ fn assert_same_nodes(a: &RawNode, b: &RawNode) {
     }
 
     walk(a, b, "#");
+}
+
+fn explicit_excel_default(parent: &RawNode, node: &RawNode) -> bool {
+    if parent.name().ns() != CHART_NS || node.name().ns() != CHART_NS {
+        return false;
+    }
+    let val = node.attr(QName::new("", "val"));
+    let zero = val == Some("0");
+    match (parent.name().local(), node.name().local()) {
+        ("catAx" | "valAx", "delete") | ("title" | "legend", "overlay") => zero,
+        ("catAx" | "valAx", "majorTickMark") => val == Some("out"),
+        ("catAx" | "valAx", "minorTickMark") => val == Some("none"),
+        ("barChart" | "lineChart" | "areaChart" | "scatterChart", "varyColors") => zero,
+        ("barChart" | "lineChart" | "areaChart" | "pieChart" | "scatterChart", "dLbls") => true,
+        ("dLbls", name) => zero && LABEL_FLAGS.contains(&name),
+        _ => false,
+    }
 }
 
 fn rx_part(bytes: &[u8], part: &str) -> String {
@@ -279,9 +311,16 @@ fn child<'a>(node: &'a RawNode, ns: &'static str, local: &'static str) -> Option
         .find(|child| child.is(QName::new(ns, local)))
 }
 
+// These children are not exposed by the generated chart views.
+fn assert_non_overlay(raw: &RawNode) {
+    let overlay = child(raw, CHART_NS, "overlay").expect("missing overlay");
+    assert_eq!(overlay.attr(QName::new("", "val")), Some("0"));
+}
+
 /// A title's paragraph text through the untyped `c:rich` subtree (`c:rich`
 /// cannot join the allowlist: `a:CT_TextBody` is taken by `a:txBody`).
 fn title_text(title: &dml::TitleView<'_>) -> String {
+    assert_non_overlay(title.raw());
     let tx = child(title.raw(), CHART_NS, "tx").unwrap();
     let rich = child(tx, CHART_NS, "rich").unwrap();
     let p = child(rich, A, "p").unwrap();
@@ -309,6 +348,38 @@ struct Expect {
     series: Vec<ExpectSer>,
 }
 
+const LABEL_FLAGS: [&str; 6] = [
+    "showLegendKey",
+    "showVal",
+    "showCatName",
+    "showSerName",
+    "showPercent",
+    "showBubbleSize",
+];
+
+fn validate_labels(labels: dml::DataLabelsView<'_>, shown: &[&str]) {
+    let actual: Vec<_> = labels
+        .raw()
+        .elements()
+        .map(|node| (node.name().local(), node.attr(QName::new("", "val"))))
+        .collect();
+    assert_eq!(
+        actual,
+        LABEL_FLAGS.map(|name| (name, Some(if shown.contains(&name) { "1" } else { "0" }))),
+    );
+    let flags = [
+        labels.show_legend_key_iter().next().unwrap().val().unwrap(),
+        labels.show_value_iter().next().unwrap().val().unwrap(),
+        labels.show_category_name_iter().next().unwrap().val().unwrap(),
+        labels.show_series_name_iter().next().unwrap().val().unwrap(),
+        labels.show_percent_iter().next().unwrap().val().unwrap(),
+        labels.show_bubble_size_iter().next().unwrap().val().unwrap(),
+    ];
+    for (name, value) in LABEL_FLAGS.into_iter().zip(flags) {
+        assert_eq!(value, shown.contains(&name), "{name}");
+    }
+}
+
 /// Validates a created chart through the allowlist's typed views: the
 /// chart/plot/type spine, every series' references and caches (missing
 /// points included), markers, labels, axes, legend and print settings.
@@ -328,6 +399,8 @@ fn validate_chart(xml: &str, ty: ChartType, exp: &Expect) {
             let charts: Vec<_> = area.bar_chart_iter().collect();
             assert_eq!(charts.len(), 1);
             let bar = &charts[0];
+            assert!(!bar.vary_colors().unwrap().val().unwrap());
+            validate_labels(bar.data_labels().unwrap(), &[]);
             let dir = bar.bar_direction().unwrap();
             assert_eq!(
                 dir.raw().attr(QName::new("", "val")),
@@ -351,6 +424,8 @@ fn validate_chart(xml: &str, ty: ChartType, exp: &Expect) {
             let charts: Vec<_> = area.line_chart_iter().collect();
             assert_eq!(charts.len(), 1);
             let line = &charts[0];
+            assert!(!line.vary_colors().unwrap().val().unwrap());
+            validate_labels(line.data_labels().unwrap(), &[]);
             assert_eq!(
                 line.grouping().unwrap().raw().attr(QName::new("", "val")),
                 Some(exp.grouping.unwrap())
@@ -367,6 +442,8 @@ fn validate_chart(xml: &str, ty: ChartType, exp: &Expect) {
             let charts: Vec<_> = area.area_chart_iter().collect();
             assert_eq!(charts.len(), 1);
             let chart = &charts[0];
+            assert!(!chart.vary_colors().unwrap().val().unwrap());
+            validate_labels(chart.data_labels().unwrap(), &[]);
             assert_eq!(
                 chart.grouping().unwrap().raw().attr(QName::new("", "val")),
                 Some(exp.grouping.unwrap())
@@ -382,7 +459,10 @@ fn validate_chart(xml: &str, ty: ChartType, exp: &Expect) {
             let charts: Vec<_> = area.pie_chart_iter().collect();
             assert_eq!(charts.len(), 1);
             let pie = &charts[0];
-            assert!(pie.vary_colors().unwrap().val().unwrap());
+            let vary_colors = pie.vary_colors().unwrap();
+            assert!(vary_colors.val().unwrap());
+            assert_eq!(vary_colors.raw().attr(dml::VaryColors::ATTR_VAL), Some("1"));
+            validate_labels(pie.data_labels().unwrap(), &[]);
             assert!(pie.first_slice_angle().is_some());
             let sers: Vec<_> = pie.pie_chart_series_iter().collect();
             for (index, (ser, expected)) in sers.iter().zip(&exp.series).enumerate() {
@@ -394,6 +474,8 @@ fn validate_chart(xml: &str, ty: ChartType, exp: &Expect) {
             let charts: Vec<_> = area.scatter_chart_iter().collect();
             assert_eq!(charts.len(), 1);
             let scatter = &charts[0];
+            assert!(!scatter.vary_colors().unwrap().val().unwrap());
+            validate_labels(scatter.data_labels().unwrap(), &[]);
             assert_eq!(
                 scatter
                     .scatter_style()
@@ -415,6 +497,13 @@ fn validate_chart(xml: &str, ty: ChartType, exp: &Expect) {
     let cats: Vec<_> = area.category_axis_iter().collect();
     let vals: Vec<_> = area.value_axis_iter().collect();
     assert_eq!(cats.len() + vals.len(), exp.axes.len());
+    for delete in cats
+        .iter()
+        .map(dml::CategoryAxisView::delete)
+        .chain(vals.iter().map(dml::ValueAxisView::delete))
+    {
+        assert!(!delete.unwrap().val().unwrap());
+    }
     // Axes interleave by document order; our templates write cat axes first.
     let mut ordered: Vec<(bool, &RawNode)> = cats
         .iter()
@@ -424,6 +513,10 @@ fn validate_chart(xml: &str, ty: ChartType, exp: &Expect) {
     ordered.sort_by_key(|(_, raw)| raw.span().unwrap().start);
     for ((is_val, raw), (expected_val, title)) in ordered.iter().zip(&exp.axes) {
         assert_eq!(is_val, expected_val);
+        for (name, value) in [("majorTickMark", "out"), ("minorTickMark", "none")] {
+            let tick = child(raw, CHART_NS, name).unwrap_or_else(|| panic!("missing {name}"));
+            assert_eq!(tick.attr(QName::new("", "val")), Some(value), "{name}");
+        }
         let title_view = if *is_val {
             dml::ValueAxisView(ooxml_core::Lens::root(raw).unwrap()).title()
         } else {
@@ -443,6 +536,7 @@ fn validate_chart(xml: &str, ty: ChartType, exp: &Expect) {
     match exp.legend {
         Some(pos) => {
             let legend = chart.legend().unwrap();
+            assert_non_overlay(legend.raw());
             assert_eq!(
                 legend
                     .legend_position()
@@ -547,11 +641,10 @@ fn validate_series(raw: &RawNode, index: usize, expected: &ExpectSer, scatter: b
     match &expected.labels {
         Some(flags) => {
             let labels = child(raw, CHART_NS, "dLbls").unwrap();
-            let shown: Vec<_> = labels
-                .elements()
-                .map(|node| node.name().local().to_owned())
-                .collect();
-            assert_eq!(shown, *flags);
+            validate_labels(
+                dml::DataLabelsView(ooxml_core::Lens::root(labels).unwrap()),
+                flags,
+            );
         }
         None => assert!(child(raw, CHART_NS, "dLbls").is_none()),
     }
@@ -900,14 +993,50 @@ fn scatter_matches_rx_and_validates() {
 }
 
 #[test]
+fn scatter_series_with_marker_follows_schema_order() {
+    let chart = Chart::new(ChartType::Scatter).series(
+        Series::values("Sheet1!$B$2:$B$4")
+            .categories("Sheet1!$D$2:$D$4")
+            .name("Measured")
+            .marker(ChartMarker::Circle),
+    );
+    let mut wb = data_book();
+    wb.worksheet()
+        .unwrap()
+        .insert_chart(anchor(), &chart)
+        .unwrap();
+    let xml = chart_xml(&wb, CHART);
+    let doc = XmlDocument::parse(xml.as_bytes()).unwrap();
+    let space = dml::ChartSpaceView(ooxml_core::Lens::root(doc.root()).unwrap());
+    let area = space.chart().unwrap().plot_area().unwrap();
+    let scatter = area.scatter_chart_iter().next().unwrap();
+    let series = scatter.scatter_chart_series_iter().next().unwrap();
+    let children: Vec<_> = series
+        .raw()
+        .elements()
+        .map(|node| node.name().local())
+        .collect();
+    assert_eq!(children, ["idx", "order", "tx", "spPr", "marker", "xVal", "yVal"]);
+    compare_with_rx(rust_xlsxwriter::ChartType::Scatter, &chart, |rx| {
+        rx.add_series()
+            .set_values("Sheet1!$B$2:$B$4")
+            .set_categories("Sheet1!$D$2:$D$4")
+            .set_name("Measured")
+            .set_marker(
+                rust_xlsxwriter::ChartMarker::new()
+                    .set_type(rust_xlsxwriter::ChartMarkerType::Circle),
+            );
+    });
+}
+
+#[test]
 fn area_matches_rx_and_validates() {
     let chart = Chart::new(ChartType::Area)
         .series(full_series())
         .series(Series::values("Sheet1!$C$2:$C$4").name("Sheet1!$C$1"))
         .title("Growth")
         .x_axis_title("Categories")
-        .y_axis_title("Amount")
-        .hide_legend();
+        .y_axis_title("Amount");
     compare_with_rx(rust_xlsxwriter::ChartType::Area, &chart, |rx| {
         rx.add_series()
             .set_values("Sheet1!$B$2:$B$4")
@@ -919,7 +1048,6 @@ fn area_matches_rx_and_validates() {
         rx.title().set_name("Growth");
         rx.x_axis().set_name("Categories");
         rx.y_axis().set_name("Amount");
-        rx.legend().set_hidden();
     });
     let mut wb = data_book();
     wb.worksheet()
@@ -931,7 +1059,7 @@ fn area_matches_rx_and_validates() {
         ChartType::Area,
         &Expect {
             title: Some("Growth"),
-            legend: None,
+            legend: Some("r"),
             grouping: Some("standard"),
             axes: vec![(false, Some("Categories")), (true, Some("Amount"))],
             numfmt: "General",
@@ -1630,13 +1758,14 @@ fn series_name_forms() {
 }
 
 #[test]
-fn empty_titles_are_omitted() {
+fn empty_titles_and_hidden_legend_are_omitted() {
     // Empty titles write no element — including axis titles on pie.
     let chart = Chart::new(ChartType::Pie)
         .series(full_series())
         .title("")
         .x_axis_title("")
-        .y_axis_title("");
+        .y_axis_title("")
+        .hide_legend();
     let mut wb = data_book();
     wb.worksheet()
         .unwrap()
@@ -1649,7 +1778,7 @@ fn empty_titles_are_omitted() {
         ChartType::Pie,
         &Expect {
             title: None,
-            legend: Some("r"),
+            legend: None,
             grouping: None,
             axes: vec![],
             numfmt: "General",

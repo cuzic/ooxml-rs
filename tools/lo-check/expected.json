@@ -659,6 +659,10 @@
   "xlsx/44-p5e1-chart-column.xlsx": {"sheets": {"Sheet1": {"A1": "Cat", "B1": "Values", "A2": "a", "B2": 10.0, "B4": 30.0, "D4": 3.0}},
     "pdf_text": ["Column sales"],
     "xml": [
+      ["xl/charts/chart1.xml", ".//{http://schemas.openxmlformats.org/drawingml/2006/chart}title/{http://schemas.openxmlformats.org/drawingml/2006/chart}overlay[@val='0']", 3],
+      ["xl/charts/chart1.xml", ".//{http://schemas.openxmlformats.org/drawingml/2006/chart}legend/{http://schemas.openxmlformats.org/drawingml/2006/chart}overlay[@val='0']", 1],
+      ["xl/charts/chart1.xml", ".//{http://schemas.openxmlformats.org/drawingml/2006/chart}majorTickMark[@val='out']", 2],
+      ["xl/charts/chart1.xml", ".//{http://schemas.openxmlformats.org/drawingml/2006/chart}minorTickMark[@val='none']", 2],
       ["xl/charts/chart1.xml", ".//{http://schemas.openxmlformats.org/drawingml/2006/chart}barChart", 1],
       ["xl/charts/chart1.xml", ".//{http://schemas.openxmlformats.org/drawingml/2006/chart}barDir[@val='col']", 1],
       ["xl/charts/chart1.xml", ".//{http://schemas.openxmlformats.org/drawingml/2006/chart}f[.='Sheet1!$B$2:$B$4']", 1],
@@ -681,7 +685,8 @@
     "xml": [
       ["xl/charts/chart1.xml", ".//{http://schemas.openxmlformats.org/drawingml/2006/chart}lineChart", 1],
       ["xl/charts/chart1.xml", ".//{http://schemas.openxmlformats.org/drawingml/2006/chart}symbol[@val='circle']", 1],
-      ["xl/charts/chart1.xml", ".//{http://schemas.openxmlformats.org/drawingml/2006/chart}showVal", 1],
+      ["xl/charts/chart1.xml", ".//{http://schemas.openxmlformats.org/drawingml/2006/chart}lineChart/{http://schemas.openxmlformats.org/drawingml/2006/chart}ser/{http://schemas.openxmlformats.org/drawingml/2006/chart}dLbls/{http://schemas.openxmlformats.org/drawingml/2006/chart}showVal[@val='1']", 1],
+      ["xl/charts/chart1.xml", ".//{http://schemas.openxmlformats.org/drawingml/2006/chart}lineChart/{http://schemas.openxmlformats.org/drawingml/2006/chart}dLbls/{http://schemas.openxmlformats.org/drawingml/2006/chart}showVal[@val='0']", 1],
       ["xl/charts/chart1.xml", ".//{http://schemas.openxmlformats.org/drawingml/2006/chart}f[.='Sheet1!$B$2:$B$4']", 1],
       ["xl/charts/chart1.xml", ".//{http://schemas.openxmlformats.org/drawingml/2006/chart}ptCount[@val='3']", 2]
     ]
@@ -689,8 +694,13 @@
   "xlsx/47-p5e1-chart-pie.xlsx": {"sheets": {"Sheet1": {"A1": "Cat", "B1": "Values", "A2": "a", "B2": 10.0, "B4": 30.0, "D4": 3.0}},
     "pdf_text": ["Pie share"],
     "xml": [
+      ["xl/charts/chart1.xml", ".//{http://schemas.openxmlformats.org/drawingml/2006/chart}title/{http://schemas.openxmlformats.org/drawingml/2006/chart}overlay[@val='0']", 1],
+      ["xl/charts/chart1.xml", ".//{http://schemas.openxmlformats.org/drawingml/2006/chart}legend/{http://schemas.openxmlformats.org/drawingml/2006/chart}overlay[@val='0']", 1],
+      ["xl/charts/chart1.xml", ".//{http://schemas.openxmlformats.org/drawingml/2006/chart}majorTickMark[@val='out']", 0],
+      ["xl/charts/chart1.xml", ".//{http://schemas.openxmlformats.org/drawingml/2006/chart}minorTickMark[@val='none']", 0],
       ["xl/charts/chart1.xml", ".//{http://schemas.openxmlformats.org/drawingml/2006/chart}pieChart", 1],
-      ["xl/charts/chart1.xml", ".//{http://schemas.openxmlformats.org/drawingml/2006/chart}showPercent", 1],
+      ["xl/charts/chart1.xml", ".//{http://schemas.openxmlformats.org/drawingml/2006/chart}pieChart/{http://schemas.openxmlformats.org/drawingml/2006/chart}ser/{http://schemas.openxmlformats.org/drawingml/2006/chart}dLbls/{http://schemas.openxmlformats.org/drawingml/2006/chart}showPercent[@val='1']", 1],
+      ["xl/charts/chart1.xml", ".//{http://schemas.openxmlformats.org/drawingml/2006/chart}pieChart/{http://schemas.openxmlformats.org/drawingml/2006/chart}dLbls/{http://schemas.openxmlformats.org/drawingml/2006/chart}showPercent[@val='0']", 1],
       ["xl/charts/chart1.xml", ".//{http://schemas.openxmlformats.org/drawingml/2006/chart}f[.='Sheet1!$B$2:$B$4']", 1],
       ["xl/charts/chart1.xml", ".//{http://schemas.openxmlformats.org/drawingml/2006/chart}ptCount[@val='3']", 2],
       ["xl/charts/chart1.xml", ".//{http://schemas.openxmlformats.org/drawingml/2006/chart}strCache/{http://schemas.openxmlformats.org/drawingml/2006/chart}pt/{http://schemas.openxmlformats.org/drawingml/2006/chart}v[.='a']", 1]
@@ -699,6 +709,11 @@
   "xlsx/48-p5e1-chart-scatter.xlsx": {"sheets": {"Sheet1": {"A1": "Cat", "B1": "Values", "A2": "a", "B2": 10.0, "B4": 30.0, "D4": 3.0}},
     "pdf_text": ["Scatter"],
     "xml": [
+      ["xl/charts/chart1.xml", ".//{http://schemas.openxmlformats.org/drawingml/2006/chart}title/{http://schemas.openxmlformats.org/drawingml/2006/chart}overlay[@val='0']", 3],
+      ["xl/charts/chart1.xml", ".//{http://schemas.openxmlformats.org/drawingml/2006/chart}legend/{http://schemas.openxmlformats.org/drawingml/2006/chart}overlay[@val='0']", 1],
+      ["xl/charts/chart1.xml", ".//{http://schemas.openxmlformats.org/drawingml/2006/chart}majorTickMark[@val='out']", 2],
+      ["xl/charts/chart1.xml", ".//{http://schemas.openxmlformats.org/drawingml/2006/chart}minorTickMark[@val='none']", 2],
+      ["xl/charts/chart1.xml", ".//{http://schemas.openxmlformats.org/drawingml/2006/chart}scatterChart/{http://schemas.openxmlformats.org/drawingml/2006/chart}ser/{http://schemas.openxmlformats.org/drawingml/2006/chart}marker/{http://schemas.openxmlformats.org/drawingml/2006/chart}symbol[@val='circle']", 1],
       ["xl/charts/chart1.xml", ".//{http://schemas.openxmlformats.org/drawingml/2006/chart}scatterChart", 1],
       ["xl/charts/chart1.xml", ".//{http://schemas.openxmlformats.org/drawingml/2006/chart}xVal/{http://schemas.openxmlformats.org/drawingml/2006/chart}numRef", 1],
       ["xl/charts/chart1.xml", ".//{http://schemas.openxmlformats.org/drawingml/2006/chart}f[.='Sheet1!$D$2:$D$4']", 1],
@@ -728,6 +743,10 @@
   "xlsx/51-p5e2-chartsheet.xlsx": {"sheets": {"Sheet1": {"A1": "North", "B3": 30.0}, "Sales chart": {}},
     "pdf_text": ["Regional sales"],
     "xml": [
+      ["xl/charts/chart1.xml", ".//{http://schemas.openxmlformats.org/drawingml/2006/chart}title/{http://schemas.openxmlformats.org/drawingml/2006/chart}overlay[@val='0']", 1],
+      ["xl/charts/chart1.xml", ".//{http://schemas.openxmlformats.org/drawingml/2006/chart}legend/{http://schemas.openxmlformats.org/drawingml/2006/chart}overlay[@val='0']", 1],
+      ["xl/charts/chart1.xml", ".//{http://schemas.openxmlformats.org/drawingml/2006/chart}majorTickMark[@val='out']", 2],
+      ["xl/charts/chart1.xml", ".//{http://schemas.openxmlformats.org/drawingml/2006/chart}minorTickMark[@val='none']", 2],
       ["xl/chartsheets/sheet1.xml", "./x:drawing", 1],
       ["xl/drawings/drawing1.xml", "./{http://schemas.openxmlformats.org/drawingml/2006/spreadsheetDrawing}absoluteAnchor", 1],
       ["xl/charts/chart1.xml", ".//{http://schemas.openxmlformats.org/drawingml/2006/chart}barChart", 1],
