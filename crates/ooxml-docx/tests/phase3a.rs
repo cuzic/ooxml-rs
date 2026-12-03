@@ -813,6 +813,76 @@ fn table_banding_uses_grid_columns_and_vertical_merge_start() {
 }
 
 #[test]
+fn explicit_zero_table_band_size_disables_only_its_axis() {
+    let styles = format!(
+        r#"<w:styles xmlns:w="{W_NS}">
+        <w:style w:type="table" w:styleId="Base">
+          <w:tblPr><w:tblStyleRowBandSize w:val="2"/><w:tblStyleColBandSize w:val="1"/></w:tblPr>
+          <w:tblStylePr w:type="band1Horz"><w:rPr><w:color w:val="112233"/></w:rPr></w:tblStylePr>
+          <w:tblStylePr w:type="band2Horz"><w:rPr><w:color w:val="445566"/></w:rPr></w:tblStylePr>
+          <w:tblStylePr w:type="band1Vert"><w:rPr><w:i/></w:rPr></w:tblStylePr>
+        </w:style>
+        <w:style w:type="table" w:styleId="RowOff">
+          <w:basedOn w:val="Base"/><w:tblPr><w:tblStyleRowBandSize w:val="0"/></w:tblPr>
+        </w:style>
+        <w:style w:type="table" w:styleId="RowOffChild"><w:basedOn w:val="RowOff"/></w:style>
+        <w:style w:type="table" w:styleId="ColumnOff">
+          <w:basedOn w:val="Base"/><w:tblPr><w:tblStyleColBandSize w:val="0"/></w:tblPr>
+        </w:style>
+        </w:styles>"#
+    );
+    let row = r#"<w:tr>
+        <w:tc><w:p><w:r><w:t>left</w:t></w:r></w:p></w:tc>
+        <w:tc><w:p><w:r><w:t>right</w:t></w:r></w:p></w:tc>
+        </w:tr>"#;
+    let colors = [
+        Some("112233"),
+        Some("112233"),
+        Some("112233"),
+        Some("112233"),
+        Some("445566"),
+        Some("445566"),
+    ];
+    for (style, expected_color, expected_italic) in [
+        ("Base", colors, [true, false, true, false, true, false]),
+        (
+            "RowOffChild",
+            [None; 6],
+            [true, false, true, false, true, false],
+        ),
+        ("ColumnOff", colors, [false; 6]),
+    ] {
+        let body = format!(
+            r#"<w:tbl>
+            <w:tblPr><w:tblStyle w:val="{style}"/><w:tblLook w:val="0000"/></w:tblPr>
+            <w:tblGrid><w:gridCol/><w:gridCol/></w:tblGrid>{row}{row}{row}</w:tbl>"#
+        );
+        let input = package(&document(&body), &[("styles", "styles.xml", &styles)]);
+        let doc = Document::from_bytes(input.clone()).unwrap();
+        let formats: Vec<_> = doc
+            .paragraphs()
+            .map(|p| p.run(0).unwrap().effective().unwrap())
+            .collect();
+        let actual_color: Vec<_> = formats
+            .iter()
+            .map(|run| {
+                run.properties
+                    .value("color")
+                    .filter(|value| value.provenance == Provenance::TableStyle)
+                    .map(|value| value.value.as_str())
+            })
+            .collect();
+        let actual_italic: Vec<_> = formats
+            .iter()
+            .map(|run| run.toggle("i").is_some_and(|value| value.value))
+            .collect();
+        assert_eq!(actual_color, expected_color, "{style}");
+        assert_eq!(actual_italic, expected_italic, "{style}");
+        assert_eq!(doc.to_bytes().unwrap(), input, "{style}");
+    }
+}
+
+#[test]
 fn conditional_table_formatting_uses_only_wordprocessingml_wrappers() {
     let styles = format!(
         r#"<w:styles xmlns:w="{W_NS}">

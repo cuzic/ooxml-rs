@@ -1,6 +1,7 @@
 //! Read-only Word formatting cascade (ADR-0015 §8).
 
 use std::collections::{BTreeMap, BTreeSet};
+use std::num::NonZeroUsize;
 
 use ooxml_core::{QName, RawNode, value::parse_on_off};
 use ooxml_schema::wml::NS_W;
@@ -517,7 +518,6 @@ fn table_conditions(
             })
             .and_then(|v| v.parse::<usize>().ok())
             .unwrap_or(1)
-            .max(1)
     };
     let rows = table_children(table, "tr");
     let cells = table_children(row, "tc");
@@ -579,18 +579,24 @@ fn table_conditions(
     let left = col == 0 && first_col_enabled;
     let right = col.saturating_add(grid_span(cell)) >= columns && flag("lastColumn", 0x100);
     let mut result = vec!["wholeTable"];
-    if !flag("noVBand", 0x400) && !left && !right {
-        let band =
-            col.saturating_sub(usize::from(first_col_enabled)) / band_size("tblStyleColBandSize");
+    if !flag("noVBand", 0x400)
+        && !left
+        && !right
+        && let Some(size) = NonZeroUsize::new(band_size("tblStyleColBandSize"))
+    {
+        let band = col.saturating_sub(usize::from(first_col_enabled)) / size.get();
         result.push(if band.is_multiple_of(2) {
             "band1Vert"
         } else {
             "band2Vert"
         });
     }
-    if !flag("noHBand", 0x200) && !top && !bottom {
-        let band = first_row.saturating_sub(usize::from(first_row_enabled))
-            / band_size("tblStyleRowBandSize");
+    if !flag("noHBand", 0x200)
+        && !top
+        && !bottom
+        && let Some(size) = NonZeroUsize::new(band_size("tblStyleRowBandSize"))
+    {
+        let band = first_row.saturating_sub(usize::from(first_row_enabled)) / size.get();
         result.push(if band.is_multiple_of(2) {
             "band1Horz"
         } else {
