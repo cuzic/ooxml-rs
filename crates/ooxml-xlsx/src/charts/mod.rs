@@ -377,7 +377,12 @@ struct Prepared {
 
 /// Validates the definition, resolves every reference, and builds the
 /// chart part. Everything that can refuse does so here, before the plan.
-fn prepare(wb: &mut Workbook, anchor: Option<&Anchor>, chart: &Chart) -> Result<Prepared> {
+fn prepare(
+    wb: &mut Workbook,
+    anchor: Option<&Anchor>,
+    chart: &Chart,
+    inputs: Option<Result<crate::journal::commit::CalcInputs>>,
+) -> Result<Prepared> {
     if chart.series.is_empty() {
         return Err(invalid("a chart needs at least one series"));
     }
@@ -419,7 +424,9 @@ fn prepare(wb: &mut Workbook, anchor: Option<&Anchor>, chart: &Chart) -> Result<
         // rust_xlsxwriter refuses scatter series without X values (`validate`).
         return Err(invalid("scatter series need categories for their X values"));
     }
+    let inputs = inputs.transpose()?;
     let date1904 = wb.date1904()?;
+    let mask = source::CacheMask::new(wb, inputs.as_ref().map(crate::journal::commit::CalcInputs::as_edit));
     let mut prepared = Vec::with_capacity(chart.series.len());
     for series in &chart.series {
         // Only line and scatter series carry c:marker (PR #193 round 1, M2).
@@ -433,7 +440,7 @@ fn prepare(wb: &mut Workbook, anchor: Option<&Anchor>, chart: &Chart) -> Result<
             ));
         }
         let values = source::parse_ref(wb, &series.values)?;
-        let values_data = source::read_range(wb, values.sheet, values.range)?;
+        let values_data = mask.read_range(wb, values.sheet, values.range)?;
         let values_cache: Vec<Option<String>> = values_data
             .iter()
             .map(|datum| source::num_point(datum, date1904))
@@ -442,7 +449,7 @@ fn prepare(wb: &mut Workbook, anchor: Option<&Anchor>, chart: &Chart) -> Result<
             None => (None, false, Vec::new()),
             Some(categories) => {
                 let parsed = source::parse_ref(wb, categories)?;
-                let data = source::read_range(wb, parsed.sheet, parsed.range)?;
+                let data = mask.read_range(wb, parsed.sheet, parsed.range)?;
                 let numeric =
                     chart.ty != ChartType::Scatter && data.iter().all(source::is_numeric_or_date);
                 let cache: Vec<Option<String>> = data
@@ -465,7 +472,7 @@ fn prepare(wb: &mut Workbook, anchor: Option<&Anchor>, chart: &Chart) -> Result<
             None => (None, Vec::new(), None),
             Some(name) => match source::parse_ref(wb, name) {
                 Ok(parsed) => {
-                    let data = source::read_range(wb, parsed.sheet, parsed.range)?;
+                    let data = mask.read_range(wb, parsed.sheet, parsed.range)?;
                     let cache = data.iter().map(source::str_point).collect();
                     (Some(parsed.formula), cache, None)
                 }
@@ -513,9 +520,13 @@ pub(crate) struct ChartSheet {
 }
 
 impl ChartSheet {
-    pub(crate) fn prepare(wb: &mut Workbook, chart: &Chart) -> Result<Self> {
+    pub(crate) fn prepare(
+        wb: &mut Workbook,
+        chart: &Chart,
+        inputs: Option<Result<crate::journal::commit::CalcInputs>>,
+    ) -> Result<Self> {
         Ok(Self {
-            prepared: prepare(wb, None, chart)?,
+            prepared: prepare(wb, None, chart, inputs)?,
             shape_id: crate::images::drawing_shape_max(None) + 1,
         })
     }
@@ -558,7 +569,7 @@ impl Worksheet<'_> {
         let wb = &mut *self.wb;
         wb.check_editable()?;
         let sheet = wb.sheets[self.sheet].part.clone().expect("worksheet");
-        let prepared = prepare(wb, Some(&anchor), chart)?;
+        let prepared = prepare(wb, Some(&anchor), chart, None)?;
         let target = drawing_target(&mut wb.pkg, &sheet)?;
         let existing = target
             .as_deref()

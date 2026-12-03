@@ -18,7 +18,7 @@ use crate::error::Result;
 use crate::reference::CellIndex;
 
 /// The inputs of R3's `finish_calc` (§7.1), read off the tracked cells.
-#[derive(Clone, Debug, Default)]
+#[derive(Debug, Default)]
 pub(crate) struct CalcInputs {
     /// The content-changed cells (as P compares content).
     pub(crate) seeds: Vec<(usize, CellIndex)>,
@@ -157,6 +157,12 @@ impl Journal {
     /// (`write_back` cleared them); a style seed needs the cell to still
     /// differ.
     pub(crate) fn calc_inputs(&mut self) -> Result<CalcInputs> {
+        self.calc_inputs_before(None)
+    }
+
+    /// The tracked and carried cells reflect the shadow's current prefix.
+    /// Replay keeps the full structural log, so exclude its later entries.
+    pub(super) fn calc_inputs_before(&mut self, before: Option<u64>) -> Result<CalcInputs> {
         let mut out = CalcInputs::default();
         let mut keys: Vec<CellKey> = self.tracked.keys().copied().collect();
         keys.extend(self.carried.keys().filter(|k| !self.tracked.contains_key(k)));
@@ -220,7 +226,7 @@ impl Journal {
         if !drop_dead {
             out.formula_set_changed |= self.dead_fx_changed;
         }
-        self.structural_inputs(&mut out);
+        self.structural_inputs(&mut out, before);
         #[cfg(test)]
         let mutated = self.is_mutant(SaveMutant::R3SubtractChanged);
         #[cfg(not(test))]
@@ -234,9 +240,12 @@ impl Journal {
 
     /// The log's structural records (§4.2 `calc`) mapped to live ids: a strip
     /// whose id died is gone with it. Each entry carries its op's seq.
-    fn structural_inputs(&self, out: &mut CalcInputs) {
+    fn structural_inputs(&self, out: &mut CalcInputs, before: Option<u64>) {
         use super::op::{Op, SpliceStep};
         let mut add = |seq: u64, c: &super::op::IdCalc| {
+            if before.is_some_and(|end| seq >= end) {
+                return;
+            }
             #[cfg(test)]
             let skip_chain = self.is_mutant(SaveMutant::ChainKept);
             #[cfg(not(test))]

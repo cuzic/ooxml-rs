@@ -40,6 +40,10 @@ pub(crate) struct LoggedCalc {
 pub(crate) enum SheetMutant {
     /// A sheet op logs no strips (round 8, m1).
     NoStrips,
+    /// A chart reads unmasked source caches.
+    ChartReadsStaleCache,
+    /// Replay lets a future structural record mask an earlier chart.
+    ChartReadsFutureStrips,
     /// `delete_sheet` records `removes_calc_chain = false` (round 8, m1).
     DeleteKeepsChain,
     /// A new sheet takes the id of the last dead sheet (§5.1: never reused).
@@ -118,13 +122,22 @@ impl Journal {
         };
         let formula_before = self.formula_echo_texts().map_err(internal)?;
         // validation and application: the sequential call
-        // J2e: a chart sheet's cache reads the values the save will produce
-        // (the sequential workbook stripped the dependents' caches at the op)
-        if matches!(call, SheetCall::AddChart { .. }) {
-            self.shadow.chart_strip = Some(self.calc_inputs().map_err(internal)?);
-        }
-        let applied = super::op::apply_seq(&mut self.shadow, input);
-        self.shadow.chart_strip = None;
+        let applied = match call {
+            SheetCall::AddChart { name, chart, position } => {
+                #[cfg(test)]
+                let unmasked = self.sheet_mutant == Some(SheetMutant::ChartReadsStaleCache);
+                #[cfg(not(test))]
+                let unmasked = false;
+                #[cfg(test)]
+                let includes_future = self.sheet_mutant == Some(SheetMutant::ChartReadsFutureStrips);
+                #[cfg(not(test))]
+                let includes_future = false;
+                let before = (!includes_future).then_some(seq);
+                let inputs = (!unmasked).then(|| self.calc_inputs_before(before));
+                self.shadow.add_chart_sheet_with_inputs(name, chart, *position, inputs)
+            }
+            _ => super::op::apply_seq(&mut self.shadow, input),
+        };
         if let Err(e) = applied {
             if self.shadow.check_poisoned().is_err() {
                 return Err(JournalError::Internal { seq, source: e });

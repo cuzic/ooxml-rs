@@ -9,7 +9,11 @@
 //! a number series becoming a missing point (covered by `ptCount`, with no
 //! `pt`), never 0.
 
+use std::collections::HashSet;
+
 use ooxml_core::value::first_invalid_xml_char;
+
+use crate::edit::CalcInputs;
 
 use crate::census::SheetKind;
 use crate::error::{Error, Result};
@@ -149,6 +153,50 @@ pub(crate) struct Datum {
     pub has_formula: bool,
 }
 
+/// A chart shares one pending strip plan across all series and text reads.
+pub(super) enum CacheMask<'a> {
+    None,
+    Planned(HashSet<(usize, CellIndex)>),
+    PerCell(CalcInputs<'a>),
+}
+
+impl<'a> CacheMask<'a> {
+    pub(super) fn new(wb: &mut Workbook, inputs: Option<CalcInputs<'a>>) -> Self {
+        let Some(inputs) = inputs else {
+            return Self::None;
+        };
+        if inputs.seeds.is_empty() && inputs.style_seeds.is_empty() && inputs.structural.is_empty() {
+            return Self::None;
+        }
+        match wb.pending_strips(&inputs) {
+            Ok(strips) => Self::Planned(strips),
+            // A bad strip on another sheet does not make a source cell
+            // unreadable. Ask only about referenced cells in this case.
+            Err(_) => Self::PerCell(inputs),
+        }
+    }
+
+    pub(super) fn read_range(
+        &self,
+        wb: &mut Workbook,
+        sheet: usize,
+        range: Option<CellRange>,
+    ) -> Result<Vec<Datum>> {
+        match self {
+            Self::None => read_range(wb, sheet, range),
+            _ => read_range_masked(wb, sheet, range, self),
+        }
+    }
+
+    fn strips(&self, wb: &mut Workbook, sheet: usize, at: CellIndex) -> Result<bool> {
+        match self {
+            Self::None => Ok(false),
+            Self::Planned(strips) => Ok(strips.contains(&(sheet, at))),
+            Self::PerCell(inputs) => wb.would_strip(inputs, sheet, at),
+        }
+    }
+}
+
 /// Reads `range` row by row. A missing cell reads as an empty value without
 /// a formula. Corrupt cells refuse with the read error. A `None` range (a
 /// whole column or row on an empty sheet) reads no cells.
@@ -156,6 +204,15 @@ pub(crate) fn read_range(
     wb: &mut Workbook,
     sheet: usize,
     range: Option<CellRange>,
+) -> Result<Vec<Datum>> {
+    read_range_masked(wb, sheet, range, &CacheMask::None)
+}
+
+fn read_range_masked(
+    wb: &mut Workbook,
+    sheet: usize,
+    range: Option<CellRange>,
+    mask: &CacheMask<'_>,
 ) -> Result<Vec<Datum>> {
     let Some(range) = range else {
         return Ok(Vec::new());
@@ -170,36 +227,19 @@ pub(crate) fn read_range(
         })?;
     for row in range.first.row..=range.last.row {
         for col in range.first.col..=range.last.col {
+            let masked = mask.strips(wb, sheet, CellIndex { row, col })?;
             let ws = Worksheet::new(&mut *wb, sheet);
-            match ws.cell(row, col)? {
-                None => out.push(Datum {
-                    value: CellValue::Empty,
-                    has_formula: false,
-                }),
-                Some(found) => {
-                    let (value, has_formula) = (found.value()?, found.formula().is_some());
-                    out.push(Datum { value, has_formula });
-                    if !matches!(out.last().expect("pushed").value, CellValue::Empty) && would_strip_here(wb, sheet, row, col)? {
-                        // the Journal's shadow: the save strips this cache
-                        out.last_mut().expect("pushed").value = CellValue::Empty;
-                    }
-                }
-            }
+            let datum = match ws.cell(row, col)? {
+                None => Datum { value: CellValue::Empty, has_formula: false },
+                Some(found) => Datum {
+                    value: if masked { CellValue::Empty } else { found.value()? },
+                    has_formula: found.formula().is_some(),
+                },
+            };
+            out.push(datum);
         }
     }
     Ok(out)
-}
-
-/// Whether the Journal's shadow would strip this cell's cache at the save
-/// (J2e); always false outside the Journal.
-fn would_strip_here(wb: &mut Workbook, sheet: usize, row: u32, col: u32) -> Result<bool> {
-    let Some(inputs) = wb.chart_strip.take() else {
-        return Ok(false);
-    };
-    let at = crate::reference::CellIndex { row, col };
-    let strip = wb.would_strip(&inputs.as_edit(), sheet, at);
-    wb.chart_strip = Some(inputs);
-    strip
 }
 
 /// A number-cache point: `Some` writes `<c:pt>`, `None` omits it. Dates

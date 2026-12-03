@@ -858,6 +858,17 @@ moved revision 7's §4.2 `start`, §4.4, §7, §7.1, §7.2 and the Commit-time p
   it). The generator's coverage floors for the
   keyed families run on a keyed-only case strategy; the structural generator has its
   own floor test.
+- **J2e chart-sheet cache validation (J2 acceptance open).** Under the R3
+  rules, a chart sheet reads cells as of its operation's input prefix. One
+  strip plan is shared by all series, categories and name reads. An invalid
+  strip on a different sheet falls back to checking the referenced cells.
+  A masked cache is never decoded, and the worksheet is not modified by
+  this projection. A replay excludes structural records at or after the
+  chart operation. The masking and prefix mutants are covered by
+  `keyed_write_then_chart_sheet_masks_array_and_formula_cache_reads` and
+  `chart_sheet_rebuild_masks_only_records_before_its_operation`. Sequential
+  parity across normalized net-zero writes and chart-input overlap in
+  across-epoch oracle noise remains open.
 - **J1 acceptance (J1g).** (a) *Runs* (release, `OOXML_J1_CASES=20000`,
   `#[ignore]`d, by hand): oracle 11 (history independence, all four variants,
   with oracle 4 and part-writing barrier ops in F) 20,000 cases in 155 s;

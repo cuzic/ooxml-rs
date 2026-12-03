@@ -768,16 +768,33 @@ impl Workbook {
     /// Adds a worksheet with a requested nonzero OOXML ID, if unreserved.
     /// With no requested ID, uses the usual allocator.
     pub fn add_sheet_with_id(&mut self, name: &str, position: usize, id: Option<u32>) -> Result<()> {
-        self.add_sheet_part(name, position, id, None)
+        self.add_sheet_part(name, position, id, None, None)
     }
 
     /// Adds a chart sheet at a zero-based position in workbook order.
     /// The series read their source data from existing worksheets.
     pub fn add_chart_sheet(&mut self, name: &str, chart: &Chart, position: usize) -> Result<()> {
-        self.add_sheet_part(name, position, None, Some(chart))
+        self.add_chart_sheet_with_inputs(name, chart, position, None)
     }
 
-    fn add_sheet_part(&mut self, name: &str, position: usize, id: Option<u32>, chart: Option<&Chart>) -> Result<()> {
+    pub(crate) fn add_chart_sheet_with_inputs(
+        &mut self,
+        name: &str,
+        chart: &Chart,
+        position: usize,
+        inputs: Option<Result<crate::journal::commit::CalcInputs>>,
+    ) -> Result<()> {
+        self.add_sheet_part(name, position, None, Some(chart), inputs)
+    }
+
+    fn add_sheet_part(
+        &mut self,
+        name: &str,
+        position: usize,
+        id: Option<u32>,
+        chart: Option<&Chart>,
+        inputs: Option<Result<crate::journal::commit::CalcInputs>>,
+    ) -> Result<()> {
         self.structural_calc = None;
         self.sheet_structure_guard("add_sheet")?;
         self.check_new_name(name, None)?;
@@ -786,7 +803,7 @@ impl Workbook {
         }
         let wb_part = self.workbook_part.clone();
         let mut change = Change::default();
-        let chart = chart.map(|chart| ChartSheet::prepare(self, chart)).transpose()?;
+        let chart = chart.map(|chart| ChartSheet::prepare(self, chart, inputs)).transpose()?;
         let seeds = self.three_d_and_sheet_callers();
         let inv = self.invalidate(&mut change, &seeds, Vec::new(), &[])?;
         // ids

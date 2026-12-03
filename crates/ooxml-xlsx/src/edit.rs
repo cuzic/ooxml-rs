@@ -1375,7 +1375,6 @@ impl Workbook {
     /// [`plan_strip`](Self::plan_strip) strip test. Read-only: it plans but
     /// never applies, so a dry run dirties no part and an `Err` (the strip
     /// validity) leaves the bytes identical.
-    #[cfg_attr(not(test), expect(dead_code))]
     pub(crate) fn plan_calc_strips(&mut self, inputs: &CalcInputs) -> Result<CalcStripPlan> {
         let (deps, exclusion, others) = self.calc_strip_deps(inputs, None);
         let strip = self.plan_strip(&deps, &exclusion)?;
@@ -1607,7 +1606,6 @@ impl Workbook {
     /// (sheet, cell). Read-only: no part is dirtied and `to_bytes()` is
     /// unchanged, so the View can ask ahead of the save. An `Err` is the
     /// strip validity, as in `finish_calc`, and likewise changes nothing.
-    #[cfg_attr(not(test), expect(dead_code))]
     pub(crate) fn pending_strips(&mut self, inputs: &CalcInputs) -> Result<HashSet<(usize, CellIndex)>> {
         Ok(self.plan_calc_strips(inputs)?.cells)
     }
