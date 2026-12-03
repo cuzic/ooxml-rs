@@ -42,7 +42,7 @@
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 
-use super::{Package, Part, PartState, RelsKind, RelsSource, RemoveRefusal, is_rels_part, refers_to_rel_id, rels_kind, source_of_rels_part};
+use super::{Package, Part, PartState, RelsKind, RelsSource, RemoveRefusal, is_rels_part, refers_to_rel_id, rels_kind, scan_relationship_attributes, source_of_rels_part};
 use crate::error::{Error, Result};
 use crate::name::{CONTENT_TYPES_NS, PACKAGE_RELATIONSHIPS_NS, QName, XName};
 use crate::opc::{
@@ -977,7 +977,7 @@ impl RegistryPlan {
             Err(reason) if xml => return Err(RegistryRefusal::SourceNotScannable { reason }),
             Err(_) => return Ok(Vec::new()),
         };
-        match rid_like_values(&bytes) {
+        match rid_like_values(&bytes, xml) {
             Ok(v) => Ok(v),
             Err(reason) if xml => Err(RegistryRefusal::SourceNotScannable { reason }),
             Err(_) => Ok(Vec::new()),
@@ -1132,7 +1132,8 @@ impl RegistryPlan {
             }
             if let Some(src) = &source {
                 let bytes = plan.view_bytes(pkg, src).map_err(|reason| RegistryRefusal::SourceNotScannable { reason })?;
-                match refers_to_rel_id(&bytes, &id) {
+                let xml = plan.content_type(pkg, src).is_some_and(is_xml_media_type);
+                match refers_to_rel_id(&bytes, &id, xml) {
                     Ok(false) => {}
                     Ok(true) => return Err(RegistryRefusal::StillReferenced { source: src.clone() }),
                     Err(reason) => return Err(RegistryRefusal::SourceNotScannable { reason }),
@@ -1340,29 +1341,17 @@ fn mentions(pkg: &Package, pi: usize, file: &str) -> bool {
 /// Attribute values of the form `rId<digits>` (ASCII case-insensitive
 /// prefix), in any namespace, after unescaping: `r:id`, `r:embed`, VML
 /// `o:relid`, …
-fn rid_like_values(xml: &[u8]) -> std::result::Result<Vec<String>, String> {
-    use quick_xml::XmlVersion;
-    use quick_xml::events::Event;
-    let mut reader = quick_xml::Reader::from_reader(xml);
+fn rid_like_values(xml: &[u8], require_document: bool) -> std::result::Result<Vec<String>, String> {
     let mut out = Vec::new();
-    loop {
-        match reader.read_event() {
-            Ok(Event::Start(e) | Event::Empty(e)) => {
-                for a in e.attributes().with_checks(true) {
-                    let a = a.map_err(|e| e.to_string())?;
-                    let v = a.normalized_value(XmlVersion::Implicit1_0).map_err(|e| e.to_string())?;
-                    let v = xml_trim(&v);
-                    if v.split_at_checked(3).is_some_and(|(p, d)| p.eq_ignore_ascii_case("rId") && !d.is_empty() && d.bytes().all(|b| b.is_ascii_digit())) {
-                        out.push(v.to_owned());
-                    }
-                }
-            }
-            Ok(Event::DocType(_)) => return Err("DTD (<!DOCTYPE>) is not allowed".into()),
-            Ok(Event::Eof) => return Ok(out),
-            Ok(_) => {}
-            Err(e) => return Err(format!("not well-formed XML: {e}")),
+    scan_relationship_attributes(xml, require_document, |value| {
+        if value.split_at_checked(3).is_some_and(|(prefix, digits)| {
+            prefix.eq_ignore_ascii_case("rId") && !digits.is_empty() && digits.bytes().all(|b| b.is_ascii_digit())
+        }) {
+            out.push(value.to_owned());
         }
-    }
+        false
+    })?;
+    Ok(out)
 }
 
 fn refused(part: &str, reason: RegistryRefusal) -> Error {
@@ -1832,8 +1821,9 @@ impl RegistryPlan {
                 let bytes = self
                     .view_bytes(pkg, &src_name)
                     .map_err(|reason| Rf::Remove(RemoveRefusal::SourceNotScannable { source: src_name.clone(), reason }))?;
+                let xml = self.content_type(pkg, &src_name).is_some_and(is_xml_media_type);
                 for id in &ids {
-                    match refers_to_rel_id(&bytes, id) {
+                    match refers_to_rel_id(&bytes, id, xml) {
                         Ok(false) => {}
                         Ok(true) => return Err(Rf::Remove(RemoveRefusal::StillReferenced { source: src_name, id: id.clone() })),
                         Err(reason) => return Err(Rf::Remove(RemoveRefusal::SourceNotScannable { source: src_name, reason })),
@@ -1908,14 +1898,13 @@ impl RegistryPlan {
             if is_registry_name(&canonical) {
                 return Err(RegistryRefusal::RegistryPart);
             }
-            if let PartContent::Bytes(b) = &content
-                && plan.content_type(pkg, &canonical).is_some_and(is_xml_media_type)
-            {
+            let xml = plan.content_type(pkg, &canonical).is_some_and(is_xml_media_type);
+            if let PartContent::Bytes(b) = &content && xml {
                 XmlDocument::parse_with(b, &pkg.parse_options).map_err(|e| RegistryRefusal::MalformedXml { reason: e.to_string() })?;
             }
             let rels = rels_part_name(Some(&canonical));
             for (r, id) in &plan.removed_ids {
-                if same_part_name(r, &rels) && refers_to_rel_id(&bytes, id).unwrap_or(true) {
+                if same_part_name(r, &rels) && refers_to_rel_id(&bytes, id, xml).unwrap_or(true) {
                     return Err(RegistryRefusal::ConflictsWithPlan);
                 }
             }
