@@ -1855,7 +1855,10 @@ impl Worksheet<'_> {
             b.set_attr(q("max"), &max.to_string())?;
             b.set_attr(q("man"), "1")?;
             let n = c.node().elements().filter(|e| e.is(sml::Break::QNAME)).count();
-            let manual = c.node().elements().filter(|e| e.is(sml::Break::QNAME) && matches!(e.attr(q("man")), Some("1" | "true"))).count();
+            let manual = c.node().elements().filter(|e| {
+                e.is(sml::Break::QNAME)
+                    && e.attr(q("man")).and_then(ooxml_core::value::parse_bool) == Some(true)
+            }).count();
             c.set_attr(q("count"), &n.to_string())?;
             c.set_attr(q("manualBreakCount"), &manual.to_string())?;
             Ok(())

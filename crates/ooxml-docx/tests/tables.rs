@@ -7,7 +7,7 @@ mod common;
 use std::assert_matches;
 
 use common::*;
-use ooxml_docx::{Document, Error, RowTemplate, StoryIndex, TableRef};
+use ooxml_docx::{CellRef, Document, Error, RowTemplate, StoryIndex, TableRef};
 
 fn t0() -> TableRef {
     TableRef::new(StoryIndex::MAIN, 0)
@@ -170,6 +170,81 @@ fn delete_rows_and_vmerge_repair() {
     assert_matches!(refused(&mut doc, |d| d.delete_rows(t0(), 0..1)), Error::AnchorWouldBreak { .. });
     let mut doc = with(r#"<w:r><w:fldChar w:fldCharType="begin"/></w:r><w:r><w:instrText>PAGE</w:instrText></w:r><w:r><w:fldChar w:fldCharType="end"/></w:r>"#);
     assert_matches!(refused(&mut doc, |d| d.delete_rows(t0(), 0..1)), Error::InsideField);
+}
+
+#[test]
+fn delete_rows_late_merge_repair_refusal_is_byte_identical() {
+    let input = package(
+        &format!(concat!(
+            r#"<document xmlns="{0}"><body><tbl><tblPr/><tblGrid><gridCol/><gridCol/></tblGrid>"#,
+            r#"<tr xmlns:w="{0}"><tc><tcPr><vMerge w:val="restart"/></tcPr><p/></tc>"#,
+            r#"<tc><tcPr><vMerge w:val="restart"/></tcPr><p/></tc></tr>"#,
+            r#"<tr><tc><tcPr><vMerge xmlns:w="{0}"/></tcPr><p/></tc>"#,
+            r#"<tc><tcPr><vMerge/></tcPr><p/></tc></tr></tbl>"#,
+            r#"<p><r><t>After</t></r></p></body></document>"#
+        ), W_NS),
+        &[],
+    );
+    let mut doc = Document::from_bytes(input.clone()).unwrap();
+    let cells = [0, 1].map(|cell| {
+        doc.cell_at(ooxml_docx::CellRef::new(StoryIndex::MAIN, 0, 1, cell)).unwrap().cell_ref()
+    });
+    let after = doc.paragraph(4).unwrap().para_ref();
+    let generation = doc.generation(after);
+    let error = doc.delete_rows(t0(), 0..1).unwrap_err();
+    assert_matches!(error, Error::Core(ooxml_core::Error::NamespaceNotInScope(ref ns)) if ns == W_NS);
+    assert!(doc.to_bytes().unwrap() == input, "Err ⇒ byte-identical");
+    assert_eq!(doc.table_row_count(t0()), Some(2));
+    assert_eq!(doc.generation(after), generation);
+    assert_eq!(doc.paragraph_at(after).unwrap().text(), "After");
+    for cell in cells {
+        assert_eq!(doc.cell_at(cell).unwrap().vertical_merge(), Some(ooxml_docx::CellMerge::Continue));
+    }
+}
+
+#[test]
+fn delete_rows_preserves_story_bytes_outside_the_removed_row_and_merge_repair() {
+    const FIRST_ROW: &str = concat!(
+        "<w:tr w:rsidR='00000001'><w:tc><w:tcPr><w:vMerge w:val='restart'/></w:tcPr>",
+        "<w:p><w:r><w:t>Gone</w:t></w:r></w:p></w:tc>",
+        "<w:tc><w:tcPr><w:vMerge w:val='restart'/></w:tcPr><w:p/></w:tc></w:tr>"
+    );
+    const NEXT_ROW: &str = concat!(
+        "<w:tr w:rsidR='00000002'><w:tc><w:tcPr><w:vMerge/></w:tcPr><w:p/></w:tc>",
+        "<w:tc><w:tcPr><w:vMerge/></w:tcPr><w:p/></w:tc></w:tr>"
+    );
+    let input = package(
+        &document_xml(&format!(concat!(
+            "<w:p><w:r><w:t>Before</w:t></w:r></w:p>",
+            "<w:tbl><w:tblPr/><w:tblGrid><w:gridCol w:w='1000'/><w:gridCol w:w='1000'/></w:tblGrid>",
+            "{first}{next}</w:tbl><w:p><w:r><w:t>After</w:t></w:r></w:p>"
+        ), first = FIRST_ROW, next = NEXT_ROW)),
+        &[],
+    );
+    let mut doc = Document::from_bytes(input.clone()).unwrap();
+    doc.delete_rows(t0(), 0..1).unwrap();
+    let saved = doc.to_bytes().unwrap();
+
+    let before_entries = entries(&input);
+    let after_entries = entries(&saved);
+    assert_eq!(after_entries.len(), before_entries.len());
+    for (before, after) in before_entries.iter().zip(&after_entries) {
+        if before.0 != "word/document.xml" {
+            assert_eq!(after, before);
+        }
+    }
+    let before = String::from_utf8(part(&input, "word/document.xml")).unwrap();
+    let after = String::from_utf8(part(&saved, "word/document.xml")).unwrap();
+    let repaired = NEXT_ROW.replace("<w:vMerge/>", r#"<w:vMerge w:val="restart"/>"#);
+    assert_eq!(after, before.replacen(&format!("{FIRST_ROW}{NEXT_ROW}"), &repaired, 1));
+
+    let reopened = Document::from_bytes(saved).unwrap();
+    assert_eq!(reopened.table_row_count(t0()), Some(1));
+    for cell in 0..2 {
+        let cell = ooxml_docx::CellRef::new(StoryIndex::MAIN, 0, 0, cell);
+        assert_eq!(reopened.cell_at(cell).unwrap().vertical_merge(), Some(ooxml_docx::CellMerge::Restart));
+    }
+    assert_eq!(reopened.paragraphs().map(|para| para.text()).collect::<Vec<_>>(), ["Before", "", "", "After"]);
 }
 
 #[test]
@@ -514,4 +589,60 @@ fn positioned_table_edits_refuse_same_slot_alternate_content() {
             Error::Core(ooxml_core::Error::UnresolvedSibling(_))
         );
     }
+}
+
+#[test]
+fn merge_cells_late_attribute_refusal_is_byte_identical() {
+    let input = package(
+        &format!(concat!(
+            r#"<document xmlns="{0}"><body><tbl><tblPr/><tblGrid><gridCol/><gridCol/></tblGrid>"#,
+            r#"<tr><tc><p><r><t>Anchor</t></r></p></tc><tc><p/></tc></tr>"#,
+            r#"</tbl><p><r><t>After</t></r></p></body></document>"#
+        ), W_NS),
+        &[],
+    );
+    let mut doc = Document::from_bytes(input.clone()).unwrap();
+    let after = doc.paragraph(2).unwrap().para_ref();
+    let generation = doc.generation(after);
+    let error = doc.merge_cells(t0(), 0..1, 0..2).unwrap_err();
+    assert_matches!(error, Error::Core(ooxml_core::Error::NamespaceNotInScope(ref ns)) if ns == W_NS);
+    assert!(doc.to_bytes().unwrap() == input, "Err ⇒ byte-identical");
+    assert_eq!(doc.generation(after), generation);
+    assert_eq!(doc.table_grid_columns(t0()), Some(2));
+    assert_eq!(doc.cell_at(CellRef::new(StoryIndex::MAIN, 0, 0, 1)).unwrap().grid_span(), 1);
+}
+
+#[test]
+fn merge_cells_preserves_story_bytes_outside_the_merged_cells() {
+    const LEFT_CELL: &str = "<w:tc><w:p><w:r><w:t>Anchor</w:t></w:r></w:p></w:tc>";
+    const RIGHT_CELL: &str = "<w:tc><w:p/></w:tc>";
+    let input = package(
+        &document_xml(&format!(concat!(
+            "<w:p><w:r><w:t>Before</w:t></w:r></w:p>",
+            "<w:tbl><w:tblPr/><w:tblGrid><w:gridCol w:w='1000'/><w:gridCol w:w='2000'/></w:tblGrid>",
+            "<w:tr w:rsidR='00000001'>{left}{right}</w:tr></w:tbl>",
+            "<w:p><w:r><w:t>After</w:t></w:r></w:p>"
+        ), left = LEFT_CELL, right = RIGHT_CELL)),
+        &[],
+    );
+    let mut doc = Document::from_bytes(input.clone()).unwrap();
+    doc.merge_cells(t0(), 0..1, 0..2).unwrap();
+    let saved = doc.to_bytes().unwrap();
+    let before_entries = entries(&input);
+    let after_entries = entries(&saved);
+    assert_eq!(after_entries.len(), before_entries.len());
+    for (before, after) in before_entries.iter().zip(&after_entries) {
+        if before.0 != "word/document.xml" {
+            assert_eq!(after, before);
+        }
+    }
+    let before = String::from_utf8(part(&input, "word/document.xml")).unwrap();
+    let after = String::from_utf8(part(&saved, "word/document.xml")).unwrap();
+    let props = r#"<w:tcPr><w:tcW w:w="3000" w:type="dxa"/><w:gridSpan w:val="2"/></w:tcPr>"#;
+    let merged = LEFT_CELL.replacen("<w:tc>", &format!("<w:tc>{props}"), 1);
+    assert_eq!(after, before.replacen(&format!("{LEFT_CELL}{RIGHT_CELL}"), &merged, 1));
+
+    let reopened = Document::from_bytes(saved).unwrap();
+    assert_eq!(reopened.cell_at(CellRef::new(StoryIndex::MAIN, 0, 0, 0)).unwrap().grid_span(), 2);
+    assert_eq!(reopened.paragraphs().map(|para| para.text()).collect::<Vec<_>>(), ["Before", "Anchor", "After"]);
 }
