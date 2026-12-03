@@ -1147,17 +1147,23 @@ fn base_lookup(base: &[u8]) -> Lookup {
 /// parts that differ. (It does not judge whether such a point is stale: that is
 /// [`chart_equals_plain_chart_over_saved_prefix`].)
 fn chart_allowance(p: &Pair, base: &[u8]) -> Result<usize, String> {
+    chart_output_allowance(
+        &p.seq.to_bytes().unwrap(),
+        &p.j.shadow().to_bytes().unwrap(),
+        base,
+    )
+}
+
+fn chart_output_allowance(seq: &[u8], journal: &[u8], base: &[u8]) -> Result<usize, String> {
     use crate::journal::project::{diff_keys, project};
-    let seq = p.seq.to_bytes().unwrap();
-    let jr = p.j.shadow().to_bytes().unwrap();
-    let keys = diff_keys(&project(&seq), &project(&jr));
+    let keys = diff_keys(&project(seq), &project(journal));
     if !keys.iter().all(|k| k.starts_with("xl/charts/chart")) {
         return Err(format!("P differs outside the chart caches: {keys:?}"));
     }
     let lookup = base_lookup(base);
     for k in &keys {
         let read = |bytes: &[u8]| String::from_utf8(Workbook::from_bytes(bytes.to_vec()).unwrap().pkg.read_part(k).unwrap().to_vec()).unwrap();
-        chart_cache_allowed(&lookup, &read(&seq), &read(&jr)).map_err(|e| format!("{k}: {e}"))?;
+        chart_cache_allowed(&lookup, &read(seq), &read(journal)).map_err(|e| format!("{k}: {e}"))?;
     }
     Ok(keys.len())
 }
@@ -1342,3 +1348,99 @@ fn a_chart_after_a_style_written_and_reverted_may_keep_the_base_caches() {
     finish_allowing_chart_caches(&p, &base);
 }
 
+
+
+/// A dedicated Oracle 1 profile keeps the shared sheet generator unchanged.
+fn generated_chart_prefix(
+    value: i16,
+    third_row: bool,
+    revert: bool,
+    insert_rows: u32,
+    mutant: Option<SheetMutant>,
+) -> Result<(), String> {
+    use super::model::{Axis, StructOp};
+
+    let base = oracle_workbook("A1:C5");
+    let mut p = Pair::new(&base);
+    if insert_rows != 0 {
+        p.step_structural(StructOp {
+            sheet: 0,
+            axis: Axis::Row,
+            insert: true,
+            at: 0,
+            count: insert_rows,
+        })
+        .unwrap();
+    }
+    let row = if third_row { 3 } else { 1 };
+    let input = format!("A{}", row + insert_rows);
+    let range = format!("Sheet1!$C${}:$C${}", 1 + insert_rows, 3 + insert_rows);
+    p.step(num(&input, f64::from(value))).unwrap();
+    if revert {
+        p.step(num(&input, f64::from(row))).unwrap();
+    }
+
+    let prefix = p.finish().journal.unwrap();
+    let call = chart_over(&range);
+    let mut plain = Workbook::from_bytes(prefix).unwrap();
+    crate::journal::op::apply_seq(&mut plain, &call).unwrap();
+    let expected = chart_parts(&plain.to_bytes().unwrap());
+    assert_eq!(expected.len(), 1);
+    assert!(
+        expected
+            .values()
+            .any(|chart| chart_cache_parts(chart).1.iter().any(|(_, points)| !points.is_empty()))
+    );
+
+    p.j.sheet_mutant = mutant;
+    p.step(call).unwrap();
+    if chart_parts(&p.j.shadow().to_bytes().unwrap()) != expected {
+        return Err("live chart differs from the plain chart over save(prefix)".into());
+    }
+    let allow_base_points = revert && insert_rows == 0;
+    let out = if allow_base_points {
+        p.finish_with_projection(|seq, journal| {
+            let differences = chart_output_allowance(seq, journal, &base)?;
+            if differences == 1 {
+                Ok(())
+            } else {
+                Err(format!("expected one chart part with Base cache points, got {differences}"))
+            }
+        })
+    } else {
+        p.finish()
+    };
+    let saved = out.journal.unwrap();
+    assert_eq!(chart_parts(&saved), expected);
+    assert_eq!(super::journal_save(&mut p.j), saved);
+    Ok(())
+}
+
+proptest::proptest! {
+    #![proptest_config(proptest::test_runner::Config::with_cases(32))]
+
+    #[test]
+    fn generated_add_chart_matches_the_saved_prefix(
+        value in 4i16..1024, third_row: bool, inserted in 1u32..4,
+    ) {
+        // Also compare a fresh Journal after its chart source moves. A row
+        // insertion strips the affected formula caches even if we revert the write.
+        generated_chart_prefix(value, third_row, false, inserted, None).unwrap();
+        generated_chart_prefix(value, third_row, true, inserted, None).unwrap();
+        generated_chart_prefix(value, third_row, false, 0, None).unwrap();
+        generated_chart_prefix(value, third_row, true, 0, None).unwrap();
+    }
+}
+
+#[test]
+fn generated_add_chart_rejects_the_stale_cache_mutant() {
+    for insert_rows in [0, 1] {
+        let error =
+            generated_chart_prefix(9, false, false, insert_rows, Some(SheetMutant::ChartReadsStaleCache))
+                .unwrap_err();
+        assert_eq!(
+            error,
+            "live chart differs from the plain chart over save(prefix)"
+        );
+    }
+}
