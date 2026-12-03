@@ -216,50 +216,120 @@ fn echo_view(j: &mut Journal) -> Vec<String> {
     out
 }
 
-/// Oracle 7 over one generated case: save twice, byte-identical; every echo
-/// live before the save reads the same after (and after a replay); a key
-/// resolves to the same index.
-fn check_compaction(case: &super::oracle1::Case, m: Option<SaveMutant>) -> Result<(), String> {
+/// Where every cell key the Journal knows now resolves (tracked, carried and
+/// echo keys alike).
+fn cell_keys(j: &Journal) -> Vec<CellKey> {
+    let mut ks: Vec<CellKey> = j.tracked.keys().chain(j.carried.keys()).copied().collect();
+    for k in j.keys().keys() {
+        if let Key::Cell { sheet, row, col, .. } = *k {
+            ks.push(CellKey { sheet, row, col });
+        }
+    }
+    ks.sort();
+    ks.dedup();
+    ks
+}
+
+fn indexes(j: &Journal, ks: &[CellKey]) -> Vec<String> {
+    ks.iter().map(|k| format!("{k:?} {:?}", j.cell_index(k))).collect()
+}
+
+/// Session 2: each `(a, b)` picks an op near a key the first session wrote
+/// (a write to the same key, another group, a row delete or insert) or an
+/// unrelated write. A refused op is skipped.
+fn session_two(j: &mut Journal, ks: &[CellKey], s2: &[(u8, u8)]) {
+    for &(a, b) in s2 {
+        let (row, col) = ks
+            .get(usize::from(a) % ks.len().max(1))
+            .and_then(|k| j.cell_index(k))
+            .map_or((u32::from(a % 5), u32::from(b % 3)), |(_, ix)| (ix.row, ix.col));
+        let cell = CellIndex { row, col };
+        let op = match b % 6 {
+            0 => OpInput { sheet: 0, kind: OpKind::Cell { at: cell, call: CellCall::Number(f64::from(a)) } },
+            1 => OpInput { sheet: 0, kind: OpKind::Cell { at: cell, call: CellCall::Font(italic()) } },
+            2 => rows(StepKind::Delete, row, 1),
+            3 => rows(StepKind::Insert, row, 1),
+            4 => OpInput { sheet: 0, kind: OpKind::Cell { at: CellIndex { row: 20, col: 9 }, call: CellCall::Number(1.0) } },
+            _ => OpInput { sheet: 0, kind: OpKind::Cell { at: cell, call: CellCall::Fill(red()) } },
+        };
+        let _ = j.append(Api::Native, op);
+    }
+}
+
+/// Oracle 7 over one generated case, then a second session `s2`: every echo
+/// live before a save reads the same after it, after a replay and (the
+/// session's saves compact) after the second save; the second save of an
+/// empty Journal is the first output; every cell key resolves to the same
+/// index across each save and replay.
+fn check_compaction(case: &super::oracle1::Case, s2: &[(u8, u8)], m: Option<SaveMutant>) -> Result<(), String> {
     let mut tally = Tally::default();
     tally.mutant = m;
     let mut p = drive(case, &mut tally, &mut FaultQueue::new());
-    // only the live echoes: a key whose echo ended reads normalized
-    let live = |v: Vec<String>| v;
-    let before = live(echo_view(&mut p.j));
+    let ks = cell_keys(&p.j);
+    let (before, ix_before) = (echo_view(&mut p.j), indexes(&p.j, &ks));
     let out1 = p.j.save().map_err(|e| format!("{e:?}"))?;
-    let after = live(echo_view(&mut p.j));
-    if before != after {
-        return Err(format!("echoes differ across the save\nbefore {before:#?}\nafter  {after:#?}"));
-    }
-    let out2 = p.j.save().map_err(|e| format!("{e:?}"))?;
-    if out1 != out2 {
-        return Err("the second save is not the first output".into());
-    }
-    if live(echo_view(&mut p.j)) != before {
-        return Err("echoes differ across the second save".into());
-    }
-    p.j.rebuild().map_err(|e| format!("{e:?}"))?;
-    if live(echo_view(&mut p.j)) != before {
-        return Err("echoes differ across a replay".into());
+    if echo_view(&mut p.j) != before || indexes(&p.j, &ks) != ix_before {
+        return Err(format!("echoes or indexes differ across the save\nbefore {before:#?}"));
     }
     if p.j.save().map_err(|e| format!("{e:?}"))? != out1 {
-        return Err("a save after a replay differs".into());
+        return Err("the second save is not the first output".into());
+    }
+    p.j.rebuild().map_err(|e| format!("{e:?}"))?;
+    if echo_view(&mut p.j) != before || indexes(&p.j, &ks) != ix_before {
+        return Err("echoes or indexes differ across a replay".into());
+    }
+    // session 2: records end (same key or group, id death, structural
+    // rewrite) or survive an unrelated write; the save compacts
+    session_two(&mut p.j, &ks, s2);
+    let (mid, ix_mid) = (echo_view(&mut p.j), indexes(&p.j, &ks));
+    p.j.rebuild().map_err(|e| format!("{e:?}"))?;
+    if echo_view(&mut p.j) != mid || indexes(&p.j, &ks) != ix_mid {
+        return Err(format!("a replay with session-2 ops differs\nbefore {mid:#?}"));
+    }
+    let out2 = p.j.save().map_err(|e| format!("{e:?}"))?;
+    if echo_view(&mut p.j) != mid || indexes(&p.j, &ks) != ix_mid {
+        return Err(format!("echoes or indexes differ across the second compaction\nbefore {mid:#?}"));
+    }
+    p.j.rebuild().map_err(|e| format!("{e:?}"))?;
+    if echo_view(&mut p.j) != mid || p.j.save().map_err(|e| format!("{e:?}"))? != out2 {
+        return Err("a replay or a third save differs".into());
     }
     Ok(())
+}
+
+fn s2_s() -> impl Strategy<Value = Vec<(u8, u8)>> {
+    prop::collection::vec((any::<u8>(), any::<u8>()), 0..6)
 }
 
 proptest! {
     #![proptest_config(ProptestConfig::with_cases(j3_cases()))]
 
     #[test]
-    fn oracle_7_keyed_cases(case in case_s()) {
-        check_compaction(&case, None).map_err(TestCaseError::fail)?;
+    fn oracle_7_keyed_cases(case in case_s(), s2 in s2_s()) {
+        check_compaction(&case, &s2, None).map_err(TestCaseError::fail)?;
     }
 
     #[test]
-    fn oracle_7_structural_cases(case in structural_case_s()) {
-        check_compaction(&case, None).map_err(TestCaseError::fail)?;
+    fn oracle_7_structural_cases(case in structural_case_s(), s2 in s2_s()) {
+        check_compaction(&case, &s2, None).map_err(TestCaseError::fail)?;
     }
+}
+
+#[test]
+fn a_session_one_record_survives_an_unrelated_write_and_a_save() {
+    let scenario = |m| {
+        let mut j = open(&oracle(), m);
+        let q = put(&mut j, num("A2", 7.0));
+        let key = k(&j, "A2", Field::Content);
+        j.save().unwrap();
+        put(&mut j, num("E9", 1.0));
+        let out = j.save().unwrap(); // a non-empty log: the save compacts
+        assert_eq!(j.echo_seq(&key).unwrap(), Some(q), "the record outlives the second save");
+        assert_matches!(j.echo(&key).unwrap(), Some(Echo::Cell(CellCall::Number(v))) if *v == 7.0);
+        assert!(!out.is_empty());
+    };
+    scenario(None);
+    assert!(std::panic::catch_unwind(|| scenario(Some(SaveMutant::DropRecordsAtCompaction))).is_err());
 }
 
 /// The generated cases catch the compaction mutants too (they reach a live
@@ -268,16 +338,20 @@ proptest! {
 fn generated_cases_kill_fold_and_replay_mutants() {
     use proptest::strategy::ValueTree;
     use proptest::test_runner::TestRunner;
-    for m in [SaveMutant::FoldOriginsAtCompaction, SaveMutant::ReplayDropsRecords] {
+    for m in [
+        SaveMutant::FoldOriginsAtCompaction,
+        SaveMutant::ReplayDropsRecords,
+        SaveMutant::DropRecordsAtCompaction,
+    ] {
         let mut runner = TestRunner::deterministic();
         let mut killed = false;
-        for _ in 0..200 {
-            let case = case_s().new_tree(&mut runner).unwrap().current();
-            if check_compaction(&case, Some(m)).is_err() {
+        for _ in 0..400 {
+            let (case, s2) = (case_s(), s2_s()).new_tree(&mut runner).unwrap().current();
+            if check_compaction(&case, &s2, Some(m)).is_err() {
                 killed = true;
                 break;
             }
         }
-        assert!(killed, "{m:?} survived 200 generated cases");
+        assert!(killed, "{m:?} survived 400 generated cases");
     }
 }

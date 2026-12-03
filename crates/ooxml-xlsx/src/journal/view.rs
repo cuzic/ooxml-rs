@@ -120,7 +120,11 @@ impl Journal {
             let seq = if keep_ended { list.last().copied() } else { self.live_echo_seq(key) };
             let Some(seq) = seq else { continue };
             let rec = if seq <= self.commit_mark {
-                self.records.get(key).filter(|r| r.seq == seq).cloned()
+                #[cfg(test)]
+                let drop = self.is_mutant(super::commit::SaveMutant::DropRecordsAtCompaction);
+                #[cfg(not(test))]
+                let drop = false;
+                if drop { None } else { self.records.get(key).filter(|r| r.seq == seq).cloned() }
             } else {
                 self.echo_at(key, seq).map(|e| EchoRecord {
                     seq,
@@ -210,7 +214,8 @@ impl Journal {
     }
 
     /// The session formulas whose echo is live, with the shadow's formula
-    /// text now: the keys of the formula ops since the commit mark (§6.1).
+    /// text now: the keys whose live echo is a formula write, session ops and
+    /// records alike (§6.1, owner decision 2).
     pub(super) fn formula_echo_texts(&mut self) -> Result<Vec<(Key, Option<String>)>> {
         let keys: Vec<Key> = self
             .keys

@@ -144,6 +144,8 @@ pub(crate) enum SaveMutant {
     SaveKeepsEndedRecord,
     /// A replay does not restore the records' keys and ends.
     ReplayDropsRecords,
+    /// A save drops the records of earlier saves it should carry over.
+    DropRecordsAtCompaction,
 }
 
 impl Journal {
@@ -528,8 +530,8 @@ impl Journal {
         self.save_fault_point(SaveStep::Swap)?;
         // §10.1, the minimal part: nothing below can fail. The Base is the
         // output, the log is empty, the commit mark is the last seq, the
-        // snapshots and their marks are dropped. (Echo records and the key
-        // index after a save are J1d.)
+        // snapshots and their marks are dropped. The live echoes stay as records
+        // and the key index is seeded from them (J3a).
         let records = self.compact_records();
         self.base = new_base;
         if let Some((shadow, counts, sst)) = reopened {
