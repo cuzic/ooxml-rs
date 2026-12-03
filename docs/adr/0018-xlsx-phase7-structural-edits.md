@@ -1939,7 +1939,8 @@ relationship ID.
 
 In accordance with the owner's clarification in #255, the source can lose
 only the cached values that existing structural invalidation requires.
-Other attributes retain their original spelling in stripped cells.
+When `copy_sheet` strips a cache directly, the other attributes of that
+cell retain their original spelling.
 Copy-specific dependencies are resolved with the copied local names,
 retargeted tables, and new membership in place. The optional shared-string
 count reflects the net addition of copied references minus the cache
