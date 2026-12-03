@@ -267,21 +267,28 @@ impl Workbook {
     }
 
     /// Updates a workbook-wide name, or removes it when the formula is empty.
+    /// See [Self::set_defined_names] for validation on creation.
     pub fn set_global_defined_name(&mut self, name: &str, formula: &str) -> Result<()> {
         self.set_defined_name(name, formula, None, None)
     }
 
     /// Updates a defined name with an optional zero-based worksheet scope.
+    /// See [Self::set_defined_names] for validation on creation.
     pub fn set_defined_name(&mut self, name: &str, formula: &str, sheet: Option<u32>, comment: Option<&str>) -> Result<()> {
         self.set_defined_names([(name, formula, sheet, comment)])
     }
 
     /// Applies workbook-wide name additions, updates, and removals in order.
+    /// See [Self::set_defined_names] for validation on creation.
     pub fn set_global_defined_names<'a>(&mut self, edits: impl IntoIterator<Item = (&'a str, &'a str)>) -> Result<()> {
         self.set_defined_names(edits.into_iter().map(|(name, formula)| (name, formula, None, None)))
     }
 
     /// Applies defined name edits with their optional scopes and comments in order.
+    ///
+    /// Creating a name that fails lexical validation returns [Error::InvalidName].
+    /// Existing names can still be updated or removed. Validation refusals
+    /// leave the workbook unchanged.
     pub fn set_defined_names<'a>(&mut self, edits: impl IntoIterator<Item = (&'a str, &'a str, Option<u32>, Option<&'a str>)>) -> Result<()> {
         self.check_editable()?;
         let part = self.workbook_part.clone();
@@ -304,6 +311,9 @@ impl Workbook {
                 continue;
             }
             let old_index = old.map(|(index, _)| index);
+            if old_index.is_none() {
+                validate_new_defined_name(name)?;
+            }
             let staged = staged.get_or_insert_with(|| doc.clone());
             let mut root = staged.lens_mut::<sml::Workbook>()?;
             let mut names = root.get_or_insert::<sml::DefinedNames>()?;
@@ -342,6 +352,29 @@ impl Workbook {
         self.finish(plan, Change::default()).map(drop)
     }
 
+}
+
+fn validate_new_defined_name(name: &str) -> Result<()> {
+    let invalid = |reason| Error::InvalidName { name: name.to_owned(), reason };
+    if !(1..=255).contains(&name.encode_utf16().count()) {
+        return Err(invalid("expected 1 to 255 UTF-16 units"));
+    }
+
+    let mut chars = name.chars();
+    let first = chars.next().expect("nonempty name");
+    if first.is_ascii() && !first.is_ascii_alphabetic() && !matches!(first, '_' | '\\') {
+        return Err(invalid("invalid first character"));
+    }
+    if first.is_whitespace() || first.is_control() || chars.any(|ch| {
+        if ch.is_ascii() {
+            !ch.is_ascii_alphanumeric() && !matches!(ch, '.' | '_' | '\\' | '?')
+        } else {
+            ch.is_whitespace() || ch.is_control()
+        }
+    }) {
+        return Err(invalid("invalid character"));
+    }
+    Ok(())
 }
 
 impl crate::Worksheet<'_> {
