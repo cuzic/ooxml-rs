@@ -200,7 +200,7 @@ impl Journal {
             if t.differs {
                 let prev = self.carried.get(&k).copied();
                 let base_formula = prev.map_or_else(|| t.base_p.is_formula(), |c| c.base_formula);
-                let base_s = prev.map_or(t.state.s, |c| c.base_s);
+                let base_s = prev.map_or_else(|| t.state.present.then_some(t.state.s), |c| c.base_s);
                 #[cfg(test)]
                 let drop_style = self.structural_mutant
                     == Some(super::tests::structural::StructuralMutant::DropCarriedStyleSeeds);

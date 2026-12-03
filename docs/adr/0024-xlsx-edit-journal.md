@@ -3280,3 +3280,18 @@ Numbers follow the bibliography compiled for this ADR (Evidence, above).
 - [7-2] ExcelJS 4.x README.
 - [7-5] Open XML SDK: "How to: Parse and read a large spreadsheet document".
 - [7-8] Vajna, M. "InteropGrabBag in LibreOffice Writer." FOSDEM 2014.
+
+## Post-acceptance note — equivalent XF indices and R3 style seeds (#319)
+
+The net style comparison in J1g(c) uses the resolved cell XF. Selecting a
+different index for the same resolved style preserves caches in the Journal
+and preserves the selected index in the saved cell. The comparison resolves
+the XF's referenced format records and named style. An unreadable style
+keeps the conservative seed. Creating a cell through a style write still
+changes presence, including when the selected index matches a row default.
+The carried mark preserves the Base presence across epochs.
+
+Save, normalized reads and AddChart use this same style-seed comparison.
+The ordinary Workbook uses its existing per-call invalidation. The #278
+chart allowance applies when the otherwise equivalent Journal cache keeps
+the valid Base point.

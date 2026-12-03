@@ -779,3 +779,61 @@ fn fixed_63_round3_m1_a_style_call_that_changes_nothing_is_no_seed() {
     assert!(cache(&j, 0, "B1").is_some(), "B1 keeps its cache");
     assert!(!Doc::of(&j).full_calc_on_load());
 }
+
+#[test]
+fn equivalent_xfs_preserve_normalized_and_chart_caches() {
+    let sheet = r#"<sheetData><row r="1"><c r="A1" s="1"><v>1</v></c><c r="B1"><f>CELL("color",A1)</f><v>0</v></c><c r="C1"><f>B1+1</f><v>1</v></c></row></sheetData>"#;
+    let base = package(
+        &[("Sheet1", sheet.into()), ("Other", "<sheetData/>".into())],
+        &[],
+        None,
+        &custom_styles(true),
+    );
+    for (index, expected_value) in [
+        (4, crate::worksheet::CellValue::Number(1.0)),
+        (2, crate::worksheet::CellValue::Empty),
+    ] {
+        let input = c1("A1", CellCall::StyleIndex(index));
+        let mut p = Pair::new(&base);
+        p.step(input.clone()).unwrap();
+        let j = &mut p.j;
+        assert_eq!(j.read_normalized(0, at("C1")).unwrap().value, expected_value);
+        let saved = p.finish_live().journal.unwrap();
+        assert_eq!(cache(&saved, 0, "C1").is_some(), index == 4);
+
+        let mut j = Journal::open(base.clone()).unwrap();
+        j.append(Api::Native, input).unwrap();
+        j.append(Api::Native, super::sheets::chart_over("Sheet1!$C$1:$C$1")).unwrap();
+        let chart = super::sheets::chart_parts(&j.save().unwrap());
+        let (_, points) = super::sheets::chart_cache_parts(&chart["xl/charts/chart1.xml"]);
+        assert_eq!(points[0].1.first().map(|(_, v)| v.as_str()), (index == 4).then_some("1"));
+    }
+}
+
+#[test]
+fn style_seeds_use_base_presence_and_resolved_xfs_across_an_epoch() {
+    use crate::journal::op::SheetCall;
+
+    let structural = || OpInput {
+        sheet: 0,
+        kind: OpKind::Sheet(SheetCall::Add { name: "Extra".into(), position: 1, id: None }),
+    };
+    // Both the explicit zero and the row's inherited index create a cell.
+    for index in [0, 1] {
+        let mut p = Pair::new(&styled_row_workbook());
+        p.step(c1("A2", CellCall::StyleIndex(index))).unwrap();
+        p.step(structural()).unwrap();
+        assert_eq!(p.j.calc_inputs().unwrap().style_seeds.len(), 1);
+    }
+
+    let sheet = r#"<sheetData><row r="1"><c r="A1" s="1"><v>1</v></c><c r="B1"><f>CELL("color",A1)</f><v>0</v></c></row></sheetData>"#;
+    let base = package(&[("Sheet1", sheet.into())], &[], None, &custom_styles(true));
+    for (index, seeds) in [(4, 0), (2, 1)] {
+        let mut p = Pair::new(&base);
+        p.step(c1("A1", CellCall::StyleIndex(index))).unwrap();
+        p.step(structural()).unwrap();
+        assert_eq!(p.j.calc_inputs().unwrap().style_seeds.len(), seeds);
+        p.step(c1("A1", CellCall::StyleIndex(1))).unwrap();
+        assert!(p.j.calc_inputs().unwrap().style_seeds.is_empty());
+    }
+}
