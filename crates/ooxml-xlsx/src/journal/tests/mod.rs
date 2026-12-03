@@ -20,6 +20,7 @@ mod by_id;
 mod bisim;
 pub(crate) mod structural;
 mod view;
+mod truncate;
 mod allowed;
 mod history;
 pub(crate) mod splice;

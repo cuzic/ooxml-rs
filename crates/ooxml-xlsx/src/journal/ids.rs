@@ -83,6 +83,12 @@ impl IdCounter {
         self.next += n;
         first
     }
+
+    /// Test hook of `TruncMutant::RollsBackIdCounter`: gives `n` ids back.
+    #[cfg(test)]
+    pub(crate) fn give_back(&mut self, n: u64) {
+        self.next -= n;
+    }
 }
 
 /// An id of a line axis.
