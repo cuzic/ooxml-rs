@@ -1776,7 +1776,7 @@ mod tests {
         deck.delete_comment(0, &thread).unwrap();
         let saved = Presentation::from_bytes(deck.to_bytes().unwrap()).unwrap();
         assert!(!saved.pkg.contains(&part));
-        assert!(saved.pkg.content_type(&part).is_none());
+        assert!(!saved.pkg.content_types().overrides().iter().any(|(name, _)| name == &part));
         assert!(saved.pkg.relationships(&slide).unwrap().by_id(&rid).is_none());
         assert_eq!(saved.pkg.read_part(&slide).unwrap(), control.pkg.read_part(&slide).unwrap());
     }
