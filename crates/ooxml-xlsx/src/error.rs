@@ -53,6 +53,14 @@ pub enum Error {
         /// Why the definition is refused.
         reason: String,
     },
+    /// An existing chart uses a source or cache that cannot be refreshed (ADR-0017 §7.2).
+    #[error("cannot refresh chart {part}: {reason}")]
+    ChartNotRefreshable {
+        /// OPC chart part name.
+        part: String,
+        /// Why refresh is refused.
+        reason: String,
+    },
     /// The object container cannot be edited safely.
     #[error("cannot edit {part}: {reason}")]
     PartNotEditable {
@@ -758,6 +766,7 @@ impl Error {
             Error::ArrayFormulaSplit { .. } => "ArrayFormulaSplit",
             Error::InvalidSparklineGroup => "InvalidSparklineGroup",
             Error::InvalidChart { .. } => "InvalidChart",
+            Error::ChartNotRefreshable { .. } => "ChartNotRefreshable",
             Error::PartNotEditable { .. } => "PartNotEditable",
             Error::Protected { .. } => "Protected",
             Error::NoteExists => "NoteExists",
@@ -877,6 +886,7 @@ impl Error {
             Error::ArrayFormulaSplit { cell, .. } => Some(cell.as_str()),
             Error::InvalidSparklineGroup => None,
             Error::InvalidChart { .. } => None,
+            Error::ChartNotRefreshable { .. } => None,
             Error::PartNotEditable { .. } => None,
             Error::Protected { .. } => None,
             Error::NoteExists => None,
@@ -1000,6 +1010,7 @@ pub fn __error_samples() -> Vec<(Error, Option<&'static str>)> {
         (Error::ArrayFormulaSplit { cell: String::from("B2") }, Some("B2")),
         (Error::InvalidSparklineGroup, None),
         (Error::InvalidChart { reason: String::from("x") }, None),
+        (Error::ChartNotRefreshable { part: String::from("x"), reason: String::from("x") }, None),
         (Error::PartNotEditable { part: String::from("x"), reason: String::from("x") }, None),
         (Error::Protected { scope: "x", operation: "x" }, None),
         (Error::NoteExists, None),

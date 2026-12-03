@@ -94,6 +94,7 @@ static TABLE: &[((&str, &str), Category)] = &[
     (("xlsx", "ArrayFormulaSplit"), Category::Refused),
     (("xlsx", "InvalidSparklineGroup"), Category::InvalidInput),
     (("xlsx", "InvalidChart"), Category::InvalidInput),
+    (("xlsx", "ChartNotRefreshable"), Category::Refused),
     (("xlsx", "PartNotEditable"), Category::Refused),
     (("xlsx", "Protected"), Category::Refused),
     (("xlsx", "NoteExists"), Category::Refused),
