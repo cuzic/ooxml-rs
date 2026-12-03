@@ -174,6 +174,44 @@ fn keeps_document_order_and_sparse_indices_with_bounded_allocation() {
 }
 
 #[test]
+fn reads_all_other_transitional_plot_group_names_in_document_order() {
+    // CT_PlotArea in the vendored Transitional chart XSD. Use a different
+    // order from the schema so schema order cannot satisfy the assertion.
+    let expected = [
+        "surface3DChart",
+        "stockChart",
+        "areaChart",
+        "line3DChart",
+        "bubbleChart",
+        "bar3DChart",
+        "pieChart",
+        "radarChart",
+        "doughnutChart",
+        "surfaceChart",
+        "lineChart",
+        "ofPieChart",
+        "pie3DChart",
+        "scatterChart",
+        "area3DChart",
+    ];
+    let plot = format!(
+        "<c:layout/>{}<c:barChart><c:barDir/></c:barChart>{}<c:catAx/><c:valAx/><c:extLst/>",
+        expected[..6]
+            .iter()
+            .map(|name| format!("<c:{name}/>"))
+            .collect::<String>(),
+        expected[6..]
+            .iter()
+            .map(|name| format!("<c:{name}/>"))
+            .collect::<String>(),
+    );
+
+    let chart = read(raw_chart(&plot), 2).unwrap();
+    assert_eq!(chart.groups.len(), 1);
+    assert_eq!(chart.other_plot_groups, expected);
+}
+
+#[test]
 fn distinguishes_missing_empty_and_unsupported_sources() {
     let source = series(
         r#"<c:tx><c:strRef><c:f><![CDATA[ '[1]Sheet'!$A$1 ]]></c:f></c:strRef></c:tx>
