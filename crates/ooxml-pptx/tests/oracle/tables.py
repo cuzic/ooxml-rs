@@ -124,8 +124,8 @@ def cell_property_values(path, case):
     args = case["args"]
     with ZipFile(path) as package:
         xml = package.read(args["part"])
-    if b"<!DOCTYPE" in xml.upper() or b"<!ENTITY" in xml.upper():
-        raise ValueError("table oracle does not parse DTDs or entity declarations")
+    if b"\0" in xml or b"<!DOCTYPE" in xml.upper() or b"<!ENTITY" in xml.upper():
+        raise ValueError("table oracle expects UTF-8 without DTDs or entity declarations")
     ns = {
         "a": "http://schemas.openxmlformats.org/drawingml/2006/main",
         "p": "http://schemas.openxmlformats.org/presentationml/2006/main",

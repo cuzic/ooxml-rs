@@ -748,6 +748,9 @@ fn cell_text_layout_no_ops_and_bounds_leave_save_unchanged() {
     let (r, out) = edit(&src, |t| t.set_vertical(0, 0, Some(TextVerticalValues::Vertical)));
     r.unwrap();
     assert!(grid(&part(&out, SLIDE))[0][0].1.contains(r#"<a:tcPr vert="vert"/>"#));
+    let (r, still_set) = edit(&out, |t| t.set_anchor_center(0, 0, None));
+    r.unwrap();
+    assert_eq!(still_set, out);
 
     let src = patch(&fixture(TT2), SLIDE, |xml| {
         xml.replacen("<a:tcPr/>", r#"<a:tcPr anchorCtr='true'/>"#, 1)
