@@ -18,6 +18,9 @@ fn a_sheet_op_loosens_no_predicate_of_the_case() {
     p.step(num("A1", 2.0)).unwrap();
     assert!(!p.seq_rec.structural_ops, "the sequential record");
     assert!(!p.journal_side_record(&p.j).structural_ops, "the Journal's record");
+    // only the sheet the op affected is loosened
+    assert_eq!(p.seq_rec.loosened_sheets, [1].into(), "Sheet2 was renamed");
+    assert_eq!(p.journal_side_record(&p.j).loosened_sheets, [1].into());
     p.step_structural(StructOp { sheet: 0, axis: Axis::Row, insert: true, at: 0, count: 1 }).unwrap();
     assert!(p.seq_rec.structural_ops && p.journal_side_record(&p.j).structural_ops);
     p.finish();
@@ -57,5 +60,47 @@ fn add_table_over_a_stripped_array_result_cell_is_the_known_difference() {
     assert!(known_table_refusal_difference(&op, &e, &Error::TableRange { reason: "cell not empty" }));
     assert!(!known_table_refusal_difference(&op, &e, &Error::TableRange { reason: "x" }));
     assert!(!known_table_refusal_difference(&num("A1", 1.0), &e, &Error::TableRange { reason: "cell not empty" }));
+    p.finish();
+}
+
+/// PR #278 round 6 m7: the strict comparison at the `AddChart` step sees the stale-cache
+/// mutant (a write to a chart source's input, then the chart), before `finish` does.
+#[test]
+fn the_prefix_comparison_at_the_step_sees_the_stale_cache_mutant() {
+    use super::fixtures::group_workbook;
+    let run = |mutant: bool| {
+        std::panic::catch_unwind(|| {
+            let mut p = Pair::new(&group_workbook("A1:H6"));
+            p.prefix_check_under_mutant = true;
+            if mutant {
+                p.j.sheet_mutant = Some(crate::journal::sheets::SheetMutant::ChartReadsStaleCache);
+            }
+            p.step(num("A2", 9.0)).unwrap();
+            let chart = crate::Chart::new(crate::ChartType::Column).series(crate::Series::values("Sheet1!$G$2:$G$3"));
+            let add = crate::journal::op::SheetCall::AddChart { name: "Plot".into(), chart: Box::new(chart), position: 2 };
+            p.step(OpInput { sheet: 0, kind: OpKind::Sheet(add) }).unwrap();
+        })
+    };
+    assert!(run(false).is_ok());
+    let e = run(true).unwrap_err();
+    assert!(e.downcast_ref::<String>().is_some_and(|m| m.contains("differs from the plain chart over save(prefix)")));
+}
+
+/// Open finding of J3e-a (seed 5f82b6dd in `proptest-regressions/.../oracle1.txt`): a chart
+/// sheet over formula cells, then a structural op that strips them. The sequential run
+/// refreshes the chart's points, the Journal's shadow keeps them, and only the chart part
+/// differs in P. `Pair::finish` tolerates exactly that (chart parts only) and this test
+/// pins the difference, so the tolerance can be removed when the product is fixed.
+#[test]
+fn a_structural_op_after_a_chart_sheet_differs_in_the_chart_part_only() {
+    use super::fixtures::position_workbook_flat;
+    let mut p = Pair::new(&position_workbook_flat());
+    let chart = crate::Chart::new(crate::ChartType::Column).series(crate::Series::values("Sheet1!$C$1:$C$3"));
+    let add = crate::journal::op::SheetCall::AddChart { name: "Plot".into(), chart: Box::new(chart), position: 2 };
+    p.step(OpInput { sheet: 0, kind: OpKind::Sheet(add) }).unwrap();
+    p.step_structural(StructOp { sheet: 0, axis: Axis::Col, insert: false, at: 0, count: 1 }).unwrap();
+    let keys = crate::journal::project::diff_keys(&project(&p.seq.to_bytes().unwrap()), &project(&p.j.shadow().to_bytes().unwrap()));
+    println!("{keys:?}");
+    assert!(keys.iter().all(|k| k.starts_with("xl/charts/chart")), "{keys:?}");
     p.finish();
 }

@@ -1177,6 +1177,7 @@ pub(super) fn drive(case: &Case, tally: &mut Tally, carried: &mut FaultQueue) ->
     p.struct_mutant = tally.struct_mutant;
     p.j.structural_mutant = tally.struct_mutant;
     p.j.sheet_mutant = tally.sheet_mutant;
+    p.prefix_check_under_mutant = tally.sheet_mutant.is_some();
     if let Some(f) = case.fault {
         carried.push_back(f);
     }
@@ -1447,8 +1448,7 @@ fn the_generated_chart_sheets_are_accepted_and_kill_the_stale_cache_mutant() {
         accepted += tally.charts_ok;
         let case2 = case.clone();
         killed += u32::from(std::panic::catch_unwind(std::panic::AssertUnwindSafe(move || {
-            let mut tally = Tally::default();
-            tally.sheet_mutant = Some(crate::journal::sheets::SheetMutant::ChartReadsStaleCache);
+            let mut tally = Tally { sheet_mutant: Some(crate::journal::sheets::SheetMutant::ChartReadsStaleCache), ..Tally::default() };
             drive(&case2, &mut tally, &mut FaultQueue::new()).finish();
         })).is_err());
     }
@@ -1676,11 +1676,11 @@ fn keyed_write_then_chart_sheet(unmasked: bool) -> Pair {
 #[test]
 fn keyed_write_then_chart_sheet_masks_array_and_formula_cache_reads() {
     keyed_write_then_chart_sheet(false).finish_live();
-    // the unmasked (stale-cache) mutant: the chart is judged against `save(prefix)` at the
-    // `AddChart` step (J3e-a), before `finish` would see the difference in P
-    let e = std::panic::catch_unwind(|| keyed_write_then_chart_sheet(true)).err().expect("the stale chart cache is seen at the step");
-    let msg = e.downcast_ref::<String>().cloned().unwrap_or_default();
-    assert!(msg.contains("differs from the plain chart over save(prefix)"), "{msg}");
+    let p = keyed_write_then_chart_sheet(true);
+    let seq = project::project(&p.seq.to_bytes().unwrap());
+    let journal = project::project(&p.j.shadow().to_bytes().unwrap());
+    let difference = first_diff(&seq, &journal).expect("unmasked chart cache must change P");
+    assert!(difference.contains("xl/charts/chart1.xml"), "{difference}");
 }
 
 #[test]
@@ -1912,3 +1912,4 @@ fn writing_an_old_sheet_reference_after_rename_changes_formula_content() {
         pair.finish_live();
     }
 }
+

@@ -565,13 +565,14 @@ impl Journal {
                 if self.is_mutant(SaveMutant::StaleRemovedSheetIds) {
                     self.shadow.removed_sheet_ids = stale;
                 }
+                let first_fid = self.shadow.census.alive().next().map(|(f, _)| f);
                 if self.is_mutant(SaveMutant::StaleCensusPosition)
-                    && let Some(fid) = self.shadow.census.alive().next().map(|(f, _)| f)
+                    && let Some(fid) = first_fid
                 {
                     self.shadow.census.by_pos.insert((0, crate::reference::CellIndex { row: 8, col: 4 }), fid);
                 }
                 if self.is_mutant(SaveMutant::StaleGraphEdge)
-                    && let Some(fid) = self.shadow.census.alive().next().map(|(f, _)| f)
+                    && let Some(fid) = first_fid
                 {
                     let mut g = crate::graph::Graph::build(&self.shadow.env, &self.shadow.census);
                     g.add(fid, crate::formula::precedents::Prec::Cells(vec![crate::formula::precedents::Rect { sheet: 0, r1: 20, c1: 20, r2: 20, c2: 20 }]));
