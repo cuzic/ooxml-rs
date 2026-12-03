@@ -93,10 +93,18 @@ impl ContentTypes {
     }
 
     /// Content type of a part: an override, else the extension default.
-    /// Comparison is ASCII case-insensitive, as OPC requires.
+    /// Overrides match by OPC part-name equivalence in document order.
     pub fn content_type_of(&self, part: &str) -> Option<&str> {
         let part = part.trim_start_matches('/');
-        if let Some((_, t)) = self.overrides.iter().find(|(p, _)| p.eq_ignore_ascii_case(part)) {
+        let normalized = part.contains('%').then(|| normalize_part_name(part));
+        let lookup = normalized.as_deref().unwrap_or(part);
+        if let Some((_, t)) = self.overrides.iter().find(|(p, _)| {
+            if p.contains('%') {
+                normalize_part_name(p).eq_ignore_ascii_case(lookup)
+            } else {
+                p.eq_ignore_ascii_case(lookup)
+            }
+        }) {
             return Some(t);
         }
         let ext = part.rsplit_once('.').map(|(_, e)| e)?;
@@ -323,6 +331,25 @@ pub fn resolve_target(source: Option<&str>, target: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn content_type_overrides_use_opc_equivalence_in_document_order() {
+        let xml = concat!(
+            r#"<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">"#,
+            r#"<Default Extension="xml" ContentType="application/xml"/>"#,
+            r#"<Override PartName="/p/%E6%B3%A8.xml" ContentType="application/first+xml"/>"#,
+            r#"<Override PartName="/p/注.xml" ContentType="application/second+xml"/>"#,
+            r#"<Override PartName="/p/図.xml" ContentType="application/figure+xml"/>"#,
+            r#"<Override PartName="/p/Case.xml" ContentType="application/case+xml"/>"#,
+            "</Types>",
+        );
+        let types = ContentTypes::parse(xml.as_bytes()).unwrap();
+        assert_eq!(types.content_type_of("p/注.xml"), Some("application/first+xml"));
+        assert_eq!(types.content_type_of("/P/%e6%b3%a8.XML"), Some("application/first+xml"));
+        assert_eq!(types.content_type_of("p/%E5%9B%B3.xml"), Some("application/figure+xml"));
+        assert_eq!(types.content_type_of("p/case.XML"), Some("application/case+xml"));
+        assert_eq!(types.content_type_of("p/other.XML"), Some("application/xml"));
+    }
 
     #[test]
     fn names() {
