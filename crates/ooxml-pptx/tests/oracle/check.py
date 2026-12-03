@@ -559,6 +559,8 @@ def check_styles_and_theme(outdir):
     assert accent.find(qn('a:srgbClr')).get('val') == '1C8494'
     font = elements.find(qn('a:fontScheme')).find(qn('a:majorFont'))
     assert font.find(qn('a:latin')).get('typeface') == 'Georgia'
+    assert font.find(qn('a:ea')).get('typeface') == 'Yu Mincho'
+    assert font.find(qn('a:cs')).get('typeface') == 'Arial'
     print('P3e python-pptx: custom table style and master theme read back')
 
 

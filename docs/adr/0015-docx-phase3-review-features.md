@@ -1267,7 +1267,11 @@ Acceptance tests cover byte-local edits and byte-identical refusals.
   get an empty cache and a dirty begin marker for Word to format on update.
   These properties remain W2-safe and require no session opt-in.
 - REF caches the matched bookmark's current text and refuses insertion
-  inside that bookmark with InvalidValue. PAGEREF has a question-mark
+  inside that bookmark with InvalidValue. For a bookmark surrounding ruby
+  annotation text, the cache follows the library's ruby base text view.
+  Annotation markers remain valid boundaries, and a bookmark that starts
+  within an annotation retains its existing cache behavior (#356). The
+  result when Word updates such a REF field is unverified *(u)*. PAGEREF has a question-mark
   cache until pagination. SEQ identifiers have a maximum of 40 Unicode
   characters and begin with a Unicode alphabetic character. Subsequent
   characters may be Unicode alphanumeric characters or underscores, including

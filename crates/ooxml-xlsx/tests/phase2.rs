@@ -959,6 +959,29 @@ fn named_style_respects_apply_flags() {
 }
 
 #[test]
+fn duplicate_named_style_refuses_without_changing_bytes() {
+    let base = styled_book();
+    let styles = STYLED.replace(
+        r#"<cellStyles count="2">"#,
+        r#"<cellStyles count="3"><cellStyle name="Other" xfId="0"/>"#,
+    );
+    let duplicate = styles.replace(r#"name="Other""#, r#"name="Good""#);
+    let input = p1::with_part(&base, "xl/styles.xml", &duplicate);
+    let mut wb = Workbook::from_bytes(input.clone()).unwrap();
+    let err = wb.worksheet().unwrap().cell_mut(0, 0).unwrap().set_named_style("Good").unwrap_err();
+    std::assert_matches!(err, Error::AmbiguousStyleName(name) if name == "Good");
+    assert_eq!(wb.to_bytes().unwrap(), input);
+
+    let control = p1::with_part(&base, "xl/styles.xml", &styles);
+    let mut wb = Workbook::from_bytes(control).unwrap();
+    wb.worksheet().unwrap().cell_mut(0, 0).unwrap().set_named_style("Good").unwrap();
+    let out = wb.to_bytes().unwrap();
+    let xfs = &style_entries(&parse(&part(&out, "xl/styles.xml")))["cellXfs"];
+    assert!(xfs[2].contains(r#"xfId="1""#), "{}", xfs[2]);
+    assert!(sheet_xml(&out).contains(r#"<c r="A1" s="2"><v>1234</v></c>"#));
+}
+
+#[test]
 fn inherit_and_default_font() {
     let mut wb = Workbook::from_bytes(styled_book()).unwrap();
     let f = Format::with_default_font_of(&mut wb).unwrap().set_bold();
