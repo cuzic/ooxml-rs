@@ -416,6 +416,16 @@ moved revision 7's §4.2 `start`, §4.4, §7, §7.1, §7.2 and the Commit-time p
 
 ## Post-acceptance notes
 
+- **Equivalent XF indices and R3 style seeds (#319).** J1g(c) compares the
+  resolved cell XF. Selecting an equivalent index preserves caches in the
+  Journal and preserves the selected index in the saved cell. Differences
+  that cannot be resolved keep the conservative seed. Creating a cell through
+  a style write changes presence, including when the index matches a row
+  default. The carried mark preserves Base presence across epochs. Save,
+  normalized reads and AddChart share this comparison. The ordinary Workbook
+  keeps its per-call policy. The #278 chart allowance applies when the
+  equivalent XF leaves a valid Base point in the Journal's chart cache.
+
 - **R3 clarifications (C3a, PR #175 round 1).** (a) "Nothing is subtracted"
   holds only for writes without a cache: a written cell whose last write
   supplied a cache is stripped when one of its inputs was written later
@@ -708,7 +718,7 @@ moved revision 7's §4.2 `start`, §4.4, §7, §7.1, §7.2 and the Commit-time p
   (`Carry { content_seq, base_formula, style_seq, base_s }`: the seq of the last
   content write while the content differed, whether the Base cell was a formula,
   the seq of the last sensitive-at-append style write while the cell differed, and
-  the Base's `s`, which the net style rule compares against), not a field of
+  the Base's `s` or `None` for a missing Base cell, which the net style rule compares against), not a field of
   `Tracked`: a closed cell has no snapshot. A closed cell that
   differed keeps (or gets) a mark with the seq of its last content write; a restore
   in a later epoch does not clear it; a save clears all. Carried cells are in
@@ -3280,18 +3290,3 @@ Numbers follow the bibliography compiled for this ADR (Evidence, above).
 - [7-2] ExcelJS 4.x README.
 - [7-5] Open XML SDK: "How to: Parse and read a large spreadsheet document".
 - [7-8] Vajna, M. "InteropGrabBag in LibreOffice Writer." FOSDEM 2014.
-
-## Post-acceptance note — equivalent XF indices and R3 style seeds (#319)
-
-The net style comparison in J1g(c) uses the resolved cell XF. Selecting a
-different index for the same resolved style preserves caches in the Journal
-and preserves the selected index in the saved cell. The comparison resolves
-the XF's referenced format records and named style. An unreadable style
-keeps the conservative seed. Creating a cell through a style write still
-changes presence, including when the selected index matches a row default.
-The carried mark preserves the Base presence across epochs.
-
-Save, normalized reads and AddChart use this same style-seed comparison.
-The ordinary Workbook uses its existing per-call invalidation. The #278
-chart allowance applies when the otherwise equivalent Journal cache keeps
-the valid Base point.

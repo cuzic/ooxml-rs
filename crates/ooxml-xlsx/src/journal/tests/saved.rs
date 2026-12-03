@@ -837,3 +837,28 @@ fn style_seeds_use_base_presence_and_resolved_xfs_across_an_epoch() {
         assert!(p.j.calc_inputs().unwrap().style_seeds.is_empty());
     }
 }
+
+#[test]
+fn a_created_style_cell_strips_its_dependents_after_an_unrelated_row_insert() {
+    use super::model::{Axis, StructOp};
+
+    // E1 makes the workbook style-sensitive. The row insert on Other can
+    // invalidate E1 but only the carried style write reaches B1 and C1.
+    let sheet = r#"<sheetData><row r="1"><c r="B1"><f>SUM(A2)</f><v>0</v></c><c r="C1"><f>B1+1</f><v>1</v></c><c r="E1"><f>CELL("color",A2)</f><v>0</v></c></row><row r="2" s="1" customFormat="1"/></sheetData>"#;
+    let base = package(
+        &[("Sheet1", sheet.into()), ("Other", "<sheetData/>".into())],
+        &[],
+        None,
+        &custom_styles(false),
+    );
+    let mut p = Pair::new(&base);
+    p.step(c1("A2", CellCall::StyleIndex(0))).unwrap();
+    p.step_structural(StructOp { sheet: 1, axis: Axis::Row, insert: true, at: 50, count: 1 }).unwrap();
+    let inputs = p.j.calc_inputs().unwrap();
+    for cell in [at("B1"), at("C1")] {
+        assert!(!inputs.structural.iter().any(|&(sheet, at, _)| sheet == 0 && at == cell));
+    }
+    let saved = p.finish_live().journal.unwrap();
+    assert_eq!(cache(&saved, 0, "B1"), None);
+    assert_eq!(cache(&saved, 0, "C1"), None);
+}

@@ -69,6 +69,7 @@ pub(crate) fn tree(node: &RawNode) -> Tree {
 #[derive(Default)]
 pub(super) struct StyleComparison {
     pairs: std::collections::HashMap<(u32, u32), bool>,
+    part: std::cell::OnceCell<Option<String>>,
     uncached: std::cell::OnceCell<Option<ooxml_core::XmlDocument>>,
 }
 
@@ -76,12 +77,16 @@ impl StyleComparison {
     pub(super) fn equivalent(&mut self, wb: &Workbook, a: u32, b: u32) -> bool {
         let key = (a.min(b), a.max(b));
         *self.pairs.entry(key).or_insert_with(|| {
-            let parsed = wb.registries.styles.as_ref()
-                .and_then(|registry| wb.pkg.parsed_part(&registry.part));
-            let doc = parsed.or_else(|| self.uncached.get_or_init(|| {
-                let part = crate::registry::styles::styles_part(wb).ok()??;
-                wb.pkg.parse_part(&part).ok()
-            }).as_ref());
+            let part = self.part.get_or_init(|| {
+                wb.registries.styles.as_ref().map(|r| r.part.clone())
+                    .or_else(|| crate::registry::styles::styles_part(wb).ok().flatten())
+            });
+            let Some(part) = part.as_deref() else {
+                return false;
+            };
+            let doc = wb.pkg.parsed_part(part).or_else(|| {
+                self.uncached.get_or_init(|| wb.pkg.parse_part(part).ok()).as_ref()
+            });
             // Unresolved fields keep the style seed conservatively.
             doc.is_some_and(|doc| {
                 let root = doc.root();
@@ -144,10 +149,13 @@ fn resolve_calc_xf<'a>(root: &'a RawNode, xf: &RawNode, cell: bool) -> Option<Ca
         return None;
     };
     let num = style_id(xf, "numFmtId")?;
-    let number_format = style_section(root, "numFmts")?
-        .and_then(|section| section.elements().filter(|n| style_id(n, "numFmtId") == Some(num)).last())
-        .map(|n| n.attr(QName::new("", "formatCode")).map(CalcNumberFormat::Custom))
-        .unwrap_or(Some(CalcNumberFormat::Builtin(num)))?;
+    let custom = style_section(root, "numFmts")?
+        .and_then(|section| section.elements().filter(|n| style_id(n, "numFmtId") == Some(num)).last());
+    let number_format = match custom {
+        Some(n) => CalcNumberFormat::Custom(n.attr(QName::new("", "formatCode"))?),
+        None if num < 164 => CalcNumberFormat::Builtin(num),
+        None => return None,
+    };
     attrs.remove("numFmtId");
     if cell {
         attrs.remove("xfId");
@@ -491,15 +499,47 @@ mod tests {
         };
         assert_eq!(text, "ab");
     }
-}
 
-#[test]
-fn calc_xfs_resolve_equivalent_styles_with_different_component_indices() {
-    let source = format!(r#"<styleSheet xmlns="{}"><fonts><font><b/></font><font><b/></font><font><i/></font></fonts><cellXfs><xf fontId="0"/><xf fontId="1"/><xf fontId="2"/></cellXfs></styleSheet>"#, crate::SML_NS);
-    let doc = ooxml_core::XmlDocument::parse(source.as_bytes()).unwrap();
-    let root = doc.root();
-    assert!(resolve_cell_xf(root, 0).is_some());
-    assert!(resolve_cell_xf(root, 0) == resolve_cell_xf(root, 1));
-    assert!(resolve_cell_xf(root, 0) != resolve_cell_xf(root, 2));
-    assert!(resolve_cell_xf(root, 3).is_none());
+
+    #[test]
+    fn calc_xfs_resolve_equivalent_styles_with_different_component_indices() {
+        let doc = style_document(r#"<fonts><font><b/></font><font><b/></font><font><i/></font></fonts><cellXfs><xf fontId="0"/><xf fontId="1"/><xf fontId="2"/></cellXfs>"#);
+        let root = doc.root();
+        assert!(resolve_cell_xf(root, 0).is_some());
+        assert!(resolve_cell_xf(root, 0) == resolve_cell_xf(root, 1));
+        assert!(resolve_cell_xf(root, 0) != resolve_cell_xf(root, 2));
+        assert!(resolve_cell_xf(root, 3).is_none());
+    }
+
+    #[test]
+    fn calc_xfs_resolve_number_format_codes_and_named_styles() {
+        let doc = style_document(r#"<numFmts><numFmt numFmtId="164" formatCode="0.0"/><numFmt numFmtId="165" formatCode="0.0"/></numFmts><cellStyleXfs><xf/><xf/></cellStyleXfs><cellXfs><xf numFmtId="164"/><xf numFmtId="165"/><xf numFmtId="165" xfId="1"/></cellXfs><cellStyles><cellStyle xfId="0" name="One"/><cellStyle xfId="1" name="Two"/></cellStyles>"#);
+        let root = doc.root();
+        let first = resolve_cell_xf(root, 0).unwrap();
+        assert!(Some(first) == resolve_cell_xf(root, 1));
+        assert!(resolve_cell_xf(root, 1) != resolve_cell_xf(root, 2));
+    }
+
+    #[test]
+    fn calc_xfs_do_not_equate_unresolved_references() {
+        for xml in [
+            "",
+            r#"<cellXfs><xf fontId="1"/></cellXfs>"#,
+            r#"<cellXfs><xf xfId="1"/></cellXfs>"#,
+            r#"<cellXfs><xf fontId="bad"/></cellXfs>"#,
+            r#"<cellXfs><xf numFmtId="164"/></cellXfs>"#,
+            r#"<cellXfs><xf/><mc:AlternateContent/></cellXfs>"#,
+        ] {
+            let doc = style_document(xml);
+            assert!(resolve_cell_xf(doc.root(), 0).is_none(), "{xml}");
+        }
+    }
+
+    fn style_document(content: &str) -> ooxml_core::XmlDocument {
+        let xml = format!(
+            r#"<styleSheet xmlns="{}" xmlns:mc="{}">{content}</styleSheet>"#,
+            crate::SML_NS, ooxml_core::name::MC_NS,
+        );
+        ooxml_core::XmlDocument::parse(xml.as_bytes()).unwrap()
+    }
 }
