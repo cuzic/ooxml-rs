@@ -329,3 +329,127 @@ fn n13_package_rels_any_case() {
     let again = Package::from_bytes(pkg.to_bytes().unwrap()).unwrap();
     assert_eq!(again.package_relationships().iter().count(), 2);
 }
+
+#[test]
+fn relationship_edits_refuse_incomplete_xml_sources() {
+    let source = "xl/s.xml";
+    let target = "xl/media/a.png";
+    let existing = rels(&[("rId1", IMG, "media/a.png")]);
+    for xml in ["", "<s>", "<s/><t/>", "<s/><t></t>"] {
+        let input = base(&[
+            (source, xml),
+            ("xl/_rels/s.xml.rels", &existing),
+            (target, "PNG"),
+        ]);
+        let mut pkg = Package::from_bytes(input.clone()).unwrap();
+        assert!(pkg.parse_part(source).is_err(), "{xml:?}");
+        assert_matches!(
+            refusal(
+                pkg.add_relationship(Some(source), IMG, Target::Part(target.into()))
+                    .unwrap_err()
+            ),
+            RegistryRefusal::SourceNotScannable { .. },
+            "{xml:?}"
+        );
+        assert!(pkg.to_bytes().unwrap() == input, "{xml:?}");
+        assert_matches!(
+            refusal(
+                pkg.remove_relationship(Some(source), "rId1", &[IMG])
+                    .unwrap_err()
+            ),
+            RegistryRefusal::SourceNotScannable { .. },
+            "{xml:?}"
+        );
+        assert!(pkg.to_bytes().unwrap() == input, "{xml:?}");
+        assert_matches!(
+            refusal(pkg.remove_parts(&[target], &[IMG]).unwrap_err()),
+            RegistryRefusal::Remove(RemoveRefusal::SourceNotScannable { .. }),
+            "{xml:?}"
+        );
+        assert!(pkg.to_bytes().unwrap() == input, "{xml:?}");
+    }
+}
+
+#[test]
+fn relationship_scans_keep_current_xml_and_non_xml_rules() {
+    let source = "xl/s.xml";
+    let target = "xl/media/a.png";
+    let existing = rels(&[("rId1", IMG, "media/a.png")]);
+    let input = base(&[
+        (source, "<s>"),
+        ("xl/_rels/s.xml.rels", &existing),
+        (target, "PNG"),
+    ]);
+    let mut pkg = Package::from_bytes(input).unwrap();
+    let mut plan = RegistryPlan::new(&pkg);
+    plan.stage_part(
+        &pkg,
+        source,
+        br#"<?xml version="1.0"?><!-- before --><s x="rId&#55;"><t/></s><?after x?>"#.to_vec(),
+    )
+    .unwrap();
+    assert_eq!(
+        plan.add_relationship(&pkg, Some(source), IMG, Target::Part(target.into()))
+            .unwrap(),
+        "rId8"
+    );
+    plan.remove_relationship(&pkg, Some(source), "rId1", &[IMG])
+        .unwrap();
+    pkg.apply(plan).unwrap();
+
+    // A valid non-XML part continues to allow an unreferenced relation to
+    // be removed and its opaque bytes to be staged in the same plan.
+    let binary = "xl/media/a.png";
+    let input = base(&[
+        (binary, "original"),
+        (
+            "xl/media/_rels/a.png.rels",
+            &rels(&[("rId1", IMG, "b.png")]),
+        ),
+        ("xl/media/b.png", "PNG"),
+    ]);
+    let mut pkg = Package::from_bytes(input).unwrap();
+    let mut plan = RegistryPlan::new(&pkg);
+    plan.remove_relationship(&pkg, Some(binary), "rId1", &[IMG])
+        .unwrap();
+    plan.stage_part(&pkg, binary, b"replacement".to_vec())
+        .unwrap();
+    pkg.apply(plan).unwrap();
+    assert_eq!(pkg.read_part(binary).unwrap(), b"replacement");
+
+    // The VML media type is not XML-typed by OPC. Its old partial
+    // attribute scan still reserves a dangling, already observed ID.
+    let vml = pkg
+        .add_part(
+            PartNameRequest::Exact("xl/drawings/shape.vml".into()),
+            "application/vnd.openxmlformats-officedocument.vmlDrawing",
+            br#"<v:shape xmlns:v="urn:schemas-microsoft-com:vml" xmlns:o="urn:schemas-microsoft-com:office:office" o:relid="rId5">"#.to_vec(),
+        )
+        .unwrap();
+    assert_eq!(
+        pkg.add_relationship(Some(&vml), IMG, Target::Part(binary.into()))
+            .unwrap(),
+        "rId6"
+    );
+}
+
+#[test]
+fn a_found_reference_refuses_before_malformed_trailing_xml() {
+    let source = "xl/s.xml";
+    let target = "xl/media/a.png";
+    let existing = rels(&[("rId1", IMG, "media/a.png")]);
+    let input = base(&[
+        (source, r#"<s attr="rId1">"#),
+        ("xl/_rels/s.xml.rels", &existing),
+        (target, "PNG"),
+    ]);
+    let mut pkg = Package::from_bytes(input.clone()).unwrap();
+    assert_matches!(
+        refusal(
+            pkg.remove_relationship(Some(source), "rId1", &[IMG])
+                .unwrap_err()
+        ),
+        RegistryRefusal::StillReferenced { .. }
+    );
+    assert!(pkg.to_bytes().unwrap() == input);
+}
