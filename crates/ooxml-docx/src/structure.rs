@@ -1,7 +1,7 @@
 //! Word Phase2, part 1 (ADR-0011): new paragraphs (§9.1), section breaks
 //! (§6) and hyperlinks (§4).
 //!
-//! Every operation runs in ADR-0011 §1's order: checks and the Layer 2 dry
+//! Operations that add relationships follow ADR-0011 §1: the Layer 2 dry
 //! run first (which may call `xml_part_mut`), then the registry plan for new
 //! relationships, then `Package::apply`, then the tree edits, which cannot
 //! fail after the dry run.
@@ -347,7 +347,8 @@ impl Document {
             let doc = self.pkg.parsed_part(&part).expect("story parts are parsed");
             copy.check_insert_under(doc, &parent_path, 1)?;
         }
-        // dry run: the new w:p in the container, at its position
+        // Dry-run the outer paragraph and the depth of its new children.
+        let depth_limit = self.pkg.parse_options().max_depth;
         let xml = self.pkg.xml_part_mut(&part)?;
         let mut c = container_at(xml, kind, &parent_path)?.ok_or(Error::NoSuchParagraph(anchor.index))?;
         let target = item;
@@ -355,6 +356,10 @@ impl Document {
             let pos = if before { target } else { next_slot_sibling(l.node(), target) };
             l.check_insert_at::<P>(pos)?;
         });
+        // Text and explicit style each need two levels below the paragraph.
+        if (!pieces.is_empty() || matches!(spec, ParagraphSpec::Style(_))) && parent_path.len() + 4 > depth_limit {
+            return Err(Error::Core(ooxml_core::Error::TooDeep { limit: depth_limit, position: 0 }));
+        }
         // write
         on_container!(c, mut l => {
             let pos = if before { target } else { next_slot_sibling(l.node(), target) };
@@ -478,7 +483,9 @@ impl Document {
         // dry run: pPr in p (or sectPr in its existing pPr), w:type in S
         let has_ppr = p_node.elements().any(is::<ParagraphProperties>);
         let s_has_type = s_node.elements().any(|e| e.is(SectionType::QNAME));
-        let xml = self.pkg.xml_part_mut(&part)?;
+        // The detached copy and the later half can still refuse after the
+        // slot checks. Keep both edits off the live tree until they succeed.
+        let mut xml = doc.clone();
         {
             let doc_lens = xml.lens_mut::<wml::Document>()?;
             let body = doc_lens.into_child_at::<Body>(body_index).ok_or(Error::NoBody)?;
@@ -493,7 +500,7 @@ impl Document {
             }
         }
         if !s_has_type {
-            let s = sect_lens(xml, &s_path)?;
+            let s = sect_lens(&mut xml, &s_path)?;
             let idx = crate::format::slot_index::<SectionProperties>(s.node(), SectionType::QNAME);
             s.check_insert_at::<SectionType>(idx)?;
         }
@@ -508,7 +515,7 @@ impl Document {
         }
         // the later half: S (its path is unchanged: S comes after p)
         {
-            let mut s = sect_lens(xml, &s_path)?;
+            let mut s = sect_lens(&mut xml, &s_path)?;
             s.get_or_insert::<SectionType>()?.set_attr(w("val"), kind.as_str())?;
             if let Some(mut pg) = s.child_mut::<PageNumberType>() {
                 pg.remove_attr(w("start"))?;
@@ -519,6 +526,9 @@ impl Document {
                 ln.set_attr(w("restart"), "continuous")?;
             }
         }
+        let mut plan = RegistryPlan::new(&self.pkg);
+        plan.stage_part(&self.pkg, &part, xml)?;
+        self.pkg.apply(plan)?;
         self.reindex(StoryIndex::MAIN);
         self.bump(after);
         if let Some(later) = later {

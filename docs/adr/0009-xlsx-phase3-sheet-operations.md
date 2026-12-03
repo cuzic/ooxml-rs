@@ -1091,3 +1091,32 @@ Chart-sheet addition is an exception to §11's missing-block rule. In a
 recognized `docProps/app.xml`, it can create a Charts block immediately after
 the worksheet block, inserting the corresponding titles in the same order.
 An absent app.xml remains absent.
+
+### Post-acceptance note — lexical validation when creating defined names (#374)
+
+The sequential defined-name setters now enforce the length and ASCII character
+rules of §9 on creation and return the specified InvalidName error. Length is
+counted in UTF-16 units, as for sheet names. Non-ASCII whitespace and control
+characters are refused. Other non-ASCII characters retain existing compatibility.
+Stored names can still be edited or removed, including malformed names retained
+from input. Batch edits stage all changes and commit only if every edit succeeds.
+SheetJS XLSX export reports WORKBOOK_EDIT_REFUSED when creation fails this
+validation, for example when an input name contains a space.
+
+The treatment of reference-shaped names and reserved prefixes through these
+setters remains open. Some names allowed in a smaller imported Excel grid are
+references in XLSX. SheetJS and its input conversions also submit existing
+built-in names through the same setter. Those cases require a compatibility
+decision that accounts for ADR-0021.
+
+### Post-acceptance note — print-reference transaction (#397)
+
+Worksheet::set_print_references checks the workbook's edit guards before
+accepting an unchanged list. It uses the same AlternateContent refusal as
+the defined-name setter and stages the workbook part before applying the
+edit. An XML error in any supplied reference leaves every byte unchanged.
+Apply and index rebuild use the structural transaction's poisoning rule.
+
+The setter continues to accept and preserve the input order of a raw
+list for a sheet-local Print_Area or Print_Titles. An empty list clears
+that target.

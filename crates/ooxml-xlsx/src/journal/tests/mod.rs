@@ -22,7 +22,8 @@ mod by_id;
 mod bisim;
 pub(crate) mod structural;
 mod view;
-mod truncate;
+pub(super) mod truncate;
+mod fast;
 mod allowed;
 mod history;
 pub(crate) mod splice;
@@ -360,7 +361,7 @@ fn barrier_cells(
 
 /// The structural records of the log: the calcChain and `fullCalcOnLoad`
 /// conditions, and the strips as test ids.
-fn log_test_id(j: &Journal, sheet: super::ids::SheetId, row: RowId, col: ColId) -> Cell {
+fn log_test_id(j: &Journal, model: &Model, sheet: super::ids::SheetId, row: RowId, col: ColId) -> Cell {
     let line_row = match row {
         RowId::Base(r) => r - 1,
         RowId::New(n) => model::new_line_id(n),
@@ -369,12 +370,15 @@ fn log_test_id(j: &Journal, sheet: super::ids::SheetId, row: RowId, col: ColId) 
         ColId::Base(c) => c - 1,
         ColId::New(n) => model::new_line_id(n),
     };
-    (j.sheet_index_of(sheet).expect("a sheet"), CellIndex { row: line_row, col: line_col })
+    (
+        model.sheet_id(j.sheet_index_of(sheet).expect("a sheet")),
+        CellIndex { row: line_row, col: line_col },
+    )
 }
 
-fn log_calc_flags(j: &Journal) -> (bool, bool, Vec<Cell>) {
+fn log_calc_flags(j: &Journal, model: &Model) -> (bool, bool, Vec<Cell>) {
     use crate::journal::op::SpliceStep;
-    let test_id = |sheet, row, col| log_test_id(j, sheet, row, col);
+    let test_id = |sheet, row, col| log_test_id(j, model, sheet, row, col);
     let (mut chain, mut full, mut strips) = (false, false, Vec::new());
     let mut add = |rc: bool, nf: bool, s: Vec<Cell>| {
         chain |= rc;
@@ -406,23 +410,12 @@ fn log_calc_flags(j: &Journal) -> (bool, bool, Vec<Cell>) {
 /// The Journal side's record, from its log and changed set. J0's vectors are
 /// identity, so a cell's id is its Base position.
 pub(crate) fn journal_record(j: &Journal) -> SideRecord {
+    journal_record_in(j, &Model::identity())
+}
+
+fn journal_record_in(j: &Journal, model: &Model) -> SideRecord {
     let mut rec = SideRecord::new(Who::Journal);
-    // a Journal line id is a test id: `Base(r)` is the Base's row `r - 1`
-    // (0-based), `New(n)` is `FRESH + n` (J2b reconciles it with the model's)
-    let key = |sheet, row, col| {
-        let line_row = match row {
-            RowId::Base(r) => r - 1,
-            RowId::New(n) => model::new_line_id(n),
-        };
-        let line_col = match col {
-            ColId::Base(c) => c - 1,
-            ColId::New(n) => model::new_line_id(n),
-        };
-        (
-            j.sheet_index_of(sheet).expect("a sheet"),
-            CellIndex { row: line_row, col: line_col },
-        )
-    };
+    let key = |sheet, row, col| log_test_id(j, model, sheet, row, col);
     for l in j.log() {
         match &l.op {
             Op::Cell { sheet, row, col, call } => {
@@ -541,10 +534,10 @@ impl Pair {
                     );
                 }
                 for (sheet, at) in targets.iter().map(|t| t.0) {
-                    let idx = |wb: &mut Workbook| {
+                    let idx = |wb: &mut Workbook, sheet| {
                         wb.worksheet_by_index(sheet).ok().and_then(|w| w.effective_cell_style_index(at.row, at.col).ok()).flatten()
                     };
-                    if idx(&mut self.seq) == idx(&mut self.base_wb) {
+                    if idx(&mut self.seq, sheet) == idx(&mut self.base_wb, self.model.sheet_id(sheet)) {
                         self.net_style.remove(&self.model.id_of((sheet, at)));
                     }
                 }
@@ -572,16 +565,25 @@ impl Pair {
         let doc_before = sheet_op.then(|| Doc::of_model(&self.seq.to_bytes().unwrap(), &self.model));
         let _ = self.seq.take_structural_calc();
         let rs = self.apply_seq_recorded(&input);
-        if sheet_op
-            && rs.is_ok()
-            && let Some(calc) = self.seq.take_structural_calc()
-        {
-            // a sheet op's record (J2e): strips by id, in the coordinates before the op
-            // (the generator only appends and deletes appended sheets, so the sheet
-            // indices of the model's sheets stay)
-            let strips = calc.strips.iter().map(|&c| self.model.id_of(c)).collect();
-            let after = Doc::of_model(&self.seq.to_bytes().unwrap(), &self.model);
-            self.seq_rec.note_structural(doc_before.as_ref().unwrap(), &after, strips, calc.removes_calc_chain, calc.needs_full_calc);
+        if sheet_op && rs.is_ok() {
+            let calc = self.seq.take_structural_calc();
+            // A sheet op lists strips in the coordinates before the op.
+            let strips = calc
+                .iter()
+                .flat_map(|c| &c.strips)
+                .map(|&c| self.model.id_of(c))
+                .collect();
+            self.model.apply_sheet(&input);
+            if let Some(calc) = calc {
+                let after = Doc::of_model(&self.seq.to_bytes().unwrap(), &self.model);
+                self.seq_rec.note_structural(
+                    doc_before.as_ref().unwrap(),
+                    &after,
+                    strips,
+                    calc.removes_calc_chain,
+                    calc.needs_full_calc,
+                );
+            }
         }
         let rj = self.j.append(Api::Native, input.clone());
         if sheet_op && rs.is_ok() {
@@ -589,7 +591,7 @@ impl Pair {
         }
         self.applied.push(input.clone());
         match (&rs, &rj) {
-            // a no-op sheet call (a rename to the same name) leaves no trace (J2c)
+            // A same-name rename or same-position move leaves no trace (J2c).
             (Ok(()), Ok(_)) if sheet_op && self.j.log().len() == log_len => {}
             (Ok(()), Ok(_)) => self.check_accepted(&input, &before),
             (Err(es), Err(JournalError::Op(ej))) => {
@@ -661,7 +663,7 @@ impl Pair {
     /// own `StructuralCalc` (C3c's `take_structural_calc()`); until then they
     /// are the sequential side's, which the ADR's conditions make equal.
     pub(crate) fn journal_side_record(&self, j: &Journal) -> SideRecord {
-        let mut rec = journal_record(j);
+        let mut rec = journal_record_in(j, &self.model);
         // Style seeds are net (§4.4, §7.1 R3; J1g): a sensitive style call's
         // target counts only while its style differs from the Base's; a
         // write R2 reverted is not a seed, so the Journal may keep the
@@ -680,7 +682,7 @@ impl Pair {
         // pass, falls back to the sequential side's)
         let logged_ops = j.log().iter().any(|l| matches!(l.op, Op::Structural { .. } | Op::Splice { .. } | Op::Sheet { .. }));
         let (chain, full) = if logged_ops {
-            let (chain, full, strips) = log_calc_flags(j);
+            let (chain, full, strips) = log_calc_flags(j, &self.model);
             assert_eq!(chain, self.seq_rec.structural_calc_chain, "the logged calcChain flag");
             assert_eq!(full, self.seq_rec.structural_full_calc, "the logged fullCalcOnLoad flag");
             // every cell the sequential op stripped is in a logged record (the
@@ -703,7 +705,7 @@ impl Pair {
             .iter()
             .filter(|(_, c)| c.content_seq.is_some())
             .filter(|(k, _)| j.cell_index(k).is_some())
-            .map(|(k, _)| log_test_id(j, k.sheet, k.row, k.col))
+            .map(|(k, _)| log_test_id(j, &self.model, k.sheet, k.row, k.col))
             .collect();
         (rec.probe_strips, rec.probe_refused) = self.probe();
         if !rec.probe_refused {

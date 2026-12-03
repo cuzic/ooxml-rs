@@ -15,9 +15,15 @@
 //! id counter never does (§5.1: a handle that named a cut op's id must not
 //! name a later one).
 
-use super::{Journal, JournalError};
+use std::collections::{BTreeMap, BTreeSet};
 
-/// Hand mutants of `truncate` (`tests/truncate.rs`).
+use super::op::Key;
+use super::replay::Mark;
+use super::{CellKey, Journal, JournalError};
+use crate::error::Error;
+use crate::snapshot::RestoreStyle;
+
+/// Hand mutants of `truncate` (`tests/truncate.rs`, `tests/fast.rs`).
 #[cfg(test)]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum TruncMutant {
@@ -30,6 +36,63 @@ pub(crate) enum TruncMutant {
     KeepsEndsAboveT,
     /// The id counter gives back the ids of the cut ops.
     RollsBackIdCounter,
+    /// `truncate_fast` leaves the cut ops' keys in the key index.
+    FastKeepsKeys,
+    /// `truncate_fast` leaves the ends the cut ops made.
+    FastKeepsEnds,
+    /// `truncate_fast` does not put one cut cell back (its node, census
+    /// entry and row index entry stay as the cut op left them).
+    FastSkipsOneRestore,
+    /// `truncate_fast` does not re-apply the kept ops after the restore.
+    FastSkipsReapply,
+    /// `truncate_fast` keeps the tracked entry of a cell only a cut op touched.
+    FastKeepsTracked,
+    /// `truncate_fast` does not bump the generation.
+    FastNoGenerationBump,
+    /// `truncate_fast` takes a cut op that is not eligible for the fast path.
+    FastTakesIneligible,
+    /// `truncate_fast` restores the oldest snapshot first (PR #302 M1).
+    FastRestoresOldestFirst,
+    /// The growth mark of a call is never recorded (owner decision 2026-12-03).
+    FastNoGrowthMark,
+    /// A kept call reports style table growth during fast reapplication.
+    ForceKeptStyleGrowth,
+    /// A failure inside `truncate_fast` is returned, not replayed.
+    FastNoFallback,
+}
+
+/// The steps of `truncate_fast` a fault can be injected into
+/// (`tests/fast.rs`).
+#[cfg(all(test, feature = "fault-injection"))]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum FastStep {
+    Restore = 0,
+    Reapply = 1,
+    Keys = 2,
+    Finish = 3,
+}
+
+/// How `truncate` went, for the coverage tests.
+#[cfg(test)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) struct FastStats {
+    /// Taken the fast path.
+    pub(crate) fast: u32,
+    /// Had to replay: a cut op or a re-applied op is not eligible.
+    pub(crate) ineligible: u32,
+    /// The fast path failed inside and replayed.
+    pub(crate) fell_back: u32,
+}
+
+/// What the fast path will do, read before anything changes.
+struct FastPlan {
+    /// The cells a cut op touched, and whether only a cut op touched them
+    /// (their tracked entry goes).
+    cells: Vec<(CellKey, bool)>,
+    /// The kept ops to apply again, in `seq` order.
+    reapply: Vec<u64>,
+    /// The keys the cut ops wrote.
+    cut_keys: Vec<Key>,
 }
 
 impl Journal {
@@ -53,13 +116,15 @@ impl Journal {
     }
 
     /// Cuts the log to the ops with `seq' <= seq`, ends no echo with a cut op,
-    /// and replays. Refusals (`TruncateBeforeCommit`, `Broken { at }`,
-    /// `TruncatePastEnd`, `TruncateInsideCall`) change nothing. `Err(Internal)`
-    /// means the replay failed: the Journal is broken, at the commit mark.
+    /// and puts the shadow back: by `truncate_fast` (§10.3) when every cut op
+    /// is one a cell restore undoes, else (or if that fails inside) by replay.
+    /// Refusals (`TruncateBeforeCommit`, `Broken { at }`, `TruncatePastEnd`,
+    /// `TruncateInsideCall`) change nothing. `Err(Internal)` means the replay
+    /// failed: the Journal is broken, at the commit mark.
     ///
     /// A Journal that is broken accepts only `seq <= at`; since `at` is the
     /// commit mark and nothing below it is accepted, that is `seq == at`: the
-    /// log is emptied and the shadow is rebuilt from the Base.
+    /// log is emptied and the shadow is rebuilt from the Base (never fast).
     pub(crate) fn truncate(&mut self, seq: u64) -> Result<(), JournalError> {
         // a call that panicked left its mark: undo it first, so that
         // `next_seq` is the one of the last accepted op
@@ -69,6 +134,11 @@ impl Journal {
         self.check_truncate(seq)?;
         if seq == self.current_seq() && !self.broken {
             return Ok(());
+        }
+        let plan = self.fast_plan(seq);
+        #[cfg(test)]
+        if plan.is_none() && !self.broken && !self.fast_off {
+            self.fast_stats.ineligible += 1;
         }
         #[cfg(test)]
         let ends_above: Vec<_> = self
@@ -86,21 +156,243 @@ impl Journal {
         self.echo_ends.retain(|_, by| *by <= seq);
         self.next_seq = seq + 1;
         self.stale = None;
-        self.generation += 1;
+        #[cfg(test)]
+        let skip_bump = plan.is_some() && self.trunc_mutant == Some(TruncMutant::FastNoGenerationBump);
+        #[cfg(not(test))]
+        let skip_bump = false;
+        if !skip_bump {
+            self.generation += 1;
+        }
         // a replay clears `broken` only if it returns `Ok`
         self.broken = false;
         #[cfg(test)]
         if id_back {
             self.ids.give_back(1);
         }
-        let r = self.rebuild();
+        let mut done = false;
+        if let Some(plan) = plan {
+            // a panic leaves this mark: the next call replays (§3.3)
+            self.stale = Some(Mark { log_len: self.log.len(), next_seq: seq + 1 });
+            let r = self.fast_exec(&plan, seq);
+            self.quiet_keys = false;
+            self.stale = None;
+            match r {
+                Ok(()) => {
+                    done = true;
+                    #[cfg(test)]
+                    {
+                        self.fast_stats.fast += 1;
+                    }
+                }
+                Err(source) => {
+                    #[cfg(test)]
+                    {
+                        self.fast_stats.fell_back += 1;
+                        if self.trunc_mutant == Some(TruncMutant::FastNoFallback) {
+                            self.broken = true;
+                            return Err(JournalError::Internal { seq, source });
+                        }
+                    }
+                    // never break the Journal for a fast path that failed:
+                    // replay is the truncation (§10.3), the fast path only a
+                    // shortcut to it
+                    let _ = source;
+                }
+            }
+        }
+        let r = if done { Ok(()) } else { self.rebuild() };
         #[cfg(test)]
         {
-            if self.trunc_mutant == Some(TruncMutant::KeepsEndsAboveT) {
+            if self.trunc_mutant == Some(TruncMutant::KeepsEndsAboveT)
+                || (self.trunc_mutant == Some(TruncMutant::FastKeepsEnds) && done)
+            {
                 self.echo_ends.extend(ends_above);
             }
         }
         r
+    }
+
+    /// What `truncate_fast` would do for a cut at `t`, or `None` when the cut
+    /// must replay (§10.3): a cut op that is not eligible (structural, sheet,
+    /// splice, barrier, row or column property, several cells, a shared-group
+    /// or array cell, staged work: judged at append), a cut cell without a
+    /// snapshot record, or a kept op to apply again that is not eligible.
+    /// Reads only.
+    fn fast_plan(&self, t: u64) -> Option<FastPlan> {
+        #[cfg(test)]
+        if self.fast_off {
+            return None;
+        }
+        if self.broken || self.stale.is_some() {
+            return None;
+        }
+        #[cfg(test)]
+        let takes_all = self.trunc_mutant == Some(TruncMutant::FastTakesIneligible);
+        #[cfg(not(test))]
+        let takes_all = false;
+        let first_cut = self.log.partition_point(|o| o.seq <= t);
+        let cut = &self.log[first_cut..];
+        if cut.iter().any(|o| !o.fast.eligible && !takes_all) {
+            return None;
+        }
+        // a cut call that appended to a style table replays (owner decision
+        // 2026-12-03): the restore would leave the item
+        if cut.iter().any(|o| o.fast.grew_styles) {
+            return None;
+        }
+        let touched: BTreeSet<CellKey> = cut.iter().flat_map(|o| o.fast.cells.iter().copied()).collect();
+        // from which seq a kept op of the cell is applied again
+        let mut from: BTreeMap<CellKey, u64> = BTreeMap::new();
+        let mut cells = Vec::with_capacity(touched.len());
+        for k in touched {
+            // a cell without a snapshot record in this epoch replays
+            let tr = self.tracked.get(&k)?;
+            let only_cut = tr.since > t;
+            if !only_cut {
+                from.insert(k, tr.since);
+            }
+            cells.push((k, only_cut));
+        }
+        let mut reapply = Vec::new();
+        if let Some(&lo) = from.values().min() {
+            let i = self.log.partition_point(|o| o.seq < lo);
+            for o in &self.log[i..first_cut] {
+                if o.fast.cells.iter().any(|c| from.get(c).is_some_and(|&s| o.seq >= s)) {
+                    if !o.fast.eligible && !takes_all {
+                        return None;
+                    }
+                    reapply.push(o.seq);
+                }
+            }
+        }
+        let cut_keys = cut.iter().flat_map(|o| self.keys_of(&o.op)).collect();
+        Some(FastPlan { cells, reapply, cut_keys })
+    }
+
+    /// `truncate_fast`: restore each cell a cut op touched to its snapshot,
+    /// apply the kept ops of those cells again from the one that took the
+    /// snapshot, and take the cut ops' keys out of the index. The log, the
+    /// ends and the counters are already cut. `Err` leaves a state the caller
+    /// replaces by replay.
+    fn fast_exec(&mut self, plan: &FastPlan, t: u64) -> Result<(), Error> {
+        self.fast_fault_point(0)?;
+        #[cfg(test)]
+        let mut skip_one = self.trunc_mutant == Some(TruncMutant::FastSkipsOneRestore);
+        // newest snapshot first: a snapshot sees the ancestors the writes
+        // before it left dirty or created, so restoring the older ones last
+        // lets an ancestor go clean and a session row go away (PR #302 M1, M2)
+        let mut order: Vec<(CellKey, bool)> = plan.cells.clone();
+        #[cfg(test)]
+        let oldest_first = self.trunc_mutant == Some(TruncMutant::FastRestoresOldestFirst);
+        #[cfg(not(test))]
+        let oldest_first = false;
+        order.sort_by_key(|(k, _)| self.tracked.get(k).map_or(0, |t| t.since));
+        if !oldest_first {
+            order.reverse();
+        }
+        for &(k, only_cut) in &order {
+            let (sheet, at) = self
+                .cell_index(&k)
+                .ok_or_else(|| Error::Malformed("a cut op's cell has no position".into()))?;
+            let Some(tr) = self.tracked.get_mut(&k) else {
+                return Err(Error::Malformed("a cut op's cell lost its snapshot".into()));
+            };
+            #[cfg(test)]
+            let skip = std::mem::take(&mut skip_one);
+            #[cfg(not(test))]
+            let skip = false;
+            if !skip {
+                self.shadow.restore_cell(sheet, at, &tr.snap, RestoreStyle::Snapshot)?;
+            }
+            #[cfg(test)]
+            let keep = only_cut && self.trunc_mutant == Some(TruncMutant::FastKeepsTracked);
+            #[cfg(not(test))]
+            let keep = false;
+            if only_cut && !keep {
+                self.tracked.remove(&k);
+            } else {
+                // as when the snapshot was taken
+                tr.differs = false;
+                tr.content_seq = None;
+                tr.style_seqs.clear();
+            }
+        }
+        self.fast_fault_point(1)?;
+        #[cfg(test)]
+        let reapply: &[u64] = if self.trunc_mutant == Some(TruncMutant::FastSkipsReapply) { &[] } else { &plan.reapply };
+        #[cfg(not(test))]
+        let reapply: &[u64] = &plan.reapply;
+        // the kept ops' keys are in the index already
+        self.quiet_keys = true;
+        let mut grew_styles = false;
+        for &q in reapply {
+            let i = self
+                .log
+                .binary_search_by_key(&q, |o| o.seq)
+                .map_err(|_| Error::Malformed("a kept op is not in the log".into()))?;
+            let logged = self.log[i].clone();
+            let as_error = |e: JournalError| match e {
+                JournalError::Op(e) | JournalError::Internal { source: e, .. } => e,
+                other => Error::Malformed(format!("truncate_fast: {other:?}")),
+            };
+            let input = self.input_of(&logged.op).map_err(as_error)?;
+            let acc = self.accept(&input, q, None).map_err(as_error)?;
+            grew_styles |= acc.fast.grew_styles;
+            if acc.applied != logged.applied {
+                return Err(Error::Malformed("a kept op decides differently on its restored cell".into()));
+            }
+            // the sensitivity the call found when it was appended
+            self.r2(&input, &acc.targets, acc.snapshot_failed, q, logged.fast.style_sensitive)
+                .map_err(as_error)?;
+        }
+        self.quiet_keys = false;
+        // a kept op that grows a style table when applied again would leave an
+        // item a replay does not: replay instead
+        if grew_styles {
+            return Err(Error::Malformed("a kept op grew a style table when applied again".into()));
+        }
+        self.fast_fault_point(2)?;
+        #[cfg(test)]
+        let keep_keys = self.trunc_mutant == Some(TruncMutant::FastKeepsKeys);
+        #[cfg(not(test))]
+        let keep_keys = false;
+        if !keep_keys {
+            for key in &plan.cut_keys {
+                let empty = self.keys.get_mut(key).is_some_and(|list| {
+                    while list.last().is_some_and(|&s| s > t) {
+                        list.pop();
+                    }
+                    list.is_empty()
+                });
+                if empty {
+                    self.keys.remove(key);
+                }
+            }
+        }
+        self.fast_fault_point(3)?;
+        self.shadow.check_poisoned()?;
+        Ok(())
+    }
+
+    /// A fault injected into step `n` of `fast_exec` (tests): an `Err`, or a
+    /// panic.
+    #[cfg(test)]
+    fn fast_fault_point(&mut self, n: u8) -> Result<(), Error> {
+        #[cfg(feature = "fault-injection")]
+        if let Some((step, panic)) = self.fast_fault
+            && step as u8 == n
+        {
+            self.fast_fault = None;
+            assert!(!panic, "injected panic in {step:?}");
+            return Err(Error::Malformed(format!("injected failure in {step:?}")));
+        }
+        let _ = n;
+        Ok(())
+    }
+
+    #[cfg(not(test))]
+    fn fast_fault_point(&mut self, _n: u8) -> Result<(), Error> {
+        Ok(())
     }
 
     fn check_truncate(&self, seq: u64) -> Result<(), JournalError> {

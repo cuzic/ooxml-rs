@@ -245,6 +245,7 @@ impl Journal {
         self.carried.clear();
         self.dead_fx_changed = false;
         self.in_splice = false;
+        self.quiet_keys = false;
         self.tracked.clear();
         self.seed_keys(true);
         #[cfg(all(test, feature = "fault-injection"))]

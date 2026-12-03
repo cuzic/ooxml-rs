@@ -7,6 +7,7 @@ use ooxml_core::{Content, LensMut, RawItem, SimpleType};
 
 const MC: &str = "http://schemas.openxmlformats.org/markup-compatibility/2006";
 const DRAWING_NS: &str = "http://schemas.openxmlformats.org/drawingml/2006/spreadsheetDrawing";
+const CHART_DRAWING_NS: &str = "http://schemas.openxmlformats.org/drawingml/2006/chartDrawing";
 const DRAWING_ROOT: QName = QName::new(DRAWING_NS, "wsDr");
 const CT_DRAWING: &str = "application/vnd.openxmlformats-officedocument.drawing+xml";
 const REL_DRAWING: &str =
@@ -112,6 +113,8 @@ elements! {
     TableFormula: crate::SML_NS, "calculatedColumnFormula";
     TotalsFormula: crate::SML_NS, "totalsRowFormula";
     PivotWorksheetSource: crate::SML_NS, "worksheetSource";
+    DrawingShape: DRAWING_NS, "sp";
+    ChartDrawingShape: CHART_DRAWING_NS, "sp";
     DrawingCol: DRAWING_NS, "col";
     DrawingColOffset: DRAWING_NS, "colOff";
     DrawingRow: DRAWING_NS, "row";
@@ -188,6 +191,26 @@ struct Site<'a> {
     area: Option<&'a str>,
     filter: Option<CellRange>,
     breaks: Option<Axis>,
+    in_alternate_content: bool,
+}
+
+/// This bounded L46 rewrite keeps the existing text link's single-cell form.
+fn surviving_absolute_text_link(before: &str, after: &str) -> bool {
+    let Ok(tokens) = lex(before) else {
+        return false;
+    };
+    let [token] = tokens.as_slice() else {
+        return false;
+    };
+    token.start == 0
+        && token.end == before.len()
+        && !after.ends_with("#REF!")
+        && matches!(
+            &token.kind,
+            TokKind::Ref(reference)
+                if matches!(reference.prefix, Prefix::Sheet(_))
+                    && matches!(reference.area, Area::Cell { row, col } if row.abs && col.abs)
+        )
 }
 
 impl Planner<'_, '_> {
@@ -293,6 +316,7 @@ impl Planner<'_, '_> {
             return Ok(false);
         }
         names.push((ns.into(), local.into()));
+        site.in_alternate_content |= ns == MC && local == "AlternateContent";
         if local == "worksheetSource" {
             self.pivot_source(node, path, names)?;
         }
@@ -559,7 +583,12 @@ impl Planner<'_, '_> {
             if after == before {
                 return Ok(Rewrite::Keep);
             }
-            if matches!(row.id, 30 | 42 | 46 | 48 | 55 | 56 | 70) {
+            if matches!(row.id, 30 | 42 | 48 | 55 | 56 | 70) {
+                return Err(self.blocked(local));
+            }
+            if row.id == 46
+                && (site.in_alternate_content || !surviving_absolute_text_link(before, &after))
+            {
                 return Err(self.blocked(local));
             }
             if row.id == 21 && after.contains("#REF!") && !before.contains("#REF!") {
@@ -973,6 +1002,7 @@ pub(super) fn objects(
         &mut wb.pkg,
         part,
         ctx.band.axis,
+        matches!(ctx.band.shift, Shift::Insert { .. }),
         |index, what| ctx.band.after(index, what),
     )?
     .into_iter()

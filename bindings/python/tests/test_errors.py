@@ -87,6 +87,7 @@ def test_kinds_are_stable_strings():
         ("docx", "MergedContinuation", R.RefusedError),
         ("docx", "CellNotSimple", R.RefusedError),
         ("xlsx", "ImageSize", R.InvalidInputError),
+        ("xlsx", "InvalidName", R.InvalidInputError),
         ("xlsx", "NameInUse", R.InvalidInputError),
         ("pptx", "NotSmartArt", R.InvalidInputError),
         # Ambiguous file state blocks the operation (round 2 m3).

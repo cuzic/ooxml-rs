@@ -31,6 +31,16 @@ use crate::workbook::Workbook;
 
 const REL_STYLES: &str = "http://schemas.openxmlformats.org/officeDocument/2006/relationships/styles";
 
+#[cfg(test)]
+thread_local! {
+    static ACTIVATIONS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
+#[cfg(test)]
+pub(crate) fn activation_count() -> usize {
+    ACTIVATIONS.get()
+}
+
 /// The tables a registry can grow.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub(crate) enum Which {
@@ -135,6 +145,21 @@ pub(crate) struct Styles {
     /// Largest existing reference into each table (cell/row `s`, column
     /// `style`, `xf` ids).
     max_ref: HashMap<Which, u32>,
+}
+
+impl Styles {
+    /// How many entries each style table holds now (and the custom codes a
+    /// `dxf` took): two marks differ exactly when a write appended to any of
+    /// them. `truncate_fast` replays a cut that grew a table (PR #302 round 1,
+    /// owner decision 2026-12-03).
+    pub(crate) fn growth_mark(&self) -> [u32; 7] {
+        let n = |w: Which| self.tables.get(&w).map_or(0, |t| t.count);
+        #[cfg(test)]
+        if crate::mutant_hooks::on(crate::mutant_hooks::Hook::OnlyCellXfsMark) {
+            return [0, 0, 0, 0, n(Which::CellXfs), 0, 0];
+        }
+        [n(Which::NumFmts), n(Which::Fonts), n(Which::Fills), n(Which::Borders), n(Which::CellXfs), n(Which::Dxfs), self.dxf_codes.len() as u32]
+    }
 }
 
 /// What a style plan produces.
@@ -433,6 +458,8 @@ impl Styles {
     /// part; [`Error::UnsupportedStylesPart`] when its root is not a
     /// SpreadsheetML `styleSheet`.
     pub(crate) fn activate(wb: &mut Workbook) -> Result<Styles> {
+        #[cfg(test)]
+        ACTIVATIONS.set(ACTIVATIONS.get() + 1);
         let part = styles_part(wb)?.ok_or(Error::NoStylesPart)?;
         let ids = scan_ids(wb, &part)?;
         let max_id = ids.numfmt;
@@ -499,18 +526,41 @@ impl Styles {
         Arc::make_mut(&mut st.tables.get_mut(&Which::Fills).expect("read").reuse).retain(|k, i| *i >= 2 || (*i == 0 && *k == none_key) || (*i == 1 && *k == gray_key));
         // number formats
         if let Some(n) = table_node(root, "numFmts") {
+            let use_smallest = !st.table(Which::NumFmts).has_ac;
+            let mut exact_by_id = HashMap::new();
             for e in n.elements().filter(|e| e.is(sml::NumberingFormat::QNAME)) {
-                let (Some(id), Some(code)) = (e.attr(QName::new("", "numFmtId")).and_then(|v| v.trim().parse::<u32>().ok()), e.attr(QName::new("", "formatCode"))) else {
+                let Some(id) = e.attr(QName::new("", "numFmtId")).and_then(|v| v.trim().parse::<u32>().ok()) else {
                     continue;
                 };
+                let code = e.attr(QName::new("", "formatCode"));
+                let exact = code.filter(|_| e.attrs().len() == 2 && e.elements().next().is_none());
+                if use_smallest && id >= 164 {
+                    // An incomplete, non-exact or conflicting record disqualifies the ID.
+                    exact_by_id.entry(id).and_modify(|prior| {
+                        if *prior != exact {
+                            *prior = None;
+                        }
+                    }).or_insert(exact);
+                }
+                let Some(code) = code else { continue };
                 Arc::make_mut(&mut st.codes).insert(id, code.to_owned());
                 if id < 164 {
                     Arc::make_mut(&mut st.redefined).insert(id);
                 } else {
                     st.custom_count += 1;
-                    if e.attrs().len() == 2 && e.elements().next().is_none() {
+                    if exact.is_some() {
                         Arc::make_mut(&mut st.custom_codes).entry(code.to_owned()).or_insert(id);
                     }
+                }
+            }
+            // Keep the first-entry policy when the current choice is ambiguous.
+            let choices = Arc::make_mut(&mut st.custom_codes);
+            for (&id, &code) in &exact_by_id {
+                if let Some(code) = code
+                    && let Some(choice) = choices.get_mut(code)
+                    && exact_by_id.get(choice).copied().flatten() == Some(code)
+                {
+                    *choice = (*choice).min(id);
                 }
             }
         }
@@ -587,7 +637,7 @@ impl Styles {
     /// The number format code of a `cellXfs` index (built-in table, or
     /// the file's `numFmts`), and whether it is a date.
     pub(crate) fn num_format_of(&self, s: u32) -> (Option<u32>, Option<String>) {
-        let id = self.xfs.get(s as usize).cloned().flatten().and_then(|x| x.get("numFmtId").and_then(|v| v.parse::<u32>().ok()));
+        let id = self.xfs.get(s as usize).cloned().flatten().and_then(|x| x.get("numFmtId").and_then(|v| v.trim().parse::<u32>().ok()));
         let code = id.and_then(|i| self.codes.get(&i).cloned().or_else(|| BUILTIN.iter().find(|(b, _)| u32::from(*b) == i).map(|(_, c)| (*c).to_owned())));
         (id, code)
     }

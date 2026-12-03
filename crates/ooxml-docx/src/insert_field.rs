@@ -10,7 +10,7 @@ use ooxml_schema::wml::{FieldChar, FieldCode, NS_W, Paragraph, Run, RunPropertie
 use crate::controls::date;
 use crate::document::write_pieces;
 use crate::fields::{FieldScan, QUOTES, normalize_name};
-use crate::names::{bookmark_key, w};
+use crate::names::{RUBY, bookmark_key, w};
 use crate::text::{map_text, run_child_text};
 use crate::{Document, Error, Operation, Result, RunContext, RunPosition};
 
@@ -347,11 +347,11 @@ impl Document {
     ) -> Result<String> {
         let key = bookmark_key(name);
         for story in self.stories() {
-            let mut nodes = vec![Some(story.raw())];
+            let mut nodes = vec![(Some(story.raw()), false)];
             let mut id = None;
             let mut contains_insertion = false;
             let mut text = String::new();
-            while let Some(node) = nodes.pop() {
+            while let Some((node, in_excluded_annotation)) = nodes.pop() {
                 let Some(node) = node else {
                     contains_insertion = id.is_some();
                     continue;
@@ -369,10 +369,12 @@ impl Document {
                         }
                         return Ok(text);
                     }
-                    if node.is(w("p")) {
-                        text.push('\n');
-                    } else if !node.is(w("delText")) {
-                        text.push_str(&run_child_text(node));
+                    if !in_excluded_annotation {
+                        if node.is(w("p")) {
+                            text.push('\n');
+                        } else if !node.is(w("delText")) {
+                            text.push_str(&run_child_text(node));
+                        }
                     }
                 } else if node.is(w("bookmarkStart"))
                     && node
@@ -385,24 +387,25 @@ impl Document {
                 let boundary = insertion.filter(|(paragraph, _)| std::ptr::eq(node, *paragraph));
                 let (before, after) =
                     children.split_at(boundary.map_or(children.len(), |(_, i)| i));
-                nodes.extend(
-                    after
-                        .iter()
-                        .rev()
-                        .filter_map(|item| item.as_element())
-                        .map(Some),
-                );
-                if boundary.is_some() {
-                    // Visit the insertion boundary between its adjacent children.
-                    nodes.push(None);
+                // A surrounding bookmark follows the ruby base text view.
+                // Keep visiting annotation markers, including an end marker.
+                let exclude_annotation = id.is_some() && node.is(RUBY);
+                for (children, push_boundary) in [(after, boundary.is_some()), (before, false)] {
+                    nodes.extend(
+                        children
+                            .iter()
+                            .rev()
+                            .filter_map(|item| item.as_element())
+                            .map(|child| {
+                                let excluded = in_excluded_annotation
+                                    || (exclude_annotation && child.is(w("rt")));
+                                (Some(child), excluded)
+                            }),
+                    );
+                    if push_boundary {
+                        nodes.push((None, false));
+                    }
                 }
-                nodes.extend(
-                    before
-                        .iter()
-                        .rev()
-                        .filter_map(|item| item.as_element())
-                        .map(Some),
-                );
             }
         }
         Err(Error::UnknownBookmark { name: name.into() })

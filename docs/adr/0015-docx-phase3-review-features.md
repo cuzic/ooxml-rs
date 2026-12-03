@@ -1076,6 +1076,32 @@ provides typed toggle and half-point size accessors. The paragraph view
 returns the paragraph mark's run formatting separately. A cyclic or longer
 than 64 style chain returns `StyleCycle`.
 
+For a present `w:tblLook` element, any named flag in the WordprocessingML
+namespace suppresses the whole legacy `w:val` mask (Issue #348).
+Absent named flag values then use the library's false default. The
+Microsoft note does not specify malformed values. This library resolves
+those values to false as well.
+The library resolves an omitted `w:tblLook` element to zero flags. Word's
+documented default for an omitted element is `0x04A0`. See
+[MS-OI29500 table style conditional formatting settings].
+
+[MS-OI29500 table style conditional formatting settings]: https://learn.microsoft.com/en-us/openspecs/office_standards/ms-oi29500/90f075ce-b16d-422a-b1b0-39c9777a594e
+
+For §8.1, conditional table formatting locates rows and grid cells through
+the existing WordprocessingML wrappers by expanded name (Issue #332). A
+foreign element with the same local name cannot shift the row or column
+position. A WordprocessingML prefix alias has the same behavior as `w:`.
+The conditional-formatting resolver still treats unresolved markup
+compatibility containers as opaque.
+
+An explicit resolved band size of zero disables banded formatting on that
+axis (Issue #341). Absent sizes resolve to one in this library. Word's
+documented default is zero. See [MS-OI29500 column band size] and
+[MS-OI29500 row band size].
+
+[MS-OI29500 column band size]: https://learn.microsoft.com/en-us/openspecs/office_standards/ms-oi29500/6998fa34-5ceb-40a7-b3b5-ac4591c2f09e
+[MS-OI29500 row band size]: https://learn.microsoft.com/en-us/openspecs/office_standards/ms-oi29500/77519f5b-08b3-4547-9f5d-0c4d87854220
+
 `Document::add_footnote` and `Document::add_endnote` accept a
 `RunPosition` in the main document body, including table cells. Anchors in
 other stories return `UnsupportedContext`. They reject empty note bodies, invalid or ambiguous part
@@ -1241,7 +1267,11 @@ Acceptance tests cover byte-local edits and byte-identical refusals.
   get an empty cache and a dirty begin marker for Word to format on update.
   These properties remain W2-safe and require no session opt-in.
 - REF caches the matched bookmark's current text and refuses insertion
-  inside that bookmark with InvalidValue. PAGEREF has a question-mark
+  inside that bookmark with InvalidValue. For a bookmark surrounding ruby
+  annotation text, the cache follows the library's ruby base text view.
+  Annotation markers remain valid boundaries, and a bookmark that starts
+  within an annotation retains its existing cache behavior (#356). The
+  result when Word updates such a REF field is unverified *(u)*. PAGEREF has a question-mark
   cache until pagination. SEQ identifiers have a maximum of 40 Unicode
   characters and begin with a Unicode alphabetic character. Subsequent
   characters may be Unicode alphanumeric characters or underscores, including

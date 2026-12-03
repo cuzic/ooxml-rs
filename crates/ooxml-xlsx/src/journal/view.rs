@@ -148,6 +148,9 @@ impl Journal {
     /// Appends `seq` to the key's list and ends the echo of the key's
     /// previous writer, if it was still live.
     pub(super) fn push_key(&mut self, key: Key, seq: u64) {
+        if self.quiet_keys {
+            return;
+        }
         let list = self.keys.entry(key).or_default();
         if let Some(&prev) = list.last() {
             #[cfg(test)]

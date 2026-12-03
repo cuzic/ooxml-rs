@@ -154,7 +154,7 @@ impl Destination {
 
     fn matches(&self, rels: &Relationships, id: Option<&str>) -> bool {
         match &self.relationship {
-            None => id == Some(""),
+            None => matches!(id, None | Some("")),
             Some((kind, target)) => id.and_then(|id| rels.by_id(id)).is_some_and(|rel| {
                 rel.rel_type == *kind
                     && match target {

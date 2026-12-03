@@ -210,9 +210,14 @@ impl Workbook {
                     doc.remove_element_at(&[si, ri, ci], clean);
                     index.cell_removed(row_no, at.col, ci);
                     let row = doc.root().children()[si].as_element().and_then(|sd| sd.children()[ri].as_element());
-                    // a row the session created has no source span, whichever
-                    // snapshot saw it (a snapshot taken later saw it as existing)
-                    let session_row = row.is_some_and(|r| r.span().is_none())
+                    // a row the session created has no source span; it goes only
+                    // if this snapshot saw no row (a snapshot taken after the
+                    // row was made saw it as existing and keeps it)
+                    #[cfg(test)]
+                    let saw_row = marks[2].is_some() && !crate::mutant_hooks::on(crate::mutant_hooks::Hook::DropSeenRow);
+                    #[cfg(not(test))]
+                    let saw_row = marks[2].is_some();
+                    let session_row = !saw_row && row.is_some_and(|r| r.span().is_none())
                         && row.is_some_and(|r| r.children().is_empty() && r.attrs().iter().all(|a| a.name().is(sml::Row::ATTR_R)));
                     if session_row {
                         doc.remove_element_at(&[si, ri], clean);
@@ -602,8 +607,11 @@ mod tests {
     }
 
     #[test]
-    fn a_session_row_goes_whichever_snapshot_saw_it() {
-        // M1: F6's snapshot saw no row 6, A6's snapshot saw the one F6 created
+    fn a_session_row_goes_with_the_snapshot_that_saw_none() {
+        // F6's snapshot saw no row 6, A6's snapshot saw the one F6 created: the
+        // newest snapshot first brings the original back; the other order
+        // leaves the row the later snapshot saw (PR #302 M2: only a snapshot
+        // that saw no row drops it)
         for a_first in [true, false] {
             let xml = sheet_xml();
             let mut wb = open(&xml);
@@ -614,12 +622,13 @@ mod tests {
             if a_first {
                 wb.restore_cell(0, at("A6"), &a6, RestoreStyle::Snapshot).unwrap();
                 wb.restore_cell(0, at("F6"), &f6, RestoreStyle::Snapshot).unwrap();
+                assert_eq!(part(&mut wb), xml);
+                assert!(!doc_dirty(&mut wb));
             } else {
                 wb.restore_cell(0, at("F6"), &f6, RestoreStyle::Snapshot).unwrap();
                 wb.restore_cell(0, at("A6"), &a6, RestoreStyle::Snapshot).unwrap();
+                assert!(part(&mut wb).contains("<row r=\"6\"/>"));
             }
-            assert_eq!(part(&mut wb), xml, "a_first={a_first}");
-            assert!(!doc_dirty(&mut wb), "a_first={a_first}");
         }
     }
 

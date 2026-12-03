@@ -688,7 +688,7 @@ fn check_revision(root: &RawNode, path: &[usize]) -> Result<()> {
     Ok(())
 }
 
-fn check_alternate_content(root: &RawNode, path: &[usize]) -> Result<()> {
+pub(crate) fn check_alternate_content(root: &RawNode, path: &[usize]) -> Result<()> {
     if (0..path.len())
         .any(|depth| node_at(root, &path[..depth]).is(QName::new(MC_NS, "AlternateContent")))
     {

@@ -705,6 +705,15 @@ fn check_one<E: ElementSpec, C: ChildOf<E>>(parent: &LensMut<'_, E>, idx: usize)
     parent.check_insert_at::<C>(idx)
 }
 
+fn check_new_container_child<E: ElementSpec>(parent: &LensMut<'_, E>, limit: usize) -> ooxml_core::Result<()> {
+    // The root counts as one level, followed by the path, the container,
+    // and its property child. The new container has no source position.
+    if parent.path().len() + 3 > limit {
+        return Err(ooxml_core::Error::TooDeep { limit, position: 0 });
+    }
+    Ok(())
+}
+
 fn apply_one<E: ElementSpec, C: ChildOf<E>>(parent: &mut LensMut<'_, E>, op: &PropPlan) -> Result<()> {
     if op.remove_element {
         parent.remove::<C>();
@@ -871,6 +880,7 @@ impl Document {
     }
 
     pub(crate) fn write_run_plans(&mut self, plans: Vec<(RunRef, ContainerPlan)>) -> Result<()> {
+        let max_depth = self.pkg.parse_options().max_depth;
         for (at, plan) in &plans {
             self.with_run(*at, |r| {
                 match r.child_mut::<RunProperties>() {
@@ -884,6 +894,7 @@ impl Document {
                     None => {
                         let idx = slot_index::<R>(r.node(), RunProperties::QNAME);
                         check_one::<R, RunProperties>(r, idx)?;
+                        check_new_container_child(r, max_depth)?;
                     }
                 }
                 Ok(())
@@ -967,6 +978,7 @@ impl Document {
     }
 
     pub(crate) fn write_para_plan(&mut self, p: ParaRef, plan: &ContainerPlan) -> Result<()> {
+        let max_depth = self.pkg.parse_options().max_depth;
         self.with_para(p, |para| {
             if para.node().elements().any(is::<ParagraphProperties>) {
                 let ppr = para.child_mut::<ParagraphProperties>().expect("exists");
@@ -977,6 +989,7 @@ impl Document {
                 }
             } else {
                 para.check_insert_at::<ParagraphProperties>(slot_index::<P>(para.node(), ParagraphProperties::QNAME))?;
+                check_new_container_child(para, max_depth)?;
             }
             Ok(())
         })?;
