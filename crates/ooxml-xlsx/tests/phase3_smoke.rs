@@ -254,6 +254,18 @@ fn print_reference_scoped_replacement_round_trips() {
 }
 
 #[test]
+fn print_references_refuse_incomplete_formula_census_without_changes() {
+    use common::p1::book;
+    let unrelated_sheet = r#"<row r="2"><c r="A1"><f>1+1</f><v>2</v></c></row>"#;
+    let input = book(&[("S", ""), ("Other", unrelated_sheet)], "", "");
+    let mut workbook = Workbook::from_bytes(input.clone()).unwrap();
+    std::assert_matches!(workbook.edit_refusal(), Some(Error::InvalidReference(_)));
+    let result = workbook.worksheet().unwrap().set_print_references(false, &["S!$A$1".into()]);
+    std::assert_matches!(result, Err(Error::InvalidReference(_)));
+    assert_eq!(workbook.to_bytes().unwrap(), input);
+}
+
+#[test]
 fn print_references_refuse_compatibility_wrapped_names_without_changes() {
     use common::p1::book;
     let name = r#"<definedName name="_xlnm.Print_Area" localSheetId="0">S!$A$1</definedName>"#;
