@@ -1,8 +1,7 @@
 //! Tracked edits and revision metadata (ADR-0015 §5).
 
 use ooxml_core::lens::NsDecl;
-use ooxml_core::name::XML_SPACE;
-use ooxml_core::{ChildOf, ElementSpec, LensMut};
+use ooxml_core::{ChildOf, Detachable, ElementSpec, LensMut, SamePartOptions, SameType};
 use ooxml_core::{QName, RawNode, RegistryPlan, XmlDocument};
 use ooxml_schema::wml::{
     Deleted, DeletedFieldCode, DeletedRun, DeletedText, FieldCode, Hyperlink, Inserted,
@@ -700,43 +699,44 @@ where
 }
 
 fn rename_deleted_text(run: &mut LensMut<'_, R>) -> Result<()> {
-    let text: Vec<_> = run
+    let content: Vec<_> = run
         .node()
         .indexed_elements()
-        .filter(|(_, node)| node.is(Text::QNAME) || node.is(FieldCode::QNAME))
-        .map(|(i, node)| {
-            (
-                i,
-                node.is(FieldCode::QNAME),
-                node.text().into_owned(),
-                node.attr(XML_SPACE).map(str::to_owned),
-            )
+        .filter(|(_, child)| !child.is(RunProperties::QNAME))
+        .enumerate()
+        .filter_map(|(slot_index, (index, child))| {
+            (child.is(Text::QNAME) || child.is(FieldCode::QNAME))
+                .then_some((index, slot_index, child.is(FieldCode::QNAME)))
         })
         .collect();
-    for (i, instruction, text, space) in text {
-        run.remove_at(i);
+    for (index, slot_index, instruction) in content {
         if instruction {
-            write_deleted(
-                run.insert_at::<DeletedFieldCode>(i)?,
-                &text,
-                space.as_deref(),
-            )?;
+            retag_deleted_text::<FieldCode, DeletedFieldCode>(run, index, slot_index)?;
         } else {
-            write_deleted(run.insert_at::<DeletedText>(i)?, &text, space.as_deref())?;
+            retag_deleted_text::<Text, DeletedText>(run, index, slot_index)?;
         }
     }
     Ok(())
 }
 
-fn write_deleted<E: ElementSpec>(
-    mut node: LensMut<'_, E>,
-    text: &str,
-    space: Option<&str>,
-) -> Result<()> {
-    node.set_text(text)?;
-    if let Some(space) = space {
-        node.set_attr(XML_SPACE, space)?;
-    }
+fn retag_deleted_text<Source, Target>(
+    run: &mut LensMut<'_, R>,
+    index: usize,
+    slot_index: usize,
+) -> Result<()>
+where
+    Source: ChildOf<R> + Detachable,
+    Target: ChildOf<R> + Detachable + SameType<Source>,
+{
+    let source = run
+        .as_lens()
+        .children::<Source>()
+        .find(|node| node.path().last() == Some(&index))
+        .expect("indexed source text")
+        .detach_same_part_as::<Target>(&[], &SamePartOptions::default())?;
+    // Insert before the original so that the other children stay in place.
+    run.insert_same_part_by(&source, |position, _| position == slot_index)?;
+    run.remove_at(index + 1);
     Ok(())
 }
 

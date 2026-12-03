@@ -1125,3 +1125,96 @@ fn tracked_paragraph_properties_supplied_by_alternate_content_refuse_clear() {
     );
     assert_eq!(doc.to_bytes().unwrap(), input);
 }
+
+#[test]
+fn tracked_replacement_preserves_original_deleted_text_nodes() {
+    let body = r#"<w:p xml:space="preserve"><w:r w:rsidR="00C0FFEE"><w:rPr><w:b/></w:rPr><w:t xmlns:vendor="urn:vendor" vendor:version="1">old<!-- marker --><?vendor preserve?><![CDATA[ text]]></w:t><w:tab/><w:t xml:space="default">s&amp;x</w:t></w:r></w:p>"#;
+    let original = common::document_xml(&format!("{body}{B}")).replace(
+        "<w:document ",
+        r#"<w:document xmlns:vendor="urn:vendor" xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006" mc:Ignorable="vendor" "#,
+    );
+    let input = common::package(&original, &[]);
+    let mut doc = Document::from_bytes(input.clone()).unwrap();
+    doc.track_changes(author(), None)
+        .unwrap()
+        .set_run_text(0, 0, "replacement")
+        .unwrap();
+    let saved = doc.to_bytes().unwrap();
+    let output = xml(&saved);
+    assert_local(&original, &output, span(&original, "r", 0));
+    let tree = roxmltree::Document::parse(&output).unwrap();
+    let deleted = tree
+        .descendants()
+        .find(|node| w(*node, "del"))
+        .unwrap()
+        .first_element_child()
+        .unwrap();
+    assert_eq!(deleted.attribute((W_NS, "rsidR")), Some("00C0FFEE"));
+    let children: Vec<_> = deleted
+        .children()
+        .filter(|node| node.is_element())
+        .collect();
+    assert_eq!(
+        children
+            .iter()
+            .map(|node| node.tag_name().name())
+            .collect::<Vec<_>>(),
+        ["rPr", "delText", "tab", "delText"]
+    );
+    assert_eq!(&output[children[0].range()], "<w:rPr><w:b/></w:rPr>");
+    assert_eq!(children[1].attribute(("urn:vendor", "version")), Some("1"));
+    assert!(output[children[1].range()].contains(r#"xmlns:vendor="urn:vendor""#));
+    assert!(
+        output[children[1].range()]
+            .ends_with(">old<!-- marker --><?vendor preserve?><![CDATA[ text]]></w:delText>")
+    );
+    assert_eq!(
+        children[3].attribute(("http://www.w3.org/XML/1998/namespace", "space")),
+        Some("default")
+    );
+    assert!(output[children[3].range()].ends_with(">s&amp;x</w:delText>"));
+    let untouched = |bytes: &[u8]| {
+        common::entries(bytes)
+            .into_iter()
+            .filter(|entry| entry.0 != MAIN)
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(untouched(&saved), untouched(&input));
+    let reopened = Document::from_bytes(saved).unwrap();
+    assert_eq!(reopened.paragraph(0).unwrap().text(), "replacement");
+    assert_eq!(reopened.paragraph(1).unwrap().text(), "Keep me");
+}
+
+#[test]
+fn partial_tracked_deletion_preserves_the_original_text_snapshot() {
+    let body =
+        "<w:p><w:r><w:t>left</w:t><w:t>old<!-- keep -->text</w:t><w:t>right</w:t></w:r></w:p>";
+    let input = common::package(&common::document_xml(&format!("{body}{B}")), &[]);
+    let mut doc = Document::from_bytes(input.clone()).unwrap();
+    let at = r(0, 0);
+    doc.track_changes(author(), None)
+        .unwrap()
+        .delete_text(TextRange::with_offsets(at, 4, at, 11))
+        .unwrap();
+    let output = xml(&doc.to_bytes().unwrap());
+    assert!(output.contains("<w:delText>old<!-- keep -->text</w:delText>"));
+    assert_eq!(doc.paragraph(0).unwrap().text(), "leftright");
+    assert_local(&xml(&input), &output, span(&xml(&input), "r", 0));
+}
+
+#[test]
+fn tracked_text_retag_refuses_markup_compatibility_attributes_atomically() {
+    let body = r#"<w:p><w:r><w:t xmlns:x="urn:vendor" xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006" mc:Ignorable="x">previous</w:t></w:r></w:p>"#;
+    let input = common::package(&common::document_xml(body), &[]);
+    let mut doc = Document::from_bytes(input.clone()).unwrap();
+    assert_matches!(
+        doc.track_changes(author(), None)
+            .unwrap()
+            .set_run_text(0, 0, "new"),
+        Err(Error::Core(ooxml_core::Error::NotDetachable {
+            reason: ooxml_core::DetachRefusal::MarkupCompatibility,
+            ..
+        }))
+    );
+    assert_eq!(doc.to_bytes().unwrap(), input);
+}
