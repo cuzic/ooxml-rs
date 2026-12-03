@@ -185,6 +185,8 @@ fn defaults_and_media() {
     let before = states(&pkg);
     let out2 = pkg.to_bytes().unwrap();
     assert_matches!(refusal(pkg.add_default_content_type("jpeg", "image/x-other").unwrap_err()), RegistryRefusal::DefaultExists { .. });
+    assert_unchanged(&pkg, &out2, &before);
+
     let mut p2 = Package::from_bytes(build(&[
         ("[Content_Types].xml", CT_BASE),
         ("_rels/.rels", ROOT_RELS),
@@ -192,9 +194,70 @@ fn defaults_and_media() {
         ("xl/media/odd.bmp", "x"),
     ]))
     .unwrap();
+    let before = states(&p2);
+    let out = p2.to_bytes().unwrap();
     assert_matches!(refusal(p2.add_default_content_type("bmp", "image/bmp").unwrap_err()), RegistryRefusal::WouldRetypePart { .. });
+    assert_unchanged(&p2, &out, &before);
     assert_matches!(refusal(p2.add_default_content_type("b.mp", "image/bmp").unwrap_err()), RegistryRefusal::InvalidExtension);
-    assert_unchanged(&pkg, &out2, &before);
+    assert_unchanged(&p2, &out, &before);
+}
+
+#[test]
+fn refused_default_allows_media_override_in_the_same_plan() {
+    const EXISTING: &str = "xl/media/opaque.bmp";
+    const NEW: &str = "xl/media/image1.bmp";
+    const MIME: &str = "image/bmp";
+
+    for existing_type in [Some("application/octet-stream"), None] {
+        let content_types = match existing_type {
+            Some(ty) => CT_BASE.replacen(
+                "  <Override",
+                &format!("  <Default Extension=\"bmp\" ContentType=\"{ty}\"/>\n  <Override"),
+                1,
+            ),
+            None => CT_BASE.to_owned(),
+        };
+        let input = build(&[
+            ("[Content_Types].xml", &content_types),
+            ("_rels/.rels", ROOT_RELS),
+            ("xl/workbook.xml", WORKBOOK),
+            (EXISTING, "opaque data"),
+        ]);
+        let mut pkg = Package::from_bytes(input.clone()).unwrap();
+        let before = states(&pkg);
+        let saved = pkg.to_bytes().unwrap();
+        let defaults = pkg.content_types().defaults().to_vec();
+        let mut overrides = pkg.content_types().overrides().to_vec();
+        overrides.push((NEW.into(), MIME.into()));
+        let mut plan = RegistryPlan::new(&pkg);
+
+        let reason = refusal(plan.add_default_content_type(&pkg, "bmp", MIME).unwrap_err());
+        match existing_type {
+            Some(ty) => assert_matches!(reason, RegistryRefusal::DefaultExists { existing } if existing == ty),
+            None => assert_matches!(reason, RegistryRefusal::WouldRetypePart { part } if part == EXISTING),
+        }
+        assert_unchanged(&pkg, &input, &before);
+        assert!(pkg.to_bytes().unwrap() == saved, "refused plan step changed saved bytes");
+        assert_eq!(plan.content_type(&pkg, EXISTING), existing_type);
+
+        let bytes = b"new image data";
+        let name = plan.add_part(&pkg, PartNameRequest::Numbered("xl/media/image{}.bmp".into()), MIME, bytes.as_slice()).unwrap();
+        assert_eq!(name, NEW);
+        assert_eq!(plan.content_type(&pkg, NEW), Some(MIME));
+        pkg.apply(plan).unwrap();
+        assert_eq!(pkg.content_types().defaults(), defaults);
+        assert_eq!(pkg.content_types().overrides(), overrides);
+
+        let output = pkg.to_bytes().unwrap();
+        assert_l1(&input, &output, &["[Content_Types].xml"], &[], &[NEW]);
+        assert_appended(&content_types, &text(&output, "[Content_Types].xml"), "</Types>");
+        let reopened = Package::from_bytes(output).unwrap();
+        assert_eq!(reopened.content_type(EXISTING), existing_type);
+        assert_eq!(reopened.content_type(NEW), Some(MIME));
+        assert_eq!(reopened.read_part(NEW).unwrap(), bytes);
+        assert_eq!(reopened.content_types().defaults(), defaults);
+        assert_eq!(reopened.content_types().overrides(), overrides);
+    }
 }
 
 #[test]

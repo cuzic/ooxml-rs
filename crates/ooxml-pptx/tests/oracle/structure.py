@@ -22,6 +22,7 @@ if sys.argv[1:2] == ["--site"]:
 from pptx import Presentation  # noqa: E402
 
 NS = {
+    "a": "http://schemas.openxmlformats.org/drawingml/2006/main",
     "p": "http://schemas.openxmlformats.org/presentationml/2006/main",
     "r": "http://schemas.openxmlformats.org/officeDocument/2006/relationships",
     "p14": "http://schemas.microsoft.com/office/powerpoint/2010/main",
@@ -214,6 +215,26 @@ def layout_placeholders(prs_path, layout_name):
     raise AssertionError(layout_name)
 
 
+def check_text_box(inp, out, args, label):
+    from pptx.enum.shapes import MSO_SHAPE_TYPE
+
+    before = Presentation(inp).slides[args["index"]].shapes
+    after = Presentation(out).slides[args["index"]].shapes
+    assert len(after) == len(before) + 1, label
+    assert [s.shape_id for s in after][:-1] == [s.shape_id for s in before], label
+    shape = after[-1]
+    expected_id = max(s.shape_id for s in before) + 1
+    assert shape.shape_id == expected_id, label
+    assert shape.name == f"TextBox {expected_id - 1}", label
+    assert shape.shape_type == MSO_SHAPE_TYPE.TEXT_BOX, label
+    assert [shape.left, shape.top, shape.width, shape.height] == args["rect"], label
+    assert shape.text == args["text"], label
+    geometry = shape.element.find("p:spPr/a:prstGeom", NS)
+    assert geometry is not None and geometry.get("prst") == "rect", f"{label}: expected rectangular geometry"
+    body = shape.element.find("p:txBody/a:bodyPr", NS)
+    assert body is not None and body.get("wrap") == "none", f"{label}: expected no wrap"
+
+
 def main():
     cases_dir, fixtures = sys.argv[1], sys.argv[2]
     cases = json.load(open(posixpath.join(cases_dir, "cases.json")))
@@ -242,6 +263,11 @@ def main():
             at = i + 1 if args["at"] is None else args["at"]
             new_id = max(ids_in + [255]) + 1
             exp.insert(at, (new_id, exp[i][1], exp[i][2]))
+        elif c["op"] == "add_text_box":
+            check_text_box(inp, out, args, label)
+            i = args["index"]
+            exp[i] = (exp[i][0], exp[i][1], exp[i][2] + [args["text"]])
+            assert zin.namelist() == zout.namelist(), label
         assert len(after) == len(exp), f"{label}: {len(after)} slides, expected {len(exp)}"
         for k, (a, e) in enumerate(zip(after, exp)):
             assert a[0] == e[0], f"{label}: slide {k} id {a[0]} != {e[0]}"

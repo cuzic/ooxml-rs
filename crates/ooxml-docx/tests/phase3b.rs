@@ -466,6 +466,50 @@ fn missing_parent_address_or_ignorable_binding_is_atomic() {
 }
 
 #[test]
+fn reference_only_sibling_replies_follow_the_last_reference() {
+    const PARENT_RUN: &str = "<w:r><w:commentReference w:id='7'/></w:r>";
+    let input = existing(
+        &format!(
+            "<w:p><w:r><w:t>Anchor</w:t></w:r>{PARENT_RUN}<w:r w:rsidR='00000001'><w:t>Tail</w:t></w:r></w:p>"
+        ),
+        &format!(r#"xmlns:w14="{W14}" xmlns:mc="{MC}" mc:Ignorable="w14""#),
+    );
+    let parent = CommentId(7);
+    let mut doc = Document::from_bytes(input.clone()).unwrap();
+    let first = doc.reply(parent, comment("first reply")).unwrap();
+    let second = doc.reply(parent, comment("second reply")).unwrap();
+    let saved = doc.to_bytes().unwrap();
+    let before = xml(&input, "word/document.xml");
+    let after = xml(&saved, "word/document.xml");
+    let (prefix, suffix) = before.split_once(PARENT_RUN).unwrap();
+    assert!(after.starts_with(&format!("{prefix}{PARENT_RUN}")));
+    assert!(after.ends_with(suffix));
+
+    let tree = roxmltree::Document::parse(&after).unwrap();
+    let paragraph = tree.descendants().find(|node| node.has_tag_name((W_NS, "p"))).unwrap();
+    let references: Vec<_> = paragraph
+        .children()
+        .filter(|node| node.has_tag_name((W_NS, "r")))
+        .flat_map(|run| run.children())
+        .filter(|node| node.has_tag_name((W_NS, "commentReference")))
+        .map(|node| CommentId(node.attribute((W_NS, "id")).unwrap().parse().unwrap()))
+        .collect();
+    assert_eq!(references, [parent, first, second]);
+    assert!(!tree.descendants().any(|node| {
+        node.has_tag_name((W_NS, "commentRangeStart")) || node.has_tag_name((W_NS, "commentRangeEnd"))
+    }));
+
+    let reopened = Document::from_bytes(saved).unwrap();
+    assert_eq!(reopened.paragraph(0).unwrap().text(), "AnchorTail");
+    for id in [first, second] {
+        let reply = reopened.comments().find(|comment| comment.id == id).unwrap();
+        assert_eq!(reply.parent, Some(parent));
+        let anchor = reply.anchor.unwrap();
+        assert!(anchor.start.is_none() && anchor.end.is_none() && anchor.reference.is_some());
+    }
+}
+
+#[test]
 fn deleting_reference_keeps_run_content_and_rejects_revisions() {
     let body = "<w:p><w:r><w:rPr><w:b/></w:rPr><w:t>survive</w:t><w:commentReference w:id='7'/></w:r><w:r><w:rPr/><w:commentReference w:id='7'/></w:r></w:p>";
     let input = existing(body, "");

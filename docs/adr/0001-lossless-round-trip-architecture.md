@@ -826,6 +826,16 @@ validated):
   Phase0 should be read as "works for formula-free workbooks" until a
   future phase implements real dependency tracking.
 
+## Post-acceptance note (2026-12-03) — Main document part lookup
+
+`Package::main_document_part` resolves the package-level internal
+`officeDocument` relationship to the stored ZIP entry name under the
+same OPC equivalence rules as other registry lookups. The relationship
+and its target spelling are preserved. If the internal target does not
+match an entry, the resolved target is returned so existing format
+callers can report their missing-part error. An external relationship
+continues to return `None`. Exact-name ZIP lookups are unchanged.
+
 ## Sources
 
 - rust_xlsxwriter: https://github.com/jmcnamara/rust_xlsxwriter (src/packager.rs, worksheet.rs, format.rs, xmlwriter.rs, shared_strings_table.rs; tests/integration/common/mod.rs `compare_xlsx_files`)

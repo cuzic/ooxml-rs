@@ -53,7 +53,8 @@ adds or removes and the registries change.
 | `duplicate_slide(i, at)` | same relationship `Id`s; layout and media shared, notes and tags copied, new `p14:creationId`; comments not copied; slides with charts, diagrams or OLE refused |
 | `next_shape_id(i)` | one more than every id, `spid` and comment moniker of the slide |
 | `ensure_notes_slide(i)`, `notes_mut_or_create(i)` | create a notes slide and, if needed, a notes master sized to the deck. The second method returns an editable `NotesMut` (ADR-0016 §8) |
-| `add_text_box`, `add_picture` | not yet (ADR-0012 §4.5) |
+| `SlideMut::add_text_box(rect, text)` | adds a plain text box in EMU at the front of the slide, with the same text rules as `TextBodyMut::set_text` (ADR-0012 §4.5) |
+| `add_picture` | not yet (ADR-0012 §4.5) |
 
 Ids are never reused: `p:sldId` stays above every id seen in the session,
 part numbers and `rId`s above every one in use or removed. Sections stay
