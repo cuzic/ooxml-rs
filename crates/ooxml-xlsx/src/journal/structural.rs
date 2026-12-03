@@ -14,7 +14,7 @@
 use super::ids::{Axis, Epoch, Run, StepKind, StepMap};
 use super::op::{IdCalc, Key, Op, OpInput, OpKind};
 use super::state::{p_content, state_of};
-use super::{Accepted, CellKey, Carry, Journal, JournalError};
+use super::{Accepted, CellKey, Carry, Fast, Journal, JournalError};
 use crate::error::{Error, Result};
 
 impl Journal {
@@ -109,6 +109,7 @@ impl Journal {
             own.push(seq);
         }
         Ok(Accepted {
+            fast: Fast::default(),
             op: Op::Structural {
                 sheet,
                 step,

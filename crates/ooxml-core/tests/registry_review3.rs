@@ -136,6 +136,66 @@ fn r3_r4_last_retarget_wins() {
     );
 }
 
+/// Exact recreation retains the allocation high-water, but fixed IDs from
+/// a copied relationship can overlap IDs from the removed destination.
+#[test]
+fn copy_into_recreated_part_keeps_source_ids_and_allocation_high_water() {
+    let source = rels(&[("rId1", IMG, "media/copied.png")]);
+    let old_destination = rels(&[
+        ("rId1", IMG, "media/old.png"),
+        ("rId9", IMG, "media/old.png"),
+    ]);
+    let mut pkg = Package::from_bytes(base(&[
+        ("xl/from.xml", EMBED),
+        ("xl/_rels/from.xml.rels", &source),
+        ("xl/to.xml", PLAIN),
+        ("xl/_rels/to.xml.rels", &old_destination),
+        ("xl/media/copied.png", "copied"),
+        ("xl/media/old.png", "old"),
+    ]))
+    .unwrap();
+    let mut plan = RegistryPlan::new(&pkg);
+    plan.remove_parts(&pkg, &["xl/to.xml"], &[]).unwrap();
+    let destination = plan
+        .add_part(
+            &pkg,
+            PartNameRequest::Exact("xl/to.xml".into()),
+            "application/xml",
+            EMBED.as_bytes().to_vec(),
+        )
+        .unwrap();
+    assert_eq!(
+        plan.copy_relationships(&pkg, "xl/from.xml", &destination, &[], &[])
+            .unwrap(),
+        ["rId1"]
+    );
+    assert_eq!(
+        plan.add_relationship(
+            &pkg,
+            Some(&destination),
+            IMG,
+            Target::Part("xl/media/old.png".into()),
+        )
+        .unwrap(),
+        "rId10"
+    );
+
+    pkg.apply(plan).unwrap();
+    let bytes = pkg.to_bytes().unwrap();
+    assert_eq!(text(&bytes, &destination), EMBED);
+    let reopened = Package::from_bytes(bytes).unwrap();
+    let relationships = reopened.relationships(&destination).unwrap();
+    assert_eq!(relationships.iter().count(), 2);
+    for (id, target) in [
+        ("rId1", "xl/media/copied.png"),
+        ("rId10", "xl/media/old.png"),
+    ] {
+        let relationship = relationships.by_id(id).unwrap();
+        assert_eq!(relationship.rel_type, IMG);
+        assert_eq!(relationships.resolve(relationship).as_deref(), Some(target));
+    }
+}
+
 /// R15: the `Id`s of external and fragment-only relationships removed with
 /// a part count for the high-water of a part re-created under its name.
 #[test]

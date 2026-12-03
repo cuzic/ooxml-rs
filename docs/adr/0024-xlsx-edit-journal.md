@@ -777,6 +777,70 @@ moved revision 7's §4.2 `start`, §4.4, §7, §7.1, §7.2 and the Commit-time p
   before the save reads the same after it, after the second save and after a
   replay, and every key resolves to the same index. Mutants:
   `FoldOriginsAtCompaction`, `SaveKeepsEndedRecord`, `ReplayDropsRecords`.
+- **J3d: `truncate_fast` (§10.3, oracle 14).** (a) `truncate(seq)` takes the fast path
+  itself; there is no second public entry. Eligibility is **judged at append** and kept
+  with the logged op (`Fast { eligible, style_sensitive, cells }`): one cell of a plain
+  keyed call (`OpKind::Cell` except a dynamic formula, or a `write_cells` of one cell), no
+  staged header rename, no shared-group or array cell (so no hand-off), a snapshot taken;
+  or a call R1 skipped (nothing to undo). Structural, sheet, splice, barrier, row and column
+  property ops and multi-cell calls are never eligible. The cut replays when any cut op, or
+  any kept op it would apply again, is not eligible, or when a cut cell has no tracked
+  snapshot. (b) `Tracked` gains `since`, the seq of the op that took the snapshot. For each
+  cell a cut op touched: `restore_cell` to the snapshot; the tracked entry goes when
+  `since > seq`, else its marks are reset and the kept ops of the cell from `since` on are
+  applied again through `accept` and `r2` in `seq` order (their keys are already in the
+  index, so `push_key` is quiet meanwhile; R3's style seeds use the sensitivity recorded at
+  append, not the workbook's now). The cut ops' keys are popped from the key index, ends and
+  raw input are cut as in the replay path, and the records are untouched (a save is the only
+  thing that changes them), so the echoes are restored exactly as a replay restores them.
+  (c) A failure inside the fast path (an `Err`, a poisoned shadow, a kept op deciding
+  differently) falls back to replay, never breaks the Journal; a panic leaves the stale mark
+  and the next call replays. (d) Shared strings added by a fast cut can remain until the
+  save's R4 drops them. Oracle 14 compares shared strings and styles through output bytes
+  (designer decision 8); the census, the row indexes, `tracked`, the key index and the ends
+  are compared directly. Style growth makes a cut replay as described in (g). (e) Oracle 14 is generated over `case_s` and
+  `structural_case_s` (`OOXML_J3_CASES`; 256 in CI, 2,000 by hand): fast and replay agree,
+  then the cut ops are taken again on both and the results, the states and the saves agree.
+  Mutants: `FastKeepsKeys`, `FastKeepsEnds`, `FastSkipsOneRestore`, `FastSkipsReapply`,
+  `FastKeepsTracked`, `FastNoGenerationBump`, `FastTakesIneligible`, `FastNoFallback`
+  (`the_fast_path_mutants_are_killed`). (f) *Round 1 (PR #302, M1/M2/M3).* The cells are
+  restored **newest snapshot first** (a snapshot sees the ancestors the writes before it
+  left dirty or created; restoring the older ones last lets an ancestor go clean), and
+  `restore_cell` drops an empty session row only when its own snapshot saw no row. Oracle 14
+  also saves right after the cut, on Journals of their own (the further-ops phase still
+  runs on unsaved ones), compares each sheet part's dirty flag and the whole row index, and
+  runs over a ragged Base (single quotes, `<sheetData />`, empty rows) with a keyed-ops
+  generator. Mutants `FastRestoresOldestFirst` (M1) and `Hook::DropSeenRow` (M2), killed by
+  `oracle14_kills_the_m1_and_m2_mutants` and the fixed cases
+  `m1_two_cells_in_one_empty_container_leave_nothing_dirty`,
+  `m2_a_row_a_snapshot_saw_stays`. The reviewer's random comparison is kept as the ignored
+  `random_cuts_agree_with_replay`. (g) *Style registry growth (owner decision 2026-12-03,
+  PR #302 question 1; settles m2 and m3).* A cut that **grew a style table** replays. `Fast`
+  gains `grew_styles`, judged at append and stored with the logged op. The mark compares
+  the registry's table sizes before and after the call (`Styles::growth_mark`: numFmts,
+  fonts, fills, borders, cellXfs, dxfs and the codes a `dxf` took). SST growth is not
+  observable through an op and is not included. Replay runs the same marking logic
+  without replacing the append-time mark in the log. The fast path defensively falls
+  back if re-applying a kept op grows a table. The reviewer found no normal input that
+  reaches this case. Rejected alternative: restoring the table lengths after a
+  fast cut (needs a registry truncate with reverse lookups, `@count` and dirty flags; the
+  existing `compact_styles` walks every cell). Oracle 14's further-ops phase no longer
+  stops at a raw `StyleIndex`. Mutants: `FastNoGrowthMark` (killed by
+  `a_cut_that_created_an_xf_replays_and_its_index_is_refused_alike`, via
+  `the_growth_mark_mutants_are_killed`); `OnlyCellXfsMark` is killed by a workbook whose
+  missing fills table must be populated even though the write reuses an existing xf
+  (`a_cell_xfs_only_mark_misses_reserved_fill_growth`). The oracle counts successful
+  immediate save comparisons, including those that took the fast path. Its random probe
+  compares errors as well as successful save bytes. Before #324, the first keyed write after a
+  structural op could rebuild the style registry even for a value-only write. The round 2
+  release probe measured 101 ms versus 5.5 ms without the growth mark on a 10,000-row
+  sheet, recording a separate performance follow-up. In #324, the actual cell write plan
+  identifies calls that can install style changes. Those calls compare all seven
+  counts from the active registry. Value-only plans leave the registry lazy.
+  The fast path checks the growth result of every re-applied call and still
+  replays on growth, without replacing the original logged marks.
+  A later style write or save may still activate the style registry, and
+  shared-string writes retain their separate registry activation.
 - **J2d: splice, echo ends, oracle 11 across epochs.** (a) *Splice* is
   `OpKind::Splice { axis, at, delete, values }` (`values[i]`: the new line `i`'s
   `(index on the other axis, value)` pairs, values only: no styles or heights),

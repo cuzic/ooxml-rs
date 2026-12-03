@@ -774,3 +774,52 @@ fn t_reg_random_operations_on_every_writable_fixture() {
         assert!(count > 0, "no {operation} changed the output for base seed {SEED:#x}");
     }
 }
+
+#[test]
+fn numbering_restart_round_trips_through_docx_rs() {
+    use docx_rs::{DocumentChild, IndentLevel, LevelOverride, LevelText, Numbering, NumberingId, NumberingProperty, Start};
+
+    let mut doc = open(
+        "<w:p><w:r><w:t>First</w:t></w:r></w:p><w:p><w:r><w:t>Restart</w:t></w:r></w:p><w:p><w:r><w:t>Continue</w:t></w:r></w:p>",
+        &[],
+    );
+    let original = doc.create_list(ListTemplate::Bullet).unwrap();
+    doc.apply_list(p(0), original, 2).unwrap();
+    doc.apply_list(p(1), original, 5).unwrap();
+    doc.apply_list(p(2), original, 5).unwrap();
+    let restarted = doc.restart_list(p(1), 7).unwrap();
+
+    let reopened = docx_rs::read_docx(&doc.to_bytes().unwrap()).expect("docx-rs reads the numbered document");
+    let [abstract_numbering] = reopened.numberings.abstract_nums.as_slice() else {
+        panic!("expected one abstract numbering: {:?}", reopened.numberings.abstract_nums);
+    };
+    assert_eq!(abstract_numbering.id, 0);
+    assert_eq!(abstract_numbering.levels.len(), 9);
+    for (index, level) in abstract_numbering.levels.iter().enumerate() {
+        assert_eq!(level.level, index);
+        assert_eq!(level.start, Start::new(1));
+        assert_eq!(level.format.val, "bullet");
+        assert_eq!(level.text, LevelText::new(["•", "○", "▪"][index % 3]));
+    }
+
+    let original = usize::try_from(original).unwrap();
+    let restarted = usize::try_from(restarted).unwrap();
+    assert_ne!(original, restarted);
+    assert_eq!(
+        reopened.numberings.numberings,
+        [
+            Numbering::new(original, abstract_numbering.id),
+            Numbering::new(restarted, abstract_numbering.id).add_override(LevelOverride::new(5).start(7)),
+        ],
+    );
+    let numbering: Vec<_> = reopened.document.children.iter().filter_map(|child| match child {
+        DocumentChild::Paragraph(paragraph) => Some(paragraph.property.numbering_property.as_ref()),
+        _ => None,
+    }).collect();
+    let expected = [
+        NumberingProperty::new().add_num(NumberingId::new(original), IndentLevel::new(2)),
+        NumberingProperty::new().add_num(NumberingId::new(restarted), IndentLevel::new(5)),
+        NumberingProperty::new().add_num(NumberingId::new(restarted), IndentLevel::new(5)),
+    ];
+    assert_eq!(numbering, expected.iter().map(Some).collect::<Vec<_>>());
+}

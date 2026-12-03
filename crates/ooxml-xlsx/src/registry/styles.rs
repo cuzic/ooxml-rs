@@ -31,6 +31,16 @@ use crate::workbook::Workbook;
 
 const REL_STYLES: &str = "http://schemas.openxmlformats.org/officeDocument/2006/relationships/styles";
 
+#[cfg(test)]
+thread_local! {
+    static ACTIVATIONS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
+#[cfg(test)]
+pub(crate) fn activation_count() -> usize {
+    ACTIVATIONS.get()
+}
+
 /// The tables a registry can grow.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub(crate) enum Which {
@@ -135,6 +145,21 @@ pub(crate) struct Styles {
     /// Largest existing reference into each table (cell/row `s`, column
     /// `style`, `xf` ids).
     max_ref: HashMap<Which, u32>,
+}
+
+impl Styles {
+    /// How many entries each style table holds now (and the custom codes a
+    /// `dxf` took): two marks differ exactly when a write appended to any of
+    /// them. `truncate_fast` replays a cut that grew a table (PR #302 round 1,
+    /// owner decision 2026-12-03).
+    pub(crate) fn growth_mark(&self) -> [u32; 7] {
+        let n = |w: Which| self.tables.get(&w).map_or(0, |t| t.count);
+        #[cfg(test)]
+        if crate::mutant_hooks::on(crate::mutant_hooks::Hook::OnlyCellXfsMark) {
+            return [0, 0, 0, 0, n(Which::CellXfs), 0, 0];
+        }
+        [n(Which::NumFmts), n(Which::Fonts), n(Which::Fills), n(Which::Borders), n(Which::CellXfs), n(Which::Dxfs), self.dxf_codes.len() as u32]
+    }
 }
 
 /// What a style plan produces.
@@ -433,6 +458,8 @@ impl Styles {
     /// part; [`Error::UnsupportedStylesPart`] when its root is not a
     /// SpreadsheetML `styleSheet`.
     pub(crate) fn activate(wb: &mut Workbook) -> Result<Styles> {
+        #[cfg(test)]
+        ACTIVATIONS.set(ACTIVATIONS.get() + 1);
         let part = styles_part(wb)?.ok_or(Error::NoStylesPart)?;
         let ids = scan_ids(wb, &part)?;
         let max_id = ids.numfmt;
