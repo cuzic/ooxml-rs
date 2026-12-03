@@ -267,21 +267,28 @@ impl Workbook {
     }
 
     /// Updates a workbook-wide name, or removes it when the formula is empty.
+    /// See [Self::set_defined_names] for validation on creation.
     pub fn set_global_defined_name(&mut self, name: &str, formula: &str) -> Result<()> {
         self.set_defined_name(name, formula, None, None)
     }
 
     /// Updates a defined name with an optional zero-based worksheet scope.
+    /// See [Self::set_defined_names] for validation on creation.
     pub fn set_defined_name(&mut self, name: &str, formula: &str, sheet: Option<u32>, comment: Option<&str>) -> Result<()> {
         self.set_defined_names([(name, formula, sheet, comment)])
     }
 
     /// Applies workbook-wide name additions, updates, and removals in order.
+    /// See [Self::set_defined_names] for validation on creation.
     pub fn set_global_defined_names<'a>(&mut self, edits: impl IntoIterator<Item = (&'a str, &'a str)>) -> Result<()> {
         self.set_defined_names(edits.into_iter().map(|(name, formula)| (name, formula, None, None)))
     }
 
     /// Applies defined name edits with their optional scopes and comments in order.
+    ///
+    /// Creating a name that fails lexical validation returns [Error::InvalidName].
+    /// Existing names can still be updated or removed. An error leaves the
+    /// workbook unchanged.
     pub fn set_defined_names<'a>(&mut self, edits: impl IntoIterator<Item = (&'a str, &'a str, Option<u32>, Option<&'a str>)>) -> Result<()> {
         self.check_editable()?;
         let part = self.workbook_part.clone();

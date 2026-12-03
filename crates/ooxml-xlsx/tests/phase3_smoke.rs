@@ -110,7 +110,11 @@ fn new_defined_name_lexical_validation_is_atomic() {
     let before = book.to_bytes().unwrap();
     let too_long = "a".repeat(256);
     let too_many_units = "𐐀".repeat(128);
-    for bad in ["", "1Start", "?Start", "Middle Space", "A+B", "A\u{a0}B", "A\u{85}B", &too_long, &too_many_units] {
+    for bad in [
+        "", "1Start", "?Start", "Middle Space", "A+B",
+        "\u{3000}A", "\u{80}A", "A\u{a0}B", "A\u{80}B",
+        &too_long, &too_many_units,
+    ] {
         let err = book.set_defined_name(bad, "$B$1", Some(0), None).unwrap_err();
         assert_eq!(err.kind(), "InvalidName");
         assert_eq!(err.cell(), None);
