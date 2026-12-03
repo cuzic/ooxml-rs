@@ -568,21 +568,21 @@ impl FixtureRegistry {
         registry
     }
 
-    fn check_additions(&self, after: &Self, mut kinds: Vec<&str>) {
+    fn check_additions(&self, after: &Self, mut kinds: Vec<&str>, context: &str) {
         let mut added = Vec::new();
         for (key, count) in &after.definitions {
             if !self.definitions.contains_key(key) {
-                assert!(!self.occupied.contains(key), "allocated a referenced id: {key:?}");
-                assert_eq!(*count, 1, "duplicate new id: {key:?}");
+                assert!(!self.occupied.contains(key), "{context}: allocated a referenced id: {key:?}");
+                assert_eq!(*count, 1, "{context}: duplicate new id: {key:?}");
                 added.push(key.0);
             }
         }
         for (key, count) in &self.definitions {
-            assert_eq!(after.definitions.get(key), Some(count), "{key:?}");
+            assert_eq!(after.definitions.get(key), Some(count), "{context}: {key:?}");
         }
         added.sort_unstable();
         kinds.sort_unstable();
-        assert_eq!(added, kinds);
+        assert_eq!(added, kinds, "{context}: allocated id kinds");
     }
 }
 
@@ -641,23 +641,23 @@ fn fixture_sweep() {
         if let Some(num) = fixture_edit(&mut doc, &allowed, |d| d.create_list(ListTemplate::Decimal)) {
             successes[0] += 1;
             let created = registry(&doc);
-            initial.check_additions(&created, vec!["num", "abstract", "nsid"]);
+            initial.check_additions(&created, vec!["num", "abstract", "nsid"], stem);
             let numbering = related_part(&doc, "numbering").unwrap();
             for i in 0..texts[0].len() {
                 if fixture_edit(&mut doc, &[&main], |d| d.apply_list(p(i), num, 0)).is_none() {
                     continue;
                 }
                 successes[1] += 1;
-                created.check_additions(&registry(&doc), vec![]);
+                created.check_additions(&registry(&doc), vec![], stem);
                 let before = registry(&doc);
                 if fixture_edit(&mut doc, &[&main, &numbering], |d| d.restart_list(p(i), 3)).is_some() {
                     successes[2] += 1;
-                    before.check_additions(&registry(&doc), vec!["num"]);
+                    before.check_additions(&registry(&doc), vec!["num"], stem);
                 }
                 let before = registry(&doc);
                 if fixture_edit(&mut doc, &[&main], |d| d.remove_from_list(p(i))).is_some() {
                     successes[3] += 1;
-                    before.check_additions(&registry(&doc), vec![]);
+                    before.check_additions(&registry(&doc), vec![], stem);
                 }
                 break;
             }
@@ -666,10 +666,10 @@ fn fixture_sweep() {
         for i in 0..texts[0].len() {
             if fixture_edit(&mut doc, &[&main], |d| d.add_bookmark("RegistrySweepBookmark", whole(i))).is_some() {
                 successes[4] += 1;
-                before.check_additions(&registry(&doc), vec!["annotation"]);
+                before.check_additions(&registry(&doc), vec!["annotation"], stem);
                 if fixture_edit(&mut doc, &[&main], |d| d.remove_bookmark("RegistrySweepBookmark")).is_some() {
                     successes[5] += 1;
-                    before.check_additions(&registry(&doc), vec![]);
+                    before.check_additions(&registry(&doc), vec![], stem);
                 }
                 break;
             }
@@ -679,10 +679,98 @@ fn fixture_sweep() {
         let allowed: Vec<_> = styles_part.as_deref().into_iter().collect();
         if fixture_edit(&mut doc, &allowed, |d| d.add_style(&style("Registry Sweep Style"))).is_some() {
             successes[6] += 1;
-            before.check_additions(&registry(&doc), vec!["style"]);
+            before.check_additions(&registry(&doc), vec!["style"], stem);
         }
         let reopened = Document::from_bytes(doc.to_bytes().unwrap()).unwrap();
         assert_eq!(story_texts(&reopened), texts, "{stem}");
     }
     assert!(successes.iter().all(|&count| count > 0), "{successes:?}");
+}
+
+/// Fixed-seed LCG, using high bits for bounded choices. Random IDs returned
+/// by the document do not participate in drawing the next operation.
+fn registry_choice(state: &mut u64, upper: usize) -> usize {
+    *state = state.wrapping_mul(6_364_136_223_846_793_005).wrapping_add(1);
+    (*state >> 32) as usize % upper
+}
+
+#[test]
+fn t_reg_random_operations_on_every_writable_fixture() {
+    const SEED: u64 = 0x0011_7e69_5295_6be7;
+    const STEPS: usize = 100;
+    const OPERATIONS: [&str; 6] = [
+        "create list",
+        "apply list",
+        "restart list",
+        "remove from list",
+        "add bookmark",
+        "add style",
+    ];
+
+    let expected: Vec<_> = writable().collect();
+    let mut checked = Vec::new();
+    let mut successes = [0; OPERATIONS.len()];
+    for (index, &stem) in ALL.iter().enumerate() {
+        let input = fixture(stem);
+        let mut doc = match Document::from_bytes(input) {
+            Ok(doc) => doc,
+            Err(error) => {
+                assert!(UNOPENABLE.contains(&stem), "{stem}: {error}");
+                continue;
+            }
+        };
+        assert!(!UNOPENABLE.contains(&stem), "{stem}: unexpectedly opened");
+        let gate = doc.write_gate();
+        assert_eq!(gate.is_ok(), expected.contains(&stem), "{stem}: {gate:?}");
+        if gate.is_err() {
+            continue;
+        }
+        checked.push(stem);
+
+        let paragraphs = doc.story_at(StoryIndex::MAIN).unwrap().paragraphs().count();
+        let seed = SEED ^ (index as u64 + 1).wrapping_mul(0x9E37_79B9_7F4A_7C15);
+        let mut state = seed;
+        let mut lists = Vec::new();
+        let mut before = doc.to_bytes().unwrap();
+        let mut registry = FixtureRegistry::read(&before);
+        for step in 0..STEPS {
+            let operation = registry_choice(&mut state, OPERATIONS.len());
+            let para = registry_choice(&mut state, paragraphs.max(1));
+            let list = registry_choice(&mut state, lists.len().max(1));
+            let id = lists.get(list).copied().unwrap_or(0);
+            let level = registry_choice(&mut state, 10) as u8;
+            let name = format!("TregRandom{step}");
+            let context = format!("{stem}, seed {seed:#x}, step {step}, {} (paragraph {para}, list {id}, level {level})", OPERATIONS[operation]);
+
+            let (result, additions) = match operation {
+                0 => (
+                    doc.create_list(if level.is_multiple_of(2) { ListTemplate::Decimal } else { ListTemplate::Bullet })
+                        .map(|id| lists.push(id)),
+                    vec!["num", "abstract", "nsid"],
+                ),
+                1 => (doc.apply_list(p(para), id, level), vec![]),
+                2 => (doc.restart_list(p(para), u32::from(level) + 1).map(|id| lists.push(id)), vec!["num"]),
+                3 => (doc.remove_from_list(p(para)), vec![]),
+                4 => (doc.add_bookmark(&name, whole(para)).map(drop), vec!["annotation"]),
+                5 => (doc.add_style(&style(&name)).map(drop), vec!["style"]),
+                _ => unreachable!(),
+            };
+            let after = doc.to_bytes().unwrap_or_else(|error| panic!("{context}: {error}"));
+            match result {
+                Ok(()) => {
+                    successes[operation] += usize::from(after != before);
+                    let actual = FixtureRegistry::read(&after);
+                    registry.check_additions(&actual, additions, &context);
+                    before = after;
+                    registry = actual;
+                }
+                Err(error) => assert_eq!(after, before, "{context}: {error}: refusal changed ZIP bytes"),
+            }
+        }
+        Document::from_bytes(before).unwrap_or_else(|error| panic!("{stem}, seed {seed:#x}: cannot reopen: {error}"));
+    }
+    assert_eq!(checked, expected);
+    for (operation, count) in OPERATIONS.into_iter().zip(successes) {
+        assert!(count > 0, "no {operation} changed the output for base seed {SEED:#x}");
+    }
 }

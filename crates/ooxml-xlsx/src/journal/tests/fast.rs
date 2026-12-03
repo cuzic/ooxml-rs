@@ -1,0 +1,1195 @@
+//! J3d: `truncate_fast` (ADR-0024 §10.3, Test oracle 14).
+//!
+//! `truncate` takes the fast path when every cut op is one a cell restore
+//! undoes (judged at append, `Fast`), and replays otherwise or when the fast
+//! path fails inside. Oracle 14: after a cut by either, the Journals are the
+//! same: bytes (the saved output), normalized reads, echoes, and white-box the
+//! census, the row indexes, `tracked`, the key index and the ends; then the
+//! same further ops give equal results on both. Shared strings and styles are
+//! compared through the saved bytes. R4 drops unreferenced shared strings left
+//! by a fast cut. A cut that grew a style table replays.
+
+use std::assert_matches;
+use std::collections::BTreeMap;
+use std::fmt::Write as _;
+
+use proptest::prelude::*;
+
+use super::oracle1::{Case, case_s, structural_case_s};
+use super::truncate::{Step, build, observe, open, put, steps_of};
+use crate::journal::op::{Field, WriteValue};
+use crate::journal::view::Echo;
+use super::*;
+use crate::journal::replay::tests::{group, maps, oracle};
+use crate::journal::truncate::TruncMutant;
+
+/// The two Journals' state, white-box, as text; the row indexes apart (only
+/// the sheets both have built one for are compared).
+fn white_box(j: &mut Journal) -> (String, BTreeMap<usize, String>) {
+    let mut out = String::new();
+    for o in j.log() {
+        writeln!(out, "log {} {:?} {:?} {} {:?}", o.seq, o.origin, o.op, o.applied, o.fast).unwrap();
+    }
+    writeln!(out, "next {} mark {} epoch {:?} dead_fx {}", j.next_seq, j.commit_mark, j.epoch, j.dead_fx_changed).unwrap();
+    writeln!(out, "ids {:?}", j.ids).unwrap();
+    writeln!(out, "maps {}", maps(j)).unwrap();
+    writeln!(out, "calcs {:?} carried {:?}", j.calcs, j.carried).unwrap();
+    for (k, t) in &j.tracked {
+        writeln!(
+            out,
+            "tracked {k:?} since {} differs {} snap {:?} state {:?} cseq {:?} sseqs {:?} base_p {:?}",
+            t.since,
+            t.differs,
+            t.snap.node().map(crate::journal::state::tree),
+            t.state,
+            t.content_seq,
+            t.style_seqs,
+            t.base_p
+        )
+        .unwrap();
+    }
+    let mut keys: Vec<_> = j.keys.iter().map(|(k, v)| format!("{k:?} {v:?}")).collect();
+    keys.sort();
+    writeln!(out, "keys {keys:?}").unwrap();
+    let mut ends: Vec<_> = j.echo_ends.iter().map(|(k, v)| format!("{k:?} {v}")).collect();
+    ends.sort();
+    writeln!(out, "ends {ends:?}").unwrap();
+    let mut records: Vec<_> = j.records.iter().map(|(k, r)| format!("{k:?} {r:?}")).collect();
+    records.sort();
+    writeln!(out, "records {records:?}").unwrap();
+    writeln!(out, "raw_input {:?}", j.raw_input.keys().collect::<Vec<_>>()).unwrap();
+    // the census: by position (the formula ids differ), the dependents of each cell
+    let positions: Vec<(usize, CellIndex)>;
+    {
+        let wb = j.shadow();
+        let mut cells: Vec<String> = wb.census.by_pos.iter().map(|((s, a), f)| format!("{s}!{a} {:?}", wb.census.get(*f))).collect();
+        cells.sort();
+        writeln!(out, "census {cells:?}").unwrap();
+        let mut vm: Vec<_> = wb.census.vm_cells.iter().map(|(s, a)| format!("{s}!{a}")).collect();
+        vm.sort();
+        let mut imp: Vec<_> = wb.census.implicit_references.iter().copied().collect();
+        imp.sort_unstable();
+        writeln!(out, "vm {vm:?} implicit {imp:?} bx {} block {}", wb.census.bx_any, wb.census.block.is_some()).unwrap();
+        positions = wb.census.alive().map(|(_, c)| (c.sheet, c.at)).collect();
+    }
+    let mut positions = positions;
+    positions.sort_by_key(|&(s, a)| (s, a.row, a.col));
+    for (sheet, at) in positions {
+        let wb = j.shadow_mut();
+        let mut cells: Vec<String> = wb.compute_dependents(sheet, at).cells.iter().map(|(s, c)| format!("{s}!{c}")).collect();
+        cells.sort();
+        writeln!(out, "dependents of {sheet}!{at}: {cells:?}").unwrap();
+    }
+    let mut vm_derived = Vec::new();
+    for k in j.tracked.keys().copied().collect::<Vec<_>>() {
+        // the census entry and `vm` of each tracked cell (its row index entry
+        // is compared with the indexes, where both sides built one)
+        let (sheet, at) = index_of_key(j, &k);
+        let wb = j.shadow();
+        let fcell = wb.census.at(sheet, at).and_then(|f| wb.census.get(f)).map(|c| format!("{c:?}"));
+        vm_derived.push(format!("{fcell:?} {}", wb.census.vm_cells.contains(&(sheet, at))));
+    }
+    writeln!(out, "derived {vm_derived:?}").unwrap();
+    // which parts a save would write again (PR #302 M1: a cut that leaves a
+    // sheet dirty changes the bytes)
+    let parts: Vec<String> = j.shadow().sheets.iter().filter_map(|e| e.part.clone()).collect();
+    let mut dirty = Vec::new();
+    for part in parts {
+        let d = j.shadow_mut().pkg.xml_part(&part).is_ok_and(|d| d.is_dirty());
+        dirty.push(format!("{part}:{d}"));
+    }
+    writeln!(out, "dirty {dirty:?}").unwrap();
+    let indexes = j.shadow().indexes.iter().map(|(s, i)| (*s, format!("{i:?}"))).collect();
+    (out, indexes)
+}
+
+/// `Err` names the first difference between the two Journals' states.
+fn compare(a: &mut Journal, b: &mut Journal) -> Result<(), String> {
+    let ((wa, ia), (wb, ib)) = (white_box(a), white_box(b));
+    if wa != wb {
+        let d = wa.lines().zip(wb.lines()).find(|(x, y)| x != y).map(|(x, y)| format!("fast:   {x}\nreplay: {y}"));
+        return Err(format!("white-box state: {}", d.unwrap_or_else(|| "length".into())));
+    }
+    // The row indexes, whole (PR #302 M2: an empty session row counts), for
+    // the sheets both have built one for.
+    for (s, x) in &ia {
+        if let Some(y) = ib.get(s)
+            && x != y
+        {
+            return Err(format!("row index of sheet {s}\nfast:   {x}\nreplay: {y}"));
+        }
+    }
+    let (oa, ob) = (observe(a), observe(b));
+    if oa != ob {
+        return Err(format!("reads, echoes or counters differ\nfast:\n{oa}\nreplay:\n{ob}"));
+    }
+    Ok(())
+}
+
+thread_local! {
+    /// A mutant the fast cuts of `oracle14` run under (the tests that show the
+    /// oracle kills it).
+    static ORACLE_MUTANT: std::cell::Cell<(Option<TruncMutant>, Option<crate::mutant_hooks::Hook>)> = const { std::cell::Cell::new((None, None)) };
+}
+
+/// `j.truncate(t)` under the thread's oracle mutant.
+fn mutated_truncate(j: &mut Journal, t: u64) -> Result<(), JournalError> {
+    let (m, hook) = ORACLE_MUTANT.get();
+    j.trunc_mutant = m;
+    let _g = hook.map(crate::mutant_hooks::Guard::set);
+    j.truncate(t)
+}
+
+/// What a case's cut did, for the coverage test.
+#[derive(Default, Debug, Clone, Copy)]
+struct Counts {
+    cut: u32,
+    fast: u32,
+    replayed: u32,
+    refused: u32,
+    saved_before: u32,
+    structural: u32,
+    driver_panics: u32,
+    immediate_saves: u32,
+    immediate_fast_saves: u32,
+}
+
+impl std::ops::AddAssign for Counts {
+    fn add_assign(&mut self, o: Counts) {
+        self.cut += o.cut;
+        self.fast += o.fast;
+        self.replayed += o.replayed;
+        self.refused += o.refused;
+        self.saved_before += o.saved_before;
+        self.structural += o.structural;
+        self.driver_panics += o.driver_panics;
+        self.immediate_saves += o.immediate_saves;
+        self.immediate_fast_saves += o.immediate_fast_saves;
+    }
+}
+
+fn compare_saved_bytes(a: Result<Vec<u8>, JournalError>, b: Result<Vec<u8>, JournalError>) -> Result<bool, String> {
+    match (a, b) {
+        (Ok(a), Ok(b)) if a == b => Ok(true),
+        (Err(a), Err(b)) if format!("{a:?}") == format!("{b:?}") => Ok(false),
+        (a, b) => Err(format!("saved bytes or errors differ: {:?} vs {:?}", a.map(|v| v.len()), b.map(|v| v.len()))),
+    }
+}
+
+#[test]
+fn save_comparison_distinguishes_errors_from_successful_bytes() {
+    assert_matches!(compare_saved_bytes(Ok(vec![1]), Ok(vec![1])), Ok(true));
+    assert_matches!(
+        compare_saved_bytes(Err(JournalError::Broken { at: 1 }), Err(JournalError::Broken { at: 1 })),
+        Ok(false)
+    );
+    assert!(compare_saved_bytes(Err(JournalError::Broken { at: 1 }), Err(JournalError::Broken { at: 2 })).is_err());
+}
+
+/// Runs `case` twice, cuts both at the end of the first `k` steps (one by
+/// `truncate`, the other with the fast path off), compares them, runs the cut
+/// steps again on both and compares again, and saves both.
+fn oracle14(case: &Case, k: usize, near_end: bool, save_at: Option<usize>, ragged: bool) -> Result<Counts, String> {
+    // Driving a case runs oracle 1's per-op assertions; one of them fails for a
+    // case this generator can draw at about 1 in 1,000 (an `add_table` over an
+    // array result cell: the sequential call says `ArrayResultCell`, the
+    // Journal `TableRange`; it does not involve a truncation, J3e's). Only that
+    // panic is skipped, and counted; any other one fails the test.
+    let (base, steps) = match std::panic::catch_unwind(|| steps_of(case)) {
+        Ok(x) => x,
+        Err(payload) => {
+            let msg = payload.downcast_ref::<String>().map(String::as_str).or_else(|| payload.downcast_ref::<&str>().copied()).unwrap_or("");
+            if msg.contains("ArrayResultCell") && msg.contains("TableRange") {
+                return Ok(Counts { driver_panics: 1, ..Counts::default() });
+            }
+            std::panic::resume_unwind(payload);
+        }
+    };
+    let base = if ragged { ragged_base(&base) } else { base };
+    oracle14_on(&base, &steps, k, near_end, save_at)
+}
+
+/// Oracle 14 over a Base and the steps taken on it.
+fn oracle14_on(base: &[u8], steps: &[Step], k: usize, near_end: bool, save_at: Option<usize>) -> Result<Counts, String> {
+    let base = base.to_vec();
+    let n = steps.len();
+    let k = if near_end { n.saturating_sub(1 + k % 2) } else { k % (n + 1) };
+    let save_at = save_at.map(|m| m % (n + 1));
+    let mut c = Counts { structural: u32::from(steps.iter().any(|s| matches!(s, Step::Structural(_)))), ..Counts::default() };
+    let t = build(&base, steps, k, save_at.filter(|&m| m <= k)).current_seq();
+    let mut a = build(&base, steps, n, save_at);
+    let mut b = build(&base, steps, n, save_at);
+    b.fast_off = true;
+    if a.commit_mark > t {
+        c.refused = 1;
+        return Ok(c);
+    }
+    c.saved_before = u32::from(a.commit_mark > 0);
+    c.cut = u32::from(a.current_seq() > t);
+    let (ra, rb) = (mutated_truncate(&mut a, t), b.truncate(t));
+    if format!("{ra:?}") != format!("{rb:?}") {
+        return Err(format!("results: {ra:?} vs {rb:?}"));
+    }
+    ra.map_err(|e| format!("{e:?}"))?;
+    c.fast = a.fast_stats.fast;
+    c.replayed = a.fast_stats.ineligible + a.fast_stats.fell_back;
+    assert_eq!(a.fast_stats.fell_back, 0, "the fast path failed inside");
+    compare(&mut a, &mut b).map_err(|e| format!("after the cut: {e}"))?;
+    // saved right after the cut, on both sides (further ops would overwrite
+    // what a stale dirty flag or an empty row changed), on Journals of their
+    // own so that the further ops below still run on unsaved ones (M3)
+    {
+        let mut a2 = build(&base, steps, n, save_at);
+        let mut b2 = build(&base, steps, n, save_at);
+        b2.fast_off = true;
+        mutated_truncate(&mut a2, t).map_err(|e| format!("{e:?}"))?;
+        b2.truncate(t).map_err(|e| format!("{e:?}"))?;
+        let saved = compare_saved_bytes(a2.save(), b2.save()).map_err(|e| format!("immediately after the cut: {e}"))?;
+        c.immediate_saves = u32::from(saved);
+        c.immediate_fast_saves = u32::from(saved && a2.fast_stats.fast > 0);
+    }
+    // the same further ops on both: the cut steps again
+    for step in &steps[k..] {
+        let (x, y) = match step {
+            Step::Input(i) => (a.append(Api::Native, (**i).clone()).map(drop), b.append(Api::Native, (**i).clone()).map(drop)),
+            Step::Structural(s) => (journal_structural(&mut a, s), journal_structural(&mut b, s)),
+        };
+        if format!("{x:?}") != format!("{y:?}") {
+            return Err(format!("further op {step:?}: {x:?} vs {y:?}"));
+        }
+    }
+    compare(&mut a, &mut b).map_err(|e| format!("after the further ops: {e}"))?;
+    match (a.save(), b.save()) {
+        (Ok(x), Ok(y)) if x == y => {}
+        (Err(_), Err(_)) => {}
+        (x, y) => return Err(format!("the saved bytes differ: {:?} vs {:?}", x.map(|v| v.len()), y.map(|v| v.len()))),
+    }
+    Ok(c)
+}
+
+fn cases() -> u32 {
+    std::env::var("OOXML_J3_CASES").ok().and_then(|v| v.parse().ok()).unwrap_or(256)
+}
+
+proptest! {
+    #![proptest_config(ProptestConfig::with_cases(cases()))]
+
+    /// Oracle 14 over the keyed and barrier generator.
+    #[test]
+    fn truncate_fast_equals_replay(case in case_s(), k in 0usize..40, near in any::<bool>(), save_at in prop::option::of(0usize..12), ragged in any::<bool>()) {
+        if let Err(e) = oracle14(&case, k, near, save_at, ragged) { panic!("{e}\n{case:#?}"); }
+    }
+
+    /// The same over cases with structural ops (cuts after a kept one).
+    #[test]
+    fn truncate_fast_equals_replay_with_structural_ops(case in structural_case_s(), k in 0usize..40, near in any::<bool>(), save_at in prop::option::of(0usize..12), ragged in any::<bool>()) {
+        if let Err(e) = oracle14(&case, k, near, save_at, ragged) { panic!("{e}\n{case:#?}"); }
+    }
+}
+
+proptest! {
+    #![proptest_config(ProptestConfig::with_cases(
+        std::env::var("OOXML_J3_CASES").ok().and_then(|v| v.parse().ok()).unwrap_or(2_000)
+    ))]
+
+    #[test]
+    #[ignore = "2,000 cases: run by hand (OOXML_J3_CASES, release)"]
+    fn oracle14_2k(case in case_s(), k in 0usize..40, near in any::<bool>(), save_at in prop::option::of(0usize..12), ragged in any::<bool>()) {
+        if let Err(e) = oracle14(&case, k, near, save_at, ragged) { panic!("{e}\n{case:#?}"); }
+    }
+
+    #[test]
+    #[ignore = "2,000 cases: run by hand (OOXML_J3_CASES, release)"]
+    fn oracle14_ragged_2k(steps in ragged_steps_s().prop_map(|s| accepted_only(&ragged_keyed_base(), s)), k in 0usize..12, near in any::<bool>(), save_at in prop::option::of(0usize..10)) {
+        if let Err(e) = oracle14_on(&ragged_keyed_base(), &steps, k, near, save_at) { panic!("{e}\n{steps:#?}"); }
+    }
+
+    #[test]
+    #[ignore = "2,000 cases: run by hand (OOXML_J3_CASES, release)"]
+    fn oracle14_structural_2k(case in structural_case_s(), k in 0usize..40, near in any::<bool>(), save_at in prop::option::of(0usize..12), ragged in any::<bool>()) {
+        if let Err(e) = oracle14(&case, k, near, save_at, ragged) { panic!("{e}\n{case:#?}"); }
+    }
+}
+
+/// A meaningful share of the generated cuts takes the fast path, and the
+/// others replay for a reason (ineligible ops, structural ops, an earlier save).
+#[test]
+fn oracle14_generators_take_the_fast_path_often_enough() {
+    use proptest::strategy::{Strategy, ValueTree};
+    use proptest::test_runner::TestRunner;
+    let mut runner = TestRunner::deterministic();
+    let mut total = Counts::default();
+    for i in 0..400 {
+        let case = if i % 2 == 0 { case_s().new_tree(&mut runner).unwrap().current() } else { structural_case_s().new_tree(&mut runner).unwrap().current() };
+        let k = (0usize..40).new_tree(&mut runner).unwrap().current();
+        let near = any::<bool>().new_tree(&mut runner).unwrap().current();
+        let save_at = prop::option::of(0usize..12).new_tree(&mut runner).unwrap().current();
+        let ragged = any::<bool>().new_tree(&mut runner).unwrap().current();
+        total += oracle14(&case, k, near, save_at, ragged).unwrap_or_else(|e| panic!("{e}\n{case:#?}"));
+    }
+    eprintln!("oracle 14 coverage over 400 draws: {total:?}");
+    assert!(total.cut >= 100, "{total:?}");
+    // at least an eighth of the cuts that cut something take the fast path
+    // (a sixth before a cut that grew a style table replayed)
+    assert!(total.fast * 8 >= total.cut, "{total:?}");
+    assert!(total.replayed >= 20, "{total:?}");
+    assert!(total.immediate_saves >= 200, "{total:?}");
+    assert!(total.immediate_fast_saves >= 25, "{total:?}");
+    assert!(total.saved_before >= 20, "{total:?}");
+    assert!(total.structural >= 50, "{total:?}");
+    // only the known `add_table` difference is skipped, rarely
+    assert!(total.driver_panics <= 4, "{total:?}");
+}
+
+/// `base` with its first sheet's formatting made ragged (single quotes, a
+/// space before `/>`, empty rows at the end), so that nodes are not in the
+/// canonical form a re-render would give them: a stale dirty flag then shows
+/// in the saved bytes (PR #302 M1/M3).
+fn ragged_base(base: &[u8]) -> Vec<u8> {
+    use std::io::{Cursor, Read, Write};
+    let mut z = zip::ZipArchive::new(Cursor::new(base)).expect("a package");
+    let mut out = zip::ZipWriter::new(Cursor::new(Vec::new()));
+    for i in 0..z.len() {
+        let mut f = z.by_index(i).expect("an entry");
+        let name = f.name().expect("a name").into_owned();
+        let mut body = Vec::new();
+        f.read_to_end(&mut body).expect("bytes");
+        if name == "xl/worksheets/sheet1.xml" {
+            let t = String::from_utf8(body).expect("text");
+            let t = t.replace("</sheetData>", "<row r='30' /><row r='31' s='1' customFormat='1' /></sheetData>").replace("<sheetData>", "<sheetData >");
+            body = t.replace(r#"<row r="6" s="2" customFormat="1"/>"#, "<row r='6'  s='2' customFormat='1' />").into_bytes();
+        }
+        out.start_file(name, zip::write::SimpleFileOptions::default()).expect("zip");
+        out.write_all(&body).expect("zip");
+    }
+    out.finish().expect("zip").into_inner()
+}
+
+/// The Base of the keyed generator: containers that are empty or in a form a
+/// re-render would change (no canonical text), so that a stale dirty flag or
+/// an extra empty row shows in the bytes.
+fn ragged_keyed_base() -> Vec<u8> {
+    ragged_package(&["<sheetData ><row r='1' ><c r='A1'><v>1</v></c></row><row r='3' /></sheetData>", "<sheetData />"])
+}
+
+/// Keyed ops (and a few structural ones) on a small grid of the ragged Base.
+fn ragged_steps_s() -> impl Strategy<Value = Vec<Step>> {
+    use super::model::{Axis, StructOp};
+    let cell_s = (0usize..2, 0usize..2, 1u32..5).prop_map(|(sheet, col, row)| (sheet, format!("{}{row}", ["A", "B"][col])));
+    let keyed = (cell_s, 0u8..6, 0u8..30).prop_map(|((sheet, a1), what, v)| {
+        let call = match what {
+            0 => CellCall::Number(f64::from(v)),
+            1 => CellCall::String(format!("s{v}")),
+            2 => CellCall::Font(bold()),
+            3 => CellCall::ClearValue,
+            4 => CellCall::StyleIndex(u32::from(v) % 9),
+            _ => CellCall::Formula("A1+1".into()),
+        };
+        Step::Input(Box::new(cell(sheet, &a1, call)))
+    });
+    let structural = (0usize..2, any::<bool>(), any::<bool>(), 0u32..4).prop_map(|(sheet, row, insert, at)| {
+        Step::Structural(StructOp { sheet, axis: if row { Axis::Row } else { Axis::Col }, insert, at, count: 1 })
+    });
+    prop::collection::vec(prop_oneof![9 => keyed, 1 => structural], 2..10)
+}
+
+/// `steps` without the structural ops a Journal refuses (`build` expects the
+/// accepted ones); the keyed ones stay, a refusal there is repeated by both sides.
+fn accepted_only(base: &[u8], steps: Vec<Step>) -> Vec<Step> {
+    let mut j = open(base);
+    steps
+        .into_iter()
+        .filter(|s| match s {
+            Step::Input(i) => {
+                let _ = j.append(Api::Native, (**i).clone());
+                true
+            }
+            Step::Structural(o) => journal_structural(&mut j, o).is_ok(),
+        })
+        .collect()
+}
+
+proptest! {
+    #![proptest_config(ProptestConfig::with_cases(cases()))]
+
+    /// Oracle 14 over a ragged Base and mostly keyed ops: the cut cells share
+    /// empty containers, which is where M1 and M2 live.
+    #[test]
+    fn truncate_fast_equals_replay_on_a_ragged_base(steps in ragged_steps_s().prop_map(|s| accepted_only(&ragged_keyed_base(), s)), k in 0usize..12, near in any::<bool>(), save_at in prop::option::of(0usize..10)) {
+        if let Err(e) = oracle14_on(&ragged_keyed_base(), &steps, k, near, save_at) { panic!("{e}\n{steps:#?}"); }
+    }
+}
+
+/// Oracle 14 kills the M1 and M2 mutants (PR #302 round 1, M3): over
+/// deterministic draws, the comparison right after the cut fails with the
+/// mutant on and passes with it off.
+#[test]
+fn oracle14_kills_the_m1_and_m2_mutants() {
+    use proptest::strategy::{Strategy, ValueTree};
+    use proptest::test_runner::TestRunner;
+    let run = |m: Option<TruncMutant>, hook: Option<crate::mutant_hooks::Hook>| -> Option<String> {
+        ORACLE_MUTANT.set((m, hook));
+        let mut runner = TestRunner::deterministic();
+        let mut found = None;
+        for _ in 0..1500 {
+            let steps = accepted_only(&ragged_keyed_base(), ragged_steps_s().new_tree(&mut runner).unwrap().current());
+            let k = (0usize..12).new_tree(&mut runner).unwrap().current();
+            let near = any::<bool>().new_tree(&mut runner).unwrap().current();
+            let save_at = prop::option::of(0usize..10).new_tree(&mut runner).unwrap().current();
+            if let Err(e) = oracle14_on(&ragged_keyed_base(), &steps, k, near, save_at) {
+                found = Some(e);
+                break;
+            }
+        }
+        ORACLE_MUTANT.set((None, None));
+        found
+    };
+    assert_eq!(run(None, None), None, "the oracle fails unmutated");
+    let m1 = run(Some(TruncMutant::FastRestoresOldestFirst), None);
+    assert!(m1.is_some(), "M1 (oldest snapshot first) survives oracle 14");
+    let m2 = run(None, Some(crate::mutant_hooks::Hook::DropSeenRow));
+    assert!(m2.is_some(), "M2 (a seen session row dropped) survives oracle 14");
+    eprintln!("M1: {}\nM2: {}", m1.unwrap().lines().next().unwrap_or(""), m2.unwrap().lines().next().unwrap_or(""));
+}
+
+// ---- fixed cases ----
+
+/// Two Journals over `base` that took `ops` (a save after the `save_after`-th),
+/// `a` with `truncate`'s fast path, `b` replaying. Both are cut at `t` and
+/// compared, the cut ops are taken again on both, and the saves are compared.
+fn cut_both(base: &[u8], ops: &[OpInput], save_after: Option<usize>, t: u64, m: Option<TruncMutant>) -> (Journal, Journal) {
+    let make = |off: bool| {
+        let mut j = open(base);
+        j.fast_off = off;
+        for (i, op) in ops.iter().enumerate() {
+            let _ = j.append(Api::Native, op.clone());
+            if save_after == Some(i + 1) {
+                j.save().unwrap();
+            }
+        }
+        j
+    };
+    let (mut a, mut b) = (make(false), make(true));
+    a.trunc_mutant = m;
+    a.truncate(t).unwrap();
+    b.truncate(t).unwrap();
+    compare(&mut a, &mut b).unwrap();
+    let again: Vec<OpInput> = ops.iter().skip(t as usize).cloned().collect();
+    for op in &again {
+        let (x, y) = (a.append(Api::Native, op.clone()).map(drop), b.append(Api::Native, op.clone()).map(drop));
+        assert_eq!(format!("{x:?}"), format!("{y:?}"));
+    }
+    compare(&mut a, &mut b).unwrap();
+    assert!(a.save().unwrap() == b.save().unwrap(), "the saved bytes differ");
+    (a, b)
+}
+
+fn stats(j: &Journal) -> (u32, u32, u32) {
+    (j.fast_stats.fast, j.fast_stats.ineligible, j.fast_stats.fell_back)
+}
+
+/// Keyed ops on ordinary cells, cut at several points: the fast path.
+#[test]
+fn keyed_ops_on_ordinary_cells_take_the_fast_path() {
+    let ops = [num("A1", 5.0), num("A2", 6.0), c1("B2", CellCall::Font(bold())), num("A1", 7.0), formula("C3", "A1+1"), c1("A2", CellCall::ClearValue)];
+    for t in 0..ops.len() as u64 {
+        let (a, _) = cut_both(&oracle(), &ops, None, t, None);
+        assert_eq!(stats(&a), (1, 0, 0), "t = {t}");
+    }
+}
+
+/// Review round 7, M4: `A1 = B5*2`, `insert_rows(3, 1)` kept, a write to `A1`
+/// cut: the cell is restored to the snapshot taken after the structural op.
+#[test]
+fn a_cut_write_after_a_kept_structural_op_gives_the_moved_formula() {
+    let mut a = open(&oracle());
+    put(&mut a, formula("E1", "B5*2"));
+    journal_structural(&mut a, &super::model::StructOp { sheet: 0, axis: super::model::Axis::Row, insert: true, at: 2, count: 1 }).unwrap();
+    let t = a.current_seq();
+    put(&mut a, num("E1", 3.0));
+    a.truncate(t).unwrap();
+    assert_eq!(stats(&a), (1, 0, 0));
+    let wb = a.shadow();
+    let f = wb.census.at(0, at("E1")).and_then(|f| wb.census.get(f)).expect("a formula");
+    assert_eq!(f.text, "B6*2", "{f:?}");
+}
+
+/// The same, every cut point, against replay.
+#[test]
+fn cutting_across_a_kept_structural_op_equals_replay() {
+    let ins = |at| super::model::StructOp { sheet: 0, axis: super::model::Axis::Row, insert: true, at, count: 1 };
+    for t in 1..=4u64 {
+        let build = |off: bool| {
+            let mut j = open(&oracle());
+            j.fast_off = off;
+            put(&mut j, formula("E1", "B5*2"));
+            journal_structural(&mut j, &ins(2)).unwrap();
+            put(&mut j, num("E1", 3.0));
+            put(&mut j, num("F1", 1.0));
+            j
+        };
+        let (mut a, mut b) = (build(false), build(true));
+        a.truncate(t).unwrap();
+        b.truncate(t).unwrap();
+        compare(&mut a, &mut b).unwrap();
+        assert!(a.save().unwrap() == b.save().unwrap());
+        assert_eq!(a.fast_stats.fast, u32::from((2..4).contains(&t)), "t = {t}");
+    }
+}
+
+/// An op the fast path does not undo makes `truncate` replay, at the cut and
+/// when it would be applied again.
+#[test]
+fn ineligible_ops_make_truncate_replay() {
+    use super::barrier::{autofilter, merge};
+    use super::splice::{rows_values, splice};
+    let ins = OpInput { sheet: 0, kind: OpKind::Structural { axis: crate::journal::ids::Axis::Row, kind: crate::journal::ids::StepKind::Insert, at: 2, count: 1 } };
+    let cases: Vec<(&str, Vec<u8>, OpInput)> = vec![
+        ("structural", oracle(), ins),
+        ("sheet", oracle(), super::sheets::add("Sx", 1)),
+        ("splice", oracle(), splice(crate::journal::ids::Axis::Row, 1, 1, rows_values())),
+        ("barrier", oracle(), merge("E1:F1")),
+        ("barrier", oracle(), autofilter("A1:C5")),
+        ("row property", oracle(), super::super::replay::tests::row(7, crate::journal::op::RowCall::Height(20.0))),
+        ("two cells", oracle(), write_cells(&[("E1", WriteValue::Number(1.0)), ("E2", WriteValue::Number(2.0))])),
+        ("shared master", group(), num("D2", 7.0)),
+        ("shared member", group(), num("C3", 7.0)),
+        ("dynamic", oracle(), c1("A7", CellCall::DynamicFormula("3+3".into()))),
+    ];
+    for (name, base, op) in cases {
+        let ops = [num("A2", 1.0), op];
+        let (a, _) = cut_both(&base, &ops, None, 1, None);
+        assert_eq!(stats(&a), (0, 1, 0), "{name}");
+    }
+    // a kept ineligible op that would be applied again: `A1` was written by a
+    // two-cell call, then by a one-cell call that is cut
+    let ops = [write_cells(&[("E1", WriteValue::Number(1.0)), ("E2", WriteValue::Number(2.0))]), num("E1", 5.0)];
+    let (a, _) = cut_both(&oracle(), &ops, None, 1, None);
+    assert_eq!(stats(&a), (0, 1, 0), "a re-applied op that is not eligible");
+    // the same cut without that op is fast
+    let ops = [num("E1", 1.0), num("E1", 5.0)];
+    let (a, _) = cut_both(&oracle(), &ops, None, 1, None);
+    assert_eq!(stats(&a), (1, 0, 0));
+}
+
+/// A call R1 skipped has nothing to undo.
+#[test]
+fn a_cut_r1_skipped_op_is_fast() {
+    let ops = [num("A1", 1.0), num("A1", 1.0)];
+    let (a, _) = cut_both(&oracle(), &ops, None, 1, None);
+    assert_eq!(stats(&a), (1, 0, 0));
+}
+
+/// After a save, a cut to the mark puts the echo records back (§10.1), as the
+/// replay does.
+#[test]
+fn after_a_save_cutting_to_the_mark_restores_the_echo_records() {
+    let ops = [num("A1", 1.0), c1("B2", CellCall::Font(bold())), num("A3", 4.0), num("A1", 9.0), c1("A4", CellCall::Font(bold()))];
+    let (a, _) = cut_both(&oracle(), &ops, Some(3), 3, None);
+    assert_eq!(stats(&a), (1, 0, 0));
+    let mut j = open(&oracle());
+    for (i, op) in ops.iter().enumerate() {
+        put(&mut j, op.clone());
+        if i == 2 {
+            j.save().unwrap();
+        }
+    }
+    let key = j.field_key(0, at("A1"), Field::Content);
+    assert_matches!(j.echo(&key).unwrap(), Some(Echo::Cell(CellCall::Number(v))) if *v == 9.0);
+    j.truncate(3).unwrap();
+    assert_eq!(j.fast_stats.fast, 1);
+    assert_matches!(j.echo(&key).unwrap(), Some(Echo::Cell(CellCall::Number(v))) if *v == 1.0);
+    assert_eq!(j.keys().get(&key), Some(&vec![1]));
+    // and a cut with the session's ops kept
+    let (a, _) = cut_both(&oracle(), &ops, Some(3), 4, None);
+    assert_eq!(stats(&a), (1, 0, 0));
+}
+
+/// Ids are never reissued: the cut does not touch the counter, and a later
+/// structural op draws new ones.
+#[test]
+fn the_fast_path_never_rolls_the_id_counter_back() {
+    let ins = super::model::StructOp { sheet: 0, axis: super::model::Axis::Row, insert: true, at: 2, count: 1 };
+    let mut a = open(&oracle());
+    journal_structural(&mut a, &ins).unwrap();
+    let t = a.current_seq();
+    put(&mut a, num("E1", 1.0));
+    let before = format!("{:?}", a.ids);
+    a.truncate(t).unwrap();
+    assert_eq!(a.fast_stats.fast, 1);
+    assert_eq!(format!("{:?}", a.ids), before);
+    let first = a.log().iter().find_map(|o| match &o.op {
+        crate::journal::op::Op::Structural { fresh, .. } => Some(format!("{fresh:?}")),
+        _ => None,
+    });
+    journal_structural(&mut a, &ins).unwrap();
+    let second = a.log().iter().rev().find_map(|o| match &o.op {
+        crate::journal::op::Op::Structural { fresh, .. } => Some(format!("{fresh:?}")),
+        _ => None,
+    });
+    assert_ne!(first, second);
+}
+
+/// Review round 8, M2: a constant written over `Sheet2!A1 = Sheet1!A1+1` and
+/// cut by the fast path: the census entry is back, so deleting `Sheet1` is
+/// refused as after a replay.
+#[test]
+fn a_restored_formula_is_in_the_census_again() {
+    let (mut a, mut b) = (open(&oracle()), open(&oracle()));
+    b.fast_off = true;
+    for j in [&mut a, &mut b] {
+        put(j, cell(1, "A1", CellCall::Number(5.0)));
+        j.truncate(0).unwrap();
+    }
+    assert_eq!(stats(&a), (1, 0, 0));
+    let (x, y) = (a.append(Api::Native, super::sheets::del_strict("Sheet1")), b.append(Api::Native, super::sheets::del_strict("Sheet1")));
+    assert_matches!(x, Err(JournalError::Op(crate::error::Error::SheetInUse { .. })));
+    assert_eq!(format!("{x:?}"), format!("{y:?}"));
+}
+
+/// Every truncate refusal changes nothing, on a Journal the fast path would take.
+#[test]
+fn refusals_change_nothing_on_a_fast_journal() {
+    let mut j = open(&oracle());
+    put(&mut j, num("A1", 1.0));
+    put(&mut j, num("A2", 2.0));
+    j.save().unwrap();
+    let mark = j.current_seq();
+    put(&mut j, num("A3", 3.0));
+    let e = super::truncate::assert_refused_unchanged(&mut j, mark - 1);
+    assert_matches!(e, JournalError::TruncateBeforeCommit { .. });
+    let e = super::truncate::assert_refused_unchanged(&mut j, mark + 5);
+    assert_matches!(e, JournalError::TruncatePastEnd { .. });
+    assert_eq!(stats(&j), (0, 0, 0));
+}
+
+/// A call that panicked left a stale shadow: the truncation settles it, then
+/// takes the fast path.
+#[test]
+#[cfg(feature = "fault-injection")]
+fn a_stale_shadow_after_a_panicked_call_is_settled_then_cut_fast() {
+    let mut a = open(&oracle());
+    let q1 = put(&mut a, num("A2", 9.0));
+    put(&mut a, num("B2", 2.0));
+    a.fail_restore_once = Some(true);
+    // back to the Base's value: a restore, which panics
+    let r = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| a.append(Api::Native, num("A2", 2.0))));
+    assert!(r.is_err());
+    assert!(a.stale.is_some());
+    a.truncate(q1).unwrap();
+    assert_eq!(stats(&a), (1, 0, 0));
+    let mut t = open(&oracle());
+    put(&mut t, num("A2", 9.0));
+    assert_eq!(a.save().unwrap(), t.save().unwrap());
+}
+
+#[cfg(feature = "fault-injection")]
+const STEPS: [crate::journal::truncate::FastStep; 4] = {
+    use crate::journal::truncate::FastStep::*;
+    [Restore, Reapply, Keys, Finish]
+};
+
+/// The ops of the fault cases: `A1` is written three times (the first two are
+/// kept and applied again), `B2` is written by the cut op.
+#[cfg(feature = "fault-injection")]
+fn fault_ops() -> Vec<OpInput> {
+    vec![num("A1", 1.0), c1("A1", CellCall::Font(bold())), num("A1", 3.0), num("B2", 4.0)]
+}
+
+/// A fault in each step of the fast path: the truncation falls back to replay,
+/// gives the replay's result and the Journal is not broken.
+#[test]
+#[cfg(feature = "fault-injection")]
+fn a_fault_in_each_step_falls_back_to_replay() {
+    for step in STEPS {
+        let (mut a, mut b) = (open(&oracle()), open(&oracle()));
+        b.fast_off = true;
+        for op in fault_ops() {
+            put(&mut a, op.clone());
+            put(&mut b, op);
+        }
+        a.fast_fault = Some((step, false));
+        a.truncate(2).unwrap();
+        b.truncate(2).unwrap();
+        assert_eq!(stats(&a), (0, 0, 1), "{step:?}");
+        assert!(!a.broken);
+        compare(&mut a, &mut b).unwrap_or_else(|e| panic!("{step:?}: {e}"));
+        assert_eq!(put(&mut a, num("B2", 4.0)), put(&mut b, num("B2", 4.0)));
+        assert!(a.save().unwrap() == b.save().unwrap(), "{step:?}");
+    }
+}
+
+/// A panic in each step: the next call settles by replay and gets the replay's
+/// result.
+#[test]
+#[cfg(feature = "fault-injection")]
+fn a_panic_in_each_step_is_settled_by_the_next_call() {
+    for step in STEPS {
+        let (mut a, mut b) = (open(&oracle()), open(&oracle()));
+        b.fast_off = true;
+        for op in fault_ops() {
+            put(&mut a, op.clone());
+            put(&mut b, op);
+        }
+        a.fast_fault = Some((step, true));
+        let r = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| a.truncate(2)));
+        assert!(r.is_err(), "{step:?}");
+        b.truncate(2).unwrap();
+        assert_eq!(a.current_seq(), 2, "{step:?}");
+        // a read settles
+        assert_eq!(a.read_normalized(0, at("A1")).unwrap().value, b.read_normalized(0, at("A1")).unwrap().value);
+        assert!(!a.broken);
+        compare(&mut a, &mut b).unwrap_or_else(|e| panic!("{step:?}: {e}"));
+        assert!(a.save().unwrap() == b.save().unwrap(), "{step:?}");
+    }
+}
+
+/// A real failure of the shadow while a kept op is applied again poisons it:
+/// the truncation replays.
+#[test]
+#[cfg(feature = "fault-injection")]
+fn a_poisoned_shadow_in_the_fast_path_falls_back() {
+    use crate::workbook::ApplyStep;
+    let (mut a, mut b) = (open(&oracle()), open(&oracle()));
+    b.fast_off = true;
+    for op in fault_ops() {
+        put(&mut a, op.clone());
+        put(&mut b, op);
+    }
+    a.shadow_mut().inject_apply_failure(ApplyStep::Target);
+    a.truncate(2).unwrap();
+    b.truncate(2).unwrap();
+    assert_eq!(stats(&a), (0, 0, 1));
+    compare(&mut a, &mut b).unwrap();
+    assert!(a.save().unwrap() == b.save().unwrap());
+}
+
+// ---- mutants ----
+
+/// `scenario` passes unmutated; with `m` on it fails in the tests' own code.
+fn kills(name: &str, m: TruncMutant, scenario: impl Fn(Option<TruncMutant>)) {
+    scenario(None);
+    assert!(super::ledger::caught(|| scenario(Some(m))), "{name}: {m:?} survives");
+}
+
+fn cut_scenario(ops: &[OpInput], t: u64, m: Option<TruncMutant>) {
+    let (a, _) = cut_both(&oracle(), ops, None, t, m);
+    let _ = a;
+}
+
+/// J3d's mutant ledger: each has a switch on `truncate_fast` and the scenario
+/// that kills it (all cut a Journal the fast path takes and compare it with
+/// replay).
+#[test]
+fn the_fast_path_mutants_are_killed() {
+    let two = [num("A1", 1.0), num("A1", 2.0)];
+    // keys the cut op wrote stay in the index
+    kills("keys", TruncMutant::FastKeepsKeys, |m| cut_scenario(&two, 1, m));
+    // the end the cut op made stays (echo)
+    kills("ends", TruncMutant::FastKeepsEnds, |m| cut_scenario(&two, 1, m));
+    // one cut cell is not restored (its node, census entry, row index entry)
+    let cells = [num("A1", 1.0), num("B2", 2.0), formula("C3", "A1+1")];
+    kills("restore", TruncMutant::FastSkipsOneRestore, |m| cut_scenario(&cells, 1, m));
+    // the kept ops are not applied again after the restore
+    let three = [num("A1", 1.0), num("A1", 2.0), num("A1", 3.0)];
+    kills("reapply", TruncMutant::FastSkipsReapply, |m| cut_scenario(&three, 2, m));
+    // the tracked entry of a cell only a cut op touched stays
+    kills("tracked", TruncMutant::FastKeepsTracked, |m| cut_scenario(&cells, 1, m));
+    // an op that is not eligible is taken by the fast path
+    let ins = OpInput { sheet: 0, kind: OpKind::Structural { axis: crate::journal::ids::Axis::Row, kind: crate::journal::ids::StepKind::Insert, at: 2, count: 1 } };
+    let structural = [num("A1", 1.0), ins];
+    kills("ineligible", TruncMutant::FastTakesIneligible, |m| cut_scenario(&structural, 1, m));
+    // no generation bump: the calc-inputs cache of before the cut is read
+    kills("generation", TruncMutant::FastNoGenerationBump, |m| {
+        let make = |off: bool| {
+            let mut j = open(&oracle());
+            j.fast_off = off;
+            put(&mut j, num("A1", 9.0));
+            let _ = j.read_normalized(0, at("C1")).unwrap();
+            j
+        };
+        let (mut a, mut b) = (make(false), make(true));
+        a.trunc_mutant = m;
+        a.truncate(0).unwrap();
+        b.truncate(0).unwrap();
+        assert_eq!(a.read_normalized(0, at("C1")).unwrap(), b.read_normalized(0, at("C1")).unwrap());
+        assert_eq!(a.read_normalized(0, at("C1")).unwrap().value, crate::CellValue::Number(2.0));
+    });
+    // a failure inside the fast path is returned instead of replayed
+    #[cfg(feature = "fault-injection")]
+    kills("no fallback", TruncMutant::FastNoFallback, |m| {
+        let mut a = open(&oracle());
+        for op in fault_ops() {
+            put(&mut a, op);
+        }
+        a.trunc_mutant = m;
+        a.fast_fault = Some((crate::journal::truncate::FastStep::Restore, false));
+        a.truncate(2).unwrap();
+        assert!(!a.broken);
+    });
+}
+
+/// Truncating one op from a large log: the fast path against replay. Run by
+/// hand in release: `cargo test --release -p ooxml-xlsx --all-features
+/// truncate_one_op_timing -- --ignored --nocapture`.
+#[test]
+#[ignore = "timing: run by hand in release"]
+fn truncate_one_op_timing() {
+    use std::time::Instant;
+    for (rows, ops) in [(10_000u32, 2_000u32), (10_000, 10_000)] {
+        let mut j = open(&super::fixtures::large_workbook(rows));
+        for i in 0..ops {
+            let a1 = format!("{}{}", ["A", "B", "C", "D"][(i % 4) as usize], 1 + i / 4 % rows);
+            put(&mut j, num(&a1, f64::from(i)));
+        }
+        let (mut fast, mut replay) = (Vec::new(), Vec::new());
+        for r in 0..5u32 {
+            let t = j.current_seq();
+            put(&mut j, num("E1", f64::from(r + 1)));
+            let at = Instant::now();
+            j.truncate(t).unwrap();
+            fast.push(at.elapsed());
+            put(&mut j, num("E1", f64::from(r + 1)));
+            j.fast_off = true;
+            let at = Instant::now();
+            j.truncate(t).unwrap();
+            replay.push(at.elapsed());
+            j.fast_off = false;
+        }
+        // a cut `set_fill` that created a style item: replays (owner decision 2026-12-03)
+        let mut grew = Vec::new();
+        for r in 0..5u32 {
+            let t = j.current_seq();
+            put(&mut j, c1("E1", CellCall::Fill(fill_n(1_000 + r))));
+            let at = Instant::now();
+            j.truncate(t).unwrap();
+            grew.push(at.elapsed());
+        }
+        fast.sort();
+        replay.sort();
+        grew.sort();
+        eprintln!("{ops} ops in a {rows}-row sheet, truncate 1 op: fast {:?} (median), replay {:?} (median), a cut that grew styles {:?} (median)", fast[2], replay[2], grew[2]);
+    }
+}
+
+// ---- PR #302 round 1: M1, M2, M3 ----
+
+/// A package with the given worksheet bodies (`Sheet1`, `Sheet2`, ...).
+fn ragged_package(bodies: &[&str]) -> Vec<u8> {
+    let names = ["Sheet1", "Sheet2", "Sheet3"];
+    let sheets: Vec<(&str, String)> = bodies.iter().enumerate().map(|(i, b)| (names[i], (*b).to_owned())).collect();
+    super::fixtures::package(&sheets, &[], None, &super::fixtures::custom_styles(false))
+}
+
+/// Two Journals over `base` that took `ops`; `a` (fast) and `b` (replay) are
+/// cut at `t`, compared, and saved right after the cut: the bytes must be
+/// equal. `m` switches a mutant on for the fast cut only.
+fn cut_and_save(base: &[u8], ops: &[OpInput], t: u64, m: Option<TruncMutant>, hook: Option<crate::mutant_hooks::Hook>) {
+    let make = |off: bool| {
+        let mut j = open(base);
+        j.fast_off = off;
+        for op in ops {
+            let _ = j.append(Api::Native, op.clone());
+        }
+        j
+    };
+    let (mut a, mut b) = (make(false), make(true));
+    a.trunc_mutant = m;
+    {
+        let _g = hook.map(crate::mutant_hooks::Guard::set);
+        a.truncate(t).unwrap();
+    }
+    b.truncate(t).unwrap();
+    compare(&mut a, &mut b).unwrap();
+    assert!(a.save().unwrap() == b.save().unwrap(), "the bytes saved right after the cut differ");
+}
+
+/// M1: two new cells in one self-closing `sheetData` (and one self-closing
+/// row), cut: no dirty sheet stays, the bytes are replay's.
+#[test]
+fn m1_two_cells_in_one_empty_container_leave_nothing_dirty() {
+    let sd = |m: Option<TruncMutant>| {
+        let base = ragged_package(&["<sheetData />", "<sheetData />", "<sheetData />"]);
+        let ops = [cell(2, "A1", CellCall::Number(5.0)), cell(1, "A1", CellCall::Number(1.0)), cell(1, "A2", CellCall::Number(1.0))];
+        cut_and_save(&base, &ops, 1, m, None);
+    };
+    let row = |m: Option<TruncMutant>| {
+        let base = ragged_package(&["<sheetData><row r='3' /></sheetData>", "<sheetData />"]);
+        let ops = [cell(1, "A1", CellCall::Number(5.0)), num("A3", 1.0), num("B3", 2.0)];
+        cut_and_save(&base, &ops, 1, m, None);
+    };
+    sd(None);
+    row(None);
+    // the oldest snapshot first leaves the parent dirty (killed by `compare`'s dirty flags and the bytes)
+    assert!(super::ledger::caught(|| sd(Some(TruncMutant::FastRestoresOldestFirst))), "sheetData: survives");
+    assert!(super::ledger::caught(|| row(Some(TruncMutant::FastRestoresOldestFirst))), "row: survives");
+}
+
+/// M2: a row a snapshot saw (made by an earlier kept op, then emptied by a
+/// kept structural op) stays as an empty element, as after a replay.
+#[test]
+fn m2_a_row_a_snapshot_saw_stays() {
+    use crate::journal::ids::{Axis as IAxis, StepKind};
+    let del_a = OpInput { sheet: 0, kind: OpKind::Structural { axis: IAxis::Col, kind: StepKind::Delete, at: 0, count: 1 } };
+    let run = |hook: Option<crate::mutant_hooks::Hook>| {
+        let ops = [num("A8", 1.0), del_a.clone(), num("B8", 2.0)];
+        cut_and_save(&oracle(), &ops, 2, None, hook);
+    };
+    run(None);
+    assert!(super::ledger::caught(|| run(Some(crate::mutant_hooks::Hook::DropSeenRow))), "the seen row is dropped");
+}
+
+// ---- the reviewer's random comparison (PR #302 round 1), kept ----
+
+/// A small deterministic generator (xorshift64*).
+struct Rng(u64);
+
+impl Rng {
+    fn next(&mut self) -> u64 {
+        self.0 ^= self.0 >> 12;
+        self.0 ^= self.0 << 25;
+        self.0 ^= self.0 >> 27;
+        self.0.wrapping_mul(0x2545_F491_4F6C_DD1D)
+    }
+    fn below(&mut self, n: u64) -> u64 {
+        self.next() % n
+    }
+}
+
+/// An op on one of the first `sheets` sheets: a keyed one on a small grid, or
+/// (with chance `hard` percent) one the fast path never takes.
+fn random_op(r: &mut Rng, sheets: usize, hard: u64) -> OpInput {
+    use crate::journal::ids::{Axis as IAxis, StepKind};
+    let sheet = r.below(sheets as u64) as usize;
+    let a1 = format!("{}{}", ["A", "B", "C", "D"][r.below(4) as usize], 1 + r.below(9));
+    if r.below(100) < hard {
+        return match r.below(4) {
+            0 | 1 => {
+                let axis = if r.below(2) == 0 { IAxis::Row } else { IAxis::Col };
+                let kind = if r.below(2) == 0 { StepKind::Insert } else { StepKind::Delete };
+                OpInput { sheet, kind: OpKind::Structural { axis, kind, at: r.below(6) as u32, count: 1 + r.below(2) as u32 } }
+            }
+            2 => OpInput { sheet, kind: OpKind::Row { row: 1 + r.below(9) as u32, call: crate::journal::op::RowCall::Height(20.0) } },
+            _ => cell(sheet, &a1, CellCall::DynamicFormula("A1:A2".into())),
+        };
+    }
+    let call = match r.below(8) {
+        0 => CellCall::Number(r.below(50) as f64),
+        1 => CellCall::String(format!("s{}", r.below(5))),
+        2 => CellCall::Formula(format!("{}+1", ["A1", "B2", "C3"][r.below(3) as usize])),
+        3 => CellCall::Font(if r.below(2) == 0 { bold() } else { italic() }),
+        4 => CellCall::Fill(red()),
+        5 => CellCall::ClearValue,
+        6 => CellCall::StyleIndex(r.below(9) as u32),
+        _ => CellCall::Bool(r.below(2) == 0),
+    };
+    cell(sheet, &a1, call)
+}
+
+/// One random case: appends, cuts at random call boundaries (after which the
+/// cut ops' successors are drawn anew), saves; the fast and the replaying
+/// Journal agree on every result, on the state (`compare`) after every cut and
+/// on the bytes of every save.
+fn random_case(seed: u64) -> Result<(u32, u32), String> {
+    let mut r = Rng(seed.wrapping_mul(0x9E37_79B9_7F4A_7C15) | 1);
+    let ragged_two = ragged_package(&["<sheetData />", "<sheetData />"]);
+    let ragged_rows = ragged_package(&["<sheetData><row r='3' /><row r='5' ></row></sheetData>", "<sheetData >\n</sheetData>"]);
+    let bases = [ragged_two, ragged_rows, oracle(), group(), super::fixtures::position_workbook(), ragged_base(&oracle())];
+    let base = &bases[r.below(bases.len() as u64) as usize];
+    let hard = [0, 5, 15][r.below(3) as usize];
+    let (mut a, mut b) = (open(base), open(base));
+    b.fast_off = true;
+    let sheets = a.shadow().sheets.len().min(2);
+    let steps = 4 + r.below(14);
+    let mut cuts = 0;
+    for step in 0..steps {
+        let what = r.below(10);
+        let ctx = |e: String| format!("seed {seed} step {step}: {e}");
+        if what < 6 {
+            let op = random_op(&mut r, sheets, hard);
+            let (x, y) = (a.append(Api::Native, op.clone()).map(drop), b.append(Api::Native, op.clone()).map(drop));
+            if format!("{x:?}") != format!("{y:?}") {
+                return Err(ctx(format!("{op:?}: {x:?} vs {y:?}")));
+            }
+        } else if what < 9 {
+            let (lo, hi) = (a.commit_mark, a.current_seq());
+            let t = lo + r.below(hi - lo + 1);
+            let (x, y) = (a.truncate(t), b.truncate(t));
+            if format!("{x:?}") != format!("{y:?}") {
+                return Err(ctx(format!("truncate({t}): {x:?} vs {y:?}")));
+            }
+            if x.is_ok() && hi > t {
+                cuts += 1;
+                compare(&mut a, &mut b).map_err(|e| ctx(format!("after truncate({t}): {e}")))?;
+                if r.below(3) == 0 {
+                    compare_saved_bytes(a.save(), b.save())
+                        .map_err(|e| ctx(format!("immediately after truncate({t}): {e}")))?;
+                }
+            }
+        } else {
+            compare_saved_bytes(a.save(), b.save()).map_err(ctx)?;
+        }
+    }
+    compare(&mut a, &mut b).map_err(|e| format!("seed {seed}: at the end: {e}"))?;
+    compare_saved_bytes(a.save(), b.save()).map_err(|e| format!("seed {seed}: final save: {e}"))?;
+    Ok((cuts, a.fast_stats.fast))
+}
+
+/// The reviewer's random comparison, 10,000 cases by default
+/// (`OOXML_J3_RANDOM`; release).
+#[test]
+#[ignore = "10,000 random cases: run by hand in release"]
+fn random_cuts_agree_with_replay() {
+    let n: u64 = std::env::var("OOXML_J3_RANDOM").ok().and_then(|v| v.parse().ok()).unwrap_or(10_000);
+    let (mut cuts, mut fast) = (0, 0);
+    for seed in 0..n {
+        let (c, f) = random_case(seed).unwrap_or_else(|e| panic!("{e}"));
+        cuts += c;
+        fast += f;
+    }
+    eprintln!("{n} cases: {cuts} cuts that cut something, {fast} fast");
+    assert!(fast * 3 >= cuts, "the fast path is rarely taken: {fast} of {cuts}");
+}
+
+/// A short run in CI.
+#[test]
+fn random_cuts_agree_with_replay_short() {
+    for seed in 0..150 {
+        random_case(seed).unwrap_or_else(|e| panic!("{e}"));
+    }
+}
+
+
+// ---- PR #302: a cut that grew a style table replays (owner decision 2026-12-03) ----
+
+fn pair(base: &[u8]) -> (Journal, Journal) {
+    let (a, mut b) = (open(base), open(base));
+    b.fast_off = true;
+    (a, b)
+}
+
+/// A solid fill of a colour nobody else uses: `n` makes it new.
+fn fill_n(n: u32) -> crate::Fill {
+    crate::Fill::Pattern { pattern: "solid".into(), fg: Some(crate::Color::rgb(0x01_0000 + n)), bg: None }
+}
+
+/// (1) A cut `set_font` that created an xf, then `set_style_index` to it:
+/// refused alike by the fast and the replaying side.
+fn growth_then_raw_index(m: Option<TruncMutant>) {
+    let (mut a, mut b) = pair(&oracle());
+    a.trunc_mutant = m;
+    for j in [&mut a, &mut b] {
+        put(j, c1("A1", CellCall::Font(italic())));
+        j.truncate(0).unwrap();
+    }
+    let (x, y) = (a.append(Api::Native, c1("C1", CellCall::StyleIndex(4))).map(drop), b.append(Api::Native, c1("C1", CellCall::StyleIndex(4))).map(drop));
+    assert_eq!(format!("{x:?}"), format!("{y:?}"));
+    assert_matches!(y, Err(JournalError::Op(crate::error::Error::StyleIndexOutOfRange { .. })));
+    compare(&mut a, &mut b).unwrap();
+    assert!(a.save().unwrap() == b.save().unwrap());
+}
+
+#[test]
+fn a_cut_that_created_an_xf_replays_and_its_index_is_refused_alike() {
+    growth_then_raw_index(None);
+    let (mut a, _) = pair(&oracle());
+    put(&mut a, c1("A1", CellCall::Font(italic())));
+    a.truncate(0).unwrap();
+    assert_eq!(stats(&a), (0, 1, 0));
+}
+
+/// (2) The 255th rolled-back new fill: accepted, as after a replay.
+#[test]
+fn rolling_back_a_new_fill_three_hundred_times_behaves_as_after_replay() {
+    let (mut a, mut b) = pair(&oracle());
+    for n in 0..300 {
+        let op = c1("A1", CellCall::Fill(fill_n(n)));
+        let (x, y) = (a.append(Api::Native, op.clone()).map(drop), b.append(Api::Native, op).map(drop));
+        assert_eq!(format!("{x:?}"), format!("{y:?}"), "round {n}");
+        x.unwrap();
+        a.truncate(0).unwrap();
+        b.truncate(0).unwrap();
+    }
+    assert_eq!(stats(&a).0, 0);
+    compare(&mut a, &mut b).unwrap();
+    assert!(a.save().unwrap() == b.save().unwrap());
+}
+
+/// (3) A cut `set_font` that reused an existing xf, and (4) value-only cuts,
+/// stay fast.
+#[test]
+fn a_cut_that_reused_an_xf_and_value_only_cuts_stay_fast() {
+    let reuse = [c1("B2", CellCall::Font(bold()))];
+    let (a, _) = cut_both(&oracle(), &reuse, None, 0, None);
+    assert_eq!(stats(&a), (1, 0, 0));
+    let values = [num("A1", 1.0), num("B2", 2.0), formula("C3", "A1+1")];
+    let (a, _) = cut_both(&oracle(), &values, None, 1, None);
+    assert_eq!(stats(&a), (1, 0, 0));
+}
+
+/// Kill the missing growth mark. The separate reserved-fills test kills
+/// `OnlyCellXfsMark`.
+#[test]
+fn the_growth_mark_mutants_are_killed() {
+    growth_then_raw_index(None);
+    assert!(super::ledger::caught(|| growth_then_raw_index(Some(TruncMutant::FastNoGrowthMark))), "mark not recorded: survives");
+    // These ordinary new styles grow both the component table and cellXfs,
+    // so they do not by themselves distinguish a cellXfs-only mark.
+    let grows = [
+        c1("A1", CellCall::Font(italic())),
+        c1("A1", CellCall::Fill(fill_n(7))),
+        c1("A1", CellCall::Border(thin())),
+        c1("A1", CellCall::NumFormat("0.0000".into())),
+    ];
+    for op in grows {
+        let mut j = open(&oracle());
+        let before = j.shadow_mut().style_growth_mark().unwrap();
+        put(&mut j, op.clone());
+        let after = j.shadow_mut().style_growth_mark().unwrap();
+        assert_ne!(before, after, "{op:?} grew nothing");
+        assert!(after[4] > before[4], "{op:?}: a table grew without cellXfs");
+        assert!(j.log()[0].fast.grew_styles, "{op:?}");
+        // and with the mark on `cellXfs` only the cut is still replayed
+        let _g = crate::mutant_hooks::Guard::set(crate::mutant_hooks::Hook::OnlyCellXfsMark);
+        let mut k = open(&oracle());
+        put(&mut k, op);
+        assert!(k.log()[0].fast.grew_styles);
+    }
+}
+
+/// Fills may grow when a write reuses an existing cellXf (review round 2).
+fn reserved_fills_then_cut(growth_mark: Option<crate::mutant_hooks::Hook>) {
+    let styles = super::fixtures::custom_styles(false)
+        .replace(r#"<fills count="2"><fill><patternFill patternType="none"/></fill><fill><patternFill patternType="gray125"/></fill></fills>"#, "")
+        .replacen(
+            r#"<xf numFmtId="0" fontId="0" fillId="0" borderId="0" xfId="0"/>"#,
+            r#"<xf numFmtId="0" fontId="0" fillId="0" borderId="0" xfId="0" applyFill="1"/>"#,
+            1,
+        );
+    let base = super::fixtures::package(&[("Sheet1", "<sheetData/>".into())], &[], None, &styles);
+    let (mut fast, mut replay) = pair(&base);
+    let op = c1("A1", CellCall::Fill(crate::Fill::NoFill));
+    let before = fast.shadow_mut().style_growth_mark().unwrap();
+    {
+        let _guard = growth_mark.map(crate::mutant_hooks::Guard::set);
+        put(&mut fast, op.clone());
+    }
+    let after = fast.shadow_mut().style_growth_mark().unwrap();
+    assert_eq!((before[2], after[2]), (0, 2), "reserve the two default fills");
+    assert_eq!(before[4], after[4], "reuse an existing cellXf");
+    put(&mut replay, op);
+    fast.truncate(0).unwrap();
+    replay.truncate(0).unwrap();
+    assert_eq!(stats(&fast), (0, 1, 0), "growing fills requires replay");
+    assert_eq!(fast.shadow_mut().style_growth_mark().unwrap(), before);
+    assert!(compare_saved_bytes(fast.save(), replay.save()).unwrap());
+}
+
+#[test]
+fn a_cell_xfs_only_mark_misses_reserved_fill_growth() {
+    reserved_fills_then_cut(None);
+    assert!(
+        super::ledger::caught(|| reserved_fills_then_cut(Some(crate::mutant_hooks::Hook::OnlyCellXfsMark))),
+        "cellXfs-only growth mark survives"
+    );
+}
