@@ -1551,5 +1551,10 @@ archives. The requirement for whole-input archive equality is open.
 A numeric time below one day is rounded to milliseconds and remains time
 only, so rounding across midnight yields 00:00. An ISO date outside the
 selected workbook serial system can still be read as a typed date. Serial
-mode refuses it with `InvalidValue`, as it does for an unsupported ISO
-offset or fractional precision finer than milliseconds.
+mode refuses it with `InvalidValue`. Both modes refuse unsupported offsets
+and fractional precision finer than milliseconds.
+
+U4c must check mask candidates against the Journal strip rules independently
+of the displayed array roles. The twin oracle should cover `#SPILL!` anchors
+with a result rectangle and ordinary cached values inside it, including when
+sheet-wide array roles are incomplete. The sequential path passes no mask.

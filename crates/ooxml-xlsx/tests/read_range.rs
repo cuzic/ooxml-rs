@@ -740,3 +740,30 @@ fn shared_formula_translation_failure_keeps_the_cache() {
     assert_eq!(result.cells[0].value, ReadValue::Number(9.0));
     assert!(wb.to_bytes().unwrap() == input);
 }
+
+#[test]
+fn typed_iso_date_can_precede_the_workbook_serial_epoch() {
+    let input = common::p1::book(
+        &[(
+            "Data",
+            "<row r='1'><c r='A1' t='d'><v>1903-12-31</v></c></row>",
+        )],
+        "",
+        "<workbookPr date1904='1'/>",
+    );
+    let mut wb = Workbook::from_bytes(input.clone()).unwrap();
+    let typed = wb
+        .read_range(SheetRef::Index(0), range("A1"), &ReadOptions::default())
+        .unwrap();
+    std::assert_matches!(typed.cells[0].value, ReadValue::DateTime(date)
+        if date.year() == Some(1903) && date.month() == 12 && date.day() == 31);
+    std::assert_matches!(
+        wb.read_range(
+            SheetRef::Index(0),
+            range("A1"),
+            &options(DateRead::Serial, FormulaRead::Omit),
+        ),
+        Err(Error::InvalidValue { .. })
+    );
+    assert_eq!(wb.to_bytes().unwrap(), input);
+}
