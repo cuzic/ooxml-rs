@@ -872,6 +872,30 @@ moved revision 7's §4.2 `start`, §4.4, §7, §7.1, §7.2 and the Commit-time p
   `chart_sheet_rebuild_masks_only_records_before_its_operation`. Sequential
   parity across normalized net-zero writes and chart-input overlap in
   across-epoch oracle noise remains open.
+  **Allowed difference (PR #278 M1, designer decision).** When an input (a
+  value or a style seed) is written and reverted before the chart, the
+  Journal's net rule (R3) keeps the Base caches while the sequential side
+  stripped them at the first write. The chart's cache may then differ, but
+  only where the sequential side has no point and the Journal's equals the
+  Base cache of a cell whose content and inputs are back to Base (oracle 1's
+  cache predicate, "Journal strips are a subset of sequential strips"); every
+  other part of the chart is equal. Tests (`journal/tests/sheets.rs`):
+  `a_chart_after_an_input_written_and_reverted_may_keep_the_base_caches`,
+  `a_chart_after_a_style_written_and_reverted_may_keep_the_base_caches`,
+  `the_chart_allowance_is_exact` (the comparison rejects a value that is not the
+  Base cache, an extra point, a changed sequential point, and any other chart
+  difference).
+  **Owner decisions (2026-12-03).** (1) M1: the difference is allowed; R3's net
+  semantics stay and the product is unchanged; the comparison accepts exactly the
+  case above. The ignored regression `chart_sheet_after_a_reverted_input_matches_sequential`
+  became the passing allowance tests. (2) Oracle 11: P equality of F and L is
+  required only for noise that does not overlap a chart's source cells or their
+  precedents. The oracle 11 generator (`tests/history.rs`) does not draw chart
+  sheets on this branch, so the rule is not generated here (to be assigned to
+  J3e); overlapping noise is covered by the fixed-order test
+  `noise_overlapping_a_chart_source_is_net_zero_in_both_outputs` (noise on a
+  precedent and on a source cell, before and after the chart, written back to its
+  Base content: F and L are equal in P).
 - **J1 acceptance (J1g).** (a) *Runs* (release, `OOXML_J1_CASES=20000`,
   `#[ignore]`d, by hand): oracle 11 (history independence, all four variants,
   with oracle 4 and part-writing barrier ops in F) 20,000 cases in 155 s;

@@ -1277,3 +1277,30 @@ fn the_generator_exercises_noise_round_trips_and_every_variant() {
     assert!(st.part_ok > 20, "part-writing ops reach F: {st:?}");
     assert!(by_variant[1..].iter().all(|n| *n > 10), "{by_variant:?}");
 }
+
+/// Owner decision on PR #278 (2026-12-03): P equality of F and L is required
+/// for noise that does not overlap a chart's source cells or their precedents;
+/// the generator does not draw chart sheets (J3e), so overlapping noise is a
+/// fixed-order test. Noise that writes a precedent (`A1`) or a source cell
+/// (`C1`) and writes its Base content back, before or after the chart, leaves
+/// the Journal's net rule nothing to strip: both outputs hold the Base caches.
+#[test]
+fn noise_overlapping_a_chart_source_is_net_zero_in_both_outputs() {
+    use super::sheets::chart_over;
+    let base = oracle_workbook("A1:C5");
+    let chart = || It::F(0, chart_over("Sheet1!$C$1:$C$3"));
+    let noise = [
+        vec![It::N(num("A1", 9.0)), It::N(num("A1", 1.0))],
+        vec![It::N(num("C1", 9.0)), It::N(formula("C1", "A1*2"))],
+    ];
+    for block in noise {
+        for before in [true, false] {
+            let n = || block.iter().map(|it| match it { It::N(op) => It::N(op.clone()), _ => unreachable!() });
+            let items: Vec<It> = if before { n().chain([chart()]).collect() } else { [chart()].into_iter().chain(n()).collect() };
+            let f = drive(&base, &items, false, true, None).unwrap();
+            let l = drive(&base, &items, true, true, None).unwrap();
+            assert_eq!(f.f_results, l.f_results);
+            assert_eq!(first_diff(&project(&f.bytes), &project(&l.bytes)), None, "before={before}");
+        }
+    }
+}

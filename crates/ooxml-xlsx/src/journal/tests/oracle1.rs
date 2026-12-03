@@ -1660,13 +1660,3 @@ fn chart_sheet_projection_errors_are_internal_and_preserve_bytes() {
     ));
     assert_eq!(journal.shadow().to_bytes().unwrap(), before);
 }
-
-#[test]
-#[ignore = "M1: awaiting owner decision on net-zero chart cache parity"]
-fn chart_sheet_after_a_reverted_input_matches_sequential() {
-    let mut pair = Pair::new(&oracle_workbook("A1:C5"));
-    pair.step(num("A1", 9.0)).unwrap();
-    pair.step(num("A1", 1.0)).unwrap();
-    pair.step(chart_sheet(crate::Series::values("Sheet1!$C$1"))).unwrap();
-    pair.finish_live();
-}
