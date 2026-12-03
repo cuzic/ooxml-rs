@@ -183,11 +183,14 @@ pub(crate) fn read_range(
     wb.load_context(sheet)?;
     let rows = range.last.row - range.first.row + 1;
     let cols = range.last.col - range.first.col + 1;
+    let too_large = || Error::InvalidChart {
+        reason: "series range is too large to cache".into(),
+    };
+    // The chart schema stores ptCount as an unsigned 32-bit integer.
+    let count = rows.checked_mul(cols).ok_or_else(too_large)?;
     let mut out = Vec::new();
-    out.try_reserve_exact(rows as usize * cols as usize)
-        .map_err(|_| Error::InvalidChart {
-            reason: "series range is too large to cache".into(),
-        })?;
+    out.try_reserve_exact(count as usize)
+        .map_err(|_| too_large())?;
     for row in range.first.row..=range.last.row {
         for col in range.first.col..=range.last.col {
             let ws = Worksheet::new(&mut *wb, sheet);

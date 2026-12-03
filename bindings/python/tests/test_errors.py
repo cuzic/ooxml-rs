@@ -75,6 +75,7 @@ def test_kinds_are_stable_strings():
         ("pptx", "TableStyleInline", R.RefusedError),
         ("xlsx", "BuiltinNumFormatRedefined", R.RefusedError),
         ("xlsx", "Random", R.RefusedError),
+        ("xlsx", "ChartNotRefreshable", R.RefusedError),
         ("pptx", "MasterIndexOutOfRange", R.InvalidInputError),
         ("xlsx", "OutOfOrder", R.MalformedFileError),
         ("pptx", "InvalidShapeId", R.MalformedFileError),
