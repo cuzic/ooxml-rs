@@ -1204,10 +1204,10 @@ impl Worksheet<'_> {
     ///
     /// | Method | Source |
     /// | --- | --- |
-    /// | [`used_range`](Self::used_range) | Cells with content and their merges, or stored extent |
+    /// | [`used_range`](Self::used_range) | `Values`: content cells and merges with content-bearing anchors. `Stored`: stored extent. Style-only cells count only in `Stored`. |
     /// | [`stored_extent`](Self::stored_extent) | Stored cells and the first and last stored rows |
-    /// | [`declared_bound`](Self::declared_bound) | A declared range suitable as a read bound |
-    /// | [`declared_range`](Self::declared_range) | Any valid declared range |
+    /// | [`declared_bound`](Self::declared_bound) | Writer-maintained `dimension/@ref` suitable as a read bound |
+    /// | [`declared_range`](Self::declared_range) | Any valid writer-maintained `dimension/@ref` |
     pub fn declared_range(&self) -> Option<CellRange> {
         self.doc()
             .root()
@@ -1226,10 +1226,10 @@ impl Worksheet<'_> {
     ///
     /// | Method | Source |
     /// | --- | --- |
-    /// | [`used_range`](Self::used_range) | Cells with content and their merges, or stored extent |
+    /// | [`used_range`](Self::used_range) | `Values`: content cells and merges with content-bearing anchors. `Stored`: stored extent. Style-only cells count only in `Stored`. |
     /// | [`stored_extent`](Self::stored_extent) | Stored cells and the first and last stored rows |
-    /// | [`declared_bound`](Self::declared_bound) | A declared range suitable as a read bound |
-    /// | [`declared_range`](Self::declared_range) | Any valid declared range |
+    /// | [`declared_bound`](Self::declared_bound) | Writer-maintained `dimension/@ref` suitable as a read bound |
+    /// | [`declared_range`](Self::declared_range) | Any valid writer-maintained `dimension/@ref` |
     pub fn declared_bound(&self) -> Option<CellRange> {
         self.doc()
             .root()
@@ -1245,10 +1245,10 @@ impl Worksheet<'_> {
     ///
     /// | Method | Source |
     /// | --- | --- |
-    /// | [`used_range`](Self::used_range) | Cells with content and their merges, or stored extent |
+    /// | [`used_range`](Self::used_range) | `Values`: content cells and merges with content-bearing anchors. `Stored`: stored extent. Style-only cells count only in `Stored`. |
     /// | [`stored_extent`](Self::stored_extent) | Stored cells and the first and last stored rows |
-    /// | [`declared_bound`](Self::declared_bound) | A declared range suitable as a read bound |
-    /// | [`declared_range`](Self::declared_range) | Any valid declared range |
+    /// | [`declared_bound`](Self::declared_bound) | Writer-maintained `dimension/@ref` suitable as a read bound |
+    /// | [`declared_range`](Self::declared_range) | Any valid writer-maintained `dimension/@ref` |
     pub fn stored_extent(&self) -> Result<Option<CellRange>> {
         stored_extent(self.index(), self.part_name())
     }
@@ -1257,10 +1257,10 @@ impl Worksheet<'_> {
     ///
     /// | Method | Source |
     /// | --- | --- |
-    /// | [`used_range`](Self::used_range) | Cells with content and their merges, or stored extent |
+    /// | [`used_range`](Self::used_range) | `Values`: content cells and merges with content-bearing anchors. `Stored`: stored extent. Style-only cells count only in `Stored`. |
     /// | [`stored_extent`](Self::stored_extent) | Stored cells and the first and last stored rows |
-    /// | [`declared_bound`](Self::declared_bound) | A declared range suitable as a read bound |
-    /// | [`declared_range`](Self::declared_range) | Any valid declared range |
+    /// | [`declared_bound`](Self::declared_bound) | Writer-maintained `dimension/@ref` suitable as a read bound |
+    /// | [`declared_range`](Self::declared_range) | Any valid writer-maintained `dimension/@ref` |
     pub fn used_range(&self, mode: UsedRange) -> Result<Option<CellRange>> {
         match mode {
             UsedRange::Values => self.content_extent(None, mode),
