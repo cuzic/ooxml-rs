@@ -611,3 +611,26 @@ fn pinned_chart_cache() {
         seen.len()
     );
 }
+
+#[test]
+fn rejects_foreign_children_of_the_slide_chart_carrier() {
+    for injected in [
+        format!(
+            r#"<mc:AlternateContent xmlns:mc="{MC}" xmlns:feature="urn:future"><mc:Choice Requires="feature"/><mc:Fallback/></mc:AlternateContent>"#
+        ),
+        r#"<x:foreign xmlns:x="urn:future"/>"#.to_owned(),
+    ] {
+        for (id, kind) in [
+            (r#"r:id="rId2""#, "UnsupportedContent"),
+            (r#"r:id="""#, "NotAChart"),
+            ("", "NotAChart"),
+        ] {
+            let input = changed(SLIDE, |slide| {
+                let carrier_end = r#"r:id="rId2" />"#;
+                assert_eq!(slide.matches(carrier_end).count(), 1);
+                slide.replace(carrier_end, &format!("{id}>{injected}</c:chart>"))
+            });
+            reject(input, 2, kind);
+        }
+    }
+}

@@ -1,7 +1,7 @@
 //! Word Phase2, part 1 (ADR-0011): new paragraphs (§9.1), section breaks
 //! (§6) and hyperlinks (§4).
 //!
-//! Every operation runs in ADR-0011 §1's order: checks and the Layer 2 dry
+//! Operations that add relationships follow ADR-0011 §1: the Layer 2 dry
 //! run first (which may call `xml_part_mut`), then the registry plan for new
 //! relationships, then `Package::apply`, then the tree edits, which cannot
 //! fail after the dry run.
@@ -483,7 +483,9 @@ impl Document {
         // dry run: pPr in p (or sectPr in its existing pPr), w:type in S
         let has_ppr = p_node.elements().any(is::<ParagraphProperties>);
         let s_has_type = s_node.elements().any(|e| e.is(SectionType::QNAME));
-        let xml = self.pkg.xml_part_mut(&part)?;
+        // The detached copy and the later half can still refuse after the
+        // slot checks. Keep both edits off the live tree until they succeed.
+        let mut xml = doc.clone();
         {
             let doc_lens = xml.lens_mut::<wml::Document>()?;
             let body = doc_lens.into_child_at::<Body>(body_index).ok_or(Error::NoBody)?;
@@ -498,7 +500,7 @@ impl Document {
             }
         }
         if !s_has_type {
-            let s = sect_lens(xml, &s_path)?;
+            let s = sect_lens(&mut xml, &s_path)?;
             let idx = crate::format::slot_index::<SectionProperties>(s.node(), SectionType::QNAME);
             s.check_insert_at::<SectionType>(idx)?;
         }
@@ -513,7 +515,7 @@ impl Document {
         }
         // the later half: S (its path is unchanged: S comes after p)
         {
-            let mut s = sect_lens(xml, &s_path)?;
+            let mut s = sect_lens(&mut xml, &s_path)?;
             s.get_or_insert::<SectionType>()?.set_attr(w("val"), kind.as_str())?;
             if let Some(mut pg) = s.child_mut::<PageNumberType>() {
                 pg.remove_attr(w("start"))?;
@@ -524,6 +526,9 @@ impl Document {
                 ln.set_attr(w("restart"), "continuous")?;
             }
         }
+        let mut plan = RegistryPlan::new(&self.pkg);
+        plan.stage_part(&self.pkg, &part, xml)?;
+        self.pkg.apply(plan)?;
         self.reindex(StoryIndex::MAIN);
         self.bump(after);
         if let Some(later) = later {
