@@ -40,7 +40,7 @@ Codex は AGENTS.md を読むが、この会話の文脈は知らない。仕様
 - 触ってよいファイル: <crate / ディレクトリ>
 
 ### 受け入れ条件
-- AGENTS.md の完了の定義（test / clippy / codegen --check）
+- AGENTS.md の完了の定義（手元は触ったクレートだけ、workspace 全体は CI。重いコマンドは `tools/heavy.sh`）
 - 追加するテスト: <指摘ごとの再現テスト、Err ⇒ byte-identical のテスト>
 - 変異: <落ちるべき変異の例>
 - 計測（該当時）: <コーパス件数・性能の数値と、比較対象>
