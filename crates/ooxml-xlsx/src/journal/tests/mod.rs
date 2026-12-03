@@ -17,6 +17,7 @@ mod predicates;
 mod r2;
 mod saved;
 mod by_id;
+mod bisim;
 pub(crate) mod structural;
 mod view;
 mod truncate;
@@ -198,7 +199,7 @@ thread_local! {
 }
 
 /// The Journal's append of a structural op (`OpKind::Structural`, §4.1).
-fn journal_structural(j: &mut Journal, op: &StructOp) -> Result<(), JournalError> {
+pub(super) fn journal_structural(j: &mut Journal, op: &StructOp) -> Result<(), JournalError> {
     use crate::journal::ids::{Axis as JAxis, StepKind};
     let input = OpInput {
         sheet: op.sheet,
