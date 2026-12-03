@@ -7,7 +7,7 @@
 
 use ooxml_core::opc::{Relationships, TargetMode};
 use ooxml_core::{
-    ElementSpec, LensMut, PartNameRequest, QName, RawNode, RegistryPlan, Target, XmlDocument,
+    ElementSpec, LensMut, Package, PartNameRequest, QName, RawNode, RegistryPlan, Target, XmlDocument,
 };
 use ooxml_schema::pml;
 
@@ -423,17 +423,8 @@ impl crate::Presentation {
     /// comment parts refuse (their ids are unknown).
     pub fn next_shape_id(&mut self, index: usize) -> Result<u32> {
         let part = self.slide_part(index)?;
-        let rels = self.rels_of(&part)?;
-        let mut comments = Vec::new();
-        for c in rels
-            .by_type(MODERN_COMMENTS_REL)
-            .filter_map(|r| rels.resolve(r))
-            .filter(|p| self.pkg.contains(p))
-        {
-            comments.push(self.parse_part(&c)?);
-        }
-        let roots: Vec<&RawNode> = comments.iter().map(XmlDocument::root).collect();
-        next_shape_id(self.tree(&part)?.root(), &roots)
+        self.tree(&part)?;
+        next_shape_id_in_part(&self.pkg, &part)
     }
 
     // ------------------------------------------------------------ add
@@ -1184,6 +1175,21 @@ fn new_slide_xml(layout: &RawNode) -> String {
     )
 }
 
+pub(crate) fn next_shape_id_in_part(package: &Package, part: &str) -> Result<u32> {
+    let rels = package.relationships(part)?;
+    let comments = rels
+        .by_type(MODERN_COMMENTS_REL)
+        .filter_map(|r| rels.resolve(r))
+        .filter(|name| package.contains(name))
+        .map(|name| {
+            XmlDocument::parse_with(&package.read_part(&name)?, &package.parse_options())
+        })
+        .collect::<ooxml_core::Result<Vec<_>>>()?;
+    let roots: Vec<_> = comments.iter().map(XmlDocument::root).collect();
+    let slide = package.parsed_part(part).expect("slide parsed before id allocation");
+    next_shape_id(slide.root(), &roots)
+}
+
 /// The next shape id of a slide (ADR-0012 §3): one more than every
 /// numeric unprefixed `@id` in the part, every numeric `@spid` and
 /// `_x0000_s####` `@spid`, and every `ac:*Mk@id` of the slide's modern
@@ -1219,11 +1225,10 @@ pub(crate) fn next_shape_id(slide: &RawNode, comments: &[&RawNode]) -> Result<u3
             }
         });
     }
-    let next = max + 1;
-    if next > u64::from(MAX_SHAPE_ID) {
+    if max >= u64::from(MAX_SHAPE_ID) {
         return Err(Error::ShapeIdsExhausted);
     }
-    Ok(next as u32)
+    Ok(max as u32 + 1)
 }
 
 #[cfg(test)]

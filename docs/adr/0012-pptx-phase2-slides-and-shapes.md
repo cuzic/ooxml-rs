@@ -124,6 +124,15 @@
     (media content types). The shape-id allocation they need
     (`Presentation::next_shape_id`) is in #51 (review m2).
 
+- **Post-acceptance note (text-box follow-up):** `SlideMut::add_text_box`
+  uses ADR-0016's `ShapeMut::set_rect` rectangle bounds and
+  `ValueOutOfRange` error. The initial text uses the Phase 0 body rules,
+  including one empty paragraph for empty text. With ADR-0020 ranked
+  placement, an AlternateContent preceding or following the shapes is
+  preserved when the box can be placed above every existing shape in
+  every branch. Insertion that would leave a shape above the new box is
+  refused with `Core(UnresolvedSibling)`.
+
 ## Context
 
 Phase 0/0.1 (ADR-0005) edits text **inside** existing slides and never

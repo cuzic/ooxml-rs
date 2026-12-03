@@ -1059,6 +1059,23 @@ fn main() -> R {
 
     comment_lifecycle_items(&out, &mut items)?;
 
+    let source = "poi/sample.pptx";
+    let mut deck = Presentation::open(fixture(source))?;
+    deck.slide_mut(0)?.add_text_box(
+        ooxml_pptx::Rect { x: 914_400, y: 457_200, cx: 2_743_200, cy: 914_400 },
+        "New box: <first> & second\nSecond paragraph",
+    )?;
+    items.push(Item {
+        file: save(&out, "add-text-box", &deck)?,
+        source,
+        edit: "Add a text box with two paragraphs to the front of slide 1.".into(),
+        observe: vec![
+            "PowerPoint opens without repair. The new text box appears in front of existing shapes at one inch from the left and half an inch from the top.",
+            "Confirm the two paragraphs and literal punctuation, then save a copy and reopen it.",
+        ],
+    });
+
+
     for case in advance_case::CASES {
         let mut deck = Presentation::open(fixture(case.fixture))?;
         case.edit(&mut deck)?;

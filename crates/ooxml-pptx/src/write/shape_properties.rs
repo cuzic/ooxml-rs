@@ -65,7 +65,7 @@ fn num(node: &RawNode, attr: &'static str) -> Option<i64> {
     node.attr(un(attr))?.parse().ok()
 }
 
-fn validate_rect(rect: Rect) -> Result<()> {
+pub(super) fn validate_rect(rect: Rect) -> Result<()> {
     if [rect.x, rect.y]
         .into_iter()
         .all(|v| (-27_273_042_329_600..=MAX_COORD).contains(&v))
@@ -105,7 +105,7 @@ fn set_num<E: ElementSpec>(
     Ok(())
 }
 
-fn write_box<E, O, X>(node: &mut LensMut<'_, E>, value: Rect) -> Result<()>
+pub(super) fn write_box<E, O, X>(node: &mut LensMut<'_, E>, value: Rect) -> Result<()>
 where
     E: ElementSpec,
     O: ChildOf<E>,
