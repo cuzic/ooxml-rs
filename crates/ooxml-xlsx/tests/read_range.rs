@@ -279,6 +279,10 @@ fn numeric_date_projection_uses_styles_and_the_workbook_epoch() {
         for (i, _) in number_formats.iter().enumerate() {
             let value = if [7, 11, 12].contains(&i) {
                 25.0 / 24.0
+            } else if i == 2 {
+                1.5
+            } else if i == 3 {
+                0.999_999_999
             } else {
                 0.5
             };
@@ -340,6 +344,9 @@ fn numeric_date_projection_uses_styles_and_the_workbook_epoch() {
         ]) {
             assert_eq!(cell.date_kind, Some(date_kind));
         }
+        std::assert_matches!(typed.cells[9].value, ReadValue::Time(time) if time.hour() == 12 && time.year().is_none());
+        std::assert_matches!(typed.cells[10].value, ReadValue::DateTime(date) if date.hour() == 12 && date.year().is_some());
+        std::assert_matches!(typed.cells[11].value, ReadValue::Time(time) if time.hour() == 0 && time.year().is_none());
         for i in [7, 11, 12] {
             assert_eq!(typed.cells[8 + i].value, ReadValue::Duration(25.0 / 24.0));
             assert_eq!(serial.cells[8 + i].date_kind, Some(DateKind::Elapsed));
@@ -406,6 +413,7 @@ fn fixture_reads_never_modify_the_package() {
         std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../reference/fixtures/xlsx");
     let mut dirs = vec![root];
     let mut complete = 0;
+    let mut skipped = [0; 4];
     let mut archive_metadata_rewritten = 0;
     let mut refused = std::collections::BTreeMap::new();
     while let Some(directory) = dirs.pop() {
@@ -423,6 +431,7 @@ fn fixture_reads_never_modify_the_package() {
             }
             let input = std::fs::read(&path).unwrap();
             let Ok(mut book) = Workbook::from_bytes(input.clone()) else {
+                skipped[0] += 1;
                 continue;
             };
             let before = book.to_bytes().unwrap();
@@ -430,10 +439,19 @@ fn fixture_reads_never_modify_the_package() {
             archive_metadata_rewritten += usize::from(before != input);
             for sheet in 0..book.sheet_names().count() {
                 let Ok(mut ws) = book.worksheet_ref(SheetRef::Index(sheet)) else {
+                    skipped[1] += 1;
                     continue;
                 };
-                let Ok(Some(extent)) = ws.used_range(UsedRange::Stored) else {
-                    continue;
+                let extent = match ws.used_range(UsedRange::Stored) {
+                    Ok(Some(extent)) => extent,
+                    Ok(None) => {
+                        skipped[2] += 1;
+                        continue;
+                    }
+                    Err(_) => {
+                        skipped[3] += 1;
+                        continue;
+                    }
                 };
                 for dates in [DateRead::Typed, DateRead::Serial] {
                     for formulas in [FormulaRead::Omit, FormulaRead::Text] {
@@ -457,7 +475,13 @@ fn fixture_reads_never_modify_the_package() {
             common::assert_l1_except(&input, &after, &[]);
         }
     }
-    assert!(complete > 50, "{complete}");
+    assert_eq!(complete, 272);
+    assert_eq!(refused.get("RangeTooLarge"), Some(&4));
+    assert_eq!(
+        skipped,
+        [2, 3, 12, 2],
+        "open, worksheet, empty extent, invalid extent"
+    );
     assert!(
         refused.keys().all(|kind| *kind == "RangeTooLarge"),
         "{refused:?}"
@@ -619,5 +643,100 @@ fn ambiguous_shared_group_does_not_pick_a_master() {
         out.cells[0].role.formula,
         Some(FormulaRole::SharedMember { master: None })
     );
+    assert!(wb.to_bytes().unwrap() == input);
+}
+
+#[test]
+fn same_handle_reads_after_a_grid_edit_on_the_second_sheet() {
+    let bytes = common::p1::book(
+        &[
+            ("First", ""),
+            ("Data", "<row r='3'><c r='D3'><v>4</v></c></row>"),
+        ],
+        "",
+        "",
+    );
+    let mut workbook = Workbook::from_bytes(bytes).unwrap();
+    let mut sheet = workbook.worksheet_mut("Data").unwrap();
+    sheet.merge("D3:E8").unwrap();
+    sheet.insert_rows(1, 1).unwrap();
+    let result = sheet
+        .read_range(range("D4:E9"), &ReadOptions::default())
+        .unwrap();
+    assert_eq!(result.roles_incomplete, None);
+    assert_eq!(result.cells[0].value, ReadValue::Number(4.0));
+    assert_eq!(
+        result.cells[0].role.merge,
+        Some(MergeRole::Anchor(range("D4:E9")))
+    );
+    assert_eq!(
+        result.cells[11].role.merge,
+        Some(MergeRole::Member { anchor: at("D4") })
+    );
+}
+
+#[test]
+fn range_reports_rich_metadata_stored_merge_cells_and_iso_formula_caches() {
+    let input = common::p1::book(
+        &[(
+            "Data",
+            "<row r='1'><c r='A1'><v>1</v></c><c r='B1' vm='1' t='e'><v>#VALUE!</v></c><c r='C1' t='d'><f>DATE(1904,1,2)</f><v>1904-01-02</v></c></row>",
+        )],
+        "",
+        "<workbookPr date1904='1'/>",
+    );
+    let input = common::rebuild(
+        &input,
+        &[(
+            SHEET,
+            common::patched(
+                &input,
+                SHEET,
+                "</worksheet>",
+                "<mergeCells count='1'><mergeCell ref='A1:B1'/></mergeCells></worksheet>",
+            ),
+        )],
+    );
+    let mut wb = Workbook::from_bytes(input.clone()).unwrap();
+    let result = wb
+        .read_range(
+            SheetRef::Index(0),
+            range("A1:C1"),
+            &options(DateRead::Serial, FormulaRead::Text),
+        )
+        .unwrap();
+    let member = &result.cells[1];
+    assert!(member.stored && member.rich_value);
+    assert_eq!(
+        member.role.merge,
+        Some(MergeRole::Member { anchor: at("A1") })
+    );
+    assert_eq!(member.value, ReadValue::Error("#VALUE!".into()));
+    let cached = &result.cells[2];
+    assert!(cached.has_formula);
+    assert_eq!(cached.formula, FormulaText::Text("DATE(1904,1,2)".into()));
+    assert_eq!(cached.value, ReadValue::Number(1.0));
+    assert!(wb.to_bytes().unwrap() == input);
+}
+
+#[test]
+fn shared_formula_translation_failure_keeps_the_cache() {
+    let input = worksheet(
+        "<row r='1'><c r='A1'><f t='shared' si='1' ref='A1:B1'>'Unterminated!A1</f></c><c r='B1'><f t='shared' si='1'/><v>9</v></c></row>",
+        "",
+    );
+    let mut wb = Workbook::from_bytes(input.clone()).unwrap();
+    let result = wb
+        .read_range(
+            SheetRef::Index(0),
+            range("B1"),
+            &options(DateRead::Serial, FormulaRead::Text),
+        )
+        .unwrap();
+    assert_eq!(
+        result.cells[0].formula,
+        FormulaText::Unavailable("untranslatable")
+    );
+    assert_eq!(result.cells[0].value, ReadValue::Number(9.0));
     assert!(wb.to_bytes().unwrap() == input);
 }

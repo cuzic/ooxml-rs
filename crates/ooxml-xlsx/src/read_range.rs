@@ -187,17 +187,19 @@ impl Workbook {
     }
 }
 
+type CacheMask<'a> = dyn FnMut(&mut Workbook, CellIndex) -> Result<bool> + 'a;
+
 impl Worksheet<'_> {
     /// Reads cached values, optional formula text and roles without editing the package.
     pub fn read_range(&mut self, range: CellRange, opts: &ReadOptions) -> Result<RangeRead> {
-        self.read_range_with_cache_mask(range, opts, |_| false)
+        self.read_range_with_cache_mask(range, opts, None)
     }
 
     pub(crate) fn read_range_with_cache_mask(
         &mut self,
         range: CellRange,
         opts: &ReadOptions,
-        mut would_strip: impl FnMut(CellIndex) -> bool,
+        would_strip: Option<&mut CacheMask<'_>>,
     ) -> Result<RangeRead> {
         let range = normalized(range)?;
         let width = range.last.col - range.first.col + 1;
@@ -209,6 +211,7 @@ impl Worksheet<'_> {
         if area > limit {
             return Err(Error::RangeTooLarge { cells: area, limit });
         }
+        self.wb.load_context(self.sheet)?;
         let date1904 = self.wb.date1904()?;
         // Parse the style part once before borrowing cells from the workbook.
         let style_part = if self.wb.registries.styles.is_none() {
@@ -300,6 +303,7 @@ impl Worksheet<'_> {
             mode: opts.formulas,
             missing_census,
         };
+        let mut pending = Vec::new();
         for stored in self.cells_in_range(range) {
             let stored = stored?;
             let at = stored.index();
@@ -320,24 +324,44 @@ impl Worksheet<'_> {
             if let Some(formula) = formula.filter(|_| !array_member) {
                 cell.formula = formulas.read(at, formula, cell);
             }
-            let cache = raw
-                .elements()
-                .any(|node| node.is(sml::CellValue::QNAME) || node.is(sml::InlineString::QNAME));
-            if cache && (cell.has_formula || array_member) && would_strip(at) {
-                continue;
-            }
-            cell.value = project_value(stored.value()?, opts.dates, date1904, cell.date_kind, at)?;
-            if matches!(cell.value, ReadValue::Text(_)) {
+            let defer = would_strip.is_some()
+                && (cell.has_formula || array_member)
+                && raw.elements().any(|node| {
+                    node.is(sml::CellValue::QNAME) || node.is(sml::InlineString::QNAME)
+                });
+            let value = stored
+                .value()
+                .and_then(|value| project_value(value, opts.dates, date1904, cell.date_kind, at));
+            let rich_text = if matches!(value, Ok(ReadValue::Text(_))) {
                 let item = match stored.shared_string_index() {
                     Some(index) => strings.as_ref().and_then(|items| items.get(index)),
                     None => raw
                         .elements()
                         .find(|node| node.is(sml::InlineString::QNAME)),
                 };
-                cell.rich_text = item.is_some_and(|node| {
+                item.is_some_and(|node| {
                     node.elements()
                         .any(|run| run.is(QName::new(crate::SML_NS, "r")))
-                });
+                })
+            } else {
+                false
+            };
+            if defer {
+                pending.push((idx, at, value, rich_text));
+            } else {
+                cell.value = value?;
+                cell.rich_text = rich_text;
+            }
+        }
+        // The cell views are gone, so the mask can consult the workbook's
+        // mutable dependency state. A masked cache is ignored even if its
+        // stored value could not be projected.
+        if let Some(would_strip) = would_strip {
+            for (idx, at, value, rich_text) in pending {
+                if !would_strip(self.wb, at)? {
+                    result.cells[idx].value = value?;
+                    result.cells[idx].rich_text = rich_text;
+                }
             }
         }
         Ok(result)
@@ -591,5 +615,38 @@ mod tests {
         }
         assert_eq!(workbook.pkg.generation(), generation);
         assert!(workbook.registries.styles.is_none());
+    }
+
+    #[test]
+    fn cache_mask_can_consult_the_workbook_and_hide_invalid_cached_values() {
+        const PART: &str = "xl/worksheets/sheet1.xml";
+        let bytes = Workbook::new().unwrap().to_bytes().unwrap();
+        let mut package = ooxml_core::Package::from_bytes(bytes).unwrap();
+        let original = String::from_utf8(package.read_part(PART).unwrap()).unwrap();
+        let populated = original.replace("<sheetData/>", "<sheetData><row r='1'><c r='A1'><f>1</f><v>invalid</v></c><c r='B1'><f>2</f></c><c r='C1'><v>3</v></c></row></sheetData>");
+        assert_ne!(original, populated);
+        package.set_part(PART, populated.into_bytes()).unwrap();
+        let bytes = package.to_bytes().unwrap();
+        let mut workbook = Workbook::from_bytes(bytes).unwrap();
+        let area = CellRange::parse("A1:C1").unwrap();
+        let options = ReadOptions::default();
+        let mut sheet = workbook.worksheet().unwrap();
+        std::assert_matches!(
+            sheet.read_range(area, &options),
+            Err(Error::InvalidValue { .. })
+        );
+        let mut asked = Vec::new();
+        let mut mask = |book: &mut Workbook, at| {
+            asked.push(at);
+            Ok(!book.date1904()?)
+        };
+        let read = sheet
+            .read_range_with_cache_mask(area, &options, Some(&mut mask))
+            .unwrap();
+        assert_eq!(asked, [CellIndex::parse("A1").unwrap()]);
+        assert!(read.cells[0].has_formula && read.cells[1].has_formula);
+        assert_eq!(read.cells[0].value, ReadValue::Blank);
+        assert_eq!(read.cells[1].value, ReadValue::Blank);
+        assert_eq!(read.cells[2].value, ReadValue::Number(3.0));
     }
 }

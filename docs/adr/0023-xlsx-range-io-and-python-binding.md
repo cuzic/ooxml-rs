@@ -1539,4 +1539,17 @@ seconds with one or two digits are normalized to the writer's millisecond
 ISO parser. The reader accepts these stored forms with UTC or no offset.
 
 The shared read implementation accepts a cache-mask predicate for the
-normalized Journal path in U4c. Sequential reads pass an empty mask.
+normalized Journal path in U4c. It asks the fallible predicate once per cached
+formula or array result after releasing worksheet views. Sequential reads
+pass no mask and stage no deferred projections.
+
+For fixture verification, the original Layer 1 entries are compared with
+the output and the complete save is compared before and after reading.
+Existing no-read saves already rewrite ZIP envelope metadata in some
+archives. The requirement for whole-input archive equality is open.
+
+A numeric time below one day is rounded to milliseconds and remains time
+only, so rounding across midnight yields 00:00. An ISO date outside the
+selected workbook serial system can still be read as a typed date. Serial
+mode refuses it with `InvalidValue`, as it does for an unsupported ISO
+offset or fractional precision finer than milliseconds.
