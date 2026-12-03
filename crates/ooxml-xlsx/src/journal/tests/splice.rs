@@ -32,11 +32,11 @@ pub(crate) enum SpliceMutant {
     PerStepRewrite,
 }
 
-fn base() -> Vec<u8> {
+pub(super) fn base() -> Vec<u8> {
     oracle_workbook("A1:C5")
 }
 
-fn wn(v: f64) -> WriteValue {
+pub(super) fn wn(v: f64) -> WriteValue {
     WriteValue::Number(v)
 }
 
@@ -57,25 +57,25 @@ fn splice_on(sheet: usize, axis: Axis, at: u32, delete: u32, values: Lines) -> O
     }
 }
 
-fn splice(axis: Axis, at: u32, delete: u32, values: Lines) -> OpInput {
+pub(super) fn splice(axis: Axis, at: u32, delete: u32, values: Lines) -> OpInput {
     splice_on(0, axis, at, delete, values)
 }
 
-fn ins_rows(at: u32, n: u32) -> OpInput {
+pub(super) fn ins_rows(at: u32, n: u32) -> OpInput {
     OpInput {
         sheet: 0,
         kind: OpKind::Structural { axis: Axis::Row, kind: StepKind::Insert, at, count: n },
     }
 }
 
-fn del_rows(at: u32, n: u32) -> OpInput {
+pub(super) fn del_rows(at: u32, n: u32) -> OpInput {
     OpInput {
         sheet: 0,
         kind: OpKind::Structural { axis: Axis::Row, kind: StepKind::Delete, at, count: n },
     }
 }
 
-fn ins_cols(at: u32, n: u32) -> OpInput {
+pub(super) fn ins_cols(at: u32, n: u32) -> OpInput {
     OpInput {
         sheet: 0,
         kind: OpKind::Structural { axis: Axis::Col, kind: StepKind::Insert, at, count: n },
@@ -151,7 +151,7 @@ fn first_difference(a: &[(&'static str, String)], b: &[(&'static str, String)]) 
 // ---------------------------------------------------------------------
 // the shape: one seq, up to three sub-steps, the sequential reference
 
-fn rows_values() -> Lines {
+pub(super) fn rows_values() -> Lines {
     vec![vec![(0, wn(5.0)), (1, wn(6.0))], vec![(2, wf("A1*2"))]]
 }
 
