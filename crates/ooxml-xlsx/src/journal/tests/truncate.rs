@@ -18,6 +18,7 @@ use crate::journal::replay::tests::oracle;
 use crate::journal::truncate::TruncMutant;
 use crate::journal::view::Echo;
 use super::model::{Axis, StructOp};
+use crate::journal::replay::tests::same;
 use super::oracle1::{Case, FaultQueue, Tally, case_s, drive, structural_case_s};
 
 fn open(base: &[u8]) -> Journal {
@@ -34,7 +35,7 @@ fn a2(j: &Journal) -> Key {
 
 /// What a refused call must leave alone: everything `state_of_journal` holds,
 /// the echo ends and the generation, and the saved bytes of the Journal.
-type Frozen = (JournalState, Vec<((Key, u64), u64)>, u64, Vec<u8>);
+type Frozen = (JournalState, Vec<((Key, u64), u64)>, u64, Vec<u8>, String);
 
 fn frozen(j: &mut Journal) -> Frozen {
     let mut ends: Vec<_> = j.echo_ends.iter().map(|(k, v)| (*k, *v)).collect();
@@ -50,7 +51,19 @@ fn frozen(j: &mut Journal) -> Frozen {
         bytes: j.shadow().to_bytes().unwrap_or_default(),
     };
     let bytes = format!("{:?}{}", j.log(), j.broken).into_bytes();
-    (state, ends, gen_, bytes)
+    // everything else a refusal must leave alone (review round 1, n1)
+    let rest = format!(
+        "{:?} {:?} {:?} {:?} {:?} {:?} {:?} {}",
+        j.raw_input,
+        j.ids,
+        crate::journal::replay::tests::maps(j),
+        j.calcs,
+        j.carried,
+        j.commit_mark,
+        j.epoch,
+        j.dead_fx_changed
+    );
+    (state, ends, gen_, bytes, rest)
 }
 
 fn assert_refused_unchanged(j: &mut Journal, seq: u64) -> JournalError {
@@ -482,4 +495,132 @@ fn oracle8_generators_reach_every_kind_of_cut() {
     assert!(total.structural >= 50, "{total:?}");
     assert!(total.below_mark >= 1, "{total:?}");
     let _ = StyleGroup::Font;
+}
+
+// ---- review round 1 ----
+
+/// M1: `begin = current_seq()` after a call that panicked is the seq of the
+/// settled Journal, so `truncate(begin)` rolls back what came after.
+#[test]
+#[cfg(feature = "fault-injection")]
+fn current_seq_after_a_panicked_call_is_the_settled_seq() {
+    let mut j = open(&oracle());
+    put(&mut j, num("A2", 9.0));
+    j.fail_restore_once = Some(true);
+    let r = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| j.append(Api::Native, num("A2", 2.0))));
+    assert!(r.is_err());
+    let begin = j.current_seq();
+    assert_eq!(begin, 1, "the panicked op is not taken");
+    let s = put(&mut j, num("B2", 77.0));
+    assert!(s > begin);
+    j.truncate(begin).unwrap();
+    assert_eq!(j.current_seq(), begin);
+    assert_eq!(j.read_normalized(0, at("B2")).unwrap().value, crate::CellValue::Empty);
+    let mut t = open(&oracle());
+    put(&mut t, num("A2", 9.0));
+    same(&mut j, &mut t);
+    assert_eq!(j.save().unwrap(), t.save().unwrap());
+}
+
+/// A `seq` that was never logged is refused, whatever panicked before.
+#[test]
+#[cfg(feature = "fault-injection")]
+fn a_seq_that_was_never_logged_is_refused_after_a_panic() {
+    let mut j = open(&oracle());
+    put(&mut j, num("A2", 9.0));
+    j.fail_restore_once = Some(true);
+    let r = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| j.append(Api::Native, num("A2", 2.0))));
+    assert!(r.is_err());
+    // seq 2 was the panicked op's: the settle undoes it, so it is past the end
+    assert_matches!(j.truncate(2), Err(JournalError::TruncatePastEnd { seq: 2, last: 1 }));
+    assert_eq!(j.current_seq(), 1);
+}
+
+/// m2: cuts at every call boundary of a sequence with sheet ops (calc records)
+/// or splices, with and without an earlier save: ids, epoch, records, marks,
+/// tracked, shadow, echo ends and bytes equal a Journal that took only the
+/// kept calls, and so do the bytes after the cut calls are taken again.
+fn cut_everywhere(base: &[u8], ops: &[OpInput], save_after: Option<usize>) {
+    let build = |n: usize| {
+        let mut j = open(base);
+        for (i, op) in ops[..n].iter().enumerate() {
+            let _ = j.append(Api::Native, op.clone());
+            if save_after == Some(i + 1) {
+                j.save().unwrap();
+            }
+        }
+        j
+    };
+    let mut records_dropped = false;
+    for n in save_after.unwrap_or(0)..=ops.len() {
+        let mut twin = build(n);
+        let mut a = build(ops.len());
+        let t = twin.current_seq();
+        let had_calcs = !a.calcs.is_empty();
+        a.truncate(t).unwrap_or_else(|e| panic!("n = {n}, t = {t}: {e:?}"));
+        records_dropped |= had_calcs && a.calcs.len() < build(ops.len()).calcs.len();
+        same(&mut a, &mut twin);
+        assert_eq!(a.echo_ends, twin.echo_ends, "n = {n}");
+        for op in &ops[n..] {
+            let _ = a.append(Api::Native, op.clone());
+            let _ = twin.append(Api::Native, op.clone());
+        }
+        assert!(a.save().unwrap() == twin.save().unwrap(), "n = {n}: bytes after taking the cut calls again");
+    }
+    let _ = records_dropped;
+}
+
+fn sheet_ops() -> Vec<OpInput> {
+    use super::sheets::{add, del, mv, ren};
+    vec![
+        num("A3", 1.0),
+        add("Sn", 2),
+        cell(2, "B2", CellCall::Number(3.0)),
+        mv(3, 0),
+        ren("Sb", "Sx"),
+        formula("A9", "Sx!A1+1"),
+        del("Sc"),
+        add("Sm", 0),
+        cell(0, "A1", CellCall::String("hi".into())),
+        del("Sn"),
+    ]
+}
+
+fn splice_ops() -> Vec<OpInput> {
+    use super::splice::{del_rows, ins_cols, rows_values, splice};
+    use crate::journal::ids::Axis as A;
+    vec![
+        num("A1", 3.0),
+        splice(A::Row, 1, 1, rows_values()),
+        splice(A::Col, 0, 0, vec![vec![(0, super::splice::wn(1.0))]]),
+        del_rows(0, 1),
+        ins_cols(1, 1),
+        num("B2", 4.0),
+    ]
+}
+
+#[test]
+fn cutting_sheet_ops_at_every_boundary_equals_never_taking_them() {
+    for save_after in [None, Some(3), Some(7)] {
+        cut_everywhere(&super::sheets::book(), &sheet_ops(), save_after);
+    }
+}
+
+#[test]
+fn cutting_splices_at_every_boundary_equals_never_taking_them() {
+    for save_after in [None, Some(2), Some(4)] {
+        cut_everywhere(&super::splice::base(), &splice_ops(), save_after);
+    }
+}
+
+/// The records of cut sheet ops are dropped with them.
+#[test]
+fn the_calc_records_of_cut_sheet_ops_are_dropped() {
+    let mut j = open(&super::sheets::book());
+    for op in sheet_ops() {
+        let _ = j.append(Api::Native, op);
+    }
+    assert!(!j.calcs.is_empty());
+    j.truncate(0).unwrap();
+    assert!(j.calcs.is_empty());
 }

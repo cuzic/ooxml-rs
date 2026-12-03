@@ -23,7 +23,10 @@ use super::{Journal, JournalError};
 pub(crate) enum TruncMutant {
     /// No check against the commit mark.
     BelowMark,
-    /// The ends made by cut ops stay (`echo_ends` is not cleared above `t`).
+    /// The ends made by cut ops stay. A synthetic switch: replay clears and
+    /// rebuilds `echo_ends`, so deleting the `echo_ends.retain` below is an
+    /// equivalent mutant (and so is `calcs.split_off`); this switch puts the
+    /// ends back after the replay, to pin the property.
     KeepsEndsAboveT,
     /// The id counter gives back the ids of the cut ops.
     RollsBackIdCounter,
@@ -32,8 +35,14 @@ pub(crate) enum TruncMutant {
 impl Journal {
     /// The `seq` of the last op taken, or the commit mark when none is live
     /// since: what `truncate` accepts at most. 0 for a Journal that took none.
+    ///
+    /// It is the seq of a **settled** Journal: a call that panicked left its
+    /// mark, and the op it was taking is undone by the next call, whose op
+    /// takes that seq again; the mark's `next_seq` is what the Journal will
+    /// have after that settle, so the next accepted op's seq is strictly
+    /// greater than the value returned here (review round 1, M1).
     pub(crate) fn current_seq(&self) -> u64 {
-        self.next_seq - 1
+        self.stale.map_or(self.next_seq, |m| m.next_seq) - 1
     }
 
     /// Where the call that holds `seq` ends, if `seq` is one `truncate` may
