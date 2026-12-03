@@ -1800,14 +1800,13 @@ fn chart_sheet_projection_errors_are_internal_and_preserve_bytes() {
     assert_eq!(journal.shadow().to_bytes().unwrap(), before);
 }
 
-/// J2e finding (open): a chart sheet added after a structural op builds its
+/// J2e finding (fixed by PR #278): a chart sheet added after a structural op builds its
 /// `numCache` from the cells' cached values. The sequential op has stripped
 /// the cells its record names (`C1 = A1*2` after `delete_cols(0, 2)`), the
 /// Journal's shadow (`Deferred`) has not, so P differs in `xl/charts/chart1.xml`.
-/// Listed as a J2 acceptance blocker in the PR; the generator leaves chart
-/// sheets out ([`CHART_SHEETS`]).
+/// It was a J2 acceptance blocker; the chart now reads the R3 inputs before its
+/// operation. The generator still leaves chart sheets out ([`CHART_SHEETS`]).
 #[test]
-#[ignore = "J2e open question: a chart sheet's cache after a structural op"]
 fn a_chart_sheet_after_a_structural_op_matches_the_sequential_call() {
     use crate::journal::op::SheetCall;
     let chart = crate::Chart::new(crate::ChartType::Column).series(crate::Series::values("Sheet1!$A$1:$A$3"));

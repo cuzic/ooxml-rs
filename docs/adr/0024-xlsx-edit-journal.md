@@ -941,15 +941,18 @@ moved revision 7's §4.2 `start`, §4.4, §7, §7.1, §7.2 and the Commit-time p
   0 for `DeadMarkDropsFx`, `C7SkipsCarried`, `StepMapOnText`, `OwnSheetOnly`,
   `RestoreClearsCarried`, `DropCarriedStyleSeeds` (they are replay, snapshot and `dimension`
   checks that oracle 1's predicates do not make; fixed cases only). (d) *Remaining known
-  differences.* A chart sheet added after a structural op builds its `numCache` from cached
-  `<v>`s that the sequential op stripped and the Deferred shadow has not, so P differs in
-  `xl/charts/chartN.xml` (open: `a_chart_sheet_after_a_structural_op_matches_the_sequential_call`,
-  `#[ignore]`d; the generator leaves chart sheets out, `CHART_SHEETS`); the J1 differences
+  differences.* A chart sheet added after a structural op built its `numCache` from cached
+  `<v>`s that the sequential op stripped and the Deferred shadow had not, so P differed in
+  `xl/charts/chartN.xml`; PR #278 closes this blocker (the chart reads the R3 inputs
+  immediately before its operation; the owner decisions of 2026-12-03 are in the "J2e
+  chart-sheet cache validation" note below), and
+  `a_chart_sheet_after_a_structural_op_matches_the_sequential_call` is no longer
+  `#[ignore]`d; the generator still leaves chart sheets out (`CHART_SHEETS`, J3e); the J1 differences
   (J1e-3; variant 4's group-storage refusals). (e) *Deferred to J3 and J4:* `truncate`
   and `truncate_fast` across an epoch (J3), the echo records' rest of §10.1, the id-addressing
   handles (`StaleHandle` callers, raw barrier coordinates by id; J4), sheet-id maps in oracle 1's
   model (for `move_sheet` and Base sheet deletion), oracle 4 across structural ops.
-- **J2e chart-sheet cache validation (J2 acceptance open).** Under the R3
+- **J2e chart-sheet cache validation (PR #278; closes the J2e chart-sheet blocker).** Under the R3
   rules, a chart sheet reads cells as of its operation's input prefix. One
   strip plan is shared by all series, categories and name reads. An invalid
   strip on a different sheet falls back to checking the referenced cells.
