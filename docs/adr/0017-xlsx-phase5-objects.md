@@ -1266,7 +1266,15 @@ spans, dropping any per-point `formatCode` attributes on rewritten points.
 The cache's own `formatCode`, `extLst`, and other bytes are retained. An empty
 self-closing cache is expanded to hold its points. References without a
 cache, literal data, and chartEx parts are preserved. Neither the cache type
-nor the formula is rewritten.
+nor the formula is rewritten. Refresh updates only the series roles `val`,
+`cat`, `xVal`, `yVal`, and `tx`. Bubble sizes (`bubbleSize`), error bars,
+cell-linked chart titles, and data labels keep their existing caches.
+
+A whole-column or whole-row reference in any classic chart blocks refresh
+for the entire workbook, including references accepted by P5e-1 chart
+insertion. A bounded reference that is too large to cache also returns
+`ChartNotRefreshable` (Python category `Refused`). The cache point count
+must fit in the schema's unsigned 32-bit `ptCount`.
 
 The ADR-0024 Journal op list has no cache refresh. The API is sequential.
 Adding a Journal op is a follow-up.

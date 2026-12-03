@@ -683,7 +683,7 @@ moved revision 7's §4.2 `start`, §4.4, §7, §7.1, §7.2 and the Commit-time p
 - **J1d: echo View and F12 reads (PR #248).** (a) An echo ends per style
   group (§4.3): a later write to one group does not end the echo of another.
   The echo records, their key index and the raw inputs are cleared at save
-  (§10.1's "echo survives save" is deferred to J3). (b) A barrier op is not
+  (§10.1's "echo survives save" is J3a's). (b) A barrier op is not
   echoed. It ends the `Content` echo of a cell whose state it changed (for
   example `merge_clearing`, or `add_table` over a header cell); a cell it did
   not change keeps its echo. (c) View reads (`echo`, `style_index`,
@@ -759,6 +759,24 @@ moved revision 7's §4.2 `start`, §4.4, §7, §7.1, §7.2 and the Commit-time p
   `Deferred` the planned strip's `t="s"` count still forces the shared-string read the sequential
   op makes, so an unreadable part refuses under both policies. (g) The caller must take the
   record after every structural op (last-record semantics).
+- **J3a: echo records and the rest of §10.1 (oracle 7).** (a) A save leaves an
+  `EchoRecord { seq, api, value }` for each key whose echo is live, holding an
+  owned value for that key (the key's `write_cells` item, not the whole call);
+  an ended echo is dropped, an older record whose echo is still live is carried
+  over. After a save the key index is seeded from the records (one `seq` per
+  key, no ends), so a later write or end finds the record's `seq` like any
+  other, and a replay seeds it the same way (records change only at a save, so
+  no copy of them is kept in the commit-mark maps). An echo whose `seq` is at or
+  below the commit mark reads its record. (b) §6.1's "for the session formula
+  ops since the commit mark" is corrected (owner decision, 2026-12-02): a
+  structural op that rewrites a formula's text ends the echo of a **record**
+  too, since a record's formula is the text the Base holds. (c) A save clears
+  the tombstones `dead` and `dead_sheets` (the vectors and the counter keep ids
+  unissued). (d) Oracle 7 is generated over `case_s` and `structural_case_s`
+  (`OOXML_J3_CASES`, 256 in CI): two saves are byte-equal, every echo live
+  before the save reads the same after it, after the second save and after a
+  replay, and every key resolves to the same index. Mutants:
+  `FoldOriginsAtCompaction`, `SaveKeepsEndedRecord`, `ReplayDropsRecords`.
 - **J2d: splice, echo ends, oracle 11 across epochs.** (a) *Splice* is
   `OpKind::Splice { axis, at, delete, values }` (`values[i]`: the new line `i`'s
   `(index on the other axis, value)` pairs, values only: no styles or heights),

@@ -451,14 +451,15 @@ fn ids_survive_a_save_and_a_replay() {
     j.save().unwrap();
     assert_eq!(j.sheets[1], sn, "ids keep their names");
     assert!(j.calcs.is_empty(), "a save clears the records");
-    assert_eq!(j.mark_maps.dead_sheets, dead);
+    // J3a: the tombstones go at the save; the counter keeps the ids unissued
+    assert!(!dead.is_empty() && j.mark_maps.dead_sheets.is_empty() && j.dead_sheets.is_empty());
     // a replay after the save starts from the new maps
     j.append(Api::Native, ren("Sn", "So")).unwrap();
     let b = bytes(&j);
     j.rebuild().unwrap();
     assert!(bytes(&j) == b);
     assert_eq!(j.sheets[1], sn);
-    assert_eq!(j.dead_sheets, dead);
+    assert!(j.dead_sheets.is_empty());
     // the counter never went back: a new sheet takes a new id
     j.append(Api::Native, add("Sp", 0)).unwrap();
     assert!(![sn].contains(&j.sheets[0]) && !dead.contains(&j.sheets[0]));
