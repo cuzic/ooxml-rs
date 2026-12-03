@@ -1065,50 +1065,6 @@ pub(crate) fn p_cache(base: &Doc, out: &Doc, rec: &SideRecord) -> Res {
     })
 }
 
-/// Is the cell `src` of sheet `sheet` (by name) back to the Base, with all
-/// its inputs? No cell of the Base or of `out` whose content or resolved
-/// style differs from the other document's is `src` itself or one of its
-/// (transitive) precedents, on the Base's graph and on the output's. A style
-/// counts for every dependent, since a style-sensitive formula reads it
-/// (CELL, ADR-0003); the check is therefore conservative. A failed graph read
-/// is a failure. Used by the PR 278 chart-cache allowance.
-pub(crate) fn source_back_to_base(base: &Doc, out: &Doc, sheet: &str, src: CellIndex) -> Res {
-    let (Some(bs), Some(os)) = (base.sheet_by_name(sheet), out.sheet_by_name(sheet)) else {
-        return Err(format!("no sheet {sheet} in both"));
-    };
-    if bs != os {
-        return Err(format!("sheet {sheet} moved"));
-    }
-    let key = (bs, src);
-    let mut bwb = Workbook::from_bytes(base.bytes.clone()).expect("Base workbook");
-    let mut owb = Workbook::from_bytes(out.bytes.clone()).expect("output workbook");
-    let changed: BTreeSet<Cell> = out
-        .content
-        .keys()
-        .chain(base.content.keys())
-        .copied()
-        .collect::<BTreeSet<_>>()
-        .into_iter()
-        .filter(|c| out.content_differs(base, *c, true))
-        .collect();
-    for y in changed {
-        if y == key {
-            return Err(format!("{sheet}!{src}: the cell itself differs from the Base"));
-        }
-        for (wb, doc) in [(&mut bwb, base), (&mut owb, out)] {
-            let Some((_, ypos)) = doc.pos(y) else { continue };
-            let Some(name) = doc.sheets.get(&y.0).map(|s| s.name.clone()) else { continue };
-            let deps = wb
-                .dependents(&name, ypos)
-                .map_err(|e| format!("dependents of {name}!{ypos}: {e}"))?;
-            if deps.iter().any(|(n, at)| n == sheet && *at == src) {
-                return Err(format!("{sheet}!{src}: its input {name}!{ypos} differs from the Base"));
-            }
-        }
-    }
-    Ok(())
-}
-
 type Predicate = fn(&Doc, &Doc, &SideRecord) -> Res;
 
 pub(crate) const PREDICATES: [(&str, Predicate); 6] = [

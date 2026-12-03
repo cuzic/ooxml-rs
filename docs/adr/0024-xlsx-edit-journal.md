@@ -878,26 +878,32 @@ moved revision 7's §4.2 `start`, §4.4, §7, §7.1, §7.2 and the Commit-time p
   stripped them at the first write. The chart's cache may then differ, but
   only where the sequential side has no point and the Journal's equals the
   Base cache of a cell whose content and inputs are back to Base (oracle 1's
-  cache predicate, "Journal strips are a subset of sequential strips"), where
-  "back to Base" covers the cell's own content and style and those of every
-  transitive precedent (a style counts for any dependent, as a style-sensitive
-  formula reads it). The comparison is structural and strict: the only
+  cache predicate, "Journal strips are a subset of sequential strips"). Whether
+  a point is stale is judged at the time of AddChart, not on the final output:
+  the Journal's chart parts equal, byte for byte, the chart a plain sequential
+  `Workbook` builds when it opens `save(prefix)`, where `prefix` is a fresh
+  Journal that ran exactly the ops before the chart (and whose own save is held
+  to the sequential run by oracle 1's predicates). Against the real sequential
+  run the difference is then only the points described next. The comparison is structural and strict: the only
   permitted difference is a `c:pt` of the exact form
   `<c:pt idx="i"><c:v>v</c:v></c:pt>` that the Journal's `numCache` has and the
   sequential one lacks; `ptCount`, `formatCode`, a point with another
   attribute or child, anything after the run of points, and every other byte of
   the chart are equal, and the `idx` of the points of each cache are strictly
-  increasing on both sides. Tests (`journal/tests/sheets.rs`):
+  increasing on both sides, `idx` is written canonically (no `00`) and lies inside the referenced range. Tests (`journal/tests/sheets.rs`):
   `a_chart_after_an_input_written_and_reverted_may_keep_the_base_caches`,
   `a_chart_after_a_style_written_and_reverted_may_keep_the_base_caches`,
   `the_chart_allowance_is_exact` (the comparison rejects a value that is not the
   Base cache, an extra point, a changed sequential point, duplicate or reordered
   points, an extra `c:pt` attribute, trailing content, a changed `ptCount`, and
   any other chart difference),
-  `the_chart_allowance_needs_the_cell_and_its_inputs_back_to_base` (the
-  stale-cache mutant with `A1` not reverted, and with a style input not
-  reverted, is rejected) and
-  `a_write_straddling_the_chart_has_the_stated_caches_on_both_sides`.
+  `the_stale_cache_mutant_fails_the_prefix_comparison` (the stale-cache mutant
+  is rejected for an input not reverted, one put back only after the chart, a
+  style input, and an unreverted style on a cell absent from the Base read by
+  `CELL("format",B9)`),
+  `a_write_straddling_the_chart_has_the_stated_caches_on_both_sides` and, for
+  owner decision (2), `noise_straddling_a_chart_makes_f_and_l_differ_in_the_chart_only`
+  (F and L differ in the chart part only; both caches are stated).
   **Owner decisions (2026-12-03).** (1) M1: the difference is allowed; R3's net
   semantics stay and the product is unchanged; the comparison accepts exactly the
   case above. The ignored regression `chart_sheet_after_a_reverted_input_matches_sequential`

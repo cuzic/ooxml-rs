@@ -1042,7 +1042,8 @@ fn strict_point(s: &str) -> Option<(usize, String, usize)> {
     const TAIL: &str = "</c:v></c:pt>";
     let r = s.strip_prefix(HEAD)?;
     let q = r.find('"')?;
-    let idx: usize = r[..q].parse().ok()?;
+    // the literal is the canonical one (no `00`, no sign)
+    let idx: usize = r[..q].parse().ok().filter(|i: &usize| i.to_string() == r[..q])?;
     let r = r[q..].strip_prefix(MID)?;
     let v = &r[..r.find('<')?];
     r[v.len()..].strip_prefix(TAIL)?;
@@ -1055,7 +1056,7 @@ fn strict_point(s: &str) -> Option<(usize, String, usize)> {
 /// skeleton: `ptCount`, `formatCode`, a point of another form, whatever
 /// follows the run (`extLst`, a second run, other caches), and every other
 /// part of the chart.
-fn chart_cache_parts(xml: &str) -> (String, NumRefs) {
+pub(super) fn chart_cache_parts(xml: &str) -> (String, NumRefs) {
     let mut skeleton = String::new();
     let mut refs = Vec::new();
     let mut rest = xml;
@@ -1113,31 +1114,21 @@ fn chart_cache_allowed(base: &dyn Fn(&str, usize) -> Option<String>, seq: &str, 
     Ok(())
 }
 
-/// P(sequential) == P(Journal shadow), except for chart-cache points the
-/// allowance accepts: `Ok` with the number of chart parts compared.
-fn chart_allowance(p: &Pair, base: &[u8]) -> Result<usize, String> {
-    use super::predicates::{Doc, source_back_to_base};
-    use crate::journal::project::{diff_keys, project};
-    let seq = p.seq.to_bytes().unwrap();
-    let jr = p.j.shadow().to_bytes().unwrap();
-    let keys = diff_keys(&project(&seq), &project(&jr));
-    if keys.is_empty() {
-        return Err("no difference at all: the case does not test the allowance".into());
-    }
-    if !keys.iter().all(|k| k.starts_with("xl/charts/chart")) {
-        return Err(format!("P differs outside the chart caches: {keys:?}"));
-    }
-    let (base_doc, out_doc) = (Doc::of(base), Doc::of(&jr));
+/// `(formula, idx)` to the Base cache of the referenced cell: a number, and
+/// only for an `idx` inside the referenced range (PR 278 m6).
+type Lookup = Box<dyn Fn(&str, usize) -> Option<String>>;
+
+fn base_lookup(base: &[u8]) -> Lookup {
     let base_wb = std::cell::RefCell::new(Workbook::from_bytes(base.to_vec()).unwrap());
-    let lookup = move |f: &str, idx: usize| -> Option<String> {
+    let base_wb_lookup = move |f: &str, idx: usize| -> Option<String> {
         // `Sheet1!$C$1:$C$3`: one column or one row
         let (sheet, range) = f.split_once('!')?;
         let (a, b) = range.replace('$', "").split_once(':').map(|(a, b)| (a.to_owned(), b.to_owned()))?;
         let (a, b) = (at(&a), at(&b));
-        let (row, col) = if a.col == b.col { (a.row + idx as u32, a.col) } else { (a.row, a.col + idx as u32) };
-        let src = crate::reference::CellIndex { row, col };
-        // the cell and all its inputs, content and style, are back to Base
-        source_back_to_base(&base_doc, &out_doc, sheet, src).ok()?;
+        let (row, col, len) = if a.col == b.col { (a.row + idx as u32, a.col, b.row - a.row + 1) } else { (a.row, a.col + idx as u32, b.col - a.col + 1) };
+        if idx as u32 >= len {
+            return None;
+        }
         let mut base_wb = base_wb.borrow_mut();
         let i = base_wb.sheet_index(sheet).ok()?;
         match base_wb.worksheet_by_index(i).ok()?.cell(row, col).ok()??.value().ok()? {
@@ -1145,6 +1136,24 @@ fn chart_allowance(p: &Pair, base: &[u8]) -> Result<usize, String> {
             _ => None,
         }
     };
+    Box::new(base_wb_lookup)
+}
+
+/// The real sequential run against the Journal's shadow: everything outside
+/// the chart caches is equal in P; inside them a difference is only a point
+/// absent on the sequential side whose Journal value is the Base cache and
+/// whose `idx` is inside the referenced range. `Ok` with the number of chart
+/// parts that differ. (It does not judge whether such a point is stale: that is
+/// [`chart_equals_plain_chart_over_saved_prefix`].)
+fn chart_allowance(p: &Pair, base: &[u8]) -> Result<usize, String> {
+    use crate::journal::project::{diff_keys, project};
+    let seq = p.seq.to_bytes().unwrap();
+    let jr = p.j.shadow().to_bytes().unwrap();
+    let keys = diff_keys(&project(&seq), &project(&jr));
+    if !keys.iter().all(|k| k.starts_with("xl/charts/chart")) {
+        return Err(format!("P differs outside the chart caches: {keys:?}"));
+    }
+    let lookup = base_lookup(base);
     for k in &keys {
         let read = |bytes: &[u8]| String::from_utf8(Workbook::from_bytes(bytes.to_vec()).unwrap().pkg.read_part(k).unwrap().to_vec()).unwrap();
         chart_cache_allowed(&lookup, &read(&seq), &read(&jr)).map_err(|e| format!("{k}: {e}"))?;
@@ -1153,7 +1162,45 @@ fn chart_allowance(p: &Pair, base: &[u8]) -> Result<usize, String> {
 }
 
 fn finish_allowing_chart_caches(p: &Pair, base: &[u8]) {
-    chart_allowance(p, base).unwrap();
+    let n = chart_allowance(p, base).unwrap();
+    assert!(n > 0, "no difference at all: the case does not test the allowance");
+}
+
+pub(super) fn chart_parts(bytes: &[u8]) -> std::collections::BTreeMap<String, String> {
+    let wb = Workbook::from_bytes(bytes.to_vec()).unwrap();
+    let names: Vec<String> = wb.pkg.part_names().filter(|n| n.starts_with("xl/charts/chart")).map(str::to_owned).collect();
+    names.into_iter().map(|n| (String::from_utf8(wb.pkg.read_part(&n).unwrap().to_vec()).unwrap(), n)).map(|(x, n)| (n, x)).collect()
+}
+
+/// The judgment at the time of AddChart (PR 278 M4, owner question "written,
+/// put back, and THEN the chart is added"): the Journal's chart parts equal,
+/// byte for byte, the chart a plain sequential `Workbook` builds when it opens
+/// `save(prefix)`, where `prefix` is a fresh Journal that ran exactly the ops
+/// before the chart. The prefix's own save is held to the sequential run by
+/// oracle 1 (`Pair::finish`: P and the cache predicates), so a wrong prefix
+/// save cannot hide a wrong chart. Then the real sequential run is compared
+/// by [`chart_allowance`]. `ops[chart_at]` is the AddChart; `mutant` is set on
+/// the Journal under test only.
+fn chart_equals_plain_chart_over_saved_prefix(base: &[u8], ops: &[OpInput], chart_at: usize, mutant: Option<SheetMutant>) -> Result<(), String> {
+    let mut prefix = Pair::new(base);
+    for op in &ops[..chart_at] {
+        prefix.step(op.clone()).unwrap();
+    }
+    let saved = prefix.finish().journal.expect("the Journal save is enabled");
+    let mut plain = Workbook::from_bytes(saved).unwrap();
+    crate::journal::op::apply_seq(&mut plain, &ops[chart_at]).unwrap();
+    let expected = chart_parts(&plain.to_bytes().unwrap());
+    let mut p = Pair::new(base);
+    p.j.sheet_mutant = mutant;
+    for op in ops {
+        p.step(op.clone()).unwrap();
+    }
+    let got = chart_parts(&p.j.shadow().to_bytes().unwrap());
+    assert!(!expected.is_empty());
+    if got != expected {
+        return Err(format!("the Journal's chart differs from the plain chart over save(prefix):\n{got:#?}\n{expected:#?}"));
+    }
+    chart_allowance(&p, base).map(|_| ())
 }
 
 #[test]
@@ -1192,31 +1239,59 @@ fn the_chart_allowance_is_exact() {
     assert!(chart_cache_allowed(&base, &chart("", ""), &chart(&trail, "")).is_err());
     let later = format!("{}<c:extLst/>{}", pt(0, "2"), pt(1, "2"));
     assert!(chart_cache_allowed(&base2, &chart("", ""), &chart(&later, "")).is_err());
+    // m6: a point whose idx is past the referenced range (3 points)
+    let look = base_lookup(&oracle_workbook("A1:C5"));
+    assert_eq!(look("Sheet1!$C$3:$C$3", 0), Some("7".to_owned()));
+    assert_eq!(look("Sheet1!$C$1:$C$3", 2), Some("7".to_owned()));
+    assert_eq!(look("Sheet1!$C$1:$C$2", 2), None, "C3 is past the two-point range");
+    assert_eq!(look("Sheet1!$A$1:$C$1", 3), None, "past a one-row range");
+    // n3: a non-canonical idx literal is no point
+    let zeros = "<c:pt idx=\"00\"><c:v>2</c:v></c:pt>";
+    assert!(chart_cache_allowed(&base, &chart("", ""), &chart(zeros, "")).is_err());
     // a changed ptCount does not follow from a missing point
     let count = chart(&pt(0, "2"), "").replace("ptCount val=\"3\"", "ptCount val=\"1\"");
     assert!(chart_cache_allowed(&base, &chart("", ""), &count).is_err());
 }
 
+/// `C5 = CELL("format",B9)` (8) and `D5 = C5+1` (9) over the sensitive
+/// workbook; `B9` is absent from the Base.
+fn absent_style_workbook() -> Vec<u8> {
+    let mut wb = Workbook::from_bytes(super::normalized::sensitive_workbook()).unwrap();
+    {
+        let mut ws = wb.worksheet().unwrap();
+        ws.cell_mut(4, 2).unwrap().set_formula_with_result(r#"CELL("format",B9)"#, crate::worksheet::CellValue::Number(8.0)).unwrap();
+        ws.cell_mut(4, 3).unwrap().set_formula_with_result("C5+1", crate::worksheet::CellValue::Number(9.0)).unwrap();
+    }
+    wb.to_bytes().unwrap()
+}
+
 #[test]
-fn the_chart_allowance_needs_the_cell_and_its_inputs_back_to_base() {
-    // M3: the original defect. A1 is 5 (not reverted), the stale-cache mutant
-    // keeps the Base's 2 and 6 for C1 and C2: not accepted
+fn the_stale_cache_mutant_fails_the_prefix_comparison() {
+    let stale = Some(SheetMutant::ChartReadsStaleCache);
     let base = oracle_workbook("A1:C5");
-    let mut p = Pair::new(&base);
-    p.j.sheet_mutant = Some(SheetMutant::ChartReadsStaleCache);
-    p.step(num("A1", 5.0)).unwrap();
-    p.step(chart_over("Sheet1!$C$1:$C$3")).unwrap();
-    let e = chart_allowance(&p, &base).unwrap_err();
-    assert!(e.contains("not the Base cache of a cell back to Base"), "{e}");
-    // the style input of a style-sensitive workbook, not reverted
-    use super::normalized::sensitive_workbook;
-    let base = sensitive_workbook();
-    let mut p = Pair::new(&base);
-    p.j.sheet_mutant = Some(SheetMutant::ChartReadsStaleCache);
-    p.step(c1("A1", CellCall::Font(bold()))).unwrap();
-    p.step(chart_over("Sheet1!$C$1:$E$1")).unwrap();
-    let e = chart_allowance(&p, &base).unwrap_err();
-    assert!(e.contains("not the Base cache of a cell back to Base"), "{e}");
+    let chart = || chart_over("Sheet1!$C$1:$C$3");
+    // without the mutant, written then put back before the chart (net zero), and
+    // not put back, both equal the plain chart over save(prefix)
+    chart_equals_plain_chart_over_saved_prefix(&base, &[num("A1", 5.0), num("A1", 1.0), chart()], 2, None).unwrap();
+    chart_equals_plain_chart_over_saved_prefix(&base, &[num("A1", 5.0), chart()], 1, None).unwrap();
+    // the round 4 probe: A1 = 5 not reverted
+    let e = chart_equals_plain_chart_over_saved_prefix(&base, &[num("A1", 5.0), chart()], 1, stale).unwrap_err();
+    assert!(e.contains("differs from the plain chart"), "{e}");
+    // (b) PR 278 M4: the input is put back only after the chart
+    let e = chart_equals_plain_chart_over_saved_prefix(&base, &[num("A1", 5.0), chart(), num("A1", 1.0)], 1, stale).unwrap_err();
+    assert!(e.contains("differs from the plain chart"), "{e}");
+    // the style version of (b)
+    let sens = super::normalized::sensitive_workbook();
+    let ops = [c1("A1", CellCall::Font(bold())), chart_over("Sheet1!$C$1:$E$1"), c1("A1", CellCall::StyleIndex(0))];
+    chart_equals_plain_chart_over_saved_prefix(&sens, &ops, 1, None).unwrap();
+    let e = chart_equals_plain_chart_over_saved_prefix(&sens, &ops, 1, stale).unwrap_err();
+    assert!(e.contains("differs from the plain chart"), "{e}");
+    // (a) an unreverted style on a cell absent from the Base, read by CELL("format",B9)
+    let abs = absent_style_workbook();
+    let ops = [c1("B9", CellCall::Font(bold())), chart_over("Sheet1!$C$5:$D$5")];
+    chart_equals_plain_chart_over_saved_prefix(&abs, &ops, 1, None).unwrap();
+    let e = chart_equals_plain_chart_over_saved_prefix(&abs, &ops, 1, stale).unwrap_err();
+    assert!(e.contains("differs from the plain chart"), "{e}");
 }
 
 #[test]

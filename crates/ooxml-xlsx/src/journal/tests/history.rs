@@ -23,6 +23,7 @@ use crate::journal::op::{ColCall, RowCall};
 use super::barrier::{add_dxf, autofilter, cf, greater_than, link, merge, merge_clearing, remove_autofilter, remove_link, remove_validation, unmerge, validation};
 use crate::journal::op::CfMode;
 use crate::{Link, SheetProtection, SheetState, Validation, WorkbookProtection};
+use crate::journal::sheets::SheetMutant;
 
 // ---- fixtures ----
 
@@ -1303,4 +1304,59 @@ fn noise_overlapping_a_chart_source_is_net_zero_in_both_outputs() {
             assert_eq!(first_diff(&project(&f.bytes), &project(&l.bytes)), None, "before={before}");
         }
     }
+}
+
+/// PR #278 m5. Owner decision 2: P equality of F (the history without noise)
+/// and L (the history with it) is not required when the noise overlaps a
+/// chart's source cells or their precedents and straddles the chart. The two
+/// histories then differ in `xl/charts/chart1.xml` only, and the caches are
+/// those of the state at the time of AddChart: F's chart sees the Base (2, 6, 7);
+/// L's sees the pending noise (its dependents stripped). Both are fixed here.
+/// The mutant `ChartReadsStaleCache` (the chart reads the Base caches) makes L
+/// equal F in the first two rows and fails this test.
+fn chart_points_of(base: &[u8], noise_before: &OpInput, noise_after: &OpInput, with_noise: bool, mutant: Option<SheetMutant>) -> (Vec<(usize, String)>, Vec<u8>) {
+    let mut j = Journal::open(base.to_vec()).unwrap();
+    j.sheet_mutant = mutant;
+    if with_noise {
+        j.append(Api::Native, noise_before.clone()).unwrap();
+    }
+    j.append(Api::Native, super::sheets::chart_over("Sheet1!$C$1:$C$3")).unwrap();
+    if with_noise {
+        j.append(Api::Native, noise_after.clone()).unwrap();
+    }
+    let bytes = j.save().unwrap();
+    let parts = super::sheets::chart_parts(&bytes);
+    let (_, mut refs) = super::sheets::chart_cache_parts(&parts["xl/charts/chart1.xml"]);
+    (refs.remove(0).1, bytes)
+}
+
+fn chart_f_and_l(mutant: Option<SheetMutant>) {
+    let base = oracle_workbook("A1:C5");
+    let p = |v: &[(usize, &str)]| v.iter().map(|(i, s)| (*i, (*s).to_owned())).collect::<Vec<_>>();
+    // (noise before, noise after, F's points, L's points)
+    let rows = [
+        (num("A1", 9.0), num("A1", 1.0), p(&[(0, "2"), (1, "6"), (2, "7")]), p(&[(2, "7")])),
+        (num("A3", 9.0), num("A3", 3.0), p(&[(0, "2"), (1, "6"), (2, "7")]), p(&[(0, "2"), (2, "7")])),
+        (num("C1", 9.0), formula("C1", "A1*2"), p(&[(0, "2"), (1, "6"), (2, "7")]), p(&[(0, "9"), (1, "6"), (2, "7")])),
+    ];
+    for (before, after, f_want, l_want) in rows {
+        let (f, fb) = chart_points_of(&base, &before, &after, false, mutant);
+        let (l, lb) = chart_points_of(&base, &before, &after, true, mutant);
+        assert_eq!(f, f_want, "F after {before:?}");
+        assert_eq!(l, l_want, "L after {before:?}");
+        // the one part in which the histories differ
+        let keys = crate::journal::project::diff_keys(&project(&fb), &project(&lb));
+        assert_eq!(keys, vec!["xl/charts/chart1.xml".to_owned()], "{before:?}");
+    }
+}
+
+#[test]
+fn noise_straddling_a_chart_makes_f_and_l_differ_in_the_chart_only() {
+    chart_f_and_l(None);
+}
+
+#[test]
+fn mutant_a_stale_chart_read_is_caught_by_the_straddling_case() {
+    let r = std::panic::catch_unwind(|| chart_f_and_l(Some(SheetMutant::ChartReadsStaleCache)));
+    assert!(r.is_err(), "the stale-cache mutant survives the F/L case");
 }
