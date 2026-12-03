@@ -723,3 +723,103 @@ fn paragraph_properties_can_change_beside_alternate_content_without_ppr() {
     doc.format_paragraph(p(0), &clear).unwrap();
     assert_eq!(body_of(&doc), body);
 }
+
+fn nested_table_paragraph(para: &str, tables: usize) -> String {
+    (0..tables).fold(para.to_owned(), |body, _| {
+        format!(
+            "<w:tbl><w:tblPr/><w:tblGrid><w:gridCol w:w='1000'/></w:tblGrid><w:tr><w:tc>{body}<w:p/></w:tc></w:tr></w:tbl>"
+        )
+    })
+}
+
+#[test]
+fn paragraph_format_depth_refusal_leaves_no_new_properties() {
+    let styles = story_xml("styles", r#"<w:style w:type="paragraph" w:styleId="Para"/>"#);
+    let input = package(
+        &document_xml(&nested_table_paragraph("<w:p/>", 84)),
+        &[("styles", "styles.xml", &styles)],
+    );
+    let mut doc = Document::from_bytes(input.clone()).unwrap();
+    let generation = doc.generation(p(0));
+    let error = doc
+        .format_paragraph(p(0), &ParagraphFormat {
+            alignment: Prop::Set(Alignment::Center),
+            ..Default::default()
+        })
+        .unwrap_err();
+    assert_matches!(error, Error::Core(CoreError::TooDeep { .. }));
+    assert_eq!(doc.generation(p(0)), generation);
+    assert!(doc.to_bytes().unwrap() == input, "Err ⇒ byte-identical");
+    assert_matches!(doc.set_paragraph_style(p(0), Some("Para")), Err(Error::Core(CoreError::TooDeep { .. })));
+    assert_eq!(doc.generation(p(0)), generation);
+    assert!(doc.to_bytes().unwrap() == input, "Err ⇒ byte-identical");
+}
+
+#[test]
+fn run_format_depth_refusal_leaves_no_new_properties() {
+    let header = story_xml("hdr", &nested_table_paragraph("<w:p><w:r><w:t>Text</w:t></w:r></w:p>", 84));
+    let styles = story_xml("styles", r#"<w:style w:type="character" w:styleId="Char"/>"#);
+    let input = package(
+        &document_xml(r#"<w:p/><w:sectPr><w:headerReference w:type="default" r:id="rIdX0"/></w:sectPr>"#),
+        &[("header", "header1.xml", &header), ("styles", "styles.xml", &styles)],
+    );
+    let mut doc = Document::from_bytes(input.clone()).unwrap();
+    let para = doc.stories().nth(1).unwrap().paragraphs().next().unwrap().para_ref();
+    let generation = doc.generation(para);
+    let error = doc
+        .format_run(RunRef::new(para, 0), &RunFormat {
+            bold: Prop::Set(true),
+            ..Default::default()
+        })
+        .unwrap_err();
+    assert_matches!(error, Error::Core(CoreError::TooDeep { .. }));
+    assert_eq!(doc.generation(para), generation);
+    assert!(doc.to_bytes().unwrap() == input, "Err ⇒ byte-identical");
+
+    assert_matches!(doc.set_run_style(RunRef::new(para, 0), Some("Char")), Err(Error::Core(CoreError::TooDeep { .. })));
+    assert_eq!(doc.generation(para), generation);
+    assert!(doc.to_bytes().unwrap() == input, "Err ⇒ byte-identical");
+
+    // The paragraph sits one level above the run, so its first property
+    // fits at the limit. The package must still open with that property.
+    doc.format_paragraph(para, &ParagraphFormat {
+        alignment: Prop::Set(Alignment::Center),
+        ..Default::default()
+    }).unwrap();
+    let saved = doc.to_bytes().unwrap();
+    assert_eq!(part(&saved, "word/document.xml"), part(&input, "word/document.xml"));
+    let reopened = Document::from_bytes(saved).unwrap();
+    let para = reopened.paragraph_at(para).unwrap();
+    assert_eq!(para.text(), "Text");
+    let ppr = para.raw().elements().find(|node| node.is(wml::ParagraphProperties::QNAME)).unwrap();
+    let jc = ppr.elements().find(|node| node.is(wml::Justification::QNAME)).unwrap();
+    assert_eq!(jc.attr(wml::Justification::ATTR_W_VAL), Some("center"));
+}
+
+#[test]
+fn paragraph_run_format_preflights_all_run_depths() {
+    // At depth 252, the three runs are at depths 253, 254 and 255.
+    let body = nested_table_paragraph(concat!(
+        "<w:p><w:r><w:t>First</w:t></w:r>",
+        "<w:hyperlink><w:r><w:t>Second</w:t></w:r>",
+        "<w:hyperlink><w:r><w:t>Third</w:t></w:r></w:hyperlink>",
+        "</w:hyperlink></w:p>"
+    ), 83);
+    let input = package(&document_xml(&body), &[]);
+    let mut doc = Document::from_bytes(input.clone()).unwrap();
+    let bold = RunFormat { bold: Prop::Set(true), ..Default::default() };
+    let generation = doc.generation(p(0));
+    assert_matches!(
+        doc.format_paragraph_runs(p(0), &bold),
+        Err(Error::Core(CoreError::TooDeep { .. }))
+    );
+    assert_eq!(doc.generation(p(0)), generation);
+    assert!(doc.to_bytes().unwrap() == input, "Err ⇒ byte-identical");
+
+    doc.format_run(r(0, 1), &bold).unwrap();
+    let reopened = Document::from_bytes(doc.to_bytes().unwrap()).unwrap();
+    assert_eq!(reopened.paragraph_at(p(0)).unwrap().text(), "FirstSecondThird");
+    let run = reopened.run_at(r(0, 1)).unwrap();
+    let rpr = run.raw().elements().find(|node| node.is(wml::RunProperties::QNAME)).unwrap();
+    assert!(rpr.elements().any(|node| node.is(wml::Bold::QNAME)));
+}
