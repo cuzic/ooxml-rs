@@ -777,6 +777,33 @@ moved revision 7's §4.2 `start`, §4.4, §7, §7.1, §7.2 and the Commit-time p
   before the save reads the same after it, after the second save and after a
   replay, and every key resolves to the same index. Mutants:
   `FoldOriginsAtCompaction`, `SaveKeepsEndedRecord`, `ReplayDropsRecords`.
+- **J3d: `truncate_fast` (§10.3, oracle 14).** (a) `truncate(seq)` takes the fast path
+  itself; there is no second public entry. Eligibility is **judged at append** and kept
+  with the logged op (`Fast { eligible, style_sensitive, cells }`): one cell of a plain
+  keyed call (`OpKind::Cell` except a dynamic formula, or a `write_cells` of one cell), no
+  staged header rename, no shared-group or array cell (so no hand-off), a snapshot taken;
+  or a call R1 skipped (nothing to undo). Structural, sheet, splice, barrier, row and column
+  property ops and multi-cell calls are never eligible. The cut replays when any cut op, or
+  any kept op it would apply again, is not eligible, or when a cut cell has no tracked
+  snapshot. (b) `Tracked` gains `since`, the seq of the op that took the snapshot. For each
+  cell a cut op touched: `restore_cell` to the snapshot; the tracked entry goes when
+  `since > seq`, else its marks are reset and the kept ops of the cell from `since` on are
+  applied again through `accept` and `r2` in `seq` order (their keys are already in the
+  index, so `push_key` is quiet meanwhile; R3's style seeds use the sensitivity recorded at
+  append, not the workbook's now). The cut ops' keys are popped from the key index, ends and
+  raw input are cut as in the replay path, and the records are untouched (a save is the only
+  thing that changes them), so the echoes are restored exactly as a replay restores them.
+  (c) A failure inside the fast path (an `Err`, a poisoned shadow, a kept op deciding
+  differently) falls back to replay, never breaks the Journal; a panic leaves the stale mark
+  and the next call replays. (d) The registries (`sharedStrings`, `styles`) keep the items a
+  cut op added until the save's R4 drops them: oracle 14 compares them only through output
+  bytes (designer decision 8); the census, the row indexes, `tracked`, the key index and the
+  ends are compared directly. (e) Oracle 14 is generated over `case_s` and
+  `structural_case_s` (`OOXML_J3_CASES`; 256 in CI, 2,000 by hand): fast and replay agree,
+  then the cut ops are taken again on both and the results, the states and the saves agree.
+  Mutants: `FastKeepsKeys`, `FastKeepsEnds`, `FastSkipsOneRestore`, `FastSkipsReapply`,
+  `FastKeepsTracked`, `FastNoGenerationBump`, `FastTakesIneligible`, `FastNoFallback`
+  (`the_fast_path_mutants_are_killed`).
 - **J2d: splice, echo ends, oracle 11 across epochs.** (a) *Splice* is
   `OpKind::Splice { axis, at, delete, values }` (`values[i]`: the new line `i`'s
   `(index on the other axis, value)` pairs, values only: no styles or heights),

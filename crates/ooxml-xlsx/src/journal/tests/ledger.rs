@@ -43,7 +43,7 @@ fn install_panic_hook() {
 /// `f` panics from a test assertion or an oracle (the Journal tests' own files
 /// and the shared p4 judge), not from an internal `debug_assert!` or `assert!`
 /// of the code under test (round 1, M1): an incidental panic is no kill.
-fn caught(f: impl FnOnce()) -> bool {
+pub(super) fn caught(f: impl FnOnce()) -> bool {
     install_panic_hook();
     LAST_PANIC.with(|l| *l.borrow_mut() = None);
     let r = catch_unwind(AssertUnwindSafe(f));

@@ -26,7 +26,7 @@ pub(super) fn del(name: &str) -> OpInput {
     sheet_op(0, SheetCall::Delete { name: name.into(), mode: DeleteMode::Lenient })
 }
 
-fn del_strict(name: &str) -> OpInput {
+pub(super) fn del_strict(name: &str) -> OpInput {
     sheet_op(0, SheetCall::Delete { name: name.into(), mode: DeleteMode::Strict })
 }
 

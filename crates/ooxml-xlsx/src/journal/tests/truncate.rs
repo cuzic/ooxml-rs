@@ -21,11 +21,11 @@ use super::model::{Axis, StructOp};
 use crate::journal::replay::tests::same;
 use super::oracle1::{Case, FaultQueue, Tally, case_s, drive, structural_case_s};
 
-fn open(base: &[u8]) -> Journal {
+pub(super) fn open(base: &[u8]) -> Journal {
     Journal::open(base.to_vec()).unwrap()
 }
 
-fn put(j: &mut Journal, op: OpInput) -> u64 {
+pub(super) fn put(j: &mut Journal, op: OpInput) -> u64 {
     j.append(Api::Native, op).unwrap_or_else(|e| panic!("{e:?}"))
 }
 
@@ -35,9 +35,9 @@ fn a2(j: &Journal) -> Key {
 
 /// What a refused call must leave alone: everything `state_of_journal` holds,
 /// the echo ends and the generation, and the saved bytes of the Journal.
-type Frozen = (JournalState, Vec<((Key, u64), u64)>, u64, Vec<u8>, String);
+pub(super) type Frozen = (JournalState, Vec<((Key, u64), u64)>, u64, Vec<u8>, String);
 
-fn frozen(j: &mut Journal) -> Frozen {
+pub(super) fn frozen(j: &mut Journal) -> Frozen {
     let mut ends: Vec<_> = j.echo_ends.iter().map(|(k, v)| (*k, *v)).collect();
     ends.sort_by_key(|(k, _)| format!("{k:?}"));
     let gen_ = j.generation;
@@ -66,7 +66,7 @@ fn frozen(j: &mut Journal) -> Frozen {
     (state, ends, gen_, bytes, rest)
 }
 
-fn assert_refused_unchanged(j: &mut Journal, seq: u64) -> JournalError {
+pub(super) fn assert_refused_unchanged(j: &mut Journal, seq: u64) -> JournalError {
     let before = frozen(j);
     let e = j.truncate(seq).expect_err("a refusal");
     assert_eq!(frozen(j), before, "{e:?} changed the Journal");
@@ -298,14 +298,14 @@ fn truncate_settles_an_interrupted_call_first() {
 
 /// One accepted call of a driven case, in the order the Journal took it.
 #[derive(Clone, Debug)]
-enum Step {
+pub(super) enum Step {
     Input(Box<OpInput>),
     Structural(StructOp),
 }
 
 /// The calls of `case` as oracle 1 drove them (refused inputs included: a
 /// Journal refuses them again), and the Base.
-fn steps_of(case: &Case) -> (Vec<u8>, Vec<Step>) {
+pub(super) fn steps_of(case: &Case) -> (Vec<u8>, Vec<Step>) {
     let p = drive(&case.prefix(case.len()), &mut Tally::default(), &mut FaultQueue::new());
     let mut steps = Vec::new();
     let mut next = p.struct_log.iter().peekable();
@@ -321,7 +321,7 @@ fn steps_of(case: &Case) -> (Vec<u8>, Vec<Step>) {
 
 /// A Journal over `base` that took the first `upto` steps, saving after the
 /// `save_after`-th (an earlier save: the Base then holds those ops).
-fn build(base: &[u8], steps: &[Step], upto: usize, save_after: Option<usize>) -> Journal {
+pub(super) fn build(base: &[u8], steps: &[Step], upto: usize, save_after: Option<usize>) -> Journal {
     let mut j = Journal::open(base.to_vec()).unwrap();
     if save_after == Some(0) {
         let _ = j.save();
@@ -340,7 +340,7 @@ fn build(base: &[u8], steps: &[Step], upto: usize, save_after: Option<usize>) ->
 
 /// Everything a reader of the Journal sees: normalized reads over a grid, the
 /// key index, the echo ends, each key's echo, the counters.
-fn observe(j: &mut Journal) -> String {
+pub(super) fn observe(j: &mut Journal) -> String {
     use std::fmt::Write;
     let mut out = String::new();
     for sheet in 0..j.shadow().sheets.len() {
@@ -436,7 +436,7 @@ fn oracle8(case: &Case, k: usize, save_at: Option<usize>) -> Counts {
     c
 }
 
-fn cases() -> u32 {
+pub(super) fn cases() -> u32 {
     std::env::var("OOXML_J3_CASES").ok().and_then(|v| v.parse().ok()).unwrap_or(256)
 }
 

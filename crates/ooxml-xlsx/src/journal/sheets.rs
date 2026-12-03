@@ -17,7 +17,7 @@ use std::collections::BTreeMap;
 
 use super::ids::{AxisVec, Epoch, Run, SheetId};
 use super::op::{Key, Op, OpKind, SheetCall, SheetLogged};
-use super::{Accepted, CellKey, Journal, JournalError};
+use super::{Accepted, CellKey, Fast, Journal, JournalError};
 use crate::error::{Error, Result};
 use crate::reference::{MAX_COLS, MAX_ROWS};
 use crate::sheet_ops::StructuralCalc;
@@ -202,6 +202,7 @@ impl Journal {
         self.keys.entry(Key::Barrier(seq)).or_default().push(seq);
         debug_assert_eq!(self.sheets.len(), self.shadow.sheets.len(), "the sheets vector follows the shadow");
         Ok(Accepted {
+            fast: Fast::default(),
             op: Op::Sheet { call: logged, fresh: ids },
             targets: Vec::new(),
             snapshot_failed: false,

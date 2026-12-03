@@ -511,6 +511,8 @@ pub(crate) struct LoggedOp {
     pub(crate) born: Epoch,
     /// False when R1 skipped the op (logged but not applied).
     pub(crate) applied: bool,
+    /// What `truncate_fast` needs (judged at append, §10.3).
+    pub(crate) fast: super::Fast,
     pub(crate) op: Op,
 }
 

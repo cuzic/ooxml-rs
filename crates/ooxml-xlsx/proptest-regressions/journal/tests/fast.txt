@@ -1,0 +1,8 @@
+# Seeds for failure cases proptest has generated in the past. It is
+# automatically read and these particular cases re-run before any
+# novel cases are generated.
+#
+# It is recommended to check this file in to source control so that
+# everyone who runs the test benefits from these saved cases.
+cc fffb2ef8d8d789152770fdea644d98e63104cff8463653b0c62d5e27be69e6a0 # shrinks to case = Case { fx: Group, ops: [Content(Hot(0), Revert), Content(Hot(0), Revert), Content(Sheet2(0, 0), Revert), Content(Hot(1), Revert), Content(Hot(4), Revert), Content(Hot(0), Lit(Number(1.0)))], fault: None }, k = 5, near = false, save_at = Some(1)
+cc 67f6f2724e9d52ba85e5c1c7e43a61bee07b8dddfbb221c2dfa233e4097c403e # shrinks to case = Case { fx: Position, ops: [Content(Hot(3), Repeat)], fault: None }, k = 1, near = true, save_at = None
