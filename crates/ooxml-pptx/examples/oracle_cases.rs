@@ -27,6 +27,8 @@ mod comments_case;
 mod comment_lifecycle_case;
 #[path = "../tests/oracle/advance_case.rs"]
 mod advance_case;
+#[path = "../tests/oracle/chart_cache_case.rs"]
+mod chart_cache_case;
 
 use std::path::PathBuf;
 
@@ -79,6 +81,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     std::fs::write(out.join("comments.json"), serde_json::to_vec(&comments)?)?;
     comment_lifecycle_case::lifecycle_cases(&out)?;
     alternate_table_style_case(&out)?;
+    chart_cache_case::write(&out)?;
     let mut advance = Vec::new();
     for case in advance_case::CASES {
         let mut deck = ooxml_pptx::Presentation::from_bytes(cases::read_fixture(case.fixture))?;

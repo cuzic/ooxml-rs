@@ -1340,6 +1340,9 @@ read it beyond its letter, the decision is recorded here; the PR bodies and
   `DateTime` and `Duration` preserve a matching number format and otherwise replace only that format. The
   style base follows ADR-0024's note on s-less cells. An explicit style
   slot in `write_cells_with_styles` supplies the requested style index.
+- If the required built-in is redefined, typed writes reuse or register a
+  matching custom format. The fallbacks for IDs 14, 21, 22 and 46 are
+  `yyyy-mm-dd`, `h:mm:ss`, `m/d/yyyy h:mm` and `[h]:mm:ss`, respectively.
 - `DateTime(_, Elapsed)` and non-finite or negative durations return
   `InvalidArgument` with the cell address. Unrepresentable dates return
   `DateOutOfRange`. Workbook sheet resolution returns `NoSuchSheet` for a

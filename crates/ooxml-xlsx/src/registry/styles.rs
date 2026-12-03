@@ -673,12 +673,18 @@ impl Styles {
                 if keep && p.next.table(Which::CellXfs).stable {
                     current
                 } else {
+                    let with_fallback = |id, code: &str| {
+                        if p.next.redefined.contains(&u32::from(id)) {
+                            NumFormat::Code(code.into())
+                        } else {
+                            NumFormat::Builtin(id)
+                        }
+                    };
                     let format = match kind {
-                        None => NumFormat::DefaultDate,
-                        Some(DateKind::Date) => NumFormat::Builtin(14),
-                        Some(DateKind::Time) => NumFormat::Builtin(21),
-                        Some(DateKind::DateTime) => NumFormat::Builtin(22),
-                        Some(DateKind::Elapsed) => NumFormat::Builtin(46),
+                        None | Some(DateKind::Date) => NumFormat::DefaultDate,
+                        Some(DateKind::Time) => with_fallback(21, "h:mm:ss"),
+                        Some(DateKind::DateTime) => with_fallback(22, "m/d/yyyy h:mm"),
+                        Some(DateKind::Elapsed) => with_fallback(46, "[h]:mm:ss"),
                     };
                     p.derive(wb, &Group::NumFormat(&format), current)?
                 }
