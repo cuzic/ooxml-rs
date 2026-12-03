@@ -7,6 +7,7 @@ use std::assert_matches;
 use std::io::{Cursor, Read, Write};
 
 use ooxml_pptx::{CellFill, Edge, Error, Line, Presentation, Side, TableColor, TableFlag, TableMut};
+use ooxml_schema::dml::{TextHorizontalOverflowValues, TextVerticalValues};
 
 const FIX: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../../reference/fixtures/pptx");
 const TT2: &str = "poi/table_test2.pptx";
@@ -347,8 +348,15 @@ fn comments_inside_the_table_lock_structure_only() {
             assert_eq!(out, base);
         }
         // properties are allowed
-        let (r, _) = edit(&b, |t| t.set_column_width(0, 1_000_000));
+        let (r, out) = edit(&b, |t| {
+            t.set_column_width(0, 1_000_000)?;
+            t.set_anchor_center(0, 0, Some(true))?;
+            t.set_vertical(0, 0, Some(TextVerticalValues::Vertical270))?;
+            t.set_horizontal_overflow(0, 0, Some(TextHorizontalOverflowValues::Overflow))
+        });
         r.unwrap();
+        others_unchanged(&base, &out);
+        assert!(grid(&part(&out, SLIDE))[0][0].1.contains("vert=\"vert270\""));
     }
     // a whole-frame anchor does not lock structural edits
     let b = with_comment(&src, "<ac:deMkLst><pc:docMk/><pc:sldMk cId=\"0\" sldId=\"256\"/><ac:graphicFrameMk id=\"4\" creationId=\"{0}\"/></ac:deMkLst>");
@@ -675,4 +683,102 @@ fn table_merge_move_dry_run_refuses_same_slot_alternate_content() {
     let (result, output) = edit(&input, |t| t.merge(0, 0, 0, 1));
     assert_matches!(result, Err(Error::Core(ooxml_core::Error::UnresolvedSibling(_))));
     assert_eq!(output, unchanged(&input));
+}
+
+#[test]
+fn cell_text_layout_updates_only_the_addressed_covered_cell() {
+    let src = fixture(TT2);
+    let (row, col) = (4, 0);
+    let set = |t: &mut TableMut<'_>| {
+        t.set_anchor_center(row, col, Some(true))?;
+        t.set_vertical(row, col, Some(TextVerticalValues::Vertical270))?;
+        t.set_horizontal_overflow(row, col, Some(TextHorizontalOverflowValues::Overflow))
+    };
+    let (r, out) = edit(&src, set);
+    r.unwrap();
+    others_unchanged(&unchanged(&src), &out);
+    let before = part(&src, SLIDE);
+    let after = part(&out, SLIDE);
+    let (flags, old) = &grid(&before)[row][col];
+    let (saved_flags, saved) = &grid(&after)[row][col];
+    assert!(flags.contains("vMerge=\"1\""));
+    assert_eq!(flags, saved_flags);
+    assert_eq!(
+        *saved,
+        old.replace("<a:tcPr/>", r#"<a:tcPr anchorCtr="1" vert="vert270" horzOverflow="overflow"/>"#),
+    );
+    assert_eq!(after.matches(saved).count(), 1);
+    assert_eq!(after.replacen(saved, old, 1), before);
+    let (r, same) = edit(&out, set);
+    r.unwrap();
+    assert_eq!(same, out);
+
+    let (r, replaced) = edit(&out, |t| {
+        t.set_anchor_center(row, col, Some(false))?;
+        t.set_vertical(row, col, Some(TextVerticalValues::Horizontal))?;
+        t.set_horizontal_overflow(row, col, Some(TextHorizontalOverflowValues::Clip))
+    });
+    r.unwrap();
+    assert!(
+        grid(&part(&replaced, SLIDE))[row][col].1.contains(
+            r#"<a:tcPr anchorCtr="0" vert="horz" horzOverflow="clip"/>"#
+        )
+    );
+
+    let (r, cleared) = edit(&replaced, |t| {
+        t.set_anchor_center(row, col, None)?;
+        t.set_vertical(row, col, None)?;
+        t.set_horizontal_overflow(row, col, None)
+    });
+    r.unwrap();
+    assert_eq!(part(&cleared, SLIDE), before);
+}
+
+#[test]
+fn cell_text_layout_no_ops_and_bounds_leave_save_unchanged() {
+    let src = patch(&fixture(TT2), SLIDE, |xml| xml.replacen("<a:tcPr/>", "", 1));
+    let (r, out) = edit(&src, |t| {
+        t.set_anchor_center(0, 0, None)?;
+        t.set_vertical(0, 0, None)?;
+        t.set_horizontal_overflow(0, 0, None)
+    });
+    r.unwrap();
+    assert_eq!(out, unchanged(&src));
+
+    let (r, out) = edit(&src, |t| t.set_vertical(0, 0, Some(TextVerticalValues::Vertical)));
+    r.unwrap();
+    assert!(grid(&part(&out, SLIDE))[0][0].1.contains(r#"<a:tcPr vert="vert"/>"#));
+
+    let src = patch(&fixture(TT2), SLIDE, |xml| {
+        xml.replacen("<a:tcPr/>", r#"<a:tcPr anchorCtr='true'/>"#, 1)
+    });
+    let base = unchanged(&src);
+    let (r, out) = edit(&src, |t| t.set_anchor_center(0, 0, Some(true)));
+    r.unwrap();
+    assert_eq!(out, base);
+    for op in [
+        (|t: &mut TableMut<'_>| t.set_anchor_center(0, usize::MAX, None))
+            as fn(&mut TableMut<'_>) -> Result<(), Error>,
+        |t| t.set_vertical(0, usize::MAX, Some(TextVerticalValues::Vertical)),
+        |t| t.set_horizontal_overflow(0, usize::MAX, Some(TextHorizontalOverflowValues::Clip)),
+    ] {
+        let (r, out) = edit(&src, op);
+        assert_matches!(r, Err(Error::CellNotFound { row: 0, col: usize::MAX }));
+        assert_eq!(out, base);
+    }
+}
+
+#[test]
+fn cell_text_layout_accepts_every_text_direction() {
+    use ooxml_core::EnumType;
+
+    let src = fixture(TT2);
+    for (index, token) in TextVerticalValues::VALUES.iter().enumerate() {
+        let direction = TextVerticalValues::from_index(index).unwrap();
+        let (result, out) = edit(&src, |t| t.set_vertical(0, 0, Some(direction)));
+        result.unwrap();
+        assert!(
+            grid(&part(&out, SLIDE))[0][0].1.contains(&format!(r#"<a:tcPr vert="{token}"/>"#))
+        );
+    }
 }
