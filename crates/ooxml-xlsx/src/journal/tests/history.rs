@@ -605,6 +605,10 @@ struct Out {
 fn drive(base: &[u8], items: &[It], with_noise: bool, strict: bool, m: Option<SaveMutant>) -> Result<Out, String> {
     let mut j = Journal::open(base.to_vec()).map_err(|e| format!("open: {e:?}"))?;
     j.mutant = m;
+    drive_journal(j, items, with_noise, strict)
+}
+
+fn drive_journal(mut j: Journal, items: &[It], with_noise: bool, strict: bool) -> Result<Out, String> {
     let (mut f_results, mut noise_ops, mut round_trips) = (Vec::new(), 0, 0);
     for it in items {
         match it {
@@ -1378,4 +1382,130 @@ fn noise_straddling_a_chart_makes_f_and_l_differ_in_the_chart_only() {
 fn mutant_a_stale_chart_read_is_caught_by_the_straddling_case() {
     let r = std::panic::catch_unwind(|| chart_f_and_l(Some(SheetMutant::ChartReadsStaleCache)));
     assert!(r.is_err(), "the stale-cache mutant survives the F/L case");
+}
+
+/// Independent point and dependency model for the two chart ranges of this
+/// profile. The formulas and Base values are from oracle_workbook("A1:C5").
+/// The chart-specific checks in this profile do not run Oracle 4.
+struct ChartPoint {
+    cell: &'static str,
+    base: u16,
+    precedents: &'static [&'static str],
+}
+
+const CHART_POINTS: [ChartPoint; 3] = [
+    ChartPoint { cell: "C1", base: 2, precedents: &["A1"] },
+    ChartPoint { cell: "C2", base: 6, precedents: &["A1", "A2", "A3"] },
+    ChartPoint { cell: "C3", base: 7, precedents: &[] },
+];
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum ChartNoisePlacement {
+    Before,
+    Across,
+    After,
+}
+
+fn check_generated_chart_history(
+    start: usize,
+    noise_cell: &'static str,
+    restore: OpInput,
+    value: u16,
+    placement: ChartNoisePlacement,
+    mutant: Option<SheetMutant>,
+) -> Result<(), String> {
+    use super::sheets::{chart_cache_parts, chart_over, chart_parts};
+
+    let sources = &CHART_POINTS[start..start + 2];
+    let range = format!("Sheet1!$C${}:$C${}", start + 1, start + 2);
+    let chart = It::F(0, chart_over(&range));
+    let write = It::N(num(noise_cell, f64::from(value)));
+    let restore = It::N(restore);
+    let items = match placement {
+        ChartNoisePlacement::Before => [write, restore, chart],
+        ChartNoisePlacement::Across => [write, chart, restore],
+        ChartNoisePlacement::After => [chart, write, restore],
+    };
+    let base = oracle_workbook("A1:C5");
+    let f = drive(&base, &items, false, true, None)?;
+    let mut j = Journal::open(base).map_err(|e| format!("open L: {e:?}"))?;
+    j.sheet_mutant = mutant;
+    let l = drive_journal(j, &items, true, true)?;
+    assert_eq!(f.f_results, [None], "AddChart in F");
+    assert_eq!(l.f_results, f.f_results, "AddChart in L");
+    assert_eq!(l.noise_ops, 2);
+
+    let overlap = sources.iter().any(|point| {
+        point.cell == noise_cell || point.precedents.contains(&noise_cell)
+    });
+    let differs_at_chart = placement == ChartNoisePlacement::Across && overlap;
+    const CHART: &str = "xl/charts/chart1.xml";
+    let differences = crate::journal::project::diff_keys(&project(&f.bytes), &project(&l.bytes));
+    let expected: &[&str] = if differs_at_chart { &[CHART] } else { &[] };
+    if differences != expected {
+        return Err(format!("expected P differences {expected:?}, got {differences:?}"));
+    }
+    if placement != ChartNoisePlacement::Across && f.bytes != l.bytes {
+        return Err(format!("same-side noise changed bytes:\n{}", byte_diff(&f.bytes, &l.bytes)));
+    }
+
+    let f_charts = chart_parts(&f.bytes);
+    let l_charts = chart_parts(&l.bytes);
+    assert_eq!(f_charts.len(), 1);
+    assert_eq!(l_charts.len(), 1);
+    let (f_skeleton, f_caches) = chart_cache_parts(&f_charts[CHART]);
+    let (l_skeleton, l_caches) = chart_cache_parts(&l_charts[CHART]);
+    assert_eq!(l_skeleton, f_skeleton, "chart XML outside cache points");
+    let base_points: Vec<_> = sources.iter().enumerate()
+        .map(|(i, point)| (i, point.base.to_string()))
+        .collect();
+    assert_eq!(f_caches, [(range.clone(), base_points)]);
+    let noisy_points: Vec<_> = sources.iter().enumerate().filter_map(|(i, point)| {
+        if differs_at_chart && point.precedents.contains(&noise_cell) {
+            return None;
+        }
+        let value = if differs_at_chart && point.cell == noise_cell { value } else { point.base };
+        Some((i, value.to_string()))
+    }).collect();
+    assert_eq!(l_caches, [(range, noisy_points)]);
+    Ok(())
+}
+
+proptest::proptest! {
+    #![proptest_config(proptest::test_runner::Config::with_cases(4))]
+
+    #[test]
+    fn generated_chart_histories_classify_source_and_precedent_overlap(value in 10u16..1024) {
+        for start in 0..2 {
+            for (cell_name, restore) in [
+                ("A1", num("A1", 1.0)),
+                ("A3", num("A3", 3.0)),
+                ("A4", cell(0, "A4", CellCall::Bool(true))),
+                ("C1", formula("C1", "A1*2")),
+                ("C3", num("C3", 7.0)),
+            ] {
+                for placement in [
+                    ChartNoisePlacement::Before,
+                    ChartNoisePlacement::Across,
+                    ChartNoisePlacement::After,
+                ] {
+                    check_generated_chart_history(start, cell_name, restore.clone(), value, placement, None)
+                        .unwrap_or_else(|e| panic!("{cell_name}, range {start}, {placement:?}, value {value}: {e}"));
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn generated_chart_histories_reject_stale_precedent_caches() {
+    for start in 0..2 {
+        for (cell_name, restore) in [("A1", num("A1", 1.0)), ("A3", num("A3", 3.0))] {
+            let error = check_generated_chart_history(
+                start, cell_name, restore, 10, ChartNoisePlacement::Across,
+                Some(SheetMutant::ChartReadsStaleCache),
+            ).unwrap_err();
+            assert_eq!(error, "expected P differences [\"xl/charts/chart1.xml\"], got []");
+        }
+    }
 }
