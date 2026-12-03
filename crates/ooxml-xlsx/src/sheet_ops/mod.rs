@@ -304,6 +304,9 @@ impl Workbook {
                 continue;
             }
             let old_index = old.map(|(index, _)| index);
+            if old_index.is_none() {
+                validate_new_defined_name(name)?;
+            }
             let staged = staged.get_or_insert_with(|| doc.clone());
             let mut root = staged.lens_mut::<sml::Workbook>()?;
             let mut names = root.get_or_insert::<sml::DefinedNames>()?;
@@ -342,6 +345,29 @@ impl Workbook {
         self.finish(plan, Change::default()).map(drop)
     }
 
+}
+
+fn validate_new_defined_name(name: &str) -> Result<()> {
+    let invalid = |reason| Error::InvalidName { name: name.to_owned(), reason };
+    if !(1..=255).contains(&name.encode_utf16().count()) {
+        return Err(invalid("expected 1 to 255 UTF-16 units"));
+    }
+
+    let mut chars = name.chars();
+    let first = chars.next().expect("nonempty name");
+    if first.is_ascii() && !first.is_ascii_alphabetic() && !matches!(first, '_' | '\\') {
+        return Err(invalid("invalid first character"));
+    }
+    if first.is_whitespace() || first.is_control() || chars.any(|ch| {
+        if ch.is_ascii() {
+            !ch.is_ascii_alphanumeric() && !matches!(ch, '.' | '_' | '\\' | '?')
+        } else {
+            ch.is_whitespace() || ch.is_control()
+        }
+    }) {
+        return Err(invalid("invalid character"));
+    }
+    Ok(())
 }
 
 impl crate::Worksheet<'_> {

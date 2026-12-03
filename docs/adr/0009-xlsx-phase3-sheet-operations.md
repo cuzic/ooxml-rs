@@ -1091,3 +1091,18 @@ Chart-sheet addition is an exception to §11's missing-block rule. In a
 recognized `docProps/app.xml`, it can create a Charts block immediately after
 the worksheet block, inserting the corresponding titles in the same order.
 An absent app.xml remains absent.
+
+### Post-acceptance note — lexical validation when creating defined names (#374)
+
+The sequential defined-name setters now enforce the length and ASCII character
+rules of §9 on creation and return the specified InvalidName error. Length is
+counted in UTF-16 units, as for sheet names. Non-ASCII whitespace and control
+characters are refused. Other non-ASCII characters retain existing compatibility.
+Stored names can still be edited or removed, including malformed names retained
+from input. Batch edits stage all changes and commit only if every edit succeeds.
+
+The treatment of reference-shaped names and reserved prefixes through these
+setters remains open. Some names allowed in a smaller imported Excel grid are
+references in XLSX. SheetJS and its input conversions also submit existing
+built-in names through the same setter. Those cases require a compatibility
+decision that accounts for ADR-0021.
