@@ -21,6 +21,7 @@
 //! # Ok(()) }
 //! ```
 
+mod refresh;
 mod source;
 mod template;
 

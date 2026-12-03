@@ -54,6 +54,16 @@ fn used_range(wb: &mut Workbook, sheet: usize) -> Result<Option<(u32, u32)>> {
 /// Whole columns and rows keep their compact form (`$A:$C`) in `c:f` and
 /// read only the sheet's used range for the cache.
 pub(crate) fn parse_ref(wb: &mut Workbook, text: &str) -> Result<SeriesRef> {
+    parse_reference(wb, text, true)
+}
+
+/// Refresh supports only bounded A1 references, even when insertion accepts
+/// a whole column or row. Check before reading the worksheet used range.
+pub(super) fn parse_cache_ref(wb: &mut Workbook, text: &str) -> Result<SeriesRef> {
+    parse_reference(wb, text, false)
+}
+
+fn parse_reference(wb: &mut Workbook, text: &str, allow_whole: bool) -> Result<SeriesRef> {
     let bad = || Error::InvalidFormula {
         text: text.to_owned(),
         reason: "expected a sheet-qualified A1 range".into(),
@@ -66,6 +76,16 @@ pub(crate) fn parse_ref(wb: &mut Workbook, text: &str) -> Result<SeriesRef> {
     let TokKind::Ref(reference) = &token.kind else {
         return Err(bad());
     };
+    if !allow_whole {
+        let reason = match (&reference.prefix, &reference.area) {
+            (Prefix::External, _) => Some("external workbook reference"),
+            (_, Area::Cols { .. } | Area::Rows { .. }) => Some("whole-column or whole-row reference"),
+            _ => None,
+        };
+        if let Some(reason) = reason {
+            return Err(Error::InvalidFormula { text: text.to_owned(), reason: reason.into() });
+        }
+    }
     let Prefix::Sheet(name) = &reference.prefix else {
         return Err(bad());
     };

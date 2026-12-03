@@ -498,7 +498,7 @@ fn a_fault_in_the_replay_of_a_failed_save_breaks_the_journal() {
     let r = j.save();
     assert!(matches!(r, Err(JournalError::Internal { .. })), "{r:?}");
     assert!(j.broken);
-    assert!(matches!(j.save(), Err(JournalError::Broken)));
+    assert!(matches!(j.save(), Err(JournalError::Broken { .. })));
 }
 
 #[test]

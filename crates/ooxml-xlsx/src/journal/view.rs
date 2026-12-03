@@ -287,7 +287,7 @@ impl Journal {
             return Ok(());
         }
         if self.broken {
-            return Err(JournalError::Broken);
+            return Err(JournalError::Broken { at: self.commit_mark });
         }
         self.settle()
     }

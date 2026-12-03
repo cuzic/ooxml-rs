@@ -166,7 +166,7 @@ impl Journal {
             let SpliceStep::Write { cells, .. } = s else {
                 continue;
             };
-            let (_, run) = insert.ok_or(JournalError::Broken)?;
+            let (_, run) = insert.ok_or(JournalError::Broken { at: self.commit_mark })?;
             for (row, col, v) in cells {
                 let (main, cross) = match axis {
                     Axis::Row => (
