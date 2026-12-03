@@ -785,3 +785,44 @@ fn cell_text_layout_accepts_every_text_direction() {
         );
     }
 }
+
+#[test]
+fn merge_must_not_discard_an_origin_paragraph_with_wrapped_fields() {
+    let mut p = Presentation::from_bytes(fixture(TT2)).unwrap();
+    {
+        let mut slide = p.slide_mut(0).unwrap();
+        let mut shape = slide.shape_mut_by_id(4).unwrap();
+        shape.table_cell_mut(3, 1).unwrap().set_text("").unwrap();
+        shape.table_cell_mut(3, 2).unwrap().set_text("right-hand cell").unwrap();
+    }
+    let source = p.to_bytes().unwrap();
+    let source = patch(&source, SLIDE, |slide| {
+        let cell = &grid(&slide)[3][1].1;
+        let open_paragraph = cell.find("<a:p>").unwrap() + "<a:p>".len();
+        let content = concat!(
+            r#"<mc:AlternateContent xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006" xmlns:a14="http://schemas.microsoft.com/office/drawing/2010/main">"#,
+            r#"<mc:Choice Requires="a14"><a:fld id="{10000000-0000-0000-0000-000000000001}" type="slidenum"/></mc:Choice>"#,
+            r#"<mc:Fallback><a:fld id="{10000000-0000-0000-0000-000000000002}" type="slidenum"/></mc:Fallback>"#,
+            r#"</mc:AlternateContent>"#,
+        );
+        let at = slide.find(cell).unwrap() + open_paragraph;
+        [&slide[..at], content, &slide[at..]].concat()
+    });
+    let source_slide = part(&source, SLIDE);
+    let source_cells = grid(&source_slide);
+    let source_origin = &source_cells[3][1].1;
+    let paragraph_start = source_origin.find("<a:p>").unwrap();
+    let paragraph_end = source_origin.find("</a:p>").unwrap() + "</a:p>".len();
+    let origin_paragraph = &source_origin[paragraph_start..paragraph_end];
+    assert!(origin_paragraph.contains("10000000-0000-0000-0000-000000000001"));
+    assert!(origin_paragraph.contains("10000000-0000-0000-0000-000000000002"));
+    let (result, saved) = edit(&source, |table| table.merge(3, 1, 3, 2));
+    result.unwrap();
+    Presentation::from_bytes(saved.clone()).unwrap();
+    let slide = part(&saved, SLIDE);
+    let cell = &grid(&slide)[3][1].1;
+    let retained = cell.find(origin_paragraph).expect("the opaque origin paragraph is unchanged");
+    let moved = cell.find("right-hand cell").expect("the adjacent text moved into the origin");
+    assert!(retained + origin_paragraph.len() < moved);
+    assert!(!grid(&slide)[3][2].1.contains("right-hand cell"));
+}

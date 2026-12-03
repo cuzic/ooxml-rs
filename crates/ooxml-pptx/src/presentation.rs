@@ -1,6 +1,6 @@
 //! `Presentation`: open/save, the slide list, lazy slide access (ADR-0005 §2).
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 
 use ooxml_core::{ElementSpec, Lens, Package, QName, XmlDocument};
@@ -483,16 +483,41 @@ pub(crate) fn scan_slides(pkg: &mut Package, main: &str) -> Result<Vec<SlideEntr
             ids.push((slide_id, v.relationship_id().map(String::from)));
         }
     }
-    let slides = ids
+    let entries: Vec<_> = ids
         .into_iter()
-        .map(|(slide_id, rid)| SlideEntry {
-            slide_id,
-            part: rid
-                .and_then(|r| rels.by_id(&r).and_then(|r| rels.resolve(r)))
-                .filter(|p| pkg.contains(p)),
+        .map(|(slide_id, rid)| {
+            let target = rid.and_then(|r| rels.by_id(&r).and_then(|r| rels.resolve(r)));
+            let stored = target.as_deref().and_then(|name| existing_part_name(pkg, name)).map(str::to_owned);
+            let exact = target == stored;
+            (slide_id, stored, exact)
+        })
+        .collect();
+    let mut claims = BTreeMap::<&str, usize>::new();
+    for (_, stored, _) in &entries {
+        if let Some(stored) = stored {
+            *claims.entry(stored).or_default() += 1;
+        }
+    }
+    // Preserve the existing interpretation of exact targets. A spelling
+    // alias must not introduce a second editable entry for the same part.
+    let slides = entries
+        .iter()
+        .map(|(slide_id, stored, exact)| SlideEntry {
+            slide_id: *slide_id,
+            part: stored.as_ref().filter(|name| *exact || claims[name.as_str()] == 1).cloned(),
         })
         .collect();
     Ok(slides)
+}
+
+/// Resolve a relationship's target to an existing entry. Exact spellings
+/// avoid the per-entry OPC canonicalization during normal slide scans.
+pub(crate) fn existing_part_name<'a>(pkg: &'a Package, target: &'a str) -> Option<&'a str> {
+    if pkg.contains(target) {
+        Some(target)
+    } else {
+        pkg.part_name(target)
+    }
 }
 
 #[cfg(test)]
