@@ -298,7 +298,8 @@ fn print_references_edit_the_opc_equivalent_workbook_part() {
     assert_l1_except(&input, &output, &[PART]);
     let expected = r#"<definedName name="_xlnm.Print_Area" localSheetId="0">S!$B$2:$D$7</definedName>"#;
     assert!(text(&output, PART).contains(expected));
-    assert_eq!(reopen(&workbook).worksheet().unwrap().print_references(false), areas);
+    let mut reopened = Workbook::from_bytes(output).unwrap();
+    assert_eq!(reopened.worksheet().unwrap().print_references(false), areas);
 }
 
 #[test]
