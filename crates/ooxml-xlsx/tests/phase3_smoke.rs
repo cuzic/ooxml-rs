@@ -95,6 +95,65 @@ fn defined_name_batch_is_ordered_and_atomic() {
 }
 
 #[test]
+fn new_defined_name_lexical_validation_is_atomic() {
+    let mut book = Workbook::new().unwrap();
+    let longest = "a".repeat(255);
+    let names = [("Input", None), ("入力名", Some(0)), (r"\A.b_2\?", None), (&longest, None)];
+    book.set_defined_names(names.map(|(name, scope)| (name, "$A$1", scope, None))).unwrap();
+    let mut book = reopen(&book);
+    let stored = book.defined_names().unwrap();
+    assert_eq!(stored.len(), names.len());
+    for (stored, (name, _)) in stored.into_iter().zip(names) {
+        assert_eq!(stored.name, name);
+        assert_eq!(stored.formula, "$A$1");
+    }
+    let before = book.to_bytes().unwrap();
+    let too_long = "a".repeat(256);
+    let too_many_units = "𐐀".repeat(128);
+    for bad in [
+        "", "1Start", "?Start", "Middle Space", "A+B",
+        "\u{3000}A", "\u{80}A", "A\u{a0}B", "A\u{80}B",
+        &too_long, &too_many_units,
+    ] {
+        let err = book.set_defined_name(bad, "$B$1", Some(0), None).unwrap_err();
+        assert_eq!(err.kind(), "InvalidName");
+        assert_eq!(err.cell(), None);
+        std::assert_matches!(err, Error::InvalidName { name, .. } if name == bad);
+        assert_eq!(book.to_bytes().unwrap(), before);
+    }
+
+    let err = book.set_global_defined_names([("Input", "$B$1"), ("NewName", "$C$1"), ("Bad Name", "$D$1")]).unwrap_err();
+    std::assert_matches!(err, Error::InvalidName { name, .. } if name == "Bad Name");
+    assert_eq!(book.to_bytes().unwrap(), before);
+}
+
+#[test]
+fn existing_malformed_defined_name_can_still_be_edited_and_removed() {
+    let mut book = Workbook::new().unwrap();
+    book.set_global_defined_name("ValidName", "$A$1").unwrap();
+    let mut package = ooxml_core::Package::from_bytes(book.to_bytes().unwrap()).unwrap();
+    let part = "xl/workbook.xml";
+    let xml = String::from_utf8(package.read_part(part).unwrap()).unwrap();
+    package.set_part(part, xml.replace(r#"name="ValidName""#, r#"name="Bad Name""#).into_bytes()).unwrap();
+    let input = package.to_bytes().unwrap();
+    let mut book = Workbook::from_bytes(input.clone()).unwrap();
+
+    book.set_global_defined_name("Bad Name", "$A$1").unwrap();
+    assert_eq!(book.to_bytes().unwrap(), input);
+    book.set_global_defined_name("Bad Name", "$B$1").unwrap();
+    let mut book = reopen(&book);
+    assert_eq!(book.global_defined_name_formulas("Bad Name").unwrap(), ["$B$1"]);
+
+    let before = book.to_bytes().unwrap();
+    let err = book.set_global_defined_names([("Bad Name", ""), ("Bad Name", "$C$1")]).unwrap_err();
+    std::assert_matches!(err, Error::InvalidName { .. });
+    assert_eq!(book.to_bytes().unwrap(), before);
+
+    book.set_global_defined_name("Bad Name", "").unwrap();
+    assert!(reopen(&book).defined_names().unwrap().is_empty());
+}
+
+#[test]
 fn exact_global_defined_name_lookup_ignores_local_and_builtin_names() {
     let mut workbook = Workbook::new().unwrap();
     workbook.set_defined_names([
