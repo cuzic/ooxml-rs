@@ -84,7 +84,7 @@ fn rich_text(xml: &mut String, text: &str, vertical: bool) {
 fn title_block(xml: &mut String, text: &str, vertical: bool) {
     xml.push_str("<c:title><c:tx>");
     rich_text(xml, text, vertical);
-    xml.push_str("</c:tx><c:layout/></c:title>");
+    xml.push_str("</c:tx><c:layout/><c:overlay val=\"0\"/></c:title>");
 }
 
 /// `c:numCache`: `formatCode` is always `General` (ADR-0017 §7.1), `ptCount`
@@ -194,8 +194,7 @@ fn push_series(xml: &mut String, index: usize, series: &PreparedSeries) {
     xml.push_str("</c:val></c:ser>");
 }
 
-/// `write_scatter_series` order: `idx`, `order`, `tx`, `marker`, `spPr`
-/// (a hidden 2.25pt line: `Chart::add_series`), `dLbls`, `xVal`, `yVal`.
+/// `CT_ScatterSer` puts `spPr` (a hidden 2.25pt line) before `marker`.
 /// Scatter X values are always `c:numRef` (ADR-0017 §7.1), even for text.
 fn push_scatter_series(xml: &mut String, index: usize, series: &PreparedSeries) {
     write!(
@@ -210,10 +209,10 @@ fn push_scatter_series(xml: &mut String, index: usize, series: &PreparedSeries) 
     } else if let Some(name) = &series.name_literal {
         write!(xml, "<c:tx><c:v>{}</c:v></c:tx>", str_value(name)).unwrap();
     }
+    xml.push_str("<c:spPr><a:ln w=\"28575\"><a:noFill/></a:ln></c:spPr>");
     if let MarkerXml::Symbol(symbol) = &series.marker {
         write!(xml, "<c:marker><c:symbol val=\"{symbol}\"/></c:marker>").unwrap();
     }
-    xml.push_str("<c:spPr><a:ln w=\"28575\"><a:noFill/></a:ln></c:spPr>");
     if let Some(labels) = &series.labels {
         data_labels(xml, Some(labels));
     }
@@ -239,7 +238,8 @@ fn cat_ax(xml: &mut String, pos: &str, title: Option<&str>, vertical: bool) {
     }
     write!(
         xml,
-        "<c:tickLblPos val=\"nextTo\"/><c:crossAx val=\"{AX2}\"/><c:crosses val=\"autoZero\"/>\
+        "<c:majorTickMark val=\"out\"/><c:minorTickMark val=\"none\"/>\
+         <c:tickLblPos val=\"nextTo\"/><c:crossAx val=\"{AX2}\"/><c:crosses val=\"autoZero\"/>\
          <c:auto val=\"1\"/><c:lblAlgn val=\"ctr\"/><c:lblOffset val=\"100\"/></c:catAx>"
     )
     .unwrap();
@@ -276,7 +276,9 @@ fn val_ax(
     }
     write!(
         xml,
-        "<c:numFmt formatCode=\"{}\" sourceLinked=\"1\"/><c:tickLblPos val=\"nextTo\"/>\
+        "<c:numFmt formatCode=\"{}\" sourceLinked=\"1\"/>\
+         <c:majorTickMark val=\"out\"/><c:minorTickMark val=\"none\"/>\
+         <c:tickLblPos val=\"nextTo\"/>\
          <c:crossAx val=\"{cross}\"/><c:crosses val=\"autoZero\"/>\
          <c:crossBetween val=\"{between}\"/></c:valAx>",
         if percent { "0%" } else { "General" }
@@ -294,12 +296,12 @@ fn legend_pos(position: LegendPosition) -> &'static str {
     }
 }
 
-/// `write_legend`: position, layout, and — for pie charts only — the
+/// Legend position, layout, overlay, and — for pie charts only — the
 /// `txPr` with `rtl="0"` that matches Excel's output.
 fn push_legend(xml: &mut String, position: LegendPosition, pie: bool) {
     write!(
         xml,
-        "<c:legend><c:legendPos val=\"{}\"/><c:layout/>",
+        "<c:legend><c:legendPos val=\"{}\"/><c:layout/><c:overlay val=\"0\"/>",
         legend_pos(position)
     )
     .unwrap();
