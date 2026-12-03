@@ -876,8 +876,8 @@ moved revision 7's §4.2 `start`, §4.4, §7, §7.1, §7.2 and the Commit-time p
   it). The generator's coverage floors for the
   keyed families run on a keyed-only case strategy; the structural generator has its
   own floor test.
-- **J2e validation.** Chart-sheet acceptance remains open until PR #278 is
-  integrated and verified. (a) *Runs* (release, `#[ignore]`d, by hand, one run each;
+- **J2e validation.** PR #278 closes chart-sheet acceptance once merged with
+  green CI. Generated chart-sheet coverage remains a J3e follow-up. (a) *Runs* (release, `#[ignore]`d, by hand, one run each;
   these measurements predate #285 and #294;
   durations on a shared 32-core host with the workspace tests running beside the first):
   oracle 1 with structural ops and sheet ops (`oracle1_20k`, `OOXML_J1_CASES=20000`: P,
@@ -968,7 +968,7 @@ moved revision 7's §4.2 `start`, §4.4, §7, §7.1, §7.2 and the Commit-time p
   `chart_sheet_rebuild_masks_only_records_before_its_operation`. Sequential
   parity across normalized net-zero writes is not exact; the allowed difference
   and the oracle 11 rule for chart-input overlap follow.
-  **Allowed difference (PR #278 M1, designer decision).** When an input (a
+  **Allowed difference (PR #278 M1, owner decision).** When an input (a
   value or a style seed) is written and reverted before the chart, the
   Journal's net rule (R3) keeps the Base caches while the sequential side
   stripped them at the first write. The chart's cache may then differ, but

@@ -141,11 +141,9 @@ pub(super) struct SheetG {
     name: u8,
 }
 
-/// A chart sheet added after a structural op reads the cells' cached values
-/// when it is built, and the Journal's shadow (`Deferred`) has not stripped
-/// the cells the op's strip record names, so its `numCache` differs from the
-/// sequential call's (J2e finding, `a_chart_sheet_after_a_structural_op_...`).
-/// The generator leaves chart sheets out until that is decided.
+/// Fixed tests cover chart-sheet cache parity and the accepted net-zero
+/// difference. Generated chart-sheet coverage needs the same allowance
+/// in the generated comparison (J3e).
 const CHART_SHEETS: bool = false;
 
 const SHEET_NAMES: [&str; 5] = ["Extra", "Renamed", "A B", "Sheet2", "Extra2"];
