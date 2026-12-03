@@ -699,6 +699,7 @@ where
 }
 
 fn rename_deleted_text(run: &mut LensMut<'_, R>) -> Result<()> {
+    // R4 admits only listed run children. All except rPr use one content slot.
     let content: Vec<_> = run
         .node()
         .indexed_elements()
@@ -735,7 +736,10 @@ where
         .expect("indexed source text")
         .detach_same_part_as::<Target>(&[], &SamePartOptions::default())?;
     // Insert before the original so that the other children stay in place.
-    run.insert_same_part_by(&source, |position, _| position == slot_index)?;
+    let inserted = run.insert_same_part_by(&source, |position, _| position == slot_index)?;
+    if inserted.path().last() != Some(&index) {
+        return Err(Error::Core(ooxml_core::Error::UnresolvedSibling(R::QNAME)));
+    }
     run.remove_at(index + 1);
     Ok(())
 }

@@ -1204,7 +1204,7 @@ fn partial_tracked_deletion_preserves_the_original_text_snapshot() {
 
 #[test]
 fn tracked_text_retag_refuses_markup_compatibility_attributes_atomically() {
-    let body = r#"<w:p><w:r><w:t xmlns:x="urn:vendor" xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006" mc:Ignorable="x">previous</w:t></w:r></w:p>"#;
+    let body = r#"<w:p><w:r><w:t>first</w:t><w:t xmlns:x="urn:vendor" xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006" mc:Ignorable="x">previous</w:t></w:r></w:p>"#;
     let input = common::package(&common::document_xml(body), &[]);
     let mut doc = Document::from_bytes(input.clone()).unwrap();
     assert_matches!(
