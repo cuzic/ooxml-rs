@@ -497,7 +497,20 @@ fn table_conditions(
 ) -> Vec<&'static str> {
     let tbl_pr = child(table, "tblPr");
     let look = tbl_pr.and_then(|pr| child(pr, "tblLook"));
+    // Word reads the legacy mask only when all named flags are absent.
     let look_flags = look
+        .filter(|look| {
+            ![
+                "firstRow",
+                "lastRow",
+                "firstColumn",
+                "lastColumn",
+                "noHBand",
+                "noVBand",
+            ]
+            .into_iter()
+            .any(|name| look.attr(w(name)).is_some())
+        })
         .and_then(|look| look.attr(w("val")))
         .and_then(|bits| u16::from_str_radix(bits, 16).ok())
         .unwrap_or(0);

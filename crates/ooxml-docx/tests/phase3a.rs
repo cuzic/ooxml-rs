@@ -776,6 +776,62 @@ fn computed_theme_fonts_and_colors_have_provenance() {
 }
 
 #[test]
+fn named_table_look_flags_replace_the_whole_legacy_mask() {
+    let styles = format!(
+        r#"<w:styles xmlns:w="{W_NS}">
+        <w:style w:type="table" w:styleId="T">
+          <w:tblPr><w:tblStyleRowBandSize w:val="1"/></w:tblPr>
+          <w:tblStylePr w:type="firstRow"><w:rPr><w:color w:val="620080"/></w:rPr></w:tblStylePr>
+          <w:tblStylePr w:type="band1Horz"><w:rPr><w:color w:val="112233"/></w:rPr></w:tblStylePr>
+          <w:tblStylePr w:type="band2Horz"><w:rPr><w:color w:val="445566"/></w:rPr></w:tblStylePr>
+        </w:style></w:styles>"#
+    );
+    let band_colors = [Some("112233"), Some("445566")];
+    for (look, expected) in [
+        (r#"w:val="0220""#, [Some("620080"), None]),
+        (r#"w:val="0220" w:firstColumn="0""#, band_colors),
+        (r#"w:val="0220" w:lastColumn="0""#, band_colors),
+        (r#"w:val="0220" w:firstRow="0""#, band_colors),
+        (r#"w:val="0220" w:lastRow="0""#, band_colors),
+        (r#"w:val="0220" w:noHBand="0""#, band_colors),
+        (r#"w:val="0220" w:noVBand="0""#, band_colors),
+        (r#"w:val="0220" w:firstColumn="invalid""#, band_colors),
+        (
+            r#"w:val="0220" w:firstRow="1""#,
+            [Some("620080"), Some("112233")],
+        ),
+        (r#"w:val="0020" w:noHBand="1""#, [None, None]),
+        (
+            r#"w:val="0220" xmlns:x="urn:foreign" x:firstColumn="0" firstColumn="0""#,
+            [Some("620080"), None],
+        ),
+    ] {
+        let body = format!(
+            r#"<w:tbl>
+            <w:tblPr><w:tblStyle w:val="T"/><w:tblLook {look}/></w:tblPr>
+            <w:tblGrid><w:gridCol/></w:tblGrid>
+            <w:tr><w:tc><w:p><w:r><w:t>top</w:t></w:r></w:p></w:tc></w:tr>
+            <w:tr><w:tc><w:p><w:r><w:t>bottom</w:t></w:r></w:p></w:tc></w:tr>
+            </w:tbl>"#
+        );
+        let input = package(&document(&body), &[("styles", "styles.xml", &styles)]);
+        let doc = Document::from_bytes(input.clone()).unwrap();
+        let actual: Vec<_> = doc
+            .paragraphs()
+            .map(|p| {
+                let run = p.run(0).unwrap().effective().unwrap();
+                run.properties
+                    .value("color")
+                    .filter(|value| value.provenance == Provenance::TableStyle)
+                    .map(|value| value.value.clone())
+            })
+            .collect();
+        assert_eq!(actual, expected.map(|rgb| rgb.map(str::to_owned)), "{look}");
+        assert_eq!(doc.to_bytes().unwrap(), input, "{look}");
+    }
+}
+
+#[test]
 fn table_banding_uses_grid_columns_and_vertical_merge_start() {
     let styles = format!(
         r#"<w:styles xmlns:w="{W_NS}">

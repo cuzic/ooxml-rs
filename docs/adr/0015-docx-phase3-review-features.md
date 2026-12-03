@@ -1076,6 +1076,15 @@ provides typed toggle and half-point size accessors. The paragraph view
 returns the paragraph mark's run formatting separately. A cyclic or longer
 than 64 style chain returns `StyleCycle`.
 
+For a present `w:tblLook` element, any named flag in the WordprocessingML
+namespace suppresses the whole legacy `w:val` mask (Issue #348).
+Absent or malformed named flag values then use the library's false default.
+The library resolves an omitted `w:tblLook` element to zero flags. Word's
+documented default for an omitted element is `0x04A0`. See
+[MS-OI29500 table style conditional formatting settings].
+
+[MS-OI29500 table style conditional formatting settings]: https://learn.microsoft.com/en-us/openspecs/office_standards/ms-oi29500/90f075ce-b16d-422a-b1b0-39c9777a594e
+
 For §8.1, conditional table formatting locates rows and grid cells through
 the existing WordprocessingML wrappers by expanded name (Issue #332). A
 foreign element with the same local name cannot shift the row or column
