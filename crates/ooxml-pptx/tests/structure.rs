@@ -657,14 +657,21 @@ fn delete_refusals_leave_the_package_unchanged() {
     let src = patch(&src0, "ppt/presProps.xml", |_| {
         "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?>\r\n<p:presentationPr xmlns:a=\"http://schemas.openxmlformats.org/drawingml/2006/main\" xmlns:r=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships\" xmlns:p=\"http://schemas.openxmlformats.org/presentationml/2006/main\"><p:showPr><p:sldRg st=\"1\" end=\"2\"/></p:showPr></p:presentationPr>".into()
     });
-    {
+    let alias = patch(&src, "ppt/_rels/presentation.xml.rels", |s| {
+        s.replace("presProps.xml", "PRESPROPS.xml")
+    });
+    for src in [src, alias] {
+        let before = unchanged(&src);
         let mut p = Presentation::from_bytes(src.clone()).unwrap();
         let l = p.layouts().unwrap()[0].clone();
         assert_matches!(p.delete_slide(0), Err(Error::ShowRangeByPosition));
+        assert_eq!(p.to_bytes().unwrap(), before);
         assert_matches!(p.move_slide(0, 1), Err(Error::ShowRangeByPosition));
+        assert_eq!(p.to_bytes().unwrap(), before);
         assert_matches!(p.duplicate_slide(0, None), Err(Error::ShowRangeByPosition));
+        assert_eq!(p.to_bytes().unwrap(), before);
         assert_matches!(p.add_slide(&l, None), Err(Error::ShowRangeByPosition));
-        assert_eq!(p.to_bytes().unwrap(), unchanged(&src));
+        assert_eq!(p.to_bytes().unwrap(), before);
     }
     // an unreadable relationships part anywhere fails closed
     let src = patch(
@@ -705,16 +712,21 @@ fn delete_removes_viewprops_outline_entries() {
             )
         }
     });
-    let mut p = Presentation::from_bytes(src.clone()).unwrap();
-    p.delete_slide(0).unwrap();
-    let out = p.to_bytes().unwrap();
-    let vp = part(&out, "ppt/viewProps.xml");
-    assert!(
-        vp.contains("<p:sldLst></p:sldLst>"),
-        "outline entry removed, list kept: {vp}"
-    );
-    assert!(!part(&out, "ppt/_rels/viewProps.xml.rels").contains("slides/slide1.xml"));
-    check_structure(&out);
+    let alias = patch(&src, "ppt/_rels/presentation.xml.rels", |s| {
+        s.replace("viewProps.xml", "VIEWPROPS.xml")
+    });
+    let alias = patch(&alias, "ppt/_rels/viewProps.xml.rels", |s| {
+        s.replace("slides/slide1.xml", "slides/SLIDE1.xml")
+    });
+    for src in [src, alias] {
+        let mut p = Presentation::from_bytes(src).unwrap();
+        p.delete_slide(0).unwrap();
+        let out = p.to_bytes().unwrap();
+        let vp = part(&out, "ppt/viewProps.xml");
+        assert!(vp.contains("<p:sldLst></p:sldLst>"), "outline entry removed: {vp}");
+        assert!(!part(&out, "ppt/_rels/viewProps.xml.rels").contains("Target="));
+        check_structure(&out);
+    }
 }
 
 // ------------------------------------------------------------------ duplicate
@@ -1221,9 +1233,18 @@ fn custom_shows_naming_the_slide_by_another_rid_refuse() {
     let src = patch(&src, "ppt/presentation.xml", |s| {
         s.replace("<p:sldSz", "<p:custShowLst><p:custShow name=\"x\" id=\"0\"><p:sldLst><p:sld r:id=\"rId98\"/></p:sldLst></p:custShow></p:custShowLst><p:sldSz")
     });
-    let mut p = Presentation::from_bytes(src.clone()).unwrap();
-    assert_matches!(p.delete_slide(0), Err(Error::SlideInCustomShow));
-    assert_eq!(p.to_bytes().unwrap(), unchanged(&src));
+    let show_alias = patch(&src, "ppt/_rels/presentation.xml.rels", |s| {
+        let (original, show) = s.split_once("Id=\"rId98\"").unwrap();
+        format!("{original}Id=\"rId98\"{}", show.replace("slides/slide1.xml", "slides/SLIDE1.xml"))
+    });
+    let both_aliases = patch(&show_alias, "ppt/_rels/presentation.xml.rels", |s| {
+        s.replace("slides/slide1.xml", "slides/SLIDE1.xml")
+    });
+    for src in [src, show_alias, both_aliases] {
+        let mut p = Presentation::from_bytes(src.clone()).unwrap();
+        assert_matches!(p.delete_slide(0), Err(Error::SlideInCustomShow));
+        assert_eq!(p.to_bytes().unwrap(), unchanged(&src));
+    }
 }
 
 #[test]
@@ -1454,4 +1475,85 @@ fn text_box_initial_text_succeeds_when_later_text_edits_are_locked() {
     let shape = slide.shape_by_id(id).unwrap().unwrap();
     assert_eq!(shape.text_body().unwrap().text(), "initial text");
     assert_eq!(part(&deck.to_bytes().unwrap(), comment), part(&input, comment));
+}
+
+#[test]
+fn equivalent_slide_targets_are_read_and_edited_at_the_stored_name() {
+    let original = fixture("poi/sample.pptx");
+    let rels = "ppt/_rels/presentation.xml.rels";
+    for target in ["slides/SLIDE1.xml", "slides/%73lide1.xml"] {
+        let input = patch(&original, rels, |s| s.replace("slides/slide1.xml", target));
+        let saved = unchanged(&input);
+        let mut p = Presentation::from_bytes(input.clone()).unwrap();
+        assert_eq!(p.slide_count(), 2);
+        assert_eq!(p.slides().next().unwrap().unwrap().part_name, FIRST_SLIDE);
+        assert_eq!(p.slide(0).unwrap().info().part_name, FIRST_SLIDE);
+        assert_eq!(p.deck().unwrap().slide(0).unwrap().info().part_name, FIRST_SLIDE);
+        assert_eq!(p.to_bytes().unwrap(), saved);
+        p.slide_mut(0).unwrap().add_text_box(TEXT_BOX_RECT, "Aliased slide").unwrap();
+        let edited = p.to_bytes().unwrap();
+        let mut before = raw_entries(&input);
+        let mut after = raw_entries(&edited);
+        assert_ne!(before.remove(FIRST_SLIDE).unwrap(), after.remove(FIRST_SLIDE).unwrap());
+        assert_eq!(before, after);
+
+        p.move_slide(0, 1).unwrap();
+        assert_eq!(p.slide(1).unwrap().info().part_name, FIRST_SLIDE);
+        assert_eq!(part(&p.to_bytes().unwrap(), rels), part(&input, rels));
+        let copy = p.duplicate_slide(1, None).unwrap().as_slide().info().part_name.clone();
+        assert_ne!(copy, FIRST_SLIDE);
+        let output = p.to_bytes().unwrap();
+        assert!(part(&output, rels).contains(&format!("Target=\"{target}\"")));
+        let mut reopened = Presentation::from_bytes(output).unwrap();
+        assert_eq!(reopened.slide(1).unwrap().info().part_name, FIRST_SLIDE);
+        assert_eq!(reopened.slide(2).unwrap().info().part_name, copy);
+        reopened.delete_slide(1).unwrap();
+        let output = reopened.to_bytes().unwrap();
+        assert!(!has(&output, FIRST_SLIDE));
+        assert!(has(&output, &copy));
+        check_structure(&output);
+    }
+}
+
+#[test]
+fn an_alias_does_not_add_an_editable_entry_when_a_slide_has_multiple_claims() {
+    let original = fixture("poi/sample.pptx");
+    for (first, second, first_readable) in [
+        ("slides/slide1.xml", "slides/SLIDE1.xml", true),
+        ("slides/%73lide1.xml", "slides/SLIDE1.xml", false),
+    ] {
+        let input = patch(&original, "ppt/_rels/presentation.xml.rels", |s| {
+            s.replace("slides/slide1.xml", first).replace("slides/slide2.xml", second)
+        });
+        let saved = unchanged(&input);
+        let mut p = Presentation::from_bytes(input).unwrap();
+        assert_eq!(p.slide(0).is_ok(), first_readable);
+        assert_matches!(p.slide(1), Err(Error::DanglingSlide { .. }));
+        if first_readable {
+            use ooxml_core::{RegistryRefusal, RemoveRefusal};
+            assert_matches!(p.delete_slide(0), Err(Error::Core(ooxml_core::Error::RegistryRefused {
+                reason: RegistryRefusal::Remove(RemoveRefusal::StillReferenced { ref id, .. }),
+                ..
+            })) if id == "rId3");
+        } else {
+            assert_matches!(p.delete_slide(0), Err(Error::DanglingSlide { .. }));
+        }
+        assert_matches!(p.delete_slide(1), Err(Error::DanglingSlide { .. }));
+        assert_eq!(p.to_bytes().unwrap(), saved);
+    }
+}
+
+#[test]
+fn missing_and_external_slide_targets_stay_dangling() {
+    let original = fixture("poi/sample.pptx");
+    for value in ["slides/missing.xml\"", "slides/slide1.xml\" TargetMode=\"External\""] {
+        let input = patch(&original, "ppt/_rels/presentation.xml.rels", |s| {
+            s.replace("slides/slide1.xml\"", value)
+        });
+        let saved = unchanged(&input);
+        let mut p = Presentation::from_bytes(input).unwrap();
+        assert_matches!(p.slide(0), Err(Error::DanglingSlide { .. }));
+        assert_matches!(p.delete_slide(0), Err(Error::DanglingSlide { .. }));
+        assert_eq!(p.to_bytes().unwrap(), saved);
+    }
 }
