@@ -586,6 +586,17 @@ fn main() -> std::result::Result<(), Box<dyn std::error::Error>> {
                     .y_axis_title("Amount")
             }),
         ),
+        (
+            "53-p5e1-chart-no-title.xlsx",
+            "a column chart with one series named ‘Values’. Check whether Excel shows an automatic title",
+            Box::new(|| {
+                Chart::new(ChartType::Column).series(
+                    Series::values("Sheet1!B2:B4")
+                        .categories("Sheet1!A2:A4")
+                        .name("Sheet1!B1"),
+                )
+            }),
+        ),
     ];
     for (out, look, build) in charts {
         let mut wb = Workbook::new()?;
@@ -687,6 +698,7 @@ fn main() -> std::result::Result<(), Box<dyn std::error::Error>> {
             rename_out,
             "51-p5e2-chartsheet.xlsx",
             "52-p5e3-chart-refresh.xlsx",
+            "53-p5e1-chart-no-title.xlsx",
         ])
         .collect();
     for out in &outs {
