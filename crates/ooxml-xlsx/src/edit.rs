@@ -724,6 +724,13 @@ impl Workbook {
         Ok(self.registries.styles.as_ref().expect("activated"))
     }
 
+    /// The style tables' sizes (see `Styles::growth_mark`), activating the
+    /// registry if it is not yet (a scan, no change to the package). `None`
+    /// when it cannot be activated.
+    pub(crate) fn style_growth_mark(&mut self) -> Option<[u32; 7]> {
+        self.styles().ok().map(Styles::growth_mark)
+    }
+
     /// Whether a style-only write can change a formula result (ADR-0006
     /// §7): some cell formula or defined name uses `CELL`, `INFO`,
     /// `GET.CELL` or `GET.FORMULA`, or a function that is not on ADR-0003's

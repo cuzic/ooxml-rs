@@ -137,6 +137,21 @@ pub(crate) struct Styles {
     max_ref: HashMap<Which, u32>,
 }
 
+impl Styles {
+    /// How many entries each style table holds now (and the custom codes a
+    /// `dxf` took): two marks differ exactly when a write appended to any of
+    /// them. `truncate_fast` replays a cut that grew a table (PR #302 round 1,
+    /// owner decision 2026-12-03).
+    pub(crate) fn growth_mark(&self) -> [u32; 7] {
+        let n = |w: Which| self.tables.get(&w).map_or(0, |t| t.count);
+        #[cfg(test)]
+        if crate::mutant_hooks::on(crate::mutant_hooks::Hook::OnlyCellXfsMark) {
+            return [0, 0, 0, 0, n(Which::CellXfs), 0, 0];
+        }
+        [n(Which::NumFmts), n(Which::Fonts), n(Which::Fills), n(Which::Borders), n(Which::CellXfs), n(Which::Dxfs), self.dxf_codes.len() as u32]
+    }
+}
+
 /// What a style plan produces.
 #[derive(Debug)]
 pub(crate) struct StylePlan {

@@ -95,6 +95,9 @@ pub(crate) struct CellKey {
 /// A cell the Journal has opened a snapshot for (§4.4): the first touch of
 /// the session, kept until a commit (J1).
 struct Tracked {
+    /// The seq of the op that took the snapshot (`truncate_fast` re-applies
+    /// the cell's ops from this one, §10.3).
+    since: u64,
     snap: CellSnapshot,
     state: CellState,
     /// The cell differs from its snapshot state now (§4.4 "changed").
@@ -202,6 +205,9 @@ pub(crate) struct Journal {
     generation: u64,
     /// Set while a call runs; a call that panicked leaves it (§3.3).
     stale: Option<Mark>,
+    /// `truncate_fast` is applying kept ops again: their keys are in the
+    /// index already (view.rs `push_key`). Cleared by every replay.
+    quiet_keys: bool,
     #[cfg(test)]
     stats: RestoreStats,
     /// Test hooks (`replay.rs`).
@@ -254,6 +260,14 @@ pub(crate) struct Journal {
     /// Hand mutants of `truncate` (`tests/truncate.rs`).
     #[cfg(test)]
     trunc_mutant: Option<truncate::TruncMutant>,
+    /// `truncate` always replays (the reference side of oracle 14).
+    #[cfg(test)]
+    fast_off: bool,
+    #[cfg(test)]
+    fast_stats: truncate::FastStats,
+    /// Test hook: fail (or panic in) a step of `truncate_fast`.
+    #[cfg(all(test, feature = "fault-injection"))]
+    fast_fault: Option<(truncate::FastStep, bool)>,
 }
 
 /// R2's restores by kind of the snapshot's content (test coverage only).
@@ -343,6 +357,7 @@ impl Journal {
             calc_cache: None,
             generation: 0,
             stale: None,
+            quiet_keys: false,
             #[cfg(test)]
             stats: RestoreStats::default(),
             #[cfg(all(test, feature = "fault-injection"))]
@@ -381,6 +396,12 @@ impl Journal {
             splice_fault_after_first: None,
             #[cfg(test)]
             trunc_mutant: None,
+            #[cfg(test)]
+            fast_off: false,
+            #[cfg(test)]
+            fast_stats: truncate::FastStats::default(),
+            #[cfg(all(test, feature = "fault-injection"))]
+            fast_fault: None,
         })
     }
 
@@ -545,6 +566,7 @@ impl Journal {
             origin: Origin::Session { seq, api },
             born,
             applied: acc.applied,
+            fast: acc.fast,
             op: acc.op,
         });
         self.r2(input, &acc.targets, acc.snapshot_failed, seq, acc.style_sensitive)?;
@@ -577,6 +599,12 @@ impl Journal {
         };
         let mut acc = self.accept_inner(input, seq, fresh)?;
         acc.style_sensitive = sensitive;
+        acc.fast.style_sensitive = sensitive;
+        // a barrier op's or a splice's targets are cells a cut op may touch
+        // again: `truncate_fast` must see that it would have to apply them
+        if acc.fast.cells.is_empty() {
+            acc.fast.cells = acc.targets.iter().map(|t| self.cell_key(input.sheet, t.at)).collect();
+        }
         Ok(acc)
     }
 
@@ -625,6 +653,7 @@ impl Journal {
                     self.push_key(key, seq);
                 }
                 Ok(Accepted {
+                    fast: Fast::default(),
                     op,
                     targets: Vec::new(),
                     snapshot_failed: false,
@@ -704,6 +733,7 @@ impl Journal {
                         self.push_key(key, seq);
                     }
                     return Ok(Accepted {
+                        fast: Fast::default(),
                         op,
                         targets: Vec::new(),
                         snapshot_failed: false,
@@ -792,6 +822,8 @@ impl Journal {
                 self.push_key(key, seq);
             }
             return Ok(Accepted {
+                // a skipped call changed nothing: a cut one has nothing to undo
+                fast: Fast { eligible: true, ..Fast::default() },
                 op,
                 targets: Vec::new(),
                 snapshot_failed: false,
@@ -831,6 +863,7 @@ impl Journal {
                     fresh.push((
                         key,
                         Tracked {
+                            since: seq,
                             snap,
                             state,
                             differs: false,
@@ -847,6 +880,20 @@ impl Journal {
                 }
             }
         }
+        // `truncate_fast` (§10.3), judged now: one cell of a plain call, no
+        // staged header rename or metadata work, no shared-group or array cell
+        // (a hand-off would make a second target)
+        let one_cell_call = match &input.kind {
+            OpKind::Cell { .. } => true,
+            OpKind::WriteCells(cells) => cells.len() == 1,
+            _ => false,
+        };
+        let eligible = one_cell_call
+            && matches!(&staged, Staged::Headers(s) if s.is_empty())
+            && targets.len() == 1
+            && report.iter().all(|t| !t.group_or_array)
+            && snapshot_error.is_none();
+        let fast_cells: Vec<CellKey> = targets.iter().map(|t| self.cell_key(input.sheet, t.at)).collect();
         // A sheet the journal cannot index can still take an op that changes
         // nothing (a no-op `remove_formula` never reads the row index). The
         // part's serialization before the op tells, afterwards, whether it
@@ -855,6 +902,7 @@ impl Journal {
         let part_before = snapshot_error
             .as_ref()
             .map(|_| self.sheet_part_text(input.sheet));
+        let styles_before = self.shadow.style_growth_mark();
         let applied = match staged {
             Staged::Headers(staged) => self.shadow.apply_with_headers(staged, plan),
             Staged::Dynamic(action) => {
@@ -889,12 +937,17 @@ impl Journal {
         if std::mem::take(&mut self.drop_fresh_once) {
             fresh.clear();
         }
+        // an unreadable style registry before or after counts as growth
+        let grew_styles = styles_before.is_none() || self.shadow.style_growth_mark() != styles_before;
+        #[cfg(test)]
+        let grew_styles = grew_styles && self.trunc_mutant != Some(truncate::TruncMutant::FastNoGrowthMark);
         self.tracked.extend(fresh);
         let op = self.op_of(input).map_err(|source| JournalError::Internal { seq, source })?;
         for key in self.keys_of(&op) {
             self.push_key(key, seq);
         }
         Ok(Accepted {
+            fast: Fast { eligible, style_sensitive: false, cells: fast_cells, grew_styles },
             op,
             targets,
             snapshot_failed,
@@ -1206,6 +1259,7 @@ impl Journal {
                     let state = state_of(&mut self.shadow, input.sheet, at, snap.node())?;
                     let base_p = p_content(&self.shadow, input.sheet, at, &state);
                     Ok(Tracked {
+                        since: seq,
                         snap,
                         state,
                         differs: false,
@@ -1261,6 +1315,7 @@ impl Journal {
             self.keys.entry(Key::Barrier(seq)).or_default().push(seq);
         }
         Ok(Accepted {
+            fast: Fast::default(),
             op,
             targets: cells
                 .into_iter()
@@ -1509,9 +1564,33 @@ fn restore(
     wb.restore_cell(sheet, at, snap, style)
 }
 
+/// What `truncate_fast` needs to know about a call (§10.3), judged when the
+/// call was appended and kept with its logged op.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub(crate) struct Fast {
+    /// A cut or re-applied call of this kind is undone by its cell restore:
+    /// one cell of a plain keyed call (not a shared-group or array cell, no
+    /// staged header rename, no metadata work, a snapshot taken), or a call R1
+    /// skipped. Everything else (structural, sheet, splice, barrier, row and
+    /// column properties, `write_cells` of several cells, a hand-off) makes
+    /// `truncate` replay.
+    pub(crate) eligible: bool,
+    /// The workbook was style-sensitive at append (R3 (c)): re-applying the
+    /// call must seed the cell as it did then, not as the workbook is now.
+    pub(crate) style_sensitive: bool,
+    /// The cells the call targeted (the keys of its restore).
+    pub(crate) cells: Vec<CellKey>,
+    /// The call appended to a style table (owner decision 2026-12-03): a cut of
+    /// it replays, because a restore leaves the item, and a raw `StyleIndex`
+    /// naming it would be taken. Judged at append from the registry's sizes
+    /// before and after, so a replay recomputes it.
+    pub(crate) grew_styles: bool,
+}
+
 /// What `accept` hands on: the logged form, the targets, whether a
 /// snapshot failed (R2 then skips the untracked cells), and R1's verdict.
 struct Accepted {
+    fast: Fast,
     op: Op,
     targets: Vec<Target>,
     snapshot_failed: bool,

@@ -11,7 +11,7 @@
 use super::ids::{Axis, Run, StepKind};
 use super::op::{Op, OpInput, OpKind, SpliceStep, splice_cells};
 use super::replay::Mark;
-use super::{Accepted, Journal, JournalError};
+use super::{Accepted, Fast, Journal, JournalError};
 use crate::error::Error;
 
 impl Journal {
@@ -108,6 +108,7 @@ impl Journal {
             }
         }
         Ok(Accepted {
+            fast: Fast::default(),
             applied: wrote || steps.iter().any(|s| matches!(s, SpliceStep::Structural { .. })),
             op: Op::Splice { sheet, steps },
             targets,
