@@ -97,7 +97,7 @@ fn mutant_fold_origins_at_compaction_is_killed() {
         assert!(j.echo_seq(&key).unwrap().is_some(), "the record survives the save");
     };
     scenario(None);
-    assert!(std::panic::catch_unwind(|| scenario(Some(SaveMutant::FoldOriginsAtCompaction))).is_err());
+    assert!(super::ledger::caught(|| scenario(Some(SaveMutant::FoldOriginsAtCompaction))));
 }
 
 #[test]
@@ -165,7 +165,7 @@ fn an_ended_record_is_dropped_at_the_next_save() {
         assert!(j.keys().is_empty());
     };
     scenario(None);
-    assert!(std::panic::catch_unwind(|| scenario(Some(SaveMutant::SaveKeepsEndedRecord))).is_err());
+    assert!(super::ledger::caught(|| scenario(Some(SaveMutant::SaveKeepsEndedRecord))));
 }
 
 /// The Journal's echo state, white-box.
@@ -197,7 +197,7 @@ fn a_replay_after_a_save_rebuilds_the_keys_and_the_ends() {
         assert!(echoes.1.is_some(), "the font record is still live");
     };
     scenario(None);
-    assert!(std::panic::catch_unwind(|| scenario(Some(SaveMutant::ReplayDropsRecords))).is_err());
+    assert!(super::ledger::caught(|| scenario(Some(SaveMutant::ReplayDropsRecords))));
 }
 
 #[test]
@@ -358,7 +358,7 @@ fn a_session_one_record_survives_an_unrelated_write_and_a_save() {
         assert!(!out.is_empty());
     };
     scenario(None);
-    assert!(std::panic::catch_unwind(|| scenario(Some(SaveMutant::DropRecordsAtCompaction))).is_err());
+    assert!(super::ledger::caught(|| scenario(Some(SaveMutant::DropRecordsAtCompaction))));
 }
 
 /// The generated cases catch the compaction mutants too (they reach a live
@@ -382,5 +382,42 @@ fn generated_cases_kill_fold_and_replay_mutants() {
             }
         }
         assert!(killed, "{m:?} survived 400 generated cases");
+    }
+}
+
+// ---- J3e-b (PR #285 round 2, m1): the record's `api` ----
+
+/// Each record keeps the `api` of the call that wrote it: when the save
+/// makes it (a session op above the mark), when a later save carries it, and
+/// after a replay rebuilds the Journal from the commit mark.
+#[test]
+fn an_echo_record_keeps_the_api_of_its_call() {
+    let mut j = open(&oracle(), None);
+    let apis = [("A2", Api::Python), ("B2", Api::SheetJs), ("C2", Api::ExcelJs), ("A3", Api::Native)];
+    for (a1, api) in apis {
+        j.append(api, num(a1, 7.0)).unwrap();
+    }
+    let check = |j: &Journal, when: &str| {
+        for (a1, api) in apis {
+            let r = j.records().get(&k(j, a1, Field::Content)).unwrap_or_else(|| panic!("{when}: no record for {a1}"));
+            assert_eq!(r.api, api, "{when}: {a1}");
+        }
+    };
+    j.save().unwrap();
+    check(&j, "after the first save");
+    // a second session: a write with another api to one key, then a save that carries the rest
+    j.append(Api::Python, num("E9", 1.0)).unwrap();
+    j.save().unwrap();
+    check(&j, "carried by the second save");
+    assert_eq!(j.records()[&k(&j, "E9", Field::Content)].api, Api::Python);
+    // a replay seeds the keys from the records and keeps them
+    j.rebuild().unwrap();
+    check(&j, "after a replay");
+    // a rewrite of the key replaces the record's api at the next save
+    j.append(Api::ExcelJs, num("A2", 8.0)).unwrap();
+    j.save().unwrap();
+    assert_eq!(j.records()[&k(&j, "A2", Field::Content)].api, Api::ExcelJs);
+    for (a1, api) in &apis[1..] {
+        assert_eq!(j.records()[&k(&j, a1, Field::Content)].api, *api, "{a1} after the third save");
     }
 }
