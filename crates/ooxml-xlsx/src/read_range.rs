@@ -165,12 +165,13 @@ pub enum FormulaRole {
     },
 }
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 use ooxml_core::{ElementSpec, QName, RawNode};
 use ooxml_schema::sml;
 
 use crate::census::{FCell, FKind};
+use crate::edit::CalcInputs;
 use crate::graph::anchor_result_rects;
 use crate::registry::format::date_kind;
 use crate::registry::styles::styles_part;
@@ -185,6 +186,34 @@ impl Workbook {
         opts: &ReadOptions,
     ) -> Result<RangeRead> {
         self.worksheet_ref(sheet)?.read_range(range, opts)
+    }
+}
+
+/// One strip plan shared by the reads in a range or chart projection.
+pub(crate) enum PendingCacheMask<'a> {
+    None,
+    Planned(HashSet<(usize, CellIndex)>),
+    PerCell(CalcInputs<'a>),
+}
+
+impl<'a> PendingCacheMask<'a> {
+    pub(crate) fn new(wb: &mut Workbook, inputs: CalcInputs<'a>) -> Self {
+        if inputs.seeds.is_empty() && inputs.style_seeds.is_empty() && inputs.structural.is_empty() {
+            return Self::None;
+        }
+        match wb.pending_strips(&inputs) {
+            Ok(strips) => Self::Planned(strips),
+            // A bad strip elsewhere in the workbook need not affect this read.
+            Err(_) => Self::PerCell(inputs),
+        }
+    }
+
+    pub(crate) fn strips(&self, wb: &mut Workbook, sheet: usize, at: CellIndex) -> Result<bool> {
+        match self {
+            Self::None => Ok(false),
+            Self::Planned(strips) => Ok(strips.contains(&(sheet, at))),
+            Self::PerCell(inputs) => wb.would_strip(inputs, sheet, at),
+        }
     }
 }
 

@@ -1,6 +1,7 @@
 //! Dense range reads from the settled Journal shadow (ADR-0023 U4c).
 
 use super::{Journal, JournalError};
+use crate::read_range::PendingCacheMask;
 use crate::{CellRange, RangeRead, ReadOptions};
 
 impl Journal {
@@ -25,14 +26,16 @@ impl Journal {
             .expect("refreshed")
             .inputs
             .as_edit();
+        let mask = PendingCacheMask::new(&mut self.shadow, inputs);
         self.shadow
             .worksheet_by_index(sheet)
-            .and_then(|mut worksheet| {
-                worksheet.read_range_with_cache_mask(
+            .and_then(|mut worksheet| match mask {
+                PendingCacheMask::None => worksheet.read_range(range, options),
+                _ => worksheet.read_range_with_cache_mask(
                     range,
                     options,
-                    Some(&mut |workbook, at| workbook.would_strip(&inputs, sheet, at)),
-                )
+                    Some(&mut |workbook, at| mask.strips(workbook, sheet, at)),
+                ),
             })
             .map_err(JournalError::Op)
     }
@@ -175,6 +178,105 @@ mod tests {
         // compare its otherwise unchanged pending Commit with the control.
         actual.broken = false;
         assert_eq!(actual.save().unwrap(), expected);
+    }
+
+    #[cfg(feature = "fault-injection")]
+    #[test]
+    fn range_read_settles_a_panicked_write() {
+        use crate::journal::op::WriteValue;
+        use crate::journal::tests::write_cells;
+        use crate::workbook::ApplyStep;
+        use std::panic::{AssertUnwindSafe, catch_unwind};
+
+        let mut journal = Journal::open(oracle_workbook("A1:C5")).unwrap();
+        journal.append(Api::Native, num("A3", 30.0)).unwrap();
+        let range = CellRange::parse("A1:A3").unwrap();
+        let opts = ReadOptions::default();
+        let before = journal.read_range(0, range, &opts).unwrap();
+        journal
+            .shadow_mut()
+            .inject_apply_panic(ApplyStep::LaterTarget);
+        let panic = catch_unwind(AssertUnwindSafe(|| {
+            journal.append(
+                Api::Native,
+                write_cells(&[
+                    ("A1", WriteValue::Number(100.0)),
+                    ("A2", WriteValue::Number(200.0)),
+                ]),
+            )
+        }));
+        assert!(panic.is_err(), "the injected panic unwinds");
+        assert_eq!(journal.read_range(0, range, &opts).unwrap(), before);
+    }
+
+    #[test]
+    #[ignore = "PR 354 round 1 M1 performance measurement"]
+    fn journal_range_read_many_caches_cost() {
+        use std::fmt::Write as _;
+        use std::hint::black_box;
+        use std::time::{Duration, Instant};
+
+        for (label, sizes) in [
+            ("running total", [2_000, 4_000]),
+            ("array results", [5_000, 10_000]),
+        ] {
+            for rows in sizes {
+                let has_array = label == "array results";
+                let mut data = String::from(r#"<sheetData><row r="1"><c r="A1"><v>1</v></c>"#);
+                if has_array {
+                    write!(
+                        data,
+                        r#"<c r="B1"><f t="array" ref="B1:B{rows}">A1*2</f><v>2</v></c>"#
+                    )
+                    .unwrap();
+                }
+                data.push_str("</row>");
+                for row in 2..=rows {
+                    if has_array {
+                        write!(data, r#"<row r="{row}"><c r="B{row}"><v>2</v></c></row>"#).unwrap();
+                    } else {
+                        let prev = row - 1;
+                        write!(
+                            data,
+                            r#"<row r="{row}"><c r="A{row}"><f>A{prev}+1</f><v>{row}</v></c></row>"#
+                        )
+                        .unwrap();
+                    }
+                }
+                data.push_str("</sheetData>");
+                let bytes = package(&[("Sheet1", data)], &[], None, &custom_styles(false));
+                let range = CellRange::parse(&if has_array {
+                    format!("B1:B{rows}")
+                } else {
+                    format!("A1:A{rows}")
+                })
+                .unwrap();
+                let mut times = [Duration::ZERO; 3];
+                for time in &mut times {
+                    let mut journal = Journal::open(bytes.clone()).unwrap();
+                    journal.append(Api::Native, num("A1", 9.0)).unwrap();
+                    journal.used_range(0, crate::UsedRange::Stored).unwrap();
+                    let start = Instant::now();
+                    let result = black_box(
+                        journal
+                            .read_range(0, range, &ReadOptions::default())
+                            .unwrap(),
+                    );
+                    *time = start.elapsed();
+                    assert_eq!(result.cells.len(), rows);
+                    assert!(
+                        result.cells[usize::from(!has_array)..]
+                            .iter()
+                            .all(|cell| cell.value == ReadValue::Blank)
+                    );
+                }
+                times.sort_unstable();
+                println!(
+                    "{label}, {rows} rows: {:.2} ms",
+                    times[1].as_secs_f64() * 1000.0
+                );
+            }
+        }
     }
 
     // The public benchmark emits this fixture. Keeping the Journal timing

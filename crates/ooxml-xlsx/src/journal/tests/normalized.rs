@@ -249,6 +249,21 @@ fn a_style_write_strips_a_style_sensitive_dependent() {
 }
 
 #[test]
+fn range_read_masks_style_sensitive_caches() {
+    let mut journal = journal_with(
+        &sensitive_workbook(),
+        None,
+        &[c1("A1", CellCall::Font(bold()))],
+    );
+    let range = crate::CellRange::parse("A1:E1").unwrap();
+    let read = journal.read_range(0, range, &crate::ReadOptions::default()).unwrap();
+    for cell in [&read.cells[2], &read.cells[4]] {
+        assert!(cell.has_formula);
+        assert_eq!(cell.value, crate::ReadValue::Blank);
+    }
+}
+
+#[test]
 fn each_normalized_mutant_breaks_the_reload_law() {
     let cases: [(NormMutant, Vec<u8>, Vec<OpInput>); 4] = [
         (NormMutant::IgnoreStrip, oracle_workbook("A1:C5"), strip_ops()),

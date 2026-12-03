@@ -9,7 +9,7 @@
 //! a number series becoming a missing point (covered by `ptCount`, with no
 //! `pt`), never 0.
 
-use std::collections::HashSet;
+use std::cell::Cell;
 
 use ooxml_core::value::first_invalid_xml_char;
 
@@ -18,6 +18,7 @@ use crate::edit::CalcInputs;
 use crate::census::SheetKind;
 use crate::error::{Error, Result};
 use crate::formula::lexer::{Area, Prefix, TokKind, lex};
+use crate::read_range::PendingCacheMask;
 use crate::reference::{CellIndex, CellRange};
 use crate::sheet_ops::quote_sheet;
 use crate::workbook::Workbook;
@@ -174,25 +175,24 @@ pub(crate) struct Datum {
 }
 
 /// A chart shares one pending strip plan across all series and text reads.
-pub(super) enum CacheMask<'a> {
-    None,
-    Planned(HashSet<(usize, CellIndex)>),
-    PerCell(CalcInputs<'a>, &'a std::cell::Cell<bool>),
+pub(super) struct CacheMask<'a> {
+    pending: PendingCacheMask<'a>,
+    projection_failed: Option<&'a Cell<bool>>,
 }
 
 impl<'a> CacheMask<'a> {
-    pub(super) fn new(wb: &mut Workbook, inputs: Option<(CalcInputs<'a>, &'a std::cell::Cell<bool>)>) -> Self {
+    const NONE: Self = Self {
+        pending: PendingCacheMask::None,
+        projection_failed: None,
+    };
+
+    pub(super) fn new(wb: &mut Workbook, inputs: Option<(CalcInputs<'a>, &'a Cell<bool>)>) -> Self {
         let Some((inputs, projection_failed)) = inputs else {
-            return Self::None;
+            return Self::NONE;
         };
-        if inputs.seeds.is_empty() && inputs.style_seeds.is_empty() && inputs.structural.is_empty() {
-            return Self::None;
-        }
-        match wb.pending_strips(&inputs) {
-            Ok(strips) => Self::Planned(strips),
-            // A bad strip on another sheet does not make a source cell
-            // unreadable. Ask only about referenced cells in this case.
-            Err(_) => Self::PerCell(inputs, projection_failed),
+        Self {
+            pending: PendingCacheMask::new(wb, inputs),
+            projection_failed: Some(projection_failed),
         }
     }
 
@@ -202,19 +202,15 @@ impl<'a> CacheMask<'a> {
         sheet: usize,
         range: Option<CellRange>,
     ) -> Result<Vec<Datum>> {
-        match self {
-            Self::None => read_range(wb, sheet, range),
-            _ => read_range_masked(wb, sheet, range, self),
-        }
+        read_range_masked(wb, sheet, range, self)
     }
 
     fn strips(&self, wb: &mut Workbook, sheet: usize, at: CellIndex) -> Result<bool> {
-        match self {
-            Self::None => Ok(false),
-            Self::Planned(strips) => Ok(strips.contains(&(sheet, at))),
-            Self::PerCell(inputs, failed) => wb.would_strip(inputs, sheet, at)
-                .inspect_err(|_| failed.set(true)),
-        }
+        self.pending.strips(wb, sheet, at).inspect_err(|_| {
+            if let Some(failed) = self.projection_failed {
+                failed.set(true);
+            }
+        })
     }
 }
 
@@ -226,7 +222,7 @@ pub(crate) fn read_range(
     sheet: usize,
     range: Option<CellRange>,
 ) -> Result<Vec<Datum>> {
-    read_range_masked(wb, sheet, range, &CacheMask::None)
+    read_range_masked(wb, sheet, range, &CacheMask::NONE)
 }
 
 fn read_range_masked(
