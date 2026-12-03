@@ -710,7 +710,7 @@ fn t_reg_random_operations_on_every_writable_fixture() {
     let expected: Vec<_> = writable().collect();
     let mut checked = Vec::new();
     let mut successes = [0; OPERATIONS.len()];
-    for &stem in ALL {
+    for (index, &stem) in ALL.iter().enumerate() {
         let input = fixture(stem);
         let mut doc = match Document::from_bytes(input) {
             Ok(doc) => doc,
@@ -728,7 +728,8 @@ fn t_reg_random_operations_on_every_writable_fixture() {
         checked.push(stem);
 
         let paragraphs = doc.story_at(StoryIndex::MAIN).unwrap().paragraphs().count();
-        let mut state = SEED;
+        let seed = SEED ^ (index as u64 + 1).wrapping_mul(0x9E37_79B9_7F4A_7C15);
+        let mut state = seed;
         let mut lists = Vec::new();
         let mut before = doc.to_bytes().unwrap();
         let mut registry = FixtureRegistry::read(&before);
@@ -739,7 +740,7 @@ fn t_reg_random_operations_on_every_writable_fixture() {
             let id = lists.get(list).copied().unwrap_or(0);
             let level = registry_choice(&mut state, 10) as u8;
             let name = format!("TregRandom{step}");
-            let context = format!("{stem}, seed {SEED:#x}, step {step}, {} (paragraph {para}, list {id}, level {level})", OPERATIONS[operation]);
+            let context = format!("{stem}, seed {seed:#x}, step {step}, {} (paragraph {para}, list {id}, level {level})", OPERATIONS[operation]);
 
             let (result, additions) = match operation {
                 0 => (
@@ -757,7 +758,7 @@ fn t_reg_random_operations_on_every_writable_fixture() {
             let after = doc.to_bytes().unwrap_or_else(|error| panic!("{context}: {error}"));
             match result {
                 Ok(()) => {
-                    successes[operation] += 1;
+                    successes[operation] += usize::from(after != before);
                     let actual = FixtureRegistry::read(&after);
                     registry.check_additions(&actual, additions, &context);
                     before = after;
@@ -766,9 +767,10 @@ fn t_reg_random_operations_on_every_writable_fixture() {
                 Err(error) => assert_eq!(after, before, "{context}: {error}: refusal changed ZIP bytes"),
             }
         }
+        Document::from_bytes(before).unwrap_or_else(|error| panic!("{stem}, seed {seed:#x}: cannot reopen: {error}"));
     }
     assert_eq!(checked, expected);
     for (operation, count) in OPERATIONS.into_iter().zip(successes) {
-        assert!(count > 0, "no successful {operation} for seed {SEED:#x}");
+        assert!(count > 0, "no {operation} changed the output for base seed {SEED:#x}");
     }
 }
