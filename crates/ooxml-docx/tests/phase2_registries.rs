@@ -783,7 +783,7 @@ fn numbering_restart_round_trips_through_docx_rs() {
         "<w:p><w:r><w:t>First</w:t></w:r></w:p><w:p><w:r><w:t>Restart</w:t></w:r></w:p><w:p><w:r><w:t>Continue</w:t></w:r></w:p>",
         &[],
     );
-    let original = doc.create_list(ListTemplate::Decimal).unwrap();
+    let original = doc.create_list(ListTemplate::Bullet).unwrap();
     doc.apply_list(p(0), original, 2).unwrap();
     doc.apply_list(p(1), original, 5).unwrap();
     doc.apply_list(p(2), original, 5).unwrap();
@@ -798,8 +798,8 @@ fn numbering_restart_round_trips_through_docx_rs() {
     for (index, level) in abstract_numbering.levels.iter().enumerate() {
         assert_eq!(level.level, index);
         assert_eq!(level.start, Start::new(1));
-        assert_eq!(level.format.val, "decimal");
-        assert_eq!(level.text, LevelText::new(format!("%{}.", index + 1)));
+        assert_eq!(level.format.val, "bullet");
+        assert_eq!(level.text, LevelText::new(["•", "○", "▪"][index % 3]));
     }
 
     let original = usize::try_from(original).unwrap();
