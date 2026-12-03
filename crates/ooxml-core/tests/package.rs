@@ -1004,6 +1004,41 @@ fn uncached_parse_applies_explicit_options_even_with_a_cached_tree() {
 }
 
 #[test]
+fn explicit_uncached_options_cannot_raise_package_limits() {
+    let large = format!("<root>{}</root>", "x".repeat(512));
+    let input = zip_of(&[
+        ("[Content_Types].xml", CT_MIN),
+        ("large.xml", &large),
+        ("nested.xml", "<root><child/></root>"),
+    ]);
+    let package_options = ParseOptions::default()
+        .with_max_part_bytes(512)
+        .with_max_depth(1);
+    let pkg = Package::from_bytes_with(input, package_options).unwrap();
+    let before = pkg.to_bytes().unwrap();
+    let generation = pkg.generation();
+    let explicit_options = ParseOptions::default()
+        .with_max_part_bytes(1024)
+        .with_max_depth(4);
+
+    assert_matches!(
+        pkg.parse_part_with("large.xml", &explicit_options),
+        Err(Error::PartTooLarge { limit: 512, .. })
+    );
+    assert_matches!(
+        pkg.parse_part_with("nested.xml", &explicit_options),
+        Err(Error::TooDeep { limit: 1, .. })
+    );
+    assert!(
+        pkg.parse_part_with("[Content_Types].xml", &explicit_options)
+            .is_ok()
+    );
+    assert!(pkg.part_names().all(|name| pkg.state(name) == Some(PartStateKind::Raw)));
+    assert_eq!(pkg.generation(), generation);
+    assert_eq!(pkg.to_bytes().unwrap(), before);
+}
+
+#[test]
 fn release_stales_a_plan_that_edits_the_cached_registry() {
     let input = std::fs::read(FIXTURE).unwrap();
     let mut pkg = Package::from_bytes(input.clone()).unwrap();
