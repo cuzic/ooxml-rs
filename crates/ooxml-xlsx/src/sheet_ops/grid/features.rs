@@ -969,6 +969,15 @@ pub(super) fn objects(
     change: &mut Change,
     report: &mut StructuralEditReport,
 ) -> Result<()> {
+    let mut note_patches: BTreeMap<_, _> = crate::comments::plan_note_grid(
+        &mut wb.pkg,
+        part,
+        ctx.band.axis,
+        |index, what| ctx.band.after(index, what),
+    )?
+    .into_iter()
+    .map(|patch| (patch.part.clone(), patch))
+    .collect();
     let mut ownership = HashMap::new();
     let mut shared_objects = HashSet::new();
     let mut direct_drawings = HashSet::new();
@@ -983,7 +992,7 @@ pub(super) fn objects(
                     let mapping = content_type.eq_ignore_ascii_case(locations::CT_SINGLE_XML_CELLS);
                     // These parts may be edited only when no other sheet refers
                     // to them. Compare by the package name, including aliases.
-                    let target = if (mapping || drawing) && resolved != target {
+                    let target = if (mapping || drawing || note_patches.contains_key(resolved)) && resolved != target {
                         resolved.to_owned()
                     } else {
                         target
@@ -1042,8 +1051,8 @@ pub(super) fn objects(
             continue;
         }
         let chart_doc;
-        let parsed = if chart {
-            // Charts inserted or rewritten in this session have staged bytes.
+        let parsed = if chart || note_patches.contains_key(&name) {
+            // Parts rewritten in this session may have staged bytes.
             // Parse the current part so successive grid edits see the last rewrite.
             chart_doc = wb
                 .pkg
@@ -1068,8 +1077,15 @@ pub(super) fn objects(
             && direct_drawings.contains(&name)
             && !shared_objects.contains(&name)
             && doc.root().is(DRAWING_ROOT);
+        let note_patch = own.then(|| note_patches.remove(&name)).flatten();
         if own && !move_anchors {
-            check_object(doc.root(), ctx.band, &name, false)?;
+            check_object_with_notes(
+                doc.root(),
+                ctx.band,
+                &name,
+                false,
+                note_patch.as_ref().map(|patch| &patch.handled),
+            )?;
         }
         if own {
             let registered_mapping_root = kind == PartKind::SingleXmlCells
@@ -1098,7 +1114,17 @@ pub(super) fn objects(
             &mut Vec::new(),
             Site::default(),
         )?;
-        if !planner.chart_edits.is_empty() {
+        if let Some(patch) = note_patch {
+            if !planner.chart_edits.is_empty() || !planner.edits.is_empty() {
+                return Err(Error::StructureBlocked {
+                    part: name,
+                    place: "additional note part changes".into(),
+                });
+            }
+            let updated = XmlDocument::parse_with(&patch.bytes, &wb.pkg.parse_options())?;
+            report.rewritten.extend(patch.rewritten);
+            change.docs.insert(name, updated);
+        } else if !planner.chart_edits.is_empty() {
             let source = doc.source();
             let mut edits = planner.chart_edits;
             edits.sort_by_key(|(span, _)| span.start);
@@ -1114,6 +1140,9 @@ pub(super) fn objects(
         } else if !planner.edits.is_empty() {
             planner.edits.rewrite(change.doc(&mut wb.pkg, &name)?)?;
         }
+    }
+    if let Some((name, _)) = note_patches.into_iter().next() {
+        return Err(Error::StructureBlocked { part: name, place: "unresolved note ownership".into() });
     }
     // The workbook context may expose pivot parts not listed under an ordinary location.
     if !wb.contexts[&ctx.edited].pivots.is_empty()
@@ -1213,8 +1242,19 @@ impl Planner<'_, '_> {
 }
 
 fn check_object(node: &RawNode, band: Band, part: &str, direct_drawing_child: bool) -> Result<()> {
+    check_object_with_notes(node, band, part, direct_drawing_child, None)
+}
+
+fn check_object_with_notes(
+    node: &RawNode,
+    band: Band,
+    part: &str,
+    direct_drawing_child: bool,
+    handled: Option<&HashSet<usize>>,
+) -> Result<()> {
     let local = node.name().local();
-    if matches!(local, "comment" | "threadedComment" | "location")
+    let handled_node = handled.is_some_and(|handled| node.span().is_some_and(|span| handled.contains(&span.start)));
+    if !handled_node && matches!(local, "comment" | "threadedComment" | "location")
         && let Some(reference) = node.attr(attr("ref"))
     {
         band.blocked(CellRange::parse(reference)?, part, local)?;
@@ -1245,7 +1285,7 @@ fn check_object(node: &RawNode, band: Band, part: &str, direct_drawing_child: bo
             }
         }
     }
-    if node.name().ns() == "urn:schemas-microsoft-com:office:excel"
+    if !handled_node && node.name().ns() == "urn:schemas-microsoft-com:office:excel"
         && matches!(
             (band.axis, local),
             (Axis::Row, "Row") | (Axis::Column, "Column")
@@ -1253,7 +1293,7 @@ fn check_object(node: &RawNode, band: Band, part: &str, direct_drawing_child: bo
     {
         check_marker(band, &node.text(), part)?;
     }
-    if local == "Anchor" && node.name().ns() == "urn:schemas-microsoft-com:office:excel" {
+    if !handled_node && local == "Anchor" && node.name().ns() == "urn:schemas-microsoft-com:office:excel" {
         let text = node.text();
         let markers: Vec<_> = text.split(',').collect();
         let coordinate = match band.axis {
@@ -1272,7 +1312,7 @@ fn check_object(node: &RawNode, band: Band, part: &str, direct_drawing_child: bo
     }
     let drawing_root = node.is(DRAWING_ROOT);
     for child in node.elements() {
-        check_object(child, band, part, drawing_root)?;
+        check_object_with_notes(child, band, part, drawing_root, handled)?;
     }
     Ok(())
 }

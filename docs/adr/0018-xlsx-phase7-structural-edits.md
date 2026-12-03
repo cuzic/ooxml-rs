@@ -1926,3 +1926,17 @@ literal values at known chart, drawing, pivot, header and footer positions
 do not participate in reference matching. A formula rewrite preserves
 unmodified tokens and whitespace in decoded formula text. Its edited XML
 value can differ in its entity spellings.
+
+### P7b implementation note — direct legacy note movement
+
+On a direct, uniquely owned legacy comments and VML pair, grid edits update
+legacy comment references, their matched `Note` shape cell coordinate and both
+box corner coordinates along the edited axis. This applies when the note
+cell and both corners survive. Offsets and unrelated XML bytes are preserved.
+Multiple legacy comment records at the same cell move with their one shape.
+The comments and drawing parts enter the existing atomic grid edit plan.
+
+Deletion of a note or of a surviving note's box corner, affected threaded
+comments, and changes to notes with ambiguous shape or part ownership keep
+the existing refusal. The corner rule and the removal of last-note parts
+remain separate decisions under §3.6.2–§3.6.3.
