@@ -1012,6 +1012,12 @@ moved revision 7's §4.2 `start`, §4.4, §7, §7.1, §7.2 and the Commit-time p
   and `truncate_fast` across an epoch (J3), the echo records' rest of §10.1, the id-addressing
   handles (`StaleHandle` callers, raw barrier coordinates by id; J4), sheet-id maps in oracle 1's
   model (for `move_sheet` and Base sheet deletion), oracle 4 across structural ops.
+- **J2e generated Move coverage (#329).** A dedicated Oracle 1 generator
+  maps reordered worksheets to Base sheet IDs while keeping line IDs with
+  their sheet. It checks the sequential workbook, Journal shadow and saved
+  replay, including cache predicates and moves mixed with keyed and axis
+  edits. The general sheet-op generator keeps its previous draws. Deleting
+  Base sheets remains deferred.
 - **J2e chart-sheet cache validation (PR #278; closes the J2e chart-sheet blocker).** Under the R3
   rules, a chart sheet reads cells as of its operation's input prefix. One
   strip plan is shared by all series, categories and name reads. An invalid
