@@ -191,6 +191,8 @@ pub(crate) struct CellWritePlan {
     chain: Option<String>,
     registry: RegistryApply,
     shifted_sheet: Option<usize>,
+    /// Package generations bracketing read-only cell planning.
+    scalar_guard_generations: (u64, u64),
 }
 
 /// Positions of `c` elements to strip, per sheet.
@@ -924,6 +926,7 @@ impl Workbook {
         clearing_group: Option<ClearingFormulaGroup>,
     ) -> Result<CellWritePlan> {
         self.check_editable()?;
+        let generation_before_plan = self.pkg.generation();
         let staged_index = edit.as_ref().map(|edit| SheetIndex::build(edit.worksheet));
         let mut appends = registry.strings.iter().filter_map(StringPlan::reservation).collect();
 
@@ -1152,6 +1155,7 @@ impl Workbook {
         Ok(CellWritePlan {
             writes: planned, strip, handoffs, full_calc_on_load, chain, registry,
             shifted_sheet: edit.map(|edit| edit.sheet),
+            scalar_guard_generations: (generation_before_plan, self.pkg.generation()),
         })
     }
 
@@ -1191,6 +1195,26 @@ impl Workbook {
         if plan.writes.is_empty() {
             return Ok(());
         }
+        // These in-place plans keep the coordinate indexes valid and preserve
+        // merge, array, and data-table ranges. Cache strips only remove values,
+        // and an ordinary formula contributes no result range.
+        // Target validation borrows a mutable XML lens and increments the
+        // package generation even though planning does not edit the tree.
+        let (before_plan, after_plan) = plan.scalar_guard_generations;
+        let retain_guards = self.pkg.generation() == after_plan
+            && self.scalar_guard_cache.has_current_guards(before_plan)
+            && plan.shifted_sheet.is_none()
+            && plan.handoffs.is_empty()
+            && plan.writes.iter().all(|write| {
+                matches!(
+                    write.op,
+                    CellOp::Number(_) | CellOp::Date(_) | CellOp::Text(_) | CellOp::Formula(..)
+                        | CellOp::Clear | CellOp::ClearValue | CellOp::RemoveFormula
+                        | CellOp::Shared(_) | CellOp::Bool(_) | CellOp::Error(_) | CellOp::StyleOnly
+                ) && write.target.is_none_or(|id| {
+                    self.census.get(id).is_some_and(|cell| cell.kind == FKind::Normal)
+                })
+            });
         let staged = if plan.full_calc_on_load {
             let mut doc = self.pkg.xml_part(&self.workbook_part)?.clone();
             set_full_calc_on_load(&mut doc)?;
@@ -1203,6 +1227,9 @@ impl Workbook {
         // poisoned (review R3-m3).
         self.poisoned = Some("an edit was interrupted while being applied".into());
         let result = self.apply_steps(plan, false, staged);
+        if retain_guards && result.is_ok() && self.census.block.is_none() {
+            self.scalar_guard_cache.retain_after_cell_write(self.pkg.generation());
+        }
         self.finish_apply(result)
     }
 
@@ -1756,7 +1783,7 @@ impl Workbook {
     /// `Package::apply`; only the in-memory state follows them.
     fn apply_steps(&mut self, plan: CellWritePlan, registry_done: bool, staged: Option<XmlDocument>) -> Result<()> {
         use crate::workbook::ApplyStepHook as Step;
-        let CellWritePlan { writes, strip, handoffs, full_calc_on_load, chain, registry, shifted_sheet } = plan;
+        let CellWritePlan { writes, strip, handoffs, full_calc_on_load, chain, registry, shifted_sheet, .. } = plan;
         if registry_done {
             if chain.is_some() {
                 self.calc_chain = None;

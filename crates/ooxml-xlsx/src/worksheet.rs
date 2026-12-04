@@ -1509,27 +1509,31 @@ impl Worksheet<'_> {
         Ok(ranges)
     }
 
-    pub(crate) fn checked_merged_ranges(&self) -> Result<Vec<CellRange>> {
+    pub(crate) fn checked_merged_ranges(&self) -> Result<Vec<CellRange>, crate::scalar::RoleError> {
+        use crate::scalar::RoleError;
+
         let ranges = self.merged_ranges();
         let mut merge_parts = 0;
         let mut merge_entries = 0;
         for child in self.doc().root().elements() {
             if child.is(sml::MergeCells::QNAME) {
                 merge_parts += 1;
-                refuse_alternate_content(child, sml::MergeCells::QNAME)?;
+                if child.elements().any(|node| node.is(MC_ALTERNATE_CONTENT)) {
+                    return Err(RoleError::UnresolvedSibling(sml::MergeCells::QNAME));
+                }
                 merge_entries += child.elements().filter(|item| item.is(sml::MergeCell::QNAME)).count();
             } else if child.is(MC_ALTERNATE_CONTENT) {
                 let mut branch: Vec<_> = child.elements().collect();
                 while let Some(node) = branch.pop() {
                     if node.is(sml::MergeCells::QNAME) || node.is(sml::MergeCell::QNAME) {
-                        return Err(ooxml_core::Error::UnresolvedSibling(sml::Worksheet::QNAME).into());
+                        return Err(RoleError::UnresolvedSibling(sml::Worksheet::QNAME));
                     }
                     branch.extend(node.elements());
                 }
             }
         }
         if merge_parts > 1 || merge_entries != ranges.len() {
-            return Err(Error::Malformed(format!("{}: incomplete merge ranges", self.part_name())));
+            return Err(RoleError::Malformed(format!("{}: incomplete merge ranges", self.part_name())));
         }
         Ok(ranges)
     }
@@ -1547,11 +1551,7 @@ impl Worksheet<'_> {
             if let Some(range) = formula.result_range() {
                 ranges.push(range);
             } else if matches!(formula.kind, crate::census::FKind::Array | crate::census::FKind::DataTable) {
-                return Err(Error::Malformed(format!(
-                    "{}: formula at {} has no recognized result range",
-                    self.part_name(),
-                    formula.at
-                )));
+                return Err(crate::scalar::RoleError::missing_result_range(self.part_name(), formula.at).into());
             }
         }
         Ok(ranges)
