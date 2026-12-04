@@ -1305,3 +1305,7 @@ directly to the glossary alone. The main document and its stories retain
 their existing cleanup scope, including parts they also own. A revision
 around a glossary-only anchor does not veto main-thread deletion. Comment
 and paragraph identifier allocation continues to scan its existing scope.
+The exclusion requires one resolvable glossary root and readable
+relationships. Orphan parts, nested-only targets and non-exact glossary
+targets retain the previous deletion scan. An OPC-equivalent target on the
+main side counts as main ownership when deciding whether to exclude a part.

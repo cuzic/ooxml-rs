@@ -872,6 +872,7 @@ fn glossary_comment_fixture(main_owns: bool, glossary_owns: bool, tracked: bool)
             rels(&[("rId1", "officeDocument", "word/document.xml")]),
         ),
         ("word/_rels/document.xml.rels", rels(&main_rels)),
+        ("word/_rels/comments.xml.rels", rels(&[])),
         (
             "word/glossary/_rels/document.xml.rels",
             rels(&glossary_rels),
@@ -968,4 +969,37 @@ fn deletion_keeps_existing_anchor_cleanup_in_main_shared_and_orphan_parts() {
             "main={main_owns} glossary={glossary_owns}"
         );
     }
+}
+
+#[test]
+fn deletion_preserves_existing_scan_for_ambiguous_glossary_ownership() {
+    const DOCUMENT_RELS: &str = "word/_rels/document.xml.rels";
+    const COMMENTS_RELS: &str = "word/_rels/comments.xml.rels";
+    let input = glossary_comment_fixture(false, true, false);
+    let duplicate = xml(&input, DOCUMENT_RELS).replace(
+        "</Relationships>",
+        r#"<Relationship Id="rIdExtra" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/glossaryDocument" Target="glossary/document.xml"/></Relationships>"#,
+    );
+    for input in [
+        with_part(&input, DOCUMENT_RELS, duplicate.as_bytes()),
+        with_part(&input, COMMENTS_RELS, b"<Relationships"),
+    ] {
+        let mut doc = Document::from_bytes(input).unwrap();
+        doc.delete_comment(CommentId(7)).unwrap();
+        let output = doc.to_bytes().unwrap();
+        assert!(!xml(&output, GLOSSARY_NOTE).contains("commentReference"));
+    }
+}
+
+#[test]
+fn deletion_keeps_cleanup_for_a_shared_target_named_by_an_opc_alias() {
+    const DOCUMENT_RELS: &str = "word/_rels/document.xml.rels";
+    let input = glossary_comment_fixture(true, true, false);
+    let rels = xml(&input, DOCUMENT_RELS).replace("glossary/footnotes.xml", "glossary/Footnotes.xml");
+    let input = with_part(&input, DOCUMENT_RELS, rels.as_bytes());
+    let mut doc = Document::from_bytes(input).unwrap();
+    assert!(!doc.stories().any(|story| story.id().kind() == StoryKind::Footnotes));
+    doc.delete_comment(CommentId(7)).unwrap();
+    let output = doc.to_bytes().unwrap();
+    assert!(!xml(&output, GLOSSARY_NOTE).contains("commentReference"));
 }
