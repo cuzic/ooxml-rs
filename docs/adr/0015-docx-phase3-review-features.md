@@ -1309,3 +1309,14 @@ The exclusion requires one resolvable glossary root and readable
 relationships. Orphan parts, nested-only targets and non-exact glossary
 targets retain the previous deletion scan. An OPC-equivalent target on the
 main side counts as main ownership when deciding whether to exclude a part.
+
+### Post-acceptance note: XML names in data binding (§6.2)
+
+Binding element steps and declared prefixes use the Namespaces in XML
+NCName grammar based on XML 1.0 fifth-edition name characters. Matching
+preserves the lexical Unicode spelling of each name. Names admitted only
+by the former Unicode alphabetic and alphanumeric checks are refused
+with `UnsupportedBinding` before any edit. A peer binding with an invalid
+NCName does not participate in propagation. The documented Core helper
+`ooxml_core::name::is_ncname` supplies the same lexical check to the existing
+lens namespace-declaration validation and to Word data bindings.
