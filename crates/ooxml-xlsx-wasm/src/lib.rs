@@ -1960,7 +1960,7 @@ impl XlsxDocument {
         };
         with_table_cell_writes(values, kinds, results, |writes| {
             let mut sheet = self.worksheet(name).map_err(js_error)?;
-            let guarded = sheet.scalar_guard_snapshot().map_err(js_error)?;
+            let mut guarded = sheet.scalar_guard_snapshot().map_err(js_error)?;
             let mut cells = Vec::with_capacity(writes.len());
             let mut linked_cells = std::collections::HashSet::new();
             for (index, &write) in (start..end).zip(writes) {
@@ -1976,11 +1976,15 @@ impl XlsxDocument {
                     if !cells.is_empty() {
                         sheet.write_cells(&cells).map_err(js_error)?;
                         cells.clear();
+                        guarded = sheet.scalar_guard_snapshot().map_err(js_error)?;
                     }
                     sheet.check_scalar_edit(&guarded, at, &scalar_options(true, true, false), true)
                         .map_err(|error| scalar_error(name, error))?;
                     sheet.cell_mut(at.row, at.col).map_err(js_error)?
                         .set_formula_with_result(text, result.clone()).map_err(js_error)?;
+                    if index + 1 < end {
+                        guarded = sheet.scalar_guard_snapshot().map_err(js_error)?;
+                    }
                     continue;
                 }
                 let empty = sheet
@@ -3519,7 +3523,7 @@ impl XlsxDocument {
     ) -> Result<JsValue, JsError> {
         let at = CellIndex::new(row, column).map_err(js_error)?;
         self.read_classified_scalar(name, at, dates_unsupported, allow_error.unwrap_or(false))
-            .and_then(|value| value.ok_or_else(|| Error::non_scalar(at)))
+            .and_then(|value| value.ok_or_else(|| non_scalar_error(at)))
             .map_err(|error| scalar_error(name, error))
     }
 
@@ -3618,7 +3622,7 @@ impl XlsxDocument {
         let at = CellIndex::new(row, column).map_err(js_error)?;
         let mut sheet = self.worksheet(name).map_err(js_error)?;
         let guards = sheet.scalar_guard_snapshot().map_err(js_error)?;
-        if guards.contains(at, true) {
+        if sheet.scalar_guard_contains(&guards, at, true).map_err(js_error)? {
             return Ok(None);
         }
         sheet_iso_date(&sheet, at)
@@ -3685,7 +3689,7 @@ impl XlsxDocument {
         let at = CellIndex::new(row, column).map_err(js_error)?;
         let mut sheet = self.worksheet(name).map_err(js_error)?;
         let value = sheet.read_scalar(at, &scalar_options(false, true, true))
-            .and_then(|value| value.ok_or_else(|| Error::non_scalar(at)))
+            .and_then(|value| value.ok_or_else(|| non_scalar_error(at)))
             .map_err(|error| scalar_error(name, error))?;
         Ok(match value {
             CellValue::Error(code) => Some(code),
@@ -3713,7 +3717,7 @@ impl XlsxDocument {
         let mut sheet = self.worksheet(name).map_err(js_error)?;
         let ranges = sheet.scalar_guard_snapshot().map_err(js_error)?;
         if let Some(cell) = sheet.cell(row, column).map_err(js_error)? {
-            if !ranges.contains(at, true)
+            if !sheet.scalar_guard_contains(&ranges, at, true).map_err(js_error)?
                 && let Some(text) = cell_iso_date(&cell)?
             {
                 return Ok(vec![JsValue::from_str("date"), JsValue::from_str(&text)]);
@@ -3889,8 +3893,6 @@ impl XlsxDocument {
             .map_err(js_error)?;
         let mut dates = dates.iter();
         let mut date_offset = None;
-        // Follower writes leave the guarded ranges intact until the anchor is written.
-        let mut follower_ranges = None;
         for (index, (value, kind)) in values.iter().zip(&types).enumerate().skip(1) {
             let row = range.first.row + (index / width) as u32;
             let col = range.first.col + (index % width) as u32;
@@ -3903,8 +3905,8 @@ impl XlsxDocument {
                     let iso = dates.next().expect("validated date count");
                     let existing_iso = {
                         let mut sheet = self.worksheet(name).map_err(js_error)?;
-                        let ranges = array_follower_guards(&mut sheet, &mut follower_ranges, at)?;
-                        !ranges.contains(at, true)
+                        let ranges = sheet.scalar_guard_snapshot().map_err(js_error)?;
+                        !sheet.scalar_guard_contains(&ranges, at, true).map_err(js_error)?
                             && sheet_iso_date(&sheet, at)?.is_some()
                     };
                     if existing_iso {
@@ -3913,7 +3915,7 @@ impl XlsxDocument {
                         let serial = self.excel_date_serial_with_offset(millis, &mut date_offset)?;
                         let mut sheet = self.worksheet(name).map_err(js_error)?;
                         let keep_format = sheet.is_date(row, col).map_err(js_error)?;
-                        let ranges = array_follower_guards(&mut sheet, &mut follower_ranges, at)?;
+                        let ranges = sheet.scalar_guard_snapshot().map_err(js_error)?;
                         write_classified_scalar(
                             &mut sheet,
                             &ranges,
@@ -3937,7 +3939,7 @@ impl XlsxDocument {
                         None
                     };
                     let mut sheet = self.worksheet(name).map_err(js_error)?;
-                    let ranges = array_follower_guards(&mut sheet, &mut follower_ranges, at)?;
+                    let ranges = sheet.scalar_guard_snapshot().map_err(js_error)?;
                     if let Some(code) = error {
                         write_classified_excel_error(&mut sheet, &ranges, at, &code)?;
                     } else {
@@ -5296,7 +5298,7 @@ fn excel_formula_fields(
                 JsValue::from_str("array"),
                 JsValue::UNDEFINED,
             )
-        } else if ranges.contains(at, true) {
+        } else if sheet.scalar_guard_contains(ranges, at, true).map_err(js_error)? {
             return Ok(Vec::new());
         } else if let Some((source, range, text)) = sheet.shared_formula_at(at) {
             if source == at {
@@ -5332,22 +5334,6 @@ fn excel_formula_fields(
     Ok(vec![
         formula, result, code, date, reference, share_type, master,
     ])
-}
-
-fn array_follower_guards(
-    sheet: &mut Worksheet<'_>,
-    cached: &mut Option<ScalarGuards>,
-    at: CellIndex,
-) -> Result<ScalarGuards, JsError> {
-    let guards = match cached {
-        Some(guards) => guards,
-        None => cached.insert(sheet.scalar_guard_snapshot().map_err(js_error)?),
-    };
-    if guards.contains(at, false) {
-        sheet.scalar_guard_snapshot().map_err(js_error)
-    } else {
-        Ok(guards.clone())
-    }
 }
 
 fn write_classified_excel_error(
@@ -5795,6 +5781,13 @@ fn scalar_options(
             ScalarDates::Serial
         },
         allow_merge_anchor,
+    }
+}
+
+fn non_scalar_error(at: CellIndex) -> Error {
+    Error::NonScalarCell {
+        cell: at.to_string(),
+        reason: "cell does not have an editable scalar representation",
     }
 }
 

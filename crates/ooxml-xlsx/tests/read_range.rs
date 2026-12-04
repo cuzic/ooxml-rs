@@ -1060,6 +1060,7 @@ fn scalar_classifier_fixture_parity() {
     let mut opened = 0;
     let mut stored = 0;
     let mut probes = 0;
+    let mut unstored = 0;
     let mut differences = std::collections::BTreeSet::new();
     for path in &paths {
         let fixture = path.strip_prefix(&root).unwrap().display();
@@ -1089,11 +1090,26 @@ fn scalar_classifier_fixture_parity() {
                 .collect::<Vec<_>>();
             stored += all_cells.len();
             // Probe empty and unindexable sheets as well.
-            let positions = if all_cells.is_empty() {
+            let mut positions = if all_cells.is_empty() {
                 vec![at("A1")]
             } else {
                 all_cells
             };
+            if let Ok(guards) = &legacy {
+                let mut seen: std::collections::HashSet<_> = positions.iter().copied().collect();
+                for guard in guards {
+                    let coordinates = (guard.first.row..=guard.last.row).flat_map(|row| {
+                        (guard.first.col..=guard.last.col).map(move |col| CellIndex { row, col })
+                    });
+                    // Bound the extra work even if a guard spans most of a sheet.
+                    for at in coordinates.take(64) {
+                        if seen.insert(at) {
+                            positions.push(at);
+                            unstored += 1;
+                        }
+                    }
+                }
+            }
             for at in positions {
                 probes += 1;
                 let one = CellRange {
@@ -1141,7 +1157,7 @@ fn scalar_classifier_fixture_parity() {
         }
     }
     eprintln!(
-        "{} files, {opened} opened, {stored} stored cells, {probes} coordinates, {} distinct differences",
+        "{} files, {opened} opened, {stored} stored cells, {probes} coordinates ({unstored} extra unstored guarded), {} distinct differences",
         paths.len(),
         differences.len()
     );
@@ -1190,5 +1206,106 @@ fn scalar_merge_anchor_exception_keeps_other_guards() {
     assert_eq!(sheet.read_scalar(at("A1"), &opts).unwrap(), None);
     let dense = sheet.read_range(range("A1"), &ReadOptions::default()).unwrap();
     assert_eq!(dense.scalar(0, &opts).unwrap(), None);
+    assert_eq!(book.to_bytes().unwrap(), input);
+}
+
+#[test]
+fn scalar_snapshots_reject_wrong_sheet_stale_generation_and_blocked_census() {
+    use ooxml_xlsx::{ScalarGuards, ScalarOptions, Worksheet};
+
+    let opts = ScalarOptions::default();
+    let cell = at("A1");
+    let check = |sheet: &mut Worksheet<'_>, guards: &ScalarGuards, expected| {
+        for error in [
+            sheet.scalar_guard_contains(guards, cell, false).unwrap_err(),
+            sheet.read_guarded_scalar(guards, cell, &opts).unwrap_err(),
+            sheet.check_scalar_edit(guards, cell, &opts, true).unwrap_err(),
+        ] {
+            assert_eq!(error.kind(), expected);
+        }
+    };
+    let input = common::p1::book(&[("First", ""), ("Second", "")], "", "");
+    let mut book = Workbook::from_bytes(input.clone()).unwrap();
+    let guards = book.worksheet_by_index(0).unwrap().scalar_guard_snapshot().unwrap();
+    check(&mut book.worksheet_by_index(1).unwrap(), &guards, "InvalidArgument");
+    assert_eq!(book.to_bytes().unwrap(), input);
+
+    // A separate workbook can have the same sheet index and generation.
+    let mut other = Workbook::from_bytes(input.clone()).unwrap();
+    check(&mut other.worksheet_by_index(0).unwrap(), &guards, "InvalidArgument");
+    assert_eq!(other.to_bytes().unwrap(), input);
+
+    let mut sheet = book.worksheet_by_index(0).unwrap();
+    sheet.merge("A1:B1").unwrap();
+    let edited = book.to_bytes().unwrap();
+    check(&mut book.worksheet_by_index(0).unwrap(), &guards, "InvalidArgument");
+    assert_eq!(book.to_bytes().unwrap(), edited);
+
+    let blocked_input = worksheet("<row r='1'><c r='A1' cm='1'><v>7</v></c></row>", "");
+    let mut blocked = Workbook::from_bytes(blocked_input.clone()).unwrap();
+    let mut sheet = blocked.worksheet().unwrap();
+    let expected = error_signature(legacy_guards(&sheet).unwrap_err());
+    assert_eq!(error_signature(sheet.scalar_guard_snapshot().unwrap_err()), expected);
+    check(&mut sheet, &guards, expected.0);
+    assert_eq!(error_signature(sheet.read_guarded_scalar(&guards, cell, &opts).unwrap_err()), expected);
+    assert_eq!(book.to_bytes().unwrap(), edited);
+    assert_eq!(blocked.to_bytes().unwrap(), blocked_input);
+}
+
+#[test]
+fn scalar_classifier_guard_rectangle_parity() {
+    use ooxml_xlsx::{ScalarDates, ScalarOptions};
+
+    let input = worksheet(
+        concat!(
+            "<row r='1'><c r='A1'><v>42</v></c>",
+            "<c r='E1'><f t='array' ref='E1:F3'>ROW(E1:F3)</f><v>1</v></c></row>",
+        ),
+        "<mergeCells count='2'><mergeCell ref='A1:C3'/><mergeCell ref='B2:D4'/></mergeCells>",
+    );
+    let mut book = Workbook::from_bytes(input.clone()).unwrap();
+    let mut sheet = book.worksheet().unwrap();
+    let guards = legacy_guards(&sheet).unwrap();
+    let merges = sheet.merged_ranges();
+    let mut absent = std::collections::BTreeSet::new();
+    let mut differences = 0;
+    // Each rectangle clips at least one merge. Both include overlapping
+    // merge coordinates and unstored array result coordinates.
+    let rectangles = [range("B1:F3"), range("A2:E4")];
+    for rect in rectangles {
+        let dense = [DateRead::Typed, DateRead::Serial].map(|dates| {
+            sheet.read_range(rect, &options(dates, FormulaRead::Omit)).unwrap()
+        });
+        for row in rect.first.row..=rect.last.row {
+            for col in rect.first.col..=rect.last.col {
+                let at = CellIndex { row, col };
+                let index = ((row - rect.first.row) * dense[0].width + col - rect.first.col) as usize;
+                if !dense[0].cells[index].stored && guards.iter().any(|guard| guard.contains(at)) {
+                    absent.insert(at);
+                }
+                for allow_error in [false, true] {
+                    for allow_merge_anchor in [false, true] {
+                        for dates in [ScalarDates::Serial, ScalarDates::Unsupported] {
+                            let opts = ScalarOptions { allow_error, dates, allow_merge_anchor };
+                            let expected = legacy_scalar(&mut sheet, &guards, &merges, at, &opts).unwrap();
+                            let actual = [
+                                sheet.read_scalar(at, &opts).unwrap(),
+                                dense[0].scalar(index, &opts).unwrap(),
+                                dense[1].scalar(index, &opts).unwrap(),
+                            ];
+                            for value in actual {
+                                if value != expected {
+                                    differences += 1;
+                                    eprintln!("{rect} {at} {opts:?}: {expected:?} vs {value:?}");
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+    eprintln!("{} rectangles, {} distinct unstored guarded coordinates, {differences} differences", rectangles.len(), absent.len());
+    assert_eq!(differences, 0);
     assert_eq!(book.to_bytes().unwrap(), input);
 }

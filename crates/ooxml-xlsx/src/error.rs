@@ -760,15 +760,6 @@ pub enum Error {
 pub type Result<T, E = Error> = std::result::Result<T, E>;
 
 impl Error {
-    /// Builds the scalar refusal used by adapters.
-    #[doc(hidden)]
-    pub fn non_scalar(at: crate::CellIndex) -> Self {
-        Self::NonScalarCell {
-            cell: at.to_string(),
-            reason: "cell does not have an editable scalar representation",
-        }
-    }
-
     /// A caller-input rejection. When `cell` is `Some`, the message is
     /// prefixed with `cell {at}: ` (the old `InvalidValue` Display shape);
     /// `cell()` stays the machine-readable location. All `InvalidArgument`

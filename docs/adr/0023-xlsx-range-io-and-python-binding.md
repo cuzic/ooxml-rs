@@ -1613,3 +1613,14 @@ No finding is rebutted.
 - The Wasm adapter uses the same classifier for reads and edit preflight. Its
   batch validation can keep a guard snapshot, and its error boundary adds the
   sheet name to `NonScalarCell` to preserve the existing JavaScript message.
+- The hidden `ScalarGuards` type and `Worksheet::{scalar_guard_snapshot,
+  scalar_guard_contains, read_guarded_scalar, check_scalar_edit}` methods are
+  for the Wasm adapter and carry no compatibility guarantee. Snapshot consumers
+  require the originating workbook, sheet and package generation. A stopped
+  census returns its original error before a snapshot can be used.
+- A range containing an unprojectable value fails during `read_range`; a
+  single-cell scalar read can return `Ok(None)` for that cell.
+- Successful in-place cell edits that keep coordinate indexes valid and
+  preserve merges and formula result ranges carry the validated guard ranges
+  forward internally. They issue snapshots for the new package generation.
+  Snapshots already held by an adapter still expire when the package changes.

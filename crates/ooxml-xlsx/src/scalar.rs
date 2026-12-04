@@ -77,37 +77,51 @@ pub(crate) fn scalar_value(
 #[derive(Debug, Default)]
 pub(crate) struct ScalarGuardCache {
     generation: u64,
-    sheets: HashMap<usize, ScalarGuards>,
+    workbook: Arc<()>,
+    sheets: HashMap<usize, Arc<GuardRanges>>,
+}
+
+impl ScalarGuardCache {
+    pub(crate) fn has_current_guards(&self, generation: u64) -> bool {
+        self.generation == generation && !self.sheets.is_empty()
+    }
+
+    /// Called only after an in-place cell write proven to preserve the guards.
+    pub(crate) fn retain_after_cell_write(&mut self, generation: u64) {
+        self.generation = generation;
+    }
 }
 
 /// A snapshot of the worksheet guards for adapter batch validation.
 #[doc(hidden)]
 #[derive(Clone, Debug)]
-pub struct ScalarGuards(Arc<GuardRanges>);
+pub struct ScalarGuards {
+    generation: u64,
+    ranges: Arc<GuardRanges>,
+}
 
 #[derive(Debug)]
 struct GuardRanges {
+    workbook: Arc<()>,
+    sheet: usize,
+    census_blocked: bool,
     merges: Vec<CellRange>,
     formulas: Vec<CellRange>,
 }
 
 impl ScalarGuards {
     /// Whether the coordinate is guarded by a merge or a formula result range.
-    pub fn contains(&self, at: CellIndex, allow_merge_anchor: bool) -> bool {
+    fn contains(&self, at: CellIndex, allow_merge_anchor: bool) -> bool {
         let mut excluded = allow_merge_anchor
-            .then(|| self.0.merges.iter().find(|range| range.first == at))
+            .then(|| self.ranges.merges.iter().find(|range| range.first == at))
             .flatten();
-        self.0
-            .merges
-            .iter()
-            .any(|range| {
-                if Some(range) == excluded {
-                    excluded = None;
-                    return false;
-                }
-                range.contains(at)
-            })
-            || self.0.formulas.iter().any(|range| range.contains(at))
+        self.ranges.merges.iter().any(|range| {
+            if Some(range) == excluded {
+                excluded = None;
+                return false;
+            }
+            range.contains(at)
+        }) || self.ranges.formulas.iter().any(|range| range.contains(at))
     }
 }
 
@@ -120,10 +134,10 @@ impl Worksheet<'_> {
     pub fn scalar_guards(&mut self) -> Result<Vec<CellRange>> {
         let guards = self.scalar_guard_snapshot()?;
         Ok(guards
-            .0
+            .ranges
             .merges
             .iter()
-            .chain(&guards.0.formulas)
+            .chain(&guards.ranges.formulas)
             .copied()
             .collect())
     }
@@ -150,7 +164,10 @@ impl Worksheet<'_> {
             cache.generation = generation;
         }
         if let Some(guards) = cache.sheets.get(&self.sheet) {
-            return Ok(guards.clone());
+            return Ok(ScalarGuards {
+                generation,
+                ranges: guards.clone(),
+            });
         }
         for cell in self.cells() {
             cell?;
@@ -158,15 +175,49 @@ impl Worksheet<'_> {
         if let Some(block) = &self.wb.census.block {
             return Err(block.to_error());
         }
-        let guards = ScalarGuards(Arc::new(GuardRanges {
+        let ranges = Arc::new(GuardRanges {
+            workbook: self.wb.scalar_guard_cache.workbook.clone(),
+            sheet: self.sheet,
+            census_blocked: self.wb.census.block.is_some(),
             merges: self.checked_merged_ranges()?,
             formulas: self.formula_result_ranges()?,
-        }));
+        });
         self.wb
             .scalar_guard_cache
             .sheets
-            .insert(self.sheet, guards.clone());
-        Ok(guards)
+            .insert(self.sheet, ranges.clone());
+        Ok(ScalarGuards { generation, ranges })
+    }
+
+    fn validate_scalar_guards(&self, guards: &ScalarGuards) -> Result<()> {
+        let blocked = self.wb.census.block.as_ref();
+        if let Some(block) = blocked {
+            return Err(block.to_error());
+        }
+        let snapshot = &guards.ranges;
+        if !Arc::ptr_eq(&snapshot.workbook, &self.wb.scalar_guard_cache.workbook)
+            || snapshot.sheet != self.sheet
+            || guards.generation != self.wb.pkg.generation()
+            || snapshot.census_blocked != blocked.is_some()
+        {
+            return Err(Error::invalid_argument(
+                None,
+                "scalar guard snapshot does not match the current worksheet state".into(),
+            ));
+        }
+        Ok(())
+    }
+
+    /// Checks whether a coordinate is guarded using a current snapshot.
+    #[doc(hidden)]
+    pub fn scalar_guard_contains(
+        &self,
+        guards: &ScalarGuards,
+        at: CellIndex,
+        allow_merge_anchor: bool,
+    ) -> Result<bool> {
+        self.validate_scalar_guards(guards)?;
+        Ok(guards.contains(at, allow_merge_anchor))
     }
 
     /// Classifies using an adapter's guard snapshot.
@@ -177,7 +228,7 @@ impl Worksheet<'_> {
         at: CellIndex,
         opts: &ScalarOptions,
     ) -> Result<Option<CellValue>> {
-        if guards.contains(at, opts.allow_merge_anchor) {
+        if self.scalar_guard_contains(guards, at, opts.allow_merge_anchor)? {
             return Ok(None);
         }
         let Some(cell) = self.cell(at.row, at.col)? else {
@@ -199,8 +250,9 @@ impl Worksheet<'_> {
         opts: &ScalarOptions,
         allow_ordinary_formula: bool,
     ) -> Result<bool> {
+        let guarded = self.scalar_guard_contains(guards, at, opts.allow_merge_anchor)?;
         if allow_ordinary_formula
-            && !guards.contains(at, opts.allow_merge_anchor)
+            && !guarded
             && self
                 .cell(at.row, at.col)?
                 .is_some_and(|cell| cell.ordinary_formula().is_some())
@@ -209,8 +261,69 @@ impl Worksheet<'_> {
         }
         Ok(matches!(
             self.read_guarded_scalar(guards, at, opts)?
-                .ok_or_else(|| Error::non_scalar(at))?,
+                .ok_or_else(|| Error::NonScalarCell {
+                    cell: at.to_string(),
+                    reason: "cell does not have an editable scalar representation",
+                })?,
             CellValue::Empty
         ))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::Workbook;
+
+    #[test]
+    fn in_place_writes_reuse_ranges_without_revalidating_old_snapshots() {
+        let mut wb = Workbook::new().unwrap();
+        let mut sheet = wb.worksheet().unwrap();
+        let at = CellIndex::parse("A1").unwrap();
+        let initial = sheet.scalar_guard_snapshot().unwrap();
+        sheet.cell_mut(0, 0).unwrap().set_number(1.0).unwrap();
+        sheet.cell_mut(0, 1).unwrap().set_formula("1+1").unwrap();
+        sheet
+            .cell_mut(0, 2)
+            .unwrap()
+            .set_num_format("mm-dd-yy")
+            .unwrap();
+        let current = sheet.scalar_guard_snapshot().unwrap();
+        assert!(Arc::ptr_eq(&initial.ranges, &current.ranges));
+        std::assert_matches!(
+            sheet.read_guarded_scalar(&initial, at, &ScalarOptions::default()),
+            Err(Error::InvalidArgument { .. })
+        );
+        assert_eq!(
+            sheet
+                .read_guarded_scalar(&current, at, &ScalarOptions::default())
+                .unwrap(),
+            Some(CellValue::Number(1.0))
+        );
+
+        let array = CellRange::parse("D1:D2").unwrap();
+        sheet
+            .cell_mut(0, 3)
+            .unwrap()
+            .set_array_formula("ROW(D1:D2)", array, false)
+            .unwrap();
+        let changed = sheet.scalar_guard_snapshot().unwrap();
+        assert!(!Arc::ptr_eq(&current.ranges, &changed.ranges));
+        assert!(
+            sheet
+                .scalar_guard_contains(&changed, array.last, false)
+                .unwrap()
+        );
+
+        sheet.merge("E1:F1").unwrap();
+        // Another safe write cannot carry the older cache across the merge.
+        sheet.cell_mut(0, 0).unwrap().set_number(2.0).unwrap();
+        let merged = sheet.scalar_guard_snapshot().unwrap();
+        assert!(!Arc::ptr_eq(&changed.ranges, &merged.ranges));
+        assert!(
+            sheet
+                .scalar_guard_contains(&merged, CellIndex::parse("F1").unwrap(), false)
+                .unwrap()
+        );
     }
 }

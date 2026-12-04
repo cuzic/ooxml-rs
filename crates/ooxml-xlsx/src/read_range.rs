@@ -59,6 +59,8 @@ pub struct RangeRead {
 }
 
 /// Value, formula and roles of one requested coordinate.
+///
+/// `PartialEq` and `Debug` also include the private scalar classification data.
 #[derive(Clone, Debug, Default, PartialEq)]
 #[non_exhaustive]
 pub struct RangeCell {
@@ -469,6 +471,10 @@ impl RangeRead {
     /// A blocked role scan returns its original error for every index. Cell
     /// contents are inspected only within this rectangle, whereas worksheet
     /// scalar reads validate cell coordinates across the whole sheet.
+    /// If any value in the rectangle cannot be projected, `read_range` returns
+    /// an error before classification. A single-cell scalar read may return
+    /// `Ok(None)` for such a cell, for example a formula with an invalid cache
+    /// or a cell with an invalid ISO date.
     /// An out-of-bounds index returns `InvalidArgument`.
     pub fn scalar(&self, index: usize, opts: &ScalarOptions) -> Result<Option<CellValue>> {
         if let Some(error) = &self.role_error {
