@@ -961,7 +961,11 @@ impl DimensionCarries {
         };
         let must = positions(&self.must);
         let may = positions(&self.may);
-        if must.is_empty() && may.is_empty() {
+        let parse = |raw: &RawSheet| {
+            raw.dim_ref.as_deref().and_then(|text| CellRange::parse(text).ok())
+        };
+        let base_ref = parse(base).filter(|_| !must.is_empty() || !may.is_empty());
+        let Some(base_ref) = base_ref else {
             if output.dim_tree != base.dim_tree {
                 return Err(format!(
                     "dimension: sheet {sheet}: no cell differs, yet {:?} is not the Base's {:?}",
@@ -969,13 +973,9 @@ impl DimensionCarries {
                 ));
             }
             return Ok(());
-        }
-        let parse = |raw: &RawSheet| {
-            raw.dim_ref.as_deref().and_then(|text| CellRange::parse(text).ok())
-                .ok_or_else(|| format!("dimension: sheet {sheet}: invalid ref {:?}", raw.dim_ref))
         };
-        let base_ref = parse(base)?;
-        let output_ref = parse(output)?;
+        let output_ref = parse(output)
+            .ok_or_else(|| format!("dimension: sheet {sheet}: invalid ref {:?}", output.dim_ref))?;
         let lower = must.into_iter().fold(base_ref, |range, at| range.union(at));
         let upper = may.into_iter().fold(lower, |range, at| range.union(at));
         if !output_ref.contains(lower.first) || !output_ref.contains(lower.last)

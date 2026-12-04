@@ -941,7 +941,7 @@ impl Pair {
         if Some(&live) != outs.journal.as_ref() {
             panic!("the live Journal's save differs from a fresh replay of the accepted ops\nops: {:#?}", self.applied);
         }
-        self.dimension_epoch_start = Some((live, Model::identity()));
+        self.dimension_epoch_start = Some((live, self.model.clone()));
         self.dimension_epoch_targets.clear();
         self.dimension_carries = DimensionCarries::default();
         outs

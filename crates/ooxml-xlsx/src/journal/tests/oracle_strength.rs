@@ -400,23 +400,42 @@ fn dimension_bounds_a_restored_cell_carried_across_a_chart_epoch() {
 }
 
 #[test]
-fn dimension_carry_follows_sheet_ids_after_chart_insertion() {
-    use crate::journal::op::SheetCall;
+fn dimension_carry_follows_an_unaffected_sheet_id_across_a_move() {
+    use super::fixed::rezip_replace;
+    use super::fixtures::{custom_styles, package};
+    use super::predicates::p_dimension;
+    use super::sheets::mv;
 
-    let source = oracle_workbook("A1:C5");
+    let source = package(
+        &[
+            ("Sheet1", "<sheetData/>".into()),
+            ("Sheet2", r#"<dimension ref="A1:C5"/><sheetData><row r="2"><c r="D2"><v>7</v></c></row></sheetData>"#.into()),
+            ("Sheet3", "<sheetData/>".into()),
+        ],
+        &[],
+        None,
+        &custom_styles(false),
+    );
+    let base = Doc::of(&source);
     let mut pair = Pair::new(&source);
-    pair.step(num("D2", 1.0)).unwrap();
-    let chart = crate::Chart::new(crate::ChartType::Column).series(crate::Series::values("Sheet1!$A$1:$A$3"));
-    pair.step(OpInput {
-        sheet: 0,
-        kind: OpKind::Sheet(SheetCall::AddChart { name: "Plot".into(), chart: Box::new(chart), position: 0 }),
-    }).unwrap();
-    pair.step(cell(1, "D2", CellCall::StringInline("il".into()))).unwrap();
+    pair.step(cell(1, "D2", CellCall::Number(1.0))).unwrap();
+    pair.step(mv(0, 2)).unwrap();
+    assert_eq!(pair.model.id_of((0, at("D2"))), (1, at("D2")));
+    pair.step(cell(0, "D2", CellCall::Number(7.0))).unwrap();
     let record = pair.journal_side_record(&pair.j);
-    let saved = pair.j.save().unwrap();
-    let output = Doc::of_model(&saved, &pair.model);
-    assert_eq!(output.dimension(1).as_deref(), Some("A1:D5"));
-    super::predicates::p_dimension(&Doc::of(&source), &output, &record).unwrap();
+    assert_eq!(record.loosened_sheets, [0, 2].into());
+    let saved = pair.finish().journal.unwrap();
+    let doc = |bytes: &[u8]| Doc::of_model(bytes, &pair.model);
+    assert_eq!(doc(&saved).dimension(0).as_deref(), Some("A1:D5"));
+    p_dimension(&base, &doc(&saved), &record).unwrap();
+
+    for changed in [r#"<dimension ref="A1:C5"/>"#, r#"<dimension ref="A1:E5"/>"#] {
+        let damaged = rezip_replace(
+            &saved, "xl/worksheets/sheet2.xml", r#"<dimension ref="A1:D5"/>"#, changed,
+        );
+        let error = p_dimension(&base, &doc(&damaged), &record).unwrap_err();
+        assert!(error.contains("sheet 1: A1:") && error.contains("outside carry bounds"), "{error}");
+    }
 }
 
 #[test]
