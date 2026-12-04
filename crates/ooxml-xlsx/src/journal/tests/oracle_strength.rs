@@ -86,21 +86,50 @@ fn the_prefix_comparison_at_the_step_sees_the_stale_cache_mutant() {
     assert!(e.downcast_ref::<String>().is_some_and(|m| m.contains("differs from the plain chart over save(prefix)")));
 }
 
-/// Open finding of J3e-a (seed 5f82b6dd in `proptest-regressions/.../oracle1.txt`): a chart
-/// sheet over formula cells, then a structural op that strips them. The sequential run
-/// refreshes the chart's points, the Journal's shadow keeps them, and only the chart part
-/// differs in P. `Pair::finish` tolerates exactly that (chart parts only) and this test
-/// pins the difference, so the tolerance can be removed when the product is fixed.
-#[test]
-fn a_structural_op_after_a_chart_sheet_differs_in_the_chart_part_only() {
+/// Seed 5f82b6dd (PR #336 M1): the Base value written back to `A1` (the sequential side strips
+/// `C1 = SUM(A:A)`'s cache, the Journal's net rule keeps it), a chart sheet over `C1:C3`, then
+/// `delete_cols(0, 1)` (the chart's range is now `B1:B3`). Neither side refreshes the points
+/// after the column delete; the Journal's extra point `idx 0 = 19` is owner decision 4's
+/// allowance and is the Base cache of the original `C1`. The harness maps the chart's range
+/// back through the structural ops, so the strict allowance applies: a changed value, an
+/// extra point or a changed `ptCount` is refused (the former "chart, then structural op"
+/// tolerance accepted any difference in the chart part).
+fn chart_then_column_delete() -> (Pair, Vec<u8>, Vec<u8>, String) {
     use super::fixtures::position_workbook_flat;
-    let mut p = Pair::new(&position_workbook_flat());
+    let base = position_workbook_flat();
+    let mut p = Pair::new(&base);
+    p.step(num("A1", 1.0)).unwrap();
     let chart = crate::Chart::new(crate::ChartType::Column).series(crate::Series::values("Sheet1!$C$1:$C$3"));
     let add = crate::journal::op::SheetCall::AddChart { name: "Plot".into(), chart: Box::new(chart), position: 2 };
     p.step(OpInput { sheet: 0, kind: OpKind::Sheet(add) }).unwrap();
     p.step_structural(StructOp { sheet: 0, axis: Axis::Col, insert: false, at: 0, count: 1 }).unwrap();
-    let keys = crate::journal::project::diff_keys(&project(&p.seq.to_bytes().unwrap()), &project(&p.j.shadow().to_bytes().unwrap()));
-    println!("{keys:?}");
-    assert!(keys.iter().all(|k| k.starts_with("xl/charts/chart")), "{keys:?}");
+    let (seq, journal) = (p.seq.to_bytes().unwrap(), p.j.shadow().to_bytes().unwrap());
+    (p, base, seq, String::from_utf8(Workbook::from_bytes(journal).unwrap().pkg.read_part("xl/charts/chart1.xml").unwrap().to_vec()).unwrap())
+}
+
+#[test]
+fn a_structural_op_after_a_chart_sheet_keeps_the_strict_chart_allowance() {
+    use super::sheets::chart_output_allowance;
+    let (mut p, base, seq, chart) = chart_then_column_delete();
+    let journal = p.j.shadow().to_bytes().unwrap();
+    // the difference exists: the Journal's point 0 (the Base cache of C1) is absent sequentially
+    assert!(chart.contains("<c:f>Sheet1!$B$1:$B$3</c:f>"), "{chart}");
+    assert!(chart.contains("<c:pt idx=\"0\"><c:v>19</c:v></c:pt>"), "{chart}");
+    assert_eq!(chart_output_allowance(&seq, &journal, &base, &p.model), Ok(1));
+    // a changed value, an invented point and a changed ptCount are refused
+    let broken = |from: &str, to: &str| super::fixed::rezip_replace(&journal, "xl/charts/chart1.xml", from, to);
+    for bad in [
+        broken("<c:pt idx=\"0\"><c:v>19</c:v></c:pt>", "<c:pt idx=\"0\"><c:v>20</c:v></c:pt>"),
+        broken("<c:ptCount val=\"3\"/>", "<c:ptCount val=\"4\"/>"),
+        broken("</c:numCache>", "<c:pt idx=\"3\"><c:v>9</c:v></c:pt></c:numCache>"),
+    ] {
+        assert!(chart_output_allowance(&seq, &bad, &base, &p.model).is_err());
+        // and `Pair::finish`'s comparison refuses them too: a "chart, then structural op"
+        // tolerance (any difference in the chart part) would pass this (PR #336 M1)
+        assert!(p_equal_allowing_chart_caches(&seq, &bad, &base, &p.model, true).is_err());
+    }
+    assert_eq!(p_equal_allowing_chart_caches(&seq, &journal, &base, &p.model, true), Ok(()));
+    // the lookup is by the Base cell: with the structural op ignored, B1 (= 1) is read and 19 is refused
+    assert!(chart_output_allowance(&seq, &journal, &base, &super::model::Model::identity()).is_err());
     p.finish();
 }

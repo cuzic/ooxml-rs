@@ -6,6 +6,7 @@
 
 use std::collections::HashMap;
 
+use super::model::{FRESH, Model};
 use super::fixtures::{custom_styles, oracle_workbook, package, plain};
 use super::*;
 use crate::journal::ids::{Axis, Epoch, HandleId, Run, SheetId, StepKind};
@@ -1120,25 +1121,44 @@ fn chart_cache_allowed(base: &dyn Fn(&str, usize) -> Option<String>, seq: &str, 
 type Lookup = Box<dyn Fn(&str, usize) -> Option<String>>;
 
 fn base_lookup(base: &[u8]) -> Lookup {
-    base_lookup_renamed(base, Vec::new())
+    let names = Workbook::from_bytes(base.to_vec()).unwrap().sheet_names().map(str::to_owned).collect::<Vec<_>>();
+    base_lookup_mapped(base, names, &Model::identity())
 }
 
-/// [`base_lookup`] where a sheet the case renamed is looked up by its Base name
-/// (`renamed`: current name to Base name; sheet indices are stable under the generated sheet ops).
-fn base_lookup_renamed(base: &[u8], renamed: Vec<(String, String)>) -> Lookup {
+/// The Base cache a chart point was built from, found through the case's sheet and
+/// structural ops (J3e-a, PR #336 M1). The chart's `c:f` is in the coordinates of the
+/// output: `names` are the output's sheet names by position and `model` maps a position to
+/// the Base line ids. The ends of the range are mapped back to the Base cells they were
+/// (`idx` counts from the Base start; a range end that is not a Base cell, or a range that
+/// no longer lies on one Base line, has no Base cache).
+fn base_lookup_mapped(base: &[u8], names: Vec<String>, model: &Model) -> Lookup {
+    let model = model.clone();
     let base_wb = std::cell::RefCell::new(Workbook::from_bytes(base.to_vec()).unwrap());
+    let base_names: Vec<String> = base_wb.borrow().sheet_names().map(str::to_owned).collect();
     let base_wb_lookup = move |f: &str, idx: usize| -> Option<String> {
         // `Sheet1!$C$1:$C$3`: one column or one row
         let (sheet, range) = f.split_once('!')?;
-        let sheet = renamed.iter().find(|(now, _)| now.eq_ignore_ascii_case(sheet.trim_matches('\''))).map_or(sheet, |(_, old)| old.as_str());
+        let sheet = sheet.trim_matches('\'');
+        let position = names.iter().position(|n| n.eq_ignore_ascii_case(sheet))?;
         let (a, b) = range.replace('$', "").split_once(':').map(|(a, b)| (a.to_owned(), b.to_owned()))?;
         let (a, b) = (at(&a), at(&b));
-        let (row, col, len) = if a.col == b.col { (a.row + idx as u32, a.col, b.row - a.row + 1) } else { (a.row, a.col + idx as u32, b.col - a.col + 1) };
+        let (sheet_id, start) = model.id_of((position, a));
+        let (sheet_end, end) = model.id_of((position, b));
+        if sheet_id != sheet_end || [start.row, start.col, end.row, end.col].iter().any(|&l| l >= FRESH) {
+            return None;
+        }
+        let (row, col, len) = if start.col == end.col && end.row >= start.row {
+            (start.row + idx as u32, start.col, end.row - start.row + 1)
+        } else if start.row == end.row && end.col >= start.col {
+            (start.row, start.col + idx as u32, end.col - start.col + 1)
+        } else {
+            return None;
+        };
         if idx as u32 >= len {
             return None;
         }
         let mut base_wb = base_wb.borrow_mut();
-        let i = base_wb.sheet_index(sheet).ok()?;
+        let i = base_wb.sheet_index(base_names.get(sheet_id)?).ok()?;
         match base_wb.worksheet_by_index(i).ok()?.cell(row, col).ok()??.value().ok()? {
             crate::worksheet::CellValue::Number(n) => Some(n.to_string()),
             _ => None,
@@ -1158,19 +1178,18 @@ fn chart_allowance(p: &Pair, base: &[u8]) -> Result<usize, String> {
         &p.seq.to_bytes().unwrap(),
         &p.j.shadow().to_bytes().unwrap(),
         base,
+        &p.model,
     )
 }
 
-pub(super) fn chart_output_allowance(seq: &[u8], journal: &[u8], base: &[u8]) -> Result<usize, String> {
+pub(super) fn chart_output_allowance(seq: &[u8], journal: &[u8], base: &[u8], model: &Model) -> Result<usize, String> {
     use crate::journal::project::{diff_keys, project};
     let keys = diff_keys(&project(seq), &project(journal));
     if !keys.iter().all(|k| k.starts_with("xl/charts/chart")) {
         return Err(format!("P differs outside the chart caches: {keys:?}"));
     }
-    let names = |b: &[u8]| Workbook::from_bytes(b.to_vec()).unwrap().sheet_names().map(str::to_owned).collect::<Vec<_>>();
-    let (now, old) = (names(journal), names(base));
-    let renamed = now.into_iter().zip(old).filter(|(a, b)| a != b).collect();
-    let lookup = base_lookup_renamed(base, renamed);
+    let names = Workbook::from_bytes(journal.to_vec()).unwrap().sheet_names().map(str::to_owned).collect::<Vec<_>>();
+    let lookup = base_lookup_mapped(base, names, model);
     for k in &keys {
         let read = |bytes: &[u8]| String::from_utf8(Workbook::from_bytes(bytes.to_vec()).unwrap().pkg.read_part(k).unwrap().to_vec()).unwrap();
         chart_cache_allowed(&lookup, &read(seq), &read(journal)).map_err(|e| format!("{k}: {e}"))?;
@@ -1408,9 +1427,10 @@ fn generated_chart_prefix(
         return Err("live chart differs from the plain chart over save(prefix)".into());
     }
     let allow_base_points = revert && insert_rows == 0;
+    let model = p.model.clone();
     let out = if allow_base_points {
         p.finish_with_projection(|seq, journal| {
-            let differences = chart_output_allowance(seq, journal, &base)?;
+            let differences = chart_output_allowance(seq, journal, &base, &model)?;
             if differences == 1 {
                 Ok(())
             } else {

@@ -198,6 +198,15 @@ pub enum Error {
         col: u32,
     },
 
+    /// A dense range read exceeds the requested cell limit.
+    #[error("range has {cells} cells, exceeding the limit of {limit}")]
+    RangeTooLarge {
+        /// Number of requested coordinates.
+        cells: u64,
+        /// Caller-selected maximum.
+        limit: u64,
+    },
+
     /// NaN and infinities cannot be stored as a cell number.
     #[error("{0} is not a finite number")]
     InvalidNumber(f64),
@@ -382,6 +391,15 @@ pub enum Error {
     /// leading or trailing `'`, or `History`.
     #[error("invalid sheet name {name:?}: {reason}")]
     InvalidSheetName {
+        /// The name.
+        name: String,
+        /// Which rule.
+        reason: &'static str,
+    },
+
+    /// A newly created defined name violates the lexical rules of ADR-0009 §9.
+    #[error("invalid defined name {name:?}: {reason}")]
+    InvalidName {
         /// The name.
         name: String,
         /// Which rule.
@@ -780,6 +798,7 @@ impl Error {
             Error::OutOfOrder(..) => "OutOfOrder",
             Error::InvalidReference(..) => "InvalidReference",
             Error::OutOfRange { .. } => "OutOfRange",
+            Error::RangeTooLarge { .. } => "RangeTooLarge",
             Error::InvalidNumber(..) => "InvalidNumber",
             Error::StringTooLong(..) => "StringTooLong",
             Error::InvalidValue { .. } => "InvalidValue",
@@ -803,6 +822,7 @@ impl Error {
             Error::MissingFunctionPrefix { .. } => "MissingFunctionPrefix",
             Error::DynamicArrayOperator { .. } => "DynamicArrayOperator",
             Error::InvalidSheetName { .. } => "InvalidSheetName",
+            Error::InvalidName { .. } => "InvalidName",
             Error::DuplicateSheetName(..) => "DuplicateSheetName",
             Error::LastVisibleSheet => "LastVisibleSheet",
             Error::SharedWorkbook => "SharedWorkbook",
@@ -899,6 +919,7 @@ impl Error {
             Error::OutOfOrder(..) => None,
             Error::InvalidReference(..) => None,
             Error::OutOfRange { .. } => None,
+            Error::RangeTooLarge { .. } => None,
             Error::InvalidNumber(..) => None,
             Error::StringTooLong(..) => None,
             Error::InvalidValue { cell, .. } => Some(cell.as_str()),
@@ -922,6 +943,7 @@ impl Error {
             Error::MissingFunctionPrefix { .. } => None,
             Error::DynamicArrayOperator { .. } => None,
             Error::InvalidSheetName { .. } => None,
+            Error::InvalidName { .. } => None,
             Error::DuplicateSheetName(..) => None,
             Error::LastVisibleSheet => None,
             Error::SharedWorkbook => None,
@@ -1022,6 +1044,7 @@ pub fn __error_samples() -> Vec<(Error, Option<&'static str>)> {
         (Error::OutOfOrder(String::from("x")), None),
         (Error::InvalidReference(String::from("x")), None),
         (Error::OutOfRange { row: 0, col: 0 }, None),
+        (Error::RangeTooLarge { cells: 2, limit: 1 }, None),
         (Error::InvalidNumber(0.0), None),
         (Error::StringTooLong(0), None),
         (Error::InvalidValue { cell: String::from("B2"), message: String::from("x") }, Some("B2")),
@@ -1046,6 +1069,7 @@ pub fn __error_samples() -> Vec<(Error, Option<&'static str>)> {
         (Error::MissingFunctionPrefix { name: String::from("x"), prefix: "x" }, None),
         (Error::DynamicArrayOperator { operator: 'x', file_form: "x" }, None),
         (Error::InvalidSheetName { name: String::from("x"), reason: "x" }, None),
+        (Error::InvalidName { name: String::from("x"), reason: "x" }, None),
         (Error::DuplicateSheetName(String::from("x")), None),
         (Error::LastVisibleSheet, None),
         (Error::SharedWorkbook, None),

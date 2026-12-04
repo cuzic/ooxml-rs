@@ -602,6 +602,86 @@ fn gregorian_date_pictures_accept_japanese_literals() {
 }
 
 #[test]
+fn bound_list_selection_updates_peer_labels_and_only_the_bound_leaf() {
+    let source_binding = bind(ITEM, "/a:root[1]/a:value", "xmlns:a='urn:values'");
+    let peer_binding = bind(ITEM, "/b:root/b:value[1]", "xmlns:b='urn:values'");
+    let separate_binding = bind(ITEM, "/b:root/b:value[2]", "xmlns:b='urn:values'");
+    let list = |kind, old, new| {
+        format!(
+            r#"<w:{kind} w:lastValue="old"><w:listItem w:value='old' w:displayText='{old}'/><w:listItem w:value='k&amp;2' w:displayText='{new}'/></w:{kind}>"#
+        )
+    };
+    let body = format!(
+        "{}{}",
+        para(&sdt(
+            &format!(
+                "{source_binding}{}",
+                list("dropDownList", "Source old", "Source label")
+            ),
+            &run("Source old"),
+        )),
+        para("<!-- preserve body --><w:r><w:t>Body untouched</w:t></w:r>"),
+    );
+    let header = format!(
+        "{}{}{}",
+        para(&sdt(
+            &format!(
+                "{peer_binding}{}",
+                list("comboBox", "Peer old", "Peer label")
+            ),
+            &run("Peer old"),
+        )),
+        para(&sdt(&format!("{peer_binding}<w:text/>"), &run("old"))),
+        para(&sdt(&format!("{separate_binding}<w:text/>"), &run("keep"))),
+    );
+    let input = with_store(&docx(&body, None, Some(&header)), STORE, OLD, false);
+    let mut doc = Document::from_bytes(input.clone()).unwrap();
+    let source = doc.content_controls().next().unwrap().location;
+    doc.select(source, "k&2").unwrap();
+    let output = doc.to_bytes().unwrap();
+    let mut original_parts = common::part_names(&input);
+    let mut saved_parts = common::part_names(&output);
+    original_parts.sort();
+    saved_parts.sort();
+    assert_eq!(saved_parts, original_parts);
+    for name in original_parts {
+        let expected = part(&input, &name);
+        let expected = match name.as_str() {
+            MAIN => String::from_utf8(expected)
+                .unwrap()
+                .replace(r#"w:lastValue="old""#, r#"w:lastValue="k&amp;2""#)
+                .replace(">Source old<", ">Source label<")
+                .into_bytes(),
+            "word/header1.xml" => String::from_utf8(expected)
+                .unwrap()
+                .replace(r#"w:lastValue="old""#, r#"w:lastValue="k&amp;2""#)
+                .replace(">Peer old<", ">Peer label<")
+                .replace(">old<", ">k&amp;2<")
+                .into_bytes(),
+            STORE => OLD.replacen(">old<", ">k&amp;2<", 1).into_bytes(),
+            _ => expected,
+        };
+        assert_eq!(part(&output, &name), expected, "{name}");
+    }
+    let reopened = Document::from_bytes(output).unwrap();
+    let displayed: Vec<_> = reopened
+        .stories()
+        .flat_map(|story| story.paragraphs())
+        .map(|paragraph| paragraph.text())
+        .collect();
+    assert_eq!(
+        displayed,
+        [
+            "Source label",
+            "Body untouched",
+            "Peer label",
+            "k&2",
+            "keep"
+        ]
+    );
+}
+
+#[test]
 fn list_selection_updates_existing_last_value() {
     for (list, value, display) in [
         ("dropDownList", "k1", "One"),

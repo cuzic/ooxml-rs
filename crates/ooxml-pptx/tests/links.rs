@@ -177,6 +177,50 @@ fn shape_click_action_preserves_bytes_outside_its_span() {
 }
 
 #[test]
+fn identical_shape_actions_preserve_absent_and_empty_relationship_ids() {
+    let fixture = cases::read_fixture(FIXTURE);
+    let link_owner = r#"<p:cNvPr id="2049" name="Rectangle 2"/>"#;
+    for (target, token) in [
+        (LinkTarget::NoAction, "noaction"),
+        (LinkTarget::Jump(ShowJump::Next), "hlinkshowjump?jump=nextslide"),
+    ] {
+        let spec = LinkSpec::new(target);
+        for id in ["", r#" r:id="""#] {
+            let mut p = patch(
+                fixture.clone(),
+                PART,
+                link_owner,
+                &format!(
+                    r#"<p:cNvPr id="2049" name="Rectangle 2"><a:hlinkClick{id} action="ppaction://{token}" history="0"/></p:cNvPr>"#
+                ),
+            );
+            let before = p.to_bytes().unwrap();
+            action(&mut p, LinkEvent::Click, Some(&spec)).unwrap();
+            assert!(xml(&p, PART).contains(r#"history="0""#), "{token} lost its history setting");
+            assert!(p.to_bytes().unwrap() == before, "reapplying {token} with {id:?} changed the package");
+        }
+    }
+}
+
+#[test]
+fn reapplying_an_action_with_a_nonempty_relationship_id_rewrites_it() {
+    for id in ["rId1", " "] {
+        let mut p = patch(
+            cases::read_fixture(FIXTURE),
+            PART,
+            r#"<p:cNvPr id="2049" name="Rectangle 2"/>"#,
+            &format!(
+                r#"<p:cNvPr id="2049" name="Rectangle 2"><a:hlinkClick r:id="{id}" action="ppaction://noaction"/></p:cNvPr>"#
+            ),
+        );
+        let rels = xml(&p, "ppt/slides/_rels/slide1.xml.rels");
+        action(&mut p, LinkEvent::Click, Some(&LinkSpec::new(LinkTarget::NoAction))).unwrap();
+        assert!(xml(&p, PART).contains(r#"<a:hlinkClick r:id="" action="ppaction://noaction"/>"#));
+        assert_eq!(xml(&p, "ppt/slides/_rels/slide1.xml.rels"), rels);
+    }
+}
+
+#[test]
 fn sound_link_can_be_reapplied_but_cannot_be_replaced_or_cleared() {
     let mut p = open();
     let old = url("https://example.org/old");

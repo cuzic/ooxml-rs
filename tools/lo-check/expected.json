@@ -352,6 +352,11 @@
       ["ppt/theme/theme1.xml", "./a:themeElements/a:fontScheme/a:majorFont/a:latin[@typeface='Georgia']", 1]
     ]
   },
+  "pptx/add-text-box.pptx": {
+    "text": ["New box: <first> & second", "Second paragraph"],
+    "pages": 2,
+    "resaved_text": ["New box: <first> & second", "Second paragraph"]
+  },
   "pptx/advance-direct.pptx": {"text": []},
   "pptx/advance-wrapped-playback.pptx": {"text": []},
   "pptx/advance-wrapped.pptx": {"text": []},

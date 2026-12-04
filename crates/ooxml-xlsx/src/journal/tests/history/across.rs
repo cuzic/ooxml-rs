@@ -220,9 +220,9 @@ fn run(p: &APlan, with_noise: bool, strict: bool, f_ok: &[bool], m: Option<SaveM
     if with_noise && model_ok {
         // the record of L, as `Pair::journal_side_record` builds it from a Journal alone: the
         // strips are the log's own records
-        let mut rec = journal_record(&j);
+        let mut rec = super::super::journal_record_in(&j, &model);
         rec.structural_ops = struct_ok;
-        let (chain, full, strips) = log_calc_flags(&j);
+        let (chain, full, strips) = log_calc_flags(&j, &model);
         rec.structural_calc_chain = chain;
         rec.structural_full_calc = full;
         rec.structural_strips = strips.into_iter().collect();
@@ -232,7 +232,7 @@ fn run(p: &APlan, with_noise: bool, strict: bool, f_ok: &[bool], m: Option<SaveM
             .iter()
             .filter(|(_, c)| c.content_seq.is_some())
             .filter(|(k, _)| j.cell_index(k).is_some())
-            .map(|(k, _)| log_test_id(&j, k.sheet, k.row, k.col))
+            .map(|(k, _)| log_test_id(&j, &model, k.sheet, k.row, k.col))
             .collect();
         out.rec = Some((rec, model));
     }

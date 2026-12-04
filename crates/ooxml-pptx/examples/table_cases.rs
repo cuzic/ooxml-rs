@@ -7,6 +7,7 @@
 use std::path::Path;
 
 use ooxml_pptx::{Edge, Line, Presentation, ShapeKind, TableColor};
+use ooxml_schema::dml::{TextHorizontalOverflowValues, TextVerticalValues};
 use serde_json::{Value, json};
 
 const FIX: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../../reference/fixtures/pptx");
@@ -76,6 +77,22 @@ fn main() {
             }
         }
     }
+    let input = "poi/table_test2.pptx";
+    let output = format!("{:04}.pptx", cases.len());
+    let mut deck = Presentation::open(format!("{FIX}/{input}")).unwrap();
+    let mut slide = deck.slide_mut(0).unwrap();
+    let part = slide.info().part_name.clone();
+    let mut shape = slide.shape_mut_by_id(4).unwrap();
+    let mut table = shape.table_mut().unwrap();
+    table.set_anchor_center(4, 0, Some(true)).unwrap();
+    table.set_vertical(4, 0, Some(TextVerticalValues::Vertical270)).unwrap();
+    table.set_horizontal_overflow(4, 0, Some(TextHorizontalOverflowValues::Overflow)).unwrap();
+    deck.save(Path::new(&dir).join(&output)).unwrap();
+    cases.push(json!({
+        "input": input, "output": output, "slide": 0, "shape_id": 4,
+        "op": "cell_text_layout", "args": {"part": part, "r": 4, "c": 0},
+    }));
+
     std::fs::write(Path::new(&dir).join("cases.json"), serde_json::to_string_pretty(&cases).unwrap()).unwrap();
     println!("{} cases", cases.len());
 }

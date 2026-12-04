@@ -966,9 +966,9 @@ moved revision 7's §4.2 `start`, §4.4, §7, §7.1, §7.2 and the Commit-time p
   of an appended sheet (all three modes) and `rename_sheet` of any sheet; sheet ops
   record their `StructuralCalc` on the sequential side, are compared by id like the
   row/column ops, and run in the probe. `Doc` compares formula text with sheet names put
-  back (a rename rewrites text, not content). `move_sheet` and `delete_sheet` of a Base sheet
-  are not drawn: the harness's cell ids carry the sheet *index*, so they need a sheet-id map
-  in the test model (J2c's fixed cases cover them). PR #257 round 2 m1: oracle 4's
+  back (a rename rewrites text, not content). The dedicated #329 generator draws
+  `move_sheet` with a Base sheet-id map. Base sheet deletion stays with J2c's fixed
+  cases. PR #257 round 2 m1: oracle 4's
   `SHEET_RELS_MAY_APPEAR` is now one row per relationship `Type` of the family
   (`rels_may_appear`), with a negative test (an unrelated hyperlink relationship under an
   image op fails; the old row passes it). (c) *Ledger* (`tests/ledger.rs`, `ledger_j2.rs`).
@@ -1016,8 +1016,15 @@ moved revision 7's §4.2 `start`, §4.4, §7, §7.1, §7.2 and the Commit-time p
   `#[ignore]`d; the generator still leaves chart sheets out (`CHART_SHEETS`, J3e); the J1 differences
   (J1e-3; variant 4's group-storage refusals). (e) *Deferred to J3 and J4:* `truncate`
   and `truncate_fast` across an epoch (J3), the echo records' rest of §10.1, the id-addressing
-  handles (`StaleHandle` callers, raw barrier coordinates by id; J4), sheet-id maps in oracle 1's
-  model (for `move_sheet` and Base sheet deletion), oracle 4 across structural ops.
+  handles (`StaleHandle` callers, raw barrier coordinates by id; J4), Oracle 1 coverage
+  of Base sheet deletion, and oracle 4 across structural ops. Move uses the sheet-id map
+  described in the #329 note below.
+- **J2e generated Move coverage (#329).** A dedicated Oracle 1 generator
+  maps reordered worksheets to Base sheet IDs while keeping line IDs with
+  their sheet. It checks the sequential workbook, Journal shadow and saved
+  replay, including cache predicates and moves mixed with keyed and axis
+  edits. The default is 64 cases. Increase `OOXML_ORACLE1_MOVE_CASES` for a
+  longer run.
 - **J2e chart-sheet cache validation (PR #278; closes the J2e chart-sheet blocker).** Under the R3
   rules, a chart sheet reads cells as of its operation's input prefix. One
   strip plan is shared by all series, categories and name reads. An invalid
@@ -1075,6 +1082,18 @@ moved revision 7's §4.2 `start`, §4.4, §7, §7.1, §7.2 and the Commit-time p
   `noise_overlapping_a_chart_source_is_net_zero_in_both_outputs` (noise on a
   precedent and on a source cell, before and after the chart, written back to its
   Base content: F and L are equal in P).
+- **J3e-a: stronger oracles (PR #336).** Oracle 13 compares every parsed part's dirty
+  state, the whole census, dependency graph, shared-string reverse lookup, Base counts,
+  `removed_sheet_ids` and the sheet-id vectors; oracle 1 draws chart sheets (with
+  structural ops) and applies owner decisions 4 and 9 through one allowance. The chart
+  allowance looks the Base cache up through the case's structural and sheet ops, so it
+  stays exact after a row or column op (round 1 M1: after a chart sheet, neither side
+  refreshes the chart's points on a structural op, and the Journal's extra point is the
+  Base cache of the original cell). **Known difference (issue #430):** `add_table` over an
+  array result cell whose cache an earlier op strips is refused by the sequential API
+  with `ArrayResultCell` and by the Journal with `TableRange("cell not empty")` (R3
+  defers the strip). Both refuse and change nothing; the harness tolerates exactly this
+  pair (`known_table_refusal_difference`) until the issue is fixed.
 - **J1 acceptance (J1g).** (a) *Runs* (release, `OOXML_J1_CASES=20000`,
   `#[ignore]`d, by hand): oracle 11 (history independence, all four variants,
   with oracle 4 and part-writing barrier ops in F) 20,000 cases in 155 s;

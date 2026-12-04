@@ -18,6 +18,8 @@ use crate::{CfOperator, Link, LinkOptions, Rule, RuleKind, Validation};
 use crate::workbook::ApplyStep;
 use crate::journal::project::{self, BaseCell, Val as PVal};
 
+mod moves;
+
 #[derive(Clone, Copy, Debug)]
 enum Fx {
     Oracle(&'static str),
@@ -127,9 +129,8 @@ enum GenOp {
     /// A row or column insert or delete (J2h; drawn only under
     /// `STRUCTURAL_OPS`).
     Structural(SGen),
-    /// A sheet op (J2e): add or delete (an appended sheet only) or rename. Move
-    /// and the deletion of a Base sheet shift the sheets' indices, which the
-    /// harness's cell ids carry, so those stay with J2c's fixed cases.
+    /// A sheet op (J2e): add, delete an appended sheet, or rename. The
+    /// dedicated Move generator tracks Base sheet identity without additions.
     SheetOp(SheetG),
 }
 

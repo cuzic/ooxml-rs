@@ -245,6 +245,32 @@ fn save_to_the_same_path_is_safe() {
 }
 
 #[test]
+fn save_to_the_same_path_replaces_destination() {
+    let dir = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join(format!("atomic-save-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir(&dir).unwrap();
+    let path = dir.join("book.xlsx");
+    let alias = dir.join("original.xlsx");
+    let original = std::fs::read(FIXTURE).unwrap();
+    std::fs::write(&path, &original).unwrap();
+    std::fs::hard_link(&path, &alias)
+        .unwrap_or_else(|err| panic!("cannot hard-link {} to {}: {err}", path.display(), alias.display()));
+
+    let mut pkg = Package::open(&path).unwrap();
+    pkg.xml_part_mut(SHEET1).unwrap().lens_mut::<Worksheet>().unwrap().set_attr(QName::new("", "probe"), "2").unwrap();
+    pkg.save(&path).unwrap();
+
+    // A rename leaves the alias on the original file. A write in place would change both names.
+    assert!(std::fs::read(&alias).unwrap() == original, "hard link to original was overwritten");
+    let mut saved = Package::open(&path).unwrap();
+    assert_eq!(saved.xml_part(SHEET1).unwrap().root().attr(QName::new("", "probe")), Some("2"));
+    let mut names: Vec<_> = std::fs::read_dir(&dir).unwrap().map(|entry| entry.unwrap().file_name()).collect();
+    names.sort_unstable();
+    assert_eq!(names, ["book.xlsx", "original.xlsx"]);
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+#[test]
 fn opc_registries() {
     let pkg = Package::open(FIXTURE).unwrap();
     assert_eq!(pkg.main_document_part().as_deref(), Some("xl/workbook.xml"));
@@ -1169,4 +1195,37 @@ fn nested_relationships_keep_the_opc_depth_floor() {
     original.sort_unstable_by(|a, b| a.0.cmp(&b.0));
     saved.sort_unstable_by(|a, b| a.0.cmp(&b.0));
     assert_eq!(saved, original);
+}
+
+#[test]
+fn main_document_part_resolves_an_equivalent_stored_entry() {
+    const MAIN: &str = "xl/workbook.xml";
+
+    for (target, extra, expected) in [
+        (MAIN, "", Some(MAIN)),
+        ("XL/WORKBOOK.XML", "", Some(MAIN)),
+        ("xl/%77orkbook.xml", "", Some(MAIN)),
+        ("xl/%2577orkbook.xml", "", Some("xl/%2577orkbook.xml")),
+        ("xl/absent.xml", "", Some("xl/absent.xml")),
+        ("XL/WORKBOOK.XML", r#" TargetMode="External""#, None),
+    ] {
+        let rels = PKG_RELS.replacen(
+            r#"Target="xl/workbook.xml""#,
+            &format!(r#"Target="{target}"{extra}"#),
+            1,
+        );
+        let input = zip_of(&[
+            ("[Content_Types].xml", CT_MIN),
+            ("_rels/.rels", &rels),
+            (MAIN, "<w/>"),
+        ]);
+        let pkg = Package::from_bytes(input).unwrap();
+        let baseline = pkg.to_bytes().unwrap();
+
+        assert_eq!(pkg.main_document_part().as_deref(), expected, "{target}{extra}");
+        assert_eq!(pkg.package_relationships().by_id("rId1").unwrap().target, target);
+        assert_eq!(pkg.contains(target), target == MAIN);
+        assert_eq!(pkg.read_part("_rels/.rels").unwrap(), rels.as_bytes());
+        assert!(pkg.to_bytes().unwrap() == baseline, "{target}{extra}: saved bytes changed");
+    }
 }

@@ -484,6 +484,15 @@ impl Doc {
         self.caches().remove(&c)
     }
 
+    fn stable_sheet(&self, position: usize) -> usize {
+        self.model.as_ref().map_or(position, |m| m.sheet_id(position))
+    }
+
+    fn sheet_position(&self, id: usize) -> usize {
+        self.model.as_ref().map_or(id, |m| m.sheet_position(id))
+    }
+
+    /// Dimension of a sheet by its current position.
     pub(crate) fn dimension(&self, sheet: usize) -> Option<String> {
         self.sheets.get(&sheet).and_then(|s| s.dim_ref.clone())
     }
@@ -571,16 +580,22 @@ impl Doc {
     }
 
     /// A formula of this output with the sheet names it holds put back to `other`'s
-    /// (a rename rewrites the text of every reference to the sheet; sheet indices
-    /// are stable under the sheet ops the generator draws).
+    /// (a rename rewrites the text of every reference to the same Base sheet).
     pub(super) fn unrenamed(&self, f: Option<&str>, other: &Doc) -> Option<String> {
         let quote = |n: &str| -> String {
             if n.chars().all(|c| c.is_alphanumeric() || c == '_') { n.to_owned() } else { format!("'{}'", n.replace('\'', "''")) }
         };
         // by token: a name is replaced where a sheet prefix starts (not inside a
         // longer name such as `xName!`, not inside a string literal)
-        let pairs: Vec<(String, String)> =
-            self.names.iter().zip(&other.names).filter(|(m, t)| m != t).map(|(m, t)| (format!("{}!", quote(m)), format!("{}!", quote(t)))).collect();
+        let mut pairs: Vec<(String, String)> = Vec::new();
+        for (position, mine) in self.names.iter().enumerate() {
+            let stable = self.stable_sheet(position);
+            if let Some(theirs) = other.names.get(other.sheet_position(stable))
+                && mine != theirs
+            {
+                pairs.push((format!("{}!", quote(mine)), format!("{}!", quote(theirs))));
+            }
+        }
         let text = f?;
         let mut out = String::with_capacity(text.len());
         let (mut in_string, mut prev) = (false, None::<char>);
@@ -882,8 +897,9 @@ pub(crate) fn p_dimension(base: &Doc, out: &Doc, rec: &SideRecord) -> Res {
         let (a, b) = (CellIndex::parse(a).ok()?, CellIndex::parse(b).ok()?);
         Some((a.row..=b.row).contains(&at.row) && (a.col..=b.col).contains(&at.col))
     };
-    for (i, sh) in &out.sheets {
-        let Some(bs) = base.sheets.get(i) else {
+    for (&position, sh) in &out.sheets {
+        let i = out.stable_sheet(position);
+        let Some(bs) = base.sheets.get(&base.sheet_position(i)) else {
             continue;
         };
         if sh.dim_tree.is_some() != bs.dim_tree.is_some() {
@@ -902,7 +918,7 @@ pub(crate) fn p_dimension(base: &Doc, out: &Doc, rec: &SideRecord) -> Res {
             .targets
             .iter()
             .filter(|&&(s, at)| {
-                s == *i
+                s == i
                     && (!base.content.contains_key(&(s, at))
                         || cell_differs(base, out, (s, at))
                         // formula text too, unless a structural op ran: it
@@ -916,14 +932,14 @@ pub(crate) fn p_dimension(base: &Doc, out: &Doc, rec: &SideRecord) -> Res {
             Who::Sequential => rec
                 .targets
                 .iter()
-                .filter(|(s, _)| s == i)
+                .filter(|(s, _)| *s == i)
                 .map(|(_, at)| *at)
                 .collect(),
             // every surviving cell the log targeted that differs from the Base's
             Who::Journal => differing.clone(),
         };
         for at in must {
-            let pos = out.pos((*i, at)).filter(|p| sh.cells.contains_key(&p.1));
+            let pos = out.pos((i, at)).filter(|p| sh.cells.contains_key(&p.1));
             if let Some((_, pat)) = pos
                 && covers(sh, pat) == Some(false)
             {
@@ -936,15 +952,18 @@ pub(crate) fn p_dimension(base: &Doc, out: &Doc, rec: &SideRecord) -> Res {
         if rec.side == Who::Journal {
             // the changed set must contain what differs (it feeds C5)
             for at in &differing {
-                if out.raw((*i, *at)).is_some() && !rec.changed.contains(&(*i, *at)) {
+                if out.raw((i, *at)).is_some() && !rec.changed.contains(&(i, *at)) {
                     return Err(format!(
                         "dimension: sheet {i}: {at} differs from the Base but is not in the changed set"
                     ));
                 }
             }
-            // J3e-a open finding: with a sheet op anywhere in the case, a table on another sheet
-            // makes `differing` empty here (seed d33b92a1 in the regression file); the
-            // clause stays loosened for the whole case until that is understood
+            // KNOWN HARNESS GAP (PR #336 m2, follow-up; seed d33b92a1): with a sheet op in the case,
+            // the cells a barrier op (add_table) wrote are gone from the Journal's `tracked` (the
+            // sheet op's epoch boundary empties it), so `differing` is empty although the
+            // dimension grew. The clause stays loosened for the whole case until the harness
+            // records barrier targets itself (a union with the sequential targets breaks the
+            // changed-set check above).
             if !(rec.structural_ops || !rec.loosened_sheets.is_empty()) && differing.is_empty() && sh.dim_tree != bs.dim_tree {
                 return Err(format!(
                     "dimension: sheet {i}: no cell differs, yet {:?} is not the Base's {:?}",
@@ -1049,10 +1068,10 @@ pub(crate) fn p_cache(base: &Doc, out: &Doc, rec: &SideRecord) -> Res {
         for (wb, doc) in [(&mut bwb, base), (&mut owb, out)] {
             // the cell's position in this workbook; a cell with none (a dead
             // or not-yet-existing id) has no dependents here
-            let Some((_, ypos)) = doc.pos(*y) else {
+            let Some((sheet_pos, ypos)) = doc.pos(*y) else {
                 continue;
             };
-            let Some(name) = doc.sheets.get(&y.0).map(|s| s.name.clone()) else {
+            let Some(name) = doc.sheets.get(&sheet_pos).map(|s| s.name.clone()) else {
                 continue;
             };
             let deps = match wb.dependents(&name, ypos) {

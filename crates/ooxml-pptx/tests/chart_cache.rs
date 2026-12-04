@@ -1,6 +1,6 @@
 use ooxml_core::Package;
 use ooxml_pptx::{BarChart, ChartCache, ChartSetting, ChartSource, Presentation};
-use ooxml_schema::dml::BarDirectionValues;
+use ooxml_schema::dml::{BarDirectionValues, BarGroupingValues};
 
 const SLIDE: &str = "ppt/slides/slide1.xml";
 const RELS: &str = "ppt/slides/_rels/slide1.xml.rels";
@@ -69,6 +69,10 @@ fn reads_saved_poi_series_without_following_the_workbook() {
         group.direction,
         ChartSetting::Known(BarDirectionValues::Bar)
     );
+    assert_eq!(
+        group.grouping,
+        Some(ChartSetting::Known(BarGroupingValues::Clustered))
+    );
     let [series] = &group.series[..] else {
         panic!("one series")
     };
@@ -110,6 +114,63 @@ fn reads_saved_poi_series_without_following_the_workbook() {
     // A missing embedded workbook does not affect the read of chart data.
     let no_external_data = changed(CHART, |s| s.replace("rId1", "missingWorkbook"));
     assert_eq!(read(no_external_data, 2).unwrap(), chart);
+}
+
+#[test]
+fn chart_cache_ignores_chart_group_and_cache_extensions() {
+    let expected = read(fixture(), 2).unwrap();
+    // The first extension occurs in LibreOffice's tdf114821.pptx fixture.
+    // The second has series-like content in an unrelated extension namespace.
+    let extension = r#"<c:extLst>
+      <c:ext uri="{56B9EC1D-385E-4148-901F-78D8002777C0}">
+        <c16r3:dataDisplayOptions16 xmlns:c16r3="http://schemas.microsoft.com/office/drawing/2017/03/chart">
+          <c16r3:dispNaAsBlank val="1"/>
+        </c16r3:dataDisplayOptions16>
+      </c:ext>
+      <c:ext uri="urn:example:chart-extension">
+        <x:shadowSeries xmlns:x="urn:example:chart-extension">
+          <c:ser><c:idx val="99"/><c:order val="88"/>
+            <c:val><c:numLit><c:pt idx="0"><c:v>123</c:v></c:pt></c:numLit></c:val>
+          </c:ser>
+        </x:shadowSeries>
+      </c:ext>
+    </c:extLst>"#;
+
+    for parent in ["chart", "barChart", "numCache"] {
+        let input = changed(CHART, |xml| {
+            let closing = format!("</c:{parent}>");
+            assert_eq!(xml.matches(&closing).count(), 1, "{parent}");
+            xml.replacen(&closing, &format!("{extension}{closing}"), 1)
+        });
+        assert_eq!(read(input, 2).expect(parent), expected, "{parent}");
+    }
+}
+
+#[test]
+fn reads_bar_grouping_defaults_and_stored_values() {
+    use BarGroupingValues::{Clustered, PercentStacked, Stacked, Standard};
+    use ChartSetting::{Known, Unknown};
+
+    for (element, expected) in [
+        ("", None),
+        ("<c:grouping/>", Some(Known(Clustered))),
+        (r#"<c:grouping val="standard"/>"#, Some(Known(Standard))),
+        (r#"<c:grouping val="stacked"/>"#, Some(Known(Stacked))),
+        (
+            r#"<c:grouping val="percentStacked"/>"#,
+            Some(Known(PercentStacked)),
+        ),
+        (
+            r#"<c:grouping val="futureGrouping"/>"#,
+            Some(Unknown("futureGrouping".into())),
+        ),
+    ] {
+        let chart = read(raw_chart(&bars(element)), 2).unwrap();
+        let [group] = chart.groups.as_slice() else {
+            panic!("expected one group for {element:?}");
+        };
+        assert_eq!(group.grouping, expected, "{element:?}");
+    }
 }
 
 #[test]
@@ -549,4 +610,27 @@ fn pinned_chart_cache() {
         "{} distinct files, standard chart reads: {outcomes:?}",
         seen.len()
     );
+}
+
+#[test]
+fn rejects_foreign_children_of_the_slide_chart_carrier() {
+    for injected in [
+        format!(
+            r#"<mc:AlternateContent xmlns:mc="{MC}" xmlns:feature="urn:future"><mc:Choice Requires="feature"/><mc:Fallback/></mc:AlternateContent>"#
+        ),
+        r#"<x:foreign xmlns:x="urn:future"/>"#.to_owned(),
+    ] {
+        for (id, kind) in [
+            (r#"r:id="rId2""#, "UnsupportedContent"),
+            (r#"r:id="""#, "NotAChart"),
+            ("", "NotAChart"),
+        ] {
+            let input = changed(SLIDE, |slide| {
+                let carrier_end = r#"r:id="rId2" />"#;
+                assert_eq!(slide.matches(carrier_end).count(), 1);
+                slide.replace(carrier_end, &format!("{id}>{injected}</c:chart>"))
+            });
+            reject(input, 2, kind);
+        }
+    }
 }

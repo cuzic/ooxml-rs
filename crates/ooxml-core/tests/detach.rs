@@ -7,7 +7,7 @@
 use std::assert_matches;
 
 use ooxml_core::{
-    ChildOf, Content, DetachRefusal, Detachable, ElementSpec, Error, Lens, QName, SameType, Slot, Wildcard, XmlDocument,
+    ChildOf, Content, DetachRefusal, Detachable, ElementSpec, Error, Lens, ParseOptions, QName, SameType, Slot, Wildcard, XmlDocument,
 };
 
 const NS: &str = "urn:t";
@@ -463,4 +463,36 @@ fn check_insert_under_saturates_and_names_the_parent() {
     let copy = first_rpr(&d).detach_as::<RPr>(&[q("link")]).unwrap();
     assert_matches!(copy.check_insert_under(&d, &[0], usize::MAX), Err(Error::TooDeep { .. }), "no overflow");
     assert_matches!(copy.check_insert_under(&d, &[9], 0), Err(Error::WrongElement { expected, .. }) if expected.local == "(parent element at parent_path)");
+}
+
+#[test]
+fn deferred_detach_rebinds_nested_prefixes() {
+    const DEFER: &[QName] = &[q("rPr"), q("fill")];
+    // The explicit xml:space skips detach_as's text scan, so the copy itself
+    // must expand the deferred nodes.
+    let src = concat!(
+        r#"<x:p xmlns:x="urn:t" xmlns:y="urn:y"><x:r><x:rPr xml:space="default">"#,
+        r#"<x:fill><!--keep--><y:c y:k="v">text</y:c></x:fill></x:rPr><x:t>a</x:t></x:r></x:p>"#,
+    );
+    let opts = ParseOptions::default().with_defer(DEFER);
+    // Inspect a separate parse so the copy below starts with unexpanded nodes.
+    let probe = XmlDocument::parse_with(src.as_bytes(), &opts).unwrap();
+    let probe_rpr = first_rpr(&probe);
+    assert!(probe_rpr.raw().is_deferred());
+    let fill = probe_rpr.raw().elements().next().unwrap();
+    assert!(fill.is(q("fill")) && fill.is_deferred());
+
+    let deferred = XmlDocument::parse_with(src.as_bytes(), &opts).unwrap();
+    assert!(first_rpr(&deferred).raw().is_deferred());
+    let eager = doc(src);
+    let dst = r#"<p xmlns="urn:t" xmlns:q="urn:y"><r><t>b</t></r></p>"#;
+    let inserted = r#"<rPr xml:space="default"><fill><!--keep--><q:c q:k="v">text</q:c></fill></rPr>"#;
+    for source in [&deferred, &eager] {
+        let copy = first_rpr(source).detach_as::<RPr>(&[]).unwrap();
+        let mut target = doc(dst);
+        target.lens_mut::<P>().unwrap().nth_child_mut::<R>(0).unwrap().insert_detached(&copy).unwrap();
+        let at = pure_insertion(dst, &target.serialize(), inserted);
+        assert_eq!(at, dst.find("<t>b</t>").unwrap());
+        assert_eq!(source.serialize(), src);
+    }
 }

@@ -87,6 +87,7 @@ SDK attribute entries 8510, joined to an XSD default 1511, dropped as DefaultMis
   [pml] Write a:CT_NonVisualDrawingProps/p:cNvPr -> NonVisualDrawingProperties (3 slots, 5 attrs)
   [wml] Write a:CT_NonVisualDrawingProps/pic:cNvPr -> NonVisualDrawingProperties (3 slots, 5 attrs)
   [wml] Write a:CT_NonVisualDrawingProps/wp:docPr -> DocProperties (3 slots, 5 attrs)
+  [pml] Write a:CT_NonVisualDrawingShapeProps/p:cNvSpPr -> NonVisualShapeDrawingProperties (2 slots, 1 attrs)
   [wml] Write a:CT_NonVisualGraphicFrameProperties/wp:cNvGraphicFramePr -> NonVisualGraphicFrameDrawingProperties (2 slots, 0 attrs)
   [dml] Read a:CT_NonVisualGraphicFrameProperties/xdr:cNvGraphicFramePr -> NonVisualGraphicFrameDrawingProperties (2 slots, 0 attrs)
   [wml] Write a:CT_NonVisualPictureProperties/pic:cNvPicPr -> NonVisualPictureDrawingProperties (2 slots, 1 attrs)

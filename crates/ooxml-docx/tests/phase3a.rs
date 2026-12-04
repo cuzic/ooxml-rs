@@ -776,6 +776,62 @@ fn computed_theme_fonts_and_colors_have_provenance() {
 }
 
 #[test]
+fn named_table_look_flags_replace_the_whole_legacy_mask() {
+    let styles = format!(
+        r#"<w:styles xmlns:w="{W_NS}">
+        <w:style w:type="table" w:styleId="T">
+          <w:tblPr><w:tblStyleRowBandSize w:val="1"/></w:tblPr>
+          <w:tblStylePr w:type="firstRow"><w:rPr><w:color w:val="620080"/></w:rPr></w:tblStylePr>
+          <w:tblStylePr w:type="band1Horz"><w:rPr><w:color w:val="112233"/></w:rPr></w:tblStylePr>
+          <w:tblStylePr w:type="band2Horz"><w:rPr><w:color w:val="445566"/></w:rPr></w:tblStylePr>
+        </w:style></w:styles>"#
+    );
+    let band_colors = [Some("112233"), Some("445566")];
+    for (look, expected) in [
+        (r#"w:val="0220""#, [Some("620080"), None]),
+        (r#"w:val="0220" w:firstColumn="0""#, band_colors),
+        (r#"w:val="0220" w:lastColumn="0""#, band_colors),
+        (r#"w:val="0220" w:firstRow="0""#, band_colors),
+        (r#"w:val="0220" w:lastRow="0""#, band_colors),
+        (r#"w:val="0220" w:noHBand="0""#, band_colors),
+        (r#"w:val="0220" w:noVBand="0""#, band_colors),
+        (r#"w:val="0220" w:firstColumn="invalid""#, band_colors),
+        (
+            r#"w:val="0220" w:firstRow="1""#,
+            [Some("620080"), Some("112233")],
+        ),
+        (r#"w:val="0020" w:noHBand="1""#, [None, None]),
+        (
+            r#"w:val="0220" xmlns:x="urn:foreign" x:firstColumn="0" firstColumn="0""#,
+            [Some("620080"), None],
+        ),
+    ] {
+        let body = format!(
+            r#"<w:tbl>
+            <w:tblPr><w:tblStyle w:val="T"/><w:tblLook {look}/></w:tblPr>
+            <w:tblGrid><w:gridCol/></w:tblGrid>
+            <w:tr><w:tc><w:p><w:r><w:t>top</w:t></w:r></w:p></w:tc></w:tr>
+            <w:tr><w:tc><w:p><w:r><w:t>bottom</w:t></w:r></w:p></w:tc></w:tr>
+            </w:tbl>"#
+        );
+        let input = package(&document(&body), &[("styles", "styles.xml", &styles)]);
+        let doc = Document::from_bytes(input.clone()).unwrap();
+        let actual: Vec<_> = doc
+            .paragraphs()
+            .map(|p| {
+                let run = p.run(0).unwrap().effective().unwrap();
+                run.properties
+                    .value("color")
+                    .filter(|value| value.provenance == Provenance::TableStyle)
+                    .map(|value| value.value.clone())
+            })
+            .collect();
+        assert_eq!(actual, expected.map(|rgb| rgb.map(str::to_owned)), "{look}");
+        assert_eq!(doc.to_bytes().unwrap(), input, "{look}");
+    }
+}
+
+#[test]
 fn table_banding_uses_grid_columns_and_vertical_merge_start() {
     let styles = format!(
         r#"<w:styles xmlns:w="{W_NS}">
@@ -810,6 +866,161 @@ fn table_banding_uses_grid_columns_and_vertical_merge_start() {
             p.text()
         );
     }
+}
+
+#[test]
+fn explicit_zero_table_band_size_disables_only_its_axis() {
+    let styles = format!(
+        r#"<w:styles xmlns:w="{W_NS}">
+        <w:style w:type="table" w:styleId="Base">
+          <w:tblPr><w:tblStyleRowBandSize w:val="2"/><w:tblStyleColBandSize w:val="1"/></w:tblPr>
+          <w:tblStylePr w:type="band1Horz"><w:rPr><w:color w:val="112233"/></w:rPr></w:tblStylePr>
+          <w:tblStylePr w:type="band2Horz"><w:rPr><w:color w:val="445566"/></w:rPr></w:tblStylePr>
+          <w:tblStylePr w:type="band1Vert"><w:rPr><w:sz w:val="24"/></w:rPr></w:tblStylePr>
+          <w:tblStylePr w:type="band2Vert"><w:rPr><w:sz w:val="28"/></w:rPr></w:tblStylePr>
+          <w:tblStylePr w:type="firstRow"><w:rPr><w:b/></w:rPr></w:tblStylePr>
+          <w:tblStylePr w:type="firstCol"><w:rPr><w:strike/></w:rPr></w:tblStylePr>
+          <w:tblStylePr w:type="nwCell"><w:rPr><w:caps/></w:rPr></w:tblStylePr>
+        </w:style>
+        <w:style w:type="table" w:styleId="RowOff">
+          <w:basedOn w:val="Base"/><w:tblPr><w:tblStyleRowBandSize w:val="0"/></w:tblPr>
+        </w:style>
+        <w:style w:type="table" w:styleId="RowOffChild"><w:basedOn w:val="RowOff"/></w:style>
+        <w:style w:type="table" w:styleId="ColumnOff">
+          <w:basedOn w:val="Base"/><w:tblPr><w:tblStyleColBandSize w:val="0"/></w:tblPr>
+        </w:style>
+        <w:style w:type="table" w:styleId="RowRestored">
+          <w:basedOn w:val="RowOffChild"/><w:tblPr><w:tblStyleRowBandSize w:val="2"/></w:tblPr>
+        </w:style>
+        <w:style w:type="table" w:styleId="BothOff">
+          <w:basedOn w:val="RowOff"/><w:tblPr><w:tblStyleColBandSize w:val="0"/></w:tblPr>
+        </w:style>
+        </w:styles>"#
+    );
+    let row = r#"<w:tr>
+        <w:tc><w:p><w:r><w:t>left</w:t></w:r></w:p></w:tc>
+        <w:tc><w:p><w:r><w:t>right</w:t></w:r></w:p></w:tc>
+        </w:tr>"#;
+    let colors = [
+        Some("112233"),
+        Some("112233"),
+        Some("112233"),
+        Some("112233"),
+        Some("445566"),
+        Some("445566"),
+    ];
+    let sizes = [Some(24), Some(28), Some(24), Some(28), Some(24), Some(28)];
+    for (style, look, expected_color, expected_size) in [
+        ("Base", "0000", colors, sizes),
+        ("RowOffChild", "0000", [None; 6], sizes),
+        ("ColumnOff", "0000", colors, [None; 6]),
+        ("RowRestored", "0000", colors, sizes),
+        ("BothOff", "00A0", [None; 6], [None; 6]),
+    ] {
+        let body = format!(
+            r#"<w:tbl>
+            <w:tblPr><w:tblStyle w:val="{style}"/><w:tblLook w:val="{look}"/></w:tblPr>
+            <w:tblGrid><w:gridCol/><w:gridCol/></w:tblGrid>{row}{row}{row}</w:tbl>"#
+        );
+        let input = package(&document(&body), &[("styles", "styles.xml", &styles)]);
+        let doc = Document::from_bytes(input.clone()).unwrap();
+        let formats: Vec<_> = doc
+            .paragraphs()
+            .map(|p| p.run(0).unwrap().effective().unwrap())
+            .collect();
+        let actual_color: Vec<_> = formats
+            .iter()
+            .map(|run| {
+                run.properties
+                    .value("color")
+                    .filter(|value| value.provenance == Provenance::TableStyle)
+                    .map(|value| value.value.as_str())
+            })
+            .collect();
+        let actual_size: Vec<_> = formats
+            .iter()
+            .map(|run| {
+                run.size_half_points()
+                    .filter(|value| value.provenance == Provenance::TableStyle)
+                    .map(|value| value.value)
+            })
+            .collect();
+        assert_eq!(actual_color, expected_color, "{style}");
+        assert_eq!(actual_size, expected_size, "{style}");
+        if style == "BothOff" {
+            for (property, expected) in [
+                ("b", [true, true, false, false, false, false]),
+                ("strike", [true, false, true, false, true, false]),
+                ("caps", [true, false, false, false, false, false]),
+            ] {
+                let actual: Vec<_> = formats
+                    .iter()
+                    .map(|run| run.toggle(property).is_some_and(|value| value.value))
+                    .collect();
+                assert_eq!(actual, expected, "{property}");
+            }
+        }
+        assert_eq!(doc.to_bytes().unwrap(), input, "{style}");
+    }
+}
+
+#[test]
+fn conditional_table_formatting_uses_only_wordprocessingml_wrappers() {
+    let styles = format!(
+        r#"<w:styles xmlns:w="{W_NS}">
+        <w:style w:type="table" w:styleId="T">
+          <w:tblStylePr w:type="firstRow"><w:rPr><w:b/></w:rPr></w:tblStylePr>
+          <w:tblStylePr w:type="firstCol"><w:rPr><w:i/></w:rPr></w:tblStylePr>
+          <w:tblStylePr w:type="band1Horz"><w:rPr><w:color w:val="112233"/></w:rPr></w:tblStylePr>
+          <w:tblStylePr w:type="band2Horz"><w:rPr><w:color w:val="445566"/></w:rPr></w:tblStylePr>
+        </w:style></w:styles>"#
+    );
+    let body = format!(
+        r#"<w:tbl xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"
+             xmlns:x="urn:foreign" xmlns:alias="{W_NS}" mc:Ignorable="x">
+           <w:tblPr><w:tblStyle w:val="T"/><w:tblLook w:val="04A0"/></w:tblPr>
+           <w:tblGrid><w:gridCol/><w:gridCol/></w:tblGrid>
+           <x:customXml><w:tr><w:tc><w:p><w:r><w:t>hidden row</w:t></w:r></w:p></w:tc></w:tr></x:customXml>
+           <alias:customXml alias:element="row"><w:tr>
+             <x:sdt><w:tc><w:p><w:r><w:t>hidden cell</w:t></w:r></w:p></w:tc></x:sdt>
+             <alias:customXml alias:element="cell">
+               <w:tc><w:p><w:r><w:t>A</w:t></w:r></w:p></w:tc>
+             </alias:customXml>
+             <w:tc><w:p><w:r><w:t>B</w:t></w:r></w:p></w:tc>
+           </w:tr></alias:customXml>
+           <w:tr>
+             <w:tc><w:p><w:r><w:t>C</w:t></w:r></w:p></w:tc>
+             <w:tc><w:p><w:r><w:t>D</w:t></w:r></w:p></w:tc>
+           </w:tr>
+        </w:tbl>"#
+    );
+    let input = package(&document(&body), &[("styles", "styles.xml", &styles)]);
+    let doc = Document::from_bytes(input.clone()).unwrap();
+    let formatting: Vec<_> = doc
+        .paragraphs()
+        .map(|paragraph| {
+            let run = paragraph.run(0).unwrap().effective().unwrap();
+            (
+                paragraph.text(),
+                run.toggle("b").is_some_and(|toggle| toggle.value),
+                run.toggle("i").is_some_and(|toggle| toggle.value),
+                run.properties
+                    .value("color")
+                    .filter(|value| value.provenance == Provenance::TableStyle)
+                    .map(|value| value.value.clone()),
+            )
+        })
+        .collect();
+    assert_eq!(
+        formatting,
+        [
+            ("A".into(), true, true, None),
+            ("B".into(), true, false, None),
+            ("C".into(), false, true, Some("112233".into())),
+            ("D".into(), false, false, Some("112233".into())),
+        ]
+    );
+    assert_eq!(doc.to_bytes().unwrap(), input);
 }
 
 #[test]
