@@ -1103,8 +1103,12 @@ impl CustomProperties {
     fn read_for_field(pkg: &Package, field_name: Option<&str>) -> Result<Self> {
         let rels = pkg.package_relationships();
         let mut out = Self::default();
-        for name in rels.by_type(CUSTOM_PROPERTIES_RELATIONSHIP).filter_map(|r| rels.resolve(r)).filter(|n| pkg.contains(n)) {
-            let doc = XmlDocument::parse(&pkg.read_part(&name)?)?;
+        for name in rels
+            .by_type(CUSTOM_PROPERTIES_RELATIONSHIP)
+            .filter_map(|rel| rels.resolve(rel))
+            .filter_map(|target| pkg.part_name(&target))
+        {
+            let doc = XmlDocument::parse(&pkg.read_part(name)?)?;
             let attr = |e: &RawNode, local| e.attr(QName::new("", local)).map(str::to_owned);
             for prop in doc.root().elements().filter(|e| e.is(QName::new(CUSTOM_PROPERTIES_NS, "property"))) {
                 let name = attr(prop, "name").unwrap_or_default();

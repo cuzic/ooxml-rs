@@ -658,3 +658,160 @@ fn m14_docproperty_with_a_nested_field_in_its_argument() {
     let codes = refused_codes(bytes);
     assert!(codes.contains(&"DOCPROPERTY".to_owned()), "{codes:?}");
 }
+
+fn custom_field_fixture(properties: &str) -> Vec<u8> {
+    let base = docx("<w:p><w:r><w:t>Original</w:t></w:r></w:p>", None, None);
+    let custom = custom_xml(properties);
+    let core = concat!(
+        "<coreProperties xmlns='http://schemas.openxmlformats.org/package/2006/metadata/core-properties' ",
+        "xmlns:dc='http://purl.org/dc/elements/1.1/'><dc:title>Core title</dc:title></coreProperties>",
+    );
+    let core_rel = concat!(
+        r#"<Relationship Id="coreProps" Type="http://schemas.openxmlformats.org/package/2006/relationships/metadata/core-properties""#,
+        r#" Target="docProps/core.xml"/>"#,
+    );
+    let input = with_parts(
+        &base,
+        &[
+            ("docProps/custom.xml", &custom),
+            ("docProps/core.xml", core),
+        ],
+        &format!("{CUSTOM_REL}{core_rel}"),
+    );
+    let ct_name = "[Content_Types].xml";
+    let types = String::from_utf8(part(&input, ct_name)).unwrap().replace(
+        "</Types>",
+        concat!(
+            r#"<Override PartName="/docProps/core.xml" ContentType="application/vnd.openxmlformats-package.core-properties+xml"/>"#,
+            r#"<Override PartName="/docProps/custom.xml" ContentType="application/vnd.openxmlformats-officedocument.custom-properties+xml"/>"#,
+            "</Types>",
+        ),
+    );
+    with_part(&input, ct_name, types.as_bytes())
+}
+
+fn replace_custom_property_target(input: &[u8], target: &str) -> Vec<u8> {
+    let name = "_rels/.rels";
+    let original = String::from_utf8(part(input, name)).unwrap();
+    let updated = original.replace(r#"Target="docProps/custom.xml""#, target);
+    assert_ne!(original, updated);
+    with_part(input, name, updated.as_bytes())
+}
+
+fn insert_property(doc: &mut Document, name: &str) -> ooxml_docx::Result<()> {
+    let at = doc.paragraph(0).unwrap().para_ref();
+    doc.insert_field(
+        ooxml_docx::RunPosition::EndOf(at),
+        ooxml_docx::FieldSpec::DocProperty { name: name.into() },
+    )
+}
+
+#[test]
+fn custom_properties_follow_equivalent_pkg_targets_and_keep_precedence() {
+    let input = custom_field_fixture(concat!(
+        r#"<property fmtid="{D5CDD505-2E9C-101B-9397-08002B2CF9AE}" pid="2" name="_MarkAsFinal"><vt:bool>true</vt:bool></property>"#,
+        r#"<property fmtid="{D5CDD505-2E9C-101B-9397-08002B2CF9AE}" pid="3" name="Title"><vt:lpwstr>Custom title</vt:lpwstr></property>"#,
+        r#"<property fmtid="{D5CDD505-2E9C-101B-9397-08002B2CF9AE}" pid="4" name="Client Name"><vt:lpwstr>Custom client</vt:lpwstr></property>"#,
+    ));
+    for target in [
+        r#"Target="docProps/custom.xml""#,
+        r#"Target="DocProps/Custom.xml""#,
+        r#"Target="docProps/c%75stom.xml""#,
+    ] {
+        let bytes = if target == r#"Target="docProps/custom.xml""# {
+            input.clone()
+        } else {
+            replace_custom_property_target(&input, target)
+        };
+        let mut doc = Document::from_bytes(bytes.clone()).unwrap();
+        assert!(doc.is_marked_final(), "{target}");
+        assert_eq!(doc.to_bytes().unwrap(), bytes);
+        insert_property(&mut doc, "Title").unwrap();
+        insert_property(&mut doc, "Client Name").unwrap();
+        let out = doc.to_bytes().unwrap();
+
+        let untouched = |bytes: &[u8]| {
+            entries(bytes)
+                .into_iter()
+                .filter(|(name, ..)| name != "word/document.xml")
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(untouched(&out), untouched(&bytes));
+        let reopened = Document::from_bytes(out).unwrap();
+        assert_eq!(
+            reopened.paragraph(0).unwrap().text(),
+            "OriginalCustom titleCustom client"
+        );
+    }
+}
+
+#[test]
+fn custom_properties_keep_linked_refusals_and_absent_fallback() {
+    let input = custom_field_fixture(
+        r#"<property fmtid="{D5CDD505-2E9C-101B-9397-08002B2CF9AE}" pid="2" name="Title" linkTarget="Bookmark"><vt:lpwstr>Linked title</vt:lpwstr></property>"#,
+    );
+    let alias = replace_custom_property_target(&input, r#"Target="DocProps/Custom.xml""#);
+    for bytes in [&input, &alias] {
+        let mut doc = Document::from_bytes(bytes.clone()).unwrap();
+        assert_matches!(
+            insert_property(&mut doc, "Title"),
+            Err(Error::StaleFieldRisk { codes }) if codes == ["DOCPROPERTY TITLE"]
+        );
+        assert_eq!(doc.to_bytes().unwrap(), *bytes);
+    }
+
+    for target in [
+        r#"Target="docProps/missing.xml""#,
+        r#"Target="https://example.invalid/docProps/custom.xml" TargetMode="External""#,
+    ] {
+        let input = replace_custom_property_target(&input, target);
+        let mut doc = Document::from_bytes(input).unwrap();
+        assert!(!doc.is_marked_final());
+        insert_property(&mut doc, "Title").unwrap();
+        assert_eq!(doc.paragraph(0).unwrap().text(), "OriginalCore title");
+    }
+}
+
+#[test]
+fn custom_properties_report_the_same_error_for_malformed_equivalent_target() {
+    let normal = custom_field_fixture("");
+    let malformed = with_part(&normal, "docProps/custom.xml", b"<Properties>");
+    let alias = replace_custom_property_target(&malformed, r#"Target="DocProps/Custom.xml""#);
+    let error = |bytes| match Document::from_bytes(bytes) {
+        Ok(_) => panic!("accepted malformed referenced custom properties"),
+        Err(error) => error.to_string(),
+    };
+    assert_eq!(error(alias), error(malformed));
+}
+
+#[test]
+fn existing_custom_fields_use_equivalent_targets_for_the_freshness_gate() {
+    for linked in [false, true] {
+        let link = if linked {
+            r#" linkTarget="Bookmark""#
+        } else {
+            ""
+        };
+        let property = format!(
+            r#"<property fmtid="{{D5CDD505-2E9C-101B-9397-08002B2CF9AE}}" pid="2" name="Client Name"{link}><vt:lpwstr>Client</vt:lpwstr></property>"#
+        );
+        let input = custom_field_fixture(&property);
+        let main_name = "word/document.xml";
+        let main = String::from_utf8(part(&input, main_name)).unwrap().replace(
+            "</w:p>",
+            &format!("{}</w:p>", fld(r#"DOCPROPERTY "Client Name""#)),
+        );
+        let canonical = with_part(&input, main_name, main.as_bytes());
+        let alias = replace_custom_property_target(&canonical, r#"Target="DocProps/Custom.xml""#);
+        for bytes in [canonical, alias] {
+            let mut doc = Document::from_bytes(bytes.clone()).unwrap();
+            if linked {
+                assert_matches!(doc.write_gate(), Err(Error::StaleFieldRisk { codes }) if codes == ["DOCPROPERTY CLIENT NAME"]);
+                assert_matches!(doc.append_paragraph("New"), Err(Error::StaleFieldRisk { codes }) if codes == ["DOCPROPERTY CLIENT NAME"]);
+            } else {
+                assert!(doc.write_gate().is_ok());
+            }
+            assert_eq!(doc.to_bytes().unwrap(), bytes);
+        }
+    }
+}
