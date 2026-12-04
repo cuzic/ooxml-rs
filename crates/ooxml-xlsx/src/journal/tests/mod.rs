@@ -635,13 +635,11 @@ impl Pair {
                 }
             }
             (Err(es), Err(JournalError::Op(ej))) => {
-                if !known_table_refusal_difference(&input, es, ej) {
-                    assert_eq!(
-                        discriminant(es),
-                        discriminant(ej),
-                        "{input:?}: refused with {es:?} sequentially, {ej:?} by the Journal"
-                    );
-                }
+                assert_eq!(
+                    discriminant(es),
+                    discriminant(ej),
+                    "{input:?}: refused with {es:?} sequentially, {ej:?} by the Journal"
+                );
                 assert_eq!(
                     state_of_journal(&self.j),
                     before,
@@ -978,20 +976,6 @@ pub(crate) fn p_equal_allowing_chart_caches(seq: &[u8], actual: &[u8], base: &[u
 
 fn is_add_chart(input: &OpInput) -> bool {
     matches!(&input.kind, OpKind::Sheet(super::op::SheetCall::AddChart { .. }))
-}
-
-/// A known, open refusal difference (issue #430; J3e-a, PR #302 round 1 question 3; ADR-0024 §4.5
-/// names the sequential refusal as the reference): `add_table` over an array result
-/// cell whose cache an earlier op strips. Sequentially the cache is gone, so the plan
-/// reaches the array check (`ArrayResultCell`); the shadow keeps the stale cache (R3
-/// defers the strip to the save) and refuses first with `TableRange("cell not empty")`.
-/// Both refuse and leave their workbooks unchanged. The fix is Journal-side (the table
-/// plan must know the strips pending on the shadow): see issue #430.
-/// Exactly this pair is tolerated, nothing else.
-pub(crate) fn known_table_refusal_difference(input: &OpInput, sequential: &Error, journal: &Error) -> bool {
-    matches!(&input.kind, OpKind::Barrier { call: super::op::BarrierCall::AddTable(_), .. })
-        && matches!(sequential, Error::ArrayResultCell { .. })
-        && matches!(journal, Error::TableRange { reason: "cell not empty" })
 }
 
 /// The last logged op was applied (not skipped by R1).
