@@ -422,7 +422,8 @@ fn log_calc_flags(j: &Journal, model: &Model) -> (bool, bool, Vec<Cell>) {
 }
 
 /// C5 observes live cells at save time. Project their positions through
-/// the independent fixture model, whose fresh lines have their own ids.
+/// the independent fixture model, whose fresh lines have their own ids and
+/// whose changed row axes cover the fixture window.
 fn dimension_changed_ids(j: &Journal, model: &Model) -> BTreeSet<Cell> {
     j.changed_cells()
         .into_iter()
@@ -431,15 +432,18 @@ fn dimension_changed_ids(j: &Journal, model: &Model) -> BTreeSet<Cell> {
             let id = model.id_of(pos);
             // The two representations share the original line coordinates.
             if matches!((key.row, key.col), (RowId::Base(_), ColId::Base(_))) {
-                assert_eq!(id, log_test_id(j, model, key.sheet, key.row, key.col));
+                assert_eq!(
+                    id, log_test_id(j, model, key.sheet, key.row, key.col),
+                    "the model and Journal disagree about {key:?} at {pos:?}"
+                );
             }
             Some(id)
         })
         .collect()
 }
 
-/// The Journal side's record, from its log and changed set. J0's vectors are
-/// identity, so a cell's id is its Base position.
+/// The Journal side's record using the identity model. In J0, live cell
+/// positions and Base ids coincide.
 pub(crate) fn journal_record(j: &Journal) -> SideRecord {
     journal_record_in(j, &Model::identity())
 }

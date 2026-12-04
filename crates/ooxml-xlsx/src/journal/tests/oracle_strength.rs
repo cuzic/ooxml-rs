@@ -380,7 +380,10 @@ fn dimension_maps_a_real_table_header_on_a_fresh_line_after_add_sheet() {
 
     assert!(record.changed.remove(&fresh));
     let error = p_dimension(&base, &output, &record).unwrap_err();
-    assert!(error.contains("differs from the Base but is not in the changed set"), "{error}");
+    assert!(
+        error.contains(&format!("{} differs from the Base but is not in the changed set", fresh.1)),
+        "{error}"
+    );
 }
 
 #[test]
@@ -389,7 +392,10 @@ fn dimension_maps_the_live_identity_when_two_lines_share_a_position_over_time() 
     use super::sheets::add;
 
     let source = package(
-        &[("Sheet1", "<sheetData/>".into())], &[], None, &custom_styles(false),
+        &[("Sheet1", r#"<dimension ref="A1"/><sheetData/>"#.into())],
+        &[],
+        None,
+        &custom_styles(false),
     );
     let mut pair = Pair::new(&source);
     pair.step(add("Extra2", 1)).unwrap();
@@ -403,6 +409,8 @@ fn dimension_maps_the_live_identity_when_two_lines_share_a_position_over_time() 
     pair.step_structural(StructOp { sheet: 0, axis: Axis::Col, insert: false, at: 3, count: 1 }).unwrap();
     assert!(pair.model.pos_of(old_d1).is_none());
     assert_eq!(pair.model.pos_of(new_d1), Some((0, at("D1"))));
+    assert!(pair.journal_side_record(&pair.j).changed.is_empty());
     pair.step(num("D1", 62.0)).unwrap();
     assert_eq!(pair.journal_side_record(&pair.j).changed, [new_d1].into());
+    pair.finish();
 }
