@@ -1557,3 +1557,62 @@ fn missing_and_external_slide_targets_stay_dangling() {
         assert_eq!(p.to_bytes().unwrap(), saved);
     }
 }
+
+#[test]
+fn app_hidden_counts_use_the_xml_boolean_value_and_keep_original_lexemes() {
+    const SLIDE: &str = "ppt/slides/slide1.xml";
+    const APP: &str = "docProps/app.xml";
+    for (show, hidden) in [
+        (Some("0"), true),
+        (Some("false"), true),
+        (Some("  false  "), true),
+        (Some("&#x9;0&#xA;"), true),
+        (Some("\tfalse\n"), true),
+        (None, false),
+        (Some("true"), false),
+        (Some("1"), false),
+        (Some("  1  "), false),
+        (Some("yes"), false),
+        (Some("FALSE"), false),
+        (Some(""), false),
+        (Some("fa lse"), false),
+        (Some("\u{00a0}false"), false),
+    ] {
+        let marker = show.map_or_else(|| "<p:sld ".to_owned(), |value| format!("<p:sld show='{value}' "));
+        let input = |name| {
+            let bytes = patch(&fixture(name), SLIDE, |slide| slide.replacen("<p:sld ", &marker, 1));
+            patch(&bytes, APP, |app| {
+                let app = app.replace("Slide Titles", "幻灯片标题");
+                if hidden {
+                    app.replace("<HiddenSlides>0</HiddenSlides>", "<HiddenSlides>1</HiddenSlides>")
+                } else {
+                    app
+                }
+            })
+        };
+        let bytes = input("poi/sample.pptx");
+        let original_xml = part(&bytes, SLIDE);
+        let original_app = part(&bytes, APP);
+        assert!(original_app.contains("幻灯片标题"));
+        let mut deck = Presentation::from_bytes(bytes).unwrap();
+        let duplicate = deck.duplicate_slide(0, None).unwrap().as_slide().info().part_name.clone();
+        let out = deck.to_bytes().unwrap();
+        assert_eq!(part(&out, SLIDE), original_xml, "{show:?}");
+        assert!(part(&out, &duplicate).contains(&marker), "{show:?}");
+        let mut expected = original_app.replace("<Slides>2</Slides>", "<Slides>3</Slides>")
+            .replace("<Notes>2</Notes>", "<Notes>3</Notes>");
+        if hidden {
+            expected = expected.replace("<HiddenSlides>1</HiddenSlides>", "<HiddenSlides>2</HiddenSlides>");
+        }
+        assert_eq!(part(&out, APP), expected, "after duplicate: {show:?}");
+
+        let bytes = input("poi/bar-chart.pptx");
+        let mut expected = part(&bytes, APP).replace("<Slides>1</Slides>", "<Slides>0</Slides>");
+        if hidden {
+            expected = expected.replace("<HiddenSlides>1</HiddenSlides>", "<HiddenSlides>0</HiddenSlides>");
+        }
+        let mut deck = Presentation::from_bytes(bytes).unwrap();
+        deck.delete_slide(0).unwrap();
+        assert_eq!(part(&deck.to_bytes().unwrap(), APP), expected, "after delete: {show:?}");
+    }
+}

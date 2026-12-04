@@ -192,6 +192,9 @@ pub(crate) struct Pair {
     pub(crate) sheet_accepted: BTreeSet<usize>,
     /// The sheets accepted sheet ops affected (the Journal side's `loosened_sheets`).
     pub(crate) loosened_sheets: BTreeSet<usize>,
+    /// Barrier writes independently observed in the Journal's shadow bytes.
+    /// Retained across sheet epochs for the dimension predicate only.
+    dimension_barrier_cells: BTreeSet<Cell>,
     /// Judge a chart sheet against `save(prefix)` at the step even with a sheet mutant set
     /// (the older mutant tests expect their own, later detection). Off by default: `step`
     /// skips the prefix comparison whenever `sheet_mutant` is set, and only a test of the
@@ -488,6 +491,7 @@ impl Pair {
             struct_log: Vec::new(),
             sheet_accepted: BTreeSet::new(),
             loosened_sheets: BTreeSet::new(),
+            dimension_barrier_cells: BTreeSet::new(),
             prefix_check_under_mutant: false,
             chart_origins: Default::default(),
         }
@@ -496,6 +500,10 @@ impl Pair {
     /// The sequential call, recording the cells its plan targets (kept when
     /// the call is accepted).
     pub(crate) fn apply_seq_recorded(&mut self, input: &OpInput) -> Result<(), Error> {
+        self.apply_seq_with_targets(input).0
+    }
+
+    fn apply_seq_with_targets(&mut self, input: &OpInput) -> (Result<(), Error>, Vec<(Cell, bool)>) {
         let (targets, unchanged) = plan_targets(&mut self.seq, input);
         // positions now; the record is keyed by id (J2h)
         let ids = |(c, content): &(Cell, bool)| (self.model.id_of(*c), *content);
@@ -557,7 +565,7 @@ impl Pair {
                     }
                 }
             }
-            for (c, content) in id_targets {
+            for &(c, content) in &id_targets {
                 self.seq_rec.targets.insert(c);
                 if content {
                     self.seq_rec.content_written.insert(c);
@@ -568,7 +576,7 @@ impl Pair {
                 OpKind::Cell { call: CellCall::DynamicFormula(_), .. }
             );
         }
-        r
+        (r, id_targets)
     }
 
     /// One op on both sides, with (i), the refusal-leaves-nothing check and
@@ -577,10 +585,13 @@ impl Pair {
         let before = state_of_journal(&self.j);
         let sheet_op = matches!(input.kind, OpKind::Sheet(_));
         let names_before: Vec<String> = if sheet_op { self.seq.sheet_names().map(str::to_owned).collect() } else { Vec::new() };
+        let ids_before: Vec<usize> = (0..names_before.len())
+            .map(|position| self.model.sheet_id(position))
+            .collect();
         let log_len = self.j.log().len();
         let doc_before = sheet_op.then(|| Doc::of_model(&self.seq.to_bytes().unwrap(), &self.model));
         let _ = self.seq.take_structural_calc();
-        let rs = self.apply_seq_recorded(&input);
+        let (rs, candidates) = self.apply_seq_with_targets(&input);
         if sheet_op && rs.is_ok() {
             let calc = self.seq.take_structural_calc();
             // A sheet op lists strips in the coordinates before the op.
@@ -617,9 +628,13 @@ impl Pair {
             let OpKind::Sheet(call) = &input.kind else { unreachable!() };
             let named = |n: &String| names_before.iter().position(|x| x == n);
             let affected: Vec<usize> = match call {
-                S::Add { position, .. } | S::AddChart { position, .. } => vec![(*position).min(names_before.len())],
-                S::Delete { name, .. } | S::Rename { name, .. } => named(name).into_iter().collect(),
-                S::Move { to } => vec![input.sheet, *to],
+                S::Add { position, .. } | S::AddChart { position, .. } => {
+                    vec![self.model.sheet_id((*position).min(names_before.len()))]
+                }
+                S::Delete { name, .. } | S::Rename { name, .. } => {
+                    named(name).map(|position| ids_before[position]).into_iter().collect()
+                }
+                S::Move { to } => vec![ids_before[input.sheet], ids_before[*to]],
                 S::AddWorksheet => Vec::new(),
             };
             self.seq_rec.loosened_sheets.extend(affected.iter().copied());
@@ -630,6 +645,16 @@ impl Pair {
             // A same-name rename or same-position move leaves no trace (J2c).
             (Ok(()), Ok(_)) if sheet_op && self.j.log().len() == log_len => {}
             (Ok(()), Ok(_)) => {
+                if matches!(input.kind, OpKind::Barrier { .. }) && !candidates.is_empty() {
+                    let before = Doc::of_model(&before.bytes, &self.model);
+                    let after = Doc::of_model(&self.j.shadow().to_bytes().unwrap(), &self.model);
+                    self.dimension_barrier_cells.extend(
+                        candidates.into_iter().map(|(cell, _)| cell).filter(|&cell| {
+                            predicates::cell_differs(&before, &after, cell)
+                                || after.content_differs(&before, cell, true)
+                        }),
+                    );
+                }
                 self.check_accepted(&input, &before);
                 if let Some(before) = charts_before {
                     self.check_chart_over_saved_prefix(&input, &before);
@@ -747,6 +772,7 @@ impl Pair {
         rec.style_targets = self.net_style.clone();
         rec.structural_ops = !self.struct_log.is_empty();
         rec.loosened_sheets = self.loosened_sheets.clone();
+        rec.dimension_barrier_cells = self.dimension_barrier_cells.clone();
         // The sequential op's record lists the cells holding a cache when it
         // ran; one an earlier write already stripped is missing (round 1, M2:
         // write A1, revert, insert a row: `OFFSET(A1,2,0)` moves, its Base

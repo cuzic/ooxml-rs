@@ -94,7 +94,7 @@ pub struct Document {
     /// paragraphs a value never used before in this `Document`.
     gen_counter: u64,
     gates: Vec<Gate>,
-    /// Parts named by the main part's settings relationships (ADR-0007 §6.3).
+    /// Stored names resolved from the main part's settings relationships (ADR-0007 §6.3).
     pub(crate) settings_parts: Vec<String>,
     /// The part named by the main part's styles relationship (ADR-0007 §5).
     pub(crate) styles_part: Option<String>,
@@ -176,7 +176,7 @@ impl Document {
         };
         // Every settings relationship (ECMA-376 allows one; with more, any
         // part that turns a gate on turns it on, review round 3, m11).
-        let settings = target(SETTINGS_RELATIONSHIP, false);
+        let settings = target(SETTINGS_RELATIONSHIP, true);
         let settings_parts = settings.clone();
         // two styles relationships: the style operations fail closed (review of
         // PR #59, n3), as settings do with AmbiguousSettings
@@ -191,12 +191,12 @@ impl Document {
                 target(rel_type, allow_equivalent).into_iter().map(move |part| (kind, part))
             })
             .collect();
-        let related = |kind| {
+        let related = |kind, allow_equivalent| {
             let relation = format!("http://schemas.openxmlformats.org/officeDocument/2006/relationships/{kind}");
-            target(&relation, false).into_iter().next()
+            target(&relation, allow_equivalent).into_iter().next()
         };
-        let theme_part = related("theme");
-        let numbering_part = related("numbering");
+        let theme_part = related("theme", false);
+        let numbering_part = related("numbering", true);
         let mut seen = std::collections::BTreeSet::new();
         for (kind, part) in story_parts {
             if !seen.insert(part.clone()) || part == main {
@@ -1103,8 +1103,12 @@ impl CustomProperties {
     fn read_for_field(pkg: &Package, field_name: Option<&str>) -> Result<Self> {
         let rels = pkg.package_relationships();
         let mut out = Self::default();
-        for name in rels.by_type(CUSTOM_PROPERTIES_RELATIONSHIP).filter_map(|r| rels.resolve(r)).filter(|n| pkg.contains(n)) {
-            let doc = XmlDocument::parse(&pkg.read_part(&name)?)?;
+        for name in rels
+            .by_type(CUSTOM_PROPERTIES_RELATIONSHIP)
+            .filter_map(|rel| rels.resolve(rel))
+            .filter_map(|target| pkg.part_name(&target))
+        {
+            let doc = XmlDocument::parse(&pkg.read_part(name)?)?;
             let attr = |e: &RawNode, local| e.attr(QName::new("", local)).map(str::to_owned);
             for prop in doc.root().elements().filter(|e| e.is(QName::new(CUSTOM_PROPERTIES_NS, "property"))) {
                 let name = attr(prop, "name").unwrap_or_default();

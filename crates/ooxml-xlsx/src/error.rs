@@ -226,6 +226,15 @@ pub enum Error {
         message: String,
     },
 
+    /// A cell cannot be edited as a scalar.
+    #[error("cell {cell}: {reason}")]
+    NonScalarCell {
+        /// The cell, A1 style.
+        cell: String,
+        /// Why the scalar edit was refused.
+        reason: &'static str,
+    },
+
     /// Caller input (not file content) is invalid. `cell` is `Some` for cell-level
     /// validation, `None` for batch-level argument errors (ADR-0023 §8).
     #[error("{message}")]
@@ -802,6 +811,7 @@ impl Error {
             Error::InvalidNumber(..) => "InvalidNumber",
             Error::StringTooLong(..) => "StringTooLong",
             Error::InvalidValue { .. } => "InvalidValue",
+            Error::NonScalarCell { .. } => "NonScalarCell",
             Error::InvalidArgument { .. } => "InvalidArgument",
             Error::SheetAdditionUnsupported => "SheetAdditionUnsupported",
             Error::ArrayResultCell { .. } => "ArrayResultCell",
@@ -923,6 +933,7 @@ impl Error {
             Error::InvalidNumber(..) => None,
             Error::StringTooLong(..) => None,
             Error::InvalidValue { cell, .. } => Some(cell.as_str()),
+            Error::NonScalarCell { cell, .. } => Some(cell.as_str()),
             Error::InvalidArgument { cell, .. } => cell.as_deref(),
             Error::SheetAdditionUnsupported => None,
             Error::ArrayResultCell { cell, .. } => Some(cell.as_str()),
@@ -1048,6 +1059,7 @@ pub fn __error_samples() -> Vec<(Error, Option<&'static str>)> {
         (Error::InvalidNumber(0.0), None),
         (Error::StringTooLong(0), None),
         (Error::InvalidValue { cell: String::from("B2"), message: String::from("x") }, Some("B2")),
+        (Error::NonScalarCell { cell: String::from("B2"), reason: "x" }, Some("B2")),
         (Error::InvalidArgument { cell: None, message: String::from("x") }, None),
         (Error::InvalidArgument { cell: Some(String::from("B2")), message: String::from("x") }, Some("B2")),
         (Error::SheetAdditionUnsupported, None),

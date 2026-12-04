@@ -55,9 +55,12 @@ pub struct RangeRead {
     pub cells: Vec<RangeCell>,
     /// Error kind when a role scan could not finish.
     pub roles_incomplete: Option<&'static str>,
+    role_error: Option<RoleError>,
 }
 
 /// Value, formula and roles of one requested coordinate.
+///
+/// `PartialEq` and `Debug` also include the private scalar classification data.
 #[derive(Clone, Debug, Default, PartialEq)]
 #[non_exhaustive]
 pub struct RangeCell {
@@ -81,6 +84,11 @@ pub struct RangeCell {
     pub date_kind: Option<DateKind>,
     /// Stored style index, or zero when absent.
     pub style: u32,
+    scalar_serial: f64,
+    scalar_date_format: bool,
+    merge_overlap: bool,
+    iso_date: bool,
+    stored_error: bool,
 }
 
 /// Owned projection of a range cell's value.
@@ -167,13 +175,14 @@ pub enum FormulaRole {
 
 use std::collections::{HashMap, HashSet};
 
-use ooxml_core::{ElementSpec, QName, RawNode};
+use ooxml_core::{ElementSpec, EnumValue, QName, RawNode};
 use ooxml_schema::sml;
 
 use crate::census::{FCell, FKind};
 use crate::edit::CalcInputs;
 use crate::graph::anchor_result_rects;
-use crate::registry::format::date_kind;
+use crate::registry::format::{date_kind, is_date_format};
+use crate::scalar::{RoleError, ScalarOptions, scalar_value};
 use crate::registry::styles::styles_part;
 use crate::{CellValue, Error, Result, SheetRef, Workbook, Worksheet};
 
@@ -276,12 +285,14 @@ impl Worksheet<'_> {
             width,
             cells: vec![RangeCell::default(); area as usize],
             roles_incomplete: None,
+            role_error: None,
         };
 
         match self.checked_merged_ranges() {
             Ok(merges) => {
                 for merged in merges {
                     result.assign(merged, |cell, at| {
+                        cell.merge_overlap |= cell.role.merge.is_some();
                         cell.role.merge = Some(if at == merged.first {
                             MergeRole::Anchor(merged)
                         } else {
@@ -292,7 +303,7 @@ impl Worksheet<'_> {
                     });
                 }
             }
-            Err(error) => result.roles_incomplete = Some(error.kind()),
+            Err(error) => result.set_role_error(error),
         }
 
         let census = &self.wb.census;
@@ -325,17 +336,20 @@ impl Worksheet<'_> {
         let mut shared = HashMap::new();
         let mut missing_census = false;
         if let Some(block) = &census.block {
-            result.roles_incomplete = Some(block.to_error().kind());
+            result.set_role_error(RoleError::Census(block.clone()));
             missing_census = true;
         } else {
             // A missing array range makes the array classification incomplete.
             // Its own formula text still comes from the stored formula.
-            let arrays_complete = formulas().all(|cell| {
-                !matches!(cell.kind, FKind::Array | FKind::DataTable)
-                    || cell.result_range().is_some()
+            let missing_range = formulas().find(|cell| {
+                matches!(cell.kind, FKind::Array | FKind::DataTable)
+                    && cell.result_range().is_none()
             });
-            if !arrays_complete {
-                result.roles_incomplete.get_or_insert("Malformed");
+            let arrays_complete = missing_range.is_none();
+            if let Some(cell) = missing_range
+                && result.role_error.is_none()
+            {
+                result.set_role_error(RoleError::missing_result_range(self.part_name(), cell.at));
             }
             for cell in formulas() {
                 if let FKind::Shared { si, master: true } = cell.kind {
@@ -380,9 +394,12 @@ impl Worksheet<'_> {
             cell.cell_metadata = raw.attr(QName::new("", "cm")).is_some();
             cell.rich_value = raw.attr(QName::new("", "vm")).is_some();
             cell.style = stored.style_index()?;
-            cell.date_kind = *kinds
+            (cell.date_kind, cell.scalar_date_format) = *kinds
                 .entry(cell.style)
-                .or_insert_with(|| formats.kind(cell.style));
+                .or_insert_with(|| formats.classify(cell.style));
+            let data_type = stored.data_type();
+            cell.iso_date = data_type == EnumValue::Known(sml::CellValues::Date);
+            cell.stored_error = data_type == EnumValue::Known(sml::CellValues::Error);
 
             let array_member = matches!(cell.role.formula, Some(FormulaRole::ArrayMember { .. }));
             if let Some(formula) = formula.filter(|_| !array_member) {
@@ -393,9 +410,18 @@ impl Worksheet<'_> {
                 && raw.elements().any(|node| {
                     node.is(sml::CellValue::QNAME) || node.is(sml::InlineString::QNAME)
                 });
-            let value = stored
-                .value()
-                .and_then(|value| project_value(value, opts.dates, date1904, cell.date_kind, at));
+            let mut scalar_serial = 0.0;
+            let value = stored.value().and_then(|value| {
+                let number = match value {
+                    CellValue::Number(number) => number,
+                    _ => 0.0,
+                };
+                let projected = project_value(value, opts.dates, date1904, cell.date_kind, at)?;
+                if matches!(projected, ReadValue::DateTime(_) | ReadValue::Time(_) | ReadValue::Duration(_)) {
+                    scalar_serial = number;
+                }
+                Ok(projected)
+            });
             let rich_text = if matches!(value, Ok(ReadValue::Text(_))) {
                 let item = match stored.shared_string_index() {
                     Some(index) => strings.as_ref().and_then(|items| items.get(index)),
@@ -411,10 +437,11 @@ impl Worksheet<'_> {
                 false
             };
             if defer {
-                pending.push((idx, at, value, rich_text));
+                pending.push((idx, at, value, rich_text, scalar_serial));
             } else {
                 cell.value = value?;
                 cell.rich_text = rich_text;
+                cell.scalar_serial = scalar_serial;
             }
         }
         // The cell views are gone, so the mask can consult the workbook's
@@ -422,10 +449,16 @@ impl Worksheet<'_> {
         // stored value could not be projected.
         if let Some(would_strip) = would_strip {
             let candidates = pending.len();
-            for (idx, at, value, rich_text) in pending {
-                if !would_strip(self.wb, at, candidates)? {
-                    result.cells[idx].value = value?;
-                    result.cells[idx].rich_text = rich_text;
+            for (idx, at, value, rich_text, scalar_serial) in pending {
+                let cell = &mut result.cells[idx];
+                if would_strip(self.wb, at, candidates)? {
+                    // The sequential strip removes the cached value and its type.
+                    cell.iso_date = false;
+                    cell.stored_error = false;
+                } else {
+                    cell.value = value?;
+                    cell.rich_text = rich_text;
+                    cell.scalar_serial = scalar_serial;
                 }
             }
         }
@@ -449,6 +482,54 @@ fn normalized(range: CellRange) -> Result<CellRange> {
 }
 
 impl RangeRead {
+    /// Classifies a row-major entry of this rectangle as a scalar.
+    ///
+    /// A blocked role scan returns its original error for every index. Cell
+    /// contents are inspected only within this rectangle, whereas worksheet
+    /// scalar reads validate cell coordinates across the whole sheet.
+    /// If any value in the rectangle cannot be projected, `read_range` returns
+    /// an error before classification. A single-cell scalar read may return
+    /// `Ok(None)` for such a cell, for example a formula with an invalid cache
+    /// or a cell with an invalid ISO date.
+    /// An out-of-bounds index returns `InvalidArgument`.
+    pub fn scalar(&self, index: usize, opts: &ScalarOptions) -> Result<Option<CellValue>> {
+        if let Some(error) = &self.role_error {
+            return Err(error.to_error());
+        }
+        let cell = self.cells.get(index).ok_or_else(|| {
+            Error::invalid_argument(None, format!("scalar index {index} is outside the range read"))
+        })?;
+        if cell.has_formula
+            || cell.cell_metadata
+            || cell.rich_value
+            || cell.rich_text
+            || cell.iso_date
+            || (cell.stored_error && !opts.allow_error)
+            || cell.role.formula.is_some()
+            || cell.merge_overlap
+            || matches!(cell.role.merge, Some(MergeRole::Member { .. }))
+            || (cell.role.merge.is_some() && !opts.allow_merge_anchor)
+        {
+            return Ok(None);
+        }
+        let value = match &cell.value {
+            ReadValue::Blank => CellValue::Empty,
+            ReadValue::Number(value) => CellValue::Number(*value),
+            ReadValue::Text(value) => CellValue::String(value.clone()),
+            ReadValue::Bool(value) => CellValue::Bool(*value),
+            ReadValue::Error(value) => CellValue::Error(value.clone()),
+            ReadValue::DateTime(_) | ReadValue::Time(_) | ReadValue::Duration(_) => {
+                CellValue::Number(cell.scalar_serial)
+            }
+        };
+        scalar_value(value, opts, || Ok(cell.scalar_date_format))
+    }
+
+    fn set_role_error(&mut self, error: RoleError) {
+        self.roles_incomplete = Some(error.to_error().kind());
+        self.role_error = Some(error);
+    }
+
     fn offset(&self, pos: CellIndex) -> usize {
         ((pos.row - self.range.first.row) as usize * self.width as usize)
             + (pos.col - self.range.first.col) as usize
@@ -525,14 +606,18 @@ impl<'a> Formats<'a> {
         result
     }
 
-    fn kind(&self, style: u32) -> Option<DateKind> {
+    fn classify(&self, style: u32) -> (Option<DateKind>, bool) {
         if let Some(styles) = &self.workbook.registries.styles {
             let (id, code) = styles.num_format_of(style);
             let custom = id.filter(|id| styles.codes.contains_key(id)).and(code);
-            return date_kind(id, custom.as_deref());
+            return (
+                date_kind(id, custom.as_deref()),
+                is_date_format(id, custom.as_deref()),
+            );
         }
         let id = self.ids.get(style as usize).copied().flatten();
-        date_kind(id, id.and_then(|id| self.codes.get(&id).copied()))
+        let custom = id.and_then(|id| self.codes.get(&id).copied());
+        (date_kind(id, custom), is_date_format(id, custom))
     }
 }
 

@@ -1605,3 +1605,28 @@ No finding is rebutted.
 |---|---|
 | m1 | Fixed: stale-cache write-back replacing the formula is documented with workarounds (re-read or `formulas="formula"`) in §6.2 and §11.4. |
 | n1 | Fixed: superseded "shared report" wordings annotated. |
+
+### U5 implementation note
+
+- `ScalarDates::Serial` returns the original numeric serial, including when a
+  typed range read projects it as a date, time, or duration. ISO date cells
+  (`t="d"`) are always non-scalar under both date options, preserving Wasm behavior
+  (owner decision, 2026-12-03).
+- `Worksheet::scalar_guards` takes `&mut self` to populate the Workbook's
+  per-sheet, per-package-generation cache. Worksheet scalar reads validate cell
+  coordinates across the whole sheet. Range scalar reads validate cell contents
+  within the requested rectangle and propagate incomplete role scans.
+- The Wasm adapter uses the same classifier for reads and edit preflight. Its
+  batch validation can keep a guard snapshot, and its error boundary adds the
+  sheet name to `NonScalarCell` to preserve the existing JavaScript message.
+- The hidden `ScalarGuards` type and `Worksheet::{scalar_guard_snapshot,
+  scalar_guard_contains, read_guarded_scalar, check_scalar_edit}` methods are
+  for the Wasm adapter and carry no compatibility guarantee. Snapshot consumers
+  require the originating workbook, sheet and package generation. A stopped
+  census returns its original error before a snapshot can be used.
+- A range containing an unprojectable value fails during `read_range`; a
+  single-cell scalar read can return `Ok(None)` for that cell.
+- Successful in-place cell edits that keep coordinate indexes valid and
+  preserve merges and formula result ranges carry the validated guard ranges
+  forward internally. They issue snapshots for the new package generation.
+  Snapshots already held by an adapter still expire when the package changes.

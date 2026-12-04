@@ -3,7 +3,8 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::num::NonZeroUsize;
 
-use ooxml_core::{QName, RawNode, value::parse_on_off};
+use ooxml_core::value::{parse_on_off, parse_u32};
+use ooxml_core::{QName, RawNode};
 use ooxml_schema::wml::NS_W;
 
 use crate::{Document, Error, Paragraph, Result, Run, StyleKind};
@@ -646,15 +647,15 @@ fn numbering<'a>(
         id = val(numpr, "numId").or(id);
         level = val(numpr, "ilvl").or(level);
     }
-    let mut id = id?.parse::<u32>().ok()?;
+    let mut id = parse_u32(id?)?;
     let id_matches =
-        |node: &RawNode, key, id| node.attr(w(key)).and_then(|n| n.parse::<u32>().ok()) == Some(id);
+        |node: &RawNode, key, id| node.attr(w(key)).and_then(parse_u32) == Some(id);
     let mut visited = BTreeSet::new();
     while id != 0 && visited.insert(id) {
         let num = root
             .elements()
             .find(|node| node.is(w("num")) && id_matches(node, "numId", id))?;
-        let abstract_id = val(num, "abstractNumId")?.parse::<u32>().ok()?;
+        let abstract_id = parse_u32(val(num, "abstractNumId")?)?;
         let abstract_num = root.elements().find(|node| {
             node.is(w("abstractNum")) && id_matches(node, "abstractNumId", abstract_id)
         })?;
@@ -668,9 +669,8 @@ fn numbering<'a>(
                         .attr(w("ilvl"))
                 })
             })
-            .unwrap_or("0")
-            .parse::<u32>()
-            .ok()?;
+            .unwrap_or("0");
+        let lvl = parse_u32(lvl)?;
         let override_level = num
             .elements()
             .find(|node| node.is(w("lvlOverride")) && id_matches(node, "ilvl", lvl))
@@ -686,9 +686,7 @@ fn numbering<'a>(
             StyleKind::of(node.attr(w("type"))) == StyleKind::Numbering
                 && node.attr(w("styleId")) == Some(linked_id)
         })?;
-        id = val(child(child(linked_style, "pPr")?, "numPr")?, "numId")?
-            .parse()
-            .ok()?;
+        id = parse_u32(val(child(child(linked_style, "pPr")?, "numPr")?, "numId")?)?;
     }
     None
 }
