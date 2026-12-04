@@ -7,6 +7,7 @@
 
 use std::path::Path;
 
+use ooxml_core::Package;
 use ooxml_pptx::{Presentation, Rect};
 use serde_json::{Value, json};
 
@@ -20,6 +21,22 @@ const CHANGED: &[&str] = &[
     "ppt/viewProps.xml",
     "ppt/_rels/viewProps.xml.rels",
 ];
+
+fn write_hidden_slide_input(dir: &Path) {
+    let mut package = Package::open(format!("{FIX}/poi/sample.pptx")).unwrap();
+    let slide_name = "ppt/slides/slide1.xml";
+    let slide = String::from_utf8(package.read_part(slide_name).unwrap()).unwrap();
+    assert!(slide.contains("<p:sld "));
+    let slide = slide.replacen("<p:sld ", "<p:sld show='&#x9;false ' ", 1);
+    package.set_part(slide_name, slide.into_bytes()).unwrap();
+
+    let app_name = "docProps/app.xml";
+    let app = String::from_utf8(package.read_part(app_name).unwrap()).unwrap();
+    assert!(app.contains("<HiddenSlides>0</HiddenSlides>"));
+    let app = app.replacen("<HiddenSlides>0</HiddenSlides>", "<HiddenSlides>1</HiddenSlides>", 1);
+    package.set_part(app_name, app.into_bytes()).unwrap();
+    package.save(dir.join("hidden-whitespace.pptx")).unwrap();
+}
 
 fn main() {
     let dir = std::env::args().nth(1).expect("usage: structure_cases <out-dir>");
@@ -38,6 +55,8 @@ fn main() {
     let new_deck = Presentation::new_with(ooxml_pptx::NewOptions { created: std::time::UNIX_EPOCH }).unwrap().to_bytes().unwrap();
     std::fs::write(Path::new(&dir).join("new.pptx"), &new_deck).unwrap();
     files.insert(0, "@new.pptx".into());
+    write_hidden_slide_input(Path::new(&dir));
+    files.push("@hidden-whitespace.pptx".into());
     let mut cases: Vec<Value> = Vec::new();
     for f in &files {
         let src = match f.strip_prefix('@') {
@@ -48,15 +67,21 @@ fn main() {
         let n = p0.slide_count();
         let layouts = p0.layouts().unwrap();
         let mut ops: Vec<(&str, Value)> = Vec::new();
-        for (k, l) in layouts.iter().enumerate().take(if f.starts_with('@') { 11 } else { 3 }) {
+        let layout_count = match f.as_str() {
+            "@new.pptx" => 11,
+            "@hidden-whitespace.pptx" => 0,
+            _ => 3,
+        };
+        for (k, l) in layouts.iter().enumerate().take(layout_count) {
             let at = if k == 0 { Value::Null } else { json!(k.min(n)) };
             ops.push(("add", json!({"layout_part": l.part, "layout": l.name, "at": at})));
         }
-        for i in 0..n {
+        let hidden_case = f == "@hidden-whitespace.pptx";
+        for i in 0..if hidden_case { 1 } else { n } {
             ops.push(("delete", json!({"index": i})));
             ops.push(("duplicate", json!({"index": i, "at": null})));
         }
-        if n > 1 {
+        if n > 1 && !hidden_case {
             ops.push(("move", json!({"from": 0, "to": n - 1})));
             ops.push(("move", json!({"from": n - 1, "to": 0})));
         }
@@ -71,12 +96,16 @@ fn main() {
                 "duplicate" => p.duplicate_slide(args["index"].as_u64().unwrap() as usize, None).map(|_| ()),
                 _ => p.move_slide(args["from"].as_u64().unwrap() as usize, args["to"].as_u64().unwrap() as usize),
             };
-            if r.is_err() {
+            if let Err(error) = r {
+                assert!(!hidden_case, "{op} must succeed on the hidden-slide oracle input: {error}");
                 continue;
             }
             let out = format!("{:03}.pptx", cases.len());
             p.save(Path::new(&dir).join(&out)).unwrap();
-            cases.push(json!({"input": f, "output": out, "op": op, "args": args, "changed": CHANGED}));
+            cases.push(json!({
+                "input": f, "output": out, "op": op, "args": args,
+                "changed": CHANGED, "exact_app_counts": hidden_case,
+            }));
         }
     }
     let input = "poi/sample.pptx";
