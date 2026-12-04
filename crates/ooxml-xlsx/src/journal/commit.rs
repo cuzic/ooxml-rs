@@ -12,7 +12,7 @@ use std::collections::BTreeMap;
 use std::sync::Arc;
 
 use super::replay::Mark;
-use super::state::{StyleComparison, p_content, state_of, style_index};
+use super::state::{StyleSeedCandidate, p_content, state_of, style_index};
 use super::{CellKey, Journal, JournalError};
 use crate::error::Result;
 use crate::reference::CellIndex;
@@ -173,14 +173,22 @@ impl Journal {
     /// Replay keeps the full structural log, so exclude its later entries.
     pub(super) fn calc_inputs_before(&mut self, before: Option<u64>) -> Result<CalcInputs> {
         let mut out = CalcInputs::default();
-        let mut styles = StyleComparison::default();
-        let mut keys: Vec<CellKey> = self.tracked.keys().copied().collect();
-        keys.extend(self.carried.keys().filter(|k| !self.tracked.contains_key(k)));
-        for k in keys {
-            let Some((sheet, at)) = self.cell_index(&k) else {
-                continue;
-            };
-            let (content_seq, style_seq, differs, base_p_formula, base_s) = match self.tracked.get(&k) {
+        let mut style_candidates = Vec::new();
+        let tracked = self.tracked.iter().map(|(key, entry)| (key, Some(entry), self.carried.get(key).copied()));
+        let carried = self.carried.iter().filter(|(key, _)| !self.tracked.contains_key(key))
+            .map(|(key, entry)| (key, None, Some(*entry)));
+        let mut last_sheet = None;
+        let mut axes = None;
+        for (key, tracked, carried) in tracked.chain(carried) {
+            if last_sheet != Some(key.sheet) {
+                last_sheet = Some(key.sheet);
+                axes = self.sheet_index_of(key.sheet)
+                    .zip(self.rows.get(&key.sheet).zip(self.cols.get(&key.sheet)));
+            }
+            let Some((sheet, (rows, cols))) = axes else { continue };
+            let Some((row, col)) = rows.index_of(key.row).zip(cols.index_of(key.col)) else { continue };
+            let at = CellIndex { row, col };
+            let (content_seq, style_seq, differs, base_p_formula, base_s) = match tracked {
                 Some(t) => (
                     t.content_seq,
                     t.style_seqs.last().copied(),
@@ -192,7 +200,6 @@ impl Journal {
             };
             // §4.4: a carried content mark is a content change; R3 starts its
             // strip set at the content-changed cells
-            let carried = self.carried.get(&k).copied();
             let content_seq = content_seq.or(carried.and_then(|c| c.content_seq));
             let base_formula = carried.map(|c| c.base_formula).or(base_p_formula);
             if let (Some(q), Some(base_formula)) = (content_seq, base_formula) {
@@ -210,14 +217,11 @@ impl Journal {
                 // Style sensitivity is recorded at append time. At the save
                 // or read, compare the resolved style and presence to Base.
                 let base_s = carried.map_or(base_s, |c| c.base_s);
-                let snap = self.shadow.snapshot_cell(sheet, at)?;
-                let changed = match (base_s, snap.node().map(style_index)) {
-                    (Some(a), Some(b)) if a != b => !styles.equivalent(&self.shadow, a, b),
-                    (a, b) => a != b,
-                };
-                if changed {
-                    out.style_seeds.push((sheet, at, q));
-                }
+                style_candidates.push(StyleSeedCandidate {
+                    seed: (sheet, at, q),
+                    base: base_s,
+                    current: None,
+                });
             }
             #[cfg(test)]
             if self.is_mutant(SaveMutant::R3SubtractChanged) && differs && content_seq.is_none() {
@@ -229,6 +233,13 @@ impl Journal {
                 out.cached.push((sheet, at));
             }
         }
+        for sheet in style_candidates.chunk_by_mut(|a, b| a.seed.0 == b.seed.0) {
+            let mut cells = self.shadow.indexed_cells(sheet[0].seed.0)?;
+            for candidate in sheet {
+                candidate.current = cells.node(candidate.seed.1)?.map(style_index);
+            }
+        }
+        self.style_comparison.append_changed_seeds(&self.shadow, style_candidates, &mut out.style_seeds);
         // a dead id's formula change is still a formula-set change
         // (`adr_dead_mark_drops_fx`)
         #[cfg(test)]
@@ -433,7 +444,7 @@ impl Journal {
             self.stale = Some(mark);
         }
         let r = self.save_inner(mark);
-        match r {
+        let result = match r {
             Ok(bytes) => {
                 self.stale = None;
                 Ok(bytes)
@@ -442,7 +453,10 @@ impl Journal {
                 let seq = self.log.last().map_or(0, |o| o.seq);
                 Err(self.recover(mark, seq, source))
             }
-        }
+        };
+        // R3 populated the cache before R4 could renumber the styles.
+        self.style_comparison.reset();
+        result
     }
 
     fn save_inner(&mut self, mark: Mark) -> Result<Vec<u8>> {
