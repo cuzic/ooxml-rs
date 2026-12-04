@@ -6,6 +6,8 @@
 
 use std::collections::HashMap;
 
+use super::model::{FRESH, Model};
+use super::predicates::Cell;
 use super::fixtures::{custom_styles, oracle_workbook, package, plain};
 use super::*;
 use crate::journal::ids::{Axis, Epoch, HandleId, Run, SheetId, StepKind};
@@ -1091,13 +1093,13 @@ pub(super) fn chart_cache_parts(xml: &str) -> (String, NumRefs) {
 /// are back to Base. Within one cache the points of both sides have strictly
 /// increasing `idx` (no duplicate, no reordering), and the Journal's points
 /// the sequential side has are the sequential ones.
-fn chart_cache_allowed(base: &dyn Fn(&str, usize) -> Option<String>, seq: &str, journal: &str) -> Result<(), String> {
+fn chart_cache_allowed(base: &dyn Fn(usize, usize) -> Option<String>, seq: &str, journal: &str) -> Result<(), String> {
     let (s_skel, s_refs) = chart_cache_parts(seq);
     let (j_skel, j_refs) = chart_cache_parts(journal);
     if s_skel != j_skel || s_refs.len() != j_refs.len() {
         return Err("the charts differ outside their points".into());
     }
-    for ((f, sp), (_, jp)) in s_refs.iter().zip(&j_refs) {
+    for (ref_i, ((f, sp), (_, jp))) in s_refs.iter().zip(&j_refs).enumerate() {
         let increasing = |p: &[(usize, String)]| p.windows(2).all(|w| w[0].0 < w[1].0);
         if !increasing(sp) || !increasing(jp) {
             return Err(format!("{f}: duplicate or reordered points"));
@@ -1107,7 +1109,7 @@ fn chart_cache_allowed(base: &dyn Fn(&str, usize) -> Option<String>, seq: &str, 
             return Err(format!("{f}: the sequential points {sp:?} are not the Journal's {shared:?}"));
         }
         for (idx, v) in jp.iter().filter(|(i, _)| !sp.iter().any(|(j, _)| j == i)) {
-            if base(f, *idx).as_deref() != Some(v.as_str()) {
+            if base(ref_i, *idx).as_deref() != Some(v.as_str()) {
                 return Err(format!("{f}[{idx}]: the Journal's {v} is not the Base cache of a cell back to Base"));
             }
         }
@@ -1115,29 +1117,46 @@ fn chart_cache_allowed(base: &dyn Fn(&str, usize) -> Option<String>, seq: &str, 
     Ok(())
 }
 
-/// `(formula, idx)` to the Base cache of the referenced cell: a number, and
-/// only for an `idx` inside the referenced range (PR 278 m6).
-type Lookup = Box<dyn Fn(&str, usize) -> Option<String>>;
+/// Per chart part (by name), per `numRef` in document order: the cell each point `idx` was
+/// built from, as the Base ids of its sheet, row and column (`None`: no Base cell, a line
+/// the case inserted). Recorded when the chart is added, in the coordinates of that moment
+/// (PR #336 round 2 M1): points keep the numbering of the range at the AddChart step, and
+/// a later structural op moves the range but renumbers nothing.
+pub(crate) type ChartOrigins = std::collections::BTreeMap<String, Vec<Vec<Option<Cell>>>>;
 
-fn base_lookup(base: &[u8]) -> Lookup {
-    let base_wb = std::cell::RefCell::new(Workbook::from_bytes(base.to_vec()).unwrap());
-    let base_wb_lookup = move |f: &str, idx: usize| -> Option<String> {
-        // `Sheet1!$C$1:$C$3`: one column or one row
+/// The cells of `f` (`Sheet1!$C$1:$C$3`: one column or one row) as Base ids, in point order.
+/// `names` are the sheet names by position now.
+pub(crate) fn range_origin(f: &str, names: &[String], model: &Model) -> Vec<Option<Cell>> {
+    let range = || {
         let (sheet, range) = f.split_once('!')?;
+        let position = names.iter().position(|n| n.eq_ignore_ascii_case(sheet.trim_matches('\'')))?;
         let (a, b) = range.replace('$', "").split_once(':').map(|(a, b)| (a.to_owned(), b.to_owned()))?;
-        let (a, b) = (at(&a), at(&b));
-        let (row, col, len) = if a.col == b.col { (a.row + idx as u32, a.col, b.row - a.row + 1) } else { (a.row, a.col + idx as u32, b.col - a.col + 1) };
-        if idx as u32 >= len {
-            return None;
-        }
-        let mut base_wb = base_wb.borrow_mut();
-        let i = base_wb.sheet_index(sheet).ok()?;
-        match base_wb.worksheet_by_index(i).ok()?.cell(row, col).ok()??.value().ok()? {
-            crate::worksheet::CellValue::Number(n) => Some(n.to_string()),
-            _ => None,
-        }
+        Some((position, at(&a), at(&b)))
     };
-    Box::new(base_wb_lookup)
+    let Some((position, a, b)) = range() else { return Vec::new() };
+    let cells: Vec<CellIndex> = if a.col == b.col && b.row >= a.row {
+        (a.row..=b.row).map(|row| CellIndex { row, col: a.col }).collect()
+    } else if a.row == b.row && b.col >= a.col {
+        (a.col..=b.col).map(|col| CellIndex { row: a.row, col }).collect()
+    } else {
+        Vec::new()
+    };
+    cells
+        .into_iter()
+        .map(|c| model.id_of((position, c)))
+        .map(|id| (id.1.row < FRESH && id.1.col < FRESH).then_some(id))
+        .collect()
+}
+
+/// The Base cache (a number) of a cell given by Base ids, if it has one.
+fn base_cache(base: &std::cell::RefCell<Workbook>, base_names: &[String], id: Option<Cell>) -> Option<String> {
+    let (sheet, at) = id?;
+    let mut base = base.borrow_mut();
+    let i = base.sheet_index(base_names.get(sheet)?).ok()?;
+    match base.worksheet_by_index(i).ok()?.cell(at.row, at.col).ok()??.value().ok()? {
+        crate::worksheet::CellValue::Number(n) => Some(n.to_string()),
+        _ => None,
+    }
 }
 
 /// The real sequential run against the Journal's shadow: everything outside
@@ -1151,17 +1170,24 @@ fn chart_allowance(p: &Pair, base: &[u8]) -> Result<usize, String> {
         &p.seq.to_bytes().unwrap(),
         &p.j.shadow().to_bytes().unwrap(),
         base,
+        &p.chart_origins,
     )
 }
 
-fn chart_output_allowance(seq: &[u8], journal: &[u8], base: &[u8]) -> Result<usize, String> {
+pub(super) fn chart_output_allowance(seq: &[u8], journal: &[u8], base: &[u8], origins: &ChartOrigins) -> Result<usize, String> {
     use crate::journal::project::{diff_keys, project};
     let keys = diff_keys(&project(seq), &project(journal));
     if !keys.iter().all(|k| k.starts_with("xl/charts/chart")) {
         return Err(format!("P differs outside the chart caches: {keys:?}"));
     }
-    let lookup = base_lookup(base);
+    let base_wb = std::cell::RefCell::new(Workbook::from_bytes(base.to_vec()).unwrap());
+    let base_names: Vec<String> = base_wb.borrow().sheet_names().map(str::to_owned).collect();
     for k in &keys {
+        // the Base cell each point came from, never a position in the output's range
+        let lookup = |ref_i: usize, idx: usize| {
+            let id = origins.get(k.as_str()).and_then(|refs| refs.get(ref_i)).and_then(|cells| cells.get(idx)).copied().flatten();
+            base_cache(&base_wb, &base_names, id)
+        };
         let read = |bytes: &[u8]| String::from_utf8(Workbook::from_bytes(bytes.to_vec()).unwrap().pkg.read_part(k).unwrap().to_vec()).unwrap();
         chart_cache_allowed(&lookup, &read(seq), &read(journal)).map_err(|e| format!("{k}: {e}"))?;
     }
@@ -1212,7 +1238,7 @@ fn chart_equals_plain_chart_over_saved_prefix(base: &[u8], ops: &[OpInput], char
 
 #[test]
 fn the_chart_allowance_is_exact() {
-    let base = |_: &str, i: usize| (i == 0).then(|| "2".to_owned());
+    let base = |_: usize, i: usize| (i == 0).then(|| "2".to_owned());
     let chart = |pts: &str, extra: &str| {
         format!("<c:x/><c:numRef><c:f>S!$C$1:$C$3</c:f><c:numCache><c:ptCount val=\"3\"/>{pts}</c:numCache></c:numRef><c:y>{extra}</c:y>")
     };
@@ -1233,7 +1259,7 @@ fn the_chart_allowance_is_exact() {
     assert!(chart_cache_allowed(&base, &chart("", ""), &chart(&dup, "")).is_err());
     assert!(chart_cache_allowed(&base, &chart(&pt(0, "2"), ""), &chart(&dup, "")).is_err());
     // reordered points (the second is the Base cache too)
-    let base2 = |_: &str, i: usize| (i < 2).then(|| "2".to_owned());
+    let base2 = |_: usize, i: usize| (i < 2).then(|| "2".to_owned());
     let (p0, p1) = (pt(0, "2"), pt(1, "2"));
     assert_eq!(chart_cache_allowed(&base2, &chart("", ""), &chart(&format!("{p0}{p1}"), "")), Ok(()));
     assert!(chart_cache_allowed(&base2, &chart("", ""), &chart(&format!("{p1}{p0}"), "")).is_err());
@@ -1247,7 +1273,9 @@ fn the_chart_allowance_is_exact() {
     let later = format!("{}<c:extLst/>{}", pt(0, "2"), pt(1, "2"));
     assert!(chart_cache_allowed(&base2, &chart("", ""), &chart(&later, "")).is_err());
     // m6: a point whose idx is past the referenced range (3 points)
-    let look = base_lookup(&oracle_workbook("A1:C5"));
+    let wb = std::cell::RefCell::new(Workbook::from_bytes(oracle_workbook("A1:C5")).unwrap());
+    let names = vec!["Sheet1".to_owned()];
+    let look = |f: &str, idx: usize| base_cache(&wb, &names, range_origin(f, &names, &Model::identity()).get(idx).copied().flatten());
     assert_eq!(look("Sheet1!$C$3:$C$3", 0), Some("7".to_owned()));
     assert_eq!(look("Sheet1!$C$1:$C$3", 2), Some("7".to_owned()));
     assert_eq!(look("Sheet1!$C$1:$C$2", 2), None, "C3 is past the two-point range");
@@ -1398,9 +1426,10 @@ fn generated_chart_prefix(
         return Err("live chart differs from the plain chart over save(prefix)".into());
     }
     let allow_base_points = revert && insert_rows == 0;
+    let origins = p.chart_origins.clone();
     let out = if allow_base_points {
         p.finish_with_projection(|seq, journal| {
-            let differences = chart_output_allowance(seq, journal, &base)?;
+            let differences = chart_output_allowance(seq, journal, &base, &origins)?;
             if differences == 1 {
                 Ok(())
             } else {

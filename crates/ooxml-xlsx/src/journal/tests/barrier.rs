@@ -430,6 +430,15 @@ fn scenario(m: Option<BarrierMutant>) {
     assert_eq!(barrier_seqs(&p.j), vec![1, 2, 3, 4]);
     p.finish();
     assert_replays(&mut p);
+    // The logged ops come back as the inputs given (ranges as written). A byte
+    // comparison of the shadow does not see a range text that parses to the same
+    // ranges, and the replay's own `debug_assert_eq!` exists in debug builds only:
+    // this keeps `ReplayCanonical` killed with and without debug assertions.
+    assert_eq!(p.j.log().len(), p.applied.len());
+    for (l, given) in p.j.log().iter().zip(&p.applied) {
+        let back = p.j.input_of(&l.op).expect("input_of");
+        assert_eq!(format!("{:?}", back.kind), format!("{:?}", given.kind), "seq {}: input_of gives back what was appended", l.seq);
+    }
 }
 
 #[test]

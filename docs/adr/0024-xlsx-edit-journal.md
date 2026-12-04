@@ -1082,6 +1082,18 @@ moved revision 7's §4.2 `start`, §4.4, §7, §7.1, §7.2 and the Commit-time p
   `noise_overlapping_a_chart_source_is_net_zero_in_both_outputs` (noise on a
   precedent and on a source cell, before and after the chart, written back to its
   Base content: F and L are equal in P).
+- **J3e-a: stronger oracles (PR #336).** Oracle 13 compares every parsed part's dirty
+  state, the whole census, dependency graph, shared-string reverse lookup, Base counts,
+  `removed_sheet_ids` and the sheet-id vectors; oracle 1 draws chart sheets (with
+  structural ops) and applies owner decisions 4 and 9 through one allowance. The chart
+  allowance looks the Base cache up through the case's structural and sheet ops, so it
+  stays exact after a row or column op (round 1 M1: after a chart sheet, neither side
+  refreshes the chart's points on a structural op, and the Journal's extra point is the
+  Base cache of the original cell). **Known difference (issue #430):** `add_table` over an
+  array result cell whose cache an earlier op strips is refused by the sequential API
+  with `ArrayResultCell` and by the Journal with `TableRange("cell not empty")` (R3
+  defers the strip). Both refuse and change nothing; the harness tolerates exactly this
+  pair (`known_table_refusal_difference`) until the issue is fixed.
 - **J1 acceptance (J1g).** (a) *Runs* (release, `OOXML_J1_CASES=20000`,
   `#[ignore]`d, by hand): oracle 11 (history independence, all four variants,
   with oracle 4 and part-writing barrier ops in F) 20,000 cases in 155 s;
