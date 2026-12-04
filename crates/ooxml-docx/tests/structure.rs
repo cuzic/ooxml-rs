@@ -698,3 +698,63 @@ fn section_break_later_half_namespace_refusal_is_atomic() {
     );
     assert_eq!([doc.generation(p(0)), doc.generation(p(1))], generations);
 }
+
+#[test]
+fn like_neighbour_copies_mark_formatting_to_its_inserted_text() {
+    let mark = r#"<w:rPr><w:b/><w:sz w:val="2"/></w:rPr>"#;
+    let original = format!("<w:p><w:pPr>{mark}</w:pPr></w:p>");
+    let other = "<w:p><w:r><w:t>Other</w:t></w:r></w:p>";
+    for section in ["", r#"<w:sectPr><w:pgSz w:w="11906"/></w:sectPr>"#] {
+        let body = if section.is_empty() {
+            format!("{original}{other}")
+        } else {
+            format!("{other}<w:p><w:pPr>{mark}{section}</w:pPr></w:p>")
+        };
+        let input = package(&document_xml(&body), &[]);
+        let mut doc = Document::from_bytes(input.clone()).unwrap();
+        let anchor = p(usize::from(!section.is_empty()));
+        let inserted = doc.insert_paragraph(Place::After(anchor), "New", &ParagraphSpec::LikeNeighbour).unwrap();
+        let new = format!("<w:p><w:pPr>{mark}{section}</w:pPr><w:r>{mark}<w:t>New</w:t></w:r></w:p>");
+        let expected = if section.is_empty() {
+            format!("{original}{new}{other}")
+        } else {
+            format!("{other}{original}{new}")
+        };
+        assert_eq!(body_of(&doc), expected);
+        let saved = doc.to_bytes().unwrap();
+        let unchanged = |bytes: &[u8]| {
+            entries(bytes).into_iter().filter(|(name, ..)| name != "word/document.xml").collect::<Vec<_>>()
+        };
+        assert_eq!(unchanged(&saved), unchanged(&input));
+        let reopened = Document::from_bytes(saved).unwrap();
+        assert_eq!(reopened.paragraph_at(inserted).unwrap().text(), "New");
+    }
+}
+
+#[test]
+fn copying_a_hidden_mark_refuses_only_when_creating_its_text_run() {
+    let body = "<w:p><w:pPr><w:rPr><w:vanish/></w:rPr></w:pPr></w:p>";
+    let styles = story_xml("styles", r#"<w:style w:type="paragraph" w:styleId="Para"/>"#);
+    let input = package(&document_xml(body), &[("styles", "styles.xml", &styles)]);
+    let mut doc = Document::from_bytes(input.clone()).unwrap();
+    let generation = doc.generation(p(0));
+    assert_matches!(
+        doc.insert_paragraph(Place::After(p(0)), "New", &ParagraphSpec::LikeNeighbour),
+        Err(Error::MarkHidden)
+    );
+    assert_eq!(doc.generation(p(0)), generation);
+    assert!(doc.to_bytes().unwrap() == input);
+    for (spec, text, new) in [
+        (ParagraphSpec::LikeNeighbour, "", body),
+        (ParagraphSpec::Plain, "New", "<w:p><w:r><w:t>New</w:t></w:r></w:p>"),
+        (
+            ParagraphSpec::Style("Para".into()),
+            "New",
+            r#"<w:p><w:pPr><w:pStyle w:val="Para"/></w:pPr><w:r><w:t>New</w:t></w:r></w:p>"#,
+        ),
+    ] {
+        let mut doc = Document::from_bytes(input.clone()).unwrap();
+        doc.insert_paragraph(Place::After(p(0)), text, &spec).unwrap();
+        assert_eq!(body_of(&doc), format!("{body}{new}"));
+    }
+}
