@@ -776,3 +776,21 @@ fn meta_fixture_formula_without_ca_differs_from_the_base() {
     assert!(d.starts_with("xl/worksheets/sheet1.xml/cell/4,4:"), "{d}");
     assert!(d.contains("ca: true"), "the Base side has ca: {d}");
 }
+
+#[test]
+fn matrix_equivalent_xf_write_is_not_a_journal_style_seed() {
+    let base = std::fs::read(poi_dir().join("MatrixFormulaEvalTestData.xlsx")).unwrap();
+    let mut p = Pair::new(&base);
+    p.step(cell(0, "O30", CellCall::StyleIndex(2))).unwrap();
+    assert!(p.j.calc_inputs().unwrap().style_seeds.is_empty());
+    let outputs = p.finish_live();
+    use super::predicates::Doc;
+    assert!(Doc::of(&outputs.seq).full_calc_on_load());
+    let saved = outputs.journal.unwrap();
+    assert!(!Doc::of(&saved).full_calc_on_load());
+    assert_eq!(Doc::of(&saved).caches(), Doc::of(&base).caches());
+    let mut wb = Workbook::from_bytes(saved).unwrap();
+    let sheet = wb.worksheet().unwrap();
+    let edited = sheet.cell(29, 14).unwrap().unwrap();
+    assert_eq!(edited.raw().attr(ooxml_core::QName::new("", "s")), Some("2"));
+}

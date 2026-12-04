@@ -1329,6 +1329,37 @@ fn the_stale_cache_mutant_fails_the_prefix_comparison() {
     assert!(e.contains("differs from the plain chart"), "{e}");
 }
 
+/// Owner decisions 8 and 9 (2026-12-03, #319): an equivalent XF left in place
+/// (not reverted) is no R3 seed, so the Journal's chart keeps the Base point
+/// that sequential code does not have; the strict comparison against the plain
+/// chart over `save(prefix)` still holds. A non-equivalent XF is a seed on both
+/// sides and gets no allowance: the stale-cache mutant must be caught there.
+#[test]
+fn an_equivalent_xf_left_in_place_is_allowed_a_non_equivalent_one_is_not() {
+    let stale = Some(SheetMutant::ChartReadsStaleCache);
+    let sheet = r#"<sheetData><row r="1"><c r="A1" s="1"><v>1</v></c><c r="B1"><f>CELL("color",A1)</f><v>0</v></c><c r="C1"><f>B1+1</f><v>1</v></c></row></sheetData>"#;
+    let base = package(&[("Sheet1", sheet.into()), ("Other", "<sheetData/>".into())], &[], None, &custom_styles(true));
+    let ops = |index: u32| [c1("A1", CellCall::StyleIndex(index)), chart_over("Sheet1!$C$1:$C$1")];
+    // equivalent (4 resolves like 1), not reverted: strict equality, and the
+    // sequential side differs by exactly the Base point
+    chart_equals_plain_chart_over_saved_prefix(&base, &ops(4), 1, None).unwrap();
+    let mut p = Pair::new(&base);
+    for op in ops(4) {
+        p.step(op).unwrap();
+    }
+    finish_allowing_chart_caches(&p, &base);
+    // non-equivalent (2): a seed, the chart has no point; no allowance, so the
+    // stale-cache mutant is a difference
+    chart_equals_plain_chart_over_saved_prefix(&base, &ops(2), 1, None).unwrap();
+    let e = chart_equals_plain_chart_over_saved_prefix(&base, &ops(2), 1, stale).unwrap_err();
+    assert!(e.contains("differs from the plain chart"), "{e}");
+    let mut p = Pair::new(&base);
+    for op in ops(2) {
+        p.step(op).unwrap();
+    }
+    assert_eq!(chart_allowance(&p, &base), Ok(0));
+}
+
 #[test]
 fn a_write_straddling_the_chart_has_the_stated_caches_on_both_sides() {
     // m5: A1 = 9 before add_chart_sheet, its revert after. C1 = A1*2 and
