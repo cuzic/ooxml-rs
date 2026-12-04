@@ -1316,6 +1316,7 @@ Binding element steps and declared prefixes use the Namespaces in XML
 NCName grammar based on XML 1.0 fifth-edition name characters. Matching
 preserves the lexical Unicode spelling of each name. Names admitted only
 by the former Unicode alphabetic and alphanumeric checks are refused
-with `UnsupportedBinding` before any edit. The documented Core helper
+with `UnsupportedBinding` before any edit. A peer binding with an invalid
+NCName does not participate in propagation. The documented Core helper
 `ooxml_core::name::is_ncname` supplies the same lexical check to the existing
 lens namespace-declaration validation and to Word data bindings.
