@@ -28,6 +28,9 @@ use crate::story::{
 use crate::text::{Piece, check_text_only, current_pieces, lacks_needed_preserve, map_text, needs_preserve, run_text};
 use crate::{RunContext, WriteProtection};
 
+const WORD_REL: &str = "http://schemas.openxmlformats.org/officeDocument/2006/relationships/";
+const GLOSSARY_REL: &str = "http://schemas.openxmlformats.org/officeDocument/2006/relationships/glossaryDocument";
+
 /// A document-level write gate (ADR-0004 §6, W1–W3), computed at open.
 #[derive(Clone, Debug)]
 enum Gate {
@@ -91,7 +94,7 @@ pub struct Document {
     /// paragraphs a value never used before in this `Document`.
     gen_counter: u64,
     gates: Vec<Gate>,
-    /// Parts named by the main part's settings relationships (ADR-0007 §6.3).
+    /// Stored names resolved from the main part's settings relationships (ADR-0007 §6.3).
     pub(crate) settings_parts: Vec<String>,
     /// The part named by the main part's styles relationship (ADR-0007 §5).
     pub(crate) styles_part: Option<String>,
@@ -173,7 +176,7 @@ impl Document {
         };
         // Every settings relationship (ECMA-376 allows one; with more, any
         // part that turns a gate on turns it on, review round 3, m11).
-        let settings = target(SETTINGS_RELATIONSHIP, false);
+        let settings = target(SETTINGS_RELATIONSHIP, true);
         let settings_parts = settings.clone();
         // two styles relationships: the style operations fail closed (review of
         // PR #59, n3), as settings do with AmbiguousSettings
@@ -188,12 +191,12 @@ impl Document {
                 target(rel_type, allow_equivalent).into_iter().map(move |part| (kind, part))
             })
             .collect();
-        let related = |kind| {
+        let related = |kind, allow_equivalent| {
             let relation = format!("http://schemas.openxmlformats.org/officeDocument/2006/relationships/{kind}");
-            target(&relation, false).into_iter().next()
+            target(&relation, allow_equivalent).into_iter().next()
         };
-        let theme_part = related("theme");
-        let numbering_part = related("numbering");
+        let theme_part = related("theme", false);
+        let numbering_part = related("numbering", true);
         let mut seen = std::collections::BTreeSet::new();
         for (kind, part) in story_parts {
             if !seen.insert(part.clone()) || part == main {
@@ -1146,6 +1149,58 @@ impl Document {
     /// and auxiliary parts that are outside the public story index.
     pub(crate) fn registry_parts(&self, additional: &[&str]) -> Result<Vec<String>> {
         self.registry_parts_with_glossary(additional, true)
+    }
+
+    /// Story parts eligible for main-document annotation edits.
+    pub(crate) fn annotation_story_parts(&self) -> Result<Vec<String>> {
+        let mut parts = self.registry_parts_with_glossary(&[], false)?;
+        if let Some(glossary_parts) = self.glossary_only_story_parts() {
+            parts.retain(|part| !glossary_parts.contains(part));
+        }
+        Ok(parts)
+    }
+
+    /// Story parts related directly to the glossary alone.
+    fn glossary_only_story_parts(&self) -> Option<std::collections::BTreeSet<String>> {
+        let main = self.pkg.relationships(self.main_part_name()).ok()?;
+        let mut glossary_rels = main.by_type(GLOSSARY_REL);
+        let glossary = main.resolve(glossary_rels.next()?)?;
+        if glossary_rels.next().is_some() || !self.pkg.contains(&glossary) {
+            return None;
+        }
+        let relations = self.pkg.relationships(&glossary).ok()?;
+        let mut glossary_parts: std::collections::BTreeSet<_> = relations
+            .iter()
+            .filter(|rel| {
+                matches!(
+                    rel.rel_type.strip_prefix(WORD_REL),
+                    Some("header" | "footer" | "footnotes" | "endnotes" | "comments")
+                )
+            })
+            .filter_map(|rel| relations.resolve(rel))
+            .filter(|part| self.pkg.contains(part))
+            .collect();
+        if glossary_parts.is_empty() {
+            return None;
+        }
+
+        for story in self.stories() {
+            let part = story.id().part();
+            glossary_parts.remove(part);
+            let story_rels;
+            let relations = if part == self.main_part_name() {
+                &main
+            } else {
+                story_rels = self.pkg.relationships(part).ok()?;
+                &story_rels
+            };
+            for target in relations.iter().filter_map(|rel| relations.resolve(rel)) {
+                if let Some(stored) = self.pkg.part_name(&target) {
+                    glossary_parts.remove(stored);
+                }
+            }
+        }
+        Some(glossary_parts)
     }
 
     pub(crate) fn registry_parts_with_glossary(&self, additional: &[&str], glossary: bool) -> Result<Vec<String>> {

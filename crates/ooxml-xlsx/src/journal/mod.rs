@@ -1217,6 +1217,37 @@ impl Journal {
         Ok(cells)
     }
 
+    /// The ordinary workbook at the table call's input boundary. Use the
+    /// raw inputs in their historical coordinates, including R1 skips.
+    fn table_validation_prefix(
+        base: &Arc<[u8]>,
+        raw_input: &BTreeMap<u64, OpInput>,
+        before: u64,
+    ) -> Result<Workbook> {
+        let mut refused_splices = std::collections::BTreeSet::new();
+        'rebuild: loop {
+            let mut workbook = Workbook::from_bytes(base.clone())?;
+            for (&seq, raw) in raw_input.range(..before) {
+                if refused_splices.contains(&seq) {
+                    continue;
+                }
+                if let Err(error) = apply_seq(&mut workbook, raw) {
+                    if workbook.check_poisoned().is_err() {
+                        return Err(error);
+                    }
+                    // Ordinary single calls leave the workbook unchanged on
+                    // refusal. A splice can refuse after a grid edit. Rebuild
+                    // without it to preserve the atomic reference (§4.5).
+                    if matches!(raw.kind, OpKind::Splice { .. }) {
+                        refused_splices.insert(seq);
+                        continue 'rebuild;
+                    }
+                }
+            }
+            return Ok(workbook);
+        }
+    }
+
     /// A barrier op: its targets take snapshots first (so R2 sees them), then
     /// its one sequential call runs; nothing is skipped (R1 never judges a
     /// barrier op) and nothing but the cells it writes is restored (§4.1). A
@@ -1294,8 +1325,48 @@ impl Journal {
                 }
             }
         }
-        if let Err(e) = apply_seq(&mut self.shadow, input) {
-            if self.shadow.check_poisoned().is_err() {
+        let projection_failed = std::cell::Cell::new(false);
+        let applied = match call {
+            BarrierCall::AddTable(table)
+                if self.raw_input.first_key_value().is_some_and(|(&first, _)| first < seq) =>
+            {
+                // Replay the caller's prefix even when R1 skipped a write or
+                // the history restored its Base value. Those writes still strip
+                // caches in the sequential API.
+                let mut prefix = None;
+                let mut cache_mask = |at| {
+                    let result = (|| {
+                        if prefix.is_none() {
+                            #[cfg(test)]
+                            if self.barrier_mutant == Some(tests::barrier::BarrierMutant::TableProjectionFails) {
+                                return Err(Error::Malformed("injected table projection failure".into()));
+                            }
+                            prefix = Some(Self::table_validation_prefix(
+                                &self.base,
+                                &self.raw_input,
+                                seq,
+                            )?);
+                        }
+                        prefix
+                            .as_mut()
+                            .expect("prefix built")
+                            .worksheet_by_index(input.sheet)?
+                            .table_cell_is_empty(at)
+                    })();
+                    projection_failed.set(result.is_err());
+                    result
+                };
+                self.shadow
+                    .worksheet_by_index(input.sheet)
+                    .and_then(|mut sheet| {
+                        sheet.add_table_with_cache_mask(table.clone(), Some(&mut cache_mask))
+                    })
+                    .map(drop)
+            }
+            _ => apply_seq(&mut self.shadow, input),
+        };
+        if let Err(e) = applied {
+            if projection_failed.get() || self.shadow.check_poisoned().is_err() {
                 return Err(JournalError::Internal { seq, source: e });
             }
             return Err(JournalError::Op(e));

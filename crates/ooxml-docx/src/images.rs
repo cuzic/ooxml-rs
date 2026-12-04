@@ -175,12 +175,13 @@ impl Document {
         for s in self.stories() {
             let rels = self.pkg.relationships(s.id().part())?;
             for r in rels.by_type(IMAGE_REL) {
-                let Some(name) = rels.resolve(r) else { continue };
-                if !self.pkg.contains(&name) || self.pkg.content_type(&name) != Some(content_type) {
+                let Some(target) = rels.resolve(r) else { continue };
+                let Some(name) = self.pkg.part_name(&target) else { continue };
+                if self.pkg.content_type(name) != Some(content_type) {
                     continue;
                 }
-                if self.pkg.read_part(&name)? == bytes {
-                    return Ok(Some(name));
+                if self.pkg.read_part(name)? == bytes {
+                    return Ok(Some(name.to_owned()));
                 }
             }
         }
@@ -234,7 +235,13 @@ impl Document {
         let existing_rel = match &existing {
             Some(name) => {
                 let rels = self.pkg.relationships(&part)?;
-                rels.by_type(IMAGE_REL).find(|r| rels.resolve(r).as_deref() == Some(name.as_str())).map(|r| r.id.clone())
+                rels.by_type(IMAGE_REL)
+                    .find(|r| {
+                        rels.resolve(r)
+                            .and_then(|target| self.pkg.part_name(&target))
+                            == Some(name.as_str())
+                    })
+                    .map(|r| r.id.clone())
             }
             None => None,
         };

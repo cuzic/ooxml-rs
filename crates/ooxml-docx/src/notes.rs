@@ -2,6 +2,7 @@
 
 use std::{collections::BTreeSet, fmt::NumBuffer};
 
+use ooxml_core::value::parse_i32;
 use ooxml_core::{
     ChildOf, ElementSpec, LensMut, NsDecl, PartNameRequest, QName, RegistryPlan, Target,
     XmlDocument,
@@ -428,6 +429,12 @@ impl Document {
     }
 }
 
+// Settings reference decimal IDs. Preserve lexical equality for tokens
+// outside the note ID domain without conflating separate invalid values.
+fn same_note_id(a: &str, b: &str) -> bool {
+    parse_i32(a).zip(parse_i32(b)).map_or(a == b, |(a, b)| a == b)
+}
+
 fn settings_separators<P, S>(settings: &mut LensMut<'_, Settings>, ids: &[&str]) -> Result<()>
 where
     P: ChildOf<Settings>,
@@ -439,7 +446,7 @@ where
             .as_lens()
             .raw()
             .elements()
-            .any(|node| node.is(S::QNAME) && node.attr(w("id")) == Some(id))
+            .any(|node| node.is(S::QNAME) && node.attr(w("id")).is_some_and(|old| same_note_id(old, id)))
         {
             props.insert::<S>()?.set_attr(w("id"), id)?;
         }
@@ -505,4 +512,33 @@ pub(crate) fn named_annotation_style(
             .set_attr(w("val"), "superscript")?;
     }
     Ok((id, true))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::same_note_id;
+
+    #[test]
+    fn note_separator_id_comparison_preserves_lexical_fallback() {
+        for (a, b) in [
+            ("+0", "0"),
+            (" -0\t", "00"),
+            ("+2147483647", "2147483647"),
+            ("-02147483648", "-2147483648"),
+            ("bad", "bad"),
+            ("2147483648", "2147483648"),
+        ] {
+            assert!(same_note_id(a, b), "{a:?}, {b:?}");
+        }
+        for (a, b) in [
+            ("0", "1"),
+            ("bad", "other"),
+            ("bad", "0"),
+            ("2147483648", "+2147483648"),
+            ("-2147483649", "-02147483649"),
+            ("\u{a0}0", "0"),
+        ] {
+            assert!(!same_note_id(a, b), "{a:?}, {b:?}");
+        }
+    }
 }

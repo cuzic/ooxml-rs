@@ -97,6 +97,19 @@ pub(crate) enum SaveMutant {
     StaleAfterStep2,
     /// The shadow is kept, not reopened from the output.
     NoReopen,
+    /// The reopened shadow keeps the old session's deleted sheet ids (oracle 13).
+    StaleRemovedSheetIds,
+    /// The reopened shadow's styles and shared-strings parts stay dirty (C6's
+    /// missed part, oracle 13).
+    DirtyNonSheetParts,
+    /// A stale `by_pos` entry outside the grid survives the save (oracle 13: PR #280 m2).
+    StaleCensusPosition,
+    /// A stale dependency edge reading far outside the grid survives the save.
+    StaleGraphEdge,
+    /// A stale shared-string reverse lookup entry survives the save.
+    StaleSstLookup,
+    /// The Journal's `SheetId` vector is reversed after the save (oracle 13).
+    ReversedSheetIds,
     /// The log is emptied before serialization has succeeded.
     PublishEarly,
     /// R2 removed: no write-back restores a cell (J1e, oracle 11).
@@ -576,7 +589,50 @@ impl Journal {
         let records = self.compact_records();
         self.base = new_base;
         if let Some((shadow, counts, sst)) = reopened {
+            #[cfg(test)]
+            let stale = self.shadow.removed_sheet_ids.clone();
             self.shadow = shadow;
+            #[cfg(test)]
+            {
+                if self.is_mutant(SaveMutant::StaleRemovedSheetIds) {
+                    self.shadow.removed_sheet_ids = stale;
+                }
+                let first_fid = self.shadow.census.alive().next().map(|(f, _)| f);
+                if self.is_mutant(SaveMutant::StaleCensusPosition)
+                    && let Some(fid) = first_fid
+                {
+                    self.shadow.census.by_pos.insert((0, crate::reference::CellIndex { row: 8, col: 4 }), fid);
+                }
+                if self.is_mutant(SaveMutant::StaleGraphEdge)
+                    && let Some(fid) = first_fid
+                {
+                    let mut g = crate::graph::Graph::build(&self.shadow.env, &self.shadow.census);
+                    g.add(fid, crate::formula::precedents::Prec::Cells(vec![crate::formula::precedents::Rect { sheet: 0, r1: 20, c1: 20, r2: 20, c2: 20 }]));
+                    self.shadow.graph = Some(g);
+                }
+                if self.is_mutant(SaveMutant::StaleSstLookup) {
+                    let mut reg = crate::registry::strings::SharedStrings::activate(&mut self.shadow).expect("activates");
+                    if let Some(r) = reg.as_mut() {
+                        r.poison_lookup();
+                    }
+                    self.shadow.registries.strings = reg;
+                }
+                if self.is_mutant(SaveMutant::DirtyNonSheetParts) {
+                    let parts: Vec<String> = self
+                        .shadow
+                        .pkg
+                        .part_names()
+                        .filter(|n| n.ends_with("styles.xml") || n.ends_with("sharedStrings.xml"))
+                        .map(str::to_owned)
+                        .collect();
+                    for p in parts {
+                        self.shadow.pkg.xml_part_mut(&p).expect("parses").force_rerender();
+                    }
+                }
+                if self.is_mutant(SaveMutant::ReversedSheetIds) {
+                    self.sheets.reverse();
+                }
+            }
             self.base_counts = counts;
             self.base_sst = sst;
         }

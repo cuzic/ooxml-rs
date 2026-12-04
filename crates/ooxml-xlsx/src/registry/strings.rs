@@ -34,6 +34,24 @@ pub(crate) struct SharedStrings {
     has_unique: bool,
 }
 
+#[cfg(test)]
+impl SharedStrings {
+    /// A reverse-lookup entry no item has (oracle 13's mutant).
+    pub(crate) fn poison_lookup(&mut self) {
+        self.reuse.insert("<si><t>poison</t></si>".to_owned(), self.entries + 7);
+    }
+
+    /// The whole state, the reverse lookup sorted (oracle 13 compares it directly).
+    pub(crate) fn lookup_dump(&self) -> String {
+        let mut reuse: Vec<_> = self.reuse.iter().collect();
+        reuse.sort();
+        format!(
+            "{} {:?} {} {} {} {} {reuse:?}",
+            self.part, self.prefix, self.entries, self.refs, self.has_count, self.has_unique
+        )
+    }
+}
+
 /// One run of a rich string: its font (`None` = no `rPr`) and its text,
 /// already `_xHHHH_`-escaped.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]

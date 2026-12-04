@@ -380,3 +380,109 @@ fn wrapped_master_list_is_refused_with_context_and_without_changes() {
     assert_matches!(p.ensure_notes_slide(1), Err(Error::UnsupportedContent(ref message)) if message.contains("notesMasterIdLst inside mc:AlternateContent"));
     assert_eq!(p.to_bytes().unwrap(), before);
 }
+
+const NOTES_TARGET: &str = "../notesSlides/notesSlide1.xml";
+const NOTES_RELS: &str = "ppt/notesSlides/_rels/notesSlide1.xml.rels";
+const NEXT_SLIDE: &str = "ppt/slides/slide3.xml";
+
+#[test]
+fn notes_aliases_read_and_reuse_the_stored_part() {
+    for alias in ["../notesSlides/NOTESSLIDE1.xml", "../notesSlides/%6eotesSlide1.xml"] {
+        let mut pkg = fixture(EXISTING);
+        replace(&mut pkg, SLIDE_RELS, NOTES_TARGET, alias);
+        let input = pkg.to_bytes().unwrap();
+        let mut p = Presentation::from_bytes(input.clone()).unwrap();
+        assert_eq!(p.notes(0).unwrap().unwrap().part_name(), NOTES);
+        assert_eq!(p.deck().unwrap().slide(0).unwrap().notes().unwrap().part_name(), NOTES);
+        assert_eq!(p.notes_mut(0).unwrap().part_name(), NOTES);
+        p.ensure_notes_slide(0).unwrap();
+        assert_eq!(p.notes_mut_or_create(0).unwrap().part_name(), NOTES);
+        assert!(p.to_bytes().unwrap() == input);
+        p.notes_mut(0).unwrap().body_mut().unwrap().set_text("Updated notes").unwrap();
+        let mut reopened = Presentation::from_bytes(p.to_bytes().unwrap()).unwrap();
+        assert_eq!(reopened.notes(0).unwrap().unwrap().text(), "Updated notes");
+        assert_eq!(reopened.package().read_part(SLIDE_RELS).unwrap(), pkg.read_part(SLIDE_RELS).unwrap());
+    }
+}
+
+#[test]
+fn duplicate_slide_copies_aliased_notes_and_rebinds_the_backlink() {
+    let mut pkg = fixture(EXISTING);
+    replace(&mut pkg, SLIDE_RELS, NOTES_TARGET, "../notesSlides/NOTESSLIDE1.xml");
+    replace(&mut pkg, NOTES_RELS, "../slides/slide1.xml", "../slides/SLIDE1.xml");
+    let original_slide_rels = pkg.read_part(SLIDE_RELS).unwrap();
+    let original_notes_rels = pkg.read_part(NOTES_RELS).unwrap();
+    let original_notes = pkg.read_part(NOTES).unwrap();
+    let mut p = deck(&pkg);
+    p.duplicate_slide(0, Some(1)).unwrap();
+    let mut p = Presentation::from_bytes(p.to_bytes().unwrap()).unwrap();
+    let (_, duplicate_notes) = target(p.package(), NEXT_SLIDE, "notesSlide");
+    assert_ne!(duplicate_notes, NOTES);
+    assert_eq!(p.notes(1).unwrap().unwrap().part_name(), duplicate_notes);
+    assert_eq!(target(p.package(), &duplicate_notes, "slide").1, NEXT_SLIDE);
+    assert_eq!(p.package().read_part(SLIDE_RELS).unwrap(), original_slide_rels);
+    assert_eq!(p.package().read_part(NOTES_RELS).unwrap(), original_notes_rels);
+    assert_eq!(p.package().read_part(NOTES).unwrap(), original_notes);
+}
+
+#[test]
+fn delete_cascades_aliased_notes_but_respects_shared_backlinks() {
+    let mut pkg = fixture(EXISTING);
+    replace(&mut pkg, SLIDE_RELS, NOTES_TARGET, "../notesSlides/NOTESSLIDE1.xml");
+    let mut p = deck(&pkg);
+    p.delete_slide(0).unwrap();
+    let p = Presentation::from_bytes(p.to_bytes().unwrap()).unwrap();
+    assert!(!p.package().contains(NOTES));
+    assert!(!p.package().contains(NOTES_RELS));
+
+    let second_rels = "ppt/slides/_rels/slide2.xml.rels";
+    replace(
+        &mut pkg,
+        second_rels,
+        "</Relationships>",
+        r#"<Relationship Id="rId99" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/notesSlide" Target="../notesSlides/%6eotesSlide1.xml"/></Relationships>"#,
+    );
+    let input = pkg.to_bytes().unwrap();
+    let mut p = Presentation::from_bytes(input.clone()).unwrap();
+    assert_matches!(p.delete_slide(0), Err(Error::SlideIsReferenced { from_part, .. }) if from_part == NOTES);
+    assert!(p.to_bytes().unwrap() == input);
+}
+
+#[test]
+fn external_notes_target_does_not_alias_a_stored_part() {
+    let mut pkg = fixture(EXISTING);
+    replace(
+        &mut pkg,
+        SLIDE_RELS,
+        r#"Target="../notesSlides/notesSlide1.xml""#,
+        r#"Target="../notesSlides/NOTESSLIDE1.xml" TargetMode="External""#,
+    );
+    let input = pkg.to_bytes().unwrap();
+    let mut p = Presentation::from_bytes(input.clone()).unwrap();
+    assert!(p.notes(0).unwrap().is_none());
+    assert_matches!(p.ensure_notes_slide(0), Err(Error::UnsupportedContent(_)));
+    assert!(p.to_bytes().unwrap() == input);
+}
+
+#[test]
+fn delete_does_not_change_resolution_for_aliased_media_targets() {
+    let mut pkg = fixture(EXISTING);
+    let image_path = "ppt/media/notes-probe.png";
+    let mut plan = RegistryPlan::new(&pkg);
+    plan.add_part(
+        &pkg,
+        PartNameRequest::Exact(image_path.into()),
+        "image/png",
+        b"placeholder media bytes".as_slice(),
+    ).unwrap();
+    pkg.apply(plan).unwrap();
+    replace(
+        &mut pkg,
+        SLIDE_RELS,
+        "</Relationships>",
+        r#"<Relationship Id="rId99" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/image" Target="../media/NOTES-PROBE.png"/></Relationships>"#,
+    );
+    let mut p = deck(&pkg);
+    p.delete_slide(0).unwrap();
+    assert_eq!(p.package().read_part(image_path).unwrap(), b"placeholder media bytes");
+}

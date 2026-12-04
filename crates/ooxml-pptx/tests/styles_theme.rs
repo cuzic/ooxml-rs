@@ -578,3 +578,62 @@ fn theme_typeface_references_are_refused_without_changes() {
         assert_eq!(deck.to_bytes().unwrap(), before);
     }
 }
+
+#[test]
+fn table_styles_use_existing_parts_through_equivalent_targets() {
+    let original = fixture(styles_theme_case::TABLE_FIXTURE);
+    let mut deck = Presentation::from_bytes(original.to_bytes().unwrap()).unwrap();
+    let existing_id = deck.add_table_style(styles_theme_case::definition()).unwrap();
+    let original = deck.to_bytes().unwrap();
+    let slide = "ppt/slides/slide1.xml";
+
+    for spelling in ["tableStyles.xml", "TABLESTYLES.xml", "%74ableStyles.xml"] {
+        let mut pkg = Package::from_bytes(original.as_slice()).unwrap();
+        replace(&mut pkg, MAIN_RELS, r#"Target="tableStyles.xml""#, &format!(r#"Target="{spelling}""#));
+        let input = pkg.to_bytes().unwrap();
+        let mut deck = Presentation::from_bytes(input.clone()).unwrap();
+        assert!(deck.to_bytes().unwrap() == input);
+        deck.slide_mut(0).unwrap().shape_mut_by_id(4).unwrap().table_mut().unwrap().set_style(Some(&existing_id)).unwrap();
+        let new_id = deck.add_table_style(styles_theme_case::definition()).unwrap();
+        assert_ne!(new_id, existing_id);
+
+        let mut deck = Presentation::from_bytes(deck.to_bytes().unwrap()).unwrap();
+        let after = deck.package();
+        assert_eq!(style_target(after), format!("ppt/{spelling}"));
+        assert_other_parts(&pkg, after, &[STYLES, slide]);
+        assert!(xml(after, slide).contains(&format!(">{existing_id}</a:tableStyleId>")));
+        let output = xml(after, STYLES);
+        let doc = XmlDocument::parse(output.as_bytes()).unwrap();
+        let appended = doc.root().elements().last().unwrap();
+        assert!(appended.is(QName::new(A, "tblStyle")));
+        assert_eq!(appended.attr(QName::new("", "styleId")), Some(new_id.as_str()));
+        let span = appended.span().unwrap();
+        assert_eq!(format!("{}{}", &output[..span.start], &output[span.end()..]), xml(&pkg, STYLES));
+
+        deck.slide_mut(0).unwrap().shape_mut_by_id(4).unwrap().table_mut().unwrap().set_style(Some(&new_id)).unwrap();
+        let reopened = Presentation::from_bytes(deck.to_bytes().unwrap()).unwrap();
+        assert!(xml(reopened.package(), slide).contains(&format!(">{new_id}</a:tableStyleId>")));
+    }
+}
+
+#[test]
+fn external_table_styles_edge_does_not_match_a_stored_part() {
+    let pkg = fixture(styles_theme_case::TABLE_FIXTURE);
+    let mut deck = Presentation::from_bytes(pkg.to_bytes().unwrap()).unwrap();
+    let style = deck.add_table_style(styles_theme_case::definition()).unwrap();
+    let mut pkg = Package::from_bytes(deck.to_bytes().unwrap()).unwrap();
+    replace(
+        &mut pkg,
+        MAIN_RELS,
+        r#"Target="tableStyles.xml""#,
+        r#"Target="TABLESTYLES.xml" TargetMode="External""#,
+    );
+    let input = pkg.to_bytes().unwrap();
+    let mut deck = Presentation::from_bytes(input.clone()).unwrap();
+    assert_matches!(deck.add_table_style(styles_theme_case::definition()), Err(Error::UnsupportedContent(_)));
+    assert_matches!(
+        deck.slide_mut(0).unwrap().shape_mut_by_id(4).unwrap().table_mut().unwrap().set_style(Some(&style)),
+        Err(Error::TableStyleNotDefined(id)) if id == style
+    );
+    assert!(deck.to_bytes().unwrap() == input);
+}
