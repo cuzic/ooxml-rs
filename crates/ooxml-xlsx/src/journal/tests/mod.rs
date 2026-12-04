@@ -422,8 +422,29 @@ fn log_calc_flags(j: &Journal, model: &Model) -> (bool, bool, Vec<Cell>) {
     (chain, full, strips)
 }
 
-/// The Journal side's record, from its log and changed set. J0's vectors are
-/// identity, so a cell's id is its Base position.
+/// C5 observes live cells at save time. Project their positions through
+/// the independent fixture model, whose fresh lines have their own ids and
+/// whose changed row axes cover the fixture window.
+fn dimension_changed_ids(j: &Journal, model: &Model) -> BTreeSet<Cell> {
+    j.changed_cells()
+        .into_iter()
+        .filter_map(|key| {
+            let pos = j.cell_index(&key)?;
+            let id = model.id_of(pos);
+            // The two representations share the original line coordinates.
+            if matches!((key.row, key.col), (RowId::Base(_), ColId::Base(_))) {
+                assert_eq!(
+                    id, log_test_id(j, model, key.sheet, key.row, key.col),
+                    "the model and Journal disagree about {key:?} at {pos:?}"
+                );
+            }
+            Some(id)
+        })
+        .collect()
+}
+
+/// The Journal side's record using the identity model. In J0, live cell
+/// positions and Base ids coincide.
 pub(crate) fn journal_record(j: &Journal) -> SideRecord {
     journal_record_in(j, &Model::identity())
 }
@@ -466,11 +487,7 @@ fn journal_record_in(j: &Journal, model: &Model) -> SideRecord {
     // appended: every tracked cell is a target of the log
     rec.targets
         .extend(j.tracked_differs().iter().map(|(k, _)| key(k.sheet, k.row, k.col)));
-    rec.changed = j
-        .changed_cells()
-        .iter()
-        .map(|k| key(k.sheet, k.row, k.col))
-        .collect::<BTreeSet<_>>();
+    rec.changed = dimension_changed_ids(j, model);
     rec
 }
 
