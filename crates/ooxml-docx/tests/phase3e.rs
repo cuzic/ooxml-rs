@@ -662,6 +662,7 @@ fn docproperty_builtin_caches_resolve_equivalent_core_and_extended_targets() {
     for (core, extended) in [
         ("Metadata/Core.xml", "Metadata/App.xml"),
         ("metadata/%43ore.xml", "metadata/%41pp.xml"),
+        ("metadata/c%6Fre.xml", "metadata/%61pp.xml"),
     ] {
         let alias = replace_property_rel(&input, "metadata/core.xml", core);
         let alias = replace_property_rel(&alias, "metadata/app.xml", extended);
