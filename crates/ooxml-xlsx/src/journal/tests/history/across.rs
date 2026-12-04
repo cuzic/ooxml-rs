@@ -111,6 +111,9 @@ struct ARun {
     spanning: u32,
     closed: u32,
     structural_ok: u32,
+    /// L's record and id model for oracle 1's predicates (PR #270 round 1 m1);
+    /// `None` when F holds an accepted splice (the naive model has no splice).
+    rec: Option<(SideRecord, Model)>,
 }
 
 fn base_id(c: CellIndex) -> (RowId, ColId) {
@@ -126,7 +129,8 @@ fn position(j: &Journal, sheet: usize, b: CellIndex) -> Option<CellIndex> {
 fn run(p: &APlan, with_noise: bool, strict: bool, f_ok: &[bool], m: Option<SaveMutant>) -> Result<ARun, String> {
     let mut j = Journal::open(p.base.clone()).map_err(|e| format!("open: {e:?}"))?;
     j.mutant = m;
-    let mut out = ARun { bytes: Vec::new(), f_results: Vec::new(), first_touch: HashMap::new(), spanning: 0, closed: 0, structural_ok: 0 };
+    let mut out = ARun { bytes: Vec::new(), f_results: Vec::new(), first_touch: HashMap::new(), spanning: 0, closed: 0, structural_ok: 0, rec: None };
+    let (mut model, mut model_ok, mut struct_ok) = (Model::identity(), true, false);
     let mut open_epoch: HashMap<usize, u32> = HashMap::new();
     let mut last_f = 0usize;
     for st in &p.steps {
@@ -135,6 +139,20 @@ fn run(p: &APlan, with_noise: bool, strict: bool, f_ok: &[bool], m: Option<SaveM
                 let r = match j.append(Api::Native, op.clone()) {
                     Ok(_) => {
                         out.structural_ok += u32::from(matches!(op.kind, OpKind::Structural { .. } | OpKind::Splice { .. }));
+                        match &op.kind {
+                            OpKind::Structural { axis, kind, at, count } => {
+                                struct_ok = true;
+                                model.apply(&StructOp {
+                                    sheet: op.sheet,
+                                    axis: if *axis == Axis::Row { model::Axis::Row } else { model::Axis::Col },
+                                    insert: matches!(kind, StepKind::Insert),
+                                    at: *at,
+                                    count: *count,
+                                });
+                            }
+                            OpKind::Splice { .. } => model_ok = false,
+                            _ => {}
+                        }
                         None
                     }
                     Err(JournalError::Op(e)) => Some((discriminant(&e), format!("{e:?}").split(|c: char| !c.is_alphanumeric()).next().unwrap_or_default().to_owned())),
@@ -198,6 +216,25 @@ fn run(p: &APlan, with_noise: bool, strict: bool, f_ok: &[bool], m: Option<SaveM
             }
             _ => {}
         }
+    }
+    if with_noise && model_ok {
+        // the record of L, as `Pair::journal_side_record` builds it from a Journal alone: the
+        // strips are the log's own records
+        let mut rec = super::super::journal_record_in(&j, &model);
+        rec.structural_ops = struct_ok;
+        let (chain, full, strips) = log_calc_flags(&j, &model);
+        rec.structural_calc_chain = chain;
+        rec.structural_full_calc = full;
+        rec.structural_strips = strips.into_iter().collect();
+        rec.dead_formula_changed = j.dead_fx_changed;
+        rec.carried_content = j
+            .carried
+            .iter()
+            .filter(|(_, c)| c.content_seq.is_some())
+            .filter(|(k, _)| j.cell_index(k).is_some())
+            .map(|(k, _)| log_test_id(&j, &model, k.sheet, k.row, k.col))
+            .collect();
+        out.rec = Some((rec, model));
     }
     out.bytes = j.save().map_err(|e| format!("save: {e:?}"))?;
     Ok(out)
@@ -334,6 +371,8 @@ struct Counts {
     blocks_closed: u32,
     blocks_spanning: u32,
     structural_ok: u32,
+    /// Spanning (P-only) cases that also ran oracle 1's predicates.
+    predicates_checked: u32,
     by_variant: [u32; 5],
 }
 
@@ -366,6 +405,14 @@ fn check(case: &ACase, counts: &mut Counts, m: Option<SaveMutant>) -> Result<(),
     } else {
         counts.p_only += 1;
         counts.p_only_byte_equal += u32::from(fo.bytes == lo.bytes);
+        // PR #270 round 1 m1: P skips the caches and `dimension`, so L's output also meets
+        // oracle 1's predicates against the Base
+        if let Some((rec, model)) = &lo.rec {
+            counts.predicates_checked += 1;
+            if let Err(e) = predicates::check_side_in(&p.base, &lo.bytes, rec, model) {
+                return Err(format!("L's output fails oracle 1's predicates: {e}"));
+            }
+        }
     }
     Ok(())
 }

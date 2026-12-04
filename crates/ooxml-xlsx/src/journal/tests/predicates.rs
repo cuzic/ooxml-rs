@@ -66,6 +66,9 @@ pub(crate) struct SideRecord {
     pub(crate) dynamic_formula: bool,
     /// A structural op ran (none in J1).
     pub(crate) structural_ops: bool,
+    /// The sheets an accepted sheet op (add, delete, rename, move) affected: the formula-text
+    /// and dimension clauses are loosened for them only (PR #270 round 1 m3).
+    pub(crate) loosened_sheets: BTreeSet<usize>,
     /// J2: cells a structural op's ADR strips (by id), the structural direction.
     pub(crate) structural_strips: BTreeSet<Cell>,
     /// J2: a structural op met its ADR's calcChain condition.
@@ -127,6 +130,7 @@ impl SideRecord {
             formula_set_changed: false,
             dynamic_formula: false,
             structural_ops: false,
+            loosened_sheets: BTreeSet::new(),
             structural_strips: BTreeSet::new(),
             structural_calc_chain: false,
             structural_full_calc: false,
@@ -577,20 +581,42 @@ impl Doc {
 
     /// A formula of this output with the sheet names it holds put back to `other`'s
     /// (a rename rewrites the text of every reference to the same Base sheet).
-    fn unrenamed(&self, f: Option<&str>, other: &Doc) -> Option<String> {
+    pub(super) fn unrenamed(&self, f: Option<&str>, other: &Doc) -> Option<String> {
         let quote = |n: &str| -> String {
             if n.chars().all(|c| c.is_alphanumeric() || c == '_') { n.to_owned() } else { format!("'{}'", n.replace('\'', "''")) }
         };
-        let mut t = f?.to_owned();
+        // by token: a name is replaced where a sheet prefix starts (not inside a
+        // longer name such as `xName!`, not inside a string literal)
+        let mut pairs: Vec<(String, String)> = Vec::new();
         for (position, mine) in self.names.iter().enumerate() {
             let stable = self.stable_sheet(position);
             if let Some(theirs) = other.names.get(other.sheet_position(stable))
                 && mine != theirs
             {
-                t = t.replace(&format!("{}!", quote(mine)), &format!("\u{1}{}!", quote(theirs)));
+                pairs.push((format!("{}!", quote(mine)), format!("{}!", quote(theirs))));
             }
         }
-        Some(t.replace('\u{1}', ""))
+        let text = f?;
+        let mut out = String::with_capacity(text.len());
+        let (mut in_string, mut prev) = (false, None::<char>);
+        let mut i = 0;
+        while i < text.len() {
+            let c = text[i..].chars().next().expect("in range");
+            if c == '"' {
+                in_string = !in_string;
+            }
+            let boundary = prev.is_none_or(|p| !(p.is_alphanumeric() || matches!(p, '_' | '.' | '\'' | '!')));
+            if let Some((mine, theirs)) = (!in_string && boundary).then(|| pairs.iter().find(|(m, _)| text[i..].starts_with(m.as_str()))).flatten() {
+                out.push_str(theirs);
+                prev = Some('!');
+                i += mine.len();
+                continue;
+            }
+            out.push(c);
+            prev = Some(c);
+            i += c.len_utf8();
+        }
+        Some(out)
     }
 
     /// A formula can reuse its original spelling after a rename without
@@ -897,7 +923,7 @@ pub(crate) fn p_dimension(base: &Doc, out: &Doc, rec: &SideRecord) -> Res {
                         || cell_differs(base, out, (s, at))
                         // formula text too, unless a structural op ran: it
                         // rewrites formula text without a write (round 8, M3)
-                        || out.content_differs_in(base, (s, at), true, !rec.structural_ops))
+                        || out.content_differs_in(base, (s, at), true, !(rec.structural_ops || rec.loosened_sheets.contains(&s))))
             })
             .map(|(_, at)| *at)
             .collect();
@@ -932,7 +958,13 @@ pub(crate) fn p_dimension(base: &Doc, out: &Doc, rec: &SideRecord) -> Res {
                     ));
                 }
             }
-            if !rec.structural_ops && differing.is_empty() && sh.dim_tree != bs.dim_tree {
+            // KNOWN HARNESS GAP (PR #336 m2, follow-up; seed d33b92a1): with a sheet op in the case,
+            // the cells a barrier op (add_table) wrote are gone from the Journal's `tracked` (the
+            // sheet op's epoch boundary empties it), so `differing` is empty although the
+            // dimension grew. The clause stays loosened for the whole case until the harness
+            // records barrier targets itself (a union with the sequential targets breaks the
+            // changed-set check above).
+            if !(rec.structural_ops || !rec.loosened_sheets.is_empty()) && differing.is_empty() && sh.dim_tree != bs.dim_tree {
                 return Err(format!(
                     "dimension: sheet {i}: no cell differs, yet {:?} is not the Base's {:?}",
                     sh.dim_ref, bs.dim_ref

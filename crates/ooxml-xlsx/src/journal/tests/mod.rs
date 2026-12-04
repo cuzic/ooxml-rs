@@ -30,6 +30,7 @@ mod history;
 pub(crate) mod splice;
 mod structural_calc;
 mod sheets;
+mod oracle_strength;
 
 use std::collections::{BTreeSet, HashMap};
 use std::mem::discriminant;
@@ -189,6 +190,16 @@ pub(crate) struct Pair {
     pub(crate) struct_log: Vec<(usize, StructOp)>,
     /// Indices into `applied` of the sheet ops the sequential side accepted.
     pub(crate) sheet_accepted: BTreeSet<usize>,
+    /// The sheets accepted sheet ops affected (the Journal side's `loosened_sheets`).
+    pub(crate) loosened_sheets: BTreeSet<usize>,
+    /// Judge a chart sheet against `save(prefix)` at the step even with a sheet mutant set
+    /// (the older mutant tests expect their own, later detection). Off by default: `step`
+    /// skips the prefix comparison whenever `sheet_mutant` is set, and only a test of the
+    /// stale-cache mutant itself (`the_prefix_comparison_at_the_step_sees_the_stale_cache_mutant`)
+    /// turns it on (the generated mutant runs set it from their tally).
+    pub(crate) prefix_check_under_mutant: bool,
+    /// Where each chart point came from (PR #336 round 2 M1), by chart part.
+    pub(crate) chart_origins: sheets::ChartOrigins,
 }
 
 /// Does the generator draw structural ops, and does [`Pair`] run them on the
@@ -476,6 +487,9 @@ impl Pair {
             model: Model::identity(),
             struct_log: Vec::new(),
             sheet_accepted: BTreeSet::new(),
+            loosened_sheets: BTreeSet::new(),
+            prefix_check_under_mutant: false,
+            chart_origins: Default::default(),
         }
     }
 
@@ -562,6 +576,7 @@ impl Pair {
     pub(crate) fn step(&mut self, input: OpInput) -> Result<(), Error> {
         let before = state_of_journal(&self.j);
         let sheet_op = matches!(input.kind, OpKind::Sheet(_));
+        let names_before: Vec<String> = if sheet_op { self.seq.sheet_names().map(str::to_owned).collect() } else { Vec::new() };
         let log_len = self.j.log().len();
         let doc_before = sheet_op.then(|| Doc::of_model(&self.seq.to_bytes().unwrap(), &self.model));
         let _ = self.seq.take_structural_calc();
@@ -577,6 +592,10 @@ impl Pair {
             self.model.apply_sheet(&input);
             if let Some(calc) = calc {
                 let after = Doc::of_model(&self.seq.to_bytes().unwrap(), &self.model);
+                // PR #270 round 1 m3: a sheet op loosens no predicate for the whole case
+                // (a rename's rewritten formula text is `Doc::unrenamed`'s, and an added or
+                // deleted appended sheet is referenced by nothing): only its strips are noted
+                let loosened = self.seq_rec.structural_ops;
                 self.seq_rec.note_structural(
                     doc_before.as_ref().unwrap(),
                     &after,
@@ -584,17 +603,38 @@ impl Pair {
                     calc.removes_calc_chain,
                     calc.needs_full_calc,
                 );
+                self.seq_rec.structural_ops = loosened;
             }
         }
+        let charts_before = (is_add_chart(&input) && (self.j.sheet_mutant.is_none() || self.prefix_check_under_mutant)).then(|| sheets::chart_parts(&self.j.shadow().to_bytes().unwrap()));
         let rj = self.j.append(Api::Native, input.clone());
         if sheet_op && rs.is_ok() {
             self.sheet_accepted.insert(self.applied.len());
+            if is_add_chart(&input) || !self.chart_origins.is_empty() {
+                self.record_chart_origins();
+            }
+            use super::op::SheetCall as S;
+            let OpKind::Sheet(call) = &input.kind else { unreachable!() };
+            let named = |n: &String| names_before.iter().position(|x| x == n);
+            let affected: Vec<usize> = match call {
+                S::Add { position, .. } | S::AddChart { position, .. } => vec![(*position).min(names_before.len())],
+                S::Delete { name, .. } | S::Rename { name, .. } => named(name).into_iter().collect(),
+                S::Move { to } => vec![input.sheet, *to],
+                S::AddWorksheet => Vec::new(),
+            };
+            self.seq_rec.loosened_sheets.extend(affected.iter().copied());
+            self.loosened_sheets.extend(affected);
         }
         self.applied.push(input.clone());
         match (&rs, &rj) {
             // A same-name rename or same-position move leaves no trace (J2c).
             (Ok(()), Ok(_)) if sheet_op && self.j.log().len() == log_len => {}
-            (Ok(()), Ok(_)) => self.check_accepted(&input, &before),
+            (Ok(()), Ok(_)) => {
+                self.check_accepted(&input, &before);
+                if let Some(before) = charts_before {
+                    self.check_chart_over_saved_prefix(&input, &before);
+                }
+            }
             (Err(es), Err(JournalError::Op(ej))) => {
                 assert_eq!(
                     discriminant(es),
@@ -610,6 +650,41 @@ impl Pair {
             _ => panic!("{input:?}: sequential {rs:?}, Journal {rj:?}"),
         }
         rs
+    }
+
+    /// PR #278 round 6 m7, owner decision 4: right after an accepted `add_chart_sheet`, the
+    /// Journal's new chart parts equal, byte for byte, the chart a plain sequential
+    /// `Workbook` builds over `save(prefix)`, where `prefix` is a fresh Journal that ran
+    /// exactly the ops (structural ones included) before the chart. The prefix's own save
+    /// is held to the sequential run by oracle 1's predicates (`finish`), so a wrong prefix
+    /// save cannot hide a wrong chart. `before` is the shadow's chart parts before the op.
+    fn check_chart_over_saved_prefix(&mut self, input: &OpInput, before: &std::collections::BTreeMap<String, String>) {
+        let upto = self.applied.len() - 1;
+        let mut j = Journal::open(self.base.clone()).unwrap();
+        let mut next = self.struct_log.iter().peekable();
+        for (n, input) in self.applied[..upto].iter().enumerate() {
+            while let Some((_, op)) = next.next_if(|(at, _)| *at <= n) {
+                journal_structural(&mut j, op).expect("accepted => replays");
+            }
+            let _ = j.append(Api::Native, input.clone());
+        }
+        for (_, op) in next.take_while(|(at, _)| *at <= upto) {
+            journal_structural(&mut j, op).expect("accepted => replays");
+        }
+        let saved = journal_save(&mut j);
+        let saved_parts = sheets::chart_parts(&saved);
+        let mut plain = Workbook::from_bytes(saved).unwrap();
+        super::op::apply_seq(&mut plain, input).expect("the prefix save accepts the chart");
+        let mut expected: Vec<String> = sheets::chart_parts(&plain.to_bytes().unwrap()).into_iter().filter(|(n, _)| !saved_parts.contains_key(n)).map(|(_, x)| x).collect();
+        let mut got: Vec<String> = sheets::chart_parts(&self.j.shadow().to_bytes().unwrap()).into_iter().filter(|(n, _)| !before.contains_key(n)).map(|(_, x)| x).collect();
+        expected.sort();
+        got.sort();
+        assert!(!expected.is_empty(), "{input:?}: a chart sheet adds a chart part");
+        assert!(
+            got == expected,
+            "the Journal's chart differs from the plain chart over save(prefix)\nops: {:#?}\n{got:#?}\n{expected:#?}",
+            self.applied
+        );
     }
 
     /// One structural op: the sequential call, recording by id the cells it
@@ -670,7 +745,8 @@ impl Pair {
         // write R2 reverted is not a seed, so the Journal may keep the
         // dependent's Base cache
         rec.style_targets = self.net_style.clone();
-        rec.structural_ops = !self.struct_log.is_empty() || !self.sheet_accepted.is_empty();
+        rec.structural_ops = !self.struct_log.is_empty();
+        rec.loosened_sheets = self.loosened_sheets.clone();
         // The sequential op's record lists the cells holding a cache when it
         // ran; one an earlier write already stripped is missing (round 1, M2:
         // write A1, revert, insert a row: `OFFSET(A1,2,0)` moves, its Base
@@ -740,6 +816,22 @@ impl Pair {
         model::probe_strips(&self.base, &ops)
     }
 
+    /// After an accepted sheet op: forget the chart parts that are gone, and record, for each
+    /// new one, the Base cell of every point (PR #336 round 2 M1). Points keep the numbering
+    /// of the range as it was when the chart was added.
+    fn record_chart_origins(&mut self) {
+        let parts = sheets::chart_parts(&self.seq.to_bytes().unwrap());
+        self.chart_origins.retain(|name, _| parts.contains_key(name));
+        let names: Vec<String> = self.seq.sheet_names().map(str::to_owned).collect();
+        for (name, xml) in parts {
+            if !self.chart_origins.contains_key(&name) {
+                let refs = sheets::chart_cache_parts(&xml).1;
+                let origin = refs.iter().map(|(f, _)| sheets::range_origin(f, &names, &self.model)).collect();
+                self.chart_origins.insert(name, origin);
+            }
+        }
+    }
+
     /// After an accepted op: the write-back invariant, plus R1's skip
     /// assertions — a skipped op changes no byte, takes no snapshot,
     /// tracks nothing (oracle 1 §4(a)(b)).
@@ -803,10 +895,8 @@ impl Pair {
     /// P(sequential) == P(shadow), then oracle 1's validity predicates (iv)
     /// on each side's save against the Base.
     pub(crate) fn finish(&mut self) -> Outputs {
-        let sequential = std::cell::OnceCell::new();
-        self.finish_with_projection(|seq, actual| {
-            first_diff(sequential.get_or_init(|| project(seq)), &project(actual)).map_or(Ok(()), Err)
-        })
+        let (charts, base, origins) = (self.applied.iter().any(is_add_chart), self.base.clone(), self.chart_origins.clone());
+        self.finish_with_projection(|seq, actual| p_equal_allowing_chart_caches(seq, actual, &base, &origins, charts))
     }
 
     fn finish_with_projection(
@@ -870,6 +960,23 @@ impl Pair {
             journal,
         }
     }
+}
+
+/// P(sequential) == P(actual). J3e-a, owner decisions 4 and 9 (2026-12-03): with a chart sheet
+/// in the case, the chart caches may differ where the Journal keeps the Base cache of a cell
+/// back at the Base (R3's net rule); nothing else of P may. The Base cache a chart point was
+/// built from is looked up through the case's structural and sheet ops (`model`), so the
+/// allowance stays exact after them (PR #336 M1: there is no tolerance for "a chart, then a
+/// structural op").
+pub(crate) fn p_equal_allowing_chart_caches(seq: &[u8], actual: &[u8], base: &[u8], origins: &sheets::ChartOrigins, charts: bool) -> Result<(), String> {
+    match first_diff(&project(seq), &project(actual)) {
+        Some(d) if charts => sheets::chart_output_allowance(seq, actual, base, origins).map(drop).map_err(|e| format!("{d}\n{e}")),
+        d => d.map_or(Ok(()), Err),
+    }
+}
+
+fn is_add_chart(input: &OpInput) -> bool {
+    matches!(&input.kind, OpKind::Sheet(super::op::SheetCall::AddChart { .. }))
 }
 
 /// The last logged op was applied (not skipped by R1).

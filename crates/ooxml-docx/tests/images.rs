@@ -243,3 +243,113 @@ fn positioned_image_and_hyperlink_refuse_alternate_content_across_slots() {
         );
     }
 }
+
+#[test]
+fn equivalent_image_target_reuses_media_and_the_story_relationship() {
+    let rels_name = "word/_rels/document.xml.rels";
+    let at = RunPosition::EndOf(p(0));
+    let mut doc = open("<w:p/>");
+    doc.insert_image(at, &png(), ImageSize::Auto, "first").unwrap();
+    let initial = doc.to_bytes().unwrap();
+    let rels = String::from_utf8(part(&initial, rels_name)).unwrap();
+    for target in ["Media/Image1.png", "media/%49mage1.png"] {
+        let altered = rels.replace("media/image1.png", target);
+        assert_ne!(altered, rels);
+        let input = with_part(&initial, rels_name, altered.as_bytes());
+        let mut doc = Document::from_bytes(input.clone()).unwrap();
+        assert_eq!(doc.insert_image(at, &png(), ImageSize::Auto, "second").unwrap(), DrawingId(2));
+        let saved = doc.to_bytes().unwrap();
+        let unchanged = |bytes: &[u8]| {
+            entries(bytes).into_iter().filter(|(name, ..)| name != "word/document.xml").collect::<Vec<_>>()
+        };
+        assert_eq!(unchanged(&saved), unchanged(&input));
+        let reloaded = Document::from_bytes(saved).unwrap();
+        assert_eq!(body_of(&reloaded).matches(r#"r:embed="rId1""#).count(), 2);
+    }
+}
+
+#[test]
+fn another_story_reuses_equivalent_media_with_its_own_relationship() {
+    let doc_xml = document_xml("<w:p/>");
+    let header = story_xml("hdr", "<w:p/>");
+    let rels_name = "word/_rels/document.xml.rels";
+    let mut doc = Document::from_bytes(package(&doc_xml, &[("header", "header1.xml", &header)])).unwrap();
+    doc.insert_image(RunPosition::EndOf(p(0)), &png(), ImageSize::Auto, "body").unwrap();
+    let initial = doc.to_bytes().unwrap();
+    let rels = String::from_utf8(part(&initial, rels_name)).unwrap().replace("media/image1.png", "Media/Image1.png");
+    let input = with_part(&initial, rels_name, rels.as_bytes());
+    let mut doc = Document::from_bytes(input.clone()).unwrap();
+    let h = doc.stories().nth(1).unwrap().index();
+    assert_eq!(
+        doc.insert_image(RunPosition::EndOf(ParaRef::new(h, 0)), &png(), ImageSize::Auto, "header").unwrap(),
+        DrawingId(2)
+    );
+    let saved = doc.to_bytes().unwrap();
+    let unchanged = |bytes: &[u8]| {
+        entries(bytes).into_iter()
+            .filter(|(name, ..)| name != "word/header1.xml" && name != "word/_rels/header1.xml.rels")
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(unchanged(&saved), unchanged(&input));
+    let reopened = Document::from_bytes(saved).unwrap();
+    let header_rels = read(&reopened, "word/_rels/header1.xml.rels");
+    assert!(header_rels.contains(r#"Target="media/image1.png""#), "{header_rels}");
+    assert_eq!(header_rels.matches("relationships/image").count(), 1);
+    let header = read(&reopened, "word/header1.xml");
+    assert!(header.contains(r#"r:embed="rId1""#), "{header}");
+}
+
+#[test]
+fn dangling_or_external_image_relationship_does_not_reuse_an_orphan() {
+    let rels_name = "word/_rels/document.xml.rels";
+    let at = RunPosition::EndOf(p(0));
+    let mut doc = open("<w:p/>");
+    doc.insert_image(at, &png(), ImageSize::Auto, "first").unwrap();
+    let initial = doc.to_bytes().unwrap();
+    let rels = String::from_utf8(part(&initial, rels_name)).unwrap();
+    for target in [
+        r#"Target="media/missing.png""#,
+        r#"Target="https://example.invalid/media/image1.png" TargetMode="External""#,
+    ] {
+        let altered = rels.replace(r#"Target="media/image1.png""#, target);
+        assert_ne!(altered, rels);
+        let mut doc = Document::from_bytes(with_part(&initial, rels_name, altered.as_bytes())).unwrap();
+        doc.insert_image(at, &png(), ImageSize::Auto, "new").unwrap();
+        let saved = doc.to_bytes().unwrap();
+        assert_eq!(part(&saved, "word/media/image1.png"), png());
+        assert_eq!(part(&saved, "word/media/image2.png"), png());
+        let rels_after = String::from_utf8(part(&saved, rels_name)).unwrap();
+        assert!(rels_after.contains(target), "{rels_after}");
+        assert!(rels_after.contains(r#"Target="media/image2.png""#), "{rels_after}");
+        assert!(body_of(&doc).contains(r#"r:embed="rId2""#));
+    }
+}
+
+#[test]
+fn equivalent_target_still_requires_matching_media_type_and_bytes() {
+    let rels_name = "word/_rels/document.xml.rels";
+    let ct_name = "[Content_Types].xml";
+    let at = RunPosition::EndOf(p(0));
+    let mut doc = open("<w:p/>");
+    let original_image = png();
+    doc.insert_image(at, &original_image, ImageSize::Auto, "").unwrap();
+    let initial = doc.to_bytes().unwrap();
+    let rels = String::from_utf8(part(&initial, rels_name)).unwrap()
+        .replace("media/image1.png", "Media/Image1.png");
+    let input = with_part(&initial, rels_name, rels.as_bytes());
+    let other_type = String::from_utf8(part(&input, ct_name)).unwrap()
+        .replace("image/png", "application/octet-stream");
+    let mut other_image = original_image.clone();
+    other_image[19] = 5;
+    for (input, image) in [
+        (input.clone(), other_image),
+        (with_part(&input, ct_name, other_type.as_bytes()), original_image.clone()),
+    ] {
+        let mut doc = Document::from_bytes(input).unwrap();
+        doc.insert_image(at, &image, ImageSize::Auto, "").unwrap();
+        let saved = doc.to_bytes().unwrap();
+        assert_eq!(part(&saved, "word/media/image1.png"), original_image);
+        assert_eq!(part(&saved, "word/media/image2.png"), image);
+        assert!(body_of(&doc).contains(r#"r:embed="rId2""#));
+    }
+}
