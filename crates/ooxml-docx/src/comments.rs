@@ -16,8 +16,6 @@ use crate::text::{map_text, run_text};
 use crate::{Document, Error, ParaRef, Result, RunContext, RunRef, StoryKind};
 
 const LEGACY: &str = "http://schemas.microsoft.com/office/word/2010/11/wordml";
-const WORD_REL: &str = "http://schemas.openxmlformats.org/officeDocument/2006/relationships/";
-const GLOSSARY_REL: &str = "http://schemas.openxmlformats.org/officeDocument/2006/relationships/glossaryDocument";
 const COMMENTS_REL: &str =
     "http://schemas.openxmlformats.org/officeDocument/2006/relationships/comments";
 pub(crate) const EX_REL: &str =
@@ -1240,49 +1238,6 @@ impl Document {
         Ok(())
     }
 
-    /// Parts whose comment anchors are owned exclusively by the glossary.
-    fn glossary_only_comment_parts(&self) -> Option<BTreeSet<String>> {
-        let main = self.pkg.relationships(self.main_part_name()).ok()?;
-        let mut glossary_rels = main.by_type(GLOSSARY_REL);
-        let glossary = main.resolve(glossary_rels.next()?)?;
-        if glossary_rels.next().is_some() || !self.pkg.contains(&glossary) {
-            return None;
-        }
-        let relations = self.pkg.relationships(&glossary).ok()?;
-        let mut glossary_parts: BTreeSet<_> = relations
-            .iter()
-            .filter(|rel| {
-                matches!(
-                    rel.rel_type.strip_prefix(WORD_REL),
-                    Some("header" | "footer" | "footnotes" | "endnotes" | "comments")
-                )
-            })
-            .filter_map(|rel| relations.resolve(rel))
-            .filter(|part| self.pkg.contains(part))
-            .collect();
-        if glossary_parts.is_empty() {
-            return None;
-        }
-
-        for story in self.stories() {
-            let part = story.id().part();
-            glossary_parts.remove(part);
-            let story_rels;
-            let relations = if part == self.main_part_name() {
-                &main
-            } else {
-                story_rels = self.pkg.relationships(part).ok()?;
-                &story_rels
-            };
-            for target in relations.iter().filter_map(|rel| relations.resolve(rel)) {
-                if let Some(stored) = self.pkg.part_name(&target) {
-                    glossary_parts.remove(stored);
-                }
-            }
-        }
-        Some(glossary_parts)
-    }
-
     /// Deletes a comment, its descendants, and the corresponding story markers.
     pub fn delete_comment(&mut self, id: CommentId) -> Result<()> {
         self.comment_write_gate()?;
@@ -1312,11 +1267,7 @@ impl Document {
 
         let mut edits = BTreeMap::new();
         let mut affected = ChangedPaths::new();
-        let glossary_parts = self.glossary_only_comment_parts().unwrap_or_default();
-        for part in self.registry_parts_with_glossary(&[], false)? {
-            if glossary_parts.contains(&part) {
-                continue;
-            }
+        for part in self.annotation_story_parts()? {
             let original = self.pkg.xml_part(&part)?;
             let anchors = anchor_paths(original.root(), &ids).collect::<Vec<_>>();
             if anchors.is_empty() {
