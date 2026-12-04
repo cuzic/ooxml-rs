@@ -811,7 +811,7 @@ mod tests {
             r#"<row r="2"><mc:AlternateContent><mc:Fallback/></mc:AlternateContent><c r="A2"/></row></sheetData>"#,
             r#"</worksheet>"#,
         );
-        shadow.pkg.set_part(&part, xml.as_bytes()).unwrap();
+        *shadow.pkg.xml_part_mut(&part).unwrap() = ooxml_core::XmlDocument::parse(xml.as_bytes()).unwrap();
         shadow.indexes.clear();
         std::assert_matches!(
             journal.calc_inputs(),
