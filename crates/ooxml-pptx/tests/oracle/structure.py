@@ -187,7 +187,7 @@ def app_counts(z):
     true = {
         "Slides": str(len(slides)),
         "Notes": str(sum(1 for _, p in slides if any(t.endswith("/notesSlide") for _, t, _ in read_rels(z, p)))),
-        "HiddenSlides": str(sum(1 for _, p in slides if ET.fromstring(z.read(p)).get("show") in ("0", "false"))),
+        "HiddenSlides": str(sum(1 for _, p in slides if ET.fromstring(z.read(p)).get("show", "").strip(" \t\r\n") in ("0", "false"))),
     }
     return got, true
 
@@ -289,6 +289,8 @@ def main():
         assert not new_unreach, f"{label}: newly unreachable {sorted(new_unreach)}"
         # app.xml counts stay exact where they were exact
         ci, co = app_counts(zin), app_counts(zout)
+        if c.get("exact_app_counts"):
+            assert ci and ci[0] == ci[1], f"{label}: fixture app.xml counts must be exact"
         if ci and co:
             for k in ("Slides", "Notes", "HiddenSlides"):
                 if ci[0][k] is not None and ci[0][k] == ci[1][k]:
