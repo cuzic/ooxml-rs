@@ -2006,3 +2006,69 @@ proptest! {
         }
     }
 }
+
+/// Main-red cases (PR #474 follow-up): the dimension clause after sheet ops.
+#[cfg(test)]
+mod dimension_after_sheet_ops {
+    use super::*;
+
+    fn sg(kind: u8, which: u8, name: u8) -> GenOp {
+        GenOp::SheetOp(SheetG { kind, which, name })
+    }
+
+    fn run(case: Case) {
+        let mut p = drive(&case, &mut Tally::default(), &mut FaultQueue::new());
+        p.finish();
+    }
+
+    #[test]
+    fn chart_sheet_between_baits_then_write() {
+        run(Case {
+            fx: Fx::Oracle("A1:A2"),
+            ops: vec![
+                sg(3, 0, 74),
+                GenOp::SharedBait,
+                sg(212, 1, 75),
+                GenOp::SharedBait,
+                GenOp::Write(vec![(Where::Earlier(0), WVal::Number(1.0)), (Where::Earlier(0), WVal::Number(1.0))], true),
+            ],
+            fault: None,
+        });
+    }
+
+    #[test]
+    fn bait_chart_sheet_bait() {
+        run(Case {
+            fx: Fx::Oracle("A1:A2"),
+            ops: vec![GenOp::SharedBait, sg(3, 0, 0), GenOp::SharedBait],
+            fault: None,
+        });
+    }
+
+    #[test]
+    fn rename_structural_link() {
+        run(Case {
+            fx: Fx::Position,
+            ops: vec![
+                sg(144, 0, 24),
+                GenOp::Structural(SGen { sheet2: false, row: false, insert: true, at: 0, count: 2 }),
+                GenOp::Barrier(BGen::Link { r: 0, kind: 0, text: 1 }),
+            ],
+            fault: None,
+        });
+    }
+
+    /// PR #508's failing case: a sheet add, 3 rows inserted at 7, a hyperlink with text.
+    #[test]
+    fn add_sheet_insert_rows_link() {
+        run(Case {
+            fx: Fx::Oracle("A1:C5"),
+            ops: vec![
+                sg(0, 0, 24),
+                GenOp::Structural(SGen { sheet2: false, row: true, insert: true, at: 7, count: 3 }),
+                GenOp::Barrier(BGen::Link { r: 4, kind: 0, text: 1 }),
+            ],
+            fault: None,
+        });
+    }
+}
