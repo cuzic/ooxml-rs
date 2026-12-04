@@ -905,9 +905,15 @@ Recorded with the implementation (`impl/docx-phase2`); additive or clarifying.
     content control or custom XML is `UnsupportedContext`.
   - With `LikeNeighbour` and nonempty text, the new run copies the neighbour's
     paragraph mark properties under ADR-0007 §3.2 using the Phase1 Part 3
-    `SameType` rule. The mark-copy refusals leave the package and generations
-    unchanged. `Plain` and `Style` do not take the neighbour's mark formatting,
-    and empty text does not create a run.
+    `SameType` rule. The §3.2 refusals include `MarkHidden`,
+    `UnsupportedMarkProperties`, `DuplicateProperty`, `InsideRevision` for
+    tracked mark conflicts, and Core `UnresolvedSibling` or `NotDetachable`.
+    They leave the package and generations unchanged. `Plain` and `Style`
+    do not take the neighbour's mark formatting, and empty text does not
+    create a run.
+  - The detached paragraph properties already bound the copied run
+    properties' depth and namespace requirements. The run copy also has
+    its own preflight to keep the write safe if the two projections diverge.
   - `ParagraphSpec::Plain` writes no `w:pPr`.
 - **Section breaks.**
   - Only paragraphs that are direct children of the main body can end a section. A section

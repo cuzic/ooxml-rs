@@ -299,6 +299,10 @@ impl Document {
     /// of [`Self::set_paragraph_style`] for [`ParagraphSpec::Style`];
     /// `Core(NotDetachable)` for a `w:pPr` that cannot be copied;
     /// [`Error::InvalidXmlChar`]; dry-run failures (`UnresolvedSibling`, …).
+    /// Copying mark properties also applies the refusals in ADR-0007 §3.2,
+    /// including [`Error::MarkHidden`], [`Error::UnsupportedMarkProperties`],
+    /// [`Error::DuplicateProperty`] and [`Error::InsideRevision`] for
+    /// tracked mark conflicts.
     pub fn insert_paragraph(&mut self, place: Place, text: &str, spec: &ParagraphSpec) -> Result<ParaRef> {
         self.write_gate_for(Operation::Structure)?;
         let (anchor, before) = match place {
