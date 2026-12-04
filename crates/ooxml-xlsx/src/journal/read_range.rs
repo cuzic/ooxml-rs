@@ -1,8 +1,9 @@
 //! Dense range reads from the settled Journal shadow (ADR-0023 U4c).
 
 use super::{Journal, JournalError};
+use crate::edit::CalcInputs;
 use crate::read_range::PendingCacheMask;
-use crate::{CellRange, RangeRead, ReadOptions};
+use crate::{CellRange, RangeRead, ReadOptions, Workbook};
 
 impl Journal {
     /// Reads the shadow with pending cache strips applied to the projection.
@@ -12,6 +13,16 @@ impl Journal {
         sheet: usize,
         range: CellRange,
         options: &ReadOptions,
+    ) -> Result<RangeRead, JournalError> {
+        self.read_range_using(sheet, range, options, PendingCacheMask::for_range)
+    }
+
+    fn read_range_using<'a>(
+        &'a mut self,
+        sheet: usize,
+        range: CellRange,
+        options: &ReadOptions,
+        mut select_mask: impl FnMut(&mut Workbook, CalcInputs<'a>, usize) -> PendingCacheMask<'a>,
     ) -> Result<RangeRead, JournalError> {
         if self.broken {
             return Err(JournalError::Broken {
@@ -26,16 +37,21 @@ impl Journal {
             .expect("refreshed")
             .inputs
             .as_edit();
-        let mask = PendingCacheMask::new(&mut self.shadow, inputs);
         self.shadow
             .worksheet_by_index(sheet)
-            .and_then(|mut worksheet| match mask {
-                PendingCacheMask::None => worksheet.read_range(range, options),
-                _ => worksheet.read_range_with_cache_mask(
+            .and_then(|mut worksheet| {
+                if !PendingCacheMask::has_pending(&inputs) {
+                    return worksheet.read_range(range, options);
+                }
+                let mut mask = None;
+                worksheet.read_range_with_cache_mask(
                     range,
                     options,
-                    Some(&mut |workbook, at| mask.strips(workbook, sheet, at)),
-                ),
+                    Some(&mut |workbook, at, candidates| {
+                        mask.get_or_insert_with(|| select_mask(workbook, inputs, candidates))
+                            .strips(workbook, sheet, at)
+                    }),
+                )
             })
             .map_err(JournalError::Op)
     }
@@ -47,10 +63,22 @@ mod tests {
     use crate::journal::op::Api;
     use crate::journal::tests::{
         Pair,
-        fixtures::{custom_styles, oracle_workbook, package},
+        fixtures::{custom_styles, oracle_workbook, out_of_order_dependent_workbook, package},
         formula, num,
     };
     use crate::{CellIndex, DateRead, FormulaRead, ReadValue, SheetRef, Workbook};
+
+    type MaskSelector = for<'a> fn(&mut Workbook, CalcInputs<'a>, usize) -> PendingCacheMask<'a>;
+
+    fn plan<'a>(book: &mut Workbook, inputs: CalcInputs<'a>, _: usize) -> PendingCacheMask<'a> {
+        PendingCacheMask::new(book, inputs)
+    }
+
+    fn per_cell<'a>(_: &mut Workbook, inputs: CalcInputs<'a>, _: usize) -> PendingCacheMask<'a> {
+        PendingCacheMask::PerCell(inputs)
+    }
+
+    const MASK_SELECTORS: [MaskSelector; 2] = [plan, per_cell];
 
     fn compare(seq: &mut Workbook, journal: &mut Journal, range: &str) {
         let range = CellRange::parse(range).unwrap();
@@ -61,10 +89,14 @@ mod tests {
                     formulas,
                     ..ReadOptions::default()
                 };
-                assert_eq!(
-                    journal.read_range(0, range, &opts).unwrap(),
-                    seq.read_range(SheetRef::Index(0), range, &opts).unwrap(),
-                );
+                let expected = seq.read_range(SheetRef::Index(0), range, &opts).unwrap();
+                for selector in MASK_SELECTORS {
+                    assert_eq!(
+                        journal.read_range_using(0, range, &opts, selector).unwrap(),
+                        expected
+                    );
+                }
+                assert_eq!(journal.read_range(0, range, &opts).unwrap(), expected);
             }
         }
     }
@@ -129,6 +161,72 @@ mod tests {
             assert!(!after.cells[1].rich_text);
             assert!(after.cells[1].stored);
             assert_eq!(after.cells[2].value, ReadValue::Blank);
+        }
+    }
+
+    #[test]
+    fn range_read_selects_one_mask_by_the_number_of_cached_candidates() {
+        const DATA: &str = concat!(
+            r#"<sheetData><row r="1"><c r="A1"><v>1</v></c>"#,
+            r#"<c r="B1"><f>A1*2</f><v>2</v></c><c r="C1"><f>A1*3</f><v>3</v></c>"#,
+            r#"<c r="D1"><f>A1*4</f><v>4</v></c><c r="E1"><f>A1*5</f><v>5</v></c>"#,
+            r#"<c r="F1"><f>A1*6</f><v>6</v></c><c r="G1"><f>A1*7</f></c></row></sheetData>"#,
+        );
+        let bytes = package(&[("Sheet1", DATA.into())], &[], None, &custom_styles(false));
+        let mut journal = Journal::open(bytes).unwrap();
+        journal.append(Api::Native, num("A1", 9.0)).unwrap();
+        for (range, candidates, bulk) in [
+            ("G1:Z1", 0, false),
+            ("B1:B100", 1, false),
+            ("B1:C1", 2, true),
+            ("B1:E1", 4, true),
+            ("B1:F1", 5, true),
+        ] {
+            let mut selections = Vec::new();
+            let range = CellRange::parse(range).unwrap();
+            journal
+                .read_range_using(0, range, &ReadOptions::default(), |book, inputs, count| {
+                    let mask = PendingCacheMask::for_range(book, inputs, count);
+                    selections.push((count, matches!(mask, PendingCacheMask::Planned(_))));
+                    mask
+                })
+                .unwrap();
+            if candidates == 0 {
+                assert!(selections.is_empty());
+            } else {
+                assert_eq!(selections, [(candidates, bulk)]);
+            }
+        }
+    }
+
+    #[test]
+    fn range_read_strategies_keep_strip_errors_local() {
+        let mut package =
+            ooxml_core::Package::from_bytes(out_of_order_dependent_workbook()).unwrap();
+        let part = "xl/worksheets/sheet1.xml";
+        let xml = String::from_utf8(package.read_part(part).unwrap()).unwrap();
+        let with_dependent = xml.replace("</row>", r#"<c r="B1"><f>A1+1</f><v>2</v></c></row>"#);
+        package.set_part(part, with_dependent.into_bytes()).unwrap();
+        let mut journal = Journal::open(package.to_bytes().unwrap()).unwrap();
+        // The public write would refuse the malformed sheet. Supply its
+        // pending inputs to exercise read-side strip error locality.
+        journal.refresh_inputs().unwrap();
+        let inputs = &mut journal.calc_cache.as_mut().unwrap().inputs;
+        let seed = CellIndex::parse("A1").unwrap();
+        inputs.seeds.push((0, seed));
+        inputs.written.push((0, seed, 1));
+        assert!(journal.shadow.pending_strips(&inputs.as_edit()).is_err());
+        let before = journal.shadow().to_bytes().unwrap();
+        let opts = ReadOptions::default();
+        for selector in MASK_SELECTORS {
+            let read = |journal: &mut Journal, sheet, range| {
+                journal.read_range_using(sheet, CellRange::parse(range).unwrap(), &opts, selector)
+            };
+            let local = read(&mut journal, 0, "B1").unwrap();
+            assert_eq!(local.cells[0].value, ReadValue::Blank);
+            std::assert_matches!(read(&mut journal, 1, "A1"),
+                Err(JournalError::Op(error)) if error.kind() == "OutOfOrder");
+            assert_eq!(journal.shadow().to_bytes().unwrap(), before);
         }
     }
 

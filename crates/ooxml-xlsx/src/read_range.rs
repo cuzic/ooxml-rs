@@ -197,8 +197,22 @@ pub(crate) enum PendingCacheMask<'a> {
 }
 
 impl<'a> PendingCacheMask<'a> {
+    pub(crate) fn has_pending(inputs: &CalcInputs<'_>) -> bool {
+        !(inputs.seeds.is_empty() && inputs.style_seeds.is_empty() && inputs.structural.is_empty())
+    }
+
+    pub(crate) fn for_range(wb: &mut Workbook, inputs: CalcInputs<'a>, candidates: usize) -> Self {
+        // One backward-cone query avoids the workbook-wide plan without
+        // repeating the cone walk for neighboring cells in a deep chain.
+        if candidates == 1 {
+            Self::PerCell(inputs)
+        } else {
+            Self::new(wb, inputs)
+        }
+    }
+
     pub(crate) fn new(wb: &mut Workbook, inputs: CalcInputs<'a>) -> Self {
-        if inputs.seeds.is_empty() && inputs.style_seeds.is_empty() && inputs.structural.is_empty() {
+        if !Self::has_pending(&inputs) {
             return Self::None;
         }
         match wb.pending_strips(&inputs) {
@@ -217,7 +231,8 @@ impl<'a> PendingCacheMask<'a> {
     }
 }
 
-type CacheMask<'a> = dyn FnMut(&mut Workbook, CellIndex) -> Result<bool> + 'a;
+// Receives the total number of deferred candidates and runs only for those cells.
+type CacheMask<'a> = dyn FnMut(&mut Workbook, CellIndex, usize) -> Result<bool> + 'a;
 
 impl Worksheet<'_> {
     /// Reads cached values, optional formula text and roles without editing the package.
@@ -406,8 +421,9 @@ impl Worksheet<'_> {
         // mutable dependency state. A masked cache is ignored even if its
         // stored value could not be projected.
         if let Some(would_strip) = would_strip {
+            let candidates = pending.len();
             for (idx, at, value, rich_text) in pending {
-                if !would_strip(self.wb, at)? {
+                if !would_strip(self.wb, at, candidates)? {
                     result.cells[idx].value = value?;
                     result.cells[idx].rich_text = rich_text;
                 }
@@ -685,14 +701,14 @@ mod tests {
             Err(Error::InvalidValue { .. })
         );
         let mut asked = Vec::new();
-        let mut mask = |book: &mut Workbook, at| {
-            asked.push(at);
+        let mut mask = |book: &mut Workbook, at, candidates| {
+            asked.push((at, candidates));
             Ok(!book.date1904()?)
         };
         let read = sheet
             .read_range_with_cache_mask(area, &options, Some(&mut mask))
             .unwrap();
-        assert_eq!(asked, [CellIndex::parse("A1").unwrap()]);
+        assert_eq!(asked, [(CellIndex::parse("A1").unwrap(), 1)]);
         assert!(read.cells[0].has_formula && read.cells[1].has_formula);
         assert_eq!(read.cells[0].value, ReadValue::Blank);
         assert_eq!(read.cells[1].value, ReadValue::Blank);
