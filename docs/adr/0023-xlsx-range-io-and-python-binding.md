@@ -1504,6 +1504,19 @@ the sheet through `worksheet_ref`; the `Worksheet` methods are crate-private.
   A range outside the sheet is `OutOfRange`, as in `read_range`. Merge members
   without content are skipped; with content they are `MergedCell`. Array
   members and anchors, table headers and `vm` cells refuse the whole call.
+- **Round 1 (#509): the pre-drop compares by value and plain text.** A
+  non-formula cell's number is compared by the parsed `f64` of its stored `v`
+  against the written value (`t` absent or `n`; an unreadable `v` never drops),
+  so Excel's 17-digit and `E` spellings (`0.33333333333333331`, `2E-3`) read
+  equal; `DateTime`/`Duration` compare the serial the same way and still need
+  the current `DateKind` to match. A string write drops when it equals the
+  plain text the cell reads (shared or inline, run texts concatenated,
+  `rPh`/`phoneticPr` left out), whatever the item's runs, phonetics or `sst`
+  duplicates: not writing loses no data. R1 is unchanged and keeps the literal
+  §4.4 spelling rule. An equal `Formula` write drops without the formula-text
+  validation (`MissingFunctionPrefix` etc.): a stored `XLOOKUP(...)` without
+  `_xlfn.` round-trips as `Ok(0)`, while `write_cells` would refuse it; a
+  changed formula is validated as before.
 - A text write to a table header renames the column, as in `write_cells`; any
   other write to a header is `TableHeaderCell`. A protected sheet is not a
   refusal of cell writes in this crate, so the range writes do not refuse it

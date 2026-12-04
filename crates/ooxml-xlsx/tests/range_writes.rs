@@ -713,3 +713,151 @@ fn clear_range_strips_dependents_like_a_clear() {
     sequential.write_cells(S0, &[(at("A2"), CellWrite::ClearValue)]).unwrap();
     assert!(wb.to_bytes().unwrap() == sequential.to_bytes().unwrap());
 }
+
+// ---- round 1 fixes (M1, M2, m1) ---------------------------------------------
+
+/// Reads `A1:{last}` of `input` and writes it back through
+/// `write_changed_cells`; the call must change nothing.
+fn assert_round_trip_is_free(input: &[u8], region: &str, formulas: FormulaRead, formula_mode: bool) {
+    let mut wb = open(input);
+    let opts = ReadOptions { formulas, ..ReadOptions::default() };
+    let read = wb.read_range(S0, range(region), &opts).unwrap();
+    let writes = writes_of(&read, formula_mode);
+    assert!(!writes.is_empty());
+    assert_eq!(wb.write_changed_cells(S0, &writes).unwrap(), 0);
+    assert!(wb.to_bytes().unwrap() == baseline(input), "a free round trip changes no byte");
+}
+
+// M1: Excel stores 17 significant digits and `E` notation; a stored number
+// is compared by value, not by its spelling.
+#[test]
+fn excel_spelled_numbers_in_array_and_spill_regions_round_trip_for_free() {
+    let cells = concat!(
+        "<row r='1'><c r='A1'><f t='array' ref='A1:A2'>1/{3;3}</f><v>0.33333333333333331</v></c>",
+        "<c r='B1'><f t='array' ref='B1:B2'>{1;2}*1E-3</f><v>1E-3</v></c>",
+        "<c r='C1'><v>0.10000000000000001</v></c></row>",
+        "<row r='2'><c r='A2'><v>0.33333333333333331</v></c><c r='B2'><v>2E-3</v></c></row>",
+    );
+    let input = sheet(cells);
+    for (formulas, formula_mode) in [(FormulaRead::Omit, false), (FormulaRead::Text, true)] {
+        assert_round_trip_is_free(&input, "A1:C2", formulas, formula_mode);
+    }
+    // a different number still applies to a plain cell
+    let mut wb = open(&input);
+    assert_eq!(wb.write_changed_cells(S0, &[(at("C1"), CellWrite::Number(0.5))]).unwrap(), 1);
+    // and to an array member, which refuses as before
+    refused_write(&input, &[(at("A2"), CellWrite::Number(0.5))], "ArrayResultCell");
+}
+
+#[test]
+fn a_date_cell_with_an_unusual_serial_spelling_round_trips_for_free() {
+    let input = rich();
+    let patched = common::rebuild(&input, &[(SHEET, {
+        let xml = String::from_utf8(part(&input, SHEET)).unwrap();
+        let g = cell_spans(&part(&input, SHEET))[&at("G1")].clone();
+        let serial = g.split("<v>").nth(1).unwrap().split("</v>").next().unwrap().to_owned();
+        xml.replacen(&format!("<v>{serial}</v>"), &format!("<v>{serial}.0</v>"), 1).into_bytes()
+    })]);
+    assert_round_trip_is_free(&patched, REGION, FormulaRead::Omit, false);
+}
+
+/// A one-sheet package whose shared strings are exactly `items` (cells A1..).
+fn with_sst(items: &[&str], indexes: &[usize]) -> Vec<u8> {
+    let mut wb = Workbook::new().unwrap();
+    {
+        let mut ws = wb.worksheet().unwrap();
+        for (col, _) in indexes.iter().enumerate() {
+            ws.write_string(0, col as u32, &format!("seed{col}")).unwrap();
+        }
+    }
+    let input = wb.to_bytes().unwrap();
+    let sst = format!(
+        r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?><sst xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" count="{n}" uniqueCount="{u}">{}</sst>"#,
+        items.concat(),
+        n = indexes.len(),
+        u = items.len(),
+    );
+    let mut sheet_xml = String::from_utf8(part(&input, SHEET)).unwrap();
+    for (col, i) in indexes.iter().enumerate() {
+        let from = format!("<v>{col}</v>");
+        assert!(sheet_xml.contains(&from), "{sheet_xml}");
+        sheet_xml = sheet_xml.replacen(&from, &format!("<v>{i}</v>"), 1);
+    }
+    common::rebuild(&input, &[("xl/sharedStrings.xml", sst.into_bytes()), (SHEET, sheet_xml.into_bytes())])
+}
+
+// M2: a string is compared by the plain text the cell reads as.
+#[test]
+fn strings_with_phonetics_rich_runs_or_duplicate_items_round_trip_for_free() {
+    let input = with_sst(
+        &[
+            "<si><t>東京</t><phoneticPr fontId=\"1\"/></si>",
+            "<si><r><rPr><b/></rPr><t>a</t></r><r><t>b</t></r></si>",
+            "<si><t>dup</t></si>",
+            "<si><t>dup</t><rPh sb=\"0\" eb=\"1\"><t>x</t></rPh></si>",
+        ],
+        &[0, 1, 2, 3],
+    );
+    assert_round_trip_is_free(&input, "A1:D1", FormulaRead::Omit, false);
+    assert_round_trip_is_free(&input, "A1:D1", FormulaRead::Text, true);
+}
+
+#[test]
+fn a_different_string_over_phonetic_or_rich_items_still_applies() {
+    let input = with_sst(
+        &["<si><t>東京</t><phoneticPr fontId=\"1\"/></si>", "<si><r><t>a</t></r><r><t>b</t></r></si>"],
+        &[0, 1],
+    );
+    let mut wb = open(&input);
+    let writes = [(at("A1"), CellWrite::String("大阪")), (at("B1"), CellWrite::String("ab")), (at("C1"), CellWrite::String("new"))];
+    assert_eq!(wb.write_changed_cells(S0, &writes).unwrap(), 2);
+    let out = wb.to_bytes().unwrap();
+    assert_eq!(changed(&input, &out), names(&["A1", "C1"]));
+}
+
+// m1: the clearing set's three conditions, each with a test that fails
+// without it (a clear over everything the group holds must still refuse).
+#[test]
+fn a_group_with_two_masters_is_not_cleared_as_a_whole() {
+    let input = sheet(concat!(
+        "<row r='1'><c r='A1'><v>1</v></c><c r='B1'><f t='shared' ref='B1:B3' si='0'>A1*2</f><v>2</v></c></row>",
+        "<row r='2'><c r='A2'><v>2</v></c><c r='B2'><f t='shared' ref='B1:B3' si='0'>A2*2</f><v>4</v></c></row>",
+        "<row r='3'><c r='A3'><v>3</v></c><c r='B3'><f t='shared' si='0'/><v>6</v></c></row>",
+    ));
+    refused_clear(&input, "B1:B3", "SharedFormulaMaster");
+}
+
+#[test]
+fn a_member_outside_the_master_ref_is_not_cleared_as_a_whole() {
+    let input = sheet(concat!(
+        "<row r='1'><c r='A1'><v>1</v></c><c r='B1'><f t='shared' ref='B1:B2' si='0'>A1*2</f><v>2</v></c></row>",
+        "<row r='2'><c r='A2'><v>2</v></c><c r='B2'><f t='shared' si='0'/><v>4</v></c></row>",
+        "<row r='3'><c r='A3'><v>3</v></c><c r='B3'><f t='shared' si='0'/><v>6</v></c></row>",
+    ));
+    refused_clear(&input, "B1:B3", "SharedFormulaMaster");
+}
+
+#[test]
+fn members_without_a_master_are_not_cleared_as_a_whole() {
+    let input = sheet(concat!(
+        "<row r='1'><c r='A1'><v>1</v></c><c r='B1'><f t='shared' si='0'/><v>2</v></c></row>",
+        "<row r='2'><c r='A2'><v>2</v></c><c r='B2'><f t='shared' si='0'/><v>4</v></c></row>",
+    ));
+    let mut wb = open(&input);
+    // no census-verifiable group: whatever the call does, it never clears a group
+    if wb.clear_range(S0, range("B1:B2")).is_ok() {
+        panic!("an orphan shared group must not be cleared");
+    }
+    assert!(wb.to_bytes().unwrap() == baseline(&input));
+}
+
+// m2 (ADR note): an equal formula drops without the text validation.
+#[test]
+fn an_equal_formula_drops_without_validating_its_text() {
+    let input = sheet("<row r='1'><c r='A1'><f>XLOOKUP(1,B1:B2,C1:C2)</f><v>1</v></c></row>");
+    let mut wb = open(&input);
+    assert_eq!(wb.write_changed_cells(S0, &[(at("A1"), CellWrite::Formula("XLOOKUP(1,B1:B2,C1:C2)"))]).unwrap(), 0);
+    assert!(wb.to_bytes().unwrap() == baseline(&input));
+    // a changed one is validated as write_cells validates it
+    refused_write(&input, &[(at("A1"), CellWrite::Formula("XLOOKUP(2,B1:B2,C1:C2)"))], "MissingFunctionPrefix");
+}

@@ -1182,6 +1182,20 @@ impl Worksheet<'_> {
             }
         };
         let (Some(f), Some(node)) = (formula, node.as_ref()) else {
+            // 0023 compares by value, not by spelling (R1 keeps the literal
+            // §4.4 rule): a number by its parsed value (Excel writes 17
+            // digits and `2E-3`), a string by the plain text the cell reads
+            // as (rich runs, phonetics and duplicate sst items do not matter).
+            match (op, write, &state.content) {
+                (CellOp::Number(v), _, State::Value { t, v: stored }) if t == "n" => {
+                    let (stored, want) = (ooxml_core::value::parse_f64(stored), ooxml_core::value::parse_f64(v));
+                    return Ok(style.is_none() && stored.is_some() && stored == want);
+                }
+                (CellOp::Shared(_) | CellOp::Text(_), CellWrite::String(s), State::Str { text, .. }) => {
+                    return Ok(style.is_none() && escape::decode(text) == *s);
+                }
+                _ => {}
+            }
             let (content, style) = crate::edit::content_style_same(op, style, &state, node.as_ref())?;
             return Ok(content && style);
         };
