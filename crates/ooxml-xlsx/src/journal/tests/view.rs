@@ -366,13 +366,24 @@ fn check_dimension(case: &super::oracle1::Case) -> Result<(), String> {
     let sheets = p.seq.sheet_names().count();
     let before = state_of_journal(&p.j);
     let view: Vec<Option<String>> =
-        (0..sheets).map(|i| p.j.dimension(i).unwrap().map(|r| r.to_string())).collect();
+        (0..sheets)
+            // a chart sheet (J3e-a: the generators draw them) has no dimension
+            .map(|i| match p.j.dimension(i) {
+                Err(super::JournalError::Op(crate::Error::NotAWorksheet(_))) => None,
+                r => r.unwrap().map(|r| r.to_string()),
+            })
+            .collect();
     if state_of_journal(&p.j) != before {
         return Err("reading `dimension` changed the Journal".into());
     }
     let out = p.j.save().unwrap();
     let mut saved = Workbook::from_bytes(out.clone()).unwrap();
     for (i, v) in view.iter().enumerate() {
+        if saved.worksheet_by_index(i).is_err() {
+            // a chart sheet: no dimension, no worksheet part
+            assert_eq!(*v, None, "sheet {i}");
+            continue;
+        }
         // sheet ops name a new sheet's part by the registry, not by its index
         let part = saved.worksheet_by_index(i).map_or_else(|_| format!("xl/worksheets/sheet{}.xml", i + 1), |w| w.part_name().trim_start_matches('/').to_owned());
         let text = String::from_utf8_lossy(&super::allowed::part(&out, &part)).into_owned();

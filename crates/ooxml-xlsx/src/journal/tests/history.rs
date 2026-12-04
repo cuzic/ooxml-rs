@@ -1139,6 +1139,21 @@ fn locality_accepts_the_part_writing_ops() {
     assert!(locality(&base, &no_tail, &changed, &exp).is_err(), "a stray edit under a sparkline op");
 }
 
+/// PR #270 round 1 m4: an external hyperlink op may add a hyperlink
+/// relationship, not a drawing one.
+#[test]
+fn locality_rejects_a_foreign_relationship_under_a_hyperlink_op() {
+    let (base, out, changed, exp) = journal_output(&oracle_base(), &[link("D10", Link::Url("https://example.com/a".into()), Some("go"))]);
+    locality(&base, &out, &changed, &exp).expect("the hyperlink op's own output");
+    let stray = edit_part(
+        &out,
+        "xl/worksheets/_rels/sheet1.xml.rels",
+        "</Relationships>",
+        r#"<Relationship Id="rId99" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/drawing" Target="../drawings/drawing9.xml"/></Relationships>"#,
+    );
+    assert!(locality(&base, &stray, &changed, &exp).is_err(), "a drawing relationship passed under a hyperlink op");
+}
+
 #[test]
 fn locality_rejects_hand_edited_outputs() {
     let (base, out, changed, exp) = d3_output();

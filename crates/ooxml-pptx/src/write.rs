@@ -1140,7 +1140,17 @@ impl RunMut<'_> {
     pub fn set_text(&mut self, text: &str) -> Result<()> {
         text::check_run_text(text)?;
         self.loc.guard.text()?;
-        para_shape(self.loc.node(&self.doc)?)?;
+        let paragraph = self.loc.node(&self.doc)?;
+        let shape = para_shape(paragraph)?;
+        let &child = shape.runs.get(self.index).ok_or(Error::RunNotFound(self.index))?;
+        let run = paragraph.children()[child].as_element().expect("index of a run");
+        // Equal decoded text is a no-op even when raw markup separates its
+        // character data. A missing text element still takes the insert path.
+        if run.elements().any(|node| {
+            node.is(Text::QNAME) && node.elements().next().is_none() && node.text() == text
+        }) {
+            return Ok(());
+        }
         let mut p = self.loc.lens(&mut self.doc)?;
         let mut r = p.nth_child_mut::<Run>(self.index).ok_or(Error::RunNotFound(self.index))?;
         r.get_or_insert::<Text>()?.set_text(text)?;

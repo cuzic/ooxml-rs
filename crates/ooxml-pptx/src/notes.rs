@@ -12,6 +12,7 @@
 //! body inside `mc:AlternateContent` is refused
 //! ([`Error::InsideAlternateContent`]).
 
+use ooxml_core::opc::{Relationship, Relationships};
 use ooxml_core::{ElementSpec, Package, RawNode, XmlDocument};
 use ooxml_schema::pml;
 
@@ -20,11 +21,17 @@ use crate::error::{Error, Result};
 use crate::read::{self, ShapeKind, ShapePath, ShapeRef, SlideInfo, TextBodyRef};
 use crate::write::{EditPart, Guard, TextBodyMut};
 
+/// Resolves a notesSlide edge to the stored part without rewriting its target.
+pub(crate) fn notes_target(pkg: &Package, rels: &Relationships, edge: &Relationship) -> Option<String> {
+    let target = rels.resolve(edge)?;
+    crate::presentation::existing_part_name(pkg, &target).map(str::to_owned)
+}
+
 /// The notes slide part of `slide_part` (the first `notesSlide`
 /// relationship whose target exists).
 pub(crate) fn notes_part(pkg: &Package, slide_part: &str) -> Result<Option<String>> {
     let rels = pkg.relationships(slide_part)?;
-    Ok(rels.by_type(rel::NOTES_SLIDE).filter_map(|r| rels.resolve(r)).find(|n| pkg.contains(n)))
+    Ok(rels.by_type(rel::NOTES_SLIDE).find_map(|edge| notes_target(pkg, &rels, edge)))
 }
 
 fn is_body_placeholder(sp: &RawNode) -> bool {

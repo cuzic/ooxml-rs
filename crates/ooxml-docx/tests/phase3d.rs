@@ -850,3 +850,74 @@ fn control_text_refuses_wrapped_run_without_changes() {
     assert_matches!(doc.set_text(control, "new"), Err(Error::UnsupportedControl));
     assert_eq!(doc.to_bytes().unwrap(), input);
 }
+
+#[test]
+fn bound_text_updates_unicode_ncnames_without_normalizing() {
+    let prefix = "v\u{0301}";
+    let local = "cafe\u{0301}·menu";
+    let distinct = "café·menu";
+    let store = format!(
+        "<v:root xmlns:v='urn:values'><v:{local}>old</v:{local}><v:{distinct}>keep</v:{distinct}></v:root>"
+    );
+    let first = bind(
+        ITEM,
+        &format!("/{prefix}:root/{prefix}:{local}"),
+        &format!("xmlns:{prefix}='urn:values'"),
+    );
+    let peer = bind(
+        ITEM,
+        &format!("/p:root/p:{local}[1]"),
+        "xmlns:p='urn:values'",
+    );
+    let unrelated = bind(
+        ITEM,
+        &format!("/p:root/p:{distinct}"),
+        "xmlns:p='urn:values'",
+    );
+    let body = para(&sdt(&format!("<w:text/>{first}"), &run("old")));
+    let header = para(&format!(
+        "{}{}",
+        sdt(&format!("<w:text/>{peer}"), &run("old")),
+        sdt(&format!("<w:text/>{unrelated}"), &run("keep")),
+    ));
+    let input = with_store(&docx(&body, None, Some(&header)), STORE, &store, false);
+    let mut doc = Document::from_bytes(input.clone()).unwrap();
+    let control = doc.content_controls().next().unwrap().location;
+    doc.set_text(control, "new").unwrap();
+    let output = doc.to_bytes().unwrap();
+    let mut input_names = common::part_names(&input);
+    let mut output_names = common::part_names(&output);
+    input_names.sort();
+    output_names.sort();
+    assert_eq!(output_names, input_names);
+    for name in input_names {
+        let original = part(&input, &name);
+        let expected = if [MAIN, "word/header1.xml", STORE].contains(&name.as_str()) {
+            String::from_utf8(original)
+                .unwrap()
+                .replacen(">old<", ">new<", 1)
+                .into_bytes()
+        } else {
+            original
+        };
+        assert_eq!(part(&output, &name), expected, "{name}");
+    }
+}
+
+#[test]
+fn bound_text_refuses_invalid_ncnames_without_changes() {
+    for (xpath, prefixes) in [
+        ("/\u{0301}v:root/\u{0301}v:value", "xmlns:\u{0301}v='urn:values'"),
+        ("/ªp:root/ªp:value", "xmlns:ªp='urn:values'"),
+        ("/v:root/v:ª", "xmlns:v='urn:values'"),
+        ("/v:root/v:value:extra", "xmlns:v='urn:values'"),
+    ] {
+        let binding = bind(ITEM, xpath, prefixes);
+        let body = para(&sdt(&format!("<w:text/>{binding}"), &run("old")));
+        let input = with_store(&docx(&body, None, None), STORE, OLD, false);
+        let mut doc = Document::from_bytes(input.clone()).unwrap();
+        let control = doc.content_controls().next().unwrap().location;
+        assert_matches!(doc.set_text(control, "new"), Err(Error::UnsupportedBinding));
+        assert_eq!(doc.to_bytes().unwrap(), input);
+    }
+}

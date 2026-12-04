@@ -1082,6 +1082,14 @@ moved revision 7's §4.2 `start`, §4.4, §7, §7.1, §7.2 and the Commit-time p
   `noise_overlapping_a_chart_source_is_net_zero_in_both_outputs` (noise on a
   precedent and on a source cell, before and after the chart, written back to its
   Base content: F and L are equal in P).
+- **J3e-a: stronger oracles (PR #336).** Oracle 13 compares every parsed part's dirty
+  state, the whole census, dependency graph, shared-string reverse lookup, Base counts,
+  `removed_sheet_ids` and the sheet-id vectors; oracle 1 draws chart sheets (with
+  structural ops) and applies owner decisions 4 and 9 through one allowance. The chart
+  allowance looks the Base cache up through the case's structural and sheet ops, so it
+  stays exact after a row or column op (round 1 M1: after a chart sheet, neither side
+  refreshes the chart's points on a structural op, and the Journal's extra point is the
+  Base cache of the original cell).
 - **J1 acceptance (J1g).** (a) *Runs* (release, `OOXML_J1_CASES=20000`,
   `#[ignore]`d, by hand): oracle 11 (history independence, all four variants,
   with oracle 4 and part-writing barrier ops in F) 20,000 cases in 155 s;
@@ -1190,6 +1198,16 @@ moved revision 7's §4.2 `start`, §4.4, §7, §7.1, §7.2 and the Commit-time p
   an empty `c` after a write and a clear, ADR §4.4; decided: excluded from oracle 11's
   noise by design, which only touches R2-restorable cells; the ignored test `a_cell_the_base_lacks_is_not_restored_to_missing`);
   variant 4 skips cases whose refusals differ; the save cost is 6x under (A′).
+
+- **Array result caches during table validation (#430, §4.5).** When planning a table
+  total or calculated-column write, the Journal tests the occupancy of a cached array
+  result against the ordinary API's prefix from the current Base. It reconstructs that
+  prefix only on such a read, using accepted caller inputs before the current call,
+  including R1 skips and writes that were later reverted. The ordinary API's refusals
+  are dropped as in oracle 1. The table plan retains its existing validation order,
+  so a later occupied literal can still refuse before array ownership is checked.
+  R3 continues to decide saved caches from net changes. A subsequent session starts
+  its ordinary comparison from the saved output, which becomes the new Base.
 
 ## Context
 

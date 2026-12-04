@@ -102,7 +102,7 @@ fn q(ns: &'static str, local: &'static str) -> QName {
 }
 
 fn is_hidden(slide: &RawNode) -> bool {
-    matches!(slide.attr(q("", "show")), Some("0" | "false"))
+    slide.attr(q("", "show")).and_then(ooxml_core::value::parse_bool) == Some(false)
 }
 
 fn walk<'a>(n: &'a RawNode, f: &mut impl FnMut(&'a RawNode)) {
@@ -696,7 +696,12 @@ impl crate::Presentation {
                 if !CASCADE_TYPES.contains(&r.rel_type.as_str()) {
                     return Err(Error::UnsupportedSlidePart(r.rel_type.clone()));
                 }
-                let Some(t) = rels.resolve(r).filter(|t| self.pkg.contains(t)) else {
+                let target = if r.rel_type == REL_NOTES_SLIDE {
+                    crate::notes::notes_target(&self.pkg, &rels, r)
+                } else {
+                    rels.resolve(r).filter(|target| self.pkg.contains(target))
+                };
+                let Some(t) = target else {
                     continue; // resolves to no part: relationship only
                 };
                 if t != slide && !reach.contains(&t) {
@@ -744,8 +749,7 @@ impl crate::Presentation {
         let rels = self.rels_of(&part)?;
         let notes: Option<String> = rels
             .by_type(REL_NOTES_SLIDE)
-            .filter_map(|r| rels.resolve(r))
-            .find(|p| self.pkg.contains(p));
+            .find_map(|edge| crate::notes::notes_target(&self.pkg, &rels, edge));
         let notes_rels = match &notes {
             Some(n) => Some(self.rels_of(n)?),
             None => None,
