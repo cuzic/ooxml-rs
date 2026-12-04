@@ -808,3 +808,198 @@ fn comment_anchor_insertion_refuses_same_slot_alternate_content() {
     assert_matches!(d.add_comment(range(&d), comment("new comment")), Err(Error::Core(ooxml_core::Error::UnresolvedSibling(_))));
     assert_eq!(d.to_bytes().unwrap(), input);
 }
+
+const GLOSSARY_NOTE: &str = "word/glossary/footnotes.xml";
+
+fn glossary_comment_fixture(main_owns: bool, glossary_owns: bool, tracked: bool) -> Vec<u8> {
+    use std::io::{Cursor, Write};
+    use zip::{ZipWriter, write::SimpleFileOptions};
+
+    const REL: &str = "http://schemas.openxmlformats.org/officeDocument/2006/relationships";
+    const OPC: &str = "http://schemas.openxmlformats.org/package/2006";
+    const TYPES: &str = "application/vnd.openxmlformats-officedocument.wordprocessingml";
+    let rels = |rows: &[(&str, &str, &str)]| {
+        let body = rows
+            .iter()
+            .map(|(id, kind, target)| {
+                format!(r#"<Relationship Id="{id}" Type="{REL}/{kind}" Target="{target}"/>"#)
+            })
+            .collect::<String>();
+        format!(r#"<Relationships xmlns="{OPC}/relationships">{body}</Relationships>"#)
+    };
+    let mut main_rels = vec![
+        ("rId1", "comments", "comments.xml"),
+        ("rId2", "glossaryDocument", "glossary/document.xml"),
+    ];
+    if main_owns {
+        main_rels.push(("rId3", "footnotes", "glossary/footnotes.xml"));
+    }
+    let mut glossary_rels = vec![("rId1", "comments", "comments.xml")];
+    if glossary_owns {
+        glossary_rels.push(("rId2", "footnotes", "footnotes.xml"));
+    }
+    let override_for =
+        |name, kind| format!(r#"<Override PartName="/{name}" ContentType="{TYPES}.{kind}+xml"/>"#);
+    let overrides = [
+        override_for("word/document.xml", "document.main"),
+        override_for("word/comments.xml", "comments"),
+        override_for("word/glossary/document.xml", "document.glossary"),
+        override_for("word/glossary/comments.xml", "comments"),
+        override_for(GLOSSARY_NOTE, "footnotes"),
+    ]
+    .concat();
+
+    let note_ref = r#"<w:r><w:footnoteReference w:id="1"/></w:r>"#;
+    let main_note = if main_owns { note_ref } else { "" };
+    let glossary_note = if glossary_owns { note_ref } else { "" };
+    let comment_ref = r#"<w:r><w:commentReference w:id="7"/></w:r>"#;
+    let note_anchor = if tracked {
+        format!(r#"<w:ins w:id="11" w:author="Glossary">{comment_ref}</w:ins>"#)
+    } else {
+        comment_ref.to_owned()
+    };
+
+    let mut zip = ZipWriter::new(Cursor::new(Vec::new()));
+    for (name, xml) in [
+        (
+            "[Content_Types].xml",
+            format!(
+                r#"<Types xmlns="{OPC}/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/>{overrides}</Types>"#
+            ),
+        ),
+        (
+            "_rels/.rels",
+            rels(&[("rId1", "officeDocument", "word/document.xml")]),
+        ),
+        ("word/_rels/document.xml.rels", rels(&main_rels)),
+        ("word/_rels/comments.xml.rels", rels(&[])),
+        (
+            "word/glossary/_rels/document.xml.rels",
+            rels(&glossary_rels),
+        ),
+        (
+            "word/document.xml",
+            document_xml(&format!(
+                r#"<w:p><w:r><w:t>Main</w:t></w:r>{main_note}{comment_ref}</w:p>"#
+            )),
+        ),
+        (
+            "word/comments.xml",
+            format!(
+                r#"<w:comments xmlns:w="{W_NS}" xmlns:w14="{W14}" xmlns:mc="{MC}" mc:Ignorable="w14"><w:comment w:id="7" w:author="Main"><w:p w14:paraId="00000007" w14:textId="77777777"><w:r><w:t>Main comment</w:t></w:r></w:p></w:comment></w:comments>"#
+            ),
+        ),
+        (
+            "word/glossary/document.xml",
+            format!(
+                r#"<w:glossaryDocument xmlns:w="{W_NS}"><w:docParts><w:docPart><w:docPartPr><w:name w:val="Reusable note"/></w:docPartPr><w:docPartBody><w:p><w:r><w:t>Glossary</w:t></w:r>{glossary_note}</w:p></w:docPartBody></w:docPart></w:docParts></w:glossaryDocument>"#
+            ),
+        ),
+        (
+            "word/glossary/comments.xml",
+            format!(
+                r#"<w:comments xmlns:w="{W_NS}"><w:comment w:id="7" w:author="Glossary"><w:p><w:r><w:t>Glossary comment</w:t></w:r></w:p></w:comment></w:comments>"#
+            ),
+        ),
+        (
+            GLOSSARY_NOTE,
+            format!(
+                r#"<w:footnotes xmlns:w="{W_NS}"><w:footnote w:id="1"><w:p><w:r><w:footnoteRef/></w:r><w:commentRangeStart w:id="7"/><w:r><w:t>Footnote body</w:t></w:r><w:commentRangeEnd w:id="7"/>{note_anchor}</w:p></w:footnote></w:footnotes>"#
+            ),
+        ),
+    ] {
+        zip.start_file(name, SimpleFileOptions::default()).unwrap();
+        zip.write_all(xml.as_bytes()).unwrap();
+    }
+    zip.finish().unwrap().into_inner()
+}
+
+#[test]
+fn deletion_preserves_annotation_anchors_owned_only_by_the_glossary() {
+    for tracked in [false, true] {
+        let input = glossary_comment_fixture(false, true, tracked);
+        let mut doc = Document::from_bytes(input).unwrap();
+        let reply = doc.reply(CommentId(7), comment("Main reply")).unwrap();
+        assert!(
+            doc.comments()
+                .any(|c| c.id == reply && c.parent == Some(CommentId(7)))
+        );
+        // Registry allocation still sees the w:ins id in the glossary footnote.
+        if tracked {
+            assert!(reply.0 > 11);
+        }
+        let before = doc.to_bytes().unwrap();
+        doc.delete_comment(CommentId(7)).unwrap();
+        let after = doc.to_bytes().unwrap();
+        for name in [
+            "word/glossary/document.xml",
+            "word/glossary/comments.xml",
+            "word/glossary/_rels/document.xml.rels",
+            GLOSSARY_NOTE,
+            "word/_rels/document.xml.rels",
+        ] {
+            assert_eq!(part(&before, name), part(&after, name), "{name}");
+        }
+        assert!(!xml(&after, "word/document.xml").contains("commentReference"));
+        assert!(
+            Document::from_bytes(after)
+                .unwrap()
+                .comments()
+                .next()
+                .is_none()
+        );
+    }
+}
+
+#[test]
+fn deletion_keeps_existing_anchor_cleanup_in_main_shared_and_orphan_parts() {
+    for (main_owns, glossary_owns) in [(true, false), (true, true), (false, false)] {
+        let input = glossary_comment_fixture(main_owns, glossary_owns, false);
+        let mut doc = Document::from_bytes(input).unwrap();
+        doc.delete_comment(CommentId(7)).unwrap();
+        let after = doc.to_bytes().unwrap();
+        let body = xml(&after, GLOSSARY_NOTE);
+        assert!(body.contains("Footnote body"));
+        assert!(
+            !body.contains("commentReference"),
+            "main={main_owns} glossary={glossary_owns}"
+        );
+        assert!(
+            !body.contains("commentRange"),
+            "main={main_owns} glossary={glossary_owns}"
+        );
+    }
+}
+
+#[test]
+fn deletion_preserves_existing_scan_for_ambiguous_glossary_ownership() {
+    const DOCUMENT_RELS: &str = "word/_rels/document.xml.rels";
+    const COMMENTS_RELS: &str = "word/_rels/comments.xml.rels";
+    let input = glossary_comment_fixture(false, true, false);
+    let duplicate = xml(&input, DOCUMENT_RELS).replace(
+        "</Relationships>",
+        r#"<Relationship Id="rIdExtra" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/glossaryDocument" Target="glossary/document.xml"/></Relationships>"#,
+    );
+    for input in [
+        with_part(&input, DOCUMENT_RELS, duplicate.as_bytes()),
+        with_part(&input, COMMENTS_RELS, b"<Relationships"),
+    ] {
+        let mut doc = Document::from_bytes(input).unwrap();
+        doc.delete_comment(CommentId(7)).unwrap();
+        let output = doc.to_bytes().unwrap();
+        assert!(!xml(&output, GLOSSARY_NOTE).contains("commentReference"));
+    }
+}
+
+#[test]
+fn deletion_keeps_cleanup_for_a_shared_target_named_by_an_opc_alias() {
+    const DOCUMENT_RELS: &str = "word/_rels/document.xml.rels";
+    let input = glossary_comment_fixture(true, true, false);
+    let rels = xml(&input, DOCUMENT_RELS).replace("glossary/footnotes.xml", "glossary/Footnotes.xml");
+    let input = with_part(&input, DOCUMENT_RELS, rels.as_bytes());
+    let mut doc = Document::from_bytes(input).unwrap();
+    assert!(!doc.stories().any(|story| story.id().kind() == StoryKind::Footnotes));
+    doc.delete_comment(CommentId(7)).unwrap();
+    let output = doc.to_bytes().unwrap();
+    assert!(!xml(&output, GLOSSARY_NOTE).contains("commentReference"));
+}
