@@ -44,6 +44,8 @@ pub(crate) struct SideRecord {
     /// cells; a cell a conditional op skips is not one). Journal: every cell a
     /// keyed or barrier op of the log targeted.
     pub(crate) targets: BTreeSet<Cell>,
+    /// Observed Journal barrier writes for the dimension predicate.
+    pub(super) dimension_barrier_cells: BTreeSet<Cell>,
     /// The cells a content write targeted (not a style-only write, not a
     /// hand-off's new master; the Journal: of applied ops): the "cell the
     /// side wrote" of the `fullCalcOnLoad` rule.
@@ -123,6 +125,7 @@ impl SideRecord {
         SideRecord {
             side,
             targets: BTreeSet::new(),
+            dimension_barrier_cells: BTreeSet::new(),
             content_written: BTreeSet::new(),
             style_targets: BTreeSet::new(),
             unwritten_strip: false,
@@ -916,7 +919,7 @@ pub(crate) fn p_dimension(base: &Doc, out: &Doc, rec: &SideRecord) -> Res {
         // own changed set (round 1, m2)
         let differing: Vec<CellIndex> = rec
             .targets
-            .iter()
+            .union(&rec.dimension_barrier_cells)
             .filter(|&&(s, at)| {
                 s == i
                     && (!base.content.contains_key(&(s, at))
@@ -958,13 +961,11 @@ pub(crate) fn p_dimension(base: &Doc, out: &Doc, rec: &SideRecord) -> Res {
                     ));
                 }
             }
-            // KNOWN HARNESS GAP (PR #336 m2, follow-up; seed d33b92a1): with a sheet op in the case,
-            // the cells a barrier op (add_table) wrote are gone from the Journal's `tracked` (the
-            // sheet op's epoch boundary empties it), so `differing` is empty although the
-            // dimension grew. The clause stays loosened for the whole case until the harness
-            // records barrier targets itself (a union with the sequential targets breaks the
-            // changed-set check above).
-            if !(rec.structural_ops || !rec.loosened_sheets.is_empty()) && differing.is_empty() && sh.dim_tree != bs.dim_tree {
+            // Sheet operations only relax the check on the sheets they affect.
+            if !(rec.structural_ops || rec.loosened_sheets.contains(&i))
+                && differing.is_empty()
+                && sh.dim_tree != bs.dim_tree
+            {
                 return Err(format!(
                     "dimension: sheet {i}: no cell differs, yet {:?} is not the Base's {:?}",
                     sh.dim_ref, bs.dim_ref
@@ -976,7 +977,7 @@ pub(crate) fn p_dimension(base: &Doc, out: &Doc, rec: &SideRecord) -> Res {
 }
 
 /// Value, type, resolved style, presence or formula-ness differ.
-fn cell_differs(base: &Doc, out: &Doc, c: Cell) -> bool {
+pub(super) fn cell_differs(base: &Doc, out: &Doc, c: Cell) -> bool {
     match (base.content.get(&c), out.content.get(&c)) {
         (Some(a), Some(b)) => {
             a.value != b.value || a.style != b.style || a.formula.is_some() != b.formula.is_some()
