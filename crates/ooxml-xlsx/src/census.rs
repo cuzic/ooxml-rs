@@ -96,7 +96,7 @@ impl FCell {
 }
 
 /// Why every edit of the workbook is refused (ADR-0003 §1, §5).
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) enum EditBlock {
     ScanFailed { part: String, reason: String },
     MissingReference { part: String },

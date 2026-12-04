@@ -827,3 +827,368 @@ fn typed_iso_date_can_precede_the_workbook_serial_epoch() {
     );
     assert_eq!(wb.to_bytes().unwrap(), input);
 }
+
+fn legacy_guards(sheet: &ooxml_xlsx::Worksheet<'_>) -> ooxml_xlsx::Result<Vec<CellRange>> {
+    for cell in sheet.cells() {
+        cell?;
+    }
+    sheet.non_scalar_ranges()
+}
+
+// Pre-U5 Wasm algorithm. Its positional merge exclusion is intentional here.
+fn legacy_scalar(
+    sheet: &mut ooxml_xlsx::Worksheet<'_>,
+    guards: &[CellRange],
+    merges: &[CellRange],
+    at: CellIndex,
+    opts: &ooxml_xlsx::ScalarOptions,
+) -> ooxml_xlsx::Result<Option<ooxml_xlsx::CellValue>> {
+    use ooxml_xlsx::{CellValue, ScalarDates};
+
+    let excluded = if opts.allow_merge_anchor {
+        merges.iter().position(|range| range.first == at)
+    } else {
+        None
+    };
+    if guards.iter().enumerate().any(|(index, range)| {
+        Some(index) != excluded && range.contains(at)
+    }) {
+        return Ok(None);
+    }
+    let Some(cell) = sheet.cell(at.row, at.col)? else {
+        return Ok(Some(CellValue::Empty));
+    };
+    if cell.has_complex_value(opts.allow_error)? {
+        return Ok(None);
+    }
+    let value = cell.value()?;
+    if matches!(value, CellValue::Number(number) if !number.is_finite()) {
+        return Ok(None);
+    }
+    if opts.dates == ScalarDates::Unsupported
+        && matches!(value, CellValue::Number(_))
+        && sheet.is_date(at.row, at.col)?
+    {
+        return Ok(None);
+    }
+    Ok(Some(value))
+}
+
+fn error_signature(error: Error) -> (&'static str, String) {
+    (error.kind(), error.to_string())
+}
+
+#[test]
+fn scalar_classification_fails_closed_with_the_legacy_error() {
+    use ooxml_xlsx::ScalarOptions;
+
+    let input = worksheet(
+        "<row r='1'><c r='A1'><v>42</v></c><c r='B1' cm='1'><v>7</v></c></row>",
+        "",
+    );
+    let mut book = Workbook::from_bytes(input.clone()).unwrap();
+    let mut sheet = book.worksheet().unwrap();
+    let opts = ScalarOptions::default();
+    let expected = error_signature(legacy_guards(&sheet).unwrap_err());
+    assert_eq!(expected.0, "UnknownCellMetadata");
+    assert_eq!(
+        error_signature(sheet.scalar_guards().unwrap_err()),
+        expected
+    );
+    let read = sheet
+        .read_range(range("A1:B1"), &ReadOptions::default())
+        .unwrap();
+    assert!(read.cells[1].cell_metadata);
+    for (index, at) in [at("A1"), at("B1")].into_iter().enumerate() {
+        assert_eq!(
+            error_signature(read.scalar(index, &opts).unwrap_err()),
+            expected
+        );
+        assert_eq!(
+            error_signature(sheet.read_scalar(at, &opts).unwrap_err()),
+            expected
+        );
+    }
+    assert_eq!(book.to_bytes().unwrap(), input);
+}
+
+#[test]
+fn scalar_reads_preserve_bytes_and_refuse_complex_edits() {
+    use ooxml_xlsx::{CellValue, ScalarOptions};
+
+    let input = worksheet(
+        concat!(
+            "<row r='1'><c r='A1'><f t='shared' si='1' ref='A1:B1'>1+2</f><v>3</v></c>",
+            "<c r='B1'><f t='shared' si='1'/><v>3</v></c>",
+            "<c r='C1'><f>1+1</f><v>2</v></c>",
+            "<c r='D1' t='d'><v>2026-12-03</v></c><c r='E1'><v>5</v></c></row>",
+        ),
+        "<mergeCells><mergeCell ref='A1:A2'/></mergeCells>",
+    );
+    let mut book = Workbook::from_bytes(input.clone()).unwrap();
+    let mut sheet = book.worksheet().unwrap();
+    let opts = ScalarOptions {
+        allow_merge_anchor: true,
+        ..ScalarOptions::default()
+    };
+    assert_eq!(sheet.scalar_guards().unwrap(), [range("A1:A2")]);
+    let dense = sheet
+        .read_range(range("A1:E1"), &options(DateRead::Typed, FormulaRead::Omit))
+        .unwrap();
+    for (index, name) in ["A1", "B1", "C1", "D1", "E1"].into_iter().enumerate() {
+        let expected = (name == "E1").then_some(CellValue::Number(5.0));
+        assert_eq!(dense.scalar(index, &opts).unwrap(), expected, "{name}");
+        assert_eq!(
+            sheet.read_scalar(at(name), &opts).unwrap(),
+            expected,
+            "{name}"
+        );
+    }
+    assert_eq!(book.to_bytes().unwrap(), input);
+
+    let mut sheet = book.worksheet().unwrap();
+    let guards = sheet.scalar_guard_snapshot().unwrap();
+    let error = sheet
+        .check_scalar_edit(&guards, at("D1"), &opts, true)
+        .unwrap_err();
+    std::assert_matches!(&error, Error::NonScalarCell { cell, .. } if cell == "D1");
+    assert_eq!(error.kind(), "NonScalarCell");
+    assert_eq!(error.cell(), Some("D1"));
+    assert_eq!(book.to_bytes().unwrap(), input);
+}
+
+#[test]
+fn scalar_guards_follow_merge_and_formula_edits() {
+    use ooxml_xlsx::{CellValue, ScalarOptions};
+
+    let mut book =
+        Workbook::from_bytes(worksheet("<row r='1'><c r='A1'><v>1</v></c></row>", "")).unwrap();
+    let mut sheet = book.worksheet().unwrap();
+    let opts = ScalarOptions::default();
+    assert!(sheet.scalar_guards().unwrap().is_empty());
+    assert_eq!(
+        sheet.read_scalar(at("A1"), &opts).unwrap(),
+        Some(CellValue::Number(1.0))
+    );
+    sheet.merge("A1:B1").unwrap();
+    assert_eq!(sheet.scalar_guards().unwrap(), [range("A1:B1")]);
+    assert_eq!(sheet.read_scalar(at("B1"), &opts).unwrap(), None);
+    sheet.unmerge("A1:B1").unwrap();
+    assert!(sheet.scalar_guards().unwrap().is_empty());
+    assert_eq!(
+        sheet.read_scalar(at("B1"), &opts).unwrap(),
+        Some(CellValue::Empty)
+    );
+    sheet
+        .cell_mut(0, 0)
+        .unwrap()
+        .set_array_formula("ROW(A1:A2)", range("A1:A2"), false)
+        .unwrap();
+    assert_eq!(sheet.scalar_guards().unwrap(), [range("A1:A2")]);
+    assert_eq!(sheet.read_scalar(at("A2"), &opts).unwrap(), None);
+}
+
+#[test]
+fn typed_scalar_uses_original_serial_and_legacy_date_predicate() {
+    use ooxml_xlsx::{CellValue, ScalarDates, ScalarOptions};
+
+    let raw = "0.123456789012345";
+    let input = worksheet(
+        &format!("<row r='1'><c r='A1'><v>{raw}</v></c><c r='B1' s='1'><v>1.5</v></c></row>"),
+        "",
+    );
+    let input = workbook_part(
+        input,
+        "xl/styles.xml",
+        "styles",
+        "application/vnd.openxmlformats-officedocument.spreadsheetml.styles+xml",
+        &format!(
+            "<styleSheet xmlns='{}'><cellXfs><xf numFmtId='18'/><xf numFmtId='46'/></cellXfs></styleSheet>",
+            common::p1::SML
+        ),
+    );
+    let mut book = Workbook::from_bytes(input.clone()).unwrap();
+    let mut sheet = book.worksheet().unwrap();
+    let dense = sheet
+        .read_range(range("A1:B1"), &options(DateRead::Typed, FormulaRead::Omit))
+        .unwrap();
+    std::assert_matches!(dense.cells[0].value, ReadValue::Time(_));
+    assert_eq!(dense.cells[1].value, ReadValue::Duration(1.5));
+    let serial = ScalarOptions::default();
+    let unsupported = ScalarOptions {
+        dates: ScalarDates::Unsupported,
+        ..serial
+    };
+    assert_eq!(
+        dense.scalar(0, &serial).unwrap(),
+        Some(CellValue::Number(raw.parse().unwrap()))
+    );
+    assert_eq!(dense.scalar(0, &unsupported).unwrap(), None);
+    assert_eq!(
+        dense.scalar(1, &unsupported).unwrap(),
+        Some(CellValue::Number(1.5))
+    );
+    assert_eq!(
+        sheet.read_scalar(at("B1"), &unsupported).unwrap(),
+        Some(CellValue::Number(1.5))
+    );
+    assert_eq!(book.to_bytes().unwrap(), input);
+}
+
+#[test]
+fn scalar_classifier_fixture_parity() {
+    use ooxml_xlsx::{ScalarDates, ScalarOptions};
+
+    let root =
+        std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../reference/fixtures/xlsx");
+    let mut dirs = vec![root.clone()];
+    let mut paths = Vec::new();
+    while let Some(directory) = dirs.pop() {
+        for entry in std::fs::read_dir(directory).unwrap() {
+            let path = entry.unwrap().path();
+            if path.is_dir() {
+                dirs.push(path);
+            } else if path
+                .extension()
+                .is_some_and(|ext| ext == "xlsx" || ext == "xlsm")
+            {
+                paths.push(path);
+            }
+        }
+    }
+    paths.sort();
+    let mut opened = 0;
+    let mut stored = 0;
+    let mut probes = 0;
+    let mut differences = std::collections::BTreeSet::new();
+    for path in &paths {
+        let fixture = path.strip_prefix(&root).unwrap().display();
+        let mut book = match Workbook::from_bytes(std::fs::read(path).unwrap()) {
+            Ok(book) => book,
+            Err(error) => {
+                eprintln!("{fixture}: open refused: {error}");
+                continue;
+            }
+        };
+        opened += 1;
+        for index in 0..book.sheet_names().count() {
+            let mut sheet = match book.worksheet_by_index(index) {
+                Ok(sheet) => sheet,
+                Err(error) => {
+                    eprintln!("{fixture}: sheet {index}: {error}");
+                    continue;
+                }
+            };
+            let legacy = legacy_guards(&sheet).map_err(error_signature);
+            let merges = sheet.merged_ranges();
+            assert_eq!(sheet.scalar_guards().map_err(error_signature), legacy);
+            let all_cells = sheet
+                .cells()
+                .filter_map(Result::ok)
+                .map(|cell| cell.index())
+                .collect::<Vec<_>>();
+            stored += all_cells.len();
+            // Probe empty and unindexable sheets as well.
+            let positions = if all_cells.is_empty() {
+                vec![at("A1")]
+            } else {
+                all_cells
+            };
+            for at in positions {
+                probes += 1;
+                let one = CellRange {
+                    first: at,
+                    last: at,
+                };
+                let dense = [DateRead::Typed, DateRead::Serial]
+                    .map(|dates| sheet.read_range(one, &options(dates, FormulaRead::Omit)));
+                for allow_error in [false, true] {
+                    for allow_merge_anchor in [false, true] {
+                        for dates in [ScalarDates::Serial, ScalarDates::Unsupported] {
+                            let opts = ScalarOptions {
+                                allow_error,
+                                dates,
+                                allow_merge_anchor,
+                            };
+                            let expected = match &legacy {
+                                Ok(guards) => legacy_scalar(&mut sheet, guards, &merges, at, &opts)
+                                    .map_err(error_signature),
+                                Err(error) => Err(error.clone()),
+                            };
+                            let actual = sheet.read_scalar(at, &opts).map_err(error_signature);
+                            assert_eq!(
+                                actual,
+                                expected,
+                                "{fixture}: {}!{at}, {opts:?}",
+                                sheet.name()
+                            );
+                            for read in &dense {
+                                let actual = match read {
+                                    Ok(read) => read.scalar(0, &opts).map_err(error_signature),
+                                    Err(error) => Err((error.kind(), error.to_string())),
+                                };
+                                if actual != expected {
+                                    differences.insert(format!(
+                                        "{fixture}: {}!{at}: {expected:?} vs {actual:?}",
+                                        sheet.name()
+                                    ));
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+    eprintln!(
+        "{} files, {opened} opened, {stored} stored cells, {probes} coordinates, {} distinct differences",
+        paths.len(),
+        differences.len()
+    );
+    for difference in &differences {
+        eprintln!("{difference}");
+    }
+    assert!(differences.is_empty());
+}
+
+#[test]
+fn scalar_range_skips_cell_validation_outside_its_rectangle() {
+    use ooxml_xlsx::{CellValue, ScalarOptions};
+
+    let input = worksheet(
+        concat!(
+            "<row r='1'><c r='A1'><v>42</v></c></row>",
+            "<row r='2'><c r='A2' t='inlineStr'><is>",
+            "<mc:AlternateContent xmlns:mc='http://schemas.openxmlformats.org/markup-compatibility/2006'>",
+            "<mc:Fallback><t>alternate</t></mc:Fallback></mc:AlternateContent>",
+            "</is></c></row>",
+        ),
+        "",
+    );
+    let mut book = Workbook::from_bytes(input.clone()).unwrap();
+    let mut sheet = book.worksheet().unwrap();
+    let expected = error_signature(legacy_guards(&sheet).unwrap_err());
+    let opts = ScalarOptions::default();
+    assert_eq!(error_signature(sheet.read_scalar(at("A1"), &opts).unwrap_err()), expected);
+    let read = sheet.read_range(range("A1"), &ReadOptions::default()).unwrap();
+    assert_eq!(read.scalar(0, &opts).unwrap(), Some(CellValue::Number(42.0)));
+    std::assert_matches!(read.scalar(1, &opts), Err(Error::InvalidArgument { .. }));
+    assert_eq!(book.to_bytes().unwrap(), input);
+}
+
+#[test]
+fn scalar_merge_anchor_exception_keeps_other_guards() {
+    use ooxml_xlsx::ScalarOptions;
+
+    let input = worksheet(
+        "<row r='1'><c r='A1'><v>42</v></c></row>",
+        "<mergeCells count='2'><mergeCell ref='A1:B1'/><mergeCell ref='A1:B1'/></mergeCells>",
+    );
+    let mut book = Workbook::from_bytes(input.clone()).unwrap();
+    let mut sheet = book.worksheet().unwrap();
+    let opts = ScalarOptions { allow_merge_anchor: true, ..ScalarOptions::default() };
+    assert_eq!(sheet.read_scalar(at("A1"), &opts).unwrap(), None);
+    let dense = sheet.read_range(range("A1"), &ReadOptions::default()).unwrap();
+    assert_eq!(dense.scalar(0, &opts).unwrap(), None);
+    assert_eq!(book.to_bytes().unwrap(), input);
+}

@@ -93,6 +93,10 @@ mod x14;
 mod sparklines;
 pub use sparklines::{SparklineAxis, SparklineColors, SparklineEmptyCells, SparklineGroup, SparklineType};
 mod read_range;
+mod scalar;
+pub use scalar::{ScalarDates, ScalarOptions};
+#[doc(hidden)]
+pub use scalar::ScalarGuards;
 mod reference;
 mod sheet_ops;
 mod registry;

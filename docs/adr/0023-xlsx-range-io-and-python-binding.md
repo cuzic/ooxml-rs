@@ -1599,3 +1599,17 @@ No finding is rebutted.
 |---|---|
 | m1 | Fixed: stale-cache write-back replacing the formula is documented with workarounds (re-read or `formulas="formula"`) in §6.2 and §11.4. |
 | n1 | Fixed: superseded "shared report" wordings annotated. |
+
+### U5 implementation note
+
+- `ScalarDates::Serial` returns the original numeric serial, including when a
+  typed range read projects it as a date, time, or duration. ISO date cells
+  (`t="d"`) are always non-scalar under both date options, preserving Wasm behavior
+  (owner decision, 2026-12-03).
+- `Worksheet::scalar_guards` takes `&mut self` to populate the Workbook's
+  per-sheet, per-package-generation cache. Worksheet scalar reads validate cell
+  coordinates across the whole sheet. Range scalar reads validate cell contents
+  within the requested rectangle and propagate incomplete role scans.
+- The Wasm adapter uses the same classifier for reads and edit preflight. Its
+  batch validation can keep a guard snapshot, and its error boundary adds the
+  sheet name to `NonScalarCell` to preserve the existing JavaScript message.

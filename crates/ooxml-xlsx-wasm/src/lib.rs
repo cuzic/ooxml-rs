@@ -2,7 +2,8 @@
 
 use ooxml_xlsx::{
     Allow, CellIndex, CellRange, CellRef, CellValue, CellWrite, Error, HeaderFooter, Margins, Orientation,
-    PageSetup, SheetProtection, SheetProtectionModel, SheetState, Workbook, Worksheet,
+    PageSetup, ScalarDates, ScalarGuards, ScalarOptions, SheetProtection, SheetProtectionModel,
+    SheetState, Workbook, Worksheet,
 };
 use wasm_bindgen::prelude::*;
 mod streaming_zip;
@@ -574,13 +575,6 @@ impl XlsxSparseCells {
 #[wasm_bindgen]
 pub struct XlsxDocument {
     workbook: Workbook,
-    scalar_read_cache: ScalarReadCache,
-}
-
-#[derive(Default)]
-struct ScalarReadCache {
-    generation: u64,
-    sheets: std::collections::HashMap<String, (std::sync::Arc<Vec<CellRange>>, usize)>,
 }
 
 #[wasm_bindgen]
@@ -589,20 +583,18 @@ impl XlsxDocument {
     pub fn new(bytes: &[u8]) -> Result<Self, JsError> {
         Ok(Self {
             workbook: Workbook::from_bytes(bytes).map_err(js_error)?,
-            scalar_read_cache: ScalarReadCache::default(),
         })
     }
 
     pub fn open_exceljs(bytes: &[u8]) -> Result<Self, JsError> {
         let workbook = Workbook::from_bytes_allow_empty(bytes.to_vec()).map_err(js_error)?;
-        Ok(Self { workbook, scalar_read_cache: ScalarReadCache::default() })
+        Ok(Self { workbook })
     }
 
     /// Creates a candidate that can be edited without reopening the workbook.
     pub fn fork(&self) -> Self {
         Self {
             workbook: self.workbook.fork(),
-            scalar_read_cache: ScalarReadCache::default(),
         }
     }
 
@@ -615,13 +607,13 @@ impl XlsxDocument {
         if preserve_formula_results.unwrap_or(false) {
             workbook.set_calc_policy(ooxml_xlsx::CalcPolicy::KeepStaleCaches);
         }
-        Ok(Self { workbook, scalar_read_cache: ScalarReadCache::default() })
+        Ok(Self { workbook })
     }
 
     pub fn create_empty(epoch_seconds: u32) -> Result<Self, JsError> {
         let time = std::time::UNIX_EPOCH + std::time::Duration::from_secs(epoch_seconds.into());
         let workbook = Workbook::new_empty_at(time).map_err(js_error)?;
-        Ok(Self { workbook, scalar_read_cache: ScalarReadCache::default() })
+        Ok(Self { workbook })
     }
 
     pub fn prune_empty_template_shared_strings(&mut self) -> Result<(), JsError> {
@@ -1968,7 +1960,7 @@ impl XlsxDocument {
         };
         with_table_cell_writes(values, kinds, results, |writes| {
             let mut sheet = self.worksheet(name).map_err(js_error)?;
-            let guarded = classify_sheet(&sheet).map_err(js_error)?;
+            let guarded = sheet.scalar_guard_snapshot().map_err(js_error)?;
             let mut cells = Vec::with_capacity(writes.len());
             let mut linked_cells = std::collections::HashSet::new();
             for (index, &write) in (start..end).zip(writes) {
@@ -1985,12 +1977,15 @@ impl XlsxDocument {
                         sheet.write_cells(&cells).map_err(js_error)?;
                         cells.clear();
                     }
-                    check_excel_edit(&mut sheet, &guarded, at, true).map_err(js_error)?;
+                    sheet.check_scalar_edit(&guarded, at, &scalar_options(true, true, false), true)
+                        .map_err(|error| scalar_error(name, error))?;
                     sheet.cell_mut(at.row, at.col).map_err(js_error)?
                         .set_formula_with_result(text, result.clone()).map_err(js_error)?;
                     continue;
                 }
-                let empty = check_excel_edit(&mut sheet, &guarded, at, true).map_err(js_error)?;
+                let empty = sheet
+                    .check_scalar_edit(&guarded, at, &scalar_options(true, true, false), true)
+                    .map_err(|error| scalar_error(name, error))?;
                 if write != CellWrite::Clear || !empty {
                     cells.push((at, write));
                 }
@@ -3524,7 +3519,8 @@ impl XlsxDocument {
     ) -> Result<JsValue, JsError> {
         let at = CellIndex::new(row, column).map_err(js_error)?;
         self.read_classified_scalar(name, at, dates_unsupported, allow_error.unwrap_or(false))
-            .and_then(|value| value.ok_or_else(|| unsupported(name, at))).map_err(js_error)
+            .and_then(|value| value.ok_or_else(|| Error::non_scalar(at)))
+            .map_err(|error| scalar_error(name, error))
     }
 
     /// Probes for an ExcelJS scalar without constructing a JavaScript exception.
@@ -3620,11 +3616,11 @@ impl XlsxDocument {
         column: u32,
     ) -> Result<Option<String>, JsError> {
         let at = CellIndex::new(row, column).map_err(js_error)?;
-        let ranges = self.read_ranges_at(name, at, true).map_err(js_error)?;
-        if ranges.iter().any(|range| range.contains(at)) {
+        let mut sheet = self.worksheet(name).map_err(js_error)?;
+        let guards = sheet.scalar_guard_snapshot().map_err(js_error)?;
+        if guards.contains(at, true) {
             return Ok(None);
         }
-        let sheet = self.worksheet(name).map_err(js_error)?;
         sheet_iso_date(&sheet, at)
     }
 
@@ -3687,9 +3683,10 @@ impl XlsxDocument {
         column: u32,
     ) -> Result<Option<String>, JsError> {
         let at = CellIndex::new(row, column).map_err(js_error)?;
-        let ranges = self.read_ranges_at(name, at, true).map_err(js_error)?;
         let mut sheet = self.worksheet(name).map_err(js_error)?;
-        let value = classified_value(&mut sheet, &ranges, at, false, true).map_err(js_error)?;
+        let value = sheet.read_scalar(at, &scalar_options(false, true, true))
+            .and_then(|value| value.ok_or_else(|| Error::non_scalar(at)))
+            .map_err(|error| scalar_error(name, error))?;
         Ok(match value {
             CellValue::Error(code) => Some(code),
             _ => None,
@@ -3703,8 +3700,8 @@ impl XlsxDocument {
         column: u32,
     ) -> Result<Vec<JsValue>, JsError> {
         let at = CellIndex::new(row, column).map_err(js_error)?;
-        let ranges = self.read_ranges_at(name, at, true).map_err(js_error)?;
-        let sheet = self.worksheet(name).map_err(js_error)?;
+        let mut sheet = self.worksheet(name).map_err(js_error)?;
+        let ranges = sheet.scalar_guard_snapshot().map_err(js_error)?;
         let Some(cell) = sheet.cell(row, column).map_err(js_error)? else {
             return Ok(Vec::new());
         };
@@ -3713,10 +3710,10 @@ impl XlsxDocument {
 
     pub fn read_excel_complex(&mut self, name: &str, row: u32, column: u32) -> Result<Vec<JsValue>, JsError> {
         let at = CellIndex::new(row, column).map_err(js_error)?;
-        let ranges = self.read_ranges_at(name, at, true).map_err(js_error)?;
         let mut sheet = self.worksheet(name).map_err(js_error)?;
+        let ranges = sheet.scalar_guard_snapshot().map_err(js_error)?;
         if let Some(cell) = sheet.cell(row, column).map_err(js_error)? {
-            if !ranges.iter().any(|range| range.contains(at))
+            if !ranges.contains(at, true)
                 && let Some(text) = cell_iso_date(&cell)?
             {
                 return Ok(vec![JsValue::from_str("date"), JsValue::from_str(&text)]);
@@ -3905,9 +3902,9 @@ impl XlsxDocument {
                         .ok_or_else(|| JsError::new("expected a valid JavaScript date"))?;
                     let iso = dates.next().expect("validated date count");
                     let existing_iso = {
-                        let sheet = self.worksheet(name).map_err(js_error)?;
-                        let ranges = array_follower_ranges(&sheet, &mut follower_ranges, at)?;
-                        !ranges.iter().any(|range| range.contains(at))
+                        let mut sheet = self.worksheet(name).map_err(js_error)?;
+                        let ranges = array_follower_guards(&mut sheet, &mut follower_ranges, at)?;
+                        !ranges.contains(at, true)
                             && sheet_iso_date(&sheet, at)?.is_some()
                     };
                     if existing_iso {
@@ -3916,9 +3913,13 @@ impl XlsxDocument {
                         let serial = self.excel_date_serial_with_offset(millis, &mut date_offset)?;
                         let mut sheet = self.worksheet(name).map_err(js_error)?;
                         let keep_format = sheet.is_date(row, col).map_err(js_error)?;
-                        let ranges = array_follower_ranges(&sheet, &mut follower_ranges, at)?;
+                        let ranges = array_follower_guards(&mut sheet, &mut follower_ranges, at)?;
                         write_classified_scalar(
-                            &mut sheet, &ranges, at, JsValue::from_f64(serial), false, true,
+                            &mut sheet,
+                            &ranges,
+                            at,
+                            JsValue::from_f64(serial),
+                            scalar_options(false, true, true),
                         )?;
                         if !keep_format {
                             self.set_number_format(name, row, col, "mm-dd-yy")?;
@@ -3936,12 +3937,14 @@ impl XlsxDocument {
                         None
                     };
                     let mut sheet = self.worksheet(name).map_err(js_error)?;
-                    let ranges = array_follower_ranges(&sheet, &mut follower_ranges, at)?;
+                    let ranges = array_follower_guards(&mut sheet, &mut follower_ranges, at)?;
                     if let Some(code) = error {
                         write_classified_excel_error(&mut sheet, &ranges, at, &code)?;
                     } else {
                         let value = if value.is_undefined() { JsValue::NULL } else { value.clone() };
-                        write_classified_scalar(&mut sheet, &ranges, at, value, true, true)?;
+                        write_classified_scalar(
+                            &mut sheet, &ranges, at, value, scalar_options(true, true, true),
+                        )?;
                     }
                 }
             }
@@ -3996,8 +3999,9 @@ impl XlsxDocument {
         let result = decode_formula_result(&value, result_type.as_deref())?;
         let at = CellIndex::new(row, column).map_err(js_error)?;
         let mut sheet = self.worksheet(name).map_err(js_error)?;
-        let ranges = classify_cell(&sheet, at, true).map_err(js_error)?;
-        check_excel_edit(&mut sheet, &ranges, at, true).map_err(js_error)?;
+        let guards = sheet.scalar_guard_snapshot().map_err(js_error)?;
+        sheet.check_scalar_edit(&guards, at, &scalar_options(true, true, true), true)
+            .map_err(|error| scalar_error(name, error))?;
         let formula = match formula {
             Some(text) => text,
             None => sheet
@@ -4040,7 +4044,7 @@ impl XlsxDocument {
     ) -> Result<(), JsError> {
         let at = CellIndex::new(row, column).map_err(js_error)?;
         let mut sheet = self.worksheet(name).map_err(js_error)?;
-        let ranges = classify_cell(&sheet, at, true).map_err(js_error)?;
+        let ranges = sheet.scalar_guard_snapshot().map_err(js_error)?;
         write_classified_excel_error(&mut sheet, &ranges, at, code)
     }
 
@@ -4935,14 +4939,14 @@ impl XlsxDocument {
     ) -> Result<(), JsError> {
         let at = CellIndex::new(row, column).map_err(js_error)?;
         let mut sheet = self.worksheet(name).map_err(js_error)?;
-        let ranges = classify_cell(&sheet, at, excel_values.unwrap_or(false)).map_err(js_error)?;
+        let ranges = sheet.scalar_guard_snapshot().map_err(js_error)?;
+        let excel_values = excel_values.unwrap_or(false);
         write_classified_scalar(
             &mut sheet,
             &ranges,
             at,
             value,
-            dates_unsupported,
-            excel_values.unwrap_or(false),
+            scalar_options(dates_unsupported, excel_values, excel_values),
         )
     }
 
@@ -4968,14 +4972,16 @@ impl XlsxDocument {
         }
         let values = values.iter().map(decode_scalar_cell).collect::<Result<Vec<_>, _>>()?;
         let mut sheet = self.worksheet(name).map_err(js_error)?;
-        let guarded = classify_sheet(&sheet).map_err(js_error)?;
+        let guarded = sheet.scalar_guard_snapshot().map_err(js_error)?;
         let mut edits = Vec::with_capacity(values.len());
         let mut linked = std::collections::HashSet::with_capacity(values.len());
         let mut edit_styles = Vec::new();
         for (index, (&[row, column], value)) in positions.iter().zip(&values).enumerate() {
             let at = CellIndex::new(row, column).map_err(js_error)?;
             let write = scalar_cell_write(value);
-            let empty = check_excel_edit(&mut sheet, &guarded, at, true).map_err(js_error)?;
+            let empty = sheet
+                .check_scalar_edit(&guarded, at, &scalar_options(true, true, false), true)
+                .map_err(|error| scalar_error(name, error))?;
             let style = if let Some(styles) = &styles {
                 let current = sheet.cell(row, column).map_err(js_error)?
                     .map(|cell| cell.style_index()).transpose().map_err(js_error)?.unwrap_or(0);
@@ -5022,7 +5028,7 @@ impl XlsxDocument {
         if !remainder.is_empty() || positions.len() != values.len() {
             return Err(JsError::new("mismatched cell positions and values"));
         }
-        let ranges = classify_sheet(&sheet).map_err(js_error)?;
+        let ranges = sheet.scalar_guard_snapshot().map_err(js_error)?;
         let mut entries = Vec::with_capacity(values.len());
         for (&[row, column], value) in positions.iter().zip(values) {
             let at = CellIndex::new(row, column).map_err(js_error)?;
@@ -5031,7 +5037,8 @@ impl XlsxDocument {
                     "cell is outside the declared worksheet extent",
                 ));
             }
-            classified_value(&mut sheet, &ranges, at, false, false).map_err(js_error)?;
+            sheet.check_scalar_edit(&ranges, at, &ScalarOptions::default(), false)
+                .map_err(|error| scalar_error(name, error))?;
             entries.push((at, decode_scalar_cell(&value)?));
         }
         let writes: Vec<_> = entries
@@ -5145,42 +5152,9 @@ impl XlsxDocument {
         dates_unsupported: bool,
         allow_error: bool,
     ) -> Result<Option<JsValue>, Error> {
-        let ranges = self.read_ranges_at(name, at, allow_error)?;
-        let mut sheet = self.worksheet(name)?;
-        classify_scalar_value(&mut sheet, &ranges, at, dates_unsupported, allow_error)
+        self.worksheet(name)?
+            .read_scalar(at, &scalar_options(dates_unsupported, allow_error, allow_error))
             .map(|value| value.map(scalar_js))
-    }
-
-    fn read_ranges_at(
-        &mut self,
-        name: &str,
-        at: CellIndex,
-        allow_merge_anchor: bool,
-    ) -> Result<std::sync::Arc<Vec<CellRange>>, Error> {
-        let (mut ranges, merged_count) = self.scalar_read_ranges(name)?;
-        if allow_merge_anchor
-            && let Some(index) = ranges[..merged_count].iter().position(|range| range.first == at)
-        {
-            std::sync::Arc::make_mut(&mut ranges).remove(index);
-        }
-        Ok(ranges)
-    }
-
-    fn scalar_read_ranges(&mut self, name: &str) -> Result<(std::sync::Arc<Vec<CellRange>>, usize), Error> {
-        let generation = self.workbook.package().generation();
-        if self.scalar_read_cache.generation != generation {
-            self.scalar_read_cache.sheets.clear();
-            self.scalar_read_cache.generation = generation;
-        }
-        if let Some(cached) = self.scalar_read_cache.sheets.get(name) {
-            return Ok(cached.clone());
-        }
-        let sheet = self.worksheet(name)?;
-        let ranges = std::sync::Arc::new(classify_sheet(&sheet)?);
-        let merged_count = sheet.merged_ranges().len();
-        let entry = (ranges, merged_count);
-        self.scalar_read_cache.sheets.insert(name.to_owned(), entry.clone());
-        Ok(entry)
     }
 
     fn worksheet(&mut self, name: &str) -> Result<Worksheet<'_>, Error> {
@@ -5191,30 +5165,6 @@ impl XlsxDocument {
             .ok_or_else(|| Error::NoSuchSheet(name.to_owned()))?;
         self.workbook.worksheet_by_index(position)
     }
-}
-
-fn classify_sheet(sheet: &Worksheet<'_>) -> Result<Vec<CellRange>, Error> {
-    for cell in sheet.cells() {
-        cell?;
-    }
-    sheet.non_scalar_ranges()
-}
-
-fn classify_cell(
-    sheet: &Worksheet<'_>,
-    at: CellIndex,
-    allow_merge_anchor: bool,
-) -> Result<Vec<CellRange>, Error> {
-    let mut ranges = classify_sheet(sheet)?;
-    if allow_merge_anchor {
-        for (index, range) in sheet.merged_ranges().iter().enumerate() {
-            if range.first == at {
-                ranges.remove(index);
-                break;
-            }
-        }
-    }
-    Ok(ranges)
 }
 
 fn excel_hyperlink_target(target: Option<String>, location: Option<String>) -> String {
@@ -5335,7 +5285,7 @@ fn encode_rich_text_runs(runs: Vec<ooxml_xlsx::RichTextRun>) -> Vec<String> {
 fn excel_formula_fields(
     sheet: &Worksheet<'_>,
     at: CellIndex,
-    ranges: &[CellRange],
+    ranges: &ScalarGuards,
     cell: &CellRef<'_>,
 ) -> Result<Vec<JsValue>, JsError> {
     let (formula, reference, share_type, master) =
@@ -5346,7 +5296,7 @@ fn excel_formula_fields(
                 JsValue::from_str("array"),
                 JsValue::UNDEFINED,
             )
-        } else if ranges.iter().any(|range| range.contains(at)) {
+        } else if ranges.contains(at, true) {
             return Ok(Vec::new());
         } else if let Some((source, range, text)) = sheet.shared_formula_at(at) {
             if source == at {
@@ -5384,31 +5334,30 @@ fn excel_formula_fields(
     ])
 }
 
-fn array_follower_ranges<'a>(
-    sheet: &Worksheet<'_>,
-    cached: &'a mut Option<Vec<CellRange>>,
+fn array_follower_guards(
+    sheet: &mut Worksheet<'_>,
+    cached: &mut Option<ScalarGuards>,
     at: CellIndex,
-) -> Result<std::borrow::Cow<'a, [CellRange]>, JsError> {
-    use std::borrow::Cow;
-    let ranges = match cached {
-        Some(ranges) => ranges,
-        None => cached.insert(classify_sheet(sheet).map_err(js_error)?),
+) -> Result<ScalarGuards, JsError> {
+    let guards = match cached {
+        Some(guards) => guards,
+        None => cached.insert(sheet.scalar_guard_snapshot().map_err(js_error)?),
     };
-    if ranges.iter().any(|range| range.contains(at)) {
-        // Preserve the merge-anchor exception on guarded coordinates.
-        Ok(Cow::Owned(classify_cell(sheet, at, true).map_err(js_error)?))
+    if guards.contains(at, false) {
+        sheet.scalar_guard_snapshot().map_err(js_error)
     } else {
-        Ok(Cow::Borrowed(ranges))
+        Ok(guards.clone())
     }
 }
 
 fn write_classified_excel_error(
     sheet: &mut Worksheet<'_>,
-    ranges: &[CellRange],
+    ranges: &ScalarGuards,
     at: CellIndex,
     code: &str,
 ) -> Result<(), JsError> {
-    check_excel_edit(sheet, ranges, at, true).map_err(js_error)?;
+    sheet.check_scalar_edit(ranges, at, &scalar_options(true, true, true), true)
+        .map_err(|error| scalar_error(sheet.name(), error))?;
     sheet
         .cell_mut(at.row, at.col)
         .map_err(js_error)?
@@ -5418,21 +5367,13 @@ fn write_classified_excel_error(
 
 fn write_classified_scalar(
     sheet: &mut Worksheet<'_>,
-    ranges: &[CellRange],
+    ranges: &ScalarGuards,
     at: CellIndex,
     value: JsValue,
-    dates_unsupported: bool,
-    excel_values: bool,
+    opts: ScalarOptions,
 ) -> Result<(), JsError> {
-    let empty = if excel_values {
-        check_excel_edit(sheet, ranges, at, dates_unsupported).map_err(js_error)?
-    } else {
-        matches!(
-            classified_value(sheet, ranges, at, dates_unsupported, false)
-                .map_err(js_error)?,
-            CellValue::Empty
-        )
-    };
+    let empty = sheet.check_scalar_edit(ranges, at, &opts, opts.allow_error)
+        .map_err(|error| scalar_error(sheet.name(), error))?;
     if value.is_null() && empty {
         return Ok(());
     }
@@ -5449,66 +5390,6 @@ fn write_classified_scalar(
         return Err(JsError::new("expected a scalar cell value"));
     }
     .map_err(js_error)
-}
-
-// True means the target is already empty and needs no clear operation.
-fn check_excel_edit(
-    sheet: &mut Worksheet<'_>,
-    ranges: &[CellRange],
-    at: CellIndex,
-    dates_unsupported: bool,
-) -> Result<bool, Error> {
-    if !ranges.iter().any(|range| range.contains(at))
-        && sheet
-            .cell(at.row, at.col)?
-            .is_some_and(|cell| cell.ordinary_formula().is_some())
-    {
-        return Ok(false);
-    }
-    Ok(matches!(
-        classified_value(sheet, ranges, at, dates_unsupported, true)?,
-        CellValue::Empty
-    ))
-}
-
-fn classified_value(
-    sheet: &mut Worksheet<'_>,
-    ranges: &[CellRange],
-    at: CellIndex,
-    dates_unsupported: bool,
-    allow_error: bool,
-) -> Result<CellValue, Error> {
-    classify_scalar_value(sheet, ranges, at, dates_unsupported, allow_error)?
-        .ok_or_else(|| unsupported(sheet.name(), at))
-}
-
-fn classify_scalar_value(
-    sheet: &mut Worksheet<'_>,
-    ranges: &[CellRange],
-    at: CellIndex,
-    dates_unsupported: bool,
-    allow_error: bool,
-) -> Result<Option<CellValue>, Error> {
-    if ranges.iter().any(|range| range.contains(at)) {
-        return Ok(None);
-    }
-    let Some(cell) = sheet.cell(at.row, at.col)? else {
-        return Ok(Some(CellValue::Empty));
-    };
-    if cell.has_complex_value(allow_error)? {
-        return Ok(None);
-    }
-    let value = cell.value()?;
-    if matches!(value, CellValue::Number(number) if !number.is_finite()) {
-        return Ok(None);
-    }
-    if dates_unsupported
-        && matches!(value, CellValue::Number(_))
-        && sheet.is_date(at.row, at.col)?
-    {
-        return Ok(None);
-    }
-    Ok(Some(value))
 }
 
 fn decode_table_column_style(mut fields: &[String]) -> Result<ooxml_xlsx::Format, JsError> {
@@ -5901,10 +5782,26 @@ fn scalar_js(value: CellValue) -> JsValue {
     }
 }
 
-fn unsupported(sheet: &str, at: CellIndex) -> Error {
-    Error::InvalidValue {
-        cell: at.to_string(),
-        message: format!("{sheet}: cell does not have an editable scalar representation"),
+fn scalar_options(
+    dates_unsupported: bool,
+    allow_error: bool,
+    allow_merge_anchor: bool,
+) -> ScalarOptions {
+    ScalarOptions {
+        allow_error,
+        dates: if dates_unsupported {
+            ScalarDates::Unsupported
+        } else {
+            ScalarDates::Serial
+        },
+        allow_merge_anchor,
+    }
+}
+
+fn scalar_error(sheet: &str, error: Error) -> JsError {
+    match error {
+        Error::NonScalarCell { cell, reason } => JsError::new(&format!("cell {cell}: {sheet}: {reason}")),
+        error => js_error(error),
     }
 }
 
@@ -5993,7 +5890,6 @@ impl AtomicXlsxDocument {
     fn open(bytes: &std::sync::Arc<[u8]>) -> Result<XlsxDocument, JsError> {
         Ok(XlsxDocument {
             workbook: Workbook::from_bytes(bytes.clone()).map_err(js_error)?,
-            scalar_read_cache: ScalarReadCache::default(),
         })
     }
 

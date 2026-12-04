@@ -209,6 +209,7 @@ pub struct Workbook {
     /// every structural write; see `index.rs`).
     pub(crate) indexes: HashMap<usize, SheetIndex>,
     pub(crate) census: Census,
+    pub(crate) scalar_guard_cache: crate::scalar::ScalarGuardCache,
     pub(crate) env: Env,
     pub(crate) graph: Option<Graph>,
     pub(crate) calc: CalcState,
@@ -260,6 +261,7 @@ impl Workbook {
             first_visible: self.first_visible,
             shared_strings: self.shared_strings.clone(),
             shared_string_index: Default::default(),
+            scalar_guard_cache: Default::default(),
             contexts: self.contexts.clone(),
             indexes: self.indexes.clone(),
             census: self.census.clone(),
@@ -392,6 +394,7 @@ impl Workbook {
             first_visible: l.first_visible,
             shared_strings: l.shared_strings,
             shared_string_index: Default::default(),
+            scalar_guard_cache: Default::default(),
             contexts: HashMap::new(),
             indexes: HashMap::new(),
             census: l.census,

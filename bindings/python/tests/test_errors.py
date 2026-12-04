@@ -35,6 +35,7 @@ def test_kinds_are_stable_strings():
         ("xlsx", "TableHeaderCell", R.RefusedError),
         ("xlsx", "Protected", R.RefusedError),
         ("xlsx", "FormulaScanFailed", R.RefusedError),
+        ("xlsx", "NonScalarCell", R.RefusedError),
         ("xlsx", "UnknownCellMetadata", R.RefusedError),
         ("xlsx", "IterativeCalculation", R.RefusedError),
         ("xlsx", "SharedFormulaMaster", R.RefusedError),
