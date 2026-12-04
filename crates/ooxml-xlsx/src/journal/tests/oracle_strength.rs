@@ -347,13 +347,24 @@ fn dimension_tracks_sheet_identity_after_moves() {
     pair.step(ren("Sc", "Zed")).unwrap();
     let record = pair.journal_side_record(&pair.j);
     assert_eq!(record.loosened_sheets, [0, 2, 3].into());
+    let saved = pair.j.save().unwrap();
+    let base = Doc::of(&source);
+    p_dimension(&base, &Doc::of_model(&saved, &pair.model), &record).unwrap();
+    let lost_header = rezip_replace(
+        &saved,
+        "xl/worksheets/sheet1.xml",
+        r#"<dimension ref="A1:J7"/>"#,
+        r#"<dimension ref="A1:G7"/>"#,
+    );
+    let outcome = p_dimension(&base, &Doc::of_model(&lost_header, &pair.model), &record);
+    assert!(
+        matches!(&outcome, Err(reason) if reason.contains("H7 is outside")),
+        "coverage must follow a moved sheet's logical identity: {outcome:?}"
+    );
     assert_eq!(
         record.dimension_barrier_cells,
         ["H7", "I7", "J7"].into_iter().map(|address| (0, at(address))).collect()
     );
-    let saved = pair.j.save().unwrap();
-    let base = Doc::of(&source);
-    p_dimension(&base, &Doc::of_model(&saved, &pair.model), &record).unwrap();
     let damaged = rezip_replace(
         &saved,
         "xl/worksheets/sheet2.xml",
