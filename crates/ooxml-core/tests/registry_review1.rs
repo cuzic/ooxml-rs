@@ -251,6 +251,58 @@ fn m6_copy_targets_verbatim_fragments_and_type_filter() {
     }
 }
 
+/// A failed copy may have appended its first edge to the temporary
+/// plan. Retrying must behave as if that failed step never ran.
+#[test]
+fn late_copy_refusal_preserves_pending_destination() {
+    let source = "xl/source.xml";
+    let destination = "xl/archive/copy.xml";
+    let image = "xl/media/picture.png";
+    let source_rels = rels(&[
+        ("rId4", IMG, "media/picture.png"),
+        ("rId9", HL, "#named-location"),
+    ]);
+    let input = base(&[
+        (source, WB),
+        ("xl/_rels/source.xml.rels", &source_rels),
+        (image, "image payload"),
+    ]);
+
+    let save = |try_full_copy: bool| {
+        let mut pkg = Package::from_bytes(input.as_slice()).unwrap();
+        let mut plan = RegistryPlan::new(&pkg);
+        let added = plan.add_part(
+            &pkg,
+            PartNameRequest::Exact(destination.into()),
+            "application/xml",
+            WB.as_bytes(),
+        ).unwrap();
+        assert_eq!(added, destination);
+        if try_full_copy {
+            assert_matches!(
+                refusal(plan.copy_relationships(&pkg, source, destination, &[], &[]).unwrap_err()),
+                RegistryRefusal::TargetNotFound { resolved } if resolved == "#named-location"
+            );
+            assert!(pkg.to_bytes().unwrap() == input);
+        }
+
+        let copied = plan.copy_relationships(&pkg, source, destination, &[], &[HL]).unwrap();
+        assert_eq!(copied, ["rId4"]);
+        pkg.apply(plan).unwrap();
+        pkg.to_bytes().unwrap()
+    };
+
+    let saved = save(true);
+    assert!(saved == save(false), "a refused step changed the eventual package");
+    let reopened = Package::from_bytes(saved).unwrap();
+    let destination_rels = reopened.relationships(destination).unwrap();
+    assert_eq!(destination_rels.iter().count(), 1);
+    let copied = destination_rels.by_id("rId4").unwrap();
+    assert_eq!(copied.rel_type, IMG);
+    assert_eq!(copied.target, "../media/picture.png");
+    assert_eq!(destination_rels.resolve(copied).as_deref(), Some(image));
+}
+
 // ------------------------------------------------------------ M5
 
 /// M5: `remove_relationship` needs the type on the caller's allowlist
