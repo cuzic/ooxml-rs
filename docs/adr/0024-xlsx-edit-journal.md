@@ -855,6 +855,23 @@ moved revision 7's §4.2 `start`, §4.4, §7, §7.1, §7.2 and the Commit-time p
   replays on growth, without replacing the original logged marks.
   A later style write or save may still activate the style registry, and
   shared-string writes retain their separate registry activation.
+- **J3e-b: truncate and echo-record follow-ups (2026-12-03).** Text fixes and tests; no
+  product change. (a) §10.3 said the shadow is "marked stale (rebuilt by replay on the next
+  read or append)". That was the draft's lazy plan. J3b made the replay **eager**
+  (designer decision 2, 2026-12-02): `truncate` returns only when the shadow is rebuilt, so
+  a replay failure reaches the caller of `truncate` and the Journal is `Broken { at }` with
+  `at` the commit mark, recoverable by `truncate(at)`. §10.3 now says so. (b) §12's table
+  lacked `TruncatePastEnd { seq, last }` (owner decision 3, 2026-12-02) and the broken
+  Journal's rule for `truncate`; both are added (`TruncateInsideCall` was there; it is not
+  reachable until a flush exists, `call_end(seq) = seq`). (c) New tests: `cut_everywhere`
+  asserts that every call is accepted and that the sheet ops' calc records are dropped
+  (PR #284 round 2b m1); an echo record keeps the `api` of its call through a save, a
+  second save and a replay (PR #285 round 2 m1); the style growth mark after a panicked, a
+  failed and a refused call and after a replay (a value-only cut stays fast, a cut of a
+  growing call replays); and a fast path whose replay also fails leaves the Journal
+  broken, refused with `Broken { at }` above the mark and recovered by `truncate(at)`
+  (PR #302 round 2, unverified points). The J3 mutant ledger is in
+  `tests/ledger_j3.rs`.
 - **J2d: splice, echo ends, oracle 11 across epochs.** (a) *Splice* is
   `OpKind::Splice { axis, at, delete, values }` (`values[i]`: the new line `i`'s
   `(index on the other axis, value)` pairs, values only: no styles or heights),
@@ -2119,8 +2136,10 @@ achieve, not C6's span walk, which the spike does not have. A′'s cost is measu
 #### 10.3 Truncation
 
 - `Journal::truncate(seq)` drops every op with a larger `seq` from the log, pops the key
-  index, and marks the shadow stale (rebuilt by replay on the next read or append). The id
-  counter is not rolled back. This is how ADR-0023-style transactions
+  index, cuts the ends and `next_seq` back to `seq + 1`, and **rebuilds the shadow before it
+  returns** (by `truncate_fast` when the cut allows it, else by replay; designer decision 2,
+  2026-12-02): a replay that fails is the caller's error, not a surprise at the next read, and
+  leaves the Journal broken. The id counter is not rolled back. This is how ADR-0023-style transactions
   (`with wb.transaction():`) roll back, without a snapshot of the parsed parts.
 - **`truncate_fast(seq)`** gives the same result without a replay when every cut op is a keyed
   op: for each cell a cut op targeted, `restore_cell` puts back its snapshot (C2; a `None`
@@ -2187,8 +2206,9 @@ achieve, not C6's span walk, which the spike does not have. A′'s cost is measu
 | `StaleHandle { id }` | an op names a dead id (§5.5) |
 | `TruncateBeforeCommit { seq, committed }` | truncation below the commit mark (§10.3) |
 | `TruncateInsideCall { seq, call_end }` | truncation at a `seq` inside a call of several ops (§10.3) |
+| `TruncatePastEnd { seq, last }` | truncation to a `seq` beyond the last op taken (`last` is `current_seq()`; owner decision 2026-12-02); nothing changes (§10.3) |
 | `JournalInternal { seq, source }` | a save, replay or shadow apply failed after acceptance (a bug), or a refused flush (§4.5, §9.3, §11) |
-| `JournalBroken { at }` | any call but `truncate` or reload after a failed flush (`at` is the flush's start `seq`; §11, Q6), or after a replay that failed (`at` is the commit mark; §9.3, review round 7, m4) |
+| `JournalBroken { at }` | any call but `truncate` or reload after a failed flush (`at` is the flush's start `seq`; §11, Q6), or after a replay that failed (`at` is the commit mark; §9.3, review round 7, m4). A broken Journal accepts `truncate(seq)` only for `seq <= at` (that is `seq == at`: it rebuilds from the Base); a larger `seq` is refused with `Broken { at }` (§10.3, designer decision 3, Q6 (A)) |
 
 ### 13. Relationship to other ADRs
 

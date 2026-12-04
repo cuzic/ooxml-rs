@@ -542,11 +542,11 @@ fn a_seq_that_was_never_logged_is_refused_after_a_panic() {
 /// or splices, with and without an earlier save: ids, epoch, records, marks,
 /// tracked, shadow, echo ends and bytes equal a Journal that took only the
 /// kept calls, and so do the bytes after the cut calls are taken again.
-fn cut_everywhere(base: &[u8], ops: &[OpInput], save_after: Option<usize>) {
+fn cut_everywhere(base: &[u8], ops: &[OpInput], save_after: Option<usize>) -> bool {
     let build = |n: usize| {
         let mut j = open(base);
         for (i, op) in ops[..n].iter().enumerate() {
-            let _ = j.append(Api::Native, op.clone());
+            j.append(Api::Native, op.clone()).unwrap_or_else(|e| panic!("op {i} refused: {e:?}"));
             if save_after == Some(i + 1) {
                 j.save().unwrap();
             }
@@ -563,13 +563,13 @@ fn cut_everywhere(base: &[u8], ops: &[OpInput], save_after: Option<usize>) {
         records_dropped |= had_calcs && a.calcs.len() < build(ops.len()).calcs.len();
         same(&mut a, &mut twin);
         assert_eq!(a.echo_ends, twin.echo_ends, "n = {n}");
-        for op in &ops[n..] {
-            let _ = a.append(Api::Native, op.clone());
-            let _ = twin.append(Api::Native, op.clone());
+        for (i, op) in ops[n..].iter().enumerate() {
+            a.append(Api::Native, op.clone()).unwrap_or_else(|e| panic!("n = {n}: cut op {} refused again: {e:?}", n + i));
+            twin.append(Api::Native, op.clone()).unwrap_or_else(|e| panic!("n = {n}: cut op {} refused by the twin: {e:?}", n + i));
         }
         assert!(a.save().unwrap() == twin.save().unwrap(), "n = {n}: bytes after taking the cut calls again");
     }
-    let _ = records_dropped;
+    records_dropped
 }
 
 fn sheet_ops() -> Vec<OpInput> {
@@ -604,14 +604,17 @@ fn splice_ops() -> Vec<OpInput> {
 #[test]
 fn cutting_sheet_ops_at_every_boundary_equals_never_taking_them() {
     for save_after in [None, Some(3), Some(7)] {
-        cut_everywhere(&super::sheets::book(), &sheet_ops(), save_after);
+        // the sheet ops' calc records go with the ops that made them
+        assert!(cut_everywhere(&super::sheets::book(), &sheet_ops(), save_after), "no calc record was dropped (save_after = {save_after:?})");
     }
 }
 
 #[test]
 fn cutting_splices_at_every_boundary_equals_never_taking_them() {
     for save_after in [None, Some(2), Some(4)] {
-        cut_everywhere(&super::splice::base(), &splice_ops(), save_after);
+        // a splice leaves no calc record to drop
+        let dropped = cut_everywhere(&super::splice::base(), &splice_ops(), save_after);
+        assert!(!dropped, "splices unexpectedly made calc records (save_after = {save_after:?})");
     }
 }
 

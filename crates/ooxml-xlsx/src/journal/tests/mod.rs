@@ -7,6 +7,7 @@ mod commit;
 mod compaction;
 mod ledger;
 mod ledger_j2;
+mod ledger_j3;
 mod fixed;
 pub(crate) mod fixtures;
 mod keys;
