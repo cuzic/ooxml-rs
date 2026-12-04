@@ -86,50 +86,131 @@ fn the_prefix_comparison_at_the_step_sees_the_stale_cache_mutant() {
     assert!(e.downcast_ref::<String>().is_some_and(|m| m.contains("differs from the plain chart over save(prefix)")));
 }
 
-/// Seed 5f82b6dd (PR #336 M1): the Base value written back to `A1` (the sequential side strips
-/// `C1 = SUM(A:A)`'s cache, the Journal's net rule keeps it), a chart sheet over `C1:C3`, then
-/// `delete_cols(0, 1)` (the chart's range is now `B1:B3`). Neither side refreshes the points
-/// after the column delete; the Journal's extra point `idx 0 = 19` is owner decision 4's
-/// allowance and is the Base cache of the original `C1`. The harness maps the chart's range
-/// back through the structural ops, so the strict allowance applies: a changed value, an
-/// extra point or a changed `ptCount` is refused (the former "chart, then structural op"
-/// tolerance accepted any difference in the chart part).
-fn chart_then_column_delete() -> (Pair, Vec<u8>, Vec<u8>, String) {
+/// PR #336 M1 (round 1: seed 5f82b6dd; round 2: the range's start moves). The Base value is
+/// written back to `A1` (the sequential side strips `C1 = SUM(A:A)`'s cache, the Journal's
+/// net rule keeps it), a chart sheet is added over `C1:C3`, then rows or columns are deleted
+/// or inserted. Neither side refreshes the chart's points afterwards and the points keep the
+/// numbering of the range as it was at the AddChart step; the Journal's extra point is owner
+/// decision 4's allowance and must be the Base cache of the cell it came from (recorded at
+/// the AddChart step, `Pair::chart_origins`), never of the cell at that position of the
+/// output's range. Returns the pair and the sequential and Journal outputs.
+fn chart_then(ops: &[StructOp]) -> (Pair, Vec<u8>, Vec<u8>) {
     use super::fixtures::position_workbook_flat;
-    let base = position_workbook_flat();
-    let mut p = Pair::new(&base);
+    let mut p = Pair::new(&position_workbook_flat());
     p.step(num("A1", 1.0)).unwrap();
     let chart = crate::Chart::new(crate::ChartType::Column).series(crate::Series::values("Sheet1!$C$1:$C$3"));
     let add = crate::journal::op::SheetCall::AddChart { name: "Plot".into(), chart: Box::new(chart), position: 2 };
     p.step(OpInput { sheet: 0, kind: OpKind::Sheet(add) }).unwrap();
-    p.step_structural(StructOp { sheet: 0, axis: Axis::Col, insert: false, at: 0, count: 1 }).unwrap();
+    for op in ops {
+        p.step_structural(*op).unwrap();
+    }
     let (seq, journal) = (p.seq.to_bytes().unwrap(), p.j.shadow().to_bytes().unwrap());
-    (p, base, seq, String::from_utf8(Workbook::from_bytes(journal).unwrap().pkg.read_part("xl/charts/chart1.xml").unwrap().to_vec()).unwrap())
+    (p, seq, journal)
+}
+
+fn chart_xml(bytes: &[u8]) -> String {
+    String::from_utf8(Workbook::from_bytes(bytes.to_vec()).unwrap().pkg.read_part("xl/charts/chart1.xml").unwrap().to_vec()).unwrap()
+}
+
+const POINT_19: &str = "<c:pt idx=\"0\"><c:v>19</c:v></c:pt>";
+
+/// The Journal's output with idx 0 (the Base cache of C1, 19) replaced.
+fn with_point_0(journal: &[u8], value: &str) -> Vec<u8> {
+    super::fixed::rezip_replace(journal, "xl/charts/chart1.xml", POINT_19, &format!("<c:pt idx=\"0\"><c:v>{value}</c:v></c:pt>"))
+}
+
+fn row_op(at: u32, count: u32, insert: bool) -> StructOp {
+    StructOp { sheet: 0, axis: Axis::Row, insert, at, count }
+}
+
+/// The correct output is accepted; the same output with `wrong` as point 0 is refused, both
+/// by the allowance and by `Pair::finish`'s comparison (a "chart, then structural op"
+/// tolerance, or a lookup by the position in the output's range, would accept it).
+fn assert_allowance(ops: &[StructOp], range_now: &str, wrong: &[&str]) {
+    use super::sheets::chart_output_allowance;
+    let (mut p, seq, journal) = chart_then(ops);
+    let base = super::fixtures::position_workbook_flat();
+    let chart = chart_xml(&journal);
+    assert!(chart.contains(&format!("<c:f>{range_now}</c:f>")), "{chart}");
+    assert!(chart.contains(POINT_19), "{chart}");
+    assert_eq!(chart_output_allowance(&seq, &journal, &base, &p.chart_origins), Ok(1));
+    assert_eq!(p_equal_allowing_chart_caches(&seq, &journal, &base, &p.chart_origins, true), Ok(()));
+    for w in wrong {
+        let bad = with_point_0(&journal, w);
+        assert!(chart_output_allowance(&seq, &bad, &base, &p.chart_origins).is_err(), "{w}");
+        assert!(p_equal_allowing_chart_caches(&seq, &bad, &base, &p.chart_origins, true).is_err(), "{w}");
+    }
+    p.finish();
 }
 
 #[test]
-fn a_structural_op_after_a_chart_sheet_keeps_the_strict_chart_allowance() {
+fn a_column_delete_after_a_chart_sheet_keeps_the_strict_chart_allowance() {
     use super::sheets::chart_output_allowance;
-    let (mut p, base, seq, chart) = chart_then_column_delete();
-    let journal = p.j.shadow().to_bytes().unwrap();
-    // the difference exists: the Journal's point 0 (the Base cache of C1) is absent sequentially
-    assert!(chart.contains("<c:f>Sheet1!$B$1:$B$3</c:f>"), "{chart}");
-    assert!(chart.contains("<c:pt idx=\"0\"><c:v>19</c:v></c:pt>"), "{chart}");
-    assert_eq!(chart_output_allowance(&seq, &journal, &base, &p.model), Ok(1));
-    // a changed value, an invented point and a changed ptCount are refused
+    let col = StructOp { sheet: 0, axis: Axis::Col, insert: false, at: 0, count: 1 };
+    let (mut p, seq, journal) = chart_then(&[col]);
+    let base = super::fixtures::position_workbook_flat();
+    let chart = chart_xml(&journal);
+    assert!(chart.contains("<c:f>Sheet1!$B$1:$B$3</c:f>") && chart.contains(POINT_19), "{chart}");
+    assert_eq!(chart_output_allowance(&seq, &journal, &base, &p.chart_origins), Ok(1));
+    // a changed value, an invented point and a changed ptCount are refused, and so are they by
+    // `Pair::finish`'s comparison
     let broken = |from: &str, to: &str| super::fixed::rezip_replace(&journal, "xl/charts/chart1.xml", from, to);
     for bad in [
-        broken("<c:pt idx=\"0\"><c:v>19</c:v></c:pt>", "<c:pt idx=\"0\"><c:v>20</c:v></c:pt>"),
+        with_point_0(&journal, "20"),
         broken("<c:ptCount val=\"3\"/>", "<c:ptCount val=\"4\"/>"),
         broken("</c:numCache>", "<c:pt idx=\"3\"><c:v>9</c:v></c:pt></c:numCache>"),
     ] {
-        assert!(chart_output_allowance(&seq, &bad, &base, &p.model).is_err());
-        // and `Pair::finish`'s comparison refuses them too: a "chart, then structural op"
-        // tolerance (any difference in the chart part) would pass this (PR #336 M1)
-        assert!(p_equal_allowing_chart_caches(&seq, &bad, &base, &p.model, true).is_err());
+        assert!(chart_output_allowance(&seq, &bad, &base, &p.chart_origins).is_err());
+        assert!(p_equal_allowing_chart_caches(&seq, &bad, &base, &p.chart_origins, true).is_err());
     }
-    assert_eq!(p_equal_allowing_chart_caches(&seq, &journal, &base, &p.model, true), Ok(()));
-    // the lookup is by the Base cell: with the structural op ignored, B1 (= 1) is read and 19 is refused
-    assert!(chart_output_allowance(&seq, &journal, &base, &super::model::Model::identity()).is_err());
+    // an empty record (no origin) refuses the extra point
+    assert!(chart_output_allowance(&seq, &journal, &base, &Default::default()).is_err());
+    p.finish();
+}
+
+/// Round 2 M1: the first row of the range is deleted, so the output's range starts at C2 and
+/// point 0 is still C1's: 19 is right, 3 (C2's Base cache) is wrong.
+#[test]
+fn deleting_the_first_row_of_the_chart_range_keeps_point_numbers() {
+    assert_allowance(&[row_op(0, 1, false)], "Sheet1!$C$1:$C$2", &["3", "4"]);
+}
+
+/// A row in the middle of the range is deleted: point 0 is untouched.
+#[test]
+fn deleting_a_middle_row_of_the_chart_range() {
+    assert_allowance(&[row_op(1, 1, false)], "Sheet1!$C$1:$C$2", &["3", "4"]);
+}
+
+/// A row is inserted inside the range: point 0 is untouched, and the new row has no Base cache.
+#[test]
+fn inserting_a_row_inside_the_chart_range() {
+    assert_allowance(&[row_op(1, 1, true)], "Sheet1!$C$1:$C$4", &["3", "4"]);
+}
+
+/// A row is inserted above the range: the output's range starts at C2, point 0 is the old C1.
+#[test]
+fn inserting_a_row_above_the_chart_range() {
+    assert_allowance(&[row_op(0, 1, true)], "Sheet1!$C$2:$C$4", &["3", "4"]);
+}
+
+/// Most of the range is deleted (two of three rows): the output's range is `C1:C1`.
+#[test]
+fn deleting_most_of_the_chart_range() {
+    assert_allowance(&[row_op(0, 2, false)], "Sheet1!$C$1:$C$1", &["3", "4"]);
+}
+
+/// The whole range is deleted: both sides refuse (`ReferenceDeleted`) and change nothing
+/// (`Pair::step_structural` asserts the refused op left the sequential workbook byte-equal).
+#[test]
+fn deleting_the_whole_chart_range_is_refused_and_changes_nothing() {
+    use super::fixtures::position_workbook_flat;
+    let mut p = Pair::new(&position_workbook_flat());
+    let chart = crate::Chart::new(crate::ChartType::Column).series(crate::Series::values("Sheet1!$C$1:$C$3"));
+    let add = crate::journal::op::SheetCall::AddChart { name: "Plot".into(), chart: Box::new(chart), position: 2 };
+    p.step(OpInput { sheet: 0, kind: OpKind::Sheet(add) }).unwrap();
+    let before = p.seq.to_bytes().unwrap();
+    let e = p.step_structural(row_op(0, 3, false)).unwrap_err();
+    assert!(matches!(e, Error::ReferenceDeleted { .. }), "{e:?}");
+    assert_eq!(p.seq.to_bytes().unwrap(), before);
     p.finish();
 }

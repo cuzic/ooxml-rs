@@ -197,6 +197,8 @@ pub(crate) struct Pair {
     /// stale-cache mutant itself (`the_prefix_comparison_at_the_step_sees_the_stale_cache_mutant`)
     /// turns it on (the generated mutant runs set it from their tally).
     pub(crate) prefix_check_under_mutant: bool,
+    /// Where each chart point came from (PR #336 round 2 M1), by chart part.
+    pub(crate) chart_origins: sheets::ChartOrigins,
 }
 
 /// Does the generator draw structural ops, and does [`Pair`] run them on the
@@ -486,6 +488,7 @@ impl Pair {
             sheet_accepted: BTreeSet::new(),
             loosened_sheets: BTreeSet::new(),
             prefix_check_under_mutant: false,
+            chart_origins: Default::default(),
         }
     }
 
@@ -606,6 +609,9 @@ impl Pair {
         let rj = self.j.append(Api::Native, input.clone());
         if sheet_op && rs.is_ok() {
             self.sheet_accepted.insert(self.applied.len());
+            if is_add_chart(&input) || !self.chart_origins.is_empty() {
+                self.record_chart_origins();
+            }
             use super::op::SheetCall as S;
             let OpKind::Sheet(call) = &input.kind else { unreachable!() };
             let named = |n: &String| names_before.iter().position(|x| x == n);
@@ -811,6 +817,22 @@ impl Pair {
         model::probe_strips(&self.base, &ops)
     }
 
+    /// After an accepted sheet op: forget the chart parts that are gone, and record, for each
+    /// new one, the Base cell of every point (PR #336 round 2 M1). Points keep the numbering
+    /// of the range as it was when the chart was added.
+    fn record_chart_origins(&mut self) {
+        let parts = sheets::chart_parts(&self.seq.to_bytes().unwrap());
+        self.chart_origins.retain(|name, _| parts.contains_key(name));
+        let names: Vec<String> = self.seq.sheet_names().map(str::to_owned).collect();
+        for (name, xml) in parts {
+            if !self.chart_origins.contains_key(&name) {
+                let refs = sheets::chart_cache_parts(&xml).1;
+                let origin = refs.iter().map(|(f, _)| sheets::range_origin(f, &names, &self.model)).collect();
+                self.chart_origins.insert(name, origin);
+            }
+        }
+    }
+
     /// After an accepted op: the write-back invariant, plus R1's skip
     /// assertions — a skipped op changes no byte, takes no snapshot,
     /// tracks nothing (oracle 1 §4(a)(b)).
@@ -874,8 +896,8 @@ impl Pair {
     /// P(sequential) == P(shadow), then oracle 1's validity predicates (iv)
     /// on each side's save against the Base.
     pub(crate) fn finish(&mut self) -> Outputs {
-        let (charts, base, model) = (self.applied.iter().any(is_add_chart), self.base.clone(), self.model.clone());
-        self.finish_with_projection(|seq, actual| p_equal_allowing_chart_caches(seq, actual, &base, &model, charts))
+        let (charts, base, origins) = (self.applied.iter().any(is_add_chart), self.base.clone(), self.chart_origins.clone());
+        self.finish_with_projection(|seq, actual| p_equal_allowing_chart_caches(seq, actual, &base, &origins, charts))
     }
 
     fn finish_with_projection(
@@ -947,9 +969,9 @@ impl Pair {
 /// built from is looked up through the case's structural and sheet ops (`model`), so the
 /// allowance stays exact after them (PR #336 M1: there is no tolerance for "a chart, then a
 /// structural op").
-pub(crate) fn p_equal_allowing_chart_caches(seq: &[u8], actual: &[u8], base: &[u8], model: &Model, charts: bool) -> Result<(), String> {
+pub(crate) fn p_equal_allowing_chart_caches(seq: &[u8], actual: &[u8], base: &[u8], origins: &sheets::ChartOrigins, charts: bool) -> Result<(), String> {
     match first_diff(&project(seq), &project(actual)) {
-        Some(d) if charts => sheets::chart_output_allowance(seq, actual, base, model).map(drop).map_err(|e| format!("{d}\n{e}")),
+        Some(d) if charts => sheets::chart_output_allowance(seq, actual, base, origins).map(drop).map_err(|e| format!("{d}\n{e}")),
         d => d.map_or(Ok(()), Err),
     }
 }

@@ -152,6 +152,11 @@ impl<'doc> Notes<'doc> {
         })
     }
 
+    pub(super) fn author_element(&self, note: &RawNode) -> Option<&'doc RawNode> {
+        let id = note.attr(attr("authorId"))?.parse::<usize>().ok()?;
+        self.authors.elements().nth(id)
+    }
+
     pub(super) fn positions(&self) -> impl Iterator<Item = CellIndex> + '_ {
         self.entries.iter().map(|(at, _)| *at)
     }

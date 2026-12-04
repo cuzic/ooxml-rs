@@ -836,7 +836,10 @@ impl TableMut<'_> {
         let origin_single_empty = !origin_has_body || {
             let b = node_at(root, &origin_body).expect("body");
             let ps: Vec<&RawNode> = b.elements().filter(|e| e.is(Paragraph::QNAME)).collect();
-            ps.len() == 1 && para_is_empty(ps[0])
+            // Keep opaque content in the origin instead of deleting its paragraph.
+            ps.len() == 1
+                && para_is_empty(ps[0])
+                && find_child(ps[0], ooxml_core::name::MC_ALTERNATE_CONTENT).is_none()
         };
         let (nr, nc) = (r2 - r1 + 1, c2 - c1 + 1);
         let mut merges = g.merges.clone();

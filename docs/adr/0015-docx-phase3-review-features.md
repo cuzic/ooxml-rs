@@ -1288,3 +1288,12 @@ Acceptance tests cover byte-local edits and byte-identical refusals.
   full-width date picture letters remains unverified *(u)*.
 
 [Microsoft SEQ field documentation]: https://support.microsoft.com/en-us/word/field-codes-seq-sequence-field
+
+### Post-acceptance note: Retagging tracked deleted text
+
+Tracked deletions retag the old text through ADR-0002's span-preserving
+same-part copy. Only the old text element's tags are re-rendered. Its raw
+children, namespaces, and attribute values remain in the deletion snapshot.
+The existing same-part copy restrictions apply, including refusal of markup
+compatibility attributes on the old text element. This refusal leaves the
+package byte-identical.

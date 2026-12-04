@@ -12,7 +12,8 @@
 
 use std::collections::{HashMap, HashSet};
 
-use ooxml_core::{ChildOf, ElementSpec, LensMut, Package, PartNameRequest, QName, RawNode, RegistryPlan, Target, XmlDocument, value::{parse_i64, parse_u32}};
+use ooxml_core::{ChildOf, ElementSpec, LensMut, Package, PartNameRequest, QName, RawItem, RawNode, RegistryPlan, Target, XmlDocument, value::{parse_i64, parse_u32}};
+use ooxml_core::name::{XMLNS_NS, XML_SPACE};
 use ooxml_schema::sml;
 
 use super::format::{Font, Underline};
@@ -621,6 +622,23 @@ fn shared_string_part(package: &Package, workbook_part: &str) -> Result<Option<S
         .ok_or_else(|| Error::Malformed("invalid shared string relationship".into()))
 }
 
+/// Returns the text node only when a scalar value can carry the item's
+/// content. The inline path otherwise preserves it or refuses to detach it.
+fn plain_shared_string(item: &RawNode) -> Option<&RawNode> {
+    if !item.attrs().is_empty() {
+        return None;
+    }
+    let mut content = item.children().iter().filter(|child| {
+        !matches!(child, RawItem::Text(text) if text.is_whitespace() && !text.is_cdata())
+    });
+    let text = content.next()?.as_element()?;
+    (text.is(sml::Text::QNAME)
+        && content.next().is_none()
+        && text.attrs().iter().all(|attr| attr.name().is(XML_SPACE) || attr.name().ns() == XMLNS_NS)
+        && text.children().iter().all(|child| matches!(child, RawItem::Text(_))))
+    .then_some(text)
+}
+
 /// Exports shared strings as cell-local values in a separate package.
 pub(crate) fn unshare(
     wb: &Workbook,
@@ -661,9 +679,7 @@ pub(crate) fn unshare(
                 .ok_or_else(|| Error::Malformed(format!("{sheet}: invalid shared string index")))?;
             let item = &items[index];
             let mut cell = sml::CellViewMut(doc.lens_mut_at::<sml::Cell>(&path)?);
-            if plain_as_value && item.raw().attrs().is_empty()
-                && let [child] = item.raw().elements().collect::<Vec<_>>().as_slice()
-                && child.is(sml::Text::QNAME)
+            if plain_as_value && let Some(child) = plain_shared_string(item.raw())
             {
                 cell.set_data_type(sml::CellValues::String)?;
                 cell.get_or_insert_cell_value()?.0.set_text(&child.text())?;

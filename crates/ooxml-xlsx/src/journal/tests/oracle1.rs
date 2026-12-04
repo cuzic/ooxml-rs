@@ -1914,3 +1914,95 @@ fn writing_an_old_sheet_reference_after_rename_changes_formula_content() {
     }
 }
 
+// Sequential writes strip immediately, while Journal R3 uses net seeds.
+// Use oracle 1's fixture, coordinate and literal generators, but ensure
+// each content write changes the Base and only write each coordinate once.
+// The fixed R2 case checks restoration against the unchanged sequential Base.
+fn range_case_s() -> impl Strategy<Value = Case> {
+    let writes = lit_s().prop_filter_map("fresh literal cell value", |value| {
+        Some(match value {
+            Lit::Number(value) => Lit::Number(value + 1000.0),
+            Lit::Str(_) => Lit::Str("new shared string"),
+            Lit::Inline(_) => Lit::Inline("new inline string"),
+            Lit::Rich(_) => Lit::Rich(true),
+            Lit::Bool(_) => Lit::Bool(false),
+            Lit::Error(error) => Lit::Error(error),
+            Lit::DateTime => Lit::DateTime,
+            Lit::Formula(_) => Lit::Formula("42+1"),
+            _ => return None,
+        })
+    });
+    case_over(
+        (where_s(), writes)
+            .prop_map(|(pos, value)| GenOp::Content(pos, Value::Lit(value)))
+            .boxed(),
+    )
+    .prop_map(|mut case| {
+        case.fault = None;
+        case
+    })
+}
+
+proptest! {
+    #![proptest_config(ProptestConfig::with_cases(cases()))]
+
+    #[test]
+    fn sequential_equals_journal_range_reads(case in range_case_s()) {
+        use crate::{CellRange, DateRead, FormulaRead, ReadOptions, UsedRange};
+
+        let mut resolver = Resolver::new(case.fx);
+        let mut pair = Pair::new(&case.fx.bytes());
+        let mut written = std::collections::HashSet::new();
+        for op in &case.ops {
+            let input = resolver.resolve(op);
+            let OpKind::Cell { at, .. } = input.kind else { unreachable!() };
+            if written.insert((input.sheet, at)) {
+                let _ = pair.step(input);
+            }
+        }
+        for sheet in 0..pair.seq.sheet_names().count() {
+            let mut worksheet = pair.seq.worksheet_by_index(sheet).unwrap();
+            let stored = match worksheet.used_range(UsedRange::Stored) {
+                Ok(stored) => {
+                    assert_eq!(pair.j.used_range(sheet, UsedRange::Stored).unwrap(), stored);
+                    stored
+                }
+                Err(crate::Error::OutOfOrder(_)) => {
+                    std::assert_matches!(
+                        pair.j.used_range(sheet, UsedRange::Stored),
+                        Err(JournalError::Op(crate::Error::OutOfOrder(_)))
+                    );
+                    None
+                }
+                Err(error) => panic!("stored extent: {error}"),
+            };
+            let touched = written.iter()
+                .filter(|&&(s, _)| s == sheet)
+                .map(|&(_, at)| at)
+                .fold(None, |range: Option<CellRange>, at| {
+                    Some(range.map_or(CellRange { first: at, last: at }, |r| r.union(at)))
+                });
+            for range in [touched, stored].into_iter().flatten() {
+                for dates in [DateRead::Typed, DateRead::Serial] {
+                    for formulas in [FormulaRead::Omit, FormulaRead::Text] {
+                        let opts = ReadOptions { dates, formulas, ..ReadOptions::default() };
+                        let actual = pair.j.read_range(sheet, range, &opts);
+                        let expected = match worksheet.read_range(range, &opts) {
+                            Ok(expected) => expected,
+                            Err(crate::Error::OutOfOrder(_)) => {
+                                std::assert_matches!(actual, Err(JournalError::Op(crate::Error::OutOfOrder(_))));
+                                continue;
+                            }
+                            Err(error) => panic!("range read: {error}"),
+                        };
+                        let actual = actual.unwrap();
+                        assert_eq!(
+                            actual, expected,
+                            "{case:?}, sheet {sheet}, {range}, {opts:?}"
+                        );
+                    }
+                }
+            }
+        }
+    }
+}
