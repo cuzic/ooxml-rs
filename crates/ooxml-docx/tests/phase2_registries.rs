@@ -993,3 +993,68 @@ fn glossary_only_references_do_not_protect_a_main_bookmark() {
         unchanged_parts(&doc, &input, &[MAIN]);
     }
 }
+
+#[test]
+fn numbering_reads_and_edits_an_opc_equivalent_target() {
+    let rels_name = "word/_rels/document.xml.rels";
+    let numbering_name = "word/numbering.xml";
+    let mut doc = open("<w:p/><w:p/>", &[]);
+    let id = doc.create_list(ListTemplate::Decimal).unwrap();
+    doc.apply_list(p(0), id, 2).unwrap();
+    let initial = doc.to_bytes().unwrap();
+    let expected = doc.paragraph(0).unwrap().effective().unwrap();
+    let indent = expected.properties.attribute("ind", "left").unwrap();
+    assert_eq!(indent.value, "2160");
+    assert_eq!(indent.provenance, ooxml_docx::Provenance::Numbering);
+    let rels = String::from_utf8(part(&initial, rels_name)).unwrap();
+    for spelling in ["Numbering.xml", "%4Eumbering.xml"] {
+        let altered = rels.replace("numbering.xml", spelling);
+        assert_ne!(altered, rels);
+        let input = with_part(&initial, rels_name, altered.as_bytes());
+        let mut doc = Document::from_bytes(input.clone()).unwrap();
+        assert_eq!(doc.paragraph(0).unwrap().effective().unwrap(), expected);
+        assert_eq!(doc.to_bytes().unwrap(), input);
+        doc.apply_list(p(1), id, 2).unwrap();
+        assert_eq!(doc.paragraph(1).unwrap().effective().unwrap(), expected);
+        let restarted = doc.restart_list(p(1), 7).unwrap();
+        assert_eq!(restarted, id + 1);
+        assert_eq!(doc.create_list(ListTemplate::Bullet).unwrap(), restarted + 1);
+        let saved = doc.to_bytes().unwrap();
+        let unchanged = |bytes: &[u8]| {
+            entries(bytes)
+                .into_iter()
+                .filter(|(name, ..)| name != MAIN && name != numbering_name)
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(unchanged(&saved), unchanged(&input));
+        let numbering = String::from_utf8(part(&saved, numbering_name)).unwrap();
+        assert!(numbering.contains(r#"<w:startOverride w:val="7"/>"#), "{numbering}");
+        let reloaded = Document::from_bytes(saved).unwrap();
+        assert_eq!(reloaded.paragraph(0).unwrap().effective().unwrap(), expected);
+        assert_eq!(reloaded.paragraph(1).unwrap().effective().unwrap(), expected);
+    }
+}
+
+#[test]
+fn external_or_dangling_numbering_targets_still_refuse() {
+    let rels_name = "word/_rels/document.xml.rels";
+    let mut doc = open("<w:p/>", &[]);
+    let id = doc.create_list(ListTemplate::Decimal).unwrap();
+    doc.apply_list(p(0), id, 2).unwrap();
+    let initial = doc.to_bytes().unwrap();
+    let rels = String::from_utf8(part(&initial, rels_name)).unwrap();
+    for replacement in [
+        r#"Target="missing.xml""#,
+        r#"Target="https://example.invalid/numbering.xml" TargetMode="External""#,
+    ] {
+        let altered = rels.replace(r#"Target="numbering.xml""#, replacement);
+        assert_ne!(altered, rels);
+        let input = with_part(&initial, rels_name, altered.as_bytes());
+        let mut doc = Document::from_bytes(input.clone()).unwrap();
+        assert!(doc.paragraph(0).unwrap().effective().unwrap().properties.attribute("ind", "left").is_none());
+        assert_matches!(doc.apply_list(p(0), id, 2), Err(Error::InvalidNumbering));
+        assert_matches!(doc.restart_list(p(0), 7), Err(Error::InvalidNumbering));
+        assert_matches!(doc.create_list(ListTemplate::Decimal), Err(Error::InvalidNumbering));
+        assert_eq!(doc.to_bytes().unwrap(), input);
+    }
+}

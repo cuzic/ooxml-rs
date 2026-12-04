@@ -191,12 +191,12 @@ impl Document {
                 target(rel_type, allow_equivalent).into_iter().map(move |part| (kind, part))
             })
             .collect();
-        let related = |kind| {
+        let related = |kind, allow_equivalent| {
             let relation = format!("http://schemas.openxmlformats.org/officeDocument/2006/relationships/{kind}");
-            target(&relation, false).into_iter().next()
+            target(&relation, allow_equivalent).into_iter().next()
         };
-        let theme_part = related("theme");
-        let numbering_part = related("numbering");
+        let theme_part = related("theme", false);
+        let numbering_part = related("numbering", true);
         let mut seen = std::collections::BTreeSet::new();
         for (kind, part) in story_parts {
             if !seen.insert(part.clone()) || part == main {
