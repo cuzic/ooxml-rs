@@ -560,6 +560,39 @@ impl Workbook {
         self.worksheet_ref(sheet)?.write_cells_with_styles(writes, styles)
     }
 
+    /// Writes only the cells whose value differs from what the sheet reads
+    /// now, as one atomic call, and returns how many it wrote (ADR-0023 §6.2).
+    ///
+    /// Every write is validated first (an invalid value is an `Err` even if
+    /// the cell would be dropped). A write is then dropped when the target
+    /// already reads equal: the shared §4.4 state equality (same content and
+    /// style), a constant equal to a formula cell's cached value, or a
+    /// [`CellWrite::Formula`] equal to the cell's effective formula (a shared
+    /// member's translated master text). [`CellWrite::FormulaWithResult`] is
+    /// never dropped. The rest is applied as `write_cells` applies a batch,
+    /// except that a shared group whose master and members are all among the
+    /// remaining writes is replaced as a whole (no hand-off). When every
+    /// write is dropped nothing changes and the result is `Ok(0)`.
+    ///
+    /// Errors: those of [`Self::write_cells`].
+    pub fn write_changed_cells(&mut self, sheet: SheetRef<'_>, writes: &[(CellIndex, CellWrite<'_>)]) -> Result<usize> {
+        self.worksheet_ref(sheet)?.write_changed_cells(writes)
+    }
+
+    /// Clears the content of every stored cell with content (as
+    /// [`Worksheet::used_range`] with [`UsedRange::Values`] counts it) in
+    /// `range`, in one atomic call, and returns how many it cleared. Styles
+    /// are kept and no cell is created. Shared groups wholly inside `range`
+    /// are cleared as a whole; a partly covered group refuses with
+    /// [`Error::SharedFormulaMaster`]. The other guards of
+    /// [`Self::write_cells`] apply: a merge member with content is
+    /// [`Error::MergedCell`], an array member or anchor, a table header
+    /// and a `vm` cell refuse the whole call. `range` is normalized as in
+    /// [`Self::read_range`].
+    pub fn clear_range(&mut self, sheet: SheetRef<'_>, range: CellRange) -> Result<usize> {
+        self.worksheet_ref(sheet)?.clear_range(range)
+    }
+
     pub(crate) fn sheet_index(&self, name: &str) -> Result<usize> {
         if let Some(i) = self.sheets.iter().position(|s| s.name == name) {
             return Ok(i);
