@@ -17,10 +17,13 @@
 //! place, so saving over the source path is safe and a crash never leaves a
 //! half-written file behind.
 
+use std::ffi::OsStr;
 use std::fs::{self, File};
+use std::hash::{BuildHasher, RandomState};
 use std::io::{BufWriter, Cursor, Read, Seek, Write};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
+use std::sync::atomic::{AtomicU64, Ordering};
 
 use zip::write::SimpleFileOptions;
 use zip::{CompressionMethod, ZipArchive, ZipWriter};
@@ -762,7 +765,7 @@ impl Package {
             Some(d) if !d.as_os_str().is_empty() => d.to_path_buf(),
             _ => PathBuf::from("."),
         };
-        let (tmp, file) = create_temp(&dir, &file_name.to_string_lossy())?;
+        let (tmp, file) = create_temp(&dir, file_name)?;
         let result = (|| -> Result<()> {
             {
                 let writer = self.write_to(BufWriter::new(file))?;
@@ -914,10 +917,27 @@ fn scan_relationship_attributes(
     }
 }
 
-fn create_temp(dir: &Path, stem: &str) -> Result<(PathBuf, File)> {
+fn create_temp(dir: &Path, destination: &OsStr) -> Result<(PathBuf, File)> {
+    static SEQUENCE: AtomicU64 = AtomicU64::new(0);
+    // Bound the temporary basename length independently of the destination.
+    // Use a different leading byte even when the destination does not exist.
+    let prefix = if destination.as_encoded_bytes().starts_with(b".") {
+        "_"
+    } else {
+        "."
+    };
     let pid = std::process::id();
-    for attempt in 0u32..1000 {
-        let tmp = dir.join(format!(".{stem}.{pid}.{attempt}.tmp"));
+    let seed = RandomState::new();
+    let candidates = (0..1000).map(|_| {
+        let serial = SEQUENCE.fetch_add(1, Ordering::Relaxed);
+        let token = seed.hash_one(serial);
+        dir.join(format!("{prefix}ooxml.{pid}.{token:016x}.tmp"))
+    });
+    create_temp_from_candidates(candidates)
+}
+
+fn create_temp_from_candidates(candidates: impl IntoIterator<Item = PathBuf>) -> Result<(PathBuf, File)> {
+    for tmp in candidates {
         match File::create_new(&tmp) {
             Ok(f) => return Ok((tmp, f)),
             Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => continue,
@@ -930,6 +950,22 @@ fn create_temp(dir: &Path, stem: &str) -> Result<(PathBuf, File)> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn temporary_file_creation_retries_without_truncating_an_existing_candidate() {
+        let dir = std::env::temp_dir().join(format!("ooxml-temp-collision-{}", std::process::id()));
+        fs::create_dir(&dir).unwrap();
+        let occupied = dir.join("occupied.tmp");
+        let available = dir.join("available.tmp");
+        fs::write(&occupied, b"existing contents").unwrap();
+
+        let (selected, file) = create_temp_from_candidates([occupied.clone(), available.clone()]).unwrap();
+        drop(file);
+        let sentinel = fs::read(&occupied).unwrap();
+        fs::remove_dir_all(dir).unwrap();
+        assert_eq!(selected, available);
+        assert_eq!(sentinel, b"existing contents");
+    }
 
     #[test]
     fn rels_part_names() {
