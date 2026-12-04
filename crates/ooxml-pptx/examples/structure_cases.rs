@@ -23,7 +23,7 @@ const CHANGED: &[&str] = &[
 ];
 
 fn write_hidden_slide_input(dir: &Path) {
-    let mut package = Package::open(format!("{FIX}/poi/bar-chart.pptx")).unwrap();
+    let mut package = Package::open(format!("{FIX}/poi/sample.pptx")).unwrap();
     let slide_name = "ppt/slides/slide1.xml";
     let slide = String::from_utf8(package.read_part(slide_name).unwrap()).unwrap();
     assert!(slide.contains("<p:sld "));
@@ -76,11 +76,12 @@ fn main() {
             let at = if k == 0 { Value::Null } else { json!(k.min(n)) };
             ops.push(("add", json!({"layout_part": l.part, "layout": l.name, "at": at})));
         }
-        for i in 0..n {
+        let hidden_case = f == "@hidden-whitespace.pptx";
+        for i in 0..if hidden_case { 1 } else { n } {
             ops.push(("delete", json!({"index": i})));
             ops.push(("duplicate", json!({"index": i, "at": null})));
         }
-        if n > 1 {
+        if n > 1 && !hidden_case {
             ops.push(("move", json!({"from": 0, "to": n - 1})));
             ops.push(("move", json!({"from": n - 1, "to": 0})));
         }
@@ -95,14 +96,15 @@ fn main() {
                 "duplicate" => p.duplicate_slide(args["index"].as_u64().unwrap() as usize, None).map(|_| ()),
                 _ => p.move_slide(args["from"].as_u64().unwrap() as usize, args["to"].as_u64().unwrap() as usize),
             };
-            if r.is_err() {
+            if let Err(error) = r {
+                assert!(!hidden_case, "{op} must succeed on the hidden-slide oracle input: {error}");
                 continue;
             }
             let out = format!("{:03}.pptx", cases.len());
             p.save(Path::new(&dir).join(&out)).unwrap();
             cases.push(json!({
                 "input": f, "output": out, "op": op, "args": args,
-                "changed": CHANGED, "exact_app_counts": f == "@hidden-whitespace.pptx",
+                "changed": CHANGED, "exact_app_counts": hidden_case,
             }));
         }
     }
