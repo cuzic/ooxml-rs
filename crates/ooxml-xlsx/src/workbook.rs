@@ -978,12 +978,28 @@ fn read_workbook(pkg: &mut Package, workbook_part: &str, rels: &Relationships, a
             calc.full_calc_on_load = c.full_calculation_on_load().unwrap_or(false);
         }
     }
-    let mut sheets = Vec::new();
+    let mut resolved = Vec::with_capacity(raw.len());
+    let mut claims = HashMap::new();
     for (name, id, sheet_id, visible) in raw {
         let rel = rels.by_id(&id).ok_or_else(|| Error::Malformed(format!("sheet {name:?}: relationship {id} not found")))?;
-        let part = rels.resolve(rel).filter(|p| pkg.contains(p));
+        let (stored, exact) = match rels.resolve(rel) {
+            Some(target) if pkg.contains(&target) => (Some(target), true),
+            Some(target) => (pkg.part_name(&target).map(str::to_owned), false),
+            None => (None, false),
+        };
+        if let Some(stored) = &stored {
+            *claims.entry(stored.clone()).or_insert(0usize) += 1;
+        }
+        resolved.push((name, sheet_id, visible, rel.rel_type.as_str(), stored, exact));
+    }
+
+    let mut sheets = Vec::with_capacity(resolved.len());
+    for (name, sheet_id, visible, rel_type, stored, exact) in resolved {
+        // Preserve all existing exact matches. Only recover aliases that
+        // do not expose the same worksheet through another registration.
+        let part = stored.filter(|stored| exact || (rel_type == REL_WORKSHEET && claims[stored] == 1));
         let ct = part.as_deref().and_then(|p| pkg.content_type(p));
-        let kind = match (rel.rel_type.as_str(), ct) {
+        let kind = match (rel_type, ct) {
             _ if part.is_none() => SheetKind::Other,
             (REL_WORKSHEET, Some(CT_WORKSHEET)) => SheetKind::Worksheet,
             (REL_CHARTSHEET, _) => SheetKind::Chartsheet,
