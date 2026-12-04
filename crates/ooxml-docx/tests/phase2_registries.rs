@@ -976,3 +976,20 @@ fn shared_and_orphan_bookmarks_keep_their_previous_scope() {
         unchanged_parts(&doc, &input, &[GLOSSARY_FOOTNOTES]);
     }
 }
+
+#[test]
+fn glossary_only_references_do_not_protect_a_main_bookmark() {
+    let input = glossary_bookmark_fixture("StoredBookmark", false, true);
+    let glossary = String::from_utf8(part(&input, GLOSSARY_FOOTNOTES)).unwrap();
+    for reference in [
+        r#"<w:fldSimple w:instr=" REF MainBookmark "><w:r><w:t>stored field</w:t></w:r></w:fldSimple>"#,
+        r#"<w:hyperlink w:anchor="MainBookmark"><w:r><w:t>stored link</w:t></w:r></w:hyperlink>"#,
+    ] {
+        let glossary = glossary.replace("</w:footnote>", &format!("<w:p>{reference}</w:p></w:footnote>"));
+        let input = with_part(&input, GLOSSARY_FOOTNOTES, glossary.as_bytes());
+        let mut doc = Document::from_bytes(input.clone()).unwrap();
+        doc.remove_bookmark("MainBookmark").unwrap();
+        assert_eq!(doc.add_bookmark("MainBookmark", whole(0)).unwrap(), 56);
+        unchanged_parts(&doc, &input, &[MAIN]);
+    }
+}
