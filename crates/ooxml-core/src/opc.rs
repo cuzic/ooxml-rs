@@ -303,9 +303,11 @@ pub fn relative_target(source: Option<&str>, part: &str) -> String {
     out.join("/")
 }
 
-/// Resolves a relative relationship target against its source part.
+/// Resolves a relationship target against its source part.
+/// Surrounding XML whitespace is ignored for the `xsd:anyURI` value.
+/// The query and fragment are omitted from the returned part name.
 pub fn resolve_target(source: Option<&str>, target: &str) -> String {
-    let target = target.split(['#', '?']).next().unwrap_or_default();
+    let target = xml_trim(target).split(['#', '?']).next().unwrap_or_default();
     let mut segs: Vec<&str> = Vec::new();
     if let Some(abs) = target.strip_prefix('/') {
         segs.extend(abs.split('/'));
@@ -349,6 +351,39 @@ mod tests {
         assert_eq!(types.content_type_of("p/%E5%9B%B3.xml"), Some("application/figure+xml"));
         assert_eq!(types.content_type_of("p/case.XML"), Some("application/case+xml"));
         assert_eq!(types.content_type_of("p/other.XML"), Some("application/xml"));
+    }
+
+    #[test]
+    fn resolves_internal_target_values_without_rewriting_the_raw_relationship() {
+        let bytes = br#"<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">
+            <Relationship Id="rId1" Type="urn:example:internal" Target="&#x9;../a.xml?key=value#part&#xD;"/>
+            <Relationship Id="rId2" Type="urn:example:external" TargetMode="External" Target="&#x9;https://example.invalid/a#part&#xA;"/>
+        </Relationships>"#;
+        let rels = Relationships::parse(Some("p/x/doc.xml"), bytes).unwrap();
+        let internal = rels.by_id("rId1").unwrap();
+        assert_eq!(internal.target, "\t../a.xml?key=value#part\r");
+        assert_eq!(rels.resolve(internal).as_deref(), Some("p/a.xml"));
+        let external = rels.by_id("rId2").unwrap();
+        assert_eq!(external.target, "\thttps://example.invalid/a#part\n");
+        assert_eq!(rels.resolve(external), None);
+        assert!(Relationships::parse(
+            None,
+            br#"<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="urn:example:internal"/></Relationships>"#,
+        ).is_err());
+
+        let source = Some("p/x/doc.xml");
+        for (target, expected) in [
+            (" \t/a.xml#part\n", "a.xml"),
+            ("\r../path%20name.xml?key=value ", "p/path%20name.xml"),
+            ("\u{a0}a.xml", "p/x/\u{a0}a.xml"),
+            ("a file.xml", "p/x/a file.xml"),
+            ("a.xml #part", "p/x/a.xml "),
+            ("", "p/x"),
+            ("\t \n", "p/x"),
+            ("\t#part\n", "p/x"),
+        ] {
+            assert_eq!(resolve_target(source, target), expected, "{target:?}");
+        }
     }
 
     #[test]
