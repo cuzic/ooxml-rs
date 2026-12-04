@@ -861,3 +861,29 @@ fn an_equal_formula_drops_without_validating_its_text() {
     // a changed one is validated as write_cells validates it
     refused_write(&input, &[(at("A1"), CellWrite::Formula("XLOOKUP(2,B1:B2,C1:C2)"))], "MissingFunctionPrefix");
 }
+
+// round 2 (M1): a string is compared with the text `read_range` returns
+// (`text_of`), not with the raw `t` text.
+#[test]
+fn an_unpreserved_outer_space_string_compares_as_read_range_reads_it() {
+    let input = sheet("<row r='1'><c r='A1' t='inlineStr'><is><t> a </t></is></c></row>");
+    let mut wb = open(&input);
+    assert_eq!(wb.write_changed_cells(S0, &[(at("A1"), CellWrite::String(" a "))]).unwrap(), 1);
+    let mut wb = open(&input);
+    let read = wb.read_range(S0, range("A1:A1"), &ReadOptions::default()).unwrap();
+    let writes = writes_of(&read, false);
+    assert_eq!(wb.write_changed_cells(S0, &writes).unwrap(), 0);
+    assert!(wb.to_bytes().unwrap() == baseline(&input));
+}
+
+#[test]
+fn an_escape_split_across_runs_compares_as_read_range_reads_it() {
+    let input = sheet("<row r='1'><c r='A1' t='inlineStr'><is><r><t>_x00</t></r><r><t>41_</t></r></is></c></row>");
+    let mut wb = open(&input);
+    assert_eq!(wb.write_changed_cells(S0, &[(at("A1"), CellWrite::String("A"))]).unwrap(), 1);
+    let mut wb = open(&input);
+    let read = wb.read_range(S0, range("A1:A1"), &ReadOptions::default()).unwrap();
+    let writes = writes_of(&read, false);
+    assert_eq!(wb.write_changed_cells(S0, &writes).unwrap(), 0);
+    assert!(wb.to_bytes().unwrap() == baseline(&input));
+}

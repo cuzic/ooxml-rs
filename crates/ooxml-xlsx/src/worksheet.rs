@@ -1191,8 +1191,20 @@ impl Worksheet<'_> {
                     let (stored, want) = (ooxml_core::value::parse_f64(stored), ooxml_core::value::parse_f64(v));
                     return Ok(style.is_none() && stored.is_some() && stored == want);
                 }
-                (CellOp::Shared(_) | CellOp::Text(_), CellWrite::String(s), State::Str { text, .. }) => {
-                    return Ok(style.is_none() && escape::decode(text) == *s);
+                (CellOp::Shared(_) | CellOp::Text(_), CellWrite::String(s), State::Str { inline, .. }) => {
+                    // the text `read_range` returns (same functions, same input)
+                    let Some(node) = node.as_ref() else { return Ok(false) };
+                    let read = if *inline {
+                        sml::CellView(ooxml_core::Lens::root(node)?)
+                            .inline_string()
+                            .map(|is| text_of(is.text(), is.run_iter().map(|r| r.text())))
+                    } else {
+                        node.elements()
+                            .find(|e| e.is(sml::CellValue::QNAME))
+                            .and_then(|v| ooxml_core::value::parse_u32(&v.text()))
+                            .and_then(|i| self.wb.shared_strings.as_deref()?.get(i as usize).cloned())
+                    };
+                    return Ok(style.is_none() && read.as_deref() == Some(s));
                 }
                 _ => {}
             }

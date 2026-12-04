@@ -1490,7 +1490,7 @@ the sheet through `worksheet_ref`; the `Worksheet` methods are crate-private.
   an ambiguous group or a member without a master never drops.
   `FormulaWithResult` never drops. `RemoveFormula` on a cell without a formula
   drops (the plan skips it as well). `Clear`/`ClearValue` on an empty or absent
-  cell drop.
+  cell drop. Numbers compare as f64 with `==` (`-0` and `0` drop each other; `NaN` never drops). A string compares with the text `read_range` returns (`text_of`: outer whitespace of a `t` without `xml:space="preserve"`, `_xHHHH_` decoded per `t`).
 - **Clearing set.** `plan_cell_writes` takes a slice of
   `ClearingFormulaGroup`. A shared group joins it when the writes **left after
   the drop** cover its master and every member, it has exactly one master with
