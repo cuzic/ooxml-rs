@@ -1267,7 +1267,7 @@ impl Document {
 
         let mut edits = BTreeMap::new();
         let mut affected = ChangedPaths::new();
-        for part in self.registry_parts_with_glossary(&[], false)? {
+        for part in self.annotation_story_parts()? {
             let original = self.pkg.xml_part(&part)?;
             let anchors = anchor_paths(original.root(), &ids).collect::<Vec<_>>();
             if anchors.is_empty() {

@@ -16,7 +16,7 @@ use crate::formula::precedents::fold;
 use crate::hyperlink::TableLinks;
 use crate::registry::styles::StyleRequest;
 use crate::workbook::{ApplyStepHook, REL_TABLE, TableHeader};
-use crate::{CellIndex, CellRange, CellValue, CellWrite, Error, Result, Workbook, Worksheet};
+use crate::{CellIndex, CellRange, CellRef, CellValue, CellWrite, Error, Result, Workbook, Worksheet};
 
 const SML: &str = crate::SML_NS;
 const R: &str = "http://schemas.openxmlformats.org/officeDocument/2006/relationships";
@@ -686,9 +686,33 @@ fn check_unique<T: AsRef<str>>(names: impl IntoIterator<Item = T>) -> Result<()>
     Ok(())
 }
 
+enum TableCellContent<'a> {
+    Header(&'a str),
+    Label(&'a str),
+    Formula(&'a str),
+}
+
+type TableCacheMask<'a> = dyn FnMut(CellIndex) -> Result<bool> + 'a;
+
+fn table_cell_has_content(cell: &CellRef<'_>) -> bool {
+    cell.raw().elements().any(|node| {
+        node.is(sml::CellFormula::QNAME)
+            || node.is(sml::CellValue::QNAME)
+            || node.is(sml::InlineString::QNAME)
+    })
+}
+
 impl Worksheet<'_> {
     /// Creates a table and returns its workbook-wide name.
-    pub fn add_table(&mut self, mut table: Table) -> Result<String> {
+    pub fn add_table(&mut self, table: Table) -> Result<String> {
+        self.add_table_with_cache_mask(table, None)
+    }
+
+    pub(crate) fn add_table_with_cache_mask(
+        &mut self,
+        mut table: Table,
+        mut cache_mask: Option<&mut TableCacheMask<'_>>,
+    ) -> Result<String> {
         self.wb.check_editable()?;
         self.check_table_range(&table)?;
         self.wb.load_table_names()?;
@@ -783,10 +807,9 @@ impl Worksheet<'_> {
                         row: range.first.row,
                         col: c,
                     },
-                    Some(&col.name),
-                    None,
+                    TableCellContent::Header(&col.name),
                     table.overwrite,
-                    true,
+                    &mut cache_mask,
                 )?;
             }
             if let Some(total) = &mut col.total {
@@ -805,13 +828,18 @@ impl Worksheet<'_> {
                     ColumnTotal::Label(label) => self.plan_table_cell(
                         &mut writes,
                         at,
-                        Some(label),
-                        None,
+                        TableCellContent::Label(label),
                         table.overwrite,
-                        false,
+                        &mut cache_mask,
                     )?,
                     ColumnTotal::Formula(formula) => {
-                        self.plan_table_cell(&mut writes, at, None, Some(formula), table.overwrite, false)?;
+                        self.plan_table_cell(
+                            &mut writes,
+                            at,
+                            TableCellContent::Formula(formula),
+                            table.overwrite,
+                            &mut cache_mask,
+                        )?;
                     }
                     ColumnTotal::Function(total) => {
                         let (_, code) = total.file_form();
@@ -820,10 +848,9 @@ impl Worksheet<'_> {
                         self.plan_table_cell(
                             &mut writes,
                             at,
-                            None,
-                            Some(&formula),
+                            TableCellContent::Formula(&formula),
                             table.overwrite,
-                            false,
+                            &mut cache_mask,
                         )?;
                     }
                 }
@@ -837,10 +864,9 @@ impl Worksheet<'_> {
                     self.plan_table_cell(
                         &mut writes,
                         CellIndex { row, col: c },
-                        None,
-                        Some(formula),
+                        TableCellContent::Formula(formula),
                         table.overwrite,
-                        false,
+                        &mut cache_mask,
                     )?;
                 }
             }
@@ -914,37 +940,54 @@ impl Worksheet<'_> {
         Ok(name)
     }
 
+    /// Raw occupancy, as tested when planning a table write.
+    pub(crate) fn table_cell_is_empty(&self, at: CellIndex) -> Result<bool> {
+        Ok(self.cell(at.row, at.col)?.is_none_or(|cell| !table_cell_has_content(&cell)))
+    }
+
     fn plan_table_cell(
         &mut self,
         writes: &mut Vec<Write>,
         at: CellIndex,
-        text: Option<&str>,
-        formula: Option<&str>,
+        content: TableCellContent<'_>,
         overwrite: bool,
-        header: bool,
+        cache_mask: &mut Option<&mut TableCacheMask<'_>>,
     ) -> Result<()> {
         if !overwrite && let Some(cell) = self.cell(at.row, at.col)? {
-            let value = cell.value()?;
-            if header
-                && cell.formula().is_none()
-                && matches!((&value, text), (CellValue::String(s), Some(t)) if s == t)
+            let occupied = table_cell_has_content(&cell);
+            // A table containing a result cell must contain the whole array.
+            // Its header would already have refused at the anchor. Only
+            // totals and calculated-column writes read a result-only cache.
+            let masked = if occupied
+                && !matches!(content, TableCellContent::Header(_))
+                && let Some(mask) = cache_mask.as_deref_mut()
+                && !cell.raw().elements().any(|node| node.is(sml::CellFormula::QNAME))
+                && self.wb.census.result_anchor(self.sheet, at).is_some()
             {
-                return Ok(());
-            }
-            if cell.raw().elements().any(|n| {
-                n.is(sml::CellFormula::QNAME)
-                    || n.is(sml::CellValue::QNAME)
-                    || n.is(sml::InlineString::QNAME)
-            }) {
-                return Err(range_error("cell not empty"));
+                mask(at)?
+            } else {
+                false
+            };
+            if !masked {
+                let value = cell.value()?;
+                if let TableCellContent::Header(text) = content
+                    && cell.formula().is_none()
+                    && matches!(value, CellValue::String(s) if s == text)
+                {
+                    return Ok(());
+                }
+                if occupied {
+                    return Err(range_error("cell not empty"));
+                }
             }
         }
-        let (op, extra) = match text {
-            Some(text) => self.wb.plan_string_write(text)?,
-            None => (
-                CellOp::Formula(formula.expect("formula supplied").into(), None),
-                Extra::default(),
-            ),
+        let (op, extra) = match content {
+            TableCellContent::Header(text) | TableCellContent::Label(text) => {
+                self.wb.plan_string_write(text)?
+            }
+            TableCellContent::Formula(formula) => {
+                (CellOp::Formula(formula.into(), None), Extra::default())
+            }
         };
         writes.push((self.sheet, at, op, extra));
         Ok(())

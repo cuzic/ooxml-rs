@@ -176,3 +176,44 @@ impl XName {
         })
     }
 }
+
+/// XML 1.0 (5th ed.) `NameStartChar` without `:` (Namespaces in XML
+/// `NCName`). Unicode "alphabetic" is not the same set: it admits `ª`, `µ`,
+/// `²`, `Ⓐ`, … which a strict parser rejects (review of PR #45, M1).
+fn is_name_start_char(c: char) -> bool {
+    matches!(c,
+        'A'..='Z' | '_' | 'a'..='z'
+        | '\u{C0}'..='\u{D6}' | '\u{D8}'..='\u{F6}' | '\u{F8}'..='\u{2FF}'
+        | '\u{370}'..='\u{37D}' | '\u{37F}'..='\u{1FFF}' | '\u{200C}'..='\u{200D}'
+        | '\u{2070}'..='\u{218F}' | '\u{2C00}'..='\u{2FEF}' | '\u{3001}'..='\u{D7FF}'
+        | '\u{F900}'..='\u{FDCF}' | '\u{FDF0}'..='\u{FFFD}' | '\u{10000}'..='\u{EFFFF}')
+}
+
+/// XML 1.0 (5th ed.) `NameChar` without `:`.
+fn is_name_char(c: char) -> bool {
+    is_name_start_char(c)
+        || matches!(c, '-' | '.' | '0'..='9' | '\u{B7}' | '\u{300}'..='\u{36F}' | '\u{203F}'..='\u{2040}')
+}
+
+/// Namespaces in XML 1.0 `NCName`, by the XML 1.0 5th-edition name
+/// productions. This checks lexical syntax only and does not normalize the
+/// input or enforce reserved namespace prefix rules.
+pub fn is_ncname(s: &str) -> bool {
+    let mut chars = s.chars();
+    chars.next().is_some_and(is_name_start_char) && chars.all(is_name_char)
+}
+
+#[cfg(test)]
+mod ncname_tests {
+    use super::is_ncname;
+
+    #[test]
+    fn follows_xml_1_0_name_productions_without_colons() {
+        for name in ["_value-1.0", "cafe\u{0301}", "col·lecció", "a\u{203F}b", "\u{10000}"] {
+            assert!(is_ncname(name), "{name:?}");
+        }
+        for name in ["", "1value", "-value", ".value", "\u{0301}a", "ª", "a²", "a:b", "\u{F0000}"] {
+            assert!(!is_ncname(name), "{name:?}");
+        }
+    }
+}

@@ -271,6 +271,37 @@ fn save_to_the_same_path_replaces_destination() {
 }
 
 #[test]
+fn save_rename_failure_leaves_destination_and_cleans_up() {
+    let dir = temp_dir("save-rename-failure");
+    let source = dir.join("source.xlsx");
+    let blocked = dir.join("blocked.xlsx");
+    let sentinel = blocked.join("keep.txt");
+    let original = std::fs::read(FIXTURE).unwrap();
+    std::fs::write(&source, &original).unwrap();
+    // The parent is writable, but a completed temporary file cannot be
+    // renamed over an existing, nonempty directory.
+    std::fs::create_dir(&blocked).unwrap();
+    std::fs::write(&sentinel, b"keep this").unwrap();
+
+    let mut pkg = Package::open(&source).unwrap();
+    let probe = QName::new("", "probe");
+    pkg.xml_part_mut(SHEET1).unwrap().lens_mut::<Worksheet>().unwrap().set_attr(probe, "2").unwrap();
+    assert_matches!(pkg.save(&blocked), Err(Error::Io(_)));
+    assert!(std::fs::read(&source).unwrap() == original);
+    assert!(blocked.is_dir());
+    assert_eq!(std::fs::read(&sentinel).unwrap(), b"keep this");
+    let mut names: Vec<_> = std::fs::read_dir(&dir).unwrap().map(|entry| entry.unwrap().file_name()).collect();
+    names.sort_unstable();
+    assert_eq!(names, ["blocked.xlsx", "source.xlsx"], "failed save left a temporary sibling");
+
+    let retried = dir.join("retried.xlsx");
+    pkg.save(&retried).unwrap();
+    let mut reopened = Package::open(&retried).unwrap();
+    assert_eq!(reopened.xml_part(SHEET1).unwrap().root().attr(probe), Some("2"));
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+#[test]
 fn opc_registries() {
     let pkg = Package::open(FIXTURE).unwrap();
     assert_eq!(pkg.main_document_part().as_deref(), Some("xl/workbook.xml"));
@@ -1228,4 +1259,128 @@ fn main_document_part_resolves_an_equivalent_stored_entry() {
         assert_eq!(pkg.read_part("_rels/.rels").unwrap(), rels.as_bytes());
         assert!(pkg.to_bytes().unwrap() == baseline, "{target}{extra}: saved bytes changed");
     }
+}
+
+fn check_save_to_long_basename(dir: &std::path::Path, existing: &std::path::Path, fresh: &std::path::Path) {
+    let original = std::fs::read(FIXTURE).unwrap();
+    let mut pkg = Package::open(existing).unwrap();
+    let probe = QName::new("", "probe");
+    pkg.xml_part_mut(SHEET1).unwrap().lens_mut::<Worksheet>().unwrap().set_attr(probe, "2").unwrap();
+    let expected = pkg.to_bytes().unwrap();
+
+    for path in [existing, fresh] {
+        pkg.save(path).unwrap();
+        let saved = std::fs::read(path).unwrap();
+        assert!(saved == expected);
+        let unaffected = |zip: &[u8]| entries(zip).into_iter().filter(|(name, ..)| name != SHEET1).collect::<Vec<_>>();
+        assert_eq!(unaffected(&saved), unaffected(&original));
+        let mut reopened = Package::open(path).unwrap();
+        assert_eq!(reopened.xml_part(SHEET1).unwrap().root().attr(probe), Some("2"));
+    }
+
+    let names = std::fs::read_dir(dir).unwrap().map(|entry| entry.unwrap().file_name()).collect::<std::collections::BTreeSet<_>>();
+    assert_eq!(names, [existing, fresh].map(|path| path.file_name().unwrap().to_owned()).into_iter().collect());
+}
+
+#[test]
+fn save_uses_a_short_temporary_component_with_a_long_destination() {
+    let dir = temp_dir("save-long-name");
+    let mut selected = None;
+    for len in (128..=255).rev() {
+        let existing = dir.join(format!("{}.xlsx", "a".repeat(len - 5)));
+        match std::fs::copy(FIXTURE, &existing) {
+            Ok(_) => {
+                let fresh = dir.join(format!("{}.xlsx", "b".repeat(len - 5)));
+                selected = Some((existing, fresh));
+                break;
+            }
+            Err(err) if err.kind() == std::io::ErrorKind::InvalidFilename => continue,
+            Err(err) => panic!("could not probe an otherwise valid destination name: {err}"),
+        }
+    }
+    if let Some((existing, fresh)) = selected {
+        check_save_to_long_basename(&dir, &existing, &fresh);
+
+        // The same long name already succeeded as a file and is reused as
+        // a nonempty directory to exercise cleanup after the rename fails.
+        std::fs::remove_file(&fresh).unwrap();
+        std::fs::create_dir(&fresh).unwrap();
+        let sentinel = fresh.join("keep.txt");
+        std::fs::write(&sentinel, b"keep this").unwrap();
+        let pkg = Package::open(&existing).unwrap();
+        assert_matches!(pkg.save(&fresh), Err(Error::Io(_)));
+        assert_eq!(std::fs::read(&sentinel).unwrap(), b"keep this");
+        assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 2);
+    }
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+#[cfg(unix)]
+#[test]
+fn save_accepts_a_long_non_utf8_destination_name() {
+    use std::ffi::OsString;
+    use std::os::unix::ffi::OsStringExt as _;
+
+    let dir = temp_dir("save-non-utf8-name");
+    // Some Unix filesystems only accept UTF-8 names. Test actual support in
+    // this directory before trying the long name.
+    let short = dir.join(OsString::from_vec(vec![0xff]));
+    if std::fs::write(&short, []).is_err() {
+        std::fs::remove_dir_all(dir).unwrap();
+        return;
+    }
+    std::fs::remove_file(short).unwrap();
+
+    let destination = |byte| {
+        let mut name = vec![0xff; 244];
+        name.push(byte);
+        name.extend_from_slice(b".xlsx");
+        dir.join(OsString::from_vec(name))
+    };
+    let existing = destination(b'a');
+    let fresh = destination(b'b');
+    match std::fs::copy(FIXTURE, &existing) {
+        Ok(_) => check_save_to_long_basename(&dir, &existing, &fresh),
+        Err(err) if err.kind() == std::io::ErrorKind::InvalidFilename => (),
+        Err(err) => panic!("could not probe an otherwise valid non-UTF-8 destination name: {err}"),
+    }
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn concurrent_saves_leave_complete_packages_without_temporary_siblings() {
+    let dir = temp_dir("save-concurrent");
+    let probe = QName::new("", "probe");
+    let shared = dir.join("shared.xlsx");
+    let barrier = std::sync::Barrier::new(8);
+    let input = std::fs::read(FIXTURE).unwrap();
+
+    std::thread::scope(|scope| {
+        for i in 0..8 {
+            let distinct = dir.join(format!("distinct-{i}.xlsx"));
+            let shared = &shared;
+            let barrier = &barrier;
+            let input = &input;
+            scope.spawn(move || {
+                let mut pkg = Package::from_bytes(input.clone()).unwrap();
+                let value = format!("{i}");
+                pkg.xml_part_mut(SHEET1).unwrap().lens_mut::<Worksheet>().unwrap().set_attr(probe, &value).unwrap();
+                barrier.wait();
+                pkg.save(distinct).unwrap();
+                if i < 4 {
+                    pkg.save(shared).unwrap();
+                }
+            });
+        }
+    });
+    for i in 0..8 {
+        let path = dir.join(format!("distinct-{i}.xlsx"));
+        let mut saved = Package::open(path).unwrap();
+        let expected = format!("{i}");
+        assert_eq!(saved.xml_part(SHEET1).unwrap().root().attr(probe), Some(expected.as_str()));
+    }
+    let mut saved = Package::open(&shared).unwrap();
+    assert_matches!(saved.xml_part(SHEET1).unwrap().root().attr(probe), Some("0" | "1" | "2" | "3"));
+    assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 9);
+    std::fs::remove_dir_all(dir).unwrap();
 }

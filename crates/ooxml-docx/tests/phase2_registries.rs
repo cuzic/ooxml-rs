@@ -890,3 +890,171 @@ fn numbering_restart_round_trips_through_docx_rs() {
     ];
     assert_eq!(numbering, expected.iter().map(Some).collect::<Vec<_>>());
 }
+
+const GLOSSARY_FOOTNOTES: &str = "word/glossary/footnotes.xml";
+const GLOSSARY_RELS: &str = "word/glossary/_rels/document.xml.rels";
+
+fn glossary_bookmark_fixture(glossary_name: &str, main_owns: bool, glossary_owns: bool) -> Vec<u8> {
+    use std::io::{Cursor, Write};
+    use zip::{ZipArchive, ZipWriter, write::SimpleFileOptions};
+
+    const FOOTNOTE_REL: &str = r#"<Relationship Id="rIdX1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/footnotes" Target="glossary/footnotes.xml"/>"#;
+    const DOCUMENT_RELS: &str = "word/_rels/document.xml.rels";
+    const TYPES: &str = "[Content_Types].xml";
+    let note_ref = r#"<w:r><w:footnoteReference w:id="1"/></w:r>"#;
+    let main_note = if main_owns { note_ref } else { "" };
+    let glossary_note = if glossary_owns { note_ref } else { "" };
+    let main = document_xml(&format!(
+        r#"<w:p><w:bookmarkStart w:id="7" w:name="MainBookmark"/><w:r><w:t>Main</w:t></w:r><w:bookmarkEnd w:id="7"/>{main_note}</w:p>"#
+    ));
+    let glossary = story_xml("glossaryDocument", &format!(
+        r#"<w:docParts><w:docPart><w:docPartPr><w:name w:val="Stored"/></w:docPartPr><w:docPartBody><w:p><w:r><w:t>Stored</w:t></w:r>{glossary_note}</w:p></w:docPartBody></w:docPart></w:docParts>"#
+    ));
+    let footnotes = story_xml("footnotes", &format!(
+        r#"<w:footnote w:id="1"><w:p><w:r><w:footnoteRef/></w:r><w:bookmarkStart w:id="7" w:name="{glossary_name}"/><w:r><w:t>Glossary footnote</w:t></w:r><w:bookmarkEnd w:id="7"/><w:bookmarkStart w:id="55" w:name="AllocationFence"/><w:bookmarkEnd w:id="55"/></w:p></w:footnote>"#
+    ));
+    let input = package(&main, &[
+        ("glossaryDocument", "glossary/document.xml", &glossary),
+        ("footnotes", "glossary/footnotes.xml", &footnotes),
+    ]);
+    let overrides = String::from_utf8(part(&input, TYPES)).unwrap().replace(
+        "</Types>",
+        concat!(
+            r#"<Override PartName="/word/glossary/document.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.document.glossary+xml"/>"#,
+            r#"<Override PartName="/word/glossary/footnotes.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.footnotes+xml"/>"#,
+            "</Types>",
+        ),
+    );
+    let input = with_part(&input, TYPES, overrides.as_bytes());
+    let input = if main_owns {
+        input
+    } else {
+        let rels = String::from_utf8(part(&input, DOCUMENT_RELS)).unwrap().replace(FOOTNOTE_REL, "");
+        with_part(&input, DOCUMENT_RELS, rels.as_bytes())
+    };
+
+    let mut archive = ZipArchive::new(Cursor::new(input)).unwrap();
+    let mut zip = ZipWriter::new(Cursor::new(Vec::new()));
+    for i in 0..archive.len() {
+        zip.raw_copy_file(archive.by_index_raw(i).unwrap()).unwrap();
+    }
+    if glossary_owns {
+        zip.start_file(GLOSSARY_RELS, SimpleFileOptions::default()).unwrap();
+        zip.write_all(br#"<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId2" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/footnotes" Target="footnotes.xml"/></Relationships>"#).unwrap();
+    }
+    zip.finish().unwrap().into_inner()
+}
+
+#[test]
+fn glossary_only_bookmarks_are_outside_main_bookmark_scope() {
+    let input = glossary_bookmark_fixture("StoredBookmark", false, true);
+    let mut doc = Document::from_bytes(input.clone()).unwrap();
+    assert_matches!(
+        refusals(&mut doc, |doc| doc.remove_bookmark("StoredBookmark")),
+        Error::UnknownBookmark { .. }
+    );
+
+    let input = glossary_bookmark_fixture("MainBookmark", false, true);
+    let mut doc = Document::from_bytes(input.clone()).unwrap();
+    doc.remove_bookmark("MainBookmark").unwrap();
+    assert!(!xml(&doc, MAIN).contains("MainBookmark"));
+    assert_eq!(doc.add_bookmark("MainBookmark", whole(0)).unwrap(), 56);
+    unchanged_parts(&doc, &input, &[MAIN]);
+    let reopened = Document::from_bytes(doc.to_bytes().unwrap()).unwrap();
+    assert_eq!(reopened.paragraph(0).unwrap().text(), "Main");
+}
+
+#[test]
+fn shared_and_orphan_bookmarks_keep_their_previous_scope() {
+    for (main_owns, glossary_owns) in [(true, true), (false, false)] {
+        let input = glossary_bookmark_fixture("StoredBookmark", main_owns, glossary_owns);
+        let mut doc = Document::from_bytes(input.clone()).unwrap();
+        doc.remove_bookmark("StoredBookmark").unwrap();
+        let footnotes = xml(&doc, GLOSSARY_FOOTNOTES);
+        assert!(!footnotes.contains("StoredBookmark"));
+        assert!(footnotes.contains("AllocationFence"));
+        unchanged_parts(&doc, &input, &[GLOSSARY_FOOTNOTES]);
+    }
+}
+
+#[test]
+fn glossary_only_references_do_not_protect_a_main_bookmark() {
+    let input = glossary_bookmark_fixture("StoredBookmark", false, true);
+    let glossary = String::from_utf8(part(&input, GLOSSARY_FOOTNOTES)).unwrap();
+    for reference in [
+        r#"<w:fldSimple w:instr=" REF MainBookmark "><w:r><w:t>stored field</w:t></w:r></w:fldSimple>"#,
+        r#"<w:hyperlink w:anchor="MainBookmark"><w:r><w:t>stored link</w:t></w:r></w:hyperlink>"#,
+    ] {
+        let glossary = glossary.replace("</w:footnote>", &format!("<w:p>{reference}</w:p></w:footnote>"));
+        let input = with_part(&input, GLOSSARY_FOOTNOTES, glossary.as_bytes());
+        let mut doc = Document::from_bytes(input.clone()).unwrap();
+        doc.remove_bookmark("MainBookmark").unwrap();
+        assert_eq!(doc.add_bookmark("MainBookmark", whole(0)).unwrap(), 56);
+        unchanged_parts(&doc, &input, &[MAIN]);
+    }
+}
+
+#[test]
+fn numbering_reads_and_edits_an_opc_equivalent_target() {
+    let rels_name = "word/_rels/document.xml.rels";
+    let numbering_name = "word/numbering.xml";
+    let mut doc = open("<w:p/><w:p/>", &[]);
+    let id = doc.create_list(ListTemplate::Decimal).unwrap();
+    doc.apply_list(p(0), id, 2).unwrap();
+    let initial = doc.to_bytes().unwrap();
+    let expected = doc.paragraph(0).unwrap().effective().unwrap();
+    let indent = expected.properties.attribute("ind", "left").unwrap();
+    assert_eq!(indent.value, "2160");
+    assert_eq!(indent.provenance, ooxml_docx::Provenance::Numbering);
+    let rels = String::from_utf8(part(&initial, rels_name)).unwrap();
+    for spelling in ["Numbering.xml", "%4Eumbering.xml"] {
+        let altered = rels.replace("numbering.xml", spelling);
+        assert_ne!(altered, rels);
+        let input = with_part(&initial, rels_name, altered.as_bytes());
+        let mut doc = Document::from_bytes(input.clone()).unwrap();
+        assert_eq!(doc.paragraph(0).unwrap().effective().unwrap(), expected);
+        assert_eq!(doc.to_bytes().unwrap(), input);
+        doc.apply_list(p(1), id, 2).unwrap();
+        assert_eq!(doc.paragraph(1).unwrap().effective().unwrap(), expected);
+        let restarted = doc.restart_list(p(1), 7).unwrap();
+        assert_eq!(restarted, id + 1);
+        assert_eq!(doc.create_list(ListTemplate::Bullet).unwrap(), restarted + 1);
+        let saved = doc.to_bytes().unwrap();
+        let unchanged = |bytes: &[u8]| {
+            entries(bytes)
+                .into_iter()
+                .filter(|(name, ..)| name != MAIN && name != numbering_name)
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(unchanged(&saved), unchanged(&input));
+        let numbering = String::from_utf8(part(&saved, numbering_name)).unwrap();
+        assert!(numbering.contains(r#"<w:startOverride w:val="7"/>"#), "{numbering}");
+        let reloaded = Document::from_bytes(saved).unwrap();
+        assert_eq!(reloaded.paragraph(0).unwrap().effective().unwrap(), expected);
+        assert_eq!(reloaded.paragraph(1).unwrap().effective().unwrap(), expected);
+    }
+}
+
+#[test]
+fn external_or_dangling_numbering_targets_still_refuse() {
+    let rels_name = "word/_rels/document.xml.rels";
+    let mut doc = open("<w:p/>", &[]);
+    let id = doc.create_list(ListTemplate::Decimal).unwrap();
+    doc.apply_list(p(0), id, 2).unwrap();
+    let initial = doc.to_bytes().unwrap();
+    let rels = String::from_utf8(part(&initial, rels_name)).unwrap();
+    for replacement in [
+        r#"Target="missing.xml""#,
+        r#"Target="https://example.invalid/numbering.xml" TargetMode="External""#,
+    ] {
+        let altered = rels.replace(r#"Target="numbering.xml""#, replacement);
+        assert_ne!(altered, rels);
+        let input = with_part(&initial, rels_name, altered.as_bytes());
+        let mut doc = Document::from_bytes(input.clone()).unwrap();
+        assert!(doc.paragraph(0).unwrap().effective().unwrap().properties.attribute("ind", "left").is_none());
+        assert_matches!(doc.apply_list(p(0), id, 2), Err(Error::InvalidNumbering));
+        assert_matches!(doc.restart_list(p(0), 7), Err(Error::InvalidNumbering));
+        assert_matches!(doc.create_list(ListTemplate::Decimal), Err(Error::InvalidNumbering));
+        assert_eq!(doc.to_bytes().unwrap(), input);
+    }
+}

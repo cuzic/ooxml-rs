@@ -660,3 +660,198 @@ fn equivalent_footnotes_relationship_does_not_expose_a_story() {
     assert!(escaped.stories().all(|story| story.id().kind() != StoryKind::Footnotes));
     assert_eq!(escaped.to_bytes().unwrap(), input);
 }
+
+#[test]
+fn even_header_and_footer_display_uses_opc_equivalent_settings() {
+    let settings = story_xml("settings", "<w:evenAndOddHeaders/>");
+    let input = even_page_fixture(&[("settings", "settings.xml", &settings)]);
+    assert_even_page_display(&input, true);
+    for target in [r#"Target="Settings.xml""#, r#"Target="%53ettings.xml""#] {
+        let alias = replace_settings_target(&input, r#"Target="settings.xml""#, target);
+        assert_even_page_display(&alias, true);
+        let mut doc = Document::from_bytes(alias.clone()).unwrap();
+        doc.enable_update_fields_on_open().unwrap();
+        let edited = doc.to_bytes().unwrap();
+        assert!(doc.update_fields_opted_in());
+        let settings_name = "word/settings.xml";
+        let unchanged = |bytes: &[u8]| {
+            entries(bytes)
+                .into_iter()
+                .filter(|(name, ..)| name != settings_name)
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(unchanged(&edited), unchanged(&alias));
+        assert!(
+            String::from_utf8(part(&edited, settings_name))
+                .unwrap()
+                .contains("w:updateFields")
+        );
+    }
+    for target in [
+        r#"Target="missing.xml""#,
+        r#"Target="https://example.invalid/settings.xml" TargetMode="External""#,
+    ] {
+        let input = replace_settings_target(&input, r#"Target="settings.xml""#, target);
+        assert_even_page_display(&input, false);
+        let mut doc = Document::from_bytes(input.clone()).unwrap();
+        assert_matches!(
+            doc.enable_update_fields_on_open(),
+            Err(Error::NoSettingsPart)
+        );
+        assert_eq!(doc.to_bytes().unwrap(), input);
+    }
+    let off = story_xml("settings", r#"<w:evenAndOddHeaders w:val="0"/>"#);
+    let input = even_page_fixture(&[("settings", "settings.xml", &off)]);
+    let input = replace_settings_target(
+        &input,
+        r#"Target="settings.xml""#,
+        r#"Target="Settings.xml""#,
+    );
+    assert_even_page_display(&input, false);
+}
+
+#[test]
+fn equivalent_settings_preserve_ambiguity_and_validation() {
+    let off = story_xml("settings", r#"<w:evenAndOddHeaders w:val="0"/>"#);
+    let on = story_xml("settings", "<w:evenAndOddHeaders/>");
+    let input = even_page_fixture(&[
+        ("settings", "settings.xml", &off),
+        ("settings", "otherSettings.xml", &on),
+    ]);
+    let input = replace_settings_target(
+        &input,
+        r#"Target="otherSettings.xml""#,
+        r#"Target="OtherSettings.xml""#,
+    );
+    assert_even_page_display(&input, true);
+    let mut doc = Document::from_bytes(input.clone()).unwrap();
+    assert_matches!(
+        doc.enable_update_fields_on_open(),
+        Err(Error::AmbiguousSettings)
+    );
+    assert_eq!(doc.to_bytes().unwrap(), input);
+
+    let input = even_page_fixture(&[("settings", "settings.xml", &on)]);
+    let duplicate = replace_settings_target(
+        &input,
+        "</Relationships>",
+        concat!(
+            r#"<Relationship Id="duplicateSettings" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/settings""#,
+            r#" Target="Settings.xml"/></Relationships>"#,
+        ),
+    );
+    assert_even_page_display(&duplicate, true);
+    let mut doc = Document::from_bytes(duplicate.clone()).unwrap();
+    assert_matches!(
+        doc.enable_update_fields_on_open(),
+        Err(Error::AmbiguousSettings)
+    );
+    assert_eq!(doc.to_bytes().unwrap(), duplicate);
+
+    let wrong_root = story_xml("p", "");
+    let malformed = format!(r#"<w:settings xmlns:w="{W_NS}"><w:evenAndOddHeaders></w:settings>"#);
+    let strict_root = r#"<w:settings xmlns:w="http://purl.oclc.org/ooxml/wordprocessingml/main"/>"#;
+    for settings in [wrong_root.as_str(), malformed.as_str(), strict_root] {
+        let canonical = even_page_fixture(&[("settings", "settings.xml", settings)]);
+        let aliased = replace_settings_target(
+            &canonical,
+            r#"Target="settings.xml""#,
+            r#"Target="Settings.xml""#,
+        );
+        let error = |bytes| match Document::from_bytes(bytes) {
+            Ok(_) => panic!("invalid settings were accepted"),
+            Err(error) => error.to_string(),
+        };
+        assert_eq!(error(aliased), error(canonical));
+    }
+}
+
+fn even_page_fixture(settings: &[(&str, &str, &str)]) -> Vec<u8> {
+    let main = document_xml(concat!(
+        r#"<w:p><w:pPr><w:sectPr><w:headerReference w:type="even" r:id="rIdX0"/>"#,
+        r#"<w:footerReference w:type="even" r:id="rIdX1"/></w:sectPr></w:pPr></w:p>"#,
+        r#"<w:p/><w:sectPr/>"#,
+    ));
+    let header = story_xml("hdr", "<w:p><w:r><w:t>Even header</w:t></w:r></w:p>");
+    let footer = story_xml("ftr", "<w:p><w:r><w:t>Even footer</w:t></w:r></w:p>");
+    let mut parts = vec![
+        ("header", "header1.xml", header.as_str()),
+        ("footer", "footer1.xml", footer.as_str()),
+    ];
+    parts.extend_from_slice(settings);
+    package(&main, &parts)
+}
+
+fn replace_settings_target(input: &[u8], before: &str, after: &str) -> Vec<u8> {
+    let name = "word/_rels/document.xml.rels";
+    let original = String::from_utf8(part(input, name)).unwrap();
+    let changed = original.replace(before, after);
+    assert_ne!(changed, original);
+    with_part(input, name, changed.as_bytes())
+}
+
+fn assert_even_page_display(input: &[u8], expected: bool) {
+    let doc = Document::from_bytes(input.to_vec()).unwrap();
+    let stories = doc.stories().skip(1).collect::<Vec<_>>();
+    assert_eq!(stories.len(), 2);
+    for story in stories {
+        let sections = story
+            .sections()
+            .iter()
+            .map(|s| (s.section, s.kind, s.displayed))
+            .collect::<Vec<_>>();
+        assert_eq!(
+            sections,
+            [
+                (0, HeaderFooterType::Even, expected),
+                (1, HeaderFooterType::Even, expected)
+            ]
+        );
+    }
+    assert_eq!(doc.to_bytes().unwrap(), input);
+}
+
+#[test]
+fn equivalent_settings_are_used_for_the_existing_revision_gate() {
+    let settings = story_xml("settings", "<w:trackRevisions/>");
+    let input = even_page_fixture(&[("settings", "settings.xml", &settings)]);
+    let input = replace_settings_target(
+        &input,
+        r#"Target="settings.xml""#,
+        r#"Target="Settings.xml""#,
+    );
+    let mut doc = Document::from_bytes(input.clone()).unwrap();
+    assert_matches!(doc.append_paragraph("new"), Err(Error::TrackRevisionsOn));
+    assert_eq!(doc.to_bytes().unwrap(), input);
+}
+
+#[test]
+fn equivalent_settings_are_updated_in_place_when_creating_notes() {
+    let settings = story_xml("settings", "<w:evenAndOddHeaders/>");
+    let input = even_page_fixture(&[("settings", "settings.xml", &settings)]);
+    let input = replace_settings_target(
+        &input,
+        r#"Target="settings.xml""#,
+        r#"Target="Settings.xml""#,
+    );
+    let mut doc = Document::from_bytes(input).unwrap();
+    doc.add_footnote(RunPosition::EndOf(ParaRef::new(StoryIndex::MAIN, 1)), vec!["Note".into()])
+        .unwrap();
+    let saved = doc.to_bytes().unwrap();
+    let settings = String::from_utf8(part(&saved, "word/settings.xml")).unwrap();
+    assert!(settings.contains("<w:footnotePr>"));
+    assert!(settings.contains("<w:endnotePr>"));
+
+    let package = doc.package();
+    let settings_parts: Vec<_> = package
+        .part_names()
+        .filter(|name| name.starts_with("word/settings"))
+        .collect();
+    assert_eq!(settings_parts, ["word/settings.xml"]);
+    let relationships = package.relationships("word/document.xml").unwrap();
+    let targets: Vec<_> = relationships
+        .by_type("http://schemas.openxmlformats.org/officeDocument/2006/relationships/settings")
+        .map(|relation| relation.target.as_str())
+        .collect();
+    assert_eq!(targets, ["Settings.xml"]);
+}

@@ -852,7 +852,7 @@ const MARK_ONLY: [QName; 8] = [
     QName::new(NS_W, "rPrChange"),
 ];
 
-fn mark_run_properties(paragraph: &Lens<'_, P>) -> Result<Option<Detached<RunProperties>>> {
+pub(crate) fn mark_run_properties(paragraph: &Lens<'_, P>) -> Result<Option<Detached<RunProperties>>> {
     let duplicate = |name: &str| Error::DuplicateProperty { name: name.into() };
     if paragraph.children::<ParagraphProperties>().count() > 1 {
         return Err(duplicate("w:pPr"));
