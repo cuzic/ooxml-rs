@@ -504,6 +504,78 @@ fn remove_x14_validation_preserves_unknown_siblings() {
 
 // ---- hyperlinks (§4) ----
 
+const FIRST_INTERNAL_LINK: &str = r#"<hyperlink ref="A1" location="B1"/>"#;
+const OTHER_INTERNAL_LINK: &str = r#"<hyperlink ref="Z9" location="A2"/>"#;
+const ALTERNATE_INTERNAL_LINK: &str = concat!(
+    r#"<mc:AlternateContent xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006" xmlns:x="http://schemas.openxmlformats.org/spreadsheetml/2006/main">"#,
+    r#"<mc:Choice Requires="x"><hyperlink ref="B2" location="C2"/></mc:Choice>"#,
+    r#"<mc:Fallback><hyperlink ref="B2" location="D2"/></mc:Fallback></mc:AlternateContent>"#,
+);
+
+fn assert_unresolved_hyperlink_removal<T: std::fmt::Debug>(result: ooxml_xlsx::Result<T>) {
+    assert_matches!(
+        result,
+        Err(Error::Core(ooxml_core::Error::UnresolvedSibling(parent)))
+            if parent == ooxml_core::QName::new(SML, "hyperlinks")
+    );
+}
+
+#[test]
+fn last_hyperlink_removal_refuses_to_discard_unrelated_container_xml() {
+    use ooxml_xlsx::{CellIndex, CellRange};
+    for remainder in [
+        "<?keep hyperlink-metadata?>",
+        "<!-- retain -->",
+        "<![CDATA[ ]]>",
+        "unmodeled text",
+        r#"<v:unknown xmlns:v="urn:vendor"/>"#,
+        ALTERNATE_INTERNAL_LINK,
+    ] {
+        let container = format!("<hyperlinks>{FIRST_INTERNAL_LINK}{remainder}</hyperlinks>");
+        let input = sheet_with("", &container, "");
+        let (mut wb, result) = try_on(&input, |ws| ws.remove_hyperlink("A1"));
+        assert_unresolved_hyperlink_removal(result);
+        let range = CellRange::parse("A1").unwrap();
+        let (_, result) = try_on(&input, |ws| ws.remove_cell_hyperlinks(range));
+        assert_unresolved_hyperlink_removal(result);
+        let selected = [CellIndex::parse("A1").unwrap()].into_iter().collect();
+        let (_, result) = try_on(&input, |ws| ws.remove_cell_hyperlinks_at(&selected));
+        assert_unresolved_hyperlink_removal(result);
+        wb.worksheet().unwrap().cell_mut(2, 2).unwrap().set_number(1.0).unwrap();
+    }
+
+    let input = sheet_with("", &format!(r#"<hyperlinks xml:space="preserve">{FIRST_INTERNAL_LINK}</hyperlinks>"#), "");
+    let (_, result) = try_on(&input, |ws| ws.remove_hyperlink("A1"));
+    assert_unresolved_hyperlink_removal(result);
+}
+
+#[test]
+fn hyperlink_removal_keeps_unrelated_markup_and_removes_a_truly_empty_container() {
+    let markup = "<?keep hyperlink-metadata?>";
+    let empty_branches = r#"<mc:AlternateContent xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006" xmlns:x="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><mc:Choice Requires="x"/><mc:Fallback/></mc:AlternateContent>"#;
+    for unrelated in [markup, empty_branches] {
+        let two = format!("<hyperlinks>{FIRST_INTERNAL_LINK}{unrelated}{OTHER_INTERNAL_LINK}</hyperlinks>");
+        let input = sheet_with("", &two, "");
+        let (wb, result) = try_on(&input, |ws| ws.remove_hyperlink("A1"));
+        result.unwrap();
+        assert_eq!(out_xml(&wb), sheet_xml(&input).replacen(FIRST_INTERNAL_LINK, "", 1));
+    }
+
+    let empty_after = format!("<hyperlinks xmlns:u=\"urn:unused\">\n{FIRST_INTERNAL_LINK}\n</hyperlinks>");
+    let input = sheet_with("", &empty_after, "");
+    let (wb, result) = try_on(&input, |ws| ws.remove_hyperlink("A1"));
+    result.unwrap();
+    assert_eq!(out_xml(&wb), sheet_xml(&input).replacen(&empty_after, "", 1));
+}
+
+#[test]
+fn non_last_hyperlink_removal_refuses_an_unresolved_alternate_link() {
+    let container = format!("<hyperlinks>{FIRST_INTERNAL_LINK}{OTHER_INTERNAL_LINK}{ALTERNATE_INTERNAL_LINK}</hyperlinks>");
+    let input = sheet_with("", &container, "");
+    let (_, result) = try_on(&input, |ws| ws.remove_hyperlink("A1"));
+    assert_unresolved_hyperlink_removal(result);
+}
+
 #[test]
 fn removes_only_single_cell_hyperlinks_in_the_requested_range() {
     use ooxml_xlsx::{CellRange, Link, LinkOptions};
