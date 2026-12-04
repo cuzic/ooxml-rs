@@ -887,3 +887,34 @@ fn an_escape_split_across_runs_compares_as_read_range_reads_it() {
     assert_eq!(wb.write_changed_cells(S0, &writes).unwrap(), 0);
     assert!(wb.to_bytes().unwrap() == baseline(&input));
 }
+
+// round 3 (M1): a `t="str"` formula cache compares as `read_range` reads it
+// (`escape::decode`), not as `encode` spells the write.
+#[test]
+fn a_str_formula_cache_with_escapes_round_trips_for_free_and_a_different_string_applies() {
+    for (cache, read) in [("a_x000D_", "a\r"), ("a_x000d_", "a\r"), ("_x0041_", "A"), ("x_x000A_y", "x\ny")] {
+        let input = sheet(&format!("<row r='1'><c r='A1' t='str'><f>\"q\"</f><v>{cache}</v></c></row>"));
+        let mut wb = open(&input);
+        let r = wb.read_range(S0, range("A1:A1"), &ReadOptions::default()).unwrap();
+        let writes = writes_of(&r, false);
+        assert!(matches!(&writes[..], [(_, CellWrite::String(s))] if *s == read), "{cache}");
+        assert_eq!(wb.write_changed_cells(S0, &writes).unwrap(), 0, "{cache}");
+        assert!(wb.to_bytes().unwrap() == baseline(&input), "{cache}: byte-identical");
+        let mut wb = open(&input);
+        assert_eq!(wb.write_changed_cells(S0, &[(at("A1"), CellWrite::String("other"))]).unwrap(), 1, "{cache}");
+    }
+}
+
+// round 3 (m1): the shared-string arm compares with the resolved item.
+#[test]
+fn shared_items_with_unpreserved_space_or_split_escapes_compare_as_read_range_reads_them() {
+    let input = with_sst(&["<si><t> a </t></si>", "<si><r><t>_x00</t></r><r><t>41_</t></r></si>"], &[0, 1]);
+    assert_round_trip_is_free(&input, "A1:B1", FormulaRead::Omit, false);
+    let mut wb = open(&input);
+    let writes = [(at("A1"), CellWrite::String(" a ")), (at("B1"), CellWrite::String("A"))];
+    assert_eq!(wb.write_changed_cells(S0, &writes).unwrap(), 2);
+    let mut wb = open(&input);
+    let writes = [(at("A1"), CellWrite::String("a")), (at("B1"), CellWrite::String("_x0041_"))];
+    assert_eq!(wb.write_changed_cells(S0, &writes).unwrap(), 0);
+    assert!(wb.to_bytes().unwrap() == baseline(&input));
+}

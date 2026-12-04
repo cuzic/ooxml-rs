@@ -1191,20 +1191,10 @@ impl Worksheet<'_> {
                     let (stored, want) = (ooxml_core::value::parse_f64(stored), ooxml_core::value::parse_f64(v));
                     return Ok(style.is_none() && stored.is_some() && stored == want);
                 }
-                (CellOp::Shared(_) | CellOp::Text(_), CellWrite::String(s), State::Str { inline, .. }) => {
+                (CellOp::Shared(_) | CellOp::Text(_), CellWrite::String(s), State::Str { .. }) => {
                     // the text `read_range` returns (same functions, same input)
                     let Some(node) = node.as_ref() else { return Ok(false) };
-                    let read = if *inline {
-                        sml::CellView(ooxml_core::Lens::root(node)?)
-                            .inline_string()
-                            .map(|is| text_of(is.text(), is.run_iter().map(|r| r.text())))
-                    } else {
-                        node.elements()
-                            .find(|e| e.is(sml::CellValue::QNAME))
-                            .and_then(|v| ooxml_core::value::parse_u32(&v.text()))
-                            .and_then(|i| self.wb.shared_strings.as_deref()?.get(i as usize).cloned())
-                    };
-                    return Ok(style.is_none() && read.as_deref() == Some(s));
+                    return Ok(style.is_none() && self.read_string(node)?.as_deref() == Some(s));
                 }
                 _ => {}
             }
@@ -1220,20 +1210,41 @@ impl Worksheet<'_> {
             .elements()
             .find(|e| e.is(sml::CellValue::QNAME))
             .map(|v| v.text().into_owned());
-        let t = node.attr(sml::Cell::ATTR_T).map(str::trim);
+        // `read_range`'s own type resolution (`t` is not trimmed there)
+        let t = sml::CellView(ooxml_core::Lens::root(node)?).data_type();
+        let known = |v: sml::CellValues| t == ooxml_core::EnumValue::Known(v);
+        if let (CellOp::Text(_) | CellOp::Shared(_), CellWrite::String(s)) = (op, write) {
+            return Ok(self.read_string(node)?.as_deref() == Some(s));
+        }
         Ok(match (op, &cache) {
             (CellOp::Formula(text, None), _) => self.effective_formula(at, f, pre).is_some_and(|e| e == *text),
             (_, None) => false,
             (CellOp::Number(v), Some(cache)) => {
-                matches!(t, None | Some("n"))
+                known(sml::CellValues::Number)
                     && ooxml_core::value::parse_f64(cache).is_some_and(|c| ooxml_core::value::parse_f64(v) == Some(c))
             }
-            (CellOp::Text(_) | CellOp::Shared(_), Some(cache)) => {
-                matches!(write, CellWrite::String(s) if t == Some("str") && *cache == escape::encode(s))
-            }
-            (CellOp::Bool(b), Some(cache)) => t == Some("b") && ooxml_core::value::parse_bool(cache) == Some(*b),
-            (CellOp::Error(e), Some(cache)) => t == Some("e") && cache == e,
+            (CellOp::Bool(b), Some(cache)) => known(sml::CellValues::Boolean) && ooxml_core::value::parse_bool(cache) == Some(*b),
+            (CellOp::Error(e), Some(cache)) => known(sml::CellValues::Error) && cache == e,
             _ => false,
+        })
+    }
+
+    /// The string `read_range` returns for the cell at `node`: the same
+    /// decoding per `t` (`CellRef::value`). `None` when it reads as no string
+    /// (another type, no value, dangling index).
+    fn read_string(&self, node: &RawNode) -> Result<Option<String>> {
+        use ooxml_core::EnumValue::Known;
+        let view = sml::CellView(ooxml_core::Lens::root(node)?);
+        let value = || node.elements().find(|e| e.is(sml::CellValue::QNAME)).map(|v| v.text().into_owned());
+        Ok(match view.data_type() {
+            Known(sml::CellValues::InlineString) => {
+                view.inline_string().map(|is| text_of(is.text(), is.run_iter().map(|r| r.text())))
+            }
+            Known(sml::CellValues::SharedString) => value()
+                .and_then(|v| ooxml_core::value::parse_u32(&v))
+                .and_then(|i| self.wb.shared_strings.as_deref()?.get(i as usize).cloned()),
+            Known(sml::CellValues::String) => value().map(|v| escape::decode(&v).into_owned()),
+            _ => None,
         })
     }
 
