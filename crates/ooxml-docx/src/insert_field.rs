@@ -441,9 +441,9 @@ impl Document {
         for part in rels
             .by_type(relationship)
             .filter_map(|rel| rels.resolve(rel))
-            .filter(|part| self.pkg.contains(part))
+            .filter_map(|part| self.pkg.part_name(&part))
         {
-            let xml = XmlDocument::parse(&self.pkg.read_part(&part)?)?;
+            let xml = XmlDocument::parse(&self.pkg.read_part(part)?)?;
             if let Some(value) = xml
                 .root()
                 .elements()
