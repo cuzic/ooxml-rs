@@ -810,3 +810,48 @@ fn assert_even_page_display(input: &[u8], expected: bool) {
     }
     assert_eq!(doc.to_bytes().unwrap(), input);
 }
+
+#[test]
+fn equivalent_settings_are_used_for_the_existing_revision_gate() {
+    let settings = story_xml("settings", "<w:trackRevisions/>");
+    let input = even_page_fixture(&[("settings", "settings.xml", &settings)]);
+    let input = replace_settings_target(
+        &input,
+        r#"Target="settings.xml""#,
+        r#"Target="Settings.xml""#,
+    );
+    let mut doc = Document::from_bytes(input.clone()).unwrap();
+    assert_matches!(doc.append_paragraph("new"), Err(Error::TrackRevisionsOn));
+    assert_eq!(doc.to_bytes().unwrap(), input);
+}
+
+#[test]
+fn equivalent_settings_are_updated_in_place_when_creating_notes() {
+    let settings = story_xml("settings", "<w:evenAndOddHeaders/>");
+    let input = even_page_fixture(&[("settings", "settings.xml", &settings)]);
+    let input = replace_settings_target(
+        &input,
+        r#"Target="settings.xml""#,
+        r#"Target="Settings.xml""#,
+    );
+    let mut doc = Document::from_bytes(input).unwrap();
+    doc.add_footnote(RunPosition::EndOf(ParaRef::new(StoryIndex::MAIN, 1)), vec!["Note".into()])
+        .unwrap();
+    let saved = doc.to_bytes().unwrap();
+    let settings = String::from_utf8(part(&saved, "word/settings.xml")).unwrap();
+    assert!(settings.contains("<w:footnotePr>"));
+    assert!(settings.contains("<w:endnotePr>"));
+
+    let package = doc.package();
+    let settings_parts: Vec<_> = package
+        .part_names()
+        .filter(|name| name.starts_with("word/settings"))
+        .collect();
+    assert_eq!(settings_parts, ["word/settings.xml"]);
+    let relationships = package.relationships("word/document.xml").unwrap();
+    let targets: Vec<_> = relationships
+        .by_type("http://schemas.openxmlformats.org/officeDocument/2006/relationships/settings")
+        .map(|relation| relation.target.as_str())
+        .collect();
+    assert_eq!(targets, ["Settings.xml"]);
+}
