@@ -952,9 +952,19 @@ mod tests {
     use super::*;
 
     #[test]
-    fn temporary_file_creation_retries_without_truncating_an_existing_candidate() {
-        let dir = std::env::temp_dir().join(format!("ooxml-temp-collision-{}", std::process::id()));
+    fn temporary_file_creation_is_distinct_and_exclusive() {
+        let test_token = RandomState::new().hash_one(std::process::id());
+        let dir = std::env::temp_dir().join(format!("ooxml-temp-collision-{test_token:016x}"));
         fs::create_dir(&dir).unwrap();
+        for destination in [OsStr::new("book.xlsx"), OsStr::new(".book.xlsx")] {
+            let (path, file) = create_temp(&dir, destination).unwrap();
+            let basename = path.file_name().unwrap().as_encoded_bytes();
+            assert_ne!(basename.first(), destination.as_encoded_bytes().first());
+            assert!(basename.len() <= 38);
+            drop(file);
+            fs::remove_file(path).unwrap();
+        }
+
         let occupied = dir.join("occupied.tmp");
         let available = dir.join("available.tmp");
         fs::write(&occupied, b"existing contents").unwrap();

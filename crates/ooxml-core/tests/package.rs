@@ -1322,6 +1322,15 @@ fn save_accepts_a_long_non_utf8_destination_name() {
     use std::os::unix::ffi::OsStringExt as _;
 
     let dir = temp_dir("save-non-utf8-name");
+    // Some Unix filesystems only accept UTF-8 names. Test actual support in
+    // this directory before trying the long name.
+    let short = dir.join(OsString::from_vec(vec![0xff]));
+    if std::fs::write(&short, []).is_err() {
+        std::fs::remove_dir_all(dir).unwrap();
+        return;
+    }
+    std::fs::remove_file(short).unwrap();
+
     let destination = |byte| {
         let mut name = vec![0xff; 244];
         name.push(byte);
