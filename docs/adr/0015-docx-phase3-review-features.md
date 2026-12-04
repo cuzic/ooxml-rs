@@ -1297,3 +1297,15 @@ children, namespaces, and attribute values remain in the deletion snapshot.
 The existing same-part copy restrictions apply, including refusal of markup
 compatibility attributes on the old text element. This refusal leaves the
 package byte-identical.
+
+### Post-acceptance note: Glossary comment ownership
+
+Deleting a main comment thread preserves anchors in story parts related
+directly to the glossary alone. The main document and its stories retain
+their existing cleanup scope, including parts they also own. A revision
+around a glossary-only anchor does not veto main-thread deletion. Comment
+and paragraph identifier allocation continues to scan its existing scope.
+The exclusion requires one resolvable glossary root and readable
+relationships. Orphan parts, nested-only targets and non-exact glossary
+targets retain the previous deletion scan. An OPC-equivalent target on the
+main side counts as main ownership when deciding whether to exclude a part.

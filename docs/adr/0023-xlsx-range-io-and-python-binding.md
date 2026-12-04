@@ -1432,10 +1432,16 @@ shadow, refreshes the calc inputs once, and calls the same reader as
 `Worksheet::read_range`. Range validation errors (`RangeTooLarge`,
 `OutOfRange`) propagate through `JournalError::Op`.
 
-With content, style or structural seeds, a range read builds the R3
-`pending_strips` set once and tests membership for each candidate. Chart
-cache reads share this decision. If the whole-workbook plan fails, the
-reader falls back to `would_strip` for each candidate so a strip error
+With content, style or structural seeds, a range read collects the
+cached candidates before choosing a strip plan. A range with no candidates
+makes no strip query. With a single candidate, the reader uses
+`would_strip` once. A lone candidate with a deep dependency cone can
+take longer than a bulk plan (about 1.7 times as long for the last cell
+in the 4,000-formula chain benchmark). Reads with two or more candidates
+build the R3 `pending_strips` set once and test
+membership for each candidate. Chart cache reads keep their existing
+whole-workbook plan. If a whole-workbook plan fails, the reader falls
+back to `would_strip` for each candidate so a strip error
 elsewhere does not prevent a valid local read. The fallback asks at most
 once per requested coordinate (bounded by `max_cells`), but each call can
 revisit a workbook-sized dependency cone or scan an entire result rectangle
