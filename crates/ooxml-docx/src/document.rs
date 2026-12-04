@@ -94,7 +94,7 @@ pub struct Document {
     /// paragraphs a value never used before in this `Document`.
     gen_counter: u64,
     gates: Vec<Gate>,
-    /// Parts named by the main part's settings relationships (ADR-0007 §6.3).
+    /// Stored names resolved from the main part's settings relationships (ADR-0007 §6.3).
     pub(crate) settings_parts: Vec<String>,
     /// The part named by the main part's styles relationship (ADR-0007 §5).
     pub(crate) styles_part: Option<String>,
@@ -176,7 +176,7 @@ impl Document {
         };
         // Every settings relationship (ECMA-376 allows one; with more, any
         // part that turns a gate on turns it on, review round 3, m11).
-        let settings = target(SETTINGS_RELATIONSHIP, false);
+        let settings = target(SETTINGS_RELATIONSHIP, true);
         let settings_parts = settings.clone();
         // two styles relationships: the style operations fail closed (review of
         // PR #59, n3), as settings do with AmbiguousSettings
