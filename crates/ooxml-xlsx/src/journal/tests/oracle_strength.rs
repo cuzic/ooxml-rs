@@ -276,6 +276,65 @@ fn dimension_keeps_real_table_writes_across_sheet_epoch() {
 }
 
 #[test]
+fn dimension_maps_a_real_table_header_on_a_fresh_line_after_add_sheet() {
+    use super::fixtures::position_workbook_flat;
+    use super::predicates::p_dimension;
+    use super::sheets::add;
+
+    let source = position_workbook_flat();
+    let mut pair = Pair::new(&source);
+    pair.step(add("Extra2", 2)).unwrap();
+    pair.step_structural(StructOp { sheet: 0, axis: Axis::Col, insert: true, at: 3, count: 2 }).unwrap();
+    pair.step(super::barrier2::table("E1:G4", |table| table)).unwrap();
+
+    let fresh = pair.model.id_of((0, at("E1")));
+    assert_ne!(fresh, (0, at("E1")));
+    let mut record = pair.journal_side_record(&pair.j);
+    assert!(record.dimension_barrier_cells.contains(&fresh));
+    assert!(record.changed.contains(&fresh));
+    let saved = pair.finish().journal.unwrap();
+    let base = Doc::of(&source);
+    let output = Doc::of_model(&saved, &pair.model);
+    p_dimension(&base, &output, &record).unwrap();
+
+    assert!(record.changed.remove(&fresh));
+    let error = p_dimension(&base, &output, &record).unwrap_err();
+    assert!(
+        error.contains(&format!("{} differs from the Base but is not in the changed set", fresh.1)),
+        "{error}"
+    );
+}
+
+#[test]
+fn dimension_maps_the_live_identity_when_two_lines_share_a_position_over_time() {
+    use super::fixtures::{custom_styles, package};
+    use super::sheets::add;
+
+    let source = package(
+        &[("Sheet1", r#"<dimension ref="A1"/><sheetData/>"#.into())],
+        &[],
+        None,
+        &custom_styles(false),
+    );
+    let mut pair = Pair::new(&source);
+    pair.step(add("Extra2", 1)).unwrap();
+    pair.step_structural(StructOp { sheet: 0, axis: Axis::Col, insert: true, at: 3, count: 2 }).unwrap();
+    pair.step(num("D1", 61.0)).unwrap();
+    let old_d1 = pair.model.id_of((0, at("D1")));
+    let new_d1 = pair.model.id_of((0, at("E1")));
+    assert_ne!(old_d1, new_d1);
+    assert_eq!(pair.journal_side_record(&pair.j).changed, [old_d1].into());
+
+    pair.step_structural(StructOp { sheet: 0, axis: Axis::Col, insert: false, at: 3, count: 1 }).unwrap();
+    assert!(pair.model.pos_of(old_d1).is_none());
+    assert_eq!(pair.model.pos_of(new_d1), Some((0, at("D1"))));
+    assert!(pair.journal_side_record(&pair.j).changed.is_empty());
+    pair.step(num("D1", 62.0)).unwrap();
+    assert_eq!(pair.journal_side_record(&pair.j).changed, [new_d1].into());
+    pair.finish();
+}
+
+#[test]
 fn dimension_barrier_observation_ignores_unchanged_headers_and_refusals() {
     use super::fixed::rezip_replace;
     use super::fixtures::position_workbook_flat;
@@ -354,63 +413,4 @@ fn dimension_tracks_sheet_identity_after_moves() {
         matches!(&outcome, Err(reason) if reason.contains("sheet 1: no cell differs")),
         "the untouched logical Sb sheet must stay strict: {outcome:?}"
     );
-}
-
-#[test]
-fn dimension_maps_a_real_table_header_on_a_fresh_line_after_add_sheet() {
-    use super::fixtures::position_workbook_flat;
-    use super::predicates::p_dimension;
-    use super::sheets::add;
-
-    let source = position_workbook_flat();
-    let mut pair = Pair::new(&source);
-    pair.step(add("Extra2", 2)).unwrap();
-    pair.step_structural(StructOp { sheet: 0, axis: Axis::Col, insert: true, at: 3, count: 2 }).unwrap();
-    pair.step(super::barrier2::table("E1:G4", |table| table)).unwrap();
-
-    let fresh = pair.model.id_of((0, at("E1")));
-    assert_ne!(fresh, (0, at("E1")));
-    let mut record = pair.journal_side_record(&pair.j);
-    assert!(record.dimension_barrier_cells.contains(&fresh));
-    assert!(record.changed.contains(&fresh));
-    let saved = pair.finish().journal.unwrap();
-    let base = Doc::of(&source);
-    let output = Doc::of_model(&saved, &pair.model);
-    p_dimension(&base, &output, &record).unwrap();
-
-    assert!(record.changed.remove(&fresh));
-    let error = p_dimension(&base, &output, &record).unwrap_err();
-    assert!(
-        error.contains(&format!("{} differs from the Base but is not in the changed set", fresh.1)),
-        "{error}"
-    );
-}
-
-#[test]
-fn dimension_maps_the_live_identity_when_two_lines_share_a_position_over_time() {
-    use super::fixtures::{custom_styles, package};
-    use super::sheets::add;
-
-    let source = package(
-        &[("Sheet1", r#"<dimension ref="A1"/><sheetData/>"#.into())],
-        &[],
-        None,
-        &custom_styles(false),
-    );
-    let mut pair = Pair::new(&source);
-    pair.step(add("Extra2", 1)).unwrap();
-    pair.step_structural(StructOp { sheet: 0, axis: Axis::Col, insert: true, at: 3, count: 2 }).unwrap();
-    pair.step(num("D1", 61.0)).unwrap();
-    let old_d1 = pair.model.id_of((0, at("D1")));
-    let new_d1 = pair.model.id_of((0, at("E1")));
-    assert_ne!(old_d1, new_d1);
-    assert_eq!(pair.journal_side_record(&pair.j).changed, [old_d1].into());
-
-    pair.step_structural(StructOp { sheet: 0, axis: Axis::Col, insert: false, at: 3, count: 1 }).unwrap();
-    assert!(pair.model.pos_of(old_d1).is_none());
-    assert_eq!(pair.model.pos_of(new_d1), Some((0, at("D1"))));
-    assert!(pair.journal_side_record(&pair.j).changed.is_empty());
-    pair.step(num("D1", 62.0)).unwrap();
-    assert_eq!(pair.journal_side_record(&pair.j).changed, [new_d1].into());
-    pair.finish();
 }
