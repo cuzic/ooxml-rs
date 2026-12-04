@@ -18,6 +18,7 @@ mod extent;
 pub(crate) mod ids;
 pub(crate) mod op;
 mod normalized;
+mod read_range;
 mod replay;
 mod truncate;
 pub(crate) mod state;

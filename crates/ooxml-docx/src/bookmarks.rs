@@ -9,6 +9,7 @@ use ooxml_schema::wml::{
     RunProperties, Table, TableCell, TableRow,
 };
 
+use crate::comments::check_alternate_content;
 use crate::document::node_at;
 use crate::fields::FieldScan;
 use crate::names::{ANCHORS, BOOKMARK_END, BOOKMARK_START, NAME, W_ID, bookmark_key, descendants, is, w};
@@ -178,6 +179,7 @@ impl Document {
     }
 
     /// Remove the uniquely named bookmark. References and ambiguous marker pairs refuse.
+    /// Either marker inside `mc:AlternateContent` is `UnsupportedContext`.
     pub fn remove_bookmark(&mut self, name: &str) -> Result<()> {
         self.write_gate_w1_w3()?;
         let used = self.bookmark_scope(name)?;
@@ -211,6 +213,8 @@ impl Document {
             if start >= end || ends.next().is_some() || markers.iter().filter(|(_, n)| n.is(BOOKMARK_START) && same_id(n)).count() != 1 {
                 return Err(invalid());
             }
+            check_alternate_content(xml.root(), start)?;
+            check_alternate_content(xml.root(), end)?;
             let affected = story.map_or_default(|story| {
                 let index = &self.stories[story.get()].index;
                 index

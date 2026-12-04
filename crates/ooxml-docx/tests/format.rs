@@ -823,3 +823,94 @@ fn paragraph_run_format_preflights_all_run_depths() {
     let rpr = run.raw().elements().find(|node| node.is(wml::RunProperties::QNAME)).unwrap();
     assert!(rpr.elements().any(|node| node.is(wml::Bold::QNAME)));
 }
+
+fn assert_formatting_clear_xml(input_body: &str, expected_body: &str, edit: impl FnOnce(&mut Document) -> Result<(), Error>) {
+    let document = |body| {
+        document_xml(body).replace("<w:document ", concat!(
+            r#"<w:document xmlns:x="urn:vendor" "#,
+            r#"xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006" mc:Ignorable="x" "#,
+        ))
+    };
+    let input = package(&document(input_body), &[]);
+    let mut doc = Document::from_bytes(input.clone()).unwrap();
+    edit(&mut doc).unwrap();
+    let output = doc.to_bytes().unwrap();
+    let expected = document(expected_body);
+    assert_eq!(String::from_utf8(part(&output, "word/document.xml")).unwrap(), expected);
+    let untouched = |bytes: &[u8]| entries(bytes).into_iter().filter(|entry| entry.0 != "word/document.xml").collect::<Vec<_>>();
+    assert_eq!(untouched(&output), untouched(&input));
+    let reopened = Document::from_bytes(output.clone()).unwrap();
+    assert_eq!(reopened.paragraph(0).unwrap().text(), "text");
+    assert_eq!(reopened.to_bytes().unwrap(), output);
+}
+
+fn assert_run_formatting_clear_xml(input_properties: &str, expected_properties: &str, format: &RunFormat) {
+    let wrap = |props| format!("<w:p><w:r>{props}<w:t>text</w:t></w:r></w:p>");
+    assert_formatting_clear_xml(&wrap(input_properties), &wrap(expected_properties), |doc| {
+        doc.format_run(r(0, 0), format)
+    });
+}
+
+#[test]
+fn clearing_run_properties_preserves_raw_children() {
+    let format = RunFormat { bold: Prop::Clear, ..Default::default() };
+    for remaining in [
+        "<!-- kept -->",
+        "<?vendor bookmark?>",
+        "<![CDATA[ ]]>\n",
+        "<x:extension/>",
+        "<!-- kept --><w:i/>",
+    ] {
+        assert_run_formatting_clear_xml(
+            &format!("<w:rPr>{remaining}<w:b/></w:rPr>"),
+            &format!("<w:rPr>{remaining}</w:rPr>"),
+            &format,
+        );
+    }
+    assert_run_formatting_clear_xml("<w:rPr> \n<w:b/>\n </w:rPr>", "", &format);
+}
+
+#[test]
+fn clearing_font_attributes_preserves_raw_children() {
+    let format = RunFormat {
+        fonts: ooxml_docx::FontSlots { ascii: Prop::Clear, ..Default::default() },
+        ..Default::default()
+    };
+    for remaining in [
+        "<!-- kept -->",
+        "<?vendor bookmark?>",
+        "<![CDATA[ ]]>",
+        "<x:extension/>",
+    ] {
+        assert_run_formatting_clear_xml(
+            &format!(r#"<w:rPr><w:rFonts w:ascii="Arial">{remaining}</w:rFonts></w:rPr>"#),
+            &format!("<w:rPr><w:rFonts>{remaining}</w:rFonts></w:rPr>"),
+            &format,
+        );
+    }
+    assert_run_formatting_clear_xml(
+        r#"<w:rPr><w:rFonts w:ascii="Arial" w:hAnsi="Calibri"><!-- kept --></w:rFonts></w:rPr>"#,
+        r#"<w:rPr><w:rFonts w:hAnsi="Calibri"><!-- kept --></w:rFonts></w:rPr>"#,
+        &format,
+    );
+    assert_run_formatting_clear_xml(
+        "<w:rPr><w:rFonts w:ascii=\"Arial\"> \n</w:rFonts></w:rPr>",
+        "",
+        &format,
+    );
+}
+
+#[test]
+fn clearing_paragraph_formatting_preserves_raw_children() {
+    let wrap = |props| format!("<w:p><w:pPr>{props}</w:pPr><w:r><w:t>text</w:t></w:r></w:p>");
+    assert_formatting_clear_xml(
+        &wrap("<?vendor bookmark?><w:keepNext/>"),
+        &wrap("<?vendor bookmark?>"),
+        |doc| doc.format_paragraph(p(0), &ParagraphFormat { keep_next: Prop::Clear, ..Default::default() }),
+    );
+    assert_formatting_clear_xml(
+        &wrap(r#"<w:spacing w:before="80"><!-- kept --></w:spacing>"#),
+        &wrap("<w:spacing><!-- kept --></w:spacing>"),
+        |doc| doc.format_paragraph(p(0), &ParagraphFormat { space_before: Prop::Clear, ..Default::default() }),
+    );
+}
