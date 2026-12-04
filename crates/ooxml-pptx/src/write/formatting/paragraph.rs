@@ -93,11 +93,59 @@ pub struct TabStop {
     pub alignment: dml::TextTabAlignmentValues,
 }
 
+// CT_TextTabStop.pos is ST_Coordinate32: a signed integer or a universal measure.
+fn tab_position(raw: &str) -> Option<i32> {
+    if let Some(value) = int(raw) {
+        return Some(value);
+    }
+
+    let (number, unit) = raw.split_at_checked(raw.len().checked_sub(2)?)?;
+    let emu_per_unit = match unit {
+        "mm" => 36_000,
+        "cm" => 360_000,
+        "in" => 914_400,
+        "pt" => 12_700,
+        "pc" | "pi" => 152_400,
+        _ => return None,
+    };
+    let (negative, number) = number
+        .strip_prefix('-')
+        .map_or((false, number), |magnitude| (true, magnitude));
+    let (whole, fraction) = match number.split_once('.') {
+        Some((whole, fraction)) if !fraction.is_empty() => (whole, fraction),
+        Some(_) => return None,
+        None => (number, ""),
+    };
+    if whole.is_empty() || !whole.bytes().all(|digit| digit.is_ascii_digit()) {
+        return None;
+    }
+    let whole = whole.parse::<i64>().ok()?;
+
+    // Multiply in base ten, carrying from the least significant digit.
+    // A nonzero output digit below the decimal point means a fractional EMU.
+    let mut fractional_emu = 0;
+    for digit in fraction.bytes().rev() {
+        if !digit.is_ascii_digit() {
+            return None;
+        }
+        let product = i64::from(digit - b'0') * emu_per_unit + fractional_emu;
+        if product % 10 != 0 {
+            return None;
+        }
+        fractional_emu = product / 10;
+    }
+
+    let magnitude = whole
+        .checked_mul(emu_per_unit)?
+        .checked_add(fractional_emu)?;
+    i32::try_from(if negative { -magnitude } else { magnitude }).ok()
+}
+
 fn tabs_match(stops: &[TabStop], node: &RawNode) -> bool {
     node.elements().count() == stops.len()
         && node.elements().zip(stops).all(|(node, stop)| {
             node.is(dml::TabStop::QNAME)
-                && node.attr(dml::TabStop::ATTR_POS).and_then(int) == Some(stop.position)
+                && node.attr(dml::TabStop::ATTR_POS).and_then(tab_position) == Some(stop.position)
                 && node
                     .attr(dml::TabStop::ATTR_ALGN)
                     .and_then(dml::TextTabAlignmentValues::parse)
