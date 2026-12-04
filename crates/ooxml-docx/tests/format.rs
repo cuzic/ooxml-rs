@@ -914,3 +914,124 @@ fn clearing_paragraph_formatting_preserves_raw_children() {
         |doc| doc.format_paragraph(p(0), &ParagraphFormat { space_before: Prop::Clear, ..Default::default() }),
     );
 }
+
+#[test]
+fn effective_numbering_accepts_xml_space_in_each_decimal_lookup() {
+    let body =
+        r#"<w:p><w:pPr><w:numPr><w:ilvl w:val="2"/><w:numId w:val="1"/></w:numPr></w:pPr></w:p>"#;
+    let numbering = story_xml(
+        "numbering",
+        concat!(
+            r#"<w:abstractNum w:abstractNumId="0"><w:lvl w:ilvl="2"><w:pPr><w:ind w:left="2160"/></w:pPr></w:lvl></w:abstractNum>"#,
+            r#"<w:num w:numId="1"><w:abstractNumId w:val="0"/></w:num>"#,
+        ),
+    );
+    let document = document_xml(body);
+    let input = package(&document, &[("numbering", "numbering.xml", &numbering)]);
+    assert_numbering_indent(&input, Some("2160"));
+    for (part_name, original, element, padded) in [
+        (
+            "word/document.xml",
+            document.as_str(),
+            r#"<w:numId w:val="1"/>"#,
+            r#"<w:numId w:val=" &#x9;1 "/>"#,
+        ),
+        (
+            "word/document.xml",
+            document.as_str(),
+            r#"<w:ilvl w:val="2"/>"#,
+            r#"<w:ilvl w:val=" 2 "/>"#,
+        ),
+        (
+            "word/numbering.xml",
+            numbering.as_str(),
+            r#"<w:num w:numId="1">"#,
+            r#"<w:num w:numId=" 1 ">"#,
+        ),
+        (
+            "word/numbering.xml",
+            numbering.as_str(),
+            r#"<w:abstractNumId w:val="0"/>"#,
+            r#"<w:abstractNumId w:val=" 0 "/>"#,
+        ),
+        (
+            "word/numbering.xml",
+            numbering.as_str(),
+            r#"<w:abstractNum w:abstractNumId="0">"#,
+            r#"<w:abstractNum w:abstractNumId=" 0 ">"#,
+        ),
+        (
+            "word/numbering.xml",
+            numbering.as_str(),
+            r#"<w:lvl w:ilvl="2">"#,
+            r#"<w:lvl w:ilvl=" 2 ">"#,
+        ),
+    ] {
+        let altered = original.replace(element, padded);
+        assert_ne!(altered, original);
+        let changed = with_part(&input, part_name, altered.as_bytes());
+        assert_numbering_indent(&changed, Some("2160"));
+    }
+    for value in [" 0 ", "-1", "4294967296", "&#xA0;1", " 1 2 "] {
+        let altered = document.replace(
+            r#"<w:numId w:val="1"/>"#,
+            &format!(r#"<w:numId w:val="{value}"/>"#),
+        );
+        let changed = with_part(&input, "word/document.xml", altered.as_bytes());
+        assert_numbering_indent(&changed, None);
+    }
+}
+
+#[test]
+fn effective_numbering_accepts_xml_space_in_override_and_linked_style() {
+    let body = r#"<w:p><w:pPr><w:pStyle w:val="Para"/><w:numPr><w:numId w:val="1"/></w:numPr></w:pPr></w:p>"#;
+    for (linked_id, style_level, override_level) in [
+        ("2", "2", "2"),
+        (" 2 ", "2", "2"),
+        ("2", " 2 ", "2"),
+        ("2", "2", " 2 "),
+    ] {
+        let styles = story_xml(
+            "styles",
+            &format!(
+                concat!(
+                    r#"<w:style w:type="paragraph" w:styleId="Para"/>"#,
+                    r#"<w:style w:type="numbering" w:styleId="Linked"><w:pPr><w:numPr><w:numId w:val="{}"/></w:numPr></w:pPr></w:style>"#,
+                ),
+                linked_id
+            ),
+        );
+        let numbering = story_xml(
+            "numbering",
+            &format!(
+                concat!(
+                    r#"<w:abstractNum w:abstractNumId="0"><w:numStyleLink w:val="Linked"/></w:abstractNum>"#,
+                    r#"<w:abstractNum w:abstractNumId="1"><w:lvl w:ilvl="{}"><w:pStyle w:val="Para"/><w:pPr><w:ind w:left="2160"/></w:pPr></w:lvl></w:abstractNum>"#,
+                    r#"<w:num w:numId="1"><w:abstractNumId w:val="0"/></w:num>"#,
+                    r#"<w:num w:numId="2"><w:abstractNumId w:val="1"/><w:lvlOverride w:ilvl="{}"><w:lvl w:ilvl="2">"#,
+                    r#"<w:pPr><w:ind w:left="3000"/></w:pPr></w:lvl></w:lvlOverride></w:num>"#,
+                ),
+                style_level, override_level
+            ),
+        );
+        let input = package(
+            &document_xml(body),
+            &[
+                ("numbering", "numbering.xml", &numbering),
+                ("styles", "styles.xml", &styles),
+            ],
+        );
+        assert_numbering_indent(&input, Some("3000"));
+    }
+}
+
+fn assert_numbering_indent(bytes: &[u8], expected: Option<&str>) {
+    let doc = Document::from_bytes(bytes).unwrap();
+    let format = doc.paragraph(0).unwrap().effective().unwrap();
+    let value = format.properties.attribute("ind", "left");
+    assert_eq!(
+        value.map(|indent| (indent.value.as_str(), indent.provenance)),
+        expected.map(|indent| (indent, ooxml_docx::Provenance::Numbering))
+    );
+    assert_eq!(doc.to_bytes().unwrap(), bytes);
+}
