@@ -1109,3 +1109,54 @@ fn cached_theme_shades_match_the_resolver() {
         }
     }
 }
+
+#[test]
+fn creating_a_companion_matches_numeric_separator_ids_in_settings() {
+    for (existing, added) in [("footnote", "endnote"), ("endnote", "footnote")] {
+        let container = format!("{existing}s");
+        let filename = format!("{container}.xml");
+        let part_name = format!("word/{filename}");
+        let old_note = story_xml(
+            &container,
+            &format!(
+                r#"<w:{existing} w:type="separator" w:id="0"><w:p><w:r><w:separator/></w:r></w:p></w:{existing}><w:{existing} w:type="continuationSeparator" w:id="1"><w:p><w:r><w:continuationSeparator/></w:r></w:p></w:{existing}>"#
+            ),
+        );
+        for (settings_ids, expected_ids) in [
+            (vec!["+0", "&#x9;01 "], vec!["+0", "&#x9;01 "]),
+            (vec!["+0"], vec!["+0", "1"]),
+        ] {
+            let props = |ids: &[&str]| {
+                let references: String = ids
+                    .iter()
+                    .map(|id| format!(r#"<w:{existing} w:id="{id}"/>"#))
+                    .collect();
+                format!("<w:{existing}Pr>{references}</w:{existing}Pr>")
+            };
+            let settings_xml = story_xml("settings", &props(&settings_ids));
+            let input = package(
+                &document("<w:p><w:r><w:t>Anchor</w:t></w:r></w:p>"),
+                &[(&container, &filename, &old_note), ("settings", "settings.xml", &settings_xml)],
+            );
+            let mut doc = Document::from_bytes(input).unwrap();
+            let at = RunPosition::EndOf(doc.paragraph(0).unwrap().para_ref());
+            let id = if added == "endnote" {
+                doc.add_endnote(at, vec!["note".into()])
+            } else {
+                doc.add_footnote(at, vec!["note".into()])
+            };
+            assert_eq!(id.unwrap(), NoteId(1));
+            let saved = doc.to_bytes().unwrap();
+            assert_eq!(part(&saved, &part_name), old_note.as_bytes());
+            let settings = String::from_utf8(part(&saved, "word/settings.xml")).unwrap();
+            assert!(settings.contains(&props(&expected_ids)), "{settings}");
+            assert!(
+                settings.contains(&format!(
+                    "<w:{added}Pr><w:{added} w:id=\"-1\"/><w:{added} w:id=\"0\"/></w:{added}Pr>"
+                )),
+                "{settings}"
+            );
+            assert!(Document::from_bytes(saved).is_ok());
+        }
+    }
+}
