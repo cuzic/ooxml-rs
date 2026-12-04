@@ -271,6 +271,37 @@ fn save_to_the_same_path_replaces_destination() {
 }
 
 #[test]
+fn save_rename_failure_leaves_destination_and_cleans_up() {
+    let dir = temp_dir("save-rename-failure");
+    let source = dir.join("source.xlsx");
+    let blocked = dir.join("blocked.xlsx");
+    let sentinel = blocked.join("keep.txt");
+    let original = std::fs::read(FIXTURE).unwrap();
+    std::fs::write(&source, &original).unwrap();
+    // The parent is writable, but a completed temporary file cannot be
+    // renamed over an existing, nonempty directory.
+    std::fs::create_dir(&blocked).unwrap();
+    std::fs::write(&sentinel, b"keep this").unwrap();
+
+    let mut pkg = Package::open(&source).unwrap();
+    let probe = QName::new("", "probe");
+    pkg.xml_part_mut(SHEET1).unwrap().lens_mut::<Worksheet>().unwrap().set_attr(probe, "2").unwrap();
+    assert_matches!(pkg.save(&blocked), Err(Error::Io(_)));
+    assert!(std::fs::read(&source).unwrap() == original);
+    assert!(blocked.is_dir());
+    assert_eq!(std::fs::read(&sentinel).unwrap(), b"keep this");
+    let mut names: Vec<_> = std::fs::read_dir(&dir).unwrap().map(|entry| entry.unwrap().file_name()).collect();
+    names.sort_unstable();
+    assert_eq!(names, ["blocked.xlsx", "source.xlsx"], "failed save left a temporary sibling");
+
+    let retried = dir.join("retried.xlsx");
+    pkg.save(&retried).unwrap();
+    let mut reopened = Package::open(&retried).unwrap();
+    assert_eq!(reopened.xml_part(SHEET1).unwrap().root().attr(probe), Some("2"));
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+#[test]
 fn opc_registries() {
     let pkg = Package::open(FIXTURE).unwrap();
     assert_eq!(pkg.main_document_part().as_deref(), Some("xl/workbook.xml"));

@@ -46,6 +46,7 @@ struct BookmarkScope {
     starts: usize,
     field: bool,
     anchor: bool,
+    story_parts: Vec<String>,
 }
 
 impl Document {
@@ -196,7 +197,7 @@ impl Document {
 
         let folded = bookmark_key(name);
         let invalid = || Error::InvalidBookmark { name: name.into() };
-        for part in self.registry_parts_with_glossary(&[], false)? {
+        for part in used.story_parts {
             let story = self.stories().find(|s| s.id().part() == part).map(|s| s.index());
             let xml = self.pkg.xml_part(&part)?;
             let markers = marker_paths(xml.root());
@@ -250,10 +251,10 @@ impl Document {
             starts: 0,
             field: false,
             anchor: false,
+            story_parts: self.annotation_story_parts()?,
         };
-        let story_parts = self.registry_parts_with_glossary(&[], false)?;
         for part in self.registry_parts(&[])? {
-            let in_story = story_parts.binary_search(&part).is_ok();
+            let in_story = used.story_parts.binary_search(&part).is_ok();
             let root = self.pkg.xml_part(&part)?.root();
             used.field |= in_story && FieldScan::bookmark_targets(root).contains(&name);
             for node in descendants(root).filter(|n| n.name().ns() == NS_W) {

@@ -55,9 +55,7 @@ impl crate::Presentation {
         let notes = crate::notes::notes_part(&self.pkg, &slide_part)?;
         let slide_rels = self.rels_of(&slide_part)?;
         if let Some(dangling) = slide_rels.by_type(REL_NOTES_SLIDE).find(|rel| {
-            slide_rels
-                .resolve(rel)
-                .is_none_or(|part| !self.pkg.contains(&part))
+            crate::notes::notes_target(&self.pkg, &slide_rels, rel).is_none()
         }) {
             return Err(Error::UnsupportedContent(format!(
                 "notesSlide relationship {} in {slide_part} has no internal target part",

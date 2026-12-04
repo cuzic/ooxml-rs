@@ -194,7 +194,7 @@ pub(crate) fn load(pkg: &mut Package, pres_part: &str, entries: &[(u32, Option<S
             Err(e) => Err(*e),
         };
         // the notes slide, its notes master and that master's theme (§1.7, §2)
-        let notes_name = targets(pkg, &srels, rel::NOTES_SLIDE).into_iter().next();
+        let notes_name = srels.by_type(rel::NOTES_SLIDE).find_map(|edge| crate::notes::notes_target(pkg, &srels, edge));
         let notes = notes_name.filter(|n| pkg.xml_part(n).is_ok_and(|doc| doc.root().is(pml::NotesSlide::QNAME))).map(|n| {
             let nrels = get_rels(pkg, &n, &mut rels).unwrap_or_else(|| Relationships::empty(Some(&n)));
             let theme_override = nrels.by_type(rel::THEME_OVERRIDE).next().is_some();
