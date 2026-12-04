@@ -12,7 +12,7 @@ use std::collections::BTreeMap;
 use std::sync::Arc;
 
 use super::replay::Mark;
-use super::state::{p_content, state_of};
+use super::state::{StyleComparison, p_content, state_of, style_index};
 use super::{CellKey, Journal, JournalError};
 use crate::error::Result;
 use crate::reference::CellIndex;
@@ -186,20 +186,22 @@ impl Journal {
     /// Replay keeps the full structural log, so exclude its later entries.
     pub(super) fn calc_inputs_before(&mut self, before: Option<u64>) -> Result<CalcInputs> {
         let mut out = CalcInputs::default();
+        let mut styles = StyleComparison::default();
         let mut keys: Vec<CellKey> = self.tracked.keys().copied().collect();
         keys.extend(self.carried.keys().filter(|k| !self.tracked.contains_key(k)));
         for k in keys {
             let Some((sheet, at)) = self.cell_index(&k) else {
                 continue;
             };
-            let (content_seq, style_seq, differs, base_p_formula) = match self.tracked.get(&k) {
+            let (content_seq, style_seq, differs, base_p_formula, base_s) = match self.tracked.get(&k) {
                 Some(t) => (
                     t.content_seq,
                     t.style_seqs.last().copied(),
                     t.differs,
                     Some(t.base_p.is_formula()),
+                    t.state.present.then_some(t.state.s),
                 ),
-                None => (None, None, false, None),
+                None => (None, None, false, None, None),
             };
             // §4.4: a carried content mark is a content change; R3 starts its
             // strip set at the content-changed cells
@@ -216,18 +218,19 @@ impl Journal {
                     out.formula_set_changed = true;
                 }
             }
-            if let Some(c) = carried {
-                // a cell with a carried mark: the net rule against the Base's
-                // style (J1g), the seq from this epoch or the carried one
-                if let Some(q) = style_seq.filter(|_| differs).or(c.style_seq) {
-                    let snap = self.shadow.snapshot_cell(sheet, at)?;
-                    let cur = state_of(&mut self.shadow, sheet, at, snap.node())?;
-                    if cur.s != c.base_s {
-                        out.style_seeds.push((sheet, at, q));
-                    }
+            let net_style_seq = style_seq.filter(|_| differs).or(carried.and_then(|c| c.style_seq));
+            if let Some(q) = net_style_seq {
+                // Style sensitivity is recorded at append time. At the save
+                // or read, compare the resolved style and presence to Base.
+                let base_s = carried.map_or(base_s, |c| c.base_s);
+                let snap = self.shadow.snapshot_cell(sheet, at)?;
+                let changed = match (base_s, snap.node().map(style_index)) {
+                    (Some(a), Some(b)) if a != b => !styles.equivalent(&self.shadow, a, b),
+                    (a, b) => a != b,
+                };
+                if changed {
+                    out.style_seeds.push((sheet, at, q));
                 }
-            } else if differs && let Some(q) = style_seq {
-                out.style_seeds.push((sheet, at, q));
             }
             #[cfg(test)]
             if self.is_mutant(SaveMutant::R3SubtractChanged) && differs && content_seq.is_none() {

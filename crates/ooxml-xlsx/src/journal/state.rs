@@ -63,6 +63,126 @@ pub(crate) fn tree(node: &RawNode) -> Tree {
     }
 }
 
+/// Resolved style comparisons for one R3 read of the shadow. A structural
+/// edit can discard the style registry's cache, so read its current part
+/// on demand and reuse that document for the remaining pairs.
+#[derive(Default)]
+pub(super) struct StyleComparison {
+    pairs: std::collections::HashMap<(u32, u32), bool>,
+    part: std::cell::OnceCell<Option<String>>,
+    uncached: std::cell::OnceCell<Option<ooxml_core::XmlDocument>>,
+}
+
+impl StyleComparison {
+    pub(super) fn equivalent(&mut self, wb: &Workbook, a: u32, b: u32) -> bool {
+        let key = (a.min(b), a.max(b));
+        *self.pairs.entry(key).or_insert_with(|| {
+            let part = self.part.get_or_init(|| {
+                wb.registries.styles.as_ref().map(|r| r.part.clone())
+                    .or_else(|| crate::registry::styles::styles_part(wb).ok().flatten())
+            });
+            let Some(part) = part.as_deref() else {
+                return false;
+            };
+            let doc = wb.pkg.parsed_part(part).or_else(|| {
+                self.uncached.get_or_init(|| wb.pkg.parse_part(part).ok()).as_ref()
+            });
+            // Unresolved fields keep the style seed conservatively.
+            doc.is_some_and(|doc| {
+                let root = doc.root();
+                resolve_cell_xf(root, a)
+                    .zip(resolve_cell_xf(root, b))
+                    .is_some_and(|(a, b)| a == b)
+            })
+        })
+    }
+}
+
+#[derive(PartialEq, Eq)]
+enum CalcNumberFormat<'a> {
+    Builtin(u32),
+    Custom(&'a str),
+}
+
+#[derive(PartialEq, Eq)]
+struct CalcXf<'a> {
+    value: Tree,
+    number_format: CalcNumberFormat<'a>,
+    components: [Option<Tree>; 3],
+}
+
+#[derive(PartialEq, Eq)]
+struct CalcCellXf<'a> {
+    cell: CalcXf<'a>,
+    named_xf: Option<CalcXf<'a>>,
+    name: Option<&'a str>,
+}
+
+// A section can be absent, but an AlternateContent entry makes its
+// indexing ambiguous and prevents us from proving equality.
+fn style_section<'a>(root: &'a RawNode, local: &'static str) -> Option<Option<&'a RawNode>> {
+    let ac = ooxml_core::name::MC_ALTERNATE_CONTENT;
+    if root.elements().any(|node| node.is(ac)) {
+        return None;
+    }
+    let section = root.elements().find(|node| node.is(QName::new(crate::SML_NS, local)));
+    if section.is_some_and(|section| section.elements().any(|node| node.is(ac))) {
+        return None;
+    }
+    Some(section)
+}
+
+fn style_entry<'a>(root: &'a RawNode, section: &'static str, index: u32) -> Option<Option<&'a RawNode>> {
+    match style_section(root, section)? {
+        Some(section) => section.elements().nth(index as usize).map(Some),
+        None => (index == 0).then_some(None),
+    }
+}
+
+fn style_id(node: &RawNode, name: &'static str) -> Option<u32> {
+    node.attr(QName::new("", name)).map_or(Some(0), |value| value.trim().parse().ok())
+}
+
+fn resolve_calc_xf<'a>(root: &'a RawNode, xf: &RawNode, cell: bool) -> Option<CalcXf<'a>> {
+    let mut value = tree(xf);
+    let Tree::El { attrs, .. } = &mut value else {
+        return None;
+    };
+    let num = style_id(xf, "numFmtId")?;
+    let custom = style_section(root, "numFmts")?
+        .and_then(|section| section.elements().filter(|n| style_id(n, "numFmtId") == Some(num)).last());
+    let number_format = match custom {
+        Some(n) => CalcNumberFormat::Custom(n.attr(QName::new("", "formatCode"))?),
+        None if num < 164 => CalcNumberFormat::Builtin(num),
+        None => return None,
+    };
+    attrs.remove("numFmtId");
+    if cell {
+        attrs.remove("xfId");
+    }
+    let mut components = [None, None, None];
+    for (out, (attr, section)) in components.iter_mut().zip([
+        ("fontId", "fonts"), ("fillId", "fills"), ("borderId", "borders"),
+    ]) {
+        *out = style_entry(root, section, style_id(xf, attr)?)?.map(tree);
+        attrs.remove(attr);
+    }
+    Some(CalcXf { value, number_format, components })
+}
+
+fn resolve_cell_xf(root: &RawNode, index: u32) -> Option<CalcCellXf<'_>> {
+    let xf = style_entry(root, "cellXfs", index)??;
+    let parent = style_id(xf, "xfId")?;
+    let named_xf = match style_entry(root, "cellStyleXfs", parent)? {
+        Some(xf) => Some(resolve_calc_xf(root, xf, false)?),
+        None => None,
+    };
+    let name = style_section(root, "cellStyles")?
+        .and_then(|section| section.elements().find(|node| style_id(node, "xfId") == Some(parent)))
+        .and_then(|node| node.attr(QName::new("", "name")));
+    Some(CalcCellXf { cell: resolve_calc_xf(root, xf, true)?, named_xf, name })
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct CellState {
     pub(crate) present: bool,
@@ -121,6 +241,10 @@ fn item_text(item: &RawNode) -> String {
     out
 }
 
+pub(super) fn style_index(cell: &RawNode) -> u32 {
+    attr(cell, "s").and_then(|s| s.trim().parse().ok()).unwrap_or(0)
+}
+
 /// The cell state of `node` (`None` = the cell does not exist); `at` names
 /// the cell in C8's errors.
 pub(crate) fn state_of(
@@ -136,9 +260,7 @@ pub(crate) fn state_of(
             content: Content::Empty,
         });
     };
-    let s = attr(c, "s")
-        .and_then(|s| s.trim().parse().ok())
-        .unwrap_or(0);
+    let s = style_index(c);
     let t = attr(c, "t");
     let content = if let Some(f) = FormulaState::of(c) {
         // C8 gap 2: no `cm`/`vm` read
@@ -376,5 +498,47 @@ mod tests {
             panic!("{rich:?}")
         };
         assert_eq!(text, "ab");
+    }
+
+    #[test]
+    fn calc_xfs_resolve_equivalent_styles_with_different_component_indices() {
+        let doc = style_document(r#"<fonts><font><b/></font><font><b/></font><font><i/></font></fonts><cellXfs><xf fontId="0"/><xf fontId="1"/><xf fontId="2"/></cellXfs>"#);
+        let root = doc.root();
+        assert!(resolve_cell_xf(root, 0).is_some());
+        assert!(resolve_cell_xf(root, 0) == resolve_cell_xf(root, 1));
+        assert!(resolve_cell_xf(root, 0) != resolve_cell_xf(root, 2));
+        assert!(resolve_cell_xf(root, 3).is_none());
+    }
+
+    #[test]
+    fn calc_xfs_resolve_number_format_codes_and_named_styles() {
+        let doc = style_document(r#"<numFmts><numFmt numFmtId="164" formatCode="0.0"/><numFmt numFmtId="165" formatCode="0.0"/></numFmts><cellStyleXfs><xf/><xf/></cellStyleXfs><cellXfs><xf numFmtId="164"/><xf numFmtId="165"/><xf numFmtId="165" xfId="1"/></cellXfs><cellStyles><cellStyle xfId="0" name="One"/><cellStyle xfId="1" name="Two"/></cellStyles>"#);
+        let root = doc.root();
+        let first = resolve_cell_xf(root, 0).unwrap();
+        assert!(Some(first) == resolve_cell_xf(root, 1));
+        assert!(resolve_cell_xf(root, 1) != resolve_cell_xf(root, 2));
+    }
+
+    #[test]
+    fn calc_xfs_do_not_equate_unresolved_references() {
+        for xml in [
+            "",
+            r#"<cellXfs><xf fontId="1"/></cellXfs>"#,
+            r#"<cellXfs><xf xfId="1"/></cellXfs>"#,
+            r#"<cellXfs><xf fontId="bad"/></cellXfs>"#,
+            r#"<cellXfs><xf numFmtId="164"/></cellXfs>"#,
+            r#"<cellXfs><xf/><mc:AlternateContent/></cellXfs>"#,
+        ] {
+            let doc = style_document(xml);
+            assert!(resolve_cell_xf(doc.root(), 0).is_none(), "{xml}");
+        }
+    }
+
+    fn style_document(content: &str) -> ooxml_core::XmlDocument {
+        let xml = format!(
+            r#"<styleSheet xmlns="{}" xmlns:mc="{}">{content}</styleSheet>"#,
+            crate::SML_NS, ooxml_core::name::MC_NS,
+        );
+        ooxml_core::XmlDocument::parse(xml.as_bytes()).unwrap()
     }
 }

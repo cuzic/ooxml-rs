@@ -130,8 +130,8 @@ pub(crate) struct Carry {
     /// differed (R3's style seed, §7.1 (c)); it counts only while the cell's
     /// style is not the Base's (net rule, J1g).
     pub(crate) style_seq: Option<u64>,
-    /// The cell's `s` at the Base (inherited by later snapshots).
-    pub(crate) base_s: u32,
+    /// The cell's `s` at the Base, or `None` for a missing Base cell.
+    pub(crate) base_s: Option<u32>,
 }
 
 /// The id maps as of the commit mark: what a replay starts from (§3.2).
