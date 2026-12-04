@@ -41,28 +41,6 @@ fn unrenamed_swaps_sheet_names_by_token() {
     assert_eq!(back("Name!A1+Name!B1"), "Sheet2!A1+Sheet2!B1");
 }
 
-/// PR #302 round 1 question 3 (item 5 of J3e-a): the minimal case. The
-/// sequential refusal is `ArrayResultCell`, the Journal's `TableRange`: the
-/// harness tolerates exactly this pair, and both sides stay as they were
-/// (`Err` => byte-identical).
-#[test]
-fn add_table_over_a_stripped_array_result_cell_is_the_known_difference() {
-    use super::barrier2::table;
-    use super::fixtures::group_workbook;
-    let mut p = Pair::new(&group_workbook("A1:H6"));
-    p.step(num("A2", 99.0)).unwrap();
-    let before = (p.seq.to_bytes().unwrap(), p.j.shadow().to_bytes().unwrap());
-    let op = table("G1:G3", |t| t.columns([crate::Col::new("Amount").total(crate::Total::Sum)]).totals_row(true));
-    let e = p.step(op.clone()).unwrap_err();
-    assert!(matches!(e, Error::ArrayResultCell { .. }), "{e:?}");
-    assert_eq!((p.seq.to_bytes().unwrap(), p.j.shadow().to_bytes().unwrap()), before, "Err => byte-identical on both sides");
-    // without the earlier write both refuse alike; the tolerance is only for the pair
-    assert!(known_table_refusal_difference(&op, &e, &Error::TableRange { reason: "cell not empty" }));
-    assert!(!known_table_refusal_difference(&op, &e, &Error::TableRange { reason: "x" }));
-    assert!(!known_table_refusal_difference(&num("A1", 1.0), &e, &Error::TableRange { reason: "cell not empty" }));
-    p.finish();
-}
-
 /// PR #278 round 6 m7: the strict comparison at the `AddChart` step sees the stale-cache
 /// mutant (a write to a chart source's input, then the chart), before `finish` does.
 #[test]

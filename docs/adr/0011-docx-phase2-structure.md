@@ -1079,3 +1079,10 @@ Recorded with the implementation (`impl/docx-phase2`); additive or clarifying.
   `crates/ooxml-docx/tests/oracle/phase2_registries.py`. The Rust tests check
   unchanged ZIP bytes on refusal, unchanged nodes and entries on success, and
   the appended OPC entries using an independent XML parser.
+
+### Post-acceptance note: Glossary bookmark ownership
+
+Bookmark names, field and hyperlink references, and marker removal use the
+main annotation stories. A part related directly to the glossary alone
+is preserved, as in ADR-0015's main comment deletion. The registry still
+counts glossary annotation IDs when allocating a new bookmark ID.

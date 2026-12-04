@@ -25,6 +25,8 @@ pub(crate) enum BarrierMutant {
     ReplayCanonical,
     /// `add_table` has no target (J1c2).
     TableNoTargets,
+    /// Constructing the ordinary input prefix for add_table fails.
+    TableProjectionFails,
     /// A salted-by-the-OS password protection is accepted (J1c2).
     AllowUnsalted,
 }
