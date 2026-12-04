@@ -214,3 +214,155 @@ fn deleting_the_whole_chart_range_is_refused_and_changes_nothing() {
     assert_eq!(p.seq.to_bytes().unwrap(), before);
     p.finish();
 }
+
+#[test]
+fn dimension_still_rejects_growth_on_an_unaffected_sheet() {
+    use super::fixed::rezip_replace;
+    use super::fixtures::position_workbook_flat;
+    use super::predicates::p_dimension;
+
+    let source = position_workbook_flat();
+    let mut pair = Pair::new(&source);
+    pair.step(ren("Sheet2", "Zed")).unwrap();
+    let record = pair.journal_side_record(&pair.j);
+    assert_eq!(record.loosened_sheets, [1].into());
+    let saved = pair.j.save().unwrap();
+    let base = Doc::of(&source);
+    p_dimension(&base, &Doc::of_model(&saved, &pair.model), &record).unwrap();
+    let damaged = rezip_replace(
+        &saved,
+        "xl/worksheets/sheet1.xml",
+        r#"<dimension ref="A1:C8"/>"#,
+        r#"<dimension ref="A1:J8"/>"#,
+    );
+    let outcome = p_dimension(&base, &Doc::of_model(&damaged, &pair.model), &record);
+    assert!(
+        matches!(&outcome, Err(reason) if reason.contains("sheet 0: no cell differs")),
+        "unaffected sheet growth was missed: {outcome:?}"
+    );
+    let affected = rezip_replace(
+        &saved,
+        "xl/worksheets/sheet2.xml",
+        r#"<dimension ref="A1:A2"/>"#,
+        r#"<dimension ref="A1:D9"/>"#,
+    );
+    p_dimension(&base, &Doc::of_model(&affected, &pair.model), &record).unwrap();
+}
+
+#[test]
+fn dimension_keeps_real_table_writes_across_sheet_epoch() {
+    use super::fixed::rezip_replace;
+    use super::fixtures::position_workbook_flat;
+    use super::predicates::p_dimension;
+
+    let source = position_workbook_flat();
+    let mut pair = Pair::new(&source);
+    let base = Doc::of(&source);
+    pair.step(super::barrier2::table("H7:J9", |table| table)).unwrap();
+    let post_table = Doc::of_model(&pair.j.shadow().to_bytes().unwrap(), &pair.model);
+    let observed: BTreeSet<_> = ["H7", "I7", "J7"]
+        .into_iter()
+        .map(|address| pair.model.id_of((0, at(address))))
+        .filter(|&cell| post_table.content_differs(&base, cell, true))
+        .collect();
+    assert_eq!(observed.len(), 3);
+    assert!(observed.is_subset(&pair.journal_side_record(&pair.j).targets));
+    pair.step(ren("Sheet2", "Zed")).unwrap();
+    let after = pair.journal_side_record(&pair.j);
+    assert_eq!(after.loosened_sheets, [1].into());
+    assert!(observed.is_disjoint(&after.targets));
+    assert_eq!(after.dimension_barrier_cells, observed);
+    assert!(observed.is_subset(&after.changed));
+
+    let saved = pair.finish().journal.unwrap();
+    let output = Doc::of_model(&saved, &pair.model);
+    p_dimension(&base, &output, &after).unwrap();
+    let mut missing_mark = after.clone();
+    missing_mark.changed.remove(&(0, at("H7")));
+    let outcome = p_dimension(&base, &output, &missing_mark);
+    assert!(
+        matches!(&outcome, Err(reason) if reason.contains("H7 differs from the Base but is not in the changed set")),
+        "the observation must not replace the Journal's changed evidence: {outcome:?}"
+    );
+    let damaged = rezip_replace(
+        &saved,
+        "xl/worksheets/sheet1.xml",
+        r#"<dimension ref="A1:J8"/>"#,
+        r#"<dimension ref="A1:G8"/>"#,
+    );
+    let outcome = p_dimension(&base, &Doc::of_model(&damaged, &pair.model), &after);
+    assert!(
+        matches!(&outcome, Err(reason) if reason.contains("H7 is outside")),
+        "the dimension missed an observed write: {outcome:?}"
+    );
+}
+
+#[test]
+fn dimension_barrier_observation_ignores_unchanged_headers_and_refusals() {
+    use super::fixed::rezip_replace;
+    use super::fixtures::position_workbook_flat;
+    use super::predicates::p_dimension;
+
+    let mut fixture = Workbook::from_bytes(position_workbook_flat()).unwrap();
+    for (address, header) in [("H7", "Name"), ("I7", "Quantity"), ("J7", "Price")] {
+        let at = at(address);
+        fixture.worksheet().unwrap().cell_mut(at.row, at.col).unwrap().set_string(header).unwrap();
+    }
+    let source = fixture.to_bytes().unwrap();
+    let mut pair = Pair::new(&source);
+    let input = super::barrier2::table("H7:J9", |table| {
+        table.columns([crate::Col::new("Name"), crate::Col::new("Quantity"), crate::Col::new("Price")])
+    });
+    pair.step(input.clone()).unwrap();
+    assert!(pair.dimension_barrier_cells.is_empty());
+    assert!(pair.step(input).is_err());
+    assert!(pair.dimension_barrier_cells.is_empty());
+    pair.step(ren("Sheet2", "Zed")).unwrap();
+    let record = pair.journal_side_record(&pair.j);
+    let saved = pair.j.save().unwrap();
+    let damaged = rezip_replace(
+        &saved,
+        "xl/worksheets/sheet1.xml",
+        r#"<dimension ref="A1:J8"/>"#,
+        r#"<dimension ref="A1:K8"/>"#,
+    );
+    let outcome = p_dimension(&Doc::of(&source), &Doc::of_model(&damaged, &pair.model), &record);
+    assert!(
+        matches!(&outcome, Err(reason) if reason.contains("sheet 0: no cell differs")),
+        "a no-op header must not excuse growth: {outcome:?}"
+    );
+}
+
+#[test]
+fn dimension_tracks_sheet_identity_after_moves() {
+    use super::fixed::rezip_replace;
+    use super::predicates::p_dimension;
+
+    let source = super::sheets::book();
+    let mut pair = Pair::new(&source);
+    pair.step(super::sheets::mv(0, 3)).unwrap();
+    let mut table = super::barrier2::table("H7:J9", |table| table);
+    table.sheet = 3;
+    pair.step(table).unwrap();
+    pair.step(ren("Sc", "Zed")).unwrap();
+    let record = pair.journal_side_record(&pair.j);
+    assert_eq!(record.loosened_sheets, [0, 2, 3].into());
+    assert_eq!(
+        record.dimension_barrier_cells,
+        ["H7", "I7", "J7"].into_iter().map(|address| (0, at(address))).collect()
+    );
+    let saved = pair.j.save().unwrap();
+    let base = Doc::of(&source);
+    p_dimension(&base, &Doc::of_model(&saved, &pair.model), &record).unwrap();
+    let damaged = rezip_replace(
+        &saved,
+        "xl/worksheets/sheet2.xml",
+        r#"<dimension ref="A1:A3"/>"#,
+        r#"<dimension ref="A1:D9"/>"#,
+    );
+    let outcome = p_dimension(&base, &Doc::of_model(&damaged, &pair.model), &record);
+    assert!(
+        matches!(&outcome, Err(reason) if reason.contains("sheet 1: no cell differs")),
+        "the untouched logical Sb sheet must stay strict: {outcome:?}"
+    );
+}
