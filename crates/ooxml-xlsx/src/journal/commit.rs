@@ -16,6 +16,17 @@ use super::state::{StyleSeedCandidate, p_content, state_of, style_index};
 use super::{CellKey, Journal, JournalError};
 use crate::error::Result;
 use crate::reference::CellIndex;
+use crate::workbook::Workbook;
+
+fn read_current_styles(shadow: &mut Workbook, candidates: &mut [StyleSeedCandidate]) -> Result<()> {
+    for sheet in candidates.chunk_by_mut(|a, b| a.seed.0 == b.seed.0) {
+        let mut cells = shadow.indexed_cells(sheet[0].seed.0)?;
+        for candidate in sheet {
+            candidate.current = cells.node(candidate.seed.1)?.map(style_index);
+        }
+    }
+    Ok(())
+}
 
 /// The inputs of R3's `finish_calc` (§7.1), read off the tracked cells.
 #[derive(Debug, Default)]
@@ -205,8 +216,17 @@ impl Journal {
             if let (Some(q), Some(base_formula)) = (content_seq, base_formula) {
                 out.seeds.push((sheet, at));
                 out.written.push((sheet, at, q));
-                let snap = self.shadow.snapshot_cell(sheet, at)?;
-                let cur = state_of(&mut self.shadow, sheet, at, snap.node())?;
+                let current = self.shadow.snapshot_cell(sheet, at)
+                    .and_then(|snap| state_of(&mut self.shadow, sheet, at, snap.node()));
+                let cur = match current {
+                    Ok(current) => current,
+                    Err(error) => {
+                        // Earlier style cells also preceded this content read
+                        // before the style lookups were batched.
+                        read_current_styles(&mut self.shadow, &mut style_candidates)?;
+                        return Err(error);
+                    }
+                };
                 let cur_p = p_content(&self.shadow, sheet, at, &cur);
                 if cur_p.is_formula() != base_formula {
                     out.formula_set_changed = true;
@@ -233,12 +253,7 @@ impl Journal {
                 out.cached.push((sheet, at));
             }
         }
-        for sheet in style_candidates.chunk_by_mut(|a, b| a.seed.0 == b.seed.0) {
-            let mut cells = self.shadow.indexed_cells(sheet[0].seed.0)?;
-            for candidate in sheet {
-                candidate.current = cells.node(candidate.seed.1)?.map(style_index);
-            }
-        }
+        read_current_styles(&mut self.shadow, &mut style_candidates)?;
         self.style_comparison.append_changed_seeds(&self.shadow, style_candidates, &mut out.style_seeds);
         // a dead id's formula change is still a formula-set change
         // (`adr_dead_mark_drops_fx`)

@@ -791,6 +791,36 @@ mod tests {
     }
 
     #[test]
+    fn style_comparison_reports_earlier_lookup_error_before_content_error() {
+        use crate::journal::Journal;
+        use crate::journal::op::{Api, CellCall};
+        use crate::journal::tests::{c1, num};
+
+        let mut journal = Journal::open(style_journal_fixture()).unwrap();
+        journal.append(Api::Native, c1("A1", CellCall::StyleIndex(4))).unwrap();
+        journal.append(Api::Native, num("A2", 5.0)).unwrap();
+
+        // Inject distinct failures after the successful writes, which
+        // normally preflight every cell they would make a seed.
+        let shadow = journal.shadow_mut();
+        let part = shadow.sheets[0].part.clone().unwrap();
+        let xml = concat!(
+            r#"<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" "#,
+            r#"xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006">"#,
+            r#"<sheetData><row r="1"><c r="A1"><mc:AlternateContent><mc:Fallback/></mc:AlternateContent></c></row>"#,
+            r#"<row r="2"><mc:AlternateContent><mc:Fallback/></mc:AlternateContent><c r="A2"/></row></sheetData>"#,
+            r#"</worksheet>"#,
+        );
+        shadow.pkg.set_part(&part, xml.as_bytes()).unwrap();
+        shadow.indexes.clear();
+        std::assert_matches!(
+            journal.calc_inputs(),
+            Err(crate::Error::Core(ooxml_core::Error::UnresolvedSibling(name)))
+                if name == QName::new("http://schemas.openxmlformats.org/spreadsheetml/2006/main", "c")
+        );
+    }
+
+    #[test]
     fn style_comparison_reuses_equivalence_and_rebuilds_with_the_shadow() {
         use crate::journal::Journal;
         use crate::journal::op::{Api, CellCall};
