@@ -1465,6 +1465,63 @@ The style index in this internal projection is the shadow's session index.
 U8 must decide how to represent styles at its public boundary under
 ADR-0024 §6.1.
 
+### U4b-1 — sequential range writes (#501)
+
+`Workbook::write_changed_cells(sheet, writes) -> Result<usize>` and
+`Workbook::clear_range(sheet, range) -> Result<usize>` land for the sequential
+side; the Journal twins and the `WriteValue` extension are U4b-2. Both resolve
+the sheet through `worksheet_ref`; the `Worksheet` methods are crate-private.
+
+- **Shared predicate.** The §4.4 core of R1 is `edit::content_style_same(op,
+  planned_s, state, node)`. `report_write` calls it on the plan, the pre-drop
+  calls it on the state read from the cell; R1's results are unchanged.
+- **Pre-drop** (reads only). Every write is validated first through
+  `plan_write_value` (an invalid value is an `Err` even if the cell would
+  drop; `DuplicateCellWrite` is judged on the input). That function only plans:
+  the shared-string slot is reserved later, by the batch plan, so dropped
+  strings reserve nothing. A string is compared as R1 compares it (the
+  prospective index of `StringPlan`). A write that sets no `s` is equal on
+  style; `DateTime`/`Duration` are equal only when the cell's current
+  `DateKind` equals the write's (`Elapsed` for `Duration`). A constant on a
+  formula cell drops when it equals the cache (number by value; `str`, `b`,
+  `e` by type and value; none when the cache is stripped). A `Formula` write
+  drops on the effective formula (shared member: master text translated by
+  `translate_shared_formula`; master and every other kind: the stored text);
+  an ambiguous group or a member without a master never drops.
+  `FormulaWithResult` never drops. `RemoveFormula` on a cell without a formula
+  drops (the plan skips it as well). `Clear`/`ClearValue` on an empty or absent
+  cell drop. Numbers compare as f64 with `==` (`-0` and `0` drop each other; `NaN` never drops). A string compares with the text `read_range` returns (`text_of`: outer whitespace of a `t` without `xml:space="preserve"`, `_xHHHH_` decoded per `t`). A constant `t="str"` (Excel's array result cells) compares the same way. Known behavior: a formula whose cache is `t="d"` loses the formula on a value-mode round trip, because `read_range` returns `date_kind: None` for it and a date write then changes the style; Excel does not write `t="d"`, so it is not handled.
+- **Clearing set.** `plan_cell_writes` takes a slice of
+  `ClearingFormulaGroup`. A shared group joins it when the writes **left after
+  the drop** cover its master and every member, it has exactly one master with
+  a `ref`, no `ambiguous_group`, and every member lies inside that `ref`. A
+  group in the set gets no hand-off. A call covering part of a group refuses
+  with `SharedFormulaMaster` when it holds two or more of its cells, as
+  `write_cells` does; a single cell of a group still takes the ordinary
+  hand-off (also after a drop left only one).
+- **`clear_range`** writes `ClearValue` to the stored cells with content in the
+  normalized range (`has_extent_content`, the test of `used_range(Values)`).
+  A range outside the sheet is `OutOfRange`, as in `read_range`. Merge members
+  without content are skipped; with content they are `MergedCell`. Array
+  members and anchors, table headers and `vm` cells refuse the whole call.
+- **Round 1 (#509): the pre-drop compares by value and plain text.** A
+  non-formula cell's number is compared by the parsed `f64` of its stored `v`
+  against the written value (`t` absent or `n`; an unreadable `v` never drops),
+  so Excel's 17-digit and `E` spellings (`0.33333333333333331`, `2E-3`) read
+  equal; `DateTime`/`Duration` compare the serial the same way and still need
+  the current `DateKind` to match. A string write drops when it equals the
+  plain text the cell reads (shared or inline, run texts concatenated,
+  `rPh`/`phoneticPr` left out), whatever the item's runs, phonetics or `sst`
+  duplicates: not writing loses no data. R1 is unchanged and keeps the literal
+  §4.4 spelling rule. An equal `Formula` write drops without the formula-text
+  validation (`MissingFunctionPrefix` etc.): a stored `XLOOKUP(...)` without
+  `_xlfn.` round-trips as `Ok(0)`, while `write_cells` would refuse it; a
+  changed formula is validated as before.
+- A text write to a table header renames the column, as in `write_cells`; any
+  other write to a header is `TableHeaderCell`. A protected sheet is not a
+  refusal of cell writes in this crate, so the range writes do not refuse it
+  either.
+
 ### U6 — defined names (#172)
 
 - `SheetRef` (§2) landed here, ahead of U2, for the `scope` argument; `worksheet_ref` did

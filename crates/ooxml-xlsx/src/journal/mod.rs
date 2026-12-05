@@ -1434,6 +1434,9 @@ impl Journal {
         (content_written, style_written, named): (bool, bool, bool),
     ) -> std::result::Result<(), JournalError> {
         let internal = |source| JournalError::Internal { seq, source };
+        // a hand-off's new master is written without being named: the call
+        // rewrites its `f` and never its style, so it is no style seed
+        // (#464; R3 (c): only a style *write* seeds)
         let cur = self
             .shadow
             .snapshot_cell(sheet, at)
@@ -1454,7 +1457,7 @@ impl Journal {
             if content_written {
                 t.content_seq = Some(seq);
             }
-            if style_written {
+            if style_written && named {
                 t.style_seqs.push(seq);
             }
             Ok(())
@@ -1492,7 +1495,7 @@ impl Journal {
         } else if cur.present && t.state.present && cur.content == t.state.content {
             t.differs = true;
             t.content_seq = None;
-            if style_written {
+            if style_written && named {
                 t.style_seqs.push(seq);
             }
             if content_written {
@@ -1547,7 +1550,7 @@ impl Journal {
                     t.content_seq
                 };
             }
-            if style_written {
+            if style_written && named {
                 t.style_seqs.push(seq);
             }
             Ok(())
