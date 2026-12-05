@@ -53,17 +53,41 @@ pub struct Handle<T> {
     pub condvar: Condvar,
     /// `Some` for handles that support `transaction()`.
     txn: Option<TxnOps<T>>,
+    /// Test hook: the next rollback fails (1) or panics (2) instead of running.
+    #[cfg(feature = "fault-injection")]
+    rollback_fault: std::sync::atomic::AtomicU8,
 }
 
 impl<T> Handle<T> {
     /// A handle around an owned value, without transactions.
     pub fn new(value: T) -> Self {
-        Self { mutex: Mutex::new(Slot { value, owner: None, entry: 0, recovered: None }), condvar: Condvar::new(), txn: None }
+        Self { mutex: Mutex::new(Slot { value, owner: None, entry: 0, recovered: None }), condvar: Condvar::new(),
+            txn: None,
+            #[cfg(feature = "fault-injection")]
+            rollback_fault: std::sync::atomic::AtomicU8::new(0),
+        }
     }
 
     /// A handle that supports `transaction()`.
     pub fn with_transactions(value: T, ops: TxnOps<T>) -> Self {
         Self { txn: Some(ops), ..Self::new(value) }
+    }
+
+    /// Arms a failure of the next rollback (`panic`: a panic, else an `Err`).
+    #[cfg(feature = "fault-injection")]
+    pub fn inject_rollback_fault(&self, panic: bool) {
+        self.rollback_fault.store(if panic { 2 } else { 1 }, std::sync::atomic::Ordering::SeqCst);
+    }
+
+    /// Cuts `value` back to `entry` (through the armed fault, if any).
+    fn roll_back(&self, ops: &TxnOps<T>, value: &mut T, entry: u64) -> Result<(), ooxml_xlsx::Error> {
+        #[cfg(feature = "fault-injection")]
+        match self.rollback_fault.swap(0, std::sync::atomic::Ordering::SeqCst) {
+            1 => return Err(ooxml_xlsx::Error::InvalidStructuralBand { at: 0, count: 0 }),
+            2 => panic!("injected rollback panic"),
+            _ => {}
+        }
+        (ops.rollback)(value, entry)
     }
 }
 
@@ -85,7 +109,7 @@ fn recover<T>(handle: &Handle<T>, guard: &mut MutexGuard<'_, Slot<T>>) -> Option
     let failure = match &handle.txn {
         // The panic left the value mid-call: a second panic here must not
         // keep the owner set (other threads would wait forever).
-        Some(ops) => match catch_unwind(AssertUnwindSafe(|| (ops.rollback)(&mut guard.value, entry))) {
+        Some(ops) => match catch_unwind(AssertUnwindSafe(|| handle.roll_back(ops, &mut guard.value, entry))) {
             Ok(Ok(())) => None,
             Ok(Err(error)) => Some(error.to_string()),
             Err(_) => Some("the rollback panicked too".to_owned()),
@@ -288,7 +312,8 @@ pub fn end<T: Send>(py: Python<'_>, handle: &Handle<T>, failed: bool) -> PyResul
         let mut guard = handle.mutex.lock().unwrap_or_else(|poison| poison.into_inner());
         if guard.owner != Some(me) {
             // A panic already rolled this transaction back and ended it.
-            if guard.recovered.take() == Some(me) {
+            if guard.recovered == Some(me) {
+                guard.recovered = None;
                 return Outcome::Done;
             }
             return Outcome::NotOwner;
@@ -297,15 +322,20 @@ pub fn end<T: Send>(py: Python<'_>, handle: &Handle<T>, failed: bool) -> PyResul
             return Outcome::Recovered(recover(handle, &mut guard));
         }
         let entry = guard.entry;
-        let rolled = match (&handle.txn, failed) {
-            (Some(ops), true) => (ops.rollback)(&mut guard.value, entry),
+        let rolled = catch_unwind(AssertUnwindSafe(|| match (&handle.txn, failed) {
+            (Some(ops), true) => handle.roll_back(ops, &mut guard.value, entry),
             _ => Ok(()),
-        };
+        }));
+        // Every exit releases the owner, even when the rollback panicked
+        // (other threads would wait forever otherwise).
         guard.owner = None;
         handle.condvar.notify_all();
         match rolled {
-            Ok(()) => Outcome::Done,
-            Err(error) => Outcome::RollbackFailed(error),
+            Ok(Ok(())) => Outcome::Done,
+            Ok(Err(error)) => Outcome::RollbackFailed(error),
+            // The rollback did not finish: re-raise with the guard held, which
+            // poisons the mutex, so every later call fails with `HandlePoisoned`.
+            Err(payload) => std::panic::resume_unwind(payload),
         }
     });
     match outcome {

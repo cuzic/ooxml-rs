@@ -1725,8 +1725,14 @@ position resolves to nothing). Times round to milliseconds, so `time(23, 59, 59,
   the fault-injection wheel only.
 - Docstring caveats (§11.2): enter and exit on one thread; an open transaction blocks other
   threads; `__del__` does not recover it.
-- Not covered by a test: a `truncate` that fails inside `__exit__` (the public Journal has no hook
-  to make a truncate fail; the replay fault is `cfg(test)` inside the crate).
+- Round 1 (#524): the rollback in the normal `__exit__` path runs under `catch_unwind` like
+  `recover`: a panic still clears the owner and notifies, then re-panics with the guard held, so
+  the mutex is poisoned and every later call is `HandlePoisoned` (no thread waits forever).
+  A rollback `Err` clears the owner and chains onto the block's exception. Both are tested
+  through `Workbook.__inject_rollback_fault(panic)` (fault-injection wheel only, binding-side).
+  The owner is the OS thread: other asyncio tasks on it are not excluded, so do not `await`
+  inside the block (docstring). A foreign `__exit__` no longer clears another thread's
+  `recovered` mark.
 
 ### U9 — Python docx/pptx API (#174)
 

@@ -543,3 +543,70 @@ def test_a_poisoned_handle_fails_a_waiting_thread_with_poisoned_error():
     thread.join(JOIN)
     assert not thread.is_alive()
     assert isinstance(failure[0], R.PoisonedError)
+
+
+# --- a failing rollback in __exit__ (M1, m1; fault-injection wheel only) --------
+
+
+@pytest.mark.fault_injection
+def test_a_panicking_rollback_in_exit_releases_the_owner_and_poisons_the_handle():
+    scenario(
+        """
+        wb = R.Workbook.new()
+        wb.write_cells(0, [("A1", 1)])
+        seen = []
+        def worker():
+            try:
+                with wb.transaction():
+                    wb.write_cells(0, [("A2", 2)])
+                    getattr(wb, "__inject_rollback_fault")(True)
+                    raise KeyError("boom")
+            except BaseException as e:
+                seen.append(("worker", type(e).__name__))
+        t = threading.Thread(target=worker, daemon=True)
+        t.start(); t.join(20)
+        assert seen == [("worker", "PanicException")], seen
+        def other():
+            try:
+                wb.read_cell(0, "A1")
+            except BaseException as e:
+                seen.append(("other", type(e).__name__))
+        o = threading.Thread(target=other, daemon=True)
+        o.start(); o.join(20)
+        assert not o.is_alive(), "another thread waits forever"
+        assert ("other", "PoisonedError") in seen, seen
+        try:
+            wb.read_cell(0, "A1")
+        except R.PoisonedError:
+            pass
+        """,
+        timeout=40.0,
+    )
+
+
+@pytest.mark.fault_injection
+def test_a_failing_rollback_in_exit_chains_the_original_error_and_frees_the_handle():
+    wb, _ = seeded()
+    resumed = threading.Event()
+    others: list = []
+
+    def other():
+        others.append(wb.read_cell(0, "A1"))
+        resumed.set()
+
+    with pytest.raises(BaseException) as caught:
+        with wb.transaction():
+            wb.write_cells(0, [("A2", 2)])
+            getattr(wb, "__inject_rollback_fault")(False)
+            t = threading.Thread(target=other, daemon=True)
+            t.start()
+            assert not resumed.wait(0.3)
+            raise KeyError("boom")
+    assert not isinstance(caught.value, KeyError)
+    assert isinstance(caught.value.__cause__, KeyError)
+    assert resumed.wait(JOIN)
+    t.join(JOIN)
+    assert others == [1]
+    wb.write_cells(0, [("A3", 3)])  # usable, and no transaction is open
+    with wb.transaction():
+        pass

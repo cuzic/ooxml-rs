@@ -335,6 +335,9 @@ impl Workbook {
     /// the block back if it raises.
     ///
     /// Enter and exit the block on one thread (the `with` statement does).
+    /// The owner is the OS thread, not a coroutine: other asyncio tasks (or
+    /// greenlets) on the same thread are not excluded, so their edits land
+    /// inside the transaction. Do not `await` inside the block.
     /// While it is open only that thread can use the workbook: every call from
     /// another thread (reads too) waits, with the GIL released, until the block
     /// ends, so a transaction left open (a generator never closed) blocks the
@@ -368,6 +371,14 @@ impl Workbook {
             _ => return Err(PyValueError::new_err(format!("unknown apply step {step:?}"))),
         };
         run(py, &self.handle, None, None, |j| Ok::<_, Error>(j.inject_fault(step, panic)))
+    }
+
+    /// Makes the next transaction rollback fail (`panic`: panic, else an `Err`)
+    /// (fault-injection test builds only).
+    #[cfg(feature = "fault-injection")]
+    #[doc(hidden)]
+    fn __inject_rollback_fault(&self, panic: bool) {
+        self.handle.inject_rollback_fault(panic);
     }
 
     /// `(crate, kind)` of what refuses every edit of this workbook, or `None`.
