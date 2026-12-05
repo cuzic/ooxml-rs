@@ -71,6 +71,9 @@ pub(crate) struct SideRecord {
     pub(crate) dynamic_formula: bool,
     /// A structural op ran (none in J1).
     pub(crate) structural_ops: bool,
+    /// Journal side: the sheets a structural op moved cells of (the upper bound of the
+    /// `dimension` is not checked on them; PR #513 round 1 m3).
+    pub(crate) structural_sheets: BTreeSet<usize>,
     /// The sheets an accepted sheet op (add, delete, rename, move) affected: the formula-text
     /// and dimension clauses are loosened for them only (PR #270 round 1 m3).
     pub(crate) loosened_sheets: BTreeSet<usize>,
@@ -137,6 +140,7 @@ impl SideRecord {
             formula_set_changed: false,
             dynamic_formula: false,
             structural_ops: false,
+            structural_sheets: BTreeSet::new(),
             loosened_sheets: BTreeSet::new(),
             structural_strips: BTreeSet::new(),
             structural_calc_chain: false,
@@ -1079,7 +1083,7 @@ pub(crate) fn p_dimension(base: &Doc, out: &Doc, rec: &SideRecord) -> Res {
             // Upper bound for a sheet with changed cells (PR #510 nit; the carry check above
             // bounds only the sheets without any): no larger than the Base's range grown by
             // the changed set, the cells that differ and the cells the epochs carried.
-            if !(rec.structural_ops || rec.loosened_sheets.contains(&i)) && !differing.is_empty() {
+            if !(rec.structural_sheets.contains(&i) || rec.loosened_sheets.contains(&i)) && !differing.is_empty() {
                 let parse = |raw: &RawSheet| raw.dim_ref.as_deref().and_then(|t| CellRange::parse(t).ok());
                 if let (Some(base_ref), Some(out_ref)) = (parse(bs), parse(sh)) {
                     let carried = rec.dimension_carries.must.iter().chain(&rec.dimension_carries.may);

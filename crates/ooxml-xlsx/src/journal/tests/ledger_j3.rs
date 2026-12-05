@@ -49,6 +49,13 @@ pub(super) const ROWS: &[Row] = &[
     // J3c: the comparison's own mutants
     row("NoReopen (oracle 13)", BISIM, "a_kept_shadow_is_not_a_fresh_open", false),
     row("L2 op dropped on J2 (oracle 13 harness)", BISIM, "a_dropped_l2_op_on_one_side_is_seen", true),
+    // J3e-a: oracle 13's comparison (`SaveMutant`; PR #513 round 1 m2)
+    row("DirtyNonSheetParts", BISIM, "a_dirty_styles_part_after_a_save_is_seen", false),
+    row("StaleCensusPosition", BISIM, "stale_derived_state_outside_the_grid_is_seen", false),
+    row("StaleGraphEdge", BISIM, "stale_derived_state_outside_the_grid_is_seen", false),
+    row("StaleSstLookup", BISIM, "stale_derived_state_outside_the_grid_is_seen", false),
+    row("StaleRemovedSheetIds", BISIM, "stale_removed_sheet_ids_after_a_save_are_seen", false),
+    row("ReversedSheetIds", BISIM, "a_reversed_sheet_id_vector_after_a_save_is_seen", false),
     // J3d: `truncate_fast`
     row("FastKeepsKeys", FAST, "the_fast_path_mutants_are_killed", false),
     row("FastKeepsEnds", FAST, "the_fast_path_mutants_are_killed", false),

@@ -1348,7 +1348,7 @@ fn an_equivalent_xf_left_in_place_is_allowed_a_non_equivalent_one_is_not() {
         p.step(op).unwrap();
     }
     finish_allowing_chart_caches(&p, &base);
-    // non-equivalent (3: numFmt 14, so CELL("format") reads "D1" instead of "G",
+    // non-equivalent (3: numFmt 14, so CELL("format") reads "D4" instead of "G",
     // PR #322 round 5 m2): a seed, the chart has no point; no allowance, so the
     // stale-cache mutant is a difference
     chart_equals_plain_chart_over_saved_prefix(&base, &ops(3), 1, None).unwrap();
