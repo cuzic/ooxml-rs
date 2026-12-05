@@ -240,7 +240,7 @@ impl Journal {
             self.echo_settled(key),
             Some(
                 Echo::Cell(CellCall::Formula(_) | CellCall::DynamicFormula(_) | CellCall::FormulaWithFormat(..))
-                    | Echo::Write(WriteValue::Formula(_) | WriteValue::FormulaWithResult(..))
+                    | Echo::Write(WriteValue::Formula(_))
             )
         )
     }

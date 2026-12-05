@@ -115,7 +115,6 @@ enum WVal {
     Error(&'static str),
     Bool(bool),
     Clear,
-    FormulaResult(&'static str, f64),
 }
 
 #[derive(Clone, Debug)]
@@ -368,9 +367,9 @@ fn wval_s() -> impl Strategy<Value = WVal> {
     ]
 }
 
-/// Every kind of `WriteValue` (U4b-2), for the `groups` batches. A
-/// `FormulaWithResult` may spell a formula of the fixtures (round 1 M1: R2
-/// compares its cache too).
+/// Every kind of `WriteValue` (U4b-2), for the `groups` batches. (No
+/// `FormulaWithResult`: the Journal does not take a call that supplies a
+/// cache, ADR-0024 J1a (a).)
 fn wval_all_s() -> impl Strategy<Value = WVal> {
     prop_oneof![
         4 => wval_s(),
@@ -380,8 +379,6 @@ fn wval_all_s() -> impl Strategy<Value = WVal> {
         1 => prop::sample::select(vec!["#N/A", "#DIV/0!"]).prop_map(WVal::Error),
         1 => any::<bool>().prop_map(WVal::Bool),
         1 => Just(WVal::Clear),
-        2 => (prop::sample::select(vec!["A1*7", "A1+A2+1", "A1*2", "SUM(A1:A3)"]), prop::sample::select(vec![2.0, 7.0, 99.0]))
-            .prop_map(|(t, v)| WVal::FormulaResult(t, v)),
     ]
 }
 
@@ -398,7 +395,6 @@ fn write_value(v: &WVal) -> WriteValue {
         WVal::Error(e) => WriteValue::Error((*e).into()),
         WVal::Bool(b) => WriteValue::Bool(*b),
         WVal::Clear => WriteValue::Clear,
-        WVal::FormulaResult(t, v) => WriteValue::FormulaWithResult((*t).into(), crate::CellValue::Number(*v)),
     }
 }
 
@@ -439,9 +435,9 @@ fn keyed_op_s() -> impl Strategy<Value = GenOp> {
         42 => (where_s(), value_s()).prop_map(|(w, v)| GenOp::Content(w, v)),
         8 => (prop::collection::vec((where_s(), wval_s()), 1..=3), 0u32..10).prop_map(|(c, d)| GenOp::Write(c, d == 0)),
         4 => prop::collection::vec((where_s(), wval_all_s()), 1..=3).prop_map(GenOp::Groups),
-        3 => (0u8..4, any::<bool>()).prop_map(|(kind, write)| GenOp::Block { kind, write }),
+        4 => (0u8..4, any::<bool>()).prop_map(|(kind, write)| GenOp::Block { kind, write }),
         26 => (where_s(), style_s()).prop_map(|(w, s)| GenOp::Style(w, s)),
-        9 => (where_s(), 0u8..4).prop_map(|(w, k)| GenOp::TwoHalf(w, k)),
+        12 => (where_s(), 0u8..4).prop_map(|(w, k)| GenOp::TwoHalf(w, k)),
         7 => (0u8..5).prop_map(GenOp::Bait),
         7 => Just(GenOp::SharedBait),
         8 => rc_s().prop_map(GenOp::RowCol),

@@ -111,12 +111,12 @@ fn assert_allowance(ops: &[StructOp], range_now: &str, wrong: &[&str]) {
     let chart = chart_xml(&journal);
     assert!(chart.contains(&format!("<c:f>{range_now}</c:f>")), "{chart}");
     assert!(chart.contains(POINT_19), "{chart}");
-    assert_eq!(chart_output_allowance(&seq, &journal, &base, &p.chart_origins, &Default::default()), Ok(1));
-    assert_eq!(p_equal_allowing_chart_caches(&seq, &journal, &base, &p.chart_origins, true, &Default::default()), Ok(()));
+    assert_eq!(chart_output_allowance(&seq, &journal, &base, &p.chart_origins), Ok(1));
+    assert_eq!(p_equal_allowing_chart_caches(&seq, &journal, &base, &p.chart_origins, true), Ok(()));
     for w in wrong {
         let bad = with_point_0(&journal, w);
-        assert!(chart_output_allowance(&seq, &bad, &base, &p.chart_origins, &Default::default()).is_err(), "{w}");
-        assert!(p_equal_allowing_chart_caches(&seq, &bad, &base, &p.chart_origins, true, &Default::default()).is_err(), "{w}");
+        assert!(chart_output_allowance(&seq, &bad, &base, &p.chart_origins).is_err(), "{w}");
+        assert!(p_equal_allowing_chart_caches(&seq, &bad, &base, &p.chart_origins, true).is_err(), "{w}");
     }
     p.finish();
 }
@@ -129,7 +129,7 @@ fn a_column_delete_after_a_chart_sheet_keeps_the_strict_chart_allowance() {
     let base = super::fixtures::position_workbook_flat();
     let chart = chart_xml(&journal);
     assert!(chart.contains("<c:f>Sheet1!$B$1:$B$3</c:f>") && chart.contains(POINT_19), "{chart}");
-    assert_eq!(chart_output_allowance(&seq, &journal, &base, &p.chart_origins, &Default::default()), Ok(1));
+    assert_eq!(chart_output_allowance(&seq, &journal, &base, &p.chart_origins), Ok(1));
     // a changed value, an invented point and a changed ptCount are refused, and so are they by
     // `Pair::finish`'s comparison
     let broken = |from: &str, to: &str| super::fixed::rezip_replace(&journal, "xl/charts/chart1.xml", from, to);
@@ -138,11 +138,11 @@ fn a_column_delete_after_a_chart_sheet_keeps_the_strict_chart_allowance() {
         broken("<c:ptCount val=\"3\"/>", "<c:ptCount val=\"4\"/>"),
         broken("</c:numCache>", "<c:pt idx=\"3\"><c:v>9</c:v></c:pt></c:numCache>"),
     ] {
-        assert!(chart_output_allowance(&seq, &bad, &base, &p.chart_origins, &Default::default()).is_err());
-        assert!(p_equal_allowing_chart_caches(&seq, &bad, &base, &p.chart_origins, true, &Default::default()).is_err());
+        assert!(chart_output_allowance(&seq, &bad, &base, &p.chart_origins).is_err());
+        assert!(p_equal_allowing_chart_caches(&seq, &bad, &base, &p.chart_origins, true).is_err());
     }
     // an empty record (no origin) refuses the extra point
-    assert!(chart_output_allowance(&seq, &journal, &base, &Default::default(), &Default::default()).is_err());
+    assert!(chart_output_allowance(&seq, &journal, &base, &Default::default()).is_err());
     p.finish();
 }
 

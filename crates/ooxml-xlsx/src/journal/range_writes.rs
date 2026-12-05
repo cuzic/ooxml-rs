@@ -14,11 +14,41 @@ use crate::{CellIndex, CellRange, CellWrite, Workbook};
 
 type Res<T> = std::result::Result<T, JournalError>;
 
+/// The Journal's [`WriteValue`] of a `write_cells` item. `FormulaWithResult`
+/// supplies a cache, which the Journal does not take (J1a (a)).
+pub(crate) fn write_value(w: &CellWrite<'_>) -> Res<WriteValue> {
+    Ok(match w {
+        CellWrite::Number(v) => WriteValue::Number(*v),
+        CellWrite::String(s) => WriteValue::String((*s).into()),
+        CellWrite::IsoDate(s) => WriteValue::IsoDate((*s).into()),
+        CellWrite::DateTime(d, kind) => WriteValue::DateTime(*d, *kind),
+        CellWrite::Duration(days) => WriteValue::Duration(*days),
+        CellWrite::Error(e) => WriteValue::Error((*e).into()),
+        CellWrite::Bool(b) => WriteValue::Bool(*b),
+        CellWrite::Clear => WriteValue::Clear,
+        CellWrite::Formula(t) => WriteValue::Formula((*t).into()),
+        CellWrite::RemoveFormula => WriteValue::RemoveFormula,
+        CellWrite::ClearValue => WriteValue::ClearValue,
+        _ => {
+            return Err(JournalError::Unsupported {
+                op: "with_result",
+                reason: super::op::unsupported_reason("with_result"),
+            });
+        }
+    })
+}
+
 impl Journal {
     /// Writes only the cells whose value differs from what the sheet reads
     /// now (as the View reads it), as one op; returns how many it wrote.
     /// Nothing is appended (no `seq`, no generation) when all are dropped.
-    pub(crate) fn write_changed_cells(&mut self, sheet: usize, writes: &[(CellIndex, WriteValue)]) -> Res<usize> {
+    ///
+    /// A `CellWrite::FormulaWithResult` item is `Unsupported` (J1a (a): the
+    /// Journal has no call that supplies a cache), refused before anything is
+    /// read: the Journal is unchanged.
+    pub(crate) fn write_changed_cells(&mut self, sheet: usize, writes: &[(CellIndex, CellWrite<'_>)]) -> Res<usize> {
+        let writes = writes.iter().map(|(at, w)| Ok((*at, write_value(w)?))).collect::<Res<Vec<_>>>()?;
+        let writes = writes.as_slice();
         self.enter_range_write()?;
         let was_active = self.shadow.registries.strings.is_some();
         let planned = self.plan_changed_in_view(sheet, writes);

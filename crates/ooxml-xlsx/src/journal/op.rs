@@ -10,7 +10,7 @@ use crate::setters::error_value;
 use crate::workbook::Workbook;
 use crate::worksheet::{format_number, plan_inline_write};
 use crate::{
-    Anchor, Chart, Border, CellRange, CellValue, CellWrite, DateKind, DxfFormat, ExcelDateTime, Fill, Font, Format, Image, Link,
+    Anchor, Chart, Border, CellRange, CellWrite, DateKind, DxfFormat, ExcelDateTime, Fill, Font, Format, Image, Link,
     LinkOptions, Note, Rule, SheetProtection, SheetState, SparklineGroup, Table, TableStyle,
     Validation, WorkbookProtection,
 };
@@ -432,7 +432,6 @@ pub(crate) enum WriteValue {
     Bool(bool),
     Clear,
     Formula(String),
-    FormulaWithResult(String, CellValue),
     RemoveFormula,
     ClearValue,
 }
@@ -652,7 +651,6 @@ pub(crate) fn cell_write(v: &WriteValue) -> CellWrite<'_> {
         WriteValue::Bool(b) => CellWrite::Bool(*b),
         WriteValue::Clear => CellWrite::Clear,
         WriteValue::Formula(t) => CellWrite::Formula(t),
-        WriteValue::FormulaWithResult(t, v) => CellWrite::FormulaWithResult(t, v),
         WriteValue::RemoveFormula => CellWrite::RemoveFormula,
         WriteValue::ClearValue => CellWrite::ClearValue,
     }

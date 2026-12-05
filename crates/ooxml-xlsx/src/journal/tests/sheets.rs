@@ -1171,11 +1171,10 @@ fn chart_allowance(p: &Pair, base: &[u8]) -> Result<usize, String> {
         &p.j.shadow().to_bytes().unwrap(),
         base,
         &p.chart_origins,
-        &p.seq_rec.cache_values,
     )
 }
 
-pub(super) fn chart_output_allowance(seq: &[u8], journal: &[u8], base: &[u8], origins: &ChartOrigins, written: &std::collections::BTreeMap<Cell, f64>) -> Result<usize, String> {
+pub(super) fn chart_output_allowance(seq: &[u8], journal: &[u8], base: &[u8], origins: &ChartOrigins) -> Result<usize, String> {
     use crate::journal::project::{diff_keys, project};
     let keys = diff_keys(&project(seq), &project(journal));
     if !keys.iter().all(|k| k.starts_with("xl/charts/chart")) {
@@ -1187,12 +1186,6 @@ pub(super) fn chart_output_allowance(seq: &[u8], journal: &[u8], base: &[u8], or
         // the Base cell each point came from, never a position in the output's range
         let lookup = |ref_i: usize, idx: usize| {
             let id = origins.get(k.as_str()).and_then(|refs| refs.get(ref_i)).and_then(|cells| cells.get(idx)).copied().flatten();
-            // a cell a `FormulaWithResult` wrote keeps the cache it gave when
-            // the net rule leaves it unstripped (PR 514 round 1): that is its
-            // value, not the Base's
-            if let Some(n) = id.and_then(|c| written.get(&c)) {
-                return Some(n.to_string());
-            }
             base_cache(&base_wb, &base_names, id)
         };
         let read = |bytes: &[u8]| String::from_utf8(Workbook::from_bytes(bytes.to_vec()).unwrap().pkg.read_part(k).unwrap().to_vec()).unwrap();
@@ -1465,10 +1458,9 @@ fn generated_chart_prefix(
     }
     let allow_base_points = revert && insert_rows == 0;
     let origins = p.chart_origins.clone();
-    let written = p.seq_rec.cache_values.clone();
     let out = if allow_base_points {
         p.finish_with_projection(|seq, journal| {
-            let differences = chart_output_allowance(seq, journal, &base, &origins, &written)?;
+            let differences = chart_output_allowance(seq, journal, &base, &origins)?;
             if differences == 1 {
                 Ok(())
             } else {

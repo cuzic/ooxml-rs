@@ -4,7 +4,7 @@
 
 use super::fixtures::{custom_styles, oracle_workbook, package};
 use super::*;
-use crate::{CellRange, CellValue, Col, DateKind, FormulaRead, FormulaText, RangeRead, ReadOptions, ReadValue, SheetRef, Table};
+use crate::{CellRange, CellValue, CellWrite, Col, DateKind, FormulaRead, FormulaText, RangeRead, ReadOptions, ReadValue, SheetRef, Table};
 
 /// The sequential reference and the Journal over one Base.
 struct Twin {
@@ -31,7 +31,7 @@ impl Twin {
         let before = state_of_journal(&self.j);
         let cw: Vec<_> = writes.iter().map(|(at, v)| (*at, cell_write(v))).collect();
         let s = self.seq.write_changed_cells(SheetRef::Index(0), &cw);
-        let j = self.j.write_changed_cells(0, writes);
+        let j = self.j.write_changed_cells(0, &cw);
         self.same(s, j, &before)
     }
 
@@ -292,7 +292,6 @@ fn every_kind_of_write_value_matches_the_sequential_call() {
         (at("E7"), WriteValue::Bool(true)),
         (at("E8"), WriteValue::Clear),
         (at("E9"), WriteValue::Formula("=A1+1".into())),
-        (at("E10"), WriteValue::FormulaWithResult("A1+2".into(), CellValue::Number(3.0))),
         (at("E11"), WriteValue::RemoveFormula),
         (at("E12"), WriteValue::ClearValue),
     ];
@@ -305,24 +304,7 @@ fn every_kind_of_write_value_matches_the_sequential_call() {
     }
     let mut t = Twin::new(&oracle_workbook("A1:E12"));
     let wrote = t.changed(&kinds).unwrap();
-    assert!(wrote >= 9, "{wrote}");
-    t.finish();
-}
-
-#[test]
-fn a_formula_with_a_result_is_never_dropped_and_echoes_as_a_formula() {
-    let mut t = Twin::new(&oracle_workbook("A1:E12"));
-    let same = (at("C1"), WriteValue::FormulaWithResult("A1*2".into(), CellValue::Number(2.0)));
-    assert_eq!(t.changed(std::slice::from_ref(&same)), Ok(1));
-    assert_eq!(t.changed(&[same]), Ok(1));
-    let k = t.j.cell_key(0, at("C1"));
-    let key = super::super::op::Key::Cell {
-        sheet: k.sheet,
-        row: k.row,
-        col: k.col,
-        field: super::super::op::Field::Content,
-    };
-    assert!(t.j.echoes_a_formula(&key), "the echo of FormulaWithResult is a formula");
+    assert!(wrote >= 8, "{wrote}");
     t.finish();
 }
 
@@ -568,33 +550,6 @@ fn a_recovered_journal_replays_a_group_op() {
 // ---- round 1 (PR 514) -------------------------------------------------------
 
 #[test]
-fn a_formula_with_a_new_cache_over_the_same_text_is_kept_m1() {
-    // C1 is `A1*2` cached 2 in the Base: the new cache 99 is the caller's
-    let w = || (at("C1"), WriteValue::FormulaWithResult("A1*2".into(), CellValue::Number(99.0)));
-    let mut t = Twin::new(&oracle_workbook("A1:E12"));
-    assert_eq!(t.changed(&[w()]), Ok(1));
-    let bytes = t.finish();
-    assert!(formula_caches(&bytes).iter().any(|c| c.1 == "C1" && c.3.as_deref() == Some("99")));
-    // after an input edit that leaves C1's strip pending
-    let mut t = Twin::new(&oracle_workbook("A1:E12"));
-    t.op(num("A1", 5.0));
-    assert_eq!(t.changed(&[w()]), Ok(1));
-    let bytes = t.finish();
-    assert!(formula_caches(&bytes).iter().any(|c| c.1 == "C1" && c.3.as_deref() == Some("99")));
-    // the same cache as the Base's, over a pending strip: the write's
-    let mut t = Twin::new(&oracle_workbook("A1:E12"));
-    t.op(num("A1", 5.0));
-    let same = (at("C1"), WriteValue::FormulaWithResult("A1*2".into(), CellValue::Number(2.0)));
-    assert!(t.changed(&[same]).is_ok());
-    t.finish();
-    // the Base's own cache, written back as a result
-    let mut t = Twin::new(&oracle_workbook("A1:E12"));
-    let same = (at("C1"), WriteValue::FormulaWithResult("A1*2".into(), CellValue::Number(2.0)));
-    assert!(t.changed(&[same]).is_ok());
-    t.finish();
-}
-
-#[test]
 fn clearing_over_a_pending_strip_does_not_read_the_stale_cache_m2() {
     let base = sheet_xml("<row r='1'><c r='A1'><v>1</v></c><c r='B1'><f>A1*2</f><v>abc</v></c></row>");
     let mut t = Twin::new(&base);
@@ -621,18 +576,31 @@ fn a_date_write_is_a_style_write_for_a_style_dependent_formula_m3() {
     }
 }
 
+// ---- ADR-0024 J1a (a): no call that supplies a cache --------------------------
+
 #[test]
-fn a_chart_over_a_written_cache_whose_input_came_back_to_base_is_allowed() {
-    // C2 gets a cache from a write; A2 is written and put back, which the
-    // sequential side counts as a change of an input (it strips C2) and the
-    // net rule does not: the chart point is the written cache, not the Base's
-    use crate::journal::op::SheetCall;
-    let chart = crate::Chart::new(crate::ChartType::Column).series(crate::Series::values("Sheet1!$C$1:$C$3"));
-    let mut p = Pair::new(&super::fixtures::group_workbook("A1:H6"));
-    let fwr = WriteValue::FormulaWithResult("A1+A2+1".into(), CellValue::Number(2.0));
-    p.step(OpInput { sheet: 0, kind: OpKind::WriteCells { cells: vec![(at("C2"), fwr)], groups: true } }).unwrap();
-    p.step(c1("A2", CellCall::String("shbait".into()))).unwrap();
-    p.step(c1("A2", CellCall::Number(1.0))).unwrap();
-    p.step(OpInput { sheet: 0, kind: OpKind::Sheet(SheetCall::AddChart { name: "Extra2".into(), chart: Box::new(chart), position: 2 }) }).unwrap();
-    p.finish();
+fn a_formula_with_a_result_is_unsupported_and_leaves_the_journal_unchanged() {
+    let new = CellValue::Number(99.0);
+    let same = CellValue::Number(2.0);
+    fn fwr(v: &CellValue) -> (CellIndex, CellWrite<'_>) {
+        (at("C1"), CellWrite::FormulaWithResult("A1*2", v))
+    }
+    let cases: Vec<Vec<(CellIndex, CellWrite<'_>)>> = vec![
+        vec![fwr(&new)],
+        // equal to the cell (a plain write of it would be dropped)
+        vec![fwr(&same)],
+        // among writes that are all dropped, and among ones that are kept
+        vec![(at("A1"), CellWrite::Number(1.0)), fwr(&same), (at("B1"), CellWrite::Number(2.0))],
+        vec![(at("E1"), CellWrite::Number(1.5)), fwr(&new)],
+    ];
+    for writes in cases {
+        let mut t = Twin::new(&oracle_workbook("A1:E12"));
+        // edits first, so a pending strip is in play too
+        t.op(num("A1", 5.0));
+        let before = state_of_journal(&t.j);
+        let r = t.j.write_changed_cells(0, &writes);
+        assert!(matches!(r, Err(JournalError::Unsupported { op: "with_result", .. })), "{r:?}");
+        assert_eq!(state_of_journal(&t.j), before, "Err => the Journal is untouched");
+        assert_eq!(t.j.shadow().to_bytes().unwrap(), before.bytes);
+    }
 }
