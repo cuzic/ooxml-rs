@@ -149,7 +149,6 @@ struct Counts {
     refused: u32,
     saved_before: u32,
     structural: u32,
-    driver_panics: u32,
     immediate_saves: u32,
     immediate_fast_saves: u32,
 }
@@ -162,7 +161,6 @@ impl std::ops::AddAssign for Counts {
         self.refused += o.refused;
         self.saved_before += o.saved_before;
         self.structural += o.structural;
-        self.driver_panics += o.driver_panics;
         self.immediate_saves += o.immediate_saves;
         self.immediate_fast_saves += o.immediate_fast_saves;
     }
@@ -190,21 +188,7 @@ fn save_comparison_distinguishes_errors_from_successful_bytes() {
 /// `truncate`, the other with the fast path off), compares them, runs the cut
 /// steps again on both and compares again, and saves both.
 fn oracle14(case: &Case, k: usize, near_end: bool, save_at: Option<usize>, ragged: bool) -> Result<Counts, String> {
-    // Driving a case runs oracle 1's per-op assertions; one of them fails for a
-    // case this generator can draw at about 1 in 1,000 (an `add_table` over an
-    // array result cell: the sequential call says `ArrayResultCell`, the
-    // Journal `TableRange`; it does not involve a truncation, J3e's). Only that
-    // panic is skipped, and counted; any other one fails the test.
-    let (base, steps) = match std::panic::catch_unwind(|| steps_of(case)) {
-        Ok(x) => x,
-        Err(payload) => {
-            let msg = payload.downcast_ref::<String>().map(String::as_str).or_else(|| payload.downcast_ref::<&str>().copied()).unwrap_or("");
-            if msg.contains("ArrayResultCell") && msg.contains("TableRange") {
-                return Ok(Counts { driver_panics: 1, ..Counts::default() });
-            }
-            std::panic::resume_unwind(payload);
-        }
-    };
+    let (base, steps) = steps_of(case);
     let base = if ragged { ragged_base(&base) } else { base };
     oracle14_on(&base, &steps, k, near_end, save_at)
 }
@@ -337,8 +321,6 @@ fn oracle14_generators_take_the_fast_path_often_enough() {
     assert!(total.immediate_fast_saves >= 25, "{total:?}");
     assert!(total.saved_before >= 20, "{total:?}");
     assert!(total.structural >= 50, "{total:?}");
-    // only the known `add_table` difference is skipped, rarely
-    assert!(total.driver_panics <= 4, "{total:?}");
 }
 
 /// `base` with its first sheet's formatting made ragged (single quotes, a

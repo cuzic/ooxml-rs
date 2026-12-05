@@ -944,10 +944,9 @@ moved revision 7's §4.2 `start`, §4.4, §7, §7.1, §7.2 and the Commit-time p
   predicates cover them for single epochs: PR #270 round 1 m1). (e) *Remaining known differences and
   open issues.* #464 (the sequential workbook keeps a stale cache after a dynamic-array spill; oracle 1 can
   fail on main: one failure in the 4,064 chart cases that ran before it; open); #442 (the cost of repeated resolved-XF
-  comparisons in R3's `calc_inputs`; open, performance only); #430 (an `add_table` over an array result cell: closed by a fix that makes the Journal refusal
-  the sequential one, ADR note "Array result caches during table validation"; oracle 14's driver
-  still skips, and counts, a case that panics with exactly `ArrayResultCell` against `TableRange`
-  (`tests/fast.rs`), a tolerance the fix makes unnecessary and that was not tightened here) and #454 (per-sheet loosening of the `dimension`
+  comparisons in R3's `calc_inputs`; open, performance only); #430 (an `add_table` over an array result cell: closed; oracle 14's skip of exactly that
+  `ArrayResultCell`/`TableRange` difference and its counter are removed in J3e-c, and oracle 1 and
+  oracle 14 pass at 2,000 cases in release without it) and #454 (per-sheet loosening of the `dimension`
   clause; closed, with the `loosened_sheets` scope in oracle 1). The J1 differences
   stay (J1e-3; variant 4's group-storage refusals). C6 may proceed once #464 is judged separate from it.
 - **J2d: splice, echo ends, oracle 11 across epochs.** (a) *Splice* is
