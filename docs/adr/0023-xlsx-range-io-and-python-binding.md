@@ -1691,6 +1691,14 @@ the width of `"A:C"` stays 3; `FormulaUnavailable` is a `RefusedError` with `cel
 `__inject_fault` is gone from `Workbook` (the Journal has no public fault hook; the
 fault-injection wheel test only checks that the feature build edits and saves).
 
+Round 1 fixes (#520): an elapsed-time cell whose value does not fit a `timedelta` (beyond
+999,999,999 days) reads as a `float` of days instead of failing the whole read. Ints that do not
+fit 64 bits (coordinates, sheet position) and a negative or oversized `count` raise `ValueError`
+before any Rust call (not `OverflowError`); a non-int `count` is `TypeError`. An error on a sheet
+given by position carries the sheet's name in `sheet` (resolved under the lock; `None` if the
+position resolves to nothing). Times round to milliseconds, so `time(23, 59, 59, 999500)` wraps to
+`00:00` (a `datetime` rolls over to the next day instead).
+
 ### U9 — Python docx/pptx API (#174)
 
 Final §12 signatures:

@@ -30,7 +30,7 @@ impl SheetArg {
             return Ok(Self::Name(name.to_str()?.to_owned()));
         }
         if obj.is_instance_of::<PyInt>() {
-            let index: i64 = obj.extract()?;
+            let index = int_arg(obj, "sheet position")?;
             return usize::try_from(index)
                 .map(Self::Index)
                 .map_err(|_| PyValueError::new_err(format!("sheet position {index} is negative (positions are 0-based)")));
@@ -97,6 +97,22 @@ fn invalid(py: Python<'_>, text: &str) -> PyErr {
     convert(py, Error::InvalidReference(text.to_owned()), None, None)
 }
 
+/// A Python int as `i64`; one that does not fit is a `ValueError` (§11.3), not
+/// an `OverflowError`.
+fn int_arg(obj: &Bound<'_, PyAny>, what: &str) -> PyResult<i64> {
+    obj.extract::<i64>().map_err(|_| PyValueError::new_err(format!("{what} is out of range (does not fit a 64-bit int)")))
+}
+
+/// A row or column count: an int in `0..=u32::MAX`, default 1 when omitted.
+pub fn count_arg(obj: Option<&Bound<'_, PyAny>>) -> PyResult<u32> {
+    let Some(obj) = obj else { return Ok(1) };
+    if !obj.is_instance_of::<PyInt>() || obj.is_instance_of::<PyBool>() {
+        return Err(PyTypeError::new_err("count must be an int"));
+    }
+    let count = int_arg(obj, "count")?;
+    u32::try_from(count).map_err(|_| PyValueError::new_err(format!("count must be between 0 and {}, got {count}", u32::MAX)))
+}
+
 fn one_based(value: i64, what: &str) -> PyResult<u32> {
     match u32::try_from(value) {
         Ok(v) if v >= 1 => Ok(v - 1),
@@ -134,8 +150,8 @@ pub fn cell_arg(py: Python<'_>, obj: &Bound<'_, PyAny>) -> PyResult<CellIndex> {
         && pair.get_item(0)?.is_instance_of::<PyInt>()
         && pair.get_item(1)?.is_instance_of::<PyInt>()
     {
-        let row = one_based(pair.get_item(0)?.extract()?, "row")?;
-        let col = one_based(pair.get_item(1)?.extract()?, "column")?;
+        let row = one_based(int_arg(&pair.get_item(0)?, "row")?, "row")?;
+        let col = one_based(int_arg(&pair.get_item(1)?, "column")?, "column")?;
         return CellIndex::new(row, col).map_err(|e| convert(py, e, None, None));
     }
     Err(PyTypeError::new_err("a cell is an A1 string or a (row, column) tuple of 1-based ints"))
@@ -148,7 +164,7 @@ pub fn column_arg(py: Python<'_>, obj: &Bound<'_, PyAny>) -> PyResult<u32> {
         return letters(text).ok_or_else(|| invalid(py, text));
     }
     if obj.is_instance_of::<PyInt>() && !obj.is_instance_of::<PyBool>() {
-        let col = one_based(obj.extract()?, "column")?;
+        let col = one_based(int_arg(obj, "column")?, "column")?;
         return CellIndex::new(0, col).map(|c| c.col).map_err(|e| convert(py, e, None, None));
     }
     Err(PyTypeError::new_err("a column is letters (\"B\") or a 1-based int"))
@@ -157,7 +173,7 @@ pub fn column_arg(py: Python<'_>, obj: &Bound<'_, PyAny>) -> PyResult<u32> {
 /// A row number, 1-based, returned 0-based.
 pub fn row_arg(py: Python<'_>, obj: &Bound<'_, PyAny>) -> PyResult<u32> {
     if obj.is_instance_of::<PyInt>() && !obj.is_instance_of::<PyBool>() {
-        let row = one_based(obj.extract()?, "row")?;
+        let row = one_based(int_arg(obj, "row")?, "row")?;
         return CellIndex::new(row, 0).map(|c| c.row).map_err(|e| convert(py, e, None, None));
     }
     Err(PyTypeError::new_err("a row is a 1-based int"))
@@ -459,7 +475,15 @@ pub fn read_value<'py>(py: Python<'py>, types: &Types<'py>, value: &ReadValue) -
             let ms = ms % 86_400_000;
             types.time.call1((ms / 3_600_000, ms / 60_000 % 60, ms / 1000 % 60, ms % 1000 * 1000))
         }
-        ReadValue::Duration(days) => types.timedelta.call1((0, 0, 0, (days * 86_400_000.0).round() as i64)),
+        ReadValue::Duration(days) => {
+            // `timedelta` holds at most 999_999_999 days; a larger (or
+            // non-finite) value is returned as the float of days instead.
+            if days.is_finite() && days.abs() < 999_999_999.0 {
+                types.timedelta.call1((0, 0, 0, (days * 86_400_000.0).round() as i64))
+            } else {
+                Ok(PyFloat::new(py, *days).into_any())
+            }
+        }
     }
 }
 

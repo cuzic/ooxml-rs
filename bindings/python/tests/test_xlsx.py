@@ -907,3 +907,60 @@ def test_long_reads_and_writes_let_other_python_threads_run():
     worker.join()
     assert not errors
     assert ticks >= 10, ticks
+
+
+# ---- round 1 fixes (m1, m2, m3) -------------------------------------------
+
+
+def test_m1_an_elapsed_value_beyond_timedelta_reads_as_float_days():
+    wb = R.Workbook.new()
+    wb.write_cells(0, [("A1", dt.timedelta(days=1)), ("A2", dt.timedelta(days=2))])
+    wb.write_cells(0, [("A2", 1e10)])  # keeps the elapsed-time format
+    got = reopened(wb).read_range(0, "A1:A3")
+    assert got[0] == [dt.timedelta(days=1)]
+    assert got[1] == [1e10], "the cell that does not fit a timedelta is a float of days"
+    assert reopened(wb).read_cell(0, "A2") == 1e10
+
+
+@pytest.mark.parametrize("call", ["write", "cell_col", "cell_row", "sheet"])
+def test_m2_huge_ints_are_value_errors(call):
+    wb = R.Workbook.new()
+    blob = wb.to_bytes()
+    big = 2**70
+    with pytest.raises(ValueError):
+        if call == "write":
+            wb.write_cells(0, [((big, 1), 1)])
+        elif call == "cell_col":
+            wb.write_cells(0, [((1, big), 1)])
+        elif call == "cell_row":
+            wb.insert_rows(0, big)
+        else:
+            wb.used_range(big)
+    assert wb.to_bytes() == blob
+
+
+@pytest.mark.parametrize("name", ["insert_rows", "delete_rows", "insert_cols", "delete_cols"])
+@pytest.mark.parametrize("count", [-1, 2**70])
+def test_m2_bad_counts_are_value_errors(name, count):
+    wb = R.Workbook.new()
+    blob = wb.to_bytes()
+    with pytest.raises(ValueError):
+        getattr(wb, name)(0, 1, count)
+    assert wb.to_bytes() == blob
+    with pytest.raises(TypeError):
+        getattr(wb, name)(0, 1, 1.5)
+
+
+def test_m3_an_error_on_a_sheet_given_by_position_names_the_sheet():
+    wb = R.Workbook.new()
+    wb.add_sheet("Second")
+    with pytest.raises(R.InvalidInputError) as caught:
+        wb.write_cells(1, [("A1", float("nan"))])
+    assert caught.value.sheet == "Second"
+    with pytest.raises(R.InvalidInputError) as caught:
+        wb.write_cells("Second", [("A1", float("nan"))])
+    assert caught.value.sheet == "Second"
+    # a position that resolves to nothing stays an int-less error with no name
+    with pytest.raises(R.NotFoundError) as caught:
+        wb.write_cells(7, [("A1", 1)])
+    assert caught.value.sheet is None
