@@ -235,12 +235,12 @@ impl Journal {
     }
 
     /// Does the live echo of `key` come from a formula write?
-    fn echoes_a_formula(&self, key: &Key) -> bool {
+    pub(super) fn echoes_a_formula(&self, key: &Key) -> bool {
         matches!(
             self.echo_settled(key),
             Some(
                 Echo::Cell(CellCall::Formula(_) | CellCall::DynamicFormula(_) | CellCall::FormulaWithFormat(..))
-                    | Echo::Write(WriteValue::Formula(_))
+                    | Echo::Write(WriteValue::Formula(_) | WriteValue::FormulaWithResult(..))
             )
         )
     }
@@ -334,7 +334,7 @@ impl Journal {
         use super::op::OpKind;
         Some(match (&raw.kind, &self.log[i].op) {
             (OpKind::Cell { call, .. }, _) => Echo::Cell(call),
-            (OpKind::WriteCells(items), Op::WriteCells { cells, .. }) => {
+            (OpKind::WriteCells { cells: items, .. }, Op::WriteCells { cells, .. }) => {
                 let Key::Cell { row, col, .. } = key else {
                     return None;
                 };

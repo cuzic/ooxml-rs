@@ -108,12 +108,28 @@ enum WVal {
     Formula(&'static str),
     Remove,
     ClearValue,
+    // the rest of `CellWrite` (U4b-2)
+    Iso(&'static str),
+    DateTime,
+    Duration(f64),
+    Error(&'static str),
+    Bool(bool),
+    Clear,
+    FormulaResult(&'static str, f64),
 }
 
 #[derive(Clone, Debug)]
 enum GenOp {
     Content(Where, Value),
     Write(Vec<(Where, WVal)>, bool),
+    /// `write_cells` with `groups` (U4b-2): the post-drop batch of a
+    /// `write_changed_cells`, which replaces whole shared groups.
+    Groups(Vec<(Where, WVal)>),
+    /// A `groups` batch over a block of the group fixture (`C2:E3` is its
+    /// shared group): `kind` picks the whole group, a row of it, the group
+    /// and a neighbour, or two cells of it; `write` writes numbers, else
+    /// `ClearValue` (a `clear_range` batch).
+    Block { kind: u8, write: bool },
     Style(Where, StyleK),
     TwoHalf(Where, u8),
     Bait(u8),
@@ -352,6 +368,42 @@ fn wval_s() -> impl Strategy<Value = WVal> {
     ]
 }
 
+/// Every kind of `WriteValue` (U4b-2), for the `groups` batches. A
+/// `FormulaWithResult` never spells a formula of the fixtures: with the Base's
+/// text and another cache, a save restores the Base's node (R2 compares the
+/// formula, not its cache) where the sequential edit keeps the written cache
+/// (an open question of the U4b-2 PR).
+fn wval_all_s() -> impl Strategy<Value = WVal> {
+    prop_oneof![
+        4 => wval_s(),
+        1 => Just(WVal::Iso("2024-01-02T03:04:05.000Z")),
+        1 => Just(WVal::DateTime),
+        1 => prop::sample::select(vec![0.5, 2.0]).prop_map(WVal::Duration),
+        1 => prop::sample::select(vec!["#N/A", "#DIV/0!"]).prop_map(WVal::Error),
+        1 => any::<bool>().prop_map(WVal::Bool),
+        1 => Just(WVal::Clear),
+        2 => (prop::sample::select(vec!["A1*7", "A1+A2+1"]), prop::sample::select(vec![2.0, 7.0]))
+            .prop_map(|(t, v)| WVal::FormulaResult(t, v)),
+    ]
+}
+
+fn write_value(v: &WVal) -> WriteValue {
+    match v {
+        WVal::Number(n) => WriteValue::Number(*n),
+        WVal::Str(s) => WriteValue::String((*s).into()),
+        WVal::Formula(t) => WriteValue::Formula((*t).into()),
+        WVal::Remove => WriteValue::RemoveFormula,
+        WVal::ClearValue => WriteValue::ClearValue,
+        WVal::Iso(s) => WriteValue::IsoDate((*s).into()),
+        WVal::DateTime => WriteValue::DateTime(date(), crate::DateKind::Date),
+        WVal::Duration(d) => WriteValue::Duration(*d),
+        WVal::Error(e) => WriteValue::Error((*e).into()),
+        WVal::Bool(b) => WriteValue::Bool(*b),
+        WVal::Clear => WriteValue::Clear,
+        WVal::FormulaResult(t, v) => WriteValue::FormulaWithResult((*t).into(), crate::CellValue::Number(*v)),
+    }
+}
+
 fn rc_s() -> impl Strategy<Value = Rc> {
     (
         0u32..10,
@@ -388,6 +440,8 @@ fn keyed_op_s() -> impl Strategy<Value = GenOp> {
     prop_oneof![
         42 => (where_s(), value_s()).prop_map(|(w, v)| GenOp::Content(w, v)),
         8 => (prop::collection::vec((where_s(), wval_s()), 1..=3), 0u32..10).prop_map(|(c, d)| GenOp::Write(c, d == 0)),
+        4 => prop::collection::vec((where_s(), wval_all_s()), 1..=3).prop_map(GenOp::Groups),
+        3 => (0u8..4, any::<bool>()).prop_map(|(kind, write)| GenOp::Block { kind, write }),
         26 => (where_s(), style_s()).prop_map(|(w, s)| GenOp::Style(w, s)),
         9 => (where_s(), 0u8..4).prop_map(|(w, k)| GenOp::TwoHalf(w, k)),
         7 => (0u8..5).prop_map(GenOp::Bait),
@@ -829,14 +883,7 @@ impl Resolver {
                 let mut out: Vec<(CellIndex, WriteValue)> = Vec::new();
                 for (w, v) in cells {
                     let (_, a) = self.place_on_sheet1(w);
-                    let wv = match v {
-                        WVal::Number(n) => WriteValue::Number(*n),
-                        WVal::Str(s) => WriteValue::String((*s).into()),
-                        WVal::Formula(t) => WriteValue::Formula((*t).into()),
-                        WVal::Remove => WriteValue::RemoveFormula,
-                        WVal::ClearValue => WriteValue::ClearValue,
-                    };
-                    out.push((a, wv));
+                    out.push((a, write_value(v)));
                 }
                 if *dup {
                     let first = out[0].clone();
@@ -844,7 +891,37 @@ impl Resolver {
                 }
                 OpInput {
                     sheet: 0,
-                    kind: OpKind::WriteCells(out),
+                    kind: OpKind::WriteCells { cells: out, groups: false },
+                }
+            }
+            GenOp::Groups(cells) => {
+                let mut out: Vec<(CellIndex, WriteValue)> = Vec::new();
+                for (w, v) in cells {
+                    let (_, a) = self.place_on_sheet1(w);
+                    // one item per cell, as a drop leaves it
+                    if out.iter().all(|(b, _)| *b != a) {
+                        out.push((a, write_value(v)));
+                    }
+                }
+                OpInput {
+                    sheet: 0,
+                    kind: OpKind::WriteCells { cells: out, groups: true },
+                }
+            }
+            GenOp::Block { kind, write } => {
+                let names: &[&str] = match kind {
+                    0 => &["C2", "D2", "E2", "C3", "D3", "E3"],
+                    1 => &["C2", "D2", "E2"],
+                    2 => &["C2", "D2", "E2", "C3", "D3", "E3", "H1"],
+                    _ => &["D2", "D3"],
+                };
+                let cells = names
+                    .iter()
+                    .map(|a| (at(a), if *write { WriteValue::Number(9.0) } else { WriteValue::ClearValue }))
+                    .collect();
+                OpInput {
+                    sheet: 0,
+                    kind: OpKind::WriteCells { cells, groups: true },
                 }
             }
             GenOp::Style(w, s) => {
@@ -1050,8 +1127,8 @@ fn reachable(kind: &OpKind) -> Vec<ApplyStep> {
             call: CellCall::DynamicFormula(_),
             ..
         } => vec![Registry],
-        OpKind::WriteCells(c) if c.len() >= 2 => vec![LaterTarget, Target, HandOff, Index],
-        OpKind::WriteCells(_) => vec![Target, HandOff, Index],
+        OpKind::WriteCells { cells: c, .. } if c.len() >= 2 => vec![LaterTarget, Target, HandOff, Index],
+        OpKind::WriteCells { .. } => vec![Target, HandOff, Index],
         OpKind::Cell { call, .. } if crate::journal::op::writes_content(call) => {
             vec![Target, Index, HandOff, Registries]
         }
@@ -1072,7 +1149,7 @@ fn family(kind: &OpKind) -> (bool, bool, bool) {
             call: CellCall::DynamicFormula(_),
             ..
         } => (false, false, true),
-        OpKind::WriteCells(c) => (
+        OpKind::WriteCells { cells: c, .. } => (
             false,
             c.iter().any(|(_, w)| matches!(w, WriteValue::ClearValue)),
             false,
@@ -1131,7 +1208,7 @@ fn tally_skip(tally: &mut Tally, p: &Pair, input: &OpInput) {
     }
     tally.skips += 1;
     match &input.kind {
-        OpKind::WriteCells(_) => tally.skip_cells += 1,
+        OpKind::WriteCells { .. } => tally.skip_cells += 1,
         OpKind::Cell { call, .. } => match call {
             CellCall::DateTime(_)
             | CellCall::DateTimeKind(..)
@@ -1524,7 +1601,7 @@ fn the_generator_hits_every_op_family_and_some_refusals() {
         "full restores {full:?}"
     );
     assert!(content >= 10, "content restores {content}");
-    assert_eq!(families.len(), 8);
+    assert_eq!(families.len(), 10);
     let t = &tally;
     println!(
         "ok {} refused {}; row/col ok {} refused {}; clear ok {}; dynamic ok {}; faults fired {} recovered {}; steps {:?}",

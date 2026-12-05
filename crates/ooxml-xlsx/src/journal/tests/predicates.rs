@@ -53,6 +53,9 @@ pub(crate) struct SideRecord {
     /// hand-off's new master; the Journal: of applied ops): the "cell the
     /// side wrote" of the `fullCalcOnLoad` rule.
     pub(crate) content_written: BTreeSet<Cell>,
+    /// The cells a `FormulaWithResult` write targeted (U4b-2): they keep the
+    /// cache the write gave them, which is not the Base's.
+    pub(crate) cache_written: BTreeSet<Cell>,
     /// Sequential: some call had a dependent it did not write, cached or not
     /// (decided per call before the call ran). The Journal side reads the net
     /// strips from the bytes instead.
@@ -131,6 +134,7 @@ impl SideRecord {
             dimension_barrier_cells: BTreeSet::new(),
             dimension_carries: DimensionCarries::default(),
             content_written: BTreeSet::new(),
+            cache_written: BTreeSet::new(),
             style_targets: BTreeSet::new(),
             unwritten_strip: false,
             changed: BTreeSet::new(),
@@ -1129,6 +1133,9 @@ pub(crate) fn p_cache(base: &Doc, out: &Doc, rec: &SideRecord) -> Res {
     // half 1: a kept `<v>` is byte-equal to the Base's for that cell id
     clause("cache/half1", || {
         for (c, v) in &kept {
+            if rec.cache_written.contains(c) {
+                continue;
+            }
             if base_caches.get(c) != Some(v) {
                 return Err(format!(
                     "cache: sheet {} {}: kept <v> {v:?}, the Base's is {:?}",
@@ -1145,7 +1152,7 @@ pub(crate) fn p_cache(base: &Doc, out: &Doc, rec: &SideRecord) -> Res {
     // (a style-only write exempts the written cell, ADR-0003)
     clause("cache/own", || {
         for c in kept.keys() {
-            if out.content_differs(base, *c, false) {
+            if !rec.cache_written.contains(c) && out.content_differs(base, *c, false) {
                 return Err(format!(
                     "cache: sheet {} {}: kept <v> but the cell's own content differs",
                     c.0, c.1
@@ -1195,7 +1202,7 @@ pub(crate) fn p_cache(base: &Doc, out: &Doc, rec: &SideRecord) -> Res {
                 // output's an output one: both become ids
                 let dep = doc.id((si, at));
                 deps_all.insert(dep);
-                if kept.contains_key(&dep) {
+                if kept.contains_key(&dep) && !rec.cache_written.contains(&dep) {
                     violation.get_or_insert(format!(
                         "cache: {sheet}!{at} keeps a <v> but {name}!{ypos} changed in content"
                     ));
@@ -1208,7 +1215,7 @@ pub(crate) fn p_cache(base: &Doc, out: &Doc, rec: &SideRecord) -> Res {
     // the structural direction: a cell the side's structural ops strip has no <v>
     clause("cache/structural", || {
         for c in &rec.structural_strips {
-            if out.raw(*c).is_some_and(|x| x.has_f) && kept.contains_key(c) {
+            if out.raw(*c).is_some_and(|x| x.has_f) && kept.contains_key(c) && !rec.cache_written.contains(c) {
                 return Err(format!(
                     "cache: sheet {} {}: a structural op strips it, yet it keeps a <v>",
                     c.0, c.1
@@ -1226,7 +1233,7 @@ pub(crate) fn p_cache(base: &Doc, out: &Doc, rec: &SideRecord) -> Res {
             return Ok(());
         }
         for c in rec.targets.intersection(&rec.probe_strips) {
-            if out.raw(*c).is_some_and(|x| x.has_f) && kept.contains_key(c) {
+            if out.raw(*c).is_some_and(|x| x.has_f) && kept.contains_key(c) && !rec.cache_written.contains(c) {
                 return Err(format!(
                     "cache: sheet {} {}: a structural op of the log strips it (probe), yet it keeps a <v>",
                     c.0, c.1

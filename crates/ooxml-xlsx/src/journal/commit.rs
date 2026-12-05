@@ -26,7 +26,8 @@ pub(crate) struct CalcInputs {
     pub(crate) style_seeds: Vec<(usize, CellIndex, u64)>,
     /// `seeds` with the seq of each cell's last content write.
     pub(crate) written: Vec<(usize, CellIndex, u64)>,
-    /// Always empty in J1: a call that supplies a cache is `Unsupported`.
+    /// The written cells whose last content write supplied a cache (a
+    /// `FormulaWithResult` item of a `WriteCells` op or splice, U4b-2).
     pub(crate) cached: Vec<(usize, CellIndex)>,
     /// A content-changed cell gained or lost a formula.
     pub(crate) formula_set_changed: bool,
@@ -211,6 +212,9 @@ impl Journal {
             if let (Some(q), Some(base_formula)) = (content_seq, base_formula) {
                 out.seeds.push((sheet, at));
                 out.written.push((sheet, at, q));
+                if self.write_supplies_cache(q, &k) {
+                    out.cached.push((sheet, at));
+                }
                 let snap = self.shadow.snapshot_cell(sheet, at)?;
                 let cur = state_of(&mut self.shadow, sheet, at, snap.node())?;
                 let cur_p = p_content(&self.shadow, sheet, at, &cur);
@@ -257,10 +261,34 @@ impl Journal {
         #[cfg(not(test))]
         let mutated = false;
         debug_assert!(
-            out.cached.is_empty() || mutated,
-            "J1 has no call that supplies a cache (Unsupported), so no written cell is cached"
+            out.cached.iter().all(|c| out.written.iter().any(|w| (w.0, w.1) == *c)) || mutated,
+            "a cached cell is a written cell"
         );
         Ok(out)
+    }
+
+    /// Did the content write of `seq` to `key` supply a cache
+    /// (`FormulaWithResult`)? The log holds the op while it is not saved.
+    fn write_supplies_cache(&self, seq: u64, key: &CellKey) -> bool {
+        use super::op::{Op, SpliceStep, WriteValue};
+        let Ok(i) = self.log.binary_search_by_key(&seq, |o| o.seq) else {
+            return false;
+        };
+        let l = &self.log[i];
+        let item = |cells: &[(super::ids::RowId, super::ids::ColId, WriteValue)]| {
+            cells
+                .iter()
+                .rfind(|(r, c, _)| (*r, *c) == (key.row, key.col))
+                .is_some_and(|(_, _, v)| matches!(v, WriteValue::FormulaWithResult(..)))
+        };
+        match &l.op {
+            Op::WriteCells { sheet, cells, .. } => l.applied && *sheet == key.sheet && item(cells),
+            Op::Splice { sheet, steps } => {
+                *sheet == key.sheet
+                    && steps.iter().any(|s| matches!(s, SpliceStep::Write { cells, applied: true } if item(cells)))
+            }
+            _ => false,
+        }
     }
 
     /// The log's structural records (§4.2 `calc`) mapped to live ids: a strip

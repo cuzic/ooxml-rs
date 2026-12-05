@@ -90,7 +90,7 @@ impl Journal {
         if !cells.is_empty() {
             let write = OpInput {
                 sheet: input.sheet,
-                kind: OpKind::WriteCells(cells),
+                kind: OpKind::WriteCells { cells, groups: false },
             };
             match self.accept(&write, seq, None) {
                 Ok(Accepted {
