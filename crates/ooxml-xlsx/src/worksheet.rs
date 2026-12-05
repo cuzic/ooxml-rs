@@ -1250,9 +1250,24 @@ impl Worksheet<'_> {
             // digits and `2E-3`), a string by the plain text the cell reads
             // as (rich runs, phonetics and duplicate sst items do not matter).
             match (op, write, &state.content) {
-                (CellOp::Number(v), _, State::Value { t, v: stored }) if t == "n" => {
+                // `t` resolves as `read_range` resolves it (untrimmed `known`
+                // match), so a spelling Excel never writes (`t=" n"`, a padded
+                // bool) still compares by the value it reads as.
+                (CellOp::Number(v), _, State::Value { v: stored, .. })
+                    if node.as_ref().is_some_and(|n| cell_type_is(n, sml::CellValues::Number)) =>
+                {
                     let (stored, want) = (ooxml_core::value::parse_f64(stored), ooxml_core::value::parse_f64(v));
                     return Ok(style.is_none() && stored.is_some() && stored == want);
+                }
+                (CellOp::Bool(b), _, State::Value { v: stored, .. })
+                    if node.as_ref().is_some_and(|n| cell_type_is(n, sml::CellValues::Boolean)) =>
+                {
+                    return Ok(style.is_none() && ooxml_core::value::parse_bool(stored) == Some(*b));
+                }
+                (CellOp::Error(e), _, State::Value { v: stored, .. })
+                    if node.as_ref().is_some_and(|n| cell_type_is(n, sml::CellValues::Error)) =>
+                {
+                    return Ok(style.is_none() && stored == e);
                 }
                 (CellOp::Shared(_) | CellOp::Text(_), CellWrite::String(s), State::Str { .. }) => {
                     // the text `read_range` returns (same functions, same input)
@@ -1260,7 +1275,9 @@ impl Worksheet<'_> {
                     return Ok(style.is_none() && self.read_string(node)?.as_deref() == Some(s));
                 }
                 // a constant `t="str"` (Excel writes it for array results)
-                (CellOp::Shared(_) | CellOp::Text(_), CellWrite::String(s), State::Value { t, .. }) if t == "str" => {
+                (CellOp::Shared(_) | CellOp::Text(_), CellWrite::String(s), State::Value { .. })
+                    if node.as_ref().is_some_and(|n| cell_type_is(n, sml::CellValues::String)) =>
+                {
                     let Some(node) = node.as_ref() else { return Ok(false) };
                     return Ok(style.is_none() && self.read_string(node)?.as_deref() == Some(s));
                 }
@@ -1358,6 +1375,13 @@ impl Worksheet<'_> {
 /// Whether the formula cell at an index has a cached value that is pending
 /// a strip (it then reads as having none).
 pub(crate) type StripMask<'m> = dyn FnMut(&mut crate::Workbook, CellIndex) -> Result<bool> + 'm;
+
+/// Whether `read_range` resolves the cell's `t` to this type.
+fn cell_type_is(node: &RawNode, ty: sml::CellValues) -> bool {
+    ooxml_core::Lens::root(node)
+        .map(|lens| sml::CellView(lens).data_type() == ooxml_core::EnumValue::Known(ty))
+        .unwrap_or(false)
+}
 
 /// Per-call memo of the pre-drop reads.
 #[derive(Default)]

@@ -415,9 +415,11 @@ impl Workbook {
             let Some(range) = rng.clip(|| j.used_range(sheet.as_ref(), UsedRange::Stored))? else {
                 return Ok(None);
             };
-            j.read_range(sheet.as_ref(), range, &options).map(Some)
+            // the sheet's name even when it was given by position
+            let label = sheet_label(j, sheet);
+            j.read_range(sheet.as_ref(), range, &options).map(|read| Some((read, label)))
         })?;
-        let Some(read) = read else { return Ok(Vec::new()) };
+        let Some((read, label)) = read else { return Ok(Vec::new()) };
         match read_rows(py, types, &read, mode) {
             Ok(rows) => Ok(rows),
             Err(ReadFailure::Py(error)) => Err(error),
@@ -426,7 +428,7 @@ impl Workbook {
                 "FormulaUnavailable",
                 format!("the formula of {} cannot be read ({})", u.cell, u.reason),
                 Some(&u.cell),
-                sheet.label(),
+                label.as_deref(),
             )),
         }
     }

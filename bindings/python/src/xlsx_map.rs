@@ -45,14 +45,6 @@ impl SheetArg {
         }
     }
 
-    /// The name for annotating an error.
-    pub fn label(&self) -> Option<&str> {
-        match self {
-            Self::Name(name) => Some(name),
-            Self::Index(_) => None,
-        }
-    }
-
     /// The name of the sheet in `names`, by the `SheetRef::Name` rules.
     pub fn name_in(&self, names: &[String]) -> Result<String, Error> {
         match self {

@@ -29,7 +29,7 @@ pub(crate) fn write_value(w: &CellWrite<'_>) -> Res<WriteValue> {
         CellWrite::Formula(t) => WriteValue::Formula((*t).into()),
         CellWrite::RemoveFormula => WriteValue::RemoveFormula,
         CellWrite::ClearValue => WriteValue::ClearValue,
-        _ => {
+        CellWrite::FormulaWithResult(..) => {
             return Err(JournalError::Unsupported {
                 op: "with_result",
                 reason: super::op::unsupported_reason("with_result"),

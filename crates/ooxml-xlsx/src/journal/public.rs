@@ -135,8 +135,8 @@ impl Journal {
     /// [`Error::TruncateRefused`] (nothing changed) for a `seq` below the
     /// commit mark, past the last op, or inside a call of several ops;
     /// [`Error::JournalBroken`] for `seq` above the commit mark of a broken
-    /// Journal; [`Error::JournalInternal`] if the replay failed (the Journal
-    /// is then broken at the commit mark).
+    /// Journal, and also if the replay failed (the Journal is then broken at
+    /// the commit mark; only `truncate(commit_mark)` is accepted).
     pub fn truncate(&mut self, seq: u64) -> Result<()> {
         self.run(|j| j.truncate(seq))
     }

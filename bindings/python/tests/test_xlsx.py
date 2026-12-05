@@ -356,6 +356,11 @@ def test_formula_unavailable_names_the_cell():
         wb.read_range(0, "A1:B1", formulas="formula")
     assert (caught.value.crate, caught.value.kind) == ("binding", "FormulaUnavailable")
     assert caught.value.cell == "B1"
+    # the sheet's name, also when the sheet was given by position
+    assert caught.value.sheet == "Sheet1"
+    with pytest.raises(R.RefusedError) as by_name:
+        wb.read_range("Sheet1", "A1:B1", formulas="formula")
+    assert by_name.value.sheet == "Sheet1"
     assert wb.read_range(0, "A1:B1", formulas="both") == [[(1, None), (3, None)]]
     with pytest.raises(R.RefusedError):
         wb.read_formula(0, "B1")
