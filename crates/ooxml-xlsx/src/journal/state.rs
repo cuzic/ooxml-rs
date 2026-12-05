@@ -791,6 +791,53 @@ mod tests {
     }
 
     #[test]
+    fn style_comparison_refreshes_after_registry_growth_and_sheet_rebuild() {
+        use crate::journal::Journal;
+        use crate::journal::op::{Api, CellCall, OpInput, OpKind, SheetCall};
+        use crate::journal::tests::fixtures::{custom_styles, package};
+        use crate::journal::tests::{at, c1, red};
+
+        let ren = |name: &str, new_name: &str| OpInput {
+            sheet: 0,
+            kind: OpKind::Sheet(SheetCall::Rename { name: name.into(), new_name: new_name.into() }),
+        };
+
+        let mut styles = custom_styles(true).replace(
+            r#"<xf numFmtId="0" fontId="1" fillId="0" borderId="0" xfId="0" applyFont="1"/>"#,
+            r#"<xf numFmtId="0" fontId="1" fillId="1" borderId="0" xfId="0" applyFont="1"/>"#,
+        );
+        let fills_start = styles.find("<fills").unwrap();
+        let fills_end = styles.find("</fills>").unwrap() + "</fills>".len();
+        styles.replace_range(fills_start..fills_end, "");
+        let mut journal = Journal::open(package(
+            &[
+                ("Sheet1", r#"<sheetData><row r="1"><c r="A1" s="1"><v>1</v></c><c r="B1"><f>CELL("format",A1)</f><v>0</v></c><c r="C1"><v>3</v></c></row></sheetData>"#.into()),
+                ("Other", "<sheetData/>".into()),
+            ],
+            &[],
+            None,
+            &styles,
+        )).unwrap();
+
+        journal.append(Api::Native, c1("A1", CellCall::StyleIndex(4))).unwrap();
+        journal.append(Api::Native, ren("Other", "First")).unwrap();
+        assert!(journal.shadow().cached_style_growth_mark().is_none());
+        let touches_a1 = |j: &mut Journal| j.calc_inputs().unwrap().style_seeds.iter()
+            .any(|&(sheet, cell, _)| sheet == 0 && cell == at("A1"));
+        assert!(touches_a1(&mut journal));
+        journal.append(Api::Native, c1("C1", CellCall::Fill(red()))).unwrap();
+        assert!(journal.shadow().cached_style_growth_mark().is_some());
+        journal.append(Api::Native, ren("First", "Second")).unwrap();
+        assert!(journal.shadow().cached_style_growth_mark().is_none());
+
+        let cached = touches_a1(&mut journal);
+        journal.style_comparison.reset();
+        let uncached = touches_a1(&mut journal);
+        assert!(!uncached, "style registry filled the formerly absent reserved fill");
+        assert!(!cached, "the carried style change no longer needs to seed A1");
+    }
+
+    #[test]
     fn style_comparison_reports_earlier_lookup_error_before_content_error() {
         use crate::journal::Journal;
         use crate::journal::op::{Api, CellCall};

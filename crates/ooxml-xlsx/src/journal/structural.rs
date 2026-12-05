@@ -183,6 +183,9 @@ impl Journal {
     /// content mark if its content differed; one that is back (R2 restored
     /// it) gets none. Dead cells leave the sets. `own` is the op's sheet.
     pub(super) fn close_epoch(&mut self, own: super::ids::SheetId) {
+        // Structural reindexing deactivates the styles registry. Two
+        // inactive growth marks can hide components added between reads.
+        self.style_comparison.reset();
         let tracked = std::mem::take(&mut self.tracked);
         for (k, t) in tracked {
             #[cfg(test)]
