@@ -49,22 +49,44 @@ where
     R: Send,
     E: CrateError + Send,
 {
+    run_labeled(py, handle, |_| sheet.map(str::to_owned), filename, f)
+}
+
+/// Like [`run`], but the sheet name that annotates an error is resolved under
+/// the lock (so a sheet given by position still gets its name, §11.3).
+/// `resolve` runs before `f`; `None` leaves the annotation off.
+pub fn run_labeled<T, R, E, F>(
+    py: Python<'_>,
+    handle: &Handle<T>,
+    resolve: impl FnOnce(&mut T) -> Option<String> + Send,
+    filename: Option<&str>,
+    f: F,
+) -> PyResult<R>
+where
+    T: Send,
+    F: FnOnce(&mut T) -> Result<R, E> + Send,
+    R: Send,
+    E: CrateError + Send,
+{
     enum Outcome<R, E> {
         Ok(R),
-        Err(E),
+        Err(E, Option<String>),
         Poisoned,
     }
     // `Send`: only `&Handle` (Sync) and owned values cross into `detach`.
     let outcome = py.detach(|| match handle.mutex.lock() {
-        Ok(mut guard) => match f(&mut guard.value) {
-            Ok(value) => Outcome::Ok(value),
-            Err(error) => Outcome::Err(error),
-        },
+        Ok(mut guard) => {
+            let label = resolve(&mut guard.value);
+            match f(&mut guard.value) {
+                Ok(value) => Outcome::Ok(value),
+                Err(error) => Outcome::Err(error, label),
+            }
+        }
         Err(_) => Outcome::Poisoned,
     });
     match outcome {
         Outcome::Ok(value) => Ok(value),
-        Outcome::Err(error) => Err(convert(py, error, sheet, filename)),
+        Outcome::Err(error, label) => Err(convert(py, error, label.as_deref(), filename)),
         Outcome::Poisoned => {
             Err(convert_binding(py, "HandlePoisoned", true, "the handle is poisoned by a panic; reopen it".into()))
         }

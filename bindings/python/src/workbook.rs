@@ -1,17 +1,48 @@
-//! `Workbook`: sequential xlsx handle (U8 moves it to journal sessions).
+//! `Workbook`: an xlsx Journal session (ADR-0023 §11.1, §11.4, §12).
+//!
+//! Every method converts its arguments with the GIL held, then runs one call
+//! on the locked Journal with the GIL released (`handles::run`), then
+//! converts the owned result. Rows and columns are 1-based, sheets are a
+//! name or a 0-based position.
 
 use std::path::PathBuf;
 
+use ooxml_xlsx::{
+    CellIndex, CellRange, DateRead, Error, FormulaRead, Journal, ReadOptions, ResolvedName, UsedRange,
+};
+use pyo3::exceptions::PyValueError;
 use pyo3::prelude::*;
-use pyo3::types::PyBytes;
+use pyo3::types::{PyBytes, PyList, PyTuple};
 
-use crate::errors::convert;
-use crate::handles::{Handle, run};
+use crate::errors::{CrateError, convert, convert_binding_at};
+use crate::handles::{Handle, run, run_labeled};
+use crate::xlsx_map::{
+    FormulaMode, ReadFailure, RefArg, SheetArg, Types, cell_arg, cell_writes_arg, column_arg, count_arg, defined_name, header_text,
+    list_of, read_rows, row_arg, rows_arg, used_mode, writes_of,
+};
 
-/// An open workbook. Sequential in U7 (journal sessions land in U8).
+/// An open workbook: a Journal session (edits are logged and applied at
+/// `save`/`to_bytes`).
 #[pyclass(frozen)]
 pub struct Workbook {
-    handle: Handle<ooxml_xlsx::Workbook>,
+    handle: Handle<Journal>,
+}
+
+fn session(mut journal: Journal) -> Journal {
+    journal.set_api_python();
+    journal
+}
+
+/// The name for annotating an error: as given, or the name at a position.
+fn sheet_label(journal: &mut Journal, sheet: &SheetArg) -> Option<String> {
+    match sheet {
+        SheetArg::Name(name) => Some(name.clone()),
+        SheetArg::Index(i) => journal.sheet_names().ok().and_then(|names| names.get(*i).cloned()),
+    }
+}
+
+fn first_row(first: Option<u32>) -> Option<u32> {
+    first.map(|row| row + 1)
 }
 
 #[pymethods]
@@ -20,9 +51,9 @@ impl Workbook {
     #[staticmethod]
     fn open(py: Python<'_>, path: PathBuf) -> PyResult<Self> {
         let filename = path.to_string_lossy().into_owned();
-        let value = py.detach(|| ooxml_xlsx::Workbook::open(&path));
+        let value = py.detach(|| Journal::open(&path));
         match value {
-            Ok(value) => Ok(Self { handle: Handle::new(value) }),
+            Ok(value) => Ok(Self { handle: Handle::new(session(value)) }),
             Err(error) => Err(convert(py, error, None, Some(&filename))),
         }
     }
@@ -30,9 +61,9 @@ impl Workbook {
     /// Opens a workbook from bytes.
     #[staticmethod]
     fn from_bytes(py: Python<'_>, bytes: Vec<u8>) -> PyResult<Self> {
-        let value = py.detach(|| ooxml_xlsx::Workbook::from_bytes(bytes));
+        let value = py.detach(|| Journal::from_bytes(bytes));
         match value {
-            Ok(value) => Ok(Self { handle: Handle::new(value) }),
+            Ok(value) => Ok(Self { handle: Handle::new(session(value)) }),
             Err(error) => Err(convert(py, error, None, None)),
         }
     }
@@ -40,59 +71,306 @@ impl Workbook {
     /// A new empty workbook.
     #[staticmethod]
     fn new(py: Python<'_>) -> PyResult<Self> {
-        let value = py.detach(ooxml_xlsx::Workbook::new);
+        let value = py.detach(Journal::new);
         match value {
-            Ok(value) => Ok(Self { handle: Handle::new(value) }),
+            Ok(value) => Ok(Self { handle: Handle::new(session(value)) }),
             Err(error) => Err(convert(py, error, None, None)),
         }
     }
 
-    /// Saves to a path (streaming write to a temporary file and rename).
+    /// Commits the logged edits and saves to a path (temporary file and rename).
     fn save(&self, py: Python<'_>, path: PathBuf) -> PyResult<()> {
         let filename = path.to_string_lossy().into_owned();
-        run(py, &self.handle, None, Some(&filename), |wb| wb.save(&path))
+        run(py, &self.handle, None, Some(&filename), |j| j.save(&path))
     }
 
-    /// Serializes the workbook.
+    /// Commits the logged edits and returns the workbook bytes.
     fn to_bytes<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, PyBytes>> {
-        let bytes: Vec<u8> = run(py, &self.handle, None, None, |wb| wb.to_bytes())?;
+        let bytes: Vec<u8> = run(py, &self.handle, None, None, |j| j.to_bytes())?;
         Ok(PyBytes::new(py, &bytes))
     }
 
     /// Sheet names in workbook order (every kind of sheet).
     fn sheet_names(&self, py: Python<'_>) -> PyResult<Vec<String>> {
-        run(py, &self.handle, None, None, |wb| {
-            Ok::<_, ooxml_xlsx::Error>(wb.sheet_names().map(str::to_owned).collect())
+        run(py, &self.handle, None, None, |j| j.sheet_names())
+    }
+
+    /// Whether the workbook uses the 1904 date system.
+    #[getter]
+    fn date1904(&self, py: Python<'_>) -> PyResult<bool> {
+        run(py, &self.handle, None, None, |j| j.date1904())
+    }
+
+    /// Adds a sheet at a 0-based `position` (the end by default).
+    #[pyo3(signature = (name, position=None))]
+    fn add_sheet(&self, py: Python<'_>, name: String, position: Option<i64>) -> PyResult<()> {
+        let position = position
+            .map(|p| usize::try_from(p).map_err(|_| PyValueError::new_err("position is 0-based and must be >= 0")))
+            .transpose()?;
+        run(py, &self.handle, None, None, |j| {
+            let at = match position {
+                Some(p) => p,
+                None => j.sheet_names()?.len(),
+            };
+            j.add_sheet(&name, at)
         })
     }
 
-    /// Arms a fault before an apply step (fault-injection test builds only).
-    /// Returns whether a fault was already armed. Reads never trip it.
-    #[cfg(feature = "fault-injection")]
-    #[doc(hidden)]
-    fn __inject_fault(&self, py: Python<'_>, step: &str, panic: bool) -> PyResult<bool> {
-        use ooxml_xlsx::ApplyStep;
-        let step = match step {
-            "RemoveCalcChain" => ApplyStep::RemoveCalcChain,
-            "CalcPr" => ApplyStep::CalcPr,
-            "Strip" => ApplyStep::Strip,
-            "HandOff" => ApplyStep::HandOff,
-            "Registries" => ApplyStep::Registries,
-            "Target" => ApplyStep::Target,
-            "LaterTarget" => ApplyStep::LaterTarget,
-            "Registry" => ApplyStep::Registry,
-            "StaleRegistryPlan" => ApplyStep::StaleRegistryPlan,
-            "Index" => ApplyStep::Index,
-            "StructuralApply" => ApplyStep::StructuralApply,
-            "StructuralRebuild" => ApplyStep::StructuralRebuild,
-            _ => {
-                return Err(pyo3::exceptions::PyValueError::new_err(format!(
-                    "unknown apply step {step:?}"
-                )));
-            }
-        };
-        run(py, &self.handle, None, None, |wb| {
-            Ok::<_, ooxml_xlsx::Error>(wb.__inject_fault(step, panic))
+    /// Renames a sheet.
+    fn rename_sheet(&self, py: Python<'_>, sheet: &Bound<'_, PyAny>, new: String) -> PyResult<()> {
+        let sheet = SheetArg::parse(sheet)?;
+        self.on_sheet(py, &sheet, |j| {
+            let name = sheet.name_in(&j.sheet_names()?)?;
+            j.rename_sheet(&name, &new)
         })
+    }
+
+    /// Deletes a sheet.
+    fn delete_sheet(&self, py: Python<'_>, sheet: &Bound<'_, PyAny>) -> PyResult<()> {
+        let sheet = SheetArg::parse(sheet)?;
+        self.on_sheet(py, &sheet, |j| {
+            let name = sheet.name_in(&j.sheet_names()?)?;
+            j.delete_sheet(&name)
+        })
+    }
+
+    /// Moves a sheet to a 0-based position.
+    fn move_sheet(&self, py: Python<'_>, sheet: &Bound<'_, PyAny>, to: i64) -> PyResult<()> {
+        let sheet = SheetArg::parse(sheet)?;
+        let to = usize::try_from(to).map_err(|_| PyValueError::new_err("`to` is a 0-based position and must be >= 0"))?;
+        self.on_sheet(py, &sheet, |j| {
+            let from = sheet.index_in(&j.sheet_names()?)?;
+            j.move_sheet(from, to)
+        })
+    }
+
+    /// The used range as an A1 string, or `None`. `mode` is `"values"` or `"stored"`.
+    #[pyo3(signature = (sheet, mode="values"))]
+    fn used_range(&self, py: Python<'_>, sheet: &Bound<'_, PyAny>, mode: &str) -> PyResult<Option<String>> {
+        let (sheet, mode) = (SheetArg::parse(sheet)?, used_mode(mode)?);
+        let range = self.on_sheet(py, &sheet, |j| j.used_range(sheet.as_ref(), mode))?;
+        Ok(range.map(|r| r.to_string()))
+    }
+
+    /// The 1-based row where an append starts, or `None` when the sheet (or
+    /// column) is full. `column` is letters or a 1-based int.
+    #[pyo3(signature = (sheet, column=None, mode="values"))]
+    fn first_free_row(
+        &self, py: Python<'_>, sheet: &Bound<'_, PyAny>, column: Option<&Bound<'_, PyAny>>, mode: &str,
+    ) -> PyResult<Option<u32>> {
+        let (sheet, mode) = (SheetArg::parse(sheet)?, used_mode(mode)?);
+        let column = column.map(|c| column_arg(py, c)).transpose()?;
+        let row = self.on_sheet(py, &sheet, |j| j.first_free_row(sheet.as_ref(), column, mode))?;
+        Ok(first_row(row))
+    }
+
+    /// Reads a rectangle as a list of rows.
+    #[pyo3(signature = (sheet, r#ref, *, header=false, formulas="value", dates=true))]
+    fn read_range<'py>(
+        &self, py: Python<'py>, sheet: &Bound<'py, PyAny>, r#ref: &Bound<'py, PyAny>, header: bool, formulas: &str,
+        dates: bool,
+    ) -> PyResult<Bound<'py, PyAny>> {
+        let (sheet, rng, mode) = (SheetArg::parse(sheet)?, RefArg::parse(py, r#ref)?, FormulaMode::parse(formulas)?);
+        let types = Types::new(py)?;
+        let rows = self.read_rows(py, &types, &sheet, rng, mode, dates)?;
+        if !header {
+            return Ok(list_of(py, rows)?.into_any());
+        }
+        let mut rows = rows.into_iter();
+        let head: Vec<String> = match rows.next() {
+            Some(first) => first.iter().map(|c| header_text(c, mode)).collect::<PyResult<_>>()?,
+            None => Vec::new(),
+        };
+        let rest = list_of(py, rows.collect())?;
+        Ok(PyTuple::new(py, [PyList::new(py, head)?.into_any(), rest.into_any()])?.into_any())
+    }
+
+    /// The value of one cell.
+    fn read_cell<'py>(&self, py: Python<'py>, sheet: &Bound<'py, PyAny>, r#ref: &Bound<'py, PyAny>) -> PyResult<Bound<'py, PyAny>> {
+        let (sheet, at) = (SheetArg::parse(sheet)?, cell_arg(py, r#ref)?);
+        let types = Types::new(py)?;
+        let rng = RefArg::Range(CellRange { first: at, last: at });
+        let rows = self.read_rows(py, &types, &sheet, rng, FormulaMode::Value, true)?;
+        Ok(rows.into_iter().next().and_then(|r| r.into_iter().next()).unwrap_or_else(|| py.None().into_bound(py)))
+    }
+
+    /// The `Formula` of one cell, or `None` when it has none.
+    fn read_formula<'py>(
+        &self, py: Python<'py>, sheet: &Bound<'py, PyAny>, r#ref: &Bound<'py, PyAny>,
+    ) -> PyResult<Bound<'py, PyAny>> {
+        let (sheet, at) = (SheetArg::parse(sheet)?, cell_arg(py, r#ref)?);
+        let types = Types::new(py)?;
+        let rng = RefArg::Range(CellRange { first: at, last: at });
+        let rows = self.read_rows(py, &types, &sheet, rng, FormulaMode::Formula, true)?;
+        match rows.into_iter().next().and_then(|r| r.into_iter().next()) {
+            Some(cell) if cell.is_instance(&types.formula)? => Ok(cell),
+            _ => Ok(py.None().into_bound(py)),
+        }
+    }
+
+    /// Writes `(ref, value)` pairs as one batch; a `None` value writes nothing.
+    fn write_cells(&self, py: Python<'_>, sheet: &Bound<'_, PyAny>, cells: &Bound<'_, PyAny>) -> PyResult<()> {
+        let sheet = SheetArg::parse(sheet)?;
+        let types = Types::new(py)?;
+        let cells = cell_writes_arg(py, &types, cells)?;
+        if cells.is_empty() {
+            // Nothing to write; still resolve the sheet so a bad one raises.
+            return self.on_sheet(py, &sheet, |j| j.used_range(sheet.as_ref(), UsedRange::Stored).map(drop));
+        }
+        self.on_sheet(py, &sheet, |j| j.write_cells(sheet.as_ref(), &writes_of(&cells)))
+    }
+
+    /// Writes rows from `top_left`, skipping unchanged cells and `None`
+    /// values. Returns the number of cells written.
+    fn write_range(
+        &self, py: Python<'_>, sheet: &Bound<'_, PyAny>, top_left: &Bound<'_, PyAny>, rows: &Bound<'_, PyAny>,
+    ) -> PyResult<usize> {
+        let (sheet, at) = (SheetArg::parse(sheet)?, cell_arg(py, top_left)?);
+        let types = Types::new(py)?;
+        let cells = rows_arg(py, &types, at, rows)?;
+        self.on_sheet(py, &sheet, |j| j.write_changed_cells(sheet.as_ref(), &writes_of(&cells)))
+    }
+
+    /// Appends rows below the last used row (of `key_column`, if given),
+    /// from `start_column` (default `"A"`). Returns the 1-based row of the first appended row.
+    #[pyo3(signature = (sheet, rows, start_column=None, key_column=None))]
+    fn append_rows(
+        &self, py: Python<'_>, sheet: &Bound<'_, PyAny>, rows: &Bound<'_, PyAny>, start_column: Option<&Bound<'_, PyAny>>,
+        key_column: Option<&Bound<'_, PyAny>>,
+    ) -> PyResult<u32> {
+        let sheet = SheetArg::parse(sheet)?;
+        let start = start_column.map_or(Ok(0), |c| column_arg(py, c))?;
+        let key = key_column.map(|c| column_arg(py, c)).transpose()?;
+        let types = Types::new(py)?;
+        // Relative to row 0; shifted to the free row under the lock.
+        let cells = rows_arg(py, &types, CellIndex { row: 0, col: start }, rows)?;
+        self.on_sheet(py, &sheet, |j| {
+            let Some(row) = j.first_free_row(sheet.as_ref(), key, UsedRange::Values)? else {
+                return Err(Error::OutOfRange { row: ooxml_xlsx::MAX_ROWS, col: start });
+            };
+            let shifted = cells
+                .iter()
+                .map(|(at, v)| CellIndex::new(at.row + row, at.col).map(|at| (at, v.clone())))
+                .collect::<Result<Vec<_>, Error>>()?;
+            j.write_changed_cells(sheet.as_ref(), &writes_of(&shifted))?;
+            Ok(row + 1)
+        })
+    }
+
+    /// Clears the values and formulas of a range, keeping styles. Returns the
+    /// number of cells cleared.
+    fn clear(&self, py: Python<'_>, sheet: &Bound<'_, PyAny>, r#ref: &Bound<'_, PyAny>) -> PyResult<usize> {
+        let (sheet, rng) = (SheetArg::parse(sheet)?, RefArg::parse(py, r#ref)?);
+        self.on_sheet(py, &sheet, |j| {
+            let range = rng.clip(|| j.used_range(sheet.as_ref(), UsedRange::Stored))?;
+            match range {
+                Some(range) => j.clear_range(sheet.as_ref(), range),
+                None => Ok(0),
+            }
+        })
+    }
+
+    /// Inserts `count` rows before the 1-based row `at`.
+    #[pyo3(signature = (sheet, at, count=None))]
+    fn insert_rows(&self, py: Python<'_>, sheet: &Bound<'_, PyAny>, at: &Bound<'_, PyAny>, count: Option<&Bound<'_, PyAny>>) -> PyResult<()> {
+        let (sheet, at, count) = (SheetArg::parse(sheet)?, row_arg(py, at)?, count_arg(count)?);
+        self.on_sheet(py, &sheet, |j| j.insert_rows(sheet.as_ref(), at, count))
+    }
+
+    /// Deletes `count` rows from the 1-based row `at`.
+    #[pyo3(signature = (sheet, at, count=None))]
+    fn delete_rows(&self, py: Python<'_>, sheet: &Bound<'_, PyAny>, at: &Bound<'_, PyAny>, count: Option<&Bound<'_, PyAny>>) -> PyResult<()> {
+        let (sheet, at, count) = (SheetArg::parse(sheet)?, row_arg(py, at)?, count_arg(count)?);
+        self.on_sheet(py, &sheet, |j| j.delete_rows(sheet.as_ref(), at, count))
+    }
+
+    /// Inserts `count` columns before `at` (letters or a 1-based int).
+    #[pyo3(signature = (sheet, at, count=None))]
+    fn insert_cols(&self, py: Python<'_>, sheet: &Bound<'_, PyAny>, at: &Bound<'_, PyAny>, count: Option<&Bound<'_, PyAny>>) -> PyResult<()> {
+        let (sheet, at, count) = (SheetArg::parse(sheet)?, column_arg(py, at)?, count_arg(count)?);
+        self.on_sheet(py, &sheet, |j| j.insert_cols(sheet.as_ref(), at, count))
+    }
+
+    /// Deletes `count` columns from `at` (letters or a 1-based int).
+    #[pyo3(signature = (sheet, at, count=None))]
+    fn delete_cols(&self, py: Python<'_>, sheet: &Bound<'_, PyAny>, at: &Bound<'_, PyAny>, count: Option<&Bound<'_, PyAny>>) -> PyResult<()> {
+        let (sheet, at, count) = (SheetArg::parse(sheet)?, column_arg(py, at)?, count_arg(count)?);
+        self.on_sheet(py, &sheet, |j| j.delete_cols(sheet.as_ref(), at, count))
+    }
+
+    /// The defined names, as stored.
+    fn defined_names<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, PyList>> {
+        let types = Types::new(py)?;
+        let (names, sheets) = run(py, &self.handle, None, None, |j| Ok::<_, Error>((j.defined_names()?, j.sheet_names()?)))?;
+        let out = names.iter().map(|n| defined_name(&types, n, &sheets)).collect::<PyResult<Vec<_>>>()?;
+        PyList::new(py, out)
+    }
+
+    /// Resolves a name to `(sheet_name, ref)`. Global names only unless `scope` is a sheet.
+    #[pyo3(signature = (name, scope=None))]
+    fn resolve_name<'py>(
+        &self, py: Python<'py>, name: &str, scope: Option<&Bound<'py, PyAny>>,
+    ) -> PyResult<Bound<'py, PyTuple>> {
+        let scope = scope.map(SheetArg::parse).transpose()?;
+        let (resolved, sheets) = run_labeled(py, &self.handle, |j| scope.as_ref().and_then(|s| sheet_label(j, s)), None, |j| {
+            let resolved = j.resolve_defined_name(name, scope.as_ref().map(SheetArg::as_ref))?;
+            Ok::<_, Error>((resolved, j.sheet_names()?))
+        })?;
+        match resolved {
+            ResolvedName::Range { sheet, range } => {
+                PyTuple::new(py, [sheets.get(sheet).cloned().unwrap_or_default(), range.to_string()])
+            }
+            _ => Err(PyValueError::new_err("unsupported name target")),
+        }
+    }
+
+    /// `(crate, kind)` of what refuses every edit of this workbook, or `None`.
+    fn edit_refusal(&self, py: Python<'_>) -> PyResult<Option<(&'static str, &'static str)>> {
+        run(py, &self.handle, None, None, |j| {
+            Ok::<_, Error>(j.edit_refusal().map(|e| (e.crate_name(), e.error_kind())))
+        })
+    }
+}
+
+impl Workbook {
+    /// `run` on the sheet `sheet`: an error carries the sheet's name even when
+    /// the sheet was given by position (resolved under the lock).
+    fn on_sheet<R, E, F>(&self, py: Python<'_>, sheet: &SheetArg, f: F) -> PyResult<R>
+    where
+        F: FnOnce(&mut Journal) -> Result<R, E> + Send,
+        R: Send,
+        E: CrateError + Send,
+    {
+        run_labeled(py, &self.handle, |j| sheet_label(j, sheet), None, f)
+    }
+
+    /// A dense read as mapped rows; `[]` for a whole-column/row reference on a
+    /// sheet that stores nothing.
+    fn read_rows<'py>(
+        &self, py: Python<'py>, types: &Types<'py>, sheet: &SheetArg, rng: RefArg, mode: FormulaMode, dates: bool,
+    ) -> PyResult<Vec<Vec<Bound<'py, PyAny>>>> {
+        let options = ReadOptions {
+            dates: if dates { DateRead::Typed } else { DateRead::Serial },
+            formulas: if mode == FormulaMode::Value { FormulaRead::Omit } else { FormulaRead::Text },
+            ..ReadOptions::default()
+        };
+        let read = self.on_sheet(py, sheet, |j| {
+            let Some(range) = rng.clip(|| j.used_range(sheet.as_ref(), UsedRange::Stored))? else {
+                return Ok(None);
+            };
+            j.read_range(sheet.as_ref(), range, &options).map(Some)
+        })?;
+        let Some(read) = read else { return Ok(Vec::new()) };
+        match read_rows(py, types, &read, mode) {
+            Ok(rows) => Ok(rows),
+            Err(ReadFailure::Py(error)) => Err(error),
+            Err(ReadFailure::Unavailable(u)) => Err(convert_binding_at(
+                py,
+                "FormulaUnavailable",
+                format!("the formula of {} cannot be read ({})", u.cell, u.reason),
+                Some(&u.cell),
+                sheet.label(),
+            )),
+        }
     }
 }

@@ -562,6 +562,22 @@ pub fn convert_binding(
     PyErr::from_value(class.call((message,), Some(&kwargs)).expect("exception __init__"))
 }
 
+/// A refusal of the binding that names a cell (`crate="binding"`).
+pub fn convert_binding_at(
+    py: Python<'_>,
+    kind: &'static str,
+    message: String,
+    cell: Option<&str>,
+    sheet: Option<&str>,
+) -> PyErr {
+    let kwargs = PyDict::new(py);
+    kwargs.set_item("crate", "binding").expect("str");
+    kwargs.set_item("kind", kind).expect("str");
+    kwargs.set_item("cell", cell).expect("cell");
+    kwargs.set_item("sheet", sheet).expect("sheet");
+    PyErr::from_value(RefusedError::type_object(py).call((message,), Some(&kwargs)).expect("exception __init__"))
+}
+
 /// `(crate, [kinds])` for the table-coverage test.
 #[pyfunction]
 pub fn __kinds() -> BTreeMap<&'static str, Vec<&'static str>> {

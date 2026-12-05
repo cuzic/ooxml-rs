@@ -9,6 +9,7 @@ mod errors;
 mod handles;
 mod presentation;
 mod workbook;
+mod xlsx_map;
 
 use pyo3::prelude::*;
 
