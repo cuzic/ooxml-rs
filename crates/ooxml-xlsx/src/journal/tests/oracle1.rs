@@ -19,6 +19,7 @@ use crate::workbook::ApplyStep;
 use crate::journal::project::{self, BaseCell, Val as PVal};
 
 mod moves;
+mod spill;
 
 #[derive(Clone, Copy, Debug)]
 enum Fx {

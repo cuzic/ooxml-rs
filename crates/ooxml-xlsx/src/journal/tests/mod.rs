@@ -265,7 +265,7 @@ pub(crate) struct Outputs {
 /// reported). Planning forgets a fresh string activation, as a refused
 /// sequential setter does, so `wb` is as before.
 /// `(cell, content write)` targets, and the targets the call leaves as they are.
-type Planned = (Vec<(Cell, bool)>, BTreeSet<Cell>);
+type Planned = (Vec<(Cell, bool)>, BTreeSet<Cell>, BTreeSet<Cell>);
 
 fn plan_targets(wb: &mut Workbook, input: &OpInput) -> Planned {
     let was_active = wb.registries.strings.is_some();
@@ -313,6 +313,7 @@ fn plan_targets(wb: &mut Workbook, input: &OpInput) -> Planned {
                 return Ok((
                     cells.into_iter().map(|at| ((input.sheet, at), true)).collect(),
                     BTreeSet::new(),
+                    BTreeSet::new(),
                 ));
             }
         };
@@ -329,12 +330,16 @@ fn plan_targets(wb: &mut Workbook, input: &OpInput) -> Planned {
             .filter(|t| t.exists && t.state_same && t.node_same)
             .map(|t| (t.sheet, t.at))
             .collect();
+        // a hand-off's new master is named by no op: the call rewrites its `f`
+        // (same content) and never its style, so it is no style seed (#464)
+        let handed_off = report.iter().filter(|t| !t.named).map(|t| (t.sheet, t.at)).collect();
         Ok((
             report
                 .iter()
                 .map(|t| ((t.sheet, t.at), t.named && content))
                 .collect(),
             unchanged,
+            handed_off,
         ))
     })();
     if !was_active {
@@ -522,11 +527,12 @@ impl Pair {
     }
 
     fn apply_seq_with_targets(&mut self, input: &OpInput) -> (Result<(), Error>, Vec<(Cell, bool)>) {
-        let (targets, unchanged) = plan_targets(&mut self.seq, input);
+        let (targets, unchanged, handed_off) = plan_targets(&mut self.seq, input);
         // positions now; the record is keyed by id (J2h)
         let ids = |(c, content): &(Cell, bool)| (self.model.id_of(*c), *content);
         let id_targets: Vec<(Cell, bool)> = targets.iter().map(ids).collect();
         let id_unchanged: BTreeSet<Cell> = unchanged.iter().map(|c| self.model.id_of(*c)).collect();
+        let id_handed_off: BTreeSet<Cell> = handed_off.iter().map(|c| self.model.id_of(*c)).collect();
         let holds = |wb: &Workbook| -> Vec<bool> {
             targets
                 .iter()
@@ -562,7 +568,7 @@ impl Pair {
                     id_targets
                         .iter()
                         .map(|t| t.0)
-                        .filter(|c| !id_unchanged.contains(c)),
+                        .filter(|c| !id_unchanged.contains(c) && !id_handed_off.contains(c)),
                 );
             }
             if style_call {
@@ -570,7 +576,7 @@ impl Pair {
                 // is no seed (R2 restores it, §4.4)
                 if sensitive {
                     self.net_style.extend(
-                        id_targets.iter().map(|t| t.0).filter(|c| !id_unchanged.contains(c)),
+                        id_targets.iter().map(|t| t.0).filter(|c| !id_unchanged.contains(c) && !id_handed_off.contains(c)),
                     );
                 }
                 for (sheet, at) in targets.iter().map(|t| t.0) {
