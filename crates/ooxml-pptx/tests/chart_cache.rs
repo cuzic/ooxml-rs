@@ -634,3 +634,13 @@ fn rejects_foreign_children_of_the_slide_chart_carrier() {
         }
     }
 }
+
+#[test]
+fn chart_cache_resolves_an_internal_target_with_surrounding_xml_whitespace() {
+    let input = changed(RELS, |xml| {
+        xml.replace("../charts/chart1.xml", "&#x9;../charts/chart1.xml&#xA;")
+    });
+    let mut deck = Presentation::from_bytes(input.clone()).unwrap();
+    assert_eq!(deck.bar_chart(0, 2).unwrap(), read(fixture(), 2).unwrap());
+    assert!(deck.to_bytes().unwrap() == input, "reading the chart changed its package");
+}

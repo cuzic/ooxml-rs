@@ -124,6 +124,7 @@ static TABLE: &[((&str, &str), Category)] = &[
     (("xlsx", "SheetAdditionUnsupported"), Category::Refused),
     (("xlsx", "ArrayResultCell"), Category::Refused),
     (("xlsx", "ArrayAnchor"), Category::Refused),
+    (("xlsx", "NonScalarCell"), Category::Refused),
     (("xlsx", "UnknownCellMetadata"), Category::Refused),
     (("xlsx", "MacroSheetDependent"), Category::Refused),
     (("xlsx", "IterativeCalculation"), Category::Refused),

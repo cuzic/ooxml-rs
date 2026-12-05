@@ -29,10 +29,11 @@ use crate::snapshot::RestoreStyle;
 pub(crate) enum TruncMutant {
     /// No check against the commit mark.
     BelowMark,
-    /// The ends made by cut ops stay. A synthetic switch: replay clears and
-    /// rebuilds `echo_ends`, so deleting the `echo_ends.retain` below is an
-    /// equivalent mutant (and so is `calcs.split_off`); this switch puts the
-    /// ends back after the replay, to pin the property.
+    /// The ends made by cut ops stay. A synthetic switch: it puts the ends back after the
+    /// cut. The line it stands for, `echo_ends.retain` below, is deleted without effect only
+    /// on the replay path (the replay rebuilds `echo_ends`); on the fast path it is the only
+    /// line that removes them, and `a_cut_op_leaves_no_echo_end` kills its deletion
+    /// (`calcs.split_off` is the equivalent one, see `tests/ledger_j3.rs`).
     KeepsEndsAboveT,
     /// The id counter gives back the ids of the cut ops.
     RollsBackIdCounter,

@@ -477,7 +477,12 @@ fn check_range_scalar_reads(j: &mut Journal, sheet: usize, read: &crate::RangeRe
                 CellValue::String(value) => ReadValue::Text(value),
                 CellValue::Bool(value) => ReadValue::Bool(value),
                 CellValue::Error(value) => ReadValue::Error(value),
-                CellValue::Date(_) => panic!("the oracle needs a projection for ISO dates"),
+                // `t="d"` (a generated `IsoDate` write, U4b-2) is non-scalar under
+                // both date options (U5): only its formula role is compared
+                CellValue::Date(_) => {
+                    assert_eq!(cell.has_formula, scalar.content.is_formula(), "sheet {sheet} {at}");
+                    continue;
+                }
             };
             assert_eq!(
                 cell.has_formula,

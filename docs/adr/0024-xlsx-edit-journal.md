@@ -855,6 +855,124 @@ moved revision 7's §4.2 `start`, §4.4, §7, §7.1, §7.2 and the Commit-time p
   replays on growth, without replacing the original logged marks.
   A later style write or save may still activate the style registry, and
   shared-string writes retain their separate registry activation.
+- **J3e-b: truncate and echo-record follow-ups (2026-12-03).** Text fixes and tests; no
+  product change. (a) §10.3 said the shadow is "marked stale (rebuilt by replay on the next
+  read or append)". That was the draft's lazy plan. J3b made the replay **eager**
+  (designer decision 2, 2026-12-02): `truncate` returns only when the shadow is rebuilt, so
+  a replay failure reaches the caller of `truncate` and the Journal is `Broken { at }` with
+  `at` the commit mark, recoverable by `truncate(at)`. §10.3 now says so. (b) §12's table
+  lacked `TruncatePastEnd { seq, last }` (owner decision 3, 2026-12-02) and the broken
+  Journal's rule for `truncate`; both are added (`TruncateInsideCall` was there; it is not
+  reachable until a flush exists, `call_end(seq) = seq`). (c) New tests: `cut_everywhere`
+  asserts that every call is accepted and that the sheet ops' calc records are dropped
+  (PR #284 round 2b m1); an echo record keeps the `api` of its call through a save, a
+  second save and a replay (PR #285 round 2 m1); the style growth mark after a panicked, a
+  failed and a refused call and after a replay (a value-only cut stays fast, a cut of a
+  growing call replays); and a fast path whose replay also fails leaves the Journal
+  broken, refused with `Broken { at }` above the mark and recovered by `truncate(at)`
+  (PR #302 round 2, unverified points). The J3 mutant ledger is in
+  `tests/ledger_j3.rs`.
+- **J3 acceptance (J3e-c, 2026-12-05).** (a) *Runs* (release, `--all-features`, by hand, one
+  run each of one build of the merged tree `967c74aa` plus this PR's test-only changes; all
+  14 processes ran at once on a shared 32-core host whose load average was 4.7 at the start,
+  about 15 at the peak and 5.7 at the end, so the durations are upper bounds). Oracle 7
+  (`OOXML_J3_CASES=20000`): keyed generator 569 s, structural generator 346 s, no failure.
+  Oracle 8 (`oracle8_20k`, `oracle8_structural_20k`): 594 s and 418 s, no failure. Oracle 13
+  (`OOXML_J3C_CASES=20000`): over oracle 1's generator 606 s, over the structural generator
+  485 s, no failure. Oracle 14: the first 20,000-case runs (8f04533c) still had the skip of the
+  #430 `ArrayResultCell`/`TableRange` difference, which was removed afterwards (ee32e5d9), so they
+  are superseded: on the head after PR #513 round 1 (`OOXML_J3_CASES=20000`, no skip) keyed
+  1,004 s, structural 662 s and the ragged-Base generator `oracle14_ragged_2k` at 20,000, 274 s
+  (ran together with the 2,000-case checks below, load 15.7 at the start and 6.3 at the end), no
+  failure. J2 again on the
+  merged tree (the J2e measurements predate #285 and #294): oracle 1 over `case_s`, which draws
+  structural and sheet ops (`oracle1_20k`, 966 s), over the structural generator
+  (`oracle1_with_structural_ops`, 796 s) and over the style-sensitive workbook
+  (`oracle1_sensitive_20k`, 1,036 s) pass; oracle 11 across structural ops
+  (`history_across_structural_20k`): 19,999 compared, 1 skipped (variant 4's group-storage
+  refusal), 13,918 byte-asserted, 6,081 P-only of which 4,149 byte-equal, 54,546 blocks closed in
+  one epoch, 4,772 spanning, 29,512 accepted structural ops, cases by variant
+  5,955 / 5,912 / 5,939 / 2,193, 197 s, no failure. Re-run on `24c534d4` with the scoped `dimension` bound (its record now lists the sheets of the logged structural ops and splices): 19,999 compared, 1 skipped, 13,889 byte-asserted, 6,110 P-only, 190 s, no failure. **One failure, since resolved:** oracle 1 with chart sheets
+  (`oracle1_with_chart_sheets`) failed after 4,064 cases (213 s) with `sequential side: [cache/deps]
+  cache: Sheet2!A1 keeps a <v> but Sheet1!C2 changed in content`, on the *sequential* side after a
+  dynamic-array spill: #464, seed `f0f196839cf7d14a5bdbce94614f3309ed313f385956fe86638d50835a44a8cf`
+  (a 15-op `Group` case that starts with a chart sheet and ends with `SEQUENCE(3)` in `A4` and a
+  `TwoHalf`). Fixed by PR #515 (see "A shared-formula hand-off master is not a style seed"), which
+  commits the seed; on `24c534d4` (main with #515) `oracle1_with_chart_sheets` (`OOXML_J2B_CASES=20000`) passed 20,000 cases in 1,374 s, no failure (host load average 63 at the start, 32 at the end). The chart-sheet draw of the structural generator
+  (`oracle1_with_structural_chart_sheets`) has the body and generator of
+  `oracle1_with_structural_ops` (the test name only says that the structural generator draws
+  chart sheets among its sheet ops); it was run on its own at 20,000 as well, 786 s, no failure.
+  Environment of every oracle 1 run: `OOXML_J1_CASES=20000` (`oracle1_20k`,
+  `oracle1_sensitive_20k`), `OOXML_J2B_CASES=20000` (`oracle1_with_structural_ops`,
+  `oracle1_with_chart_sheets`, `oracle1_with_structural_chart_sheets`), with `OOXML_J2_CASES`,
+  `OOXML_J3_CASES` and `OOXML_J3C_CASES` also 20000 in the same environment (read by other tests
+  only). Oracle 1's predicate on `dimension` now also bounds the *upper* extent
+  of a sheet with changed cells (PR #510 nit): the range may not exceed the Base's grown by the
+  changed set, the cells that differ and the cells the epochs carried (not checked on a
+  sheet a structural op ran on, `structural_sheets`, nor on a sheet a sheet op affected; PR #513
+  round 1 m3: it was first skipped for every sheet of a case with a structural op); the mutant
+  that widens every grown range by one column fails four generated oracle 1 tests, structural
+  and chart-sheet ones included, and oracle 1 (`sequential_equals_shadow`,
+  `oracle1_with_structural_ops`, `oracle1_with_chart_sheets`) passes at 2,000 cases with the clause
+  (the first 20,000-case oracle 1 runs above predate the scoping and held with the wider skip; the structural-chart-sheet run used it). (b) *Mutant
+  ledger* (`tests/ledger_j3.rs`): 29 rows, 20 distinct killing tests, each run once, 0 survivors: the 14
+  `TruncMutant` (`KeepsEndsAboveT` is synthetic, see below), `Hook::DropSeenRow` and
+  `Hook::OnlyCellXfsMark`, the four J3a `SaveMutant` rows, `NormMutant::OldCacheKey` through the real
+  `truncate`, oracle 13's `NoReopen` and the dropped-L2-op switch, and the six oracle 13 `SaveMutant`s
+  of J3e-a (`DirtyNonSheetParts`, `StaleCensusPosition`, `StaleGraphEdge`, `StaleSstLookup`,
+  `StaleRemovedSheetIds`, `ReversedSheetIds`; PR #513 round 1 m2); the `LINES` tests
+  (`replay_failure_breaks`, `a_panic_during_replay_leaves_the_journal_broken`) were run too (each asserts that it passes
+  unmutated and fails with the switch). The ledger now also checks that the body of
+  the named test names the mutant (PR #439 round 1 n2); it still does not run the test, so
+  that the test really uses the switch is the test's own assertion, which is the limit of that check.
+  Corrections of PR #439 round 1 (J3b/J3d notes): `KeepsEndsAboveT` is a *synthetic switch*, but the
+  line it stands for is **not** an equivalent mutant: the replay path rebuilds `echo_ends`,
+  the fast path does not, and `truncate`'s `echo_ends.retain` is the only line there that removes the
+  ends of the cut ops (deleting it fails `a_cut_op_leaves_no_echo_end`, the fast-path mutant test and two
+  oracle 14 tests). `calcs.split_off` is equivalent (only structural and sheet ops have calc records and
+  they are never fast). Of the `broken = true` lines, `replay()`'s `mem::replace(&mut self.broken, true)`
+  is the one that matters (a panic during the replay does not reach the `Err` arms; killed by
+  `a_panic_during_replay_leaves_the_journal_broken`); the two in `rebuild()` and `recover()` are
+  equivalent to it. The table of these lines is `ledger_j3::LINES`. (c) *Owner decisions that shaped J3*
+  (2026-12-02): U8 is unblocked at J3b (it needs only `truncate(seq)` and `current_seq()`); a
+  structural op that rewrites a formula's text ends pre-save echo records too; `truncate` past the
+  last op is refused by `TruncatePastEnd { seq, last }` and changes nothing. Designer decisions: `next_seq`
+  rolls back and the id counter never does; the replay on truncate is eager; a broken Journal accepts
+  only `seq <= at`; records hold a value per key; tombstones are cleared at the save; the fast path's
+  eligibility is judged at append; oracle 14 compares the census, indexes, `tracked` and keys directly and
+  registries through output bytes; a failing fast path falls back to replay. 2026-12-03: the
+  chart-cache difference after a net-zero edit is allowed (4), oracle 11 requires P equality only for noise
+  that does not overlap a chart's sources or their precedents (5), `truncate_fast` replays when a
+  cut op grew a style table (7), R3 compares the resolved XF and the allowance extends to an equivalent
+  XF left in place (8, 9; see the first note). 2026-12-04: a converged PR is re-merged with main only
+  when main's new changes touch the journal, a file the PR touches, generated code, codegen, the
+  manifests or CI; J3e-c waited for the green main after the oracle 1 `dimension` fix (#510).
+  (d) *Limits recorded* (PR #336 round 3, PR #322 round 5): the chart allowance
+  (`chart_cache_allowed`) looks only at the `numCache` points of value series. Categories (`strRef` against
+  `numRef`) and series-name `strCache` points also differ under owner decision 4, but the generators draw
+  value series only (`Series::values`), so nothing generated reaches them; widening the allowance
+  and drawing categories and names is left open. A chart sheet *inserted ahead of* its source sheet is not
+  generated either (the generators append it, `position: n`), and the origin lookup
+  (`range_origin`, by the model's position) is not tested for it. The note of owner decision 4
+  now says it is extended by decision 9, and the negative case of
+  `an_equivalent_xf_left_in_place_is_allowed_a_non_equivalent_one_is_not` uses a non-equivalent XF that
+  changes `CELL("format")` (numFmt 14: `"D4"` instead of `"G"`). Oracle 11 across epochs
+  still runs P alone on spanning cases (caches and `dimension` are not compared there; oracle 1's
+  predicates cover them for single epochs: PR #270 round 1 m1). (e) *Remaining known differences and
+  open issues.* #464 (resolved by PR #515); #442 (the cost of repeated resolved-XF
+  comparisons in R3's `calc_inputs`; open, performance only); #430 (an `add_table` over an array result cell: closed; oracle 14's skip of exactly that
+  `ArrayResultCell`/`TableRange` difference and its counter are removed in J3e-c, and oracle 1 and
+  oracle 14 pass at 2,000 cases in release without it) and #454 (per-sheet loosening of the `dimension`
+  clause; closed, with the `loosened_sheets` scope in oracle 1). The J1 differences
+  stay (J1e-3; variant 4's group-storage refusals). C6 may proceed.
+- **A shared-formula hand-off master is not a style seed (#464, PR #515).** The 20,000-case run of
+  oracle 1 with chart sheets found a stale cache that the sequential workbook kept after a
+  dynamic-array spill. Cause: a shared-group hand-off (a write over a group's master hands the group
+  to a new master) was counted as a style seed by the Journal's `write_back` and by oracle 1's `Pair`.
+  The hand-off rewrites only the new master's `f`, never its `s`, so it is not a style seed: R3 (C3a
+  (c)) seeds only a style write ("only a style write seeds"), and a cell whose style is untouched has
+  no style input to strip from. The hand-off master is a *content* change (its group text), judged by
+  R3's content rule as before.
 - **J2d: splice, echo ends, oracle 11 across epochs.** (a) *Splice* is
   `OpKind::Splice { axis, at, delete, values }` (`values[i]`: the new line `i`'s
   `(index on the other axis, value)` pairs, values only: no styles or heights),
@@ -1087,7 +1205,10 @@ moved revision 7's §4.2 `start`, §4.4, §7, §7.1, §7.2 and the Commit-time p
   (F and L differ in the chart part only; both caches are stated).
   **Owner decisions (2026-12-03).** (1) M1: the difference is allowed; R3's net
   semantics stay and the product is unchanged; the comparison accepts exactly the
-  case above. The ignored regression `chart_sheet_after_a_reverted_input_matches_sequential`
+  case above, **extended by owner decision 9 (2026-12-03, #319) to an equivalent XF
+  left in place and not reverted** (post-acceptance note "Equivalent XF indices and R3
+  style seeds"; test `an_equivalent_xf_left_in_place_is_allowed_a_non_equivalent_one_is_not`,
+  whose negative side is a non-equivalent XF that changes `CELL("format")`). The ignored regression `chart_sheet_after_a_reverted_input_matches_sequential`
   became the passing allowance tests. (2) Oracle 11: P equality of F and L is
   required only for noise that does not overlap a chart's source cells or their
   precedents. The oracle 11 generator (`tests/history.rs`) does not draw chart
@@ -2119,8 +2240,10 @@ achieve, not C6's span walk, which the spike does not have. A′'s cost is measu
 #### 10.3 Truncation
 
 - `Journal::truncate(seq)` drops every op with a larger `seq` from the log, pops the key
-  index, and marks the shadow stale (rebuilt by replay on the next read or append). The id
-  counter is not rolled back. This is how ADR-0023-style transactions
+  index, cuts the ends and `next_seq` back to `seq + 1`, and **rebuilds the shadow before it
+  returns** (by `truncate_fast` when the cut allows it, else by replay; designer decision 2,
+  2026-12-02): a replay that fails is the caller's error, not a surprise at the next read, and
+  leaves the Journal broken. The id counter is not rolled back. This is how ADR-0023-style transactions
   (`with wb.transaction():`) roll back, without a snapshot of the parsed parts.
 - **`truncate_fast(seq)`** gives the same result without a replay when every cut op is a keyed
   op: for each cell a cut op targeted, `restore_cell` puts back its snapshot (C2; a `None`
@@ -2187,8 +2310,9 @@ achieve, not C6's span walk, which the spike does not have. A′'s cost is measu
 | `StaleHandle { id }` | an op names a dead id (§5.5) |
 | `TruncateBeforeCommit { seq, committed }` | truncation below the commit mark (§10.3) |
 | `TruncateInsideCall { seq, call_end }` | truncation at a `seq` inside a call of several ops (§10.3) |
+| `TruncatePastEnd { seq, last }` | truncation to a `seq` beyond the last op taken (`last` is `current_seq()`; owner decision 2026-12-02); nothing changes (§10.3) |
 | `JournalInternal { seq, source }` | a save, replay or shadow apply failed after acceptance (a bug), or a refused flush (§4.5, §9.3, §11) |
-| `JournalBroken { at }` | any call but `truncate` or reload after a failed flush (`at` is the flush's start `seq`; §11, Q6), or after a replay that failed (`at` is the commit mark; §9.3, review round 7, m4) |
+| `JournalBroken { at }` | any call but `truncate` or reload after a failed flush (`at` is the flush's start `seq`; §11, Q6), or after a replay that failed (`at` is the commit mark; §9.3, review round 7, m4). A broken Journal accepts `truncate(seq)` only for `seq <= at` (that is `seq == at`: it rebuilds from the Base); a larger `seq` is refused with `Broken { at }` (§10.3, designer decision 3, Q6 (A)) |
 
 ### 13. Relationship to other ADRs
 

@@ -22,7 +22,8 @@ use crate::formula::lexer::{Prefix, TokKind, lex};
 use crate::formula::precedents::fold;
 use crate::journal::project::{BaseCell, Val, base_cells};
 use super::model::{FRESH, Model};
-use crate::reference::CellIndex;
+use crate::journal::state::{Tree, tree};
+use crate::reference::{CellIndex, CellRange};
 use crate::workbook::{REL_CALC_CHAIN, REL_METADATA, REL_SHARED_STRINGS, Workbook};
 
 /// `(sheet index, cell id)`: the id's row and column are the Base position
@@ -46,6 +47,8 @@ pub(crate) struct SideRecord {
     pub(crate) targets: BTreeSet<Cell>,
     /// Observed Journal barrier writes for the dimension predicate.
     pub(super) dimension_barrier_cells: BTreeSet<Cell>,
+    /// Lower and upper bounds on independently observed carries for C5.
+    pub(super) dimension_carries: DimensionCarries,
     /// The cells a content write targeted (not a style-only write, not a
     /// hand-off's new master; the Journal: of applied ops): the "cell the
     /// side wrote" of the `fullCalcOnLoad` rule.
@@ -68,6 +71,9 @@ pub(crate) struct SideRecord {
     pub(crate) dynamic_formula: bool,
     /// A structural op ran (none in J1).
     pub(crate) structural_ops: bool,
+    /// Journal side: the sheets a structural op moved cells of (the upper bound of the
+    /// `dimension` is not checked on them; PR #513 round 1 m3).
+    pub(crate) structural_sheets: BTreeSet<usize>,
     /// The sheets an accepted sheet op (add, delete, rename, move) affected: the formula-text
     /// and dimension clauses are loosened for them only (PR #270 round 1 m3).
     pub(crate) loosened_sheets: BTreeSet<usize>,
@@ -126,6 +132,7 @@ impl SideRecord {
             side,
             targets: BTreeSet::new(),
             dimension_barrier_cells: BTreeSet::new(),
+            dimension_carries: DimensionCarries::default(),
             content_written: BTreeSet::new(),
             style_targets: BTreeSet::new(),
             unwritten_strip: false,
@@ -133,6 +140,7 @@ impl SideRecord {
             formula_set_changed: false,
             dynamic_formula: false,
             structural_ops: false,
+            structural_sheets: BTreeSet::new(),
             loosened_sheets: BTreeSet::new(),
             structural_strips: BTreeSet::new(),
             structural_calc_chain: false,
@@ -164,7 +172,7 @@ struct RawSheet {
     name: String,
     /// The `dimension` element's `ref`, and the element as a tree.
     dim_ref: Option<String>,
-    dim_tree: Option<String>,
+    dim_tree: Option<Tree>,
     cells: BTreeMap<CellIndex, RawCell>,
     /// Array and data-table `ref` ranges.
     result_ranges: Vec<(CellIndex, CellIndex)>,
@@ -182,6 +190,7 @@ pub(crate) struct Doc {
     bytes: Vec<u8>,
     sheets: BTreeMap<usize, RawSheet>,
     content: BTreeMap<Cell, BaseCell>,
+    epoch_cells: BTreeMap<Cell, Tree>,
     /// The sheets' names by index (J2e: a rename rewrites formula text, not content).
     names: Vec<String>,
     sheet_ids: Vec<Option<u32>>,
@@ -257,6 +266,10 @@ impl Doc {
     /// The output's cells keyed by their id under `model` (the vectors after
     /// the structural ops the output went through).
     pub(crate) fn of_model(bytes: &[u8], model: &Model) -> Doc {
+        Self::read(bytes, model, &BTreeSet::new())
+    }
+
+    fn read(bytes: &[u8], model: &Model, epoch_targets: &BTreeSet<Cell>) -> Doc {
         let mut pkg = Package::from_bytes(bytes.to_vec()).expect("package");
         let wb = Workbook::from_bytes(bytes.to_vec()).expect("workbook");
         let mut d = Doc {
@@ -269,6 +282,7 @@ impl Doc {
                 .into_iter()
                 .map(|c| ((c.sheet, c.at), c))
                 .collect(),
+            epoch_cells: BTreeMap::new(),
             names: wb.sheet_names().map(str::to_owned).collect(),
             sheet_ids: wb.sheets.iter().map(|sheet| sheet.sheet_id).collect(),
             sst_items: None,
@@ -388,7 +402,7 @@ impl Doc {
             };
             if let Some(dim) = local(&root, "dimension") {
                 sh.dim_ref = attr(dim, "ref").map(str::to_owned);
-                sh.dim_tree = Some(format!("{:?}", crate::journal::state::tree(dim)));
+                sh.dim_tree = Some(tree(dim));
             }
             if let Some(cols) = local(&root, "cols") {
                 sh.col_style = cols.elements().filter_map(|c| num(c, "style")).collect();
@@ -415,6 +429,12 @@ impl Doc {
                             continue;
                         };
                         let f = local(c, "f");
+                        if !epoch_targets.is_empty() {
+                            let id = model.id_of((i, at));
+                            if epoch_targets.contains(&id) {
+                                d.epoch_cells.insert(id, cell_state_tree(c, f.is_some()));
+                            }
+                        }
                         if let Some(f) = f
                             && matches!(attr(f, "t"), Some("array" | "dataTable"))
                             && let Some(r) = attr(f, "ref")
@@ -892,6 +912,101 @@ pub(crate) fn p_metadata(base: &Doc, out: &Doc, rec: &SideRecord) -> Res {
     Ok(())
 }
 
+#[derive(Clone, Debug, Default)]
+pub(super) struct DimensionCarries {
+    must: BTreeSet<Cell>,
+    may: BTreeSet<Cell>,
+}
+
+fn cell_state_tree(cell: &RawNode, formula: bool) -> Tree {
+    let mut state = tree(cell);
+    if formula && let Tree::El { attrs, children, .. } = &mut state {
+        // The cached value, its type, and inline representation do not
+        // participate in a formula cell's C8 state.
+        attrs.remove("t");
+        children.retain(|child| !matches!(child, Tree::El { name, .. }
+            if name.strip_prefix("{http://schemas.openxmlformats.org/spreadsheetml/2006/main}")
+                .is_some_and(|local| matches!(local, "v" | "is"))));
+    }
+    state
+}
+
+impl DimensionCarries {
+    pub(super) fn observe(
+        &mut self,
+        start: (&[u8], &Model),
+        end: (&[u8], &Model),
+        touched: &BTreeSet<Cell>,
+    ) {
+        if touched.is_empty() {
+            return;
+        }
+        let start = Doc::read(start.0, start.1, touched);
+        let end = Doc::read(end.0, end.1, touched);
+        for &cell in touched {
+            if end.epoch_cells.get(&cell) == start.epoch_cells.get(&cell) {
+                continue;
+            }
+            // P can equate states that C8 distinguishes (equivalent raw
+            // style indices or two representations of the same string).
+            if cell_differs(&start, &end, cell) || end.content_differs(&start, cell, true) {
+                self.must.insert(cell);
+            } else {
+                self.may.insert(cell);
+            }
+        }
+    }
+
+    fn check(&self, sheet: usize, base: &RawSheet, output: &RawSheet, doc: &Doc) -> Res {
+        let positions = |cells: &BTreeSet<Cell>| -> Vec<CellIndex> {
+            cells.iter().filter(|cell| cell.0 == sheet)
+                .filter_map(|&cell| doc.pos(cell).map(|(_, at)| at))
+                .collect()
+        };
+        let must = positions(&self.must);
+        let may = positions(&self.may);
+        let parse = |raw: &RawSheet| {
+            raw.dim_ref.as_deref().and_then(|text| CellRange::parse(text).ok())
+        };
+        let base_ref = parse(base).filter(|_| !must.is_empty() || !may.is_empty());
+        let Some(base_ref) = base_ref else {
+            if output.dim_tree != base.dim_tree {
+                return Err(format!(
+                    "dimension: sheet {sheet}: no cell differs, yet {:?} is not the Base's {:?}",
+                    output.dim_ref, base.dim_ref
+                ));
+            }
+            return Ok(());
+        };
+        let output_ref = parse(output)
+            .ok_or_else(|| format!("dimension: sheet {sheet}: invalid ref {:?}", output.dim_ref))?;
+        let lower = must.into_iter().fold(base_ref, |range, at| range.union(at));
+        let upper = may.into_iter().fold(lower, |range, at| range.union(at));
+        if !output_ref.contains(lower.first) || !output_ref.contains(lower.last)
+            || !upper.contains(output_ref.first) || !upper.contains(output_ref.last)
+        {
+            return Err(format!(
+                "dimension: sheet {sheet}: {output_ref} is outside carry bounds {lower} through {upper}"
+            ));
+        }
+        // C5 leaves the exact tree alone if the range did not grow.
+        if output_ref == base_ref && output.dim_tree != base.dim_tree {
+            return Err(format!("dimension: sheet {sheet}: unchanged extent rewrote the Base tree"));
+        }
+        let without_ref = |raw: &RawSheet| {
+            let mut dim = raw.dim_tree.clone();
+            if let Some(Tree::El { attrs, .. }) = &mut dim {
+                attrs.remove("ref");
+            }
+            dim
+        };
+        if without_ref(base) != without_ref(output) {
+            return Err(format!("dimension: sheet {sheet}: content besides ref changed"));
+        }
+        Ok(())
+    }
+}
+
 /// `dimension/@ref`, both rules (review round 8, M3).
 pub(crate) fn p_dimension(base: &Doc, out: &Doc, rec: &SideRecord) -> Res {
     let covers = |sh: &RawSheet, at: CellIndex| -> Option<bool> {
@@ -962,14 +1077,30 @@ pub(crate) fn p_dimension(base: &Doc, out: &Doc, rec: &SideRecord) -> Res {
                 }
             }
             // Sheet operations only relax the check on the sheets they affect.
-            if !(rec.structural_ops || rec.loosened_sheets.contains(&i))
-                && differing.is_empty()
-                && sh.dim_tree != bs.dim_tree
-            {
-                return Err(format!(
-                    "dimension: sheet {i}: no cell differs, yet {:?} is not the Base's {:?}",
-                    sh.dim_ref, bs.dim_ref
-                ));
+            if !(rec.structural_ops || rec.loosened_sheets.contains(&i)) && differing.is_empty() {
+                rec.dimension_carries.check(i, bs, sh, out)?;
+            }
+            // Upper bound for a sheet with changed cells (PR #510 nit; the carry check above
+            // bounds only the sheets without any): no larger than the Base's range grown by
+            // the changed set, the cells that differ and the cells the epochs carried.
+            if !(rec.structural_sheets.contains(&i) || rec.loosened_sheets.contains(&i)) && !differing.is_empty() {
+                let parse = |raw: &RawSheet| raw.dim_ref.as_deref().and_then(|t| CellRange::parse(t).ok());
+                if let (Some(base_ref), Some(out_ref)) = (parse(bs), parse(sh)) {
+                    let carried = rec.dimension_carries.must.iter().chain(&rec.dimension_carries.may);
+                    let grown = rec
+                        .changed
+                        .iter()
+                        .chain(carried)
+                        .filter(|c| c.0 == i)
+                        .filter_map(|&c| out.pos(c).map(|(_, at)| at))
+                        .chain(differing.iter().filter_map(|&at| out.pos((i, at)).map(|(_, p)| p)))
+                        .fold(base_ref, |range, at| range.union(at));
+                    if !grown.contains(out_ref.first) || !grown.contains(out_ref.last) {
+                        return Err(format!(
+                            "dimension: sheet {i}: {out_ref} is larger than the Base's {base_ref} grown by the changed set ({grown})"
+                        ));
+                    }
+                }
             }
         }
     }

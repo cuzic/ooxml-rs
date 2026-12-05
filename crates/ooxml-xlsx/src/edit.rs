@@ -73,7 +73,7 @@ pub(crate) struct Extra {
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
-enum ClearingFormulaGroup {
+pub(crate) enum ClearingFormulaGroup {
     StaticArray(usize, CellIndex),
     Shared(usize, u32),
 }
@@ -191,6 +191,8 @@ pub(crate) struct CellWritePlan {
     chain: Option<String>,
     registry: RegistryApply,
     shifted_sheet: Option<usize>,
+    /// Package generations bracketing read-only cell planning.
+    scalar_guard_generations: (u64, u64),
 }
 
 /// Positions of `c` elements to strip, per sheet.
@@ -371,7 +373,7 @@ impl CellWritePlan {
 /// clone of the `c` (reads need no tree borrow held across `state_of`).
 /// With `guarded`, the plan's guards already refused result cells here,
 /// so the census is not scanned again (see [`CellWritePlan::report`]).
-fn current_cell(
+pub(crate) fn current_cell(
     wb: &mut Workbook,
     sheet: usize,
     part: &str,
@@ -400,7 +402,7 @@ fn report_write(
     guarded: bool,
 ) -> Result<TargetReport> {
     let (exists, state, group_or_array, node) = current_cell(wb, w.sheet, &w.part, w.at, guarded)?;
-    let (content_same, style_same) = content_style_same(w, &state, node.as_ref())?;
+    let (content_same, style_same) = content_style_same(&w.op, w.style, &state, node.as_ref())?;
     // always the conjunction (two-half ops: both halves), so a mutant
     // dropping either conjunct is natural
     let state_same = content_same && style_same;
@@ -445,13 +447,19 @@ fn report_master(wb: &mut Workbook, sheet: usize, at: CellIndex) -> Result<Targe
 /// Whether the op leaves the target's content and style (§4.4) as `state`
 /// holds them (`s`: missing = 0, as `state_of` reads it). `node` is the
 /// target's current `c`, if any. Reads only.
-fn content_style_same(
-    w: &PlannedWrite,
+///
+/// The one §4.4 state-equality, shared by R1 ([`report_write`], on a validated
+/// plan) and the read-only pre-drop of `write_changed_cells` (ADR-0023 §6.2,
+/// on the state read from the cell). `style` is the planned `s`, if the write
+/// sets one.
+pub(crate) fn content_style_same(
+    op: &CellOp,
+    style: Option<u32>,
     state: &CellState,
     node: Option<&RawNode>,
 ) -> Result<(bool, bool)> {
-    let style_same = w.style.is_none_or(|s| s == state.s);
-    let content_same = match &w.op {
+    let style_same = style.is_none_or(|s| s == state.s);
+    let content_same = match op {
         // A10: the literal `v` text (conservative: `5.0` over `5` applies)
         CellOp::Number(t) => {
             matches!(&state.content, Content::Value { t: ct, v } if ct == "n" && v == t)
@@ -828,7 +836,7 @@ impl Workbook {
         headers: &HashSet<(usize, CellIndex)>,
         new_table: bool,
     ) -> Result<CellWritePlan> {
-        self.plan_cell_writes(writes, headers, new_table, None, RegistryApply::default(), None)
+        self.plan_cell_writes(writes, headers, new_table, None, RegistryApply::default(), &[])
     }
 
     /// Plans writes at post-edit coordinates. With an index map, every write
@@ -843,10 +851,32 @@ impl Workbook {
         headers: &HashSet<(usize, CellIndex)>,
         registry: RegistryApply,
     ) -> Result<CellWritePlan> {
+        self.plan_writes_after_clearing(edit, writes, headers, registry, &[])
+    }
+
+    /// [`Self::plan_writes_after`] with a clearing set: shared groups the
+    /// whole call clears or replaces (ADR-0023 §6.3), which get no hand-off.
+    pub(crate) fn plan_writes_after_clearing(
+        &mut self,
+        edit: Option<WriteIndexMap<'_>>,
+        writes: Vec<(usize, CellIndex, CellOp, Extra)>,
+        headers: &HashSet<(usize, CellIndex)>,
+        registry: RegistryApply,
+        clearing: &[ClearingFormulaGroup],
+    ) -> Result<CellWritePlan> {
         if let Some(edit) = &edit && writes.iter().any(|(sheet, ..)| *sheet != edit.sheet) {
             return Err(Error::Malformed("writes composed with a structural edit must target the edited sheet".into()));
         }
-        self.plan_cell_writes(writes, headers, false, edit, registry, None)
+        self.plan_cell_writes(writes, headers, false, edit, registry, clearing)
+    }
+
+    /// Plans (without applying) writes that clear whole shared groups.
+    pub(crate) fn plan_writes_clearing(
+        &mut self,
+        writes: Vec<(usize, CellIndex, CellOp, Extra)>,
+        clearing: &[ClearingFormulaGroup],
+    ) -> Result<CellWritePlan> {
+        self.plan_writes_after_clearing(None, writes, &HashSet::new(), RegistryApply::default(), clearing)
     }
 
     /// Clears the stored cells of an exact static array in one write plan.
@@ -859,7 +889,7 @@ impl Workbook {
         let positions = self.stored_cells_in_static_array_row(sheet, range)?;
         let writes = positions.into_iter().map(|at| (sheet, at, CellOp::Clear, Extra::default())).collect();
         let plan = self.plan_cell_writes(writes, &HashSet::new(), false, None, RegistryApply::default(),
-            Some(ClearingFormulaGroup::StaticArray(sheet, range.first)))?;
+            &[ClearingFormulaGroup::StaticArray(sheet, range.first)])?;
         self.apply_writes(plan)
     }
 
@@ -897,7 +927,7 @@ impl Workbook {
         }
         let writes = positions.into_iter().map(|at| (sheet, at, CellOp::Clear, Extra::default())).collect();
         let plan = self.plan_cell_writes(writes, &HashSet::new(), false, None, RegistryApply::default(),
-            Some(ClearingFormulaGroup::Shared(sheet, si)))?;
+            &[ClearingFormulaGroup::Shared(sheet, si)])?;
         self.apply_writes(plan)
     }
 
@@ -921,9 +951,10 @@ impl Workbook {
         new_table: bool,
         mut edit: Option<WriteIndexMap<'_>>,
         mut registry: RegistryApply,
-        clearing_group: Option<ClearingFormulaGroup>,
+        clearing: &[ClearingFormulaGroup],
     ) -> Result<CellWritePlan> {
         self.check_editable()?;
+        let generation_before_plan = self.pkg.generation();
         let staged_index = edit.as_ref().map(|edit| SheetIndex::build(edit.worksheet));
         let mut appends = registry.strings.iter().filter_map(StringPlan::reservation).collect();
 
@@ -977,13 +1008,13 @@ impl Workbook {
                 if let Some(fid) = target {
                     let c = self.census.get(fid).expect("alive");
                     if (matches!(c.kind, FKind::Array | FKind::DataTable) || c.dynamic) &&
-                        clearing_group != Some(ClearingFormulaGroup::StaticArray(sheet, c.at)) {
+                        !clearing.contains(&ClearingFormulaGroup::StaticArray(sheet, c.at)) {
                         return Err(Error::ArrayAnchor { cell });
                     }
                 }
                 if let Some(a) = before.and_then(|old| self.census.result_anchor(sheet, old)) {
                     let old = self.census.get(a).expect("alive").at;
-                    if clearing_group != Some(ClearingFormulaGroup::StaticArray(sheet, old))
+                    if !clearing.contains(&ClearingFormulaGroup::StaticArray(sheet, old))
                         && let Some(anchor) = shifted.as_ref().map_or(Some(old), |edit| edit.successor(old))
                     {
                         return Err(Error::ArrayResultCell { cell, anchor: anchor.to_string() });
@@ -1059,7 +1090,7 @@ impl Workbook {
                 let c = self.census.get(fid).expect("alive").clone();
                 if let FKind::Shared { si, master } = c.kind
                     && replaced_groups.get(&(sheet, si)) != Some(&true)
-                    && clearing_group != Some(ClearingFormulaGroup::Shared(sheet, si))
+                    && !clearing.contains(&ClearingFormulaGroup::Shared(sheet, si))
                 {
                     if master && matches!(op, CellOp::DynamicFormula(..)) {
                         return Err(Error::SharedFormulaMaster { cell, reason: "dynamic array would replace a shared formula master".into() });
@@ -1152,6 +1183,7 @@ impl Workbook {
         Ok(CellWritePlan {
             writes: planned, strip, handoffs, full_calc_on_load, chain, registry,
             shifted_sheet: edit.map(|edit| edit.sheet),
+            scalar_guard_generations: (generation_before_plan, self.pkg.generation()),
         })
     }
 
@@ -1191,6 +1223,26 @@ impl Workbook {
         if plan.writes.is_empty() {
             return Ok(());
         }
+        // These in-place plans keep the coordinate indexes valid and preserve
+        // merge, array, and data-table ranges. Cache strips only remove values,
+        // and an ordinary formula contributes no result range.
+        // Target validation borrows a mutable XML lens and increments the
+        // package generation even though planning does not edit the tree.
+        let (before_plan, after_plan) = plan.scalar_guard_generations;
+        let retain_guards = self.pkg.generation() == after_plan
+            && self.scalar_guard_cache.has_current_guards(before_plan)
+            && plan.shifted_sheet.is_none()
+            && plan.handoffs.is_empty()
+            && plan.writes.iter().all(|write| {
+                matches!(
+                    write.op,
+                    CellOp::Number(_) | CellOp::Date(_) | CellOp::Text(_) | CellOp::Formula(..)
+                        | CellOp::Clear | CellOp::ClearValue | CellOp::RemoveFormula
+                        | CellOp::Shared(_) | CellOp::Bool(_) | CellOp::Error(_) | CellOp::StyleOnly
+                ) && write.target.is_none_or(|id| {
+                    self.census.get(id).is_some_and(|cell| cell.kind == FKind::Normal)
+                })
+            });
         let staged = if plan.full_calc_on_load {
             let mut doc = self.pkg.xml_part(&self.workbook_part)?.clone();
             set_full_calc_on_load(&mut doc)?;
@@ -1203,6 +1255,9 @@ impl Workbook {
         // poisoned (review R3-m3).
         self.poisoned = Some("an edit was interrupted while being applied".into());
         let result = self.apply_steps(plan, false, staged);
+        if retain_guards && result.is_ok() && self.census.block.is_none() {
+            self.scalar_guard_cache.retain_after_cell_write(self.pkg.generation());
+        }
         self.finish_apply(result)
     }
 
@@ -1756,7 +1811,7 @@ impl Workbook {
     /// `Package::apply`; only the in-memory state follows them.
     fn apply_steps(&mut self, plan: CellWritePlan, registry_done: bool, staged: Option<XmlDocument>) -> Result<()> {
         use crate::workbook::ApplyStepHook as Step;
-        let CellWritePlan { writes, strip, handoffs, full_calc_on_load, chain, registry, shifted_sheet } = plan;
+        let CellWritePlan { writes, strip, handoffs, full_calc_on_load, chain, registry, shifted_sheet, .. } = plan;
         if registry_done {
             if chain.is_some() {
                 self.calc_chain = None;

@@ -522,9 +522,20 @@ impl Workbook {
     /// `write_with_headers` funnel): renames staged on cloned table docs,
     /// cells planned without applying. The caller applies both
     /// ([`apply_with_headers`](Self::apply_with_headers)).
+    #[cfg(test)]
     pub(crate) fn plan_with_headers(
         &mut self,
         writes: Vec<Write>,
+    ) -> Result<(StagedTables, CellWritePlan)> {
+        self.plan_with_headers_clearing(writes, &[])
+    }
+
+    /// [`Self::plan_with_headers`] with a clearing set of shared groups
+    /// (ADR-0023 §6.3).
+    pub(crate) fn plan_with_headers_clearing(
+        &mut self,
+        writes: Vec<Write>,
+        clearing: &[crate::edit::ClearingFormulaGroup],
     ) -> Result<(StagedTables, CellWritePlan)> {
         self.check_editable()?;
         let mut staged = HashMap::new();
@@ -621,7 +632,7 @@ impl Workbook {
                 )?;
             }
         }
-        let plan = self.plan_writes_after(None, writes, &headers, Default::default())?;
+        let plan = self.plan_writes_after_clearing(None, writes, &headers, Default::default(), clearing)?;
         Ok((StagedTables { docs: staged }, plan))
     }
 
@@ -643,7 +654,15 @@ impl Workbook {
     }
 
     pub(crate) fn write_with_headers(&mut self, writes: Vec<Write>) -> Result<()> {
-        let (staged, plan) = self.plan_with_headers(writes)?;
+        self.write_with_headers_clearing(writes, &[])
+    }
+
+    pub(crate) fn write_with_headers_clearing(
+        &mut self,
+        writes: Vec<Write>,
+        clearing: &[crate::edit::ClearingFormulaGroup],
+    ) -> Result<()> {
+        let (staged, plan) = self.plan_with_headers_clearing(writes, clearing)?;
         self.apply_with_headers(staged, plan)
     }
 }

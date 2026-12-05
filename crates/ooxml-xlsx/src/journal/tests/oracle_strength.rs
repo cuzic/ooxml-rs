@@ -355,3 +355,142 @@ fn dimension_tracks_sheet_identity_after_moves() {
         "the untouched logical Sb sheet must stay strict: {outcome:?}"
     );
 }
+
+#[test]
+fn dimension_bounds_a_restored_cell_carried_across_a_chart_epoch() {
+    use super::fixed::rezip_replace;
+    use crate::journal::op::{ColCall, SheetCall};
+    use super::predicates::p_dimension;
+
+    let source = oracle_workbook("A1:C5");
+    let base = Doc::of(&source);
+    let mut pair = Pair::new(&source);
+    pair.step(num("D2", 1.0)).unwrap();
+    let chart = crate::Chart::new(crate::ChartType::Column).series(crate::Series::values("Sheet1!$A$1:$A$3"));
+    pair.step(OpInput {
+        sheet: 0,
+        kind: OpKind::Sheet(SheetCall::AddChart { name: "Extra2".into(), chart: Box::new(chart), position: 2 }),
+    }).unwrap();
+    pair.step(OpInput {
+        sheet: 1,
+        kind: OpKind::Cols { first: 0, last: 0, call: ColCall::Width(10.0) },
+    }).unwrap();
+    pair.step(c1("D2", CellCall::StringInline("il".into()))).unwrap();
+
+    let record = pair.journal_side_record(&pair.j);
+    assert!(!record.loosened_sheets.contains(&0));
+    let saved = pair.finish_live().journal.unwrap();
+    let doc = |bytes: &[u8]| Doc::of_model(bytes, &pair.model);
+    assert_eq!(doc(&saved).dimension(0).as_deref(), Some("A1:D5"));
+    p_dimension(&base, &doc(&saved), &record).unwrap();
+
+    for changed in [r#"<dimension ref="A1:C5"/>"#, r#"<dimension ref="A1:E5"/>"#] {
+        let damaged = rezip_replace(
+            &saved, "xl/worksheets/sheet1.xml", r#"<dimension ref="A1:D5"/>"#, changed,
+        );
+        let error = p_dimension(&base, &doc(&damaged), &record).unwrap_err();
+        assert!(error.contains("outside carry bounds A1:D5 through A1:D5"), "{error}");
+    }
+    let damaged = rezip_replace(
+        &saved, "xl/worksheets/sheet1.xml", r#"<dimension ref="A1:D5"/>"#,
+        r#"<dimension ref="A1:D5" extra="changed"/>"#,
+    );
+    let error = p_dimension(&base, &doc(&damaged), &record).unwrap_err();
+    assert!(error.contains("content besides ref changed"), "{error}");
+}
+
+#[test]
+fn dimension_carry_follows_an_unaffected_sheet_id_across_a_move() {
+    use super::fixed::rezip_replace;
+    use super::fixtures::{custom_styles, package};
+    use super::predicates::p_dimension;
+    use super::sheets::mv;
+
+    let source = package(
+        &[
+            ("Sheet1", "<sheetData/>".into()),
+            ("Sheet2", r#"<dimension ref="A1:C5"/><sheetData><row r="2"><c r="D2"><v>7</v></c></row></sheetData>"#.into()),
+            ("Sheet3", "<sheetData/>".into()),
+        ],
+        &[],
+        None,
+        &custom_styles(false),
+    );
+    let base = Doc::of(&source);
+    let mut pair = Pair::new(&source);
+    pair.step(cell(1, "D2", CellCall::Number(1.0))).unwrap();
+    pair.step(mv(0, 2)).unwrap();
+    assert_eq!(pair.model.id_of((0, at("D2"))), (1, at("D2")));
+    pair.step(cell(0, "D2", CellCall::Number(7.0))).unwrap();
+    let record = pair.journal_side_record(&pair.j);
+    assert_eq!(record.loosened_sheets, [0, 2].into());
+    let saved = pair.finish().journal.unwrap();
+    let doc = |bytes: &[u8]| Doc::of_model(bytes, &pair.model);
+    assert_eq!(doc(&saved).dimension(0).as_deref(), Some("A1:D5"));
+    p_dimension(&base, &doc(&saved), &record).unwrap();
+
+    for changed in [r#"<dimension ref="A1:C5"/>"#, r#"<dimension ref="A1:E5"/>"#] {
+        let damaged = rezip_replace(
+            &saved, "xl/worksheets/sheet2.xml", r#"<dimension ref="A1:D5"/>"#, changed,
+        );
+        let error = p_dimension(&base, &doc(&damaged), &record).unwrap_err();
+        assert!(error.contains("sheet 1: A1:") && error.contains("outside carry bounds"), "{error}");
+    }
+}
+
+#[test]
+fn dimension_carry_does_not_expand_for_unclosed_or_inside_edits() {
+    for boundary in [None, Some(ren("Sheet2", "Sheet2")), Some(ren("Missing", "Lost"))] {
+        let source = oracle_workbook("A1:C5");
+        let mut pair = Pair::new(&source);
+        pair.step(num("D2", 1.0)).unwrap();
+        if let Some(step) = boundary {
+            let _ = pair.step(step);
+        }
+        pair.step(c1("D2", CellCall::StringInline("il".into()))).unwrap();
+        let saved = pair.finish().journal.unwrap();
+        assert_eq!(Doc::of(&saved).dimension(0).as_deref(), Some("A1:C5"));
+    }
+    let source = oracle_workbook("A1:D5");
+    let mut pair = Pair::new(&source);
+    pair.step(num("D2", 1.0)).unwrap();
+    pair.step(ren("Sheet2", "Zed")).unwrap();
+    pair.step(c1("D2", CellCall::StringInline("il".into()))).unwrap();
+    let saved = pair.finish().journal.unwrap();
+    assert_eq!(Doc::of(&saved).dimension(0).as_deref(), Some("A1:D5"));
+}
+
+#[test]
+fn dimension_raw_only_carry_is_possible_without_requiring_growth() {
+    use super::fixed::rezip_replace;
+    use super::fixtures::{custom_styles, package};
+    use super::predicates::p_dimension;
+
+    let source = package(
+        &[
+            ("Sheet1", r#"<dimension ref="A1:C5"/><sheetData><row r="2"><c r="D2" s="1"><v>1</v></c></row></sheetData>"#.into()),
+            ("Sheet2", "<sheetData/>".into()),
+        ],
+        &[],
+        None,
+        &custom_styles(true),
+    );
+    let base = Doc::of(&source);
+    let mut pair = Pair::new(&source);
+    pair.step(c1("D2", CellCall::StyleIndex(4))).unwrap();
+    pair.step(ren("Sheet2", "Zed")).unwrap();
+    pair.step(c1("D2", CellCall::StyleIndex(1))).unwrap();
+    let record = pair.journal_side_record(&pair.j);
+    let saved = pair.finish().journal.unwrap();
+    let out = Doc::of_model(&saved, &pair.model);
+    assert_eq!(out.dimension(0).as_deref(), Some("A1:D5"));
+    assert!(!out.content_differs(&base, (0, at("D2")), true));
+
+    // The independent observation knows the lexical style index changed,
+    // without knowing that the product's snapshot treats it as a difference.
+    let smaller = rezip_replace(
+        &saved, "xl/worksheets/sheet1.xml", r#"<dimension ref="A1:D5"/>"#,
+        r#"<dimension ref="A1:C5"/>"#,
+    );
+    p_dimension(&base, &Doc::of_model(&smaller, &pair.model), &record).unwrap();
+}

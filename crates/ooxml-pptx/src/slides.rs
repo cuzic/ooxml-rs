@@ -102,7 +102,7 @@ fn q(ns: &'static str, local: &'static str) -> QName {
 }
 
 fn is_hidden(slide: &RawNode) -> bool {
-    matches!(slide.attr(q("", "show")), Some("0" | "false"))
+    slide.attr(q("", "show")).and_then(ooxml_core::value::parse_bool) == Some(false)
 }
 
 fn walk<'a>(n: &'a RawNode, f: &mut impl FnMut(&'a RawNode)) {

@@ -149,7 +149,6 @@ struct Counts {
     refused: u32,
     saved_before: u32,
     structural: u32,
-    driver_panics: u32,
     immediate_saves: u32,
     immediate_fast_saves: u32,
 }
@@ -162,7 +161,6 @@ impl std::ops::AddAssign for Counts {
         self.refused += o.refused;
         self.saved_before += o.saved_before;
         self.structural += o.structural;
-        self.driver_panics += o.driver_panics;
         self.immediate_saves += o.immediate_saves;
         self.immediate_fast_saves += o.immediate_fast_saves;
     }
@@ -190,21 +188,7 @@ fn save_comparison_distinguishes_errors_from_successful_bytes() {
 /// `truncate`, the other with the fast path off), compares them, runs the cut
 /// steps again on both and compares again, and saves both.
 fn oracle14(case: &Case, k: usize, near_end: bool, save_at: Option<usize>, ragged: bool) -> Result<Counts, String> {
-    // Driving a case runs oracle 1's per-op assertions; one of them fails for a
-    // case this generator can draw at about 1 in 1,000 (an `add_table` over an
-    // array result cell: the sequential call says `ArrayResultCell`, the
-    // Journal `TableRange`; it does not involve a truncation, J3e's). Only that
-    // panic is skipped, and counted; any other one fails the test.
-    let (base, steps) = match std::panic::catch_unwind(|| steps_of(case)) {
-        Ok(x) => x,
-        Err(payload) => {
-            let msg = payload.downcast_ref::<String>().map(String::as_str).or_else(|| payload.downcast_ref::<&str>().copied()).unwrap_or("");
-            if msg.contains("ArrayResultCell") && msg.contains("TableRange") {
-                return Ok(Counts { driver_panics: 1, ..Counts::default() });
-            }
-            std::panic::resume_unwind(payload);
-        }
-    };
+    let (base, steps) = steps_of(case);
     let base = if ragged { ragged_base(&base) } else { base };
     oracle14_on(&base, &steps, k, near_end, save_at)
 }
@@ -337,8 +321,6 @@ fn oracle14_generators_take_the_fast_path_often_enough() {
     assert!(total.immediate_fast_saves >= 25, "{total:?}");
     assert!(total.saved_before >= 20, "{total:?}");
     assert!(total.structural >= 50, "{total:?}");
-    // only the known `add_table` difference is skipped, rarely
-    assert!(total.driver_panics <= 4, "{total:?}");
 }
 
 /// `base` with its first sheet's formatting made ragged (single quotes, a
@@ -1354,4 +1336,164 @@ fn a_fault_in_a_cold_value_write_after_an_insert_recovers_without_activating_sty
         assert_eq!(activation_count(), starts);
         assert!(compare_saved_bytes(faulted.save(), twin.save()).unwrap());
     }
+}
+
+// ---- J3e-b (PR #302 round 2, unverified points) ----
+
+/// What disturbs a call near a style-growing op.
+#[derive(Clone, Copy, Debug)]
+enum Disturb {
+    /// A style call that would grow a table panics in the apply phase.
+    Panic,
+    /// The same call fails (a refusal that recovers by replay).
+    Fault,
+    /// A call refused before it applies anything.
+    Refused,
+    /// A replay of the whole log.
+    Rebuild,
+}
+
+#[cfg(feature = "fault-injection")]
+fn disturb(j: &mut Journal, d: Disturb) {
+    use crate::workbook::ApplyStep;
+    let grow = || c1("C3", CellCall::Fill(fill_n(7)));
+    match d {
+        Disturb::Panic => {
+            j.shadow_mut().inject_apply_panic(ApplyStep::Registries);
+            let r = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| j.append(Api::Native, grow())));
+            assert!(r.is_err(), "the call panicked");
+        }
+        Disturb::Fault => {
+            j.shadow_mut().inject_apply_failure(ApplyStep::Registries);
+            let r = j.append(Api::Native, grow());
+            assert_matches!(r, Err(JournalError::Op(_) | JournalError::Internal { .. }));
+        }
+        Disturb::Refused => {
+            let r = j.append(Api::Native, c1("C3", CellCall::StyleIndex(9999)));
+            assert_matches!(r, Err(JournalError::Op(crate::error::Error::StyleIndexOutOfRange { .. })));
+        }
+        Disturb::Rebuild => j.rebuild().unwrap(),
+    }
+}
+
+/// Ops `1: A2 = 9`, `2: A1` gets a new fill (grows `fills` and `cellXfs`),
+/// `3: B2 = 3`. The disturbance comes before the growing op (`early`) or
+/// after it (when it is a panic or a replay, the growing op is then in the
+/// log the settle or the rebuild replays).
+#[cfg(feature = "fault-injection")]
+fn growth_after(d: Disturb, early: bool) {
+    let (mut a, mut b) = pair(&oracle());
+    for j in [&mut a, &mut b] {
+        put(j, num("A2", 9.0));
+        if early {
+            disturb(j, d);
+        }
+        put(j, c1("A1", CellCall::Fill(fill_n(1))));
+        if !early {
+            disturb(j, d);
+        }
+        put(j, num("B2", 3.0));
+    }
+    // the value-only cut stays fast
+    a.truncate(2).unwrap();
+    b.truncate(2).unwrap();
+    assert_eq!(stats(&a), (1, 0, 0), "{d:?} early={early}: a value-only cut");
+    compare(&mut a, &mut b).unwrap_or_else(|e| panic!("{d:?} early={early}: {e}"));
+    // the cut of the call that grew `fills` replays
+    a.truncate(1).unwrap();
+    b.truncate(1).unwrap();
+    assert_eq!(stats(&a), (1, 1, 0), "{d:?} early={early}: the growing cut replays");
+    compare(&mut a, &mut b).unwrap_or_else(|e| panic!("{d:?} early={early}: {e}"));
+    // the same calls again: a raw style index is refused alike, bytes are equal
+    for j in [&mut a, &mut b] {
+        put(j, c1("A1", CellCall::Fill(fill_n(1))));
+        put(j, num("B2", 3.0));
+    }
+    compare(&mut a, &mut b).unwrap_or_else(|e| panic!("{d:?} early={early}: {e}"));
+    assert!(a.save().unwrap() == b.save().unwrap(), "{d:?} early={early}");
+}
+
+/// The growth mark is read again after a call that panicked, one that failed,
+/// one that was refused, and a replay: a value-only cut stays fast and a cut
+/// of the call that grew a table replays, as on a Journal that never fast-cuts.
+#[test]
+#[cfg(feature = "fault-injection")]
+fn the_growth_mark_survives_a_panicked_failed_or_refused_call_and_a_replay() {
+    for d in [Disturb::Panic, Disturb::Fault, Disturb::Refused, Disturb::Rebuild] {
+        for early in [true, false] {
+            growth_after(d, early);
+        }
+    }
+}
+
+/// A refused call (which grew nothing) between two growing ones: the second
+/// is judged against the table the first left, not against the refused one.
+#[test]
+fn a_refused_call_leaves_no_growth_mark_on_the_next_call() {
+    let (mut a, mut b) = pair(&oracle());
+    for j in [&mut a, &mut b] {
+        put(j, c1("A1", CellCall::Fill(fill_n(1))));
+        let r = j.append(Api::Native, c1("C3", CellCall::StyleIndex(9999)));
+        assert_matches!(r, Err(JournalError::Op(_)));
+        // reuses the xf the first call made: grows nothing
+        put(j, c1("A2", CellCall::Fill(fill_n(1))));
+    }
+    a.truncate(1).unwrap();
+    b.truncate(1).unwrap();
+    assert_eq!(stats(&a), (1, 0, 0), "the reuse is a value-like cut: fast");
+    compare(&mut a, &mut b).unwrap();
+    assert!(a.save().unwrap() == b.save().unwrap());
+}
+
+/// Both the fast path and the replay behind it fail: the Journal ends in the
+/// defined Broken state (`Broken { at }`, `at` = the commit mark), and
+/// `truncate(at)` recovers it to the Base.
+#[test]
+#[cfg(feature = "fault-injection")]
+fn a_fast_path_and_a_replay_that_both_fail_leave_the_journal_broken_and_recoverable() {
+    use crate::workbook::ApplyStep;
+    for save_first in [false, true] {
+        let mut j = open(&oracle());
+        let mut twin = open(&oracle());
+        put(&mut j, num("A1", 1.0));
+        if save_first {
+            put(&mut twin, num("A1", 1.0));
+            j.save().unwrap();
+            twin.save().unwrap();
+        }
+        let at = j.current_seq();
+        for op in [num("A1", 2.0), num("B2", 4.0)] {
+            put(&mut j, op);
+        }
+        // the fast path fails in its first step; the replay's first apply fails
+        j.fast_fault = Some((crate::journal::truncate::FastStep::Restore, false));
+        j.replay_fault = Some((ApplyStep::Target, false));
+        // keep one op, so the replay has something to apply
+        let cut = at + 1;
+        let e = j.truncate(cut).expect_err("the replay failed");
+        assert_matches!(e, JournalError::Internal { .. });
+        assert_eq!(stats(&j).2, 1, "the fast path was tried and fell back");
+        assert!(j.broken, "save_first = {save_first}");
+        // refused with the defined error, and nothing changes
+        let r = j.append(Api::Native, num("C1", 1.0));
+        assert_matches!(r, Err(JournalError::Broken { at: a }) if a == j.commit_mark);
+        assert_matches!(j.save(), Err(JournalError::Broken { .. }));
+        // above the mark: refused
+        let r = j.truncate(cut);
+        // `cut = at + 1 > commit_mark` always
+        assert_matches!(r, Err(JournalError::Broken { at: a }) if a == j.commit_mark, "save_first = {save_first}");
+        // recoverable by truncate(at)
+        j.truncate(j.commit_mark).unwrap();
+        assert!(!j.broken);
+        assert_eq!(j.current_seq(), j.commit_mark);
+        same_as(&mut j, &mut twin);
+        assert!(j.save().unwrap() == twin.save().unwrap(), "save_first = {save_first}");
+        // and takes calls again
+        assert_eq!(put(&mut j, num("C1", 1.0)), put(&mut twin, num("C1", 1.0)));
+    }
+}
+
+#[cfg(feature = "fault-injection")]
+fn same_as(a: &mut Journal, b: &mut Journal) {
+    crate::journal::replay::tests::same(a, b);
 }

@@ -358,7 +358,7 @@ pub(crate) fn expected(wb: &mut Workbook, base: &BaseScan, ops: &[&OpInput]) -> 
                 add(&mut e, op.sheet, *at);
                 seeds.push((op.sheet, *at));
             }
-            OpKind::WriteCells(cells) => {
+            OpKind::WriteCells { cells, .. } => {
                 for (at, _) in cells {
                     add(&mut e, op.sheet, *at);
                     seeds.push((op.sheet, *at));
