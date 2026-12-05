@@ -1522,6 +1522,53 @@ the sheet through `worksheet_ref`; the `Worksheet` methods are crate-private.
   refusal of cell writes in this crate, so the range writes do not refuse it
   either.
 
+### U4b-2 — Journal range writes (#512)
+
+`Journal::write_changed_cells(sheet, writes)` and `Journal::clear_range(sheet,
+range)` (both `pub(crate)`, like the rest of the Journal until U8/J3) are the
+twins of the U4b-1 methods. Decisions (#179 items 3 and 5):
+
+- **`WriteValue` mirrors `CellWrite`** (owned), without
+  `FormulaWithResult`: `Number`, `String`, `IsoDate`, `DateTime(ExcelDateTime,
+  DateKind)`, `Duration`, `Error`, `Bool`, `Clear`, `Formula`, `RemoveFormula`,
+  `ClearValue`. `WriteCells` stays a list of `(cell, WriteValue)`, not of
+  `CellCall`s. `cell_write` is the one translation (`apply_seq`, the plan
+  input). Existing `write_cells` behaviour is unchanged.
+- **`CellWrite::FormulaWithResult` is `Unsupported` in the Journal** (ADR-0024
+  J1a (a): the Journal has no call that supplies a cache; `finish_calc`'s
+  `cached` stays empty). `Journal::write_changed_cells` takes `CellWrite`s and
+  refuses one with `JournalError::Unsupported { op: "with_result" }` before
+  anything is read or dropped (the Journal is unchanged); a `WriteValue` cannot
+  carry one, so a `groups: false` `WriteCells` cannot either. The sequential
+  `Workbook::write_changed_cells` still takes it: a known part B difference
+  between the two.
+- **`groups: bool`** on `OpKind::WriteCells` and `Op::WriteCells` (`false` for
+  every earlier call and for a splice's writes). With `groups`, the shadow
+  (`accept_inner`) and `apply_seq` judge the clearing set on the op's own cells
+  with `Worksheet::covered_shared_groups` and plan with `plan_with_headers_clearing`
+  / `write_with_headers_clearing`: the same functions as the sequential tail of
+  U4b-1. Replay, truncate and `op_of` carry the flag. `truncate_fast` still
+  takes only a one-cell call with `groups: false`.
+- **Pre-drop on the View.** `Worksheet::plan_changed` is the shared validation
+  and drop (`write_changed_cells` passes no mask). The Journal passes a strip
+  mask built from the U4c `PendingCacheMask`: a formula cell whose cache is
+  pending a strip reads as having none (§6.2 m1), so a constant never equals
+  it, as in the sequential twin where the strip already happened. The rule of
+  `reads_equal` is not copied. Validation and `DuplicateCellWrite` come before
+  the drop. The rest is **one** `append(WriteCells { groups: true })` whose
+  cells are the post-drop list, so the echo's cell order is the raw input's.
+- **No-op.** When every write is dropped (or `clear_range` finds no cell with
+  content) nothing is appended: no `seq`, no generation, no log entry; a string
+  registry the plan activated is forgotten, as the sequential call does.
+  `clear_range` collects the targets from the shadow with the sequential
+  `clear_targets` and logs them as `ClearValue` with `groups: true`.
+- A Journal save is compared with the sequential save through oracle 1's
+  projection, not by raw bytes: the commit restores cells from snapshots and may
+  spell an empty cell `<c r="B1"/>` where the sequential edit leaves `<c r="B1"></c>`.
+- A pre-drop `clear_range` reads a formula cell with a pending cache strip as
+  having content (the strip mask, round 1 M2), as the sequential twin does
+  after its strip.
+
 ### U6 — defined names (#172)
 
 - `SheetRef` (§2) landed here, ahead of U2, for the `scope` argument; `worksheet_ref` did

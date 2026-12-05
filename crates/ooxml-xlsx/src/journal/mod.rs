@@ -18,6 +18,7 @@ mod extent;
 pub(crate) mod ids;
 pub(crate) mod op;
 mod normalized;
+mod range_writes;
 mod read_range;
 mod replay;
 mod truncate;
@@ -589,14 +590,13 @@ impl Journal {
         // R3 (c): whether a style write is a seed is decided by the workbook
         // as the call finds it, not at the save (the sequential plan asks
         // `style_sensitive()` before it applies, too)
-        let sensitive = match &input.kind {
-            OpKind::Cell { call, .. }
-                if fields(call).iter().any(|f| matches!(f, Field::Style(_)))
-                    && self.shadow.worksheet_by_index(input.sheet).is_ok() =>
-            {
-                self.shadow.style_sensitive().map_err(JournalError::Op)?
-            }
-            _ => false,
+        let sensitive = if matches!(&input.kind, OpKind::Cell { .. } | OpKind::WriteCells { .. })
+            && op::writes_style(&input.kind)
+            && self.shadow.worksheet_by_index(input.sheet).is_ok()
+        {
+            self.shadow.style_sensitive().map_err(JournalError::Op)?
+        } else {
+            false
         };
         let mut acc = self.accept_inner(input, seq, fresh)?;
         acc.style_sensitive = sensitive;
@@ -672,9 +672,9 @@ impl Journal {
                     Ok(p) => p,
                     Err(e) => return Err(self.plan_err(was_active, e)),
                 };
-                self.accept_headers(input, vec![(input.sheet, *at, op, extra)], was_active, seq)
+                self.accept_headers(input, vec![(input.sheet, *at, op, extra)], &[], was_active, seq)
             }
-            OpKind::WriteCells(cells) => {
+            OpKind::WriteCells { cells, groups } => {
                 // `check_editable` before prep, as `write_cells` does
                 if let Err(e) = self.shadow.check_editable() {
                     return Err(JournalError::Op(e));
@@ -687,7 +687,19 @@ impl Journal {
                         Err(e) => return Err(self.plan_err(was_active, e)),
                     }
                 }
-                self.accept_headers(input, prepared, was_active, seq)
+                // `groups`: the shared groups the batch covers whole are
+                // cleared as a whole, judged on this (post-drop) batch, as
+                // `apply_seq` does (ADR-0023 U4b-2)
+                let clearing = if *groups {
+                    let targets: std::collections::HashSet<CellIndex> = cells.iter().map(|(at, _)| *at).collect();
+                    match self.shadow.worksheet_by_index(input.sheet) {
+                        Ok(ws) => ws.covered_shared_groups(&targets),
+                        Err(e) => return Err(self.plan_err(was_active, e)),
+                    }
+                } else {
+                    Vec::new()
+                };
+                self.accept_headers(input, prepared, &clearing, was_active, seq)
             }
         }
     }
@@ -716,10 +728,11 @@ impl Journal {
         &mut self,
         input: &OpInput,
         prepared: Vec<(usize, CellIndex, CellOp, Extra)>,
+        clearing: &[crate::edit::ClearingFormulaGroup],
         was_active: bool,
         seq: u64,
     ) -> std::result::Result<Accepted, JournalError> {
-        let (staged, plan) = match self.shadow.plan_with_headers(prepared) {
+        let (staged, plan) = match self.shadow.plan_with_headers_clearing(prepared, clearing) {
             Ok(p) => p,
             Err(e) => {
                 #[cfg(test)]
@@ -886,7 +899,7 @@ impl Journal {
         // (a hand-off would make a second target)
         let one_cell_call = match &input.kind {
             OpKind::Cell { .. } => true,
-            OpKind::WriteCells(cells) => cells.len() == 1,
+            OpKind::WriteCells { cells, groups: false } => cells.len() == 1,
             _ => false,
         };
         let eligible = one_cell_call
@@ -980,9 +993,7 @@ impl Journal {
         seq: u64,
         style_sensitive: bool,
     ) -> std::result::Result<(), JournalError> {
-        let style_written = style_sensitive
-            && matches!(&input.kind, OpKind::Cell { call, .. }
-                if fields(call).iter().any(|f| matches!(f, Field::Style(_))));
+        let style_written = style_sensitive && op::writes_style(&input.kind);
         let content_written = match &input.kind {
             OpKind::Cell { call, .. } => writes_content(call),
             _ => true,
@@ -1023,19 +1034,23 @@ impl Journal {
                     });
                 }
             }
-            Op::WriteCells { sheet, cells } => {
+            Op::WriteCells { sheet, cells, .. } => {
                 let mut seen: Vec<(RowId, ColId)> = Vec::new();
                 for (row, col, _) in cells {
                     if seen.contains(&(*row, *col)) {
                         continue;
                     }
                     seen.push((*row, *col));
-                    out.push(Key::Cell {
-                        sheet: *sheet,
-                        row: *row,
-                        col: *col,
-                        field: Field::Content,
-                    });
+                    // the fields of the cell's last item, as its `CellCall`
+                    let last = cells.iter().rfind(|(r, c, _)| (r, c) == (row, col)).map(|(_, _, w)| w);
+                    for &field in last.map_or(&[Field::Content][..], op::write_fields) {
+                        out.push(Key::Cell {
+                            sheet: *sheet,
+                            row: *row,
+                            col: *col,
+                            field,
+                        });
+                    }
                 }
             }
             // a barrier op's key is its seq, pushed by `accept_barrier`; a
@@ -1594,7 +1609,7 @@ impl Journal {
                     call: call.clone(),
                 }
             }
-            OpKind::WriteCells(cells) => {
+            OpKind::WriteCells { cells, groups } => {
                 let cells = cells
                     .iter()
                     .map(|(at, v): &(CellIndex, WriteValue)| {
@@ -1602,7 +1617,7 @@ impl Journal {
                         (k.row, k.col, v.clone())
                     })
                     .collect();
-                Op::WriteCells { sheet, cells }
+                Op::WriteCells { sheet, cells, groups: *groups }
             }
             OpKind::Row { row, call } => {
                 let rows = &self.rows[&sheet];

@@ -495,7 +495,7 @@ impl<'a> Resolver<'a> {
                 }
                 OpInput {
                     sheet,
-                    kind: OpKind::WriteCells(out),
+                    kind: OpKind::WriteCells { cells: out, groups: false },
                 }
             }
             GenOp::Style(s, w, k) => {

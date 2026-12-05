@@ -42,7 +42,13 @@ pub(crate) enum OpKind {
         at: CellIndex,
         call: CellCall,
     },
-    WriteCells(Vec<(CellIndex, WriteValue)>),
+    /// `write_cells`. `groups` (U4b-2) applies the batch with a clearing set of
+    /// the shared groups it covers whole (as `write_changed_cells` and
+    /// `clear_range` do); `false` is plain `write_cells`.
+    WriteCells {
+        cells: Vec<(CellIndex, WriteValue)>,
+        groups: bool,
+    },
     /// A row property (`row` 0-based). Targets no cell (§4.4), takes no
     /// snapshot, is never restored; its key is per property (§4.3).
     Row { row: u32, call: RowCall },
@@ -419,6 +425,12 @@ pub(crate) enum CellCall {
 pub(crate) enum WriteValue {
     Number(f64),
     String(String),
+    IsoDate(String),
+    DateTime(ExcelDateTime, DateKind),
+    Duration(f64),
+    Error(String),
+    Bool(bool),
+    Clear,
     Formula(String),
     RemoveFormula,
     ClearValue,
@@ -436,6 +448,8 @@ pub(crate) enum Op {
     WriteCells {
         sheet: SheetId,
         cells: Vec<(RowId, ColId, WriteValue)>,
+        /// See [`OpKind::WriteCells`].
+        groups: bool,
     },
     Row {
         sheet: SheetId,
@@ -600,6 +614,24 @@ pub(crate) fn fields(call: &CellCall) -> &'static [Field] {
     }
 }
 
+/// The fields a `write_cells` item writes: as the [`CellCall`] of the same
+/// kind (a date or duration sets the number format too).
+pub(crate) fn write_fields(w: &WriteValue) -> &'static [Field] {
+    match w {
+        WriteValue::DateTime(..) | WriteValue::Duration(_) => &DATE,
+        _ => &CONTENT,
+    }
+}
+
+/// Does a `write_cells` op write a style field (R3 (c))?
+pub(crate) fn writes_style(kind: &OpKind) -> bool {
+    match kind {
+        OpKind::Cell { call, .. } => fields(call).iter().any(|f| matches!(f, Field::Style(_))),
+        OpKind::WriteCells { cells, .. } => cells.iter().any(|(_, w)| write_fields(w).len() > 1),
+        _ => false,
+    }
+}
+
 /// Does the call write the cell's content (a hand-off candidate)?
 pub(crate) fn writes_content(call: &CellCall) -> bool {
     fields(call).contains(&Field::Content)
@@ -612,6 +644,12 @@ pub(crate) fn cell_write(v: &WriteValue) -> CellWrite<'_> {
     match v {
         WriteValue::Number(v) => CellWrite::Number(*v),
         WriteValue::String(s) => CellWrite::String(s),
+        WriteValue::IsoDate(s) => CellWrite::IsoDate(s),
+        WriteValue::DateTime(d, kind) => CellWrite::DateTime(*d, *kind),
+        WriteValue::Duration(days) => CellWrite::Duration(*days),
+        WriteValue::Error(e) => CellWrite::Error(e),
+        WriteValue::Bool(b) => CellWrite::Bool(*b),
+        WriteValue::Clear => CellWrite::Clear,
         WriteValue::Formula(t) => CellWrite::Formula(t),
         WriteValue::RemoveFormula => CellWrite::RemoveFormula,
         WriteValue::ClearValue => CellWrite::ClearValue,
@@ -717,10 +755,11 @@ pub(crate) fn plan_call(wb: &mut Workbook, at: CellIndex, call: &CellCall) -> Re
 /// the sequential reference of oracle 1.
 pub(crate) fn apply_seq(wb: &mut Workbook, input: &OpInput) -> Result<()> {
     match &input.kind {
-        OpKind::WriteCells(cells) => {
+        OpKind::WriteCells { cells, groups } => {
             let writes: Vec<(CellIndex, CellWrite<'_>)> =
                 cells.iter().map(|(at, w)| (*at, cell_write(w))).collect();
-            wb.worksheet_by_index(input.sheet)?.write_cells(&writes)
+            let mut ws = wb.worksheet_by_index(input.sheet)?;
+            if *groups { ws.write_cells_clearing(&writes) } else { ws.write_cells(&writes) }
         }
         OpKind::Row { row, call } => {
             let mut ws = wb.worksheet_by_index(input.sheet)?;

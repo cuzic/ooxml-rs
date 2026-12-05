@@ -18,6 +18,7 @@ mod oracle1;
 pub(crate) mod poi;
 mod predicates;
 mod r2;
+mod range_writes;
 mod saved;
 mod by_id;
 mod bisim;
@@ -79,7 +80,10 @@ pub(crate) fn remove_formula(a1: &str) -> OpInput {
 pub(crate) fn write_cells(cells: &[(&str, WriteValue)]) -> OpInput {
     OpInput {
         sheet: 0,
-        kind: OpKind::WriteCells(cells.iter().map(|(a, w)| (at(a), w.clone())).collect()),
+        kind: OpKind::WriteCells {
+            cells: cells.iter().map(|(a, w)| (at(a), w.clone())).collect(),
+            groups: false,
+        },
     }
 }
 
@@ -282,14 +286,20 @@ fn plan_targets(wb: &mut Workbook, input: &OpInput) -> Planned {
                     .1
                     .report(wb)?
             }
-            OpKind::WriteCells(cells) => {
+            OpKind::WriteCells { cells, groups } => {
                 wb.check_editable()?;
                 let mut prepared = Vec::with_capacity(cells.len());
                 for (at, v) in cells {
                     let (op, extra) = wb.plan_write_value(*at, cell_write(v))?;
                     prepared.push((input.sheet, *at, op, extra));
                 }
-                wb.plan_with_headers(prepared)?.1.report(wb)?
+                let clearing = if *groups {
+                    let targets = cells.iter().map(|(at, _)| *at).collect();
+                    wb.worksheet_by_index(input.sheet)?.covered_shared_groups(&targets)
+                } else {
+                    Vec::new()
+                };
+                wb.plan_with_headers_clearing(prepared, &clearing)?.1.report(wb)?
             }
             OpKind::Row { .. } | OpKind::Cols { .. } | OpKind::Structural { .. } | OpKind::Splice { .. } | OpKind::Sheet(_) => Vec::new(),
             // a barrier op writes cells through the cell plan only for a
@@ -451,7 +461,7 @@ fn journal_record_in(j: &Journal, model: &Model) -> SideRecord {
                 let dynamic = l.applied && matches!(call, CellCall::DynamicFormula(_));
                 rec.dynamic_formula |= dynamic;
             }
-            Op::WriteCells { sheet, cells } => {
+            Op::WriteCells { sheet, cells, .. } => {
                 let ids = cells.iter().map(|(r, c, _)| key(*sheet, *r, *c));
                 rec.targets.extend(ids.clone());
                 if l.applied {
@@ -533,8 +543,7 @@ impl Pair {
         let strips_unwritten = unwritten_strip(&mut self.seq, &targets);
         // R3 (c): a style write is a seed only if the workbook was
         // style-sensitive when the call found it
-        let style_call = matches!(&input.kind, OpKind::Cell { call, .. }
-            if super::op::fields(call).iter().any(|f| matches!(f, super::op::Field::Style(_))));
+        let style_call = super::op::writes_style(&input.kind);
         let sensitive = style_call && self.seq.style_sensitive().unwrap_or(true);
         let r = super::op::apply_seq(&mut self.seq, input);
         if r.is_ok() {

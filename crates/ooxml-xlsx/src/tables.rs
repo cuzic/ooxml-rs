@@ -522,6 +522,7 @@ impl Workbook {
     /// `write_with_headers` funnel): renames staged on cloned table docs,
     /// cells planned without applying. The caller applies both
     /// ([`apply_with_headers`](Self::apply_with_headers)).
+    #[cfg(test)]
     pub(crate) fn plan_with_headers(
         &mut self,
         writes: Vec<Write>,
