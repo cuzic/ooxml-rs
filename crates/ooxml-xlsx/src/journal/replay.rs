@@ -78,7 +78,7 @@ impl Journal {
                     call: call.clone(),
                 },
             },
-            Op::WriteCells { sheet, cells } => {
+            Op::WriteCells { sheet, cells, groups } => {
                 let mut out = Vec::with_capacity(cells.len());
                 for (row, col, v) in cells {
                     out.push((
@@ -91,7 +91,7 @@ impl Journal {
                 }
                 OpInput {
                     sheet: sheet_of(*sheet)?,
-                    kind: OpKind::WriteCells(out),
+                    kind: OpKind::WriteCells { cells: out, groups: *groups },
                 }
             }
             Op::Row { sheet, id, call } => OpInput {

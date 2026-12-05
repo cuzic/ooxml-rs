@@ -1046,50 +1046,79 @@ impl Worksheet<'_> {
     }
 
     fn write_changed_cells_inner(&mut self, writes: &[(CellIndex, CellWrite<'_>)]) -> Result<usize> {
+        let kept: Vec<crate::tables::Write> =
+            self.plan_changed(writes, None)?.into_iter().map(|(_, write)| write).collect();
+        if kept.is_empty() {
+            return Ok(0);
+        }
+        let written = kept.len();
+        self.write_clearing(kept)?;
+        Ok(written)
+    }
+
+    /// The validation and the pre-drop of [`Self::write_changed_cells`]:
+    /// every write is validated (and a cell named twice refused) before any
+    /// is dropped; the writes that change their target come back planned,
+    /// each with its position in `writes`. `mask` says whether a formula
+    /// cell's cached value is pending a strip (the Journal's shadow keeps
+    /// it until commit); such a cell reads as having no cache.
+    pub(crate) fn plan_changed(
+        &mut self,
+        writes: &[(CellIndex, CellWrite<'_>)],
+        mut mask: Option<&mut StripMask<'_>>,
+    ) -> Result<Vec<(usize, crate::tables::Write)>> {
         self.wb.check_editable()?;
-        // Validate every write before any is dropped. `plan_write_value`
-        // only plans: the shared-string slot is reserved by the batch plan.
+        // `plan_write_value` only plans: the shared-string slot is reserved
+        // by the batch plan.
         let mut planned = Vec::with_capacity(writes.len());
-        for &(at, write) in writes {
+        for (i, &(at, write)) in writes.iter().enumerate() {
             let (op, extra) = self.wb.plan_write_value(at, write)?;
-            planned.push((at, write, op, extra));
+            planned.push((i, at, write, op, extra));
         }
         let mut seen = std::collections::HashSet::new();
-        for (at, ..) in &planned {
+        for (_, at, ..) in &planned {
             if !seen.insert(*at) {
                 return Err(Error::DuplicateCellWrite { cell: at.to_string() });
             }
         }
         let mut pre = PreDrop::default();
         let mut kept = Vec::with_capacity(planned.len());
-        for (at, write, op, extra) in planned {
-            if !self.reads_equal(at, write, &op, &mut pre)? {
-                kept.push((self.sheet, at, op, extra));
+        for (i, at, write, op, extra) in planned {
+            if !self.reads_equal(at, write, &op, &mut pre, mask.as_deref_mut())? {
+                kept.push((i, (self.sheet, at, op, extra)));
             }
         }
-        if kept.is_empty() {
-            return Ok(0);
-        }
-        // The clearing set is judged on what is left after the drop.
-        let targets: std::collections::HashSet<CellIndex> = kept.iter().map(|write| write.1).collect();
+        Ok(kept)
+    }
+
+    /// Applies planned writes with the shared groups that the writes cover
+    /// whole as the clearing set (no hand-off for those, ADR-0023 §6.3). The
+    /// set is judged on exactly these writes.
+    fn write_clearing(&mut self, ops: Vec<crate::tables::Write>) -> Result<()> {
+        let targets: std::collections::HashSet<CellIndex> = ops.iter().map(|write| write.1).collect();
         let clearing = self.covered_shared_groups(&targets);
-        let written = kept.len();
-        self.wb.write_with_headers_clearing(kept, &clearing)?;
-        Ok(written)
+        self.wb.write_with_headers_clearing(ops, &clearing)
+    }
+
+    /// `write_cells` with the covered shared groups cleared whole: the
+    /// sequential twin of a Journal `WriteCells` op with `groups` (the
+    /// batch is already the post-drop list).
+    pub(crate) fn write_cells_clearing(&mut self, writes: &[(CellIndex, CellWrite<'_>)]) -> Result<()> {
+        let was_active = self.wb.registries.strings.is_some();
+        let r = self.write_cells_clearing_inner(writes);
+        self.wb.forget_activation_on_error(was_active, &r);
+        r
+    }
+
+    fn write_cells_clearing_inner(&mut self, writes: &[(CellIndex, CellWrite<'_>)]) -> Result<()> {
+        self.wb.check_editable()?;
+        let ops = self.prepare_cell_writes(writes)?;
+        self.write_clearing(ops)
     }
 
     /// ADR-0023 §6.3: see [`Workbook::clear_range`].
     pub(crate) fn clear_range(&mut self, range: CellRange) -> Result<usize> {
-        self.wb.check_editable()?;
-        let range = crate::read_range::normalized(range)?;
-        let mut string_count = None;
-        let mut targets = Vec::new();
-        for cell in self.cells_in_range(range) {
-            let cell = cell?;
-            if cell.has_extent_content(&mut string_count)? {
-                targets.push(cell.index());
-            }
-        }
+        let targets = self.clear_targets(range, None)?;
         if targets.is_empty() {
             return Ok(0);
         }
@@ -1101,10 +1130,42 @@ impl Worksheet<'_> {
         Ok(targets.len())
     }
 
+    /// The stored cells of `range` that have content (as
+    /// [`UsedRange::Values`] counts it), row-major: what `clear_range`
+    /// clears. The Journal's twin takes the same list from its shadow.
+    ///
+    /// `mask` says whether a formula cell's cache has a strip pending (the
+    /// Journal's View): such a cell's stale `<v>` is not read, the formula
+    /// alone makes it a target (the sequential workbook has already stripped
+    /// it).
+    pub(crate) fn clear_targets(&mut self, range: CellRange, mut mask: Option<&mut StripMask<'_>>) -> Result<Vec<CellIndex>> {
+        self.wb.check_editable()?;
+        let range = crate::read_range::normalized(range)?;
+        let mut string_count = None;
+        // (cell, has formula, content read as it stands), in row-major order
+        let mut seen: Vec<(CellIndex, bool, Result<bool>)> = Vec::new();
+        for cell in self.cells_in_range(range) {
+            let cell = cell?;
+            let formula = mask.is_some() && cell.view.cell_formula().is_some();
+            seen.push((cell.index(), formula, cell.has_extent_content(&mut string_count)));
+        }
+        let mut targets = Vec::new();
+        for (at, formula, content) in seen {
+            let stripped = match mask.as_deref_mut() {
+                Some(mask) if formula => mask(self.wb, at)?,
+                _ => false,
+            };
+            if stripped || content? {
+                targets.push(at);
+            }
+        }
+        Ok(targets)
+    }
+
     /// The verified shared groups of this sheet whose master and every member
     /// are among `targets` (one `Shared` entry each): no `ambiguous_group`,
     /// exactly one master that has a `ref`, every member inside it.
-    fn covered_shared_groups(&self, targets: &std::collections::HashSet<CellIndex>) -> Vec<crate::edit::ClearingFormulaGroup> {
+    pub(crate) fn covered_shared_groups(&self, targets: &std::collections::HashSet<CellIndex>) -> Vec<crate::edit::ClearingFormulaGroup> {
         use crate::census::FKind;
         struct Group {
             cells: Vec<CellIndex>,
@@ -1142,7 +1203,14 @@ impl Worksheet<'_> {
 
     /// Whether writing `write` (planned as `op`) leaves the target as it
     /// already reads (ADR-0023 §6.2). Reads only, plans nothing.
-    fn reads_equal(&mut self, at: CellIndex, write: CellWrite<'_>, op: &CellOp, pre: &mut PreDrop) -> Result<bool> {
+    fn reads_equal(
+        &mut self,
+        at: CellIndex,
+        write: CellWrite<'_>,
+        op: &CellOp,
+        pre: &mut PreDrop,
+        mask: Option<&mut StripMask<'_>>,
+    ) -> Result<bool> {
         use crate::journal::state::Content as State;
 
         // never dropped: it may be the only way to write a cache
@@ -1215,6 +1283,15 @@ impl Worksheet<'_> {
             .elements()
             .find(|e| e.is(sml::CellValue::QNAME))
             .map(|v| v.text().into_owned());
+        // A cache pending a strip reads as none (§6.2 m1): the sequential
+        // twin has already stripped it, so a constant never equals it.
+        if cache.is_some()
+            && !matches!(op, CellOp::Formula(..))
+            && let Some(mask) = mask
+            && mask(self.wb, at)?
+        {
+            return Ok(false);
+        }
         // `read_range`'s own type resolution (`t` is not trimmed there)
         let t = sml::CellView(ooxml_core::Lens::root(node)?).data_type();
         let known = |v: sml::CellValues| t == ooxml_core::EnumValue::Known(v);
@@ -1282,6 +1359,10 @@ impl Worksheet<'_> {
         self.translate_shared_formula(&source.text, source.at, at)
     }
 }
+
+/// Whether the formula cell at an index has a cached value that is pending
+/// a strip (it then reads as having none).
+pub(crate) type StripMask<'m> = dyn FnMut(&mut crate::Workbook, CellIndex) -> Result<bool> + 'm;
 
 /// Per-call memo of the pre-drop reads.
 #[derive(Default)]
