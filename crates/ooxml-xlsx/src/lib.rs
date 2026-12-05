@@ -114,7 +114,8 @@ mod streaming_manifest;
 mod tables;
 pub use tables::{Col, ColumnTotal, Table, TableStyle, Total};
 
-pub use error::{Error, Result};
+pub use error::{Error, Result, TruncateRefusal};
+pub use journal::public::Journal;
 #[doc(hidden)]
 pub use error::__surface_kinds;
 pub use read_range::{

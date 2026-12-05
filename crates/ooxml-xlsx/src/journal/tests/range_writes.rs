@@ -31,7 +31,7 @@ impl Twin {
         let before = state_of_journal(&self.j);
         let cw: Vec<_> = writes.iter().map(|(at, v)| (*at, cell_write(v))).collect();
         let s = self.seq.write_changed_cells(SheetRef::Index(0), &cw);
-        let j = self.j.write_changed_cells(0, &cw);
+        let j = self.j.write_changed_cells(Api::Native, 0, &cw);
         self.same(s, j, &before)
     }
 
@@ -39,7 +39,7 @@ impl Twin {
         let before = state_of_journal(&self.j);
         let range = CellRange::parse(range).unwrap();
         let s = self.seq.clear_range(SheetRef::Index(0), range);
-        let j = self.j.clear_range(0, range);
+        let j = self.j.clear_range(Api::Native, 0, range);
         self.same(s, j, &before)
     }
 
@@ -194,11 +194,11 @@ fn clear_range_refuses_what_the_sequential_call_refuses() {
     let bad = CellRange { first: at("A1"), last: CellIndex { row: crate::reference::MAX_ROWS, col: 0 } };
     let before = state_of_journal(&t.j);
     let s = t.seq.clear_range(SheetRef::Index(0), bad).unwrap_err();
-    let j = t.j.clear_range(0, bad).unwrap_err();
+    let j = t.j.clear_range(Api::Native, 0, bad).unwrap_err();
     assert!(matches!(&j, JournalError::Op(e) if e.kind() == s.kind()), "{s:?} {j:?}");
     assert_eq!(state_of_journal(&t.j), before);
     // a sheet that is not there
-    assert!(t.j.clear_range(5, bad).is_err());
+    assert!(t.j.clear_range(Api::Native, 5, bad).is_err());
     assert_eq!(state_of_journal(&t.j), before);
 }
 
@@ -598,7 +598,7 @@ fn a_formula_with_a_result_is_unsupported_and_leaves_the_journal_unchanged() {
         // edits first, so a pending strip is in play too
         t.op(num("A1", 5.0));
         let before = state_of_journal(&t.j);
-        let r = t.j.write_changed_cells(0, &writes);
+        let r = t.j.write_changed_cells(Api::Native, 0, &writes);
         assert!(matches!(r, Err(JournalError::Unsupported { op: "with_result", .. })), "{r:?}");
         assert_eq!(state_of_journal(&t.j), before, "Err => the Journal is untouched");
         assert_eq!(t.j.shadow().to_bytes().unwrap(), before.bytes);

@@ -311,7 +311,6 @@ impl Workbook {
     /// `@count` value. `None` when the workbook has no shared-string part.
     /// Parsing alone never changes the saved output.
     // The Journal's Commit (J1) is the first caller.
-    #[cfg_attr(not(test), expect(dead_code))]
     pub(crate) fn base_sst_counts(&mut self) -> Result<Option<BaseSstCounts>> {
         let rels = self.pkg.relationships(&self.workbook_part)?;
         let Some(part) = rels
@@ -362,7 +361,6 @@ impl Workbook {
     /// tree in this call, and attribute and text values are writer-produced
     /// digits.
     // The Journal's Commit (J1) is the first caller.
-    #[cfg_attr(not(test), expect(dead_code))]
     pub(crate) fn compact_sst(&mut self, base: &BaseSstCounts) -> Result<()> {
         if self.registries.strings.is_none() {
             match SharedStrings::activate(self) {
