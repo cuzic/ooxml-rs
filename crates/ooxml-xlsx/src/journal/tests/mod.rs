@@ -38,7 +38,7 @@ use std::mem::discriminant;
 use super::ids::{ColId, RowId};
 use super::op::{Api, CellCall, Key, Op, OpInput, OpKind, WriteValue, cell_write, plan_call};
 use model::{Model, StructOp};
-use predicates::{Cell, Doc, SideRecord, Who};
+use predicates::{Cell, DimensionCarries, Doc, SideRecord, Who};
 use super::project::{first_diff, project};
 use super::state::tree;
 use super::{CellKey, Journal, JournalError};
@@ -195,6 +195,11 @@ pub(crate) struct Pair {
     /// Barrier writes independently observed in the Journal's shadow bytes.
     /// Retained across sheet epochs for the dimension predicate only.
     dimension_barrier_cells: BTreeSet<Cell>,
+    /// Start-of-epoch shadow bytes and model. Before the first boundary,
+    /// the Base is the start of the epoch.
+    dimension_epoch_start: Option<(Vec<u8>, Model)>,
+    dimension_epoch_targets: BTreeSet<Cell>,
+    dimension_carries: DimensionCarries,
     /// Judge a chart sheet against `save(prefix)` at the step even with a sheet mutant set
     /// (the older mutant tests expect their own, later detection). Off by default: `step`
     /// skips the prefix comparison whenever `sheet_mutant` is set, and only a test of the
@@ -492,6 +497,9 @@ impl Pair {
             sheet_accepted: BTreeSet::new(),
             loosened_sheets: BTreeSet::new(),
             dimension_barrier_cells: BTreeSet::new(),
+            dimension_epoch_start: None,
+            dimension_epoch_targets: BTreeSet::new(),
+            dimension_carries: DimensionCarries::default(),
             prefix_check_under_mutant: false,
             chart_origins: Default::default(),
         }
@@ -565,6 +573,9 @@ impl Pair {
                     }
                 }
             }
+            if self.struct_log.is_empty() {
+                self.dimension_epoch_targets.extend(id_targets.iter().map(|&(cell, _)| cell));
+            }
             for &(c, content) in &id_targets {
                 self.seq_rec.targets.insert(c);
                 if content {
@@ -584,6 +595,7 @@ impl Pair {
     pub(crate) fn step(&mut self, input: OpInput) -> Result<(), Error> {
         let before = state_of_journal(&self.j);
         let sheet_op = matches!(input.kind, OpKind::Sheet(_));
+        let model_before = (sheet_op && self.struct_log.is_empty()).then(|| self.model.clone());
         let names_before: Vec<String> = if sheet_op { self.seq.sheet_names().map(str::to_owned).collect() } else { Vec::new() };
         let ids_before: Vec<usize> = (0..names_before.len())
             .map(|position| self.model.sheet_id(position))
@@ -645,6 +657,20 @@ impl Pair {
             // A same-name rename or same-position move leaves no trace (J2c).
             (Ok(()), Ok(_)) if sheet_op && self.j.log().len() == log_len => {}
             (Ok(()), Ok(_)) => {
+                if let Some(model_before) = model_before {
+                    let base_model = Model::identity();
+                    let start = self.dimension_epoch_start.as_ref().map_or(
+                        (self.base.as_slice(), &base_model),
+                        |(bytes, model)| (bytes.as_slice(), model),
+                    );
+                    self.dimension_carries.observe(
+                        start,
+                        (&before.bytes, &model_before),
+                        &self.dimension_epoch_targets,
+                    );
+                    self.dimension_epoch_targets.clear();
+                    self.dimension_epoch_start = Some((self.j.shadow().to_bytes().unwrap(), self.model.clone()));
+                }
                 if matches!(input.kind, OpKind::Barrier { .. }) && !candidates.is_empty() {
                     let before = Doc::of_model(&before.bytes, &self.model);
                     let after = Doc::of_model(&self.j.shadow().to_bytes().unwrap(), &self.model);
@@ -773,6 +799,7 @@ impl Pair {
         rec.structural_ops = !self.struct_log.is_empty();
         rec.loosened_sheets = self.loosened_sheets.clone();
         rec.dimension_barrier_cells = self.dimension_barrier_cells.clone();
+        rec.dimension_carries = self.dimension_carries.clone();
         // The sequential op's record lists the cells holding a cache when it
         // ran; one an earlier write already stripped is missing (round 1, M2:
         // write A1, revert, insert a row: `OFFSET(A1,2,0)` moves, its Base
@@ -915,6 +942,9 @@ impl Pair {
         if Some(&live) != outs.journal.as_ref() {
             panic!("the live Journal's save differs from a fresh replay of the accepted ops\nops: {:#?}", self.applied);
         }
+        self.dimension_epoch_start = Some((live, self.model.clone()));
+        self.dimension_epoch_targets.clear();
+        self.dimension_carries = DimensionCarries::default();
         outs
     }
 

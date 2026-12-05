@@ -101,6 +101,13 @@ impl Model {
     /// Update the independent model after an accepted sheet operation.
     pub(super) fn apply_sheet(&mut self, input: &crate::journal::op::OpInput) {
         use crate::journal::op::{OpKind, SheetCall};
+        // The Journal draws a new sheet's ids (the sheet, a `New` run per axis) from the
+        // counter its structural ops draw from (`new_sheet_ids`), so the model's counter
+        // moves with it; without this, a fresh line after an added sheet has a different
+        // id on the two sides.
+        if let OpKind::Sheet(SheetCall::Add { .. } | SheetCall::AddChart { .. }) = input.kind {
+            self.next_fresh += 1 + MAX_ROWS + MAX_COLS;
+        }
         if let OpKind::Sheet(SheetCall::Move { to }) = input.kind
             && input.sheet != to
         {
