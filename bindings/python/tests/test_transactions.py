@@ -555,17 +555,33 @@ def test_a_panicking_rollback_in_exit_releases_the_owner_and_poisons_the_handle(
         wb = R.Workbook.new()
         wb.write_cells(0, [("A1", 1)])
         seen = []
+        waiting = threading.Event()
+        def waiter():
+            waiting.set()
+            try:
+                wb.read_cell(0, "A1")
+                seen.append(("waiter", "returned"))
+            except BaseException as e:
+                seen.append(("waiter", type(e).__name__))
+        w = threading.Thread(target=waiter, daemon=True)
         def worker():
             try:
                 with wb.transaction():
                     wb.write_cells(0, [("A2", 2)])
                     getattr(wb, "__inject_rollback_fault")(True)
+                    w.start()
+                    assert waiting.wait(10)
+                    time.sleep(0.5)  # the waiter is parked on the open transaction
+                    assert not seen, seen
                     raise KeyError("boom")
             except BaseException as e:
                 seen.append(("worker", type(e).__name__))
         t = threading.Thread(target=worker, daemon=True)
         t.start(); t.join(20)
-        assert seen == [("worker", "PanicException")], seen
+        assert ("worker", "PanicException") in seen, seen
+        w.join(20)
+        assert not w.is_alive(), "the waiting thread was never woken"
+        assert ("waiter", "PoisonedError") in seen, seen
         def other():
             try:
                 wb.read_cell(0, "A1")
@@ -579,6 +595,8 @@ def test_a_panicking_rollback_in_exit_releases_the_owner_and_poisons_the_handle(
             wb.read_cell(0, "A1")
         except R.PoisonedError:
             pass
+        else:
+            raise AssertionError("the main thread's call succeeded on a poisoned handle")
         """,
         timeout=40.0,
     )
