@@ -1657,6 +1657,40 @@ the handle is dead):
 | `JournalInternal` (the call was undone, the handle stays usable) | `RefusedError` ("the edit was not made") |
 | `JournalBroken` | `PoisonedError` |
 
+### U8b-1 — Python xlsx API on the Journal (#519)
+
+`ooxml_rs.Workbook` is now a `Handle<ooxml_xlsx::Journal>` (`set_api_python()` after every
+open); `save`/`to_bytes` commit. No transaction state in the `Slot` yet (U8b-2). Final
+signatures (rows and columns 1-based, A1 strings accepted, sheets `str` or 0-based `int`; a
+cell is an A1 string or `(row, col)`, a range an A1 string or a pair of cells; columns are
+letters or a 1-based int):
+
+- `sheet_names()`, `date1904` (read-only property), `add_sheet(name, position=None)` (0-based
+  `position`, end by default), `rename_sheet(sheet, new)`, `delete_sheet(sheet)`,
+  `move_sheet(sheet, to)` (0-based `to`).
+- `used_range(sheet, mode="values") -> str | None`; `first_free_row(sheet, column=None,
+  mode="values") -> int | None` (**1-based** row).
+- `read_range(sheet, ref, *, header=False, formulas="value", dates=True)`; `read_cell(sheet,
+  ref)`; `read_formula(sheet, ref) -> Formula | None` (raises `FormulaUnavailable` like
+  `"formula"` mode). `dates=False` maps to `DateRead::Serial`.
+- `write_cells(sheet, [(ref, value), ...]) -> None`; `write_range(sheet, top_left, rows) ->
+  int` (cells written); `append_rows(sheet, rows, start_column="A", key_column=None) -> int`
+  (the 1-based first appended row; `key_column` is the `column` of `first_free_row`;
+  `first_free_row` and the write run under one lock; a full sheet raises `OutOfRange`);
+  `clear(sheet, ref) -> int`.
+- `insert_rows`/`delete_rows(sheet, at, count=1)` (1-based row), `insert_cols`/`delete_cols(
+  sheet, at, count=1)` (letters or 1-based int).
+- `defined_names() -> list[DefinedName]` (frozen dataclass: `name, formula, scope, comment,
+  hidden, builtin, invalid_scope`; `scope` is the sheet's name or `None`),
+  `resolve_name(name, scope=None) -> (sheet_name, ref)`, `edit_refusal() -> (crate, kind) | None`.
+
+Differences from §12: the structural edits return `None`, not a report dict (the public
+Journal returns none); whole-column/row references (`"A:C"`, `"3:5"`) are clipped to
+`used_range(sheet, "stored")` on the **open axis only** (rows for columns, columns for rows), so
+the width of `"A:C"` stays 3; `FormulaUnavailable` is a `RefusedError` with `cell` set;
+`__inject_fault` is gone from `Workbook` (the Journal has no public fault hook; the
+fault-injection wheel test only checks that the feature build edits and saves).
+
 ### U9 — Python docx/pptx API (#174)
 
 Final §12 signatures:
