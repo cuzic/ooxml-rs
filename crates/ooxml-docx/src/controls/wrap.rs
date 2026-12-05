@@ -1,5 +1,7 @@
 use std::collections::BTreeSet;
 
+use ooxml_core::value::parse_i32;
+
 use ooxml_core::{
     ChildOf, Content, ElementSpec, NsDecl, QName, RawNode, RegistryPlan, Slot, XmlDocument,
     name::MC_NS,
@@ -116,7 +118,7 @@ impl Document {
             .flat_map(|(_, node)| node.elements().filter(|pr| pr.is(w("sdtPr"))))
             .flat_map(RawNode::elements)
             .filter(|node| node.is(w("id")))
-            .filter_map(|node| node.attr(VAL)?.parse().ok())
+            .filter_map(|node| parse_i32(node.attr(VAL)?))
             .collect();
         let id = allocate(ids, source)?;
         let (first, last) = match target {
@@ -486,14 +488,17 @@ mod tests {
     use super::*;
 
     #[test]
-    fn wrap_skips_ids_in_other_stories() {
+    fn wrap_skips_xml_spaced_id_in_other_story() {
         let input = crate::test_package::docx(
             "<w:p><w:r><w:t>body</w:t></w:r></w:p>",
-            Some("<w:sdt><w:sdtPr><w:id w:val='27'/></w:sdtPr><w:sdtContent><w:p/></w:sdtContent></w:sdt>"),
+            Some(
+                "<w:sdt><w:sdtPr><w:id w:val=' &#x9;-027&#xD;&#xA; '/></w:sdtPr><w:sdtContent><w:p/></w:sdtContent></w:sdt>",
+            ),
         );
         let mut doc = Document::from_bytes(input).unwrap();
         let paragraph = ParaRef::new(crate::StoryIndex::MAIN, 0);
-        let mut ids = [27, 28].into_iter();
+        let header = doc.package().read_part("word/header.xml").unwrap();
+        let mut ids = [-27, 28].into_iter();
         let id = doc
             .wrap_with_ids(
                 WrapTarget::Paragraphs {
@@ -505,6 +510,28 @@ mod tests {
             )
             .unwrap();
         assert_eq!(id, SdtId(28));
+        let saved = Document::from_bytes(doc.to_bytes().unwrap()).unwrap();
+        assert_eq!(
+            saved.package().read_part("word/header.xml").unwrap(),
+            header
+        );
+    }
+
+    #[test]
+    fn content_controls_read_xml_spaced_signed_ids() {
+        let body: String = [" &#x9;-027&#xD;&#xA; ", " +28 ", "&#xA0;29", "2 9", "2147483648"]
+            .iter()
+            .map(|id| format!("<w:sdt><w:sdtPr><w:id w:val='{id}'/></w:sdtPr><w:sdtContent><w:p/></w:sdtContent></w:sdt>"))
+            .collect();
+        let input = crate::test_package::docx(&body, None);
+        let doc = Document::from_bytes(input.clone()).unwrap();
+        assert_eq!(
+            doc.content_controls()
+                .map(|control| control.id)
+                .collect::<Vec<_>>(),
+            [Some(SdtId(-27)), Some(SdtId(28)), None, None, None]
+        );
+        assert_eq!(doc.to_bytes().unwrap(), input);
     }
 
     #[test]
