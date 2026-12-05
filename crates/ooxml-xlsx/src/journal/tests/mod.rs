@@ -803,6 +803,7 @@ impl Pair {
         // dependent's Base cache
         rec.style_targets = self.net_style.clone();
         rec.structural_ops = !self.struct_log.is_empty();
+        rec.structural_sheets = self.struct_log.iter().map(|(_, op)| op.sheet).collect();
         rec.loosened_sheets = self.loosened_sheets.clone();
         rec.dimension_barrier_cells = self.dimension_barrier_cells.clone();
         rec.dimension_carries = self.dimension_carries.clone();
