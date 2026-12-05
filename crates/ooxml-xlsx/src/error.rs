@@ -366,7 +366,8 @@ pub enum Error {
     StaleHandle,
 
     /// A replay failed and the Journal is broken: every call but
-    /// `truncate(seq)` with `seq <= at` is refused.
+    /// `truncate(seq)` with `seq <= at` is refused. The error that broke the
+    /// replay is not kept (the call was already undone; only `at` survives).
     #[error("journal is broken at seq {at}; only truncate(seq <= {at}) is accepted")]
     JournalBroken {
         /// The commit mark the Journal can still be cut back to.
