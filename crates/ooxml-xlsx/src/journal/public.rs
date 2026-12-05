@@ -150,6 +150,19 @@ impl Journal {
         self.api = Api::Python;
     }
 
+    /// Test hook (not API): arms a fault before an apply `step` of the next
+    /// edit (`panic` panics instead of failing). Only with the
+    /// `fault-injection` feature; the Python binding's fault-injection test
+    /// build drives it. Returns whether a fault was already armed.
+    #[cfg(feature = "fault-injection")]
+    #[doc(hidden)]
+    pub fn inject_fault(&mut self, step: crate::ApplyStep, panic: bool) -> bool {
+        let shadow = &mut self.inner.shadow;
+        let was = shadow.fault.is_some();
+        shadow.fault = Some((step, panic));
+        was
+    }
+
     // ---- reads ----
 
     /// The sheet names in workbook order (every kind of sheet). A call that
@@ -439,6 +452,26 @@ mod tests {
         j.inner.shadow_mut().inject_apply_failure(ApplyStep::Target);
         let e = j.write_cells(SheetRef::Index(0), &[(at(2, 0), CellWrite::Number(3.0))]).unwrap_err();
         (j, e)
+    }
+
+    /// U8b-2: the public fault hook arms the shadow: the next edit fails
+    /// undone (`Err` leaves the commit bytes as they were), a second arm
+    /// reports the first, and an unarmed Journal is unaffected.
+    #[test]
+    #[cfg(feature = "fault-injection")]
+    fn inject_fault_fails_the_next_edit_and_undoes_it() {
+        use crate::workbook::ApplyStep;
+        let mut j = Journal::new().unwrap();
+        let before = j.to_bytes().unwrap();
+        let at = CellIndex { row: 0, col: 0 };
+        assert!(!j.inject_fault(ApplyStep::Registries, false));
+        assert!(j.inject_fault(ApplyStep::Target, false), "the first arm is reported");
+        let e = j.write_cells(SheetRef::Index(0), &[(at, CellWrite::Number(1.0))]).unwrap_err();
+        assert!(matches!(e, Error::JournalInternal { .. }), "{e:?}");
+        assert_eq!(j.to_bytes().unwrap(), before);
+        // the fault was consumed: the same edit now goes through
+        j.write_cells(SheetRef::Index(0), &[(at, CellWrite::Number(1.0))]).unwrap();
+        assert_ne!(j.to_bytes().unwrap(), before);
     }
 
     /// Round 1 m1: a failed replay is `JournalBroken`, not `JournalInternal`.
