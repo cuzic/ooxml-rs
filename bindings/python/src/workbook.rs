@@ -15,7 +15,7 @@ use pyo3::prelude::*;
 use pyo3::types::{PyBytes, PyList, PyTuple};
 
 use crate::errors::{CrateError, convert, convert_binding_at};
-use crate::handles::{Handle, run, run_labeled};
+use crate::handles::{self, Handle, TxnOps, run, run_commit, run_labeled};
 use crate::xlsx_map::{
     FormulaMode, ReadFailure, RefArg, SheetArg, Types, cell_arg, cell_writes_arg, column_arg, count_arg, defined_name, header_text,
     list_of, read_rows, row_arg, rows_arg, used_mode, writes_of,
@@ -26,6 +26,13 @@ use crate::xlsx_map::{
 #[pyclass(frozen)]
 pub struct Workbook {
     handle: Handle<Journal>,
+}
+
+fn journal_handle(journal: Journal) -> Handle<Journal> {
+    Handle::with_transactions(
+        journal,
+        TxnOps { seq: |j| j.current_seq(), rollback: |j, entry| j.truncate(entry) },
+    )
 }
 
 fn session(mut journal: Journal) -> Journal {
@@ -53,7 +60,7 @@ impl Workbook {
         let filename = path.to_string_lossy().into_owned();
         let value = py.detach(|| Journal::open(&path));
         match value {
-            Ok(value) => Ok(Self { handle: Handle::new(session(value)) }),
+            Ok(value) => Ok(Self { handle: journal_handle(session(value)) }),
             Err(error) => Err(convert(py, error, None, Some(&filename))),
         }
     }
@@ -63,7 +70,7 @@ impl Workbook {
     fn from_bytes(py: Python<'_>, bytes: Vec<u8>) -> PyResult<Self> {
         let value = py.detach(|| Journal::from_bytes(bytes));
         match value {
-            Ok(value) => Ok(Self { handle: Handle::new(session(value)) }),
+            Ok(value) => Ok(Self { handle: journal_handle(session(value)) }),
             Err(error) => Err(convert(py, error, None, None)),
         }
     }
@@ -73,7 +80,7 @@ impl Workbook {
     fn new(py: Python<'_>) -> PyResult<Self> {
         let value = py.detach(Journal::new);
         match value {
-            Ok(value) => Ok(Self { handle: Handle::new(session(value)) }),
+            Ok(value) => Ok(Self { handle: journal_handle(session(value)) }),
             Err(error) => Err(convert(py, error, None, None)),
         }
     }
@@ -81,12 +88,12 @@ impl Workbook {
     /// Commits the logged edits and saves to a path (temporary file and rename).
     fn save(&self, py: Python<'_>, path: PathBuf) -> PyResult<()> {
         let filename = path.to_string_lossy().into_owned();
-        run(py, &self.handle, None, Some(&filename), |j| j.save(&path))
+        run_commit(py, &self.handle, Some(&filename), |j| j.save(&path))
     }
 
     /// Commits the logged edits and returns the workbook bytes.
     fn to_bytes<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, PyBytes>> {
-        let bytes: Vec<u8> = run(py, &self.handle, None, None, |j| j.to_bytes())?;
+        let bytes: Vec<u8> = run_commit(py, &self.handle, None, |j| j.to_bytes())?;
         Ok(PyBytes::new(py, &bytes))
     }
 
@@ -324,6 +331,45 @@ impl Workbook {
         }
     }
 
+    /// A transaction: `with wb.transaction(): ...` rolls every edit made in
+    /// the block back if it raises.
+    ///
+    /// Enter and exit the block on one thread (the `with` statement does).
+    /// While it is open only that thread can use the workbook: every call from
+    /// another thread (reads too) waits, with the GIL released, until the block
+    /// ends, so a transaction left open (a generator never closed) blocks the
+    /// other threads, and `__del__` does not recover it. A second
+    /// `transaction()` on the same thread is a `RuntimeError`. `save` and
+    /// `to_bytes` inside the block are refused (`RefusedError`, kind
+    /// `TransactionOpen`): leave the block first.
+    fn transaction(slf: &Bound<'_, Self>) -> Transaction {
+        Transaction { workbook: slf.clone().unbind() }
+    }
+
+    /// Arms a fault before an apply step (fault-injection test builds only).
+    /// Returns whether a fault was already armed.
+    #[cfg(feature = "fault-injection")]
+    #[doc(hidden)]
+    fn __inject_fault(&self, py: Python<'_>, step: &str, panic: bool) -> PyResult<bool> {
+        use ooxml_xlsx::ApplyStep;
+        let step = match step {
+            "RemoveCalcChain" => ApplyStep::RemoveCalcChain,
+            "CalcPr" => ApplyStep::CalcPr,
+            "Strip" => ApplyStep::Strip,
+            "HandOff" => ApplyStep::HandOff,
+            "Registries" => ApplyStep::Registries,
+            "Target" => ApplyStep::Target,
+            "LaterTarget" => ApplyStep::LaterTarget,
+            "Registry" => ApplyStep::Registry,
+            "StaleRegistryPlan" => ApplyStep::StaleRegistryPlan,
+            "Index" => ApplyStep::Index,
+            "StructuralApply" => ApplyStep::StructuralApply,
+            "StructuralRebuild" => ApplyStep::StructuralRebuild,
+            _ => return Err(PyValueError::new_err(format!("unknown apply step {step:?}"))),
+        };
+        run(py, &self.handle, None, None, |j| Ok::<_, Error>(j.inject_fault(step, panic)))
+    }
+
     /// `(crate, kind)` of what refuses every edit of this workbook, or `None`.
     fn edit_refusal(&self, py: Python<'_>) -> PyResult<Option<(&'static str, &'static str)>> {
         run(py, &self.handle, None, None, |j| {
@@ -371,6 +417,41 @@ impl Workbook {
                 Some(&u.cell),
                 sheet.label(),
             )),
+        }
+    }
+}
+
+/// The context manager of [`Workbook::transaction`].
+#[pyclass(frozen)]
+pub struct Transaction {
+    workbook: Py<Workbook>,
+}
+
+#[pymethods]
+impl Transaction {
+    /// Opens the transaction on this thread (waits while another thread's is open).
+    fn __enter__<'py>(slf: &Bound<'py, Self>) -> PyResult<Bound<'py, Self>> {
+        let py = slf.py();
+        handles::begin(py, &slf.get().workbook.get().handle)?;
+        Ok(slf.clone())
+    }
+
+    /// Ends the transaction; rolls back when the block raised.
+    #[pyo3(signature = (exc_type, exc_value, traceback))]
+    fn __exit__(
+        &self, py: Python<'_>, exc_type: &Bound<'_, PyAny>, exc_value: &Bound<'_, PyAny>, traceback: &Bound<'_, PyAny>,
+    ) -> PyResult<bool> {
+        let _ = traceback;
+        let failed = !exc_type.is_none();
+        match handles::end(py, &self.workbook.get().handle, failed) {
+            Ok(()) => Ok(false),
+            Err(error) => {
+                // Chain the failure onto the exception that caused the rollback.
+                if failed && let Ok(cause) = exc_value.clone().cast_into::<pyo3::exceptions::PyBaseException>() {
+                    error.set_cause(py, Some(PyErr::from_value(cause.into_any())));
+                }
+                Err(error)
+            }
         }
     }
 }

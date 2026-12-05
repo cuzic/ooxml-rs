@@ -1699,6 +1699,35 @@ given by position carries the sheet's name in `sheet` (resolved under the lock; 
 position resolves to nothing). Times round to milliseconds, so `time(23, 59, 59, 999500)` wraps to
 `00:00` (a `datetime` rolls over to the next day instead).
 
+### U8b-2 — Python transactions and threads (#523)
+
+- `Slot<T>` gains `owner: Option<ThreadId>`, `entry: u64` and `recovered: Option<ThreadId>`.
+  `handles::run` (so every method) first locks and, while another thread's transaction is open,
+  waits on the condvar with the GIL released. `save`/`to_bytes` use `run_commit`, which raises
+  `RefusedError` `("binding", "TransactionOpen")` while a transaction is open (a call from
+  another thread waits first, then is not refused). Binding kinds are not in the `(crate, kind)`
+  category table (like `HandlePoisoned`); they are raised by `convert_binding`.
+- `Workbook.transaction()` returns a `Transaction` context manager. `__enter__`: wait for other
+  threads' transactions, record `owner` and `entry = journal.current_seq()`; a second
+  `transaction()` on the owner thread is `RuntimeError`. `__exit__`: no exception, clear the
+  owner and `notify_all`; exception, `journal.truncate(entry)` first. A failed truncate raises its
+  mapped error with the original exception as `__cause__`; the owner is cleared either way.
+  `__exit__` on another thread is `RuntimeError` and changes nothing.
+- Panics: a panic inside a transaction poisons the mutex. The owner's next lock (a call or
+  `__exit__`) recovers the guard (`PoisonError::into_inner`), truncates to `entry`, clears the
+  owner and, if the rollback succeeded, the poison (`Mutex::clear_poison`), notifies waiters, and
+  raises `PanicException` (from `__exit__` with an exception, the block's own panic propagates and
+  the exit stays silent; after an in-block recovery the exit is a no-op). Other threads treat a
+  poisoned mutex with an owner as "wait", so they resume after recovery. A panic outside a
+  transaction (or a rollback that failed) leaves `HandlePoisoned`.
+- `ooxml_xlsx::Journal::inject_fault(step, panic) -> bool` (`fault-injection` feature,
+  `#[doc(hidden)]`) arms the shadow's fault; the binding's `Workbook.__inject_fault` is back in
+  the fault-injection wheel only.
+- Docstring caveats (§11.2): enter and exit on one thread; an open transaction blocks other
+  threads; `__del__` does not recover it.
+- Not covered by a test: a `truncate` that fails inside `__exit__` (the public Journal has no hook
+  to make a truncate fail; the replay fault is `cfg(test)` inside the crate).
+
 ### U9 — Python docx/pptx API (#174)
 
 Final §12 signatures:
