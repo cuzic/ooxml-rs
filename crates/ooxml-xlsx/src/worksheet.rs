@@ -322,13 +322,8 @@ fn dimension_bound(reference: &str) -> Option<CellRange> {
 
 /// [`Worksheet::stored_extent`] from the sheet index.
 fn stored_extent(index: &SheetIndex, part: &str) -> Result<Option<CellRange>> {
+    let columns = index.stored_columns(part)?;
     let rows = index.target_rows(part)?;
-    let mut columns: Option<(u32, u32)> = None;
-    for row in rows {
-        for &(column, _) in index.target_cells(row, part)? {
-            columns = Some(columns.map_or((column, column), |(low, high)| (low.min(column), high.max(column))));
-        }
-    }
     // Rows are indexed in ascending order.
     let (Some((low, high)), Some(top), Some(bottom)) = (columns, rows.first(), rows.last()) else {
         return Ok(None);
