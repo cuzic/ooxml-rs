@@ -231,6 +231,9 @@ pub struct Workbook {
     /// Phase2 registries (ADR-0006), activated by the first write that
     /// needs them.
     pub(crate) registries: crate::registry::Registries,
+    /// Counts rebuilds that discard the active styles registry. The Journal
+    /// uses this with the active registry's growth mark.
+    pub(crate) style_registry_revision: u64,
     /// `style_sensitive()`'s answer, computed once and dropped whenever a
     /// formula is written or removed (PR #50 review M5).
     pub(crate) style_sensitive: Option<bool>,
@@ -275,6 +278,7 @@ impl Workbook {
             freeze_dimension: self.freeze_dimension,
             poisoned: self.poisoned.clone(),
             registries: self.registries.clone(),
+            style_registry_revision: self.style_registry_revision,
             style_sensitive: self.style_sensitive,
             from_template: self.from_template,
             template_sheet_taken: self.template_sheet_taken,
@@ -408,6 +412,7 @@ impl Workbook {
             freeze_dimension: false,
             poisoned: None,
             registries: Default::default(),
+            style_registry_revision: 0,
             style_sensitive: None,
             from_template: false,
             template_sheet_taken: false,
@@ -449,6 +454,7 @@ impl Workbook {
             self.indexes.clear();
             self.graph = None;
             self.registries = Default::default();
+            self.style_registry_revision = self.style_registry_revision.wrapping_add(1);
             self.style_sensitive = None;
             self.first_visible.map_or(Ok(()), |index| self.load_context(index))
         });

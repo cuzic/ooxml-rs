@@ -232,6 +232,7 @@ impl Journal {
         let stats = self.stats.clone();
         let fresh = Journal::open_shadow(&self.base)?;
         self.shadow = fresh;
+        self.style_comparison.reset();
         // the id maps of the commit mark; every structural op in the log is
         // re-applied in order, with its own logged ids (the counter is never
         // reset, §5.1)
