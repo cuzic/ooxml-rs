@@ -201,10 +201,10 @@ static TABLE: &[((&str, &str), Category)] = &[
     (("xlsx", "InvalidHeaderFooter"), Category::InvalidInput),
     (("xlsx", "InvalidSetting"), Category::InvalidInput),
     (("xlsx", "Random"), Category::Refused),
-    // Journal (U8a). No `InternalError` class exists, so a bug-caused failure
-    // is `Poisoned` (the nearest: "a bug poisoned the handle"); see PR #518.
+    // Journal (U8a). `JournalInternal`: the call was undone and the handle is
+    // usable, so it is `Refused` ("the edit was not made"), not `Poisoned`.
     (("xlsx", "JournalUnsupported"), Category::Refused),
-    (("xlsx", "JournalInternal"), Category::Poisoned),
+    (("xlsx", "JournalInternal"), Category::Refused),
     (("xlsx", "StaleHandle"), Category::Refused),
     (("xlsx", "JournalBroken"), Category::Poisoned),
     (("xlsx", "TruncateRefused"), Category::Refused),

@@ -1618,16 +1618,15 @@ The wrapper also carries the `Api` mark (`set_api_python`) without a new field i
 Public API (all return `ooxml_xlsx::Result`, owned values; `Send`, checked at compile time):
 
 - Constructors and commit: `open(path)`, `from_bytes(impl Into<Arc<[u8]>>)`, `new()`,
-  `to_bytes(&mut self)` (the commit), `save(&mut self, path)` (commit, then
-  `Package::save`'s temporary file + rename).
+  `to_bytes(&mut self)` (the commit), `save(&mut self, path)` (commit, then the commit's bytes written as is by
+  `ooxml_core::write_atomic`: temporary file + rename; round 1 M1).
 - Transactions: `current_seq(&self) -> u64`, `truncate(&mut self, seq)`.
 - Reads: `sheet_names`, `date1904`, `used_range`, `first_free_row`, `read_range`,
   `defined_names`, `resolve_defined_name`, `edit_refusal`.
 - Writes: `write_cells` (one op, `groups: false`), `write_changed_cells`, `clear_range`,
   `add_sheet`, `rename_sheet`, `delete_sheet` (lenient), `move_sheet`, `insert_rows`,
   `delete_rows`, `insert_cols`, `delete_cols`.
-- `#[doc(hidden)] set_api_python`: later ops are logged `Api::Python` (the two range writes
-  still log `Native`: their internal call fixes it).
+- `#[doc(hidden)] set_api_python`: later ops, the two range writes included, are logged `Api::Python` (round 1 M3).
 
 Error mapping (one function, `journal::public::lift`; the new kinds are in the U1 samples):
 
@@ -1646,7 +1645,17 @@ So `let e = j.current_seq()` at a transaction's entry and `j.truncate(e)` on fai
 entry state, unless `to_bytes` committed in between (then `TruncateRefused`, nothing changed). A
 sheet call the sequential API takes as a no-op is not logged and leaves it unchanged.
 
-`sheet_names(&self)` does not settle a shadow left stale by a panicked call; the next `&mut` call does.
+`sheet_names(&mut self) -> Result<Vec<String>>` and `edit_refusal(&mut self)` settle a shadow left
+stale by a panicked call first (round 1 M4); `Err` only for a broken Journal.
+
+Python exception categories (`bindings/python/src/errors.rs`, §11.2/§11.3; PoisonedError means
+the handle is dead):
+
+| kind | exception |
+| --- | --- |
+| `JournalUnsupported`, `StaleHandle`, `TruncateRefused` | `RefusedError` |
+| `JournalInternal` (the call was undone, the handle stays usable) | `RefusedError` ("the edit was not made") |
+| `JournalBroken` | `PoisonedError` |
 
 ### U9 — Python docx/pptx API (#174)
 

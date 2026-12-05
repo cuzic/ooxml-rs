@@ -42,7 +42,7 @@ def test_kinds_are_stable_strings():
         ("xlsx", "StructureBlocked", R.RefusedError),
         ("xlsx", "Poisoned", R.PoisonedError),
         ("xlsx", "JournalUnsupported", R.RefusedError),
-        ("xlsx", "JournalInternal", R.PoisonedError),
+        ("xlsx", "JournalInternal", R.RefusedError),
         ("xlsx", "StaleHandle", R.RefusedError),
         ("xlsx", "JournalBroken", R.PoisonedError),
         ("xlsx", "TruncateRefused", R.RefusedError),
