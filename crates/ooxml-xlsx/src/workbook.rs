@@ -14,6 +14,7 @@ use crate::error::{Error, Result};
 use crate::formula::precedents::{Env, NameDef, Scope, fold};
 use crate::graph::Graph;
 use crate::index::SheetIndex;
+use crate::journal::rebase::CensusReuse;
 use crate::reference::{CellIndex, CellRange, SheetRef};
 use crate::worksheet::{CellWrite, UsedRange, Worksheet, text_of};
 use crate::core_props;
@@ -197,7 +198,7 @@ pub struct Workbook {
     #[cfg(test)]
     pub(crate) comment_random: Option<fn() -> [u8; 16]>,
     pub(crate) sheets: Vec<SheetEntry>,
-    first_visible: Option<usize>,
+    pub(crate) first_visible: Option<usize>,
     pub(crate) shared_strings: Option<Vec<String>>,
     /// Positions of the shared-string items in the table part, for reading
     /// an item's tree by index in O(1). Keyed by [`Package::generation`], so
@@ -380,9 +381,19 @@ impl Workbook {
         Self::load_package(Package::from_bytes(bytes)?, true)
     }
 
-    fn load_package(mut pkg: Package, allow_empty: bool) -> Result<Self> {
-        let l = Loaded::load(&mut pkg, allow_empty)?;
-        let mut wb = Self {
+    fn load_package(pkg: Package, allow_empty: bool) -> Result<Self> {
+        let mut wb = Self::load_package_with(pkg, allow_empty, None)?;
+        if let Some(index) = wb.first_visible {
+            wb.load_context(index)?;
+        }
+        Ok(wb)
+    }
+
+    /// [`Self::load_package`] without the first visible sheet's context, with
+    /// the census of the sheets `reuse` calls clean copied, not scanned.
+    pub(crate) fn load_package_with(mut pkg: Package, allow_empty: bool, reuse: Option<&CensusReuse<'_>>) -> Result<Self> {
+        let l = Loaded::load(&mut pkg, allow_empty, reuse)?;
+        let wb = Self {
             pkg,
             workbook_part: l.workbook_part,
             comment_guids: HashSet::new(),
@@ -418,9 +429,6 @@ impl Workbook {
             #[cfg(feature = "fault-injection")]
             fault: None,
         };
-        if let Some(index) = wb.first_visible {
-            wb.load_context(index)?;
-        }
         Ok(wb)
     }
 
@@ -435,7 +443,7 @@ impl Workbook {
     }
 
     pub(crate) fn rebuild_with_empty(&mut self, allow_empty: bool) -> Result<()> {
-        let r = Loaded::load(&mut self.pkg, allow_empty).and_then(|l| {
+        let r = Loaded::load(&mut self.pkg, allow_empty, None).and_then(|l| {
             self.fault_point(ApplyStep::StructuralReindex)?;
             self.workbook_part = l.workbook_part;
             self.sheets = l.sheets;
@@ -910,7 +918,7 @@ impl Workbook {
 struct Loaded {
     workbook_part: String,
     sheets: Vec<SheetEntry>,
-    first_visible: Option<usize>,
+    pub(crate) first_visible: Option<usize>,
     shared_strings: Option<Vec<String>>,
     census: Census,
     env: Env,
@@ -919,7 +927,7 @@ struct Loaded {
 }
 
 impl Loaded {
-    fn load(pkg: &mut Package, allow_empty: bool) -> Result<Loaded> {
+    fn load(pkg: &mut Package, allow_empty: bool, reuse: Option<&CensusReuse<'_>>) -> Result<Loaded> {
         let workbook_part = pkg.main_document_part().ok_or(Error::NoWorkbook)?;
         let wb_rels = pkg.relationships(&workbook_part)?;
         let (sheets, names, calc) = read_workbook(pkg, &workbook_part, &wb_rels, allow_empty)?;
@@ -934,7 +942,12 @@ impl Loaded {
             .next()
             .and_then(|r| wb_rels.resolve(r))
             .filter(|p| pkg.contains(p));
-        let census = formula_census(pkg, &wb_rels, &sheets)?;
+        if let Some(r) = reuse
+            && !r.same_sheets(&sheets)
+        {
+            return Err(Error::Malformed("rebase: the sheet list changed".into()));
+        }
+        let census = formula_census(pkg, &wb_rels, &sheets, reuse)?;
         let shared_strings = load_shared_strings(pkg, &wb_rels)?;
         let env = Env {
             sheets_lc: sheets.iter().map(|s| fold(&s.name)).collect(),
@@ -1052,7 +1065,7 @@ fn read_workbook(pkg: &mut Package, workbook_part: &str, rels: &Relationships, a
 /// ADR-0003 §1: scan every sheet part by element name. Sheet parts not
 /// listed in `<sheets>` that contain formulas block edits (their formulas
 /// could not be placed in the dependency graph).
-fn formula_census(pkg: &Package, wb_rels: &Relationships, sheets: &[SheetEntry]) -> Result<Census> {
+fn formula_census(pkg: &Package, wb_rels: &Relationships, sheets: &[SheetEntry], reuse: Option<&CensusReuse<'_>>) -> Result<Census> {
     let mut census = Census::default();
     let dynamic = match wb_rels.by_type(REL_METADATA).next().and_then(|r| wb_rels.resolve(r)).filter(|p| pkg.contains(p)) {
         Some(p) => match census::dynamic_array_cms(&pkg.read_part(&p)?) {
@@ -1071,13 +1084,29 @@ fn formula_census(pkg: &Package, wb_rels: &Relationships, sheets: &[SheetEntry])
             continue;
         }
         listed.insert(part.clone());
-        let scanned = match pkg.parsed_part(part).filter(|doc| doc.is_dirty()) {
+        if let Some(r) = reuse
+            && r.skipped(i)
+        {
+            continue;
+        }
+        if let Some(r) = reuse
+            && r.is_clean(part)
+        {
+            r.copy_sheet(i, &mut census);
+            continue;
+        }
+        let scanned = match pkg.parsed_part(part).filter(|doc| doc.is_dirty() || reuse.is_some()) {
             Some(doc) => census::scan_parsed_sheet(doc.root(), part, i, &dynamic, &mut census),
             None => census::scan_sheet(&pkg.read_part(part)?, part, i, &dynamic, &mut census),
         };
         if let Err(reason) = scanned {
             census.block.get_or_insert(EditBlock::ScanFailed { part: part.clone(), reason });
         }
+    }
+    // A rebase keeps the sheet list and every part it did not re-render, and
+    // the old census had no block, so the orphans are what they were.
+    if reuse.is_some() {
+        return Ok(census);
     }
     // Orphan sheet parts (by content type, or by workbook relationship type),
     // as Phase0 scanned them.
@@ -1215,7 +1244,7 @@ mod open_performance {
             let relationships = pkg.relationships(&workbook).unwrap();
             let (sheets, _, _) = read_workbook(&mut pkg, &workbook, &relationships, false).unwrap();
             let start = Instant::now();
-            let census = formula_census(&pkg, &relationships, &sheets).unwrap();
+            let census = formula_census(&pkg, &relationships, &sheets, None).unwrap();
             let census_elapsed = start.elapsed();
             std::hint::black_box(census);
 

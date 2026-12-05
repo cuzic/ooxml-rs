@@ -19,6 +19,7 @@ pub(crate) mod ids;
 pub(crate) mod op;
 mod normalized;
 mod read_range;
+pub(crate) mod rebase;
 mod replay;
 mod truncate;
 pub(crate) mod state;
@@ -144,8 +145,42 @@ struct MapMark {
     dead_sheets: Vec<SheetId>,
 }
 
+/// What a save does to the shadow after it has written the output (ADR-0024
+/// §7.2 step 7, §7.4 C6).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) enum SavePolicy {
+    /// Q7 (A′): open the output again as a new shadow.
+    #[default]
+    Reopen,
+    /// C6a: reparse only the parts the save re-rendered and keep the rest of
+    /// the shadow (`rebase.rs`); any doubt falls back to [`SavePolicy::Reopen`].
+    Rebase,
+}
+
+#[cfg(test)]
+thread_local! {
+    /// The policy a Journal opened on this thread starts with (tests run whole
+    /// oracles under either policy; `OOXML_SAVE_POLICY=rebase` sets it for a run).
+    pub(crate) static DEFAULT_POLICY: std::cell::Cell<Option<SavePolicy>> = const { std::cell::Cell::new(None) };
+}
+
+fn initial_policy() -> SavePolicy {
+    #[cfg(test)]
+    {
+        if let Some(p) = DEFAULT_POLICY.with(std::cell::Cell::get) {
+            return p;
+        }
+        if std::env::var("OOXML_SAVE_POLICY").is_ok_and(|v| v.eq_ignore_ascii_case("rebase")) {
+            return SavePolicy::Rebase;
+        }
+    }
+    SavePolicy::default()
+}
+
 pub(crate) struct Journal {
     base: Arc<[u8]>,
+    /// What the save does to the shadow afterwards.
+    save_policy: SavePolicy,
     shadow: Workbook,
     /// The style table sizes of the Base, read once at open (T5b): `Base(i)`
     /// components of a logged `xf` are checked against them.
@@ -331,6 +366,7 @@ impl Journal {
         };
         Ok(Journal {
             base,
+            save_policy: initial_policy(),
             shadow,
             base_counts,
             base_sst,
@@ -404,6 +440,11 @@ impl Journal {
             #[cfg(all(test, feature = "fault-injection"))]
             fast_fault: None,
         })
+    }
+
+    /// Chooses what the next saves do to the shadow (default: reopen).
+    pub(crate) fn set_save_policy(&mut self, policy: SavePolicy) {
+        self.save_policy = policy;
     }
 
     pub(crate) fn shadow(&self) -> &Workbook {
