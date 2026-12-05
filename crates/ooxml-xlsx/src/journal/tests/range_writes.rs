@@ -585,18 +585,26 @@ fn a_formula_with_a_result_is_unsupported_and_leaves_the_journal_unchanged() {
     fn fwr(v: &CellValue) -> (CellIndex, CellWrite<'_>) {
         (at("C1"), CellWrite::FormulaWithResult("A1*2", v))
     }
-    let cases: Vec<Vec<(CellIndex, CellWrite<'_>)>> = vec![
-        vec![fwr(&new)],
+    // (edit A1 first, writes): the edit puts a pending strip in play
+    let cases: Vec<(bool, Vec<(CellIndex, CellWrite<'_>)>)> = vec![
+        (true, vec![fwr(&new)]),
         // equal to the cell (a plain write of it would be dropped)
-        vec![fwr(&same)],
-        // among writes that are all dropped, and among ones that are kept
-        vec![(at("A1"), CellWrite::Number(1.0)), fwr(&same), (at("B1"), CellWrite::Number(2.0))],
-        vec![(at("E1"), CellWrite::Number(1.5)), fwr(&new)],
+        (true, vec![fwr(&same)]),
+        (true, vec![(at("A1"), CellWrite::Number(1.0)), fwr(&same), (at("B1"), CellWrite::Number(2.0))]),
+        (true, vec![(at("E1"), CellWrite::Number(1.5)), fwr(&new)]),
+        // no prior edit: the other writes really are dropped (the workbook
+        // holds A1 = 1 and C3 = 7)
+        (false, vec![(at("A1"), CellWrite::Number(1.0)), fwr(&same), (at("C3"), CellWrite::Number(7.0))]),
     ];
-    for writes in cases {
+    for (edit_first, writes) in cases {
         let mut t = Twin::new(&oracle_workbook("A1:E12"));
-        // edits first, so a pending strip is in play too
-        t.op(num("A1", 5.0));
+        if edit_first {
+            t.op(num("A1", 5.0));
+        } else {
+            let plain: Vec<_> = writes.iter().filter(|(_, w)| !matches!(w, CellWrite::FormulaWithResult(..))).cloned().collect();
+            let mut probe = Twin::new(&oracle_workbook("A1:E12"));
+            assert_eq!(probe.j.write_changed_cells(Api::Native, 0, &plain).unwrap(), 0, "the other writes are dropped");
+        }
         let before = state_of_journal(&t.j);
         let r = t.j.write_changed_cells(Api::Native, 0, &writes);
         assert!(matches!(r, Err(JournalError::Unsupported { op: "with_result", .. })), "{r:?}");
