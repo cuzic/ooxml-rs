@@ -1196,6 +1196,11 @@ impl Worksheet<'_> {
                     let Some(node) = node.as_ref() else { return Ok(false) };
                     return Ok(style.is_none() && self.read_string(node)?.as_deref() == Some(s));
                 }
+                // a constant `t="str"` (Excel writes it for array results)
+                (CellOp::Shared(_) | CellOp::Text(_), CellWrite::String(s), State::Value { t, .. }) if t == "str" => {
+                    let Some(node) = node.as_ref() else { return Ok(false) };
+                    return Ok(style.is_none() && self.read_string(node)?.as_deref() == Some(s));
+                }
                 _ => {}
             }
             let (content, style) = crate::edit::content_style_same(op, style, &state, node.as_ref())?;

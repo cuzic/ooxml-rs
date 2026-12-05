@@ -918,3 +918,20 @@ fn shared_items_with_unpreserved_space_or_split_escapes_compare_as_read_range_re
     assert_eq!(wb.write_changed_cells(S0, &writes).unwrap(), 0);
     assert!(wb.to_bytes().unwrap() == baseline(&input));
 }
+
+// round 4 (M1): a constant `t="str"` (Excel's array result cell) compares as
+// read, so a string-valued array region round-trips for free.
+#[test]
+fn a_constant_str_array_result_cell_round_trips_for_free_and_a_different_string_refuses() {
+    let cells = concat!(
+        "<row r='1'><c r='A1' t='str'><f t='array' ref='A1:A3'>{\"a\";\"b\";\"c\"}</f><v>a</v></c></row>",
+        "<row r='2'><c r='A2' t='str'><v>b</v></c></row>",
+        "<row r='3'><c r='A3' t='str'><v>c_x000D_</v></c></row>",
+    );
+    let input = sheet(cells);
+    for (formulas, formula_mode) in [(FormulaRead::Omit, false), (FormulaRead::Text, true)] {
+        assert_round_trip_is_free(&input, "A1:A3", formulas, formula_mode);
+    }
+    refused_write(&input, &[(at("A2"), CellWrite::String("z"))], "ArrayResultCell");
+    refused_write(&input, &[(at("A3"), CellWrite::String("c"))], "ArrayResultCell");
+}

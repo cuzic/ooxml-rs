@@ -1490,7 +1490,7 @@ the sheet through `worksheet_ref`; the `Worksheet` methods are crate-private.
   an ambiguous group or a member without a master never drops.
   `FormulaWithResult` never drops. `RemoveFormula` on a cell without a formula
   drops (the plan skips it as well). `Clear`/`ClearValue` on an empty or absent
-  cell drop. Numbers compare as f64 with `==` (`-0` and `0` drop each other; `NaN` never drops). A string compares with the text `read_range` returns (`text_of`: outer whitespace of a `t` without `xml:space="preserve"`, `_xHHHH_` decoded per `t`).
+  cell drop. Numbers compare as f64 with `==` (`-0` and `0` drop each other; `NaN` never drops). A string compares with the text `read_range` returns (`text_of`: outer whitespace of a `t` without `xml:space="preserve"`, `_xHHHH_` decoded per `t`). A constant `t="str"` (Excel's array result cells) compares the same way. Known behavior: a formula whose cache is `t="d"` loses the formula on a value-mode round trip, because `read_range` returns `date_kind: None` for it and a date write then changes the style; Excel does not write `t="d"`, so it is not handled.
 - **Clearing set.** `plan_cell_writes` takes a slice of
   `ClearingFormulaGroup`. A shared group joins it when the writes **left after
   the drop** cover its master and every member, it has exactly one master with
