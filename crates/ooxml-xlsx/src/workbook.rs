@@ -278,6 +278,7 @@ impl Workbook {
             freeze_dimension: self.freeze_dimension,
             poisoned: self.poisoned.clone(),
             registries: self.registries.clone(),
+            style_registry_revision: self.style_registry_revision,
             style_sensitive: self.style_sensitive,
             from_template: self.from_template,
             template_sheet_taken: self.template_sheet_taken,
