@@ -27,6 +27,12 @@ impl Journal {
     /// both use it, so a replayed shadow cannot differ in policy.
     pub(super) fn open_shadow(base: &Arc<[u8]>) -> Result<Workbook> {
         let mut shadow = Workbook::from_bytes(base.clone())?;
+        Self::configure_shadow(&mut shadow);
+        Ok(shadow)
+    }
+
+    /// The flags every shadow carries, however it was built.
+    pub(super) fn configure_shadow(shadow: &mut Workbook) {
         // R3 (ADR-0024 §7.1): no strip, flag or calcChain step at write; the
         // save's `finish_calc` decides once (J1; the J0 shadow kept stale caches)
         shadow.set_calc_policy(CalcPolicy::Deferred);
@@ -34,7 +40,6 @@ impl Journal {
         shadow.validate_strips = true;
         // cell writes leave `dimension` to the save (ADR-0024 C5)
         shadow.freeze_dimension = true;
-        Ok(shadow)
     }
 
     /// A logged op in today's indices. An id that is not on its axis was

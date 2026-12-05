@@ -86,7 +86,7 @@ fn derived_at(j: &mut Journal, sheet: usize, at: CellIndex) -> String {
 
 /// Compares the two Journals' reads and derived state; `Err` names the first
 /// difference.
-fn compare(live: &mut Journal, j2: &mut Journal, when: &str) -> Result<(), String> {
+pub(super) fn compare(live: &mut Journal, j2: &mut Journal, when: &str) -> Result<(), String> {
     let mut dims = [(0, 0); SHEETS];
     for (s, d) in dims.iter_mut().enumerate() {
         let (a, b) = (extent(live, s), extent(j2, s));
@@ -129,7 +129,7 @@ fn compare(live: &mut Journal, j2: &mut Journal, when: &str) -> Result<(), Strin
 
 /// Every part the shadow has parsed whose tree holds a dirty node (the save
 /// must clear them all, C6: worksheets, shared strings, styles, workbook).
-fn dirty_parts(j: &mut Journal) -> Vec<String> {
+pub(super) fn dirty_parts(j: &mut Journal) -> Vec<String> {
     let pkg = &j.shadow().pkg;
     let mut names: Vec<String> = pkg.part_names().map(str::to_owned).collect();
     names.sort();
@@ -217,7 +217,7 @@ fn resolve(live: &Journal, step: &Step) -> Option<Step> {
 
 /// Oracle 13 over a saved `live` and the L2 `steps`. `skip_on_j2` is the
 /// harness's own mutant: it drops that L2 step on J2 only.
-fn bisimulate(
+pub(super) fn bisimulate(
     live: &mut Journal,
     steps: &[Step],
     skip_on_j2: Option<usize>,
@@ -294,6 +294,24 @@ proptest! {
     }
 }
 
+proptest! {
+    #![proptest_config(ProptestConfig::with_cases(cases()))]
+
+    /// Oracle 13 over oracle 1's generator, the shadow rebased (C6a) after each save.
+    #[test]
+    fn bisimulation_after_a_rebased_save((l1, l2) in paired_case_s(false)) {
+        let _g = super::rebase::policy(crate::journal::SavePolicy::Rebase);
+        if let Err(e) = run_case(&l1, &l2, None, None) { panic!("{e}"); }
+    }
+
+    /// The same over the structural generator.
+    #[test]
+    fn bisimulation_after_a_rebased_save_with_structural_ops((l1, l2) in paired_case_s(true)) {
+        let _g = super::rebase::policy(crate::journal::SavePolicy::Rebase);
+        if let Err(e) = run_case(&l1, &l2, None, None) { panic!("{e}"); }
+    }
+}
+
 // ---- fixed cases ----
 
 fn run_ops(j: &mut Journal, ops: &[OpInput]) {
@@ -302,7 +320,7 @@ fn run_ops(j: &mut Journal, ops: &[OpInput]) {
     }
 }
 
-fn steps(ops: &[OpInput]) -> Vec<Step> {
+pub(super) fn steps(ops: &[OpInput]) -> Vec<Step> {
     ops.iter().cloned().map(Step::Op).collect()
 }
 
@@ -339,7 +357,7 @@ fn a_refusal_is_the_same_refusal_after_a_save() {
 
 /// A live-side save mutant the bisimulation must see, on a first session that
 /// touches both sheets, a string, a style and a delete.
-fn saved_with(m: SaveMutant, l2: &[OpInput]) -> Result<(Vec<u8>, Vec<u8>), String> {
+pub(super) fn saved_with(m: SaveMutant, l2: &[OpInput]) -> Result<(Vec<u8>, Vec<u8>), String> {
     use crate::journal::op::{DeleteMode, SheetCall};
     let mut live = Journal::open(oracle_workbook("A1:C5")).unwrap();
     live.mutant = Some(m);

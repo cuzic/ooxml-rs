@@ -442,12 +442,26 @@ fn fault_ops() -> Vec<OpInput> {
 #[test]
 #[cfg(feature = "fault-injection")]
 fn a_failed_or_panicking_save_changes_nothing_and_a_retry_gives_the_same_bytes() {
+    fault_rows(crate::journal::SavePolicy::Reopen);
+}
+
+/// The same rows under C6a's `Rebase`: the rebuilt shadow is built before the
+/// swap, so a fault at `Reopen` or `Swap` leaves the old shadow and the Base.
+#[test]
+#[cfg(feature = "fault-injection")]
+fn a_failed_or_panicking_save_changes_nothing_under_rebase_too() {
+    fault_rows(crate::journal::SavePolicy::Rebase);
+}
+
+#[cfg(feature = "fault-injection")]
+fn fault_rows(policy: crate::journal::SavePolicy) {
     let base = oracle();
     let ops = fault_ops();
     let reference = saved(&base, &ops, None);
     for step in STEPS {
         for panic in [false, true] {
             let mut j = open(&base, None);
+            j.set_save_policy(policy);
             run_ops(&mut j, &ops);
             let log_before = j.log().len();
             j.save_fault = Some((step, panic));
