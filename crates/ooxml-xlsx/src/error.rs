@@ -350,8 +350,8 @@ pub enum Error {
 
     /// The Journal's shadow was poisoned or a restore failed inside the call
     /// with sequence number `seq`. The call was undone by replay, so the
-    /// Journal is as it was and stays usable (a failed replay is
-    /// [`Error::JournalBroken`]).
+    /// Journal is as it was and stays usable. If the replay failed too, the
+    /// call reports [`Error::JournalBroken`] instead.
     #[error("journal call {seq} failed and was undone: {source}")]
     JournalInternal {
         /// The `seq` the call would have taken.

@@ -51,7 +51,7 @@ fn open_read_write_save_reopen_uses_every_public_method() {
     std::fs::write(&src, base()).unwrap();
 
     let mut j = Journal::open(&src).unwrap();
-    assert_eq!(j.sheet_names(), ["Sheet1"]);
+    assert_eq!(j.sheet_names().unwrap(), ["Sheet1"]);
     assert!(!j.date1904().unwrap());
     assert!(j.edit_refusal().is_none());
     assert!(j.defined_names().unwrap().is_empty());
@@ -71,13 +71,13 @@ fn open_read_write_save_reopen_uses_every_public_method() {
     j.add_sheet("Two", 1).unwrap();
     j.rename_sheet("Two", "Three").unwrap();
     j.move_sheet(1, 0).unwrap();
-    assert_eq!(j.sheet_names(), ["Three", "Sheet1"]);
+    assert_eq!(j.sheet_names().unwrap(), ["Three", "Sheet1"]);
     j.insert_rows(sheet1(), 0, 1).unwrap();
     j.insert_cols(sheet1(), 0, 1).unwrap();
     j.delete_cols(sheet1(), 0, 1).unwrap();
     j.delete_rows(sheet1(), 0, 1).unwrap();
     j.delete_sheet("Three").unwrap();
-    assert_eq!(j.sheet_names(), ["Sheet1"]);
+    assert_eq!(j.sheet_names().unwrap(), ["Sheet1"]);
 
     let out = dir.join("out.xlsx");
     j.save(&out).unwrap();
@@ -93,7 +93,7 @@ fn open_read_write_save_reopen_uses_every_public_method() {
 #[test]
 fn new_journal_starts_from_the_template() {
     let mut j = Journal::new().unwrap();
-    assert_eq!(j.sheet_names(), ["Sheet1"]);
+    assert_eq!(j.sheet_names().unwrap(), ["Sheet1"]);
     assert_eq!(j.current_seq(), 0);
     j.write_cells(sheet1(), &[(at(0, 0), CellWrite::String("hi"))]).unwrap();
     let bytes = j.to_bytes().unwrap();
@@ -194,7 +194,7 @@ fn transaction_round_trip_restores_the_entry_state() {
         assert!(j.current_seq() > e);
         j.truncate(e).unwrap();
         assert_eq!(j.current_seq(), e);
-        assert_eq!(j.sheet_names(), ["Sheet1"]);
+        assert_eq!(j.sheet_names().unwrap(), ["Sheet1"]);
         assert_eq!(j.to_bytes().unwrap(), reference.to_bytes().unwrap(), "prefix {prefix}");
     }
 }
@@ -242,7 +242,7 @@ fn matches_the_sequential_workbook() {
     wb.move_sheet(1, 0).unwrap();
     j.move_sheet(1, 0).unwrap();
 
-    assert_eq!(j.sheet_names(), wb.sheet_names().collect::<Vec<_>>());
+    assert_eq!(j.sheet_names().unwrap(), wb.sheet_names().collect::<Vec<_>>());
     for name in ["Sheet1", "Renamed"] {
         let s = SheetRef::Name(name);
         assert_eq!(read_j(&mut j, s), read(&mut wb, s), "{name}");
@@ -272,4 +272,47 @@ fn matches_the_sequential_workbook() {
 fn journal_is_send() {
     fn is_send<T: Send>(_: &T) {}
     is_send(&Journal::new().unwrap());
+}
+
+/// Round 1 M1: `save(path)` writes the commit's bytes (`to_bytes()`), not a
+/// re-zipped copy: an unedited save of a third-party file is the file itself.
+#[test]
+fn save_writes_the_bytes_of_to_bytes_for_reference_fixtures() {
+    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../reference/fixtures/xlsx");
+    let dir = std::env::temp_dir().join(format!("ooxml-u8a-save-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let mut files = Vec::new();
+    for sub in ["poi", "calamine", "poi-phase2"] {
+        if let Ok(rd) = std::fs::read_dir(root.join(sub)) {
+            files.extend(rd.flatten().map(|e| e.path()).filter(|p| p.extension().is_some_and(|x| x == "xlsx")));
+        }
+    }
+    files.sort();
+    let (mut unedited, mut edited, mut rewritten_before) = (0, 0, 0);
+    for f in files {
+        let input = std::fs::read(&f).unwrap();
+        let Ok(mut j) = Journal::from_bytes(input.clone()) else { continue };
+        let out = dir.join("unedited.xlsx");
+        j.save(&out).unwrap();
+        let saved = std::fs::read(&out).unwrap();
+        assert_eq!(saved, j.to_bytes().unwrap(), "{}", f.display());
+        assert_eq!(saved, input, "{}: an unedited save is the input", f.display());
+        unedited += 1;
+        // the bytes the old re-serializing writer produced differ for some files
+        if ooxml_core::Package::from_bytes(input.clone()).unwrap().to_bytes().unwrap() != input {
+            rewritten_before += 1;
+        }
+
+        let mut j = Journal::from_bytes(input).unwrap();
+        if j.write_cells(SheetRef::Index(0), &[(at(0, 0), CellWrite::Number(7.0))]).is_err() {
+            continue;
+        }
+        let out = dir.join("edited.xlsx");
+        j.save(&out).unwrap();
+        assert_eq!(std::fs::read(&out).unwrap(), j.to_bytes().unwrap(), "{}", f.display());
+        edited += 1;
+    }
+    std::fs::remove_dir_all(&dir).unwrap();
+    assert!(unedited >= 5 && edited >= 5, "{unedited} {edited}");
+    assert!(rewritten_before >= 1, "the corpus has a file the old writer rewrote");
 }

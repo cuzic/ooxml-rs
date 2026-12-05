@@ -201,6 +201,13 @@ static TABLE: &[((&str, &str), Category)] = &[
     (("xlsx", "InvalidHeaderFooter"), Category::InvalidInput),
     (("xlsx", "InvalidSetting"), Category::InvalidInput),
     (("xlsx", "Random"), Category::Refused),
+    // Journal (U8a). No `InternalError` class exists, so a bug-caused failure
+    // is `Poisoned` (the nearest: "a bug poisoned the handle"); see PR #518.
+    (("xlsx", "JournalUnsupported"), Category::Refused),
+    (("xlsx", "JournalInternal"), Category::Poisoned),
+    (("xlsx", "StaleHandle"), Category::Refused),
+    (("xlsx", "JournalBroken"), Category::Poisoned),
+    (("xlsx", "TruncateRefused"), Category::Refused),
     // --- docx ---
     (("docx", "SdtIdRandomness"), Category::Refused),
     (("docx", "UnsupportedControl"), Category::Refused),

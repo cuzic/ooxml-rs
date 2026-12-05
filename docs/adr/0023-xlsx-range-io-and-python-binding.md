@@ -1635,7 +1635,7 @@ Error mapping (one function, `journal::public::lift`; the new kinds are in the U
 | --- | --- | --- |
 | `Op(e)` | `e` | its own |
 | `Unsupported { op, reason }` | `JournalUnsupported { op, reason }` | `JournalUnsupported` |
-| `Internal { seq, source }` | `JournalInternal { seq, source: Box<Error> }` (the call was undone by replay; the Journal is usable) | `JournalInternal` |
+| `Internal { seq, source }` | `JournalInternal { seq, source: Box<Error> }` (the call was undone by replay; the Journal is usable; a replay that failed too is reported as `JournalBroken`, round 1 m1) | `JournalInternal` |
 | `StaleHandle` | `StaleHandle` | `StaleHandle` |
 | `Broken { at }` | `JournalBroken { at }` | `JournalBroken` |
 | `TruncateBeforeCommit` / `TruncateInsideCall` / `TruncatePastEnd` | `TruncateRefused { seq, reason: TruncateRefusal }` (`#[non_exhaustive]`: `BeforeCommit { committed }`, `InsideCall { call_end }`, `PastEnd { last }`) | `TruncateRefused` |

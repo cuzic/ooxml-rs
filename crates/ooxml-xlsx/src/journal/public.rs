@@ -8,8 +8,6 @@
 use std::path::Path;
 use std::sync::Arc;
 
-use ooxml_core::Package;
-
 use super::ids::{Axis, StepKind};
 use super::op::{Api, DeleteMode, OpInput, OpKind, SheetCall};
 use super::range_writes::write_value;
@@ -29,8 +27,9 @@ use crate::{
 /// Every method returns an owned value. A method that returns `Err` has
 /// changed nothing: [`Journal::to_bytes`] and [`Journal::current_seq`] are
 /// what they were before the call, except for [`Error::JournalInternal`]
-/// (the call was undone by replay, so the Journal is as it was) and
-/// [`Error::JournalBroken`] (see its doc).
+/// (the call was undone by replay, so the Journal is as it was),
+/// [`Error::JournalBroken`] (see its doc) and a failure of
+/// [`Journal::save`] to write the file (the commit has happened).
 ///
 /// `Journal` is `Send`, not `Sync`.
 pub struct Journal {
@@ -103,16 +102,17 @@ impl Journal {
     /// this call can no longer be truncated ([`TruncateRefusal::BeforeCommit`]).
     /// With no op since the last commit it is the Base bytes.
     pub fn to_bytes(&mut self) -> Result<Vec<u8>> {
-        self.inner.save().map_err(lift)
+        self.run(Inner::save)
     }
 
-    /// Commits as [`Journal::to_bytes`] and writes the result to `path`
-    /// atomically (a temporary file next to it, synced, then renamed; the
-    /// same writer as `Workbook::save`). A failure to write leaves no partial
-    /// file; the commit itself has happened.
+    /// Commits as [`Journal::to_bytes`] and writes exactly those bytes to
+    /// `path` atomically (a temporary file next to it, synced, then renamed;
+    /// the writer `Package::save` uses). The bytes are not parsed or zipped
+    /// again, so the file is `to_bytes()`'s output. A failure to write leaves
+    /// no partial file; the commit itself has happened.
     pub fn save(&mut self, path: impl AsRef<Path>) -> Result<()> {
         let bytes = self.to_bytes()?;
-        Package::from_bytes(bytes)?.save(path)?;
+        ooxml_core::write_atomic(path, &bytes)?;
         Ok(())
     }
 
@@ -138,14 +138,13 @@ impl Journal {
     /// Journal; [`Error::JournalInternal`] if the replay failed (the Journal
     /// is then broken at the commit mark).
     pub fn truncate(&mut self, seq: u64) -> Result<()> {
-        self.inner.truncate(seq).map_err(lift)
+        self.run(|j| j.truncate(seq))
     }
 
     /// Marks the ops taken from now on as coming from the Python binding.
     ///
-    /// The two range writes ([`Journal::write_changed_cells`],
-    /// [`Journal::clear_range`]) still mark theirs native: their internal
-    /// call fixes the origin.
+    /// This includes the two range writes ([`Journal::write_changed_cells`],
+    /// [`Journal::clear_range`]).
     #[doc(hidden)]
     pub fn set_api_python(&mut self) {
         self.api = Api::Python;
@@ -153,11 +152,12 @@ impl Journal {
 
     // ---- reads ----
 
-    /// The sheet names in workbook order (every kind of sheet), as of the
-    /// last settled call. After a call that panicked, the next call undoes it
-    /// first; this method does not.
-    pub fn sheet_names(&self) -> Vec<String> {
-        self.inner.shadow().sheet_names().map(str::to_owned).collect()
+    /// The sheet names in workbook order (every kind of sheet). A call that
+    /// panicked is undone first, so the names are those of the logged ops;
+    /// `Err` only for a broken Journal ([`Error::JournalBroken`]).
+    pub fn sheet_names(&mut self) -> Result<Vec<String>> {
+        self.enter()?;
+        Ok(self.inner.shadow().sheet_names().map(str::to_owned).collect())
     }
 
     /// Whether the workbook uses the 1904 date system.
@@ -169,7 +169,7 @@ impl Journal {
     /// As [`Workbook::used_range`].
     pub fn used_range(&mut self, sheet: SheetRef<'_>, mode: UsedRange) -> Result<Option<CellRange>> {
         let sheet = self.resolve(sheet)?;
-        self.inner.used_range(sheet, mode).map_err(lift)
+        self.run(|j| j.used_range(sheet, mode))
     }
 
     /// As [`Workbook::first_free_row`].
@@ -177,13 +177,13 @@ impl Journal {
         &mut self, sheet: SheetRef<'_>, column: Option<u32>, mode: UsedRange,
     ) -> Result<Option<u32>> {
         let sheet = self.resolve(sheet)?;
-        self.inner.first_free_row(sheet, column, mode).map_err(lift)
+        self.run(|j| j.first_free_row(sheet, column, mode))
     }
 
     /// As [`Workbook::read_range`], on the state the logged ops give.
     pub fn read_range(&mut self, sheet: SheetRef<'_>, range: CellRange, options: &ReadOptions) -> Result<RangeRead> {
         let sheet = self.resolve(sheet)?;
-        self.inner.read_range(sheet, range, options).map_err(lift)
+        self.run(|j| j.read_range(sheet, range, options))
     }
 
     /// As [`Workbook::defined_names`].
@@ -198,11 +198,11 @@ impl Journal {
         self.inner.shadow.resolve_defined_name(name, scope)
     }
 
-    /// As [`Workbook::edit_refusal`]; a broken Journal reports
-    /// [`Error::JournalBroken`].
-    pub fn edit_refusal(&self) -> Option<Error> {
-        if self.inner.broken {
-            return Some(Error::JournalBroken { at: self.inner.commit_mark });
+    /// As [`Workbook::edit_refusal`], after a call that panicked is undone;
+    /// a broken Journal reports [`Error::JournalBroken`].
+    pub fn edit_refusal(&mut self) -> Option<Error> {
+        if let Err(e) = self.enter() {
+            return Some(e);
         }
         self.inner.shadow().edit_refusal()
     }
@@ -224,13 +224,15 @@ impl Journal {
     /// As [`Workbook::write_changed_cells`]: returns how many cells it wrote.
     pub fn write_changed_cells(&mut self, sheet: SheetRef<'_>, writes: &[(CellIndex, CellWrite<'_>)]) -> Result<usize> {
         let sheet = self.resolve(sheet)?;
-        self.inner.write_changed_cells(sheet, writes).map_err(lift)
+        let api = self.api;
+        self.run(|j| j.write_changed_cells(api, sheet, writes))
     }
 
     /// As [`Workbook::clear_range`]: returns how many cells it cleared.
     pub fn clear_range(&mut self, sheet: SheetRef<'_>, range: CellRange) -> Result<usize> {
         let sheet = self.resolve(sheet)?;
-        self.inner.clear_range(sheet, range).map_err(lift)
+        let api = self.api;
+        self.run(|j| j.clear_range(api, sheet, range))
     }
 
     /// As `Workbook::add_sheet`. The rewrite report of the sequential call
@@ -282,7 +284,8 @@ impl Journal {
     }
 
     fn append(&mut self, sheet: usize, kind: OpKind) -> Result<()> {
-        self.inner.append(self.api, OpInput { sheet, kind }).map(drop).map_err(lift)
+        let api = self.api;
+        self.run(|j| j.append(api, OpInput { sheet, kind }).map(drop))
     }
 
     /// A broken Journal refuses; a stale shadow is settled first.
@@ -290,7 +293,17 @@ impl Journal {
         if self.inner.broken {
             return Err(Error::JournalBroken { at: self.inner.commit_mark });
         }
-        self.inner.settle().map_err(lift)
+        self.run(Inner::settle)
+    }
+
+    /// Runs an internal call and lifts its error. A replay that failed leaves
+    /// the Journal broken: that is [`Error::JournalBroken`], not the
+    /// `JournalInternal` of a call that was undone.
+    fn run<T>(&mut self, f: impl FnOnce(&mut Inner) -> std::result::Result<T, JournalError>) -> Result<T> {
+        f(&mut self.inner).map_err(|e| match e {
+            JournalError::Internal { .. } if self.inner.broken => Error::JournalBroken { at: self.inner.commit_mark },
+            e => lift(e),
+        })
     }
 
     /// A sheet reference as an index of the settled shadow.
@@ -353,5 +366,127 @@ mod tests {
             })
             .collect();
         assert_eq!(apis, [Api::Native, Api::Python]);
+    }
+
+    /// Round 1 M3: the two range writes record the Journal's api.
+    #[test]
+    fn api_python_marks_range_writes() {
+        use crate::journal::op::Origin;
+        let mut j = Journal::new().unwrap();
+        j.set_api_python();
+        let at = |row, col| CellIndex { row, col };
+        j.write_changed_cells(SheetRef::Index(0), &[(at(0, 0), CellWrite::Number(1.0))]).unwrap();
+        let r = CellRange { first: at(0, 0), last: at(1, 1) };
+        assert_eq!(j.clear_range(SheetRef::Index(0), r).unwrap(), 1);
+        let apis: Vec<Api> = j
+            .inner
+            .log()
+            .iter()
+            .map(|o| {
+                let Origin::Session { api, .. } = o.origin;
+                api
+            })
+            .collect();
+        assert_eq!(apis, [Api::Python, Api::Python]);
+    }
+
+    #[cfg(feature = "fault-injection")]
+    fn panicked() -> Journal {
+        use crate::workbook::ApplyStep;
+        use std::panic::{AssertUnwindSafe, catch_unwind};
+        let mut j = Journal::new().unwrap();
+        j.add_sheet("Extra", 1).unwrap();
+        j.inner.shadow_mut().inject_apply_panic(ApplyStep::Target);
+        let at = CellIndex { row: 0, col: 0 };
+        let r = catch_unwind(AssertUnwindSafe(|| j.write_cells(SheetRef::Index(0), &[(at, CellWrite::Number(1.0))])));
+        assert!(r.is_err(), "the injected panic got out");
+        assert!(j.inner.stale.is_some(), "the panicked call left its mark");
+        j
+    }
+
+    /// Round 1 M4: `sheet_names` settles first and reports the state after
+    /// the panicked call is undone.
+    #[test]
+    #[cfg(feature = "fault-injection")]
+    fn sheet_names_settles_a_panicked_call() {
+        let mut j = panicked();
+        assert_eq!(j.sheet_names().unwrap(), ["Sheet1", "Extra"]);
+        assert!(j.inner.stale.is_none(), "settled");
+        assert_eq!(j.current_seq(), 1, "the panicked write took no seq");
+    }
+
+    /// Round 1 M4: `edit_refusal` does not report the poisoned shadow of a
+    /// call the next call would undo.
+    #[test]
+    #[cfg(feature = "fault-injection")]
+    fn edit_refusal_settles_a_panicked_call() {
+        let mut j = panicked();
+        assert!(j.inner.shadow().edit_refusal().is_some(), "the shadow is poisoned before the settle");
+        assert!(j.edit_refusal().is_none());
+        assert!(j.inner.stale.is_none());
+    }
+
+    /// A Journal whose replay failed (m1): the failing call reports it as
+    /// broken.
+    #[cfg(feature = "fault-injection")]
+    fn broken() -> (Journal, Error) {
+        use crate::workbook::ApplyStep;
+        let mut j = Journal::new().unwrap();
+        let at = |row, col| CellIndex { row, col };
+        j.write_cells(SheetRef::Index(0), &[(at(0, 0), CellWrite::Number(1.0))]).unwrap();
+        j.write_cells(SheetRef::Index(0), &[(at(1, 0), CellWrite::Number(2.0))]).unwrap();
+        j.inner.replay_fault = Some((ApplyStep::Target, false));
+        j.inner.shadow_mut().inject_apply_failure(ApplyStep::Target);
+        let e = j.write_cells(SheetRef::Index(0), &[(at(2, 0), CellWrite::Number(3.0))]).unwrap_err();
+        (j, e)
+    }
+
+    /// Round 1 m1: a failed replay is `JournalBroken`, not `JournalInternal`.
+    #[test]
+    #[cfg(feature = "fault-injection")]
+    fn a_failed_replay_is_reported_as_broken() {
+        let (j, e) = broken();
+        assert!(matches!(e, Error::JournalBroken { at: 0 }), "{e:?}");
+        assert!(j.inner.broken);
+    }
+
+    /// Round 1 m3: every public method of a broken Journal refuses with
+    /// `JournalBroken`; only `truncate` to the commit mark gets through.
+    #[test]
+    #[cfg(feature = "fault-injection")]
+    fn a_broken_journal_refuses_every_method() {
+        let (mut j, _) = broken();
+        let at = |row, col| CellIndex { row, col };
+        let r = CellRange { first: at(0, 0), last: at(1, 1) };
+        let s = SheetRef::Index(0);
+        let w = [(at(5, 5), CellWrite::Number(1.0))];
+        let ro = ReadOptions::default();
+        let is_broken = |e: &Error| matches!(e, Error::JournalBroken { .. });
+        assert!(is_broken(&j.sheet_names().unwrap_err()));
+        assert!(is_broken(&j.date1904().unwrap_err()));
+        assert!(is_broken(&j.used_range(s, UsedRange::Values).unwrap_err()));
+        assert!(is_broken(&j.first_free_row(s, None, UsedRange::Values).unwrap_err()));
+        assert!(is_broken(&j.read_range(s, r, &ro).unwrap_err()));
+        assert!(is_broken(&j.defined_names().unwrap_err()));
+        assert!(is_broken(&j.resolve_defined_name("n", None).unwrap_err()));
+        assert!(j.edit_refusal().is_some_and(|e| is_broken(&e)));
+        assert!(is_broken(&j.write_cells(s, &w).unwrap_err()));
+        assert!(is_broken(&j.write_changed_cells(s, &w).unwrap_err()));
+        assert!(is_broken(&j.clear_range(s, r).unwrap_err()));
+        assert!(is_broken(&j.add_sheet("B", 0).unwrap_err()));
+        assert!(is_broken(&j.rename_sheet("Sheet1", "C").unwrap_err()));
+        assert!(is_broken(&j.delete_sheet("Sheet1").unwrap_err()));
+        assert!(is_broken(&j.move_sheet(0, 0).unwrap_err()));
+        assert!(is_broken(&j.insert_rows(s, 0, 1).unwrap_err()));
+        assert!(is_broken(&j.delete_rows(s, 0, 1).unwrap_err()));
+        assert!(is_broken(&j.insert_cols(s, 0, 1).unwrap_err()));
+        assert!(is_broken(&j.delete_cols(s, 0, 1).unwrap_err()));
+        assert!(is_broken(&j.to_bytes().unwrap_err()));
+        let path = std::env::temp_dir().join(format!("ooxml-u8a-broken-{}.xlsx", std::process::id()));
+        assert!(is_broken(&j.save(&path).unwrap_err()));
+        assert!(!path.exists(), "a refused save writes nothing");
+        j.truncate(0).unwrap();
+        assert_eq!(j.sheet_names().unwrap(), ["Sheet1"]);
+        assert_eq!(j.current_seq(), 0);
     }
 }
