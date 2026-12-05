@@ -1249,25 +1249,35 @@ impl Worksheet<'_> {
             // §4.4 rule): a number by its parsed value (Excel writes 17
             // digits and `2E-3`), a string by the plain text the cell reads
             // as (rich runs, phonetics and duplicate sst items do not matter).
+            //
+            // The stored value is the SpreadsheetML `<v>` (what `read_range`
+            // reads), not `State::Value::v`, which takes the first child
+            // named `v` in any namespace (R1 keeps that).
+            let read_v = match node.as_ref() {
+                Some(n) => sml::CellView(ooxml_core::Lens::root(n)?).cell_value().map(|v| v.raw().text().into_owned()),
+                None => None,
+            };
+            let read_v = read_v.as_deref().unwrap_or("");
             match (op, write, &state.content) {
-                // `t` resolves as `read_range` resolves it (untrimmed `known`
-                // match), so a spelling Excel never writes (`t=" n"`, a padded
-                // bool) still compares by the value it reads as.
-                (CellOp::Number(v), _, State::Value { v: stored, .. })
+                // `t` resolves as `read_range` resolves it (`EnumType::parse`
+                // trims XML whitespace), so a spelling Excel never writes
+                // (`t=" n"`, a padded bool) still compares by the value it
+                // reads as.
+                (CellOp::Number(v), _, State::Value { .. })
                     if node.as_ref().is_some_and(|n| cell_type_is(n, sml::CellValues::Number)) =>
                 {
-                    let (stored, want) = (ooxml_core::value::parse_f64(stored), ooxml_core::value::parse_f64(v));
+                    let (stored, want) = (ooxml_core::value::parse_f64(read_v), ooxml_core::value::parse_f64(v));
                     return Ok(style.is_none() && stored.is_some() && stored == want);
                 }
-                (CellOp::Bool(b), _, State::Value { v: stored, .. })
+                (CellOp::Bool(b), _, State::Value { .. })
                     if node.as_ref().is_some_and(|n| cell_type_is(n, sml::CellValues::Boolean)) =>
                 {
-                    return Ok(style.is_none() && ooxml_core::value::parse_bool(stored) == Some(*b));
+                    return Ok(style.is_none() && ooxml_core::value::parse_bool(read_v) == Some(*b));
                 }
-                (CellOp::Error(e), _, State::Value { v: stored, .. })
+                (CellOp::Error(e), _, State::Value { .. })
                     if node.as_ref().is_some_and(|n| cell_type_is(n, sml::CellValues::Error)) =>
                 {
-                    return Ok(style.is_none() && stored == e);
+                    return Ok(style.is_none() && read_v == *e);
                 }
                 (CellOp::Shared(_) | CellOp::Text(_), CellWrite::String(s), State::Str { .. }) => {
                     // the text `read_range` returns (same functions, same input)
@@ -1304,7 +1314,7 @@ impl Worksheet<'_> {
         {
             return Ok(false);
         }
-        // `read_range`'s own type resolution (`t` is not trimmed there)
+        // `read_range`'s own type resolution (`EnumType::parse`, which trims XML whitespace)
         let t = sml::CellView(ooxml_core::Lens::root(node)?).data_type();
         let known = |v: sml::CellValues| t == ooxml_core::EnumValue::Known(v);
         if let (CellOp::Text(_) | CellOp::Shared(_), CellWrite::String(s)) = (op, write) {
