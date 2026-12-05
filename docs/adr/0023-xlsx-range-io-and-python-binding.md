@@ -1606,6 +1606,48 @@ twins of the U4b-1 methods. Decisions (#179 items 3 and 5):
 - m8: PyO3 0.30.1 under abi3 builds `datetime` through Python-level calls; U8 uses
   `PyDateTime::new` and friends directly.
 
+### U8a — public Journal API (#517)
+
+`ooxml_xlsx::Journal` is the public window onto the ADR-0024 Journal, a thin wrapper
+(`journal/public.rs`) that only calls the `pub(crate)` methods. **Deviation from the task text:**
+it is a new struct that holds the internal journal, not the internal `Journal` made `pub`:
+the internal type already has `open(base)`, `save() -> Vec<u8>`, `truncate`, `used_range`, ...
+under the names §11.1 gives the public ones, and an inherent method name can be defined once.
+The wrapper also carries the `Api` mark (`set_api_python`) without a new field in the journal.
+
+Public API (all return `ooxml_xlsx::Result`, owned values; `Send`, checked at compile time):
+
+- Constructors and commit: `open(path)`, `from_bytes(impl Into<Arc<[u8]>>)`, `new()`,
+  `to_bytes(&mut self)` (the commit), `save(&mut self, path)` (commit, then
+  `Package::save`'s temporary file + rename).
+- Transactions: `current_seq(&self) -> u64`, `truncate(&mut self, seq)`.
+- Reads: `sheet_names`, `date1904`, `used_range`, `first_free_row`, `read_range`,
+  `defined_names`, `resolve_defined_name`, `edit_refusal`.
+- Writes: `write_cells` (one op, `groups: false`), `write_changed_cells`, `clear_range`,
+  `add_sheet`, `rename_sheet`, `delete_sheet` (lenient), `move_sheet`, `insert_rows`,
+  `delete_rows`, `insert_cols`, `delete_cols`.
+- `#[doc(hidden)] set_api_python`: later ops are logged `Api::Python` (the two range writes
+  still log `Native`: their internal call fixes it).
+
+Error mapping (one function, `journal::public::lift`; the new kinds are in the U1 samples):
+
+| `JournalError` | `Error` | `kind()` |
+| --- | --- | --- |
+| `Op(e)` | `e` | its own |
+| `Unsupported { op, reason }` | `JournalUnsupported { op, reason }` | `JournalUnsupported` |
+| `Internal { seq, source }` | `JournalInternal { seq, source: Box<Error> }` (the call was undone by replay; the Journal is usable) | `JournalInternal` |
+| `StaleHandle` | `StaleHandle` | `StaleHandle` |
+| `Broken { at }` | `JournalBroken { at }` | `JournalBroken` |
+| `TruncateBeforeCommit` / `TruncateInsideCall` / `TruncatePastEnd` | `TruncateRefused { seq, reason: TruncateRefusal }` (`#[non_exhaustive]`: `BeforeCommit { committed }`, `InsideCall { call_end }`, `PastEnd { last }`) | `TruncateRefused` |
+
+`current_seq()` is the `seq` of the last op taken, or the commit mark when none is live since
+(0 for a fresh Journal): the largest value `truncate` accepts, and the next op's `seq` is greater.
+So `let e = j.current_seq()` at a transaction's entry and `j.truncate(e)` on failure restore the
+entry state, unless `to_bytes` committed in between (then `TruncateRefused`, nothing changed). A
+sheet call the sequential API takes as a no-op is not logged and leaves it unchanged.
+
+`sheet_names(&self)` does not settle a shadow left stale by a panicked call; the next `&mut` call does.
+
 ### U9 — Python docx/pptx API (#174)
 
 Final §12 signatures:

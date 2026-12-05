@@ -1,5 +1,26 @@
 //! The crate's error type.
 
+/// Why [`Error::TruncateRefused`] refused a `truncate` (ADR-0023 U8a).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[non_exhaustive]
+pub enum TruncateRefusal {
+    /// `seq` is below the commit mark: committed ops are in the Base.
+    BeforeCommit {
+        /// The last committed `seq`.
+        committed: u64,
+    },
+    /// `seq` is inside a call of several ops; the call ends at `call_end`.
+    InsideCall {
+        /// Where that call ends.
+        call_end: u64,
+    },
+    /// `seq` is past the last op.
+    PastEnd {
+        /// The last `seq` there is.
+        last: u64,
+    },
+}
+
 /// Errors from `ooxml-xlsx`.
 ///
 /// Most variants are Phase0 *refusals* (ADR-0001 "fail honestly rather than
@@ -315,6 +336,50 @@ pub enum Error {
         text: String,
         /// Why.
         reason: String,
+    },
+
+    /// The Journal does not take this call (ADR-0023 U8a, from
+    /// `JournalError::Unsupported`): nothing was touched, nothing was logged.
+    #[error("the journal does not take {op}: {reason}")]
+    JournalUnsupported {
+        /// The call.
+        op: &'static str,
+        /// Why it is not taken.
+        reason: &'static str,
+    },
+
+    /// The Journal's shadow was poisoned or a restore failed inside the call
+    /// with sequence number `seq`. The call was undone by replay, so the
+    /// Journal is as it was and stays usable (a failed replay is
+    /// [`Error::JournalBroken`]).
+    #[error("journal call {seq} failed and was undone: {source}")]
+    JournalInternal {
+        /// The `seq` the call would have taken.
+        seq: u64,
+        /// What failed.
+        source: Box<Error>,
+    },
+
+    /// An op named a row, column or sheet that an earlier structural op or
+    /// sheet delete removed (ADR-0024 §5.5). Nothing changed.
+    #[error("stale handle: the row, column or sheet no longer exists")]
+    StaleHandle,
+
+    /// A replay failed and the Journal is broken: every call but
+    /// `truncate(seq)` with `seq <= at` is refused.
+    #[error("journal is broken at seq {at}; only truncate(seq <= {at}) is accepted")]
+    JournalBroken {
+        /// The commit mark the Journal can still be cut back to.
+        at: u64,
+    },
+
+    /// `truncate(seq)` was refused (nothing changed).
+    #[error("truncate({seq}) refused: {reason:?}")]
+    TruncateRefused {
+        /// The `seq` asked for.
+        seq: u64,
+        /// Why.
+        reason: TruncateRefusal,
     },
 
     /// No sheet with that name or index.
@@ -821,6 +886,11 @@ impl Error {
             Error::IterativeCalculation => "IterativeCalculation",
             Error::SharedFormulaMaster { .. } => "SharedFormulaMaster",
             Error::InvalidFormula { .. } => "InvalidFormula",
+            Error::JournalUnsupported { .. } => "JournalUnsupported",
+            Error::JournalInternal { .. } => "JournalInternal",
+            Error::StaleHandle => "StaleHandle",
+            Error::JournalBroken { .. } => "JournalBroken",
+            Error::TruncateRefused { .. } => "TruncateRefused",
             Error::NoSuchSheet(..) => "NoSuchSheet",
             Error::NotAWorksheet(..) => "NotAWorksheet",
             Error::NoSuchName(..) => "NoSuchName",
@@ -943,6 +1013,11 @@ impl Error {
             Error::IterativeCalculation => None,
             Error::SharedFormulaMaster { cell, .. } => Some(cell.as_str()),
             Error::InvalidFormula { .. } => None,
+            Error::JournalUnsupported { .. } => None,
+            Error::JournalInternal { source, .. } => source.cell(),
+            Error::StaleHandle => None,
+            Error::JournalBroken { .. } => None,
+            Error::TruncateRefused { .. } => None,
             Error::NoSuchSheet(..) => None,
             Error::NotAWorksheet(..) => None,
             Error::NoSuchName(..) => None,
@@ -1141,6 +1216,15 @@ pub fn __error_samples() -> Vec<(Error, Option<&'static str>)> {
         (Error::InvalidHeaderFooter(String::from("x")), None),
         (Error::InvalidSetting { what: String::from("x"), reason: String::from("x") }, None),
         (Error::Random(String::from("x")), None),
+        (Error::JournalUnsupported { op: "x", reason: "x" }, None),
+        (Error::JournalInternal { seq: 1, source: Box::new(Error::NoStylesPart) }, None),
+        (
+            Error::JournalInternal { seq: 1, source: Box::new(Error::DuplicateCellWrite { cell: String::from("B2") }) },
+            Some("B2"),
+        ),
+        (Error::StaleHandle, None),
+        (Error::JournalBroken { at: 0 }, None),
+        (Error::TruncateRefused { seq: 0, reason: TruncateRefusal::PastEnd { last: 0 } }, None),
     ]
 }
 

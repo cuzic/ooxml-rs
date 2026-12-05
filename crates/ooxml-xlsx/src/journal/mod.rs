@@ -18,6 +18,7 @@ mod extent;
 pub(crate) mod ids;
 pub(crate) mod op;
 mod normalized;
+pub(crate) mod public;
 mod range_writes;
 mod read_range;
 mod replay;
