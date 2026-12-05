@@ -15,12 +15,33 @@
 //! (it only removes children of cells it can locate, as before the index:
 //! PR #29 review m1).
 
+use std::sync::OnceLock;
+
 use ooxml_core::{Content, ElementSpec, RawNode, XmlDocument};
 use ooxml_core::name::MC_ALTERNATE_CONTENT;
 use ooxml_schema::sml;
 
 use crate::error::{Error, Result};
 use crate::reference::CellIndex;
+
+/// The kept column span. It is derived data: `Debug` shows nothing, so a
+/// comparison of two indexes by their `Debug` text (the Journal's fast-path
+/// tests) does not depend on which of them has run a pass.
+#[derive(Clone, Default)]
+struct ColumnSpan(OnceLock<Option<(u32, u32)>>);
+
+impl std::fmt::Debug for ColumnSpan {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("..")
+    }
+}
+
+#[cfg(test)]
+thread_local! {
+    /// Full passes of [`SheetIndex::stored_columns`] on this thread (a
+    /// regression test counts them; a plan must not run one per cell).
+    pub(crate) static STORED_COLUMN_PASSES: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
 
 /// Why the whole sheet cannot be located (the first problem, in document
 /// order, as a full scan of the rows finds it).
@@ -70,6 +91,10 @@ pub(crate) struct SheetIndex {
     /// A grid element appears outside its expected parent, or there are multiple grids.
     wrapped_grid: bool,
     pub(crate) rows: std::result::Result<Vec<RowEntry>, SheetErr>,
+    /// The lowest and highest stored column over all rows (`None`: no cell),
+    /// once a full pass has found every row readable. Kept up to date by
+    /// `cell_inserted`; any removal drops it (see [`Self::stored_columns`]).
+    columns: ColumnSpan,
 }
 
 /// Where a cell is (or would go) in `sheetData`; computed read-only.
@@ -147,25 +172,25 @@ impl SheetIndex {
         let sd = grids.next();
         let wrapped_grid = grids.next().is_some() || contains_wrapped_grid(root);
         let Some(sd) = sd else {
-            return SheetIndex { sheet_data: false, sd_len: 0, alternate: false, wrapped_grid, rows: Ok(Vec::new()) };
+            return SheetIndex { sheet_data: false, sd_len: 0, alternate: false, wrapped_grid, rows: Ok(Vec::new()), columns: ColumnSpan::default() };
         };
         let sd_len = sd.children().len();
         let alternate = has_ac(sd);
         let mut rows: Vec<RowEntry> = Vec::new();
         for (i, n) in sd.indexed_elements().filter(|(_, n)| n.is(sml::Row::QNAME)) {
             let Some(r) = n.attr(sml::Row::ATTR_R) else {
-                return SheetIndex { sheet_data: true, sd_len, alternate, wrapped_grid, rows: Err(SheetErr::MissingRowR) };
+                return SheetIndex { sheet_data: true, sd_len, alternate, wrapped_grid, rows: Err(SheetErr::MissingRowR), columns: ColumnSpan::default() };
             };
             let Some(r) = ooxml_core::value::parse_u32(r).filter(|r| *r >= 1) else {
-                return SheetIndex { sheet_data: true, sd_len, alternate, wrapped_grid, rows: Err(SheetErr::BadRowR(r.to_owned())) };
+                return SheetIndex { sheet_data: true, sd_len, alternate, wrapped_grid, rows: Err(SheetErr::BadRowR(r.to_owned())), columns: ColumnSpan::default() };
             };
             if rows.last().is_some_and(|e| r <= e.row) {
-                return SheetIndex { sheet_data: true, sd_len, alternate, wrapped_grid, rows: Err(SheetErr::RowsOutOfOrder) };
+                return SheetIndex { sheet_data: true, sd_len, alternate, wrapped_grid, rows: Err(SheetErr::RowsOutOfOrder), columns: ColumnSpan::default() };
             }
             let (cells_end, misordered) = row_tail(n);
             rows.push(RowEntry { row: r, item: i, alternate: has_ac(n), cells_end, misordered, cells: row_cells(n, r) });
         }
-        SheetIndex { sheet_data: true, sd_len, alternate, wrapped_grid, rows: Ok(rows) }
+        SheetIndex { sheet_data: true, sd_len, alternate, wrapped_grid, rows: Ok(rows), columns: ColumnSpan::default() }
     }
 
     /// Refuses operations that require a complete grid index.
@@ -230,6 +255,31 @@ impl SheetIndex {
         self.cells(entry, part)
     }
 
+    /// The lowest and highest stored column over all rows (`None` when no row
+    /// has a cell), refusing as a pass over every row's cells does: the first
+    /// row, in order, whose cells cannot be read is the error. Rows hold their
+    /// cells in ascending column order, so a row's first and last cell bound
+    /// it. The full pass runs once and is then kept by [`Self::cell_inserted`]
+    /// (a removal drops it): a plan of many cells asks for it once, not once
+    /// per cell. Errors are not cached.
+    pub(crate) fn stored_columns(&self, part: &str) -> Result<Option<(u32, u32)>> {
+        let rows = self.target_rows(part)?;
+        if let Some(span) = self.columns.0.get() {
+            return Ok(*span);
+        }
+        #[cfg(test)]
+        STORED_COLUMN_PASSES.with(|n| n.set(n.get() + 1));
+        let mut span: Option<(u32, u32)> = None;
+        for row in rows {
+            let cells = self.target_cells(row, part)?;
+            if let (Some(&(first, _)), Some(&(last, _))) = (cells.first(), cells.last()) {
+                span = Some(span.map_or((first, last), |(low, high)| (low.min(first), high.max(last))));
+            }
+        }
+        let _ = self.columns.0.set(span);
+        Ok(span)
+    }
+
     /// Finds the row and cell (same rules and errors as a full scan for the
     /// target cell), plus the insertion positions of a new row or cell. The
     /// cell's own `mc:AlternateContent` checks are done by the caller on the
@@ -262,6 +312,7 @@ impl SheetIndex {
         self.sd_len = 0;
         self.alternate = false;
         self.rows = Ok(Vec::new());
+        self.columns = ColumnSpan::default();
     }
 
     /// A row was inserted at item `item` of `sheetData`.
@@ -282,6 +333,7 @@ impl SheetIndex {
     /// [`Self::row_inserted`]).
     pub(crate) fn row_removed(&mut self, row_no: u32, item: usize) {
         self.sd_len -= 1;
+        self.columns = ColumnSpan::default();
         if let Ok(rows) = &mut self.rows {
             if let Ok(k) = rows.binary_search_by_key(&row_no, |e| e.row) {
                 rows.remove(k);
@@ -296,6 +348,7 @@ impl SheetIndex {
     /// The cell at item `item` of the row `row_no` was removed (the inverse
     /// of [`Self::cell_inserted`]).
     pub(crate) fn cell_removed(&mut self, row_no: u32, col: u32, item: usize) {
+        self.columns = ColumnSpan::default();
         if let Ok(rows) = &mut self.rows
             && let Ok(k) = rows.binary_search_by_key(&row_no, |e| e.row)
         {
@@ -330,6 +383,9 @@ impl SheetIndex {
             }
             let j = cells.partition_point(|c| c.0 < col);
             cells.insert(j, (col, item));
+            if let Some(span) = self.columns.0.get_mut() {
+                *span = Some(span.map_or((col, col), |(low, high)| (low.min(col), high.max(col))));
+            }
         }
     }
 }
@@ -381,5 +437,33 @@ mod tests {
         assert!(matches!(bad(r#"<row r="1"><c r="A2"/></row>"#), Err(Error::InvalidReference(_))));
         assert!(matches!(bad(r#"<row r="1"><c/></row>"#), Err(Error::MissingReference { .. })));
         assert!(bad(r#"<row r="1"/><row r="2"><c/></row>"#).is_ok(), "another row's problem does not matter");
+    }
+
+    /// The kept column span equals a fresh pass after inserts and removals.
+    #[test]
+    fn stored_columns_follow_inserts_and_removals() {
+        let xml = format!(r#"<worksheet {NS}><sheetData><row r="2"><c r="C2"/><c r="E2"/></row><row r="4"/></sheetData></worksheet>"#);
+        let mut ix = SheetIndex::build(&XmlDocument::parse(xml.as_bytes()).unwrap());
+        assert_eq!(ix.stored_columns("p").unwrap(), Some((2, 4)));
+        ix.cell_inserted(2, 0, 0);
+        assert_eq!(ix.stored_columns("p").unwrap(), Some((0, 4)));
+        ix.row_inserted(9, 2);
+        ix.cell_inserted(9, 30, 0);
+        assert_eq!(ix.stored_columns("p").unwrap(), Some((0, 30)));
+        ix.cell_removed(9, 30, 0);
+        assert_eq!(ix.stored_columns("p").unwrap(), Some((0, 4)), "a removal drops the kept span");
+        ix.row_removed(2, 0);
+        assert_eq!(ix.stored_columns("p").unwrap(), None);
+        let passes = STORED_COLUMN_PASSES.with(std::cell::Cell::get);
+        ix.stored_columns("p").unwrap();
+        assert_eq!(STORED_COLUMN_PASSES.with(std::cell::Cell::get), passes, "kept: no new pass");
+    }
+
+    #[test]
+    fn stored_columns_refuse_as_a_pass_over_every_row() {
+        let xml = format!(r#"<worksheet {NS}><sheetData><row r="1"><c r="A1"/></row><row r="2"><c/></row></sheetData></worksheet>"#);
+        let ix = SheetIndex::build(&XmlDocument::parse(xml.as_bytes()).unwrap());
+        assert!(matches!(ix.stored_columns("p"), Err(Error::MissingReference { .. })));
+        assert!(matches!(ix.stored_columns("p"), Err(Error::MissingReference { .. })), "errors are not kept");
     }
 }
