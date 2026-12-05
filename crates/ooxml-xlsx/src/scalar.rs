@@ -104,7 +104,6 @@ pub struct ScalarGuards {
 struct GuardRanges {
     workbook: Arc<()>,
     sheet: usize,
-    census_blocked: bool,
     merges: Vec<CellRange>,
     formulas: Vec<CellRange>,
 }
@@ -178,7 +177,6 @@ impl Worksheet<'_> {
         let ranges = Arc::new(GuardRanges {
             workbook: self.wb.scalar_guard_cache.workbook.clone(),
             sheet: self.sheet,
-            census_blocked: self.wb.census.block.is_some(),
             merges: self.checked_merged_ranges()?,
             formulas: self.formula_result_ranges()?,
         });
@@ -198,7 +196,6 @@ impl Worksheet<'_> {
         if !Arc::ptr_eq(&snapshot.workbook, &self.wb.scalar_guard_cache.workbook)
             || snapshot.sheet != self.sheet
             || guards.generation != self.wb.pkg.generation()
-            || snapshot.census_blocked != blocked.is_some()
         {
             return Err(Error::invalid_argument(
                 None,
@@ -325,5 +322,23 @@ mod tests {
                 .scalar_guard_contains(&merged, CellIndex::parse("F1").unwrap(), false)
                 .unwrap()
         );
+    }
+
+    #[test]
+    fn clearing_a_static_array_drops_its_range_from_a_warm_cache() {
+        let mut wb = Workbook::new().unwrap();
+        let mut sheet = wb.worksheet().unwrap();
+        let array = CellRange::parse("A1:B1").unwrap();
+        sheet
+            .cell_mut(0, 0)
+            .unwrap()
+            .set_array_formula("{1,2}", array, false)
+            .unwrap();
+        let before = sheet.scalar_guard_snapshot().unwrap();
+        assert!(sheet.scalar_guard_contains(&before, array.last, false).unwrap());
+        sheet.clear_static_array_row(array).unwrap();
+        let after = sheet.scalar_guard_snapshot().unwrap();
+        // the write targets an array anchor: the old ranges must not carry over
+        assert!(!sheet.scalar_guard_contains(&after, array.last, false).unwrap());
     }
 }
