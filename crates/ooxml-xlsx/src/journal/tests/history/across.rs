@@ -222,6 +222,14 @@ fn run(p: &APlan, with_noise: bool, strict: bool, f_ok: &[bool], m: Option<SaveM
         // strips are the log's own records
         let mut rec = super::super::journal_record_in(&j, &model);
         rec.structural_ops = struct_ok;
+        rec.structural_sheets = j
+            .log()
+            .iter()
+            .filter_map(|l| match &l.op {
+                Op::Structural { sheet, .. } | Op::Splice { sheet, .. } => j.sheet_index_of(*sheet),
+                _ => None,
+            })
+            .collect();
         let (chain, full, strips) = log_calc_flags(&j, &model);
         rec.structural_calc_chain = chain;
         rec.structural_full_calc = full;

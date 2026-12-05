@@ -892,13 +892,13 @@ moved revision 7's §4.2 `start`, §4.4, §7, §7.1, §7.2 and the Commit-time p
   (`history_across_structural_20k`): 19,999 compared, 1 skipped (variant 4's group-storage
   refusal), 13,918 byte-asserted, 6,081 P-only of which 4,149 byte-equal, 54,546 blocks closed in
   one epoch, 4,772 spanning, 29,512 accepted structural ops, cases by variant
-  5,955 / 5,912 / 5,939 / 2,193, 197 s, no failure. **One failure, since resolved:** oracle 1 with chart sheets
+  5,955 / 5,912 / 5,939 / 2,193, 197 s, no failure. Re-run on `24c534d4` with the scoped `dimension` bound (its record now lists the sheets of the logged structural ops and splices): 19,999 compared, 1 skipped, 13,889 byte-asserted, 6,110 P-only, 190 s, no failure. **One failure, since resolved:** oracle 1 with chart sheets
   (`oracle1_with_chart_sheets`) failed after 4,064 cases (213 s) with `sequential side: [cache/deps]
   cache: Sheet2!A1 keeps a <v> but Sheet1!C2 changed in content`, on the *sequential* side after a
   dynamic-array spill: #464, seed `f0f196839cf7d14a5bdbce94614f3309ed313f385956fe86638d50835a44a8cf`
   (a 15-op `Group` case that starts with a chart sheet and ends with `SEQUENCE(3)` in `A4` and a
   `TwoHalf`). Fixed by PR #515 (see "A shared-formula hand-off master is not a style seed"), which
-  commits the seed; the re-run of `oracle1_with_chart_sheets` at 20,000 is in the next sentence. The chart-sheet draw of the structural generator
+  commits the seed; on `24c534d4` (main with #515) `oracle1_with_chart_sheets` (`OOXML_J2B_CASES=20000`) passed 20,000 cases in 1,374 s, no failure (host load average 63 at the start, 32 at the end). The chart-sheet draw of the structural generator
   (`oracle1_with_structural_chart_sheets`) has the body and generator of
   `oracle1_with_structural_ops` (the test name only says that the structural generator draws
   chart sheets among its sheet ops); it was run on its own at 20,000 as well, 786 s, no failure.
