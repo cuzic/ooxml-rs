@@ -78,6 +78,7 @@ pub(super) struct StyleSeedCandidate {
 #[derive(Default)]
 pub(super) struct StyleComparison {
     growth: Option<[u32; 7]>,
+    registry_revision: u64,
     by_index: HashMap<u32, Option<usize>>,
     classes: HashMap<CalcCellXf, usize>,
     different_pairs: HashSet<(u32, u32)>,
@@ -105,9 +106,11 @@ impl StyleComparison {
         seeds: &mut Vec<StyleSeed>,
     ) {
         let growth = wb.cached_style_growth_mark();
-        if self.growth != growth {
+        let registry_revision = wb.style_registry_revision;
+        if self.growth != growth || self.registry_revision != registry_revision {
             self.reset();
             self.growth = growth;
+            self.registry_revision = registry_revision;
         }
 
         let mut candidates = candidates.into_iter().peekable();
@@ -793,7 +796,7 @@ mod tests {
     #[test]
     fn style_comparison_refreshes_after_registry_growth_and_sheet_rebuild() {
         use crate::journal::Journal;
-        use crate::journal::op::{Api, CellCall, OpInput, OpKind, SheetCall};
+        use crate::journal::op::{Api, BarrierCall, CellCall, OpInput, OpKind, SheetCall};
         use crate::journal::tests::fixtures::{custom_styles, package};
         use crate::journal::tests::{at, c1, red};
 
@@ -809,7 +812,7 @@ mod tests {
         let fills_start = styles.find("<fills").unwrap();
         let fills_end = styles.find("</fills>").unwrap() + "</fills>".len();
         styles.replace_range(fills_start..fills_end, "");
-        let mut journal = Journal::open(package(
+        let fixture = package(
             &[
                 ("Sheet1", r#"<sheetData><row r="1"><c r="A1" s="1"><v>1</v></c><c r="B1"><f>CELL("format",A1)</f><v>0</v></c><c r="C1"><v>3</v></c></row></sheetData>"#.into()),
                 ("Other", "<sheetData/>".into()),
@@ -817,24 +820,33 @@ mod tests {
             &[],
             None,
             &styles,
-        )).unwrap();
+        );
 
-        journal.append(Api::Native, c1("A1", CellCall::StyleIndex(4))).unwrap();
-        journal.append(Api::Native, ren("Other", "First")).unwrap();
-        assert!(journal.shadow().cached_style_growth_mark().is_none());
-        let touches_a1 = |j: &mut Journal| j.calc_inputs().unwrap().style_seeds.iter()
-            .any(|&(sheet, cell, _)| sheet == 0 && cell == at("A1"));
-        assert!(touches_a1(&mut journal));
-        journal.append(Api::Native, c1("C1", CellCall::Fill(red()))).unwrap();
-        assert!(journal.shadow().cached_style_growth_mark().is_some());
-        journal.append(Api::Native, ren("First", "Second")).unwrap();
-        assert!(journal.shadow().cached_style_growth_mark().is_none());
+        let boundaries = [
+            ren("First", "Second"),
+            OpInput { sheet: 1, kind: OpKind::Barrier {
+                range: None, call: BarrierCall::SetSheetState(crate::SheetState::Hidden),
+            } },
+        ];
+        for boundary in boundaries {
+            let mut journal = Journal::open(fixture.clone()).unwrap();
+            journal.append(Api::Native, c1("A1", CellCall::StyleIndex(4))).unwrap();
+            journal.append(Api::Native, ren("Other", "First")).unwrap();
+            assert!(journal.shadow().cached_style_growth_mark().is_none());
+            let touches_a1 = |j: &mut Journal| j.calc_inputs().unwrap().style_seeds.iter()
+                .any(|&(sheet, cell, _)| sheet == 0 && cell == at("A1"));
+            assert!(touches_a1(&mut journal));
+            journal.append(Api::Native, c1("C1", CellCall::Fill(red()))).unwrap();
+            assert!(journal.shadow().cached_style_growth_mark().is_some());
+            journal.append(Api::Native, boundary).unwrap();
+            assert!(journal.shadow().cached_style_growth_mark().is_none());
 
-        let cached = touches_a1(&mut journal);
-        journal.style_comparison.reset();
-        let uncached = touches_a1(&mut journal);
-        assert!(!uncached, "style registry filled the formerly absent reserved fill");
-        assert!(!cached, "the carried style change no longer needs to seed A1");
+            let cached = touches_a1(&mut journal);
+            journal.style_comparison.reset();
+            let uncached = touches_a1(&mut journal);
+            assert!(!uncached, "style registry filled the formerly absent reserved fill");
+            assert!(!cached, "the carried style change no longer needs to seed A1");
+        }
     }
 
     #[test]
