@@ -187,6 +187,21 @@ use crate::registry::styles::styles_part;
 use crate::{CellValue, Error, Result, SheetRef, Workbook, Worksheet};
 
 impl Workbook {
+    /// The date classification of one `cellXfs` style, as `read_range`
+    /// classifies it (reads only; ADR-0023 §6.2's `DateKind` rule).
+    pub(crate) fn style_date_kind(&mut self, style: u32) -> Result<Option<DateKind>> {
+        let style_part = if self.registries.styles.is_none() {
+            let part = styles_part(self)?;
+            if let Some(part) = &part {
+                self.pkg.xml_part(part)?;
+            }
+            part
+        } else {
+            None
+        };
+        Ok(Formats::new(self, style_part.as_deref()).classify(style).0)
+    }
+
     /// Reads a dense rectangle on a worksheet.
     pub fn read_range(
         &mut self,
@@ -466,7 +481,7 @@ impl Worksheet<'_> {
     }
 }
 
-fn normalized(range: CellRange) -> Result<CellRange> {
+pub(crate) fn normalized(range: CellRange) -> Result<CellRange> {
     let a = CellIndex::new(range.first.row, range.first.col)?;
     let z = CellIndex::new(range.last.row, range.last.col)?;
     Ok(CellRange {

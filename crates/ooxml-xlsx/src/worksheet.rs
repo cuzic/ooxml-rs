@@ -1032,6 +1032,266 @@ impl<'wb> Worksheet<'wb> {
     }
 }
 
+impl Worksheet<'_> {
+    /// ADR-0023 §6.2: see [`Workbook::write_changed_cells`].
+    pub(crate) fn write_changed_cells(&mut self, writes: &[(CellIndex, CellWrite<'_>)]) -> Result<usize> {
+        let was_active = self.wb.registries.strings.is_some();
+        let result = self.write_changed_cells_inner(writes);
+        self.wb.forget_activation_on_error(was_active, &result);
+        // a call that wrote nothing leaves the registry as it found it
+        if !was_active && matches!(result, Ok(0)) && self.wb.poisoned.is_none() {
+            self.wb.registries.strings = None;
+        }
+        result
+    }
+
+    fn write_changed_cells_inner(&mut self, writes: &[(CellIndex, CellWrite<'_>)]) -> Result<usize> {
+        self.wb.check_editable()?;
+        // Validate every write before any is dropped. `plan_write_value`
+        // only plans: the shared-string slot is reserved by the batch plan.
+        let mut planned = Vec::with_capacity(writes.len());
+        for &(at, write) in writes {
+            let (op, extra) = self.wb.plan_write_value(at, write)?;
+            planned.push((at, write, op, extra));
+        }
+        let mut seen = std::collections::HashSet::new();
+        for (at, ..) in &planned {
+            if !seen.insert(*at) {
+                return Err(Error::DuplicateCellWrite { cell: at.to_string() });
+            }
+        }
+        let mut pre = PreDrop::default();
+        let mut kept = Vec::with_capacity(planned.len());
+        for (at, write, op, extra) in planned {
+            if !self.reads_equal(at, write, &op, &mut pre)? {
+                kept.push((self.sheet, at, op, extra));
+            }
+        }
+        if kept.is_empty() {
+            return Ok(0);
+        }
+        // The clearing set is judged on what is left after the drop.
+        let targets: std::collections::HashSet<CellIndex> = kept.iter().map(|write| write.1).collect();
+        let clearing = self.covered_shared_groups(&targets);
+        let written = kept.len();
+        self.wb.write_with_headers_clearing(kept, &clearing)?;
+        Ok(written)
+    }
+
+    /// ADR-0023 §6.3: see [`Workbook::clear_range`].
+    pub(crate) fn clear_range(&mut self, range: CellRange) -> Result<usize> {
+        self.wb.check_editable()?;
+        let range = crate::read_range::normalized(range)?;
+        let mut string_count = None;
+        let mut targets = Vec::new();
+        for cell in self.cells_in_range(range) {
+            let cell = cell?;
+            if cell.has_extent_content(&mut string_count)? {
+                targets.push(cell.index());
+            }
+        }
+        if targets.is_empty() {
+            return Ok(0);
+        }
+        let covered: std::collections::HashSet<CellIndex> = targets.iter().copied().collect();
+        let clearing = self.covered_shared_groups(&covered);
+        let writes = targets.iter().map(|&at| (self.sheet, at, CellOp::ClearValue, Extra::default())).collect();
+        let plan = self.wb.plan_writes_clearing(writes, &clearing)?;
+        self.wb.apply_writes(plan)?;
+        Ok(targets.len())
+    }
+
+    /// The verified shared groups of this sheet whose master and every member
+    /// are among `targets` (one `Shared` entry each): no `ambiguous_group`,
+    /// exactly one master that has a `ref`, every member inside it.
+    fn covered_shared_groups(&self, targets: &std::collections::HashSet<CellIndex>) -> Vec<crate::edit::ClearingFormulaGroup> {
+        use crate::census::FKind;
+        struct Group {
+            cells: Vec<CellIndex>,
+            masters: usize,
+            range: Option<CellRange>,
+            ambiguous: bool,
+        }
+        let mut groups: std::collections::HashMap<u32, Group> = std::collections::HashMap::new();
+        for (_, cell) in self.wb.census.alive().filter(|(_, cell)| cell.sheet == self.sheet) {
+            let FKind::Shared { si, master } = cell.kind else { continue };
+            let group = groups.entry(si).or_insert(Group { cells: Vec::new(), masters: 0, range: None, ambiguous: false });
+            group.cells.push(cell.at);
+            group.ambiguous |= cell.ambiguous_group;
+            if master {
+                group.masters += 1;
+                group.range = cell.range;
+            }
+        }
+        let mut covered: Vec<_> = groups
+            .into_iter()
+            .filter(|(_, group)| {
+                !group.ambiguous
+                    && group.masters == 1
+                    && group.range.is_some_and(|range| group.cells.iter().all(|at| range.contains(*at)))
+                    && group.cells.iter().all(|at| targets.contains(at))
+            })
+            .map(|(si, _)| crate::edit::ClearingFormulaGroup::Shared(self.sheet, si))
+            .collect();
+        covered.sort_by_key(|group| match group {
+            crate::edit::ClearingFormulaGroup::Shared(_, si) => *si,
+            crate::edit::ClearingFormulaGroup::StaticArray(..) => 0,
+        });
+        covered
+    }
+
+    /// Whether writing `write` (planned as `op`) leaves the target as it
+    /// already reads (ADR-0023 §6.2). Reads only, plans nothing.
+    fn reads_equal(&mut self, at: CellIndex, write: CellWrite<'_>, op: &CellOp, pre: &mut PreDrop) -> Result<bool> {
+        use crate::journal::state::Content as State;
+
+        // never dropped: it may be the only way to write a cache
+        if matches!(write, CellWrite::FormulaWithResult(..)) {
+            return Ok(false);
+        }
+        let part = self.wb.sheets[self.sheet].part.clone().expect("worksheet");
+        let (_, state, _, node) = crate::edit::current_cell(self.wb, self.sheet, &part, at, true)?;
+        let formula = match &state.content {
+            State::Formula { f, .. } => Some(f),
+            _ => None,
+        };
+        // nothing to remove from a cell without a formula (the plan skips it)
+        if matches!(op, CellOp::RemoveFormula) {
+            return Ok(formula.is_none());
+        }
+        // A date write keeps the format only when its kind is the current one
+        // (§6.1); otherwise it changes `s`, so the cell is not equal.
+        let kind = match write {
+            CellWrite::DateTime(_, kind) => Some(kind),
+            CellWrite::Duration(_) => Some(DateKind::Elapsed),
+            _ => None,
+        };
+        let style = match kind {
+            None => None,
+            Some(kind) => {
+                let current = match pre.kinds.get(&state.s) {
+                    Some(current) => *current,
+                    None => {
+                        let current = self.wb.style_date_kind(state.s)?;
+                        pre.kinds.insert(state.s, current);
+                        current
+                    }
+                };
+                // `u32::MAX` is no style index: it reads as a style change
+                if current == Some(kind) { None } else { Some(u32::MAX) }
+            }
+        };
+        let (Some(f), Some(node)) = (formula, node.as_ref()) else {
+            // 0023 compares by value, not by spelling (R1 keeps the literal
+            // §4.4 rule): a number by its parsed value (Excel writes 17
+            // digits and `2E-3`), a string by the plain text the cell reads
+            // as (rich runs, phonetics and duplicate sst items do not matter).
+            match (op, write, &state.content) {
+                (CellOp::Number(v), _, State::Value { t, v: stored }) if t == "n" => {
+                    let (stored, want) = (ooxml_core::value::parse_f64(stored), ooxml_core::value::parse_f64(v));
+                    return Ok(style.is_none() && stored.is_some() && stored == want);
+                }
+                (CellOp::Shared(_) | CellOp::Text(_), CellWrite::String(s), State::Str { .. }) => {
+                    // the text `read_range` returns (same functions, same input)
+                    let Some(node) = node.as_ref() else { return Ok(false) };
+                    return Ok(style.is_none() && self.read_string(node)?.as_deref() == Some(s));
+                }
+                // a constant `t="str"` (Excel writes it for array results)
+                (CellOp::Shared(_) | CellOp::Text(_), CellWrite::String(s), State::Value { t, .. }) if t == "str" => {
+                    let Some(node) = node.as_ref() else { return Ok(false) };
+                    return Ok(style.is_none() && self.read_string(node)?.as_deref() == Some(s));
+                }
+                _ => {}
+            }
+            let (content, style) = crate::edit::content_style_same(op, style, &state, node.as_ref())?;
+            return Ok(content && style);
+        };
+        if style.is_some() {
+            return Ok(false);
+        }
+        // A formula cell: constants compare with the cache, a formula with
+        // the effective formula.
+        let cache = node
+            .elements()
+            .find(|e| e.is(sml::CellValue::QNAME))
+            .map(|v| v.text().into_owned());
+        // `read_range`'s own type resolution (`t` is not trimmed there)
+        let t = sml::CellView(ooxml_core::Lens::root(node)?).data_type();
+        let known = |v: sml::CellValues| t == ooxml_core::EnumValue::Known(v);
+        if let (CellOp::Text(_) | CellOp::Shared(_), CellWrite::String(s)) = (op, write) {
+            return Ok(self.read_string(node)?.as_deref() == Some(s));
+        }
+        Ok(match (op, &cache) {
+            (CellOp::Formula(text, None), _) => self.effective_formula(at, f, pre).is_some_and(|e| e == *text),
+            (_, None) => false,
+            (CellOp::Number(v), Some(cache)) => {
+                known(sml::CellValues::Number)
+                    && ooxml_core::value::parse_f64(cache).is_some_and(|c| ooxml_core::value::parse_f64(v) == Some(c))
+            }
+            (CellOp::Bool(b), Some(cache)) => known(sml::CellValues::Boolean) && ooxml_core::value::parse_bool(cache) == Some(*b),
+            (CellOp::Error(e), Some(cache)) => known(sml::CellValues::Error) && cache == e,
+            _ => false,
+        })
+    }
+
+    /// The string `read_range` returns for the cell at `node`: the same
+    /// decoding per `t` (`CellRef::value`). `None` when it reads as no string
+    /// (another type, no value, dangling index).
+    fn read_string(&self, node: &RawNode) -> Result<Option<String>> {
+        use ooxml_core::EnumValue::Known;
+        let view = sml::CellView(ooxml_core::Lens::root(node)?);
+        let value = || node.elements().find(|e| e.is(sml::CellValue::QNAME)).map(|v| v.text().into_owned());
+        Ok(match view.data_type() {
+            Known(sml::CellValues::InlineString) => {
+                view.inline_string().map(|is| text_of(is.text(), is.run_iter().map(|r| r.text())))
+            }
+            Known(sml::CellValues::SharedString) => value()
+                .and_then(|v| ooxml_core::value::parse_u32(&v))
+                .and_then(|i| self.wb.shared_strings.as_deref()?.get(i as usize).cloned()),
+            Known(sml::CellValues::String) => value().map(|v| escape::decode(&v).into_owned()),
+            _ => None,
+        })
+    }
+
+    /// The text a formula cell reads as: a shared member's master text
+    /// translated as `read_range` translates it, anything else its stored
+    /// text. `None` when it cannot be verified (ambiguous group, no master).
+    fn effective_formula(&self, at: CellIndex, f: &crate::cell_state::FormulaState, pre: &mut PreDrop) -> Option<String> {
+        use crate::census::FKind;
+        let census = &self.wb.census;
+        let Some(cell) = census.at(self.sheet, at).and_then(|id| census.get(id)) else {
+            return (f.t != "shared").then(|| f.text.clone());
+        };
+        let FKind::Shared { master, .. } = cell.kind else { return Some(f.text.clone()) };
+        if cell.ambiguous_group {
+            return None;
+        }
+        if master {
+            return Some(f.text.clone());
+        }
+        let masters = pre.masters.get_or_insert_with(|| {
+            let mut masters = std::collections::HashMap::new();
+            for (id, cell) in census.alive().filter(|(_, cell)| cell.sheet == self.sheet) {
+                if let FKind::Shared { si, master: true } = cell.kind {
+                    masters.entry(si).or_insert(id);
+                }
+            }
+            masters
+        });
+        let (source, _) = cell.shared_source(|si| masters.get(&si).and_then(|&id| census.get(id)))?;
+        self.translate_shared_formula(&source.text, source.at, at)
+    }
+}
+
+/// Per-call memo of the pre-drop reads.
+#[derive(Default)]
+struct PreDrop {
+    /// `DateKind` of a style index.
+    kinds: std::collections::HashMap<u32, Option<DateKind>>,
+    /// Census id of the master of each shared group of the sheet.
+    masters: Option<std::collections::HashMap<u32, usize>>,
+}
+
 impl Workbook {
     /// Plans one `write_cells` item: validates the coordinate and the value
     /// and reserves its string, without applying. Shared by `write_cells`
