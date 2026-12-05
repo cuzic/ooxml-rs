@@ -1076,6 +1076,28 @@ pub(crate) fn p_dimension(base: &Doc, out: &Doc, rec: &SideRecord) -> Res {
             if !(rec.structural_ops || rec.loosened_sheets.contains(&i)) && differing.is_empty() {
                 rec.dimension_carries.check(i, bs, sh, out)?;
             }
+            // Upper bound for a sheet with changed cells (PR #510 nit; the carry check above
+            // bounds only the sheets without any): no larger than the Base's range grown by
+            // the changed set, the cells that differ and the cells the epochs carried.
+            if !(rec.structural_ops || rec.loosened_sheets.contains(&i)) && !differing.is_empty() {
+                let parse = |raw: &RawSheet| raw.dim_ref.as_deref().and_then(|t| CellRange::parse(t).ok());
+                if let (Some(base_ref), Some(out_ref)) = (parse(bs), parse(sh)) {
+                    let carried = rec.dimension_carries.must.iter().chain(&rec.dimension_carries.may);
+                    let grown = rec
+                        .changed
+                        .iter()
+                        .chain(carried)
+                        .filter(|c| c.0 == i)
+                        .filter_map(|&c| out.pos(c).map(|(_, at)| at))
+                        .chain(differing.iter().filter_map(|&at| out.pos((i, at)).map(|(_, p)| p)))
+                        .fold(base_ref, |range, at| range.union(at));
+                    if !grown.contains(out_ref.first) || !grown.contains(out_ref.last) {
+                        return Err(format!(
+                            "dimension: sheet {i}: {out_ref} is larger than the Base's {base_ref} grown by the changed set ({grown})"
+                        ));
+                    }
+                }
+            }
         }
     }
     Ok(())

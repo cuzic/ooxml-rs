@@ -1498,9 +1498,8 @@ fn a_fast_path_and_a_replay_that_both_fail_leave_the_journal_broken_and_recovera
         assert_matches!(j.save(), Err(JournalError::Broken { .. }));
         // above the mark: refused
         let r = j.truncate(cut);
-        if cut > j.commit_mark {
-            assert_matches!(r, Err(JournalError::Broken { at: a }) if a == j.commit_mark, "save_first = {save_first}");
-        }
+        // `cut = at + 1 > commit_mark` always
+        assert_matches!(r, Err(JournalError::Broken { at: a }) if a == j.commit_mark, "save_first = {save_first}");
         // recoverable by truncate(at)
         j.truncate(j.commit_mark).unwrap();
         assert!(!j.broken);

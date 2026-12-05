@@ -1337,7 +1337,7 @@ fn the_stale_cache_mutant_fails_the_prefix_comparison() {
 #[test]
 fn an_equivalent_xf_left_in_place_is_allowed_a_non_equivalent_one_is_not() {
     let stale = Some(SheetMutant::ChartReadsStaleCache);
-    let sheet = r#"<sheetData><row r="1"><c r="A1" s="1"><v>1</v></c><c r="B1"><f>CELL("color",A1)</f><v>0</v></c><c r="C1"><f>B1+1</f><v>1</v></c></row></sheetData>"#;
+    let sheet = r#"<sheetData><row r="1"><c r="A1" s="1"><v>1</v></c><c r="B1" t="str"><f>CELL("format",A1)</f><v>G</v></c><c r="C1"><f>LEN(B1)</f><v>1</v></c></row></sheetData>"#;
     let base = package(&[("Sheet1", sheet.into()), ("Other", "<sheetData/>".into())], &[], None, &custom_styles(true));
     let ops = |index: u32| [c1("A1", CellCall::StyleIndex(index)), chart_over("Sheet1!$C$1:$C$1")];
     // equivalent (4 resolves like 1), not reverted: strict equality, and the
@@ -1348,13 +1348,14 @@ fn an_equivalent_xf_left_in_place_is_allowed_a_non_equivalent_one_is_not() {
         p.step(op).unwrap();
     }
     finish_allowing_chart_caches(&p, &base);
-    // non-equivalent (2): a seed, the chart has no point; no allowance, so the
+    // non-equivalent (3: numFmt 14, so CELL("format") reads "D1" instead of "G",
+    // PR #322 round 5 m2): a seed, the chart has no point; no allowance, so the
     // stale-cache mutant is a difference
-    chart_equals_plain_chart_over_saved_prefix(&base, &ops(2), 1, None).unwrap();
-    let e = chart_equals_plain_chart_over_saved_prefix(&base, &ops(2), 1, stale).unwrap_err();
+    chart_equals_plain_chart_over_saved_prefix(&base, &ops(3), 1, None).unwrap();
+    let e = chart_equals_plain_chart_over_saved_prefix(&base, &ops(3), 1, stale).unwrap_err();
     assert!(e.contains("differs from the plain chart"), "{e}");
     let mut p = Pair::new(&base);
-    for op in ops(2) {
+    for op in ops(3) {
         p.step(op).unwrap();
     }
     assert_eq!(chart_allowance(&p, &base), Ok(0));
