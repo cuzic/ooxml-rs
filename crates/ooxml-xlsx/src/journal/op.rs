@@ -615,6 +615,24 @@ pub(crate) fn fields(call: &CellCall) -> &'static [Field] {
     }
 }
 
+/// The fields a `write_cells` item writes: as the [`CellCall`] of the same
+/// kind (a date or duration sets the number format too).
+pub(crate) fn write_fields(w: &WriteValue) -> &'static [Field] {
+    match w {
+        WriteValue::DateTime(..) | WriteValue::Duration(_) => &DATE,
+        _ => &CONTENT,
+    }
+}
+
+/// Does a `write_cells` op write a style field (R3 (c))?
+pub(crate) fn writes_style(kind: &OpKind) -> bool {
+    match kind {
+        OpKind::Cell { call, .. } => fields(call).iter().any(|f| matches!(f, Field::Style(_))),
+        OpKind::WriteCells { cells, .. } => cells.iter().any(|(_, w)| write_fields(w).len() > 1),
+        _ => false,
+    }
+}
+
 /// Does the call write the cell's content (a hand-off candidate)?
 pub(crate) fn writes_content(call: &CellCall) -> bool {
     fields(call).contains(&Field::Content)

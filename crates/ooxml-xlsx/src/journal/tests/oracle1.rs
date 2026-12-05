@@ -369,10 +369,8 @@ fn wval_s() -> impl Strategy<Value = WVal> {
 }
 
 /// Every kind of `WriteValue` (U4b-2), for the `groups` batches. A
-/// `FormulaWithResult` never spells a formula of the fixtures: with the Base's
-/// text and another cache, a save restores the Base's node (R2 compares the
-/// formula, not its cache) where the sequential edit keeps the written cache
-/// (an open question of the U4b-2 PR).
+/// `FormulaWithResult` may spell a formula of the fixtures (round 1 M1: R2
+/// compares its cache too).
 fn wval_all_s() -> impl Strategy<Value = WVal> {
     prop_oneof![
         4 => wval_s(),
@@ -382,7 +380,7 @@ fn wval_all_s() -> impl Strategy<Value = WVal> {
         1 => prop::sample::select(vec!["#N/A", "#DIV/0!"]).prop_map(WVal::Error),
         1 => any::<bool>().prop_map(WVal::Bool),
         1 => Just(WVal::Clear),
-        2 => (prop::sample::select(vec!["A1*7", "A1+A2+1"]), prop::sample::select(vec![2.0, 7.0]))
+        2 => (prop::sample::select(vec!["A1*7", "A1+A2+1", "A1*2", "SUM(A1:A3)"]), prop::sample::select(vec![2.0, 7.0, 99.0]))
             .prop_map(|(t, v)| WVal::FormulaResult(t, v)),
     ]
 }

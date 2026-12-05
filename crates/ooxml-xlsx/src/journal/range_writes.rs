@@ -43,11 +43,7 @@ impl Journal {
     /// one op; returns how many. Nothing is appended when there are none.
     pub(crate) fn clear_range(&mut self, sheet: usize, range: CellRange) -> Res<usize> {
         self.enter_range_write()?;
-        let targets = self
-            .shadow
-            .worksheet_by_index(sheet)
-            .and_then(|mut ws| ws.clear_targets(range))
-            .map_err(JournalError::Op)?;
+        let targets = self.clear_targets_in_view(sheet, range).map_err(JournalError::Op)?;
         if targets.is_empty() {
             return Ok(0);
         }
@@ -65,6 +61,20 @@ impl Journal {
         }
         self.settle()?;
         self.refresh_inputs().map_err(JournalError::Op)
+    }
+
+    /// The cells `clear_range` clears, with the pending strips applied: a
+    /// formula whose cache is to be stripped has content whatever its stale
+    /// `<v>` says (round 1 M2).
+    fn clear_targets_in_view(&mut self, sheet: usize, range: CellRange) -> crate::error::Result<Vec<CellIndex>> {
+        let mut ws = self.shadow.worksheet_by_index(sheet)?;
+        let inputs = self.calc_cache.as_ref().expect("refreshed").inputs.as_edit();
+        let mut mask_plan = None;
+        let mut mask = |wb: &mut Workbook, at: CellIndex| {
+            mask_plan.get_or_insert_with(|| PendingCacheMask::new(wb, inputs)).strips(wb, sheet, at)
+        };
+        let mask: Option<&mut StripMask<'_>> = PendingCacheMask::has_pending(&inputs).then_some(&mut mask);
+        ws.clear_targets(range, mask)
     }
 
     /// The positions in `writes` that change their target, after the

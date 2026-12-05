@@ -284,8 +284,17 @@ impl Journal {
         match &l.op {
             Op::WriteCells { sheet, cells, .. } => l.applied && *sheet == key.sheet && item(cells),
             Op::Splice { sheet, steps } => {
+                // a splice has one `Write` step (as `echo_at`'s `find_map`
+                // relies on)
+                debug_assert!(steps.iter().filter(|s| matches!(s, SpliceStep::Write { .. })).count() <= 1);
                 *sheet == key.sheet
-                    && steps.iter().any(|s| matches!(s, SpliceStep::Write { cells, applied: true } if item(cells)))
+                    && steps
+                        .iter()
+                        .find_map(|s| match s {
+                            SpliceStep::Write { cells, applied } => Some(*applied && item(cells)),
+                            SpliceStep::Structural { .. } => None,
+                        })
+                        .unwrap_or(false)
             }
             _ => false,
         }

@@ -452,17 +452,14 @@ fn journal_record_in(j: &Journal, model: &Model) -> SideRecord {
                 rec.targets.insert(key(*sheet, *row, *col));
                 if l.applied && crate::journal::op::writes_content(call) {
                     rec.content_written.insert(key(*sheet, *row, *col));
+                    rec.forget_cache(key(*sheet, *row, *col));
                 }
                 let dynamic = l.applied && matches!(call, CellCall::DynamicFormula(_));
                 rec.dynamic_formula |= dynamic;
             }
             Op::WriteCells { sheet, cells, .. } => {
-                rec.cache_written.extend(
-                    cells
-                        .iter()
-                        .filter(|(_, _, v)| matches!(v, WriteValue::FormulaWithResult(..)))
-                        .map(|(r, c, _)| key(*sheet, *r, *c)),
-                );
+                let items: Vec<(Cell, &WriteValue)> = cells.iter().map(|(r, c, v)| (key(*sheet, *r, *c), v)).collect();
+                rec.note_cache_writes(&items, l.applied);
                 let ids = cells.iter().map(|(r, c, _)| key(*sheet, *r, *c));
                 rec.targets.extend(ids.clone());
                 if l.applied {
@@ -475,7 +472,10 @@ fn journal_record_in(j: &Journal, model: &Model) -> SideRecord {
                         let ids = cells.iter().map(|(r, c, _)| key(*sheet, *r, *c));
                         rec.targets.extend(ids.clone());
                         if *applied {
-                            rec.content_written.extend(ids);
+                            rec.content_written.extend(ids.clone());
+                        }
+                        for c in ids {
+                            rec.forget_cache(c);
                         }
                     }
                 }
@@ -543,8 +543,7 @@ impl Pair {
         let strips_unwritten = unwritten_strip(&mut self.seq, &targets);
         // R3 (c): a style write is a seed only if the workbook was
         // style-sensitive when the call found it
-        let style_call = matches!(&input.kind, OpKind::Cell { call, .. }
-            if super::op::fields(call).iter().any(|f| matches!(f, super::op::Field::Style(_))));
+        let style_call = super::op::writes_style(&input.kind);
         let sensitive = style_call && self.seq.style_sensitive().unwrap_or(true);
         let r = super::op::apply_seq(&mut self.seq, input);
         if r.is_ok() {
@@ -593,9 +592,13 @@ impl Pair {
                 self.dimension_epoch_targets.extend(id_targets.iter().map(|&(cell, _)| cell));
             }
             if let OpKind::WriteCells { cells, .. } = &input.kind {
-                for (at, v) in cells {
-                    if matches!(v, WriteValue::FormulaWithResult(..)) {
-                        self.seq_rec.cache_written.insert(self.model.id_of((input.sheet, *at)));
+                let items: Vec<(Cell, &WriteValue)> =
+                    cells.iter().map(|(at, v)| (self.model.id_of((input.sheet, *at)), v)).collect();
+                self.seq_rec.note_cache_writes(&items, r.is_ok());
+            } else if r.is_ok() {
+                for &(c, content) in &id_targets {
+                    if content {
+                        self.seq_rec.forget_cache(c);
                     }
                 }
             }
@@ -975,7 +978,8 @@ impl Pair {
     /// on each side's save against the Base.
     pub(crate) fn finish(&mut self) -> Outputs {
         let (charts, base, origins) = (self.applied.iter().any(is_add_chart), self.base.clone(), self.chart_origins.clone());
-        self.finish_with_projection(|seq, actual| p_equal_allowing_chart_caches(seq, actual, &base, &origins, charts))
+        let written = self.seq_rec.cache_values.clone();
+        self.finish_with_projection(|seq, actual| p_equal_allowing_chart_caches(seq, actual, &base, &origins, charts, &written))
     }
 
     fn finish_with_projection(
@@ -1047,9 +1051,9 @@ impl Pair {
 /// built from is looked up through the case's structural and sheet ops (`model`), so the
 /// allowance stays exact after them (PR #336 M1: there is no tolerance for "a chart, then a
 /// structural op").
-pub(crate) fn p_equal_allowing_chart_caches(seq: &[u8], actual: &[u8], base: &[u8], origins: &sheets::ChartOrigins, charts: bool) -> Result<(), String> {
+pub(crate) fn p_equal_allowing_chart_caches(seq: &[u8], actual: &[u8], base: &[u8], origins: &sheets::ChartOrigins, charts: bool, written: &std::collections::BTreeMap<Cell, f64>) -> Result<(), String> {
     match first_diff(&project(seq), &project(actual)) {
-        Some(d) if charts => sheets::chart_output_allowance(seq, actual, base, origins).map(drop).map_err(|e| format!("{d}\n{e}")),
+        Some(d) if charts => sheets::chart_output_allowance(seq, actual, base, origins, written).map(drop).map_err(|e| format!("{d}\n{e}")),
         d => d.map_or(Ok(()), Err),
     }
 }

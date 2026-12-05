@@ -1118,7 +1118,7 @@ impl Worksheet<'_> {
 
     /// ADR-0023 §6.3: see [`Workbook::clear_range`].
     pub(crate) fn clear_range(&mut self, range: CellRange) -> Result<usize> {
-        let targets = self.clear_targets(range)?;
+        let targets = self.clear_targets(range, None)?;
         if targets.is_empty() {
             return Ok(0);
         }
@@ -1133,15 +1133,30 @@ impl Worksheet<'_> {
     /// The stored cells of `range` that have content (as
     /// [`UsedRange::Values`] counts it), row-major: what `clear_range`
     /// clears. The Journal's twin takes the same list from its shadow.
-    pub(crate) fn clear_targets(&mut self, range: CellRange) -> Result<Vec<CellIndex>> {
+    ///
+    /// `mask` says whether a formula cell's cache has a strip pending (the
+    /// Journal's View): such a cell's stale `<v>` is not read, the formula
+    /// alone makes it a target (the sequential workbook has already stripped
+    /// it).
+    pub(crate) fn clear_targets(&mut self, range: CellRange, mut mask: Option<&mut StripMask<'_>>) -> Result<Vec<CellIndex>> {
         self.wb.check_editable()?;
         let range = crate::read_range::normalized(range)?;
         let mut string_count = None;
-        let mut targets = Vec::new();
+        // (cell, has formula, content read as it stands), in row-major order
+        let mut seen: Vec<(CellIndex, bool, Result<bool>)> = Vec::new();
         for cell in self.cells_in_range(range) {
             let cell = cell?;
-            if cell.has_extent_content(&mut string_count)? {
-                targets.push(cell.index());
+            let formula = mask.is_some() && cell.view.cell_formula().is_some();
+            seen.push((cell.index(), formula, cell.has_extent_content(&mut string_count)));
+        }
+        let mut targets = Vec::new();
+        for (at, formula, content) in seen {
+            let stripped = match mask.as_deref_mut() {
+                Some(mask) if formula => mask(self.wb, at)?,
+                _ => false,
+            };
+            if stripped || content? {
+                targets.push(at);
             }
         }
         Ok(targets)

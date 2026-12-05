@@ -76,8 +76,47 @@ impl Twin {
         if let Some(d) = first_diff(&project(&seq), &project(&journal)) {
             panic!("the sequential save and the Journal's differ at {d}");
         }
+        // P leaves the formula caches out: compare them here (M4)
+        assert_eq!(formula_caches(&seq), formula_caches(&journal), "the formula caches of the two saves");
         journal
     }
+}
+
+/// Every formula cell of every worksheet part with its `t` and `<v>`
+/// (round 1 M4: P does not compare them).
+fn formula_caches(bytes: &[u8]) -> Vec<(String, String, Option<String>, Option<String>)> {
+    let pkg = ooxml_core::Package::from_bytes(bytes.to_vec()).unwrap();
+    let mut out = Vec::new();
+    for i in 1..=4 {
+        let name = format!("xl/worksheets/sheet{i}.xml");
+        let Ok(raw) = pkg.read_part(&name) else { continue };
+        let xml = String::from_utf8(raw).unwrap();
+        let mut rest = xml.as_str();
+        while let Some(a) = rest.find("<c ") {
+            rest = &rest[a..];
+            let open_end = rest.find('>').unwrap();
+            if rest[..open_end].ends_with('/') {
+                rest = &rest[open_end..];
+                continue;
+            }
+            let end = rest.find("</c>").unwrap();
+            let cell = &rest[..end];
+            let head = &cell[..open_end];
+            let attr = |k: &str| {
+                head.find(&format!(" {k}=\"")).map(|p| {
+                    let v = &head[p + k.len() + 3..];
+                    v[..v.find('"').unwrap()].to_owned()
+                })
+            };
+            if cell.contains("<f") {
+                let v = cell.find("<v>").map(|p| cell[p + 3..cell.find("</v>").unwrap()].to_owned());
+                let t = attr("t").filter(|t| t != "n");
+                out.push((name.clone(), attr("r").unwrap(), t, v));
+            }
+            rest = &rest[end..];
+        }
+    }
+    out
 }
 
 fn n(a1: &str, v: f64) -> (CellIndex, WriteValue) {
@@ -524,4 +563,76 @@ fn a_recovered_journal_replays_a_group_op() {
     t.j.stale = Some(crate::journal::replay::Mark { log_len: t.j.log().len(), next_seq: t.j.next_seq() });
     t.j.settle().expect("replay keeps the groups");
     t.finish();
+}
+
+// ---- round 1 (PR 514) -------------------------------------------------------
+
+#[test]
+fn a_formula_with_a_new_cache_over_the_same_text_is_kept_m1() {
+    // C1 is `A1*2` cached 2 in the Base: the new cache 99 is the caller's
+    let w = || (at("C1"), WriteValue::FormulaWithResult("A1*2".into(), CellValue::Number(99.0)));
+    let mut t = Twin::new(&oracle_workbook("A1:E12"));
+    assert_eq!(t.changed(&[w()]), Ok(1));
+    let bytes = t.finish();
+    assert!(formula_caches(&bytes).iter().any(|c| c.1 == "C1" && c.3.as_deref() == Some("99")));
+    // after an input edit that leaves C1's strip pending
+    let mut t = Twin::new(&oracle_workbook("A1:E12"));
+    t.op(num("A1", 5.0));
+    assert_eq!(t.changed(&[w()]), Ok(1));
+    let bytes = t.finish();
+    assert!(formula_caches(&bytes).iter().any(|c| c.1 == "C1" && c.3.as_deref() == Some("99")));
+    // the same cache as the Base's, over a pending strip: the write's
+    let mut t = Twin::new(&oracle_workbook("A1:E12"));
+    t.op(num("A1", 5.0));
+    let same = (at("C1"), WriteValue::FormulaWithResult("A1*2".into(), CellValue::Number(2.0)));
+    assert!(t.changed(&[same]).is_ok());
+    t.finish();
+    // the Base's own cache, written back as a result
+    let mut t = Twin::new(&oracle_workbook("A1:E12"));
+    let same = (at("C1"), WriteValue::FormulaWithResult("A1*2".into(), CellValue::Number(2.0)));
+    assert!(t.changed(&[same]).is_ok());
+    t.finish();
+}
+
+#[test]
+fn clearing_over_a_pending_strip_does_not_read_the_stale_cache_m2() {
+    let base = sheet_xml("<row r='1'><c r='A1'><v>1</v></c><c r='B1'><f>A1*2</f><v>abc</v></c></row>");
+    let mut t = Twin::new(&base);
+    t.op(num("A1", 5.0));
+    assert_eq!(t.clear("B1:B1"), Ok(1));
+    t.finish();
+}
+
+#[test]
+fn a_date_write_is_a_style_write_for_a_style_dependent_formula_m3() {
+    let base = sheet_xml(
+        "<row r='1'><c r='A1'><v>45293</v></c><c r='B1' t='str'><f>CELL(\"format\",A1)</f><v>G</v></c></row>",
+    );
+    for w in [WriteValue::DateTime(date(), DateKind::Date), WriteValue::Duration(0.5)] {
+        let mut t = Twin::new(&base);
+        assert_eq!(t.changed(&[(at("A1"), w.clone())]), Ok(1), "{w:?}");
+        let bytes = t.finish();
+        assert!(formula_caches(&bytes).iter().all(|c| c.3.is_none()), "stripped: {:?}", formula_caches(&bytes));
+        // the same through write_cells (no groups), appended on both sides
+        let mut t = Twin::new(&base);
+        t.op(write_cells(&[("A1", w)]));
+        let bytes = t.finish();
+        assert!(formula_caches(&bytes).iter().all(|c| c.3.is_none()), "{:?}", formula_caches(&bytes));
+    }
+}
+
+#[test]
+fn a_chart_over_a_written_cache_whose_input_came_back_to_base_is_allowed() {
+    // C2 gets a cache from a write; A2 is written and put back, which the
+    // sequential side counts as a change of an input (it strips C2) and the
+    // net rule does not: the chart point is the written cache, not the Base's
+    use crate::journal::op::SheetCall;
+    let chart = crate::Chart::new(crate::ChartType::Column).series(crate::Series::values("Sheet1!$C$1:$C$3"));
+    let mut p = Pair::new(&super::fixtures::group_workbook("A1:H6"));
+    let fwr = WriteValue::FormulaWithResult("A1+A2+1".into(), CellValue::Number(2.0));
+    p.step(OpInput { sheet: 0, kind: OpKind::WriteCells { cells: vec![(at("C2"), fwr)], groups: true } }).unwrap();
+    p.step(c1("A2", CellCall::String("shbait".into()))).unwrap();
+    p.step(c1("A2", CellCall::Number(1.0))).unwrap();
+    p.step(OpInput { sheet: 0, kind: OpKind::Sheet(SheetCall::AddChart { name: "Extra2".into(), chart: Box::new(chart), position: 2 }) }).unwrap();
+    p.finish();
 }

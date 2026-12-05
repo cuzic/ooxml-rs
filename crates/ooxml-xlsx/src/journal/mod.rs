@@ -590,14 +590,13 @@ impl Journal {
         // R3 (c): whether a style write is a seed is decided by the workbook
         // as the call finds it, not at the save (the sequential plan asks
         // `style_sensitive()` before it applies, too)
-        let sensitive = match &input.kind {
-            OpKind::Cell { call, .. }
-                if fields(call).iter().any(|f| matches!(f, Field::Style(_)))
-                    && self.shadow.worksheet_by_index(input.sheet).is_ok() =>
-            {
-                self.shadow.style_sensitive().map_err(JournalError::Op)?
-            }
-            _ => false,
+        let sensitive = if matches!(&input.kind, OpKind::Cell { .. } | OpKind::WriteCells { .. })
+            && op::writes_style(&input.kind)
+            && self.shadow.worksheet_by_index(input.sheet).is_ok()
+        {
+            self.shadow.style_sensitive().map_err(JournalError::Op)?
+        } else {
+            false
         };
         let mut acc = self.accept_inner(input, seq, fresh)?;
         acc.style_sensitive = sensitive;
@@ -994,13 +993,12 @@ impl Journal {
         seq: u64,
         style_sensitive: bool,
     ) -> std::result::Result<(), JournalError> {
-        let style_written = style_sensitive
-            && matches!(&input.kind, OpKind::Cell { call, .. }
-                if fields(call).iter().any(|f| matches!(f, Field::Style(_))));
+        let style_written = style_sensitive && op::writes_style(&input.kind);
         let content_written = match &input.kind {
             OpKind::Cell { call, .. } => writes_content(call),
             _ => true,
         };
+        let cache_cells = cache_written_cells(input);
         for t in targets {
             let key = self.cell_key(input.sheet, t.at);
             if !self.tracked.contains_key(&key) {
@@ -1011,7 +1009,8 @@ impl Journal {
                 // a no-op on a sheet that cannot be indexed: nothing changed
                 continue;
             }
-            self.write_back(input.sheet, t.at, key, seq, (content_written, style_written, t.named))?;
+            let cache_written = cache_cells.contains(&t.at);
+            self.write_back(input.sheet, t.at, key, seq, (content_written, style_written, t.named, cache_written))?;
         }
         Ok(())
     }
@@ -1044,12 +1043,16 @@ impl Journal {
                         continue;
                     }
                     seen.push((*row, *col));
-                    out.push(Key::Cell {
-                        sheet: *sheet,
-                        row: *row,
-                        col: *col,
-                        field: Field::Content,
-                    });
+                    // the fields of the cell's last item, as its `CellCall`
+                    let last = cells.iter().rfind(|(r, c, _)| (r, c) == (row, col)).map(|(_, _, w)| w);
+                    for &field in last.map_or(&[Field::Content][..], op::write_fields) {
+                        out.push(Key::Cell {
+                            sheet: *sheet,
+                            row: *row,
+                            col: *col,
+                            field,
+                        });
+                    }
                 }
             }
             // a barrier op's key is its seq, pushed by `accept_barrier`; a
@@ -1445,15 +1448,16 @@ impl Journal {
         at: CellIndex,
         key: CellKey,
         seq: u64,
-        (content_written, style_written, named): (bool, bool, bool),
+        (content_written, style_written, named, cache_written): (bool, bool, bool, bool),
     ) -> std::result::Result<(), JournalError> {
         let internal = |source| JournalError::Internal { seq, source };
-        let cur = self
-            .shadow
-            .snapshot_cell(sheet, at)
-            .map_err(internal)
-            .and_then(|s| state_of(&mut self.shadow, sheet, at, s.node()).map_err(internal));
-        let cur = cur?;
+        let cur_snap = self.shadow.snapshot_cell(sheet, at).map_err(internal)?;
+        let cur = state_of(&mut self.shadow, sheet, at, cur_snap.node()).map_err(internal)?;
+        // a `FormulaWithResult` supplies the cache of its cell: the cell is
+        // never a return to its snapshot (round 1 M1). The state leaves the
+        // cache out, so a restore would put the Base's back, or a pending
+        // strip would remove the written one
+        let new_cache = cache_written;
         // R3's content seed (§7.1): content compared as P compares it
         let cur_p = content_written.then(|| p_content(&self.shadow, sheet, at, &cur));
         #[cfg(test)]
@@ -1472,7 +1476,7 @@ impl Journal {
                 t.style_seqs.push(seq);
             }
             Ok(())
-        } else if cur == t.state {
+        } else if cur == t.state && !new_cache {
             // a restore ends the current difference only: a carried mark
             // stays (§4.4, review round 8 M3)
             #[cfg(test)]
@@ -1503,7 +1507,7 @@ impl Journal {
             } else {
                 Ok(())
             }
-        } else if cur.present && t.state.present && cur.content == t.state.content {
+        } else if cur.present && t.state.present && cur.content == t.state.content && !new_cache {
             t.differs = true;
             t.content_seq = None;
             if style_written {
@@ -1551,7 +1555,7 @@ impl Journal {
                 };
                 #[cfg(not(test))]
                 let seeded_by_mutant = false;
-                t.content_seq = if seeded_by_mutant {
+                t.content_seq = if seeded_by_mutant || new_cache {
                     Some(seq)
                 } else if *p == t.base_p {
                     None
@@ -1790,4 +1794,22 @@ impl Journal {
     pub(crate) fn shadow_mut(&mut self) -> &mut Workbook {
         &mut self.shadow
     }
+}
+
+/// The cells whose last item in `input` is a `FormulaWithResult` (the cache
+/// the caller supplied), in today's coordinates.
+fn cache_written_cells(input: &OpInput) -> Vec<CellIndex> {
+    let items: Vec<(CellIndex, WriteValue)> = match &input.kind {
+        OpKind::WriteCells { cells, .. } => cells.clone(),
+        OpKind::Splice { axis, at, values, .. } => op::splice_cells(*axis, *at, values),
+        _ => return Vec::new(),
+    };
+    let mut out = Vec::new();
+    for (i, (at, v)) in items.iter().enumerate() {
+        let last = items.iter().rposition(|(a, _)| a == at) == Some(i);
+        if last && matches!(v, WriteValue::FormulaWithResult(..)) {
+            out.push(*at);
+        }
+    }
+    out
 }

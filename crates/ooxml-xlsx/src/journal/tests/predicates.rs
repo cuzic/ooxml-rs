@@ -37,6 +37,40 @@ pub(crate) enum Who {
     Journal,
 }
 
+impl SideRecord {
+    /// A content write other than `FormulaWithResult` to `c`.
+    pub(crate) fn forget_cache(&mut self, c: Cell) {
+        self.cache_written.remove(&c);
+        self.cache_values.remove(&c);
+    }
+
+    /// A `write_cells` op's items in order (`applied`: the op was not
+    /// skipped whole): a content write other than `FormulaWithResult` ends the
+    /// cell's exemption (and the value its last `FormulaWithResult` gave).
+    pub(crate) fn note_cache_writes(&mut self, items: &[(Cell, &crate::journal::op::WriteValue)], applied: bool) {
+        use crate::journal::op::WriteValue as W;
+        if !applied {
+            // a refused or skipped call wrote nothing
+            return;
+        }
+        for (c, v) in items {
+            if let W::FormulaWithResult(_, val) = v {
+                self.cache_written.insert(*c);
+                match val {
+                    crate::CellValue::Number(n) => {
+                        self.cache_values.insert(*c, *n);
+                    }
+                    _ => {
+                        self.cache_values.remove(c);
+                    }
+                }
+            } else {
+                self.forget_cache(*c);
+            }
+        }
+    }
+}
+
 /// What a side did, as the predicates need it.
 #[derive(Clone, Debug)]
 pub(crate) struct SideRecord {
@@ -56,6 +90,8 @@ pub(crate) struct SideRecord {
     /// The cells a `FormulaWithResult` write targeted (U4b-2): they keep the
     /// cache the write gave them, which is not the Base's.
     pub(crate) cache_written: BTreeSet<Cell>,
+    /// The number a `FormulaWithResult` last gave each cell of `cache_written`.
+    pub(crate) cache_values: BTreeMap<Cell, f64>,
     /// Sequential: some call had a dependent it did not write, cached or not
     /// (decided per call before the call ran). The Journal side reads the net
     /// strips from the bytes instead.
@@ -135,6 +171,7 @@ impl SideRecord {
             dimension_carries: DimensionCarries::default(),
             content_written: BTreeSet::new(),
             cache_written: BTreeSet::new(),
+            cache_values: BTreeMap::new(),
             style_targets: BTreeSet::new(),
             unwritten_strip: false,
             changed: BTreeSet::new(),
@@ -1143,6 +1180,19 @@ pub(crate) fn p_cache(base: &Doc, out: &Doc, rec: &SideRecord) -> Res {
                     c.1,
                     base_caches.get(c)
                 ));
+            }
+        }
+        Ok(())
+    })?;
+    // a cell a `FormulaWithResult` wrote keeps the cache it gave, or none
+    // (round 1 M4): never the Base's cache over another one (that a write's
+    // cache survives is the range_writes twin tests' positive check)
+    clause("cache/written", || {
+        for (c, want) in &rec.cache_values {
+            if let Some((_, v)) = kept.get(c)
+                && v.trim().parse::<f64>().ok() != Some(*want)
+            {
+                return Err(format!("cache: sheet {} {}: kept <v> {v:?}, a write gave {want}", c.0, c.1));
             }
         }
         Ok(())
