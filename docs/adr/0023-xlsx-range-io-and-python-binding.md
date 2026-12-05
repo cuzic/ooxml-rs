@@ -1862,3 +1862,15 @@ No finding is rebutted.
   preserve merges and formula result ranges carry the validated guard ranges
   forward internally. They issue snapshots for the new package generation.
   Snapshots already held by an adapter still expire when the package changes.
+
+### Oracle 5 implementation note (#292)
+
+- `reference/fixtures/xlsx/shared-formula/` holds the synthetic shared-formula workbook and the
+  LibreOffice 25.2.7.2 observations from run 47557468965 (commit `9ae7aad7`); the README there
+  records the checksums. `tests/read_range_oracle.rs` checks that `read_range` with
+  `FormulaRead::Text` returns the same four formulas LibreOffice translated, that the stored
+  caches read as zero while the recalculated values differ, and that saving keeps every
+  archive entry identical (L1; the ZIP container metadata is rewritten on save, as for every
+  fixture).
+- The fixture stays in the ordinary corpus scan: the exact completed-read count in
+  `read_range.rs` rose by four (one worksheet, four option combinations).
