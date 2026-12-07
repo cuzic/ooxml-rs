@@ -69,3 +69,26 @@ fn an_applied_op_drops_the_parked_registry() {
     j.append(Api::Native, string("A1", "z")).unwrap();
     assert_eq!(j.shadow().string_activations, 2, "scanned again after an applied op");
 }
+
+/// A parked registry is a scan of the document before the cut: `truncate`
+/// drops it, or the next string write counts references against a state the
+/// restored cells no longer have (a wrong `sst/@count` in a release build).
+#[test]
+fn truncate_drops_the_parked_registry() {
+    let mut j = Journal::open(oracle_workbook("A1:D6")).unwrap();
+    let mark = j.commit_mark();
+    // B4 is a shared string: a number over it is applied (the scan sees no B4 string)
+    let num = OpInput { sheet: 0, kind: OpKind::Cell { at: at("B4"), call: CellCall::Number(1.0) } };
+    j.append(Api::Native, num).unwrap();
+    // B1 already reads "x": skipped, and the scan is parked
+    j.append(Api::Native, string("B1", "x")).unwrap();
+    assert_eq!(j.shadow().string_activations, 1);
+    // the fast restore puts `B4` back to `t="s"`; the parked scan is now stale
+    j.truncate(mark).unwrap();
+    j.append(Api::Native, string("C3", "n")).unwrap();
+    let got = j.save().unwrap();
+
+    let mut fresh = Journal::open(oracle_workbook("A1:D6")).unwrap();
+    fresh.append(Api::Native, string("C3", "n")).unwrap();
+    assert_eq!(got, fresh.save().unwrap(), "same bytes as a Journal that ran only the kept op");
+}
