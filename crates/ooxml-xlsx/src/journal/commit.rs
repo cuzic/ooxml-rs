@@ -117,7 +117,7 @@ pub(crate) enum SaveMutant {
     RebaseKeepsDirty,
     /// The old package (original and spans) stays the shadow's.
     RebaseKeepsOldPackage,
-    /// The registries stay active as the session left them.
+    /// A stale shared-string lookup survives the rebase.
     RebaseKeepsRegistries,
     /// The shared-string reference count of the new Base counts is off by one.
     RebaseStaleSstCount,

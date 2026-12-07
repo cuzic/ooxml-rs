@@ -19,6 +19,10 @@ pub(crate) fn workbook_diff(live: &mut Workbook, fresh: &mut Workbook) -> Result
     for k in idxs {
         fresh.ensure_index(k).map_err(|e| format!("fresh index {k}: {e:?}"))?;
     }
+    // the registries are memos, activated from the tree by the first write that
+    // needs one: a side that has one is compared with the other's activation
+    activate_missing(live, fresh)?;
+    activate_missing(fresh, live)?;
     let Workbook {
         pkg: lpkg,
         workbook_part: lwp,
@@ -176,3 +180,14 @@ pub(crate) fn workbook_diff(live: &mut Workbook, fresh: &mut Workbook) -> Result
     Ok(())
 }
 
+
+/// Gives `b` the registries `a` has and it lacks, activated from its own tree.
+fn activate_missing(a: &Workbook, b: &mut Workbook) -> Result<(), String> {
+    if a.registries.strings.is_some() && b.registries.strings.is_none() {
+        b.registries.strings = crate::registry::strings::SharedStrings::activate(b).map_err(|e| format!("activation: {e:?}"))?;
+    }
+    if a.registries.styles.is_some() && b.registries.styles.is_none() {
+        b.registries.styles = Some(crate::registry::styles::Styles::activate(b).map_err(|e| format!("activation: {e:?}"))?);
+    }
+    Ok(())
+}

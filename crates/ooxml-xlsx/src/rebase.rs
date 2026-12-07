@@ -14,16 +14,18 @@
 //!
 //! * Rebuilt from the output, as at open: the workbook part's sheet list,
 //!   defined names, calculation state and calcChain name; the census slice of
-//!   each re-rendered sheet (scanned from the output's bytes, ids renumbered
-//!   densely in sheet order); the context (merges, tables) and the row index
-//!   of each re-rendered sheet that had them; the shared-string cache when the
-//!   `sst` part was re-rendered.
-//! * Kept: the census slice of every sheet the save did not re-render, its
-//!   context and row index, and every parsed tree.
-//! * Reset to a fresh open's value: the registries (inactive; the first write
-//!   that needs one activates it from the tree), the dependency graph (built on
-//!   first use, as the census ids changed), the comment, table and object
-//!   bookkeeping, the deleted sheet ids, the `style_sensitive` memo.
+//!   each sheet an edit removed or added a formula entry of, or whose bytes the
+//!   save replaced (scanned from the output; ids renumbered densely in sheet
+//!   order); the shared-string cache when the `sst` part was re-rendered.
+//! * Kept (the edits maintain them against the tree, which a rebase does not
+//!   change): every parsed tree, every sheet's context and row index, and the
+//!   census slice of every other sheet, with the session's `results_stripped`
+//!   marks cleared (a scan reads false).
+//! * Kept because the save's own steps leave them equal to a fresh build: the
+//!   registries (R4's compaction re-activates them from the output's tree), and,
+//!   while no sheet's census was scanned again, the dependency graph.
+//! * Reset to a fresh open's value: the comment, table and object bookkeeping,
+//!   the deleted sheet ids, the `style_sensitive` memo and the graph otherwise.
 //!
 //! A save that re-rendered a part this module cannot vouch for (anything but
 //! the sheets, the workbook part and its relationships, `[Content_Types].xml`,
@@ -281,16 +283,17 @@ impl Workbook {
         if !keep_graph {
             self.graph = None;
         }
+        // The registries are what `compact_sst` and `compact_styles` left: each
+        // is a fresh activation of the output (their contract, oracles 12 and
+        // 13), so they are kept, and a scan of every sheet is not paid again by
+        // the next session's first write (the white-box comparison checks the
+        // lookups against a fresh open's).
         #[cfg(test)]
-        let keep_registries = hooks.keep_registries;
-        #[cfg(not(test))]
-        let keep_registries = false;
-        if !keep_registries {
-            // the shared-string lookups are the session's; the style registry is
-            // what `compact_styles` left, a fresh activation of the output
-            // (its own contract: oracles 12 and 13), so it is kept, and the
-            // Base style counts are read off it instead of a scan of the sheets
-            self.registries.strings = None;
+        if hooks.keep_registries
+            && let Ok(Some(mut reg)) = crate::registry::strings::SharedStrings::activate(self)
+        {
+            reg.poison_lookup();
+            self.registries.strings = Some(reg);
         }
         self.parked_strings = None;
         self.style_sensitive = None;
