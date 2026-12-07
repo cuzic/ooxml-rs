@@ -38,3 +38,6 @@ cc b96aeab01fa0fa8ccaabe90ccb730ddb3e1277f7f5d6d2ed96e0cb5cbd70c420 # shrinks to
 cc 6aecc59428827a97375b2c4b69749b07b552dc446be8d50c61f042c49c568322 # shrinks to case = Case { fx: Position, ops: [Style(Hot(0), Index(99))], fault: None }
 cc 6e5a5e6c30dfdb2967269cc265789f216356832283c8016ddb6a35af28f7131c # C6c: rebased census ids not in document order after a restored formula
 cc 3b44202a43387d35ffd84d9b042140c021d8fa11d3955d71f58c9a20073a61f0 # C6c: same, structural generator
+cc 6c446c8a5ba300ab173c4a98d5a0573b6095e9c1186416d702e12cb2bd190b98 # shrinks to case = Case { fx: Group, ops: [TwoHalf(Hot(0), 0), Style(Earlier(0), Index(0))], fault: None }
+cc 007000f1ffa530fe1d8a655b13f2294b2519c4ae188f5e282e7f6d4053e176bc # shrinks to case = Case { fx: Position, ops: [Structural(SGen { sheet2: false, row: true, insert: false, at: 0, count: 1 }), Style(Hot(2), Index(0))], fault: None }
+cc a4c5e3e966a06950eb981650eeb71eece1670b12d41016b5297ef67e287d4cdc # shrinks to case = Case { fx: Group, ops: [Content(Hot(6), Lit(DateTime)), Style(Earlier(0), Index(0))], fault: None }

@@ -151,7 +151,17 @@ pub(crate) struct Styles {
 impl Styles {
     /// The whole registry, every map sorted: a rebased shadow's registry must
     /// equal a fresh activation (ADR-0024 C6c).
+    ///
+    /// `max_ref[CellXfs] == 0` is left out while `cellXfs` has an entry: it only
+    /// guards `push` against a reference at or past the end (`0 >= count`), so
+    /// "0" and "none" answer alike, and C7 (which runs after the registry was
+    /// refreshed) may take the last `s="0"` away, so a kept registry can say 0
+    /// where a scan of the output says none.
     pub(crate) fn dump(&self) -> String {
+        let mut max_ref = self.max_ref.clone();
+        if max_ref.get(&Which::CellXfs) == Some(&0) && self.table(Which::CellXfs).count > 0 {
+            max_ref.remove(&Which::CellXfs);
+        }
         fn sorted<K: std::fmt::Debug, V: std::fmt::Debug>(m: &HashMap<K, V>) -> Vec<String> {
             let mut v: Vec<String> = m.iter().map(|e| format!("{e:?}")).collect();
             v.sort();
@@ -174,7 +184,7 @@ impl Styles {
             (
                 (&self.part, &self.root_prefix, tables, sorted(&self.prefixes), table(&self.csx), exists, counts),
                 (self.next_numfmt, sorted(&self.custom_codes), sorted(&self.dxf_codes), redefined, sorted(&self.codes), self.custom_count),
-                (&self.default, self.default_unreadable, &self.xfs, &self.csx_infos, &self.named, sorted(&self.max_ref)),
+                (&self.default, self.default_unreadable, &self.xfs, &self.csx_infos, &self.named, sorted(&max_ref)),
             )
         )
     }
