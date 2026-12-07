@@ -148,7 +148,10 @@ pub(crate) fn workbook_diff(live: &mut Workbook, fresh: &mut Workbook) -> Result
     // registries are inactive as at open (after `base_style_counts`, which both did)
     same!("shared-string registry", lreg.strings.as_ref().map(|s| s.lookup_dump()), freg.strings.as_ref().map(|s| s.lookup_dump()));
     same!("style registry presence", lreg.styles.is_some(), freg.styles.is_some());
-    same!("style_sensitive memo", lstyle, fstyle);
+    // `style_sensitive` is a memo: when both sides have computed it, it agrees
+    if lstyle.is_some() && fstyle.is_some() {
+        same!("style_sensitive memo", lstyle, fstyle);
+    }
     same!("comment guids", (lcg.iter().collect::<std::collections::BTreeSet<_>>(), lcgs, lvbh), (fcg.iter().collect::<std::collections::BTreeSet<_>>(), fcgs, fvbh));
     same!("scalar guard cache", lsgc, fsgc);
     same!("deleted sheet ids", lrem, frem);

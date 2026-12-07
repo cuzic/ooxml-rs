@@ -622,6 +622,8 @@ impl Journal {
         let keep_shadow = self.is_mutant(SaveMutant::NoReopen);
         #[cfg(not(test))]
         let keep_shadow = false;
+        #[cfg(test)]
+        let stale = self.shadow.removed_sheet_ids.clone();
         let mut rebased_counts = None;
         if !keep_shadow && rebase_policy {
             rebased_counts = self.try_rebase(plan, sst_after);
@@ -649,8 +651,6 @@ impl Journal {
         let records = self.compact_records();
         self.base = new_base;
         if let Some((shadow, counts, sst)) = reopened {
-            #[cfg(test)]
-            let stale = self.shadow.removed_sheet_ids.clone();
             if let Some(shadow) = shadow {
                 self.shadow = shadow;
             }

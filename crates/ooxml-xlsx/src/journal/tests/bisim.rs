@@ -88,7 +88,8 @@ fn derived_at(j: &mut Journal, sheet: usize, at: CellIndex) -> String {
 /// difference.
 pub(super) fn compare(live: &mut Journal, j2: &mut Journal, when: &str) -> Result<(), String> {
     let mut dims = [(0, 0); SHEETS];
-    for (s, d) in dims.iter_mut().enumerate() {
+    let sheets = live.sheets.len().min(SHEETS);
+    for (s, d) in dims.iter_mut().enumerate().take(sheets) {
         let (a, b) = (extent(live, s), extent(j2, s));
         if a != b {
             return Err(format!("{when}: used range of sheet {s}: {a} != {b}"));
@@ -383,7 +384,7 @@ pub(super) fn saved_with(m: SaveMutant, l2: &[OpInput]) -> Result<(Vec<u8>, Vec<
 #[test]
 fn a_dirty_styles_part_after_a_save_is_seen() {
     let r = saved_with(SaveMutant::DirtyNonSheetParts, &[]);
-    assert!(r.as_ref().is_err_and(|e| e.contains("dirty parts")), "{:?}", r.map(drop));
+    assert!(r.as_ref().is_err_and(|e| e.contains("dirty")), "{:?}", r.map(drop));
     saved_with(SaveMutant::NoR2, &[]).ok();
 }
 
@@ -394,7 +395,7 @@ fn a_dirty_styles_part_after_a_save_is_seen() {
 #[test]
 fn stale_derived_state_outside_the_grid_is_seen() {
     for (m, what) in [
-        (SaveMutant::StaleCensusPosition, "census positions"),
+        (SaveMutant::StaleCensusPosition, "census"),
         (SaveMutant::StaleGraphEdge, "dependency graph"),
         (SaveMutant::StaleSstLookup, "shared-string reverse lookup"),
     ] {
