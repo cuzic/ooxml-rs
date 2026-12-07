@@ -143,6 +143,43 @@ fn deferred_elements_decline_and_nothing_changes() {
     assert!(none.serialize_for_rebase().is_ok());
 }
 
+/// Review round 1, M1 of #532: a lens can set the attribute-spelling preference
+/// on a tree with no edits (it does not dirty the tree), the rebase does not walk
+/// such a tree, and the flag used to survive it. A reopen has no flag, so the
+/// next edit must render as it does after a reopen.
+#[test]
+fn a_spelling_preference_on_a_clean_tree_does_not_survive_a_rebase() {
+    clean_tree_spelling_case();
+}
+
+fn clean_tree_spelling_case() {
+    use crate::name::XName;
+    use crate::xml::{RawAttr, SStr, node_at_mut};
+    for defer in [false, true] {
+        let src = "<a><b  x = '1'><d  z = '3'/></b><c/></a>";
+        const DEFER_B: &[QName] = &[QName::new("", "b")];
+        let opts = if defer { ParseOptions::default().with_defer(DEFER_B) } else { ParseOptions::default() };
+        let mut doc = XmlDocument::parse_with(src.as_bytes(), &opts).unwrap();
+        // the flag on b and on a descendant of b (expanding a deferred b first)
+        node_at_mut(doc.root_mut(), &[0]).preserve_attribute_spelling();
+        node_at_mut(doc.root_mut(), &[0, 0]).preserve_attribute_spelling();
+        assert!(!doc.is_dirty());
+        let (out, plan) = doc.serialize_for_rebase().unwrap();
+        assert_eq!(&*out, src);
+        doc.apply_rebase(plan);
+        let mut twin = XmlDocument::parse_with(out.as_bytes(), &opts).unwrap();
+        for d in [&mut doc, &mut twin] {
+            for path in [&[0usize][..], &[0, 0]] {
+                let n = node_at_mut(d.root_mut(), path);
+                n.push_attr(RawAttr { name: XName::new("".into(), "y", None), value: SStr::from("2") });
+                mark_path_dirty(d.root_mut(), path).mark_own_dirty();
+            }
+        }
+        assert_eq!(doc.serialize(), twin.serialize(), "defer: {defer}");
+        assert!(doc.serialize().contains("<b x=\"1\" y=\"2\">"), "{}", doc.serialize());
+    }
+}
+
 /// Fixed cases (regression seeds of the review of this slice): the
 /// `AlternateContent` hint of a copied subtree survives the move; the hint of
 /// a re-rendered node is exact again once its `AlternateContent` child is gone.
@@ -171,6 +208,8 @@ fn node_hint(d: &XmlDocument, i: usize) -> bool {
 /// Every hand mutant of the Layer 2 half is caught by the oracle above.
 #[test]
 fn layer2_mutants_are_killed() {
+    // M1 of review round 1: the flag on a tree the rebase does not walk
+    assert!(panics_with(Mutant::SpellingFlagKept, clean_tree_spelling_case), "SpellingFlagKept survives the clean-tree case");
     for (m, killer) in [
         (Mutant::TextNotShifted, "rebase_equals_reparse"),
         (Mutant::CloseNotShifted, "rebase_equals_reparse"),

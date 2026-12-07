@@ -43,6 +43,17 @@ pub enum RebaseDeclineReason {
     DeferredNodes,
     /// The output is longer than the largest span offset (2 GiB - 1 byte).
     SpanLimit,
+    /// `[Content_Types].xml` or the package relationships of the output
+    /// cannot be read (a reopen would refuse the output too).
+    RegistryUnreadable,
+    /// The output's parts add up to more than the package's
+    /// `max_package_bytes` (a reopen would refuse it with `PackageTooLarge`).
+    PackageTooLarge,
+    /// The package relationships use the ECMA-376 Strict namespace (a reopen
+    /// would refuse the output with `StrictNotSupported`).
+    StrictPackage,
+    /// The output's zip does not match the package's parts.
+    OutputUnreadable,
 }
 
 impl std::fmt::Display for RebaseDeclineReason {
@@ -50,6 +61,10 @@ impl std::fmt::Display for RebaseDeclineReason {
         match self {
             RebaseDeclineReason::DeferredNodes => f.write_str("the tree has deferred (build-on-demand) elements"),
             RebaseDeclineReason::SpanLimit => f.write_str("the output exceeds the XML span limit"),
+            RebaseDeclineReason::RegistryUnreadable => f.write_str("a registry part of the output cannot be read"),
+            RebaseDeclineReason::PackageTooLarge => f.write_str("the output exceeds the package size limit"),
+            RebaseDeclineReason::StrictPackage => f.write_str("the output is an ECMA-376 Strict package"),
+            RebaseDeclineReason::OutputUnreadable => f.write_str("the output's zip does not match the package's parts"),
         }
     }
 }
@@ -201,6 +216,23 @@ impl RawNode {
         }
     }
 
+    /// Drops every attribute-spelling preference below (and at) this node.
+    /// A tree with no edits is not walked by the rebase, but a lens can set
+    /// the preference without dirtying it ([`crate::LensMut::preserve_attribute_spelling`]),
+    /// and a reopen of the output has none.
+    fn clear_spelling_preferences(&mut self) {
+        self.span.start &= MAX_SPAN_OFFSET;
+        let children = match &mut self.children {
+            Children::Built(children) => Some(children),
+            Children::Deferred(deferred) => deferred.children.get_mut(),
+        };
+        for child in children.into_iter().flatten() {
+            if let RawItem::Element(n) = child {
+                n.clear_spelling_preferences();
+            }
+        }
+    }
+
     /// The counters of a fresh parse: nothing is dirty and the element list is
     /// the source's.
     fn settle_children(&mut self) {
@@ -336,6 +368,15 @@ impl XmlDocument {
         Ok((new.clone(), SpanPlan { old: self.source.clone(), new, recs: walk.recs }))
     }
 
+    /// Drops every attribute-spelling preference in the tree, which
+    /// [`LensMut::preserve_attribute_spelling`](crate::LensMut::preserve_attribute_spelling)
+    /// can set on a tree that is not dirty. Used for the trees a rebase does not walk.
+    pub(crate) fn clear_spelling_preferences(&mut self) {
+        if !mutated!(SpellingFlagKept) {
+            self.root.clear_spelling_preferences();
+        }
+    }
+
     /// Makes the output of [`Self::serialize_for_rebase`] this tree's parse
     /// source, as if the output had just been parsed: every node and text has
     /// its span in the output, no dirty flag or edit-time preference is set,
@@ -346,7 +387,10 @@ impl XmlDocument {
     /// recorded (the package's generation check does).
     pub(crate) fn apply_rebase(&mut self, plan: SpanPlan) {
         if plan.recs.is_empty() {
-            return; // nothing was dirty: nothing moves
+            // Nothing was dirty: nothing moves. A preference set without an
+            // edit is still dropped, as a reopen would have none.
+            self.clear_spelling_preferences();
+            return;
         }
         assert!(Arc::ptr_eq(&self.source, &plan.old), "the rebase plan belongs to another source");
         let mut census: Vec<(QName, usize)> = self.census.iter().map(|&(q, _)| (q, 0)).collect();
