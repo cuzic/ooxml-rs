@@ -1110,7 +1110,7 @@ fn formula_census(pkg: &Package, wb_rels: &Relationships, sheets: &[SheetEntry],
             continue;
         }
         if let Some(r) = reuse
-            && r.is_clean(part)
+            && r.is_clean(i, part)
         {
             r.copy_sheet(i, &mut census);
             continue;

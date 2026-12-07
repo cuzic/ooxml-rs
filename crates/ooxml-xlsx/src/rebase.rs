@@ -60,8 +60,11 @@ impl CensusReuse<'_> {
             && self.old_sheets.iter().zip(sheets).all(|(a, b)| a.part == b.part && a.kind == b.kind)
     }
 
-    pub(crate) fn is_clean(&self, part: &str) -> bool {
-        !self.rerendered.contains(part)
+    /// The sheet's census slice is what a scan of the output reads, in the same
+    /// order: its part is the output's byte for byte and no edit removed or
+    /// added one of its entries (a restored cell has a new, later id).
+    pub(crate) fn is_clean(&self, sheet: usize, part: &str) -> bool {
+        !self.rerendered.contains(part) && !self.old.disturbed.contains(&sheet)
     }
 
     pub(crate) fn skipped(&self, sheet: usize) -> bool {

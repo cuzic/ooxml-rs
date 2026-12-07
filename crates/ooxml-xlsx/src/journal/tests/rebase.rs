@@ -319,6 +319,16 @@ fn mutant_rebase_keeps_the_old_census_is_killed() {
     rebased_diff(&group_workbook("A1:H6"), &[num("A2", 99.0)], None).unwrap();
 }
 
+/// A formula removed and written back (R2's restore) has a later census id than
+/// the cells after it; a fresh open numbers them in document order. The sheet is
+/// scanned again, not copied (`Census::disturbed`).
+#[test]
+fn a_restored_formula_has_the_census_ids_of_a_scan() {
+    rebased_diff(&oracle(), &[num("A5", 5.0), formula("A5", "1+1"), num("C1", 3.0), formula("C1", "A1*2")], None).unwrap();
+    rebased_diff(&group_workbook("A1:H6"), &[num("D2", 1.0), num("A2", 99.0)], None).unwrap();
+    rebased_diff(&group_workbook("A1:H6"), &[formula("E3", "$A3+E$1"), c1("E3", CellCall::ClearValue)], None).unwrap();
+}
+
 /// The registries stay active with the session's lookups.
 #[test]
 fn mutant_rebase_keeps_the_registries_is_killed() {

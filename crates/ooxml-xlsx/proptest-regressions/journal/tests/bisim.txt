@@ -6,3 +6,4 @@
 # everyone who runs the test benefits from these saved cases.
 cc 2628f09c582ea4153acd4992ea5dca1d85b86f456a789de558c277b49debd41a # shrinks to (l1, l2) = (Case { fx: OutOfOrder, ops: [TwoHalf(Hot(4), 1)], fault: None }, Case { fx: OutOfOrder, ops: [Groups([(Earlier(0), DateTime)])], fault: None })
 cc 013bd9a3a7b781f441e8462149f5a9c9d08806671302d5cf773b4f3c48bf6f49 # shrinks to (l1, l2) = (Case { fx: Position, ops: [Style(Hot(0), Session(0))], fault: None }, Case { fx: Position, ops: [Content(Earlier(1), Lit(OwnFormula))], fault: None })
+cc decb75453435a165b8b493984a243cd4a953581e79528d0e6914985c852eb5f0 # C6c: rebased census ids not in document order (oracle 13)
