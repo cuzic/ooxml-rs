@@ -103,7 +103,8 @@ fn new_journal_starts_from_the_template() {
 
 #[test]
 fn refusals_change_nothing_and_have_their_kind() {
-    let mut j = Journal::from_bytes(base()).unwrap();
+    let bytes = base(); // one Base for both Journals (the clock stamp, see below)
+    let mut j = Journal::from_bytes(bytes.clone()).unwrap();
     j.write_cells(sheet1(), &[(at(5, 0), CellWrite::Number(9.0))]).unwrap();
     let seq = j.current_seq();
     let cached = CellValue::Number(1.0);
@@ -150,7 +151,7 @@ fn refusals_change_nothing_and_have_their_kind() {
         ]
     );
     // the bytes are those of a Journal that never saw the refused calls
-    let mut clean = Journal::from_bytes(base()).unwrap();
+    let mut clean = Journal::from_bytes(bytes).unwrap();
     clean.write_cells(sheet1(), &[(at(5, 0), CellWrite::Number(9.0))]).unwrap();
     assert_eq!(j.to_bytes().unwrap(), clean.to_bytes().unwrap());
 }
@@ -176,9 +177,13 @@ fn truncate_refusals_carry_their_reason() {
 
 #[test]
 fn transaction_round_trip_restores_the_entry_state() {
+    // one Base for both: `Workbook::new` stamps created/modified with the
+    // wall clock to the second, so two `base()` calls straddling a second
+    // differ in docProps/core.xml (a flaky failure on CI, PR #535)
+    let bytes = base();
     for prefix in [false, true] {
-        let mut j = Journal::from_bytes(base()).unwrap();
-        let mut reference = Journal::from_bytes(base()).unwrap();
+        let mut j = Journal::from_bytes(bytes.clone()).unwrap();
+        let mut reference = Journal::from_bytes(bytes.clone()).unwrap();
         if prefix {
             for x in [&mut j, &mut reference] {
                 x.write_cells(sheet1(), &[(at(3, 3), CellWrite::String("kept"))]).unwrap();

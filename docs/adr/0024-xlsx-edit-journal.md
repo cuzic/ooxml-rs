@@ -1126,13 +1126,22 @@ moved revision 7's §4.2 `start`, §4.4, §7, §7.1, §7.2 and the Commit-time p
   4. A second save-side bug, also under `Reopen`: oracle 1 over the structural generator failed once with
   `fullCalcOnLoad: true in the output, expected false` for `Case { fx: Position, ops: [Content(Grid(0, 3),
   Revert), Groups([(Earlier(0), Iso("2024-01-02T03:04:05.000Z"))])] }` (seed not committed, same reason).
-  5. The #516 and #531 drafts are superseded. 6. (m2) After a truncate back to the commit mark in a
-  second session, a save with an empty log keeps the shadow as it is: the registry stays active, the
-  fast truncate's cell restore rewrote the `sst` `@count` from `refs`, and the part holds a dirty node. The
-  output is unaffected (the next save's R4 resets or recomputes it; later outputs equal Reopen's), and
-  Reopen has the same kind of drift (a string written, truncated, empty-log save leaves a session item
-  in the string cache). Either rebase or reopen when the shadow is dirty after an empty-log save, and
-  add a "truncate to the mark, then save" sequence to oracle 13's generator.
+  5. The #516 and #531 drafts are superseded. 6. (M2, upgraded from m2; fixed in C6d) After a fast truncate back to the commit mark, the shadow was not
+  a fresh open of the Base (a cell restore rewrote the `sst` `@count` from `refs`, the string cache kept the
+  cut ops' items, the registry stayed active), and a save with an empty log kept it as it was. This was
+  **not output-neutral** as m2 first said: the output was always the Base bytes (§7.2 step 1; §10.3), but the
+  kept shadow could later disagree with a fresh open under `Reopen` too (reproduced: a string written then
+  overwritten by a number, truncate to the mark, empty-log save: the string cache holds the session items).
+  Fix: `Journal` records that a fast truncate restored the shadow (`shadow_restored`); an empty-log save
+  replays the (empty) log, which is a fresh open of the Base, when the flag is set (a replay truncate and any
+  re-rendering save clear it), then returns the Base bytes. Decided by §7.2 (an empty log saves the Base,
+  and the shadow it keeps must be the Base's) and §10.3 (replay is the truncation; the fast path is a
+  shortcut to it), not by loosening a comparison. Tests: `an_empty_log_save_after_a_truncate_to_the_mark_is_a_clean_base`
+  (both policies, with and without a prior save, fast and replay, a string case and a structural case) and
+  the mutant `EmptyLogKeepsRestoredShadow`. The public test `transaction_round_trip_restores_the_entry_state`
+  that failed on PR CI was a separate flake: it built its two Journals from two `base()` calls, and
+  `Workbook::new` stamps `docProps/core.xml` with the wall clock to the second (about 2.5% of runs); it now
+  uses one Base.
 - **J2d: splice, echo ends, oracle 11 across epochs.** (a) *Splice* is
   `OpKind::Splice { axis, at, delete, values }` (`values[i]`: the new line `i`'s
   `(index on the other axis, value)` pairs, values only: no styles or heights),

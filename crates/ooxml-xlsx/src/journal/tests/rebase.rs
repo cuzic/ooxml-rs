@@ -565,3 +565,72 @@ fn a_rebased_shadow_equals_a_fresh_open_on_every_fixture() {
     assert!(checked > 30, "fixtures checked: {checked}");
     assert!(after.0 - before.0 > 30, "rebased saves: {}", after.0 - before.0);
 }
+
+/// PR #535 round 1 M2 (upgraded from m2). A truncate back to the commit mark
+/// leaves an empty log, and the save of an empty log is the Base (§7.2, §10.3);
+/// the shadow it keeps must be what a fresh open of that Base is: no dirty
+/// node, no registry item or `@count` of a cut op. Every combination of
+/// policy, a prior save, the fast and the replay truncate; the cut ops are
+/// the reviewer's case (a string overwritten by numbers, so the fast
+/// restore rewrites `sst/@count`) and a structural/sheet-free mix.
+#[test]
+fn an_empty_log_save_after_a_truncate_to_the_mark_is_a_clean_base() {
+    empty_log_cases(None).unwrap();
+}
+
+/// The mutant keeps the restored shadow on an empty-log save: the test fails.
+#[test]
+fn mutant_empty_log_keeps_the_restored_shadow_is_killed() {
+    let e = empty_log_cases(Some(SaveMutant::EmptyLogKeepsRestoredShadow)).unwrap_err();
+    assert!(e.contains("differs from a fresh open") || e.contains("shared-string"), "{e}");
+}
+
+fn empty_log_cases(m: Option<SaveMutant>) -> Result<(), String> {
+    use crate::journal::ids::{Axis, StepKind};
+    let cut: [(&str, Vec<OpInput>); 2] = [
+        ("strings", vec![c1("B3", CellCall::String("new".into())), num("B3", 2.0), c1("A5", CellCall::String("more".into())), num("A1", 9.0)]),
+        (
+            "structural",
+            vec![
+                num("A1", 100.0),
+                c1("A5", CellCall::String("t".into())),
+                formula("A3", "A1+1"),
+                OpInput { sheet: 0, kind: OpKind::Structural { axis: Axis::Row, kind: StepKind::Insert, at: 1, count: 2 } },
+                num("A2", 3.0),
+            ],
+        ),
+    ];
+    for p in [SavePolicy::Reopen, SavePolicy::Rebase] {
+        for prior in [false, true] {
+            for fast in [true, false] {
+                for (name, ops) in &cut {
+                    let when = format!("{p:?} prior {prior} fast {fast} {name}");
+                    let mut j = open(&oracle(), m);
+                    j.set_save_policy(p);
+                    if prior {
+                        run_ops(&mut j, &first_session());
+                        j.save().unwrap();
+                    }
+                    let base = j.save().unwrap();
+                    let mark = j.commit_mark();
+                    j.fast_off = !fast;
+                    run_ops(&mut j, ops);
+                    j.truncate(mark).unwrap();
+                    let out = j.save().unwrap();
+                    assert!(out == base, "{when}: the empty-log save is the Base bytes");
+                    let mut fresh = open(&out, None);
+                    check_shadow(&mut j, &mut fresh, &when)?;
+                    compare(&mut j, &mut fresh, &when)?;
+                    // the next session goes as on a fresh open
+                    let next = [num("D6", 8.0), c1("B3", CellCall::String("after".into()))];
+                    run_ops(&mut j, &next);
+                    run_ops(&mut fresh, &next);
+                    if j.save().unwrap() != fresh.save().unwrap() {
+                        return Err(format!("{when}: the session after the truncate differs"));
+                    }
+                }
+            }
+        }
+    }
+    Ok(())
+}

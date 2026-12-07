@@ -302,6 +302,12 @@ pub(crate) struct Journal {
     /// structural step succeeded (so it fires in the second step).
     #[cfg(all(test, feature = "fault-injection"))]
     splice_fault_after_first: Option<(crate::workbook::ApplyStep, bool)>,
+    /// A fast truncate put the shadow back by cell restores, which is not a
+    /// fresh open (a restore rewrites `sst/@count`, the string cache keeps the
+    /// cut ops' items). Cleared by a replay and by a save that re-renders; an
+    /// empty-log save (the Base bytes) replays first when it is set (PR #535
+    /// round 1 M2).
+    shadow_restored: bool,
     /// Hand mutants of `truncate` (`tests/truncate.rs`).
     #[cfg(test)]
     trunc_mutant: Option<truncate::TruncMutant>,
@@ -440,6 +446,7 @@ impl Journal {
             splice_mutant: None,
             #[cfg(all(test, feature = "fault-injection"))]
             splice_fault_after_first: None,
+            shadow_restored: false,
             #[cfg(test)]
             trunc_mutant: None,
             #[cfg(test)]

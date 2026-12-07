@@ -87,6 +87,8 @@ pub(crate) enum SaveMutant {
     DimensionByTracked,
     /// The stale mark is set after step 2 instead of before it.
     StaleAfterStep2,
+    /// An empty-log save keeps the shadow a fast truncate restored (PR #535 M2).
+    EmptyLogKeepsRestoredShadow,
     /// The shadow is kept, not reopened from the output.
     NoReopen,
     /// The reopened shadow keeps the old session's deleted sheet ids (oracle 13).
@@ -510,6 +512,15 @@ impl Journal {
         self.shadow.parked_strings = None;
         // 1. empty log since the commit mark: the Base bytes (GetPut)
         if self.log.is_empty() {
+            // the shadow is the Base's: after a fast truncate it is not, so
+            // it is replayed (an empty log is a fresh open of the Base)
+            #[cfg(test)]
+            let keep = self.is_mutant(SaveMutant::EmptyLogKeepsRestoredShadow);
+            #[cfg(not(test))]
+            let keep = false;
+            if self.shadow_restored && !keep {
+                self.rebuild()?;
+            }
             return Ok(self.base.to_vec());
         }
         let mark = Mark {
@@ -528,6 +539,8 @@ impl Journal {
         match r {
             Ok(bytes) => {
                 self.stale = None;
+                // the shadow is the output's (a reopen or a rebase)
+                self.shadow_restored = false;
                 Ok(bytes)
             }
             Err(source) => {
