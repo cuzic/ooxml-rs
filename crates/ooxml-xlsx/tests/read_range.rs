@@ -526,7 +526,7 @@ fn fixture_reads_never_modify_the_package() {
             common::assert_l1_except(&input, &after, &[]);
         }
     }
-    assert_eq!(complete, 272);
+    assert_eq!(complete, 276);
     assert_eq!(refused.get("RangeTooLarge"), Some(&4));
     assert_eq!(
         skipped,

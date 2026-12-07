@@ -1,0 +1,318 @@
+//! The public Journal API from outside the crate (ADR-0023 U8a).
+
+use ooxml_xlsx::{
+    CellIndex, CellRange, CellValue, CellWrite, Error, Journal, ReadOptions, SheetRef, TruncateRefusal, UsedRange,
+    Workbook,
+};
+
+fn at(row: u32, col: u32) -> CellIndex {
+    CellIndex { row, col }
+}
+
+fn range(r0: u32, c0: u32, r1: u32, c1: u32) -> CellRange {
+    CellRange { first: at(r0, c0), last: at(r1, c1) }
+}
+
+fn sheet1<'a>() -> SheetRef<'a> {
+    SheetRef::Name("Sheet1")
+}
+
+/// A base with a number, a string, a formula and a date.
+fn base() -> Vec<u8> {
+    let mut wb = Workbook::new().unwrap();
+    wb.write_cells(
+        sheet1(),
+        &[
+            (at(0, 0), CellWrite::Number(1.0)),
+            (at(0, 1), CellWrite::String("x")),
+            (at(1, 0), CellWrite::Formula("A1*2")),
+            (at(2, 0), CellWrite::IsoDate("2024-03-05T00:00:00.000Z")),
+        ],
+    )
+    .unwrap();
+    wb.to_bytes().unwrap()
+}
+
+fn read(wb: &mut Workbook, sheet: SheetRef<'_>) -> ooxml_xlsx::RangeRead {
+    let o = ReadOptions { formulas: ooxml_xlsx::FormulaRead::Text, ..ReadOptions::default() };
+    wb.read_range(sheet, range(0, 0, 9, 4), &o).unwrap()
+}
+
+fn read_j(j: &mut Journal, sheet: SheetRef<'_>) -> ooxml_xlsx::RangeRead {
+    let o = ReadOptions { formulas: ooxml_xlsx::FormulaRead::Text, ..ReadOptions::default() };
+    j.read_range(sheet, range(0, 0, 9, 4), &o).unwrap()
+}
+
+#[test]
+fn open_read_write_save_reopen_uses_every_public_method() {
+    let dir = std::env::temp_dir().join(format!("ooxml-u8a-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let src = dir.join("in.xlsx");
+    std::fs::write(&src, base()).unwrap();
+
+    let mut j = Journal::open(&src).unwrap();
+    assert_eq!(j.sheet_names().unwrap(), ["Sheet1"]);
+    assert!(!j.date1904().unwrap());
+    assert!(j.edit_refusal().is_none());
+    assert!(j.defined_names().unwrap().is_empty());
+    assert!(matches!(j.resolve_defined_name("nope", None), Err(Error::NoSuchName(_))));
+    let used = j.used_range(sheet1(), UsedRange::Values).unwrap().unwrap();
+    assert_eq!(used.last, at(2, 1));
+    assert_eq!(j.first_free_row(sheet1(), None, UsedRange::Values).unwrap(), Some(3));
+    let r = read_j(&mut j, sheet1());
+    assert_eq!(r.cells[0].value, ooxml_xlsx::ReadValue::Number(1.0));
+
+    let s0 = j.current_seq();
+    j.write_cells(sheet1(), &[(at(4, 0), CellWrite::Number(5.0))]).unwrap();
+    assert!(j.current_seq() > s0);
+    assert_eq!(j.write_changed_cells(sheet1(), &[(at(4, 0), CellWrite::Number(5.0))]).unwrap(), 0);
+    assert_eq!(j.write_changed_cells(sheet1(), &[(at(4, 1), CellWrite::String("y"))]).unwrap(), 1);
+    assert_eq!(j.clear_range(sheet1(), range(4, 1, 4, 1)).unwrap(), 1);
+    j.add_sheet("Two", 1).unwrap();
+    j.rename_sheet("Two", "Three").unwrap();
+    j.move_sheet(1, 0).unwrap();
+    assert_eq!(j.sheet_names().unwrap(), ["Three", "Sheet1"]);
+    j.insert_rows(sheet1(), 0, 1).unwrap();
+    j.insert_cols(sheet1(), 0, 1).unwrap();
+    j.delete_cols(sheet1(), 0, 1).unwrap();
+    j.delete_rows(sheet1(), 0, 1).unwrap();
+    j.delete_sheet("Three").unwrap();
+    assert_eq!(j.sheet_names().unwrap(), ["Sheet1"]);
+
+    let out = dir.join("out.xlsx");
+    j.save(&out).unwrap();
+    assert_eq!(std::fs::read(&out).unwrap(), j.to_bytes().unwrap(), "save writes the commit bytes");
+    let mut back = Journal::open(&out).unwrap();
+    let r = read_j(&mut back, sheet1());
+    assert_eq!(r.cells[4 * 5].value, ooxml_xlsx::ReadValue::Number(5.0));
+    let mut wb = Workbook::open(&out).unwrap();
+    assert_eq!(read(&mut wb, sheet1()), r);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn new_journal_starts_from_the_template() {
+    let mut j = Journal::new().unwrap();
+    assert_eq!(j.sheet_names().unwrap(), ["Sheet1"]);
+    assert_eq!(j.current_seq(), 0);
+    j.write_cells(sheet1(), &[(at(0, 0), CellWrite::String("hi"))]).unwrap();
+    let bytes = j.to_bytes().unwrap();
+    let mut wb = Workbook::from_bytes(bytes).unwrap();
+    assert_eq!(read(&mut wb, sheet1()).cells[0].value, ooxml_xlsx::ReadValue::Text("hi".into()));
+}
+
+#[test]
+fn refusals_change_nothing_and_have_their_kind() {
+    let mut j = Journal::from_bytes(base()).unwrap();
+    j.write_cells(sheet1(), &[(at(5, 0), CellWrite::Number(9.0))]).unwrap();
+    let seq = j.current_seq();
+    let cached = CellValue::Number(1.0);
+    let bad_number = [(at(6, 0), CellWrite::Number(f64::NAN))];
+    let fwr = [(at(6, 0), CellWrite::FormulaWithResult("1+1", &cached))];
+    let bad_formula = [(at(6, 0), CellWrite::Formula("1+"))];
+    let ok_then_bad = [(at(7, 0), CellWrite::Number(1.0)), (at(6, 0), CellWrite::Formula("1+"))];
+
+    let mut kinds = Vec::new();
+    let mut check = |j: &mut Journal, e: Error| {
+        assert_eq!(j.current_seq(), seq, "{e}");
+        kinds.push(e.kind());
+    };
+    let e = j.write_cells(sheet1(), &bad_number).unwrap_err();
+    check(&mut j, e);
+    let e = j.write_cells(sheet1(), &fwr).unwrap_err();
+    check(&mut j, e);
+    let e = j.write_cells(sheet1(), &bad_formula).unwrap_err();
+    check(&mut j, e);
+    let e = j.write_cells(sheet1(), &ok_then_bad).unwrap_err();
+    check(&mut j, e);
+    let e = j.write_cells(SheetRef::Name("Nope"), &bad_number).unwrap_err();
+    check(&mut j, e);
+    let e = j.write_cells(SheetRef::Index(7), &bad_number).unwrap_err();
+    check(&mut j, e);
+    let e = j.insert_rows(sheet1(), 0, 0).unwrap_err();
+    check(&mut j, e);
+    let e = j.rename_sheet("Nope", "X").unwrap_err();
+    check(&mut j, e);
+    let e = j.truncate(seq + 1).unwrap_err();
+    check(&mut j, e);
+    assert_eq!(
+        kinds,
+        [
+            "InvalidNumber",
+            "JournalUnsupported",
+            "InvalidFormula",
+            "InvalidFormula",
+            "NoSuchSheet",
+            "NoSuchSheet",
+            "InvalidStructuralBand",
+            "NoSuchSheet",
+            "TruncateRefused"
+        ]
+    );
+    // the bytes are those of a Journal that never saw the refused calls
+    let mut clean = Journal::from_bytes(base()).unwrap();
+    clean.write_cells(sheet1(), &[(at(5, 0), CellWrite::Number(9.0))]).unwrap();
+    assert_eq!(j.to_bytes().unwrap(), clean.to_bytes().unwrap());
+}
+
+#[test]
+fn truncate_refusals_carry_their_reason() {
+    let mut j = Journal::from_bytes(base()).unwrap();
+    let entry = j.current_seq();
+    j.write_cells(sheet1(), &[(at(5, 0), CellWrite::Number(9.0))]).unwrap();
+    let last = j.current_seq();
+    let Err(Error::TruncateRefused { seq, reason }) = j.truncate(last + 3) else { panic!("past end") };
+    assert_eq!((seq, reason), (last + 3, TruncateRefusal::PastEnd { last }));
+    assert_eq!(j.current_seq(), last);
+    j.to_bytes().unwrap();
+    let committed = j.current_seq();
+    let before = j.to_bytes().unwrap();
+    let Err(e) = j.truncate(entry) else { panic!("before commit") };
+    assert_eq!(e.kind(), "TruncateRefused");
+    assert!(matches!(e, Error::TruncateRefused { reason: TruncateRefusal::BeforeCommit { .. }, .. }));
+    assert_eq!(j.current_seq(), committed);
+    assert_eq!(j.to_bytes().unwrap(), before);
+}
+
+#[test]
+fn transaction_round_trip_restores_the_entry_state() {
+    for prefix in [false, true] {
+        let mut j = Journal::from_bytes(base()).unwrap();
+        let mut reference = Journal::from_bytes(base()).unwrap();
+        if prefix {
+            for x in [&mut j, &mut reference] {
+                x.write_cells(sheet1(), &[(at(3, 3), CellWrite::String("kept"))]).unwrap();
+            }
+        }
+        let e = j.current_seq();
+        j.write_cells(sheet1(), &[(at(0, 0), CellWrite::Number(100.0)), (at(8, 0), CellWrite::Formula("A1+1"))]).unwrap();
+        j.insert_rows(sheet1(), 1, 2).unwrap();
+        j.add_sheet("Tmp", 1).unwrap();
+        j.rename_sheet("Sheet1", "Renamed").unwrap();
+        j.delete_cols(SheetRef::Name("Renamed"), 0, 1).unwrap();
+        j.clear_range(SheetRef::Name("Renamed"), range(0, 0, 9, 4)).unwrap();
+        assert!(j.current_seq() > e);
+        j.truncate(e).unwrap();
+        assert_eq!(j.current_seq(), e);
+        assert_eq!(j.sheet_names().unwrap(), ["Sheet1"]);
+        assert_eq!(j.to_bytes().unwrap(), reference.to_bytes().unwrap(), "prefix {prefix}");
+    }
+}
+
+#[test]
+fn commit_then_truncate_to_the_entry_is_refused_and_changes_nothing() {
+    let mut j = Journal::from_bytes(base()).unwrap();
+    let e = j.current_seq();
+    j.write_cells(sheet1(), &[(at(0, 0), CellWrite::Number(7.0))]).unwrap();
+    let committed = j.to_bytes().unwrap();
+    let seq = j.current_seq();
+    assert!(seq > e);
+    let err = j.truncate(e).unwrap_err();
+    assert_eq!(err.kind(), "TruncateRefused");
+    assert_eq!(j.current_seq(), seq);
+    assert_eq!(j.to_bytes().unwrap(), committed);
+}
+
+/// The same calls on the sequential `Workbook` and on the Journal read, and
+/// save to something that reads, the same.
+#[test]
+fn matches_the_sequential_workbook() {
+    let mut wb = Workbook::from_bytes(base()).unwrap();
+    let mut j = Journal::from_bytes(base()).unwrap();
+
+    let cached = [
+        (at(3, 0), CellWrite::Number(2.5)),
+        (at(3, 1), CellWrite::Bool(true)),
+        (at(3, 2), CellWrite::IsoDate("2020-02-29T00:00:00.000Z")),
+        (at(3, 3), CellWrite::Formula("SUM(A1:A4)")),
+        (at(0, 1), CellWrite::Clear),
+    ];
+    wb.write_cells(sheet1(), &cached).unwrap();
+    j.write_cells(sheet1(), &cached).unwrap();
+    wb.add_sheet("Other", 1).unwrap();
+    j.add_sheet("Other", 1).unwrap();
+    wb.write_cells(SheetRef::Name("Other"), &[(at(0, 0), CellWrite::String("o"))]).unwrap();
+    j.write_cells(SheetRef::Name("Other"), &[(at(0, 0), CellWrite::String("o"))]).unwrap();
+    wb.worksheet_by_name("Sheet1").unwrap().insert_rows(1, 2).unwrap();
+    j.insert_rows(sheet1(), 1, 2).unwrap();
+    wb.worksheet_by_name("Sheet1").unwrap().delete_cols(1, 1).unwrap();
+    j.delete_cols(sheet1(), 1, 1).unwrap();
+    wb.rename_sheet("Other", "Renamed").unwrap();
+    j.rename_sheet("Other", "Renamed").unwrap();
+    wb.move_sheet(1, 0).unwrap();
+    j.move_sheet(1, 0).unwrap();
+
+    assert_eq!(j.sheet_names().unwrap(), wb.sheet_names().collect::<Vec<_>>());
+    for name in ["Sheet1", "Renamed"] {
+        let s = SheetRef::Name(name);
+        assert_eq!(read_j(&mut j, s), read(&mut wb, s), "{name}");
+        for mode in [UsedRange::Values, UsedRange::Stored] {
+            assert_eq!(j.used_range(s, mode).unwrap(), wb.used_range(s, mode).unwrap(), "{name}");
+            assert_eq!(
+                j.first_free_row(s, None, mode).unwrap(),
+                wb.first_free_row(s, None, mode).unwrap(),
+                "{name}"
+            );
+        }
+    }
+    let mut saved_wb = Workbook::from_bytes(wb.to_bytes().unwrap()).unwrap();
+    let mut saved_j = Workbook::from_bytes(j.to_bytes().unwrap()).unwrap();
+    assert_eq!(saved_j.sheet_names().collect::<Vec<_>>(), saved_wb.sheet_names().collect::<Vec<_>>());
+    for name in ["Sheet1", "Renamed"] {
+        let s = SheetRef::Name(name);
+        assert_eq!(read(&mut saved_j, s), read(&mut saved_wb, s), "saved {name}");
+        assert_eq!(
+            saved_j.used_range(s, UsedRange::Stored).unwrap(),
+            saved_wb.used_range(s, UsedRange::Stored).unwrap()
+        );
+    }
+}
+
+#[test]
+fn journal_is_send() {
+    fn is_send<T: Send>(_: &T) {}
+    is_send(&Journal::new().unwrap());
+}
+
+/// Round 1 M1: `save(path)` writes the commit's bytes (`to_bytes()`), not a
+/// re-zipped copy: an unedited save of a third-party file is the file itself.
+#[test]
+fn save_writes_the_bytes_of_to_bytes_for_reference_fixtures() {
+    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../reference/fixtures/xlsx");
+    let dir = std::env::temp_dir().join(format!("ooxml-u8a-save-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let mut files = Vec::new();
+    for sub in ["poi", "calamine", "poi-phase2"] {
+        if let Ok(rd) = std::fs::read_dir(root.join(sub)) {
+            files.extend(rd.flatten().map(|e| e.path()).filter(|p| p.extension().is_some_and(|x| x == "xlsx")));
+        }
+    }
+    files.sort();
+    let (mut unedited, mut edited, mut rewritten_before) = (0, 0, 0);
+    for f in files {
+        let input = std::fs::read(&f).unwrap();
+        let Ok(mut j) = Journal::from_bytes(input.clone()) else { continue };
+        let out = dir.join("unedited.xlsx");
+        j.save(&out).unwrap();
+        let saved = std::fs::read(&out).unwrap();
+        assert_eq!(saved, j.to_bytes().unwrap(), "{}", f.display());
+        assert_eq!(saved, input, "{}: an unedited save is the input", f.display());
+        unedited += 1;
+        // the bytes the old re-serializing writer produced differ for some files
+        if ooxml_core::Package::from_bytes(input.clone()).unwrap().to_bytes().unwrap() != input {
+            rewritten_before += 1;
+        }
+
+        let mut j = Journal::from_bytes(input).unwrap();
+        if j.write_cells(SheetRef::Index(0), &[(at(0, 0), CellWrite::Number(7.0))]).is_err() {
+            continue;
+        }
+        let out = dir.join("edited.xlsx");
+        j.save(&out).unwrap();
+        assert_eq!(std::fs::read(&out).unwrap(), j.to_bytes().unwrap(), "{}", f.display());
+        edited += 1;
+    }
+    std::fs::remove_dir_all(&dir).unwrap();
+    assert!(unedited >= 5 && edited >= 5, "{unedited} {edited}");
+    assert!(rewritten_before >= 1, "the corpus has a file the old writer rewrote");
+}

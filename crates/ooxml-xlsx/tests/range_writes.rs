@@ -935,3 +935,56 @@ fn a_constant_str_array_result_cell_round_trips_for_free_and_a_different_string_
     refused_write(&input, &[(at("A2"), CellWrite::String("z"))], "ArrayResultCell");
     refused_write(&input, &[(at("A3"), CellWrite::String("c"))], "ArrayResultCell");
 }
+
+// #509 round 5 (m1): a non-formula array result cell with a spelling Excel
+// never writes (`t` with a space, a padded bool) compares as `read_range`
+// reads it, so an unchanged round trip is free.
+#[test]
+fn oddly_spelled_array_result_cells_round_trip_for_free() {
+    let cells = concat!(
+        "<row r='1'><c r='A1'><f t='array' ref='A1:A6'>{1;2;3;4;5;6}</f><v>1</v></c></row>",
+        "<row r='2'><c r='A2' t=' str'><v>b</v></c></row>",
+        "<row r='3'><c r='A3' t='b'><v> 1</v></c></row>",
+        "<row r='4'><c r='A4' t=' n'><v>4</v></c></row>",
+        "<row r='5'><c r='A5' t=' b'><v>0</v></c></row>",
+        "<row r='6'><c r='A6' t=' e'><v>#N/A</v></c></row>",
+    );
+    let input = sheet(cells);
+    for (formulas, formula_mode) in [(FormulaRead::Omit, false), (FormulaRead::Text, true)] {
+        let mut wb = open(&input);
+        let opts = ReadOptions { formulas, ..ReadOptions::default() };
+        let read = wb.read_range(S0, range("A1:A6"), &opts).unwrap();
+        let writes = writes_of(&read, formula_mode);
+        assert_eq!(wb.write_changed_cells(S0, &writes).unwrap(), 0, "{read:?}");
+        assert!(wb.to_bytes().unwrap() == baseline(&input));
+    }
+    // a different value still refuses
+    refused_write(&input, &[(at("A3"), CellWrite::Bool(false))], "ArrayResultCell");
+}
+
+// #526 (m1): the pre-drop reads the SpreadsheetML `<v>` like `read_range`, not
+// a foreign-namespace `v` that comes first.
+fn foreign_v_first_is_written(attrs: &str, foreign: &str, real: &str, write: CellWrite<'_>) {
+    let cells = format!(
+        "<row r='1'><c r='A1' {attrs}><x:v xmlns:x='urn:x'>{foreign}</x:v><v>{real}</v></c></row>"
+    );
+    let input = sheet(&cells);
+    let mut wb = open(&input);
+    assert_eq!(wb.write_changed_cells(S0, &[(at("A1"), write)]).unwrap(), 1);
+    assert!(wb.to_bytes().unwrap() != baseline(&input));
+}
+
+#[test]
+fn foreign_namespace_v_first_does_not_swallow_a_number_write() {
+    foreign_v_first_is_written("", "1", "2", CellWrite::Number(1.0));
+}
+
+#[test]
+fn foreign_namespace_v_first_does_not_swallow_a_bool_write() {
+    foreign_v_first_is_written("t='b'", "1", "0", CellWrite::Bool(true));
+}
+
+#[test]
+fn foreign_namespace_v_first_does_not_swallow_an_error_write() {
+    foreign_v_first_is_written("t='e'", "#N/A", "#DIV/0!", CellWrite::Error("#N/A"));
+}

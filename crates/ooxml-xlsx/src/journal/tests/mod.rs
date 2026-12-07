@@ -18,6 +18,7 @@ mod oracle1;
 pub(crate) mod poi;
 mod predicates;
 mod r2;
+mod linear;
 mod range_writes;
 mod saved;
 mod second_session;

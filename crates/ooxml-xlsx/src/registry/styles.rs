@@ -1550,7 +1550,6 @@ impl Workbook {
     /// cannot fail: paths and indices come from the live tree in this call,
     /// and attribute values are writer-produced digits.
     // The Journal's Commit (J1) is the first caller.
-    #[cfg_attr(not(test), expect(dead_code))]
     pub(crate) fn compact_styles(&mut self, base: &BaseStyleCounts) -> Result<()> {
         if self.registries.styles.is_none() {
             match Styles::activate(self) {

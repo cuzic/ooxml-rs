@@ -30,6 +30,11 @@ harness = false
 test = false
 
 [[bench]]
+name = "range_write"
+harness = false
+test = false
+
+[[bench]]
 name = "read_range"
 harness = false
 test = false

@@ -18,6 +18,7 @@ mod extent;
 pub(crate) mod ids;
 pub(crate) mod op;
 mod normalized;
+pub(crate) mod public;
 mod range_writes;
 mod read_range;
 mod replay;
@@ -33,7 +34,7 @@ mod project;
 #[cfg(test)]
 mod tests;
 
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::sync::Arc;
 
 use ids::{Axis, AxisVec, ColId, Epoch, HandleId, IdCounter, RowId, Run, SheetId};
@@ -875,10 +876,12 @@ impl Journal {
             .collect();
         // snapshots of the targets not yet tracked (kept local until the op is accepted)
         let mut fresh: Vec<(CellKey, Tracked)> = Vec::new();
+        // the keys in `fresh` (a lookup per target, not a scan of `fresh`)
+        let mut fresh_keys: HashSet<CellKey> = HashSet::new();
         let mut snapshot_error = None;
         for t in &targets {
             let key = self.cell_key(input.sheet, t.at);
-            if self.tracked.contains_key(&key) || fresh.iter().any(|(k, _)| *k == key) {
+            if self.tracked.contains_key(&key) || fresh_keys.contains(&key) {
                 continue;
             }
             let snap = match self.shadow.snapshot_cell(input.sheet, t.at) {
@@ -892,6 +895,7 @@ impl Journal {
             match state_of(&mut self.shadow, input.sheet, t.at, snap.node()) {
                 Ok(state) => {
                     let base_p = p_content(&self.shadow, input.sheet, t.at, &state);
+                    fresh_keys.insert(key);
                     fresh.push((
                         key,
                         Tracked {
@@ -1053,14 +1057,18 @@ impl Journal {
                 }
             }
             Op::WriteCells { sheet, cells, .. } => {
-                let mut seen: Vec<(RowId, ColId)> = Vec::new();
+                // each cell's last item (later items overwrite earlier ones)
+                let mut last_of = HashMap::with_capacity(cells.len());
+                for (row, col, w) in cells {
+                    last_of.insert((*row, *col), w);
+                }
+                let mut seen: HashSet<(RowId, ColId)> = HashSet::with_capacity(last_of.len());
                 for (row, col, _) in cells {
-                    if seen.contains(&(*row, *col)) {
+                    if !seen.insert((*row, *col)) {
                         continue;
                     }
-                    seen.push((*row, *col));
                     // the fields of the cell's last item, as its `CellCall`
-                    let last = cells.iter().rfind(|(r, c, _)| (r, c) == (row, col)).map(|(_, _, w)| w);
+                    let last = last_of.get(&(*row, *col)).copied();
                     for &field in last.map_or(&[Field::Content][..], op::write_fields) {
                         out.push(Key::Cell {
                             sheet: *sheet,
@@ -1312,11 +1320,13 @@ impl Journal {
         // its text) keeps its echo. Only targets with a live echo are read.
         // A state that cannot be read counts as changed.
         let mut echoed: Vec<(Key, CellIndex, Option<CellState>)> = Vec::new();
+        let mut echoed_keys: HashSet<Key> = HashSet::new();
         for &at in &cells {
             let key = self.field_key(input.sheet, at, Field::Content);
-            if self.live_echo_seq(&key).is_none() || echoed.iter().any(|(k, ..)| *k == key) {
+            if self.live_echo_seq(&key).is_none() || echoed_keys.contains(&key) {
                 continue;
             }
+            echoed_keys.insert(key);
             let before = self
                 .shadow
                 .snapshot_cell(input.sheet, at)
@@ -1325,10 +1335,11 @@ impl Journal {
             echoed.push((key, at, before));
         }
         let mut fresh: Vec<(CellKey, Tracked)> = Vec::new();
+        let mut fresh_keys: HashSet<CellKey> = HashSet::new();
         let mut snapshot_ok = targets_read;
         for &at in &cells {
             let key = self.cell_key(input.sheet, at);
-            if self.tracked.contains_key(&key) || fresh.iter().any(|(k, _)| *k == key) {
+            if self.tracked.contains_key(&key) || fresh_keys.contains(&key) {
                 continue;
             }
             let tracked = self
@@ -1348,7 +1359,10 @@ impl Journal {
                     })
                 });
             match tracked {
-                Ok(t) => fresh.push((key, t)),
+                Ok(t) => {
+                    fresh_keys.insert(key);
+                    fresh.push((key, t));
+                }
                 Err(_) => {
                     snapshot_ok = false;
                     fresh.clear();

@@ -201,6 +201,13 @@ static TABLE: &[((&str, &str), Category)] = &[
     (("xlsx", "InvalidHeaderFooter"), Category::InvalidInput),
     (("xlsx", "InvalidSetting"), Category::InvalidInput),
     (("xlsx", "Random"), Category::Refused),
+    // Journal (U8a). `JournalInternal`: the call was undone and the handle is
+    // usable, so it is `Refused` ("the edit was not made"), not `Poisoned`.
+    (("xlsx", "JournalUnsupported"), Category::Refused),
+    (("xlsx", "JournalInternal"), Category::Refused),
+    (("xlsx", "StaleHandle"), Category::Refused),
+    (("xlsx", "JournalBroken"), Category::Poisoned),
+    (("xlsx", "TruncateRefused"), Category::Refused),
     // --- docx ---
     (("docx", "SdtIdRandomness"), Category::Refused),
     (("docx", "UnsupportedControl"), Category::Refused),
@@ -553,6 +560,22 @@ pub fn convert_binding(
         RefusedError::type_object(py)
     };
     PyErr::from_value(class.call((message,), Some(&kwargs)).expect("exception __init__"))
+}
+
+/// A refusal of the binding that names a cell (`crate="binding"`).
+pub fn convert_binding_at(
+    py: Python<'_>,
+    kind: &'static str,
+    message: String,
+    cell: Option<&str>,
+    sheet: Option<&str>,
+) -> PyErr {
+    let kwargs = PyDict::new(py);
+    kwargs.set_item("crate", "binding").expect("str");
+    kwargs.set_item("kind", kind).expect("str");
+    kwargs.set_item("cell", cell).expect("cell");
+    kwargs.set_item("sheet", sheet).expect("sheet");
+    PyErr::from_value(RefusedError::type_object(py).call((message,), Some(&kwargs)).expect("exception __init__"))
 }
 
 /// `(crate, [kinds])` for the table-coverage test.

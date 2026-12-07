@@ -506,6 +506,54 @@ fn alternate_theme_color_is_refused_without_changes() {
 }
 
 #[test]
+fn alternate_theme_color_transform_is_refused_without_changes() {
+    let old = r#"<a:accent2><a:srgbClr val="C0504D"/></a:accent2>"#;
+    let transform = r#"<compat:AlternateContent xmlns:compat="http://schemas.openxmlformats.org/markup-compatibility/2006"><compat:Choice Requires="a"><a:tint val="50000"/></compat:Choice><compat:Fallback><a:shade val="50000"/></compat:Fallback></compat:AlternateContent>"#;
+    let mut pkg = fixture(styles_theme_case::THEME_FIXTURE);
+    replace(
+        &mut pkg,
+        THEME,
+        old,
+        &format!(r#"<a:accent2><a:srgbClr val="C0504D">{transform}</a:srgbClr></a:accent2>"#),
+    );
+    let before = pkg.to_bytes().unwrap();
+    for rgb in [[1, 2, 3], [0xC0, 0x50, 0x4D]] {
+        let mut deck = Presentation::from_bytes(before.clone()).unwrap();
+        assert_matches!(
+            deck.master_theme_mut(0)
+                .unwrap()
+                .set_color(ThemeColorSlot::Accent2, ThemeColor::Rgb(rgb)),
+            Err(Error::UnsupportedContent(message)) if message.contains("mc:AlternateContent")
+        );
+        assert_eq!(deck.to_bytes().unwrap(), before);
+    }
+}
+
+#[test]
+fn ordinary_theme_color_transforms_are_replaced_with_the_color() {
+    let old = r#"<a:accent2><a:srgbClr val="C0504D"/></a:accent2>"#;
+    let transformed = r#"<a:accent2><a:srgbClr val="C0504D"><a:tint val="50000"/></a:srgbClr></a:accent2>"#;
+    let mut pkg = fixture(styles_theme_case::THEME_FIXTURE);
+    replace(&mut pkg, THEME, old, transformed);
+    let before = pkg.to_bytes().unwrap();
+    let mut deck = Presentation::from_bytes(before).unwrap();
+    deck.master_theme_mut(0)
+        .unwrap()
+        .set_color(ThemeColorSlot::Accent2, ThemeColor::Rgb([1, 2, 3]))
+        .unwrap();
+    let after = Package::from_bytes(deck.to_bytes().unwrap()).unwrap();
+    assert_eq!(
+        xml(&after, THEME),
+        xml(&pkg, THEME).replacen(
+            transformed,
+            r#"<a:accent2><a:srgbClr val="010203"/></a:accent2>"#,
+            1
+        )
+    );
+    assert_other_parts(&pkg, &after, &[THEME]);
+}
+
+#[test]
 fn wrapped_theme_scheme_and_typeface_are_refused_without_changes() {
     let pkg = fixture(styles_theme_case::THEME_FIXTURE);
     let source = xml(&pkg, THEME);

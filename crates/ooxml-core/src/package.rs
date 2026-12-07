@@ -757,29 +757,41 @@ impl Package {
     /// then renames it over `path`. Saving to the path the package was
     /// opened from is safe.
     pub fn save(&self, path: impl AsRef<Path>) -> Result<()> {
-        let path = path.as_ref();
-        let file_name = path
-            .file_name()
-            .ok_or_else(|| Error::Io(std::io::Error::new(std::io::ErrorKind::InvalidInput, "path has no file name")))?;
-        let dir = match path.parent() {
-            Some(d) if !d.as_os_str().is_empty() => d.to_path_buf(),
-            _ => PathBuf::from("."),
-        };
-        let (tmp, file) = create_temp(&dir, file_name)?;
-        let result = (|| -> Result<()> {
-            {
-                let writer = self.write_to(BufWriter::new(file))?;
-                let file = writer.into_inner().map_err(|e| Error::Io(e.into_error()))?;
-                file.sync_all()?;
-            }
-            fs::rename(&tmp, path)?;
-            Ok(())
-        })();
-        if result.is_err() {
-            let _ = fs::remove_file(&tmp);
-        }
-        result
+        write_atomic_with(path.as_ref(), |file| {
+            let writer = self.write_to(BufWriter::new(file))?;
+            writer.into_inner().map_err(|e| Error::Io(e.into_error()))
+        })
     }
+}
+
+/// Writes `bytes` to `path` atomically, the way [`Package::save`] writes a
+/// package: a temporary file next to `path`, synced, then renamed over it. A
+/// failure leaves no temporary file behind and `path` as it was.
+pub fn write_atomic(path: impl AsRef<Path>, bytes: &[u8]) -> Result<()> {
+    write_atomic_with(path.as_ref(), |mut file| {
+        file.write_all(bytes)?;
+        Ok(file)
+    })
+}
+
+fn write_atomic_with(path: &Path, write: impl FnOnce(File) -> Result<File>) -> Result<()> {
+    let file_name = path
+        .file_name()
+        .ok_or_else(|| Error::Io(std::io::Error::new(std::io::ErrorKind::InvalidInput, "path has no file name")))?;
+    let dir = match path.parent() {
+        Some(d) if !d.as_os_str().is_empty() => d.to_path_buf(),
+        _ => PathBuf::from("."),
+    };
+    let (tmp, file) = create_temp(&dir, file_name)?;
+    let result = (|| -> Result<()> {
+        write(file)?.sync_all()?;
+        fs::rename(&tmp, path)?;
+        Ok(())
+    })();
+    if result.is_err() {
+        let _ = fs::remove_file(&tmp);
+    }
+    result
 }
 
 /// Whom a relationships part belongs to ([`Package::rels_parts`]).
@@ -950,6 +962,25 @@ fn create_temp_from_candidates(candidates: impl IntoIterator<Item = PathBuf>) ->
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn write_atomic_writes_the_bytes_and_leaves_no_temporary() {
+        let token = RandomState::new().hash_one(std::process::id());
+        let dir = std::env::temp_dir().join(format!("ooxml-write-atomic-{token:016x}"));
+        fs::create_dir(&dir).unwrap();
+        let path = dir.join("out.bin");
+        write_atomic(&path, b"first").unwrap();
+        write_atomic(&path, b"second, not a zip").unwrap();
+        assert_eq!(fs::read(&path).unwrap(), b"second, not a zip");
+        assert_eq!(fs::read_dir(&dir).unwrap().count(), 1);
+        // a failure (the destination is a directory) leaves nothing behind
+        let sub = dir.join("sub");
+        fs::create_dir(&sub).unwrap();
+        assert!(write_atomic(&sub, b"x").is_err());
+        assert_eq!(fs::read_dir(&dir).unwrap().count(), 2);
+        assert!(write_atomic(Path::new("/"), b"x").is_err());
+        fs::remove_dir_all(&dir).unwrap();
+    }
 
     #[test]
     fn temporary_file_creation_is_distinct_and_exclusive() {

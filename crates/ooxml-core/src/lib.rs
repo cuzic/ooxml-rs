@@ -33,7 +33,7 @@ pub use lens::{Detached, Lens, LensMut, MoveSource, NsDecl, SamePartDetached, Sa
 pub use name::{QName, XName};
 pub use package::{
     IncomingRelationship, Package, PartContent, PartNameRequest, PartState, PartStateKind, RegistryPlan, RegistryRefusal, RemoveRefusal,
-    RemovedPart, RemovedParts, Target,
+    RemovedPart, RemovedParts, Target, write_atomic,
 };
 pub use schema::{AttrError, AttrSpec, ChildOf, Content, Detachable, ElementSpec, EnumType, EnumValue, SameType, SimpleType, Slot, UniqueAttr, Wildcard};
 pub use xml::{DEFAULT_MAX_DEPTH, DEFAULT_MAX_PACKAGE_BYTES, DEFAULT_MAX_PART_BYTES, ElementSpan, LeafStep, ParseOptions, RawAttr, RawItem, RawNode, RawText, XmlDocument};

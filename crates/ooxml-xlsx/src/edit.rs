@@ -281,7 +281,6 @@ impl<'a> CalcInputs<'a> {
 }
 
 /// R3's strip decision, planned but not applied (ADR-0024 C3b).
-#[cfg_attr(not(test), expect(dead_code))]
 #[derive(Debug)]
 pub(crate) struct CalcStripPlan {
     /// The strip itself, for `finish_calc` to apply.
@@ -1638,7 +1637,6 @@ impl Workbook {
     /// the session's structural records (ADR-0024 C3c): their strips join the
     /// strip set, `structural_full_calc` joins the `fullCalcOnLoad` rule and
     /// `structural_chain` the calcChain rule.
-    #[cfg_attr(not(test), expect(dead_code))]
     pub(crate) fn finish_calc_with(&mut self, inputs: &CalcInputs, formula_set_changed: bool) -> Result<()> {
         let decided = self.plan_calc_strips(inputs)?;
         let strip = decided.plan;
