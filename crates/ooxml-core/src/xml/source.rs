@@ -1,4 +1,4 @@
-use std::{fmt, ops::Deref, sync::Arc};
+use std::{fmt, ops::{Deref, Range}, sync::Arc};
 
 /// Decoded XML content. Unchanged bytes share the document source, while
 /// normalized and edited values keep a buffer of their own.
@@ -28,6 +28,37 @@ impl SStr {
 
     pub(crate) fn as_str(&self) -> &str {
         self
+    }
+
+    /// Moves this value from `old` to `new` after a rebase (ADR-0024 C6).
+    /// A value that is a slice of `old` is repointed at `new` and shifted by
+    /// `delta` when it lies inside `from` (the range of the old source that
+    /// was copied byte for byte to the new one); any other slice of `old`
+    /// (its bytes were re-rendered or are not in the output at that place)
+    /// becomes an owned copy, so nothing keeps the old source alive. Owned
+    /// values and slices of another source are left as they are.
+    pub(super) fn relocate(&mut self, old: &Arc<str>, new: &Arc<str>, from: Option<&Range<usize>>, delta: isize) {
+        if mutated!(OldSourceKept) {
+            return;
+        }
+        if self.end < self.start || !Arc::ptr_eq(&self.source, old) {
+            return;
+        }
+        if self.start == self.end {
+            *self = Self::span(new, 0, 0);
+        } else if from.is_some_and(|f| f.start <= self.start as usize && self.end as usize <= f.end) {
+            self.source = new.clone();
+            self.start = (self.start as isize + delta) as u32;
+            self.end = (self.end as isize + delta) as u32;
+        } else {
+            *self = Self::from(self.as_str());
+        }
+    }
+
+    /// Does this value borrow from `source`?
+    #[cfg(test)]
+    pub(super) fn is_slice_of(&self, source: &Arc<str>) -> bool {
+        self.end >= self.start && Arc::ptr_eq(&self.source, source)
     }
 }
 

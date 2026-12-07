@@ -1,0 +1,237 @@
+//! Layer 1 half of ADR-0024 C6 (`rebase_after_save`): make a saved output the
+//! package's original, and every re-rendered tree's parse source, without
+//! reparsing anything.
+//!
+//! [`Package::to_bytes_rebasable`] is `&self` and writes the same bytes as
+//! [`Package::to_bytes`]; next to them it returns a [`Rebase`], which holds the
+//! spans each re-rendered tree has in the output and the output as a ready
+//! `ZipArchive`. [`Package::rebase_after_save`] then swaps it in. Nothing
+//! fallible is left for that second call except noticing that the package
+//! changed in between, which it checks before it changes anything, so an
+//! `Err` leaves the package as it was.
+
+use super::*;
+use crate::xml::{RebaseDeclineReason, SpanPlan};
+
+/// Why [`Package::to_bytes_rebasable`] produced no [`Rebase`]. The bytes it
+/// returned are the same as [`Package::to_bytes`]'s; the caller falls back to
+/// opening them.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct RebaseDeclined {
+    /// The part that cannot be rebased.
+    pub part: String,
+    /// Why.
+    pub reason: RebaseDeclineReason,
+}
+
+impl std::fmt::Display for RebaseDeclined {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "part {:?} cannot be rebased: {}", self.part, self.reason)
+    }
+}
+
+#[derive(Debug)]
+enum PartPlan {
+    /// Raw-copied: the part is the output's entry as it was.
+    Keep,
+    /// Re-rendered tree: its spans in the output.
+    Tree(SpanPlan),
+    /// Replaced bytes: an ordinary raw entry of the output.
+    Bytes,
+}
+
+enum Fresh<'a> {
+    Tree(Arc<str>),
+    Bytes(&'a [u8]),
+}
+
+/// The state a package takes on when a saved output becomes its original
+/// ([`Package::rebase_after_save`]). Made by [`Package::to_bytes_rebasable`];
+/// valid only for the package state it was made from.
+#[derive(Debug)]
+pub struct Rebase {
+    package: u64,
+    generation: u64,
+    parts: Vec<PartPlan>,
+    archive: ZipArchive<Cursor<Arc<[u8]>>>,
+    compression: Vec<CompressionMethod>,
+    content_types: ContentTypes,
+    package_rels: Relationships,
+}
+
+/// What [`Package::to_bytes_rebasable`] returns: the output, and the rebase that
+/// makes it the package's original (or why there is none).
+pub type RebasableBytes = (Arc<[u8]>, std::result::Result<Rebase, RebaseDeclined>);
+
+impl Package {
+    /// [`Self::to_bytes`] that also prepares [`Self::rebase_after_save`].
+    ///
+    /// The returned bytes equal `to_bytes()`'s. The second value is the
+    /// rebase, or why there is none (a re-rendered tree that cannot be
+    /// rebased: [`RebaseDeclined`]). Changes nothing.
+    ///
+    /// # Errors
+    ///
+    /// The errors of [`Self::to_bytes`] and no others: whatever else keeps
+    /// the output from becoming the original (a registry part that cannot be
+    /// read, a size limit a reopen would refuse, ...) is a [`RebaseDeclined`].
+    pub fn to_bytes_rebasable(&self) -> Result<RebasableBytes> {
+        let mut plans = Vec::with_capacity(self.parts.len());
+        let mut fresh: Vec<Option<Fresh<'_>>> = Vec::with_capacity(self.parts.len());
+        for part in &self.parts {
+            let (plan, content) = match &part.state {
+                PartState::Raw => (PartPlan::Keep, None),
+                PartState::Parsed(d) if !d.is_dirty() && !part.detached => (PartPlan::Keep, None),
+                PartState::Parsed(d) => match d.serialize_for_rebase() {
+                    Ok((out, plan)) => (PartPlan::Tree(plan), Some(Fresh::Tree(out))),
+                    Err(reason) => {
+                        let declined = RebaseDeclined { part: part.name.clone(), reason };
+                        return Ok((Arc::from(self.to_bytes()?), Err(declined)));
+                    }
+                },
+                PartState::Replaced(b) => (PartPlan::Bytes, Some(Fresh::Bytes(b))),
+            };
+            plans.push(plan);
+            fresh.push(content);
+        }
+        // The same writing as `write_with_compression(None, None)`.
+        let mut zw = ZipWriter::new(Cursor::new(Vec::new()));
+        let mut archive = self.archive.clone();
+        for (part, content) in self.parts.iter().zip(&fresh) {
+            match content {
+                None => zw.raw_copy_file(archive.by_index_raw(part.index)?)?,
+                Some(content) => {
+                    let method = match part.compression {
+                        CompressionMethod::Stored => CompressionMethod::Stored,
+                        _ => CompressionMethod::Deflated,
+                    };
+                    let options = SimpleFileOptions::default().compression_method(method).compression_level(None);
+                    zw.start_file(part.name.as_str(), options)?;
+                    match content {
+                        Fresh::Tree(s) => zw.write_all(s.as_bytes())?,
+                        Fresh::Bytes(b) => zw.write_all(b)?,
+                    }
+                }
+            }
+        }
+        let output: Arc<[u8]> = Arc::from(zw.finish()?.into_inner());
+        let rebase = self.rebase_of(&output, plans).map_err(|(part, reason)| RebaseDeclined { part, reason });
+        Ok((output, rebase))
+    }
+
+    /// What a fresh open of `output` reads and checks, or the reason a reopen
+    /// would refuse it (or could not be matched by the rebase).
+    fn rebase_of(&self, output: &Arc<[u8]>, plans: Vec<PartPlan>) -> std::result::Result<Rebase, (String, RebaseDeclineReason)> {
+        use RebaseDeclineReason as Why;
+        let unreadable = || (String::new(), Why::OutputUnreadable);
+        let mut new_archive = ZipArchive::new(Cursor::new(output.clone())).map_err(|_| unreadable())?;
+        if new_archive.len() != self.parts.len() {
+            return Err(unreadable());
+        }
+        // The open-time size check (`from_bytes_with`).
+        let mut declared: u64 = 0;
+        let mut compression = Vec::with_capacity(self.parts.len());
+        for i in 0..self.parts.len() {
+            let file = new_archive.by_index_raw(i).map_err(|_| unreadable())?;
+            declared = declared.saturating_add(file.size());
+            compression.push(file.compression());
+        }
+        if declared > self.parse_options.max_package_bytes && !mutated!(SizeLimitIgnored) {
+            return Err((String::new(), Why::PackageTooLarge));
+        }
+        // What a fresh open of the output reads at open.
+        let unread = |name: &str| (name.to_owned(), Why::RegistryUnreadable);
+        let content_types = self
+            .read_part(CONTENT_TYPES_PART)
+            .and_then(|b| ContentTypes::parse(&b))
+            .map_err(|_| unread(CONTENT_TYPES_PART))?;
+        let package_rels = match self.find_ci(&rels_part_name(None)) {
+            Some(i) => {
+                let name = &self.parts[i].name;
+                self.read_part(name).and_then(|b| Relationships::parse(None, &b)).map_err(|_| unread(name))?
+            }
+            None => Relationships::empty(None),
+        };
+        if package_rels.iter().any(|r| r.rel_type.starts_with(STRICT_NS_PREFIX)) {
+            return Err((rels_part_name(None), Why::StrictPackage));
+        }
+        Ok(Rebase { package: self.id, generation: self.generation, parts: plans, archive: new_archive, compression, content_types, package_rels })
+    }
+
+    /// Makes the output of [`Self::to_bytes_rebasable`] the package's
+    /// original, as if the package had just been opened from it: every
+    /// re-rendered tree keeps its place with its spans in the output, is
+    /// clean, and no longer refers to the previous source; replaced and
+    /// detached parts are ordinary entries of the new original; parts removed
+    /// or numbered in this session are forgotten; the parsed trees of clean
+    /// parts are kept. The previous original is released.
+    ///
+    /// # Errors
+    ///
+    /// [`Error::Package`] when the rebase was made from another package or
+    /// from an earlier state of this one (anything that changes the package
+    /// bumps [`Self::generation`]). Nothing has changed then.
+    pub fn rebase_after_save(&mut self, rebase: Rebase) -> Result<()> {
+        let stale = || Error::Package("the rebase was made from another state of the package".into());
+        if rebase.package != self.id || (rebase.generation != self.generation && !mutated!(StaleAccepted)) || rebase.parts.len() != self.parts.len() {
+            return Err(stale());
+        }
+        for (part, plan) in self.parts.iter().zip(&rebase.parts) {
+            let fits = match (plan, &part.state) {
+                (PartPlan::Keep, _) => true,
+                (PartPlan::Tree(p), PartState::Parsed(d)) => Arc::ptr_eq(p.old_source(), d.source_arc()),
+                (PartPlan::Bytes, PartState::Replaced(_)) => true,
+                _ => false,
+            };
+            if !fits {
+                return Err(stale());
+            }
+        }
+        // Nothing below can fail.
+        for ((part, plan), compression) in self.parts.iter_mut().zip(rebase.parts).zip(rebase.compression) {
+            match plan {
+                PartPlan::Keep => {
+                    // Not walked, but a preference set without an edit must go.
+                    if let PartState::Parsed(d) = &mut part.state
+                        && !mutated!(SpellingKeptOnKeep)
+                    {
+                        d.clear_spelling_preferences();
+                    }
+                }
+                PartPlan::Tree(plan) => {
+                    let PartState::Parsed(d) = &mut part.state else { unreachable!("checked above") };
+                    d.apply_rebase(plan);
+                }
+                PartPlan::Bytes => {
+                    if !mutated!(ReplacedKept) {
+                        part.state = PartState::Raw;
+                    }
+                }
+            }
+            if !mutated!(DetachedKept) {
+                part.detached = false;
+            }
+            part.compression = compression;
+        }
+        if !mutated!(IndexesKept) {
+            for (i, part) in self.parts.iter_mut().enumerate() {
+                part.index = i;
+            }
+        }
+        if !mutated!(OldArchiveKept) {
+            self.archive = rebase.archive;
+        }
+        if !mutated!(RegistriesKept) {
+            self.content_types = rebase.content_types;
+            self.package_rels = rebase.package_rels;
+        }
+        if !mutated!(RemovalHistoryKept) {
+            self.removed_names.clear();
+            self.removed_rel_ids.clear();
+        }
+        if !mutated!(GenerationKept) {
+            self.touch();
+        }
+        Ok(())
+    }
+}
