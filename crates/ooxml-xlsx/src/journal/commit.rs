@@ -505,8 +505,8 @@ impl Journal {
         }
         self.settle()?;
         self.generation += 1;
-        // a guard for the shadow-keeping rebase (#516); while the shadow is
-        // reopened after a save (A') this has no effect
+        // a guard for the kept shadow (the default `Rebase`, C6): the parked
+        // strings of the last session must not leak into this save
         self.shadow.parked_strings = None;
         // 1. empty log since the commit mark: the Base bytes (GetPut)
         if self.log.is_empty() {

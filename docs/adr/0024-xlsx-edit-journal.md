@@ -1112,16 +1112,27 @@ moved revision 7's §4.2 `start`, §4.4, §7, §7.1, §7.2 and the Commit-time p
   rels, `[Content_Types]`, the package rels, `styles`, `sharedStrings`), or the census has a block or a
   `bx` formula. The core never declined, no `rebase_after_save` failed, no count could not be derived.
   Oracle 12: 893-948 of about 4,150 saves (22-23%) and 416 of 4,099 (10%) over the structural
-  generator; oracle 13: 807 of 5,957 (13.5%) and 603 of 6,006 (10%). The tally does not say which
-  part (the barrier ops that re-render comments, tables, drawings and the like are the likely ones). (g) *Follow-ups.*
-  1. Widen the rebase to the other parts a barrier op re-renders (each needs its derived state in
-  `rebase.rs` and a `state_diff` field) if the fallback rate matters in use; today it costs the
-  reopen's 6x on those saves only. 2. Python binding tests (U8 transactions) run in CI's `python` job.
+  generator; oracle 13: 807 of 5,957 (13.5%) and 603 of 6,006 (10%). By part (the
+  reviewer's probe, 300 cases of oracle 12, release): `xl/metadata.xml` from dynamic-array formulas (a content
+  op, not a barrier) about 35%; the chart-sheet bundle about 25%; sheet rels for hyperlinks only about 19%;
+  images about 8%; comments and vml about 6%; tables about 5%. (g) *Follow-ups.*
+  1. Widen the allowed part set, `metadata.xml` and the sheet rels (hyperlinks) first, then the chart-sheet
+  bundle, images, comments and tables (each needs its derived state in `rebase.rs` and a `state_diff`
+  field), if the fallback rate matters in use; today it costs the reopen's 6x on those saves only. 2. Python binding tests (U8 transactions) run in CI's `python` job.
   3. A save-side bug, not C6: oracle 12's default generator at 2,000 cases failed once with `dimension:
   sheet 0: no cell differs, yet "A1:B2" is not the Base's "A1:A2"` for `Case { fx: Oracle("A1:A2"),
   ops: [Style(Sheet2(0, 0), Font(false)), Barrier(Link { r: 8, kind: 0, text: 1 })] }`, under `Reopen`
   as well; the seed is not committed (it would turn every default run red) and is for its own issue.
-  4. The #516 and #531 drafts are superseded.
+  4. A second save-side bug, also under `Reopen`: oracle 1 over the structural generator failed once with
+  `fullCalcOnLoad: true in the output, expected false` for `Case { fx: Position, ops: [Content(Grid(0, 3),
+  Revert), Groups([(Earlier(0), Iso("2024-01-02T03:04:05.000Z"))])] }` (seed not committed, same reason).
+  5. The #516 and #531 drafts are superseded. 6. (m2) After a truncate back to the commit mark in a
+  second session, a save with an empty log keeps the shadow as it is: the registry stays active, the
+  fast truncate's cell restore rewrote the `sst` `@count` from `refs`, and the part holds a dirty node. The
+  output is unaffected (the next save's R4 resets or recomputes it; later outputs equal Reopen's), and
+  Reopen has the same kind of drift (a string written, truncated, empty-log save leaves a session item
+  in the string cache). Either rebase or reopen when the shadow is dirty after an empty-log save, and
+  add a "truncate to the mark, then save" sequence to oracle 13's generator.
 - **J2d: splice, echo ends, oracle 11 across epochs.** (a) *Splice* is
   `OpKind::Splice { axis, at, delete, values }` (`values[i]`: the new line `i`'s
   `(index on the other axis, value)` pairs, values only: no styles or heights),

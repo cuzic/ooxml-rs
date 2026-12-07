@@ -164,7 +164,7 @@ pub(crate) enum SavePolicy {
 #[cfg(test)]
 thread_local! {
     /// The policy a Journal opened on this thread starts with (tests run whole
-    /// oracles under either policy; `OOXML_SAVE_POLICY=rebase` sets it for a run).
+    /// oracles under either policy; `OOXML_SAVE_POLICY=reopen|rebase` sets it for a run).
     pub(crate) static DEFAULT_POLICY: std::cell::Cell<Option<SavePolicy>> = const { std::cell::Cell::new(None) };
 }
 
