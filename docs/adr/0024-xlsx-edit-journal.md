@@ -997,10 +997,17 @@ moved revision 7's §4.2 `start`, §4.4, §7, §7.1, §7.2 and the Commit-time p
   freed, makes replaced and detached parts ordinary entries, re-indexes the parts, re-reads the
   content types and package relationships from the output, forgets the session's removed names and
   relationship ids, recounts a tree's census, and gives each rebased tree a new identity (a same-part
-  copy taken before is refused with `WrongDocument`). Parsed trees of clean parts are kept. Atomicity:
-  recording is `&self`, and `rebase_after_save` checks the package id, the generation and each tree's
-  source before it changes anything, so an `Err` (stale rebase, unreadable registry part) leaves the
-  package as it was; after the checks nothing can fail. Nothing in `serialize`, `write_node` or
+  copy taken before is refused with `WrongDocument`). Parsed trees of clean parts are kept, but a tree
+  the rebase does not walk (clean) still has its attribute-spelling preferences dropped (round 1, M1:
+  `LensMut::preserve_attribute_spelling` sets one without dirtying the tree, and a reopen has none).
+  Atomicity: recording is `&self`, and `rebase_after_save` checks the package id, the generation and
+  each tree's source before it changes anything, so an `Err` (a stale rebase) leaves the package as
+  it was; after the checks nothing can fail. `to_bytes_rebasable` returns `Err` only where `to_bytes`
+  does (round 1, m1, the open question 1 of PR #533: a decline, not an `Err`, when a registry part
+  of the output cannot be read, so the caller keeps its bytes and falls back to the reopen, which
+  reports the same error). It also declines what a reopen of the output would refuse: parts that
+  add up to more than `max_package_bytes` (m2, `PackageTooLarge`), a Strict package relationship, an
+  output zip that does not match the parts (`RebaseDeclineReason` is `non_exhaustive`). Nothing in `serialize`, `write_node` or
   `Package::to_bytes` changed, so docx and pptx output is unchanged by construction; the new walker
   mirrors `write_node` and its output is compared with `serialize()` on every tree of the oracles.
   (d) *Verification.* The Q2 oracle at Layer 2 (4,000 + 2,000 random documents x 4 rounds: output ==
@@ -1015,7 +1022,13 @@ moved revision 7's §4.2 `start`, §4.4, §7, §7.1, §7.2 and the Commit-time p
   `detached_replaced_and_added_parts_become_ordinary_parts_of_the_new_original`,
   `numbering_after_a_rebase_is_a_reopens`, `registries_are_read_from_the_output`,
   `a_stale_rebase_is_refused_and_changes_nothing` and
-  `a_registry_plan_made_before_a_rebase_is_stale_after_it` (`package_mutants_are_killed`). (e) *Known
+  `a_registry_plan_made_before_a_rebase_is_stale_after_it` (`package_mutants_are_killed`). Round 1 added
+  `a_spelling_preference_on_a_clean_kept_part_does_not_survive_a_rebase` (and, at Layer 2,
+  `a_spelling_preference_on_a_clean_tree_does_not_survive_a_rebase`),
+  `an_unreadable_registry_part_declines_and_changes_nothing`,
+  `an_output_over_max_package_bytes_is_declined_like_a_reopen_refuses_it` and
+  `a_rebased_part_has_the_compression_of_the_output` (n1: a part held with a method the writer does
+  not use; without `part.compression = compression` it keeps the old one), each with a mutant. (e) *Known
   divergences from a reopen* (bytes agree; the spike's findings ii and iii stay): an empty or
   adjacent text item made by a lens edit stays in the rebased tree where a reparse has one item or
   none; a CDATA value with `\r` keeps it. A copied subtree keeps its `AlternateContent` hint (only a

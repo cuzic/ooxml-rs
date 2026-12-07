@@ -406,15 +406,99 @@ fn registries_are_read_from_the_output() {
     same_package(&pkg, &Package::from_bytes(out.clone()).unwrap(), &out).unwrap();
 }
 
-/// A package with a broken registry part saves; it just has no rebase to
-/// make (an Err changes nothing).
+/// Review round 1, m1 of #532: a registry part that cannot be read is a
+/// decline, not an `Err`: the bytes are `to_bytes()`'s, nothing changes, and
+/// the caller reopens (which reports the same error).
 #[test]
-fn an_unreadable_registry_part_errs_and_changes_nothing() {
-    let mut pkg = Package::from_bytes(fixture("xlsx/poi/shared_formulas.xlsx")).unwrap();
-    pkg.set_part(CONTENT_TYPES_PART, b"not xml".to_vec()).unwrap();
+fn an_unreadable_registry_part_declines_and_changes_nothing() {
+    for (part, why) in [(CONTENT_TYPES_PART, "content types"), ("_rels/.rels", "package relationships")] {
+        let mut pkg = Package::from_bytes(fixture("xlsx/poi/shared_formulas.xlsx")).unwrap();
+        pkg.set_part(part, b"not xml".to_vec()).unwrap();
+        let before = pkg.to_bytes().unwrap();
+        let (out, rebase) = pkg.to_bytes_rebasable().unwrap();
+        assert_eq!(&out[..], &before[..], "{why}: the bytes are still to_bytes()'s");
+        let declined = rebase.unwrap_err();
+        assert_eq!(declined.reason, RebaseDeclineReason::RegistryUnreadable, "{why}");
+        assert_eq!(declined.part, part);
+        assert_eq!(pkg.to_bytes().unwrap(), before, "{why}: nothing changed");
+        assert!(Package::from_bytes(out.clone()).is_err(), "{why}: a reopen refuses it too");
+    }
+}
+
+/// Review round 1, m2 of #532: a reopen refuses an output whose parts add up
+/// to more than `max_package_bytes`; the rebase declines it.
+#[test]
+fn an_output_over_max_package_bytes_is_declined_like_a_reopen_refuses_it() {
+    let data = fixture("xlsx/poi/shared_formulas.xlsx");
+    let total: u64 = {
+        let mut a = ZipArchive::new(Cursor::new(data.clone())).unwrap();
+        (0..a.len()).map(|i| a.by_index_raw(i).unwrap().size()).sum()
+    };
+    let options = ParseOptions::default().with_max_package_bytes(total + 1_000);
+    let mut pkg = Package::from_bytes_with(data, options).unwrap();
+    // within the limit: rebased
+    pkg.set_part(SHEET, b"<worksheet/>".to_vec()).unwrap();
+    let (out, rebase) = pkg.to_bytes_rebasable().unwrap();
+    Package::from_bytes_with(out.clone(), options).unwrap();
+    pkg.rebase_after_save(rebase.unwrap()).unwrap();
+    // over it: the same output a reopen refuses
+    pkg.set_part(SHEET, vec![b' '; total as usize + 2_000]).unwrap();
     let before = pkg.to_bytes().unwrap();
-    assert!(pkg.to_bytes_rebasable().is_err());
-    assert_eq!(pkg.to_bytes().unwrap(), before);
+    let (out, rebase) = pkg.to_bytes_rebasable().unwrap();
+    assert_eq!(&out[..], &before[..]);
+    assert_eq!(rebase.unwrap_err().reason, RebaseDeclineReason::PackageTooLarge);
+    std::assert_matches!(Package::from_bytes_with(out, options), Err(Error::PackageTooLarge { .. }));
+    assert_eq!(pkg.to_bytes().unwrap(), before, "a decline changes nothing");
+}
+
+/// Review round 1, M1 of #532 at the package: a lens can set the
+/// attribute-spelling preference on a part that is parsed but clean, which the
+/// rebase keeps as it is. A reopen has no preference, so the next edit of that
+/// part must render as it does after a reopen.
+#[test]
+fn a_spelling_preference_on_a_clean_kept_part_does_not_survive_a_rebase() {
+    clean_kept_part_spelling_case();
+}
+
+fn clean_kept_part_spelling_case() {
+    use crate::xml::{RawAttr, SStr, mark_path_dirty, node_at_mut};
+    let mut pkg = edited_xlsx();
+    // workbook.xml: parsed, clean, flagged (no edit, so the part is kept)
+    let name = "xl/workbook.xml";
+    node_at_mut(pkg.xml_part_mut(name).unwrap().root_mut(), &[]).preserve_attribute_spelling();
+    assert!(!pkg.xml_part(name).unwrap().is_dirty());
+    let (out, rebase) = pkg.to_bytes_rebasable().unwrap();
+    pkg.rebase_after_save(rebase.unwrap()).unwrap();
+    let mut reopened = Package::from_bytes(out.clone()).unwrap();
+    same_package(&pkg, &reopened, &out).unwrap();
+    // and the next edit renders the same
+    let mut renders = Vec::new();
+    for p in [&mut pkg, &mut reopened] {
+        let doc = p.xml_part_mut(name).unwrap();
+        node_at_mut(doc.root_mut(), &[]).push_attr(RawAttr { name: crate::name::XName::new("".into(), "zz", None), value: SStr::from("1") });
+        mark_path_dirty(doc.root_mut(), &[]).mark_own_dirty();
+        renders.push(p.to_bytes().unwrap());
+    }
+    assert_eq!(renders[0], renders[1]);
+}
+
+/// Review round 1, n1 of #533: the rebase reads each part's compression from
+/// the output. A part held with a method the writer does not use (it writes
+/// Deflated unless Stored) is the case where the old value and the output's differ.
+#[test]
+fn a_rebased_part_has_the_compression_of_the_output() {
+    let mut pkg = Package::from_bytes(fixture("xlsx/poi/shared_formulas.xlsx")).unwrap();
+    pkg.set_part(SHEET, b"<worksheet/>".to_vec()).unwrap();
+    let i = pkg.find(SHEET).unwrap();
+    #[expect(deprecated, reason = "the only way to name a method the writer does not use")]
+    let other = CompressionMethod::Unsupported(99);
+    pkg.parts[i].compression = other;
+    let (out, rebase) = pkg.to_bytes_rebasable().unwrap();
+    pkg.rebase_after_save(rebase.unwrap()).unwrap();
+    let reopened = Package::from_bytes(out.clone()).unwrap();
+    assert_eq!(pkg.parts[i].compression, reopened.parts[i].compression);
+    assert_eq!(pkg.parts[i].compression, CompressionMethod::Deflated);
+    same_package(&pkg, &reopened, &out).unwrap();
 }
 
 /// Every hand mutant of the package half, with the test that kills it.
@@ -427,7 +511,7 @@ fn package_mutants_are_killed() {
         }
     };
     type Killer = Box<dyn Fn() + std::panic::RefUnwindSafe>;
-    let cases: [(Mutant, &str, Killer); 8] = [
+    let cases: [(Mutant, &str, Killer); 12] = [
         (Mutant::OldArchiveKept, "package_rebase_equals_reopen_on_fixtures", Box::new(small)),
         (Mutant::IndexesKept, "removing_an_original_part_renumbers_the_zip_indexes", Box::new(removing_an_original_part_renumbers_the_zip_indexes)),
         (Mutant::DetachedKept, "detached_replaced_and_added_parts_become_ordinary_parts_of_the_new_original", Box::new(detached_replaced_and_added_parts_become_ordinary_parts_of_the_new_original)),
@@ -436,6 +520,10 @@ fn package_mutants_are_killed() {
         (Mutant::RegistriesKept, "registries_are_read_from_the_output", Box::new(registries_are_read_from_the_output)),
         (Mutant::StaleAccepted, "a_stale_rebase_is_refused_and_changes_nothing", Box::new(a_stale_rebase_is_refused_and_changes_nothing)),
         (Mutant::GenerationKept, "a_registry_plan_made_before_a_rebase_is_stale_after_it", Box::new(a_registry_plan_made_before_a_rebase_is_stale_after_it)),
+        (Mutant::SpellingKeptOnKeep, "a_spelling_preference_on_a_clean_kept_part_does_not_survive_a_rebase", Box::new(clean_kept_part_spelling_case)),
+        (Mutant::SpellingFlagKept, "a_spelling_preference_on_a_clean_kept_part_does_not_survive_a_rebase", Box::new(clean_kept_part_spelling_case)),
+        (Mutant::SizeLimitIgnored, "an_output_over_max_package_bytes_is_declined_like_a_reopen_refuses_it", Box::new(an_output_over_max_package_bytes_is_declined_like_a_reopen_refuses_it)),
+        (Mutant::CompressionKept, "a_rebased_part_has_the_compression_of_the_output", Box::new(a_rebased_part_has_the_compression_of_the_output)),
     ];
     for (m, killer, f) in cases {
         assert!(panics_with(m, &*f), "{m:?} survives {killer}");
