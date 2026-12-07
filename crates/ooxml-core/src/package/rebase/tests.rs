@@ -1,0 +1,443 @@
+//! ADR-0024 C6 at the package: a saved output becomes the original without a
+//! reparse, and the package is then indistinguishable from one opened from
+//! that output (state, trees, and the bytes of every later save).
+
+use std::path::{Path, PathBuf};
+
+use super::*;
+use crate::xml::mutant::{Mutant, panics_with};
+use crate::xml::testkit::{Rng, edit, same_tree};
+use crate::xml::{ParseOptions, RawNode, XmlDocument};
+use crate::{PartContent, PartNameRequest, QName, RegistryPlan, RegistryRefusal};
+
+fn fixtures() -> Vec<PathBuf> {
+    fn walk(dir: &Path, out: &mut Vec<PathBuf>) {
+        for e in std::fs::read_dir(dir).unwrap().flatten() {
+            let p = e.path();
+            if p.is_dir() {
+                walk(&p, out);
+            } else if p.extension().and_then(|x| x.to_str()).is_some_and(|x| matches!(x, "xlsx" | "docx" | "pptx")) {
+                out.push(p);
+            }
+        }
+    }
+    let mut v = Vec::new();
+    walk(&Path::new(env!("CARGO_MANIFEST_DIR")).join("../../reference/fixtures"), &mut v);
+    v.sort();
+    v
+}
+
+fn fixture(rel: &str) -> Vec<u8> {
+    std::fs::read(Path::new(env!("CARGO_MANIFEST_DIR")).join("../../reference/fixtures").join(rel)).unwrap()
+}
+
+/// Fixtures that are not packages (an encrypted one) are skipped.
+fn open(data: &[u8]) -> Option<Package> {
+    Package::from_bytes(data).ok()
+}
+
+fn editable_parts(pkg: &Package) -> Vec<String> {
+    pkg.part_names()
+        .filter(|n| n.ends_with(".xml") && *n != CONTENT_TYPES_PART && !is_rels_part(&normalize_part_name(n)))
+        .map(str::to_owned)
+        .collect()
+}
+
+/// What one round of edits did, for the counters.
+#[derive(Default, Debug, Clone, Copy)]
+struct Tally {
+    trees: usize,
+    replaced: usize,
+    detached: usize,
+    added: usize,
+    removed: usize,
+}
+
+/// An attribute name unique across rounds (a duplicate would not parse).
+fn uid(seed: u64, k: usize, j: usize) -> usize {
+    ((seed >> 4) as usize % 1_000_000) * 100 + k * 10 + j
+}
+
+/// A random round of edits, deterministic in `seed` and the package's state:
+/// applied to a package and to its reopened twin it does the same thing.
+fn ops(pkg: &mut Package, seed: u64, tally: &mut Tally) {
+    let mut rng = Rng(seed | 1);
+    let names = editable_parts(pkg);
+    if names.is_empty() {
+        return;
+    }
+    for k in 0..1 + rng.below(3) {
+        let name = names[rng.below(names.len())].clone();
+        match rng.below(10) {
+            0..=6 => {
+                let mut r = Rng(rng.next() | 1);
+                if let Ok(doc) = pkg.xml_part_mut(&name) {
+                    for j in 0..1 + r.below(4) {
+                        edit(&mut r, doc, uid(seed, k, j), false, true);
+                    }
+                }
+            }
+            7 => {
+                if let Ok(mut bytes) = pkg.read_part(&name) {
+                    bytes.extend_from_slice(b"<!-- r -->");
+                    if XmlDocument::parse(&bytes).is_ok() && pkg.set_part(&name, bytes).is_ok() {
+                        tally.replaced += 1;
+                    }
+                }
+            }
+            8 => {
+                let mut r = Rng(rng.next() | 1);
+                if let Ok(doc) = pkg.xml_part(&name) {
+                    let mut doc = doc.clone();
+                    for j in 0..1 + r.below(3) {
+                        edit(&mut r, &mut doc, uid(seed, k, j), false, true);
+                    }
+                    let mut plan = RegistryPlan::new(pkg);
+                    if plan.stage_part(pkg, &name, doc).is_ok() && pkg.apply(plan).is_ok() {
+                        tally.detached += 1;
+                    }
+                }
+            }
+            _ => {
+                let doc = XmlDocument::parse(b"<?xml version=\"1.0\"?>\n<r xmlns=\"urn:rebase\"><i>1</i></r>").unwrap();
+                if pkg.add_part(PartNameRequest::Numbered("customXml/rebase{}.xml".into()), "application/xml", PartContent::Xml(doc)).is_ok() {
+                    tally.added += 1;
+                    let added: Vec<String> = pkg.part_names().filter(|n| n.starts_with("customXml/rebase")).map(str::to_owned).collect();
+                    if rng.coin(2) && pkg.remove_part(&added[rng.below(added.len())], &[]).is_ok() {
+                        tally.removed += 1;
+                    }
+                }
+            }
+        }
+    }
+}
+
+/// `rebased` (made by `rebase_after_save` on `output`) against `reopened`
+/// (opened from `output`): everything observable is equal.
+fn same_package(rebased: &Package, reopened: &Package, output: &Arc<[u8]>) -> Result<(), String> {
+    let archive_bytes = rebased.archive.clone().into_inner().into_inner();
+    if !Arc::ptr_eq(&archive_bytes, output) {
+        return Err("the original is not the one allocation the save returned".into());
+    }
+    let names: Vec<_> = rebased.part_names().collect();
+    if names != reopened.part_names().collect::<Vec<_>>() {
+        return Err("part names".into());
+    }
+    for (p, q) in rebased.parts.iter().zip(&reopened.parts) {
+        let n = &p.name;
+        if p.index != q.index || p.compression != q.compression || p.detached != q.detached || p.detached {
+            return Err(format!("{n}: index/compression/detached {} {:?} {} vs {} {:?} {}", p.index, p.compression, p.detached, q.index, q.compression, q.detached));
+        }
+        if rebased.part_modified(n) != reopened.part_modified(n) {
+            return Err(format!("{n}: modified time"));
+        }
+        let bytes = reopened.read_part(n).map_err(|e| e.to_string())?;
+        if rebased.read_part(n).map_err(|e| e.to_string())? != bytes {
+            return Err(format!("{n}: bytes"));
+        }
+        match &p.state {
+            PartState::Replaced(_) => return Err(format!("{n}: still replaced")),
+            PartState::Parsed(d) => {
+                if d.is_dirty() || !d.dirty_counts_consistent() || d.source().as_bytes() != bytes {
+                    return Err(format!("{n}: tree not clean or not the output's"));
+                }
+                let fresh = XmlDocument::parse_with(&bytes, &rebased.parse_options).map_err(|e| e.to_string())?;
+                same_tree(d.root(), fresh.root(), "").map_err(|e| format!("{n}: {e}"))?;
+            }
+            PartState::Raw => {}
+        }
+    }
+    if format!("{:?}", rebased.content_types) != format!("{:?}", reopened.content_types)
+        || format!("{:?}", rebased.package_rels) != format!("{:?}", reopened.package_rels)
+    {
+        return Err("registries".into());
+    }
+    if !rebased.removed_names.is_empty() || !rebased.removed_rel_ids.is_empty() {
+        return Err("removal history kept".into());
+    }
+    Ok(())
+}
+
+/// One package through `rounds` rounds of random edits, each followed by a
+/// save and a rebase. Returns what was rebased.
+fn run(data: &[u8], seed: u64, rounds: usize) -> Tally {
+    let mut rng = Rng(seed | 1);
+    let (Some(mut pkg), Some(mut reopened)) = (open(data), open(data)) else { return Tally::default() };
+    let mut tally = Tally::default();
+    for round in 0..rounds {
+        let s = rng.next();
+        ops(&mut pkg, s, &mut tally);
+        ops(&mut reopened, s, &mut Tally::default());
+        let expected = pkg.to_bytes().unwrap();
+        assert_eq!(expected, reopened.to_bytes().unwrap(), "seed {seed} round {round}: the twins diverged");
+        let before = pkg.generation();
+        let (output, rebase) = pkg.to_bytes_rebasable().unwrap();
+        assert_eq!(&*output, &expected[..], "seed {seed} round {round}: not the bytes of to_bytes()");
+        let rebase = rebase.unwrap();
+        tally.trees += rebase.parts.iter().filter(|p| matches!(p, PartPlan::Tree(_))).count();
+        let olds: Vec<(usize, Arc<str>)> = rebase
+            .parts
+            .iter()
+            .enumerate()
+            .filter_map(|(i, p)| match p {
+                PartPlan::Tree(t) if t.moves_source() => Some((i, t.old_source().clone())),
+                _ => None,
+            })
+            .collect();
+        pkg.rebase_after_save(rebase).unwrap();
+        for (i, old) in olds {
+            // only this copy is left: the tree, its values and the plan let go
+            assert_eq!(Arc::strong_count(&old), 1, "seed {seed} round {round}: {} still holds its old source", pkg.parts[i].name);
+        }
+        assert!(pkg.generation() > before);
+        reopened = Package::from_bytes(output.clone()).unwrap();
+        if let Err(e) = same_package(&pkg, &reopened, &output) {
+            panic!("seed {seed} round {round}: rebased package != reopened package: {e}");
+        }
+        assert_eq!(pkg.to_bytes().unwrap(), &output[..], "seed {seed} round {round}: a clean rebased package saves its output");
+    }
+    tally
+}
+
+/// Seeds per fixture: 3 in CI; `OOXML_C6_SEEDS=20` for the by-hand run that
+/// rebases more than 6,000 fixture trees.
+fn seeds_per_fixture() -> u64 {
+    std::env::var("OOXML_C6_SEEDS").ok().and_then(|v| v.parse().ok()).unwrap_or(3)
+}
+
+/// The oracle: random edits (trees, replaced bytes, staged trees, added and
+/// removed parts) + save + rebase + further edits + save equals reopening,
+/// on every fixture of all three formats.
+#[test]
+fn package_rebase_equals_reopen_on_fixtures() {
+    let files = fixtures();
+    assert!(files.len() > 100);
+    let mut total = Tally::default();
+    for (i, path) in files.iter().enumerate() {
+        let data = std::fs::read(path).unwrap();
+        for s in 0..seeds_per_fixture() {
+            let t = run(&data, (i as u64 + 1) * 1_000 + s, 3);
+            total.trees += t.trees;
+            total.replaced += t.replaced;
+            total.detached += t.detached;
+            total.added += t.added;
+            total.removed += t.removed;
+        }
+    }
+    eprintln!("package oracle: {} fixtures x {} seeds x 3 rounds: {total:?}", files.len(), seeds_per_fixture());
+    assert!(total.trees >= 300 * seeds_per_fixture() as usize, "documents rebased: {}", total.trees);
+    assert!(total.replaced > 50 && total.detached > 50 && total.added > 50 && total.removed > 10, "{total:?}");
+}
+
+#[test]
+fn rebasable_bytes_equal_to_bytes_on_every_fixture_with_and_without_edits() {
+    for (i, path) in fixtures().iter().enumerate() {
+        let data = std::fs::read(path).unwrap();
+        let Some(mut pkg) = open(&data) else { continue };
+        for edited in [false, true] {
+            if edited {
+                ops(&mut pkg, i as u64 + 7, &mut Tally::default());
+            }
+            let (out, rebase) = pkg.to_bytes_rebasable().unwrap();
+            assert_eq!(&*out, &pkg.to_bytes().unwrap()[..], "{}", path.display());
+            assert!(rebase.is_ok());
+        }
+    }
+}
+
+const SHEET: &str = "xl/worksheets/sheet1.xml";
+
+fn edited_xlsx() -> Package {
+    let mut pkg = Package::from_bytes(fixture("xlsx/poi/shared_formulas.xlsx")).unwrap();
+    let doc = pkg.xml_part_mut(SHEET).unwrap();
+    crate::xml::mark_path_dirty(doc.root_mut(), &[]).mark_own_dirty();
+    let mut rng = Rng(5);
+    for k in 0..4 {
+        edit(&mut rng, doc, k, false, true);
+    }
+    pkg
+}
+
+/// Err and decline change nothing (`Err => byte-identical`).
+#[test]
+fn a_stale_rebase_is_refused_and_changes_nothing() {
+    let mut pkg = edited_xlsx();
+    let (out, first) = pkg.to_bytes_rebasable().unwrap();
+    let (_, second) = pkg.to_bytes_rebasable().unwrap();
+    // an edit after the save makes the first rebase stale
+    pkg.xml_part_mut("xl/workbook.xml").unwrap();
+    let edited = pkg.to_bytes().unwrap();
+    assert_matches_err(pkg.rebase_after_save(first.unwrap()));
+    assert_eq!(pkg.to_bytes().unwrap(), edited, "an Err leaves the package as it was");
+    // a rebase is spent once: the generation moved
+    let (out2, third) = pkg.to_bytes_rebasable().unwrap();
+    pkg.rebase_after_save(third.unwrap()).unwrap();
+    assert_matches_err(pkg.rebase_after_save(second.unwrap()));
+    assert_eq!(pkg.to_bytes().unwrap(), &out2[..]);
+    // another package's rebase
+    let other = edited_xlsx();
+    let (_, foreign) = other.to_bytes_rebasable().unwrap();
+    let before = pkg.to_bytes().unwrap();
+    assert_matches_err(pkg.rebase_after_save(foreign.unwrap()));
+    assert_eq!(pkg.to_bytes().unwrap(), before);
+    let _ = out;
+}
+
+fn assert_matches_err(r: Result<()>) {
+    std::assert_matches!(r, Err(Error::Package(m)) if m.contains("another state"));
+}
+
+/// A registry plan names parts by index: a rebase renumbers them, so a plan
+/// made before it is stale after it.
+#[test]
+fn a_registry_plan_made_before_a_rebase_is_stale_after_it() {
+    let mut pkg = edited_xlsx();
+    let plan = RegistryPlan::new(&pkg);
+    let (_, r) = pkg.to_bytes_rebasable().unwrap();
+    pkg.rebase_after_save(r.unwrap()).unwrap();
+    std::assert_matches!(pkg.apply(plan), Err(Error::RegistryRefused { reason: RegistryRefusal::StalePlan, .. }));
+}
+
+/// ADR-0024 C6 decision 3: a re-rendered part with deferred elements is
+/// declined; the bytes are still `to_bytes()`'s and nothing changes.
+#[test]
+fn a_part_with_deferred_elements_is_declined_and_the_bytes_are_still_right() {
+    const DEFER: &[QName] = &[QName::new("http://schemas.openxmlformats.org/spreadsheetml/2006/main", "row")];
+    let options = ParseOptions::default().with_defer(DEFER);
+    let mut pkg = Package::from_bytes_with(fixture("xlsx/poi/shared_formulas.xlsx"), options).unwrap();
+    let doc = pkg.xml_part_mut(SHEET).unwrap();
+    fn any_deferred(n: &RawNode) -> bool {
+        n.is_deferred() || n.elements().any(any_deferred)
+    }
+    assert!(any_deferred(doc.root()), "the fixture's rows are deferred");
+    crate::xml::mark_path_dirty(doc.root_mut(), &[]).mark_own_dirty();
+    let expected = pkg.to_bytes().unwrap();
+    let (out, rebase) = pkg.to_bytes_rebasable().unwrap();
+    assert_eq!(&*out, &expected[..]);
+    let declined = rebase.unwrap_err();
+    assert_eq!((declined.part.as_str(), declined.reason), (SHEET, crate::RebaseDeclineReason::DeferredNodes));
+    assert_eq!(pkg.to_bytes().unwrap(), expected);
+    assert!(pkg.state(SHEET) == Some(PartStateKind::Parsed { dirty: true }));
+    // a package that parsed the same part without deferral rebases
+    let mut plain = Package::from_bytes(fixture("xlsx/poi/shared_formulas.xlsx")).unwrap();
+    crate::xml::mark_path_dirty(plain.xml_part_mut(SHEET).unwrap().root_mut(), &[]).mark_own_dirty();
+    assert!(plain.to_bytes_rebasable().unwrap().1.is_ok());
+}
+
+/// Decision 2: a part re-registered by a registry plan (detached), a replaced
+/// part and an added one are ordinary parts of the new original.
+#[test]
+fn detached_replaced_and_added_parts_become_ordinary_parts_of_the_new_original() {
+    let data = fixture("xlsx/poi/shared_formulas.xlsx");
+    let mut pkg = Package::from_bytes(data).unwrap();
+    let mut doc = pkg.xml_part(SHEET).unwrap().clone();
+    crate::xml::mark_path_dirty(doc.root_mut(), &[]).mark_own_dirty();
+    let mut rng = Rng(11);
+    edit(&mut rng, &mut doc, 1, false, true);
+    let mut plan = RegistryPlan::new(&pkg);
+    plan.stage_part(&pkg, SHEET, doc).unwrap();
+    pkg.apply(plan).unwrap();
+    pkg.set_part("docProps/app.xml", b"<Properties/>".to_vec()).unwrap();
+    let added = pkg
+        .add_part(PartNameRequest::Numbered("customXml/item{}.xml".into()), "application/xml", PartContent::Xml(XmlDocument::parse(b"<r/>").unwrap()))
+        .unwrap();
+    assert!(pkg.is_detached(SHEET) && pkg.is_detached(&added));
+    assert_eq!(pkg.state("docProps/app.xml"), Some(PartStateKind::Replaced));
+    let (out, rebase) = pkg.to_bytes_rebasable().unwrap();
+    pkg.rebase_after_save(rebase.unwrap()).unwrap();
+    for n in [SHEET, added.as_str(), "docProps/app.xml"] {
+        assert!(!pkg.is_detached(n), "{n}");
+    }
+    assert_eq!(pkg.state("docProps/app.xml"), Some(PartStateKind::Raw));
+    assert_eq!(pkg.state(SHEET), Some(PartStateKind::Parsed { dirty: false }));
+    // a detached part has no original to go back to; now every part has
+    pkg.reset_part(SHEET).unwrap();
+    assert_eq!(pkg.read_part(SHEET).unwrap(), Package::from_bytes(out.clone()).unwrap().read_part(SHEET).unwrap());
+    assert_eq!(pkg.to_bytes().unwrap(), &out[..]);
+    let reopened = Package::from_bytes(out.clone()).unwrap();
+    same_package(&pkg, &reopened, &out).unwrap();
+}
+
+/// Parts after a removed one move up in the zip: indexes are the output's.
+#[test]
+fn removing_an_original_part_renumbers_the_zip_indexes() {
+    let mut pkg = edited_xlsx();
+    pkg.remove_part("xl/calcChain.xml", &[crate::opc::REL_CALC_CHAIN]).unwrap();
+    let (out, r) = pkg.to_bytes_rebasable().unwrap();
+    pkg.rebase_after_save(r.unwrap()).unwrap();
+    assert!(!pkg.contains("xl/calcChain.xml"));
+    same_package(&pkg, &Package::from_bytes(out.clone()).unwrap(), &out).unwrap();
+    // later saves raw-copy the right entries
+    assert_eq!(pkg.to_bytes().unwrap(), &out[..]);
+}
+
+/// The session's removal history is forgotten, as a fresh open has none: a
+/// removed part's number is free again.
+#[test]
+fn numbering_after_a_rebase_is_a_reopens() {
+    let mut names = [Vec::new(), Vec::new()];
+    for (i, rebase) in [true, false].into_iter().enumerate() {
+        let mut pkg = Package::from_bytes(fixture("xlsx/poi/shared_formulas.xlsx")).unwrap();
+        let mk = || PartContent::Xml(XmlDocument::parse(b"<r/>").unwrap());
+        let a = pkg.add_part(PartNameRequest::Numbered("customXml/item{}.xml".into()), "application/xml", mk()).unwrap();
+        pkg.remove_part(&a, &[]).unwrap();
+        if rebase {
+            let (_, r) = pkg.to_bytes_rebasable().unwrap();
+            pkg.rebase_after_save(r.unwrap()).unwrap();
+        } else {
+            pkg = Package::from_bytes(pkg.to_bytes().unwrap()).unwrap();
+        }
+        names[i].push(pkg.add_part(PartNameRequest::Numbered("customXml/item{}.xml".into()), "application/xml", mk()).unwrap());
+    }
+    assert_eq!(names[0], names[1]);
+}
+
+/// A registry part replaced wholesale is what a reopen reads.
+#[test]
+fn registries_are_read_from_the_output() {
+    let mut pkg = Package::from_bytes(fixture("xlsx/poi/shared_formulas.xlsx")).unwrap();
+    let mut ct = String::from_utf8(pkg.read_part(CONTENT_TYPES_PART).unwrap()).unwrap();
+    ct = ct.replace("</Types>", "<Default Extension=\"zzz\" ContentType=\"application/x-zzz\"/></Types>");
+    pkg.set_part(CONTENT_TYPES_PART, ct.into_bytes()).unwrap();
+    assert!(pkg.content_type("a/b.zzz").is_none(), "as opened");
+    let (out, r) = pkg.to_bytes_rebasable().unwrap();
+    pkg.rebase_after_save(r.unwrap()).unwrap();
+    assert_eq!(pkg.content_type("a/b.zzz"), Some("application/x-zzz"));
+    same_package(&pkg, &Package::from_bytes(out.clone()).unwrap(), &out).unwrap();
+}
+
+/// A package with a broken registry part saves; it just has no rebase to
+/// make (an Err changes nothing).
+#[test]
+fn an_unreadable_registry_part_errs_and_changes_nothing() {
+    let mut pkg = Package::from_bytes(fixture("xlsx/poi/shared_formulas.xlsx")).unwrap();
+    pkg.set_part(CONTENT_TYPES_PART, b"not xml".to_vec()).unwrap();
+    let before = pkg.to_bytes().unwrap();
+    assert!(pkg.to_bytes_rebasable().is_err());
+    assert_eq!(pkg.to_bytes().unwrap(), before);
+}
+
+/// Every hand mutant of the package half, with the test that kills it.
+#[test]
+fn package_mutants_are_killed() {
+    let small = || {
+        let data = fixture("xlsx/poi/shared_formulas.xlsx");
+        for s in 0..6 {
+            run(&data, 100 + s, 3);
+        }
+    };
+    type Killer = Box<dyn Fn() + std::panic::RefUnwindSafe>;
+    let cases: [(Mutant, &str, Killer); 8] = [
+        (Mutant::OldArchiveKept, "package_rebase_equals_reopen_on_fixtures", Box::new(small)),
+        (Mutant::IndexesKept, "removing_an_original_part_renumbers_the_zip_indexes", Box::new(removing_an_original_part_renumbers_the_zip_indexes)),
+        (Mutant::DetachedKept, "detached_replaced_and_added_parts_become_ordinary_parts_of_the_new_original", Box::new(detached_replaced_and_added_parts_become_ordinary_parts_of_the_new_original)),
+        (Mutant::ReplacedKept, "detached_replaced_and_added_parts_become_ordinary_parts_of_the_new_original", Box::new(detached_replaced_and_added_parts_become_ordinary_parts_of_the_new_original)),
+        (Mutant::RemovalHistoryKept, "numbering_after_a_rebase_is_a_reopens", Box::new(numbering_after_a_rebase_is_a_reopens)),
+        (Mutant::RegistriesKept, "registries_are_read_from_the_output", Box::new(registries_are_read_from_the_output)),
+        (Mutant::StaleAccepted, "a_stale_rebase_is_refused_and_changes_nothing", Box::new(a_stale_rebase_is_refused_and_changes_nothing)),
+        (Mutant::GenerationKept, "a_registry_plan_made_before_a_rebase_is_stale_after_it", Box::new(a_registry_plan_made_before_a_rebase_is_stale_after_it)),
+    ];
+    for (m, killer, f) in cases {
+        assert!(panics_with(m, &*f), "{m:?} survives {killer}");
+    }
+}

@@ -78,6 +78,12 @@ pub(crate) struct SpanPlan {
 }
 
 impl SpanPlan {
+    /// Does applying the plan give the tree a source other than its own?
+    #[cfg(test)]
+    pub(crate) fn moves_source(&self) -> bool {
+        !Arc::ptr_eq(&self.old, &self.new)
+    }
+
     /// The source this plan was recorded against.
     pub(crate) fn old_source(&self) -> &Arc<str> {
         &self.old

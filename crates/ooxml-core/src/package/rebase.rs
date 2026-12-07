@@ -208,3 +208,6 @@ impl Package {
         Ok(())
     }
 }
+
+#[cfg(test)]
+mod tests;

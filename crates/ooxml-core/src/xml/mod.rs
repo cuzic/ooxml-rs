@@ -32,6 +32,8 @@ use std::sync::Arc;
 pub use leaf_text::LeafStep;
 pub use node::{RawNode, RebaseDeclineReason};
 pub(crate) use node::SpanPlan;
+#[cfg(test)]
+pub(crate) use node::testkit;
 pub(crate) use source::SStr;
 use std::ops::Range;
 
