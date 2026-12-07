@@ -50,7 +50,7 @@ fn dropped_range_writes_activate_the_registry_once() {
     let before = j.shadow().to_bytes().unwrap();
     for _ in 0..5 {
         let w = [(at("B1"), crate::CellWrite::String("x"))];
-        assert_eq!(j.write_changed_cells(0, &w).unwrap(), 0);
+        assert_eq!(j.write_changed_cells(Api::Native, 0, &w).unwrap(), 0);
     }
     assert_eq!(j.shadow().string_activations, 1);
     assert_eq!(j.shadow().to_bytes().unwrap(), before);
