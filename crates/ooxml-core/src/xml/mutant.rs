@@ -46,6 +46,8 @@ pub(crate) enum Mutant {
     SpellingKeptOnKeep,
     /// The open-time `max_package_bytes` check is skipped.
     SizeLimitIgnored,
+    /// The compression of a rebased part is not read from the output.
+    CompressionKept,
     /// The registries are not re-read from the output.
     RegistriesKept,
 }

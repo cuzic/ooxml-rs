@@ -211,7 +211,9 @@ impl Package {
             if !mutated!(DetachedKept) {
                 part.detached = false;
             }
-            part.compression = compression;
+            if !mutated!(CompressionKept) {
+                part.compression = compression;
+            }
         }
         if !mutated!(IndexesKept) {
             for (i, part) in self.parts.iter_mut().enumerate() {
@@ -235,3 +237,6 @@ impl Package {
         Ok(())
     }
 }
+
+#[cfg(test)]
+mod tests;

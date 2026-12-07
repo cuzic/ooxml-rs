@@ -973,6 +973,76 @@ moved revision 7's §4.2 `start`, §4.4, §7, §7.1, §7.2 and the Commit-time p
   (c)) seeds only a style write ("only a style write seeds"), and a cell whose style is untouched has
   no style input to strip from. The hand-off master is a *content* change (its group text), judged by
   R3's content rule as before.
+- **C6b: `rebase_after_save` in `ooxml-core` by the span walk (2026-12-07).** (a) *Choice.* The
+  span walk is chosen over the reparse fallback. The fallback (C6a, PR #516) saves about 10%: save +
+  rebase 5.46x (10k rows) / 5.49x (100k) of a sequential `to_bytes`, against save + reopen 6.05x /
+  6.10x, because it reparses the one re-rendered sheet. The spike (PR #531) measured the walk at
+  save + rebase 3.02x / 2.77x (2.30x / 2.00x without re-reading the Base counts, decision 1) and the
+  second-session append at 32 / 168 us/op (reopen with #530: 84 / 463). C6b is the `ooxml-core`
+  half; the xlsx half (derived state equal to a fresh open, `SavePolicy::Rebase`, oracles 12/13
+  forced, the end-to-end measurement) is C6c. (b) *Designer decisions (2026-12-07).* 1.
+  `base_sst_counts` is maintained incrementally from R4, not re-read per save (C6c). 2. A detached
+  part (`stage_part`) is tested in C6b. 3. Deferred nodes are **declined**: a re-rendered tree that
+  was parsed with `ParseOptions::defer` and had an element deferred makes `to_bytes_rebasable`
+  return the ordinary bytes and `Err(RebaseDeclined)`; the caller falls back to the reopen (no
+  product format defers; only a bench and core tests do). 4. The old source is released after the
+  swap (repointed, not kept). (c) *API (`ooxml-core`).* `Package::to_bytes_rebasable(&self) ->
+  Result<(Arc<[u8]>, Result<Rebase, RebaseDeclined>)>` writes the same bytes as `to_bytes` and
+  records, per re-rendered tree, one entry per re-rendered node and text and one per copied clean
+  subtree root (its new start; the rest of its spans move by that delta): about 20 bytes x (re-rendered
+  nodes + clean roots), 2.5 MB at 100k rows, no per-node table. `Package::rebase_after_save(&mut self,
+  Rebase) -> Result<()>` then makes the output the package's original (one allocation shared with the
+  caller's bytes), every re-rendered tree's parse source with its spans, clears every dirty flag, count
+  and attribute-spelling preference, repoints or copies every source-backed value so the old source is
+  freed, makes replaced and detached parts ordinary entries, re-indexes the parts, re-reads the
+  content types and package relationships from the output, forgets the session's removed names and
+  relationship ids, recounts a tree's census, and gives each rebased tree a new identity (a same-part
+  copy taken before is refused with `WrongDocument`). Parsed trees of clean parts are kept, but a tree
+  the rebase does not walk (clean) still has its attribute-spelling preferences dropped (round 1, M1:
+  `LensMut::preserve_attribute_spelling` sets one without dirtying the tree, and a reopen has none).
+  Atomicity: recording is `&self`, and `rebase_after_save` checks the package id, the generation and
+  each tree's source before it changes anything, so an `Err` (a stale rebase) leaves the package as
+  it was; after the checks nothing can fail. `to_bytes_rebasable` returns `Err` only where `to_bytes`
+  does (round 1, m1, the open question 1 of PR #533: a decline, not an `Err`, when a registry part
+  of the output cannot be read, so the caller keeps its bytes and falls back to the reopen, which
+  reports the same error). It also declines what a reopen of the output would refuse: parts that
+  add up to more than `max_package_bytes` (m2, `PackageTooLarge`), a Strict package relationship, an
+  output zip that does not match the parts (`RebaseDeclineReason` is `non_exhaustive`). Nothing in `serialize`, `write_node` or
+  `Package::to_bytes` changed, so docx and pptx output is unchanged by construction; the new walker
+  mirrors `write_node` and its output is compared with `serialize()` on every tree of the oracles.
+  (d) *Verification.* The Q2 oracle at Layer 2 (4,000 + 2,000 random documents x 4 rounds: output ==
+  `serialize()`; the rebased tree == a fresh parse, every span word, flag, count, census and
+  `AlternateContent` hint; no value borrows the old source and its `Arc` is freed; the same further
+  edits on the rebased and the reparsed tree serialize identically) and the package oracle (every
+  fixture of the three formats x seeds x 3 rounds of tree edits, `set_part`, `stage_part`,
+  `add_part`/`remove_part`; the rebased package equals one opened from the output in state, trees and
+  the bytes of every later save). Hand mutants, each killed by a named test: the Layer 2 half by
+  `rebase_equals_reparse` (`layer2_mutants_are_killed`); the package half by
+  `package_rebase_equals_reopen_on_fixtures`, `removing_an_original_part_renumbers_the_zip_indexes`,
+  `detached_replaced_and_added_parts_become_ordinary_parts_of_the_new_original`,
+  `numbering_after_a_rebase_is_a_reopens`, `registries_are_read_from_the_output`,
+  `a_stale_rebase_is_refused_and_changes_nothing` and
+  `a_registry_plan_made_before_a_rebase_is_stale_after_it` (`package_mutants_are_killed`). Round 1 added
+  `a_spelling_preference_on_a_clean_kept_part_does_not_survive_a_rebase` (and, at Layer 2,
+  `a_spelling_preference_on_a_clean_tree_does_not_survive_a_rebase`),
+  `an_unreadable_registry_part_declines_and_changes_nothing`,
+  `an_output_over_max_package_bytes_is_declined_like_a_reopen_refuses_it` and
+  `a_rebased_part_has_the_compression_of_the_output` (n1: a part held with a method the writer does
+  not use; without `part.compression = compression` it keeps the old one), each with a mutant. (e) *Known
+  divergences from a reopen* (bytes agree; the spike's findings ii and iii stay): an empty or
+  adjacent text item made by a lens edit stays in the rebased tree where a reparse has one item or
+  none; a CDATA value with `\r` keeps it. A copied subtree keeps its `AlternateContent` hint (only a
+  re-rendered node's is made exact). (f) *Cost* (release, `measure_rebase_cost` in `xml/node/rebase/tests.rs`, one process = median of 3,
+  run 3 times; a `large_workbook`-shaped sheet, 2,000 edited cells; Layer 2 only, no zip). 10,000
+  rows: `serialize` 1.1-2.1 ms, `serialize_for_rebase` 6.2-6.7 ms, `apply_rebase` 4.9-5.1 ms, so
+  recording + swap cost about +10 ms over a plain serialize. 100,000 rows: 4.8 / 52.4-53.5 /
+  43.3-43.9 ms, about +92 ms; 33,642 / 125,712 records of 20 bytes (0.7 / 2.5 MB). The spike's
+  figures were +2.7 / +70 ms: this walker is slower because it repoints every source-backed value
+  (one `Arc` swap per attribute and text, so the old source is freed: decision 4), recounts the
+  census and makes the output's `Arc<str>` (one copy of the part, 33 ms at 100k); the swap is
+  memory-bound (about 20 ns per node of 2.3M). Against a sequential `to_bytes` (67 / 659 ms in the
+  spike) that is +15% / +14%, so save + rebase is expected near 2.4x / 2.05x once the Base counts
+  are no longer re-read (decision 1); C6c measures it end to end.
 - **J2d: splice, echo ends, oracle 11 across epochs.** (a) *Splice* is
   `OpKind::Splice { axis, at, delete, values }` (`values[i]`: the new line `i`'s
   `(index on the other axis, value)` pairs, values only: no styles or heights),
