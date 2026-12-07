@@ -1077,6 +1077,51 @@ moved revision 7's §4.2 `start`, §4.4, §7, §7.1, §7.2 and the Commit-time p
   second save 2.01x. 100,000 rows: 654 ms; 1.94x; 6.32x; **2.05x**; 178 us/op (reopen 458). The 2x target is
   met at 100k within noise and missed at 10k by what the save alone costs (2.17x without any rebase); the
   rebase adds 0.13x / 0.11x.
+- **C6 (rebase after save) is the default (C6d, 2026-12-07).** (a) *Method.* A save leaves the shadow
+  rebased onto the output by the **span walk** (C6b, `Package::rebase_after_save`; C6c, the xlsx derived
+  state), not by the fallback. The fallback (C6a, PR #516: reparse the re-rendered parts, rebuild their
+  census and indexes) was not enough: it reparses the one re-rendered sheet and saved about 10% (save +
+  rebase 5.46x / 5.49x of a sequential `to_bytes` at 10k / 100k rows, against save + reopen 6.05x /
+  6.10x), so the 2x target stayed out of reach; the walk records the output's spans while serializing
+  and repoints the trees, which costs +10 ms / +92 ms. (b) *Default.* `SavePolicy::default()` is
+  `Rebase`; `Reopen` stays selectable (`Journal::set_save_policy`, crate-private; tests use
+  `OOXML_SAVE_POLICY=reopen|rebase` or the `rebase::policy` guard) as the escape hatch and as what a
+  rebase falls back to. Q7 is **(A) by default**: the kept shadow is the product of the save, and
+  **(A') is the fallback** for the saves the rebase cannot vouch for. (c) *Measured* (release, the §7.3
+  fixture, 2,000 ops, median of 3 per run, 3 runs; `measure::rebase_cost`). 10,000 rows, sequential
+  `to_bytes` 67.1-68.5 ms: save with no rebase 2.14-2.19x; save + reopen 6.02-6.34x; **save + rebase
+  2.27-2.30x**; second-session append 34-36 us/op (reopen 83-84); second save 1.97-2.02x (reopen
+  5.62-5.75x). 100,000 rows, 652-665 ms: 1.88-1.91x; 6.01-6.13x; **2.02-2.04x**; 163-177 us/op (reopen
+  457-459); second save 1.97-1.99x (reopen 5.90-6.06x). The 2x target is met at 100k within noise and
+  missed at 10k by the save itself (2.14-2.19x with no rebase at all): the rebase adds 0.11-0.13x.
+  (d) *Designer decisions* (2026-12-07, C6b, unchanged): 1. `base_sst_counts` comes from R4, not a
+  re-read per save. 2. A detached part (`stage_part`) is tested. 3. A deferred node makes the core
+  decline and the save reopens. 4. The old source is released after the swap. (e) *Verification under
+  the default.* The whole journal suite, default features and all features; oracles 12 and 13 (both
+  generators) at 2,000 cases in release, under the default policy and under `Reopen`; oracles 1, 7, 8,
+  11, 14 at their default counts; each in the same run as the mutants of C6c. The 2,000-case runs found
+  two differences in what the tests compare, neither in an output: `state_diff` compared the lazily
+  loaded `table_names` memo with a fresh open's (a save that changes nothing keeps the shadow and its
+  memo: the missing side now loads it); and the structural test's "replay rebuilds the shadow" compared
+  unsaved bytes, in which a registry kept active over a rebased save has already counted a string
+  overwritten by a number in the `sst` `@count` where a replayed shadow's inactive registry leaves the
+  Base's count until R4 (the saves agree; the check ignores that one attribute). It also found a
+  save-side bug unrelated to the policy, present under `Reopen` too (see the follow-ups). (f) *Fallbacks
+  to the reopen* (2,000 cases, release; test-only tally by reason): every one is "cannot vouch": a part
+  the rebase does not know was re-rendered (the allowed set is the sheets, the workbook part and its
+  rels, `[Content_Types]`, the package rels, `styles`, `sharedStrings`), or the census has a block or a
+  `bx` formula. The core never declined, no `rebase_after_save` failed, no count could not be derived.
+  Oracle 12: 893-948 of about 4,150 saves (22-23%) and 416 of 4,099 (10%) over the structural
+  generator; oracle 13: 807 of 5,957 (13.5%) and 603 of 6,006 (10%). Barrier ops (comments, tables,
+  drawings, sheet ops that re-render other parts) are what the generators draw most. (g) *Follow-ups.*
+  1. Widen the rebase to the other parts a barrier op re-renders (each needs its derived state in
+  `rebase.rs` and a `state_diff` field) if the fallback rate matters in use; today it costs the
+  reopen's 6x on those saves only. 2. Python binding tests (U8 transactions) run in CI's `python` job.
+  3. A save-side bug, not C6: oracle 12's default generator at 2,000 cases failed once with `dimension:
+  sheet 0: no cell differs, yet "A1:B2" is not the Base's "A1:A2"` for `Case { fx: Oracle("A1:A2"),
+  ops: [Style(Sheet2(0, 0), Font(false)), Barrier(Link { r: 8, kind: 0, text: 1 })] }`, under `Reopen`
+  as well; the seed is not committed (it would turn every default run red) and is for its own issue.
+  4. The #516 and #531 drafts are superseded.
 - **J2d: splice, echo ends, oracle 11 across epochs.** (a) *Splice* is
   `OpKind::Splice { axis, at, delete, values }` (`values[i]`: the new line `i`'s
   `(index on the other axis, value)` pairs, values only: no styles or heights),
