@@ -1112,8 +1112,8 @@ moved revision 7's §4.2 `start`, §4.4, §7, §7.1, §7.2 and the Commit-time p
   rels, `[Content_Types]`, the package rels, `styles`, `sharedStrings`), or the census has a block or a
   `bx` formula. The core never declined, no `rebase_after_save` failed, no count could not be derived.
   Oracle 12: 893-948 of about 4,150 saves (22-23%) and 416 of 4,099 (10%) over the structural
-  generator; oracle 13: 807 of 5,957 (13.5%) and 603 of 6,006 (10%). Barrier ops (comments, tables,
-  drawings, sheet ops that re-render other parts) are what the generators draw most. (g) *Follow-ups.*
+  generator; oracle 13: 807 of 5,957 (13.5%) and 603 of 6,006 (10%). The tally does not say which
+  part (the barrier ops that re-render comments, tables, drawings and the like are the likely ones). (g) *Follow-ups.*
   1. Widen the rebase to the other parts a barrier op re-renders (each needs its derived state in
   `rebase.rs` and a `state_diff` field) if the fallback rate matters in use; today it costs the
   reopen's 6x on those saves only. 2. Python binding tests (U8 transactions) run in CI's `python` job.
