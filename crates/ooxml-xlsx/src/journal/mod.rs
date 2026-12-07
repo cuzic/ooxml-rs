@@ -151,12 +151,13 @@ struct MapMark {
 /// §7.2 step 7, §7.4 C6).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub(crate) enum SavePolicy {
-    /// Q7 (A′): open the output again as a new shadow.
-    #[default]
+    /// Q7 (A′): open the output again as a new shadow. The escape hatch, and
+    /// what [`SavePolicy::Rebase`] falls back to.
     Reopen,
-    /// C6c: rebase the shadow in place onto the output the save wrote (the
-    /// core's span walk; `rebase.rs` rebuilds the derived state); any doubt
-    /// falls back to [`SavePolicy::Reopen`].
+    /// C6 (the default since C6d): rebase the shadow in place onto the output
+    /// the save wrote (the core's span walk; `rebase.rs` rebuilds the derived
+    /// state); any doubt falls back to [`SavePolicy::Reopen`].
+    #[default]
     Rebase,
 }
 
@@ -173,8 +174,13 @@ fn initial_policy() -> SavePolicy {
         if let Some(p) = DEFAULT_POLICY.with(std::cell::Cell::get) {
             return p;
         }
-        if std::env::var("OOXML_SAVE_POLICY").is_ok_and(|v| v.eq_ignore_ascii_case("rebase")) {
-            return SavePolicy::Rebase;
+        if let Ok(v) = std::env::var("OOXML_SAVE_POLICY") {
+            if v.eq_ignore_ascii_case("rebase") {
+                return SavePolicy::Rebase;
+            }
+            if v.eq_ignore_ascii_case("reopen") {
+                return SavePolicy::Reopen;
+            }
         }
     }
     SavePolicy::default()

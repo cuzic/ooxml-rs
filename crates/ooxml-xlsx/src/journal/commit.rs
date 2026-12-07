@@ -196,7 +196,11 @@ impl Journal {
         sst: Option<Option<BaseSstCounts>>,
     ) -> Option<(BaseStyleCounts, Option<BaseSstCounts>)> {
         let plan = plan?;
-        let sst = sst?;
+        let Some(sst) = sst else {
+            #[cfg(test)]
+            super::rebase::note_reason(super::rebase::Reason::SstCounts);
+            return None;
+        };
         #[cfg(test)]
         let hooks = RebaseHooks {
             skip_first_rerendered: self.is_mutant(SaveMutant::RebaseSkipsPart),
@@ -211,9 +215,17 @@ impl Journal {
         };
         #[cfg(not(test))]
         let hooks = RebaseHooks::default();
-        self.shadow.rebase_after_save(plan, &hooks).ok()?;
+        if self.shadow.rebase_after_save(plan, &hooks).is_err() {
+            #[cfg(test)]
+            super::rebase::note_reason(super::rebase::Reason::RebaseErr);
+            return None;
+        }
         Journal::configure_shadow(&mut self.shadow);
-        let counts = self.shadow.base_style_counts().ok()?;
+        let Ok(counts) = self.shadow.base_style_counts() else {
+            #[cfg(test)]
+            super::rebase::note_reason(super::rebase::Reason::StyleCounts);
+            return None;
+        };
         #[cfg(test)]
         let sst = if self.is_mutant(SaveMutant::RebaseStaleSstCount) {
             sst.map(|mut c| {

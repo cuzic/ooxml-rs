@@ -6,8 +6,9 @@
 //! bytes) and, white-box, the census, the row index and the dependents of every
 //! cell read are equal.
 //!
-//! Under Q7 (A′) the shadow is reopened after a save, so the comparison mostly
-//! holds by construction; it is C6's gate when the shadow is kept.
+//! Under the default policy (C6d: `Rebase`) the shadow is rebased in place after a
+//! save, so the comparison is C6's gate; under the `Reopen` escape hatch it
+//! holds by construction.
 
 use proptest::prelude::*;
 
@@ -290,29 +291,31 @@ proptest! {
     #[test]
     fn bisimulation_after_a_save((l1, l2) in paired_case_s(false)) {
         if let Err(e) = run_case(&l1, &l2, None, None) { panic!("{e}"); }
+        super::rebase::print_tally("oracle13");
     }
 
     /// The same over the structural generator (position-dependent fixtures).
     #[test]
     fn bisimulation_after_a_save_with_structural_ops((l1, l2) in paired_case_s(true)) {
         if let Err(e) = run_case(&l1, &l2, None, None) { panic!("{e}"); }
+        super::rebase::print_tally("oracle13s");
     }
 }
 
 proptest! {
     #![proptest_config(ProptestConfig::with_cases(cases()))]
 
-    /// Oracle 13 over oracle 1's generator, the shadow rebased in place (C6c) after each save.
+    /// Oracle 13 over oracle 1's generator under the escape hatch (`Reopen`); the unguarded tests above run the default (`Rebase`).
     #[test]
-    fn bisimulation_after_a_rebased_save((l1, l2) in paired_case_s(false)) {
-        let _g = super::rebase::policy(crate::journal::SavePolicy::Rebase);
+    fn bisimulation_after_a_reopened_save((l1, l2) in paired_case_s(false)) {
+        let _g = super::rebase::policy(crate::journal::SavePolicy::Reopen);
         if let Err(e) = run_case(&l1, &l2, None, None) { panic!("{e}"); }
     }
 
     /// The same over the structural generator.
     #[test]
-    fn bisimulation_after_a_rebased_save_with_structural_ops((l1, l2) in paired_case_s(true)) {
-        let _g = super::rebase::policy(crate::journal::SavePolicy::Rebase);
+    fn bisimulation_after_a_reopened_save_with_structural_ops((l1, l2) in paired_case_s(true)) {
+        let _g = super::rebase::policy(crate::journal::SavePolicy::Reopen);
         if let Err(e) = run_case(&l1, &l2, None, None) { panic!("{e}"); }
     }
 }

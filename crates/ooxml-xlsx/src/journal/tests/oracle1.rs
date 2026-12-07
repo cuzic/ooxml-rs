@@ -1469,25 +1469,41 @@ proptest! {
     fn sequential_equals_shadow(case in case_s()) {
         let mut tally = Tally::default();
         drive(&case, &mut tally, &mut FaultQueue::new()).finish_live();
+        super::rebase::print_tally("oracle12");
     }
 }
 
 proptest! {
     #![proptest_config(ProptestConfig::with_cases(cases()))]
 
-    /// Oracle 12 under C6c's `Rebase`: the live Journal's save equals a fresh
-    /// replay's, and the rebased shadow is a fresh open of the output
-    /// (`finish_live`'s white-box comparison).
+    /// Oracle 12 under the default policy (`Rebase`, C6d): the live Journal's
+    /// save equals a fresh replay's, and the rebased shadow is a fresh open of the output.
     #[test]
-    fn oracle12_under_rebase(case in case_s()) {
-        let _g = super::rebase::policy(crate::journal::SavePolicy::Rebase);
+    fn oracle12_under_the_default_policy(case in case_s()) {
+        drive(&case, &mut Tally::default(), &mut FaultQueue::new()).finish_live();
+        super::rebase::print_tally("oracle12");
+    }
+
+    /// The same over the structural generator.
+    #[test]
+    fn oracle12_under_the_default_policy_with_structural_ops(case in structural_case_s()) {
+        drive(&case, &mut Tally::default(), &mut FaultQueue::new()).finish_live();
+        super::rebase::print_tally("oracle12s");
+    }
+
+    /// Oracle 12 under the escape hatch (`Reopen`; the default `Rebase` is the
+    /// unguarded oracle 12 tests): the live Journal's save equals a fresh
+    /// replay's, and the shadow is a fresh open of the output.
+    #[test]
+    fn oracle12_under_reopen(case in case_s()) {
+        let _g = super::rebase::policy(crate::journal::SavePolicy::Reopen);
         drive(&case, &mut Tally::default(), &mut FaultQueue::new()).finish_live();
     }
 
     /// The same over the structural generator.
     #[test]
-    fn oracle12_under_rebase_with_structural_ops(case in structural_case_s()) {
-        let _g = super::rebase::policy(crate::journal::SavePolicy::Rebase);
+    fn oracle12_under_reopen_with_structural_ops(case in structural_case_s()) {
+        let _g = super::rebase::policy(crate::journal::SavePolicy::Reopen);
         drive(&case, &mut Tally::default(), &mut FaultQueue::new()).finish_live();
     }
 }

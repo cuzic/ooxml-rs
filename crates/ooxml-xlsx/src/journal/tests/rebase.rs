@@ -32,6 +32,18 @@ pub(super) fn outcomes() -> (u32, u32) {
     OUTCOMES.with(std::cell::Cell::get)
 }
 
+/// With `OOXML_REBASE_TALLY` set, prints this thread's cumulative saves so far:
+/// rebased, fell back, and the reasons (the last line of a run is its total).
+pub(super) fn print_tally(label: &str) {
+    if std::env::var_os("OOXML_REBASE_TALLY").is_none() {
+        return;
+    }
+    let (rebased, fell_back) = outcomes();
+    let reasons = crate::journal::rebase::REASONS.with(std::cell::Cell::get);
+    let by: Vec<String> = crate::journal::rebase::REASON_NAMES.iter().zip(reasons).map(|(n, c)| format!("{n}: {c}")).collect();
+    eprintln!("REBASE_TALLY {label}: rebased {rebased}, fell back {fell_back} ({})", by.join(", "));
+}
+
 /// The state check of oracle 12/13's white box: `live`'s shadow against a fresh
 /// open of the same output, on the Journals' shadows.
 pub(super) fn check_shadow(live: &mut Journal, fresh: &mut Journal, when: &str) -> Result<(), String> {

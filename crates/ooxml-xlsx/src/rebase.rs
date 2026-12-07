@@ -164,6 +164,15 @@ impl Workbook {
             .filter(|n| matches!(self.pkg.state(n), Some(PartStateKind::Replaced)) || self.pkg.is_detached(n))
             .map(str::to_owned)
             .collect();
+        #[cfg(test)]
+        {
+            use crate::journal::rebase::{Reason, note_reason};
+            match &rebase {
+                Err(_) => note_reason(Reason::CoreDeclined),
+                Ok(_) if !self.can_rebase(&rerendered) => note_reason(Reason::CannotVouch),
+                Ok(_) => {}
+            }
+        }
         let plan = rebase.ok().filter(|_| self.can_rebase(&rerendered)).map(|rebase| WorkbookRebase { rebase, rerendered, replaced });
         Ok((bytes, plan))
     }
@@ -253,13 +262,15 @@ impl Workbook {
         let (keep_results_stripped, ignore_disturbed) = (false, false);
         // the census ids stay what they were (so the graph stays valid) when
         // no sheet was scanned again.
-        // `!sheet_replaced` is defensive and equivalent today (review pr534 m2):
-        // a structural op that replaces a sheet's bytes goes through
-        // `rebuild_with_empty`, which drops the graph and takes the census again
-        // in document order, so no run reaches here with `replaced` set and the
-        // graph alive. It would matter once an operation replaced a sheet's bytes
-        // while keeping the graph (the ids it holds would then point into a
-        // census the rescan renumbered).
+        // `!sheet_replaced` is defensive and equivalent today (review pr534 m1,
+        // round 2): the graph can be alive together with a replaced sheet (it is
+        // rebuilt lazily by `graph()` after a structural op, and a later value
+        // write leaves `replaced` set, the graph alive and `disturbed` empty).
+        // It is still harmless to keep, because `rebuild_with_empty` took the
+        // census again in document order with dense ids, and with `disturbed`
+        // empty nothing changed it since, so the rescan below assigns the same
+        // order and the same ids and the graph's ids stay valid. It would matter
+        // once something changed the census without marking `disturbed`.
         let sheet_replaced = self.sheets.iter().any(|s| s.part.as_deref().is_some_and(|p| replaced.contains(p)));
         #[cfg(test)]
         let keep_graph_always = hooks.keep_graph_always;
