@@ -21,6 +21,14 @@ pub(crate) fn workbook_diff(live: &mut Workbook, fresh: &mut Workbook) -> Result
     }
     // the registries are memos, activated from the tree by the first write that
     // needs one: a side that has one is compared with the other's activation
+    // `table_names` is a memo of the table parts too (a save that changed
+    // nothing keeps the shadow, and its loaded memo): the side without it loads it
+    if live.table_names.is_some() && fresh.table_names.is_none() {
+        fresh.load_table_names().map_err(|e| format!("fresh table names: {e:?}"))?;
+    }
+    if fresh.table_names.is_some() && live.table_names.is_none() {
+        live.load_table_names().map_err(|e| format!("live table names: {e:?}"))?;
+    }
     activate_missing(live, fresh)?;
     activate_missing(fresh, live)?;
     let Workbook {
