@@ -1,0 +1,175 @@
+//! Test-only: a rebased workbook equals a fresh open of its output, field by
+//! field (ADR-0024 C6c). A child module of `workbook` so that it can name the
+//! private fields; the destructuring has no `..`.
+
+use super::Workbook;
+
+/// What a rebased workbook must equal: a fresh open of the output, field by
+/// field (`live` is the shadow after the save, `fresh` the shadow of a Journal
+/// opened on the output). The destructuring has no `..`: a new `Workbook` field
+/// does not compile until it is named here, and so is compared or justified.
+/// `Err` names the first difference.
+pub(crate) fn workbook_diff(live: &mut Workbook, fresh: &mut Workbook) -> Result<(), String> {
+    // lazily loaded state: whatever the live workbook has loaded, a fresh one
+    // loads the same way on demand
+    let (ctxs, idxs): (Vec<usize>, Vec<usize>) = (live.contexts.keys().copied().collect(), live.indexes.keys().copied().collect());
+    for k in ctxs {
+        fresh.load_context(k).map_err(|e| format!("fresh context {k}: {e:?}"))?;
+    }
+    for k in idxs {
+        fresh.ensure_index(k).map_err(|e| format!("fresh index {k}: {e:?}"))?;
+    }
+    let Workbook {
+        pkg: lpkg,
+        workbook_part: lwp,
+        comment_guids: lcg,
+        comment_guids_scanned: lcgs,
+        vml_block_high: lvbh,
+        #[cfg(test)]
+            comment_random: _,
+        sheets: lsheets,
+        first_visible: lfv,
+        shared_strings: lss,
+        shared_string_index: _,
+        contexts: lctx,
+        indexes: lidx,
+        census: lcensus,
+        scalar_guard_cache: lsgc,
+        env: lenv,
+        graph: lgraph,
+        calc: lcalc,
+        calc_chain: lchain,
+        policy: lpolicy,
+        validate_strips: lvs,
+        structural_calc: lsc,
+        freeze_dimension: lfd,
+        #[cfg(test)]
+            string_activations: _,
+        parked_strings: lparked,
+        poisoned: lpois,
+        registries: lreg,
+        style_sensitive: lstyle,
+        from_template: lft,
+        template_sheet_taken: ltst,
+        removed_sheet_ids: lrem,
+        table_high_water: lthw,
+        table_names: ltn,
+        objects: lobj,
+        #[cfg(feature = "fault-injection")]
+            fault: _,
+    } = &*live;
+    let Workbook {
+        pkg: fpkg,
+        workbook_part: fwp,
+        comment_guids: fcg,
+        comment_guids_scanned: fcgs,
+        vml_block_high: fvbh,
+        #[cfg(test)]
+            comment_random: _,
+        sheets: fsheets,
+        first_visible: ffv,
+        shared_strings: fss,
+        shared_string_index: _,
+        contexts: fctx,
+        indexes: fidx,
+        census: fcensus,
+        scalar_guard_cache: fsgc,
+        env: fenv,
+        graph: fgraph,
+        calc: fcalc,
+        calc_chain: fchain,
+        policy: fpolicy,
+        validate_strips: fvs,
+        structural_calc: fsc,
+        freeze_dimension: ffd,
+        #[cfg(test)]
+            string_activations: _,
+        parked_strings: fparked,
+        poisoned: fpois,
+        registries: freg,
+        style_sensitive: fstyle,
+        from_template: fft,
+        template_sheet_taken: ftst,
+        removed_sheet_ids: frem,
+        table_high_water: fthw,
+        table_names: ftn,
+        objects: fobj,
+        #[cfg(feature = "fault-injection")]
+            fault: _,
+    } = &*fresh;
+    macro_rules! same {
+        ($name:literal, $a:expr, $b:expr) => {
+            let (a, b) = (format!("{:?}", $a), format!("{:?}", $b));
+            if a != b {
+                return Err(format!("{}: {a} != {b}", $name));
+            }
+        };
+    }
+    same!("workbook part", lwp, fwp);
+    same!("sheet list", lsheets, fsheets);
+    same!("first visible", lfv, ffv);
+    same!("defined names and sheet names", lenv, fenv);
+    same!("calc state", lcalc, fcalc);
+    same!("calcChain", lchain, fchain);
+    same!("shared-string cache", lss, fss);
+    // the census, ids and all (a fresh open numbers them densely in sheet order)
+    same!("census cells", lcensus.cells, fcensus.cells);
+    let sorted = |c: &crate::census::Census| {
+        let mut pos: Vec<_> = c.by_pos.iter().map(|(&(s, at), &fid)| format!("{s}!{at}->{fid}")).collect();
+        pos.sort();
+        let mut vm: Vec<_> = c.vm_cells.iter().map(|(s, at)| format!("{s}!{at}")).collect();
+        vm.sort();
+        let mut imp: Vec<_> = c.implicit_references.iter().copied().collect();
+        imp.sort();
+        format!("{pos:?} {vm:?} {imp:?} {:?} {}", c.block, c.bx_any)
+    };
+    same!("census index, vm cells, implicit references, block", sorted(lcensus), sorted(fcensus));
+    // the dependency graph is a memo built on first use (a read may have built
+    // either side's): one that exists equals the graph built from its census,
+    // and both equal each other
+    for (g, env, census) in [(lgraph, lenv, lcensus), (fgraph, fenv, fcensus)] {
+        if let Some(g) = g {
+            let built = crate::graph::Graph::build(env, census);
+            same!("dependency graph", g.dump(census), built.dump(census));
+        }
+    }
+    // contexts and indexes the live workbook has, against the fresh ones
+    for (k, c) in lctx {
+        same!("context", Some(c), fctx.get(k));
+    }
+    for k in fctx.keys() {
+        if !lctx.contains_key(k) {
+            return Err(format!("the fresh open loaded sheet {k}'s context and the live workbook did not"));
+        }
+    }
+    for (k, x) in lidx {
+        same!("row index", Some(x.dump()), fidx.get(k).map(|x| x.dump()));
+    }
+    // registries are inactive as at open (after `base_style_counts`, which both did)
+    same!("shared-string registry", lreg.strings.as_ref().map(|s| s.lookup_dump()), freg.strings.as_ref().map(|s| s.lookup_dump()));
+    same!("style registry presence", lreg.styles.is_some(), freg.styles.is_some());
+    same!("style_sensitive memo", lstyle, fstyle);
+    same!("comment guids", (lcg.iter().collect::<std::collections::BTreeSet<_>>(), lcgs, lvbh), (fcg.iter().collect::<std::collections::BTreeSet<_>>(), fcgs, fvbh));
+    same!("scalar guard cache", lsgc, fsgc);
+    same!("deleted sheet ids", lrem, frem);
+    same!("table bookkeeping", (lthw, ltn), (fthw, ftn));
+    same!("object bookkeeping", lobj, fobj);
+    same!("flags", (lpolicy, lvs, lfd, lft, ltst, lparked.is_some(), lpois, lsc.is_some()), (fpolicy, fvs, ffd, fft, ftst, fparked.is_some(), fpois, fsc.is_some()));
+    // the package: the same parts, none re-rendered, serialized to the same bytes
+    let names = |p: &ooxml_core::Package| p.part_names().map(str::to_owned).collect::<Vec<_>>();
+    same!("part names", names(lpkg), names(fpkg));
+    for n in names(lpkg) {
+        if lpkg.parsed_part(&n).is_some_and(|d| d.root().subtree_dirty()) {
+            return Err(format!("part {n} holds a dirty node"));
+        }
+        if lpkg.is_detached(&n) {
+            return Err(format!("part {n} is detached"));
+        }
+    }
+    let (a, b) = (lpkg.to_bytes().map_err(|e| format!("{e:?}"))?, fpkg.to_bytes().map_err(|e| format!("{e:?}"))?);
+    if a != b {
+        return Err("the package serializes differently from a fresh open".into());
+    }
+    Ok(())
+}
+

@@ -337,6 +337,27 @@ impl Workbook {
         Ok(Some(BaseSstCounts { entries, refs, count, unique_accurate }))
     }
 
+    /// The Base counts of the output the shadow is about to write, right after
+    /// [`Self::compact_sst`]: what [`Self::base_sst_counts`] would read from
+    /// the output, taken from the registry's running count of `t="s"` cells
+    /// instead of a scan of every sheet (ADR-0024 C6c, decision 1). `before` is
+    /// the Base's own counts, which stand when no registry was activated (no
+    /// session write could have used the part).
+    pub(crate) fn sst_counts_after_compaction(&mut self, before: &BaseSstCounts) -> Result<BaseSstCounts> {
+        let Some(reg) = self.registries.strings.as_ref() else { return Ok(*before) };
+        let (part, refs) = (reg.part.clone(), reg.refs);
+        let doc = self.pkg.xml_part(&part)?;
+        let root = doc.root();
+        if !root.is(sml::SharedStringTable::QNAME) {
+            return Err(Error::Malformed(format!("{part}: root is not sst")));
+        }
+        let entries = root.elements().filter(|e| e.is(sml::SharedStringItem::QNAME)).count() as u32;
+        let count = root.attr(QName::new("", "count")).map(|v| parse_i64(v).unwrap_or(refs));
+        let unique_accurate =
+            root.attr(QName::new("", "uniqueCount")).is_none_or(|v| parse_i64(v) == Some(entries as i64));
+        Ok(BaseSstCounts { entries, refs, count, unique_accurate })
+    }
+
     /// R4 `sst` compaction (ADR-0024 C4) on the shadow: drops the session
     /// `si` items no `t="s"` cell references and renumbers the survivors
     /// canonically — appended after the Base's items in first-reference

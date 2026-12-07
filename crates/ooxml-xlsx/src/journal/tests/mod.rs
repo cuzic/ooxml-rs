@@ -24,6 +24,7 @@ mod saved;
 mod second_session;
 mod by_id;
 mod bisim;
+mod rebase;
 pub(crate) mod structural;
 mod view;
 pub(super) mod truncate;
@@ -959,6 +960,13 @@ impl Pair {
         let live = journal_save(&mut self.j);
         if Some(&live) != outs.journal.as_ref() {
             panic!("the live Journal's save differs from a fresh replay of the accepted ops\nops: {:#?}", self.applied);
+        }
+        // C6a: a rebased shadow is what a fresh open of the output is (oracle 13's white box)
+        if self.j.save_policy == crate::journal::SavePolicy::Rebase {
+            let mut fresh = Journal::open(live.clone()).expect("the output opens");
+            if let Err(e) = rebase::check_shadow(&mut self.j, &mut fresh, "after the save").and_then(|()| bisim::compare(&mut self.j, &mut fresh, "after the save")) {
+                panic!("the rebased shadow differs from a fresh open of the output: {e}\nops: {:#?}", self.applied);
+            }
         }
         self.dimension_epoch_start = Some((live, self.model.clone()));
         self.dimension_epoch_targets.clear();

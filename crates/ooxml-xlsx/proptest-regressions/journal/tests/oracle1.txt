@@ -30,3 +30,7 @@ cc 7b00e8aa5585e1a251b22fa2170eae511150b77fa0f5e3515c1d1b8218fa735b # shrinks to
 cc 4b26ed8e4e7776f8589ee14dde20769b36b081af79a5ae63b4a3c54f2c95164b # shrinks to case = Case { fx: Oracle("A1:C5"), ops: [SheetOp(SheetG { kind: 96, which: 0, name: 4 }), Structural(SGen { sheet2: false, row: false, insert: true, at: 0, count: 2 }), Style(Hot(0), Font(false))], fault: None }
 cc dbf111242cf19b0a9cd4a7b34846aa5eb3193a27d718fc5dcae2b75352151264 # shrinks to case = Case { fx: Position, ops: [SheetOp(SheetG { kind: 88, which: 0, name: 74 }), Structural(SGen { sheet2: false, row: false, insert: true, at: 1, count: 2 }), Content(Hot(3), Revert)], fault: None }
 cc f0f196839cf7d14a5bdbce94614f3309ed313f385956fe86638d50835a44a8cf # oracle1_with_chart_sheets, J3e-c 20k run (issue #464, second reproduction)
+cc 3b9a623e3ffb85d977acf2c22853a3766734908cd6f4da30fc5db7611966d3fd # shrinks to case = Case { fx: Position, ops: [Style(Hot(0), Index(99))], fault: None }
+cc 2a9201808db0f7dc01bb5d07ff511e1b1f0096295bd22bf9f0ca459d30e53272 # shrinks to case = Case { fx: Oracle("A1:C5"), ops: [Style(Hot(0), Session(0))], fault: None }
+cc ada8850d78798baeb0fc2b1638726c8d6273c339c9d33b3525e87558c9187698 # shrinks to case = Case { fx: Position, ops: [Style(Hot(0), Index(99))], fault: None }
+cc 03d79cc0a7e1c617b31843e57dd0d54f5225d17be5f01527854086e5b21d68a0 # shrinks to case = Case { fx: Oracle("A1:C5"), ops: [SheetOp(SheetG { kind: 3, which: 0, name: 118 }), Style(Hot(0), Session(0))], fault: None }

@@ -87,6 +87,7 @@ pub mod xlsb;
 mod locations;
 mod protect;
 mod range;
+mod rebase;
 mod rangefmla;
 mod validation;
 mod x14;
