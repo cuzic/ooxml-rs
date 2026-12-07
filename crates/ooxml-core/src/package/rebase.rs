@@ -72,7 +72,9 @@ impl Package {
     ///
     /// # Errors
     ///
-    /// The errors of [`Self::to_bytes`].
+    /// The errors of [`Self::to_bytes`] and no others: whatever else keeps
+    /// the output from becoming the original (a registry part that cannot be
+    /// read, a size limit a reopen would refuse, ...) is a [`RebaseDeclined`].
     pub fn to_bytes_rebasable(&self) -> Result<RebasableBytes> {
         let mut plans = Vec::with_capacity(self.parts.len());
         let mut fresh: Vec<Option<Fresh<'_>>> = Vec::with_capacity(self.parts.len());
@@ -113,29 +115,47 @@ impl Package {
             }
         }
         let output: Arc<[u8]> = Arc::from(zw.finish()?.into_inner());
-        let mut new_archive = ZipArchive::new(Cursor::new(output.clone()))?;
+        let rebase = self.rebase_of(&output, plans).map_err(|(part, reason)| RebaseDeclined { part, reason });
+        Ok((output, rebase))
+    }
+
+    /// What a fresh open of `output` reads and checks, or the reason a reopen
+    /// would refuse it (or could not be matched by the rebase).
+    fn rebase_of(&self, output: &Arc<[u8]>, plans: Vec<PartPlan>) -> std::result::Result<Rebase, (String, RebaseDeclineReason)> {
+        use RebaseDeclineReason as Why;
+        let unreadable = || (String::new(), Why::OutputUnreadable);
+        let mut new_archive = ZipArchive::new(Cursor::new(output.clone())).map_err(|_| unreadable())?;
         if new_archive.len() != self.parts.len() {
-            return Err(Error::Package(format!("the output has {} entries for {} parts", new_archive.len(), self.parts.len())));
+            return Err(unreadable());
         }
-        let compression = (0..self.parts.len())
-            .map(|i| Ok(new_archive.by_index_raw(i)?.compression()))
-            .collect::<Result<Vec<_>>>()?;
+        // The open-time size check (`from_bytes_with`).
+        let mut declared: u64 = 0;
+        let mut compression = Vec::with_capacity(self.parts.len());
+        for i in 0..self.parts.len() {
+            let file = new_archive.by_index_raw(i).map_err(|_| unreadable())?;
+            declared = declared.saturating_add(file.size());
+            compression.push(file.compression());
+        }
+        if declared > self.parse_options.max_package_bytes {
+            return Err((String::new(), Why::PackageTooLarge));
+        }
         // What a fresh open of the output reads at open.
-        let content_types = ContentTypes::parse(&self.read_part(CONTENT_TYPES_PART)?)?;
+        let unread = |name: &str| (name.to_owned(), Why::RegistryUnreadable);
+        let content_types = self
+            .read_part(CONTENT_TYPES_PART)
+            .and_then(|b| ContentTypes::parse(&b))
+            .map_err(|_| unread(CONTENT_TYPES_PART))?;
         let package_rels = match self.find_ci(&rels_part_name(None)) {
-            Some(i) => Relationships::parse(None, &self.read_part(&self.parts[i].name)?)?,
+            Some(i) => {
+                let name = &self.parts[i].name;
+                self.read_part(name).and_then(|b| Relationships::parse(None, &b)).map_err(|_| unread(name))?
+            }
             None => Relationships::empty(None),
         };
-        let rebase = Rebase {
-            package: self.id,
-            generation: self.generation,
-            parts: plans,
-            archive: new_archive,
-            compression,
-            content_types,
-            package_rels,
-        };
-        Ok((output, Ok(rebase)))
+        if package_rels.iter().any(|r| r.rel_type.starts_with(STRICT_NS_PREFIX)) {
+            return Err((rels_part_name(None), Why::StrictPackage));
+        }
+        Ok(Rebase { package: self.id, generation: self.generation, parts: plans, archive: new_archive, compression, content_types, package_rels })
     }
 
     /// Makes the output of [`Self::to_bytes_rebasable`] the package's
@@ -170,7 +190,12 @@ impl Package {
         // Nothing below can fail.
         for ((part, plan), compression) in self.parts.iter_mut().zip(rebase.parts).zip(rebase.compression) {
             match plan {
-                PartPlan::Keep => {}
+                PartPlan::Keep => {
+                    // Not walked, but a preference set without an edit must go.
+                    if let PartState::Parsed(d) = &mut part.state {
+                        d.clear_spelling_preferences();
+                    }
+                }
                 PartPlan::Tree(plan) => {
                     let PartState::Parsed(d) = &mut part.state else { unreachable!("checked above") };
                     d.apply_rebase(plan);
