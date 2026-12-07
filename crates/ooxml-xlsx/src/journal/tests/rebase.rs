@@ -304,19 +304,34 @@ fn rebased_diff(base: &[u8], ops: &[OpInput], m: Option<SaveMutant>) -> Result<(
     check_shadow(&mut j, &mut fresh, "after the save")
 }
 
-/// The old census survives whole: a formula the session added has the last id
-/// (a fresh open's ids are dense in document order), and a strip left
-/// `results_stripped` on the array anchor (a fresh open reads it as false; the
-/// spike's finding, ADR-0024 C6 spike report 2 (v)).
+/// A strip leaves `results_stripped` on the array anchor; a fresh open reads
+/// false (the spike's finding, ADR-0024 C6 spike report 2 (v)).
 #[test]
-fn mutant_rebase_keeps_the_old_census_is_killed() {
-    let m = Some(SaveMutant::RebaseKeepsOldCensus);
-    assert!(rebased_diff(&oracle(), &[formula("A3", "A1+1")], m).is_err_and(|e| e.contains("census cells")));
+fn mutant_rebase_keeps_results_stripped_is_killed() {
+    let m = Some(SaveMutant::RebaseKeepsResultsStripped);
     let r = rebased_diff(&group_workbook("A1:H6"), &[num("A2", 99.0)], m);
     assert!(r.as_ref().is_err_and(|e| e.contains("census cells") && e.contains("results_stripped: true")), "{r:?}");
-    // unmutated, both hold
-    rebased_diff(&oracle(), &[formula("A3", "A1+1")], None).unwrap();
     rebased_diff(&group_workbook("A1:H6"), &[num("A2", 99.0)], None).unwrap();
+}
+
+/// A sheet whose census entries an edit removed or added is scanned again.
+#[test]
+fn mutant_rebase_ignores_a_disturbed_sheet_is_killed() {
+    let m = Some(SaveMutant::RebaseIgnoresDisturbed);
+    let ops = [num("C1", 5.0), formula("C1", "A1*2")];
+    assert!(rebased_diff(&oracle(), &ops, m).is_err_and(|e| e.contains("census cells")));
+    rebased_diff(&oracle(), &ops, None).unwrap();
+}
+
+/// The dependency graph is kept only while the census ids are the scan's.
+#[test]
+fn mutant_rebase_keeps_a_stale_graph_is_killed() {
+    let m = Some(SaveMutant::RebaseKeepsStaleGraph);
+    // the first session builds the graph (a formula write), then disturbs the census
+    let ops = [formula("A3", "A1+1"), num("A5", 5.0), formula("A5", "1+1")];
+    let r = rebased_diff(&oracle(), &ops, m);
+    assert!(r.is_err(), "{r:?}");
+    rebased_diff(&oracle(), &ops, None).unwrap();
 }
 
 /// A formula removed and written back (R2's restore) has a later census id than

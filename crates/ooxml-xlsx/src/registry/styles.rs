@@ -147,6 +147,39 @@ pub(crate) struct Styles {
     max_ref: HashMap<Which, u32>,
 }
 
+#[cfg(test)]
+impl Styles {
+    /// The whole registry, every map sorted: a rebased shadow's registry must
+    /// equal a fresh activation (ADR-0024 C6c).
+    pub(crate) fn dump(&self) -> String {
+        fn sorted<K: std::fmt::Debug, V: std::fmt::Debug>(m: &HashMap<K, V>) -> Vec<String> {
+            let mut v: Vec<String> = m.iter().map(|e| format!("{e:?}")).collect();
+            v.sort();
+            v
+        }
+        let table = |t: &Table| format!("{} {} {} {:?}", t.count, t.has_ac, t.stable, sorted(&t.reuse));
+        let tables: Vec<String> = {
+            let mut v: Vec<String> = self.tables.iter().map(|(w, t)| format!("{w:?}: {}", table(t))).collect();
+            v.sort();
+            v
+        };
+        let mut exists: Vec<String> = self.exists.iter().map(|w| format!("{w:?}")).collect();
+        exists.sort();
+        let mut counts: Vec<String> = self.count_attr.iter().map(|w| format!("{w:?}")).collect();
+        counts.sort();
+        let mut redefined: Vec<_> = self.redefined.iter().copied().collect();
+        redefined.sort();
+        format!(
+            "{:?}",
+            (
+                (&self.part, &self.root_prefix, tables, sorted(&self.prefixes), table(&self.csx), exists, counts),
+                (self.next_numfmt, sorted(&self.custom_codes), sorted(&self.dxf_codes), redefined, sorted(&self.codes), self.custom_count),
+                (&self.default, self.default_unreadable, &self.xfs, &self.csx_infos, &self.named, sorted(&self.max_ref)),
+            )
+        )
+    }
+}
+
 impl Styles {
     /// How many entries each style table holds now (and the custom codes a
     /// `dxf` took): two marks differ exactly when a write appended to any of

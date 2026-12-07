@@ -46,7 +46,13 @@ const REL_STYLES: &str = "http://schemas.openxmlformats.org/officeDocument/2006/
 pub(crate) struct CensusReuse<'a> {
     pub(crate) old: &'a Census,
     pub(crate) old_sheets: &'a [SheetEntry],
-    pub(crate) rerendered: &'a HashSet<String>,
+    /// Sheet parts whose bytes the save replaced: their formulas are not the
+    /// census's to vouch for, so they are scanned.
+    pub(crate) replaced: &'a HashSet<String>,
+    /// Keep the session's `results_stripped` (test mutant).
+    pub(crate) keep_results_stripped: bool,
+    /// Copy sheets whose entries an edit removed or added (test mutant).
+    pub(crate) ignore_disturbed: bool,
     /// The `sst` part is the output's byte for byte: its cache is kept.
     pub(crate) keep_shared_strings: bool,
     /// Test mutant: this re-rendered sheet is left out of the rebuilt census.
@@ -64,7 +70,7 @@ impl CensusReuse<'_> {
     /// order: its part is the output's byte for byte and no edit removed or
     /// added one of its entries (a restored cell has a new, later id).
     pub(crate) fn is_clean(&self, sheet: usize, part: &str) -> bool {
-        !self.rerendered.contains(part) && !self.old.disturbed.contains(&sheet)
+        !self.replaced.contains(part) && (self.ignore_disturbed || !self.old.disturbed.contains(&sheet))
     }
 
     pub(crate) fn skipped(&self, sheet: usize) -> bool {
@@ -75,7 +81,10 @@ impl CensusReuse<'_> {
     /// cells and its implicit-reference flag.
     pub(crate) fn copy_sheet(&self, sheet: usize, census: &mut Census) {
         for (_, c) in self.old.alive().filter(|(_, c)| c.sheet == sheet) {
-            census.push(c.clone());
+            let mut c = c.clone();
+            // a strip's mark on an array anchor is the session's: a scan reads false
+            c.results_stripped = c.results_stripped && self.keep_results_stripped;
+            census.push(c);
         }
         census.vm_cells.extend(self.old.vm_cells.iter().filter(|(s, _)| *s == sheet).copied());
         if self.old.implicit_references.contains(&sheet) {
@@ -93,9 +102,15 @@ pub(crate) struct RebaseHooks {
     /// A census entry of the old shadow survives with a stale `has_cache`.
     #[cfg(test)]
     pub(crate) stale_census_entry: bool,
-    /// The old census survives whole (a stale `results_stripped`, old ids).
+    /// The session's `results_stripped` marks survive.
     #[cfg(test)]
-    pub(crate) keep_old_census: bool,
+    pub(crate) keep_results_stripped: bool,
+    /// Sheets with removed or added census entries are copied, not scanned.
+    #[cfg(test)]
+    pub(crate) ignore_disturbed: bool,
+    /// The dependency graph is kept although the census ids changed.
+    #[cfg(test)]
+    pub(crate) keep_graph_always: bool,
     /// The rebuild fails (the save must then fall back to the reopen).
     #[cfg(test)]
     pub(crate) fail: bool,
@@ -115,6 +130,7 @@ pub(crate) struct RebaseHooks {
 pub(crate) struct WorkbookRebase {
     rebase: Rebase,
     rerendered: HashSet<String>,
+    replaced: HashSet<String>,
 }
 
 impl Workbook {
@@ -140,7 +156,13 @@ impl Workbook {
         self.check_poisoned()?;
         let rerendered = self.rerendered_parts();
         let (bytes, rebase) = self.pkg.to_bytes_rebasable()?;
-        let plan = rebase.ok().filter(|_| self.can_rebase(&rerendered)).map(|rebase| WorkbookRebase { rebase, rerendered });
+        let replaced = self
+            .pkg
+            .part_names()
+            .filter(|n| matches!(self.pkg.state(n), Some(PartStateKind::Replaced)) || self.pkg.is_detached(n))
+            .map(str::to_owned)
+            .collect();
+        let plan = rebase.ok().filter(|_| self.can_rebase(&rerendered)).map(|rebase| WorkbookRebase { rebase, rerendered, replaced });
         Ok((bytes, plan))
     }
 
@@ -180,7 +202,7 @@ impl Workbook {
     /// poisons the workbook (the package and the derived state may disagree):
     /// the caller replaces it, as the Journal does with a reopen.
     pub(crate) fn rebase_after_save(&mut self, plan: WorkbookRebase, hooks: &RebaseHooks) -> Result<()> {
-        let WorkbookRebase { rebase, rerendered } = plan;
+        let WorkbookRebase { rebase, rerendered, replaced } = plan;
         #[cfg(test)]
         if hooks.fail {
             return Err(Error::Malformed("rebase: injected failure".into()));
@@ -192,7 +214,7 @@ impl Workbook {
         if !skip_core {
             self.pkg.rebase_after_save(rebase)?;
         }
-        if let Err(e) = self.rebuild_derived(&rerendered, hooks) {
+        if let Err(e) = self.rebuild_derived(&rerendered, &replaced, hooks) {
             let why = format!("rebuilding after a save failed: {e}");
             self.poisoned = Some(why.clone());
             return Err(Error::Poisoned(why));
@@ -200,7 +222,7 @@ impl Workbook {
         Ok(())
     }
 
-    fn rebuild_derived(&mut self, rerendered: &HashSet<String>, hooks: &RebaseHooks) -> Result<()> {
+    fn rebuild_derived(&mut self, rerendered: &HashSet<String>, replaced: &HashSet<String>, hooks: &RebaseHooks) -> Result<()> {
         #[cfg(not(test))]
         let _ = hooks;
         let rels = self.pkg.relationships(&self.workbook_part)?;
@@ -218,34 +240,35 @@ impl Workbook {
             .flatten();
         #[cfg(not(test))]
         let skip = None;
-        let reuse = CensusReuse { old: &self.census, old_sheets: &self.sheets, rerendered, keep_shared_strings, skip };
+        #[cfg(test)]
+        let (keep_results_stripped, ignore_disturbed) = (hooks.keep_results_stripped, hooks.ignore_disturbed);
+        #[cfg(not(test))]
+        let (keep_results_stripped, ignore_disturbed) = (false, false);
+        // the census ids stay what they were (so the graph stays valid) when
+        // no sheet was scanned again
+        let sheet_replaced = self.sheets.iter().any(|s| s.part.as_deref().is_some_and(|p| replaced.contains(p)));
+        #[cfg(test)]
+        let keep_graph_always = hooks.keep_graph_always;
+        #[cfg(not(test))]
+        let keep_graph_always = false;
+        let keep_graph = keep_graph_always || (self.census.disturbed.is_empty() && !sheet_replaced);
+        let reuse = CensusReuse {
+            old: &self.census,
+            old_sheets: &self.sheets,
+            replaced,
+            keep_results_stripped,
+            ignore_disturbed,
+            keep_shared_strings,
+            skip,
+        };
         let l = crate::workbook::Loaded::load(&mut self.pkg, self.sheets.is_empty(), Some(&reuse))?;
-        // the sheets whose part was re-rendered lose their context and index
-        let mut had_context = Vec::new();
-        let mut had_index = Vec::new();
-        for (i, s) in l.sheets.iter().enumerate() {
-            if s.part.as_deref().is_some_and(|p| rerendered.contains(p)) {
-                if self.contexts.remove(&i).is_some() {
-                    had_context.push(i);
-                }
-                if self.indexes.remove(&i).is_some() {
-                    had_index.push(i);
-                }
-            }
-        }
         self.workbook_part = l.workbook_part;
         self.sheets = l.sheets;
         self.first_visible = l.first_visible;
         if !keep_shared_strings {
             self.shared_strings = l.shared_strings;
         }
-        #[cfg(test)]
-        let census_kept = hooks.keep_old_census;
-        #[cfg(not(test))]
-        let census_kept = false;
-        if !census_kept {
-            self.census = l.census;
-        }
+        self.census = l.census;
         self.env = l.env;
         self.calc = l.calc;
         self.calc_chain = l.calc_chain;
@@ -255,13 +278,19 @@ impl Workbook {
         self.vml_block_high = None;
         self.forget_shared_string_index();
         self.scalar_guard_cache = Default::default();
-        self.graph = None;
+        if !keep_graph {
+            self.graph = None;
+        }
         #[cfg(test)]
         let keep_registries = hooks.keep_registries;
         #[cfg(not(test))]
         let keep_registries = false;
         if !keep_registries {
-            self.registries = Default::default();
+            // the shared-string lookups are the session's; the style registry is
+            // what `compact_styles` left, a fresh activation of the output
+            // (its own contract: oracles 12 and 13), so it is kept, and the
+            // Base style counts are read off it instead of a scan of the sheets
+            self.registries.strings = None;
         }
         self.parked_strings = None;
         self.style_sensitive = None;
@@ -270,12 +299,6 @@ impl Workbook {
         self.table_high_water = 0;
         self.table_names = None;
         self.objects = Default::default();
-        for i in had_context {
-            self.load_context(i)?;
-        }
-        for i in had_index {
-            self.ensure_index(i)?;
-        }
         if let Some(i) = self.first_visible {
             self.load_context(i)?;
         }

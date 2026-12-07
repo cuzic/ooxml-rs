@@ -107,8 +107,12 @@ pub(crate) enum SaveMutant {
     RebaseFails,
     /// A census entry of the old shadow survives with a stale field.
     RebaseStaleCensusEntry,
-    /// The old census survives whole (stale `results_stripped`, old ids).
-    RebaseKeepsOldCensus,
+    /// The session's `results_stripped` marks survive in the census.
+    RebaseKeepsResultsStripped,
+    /// A sheet with removed or added census entries is copied, not scanned.
+    RebaseIgnoresDisturbed,
+    /// The dependency graph is kept although the census ids changed.
+    RebaseKeepsStaleGraph,
     /// A sheet's tree is left with a dirty node.
     RebaseKeepsDirty,
     /// The old package (original and spans) stays the shadow's.
@@ -197,7 +201,9 @@ impl Journal {
         let hooks = RebaseHooks {
             skip_first_rerendered: self.is_mutant(SaveMutant::RebaseSkipsPart),
             stale_census_entry: self.is_mutant(SaveMutant::RebaseStaleCensusEntry),
-            keep_old_census: self.is_mutant(SaveMutant::RebaseKeepsOldCensus),
+            keep_results_stripped: self.is_mutant(SaveMutant::RebaseKeepsResultsStripped),
+            ignore_disturbed: self.is_mutant(SaveMutant::RebaseIgnoresDisturbed),
+            keep_graph_always: self.is_mutant(SaveMutant::RebaseKeepsStaleGraph),
             fail: self.is_mutant(SaveMutant::RebaseFails),
             keep_dirty: self.is_mutant(SaveMutant::RebaseKeepsDirty),
             keep_old_package: self.is_mutant(SaveMutant::RebaseKeepsOldPackage),
@@ -207,7 +213,9 @@ impl Journal {
         let hooks = RebaseHooks::default();
         self.shadow.rebase_after_save(plan, &hooks).ok()?;
         Journal::configure_shadow(&mut self.shadow);
+        let t3 = std::time::Instant::now();
         let counts = self.shadow.base_style_counts().ok()?;
+        eprintln!("PROF counts {:?}", t3.elapsed());
         #[cfg(test)]
         let sst = if self.is_mutant(SaveMutant::RebaseStaleSstCount) {
             sst.map(|mut c| {
@@ -604,7 +612,9 @@ impl Journal {
         // anything else can change the registries
         let rebase_policy = self.save_policy == SavePolicy::Rebase;
         let (new_base, plan, bytes): (Arc<[u8]>, _, Option<Vec<u8>>) = if rebase_policy {
+            let t = std::time::Instant::now();
             let (out, plan) = self.shadow.to_bytes_rebasable()?;
+            eprintln!("PROF serialize {:?}", t.elapsed());
             (out, plan, None)
         } else {
             let bytes = self.shadow.to_bytes()?;
