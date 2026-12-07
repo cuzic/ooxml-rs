@@ -129,11 +129,13 @@ fn parse_source(source: Arc<str>, bom: usize, options: &ParseOptions) -> Result<
         parser.run::<true>()?
     };
     let census = std::mem::take(&mut parser.census);
+    let has_deferred = parser.deferred_any;
     drop(parser);
     Ok(XmlDocument {
         source,
         root,
         census,
+        has_deferred,
         max_depth: options.max_depth,
         token: super::DocToken::new(),
     })
@@ -182,6 +184,8 @@ struct Parser<'s> {
     snapshot: Option<Bindings>,
     ancestor_depth: usize,
     expanding: bool,
+    /// Some element was given deferred children.
+    deferred_any: bool,
 }
 
 impl<'s> Parser<'s> {
@@ -210,6 +214,7 @@ impl<'s> Parser<'s> {
             snapshot: None,
             ancestor_depth: 0,
             expanding: false,
+            deferred_any: false,
         }
     }
 
@@ -511,6 +516,7 @@ impl<'s> Parser<'s> {
         if OPT {
             // Capture the ancestor scope, before this element's own declarations.
             if defer {
+                self.deferred_any = true;
                 let bindings = self.snapshot.get_or_insert_with(|| self.scope.snapshot(self.src, marks)).clone();
                 node.defer(Deferred::new(self.src, self.options, ancestors + 1, bindings));
             }

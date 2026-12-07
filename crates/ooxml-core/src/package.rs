@@ -34,6 +34,8 @@ use crate::opc::{CONTENT_TYPES_PART, ContentTypes, REL_OFFICE_DOCUMENT, Relation
 use crate::xml::{ParseOptions, XmlDocument};
 
 mod add;
+mod rebase;
+pub use rebase::{Rebase, RebaseDeclined, RebasableBytes};
 pub use add::{
     IncomingRelationship, PartContent, PartNameRequest, RELATIONSHIPS_CONTENT_TYPE, RegistryPlan, RegistryRefusal, RemovedParts, Target,
 };

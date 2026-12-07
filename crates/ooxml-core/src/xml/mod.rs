@@ -20,6 +20,8 @@
 
 mod interner;
 mod leaf_text;
+#[cfg(test)]
+pub(crate) mod mutant;
 mod node;
 mod parse;
 mod source;
@@ -28,7 +30,8 @@ mod write;
 use std::sync::Arc;
 
 pub use leaf_text::LeafStep;
-pub use node::RawNode;
+pub use node::{RawNode, RebaseDeclineReason};
+pub(crate) use node::SpanPlan;
 pub(crate) use source::SStr;
 use std::ops::Range;
 
@@ -325,6 +328,9 @@ pub struct XmlDocument {
     source: Arc<str>,
     root: RawNode,
     census: Box<[(QName, usize)]>,
+    /// The parse gave some element deferred children (such a tree cannot be
+    /// rebased, ADR-0024 C6).
+    has_deferred: bool,
     /// The depth limit the document was parsed with.
     max_depth: usize,
     /// Identity of this tree for same-part copies
@@ -337,7 +343,7 @@ impl Clone for XmlDocument {
     /// original cannot be inserted into the clone (the clone may become
     /// another part, whose relationships differ).
     fn clone(&self) -> Self {
-        XmlDocument { source: self.source.clone(), root: self.root.clone(), census: self.census.clone(), max_depth: self.max_depth, token: DocToken::new() }
+        XmlDocument { source: self.source.clone(), root: self.root.clone(), census: self.census.clone(), has_deferred: self.has_deferred, max_depth: self.max_depth, token: DocToken::new() }
     }
 }
 
@@ -429,6 +435,10 @@ impl XmlDocument {
     /// `E::QNAME`, with this document's depth limit and identity.
     pub fn lens_mut_at<E: ElementSpec>(&mut self, path: &[usize]) -> Result<LensMut<'_, E>> {
         LensMut::at_with_limit(&mut self.root, path, self.max_depth).map(|l| l.with_doc(self.token))
+    }
+
+    pub(crate) fn source_arc(&self) -> &Arc<str> {
+        &self.source
     }
 
     pub(crate) fn token(&self) -> DocToken {
