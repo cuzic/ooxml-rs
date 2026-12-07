@@ -722,6 +722,14 @@ impl Workbook {
     pub(crate) fn shared_strings_active(&mut self) -> Result<bool> {
         self.check_poisoned()?;
         if self.registries.strings.is_none() {
+            if let Some(parked) = self.parked_strings.take() {
+                self.registries.strings = Some(parked);
+                return Ok(true);
+            }
+            #[cfg(test)]
+            {
+                self.string_activations += 1;
+            }
             self.registries.strings = SharedStrings::activate(self)?;
         }
         Ok(self.registries.strings.is_some())

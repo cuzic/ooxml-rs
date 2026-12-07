@@ -351,3 +351,35 @@ fn save_cost() {
         );
     }
 }
+
+/// The second session's append cost per op after a save (§7.3 fixture: the
+/// same ops reversed). `OOXML_J1G_ROWS`, `OOXML_J0_OPS` as in `save_cost`.
+///
+/// `cargo test -p ooxml-xlsx --release --lib journal::tests::measure::second_session_cost -- --ignored --nocapture`
+#[test]
+#[ignore = "a measurement, not a gate"]
+fn second_session_cost() {
+    let n = env("OOXML_J0_OPS", 2_000);
+    let rows: Vec<u32> = std::env::var("OOXML_J1G_ROWS")
+        .unwrap_or_else(|_| "10000,100000".into())
+        .split(',')
+        .filter_map(|v| v.trim().parse().ok())
+        .collect();
+    println!("profile: {}, ops {n}", profile());
+    for rows in rows {
+        let base = large_workbook(rows);
+        let ops = ops(rows, n);
+        let back: Vec<OpInput> = ops.iter().rev().cloned().collect();
+        let mut j = Journal::open(base.clone()).unwrap();
+        for op in &ops {
+            let _ = j.append(Api::Native, op.clone());
+        }
+        drop(j.save().unwrap());
+        let us = micros(|| {
+            for op in &back {
+                let _ = j.append(Api::Native, op.clone());
+            }
+        }) / back.len() as f64;
+        println!("rows {rows}: second-session append {us:.1} us/op");
+    }
+}

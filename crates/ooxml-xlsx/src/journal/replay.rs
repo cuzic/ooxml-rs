@@ -176,6 +176,7 @@ impl Journal {
     /// consumed), and replays what is left. Always returns `Internal`; the
     /// Journal is `broken` only if the replay failed.
     pub(super) fn recover(&mut self, mark: Mark, seq: u64, source: Error) -> JournalError {
+        self.shadow.parked_strings = None;
         self.generation += 1;
         self.log.truncate(mark.log_len);
         drop(self.raw_input.split_off(&mark.next_seq));
