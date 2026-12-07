@@ -1475,7 +1475,7 @@ proptest! {
 proptest! {
     #![proptest_config(ProptestConfig::with_cases(cases()))]
 
-    /// Oracle 12 under C6a's `Rebase`: the live Journal's save equals a fresh
+    /// Oracle 12 under C6c's `Rebase`: the live Journal's save equals a fresh
     /// replay's, and the rebased shadow is a fresh open of the output
     /// (`finish_live`'s white-box comparison).
     #[test]

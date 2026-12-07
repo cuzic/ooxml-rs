@@ -244,6 +244,10 @@ impl Workbook {
         #[cfg(not(test))]
         let no_derived = false;
         if let Some((c, prec)) = snapshot.formula.as_ref().filter(|_| !no_derived) {
+            // Defensive and equivalent today (review pr534 m2): a restore only
+            // follows an edit of this cell that removed its census entry, and
+            // `Census::remove` already marked the sheet disturbed. It would
+            // matter for a restore into a cell that never held a formula.
             self.census.disturbed.insert(c.sheet);
             let fid = self.census.push(c.clone());
             if let Some(g) = self.graph.as_mut() {

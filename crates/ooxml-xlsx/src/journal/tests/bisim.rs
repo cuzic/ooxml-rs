@@ -302,7 +302,7 @@ proptest! {
 proptest! {
     #![proptest_config(ProptestConfig::with_cases(cases()))]
 
-    /// Oracle 13 over oracle 1's generator, the shadow rebased (C6a) after each save.
+    /// Oracle 13 over oracle 1's generator, the shadow rebased in place (C6c) after each save.
     #[test]
     fn bisimulation_after_a_rebased_save((l1, l2) in paired_case_s(false)) {
         let _g = super::rebase::policy(crate::journal::SavePolicy::Rebase);

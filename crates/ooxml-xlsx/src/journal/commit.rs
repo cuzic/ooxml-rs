@@ -213,9 +213,7 @@ impl Journal {
         let hooks = RebaseHooks::default();
         self.shadow.rebase_after_save(plan, &hooks).ok()?;
         Journal::configure_shadow(&mut self.shadow);
-        let t3 = std::time::Instant::now();
         let counts = self.shadow.base_style_counts().ok()?;
-        eprintln!("PROF counts {:?}", t3.elapsed());
         #[cfg(test)]
         let sst = if self.is_mutant(SaveMutant::RebaseStaleSstCount) {
             sst.map(|mut c| {
@@ -567,7 +565,7 @@ impl Journal {
             if let Some(counts) = self.base_sst {
                 self.shadow.compact_sst(&counts)?;
             }
-            self.shadow.compact_styles(&self.base_counts)?;
+            self.shadow.compact_styles_deferred(&self.base_counts)?;
         }
         // the new Base's `sst` counts, from what R4 just left (not re-read from
         // every sheet of the output, decision 1)
@@ -600,6 +598,11 @@ impl Journal {
         }
         // canonical attribute order of the rows and cols the session touched
         self.shadow.canonicalize_rows_cols()?;
+        // the style registry is refreshed last: C7 may take the final `s="0"`
+        // away, and the kept registry must equal a scan of the output
+        if !skip_r4 {
+            self.shadow.refresh_styles_registry()?;
+        }
         #[cfg(test)]
         self.save_fault_point(SaveStep::Canonical)?;
         // step 6: serialize once
@@ -612,9 +615,7 @@ impl Journal {
         // anything else can change the registries
         let rebase_policy = self.save_policy == SavePolicy::Rebase;
         let (new_base, plan, bytes): (Arc<[u8]>, _, Option<Vec<u8>>) = if rebase_policy {
-            let t = std::time::Instant::now();
             let (out, plan) = self.shadow.to_bytes_rebasable()?;
-            eprintln!("PROF serialize {:?}", t.elapsed());
             (out, plan, None)
         } else {
             let bytes = self.shadow.to_bytes()?;

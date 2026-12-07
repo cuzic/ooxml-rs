@@ -154,8 +154,9 @@ pub(crate) enum SavePolicy {
     /// Q7 (A′): open the output again as a new shadow.
     #[default]
     Reopen,
-    /// C6a: reparse only the parts the save re-rendered and keep the rest of
-    /// the shadow (`rebase.rs`); any doubt falls back to [`SavePolicy::Reopen`].
+    /// C6c: rebase the shadow in place onto the output the save wrote (the
+    /// core's span walk; `rebase.rs` rebuilds the derived state); any doubt
+    /// falls back to [`SavePolicy::Reopen`].
     Rebase,
 }
 

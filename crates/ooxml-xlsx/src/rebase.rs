@@ -234,6 +234,11 @@ impl Workbook {
             .and_then(|r| rels.resolve(r))
             .filter(|p| self.pkg.contains(p))
             .map(|p| self.pkg.part_name(&p).map_or(p, str::to_owned));
+        // `keep_shared_strings = false` rereads the cache from the output. Keeping
+        // it when `sst` was re-rendered would be equivalent today (review pr534
+        // m2): `compact_sst` and the apply path maintain the cache to what the
+        // output holds. It would matter if a re-render of `sst` changed an entry
+        // those two do not track (the cache would then disagree with a fresh open).
         let keep_shared_strings = sst_part.as_ref().is_none_or(|p| !rerendered.contains(p));
         #[cfg(test)]
         let skip = hooks
@@ -247,7 +252,14 @@ impl Workbook {
         #[cfg(not(test))]
         let (keep_results_stripped, ignore_disturbed) = (false, false);
         // the census ids stay what they were (so the graph stays valid) when
-        // no sheet was scanned again
+        // no sheet was scanned again.
+        // `!sheet_replaced` is defensive and equivalent today (review pr534 m2):
+        // a structural op that replaces a sheet's bytes goes through
+        // `rebuild_with_empty`, which drops the graph and takes the census again
+        // in document order, so no run reaches here with `replaced` set and the
+        // graph alive. It would matter once an operation replaced a sheet's bytes
+        // while keeping the graph (the ids it holds would then point into a
+        // census the rescan renumbered).
         let sheet_replaced = self.sheets.iter().any(|s| s.part.as_deref().is_some_and(|p| replaced.contains(p)));
         #[cfg(test)]
         let keep_graph_always = hooks.keep_graph_always;

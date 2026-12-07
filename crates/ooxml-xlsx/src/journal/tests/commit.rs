@@ -445,8 +445,8 @@ fn a_failed_or_panicking_save_changes_nothing_and_a_retry_gives_the_same_bytes()
     fault_rows(crate::journal::SavePolicy::Reopen);
 }
 
-/// The same rows under C6a's `Rebase`: the rebuilt shadow is built before the
-/// swap, so a fault at `Reopen` or `Swap` leaves the old shadow and the Base.
+/// The same rows under C6c's `Rebase`: a fault after the in-place rebase
+/// (`Reopen` or `Swap`) is recovered from the Base, and the Base is unchanged.
 #[test]
 #[cfg(feature = "fault-injection")]
 fn a_failed_or_panicking_save_changes_nothing_under_rebase_too() {

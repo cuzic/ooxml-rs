@@ -151,17 +151,7 @@ pub(crate) struct Styles {
 impl Styles {
     /// The whole registry, every map sorted: a rebased shadow's registry must
     /// equal a fresh activation (ADR-0024 C6c).
-    ///
-    /// `max_ref[CellXfs] == 0` is left out while `cellXfs` has an entry: it only
-    /// guards `push` against a reference at or past the end (`0 >= count`), so
-    /// "0" and "none" answer alike, and C7 (which runs after the registry was
-    /// refreshed) may take the last `s="0"` away, so a kept registry can say 0
-    /// where a scan of the output says none.
     pub(crate) fn dump(&self) -> String {
-        let mut max_ref = self.max_ref.clone();
-        if max_ref.get(&Which::CellXfs) == Some(&0) && self.table(Which::CellXfs).count > 0 {
-            max_ref.remove(&Which::CellXfs);
-        }
         fn sorted<K: std::fmt::Debug, V: std::fmt::Debug>(m: &HashMap<K, V>) -> Vec<String> {
             let mut v: Vec<String> = m.iter().map(|e| format!("{e:?}")).collect();
             v.sort();
@@ -184,7 +174,7 @@ impl Styles {
             (
                 (&self.part, &self.root_prefix, tables, sorted(&self.prefixes), table(&self.csx), exists, counts),
                 (self.next_numfmt, sorted(&self.custom_codes), sorted(&self.dxf_codes), redefined, sorted(&self.codes), self.custom_count),
-                (&self.default, self.default_unreadable, &self.xfs, &self.csx_infos, &self.named, sorted(&max_ref)),
+                (&self.default, self.default_unreadable, &self.xfs, &self.csx_infos, &self.named, sorted(&self.max_ref)),
             )
         )
     }
@@ -1594,6 +1584,15 @@ impl Workbook {
     /// and attribute values are writer-produced digits.
     // The Journal's Commit (J1) is the first caller.
     pub(crate) fn compact_styles(&mut self, base: &BaseStyleCounts) -> Result<()> {
+        self.compact_styles_deferred(base)?;
+        self.refresh_styles_registry()
+    }
+
+    /// `compact_styles` without the final registry refresh: the tree is
+    /// compacted, the registry is left as it was (stale). The Journal calls
+    /// [`Self::refresh_styles_registry`] after C7, which can still take an
+    /// `s="0"` away, so the kept registry equals a scan of the output.
+    pub(crate) fn compact_styles_deferred(&mut self, base: &BaseStyleCounts) -> Result<()> {
         if self.registries.styles.is_none() {
             match Styles::activate(self) {
                 Ok(reg) => self.registries.styles = Some(reg),
@@ -1607,23 +1606,21 @@ impl Workbook {
         }
         let mut reg = self.registries.styles.take().expect("activated");
         let result = self.compact_styles_inner(base, &mut reg);
-        match &result {
-            Ok(()) => {
-                // The state after the save must equal a fresh activation of
-                // the output (oracles 12, 13): rebuild it. This cannot fail
-                // when the pre-compact activation succeeded: the edits keep
-                // the root, add no `mc:AlternateContent` and write digits.
-                match Styles::activate(self) {
-                    Ok(fresh) => self.registries.styles = Some(fresh),
-                    Err(e) => {
-                        self.registries.styles = Some(reg);
-                        return Err(e);
-                    }
-                }
-            }
-            Err(_) => self.registries.styles = Some(reg),
-        }
+        self.registries.styles = Some(reg);
         result
+    }
+
+    /// The state after the save must equal a fresh activation of the output
+    /// (oracles 12, 13): rebuild it. Nothing runs when no registry is active
+    /// (the part was unusable, or untouched). This cannot fail when the
+    /// pre-compact activation succeeded: the edits keep the root, add no
+    /// `mc:AlternateContent` and write digits. On an error the old registry
+    /// stays.
+    pub(crate) fn refresh_styles_registry(&mut self) -> Result<()> {
+        if self.registries.styles.is_some() {
+            self.registries.styles = Some(Styles::activate(self)?);
+        }
+        Ok(())
     }
 
     fn compact_styles_inner(&mut self, base: &BaseStyleCounts, reg: &mut Styles) -> Result<()> {

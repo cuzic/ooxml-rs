@@ -1065,8 +1065,7 @@ moved revision 7's §4.2 `start`, §4.4, §7, §7.1, §7.2 and the Commit-time p
   sheet is scanned. (c) *Verification.* `workbook::state_diff` compares every `Workbook` field (exhaustive
   destructuring) with a fresh open after each save in oracles 12 and 13, on all 58 committed xlsx fixtures
   and in the fixed cases; memos (graph, registries, `style_sensitive`) are compared against their
-  activation. Known equivalence: `max_ref[cellXfs] = 0` reads as none (C7 runs after the registry refresh
-  and may take the last `s="0"` away; the value only guards `push` against `0 >= count`). Oracles 12 and 13
+  activation. The style registry is refreshed after C7 (`refresh_styles_registry`), so the kept registry equals a scan of the output with no exception. Oracles 12 and 13
   with `Rebase` forced, 2,000 cases of each generator in release, and the whole journal suite with `Rebase`
   forced: 0 failures (the spike had 14). Mutants (each killed by a named test in `journal/tests/rebase.rs`):
   no rebase (`mutant_no_rebase_is_killed`), a re-rendered sheet skipped, a stale census entry, a kept dirty

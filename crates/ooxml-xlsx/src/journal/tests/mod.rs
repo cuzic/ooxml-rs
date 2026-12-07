@@ -961,7 +961,7 @@ impl Pair {
         if Some(&live) != outs.journal.as_ref() {
             panic!("the live Journal's save differs from a fresh replay of the accepted ops\nops: {:#?}", self.applied);
         }
-        // C6a: a rebased shadow is what a fresh open of the output is (oracle 13's white box)
+        // C6c: a rebased shadow is what a fresh open of the output is (oracle 13's white box)
         if self.j.save_policy == crate::journal::SavePolicy::Rebase {
             let mut fresh = Journal::open(live.clone()).expect("the output opens");
             if let Err(e) = rebase::check_shadow(&mut self.j, &mut fresh, "after the save").and_then(|()| bisim::compare(&mut self.j, &mut fresh, "after the save")) {
