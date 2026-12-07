@@ -484,6 +484,7 @@ impl Journal {
     /// `Err` if the replay failed (the Journal is then broken).
     pub(crate) fn settle(&mut self) -> std::result::Result<(), JournalError> {
         if self.stale.is_some() || self.shadow.check_poisoned().is_err() {
+            self.shadow.parked_strings = None;
             let mark = self.stale.take().unwrap_or(Mark {
                 log_len: self.log.len(),
                 next_seq: self.next_seq,
@@ -598,7 +599,21 @@ impl Journal {
         } else {
             false
         };
-        let mut acc = self.accept_inner(input, seq, fresh)?;
+        let r = self.accept_inner(input, seq, fresh);
+        // The parked string registry (see `forget_activation`) is a scan of
+        // the document as it was: it survives only a call that left the
+        // document alone, an R1 skip or a refusal of a plain cell write (a
+        // refused splice or barrier can leave earlier steps applied).
+        let plain = matches!(&input.kind, OpKind::Cell { .. } | OpKind::WriteCells { .. });
+        let unchanged = match &r {
+            Ok(acc) => !acc.applied,
+            Err(JournalError::Op(_)) => plain,
+            Err(_) => false,
+        };
+        if !unchanged {
+            self.shadow.parked_strings = None;
+        }
+        let mut acc = r?;
         acc.style_sensitive = sensitive;
         acc.fast.style_sensitive = sensitive;
         // a barrier op's or a splice's targets are cells a cut op may touch
@@ -707,19 +722,24 @@ impl Journal {
     /// Forgets a fresh string activation (a skipped or refused op leaves none).
     #[cfg(test)]
     fn forget_fresh_activation(&mut self, was_active: bool) {
-        if !was_active {
-            self.shadow.registries.strings = None;
-        }
+        self.forget_activation(was_active);
     }
 
     /// A prep or plan refusal: forget a fresh string activation, as the
     /// sequential setters do, and return the refusal. Nothing else changed.
     fn plan_err(&mut self, was_active: bool, e: Error) -> JournalError {
-        let r: Result<()> = Err(e);
-        self.shadow.forget_activation_on_error(was_active, &r);
-        match r {
-            Err(e) => JournalError::Op(e),
-            Ok(()) => unreachable!("just constructed as Err"),
+        self.forget_activation(was_active);
+        JournalError::Op(e)
+    }
+
+    /// Forgets a fresh string activation (a skipped or refused op leaves
+    /// none: an active registry also keeps `sst/@count` exact, so the output
+    /// would depend on history). The registry is parked, not dropped, so the
+    /// next activation does not scan every sheet again: nothing has changed
+    /// the document since, which `append` checks.
+    fn forget_activation(&mut self, was_active: bool) {
+        if !was_active && self.shadow.check_poisoned().is_ok() && self.shadow.registries.strings.is_some() {
+            self.shadow.parked_strings = self.shadow.registries.strings.take();
         }
     }
 
@@ -826,9 +846,7 @@ impl Journal {
             // even white-box. This is `forget_activation_on_error`'s Err
             // branch inlined: the plan and the report only read, so the
             // shadow cannot have poisoned here and its guard is vacuous.
-            if !was_active {
-                self.shadow.registries.strings = None;
-            }
+            self.forget_activation(was_active);
             #[cfg(test)]
             self.skipped.extend(report.iter().map(|t| (t.sheet, t.at)));
             let op = self.op_of(input).map_err(|source| JournalError::Internal { seq, source })?;
@@ -1792,6 +1810,7 @@ impl Journal {
     }
 
     pub(crate) fn shadow_mut(&mut self) -> &mut Workbook {
+        self.shadow.parked_strings = None;
         &mut self.shadow
     }
 }

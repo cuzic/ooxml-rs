@@ -429,6 +429,7 @@ impl Journal {
         }
         self.settle()?;
         self.generation += 1;
+        self.shadow.parked_strings = None;
         // 1. empty log since the commit mark: the Base bytes (GetPut)
         if self.log.is_empty() {
             return Ok(self.base.to_vec());

@@ -20,6 +20,7 @@ mod predicates;
 mod r2;
 mod range_writes;
 mod saved;
+mod second_session;
 mod by_id;
 mod bisim;
 pub(crate) mod structural;
