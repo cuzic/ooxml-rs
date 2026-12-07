@@ -33,6 +33,9 @@ pub(crate) mod splice;
 mod structural_calc;
 mod sheets;
 mod oracle_strength;
+#[cfg(feature = "spike-c6")]
+#[path = "../../../../../spikes/adr-0024-c6/xlsx_tests.rs"]
+mod spike_c6;
 
 use std::collections::{BTreeSet, HashMap};
 use std::mem::discriminant;

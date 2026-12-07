@@ -531,6 +531,10 @@ impl Journal {
         if self.is_mutant(SaveMutant::PublishEarly) {
             self.log.clear();
         }
+        // ADR-0024 C6 span-walk spike hook (feature `spike-c6`, off by default)
+        #[cfg(feature = "spike-c6")]
+        let (bytes, spike_rebased) = crate::spike_c6::serialize(&mut self.shadow)?;
+        #[cfg(not(feature = "spike-c6"))]
         let bytes = self.shadow.to_bytes()?;
         #[cfg(test)]
         self.save_fault_point(SaveStep::Serialize)?;
@@ -541,6 +545,17 @@ impl Journal {
         let keep_shadow = self.is_mutant(SaveMutant::NoReopen);
         #[cfg(not(test))]
         let keep_shadow = false;
+        #[cfg(feature = "spike-c6")]
+        let keep_shadow = keep_shadow || spike_rebased;
+        #[cfg(feature = "spike-c6")]
+        let spike_counts = if spike_rebased {
+            let t = std::time::Instant::now();
+            let c = (self.shadow.base_style_counts()?, self.shadow.base_sst_counts()?);
+            crate::spike_c6::COUNTS_MS.with(|m| m.set(t.elapsed().as_secs_f64() * 1e3));
+            Some(c)
+        } else {
+            None
+        };
         let reopened = if keep_shadow {
             None
         } else {
@@ -604,6 +619,11 @@ impl Journal {
                     self.sheets.reverse();
                 }
             }
+            self.base_counts = counts;
+            self.base_sst = sst;
+        }
+        #[cfg(feature = "spike-c6")]
+        if let Some((counts, sst)) = spike_counts {
             self.base_counts = counts;
             self.base_sst = sst;
         }

@@ -10,6 +10,10 @@ description = "OPC package + lossless XML tree foundation shared by ooxml-rs's E
 include = ["src/**/*.rs", "Cargo.toml", "README.md", "THIRD-PARTY-NOTICES"]
 readme = "README.md"
 
+[features]
+# ADR-0024 C6 span-walk spike (throwaway; off by default)
+spike-c6 = []
+
 [dependencies]
 zip = { workspace = true }
 quick-xml = { workspace = true }

@@ -34,6 +34,9 @@ use crate::opc::{CONTENT_TYPES_PART, ContentTypes, REL_OFFICE_DOCUMENT, Relation
 use crate::xml::{ParseOptions, XmlDocument};
 
 mod add;
+#[cfg(feature = "spike-c6")]
+#[path = "../../../spikes/adr-0024-c6/package_rebase.rs"]
+mod spike_c6;
 pub use add::{
     IncomingRelationship, PartContent, PartNameRequest, RELATIONSHIPS_CONTENT_TYPE, RegistryPlan, RegistryRefusal, RemovedParts, Target,
 };

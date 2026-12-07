@@ -13,6 +13,8 @@ include = ["src/**/*.rs", "template/blank.xlsx", "Cargo.toml", "README.md"]
 [features]
 # Test hook for ADR-0003 §7.3: make an edit fail inside its apply phase.
 fault-injection = []
+# ADR-0024 C6 span-walk spike (throwaway; off by default)
+spike-c6 = ["ooxml-core/spike-c6"]
 
 [dependencies]
 ooxml-core = { workspace = true }

@@ -29,6 +29,8 @@ use std::sync::Arc;
 
 pub use leaf_text::LeafStep;
 pub use node::RawNode;
+#[cfg(feature = "spike-c6")]
+pub use node::spike_c6::WalkStats;
 pub(crate) use source::SStr;
 use std::ops::Range;
 

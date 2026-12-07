@@ -80,6 +80,9 @@ mod charts;
 pub use charts::{Chart, ChartMarker, ChartType, DataLabels, LegendPosition, Series, Stacking};
 mod index;
 mod journal;
+#[cfg(feature = "spike-c6")]
+#[path = "../../../spikes/adr-0024-c6/xlsx_spike.rs"]
+mod spike_c6;
 #[cfg(test)]
 mod mutant_hooks;
 mod layout;

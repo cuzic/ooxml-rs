@@ -3,6 +3,13 @@ use std::{borrow::Cow, ops::Range, sync::{Arc, OnceLock}};
 use super::{ElementSpan, ParseOptions, RawAttr, RawItem, parse};
 use crate::name::{MC_ALTERNATE_CONTENT, QName, XML_SPACE, XName};
 
+#[cfg(feature = "spike-c6")]
+#[path = "../../../../spikes/adr-0024-c6/xml_rebase.rs"]
+pub(super) mod spike_c6;
+#[cfg(all(test, feature = "spike-c6"))]
+#[path = "../../../../spikes/adr-0024-c6/xml_rebase_tests.rs"]
+mod spike_c6_tests;
+
 const FLAG_BIT: u32 = 1 << 31;
 pub(super) const MAX_SPAN_OFFSET: u32 = FLAG_BIT - 1;
 
