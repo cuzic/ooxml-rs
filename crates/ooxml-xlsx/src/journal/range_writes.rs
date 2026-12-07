@@ -52,14 +52,14 @@ impl Journal {
         self.enter_range_write()?;
         let was_active = self.shadow.registries.strings.is_some();
         let planned = self.plan_changed_in_view(sheet, writes);
-        self.shadow.forget_activation_on_error(was_active, &planned);
+        if planned.is_err() {
+            self.forget_activation(was_active);
+        }
         let kept = planned.map_err(JournalError::Op)?;
         // the append plans afresh: a registry activated by the pre-drop plan
         // is forgotten (as the sequential call does for a call that wrote
         // nothing), so a skipped or refused op leaves none
-        if !was_active && self.shadow.check_poisoned().is_ok() {
-            self.shadow.registries.strings = None;
-        }
+        self.forget_activation(was_active);
         if kept.is_empty() {
             return Ok(0);
         }

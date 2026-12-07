@@ -227,6 +227,16 @@ pub struct Workbook {
     /// is still refused, so the shadow refuses when the sequential workbook
     /// does. Structural ops rewrite it regardless.
     pub(crate) freeze_dimension: bool,
+    /// How many times the string registry was activated (a full scan of every
+    /// sheet): pins the Journal's per-append cost without a clock.
+    #[cfg(test)]
+    pub(crate) string_activations: u32,
+    /// A string registry the Journal forgot after a skipped or refused write,
+    /// as scanned from the document as it still is: the next activation takes
+    /// it instead of scanning every sheet again. The Journal alone sets it and
+    /// drops it when the document changes (`Journal::append`, `save`,
+    /// `shadow_mut`); never cloned.
+    pub(crate) parked_strings: Option<crate::registry::strings::SharedStrings>,
     pub(crate) poisoned: Option<String>,
     /// Phase2 registries (ADR-0006), activated by the first write that
     /// needs them.
@@ -273,6 +283,9 @@ impl Workbook {
             validate_strips: self.validate_strips,
             structural_calc: self.structural_calc.clone(),
             freeze_dimension: self.freeze_dimension,
+            #[cfg(test)]
+            string_activations: self.string_activations,
+            parked_strings: None,
             poisoned: self.poisoned.clone(),
             registries: self.registries.clone(),
             style_sensitive: self.style_sensitive,
@@ -406,6 +419,9 @@ impl Workbook {
             validate_strips: false,
             structural_calc: None,
             freeze_dimension: false,
+            #[cfg(test)]
+            string_activations: 0,
+            parked_strings: None,
             poisoned: None,
             registries: Default::default(),
             style_sensitive: None,
