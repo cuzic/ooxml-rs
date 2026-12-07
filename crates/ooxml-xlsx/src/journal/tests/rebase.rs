@@ -433,3 +433,98 @@ fn the_rebase_declines_what_it_cannot_vouch_for() {
     j.shadow_mut().poisoned = Some("test".into());
     assert!(j.shadow().to_bytes_rebasable().is_err());
 }
+
+// ---- Strict package: the core declines, the save reopens, which refuses (#532 round 2 m1) ----
+
+/// A package relationship of a Strict namespace is something a reopen refuses
+/// (`StrictNotSupported`), so the core declines the rebase (`StrictPackage`).
+/// The Workbook has no plan; the Journal's save then fails like the reopen
+/// policy's does, leaves the Base and the log alone, and is usable.
+#[test]
+fn a_strict_package_relationship_declines_the_rebase_and_the_reopen_refuses() {
+    let strict = |j: &mut Journal| {
+        let rels = String::from_utf8(j.shadow().pkg.read_part("_rels/.rels").unwrap()).unwrap();
+        let strict = rels.replace(
+            "http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument",
+            "http://purl.oclc.org/ooxml/officeDocument/relationships/officeDocument",
+        );
+        assert_ne!(rels, strict);
+        j.shadow_mut().pkg.set_part("_rels/.rels", strict).unwrap();
+    };
+    let mut j = open(&oracle(), None);
+    run_ops(&mut j, &[num("A1", 6.0)]);
+    strict(&mut j);
+    assert!(j.shadow().to_bytes_rebasable().unwrap().1.is_none(), "declined");
+    for p in [SavePolicy::Reopen, SavePolicy::Rebase] {
+        let mut j = open(&oracle(), None);
+        j.set_save_policy(p);
+        run_ops(&mut j, &[num("A1", 6.0)]);
+        let mut reference = open(&oracle(), None);
+        run_ops(&mut reference, &[num("A1", 6.0)]);
+        let expected = reference.save().unwrap();
+        let log = j.log().len();
+        strict(&mut j);
+        assert!(j.save().is_err(), "{p:?}: the reopen refuses a Strict output");
+        assert_eq!(j.log().len(), log);
+        // Err => the Base is untouched: the retry (a replay from the Base) saves what the reference saves
+        assert!(j.save().unwrap() == expected, "{p:?}: a retry gives the reference bytes");
+    }
+}
+
+// ---- every committed fixture: the rebased shadow is a fresh open of the output ----
+
+fn fixture_paths(dir: &std::path::Path, out: &mut Vec<std::path::PathBuf>) {
+    let Ok(rd) = std::fs::read_dir(dir) else { return };
+    for e in rd.flatten() {
+        let p = e.path();
+        if p.is_dir() {
+            fixture_paths(&p, out);
+        } else if p.extension().is_some_and(|x| x == "xlsx" || x == "xlsm") {
+            out.push(p);
+        }
+    }
+}
+
+/// Two sessions of a few writes on every editable xlsx of `reference/fixtures`,
+/// saved under `Rebase`: after each save the shadow equals a fresh open of the
+/// output field by field, and the saves equal the reopen policy's.
+#[test]
+fn a_rebased_shadow_equals_a_fresh_open_on_every_fixture() {
+    let mut paths = Vec::new();
+    fixture_paths(&std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../reference/fixtures/xlsx"), &mut paths);
+    paths.sort();
+    let (mut checked, before) = (0, outcomes());
+    for path in paths {
+        let bytes = std::fs::read(&path).unwrap();
+        if !crate::Workbook::from_bytes(bytes.clone()).is_ok_and(|wb| wb.edit_refusal().is_none()) {
+            continue;
+        }
+        let sessions: [Vec<OpInput>; 2] = [
+            vec![num("Z90", 6.0), c1("Z91", CellCall::String("new text".into())), c1("Z90", CellCall::Fill(red())), formula("Z92", "Z90+1")],
+            vec![num("Z90", 7.0), num("Z93", 1.0), c1("A1", CellCall::String("again".into()))],
+        ];
+        let mut outs: Vec<Vec<Vec<u8>>> = Vec::new();
+        for p in [SavePolicy::Reopen, SavePolicy::Rebase] {
+            let Ok(mut j) = Journal::open(bytes.clone()) else { break };
+            j.set_save_policy(p);
+            let mut saved = Vec::new();
+            for ops in &sessions {
+                for op in ops {
+                    let _ = j.append(Api::Native, op.clone());
+                }
+                let Ok(out) = j.save() else { break };
+                let mut fresh = Journal::open(out.clone()).unwrap();
+                check_shadow(&mut j, &mut fresh, "after a save").unwrap_or_else(|e| panic!("{}: {e}", path.display()));
+                saved.push(out);
+            }
+            outs.push(saved);
+        }
+        if outs.len() == 2 {
+            assert!(outs[0] == outs[1], "{}: Rebase writes what Reopen writes", path.display());
+            checked += 1;
+        }
+    }
+    let after = outcomes();
+    assert!(checked > 30, "fixtures checked: {checked}");
+    assert!(after.0 - before.0 > 30, "rebased saves: {}", after.0 - before.0);
+}

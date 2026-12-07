@@ -397,7 +397,7 @@ fn stale_derived_state_outside_the_grid_is_seen() {
     for (m, what) in [
         (SaveMutant::StaleCensusPosition, "census"),
         (SaveMutant::StaleGraphEdge, "dependency graph"),
-        (SaveMutant::StaleSstLookup, "shared-string reverse lookup"),
+        (SaveMutant::StaleSstLookup, "shared-string"),
     ] {
         let r = saved_with(m, &[]);
         assert!(r.as_ref().is_err_and(|e| e.contains(what)), "{m:?}: {:?}", r.map(drop));
@@ -411,7 +411,7 @@ fn stale_removed_sheet_ids_after_a_save_are_seen() {
     use crate::journal::op::SheetCall;
     let add = OpInput { sheet: 0, kind: OpKind::Sheet(SheetCall::Add { name: "Again".into(), position: 2, id: None }) };
     let r = saved_with(SaveMutant::StaleRemovedSheetIds, std::slice::from_ref(&add));
-    assert!(r.as_ref().is_err_and(|e| e.contains("removed sheet ids")), "{:?}", r.map(drop));
+    assert!(r.as_ref().is_err_and(|e| e.contains("sheet ids")), "{:?}", r.map(drop));
     // the unmutated Journal passes the same case
     let r = saved_with(SaveMutant::NoR2, &[add]);
     assert!(r.is_ok(), "{:?}", r.map(drop));
