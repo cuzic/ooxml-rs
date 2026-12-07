@@ -1583,6 +1583,7 @@ impl Workbook {
     /// cannot fail: paths and indices come from the live tree in this call,
     /// and attribute values are writer-produced digits.
     // The Journal's Commit (J1) is the first caller.
+    #[cfg(test)]
     pub(crate) fn compact_styles(&mut self, base: &BaseStyleCounts) -> Result<()> {
         self.compact_styles_deferred(base)?;
         self.refresh_styles_registry()
