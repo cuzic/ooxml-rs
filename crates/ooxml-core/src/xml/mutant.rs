@@ -42,6 +42,10 @@ pub(crate) enum Mutant {
     StaleAccepted,
     /// The generation is not bumped.
     GenerationKept,
+    /// The attribute-spelling preference of a kept (clean) parsed part stays.
+    SpellingKeptOnKeep,
+    /// The open-time `max_package_bytes` check is skipped.
+    SizeLimitIgnored,
     /// The registries are not re-read from the output.
     RegistriesKept,
 }

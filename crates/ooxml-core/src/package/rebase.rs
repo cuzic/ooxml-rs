@@ -136,7 +136,7 @@ impl Package {
             declared = declared.saturating_add(file.size());
             compression.push(file.compression());
         }
-        if declared > self.parse_options.max_package_bytes {
+        if declared > self.parse_options.max_package_bytes && !mutated!(SizeLimitIgnored) {
             return Err((String::new(), Why::PackageTooLarge));
         }
         // What a fresh open of the output reads at open.
@@ -192,7 +192,9 @@ impl Package {
             match plan {
                 PartPlan::Keep => {
                     // Not walked, but a preference set without an edit must go.
-                    if let PartState::Parsed(d) = &mut part.state {
+                    if let PartState::Parsed(d) = &mut part.state
+                        && !mutated!(SpellingKeptOnKeep)
+                    {
                         d.clear_spelling_preferences();
                     }
                 }
