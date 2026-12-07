@@ -384,7 +384,7 @@ fn second_session_cost() {
     }
 }
 
-/// Oracle 10, C6a: the save with no reopen, with the reopen (A′) and with the
+/// Oracle 10, C6c: the save with no reopen, with the reopen (A′) and with the
 /// rebase, against a sequential `to_bytes`, and the second session's append
 /// cost per op after each (the same ops reversed, mostly write-backs: the
 /// §7.3 fixture). ADR-0024 §7.3's target is 2x a sequential `to_bytes`.
@@ -445,7 +445,7 @@ fn rebase_cost() {
         }
         let s = median(seq);
         println!("rows {rows}: sequential to_bytes {s:.1} ms");
-        for (i, name) in ["save, no reopen (kept shadow, old spans)", "save + reopen (A')", "save + rebase (C6a)"].into_iter().enumerate() {
+        for (i, name) in ["save, no reopen (kept shadow, old spans)", "save + reopen (A')", "save + rebase (C6c)"].into_iter().enumerate() {
             let (a, b, c) = t[i].clone();
             let a = median(a);
             let tail = if b.is_empty() {
