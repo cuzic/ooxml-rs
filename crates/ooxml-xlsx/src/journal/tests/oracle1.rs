@@ -1473,6 +1473,26 @@ proptest! {
 }
 
 proptest! {
+    #![proptest_config(ProptestConfig::with_cases(cases()))]
+
+    /// Oracle 12 under C6c's `Rebase`: the live Journal's save equals a fresh
+    /// replay's, and the rebased shadow is a fresh open of the output
+    /// (`finish_live`'s white-box comparison).
+    #[test]
+    fn oracle12_under_rebase(case in case_s()) {
+        let _g = super::rebase::policy(crate::journal::SavePolicy::Rebase);
+        drive(&case, &mut Tally::default(), &mut FaultQueue::new()).finish_live();
+    }
+
+    /// The same over the structural generator.
+    #[test]
+    fn oracle12_under_rebase_with_structural_ops(case in structural_case_s()) {
+        let _g = super::rebase::policy(crate::journal::SavePolicy::Rebase);
+        drive(&case, &mut Tally::default(), &mut FaultQueue::new()).finish_live();
+    }
+}
+
+proptest! {
     #![proptest_config(ProptestConfig::with_cases(structural_cases()))]
 
     /// Oracle 1 with the save over the structural generator (J2b): P, every

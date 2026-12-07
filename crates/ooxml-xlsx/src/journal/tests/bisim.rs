@@ -86,9 +86,10 @@ fn derived_at(j: &mut Journal, sheet: usize, at: CellIndex) -> String {
 
 /// Compares the two Journals' reads and derived state; `Err` names the first
 /// difference.
-fn compare(live: &mut Journal, j2: &mut Journal, when: &str) -> Result<(), String> {
+pub(super) fn compare(live: &mut Journal, j2: &mut Journal, when: &str) -> Result<(), String> {
     let mut dims = [(0, 0); SHEETS];
-    for (s, d) in dims.iter_mut().enumerate() {
+    let sheets = live.sheets.len().min(SHEETS);
+    for (s, d) in dims.iter_mut().enumerate().take(sheets) {
         let (a, b) = (extent(live, s), extent(j2, s));
         if a != b {
             return Err(format!("{when}: used range of sheet {s}: {a} != {b}"));
@@ -129,7 +130,7 @@ fn compare(live: &mut Journal, j2: &mut Journal, when: &str) -> Result<(), Strin
 
 /// Every part the shadow has parsed whose tree holds a dirty node (the save
 /// must clear them all, C6: worksheets, shared strings, styles, workbook).
-fn dirty_parts(j: &mut Journal) -> Vec<String> {
+pub(super) fn dirty_parts(j: &mut Journal) -> Vec<String> {
     let pkg = &j.shadow().pkg;
     let mut names: Vec<String> = pkg.part_names().map(str::to_owned).collect();
     names.sort();
@@ -217,7 +218,7 @@ fn resolve(live: &Journal, step: &Step) -> Option<Step> {
 
 /// Oracle 13 over a saved `live` and the L2 `steps`. `skip_on_j2` is the
 /// harness's own mutant: it drops that L2 step on J2 only.
-fn bisimulate(
+pub(super) fn bisimulate(
     live: &mut Journal,
     steps: &[Step],
     skip_on_j2: Option<usize>,
@@ -231,6 +232,10 @@ fn bisimulate(
         return Err(format!("sheet ids changed over the save: {ids_before:?} != {ids_after:?}"));
     }
     let mut j2 = Journal::open(out1.clone()).map_err(|e| format!("open of the output: {e:?}"))?;
+    // C6c: field by field, the live shadow is a fresh open of the output (under
+    // either policy: the reopen satisfies it trivially). First: `compare` below
+    // reads through both shadows and builds their memos.
+    super::rebase::check_shadow(live, &mut j2, "before L2")?;
     compare(live, &mut j2, "before L2")?;
     for (i, step) in steps.iter().enumerate() {
         let is_sheet = matches!(step, Step::Sheet(_));
@@ -294,6 +299,24 @@ proptest! {
     }
 }
 
+proptest! {
+    #![proptest_config(ProptestConfig::with_cases(cases()))]
+
+    /// Oracle 13 over oracle 1's generator, the shadow rebased in place (C6c) after each save.
+    #[test]
+    fn bisimulation_after_a_rebased_save((l1, l2) in paired_case_s(false)) {
+        let _g = super::rebase::policy(crate::journal::SavePolicy::Rebase);
+        if let Err(e) = run_case(&l1, &l2, None, None) { panic!("{e}"); }
+    }
+
+    /// The same over the structural generator.
+    #[test]
+    fn bisimulation_after_a_rebased_save_with_structural_ops((l1, l2) in paired_case_s(true)) {
+        let _g = super::rebase::policy(crate::journal::SavePolicy::Rebase);
+        if let Err(e) = run_case(&l1, &l2, None, None) { panic!("{e}"); }
+    }
+}
+
 // ---- fixed cases ----
 
 fn run_ops(j: &mut Journal, ops: &[OpInput]) {
@@ -302,7 +325,7 @@ fn run_ops(j: &mut Journal, ops: &[OpInput]) {
     }
 }
 
-fn steps(ops: &[OpInput]) -> Vec<Step> {
+pub(super) fn steps(ops: &[OpInput]) -> Vec<Step> {
     ops.iter().cloned().map(Step::Op).collect()
 }
 
@@ -339,7 +362,7 @@ fn a_refusal_is_the_same_refusal_after_a_save() {
 
 /// A live-side save mutant the bisimulation must see, on a first session that
 /// touches both sheets, a string, a style and a delete.
-fn saved_with(m: SaveMutant, l2: &[OpInput]) -> Result<(Vec<u8>, Vec<u8>), String> {
+pub(super) fn saved_with(m: SaveMutant, l2: &[OpInput]) -> Result<(Vec<u8>, Vec<u8>), String> {
     use crate::journal::op::{DeleteMode, SheetCall};
     let mut live = Journal::open(oracle_workbook("A1:C5")).unwrap();
     live.mutant = Some(m);
@@ -361,7 +384,7 @@ fn saved_with(m: SaveMutant, l2: &[OpInput]) -> Result<(Vec<u8>, Vec<u8>), Strin
 #[test]
 fn a_dirty_styles_part_after_a_save_is_seen() {
     let r = saved_with(SaveMutant::DirtyNonSheetParts, &[]);
-    assert!(r.as_ref().is_err_and(|e| e.contains("dirty parts")), "{:?}", r.map(drop));
+    assert!(r.as_ref().is_err_and(|e| e.contains("dirty")), "{:?}", r.map(drop));
     saved_with(SaveMutant::NoR2, &[]).ok();
 }
 
@@ -372,9 +395,9 @@ fn a_dirty_styles_part_after_a_save_is_seen() {
 #[test]
 fn stale_derived_state_outside_the_grid_is_seen() {
     for (m, what) in [
-        (SaveMutant::StaleCensusPosition, "census positions"),
+        (SaveMutant::StaleCensusPosition, "census"),
         (SaveMutant::StaleGraphEdge, "dependency graph"),
-        (SaveMutant::StaleSstLookup, "shared-string reverse lookup"),
+        (SaveMutant::StaleSstLookup, "shared-string"),
     ] {
         let r = saved_with(m, &[]);
         assert!(r.as_ref().is_err_and(|e| e.contains(what)), "{m:?}: {:?}", r.map(drop));
@@ -388,7 +411,7 @@ fn stale_removed_sheet_ids_after_a_save_are_seen() {
     use crate::journal::op::SheetCall;
     let add = OpInput { sheet: 0, kind: OpKind::Sheet(SheetCall::Add { name: "Again".into(), position: 2, id: None }) };
     let r = saved_with(SaveMutant::StaleRemovedSheetIds, std::slice::from_ref(&add));
-    assert!(r.as_ref().is_err_and(|e| e.contains("removed sheet ids")), "{:?}", r.map(drop));
+    assert!(r.as_ref().is_err_and(|e| e.contains("sheet ids")), "{:?}", r.map(drop));
     // the unmutated Journal passes the same case
     let r = saved_with(SaveMutant::NoR2, &[add]);
     assert!(r.is_ok(), "{:?}", r.map(drop));

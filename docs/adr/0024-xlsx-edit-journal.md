@@ -1043,6 +1043,40 @@ moved revision 7's §4.2 `start`, §4.4, §7, §7.1, §7.2 and the Commit-time p
   memory-bound (about 20 ns per node of 2.3M). Against a sequential `to_bytes` (67 / 659 ms in the
   spike) that is +15% / +14%, so save + rebase is expected near 2.4x / 2.05x once the Base counts
   are no longer re-read (decision 1); C6c measures it end to end.
+- **C6c: the xlsx rebase after a save, behind `SavePolicy` (2026-12-07).** (a) *API (`ooxml-xlsx`, crate-private).*
+  `SavePolicy::{Reopen, Rebase}` on the Journal (default `Reopen`; `set_save_policy`; tests force `Rebase`
+  with `OOXML_SAVE_POLICY=rebase`). `Workbook::to_bytes_rebasable` wraps `Package::to_bytes_rebasable`;
+  `Workbook::rebase_after_save` makes the output the package's original and brings the derived state to a
+  fresh open's. `Journal::save` under `Rebase` rebases in place and falls back to the reopen when the core
+  declines (decision 3), when a part other than a sheet, the workbook part and its rels, `[Content_Types]`,
+  the package rels, `styles` or `sharedStrings` was re-rendered, when the census has a block or a `bx`
+  formula, or on any error while rebuilding (the poisoned shadow is replaced at the swap, never kept; an
+  `Err` of the reopen is the save's `Err`, byte-identical Base and log). (b) *Derived state.* Kept, because
+  the edits maintain it against a tree the rebase does not change: every parsed tree, each sheet's context
+  and row index, the census of every sheet no edit removed or added an entry of (`Census::disturbed`),
+  with `results_stripped` cleared (a scan reads false: the spike's finding), the registries (R4's
+  `compact_sst` and `compact_styles` leave them a fresh activation of the output) and, while no census slice
+  was scanned again, the dependency graph. Rebuilt from the output as at open: the sheet list, names, calc
+  state and calcChain name, the census slice of a sheet an edit removed or added an entry of (a restored
+  formula has a later id than the cells after it) or whose bytes were replaced, the shared-string cache when
+  `sst` was re-rendered. Reset: comment, table and object bookkeeping, deleted sheet ids, the
+  `style_sensitive` memo. Decision 1: the new Base's `sst` counts come from R4 (`sst_counts_after_compaction`:
+  the registry's running `t="s"` count and the part's root), the style counts from the kept registry; no
+  sheet is scanned. (c) *Verification.* `workbook::state_diff` compares every `Workbook` field (exhaustive
+  destructuring) with a fresh open after each save in oracles 12 and 13, on all 58 committed xlsx fixtures
+  and in the fixed cases; memos (graph, registries, `style_sensitive`) are compared against their
+  activation. The style registry is refreshed after C7 (`refresh_styles_registry`), so the kept registry equals a scan of the output with no exception. Oracles 12 and 13
+  with `Rebase` forced, 2,000 cases of each generator in release, and the whole journal suite with `Rebase`
+  forced: 0 failures (the spike had 14). Mutants (each killed by a named test in `journal/tests/rebase.rs`):
+  no rebase (`mutant_no_rebase_is_killed`), a re-rendered sheet skipped, a stale census entry, a kept dirty
+  flag, the old package kept, a kept `results_stripped`, a disturbed sheet copied, a stale graph, a stale
+  shared-string lookup, a stale `sst` count; the StrictPackage decline is
+  `a_strict_package_relationship_declines_the_rebase_and_the_reopen_refuses`. (d) *Cost* (release, the §7.3
+  fixture, 2,000 ops, median of 3, `measure::rebase_cost`): 10,000 rows, sequential `to_bytes` 68 ms; save,
+  no rebase 2.17x; save + reopen 6.35x; **save + rebase 2.30x**; second-session append 33 us/op (reopen 85),
+  second save 2.01x. 100,000 rows: 654 ms; 1.94x; 6.32x; **2.05x**; 178 us/op (reopen 458). The 2x target is
+  met at 100k within noise and missed at 10k by what the save alone costs (2.17x without any rebase); the
+  rebase adds 0.13x / 0.11x.
 - **J2d: splice, echo ends, oracle 11 across epochs.** (a) *Splice* is
   `OpKind::Splice { axis, at, delete, values }` (`values[i]`: the new line `i`'s
   `(index on the other axis, value)` pairs, values only: no styles or heights),

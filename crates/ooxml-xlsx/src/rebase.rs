@@ -1,0 +1,337 @@
+//! ADR-0024 C6c: the xlsx half of `rebase_after_save` (§7.2 step 7, §7.4 C6).
+//!
+//! `ooxml-core` makes the output of a save the package's original and the
+//! parse source of every tree it re-rendered, keeps every parsed tree and
+//! clears every dirty flag ([`ooxml_core::Package::rebase_after_save`]). What
+//! this module adds is the workbook's own state: after the rebase it equals a
+//! fresh open of the output (the white-box oracle compares them field by field,
+//! `journal/tests/rebase.rs`).
+//!
+//! Which state is **rebuilt** and which is **kept** follows one rule: state read
+//! from a part is rebuilt when the save re-rendered that part, and kept when it
+//! did not (the part is the output's byte for byte, so the state is what a
+//! fresh open reads).
+//!
+//! * Rebuilt from the output, as at open: the workbook part's sheet list,
+//!   defined names, calculation state and calcChain name; the census slice of
+//!   each sheet an edit removed or added a formula entry of, or whose bytes the
+//!   save replaced (scanned from the output; ids renumbered densely in sheet
+//!   order); the shared-string cache when the `sst` part was re-rendered.
+//! * Kept (the edits maintain them against the tree, which a rebase does not
+//!   change): every parsed tree, every sheet's context and row index, and the
+//!   census slice of every other sheet, with the session's `results_stripped`
+//!   marks cleared (a scan reads false).
+//! * Kept because the save's own steps leave them equal to a fresh build: the
+//!   registries (R4's compaction re-activates them from the output's tree), and,
+//!   while no sheet's census was scanned again, the dependency graph.
+//! * Reset to a fresh open's value: the comment, table and object bookkeeping,
+//!   the deleted sheet ids, the `style_sensitive` memo and the graph otherwise.
+//!
+//! A save that re-rendered a part this module cannot vouch for (anything but
+//! the sheets, the workbook part and its relationships, `[Content_Types].xml`,
+//! the package relationships, `styles` and `sharedStrings`), a census with a
+//! block or a `bx` formula, or a package the core declines, is not rebased: the
+//! Journal reopens the output instead (decision 3).
+
+use std::collections::HashSet;
+use std::sync::Arc;
+
+use ooxml_core::{PartStateKind, Rebase};
+
+use crate::census::{Census, SheetEntry, SheetKind};
+use crate::error::{Error, Result};
+use crate::workbook::{REL_SHARED_STRINGS, Workbook};
+
+const REL_STYLES: &str = "http://schemas.openxmlformats.org/officeDocument/2006/relationships/styles";
+
+/// The census slices a rebase copies instead of scanning.
+pub(crate) struct CensusReuse<'a> {
+    pub(crate) old: &'a Census,
+    pub(crate) old_sheets: &'a [SheetEntry],
+    /// Sheet parts whose bytes the save replaced: their formulas are not the
+    /// census's to vouch for, so they are scanned.
+    pub(crate) replaced: &'a HashSet<String>,
+    /// Keep the session's `results_stripped` (test mutant).
+    pub(crate) keep_results_stripped: bool,
+    /// Copy sheets whose entries an edit removed or added (test mutant).
+    pub(crate) ignore_disturbed: bool,
+    /// The `sst` part is the output's byte for byte: its cache is kept.
+    pub(crate) keep_shared_strings: bool,
+    /// Test mutant: this re-rendered sheet is left out of the rebuilt census.
+    pub(crate) skip: Option<usize>,
+}
+
+impl CensusReuse<'_> {
+    /// The new sheet list names the same part, of the same kind, at every index.
+    pub(crate) fn same_sheets(&self, sheets: &[SheetEntry]) -> bool {
+        self.old_sheets.len() == sheets.len()
+            && self.old_sheets.iter().zip(sheets).all(|(a, b)| a.part == b.part && a.kind == b.kind)
+    }
+
+    /// The sheet's census slice is what a scan of the output reads, in the same
+    /// order: its part is the output's byte for byte and no edit removed or
+    /// added one of its entries (a restored cell has a new, later id).
+    pub(crate) fn is_clean(&self, sheet: usize, part: &str) -> bool {
+        !self.replaced.contains(part) && (self.ignore_disturbed || !self.old.disturbed.contains(&sheet))
+    }
+
+    pub(crate) fn skipped(&self, sheet: usize) -> bool {
+        self.skip == Some(sheet)
+    }
+
+    /// The old census of one sheet: its formula cells in id order, its `vm`
+    /// cells and its implicit-reference flag.
+    pub(crate) fn copy_sheet(&self, sheet: usize, census: &mut Census) {
+        for (_, c) in self.old.alive().filter(|(_, c)| c.sheet == sheet) {
+            let mut c = c.clone();
+            // a strip's mark on an array anchor is the session's: a scan reads false
+            c.results_stripped = c.results_stripped && self.keep_results_stripped;
+            census.push(c);
+        }
+        census.vm_cells.extend(self.old.vm_cells.iter().filter(|(s, _)| *s == sheet).copied());
+        if self.old.implicit_references.contains(&sheet) {
+            census.implicit_references.insert(sheet);
+        }
+    }
+}
+
+/// Test switches inside the rebase (the mutants of the C6c ledger).
+#[derive(Clone, Copy, Debug, Default)]
+pub(crate) struct RebaseHooks {
+    /// The first re-rendered sheet is left out of the census.
+    #[cfg(test)]
+    pub(crate) skip_first_rerendered: bool,
+    /// A census entry of the old shadow survives with a stale `has_cache`.
+    #[cfg(test)]
+    pub(crate) stale_census_entry: bool,
+    /// The session's `results_stripped` marks survive.
+    #[cfg(test)]
+    pub(crate) keep_results_stripped: bool,
+    /// Sheets with removed or added census entries are copied, not scanned.
+    #[cfg(test)]
+    pub(crate) ignore_disturbed: bool,
+    /// The dependency graph is kept although the census ids changed.
+    #[cfg(test)]
+    pub(crate) keep_graph_always: bool,
+    /// The rebuild fails (the save must then fall back to the reopen).
+    #[cfg(test)]
+    pub(crate) fail: bool,
+    /// A sheet's tree keeps a dirty flag.
+    #[cfg(test)]
+    pub(crate) keep_dirty: bool,
+    /// The package is not rebased: the old original and spans stay.
+    #[cfg(test)]
+    pub(crate) keep_old_package: bool,
+    /// The registries stay as the session left them (active, with their lookups).
+    #[cfg(test)]
+    pub(crate) keep_registries: bool,
+}
+
+/// What [`Workbook::to_bytes_rebasable`] prepared: the core's rebase and the
+/// parts the save re-rendered.
+pub(crate) struct WorkbookRebase {
+    rebase: Rebase,
+    rerendered: HashSet<String>,
+    replaced: HashSet<String>,
+}
+
+impl Workbook {
+    /// The parts whose bytes in the next output are not their original
+    /// entry's: a tree with a dirty node, replaced bytes, or a detached part.
+    pub(crate) fn rerendered_parts(&self) -> HashSet<String> {
+        self.pkg
+            .part_names()
+            .filter(|n| match self.pkg.state(n) {
+                Some(PartStateKind::Raw) | None => false,
+                Some(PartStateKind::Parsed { dirty }) => dirty || self.pkg.is_detached(n),
+                Some(PartStateKind::Replaced) => true,
+            })
+            .map(str::to_owned)
+            .collect()
+    }
+
+    /// [`Self::to_bytes`] that also prepares [`Self::rebase_after_save`]: the
+    /// same bytes, and the rebase unless the core declines or this module
+    /// cannot vouch for the result (the caller reopens the output then).
+    /// Changes nothing.
+    pub(crate) fn to_bytes_rebasable(&self) -> Result<(Arc<[u8]>, Option<WorkbookRebase>)> {
+        self.check_poisoned()?;
+        let rerendered = self.rerendered_parts();
+        let (bytes, rebase) = self.pkg.to_bytes_rebasable()?;
+        let replaced = self
+            .pkg
+            .part_names()
+            .filter(|n| matches!(self.pkg.state(n), Some(PartStateKind::Replaced)) || self.pkg.is_detached(n))
+            .map(str::to_owned)
+            .collect();
+        let plan = rebase.ok().filter(|_| self.can_rebase(&rerendered)).map(|rebase| WorkbookRebase { rebase, rerendered, replaced });
+        Ok((bytes, plan))
+    }
+
+    /// Whether the state rebuilt for `rerendered` plus the state kept is what a
+    /// fresh open of the output reads.
+    fn can_rebase(&self, rerendered: &HashSet<String>) -> bool {
+        // what the census slices were taken from must be the plain case
+        if self.poisoned.is_some() || self.census.block.is_some() || self.census.bx_any {
+            return false;
+        }
+        let Ok(rels) = self.pkg.relationships(&self.workbook_part) else {
+            return false;
+        };
+        let mut allowed: Vec<String> = vec![
+            ooxml_core::opc::CONTENT_TYPES_PART.to_owned(),
+            ooxml_core::opc::rels_part_name(None),
+            self.workbook_part.clone(),
+            ooxml_core::opc::rels_part_name(Some(&self.workbook_part)),
+        ];
+        for ty in [REL_STYLES, REL_SHARED_STRINGS] {
+            if let Some(p) = rels.by_type(ty).next().and_then(|r| rels.resolve(r)) {
+                allowed.push(self.pkg.part_name(&p).map_or(p, str::to_owned));
+            }
+        }
+        let sheet_parts: HashSet<&str> =
+            self.sheets.iter().filter(|s| s.kind == SheetKind::Worksheet).filter_map(|s| s.part.as_deref()).collect();
+        rerendered.iter().all(|n| sheet_parts.contains(n.as_str()) || allowed.iter().any(|a| a.eq_ignore_ascii_case(n)))
+    }
+
+    /// Makes the output of [`Self::to_bytes_rebasable`] the workbook's original
+    /// and brings the derived state to what a fresh open of it reads (see the
+    /// module doc).
+    ///
+    /// # Errors
+    ///
+    /// An error before the core rebase changes nothing. An error after it
+    /// poisons the workbook (the package and the derived state may disagree):
+    /// the caller replaces it, as the Journal does with a reopen.
+    pub(crate) fn rebase_after_save(&mut self, plan: WorkbookRebase, hooks: &RebaseHooks) -> Result<()> {
+        let WorkbookRebase { rebase, rerendered, replaced } = plan;
+        #[cfg(test)]
+        if hooks.fail {
+            return Err(Error::Malformed("rebase: injected failure".into()));
+        }
+        #[cfg(test)]
+        let skip_core = hooks.keep_old_package;
+        #[cfg(not(test))]
+        let skip_core = false;
+        if !skip_core {
+            self.pkg.rebase_after_save(rebase)?;
+        }
+        if let Err(e) = self.rebuild_derived(&rerendered, &replaced, hooks) {
+            let why = format!("rebuilding after a save failed: {e}");
+            self.poisoned = Some(why.clone());
+            return Err(Error::Poisoned(why));
+        }
+        Ok(())
+    }
+
+    fn rebuild_derived(&mut self, rerendered: &HashSet<String>, replaced: &HashSet<String>, hooks: &RebaseHooks) -> Result<()> {
+        #[cfg(not(test))]
+        let _ = hooks;
+        let rels = self.pkg.relationships(&self.workbook_part)?;
+        let sst_part = rels
+            .by_type(REL_SHARED_STRINGS)
+            .next()
+            .and_then(|r| rels.resolve(r))
+            .filter(|p| self.pkg.contains(p))
+            .map(|p| self.pkg.part_name(&p).map_or(p, str::to_owned));
+        // `keep_shared_strings = false` rereads the cache from the output. Keeping
+        // it when `sst` was re-rendered would be equivalent today (review pr534
+        // m2): `compact_sst` and the apply path maintain the cache to what the
+        // output holds. It would matter if a re-render of `sst` changed an entry
+        // those two do not track (the cache would then disagree with a fresh open).
+        let keep_shared_strings = sst_part.as_ref().is_none_or(|p| !rerendered.contains(p));
+        #[cfg(test)]
+        let skip = hooks
+            .skip_first_rerendered
+            .then(|| self.sheets.iter().position(|s| s.part.as_ref().is_some_and(|p| rerendered.contains(p))))
+            .flatten();
+        #[cfg(not(test))]
+        let skip = None;
+        #[cfg(test)]
+        let (keep_results_stripped, ignore_disturbed) = (hooks.keep_results_stripped, hooks.ignore_disturbed);
+        #[cfg(not(test))]
+        let (keep_results_stripped, ignore_disturbed) = (false, false);
+        // the census ids stay what they were (so the graph stays valid) when
+        // no sheet was scanned again.
+        // `!sheet_replaced` is defensive and equivalent today (review pr534 m2):
+        // a structural op that replaces a sheet's bytes goes through
+        // `rebuild_with_empty`, which drops the graph and takes the census again
+        // in document order, so no run reaches here with `replaced` set and the
+        // graph alive. It would matter once an operation replaced a sheet's bytes
+        // while keeping the graph (the ids it holds would then point into a
+        // census the rescan renumbered).
+        let sheet_replaced = self.sheets.iter().any(|s| s.part.as_deref().is_some_and(|p| replaced.contains(p)));
+        #[cfg(test)]
+        let keep_graph_always = hooks.keep_graph_always;
+        #[cfg(not(test))]
+        let keep_graph_always = false;
+        let keep_graph = keep_graph_always || (self.census.disturbed.is_empty() && !sheet_replaced);
+        let reuse = CensusReuse {
+            old: &self.census,
+            old_sheets: &self.sheets,
+            replaced,
+            keep_results_stripped,
+            ignore_disturbed,
+            keep_shared_strings,
+            skip,
+        };
+        let l = crate::workbook::Loaded::load(&mut self.pkg, self.sheets.is_empty(), Some(&reuse))?;
+        self.workbook_part = l.workbook_part;
+        self.sheets = l.sheets;
+        self.first_visible = l.first_visible;
+        if !keep_shared_strings {
+            self.shared_strings = l.shared_strings;
+        }
+        self.census = l.census;
+        self.env = l.env;
+        self.calc = l.calc;
+        self.calc_chain = l.calc_chain;
+        // what a fresh open starts with
+        self.comment_guids.clear();
+        self.comment_guids_scanned = false;
+        self.vml_block_high = None;
+        self.forget_shared_string_index();
+        self.scalar_guard_cache = Default::default();
+        if !keep_graph {
+            self.graph = None;
+        }
+        // The registries are what `compact_sst` and `compact_styles` left: each
+        // is a fresh activation of the output (their contract, oracles 12 and
+        // 13), so they are kept, and a scan of every sheet is not paid again by
+        // the next session's first write (the white-box comparison checks the
+        // lookups against a fresh open's).
+        #[cfg(test)]
+        if hooks.keep_registries
+            && let Ok(Some(mut reg)) = crate::registry::strings::SharedStrings::activate(self)
+        {
+            reg.poison_lookup();
+            self.registries.strings = Some(reg);
+        }
+        self.parked_strings = None;
+        self.style_sensitive = None;
+        self.structural_calc = None;
+        self.removed_sheet_ids.clear();
+        self.table_high_water = 0;
+        self.table_names = None;
+        self.objects = Default::default();
+        if let Some(i) = self.first_visible {
+            self.load_context(i)?;
+        }
+        #[cfg(test)]
+        {
+            let first = self.census.alive().next().map(|(f, _)| f);
+            if hooks.stale_census_entry
+                && let Some(fid) = first
+                && let Some(Some(c)) = self.census.cells.get_mut(fid)
+            {
+                c.has_cache = !c.has_cache;
+            }
+            if hooks.keep_dirty
+                && let Some(p) = self.sheets.iter().find_map(|s| s.part.clone())
+            {
+                self.pkg.xml_part_mut(&p)?.force_rerender();
+            }
+        }
+        Ok(())
+    }
+}

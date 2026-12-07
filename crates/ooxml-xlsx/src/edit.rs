@@ -1963,6 +1963,7 @@ impl Workbook {
                     let census = &self.census;
                     precedents_of(&self.env, census, &c, &|s, si| census.master_of(s, si), &mut HashMap::new())
                 });
+                self.census.disturbed.insert(c.sheet);
                 let fid = self.census.push(c);
                 if let (Some(g), Some(p)) = (self.graph.as_mut(), prec) {
                     g.add(fid, p);

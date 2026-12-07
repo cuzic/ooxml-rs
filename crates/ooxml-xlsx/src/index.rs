@@ -97,6 +97,16 @@ pub(crate) struct SheetIndex {
     columns: ColumnSpan,
 }
 
+#[cfg(test)]
+impl SheetIndex {
+    /// Everything but the lazily cached column span (a read may fill it, the
+    /// state does not depend on it): what a rebase must leave equal to a
+    /// fresh build (ADR-0024 C6c).
+    pub(crate) fn dump(&self) -> String {
+        format!("{} {} {} {} {:?}", self.sheet_data, self.sd_len, self.alternate, self.wrapped_grid, self.rows)
+    }
+}
+
 /// Where a cell is (or would go) in `sheetData`; computed read-only.
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct Located {

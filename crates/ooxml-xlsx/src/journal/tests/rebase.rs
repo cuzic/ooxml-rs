@@ -1,0 +1,555 @@
+//! C6c (ADR-0024 §7.4 C6): the rebase after a save under
+//! [`SavePolicy::Rebase`]. Oracle 13 (a fresh open of the output is the
+//! reference of the shadow) and oracle 12 are run under it as generated
+//! tests (`bisim.rs`, `oracle1.rs`); this file holds the white-box comparison
+//! of a rebased workbook with a fresh open, the fixed cases, the fallbacks and
+//! the mutants of the rebase.
+
+use super::bisim::{bisimulate, compare, saved_with, steps};
+use super::commit::{open, parts, run_ops, text};
+use super::fixtures::{group_workbook, oracle_workbook};
+use super::*;
+use crate::journal::DEFAULT_POLICY;
+use crate::journal::SavePolicy;
+use crate::journal::commit::SaveMutant;
+use crate::journal::rebase::OUTCOMES;
+
+/// Journals opened on this thread while it lives start under `policy`.
+pub(super) struct PolicyGuard(Option<SavePolicy>);
+
+pub(super) fn policy(p: SavePolicy) -> PolicyGuard {
+    PolicyGuard(DEFAULT_POLICY.with(|c| c.replace(Some(p))))
+}
+
+impl Drop for PolicyGuard {
+    fn drop(&mut self) {
+        DEFAULT_POLICY.with(|c| c.set(self.0));
+    }
+}
+
+/// `(rebased, fell back)` saves of this thread so far.
+pub(super) fn outcomes() -> (u32, u32) {
+    OUTCOMES.with(std::cell::Cell::get)
+}
+
+/// The state check of oracle 12/13's white box: `live`'s shadow against a fresh
+/// open of the same output, on the Journals' shadows.
+pub(super) fn check_shadow(live: &mut Journal, fresh: &mut Journal, when: &str) -> Result<(), String> {
+    crate::workbook::state_diff::workbook_diff(live.shadow_mut(), fresh.shadow_mut()).map_err(|e| format!("{when}: the shadow differs from a fresh open: {e}"))
+}
+
+fn oracle() -> Vec<u8> {
+    oracle_workbook("A1:C5")
+}
+
+/// A first session that touches both sheets: values, a string, a style, a formula.
+fn first_session() -> Vec<OpInput> {
+    vec![
+        num("A1", 6.0),
+        c1("B3", CellCall::String("new".into())),
+        c1("C3", CellCall::Fill(red())),
+        formula("A3", "A1+1"),
+        cell(1, "A1", CellCall::Number(5.0)),
+    ]
+}
+
+/// Runs `l1`, saves, runs `l2`, saves, once per policy; the outputs and the
+/// shadows (against a fresh open of each output) agree.
+fn two_sessions(l1: &[OpInput], l2: &[OpInput]) -> (Vec<u8>, Vec<u8>) {
+    let mut outs: Vec<(Vec<u8>, Vec<u8>)> = Vec::new();
+    for p in [SavePolicy::Reopen, SavePolicy::Rebase] {
+        let mut j = open(&oracle(), None);
+        j.set_save_policy(p);
+        run_ops(&mut j, l1);
+        let a = j.save().unwrap();
+        let mut fresh = open(&a, None);
+        check_shadow(&mut j, &mut fresh, "after the first save").unwrap();
+        compare(&mut j, &mut fresh, "after the first save").unwrap();
+        run_ops(&mut j, l2);
+        let b = j.save().unwrap();
+        let mut fresh = open(&b, None);
+        check_shadow(&mut j, &mut fresh, "after the second save").unwrap();
+        compare(&mut j, &mut fresh, "after the second save").unwrap();
+        outs.push((a, b));
+    }
+    assert!(outs[0] == outs[1], "Rebase writes what Reopen writes");
+    outs.remove(1)
+}
+
+#[test]
+fn a_rebased_save_is_taken_and_equals_the_reopen() {
+    let before = outcomes();
+    let (_, second) = two_sessions(
+        &first_session(),
+        &[num("A5", 8.0), num("A1", 7.0), formula("C1", "A1+3")],
+    );
+    let after = outcomes();
+    assert_eq!(
+        after.0 - before.0,
+        2,
+        "both saves of the Rebase run were rebased"
+    );
+    assert_eq!(after.1, before.1, "none fell back");
+    assert!(!second.is_empty());
+}
+
+/// What a rebase rebuilds and what it keeps, white-box: the sheet no session
+/// op touched keeps its context and index (and is parsed again), the touched
+/// one is rebuilt, the package is the output's and nothing is dirty.
+#[test]
+fn a_rebase_keeps_the_untouched_sheet_and_rebuilds_the_touched_one() {
+    let mut j = open(&oracle(), None);
+    j.set_save_policy(SavePolicy::Rebase);
+    // parse both sheets in the session: a read of Sheet2, a write on Sheet1
+    j.read_normalized(1, at("A1")).unwrap();
+    // B3 is read by no formula of Sheet2, so the save leaves Sheet2's part alone
+    run_ops(&mut j, &[c1("B3", CellCall::String("new".into()))]);
+    j.shadow_mut().load_context(1).unwrap();
+    j.shadow_mut().ensure_index(1).unwrap();
+    assert!(j.shadow().contexts.contains_key(&1) && j.shadow().indexes.contains_key(&1));
+    let out = j.save().unwrap();
+    let sh = j.shadow();
+    assert!(
+        sh.rerendered_parts().is_empty(),
+        "no part differs from the output's entry"
+    );
+    assert!(
+        sh.to_bytes().unwrap() == out,
+        "the package's original is the output"
+    );
+    assert!(
+        sh.contexts.contains_key(&1) && sh.indexes.contains_key(&1),
+        "the untouched sheet's state is kept"
+    );
+    assert!(
+        sh.pkg.parsed_part("xl/worksheets/sheet2.xml").is_some(),
+        "a context implies a parsed tree"
+    );
+    assert!(
+        sh.contexts.contains_key(&0),
+        "the first visible sheet is loaded as at open"
+    );
+}
+
+/// The stale-span probe: the first save moves later clean nodes (a longer
+/// value, a new cell), and the second session restores a cell from a snapshot
+/// taken after the rebase. The next output is the first output byte for byte
+/// and the shadow's package is the output (a kept shadow keeps the old
+/// original and old spans).
+#[test]
+fn a_restore_in_the_second_session_reads_the_new_base() {
+    for p in [SavePolicy::Reopen, SavePolicy::Rebase] {
+        let mut j = open(&oracle(), None);
+        j.set_save_policy(p);
+        run_ops(
+            &mut j,
+            &[
+                num("A1", 123456.789),
+                c1("B2", CellCall::String("a longer text".into())),
+                num("A3", 4.5),
+            ],
+        );
+        let out1 = j.save().unwrap();
+        assert!(
+            j.shadow().rerendered_parts().is_empty(),
+            "{p:?}: the output is the original"
+        );
+        assert!(
+            j.shadow().to_bytes().unwrap() == out1,
+            "{p:?}: the shadow serializes to the output"
+        );
+        run_ops(
+            &mut j,
+            &[
+                num("A5", 8.0),
+                formula("A5", "1+1"),
+                num("A1", 1.0),
+                num("A1", 123456.789),
+            ],
+        );
+        let out2 = j.save().unwrap();
+        assert!(
+            out2 == out1,
+            "{p:?}: a net no-op second session saves the first output"
+        );
+        // the part the second session never changed is the first output's entry
+        assert_eq!(
+            text(&parts(&out2), "xl/worksheets/sheet2.xml"),
+            text(&parts(&out1), "xl/worksheets/sheet2.xml")
+        );
+    }
+    // with no rebase the shadow keeps the old original: the probe sees it
+    let mut j = open(&oracle(), Some(SaveMutant::NoReopen));
+    j.set_save_policy(SavePolicy::Rebase);
+    run_ops(
+        &mut j,
+        &[
+            num("A1", 123456.789),
+            c1("B2", CellCall::String("a longer text".into())),
+        ],
+    );
+    let out = j.save().unwrap();
+    assert!(
+        !j.shadow().rerendered_parts().is_empty(),
+        "the kept shadow still has re-rendered parts"
+    );
+    let _ = out;
+}
+
+/// A save a rebase cannot vouch for reopens the output, and says so in the
+/// counters: an external hyperlink adds a relationships part for the sheet
+/// (the part list changes).
+#[test]
+fn a_part_outside_the_whitelist_falls_back_to_the_reopen() {
+    let link = || {
+        super::barrier::link(
+            "D3",
+            crate::hyperlink::Link::Url("https://example.com/".into()),
+            None,
+        )
+    };
+    let before = outcomes();
+    let mut j = open(&oracle(), None);
+    j.set_save_policy(SavePolicy::Rebase);
+    run_ops(&mut j, &[num("B3", 6.0), link()]);
+    let out = j.save().unwrap();
+    let after = outcomes();
+    assert_eq!(
+        (after.0 - before.0, after.1 - before.1),
+        (0, 1),
+        "a new part: reopened"
+    );
+    let mut fresh = open(&out, None);
+    compare(&mut j, &mut fresh, "after the fallback").unwrap();
+    let mut r = open(&oracle(), None);
+    run_ops(&mut r, &[num("B3", 6.0), link()]);
+    assert!(r.save().unwrap() == out, "the same bytes as the reopen");
+}
+
+/// A rebuild that fails falls back to the reopen: the save succeeds with the
+/// same bytes and the Journal goes on (Err of the rebase is never the save's Err).
+#[test]
+fn a_failed_rebase_is_a_reopen() {
+    let before = outcomes();
+    let mut j = open(&oracle(), Some(SaveMutant::RebaseFails));
+    j.set_save_policy(SavePolicy::Rebase);
+    run_ops(&mut j, &first_session());
+    let out = j.save().unwrap();
+    let after = outcomes();
+    assert_eq!((after.0 - before.0, after.1 - before.1), (0, 1));
+    let mut r = open(&oracle(), None);
+    run_ops(&mut r, &first_session());
+    assert!(r.save().unwrap() == out, "the reopen's bytes");
+    let mut fresh = open(&out, None);
+    compare(&mut j, &mut fresh, "after the failed rebase").unwrap();
+    // and the Journal is usable
+    run_ops(&mut j, &[num("A2", 3.0)]);
+    j.save().unwrap();
+}
+
+// ---- the mutants of the rebase (ADR-0024 oracle 9, C6): each is seen by oracle 13's comparison ----
+
+fn seen(m: SaveMutant, needle: &str) {
+    let _g = policy(SavePolicy::Rebase);
+    let before = outcomes();
+    let r = saved_with(m, &[]);
+    assert!(
+        r.as_ref().is_err_and(|e| e.contains(needle)),
+        "{m:?}: {:?}",
+        r.map(drop)
+    );
+    if m != SaveMutant::NoReopen {
+        assert!(outcomes().0 > before.0, "{m:?}: the save was rebased");
+    }
+}
+
+/// No rebase (the shadow is kept with its old spans, dirty flags and package).
+#[test]
+fn mutant_no_rebase_is_killed() {
+    seen(SaveMutant::NoReopen, "differs from a fresh open");
+}
+
+/// A re-rendered sheet the rebase skips: its formulas are missing from the census.
+#[test]
+fn mutant_rebase_skips_a_rerendered_part_is_killed() {
+    seen(SaveMutant::RebaseSkipsPart, "census cells");
+}
+
+/// A stale census entry survives the rebase.
+#[test]
+fn mutant_rebase_keeps_a_stale_census_entry_is_killed() {
+    seen(SaveMutant::RebaseStaleCensusEntry, "census cells");
+}
+
+/// A dirty flag survives the rebase.
+#[test]
+fn mutant_rebase_keeps_a_dirty_flag_is_killed() {
+    seen(SaveMutant::RebaseKeepsDirty, "dirty node");
+}
+
+/// The old package stays the shadow's original.
+#[test]
+fn mutant_rebase_keeps_the_old_package_is_killed() {
+    seen(SaveMutant::RebaseKeepsOldPackage, "dirty node");
+}
+
+/// A save of `ops` on `base` under `Rebase` (with `m`, if any), and the shadow's
+/// comparison with a fresh open of the output.
+fn rebased_diff(base: &[u8], ops: &[OpInput], m: Option<SaveMutant>) -> Result<(), String> {
+    let _g = policy(SavePolicy::Rebase);
+    let mut j = open(base, m);
+    run_ops(&mut j, ops);
+    let out = j.save().unwrap();
+    let mut fresh = open(&out, None);
+    check_shadow(&mut j, &mut fresh, "after the save")
+}
+
+/// A strip leaves `results_stripped` on the array anchor; a fresh open reads
+/// false (the spike's finding, ADR-0024 C6 spike report 2 (v)).
+#[test]
+fn mutant_rebase_keeps_results_stripped_is_killed() {
+    let m = Some(SaveMutant::RebaseKeepsResultsStripped);
+    let r = rebased_diff(&group_workbook("A1:H6"), &[num("A2", 99.0)], m);
+    assert!(r.as_ref().is_err_and(|e| e.contains("census cells") && e.contains("results_stripped: true")), "{r:?}");
+    rebased_diff(&group_workbook("A1:H6"), &[num("A2", 99.0)], None).unwrap();
+}
+
+/// A sheet whose census entries an edit removed or added is scanned again.
+#[test]
+fn mutant_rebase_ignores_a_disturbed_sheet_is_killed() {
+    let m = Some(SaveMutant::RebaseIgnoresDisturbed);
+    let ops = [num("C1", 5.0), formula("C1", "A1*2")];
+    assert!(rebased_diff(&oracle(), &ops, m).is_err_and(|e| e.contains("census cells")));
+    rebased_diff(&oracle(), &ops, None).unwrap();
+}
+
+/// The dependency graph is kept only while the census ids are the scan's.
+#[test]
+fn mutant_rebase_keeps_a_stale_graph_is_killed() {
+    let m = Some(SaveMutant::RebaseKeepsStaleGraph);
+    // the first session builds the graph (a formula write), then disturbs the census
+    let ops = [formula("A3", "A1+1"), num("A5", 5.0), formula("A5", "1+1")];
+    let r = rebased_diff(&oracle(), &ops, m);
+    assert!(r.is_err(), "{r:?}");
+    rebased_diff(&oracle(), &ops, None).unwrap();
+}
+
+/// A formula removed and written back (R2's restore) has a later census id than
+/// the cells after it; a fresh open numbers them in document order. The sheet is
+/// scanned again, not copied (`Census::disturbed`).
+#[test]
+fn a_restored_formula_has_the_census_ids_of_a_scan() {
+    rebased_diff(&oracle(), &[num("A5", 5.0), formula("A5", "1+1"), num("C1", 3.0), formula("C1", "A1*2")], None).unwrap();
+    rebased_diff(&group_workbook("A1:H6"), &[num("D2", 1.0), num("A2", 99.0)], None).unwrap();
+    rebased_diff(&group_workbook("A1:H6"), &[formula("E3", "$A3+E$1"), c1("E3", CellCall::ClearValue)], None).unwrap();
+}
+
+/// The registries stay active with the session's lookups.
+#[test]
+fn mutant_rebase_keeps_the_registries_is_killed() {
+    seen(SaveMutant::RebaseKeepsRegistries, "shared-string registry");
+}
+
+/// The Base counts of the new Base are R4's, not re-read: one off is seen by
+/// oracle 13's comparison of the counts.
+#[test]
+fn mutant_rebase_stale_sst_count_is_killed() {
+    seen(SaveMutant::RebaseStaleSstCount, "Base counts");
+}
+
+/// The unmutated Rebase passes the same fixture and a second session (`NoR2`
+/// is no save mutant: the fixture's first session has nothing to restore).
+#[test]
+fn the_mutants_fixture_passes_unmutated() {
+    let _g = policy(SavePolicy::Rebase);
+    let before = outcomes();
+    saved_with(SaveMutant::NoR2, &[num("A2", 9.0), formula("C3", "A1+A2")]).unwrap();
+    assert!(outcomes().0 > before.0);
+}
+
+/// A second session on a sheet the first never touched, and one a rebase
+/// kept: reads, a refusal and a write go the same on a rebased and a reopened Journal.
+#[test]
+fn the_second_session_goes_the_same_after_a_rebase() {
+    let _g = policy(SavePolicy::Rebase);
+    let mut live = open(&oracle(), None);
+    run_ops(&mut live, &first_session());
+    let bad = c1("A1", CellCall::Formula(String::new()));
+    bisimulate(
+        &mut live,
+        &steps(&[
+            bad,
+            num("A2", 1.0),
+            cell(1, "A1", CellCall::Number(2.0)),
+            formula("C2", "A2+A1"),
+        ]),
+        None,
+    )
+    .unwrap();
+}
+
+// ---- generated: coverage of the policy (the oracles themselves are in bisim.rs and oracle1.rs) ----
+
+/// The generators reach saves that are rebased and saves that fall back.
+#[test]
+fn the_generators_reach_rebased_and_reopened_saves() {
+    use super::oracle1::{FaultQueue, Tally, drive, paired_case_s};
+    use proptest::strategy::{Strategy, ValueTree};
+    use proptest::test_runner::TestRunner;
+    let _g = policy(SavePolicy::Rebase);
+    let before = outcomes();
+    let mut runner = TestRunner::deterministic();
+    for structural in [false, true] {
+        let s = paired_case_s(structural);
+        for _ in 0..40 {
+            let (l1, l2) = s.new_tree(&mut runner).unwrap().current();
+            let mut p = drive(&l1, &mut Tally::default(), &mut FaultQueue::new());
+            bisimulate(&mut p.j, &super::oracle1::steps_of(&l2), None).unwrap();
+        }
+    }
+    let after = outcomes();
+    assert!(
+        after.0 - before.0 > 30,
+        "rebased saves: {}",
+        after.0 - before.0
+    );
+    assert!(after.1 - before.1 > 0, "fallbacks: {}", after.1 - before.1);
+}
+
+// ---- the guards of `to_bytes_rebasable`, one by one (each declines; the plain case does not) ----
+
+/// A shadow with a session's edits (both sheets, a string, a style, a formula),
+/// not yet saved.
+fn session_shadow() -> Journal {
+    let mut j = open(&oracle(), None);
+    run_ops(&mut j, &first_session());
+    j.shadow_mut();
+    j
+}
+
+/// The rebase a plain session prepares, from a shadow brought to the state a
+/// save leaves it in (R3 to C7 are the Journal's; here the edits are enough).
+fn rebasable(j: &Journal) -> bool {
+    j.shadow().to_bytes_rebasable().unwrap().1.is_some()
+}
+
+#[test]
+fn the_rebase_declines_what_it_cannot_vouch_for() {
+    // the plain case is rebased
+    let j = session_shadow();
+    assert!(rebasable(&j), "the plain case");
+    // a re-rendered part outside the sheets, the workbook, its rels, styles and sharedStrings
+    let mut j = session_shadow();
+    j.shadow_mut().pkg.xml_part_mut("xl/calcChain.xml").unwrap().force_rerender();
+    assert!(!rebasable(&j), "a re-rendered calcChain");
+    // a part replaced by bytes the rebase has not looked at
+    let mut j = session_shadow();
+    j.shadow_mut().pkg.set_part("xl/calcChain.xml", b"<calcChain/>".to_vec()).unwrap();
+    assert!(!rebasable(&j), "a replaced calcChain");
+    // a census with a block or a `bx` formula was not copied from a plain open
+    let mut j = session_shadow();
+    j.shadow_mut().census.bx_any = true;
+    assert!(!rebasable(&j), "bx");
+    j.shadow_mut().census.bx_any = false;
+    j.shadow_mut().census.block = Some(crate::census::EditBlock::MissingReference { part: "x".into() });
+    assert!(!rebasable(&j), "block");
+    // a poisoned workbook is refused like `to_bytes` refuses it
+    let mut j = session_shadow();
+    j.shadow_mut().poisoned = Some("test".into());
+    assert!(j.shadow().to_bytes_rebasable().is_err());
+}
+
+// ---- Strict package: the core declines, the save reopens, which refuses (#532 round 2 m1) ----
+
+/// A package relationship of a Strict namespace is something a reopen refuses
+/// (`StrictNotSupported`), so the core declines the rebase (`StrictPackage`).
+/// The Workbook has no plan; the Journal's save then fails like the reopen
+/// policy's does, leaves the Base and the log alone, and is usable.
+#[test]
+fn a_strict_package_relationship_declines_the_rebase_and_the_reopen_refuses() {
+    let strict = |j: &mut Journal| {
+        let rels = String::from_utf8(j.shadow().pkg.read_part("_rels/.rels").unwrap()).unwrap();
+        let strict = rels.replace(
+            "http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument",
+            "http://purl.oclc.org/ooxml/officeDocument/relationships/officeDocument",
+        );
+        assert_ne!(rels, strict);
+        j.shadow_mut().pkg.set_part("_rels/.rels", strict).unwrap();
+    };
+    let mut j = open(&oracle(), None);
+    run_ops(&mut j, &[num("A1", 6.0)]);
+    strict(&mut j);
+    assert!(j.shadow().to_bytes_rebasable().unwrap().1.is_none(), "declined");
+    for p in [SavePolicy::Reopen, SavePolicy::Rebase] {
+        let mut j = open(&oracle(), None);
+        j.set_save_policy(p);
+        run_ops(&mut j, &[num("A1", 6.0)]);
+        let mut reference = open(&oracle(), None);
+        run_ops(&mut reference, &[num("A1", 6.0)]);
+        let expected = reference.save().unwrap();
+        let log = j.log().len();
+        strict(&mut j);
+        assert!(j.save().is_err(), "{p:?}: the reopen refuses a Strict output");
+        assert_eq!(j.log().len(), log);
+        // Err => the Base is untouched: the retry (a replay from the Base) saves what the reference saves
+        assert!(j.save().unwrap() == expected, "{p:?}: a retry gives the reference bytes");
+    }
+}
+
+// ---- every committed fixture: the rebased shadow is a fresh open of the output ----
+
+fn fixture_paths(dir: &std::path::Path, out: &mut Vec<std::path::PathBuf>) {
+    let Ok(rd) = std::fs::read_dir(dir) else { return };
+    for e in rd.flatten() {
+        let p = e.path();
+        if p.is_dir() {
+            fixture_paths(&p, out);
+        } else if p.extension().is_some_and(|x| x == "xlsx" || x == "xlsm") {
+            out.push(p);
+        }
+    }
+}
+
+/// Two sessions of a few writes on every editable xlsx of `reference/fixtures`,
+/// saved under `Rebase`: after each save the shadow equals a fresh open of the
+/// output field by field, and the saves equal the reopen policy's.
+#[test]
+fn a_rebased_shadow_equals_a_fresh_open_on_every_fixture() {
+    let mut paths = Vec::new();
+    fixture_paths(&std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../reference/fixtures/xlsx"), &mut paths);
+    paths.sort();
+    let (mut checked, before) = (0, outcomes());
+    for path in paths {
+        let bytes = std::fs::read(&path).unwrap();
+        if !crate::Workbook::from_bytes(bytes.clone()).is_ok_and(|wb| wb.edit_refusal().is_none()) {
+            continue;
+        }
+        let sessions: [Vec<OpInput>; 2] = [
+            vec![num("Z90", 6.0), c1("Z91", CellCall::String("new text".into())), c1("Z90", CellCall::Fill(red())), formula("Z92", "Z90+1")],
+            vec![num("Z90", 7.0), num("Z93", 1.0), c1("A1", CellCall::String("again".into()))],
+        ];
+        let mut outs: Vec<Vec<Vec<u8>>> = Vec::new();
+        for p in [SavePolicy::Reopen, SavePolicy::Rebase] {
+            let Ok(mut j) = Journal::open(bytes.clone()) else { break };
+            j.set_save_policy(p);
+            let mut saved = Vec::new();
+            for ops in &sessions {
+                for op in ops {
+                    let _ = j.append(Api::Native, op.clone());
+                }
+                let Ok(out) = j.save() else { break };
+                let mut fresh = Journal::open(out.clone()).unwrap();
+                check_shadow(&mut j, &mut fresh, "after a save").unwrap_or_else(|e| panic!("{}: {e}", path.display()));
+                saved.push(out);
+            }
+            outs.push(saved);
+        }
+        if outs.len() == 2 {
+            assert!(outs[0] == outs[1], "{}: Rebase writes what Reopen writes", path.display());
+            checked += 1;
+        }
+    }
+    let after = outcomes();
+    assert!(checked > 30, "fixtures checked: {checked}");
+    assert!(after.0 - before.0 > 30, "rebased saves: {}", after.0 - before.0);
+}

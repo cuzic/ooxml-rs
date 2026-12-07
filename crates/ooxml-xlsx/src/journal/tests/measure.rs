@@ -383,3 +383,78 @@ fn second_session_cost() {
         println!("rows {rows}: second-session append {us:.1} us/op");
     }
 }
+
+/// Oracle 10, C6c: the save with no reopen, with the reopen (A′) and with the
+/// rebase, against a sequential `to_bytes`, and the second session's append
+/// cost per op after each (the same ops reversed, mostly write-backs: the
+/// §7.3 fixture). ADR-0024 §7.3's target is 2x a sequential `to_bytes`.
+/// `OOXML_J1G_ROWS` is a comma-separated list (default `10000,100000`),
+/// `OOXML_J0_OPS` the ops, `OOXML_C6_RUNS` the runs (default 3).
+///
+/// `cargo test -p ooxml-xlsx --release --lib journal::tests::measure::rebase_cost -- --ignored --nocapture`
+#[test]
+#[ignore = "a measurement, not a gate"]
+fn rebase_cost() {
+    use crate::journal::SavePolicy;
+    use crate::journal::commit::SaveMutant;
+    let n = env("OOXML_J0_OPS", 2_000);
+    let runs = env("OOXML_C6_RUNS", 3);
+    let rows: Vec<u32> = std::env::var("OOXML_J1G_ROWS")
+        .unwrap_or_else(|_| "10000,100000".into())
+        .split(',')
+        .filter_map(|v| v.trim().parse().ok())
+        .collect();
+    println!("profile: {}, ops {n}, runs {runs}", profile());
+    for rows in rows {
+        let base = large_workbook(rows);
+        let ops = ops(rows, n);
+        let back: Vec<OpInput> = ops.iter().rev().cloned().collect();
+        let mut seq = Vec::new();
+        // per variant: save ms, then the second session's append µs/op and second save ms
+        let mut t: [(Vec<f64>, Vec<f64>, Vec<f64>); 3] = Default::default();
+        for _ in 0..runs {
+            let mut wb = Workbook::from_bytes(base.clone()).unwrap();
+            for op in &ops {
+                let _ = super::super::op::apply_seq(&mut wb, op);
+            }
+            seq.push(micros(|| drop(wb.to_bytes().unwrap())) / 1e3);
+            for (i, (policy, no_reopen)) in [
+                (SavePolicy::Reopen, true),
+                (SavePolicy::Reopen, false),
+                (SavePolicy::Rebase, false),
+            ]
+            .into_iter()
+            .enumerate()
+            {
+                let mut j = Journal::open(base.clone()).unwrap();
+                j.set_save_policy(policy);
+                if no_reopen {
+                    j.mutant = Some(SaveMutant::NoReopen);
+                }
+                for op in &ops {
+                    let _ = j.append(Api::Native, op.clone());
+                }
+                t[i].0.push(micros(|| drop(j.save().unwrap())) / 1e3);
+                t[i].1.push(micros(|| {
+                    for op in &back {
+                        let _ = j.append(Api::Native, op.clone());
+                    }
+                }) / back.len() as f64);
+                t[i].2.push(micros(|| drop(j.save().unwrap())) / 1e3);
+            }
+        }
+        let s = median(seq);
+        println!("rows {rows}: sequential to_bytes {s:.1} ms");
+        for (i, name) in ["save, no reopen (kept shadow, old spans)", "save + reopen (A')", "save + rebase (C6c)"].into_iter().enumerate() {
+            let (a, b, c) = t[i].clone();
+            let a = median(a);
+            let tail = if b.is_empty() {
+                String::new()
+            } else {
+                let c = median(c);
+                format!("; second session {:.1} us/op, second save {c:.1} ms ({:.2}x)", median(b), c / s)
+            };
+            println!("  {name}: {a:.1} ms ({:.2}x){tail}", a / s);
+        }
+    }
+}
