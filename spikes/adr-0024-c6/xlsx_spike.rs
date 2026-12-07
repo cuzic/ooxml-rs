@@ -37,6 +37,8 @@ impl Workbook {
         self.check_poisoned()?;
         let (bytes, st) = self.pkg.to_bytes_rebase()?;
         self.removed_sheet_ids.clear();
+        // a fresh open has no active registry; the first write re-activates it from the tree
+        self.registries = Default::default();
         Ok((bytes, st))
     }
 }
