@@ -29,7 +29,10 @@
 //!
 //! A save that re-rendered a part this module cannot vouch for (anything but
 //! the sheets, the workbook part and its relationships, `[Content_Types].xml`,
-//! the package relationships, `styles` and `sharedStrings`), a census with a
+//! the package relationships, `styles`, `sharedStrings`, and the parts named by
+//! the rules below: `metadata`, chart sheets, hyperlink, comment and table
+//! relationships and the comment and table parts they name, each only when the
+//! part has the content type its relationship promises), a census with a
 //! block or a `bx` formula, or a package the core declines, is not rebased: the
 //! Journal reopens the output instead (decision 3).
 
