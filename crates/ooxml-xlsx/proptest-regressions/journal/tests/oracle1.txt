@@ -41,3 +41,4 @@ cc 3b44202a43387d35ffd84d9b042140c021d8fa11d3955d71f58c9a20073a61f0 # C6c: same,
 cc 6c446c8a5ba300ab173c4a98d5a0573b6095e9c1186416d702e12cb2bd190b98 # shrinks to case = Case { fx: Group, ops: [TwoHalf(Hot(0), 0), Style(Earlier(0), Index(0))], fault: None }
 cc 007000f1ffa530fe1d8a655b13f2294b2519c4ae188f5e282e7f6d4053e176bc # shrinks to case = Case { fx: Position, ops: [Structural(SGen { sheet2: false, row: true, insert: false, at: 0, count: 1 }), Style(Hot(2), Index(0))], fault: None }
 cc a4c5e3e966a06950eb981650eeb71eece1670b12d41016b5297ef67e287d4cdc # shrinks to case = Case { fx: Group, ops: [Content(Hot(6), Lit(DateTime)), Style(Earlier(0), Index(0))], fault: None }
+cc a085a8e03f8269fb007998b6954350fcbe779712aae0f65b9c3e21aa7f4f9de9 # shrinks to case = Case { fx: Oracle("A1:A2"), ops: [Style(Sheet2(0, 0), Font(false)), Barrier(Link { r: 8, kind: 0, text: 1 })], fault: None }

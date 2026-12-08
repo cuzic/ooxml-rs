@@ -2179,4 +2179,20 @@ mod dimension_after_sheet_ops {
             fault: None,
         });
     }
+
+    /// Issue #536: a hyperlink with text at a cell outside `dimension`.
+    #[test]
+    fn dimension_after_hyperlink_barrier_536() {
+        run(Case {
+            fx: Fx::Oracle("A1:A2"),
+            ops: vec![GenOp::Barrier(BGen::Link { r: 8, kind: 0, text: 1 })],
+            fault: None,
+        });
+    }
+
+    #[test]
+    fn dimension_after_hyperlink_barrier_536_reopen() {
+        let _g = super::super::rebase::policy(crate::journal::SavePolicy::Reopen);
+        dimension_after_hyperlink_barrier_536();
+    }
 }
