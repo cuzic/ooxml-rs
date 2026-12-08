@@ -1163,3 +1163,153 @@ fn mutant_rebase_keeps_the_old_package_is_killed_by_a_hyperlink_save() {
     assert!(r.is_err(), "the stale package is seen: {r:?}");
     rebased_diff(&oracle(), &ops, None).unwrap();
 }
+
+// ---- ADR-0024 C6h: the comment parts (notes, the VML drawing, threads, persons) ----
+
+fn add_note(a1: &str, text: &str) -> OpInput {
+    cell_call(a1, BarrierCall::AddNote(Note::new(text).author("Ana")))
+}
+
+fn set_note(a1: &str, text: &str) -> OpInput {
+    cell_call(a1, BarrierCall::SetNoteText(text.to_owned()))
+}
+
+fn remove_note(a1: &str) -> OpInput {
+    cell_call(a1, BarrierCall::RemoveNote)
+}
+
+/// A Base whose first sheet has two notes (a comments part, a VML drawing, the
+/// sheet's relationships and `legacyDrawing`).
+fn note_base() -> Vec<u8> {
+    let mut j = open(&oracle(), None);
+    run_ops(&mut j, &[add_note("B2", "one"), add_note("C4", "two")]);
+    j.save().unwrap()
+}
+
+/// Saves over `base` under `p`: a note added (saved twice); a second note and,
+/// when `structural`, rows inserted above both (the anchors move); a session
+/// cut back to the commit mark after a save; a note's text replaced; a note
+/// removed; a new note after the removal (the Ids and part names are the
+/// freed ones); a note and a link in one save; every note removed. `first` is
+/// the cell of the first note, `extra` ops of the base's own notes. Each
+/// save's shadow is a fresh open of its output. The outputs.
+fn note_sessions(base: &[u8], p: SavePolicy, structural: bool, first: &str, existing: &[&str]) -> Result<Vec<Vec<u8>>, String> {
+    let mut j = open(base, None);
+    j.set_save_policy(p);
+    let mut outs = Vec::new();
+    fn step(j: &mut Journal, outs: &mut Vec<Vec<u8>>, ops: &[OpInput], when: &str) -> Result<(), String> {
+        run_ops(j, ops);
+        let out = j.save().map_err(|e| format!("{when}: {e:?}"))?;
+        check_out(j, &out, when)?;
+        outs.push(out);
+        Ok(())
+    }
+    step(&mut j, &mut outs, &[add_note(first, "a"), num("A1", 6.0)], "a note added")?;
+    step(&mut j, &mut outs, &[num("A2", 7.0)], "second save")?;
+    let (second, gap) = if structural { (vec![insert_rows(1, 2)], 2) } else { (vec![], 0) };
+    let mut ops = vec![add_note("D1", "b")];
+    ops.extend(second);
+    step(&mut j, &mut outs, &ops, "a second note and a structural op")?;
+    let shifted = |a1: &str| -> String {
+        // a cell that was there before the structural op (rows from the second down move)
+        let (col, row) = a1.split_at(1);
+        let row: u32 = row.parse().unwrap();
+        format!("{col}{}", if row >= 2 { row + gap } else { row })
+    };
+    let d = shifted("D1");
+    let mark = j.commit_mark();
+    run_ops(&mut j, &[add_note("E1", "c"), set_note(&d, "changed")]);
+    j.truncate(mark).map_err(|e| format!("{e:?}"))?;
+    let out = j.save().map_err(|e| format!("{e:?}"))?;
+    if out != outs[2] {
+        return Err("the empty-log save is not the Base".into());
+    }
+    check_out(&mut j, &out, "after the truncate")?;
+    outs.push(out);
+    step(&mut j, &mut outs, &[set_note(&d, "replaced")], "a note's text replaced")?;
+    step(&mut j, &mut outs, &[remove_note(&d)], "a note removed")?;
+    step(&mut j, &mut outs, &[add_note("E1", "again")], "a note after the removal")?;
+    step(&mut j, &mut outs, &[add_note("F1", "d"), link("G1", url("https://example.com/n"), None)], "a note and a link")?;
+    let mut gone: Vec<OpInput> = vec![remove_note(&shifted(first)), remove_note("E1"), remove_note("F1")];
+    gone.extend(existing.iter().map(|a| remove_note(&shifted(a))));
+    step(&mut j, &mut outs, &gone, "every note removed")?;
+    Ok(outs)
+}
+
+/// Fixed cases: every save that only touches notes (and links) is rebased, the
+/// outputs are `Reopen`'s byte for byte (so the Ids and part names a later
+/// note gets are a reopen's), the shadow equals a fresh open throughout. On a
+/// Base without notes (rows inserted too), on one whose sheet has two notes
+/// already, and on one holding a threaded comment.
+#[test]
+fn note_parts_across_saves_are_rebased() {
+    let plain = oracle();
+    for (name, base, structural, first, existing) in [
+        ("plain", plain, true, "B2", &[][..]),
+        ("with notes", note_base(), true, "A5", &["B2", "C4"][..]),
+        ("with a thread", super::barrier2::thread_base(), false, "B4", &[][..]),
+    ] {
+        let reopen = note_sessions(&base, SavePolicy::Reopen, structural, first, existing);
+        let before = outcomes();
+        let comments = crate::journal::rebase::unvouched_count("comments");
+        let vml = crate::journal::rebase::unvouched_count("vml");
+        let rebase = note_sessions(&base, SavePolicy::Rebase, structural, first, existing);
+        match (&reopen, &rebase) {
+            (Ok(a), Ok(b)) => assert!(a == b, "{name}: Rebase writes what Reopen writes"),
+            (a, b) => panic!("{name}: Reopen {:?}, Rebase {:?}", a.as_ref().err(), b.as_ref().err()),
+        }
+        let after = outcomes();
+        assert_eq!((after.0 - before.0, after.1 - before.1), (8, 0), "{name}: every save with a log is rebased");
+        assert_eq!(crate::journal::rebase::unvouched_count("comments") - comments, 0, "{name}");
+        assert_eq!(crate::journal::rebase::unvouched_count("vml") - vml, 0, "{name}");
+    }
+}
+
+/// The rule itself: the comment parts are vouched for, a drawing or a table
+/// edited alone is not (and a save that only edits an existing note re-renders
+/// the comments part, which is).
+#[test]
+fn comment_parts_are_vouched_and_other_object_parts_are_not() {
+    // a note edited: the comments part alone is re-rendered, and vouched for
+    let mut j = open(&note_base(), None);
+    run_ops(&mut j, &[set_note("B2", "edited")]);
+    let parts = j.shadow().rerendered_parts();
+    assert!(parts.iter().any(|p| p.contains("comments")), "the comments part is re-rendered: {parts:?}");
+    assert!(j.shadow().to_bytes_rebasable_against(Some(&j.base.clone())).unwrap().1.is_some(), "a note edit is rebased");
+    // a table's style, a drawing's image: not vouched for
+    let mut j = open(&table_base(), None);
+    run_ops(&mut j, &[cell_call("A1", BarrierCall::SetTableStyle("Table1".into(), None, [true, false, true, false]))]);
+    assert!(j.shadow().rerendered_parts().iter().any(|p| p.starts_with("xl/tables/")), "the table part is re-rendered");
+    assert!(j.shadow().to_bytes_rebasable_against(Some(&j.base.clone())).unwrap().1.is_none(), "a table edit is not vouched for");
+}
+
+/// Mutant: the comment GUIDs, the VML block high-water mark and the object
+/// shape ids of the session survive the rebase; killed by the white-box
+/// comparison with a fresh open after a save that added a note.
+#[test]
+fn mutant_rebase_keeps_the_comment_state_is_killed() {
+    let ops = [add_note("B2", "n")];
+    let r = rebased_diff(&oracle(), &ops, Some(SaveMutant::RebaseKeepsCommentState));
+    assert!(r.is_err(), "the stale comment bookkeeping is seen: {r:?}");
+    rebased_diff(&oracle(), &ops, None).unwrap();
+}
+
+/// Mutant: every part under `xl/drawings/` and `xl/tables/` is vouched for by
+/// name; killed by the rule test (a table edited alone is declined).
+#[test]
+fn mutant_rebase_vouches_every_object_part_is_killed() {
+    crate::journal::rebase::VOUCH_EVERY_VML_DRAWING.with(|c| c.set(true));
+    let r = std::panic::catch_unwind(comment_parts_are_vouched_and_other_object_parts_are_not);
+    crate::journal::rebase::VOUCH_EVERY_VML_DRAWING.with(|c| c.set(false));
+    assert!(r.is_err(), "the mutant is seen");
+}
+
+/// Mutant: the comment parts are not vouched for (every note save reopens);
+/// killed by the fixed cases that expect them rebased.
+#[test]
+fn mutant_rebase_without_the_comment_parts_is_killed() {
+    crate::journal::rebase::NO_COMMENT_PARTS.with(|c| c.set(true));
+    let r = std::panic::catch_unwind(note_parts_across_saves_are_rebased);
+    crate::journal::rebase::NO_COMMENT_PARTS.with(|c| c.set(false));
+    assert!(r.is_err(), "the mutant is seen");
+}

@@ -1116,7 +1116,7 @@ moved revision 7's §4.2 `start`, §4.4, §7, §7.1, §7.2 and the Commit-time p
   reviewer's probe, 300 cases of oracle 12, release): `xl/metadata.xml` from dynamic-array formulas (a content
   op, not a barrier) about 35%; the chart-sheet bundle about 25%; sheet rels for hyperlinks only about 19%;
   images about 8%; comments and vml about 6%; tables about 5%. (g) *Follow-ups.*
-  1. Widen the allowed part set (`metadata.xml` is covered since C6e, below; the sheet rels (hyperlinks) are covered since C6g, below), then the chart-sheet
+  1. Widen the allowed part set (`metadata.xml` is covered since C6e, below; the sheet rels (hyperlinks) are covered since C6g, and the comment parts since C6h, below), then the chart-sheet
   bundle, images, comments and tables (each needs its derived state in `rebase.rs` and a `state_diff`
   field), if the fallback rate matters in use; today it costs the reopen's 6x on those saves only. 2. Python binding tests (U8 transactions) run in CI's `python` job.
   3. A save-side bug, not C6: oracle 12's default generator at 2,000 cases failed once with `dimension:
@@ -3806,3 +3806,42 @@ Numbers follow the bibliography compiled for this ADR (Evidence, above).
   rows, sequential `to_bytes` 67 ms: save + rebase 6.20x before (it fell back; save + reopen 6.05x) -> **2.36x**,
   second session 86 -> 33 us/op, second save 2.09x -> 2.04x. 100,000 rows, 679-684 ms: 6.11x -> **2.11x**
   (save + reopen 6.19x / 6.16x), second session 452 -> 171 us/op, second save 1.92x -> 1.94x.
+- **C6h: the rebase covers the comment parts (2026-12-08).** (a) *Tally* (oracles 12 / 12 structural / 13 / 13
+  structural, 2,000 cases, release, `PROPTEST_RNG_SEED=7`; each fallback once, under the set of families of the parts
+  it left unvouched; the test-only `REBASE_SETS` line). Before C6h, 249 / 50 / 229 / 78: comments/VML 99 / 20 / 117 / 38
+  (alone or with the sheet rels: 89 + 0 / 20 / 112 / 38; the rest with tables or images), tables 91 / 15 / 61 / 17,
+  images and drawings 71 / 15 / 56 / 23; worksheet charts and other parts 0. The comments family is the largest in all
+  four and needs no `ooxml-core` change and no decision beyond C6g's rule. (b) *Derived state that reads the parts.*
+  None is cached from them. The comment bookkeeping (`comment_guids` and its scanned flag, `vml_block_high`) and
+  `ObjectState` (`known_shapes`, `scanned_note_shapes`, `shape_high_water`, the media index) are reset by every
+  rebase, as at open, and read the trees on the first use; the part-name allocators (`xl/comments{}.xml`,
+  `xl/drawings/vmlDrawing{}.vml`, the threaded-comment and person parts) and the relationship-id allocator are the
+  package's `removed_names` / `removed_rel_ids`, cleared by the core rebase; the census, registries, graph, indexes and
+  contexts read neither the comment parts nor `legacyDrawing`; `SheetContext` reads only table, pivot and query-table
+  relationships. **No state is added.** (c) *Rule.* `unvouched_parts` allows, besides what it did, the parts that the
+  output's worksheets name by a `comments`, `vmlDrawing` or `threadedComment` relationship, and the workbook's
+  `person` part (`comment_parts`); and a worksheet's relationships part now also when only relationships of those
+  three types (besides `hyperlink`) were gained, lost or changed, every other relationship being the Base's
+  (`is_family_rel`). A drawing or a table is not vouched (an edit of one re-renders its part alone, and falls back);
+  neither are the relationships of a VML drawing (a header or footer image adds a media part and keeps reopening).
+  (d) *Tests* (`journal/tests/rebase.rs`). `note_parts_across_saves_are_rebased`: a note added and saved twice; a
+  second note with rows inserted above (the anchors move); a session cut back to the commit mark after a save; a note's
+  text replaced; a note removed; a note added after the removal (the part names and relationship Ids are the freed
+  ones); a note and a link in one save; every note removed; on a Base without notes, one with two notes and one with a
+  threaded comment. The outputs are `Reopen`'s byte for byte, all eight saves with a log are rebased, and the white-box
+  comparison with a fresh open (no new exception, no new compared field) and oracle 13's `compare` pass after each
+  save. `comment_parts_are_vouched_and_other_object_parts_are_not` (a note edit re-renders the comments part alone and is
+  rebased; a table edit is not). Mutants, each killed by a named test: the comment GUIDs, VML block high-water and
+  object shape ids kept (`mutant_rebase_keeps_the_comment_state_is_killed`), every `xl/drawings/` and `xl/tables/`
+  part vouched by name (`mutant_rebase_vouches_every_object_part_is_killed`), the comment parts not vouched
+  (`mutant_rebase_without_the_comment_parts_is_killed`); C6g's `mutant_rebase_vouches_any_sheet_rels_is_killed` still
+  pins "any relationship change vouched". (e) *Fallbacks* (same cases and seed; saves that fell back; rebased plus
+  fell back is unchanged per run): oracle 12 249 -> 160; 12 structural 50 -> 30; oracle 13 229 -> 117; 13 structural
+  78 -> 40. The comments family's share is 0 where it stood alone or with the sheet rels (89 / 20 / 112 / 38 saves);
+  a save that also adds a table or an image still falls back for that part (6 + 2 + 2 / 0 / 5 / 0 saves, now counted
+  under tables or images). What remains: tables with their sheet rels 89 / 15 / 61 / 17, images and drawings with
+  their sheet rels 71 / 15 / 56 / 23. (f) *Cost* (release, `measure::rebase_cost_notes`, the §7.3 fixture, 2,000
+  ops plus 20 notes, median of 3; `OOXML_NO_COMMENT_PARTS=1` is the "before"). 10,000 rows, sequential `to_bytes`
+  67 ms: save + rebase 6.29x before (it fell back; save + reopen 6.14-6.33x) -> **2.29x**, second session 86 -> 33
+  us/op, second save 2.06x -> 2.01x. 100,000 rows, 655-659 ms: 6.16x -> **2.04x** (save + reopen 6.13-6.15x), second
+  session 445 -> 160 us/op, second save 2.01x -> 2.00x.

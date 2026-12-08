@@ -145,3 +145,17 @@ thread_local! {
     /// measurement.
     pub(crate) static NO_HYPERLINK_RELS: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
 }
+
+#[cfg(test)]
+thread_local! {
+    /// Test switch: the comment parts are not vouched for (a save that
+    /// re-renders one reopens, as before C6h). The "before" of the measurement.
+    pub(crate) static NO_COMMENT_PARTS: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+#[cfg(test)]
+thread_local! {
+    /// Test mutant: every part under `xl/drawings/` and `xl/tables/` is vouched
+    /// for by name, not only the comment parts (C6h).
+    pub(crate) static VOUCH_EVERY_VML_DRAWING: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
