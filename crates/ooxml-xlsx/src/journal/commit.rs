@@ -87,6 +87,8 @@ pub(crate) enum SaveMutant {
     DimensionByTracked,
     /// The stale mark is set after step 2 instead of before it.
     StaleAfterStep2,
+    /// An empty-log save keeps the shadow a fast truncate restored (PR #535 M2).
+    EmptyLogKeepsRestoredShadow,
     /// The shadow is kept, not reopened from the output.
     NoReopen,
     /// The reopened shadow keeps the old session's deleted sheet ids (oracle 13).
@@ -196,7 +198,11 @@ impl Journal {
         sst: Option<Option<BaseSstCounts>>,
     ) -> Option<(BaseStyleCounts, Option<BaseSstCounts>)> {
         let plan = plan?;
-        let sst = sst?;
+        let Some(sst) = sst else {
+            #[cfg(test)]
+            super::rebase::note_reason(super::rebase::Reason::SstCounts);
+            return None;
+        };
         #[cfg(test)]
         let hooks = RebaseHooks {
             skip_first_rerendered: self.is_mutant(SaveMutant::RebaseSkipsPart),
@@ -211,9 +217,17 @@ impl Journal {
         };
         #[cfg(not(test))]
         let hooks = RebaseHooks::default();
-        self.shadow.rebase_after_save(plan, &hooks).ok()?;
+        if self.shadow.rebase_after_save(plan, &hooks).is_err() {
+            #[cfg(test)]
+            super::rebase::note_reason(super::rebase::Reason::RebaseErr);
+            return None;
+        }
         Journal::configure_shadow(&mut self.shadow);
-        let counts = self.shadow.base_style_counts().ok()?;
+        let Ok(counts) = self.shadow.base_style_counts() else {
+            #[cfg(test)]
+            super::rebase::note_reason(super::rebase::Reason::StyleCounts);
+            return None;
+        };
         #[cfg(test)]
         let sst = if self.is_mutant(SaveMutant::RebaseStaleSstCount) {
             sst.map(|mut c| {
@@ -493,11 +507,20 @@ impl Journal {
         }
         self.settle()?;
         self.generation += 1;
-        // a guard for the shadow-keeping rebase (#516); while the shadow is
-        // reopened after a save (A') this has no effect
+        // a guard for the kept shadow (the default `Rebase`, C6): the parked
+        // strings of the last session must not leak into this save
         self.shadow.parked_strings = None;
         // 1. empty log since the commit mark: the Base bytes (GetPut)
         if self.log.is_empty() {
+            // the shadow is the Base's: after a fast truncate it is not, so
+            // it is replayed (an empty log is a fresh open of the Base)
+            #[cfg(test)]
+            let keep = self.is_mutant(SaveMutant::EmptyLogKeepsRestoredShadow);
+            #[cfg(not(test))]
+            let keep = false;
+            if self.shadow_restored && !keep {
+                self.rebuild()?;
+            }
             return Ok(self.base.to_vec());
         }
         let mark = Mark {
@@ -516,6 +539,8 @@ impl Journal {
         match r {
             Ok(bytes) => {
                 self.stale = None;
+                // the shadow is the output's (a reopen or a rebase)
+                self.shadow_restored = false;
                 Ok(bytes)
             }
             Err(source) => {

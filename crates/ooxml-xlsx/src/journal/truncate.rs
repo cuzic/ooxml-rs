@@ -181,6 +181,7 @@ impl Journal {
             match r {
                 Ok(()) => {
                     done = true;
+                    self.shadow_restored = true;
                     #[cfg(test)]
                     {
                         self.fast_stats.fast += 1;
