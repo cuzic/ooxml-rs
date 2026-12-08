@@ -3943,7 +3943,7 @@ Numbers follow the bibliography compiled for this ADR (Evidence, above).
   pictures (the VML drawing's relationships and its media), a background picture's media, and the census cases
   (`block`, `bx`). (g) *PR #548 round 2.* m1: the display-name table arm drew a table in 9 of 256 cases and the
   M1 mutant survived the default counts; a new `DispTable` generator arm (add with a display name that differs
-  from the name, style or remove by the display name; weight 5 of 141 in `keyed_op_s`) puts one in 40 of 256 cases
+  from the name, style or remove by the display name; weight 5 of 137 in `keyed_op_s`) puts one in 40 of 256 cases
   and `table_display_name_mutant_is_killed_by_generated_cases` kills `CACHE_TABLE_NAME_NOT_DISPLAY_NAME` in 20 of
   them (asserts at least 25 drawn and 10 killed). n1: the header-rename test's doc no longer says that structured
   references follow the rename. (h) *Cost* (release, `measure::rebase_cost_images`, the §7.3 fixture, 2,000 ops plus 20
