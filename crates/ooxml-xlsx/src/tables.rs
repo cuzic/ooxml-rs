@@ -679,11 +679,16 @@ thread_local! {
     pub(crate) static CACHE_TABLE_NAME_NOT_DISPLAY_NAME: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
 }
 
+#[cfg(test)]
 fn cached_table_name(name: &str, display_name: &str) -> String {
-    #[cfg(test)]
     if CACHE_TABLE_NAME_NOT_DISPLAY_NAME.with(std::cell::Cell::get) {
         return name.to_owned();
     }
+    display_name.to_owned()
+}
+
+#[cfg(not(test))]
+fn cached_table_name(_name: &str, display_name: &str) -> String {
     display_name.to_owned()
 }
 
