@@ -540,6 +540,8 @@ fn rebase_cost_chartsheet() {
     let runs = env("OOXML_C6_RUNS", 3);
     let off = std::env::var_os("OOXML_NO_CHARTSHEET_BUNDLE").is_some();
     super::super::rebase::NO_CHARTSHEET_BUNDLE.with(|c| c.set(off));
+    // `OOXML_CS_DROP_REGISTRIES=1`: `add_chart_sheet` drops the registries, as before the follow-up
+    crate::sheet_ops::CHART_SHEET_DROPS_REGISTRIES.with(|c| c.set(std::env::var_os("OOXML_CS_DROP_REGISTRIES").is_some()));
     let rows: Vec<u32> = std::env::var("OOXML_J1G_ROWS")
         .unwrap_or_else(|_| "10000,100000".into())
         .split(',')
@@ -594,6 +596,7 @@ fn rebase_cost_chartsheet() {
         }
     }
     super::super::rebase::NO_CHARTSHEET_BUNDLE.with(|c| c.set(false));
+    crate::sheet_ops::CHART_SHEET_DROPS_REGISTRIES.with(|c| c.set(false));
 }
 
 /// ADR-0024 C6g: save + rebase of a workbook whose session adds external
