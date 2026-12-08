@@ -1116,7 +1116,7 @@ moved revision 7's §4.2 `start`, §4.4, §7, §7.1, §7.2 and the Commit-time p
   reviewer's probe, 300 cases of oracle 12, release): `xl/metadata.xml` from dynamic-array formulas (a content
   op, not a barrier) about 35%; the chart-sheet bundle about 25%; sheet rels for hyperlinks only about 19%;
   images about 8%; comments and vml about 6%; tables about 5%. (g) *Follow-ups.*
-  1. Widen the allowed part set (`metadata.xml` is covered since C6e, below; the sheet rels (hyperlinks) are covered since C6g, and the comment parts since C6h and the table parts since C6i, below), then the chart-sheet
+  1. Widen the allowed part set (`metadata.xml` is covered since C6e, below; the sheet rels (hyperlinks) are covered since C6g, and the comment parts since C6h, the table parts since C6i and the worksheets' drawings and media since C6j, below), then the chart-sheet
   bundle, images, comments and tables (each needs its derived state in `rebase.rs` and a `state_diff`
   field), if the fallback rate matters in use; today it costs the reopen's 6x on those saves only. 2. Python binding tests (U8 transactions) run in CI's `python` job.
   3. A save-side bug, not C6: oracle 12's default generator at 2,000 cases failed once with `dimension:
@@ -3890,3 +3890,64 @@ Numbers follow the bibliography compiled for this ADR (Evidence, above).
   before (it fell back; save + reopen 6.01-6.46x) -> **2.36x**, second session 84 -> 33 us/op, second save 1.99x ->
   2.02x. 100,000 rows, 673-677 ms: 6.03x -> **2.10x** (save + reopen 6.06x / 6.10x), second session 457 -> 172
   us/op, second save 1.94x -> 1.93x.
+- **C6j: the rebase covers the worksheets' drawings, their relationships and media (2026-12-08).** (a) *Tally*
+  (oracles 12 / 12 structural / 13 / 13 structural, 2,000 cases, release, `PROPTEST_RNG_SEED=7`). Before C6j, with
+  the C6i generators: 71 / 15 / 56 / 23, every one "images/drawings + sheet rels" (the sheet's `drawing`
+  relationship, the drawing, its rels and `xl/media/*`); worksheet charts (`xl/charts/*` reached from a worksheet
+  drawing) 0, as in C6h. They are therefore not covered: a worksheet's chart part that a save re-renders (a sheet
+  rename or a structural op rewrites its formulas) still reopens (`a_worksheets_chart_is_not_in_the_bundle`, and the
+  fallback test now uses it). (b) *Derived state that reads these parts*, every reader: `ObjectState`
+  (`images/mod.rs`): the media (dedupe) index, built by `media_index` from every drawing of every worksheet and keyed
+  by the SHA-256 of the bytes (`insert_image`, `set_background_image` read it; `replace_image_part` clears it); the
+  shape-id marks (`shape_high_water`, `known_shapes`, `scanned_shapes`, `scanned_note_shapes`: the next `cNvPr/@id` of a
+  drawing is the high-water mark plus one, so the id of a removed picture is not reused within a session but is after
+  a reopen); the part-name allocators for `xl/drawings/drawing{}.xml` and `xl/media/image{}.<ext>` and the
+  relationship-id allocators of the sheet's and the drawing's rels (the package's `removed_names` / `removed_rel_ids`,
+  cleared by the core rebase); anchors (a structural op rewrites a drawing's `from`/`to` markers, `drawing_anchors`,
+  and blocks the ones it cannot move; nothing caches an anchor); `Worksheet::images` and `charts` read the trees at
+  the call; the census, registries, graph, indexes and `SheetContext` read none of it (the context reads table, pivot
+  and query-table relationships only). **No state is added and none newly rebuilt**: `ObjectState` is reset by every
+  rebase (since C6c) and filled from the output on first use, which is what a fresh open does, so the allocators and
+  the dedupe table after a rebase are a reopen's; this is checked, not assumed (c). (c) *White box.* `workbook_diff`
+  already compared `objects` (the bookkeeping struct, empty on both sides after a save); it now also reads, from each
+  side's package, what the next image writer would decide (`images::allocator_probe`): the media index built from the
+  drawings (sorted), each worksheet's drawing and its next shape id, the next numbered part names for drawings,
+  media (`png`, `jpeg`) and charts, and the next relationship id of each drawing's rels; they must be equal. (d) *Rule.*
+  `unvouched_parts` allows, besides what it did, the parts that the output's worksheets name: the drawing a
+  worksheet's `drawing` relationship names when it has the drawing content type, that drawing's relationships part,
+  and the media its `image` relationships name when they have an `image/*` content type (`drawing_parts`); and a
+  worksheet's relationships part also when only `drawing` relationships (besides the earlier family) were gained,
+  lost or changed (`is_family_rel`). Not vouched: a drawing or a media part no such relationship names, a `drawing`
+  relationship naming another kind of part, a media part only a VML drawing (a header or footer picture) or the sheet's
+  background `image` relationship names, a chart. (e) *Tests* (`journal/tests/rebase.rs`). `image_ops_across_saves_are_rebased`:
+  an image added and saved twice; the same bytes on the second sheet after the save (dedupe: the media part is shared);
+  different bytes on the first sheet; rows inserted above two-cell anchors (the drawing's `row` markers move; checked);
+  a session cut back to the commit mark after a save; a picture removed; a picture added after the removal (the freed
+  shape id); every picture removed (the media and the rels go); on a plain Base with one-cell anchors, with two-cell
+  anchors, and on `table_base` (a picture, a table and a note already). `an_image_beside_a_chart_is_rebased` (an
+  image on a sheet whose drawing holds a chart: the drawing and its rels are re-rendered, the chart part is not),
+  `the_object_state_after_a_rebase_is_a_reopens` (the shape id of a picture removed in an earlier save is reused, as a
+  reopen does), `drawing_parts_are_vouched_by_relationship_and_content_type`. Outputs are `Reopen`'s byte for byte,
+  every save with a log is rebased, the white box and oracle 13's `compare` pass after each. Rule tests that used
+  an image as the not-vouched example now use a worksheet's chart. Mutants, each killed by a named test: the media
+  index and shape marks kept (`mutant_rebase_keeps_the_object_state_is_killed`: the white box, and the third
+  picture's id in the output), every `xl/drawings/` part vouched by name (`mutant_rebase_vouches_every_object_part_is_killed`,
+  an unnamed drawing), every `xl/media/` part vouched by name (`mutant_rebase_vouches_every_media_part_is_killed`),
+  the drawing parts not vouched (`mutant_rebase_without_the_drawing_parts_is_killed_by_the_fixed_cases`),
+  and C6i's content-type mutant (`mutant_rebase_ignores_content_types_is_killed`) still sees the `drawing` relationship
+  that names a chart. (f) *Fallbacks* (2,000 cases, release, seed 7, the generators of this PR: the display-name arm
+  of PR #548 m1 changed the case streams; with `OOXML_NO_DRAWING_PARTS=1`, the drawing parts unvouched, the same
+  cases fall back 63 / 16 / 71 / 17): oracle 12 **0**, 12 structural **0**, oracle 13 **0**, 13 structural **0**
+  (rebased 4,170 / 4,058 / 5,933 / 5,980). With the C6i generators it was 71 / 15 / 56 / 23. No residue: every
+  save of these generators is rebased. What still reopens: a worksheet chart a save re-renders, header or footer
+  pictures (the VML drawing's relationships and its media), a background picture's media, and the census cases
+  (`block`, `bx`). (g) *PR #548 round 2.* m1: the display-name table arm drew a table in 9 of 256 cases and the
+  M1 mutant survived the default counts; a new `DispTable` generator arm (add with a display name that differs
+  from the name, style or remove by the display name; weight 5 of 141 in `keyed_op_s`) puts one in 40 of 256 cases
+  and `table_display_name_mutant_is_killed_by_generated_cases` kills `CACHE_TABLE_NAME_NOT_DISPLAY_NAME` in 20 of
+  them (asserts at least 25 drawn and 10 killed). n1: the header-rename test's doc no longer says that structured
+  references follow the rename. (h) *Cost* (release, `measure::rebase_cost_images`, the §7.3 fixture, 2,000 ops plus 20
+  images (10 of each of two byte strings), median of 3; `OOXML_NO_DRAWING_PARTS=1` is the "before"). 10,000 rows,
+  sequential `to_bytes` 68 ms: save + rebase 5.97x before (it fell back; save + reopen 5.95-6.33x) -> **2.35x**, second
+  session 83 -> 35 us/op, second save 1.99x -> 2.04x. 100,000 rows, 655-661 ms: 6.12x -> **2.04x** (save + reopen
+  6.08-6.15x), second session 460 -> 176 us/op, second save 2.02x -> 1.99x.
