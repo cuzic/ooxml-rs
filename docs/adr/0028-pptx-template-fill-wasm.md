@@ -1,7 +1,7 @@
 # ADR-0028 — PowerPoint templates filled from JSON, in the browser
 
-- Status: **Proposed** (revision 4, 2026-12-08)
-- Review: [round 1](0028-opus-review-round1.md) found six Major issues, fixed in revision 2; [round 2](0028-opus-review-round2.md) found one Major, fixed in revision 3; [round 3](0028-opus-review-round3.md) found one Major (empty text items), fixed in revision 4.
+- Status: **Proposed** (revision 5, 2026-12-08)
+- Review: [round 1](0028-opus-review-round1.md) found six Major issues, fixed in revision 2; [round 2](0028-opus-review-round2.md) found one Major, fixed in revision 3; [round 3](0028-opus-review-round3.md) found one Major (empty text items), fixed in revision 4; [round 4](0028-opus-review-round4.md) found one Major (`minLength` in the schema), fixed in revision 5.
 - Date: 2026-12-08
 - Depends on [ADR-0005](0005-pptx-phase0.md) (text edits), [ADR-0008](0008-pptx-phase1-deck-reading.md) §4
   (cross-run replace), [ADR-0012](0012-pptx-phase2-slides-and-shapes.md) (duplicate, delete, move),
@@ -226,9 +226,10 @@ are not (they render in the enclosing scope, as in docxtemplater).
    tag's name. With strict data, steps 1–6 make our lookup and docxtemplater's agree on every
    accepted template. (Review r2 M1.)
 7. **Empty text items.** docxtemplater's default parser returns an empty-string item itself for
-   every name looked up inside it, so outer names would print as empty. `TextList` items therefore
-   have `"minLength": 1` in the schema, and validation refuses `""` there; an empty bullet is not
-   expressible in v1. (Review r3 M1; a T2 test and a §8 fixture.)
+   every name looked up inside it, so outer names would print as empty. Validation therefore
+   refuses `""` as a `TextList` item (`EmptyListItem`), and the item's schema `description` and
+   `buildPrompt` say items are non-empty; an empty bullet is not expressible in v1. (Review r3 M1,
+   r4 M1; a T2 test and a §8 fixture.)
 8. **Names docxtemplater reads from the value itself** — `length` and names made only of digits
    (`hasOwn` on a string or array) — are analysis errors, as is a `}}` that closes no tag
    (docxtemplater rejects it as an unopened tag). (Review r2 m1.)
@@ -257,7 +258,8 @@ These cases are acceptance tests of T2.
 A notes paragraph is a **directive** when its whole text matches
 
 ```
-directive = key sp* [ ( "(" / "（" ) type ( ")" / "）" ) ] sp* ( ":" / "：" ) value
+directive = key *sp [ ( "(" / "（" ) type ( ")" / "）" ) ] *sp ( ":" / "：" ) value
+sp        = U+0020 / U+3000             ; half- or full-width space
 key       = "layout" / "description" / path
 path      = name *( "." name )        ; "points.head" is a property of an item of points
 type      = "text" / "bool" / "list" / "objects"
@@ -308,8 +310,9 @@ A value tag is filled by the ADR-0008 §4 rules with `MixedFormat::Allow`:
   paragraphs; paragraph sections do;
 - whether a tag can take a line break is decided at analysis: rule 5 of ADR-0008 §4 copies the start
   run's `a:rPr`, refused for a link split by the break (`LinkSplitByBreak`) or a format that cannot
-  be copied (`FormatNotCopyable`). A field with any such occurrence is **single-line**: its schema
-  gets `"pattern": "^[^\\n\\r]*$"` and validation refuses a line break there, before any change.
+  be copied (`FormatNotCopyable`). A field with any such occurrence is **single-line**: validation
+  refuses a line break there (`LineBreakInSingleLine`), before any change, and its schema
+  `description` says so.
   (Review r1 M5.)
 - characters XML 1.0 cannot hold, and `\v` (which `replace_all` would turn into `a:br`), are
   refused by validation, before any change;
@@ -412,8 +415,10 @@ pub mod template {
 Render:
 
 1. `validate`: unknown layout, missing key, unknown key, wrong JSON type, a character XML cannot
-   hold, a line break in a single-line field, an empty `slides` list, a template problem of kind
-   error. **Strict**: a missing or extra
+   hold or `\v`, a line break in a single-line field, an empty string as a `TextList` item, an
+   empty `slides` list, a template problem of kind error. Each has a `DataError.code`
+   (`UnknownLayout`, `MissingKey`, `UnknownKey`, `WrongType`, `InvalidChar`,
+   `LineBreakInSingleLine`, `EmptyListItem`, `NoSlides`, `TemplateError`). **Strict**: a missing or extra
    key is an error, because the page's loop is "show the errors to the model and ask again", and a
    silent default hides a wrong answer. (docxtemplater renders a missing value as empty through
    its `nullGetter`; strictness is the one intended difference.) Nothing changes on any error.
@@ -432,21 +437,25 @@ Render:
    `p14:creationId`s may run out for very large `slides` lists (`SlideIdsExhausted`,
    `CreationIdsExhausted`), reported as such. Every paragraph render touches — tag paragraphs,
    directive paragraphs, paragraphs holding value tags, copied paragraphs — is put through the
-   same paragraph-shape check the write path uses (`para_shape` in `write.rs`: `a:fld`,
+   same paragraph-shape check the write path uses (`para_shape` in `write.rs`:
    `mc:AlternateContent`, unknown or out-of-order children) at analysis, and is an analysis error if
-   refused. (Review r2 m2, r3 m2.) (Review r1 M6: neither `Presentation` nor `Package` is `Clone`, so there is no
+   refused; `a:fld` is refused separately only where §2.1 and §3 say (copied content, tag and
+   directive paragraphs), not in paragraphs that merely hold a value tag. (Review r2 m2, r3 m2.) (Review r1 M6: neither `Presentation` nor `Package` is `Clone`, so there is no
    snapshot.) T3's acceptance includes a `#[cfg(test)]` failure point after the k-th copy, asserting
    `Err` and that the input slice is unchanged.
 
 The output's slide part names have gaps (`slide3.xml`…), and copies keep their relationship ids;
 both are legal and PowerPoint renumbers on its next save.
 
-JSON Schema shape (draft 2020-12; `anyOf` and `enum` rather than `oneOf` and `const`, which some
-structured-output modes reject). For the nested example of §2 with a title and a flag:
+JSON Schema shape (draft 2020-12). It uses only structural keywords that structured-output modes
+accept — `type`, `properties`, `required`, `additionalProperties: false`, `items`, `anyOf`, `enum`,
+`description` — and no value constraints (`minLength`, `pattern`, `minItems`, …), which Claude's
+structured outputs do not support. Value rules live in validation and in the descriptions;
+the pre-T2 check (O5) sends the generated schema as is. (Review r4 M1.) For the nested example of §2 with a title and a flag:
 
 ```json
 { "type": "object", "required": ["slides"], "additionalProperties": false,
-  "properties": { "slides": { "type": "array", "minItems": 1, "items": { "anyOf": [
+  "properties": { "slides": { "type": "array", "items": { "anyOf": [
     { "type": "object", "description": "<layout description>",
       "required": ["layout", "title", "vip", "points"], "additionalProperties": false,
       "properties": {
@@ -456,7 +465,7 @@ structured-output modes reject). For the nested example of §2 with a title and 
         "points": { "type": "array", "items": {
                       "type": "object", "required": ["head", "details"], "additionalProperties": false,
                       "properties": { "head":    { "type": "string" },
-                                      "details": { "type": "array", "items": { "type": "string", "minLength": 1 } } } } } } }
+                                      "details": { "type": "array", "items": { "type": "string", "description": "non-empty" } } } } } } }
   ] } } } }
 ```
 
