@@ -638,9 +638,11 @@ fn hyperlink_text_is_a_shared_string_when_the_table_exists_540() {
     assert!(sst.contains(r#"uniqueCount="3""#) && sst.contains("<si><t>Brand new</t></si>"), "{sst}");
     assert!(sst.contains(r#" count="2""#), "two t=\"s\" cells: {sst}");
     // no table: still inline (ADR-0014 section 4)
-    let mut plain = Workbook::new().unwrap();
+    let mut plain = Workbook::from_bytes(book(&[("S", "")], "", "")).unwrap();
+    assert!(!plain.to_bytes().unwrap().windows(16).any(|w| w == b"xl/sharedStrings"), "no table");
     plain.worksheet().unwrap().set_hyperlink("A1", &url, &with_text("Example")).unwrap();
-    assert!(sheet_xml(&plain.to_bytes().unwrap()).contains("inlineStr"));
+    let xml = sheet_xml(&plain.to_bytes().unwrap());
+    assert!(xml.contains("inlineStr"), "{xml}");
 }
 
 /// Issue #540: a refused shared write leaves every byte as it was.
