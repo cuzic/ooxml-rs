@@ -82,3 +82,10 @@ thread_local! {
     /// for by name, not only those a chart sheet reaches (C6f).
     pub(crate) static VOUCH_EVERY_DRAWING: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
 }
+
+#[cfg(test)]
+thread_local! {
+    /// Test switch: the chart-sheet bundle is not vouched for (every save that
+    /// re-renders one reopens, as before C6f). The "before" of the measurement.
+    pub(crate) static NO_CHARTSHEET_BUNDLE: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}

@@ -265,6 +265,10 @@ impl Workbook {
     /// read leaves the rest of that sheet's bundle out (so it stays unvouched).
     fn chartsheet_bundle(&self) -> Vec<String> {
         let mut out = Vec::new();
+        #[cfg(test)]
+        if crate::journal::rebase::NO_CHARTSHEET_BUNDLE.with(std::cell::Cell::get) {
+            return out;
+        }
         for s in self.sheets.iter().filter(|s| s.kind == SheetKind::Chartsheet) {
             let Some(sheet) = s.part.as_deref() else { continue };
             let Ok(rels) = self.pkg.relationships(sheet) else { continue };

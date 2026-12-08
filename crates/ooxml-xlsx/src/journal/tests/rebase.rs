@@ -942,3 +942,13 @@ fn mutant_rebase_keeps_the_removed_sheet_ids_is_killed() {
     assert!(r.is_err_and(|e| e.contains("deleted sheet ids")));
     rebased_diff(&oracle(), &ops, None).unwrap();
 }
+
+/// Mutant: the bundle is not vouched for (every chart-sheet save reopens, as
+/// before C6f); killed by the fixed cases, which expect every save rebased.
+#[test]
+fn mutant_rebase_without_the_bundle_is_killed() {
+    crate::journal::rebase::NO_CHARTSHEET_BUNDLE.with(|c| c.set(true));
+    let r = std::panic::catch_unwind(chart_sheets_across_saves_are_rebased);
+    crate::journal::rebase::NO_CHARTSHEET_BUNDLE.with(|c| c.set(false));
+    assert!(r.is_err(), "the mutant is seen");
+}
