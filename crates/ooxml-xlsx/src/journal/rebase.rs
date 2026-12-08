@@ -62,6 +62,41 @@ pub(crate) fn note_part(name: &str) {
     UNVOUCHED.with(|m| *m.borrow_mut().entry(name.to_owned()).or_default() += 1);
 }
 
+#[cfg(test)]
+thread_local! {
+    /// The "cannot vouch" saves by the set of part families they left unvouched
+    /// (C6h tally), on this thread.
+    pub(crate) static UNVOUCHED_SETS: std::cell::RefCell<std::collections::BTreeMap<String, u32>> = const { std::cell::RefCell::new(std::collections::BTreeMap::new()) };
+}
+
+/// The family of a part the rebase has no state for (C6h tally).
+#[cfg(test)]
+pub(crate) fn family_of(part: &str) -> &'static str {
+    let p = part.to_ascii_lowercase();
+    if p.starts_with("xl/charts/") {
+        "worksheet charts"
+    } else if p.contains("vmldrawing") || p.contains("comments") || p.contains("persons/") || p.starts_with("xl/threadedcomments") {
+        "comments/VML"
+    } else if p.starts_with("xl/tables/") {
+        "tables"
+    } else if p.starts_with("xl/drawings/") || p.starts_with("xl/media/") {
+        "images/drawings"
+    } else if p.contains("/_rels/sheet") {
+        "sheet rels"
+    } else {
+        "other"
+    }
+}
+
+#[cfg(test)]
+pub(crate) fn note_set(parts: &[String]) {
+    let mut fams: Vec<&str> = parts.iter().map(|p| family_of(p)).collect();
+    fams.sort_unstable();
+    fams.dedup();
+    let key = if parts.is_empty() { "(census/other, no part)".to_owned() } else { fams.join(" + ") };
+    UNVOUCHED_SETS.with(|m| *m.borrow_mut().entry(key).or_default() += 1);
+}
+
 /// How many "cannot vouch" saves re-rendered `xl/metadata.xml` (or any part
 /// whose name contains `needle`), on this thread.
 #[cfg(test)]

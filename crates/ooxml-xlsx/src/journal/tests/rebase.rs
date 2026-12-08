@@ -45,6 +45,8 @@ pub(super) fn print_tally(label: &str) {
     let chartsheets = crate::journal::rebase::unvouched_count("chartsheets/sheet");
     let parts = crate::journal::rebase::UNVOUCHED.with(|m| format!("{:?}", m.borrow()));
     eprintln!("REBASE_TALLY {label}: rebased {rebased}, fell back {fell_back} ({}), unvouched metadata parts: {metadata}", by.join(", "));
+    let sets = crate::journal::rebase::UNVOUCHED_SETS.with(|m| format!("{:?}", m.borrow()));
+    eprintln!("REBASE_SETS {label}: {sets}");
     let rels_alone = crate::journal::rebase::unvouched_count("sheet rels alone");
     eprintln!("REBASE_PARTS {label}: chartsheet saves {chartsheets}, saves a sheet rels part alone kept from the rebase {rels_alone}: {parts}");
 }

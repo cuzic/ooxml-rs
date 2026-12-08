@@ -199,6 +199,7 @@ impl Workbook {
                     {
                         crate::journal::rebase::note_part("sheet rels alone");
                     }
+                    crate::journal::rebase::note_set(&unvouched);
                     for n in unvouched {
                         crate::journal::rebase::note_part(&n);
                     }
