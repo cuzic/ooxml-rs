@@ -1,6 +1,7 @@
 # ADR-0028 — PowerPoint templates filled from JSON, in the browser
 
-- Status: **Proposed** (revision 1, 2026-12-08)
+- Status: **Proposed** (revision 2, 2026-12-08)
+- Review: [round 1](0028-opus-review-round1.md) found six Major issues; revision 2 addresses all findings.
 - Date: 2026-12-08
 - Depends on [ADR-0005](0005-pptx-phase0.md) (text edits), [ADR-0008](0008-pptx-phase1-deck-reading.md) §4
   (cross-run replace), [ADR-0012](0012-pptx-phase2-slides-and-shapes.md) (duplicate, delete, move),
@@ -111,53 +112,55 @@ Tags are found in the text of one paragraph as `ParagraphRef::text` gives it (ru
 = `\v`, `a:fld` = its cached text).
 
 ```
-tag      = "{{" sp* body sp* "}}"
+tag      = "{{" body "}}"
 body     = name                ; value tag
          / "."                 ; the current item
-         / "#" sp* name        ; section start
-         / "^" sp* name        ; inverted section start
-         / "/" sp* name / "/"  ; section end ({{/}} closes the innermost open section)
-name     = 1*( any char except  { } # ^ / . : whitespace control )
-sp       = U+0020
+         / "#" name            ; section start
+         / "^" name            ; inverted section start
+         / "/" name / "/"      ; section end ({{/}} closes the innermost open section)
+name     = 1*( any char except  { } # ^ / . : ( ) whitespace control )
 ```
 
+- **No spaces inside a tag.** docxtemplater's default parser does not trim (`{{ x }}` looks up the
+  key `" x "`), so `{{ x }}`, `{{# x}}` and the like are analysis errors whose message shows the
+  tag without spaces. (Review r1 M1.)
 - Names are case-sensitive and may use any script (`{{見出し}}`). `layout` is reserved at the top
-  level (§3).
+  level (§6).
 - Not in the subset (analysis error, so a template never half-works): expressions and filters
-  (`{{a.b}}`, `{{x | upper}}`), raw XML `{{@x}}`, the dash syntax `{{-a:p x}}`, slide tags
+  (`{{a.b}}`, `{{x|upper}}`), raw XML `{{@x}}`, the dash syntax `{{-a:p x}}`, slide tags
   `{{:x}}`, custom delimiters. Slides repeat through the top-level `slides` list (§6), the
   equivalent of docxtemplater's explicit slides mode.
-- A `{{…}}` that does not parse, or a section that is not closed, is an analysis error naming the
-  slide, shape and paragraph. Text with one brace (`{x}`) is ordinary text.
-- A tag covering part of an `a:fld` or an `a:br`, or in text ADR-0005 §6 locks (character-animated,
-  comment-anchored, merged cell), is an analysis error.
+- A `{{` that does not start a tag, a section that is not closed, and a `{{/x}}` that closes another
+  name are analysis errors naming the slide, shape and paragraph. There is no escape for a literal
+  `{{` (docxtemplater has none either); a template that needs one uses full-width `｛｛`. Text
+  with single braces (`{x}`) is ordinary text.
+- A tag covering part of an `a:fld` or an `a:br`, in a shape inside `mc:AlternateContent`, or in
+  text ADR-0005 §6 locks (character-animated, comment-anchored, merged cell) is an analysis error.
 - Tags in the slide master and layouts are not fields and are not looked at.
 
 ### 2. Sections
 
 `{{#x}}…{{/x}}` renders its content according to the value of `x`:
 
-| Value | Rendered |
-|---|---|
-| `false`, `null`, `[]` | nothing |
-| `true` | the content once, in the current scope |
-| array of objects | the content once per item; the item is the innermost scope |
-| array of strings | the content once per item; `{{.}}` is the item |
+| Type of `x` (§2.2) | Value | Rendered |
+|---|---|---|
+| `Bool` | `false` / `true` | nothing / the content once, in the enclosing scope |
+| `TextList` | array of strings | the content once per item; `{{.}}` is the item |
+| `ObjectList` | array of objects | the content once per item; the item is the innermost scope |
 
-`{{^x}}…{{/x}}` renders its content once exactly when `{{#x}}` would render nothing.
+`[]` renders nothing, so a list section is also "show if non-empty". `{{^x}}…{{/x}}` renders its
+content once, in the enclosing scope, exactly when `{{#x}}` would render nothing.
 
-Inside a section, a name resolves in the innermost scope first, then outwards (Mustache, as
-docxtemplater). For the schema (§6) a name inside a section is a property of the item **unless** the
-same name is used outside every section of that slide; then it is the outer field.
+#### 2.1 Where a section may be
 
-**Where a section may be.** Its start and end tags are in one text body (a shape, a table cell,
-the notes body), and either
+Its start and end tags are in one text body (a shape, a table cell, the notes body), and either
 
-- **inline**: both tags in one paragraph. The runs between them (split at the tag boundaries) are
+- **inline**: both tags in one paragraph. The runs between them (cut at the tag boundaries) are
   repeated in place inside that paragraph: `{{#tags}}{{.}}、{{/tags}}`, `{{#vip}}（重要）{{/vip}}`;
-- **paragraphs**: each tag alone in its own paragraph (spaces aside). Both tag paragraphs are
-  removed, and the paragraphs strictly between them are repeated in place, each copy a subtree copy
-  (`a:pPr`, `a:endParaRPr`, runs) — docxtemplater's `paragraphLoop`.
+- **paragraphs**: the text of the start paragraph is exactly the start tag and the text of the end
+  paragraph is exactly the end tag — no other character, spaces included (docxtemplater's
+  `paragraphLoop` condition). Both tag paragraphs are removed, and the paragraphs strictly between
+  them are repeated in place, each copy a subtree copy (`a:pPr`, `a:endParaRPr`, runs).
 
 Any other placement — tags in different shapes or cells, a start tag sharing its paragraph with
 other text while the end tag is in another paragraph — is an analysis error. Table-row loops
@@ -180,57 +183,116 @@ dropped.)
 
 When removing tag paragraphs or rendering a section zero times would leave the text body without an
 `a:p` (the schema requires one), one empty paragraph remains: the first removed paragraph with
-every run removed and its `a:pPr`/`a:endParaRPr` kept.
+every run removed and its `a:pPr`/`a:endParaRPr` kept. docxtemplater would leave no `a:p`; this is
+an intended difference (§8).
 
-A paragraph section whose paragraphs hold an `a:fld` is an analysis error (a copied field keeps its
-`a:fld@id`, which must be unique), and so is one whose body is targeted by a paragraph build
-(`p:bldP`) or `p:txEl/p:pRg` (copies shift paragraph indices).
+Content a section copies must be copyable; otherwise it is an analysis error, found by running the
+copy checks on the template: an `a:fld` in the copied paragraphs or runs (a copied field keeps its
+`a:fld@id`, which must be unique — inline sections too), `mc:AlternateContent` inside a copied
+paragraph, an `a:rPr`/`a:pPr` ADR-0005 §9 cannot copy (`FormatNotCopyable`), depth beyond the core
+limit (`TooDeep`), and a body targeted by a paragraph build (`p:bldP`) or `p:txEl/p:pRg` (copies
+shift paragraph indices).
+
+#### 2.2 Names, scopes and types
+
+The slide's text bodies and its notes body form **one** tree of sections (notes tags are fields of
+the layout too, so the model can write speaker notes). Only `#` sections are scopes; `^` sections
+are not (they render in the enclosing scope, as in docxtemplater).
+
+1. **Direct use.** A tag is used directly in the nearest `#` section enclosing it, or at the top
+   level if there is none.
+2. **Resolution.** A name `n` at a tag resolves to the **outermost** scope on the tag's path in
+   which `n` is used directly (top level first). This is the scope-chain lookup of Mustache and
+   docxtemplater read backwards: with strict data, an item never has a key that an outer scope
+   provides, so the lookup falls through to the outer field.
+3. **Fields of a scope** are the names that resolve to it, from value tags and section tags.
+4. **Type of a section name `x`** (all its `#` occurrences resolving to the same scope together):
+   - properties = fields of its scope; `dot` = a `{{.}}` used directly in it;
+   - properties and `dot` → error; properties → `ObjectList(properties)`; `dot` → `TextList`;
+     neither → `Bool`;
+   - a type hint in the notes (§3) overrides the inference: `(bool)` makes `x` a `Bool` that is not a
+     scope, so names inside resolve outwards.
+   - `{{^x}}` with no `{{#x}}` in its scope: `Bool` (or the hint).
+5. **Errors:** one name used as a value tag and as a section in one scope; `{{#x}}` inside
+   `{{#x}}`; `{{.}}` with no enclosing list section; a `TextList`/`ObjectList` conflict.
+
+| Template | Result |
+|---|---|
+| `{{#vip}}（重要）{{/vip}}` | `vip: Bool` |
+| `{{title}}` … `{{#vip}}（重要）{{title}}{{/vip}}` | `title: Text`, `vip: Bool` (title resolves to the top) |
+| `{{#has_date}}日付: {{date}}{{/has_date}}` | `has_date: ObjectList{date}` — to make it a condition, add the hint `has_date (bool): …`, then `date: Text` at the top |
+| `{{^x}}{{msg}}{{/x}}` alone | `x: Bool`, `msg: Text` at the top |
+| `{{#items}}{{.}}{{/items}}` … `{{^items}}該当なし{{/items}}` | `items: TextList` |
+| `{{#a}}{{x}}{{/a}}` and elsewhere `{{#a}}{{y}}{{/a}}` | `a: ObjectList{x, y}` |
+| `{{#a}}{{x}}{{#b}}{{x}}{{/b}}{{/a}}` | `a: ObjectList{x, b: Bool}` (x resolves to a's item in both places) |
+| `{{#a}}{{#b}}{{.}}{{/b}}{{/a}}` and top-level `{{#b}}{{.}}{{/b}}` | `b: TextList` at the top, `a: Bool` |
+| `{{#x}}{{x}}{{/x}}` | error (value and section in one scope) |
+| `{{#a}}…{{#a}}…{{/a}}…{{/a}}` | error |
+
+These cases are acceptance tests of T2.
 
 ### 3. Template definitions in the speaker notes
 
-A notes paragraph is a **directive** when its text matches
+A notes paragraph is a **directive** when its whole text matches
 
 ```
-directive = sp* key sp* ( ":" / "：" ) value
+directive = key [ " (" type ")" ] ( ":" / "：" ) value
 key       = "layout" / "description" / path
-path      = name *( "." name )        ; a field of this slide; "points.head" is a property of an item of points
+path      = name *( "." name )        ; "points.head" is a property of an item of points
+type      = "text" / "bool" / "list" / "objects"
 ```
 
-(`：` is the full-width colon a Japanese IME produces.)
+**and** the key is `layout`, `description`, or a path every segment of which is a name used in some
+tag of this slide (slide or notes). Recognition looks only at tag names, so it does not depend on
+§2.2, which runs after the hints are read; a recognised path that then resolves to no field is an
+analysis error (a typo the author must fix, not text to keep). (`：`
+is the full-width colon a Japanese IME produces.) Any other paragraph — `URL: https://…`,
+`10:00 開始`, `Q: …`, `注意：…` when no such field exists — is ordinary notes text and is kept.
+(Review r1 M3.)
 
 - `layout: <name>` names the layout; `<name>` follows the tag `name` rule. Without it the layout
   is `slide<N>` (1-based position of the template slide). Two template slides with one layout name
   is an analysis error.
-- `description: …` describes the layout (what the slide is for); it becomes the schema
-  description of that layout variant.
+- `description: …` describes the layout; it becomes the schema description of that variant.
 - `<path>: …` describes a field (`title: 20字以内の見出し`, `points: 3〜5 個`,
-  `points.head: 要点を一文で`). A path naming no field is a warning.
-- Other notes paragraphs are not directives. In the output, directive paragraphs are removed from
-  each copy's notes (one empty paragraph remains if nothing else is left); other notes text stays
-  and may itself hold tags, rendered like slide tags (they are fields of the layout too, so the
-  model can write speaker notes). Notes and slide tags share one scope per slide.
+  `points.head: 要点を一文で`). A type hint that contradicts what §2.2 allows (`(text)` on a
+  section) is an analysis error.
+- A directive whose value holds a tag is an analysis error.
+- In the output, directive paragraphs are removed from each copy's notes (§4 order); one empty
+  paragraph remains if nothing else is left. Other notes text stays and its tags are rendered.
 - Every template slide is a layout. A deck that should keep a fixed slide (a closing slide) makes it
   a layout without fields; the model then lists it like any other.
 
-### 4. Filling a value tag
+### 4. Rendering a text body
 
-Exactly the ADR-0008 §4 rules with `MixedFormat::Allow` and `OnRefusal::Abort`, in the copy only:
+**One pass, from the analysis.** Every tag is located once, at analysis, by paragraph and byte
+range in the template's text. Rendering a copy walks those positions; values are inserted as text
+and **never scanned again**, so a value `{{subtitle}}`, `{{/points}}` or `layout: x` is written
+literally. In a copy's notes, directive paragraphs (by their analysis index) are removed before any
+value is inserted. (Review r1 M2; acceptance tests of T3.)
+
+A value tag is filled by the ADR-0008 §4 rules with `MixedFormat::Allow`:
 
 - the run where the tag starts keeps its `a:rPr`; the value takes that format (the owner's "書式は
   目印の run のものを引き継ぐ"; Carbone's rule too);
 - covered runs are removed or trimmed; proofing attributes never split a tag (`lang`, `altLang`,
   `err`, `dirty`, … — `PROOFING_ATTRIBUTES`);
 - in a value, `\r\n` and `\r` become `\n`, and `\n` becomes a line break (`a:br`, the `\v` rule of
-  `replace_all`): the model writes `\n`, PowerPoint shows a soft return. A value never creates
+  `replace_all`). docxtemplater does the same with `linebreaks: true` (§8). A value never creates
   paragraphs; paragraph sections do;
-- characters XML 1.0 cannot hold are refused by validation (§6), before any change;
+- whether a tag can take a line break is decided at analysis: rule 5 of ADR-0008 §4 copies the start
+  run's `a:rPr`, refused for a link split by the break (`LinkSplitByBreak`) or a format that cannot
+  be copied (`FormatNotCopyable`). A field with any such occurrence is **single-line**: its schema
+  gets `"pattern": "^[^\\n\\r]*$"` and validation refuses a line break there, before any change.
+  (Review r1 M5.)
+- characters XML 1.0 cannot hold are refused by validation, before any change;
 - an empty string leaves an empty run. An empty placeholder shows its prompt text ("Click to add
   title") in PowerPoint's edit view but not in the show or in exports. v1 keeps it (O1). A template
   author who wants a box to disappear wraps its text in a section.
 
-Section tags are removed by the same rules (a section tag is replaced by nothing); the runs of an
-inline section are cut at the tag boundaries before copying, so a section whose tags are split over
-runs works like a split value tag.
+Section tags are removed by the same rules (replaced by nothing); the runs of an inline section are
+cut at the tag boundaries before copying, so a section whose tags are split over runs works like a
+split value tag.
 
 ### 5. Core additions to `ooxml-pptx`
 
@@ -239,15 +301,18 @@ One primitive in `write.rs`, with ADR-0005 guard rules and `Err ⇒ byte-identic
 ```rust
 impl TextBodyMut<'_> {
     /// Subtree copy of paragraph `index`, inserted at `at` (≤ paragraph_count).
-    /// Refused: the paragraph holds an a:fld (FieldInParagraph), the body is
-    /// paragraph-animated or comment-anchored (existing guards).
+    /// Refused (nothing changes): an a:fld in the paragraph (FieldInParagraph),
+    /// mc:AlternateContent in it, FormatNotCopyable / TooDeep by the ADR-0005 §9
+    /// copy rules, and the existing guards (paragraph build, comment anchor).
+    /// `check_duplicate_paragraph(index)` gives the same answer without changing anything.
     pub fn duplicate_paragraph(&mut self, index: usize, at: usize) -> Result<ParagraphMut<'_>>;
 }
 ```
 
 Inline sections need run-segment copies inside one paragraph; that stays crate-internal in the
 `template` module (built on the split logic of `replace.rs`), because its only caller is the
-renderer.
+renderer. It applies the same refusals, and analysis runs both checks on every section of the
+template (§2.1).
 
 And two read checks in `slides.rs`, so analysis can warn before the user writes data:
 
@@ -262,14 +327,21 @@ impl Presentation {
 
 `duplicate_slide` and `delete_slide` call the same checks, so the two cannot drift.
 
+`check_delete` on the input does not see references the **copies** would add. Two come from
+`duplicate_slide` keeping relationships: a slide-jump link (`REL_SLIDE`) from a template slide to a
+template slide, and a notes or tags part shared by two template slides. v1 makes the first an
+analysis error (its target is removed; retargeting links to copies is v2) and relies on
+`duplicate_slide` copying notes and tags per copy for the second. Analysis also refuses custom shows
+and Slide Zoom references naming a template slide (every template slide is deleted). (Review r1 M5.)
+
 ### 6. The `template` module of `ooxml-pptx`
 
 ```rust
 pub mod template {
     pub struct Template { /* layouts, problems */ }
     impl Template {
-        /// Reads every slide of `pres` as a template slide. Never changes `pres`.
-        pub fn analyze(pres: &mut Presentation) -> Result<Template>;
+        /// Reads every slide of the package as a template slide.
+        pub fn analyze(pptx: &[u8]) -> Result<Template>;
         pub fn layouts(&self) -> &[Layout];
         /// Errors make render impossible; warnings do not.
         pub fn problems(&self) -> &[Problem];
@@ -278,8 +350,9 @@ pub mod template {
     }
     pub struct Layout { pub name: String, pub description: Option<String>,
                         pub slide_index: usize, pub slide_layout: Option<LayoutRef>,
-                        pub fields: Vec<Field>, pub duplicable: Result<(), Problem> }
+                        pub fields: Vec<Field> }   // a slide that cannot be copied or deleted is a Problem of kind error
     pub struct Field { pub name: String, pub ty: FieldType, pub description: Option<String>,
+                       pub single_line: bool,   // §4: some occurrence cannot take a:br
                        pub occurrences: Vec<Occurrence> }
     pub enum FieldType {
         Text,                    // {{x}}
@@ -298,8 +371,9 @@ pub mod template {
     impl Template {
         /// Every error at once, with a JSON-Pointer path (`/slides/3/points/1/head`).
         pub fn validate(&self, data: &Data) -> Vec<DataError>;
-        /// Validates, then builds the deck in `pres` (the one analysed).
-        pub fn render(&self, pres: &mut Presentation, data: &Data) -> Result<RenderReport>;
+        /// Validates, then builds the deck from `pptx` (the bytes analysed) in a Presentation of
+        /// its own and returns the new package. The caller's bytes are only read.
+        pub fn render(&self, pptx: &[u8], data: &Data) -> Result<Vec<u8>>;
     }
     #[cfg(feature = "json")] impl Data { pub fn from_json(s: &str) -> Result<Data, Vec<DataError>>; }
 }
@@ -315,15 +389,21 @@ if non-empty) needs no extra syntax: `[]` renders nothing.
 Render:
 
 1. `validate`: unknown layout, missing key, unknown key, wrong JSON type, a character XML cannot
-   hold, an empty `slides` list, a template problem of kind error. **Strict**: a missing or extra
+   hold, a line break in a single-line field, an empty `slides` list, a template problem of kind
+   error. **Strict**: a missing or extra
    key is an error, because the page's loop is "show the errors to the model and ask again", and a
    silent default hides a wrong answer. (docxtemplater renders a missing value as empty through
    its `nullGetter`; strictness is the one intended difference.) Nothing changes on any error.
-2. Snapshot the package; for each entry, `duplicate_slide(layout's template, end)` and render each
-   text body of the copy and its notes (§2–§4). Then delete the template slides; drop sections
-   (`p14:sectionLst`) left empty by that.
-3. Any `Err` in step 2 (a bug: the checks of step 1 and of `analyze` cover every refusal) restores
-   the snapshot and returns the error, so `Err ⇒ byte-identical` holds.
+2. Open a private `Presentation` from the bytes; for each entry, `duplicate_slide(layout's
+   template, end)`, clear `p:sld@show` on the copy (a template slide may be hidden; its copies are
+   shown), and render each text body of the copy and its notes (§2–§4). Then delete the template
+   slides and remove the section list (`p14:sectionLst`): template sections say nothing about the
+   generated deck.
+3. Return the bytes only on success. Any `Err` in step 2 is a bug (analysis and validation cover
+   every refusal) and returns no bytes; nothing else exists to restore, because no state outlives
+   the call. (Review r1 M6: neither `Presentation` nor `Package` is `Clone`, so there is no
+   snapshot.) T3's acceptance includes a `#[cfg(test)]` failure point after the k-th copy, asserting
+   `Err` and that the input slice is unchanged.
 
 The output's slide part names have gaps (`slide3.xml`…), and copies keep their relationship ids;
 both are legal and PowerPoint renumbers on its next save.
@@ -337,7 +417,7 @@ structured-output modes reject). For the nested example of §2 with a title and 
     { "type": "object", "description": "<layout description>",
       "required": ["layout", "title", "vip", "points"], "additionalProperties": false,
       "properties": {
-        "layout": { "enum": ["points"] },
+        "layout": { "type": "string", "enum": ["points"] },
         "title":  { "type": "string", "description": "<field description>" },
         "vip":    { "type": "boolean" },
         "points": { "type": "array", "items": {
@@ -360,12 +440,12 @@ in `ooxml_pptx::template`.
 
 ```ts
 export interface TemplateInfo {
-  layouts: LayoutInfo[];          // name, description, slideLayout {name, type}, fields (typed tree), duplicable
+  layouts: LayoutInfo[];          // name, description, slideLayout {name, type}, fields (typed tree, singleLine)
   problems: Problem[];            // { severity: "error" | "warning", slide, shape?, paragraph?, code, message }
   schema: object;                 // the JSON Schema of §6
 }
 export function analyzeTemplate(pptx: Uint8Array | ArrayBuffer): Promise<TemplateInfo>;
-export function validateData(info: TemplateInfo, data: unknown): DataError[];   // no Wasm call
+export function validateData(info: TemplateInfo, data: unknown): Promise<DataError[]>;   // Rust validate via Wasm
 export function renderPptx(pptx: Uint8Array | ArrayBuffer, data: unknown): Promise<Uint8Array>;
 export function buildPrompt(info: TemplateInfo, opts?: { lang?: "ja" | "en" }): string;
 export class TemplateError extends Error { errors: DataError[] }   // thrown by renderPptx
@@ -373,16 +453,20 @@ export interface DataError { path: string; code: string; message: string }
 ```
 
 - Wasm initialises on first use (one shared instance); there is no separate `init` to forget.
-- `validateData` runs the same checks as Rust from `info.layouts` so the page can loop with the
-  model without a Wasm round trip; `renderPptx` validates again in Rust (the authority). A test
-  feeds both the same invalid inputs and compares the errors.
+- `validateData` calls the Rust `validate` through Wasm (`info` carries the analysed template as
+  JSON), so there is one implementation; `renderPptx` validates again. (Review r1 m3.)
 - `buildPrompt` writes: what the deck is, each layout with its description and fields (nested), the
   output format (one JSON object, no prose), `\n` for line breaks, `true`/`false` for flags. The
   page may ignore it and write its own.
-- Builds: `wasm/` + `src/` (ESM, for bundlers and Node) and **`dist/template.bundle.js`**: one ESM
-  file, no imports, the Wasm inlined as base64 and instantiated with `WebAssembly.instantiate`
-  (no `fetch`). Size budget: ≤ 3 MB for the bundle (spike: ≈ 2.15 MB before `wasm-opt`).
-  `dist/template.bundle.d.ts` beside it.
+- Builds: `wasm/` + `src/` (ESM; the `.wasm` beside it, loaded by relative URL — an artifact
+  published from files may ship both) and **`dist/template.bundle.js`**: one ESM file, no imports,
+  the Wasm inlined as base64 and instantiated with `WebAssembly.instantiate` (for an artifact
+  published as one HTML document). Size budget: ≤ 3 MB for the bundle (spike: ≈ 2.15 MB before
+  `wasm-opt`). `dist/template.bundle.d.ts` beside it.
+- **Gate before T4 merges:** a smoke artifact page loads each build, analyses and renders a fixture,
+  and shows the result; the owner or the artifact session opens it. Whether the artifact's content
+  security policy lets Wasm compile is not known from the published page rules, and Node cannot
+  tell. (Review r1 m4.)
 - CI: a `pptx-node` job like `xlsx-node`: build the Wasm, run Node tests (analyse and render the
   fixtures, error paths, the bundle loads with `fetch` deleted from `globalThis`), check the
   bundle size budget.
@@ -391,9 +475,12 @@ export interface DataError { path: string; code: string; message: string }
 
 - **docxtemplater differential test** (Node, `pptx-node` job; docxtemplater as a pinned
   devDependency under its MIT licence, not shipped): for one-slide templates using only the subset,
-  render with ours and with docxtemplater (`delimiters: {{ }}`, `paragraphLoop: true`, a
-  `nullGetter` that throws) and compare each shape's paragraph texts and levels. Formats are not
-  compared (docxtemplater does not document them).
+  render with ours and with docxtemplater (`delimiters: { start: "{{", end: "}}" }`,
+  `paragraphLoop: true`, `linebreaks: true`, a `nullGetter` that throws) and compare each shape's
+  paragraph texts and levels. Formats are not compared (docxtemplater does not document them).
+  Intended differences, excluded from the comparison: strict validation (§6 step 1), a text body
+  keeps one empty `a:p` (§2.1), single-line fields refuse `\n` (§4), spaces inside tags are
+  analysis errors (§1).
 - python-pptx oracle (existing job): render fixtures read back with expected text, levels, layouts.
 - PowerPoint (M365, Windows VM): each fixture output opens without a repair prompt, exports PNGs,
   saves; the spike's outputs did (below).
@@ -408,9 +495,9 @@ export interface DataError { path: string; code: string; message: string }
 
 | Unit | Scope | Depends on |
 |---|---|---|
-| T1 | `duplicate_paragraph`, `check_duplicate`, `check_delete` (+ refusal tests, mutants) | — |
-| T2 | `ooxml_pptx::template`: tag parser, section structure check, type inference, notes directives, analyse, validate, schema (`json`) | T1 |
-| T3 | render: value tags, inline and paragraph sections (nested), notes, slide assembly, snapshot restore | T2 |
+| T1 | `duplicate_paragraph` (+ its check), `check_duplicate`, `check_delete` (+ refusal tests, mutants) | — |
+| T2 | `ooxml_pptx::template`: tag parser, section placement, §2.2 resolution and types (its table as tests), notes directives and hints, copy and delete checks, single-line detection, analyse, validate, schema (`json`) | T1 |
+| T3 | render: one pass from analysis positions (values containing tags as tests), value tags, inline and paragraph sections (nested), notes, slide assembly, `show`, section list removal, failure-point test | T2 |
 | T4 | `ooxml-pptx-wasm`, `packages/pptx` (ESM + single-file bundle + d.ts + `buildPrompt` ja/en), `pptx-node` CI with the docxtemplater differential test | T3 |
 | T5 | `manual-check` template case; PowerPoint VM run; owner's Google Slides check | T4 |
 
@@ -445,7 +532,7 @@ After T4 merges, the JS API summary goes to the artifact session (cuzic-29). T2 
 - **O3** Images and table-row loops (docxtemplater's row form: start tag in the first cell, end tag
   in the last cell of a row): v2.
 - **O4** docxtemplater compatibility is tested on text; if a difference shows up in a case the subset
-  allows, ours changes to match unless it is the strict-validation difference.
+  allows, ours changes to match unless it is one of the intended differences listed in §8.
 
 ## PowerPoint check
 
