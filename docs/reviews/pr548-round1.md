@@ -49,7 +49,7 @@ m1/n1 の修正、レジストリのリセット、構造操作・ヘッダー�
 - content type: `comments` / `vmlDrawing` / `threadedComment` / `table` の関係が型違いの部品を指しても、その部品は保証されない（安全側の fallback）。
   型が合う部品は、それぞれ正しい関係から保証される。
 - 変異 4 つ（`RebaseKeepsTableRegistry`、`VOUCH_EVERY_TABLE_PART`、`NO_TABLE_PARTS`、`IGNORE_CONTENT_TYPES`）: `journal::tests::rebase` 56 件が緑で、各変異テストが通る（落とすことを確認する形）。
-- 他の open PR とのファイルの重なり: なし（#491 は journal だが rebase.rs / tables.rs に触れない）。
+- 他の open PR とのファイルの重なり: #491 が `journal/commit.rs`、#276 が `comments/{mod,threads,vml}.rs` に触れる（このPRの変更は可視性と定数だけ。後から入る側で小さな衝突があり得る）。rebase.rs / tables.rs に触れる PR は無い。
 
 ## 判定
 converged: no（Blocker 0 / Major 1 / Minor 1 / nit 0）
