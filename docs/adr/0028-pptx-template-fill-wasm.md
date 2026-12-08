@@ -491,7 +491,7 @@ export interface TemplateInfo {
   schema: object;                 // the JSON Schema of §6
 }
 export function analyzeTemplate(pptx: Uint8Array | ArrayBuffer): Promise<TemplateInfo>;
-export function validateData(info: TemplateInfo, data: unknown): Promise<DataError[]>;   // Rust validate via Wasm
+export function validateData(info: TemplateInfo, data: unknown | string): Promise<DataError[]>;   // Rust validate via Wasm; a string is parsed as JSON (InvalidJson on failure)
 export function renderPptx(pptx: Uint8Array | ArrayBuffer, data: unknown): Promise<Uint8Array>;
 export function buildPrompt(info: TemplateInfo, opts?: { lang?: "ja" | "en" }): string;
 export class TemplateError extends Error { errors: DataError[] }   // thrown by renderPptx
@@ -588,6 +588,20 @@ After T4 merges, the JS API summary goes to the artifact session (cuzic-29). T2 
   without structured outputs, using `buildPrompt` and `validateData`. (Review r2 m8, r3 m3, r5 m2.)
 - **O4** docxtemplater compatibility is tested on text; if a difference shows up in a case the subset
   allows, ours changes to match unless it is one of the intended differences listed in §8.
+
+## Post-acceptance notes
+
+- **2026-12-08, artifact runtime (from the artifact session, runtime contract 0.2.107).** The
+  artifact's model call has no structured-output mode: `sample.json` parses the reply leniently and
+  rejects with `invalid_json` (raw reply in `e.text`). The schema therefore reaches the model as
+  prompt text only, and O5 (property names, "too complex") does not apply to the artifact; the
+  pre-T2 check is dropped. The retry loop is `buildPrompt` → model → `validateData` → errors back
+  to the model. The page may also pass `validateData` to the model as a tool (`opts.tools`;
+  `inputSchema` ≤ 4 KB, result ≤ 32 KB), so `validateData` accepts the data as a JSON string and
+  returns plain `DataError[]`; T4 caps the returned list (first 50 errors and a count) so the
+  result stays under 32 KB. Long decks may hit the model's output limit; the page may generate
+  `slides` in chunks and concatenate them before `renderPptx`, which needs nothing from this
+  library.
 
 ## PowerPoint check
 
