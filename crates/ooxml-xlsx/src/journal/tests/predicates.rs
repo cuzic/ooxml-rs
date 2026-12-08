@@ -157,7 +157,7 @@ impl SideRecord {
 // Reading an output
 // ---------------------------------------------------------------------------
 
-#[derive(Clone, Debug, Default)]
+#[derive(Clone, Debug, Default, PartialEq)]
 struct RawCell {
     s: Option<u32>,
     t: Option<String>,
@@ -1079,7 +1079,22 @@ pub(crate) fn p_dimension(base: &Doc, out: &Doc, rec: &SideRecord) -> Res {
             }
             // Sheet operations only relax the check on the sheets they affect.
             if !(rec.structural_ops || rec.loosened_sheets.contains(&i)) && differing.is_empty() {
-                rec.dimension_carries.check(i, bs, sh, out)?;
+                // A changed cell that P cannot tell from the Base's (a string
+                // written back as inline text, `t="s"` against `t="inlineStr"`)
+                // is in the changed set (§4.4: its state differs from the
+                // snapshot), so the save grows `dimension` by it (§7.2 step 4:
+                // "grown to cover every cell of the changed set"; PR #538 m1).
+                // That holds only for a surviving cell whose bytes differ from
+                // the Base's; any other changed cell still has to leave the
+                // Base's `dimension` alone (issue #536).
+                let mut carries = rec.dimension_carries.clone();
+                carries.must.extend(
+                    rec.changed
+                        .iter()
+                        .filter(|&&c| c.0 == i && out.raw(c).is_some() && out.raw(c) != base.raw(c))
+                        .copied(),
+                );
+                carries.check(i, bs, sh, out)?;
             }
             // Upper bound for a sheet with changed cells (PR #510 nit; the carry check above
             // bounds only the sheets without any): no larger than the Base's range grown by
