@@ -1863,3 +1863,62 @@ fn mutant_rebase_without_the_drawing_parts_is_killed_by_the_fixed_cases() {
     crate::journal::rebase::NO_DRAWING_PARTS.with(|c| c.set(false));
     assert!(r.is_err(), "the mutant is seen");
 }
+
+/// Saves over [`oracle`] under `p` (with `m`, if any): two pictures added and saved
+/// (shape ids 2 and 3), the second removed and saved, a third added and saved, then
+/// the other bytes added to the other sheet. A rebase that kept the session's shape-id
+/// marks or media index would number the third picture after the removed one, or
+/// dedupe against a part that was dropped. Each save is compared with a fresh open.
+fn stale_object_sessions(p: SavePolicy, m: Option<SaveMutant>) -> Result<Vec<Vec<u8>>, String> {
+    let mut j = open(&oracle(), m);
+    j.set_save_policy(p);
+    let mut outs = Vec::new();
+    for (ops, when) in [
+        (vec![img(0, "E2", None), img_other(0, "E20", None)], "two pictures"),
+        (vec![rm_img(0, 3)], "the second removed"),
+        (vec![img_other(0, "E30", None), img(1, "A9", None)], "a picture after the removal, and one on the second sheet"),
+    ] {
+        run_ops(&mut j, &ops);
+        let out = j.save().map_err(|e| format!("{when}: {e:?}"))?;
+        check_out(&mut j, &out, when)?;
+        outs.push(out);
+    }
+    Ok(outs)
+}
+
+#[test]
+fn the_object_state_after_a_rebase_is_a_reopens() {
+    let reopen = stale_object_sessions(SavePolicy::Reopen, None).unwrap();
+    let before = outcomes();
+    let rebase = stale_object_sessions(SavePolicy::Rebase, None).unwrap();
+    assert!(reopen == rebase, "Rebase writes what Reopen writes");
+    let after = outcomes();
+    assert_eq!((after.0 - before.0, after.1 - before.1), (3, 0), "all three saves are rebased");
+    // the freed shape id is a fresh open's (2 is kept, 3 was removed, the new picture takes 3)
+    let p = parts(&rebase[2]);
+    assert!(text(&p, "xl/drawings/drawing1.xml").contains("id=\"3\""), "the freed shape id is reused, as a reopen does");
+}
+
+/// Mutant: the media index and the shape-id marks survive the rebase (stale
+/// allocator and dedupe table); killed by the white-box comparison after the
+/// first save, and by the output (the third picture's id) with that comparison
+/// out of the way.
+#[test]
+fn mutant_rebase_keeps_the_object_state_is_killed() {
+    let r = rebased_diff(&oracle(), &[img(0, "E2", None)], Some(SaveMutant::RebaseKeepsObjectState));
+    assert!(r.as_ref().is_err_and(|e| e.contains("object bookkeeping")), "{r:?}");
+    rebased_diff(&oracle(), &[img(0, "E2", None)], None).unwrap();
+    // the behavioural effect, on the output alone
+    let _g = policy(SavePolicy::Rebase);
+    let mut outs = Vec::new();
+    for m in [None, Some(SaveMutant::RebaseKeepsObjectState)] {
+        let mut j = open(&oracle(), m);
+        let mut last = Vec::new();
+        for ops in [vec![img(0, "E2", None), img_other(0, "E20", None)], vec![rm_img(0, 3)], vec![img_other(0, "E30", None)]] {
+            run_ops(&mut j, &ops);
+            last = j.save().unwrap();
+        }
+        outs.push(last);
+    }
+    assert!(outs[0] != outs[1], "the stale shape id numbers the picture differently");
+}

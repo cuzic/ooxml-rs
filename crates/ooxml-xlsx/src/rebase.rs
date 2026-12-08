@@ -168,6 +168,10 @@ pub(crate) struct RebaseHooks {
     /// session left them (C6i).
     #[cfg(test)]
     pub(crate) keep_table_registry: bool,
+    /// The media (dedupe) index and the shape-id marks stay as the session left
+    /// them (C6j).
+    #[cfg(test)]
+    pub(crate) keep_object_state: bool,
 }
 
 /// What [`Workbook::to_bytes_rebasable`] prepared: the core's rebase and the
@@ -688,7 +692,13 @@ impl Workbook {
         if let Some((high, names)) = kept_tables {
             (self.table_high_water, self.table_names) = (high, names);
         }
+        #[cfg(test)]
+        let kept_objects = hooks.keep_object_state.then(|| self.objects.clone());
         self.objects = Default::default();
+        #[cfg(test)]
+        if let Some(objects) = kept_objects {
+            self.objects = objects;
+        }
         if let Some((guids, high, objects)) = kept_comments {
             (self.comment_guids, self.vml_block_high, self.objects) = (guids, high, objects);
         }
