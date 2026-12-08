@@ -158,6 +158,10 @@ pub(crate) struct RebaseHooks {
     /// bookkeeping stay as the session left them (C6h).
     #[cfg(test)]
     pub(crate) keep_comment_state: bool,
+    /// The table id high-water mark and the table-name registry stay as the
+    /// session left them (C6i).
+    #[cfg(test)]
+    pub(crate) keep_table_registry: bool,
 }
 
 /// What [`Workbook::to_bytes_rebasable`] prepared: the core's rebase and the
@@ -390,9 +394,17 @@ impl Workbook {
         rels.by_type(ty)
             .filter_map(|r| rels.resolve(r))
             .filter(|p| self.pkg.contains(p))
-            .filter(|p| self.pkg.content_type(p) == Some(content_type))
+            .filter(|p| self.content_type_matches(p, content_type))
             .map(|p| self.pkg.part_name(&p).map_or(p, str::to_owned))
             .collect()
+    }
+
+    fn content_type_matches(&self, part: &str, content_type: &str) -> bool {
+        #[cfg(test)]
+        if crate::journal::rebase::IGNORE_CONTENT_TYPES.with(std::cell::Cell::get) {
+            return true;
+        }
+        self.pkg.content_type(part) == Some(content_type)
     }
 
     /// The table parts as the output holds them: what each worksheet's `table`
@@ -611,8 +623,14 @@ impl Workbook {
         if !keep_removed {
             self.removed_sheet_ids.clear();
         }
+        #[cfg(test)]
+        let kept_tables = hooks.keep_table_registry.then(|| (self.table_high_water, self.table_names.clone()));
         self.table_high_water = 0;
         self.table_names = None;
+        #[cfg(test)]
+        if let Some((high, names)) = kept_tables {
+            (self.table_high_water, self.table_names) = (high, names);
+        }
         self.objects = Default::default();
         if let Some((guids, high, objects)) = kept_comments {
             (self.comment_guids, self.vml_block_high, self.objects) = (guids, high, objects);

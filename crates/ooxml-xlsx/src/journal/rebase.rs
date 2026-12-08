@@ -173,3 +173,10 @@ thread_local! {
     /// names it (C6i).
     pub(crate) static VOUCH_EVERY_TABLE_PART: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
 }
+
+#[cfg(test)]
+thread_local! {
+    /// Test mutant: a relationship vouches the part it names whatever the part's
+    /// content type (comment and table parts; PR #546 m1).
+    pub(crate) static IGNORE_CONTENT_TYPES: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}

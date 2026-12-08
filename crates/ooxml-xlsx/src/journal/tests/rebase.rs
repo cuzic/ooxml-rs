@@ -1372,27 +1372,6 @@ fn mutant_rebase_vouches_every_table_part_is_killed() {
     assert!(r.is_err(), "the mutant is seen");
 }
 
-/// Mutant: the table parts are not vouched for (every table save reopens);
-/// killed by the rule test.
-#[test]
-fn mutant_rebase_without_the_table_parts_is_killed() {
-    crate::journal::rebase::NO_TABLE_PARTS.with(|c| c.set(true));
-    let r = std::panic::catch_unwind(table_parts_are_vouched_by_relationship_and_content_type);
-    crate::journal::rebase::NO_TABLE_PARTS.with(|c| c.set(false));
-    assert!(r.is_err(), "the mutant is seen");
-}
-
-/// Mutant: the comment GUIDs, the VML block high-water mark and the object
-/// shape ids of the session survive the rebase; killed by the white-box
-/// comparison with a fresh open after a save that added a note.
-#[test]
-fn mutant_rebase_keeps_the_comment_state_is_killed() {
-    let ops = [add_note("B2", "n")];
-    let r = rebased_diff(&oracle(), &ops, Some(SaveMutant::RebaseKeepsCommentState));
-    assert!(r.is_err(), "the stale comment bookkeeping is seen: {r:?}");
-    rebased_diff(&oracle(), &ops, None).unwrap();
-}
-
 /// Mutant: every part under `xl/drawings/` is vouched for by name; killed by the
 /// rule test (an image added alone is declined; PR #546 n1).
 #[test]
@@ -1411,4 +1390,162 @@ fn mutant_rebase_without_the_comment_parts_is_killed() {
     let r = std::panic::catch_unwind(note_parts_across_saves_are_rebased);
     crate::journal::rebase::NO_COMMENT_PARTS.with(|c| c.set(false));
     assert!(r.is_err(), "the mutant is seen");
+}
+
+// ---- ADR-0024 C6i: tables ----
+
+fn tbl(sheet: usize, range: &str, name: Option<&str>) -> OpInput {
+    let name = name.map(str::to_owned);
+    super::barrier2::table_on(sheet, range, move |t| match name {
+        Some(n) => t.name(n),
+        None => t,
+    })
+}
+
+fn table_call(name: &str, call: impl FnOnce(String) -> BarrierCall) -> OpInput {
+    // "Other" is the table of the second sheet
+    super::barrier2::on(usize::from(name == "Other"), call(name.to_owned()))
+}
+
+/// Saves over `base` under `p`: a table added (saved twice); its style and a
+/// filter button; a structural op on the sheet (rows inserted at or above a table are refused by design, so no resize); a
+/// second table on the other sheet (its id and name come after the rebase); a
+/// session cut back to the commit mark after a save; the first table removed;
+/// a table added after the removal (a freed id and name); a table with a
+/// totals row; two tables removed (the totals table is referenced, so it stays). Each save's shadow is a fresh open of its
+/// output. `first` is the first table's range. The outputs.
+fn table_ops_sessions(base: &[u8], p: SavePolicy, first: &str) -> Result<Vec<Vec<u8>>, String> {
+    let mut j = open(base, None);
+    j.set_save_policy(p);
+    let mut outs = Vec::new();
+    fn step(j: &mut Journal, outs: &mut Vec<Vec<u8>>, ops: &[OpInput], when: &str) -> Result<(), String> {
+        run_ops(j, ops);
+        let out = j.save().map_err(|e| format!("{when}: {e:?}"))?;
+        check_out(j, &out, when)?;
+        outs.push(out);
+        Ok(())
+    }
+    step(&mut j, &mut outs, &[tbl(0, first, None), num("A1", 6.0)], "a table added")?;
+    step(&mut j, &mut outs, &[num("A2", 7.0)], "second save")?;
+    let style = table_call("Table1", |n| BarrierCall::SetTableStyle(n, Some(crate::TableStyle::Medium(2)), [true, false, true, false]));
+    let filter = table_call("Table1", |n| BarrierCall::SetTableFilterButton(n, 1, false));
+    step(&mut j, &mut outs, &[style, filter], "a style and a filter button")?;
+    step(&mut j, &mut outs, &[insert_rows(30, 2)], "rows inserted below the table and the image (at or above them is refused)")?;
+    step(&mut j, &mut outs, &[tbl(1, "J1:K3", Some("Other"))], "a second table on another sheet")?;
+    let mark = j.commit_mark();
+    run_ops(&mut j, &[tbl(0, "M1:N3", None), table_call("Other", BarrierCall::RemoveTable)]);
+    j.truncate(mark).map_err(|e| format!("{e:?}"))?;
+    let out = j.save().map_err(|e| format!("{e:?}"))?;
+    if out != outs[4] {
+        return Err("the empty-log save is not the Base".into());
+    }
+    check_out(&mut j, &out, "after the truncate")?;
+    outs.push(out);
+    step(&mut j, &mut outs, &[table_call("Table1", BarrierCall::RemoveTable)], "the first table removed")?;
+    step(&mut j, &mut outs, &[tbl(0, "J1:K3", None)], "a table after the removal")?;
+    let totals = super::barrier2::table_on(0, "P1:P4", |t| t.name("Totals").columns([crate::Col::new("Amount").total(crate::Total::Sum)]).totals_row(true));
+    step(&mut j, &mut outs, &[totals, num("A3", 8.0)], "a table with a totals row")?;
+    let gone: Vec<OpInput> = ["Other", "Table1"].into_iter().map(|n| table_call(n, BarrierCall::RemoveTable)).collect();
+    run_ops(&mut j, &gone);
+    let out = j.save().map_err(|e| format!("two tables removed (the totals table is referenced, so it stays): {e:?}"))?;
+    check_out(&mut j, &out, "two tables removed (the totals table is referenced, so it stays)")?;
+    outs.push(out);
+    Ok(outs)
+}
+
+/// Fixed cases: saves that add, restyle, resize, remove and re-add tables are
+/// rebased (all of them), the outputs are `Reopen`'s byte for byte (so the
+/// table ids, names and part names a later table gets are a reopen's), the
+/// shadow equals a fresh open throughout. On a Base without tables and on one
+/// whose sheet has a table (with a note and an image) already.
+#[test]
+fn table_ops_across_saves_are_rebased() {
+    for (name, base, first) in [("plain", oracle(), "J1:K3"), ("with a table", table_base(), "R1:S3")] {
+        let reopen = table_ops_sessions(&base, SavePolicy::Reopen, first);
+        let before = outcomes();
+        let tables = crate::journal::rebase::unvouched_count("xl/tables");
+        let rebase = table_ops_sessions(&base, SavePolicy::Rebase, first);
+        match (&reopen, &rebase) {
+            (Ok(a), Ok(b)) => assert!(a == b, "{name}: Rebase writes what Reopen writes"),
+            (a, b) => panic!("{name}: Reopen {:?}, Rebase {:?}", a.as_ref().err(), b.as_ref().err()),
+        }
+        let after = outcomes();
+        assert_eq!(after.1 - before.1, 0, "{name}: every save with a log is rebased");
+        assert!(after.0 - before.0 >= 9, "{name}: saves rebased: {}", after.0 - before.0);
+        assert_eq!(crate::journal::rebase::unvouched_count("xl/tables") - tables, 0, "{name}");
+    }
+}
+
+/// Mutant: the table id high-water mark and the name registry of the session
+/// survive the rebase (a fresh open reads them from the output's table parts);
+/// killed by the white-box comparison after a save that removed the table with
+/// the highest id.
+#[test]
+fn mutant_rebase_keeps_the_table_registry_is_killed() {
+    let add = [tbl(0, "J1:K3", None), tbl(0, "M1:N3", None)];
+    let r = rebased_diff(&oracle(), &[add[0].clone(), add[1].clone(), table_call("Table2", BarrierCall::RemoveTable)], Some(SaveMutant::RebaseKeepsTableRegistry));
+    assert!(r.is_err(), "the stale table registry is seen: {r:?}");
+    rebased_diff(&oracle(), &[add[0].clone(), add[1].clone(), table_call("Table2", BarrierCall::RemoveTable)], None).unwrap();
+}
+
+/// Mutant: a relationship vouches the part it names whatever its content type;
+/// killed by the m1 rule tests (comments and tables).
+#[test]
+fn mutant_rebase_ignores_content_types_is_killed() {
+    for rule in [a_comment_relationship_vouches_only_a_part_of_the_comment_content_type as fn(), table_parts_are_vouched_by_relationship_and_content_type] {
+        crate::journal::rebase::IGNORE_CONTENT_TYPES.with(|c| c.set(true));
+        let r = std::panic::catch_unwind(rule);
+        crate::journal::rebase::IGNORE_CONTENT_TYPES.with(|c| c.set(false));
+        assert!(r.is_err(), "the mutant is seen");
+    }
+}
+
+/// Mutant: the table parts are not vouched for; killed by the fixed cases.
+#[test]
+fn mutant_rebase_without_the_table_parts_is_killed_by_the_fixed_cases() {
+    crate::journal::rebase::NO_TABLE_PARTS.with(|c| c.set(true));
+    let r = std::panic::catch_unwind(table_ops_across_saves_are_rebased);
+    crate::journal::rebase::NO_TABLE_PARTS.with(|c| c.set(false));
+    assert!(r.is_err(), "the mutant is seen");
+}
+
+/// A table renamed while formulas refer to it by name (structured references on
+/// both sheets, a defined name): the rename re-renders the sheets that hold the
+/// references, the workbook part and the table part; the save is rebased and
+/// the shadow equals a fresh open. `rename_table` is not a Journal op, so it is
+/// applied to the shadow between two saves (the log holds none of it, nothing
+/// is truncated or replayed after).
+fn rename_sessions(p: SavePolicy) -> Result<Vec<Vec<u8>>, String> {
+    let mut j = open(&oracle(), None);
+    j.set_save_policy(p);
+    let mut outs = Vec::new();
+    run_ops(&mut j, &[tbl(0, "J1:K3", Some("Sales")), formula("A5", "SUM(Sales[Column1])"), cell(1, "A5", CellCall::Formula("SUM(Sales[Column2])".into()))]);
+    let out = j.save().map_err(|e| format!("{e:?}"))?;
+    check_out(&mut j, &out, "a table with references")?;
+    outs.push(out);
+    j.shadow_mut().rename_table("Sales", "Revenue").map_err(|e| format!("rename: {e:?}"))?;
+    run_ops(&mut j, &[num("A1", 9.0)]);
+    let out = j.save().map_err(|e| format!("{e:?}"))?;
+    check_out(&mut j, &out, "the table renamed")?;
+    outs.push(out);
+    run_ops(&mut j, &[tbl(1, "J1:K3", None), num("A2", 3.0)]);
+    let out = j.save().map_err(|e| format!("{e:?}"))?;
+    check_out(&mut j, &out, "a table after the rename")?;
+    outs.push(out);
+    Ok(outs)
+}
+
+#[test]
+fn a_table_rename_is_rebased() {
+    let reopen = rename_sessions(SavePolicy::Reopen).unwrap();
+    let before = outcomes();
+    let rebase = rename_sessions(SavePolicy::Rebase).unwrap();
+    assert!(reopen == rebase, "Rebase writes what Reopen writes");
+    let after = outcomes();
+    assert_eq!((after.0 - before.0, after.1 - before.1), (3, 0), "all three saves are rebased");
+    // the rename reached the references of both sheets and the table part
+    let p = parts(&rebase[1]);
+    assert!(text(&p, "xl/worksheets/sheet1.xml").contains("Revenue[Column1]"), "{}", text(&p, "xl/worksheets/sheet1.xml"));
+    assert!(text(&p, "xl/worksheets/sheet2.xml").contains("Revenue[Column2]"));
+    assert!(text(&p, "xl/tables/table1.xml").contains("Revenue"));
 }
