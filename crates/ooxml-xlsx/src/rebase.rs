@@ -169,7 +169,12 @@ impl Workbook {
             use crate::journal::rebase::{Reason, note_reason};
             match &rebase {
                 Err(_) => note_reason(Reason::CoreDeclined),
-                Ok(_) if !self.can_rebase(&rerendered) => note_reason(Reason::CannotVouch),
+                Ok(_) if !self.can_rebase(&rerendered) => {
+                    note_reason(Reason::CannotVouch);
+                    for n in self.unvouched_parts(&rerendered) {
+                        crate::journal::rebase::note_part(&n);
+                    }
+                }
                 Ok(_) => {}
             }
         }
@@ -184,8 +189,14 @@ impl Workbook {
         if self.poisoned.is_some() || self.census.block.is_some() || self.census.bx_any {
             return false;
         }
+        self.unvouched_parts(rerendered).is_empty()
+    }
+
+    /// The re-rendered parts the rebase has no rebuilt state for (empty: all
+    /// are known).
+    fn unvouched_parts(&self, rerendered: &HashSet<String>) -> Vec<String> {
         let Ok(rels) = self.pkg.relationships(&self.workbook_part) else {
-            return false;
+            return rerendered.iter().cloned().collect();
         };
         let mut allowed: Vec<String> = vec![
             ooxml_core::opc::CONTENT_TYPES_PART.to_owned(),
@@ -200,7 +211,11 @@ impl Workbook {
         }
         let sheet_parts: HashSet<&str> =
             self.sheets.iter().filter(|s| s.kind == SheetKind::Worksheet).filter_map(|s| s.part.as_deref()).collect();
-        rerendered.iter().all(|n| sheet_parts.contains(n.as_str()) || allowed.iter().any(|a| a.eq_ignore_ascii_case(n)))
+        rerendered
+            .iter()
+            .filter(|n| !(sheet_parts.contains(n.as_str()) || allowed.iter().any(|a| a.eq_ignore_ascii_case(n))))
+            .cloned()
+            .collect()
     }
 
     /// Makes the output of [`Self::to_bytes_rebasable`] the workbook's original

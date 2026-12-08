@@ -49,3 +49,22 @@ pub(crate) fn note_reason(r: Reason) {
         c.set(a);
     });
 }
+
+#[cfg(test)]
+thread_local! {
+    /// The parts a "cannot vouch" save re-rendered that the rebase has no state
+    /// for, by name, on this thread.
+    pub(crate) static UNVOUCHED: std::cell::RefCell<std::collections::BTreeMap<String, u32>> = const { std::cell::RefCell::new(std::collections::BTreeMap::new()) };
+}
+
+#[cfg(test)]
+pub(crate) fn note_part(name: &str) {
+    UNVOUCHED.with(|m| *m.borrow_mut().entry(name.to_owned()).or_default() += 1);
+}
+
+/// How many "cannot vouch" saves re-rendered `xl/metadata.xml` (or any part
+/// whose name contains `needle`), on this thread.
+#[cfg(test)]
+pub(crate) fn unvouched_count(needle: &str) -> u32 {
+    UNVOUCHED.with(|m| m.borrow().iter().filter(|(k, _)| k.contains(needle)).map(|(_, v)| *v).sum())
+}

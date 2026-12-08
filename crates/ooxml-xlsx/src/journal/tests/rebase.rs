@@ -41,7 +41,8 @@ pub(super) fn print_tally(label: &str) {
     let (rebased, fell_back) = outcomes();
     let reasons = crate::journal::rebase::REASONS.with(std::cell::Cell::get);
     let by: Vec<String> = crate::journal::rebase::REASON_NAMES.iter().zip(reasons).map(|(n, c)| format!("{n}: {c}")).collect();
-    eprintln!("REBASE_TALLY {label}: rebased {rebased}, fell back {fell_back} ({})", by.join(", "));
+    let metadata = crate::journal::rebase::unvouched_count("metadata");
+    eprintln!("REBASE_TALLY {label}: rebased {rebased}, fell back {fell_back} ({}), unvouched metadata parts: {metadata}", by.join(", "));
 }
 
 /// The state check of oracle 12/13's white box: `live`'s shadow against a fresh
