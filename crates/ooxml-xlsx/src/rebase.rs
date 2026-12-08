@@ -43,6 +43,8 @@ use crate::error::{Error, Result};
 use crate::workbook::{REL_METADATA, REL_SHARED_STRINGS, Workbook};
 
 const REL_STYLES: &str = "http://schemas.openxmlformats.org/officeDocument/2006/relationships/styles";
+const REL_DRAWING: &str = "http://schemas.openxmlformats.org/officeDocument/2006/relationships/drawing";
+const REL_CHART: &str = "http://schemas.openxmlformats.org/officeDocument/2006/relationships/chart";
 
 /// The census slices a rebase copies instead of scanning.
 pub(crate) struct CensusReuse<'a> {
@@ -135,6 +137,9 @@ pub(crate) struct RebaseHooks {
     /// `cm` against the old blocks.
     #[cfg(test)]
     pub(crate) skip_metadata_rebuild: bool,
+    /// The deleted sheet ids stay (the next sheet id would skip them).
+    #[cfg(test)]
+    pub(crate) keep_removed_sheet_ids: bool,
 }
 
 /// What [`Workbook::to_bytes_rebasable`] prepared: the core's rebase and the
@@ -235,6 +240,13 @@ impl Workbook {
                 None => declined.push(rels_part),
             }
         }
+        // The chart-sheet bundle (C6f): a chart sheet, its drawing, the charts
+        // the drawing holds and their relationships. Nothing derived reads them.
+        allowed.extend(self.chartsheet_bundle());
+        #[cfg(test)]
+        if crate::journal::rebase::VOUCH_EVERY_DRAWING.with(std::cell::Cell::get) {
+            allowed.extend(rerendered.iter().filter(|n| n.starts_with("xl/drawings/") || n.starts_with("xl/charts/")).cloned());
+        }
         let sheet_parts: HashSet<&str> =
             self.sheets.iter().filter(|s| s.kind == SheetKind::Worksheet).filter_map(|s| s.part.as_deref()).collect();
         let mut out: Vec<String> = rerendered
@@ -243,6 +255,32 @@ impl Workbook {
             .cloned()
             .collect();
         out.extend(declined);
+        out
+    }
+
+    /// The parts of the chart sheets' bundles, as the output holds them: each
+    /// chart sheet's part and relationships, the drawing its `drawing`
+    /// relationship names and that drawing's relationships, and the charts the
+    /// drawing's `chart` relationships name. A relationship part that cannot be
+    /// read leaves the rest of that sheet's bundle out (so it stays unvouched).
+    fn chartsheet_bundle(&self) -> Vec<String> {
+        let mut out = Vec::new();
+        #[cfg(test)]
+        if crate::journal::rebase::NO_CHARTSHEET_BUNDLE.with(std::cell::Cell::get) {
+            return out;
+        }
+        for s in self.sheets.iter().filter(|s| s.kind == SheetKind::Chartsheet) {
+            let Some(sheet) = s.part.as_deref() else { continue };
+            let Ok(rels) = self.pkg.relationships(sheet) else { continue };
+            out.push(sheet.to_owned());
+            out.push(ooxml_core::opc::rels_part_name(Some(sheet)));
+            for drawing in rels.by_type(REL_DRAWING).filter_map(|r| rels.resolve(r)).filter(|d| self.pkg.contains(d)) {
+                let Ok(drels) = self.pkg.relationships(&drawing) else { continue };
+                out.push(ooxml_core::opc::rels_part_name(Some(&drawing)));
+                out.extend(drels.by_type(REL_CHART).filter_map(|r| drels.resolve(r)).filter(|c| self.pkg.contains(c)));
+                out.push(drawing);
+            }
+        }
         out
     }
 
@@ -404,7 +442,13 @@ impl Workbook {
         self.parked_strings = None;
         self.style_sensitive = None;
         self.structural_calc = None;
-        self.removed_sheet_ids.clear();
+        #[cfg(test)]
+        let keep_removed = hooks.keep_removed_sheet_ids;
+        #[cfg(not(test))]
+        let keep_removed = false;
+        if !keep_removed {
+            self.removed_sheet_ids.clear();
+        }
         self.table_high_water = 0;
         self.table_names = None;
         self.objects = Default::default();

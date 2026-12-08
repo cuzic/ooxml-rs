@@ -3719,3 +3719,41 @@ Numbers follow the bibliography compiled for this ADR (Evidence, above).
 - [7-2] ExcelJS 4.x README.
 - [7-5] Open XML SDK: "How to: Parse and read a large spreadsheet document".
 - [7-8] Vajna, M. "InteropGrabBag in LibreOffice Writer." FOSDEM 2014.
+- **C6f: the rebase covers the chart-sheet bundle (2026-12-08).** (a) *Which parts.* The tally of the fallbacks of
+  oracles 12 and 13 (2,000 cases of each generator, release, `PROPTEST_RNG_SEED=7`; part occurrences over saves) showed
+  the chart sheet's `xl/chartsheets/sheetN.xml` in 260 / 263 / 234 / 291 fallbacks (12 / 12 structural / 13 / 13
+  structural), with its rels, `xl/drawings/drawingN.xml` (+ rels) and `xl/charts/chartN.xml` in the same saves; every chart
+  in the oracles is a chart sheet's. (b) *Derived state that reads them.* None. The sheet list, ids, kinds and positions
+  (`SheetEntry`, `first_visible`, `Env::sheets_lc`, the names' scopes) are read from the workbook part and are rebuilt by
+  every rebase (`Loaded::load`; `same_sheets` still refuses a rebase whose list differs from the session's); the census
+  scans worksheets, macro and dialog sheets only (a chart sheet has no entry, and the orphan scan is skipped by a rebase,
+  whose part list changes only by chart sheets and worksheets the session already tracked); the registries, the graph, the
+  indexes and the contexts are per worksheet; `ObjectState` (media index, shape high-water marks) is reset, as at open; the
+  deleted sheet ids are cleared (a fresh open takes them from the workbook part and the calcChain); the part-name and
+  relationship-id allocators are the package's `removed_names` / `removed_rel_ids`, which the core rebase clears
+  (`RemovalHistoryKept`, C6b); the drawing and chart counters are not state (`Numbered` takes the next free number
+  from the package, `drawing_shape_max` reads the drawing). `Workbook::refresh_chart_caches` and the formula rewrites read
+  the chart parts at the call. (c) *Rule.* `unvouched_parts` allows, besides what it did, the parts of the chart sheets'
+  bundles **as the output holds them**: each chart sheet's part and rels, the drawing its `drawing` relationship names with
+  its rels, and the charts that drawing's `chart` relationships name (`chartsheet_bundle`). A chart or drawing of a
+  worksheet is not in a bundle and still reopens (follow-up: images). (d) *Tests* (`journal/tests/rebase.rs`).
+  `chart_sheets_across_saves_are_rebased`: a chart sheet added and saved twice, a worksheet and a row insert beside it (the
+  insert rewrites the chart's formulas), a session cut back to the commit mark after a save, the chart sheet removed, a new
+  one added in the freed part names, a last save; on a Base with and without a chart sheet; every save is rebased, the
+  outputs are `Reopen`'s, and the white-box comparison with a fresh open (no new exception, no new compared field) and
+  oracle 13's `compare` pass after each save. `a_chart_sheet_save_rerenders_the_bundle_and_is_rebased` (the five parts
+  are re-rendered; a chart re-rendered alone in a second session is rebased) and `a_worksheets_chart_is_not_in_the_bundle`.
+  Mutants, each killed by a named test: the deleted sheet ids kept (a stale sheet-id counter;
+  `mutant_rebase_keeps_the_removed_sheet_ids_is_killed`), drawings and charts vouched by name instead of by what a chart
+  sheet reaches (`mutant_rebase_vouches_every_drawing_is_killed`), the bundle not vouched (`mutant_rebase_without_the_bundle_is_killed`).
+  (e) *Fallbacks* (same cases and seed before and after; saves that fell back; rebased plus fell back is unchanged per
+  run): oracle 12 642 -> 420; 12 structural 348 -> 104; oracle 13 557 -> 325; 13 structural 479 -> 123. Chart-sheet parts
+  among the unvouched: 0 after. Every other part's count is unchanged. What remains, by part: the sheet rels (hyperlinks),
+  images (their drawings and media), comments and vml, tables. (f) *Cost* (release, `measure::rebase_cost_chartsheet`,
+  the §7.3 fixture, 2,000 ops plus one chart sheet, median of 3, one run per row; `OOXML_NO_CHARTSHEET_BUNDLE=1` is the
+  "before"): 10,000 rows, sequential `to_bytes` 75-78 ms: save + rebase 8.28x before (it fell back; save + reopen 8.64x) ->
+  **3.73x** now (save + reopen 7.64x), second session 102 -> 42 us/op, second save 2.07x -> 1.96x. 100,000 rows, 692-707 ms:
+  7.76x -> 7.79x (save + reopen 7.89-8.43x): the save is dominated by something the rebase does not touch. Both
+  policies pay it, and a worksheet add instead of the chart sheet gives 2.75x at 100,000 rows. `add_chart_sheet` ends in
+  `Workbook::rebuild()`, which resets the registries, contexts and indexes; the save's R4 then probably activates
+  them by scanning every sheet again (not profiled). That is the edit side, not the rebase (open question).

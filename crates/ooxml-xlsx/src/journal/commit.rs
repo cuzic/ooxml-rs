@@ -127,6 +127,8 @@ pub(crate) enum SaveMutant {
     RebaseKeepsStaleCmSet,
     /// The metadata part is not read again: sheets scanned afresh read `cm` against the old blocks.
     RebaseSkipsMetadataRebuild,
+    /// The deleted sheet ids (the sheet-id counter's memory) survive the rebase (C6f).
+    RebaseKeepsRemovedSheetIds,
     /// The Journal's `SheetId` vector is reversed after the save (oracle 13).
     ReversedSheetIds,
     /// The log is emptied before serialization has succeeded.
@@ -220,6 +222,7 @@ impl Journal {
             keep_registries: self.is_mutant(SaveMutant::RebaseKeepsRegistries),
             keep_stale_cm_set: self.is_mutant(SaveMutant::RebaseKeepsStaleCmSet),
             skip_metadata_rebuild: self.is_mutant(SaveMutant::RebaseSkipsMetadataRebuild),
+            keep_removed_sheet_ids: self.is_mutant(SaveMutant::RebaseKeepsRemovedSheetIds),
         };
         #[cfg(not(test))]
         let hooks = RebaseHooks::default();
