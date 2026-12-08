@@ -3783,6 +3783,48 @@ Numbers follow the bibliography compiled for this ADR (Evidence, above).
   the reopen's own cost and R4/`refresh_styles_registry`. Not done: a worksheet add (`finish`) and the other structural
   ops also drop the registries through `rebuild()`; narrowing them needs the same argument per op (a deleted sheet
   changes the `t="s"` counts).
+- **C6f follow-up 2: the other structural ops keep the registries across their rebuild (2026-12-08).** (a) *Which ops.*
+  Every public op that ends in `Workbook::rebuild()` reset `registries`, so the next string or style write (and the
+  next save's R4) scanned every worksheet to activate them again: 1.03-1.32 s (1.6-2.0x a `to_bytes`; 105-127 ms at 10,000 rows) at 100,000 rows for each op in the table below
+  (`measure::structural_ops_cost`, release, median of 3; the chart-sheet add had been fixed already). (b) *What a registry
+  depends on.* The string registry: the part, the item lookup (`si` bytes), `entries`, and `refs` = the `t="s"` cells over
+  the census sheets. The style registry: the styles part's tables and `max_ref`: the largest `s`/`style` over the census
+  sheets, and the largest number found after `numFmtId`, `dxfId`, `DxfId` in the **text of every XML part**
+  (`scan_ids`). `rebuild()` now goes through `rebuild_keeping(allow_empty, Keep)`, which puts back what an op names; the
+  default (`Keep::NONE`) is the old behaviour. `Change::keep_effective` takes the string registry back when the op's
+  `invalidate` stripped `t="s"` cells (`removed_shared_refs != 0`; round 2 M1 of #551), and
+  `Keep::unless_style_scan_text` takes the style registry back when a text the op adds or removes has one of the three
+  scan names (a sheet, name or table name `a dxfId='9' b`; a pathological name, but the scan reads text). (c) *Ops and
+  conditions.* **Kept** (strings unless a strip of `t="s"`; styles unless a scan name): `add_sheet`, `add_sheet_with_id`
+  (the new sheet has no cell; the name is checked), `add_chart_sheet` (the name and the chart's `Debug` text),
+  `move_sheet` (a reorder; no text added), `rename_sheet` (formula text, names and targets are rewritten, no cell; old and
+  new name checked), `rename_table` and `rename_table_column` when the header cell is not rewritten (names checked).
+  Kept without the strip condition (the op has no `invalidate`, no cell): `set_sheet_state` (strings; styles unless the
+  workbook part has a scan name), `set_tab_color(_attributes)` (strings; styles unless an old or new attribute value
+  has one), `set_defined_name(s)`, `set_global_defined_name(s)`, `Worksheet::set_print_references` (strings; styles
+  unless the workbook part or an argument has one). `Worksheet::insert_rows` and `insert_cols`: styles always (an insert
+  adds no cell and renumbers; no `s`, `style`, `dxfId` is added or removed), strings iff `delta == 0`, i.e. no `t="s"`
+  cache was stripped (when it was, `SharedStrings::apply` has adjusted `refs` by the strip's count already, but the
+  count is not argued here, so the registry is dropped). **Not changed** (equality not shown): `delete_sheet`,
+  `delete_sheet_strict`, `delete_sheet_allow_empty` (the sheet's `t="s"` cells, its largest `s` and the text of its
+  parts leave both registries), `Worksheet::delete_rows` and `delete_cols` (the same for the deleted cells; the grid
+  plan's `deleted_strings` reads `t` with `attr`, a scan reads it normalised, and adjusting `refs` by it would need that
+  agreement shown), and every op that ends in a shifted write (`rename_table_column` with a header cell,
+  `insert_table_rows`, `append_table_rows`, the table-column inserts: `apply_steps` with `shifted_sheet` rebuilds after
+  the write; the registries there are written by the write and were not argued against a shift). (d) *Tests*
+  (`journal/tests/keep.rs`; `rebase.rs::structural_ops_keep_the_registries_across_saves`): per op and per calc policy
+  (default, `KeepStaleCaches`, `Deferred`), on a base with 3D references, `CELL` and dependent caches stored as `t="s"`,
+  a table, and a sheet whose strings and style nobody else uses, with the registries activated bare and by writes:
+  what is kept equals a fresh activation (string lookup and `refs`; the whole style state, `max_ref` included, for the
+  bare activation), the next writes' bytes equal a reopen's, and the expectation of which registry survives is
+  asserted; scan-name text; refused calls (`Err` => byte-identical); Journal sessions under `Rebase` and `Reopen` write
+  equal bytes with `check_shadow` and `compare` after each save. Mutants: `DELETING_OPS_KEEP` (a deleting op restores
+  both registries; killed by `mutant_deleting_ops_keep_the_registries_is_killed`), `STRUCTURAL_KEEPS_STRIPPED_STRINGS`
+  (restore after a strip; `mutant_restoring_after_a_strip_is_killed`), `STRUCTURAL_DROPS_REGISTRIES` (the old
+  behaviour; `mutant_dropping_everything_is_killed`), `STYLE_SCAN_TEXT_IGNORED`
+  (`mutant_ignoring_the_style_scan_text_is_killed`). Five `journal/tests/fast.rs` tests used an insert as the way to a cold
+  style registry; `insert_first_row` now drops the registries itself. Oracles 12 and 13 (both families), 2,000 cases,
+  `PROPTEST_RNG_SEED=7`, Rebase, `--all-features`: pass. (e) *Cost*: `measure::structural_ops_cost` (release, `--all-features`, 2,000 session writes first, median of 3; before = the same tree with `OOXML_KR_DROP=1`'s behaviour, run from main). The next string write plus the next style write, 100,000 rows: `add_sheet` 1,110 -> **71 ms**, `move_sheet` 1,320 -> 267 ms (71 ms of it the registries, the rest the first write loading the moved sheet's index), `rename_sheet` 1,114 -> 72, `set_sheet_state` 1,113 -> 71, `set_tab_color` 1,113 -> 72, `set_defined_name` 1,119 -> 71, `set_print_references` 1,108 -> 72, `insert_rows` 1,767 -> 75, `insert_cols` 1,130 -> 73, `rename_table` 1,119 -> 82; `delete_sheet`, `delete_rows`, `delete_cols` and `rename_table_column` (header cell) unchanged (1,110 / 1,748 / 1,278 / 1,034 ms before, 1,117 / 1,707 / 1,215 / 1,108 after). A Journal save under Rebase after one logged op, against a sequential `to_bytes`, 100,000 rows: `add_sheet` 3.73x -> **2.25x**, `move_sheet` 4.03x -> 2.50x, `rename_sheet` 3.74x -> 2.23x, `insert_rows` 4.45x -> 2.62x, `delete_sheet` 4.69x -> 4.61x and `delete_rows` 4.43x -> 4.43x (unchanged); 10,000 rows: 3.81x -> 2.39x, 4.21x -> 2.74x, 3.94x -> 2.43x, 4.73x -> 2.79x, delete_sheet 4.62x -> 4.76x, delete_rows 4.66x -> 4.61x. What remains of a kept save is the Rebase's own cost, `refresh_styles_registry` and, for a structural op, `rebuild()` itself (0.44 s at 100,000 rows in the op, not in the save). The deleting ops stay at the scan; the same argument per op (the exact `refs` and `max_ref` after the deleted cells) would remove it.
 - **C6g: the rebase covers a worksheet's relationships part that only gained hyperlink relationships (2026-12-08).**
   (a) *Which saves.* The tally of C6f's fallbacks (same cases and seed) had `xl/worksheets/_rels/sheet1.xml.rels`
   in every fallback of oracle 12 (420) and 12 structural (104), and in 297 of oracle 13's 325 and 117 of 13
