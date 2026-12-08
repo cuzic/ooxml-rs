@@ -924,7 +924,7 @@ impl Workbook {
                 // `s`, so the style registry is unaffected. Everything else `rebuild`
                 // refreshes is position-keyed or read from the workbook part.
                 #[cfg(test)]
-                let keep = !CHART_SHEET_DROPS_REGISTRIES.with(std::cell::Cell::get);
+                let keep = !STRUCTURAL_DROPS_REGISTRIES.with(std::cell::Cell::get);
                 #[cfg(not(test))]
                 let keep = true;
                 let mut registries = std::mem::take(&mut wb.registries);
@@ -933,7 +933,7 @@ impl Workbook {
                     let strings = registries.strings.take();
                     wb.registries = registries;
                     #[cfg(test)]
-                    let stripped_strings = stripped_strings && !CHART_SHEET_KEEPS_STRIPPED_STRINGS.with(std::cell::Cell::get);
+                    let stripped_strings = stripped_strings && !STRUCTURAL_KEEPS_STRIPPED_STRINGS.with(std::cell::Cell::get);
                     if !stripped_strings {
                         wb.registries.strings = strings;
                     }
@@ -2111,11 +2111,11 @@ fn collect_registered_formulas(
 #[cfg(test)]
 thread_local! {
     /// Mutant: `add_chart_sheet` drops the registries, as `rebuild` does.
-    pub(crate) static CHART_SHEET_DROPS_REGISTRIES: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    pub(crate) static STRUCTURAL_DROPS_REGISTRIES: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
 }
 
 #[cfg(test)]
 thread_local! {
     /// Mutant: `add_chart_sheet` restores the string registry even after a strip of `t="s"` cells.
-    pub(crate) static CHART_SHEET_KEEPS_STRIPPED_STRINGS: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    pub(crate) static STRUCTURAL_KEEPS_STRIPPED_STRINGS: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
 }

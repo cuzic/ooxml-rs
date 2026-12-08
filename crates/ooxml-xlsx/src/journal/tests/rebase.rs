@@ -1692,7 +1692,7 @@ fn chart_sheets_keep_the_registries_across_saves() {
 /// style registry decides is checked by writes after the adds, whose bytes
 /// equal those of a workbook that rescanned.
 fn registries_after_a_chart_sheet(drop_them: bool) -> Result<Vec<u8>, String> {
-    crate::sheet_ops::CHART_SHEET_DROPS_REGISTRIES.with(|c| c.set(drop_them));
+    crate::sheet_ops::STRUCTURAL_DROPS_REGISTRIES.with(|c| c.set(drop_them));
     let r = (|| {
         let mut wb = crate::Workbook::from_bytes(rich_base()).unwrap();
         let apply = |wb: &mut crate::Workbook, ops: &[OpInput]| -> Result<(), String> {
@@ -1730,7 +1730,7 @@ fn registries_after_a_chart_sheet(drop_them: bool) -> Result<Vec<u8>, String> {
         ])?;
         Ok(wb.to_bytes().unwrap())
     })();
-    crate::sheet_ops::CHART_SHEET_DROPS_REGISTRIES.with(|c| c.set(false));
+    crate::sheet_ops::STRUCTURAL_DROPS_REGISTRIES.with(|c| c.set(false));
     r
 }
 
@@ -1745,7 +1745,7 @@ fn add_chart_sheet_keeps_the_registries_equal_to_a_scan() {
 /// does; killed by the test above, which pins that they stay active.
 #[test]
 fn mutant_add_chart_sheet_drops_the_registries_is_killed() {
-    crate::sheet_ops::CHART_SHEET_DROPS_REGISTRIES.with(|c| c.set(true));
+    crate::sheet_ops::STRUCTURAL_DROPS_REGISTRIES.with(|c| c.set(true));
     let r = std::panic::catch_unwind(|| {
         // the kept side of the test above, with the mutant on
         let mut wb = crate::Workbook::from_bytes(rich_base()).unwrap();
@@ -1754,7 +1754,7 @@ fn mutant_add_chart_sheet_drops_the_registries_is_killed() {
         wb.add_chart_sheet("Plot", &chart, 1).unwrap();
         assert!(wb.registries.strings.is_some(), "the registries are active after the add");
     });
-    crate::sheet_ops::CHART_SHEET_DROPS_REGISTRIES.with(|c| c.set(false));
+    crate::sheet_ops::STRUCTURAL_DROPS_REGISTRIES.with(|c| c.set(false));
     assert!(r.is_err(), "the mutant is seen");
 }
 
@@ -1845,13 +1845,13 @@ fn a_chart_sheet_that_strips_string_caches_leaves_the_counts_of_a_fresh_open() {
 /// Mutant: the string registry is restored although the add stripped `t="s"` cells.
 #[test]
 fn mutant_chart_sheet_restores_a_stale_string_registry_is_killed() {
-    crate::sheet_ops::CHART_SHEET_KEEPS_STRIPPED_STRINGS.with(|c| c.set(true));
+    crate::sheet_ops::STRUCTURAL_KEEPS_STRIPPED_STRINGS.with(|c| c.set(true));
     let r = std::panic::catch_unwind(|| {
         for pos in 0..=3 {
             strip_session(crate::CalcPolicy::StripDependentCaches, pos);
         }
     });
-    crate::sheet_ops::CHART_SHEET_KEEPS_STRIPPED_STRINGS.with(|c| c.set(false));
+    crate::sheet_ops::STRUCTURAL_KEEPS_STRIPPED_STRINGS.with(|c| c.set(false));
     assert!(r.is_err(), "the mutant is seen");
 }
 
