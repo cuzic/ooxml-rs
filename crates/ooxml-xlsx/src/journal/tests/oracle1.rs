@@ -2180,3 +2180,35 @@ mod dimension_after_sheet_ops {
         });
     }
 }
+
+/// Issue #537: a `t="d"` write (`IsoDate`) reads as a content change to R3 (P compares
+/// the raw `t`/`v`) and the sequential path, so `fullCalcOnLoad` is set; the predicate's
+/// `Doc` ignored the raw value and expected it unset.
+#[cfg(test)]
+mod full_calc_after_revert_and_group_write {
+    use super::*;
+
+    #[test]
+    fn revert_then_group_write_of_an_empty_cell() {
+        run();
+    }
+
+    /// The bug was independent of the save policy.
+    #[test]
+    fn revert_then_group_write_of_an_empty_cell_under_reopen() {
+        let _g = super::super::rebase::policy(crate::journal::SavePolicy::Reopen);
+        run();
+    }
+
+    fn run() {
+        let case = Case {
+            fx: Fx::Position,
+            ops: vec![
+                GenOp::Content(Where::Grid(0, 3), Value::Revert),
+                GenOp::Groups(vec![(Where::Earlier(0), WVal::Iso("2024-01-02T03:04:05.000Z"))]),
+            ],
+            fault: None,
+        };
+        drive(&case, &mut Tally::default(), &mut FaultQueue::new()).finish_live();
+    }
+}
