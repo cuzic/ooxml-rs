@@ -328,7 +328,8 @@ fn the_generated_cases_catch_r3_seed_mutants_and_never_r1_group() {
     let case = super::oracle1::group_member_revert_case();
     super::oracle1::drive_with_mutant(&case, None);
     assert!(caught(|| super::oracle1::drive_with_mutant(&case, Some(M::R3SeedRaw))), "R3SeedRaw");
-    assert!(generated_kills(M::R3HandoffSeeded, 150) > 0, "R3HandoffSeeded");
+    // (500 draws: the keyed stream shifts whenever a generator arm is added, C6j)
+    assert!(generated_kills(M::R3HandoffSeeded, 500) > 0, "R3HandoffSeeded");
     assert_eq!(generated_kills(M::R1SkipGroup, 150), 0, "R1SkipGroup became observable");
 }
 

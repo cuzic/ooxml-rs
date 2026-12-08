@@ -133,6 +133,8 @@ pub(crate) enum SaveMutant {
     RebaseKeepsCommentState,
     /// The table id high-water mark and the table-name registry survive the rebase (C6i).
     RebaseKeepsTableRegistry,
+    /// The media (dedupe) index and the shape-id marks survive the rebase (C6j).
+    RebaseKeepsObjectState,
     /// The Journal's `SheetId` vector is reversed after the save (oracle 13).
     ReversedSheetIds,
     /// The log is emptied before serialization has succeeded.
@@ -229,6 +231,7 @@ impl Journal {
             keep_removed_sheet_ids: self.is_mutant(SaveMutant::RebaseKeepsRemovedSheetIds),
             keep_comment_state: self.is_mutant(SaveMutant::RebaseKeepsCommentState),
             keep_table_registry: self.is_mutant(SaveMutant::RebaseKeepsTableRegistry),
+            keep_object_state: self.is_mutant(SaveMutant::RebaseKeepsObjectState),
         };
         #[cfg(not(test))]
         let hooks = RebaseHooks::default();

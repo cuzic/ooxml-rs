@@ -247,6 +247,8 @@ enum BGen {
     Thread(u8),
     Image { kind: u8, at: u8 },
     Table { kind: u8, r: u8 },
+    /// A table named `Alpha{k}` with display name `Beta{k}` (kind 0), styled (1) or removed (2) by the display name.
+    DispTable { kind: u8, k: u8 },
     Break { kind: u8, n: u8 },
     View(u8, u8),
     State { sheet2: bool, s: u8 },
@@ -449,6 +451,11 @@ fn keyed_op_s() -> impl Strategy<Value = GenOp> {
         7 => Just(GenOp::SharedBait),
         8 => rc_s().prop_map(GenOp::RowCol),
         14 => bgen_s().prop_map(GenOp::Barrier),
+        // PR #548 round 2 m1: tables whose display name differs from the name, added, then
+        // styled or removed by the display name, are drawn often enough that the default-count
+        // oracle kills a table cached by its name (`table_display_name_mutant_is_killed_by_generated_cases`)
+        5 => (prop_oneof![4 => Just(0u8), 1 => Just(1u8), 1 => Just(2u8)], 0u8..2)
+            .prop_map(|(kind, k)| GenOp::Barrier(BGen::DispTable { kind, k })),
     ]
 }
 
@@ -763,6 +770,13 @@ impl Resolver {
                 let t = if *r >= 6 { t.display_name(table_ref(*r)) } else { t };
                 on(0, BarrierCall::AddTable(t))
             }
+            BGen::DispTable { kind: 0, k } => {
+                let range = ["E1:G4", "H7:J9"][usize::from(*k)];
+                let t = Table::new(crate::CellRange::parse(range).unwrap()).name(format!("Alpha{k}")).display_name(format!("Beta{k}"));
+                on(0, BarrierCall::AddTable(t))
+            }
+            BGen::DispTable { kind: 1, k } => on(0, BarrierCall::SetTableStyle(format!("Beta{k}"), Some(TableStyle::Medium(3)), [true, false, true, false])),
+            BGen::DispTable { k, .. } => on(0, BarrierCall::RemoveTable(format!("Beta{k}"))),
             BGen::Table { kind: 1, r } => on(0, BarrierCall::RemoveTable(table_ref(*r))),
             BGen::Table { kind: 2, r } => on(
                 0,
@@ -1592,6 +1606,33 @@ fn the_structural_generator_accepts_and_refuses_structural_ops() {
     }
     assert!(drawn >= 150 && accepted >= 100 && drawn - accepted >= 1, "drawn {drawn}, accepted {accepted}");
     assert!(kinds.len() >= 6, "{kinds:?}");
+}
+
+/// PR #548 round 2 m1: the display-name table arm of the generator is drawn often
+/// enough that the default-count oracle (256 cases, keyed and structural alternating,
+/// `finish_live`, the default policy) kills a table cached by its name instead of
+/// its display name (`CACHE_TABLE_NAME_NOT_DISPLAY_NAME`), the M1 regression of
+/// PR #548. Before the `DispTable` arm 9 of 256 cases drew such a table op and
+/// none killed the mutant; now 40 of 256 do (an add accepted, then a save) and 20 kill it.
+#[test]
+fn table_display_name_mutant_is_killed_by_generated_cases() {
+    use proptest::strategy::ValueTree;
+    use proptest::test_runner::TestRunner;
+    let mut runner = TestRunner::deterministic();
+    let (mut drawn, mut killed) = (0, 0);
+    for i in 0..256 {
+        let case = if i % 2 == 0 { case_s().new_tree(&mut runner).unwrap().current() } else { structural_case_s().new_tree(&mut runner).unwrap().current() };
+        drawn += u32::from(case.ops.iter().any(|op| matches!(op, GenOp::Barrier(BGen::DispTable { kind: 0, .. }))));
+        crate::tables::CACHE_TABLE_NAME_NOT_DISPLAY_NAME.with(|c| c.set(true));
+        let r = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            drive(&case, &mut Tally::default(), &mut FaultQueue::new()).finish_live();
+        }));
+        crate::tables::CACHE_TABLE_NAME_NOT_DISPLAY_NAME.with(|c| c.set(false));
+        killed += u32::from(r.is_err());
+    }
+    println!("display-name table adds drawn in {drawn} of 256 cases, mutant killed in {killed}");
+    assert!(drawn >= 25, "the display-name arm is drawn in {drawn} cases");
+    assert!(killed >= 10, "the table-cached-by-name mutant survives the generated cases: {killed}");
 }
 
 #[test]
