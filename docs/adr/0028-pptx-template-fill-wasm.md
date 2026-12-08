@@ -1,7 +1,7 @@
 # ADR-0028 — PowerPoint templates filled from JSON, in the browser
 
-- Status: **Proposed** (revision 3, 2026-12-08)
-- Review: [round 1](0028-opus-review-round1.md) found six Major issues, fixed in revision 2; [round 2](0028-opus-review-round2.md) found one Major, fixed with the Minor findings in revision 3.
+- Status: **Proposed** (revision 4, 2026-12-08)
+- Review: [round 1](0028-opus-review-round1.md) found six Major issues, fixed in revision 2; [round 2](0028-opus-review-round2.md) found one Major, fixed in revision 3; [round 3](0028-opus-review-round3.md) found one Major (empty text items), fixed in revision 4.
 - Date: 2026-12-08
 - Depends on [ADR-0005](0005-pptx-phase0.md) (text edits), [ADR-0008](0008-pptx-phase1-deck-reading.md) §4
   (cross-run replace), [ADR-0012](0012-pptx-phase2-slides-and-shapes.md) (duplicate, delete, move),
@@ -225,7 +225,11 @@ are not (they render in the enclosing scope, as in docxtemplater).
    `{{name}}` to `chapters`, but `tags` items also have `name`, so docxtemplater would print the
    tag's name. With strict data, steps 1–6 make our lookup and docxtemplater's agree on every
    accepted template. (Review r2 M1.)
-7. **Names docxtemplater reads from the value itself** — `length` and names made only of digits
+7. **Empty text items.** docxtemplater's default parser returns an empty-string item itself for
+   every name looked up inside it, so outer names would print as empty. `TextList` items therefore
+   have `"minLength": 1` in the schema, and validation refuses `""` there; an empty bullet is not
+   expressible in v1. (Review r3 M1; a T2 test and a §8 fixture.)
+8. **Names docxtemplater reads from the value itself** — `length` and names made only of digits
    (`hasOwn` on a string or array) — are analysis errors, as is a `}}` that closes no tag
    (docxtemplater rejects it as an unopened tag). (Review r2 m1.)
 
@@ -253,7 +257,7 @@ These cases are acceptance tests of T2.
 A notes paragraph is a **directive** when its whole text matches
 
 ```
-directive = key [ " (" type ")" ] ( ":" / "：" ) value
+directive = key sp* [ ( "(" / "（" ) type ( ")" / "）" ) ] sp* ( ":" / "：" ) value
 key       = "layout" / "description" / path
 path      = name *( "." name )        ; "points.head" is a property of an item of points
 type      = "text" / "bool" / "list" / "objects"
@@ -275,7 +279,7 @@ is the full-width colon a Japanese IME produces.) Any other paragraph — `URL: 
   `points.head: 要点を一文で`). A type hint that contradicts what §2.2 allows (`(text)` on a
   section) is an analysis error.
 - A directive whose value holds a tag is an analysis error.
-- `（bool）` with full-width parentheses and spaces before the colon are accepted. A paragraph that
+- A paragraph that
   is not a directive but looks like one — its text before the first colon, with spaces and
   parentheses (half- or full-width) removed, starts with a tag name or `layout`/`description` — is
   a warning naming the paragraph (`title(bool):`, `title :`), so a typo is not silently kept.
@@ -426,8 +430,11 @@ Render:
    restore, because no state outlives the call. Analysis and validation cover every refusal that
    depends on the template's content or a value's text; what remains is a count: slide ids and
    `p14:creationId`s may run out for very large `slides` lists (`SlideIdsExhausted`,
-   `CreationIdsExhausted`), reported as such. A tag paragraph or directive paragraph holding an
-   `a:fld` is an analysis error, so its removal is never refused. (Review r2 m2.) (Review r1 M6: neither `Presentation` nor `Package` is `Clone`, so there is no
+   `CreationIdsExhausted`), reported as such. Every paragraph render touches — tag paragraphs,
+   directive paragraphs, paragraphs holding value tags, copied paragraphs — is put through the
+   same paragraph-shape check the write path uses (`para_shape` in `write.rs`: `a:fld`,
+   `mc:AlternateContent`, unknown or out-of-order children) at analysis, and is an analysis error if
+   refused. (Review r2 m2, r3 m2.) (Review r1 M6: neither `Presentation` nor `Package` is `Clone`, so there is no
    snapshot.) T3's acceptance includes a `#[cfg(test)]` failure point after the k-th copy, asserting
    `Err` and that the input slice is unchanged.
 
@@ -449,7 +456,7 @@ structured-output modes reject). For the nested example of §2 with a title and 
         "points": { "type": "array", "items": {
                       "type": "object", "required": ["head", "details"], "additionalProperties": false,
                       "properties": { "head":    { "type": "string" },
-                                      "details": { "type": "array", "items": { "type": "string" } } } } } } }
+                                      "details": { "type": "array", "items": { "type": "string", "minLength": 1 } } } } } } }
   ] } } } }
 ```
 
@@ -504,6 +511,8 @@ export interface DataError { path: string; code: string; message: string }
   render with ours and with docxtemplater (`delimiters: { start: "{{", end: "}}" }`,
   `paragraphLoop: true`, `linebreaks: true`, a `nullGetter` that throws) and compare each shape's
   paragraph texts and levels. Formats are not compared (docxtemplater does not document them).
+  Only slide text bodies are compared: docxtemplater does not render notes slides, and the
+  fixtures have no tags in masters or layouts (which docxtemplater would render and we ignore).
   Intended differences, excluded from the comparison: strict validation (§6 step 1), a text body
   keeps one empty `a:p` (§2.1), single-line fields refuse `\n` (§4), spaces inside tags, shadowed names,
   `length`/digit names and stray `}}` are analysis errors (§1, §2.2).
@@ -557,10 +566,11 @@ After T4 merges, the JS API summary goes to the artifact session (cuzic-29). T2 
   metrics; v1 documents it, and the page can tell the model to respect the field descriptions.
 - **O3** Images and table-row loops (docxtemplater's row form: start tag in the first cell, end tag
   in the last cell of a row): v2.
-- **O5** Some structured-output modes may restrict property names (non-ASCII such as `見出し`). The
-  T4 gate tries the schema of a Japanese-named fixture with the model the artifact uses; if
-  refused, the schema gains ASCII aliases (`f1`, `f2`, … with the name in `description`) and
-  `Data::from_json` maps them back. (Review r2 m8.)
+- **O5** Some structured-output modes may restrict property names (non-ASCII such as `見出し`).
+  **Before T2 starts** (the schema and data shape are fixed there), a check sends the schema of a
+  Japanese-named fixture to the model the artifact uses; if refused, the schema gains ASCII
+  aliases (`f1`, `f2`, … with the name in `description`) and `Data::from_json` maps them back.
+  (Review r2 m8, r3 m3.)
 - **O4** docxtemplater compatibility is tested on text; if a difference shows up in a case the subset
   allows, ours changes to match unless it is one of the intended differences listed in §8.
 
