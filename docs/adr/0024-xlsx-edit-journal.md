@@ -3757,6 +3757,32 @@ Numbers follow the bibliography compiled for this ADR (Evidence, above).
   policies pay it, and a worksheet add instead of the chart sheet gives 2.75x at 100,000 rows. `add_chart_sheet` ends in
   `Workbook::rebuild()`, which resets the registries, contexts and indexes; the save's R4 then probably activates
   them by scanning every sheet again (not profiled). That is the edit side, not the rebase (open question).
+- **C6f follow-up: `add_chart_sheet` keeps the registries across its rebuild (2026-12-08).** (a) *Profile* (release,
+  100,000 rows, 2,000 ops plus one chart sheet, one run; timing instrumentation in `save_inner`, not committed). Of the
+  Rebase save's 2.4 s: R4 (`compact_sst` and `compact_styles_deferred`) **1.0-1.09 s** (a session that kept its registries:
+  0.09 s), `refresh_styles_registry` 0.47-0.52 s (the same with and without the add), `to_bytes_rebasable` 0.67 s,
+  `finish_calc` 0.07 s, the rebase 0.08 s. Sequentially (`measure::chart_sheet_phases`): `add_chart_sheet` 510 ms,
+  of which `Workbook::rebuild` alone 439 ms, `to_bytes` after it 654 ms (the same for a worksheet add). So the
+  suspected cause was half right: `rebuild()` itself is a one-time 0.44 s of the add (0.7x a `to_bytes`) and not what the
+  save pays; what the save pays is that `rebuild()` also resets `registries`, so R4 activated the string and the style
+  registry by scanning every worksheet. (b) *Update.* A chart sheet adds no worksheet, string or style, and the
+  registries are not position-keyed (the string registry: the part, the item lookup, `t="s"` counts; the style
+  registry: the tables and the largest references), so `add_chart_sheet` keeps them across `rebuild()`, **provided the add stripped no `t="s"` cell** (review round 1, M1: under the default policy the add strips the cached values of 3D-reference formulas, and the string registry's `refs` counts those cells; then the string registry is dropped and the next write scans, as before; the strip clears `t` and `<v>`, never `s`, so the style registry is always kept; the file's `sst/@count` is not lowered at the add, as for a worksheet add on main, a follow-up); everything else
+  `rebuild()` refreshes is read from the workbook part or keyed by sheet position and is rebuilt as before. When kept, the string
+  lookup equals a fresh activation (checked directly); the style registry's `max_ref` memo (a guard against references
+  that dangle in the original, which writes do not raise) is lower than a scan's after a style write and is not
+  compared: writes after the adds give the bytes of a workbook that rescanned. A refused add changes nothing
+  (`a_refused_chart_sheet_leaves_the_bytes_unchanged`). (c) *Tests* (`journal/tests/rebase.rs`):
+  `chart_sheets_keep_the_registries_across_saves` (Journal saves under Rebase and Reopen, equal bytes, white-box
+  comparison and `compare` after every save; a Base with tables, an image and names with a `localSheetId`),
+  `add_chart_sheet_keeps_the_registries_equal_to_a_scan`; mutant `mutant_add_chart_sheet_drops_the_registries_is_killed`
+  (the restore removed by hand also fails the test above); `a_chart_sheet_that_strips_string_caches_leaves_the_counts_of_a_fresh_open` (M1, default policy, `t="s"` caches of 3D formulas, positions 0-3, next write equals a reopen's) and `mutant_chart_sheet_restores_a_stale_string_registry_is_killed`. Oracles 12 and 13 (both families, and the chart-sheet
+  generators), 2,000 cases, `PROPTEST_RNG_SEED=7`, Rebase: pass. (d) *Cost* (`measure::rebase_cost_chartsheet`, median of
+  3; before = `OOXML_CS_DROP_REGISTRIES=1`): 10,000 rows save + rebase 3.87x -> **2.39x**, save + reopen 7.76x -> 6.23x;
+  100,000 rows 3.56x -> **2.14x** and 7.80x -> 6.41x (a save without the add: about 2.0x and 6.1x). What remains is
+  the reopen's own cost and R4/`refresh_styles_registry`. Not done: a worksheet add (`finish`) and the other structural
+  ops also drop the registries through `rebuild()`; narrowing them needs the same argument per op (a deleted sheet
+  changes the `t="s"` counts).
 - **C6g: the rebase covers a worksheet's relationships part that only gained hyperlink relationships (2026-12-08).**
   (a) *Which saves.* The tally of C6f's fallbacks (same cases and seed) had `xl/worksheets/_rels/sheet1.xml.rels`
   in every fallback of oracle 12 (420) and 12 structural (104), and in 297 of oracle 13's 325 and 117 of 13

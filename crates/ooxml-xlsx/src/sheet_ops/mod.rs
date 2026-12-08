@@ -908,10 +908,37 @@ impl Workbook {
         after.insert(position, Listed { name: name.to_owned(), kind, very_hidden: false });
         self.stage_app_xml(&mut change, &before, &after, None, None)?;
         if kind == SheetKind::Chartsheet {
+            // `invalidate` may have stripped `t="s"` caches of 3D-reference formulas
+            // (default policy): the string registry's `refs` counts those cells.
+            let stripped_strings = change.removed_shared_refs != 0;
             change.stage(&self.pkg, &mut plan)?;
             self.apply_registry_edit(plan, |wb| {
                 wb.fault_point(crate::workbook::ApplyStep::StructuralRebuild)?;
-                wb.rebuild()
+                // A chart sheet adds no worksheet, string or style: the registries
+                // (scans of every worksheet) are what a fresh activation of the new
+                // package would give, so they are kept and the next R4 or write does
+                // not scan every sheet again (ADR-0024 C6f follow-up). The exception
+                // is a strip of `t="s"` cells (3D-reference caches under the default
+                // policy): the string registry counts them, so it is dropped then and
+                // the next write scans. The strip clears `t` and `<v>` only, never
+                // `s`, so the style registry is unaffected. Everything else `rebuild`
+                // refreshes is position-keyed or read from the workbook part.
+                #[cfg(test)]
+                let keep = !CHART_SHEET_DROPS_REGISTRIES.with(std::cell::Cell::get);
+                #[cfg(not(test))]
+                let keep = true;
+                let mut registries = std::mem::take(&mut wb.registries);
+                wb.rebuild()?;
+                if keep {
+                    let strings = registries.strings.take();
+                    wb.registries = registries;
+                    #[cfg(test)]
+                    let stripped_strings = stripped_strings && !CHART_SHEET_KEEPS_STRIPPED_STRINGS.with(std::cell::Cell::get);
+                    if !stripped_strings {
+                        wb.registries.strings = strings;
+                    }
+                }
+                Ok(())
             })?;
         } else {
             self.finish(plan, change)?;
@@ -2079,4 +2106,16 @@ fn collect_registered_formulas(
     }
     path.pop();
     Ok(())
+}
+
+#[cfg(test)]
+thread_local! {
+    /// Mutant: `add_chart_sheet` drops the registries, as `rebuild` does.
+    pub(crate) static CHART_SHEET_DROPS_REGISTRIES: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+#[cfg(test)]
+thread_local! {
+    /// Mutant: `add_chart_sheet` restores the string registry even after a strip of `t="s"` cells.
+    pub(crate) static CHART_SHEET_KEEPS_STRIPPED_STRINGS: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
 }
