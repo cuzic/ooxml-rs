@@ -22,7 +22,7 @@ const SML: &str = crate::SML_NS;
 const R: &str = "http://schemas.openxmlformats.org/officeDocument/2006/relationships";
 const RID: QName = QName::new(R, "id");
 const REL_NS: [NsDecl<'static>; 1] = [NsDecl::new("r", R)];
-const TABLE_TYPE: &str = "application/vnd.openxmlformats-officedocument.spreadsheetml.table+xml";
+pub(crate) const TABLE_TYPE: &str = "application/vnd.openxmlformats-officedocument.spreadsheetml.table+xml";
 
 fn attr(local: &'static str) -> QName {
     QName::new("", local)

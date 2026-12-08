@@ -155,7 +155,21 @@ thread_local! {
 
 #[cfg(test)]
 thread_local! {
-    /// Test mutant: every part under `xl/drawings/` and `xl/tables/` is vouched
-    /// for by name, not only the comment parts (C6h).
-    pub(crate) static VOUCH_EVERY_VML_DRAWING: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    /// Test mutant: every part under `xl/drawings/` is vouched for by name, not
+    /// only the comment parts (C6h, renamed in C6i: PR #546 n1).
+    pub(crate) static VOUCH_EVERY_OBJECT_PART: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+#[cfg(test)]
+thread_local! {
+    /// Test switch: the table parts are not vouched for (a save that re-renders
+    /// one reopens, as before C6i). The "before" of the measurement.
+    pub(crate) static NO_TABLE_PARTS: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+#[cfg(test)]
+thread_local! {
+    /// Test mutant: every part under `xl/tables/` is vouched for by name, whatever
+    /// names it (C6i).
+    pub(crate) static VOUCH_EVERY_TABLE_PART: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
 }

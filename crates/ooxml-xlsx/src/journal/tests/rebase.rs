@@ -412,12 +412,17 @@ fn the_generators_reach_rebased_and_reopened_saves() {
     let _g = policy(SavePolicy::Rebase);
     let before = outcomes();
     let mut runner = TestRunner::deterministic();
-    for structural in [false, true] {
+    // (what still falls back is rare since C6i: the loop stops at the first one)
+    'cases: for structural in [false, true] {
         let s = paired_case_s(structural);
-        for _ in 0..40 {
+        for _ in 0..150 {
             let (l1, l2) = s.new_tree(&mut runner).unwrap().current();
             let mut p = drive(&l1, &mut Tally::default(), &mut FaultQueue::new());
             bisimulate(&mut p.j, &super::oracle1::steps_of(&l2), None).unwrap();
+            let seen = outcomes();
+            if seen.0 - before.0 > 30 && seen.1 - before.1 > 0 {
+                break 'cases;
+            }
         }
     }
     let after = outcomes();
@@ -1119,10 +1124,9 @@ fn the_rebase_vouches_a_sheet_rels_part_only_for_hyperlink_relationships() {
             |j| {
                 let pkg = &mut j.shadow_mut().pkg;
                 let rels = String::from_utf8(pkg.read_part(SHEET1_RELS).unwrap()).unwrap();
-                let at = rels.find("<Relationship ").unwrap();
+                // the drawing relationship (not of the family: hyperlink, notes, tables)
+                let at = rels[..rels.find("/relationships/drawing\"").unwrap()].rfind("<Relationship ").unwrap();
                 let end = at + rels[at..].find("/>").unwrap() + 2;
-                let first_is_hyperlink = rels[at..end].contains("/hyperlink\"");
-                assert!(!first_is_hyperlink, "the Base's first relationship is not a hyperlink: {rels}");
                 pkg.set_part(SHEET1_RELS, format!("{}{}", &rels[..at], &rels[end..])).unwrap();
             },
             true
@@ -1265,9 +1269,9 @@ fn note_parts_across_saves_are_rebased() {
     }
 }
 
-/// The rule itself: the comment parts are vouched for, a drawing or a table
-/// edited alone is not (and a save that only edits an existing note re-renders
-/// the comments part, which is).
+/// The rule itself: the comment parts are vouched for, a drawing edited alone
+/// is not (and a save that only edits an existing note re-renders the comments
+/// part, which is).
 #[test]
 fn comment_parts_are_vouched_and_other_object_parts_are_not() {
     // a note edited: the comments part alone is re-rendered, and vouched for
@@ -1276,11 +1280,106 @@ fn comment_parts_are_vouched_and_other_object_parts_are_not() {
     let parts = j.shadow().rerendered_parts();
     assert!(parts.iter().any(|p| p.contains("comments")), "the comments part is re-rendered: {parts:?}");
     assert!(j.shadow().to_bytes_rebasable_against(Some(&j.base.clone())).unwrap().1.is_some(), "a note edit is rebased");
-    // a table's style, a drawing's image: not vouched for
+    // a drawing's image (the Base has an image): not vouched for
     let mut j = open(&table_base(), None);
-    run_ops(&mut j, &[cell_call("A1", BarrierCall::SetTableStyle("Table1".into(), None, [true, false, true, false]))]);
-    assert!(j.shadow().rerendered_parts().iter().any(|p| p.starts_with("xl/tables/")), "the table part is re-rendered");
-    assert!(j.shadow().to_bytes_rebasable_against(Some(&j.base.clone())).unwrap().1.is_none(), "a table edit is not vouched for");
+    run_ops(&mut j, &[image("E30")]);
+    assert!(j.shadow().rerendered_parts().iter().any(|p| p.starts_with("xl/drawings/")), "the drawing is re-rendered");
+    assert!(j.shadow().to_bytes_rebasable_against(Some(&j.base.clone())).unwrap().1.is_none(), "an image edit is not vouched for");
+}
+
+const REL_TY: &str = "http://schemas.openxmlformats.org/officeDocument/2006/relationships/";
+const THREADED_REL: &str = "http://schemas.microsoft.com/office/2017/10/relationships/threadedComment";
+
+/// Appends a relationship of type `ty` to the first sheet's rels part (a part
+/// of the package as `target` says, relative to the sheet's rels).
+fn add_part_rel(j: &mut Journal, ty: &str, target: &str) {
+    let pkg = &mut j.shadow_mut().pkg;
+    let rels = String::from_utf8(pkg.read_part(SHEET1_RELS).unwrap()).unwrap();
+    let end = rels.rfind("</Relationships>").unwrap();
+    let new = format!("{}<Relationship Id=\"rId90\" Type=\"{ty}\" Target=\"{target}\"/>{}", &rels[..end], &rels[end..]);
+    pkg.set_part(SHEET1_RELS, new).unwrap();
+}
+
+/// Whether the save of the shadow of [`table_base`] after `ops` (and `edit`) is
+/// rebased.
+fn table_base_plan(edit: impl FnOnce(&mut Journal), ops: &[OpInput]) -> bool {
+    let mut j = open(&table_base(), None);
+    run_ops(&mut j, ops);
+    edit(&mut j);
+    j.shadow().to_bytes_rebasable_against(Some(&j.base.clone())).unwrap().1.is_some()
+}
+
+/// PR #546 review m1: a relationship of a comment type vouches the part it
+/// names only when that part has the comment content type. A `comments`
+/// relationship that names a drawing (or a `threadedComment`, a `vmlDrawing`
+/// one) leaves the re-rendered drawing unvouched; the real comment parts of
+/// the same sheet are still vouched.
+#[test]
+fn a_comment_relationship_vouches_only_a_part_of_the_comment_content_type() {
+    let drawing = |j: &Journal| j.shadow().pkg.part_names().find(|n| n.starts_with("xl/drawings/drawing")).map(str::to_owned).unwrap();
+    let tweak = [image("E30")];
+    assert!(!table_base_plan(|_| {}, &tweak), "an image edit alone is declined");
+    for ty in [format!("{REL_TY}comments"), THREADED_REL.to_owned(), format!("{REL_TY}vmlDrawing")] {
+        let ok = table_base_plan(
+            |j| {
+                let target = format!("../drawings/{}", drawing(j).rsplit('/').next().unwrap());
+                add_part_rel(j, &ty, &target);
+            },
+            &tweak,
+        );
+        assert!(!ok, "{ty} naming a drawing does not vouch it");
+    }
+    // the sheet's own note part, edited (the Base has a note), is vouched
+    assert!(table_base_plan(|_| {}, &[set_note("C3", "edited")]), "a real comments part");
+}
+
+/// The table rule: the part a `table` relationship names is vouched when it
+/// has the table content type; a table part no `table` relationship names, a
+/// `table` relationship that names another kind of part, and a table part the
+/// Base's rels do not reach are not.
+#[test]
+fn table_parts_are_vouched_by_relationship_and_content_type() {
+    let style = [super::barrier2::on(0, BarrierCall::SetTableStyle("Table1".into(), None, [true, false, true, false]))];
+    assert!(table_base_plan(|_| {}, &style), "a table edit is rebased");
+    assert!(table_base_plan(|_| {}, &[super::barrier2::on(0, BarrierCall::RemoveTable("Table1".into()))]), "a table removed is rebased");
+    // a table relationship naming a drawing does not vouch the drawing
+    let tweak = [image("E30")];
+    assert!(
+        !table_base_plan(|j| add_part_rel(j, &format!("{REL_TY}table"), "../drawings/drawing1.xml"), &tweak),
+        "a table relationship naming a drawing"
+    );
+    // the table part loses its table relationship (it is now a hyperlink one): nothing names it
+    let ok = table_base_plan(
+        |j| {
+            let pkg = &mut j.shadow_mut().pkg;
+            let rels = String::from_utf8(pkg.read_part(SHEET1_RELS).unwrap()).unwrap();
+            let marked = format!("{REL_TY}table\"");
+            assert!(rels.contains(&marked), "{rels}");
+            pkg.set_part(SHEET1_RELS, rels.replace(&marked, &format!("{REL_TY}hyperlink\""))).unwrap();
+        },
+        &style,
+    );
+    assert!(!ok, "a table part no table relationship names");
+}
+
+/// Mutant: every part under `xl/tables/` is vouched for, whatever names it;
+/// killed by the rule test (an unnamed table part is declined).
+#[test]
+fn mutant_rebase_vouches_every_table_part_is_killed() {
+    crate::journal::rebase::VOUCH_EVERY_TABLE_PART.with(|c| c.set(true));
+    let r = std::panic::catch_unwind(table_parts_are_vouched_by_relationship_and_content_type);
+    crate::journal::rebase::VOUCH_EVERY_TABLE_PART.with(|c| c.set(false));
+    assert!(r.is_err(), "the mutant is seen");
+}
+
+/// Mutant: the table parts are not vouched for (every table save reopens);
+/// killed by the rule test.
+#[test]
+fn mutant_rebase_without_the_table_parts_is_killed() {
+    crate::journal::rebase::NO_TABLE_PARTS.with(|c| c.set(true));
+    let r = std::panic::catch_unwind(table_parts_are_vouched_by_relationship_and_content_type);
+    crate::journal::rebase::NO_TABLE_PARTS.with(|c| c.set(false));
+    assert!(r.is_err(), "the mutant is seen");
 }
 
 /// Mutant: the comment GUIDs, the VML block high-water mark and the object
@@ -1294,13 +1393,13 @@ fn mutant_rebase_keeps_the_comment_state_is_killed() {
     rebased_diff(&oracle(), &ops, None).unwrap();
 }
 
-/// Mutant: every part under `xl/drawings/` and `xl/tables/` is vouched for by
-/// name; killed by the rule test (a table edited alone is declined).
+/// Mutant: every part under `xl/drawings/` is vouched for by name; killed by the
+/// rule test (an image added alone is declined; PR #546 n1).
 #[test]
 fn mutant_rebase_vouches_every_object_part_is_killed() {
-    crate::journal::rebase::VOUCH_EVERY_VML_DRAWING.with(|c| c.set(true));
+    crate::journal::rebase::VOUCH_EVERY_OBJECT_PART.with(|c| c.set(true));
     let r = std::panic::catch_unwind(comment_parts_are_vouched_and_other_object_parts_are_not);
-    crate::journal::rebase::VOUCH_EVERY_VML_DRAWING.with(|c| c.set(false));
+    crate::journal::rebase::VOUCH_EVERY_OBJECT_PART.with(|c| c.set(false));
     assert!(r.is_err(), "the mutant is seen");
 }
 

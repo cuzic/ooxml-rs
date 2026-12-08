@@ -40,7 +40,9 @@ use ooxml_core::{PartStateKind, Rebase};
 
 use crate::census::{Census, SheetEntry, SheetKind};
 use crate::error::{Error, Result};
-use crate::workbook::{REL_METADATA, REL_SHARED_STRINGS, Workbook};
+use crate::comments::{NOTES_TYPE, threads, vml};
+use crate::tables::TABLE_TYPE;
+use crate::workbook::{REL_METADATA, REL_SHARED_STRINGS, REL_TABLE, Workbook};
 
 const REL_STYLES: &str = "http://schemas.openxmlformats.org/officeDocument/2006/relationships/styles";
 const REL_DRAWING: &str = "http://schemas.openxmlformats.org/officeDocument/2006/relationships/drawing";
@@ -51,8 +53,8 @@ const REL_VML: &str = "http://schemas.openxmlformats.org/officeDocument/2006/rel
 const REL_THREADED: &str = "http://schemas.microsoft.com/office/2017/10/relationships/threadedComment";
 const REL_PERSON: &str = "http://schemas.microsoft.com/office/2017/10/relationships/person";
 /// The relationship types a worksheet's rels part may gain, lose or change
-/// without the rebase declining (C6g hyperlinks, C6h notes and threads).
-const SHEET_REL_FAMILY: [&str; 4] = [REL_HYPERLINK, REL_NOTES, REL_VML, REL_THREADED];
+/// without the rebase declining (C6g hyperlinks, C6h notes and threads, C6i tables).
+const SHEET_REL_FAMILY: [&str; 5] = [REL_HYPERLINK, REL_NOTES, REL_VML, REL_THREADED, REL_TABLE];
 
 fn is_family_rel(ty: &str) -> bool {
     SHEET_REL_FAMILY.contains(&ty)
@@ -290,6 +292,11 @@ impl Workbook {
         // comments and the persons. Nothing derived reads them (the comment,
         // shape and object bookkeeping is reset by every rebase).
         allowed.extend(self.comment_parts(&rels));
+        // The table parts (C6i): the parts the worksheets' `table` relationships
+        // name. The state read from them (the sheet contexts' table headers, the
+        // id and name registry) is kept in step by the table edits, or reset by
+        // every rebase, and equals a fresh open's.
+        allowed.extend(self.table_parts());
         let sheet_parts: HashSet<&str> =
             self.sheets.iter().filter(|s| s.kind == SheetKind::Worksheet).filter_map(|s| s.part.as_deref()).collect();
         let mut out: Vec<String> = rerendered
@@ -349,28 +356,61 @@ impl Workbook {
 
     /// The comment parts as the output holds them: what each worksheet's
     /// `comments`, `vmlDrawing` and `threadedComment` relationships name, and
-    /// the workbook's `person` part (`workbook_rels`). A relationship that
-    /// does not resolve to a part of the package names nothing.
+    /// the workbook's `person` part (`workbook_rels`), each only when the part
+    /// has the content type its relationship promises (a relationship alone
+    /// names no comment part: PR #546 review m1). A relationship that does not
+    /// resolve to a part of the package names nothing.
     fn comment_parts(&self, workbook_rels: &ooxml_core::opc::Relationships) -> Vec<String> {
         let mut out = Vec::new();
         #[cfg(test)]
         if crate::journal::rebase::NO_COMMENT_PARTS.with(std::cell::Cell::get) {
             return out;
         }
-        let mut name = |rels: &ooxml_core::opc::Relationships, types: &[&str]| {
-            for ty in types {
-                out.extend(rels.by_type(ty).filter_map(|r| rels.resolve(r)).filter(|p| self.pkg.contains(p)).map(|p| self.pkg.part_name(&p).map_or(p, str::to_owned)));
+        let mut name = |rels: &ooxml_core::opc::Relationships, types: &[(&str, &str)]| {
+            for (ty, content_type) in types {
+                out.extend(self.named_parts(rels, ty, content_type));
             }
         };
-        name(workbook_rels, &[REL_PERSON]);
+        name(workbook_rels, &[(REL_PERSON, threads::PERSON_TYPE)]);
         for part in self.sheets.iter().filter(|s| s.kind == SheetKind::Worksheet).filter_map(|s| s.part.as_deref()) {
             if let Ok(rels) = self.pkg.relationships(part) {
-                name(&rels, &[REL_NOTES, REL_VML, REL_THREADED]);
+                name(&rels, &[(REL_NOTES, NOTES_TYPE), (REL_VML, vml::CONTENT_TYPE), (REL_THREADED, threads::TYPE)]);
             }
         }
         #[cfg(test)]
-        if crate::journal::rebase::VOUCH_EVERY_VML_DRAWING.with(std::cell::Cell::get) {
-            out.extend(self.pkg.part_names().filter(|n| n.starts_with("xl/drawings/") || n.starts_with("xl/tables/")).map(str::to_owned));
+        if crate::journal::rebase::VOUCH_EVERY_OBJECT_PART.with(std::cell::Cell::get) {
+            out.extend(self.pkg.part_names().filter(|n| n.starts_with("xl/drawings/")).map(str::to_owned));
+        }
+        out
+    }
+
+    /// The parts `rels` names by relationships of type `ty` that exist in the
+    /// package and have content type `content_type`, under their stored names.
+    fn named_parts(&self, rels: &ooxml_core::opc::Relationships, ty: &str, content_type: &str) -> Vec<String> {
+        rels.by_type(ty)
+            .filter_map(|r| rels.resolve(r))
+            .filter(|p| self.pkg.contains(p))
+            .filter(|p| self.pkg.content_type(p) == Some(content_type))
+            .map(|p| self.pkg.part_name(&p).map_or(p, str::to_owned))
+            .collect()
+    }
+
+    /// The table parts as the output holds them: what each worksheet's `table`
+    /// relationships name, when the part has the table content type.
+    fn table_parts(&self) -> Vec<String> {
+        let mut out = Vec::new();
+        #[cfg(test)]
+        if crate::journal::rebase::NO_TABLE_PARTS.with(std::cell::Cell::get) {
+            return out;
+        }
+        #[cfg(test)]
+        if crate::journal::rebase::VOUCH_EVERY_TABLE_PART.with(std::cell::Cell::get) {
+            return self.pkg.part_names().filter(|n| n.starts_with("xl/tables/")).map(str::to_owned).collect();
+        }
+        for part in self.sheets.iter().filter(|s| s.kind == SheetKind::Worksheet).filter_map(|s| s.part.as_deref()) {
+            if let Ok(rels) = self.pkg.relationships(part) {
+                out.extend(self.named_parts(&rels, REL_TABLE, TABLE_TYPE));
+            }
         }
         out
     }
