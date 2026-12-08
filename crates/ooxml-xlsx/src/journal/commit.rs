@@ -131,6 +131,8 @@ pub(crate) enum SaveMutant {
     RebaseKeepsRemovedSheetIds,
     /// The comment bookkeeping (GUIDs, VML block high-water, object shape ids) survives the rebase (C6h).
     RebaseKeepsCommentState,
+    /// The table id high-water mark and the table-name registry survive the rebase (C6i).
+    RebaseKeepsTableRegistry,
     /// The Journal's `SheetId` vector is reversed after the save (oracle 13).
     ReversedSheetIds,
     /// The log is emptied before serialization has succeeded.
@@ -226,6 +228,7 @@ impl Journal {
             skip_metadata_rebuild: self.is_mutant(SaveMutant::RebaseSkipsMetadataRebuild),
             keep_removed_sheet_ids: self.is_mutant(SaveMutant::RebaseKeepsRemovedSheetIds),
             keep_comment_state: self.is_mutant(SaveMutant::RebaseKeepsCommentState),
+            keep_table_registry: self.is_mutant(SaveMutant::RebaseKeepsTableRegistry),
         };
         #[cfg(not(test))]
         let hooks = RebaseHooks::default();

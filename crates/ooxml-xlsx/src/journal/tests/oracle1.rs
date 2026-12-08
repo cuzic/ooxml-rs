@@ -257,6 +257,12 @@ enum BGen {
 /// existing one).
 const NOTE_CELLS: [&str; 5] = ["A1", "C3", "D10", "B4", "H1"];
 
+/// The table a generated table op names: `r < 6` by its generated name,
+/// otherwise (r >= 6) by a display name that differs from the name.
+fn table_ref(r: u8) -> String {
+    if r >= 6 { format!("Disp{}", r % 3) } else { format!("Table{}", r % 3 + 1) }
+}
+
 /// Ranges the table calls draw: a free area, an existing header text, a
 /// range over numbers, one beside the merge, a totals-row one.
 const TABLE_RANGES: [&str; 6] = ["E1:G4", "B1:B3", "A1:C5", "H7:J9", "E1:E4", "G1:G2"];
@@ -474,7 +480,7 @@ fn bgen2_s() -> impl Strategy<Value = BGen> {
         4 => (0u8..5, 0u8..3).prop_map(|(cell, kind)| BGen::Note { cell, kind }),
         1 => (0u8..5).prop_map(BGen::Thread),
         2 => (0u8..2, 0u8..5).prop_map(|(kind, at)| BGen::Image { kind, at }),
-        5 => (0u8..4, 0u8..6).prop_map(|(kind, r)| BGen::Table { kind, r }),
+        5 => (0u8..4, 0u8..9).prop_map(|(kind, r)| BGen::Table { kind, r }),
         3 => (0u8..3, 0u8..8).prop_map(|(kind, n)| BGen::Break { kind, n }),
         5 => (0u8..9, 0u8..2).prop_map(|(a, b)| BGen::View(a, b)),
         2 => (any::<bool>(), 0u8..3).prop_map(|(sheet2, s)| BGen::State { sheet2, s }),
@@ -753,14 +759,16 @@ impl Resolver {
                     1 => t.columns([Col::new("Amount").total(Total::Sum)]).totals_row(true),
                     _ => t.header_row(false),
                 };
+                // r >= 6: a display name that differs from the (generated) name
+                let t = if *r >= 6 { t.display_name(table_ref(*r)) } else { t };
                 on(0, BarrierCall::AddTable(t))
             }
-            BGen::Table { kind: 1, r } => on(0, BarrierCall::RemoveTable(format!("Table{}", r % 3 + 1))),
+            BGen::Table { kind: 1, r } => on(0, BarrierCall::RemoveTable(table_ref(*r))),
             BGen::Table { kind: 2, r } => on(
                 0,
-                BarrierCall::SetTableStyle(format!("Table{}", r % 3 + 1), Some(TableStyle::Medium(2)), [true, false, true, false]),
+                BarrierCall::SetTableStyle(table_ref(*r), Some(TableStyle::Medium(2)), [true, false, true, false]),
             ),
-            BGen::Table { r, .. } => on(0, BarrierCall::SetTableFilterButton(format!("Table{}", r % 3 + 1), u32::from(r % 2), false)),
+            BGen::Table { r, .. } => on(0, BarrierCall::SetTableFilterButton(table_ref(*r), u32::from(r % 2), false)),
             BGen::Break { kind: 0, n } => on(0, BarrierCall::AddRowBreak(u32::from(*n))),
             BGen::Break { kind: 1, n } => on(0, BarrierCall::AddColBreak(u32::from(*n))),
             BGen::Break { n, .. } => on(0, BarrierCall::AddRowBreakSpan(u32::from(*n), 1, u32::from(*n % 4))),
@@ -2227,4 +2235,15 @@ mod full_calc_after_revert_and_group_write {
         };
         drive(&case, &mut Tally::default(), &mut FaultQueue::new()).finish_live();
     }
+}
+
+/// Found by a proptest draw while fixing PR #548 (independent of table naming): columns
+/// inserted at D shift the fixture's D1 (stored outside its stale dimension A1:C5) to G1, where
+/// the table header reuses its text without writing it; the sequential-side dimension predicate
+/// demanded every target of the table (a superset) be inside the dimension.
+#[test]
+fn a_table_after_a_column_insert_is_inside_the_dimension() {
+    let case = Case { fx: Fx::Oracle("A1:C5"), ops: vec![GenOp::Structural(SGen { sheet2: false, row: false, insert: true, at: 3, count: 3 }), GenOp::Barrier(BGen::Table { kind: 0, r: 0 })], fault: None };
+    let _g = super::rebase::policy(crate::journal::SavePolicy::Reopen);
+    drive(&case, &mut Tally::default(), &mut FaultQueue::new()).finish_live();
 }

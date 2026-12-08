@@ -22,7 +22,7 @@ const SML: &str = crate::SML_NS;
 const R: &str = "http://schemas.openxmlformats.org/officeDocument/2006/relationships";
 const RID: QName = QName::new(R, "id");
 const REL_NS: [NsDecl<'static>; 1] = [NsDecl::new("r", R)];
-const TABLE_TYPE: &str = "application/vnd.openxmlformats-officedocument.spreadsheetml.table+xml";
+pub(crate) const TABLE_TYPE: &str = "application/vnd.openxmlformats-officedocument.spreadsheetml.table+xml";
 
 fn attr(local: &'static str) -> QName {
     QName::new("", local)
@@ -673,6 +673,25 @@ fn table_id(root: &ooxml_core::Lens<'_, TableElement>) -> Result<u32> {
         .ok_or_else(|| Error::Malformed("table without a valid id".into()))
 }
 
+#[cfg(test)]
+thread_local! {
+    /// Mutant (M1): cache the table's name, not its display name.
+    pub(crate) static CACHE_TABLE_NAME_NOT_DISPLAY_NAME: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+#[cfg(test)]
+fn cached_table_name(name: &str, display_name: &str) -> String {
+    if CACHE_TABLE_NAME_NOT_DISPLAY_NAME.with(std::cell::Cell::get) {
+        return name.to_owned();
+    }
+    display_name.to_owned()
+}
+
+#[cfg(not(test))]
+fn cached_table_name(_name: &str, display_name: &str) -> String {
+    display_name.to_owned()
+}
+
 pub(crate) fn table_names(root: &ooxml_core::Lens<'_, TableElement>) -> Vec<String> {
     ["name", "displayName"]
         .into_iter()
@@ -947,7 +966,8 @@ impl Worksheet<'_> {
                 .expect("worksheet context")
                 .tables
                 .push(TableHeader {
-                    name: name.clone(),
+                    // Keyed as `load_tables` keys a fresh open: by displayName.
+                    name: cached_table_name(&name, display_name),
                     part,
                     rel,
                     rows,

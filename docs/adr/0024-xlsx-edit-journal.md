@@ -1116,7 +1116,7 @@ moved revision 7's §4.2 `start`, §4.4, §7, §7.1, §7.2 and the Commit-time p
   reviewer's probe, 300 cases of oracle 12, release): `xl/metadata.xml` from dynamic-array formulas (a content
   op, not a barrier) about 35%; the chart-sheet bundle about 25%; sheet rels for hyperlinks only about 19%;
   images about 8%; comments and vml about 6%; tables about 5%. (g) *Follow-ups.*
-  1. Widen the allowed part set (`metadata.xml` is covered since C6e, below; the sheet rels (hyperlinks) are covered since C6g, and the comment parts since C6h, below), then the chart-sheet
+  1. Widen the allowed part set (`metadata.xml` is covered since C6e, below; the sheet rels (hyperlinks) are covered since C6g, and the comment parts since C6h and the table parts since C6i, below), then the chart-sheet
   bundle, images, comments and tables (each needs its derived state in `rebase.rs` and a `state_diff`
   field), if the fallback rate matters in use; today it costs the reopen's 6x on those saves only. 2. Python binding tests (U8 transactions) run in CI's `python` job.
   3. A save-side bug, not C6: oracle 12's default generator at 2,000 cases failed once with `dimension:
@@ -3845,3 +3845,48 @@ Numbers follow the bibliography compiled for this ADR (Evidence, above).
   67 ms: save + rebase 6.29x before (it fell back; save + reopen 6.14-6.33x) -> **2.29x**, second session 86 -> 33
   us/op, second save 2.06x -> 2.01x. 100,000 rows, 655-659 ms: 6.16x -> **2.04x** (save + reopen 6.13-6.15x), second
   session 445 -> 160 us/op, second save 2.01x -> 2.00x.
+- **C6i: the rebase covers the table parts (2026-12-08).** (a) *Tally* (oracles 12 / 12 structural / 13 / 13
+  structural, 2,000 cases, release, `PROPTEST_RNG_SEED=7`). Before C6i, 160 / 30 / 117 / 40: tables with their sheet
+  rels 89 / 15 / 61 / 17 (plus 6 / 0 / 5 / 0 that also add an image, counted under both), images and drawings with
+  their sheet rels 71 / 15 / 56 / 23. (b) *Derived state that reads the table parts*, every reader: the `SheetContext`
+  (`load_context`: `tables`, a `TableHeader` per `tablePart`, read from the sheet's `table` relationships and the table
+  parts; kept by the table edits, which push or remove the header in the same apply step, and cleared with the
+  `indexes` by every structural op's `rebuild`); the workbook-wide id and display-name registry (`table_high_water`,
+  `table_names`, filled by `load_table_names` from every table part and slicer cache; reset by every rebase, as at
+  open, and read again on the first use, so a removed table's id is a fresh open's and not the session's); the
+  part-name allocator for `xl/tables/tableN.xml` and the relationship-id allocator (the package's `removed_names` /
+  `removed_rel_ids`, cleared by the core rebase); structured references in formulas (formula text in the sheets,
+  defined names and other table parts; the census reads none of it, and a rename re-renders those parts, which are
+  vouched or fall back); autofilter (`table/autoFilter` lives in the table part; `sheet/autoFilter` is the sheet's).
+  **No state is added and none is rebuilt beyond C6a-C6h**: the white-box comparison with a fresh open (contexts
+  included, no new exception) passes after every save below. A reload of the touched sheets' contexts was written as
+  an option and found unnecessary (the edits keep them equal to a fresh load), so it is not done. (c) *Rule.* The
+  `table` relationship joins the sheet-rels family (`is_family_rel`); `unvouched_parts` allows the parts the output's
+  worksheets name by a `table` relationship (`table_parts`). A table part with no `table` relationship naming it, and
+  a `table` relationship that names another kind of part, are not vouched. (d) *PR #546 review m1, n1.* Every named
+  comment or table part is vouched only when its content type is the one its relationship promises
+  (`named_parts`: `comments`, `vmlDrawing`, `threaded comments`, `person`, `table`); a `comments` relationship that
+  names a drawing, or a `threadedComment` one, no longer vouches it. The mutant switch `VOUCH_EVERY_VML_DRAWING` is
+  `VOUCH_EVERY_OBJECT_PART` (it vouches the drawings), and the rule test asserts an image save, which is declined.
+  (e) *Tests* (`journal/tests/rebase.rs`). `table_ops_across_saves_are_rebased`: a table added and saved twice; its
+  style and a filter button; rows inserted below the sheet's table and image (at or above a table is refused by
+  design, `StructureBlocked`, so a table is never resized by a structural op); a second table on another sheet
+  after the rebase (its id and name are a reopen's); a session cut back to the commit mark after a save; a table
+  removed; a table added after the removal (the freed id, name and part name); a table with a totals row (a
+  structured reference); two tables removed. On a Base without tables and one whose sheet has a table, a note and an
+  image. Outputs are `Reopen`'s byte for byte, all saves rebased, the white box and oracle 13's `compare` pass after
+  each. `a_table_rename_is_rebased`: `rename_table` (applied to the shadow, it is not a Journal op) with structured
+  references on both sheets. `table_parts_are_vouched_by_relationship_and_content_type`,
+  `a_comment_relationship_vouches_only_a_part_of_the_comment_content_type` (the m1 cases). Mutants, each killed by a
+  named test: the table id high-water mark and name registry kept
+  (`mutant_rebase_keeps_the_table_registry_is_killed`, white box after a removal of the highest id); every
+  `xl/tables/` part vouched by name (`mutant_rebase_vouches_every_table_part_is_killed`); the table parts not vouched
+  (`mutant_rebase_without_the_table_parts_is_killed_by_the_fixed_cases`); a relationship vouching whatever the content
+  type (`mutant_rebase_ignores_content_types_is_killed`, both rule tests). (f) *Fallbacks* (same cases and seed):
+  oracle 12 160 -> 71; 12 structural 30 -> 15; oracle 13 117 -> 56; 13 structural 40 -> 23. Every remaining one is
+  images and drawings with their sheet rels, unchanged (71 / 15 / 56 / 23); the tables' share is 0, nothing else
+  changed. (g) *Cost* (release, `measure::rebase_cost_tables`, the §7.3 fixture, 2,000 ops plus 20 tables, median of
+  3; `OOXML_NO_TABLE_PARTS=1` is the "before"). 10,000 rows, sequential `to_bytes` 67-68 ms: save + rebase 6.06x
+  before (it fell back; save + reopen 6.01-6.46x) -> **2.36x**, second session 84 -> 33 us/op, second save 1.99x ->
+  2.02x. 100,000 rows, 673-677 ms: 6.03x -> **2.10x** (save + reopen 6.06x / 6.10x), second session 457 -> 172
+  us/op, second save 1.94x -> 1.93x.

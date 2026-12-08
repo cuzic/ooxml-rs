@@ -1048,10 +1048,15 @@ pub(crate) fn p_dimension(base: &Doc, out: &Doc, rec: &SideRecord) -> Res {
             .collect();
         let must: Vec<CellIndex> = match rec.side {
             // every surviving cell it wrote
+            // (a table's targets are a superset: a header cell that keeps its text is
+            // not written, and after a structural op it may sit outside a stale
+            // dimension the Base already had; so with a structural op, a target the
+            // Base had and the output holds unchanged is not required)
             Who::Sequential => rec
                 .targets
                 .iter()
                 .filter(|(s, _)| *s == i)
+                .filter(|&&(s, at)| !(rec.structural_ops && base.content.contains_key(&(s, at)) && !cell_differs(base, out, (s, at))))
                 .map(|(_, at)| *at)
                 .collect(),
             // every surviving cell the log targeted that differs from the Base's

@@ -2,8 +2,8 @@
 
 mod grid;
 mod notes;
-mod threads;
-mod vml;
+pub(crate) mod threads;
+pub(crate) mod vml;
 mod xml;
 
 pub(crate) use grid::plan_note_grid;
@@ -20,7 +20,7 @@ use crate::{CellIndex, Error, Result, Worksheet};
 
 const REL_NOTES: &str =
     "http://schemas.openxmlformats.org/officeDocument/2006/relationships/comments";
-const NOTES_TYPE: &str = "application/vnd.openxmlformats-officedocument.spreadsheetml.comments+xml";
+pub(crate) const NOTES_TYPE: &str = "application/vnd.openxmlformats-officedocument.spreadsheetml.comments+xml";
 const REL_NS: [NsDecl<'static>; 1] = [NsDecl::new("r", xml::RID.ns)];
 
 enum Operation<'a> {

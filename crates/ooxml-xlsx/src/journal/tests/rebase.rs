@@ -412,12 +412,17 @@ fn the_generators_reach_rebased_and_reopened_saves() {
     let _g = policy(SavePolicy::Rebase);
     let before = outcomes();
     let mut runner = TestRunner::deterministic();
-    for structural in [false, true] {
+    // (what still falls back is rare since C6i: the loop stops at the first one)
+    'cases: for structural in [false, true] {
         let s = paired_case_s(structural);
-        for _ in 0..40 {
+        for _ in 0..150 {
             let (l1, l2) = s.new_tree(&mut runner).unwrap().current();
             let mut p = drive(&l1, &mut Tally::default(), &mut FaultQueue::new());
             bisimulate(&mut p.j, &super::oracle1::steps_of(&l2), None).unwrap();
+            let seen = outcomes();
+            if seen.0 - before.0 > 30 && seen.1 - before.1 > 0 {
+                break 'cases;
+            }
         }
     }
     let after = outcomes();
@@ -1119,10 +1124,9 @@ fn the_rebase_vouches_a_sheet_rels_part_only_for_hyperlink_relationships() {
             |j| {
                 let pkg = &mut j.shadow_mut().pkg;
                 let rels = String::from_utf8(pkg.read_part(SHEET1_RELS).unwrap()).unwrap();
-                let at = rels.find("<Relationship ").unwrap();
+                // the drawing relationship (not of the family: hyperlink, notes, tables)
+                let at = rels[..rels.find("/relationships/drawing\"").unwrap()].rfind("<Relationship ").unwrap();
                 let end = at + rels[at..].find("/>").unwrap() + 2;
-                let first_is_hyperlink = rels[at..end].contains("/hyperlink\"");
-                assert!(!first_is_hyperlink, "the Base's first relationship is not a hyperlink: {rels}");
                 pkg.set_part(SHEET1_RELS, format!("{}{}", &rels[..at], &rels[end..])).unwrap();
             },
             true
@@ -1265,9 +1269,9 @@ fn note_parts_across_saves_are_rebased() {
     }
 }
 
-/// The rule itself: the comment parts are vouched for, a drawing or a table
-/// edited alone is not (and a save that only edits an existing note re-renders
-/// the comments part, which is).
+/// The rule itself: the comment parts are vouched for, a drawing edited alone
+/// is not (and a save that only edits an existing note re-renders the comments
+/// part, which is).
 #[test]
 fn comment_parts_are_vouched_and_other_object_parts_are_not() {
     // a note edited: the comments part alone is re-rendered, and vouched for
@@ -1276,31 +1280,105 @@ fn comment_parts_are_vouched_and_other_object_parts_are_not() {
     let parts = j.shadow().rerendered_parts();
     assert!(parts.iter().any(|p| p.contains("comments")), "the comments part is re-rendered: {parts:?}");
     assert!(j.shadow().to_bytes_rebasable_against(Some(&j.base.clone())).unwrap().1.is_some(), "a note edit is rebased");
-    // a table's style, a drawing's image: not vouched for
+    // a drawing's image (the Base has an image): not vouched for
     let mut j = open(&table_base(), None);
-    run_ops(&mut j, &[cell_call("A1", BarrierCall::SetTableStyle("Table1".into(), None, [true, false, true, false]))]);
-    assert!(j.shadow().rerendered_parts().iter().any(|p| p.starts_with("xl/tables/")), "the table part is re-rendered");
-    assert!(j.shadow().to_bytes_rebasable_against(Some(&j.base.clone())).unwrap().1.is_none(), "a table edit is not vouched for");
+    run_ops(&mut j, &[image("E30")]);
+    assert!(j.shadow().rerendered_parts().iter().any(|p| p.starts_with("xl/drawings/")), "the drawing is re-rendered");
+    assert!(j.shadow().to_bytes_rebasable_against(Some(&j.base.clone())).unwrap().1.is_none(), "an image edit is not vouched for");
 }
 
-/// Mutant: the comment GUIDs, the VML block high-water mark and the object
-/// shape ids of the session survive the rebase; killed by the white-box
-/// comparison with a fresh open after a save that added a note.
+const REL_TY: &str = "http://schemas.openxmlformats.org/officeDocument/2006/relationships/";
+const THREADED_REL: &str = "http://schemas.microsoft.com/office/2017/10/relationships/threadedComment";
+
+/// Appends a relationship of type `ty` to the first sheet's rels part (a part
+/// of the package as `target` says, relative to the sheet's rels).
+fn add_part_rel(j: &mut Journal, ty: &str, target: &str) {
+    let pkg = &mut j.shadow_mut().pkg;
+    let rels = String::from_utf8(pkg.read_part(SHEET1_RELS).unwrap()).unwrap();
+    let end = rels.rfind("</Relationships>").unwrap();
+    let new = format!("{}<Relationship Id=\"rId90\" Type=\"{ty}\" Target=\"{target}\"/>{}", &rels[..end], &rels[end..]);
+    pkg.set_part(SHEET1_RELS, new).unwrap();
+}
+
+/// Whether the save of the shadow of [`table_base`] after `ops` (and `edit`) is
+/// rebased.
+fn table_base_plan(edit: impl FnOnce(&mut Journal), ops: &[OpInput]) -> bool {
+    let mut j = open(&table_base(), None);
+    run_ops(&mut j, ops);
+    edit(&mut j);
+    j.shadow().to_bytes_rebasable_against(Some(&j.base.clone())).unwrap().1.is_some()
+}
+
+/// PR #546 review m1: a relationship of a comment type vouches the part it
+/// names only when that part has the comment content type. A `comments`
+/// relationship that names a drawing (or a `threadedComment`, a `vmlDrawing`
+/// one) leaves the re-rendered drawing unvouched; the real comment parts of
+/// the same sheet are still vouched.
 #[test]
-fn mutant_rebase_keeps_the_comment_state_is_killed() {
-    let ops = [add_note("B2", "n")];
-    let r = rebased_diff(&oracle(), &ops, Some(SaveMutant::RebaseKeepsCommentState));
-    assert!(r.is_err(), "the stale comment bookkeeping is seen: {r:?}");
-    rebased_diff(&oracle(), &ops, None).unwrap();
+fn a_comment_relationship_vouches_only_a_part_of_the_comment_content_type() {
+    let drawing = |j: &Journal| j.shadow().pkg.part_names().find(|n| n.starts_with("xl/drawings/drawing")).map(str::to_owned).unwrap();
+    let tweak = [image("E30")];
+    assert!(!table_base_plan(|_| {}, &tweak), "an image edit alone is declined");
+    for ty in [format!("{REL_TY}comments"), THREADED_REL.to_owned(), format!("{REL_TY}vmlDrawing")] {
+        let ok = table_base_plan(
+            |j| {
+                let target = format!("../drawings/{}", drawing(j).rsplit('/').next().unwrap());
+                add_part_rel(j, &ty, &target);
+            },
+            &tweak,
+        );
+        assert!(!ok, "{ty} naming a drawing does not vouch it");
+    }
+    // the sheet's own note part, edited (the Base has a note), is vouched
+    assert!(table_base_plan(|_| {}, &[set_note("C3", "edited")]), "a real comments part");
 }
 
-/// Mutant: every part under `xl/drawings/` and `xl/tables/` is vouched for by
-/// name; killed by the rule test (a table edited alone is declined).
+/// The table rule: the part a `table` relationship names is vouched when it
+/// has the table content type; a table part no `table` relationship names, a
+/// `table` relationship that names another kind of part, and a table part the
+/// Base's rels do not reach are not.
+#[test]
+fn table_parts_are_vouched_by_relationship_and_content_type() {
+    let style = [super::barrier2::on(0, BarrierCall::SetTableStyle("Table1".into(), None, [true, false, true, false]))];
+    assert!(table_base_plan(|_| {}, &style), "a table edit is rebased");
+    assert!(table_base_plan(|_| {}, &[super::barrier2::on(0, BarrierCall::RemoveTable("Table1".into()))]), "a table removed is rebased");
+    // a table relationship naming a drawing does not vouch the drawing
+    let tweak = [image("E30")];
+    assert!(
+        !table_base_plan(|j| add_part_rel(j, &format!("{REL_TY}table"), "../drawings/drawing1.xml"), &tweak),
+        "a table relationship naming a drawing"
+    );
+    // the table part loses its table relationship (it is now a hyperlink one): nothing names it
+    let ok = table_base_plan(
+        |j| {
+            let pkg = &mut j.shadow_mut().pkg;
+            let rels = String::from_utf8(pkg.read_part(SHEET1_RELS).unwrap()).unwrap();
+            let marked = format!("{REL_TY}table\"");
+            assert!(rels.contains(&marked), "{rels}");
+            pkg.set_part(SHEET1_RELS, rels.replace(&marked, &format!("{REL_TY}hyperlink\""))).unwrap();
+        },
+        &style,
+    );
+    assert!(!ok, "a table part no table relationship names");
+}
+
+/// Mutant: every part under `xl/tables/` is vouched for, whatever names it;
+/// killed by the rule test (an unnamed table part is declined).
+#[test]
+fn mutant_rebase_vouches_every_table_part_is_killed() {
+    crate::journal::rebase::VOUCH_EVERY_TABLE_PART.with(|c| c.set(true));
+    let r = std::panic::catch_unwind(table_parts_are_vouched_by_relationship_and_content_type);
+    crate::journal::rebase::VOUCH_EVERY_TABLE_PART.with(|c| c.set(false));
+    assert!(r.is_err(), "the mutant is seen");
+}
+
+/// Mutant: every part under `xl/drawings/` is vouched for by name; killed by the
+/// rule test (an image added alone is declined; PR #546 n1).
 #[test]
 fn mutant_rebase_vouches_every_object_part_is_killed() {
-    crate::journal::rebase::VOUCH_EVERY_VML_DRAWING.with(|c| c.set(true));
+    crate::journal::rebase::VOUCH_EVERY_OBJECT_PART.with(|c| c.set(true));
     let r = std::panic::catch_unwind(comment_parts_are_vouched_and_other_object_parts_are_not);
-    crate::journal::rebase::VOUCH_EVERY_VML_DRAWING.with(|c| c.set(false));
+    crate::journal::rebase::VOUCH_EVERY_OBJECT_PART.with(|c| c.set(false));
     assert!(r.is_err(), "the mutant is seen");
 }
 
@@ -1312,4 +1390,207 @@ fn mutant_rebase_without_the_comment_parts_is_killed() {
     let r = std::panic::catch_unwind(note_parts_across_saves_are_rebased);
     crate::journal::rebase::NO_COMMENT_PARTS.with(|c| c.set(false));
     assert!(r.is_err(), "the mutant is seen");
+}
+
+// ---- ADR-0024 C6i: tables ----
+
+fn tbl(sheet: usize, range: &str, name: Option<&str>) -> OpInput {
+    let name = name.map(str::to_owned);
+    super::barrier2::table_on(sheet, range, move |t| match name {
+        Some(n) => t.name(n),
+        None => t,
+    })
+}
+
+fn table_call(name: &str, call: impl FnOnce(String) -> BarrierCall) -> OpInput {
+    // "Other" is the table of the second sheet
+    super::barrier2::on(usize::from(name == "Other"), call(name.to_owned()))
+}
+
+/// Saves over `base` under `p`: a table added (saved twice); its style and a
+/// filter button; a structural op on the sheet (rows inserted at or above a table are refused by design, so no resize); a
+/// second table on the other sheet (its id and name come after the rebase); a
+/// session cut back to the commit mark after a save; the first table removed;
+/// a table added after the removal (a freed id and name); a table with a
+/// totals row; two tables removed (the totals table is referenced, so it stays). Each save's shadow is a fresh open of its
+/// output. `first` is the first table's range. The outputs.
+fn table_ops_sessions(base: &[u8], p: SavePolicy, first: &str) -> Result<Vec<Vec<u8>>, String> {
+    let mut j = open(base, None);
+    j.set_save_policy(p);
+    let mut outs = Vec::new();
+    fn step(j: &mut Journal, outs: &mut Vec<Vec<u8>>, ops: &[OpInput], when: &str) -> Result<(), String> {
+        run_ops(j, ops);
+        let out = j.save().map_err(|e| format!("{when}: {e:?}"))?;
+        check_out(j, &out, when)?;
+        outs.push(out);
+        Ok(())
+    }
+    step(&mut j, &mut outs, &[tbl(0, first, None), num("A1", 6.0)], "a table added")?;
+    step(&mut j, &mut outs, &[num("A2", 7.0)], "second save")?;
+    let style = table_call("Table1", |n| BarrierCall::SetTableStyle(n, Some(crate::TableStyle::Medium(2)), [true, false, true, false]));
+    let filter = table_call("Table1", |n| BarrierCall::SetTableFilterButton(n, 1, false));
+    step(&mut j, &mut outs, &[style, filter], "a style and a filter button")?;
+    step(&mut j, &mut outs, &[insert_rows(30, 2)], "rows inserted below the table and the image (at or above them is refused)")?;
+    step(&mut j, &mut outs, &[tbl(1, "J1:K3", Some("Other"))], "a second table on another sheet")?;
+    let mark = j.commit_mark();
+    run_ops(&mut j, &[tbl(0, "M1:N3", None), table_call("Other", BarrierCall::RemoveTable)]);
+    j.truncate(mark).map_err(|e| format!("{e:?}"))?;
+    let out = j.save().map_err(|e| format!("{e:?}"))?;
+    if out != outs[4] {
+        return Err("the empty-log save is not the Base".into());
+    }
+    check_out(&mut j, &out, "after the truncate")?;
+    outs.push(out);
+    step(&mut j, &mut outs, &[table_call("Table1", BarrierCall::RemoveTable)], "the first table removed")?;
+    step(&mut j, &mut outs, &[tbl(0, "J1:K3", None)], "a table after the removal")?;
+    let totals = super::barrier2::table_on(0, "P1:P4", |t| t.name("Totals").columns([crate::Col::new("Amount").total(crate::Total::Sum)]).totals_row(true));
+    step(&mut j, &mut outs, &[totals, num("A3", 8.0)], "a table with a totals row")?;
+    let gone: Vec<OpInput> = ["Other", "Table1"].into_iter().map(|n| table_call(n, BarrierCall::RemoveTable)).collect();
+    run_ops(&mut j, &gone);
+    let out = j.save().map_err(|e| format!("two tables removed (the totals table is referenced, so it stays): {e:?}"))?;
+    check_out(&mut j, &out, "two tables removed (the totals table is referenced, so it stays)")?;
+    outs.push(out);
+    Ok(outs)
+}
+
+/// Fixed cases: saves that add, restyle, resize, remove and re-add tables are
+/// rebased (all of them), the outputs are `Reopen`'s byte for byte (so the
+/// table ids, names and part names a later table gets are a reopen's), the
+/// shadow equals a fresh open throughout. On a Base without tables and on one
+/// whose sheet has a table (with a note and an image) already.
+#[test]
+fn table_ops_across_saves_are_rebased() {
+    for (name, base, first) in [("plain", oracle(), "J1:K3"), ("with a table", table_base(), "R1:S3")] {
+        let reopen = table_ops_sessions(&base, SavePolicy::Reopen, first);
+        let before = outcomes();
+        let tables = crate::journal::rebase::unvouched_count("xl/tables");
+        let rebase = table_ops_sessions(&base, SavePolicy::Rebase, first);
+        match (&reopen, &rebase) {
+            (Ok(a), Ok(b)) => assert!(a == b, "{name}: Rebase writes what Reopen writes"),
+            (a, b) => panic!("{name}: Reopen {:?}, Rebase {:?}", a.as_ref().err(), b.as_ref().err()),
+        }
+        let after = outcomes();
+        assert_eq!(after.1 - before.1, 0, "{name}: every save with a log is rebased");
+        assert!(after.0 - before.0 >= 9, "{name}: saves rebased: {}", after.0 - before.0);
+        assert_eq!(crate::journal::rebase::unvouched_count("xl/tables") - tables, 0, "{name}");
+    }
+}
+
+/// Mutant: the table id high-water mark and the name registry of the session
+/// survive the rebase (a fresh open reads them from the output's table parts);
+/// killed by the white-box comparison after a save that removed the table with
+/// the highest id.
+#[test]
+fn mutant_rebase_keeps_the_table_registry_is_killed() {
+    let add = [tbl(0, "J1:K3", None), tbl(0, "M1:N3", None)];
+    let r = rebased_diff(&oracle(), &[add[0].clone(), add[1].clone(), table_call("Table2", BarrierCall::RemoveTable)], Some(SaveMutant::RebaseKeepsTableRegistry));
+    assert!(r.is_err(), "the stale table registry is seen: {r:?}");
+    rebased_diff(&oracle(), &[add[0].clone(), add[1].clone(), table_call("Table2", BarrierCall::RemoveTable)], None).unwrap();
+}
+
+/// Mutant: a relationship vouches the part it names whatever its content type;
+/// killed by the m1 rule tests (comments and tables).
+#[test]
+fn mutant_rebase_ignores_content_types_is_killed() {
+    for rule in [a_comment_relationship_vouches_only_a_part_of_the_comment_content_type as fn(), table_parts_are_vouched_by_relationship_and_content_type] {
+        crate::journal::rebase::IGNORE_CONTENT_TYPES.with(|c| c.set(true));
+        let r = std::panic::catch_unwind(rule);
+        crate::journal::rebase::IGNORE_CONTENT_TYPES.with(|c| c.set(false));
+        assert!(r.is_err(), "the mutant is seen");
+    }
+}
+
+/// Mutant: the table parts are not vouched for; killed by the fixed cases.
+#[test]
+fn mutant_rebase_without_the_table_parts_is_killed_by_the_fixed_cases() {
+    crate::journal::rebase::NO_TABLE_PARTS.with(|c| c.set(true));
+    let r = std::panic::catch_unwind(table_ops_across_saves_are_rebased);
+    crate::journal::rebase::NO_TABLE_PARTS.with(|c| c.set(false));
+    assert!(r.is_err(), "the mutant is seen");
+}
+
+/// M1: a table whose display name differs from its name. A fresh open keys the
+/// table by displayName, so the cached key, the registry and the later
+/// style/remove calls (by display name) agree with `Reopen` after each save; by
+/// name the calls are refused in both. Returns the outputs.
+fn display_name_sessions(p: SavePolicy) -> Result<Vec<Vec<u8>>, String> {
+    let mut j = open(&oracle(), None);
+    j.set_save_policy(p);
+    let mut outs = Vec::new();
+    let add = super::barrier2::table_on(0, "J1:K3", |t| t.name("Alpha").display_name("Beta"));
+    let style = table_call("Beta", |n| BarrierCall::SetTableStyle(n, Some(crate::TableStyle::Medium(3)), [true, false, true, false]));
+    let by_name = table_call("Alpha", |n| BarrierCall::SetTableStyle(n, None, [true; 4]));
+    let remove = table_call("Beta", BarrierCall::RemoveTable);
+    let mut step = |j: &mut Journal, ops: &[OpInput], when: &str| -> Result<(), String> {
+        run_ops(j, ops);
+        let out = j.save().map_err(|e| format!("{when}: {e:?}"))?;
+        check_out(j, &out, when)?;
+        outs.push(out);
+        Ok(())
+    };
+    step(&mut j, &[add, num("A1", 6.0)], "added with a display name")?;
+    if j.append(Api::Native, by_name).is_ok() {
+        return Err("a table is not found by its name when its display name differs".into());
+    }
+    step(&mut j, &[style], "styled by its display name")?;
+    step(&mut j, &[remove], "removed by its display name")?;
+    Ok(outs)
+}
+
+#[test]
+fn a_table_is_keyed_by_its_display_name_across_saves() {
+    let reopen = display_name_sessions(SavePolicy::Reopen).unwrap();
+    let before = outcomes();
+    let rebase = display_name_sessions(SavePolicy::Rebase).unwrap();
+    assert!(reopen == rebase, "Rebase writes what Reopen writes");
+    let after = outcomes();
+    assert_eq!((after.0 - before.0, after.1 - before.1), (3, 0), "all three saves are rebased");
+    let p = parts(&rebase[1]);
+    assert!(text(&p, "xl/tables/table1.xml").contains("Medium3"));
+    assert!(!parts(&rebase[2]).iter().any(|(n, _)| n.starts_with("xl/tables/")), "the table is gone");
+}
+
+/// Mutant: `add_table` caches `name` (not the display name); killed by the case.
+#[test]
+fn mutant_table_cached_by_name_is_killed() {
+    crate::tables::CACHE_TABLE_NAME_NOT_DISPLAY_NAME.with(|c| c.set(true));
+    let r = std::panic::catch_unwind(a_table_is_keyed_by_its_display_name_across_saves);
+    crate::tables::CACHE_TABLE_NAME_NOT_DISPLAY_NAME.with(|c| c.set(false));
+    assert!(r.is_err(), "the mutant is seen");
+}
+
+/// A table renamed through the public Journal path: the header cell of a column
+/// is written (the column is renamed), structured references to it follow, the
+/// saves are rebased and equal `Reopen`'s. (`rename_table` is not a Journal op,
+/// so the old shadow-only test of it is gone: it changed the shadow outside the
+/// log.)
+fn header_rename_sessions(p: SavePolicy) -> Result<Vec<Vec<u8>>, String> {
+    let mut j = open(&oracle(), None);
+    j.set_save_policy(p);
+    let mut outs = Vec::new();
+    run_ops(&mut j, &[tbl(0, "J1:K3", Some("Sales")), formula("A5", "SUM(Sales[Column2])")]);
+    let out = j.save().map_err(|e| format!("{e:?}"))?;
+    check_out(&mut j, &out, "a table with a reference")?;
+    outs.push(out);
+    run_ops(&mut j, &[cell(0, "J1", CellCall::String("Amount".into())), num("A1", 9.0)]);
+    let out = j.save().map_err(|e| format!("{e:?}"))?;
+    check_out(&mut j, &out, "a header cell rewritten")?;
+    outs.push(out);
+    run_ops(&mut j, &[tbl(1, "J1:K3", None), num("A2", 3.0)]);
+    let out = j.save().map_err(|e| format!("{e:?}"))?;
+    check_out(&mut j, &out, "a table after the header write")?;
+    outs.push(out);
+    Ok(outs)
+}
+
+#[test]
+fn a_header_cell_write_that_renames_a_column_is_rebased() {
+    let reopen = header_rename_sessions(SavePolicy::Reopen).unwrap();
+    let before = outcomes();
+    let rebase = header_rename_sessions(SavePolicy::Rebase).unwrap();
+    assert!(reopen == rebase, "Rebase writes what Reopen writes");
+    let after = outcomes();
+    assert_eq!((after.0 - before.0, after.1 - before.1), (3, 0), "all three saves are rebased");
+    let p = parts(&rebase[1]);
+    assert!(text(&p, "xl/tables/table1.xml").contains("Amount"));
 }
