@@ -679,11 +679,12 @@ impl Doc {
     /// [`Doc::content_differs`], with the formula text compared or not (a
     /// structural op rewrites it without a write).
     fn content_differs_in(&self, other: &Doc, c: Cell, style: bool, formula: bool) -> bool {
-        let empty = |x: &BaseCell| x.value == Val::Empty && x.formula.is_none();
+        let empty = |x: &BaseCell| x.value == Val::Empty && x.formula.is_none() && x.raw.is_none();
         match (self.content.get(&c), other.content.get(&c)) {
             (None, None) => false,
             (Some(a), Some(b)) => {
                 a.value != b.value
+                    || a.raw != b.raw
                     || (formula
                         && (self.unrenamed(a.formula.as_deref(), other) != b.formula.as_deref().map(str::to_owned)
                             || a.formula_shape != b.formula_shape
