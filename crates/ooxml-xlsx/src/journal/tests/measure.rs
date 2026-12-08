@@ -796,3 +796,46 @@ fn rebase_cost_tables() {
     }
     super::super::rebase::NO_TABLE_PARTS.with(|c| c.set(false));
 }
+
+/// Perf follow-up to C6f: where a chart sheet's save time goes. The §7.3
+/// fixture and its ops, then one `add_chart_sheet` (sequential `Workbook`),
+/// timed apart from `to_bytes`; also the same with a worksheet add, and
+/// `Workbook::rebuild` alone on the same workbook.
+///
+/// `cargo test -p ooxml-xlsx --release --lib journal::tests::measure::chart_sheet_phases -- --ignored --nocapture`
+#[test]
+#[ignore = "a measurement, not a gate"]
+fn chart_sheet_phases() {
+    let n = env("OOXML_J0_OPS", 2_000);
+    let runs = env("OOXML_C6_RUNS", 3);
+    let rows: Vec<u32> = std::env::var("OOXML_J1G_ROWS")
+        .unwrap_or_else(|_| "10000,100000".into())
+        .split(',')
+        .filter_map(|v| v.trim().parse().ok())
+        .collect();
+    println!("profile: {}, ops {n}, runs {runs}", profile());
+    for rows in rows {
+        let base = large_workbook(rows);
+        let ops = ops(rows, n);
+        let mut m: [Vec<f64>; 6] = Default::default();
+        for _ in 0..runs {
+            let mut wb = Workbook::from_bytes(base.clone()).unwrap();
+            for op in &ops {
+                let _ = super::super::op::apply_seq(&mut wb, op);
+            }
+            m[0].push(micros(|| wb.rebuild().unwrap()) / 1e3);
+            let chart = crate::Chart::new(crate::ChartType::Column).series(crate::Series::values("Sheet1!$A$1:$A$50"));
+            m[1].push(micros(|| wb.add_chart_sheet("Plot", &chart, 1).unwrap()) / 1e3);
+            m[2].push(micros(|| drop(wb.to_bytes().unwrap())) / 1e3);
+            m[3].push(micros(|| wb.add_sheet("Extra", 1).unwrap()) / 1e3);
+            m[4].push(micros(|| drop(wb.to_bytes().unwrap())) / 1e3);
+            let mut wb2 = Workbook::from_bytes(base.clone()).unwrap();
+            for op in &ops {
+                let _ = super::super::op::apply_seq(&mut wb2, op);
+            }
+            m[5].push(micros(|| drop(wb2.to_bytes().unwrap())) / 1e3);
+        }
+        println!("rows {rows}: to_bytes without add {:.1} ms; rebuild alone {:.1} ms; add_chart_sheet {:.1} ms, then to_bytes {:.1} ms; add_sheet {:.1} ms, then to_bytes {:.1} ms",
+            median(m[5].clone()), median(m[0].clone()), median(m[1].clone()), median(m[2].clone()), median(m[3].clone()), median(m[4].clone()));
+    }
+}
