@@ -36,7 +36,7 @@ pub(crate) const REL_VML: &str =
 const REL_IMAGE: &str = "http://schemas.openxmlformats.org/officeDocument/2006/relationships/image";
 const REL_HYPERLINK: &str =
     "http://schemas.openxmlformats.org/officeDocument/2006/relationships/hyperlink";
-const DRAWING_TYPE: &str = "application/vnd.openxmlformats-officedocument.drawing+xml";
+pub(crate) const DRAWING_TYPE: &str = "application/vnd.openxmlformats-officedocument.drawing+xml";
 const REL_NS: [NsDecl<'static>; 1] = [NsDecl::new("r", R)];
 
 enum SheetPicture {}
@@ -650,6 +650,43 @@ pub(crate) fn note_shape_numbers(wb: &mut Workbook, sheet: &str) -> Result<(u32,
     wb.objects.scanned_shapes.insert(sheet.into());
     wb.objects.scanned_note_shapes.insert(sheet.into());
     Ok((high, used))
+}
+
+/// Test-only (the white box of `workbook::state_diff`): everything the
+/// drawing and media writers would decide next, read as a fresh open reads it
+/// and written out in a fixed order: the media (dedupe) index built from the
+/// package, each worksheet's drawing and the next shape id, the next numbered
+/// part names of drawings, media and charts, and the next relationship id of
+/// each drawing. Nothing is changed.
+#[cfg(test)]
+pub(crate) fn allocator_probe(wb: &mut Workbook) -> String {
+    use std::fmt::Write as _;
+    let mut out = String::new();
+    let mut index: Vec<_> = media_index(&mut wb.pkg, &wb.sheets).into_iter().collect();
+    index.sort();
+    let _ = writeln!(out, "media index {index:?}");
+    let sheets: Vec<String> = wb.sheets.iter().filter(|s| s.kind == crate::census::SheetKind::Worksheet).filter_map(|s| s.part.clone()).collect();
+    let mut plan = RegistryPlan::new(&wb.pkg);
+    for (name, ty) in [
+        ("xl/drawings/drawing{}.xml", DRAWING_TYPE),
+        ("xl/media/image{}.png", "image/png"),
+        ("xl/media/image{}.jpeg", "image/jpeg"),
+        ("xl/charts/chart{}.xml", "application/vnd.openxmlformats-officedocument.drawingml.chart+xml"),
+    ] {
+        let got = plan.add_part(&wb.pkg, PartNameRequest::Numbered(name.into()), ty, Vec::new());
+        let _ = writeln!(out, "next {name}: {got:?}");
+    }
+    for sheet in sheets {
+        let target = drawing_target(&mut wb.pkg, &sheet);
+        let _ = writeln!(out, "{sheet}: drawing {target:?}");
+        let Ok(Some(drawing)) = target else { continue };
+        let doc = drawing_document(&mut wb.pkg, &drawing).ok();
+        let _ = writeln!(out, "{drawing}: shape max {}", drawing_shape_max(doc.as_ref()));
+        let mut plan = RegistryPlan::new(&wb.pkg);
+        let next = plan.add_relationship(&wb.pkg, Some(&drawing), REL_IMAGE, Target::External("probe".into()));
+        let _ = writeln!(out, "{drawing}: next rel {next:?}");
+    }
+    out
 }
 
 pub(crate) fn mark_shapes_scanned(wb: &mut Workbook, sheet: &str) {

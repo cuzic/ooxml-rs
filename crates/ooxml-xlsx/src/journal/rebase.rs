@@ -180,3 +180,17 @@ thread_local! {
     /// content type (comment and table parts; PR #546 m1).
     pub(crate) static IGNORE_CONTENT_TYPES: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
 }
+
+#[cfg(test)]
+thread_local! {
+    /// Test switch: the worksheets' drawings and media are not vouched for (a save
+    /// that re-renders one reopens, as before C6j). The "before" of the measurement.
+    pub(crate) static NO_DRAWING_PARTS: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+#[cfg(test)]
+thread_local! {
+    /// Test mutant: every part under `xl/media/` is vouched for by name, whatever
+    /// names it (C6j).
+    pub(crate) static VOUCH_EVERY_MEDIA_PART: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}

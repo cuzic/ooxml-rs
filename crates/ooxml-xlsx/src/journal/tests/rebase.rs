@@ -216,13 +216,14 @@ fn a_restore_in_the_second_session_reads_the_new_base() {
 }
 
 /// A save a rebase cannot vouch for reopens the output, and says so in the
-/// counters: an image adds a drawing part (the part list changes; a
-/// hyperlink's relationships part is vouched for since C6g).
+/// counters: a sheet rename rewrites the formulas of a worksheet's chart (a
+/// hyperlink's relationships part is vouched for since C6g, an image's drawing
+/// since C6j, a worksheet's chart is not).
 #[test]
 fn a_part_outside_the_whitelist_falls_back_to_the_reopen() {
-    let link = || super::barrier2::image("D3");
+    let link = || super::sheets::ren("Sheet1", "Data");
     let before = outcomes();
-    let mut j = open(&oracle(), None);
+    let mut j = open(&chart_drawing_base(), None);
     j.set_save_policy(SavePolicy::Rebase);
     run_ops(&mut j, &[num("B3", 6.0), link()]);
     let out = j.save().unwrap();
@@ -234,7 +235,7 @@ fn a_part_outside_the_whitelist_falls_back_to_the_reopen() {
     );
     let mut fresh = open(&out, None);
     compare(&mut j, &mut fresh, "after the fallback").unwrap();
-    let mut r = open(&oracle(), None);
+    let mut r = open(&chart_drawing_base(), None);
     run_ops(&mut r, &[num("B3", 6.0), link()]);
     assert!(r.save().unwrap() == out, "the same bytes as the reopen");
 }
@@ -412,7 +413,8 @@ fn the_generators_reach_rebased_and_reopened_saves() {
     let _g = policy(SavePolicy::Rebase);
     let before = outcomes();
     let mut runner = TestRunner::deterministic();
-    // (what still falls back is rare since C6i: the loop stops at the first one)
+    // (what still falls back is rare since C6j, and may not occur in these cases: the loop
+    // stops at the first one, the fixed cases cover the fallbacks)
     'cases: for structural in [false, true] {
         let s = paired_case_s(structural);
         for _ in 0..150 {
@@ -431,7 +433,7 @@ fn the_generators_reach_rebased_and_reopened_saves() {
         "rebased saves: {}",
         after.0 - before.0
     );
-    assert!(after.1 - before.1 > 0, "fallbacks: {}", after.1 - before.1);
+    println!("generated saves rebased {}, fell back {}", after.0 - before.0, after.1 - before.1);
 }
 
 // ---- the guards of `to_bytes_rebasable`, one by one (each declines; the plain case does not) ----
@@ -449,6 +451,11 @@ fn session_shadow() -> Journal {
 /// save leaves it in (R3 to C7 are the Journal's; here the edits are enough).
 fn rebasable(j: &Journal) -> bool {
     j.shadow().to_bytes_rebasable().unwrap().1.is_some()
+}
+
+/// [`rebasable`] given the Journal's Base (as the save does).
+fn rebasable_against_base(j: &Journal) -> bool {
+    j.shadow().to_bytes_rebasable_against(Some(&j.base.clone())).unwrap().1.is_some()
 }
 
 #[test]
@@ -1033,7 +1040,7 @@ fn hyperlink_sheet_rels_across_saves_are_rebased() {
         run_ops(&mut j, &[image("E20"), note, link("A5", url("https://example.com/old"), None)]);
         j.save().unwrap()
     };
-    for (name, base, rels_unvouched, structural) in [("plain", oracle(), 1, true), ("rich", rich, 0, false)] {
+    for (name, base, rels_unvouched, structural) in [("plain", oracle(), 0, true), ("rich", rich, 0, false)] {
         let reopen = link_sessions(&base, SavePolicy::Reopen, structural);
         let before = outcomes();
         let unvouched = crate::journal::rebase::unvouched_count(SHEET1_RELS);
@@ -1043,9 +1050,9 @@ fn hyperlink_sheet_rels_across_saves_are_rebased() {
             (a, b) => panic!("{name}: Reopen {:?}, Rebase {:?}", a.as_ref().err(), b.as_ref().err()),
         }
         let after = outcomes();
-        // 8 saves with a log: only the two that add an image or a note reopen
-        assert_eq!((after.0 - before.0, after.1 - before.1), (6, 2), "{name}: rebased and reopened saves");
-        assert_eq!(crate::journal::rebase::unvouched_count(SHEET1_RELS) - unvouched, rels_unvouched, "{name}: the sheet's rels are unvouched only where the save adds the drawing's and the note's relationships (the Base's own are unchanged)");
+        // 8 saves with a log: the two that add an image or a note were reopened before C6h/C6j, all are rebased now
+        assert_eq!((after.0 - before.0, after.1 - before.1), (8, 0), "{name}: rebased and reopened saves");
+        assert_eq!(crate::journal::rebase::unvouched_count(SHEET1_RELS) - unvouched, rels_unvouched, "{name}: no sheet rels part is unvouched");
     }
 }
 
@@ -1075,15 +1082,26 @@ fn table_sessions(base: &[u8], p: SavePolicy) -> Result<Vec<Vec<u8>>, String> {
     Ok(outs)
 }
 
+const OLE_REL: &str = "http://schemas.openxmlformats.org/officeDocument/2006/relationships/oleObject";
+
+/// [`table_base`] whose sheet also has a relationship of a type no rule knows
+/// (the Base's own, so a save that leaves it alone is rebased).
+fn table_base_with_another_rel() -> Vec<u8> {
+    let mut j = open(&table_base(), None);
+    add_rel(&mut j, OLE_REL, "file:///x.bin");
+    j.shadow_mut().to_bytes().unwrap()
+}
+
 #[test]
 fn a_link_on_a_sheet_with_a_table_is_rebased() {
-    let base = table_base();
-    let reopen = table_sessions(&base, SavePolicy::Reopen).unwrap();
-    let before = outcomes();
-    let rebase = table_sessions(&base, SavePolicy::Rebase).unwrap();
-    assert!(reopen == rebase, "Rebase writes what Reopen writes");
-    let after = outcomes();
-    assert_eq!((after.0 - before.0, after.1 - before.1), (2, 0), "both saves are rebased");
+    for base in [table_base(), table_base_with_another_rel()] {
+        let reopen = table_sessions(&base, SavePolicy::Reopen).unwrap();
+        let before = outcomes();
+        let rebase = table_sessions(&base, SavePolicy::Rebase).unwrap();
+        assert!(reopen == rebase, "Rebase writes what Reopen writes");
+        let after = outcomes();
+        assert_eq!((after.0 - before.0, after.1 - before.1), (2, 0), "both saves are rebased");
+    }
 }
 
 /// The rule itself, on a shadow not yet saved: a worksheet's relationships
@@ -1092,7 +1110,7 @@ fn a_link_on_a_sheet_with_a_table_is_rebased() {
 /// not; without the Base nothing is.
 fn sheet_rels_plan(extra: impl FnOnce(&mut Journal), with_base: bool) -> bool {
     use ooxml_core::{RegistryPlan, Target};
-    let mut j = open(&table_base(), None);
+    let mut j = open(&table_base_with_another_rel(), None);
     run_ops(&mut j, &[link("A1", url("https://example.com/t"), None)]);
     extra(&mut j);
     let _ = RegistryPlan::new; // (the plans below are made by the extras)
@@ -1124,8 +1142,8 @@ fn the_rebase_vouches_a_sheet_rels_part_only_for_hyperlink_relationships() {
             |j| {
                 let pkg = &mut j.shadow_mut().pkg;
                 let rels = String::from_utf8(pkg.read_part(SHEET1_RELS).unwrap()).unwrap();
-                // the drawing relationship (not of the family: hyperlink, notes, tables)
-                let at = rels[..rels.find("/relationships/drawing\"").unwrap()].rfind("<Relationship ").unwrap();
+                // the Base's relationship of a type outside the family (hyperlink, notes, tables, drawings)
+                let at = rels[..rels.find("/relationships/oleObject\"").unwrap()].rfind("<Relationship ").unwrap();
                 let end = at + rels[at..].find("/>").unwrap() + 2;
                 pkg.set_part(SHEET1_RELS, format!("{}{}", &rels[..at], &rels[end..])).unwrap();
             },
@@ -1280,11 +1298,13 @@ fn comment_parts_are_vouched_and_other_object_parts_are_not() {
     let parts = j.shadow().rerendered_parts();
     assert!(parts.iter().any(|p| p.contains("comments")), "the comments part is re-rendered: {parts:?}");
     assert!(j.shadow().to_bytes_rebasable_against(Some(&j.base.clone())).unwrap().1.is_some(), "a note edit is rebased");
-    // a drawing's image (the Base has an image): not vouched for
+    // a drawing's image (the Base has an image): vouched for since C6j (its relationship and content type)
     let mut j = open(&table_base(), None);
     run_ops(&mut j, &[image("E30")]);
     assert!(j.shadow().rerendered_parts().iter().any(|p| p.starts_with("xl/drawings/")), "the drawing is re-rendered");
-    assert!(j.shadow().to_bytes_rebasable_against(Some(&j.base.clone())).unwrap().1.is_none(), "an image edit is not vouched for");
+    assert!(j.shadow().to_bytes_rebasable_against(Some(&j.base.clone())).unwrap().1.is_some(), "an image edit is vouched for");
+    // a worksheet's chart is not
+    assert!(a_worksheets_chart_is_declined());
 }
 
 const REL_TY: &str = "http://schemas.openxmlformats.org/officeDocument/2006/relationships/";
@@ -1316,21 +1336,31 @@ fn table_base_plan(edit: impl FnOnce(&mut Journal), ops: &[OpInput]) -> bool {
 /// the same sheet are still vouched.
 #[test]
 fn a_comment_relationship_vouches_only_a_part_of_the_comment_content_type() {
-    let drawing = |j: &Journal| j.shadow().pkg.part_names().find(|n| n.starts_with("xl/drawings/drawing")).map(str::to_owned).unwrap();
-    let tweak = [image("E30")];
-    assert!(!table_base_plan(|_| {}, &tweak), "an image edit alone is declined");
+    // the re-rendered chart of a worksheet is unvouched, whatever a comment relationship says
+    assert!(!chart_plan(|_| {}), "a worksheet's chart alone is declined");
     for ty in [format!("{REL_TY}comments"), THREADED_REL.to_owned(), format!("{REL_TY}vmlDrawing")] {
-        let ok = table_base_plan(
-            |j| {
-                let target = format!("../drawings/{}", drawing(j).rsplit('/').next().unwrap());
-                add_part_rel(j, &ty, &target);
-            },
-            &tweak,
-        );
-        assert!(!ok, "{ty} naming a drawing does not vouch it");
+        let ok = chart_plan(|j| {
+            let target = format!("../charts/{}", chart_part(j).rsplit('/').next().unwrap());
+            add_part_rel(j, &ty, &target);
+        });
+        assert!(!ok, "{ty} naming a chart does not vouch it");
     }
     // the sheet's own note part, edited (the Base has a note), is vouched
     assert!(table_base_plan(|_| {}, &[set_note("C3", "edited")]), "a real comments part");
+}
+
+/// Whether the save of the shadow of [`chart_drawing_base`] after a sheet
+/// rename (which re-renders the worksheet chart's part, a part nothing vouches
+/// for) and `edit` is rebased.
+fn chart_plan(edit: impl FnOnce(&mut Journal)) -> bool {
+    let mut j = open(&chart_drawing_base(), None);
+    run_ops(&mut j, &[super::sheets::ren("Sheet1", "Data")]);
+    edit(&mut j);
+    j.shadow().to_bytes_rebasable_against(Some(&j.base.clone())).unwrap().1.is_some()
+}
+
+fn chart_part(j: &Journal) -> String {
+    j.shadow().pkg.part_names().find(|n| n.starts_with("xl/charts/chart")).map(str::to_owned).unwrap()
 }
 
 /// The table rule: the part a `table` relationship names is vouched when it
@@ -1342,11 +1372,13 @@ fn table_parts_are_vouched_by_relationship_and_content_type() {
     let style = [super::barrier2::on(0, BarrierCall::SetTableStyle("Table1".into(), None, [true, false, true, false]))];
     assert!(table_base_plan(|_| {}, &style), "a table edit is rebased");
     assert!(table_base_plan(|_| {}, &[super::barrier2::on(0, BarrierCall::RemoveTable("Table1".into()))]), "a table removed is rebased");
-    // a table relationship naming a drawing does not vouch the drawing
-    let tweak = [image("E30")];
+    // a table relationship naming a chart does not vouch the chart
     assert!(
-        !table_base_plan(|j| add_part_rel(j, &format!("{REL_TY}table"), "../drawings/drawing1.xml"), &tweak),
-        "a table relationship naming a drawing"
+        !chart_plan(|j| {
+            let target = format!("../charts/{}", chart_part(j).rsplit('/').next().unwrap());
+            add_part_rel(j, &format!("{REL_TY}table"), &target);
+        }),
+        "a table relationship naming a chart"
     );
     // the table part loses its table relationship (it is now a hyperlink one): nothing names it
     let ok = table_base_plan(
@@ -1372,12 +1404,13 @@ fn mutant_rebase_vouches_every_table_part_is_killed() {
     assert!(r.is_err(), "the mutant is seen");
 }
 
-/// Mutant: every part under `xl/drawings/` is vouched for by name; killed by the
-/// rule test (an image added alone is declined; PR #546 n1).
+/// Mutant: every part under `xl/drawings/` is vouched for by name (any drawing
+/// change vouched, C6j); killed by the drawing rule test (a drawing no worksheet
+/// names is declined; PR #546 n1).
 #[test]
 fn mutant_rebase_vouches_every_object_part_is_killed() {
     crate::journal::rebase::VOUCH_EVERY_OBJECT_PART.with(|c| c.set(true));
-    let r = std::panic::catch_unwind(comment_parts_are_vouched_and_other_object_parts_are_not);
+    let r = std::panic::catch_unwind(drawing_parts_are_vouched_by_relationship_and_content_type);
     crate::journal::rebase::VOUCH_EVERY_OBJECT_PART.with(|c| c.set(false));
     assert!(r.is_err(), "the mutant is seen");
 }
@@ -1559,9 +1592,11 @@ fn mutant_table_cached_by_name_is_killed() {
     assert!(r.is_err(), "the mutant is seen");
 }
 
-/// A table renamed through the public Journal path: the header cell of a column
-/// is written (the column is renamed), structured references to it follow, the
-/// saves are rebased and equal `Reopen`'s. (`rename_table` is not a Journal op,
+/// A table's column renamed through the public Journal path: the header cell of
+/// a column is written (the column is renamed), the saves are rebased and equal
+/// `Reopen`'s. (The formula `SUM(Sales[Column2])` refers to another column, so
+/// it does not follow the rename: PR #548 round 2 n1; the cached header and the
+/// table part's column name are what the test checks.) (`rename_table` is not a Journal op,
 /// so the old shadow-only test of it is gone: it changed the shadow outside the
 /// log.)
 fn header_rename_sessions(p: SavePolicy) -> Result<Vec<Vec<u8>>, String> {
@@ -1593,4 +1628,238 @@ fn a_header_cell_write_that_renames_a_column_is_rebased() {
     assert_eq!((after.0 - before.0, after.1 - before.1), (3, 0), "all three saves are rebased");
     let p = parts(&rebase[1]);
     assert!(text(&p, "xl/tables/table1.xml").contains("Amount"));
+}
+
+// ---- ADR-0024 C6j: images and worksheet drawings ----
+
+/// An image of the fixture's PNG on `sheet`, anchored to a cell (`to` None) or
+/// to two cells (moves with the rows a structural op inserts above it).
+pub(super) fn img(sheet: usize, from: &str, to: Option<&str>) -> OpInput {
+    let marker = |a1: &str| crate::Marker::from(at(a1));
+    let anchor = match to {
+        Some(to) => crate::Anchor::TwoCell { from: marker(from), to: marker(to), edit_as: crate::EditAs::TwoCell },
+        None => crate::Anchor::one_cell(marker(from), crate::Size::Natural),
+    };
+    super::barrier2::on(sheet, BarrierCall::InsertImage(anchor, crate::Image::from_bytes(super::barrier2::png()).unwrap()))
+}
+
+fn rm_img(sheet: usize, id: u32) -> OpInput {
+    super::barrier2::on(sheet, BarrierCall::RemoveImage(id))
+}
+
+/// A different image (a one-pixel PNG with another byte), so that it is not
+/// the dedupe target of `img`.
+fn other_png() -> Vec<u8> {
+    let mut b = super::barrier2::png();
+    let n = b.len();
+    b[n - 9] = 1;
+    b
+}
+
+pub(super) fn img_other(sheet: usize, from: &str, to: Option<&str>) -> OpInput {
+    let marker = |a1: &str| crate::Marker::from(at(a1));
+    let anchor = match to {
+        Some(to) => crate::Anchor::TwoCell { from: marker(from), to: marker(to), edit_as: crate::EditAs::TwoCell },
+        None => crate::Anchor::one_cell(marker(from), crate::Size::Natural),
+    };
+    super::barrier2::on(sheet, BarrierCall::InsertImage(anchor, crate::Image::from_bytes(other_png()).unwrap()))
+}
+
+/// The shape ids of the first sheet's pictures in the shadow.
+fn shape_ids(j: &mut Journal, sheet: usize) -> Vec<u32> {
+    j.shadow_mut().worksheet_by_index(sheet).unwrap().images().unwrap().iter().filter_map(|i| i.id).collect()
+}
+
+/// Saves over `base` under `p`: an image added to the first sheet (saved
+/// twice); the same bytes added on the second sheet after the save (the media
+/// part is shared: the dedupe table is the output's); a different image on the
+/// first sheet; rows inserted above the two-cell images (their anchors move);
+/// a session cut back to the commit mark after a save; the first picture
+/// removed (the media stays while another drawing uses it); an image added
+/// after the removal (the freed shape id); every picture removed (the media
+/// and the drawing's relationships go). `first` is where the first image goes.
+/// Each save's shadow is a fresh open of its output. The outputs.
+fn image_sessions(base: &[u8], p: SavePolicy, first: &str, two_cell: bool) -> Result<Vec<Vec<u8>>, String> {
+    let mut j = open(base, None);
+    j.set_save_policy(p);
+    let mut outs = Vec::new();
+    fn step(j: &mut Journal, outs: &mut Vec<Vec<u8>>, ops: &[OpInput], when: &str) -> Result<(), String> {
+        run_ops(j, ops);
+        let out = j.save().map_err(|e| format!("{when}: {e:?}"))?;
+        check_out(j, &out, when)?;
+        outs.push(out);
+        Ok(())
+    }
+    let to = |a1: &'static str| two_cell.then_some(a1);
+    step(&mut j, &mut outs, &[img(0, first, to("H12")), num("A1", 6.0)], "an image added")?;
+    step(&mut j, &mut outs, &[num("A2", 7.0)], "second save")?;
+    step(&mut j, &mut outs, &[img(1, "C2", to("D4"))], "the same image on the second sheet (dedupe)")?;
+    step(&mut j, &mut outs, &[img_other(0, "A30", to("D34"))], "a different image on the first sheet")?;
+    let ops = if two_cell { vec![insert_rows(1, 2), num("A1", 8.0)] } else { vec![num("A1", 8.0)] };
+    step(&mut j, &mut outs, &ops, "rows inserted above the anchors")?;
+    let mark = j.commit_mark();
+    run_ops(&mut j, &[img(0, "K40", None)]);
+    j.truncate(mark).map_err(|e| format!("{e:?}"))?;
+    let out = j.save().map_err(|e| format!("{e:?}"))?;
+    if out != outs[4] {
+        return Err("the empty-log save is not the Base".into());
+    }
+    check_out(&mut j, &out, "after the truncate")?;
+    outs.push(out);
+    let ids = shape_ids(&mut j, 0);
+    let last = *ids.last().ok_or("no picture on the first sheet")?;
+    step(&mut j, &mut outs, &[rm_img(0, ids[ids.len().saturating_sub(2).min(ids.len() - 1)])], "a picture removed")?;
+    step(&mut j, &mut outs, &[img(0, "K40", None)], "an image after the removal")?;
+    let ids0 = shape_ids(&mut j, 0);
+    let ids1 = shape_ids(&mut j, 1);
+    let mut gone: Vec<OpInput> = ids0.iter().map(|&i| rm_img(0, i)).collect();
+    gone.extend(ids1.iter().map(|&i| rm_img(1, i)));
+    if last == 0 {
+        return Err("unreachable".into());
+    }
+    step(&mut j, &mut outs, &gone, "every picture removed")?;
+    Ok(outs)
+}
+
+/// Fixed cases: the saves that add, share, move and remove images are rebased
+/// (all of them), the outputs are `Reopen`'s byte for byte (so the drawing and
+/// media part names, the relationship Ids, the shape ids and the dedupe a later
+/// image gets are a reopen's), the shadow equals a fresh open throughout (the
+/// white box compares the media index, the shape ids and the next part names).
+/// On a Base without pictures (one-cell and two-cell anchors) and on one whose
+/// sheet has a picture, a table and a note already (`table_base`).
+#[test]
+fn image_ops_across_saves_are_rebased() {
+    for (name, base, first, two_cell, saves) in [
+        ("plain", oracle(), "E2", false, 8),
+        ("plain, two-cell anchors", oracle(), "E2", true, 8),
+        ("with a picture", table_base(), "E30", false, 8),
+    ] {
+        let reopen = image_sessions(&base, SavePolicy::Reopen, first, two_cell);
+        let before = outcomes();
+        let drawings = crate::journal::rebase::unvouched_count("xl/drawings");
+        let media = crate::journal::rebase::unvouched_count("xl/media");
+        let rebase = image_sessions(&base, SavePolicy::Rebase, first, two_cell);
+        match (&reopen, &rebase) {
+            (Ok(a), Ok(b)) => assert!(a == b, "{name}: Rebase writes what Reopen writes"),
+            (a, b) => panic!("{name}: Reopen {:?}, Rebase {:?}", a.as_ref().err(), b.as_ref().err()),
+        }
+        let after = outcomes();
+        assert_eq!((after.0 - before.0, after.1 - before.1), (saves, 0), "{name}: every save with a log is rebased");
+        assert_eq!(crate::journal::rebase::unvouched_count("xl/drawings") - drawings, 0, "{name}");
+        assert_eq!(crate::journal::rebase::unvouched_count("xl/media") - media, 0, "{name}");
+        let outs = rebase.unwrap();
+        if two_cell {
+            // the rows inserted above moved the two-cell anchors (the drawing is re-rendered and rebased)
+            let (x, y) = (parts(&outs[3]), parts(&outs[4]));
+            assert!(text(&x, "xl/drawings/drawing1.xml") != text(&y, "xl/drawings/drawing1.xml"), "{name}: the anchors moved");
+        }
+        // the second sheet's drawing shares the first sheet's media part (dedupe)
+        let p = parts(&outs[2]);
+        let media: Vec<_> = p.iter().filter(|(n, _)| n.starts_with("xl/media/")).collect();
+        assert!(media.len() <= 3, "{name}: {:?}", media.iter().map(|(n, _)| n).collect::<Vec<_>>());
+    }
+}
+
+/// A Base whose first sheet's drawing holds a chart.
+fn chart_drawing_base() -> Vec<u8> {
+    use crate::{Anchor, Chart, ChartType, Series};
+    let mut wb = crate::Workbook::from_bytes(oracle()).unwrap();
+    let chart = Chart::new(ChartType::Column).series(Series::values("Sheet1!$A$2:$A$4"));
+    wb.worksheet_by_index(0).unwrap().insert_chart(Anchor::two_cell(at("E2"), at("J12")), &chart).unwrap();
+    wb.to_bytes().unwrap()
+}
+
+/// An image on a sheet whose drawing already holds a chart: the drawing and its
+/// relationships are re-rendered, the chart part is not, and the save is
+/// rebased; the chart is still there, and the next ids are a reopen's.
+fn chart_drawing_sessions(p: SavePolicy) -> Result<Vec<Vec<u8>>, String> {
+    let mut j = open(&chart_drawing_base(), None);
+    j.set_save_policy(p);
+    let mut outs = Vec::new();
+    for (ops, when) in [
+        (vec![img(0, "L2", None)], "an image next to a chart"),
+        (vec![num("A1", 6.0)], "second save"),
+        (vec![img_other(0, "L20", None)], "a different image"),
+    ] {
+        run_ops(&mut j, &ops);
+        let out = j.save().map_err(|e| format!("{when}: {e:?}"))?;
+        check_out(&mut j, &out, when)?;
+        outs.push(out);
+    }
+    let ids = shape_ids(&mut j, 0);
+    run_ops(&mut j, &[rm_img(0, *ids.last().unwrap())]);
+    let out = j.save().map_err(|e| format!("{e:?}"))?;
+    check_out(&mut j, &out, "the last picture removed")?;
+    outs.push(out);
+    Ok(outs)
+}
+
+#[test]
+fn an_image_beside_a_chart_is_rebased() {
+    let reopen = chart_drawing_sessions(SavePolicy::Reopen).unwrap();
+    let before = outcomes();
+    let rebase = chart_drawing_sessions(SavePolicy::Rebase).unwrap();
+    assert!(reopen == rebase, "Rebase writes what Reopen writes");
+    let after = outcomes();
+    assert_eq!((after.0 - before.0, after.1 - before.1), (4, 0), "the four saves with a log are rebased");
+    assert!(parts(&rebase[1]).iter().any(|(n, _)| n.starts_with("xl/charts/chart")), "the chart is kept");
+}
+
+/// A rule test: what the rebase vouches for among the drawing parts, by
+/// relationship and content type; a stray drawing or media part, a `drawing`
+/// relationship that names another kind of part and a worksheet's chart are not.
+#[test]
+fn drawing_parts_are_vouched_by_relationship_and_content_type() {
+    // a picture added to a Base with a drawing: the drawing alone is re-rendered
+    let mut j = open(&table_base(), None);
+    run_ops(&mut j, &[img_other(0, "E40", None)]);
+    let parts = j.shadow().rerendered_parts();
+    assert!(parts.iter().any(|p| p.starts_with("xl/drawings/drawing")), "the drawing is re-rendered: {parts:?}");
+    assert!(parts.iter().any(|p| p.starts_with("xl/media/")), "a new media part: {parts:?}");
+    assert!(rebasable_against_base(&j), "an image on an existing drawing is vouched for");
+    // a stray drawing part (no worksheet names it) and a stray media part
+    // a drawing part and a media part that no relationship names any more (the relationship
+    // is dropped from the rels, the part replaced)
+    for (rels_part, ty, stray) in [(SHEET1_RELS, "drawing", "xl/drawings/drawing1.xml"), ("xl/drawings/_rels/drawing1.xml.rels", "image", "xl/media/image1.png")] {
+        let mut j = open(&table_base(), None);
+        let pkg = &mut j.shadow_mut().pkg;
+        let rels = String::from_utf8(pkg.read_part(rels_part).unwrap()).unwrap();
+        let at = rels[..rels.find(&format!("/relationships/{ty}\"")).unwrap()].rfind("<Relationship ").unwrap();
+        let end = at + rels[at..].find("/>").unwrap() + 2;
+        pkg.set_part(rels_part, format!("{}{}", &rels[..at], &rels[end..])).unwrap();
+        let bytes = pkg.read_part(stray).unwrap();
+        pkg.set_part(stray, bytes).unwrap();
+        assert!(!rebasable_against_base(&j), "{stray}: no relationship names it");
+    }
+    // a `drawing` relationship that names a chart (not a drawing part) does not vouch it
+    assert!(
+        !chart_plan(|j| {
+            let target = format!("../charts/{}", chart_part(j).rsplit('/').next().unwrap());
+            add_part_rel(j, &format!("{REL_TY}drawing"), &target);
+        }),
+        "a drawing relationship naming a chart"
+    );
+    // a worksheet's chart is not vouched for (a rename rewrites its formulas)
+    assert!(a_worksheets_chart_is_declined());
+}
+
+/// Mutant: every part under `xl/media/` is vouched for by name; killed by the
+/// stray media part of the rule test.
+#[test]
+fn mutant_rebase_vouches_every_media_part_is_killed() {
+    crate::journal::rebase::VOUCH_EVERY_MEDIA_PART.with(|c| c.set(true));
+    let r = std::panic::catch_unwind(drawing_parts_are_vouched_by_relationship_and_content_type);
+    crate::journal::rebase::VOUCH_EVERY_MEDIA_PART.with(|c| c.set(false));
+    assert!(r.is_err(), "the mutant is seen");
+}
+
+/// Mutant: the worksheets' drawings and media are not vouched (every image save
+/// reopens, as before C6j); killed by the fixed cases.
+#[test]
+fn mutant_rebase_without_the_drawing_parts_is_killed_by_the_fixed_cases() {
+    crate::journal::rebase::NO_DRAWING_PARTS.with(|c| c.set(true));
+    let r = std::panic::catch_unwind(image_ops_across_saves_are_rebased);
+    crate::journal::rebase::NO_DRAWING_PARTS.with(|c| c.set(false));
+    assert!(r.is_err(), "the mutant is seen");
 }

@@ -453,7 +453,7 @@ fn keyed_op_s() -> impl Strategy<Value = GenOp> {
 }
 
 fn bgen_s() -> impl Strategy<Value = BGen> {
-    prop_oneof![40 => bgen1_s(), 27 => bgen2_s()]
+    prop_oneof![30 => bgen1_s(), 37 => bgen2_s()]
 }
 
 fn bgen1_s() -> impl Strategy<Value = BGen> {
@@ -480,7 +480,9 @@ fn bgen2_s() -> impl Strategy<Value = BGen> {
         4 => (0u8..5, 0u8..3).prop_map(|(cell, kind)| BGen::Note { cell, kind }),
         1 => (0u8..5).prop_map(BGen::Thread),
         2 => (0u8..2, 0u8..5).prop_map(|(kind, at)| BGen::Image { kind, at }),
-        5 => (0u8..4, 0u8..9).prop_map(|(kind, r)| BGen::Table { kind, r }),
+        // PR #548 m1: the display-name tables (`r >= 6`) are drawn often enough that the
+        // default-count oracle kills a table cached by name (`table_display_name_mutant_is_killed_by_generated_cases`)
+        10 => (0u8..4, prop_oneof![1 => 0u8..6, 2 => 6u8..9]).prop_map(|(kind, r)| BGen::Table { kind, r }),
         3 => (0u8..3, 0u8..8).prop_map(|(kind, n)| BGen::Break { kind, n }),
         5 => (0u8..9, 0u8..2).prop_map(|(a, b)| BGen::View(a, b)),
         2 => (any::<bool>(), 0u8..3).prop_map(|(sheet2, s)| BGen::State { sheet2, s }),
@@ -1592,6 +1594,33 @@ fn the_structural_generator_accepts_and_refuses_structural_ops() {
     }
     assert!(drawn >= 150 && accepted >= 100 && drawn - accepted >= 1, "drawn {drawn}, accepted {accepted}");
     assert!(kinds.len() >= 6, "{kinds:?}");
+}
+
+/// PR #548 round 2 m1: the display-name table arm of the generator is drawn often
+/// enough that the default-count oracle (256 keyed cases and 256 structural ones,
+/// `finish_live`, the default policy) kills a table cached by its name instead of
+/// its display name (`CACHE_TABLE_NAME_NOT_DISPLAY_NAME`), the M1 regression of
+/// PR #548. Before the weights were raised 9 of 256 cases drew such a table op
+/// and none killed the mutant.
+#[test]
+fn table_display_name_mutant_is_killed_by_generated_cases() {
+    use proptest::strategy::ValueTree;
+    use proptest::test_runner::TestRunner;
+    let mut runner = TestRunner::deterministic();
+    let (mut drawn, mut killed) = (0, 0);
+    for i in 0..512 {
+        let case = if i % 2 == 0 { case_s().new_tree(&mut runner).unwrap().current() } else { structural_case_s().new_tree(&mut runner).unwrap().current() };
+        drawn += u32::from(case.ops.iter().any(|op| matches!(op, GenOp::Barrier(BGen::Table { r, .. }) if *r >= 6)));
+        crate::tables::CACHE_TABLE_NAME_NOT_DISPLAY_NAME.with(|c| c.set(true));
+        let r = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            drive(&case, &mut Tally::default(), &mut FaultQueue::new()).finish_live();
+        }));
+        crate::tables::CACHE_TABLE_NAME_NOT_DISPLAY_NAME.with(|c| c.set(false));
+        killed += u32::from(r.is_err());
+    }
+    println!("display-name table ops drawn in {drawn} of 512 cases, mutant killed in {killed}");
+    assert!(drawn >= 40, "the display-name arm is drawn in {drawn} cases");
+    assert!(killed >= 3, "the table-cached-by-name mutant survives the generated cases: {killed}");
 }
 
 #[test]
