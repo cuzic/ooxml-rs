@@ -75,3 +75,10 @@ thread_local! {
     /// checking that the `cm` blocks the census was read against are kept.
     pub(crate) static SKIP_METADATA_CHECK: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
 }
+
+#[cfg(test)]
+thread_local! {
+    /// Test mutant: every part under `xl/drawings/` and `xl/charts/` is vouched
+    /// for by name, not only those a chart sheet reaches (C6f).
+    pub(crate) static VOUCH_EVERY_DRAWING: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}

@@ -42,7 +42,10 @@ pub(super) fn print_tally(label: &str) {
     let reasons = crate::journal::rebase::REASONS.with(std::cell::Cell::get);
     let by: Vec<String> = crate::journal::rebase::REASON_NAMES.iter().zip(reasons).map(|(n, c)| format!("{n}: {c}")).collect();
     let metadata = crate::journal::rebase::unvouched_count("metadata");
+    let chartsheets = crate::journal::rebase::unvouched_count("chartsheets/sheet");
+    let parts = crate::journal::rebase::UNVOUCHED.with(|m| format!("{:?}", m.borrow()));
     eprintln!("REBASE_TALLY {label}: rebased {rebased}, fell back {fell_back} ({}), unvouched metadata parts: {metadata}", by.join(", "));
+    eprintln!("REBASE_PARTS {label}: chartsheet saves {chartsheets}: {parts}");
 }
 
 /// The state check of oracle 12/13's white box: `live`'s shadow against a fresh
@@ -795,4 +798,147 @@ fn mutant_rebase_skips_the_metadata_rebuild_is_killed() {
     let ops = [dynamic("A6", "_xlfn.SEQUENCE(3)")];
     let r = rebased_diff(&oracle(), &ops, Some(SaveMutant::RebaseSkipsMetadataRebuild));
     assert!(r.is_err_and(|e| e.contains("census")), "the stale blocks are seen");
+}
+
+// ---- ADR-0024 C6f: the chart-sheet bundle is rebased, not reopened ----
+
+use super::sheets::{add, chart_over, del};
+
+/// Seven saves over `base` under `p`: a chart sheet is added and saved twice; a
+/// worksheet and a structural op (which rewrites the chart's formulas) beside it;
+/// a session cut back to the commit mark after a save; the chart sheet removed;
+/// a new chart sheet in the freed names. After each the shadow is a fresh open
+/// of the output (white box and oracle 13's comparison). The outputs.
+fn chart_sessions(base: &[u8], p: SavePolicy) -> Result<Vec<Vec<u8>>, String> {
+    let mut j = open(base, None);
+    j.set_save_policy(p);
+    let mut outs = Vec::new();
+    fn check(j: &mut Journal, out: &[u8], when: &str) -> Result<(), String> {
+        let mut fresh = open(out, None);
+        check_shadow(j, &mut fresh, when)?;
+        compare(j, &mut fresh, when)
+    }
+    fn step(j: &mut Journal, outs: &mut Vec<Vec<u8>>, ops: &[OpInput], when: &str) -> Result<(), String> {
+        run_ops(j, ops);
+        let out = j.save().map_err(|e| format!("{when}: {e:?}"))?;
+        check(j, &out, when)?;
+        outs.push(out);
+        Ok(())
+    }
+    step(&mut j, &mut outs, &[chart_over("Sheet1!$A$1:$A$3"), num("A1", 6.0)], "chart sheet added")?;
+    step(&mut j, &mut outs, &[num("A2", 7.0)], "second save")?;
+    step(&mut j, &mut outs, &[add("Mid", 1), insert_rows(1, 2), num("A3", 9.0)], "worksheet and structural op beside the chart sheet")?;
+    let mark = j.commit_mark();
+    run_ops(&mut j, &[del("Plot"), num("A1", 1.0)]);
+    j.truncate(mark).map_err(|e| format!("{e:?}"))?;
+    let out = j.save().map_err(|e| format!("{e:?}"))?;
+    if out != outs[2] {
+        return Err("the empty-log save is not the Base".into());
+    }
+    check(&mut j, &out, "after the truncate")?;
+    outs.push(out);
+    step(&mut j, &mut outs, &[del("Plot"), num("A1", 2.0)], "chart sheet removed")?;
+    step(&mut j, &mut outs, &[chart_over("Sheet1!$A$1:$A$2"), num("A2", 5.0)], "chart sheet added again")?;
+    step(&mut j, &mut outs, &[num("A1", 3.0)], "last save")?;
+    Ok(outs)
+}
+
+/// Fixed cases of the bundle: every save is rebased, the outputs are `Reopen`'s
+/// and the shadow equals a fresh open throughout; on a Base without a chart
+/// sheet and on one that has it.
+#[test]
+fn chart_sheets_across_saves_are_rebased() {
+    let with_chart = {
+        let mut j = open(&oracle(), None);
+        run_ops(&mut j, &[chart_over("Sheet1!$A$1:$A$3"), super::sheets::ren("Plot", "Old")]);
+        j.save().unwrap()
+    };
+    for (name, base) in [("no chart sheet", oracle()), ("a chart sheet", with_chart)] {
+        let reopen = chart_sessions(&base, SavePolicy::Reopen);
+        let before = outcomes();
+        let unvouched = crate::journal::rebase::unvouched_count("chartsheets/");
+        let rebase = chart_sessions(&base, SavePolicy::Rebase);
+        match (&reopen, &rebase) {
+            (Ok(a), Ok(b)) => assert!(a == b, "{name}: Rebase writes what Reopen writes"),
+            (a, b) => panic!("{name}: Reopen {:?}, Rebase {:?}", a.as_ref().err(), b.as_ref().err()),
+        }
+        let after = outcomes();
+        assert_eq!(after.1, before.1, "{name}: no save fell back to the reopen");
+        assert!(after.0 - before.0 >= 6, "{name}: the saves were rebased: {}", after.0 - before.0);
+        assert_eq!(crate::journal::rebase::unvouched_count("chartsheets/"), unvouched, "{name}: the chart sheet is no longer unvouched");
+    }
+}
+
+/// The saves of the case above really re-render the bundle (the fixture
+/// exercises the allowed set, not saves that never touch it), and the second
+/// session's structural op re-renders a chart sheet's chart from a Base that
+/// already has it.
+#[test]
+fn a_chart_sheet_save_rerenders_the_bundle_and_is_rebased() {
+    let _g = policy(SavePolicy::Rebase);
+    let mut j = open(&oracle(), None);
+    run_ops(&mut j, &[chart_over("Sheet1!$A$2:$A$4")]);
+    let parts = j.shadow().rerendered_parts();
+    for n in ["xl/chartsheets/sheet1.xml", "xl/drawings/drawing1.xml", "xl/charts/chart1.xml", "xl/chartsheets/_rels/sheet1.xml.rels", "xl/drawings/_rels/drawing1.xml.rels"] {
+        assert!(parts.contains(n), "{n} is re-rendered: {parts:?}");
+    }
+    let before = outcomes();
+    let out = j.save().unwrap();
+    assert_eq!(outcomes(), (before.0 + 1, before.1));
+    let mut fresh = open(&out, None);
+    check_shadow(&mut j, &mut fresh, "after the save").unwrap();
+    // the chart's formulas are rewritten by a row insert: only the chart part
+    run_ops(&mut j, &[insert_rows(0, 1)]);
+    let parts = j.shadow().rerendered_parts();
+    assert!(parts.contains("xl/charts/chart1.xml") && !parts.contains("xl/chartsheets/sheet1.xml"), "{parts:?}");
+    let before = outcomes();
+    let out = j.save().unwrap();
+    assert_eq!(outcomes(), (before.0 + 1, before.1), "a chart re-rendered alone is rebased");
+    let mut fresh = open(&out, None);
+    check_shadow(&mut j, &mut fresh, "after the second save").unwrap();
+}
+
+/// Whether the rebase declines a save that re-renders the chart of a worksheet
+/// (not of a chart sheet): a structural op rewrites its formulas.
+fn a_worksheets_chart_is_declined() -> bool {
+    use crate::{Anchor, Chart, ChartType, Series};
+    let base = {
+        let mut wb = crate::Workbook::from_bytes(oracle()).unwrap();
+        let chart = Chart::new(ChartType::Column).series(Series::values("Sheet1!$A$2:$A$4"));
+        wb.worksheet_by_index(0).unwrap().insert_chart(Anchor::two_cell(at("E2"), at("J12")), &chart).unwrap();
+        wb.to_bytes().unwrap()
+    };
+    let mut j = open(&base, None);
+    run_ops(&mut j, &[super::sheets::ren("Sheet1", "Data")]);
+    let parts = j.shadow().rerendered_parts();
+    assert!(parts.iter().any(|n| n.starts_with("xl/charts/")), "the chart is re-rendered: {parts:?}");
+    !rebasable(&j)
+}
+
+/// A chart on a worksheet is not part of a chart sheet's bundle: a sheet
+/// rename that rewrites its formulas still reopens (the C6f rule is the bundle only).
+#[test]
+fn a_worksheets_chart_is_not_in_the_bundle() {
+    assert!(a_worksheets_chart_is_declined());
+}
+
+/// Mutant: the drawings and charts are vouched for by name (not by what a chart
+/// sheet reaches); killed by the worksheet chart that must reopen.
+#[test]
+fn mutant_rebase_vouches_every_drawing_is_killed() {
+    crate::journal::rebase::VOUCH_EVERY_DRAWING.with(|c| c.set(true));
+    let r = std::panic::catch_unwind(|| assert!(a_worksheets_chart_is_declined(), "declined"));
+    crate::journal::rebase::VOUCH_EVERY_DRAWING.with(|c| c.set(false));
+    assert!(r.is_err(), "the mutant is seen");
+}
+
+/// Mutant: the deleted sheet ids survive the rebase, so the next sheet id
+/// skips them (a stale sheet-id counter); the white-box comparison and the
+/// output both differ from a fresh open's.
+#[test]
+fn mutant_rebase_keeps_the_removed_sheet_ids_is_killed() {
+    let ops = [chart_over("Sheet1!$A$1:$A$3"), del("Plot")];
+    let r = rebased_diff(&oracle(), &ops, Some(SaveMutant::RebaseKeepsRemovedSheetIds));
+    assert!(r.is_err_and(|e| e.contains("deleted sheet ids")));
+    rebased_diff(&oracle(), &ops, None).unwrap();
 }
