@@ -46,6 +46,17 @@ const REL_STYLES: &str = "http://schemas.openxmlformats.org/officeDocument/2006/
 const REL_DRAWING: &str = "http://schemas.openxmlformats.org/officeDocument/2006/relationships/drawing";
 const REL_CHART: &str = "http://schemas.openxmlformats.org/officeDocument/2006/relationships/chart";
 const REL_HYPERLINK: &str = "http://schemas.openxmlformats.org/officeDocument/2006/relationships/hyperlink";
+const REL_NOTES: &str = "http://schemas.openxmlformats.org/officeDocument/2006/relationships/comments";
+const REL_VML: &str = "http://schemas.openxmlformats.org/officeDocument/2006/relationships/vmlDrawing";
+const REL_THREADED: &str = "http://schemas.microsoft.com/office/2017/10/relationships/threadedComment";
+const REL_PERSON: &str = "http://schemas.microsoft.com/office/2017/10/relationships/person";
+/// The relationship types a worksheet's rels part may gain, lose or change
+/// without the rebase declining (C6g hyperlinks, C6h notes and threads).
+const SHEET_REL_FAMILY: [&str; 4] = [REL_HYPERLINK, REL_NOTES, REL_VML, REL_THREADED];
+
+fn is_family_rel(ty: &str) -> bool {
+    SHEET_REL_FAMILY.contains(&ty)
+}
 
 /// The census slices a rebase copies instead of scanning.
 pub(crate) struct CensusReuse<'a> {
@@ -141,6 +152,10 @@ pub(crate) struct RebaseHooks {
     /// The deleted sheet ids stay (the next sheet id would skip them).
     #[cfg(test)]
     pub(crate) keep_removed_sheet_ids: bool,
+    /// The comment GUIDs, the VML block high-water mark and the object
+    /// bookkeeping stay as the session left them (C6h).
+    #[cfg(test)]
+    pub(crate) keep_comment_state: bool,
 }
 
 /// What [`Workbook::to_bytes_rebasable`] prepared: the core's rebase and the
@@ -199,6 +214,7 @@ impl Workbook {
                     {
                         crate::journal::rebase::note_part("sheet rels alone");
                     }
+                    crate::journal::rebase::note_set(&unvouched);
                     for n in unvouched {
                         crate::journal::rebase::note_part(&n);
                     }
@@ -270,6 +286,10 @@ impl Workbook {
         // changed. Nothing derived reads them (the context reads the table,
         // pivot and query-table relationships, which are the Base's).
         allowed.extend(self.hyperlink_only_sheet_rels(rerendered, base));
+        // The comment parts (C6h): the notes, the VML drawing, the threaded
+        // comments and the persons. Nothing derived reads them (the comment,
+        // shape and object bookkeeping is reset by every rebase).
+        allowed.extend(self.comment_parts(&rels));
         let sheet_parts: HashSet<&str> =
             self.sheets.iter().filter(|s| s.kind == SheetKind::Worksheet).filter_map(|s| s.part.as_deref()).collect();
         let mut out: Vec<String> = rerendered
@@ -316,13 +336,41 @@ impl Workbook {
                 before
             };
             let others = |r: &ooxml_core::opc::Relationships| {
-                let mut v: Vec<_> = r.iter().filter(|r| r.rel_type != REL_HYPERLINK).cloned().collect();
+                let mut v: Vec<_> = r.iter().filter(|r| !is_family_rel(&r.rel_type)).cloned().collect();
                 v.sort_by(|a, b| a.id.cmp(&b.id));
                 v
             };
             if others(&before) == others(&now) {
                 out.push(stored.clone());
             }
+        }
+        out
+    }
+
+    /// The comment parts as the output holds them: what each worksheet's
+    /// `comments`, `vmlDrawing` and `threadedComment` relationships name, and
+    /// the workbook's `person` part (`workbook_rels`). A relationship that
+    /// does not resolve to a part of the package names nothing.
+    fn comment_parts(&self, workbook_rels: &ooxml_core::opc::Relationships) -> Vec<String> {
+        let mut out = Vec::new();
+        #[cfg(test)]
+        if crate::journal::rebase::NO_COMMENT_PARTS.with(std::cell::Cell::get) {
+            return out;
+        }
+        let mut name = |rels: &ooxml_core::opc::Relationships, types: &[&str]| {
+            for ty in types {
+                out.extend(rels.by_type(ty).filter_map(|r| rels.resolve(r)).filter(|p| self.pkg.contains(p)).map(|p| self.pkg.part_name(&p).map_or(p, str::to_owned)));
+            }
+        };
+        name(workbook_rels, &[REL_PERSON]);
+        for part in self.sheets.iter().filter(|s| s.kind == SheetKind::Worksheet).filter_map(|s| s.part.as_deref()) {
+            if let Ok(rels) = self.pkg.relationships(part) {
+                name(&rels, &[REL_NOTES, REL_VML, REL_THREADED]);
+            }
+        }
+        #[cfg(test)]
+        if crate::journal::rebase::VOUCH_EVERY_VML_DRAWING.with(std::cell::Cell::get) {
+            out.extend(self.pkg.part_names().filter(|n| n.starts_with("xl/drawings/") || n.starts_with("xl/tables/")).map(str::to_owned));
         }
         out
     }
@@ -488,6 +536,11 @@ impl Workbook {
         self.calc = l.calc;
         self.calc_chain = l.calc_chain;
         // what a fresh open starts with
+        #[cfg(test)]
+        let keep_comment_state = hooks.keep_comment_state;
+        #[cfg(not(test))]
+        let keep_comment_state = false;
+        let kept_comments = keep_comment_state.then(|| (self.comment_guids.clone(), self.vml_block_high, self.objects.clone()));
         self.comment_guids.clear();
         self.comment_guids_scanned = false;
         self.vml_block_high = None;
@@ -521,6 +574,9 @@ impl Workbook {
         self.table_high_water = 0;
         self.table_names = None;
         self.objects = Default::default();
+        if let Some((guids, high, objects)) = kept_comments {
+            (self.comment_guids, self.vml_block_high, self.objects) = (guids, high, objects);
+        }
         if let Some(i) = self.first_visible {
             self.load_context(i)?;
         }
