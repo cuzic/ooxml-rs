@@ -213,17 +213,11 @@ fn a_restore_in_the_second_session_reads_the_new_base() {
 }
 
 /// A save a rebase cannot vouch for reopens the output, and says so in the
-/// counters: an external hyperlink adds a relationships part for the sheet
-/// (the part list changes).
+/// counters: an image adds a drawing part (the part list changes; a
+/// hyperlink's relationships part is vouched for since C6g).
 #[test]
 fn a_part_outside_the_whitelist_falls_back_to_the_reopen() {
-    let link = || {
-        super::barrier::link(
-            "D3",
-            crate::hyperlink::Link::Url("https://example.com/".into()),
-            None,
-        )
-    };
+    let link = || super::barrier2::image("D3");
     let before = outcomes();
     let mut j = open(&oracle(), None);
     j.set_save_policy(SavePolicy::Rebase);
@@ -951,4 +945,218 @@ fn mutant_rebase_without_the_bundle_is_killed() {
     let r = std::panic::catch_unwind(chart_sheets_across_saves_are_rebased);
     crate::journal::rebase::NO_CHARTSHEET_BUNDLE.with(|c| c.set(false));
     assert!(r.is_err(), "the mutant is seen");
+}
+
+// ---- ADR-0024 C6g: a worksheet's relationships part re-rendered by hyperlinks ----
+
+use super::barrier::{link, remove_link};
+use super::barrier2::{cell_call, image};
+use crate::journal::op::BarrierCall;
+use crate::{Link, Note};
+
+fn url(u: &str) -> Link {
+    Link::Url(u.to_owned())
+}
+
+const SHEET1_RELS: &str = "xl/worksheets/_rels/sheet1.xml.rels";
+
+/// After a save, the shadow is a fresh open of the output (white box and
+/// oracle 13's comparison).
+fn check_out(j: &mut Journal, out: &[u8], when: &str) -> Result<(), String> {
+    let mut fresh = open(out, None);
+    check_shadow(j, &mut fresh, when)?;
+    compare(j, &mut fresh, when)
+}
+
+/// Saves over `base` under `p`: an external link added (saved twice); a second
+/// link and a structural op; a session cut back to the commit mark after a
+/// save; a link removed and the same cell linked elsewhere (replace); a
+/// last link. Then the same sheet gets an image and a note (a drawing, a
+/// comments part, their relationships: those saves reopen), and a link after
+/// them (the Base's other relationships are unchanged: rebased). Each save's
+/// shadow is a fresh open of its output. The outputs.
+fn link_sessions(base: &[u8], p: SavePolicy, structural: bool) -> Result<Vec<Vec<u8>>, String> {
+    let mut j = open(base, None);
+    j.set_save_policy(p);
+    let mut outs = Vec::new();
+    fn step(j: &mut Journal, outs: &mut Vec<Vec<u8>>, ops: &[OpInput], when: &str) -> Result<(), String> {
+        run_ops(j, ops);
+        let out = j.save().map_err(|e| format!("{when}: {e:?}"))?;
+        check_out(j, &out, when)?;
+        outs.push(out);
+        Ok(())
+    }
+    step(&mut j, &mut outs, &[link("B2", url("https://example.com/a"), None), num("A1", 6.0)], "a link added")?;
+    step(&mut j, &mut outs, &[num("A2", 7.0)], "second save")?;
+    // (an image in the Base blocks a row insert above it, and the later links name shifted cells)
+    let (rows, gap) = if structural { (vec![insert_rows(1, 2)], 2) } else { (vec![], 0) };
+    let mut ops = vec![link("B3", url("https://example.com/b"), Some("b"))];
+    ops.extend(rows);
+    step(&mut j, &mut outs, &ops, "second link and a structural op")?;
+    let mark = j.commit_mark();
+    run_ops(&mut j, &[link("C1", url("https://example.com/c"), None), remove_link(&format!("B{}", 2 + gap))]);
+    j.truncate(mark).map_err(|e| format!("{e:?}"))?;
+    let out = j.save().map_err(|e| format!("{e:?}"))?;
+    if out != outs[2] {
+        return Err("the empty-log save is not the Base".into());
+    }
+    check_out(&mut j, &out, "after the truncate")?;
+    outs.push(out);
+    step(&mut j, &mut outs, &[remove_link(&format!("B{}", 3 + gap)), link(&format!("B{}", 3 + gap), url("https://example.com/d"), None)], "link replaced")?;
+    step(&mut j, &mut outs, &[link("D1", url("https://example.com/e"), None)], "a last link")?;
+    let note = cell_call("D4", BarrierCall::AddNote(Note::new("n").author("Ana")));
+    step(&mut j, &mut outs, &[image("E22"), note], "an image and a note")?;
+    step(&mut j, &mut outs, &[link("F1", url("https://example.com/f"), None)], "a link after the image and the note")?;
+    step(&mut j, &mut outs, &[image("H22"), link("F2", url("https://example.com/g"), None)], "another image and a link")?;
+    Ok(outs)
+}
+
+/// Fixed cases: every save that re-renders only hyperlink relationships is
+/// rebased (the saves with an image or a note reopen, and are counted), the
+/// outputs are `Reopen`'s byte for byte (the Ids of the relationships a later
+/// image, note or link gets are a reopen's), the shadow equals a fresh open
+/// throughout. On a Base with no relationships part, and on one whose sheet has
+/// a note, an image and a link already.
+#[test]
+fn hyperlink_sheet_rels_across_saves_are_rebased() {
+    let rich = {
+        let mut j = open(&oracle(), None);
+        let note = cell_call("C3", BarrierCall::AddNote(Note::new("n").author("Ana")));
+        run_ops(&mut j, &[image("E20"), note, link("A5", url("https://example.com/old"), None)]);
+        j.save().unwrap()
+    };
+    for (name, base, rels_unvouched, structural) in [("plain", oracle(), 1, true), ("rich", rich, 0, false)] {
+        let reopen = link_sessions(&base, SavePolicy::Reopen, structural);
+        let before = outcomes();
+        let unvouched = crate::journal::rebase::unvouched_count(SHEET1_RELS);
+        let rebase = link_sessions(&base, SavePolicy::Rebase, structural);
+        match (&reopen, &rebase) {
+            (Ok(a), Ok(b)) => assert!(a == b, "{name}: Rebase writes what Reopen writes"),
+            (a, b) => panic!("{name}: Reopen {:?}, Rebase {:?}", a.as_ref().err(), b.as_ref().err()),
+        }
+        let after = outcomes();
+        // 8 saves with a log: only the two that add an image or a note reopen
+        assert_eq!((after.0 - before.0, after.1 - before.1), (6, 2), "{name}: rebased and reopened saves");
+        assert_eq!(crate::journal::rebase::unvouched_count(SHEET1_RELS) - unvouched, rels_unvouched, "{name}: the sheet's rels are unvouched only where the save adds the drawing's and the note's relationships (the Base's own are unchanged)");
+    }
+}
+
+/// A Base whose sheet has a table (and a note, and an image): a link added is
+/// rebased, the sheet's context (its tables) is kept and equals a fresh open's,
+/// and a later link is rebased again.
+fn table_base() -> Vec<u8> {
+    let mut j = open(&oracle(), None);
+    let note = cell_call("C3", BarrierCall::AddNote(Note::new("n").author("Ana")));
+    run_ops(&mut j, &[super::barrier2::table("J1:K3", |t| t), image("E20"), note]);
+    j.save().unwrap()
+}
+
+fn table_sessions(base: &[u8], p: SavePolicy) -> Result<Vec<Vec<u8>>, String> {
+    let mut j = open(base, None);
+    j.set_save_policy(p);
+    let mut outs = Vec::new();
+    for (ops, when) in [
+        (vec![link("A1", url("https://example.com/t"), None)], "a link on a sheet with a table"),
+        (vec![link("A2", url("https://example.com/u"), None), num("J2", 4.0)], "another link and a write in the table"),
+    ] {
+        run_ops(&mut j, &ops);
+        let out = j.save().map_err(|e| format!("{when}: {e:?}"))?;
+        check_out(&mut j, &out, when)?;
+        outs.push(out);
+    }
+    Ok(outs)
+}
+
+#[test]
+fn a_link_on_a_sheet_with_a_table_is_rebased() {
+    let base = table_base();
+    let reopen = table_sessions(&base, SavePolicy::Reopen).unwrap();
+    let before = outcomes();
+    let rebase = table_sessions(&base, SavePolicy::Rebase).unwrap();
+    assert!(reopen == rebase, "Rebase writes what Reopen writes");
+    let after = outcomes();
+    assert_eq!((after.0 - before.0, after.1 - before.1), (2, 0), "both saves are rebased");
+}
+
+/// The rule itself, on a shadow not yet saved: a worksheet's relationships
+/// part that gains a hyperlink relationship alone is vouched for (given the
+/// Base); one that also gains, or loses, or changes another relationship is
+/// not; without the Base nothing is.
+fn sheet_rels_plan(extra: impl FnOnce(&mut Journal), with_base: bool) -> bool {
+    use ooxml_core::{RegistryPlan, Target};
+    let mut j = open(&table_base(), None);
+    run_ops(&mut j, &[link("A1", url("https://example.com/t"), None)]);
+    extra(&mut j);
+    let _ = RegistryPlan::new; // (the plans below are made by the extras)
+    let _ = Target::External;
+    let base = j.base.clone();
+    assert!(j.shadow().rerendered_parts().contains(SHEET1_RELS), "the sheet's rels are re-rendered");
+    j.shadow().to_bytes_rebasable_against(with_base.then_some(&base)).unwrap().1.is_some()
+}
+
+fn add_rel(j: &mut Journal, ty: &str, target: &str) {
+    use ooxml_core::{RegistryPlan, Target};
+    let pkg = &mut j.shadow_mut().pkg;
+    let mut plan = RegistryPlan::new(pkg);
+    plan.add_relationship(pkg, Some("xl/worksheets/sheet1.xml"), ty, Target::External(target.to_owned())).unwrap();
+    pkg.apply(plan).unwrap();
+}
+
+#[test]
+fn the_rebase_vouches_a_sheet_rels_part_only_for_hyperlink_relationships() {
+    assert!(sheet_rels_plan(|_| {}, true), "hyperlink relationships alone");
+    assert!(!sheet_rels_plan(|_| {}, false), "without the Base nothing is vouched");
+    let ole = "http://schemas.openxmlformats.org/officeDocument/2006/relationships/oleObject";
+    assert!(!sheet_rels_plan(|j| add_rel(j, ole, "file:///x.bin"), true), "another relationship gained");
+    let link_ty = "http://schemas.openxmlformats.org/officeDocument/2006/relationships/hyperlink";
+    assert!(sheet_rels_plan(|j| add_rel(j, link_ty, "https://example.com/z"), true), "a second hyperlink relationship");
+    // a relationship of the Base lost
+    assert!(
+        !sheet_rels_plan(
+            |j| {
+                let pkg = &mut j.shadow_mut().pkg;
+                let rels = String::from_utf8(pkg.read_part(SHEET1_RELS).unwrap()).unwrap();
+                let at = rels.find("<Relationship ").unwrap();
+                let end = at + rels[at..].find("/>").unwrap() + 2;
+                let first_is_hyperlink = rels[at..end].contains("/hyperlink\"");
+                assert!(!first_is_hyperlink, "the Base's first relationship is not a hyperlink: {rels}");
+                pkg.set_part(SHEET1_RELS, format!("{}{}", &rels[..at], &rels[end..])).unwrap();
+            },
+            true
+        ),
+        "a Base relationship lost"
+    );
+}
+
+/// Mutant: any change to a worksheet's relationships part is vouched for;
+/// killed by the rule test (a relationship gained or lost is declined).
+#[test]
+fn mutant_rebase_vouches_any_sheet_rels_is_killed() {
+    crate::journal::rebase::VOUCH_ANY_SHEET_RELS.with(|c| c.set(true));
+    let r = std::panic::catch_unwind(the_rebase_vouches_a_sheet_rels_part_only_for_hyperlink_relationships);
+    crate::journal::rebase::VOUCH_ANY_SHEET_RELS.with(|c| c.set(false));
+    assert!(r.is_err(), "the mutant is seen");
+}
+
+/// Mutant: the Base's relationships are read as empty, so a sheet that has
+/// other relationships in the Base (a table, a note, an image) looks as if the
+/// save added them; killed by the cases that expect those saves rebased.
+#[test]
+fn mutant_rebase_reads_the_base_rels_as_empty_is_killed() {
+    crate::journal::rebase::BASE_RELS_EMPTY.with(|c| c.set(true));
+    let r = std::panic::catch_unwind(a_link_on_a_sheet_with_a_table_is_rebased);
+    crate::journal::rebase::BASE_RELS_EMPTY.with(|c| c.set(false));
+    assert!(r.is_err(), "the mutant is seen");
+}
+
+/// Mutant: the old package is kept after a save that re-rendered a sheet's
+/// relationships part (its rels stay a dirty tree and the removal history and
+/// the Id counter are the session's, not a fresh open's); killed by the white
+/// box on a save of a new link.
+#[test]
+fn mutant_rebase_keeps_the_old_package_is_killed_by_a_hyperlink_save() {
+    let ops = [link("B2", url("https://example.com/a"), None)];
+    let r = rebased_diff(&oracle(), &ops, Some(SaveMutant::RebaseKeepsOldPackage));
+    assert!(r.is_err(), "the stale package is seen: {r:?}");
+    rebased_diff(&oracle(), &ops, None).unwrap();
 }
