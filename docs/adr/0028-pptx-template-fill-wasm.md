@@ -1,7 +1,7 @@
 # ADR-0028 — PowerPoint templates filled from JSON, in the browser
 
-- Status: **Proposed** (revision 5, 2026-12-08)
-- Review: [round 1](0028-opus-review-round1.md) found six Major issues, fixed in revision 2; [round 2](0028-opus-review-round2.md) found one Major, fixed in revision 3; [round 3](0028-opus-review-round3.md) found one Major (empty text items), fixed in revision 4; [round 4](0028-opus-review-round4.md) found one Major (`minLength` in the schema), fixed in revision 5.
+- Status: **Accepted** (revision 6, 2026-12-08)
+- Review: [round 1](0028-opus-review-round1.md) found six Major issues, fixed in revision 2; [round 2](0028-opus-review-round2.md) found one Major, fixed in revision 3; [round 3](0028-opus-review-round3.md) found one Major (empty text items), fixed in revision 4; [round 4](0028-opus-review-round4.md) found one Major (`minLength` in the schema), fixed in revision 5; [round 5](0028-opus-review-round5.md) converged. Revision 6 addresses its Minor and nit findings.
 - Date: 2026-12-08
 - Depends on [ADR-0005](0005-pptx-phase0.md) (text edits), [ADR-0008](0008-pptx-phase1-deck-reading.md) §4
   (cross-run replace), [ADR-0012](0012-pptx-phase2-slides-and-shapes.md) (duplicate, delete, move),
@@ -418,7 +418,8 @@ Render:
    hold or `\v`, a line break in a single-line field, an empty string as a `TextList` item, an
    empty `slides` list, a template problem of kind error. Each has a `DataError.code`
    (`UnknownLayout`, `MissingKey`, `UnknownKey`, `WrongType`, `InvalidChar`,
-   `LineBreakInSingleLine`, `EmptyListItem`, `NoSlides`, `TemplateError`). **Strict**: a missing or extra
+   `LineBreakInSingleLine`, `EmptyListItem`, `NoSlides`, `TemplateProblem`), plus `InvalidJson`
+   from `Data::from_json`. (Review r5 n2: not `TemplateError`, the name of the JS class.) **Strict**: a missing or extra
    key is an error, because the page's loop is "show the errors to the model and ask again", and a
    silent default hides a wrong answer. (docxtemplater renders a missing value as empty through
    its `nullGetter`; strictness is the one intended difference.) Nothing changes on any error.
@@ -449,9 +450,12 @@ both are legal and PowerPoint renumbers on its next save.
 
 JSON Schema shape (draft 2020-12). It uses only structural keywords that structured-output modes
 accept — `type`, `properties`, `required`, `additionalProperties: false`, `items`, `anyOf`, `enum`,
-`description` — and no value constraints (`minLength`, `pattern`, `minItems`, …), which Claude's
-structured outputs do not support. Value rules live in validation and in the descriptions;
-the pre-T2 check (O5) sends the generated schema as is. (Review r4 M1.) For the nested example of §2 with a title and a flag:
+`description` — and no value constraints. Claude's structured outputs reject some (`minLength`,
+`maxLength`) and accept others only in part (`minItems` 0 or 1, simple `pattern`); keeping all value
+rules in validation and in the descriptions avoids depending on that list. Structured outputs also
+do not guarantee the capitalisation of `enum` values; a layout name returned differently is refused
+as `UnknownLayout`, never matched loosely. The pre-T2 check (O5) sends the generated schema as is.
+(Review r4 M1, r5 m1, n1.) For the nested example of §2 with a title and a flag:
 
 ```json
 { "type": "object", "required": ["slides"], "additionalProperties": false,
@@ -579,10 +583,15 @@ After T4 merges, the JS API summary goes to the artifact session (cuzic-29). T2 
   **Before T2 starts** (the schema and data shape are fixed there), a check sends the schema of a
   Japanese-named fixture to the model the artifact uses; if refused, the schema gains ASCII
   aliases (`f1`, `f2`, … with the name in `description`) and `Data::from_json` maps them back.
-  (Review r2 m8, r3 m3.)
+  The same check sends a large fixture (many layouts, three levels of nesting) to see whether the
+  API refuses the schema as too complex (HTTP 400). The page must handle that refusal by asking
+  without structured outputs, using `buildPrompt` and `validateData`. (Review r2 m8, r3 m3, r5 m2.)
 - **O4** docxtemplater compatibility is tested on text; if a difference shows up in a case the subset
   allows, ours changes to match unless it is one of the intended differences listed in §8.
 
 ## PowerPoint check
 
-(filled from `powerpoint_probe.ps1` — see the spike README)
+Not run when the ADR was accepted: the Windows VM's shared session-1 lock was held by other work.
+`powerpoint_probe.ps1` runs in T5. It authors a template in PowerPoint to record real split
+patterns, then opens the spike outputs, exports PNGs and saves them. The results go in a
+post-acceptance note here.
