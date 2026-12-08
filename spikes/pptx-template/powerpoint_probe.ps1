@@ -1,4 +1,4 @@
-$ErrorActionPreference = 'Stop'
+﻿$ErrorActionPreference = 'Stop'
 $log = 'C:\dotrec\out\run.log'
 function L($m) { Add-Content -Path $log -Value $m -Encoding UTF8 }
 New-Item -ItemType Directory -Force C:\ooxmlshots\tpl | Out-Null
