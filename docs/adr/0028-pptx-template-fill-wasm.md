@@ -66,7 +66,7 @@ From the artifact page rules (claude.ai artifacts, checked 2026-12-08):
 | same, Wasm in Node 26, `opt-level="s"`, LTO | 652–807 ms (5 runs); init 35 ms; analyse 28 ms; slide XML byte-identical to native |
 | Wasm size (analyse + render + serde_json, before `wasm-opt`) | 1,613,306 B raw, 443,199 B gzip -9; base64-inlined ≈ 2.15 MB |
 | an unknown layout | surfaces in JS as a thrown `Error` with the Rust message |
-| PowerPoint (M365, COM on the Windows VM): open + export PNG + save as | see "PowerPoint check" below |
+| PowerPoint (M365, COM on the Windows VM): open + export PNG + save as | 4- and 60-slide outputs open, export and save; see "PowerPoint check" below |
 
 The spike's repeat is wrong on purpose: it fills the first item into the tag paragraph and
 **appends** the rest at the end of the body, so a fixed paragraph after the tag ends up between
@@ -606,6 +606,34 @@ After T4 merges, the JS API summary goes to the artifact session (cuzic-29). T2 
 ## PowerPoint check
 
 Not run when the ADR was accepted: the Windows VM's shared session-1 lock was held by other work.
-`powerpoint_probe.ps1` runs in T5. It authors a template in PowerPoint to record real split
-patterns, then opens the spike outputs, exports PNGs and saves them. The results go in a
-post-acceptance note here.
+Run on 2026-12-08 after acceptance with `powerpoint_probe.ps1` (PowerPoint for Microsoft 365, COM;
+the script must be saved as UTF-8 **with a BOM**, or Windows PowerShell 5 misreads its Japanese
+literals and writes no log).
+
+- **Spike outputs.** The 4-slide and 60-slide outputs both open without a repair prompt. PowerPoint
+  exports PNGs of them and saves them again. The PNGs show the filled text in the template's
+  layouts and formats: Japanese titles, bullets at their levels, and an auto-fit title wrapped onto
+  two lines.
+- **Split patterns from real authoring.** The tag runs differ only in proofing attributes. The
+  script typed the text in pieces, bolded part of it and removed the bold again, and changed the
+  language inside a tag. The saved XML:
+  - `{{`, `title`, `}}` typed separately and `{{subtitle}}` bolded and unbolded: PowerPoint merges
+    each into **one run** on save.
+  - `提案：{{タイトル}}`: **four runs**, split by language at every switch between Japanese and
+    Latin script (`lang="ja-JP" altLang="en-US"` ↔ `lang="en-US" altLang="ja-JP"`).
+  - `{{#bullets}}` with a language change inside the name: **four runs** (`{{#` / `bull` / `ets` /
+    `}}`), differing in `altLang` and `dirty` only.
+
+  Every split seen differs only in `PROOFING_ATTRIBUTES`, so §4's rule (proofing attributes never
+  split a tag) covers what PowerPoint produces. The replacement value takes the first run's
+  `a:rPr`. A Japanese value in `提案：{{タイトル}}` therefore gets `lang="en-US" altLang="ja-JP"`
+  from the `{{` run, which only affects proofing.
+- **Notes.** Each directive is a single paragraph, possibly split by language
+  (`title: 20` / `字以内の見出し`). The notes page also has its slide-number placeholder, a
+  separate shape with an `a:fld type="slidenum"`. That field is never inside a tag or a directive
+  line, and `duplicate_slide` copies it with the rest of the notes, as PowerPoint's own "Duplicate
+  Slide" does.
+- **For T5.** Add the probe's template (`probe1.pptx`, authored in PowerPoint) as a fixture,
+  rewritten to the §1 grammar. Render it and open the output in PowerPoint. This covers the
+  language-split tags and notes with a slide-number field, which the python-made spike template did
+  not have.
