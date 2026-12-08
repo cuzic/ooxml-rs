@@ -313,10 +313,10 @@ fn oracle14_generators_take_the_fast_path_often_enough() {
     }
     eprintln!("oracle 14 coverage over 400 draws: {total:?}");
     assert!(total.cut >= 100, "{total:?}");
-    // at least a ninth of the cuts that cut something take the fast path
-    // (a sixth before a cut that grew a style table replayed; an eighth before C6j's
-    // display-name table arm, whose barrier ops replay: 36 of 291 cuts now)
-    assert!(total.fast * 9 >= total.cut, "{total:?}");
+    // at least an eighth of the cuts that cut something take the fast path
+    // (a sixth before a cut that grew a style table replayed; 45 of 298 cuts,
+    // 15.1%, at the default 400 draws on the final tree)
+    assert!(total.fast * 8 >= total.cut, "{total:?}");
     assert!(total.replayed >= 20, "{total:?}");
     assert!(total.immediate_saves >= 200, "{total:?}");
     assert!(total.immediate_fast_saves >= 25, "{total:?}");

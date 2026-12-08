@@ -3911,7 +3911,7 @@ Numbers follow the bibliography compiled for this ADR (Evidence, above).
   the dedupe table after a rebase are a reopen's; this is checked, not assumed (c). (c) *White box.* `workbook_diff`
   already compared `objects` (the bookkeeping struct, empty on both sides after a save); it now also reads, from each
   side's package, what the next image writer would decide (`images::allocator_probe`): the media index built from the
-  drawings (sorted), each worksheet's drawing and its next shape id, the next numbered part names for drawings,
+  drawings (sorted; a stale dedupe table in `ObjectState` is caught by the `objects` comparison, not by this), each worksheet's drawing and its next shape id, the next numbered part names for drawings,
   media (`png`, `jpeg`) and charts, and the next relationship id of each drawing's rels; they must be equal. (d) *Rule.*
   `unvouched_parts` allows, besides what it did, the parts that the output's worksheets name: the drawing a
   worksheet's `drawing` relationship names when it has the drawing content type, that drawing's relationships part,

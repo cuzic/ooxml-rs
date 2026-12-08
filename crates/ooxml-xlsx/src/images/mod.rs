@@ -654,8 +654,10 @@ pub(crate) fn note_shape_numbers(wb: &mut Workbook, sheet: &str) -> Result<(u32,
 
 /// Test-only (the white box of `workbook::state_diff`): everything the
 /// drawing and media writers would decide next, read as a fresh open reads it
-/// and written out in a fixed order: the media (dedupe) index built from the
-/// package, each worksheet's drawing and the next shape id, the next numbered
+/// and written out in a fixed order: the media index built from the
+/// package (both sides rebuild it from their package, so a stale dedupe table
+/// in `ObjectState` is not seen here; the `object bookkeeping` comparison of
+/// `workbook_diff` covers that), each worksheet's drawing and the next shape id, the next numbered
 /// part names of drawings, media and charts, and the next relationship id of
 /// each drawing. Nothing is changed.
 #[cfg(test)]
