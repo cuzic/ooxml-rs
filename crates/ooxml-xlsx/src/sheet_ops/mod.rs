@@ -911,7 +911,22 @@ impl Workbook {
             change.stage(&self.pkg, &mut plan)?;
             self.apply_registry_edit(plan, |wb| {
                 wb.fault_point(crate::workbook::ApplyStep::StructuralRebuild)?;
-                wb.rebuild()
+                // A chart sheet adds no worksheet, string or style: the string and
+                // style registries (scans of every worksheet) are exactly what a
+                // fresh activation of the new package would give, so they are kept
+                // and the next R4 or write does not scan every sheet again
+                // (ADR-0024 C6f follow-up). Everything else `rebuild` refreshes is
+                // position-keyed or read from the workbook part, and is rebuilt.
+                #[cfg(test)]
+                let keep = !CHART_SHEET_DROPS_REGISTRIES.with(std::cell::Cell::get);
+                #[cfg(not(test))]
+                let keep = true;
+                let registries = std::mem::take(&mut wb.registries);
+                wb.rebuild()?;
+                if keep {
+                    wb.registries = registries;
+                }
+                Ok(())
             })?;
         } else {
             self.finish(plan, change)?;
@@ -2079,4 +2094,10 @@ fn collect_registered_formulas(
     }
     path.pop();
     Ok(())
+}
+
+#[cfg(test)]
+thread_local! {
+    /// Mutant: `add_chart_sheet` drops the registries, as `rebuild` does.
+    pub(crate) static CHART_SHEET_DROPS_REGISTRIES: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
 }

@@ -1594,3 +1594,143 @@ fn a_header_cell_write_that_renames_a_column_is_rebased() {
     let p = parts(&rebase[1]);
     assert!(text(&p, "xl/tables/table1.xml").contains("Amount"));
 }
+
+// ---- ADR-0024 C6f follow-up: `add_chart_sheet` keeps the registries ----
+
+/// A chart sheet at `position` named `name` over `range`.
+fn chart_at(name: &str, position: usize, range: &str) -> OpInput {
+    let chart = crate::Chart::new(crate::ChartType::Column).series(crate::Series::values(range));
+    super::sheets::sheet_op(0, crate::journal::op::SheetCall::AddChart { name: name.into(), chart: Box::new(chart), position })
+}
+
+/// Sheet1, Sheet2 and a name local to each, a table and an image on Sheet1.
+fn rich_base() -> Vec<u8> {
+    let mut j = open(&oracle(), None);
+    run_ops(&mut j, &[add("Sheet3", 2), tbl(0, "J1:K3", Some("Sales")), image("E8")]);
+    let mut wb = crate::Workbook::from_bytes(j.save().unwrap()).unwrap();
+    wb.set_defined_name("Glob", "Sheet1!$A$1:$A$3", None, None).unwrap();
+    wb.set_defined_name("Loc1", "Sheet2!$A$1", Some(1), None).unwrap();
+    wb.set_defined_name("Loc2", "Sheet3!$A$1", Some(2), None).unwrap();
+    wb.to_bytes().unwrap()
+}
+
+/// The sessions of the follow-up: chart sheets added, a second one in front,
+/// one removed, between writes of every registry kind; each save checked against a
+/// fresh open, white box and by `compare`.
+fn kept_registry_sessions(base: &[u8], p: SavePolicy) -> Result<Vec<Vec<u8>>, String> {
+    let mut j = open(base, None);
+    j.set_save_policy(p);
+    let mut outs = Vec::new();
+    let mut step = |j: &mut Journal, ops: &[OpInput], when: &str| -> Result<(), String> {
+        run_ops(j, ops);
+        let out = j.save().map_err(|e| format!("{when}: {e:?}"))?;
+        let mut fresh = open(&out, None);
+        check_shadow(j, &mut fresh, when)?;
+        compare(j, &mut fresh, when)?;
+        outs.push(out);
+        Ok(())
+    };
+    let ws = |name: &str, s: &str| c1(name, CellCall::String(s.into()));
+    step(&mut j, &[ws("A8", "kept"), c1("C3", CellCall::Fill(red())), chart_at("Plot", 1, "Sheet1!$A$1:$A$3")], "a chart sheet after a string and a style")?;
+    step(&mut j, &[ws("A9", "kept2"), chart_at("Plot2", 1, "Sheet1!$A$1:$A$2"), num("A1", 4.0)], "a second chart sheet, beside the first")?;
+    step(&mut j, &[del("Plot"), ws("A10", "kept"), c1("C4", CellCall::Fill(blue())), chart_at("Plot3", 3, "Sheet1!$A$2:$A$3")], "one removed, one added, writes around")?;
+    step(&mut j, &[insert_rows(30, 1), formula("C9", "SUM(A1:A3)")], "a row insert and a formula")?;
+    Ok(outs)
+}
+
+/// The fixed cases: Journal saves under `Rebase` and `Reopen` write the same
+/// bytes, and the shadow equals a fresh open after each save.
+#[test]
+fn chart_sheets_keep_the_registries_across_saves() {
+    for (name, base) in [("oracle", oracle()), ("tables, an image, names with a localSheetId", rich_base())] {
+        let reopen = kept_registry_sessions(&base, SavePolicy::Reopen).unwrap_or_else(|e| panic!("{name}: {e}"));
+        let rebase = kept_registry_sessions(&base, SavePolicy::Rebase).unwrap_or_else(|e| panic!("{name}: {e}"));
+        assert!(reopen == rebase, "{name}: Rebase writes what Reopen writes");
+    }
+}
+
+/// The registries a chart sheet's add leaves are what a fresh activation of
+/// the package gives (the string lookup, compared directly), and are still
+/// active (the point of keeping them). The style registry's `max_ref` memo
+/// (the largest reference a scan found, a guard against references that dangle
+/// in the original) is not maintained by writes and is not compared; what the
+/// style registry decides is checked by writes after the adds, whose bytes
+/// equal those of a workbook that rescanned.
+fn registries_after_a_chart_sheet(drop_them: bool) -> Result<Vec<u8>, String> {
+    crate::sheet_ops::CHART_SHEET_DROPS_REGISTRIES.with(|c| c.set(drop_them));
+    let r = (|| {
+        let mut wb = crate::Workbook::from_bytes(rich_base()).unwrap();
+        let apply = |wb: &mut crate::Workbook, ops: &[OpInput]| -> Result<(), String> {
+            ops.iter().try_for_each(|op| crate::journal::op::apply_seq(wb, op).map_err(|e| format!("{e:?}")))
+        };
+        apply(&mut wb, &[c1("A8", CellCall::String("kept".into())), c1("C3", CellCall::Fill(red()))])?;
+        if wb.registries.strings.is_none() || wb.registries.styles.is_none() {
+            return Err("the writes did not activate the registries".into());
+        }
+        for (pos, name) in [(1, "Plot"), (1, "Plot2")] {
+            let chart = crate::Chart::new(crate::ChartType::Column).series(crate::Series::values("Sheet1!$A$1:$A$3"));
+            wb.add_chart_sheet(name, &chart, pos).map_err(|e| format!("{e:?}"))?;
+            if !drop_them {
+                let Some(strings) = wb.registries.strings.take() else {
+                    return Err(format!("{name}: the registries are not active after the add"));
+                };
+                if wb.registries.styles.is_none() {
+                    return Err(format!("{name}: the registries are not active after the add"));
+                }
+                let fresh = crate::registry::strings::SharedStrings::activate(&mut wb).map_err(|e| format!("{e:?}"))?;
+                if Some(strings.lookup_dump()) != fresh.as_ref().map(|s| s.lookup_dump()) {
+                    return Err(format!("{name}: the string registry differs from a scan"));
+                }
+                wb.registries.strings = Some(strings);
+            } else if wb.registries.strings.is_some() {
+                return Err("dropped registries are active".into());
+            }
+        }
+        // writes after the adds: an existing string, a new one, the same fill, a new one
+        apply(&mut wb, &[
+            c1("A9", CellCall::String("kept".into())),
+            c1("A11", CellCall::String("fresh".into())),
+            c1("C4", CellCall::Fill(red())),
+            c1("C5", CellCall::Fill(blue())),
+        ])?;
+        Ok(wb.to_bytes().unwrap())
+    })();
+    crate::sheet_ops::CHART_SHEET_DROPS_REGISTRIES.with(|c| c.set(false));
+    r
+}
+
+#[test]
+fn add_chart_sheet_keeps_the_registries_equal_to_a_scan() {
+    let kept = registries_after_a_chart_sheet(false).unwrap();
+    let rescanned = registries_after_a_chart_sheet(true).unwrap();
+    assert!(kept == rescanned, "writes after the adds give the bytes of a workbook that rescanned");
+}
+
+/// Mutant: `add_chart_sheet` drops the registries, as `Workbook::rebuild`
+/// does; killed by the test above, which pins that they stay active.
+#[test]
+fn mutant_add_chart_sheet_drops_the_registries_is_killed() {
+    crate::sheet_ops::CHART_SHEET_DROPS_REGISTRIES.with(|c| c.set(true));
+    let r = std::panic::catch_unwind(|| {
+        // the kept side of the test above, with the mutant on
+        let mut wb = crate::Workbook::from_bytes(rich_base()).unwrap();
+        crate::journal::op::apply_seq(&mut wb, &c1("A8", CellCall::String("kept".into()))).unwrap();
+        let chart = crate::Chart::new(crate::ChartType::Column).series(crate::Series::values("Sheet1!$A$1:$A$3"));
+        wb.add_chart_sheet("Plot", &chart, 1).unwrap();
+        assert!(wb.registries.strings.is_some(), "the registries are active after the add");
+    });
+    crate::sheet_ops::CHART_SHEET_DROPS_REGISTRIES.with(|c| c.set(false));
+    assert!(r.is_err(), "the mutant is seen");
+}
+
+/// Err => byte-identical: a chart sheet the workbook refuses (a name that is
+/// taken) leaves the saved bytes as they were, registries kept or not.
+#[test]
+fn a_refused_chart_sheet_leaves_the_bytes_unchanged() {
+    let base = rich_base();
+    let mut wb = crate::Workbook::from_bytes(base.clone()).unwrap();
+    let chart = crate::Chart::new(crate::ChartType::Column).series(crate::Series::values("Sheet1!$A$1:$A$3"));
+    assert!(wb.add_chart_sheet("Sheet1", &chart, 1).is_err());
+    assert!(wb.add_chart_sheet("Fresh", &chart, 99).is_err());
+    assert!(wb.to_bytes().unwrap() == base);
+}

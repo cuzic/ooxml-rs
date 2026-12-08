@@ -16,7 +16,7 @@ use crate::journal::replay::tests::{maps, same};
 use crate::journal::sheets::SheetMutant;
 use crate::reference::{MAX_COLS, MAX_ROWS};
 
-fn sheet_op(sheet: usize, call: SheetCall) -> OpInput {
+pub(super) fn sheet_op(sheet: usize, call: SheetCall) -> OpInput {
     OpInput { sheet, kind: OpKind::Sheet(call) }
 }
 
