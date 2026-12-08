@@ -30,9 +30,9 @@
 //! A save that re-rendered a part this module cannot vouch for (anything but
 //! the sheets, the workbook part and its relationships, `[Content_Types].xml`,
 //! the package relationships, `styles`, `sharedStrings`, and the parts named by
-//! the rules below: `metadata`, chart sheets, hyperlink, comment and table
-//! relationships and the comment and table parts they name, each only when the
-//! part has the content type its relationship promises), a census with a
+//! the rules below: `metadata`, chart sheets, hyperlink, comment, table and
+//! drawing relationships and the comment, table, drawing and image parts they
+//! name, each only when the part has the content type its relationship promises), a census with a
 //! block or a `bx` formula, or a package the core declines, is not rebased: the
 //! Journal reopens the output instead (decision 3).
 
@@ -44,11 +44,13 @@ use ooxml_core::{PartStateKind, Rebase};
 use crate::census::{Census, SheetEntry, SheetKind};
 use crate::error::{Error, Result};
 use crate::comments::{NOTES_TYPE, threads, vml};
+use crate::images::DRAWING_TYPE;
 use crate::tables::TABLE_TYPE;
 use crate::workbook::{REL_METADATA, REL_SHARED_STRINGS, REL_TABLE, Workbook};
 
 const REL_STYLES: &str = "http://schemas.openxmlformats.org/officeDocument/2006/relationships/styles";
 const REL_DRAWING: &str = "http://schemas.openxmlformats.org/officeDocument/2006/relationships/drawing";
+const REL_IMAGE: &str = "http://schemas.openxmlformats.org/officeDocument/2006/relationships/image";
 const REL_CHART: &str = "http://schemas.openxmlformats.org/officeDocument/2006/relationships/chart";
 const REL_HYPERLINK: &str = "http://schemas.openxmlformats.org/officeDocument/2006/relationships/hyperlink";
 const REL_NOTES: &str = "http://schemas.openxmlformats.org/officeDocument/2006/relationships/comments";
@@ -56,8 +58,9 @@ const REL_VML: &str = "http://schemas.openxmlformats.org/officeDocument/2006/rel
 const REL_THREADED: &str = "http://schemas.microsoft.com/office/2017/10/relationships/threadedComment";
 const REL_PERSON: &str = "http://schemas.microsoft.com/office/2017/10/relationships/person";
 /// The relationship types a worksheet's rels part may gain, lose or change
-/// without the rebase declining (C6g hyperlinks, C6h notes and threads, C6i tables).
-const SHEET_REL_FAMILY: [&str; 5] = [REL_HYPERLINK, REL_NOTES, REL_VML, REL_THREADED, REL_TABLE];
+/// without the rebase declining (C6g hyperlinks, C6h notes and threads, C6i tables,
+/// C6j the worksheet's drawing).
+const SHEET_REL_FAMILY: [&str; 6] = [REL_HYPERLINK, REL_NOTES, REL_VML, REL_THREADED, REL_TABLE, REL_DRAWING];
 
 fn is_family_rel(ty: &str) -> bool {
     SHEET_REL_FAMILY.contains(&ty)
@@ -165,6 +168,10 @@ pub(crate) struct RebaseHooks {
     /// session left them (C6i).
     #[cfg(test)]
     pub(crate) keep_table_registry: bool,
+    /// The media (dedupe) index and the shape-id marks stay as the session left
+    /// them (C6j).
+    #[cfg(test)]
+    pub(crate) keep_object_state: bool,
 }
 
 /// What [`Workbook::to_bytes_rebasable`] prepared: the core's rebase and the
@@ -304,6 +311,11 @@ impl Workbook {
         // id and name registry) is kept in step by the table edits, or reset by
         // every rebase, and equals a fresh open's.
         allowed.extend(self.table_parts());
+        // The worksheets' drawings (C6j): the drawing a worksheet's `drawing`
+        // relationship names, its relationships, and the media its `image`
+        // relationships name. The state read from them (the media index, the
+        // shape-id marks) is reset by every rebase and read again on first use.
+        allowed.extend(self.drawing_parts());
         let sheet_parts: HashSet<&str> =
             self.sheets.iter().filter(|s| s.kind == SheetKind::Worksheet).filter_map(|s| s.part.as_deref()).collect();
         let mut out: Vec<String> = rerendered
@@ -428,6 +440,52 @@ impl Workbook {
             }
         }
         out
+    }
+
+    /// The worksheets' drawings as the output holds them: the drawing each
+    /// worksheet's `drawing` relationship names (when it has the drawing content
+    /// type), that drawing's relationships part, and the media (parts of an
+    /// `image/*` content type) its `image` relationships name. A relationship
+    /// that does not resolve to a part of the package names nothing. A chart a
+    /// drawing holds is not vouched (a worksheet's chart still reopens), nor
+    /// is a media part only a VML drawing (a header picture) or a sheet's
+    /// background `image` relationship names.
+    fn drawing_parts(&self) -> Vec<String> {
+        let mut out = Vec::new();
+        #[cfg(test)]
+        if crate::journal::rebase::NO_DRAWING_PARTS.with(std::cell::Cell::get) || std::env::var_os("OOXML_NO_DRAWING_PARTS").is_some() {
+            return out;
+        }
+        #[cfg(test)]
+        if crate::journal::rebase::VOUCH_EVERY_MEDIA_PART.with(std::cell::Cell::get) {
+            out.extend(self.pkg.part_names().filter(|n| n.starts_with("xl/media/")).map(str::to_owned));
+        }
+        for part in self.sheets.iter().filter(|s| s.kind == SheetKind::Worksheet).filter_map(|s| s.part.as_deref()) {
+            let Ok(rels) = self.pkg.relationships(part) else { continue };
+            for drawing in self.named_parts(&rels, REL_DRAWING, DRAWING_TYPE) {
+                if let Ok(drels) = self.pkg.relationships(&drawing) {
+                    out.push(ooxml_core::opc::rels_part_name(Some(&drawing)));
+                    out.extend(
+                        drels
+                            .by_type(REL_IMAGE)
+                            .filter_map(|r| drels.resolve(r))
+                            .filter(|p| self.pkg.contains(p))
+                            .filter(|p| self.is_image_part(p))
+                            .map(|p| self.pkg.part_name(&p).map_or(p, str::to_owned)),
+                    );
+                }
+                out.push(drawing);
+            }
+        }
+        out
+    }
+
+    fn is_image_part(&self, part: &str) -> bool {
+        #[cfg(test)]
+        if crate::journal::rebase::IGNORE_CONTENT_TYPES.with(std::cell::Cell::get) {
+            return true;
+        }
+        self.pkg.content_type(part).and_then(|ty| ty.split_once('/')).is_some_and(|(kind, _)| kind.eq_ignore_ascii_case("image"))
     }
 
     /// The parts of the chart sheets' bundles, as the output holds them: each
@@ -634,7 +692,13 @@ impl Workbook {
         if let Some((high, names)) = kept_tables {
             (self.table_high_water, self.table_names) = (high, names);
         }
+        #[cfg(test)]
+        let kept_objects = hooks.keep_object_state.then(|| self.objects.clone());
         self.objects = Default::default();
+        #[cfg(test)]
+        if let Some(objects) = kept_objects {
+            self.objects = objects;
+        }
         if let Some((guids, high, objects)) = kept_comments {
             (self.comment_guids, self.vml_block_high, self.objects) = (guids, high, objects);
         }

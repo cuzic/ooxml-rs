@@ -12,7 +12,7 @@ third-party.
 | `d1.json` | 4-slide data; the 60-slide data is generated inline (see below) |
 | `dump.py` | reads an output back with python-pptx (layout, paragraph levels and text, notes) |
 | `node-run.mjs` | loads the wasm-bindgen `--target web` output in Node and times init / analyse / render |
-| `powerpoint_probe.ps1` | PowerPoint COM on the Windows VM: authors a template the way a user would, dumps its runs; opens the spike outputs, exports PNGs, saves as |
+| `powerpoint_probe.ps1` | PowerPoint COM on the Windows VM: authors a template the way a user would, dumps its runs; opens the spike outputs, exports PNGs, saves as. Kept as UTF-8 with a BOM (Windows PowerShell 5 needs it for the Japanese literals). Results: ADR-0028 "PowerPoint check" |
 
 ## Commands (2026-12-08, `main` 303a5def, Rust 1.99.1, Node 26.13.0)
 

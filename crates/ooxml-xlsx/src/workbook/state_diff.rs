@@ -31,6 +31,12 @@ pub(crate) fn workbook_diff(live: &mut Workbook, fresh: &mut Workbook) -> Result
     }
     activate_missing(live, fresh)?;
     activate_missing(fresh, live)?;
+    // the drawing and media allocators and the dedupe table (ADR-0024 C6j), read
+    // from each side's package as the next image or chart would read them
+    let (la, fa) = (crate::images::allocator_probe(live), crate::images::allocator_probe(fresh));
+    if la != fa {
+        return Err(format!("drawing and media allocators: {la} != {fa}"));
+    }
     let Workbook {
         pkg: lpkg,
         workbook_part: lwp,
