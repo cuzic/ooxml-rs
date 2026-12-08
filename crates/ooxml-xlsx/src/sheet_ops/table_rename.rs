@@ -6,7 +6,7 @@ use std::ops::Range;
 use ooxml_core::{ElementSpec, QName, RawNode, RegistryPlan, XmlDocument, xml::RawItem};
 use ooxml_schema::sml;
 
-use super::{CT_ACTIVEX, CT_CHART, Change, R_NS, REL_REVISIONS, RewrittenLocation};
+use super::{CT_ACTIVEX, CT_CHART, Change, Keep, R_NS, REL_REVISIONS, RewrittenLocation};
 use crate::census::SheetKind;
 use crate::edit::{RegistryApply, WriteIndexMap};
 use crate::formula::lexer::is_name_char;
@@ -89,6 +89,10 @@ impl Workbook {
         root.set_attr(attr("name"), new)?;
         root.set_attr(attr("displayName"), new)?;
         self.invalidate(&mut change, &[], Vec::new(), &[])?;
+        // names and formula text change, no cell, string or style (the strip, if any, is
+        // `keep_effective`'s); a name with a style-scan name drops the style registry
+        let texts: Vec<&str> = aliases.iter().map(String::as_str).chain([new]).collect();
+        change.keep = Keep::ALL.unless_style_scan_text(&texts);
         let rewritten = self.commit_table_rename(change)?;
         self.table_names = None;
         Ok(rewritten)
@@ -216,6 +220,9 @@ impl Workbook {
         let header = header_changed.then_some(Rect::cell(sheet, at.row, at.col));
         self.invalidate(&mut change, &[], header.into_iter().collect(), &[])?;
         if !header_changed {
+            // as `rename_table`: the table part and formula text change, no cell
+            let texts: Vec<&str> = aliases.iter().map(String::as_str).chain([old, new, existing.as_str()]).collect();
+            change.keep = Keep::ALL.unless_style_scan_text(&texts);
             return self.commit_table_rename(change);
         }
 
@@ -263,6 +270,7 @@ impl Workbook {
 
     fn commit_table_rename(&mut self, mut change: Change) -> Result<Vec<RewrittenLocation>> {
         self.stage_shared_string_count(&mut change)?;
+        let keep = change.keep_effective();
         let mut plan = RegistryPlan::new(&self.pkg);
         for (part, doc) in change.docs {
             plan.stage_part(&self.pkg, &part, doc)?;
@@ -272,7 +280,7 @@ impl Workbook {
         }
         self.apply_registry_edit(plan, |book| {
             book.fault_point(crate::workbook::ApplyStepHook::StructuralRebuild)?;
-            book.rebuild()
+            book.rebuild_keeping(book.sheets.is_empty(), keep)
         })?;
         Ok(change.rewritten)
     }

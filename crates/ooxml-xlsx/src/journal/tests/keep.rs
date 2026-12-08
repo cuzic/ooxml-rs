@@ -1,0 +1,363 @@
+//! ADR-0024 C6f follow-up: structural ops keep the string and style registries
+//! across `Workbook::rebuild` when a fresh activation of the new package would give
+//! the same registries, and drop them when it could not.
+//!
+//! Three properties, per op and per calc policy:
+//! 1. what is kept equals a fresh activation (the string registry's lookup and
+//!    `refs`, the style registry's whole state, `max_ref` included);
+//! 2. the next writes' bytes equal those of a reopen of the op's output with the
+//!    same writes (with the registries activated by a bare activation and by writes);
+//! 3. the ops that add nothing the registries count keep them, the deleting ones and the
+//!    ones that stripped `t="s"` cells do not.
+
+use super::fixtures::{custom_styles, package, plain};
+use super::*;
+use crate::registry::strings::SharedStrings;
+use crate::registry::styles::Styles;
+use crate::workbook::CalcPolicy;
+use crate::{CellRange, SheetState, Table};
+
+type Run = fn(&mut Workbook) -> crate::Result<()>;
+
+/// `Sheet1` (`A1` "x"; `C1` = `A4`, `D1` = `C1&"!"`, `E1` = `CELL(..)` and `A2` =
+/// `INDEX(Sheet2:Sheet3!A1,1)`, all four with a shared-string cache `t="s"`),
+/// `Sheet2` (`B1` "only2", `C1` gray, `s=2`), `Sheet3` (headers "h1", "h2" of the table
+/// `Tbl`), `Sheet4` (`A1` "only4", `B1` `s=3`: what a deleted `Sheet4` orphans).
+pub(super) fn keep_base() -> Vec<u8> {
+    let s1 = r#"<dimension ref="A1:E4"/><sheetData><row r="1"><c r="A1" t="s"><v>0</v></c><c r="B1" s="1"><v>5</v></c><c r="C1"><f>A4</f><v>3</v></c><c r="D1" t="s"><f>C1&amp;"!"</f><v>0</v></c><c r="E1" t="s"><f>CELL("filename",A1)</f><v>0</v></c></row><row r="2"><c r="A2" t="s"><f>INDEX(Sheet2:Sheet3!A1,1)</f><v>0</v></c></row><row r="3"><c r="A3" s="2"><v>1</v></c></row><row r="4"><c r="A4"><v>3</v></c></row></sheetData>"#;
+    let s2 = r#"<dimension ref="A1:C1"/><sheetData><row r="1"><c r="A1"><v>1</v></c><c r="B1" t="s"><v>1</v></c><c r="C1" s="2"><v>2</v></c></row></sheetData>"#;
+    let s3 = r#"<dimension ref="A1:B2"/><sheetData><row r="1"><c r="A1" t="s"><v>3</v></c><c r="B1" t="s"><v>4</v></c></row><row r="2"><c r="A2"><v>7</v></c><c r="B2"><v>8</v></c></row></sheetData>"#;
+    let s4 = r#"<dimension ref="A1:B1"/><sheetData><row r="1"><c r="A1" t="s"><v>2</v></c><c r="B1" s="3"><v>9</v></c></row></sheetData>"#;
+    let bytes = package(
+        &[("Sheet1", s1.into()), ("Sheet2", s2.into()), ("Sheet3", s3.into()), ("Sheet4", s4.into())],
+        &[plain("x"), plain("only2"), plain("only4"), plain("h1"), plain("h2")],
+        None,
+        &custom_styles(false),
+    );
+    let mut wb = Workbook::from_bytes(bytes).unwrap();
+    wb.set_calc_policy(CalcPolicy::Deferred);
+    wb.worksheet_by_name("Sheet3").unwrap().add_table(Table::new(CellRange::parse("A1:B2").unwrap()).name("Tbl")).unwrap();
+    wb.to_bytes().unwrap()
+}
+
+struct Case {
+    name: &'static str,
+    run: Run,
+    /// The op strips `t="s"` caches under the default policy in `keep_base`.
+    strips: bool,
+    /// Both registries are dropped: the op deletes cells or a sheet, or ends in a shifted
+    /// write (`rename_table_column` writes the header cell through the table-row path).
+    drops: bool,
+}
+
+fn sheet<'a>(wb: &'a mut Workbook, name: &str) -> crate::Result<crate::Worksheet<'a>> {
+    wb.worksheet_by_name(name)
+}
+
+const CASES: &[Case] = &[
+    Case { name: "add_sheet front", run: |wb| wb.add_sheet("New", 0), strips: true, drops: false },
+    Case { name: "add_sheet inside the 3D range", run: |wb| wb.add_sheet("New", 2), strips: true, drops: false },
+    Case { name: "add_sheet at the end", run: |wb| wb.add_sheet("New", 4), strips: true, drops: false },
+    Case { name: "add_chart_sheet", run: |wb| {
+        let chart = crate::Chart::new(crate::ChartType::Column).series(crate::Series::values("Sheet1!$A$1:$A$3"));
+        wb.add_chart_sheet("Plot", &chart, 1)
+    }, strips: true, drops: false },
+    Case { name: "move_sheet", run: |wb| wb.move_sheet(0, 3), strips: true, drops: false },
+    Case { name: "rename_sheet", run: |wb| wb.rename_sheet("Sheet4", "Four").map(drop), strips: true, drops: false },
+    Case { name: "rename_sheet in a 3D range", run: |wb| wb.rename_sheet("Sheet2", "Two").map(drop), strips: true, drops: false },
+    Case { name: "delete_sheet", run: |wb| wb.delete_sheet("Sheet4").map(drop), strips: false, drops: true },
+    Case { name: "set_sheet_state", run: |wb| wb.set_sheet_state("Sheet4", SheetState::Hidden), strips: false, drops: false },
+    Case { name: "set_tab_color", run: |wb| wb.set_tab_color("Sheet2", Some(0x00FF00)), strips: false, drops: false },
+    Case { name: "set_defined_name", run: |wb| wb.set_defined_name("Kept", "Sheet1!$A$1:$A$3", None, None), strips: false, drops: false },
+    Case { name: "set_print_references", run: |wb| {
+        sheet(wb, "Sheet2")?.set_print_references(false, &["Sheet2!$A$1:$B$2".to_owned()])
+    }, strips: false, drops: false },
+    Case { name: "insert_rows", run: |wb| sheet(wb, "Sheet1")?.insert_rows(2, 1).map(drop), strips: true, drops: false },
+    Case { name: "insert_cols", run: |wb| sheet(wb, "Sheet1")?.insert_cols(0, 1).map(drop), strips: true, drops: false },
+    Case { name: "delete_rows of a string and a style", run: |wb| sheet(wb, "Sheet4")?.delete_rows(0, 1).map(drop), strips: false, drops: true },
+    Case { name: "delete_cols of a string", run: |wb| sheet(wb, "Sheet4")?.delete_cols(0, 1).map(drop), strips: false, drops: true },
+    Case { name: "rename_table", run: |wb| wb.rename_table("Tbl", "Orders").map(drop), strips: true, drops: false },
+    Case { name: "rename_table_column", run: |wb| wb.rename_table_column("Tbl", "h1", "h9").map(drop), strips: true, drops: true },
+];
+
+const POLICIES: [CalcPolicy; 3] = [CalcPolicy::StripDependentCaches, CalcPolicy::KeepStaleCaches, CalcPolicy::Deferred];
+
+fn writes(wb: &mut Workbook) {
+    let at = wb.sheets.iter().position(|s| s.name == "Sheet1").unwrap();
+    for (a1, call) in [
+        ("B20", CellCall::String("x".into())),
+        ("B21", CellCall::String("fresh".into())),
+        ("C20", CellCall::Fill(red())),
+        ("C21", CellCall::Fill(blue())),
+        ("D20", CellCall::Number(4.0)),
+        ("D21", CellCall::Font(bold())),
+        ("B22", CellCall::String("only4".into())),
+    ] {
+        crate::journal::op::apply_seq(wb, &cell(at, a1, call)).unwrap_or_else(|e| panic!("{a1}: {e:?}"));
+    }
+}
+
+/// The registries the workbook holds equal a fresh activation of its package; `None` for
+/// an inactive one. Returns which are active.
+fn scan_equal(wb: &mut Workbook, when: &str) -> Result<(bool, bool), String> {
+    let strings = wb.registries.strings.take();
+    if let Some(kept) = &strings {
+        let fresh = SharedStrings::activate(wb).map_err(|e| format!("{when}: {e:?}"))?;
+        if Some(kept.lookup_dump()) != fresh.as_ref().map(SharedStrings::lookup_dump) {
+            wb.registries.strings = strings;
+            return Err(format!("{when}: the string registry differs from a scan"));
+        }
+    }
+    let had_strings = strings.is_some();
+    wb.registries.strings = strings;
+    let styles = wb.registries.styles.take();
+    if let Some(kept) = &styles {
+        let fresh = Styles::activate(wb).map_err(|e| format!("{when}: {e:?}"))?;
+        if kept.dump() != fresh.dump() {
+            wb.registries.styles = styles;
+            return Err(format!("{when}: the style registry differs from a scan"));
+        }
+    }
+    let had_styles = styles.is_some();
+    wb.registries.styles = styles;
+    Ok((had_strings, had_styles))
+}
+
+fn open_with(bytes: &[u8], policy: CalcPolicy) -> Workbook {
+    let mut wb = Workbook::from_bytes(bytes.to_vec()).unwrap();
+    wb.set_calc_policy(policy);
+    wb
+}
+
+/// Property 1 and 3 for one op, one policy and one way of activating.
+fn check_scan(case: &Case, policy: CalcPolicy, by_writes: bool) -> Result<(), String> {
+    let when = format!("{} ({policy:?}, {})", case.name, if by_writes { "activated by writes" } else { "bare activation" });
+    let mut wb = open_with(&keep_base(), policy);
+    if by_writes {
+        writes(&mut wb);
+    } else {
+        wb.shared_strings_active().map_err(|e| format!("{when}: {e:?}"))?;
+        wb.styles().map_err(|e| format!("{when}: {e:?}"))?;
+    }
+    if wb.registries.strings.is_none() || wb.registries.styles.is_none() {
+        return Err(format!("{when}: not active before the op"));
+    }
+    let before = wb.count_shared_cells().map_err(|e| format!("{when}: {e:?}"))?;
+    (case.run)(&mut wb).map_err(|e| format!("{when}: the op: {e:?}"))?;
+    let after = wb.count_shared_cells().map_err(|e| format!("{when}: {e:?}"))?;
+    let stripped = before > after && !case.drops;
+    // (writes before the op strip the volatile `CELL` formula's cache themselves, so the
+    // expectation is only exact for a bare activation)
+    if !by_writes && !case.drops && (policy == CalcPolicy::StripDependentCaches && case.strips) != stripped {
+        return Err(format!("{when}: expected strips = {} (t=\"s\" cells {before} -> {after})", case.strips));
+    }
+    // `max_ref` of a registry that writes used is a memo (writes do not raise it), so the whole
+    // state is compared only for a bare activation
+    let (had_strings, had_styles) = if by_writes {
+        let (strings, styles) = (wb.registries.strings.is_some(), wb.registries.styles.is_some());
+        let kept = wb.registries.strings.take();
+        if let Some(kept) = &kept {
+            let fresh = SharedStrings::activate(&mut wb).map_err(|e| format!("{when}: {e:?}"))?;
+            if Some(kept.lookup_dump()) != fresh.as_ref().map(SharedStrings::lookup_dump) {
+                return Err(format!("{when}: the string registry differs from a scan"));
+            }
+        }
+        wb.registries.strings = kept;
+        (strings, styles)
+    } else {
+        scan_equal(&mut wb, &when)?
+    };
+    let want_strings = !case.drops && !stripped;
+    if had_strings != want_strings {
+        return Err(format!("{when}: string registry kept = {had_strings}, expected {want_strings}"));
+    }
+    if had_styles != !case.drops {
+        return Err(format!("{when}: style registry kept = {had_styles}, expected {}", !case.drops));
+    }
+    Ok(())
+}
+
+#[test]
+fn what_a_structural_op_keeps_equals_a_scan() {
+    for case in CASES {
+        for policy in POLICIES {
+            for by_writes in [false, true] {
+                check_scan(case, policy, by_writes).unwrap();
+            }
+        }
+    }
+}
+
+/// Property 2: the next writes after the op give the bytes of a reopen of the op's output.
+fn check_bytes(case: &Case, policy: CalcPolicy, by_writes: bool) -> Result<(), String> {
+    let when = format!("{} ({policy:?}, {})", case.name, if by_writes { "activated by writes" } else { "bare activation" });
+    let mut wb = open_with(&keep_base(), policy);
+    if by_writes {
+        writes(&mut wb);
+    } else {
+        wb.shared_strings_active().map_err(|e| format!("{when}: {e:?}"))?;
+        wb.styles().map_err(|e| format!("{when}: {e:?}"))?;
+    }
+    (case.run)(&mut wb).map_err(|e| format!("{when}: the op: {e:?}"))?;
+    let after_op = wb.to_bytes().map_err(|e| format!("{when}: {e:?}"))?;
+    let mut reopened = open_with(&after_op, policy);
+    // the second round of writes (the first ran before the op when `by_writes`)
+    let more = |wb: &mut Workbook| {
+        let at = wb.sheets.iter().position(|s| s.name == "Sheet1").unwrap();
+        for (a1, call) in [
+            ("F30", CellCall::String("fresh".into())),
+            ("F31", CellCall::String("later".into())),
+            ("G30", CellCall::Fill(blue())),
+            ("G31", CellCall::Fill(red())),
+            ("H30", CellCall::String("only4".into())),
+            ("H31", CellCall::String("x".into())),
+        ] {
+            crate::journal::op::apply_seq(wb, &cell(at, a1, call)).unwrap_or_else(|e| panic!("{a1}: {e:?}"));
+        }
+    };
+    more(&mut wb);
+    more(&mut reopened);
+    if wb.to_bytes().unwrap() != reopened.to_bytes().unwrap() {
+        return Err(format!("{when}: the writes after the op differ from a reopen's"));
+    }
+    Ok(())
+}
+
+#[test]
+fn the_writes_after_a_structural_op_equal_a_reopens() {
+    for case in CASES {
+        for policy in POLICIES {
+            for by_writes in [false, true] {
+                check_bytes(case, policy, by_writes).unwrap();
+            }
+        }
+    }
+}
+
+/// Text the style scan reads (`numFmtId`, `dxfId`, `DxfId` followed by `='N'`) that an op adds
+/// to or removes from a part changes what a scan finds: the style registry is dropped, the
+/// string registry is not, and the next writes equal a reopen's.
+#[test]
+fn a_name_the_style_scan_reads_drops_the_style_registry() {
+    let name = "a dxfId='9' b";
+    let ops: [(&str, Run); 5] = [
+        ("add_sheet", |wb| wb.add_sheet("a dxfId='9' b", 1)),
+        ("rename_sheet", |wb| wb.rename_sheet("Sheet4", "a dxfId='9' b").map(drop)),
+        ("set_defined_name", |wb| wb.set_defined_name("N", "\"a dxfId='9'\"", None, None)),
+        ("set_print_references", |wb| sheet(wb, "Sheet2")?.set_print_references(false, &["\"a numFmtId='9'\"".to_owned()])),
+        ("set_tab_color", |wb| wb.set_tab_color_attributes("Sheet2", &[("rgb", "a DxfId='9' b".to_owned())])),
+    ];
+    for (op, run) in ops {
+        for policy in POLICIES {
+            let mut wb = open_with(&keep_base(), policy);
+            wb.shared_strings_active().unwrap();
+            wb.styles().unwrap();
+            if let Err(e) = run(&mut wb) {
+                // a name the op refuses (a table name with a quote, say) changes nothing
+                assert!(wb.registries.styles.is_some(), "{op}: refused ({e:?}), still active");
+                continue;
+            }
+            assert!(wb.registries.styles.is_none(), "{op} ({name}): the style registry is dropped");
+            assert!(wb.registries.strings.is_some() || policy == CalcPolicy::StripDependentCaches, "{op}: the string registry stays");
+            scan_equal(&mut wb, op).unwrap();
+            let bytes = wb.to_bytes().unwrap();
+            let mut reopened = open_with(&bytes, policy);
+            writes(&mut wb);
+            writes(&mut reopened);
+            assert!(wb.to_bytes().unwrap() == reopened.to_bytes().unwrap(), "{op}: writes after equal a reopen's");
+        }
+    }
+}
+
+/// Err => byte-identical, and the registries stay as they were.
+#[test]
+fn refused_structural_calls_change_nothing() {
+    let base = keep_base();
+    let calls: [(&str, Run); 8] = [
+        ("add_sheet, a name in use", |wb| wb.add_sheet("Sheet1", 1)),
+        ("add_sheet, outside", |wb| wb.add_sheet("New", 9)),
+        ("move_sheet, outside", |wb| wb.move_sheet(0, 9)),
+        ("rename_sheet, a name in use", |wb| wb.rename_sheet("Sheet1", "Sheet2").map(drop)),
+        ("rename_table, unknown", |wb| wb.rename_table("Nope", "Other").map(drop)),
+        ("insert_rows, zero rows", |wb| sheet(wb, "Sheet1")?.insert_rows(0, 0).map(drop)),
+        ("delete_sheet, unknown", |wb| wb.delete_sheet("Nope").map(drop)),
+        ("set_sheet_state, unknown", |wb| wb.set_sheet_state("Nope", SheetState::Hidden)),
+    ];
+    for (name, call) in calls {
+        let mut wb = open_with(&base, CalcPolicy::StripDependentCaches);
+        wb.shared_strings_active().unwrap();
+        wb.styles().unwrap();
+        assert!(call(&mut wb).is_err(), "{name}: refused");
+        assert!(wb.registries.strings.is_some() && wb.registries.styles.is_some(), "{name}: registries untouched");
+        assert!(wb.to_bytes().unwrap() == base, "{name}: byte-identical");
+    }
+}
+
+// ---- mutants ----
+
+fn run_all(by_writes: bool) -> Result<(), String> {
+    for case in CASES {
+        for policy in POLICIES {
+            check_scan(case, policy, by_writes)?;
+            check_bytes(case, policy, by_writes)?;
+        }
+    }
+    Ok(())
+}
+
+/// Mutant: a deleting op (`delete_sheet`, `delete_rows`, `delete_cols`) restores both registries
+/// unconditionally. Killed by `what_a_structural_op_keeps_equals_a_scan` (the orphaned string
+/// and style are still counted).
+#[test]
+fn mutant_deleting_ops_keep_the_registries_is_killed() {
+    crate::sheet_ops::DELETING_OPS_KEEP.with(|c| c.set(true));
+    let r = (|| {
+        for case in CASES.iter().filter(|c| c.name.starts_with("delete")) {
+            for policy in POLICIES {
+                check_scan(case, policy, false)?;
+            }
+        }
+        Ok::<(), String>(())
+    })();
+    crate::sheet_ops::DELETING_OPS_KEEP.with(|c| c.set(false));
+    assert!(r.is_err(), "the mutant is seen: {r:?}");
+}
+
+/// Mutant: the string registry is restored although the op stripped `t="s"` caches. Killed by the
+/// same test, on the 3D-reference and dependent-cache cases under the default policy.
+#[test]
+fn mutant_restoring_after_a_strip_is_killed() {
+    crate::sheet_ops::STRUCTURAL_KEEPS_STRIPPED_STRINGS.with(|c| c.set(true));
+    let r = (|| {
+        for case in CASES.iter().filter(|c| c.strips && !c.name.starts_with("insert")) {
+            check_scan(case, CalcPolicy::StripDependentCaches, false)?;
+        }
+        Ok::<(), String>(())
+    })();
+    crate::sheet_ops::STRUCTURAL_KEEPS_STRIPPED_STRINGS.with(|c| c.set(false));
+    assert!(r.is_err(), "the mutant is seen: {r:?}");
+}
+
+/// Mutant: no op keeps anything (the old behaviour). Killed by the "kept" expectation.
+#[test]
+fn mutant_dropping_everything_is_killed() {
+    crate::sheet_ops::STRUCTURAL_DROPS_REGISTRIES.with(|c| c.set(true));
+    let r = check_scan(&CASES[0], CalcPolicy::Deferred, false);
+    crate::sheet_ops::STRUCTURAL_DROPS_REGISTRIES.with(|c| c.set(false));
+    assert!(r.is_err(), "the mutant is seen: {r:?}");
+}
+
+/// Mutant: the style registry is kept although the op's text carries a name the style scan reads.
+#[test]
+fn mutant_ignoring_the_style_scan_text_is_killed() {
+    crate::sheet_ops::STYLE_SCAN_TEXT_IGNORED.with(|c| c.set(true));
+    let r = std::panic::catch_unwind(a_name_the_style_scan_reads_drops_the_style_registry);
+    crate::sheet_ops::STYLE_SCAN_TEXT_IGNORED.with(|c| c.set(false));
+    assert!(r.is_err(), "the mutant is seen");
+}
+
+#[test]
+fn the_cases_run_under_all_policies_in_one_go() {
+    run_all(false).unwrap();
+    run_all(true).unwrap();
+}

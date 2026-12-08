@@ -5,7 +5,7 @@ use std::collections::{BTreeMap, HashMap, HashSet};
 use ooxml_core::{ElementSpec, QName, RawItem, RawNode, RegistryPlan, XmlDocument};
 use ooxml_schema::sml;
 
-use super::{Change, Invalidated, NthAt, RewrittenLocation, names_lens, same_name};
+use super::{Change, Invalidated, Keep, NthAt, RewrittenLocation, names_lens, same_name};
 use crate::defined_names::raw_defined_names;
 use crate::census::{FKind, SheetKind};
 use crate::edit::strip_cells;
@@ -1070,6 +1070,24 @@ impl Workbook {
         if delta != 0 || planned_shared_refs != 0 {
             self.shared_strings_active()?;
         }
+        // What survives the rebuild (ADR-0024 C6f follow-ups). An insert adds no cell, string
+        // or style and renumbers, rewrites formula text and shifts features, so what a scan
+        // of the new package finds is what the registries hold, except when the strip
+        // cleared `t="s"` caches (`delta != 0`: the string registry counts them, and its
+        // `refs` is dropped rather than argued). A delete removes cells and their `s` and
+        // `t="s"`: both registries are dropped (a scan of the new package can find less).
+        let keep = match shift {
+            Shift::Insert { .. } => Keep { strings: delta == 0, styles: true },
+            Shift::Delete { .. } => Keep::NONE,
+        };
+        #[cfg(test)]
+        let keep = if crate::sheet_ops::STRUCTURAL_DROPS_REGISTRIES.with(std::cell::Cell::get) {
+            Keep::NONE
+        } else if matches!(shift, Shift::Delete { .. }) && crate::sheet_ops::DELETING_OPS_KEEP.with(std::cell::Cell::get) {
+            Keep::ALL
+        } else {
+            keep
+        };
         let mut registry = RegistryPlan::new(&self.pkg);
         for (part, doc) in change.docs {
             registry.stage_part(&self.pkg, &part, doc)?;
@@ -1102,7 +1120,7 @@ impl Workbook {
             }
             SharedStrings::apply(wb, &[], delta, delta != 0)?;
             wb.fault_point(Step::StructuralRebuild)?;
-            wb.rebuild()
+            wb.rebuild_keeping(wb.sheets.is_empty(), keep)
         })?;
         self.record_structural(
             Invalidated { strips: record_strips, needs_full_calc },

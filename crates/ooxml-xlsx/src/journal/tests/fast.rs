@@ -1196,6 +1196,9 @@ fn insert_first_row(j: &mut Journal) {
 
     journal_structural(j, &StructOp { sheet: 0, axis: Axis::Row, insert: true, at: 0, count: 1 })
         .unwrap();
+    // An insert keeps the registries across its rebuild now (ADR-0024 C6f follow-up);
+    // these tests are about the cold branch, which the rebuild used to leave behind.
+    j.shadow_mut().registries = Default::default();
 }
 
 #[test]
