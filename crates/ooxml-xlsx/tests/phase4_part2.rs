@@ -612,6 +612,52 @@ fn removes_only_single_cell_hyperlinks_at_selected_positions() {
     assert_eq!(wb.to_bytes().unwrap(), bytes);
 }
 
+/// Issue #540 (ADR-0014 section 4, R2-2): `opts.text` is the same write as
+/// `set_string`, so a workbook with a shared-string table gets a shared string.
+#[test]
+fn hyperlink_text_is_a_shared_string_when_the_table_exists_540() {
+    use ooxml_xlsx::{Link, LinkOptions};
+    let base = Workbook::new().unwrap().to_bytes().unwrap();
+    let sst = r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<sst xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" count="1" uniqueCount="2"><si><t>kept</t></si><si><t>Example</t></si></sst>"#;
+    let input = with_part(&base, "xl/sharedStrings.xml", sst);
+    let mut wb = Workbook::from_bytes(input.clone()).unwrap();
+    let url = Link::Url("https://example.com/".into());
+    let with_text = |t: &str| LinkOptions { text: Some(t.into()), ..LinkOptions::default() };
+    {
+        let mut ws = wb.worksheet().unwrap();
+        ws.set_hyperlink("A1", &url, &with_text("Example")).unwrap();
+        ws.set_hyperlink("A2", &url, &with_text("Brand new")).unwrap();
+    }
+    let out = wb.to_bytes().unwrap();
+    let xml = sheet_xml(&out);
+    assert!(xml.contains(r#"<c r="A1" t="s"><v>1</v></c>"#), "reuses item 1: {xml}");
+    assert!(xml.contains(r#"<c r="A2" t="s"><v>2</v></c>"#), "appends item 2: {xml}");
+    assert!(!xml.contains("inlineStr"), "{xml}");
+    let sst = text(&out, "xl/sharedStrings.xml");
+    assert!(sst.contains(r#"uniqueCount="3""#) && sst.contains("<si><t>Brand new</t></si>"), "{sst}");
+    assert!(sst.contains(r#" count="2""#), "two t=\"s\" cells: {sst}");
+    // no table: still inline (ADR-0014 section 4)
+    let mut plain = Workbook::from_bytes(book(&[("S", "")], "", "")).unwrap();
+    assert!(!plain.to_bytes().unwrap().windows(16).any(|w| w == b"xl/sharedStrings"), "no table");
+    plain.worksheet().unwrap().set_hyperlink("A1", &url, &with_text("Example")).unwrap();
+    let xml = sheet_xml(&plain.to_bytes().unwrap());
+    assert!(xml.contains("inlineStr"), "{xml}");
+}
+
+/// Issue #540: a refused shared write leaves every byte as it was.
+#[test]
+fn hyperlink_text_refused_by_the_shared_table_changes_nothing_540() {
+    use ooxml_xlsx::{Link, LinkOptions};
+    let base = Workbook::new().unwrap().to_bytes().unwrap();
+    let sst = r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<sst xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006" count="0" uniqueCount="2"><si><t>a</t></si><mc:AlternateContent><mc:Choice Requires="x14"><si><t>b</t></si></mc:Choice><mc:Fallback><si><t>b</t></si></mc:Fallback></mc:AlternateContent></sst>"#;
+    let input = with_part(&base, "xl/sharedStrings.xml", sst);
+    let opts = LinkOptions { text: Some("new".into()), ..LinkOptions::default() };
+    let (_, res) = try_on(&input, |ws| ws.set_hyperlink("A1", &Link::Url("https://example.com/".into()), &opts));
+    assert!(res.is_err());
+}
+
 #[test]
 fn hyperlinks_external_internal_and_removal() {
     use ooxml_xlsx::{Link, LinkOptions};
