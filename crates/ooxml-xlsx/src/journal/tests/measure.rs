@@ -502,7 +502,12 @@ fn rebase_cost_dynamic() {
                 for op in &ops {
                     let _ = j.append(Api::Native, op.clone());
                 }
+                let before = super::rebase::outcomes();
                 t[i].0.push(micros(|| drop(j.save().unwrap())) / 1e3);
+                if i == 1 {
+                    let after = super::rebase::outcomes();
+                    println!("  first save rebased {} fell back {}", after.0 - before.0, after.1 - before.1);
+                }
                 t[i].1.push(micros(|| {
                     for op in &back {
                         let _ = j.append(Api::Native, op.clone());
