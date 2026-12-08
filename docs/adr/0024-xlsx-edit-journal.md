@@ -1116,7 +1116,7 @@ moved revision 7's §4.2 `start`, §4.4, §7, §7.1, §7.2 and the Commit-time p
   reviewer's probe, 300 cases of oracle 12, release): `xl/metadata.xml` from dynamic-array formulas (a content
   op, not a barrier) about 35%; the chart-sheet bundle about 25%; sheet rels for hyperlinks only about 19%;
   images about 8%; comments and vml about 6%; tables about 5%. (g) *Follow-ups.*
-  1. Widen the allowed part set (`metadata.xml` is covered since C6e, below; the sheet rels (hyperlinks) are next), then the chart-sheet
+  1. Widen the allowed part set (`metadata.xml` is covered since C6e, below; the sheet rels (hyperlinks) are covered since C6g, below), then the chart-sheet
   bundle, images, comments and tables (each needs its derived state in `rebase.rs` and a `state_diff`
   field), if the fallback rate matters in use; today it costs the reopen's 6x on those saves only. 2. Python binding tests (U8 transactions) run in CI's `python` job.
   3. A save-side bug, not C6: oracle 12's default generator at 2,000 cases failed once with `dimension:
@@ -3757,3 +3757,52 @@ Numbers follow the bibliography compiled for this ADR (Evidence, above).
   policies pay it, and a worksheet add instead of the chart sheet gives 2.75x at 100,000 rows. `add_chart_sheet` ends in
   `Workbook::rebuild()`, which resets the registries, contexts and indexes; the save's R4 then probably activates
   them by scanning every sheet again (not profiled). That is the edit side, not the rebase (open question).
+- **C6g: the rebase covers a worksheet's relationships part that only gained hyperlink relationships (2026-12-08).**
+  (a) *Which saves.* The tally of C6f's fallbacks (same cases and seed) had `xl/worksheets/_rels/sheet1.xml.rels`
+  in every fallback of oracle 12 (420) and 12 structural (104), and in 297 of oracle 13's 325 and 117 of 13
+  structural's 123 (the rest do not re-render it). `set_hyperlink` with an external target adds a
+  relationship (a new relationships part when the sheet has none); `remove_hyperlink` keeps the relationship
+  (several links may share an Id), so a removal re-renders no rels. (b) *Derived state that reads a sheet's rels.*
+  One thing is cached: `SheetContext` (`load_context`) reads the table, pivot-table and query-table
+  relationships, and a hyperlink op does not touch them; the context is kept, as for any sheet the session edits.
+  Everything else reads the rels at the call: the hyperlink reads (`Workbook::hyperlinks`), the comment, image and
+  table writers, `sheet_ops`' scans. The Id allocators are the package's: a new `Id` is the next free one in the
+  rels as they are plus `removed_rel_ids`, which the core rebase clears (`RemovalHistoryKept`, C6b), and a rebased
+  package's rels part is the output's bytes, so the Id after a rebase is a reopen's (a hyperlink, then an image, a
+  note or another link on the same sheet; checked against `Reopen`'s output). The comment, table and object
+  bookkeeping is reset by every rebase already. **No state is added**; the rule is what the rebase vouches for.
+  (c) *Rule.* `unvouched_parts` allows a worksheet's relationships part that the save re-renders when the
+  relationships of the part differ from the Base's only among those of type `hyperlink`: every other
+  relationship (Id, type, target, mode) is in both and equal, none gained, lost or changed. The Base is the
+  Journal's (`to_bytes_rebasable_against(Some(&base))`, opened as a package only when such a part is re-rendered; a
+  worksheet with no rels part in the Base has the empty set). A hyperlink relationship may be gained freely
+  (none is read). Without the Base, or when either side's rels cannot be read, nothing is vouched. A save that
+  also gains a table, a note or an image relationship keeps falling back (and, since each adds a part that is not
+  vouched, would anyway); an image added to a drawing the Base already has changes no sheet relationship, so
+  only the drawing keeps that save from the rebase. (d) *Tests* (`journal/tests/rebase.rs`).
+  `hyperlink_sheet_rels_across_saves_are_rebased`: a link added and saved twice, a second link and a row insert, a
+  session cut back to the commit mark after a save, a link replaced (removed, the same cell linked elsewhere), a
+  last link, then an image and a note on the sheet, a link after them, another image and a link; on a Base with
+  no rels part and on a Base whose sheet has a note, an image and a link already. The outputs are `Reopen`'s byte
+  for byte (so the Ids are), the six saves with only links are rebased and the two with an image or a note
+  reopen, the white-box comparison with a fresh open (no new exception, no new compared field) and oracle 13's
+  `compare` pass after each save. `a_link_on_a_sheet_with_a_table_is_rebased` (the context's tables are kept and
+  equal a fresh open's), `the_rebase_vouches_a_sheet_rels_part_only_for_hyperlink_relationships` (another
+  relationship gained or lost declines; a second hyperlink relationship does not; no Base, no vouching).
+  `a_part_outside_the_whitelist_falls_back_to_the_reopen` now uses an image: its hyperlink is rebased.
+  Mutants, each killed by a named test: any sheet rels change vouched
+  (`mutant_rebase_vouches_any_sheet_rels_is_killed`; this one pins the policy, as no derived state reads a
+  non-hyperlink relationship that an op could add without another unvouched part), the Base's rels read as empty
+  (`mutant_rebase_reads_the_base_rels_as_empty_is_killed`), the old package kept
+  (`mutant_rebase_keeps_the_old_package_is_killed_by_a_hyperlink_save`: the rels stay a dirty tree and the Id history
+  is the session's). A stale Id counter cannot be injected here (the allocator is the core's, whose mutant
+  `RemovalHistoryKept` is killed by `numbering_after_a_rebase_is_a_reopens`). (e) *Fallbacks* (same cases and
+  seed, release; saves that fell back; saves a worksheet's rels part alone kept from the rebase, counted by the
+  test-only tally, are 0 after in all four): oracle 12 420 -> 249; 12 structural 104 -> 50; oracle 13 325 -> 229;
+  13 structural 123 -> 78. The part counts of comments, vml, drawings, media and tables are unchanged; the
+  remaining `sheetN.xml.rels` occurrences (249 / 50 / 201 / 72) are saves that also re-render one of those. What
+  remains, by part: images, comments and vml, tables. (f) *Cost* (release, `measure::rebase_cost_hyperlinks`, the §7.3
+  fixture, 2,000 ops plus 20 external links, median of 3; `OOXML_NO_HYPERLINK_RELS=1` is the "before"). 10,000
+  rows, sequential `to_bytes` 67 ms: save + rebase 6.20x before (it fell back; save + reopen 6.05x) -> **2.36x**,
+  second session 86 -> 33 us/op, second save 2.09x -> 2.04x. 100,000 rows, 679-684 ms: 6.11x -> **2.11x**
+  (save + reopen 6.19x / 6.16x), second session 452 -> 171 us/op, second save 1.92x -> 1.94x.
