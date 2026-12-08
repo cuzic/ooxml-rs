@@ -136,6 +136,13 @@ pub(crate) fn workbook_diff(live: &mut Workbook, fresh: &mut Workbook) -> Result
         format!("{pos:?} {vm:?} {imp:?} {:?} {}", c.block, c.bx_any)
     };
     same!("census index, vm cells, implicit references, block", sorted(lcensus), sorted(fcensus));
+    // the `cm` values the entries were read against (the metadata part's dynamic-array blocks)
+    let cms = |c: &crate::census::Census| {
+        let mut v: Vec<u32> = c.dynamic_cms.iter().copied().collect();
+        v.sort_unstable();
+        v
+    };
+    same!("census dynamic-array cm blocks", cms(lcensus), cms(fcensus));
     // the dependency graph is a memo built on first use (a read may have built
     // either side's): one that exists equals the graph built from its census,
     // and both equal each other

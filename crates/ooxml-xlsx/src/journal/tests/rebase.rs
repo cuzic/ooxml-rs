@@ -7,7 +7,7 @@
 
 use super::bisim::{bisimulate, compare, saved_with, steps};
 use super::commit::{open, parts, run_ops, text};
-use super::fixtures::{group_workbook, oracle_workbook};
+use super::fixtures::{group_workbook, meta_workbook, oracle_workbook};
 use super::*;
 use crate::journal::DEFAULT_POLICY;
 use crate::journal::SavePolicy;
@@ -41,7 +41,8 @@ pub(super) fn print_tally(label: &str) {
     let (rebased, fell_back) = outcomes();
     let reasons = crate::journal::rebase::REASONS.with(std::cell::Cell::get);
     let by: Vec<String> = crate::journal::rebase::REASON_NAMES.iter().zip(reasons).map(|(n, c)| format!("{n}: {c}")).collect();
-    eprintln!("REBASE_TALLY {label}: rebased {rebased}, fell back {fell_back} ({})", by.join(", "));
+    let metadata = crate::journal::rebase::unvouched_count("metadata");
+    eprintln!("REBASE_TALLY {label}: rebased {rebased}, fell back {fell_back} ({}), unvouched metadata parts: {metadata}", by.join(", "));
 }
 
 /// The state check of oracle 12/13's white box: `live`'s shadow against a fresh
@@ -633,4 +634,165 @@ fn empty_log_cases(m: Option<SaveMutant>) -> Result<(), String> {
         }
     }
     Ok(())
+}
+
+// ---- ADR-0024 C6: `xl/metadata.xml` (dynamic-array formulas) is rebased, not reopened ----
+
+fn dynamic(a1: &str, t: &str) -> OpInput {
+    c1(a1, CellCall::DynamicFormula(t.into()))
+}
+
+fn insert_rows(at: u32, count: u32) -> OpInput {
+    use crate::journal::ids::{Axis, StepKind};
+    OpInput { sheet: 0, kind: OpKind::Structural { axis: Axis::Row, kind: StepKind::Insert, at, count } }
+}
+
+/// Four saves over `base` under `p`: a SEQUENCE spill; a second spill and a
+/// structural op; a session cut back to the commit mark (empty-log save); a
+/// last session. After each the shadow is a fresh open of the output
+/// (white box, `state_diff`, and oracle 13's comparison). The outputs.
+fn dynamic_sessions(base: &[u8], p: SavePolicy) -> Result<Vec<Vec<u8>>, String> {
+    let mut j = open(base, None);
+    j.set_save_policy(p);
+    let mut outs = Vec::new();
+    let check = |j: &mut Journal, out: &[u8], when: &str| -> Result<(), String> {
+        let mut fresh = open(out, None);
+        check_shadow(j, &mut fresh, when)?;
+        compare(j, &mut fresh, when)
+    };
+    run_ops(&mut j, &[dynamic("A6", "_xlfn.SEQUENCE(3)"), num("A1", 6.0)]);
+    let out = j.save().map_err(|e| format!("{e:?}"))?;
+    check(&mut j, &out, "after the first save")?;
+    outs.push(out);
+    run_ops(&mut j, &[dynamic("D8", "_xlfn.SEQUENCE(2)"), insert_rows(1, 2), num("A2", 3.0)]);
+    let out = j.save().map_err(|e| format!("{e:?}"))?;
+    check(&mut j, &out, "after the structural save")?;
+    outs.push(out);
+    let mark = j.commit_mark();
+    run_ops(&mut j, &[dynamic("B12", "_xlfn.SEQUENCE(4)"), num("A3", 9.0)]);
+    j.truncate(mark).map_err(|e| format!("{e:?}"))?;
+    let out = j.save().map_err(|e| format!("{e:?}"))?;
+    if out != outs[1] {
+        return Err("the empty-log save is not the Base".into());
+    }
+    check(&mut j, &out, "after the truncate")?;
+    outs.push(out);
+    run_ops(&mut j, &[dynamic("A20", "_xlfn.SEQUENCE(3)"), formula("C2", "A1+1"), num("A1", 2.0)]);
+    let out = j.save().map_err(|e| format!("{e:?}"))?;
+    check(&mut j, &out, "after the last save")?;
+    outs.push(out);
+    Ok(outs)
+}
+
+/// Dynamic arrays across two saves, a truncate after a save and a structural
+/// op, over a workbook with no metadata part (the first write creates it) and
+/// one with a block: every save is rebased (none reopens), the outputs are the
+/// reopen's, and the shadow equals a fresh open throughout.
+#[test]
+fn dynamic_arrays_across_saves_are_rebased() {
+    for (name, base) in [("no metadata part", oracle()), ("a dynamic block", meta_workbook())] {
+        let reopen = dynamic_sessions(&base, SavePolicy::Reopen).unwrap_or_else(|e| panic!("{name}, Reopen: {e}"));
+        let before = outcomes();
+        let unvouched = crate::journal::rebase::unvouched_count("metadata");
+        let rebase = dynamic_sessions(&base, SavePolicy::Rebase).unwrap_or_else(|e| panic!("{name}, Rebase: {e}"));
+        assert!(rebase == reopen, "{name}: Rebase writes what Reopen writes");
+        let after = outcomes();
+        assert_eq!(after.1, before.1, "{name}: no save fell back to the reopen");
+        assert!(after.0 - before.0 >= 3, "{name}: the saves were rebased: {}", after.0 - before.0);
+        assert_eq!(crate::journal::rebase::unvouched_count("metadata"), unvouched, "{name}: metadata.xml is no longer unvouched");
+    }
+}
+
+/// The save that creates the part really re-renders it (the fixture exercises
+/// the allowed set, not a save that never touches metadata).
+#[test]
+fn a_dynamic_write_rerenders_the_metadata_part_and_the_save_is_rebased() {
+    let _g = policy(SavePolicy::Rebase);
+    let mut j = open(&oracle(), None);
+    run_ops(&mut j, &[dynamic("A6", "_xlfn.SEQUENCE(3)")]);
+    assert!(j.shadow().rerendered_parts().contains("xl/metadata.xml"));
+    let before = outcomes();
+    let out = j.save().unwrap();
+    assert_eq!(outcomes(), (before.0 + 1, before.1));
+    assert!(j.shadow().census.dynamic_cms.contains(&1));
+    let mut fresh = open(&out, None);
+    check_shadow(&mut j, &mut fresh, "after the save").unwrap();
+}
+
+/// The `cm` blocks the census was read against must still be dynamic-array
+/// blocks of the output; the part, or the relationship naming it, changing
+/// otherwise declines (the save reopens).
+fn metadata_guard_cases() -> Result<(), String> {
+    let session = |base: &[u8], ops: &[OpInput]| {
+        let mut j = open(base, None);
+        run_ops(&mut j, ops);
+        j.shadow_mut();
+        j
+    };
+    let rebasable = |j: &Journal| j.shadow().to_bytes_rebasable().unwrap().1.is_some();
+    // plain cases are taken
+    let j = session(&oracle(), &[dynamic("A6", "_xlfn.SEQUENCE(3)")]);
+    if !rebasable(&j) {
+        return Err("a new metadata part is declined".into());
+    }
+    let j = session(&meta_workbook(), &[dynamic("A6", "_xlfn.SEQUENCE(3)")]);
+    if !rebasable(&j) {
+        return Err("a dynamic write over a metadata part is declined".into());
+    }
+    // a block that was dynamic is not any more
+    let mut j = session(&meta_workbook(), &[num("A1", 6.0)]);
+    let md = String::from_utf8(j.shadow().pkg.read_part("xl/metadata.xml").unwrap()).unwrap();
+    let changed = md.replace("fDynamic=\"1\"", "fDynamic=\"0\"");
+    assert_ne!(md, changed);
+    j.shadow_mut().pkg.set_part("xl/metadata.xml", changed.into_bytes()).unwrap();
+    if rebasable(&j) {
+        return Err("a metadata part whose dynamic block is gone is taken".into());
+    }
+    // the relationship that names the part is gone
+    let mut j = session(&meta_workbook(), &[num("A1", 6.0)]);
+    let rels_name = ooxml_core::opc::rels_part_name(Some(&j.shadow().workbook_part));
+    let rels = String::from_utf8(j.shadow().pkg.read_part(&rels_name).unwrap()).unwrap();
+    let kept: String = rels
+        .split_inclusive("/>")
+        .filter(|piece| !piece.contains("sheetMetadata"))
+        .collect();
+    assert_ne!(rels, kept);
+    j.shadow_mut().pkg.set_part(&rels_name, kept.into_bytes()).unwrap();
+    if rebasable(&j) {
+        return Err("a workbook without the metadata relationship is taken".into());
+    }
+    Ok(())
+}
+
+#[test]
+fn the_rebase_declines_a_metadata_part_that_drops_a_block_the_census_read() {
+    metadata_guard_cases().unwrap();
+}
+
+/// Mutant: the metadata check is skipped.
+#[test]
+fn mutant_rebase_skips_the_metadata_check_is_killed() {
+    use crate::journal::rebase::SKIP_METADATA_CHECK;
+    SKIP_METADATA_CHECK.with(|c| c.set(true));
+    let r = metadata_guard_cases();
+    SKIP_METADATA_CHECK.with(|c| c.set(false));
+    assert!(r.is_err_and(|e| e.contains("is taken")));
+}
+
+/// Mutant: the census keeps the old shadow's `cm` blocks (a stale cm index).
+#[test]
+fn mutant_rebase_keeps_a_stale_cm_index_is_killed() {
+    let ops = [dynamic("A6", "_xlfn.SEQUENCE(3)")];
+    let r = rebased_diff(&oracle(), &ops, Some(SaveMutant::RebaseKeepsStaleCmSet));
+    assert!(r.is_err_and(|e| e.contains("census dynamic-array cm blocks")));
+    rebased_diff(&oracle(), &ops, None).unwrap();
+}
+
+/// Mutant: the metadata part is not read again, so a sheet scanned afresh
+/// reads its `cm` against the old blocks.
+#[test]
+fn mutant_rebase_skips_the_metadata_rebuild_is_killed() {
+    let ops = [dynamic("A6", "_xlfn.SEQUENCE(3)")];
+    let r = rebased_diff(&oracle(), &ops, Some(SaveMutant::RebaseSkipsMetadataRebuild));
+    assert!(r.is_err_and(|e| e.contains("census")), "the stale blocks are seen");
 }

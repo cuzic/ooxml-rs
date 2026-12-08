@@ -458,3 +458,70 @@ fn rebase_cost() {
         }
     }
 }
+
+/// The cost of a save that re-renders `xl/metadata.xml`: the §7.3 fixture's ops
+/// plus 20 dynamic-array (SEQUENCE) writes, save + reopen against save +
+/// rebase (before the metadata part was covered the second fell back to the
+/// first), and the second session's save.
+///
+/// `cargo test -p ooxml-xlsx --release --lib journal::tests::measure::rebase_cost_dynamic -- --ignored --nocapture`
+#[test]
+#[ignore = "a measurement, not a gate"]
+fn rebase_cost_dynamic() {
+    use crate::journal::SavePolicy;
+    let n = env("OOXML_J0_OPS", 2_000);
+    let runs = env("OOXML_C6_RUNS", 3);
+    let rows: Vec<u32> = std::env::var("OOXML_J1G_ROWS")
+        .unwrap_or_else(|_| "10000,100000".into())
+        .split(',')
+        .filter_map(|v| v.trim().parse().ok())
+        .collect();
+    println!("profile: {}, ops {n} + 20 dynamic, runs {runs}", profile());
+    for rows in rows {
+        let base = large_workbook(rows);
+        let mut ops = ops(rows, n);
+        ops.extend((0..20).map(|i| OpInput {
+            sheet: 0,
+            kind: OpKind::Cell {
+                at: CellIndex { row: 1 + 4 * i, col: 12 },
+                call: CellCall::DynamicFormula("_xlfn.SEQUENCE(3)".into()),
+            },
+        }));
+        let back: Vec<OpInput> = ops.iter().rev().cloned().collect();
+        let mut seq = Vec::new();
+        let mut t: [(Vec<f64>, Vec<f64>, Vec<f64>); 2] = Default::default();
+        for _ in 0..runs {
+            let mut wb = Workbook::from_bytes(base.clone()).unwrap();
+            for op in &ops {
+                let _ = super::super::op::apply_seq(&mut wb, op);
+            }
+            seq.push(micros(|| drop(wb.to_bytes().unwrap())) / 1e3);
+            for (i, policy) in [SavePolicy::Reopen, SavePolicy::Rebase].into_iter().enumerate() {
+                let mut j = Journal::open(base.clone()).unwrap();
+                j.set_save_policy(policy);
+                for op in &ops {
+                    let _ = j.append(Api::Native, op.clone());
+                }
+                let before = super::rebase::outcomes();
+                t[i].0.push(micros(|| drop(j.save().unwrap())) / 1e3);
+                if i == 1 {
+                    let after = super::rebase::outcomes();
+                    println!("  first save rebased {} fell back {}", after.0 - before.0, after.1 - before.1);
+                }
+                t[i].1.push(micros(|| {
+                    for op in &back {
+                        let _ = j.append(Api::Native, op.clone());
+                    }
+                }) / back.len() as f64);
+                t[i].2.push(micros(|| drop(j.save().unwrap())) / 1e3);
+            }
+        }
+        let s = median(seq);
+        println!("rows {rows}: sequential to_bytes {s:.1} ms");
+        for (i, name) in ["save + reopen", "save + rebase"].into_iter().enumerate() {
+            let (a, b, c) = t[i].clone();
+            let (a, c) = (median(a), median(c));
+            println!("  {name}: {a:.1} ms ({:.2}x); second session {:.1} us/op, second save {c:.1} ms ({:.2}x)", a / s, median(b), c / s);
+        }
+    }
+}

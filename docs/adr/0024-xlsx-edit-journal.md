@@ -1116,7 +1116,7 @@ moved revision 7's §4.2 `start`, §4.4, §7, §7.1, §7.2 and the Commit-time p
   reviewer's probe, 300 cases of oracle 12, release): `xl/metadata.xml` from dynamic-array formulas (a content
   op, not a barrier) about 35%; the chart-sheet bundle about 25%; sheet rels for hyperlinks only about 19%;
   images about 8%; comments and vml about 6%; tables about 5%. (g) *Follow-ups.*
-  1. Widen the allowed part set, `metadata.xml` and the sheet rels (hyperlinks) first, then the chart-sheet
+  1. Widen the allowed part set (`metadata.xml` is covered since C6e, below; the sheet rels (hyperlinks) are next), then the chart-sheet
   bundle, images, comments and tables (each needs its derived state in `rebase.rs` and a `state_diff`
   field), if the fallback rate matters in use; today it costs the reopen's 6x on those saves only. 2. Python binding tests (U8 transactions) run in CI's `python` job.
   3. A save-side bug, not C6: oracle 12's default generator at 2,000 cases failed once with `dimension:
@@ -1142,6 +1142,43 @@ moved revision 7's §4.2 `start`, §4.4, §7, §7.1, §7.2 and the Commit-time p
   that failed on PR CI was a separate flake: it built its two Journals from two `base()` calls, and
   `Workbook::new` stamps `docProps/core.xml` with the wall clock to the second (about 2.5% of runs); it now
   uses one Base.
+- **C6e: the rebase covers `xl/metadata.xml` (2026-12-08).** (a) *Derived state that reads the part.* One
+  thing: the census's `dynamic` flag of each formula entry, and the census block `UnknownCellMetadata`, are
+  decided by a `cm` value against the part's `XLDAPR` blocks with `fDynamic="1"` (`dynamic_array_cms`, read in
+  `formula_census`). Nothing else keeps a copy: the registries (strings, styles), the graph (it reads
+  `FCell::dynamic`, which is the census's), the sheet indexes and contexts, the Journal's Base counts and the
+  oracle predicates do not. The census now records the block set it was read against
+  (`Census::dynamic_cms`, compared by `state_diff` as "census dynamic-array cm blocks"). (b) *Rule.*
+  `xl/metadata.xml` joins the allowed set when it, or the workbook rels that name it, was re-rendered **and**
+  every block in `Census::dynamic_cms` is still a dynamic-array block of the part as the output will hold it
+  (a subset: the edits only append blocks; a block that was removed or collapsed, a part that does not
+  parse, or a removed relationship declines, and the save reopens). Then each kept slice's `dynamic`
+  flags are what a scan of the output reads, and a rescanned slice (a sheet an edit removed or added an entry
+  of, such as the new anchor) reads the output's part, so the new block resolves. The part named by the
+  workbook's first `sheetMetadata` relationship only (an orphan metadata part stays unvouched). After the
+  rebase the census is rebuilt from the output as at open, so `dynamic_cms` is a fresh open's. (c) *Tests*
+  (`journal/tests/rebase.rs`). `dynamic_arrays_across_saves_are_rebased`: a SEQUENCE spill, a second spill and
+  a row insert, a session cut back to the commit mark (empty-log save), a last session, on a workbook with no
+  metadata part and one with a block; every save is rebased, the outputs are `Reopen`'s, the white-box
+  comparison with a fresh open stays strict (no new exception: one new compared field),
+  oracle 13's `compare` agrees; `the_rebase_declines_a_metadata_part_that_drops_a_block_the_census_read`.
+  Mutants, each killed by a named test: a stale cm index (the census keeps the old block set;
+  `mutant_rebase_keeps_a_stale_cm_index_is_killed`), no metadata rebuild (a rescanned sheet reads `cm` against
+  the old blocks; `mutant_rebase_skips_the_metadata_rebuild_is_killed`), and the check skipped
+  (`mutant_rebase_skips_the_metadata_check_is_killed`). (d) *Fallbacks* (oracles 12 and 13, 2,000 cases of each
+  generator, release, `PROPTEST_RNG_SEED=7`, same cases before and after; saves that fell back, of which
+  re-rendered `xl/metadata.xml`): oracle 12 929 (351) -> 642 (0); 12 structural 402 (62) -> 348 (0); oracle 13
+  795 (277) -> 557 (0); 13 structural 565 (96) -> 479 (0). Saves with other unvouched parts beside the
+  metadata still fall back (the totals do not drop by the whole metadata count), and saves per run are unchanged.
+  The breakdown of what remains, by part (test-only tally `unvouched_count`): the chart-sheet bundle, the sheet
+  rels (hyperlinks), images, comments and tables. (e) *Cost* (release, the §7.3 fixture, 2,000 ops plus 20
+  SEQUENCE writes, median of 3 per run, 3 runs; `measure::rebase_cost_dynamic`). 10,000 rows, sequential
+  `to_bytes` 67-70 ms: save + reopen 6.0-6.3x; **save + rebase 6.1-6.5x before (it fell back) and
+  3.1-3.2x now**; second session 54 us/op (reopen 98-103), second save 2.0x. 100,000 rows, 674-682 ms: save +
+  reopen 6.1x; **save + rebase 5.95-6.13x before, 3.0x now**; second session 208-227 us/op, second save
+  1.9-2.0x. The rebase of such a save costs about 0.8-0.9x more than one without dynamic arrays (2.3x / 2.05x):
+  the sheet the new anchor disturbs is scanned again for its census.
+
 - **J2d: splice, echo ends, oracle 11 across epochs.** (a) *Splice* is
   `OpKind::Splice { axis, at, delete, values }` (`values[i]`: the new line `i`'s
   `(index on the other axis, value)` pairs, values only: no styles or heights),
