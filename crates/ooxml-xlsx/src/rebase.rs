@@ -45,6 +45,7 @@ use crate::workbook::{REL_METADATA, REL_SHARED_STRINGS, Workbook};
 const REL_STYLES: &str = "http://schemas.openxmlformats.org/officeDocument/2006/relationships/styles";
 const REL_DRAWING: &str = "http://schemas.openxmlformats.org/officeDocument/2006/relationships/drawing";
 const REL_CHART: &str = "http://schemas.openxmlformats.org/officeDocument/2006/relationships/chart";
+const REL_HYPERLINK: &str = "http://schemas.openxmlformats.org/officeDocument/2006/relationships/hyperlink";
 
 /// The census slices a rebase copies instead of scanning.
 pub(crate) struct CensusReuse<'a> {
@@ -169,7 +170,12 @@ impl Workbook {
     /// same bytes, and the rebase unless the core declines or this module
     /// cannot vouch for the result (the caller reopens the output then).
     /// Changes nothing.
-    pub(crate) fn to_bytes_rebasable(&self) -> Result<(Arc<[u8]>, Option<WorkbookRebase>)> {
+    ///
+    /// `base` is the package's original bytes (the Journal's Base): a
+    /// worksheet's relationships part that the save re-renders is vouched for
+    /// when it differs from the Base's only in hyperlink relationships (C6g);
+    /// without it such a part is not.
+    pub(crate) fn to_bytes_rebasable_against(&self, base: Option<&Arc<[u8]>>) -> Result<(Arc<[u8]>, Option<WorkbookRebase>)> {
         self.check_poisoned()?;
         let rerendered = self.rerendered_parts();
         let (bytes, rebase) = self.pkg.to_bytes_rebasable()?;
@@ -184,32 +190,45 @@ impl Workbook {
             use crate::journal::rebase::{Reason, note_reason};
             match &rebase {
                 Err(_) => note_reason(Reason::CoreDeclined),
-                Ok(_) if !self.can_rebase(&rerendered) => {
+                Ok(_) if !self.can_rebase(&rerendered, base) => {
                     note_reason(Reason::CannotVouch);
-                    for n in self.unvouched_parts(&rerendered) {
+                    let unvouched = self.unvouched_parts(&rerendered, base);
+                    // the saves a worksheet's rels part alone kept from the rebase
+                    if let [only] = unvouched.as_slice()
+                        && only.contains("/_rels/sheet")
+                    {
+                        crate::journal::rebase::note_part("sheet rels alone");
+                    }
+                    for n in unvouched {
                         crate::journal::rebase::note_part(&n);
                     }
                 }
                 Ok(_) => {}
             }
         }
-        let plan = rebase.ok().filter(|_| self.can_rebase(&rerendered)).map(|rebase| WorkbookRebase { rebase, rerendered, replaced });
+        let plan = rebase.ok().filter(|_| self.can_rebase(&rerendered, base)).map(|rebase| WorkbookRebase { rebase, rerendered, replaced });
         Ok((bytes, plan))
+    }
+
+    /// [`Self::to_bytes_rebasable_against`] with no Base.
+    #[cfg(test)]
+    pub(crate) fn to_bytes_rebasable(&self) -> Result<(Arc<[u8]>, Option<WorkbookRebase>)> {
+        self.to_bytes_rebasable_against(None)
     }
 
     /// Whether the state rebuilt for `rerendered` plus the state kept is what a
     /// fresh open of the output reads.
-    fn can_rebase(&self, rerendered: &HashSet<String>) -> bool {
+    fn can_rebase(&self, rerendered: &HashSet<String>, base: Option<&Arc<[u8]>>) -> bool {
         // what the census slices were taken from must be the plain case
         if self.poisoned.is_some() || self.census.block.is_some() || self.census.bx_any {
             return false;
         }
-        self.unvouched_parts(rerendered).is_empty()
+        self.unvouched_parts(rerendered, base).is_empty()
     }
 
     /// The re-rendered parts the rebase has no rebuilt state for (empty: all
     /// are known).
-    fn unvouched_parts(&self, rerendered: &HashSet<String>) -> Vec<String> {
+    fn unvouched_parts(&self, rerendered: &HashSet<String>, base: Option<&Arc<[u8]>>) -> Vec<String> {
         let Ok(rels) = self.pkg.relationships(&self.workbook_part) else {
             return rerendered.iter().cloned().collect();
         };
@@ -247,6 +266,10 @@ impl Workbook {
         if crate::journal::rebase::VOUCH_EVERY_DRAWING.with(std::cell::Cell::get) {
             allowed.extend(rerendered.iter().filter(|n| n.starts_with("xl/drawings/") || n.starts_with("xl/charts/")).cloned());
         }
+        // A worksheet's relationships part (C6g): only the hyperlink relationships
+        // changed. Nothing derived reads them (the context reads the table,
+        // pivot and query-table relationships, which are the Base's).
+        allowed.extend(self.hyperlink_only_sheet_rels(rerendered, base));
         let sheet_parts: HashSet<&str> =
             self.sheets.iter().filter(|s| s.kind == SheetKind::Worksheet).filter_map(|s| s.part.as_deref()).collect();
         let mut out: Vec<String> = rerendered
@@ -255,6 +278,52 @@ impl Workbook {
             .cloned()
             .collect();
         out.extend(declined);
+        out
+    }
+
+    /// The relationships parts of worksheets that this save re-renders and
+    /// whose relationships differ from the Base's only among those of type
+    /// `hyperlink` (any hyperlink may be added, or gone; every other
+    /// relationship is the Base's, Id, type, target and mode). A worksheet with no
+    /// relationships part in the Base has the empty set there. Empty when the
+    /// Base is unknown or unreadable, or a relationships part cannot be read.
+    fn hyperlink_only_sheet_rels(&self, rerendered: &HashSet<String>, base: Option<&Arc<[u8]>>) -> Vec<String> {
+        let Some(base) = base else { return Vec::new() };
+        #[cfg(test)]
+        if crate::journal::rebase::NO_HYPERLINK_RELS.with(std::cell::Cell::get) {
+            return Vec::new();
+        }
+        #[cfg(test)]
+        let vouch_any = crate::journal::rebase::VOUCH_ANY_SHEET_RELS.with(std::cell::Cell::get);
+        #[cfg(not(test))]
+        let vouch_any = false;
+        let mut out = Vec::new();
+        let mut base_pkg: Option<Option<ooxml_core::Package>> = None;
+        for part in self.sheets.iter().filter(|s| s.kind == SheetKind::Worksheet).filter_map(|s| s.part.as_deref()) {
+            let rels_name = ooxml_core::opc::rels_part_name(Some(part));
+            let Some(stored) = rerendered.iter().find(|n| n.eq_ignore_ascii_case(&rels_name)) else { continue };
+            if vouch_any {
+                out.push(stored.clone());
+                continue;
+            }
+            let opened = base_pkg.get_or_insert_with(|| ooxml_core::Package::from_bytes_with(Arc::clone(base), self.pkg.parse_options()).ok());
+            let Some(opened) = opened.as_ref() else { return Vec::new() };
+            let (Ok(before), Ok(now)) = (opened.relationships(part), self.pkg.relationships(part)) else { continue };
+            #[cfg(test)]
+            let before = if crate::journal::rebase::BASE_RELS_EMPTY.with(std::cell::Cell::get) {
+                ooxml_core::opc::Relationships::empty(Some(part))
+            } else {
+                before
+            };
+            let others = |r: &ooxml_core::opc::Relationships| {
+                let mut v: Vec<_> = r.iter().filter(|r| r.rel_type != REL_HYPERLINK).cloned().collect();
+                v.sort_by(|a, b| a.id.cmp(&b.id));
+                v
+            };
+            if others(&before) == others(&now) {
+                out.push(stored.clone());
+            }
+        }
         out
     }
 

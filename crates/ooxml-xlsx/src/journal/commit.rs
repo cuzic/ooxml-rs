@@ -649,7 +649,7 @@ impl Journal {
         // anything else can change the registries
         let rebase_policy = self.save_policy == SavePolicy::Rebase;
         let (new_base, plan, bytes): (Arc<[u8]>, _, Option<Vec<u8>>) = if rebase_policy {
-            let (out, plan) = self.shadow.to_bytes_rebasable()?;
+            let (out, plan) = self.shadow.to_bytes_rebasable_against(Some(&self.base))?;
             (out, plan, None)
         } else {
             let bytes = self.shadow.to_bytes()?;
