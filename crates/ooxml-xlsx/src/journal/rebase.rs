@@ -102,3 +102,11 @@ thread_local! {
     /// Test mutant: the Base's worksheet relationships are read as empty (C6g).
     pub(crate) static BASE_RELS_EMPTY: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
 }
+
+#[cfg(test)]
+thread_local! {
+    /// Test switch: a worksheet's relationships part is never vouched for (every
+    /// save that re-renders one reopens, as before C6g). The "before" of the
+    /// measurement.
+    pub(crate) static NO_HYPERLINK_RELS: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}

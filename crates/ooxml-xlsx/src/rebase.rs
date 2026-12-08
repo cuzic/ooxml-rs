@@ -192,7 +192,14 @@ impl Workbook {
                 Err(_) => note_reason(Reason::CoreDeclined),
                 Ok(_) if !self.can_rebase(&rerendered, base) => {
                     note_reason(Reason::CannotVouch);
-                    for n in self.unvouched_parts(&rerendered, base) {
+                    let unvouched = self.unvouched_parts(&rerendered, base);
+                    // the saves a worksheet's rels part alone kept from the rebase
+                    if let [only] = unvouched.as_slice()
+                        && only.contains("/_rels/sheet")
+                    {
+                        crate::journal::rebase::note_part("sheet rels alone");
+                    }
+                    for n in unvouched {
                         crate::journal::rebase::note_part(&n);
                     }
                 }
@@ -282,6 +289,10 @@ impl Workbook {
     /// Base is unknown or unreadable, or a relationships part cannot be read.
     fn hyperlink_only_sheet_rels(&self, rerendered: &HashSet<String>, base: Option<&Arc<[u8]>>) -> Vec<String> {
         let Some(base) = base else { return Vec::new() };
+        #[cfg(test)]
+        if crate::journal::rebase::NO_HYPERLINK_RELS.with(std::cell::Cell::get) {
+            return Vec::new();
+        }
         #[cfg(test)]
         let vouch_any = crate::journal::rebase::VOUCH_ANY_SHEET_RELS.with(std::cell::Cell::get);
         #[cfg(not(test))]

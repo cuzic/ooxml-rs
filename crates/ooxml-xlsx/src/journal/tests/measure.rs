@@ -595,3 +595,70 @@ fn rebase_cost_chartsheet() {
     }
     super::super::rebase::NO_CHARTSHEET_BUNDLE.with(|c| c.set(false));
 }
+
+/// ADR-0024 C6g: save + rebase of a workbook whose session adds external
+/// hyperlinks (a worksheet relationships part is re-rendered), against the
+/// reopen the save fell back to before the rule (`OOXML_NO_HYPERLINK_RELS=1` is
+/// that "before"). The §7.3 fixture, the session's ops plus 20 links.
+///
+/// `cargo test -p ooxml-xlsx --release --lib journal::tests::measure::rebase_cost_hyperlinks -- --ignored --nocapture`
+#[test]
+#[ignore = "a measurement, not a gate"]
+fn rebase_cost_hyperlinks() {
+    use crate::journal::SavePolicy;
+    let n = env("OOXML_J0_OPS", 2_000);
+    let runs = env("OOXML_C6_RUNS", 3);
+    let off = std::env::var_os("OOXML_NO_HYPERLINK_RELS").is_some();
+    super::super::rebase::NO_HYPERLINK_RELS.with(|c| c.set(off));
+    let rows: Vec<u32> = std::env::var("OOXML_J1G_ROWS")
+        .unwrap_or_else(|_| "10000,100000".into())
+        .split(',')
+        .filter_map(|v| v.trim().parse().ok())
+        .collect();
+    println!("profile: {}, ops {n} + 20 external hyperlinks, sheet rels vouched: {}, runs {runs}", profile(), !off);
+    for rows in rows {
+        let base = large_workbook(rows);
+        let mut ops = ops(rows, n);
+        let plain = ops.len();
+        for r in 1..=20 {
+            ops.push(super::barrier::link(&format!("Z{r}"), crate::Link::Url(format!("https://example.com/{r}")), None));
+        }
+        let back: Vec<OpInput> = ops[..plain].iter().rev().cloned().collect();
+        let mut seq = Vec::new();
+        let mut t: [(Vec<f64>, Vec<f64>, Vec<f64>); 2] = Default::default();
+        for _ in 0..runs {
+            let mut wb = Workbook::from_bytes(base.clone()).unwrap();
+            for op in &ops {
+                let _ = super::super::op::apply_seq(&mut wb, op);
+            }
+            seq.push(micros(|| drop(wb.to_bytes().unwrap())) / 1e3);
+            for (i, policy) in [SavePolicy::Reopen, SavePolicy::Rebase].into_iter().enumerate() {
+                let mut j = Journal::open(base.clone()).unwrap();
+                j.set_save_policy(policy);
+                for op in &ops {
+                    let _ = j.append(Api::Native, op.clone());
+                }
+                let before = super::rebase::outcomes();
+                t[i].0.push(micros(|| drop(j.save().unwrap())) / 1e3);
+                if i == 1 {
+                    let after = super::rebase::outcomes();
+                    println!("  first save rebased {} fell back {}", after.0 - before.0, after.1 - before.1);
+                }
+                t[i].1.push(micros(|| {
+                    for op in &back {
+                        let _ = j.append(Api::Native, op.clone());
+                    }
+                }) / back.len() as f64);
+                t[i].2.push(micros(|| drop(j.save().unwrap())) / 1e3);
+            }
+        }
+        let s = median(seq);
+        println!("rows {rows}: sequential to_bytes {s:.1} ms");
+        for (i, name) in ["save + reopen", "save + rebase"].into_iter().enumerate() {
+            let (a, b, c) = t[i].clone();
+            let (a, c) = (median(a), median(c));
+            println!("  {name}: {a:.1} ms ({:.2}x); second session {:.1} us/op, second save {c:.1} ms ({:.2}x)", a / s, median(b), c / s);
+        }
+    }
+    super::super::rebase::NO_HYPERLINK_RELS.with(|c| c.set(false));
+}
