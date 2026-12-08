@@ -259,6 +259,12 @@ const NOTE_CELLS: [&str; 5] = ["A1", "C3", "D10", "B4", "H1"];
 
 /// Ranges the table calls draw: a free area, an existing header text, a
 /// range over numbers, one beside the merge, a totals-row one.
+/// The table a generated table op names: `r < 3` by its generated name,
+/// otherwise by a display name that differs from the name.
+fn table_ref(r: u8) -> String {
+    if r >= 3 { format!("Disp{}", r % 3) } else { format!("Table{}", r % 3 + 1) }
+}
+
 const TABLE_RANGES: [&str; 6] = ["E1:G4", "B1:B3", "A1:C5", "H7:J9", "E1:E4", "G1:G2"];
 
 /// Ranges and `sqref`s the barrier ops draw: merges and hidden values of
@@ -753,14 +759,16 @@ impl Resolver {
                     1 => t.columns([Col::new("Amount").total(Total::Sum)]).totals_row(true),
                     _ => t.header_row(false),
                 };
+                // r >= 3: a display name that differs from the (generated) name
+                let t = if *r >= 3 { t.display_name(table_ref(*r)) } else { t };
                 on(0, BarrierCall::AddTable(t))
             }
-            BGen::Table { kind: 1, r } => on(0, BarrierCall::RemoveTable(format!("Table{}", r % 3 + 1))),
+            BGen::Table { kind: 1, r } => on(0, BarrierCall::RemoveTable(table_ref(*r))),
             BGen::Table { kind: 2, r } => on(
                 0,
-                BarrierCall::SetTableStyle(format!("Table{}", r % 3 + 1), Some(TableStyle::Medium(2)), [true, false, true, false]),
+                BarrierCall::SetTableStyle(table_ref(*r), Some(TableStyle::Medium(2)), [true, false, true, false]),
             ),
-            BGen::Table { r, .. } => on(0, BarrierCall::SetTableFilterButton(format!("Table{}", r % 3 + 1), u32::from(r % 2), false)),
+            BGen::Table { r, .. } => on(0, BarrierCall::SetTableFilterButton(table_ref(*r), u32::from(r % 2), false)),
             BGen::Break { kind: 0, n } => on(0, BarrierCall::AddRowBreak(u32::from(*n))),
             BGen::Break { kind: 1, n } => on(0, BarrierCall::AddColBreak(u32::from(*n))),
             BGen::Break { n, .. } => on(0, BarrierCall::AddRowBreakSpan(u32::from(*n), 1, u32::from(*n % 4))),

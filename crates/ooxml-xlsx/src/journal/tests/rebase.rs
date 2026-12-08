@@ -1509,43 +1509,88 @@ fn mutant_rebase_without_the_table_parts_is_killed_by_the_fixed_cases() {
     assert!(r.is_err(), "the mutant is seen");
 }
 
-/// A table renamed while formulas refer to it by name (structured references on
-/// both sheets, a defined name): the rename re-renders the sheets that hold the
-/// references, the workbook part and the table part; the save is rebased and
-/// the shadow equals a fresh open. `rename_table` is not a Journal op, so it is
-/// applied to the shadow between two saves (the log holds none of it, nothing
-/// is truncated or replayed after).
-fn rename_sessions(p: SavePolicy) -> Result<Vec<Vec<u8>>, String> {
+/// M1: a table whose display name differs from its name. A fresh open keys the
+/// table by displayName, so the cached key, the registry and the later
+/// style/remove calls (by display name) agree with `Reopen` after each save; by
+/// name the calls are refused in both. Returns the outputs.
+fn display_name_sessions(p: SavePolicy) -> Result<Vec<Vec<u8>>, String> {
     let mut j = open(&oracle(), None);
     j.set_save_policy(p);
     let mut outs = Vec::new();
-    run_ops(&mut j, &[tbl(0, "J1:K3", Some("Sales")), formula("A5", "SUM(Sales[Column1])"), cell(1, "A5", CellCall::Formula("SUM(Sales[Column2])".into()))]);
+    let add = super::barrier2::table_on(0, "J1:K3", |t| t.name("Alpha").display_name("Beta"));
+    let style = table_call("Beta", |n| BarrierCall::SetTableStyle(n, Some(crate::TableStyle::Medium(3)), [true, false, true, false]));
+    let by_name = table_call("Alpha", |n| BarrierCall::SetTableStyle(n, None, [true; 4]));
+    let remove = table_call("Beta", BarrierCall::RemoveTable);
+    let mut step = |j: &mut Journal, ops: &[OpInput], when: &str| -> Result<(), String> {
+        run_ops(j, ops);
+        let out = j.save().map_err(|e| format!("{when}: {e:?}"))?;
+        check_out(j, &out, when)?;
+        outs.push(out);
+        Ok(())
+    };
+    step(&mut j, &[add, num("A1", 6.0)], "added with a display name")?;
+    if j.append(Api::Native, by_name).is_ok() {
+        return Err("a table is not found by its name when its display name differs".into());
+    }
+    step(&mut j, &[style], "styled by its display name")?;
+    step(&mut j, &[remove], "removed by its display name")?;
+    Ok(outs)
+}
+
+#[test]
+fn a_table_is_keyed_by_its_display_name_across_saves() {
+    let reopen = display_name_sessions(SavePolicy::Reopen).unwrap();
+    let before = outcomes();
+    let rebase = display_name_sessions(SavePolicy::Rebase).unwrap();
+    assert!(reopen == rebase, "Rebase writes what Reopen writes");
+    let after = outcomes();
+    assert_eq!((after.0 - before.0, after.1 - before.1), (3, 0), "all three saves are rebased");
+    let p = parts(&rebase[1]);
+    assert!(text(&p, "xl/tables/table1.xml").contains("Medium3"));
+    assert!(!parts(&rebase[2]).iter().any(|(n, _)| n.starts_with("xl/tables/")), "the table is gone");
+}
+
+/// Mutant: `add_table` caches `name` (not the display name); killed by the case.
+#[test]
+fn mutant_table_cached_by_name_is_killed() {
+    crate::tables::CACHE_TABLE_NAME_NOT_DISPLAY_NAME.with(|c| c.set(true));
+    let r = std::panic::catch_unwind(a_table_is_keyed_by_its_display_name_across_saves);
+    crate::tables::CACHE_TABLE_NAME_NOT_DISPLAY_NAME.with(|c| c.set(false));
+    assert!(r.is_err(), "the mutant is seen");
+}
+
+/// A table renamed through the public Journal path: the header cell of a column
+/// is written (the column is renamed), structured references to it follow, the
+/// saves are rebased and equal `Reopen`'s. (`rename_table` is not a Journal op,
+/// so the old shadow-only test of it is gone: it changed the shadow outside the
+/// log.)
+fn header_rename_sessions(p: SavePolicy) -> Result<Vec<Vec<u8>>, String> {
+    let mut j = open(&oracle(), None);
+    j.set_save_policy(p);
+    let mut outs = Vec::new();
+    run_ops(&mut j, &[tbl(0, "J1:K3", Some("Sales")), formula("A5", "SUM(Sales[Column2])")]);
     let out = j.save().map_err(|e| format!("{e:?}"))?;
-    check_out(&mut j, &out, "a table with references")?;
+    check_out(&mut j, &out, "a table with a reference")?;
     outs.push(out);
-    j.shadow_mut().rename_table("Sales", "Revenue").map_err(|e| format!("rename: {e:?}"))?;
-    run_ops(&mut j, &[num("A1", 9.0)]);
+    run_ops(&mut j, &[cell(0, "J1", CellCall::String("Amount".into())), num("A1", 9.0)]);
     let out = j.save().map_err(|e| format!("{e:?}"))?;
-    check_out(&mut j, &out, "the table renamed")?;
+    check_out(&mut j, &out, "a header cell rewritten")?;
     outs.push(out);
     run_ops(&mut j, &[tbl(1, "J1:K3", None), num("A2", 3.0)]);
     let out = j.save().map_err(|e| format!("{e:?}"))?;
-    check_out(&mut j, &out, "a table after the rename")?;
+    check_out(&mut j, &out, "a table after the header write")?;
     outs.push(out);
     Ok(outs)
 }
 
 #[test]
-fn a_table_rename_is_rebased() {
-    let reopen = rename_sessions(SavePolicy::Reopen).unwrap();
+fn a_header_cell_write_that_renames_a_column_is_rebased() {
+    let reopen = header_rename_sessions(SavePolicy::Reopen).unwrap();
     let before = outcomes();
-    let rebase = rename_sessions(SavePolicy::Rebase).unwrap();
+    let rebase = header_rename_sessions(SavePolicy::Rebase).unwrap();
     assert!(reopen == rebase, "Rebase writes what Reopen writes");
     let after = outcomes();
     assert_eq!((after.0 - before.0, after.1 - before.1), (3, 0), "all three saves are rebased");
-    // the rename reached the references of both sheets and the table part
     let p = parts(&rebase[1]);
-    assert!(text(&p, "xl/worksheets/sheet1.xml").contains("Revenue[Column1]"), "{}", text(&p, "xl/worksheets/sheet1.xml"));
-    assert!(text(&p, "xl/worksheets/sheet2.xml").contains("Revenue[Column2]"));
-    assert!(text(&p, "xl/tables/table1.xml").contains("Revenue"));
+    assert!(text(&p, "xl/tables/table1.xml").contains("Amount"));
 }

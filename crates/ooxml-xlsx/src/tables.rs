@@ -673,6 +673,20 @@ fn table_id(root: &ooxml_core::Lens<'_, TableElement>) -> Result<u32> {
         .ok_or_else(|| Error::Malformed("table without a valid id".into()))
 }
 
+#[cfg(test)]
+thread_local! {
+    /// Mutant (M1): cache the table's name, not its display name.
+    pub(crate) static CACHE_TABLE_NAME_NOT_DISPLAY_NAME: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+fn cached_table_name(name: &str, display_name: &str) -> String {
+    #[cfg(test)]
+    if CACHE_TABLE_NAME_NOT_DISPLAY_NAME.with(std::cell::Cell::get) {
+        return name.to_owned();
+    }
+    display_name.to_owned()
+}
+
 pub(crate) fn table_names(root: &ooxml_core::Lens<'_, TableElement>) -> Vec<String> {
     ["name", "displayName"]
         .into_iter()
@@ -947,7 +961,8 @@ impl Worksheet<'_> {
                 .expect("worksheet context")
                 .tables
                 .push(TableHeader {
-                    name: name.clone(),
+                    // Keyed as `load_tables` keys a fresh open: by displayName.
+                    name: cached_table_name(&name, display_name),
                     part,
                     rel,
                     rows,
