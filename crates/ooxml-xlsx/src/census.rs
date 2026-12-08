@@ -143,6 +143,11 @@ pub(crate) struct Census {
     /// scanned: their ids are no longer in document order, so a rebase after a
     /// save (ADR-0024 C6c) scans them again instead of copying them.
     pub(crate) disturbed: HashSet<usize>,
+    /// The `cm` values the formula entries were read against: the dynamic-array
+    /// blocks of the metadata part the census was built from (ADR-0024 C6: a
+    /// rebase that re-rendered the part keeps its census slices only while
+    /// these are still dynamic-array blocks).
+    pub(crate) dynamic_cms: HashSet<u32>,
 }
 
 impl Census {

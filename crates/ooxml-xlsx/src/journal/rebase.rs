@@ -68,3 +68,10 @@ pub(crate) fn note_part(name: &str) {
 pub(crate) fn unvouched_count(needle: &str) -> u32 {
     UNVOUCHED.with(|m| m.borrow().iter().filter(|(k, _)| k.contains(needle)).map(|(_, v)| *v).sum())
 }
+
+#[cfg(test)]
+thread_local! {
+    /// Test mutant: the rebase takes a re-rendered `xl/metadata.xml` without
+    /// checking that the `cm` blocks the census was read against are kept.
+    pub(crate) static SKIP_METADATA_CHECK: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}

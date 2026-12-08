@@ -123,6 +123,10 @@ pub(crate) enum SaveMutant {
     RebaseKeepsRegistries,
     /// The shared-string reference count of the new Base counts is off by one.
     RebaseStaleSstCount,
+    /// The census keeps the old shadow's `cm` blocks after a re-rendered metadata part.
+    RebaseKeepsStaleCmSet,
+    /// The metadata part is not read again: sheets scanned afresh read `cm` against the old blocks.
+    RebaseSkipsMetadataRebuild,
     /// The Journal's `SheetId` vector is reversed after the save (oracle 13).
     ReversedSheetIds,
     /// The log is emptied before serialization has succeeded.
@@ -214,6 +218,8 @@ impl Journal {
             keep_dirty: self.is_mutant(SaveMutant::RebaseKeepsDirty),
             keep_old_package: self.is_mutant(SaveMutant::RebaseKeepsOldPackage),
             keep_registries: self.is_mutant(SaveMutant::RebaseKeepsRegistries),
+            keep_stale_cm_set: self.is_mutant(SaveMutant::RebaseKeepsStaleCmSet),
+            skip_metadata_rebuild: self.is_mutant(SaveMutant::RebaseSkipsMetadataRebuild),
         };
         #[cfg(not(test))]
         let hooks = RebaseHooks::default();

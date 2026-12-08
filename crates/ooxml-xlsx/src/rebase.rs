@@ -40,7 +40,7 @@ use ooxml_core::{PartStateKind, Rebase};
 
 use crate::census::{Census, SheetEntry, SheetKind};
 use crate::error::{Error, Result};
-use crate::workbook::{REL_SHARED_STRINGS, Workbook};
+use crate::workbook::{REL_METADATA, REL_SHARED_STRINGS, Workbook};
 
 const REL_STYLES: &str = "http://schemas.openxmlformats.org/officeDocument/2006/relationships/styles";
 
@@ -59,6 +59,9 @@ pub(crate) struct CensusReuse<'a> {
     pub(crate) keep_shared_strings: bool,
     /// Test mutant: this re-rendered sheet is left out of the rebuilt census.
     pub(crate) skip: Option<usize>,
+    /// Test mutant: the `cm` blocks the old census was read against are used
+    /// again, the metadata part is not read.
+    pub(crate) stale_dynamic_cms: Option<HashSet<u32>>,
 }
 
 impl CensusReuse<'_> {
@@ -125,6 +128,13 @@ pub(crate) struct RebaseHooks {
     /// The registries stay as the session left them (active, with their lookups).
     #[cfg(test)]
     pub(crate) keep_registries: bool,
+    /// The census keeps the old shadow's `cm` blocks (a stale cm index).
+    #[cfg(test)]
+    pub(crate) keep_stale_cm_set: bool,
+    /// The metadata part is not read again: sheets scanned afresh read their
+    /// `cm` against the old blocks.
+    #[cfg(test)]
+    pub(crate) skip_metadata_rebuild: bool,
 }
 
 /// What [`Workbook::to_bytes_rebasable`] prepared: the core's rebase and the
@@ -209,13 +219,60 @@ impl Workbook {
                 allowed.push(self.pkg.part_name(&p).map_or(p, str::to_owned));
             }
         }
+        // `xl/metadata.xml`: the census reads each `cm` against the part's
+        // dynamic-array blocks. The part is known, and the census slices kept,
+        // while every block the census was built against is still one in the
+        // output (the edits only append blocks). Checked when the part or the
+        // relationship that names it was re-rendered.
+        let metadata = self.metadata_part(&rels);
+        let rels_part = ooxml_core::opc::rels_part_name(Some(&self.workbook_part));
+        let mut declined: Vec<String> = Vec::new();
+        if metadata.as_ref().is_some_and(|m| rerendered.contains(m)) || rerendered.contains(&rels_part) {
+            match &metadata {
+                Some(m) if self.metadata_blocks_kept(Some(m)) => allowed.push(m.clone()),
+                Some(m) => declined.push(m.clone()),
+                None if self.metadata_blocks_kept(None) => {}
+                None => declined.push(rels_part),
+            }
+        }
         let sheet_parts: HashSet<&str> =
             self.sheets.iter().filter(|s| s.kind == SheetKind::Worksheet).filter_map(|s| s.part.as_deref()).collect();
-        rerendered
+        let mut out: Vec<String> = rerendered
             .iter()
             .filter(|n| !(sheet_parts.contains(n.as_str()) || allowed.iter().any(|a| a.eq_ignore_ascii_case(n))))
             .cloned()
-            .collect()
+            .collect();
+        out.extend(declined);
+        out
+    }
+
+    /// The part the workbook's `sheetMetadata` relationship names, as a fresh
+    /// open resolves it (the first such relationship, when the part exists).
+    fn metadata_part(&self, rels: &ooxml_core::opc::Relationships) -> Option<String> {
+        rels.by_type(REL_METADATA)
+            .next()
+            .and_then(|r| rels.resolve(r))
+            .filter(|p| self.pkg.contains(p))
+            .map(|p| self.pkg.part_name(&p).map_or(p, str::to_owned))
+    }
+
+    /// Whether every `cm` block the census was read against is still a
+    /// dynamic-array block of the part `m` as the output will hold it (and the
+    /// part reads at all). Then each census entry's `dynamic` flag is what a
+    /// scan of the output reads; a block that was removed or changed would
+    /// make a kept slice stale.
+    fn metadata_blocks_kept(&self, m: Option<&str>) -> bool {
+        #[cfg(test)]
+        if crate::journal::rebase::SKIP_METADATA_CHECK.with(std::cell::Cell::get) {
+            return true;
+        }
+        let Some(m) = m else {
+            return self.census.dynamic_cms.is_empty();
+        };
+        let Ok(bytes) = self.pkg.read_part(m) else {
+            return false;
+        };
+        crate::census::dynamic_array_cms(&bytes).is_ok_and(|now| self.census.dynamic_cms.is_subset(&now))
     }
 
     /// Makes the output of [`Self::to_bytes_rebasable`] the workbook's original
@@ -292,6 +349,12 @@ impl Workbook {
         #[cfg(not(test))]
         let keep_graph_always = false;
         let keep_graph = keep_graph_always || (self.census.disturbed.is_empty() && !sheet_replaced);
+        #[cfg(test)]
+        let old_cms = self.census.dynamic_cms.clone();
+        #[cfg(test)]
+        let stale_dynamic_cms = hooks.skip_metadata_rebuild.then(|| old_cms.clone());
+        #[cfg(not(test))]
+        let stale_dynamic_cms = None;
         let reuse = CensusReuse {
             old: &self.census,
             old_sheets: &self.sheets,
@@ -300,6 +363,7 @@ impl Workbook {
             ignore_disturbed,
             keep_shared_strings,
             skip,
+            stale_dynamic_cms,
         };
         let l = crate::workbook::Loaded::load(&mut self.pkg, self.sheets.is_empty(), Some(&reuse))?;
         self.workbook_part = l.workbook_part;
@@ -309,6 +373,10 @@ impl Workbook {
             self.shared_strings = l.shared_strings;
         }
         self.census = l.census;
+        #[cfg(test)]
+        if hooks.keep_stale_cm_set {
+            self.census.dynamic_cms = old_cms;
+        }
         self.env = l.env;
         self.calc = l.calc;
         self.calc_chain = l.calc_chain;

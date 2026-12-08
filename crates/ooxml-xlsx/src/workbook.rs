@@ -1087,16 +1087,20 @@ fn read_workbook(pkg: &mut Package, workbook_part: &str, rels: &Relationships, a
 /// could not be placed in the dependency graph).
 fn formula_census(pkg: &Package, wb_rels: &Relationships, sheets: &[SheetEntry], reuse: Option<&CensusReuse<'_>>) -> Result<Census> {
     let mut census = Census::default();
-    let dynamic = match wb_rels.by_type(REL_METADATA).next().and_then(|r| wb_rels.resolve(r)).filter(|p| pkg.contains(p)) {
-        Some(p) => match census::dynamic_array_cms(&pkg.read_part(&p)?) {
-            Ok(set) => set,
-            Err(reason) => {
-                census.block = Some(EditBlock::ScanFailed { part: p, reason });
-                HashSet::new()
-            }
+    let dynamic = match reuse.and_then(|r| r.stale_dynamic_cms.as_ref()) {
+        Some(stale) => stale.clone(),
+        None => match wb_rels.by_type(REL_METADATA).next().and_then(|r| wb_rels.resolve(r)).filter(|p| pkg.contains(p)) {
+            Some(p) => match census::dynamic_array_cms(&pkg.read_part(&p)?) {
+                Ok(set) => set,
+                Err(reason) => {
+                    census.block = Some(EditBlock::ScanFailed { part: p, reason });
+                    HashSet::new()
+                }
+            },
+            None => HashSet::new(),
         },
-        None => HashSet::new(),
     };
+    census.dynamic_cms.clone_from(&dynamic);
     let mut listed = HashSet::new();
     for (i, s) in sheets.iter().enumerate() {
         let Some(part) = &s.part else { continue };
