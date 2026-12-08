@@ -1081,15 +1081,16 @@ pub(crate) fn p_dimension(base: &Doc, out: &Doc, rec: &SideRecord) -> Res {
                 // A changed cell that P cannot tell from the Base's (a string
                 // written back as inline text, `t="s"` against `t="inlineStr"`)
                 // is in the changed set (§4.4: its state differs from the
-                // snapshot), so the save may grow `dimension` by it (§7.2 step 4).
-                // It is allowed only when its bytes differ from the Base's
-                // cell; any other changed cell still has to leave the Base's
-                // `dimension` alone (issue #536).
+                // snapshot), so the save grows `dimension` by it (§7.2 step 4:
+                // "grown to cover every cell of the changed set"; PR #538 m1).
+                // That holds only for a surviving cell whose bytes differ from
+                // the Base's; any other changed cell still has to leave the
+                // Base's `dimension` alone (issue #536).
                 let mut carries = rec.dimension_carries.clone();
-                carries.may.extend(
+                carries.must.extend(
                     rec.changed
                         .iter()
-                        .filter(|&&c| c.0 == i && out.raw(c) != base.raw(c))
+                        .filter(|&&c| c.0 == i && out.raw(c).is_some() && out.raw(c) != base.raw(c))
                         .copied(),
                 );
                 carries.check(i, bs, sh, out)?;
