@@ -1734,3 +1734,88 @@ fn a_refused_chart_sheet_leaves_the_bytes_unchanged() {
     assert!(wb.add_chart_sheet("Fresh", &chart, 99).is_err());
     assert!(wb.to_bytes().unwrap() == base);
 }
+
+// ---- M1: a strip of `t="s"` caches under the default policy ----
+
+/// Three sheets; `B1` of Sheet1 and Sheet2 are 3D-reference formulas whose cached
+/// value is a shared string (`t="s"`), `A1` of Sheet1 is that string.
+fn strip_base() -> Vec<u8> {
+    let mut wb = crate::Workbook::new().unwrap();
+    wb.set_calc_policy(crate::CalcPolicy::Deferred);
+    wb.add_sheet("Sheet2", 1).unwrap();
+    wb.add_sheet("Sheet3", 2).unwrap();
+    wb.worksheet_by_index(0).unwrap().cell_mut(0, 0).unwrap().set_string("x").unwrap();
+    for i in 0..2 {
+        wb.worksheet_by_index(i).unwrap().cell_mut(1, 0).unwrap()
+            .set_formula("INDEX(Sheet2:Sheet3!A1,1)").unwrap();
+    }
+    let bytes = wb.to_bytes().unwrap();
+    let pkg = ooxml_core::Package::from_bytes(bytes.clone()).unwrap();
+    let mut out = bytes;
+    for i in 1..=2 {
+        let part = format!("xl/worksheets/sheet{i}.xml");
+        let xml = String::from_utf8(pkg.read_part(&part).unwrap()).unwrap();
+        let at = xml.find("<c r=\"A2\"").or_else(|| xml.find("<c r=\"B1\"")).expect("the formula cell");
+        let end = xml[at..].find("</c>").unwrap() + at + 4;
+        let cell = &xml[at..end];
+        let r = if cell.contains("r=\"A2\"") { "A2" } else { "B1" };
+        let new = format!("<c r=\"{r}\" t=\"s\"><f>INDEX(Sheet2:Sheet3!A1,1)</f><v>0</v></c>");
+        out = super::fixed::rezip_replace(&out, &part, cell, &new);
+    }
+    out
+}
+
+/// The post-add write on a workbook that kept (or dropped) its registries, and
+/// on one that reopened the add's output.
+fn strip_session(policy: crate::CalcPolicy, pos: usize) -> (Vec<u8>, Vec<u8>, bool) {
+    // Sheet1 is index 0 before the add and index 1 after a front add
+    let write = |wb: &mut crate::Workbook, sheet: usize, cell: &str| {
+        crate::journal::op::apply_seq(wb, &super::cell(sheet, cell, CellCall::String("new".into()))).unwrap();
+    };
+    let after = usize::from(pos == 0);
+    let mut wb = crate::Workbook::from_bytes(strip_base()).unwrap();
+    wb.set_calc_policy(policy);
+    write(&mut wb, 0, "C1"); // activates the registries
+    assert!(wb.registries.strings.is_some());
+    let chart = crate::Chart::new(crate::ChartType::Column).series(crate::Series::values("Sheet1!$A$1:$A$3"));
+    wb.add_chart_sheet("Plot", &chart, pos).unwrap();
+    // the registries, when kept, equal a fresh scan of the post-add workbook
+    let kept = wb.registries.strings.is_some();
+    if let Some(strings) = wb.registries.strings.take() {
+        let fresh = crate::registry::strings::SharedStrings::activate(&mut wb).unwrap();
+        assert_eq!(Some(strings.lookup_dump()), fresh.map(|s| s.lookup_dump()), "pos {pos}: scan equality");
+        wb.registries.strings = Some(strings);
+    }
+    let reopened_bytes = wb.to_bytes().unwrap();
+    write(&mut wb, after, "D1");
+    let mut fresh = crate::Workbook::from_bytes(reopened_bytes).unwrap();
+    fresh.set_calc_policy(policy);
+    write(&mut fresh, after, "D1");
+    (wb.to_bytes().unwrap(), fresh.to_bytes().unwrap(), kept)
+}
+
+#[test]
+fn a_chart_sheet_that_strips_string_caches_leaves_the_counts_of_a_fresh_open() {
+    for pos in 0..=3 {
+        let (seq, fresh, kept) = strip_session(crate::CalcPolicy::StripDependentCaches, pos);
+        assert!(!kept, "pos {pos}: the string registry is dropped when the add stripped t=\"s\" cells");
+        assert!(seq == fresh, "pos {pos}: the next write equals a fresh open's");
+        // no strip, nothing to drop: the registries are kept and equal a scan
+        let (seq, fresh, kept) = strip_session(crate::CalcPolicy::Deferred, pos);
+        assert!(kept, "pos {pos}: kept when nothing was stripped");
+        assert!(seq == fresh, "pos {pos}: deferred, the next write equals a fresh open's");
+    }
+}
+
+/// Mutant: the string registry is restored although the add stripped `t="s"` cells.
+#[test]
+fn mutant_chart_sheet_restores_a_stale_string_registry_is_killed() {
+    crate::sheet_ops::CHART_SHEET_KEEPS_STRIPPED_STRINGS.with(|c| c.set(true));
+    let r = std::panic::catch_unwind(|| {
+        for pos in 0..=3 {
+            strip_session(crate::CalcPolicy::StripDependentCaches, pos);
+        }
+    });
+    crate::sheet_ops::CHART_SHEET_KEEPS_STRIPPED_STRINGS.with(|c| c.set(false));
+    assert!(r.is_err(), "the mutant is seen");
+}
