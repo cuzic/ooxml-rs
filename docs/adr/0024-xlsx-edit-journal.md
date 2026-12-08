@@ -3767,8 +3767,8 @@ Numbers follow the bibliography compiled for this ADR (Evidence, above).
   save pays; what the save pays is that `rebuild()` also resets `registries`, so R4 activated the string and the style
   registry by scanning every worksheet. (b) *Update.* A chart sheet adds no worksheet, string or style, and the
   registries are not position-keyed (the string registry: the part, the item lookup, `t="s"` counts; the style
-  registry: the tables and the largest references), so `add_chart_sheet` keeps them across `rebuild()`; everything else
-  `rebuild()` refreshes is read from the workbook part or keyed by sheet position and is rebuilt as before. The string
+  registry: the tables and the largest references), so `add_chart_sheet` keeps them across `rebuild()`, **provided the add stripped no `t="s"` cell** (review round 1, M1: under the default policy the add strips the cached values of 3D-reference formulas, and the string registry's `refs` counts those cells; then the string registry is dropped and the next write scans, as before; the strip clears `t` and `<v>`, never `s`, so the style registry is always kept; the file's `sst/@count` is not lowered at the add, as for a worksheet add on main, a follow-up); everything else
+  `rebuild()` refreshes is read from the workbook part or keyed by sheet position and is rebuilt as before. When kept, the string
   lookup equals a fresh activation (checked directly); the style registry's `max_ref` memo (a guard against references
   that dangle in the original, which writes do not raise) is lower than a scan's after a style write and is not
   compared: writes after the adds give the bytes of a workbook that rescanned. A refused add changes nothing
@@ -3776,7 +3776,7 @@ Numbers follow the bibliography compiled for this ADR (Evidence, above).
   `chart_sheets_keep_the_registries_across_saves` (Journal saves under Rebase and Reopen, equal bytes, white-box
   comparison and `compare` after every save; a Base with tables, an image and names with a `localSheetId`),
   `add_chart_sheet_keeps_the_registries_equal_to_a_scan`; mutant `mutant_add_chart_sheet_drops_the_registries_is_killed`
-  (the restore removed by hand also fails the test above). Oracles 12 and 13 (both families, and the chart-sheet
+  (the restore removed by hand also fails the test above); `a_chart_sheet_that_strips_string_caches_leaves_the_counts_of_a_fresh_open` (M1, default policy, `t="s"` caches of 3D formulas, positions 0-3, next write equals a reopen's) and `mutant_chart_sheet_restores_a_stale_string_registry_is_killed`. Oracles 12 and 13 (both families, and the chart-sheet
   generators), 2,000 cases, `PROPTEST_RNG_SEED=7`, Rebase: pass. (d) *Cost* (`measure::rebase_cost_chartsheet`, median of
   3; before = `OOXML_CS_DROP_REGISTRIES=1`): 10,000 rows save + rebase 3.87x -> **2.39x**, save + reopen 7.76x -> 6.23x;
   100,000 rows 3.56x -> **2.14x** and 7.80x -> 6.41x (a save without the add: about 2.0x and 6.1x). What remains is
