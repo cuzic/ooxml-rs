@@ -1125,7 +1125,7 @@ moved revision 7's §4.2 `start`, §4.4, §7, §7.1, §7.2 and the Commit-time p
   as well; the seed is not committed (it would turn every default run red) and is for its own issue.
   4. A second save-side bug, also under `Reopen`: oracle 1 over the structural generator failed once with
   `fullCalcOnLoad: true in the output, expected false` for `Case { fx: Position, ops: [Content(Grid(0, 3),
-  Revert), Groups([(Earlier(0), Iso("2024-01-02T03:04:05.000Z"))])] }` (seed not committed, same reason).
+  Revert), Groups([(Earlier(0), Iso("2024-01-02T03:04:05.000Z"))])] }` (seed not committed, same reason). *Resolved (#537): not a product bug. The case writes a `t="d"` cell (`IsoDate`); P keeps such a cell's raw `t` and `v` (§4.4), so R3 seeds it, and the sequential path strips the `Everything` formulas and sets the flag too. The predicate's `Doc` dropped the raw value, read the cell as empty and expected no flag; `BaseCell` now carries it and the content comparison includes it. Fixed case in `oracle1.rs`.*
   5. The #516 and #531 drafts are superseded. 6. (M2, upgraded from m2; fixed in C6d) After a fast truncate back to the commit mark, the shadow was not
   a fresh open of the Base (a cell restore rewrote the `sst` `@count` from `refs`, the string cache kept the
   cut ops' items, the registry stayed active), and a save with an empty log kept it as it was. This was

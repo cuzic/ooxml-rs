@@ -98,6 +98,10 @@ pub(crate) struct BaseCell {
     pub(crate) style: String,
     /// The formula's kind and attributes (`ca`, array range, data table), debug form.
     pub(crate) formula_shape: String,
+    /// A storage type P does not model (`t="d"`, an unknown `t`) or an
+    /// unparsable number: the raw `t` and `v`, which P compares (`value` is
+    /// `Empty` then). Content as P compares it includes this (ADR-0024 §4.4, R3).
+    pub(crate) raw: Option<(Option<String>, String)>,
 }
 
 pub(crate) fn project(bytes: &[u8]) -> Model {
@@ -875,6 +879,7 @@ fn cells_and_rows(
                     .as_ref()
                     .map_or_default(|(_, k, a)| format!("{k:?} {a:?}")),
                 value,
+                raw: raw_value.clone(),
                 formula: formula.map(|(t, _, _)| t),
             });
         }
