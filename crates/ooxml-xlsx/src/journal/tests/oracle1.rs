@@ -2180,3 +2180,24 @@ mod dimension_after_sheet_ops {
         });
     }
 }
+
+/// Issue #537: a revert on a cell with no Base content, then a `groups` write of
+/// the same cell, set `fullCalcOnLoad` where the oracle expects it unset.
+#[cfg(test)]
+mod full_calc_after_revert_and_group_write {
+    use super::*;
+
+    #[test]
+    fn revert_then_group_write_of_an_empty_cell() {
+        let case = Case {
+            fx: Fx::Position,
+            ops: vec![
+                GenOp::Content(Where::Grid(0, 3), Value::Revert),
+                GenOp::Groups(vec![(Where::Earlier(0), WVal::Iso("2024-01-02T03:04:05.000Z"))]),
+            ],
+            fault: None,
+        };
+        let mut p = drive(&case, &mut Tally::default(), &mut FaultQueue::new());
+        p.finish();
+    }
+}
