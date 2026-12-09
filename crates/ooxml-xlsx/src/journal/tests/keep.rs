@@ -697,7 +697,7 @@ fn overlap_cases() -> Vec<(&'static str, Vec<u8>, Run)> {
     // dependent, so no cell is both (probed: the registry stays kept; a neighbouring shape)
     let shared = concat!(
         r#"<dimension ref="A1:B5"/><sheetData>"#,
-        r#"<row r="1"><c r="A1"><v>1</v></c><c r="B1" t="s"><f t="shared" ref="B1:B5" si="0">A1</f><v>0</v></c></row>"#,
+        r#"<row r="1"><c r="A1"><v>1</v></c><c r="B1" t="s"><f t="shared" ref="B1:B5" si="0">$A$1</f><v>0</v></c></row>"#,
         r#"<row r="2"><c r="A2"><v>2</v></c></row>"#,
         r#"<row r="5"><c r="A5"><v>5</v></c><c r="B5" t="s"><f t="shared" si="0"/><v>1</v></c></row>"#,
         r#"</sheetData>"#,
