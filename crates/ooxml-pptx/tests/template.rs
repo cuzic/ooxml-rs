@@ -1832,3 +1832,28 @@ fn powerpoint_probe_renders_proofing_split_tags() {
         }));
     }
 }
+
+#[test]
+fn powerpoint_probe_uses_generic_creator_metadata() {
+    let package = Package::from_bytes(manual_case::PROBE.to_vec()).unwrap();
+    let xml = package.read_part("docProps/core.xml").unwrap();
+    let document = ooxml_core::XmlDocument::parse(&xml).unwrap();
+    for property in [
+        QName::new("http://purl.org/dc/elements/1.1/", "creator"),
+        QName::new(
+            "http://schemas.openxmlformats.org/package/2006/metadata/core-properties",
+            "lastModifiedBy",
+        ),
+    ] {
+        let values = document
+            .root()
+            .elements()
+            .filter(|node| node.is(property))
+            .map(ooxml_core::RawNode::text);
+        assert!(
+            values.eq(["ooxml-rs"]),
+            "expected one generic core property value for {}",
+            property.local
+        );
+    }
+}

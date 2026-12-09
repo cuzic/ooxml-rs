@@ -11,3 +11,6 @@ Add a `タイトル: 20字以内の見出し` directive to slide 2's notes for i
 title tag. Slide 1 already has a matching `title` tag and directive.
 The existing PowerPoint runs, proofing attributes and notes slide-number fields
 are unchanged.
+
+The creator and last-modified-by properties in `docProps/core.xml` were set
+to `ooxml-rs`.
