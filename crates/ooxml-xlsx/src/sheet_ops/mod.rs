@@ -155,9 +155,51 @@ impl Workbook {
     }
 }
 
+/// Which registries an op's `rebuild` carries over (ADR-0024 C6f follow-up). The
+/// default drops both, as `Workbook::rebuild` does: the next write or R4 scans
+/// every worksheet to activate them again. An op sets what it can *show* equal
+/// to a fresh activation of the new package, and [`Change::keep_effective`]
+/// takes the string registry back when the op stripped `t="s"` cells.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) struct Keep {
+    pub(crate) strings: bool,
+    pub(crate) styles: bool,
+}
+
+impl Keep {
+    pub(crate) const NONE: Keep = Keep { strings: false, styles: false };
+    pub(crate) const ALL: Keep = Keep { strings: true, styles: true };
+
+    /// The style registry's activation reads, from every XML part of the package,
+    /// the text after `numFmtId`, `dxfId` and `DxfId` (`registry::styles::scan_ids`);
+    /// an edit that adds or removes such text (a sheet name, a defined name, a table
+    /// name that contains one) changes what a scan finds, so the style registry is
+    /// dropped when any of `texts` has one.
+    pub(crate) fn unless_style_scan_text(mut self, texts: &[&str]) -> Self {
+        #[cfg(test)]
+        if STYLE_SCAN_TEXT_IGNORED.with(std::cell::Cell::get) {
+            return self;
+        }
+        if texts.iter().any(|t| has_style_scan_text(t)) {
+            self.styles = false;
+        }
+        self
+    }
+}
+
+/// Whether `text` has a name `scan_ids` looks for (a superset of what it matches).
+pub(crate) fn has_style_scan_text(text: &str) -> bool {
+    ["numFmtId", "dxfId", "DxfId"].iter().any(|needle| text.contains(needle))
+}
+
 /// The staged clones of one operation, one per part.
 #[derive(Default)]
 struct Change {
+    /// The registries to carry over the op's rebuild (default: none).
+    keep: Keep,
+    /// The op deletes cells or sheets (the test mutant `DELETING_OPS_KEEP`).
+    #[cfg(test)]
+    deleting: bool,
     docs: BTreeMap<String, XmlDocument>,
     /// Parts rewritten at the byte level (charts: only the `c:f` text
     /// changes, every other byte is kept).
@@ -168,6 +210,25 @@ struct Change {
 }
 
 impl Change {
+    /// What the rebuild may carry over: the string registry counts `t="s"`
+    /// cells (`refs`), so it goes when the op stripped any (the strip clears
+    /// `t` and `<v>`, never `s`: the style registry is unaffected).
+    fn keep_effective(&self) -> Keep {
+        #[cfg(test)]
+        if STRUCTURAL_DROPS_REGISTRIES.with(std::cell::Cell::get) {
+            return Keep::NONE;
+        }
+        #[cfg(test)]
+        if DELETING_OPS_KEEP.with(std::cell::Cell::get) && self.keep == Keep::ALL && self.deleting {
+            return Keep::ALL;
+        }
+        #[cfg(test)]
+        let stripped = self.removed_shared_refs != 0 && !STRUCTURAL_KEEPS_STRIPPED_STRINGS.with(std::cell::Cell::get);
+        #[cfg(not(test))]
+        let stripped = self.removed_shared_refs != 0;
+        Keep { strings: self.keep.strings && !stripped, styles: self.keep.styles }
+    }
+
     fn stage(mut self, pkg: &Package, plan: &mut RegistryPlan) -> Result<Self> {
         for (part, doc) in std::mem::take(&mut self.docs) {
             plan.stage_part(pkg, &part, doc)?;
@@ -295,7 +356,12 @@ impl Workbook {
         let doc = self.pkg.xml_part(&part)?;
         check_defined_name_edit(doc)?;
         let mut staged = None;
+        // the workbook part as it is, and every text the edits bring: the style scan reads text
+        let mut texts: Vec<&str> = Vec::new();
+        let before_text = doc.serialize();
         for (name, formula, sheet, comment) in edits {
+            texts.extend([name, formula]);
+            texts.extend(comment);
             if sheet.is_some_and(|index| index as usize >= self.sheets.len()) {
                 return Err(Error::invalid_argument(None, "defined name sheet is outside the workbook".into()));
             }
@@ -343,9 +409,12 @@ impl Workbook {
             }
         }
         let Some(staged) = staged else { return Ok(()) };
+        texts.push(&before_text);
+        // names only: no cell, string or style changes, no strip
+        let keep = Keep::ALL.unless_style_scan_text(&texts);
         let mut plan = RegistryPlan::new(&self.pkg);
         plan.stage_part(&self.pkg, &part, staged)?;
-        self.finish(plan, Change::default()).map(drop)
+        self.finish(plan, Change { keep, ..Change::default() }).map(drop)
     }
 
 }
@@ -401,6 +470,7 @@ impl crate::Worksheet<'_> {
         let part = self.wb.workbook_part.clone();
         let doc = self.wb.pkg.xml_part(&part)?;
         check_defined_name_edit(doc)?;
+        let doc_text = doc.serialize();
         let matches: Vec<_> = raw_defined_names(doc).into_iter().filter(|(_, raw)| {
             raw.name == name && raw.local_id() == Some(sheet)
         }).collect();
@@ -428,9 +498,12 @@ impl crate::Worksheet<'_> {
                 root.remove_at(index);
             }
         }
+        let keep = Keep::ALL.unless_style_scan_text(
+            &std::iter::once(doc_text.as_str()).chain(formulas.iter().map(String::as_str)).collect::<Vec<_>>(),
+        );
         let mut plan = RegistryPlan::new(&self.wb.pkg);
         plan.stage_part(&self.wb.pkg, &part, staged)?;
-        self.wb.finish(plan, Change::default()).map(drop)
+        self.wb.finish(plan, Change { keep, ..Change::default() }).map(drop)
     }
 }
 
@@ -626,12 +699,34 @@ impl Workbook {
         Ok(())
     }
 
+    /// [`Workbook::rebuild`] (with `allow_empty` as `rebuild_with_empty` takes it) that
+    /// puts back the registries `keep` names: a rebuild resets them, and an op that
+    /// shows they equal a fresh activation of the new package saves the next write
+    /// or save a scan of every worksheet. A failed rebuild poisons the workbook as
+    /// before (the registries are not restored).
+    pub(crate) fn rebuild_keeping(&mut self, allow_empty: bool, keep: Keep) -> Result<()> {
+        if keep == Keep::NONE {
+            return self.rebuild_with_empty(allow_empty);
+        }
+        let mut old = std::mem::take(&mut self.registries);
+        self.rebuild_with_empty(allow_empty)?;
+        if keep.strings {
+            self.registries.strings = old.strings.take();
+        }
+        if keep.styles {
+            self.registries.styles = old.styles.take();
+        }
+        Ok(())
+    }
+
     /// Stages the change's clones and runs `steps`, applies, rebuilds.
     fn commit(&mut self, mut change: Change, steps: impl FnOnce(&mut RegistryPlan, &Package) -> Result<()>) -> Result<Vec<RewrittenLocation>> {
         let mut plan = RegistryPlan::new(&self.pkg);
         // staged content first: the removals' reference scans read it
         self.stage_shared_string_count(&mut change)?;
-        let Change { docs, bytes, rewritten, allow_empty, .. } = change;
+        #[cfg(test)]
+        let deleting = change.deleting;
+        let Change { docs, bytes, rewritten, allow_empty, keep, removed_shared_refs, .. } = change;
         for (part, doc) in docs {
             plan.stage_part(&self.pkg, &part, doc)?;
         }
@@ -639,7 +734,7 @@ impl Workbook {
             plan.stage_part(&self.pkg, &part, b)?;
         }
         steps(&mut plan, &self.pkg)?;
-        self.finish(plan, Change { rewritten, allow_empty, ..Change::default() })
+        self.finish(plan, Change { rewritten, allow_empty, removed_shared_refs, keep, #[cfg(test)] deleting, ..Change::default() })
     }
 
     /// Stages the change's clones into `plan`, then applies and rebuilds
@@ -648,13 +743,14 @@ impl Workbook {
     /// succeeded, so a failure or a panic in between leaves it refusing
     /// every edit and save.
     fn finish(&mut self, mut plan: RegistryPlan, change: Change) -> Result<Vec<RewrittenLocation>> {
+        let keep = change.keep_effective();
         let change = change.stage(&self.pkg, &mut plan)?;
         self.poisoned = Some("a structural edit was interrupted".into());
         let r = (|| -> Result<()> {
             self.fault_point(crate::workbook::ApplyStep::StructuralApply)?;
             self.pkg.apply(plan)?;
             self.fault_point(crate::workbook::ApplyStep::StructuralRebuild)?;
-            if change.allow_empty { self.rebuild_with_empty(true) } else { self.rebuild() }
+            self.rebuild_keeping(change.allow_empty || self.sheets.is_empty(), keep)
         })();
         match r {
             Ok(()) => {
@@ -844,6 +940,7 @@ impl Workbook {
         }
         let wb_part = self.workbook_part.clone();
         let mut change = Change::default();
+        let chart_debug = chart.map(|chart| format!("{chart:?}"));
         let chart = chart.map(|chart| ChartSheet::prepare(self, chart, inputs)).transpose()?;
         let seeds = self.three_d_and_sheet_callers();
         let inv = self.invalidate(&mut change, &seeds, Vec::new(), &[])?;
@@ -907,38 +1004,20 @@ impl Workbook {
         let mut after = before.clone();
         after.insert(position, Listed { name: name.to_owned(), kind, very_hidden: false });
         self.stage_app_xml(&mut change, &before, &after, None, None)?;
+        // A new empty worksheet or a chart sheet adds no cell, string or style, and the
+        // registries are not position-keyed: they are what a fresh activation of the
+        // new package gives (ADR-0024 C6f follow-ups). Two exceptions, both handled
+        // by `keep_effective`/`unless_style_scan_text`: the invalidation may strip
+        // `t="s"` caches of 3D-reference formulas (the string registry counts those
+        // cells), and a name that has a `numFmtId`/`dxfId` text changes the style scan.
+        let chart_text = chart_debug.as_deref().unwrap_or_default();
+        change.keep = Keep::ALL.unless_style_scan_text(&[name, chart_text]);
         if kind == SheetKind::Chartsheet {
-            // `invalidate` may have stripped `t="s"` caches of 3D-reference formulas
-            // (default policy): the string registry's `refs` counts those cells.
-            let stripped_strings = change.removed_shared_refs != 0;
+            let keep = change.keep_effective();
             change.stage(&self.pkg, &mut plan)?;
             self.apply_registry_edit(plan, |wb| {
                 wb.fault_point(crate::workbook::ApplyStep::StructuralRebuild)?;
-                // A chart sheet adds no worksheet, string or style: the registries
-                // (scans of every worksheet) are what a fresh activation of the new
-                // package would give, so they are kept and the next R4 or write does
-                // not scan every sheet again (ADR-0024 C6f follow-up). The exception
-                // is a strip of `t="s"` cells (3D-reference caches under the default
-                // policy): the string registry counts them, so it is dropped then and
-                // the next write scans. The strip clears `t` and `<v>` only, never
-                // `s`, so the style registry is unaffected. Everything else `rebuild`
-                // refreshes is position-keyed or read from the workbook part.
-                #[cfg(test)]
-                let keep = !CHART_SHEET_DROPS_REGISTRIES.with(std::cell::Cell::get);
-                #[cfg(not(test))]
-                let keep = true;
-                let mut registries = std::mem::take(&mut wb.registries);
-                wb.rebuild()?;
-                if keep {
-                    let strings = registries.strings.take();
-                    wb.registries = registries;
-                    #[cfg(test)]
-                    let stripped_strings = stripped_strings && !CHART_SHEET_KEEPS_STRIPPED_STRINGS.with(std::cell::Cell::get);
-                    if !stripped_strings {
-                        wb.registries.strings = strings;
-                    }
-                }
-                Ok(())
+                wb.rebuild_keeping(wb.sheets.is_empty(), keep)
             })?;
         } else {
             self.finish(plan, change)?;
@@ -1066,6 +1145,9 @@ impl Workbook {
         let before = self.listed()?;
         let after: Vec<Listed> = perm.iter().map(|&o| before[o].clone()).collect();
         self.stage_app_xml(&mut change, &before, &after, None, None)?;
+        // a reorder: no cell, string, style or text with a scan name is added or removed
+        // (the strip of 3D-reference caches, if any, is `keep_effective`'s)
+        change.keep = Keep::ALL;
         self.commit(change, |_, _| Ok(()))?;
         self.record_structural(inv, false, 0);
         Ok(())
@@ -1174,6 +1256,10 @@ impl Workbook {
         let mut after = before.clone();
         after[i].very_hidden = state == SheetState::VeryHidden;
         self.stage_app_xml(&mut change, &before, &after, None, None)?;
+        // only `workbook.xml` (the `state` attribute, the views) and `app.xml` change, and no
+        // cell: kept, unless the workbook part has a text the style scan reads (the attribute
+        // it rewrites might be that text)
+        change.keep = Keep::ALL.unless_style_scan_text(&[String::from_utf8_lossy(&self.pkg.read_part(&wb_part)?).as_ref()]);
         self.commit(change, |_, _| Ok(())).map(drop)
     }
 
@@ -1199,8 +1285,17 @@ impl Workbook {
         }
         let part = self.sheets[i].part.clone().expect("worksheet");
         let mut change = Change::default();
+        let keep;
         {
             let doc = change.doc(&mut self.pkg, &part)?;
+            // the attributes this call sets or removes, old and new: no scan name among them
+            let mut texts: Vec<String> = colors.iter().map(|(_, value)| (*value).clone()).collect();
+            for node in doc.root().elements().filter(|e| e.is(sml::SheetProperties::QNAME)) {
+                for color in node.elements().filter(|e| e.is(sml::TabColor::QNAME)) {
+                    texts.extend(KEYS.iter().filter_map(|key| color.attr(ooxml_core::QName::new("", key)).map(str::to_owned)));
+                }
+            }
+            keep = Keep::ALL.unless_style_scan_text(&texts.iter().map(String::as_str).collect::<Vec<_>>());
             let mut ws = doc.lens_mut::<sml::Worksheet>()?;
             match colors.as_slice() {
                 [] => {
@@ -1223,6 +1318,7 @@ impl Workbook {
                 }
             }
         }
+        change.keep = keep;
         self.commit(change, |_, _| Ok(())).map(drop)
     }
 
@@ -1298,6 +1394,13 @@ impl Workbook {
                 after: after.clone(),
             });
         }
+        // a rename rewrites formula text, names and targets, no cell, string or style; the style
+        // scan reads text, so a name (old or new) with a scan name drops the style registry
+        // (the rewritten formulas, names and targets are text too: `numFmtId='9'!A1` is a formula
+        // naming a sheet `'9'`, and renaming that sheet changes what the scan reads)
+        let mut texts = vec![old.as_str(), new_name];
+        texts.extend(change.rewritten.iter().flat_map(|r| [r.before.as_str(), r.after.as_str()]));
+        change.keep = Keep::ALL.unless_style_scan_text(&texts);
         let out = self.commit(change, |plan, pkg| {
             for (src, id, _, after) in &targets {
                 plan.set_relationship_target(pkg, src.as_deref(), id, after)?;
@@ -1756,6 +1859,14 @@ impl Workbook {
         let edit = PrefixEdit::Delete { deleted: d, order, names, worksheet };
         self.closed_world_scan(&entry.name, &skip, &edit)?;
         let mut change = Change { allow_empty: allow_empty && visible.is_empty(), ..Change::default() };
+        // Not kept: the sheet's cells go with it, and the registries count them (`t="s"`
+        // cells, the largest `s`, the `numFmtId`/`dxfId` text of its parts and the
+        // drawings they relate to). The test mutant restores them as an add does.
+        #[cfg(test)]
+        if DELETING_OPS_KEEP.with(std::cell::Cell::get) {
+            change.deleting = true;
+            change.keep = Keep::ALL;
+        }
         if entry.kind == SheetKind::Worksheet && set.iter().any(|p| same_name(p, &part)) {
             change.removed_shared_refs = crate::registry::scan_sheet(&self.pkg.read_part(&part)?)?.shared as i64;
         }
@@ -2110,12 +2221,25 @@ fn collect_registered_formulas(
 
 #[cfg(test)]
 thread_local! {
-    /// Mutant: `add_chart_sheet` drops the registries, as `rebuild` does.
-    pub(crate) static CHART_SHEET_DROPS_REGISTRIES: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    /// Mutant: every structural op drops the registries, as `rebuild` does.
+    pub(crate) static STRUCTURAL_DROPS_REGISTRIES: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
 }
 
 #[cfg(test)]
 thread_local! {
-    /// Mutant: `add_chart_sheet` restores the string registry even after a strip of `t="s"` cells.
-    pub(crate) static CHART_SHEET_KEEPS_STRIPPED_STRINGS: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    /// Mutant: a structural op restores the string registry even after a strip of `t="s"` cells.
+    pub(crate) static STRUCTURAL_KEEPS_STRIPPED_STRINGS: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+#[cfg(test)]
+thread_local! {
+    /// Mutant: a deleting op (`delete_sheet`, `delete_rows`, `delete_cols`) restores both
+    /// registries unconditionally, as the adding ops do (the registries count what it deletes).
+    pub(crate) static DELETING_OPS_KEEP: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+#[cfg(test)]
+thread_local! {
+    /// Mutant: a name the style scan reads (`dxfId`, ...) does not drop the style registry.
+    pub(crate) static STYLE_SCAN_TEXT_IGNORED: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
 }

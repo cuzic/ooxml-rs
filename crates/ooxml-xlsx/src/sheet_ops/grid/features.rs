@@ -18,6 +18,9 @@ pub(super) struct Features {
     rewrites: Vec<(Vec<usize>, QName, Update)>,
     removals: Vec<(Vec<usize>, QName, Vec<usize>)>,
     splits: Vec<ColumnSplit>,
+    /// A `<col>` element is deleted (shifted past XFD): its `style` leaves the package, so
+    /// the style registry's `max_ref` is no longer what a scan finds.
+    pub(super) drops_col: bool,
 }
 
 struct ColumnSplit {
@@ -371,6 +374,9 @@ impl Planner<'_, '_> {
         let band = self.ctx.band;
         if self.own() && matches!(local, "col" | "brk") && ns == crate::SML_NS {
             remove_node = self.numeric(node, path, site)?;
+            if remove_node && local == "col" {
+                self.edits.drops_col = true;
+            }
         }
         if !remove_node
             && self.own()

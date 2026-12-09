@@ -1684,6 +1684,42 @@ fn chart_sheets_keep_the_registries_across_saves() {
     }
 }
 
+/// The sessions of the structural-ops follow-up: worksheet adds, renames, moves, row inserts and
+/// a delete between writes of every registry kind; each save checked against a fresh open.
+fn structural_kept_sessions(base: &[u8], p: SavePolicy) -> Result<Vec<Vec<u8>>, String> {
+    use super::sheets::{add, del, mv, ren};
+    let mut j = open(base, None);
+    j.set_save_policy(p);
+    let mut outs = Vec::new();
+    let mut step = |j: &mut Journal, ops: &[OpInput], when: &str| -> Result<(), String> {
+        run_ops(j, ops);
+        let out = j.save().map_err(|e| format!("{when}: {e:?}"))?;
+        let mut fresh = open(&out, None);
+        check_shadow(j, &mut fresh, when)?;
+        compare(j, &mut fresh, when)?;
+        outs.push(out);
+        Ok(())
+    };
+    let ws = |name: &str, s: &str| c1(name, CellCall::String(s.into()));
+    step(&mut j, &[ws("A8", "kept"), c1("C3", CellCall::Fill(red())), add("Extra", 1)], "a worksheet add after a string and a style")?;
+    step(&mut j, &[ws("A9", "kept2"), ren("Extra", "Extra2"), c1("C4", CellCall::Fill(blue()))], "a rename between writes")?;
+    step(&mut j, &[mv(0, 2), ws("A10", "kept"), insert_rows(2, 1), num("A1", 4.0)], "a move and a row insert")?;
+    step(&mut j, &[del("Extra2"), ws("A11", "after-delete"), c1("C5", CellCall::Fill(red()))], "a delete, then writes")?;
+    step(&mut j, &[add("Again", 0), ws("A12", "kept"), formula("C9", "SUM(A1:A3)")], "an add in front, then writes")?;
+    Ok(outs)
+}
+
+/// Journal saves under `Rebase` and `Reopen` write the same bytes across structural ops
+/// that keep the registries, and the shadow equals a fresh open after each save.
+#[test]
+fn structural_ops_keep_the_registries_across_saves() {
+    for (name, base) in [("oracle", oracle()), ("tables, an image, names with a localSheetId", rich_base()), ("the strip base", super::keep::keep_base())] {
+        let reopen = structural_kept_sessions(&base, SavePolicy::Reopen).unwrap_or_else(|e| panic!("{name}: {e}"));
+        let rebase = structural_kept_sessions(&base, SavePolicy::Rebase).unwrap_or_else(|e| panic!("{name}: {e}"));
+        assert!(reopen == rebase, "{name}: Rebase writes what Reopen writes");
+    }
+}
+
 /// The registries a chart sheet's add leaves are what a fresh activation of
 /// the package gives (the string lookup, compared directly), and are still
 /// active (the point of keeping them). The style registry's `max_ref` memo
@@ -1692,7 +1728,7 @@ fn chart_sheets_keep_the_registries_across_saves() {
 /// style registry decides is checked by writes after the adds, whose bytes
 /// equal those of a workbook that rescanned.
 fn registries_after_a_chart_sheet(drop_them: bool) -> Result<Vec<u8>, String> {
-    crate::sheet_ops::CHART_SHEET_DROPS_REGISTRIES.with(|c| c.set(drop_them));
+    crate::sheet_ops::STRUCTURAL_DROPS_REGISTRIES.with(|c| c.set(drop_them));
     let r = (|| {
         let mut wb = crate::Workbook::from_bytes(rich_base()).unwrap();
         let apply = |wb: &mut crate::Workbook, ops: &[OpInput]| -> Result<(), String> {
@@ -1730,7 +1766,7 @@ fn registries_after_a_chart_sheet(drop_them: bool) -> Result<Vec<u8>, String> {
         ])?;
         Ok(wb.to_bytes().unwrap())
     })();
-    crate::sheet_ops::CHART_SHEET_DROPS_REGISTRIES.with(|c| c.set(false));
+    crate::sheet_ops::STRUCTURAL_DROPS_REGISTRIES.with(|c| c.set(false));
     r
 }
 
@@ -1745,7 +1781,7 @@ fn add_chart_sheet_keeps_the_registries_equal_to_a_scan() {
 /// does; killed by the test above, which pins that they stay active.
 #[test]
 fn mutant_add_chart_sheet_drops_the_registries_is_killed() {
-    crate::sheet_ops::CHART_SHEET_DROPS_REGISTRIES.with(|c| c.set(true));
+    crate::sheet_ops::STRUCTURAL_DROPS_REGISTRIES.with(|c| c.set(true));
     let r = std::panic::catch_unwind(|| {
         // the kept side of the test above, with the mutant on
         let mut wb = crate::Workbook::from_bytes(rich_base()).unwrap();
@@ -1754,7 +1790,7 @@ fn mutant_add_chart_sheet_drops_the_registries_is_killed() {
         wb.add_chart_sheet("Plot", &chart, 1).unwrap();
         assert!(wb.registries.strings.is_some(), "the registries are active after the add");
     });
-    crate::sheet_ops::CHART_SHEET_DROPS_REGISTRIES.with(|c| c.set(false));
+    crate::sheet_ops::STRUCTURAL_DROPS_REGISTRIES.with(|c| c.set(false));
     assert!(r.is_err(), "the mutant is seen");
 }
 
@@ -1845,13 +1881,13 @@ fn a_chart_sheet_that_strips_string_caches_leaves_the_counts_of_a_fresh_open() {
 /// Mutant: the string registry is restored although the add stripped `t="s"` cells.
 #[test]
 fn mutant_chart_sheet_restores_a_stale_string_registry_is_killed() {
-    crate::sheet_ops::CHART_SHEET_KEEPS_STRIPPED_STRINGS.with(|c| c.set(true));
+    crate::sheet_ops::STRUCTURAL_KEEPS_STRIPPED_STRINGS.with(|c| c.set(true));
     let r = std::panic::catch_unwind(|| {
         for pos in 0..=3 {
             strip_session(crate::CalcPolicy::StripDependentCaches, pos);
         }
     });
-    crate::sheet_ops::CHART_SHEET_KEEPS_STRIPPED_STRINGS.with(|c| c.set(false));
+    crate::sheet_ops::STRUCTURAL_KEEPS_STRIPPED_STRINGS.with(|c| c.set(false));
     assert!(r.is_err(), "the mutant is seen");
 }
 

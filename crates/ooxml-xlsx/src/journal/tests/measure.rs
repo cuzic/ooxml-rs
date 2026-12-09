@@ -541,7 +541,7 @@ fn rebase_cost_chartsheet() {
     let off = std::env::var_os("OOXML_NO_CHARTSHEET_BUNDLE").is_some();
     super::super::rebase::NO_CHARTSHEET_BUNDLE.with(|c| c.set(off));
     // `OOXML_CS_DROP_REGISTRIES=1`: `add_chart_sheet` drops the registries, as before the follow-up
-    crate::sheet_ops::CHART_SHEET_DROPS_REGISTRIES.with(|c| c.set(std::env::var_os("OOXML_CS_DROP_REGISTRIES").is_some()));
+    crate::sheet_ops::STRUCTURAL_DROPS_REGISTRIES.with(|c| c.set(std::env::var_os("OOXML_CS_DROP_REGISTRIES").is_some()));
     let rows: Vec<u32> = std::env::var("OOXML_J1G_ROWS")
         .unwrap_or_else(|_| "10000,100000".into())
         .split(',')
@@ -596,7 +596,7 @@ fn rebase_cost_chartsheet() {
         }
     }
     super::super::rebase::NO_CHARTSHEET_BUNDLE.with(|c| c.set(false));
-    crate::sheet_ops::CHART_SHEET_DROPS_REGISTRIES.with(|c| c.set(false));
+    crate::sheet_ops::STRUCTURAL_DROPS_REGISTRIES.with(|c| c.set(false));
 }
 
 /// ADR-0024 C6g: save + rebase of a workbook whose session adds external
@@ -909,4 +909,141 @@ fn rebase_cost_images() {
         }
     }
     super::super::rebase::NO_DRAWING_PARTS.with(|c| c.set(false));
+}
+
+/// ADR-0024 C6f follow-up (structural ops keep the registries): what the work after
+/// each public structural op costs on the §7.3 fixture's workbook (2,000 session
+/// writes first, so both registries are active), for the op itself, for the next
+/// string write plus the next style write (which scan every sheet when the op
+/// dropped the registries) and for the `to_bytes` after them. A Journal save
+/// (Rebase) after the ops it logs, against a sequential `to_bytes`, follows.
+/// `OOXML_KR_DROP=1` makes every structural op drop the registries, as before
+/// (the "before" column).
+///
+/// `cargo test -p ooxml-xlsx --release --all-features --lib journal::tests::measure::structural_ops_cost -- --ignored --nocapture`
+#[test]
+#[ignore = "a measurement, not a gate"]
+fn structural_ops_cost() {
+    use crate::journal::SavePolicy;
+    use crate::journal::op::{DeleteMode, SheetCall};
+    let n = env("OOXML_J0_OPS", 2_000);
+    let runs = env("OOXML_C6_RUNS", 3);
+    let rows: Vec<u32> = std::env::var("OOXML_J1G_ROWS")
+        .unwrap_or_else(|_| "10000,100000".into())
+        .split(',')
+        .filter_map(|v| v.trim().parse().ok())
+        .collect();
+    let only = std::env::var("OOXML_KR_ONLY").ok();
+    #[cfg(test)]
+    crate::sheet_ops::STRUCTURAL_DROPS_REGISTRIES.with(|c| c.set(std::env::var_os("OOXML_KR_DROP").is_some()));
+    type Op = fn(&mut Workbook);
+    let sheet1 = |wb: &mut Workbook| wb.sheets.iter().position(|s| s.name == "Sheet1").unwrap();
+    let ops_list: Vec<(&str, Op)> = vec![
+        ("add_sheet", |wb| wb.add_sheet("Added", 1).unwrap()),
+        ("add_chart_sheet", |wb| {
+            let chart = crate::Chart::new(crate::ChartType::Column).series(crate::Series::values("Sheet1!$A$1:$A$50"));
+            wb.add_chart_sheet("Plot", &chart, 1).unwrap()
+        }),
+        ("move_sheet", |wb| wb.move_sheet(2, 0).unwrap()),
+        ("rename_sheet", |wb| drop(wb.rename_sheet("Extra", "Extra2").unwrap())),
+        ("delete_sheet", |wb| drop(wb.delete_sheet("Extra").unwrap())),
+        ("set_sheet_state", |wb| wb.set_sheet_state("Extra", crate::SheetState::Hidden).unwrap()),
+        ("set_tab_color", |wb| wb.set_tab_color("Sheet1", Some(0x00FF00)).unwrap()),
+        ("set_defined_name", |wb| wb.set_defined_name("Kept", "Sheet1!$A$1:$A$3", None, None).unwrap()),
+        ("set_print_references", |wb| {
+            wb.worksheet_by_name("Sheet1").unwrap().set_print_references(false, &["Sheet1!$A$1:$B$2".to_owned()]).unwrap()
+        }),
+        ("insert_rows", |wb| drop(wb.worksheet_by_name("Sheet1").unwrap().insert_rows(5, 1).unwrap())),
+        ("delete_rows", |wb| drop(wb.worksheet_by_name("Sheet1").unwrap().delete_rows(5, 1).unwrap())),
+        ("insert_cols", |wb| drop(wb.worksheet_by_name("Sheet1").unwrap().insert_cols(11, 1).unwrap())),
+        ("delete_cols", |wb| drop(wb.worksheet_by_name("Sheet1").unwrap().delete_cols(9, 1).unwrap())),
+        ("rename_table", |wb| drop(wb.rename_table("Sales", "Sales2").unwrap())),
+        ("rename_table_column", |wb| drop(wb.rename_table_column("Sales", "h1", "h3").unwrap())),
+    ];
+    println!("profile: {}, ops {n}, runs {runs}, drop registries (before): {}", profile(), std::env::var_os("OOXML_KR_DROP").is_some());
+    for rows in rows {
+        let base = large_workbook(rows);
+        let session = ops(rows, n);
+        // the workbook every op starts from: two more sheets, a table, the session's writes
+        let prepared = |base: &[u8]| {
+            let mut wb = Workbook::from_bytes(base.to_vec()).unwrap();
+            wb.add_sheet("Other", 1).unwrap();
+            wb.add_sheet("Extra", 2).unwrap();
+            {
+                let mut ws = wb.worksheet_by_name("Other").unwrap();
+                for (c, h) in ["h1", "h2"].into_iter().enumerate() {
+                    ws.cell_mut(0, c as u32).unwrap().set_string(h).unwrap();
+                }
+                ws.add_table(crate::Table::new(crate::CellRange::parse("A1:B3").unwrap()).name("Sales")).unwrap();
+            }
+            for op in &session {
+                let _ = super::super::op::apply_seq(&mut wb, op);
+            }
+            wb
+        };
+        let plain = prepared(&base);
+        let s = median((0..runs).map(|_| micros(|| drop(plain.to_bytes().unwrap())) / 1e3).collect());
+        println!("rows {rows}: sequential to_bytes {s:.1} ms");
+        for (name, op) in &ops_list {
+            if only.as_ref().is_some_and(|o| !o.split(',').any(|x| x == *name)) {
+                continue;
+            }
+            let (mut t_op, mut t_next, mut t_bytes) = (Vec::new(), Vec::new(), Vec::new());
+            for _ in 0..runs {
+                let mut wb = prepared(&base);
+                t_op.push(micros(|| op(&mut wb)) / 1e3);
+                let at = sheet1(&mut wb);
+                t_next.push(micros(|| {
+                    let write = |wb: &mut Workbook, call: CellCall, row: u32| {
+                        let input = OpInput { sheet: at, kind: OpKind::Cell { at: CellIndex { row, col: 0 }, call } };
+                        super::super::op::apply_seq(wb, &input).unwrap();
+                    };
+                    write(&mut wb, CellCall::String("next-write".into()), 20);
+                    write(&mut wb, CellCall::Fill(red()), 21);
+                }) / 1e3);
+                t_bytes.push(micros(|| drop(wb.to_bytes().unwrap())) / 1e3);
+            }
+            let (o, nx, b) = (median(t_op), median(t_next), median(t_bytes));
+            println!("  {name:<22} op {o:8.1} ms   next string+style write {nx:8.1} ms   to_bytes {b:8.1} ms   (write+bytes {:.2}x)", (nx + b) / s);
+        }
+        // Journal saves, Rebase, for the ops the Journal logs
+        let jops: Vec<(&str, OpInput)> = vec![
+            ("add_sheet", super::sheets::add("Added", 1)),
+            ("move_sheet", super::sheets::mv(0, 1)),
+            ("rename_sheet", super::sheets::ren("Extra", "Extra2")),
+            ("delete_sheet", super::sheets::del("Extra")),
+            ("insert_rows", OpInput { sheet: 0, kind: OpKind::Structural { axis: crate::journal::ids::Axis::Row, kind: crate::journal::ids::StepKind::Insert, at: 5, count: 1 } }),
+            ("delete_rows", OpInput { sheet: 0, kind: OpKind::Structural { axis: crate::journal::ids::Axis::Row, kind: crate::journal::ids::StepKind::Delete, at: 5, count: 1 } }),
+        ];
+        let _ = (DeleteMode::Lenient, std::mem::size_of::<SheetCall>());
+        for (name, op) in jops {
+            if only.as_ref().is_some_and(|o| !o.split(',').any(|x| x == name)) {
+                continue;
+            }
+            let mut t = Vec::new();
+            let mut seqs = Vec::new();
+            for _ in 0..runs {
+                let mut with_extra = Workbook::from_bytes(base.clone()).unwrap();
+                with_extra.add_sheet("Extra", 1).unwrap();
+                let base2 = with_extra.to_bytes().unwrap();
+                let mut j = Journal::open(base2.clone()).unwrap();
+                j.set_save_policy(SavePolicy::Rebase);
+                for o in &session {
+                    let _ = j.append(Api::Native, o.clone());
+                }
+                let mut wb = Workbook::from_bytes(base2).unwrap();
+                for o in &session {
+                    let _ = super::super::op::apply_seq(&mut wb, o);
+                }
+                j.append(Api::Native, op.clone()).unwrap();
+                super::super::op::apply_seq(&mut wb, &op).unwrap();
+                seqs.push(micros(|| drop(wb.to_bytes().unwrap())) / 1e3);
+                t.push(micros(|| drop(j.save().unwrap())) / 1e3);
+            }
+            let (a, q) = (median(t), median(seqs));
+            println!("  journal {name:<14} save+rebase {a:8.1} ms ({:.2}x of a sequential to_bytes {q:.1} ms)", a / q);
+        }
+    }
+    #[cfg(test)]
+    crate::sheet_ops::STRUCTURAL_DROPS_REGISTRIES.with(|c| c.set(false));
 }
