@@ -18,7 +18,7 @@ const X: &str = "urn:schemas-microsoft-com:office:excel";
 const LAYOUT: QName = QName::new(OFFICE, "shapelayout");
 const IDMAP: QName = QName::new(OFFICE, "idmap");
 const ROOT: QName = QName::new("", "xml");
-pub(super) const CONTENT_TYPE: &str = "application/vnd.openxmlformats-officedocument.vmlDrawing";
+pub(crate) const CONTENT_TYPE: &str = "application/vnd.openxmlformats-officedocument.vmlDrawing";
 
 pub(super) fn read(pkg: &mut Package, sheet: &str) -> Result<Option<(String, XmlDocument)>> {
     let rels = pkg.relationships(sheet)?;

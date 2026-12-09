@@ -15,12 +15,12 @@ const EXT: QName = QName::new(NS, "extLst");
 const TEXT: QName = QName::new(NS, "text");
 const PERSONS: QName = sml::PersonList::QNAME;
 const PERSON: QName = sml::Person::QNAME;
-const PERSON_TYPE: &str = "application/vnd.ms-excel.person+xml";
+pub(crate) const PERSON_TYPE: &str = "application/vnd.ms-excel.person+xml";
 pub(super) const PERSON_REL: &str =
     "http://schemas.microsoft.com/office/2017/10/relationships/person";
 pub(super) const ROOT: QName = sml::ThreadedComments::QNAME;
 pub(super) const ENTRY: QName = sml::ThreadedComment::QNAME;
-pub(super) const TYPE: &str = "application/vnd.ms-excel.threadedcomments+xml";
+pub(crate) const TYPE: &str = "application/vnd.ms-excel.threadedcomments+xml";
 pub(super) const REL: &str =
     "http://schemas.microsoft.com/office/2017/10/relationships/threadedComment";
 pub(super) const FALLBACK: &str = "[Threaded comment]\n\n";

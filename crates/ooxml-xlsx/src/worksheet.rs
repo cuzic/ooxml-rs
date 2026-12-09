@@ -327,13 +327,8 @@ fn dimension_bound(reference: &str) -> Option<CellRange> {
 
 /// [`Worksheet::stored_extent`] from the sheet index.
 fn stored_extent(index: &SheetIndex, part: &str) -> Result<Option<CellRange>> {
+    let columns = index.stored_columns(part)?;
     let rows = index.target_rows(part)?;
-    let mut columns: Option<(u32, u32)> = None;
-    for row in rows {
-        for &(column, _) in index.target_cells(row, part)? {
-            columns = Some(columns.map_or((column, column), |(low, high)| (low.min(column), high.max(column))));
-        }
-    }
     // Rows are indexed in ascending order.
     let (Some((low, high)), Some(top), Some(bottom)) = (columns, rows.first(), rows.last()) else {
         return Ok(None);
@@ -1259,10 +1254,35 @@ impl Worksheet<'_> {
             // §4.4 rule): a number by its parsed value (Excel writes 17
             // digits and `2E-3`), a string by the plain text the cell reads
             // as (rich runs, phonetics and duplicate sst items do not matter).
+            //
+            // The stored value is the SpreadsheetML `<v>` (what `read_range`
+            // reads), not `State::Value::v`, which takes the first child
+            // named `v` in any namespace (R1 keeps that).
+            let read_v = match node.as_ref() {
+                Some(n) => sml::CellView(ooxml_core::Lens::root(n)?).cell_value().map(|v| v.raw().text().into_owned()),
+                None => None,
+            };
+            let read_v = read_v.as_deref().unwrap_or("");
             match (op, write, &state.content) {
-                (CellOp::Number(v), _, State::Value { t, v: stored }) if t == "n" => {
-                    let (stored, want) = (ooxml_core::value::parse_f64(stored), ooxml_core::value::parse_f64(v));
+                // `t` resolves as `read_range` resolves it (`EnumType::parse`
+                // trims XML whitespace), so a spelling Excel never writes
+                // (`t=" n"`, a padded bool) still compares by the value it
+                // reads as.
+                (CellOp::Number(v), _, State::Value { .. })
+                    if node.as_ref().is_some_and(|n| cell_type_is(n, sml::CellValues::Number)) =>
+                {
+                    let (stored, want) = (ooxml_core::value::parse_f64(read_v), ooxml_core::value::parse_f64(v));
                     return Ok(style.is_none() && stored.is_some() && stored == want);
+                }
+                (CellOp::Bool(b), _, State::Value { .. })
+                    if node.as_ref().is_some_and(|n| cell_type_is(n, sml::CellValues::Boolean)) =>
+                {
+                    return Ok(style.is_none() && ooxml_core::value::parse_bool(read_v) == Some(*b));
+                }
+                (CellOp::Error(e), _, State::Value { .. })
+                    if node.as_ref().is_some_and(|n| cell_type_is(n, sml::CellValues::Error)) =>
+                {
+                    return Ok(style.is_none() && read_v == *e);
                 }
                 (CellOp::Shared(_) | CellOp::Text(_), CellWrite::String(s), State::Str { .. }) => {
                     // the text `read_range` returns (same functions, same input)
@@ -1270,7 +1290,9 @@ impl Worksheet<'_> {
                     return Ok(style.is_none() && self.read_string(node)?.as_deref() == Some(s));
                 }
                 // a constant `t="str"` (Excel writes it for array results)
-                (CellOp::Shared(_) | CellOp::Text(_), CellWrite::String(s), State::Value { t, .. }) if t == "str" => {
+                (CellOp::Shared(_) | CellOp::Text(_), CellWrite::String(s), State::Value { .. })
+                    if node.as_ref().is_some_and(|n| cell_type_is(n, sml::CellValues::String)) =>
+                {
                     let Some(node) = node.as_ref() else { return Ok(false) };
                     return Ok(style.is_none() && self.read_string(node)?.as_deref() == Some(s));
                 }
@@ -1297,7 +1319,7 @@ impl Worksheet<'_> {
         {
             return Ok(false);
         }
-        // `read_range`'s own type resolution (`t` is not trimmed there)
+        // `read_range`'s own type resolution (`EnumType::parse`, which trims XML whitespace)
         let t = sml::CellView(ooxml_core::Lens::root(node)?).data_type();
         let known = |v: sml::CellValues| t == ooxml_core::EnumValue::Known(v);
         if let (CellOp::Text(_) | CellOp::Shared(_), CellWrite::String(s)) = (op, write) {
@@ -1368,6 +1390,13 @@ impl Worksheet<'_> {
 /// Whether the formula cell at an index has a cached value that is pending
 /// a strip (it then reads as having none).
 pub(crate) type StripMask<'m> = dyn FnMut(&mut crate::Workbook, CellIndex) -> Result<bool> + 'm;
+
+/// Whether `read_range` resolves the cell's `t` to this type.
+fn cell_type_is(node: &RawNode, ty: sml::CellValues) -> bool {
+    ooxml_core::Lens::root(node)
+        .map(|lens| sml::CellView(lens).data_type() == ooxml_core::EnumValue::Known(ty))
+        .unwrap_or(false)
+}
 
 /// Per-call memo of the pre-drop reads.
 #[derive(Default)]

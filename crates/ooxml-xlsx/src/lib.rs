@@ -87,6 +87,7 @@ pub mod xlsb;
 mod locations;
 mod protect;
 mod range;
+mod rebase;
 mod rangefmla;
 mod validation;
 mod x14;
@@ -114,7 +115,8 @@ mod streaming_manifest;
 mod tables;
 pub use tables::{Col, ColumnTotal, Table, TableStyle, Total};
 
-pub use error::{Error, Result};
+pub use error::{Error, Result, TruncateRefusal};
+pub use journal::public::Journal;
 #[doc(hidden)]
 pub use error::__surface_kinds;
 pub use read_range::{

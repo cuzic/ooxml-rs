@@ -494,3 +494,40 @@ fn dimension_raw_only_carry_is_possible_without_requiring_growth() {
     );
     p_dimension(&base, &Doc::of_model(&smaller, &pair.model), &record).unwrap();
 }
+
+/// Issue #536: a hyperlink whose text is the cell's own string (D2's inline "il",
+/// now rewritten as a shared string, #540) rewrites the node. P cannot tell the cell from the Base's, yet it is in the changed
+/// set, so the save grows `dimension` by it (ADR-0024 §4.4, §7.2 step 4); the
+/// predicate requires that growth and no more.
+#[test]
+fn dimension_may_grow_by_a_barrier_written_cell_p_cannot_tell_from_the_base() {
+    use super::fixed::rezip_replace;
+    use super::predicates::p_dimension;
+
+    let source = oracle_workbook("A1:A2");
+    let mut pair = Pair::new(&source);
+    let base = Doc::of(&source);
+    pair.step(super::barrier::link("D2", crate::Link::Url("https://example.com/a".into()), Some("il")))
+        .unwrap();
+    let record = pair.journal_side_record(&pair.j);
+    let saved = pair.finish().journal.unwrap();
+    let output = Doc::of_model(&saved, &pair.model);
+    p_dimension(&base, &output, &record).unwrap();
+    let damaged = rezip_replace(
+        &saved,
+        "xl/worksheets/sheet1.xml",
+        r#"<dimension ref="A1:D2"/>"#,
+        r#"<dimension ref="A1:E2"/>"#,
+    );
+    let outcome = p_dimension(&base, &Doc::of_model(&damaged, &pair.model), &record);
+    assert!(outcome.is_err(), "the dimension grew past the changed cell: {outcome:?}");
+    // growth is required, not only allowed (PR #538 m1): the Base's ref is refused
+    let skipped = rezip_replace(
+        &saved,
+        "xl/worksheets/sheet1.xml",
+        r#"<dimension ref="A1:D2"/>"#,
+        r#"<dimension ref="A1:A2"/>"#,
+    );
+    let outcome = p_dimension(&base, &Doc::of_model(&skipped, &pair.model), &record);
+    assert!(outcome.is_err(), "the growth by the changed cell was skipped: {outcome:?}");
+}

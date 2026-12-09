@@ -1606,6 +1606,134 @@ twins of the U4b-1 methods. Decisions (#179 items 3 and 5):
 - m8: PyO3 0.30.1 under abi3 builds `datetime` through Python-level calls; U8 uses
   `PyDateTime::new` and friends directly.
 
+### U8a — public Journal API (#517)
+
+`ooxml_xlsx::Journal` is the public window onto the ADR-0024 Journal, a thin wrapper
+(`journal/public.rs`) that only calls the `pub(crate)` methods. **Deviation from the task text:**
+it is a new struct that holds the internal journal, not the internal `Journal` made `pub`:
+the internal type already has `open(base)`, `save() -> Vec<u8>`, `truncate`, `used_range`, ...
+under the names §11.1 gives the public ones, and an inherent method name can be defined once.
+The wrapper also carries the `Api` mark (`set_api_python`) without a new field in the journal.
+
+Public API (all return `ooxml_xlsx::Result`, owned values; `Send`, checked at compile time):
+
+- Constructors and commit: `open(path)`, `from_bytes(impl Into<Arc<[u8]>>)`, `new()`,
+  `to_bytes(&mut self)` (the commit), `save(&mut self, path)` (commit, then the commit's bytes written as is by
+  `ooxml_core::write_atomic`: temporary file + rename; round 1 M1).
+- Transactions: `current_seq(&self) -> u64`, `truncate(&mut self, seq)`.
+- Reads: `sheet_names`, `date1904`, `used_range`, `first_free_row`, `read_range`,
+  `defined_names`, `resolve_defined_name`, `edit_refusal`.
+- Writes: `write_cells` (one op, `groups: false`), `write_changed_cells`, `clear_range`,
+  `add_sheet`, `rename_sheet`, `delete_sheet` (lenient), `move_sheet`, `insert_rows`,
+  `delete_rows`, `insert_cols`, `delete_cols`.
+- `#[doc(hidden)] set_api_python`: later ops, the two range writes included, are logged `Api::Python` (round 1 M3).
+
+Error mapping (one function, `journal::public::lift`; the new kinds are in the U1 samples):
+
+| `JournalError` | `Error` | `kind()` |
+| --- | --- | --- |
+| `Op(e)` | `e` | its own |
+| `Unsupported { op, reason }` | `JournalUnsupported { op, reason }` | `JournalUnsupported` |
+| `Internal { seq, source }` | `JournalInternal { seq, source: Box<Error> }` (the call was undone by replay; the Journal is usable; a replay that failed too is reported as `JournalBroken`, round 1 m1) | `JournalInternal` |
+| `StaleHandle` | `StaleHandle` | `StaleHandle` |
+| `Broken { at }` | `JournalBroken { at }` | `JournalBroken` |
+| `TruncateBeforeCommit` / `TruncateInsideCall` / `TruncatePastEnd` | `TruncateRefused { seq, reason: TruncateRefusal }` (`#[non_exhaustive]`: `BeforeCommit { committed }`, `InsideCall { call_end }`, `PastEnd { last }`) | `TruncateRefused` |
+
+`current_seq()` is the `seq` of the last op taken, or the commit mark when none is live since
+(0 for a fresh Journal): the largest value `truncate` accepts, and the next op's `seq` is greater.
+So `let e = j.current_seq()` at a transaction's entry and `j.truncate(e)` on failure restore the
+entry state, unless `to_bytes` committed in between (then `TruncateRefused`, nothing changed). A
+sheet call the sequential API takes as a no-op is not logged and leaves it unchanged.
+
+`sheet_names(&mut self) -> Result<Vec<String>>` and `edit_refusal(&mut self)` settle a shadow left
+stale by a panicked call first (round 1 M4); `Err` only for a broken Journal.
+
+Python exception categories (`bindings/python/src/errors.rs`, §11.2/§11.3; PoisonedError means
+the handle is dead):
+
+| kind | exception |
+| --- | --- |
+| `JournalUnsupported`, `StaleHandle`, `TruncateRefused` | `RefusedError` |
+| `JournalInternal` (the call was undone, the handle stays usable) | `RefusedError` ("the edit was not made") |
+| `JournalBroken` | `PoisonedError` |
+
+### U8b-1 — Python xlsx API on the Journal (#519)
+
+`ooxml_rs.Workbook` is now a `Handle<ooxml_xlsx::Journal>` (`set_api_python()` after every
+open); `save`/`to_bytes` commit. No transaction state in the `Slot` yet (U8b-2). Final
+signatures (rows and columns 1-based, A1 strings accepted, sheets `str` or 0-based `int`; a
+cell is an A1 string or `(row, col)`, a range an A1 string or a pair of cells; columns are
+letters or a 1-based int):
+
+- `sheet_names()`, `date1904` (read-only property), `add_sheet(name, position=None)` (0-based
+  `position`, end by default), `rename_sheet(sheet, new)`, `delete_sheet(sheet)`,
+  `move_sheet(sheet, to)` (0-based `to`).
+- `used_range(sheet, mode="values") -> str | None`; `first_free_row(sheet, column=None,
+  mode="values") -> int | None` (**1-based** row).
+- `read_range(sheet, ref, *, header=False, formulas="value", dates=True)`; `read_cell(sheet,
+  ref)`; `read_formula(sheet, ref) -> Formula | None` (raises `FormulaUnavailable` like
+  `"formula"` mode). `dates=False` maps to `DateRead::Serial`.
+- `write_cells(sheet, [(ref, value), ...]) -> None`; `write_range(sheet, top_left, rows) ->
+  int` (cells written); `append_rows(sheet, rows, start_column="A", key_column=None) -> int`
+  (the 1-based first appended row; `key_column` is the `column` of `first_free_row`;
+  `first_free_row` and the write run under one lock; a full sheet raises `OutOfRange`);
+  `clear(sheet, ref) -> int`.
+- `insert_rows`/`delete_rows(sheet, at, count=1)` (1-based row), `insert_cols`/`delete_cols(
+  sheet, at, count=1)` (letters or 1-based int).
+- `defined_names() -> list[DefinedName]` (frozen dataclass: `name, formula, scope, comment,
+  hidden, builtin, invalid_scope`; `scope` is the sheet's name or `None`),
+  `resolve_name(name, scope=None) -> (sheet_name, ref)`, `edit_refusal() -> (crate, kind) | None`.
+
+Differences from §12: the structural edits return `None`, not a report dict (the public
+Journal returns none); whole-column/row references (`"A:C"`, `"3:5"`) are clipped to
+`used_range(sheet, "stored")` on the **open axis only** (rows for columns, columns for rows), so
+the width of `"A:C"` stays 3; `FormulaUnavailable` is a `RefusedError` with `cell` set;
+`__inject_fault` is gone from `Workbook` (the Journal has no public fault hook; the
+fault-injection wheel test only checks that the feature build edits and saves).
+
+Round 1 fixes (#520): an elapsed-time cell whose value does not fit a `timedelta` (beyond
+999,999,999 days) reads as a `float` of days instead of failing the whole read. Ints that do not
+fit 64 bits (coordinates, sheet position) and a negative or oversized `count` raise `ValueError`
+before any Rust call (not `OverflowError`); a non-int `count` is `TypeError`. An error on a sheet
+given by position carries the sheet's name in `sheet` (resolved under the lock; `None` if the
+position resolves to nothing). Times round to milliseconds, so `time(23, 59, 59, 999500)` wraps to
+`00:00` (a `datetime` rolls over to the next day instead).
+
+### U8b-2 — Python transactions and threads (#523)
+
+- `Slot<T>` gains `owner: Option<ThreadId>`, `entry: u64` and `recovered: Option<ThreadId>`.
+  `handles::run` (so every method) first locks and, while another thread's transaction is open,
+  waits on the condvar with the GIL released. `save`/`to_bytes` use `run_commit`, which raises
+  `RefusedError` `("binding", "TransactionOpen")` while a transaction is open (a call from
+  another thread waits first, then is not refused). Binding kinds are not in the `(crate, kind)`
+  category table (like `HandlePoisoned`); they are raised by `convert_binding`.
+- `Workbook.transaction()` returns a `Transaction` context manager. `__enter__`: wait for other
+  threads' transactions, record `owner` and `entry = journal.current_seq()`; a second
+  `transaction()` on the owner thread is `RuntimeError`. `__exit__`: no exception, clear the
+  owner and `notify_all`; exception, `journal.truncate(entry)` first. A failed truncate raises its
+  mapped error with the original exception as `__cause__`; the owner is cleared either way.
+  `__exit__` on another thread is `RuntimeError` and changes nothing.
+- Panics: a panic inside a transaction poisons the mutex. The owner's next lock (a call or
+  `__exit__`) recovers the guard (`PoisonError::into_inner`), truncates to `entry`, clears the
+  owner and, if the rollback succeeded, the poison (`Mutex::clear_poison`), notifies waiters, and
+  raises `PanicException` (from `__exit__` with an exception, the block's own panic propagates and
+  the exit stays silent; after an in-block recovery the exit is a no-op). Other threads treat a
+  poisoned mutex with an owner as "wait", so they resume after recovery. A panic outside a
+  transaction (or a rollback that failed) leaves `HandlePoisoned`.
+- `ooxml_xlsx::Journal::inject_fault(step, panic) -> bool` (`fault-injection` feature,
+  `#[doc(hidden)]`) arms the shadow's fault; the binding's `Workbook.__inject_fault` is back in
+  the fault-injection wheel only.
+- Docstring caveats (§11.2): enter and exit on one thread; an open transaction blocks other
+  threads; `__del__` does not recover it.
+- Round 1 (#524): the rollback in the normal `__exit__` path runs under `catch_unwind` like
+  `recover`: a panic still clears the owner and notifies, then re-panics with the guard held, so
+  the mutex is poisoned and every later call is `HandlePoisoned` (no thread waits forever).
+  A rollback `Err` clears the owner and chains onto the block's exception. Both are tested
+  through `Workbook.__inject_rollback_fault(panic)` (fault-injection wheel only, binding-side).
+  The owner is the OS thread: other asyncio tasks on it are not excluded, so do not `await`
+  inside the block (docstring). A foreign `__exit__` no longer clears another thread's
+  `recovered` mark.
+
 ### U9 — Python docx/pptx API (#174)
 
 Final §12 signatures:
@@ -1734,3 +1862,15 @@ No finding is rebutted.
   preserve merges and formula result ranges carry the validated guard ranges
   forward internally. They issue snapshots for the new package generation.
   Snapshots already held by an adapter still expire when the package changes.
+
+### Oracle 5 implementation note (#292)
+
+- `reference/fixtures/xlsx/shared-formula/` holds the synthetic shared-formula workbook and the
+  LibreOffice 25.2.7.2 observations from run 47557468965 (commit `9ae7aad7`); the README there
+  records the checksums. `tests/read_range_oracle.rs` checks that `read_range` with
+  `FormulaRead::Text` returns the same four formulas LibreOffice translated, that the stored
+  caches read as zero while the recalculated values differ, and that saving keeps every
+  archive entry identical (L1; the ZIP container metadata is rewritten on save, as for every
+  fixture).
+- The fixture stays in the ordinary corpus scan: the exact completed-read count in
+  `read_range.rs` rose by four (one worksheet, four option combinations).

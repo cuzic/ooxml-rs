@@ -828,25 +828,32 @@ mod tests {
                 range: None, call: BarrierCall::SetSheetState(crate::SheetState::Hidden),
             } },
         ];
-        for boundary in boundaries {
-            let mut journal = Journal::open(fixture.clone()).unwrap();
-            journal.append(Api::Native, c1("A1", CellCall::StyleIndex(4))).unwrap();
-            journal.append(Api::Native, ren("Other", "First")).unwrap();
-            assert!(journal.shadow().cached_style_growth_mark().is_none());
-            let touches_a1 = |j: &mut Journal| j.calc_inputs().unwrap().style_seeds.iter()
-                .any(|&(sheet, cell, _)| sheet == 0 && cell == at("A1"));
-            assert!(touches_a1(&mut journal));
-            journal.append(Api::Native, c1("C1", CellCall::Fill(red()))).unwrap();
-            assert!(journal.shadow().cached_style_growth_mark().is_some());
-            journal.append(Api::Native, boundary).unwrap();
-            assert!(journal.shadow().cached_style_growth_mark().is_none());
+        // A structural op either deactivates the styles registry (the hook) or
+        // keeps it across the rebuild (ADR-0024, PR #554); the cache must
+        // refresh either way.
+        for drops in [true, false] {
+            crate::sheet_ops::STRUCTURAL_DROPS_REGISTRIES.with(|c| c.set(drops));
+            for boundary in boundaries.clone() {
+                let mut journal = Journal::open(fixture.clone()).unwrap();
+                journal.append(Api::Native, c1("A1", CellCall::StyleIndex(4))).unwrap();
+                journal.append(Api::Native, ren("Other", "First")).unwrap();
+                assert_eq!(journal.shadow().cached_style_growth_mark().is_none(), drops);
+                let touches_a1 = |j: &mut Journal| j.calc_inputs().unwrap().style_seeds.iter()
+                    .any(|&(sheet, cell, _)| sheet == 0 && cell == at("A1"));
+                assert!(touches_a1(&mut journal));
+                journal.append(Api::Native, c1("C1", CellCall::Fill(red()))).unwrap();
+                assert!(journal.shadow().cached_style_growth_mark().is_some());
+                journal.append(Api::Native, boundary).unwrap();
+                assert_eq!(journal.shadow().cached_style_growth_mark().is_none(), drops);
 
-            let cached = touches_a1(&mut journal);
-            journal.style_comparison.reset();
-            let uncached = touches_a1(&mut journal);
-            assert!(!uncached, "style registry filled the formerly absent reserved fill");
-            assert!(!cached, "the carried style change no longer needs to seed A1");
+                let cached = touches_a1(&mut journal);
+                journal.style_comparison.reset();
+                let uncached = touches_a1(&mut journal);
+                assert!(!uncached, "style registry filled the formerly absent reserved fill (drops {drops})");
+                assert!(!cached, "the carried style change no longer needs to seed A1 (drops {drops})");
+            }
         }
+        crate::sheet_ops::STRUCTURAL_DROPS_REGISTRIES.with(|c| c.set(false));
     }
 
     #[test]

@@ -973,6 +973,212 @@ moved revision 7's §4.2 `start`, §4.4, §7, §7.1, §7.2 and the Commit-time p
   (c)) seeds only a style write ("only a style write seeds"), and a cell whose style is untouched has
   no style input to strip from. The hand-off master is a *content* change (its group text), judged by
   R3's content rule as before.
+- **C6b: `rebase_after_save` in `ooxml-core` by the span walk (2026-12-07).** (a) *Choice.* The
+  span walk is chosen over the reparse fallback. The fallback (C6a, PR #516) saves about 10%: save +
+  rebase 5.46x (10k rows) / 5.49x (100k) of a sequential `to_bytes`, against save + reopen 6.05x /
+  6.10x, because it reparses the one re-rendered sheet. The spike (PR #531) measured the walk at
+  save + rebase 3.02x / 2.77x (2.30x / 2.00x without re-reading the Base counts, decision 1) and the
+  second-session append at 32 / 168 us/op (reopen with #530: 84 / 463). C6b is the `ooxml-core`
+  half; the xlsx half (derived state equal to a fresh open, `SavePolicy::Rebase`, oracles 12/13
+  forced, the end-to-end measurement) is C6c. (b) *Designer decisions (2026-12-07).* 1.
+  `base_sst_counts` is maintained incrementally from R4, not re-read per save (C6c). 2. A detached
+  part (`stage_part`) is tested in C6b. 3. Deferred nodes are **declined**: a re-rendered tree that
+  was parsed with `ParseOptions::defer` and had an element deferred makes `to_bytes_rebasable`
+  return the ordinary bytes and `Err(RebaseDeclined)`; the caller falls back to the reopen (no
+  product format defers; only a bench and core tests do). 4. The old source is released after the
+  swap (repointed, not kept). (c) *API (`ooxml-core`).* `Package::to_bytes_rebasable(&self) ->
+  Result<(Arc<[u8]>, Result<Rebase, RebaseDeclined>)>` writes the same bytes as `to_bytes` and
+  records, per re-rendered tree, one entry per re-rendered node and text and one per copied clean
+  subtree root (its new start; the rest of its spans move by that delta): about 20 bytes x (re-rendered
+  nodes + clean roots), 2.5 MB at 100k rows, no per-node table. `Package::rebase_after_save(&mut self,
+  Rebase) -> Result<()>` then makes the output the package's original (one allocation shared with the
+  caller's bytes), every re-rendered tree's parse source with its spans, clears every dirty flag, count
+  and attribute-spelling preference, repoints or copies every source-backed value so the old source is
+  freed, makes replaced and detached parts ordinary entries, re-indexes the parts, re-reads the
+  content types and package relationships from the output, forgets the session's removed names and
+  relationship ids, recounts a tree's census, and gives each rebased tree a new identity (a same-part
+  copy taken before is refused with `WrongDocument`). Parsed trees of clean parts are kept, but a tree
+  the rebase does not walk (clean) still has its attribute-spelling preferences dropped (round 1, M1:
+  `LensMut::preserve_attribute_spelling` sets one without dirtying the tree, and a reopen has none).
+  Atomicity: recording is `&self`, and `rebase_after_save` checks the package id, the generation and
+  each tree's source before it changes anything, so an `Err` (a stale rebase) leaves the package as
+  it was; after the checks nothing can fail. `to_bytes_rebasable` returns `Err` only where `to_bytes`
+  does (round 1, m1, the open question 1 of PR #533: a decline, not an `Err`, when a registry part
+  of the output cannot be read, so the caller keeps its bytes and falls back to the reopen, which
+  reports the same error). It also declines what a reopen of the output would refuse: parts that
+  add up to more than `max_package_bytes` (m2, `PackageTooLarge`), a Strict package relationship, an
+  output zip that does not match the parts (`RebaseDeclineReason` is `non_exhaustive`). Nothing in `serialize`, `write_node` or
+  `Package::to_bytes` changed, so docx and pptx output is unchanged by construction; the new walker
+  mirrors `write_node` and its output is compared with `serialize()` on every tree of the oracles.
+  (d) *Verification.* The Q2 oracle at Layer 2 (4,000 + 2,000 random documents x 4 rounds: output ==
+  `serialize()`; the rebased tree == a fresh parse, every span word, flag, count, census and
+  `AlternateContent` hint; no value borrows the old source and its `Arc` is freed; the same further
+  edits on the rebased and the reparsed tree serialize identically) and the package oracle (every
+  fixture of the three formats x seeds x 3 rounds of tree edits, `set_part`, `stage_part`,
+  `add_part`/`remove_part`; the rebased package equals one opened from the output in state, trees and
+  the bytes of every later save). Hand mutants, each killed by a named test: the Layer 2 half by
+  `rebase_equals_reparse` (`layer2_mutants_are_killed`); the package half by
+  `package_rebase_equals_reopen_on_fixtures`, `removing_an_original_part_renumbers_the_zip_indexes`,
+  `detached_replaced_and_added_parts_become_ordinary_parts_of_the_new_original`,
+  `numbering_after_a_rebase_is_a_reopens`, `registries_are_read_from_the_output`,
+  `a_stale_rebase_is_refused_and_changes_nothing` and
+  `a_registry_plan_made_before_a_rebase_is_stale_after_it` (`package_mutants_are_killed`). Round 1 added
+  `a_spelling_preference_on_a_clean_kept_part_does_not_survive_a_rebase` (and, at Layer 2,
+  `a_spelling_preference_on_a_clean_tree_does_not_survive_a_rebase`),
+  `an_unreadable_registry_part_declines_and_changes_nothing`,
+  `an_output_over_max_package_bytes_is_declined_like_a_reopen_refuses_it` and
+  `a_rebased_part_has_the_compression_of_the_output` (n1: a part held with a method the writer does
+  not use; without `part.compression = compression` it keeps the old one), each with a mutant. (e) *Known
+  divergences from a reopen* (bytes agree; the spike's findings ii and iii stay): an empty or
+  adjacent text item made by a lens edit stays in the rebased tree where a reparse has one item or
+  none; a CDATA value with `\r` keeps it. A copied subtree keeps its `AlternateContent` hint (only a
+  re-rendered node's is made exact). (f) *Cost* (release, `measure_rebase_cost` in `xml/node/rebase/tests.rs`, one process = median of 3,
+  run 3 times; a `large_workbook`-shaped sheet, 2,000 edited cells; Layer 2 only, no zip). 10,000
+  rows: `serialize` 1.1-2.1 ms, `serialize_for_rebase` 6.2-6.7 ms, `apply_rebase` 4.9-5.1 ms, so
+  recording + swap cost about +10 ms over a plain serialize. 100,000 rows: 4.8 / 52.4-53.5 /
+  43.3-43.9 ms, about +92 ms; 33,642 / 125,712 records of 20 bytes (0.7 / 2.5 MB). The spike's
+  figures were +2.7 / +70 ms: this walker is slower because it repoints every source-backed value
+  (one `Arc` swap per attribute and text, so the old source is freed: decision 4), recounts the
+  census and makes the output's `Arc<str>` (one copy of the part, 33 ms at 100k); the swap is
+  memory-bound (about 20 ns per node of 2.3M). Against a sequential `to_bytes` (67 / 659 ms in the
+  spike) that is +15% / +14%, so save + rebase is expected near 2.4x / 2.05x once the Base counts
+  are no longer re-read (decision 1); C6c measures it end to end.
+- **C6c: the xlsx rebase after a save, behind `SavePolicy` (2026-12-07).** (a) *API (`ooxml-xlsx`, crate-private).*
+  `SavePolicy::{Reopen, Rebase}` on the Journal (default `Reopen`; `set_save_policy`; tests force `Rebase`
+  with `OOXML_SAVE_POLICY=rebase`). `Workbook::to_bytes_rebasable` wraps `Package::to_bytes_rebasable`;
+  `Workbook::rebase_after_save` makes the output the package's original and brings the derived state to a
+  fresh open's. `Journal::save` under `Rebase` rebases in place and falls back to the reopen when the core
+  declines (decision 3), when a part other than a sheet, the workbook part and its rels, `[Content_Types]`,
+  the package rels, `styles` or `sharedStrings` was re-rendered, when the census has a block or a `bx`
+  formula, or on any error while rebuilding (the poisoned shadow is replaced at the swap, never kept; an
+  `Err` of the reopen is the save's `Err`, byte-identical Base and log). (b) *Derived state.* Kept, because
+  the edits maintain it against a tree the rebase does not change: every parsed tree, each sheet's context
+  and row index, the census of every sheet no edit removed or added an entry of (`Census::disturbed`),
+  with `results_stripped` cleared (a scan reads false: the spike's finding), the registries (R4's
+  `compact_sst` and `compact_styles` leave them a fresh activation of the output) and, while no census slice
+  was scanned again, the dependency graph. Rebuilt from the output as at open: the sheet list, names, calc
+  state and calcChain name, the census slice of a sheet an edit removed or added an entry of (a restored
+  formula has a later id than the cells after it) or whose bytes were replaced, the shared-string cache when
+  `sst` was re-rendered. Reset: comment, table and object bookkeeping, deleted sheet ids, the
+  `style_sensitive` memo. Decision 1: the new Base's `sst` counts come from R4 (`sst_counts_after_compaction`:
+  the registry's running `t="s"` count and the part's root), the style counts from the kept registry; no
+  sheet is scanned. (c) *Verification.* `workbook::state_diff` compares every `Workbook` field (exhaustive
+  destructuring) with a fresh open after each save in oracles 12 and 13, on all 58 committed xlsx fixtures
+  and in the fixed cases; memos (graph, registries, `style_sensitive`) are compared against their
+  activation. The style registry is refreshed after C7 (`refresh_styles_registry`), so the kept registry equals a scan of the output with no exception. Oracles 12 and 13
+  with `Rebase` forced, 2,000 cases of each generator in release, and the whole journal suite with `Rebase`
+  forced: 0 failures (the spike had 14). Mutants (each killed by a named test in `journal/tests/rebase.rs`):
+  no rebase (`mutant_no_rebase_is_killed`), a re-rendered sheet skipped, a stale census entry, a kept dirty
+  flag, the old package kept, a kept `results_stripped`, a disturbed sheet copied, a stale graph, a stale
+  shared-string lookup, a stale `sst` count; the StrictPackage decline is
+  `a_strict_package_relationship_declines_the_rebase_and_the_reopen_refuses`. (d) *Cost* (release, the §7.3
+  fixture, 2,000 ops, median of 3, `measure::rebase_cost`): 10,000 rows, sequential `to_bytes` 68 ms; save,
+  no rebase 2.17x; save + reopen 6.35x; **save + rebase 2.30x**; second-session append 33 us/op (reopen 85),
+  second save 2.01x. 100,000 rows: 654 ms; 1.94x; 6.32x; **2.05x**; 178 us/op (reopen 458). The 2x target is
+  met at 100k within noise and missed at 10k by what the save alone costs (2.17x without any rebase); the
+  rebase adds 0.13x / 0.11x.
+- **C6 (rebase after save) is the default (C6d, 2026-12-07).** (a) *Method.* A save leaves the shadow
+  rebased onto the output by the **span walk** (C6b, `Package::rebase_after_save`; C6c, the xlsx derived
+  state), not by the fallback. The fallback (C6a, PR #516: reparse the re-rendered parts, rebuild their
+  census and indexes) was not enough: it reparses the one re-rendered sheet and saved about 10% (save +
+  rebase 5.46x / 5.49x of a sequential `to_bytes` at 10k / 100k rows, against save + reopen 6.05x /
+  6.10x), so the 2x target stayed out of reach; the walk records the output's spans while serializing
+  and repoints the trees, which costs +10 ms / +92 ms. (b) *Default.* `SavePolicy::default()` is
+  `Rebase`; `Reopen` stays selectable (`Journal::set_save_policy`, crate-private; tests use
+  `OOXML_SAVE_POLICY=reopen|rebase` or the `rebase::policy` guard) as the escape hatch and as what a
+  rebase falls back to. Q7 is **(A) by default**: the kept shadow is the product of the save, and
+  **(A') is the fallback** for the saves the rebase cannot vouch for. (c) *Measured* (release, the §7.3
+  fixture, 2,000 ops, median of 3 per run, 3 runs; `measure::rebase_cost`). 10,000 rows, sequential
+  `to_bytes` 67.1-68.5 ms: save with no rebase 2.14-2.19x; save + reopen 6.02-6.34x; **save + rebase
+  2.27-2.30x**; second-session append 34-36 us/op (reopen 83-84); second save 1.97-2.02x (reopen
+  5.62-5.75x). 100,000 rows, 652-665 ms: 1.88-1.91x; 6.01-6.13x; **2.02-2.04x**; 163-177 us/op (reopen
+  457-459); second save 1.97-1.99x (reopen 5.90-6.06x). The 2x target is met at 100k within noise and
+  missed at 10k by the save itself (2.14-2.19x with no rebase at all): the rebase adds 0.11-0.13x.
+  (d) *Designer decisions* (2026-12-07, C6b, unchanged): 1. `base_sst_counts` comes from R4, not a
+  re-read per save. 2. A detached part (`stage_part`) is tested. 3. A deferred node makes the core
+  decline and the save reopens. 4. The old source is released after the swap. (e) *Verification under
+  the default.* The whole journal suite, default features and all features; oracles 12 and 13 (both
+  generators) at 2,000 cases in release, under the default policy and under `Reopen`; oracles 1, 7, 8,
+  11, 14 at their default counts; each in the same run as the mutants of C6c. The 2,000-case runs found
+  two differences in what the tests compare, neither in an output: `state_diff` compared the lazily
+  loaded `table_names` memo with a fresh open's (a save that changes nothing keeps the shadow and its
+  memo: the missing side now loads it); and the structural test's "replay rebuilds the shadow" compared
+  unsaved bytes, in which a registry kept active over a rebased save has already counted a string
+  overwritten by a number in the `sst` `@count` where a replayed shadow's inactive registry leaves the
+  Base's count until R4 (the saves agree; the check ignores that one attribute). It also found a
+  save-side bug unrelated to the policy, present under `Reopen` too (see the follow-ups). (f) *Fallbacks
+  to the reopen* (2,000 cases, release; test-only tally by reason): every one is "cannot vouch": a part
+  the rebase does not know was re-rendered (the allowed set is the sheets, the workbook part and its
+  rels, `[Content_Types]`, the package rels, `styles`, `sharedStrings`), or the census has a block or a
+  `bx` formula. The core never declined, no `rebase_after_save` failed, no count could not be derived.
+  Oracle 12: 893-948 of about 4,150 saves (22-23%) and 416 of 4,099 (10%) over the structural
+  generator; oracle 13: 807 of 5,957 (13.5%) and 603 of 6,006 (10%). By part (the
+  reviewer's probe, 300 cases of oracle 12, release): `xl/metadata.xml` from dynamic-array formulas (a content
+  op, not a barrier) about 35%; the chart-sheet bundle about 25%; sheet rels for hyperlinks only about 19%;
+  images about 8%; comments and vml about 6%; tables about 5%. (g) *Follow-ups.*
+  1. Widen the allowed part set (`metadata.xml` is covered since C6e, below; the sheet rels (hyperlinks) are covered since C6g, and the comment parts since C6h, the table parts since C6i and the worksheets' drawings and media since C6j, below), then the chart-sheet
+  bundle, images, comments and tables (each needs its derived state in `rebase.rs` and a `state_diff`
+  field), if the fallback rate matters in use; today it costs the reopen's 6x on those saves only. 2. Python binding tests (U8 transactions) run in CI's `python` job.
+  3. A save-side bug, not C6: oracle 12's default generator at 2,000 cases failed once with `dimension:
+  sheet 0: no cell differs, yet "A1:B2" is not the Base's "A1:A2"` for `Case { fx: Oracle("A1:A2"),
+  ops: [Style(Sheet2(0, 0), Font(false)), Barrier(Link { r: 8, kind: 0, text: 1 })] }`, under `Reopen`
+  as well; the seed is not committed (it would turn every default run red) and is for its own issue.
+  4. A second save-side bug, also under `Reopen`: oracle 1 over the structural generator failed once with
+  `fullCalcOnLoad: true in the output, expected false` for `Case { fx: Position, ops: [Content(Grid(0, 3),
+  Revert), Groups([(Earlier(0), Iso("2024-01-02T03:04:05.000Z"))])] }` (seed not committed, same reason). *Resolved (#537): not a product bug. The case writes a `t="d"` cell (`IsoDate`); P keeps such a cell's raw `t` and `v` (§4.4), so R3 seeds it, and the sequential path strips the `Everything` formulas and sets the flag too. The predicate's `Doc` dropped the raw value, read the cell as empty and expected no flag; `BaseCell` now carries it and the content comparison includes it. Fixed case in `oracle1.rs`.*
+  5. The #516 and #531 drafts are superseded. 6. (M2, upgraded from m2; fixed in C6d) After a fast truncate back to the commit mark, the shadow was not
+  a fresh open of the Base (a cell restore rewrote the `sst` `@count` from `refs`, the string cache kept the
+  cut ops' items, the registry stayed active), and a save with an empty log kept it as it was. This was
+  **not output-neutral** as m2 first said: the output was always the Base bytes (§7.2 step 1; §10.3), but the
+  kept shadow could later disagree with a fresh open under `Reopen` too (reproduced: a string written then
+  overwritten by a number, truncate to the mark, empty-log save: the string cache holds the session items).
+  Fix: `Journal` records that a fast truncate restored the shadow (`shadow_restored`); an empty-log save
+  replays the (empty) log, which is a fresh open of the Base, when the flag is set (a replay truncate and any
+  re-rendering save clear it), then returns the Base bytes. Decided by §7.2 (an empty log saves the Base,
+  and the shadow it keeps must be the Base's) and §10.3 (replay is the truncation; the fast path is a
+  shortcut to it), not by loosening a comparison. Tests: `an_empty_log_save_after_a_truncate_to_the_mark_is_a_clean_base`
+  (both policies, with and without a prior save, fast and replay, a string case and a structural case) and
+  the mutant `EmptyLogKeepsRestoredShadow`. The public test `transaction_round_trip_restores_the_entry_state`
+  that failed on PR CI was a separate flake: it built its two Journals from two `base()` calls, and
+  `Workbook::new` stamps `docProps/core.xml` with the wall clock to the second (about 2.5% of runs); it now
+  uses one Base.
+- **C6e: the rebase covers `xl/metadata.xml` (2026-12-08).** (a) *Derived state that reads the part.* One
+  thing: the census's `dynamic` flag of each formula entry, and the census block `UnknownCellMetadata`, are
+  decided by a `cm` value against the part's `XLDAPR` blocks with `fDynamic="1"` (`dynamic_array_cms`, read in
+  `formula_census`). Nothing else keeps a copy: the registries (strings, styles), the graph (it reads
+  `FCell::dynamic`, which is the census's), the sheet indexes and contexts, the Journal's Base counts and the
+  oracle predicates do not. The census now records the block set it was read against
+  (`Census::dynamic_cms`, compared by `state_diff` as "census dynamic-array cm blocks"). (b) *Rule.*
+  `xl/metadata.xml` joins the allowed set when it, or the workbook rels that name it, was re-rendered **and**
+  every block in `Census::dynamic_cms` is still a dynamic-array block of the part as the output will hold it
+  (a subset: the edits only append blocks; a block that was removed or collapsed, a part that does not
+  parse, or a removed relationship declines, and the save reopens). Then each kept slice's `dynamic`
+  flags are what a scan of the output reads, and a rescanned slice (a sheet an edit removed or added an entry
+  of, such as the new anchor) reads the output's part, so the new block resolves. The part named by the
+  workbook's first `sheetMetadata` relationship only (an orphan metadata part stays unvouched). After the
+  rebase the census is rebuilt from the output as at open, so `dynamic_cms` is a fresh open's. (c) *Tests*
+  (`journal/tests/rebase.rs`). `dynamic_arrays_across_saves_are_rebased`: a SEQUENCE spill, a second spill and
+  a row insert, a session cut back to the commit mark (empty-log save), a last session, on a workbook with no
+  metadata part and one with a block; every save is rebased, the outputs are `Reopen`'s, the white-box
+  comparison with a fresh open stays strict (no new exception: one new compared field),
+  oracle 13's `compare` agrees; `the_rebase_declines_a_metadata_part_that_drops_a_block_the_census_read`.
+  Mutants, each killed by a named test: a stale cm index (the census keeps the old block set;
+  `mutant_rebase_keeps_a_stale_cm_index_is_killed`), no metadata rebuild (a rescanned sheet reads `cm` against
+  the old blocks; `mutant_rebase_skips_the_metadata_rebuild_is_killed`), and the check skipped
+  (`mutant_rebase_skips_the_metadata_check_is_killed`). (d) *Fallbacks* (oracles 12 and 13, 2,000 cases of each
+  generator, release, `PROPTEST_RNG_SEED=7`, same cases before and after; saves that fell back, of which
+  re-rendered `xl/metadata.xml`): oracle 12 929 (351) -> 642 (0); 12 structural 402 (62) -> 348 (0); oracle 13
+  795 (277) -> 557 (0); 13 structural 565 (96) -> 479 (0). Saves with other unvouched parts beside the
+  metadata still fall back (the totals do not drop by the whole metadata count), and saves per run are unchanged.
+  The breakdown of what remains, by part (test-only tally `unvouched_count`): the chart-sheet bundle, the sheet
+  rels (hyperlinks), images, comments and tables. (e) *Cost* (release, the §7.3 fixture, 2,000 ops plus 20
+  SEQUENCE writes, median of 3 per run, 3 runs; `measure::rebase_cost_dynamic`). 10,000 rows, sequential
+  `to_bytes` 67-70 ms: save + reopen 6.0-6.3x; **save + rebase 6.1-6.5x before (it fell back) and
+  3.1-3.2x now**; second session 54 us/op (reopen 98-103), second save 2.0x. 100,000 rows, 674-682 ms: save +
+  reopen 6.1x; **save + rebase 5.95-6.13x before, 3.0x now**; second session 208-227 us/op, second save
+  1.9-2.0x. The rebase of such a save costs about 0.8-0.9x more than one without dynamic arrays (2.3x / 2.05x):
+  the sheet the new anchor disturbs is scanned again for its census.
+
 - **J2d: splice, echo ends, oracle 11 across epochs.** (a) *Splice* is
   `OpKind::Splice { axis, at, delete, values }` (`values[i]`: the new line `i`'s
   `(index on the other axis, value)` pairs, values only: no styles or heights),
@@ -3513,3 +3719,364 @@ Numbers follow the bibliography compiled for this ADR (Evidence, above).
 - [7-2] ExcelJS 4.x README.
 - [7-5] Open XML SDK: "How to: Parse and read a large spreadsheet document".
 - [7-8] Vajna, M. "InteropGrabBag in LibreOffice Writer." FOSDEM 2014.
+- **C6f: the rebase covers the chart-sheet bundle (2026-12-08).** (a) *Which parts.* The tally of the fallbacks of
+  oracles 12 and 13 (2,000 cases of each generator, release, `PROPTEST_RNG_SEED=7`; part occurrences over saves) showed
+  the chart sheet's `xl/chartsheets/sheetN.xml` in 260 / 263 / 234 / 291 fallbacks (12 / 12 structural / 13 / 13
+  structural), with its rels, `xl/drawings/drawingN.xml` (+ rels) and `xl/charts/chartN.xml` in the same saves; every chart
+  in the oracles is a chart sheet's. (b) *Derived state that reads them.* None. The sheet list, ids, kinds and positions
+  (`SheetEntry`, `first_visible`, `Env::sheets_lc`, the names' scopes) are read from the workbook part and are rebuilt by
+  every rebase (`Loaded::load`; `same_sheets` still refuses a rebase whose list differs from the session's); the census
+  scans worksheets, macro and dialog sheets only (a chart sheet has no entry, and the orphan scan is skipped by a rebase,
+  whose part list changes only by chart sheets and worksheets the session already tracked); the registries, the graph, the
+  indexes and the contexts are per worksheet; `ObjectState` (media index, shape high-water marks) is reset, as at open; the
+  deleted sheet ids are cleared (a fresh open takes them from the workbook part and the calcChain); the part-name and
+  relationship-id allocators are the package's `removed_names` / `removed_rel_ids`, which the core rebase clears
+  (`RemovalHistoryKept`, C6b); the drawing and chart counters are not state (`Numbered` takes the next free number
+  from the package, `drawing_shape_max` reads the drawing). `Workbook::refresh_chart_caches` and the formula rewrites read
+  the chart parts at the call. (c) *Rule.* `unvouched_parts` allows, besides what it did, the parts of the chart sheets'
+  bundles **as the output holds them**: each chart sheet's part and rels, the drawing its `drawing` relationship names with
+  its rels, and the charts that drawing's `chart` relationships name (`chartsheet_bundle`). A chart or drawing of a
+  worksheet is not in a bundle and still reopens (follow-up: images). (d) *Tests* (`journal/tests/rebase.rs`).
+  `chart_sheets_across_saves_are_rebased`: a chart sheet added and saved twice, a worksheet and a row insert beside it (the
+  insert rewrites the chart's formulas), a session cut back to the commit mark after a save, the chart sheet removed, a new
+  one added in the freed part names, a last save; on a Base with and without a chart sheet; every save is rebased, the
+  outputs are `Reopen`'s, and the white-box comparison with a fresh open (no new exception, no new compared field) and
+  oracle 13's `compare` pass after each save. `a_chart_sheet_save_rerenders_the_bundle_and_is_rebased` (the five parts
+  are re-rendered; a chart re-rendered alone in a second session is rebased) and `a_worksheets_chart_is_not_in_the_bundle`.
+  Mutants, each killed by a named test: the deleted sheet ids kept (a stale sheet-id counter;
+  `mutant_rebase_keeps_the_removed_sheet_ids_is_killed`), drawings and charts vouched by name instead of by what a chart
+  sheet reaches (`mutant_rebase_vouches_every_drawing_is_killed`), the bundle not vouched (`mutant_rebase_without_the_bundle_is_killed`).
+  (e) *Fallbacks* (same cases and seed before and after; saves that fell back; rebased plus fell back is unchanged per
+  run): oracle 12 642 -> 420; 12 structural 348 -> 104; oracle 13 557 -> 325; 13 structural 479 -> 123. Chart-sheet parts
+  among the unvouched: 0 after. Every other part's count is unchanged. What remains, by part: the sheet rels (hyperlinks),
+  images (their drawings and media), comments and vml, tables. (f) *Cost* (release, `measure::rebase_cost_chartsheet`,
+  the §7.3 fixture, 2,000 ops plus one chart sheet, median of 3, one run per row; `OOXML_NO_CHARTSHEET_BUNDLE=1` is the
+  "before"): 10,000 rows, sequential `to_bytes` 75-78 ms: save + rebase 8.28x before (it fell back; save + reopen 8.64x) ->
+  **3.73x** now (save + reopen 7.64x), second session 102 -> 42 us/op, second save 2.07x -> 1.96x. 100,000 rows, 692-707 ms:
+  7.76x -> 7.79x (save + reopen 7.89-8.43x): the save is dominated by something the rebase does not touch. Both
+  policies pay it, and a worksheet add instead of the chart sheet gives 2.75x at 100,000 rows. `add_chart_sheet` ends in
+  `Workbook::rebuild()`, which resets the registries, contexts and indexes; the save's R4 then probably activates
+  them by scanning every sheet again (not profiled). That is the edit side, not the rebase (open question).
+- **C6f follow-up: `add_chart_sheet` keeps the registries across its rebuild (2026-12-08).** (a) *Profile* (release,
+  100,000 rows, 2,000 ops plus one chart sheet, one run; timing instrumentation in `save_inner`, not committed). Of the
+  Rebase save's 2.4 s: R4 (`compact_sst` and `compact_styles_deferred`) **1.0-1.09 s** (a session that kept its registries:
+  0.09 s), `refresh_styles_registry` 0.47-0.52 s (the same with and without the add), `to_bytes_rebasable` 0.67 s,
+  `finish_calc` 0.07 s, the rebase 0.08 s. Sequentially (`measure::chart_sheet_phases`): `add_chart_sheet` 510 ms,
+  of which `Workbook::rebuild` alone 439 ms, `to_bytes` after it 654 ms (the same for a worksheet add). So the
+  suspected cause was half right: `rebuild()` itself is a one-time 0.44 s of the add (0.7x a `to_bytes`) and not what the
+  save pays; what the save pays is that `rebuild()` also resets `registries`, so R4 activated the string and the style
+  registry by scanning every worksheet. (b) *Update.* A chart sheet adds no worksheet, string or style, and the
+  registries are not position-keyed (the string registry: the part, the item lookup, `t="s"` counts; the style
+  registry: the tables and the largest references), so `add_chart_sheet` keeps them across `rebuild()`, **provided the add stripped no `t="s"` cell** (review round 1, M1: under the default policy the add strips the cached values of 3D-reference formulas, and the string registry's `refs` counts those cells; then the string registry is dropped and the next write scans, as before; the strip clears `t` and `<v>`, never `s`, so the style registry is always kept; the file's `sst/@count` is not lowered at the add, as for a worksheet add on main, a follow-up); everything else
+  `rebuild()` refreshes is read from the workbook part or keyed by sheet position and is rebuilt as before. When kept, the string
+  lookup equals a fresh activation (checked directly); the style registry's `max_ref` memo (a guard against references
+  that dangle in the original, which writes do not raise) is lower than a scan's after a style write and is not
+  compared: writes after the adds give the bytes of a workbook that rescanned. A refused add changes nothing
+  (`a_refused_chart_sheet_leaves_the_bytes_unchanged`). (c) *Tests* (`journal/tests/rebase.rs`):
+  `chart_sheets_keep_the_registries_across_saves` (Journal saves under Rebase and Reopen, equal bytes, white-box
+  comparison and `compare` after every save; a Base with tables, an image and names with a `localSheetId`),
+  `add_chart_sheet_keeps_the_registries_equal_to_a_scan`; mutant `mutant_add_chart_sheet_drops_the_registries_is_killed`
+  (the restore removed by hand also fails the test above); `a_chart_sheet_that_strips_string_caches_leaves_the_counts_of_a_fresh_open` (M1, default policy, `t="s"` caches of 3D formulas, positions 0-3, next write equals a reopen's) and `mutant_chart_sheet_restores_a_stale_string_registry_is_killed`. Oracles 12 and 13 (both families, and the chart-sheet
+  generators), 2,000 cases, `PROPTEST_RNG_SEED=7`, Rebase: pass. (d) *Cost* (`measure::rebase_cost_chartsheet`, median of
+  3; before = `OOXML_CS_DROP_REGISTRIES=1`): 10,000 rows save + rebase 3.87x -> **2.39x**, save + reopen 7.76x -> 6.23x;
+  100,000 rows 3.56x -> **2.14x** and 7.80x -> 6.41x (a save without the add: about 2.0x and 6.1x). What remains is
+  the reopen's own cost and R4/`refresh_styles_registry`. Not done: a worksheet add (`finish`) and the other structural
+  ops also drop the registries through `rebuild()`; narrowing them needs the same argument per op (a deleted sheet
+  changes the `t="s"` counts).
+- **C6f follow-up 2: the other structural ops keep the registries across their rebuild (2026-12-08).** (a) *Which ops.*
+  Every public op that ends in `Workbook::rebuild()` reset `registries`, so the next string or style write (and the
+  next save's R4) scanned every worksheet to activate them again: 1.03-1.32 s (1.6-2.0x a `to_bytes`; 105-127 ms at 10,000 rows) at 100,000 rows for each op in the table below
+  (`measure::structural_ops_cost`, release, median of 3; the chart-sheet add had been fixed already). (b) *What a registry
+  depends on.* The string registry: the part, the item lookup (`si` bytes), `entries`, and `refs` = the `t="s"` cells over
+  the census sheets. The style registry: the styles part's tables and `max_ref`: the largest `s`/`style` over the census
+  sheets, and the largest number found after `numFmtId`, `dxfId`, `DxfId` in the **text of every XML part**
+  (`scan_ids`). `rebuild()` now goes through `rebuild_keeping(allow_empty, Keep)`, which puts back what an op names; the
+  default (`Keep::NONE`) is the old behaviour. `Change::keep_effective` takes the string registry back when the op's
+  `invalidate` stripped `t="s"` cells (`removed_shared_refs != 0`; round 2 M1 of #551), and
+  `Keep::unless_style_scan_text` takes the style registry back when a text the op adds or removes has one of the three
+  scan names (a sheet, name or table name `a dxfId='9' b`; a pathological name, but the scan reads text). (c) *Ops and
+  conditions.* **Kept** (strings unless a strip of `t="s"`; styles unless a scan name): `add_sheet`, `add_sheet_with_id`
+  (the new sheet has no cell; the name is checked), `add_chart_sheet` (the name and the chart's `Debug` text),
+  `move_sheet` (a reorder; no text added), `rename_sheet` (formula text, names and targets are rewritten, no cell; the old and
+  new name and every rewritten text are checked for scan names; PR #554 round 1 m1), `rename_table` and `rename_table_column` when the header cell is not rewritten (names checked).
+  Kept without the strip condition (the op has no `invalidate`, no cell): `set_sheet_state` (strings; styles unless the
+  workbook part has a scan name), `set_tab_color(_attributes)` (strings; styles unless an old or new attribute value
+  has one), `set_defined_name(s)`, `set_global_defined_name(s)`, `Worksheet::set_print_references` (strings; styles
+  unless the workbook part or an argument has one). `Worksheet::insert_rows` and `insert_cols`: styles unless the insert deletes a `<col>` (formatting shifted
+  entirely past XFD leaves with its `style`; PR #554 round 1 m2), because an insert adds no cell and renumbers and no
+  other `s`, `style`, `dxfId` is added or removed, strings iff `delta == 0`, i.e. no `t="s"`
+  cache was stripped (when it was, `SharedStrings::apply` has adjusted `refs` by the strip's count already, but the
+  count is not argued here, so the registry is dropped). **Not changed** (equality not shown): `delete_sheet`,
+  `delete_sheet_strict`, `delete_sheet_allow_empty` (the sheet's `t="s"` cells, its largest `s` and the text of its
+  parts leave both registries), `Worksheet::delete_rows` and `delete_cols` (the same for the deleted cells; the grid
+  plan's `deleted_strings` reads `t` with `attr`, a scan reads it normalised, and adjusting `refs` by it would need that
+  agreement shown), and every op that ends in a shifted write (`rename_table_column` with a header cell,
+  `insert_table_rows`, `append_table_rows`, the table-column inserts: `apply_steps` with `shifted_sheet` rebuilds after
+  the write; the registries there are written by the write and were not argued against a shift). (d) *Tests*
+  (`journal/tests/keep.rs`; `rebase.rs::structural_ops_keep_the_registries_across_saves`): per op and per calc policy
+  (default, `KeepStaleCaches`, `Deferred`), on a base with 3D references, `CELL` and dependent caches stored as `t="s"`,
+  a table, and a sheet whose strings and style nobody else uses, with the registries activated bare and by writes:
+  what is kept equals a fresh activation (string lookup and `refs`; the whole style state, `max_ref` included, for the
+  bare activation), the next writes' bytes equal a reopen's, and the expectation of which registry survives is
+  asserted; scan-name text; refused calls (`Err` => byte-identical); Journal sessions under `Rebase` and `Reopen` write
+  equal bytes with `check_shadow` and `compare` after each save. Mutants: `DELETING_OPS_KEEP` (a deleting op restores
+  both registries; killed by `mutant_deleting_ops_keep_the_registries_is_killed`), `STRUCTURAL_KEEPS_STRIPPED_STRINGS`
+  (restore after a strip; `mutant_restoring_after_a_strip_is_killed`), `STRUCTURAL_DROPS_REGISTRIES` (the old
+  behaviour; `mutant_dropping_everything_is_killed`), `STYLE_SCAN_TEXT_IGNORED`
+  (`mutant_ignoring_the_style_scan_text_is_killed`). Five `journal/tests/fast.rs` tests used an insert as the way to a cold
+  style registry; `insert_first_row` now drops the registries itself. Oracles 12 and 13 (both families), 2,000 cases,
+  `PROPTEST_RNG_SEED=7`, Rebase, `--all-features`: pass. (e) *Cost*: `measure::structural_ops_cost` (release, `--all-features`, 2,000 session writes first, median of 3; before = the same tree with `OOXML_KR_DROP=1`'s behaviour, run from main). The next string write plus the next style write, 100,000 rows: `add_sheet` 1,110 -> **71 ms**, `move_sheet` 1,320 -> 267 ms (71 ms of it the registries, the rest the first write loading the moved sheet's index), `rename_sheet` 1,114 -> 72, `set_sheet_state` 1,113 -> 71, `set_tab_color` 1,113 -> 72, `set_defined_name` 1,119 -> 71, `set_print_references` 1,108 -> 72, `insert_rows` 1,767 -> 75, `insert_cols` 1,130 -> 73, `rename_table` 1,119 -> 82; `delete_sheet`, `delete_rows`, `delete_cols` and `rename_table_column` (header cell) unchanged (1,110 / 1,748 / 1,278 / 1,034 ms before, 1,117 / 1,707 / 1,215 / 1,108 after). A Journal save under Rebase after one logged op, against a sequential `to_bytes`, 100,000 rows: `add_sheet` 3.73x -> **2.25x**, `move_sheet` 4.03x -> 2.50x, `rename_sheet` 3.74x -> 2.23x, `insert_rows` 4.45x -> 2.62x, `delete_sheet` 4.69x -> 4.61x and `delete_rows` 4.43x -> 4.43x (unchanged); 10,000 rows: 3.81x -> 2.39x, 4.21x -> 2.74x, 3.94x -> 2.43x, 4.73x -> 2.79x, delete_sheet 4.62x -> 4.76x, delete_rows 4.66x -> 4.61x. What remains of a kept save is the Rebase's own cost, `refresh_styles_registry` and, for a structural op, `rebuild()` itself (0.44 s at 100,000 rows in the op, not in the save). The deleting ops stay at the scan; the same argument per op (the exact `refs` and `max_ref` after the deleted cells) would remove it.
+- **C6f follow-up 3: deletes keep the string registry, with its `t="s"` count lowered (2026-12-09).**
+  (a) *What changes.* `delete_sheet` (and `_strict`, `_allow_empty`), `Worksheet::delete_rows` and `delete_cols`
+  no longer drop the string registry (PR #554 round 1's recommendation). The registry's only state a delete moves
+  is `refs`, the number of `t="s"` cells over the census sheets (the part, the item lookup and `entries` are those of
+  the untouched `sst`), so keeping it is exact when `refs` is lowered by every `t="s"` cell that leaves the scan:
+  the deleted cells and the cells `invalidate` strips (under `StripDependentCaches` only; the other two policies
+  plan the strip and apply nothing). *The style registry is still dropped* (the deleted cells' `s`, a deleted sheet's
+  `<col style>` and the `numFmtId`/`dxfId` text of its parts leave the scan, as in PR #554 m2). (b) *The count.*
+  `delete_sheet`: the scan of the deleted worksheet's part (what the sequential op already uses for `sst/@count`)
+  plus `strip_cells`' count for the other sheets, taken off in `finish` after the rebuild (`Change::exact_refs`,
+  `lower_kept_refs`); a chart sheet has no cell, only the strips count. The sheet's part is the first member of
+  `closed_set`, and another census sheet's part is never in it (its workbook relationship is a use from outside the
+  set, so the fixpoint keeps it), so no other sheet loses cells. `delete_rows`/`delete_cols`: `SharedStrings::apply`
+  already adds `delta = -(deleted t="s" cells + strip.shared_refs)` to `refs` when the registry is active (the call
+  activates it first), so the grid path only stops dropping it. *Spelling*: the grid plan reads `t` through
+  `attr().trim() == "s"`, `scan_sheet` through the normalised value; the test table pins that `t=" s "`,
+  `t="&#115;"` and `t="s&#10;"` agree. *Overlap guard*: a cell both deleted and stripped would be subtracted twice;
+  the grid records the deleted `t="s"` cells' positions and drops the registry when a strip position equals one.
+  It is reachable (PR #555 round 1, M1): an array formula whose anchor lies outside its own `ref` (`A5` with
+  `ref="A1:A3"`, or `E1` with `ref="A1:C1"`) reads the deleted band; the anchor survives as a dependent and the
+  strip clears the `t="s"` caches of the whole `ref` rectangle, which the delete removes (the `ArrayFormulaSplit`
+  refusal only covers a `ref` cut partly). Without the guard `refs` goes below zero. Tested by
+  `a_cell_both_deleted_and_stripped_is_not_counted_twice` and `the_overlap_guard_fires_under_the_default_policy_only`
+  (rows and columns, three policies, scan equality and bytes = reopen), killed-mutant `DELETE_IGNORES_OVERLAP`
+  (which no earlier test killed). Other shapes probed: a deleted shared-formula master whose child is stripped (the
+  deleted master is not a dependent: no overlap); `delete_sheet` excludes the deleted part from its strip
+  (`gone_part`): no overlap. (c) *Paths that still drop*: the style registry on
+  every delete; both registries on `rename_table_column` with a header write and the table-row ops (unchanged,
+  they end in a shifted write); the string registry of a grid delete with the overlap above. No path of the three
+  ops drops the string registry otherwise. Not touched: an insert that strips still drops it (`delta != 0`;
+  PR #554 round 1 shows `apply`'s `refs` equals a scan there, a follow-up). (d) *Tests*
+  (`journal/tests/keep.rs`): the 18-op table (per op, per calc policy, bare activation and activation by writes)
+  now expects the string registry kept after a delete and the style registry dropped, with six more delete cases
+  (a sheet in the 3D range, with the table, with the formulas; rows under a dependent; rows of cached formulas; a
+  precedent column); `deletes_lower_the_kept_string_count_exactly` (a hand-made sheet with three spellings of
+  `t="s"`, a `t="str"` cell, a shared formula whose master is deleted, merged cells, caches of a precedent; each
+  op in all three policies, by bare activation and by writes: `refs` equals the cells left, the registry equals a
+  scan, the writes after equal a reopen's, and the table of cells each op takes is pinned, so the strips are
+  counted: 8/3/3 for the first row delete, 11/9/9 for `delete_sheet(Sheet1)`, ...);
+  `an_item_whose_last_use_is_deleted_is_reused_and_saved_as_after_a_reopen` (the last use of an item, a sheet holding
+  the only uses of three items, a column holding the only uses of two: then a reuse of an item nothing uses, a new
+  item, an orphan written then overwritten, saved bytes equal to a reopen's); `the_caches_a_delete_strips_are_counted`
+  (3D strips, dependents and a precedent column under the default policy);
+  `journal/tests/rebase.rs::deletes_keep_the_string_registry_across_saves` (four Journal saves per base, row and
+  column and sheet deletes between writes, Reopen = Rebase bytes, white-box `check_shadow` and `compare` after each
+  save). *Mutants*: `DELETE_FORGETS_STRIPPED_USES` (lowers by the deleted cells only; killed by
+  `mutant_forgetting_the_stripped_uses_is_killed`, i.e. `the_caches_a_delete_strips_are_counted` and the pinned
+  table; the Journal's shadow strips nothing, so the Journal sessions cannot see it), `DELETE_SUBTRACTS_TWICE` (killed
+  by `mutant_subtracting_twice_is_killed` and by `mutant_subtracting_twice_is_killed_by_the_journal_sessions`: R4
+  asserts its count equals the registry's running `refs`), and the existing `DELETING_OPS_KEEP` (restores both
+  registries unrefreshed; killed by the style expectation and the scan equality). Oracles 12 and 13 (both
+  families), 2,000 cases, `PROPTEST_RNG_SEED=7`, Rebase, `--all-features`, release: pass. (e) *Cost*
+  (`measure::structural_ops_cost`, release, `--all-features`, 2,000 session writes first, median of 3; before =
+  `OOXML_KR_DROP=1`, which gives the old behaviour of the three ops). 100,000 rows: the next string write after
+  `delete_sheet` 547 -> **61 ms**, `delete_rows` 741 -> 63, `delete_cols` 567 -> 61; the next string plus style
+  write 1,114 -> 630, 1,698 -> 1,025, 1,210 -> 697 (the style write still scans every sheet). A Journal save under
+  Rebase after one logged op against a sequential `to_bytes`: `delete_sheet` 4.66x -> **3.96x**, `delete_rows`
+  4.44x -> **3.69x**; 10,000 rows 4.64x -> 3.93x and 4.70x -> 3.99x (next string write 57 -> 6 ms, 73 -> 6). What
+  remains is the style registry (`refresh_styles_registry` and the style write's scan: dropping it needs the
+  deleted `s` and `style` maxima argued, the same as PR #554 m2) and the op itself.
+- **C6g: the rebase covers a worksheet's relationships part that only gained hyperlink relationships (2026-12-08).**
+  (a) *Which saves.* The tally of C6f's fallbacks (same cases and seed) had `xl/worksheets/_rels/sheet1.xml.rels`
+  in every fallback of oracle 12 (420) and 12 structural (104), and in 297 of oracle 13's 325 and 117 of 13
+  structural's 123 (the rest do not re-render it). `set_hyperlink` with an external target adds a
+  relationship (a new relationships part when the sheet has none); `remove_hyperlink` keeps the relationship
+  (several links may share an Id), so a removal re-renders no rels. (b) *Derived state that reads a sheet's rels.*
+  One thing is cached: `SheetContext` (`load_context`) reads the table, pivot-table and query-table
+  relationships, and a hyperlink op does not touch them; the context is kept, as for any sheet the session edits.
+  Everything else reads the rels at the call: the hyperlink reads (`Workbook::hyperlinks`), the comment, image and
+  table writers, `sheet_ops`' scans. The Id allocators are the package's: a new `Id` is the next free one in the
+  rels as they are plus `removed_rel_ids`, which the core rebase clears (`RemovalHistoryKept`, C6b), and a rebased
+  package's rels part is the output's bytes, so the Id after a rebase is a reopen's (a hyperlink, then an image, a
+  note or another link on the same sheet; checked against `Reopen`'s output). The comment, table and object
+  bookkeeping is reset by every rebase already. **No state is added**; the rule is what the rebase vouches for.
+  (c) *Rule.* `unvouched_parts` allows a worksheet's relationships part that the save re-renders when the
+  relationships of the part differ from the Base's only among those of type `hyperlink`: every other
+  relationship (Id, type, target, mode) is in both and equal, none gained, lost or changed. The Base is the
+  Journal's (`to_bytes_rebasable_against(Some(&base))`, opened as a package only when such a part is re-rendered; a
+  worksheet with no rels part in the Base has the empty set). A hyperlink relationship may be gained freely
+  (none is read). Without the Base, or when either side's rels cannot be read, nothing is vouched. A save that
+  also gains a table, a note or an image relationship keeps falling back (and, since each adds a part that is not
+  vouched, would anyway); an image added to a drawing the Base already has changes no sheet relationship, so
+  only the drawing keeps that save from the rebase. (d) *Tests* (`journal/tests/rebase.rs`).
+  `hyperlink_sheet_rels_across_saves_are_rebased`: a link added and saved twice, a second link and a row insert, a
+  session cut back to the commit mark after a save, a link replaced (removed, the same cell linked elsewhere), a
+  last link, then an image and a note on the sheet, a link after them, another image and a link; on a Base with
+  no rels part and on a Base whose sheet has a note, an image and a link already. The outputs are `Reopen`'s byte
+  for byte (so the Ids are), the six saves with only links are rebased and the two with an image or a note
+  reopen, the white-box comparison with a fresh open (no new exception, no new compared field) and oracle 13's
+  `compare` pass after each save. `a_link_on_a_sheet_with_a_table_is_rebased` (the context's tables are kept and
+  equal a fresh open's), `the_rebase_vouches_a_sheet_rels_part_only_for_hyperlink_relationships` (another
+  relationship gained or lost declines; a second hyperlink relationship does not; no Base, no vouching).
+  `a_part_outside_the_whitelist_falls_back_to_the_reopen` now uses an image: its hyperlink is rebased.
+  Mutants, each killed by a named test: any sheet rels change vouched
+  (`mutant_rebase_vouches_any_sheet_rels_is_killed`; this one pins the policy, as no derived state reads a
+  non-hyperlink relationship that an op could add without another unvouched part), the Base's rels read as empty
+  (`mutant_rebase_reads_the_base_rels_as_empty_is_killed`), the old package kept
+  (`mutant_rebase_keeps_the_old_package_is_killed_by_a_hyperlink_save`: the rels stay a dirty tree and the Id history
+  is the session's). A stale Id counter cannot be injected here (the allocator is the core's, whose mutant
+  `RemovalHistoryKept` is killed by `numbering_after_a_rebase_is_a_reopens`). (e) *Fallbacks* (same cases and
+  seed, release; saves that fell back; saves a worksheet's rels part alone kept from the rebase, counted by the
+  test-only tally, are 0 after in all four): oracle 12 420 -> 249; 12 structural 104 -> 50; oracle 13 325 -> 229;
+  13 structural 123 -> 78. The part counts of comments, vml, drawings, media and tables are unchanged; the
+  remaining `sheetN.xml.rels` occurrences (249 / 50 / 201 / 72) are saves that also re-render one of those. What
+  remains, by part: images, comments and vml, tables. (f) *Cost* (release, `measure::rebase_cost_hyperlinks`, the §7.3
+  fixture, 2,000 ops plus 20 external links, median of 3; `OOXML_NO_HYPERLINK_RELS=1` is the "before"). 10,000
+  rows, sequential `to_bytes` 67 ms: save + rebase 6.20x before (it fell back; save + reopen 6.05x) -> **2.36x**,
+  second session 86 -> 33 us/op, second save 2.09x -> 2.04x. 100,000 rows, 679-684 ms: 6.11x -> **2.11x**
+  (save + reopen 6.19x / 6.16x), second session 452 -> 171 us/op, second save 1.92x -> 1.94x.
+- **C6h: the rebase covers the comment parts (2026-12-08).** (a) *Tally* (oracles 12 / 12 structural / 13 / 13
+  structural, 2,000 cases, release, `PROPTEST_RNG_SEED=7`; each fallback once, under the set of families of the parts
+  it left unvouched; the test-only `REBASE_SETS` line). Before C6h, 249 / 50 / 229 / 78: comments/VML 99 / 20 / 117 / 38
+  (alone or with the sheet rels: 89 + 0 / 20 / 112 / 38; the rest with tables or images), tables 91 / 15 / 61 / 17,
+  images and drawings 71 / 15 / 56 / 23; worksheet charts and other parts 0. The comments family is the largest in all
+  four and needs no `ooxml-core` change and no decision beyond C6g's rule. (b) *Derived state that reads the parts.*
+  None is cached from them. The comment bookkeeping (`comment_guids` and its scanned flag, `vml_block_high`) and
+  `ObjectState` (`known_shapes`, `scanned_note_shapes`, `shape_high_water`, the media index) are reset by every
+  rebase, as at open, and read the trees on the first use; the part-name allocators (`xl/comments{}.xml`,
+  `xl/drawings/vmlDrawing{}.vml`, the threaded-comment and person parts) and the relationship-id allocator are the
+  package's `removed_names` / `removed_rel_ids`, cleared by the core rebase; the census, registries, graph, indexes and
+  contexts read neither the comment parts nor `legacyDrawing`; `SheetContext` reads only table, pivot and query-table
+  relationships. **No state is added.** (c) *Rule.* `unvouched_parts` allows, besides what it did, the parts that the
+  output's worksheets name by a `comments`, `vmlDrawing` or `threadedComment` relationship, and the workbook's
+  `person` part (`comment_parts`); and a worksheet's relationships part now also when only relationships of those
+  three types (besides `hyperlink`) were gained, lost or changed, every other relationship being the Base's
+  (`is_family_rel`). A drawing or a table is not vouched (an edit of one re-renders its part alone, and falls back);
+  neither are the relationships of a VML drawing (a header or footer image adds a media part and keeps reopening).
+  (d) *Tests* (`journal/tests/rebase.rs`). `note_parts_across_saves_are_rebased`: a note added and saved twice; a
+  second note with rows inserted above (the anchors move); a session cut back to the commit mark after a save; a note's
+  text replaced; a note removed; a note added after the removal (the part names and relationship Ids are the freed
+  ones); a note and a link in one save; every note removed; on a Base without notes, one with two notes and one with a
+  threaded comment. The outputs are `Reopen`'s byte for byte, all eight saves with a log are rebased, and the white-box
+  comparison with a fresh open (no new exception, no new compared field) and oracle 13's `compare` pass after each
+  save. `comment_parts_are_vouched_and_other_object_parts_are_not` (a note edit re-renders the comments part alone and is
+  rebased; a table edit is not). Mutants, each killed by a named test: the comment GUIDs, VML block high-water and
+  object shape ids kept (`mutant_rebase_keeps_the_comment_state_is_killed`), every `xl/drawings/` and `xl/tables/`
+  part vouched by name (`mutant_rebase_vouches_every_object_part_is_killed`), the comment parts not vouched
+  (`mutant_rebase_without_the_comment_parts_is_killed`); C6g's `mutant_rebase_vouches_any_sheet_rels_is_killed` still
+  pins "any relationship change vouched". (e) *Fallbacks* (same cases and seed; saves that fell back; rebased plus
+  fell back is unchanged per run): oracle 12 249 -> 160; 12 structural 50 -> 30; oracle 13 229 -> 117; 13 structural
+  78 -> 40. The comments family's share is 0 where it stood alone or with the sheet rels (89 / 20 / 112 / 38 saves);
+  a save that also adds a table or an image still falls back for that part (6 + 2 + 2 / 0 / 5 / 0 saves, now counted
+  under tables or images). What remains: tables with their sheet rels 89 / 15 / 61 / 17, images and drawings with
+  their sheet rels 71 / 15 / 56 / 23. (f) *Cost* (release, `measure::rebase_cost_notes`, the §7.3 fixture, 2,000
+  ops plus 20 notes, median of 3; `OOXML_NO_COMMENT_PARTS=1` is the "before"). 10,000 rows, sequential `to_bytes`
+  67 ms: save + rebase 6.29x before (it fell back; save + reopen 6.14-6.33x) -> **2.29x**, second session 86 -> 33
+  us/op, second save 2.06x -> 2.01x. 100,000 rows, 655-659 ms: 6.16x -> **2.04x** (save + reopen 6.13-6.15x), second
+  session 445 -> 160 us/op, second save 2.01x -> 2.00x.
+- **C6i: the rebase covers the table parts (2026-12-08).** (a) *Tally* (oracles 12 / 12 structural / 13 / 13
+  structural, 2,000 cases, release, `PROPTEST_RNG_SEED=7`). Before C6i, 160 / 30 / 117 / 40: tables with their sheet
+  rels 89 / 15 / 61 / 17 (plus 6 / 0 / 5 / 0 that also add an image, counted under both), images and drawings with
+  their sheet rels 71 / 15 / 56 / 23. (b) *Derived state that reads the table parts*, every reader: the `SheetContext`
+  (`load_context`: `tables`, a `TableHeader` per `tablePart`, read from the sheet's `table` relationships and the table
+  parts; kept by the table edits, which push or remove the header in the same apply step, and cleared with the
+  `indexes` by every structural op's `rebuild`); the workbook-wide id and display-name registry (`table_high_water`,
+  `table_names`, filled by `load_table_names` from every table part and slicer cache; reset by every rebase, as at
+  open, and read again on the first use, so a removed table's id is a fresh open's and not the session's); the
+  part-name allocator for `xl/tables/tableN.xml` and the relationship-id allocator (the package's `removed_names` /
+  `removed_rel_ids`, cleared by the core rebase); structured references in formulas (formula text in the sheets,
+  defined names and other table parts; the census reads none of it, and a rename re-renders those parts, which are
+  vouched or fall back); autofilter (`table/autoFilter` lives in the table part; `sheet/autoFilter` is the sheet's).
+  **No state is added and none is rebuilt beyond C6a-C6h**: the white-box comparison with a fresh open (contexts
+  included, no new exception) passes after every save below. A reload of the touched sheets' contexts was written as
+  an option and found unnecessary (the edits keep them equal to a fresh load), so it is not done. (c) *Rule.* The
+  `table` relationship joins the sheet-rels family (`is_family_rel`); `unvouched_parts` allows the parts the output's
+  worksheets name by a `table` relationship (`table_parts`). A table part with no `table` relationship naming it, and
+  a `table` relationship that names another kind of part, are not vouched. (d) *PR #546 review m1, n1.* Every named
+  comment or table part is vouched only when its content type is the one its relationship promises
+  (`named_parts`: `comments`, `vmlDrawing`, `threaded comments`, `person`, `table`); a `comments` relationship that
+  names a drawing, or a `threadedComment` one, no longer vouches it. The mutant switch `VOUCH_EVERY_VML_DRAWING` is
+  `VOUCH_EVERY_OBJECT_PART` (it vouches the drawings), and the rule test asserts an image save, which is declined.
+  (e) *Tests* (`journal/tests/rebase.rs`). `table_ops_across_saves_are_rebased`: a table added and saved twice; its
+  style and a filter button; rows inserted below the sheet's table and image (at or above a table is refused by
+  design, `StructureBlocked`, so a table is never resized by a structural op); a second table on another sheet
+  after the rebase (its id and name are a reopen's); a session cut back to the commit mark after a save; a table
+  removed; a table added after the removal (the freed id, name and part name); a table with a totals row (a
+  structured reference); two tables removed. On a Base without tables and one whose sheet has a table, a note and an
+  image. Outputs are `Reopen`'s byte for byte, all saves rebased, the white box and oracle 13's `compare` pass after
+  each. `a_table_rename_is_rebased`: `rename_table` (applied to the shadow, it is not a Journal op) with structured
+  references on both sheets. `table_parts_are_vouched_by_relationship_and_content_type`,
+  `a_comment_relationship_vouches_only_a_part_of_the_comment_content_type` (the m1 cases). Mutants, each killed by a
+  named test: the table id high-water mark and name registry kept
+  (`mutant_rebase_keeps_the_table_registry_is_killed`, white box after a removal of the highest id); every
+  `xl/tables/` part vouched by name (`mutant_rebase_vouches_every_table_part_is_killed`); the table parts not vouched
+  (`mutant_rebase_without_the_table_parts_is_killed_by_the_fixed_cases`); a relationship vouching whatever the content
+  type (`mutant_rebase_ignores_content_types_is_killed`, both rule tests). (f) *Fallbacks* (same cases and seed):
+  oracle 12 160 -> 71; 12 structural 30 -> 15; oracle 13 117 -> 56; 13 structural 40 -> 23. Every remaining one is
+  images and drawings with their sheet rels, unchanged (71 / 15 / 56 / 23); the tables' share is 0, nothing else
+  changed. (g) *Cost* (release, `measure::rebase_cost_tables`, the §7.3 fixture, 2,000 ops plus 20 tables, median of
+  3; `OOXML_NO_TABLE_PARTS=1` is the "before"). 10,000 rows, sequential `to_bytes` 67-68 ms: save + rebase 6.06x
+  before (it fell back; save + reopen 6.01-6.46x) -> **2.36x**, second session 84 -> 33 us/op, second save 1.99x ->
+  2.02x. 100,000 rows, 673-677 ms: 6.03x -> **2.10x** (save + reopen 6.06x / 6.10x), second session 457 -> 172
+  us/op, second save 1.94x -> 1.93x.
+- **C6j: the rebase covers the worksheets' drawings, their relationships and media (2026-12-08).** (a) *Tally*
+  (oracles 12 / 12 structural / 13 / 13 structural, 2,000 cases, release, `PROPTEST_RNG_SEED=7`). Before C6j, with
+  the C6i generators: 71 / 15 / 56 / 23, every one "images/drawings + sheet rels" (the sheet's `drawing`
+  relationship, the drawing, its rels and `xl/media/*`); worksheet charts (`xl/charts/*` reached from a worksheet
+  drawing) 0, as in C6h. They are therefore not covered: a worksheet's chart part that a save re-renders (a sheet
+  rename or a structural op rewrites its formulas) still reopens (`a_worksheets_chart_is_not_in_the_bundle`, and the
+  fallback test now uses it). (b) *Derived state that reads these parts*, every reader: `ObjectState`
+  (`images/mod.rs`): the media (dedupe) index, built by `media_index` from every drawing of every worksheet and keyed
+  by the SHA-256 of the bytes (`insert_image`, `set_background_image` read it; `replace_image_part` clears it); the
+  shape-id marks (`shape_high_water`, `known_shapes`, `scanned_shapes`, `scanned_note_shapes`: the next `cNvPr/@id` of a
+  drawing is the high-water mark plus one, so the id of a removed picture is not reused within a session but is after
+  a reopen); the part-name allocators for `xl/drawings/drawing{}.xml` and `xl/media/image{}.<ext>` and the
+  relationship-id allocators of the sheet's and the drawing's rels (the package's `removed_names` / `removed_rel_ids`,
+  cleared by the core rebase); anchors (a structural op rewrites a drawing's `from`/`to` markers, `drawing_anchors`,
+  and blocks the ones it cannot move; nothing caches an anchor); `Worksheet::images` and `charts` read the trees at
+  the call; the census, registries, graph, indexes and `SheetContext` read none of it (the context reads table, pivot
+  and query-table relationships only). **No state is added and none newly rebuilt**: `ObjectState` is reset by every
+  rebase (since C6c) and filled from the output on first use, which is what a fresh open does, so the allocators and
+  the dedupe table after a rebase are a reopen's; this is checked, not assumed (c). (c) *White box.* `workbook_diff`
+  already compared `objects` (the bookkeeping struct, empty on both sides after a save); it now also reads, from each
+  side's package, what the next image writer would decide (`images::allocator_probe`): the media index built from the
+  drawings (sorted; a stale dedupe table in `ObjectState` is caught by the `objects` comparison, not by this), each worksheet's drawing and its next shape id, the next numbered part names for drawings,
+  media (`png`, `jpeg`) and charts, and the next relationship id of each drawing's rels; they must be equal. (d) *Rule.*
+  `unvouched_parts` allows, besides what it did, the parts that the output's worksheets name: the drawing a
+  worksheet's `drawing` relationship names when it has the drawing content type, that drawing's relationships part,
+  and the media its `image` relationships name when they have an `image/*` content type (`drawing_parts`); and a
+  worksheet's relationships part also when only `drawing` relationships (besides the earlier family) were gained,
+  lost or changed (`is_family_rel`). Not vouched: a drawing or a media part no such relationship names, a `drawing`
+  relationship naming another kind of part, a media part only a VML drawing (a header or footer picture) or the sheet's
+  background `image` relationship names, a chart. (e) *Tests* (`journal/tests/rebase.rs`). `image_ops_across_saves_are_rebased`:
+  an image added and saved twice; the same bytes on the second sheet after the save (dedupe: the media part is shared);
+  different bytes on the first sheet; rows inserted above two-cell anchors (the drawing's `row` markers move; checked);
+  a session cut back to the commit mark after a save; a picture removed; a picture added after the removal (the freed
+  shape id); every picture removed (the media and the rels go); on a plain Base with one-cell anchors, with two-cell
+  anchors, and on `table_base` (a picture, a table and a note already). `an_image_beside_a_chart_is_rebased` (an
+  image on a sheet whose drawing holds a chart: the drawing and its rels are re-rendered, the chart part is not),
+  `the_object_state_after_a_rebase_is_a_reopens` (the shape id of a picture removed in an earlier save is reused, as a
+  reopen does), `drawing_parts_are_vouched_by_relationship_and_content_type`. Outputs are `Reopen`'s byte for byte,
+  every save with a log is rebased, the white box and oracle 13's `compare` pass after each. Rule tests that used
+  an image as the not-vouched example now use a worksheet's chart. Mutants, each killed by a named test: the media
+  index and shape marks kept (`mutant_rebase_keeps_the_object_state_is_killed`: the white box, and the third
+  picture's id in the output), every `xl/drawings/` part vouched by name (`mutant_rebase_vouches_every_object_part_is_killed`,
+  an unnamed drawing), every `xl/media/` part vouched by name (`mutant_rebase_vouches_every_media_part_is_killed`),
+  the drawing parts not vouched (`mutant_rebase_without_the_drawing_parts_is_killed_by_the_fixed_cases`),
+  and C6i's content-type mutant (`mutant_rebase_ignores_content_types_is_killed`) still sees the `drawing` relationship
+  that names a chart. (f) *Fallbacks* (2,000 cases, release, seed 7, the generators of this PR: the display-name arm
+  of PR #548 m1 changed the case streams; with `OOXML_NO_DRAWING_PARTS=1`, the drawing parts unvouched, the same
+  cases fall back 63 / 16 / 71 / 17): oracle 12 **0**, 12 structural **0**, oracle 13 **0**, 13 structural **0**
+  (rebased 4,170 / 4,058 / 5,933 / 5,980). With the C6i generators it was 71 / 15 / 56 / 23. No residue: every
+  save of these generators is rebased. What still reopens: a worksheet chart a save re-renders, header or footer
+  pictures (the VML drawing's relationships and its media), a background picture's media, and the census cases
+  (`block`, `bx`). (g) *PR #548 round 2.* m1: the display-name table arm drew a table in 9 of 256 cases and the
+  M1 mutant survived the default counts; a new `DispTable` generator arm (add with a display name that differs
+  from the name, style or remove by the display name; weight 5 of 137 in `keyed_op_s`) puts one in 40 of 256 cases
+  and `table_display_name_mutant_is_killed_by_generated_cases` kills `CACHE_TABLE_NAME_NOT_DISPLAY_NAME` in 20 of
+  them (asserts at least 25 drawn and 10 killed). n1: the header-rename test's doc no longer says that structured
+  references follow the rename. (h) *Cost* (release, `measure::rebase_cost_images`, the §7.3 fixture, 2,000 ops plus 20
+  images (10 of each of two byte strings), median of 3; `OOXML_NO_DRAWING_PARTS=1` is the "before"). 10,000 rows,
+  sequential `to_bytes` 68 ms: save + rebase 5.97x before (it fell back; save + reopen 5.95-6.33x) -> **2.35x**, second
+  session 83 -> 35 us/op, second save 1.99x -> 2.04x. 100,000 rows, 655-661 ms: 6.12x -> **2.04x** (save + reopen
+  6.08-6.15x), second session 460 -> 176 us/op, second save 2.02x -> 1.99x.

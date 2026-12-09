@@ -9,6 +9,7 @@ mod errors;
 mod handles;
 mod presentation;
 mod workbook;
+mod xlsx_map;
 
 use pyo3::prelude::*;
 
@@ -22,6 +23,7 @@ fn native_version() -> &'static str {
 #[pymodule]
 fn _native(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_class::<workbook::Workbook>()?;
+    m.add_class::<workbook::Transaction>()?;
     m.add_class::<document::Document>()?;
     m.add_class::<presentation::Presentation>()?;
     m.add_function(wrap_pyfunction!(native_version, m)?)?;

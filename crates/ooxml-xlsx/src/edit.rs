@@ -66,7 +66,7 @@ pub(crate) enum CellOp {
 
 /// Phase2 parts of an edit (ADR-0006): a shared-string plan made by the
 /// caller and a style request.
-#[derive(Debug, Default)]
+#[derive(Clone, Debug, Default)]
 pub(crate) struct Extra {
     pub(crate) string: Option<StringPlan>,
     pub(crate) style: Option<StyleRequest>,
@@ -281,7 +281,6 @@ impl<'a> CalcInputs<'a> {
 }
 
 /// R3's strip decision, planned but not applied (ADR-0024 C3b).
-#[cfg_attr(not(test), expect(dead_code))]
 #[derive(Debug)]
 pub(crate) struct CalcStripPlan {
     /// The strip itself, for `finish_calc` to apply.
@@ -723,6 +722,14 @@ impl Workbook {
     pub(crate) fn shared_strings_active(&mut self) -> Result<bool> {
         self.check_poisoned()?;
         if self.registries.strings.is_none() {
+            if let Some(parked) = self.parked_strings.take() {
+                self.registries.strings = Some(parked);
+                return Ok(true);
+            }
+            #[cfg(test)]
+            {
+                self.string_activations += 1;
+            }
             self.registries.strings = SharedStrings::activate(self)?;
         }
         Ok(self.registries.strings.is_some())
@@ -1630,7 +1637,6 @@ impl Workbook {
     /// the session's structural records (ADR-0024 C3c): their strips join the
     /// strip set, `structural_full_calc` joins the `fullCalcOnLoad` rule and
     /// `structural_chain` the calcChain rule.
-    #[cfg_attr(not(test), expect(dead_code))]
     pub(crate) fn finish_calc_with(&mut self, inputs: &CalcInputs, formula_set_changed: bool) -> Result<()> {
         let decided = self.plan_calc_strips(inputs)?;
         let strip = decided.plan;
@@ -1957,6 +1963,7 @@ impl Workbook {
                     let census = &self.census;
                     precedents_of(&self.env, census, &c, &|s, si| census.master_of(s, si), &mut HashMap::new())
                 });
+                self.census.disturbed.insert(c.sheet);
                 let fid = self.census.push(c);
                 if let (Some(g), Some(p)) = (self.graph.as_mut(), prec) {
                     g.add(fid, p);

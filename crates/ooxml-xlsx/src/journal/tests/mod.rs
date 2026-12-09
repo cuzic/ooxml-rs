@@ -10,6 +10,7 @@ mod ledger_j2;
 mod ledger_j3;
 mod fixed;
 pub(crate) mod fixtures;
+mod keep;
 mod keys;
 mod measure;
 mod model;
@@ -18,10 +19,13 @@ mod oracle1;
 pub(crate) mod poi;
 mod predicates;
 mod r2;
+mod linear;
 mod range_writes;
 mod saved;
+mod second_session;
 mod by_id;
 mod bisim;
+mod rebase;
 pub(crate) mod structural;
 mod view;
 pub(super) mod truncate;
@@ -192,6 +196,10 @@ pub(crate) struct Pair {
     /// The structural ops both sides accepted, each with the number of
     /// `applied` ops before it (the Journal's log order).
     pub(crate) struct_log: Vec<(usize, StructOp)>,
+    /// The Base ids of the sheets `struct_log` touched, recorded when each op was
+    /// accepted: `StructOp::sheet` is a position at that time, and an earlier
+    /// delete, move or add shifts positions (PR #513 round 2 m1).
+    pub(crate) struct_sheet_ids: BTreeSet<usize>,
     /// Indices into `applied` of the sheet ops the sequential side accepted.
     pub(crate) sheet_accepted: BTreeSet<usize>,
     /// The sheets accepted sheet ops affected (the Journal side's `loosened_sheets`).
@@ -509,6 +517,7 @@ impl Pair {
             struct_mutant: None,
             model: Model::identity(),
             struct_log: Vec::new(),
+            struct_sheet_ids: BTreeSet::new(),
             sheet_accepted: BTreeSet::new(),
             loosened_sheets: BTreeSet::new(),
             dimension_barrier_cells: BTreeSet::new(),
@@ -768,6 +777,7 @@ impl Pair {
                 let calc = self.seq.take_structural_calc().expect("an accepted op records");
                 // the record is in coordinates before the op: ids by the old vectors
                 let strips = calc.strips.iter().map(|&c| self.model.id_of(c)).collect();
+                self.struct_sheet_ids.insert(self.model.sheet_id(op.sheet));
                 self.model.apply(&op);
                 let after = Doc::of_model(&self.seq.to_bytes().unwrap(), &self.model);
                 self.seq_rec.note_structural(
@@ -812,7 +822,7 @@ impl Pair {
         // dependent's Base cache
         rec.style_targets = self.net_style.clone();
         rec.structural_ops = !self.struct_log.is_empty();
-        rec.structural_sheets = self.struct_log.iter().map(|(_, op)| op.sheet).collect();
+        rec.structural_sheets = self.struct_sheet_ids.clone();
         rec.loosened_sheets = self.loosened_sheets.clone();
         rec.dimension_barrier_cells = self.dimension_barrier_cells.clone();
         rec.dimension_carries = self.dimension_carries.clone();
@@ -957,6 +967,13 @@ impl Pair {
         let live = journal_save(&mut self.j);
         if Some(&live) != outs.journal.as_ref() {
             panic!("the live Journal's save differs from a fresh replay of the accepted ops\nops: {:#?}", self.applied);
+        }
+        // C6c: a rebased shadow is what a fresh open of the output is (oracle 13's white box)
+        if self.j.save_policy == crate::journal::SavePolicy::Rebase {
+            let mut fresh = Journal::open(live.clone()).expect("the output opens");
+            if let Err(e) = rebase::check_shadow(&mut self.j, &mut fresh, "after the save").and_then(|()| bisim::compare(&mut self.j, &mut fresh, "after the save")) {
+                panic!("the rebased shadow differs from a fresh open of the output: {e}\nops: {:#?}", self.applied);
+            }
         }
         self.dimension_epoch_start = Some((live, self.model.clone()));
         self.dimension_epoch_targets.clear();

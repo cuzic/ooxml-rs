@@ -247,6 +247,8 @@ enum BGen {
     Thread(u8),
     Image { kind: u8, at: u8 },
     Table { kind: u8, r: u8 },
+    /// A table named `Alpha{k}` with display name `Beta{k}` (kind 0), styled (1) or removed (2) by the display name.
+    DispTable { kind: u8, k: u8 },
     Break { kind: u8, n: u8 },
     View(u8, u8),
     State { sheet2: bool, s: u8 },
@@ -256,6 +258,12 @@ enum BGen {
 /// Cells the note and image calls draw (a missing cell, a merged one, an
 /// existing one).
 const NOTE_CELLS: [&str; 5] = ["A1", "C3", "D10", "B4", "H1"];
+
+/// The table a generated table op names: `r < 6` by its generated name,
+/// otherwise (r >= 6) by a display name that differs from the name.
+fn table_ref(r: u8) -> String {
+    if r >= 6 { format!("Disp{}", r % 3) } else { format!("Table{}", r % 3 + 1) }
+}
 
 /// Ranges the table calls draw: a free area, an existing header text, a
 /// range over numbers, one beside the merge, a totals-row one.
@@ -443,6 +451,11 @@ fn keyed_op_s() -> impl Strategy<Value = GenOp> {
         7 => Just(GenOp::SharedBait),
         8 => rc_s().prop_map(GenOp::RowCol),
         14 => bgen_s().prop_map(GenOp::Barrier),
+        // PR #548 round 2 m1: tables whose display name differs from the name, added, then
+        // styled or removed by the display name, are drawn often enough that the default-count
+        // oracle kills a table cached by its name (`table_display_name_mutant_is_killed_by_generated_cases`)
+        5 => (prop_oneof![4 => Just(0u8), 1 => Just(1u8), 1 => Just(2u8)], 0u8..2)
+            .prop_map(|(kind, k)| GenOp::Barrier(BGen::DispTable { kind, k })),
     ]
 }
 
@@ -474,7 +487,7 @@ fn bgen2_s() -> impl Strategy<Value = BGen> {
         4 => (0u8..5, 0u8..3).prop_map(|(cell, kind)| BGen::Note { cell, kind }),
         1 => (0u8..5).prop_map(BGen::Thread),
         2 => (0u8..2, 0u8..5).prop_map(|(kind, at)| BGen::Image { kind, at }),
-        5 => (0u8..4, 0u8..6).prop_map(|(kind, r)| BGen::Table { kind, r }),
+        5 => (0u8..4, 0u8..9).prop_map(|(kind, r)| BGen::Table { kind, r }),
         3 => (0u8..3, 0u8..8).prop_map(|(kind, n)| BGen::Break { kind, n }),
         5 => (0u8..9, 0u8..2).prop_map(|(a, b)| BGen::View(a, b)),
         2 => (any::<bool>(), 0u8..3).prop_map(|(sheet2, s)| BGen::State { sheet2, s }),
@@ -753,14 +766,23 @@ impl Resolver {
                     1 => t.columns([Col::new("Amount").total(Total::Sum)]).totals_row(true),
                     _ => t.header_row(false),
                 };
+                // r >= 6: a display name that differs from the (generated) name
+                let t = if *r >= 6 { t.display_name(table_ref(*r)) } else { t };
                 on(0, BarrierCall::AddTable(t))
             }
-            BGen::Table { kind: 1, r } => on(0, BarrierCall::RemoveTable(format!("Table{}", r % 3 + 1))),
+            BGen::DispTable { kind: 0, k } => {
+                let range = ["E1:G4", "H7:J9"][usize::from(*k)];
+                let t = Table::new(crate::CellRange::parse(range).unwrap()).name(format!("Alpha{k}")).display_name(format!("Beta{k}"));
+                on(0, BarrierCall::AddTable(t))
+            }
+            BGen::DispTable { kind: 1, k } => on(0, BarrierCall::SetTableStyle(format!("Beta{k}"), Some(TableStyle::Medium(3)), [true, false, true, false])),
+            BGen::DispTable { k, .. } => on(0, BarrierCall::RemoveTable(format!("Beta{k}"))),
+            BGen::Table { kind: 1, r } => on(0, BarrierCall::RemoveTable(table_ref(*r))),
             BGen::Table { kind: 2, r } => on(
                 0,
-                BarrierCall::SetTableStyle(format!("Table{}", r % 3 + 1), Some(TableStyle::Medium(2)), [true, false, true, false]),
+                BarrierCall::SetTableStyle(table_ref(*r), Some(TableStyle::Medium(2)), [true, false, true, false]),
             ),
-            BGen::Table { r, .. } => on(0, BarrierCall::SetTableFilterButton(format!("Table{}", r % 3 + 1), u32::from(r % 2), false)),
+            BGen::Table { r, .. } => on(0, BarrierCall::SetTableFilterButton(table_ref(*r), u32::from(r % 2), false)),
             BGen::Break { kind: 0, n } => on(0, BarrierCall::AddRowBreak(u32::from(*n))),
             BGen::Break { kind: 1, n } => on(0, BarrierCall::AddColBreak(u32::from(*n))),
             BGen::Break { n, .. } => on(0, BarrierCall::AddRowBreakSpan(u32::from(*n), 1, u32::from(*n % 4))),
@@ -1469,6 +1491,42 @@ proptest! {
     fn sequential_equals_shadow(case in case_s()) {
         let mut tally = Tally::default();
         drive(&case, &mut tally, &mut FaultQueue::new()).finish_live();
+        super::rebase::print_tally("oracle12");
+    }
+}
+
+proptest! {
+    #![proptest_config(ProptestConfig::with_cases(cases()))]
+
+    /// Oracle 12 under the default policy (`Rebase`, C6d): the live Journal's
+    /// save equals a fresh replay's, and the rebased shadow is a fresh open of the output.
+    #[test]
+    fn oracle12_under_the_default_policy(case in case_s()) {
+        drive(&case, &mut Tally::default(), &mut FaultQueue::new()).finish_live();
+        super::rebase::print_tally("oracle12");
+    }
+
+    /// The same over the structural generator.
+    #[test]
+    fn oracle12_under_the_default_policy_with_structural_ops(case in structural_case_s()) {
+        drive(&case, &mut Tally::default(), &mut FaultQueue::new()).finish_live();
+        super::rebase::print_tally("oracle12s");
+    }
+
+    /// Oracle 12 under the escape hatch (`Reopen`; the default `Rebase` is the
+    /// unguarded oracle 12 tests): the live Journal's save equals a fresh
+    /// replay's, and the shadow is a fresh open of the output.
+    #[test]
+    fn oracle12_under_reopen(case in case_s()) {
+        let _g = super::rebase::policy(crate::journal::SavePolicy::Reopen);
+        drive(&case, &mut Tally::default(), &mut FaultQueue::new()).finish_live();
+    }
+
+    /// The same over the structural generator.
+    #[test]
+    fn oracle12_under_reopen_with_structural_ops(case in structural_case_s()) {
+        let _g = super::rebase::policy(crate::journal::SavePolicy::Reopen);
+        drive(&case, &mut Tally::default(), &mut FaultQueue::new()).finish_live();
     }
 }
 
@@ -1548,6 +1606,33 @@ fn the_structural_generator_accepts_and_refuses_structural_ops() {
     }
     assert!(drawn >= 150 && accepted >= 100 && drawn - accepted >= 1, "drawn {drawn}, accepted {accepted}");
     assert!(kinds.len() >= 6, "{kinds:?}");
+}
+
+/// PR #548 round 2 m1: the display-name table arm of the generator is drawn often
+/// enough that the default-count oracle (256 cases, keyed and structural alternating,
+/// `finish_live`, the default policy) kills a table cached by its name instead of
+/// its display name (`CACHE_TABLE_NAME_NOT_DISPLAY_NAME`), the M1 regression of
+/// PR #548. Before the `DispTable` arm 9 of 256 cases drew such a table op and
+/// none killed the mutant; now 40 of 256 do (an add accepted, then a save) and 20 kill it.
+#[test]
+fn table_display_name_mutant_is_killed_by_generated_cases() {
+    use proptest::strategy::ValueTree;
+    use proptest::test_runner::TestRunner;
+    let mut runner = TestRunner::deterministic();
+    let (mut drawn, mut killed) = (0, 0);
+    for i in 0..256 {
+        let case = if i % 2 == 0 { case_s().new_tree(&mut runner).unwrap().current() } else { structural_case_s().new_tree(&mut runner).unwrap().current() };
+        drawn += u32::from(case.ops.iter().any(|op| matches!(op, GenOp::Barrier(BGen::DispTable { kind: 0, .. }))));
+        crate::tables::CACHE_TABLE_NAME_NOT_DISPLAY_NAME.with(|c| c.set(true));
+        let r = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            drive(&case, &mut Tally::default(), &mut FaultQueue::new()).finish_live();
+        }));
+        crate::tables::CACHE_TABLE_NAME_NOT_DISPLAY_NAME.with(|c| c.set(false));
+        killed += u32::from(r.is_err());
+    }
+    println!("display-name table adds drawn in {drawn} of 256 cases, mutant killed in {killed}");
+    assert!(drawn >= 25, "the display-name arm is drawn in {drawn} cases");
+    assert!(killed >= 10, "the table-cached-by-name mutant survives the generated cases: {killed}");
 }
 
 #[test]
@@ -2143,4 +2228,63 @@ mod dimension_after_sheet_ops {
             fault: None,
         });
     }
+
+    /// Issue #536: a hyperlink with text at a cell outside `dimension`.
+    #[test]
+    fn dimension_after_hyperlink_barrier_536() {
+        run(Case {
+            fx: Fx::Oracle("A1:A2"),
+            ops: vec![GenOp::Barrier(BGen::Link { r: 8, kind: 0, text: 1 })],
+            fault: None,
+        });
+    }
+
+    #[test]
+    fn dimension_after_hyperlink_barrier_536_reopen() {
+        let _g = super::super::rebase::policy(crate::journal::SavePolicy::Reopen);
+        dimension_after_hyperlink_barrier_536();
+    }
+}
+
+/// Issue #537: a `t="d"` write (`IsoDate`) reads as a content change to R3 (P compares
+/// the raw `t`/`v`) and the sequential path, so `fullCalcOnLoad` is set; the predicate's
+/// `Doc` ignored the raw value and expected it unset.
+#[cfg(test)]
+mod full_calc_after_revert_and_group_write {
+    use super::*;
+
+    #[test]
+    fn revert_then_group_write_of_an_empty_cell() {
+        run();
+    }
+
+    /// The bug was independent of the save policy.
+    #[test]
+    fn revert_then_group_write_of_an_empty_cell_under_reopen() {
+        let _g = super::super::rebase::policy(crate::journal::SavePolicy::Reopen);
+        run();
+    }
+
+    fn run() {
+        let case = Case {
+            fx: Fx::Position,
+            ops: vec![
+                GenOp::Content(Where::Grid(0, 3), Value::Revert),
+                GenOp::Groups(vec![(Where::Earlier(0), WVal::Iso("2024-01-02T03:04:05.000Z"))]),
+            ],
+            fault: None,
+        };
+        drive(&case, &mut Tally::default(), &mut FaultQueue::new()).finish_live();
+    }
+}
+
+/// Found by a proptest draw while fixing PR #548 (independent of table naming): columns
+/// inserted at D shift the fixture's D1 (stored outside its stale dimension A1:C5) to G1, where
+/// the table header reuses its text without writing it; the sequential-side dimension predicate
+/// demanded every target of the table (a superset) be inside the dimension.
+#[test]
+fn a_table_after_a_column_insert_is_inside_the_dimension() {
+    let case = Case { fx: Fx::Oracle("A1:C5"), ops: vec![GenOp::Structural(SGen { sheet2: false, row: false, insert: true, at: 3, count: 3 }), GenOp::Barrier(BGen::Table { kind: 0, r: 0 })], fault: None };
+    let _g = super::rebase::policy(crate::journal::SavePolicy::Reopen);
+    drive(&case, &mut Tally::default(), &mut FaultQueue::new()).finish_live();
 }

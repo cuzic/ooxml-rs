@@ -29,7 +29,7 @@ pub(crate) fn write_value(w: &CellWrite<'_>) -> Res<WriteValue> {
         CellWrite::Formula(t) => WriteValue::Formula((*t).into()),
         CellWrite::RemoveFormula => WriteValue::RemoveFormula,
         CellWrite::ClearValue => WriteValue::ClearValue,
-        _ => {
+        CellWrite::FormulaWithResult(..) => {
             return Err(JournalError::Unsupported {
                 op: "with_result",
                 reason: super::op::unsupported_reason("with_result"),
@@ -46,32 +46,32 @@ impl Journal {
     /// A `CellWrite::FormulaWithResult` item is `Unsupported` (J1a (a): the
     /// Journal has no call that supplies a cache), refused before anything is
     /// read: the Journal is unchanged.
-    pub(crate) fn write_changed_cells(&mut self, sheet: usize, writes: &[(CellIndex, CellWrite<'_>)]) -> Res<usize> {
+    pub(crate) fn write_changed_cells(&mut self, api: Api, sheet: usize, writes: &[(CellIndex, CellWrite<'_>)]) -> Res<usize> {
         let writes = writes.iter().map(|(at, w)| Ok((*at, write_value(w)?))).collect::<Res<Vec<_>>>()?;
         let writes = writes.as_slice();
         self.enter_range_write()?;
         let was_active = self.shadow.registries.strings.is_some();
         let planned = self.plan_changed_in_view(sheet, writes);
-        self.shadow.forget_activation_on_error(was_active, &planned);
+        if planned.is_err() {
+            self.forget_activation(was_active);
+        }
         let kept = planned.map_err(JournalError::Op)?;
         // the append plans afresh: a registry activated by the pre-drop plan
         // is forgotten (as the sequential call does for a call that wrote
         // nothing), so a skipped or refused op leaves none
-        if !was_active && self.shadow.check_poisoned().is_ok() {
-            self.shadow.registries.strings = None;
-        }
+        self.forget_activation(was_active);
         if kept.is_empty() {
             return Ok(0);
         }
         let cells: Vec<(CellIndex, WriteValue)> = kept.iter().map(|&i| writes[i].clone()).collect();
         let written = cells.len();
-        self.append(Api::Native, OpInput { sheet, kind: OpKind::WriteCells { cells, groups: true } })?;
+        self.append(api, OpInput { sheet, kind: OpKind::WriteCells { cells, groups: true } })?;
         Ok(written)
     }
 
     /// Clears the content of every stored cell with content in `range`, as
     /// one op; returns how many. Nothing is appended when there are none.
-    pub(crate) fn clear_range(&mut self, sheet: usize, range: CellRange) -> Res<usize> {
+    pub(crate) fn clear_range(&mut self, api: Api, sheet: usize, range: CellRange) -> Res<usize> {
         self.enter_range_write()?;
         let targets = self.clear_targets_in_view(sheet, range).map_err(JournalError::Op)?;
         if targets.is_empty() {
@@ -79,7 +79,7 @@ impl Journal {
         }
         let written = targets.len();
         let cells = targets.into_iter().map(|at| (at, WriteValue::ClearValue)).collect();
-        self.append(Api::Native, OpInput { sheet, kind: OpKind::WriteCells { cells, groups: true } })?;
+        self.append(api, OpInput { sheet, kind: OpKind::WriteCells { cells, groups: true } })?;
         Ok(written)
     }
 

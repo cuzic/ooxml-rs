@@ -13,6 +13,7 @@ use super::*;
 use crate::journal::commit::SaveMutant;
 use crate::journal::normalized::{NormMutant, NormalizedCell};
 use crate::journal::JournalError;
+#[cfg(feature = "fault-injection")]
 use crate::journal::op::WriteValue;
 use crate::worksheet::CellValue;
 

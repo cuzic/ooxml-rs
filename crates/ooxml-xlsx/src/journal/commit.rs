@@ -13,9 +13,12 @@ use std::sync::Arc;
 
 use super::replay::Mark;
 use super::state::{StyleSeedCandidate, p_content, state_of, style_index};
-use super::{CellKey, Journal, JournalError};
+use super::{CellKey, Journal, JournalError, SavePolicy};
 use crate::error::Result;
 use crate::reference::CellIndex;
+use crate::rebase::{RebaseHooks, WorkbookRebase};
+use crate::registry::strings::BaseSstCounts;
+use crate::registry::styles::BaseStyleCounts;
 use crate::workbook::Workbook;
 
 fn read_current_styles(shadow: &mut Workbook, candidates: &mut [StyleSeedCandidate]) -> Result<()> {
@@ -95,6 +98,8 @@ pub(crate) enum SaveMutant {
     DimensionByTracked,
     /// The stale mark is set after step 2 instead of before it.
     StaleAfterStep2,
+    /// An empty-log save keeps the shadow a fast truncate restored (PR #535 M2).
+    EmptyLogKeepsRestoredShadow,
     /// The shadow is kept, not reopened from the output.
     NoReopen,
     /// The reopened shadow keeps the old session's deleted sheet ids (oracle 13).
@@ -108,6 +113,39 @@ pub(crate) enum SaveMutant {
     StaleGraphEdge,
     /// A stale shared-string reverse lookup entry survives the save.
     StaleSstLookup,
+    // ---- C6c: the rebase (`crate::rebase`; each is a switch inside it) ----
+    /// A re-rendered sheet is left out of the rebuilt census.
+    RebaseSkipsPart,
+    /// The rebuild fails: the save must fall back to the reopen.
+    RebaseFails,
+    /// A census entry of the old shadow survives with a stale field.
+    RebaseStaleCensusEntry,
+    /// The session's `results_stripped` marks survive in the census.
+    RebaseKeepsResultsStripped,
+    /// A sheet with removed or added census entries is copied, not scanned.
+    RebaseIgnoresDisturbed,
+    /// The dependency graph is kept although the census ids changed.
+    RebaseKeepsStaleGraph,
+    /// A sheet's tree is left with a dirty node.
+    RebaseKeepsDirty,
+    /// The old package (original and spans) stays the shadow's.
+    RebaseKeepsOldPackage,
+    /// A stale shared-string lookup survives the rebase.
+    RebaseKeepsRegistries,
+    /// The shared-string reference count of the new Base counts is off by one.
+    RebaseStaleSstCount,
+    /// The census keeps the old shadow's `cm` blocks after a re-rendered metadata part.
+    RebaseKeepsStaleCmSet,
+    /// The metadata part is not read again: sheets scanned afresh read `cm` against the old blocks.
+    RebaseSkipsMetadataRebuild,
+    /// The deleted sheet ids (the sheet-id counter's memory) survive the rebase (C6f).
+    RebaseKeepsRemovedSheetIds,
+    /// The comment bookkeeping (GUIDs, VML block high-water, object shape ids) survives the rebase (C6h).
+    RebaseKeepsCommentState,
+    /// The table id high-water mark and the table-name registry survive the rebase (C6i).
+    RebaseKeepsTableRegistry,
+    /// The media (dedupe) index and the shape-id marks survive the rebase (C6j).
+    RebaseKeepsObjectState,
     /// The Journal's `SheetId` vector is reversed after the save (oracle 13).
     ReversedSheetIds,
     /// The log is emptied before serialization has succeeded.
@@ -173,6 +211,64 @@ pub(crate) enum SaveMutant {
 }
 
 impl Journal {
+    /// C6: rebases the shadow on the output in place. `None` means "reopen
+    /// instead": the core or the workbook declined (`plan` is `None`), the
+    /// Base counts are unknown, or the rebuild failed (the shadow is then
+    /// poisoned or half-rebased, and the caller replaces it).
+    fn try_rebase(
+        &mut self,
+        plan: Option<WorkbookRebase>,
+        sst: Option<Option<BaseSstCounts>>,
+    ) -> Option<(BaseStyleCounts, Option<BaseSstCounts>)> {
+        let plan = plan?;
+        let Some(sst) = sst else {
+            #[cfg(test)]
+            super::rebase::note_reason(super::rebase::Reason::SstCounts);
+            return None;
+        };
+        #[cfg(test)]
+        let hooks = RebaseHooks {
+            skip_first_rerendered: self.is_mutant(SaveMutant::RebaseSkipsPart),
+            stale_census_entry: self.is_mutant(SaveMutant::RebaseStaleCensusEntry),
+            keep_results_stripped: self.is_mutant(SaveMutant::RebaseKeepsResultsStripped),
+            ignore_disturbed: self.is_mutant(SaveMutant::RebaseIgnoresDisturbed),
+            keep_graph_always: self.is_mutant(SaveMutant::RebaseKeepsStaleGraph),
+            fail: self.is_mutant(SaveMutant::RebaseFails),
+            keep_dirty: self.is_mutant(SaveMutant::RebaseKeepsDirty),
+            keep_old_package: self.is_mutant(SaveMutant::RebaseKeepsOldPackage),
+            keep_registries: self.is_mutant(SaveMutant::RebaseKeepsRegistries),
+            keep_stale_cm_set: self.is_mutant(SaveMutant::RebaseKeepsStaleCmSet),
+            skip_metadata_rebuild: self.is_mutant(SaveMutant::RebaseSkipsMetadataRebuild),
+            keep_removed_sheet_ids: self.is_mutant(SaveMutant::RebaseKeepsRemovedSheetIds),
+            keep_comment_state: self.is_mutant(SaveMutant::RebaseKeepsCommentState),
+            keep_table_registry: self.is_mutant(SaveMutant::RebaseKeepsTableRegistry),
+            keep_object_state: self.is_mutant(SaveMutant::RebaseKeepsObjectState),
+        };
+        #[cfg(not(test))]
+        let hooks = RebaseHooks::default();
+        if self.shadow.rebase_after_save(plan, &hooks).is_err() {
+            #[cfg(test)]
+            super::rebase::note_reason(super::rebase::Reason::RebaseErr);
+            return None;
+        }
+        Journal::configure_shadow(&mut self.shadow);
+        let Ok(counts) = self.shadow.base_style_counts() else {
+            #[cfg(test)]
+            super::rebase::note_reason(super::rebase::Reason::StyleCounts);
+            return None;
+        };
+        #[cfg(test)]
+        let sst = if self.is_mutant(SaveMutant::RebaseStaleSstCount) {
+            sst.map(|mut c| {
+                c.refs += 1;
+                c
+            })
+        } else {
+            sst
+        };
+        Some((counts, sst))
+    }
+
     /// The last `seq` the Base includes (0 before the first save).
     pub(crate) fn commit_mark(&self) -> u64 {
         self.commit_mark
@@ -455,8 +551,20 @@ impl Journal {
         }
         self.settle()?;
         self.generation += 1;
+        // a guard for the kept shadow (the default `Rebase`, C6): the parked
+        // strings of the last session must not leak into this save
+        self.shadow.parked_strings = None;
         // 1. empty log since the commit mark: the Base bytes (GetPut)
         if self.log.is_empty() {
+            // the shadow is the Base's: after a fast truncate it is not, so
+            // it is replayed (an empty log is a fresh open of the Base)
+            #[cfg(test)]
+            let keep = self.is_mutant(SaveMutant::EmptyLogKeepsRestoredShadow);
+            #[cfg(not(test))]
+            let keep = false;
+            if self.shadow_restored && !keep {
+                self.rebuild()?;
+            }
             return Ok(self.base.to_vec());
         }
         let mark = Mark {
@@ -475,6 +583,8 @@ impl Journal {
         let result = match r {
             Ok(bytes) => {
                 self.stale = None;
+                // the shadow is the output's (a reopen or a rebase)
+                self.shadow_restored = false;
                 Ok(bytes)
             }
             Err(source) => {
@@ -527,8 +637,15 @@ impl Journal {
             if let Some(counts) = self.base_sst {
                 self.shadow.compact_sst(&counts)?;
             }
-            self.shadow.compact_styles(&self.base_counts)?;
+            self.shadow.compact_styles_deferred(&self.base_counts)?;
         }
+        // the new Base's `sst` counts, from what R4 just left (not re-read from
+        // every sheet of the output, decision 1)
+        let sst_after: Option<Option<BaseSstCounts>> = match (self.save_policy, self.base_sst) {
+            (SavePolicy::Rebase, Some(before)) => self.shadow.sst_counts_after_compaction(&before).ok().map(Some),
+            (SavePolicy::Rebase, None) => Some(None),
+            _ => None,
+        };
         #[cfg(test)]
         self.save_fault_point(SaveStep::Compact)?;
         // C5 (step 4): `dimension` grows by the changed set only
@@ -553,6 +670,11 @@ impl Journal {
         }
         // canonical attribute order of the rows and cols the session touched
         self.shadow.canonicalize_rows_cols()?;
+        // the style registry is refreshed last: C7 may take the final `s="0"`
+        // away, and the kept registry must equal a scan of the output
+        if !skip_r4 {
+            self.shadow.refresh_styles_registry()?;
+        }
         #[cfg(test)]
         self.save_fault_point(SaveStep::Canonical)?;
         // step 6: serialize once
@@ -560,23 +682,46 @@ impl Journal {
         if self.is_mutant(SaveMutant::PublishEarly) {
             self.log.clear();
         }
-        let bytes = self.shadow.to_bytes()?;
+        // C6c: under `Rebase` the serialization also prepares the rebase; the
+        // Base counts of the output are R4's own (decision 1), read before
+        // anything else can change the registries
+        let rebase_policy = self.save_policy == SavePolicy::Rebase;
+        let (new_base, plan, bytes): (Arc<[u8]>, _, Option<Vec<u8>>) = if rebase_policy {
+            let (out, plan) = self.shadow.to_bytes_rebasable_against(Some(&self.base))?;
+            (out, plan, None)
+        } else {
+            let bytes = self.shadow.to_bytes()?;
+            (Arc::from(bytes.as_slice()), None, Some(bytes))
+        };
         #[cfg(test)]
         self.save_fault_point(SaveStep::Serialize)?;
         // step 7 under (A′): the shadow is reopened from the output, so its
-        // parse source and spans are the new Base's (what C6 will do in place)
-        let new_base: Arc<[u8]> = Arc::from(bytes.as_slice());
+        // parse source and spans are the new Base's. Under `Rebase` the shadow
+        // is rebased in place (C6) and the reopen is the fallback: the core
+        // declined, a part the rebase cannot vouch for was re-rendered, or any
+        // error while rebuilding (the half-rebased shadow is then replaced at
+        // the swap below, never kept).
         #[cfg(test)]
         let keep_shadow = self.is_mutant(SaveMutant::NoReopen);
         #[cfg(not(test))]
         let keep_shadow = false;
+        #[cfg(test)]
+        let stale = self.shadow.removed_sheet_ids.clone();
+        let mut rebased_counts = None;
+        if !keep_shadow && rebase_policy {
+            rebased_counts = self.try_rebase(plan, sst_after);
+            #[cfg(test)]
+            super::rebase::note_outcome(rebased_counts.is_some());
+        }
         let reopened = if keep_shadow {
             None
+        } else if let Some((counts, sst)) = rebased_counts {
+            Some((None, counts, sst))
         } else {
             let mut shadow = Journal::open_shadow(&new_base)?;
             let counts = shadow.base_style_counts()?;
             let sst = shadow.base_sst_counts()?;
-            Some((shadow, counts, sst))
+            Some((Some(shadow), counts, sst))
         };
         #[cfg(test)]
         self.save_fault_point(SaveStep::Reopen)?;
@@ -589,9 +734,9 @@ impl Journal {
         let records = self.compact_records();
         self.base = new_base;
         if let Some((shadow, counts, sst)) = reopened {
-            #[cfg(test)]
-            let stale = self.shadow.removed_sheet_ids.clone();
-            self.shadow = shadow;
+            if let Some(shadow) = shadow {
+                self.shadow = shadow;
+            }
             #[cfg(test)]
             {
                 if self.is_mutant(SaveMutant::StaleRemovedSheetIds) {
@@ -661,6 +806,6 @@ impl Journal {
         #[cfg(test)]
         self.skipped.clear();
         self.commit_mark = self.next_seq - 1;
-        Ok(bytes)
+        Ok(bytes.unwrap_or_else(|| self.base.to_vec()))
     }
 }

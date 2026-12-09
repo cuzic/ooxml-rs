@@ -5,7 +5,7 @@ use std::collections::{BTreeMap, HashMap, HashSet};
 use ooxml_core::{ElementSpec, QName, RawItem, RawNode, RegistryPlan, XmlDocument};
 use ooxml_schema::sml;
 
-use super::{Change, Invalidated, NthAt, RewrittenLocation, names_lens, same_name};
+use super::{Change, Invalidated, Keep, NthAt, RewrittenLocation, names_lens, same_name};
 use crate::defined_names::raw_defined_names;
 use crate::census::{FKind, SheetKind};
 use crate::edit::strip_cells;
@@ -369,6 +369,9 @@ struct GridPlan {
     drop_rows: Vec<usize>,
     drop_cells: Vec<(usize, Vec<usize>)>,
     deleted_strings: i64,
+    /// `(row, cell)` child indices of the deleted `t="s"` cells (the strip's positions are
+    /// in the same space): a cell both deleted and stripped would be counted twice.
+    deleted_string_cells: Vec<(usize, usize)>,
 }
 
 fn is_alternate_content(node: &RawNode) -> bool {
@@ -415,6 +418,7 @@ impl GridPlan {
             drop_rows: Vec::new(),
             drop_cells: Vec::new(),
             deleted_strings: 0,
+            deleted_string_cells: Vec::new(),
         };
         let Some(data) = doc.root().elements().find(|n| n.is(tag("sheetData"))) else {
             return Ok(plan);
@@ -472,10 +476,11 @@ impl GridPlan {
                 match band.cell(from)? {
                     Some(to) if to != from => plan.cells.push((ri, ci, to.to_string())),
                     None => {
-                        plan.deleted_strings += i64::from(
-                            cell.attr(attr("t"))
-                                .is_some_and(|value| value.trim() == "s"),
-                        );
+                        let shared = cell.attr(attr("t")).is_some_and(|value| value.trim() == "s");
+                        plan.deleted_strings += i64::from(shared);
+                        if shared {
+                            plan.deleted_string_cells.push((ri, ci));
+                        }
                         if row_number.is_some() {
                             drop.push(ci);
                             removed(report, part, format!("cell {from}"));
@@ -1019,10 +1024,12 @@ impl Workbook {
             });
         }
         let mut patches = Vec::new();
+        let mut drops_col = false;
         for (index, name) in worksheets {
             let doc = self.pkg.xml_part(&name)?;
             let formula = formula_paths(doc, index, &mut formulas);
             let features = features::plan(doc, &name, index, &ctx, &self.env, &mut report)?;
+            drops_col |= features.drops_col;
             if !formula.is_empty() || !features.is_empty() {
                 patches.push((name, formula, features));
             }
@@ -1064,12 +1071,49 @@ impl Workbook {
             crate::edit::set_full_calc_on_load(change.doc(&mut self.pkg, &book)?)?;
         }
         let deleted_strings = grid.deleted_strings;
-        let delta = -(deleted_strings + strip.shared_refs);
+        #[cfg(test)]
+        let forgets = crate::sheet_ops::DELETE_FORGETS_STRIPPED_USES.with(std::cell::Cell::get)
+            && matches!(shift, Shift::Delete { .. });
+        #[cfg(not(test))]
+        let forgets = false;
+        let delta = -(deleted_strings + if forgets { 0 } else { strip.shared_refs });
         // under Deferred the strip is not applied, but the sequential op reads
         // the shared strings for it, so the read must succeed here too
         if delta != 0 || planned_shared_refs != 0 {
             self.shared_strings_active()?;
         }
+        // What survives the rebuild (ADR-0024 C6f follow-ups). An insert adds no cell, string
+        // or style and renumbers, rewrites formula text and shifts features, so what a scan
+        // of the new package finds is what the registries hold, except when the strip
+        // cleared `t="s"` caches (`delta != 0`: the string registry counts them, and its
+        // `refs` is dropped rather than argued), or when a `<col>` is deleted past XFD (its `style`
+        // leaves the package: the style registry is dropped). A delete removes cells with their `s`
+        // and `t="s"`: the style registry is dropped (a scan of the new package can find less),
+        // the string registry's `refs` was lowered by `apply` below.
+        let deleted_cell_is_stripped = strip.sheets.iter().any(|(name, items)| {
+            *name == part && {
+                let stripped: HashSet<(usize, usize)> = items.iter().copied().collect();
+                grid.deleted_string_cells.iter().any(|at| stripped.contains(at))
+            }
+        });
+        #[cfg(test)]
+        let deleted_cell_is_stripped =
+            deleted_cell_is_stripped && !crate::sheet_ops::DELETE_IGNORES_OVERLAP.with(std::cell::Cell::get);
+        let keep = match shift {
+            Shift::Insert { .. } => Keep { strings: delta == 0, styles: !drops_col },
+            // A delete takes its `t="s"` cells and the strips' off `refs` (applied above): kept
+            // when no cell is both deleted and stripped (counted twice); the styles go (the
+            // deleted cells' `s`, a deleted `<col>` leave the scan).
+            Shift::Delete { .. } => Keep { strings: !deleted_cell_is_stripped, styles: false },
+        };
+        #[cfg(test)]
+        let keep = if crate::sheet_ops::STRUCTURAL_DROPS_REGISTRIES.with(std::cell::Cell::get) {
+            Keep::NONE
+        } else if matches!(shift, Shift::Delete { .. }) && crate::sheet_ops::DELETING_OPS_KEEP.with(std::cell::Cell::get) {
+            Keep::ALL
+        } else {
+            keep
+        };
         let mut registry = RegistryPlan::new(&self.pkg);
         for (part, doc) in change.docs {
             registry.stage_part(&self.pkg, &part, doc)?;
@@ -1101,8 +1145,12 @@ impl Workbook {
                 features.finish(wb.pkg.xml_part_mut(&name)?)?;
             }
             SharedStrings::apply(wb, &[], delta, delta != 0)?;
+            #[cfg(test)]
+            if crate::sheet_ops::DELETE_SUBTRACTS_TWICE.with(std::cell::Cell::get) && matches!(shift, Shift::Delete { .. }) {
+                SharedStrings::apply(wb, &[], delta, delta != 0)?;
+            }
             wb.fault_point(Step::StructuralRebuild)?;
-            wb.rebuild()
+            wb.rebuild_keeping(wb.sheets.is_empty(), keep)
         })?;
         self.record_structural(
             Invalidated { strips: record_strips, needs_full_calc },

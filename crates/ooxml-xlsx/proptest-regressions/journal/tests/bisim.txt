@@ -1,0 +1,13 @@
+# Seeds for failure cases proptest has generated in the past. It is
+# automatically read and these particular cases re-run before any
+# novel cases are generated.
+#
+# It is recommended to check this file in to source control so that
+# everyone who runs the test benefits from these saved cases.
+cc 2628f09c582ea4153acd4992ea5dca1d85b86f456a789de558c277b49debd41a # shrinks to (l1, l2) = (Case { fx: OutOfOrder, ops: [TwoHalf(Hot(4), 1)], fault: None }, Case { fx: OutOfOrder, ops: [Groups([(Earlier(0), DateTime)])], fault: None })
+cc 013bd9a3a7b781f441e8462149f5a9c9d08806671302d5cf773b4f3c48bf6f49 # shrinks to (l1, l2) = (Case { fx: Position, ops: [Style(Hot(0), Session(0))], fault: None }, Case { fx: Position, ops: [Content(Earlier(1), Lit(OwnFormula))], fault: None })
+cc decb75453435a165b8b493984a243cd4a953581e79528d0e6914985c852eb5f0 # C6c: rebased census ids not in document order (oracle 13)
+cc b0f926166673e8d7df5336d9610ee8500e4fa76e80ba22af6053d6d89208d77e # shrinks to (l1, l2) = (Case { fx: Position, ops: [Structural(SGen { sheet2: false, row: true, insert: false, at: 0, count: 2 }), Style(Hot(5), Index(0))], fault: None }, Case { fx: Position, ops: [Content(Hot(0), Revert)], fault: None })
+cc bdd0b66fa1d38804a5164b4b1cc5c91d10e28aaf3576ae73c8f593277bfe97e1 # shrinks to (l1, l2) = (Case { fx: Position, ops: [Style(Grid(4, 2), Index(0))], fault: None }, Case { fx: Position, ops: [Content(Hot(0), Revert)], fault: None })
+cc bc1cd3aca43552167212ee9868eadd58bdd9dff6a0ead44cf73b7404d9c51e65 # shrinks to (l1, l2) = (Case { fx: Group, ops: [Style(Earlier(35), Format), Content(Earlier(33), Revert), Style(Earlier(56), Index(0)), Write([(Hot(4), Number(7.0)), (Earlier(18), ClearValue)], false), Content(Sheet2(1, 0), Lit(Number(7.0))), RowCol(Rc { sheet2: false, row: false, first: 5, len: 2, shape: 91, prop: 0, val: 0 }), Content(Earlier(15), Revert), SharedBait], fault: None }, Case { fx: Group, ops: [Content(Hot(0), Revert)], fault: None })
+cc cfe83aabeb4cd581bca9c3a316619b9cb43f4b30f7100b2b9dcd4337b1fd10c1 # shrinks to (l1, l2) = (Case { fx: Position, ops: [Barrier(Table { kind: 0, r: 1 })], fault: None }, Case { fx: Position, ops: [Content(Hot(0), Revert)], fault: None })

@@ -3,6 +3,12 @@ use std::{borrow::Cow, ops::Range, sync::{Arc, OnceLock}};
 use super::{ElementSpan, ParseOptions, RawAttr, RawItem, parse};
 use crate::name::{MC_ALTERNATE_CONTENT, QName, XML_SPACE, XName};
 
+mod rebase;
+pub use rebase::RebaseDeclineReason;
+pub(crate) use rebase::SpanPlan;
+#[cfg(test)]
+pub(crate) mod testkit;
+
 const FLAG_BIT: u32 = 1 << 31;
 pub(super) const MAX_SPAN_OFFSET: u32 = FLAG_BIT - 1;
 

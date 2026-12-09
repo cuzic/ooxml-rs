@@ -12,9 +12,7 @@ use ooxml_core::{ElementSpec, NsDecl, Package, QName, RawItem, RegistryPlan, Tar
 use ooxml_core::name::XMLNS_NS;
 use ooxml_schema::sml;
 
-use crate::edit::CellOp;
 use crate::error::{Error, Result};
-use crate::escape;
 use crate::formula::lexer::Prefix;
 use crate::formula::parse::{Expr, parse};
 use crate::formula::precedents::fold;
@@ -177,6 +175,14 @@ impl Workbook {
     }
 
     fn set_hyperlink(&mut self, sheet: usize, range: &str, link: &Link, opts: &LinkOptions) -> Result<()> {
+        let was_active = self.registries.strings.is_some();
+        let r = self.set_hyperlink_inner(sheet, range, link, opts);
+        // a refused call leaves the string registry as it found it (ADR-0024 §4.4, R2)
+        self.forget_activation_on_error(was_active, &r);
+        r
+    }
+
+    fn set_hyperlink_inner(&mut self, sheet: usize, range: &str, link: &Link, opts: &LinkOptions) -> Result<()> {
         self.check_editable()?;
         let r = CellRange::parse(range)?;
         let (target, location) = split_link(link)?;
@@ -220,14 +226,13 @@ impl Workbook {
                 None => ws.check_insert::<sml::Hyperlinks>()?,
             }
         }
+        // the same write as `set_string` (ADR-0014 §4, R2-2): a shared string
+        // when the workbook has a table, else inline
         let text_op = match &opts.text {
             Some(t) => {
-                if t.encode_utf16().count() > 32_767 {
-                    return Err(Error::StringTooLong(t.encode_utf16().count()));
-                }
-                let op = CellOp::Text(escape::encode(t).into_owned());
-                self.check_edit_cell(sheet, r.first, op.clone())?;
-                Some(op)
+                let (op, extra) = self.plan_string_write(t)?;
+                self.plan_cell_write(sheet, r.first, op.clone(), extra.clone())?;
+                Some((op, extra))
             }
             None => None,
         };
@@ -237,8 +242,8 @@ impl Workbook {
             plan.add_relationship(&self.pkg, Some(&part), REL_HYPERLINK, Target::External(t.clone()))?;
         }
         // ---- apply ----
-        if let Some(op) = text_op {
-            self.edit_cell(sheet, r.first, op)?;
+        if let Some((op, extra)) = text_op {
+            self.edit_cell_ext(sheet, r.first, op, extra)?;
         }
         let (display, tooltip) = (opts.display.clone(), opts.tooltip.clone());
         self.poisoning(|wb| {

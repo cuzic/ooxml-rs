@@ -13,6 +13,7 @@ that use them are specified in `docs/roadmap/xlsx.md` §7.
   that the Phase0/Phase1 sweeps over `poi/` keep their expectations.
 - `calamine/`: 2 files from calamine, MIT. `calamine/LICENSE-MIT.md` is calamine's licence file.
 - `o3/`: LibreOffice-recalculated values for the O3 test (generated data, not third-party files; `o3/README.md`).
+- `shared-formula/`: synthetic shared-formula group with LibreOffice's own translation of each follower (ADR-0023 oracle 5; `shared-formula/README.md`).
 - Checksums: `poi/SHA256SUMS`, `poi-phase2/SHA256SUMS`, `calamine/SHA256SUMS` (`sha256sum -c` from inside each directory).
 
 ## Provenance

@@ -127,6 +127,7 @@ impl Journal {
     /// commit mark and nothing below it is accepted, that is `seq == at`: the
     /// log is emptied and the shadow is rebuilt from the Base (never fast).
     pub(crate) fn truncate(&mut self, seq: u64) -> Result<(), JournalError> {
+        self.shadow.parked_strings = None;
         // a call that panicked left its mark: undo it first, so that
         // `next_seq` is the one of the last accepted op
         if !self.broken {
@@ -180,6 +181,7 @@ impl Journal {
             match r {
                 Ok(()) => {
                     done = true;
+                    self.shadow_restored = true;
                     #[cfg(test)]
                     {
                         self.fast_stats.fast += 1;
@@ -276,6 +278,7 @@ impl Journal {
     /// ends and the counters are already cut. `Err` leaves a state the caller
     /// replaces by replay.
     fn fast_exec(&mut self, plan: &FastPlan, t: u64) -> Result<(), Error> {
+        self.shadow.parked_strings = None;
         self.fast_fault_point(0)?;
         #[cfg(test)]
         let mut skip_one = self.trunc_mutant == Some(TruncMutant::FastSkipsOneRestore);

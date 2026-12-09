@@ -293,6 +293,11 @@ impl Workbook {
         #[cfg(not(test))]
         let no_derived = false;
         if let Some((c, prec)) = snapshot.formula.as_ref().filter(|_| !no_derived) {
+            // Defensive and equivalent today (review pr534 m2): a restore only
+            // follows an edit of this cell that removed its census entry, and
+            // `Census::remove` already marked the sheet disturbed. It would
+            // matter for a restore into a cell that never held a formula.
+            self.census.disturbed.insert(c.sheet);
             let fid = self.census.push(c.clone());
             if let Some(g) = self.graph.as_mut() {
                 g.add(fid, prec.clone());
@@ -897,5 +902,30 @@ mod tests {
         let r = wb.worksheet().unwrap().write_cells(&[(at("C1"), CellWrite::Number(f64::NAN))]);
         assert!(r.is_err());
         assert!(wb.registries.strings.is_some(), "an active registry stays");
+    }
+
+    /// PR #541 round 1 m1: a refused `set_hyperlink` with text leaves the
+    /// string registry as it found it. The text is planned (activating the
+    /// registry) before the cell write is refused.
+    #[test]
+    fn a_refused_set_hyperlink_does_not_activate_the_registry() {
+        use crate::{Link, LinkOptions};
+        let sheet = format!(
+            "{HEAD}{}{TAIL}",
+            r#"<row r="1"><c r="A1" t="s"><v>0</v></c><c r="B1"><f t="array" ref="B1:B2">1</f><v>1</v></c></row><row r="2"><c r="B2"><v>1</v></c></row>"#
+        );
+        let sst = r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<sst xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" count="5" uniqueCount="1"><si><t>zero</t></si></sst>"#;
+        let mut pkg = Package::from_bytes(TEMPLATE).unwrap();
+        pkg.set_part(PART, sheet.into_bytes()).unwrap();
+        pkg.set_part(SST, sst.as_bytes().to_vec()).unwrap();
+        let mut wb = Workbook::from_bytes(pkg.to_bytes().unwrap()).unwrap();
+        let opts = LinkOptions { text: Some("x".into()), ..Default::default() };
+        let r = wb.worksheet().unwrap().set_hyperlink("B2", &Link::Url("https://e.com".into()), &opts);
+        std::assert_matches!(r, Err(crate::Error::ArrayResultCell { .. }));
+        assert!(wb.registries.strings.is_none(), "set_hyperlink");
+        // an accepted call activates
+        wb.worksheet().unwrap().set_hyperlink("A1", &Link::Url("https://e.com".into()), &opts).unwrap();
+        assert!(wb.registries.strings.is_some());
     }
 }

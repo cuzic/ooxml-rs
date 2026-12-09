@@ -147,6 +147,39 @@ pub(crate) struct Styles {
     max_ref: HashMap<Which, u32>,
 }
 
+#[cfg(test)]
+impl Styles {
+    /// The whole registry, every map sorted: a rebased shadow's registry must
+    /// equal a fresh activation (ADR-0024 C6c).
+    pub(crate) fn dump(&self) -> String {
+        fn sorted<K: std::fmt::Debug, V: std::fmt::Debug>(m: &HashMap<K, V>) -> Vec<String> {
+            let mut v: Vec<String> = m.iter().map(|e| format!("{e:?}")).collect();
+            v.sort();
+            v
+        }
+        let table = |t: &Table| format!("{} {} {} {:?}", t.count, t.has_ac, t.stable, sorted(&t.reuse));
+        let tables: Vec<String> = {
+            let mut v: Vec<String> = self.tables.iter().map(|(w, t)| format!("{w:?}: {}", table(t))).collect();
+            v.sort();
+            v
+        };
+        let mut exists: Vec<String> = self.exists.iter().map(|w| format!("{w:?}")).collect();
+        exists.sort();
+        let mut counts: Vec<String> = self.count_attr.iter().map(|w| format!("{w:?}")).collect();
+        counts.sort();
+        let mut redefined: Vec<_> = self.redefined.iter().copied().collect();
+        redefined.sort();
+        format!(
+            "{:?}",
+            (
+                (&self.part, &self.root_prefix, tables, sorted(&self.prefixes), table(&self.csx), exists, counts),
+                (self.next_numfmt, sorted(&self.custom_codes), sorted(&self.dxf_codes), redefined, sorted(&self.codes), self.custom_count),
+                (&self.default, self.default_unreadable, &self.xfs, &self.csx_infos, &self.named, sorted(&self.max_ref)),
+            )
+        )
+    }
+}
+
 impl Styles {
     /// How many entries each style table holds now (and the custom codes a
     /// `dxf` took): two marks differ exactly when a write appended to any of
@@ -1550,8 +1583,17 @@ impl Workbook {
     /// cannot fail: paths and indices come from the live tree in this call,
     /// and attribute values are writer-produced digits.
     // The Journal's Commit (J1) is the first caller.
-    #[cfg_attr(not(test), expect(dead_code))]
+    #[cfg(test)]
     pub(crate) fn compact_styles(&mut self, base: &BaseStyleCounts) -> Result<()> {
+        self.compact_styles_deferred(base)?;
+        self.refresh_styles_registry()
+    }
+
+    /// `compact_styles` without the final registry refresh: the tree is
+    /// compacted, the registry is left as it was (stale). The Journal calls
+    /// [`Self::refresh_styles_registry`] after C7, which can still take an
+    /// `s="0"` away, so the kept registry equals a scan of the output.
+    pub(crate) fn compact_styles_deferred(&mut self, base: &BaseStyleCounts) -> Result<()> {
         if self.registries.styles.is_none() {
             match Styles::activate(self) {
                 Ok(reg) => self.registries.styles = Some(reg),
@@ -1565,23 +1607,21 @@ impl Workbook {
         }
         let mut reg = self.registries.styles.take().expect("activated");
         let result = self.compact_styles_inner(base, &mut reg);
-        match &result {
-            Ok(()) => {
-                // The state after the save must equal a fresh activation of
-                // the output (oracles 12, 13): rebuild it. This cannot fail
-                // when the pre-compact activation succeeded: the edits keep
-                // the root, add no `mc:AlternateContent` and write digits.
-                match Styles::activate(self) {
-                    Ok(fresh) => self.registries.styles = Some(fresh),
-                    Err(e) => {
-                        self.registries.styles = Some(reg);
-                        return Err(e);
-                    }
-                }
-            }
-            Err(_) => self.registries.styles = Some(reg),
-        }
+        self.registries.styles = Some(reg);
         result
+    }
+
+    /// The state after the save must equal a fresh activation of the output
+    /// (oracles 12, 13): rebuild it. Nothing runs when no registry is active
+    /// (the part was unusable, or untouched). This cannot fail when the
+    /// pre-compact activation succeeded: the edits keep the root, add no
+    /// `mc:AlternateContent` and write digits. On an error the old registry
+    /// stays.
+    pub(crate) fn refresh_styles_registry(&mut self) -> Result<()> {
+        if self.registries.styles.is_some() {
+            self.registries.styles = Some(Styles::activate(self)?);
+        }
+        Ok(())
     }
 
     fn compact_styles_inner(&mut self, base: &BaseStyleCounts, reg: &mut Styles) -> Result<()> {

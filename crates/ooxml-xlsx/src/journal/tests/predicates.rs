@@ -157,7 +157,7 @@ impl SideRecord {
 // Reading an output
 // ---------------------------------------------------------------------------
 
-#[derive(Clone, Debug, Default)]
+#[derive(Clone, Debug, Default, PartialEq)]
 struct RawCell {
     s: Option<u32>,
     t: Option<String>,
@@ -679,11 +679,12 @@ impl Doc {
     /// [`Doc::content_differs`], with the formula text compared or not (a
     /// structural op rewrites it without a write).
     fn content_differs_in(&self, other: &Doc, c: Cell, style: bool, formula: bool) -> bool {
-        let empty = |x: &BaseCell| x.value == Val::Empty && x.formula.is_none();
+        let empty = |x: &BaseCell| x.value == Val::Empty && x.formula.is_none() && x.raw.is_none();
         match (self.content.get(&c), other.content.get(&c)) {
             (None, None) => false,
             (Some(a), Some(b)) => {
                 a.value != b.value
+                    || a.raw != b.raw
                     || (formula
                         && (self.unrenamed(a.formula.as_deref(), other) != b.formula.as_deref().map(str::to_owned)
                             || a.formula_shape != b.formula_shape
@@ -1047,10 +1048,15 @@ pub(crate) fn p_dimension(base: &Doc, out: &Doc, rec: &SideRecord) -> Res {
             .collect();
         let must: Vec<CellIndex> = match rec.side {
             // every surviving cell it wrote
+            // (a table's targets are a superset: a header cell that keeps its text is
+            // not written, and after a structural op it may sit outside a stale
+            // dimension the Base already had; so with a structural op, a target the
+            // Base had and the output holds unchanged is not required)
             Who::Sequential => rec
                 .targets
                 .iter()
                 .filter(|(s, _)| *s == i)
+                .filter(|&&(s, at)| !(rec.structural_ops && base.content.contains_key(&(s, at)) && !cell_differs(base, out, (s, at))))
                 .map(|(_, at)| *at)
                 .collect(),
             // every surviving cell the log targeted that differs from the Base's
@@ -1078,7 +1084,22 @@ pub(crate) fn p_dimension(base: &Doc, out: &Doc, rec: &SideRecord) -> Res {
             }
             // Sheet operations only relax the check on the sheets they affect.
             if !(rec.structural_ops || rec.loosened_sheets.contains(&i)) && differing.is_empty() {
-                rec.dimension_carries.check(i, bs, sh, out)?;
+                // A changed cell that P cannot tell from the Base's (a string
+                // written back as inline text, `t="s"` against `t="inlineStr"`)
+                // is in the changed set (§4.4: its state differs from the
+                // snapshot), so the save grows `dimension` by it (§7.2 step 4:
+                // "grown to cover every cell of the changed set"; PR #538 m1).
+                // That holds only for a surviving cell whose bytes differ from
+                // the Base's; any other changed cell still has to leave the
+                // Base's `dimension` alone (issue #536).
+                let mut carries = rec.dimension_carries.clone();
+                carries.must.extend(
+                    rec.changed
+                        .iter()
+                        .filter(|&&c| c.0 == i && out.raw(c).is_some() && out.raw(c) != base.raw(c))
+                        .copied(),
+                );
+                carries.check(i, bs, sh, out)?;
             }
             // Upper bound for a sheet with changed cells (PR #510 nit; the carry check above
             // bounds only the sheets without any): no larger than the Base's range grown by

@@ -81,7 +81,7 @@ fn write_child(out: &mut String, src: &str, child: &RawItem) {
     }
 }
 
-fn render_open_tag(out: &mut String, node: &RawNode, self_closing: bool) {
+pub(super) fn render_open_tag(out: &mut String, node: &RawNode, self_closing: bool) {
     let _ = write!(out, "<{}", node.name.display());
     for a in &node.attrs {
         render_attr(out, a);
@@ -95,7 +95,7 @@ fn render_attr(out: &mut String, attr: &RawAttr) {
     out.push('"');
 }
 
-fn render_preserved_tag(out: &mut String, original: &str, node: &RawNode, empty: impl FnOnce() -> bool) -> Option<()> {
+pub(super) fn render_preserved_tag(out: &mut String, original: &str, node: &RawNode, empty: impl FnOnce() -> bool) -> Option<()> {
     let tag = original.strip_prefix('<')?.strip_suffix('>')?;
     let self_closing = tag.ends_with('/');
     let body = tag.strip_suffix('/').unwrap_or(tag);
@@ -142,7 +142,7 @@ fn spells_name(raw: &str, name: &XName) -> bool {
     }
 }
 
-fn escape_text(out: &mut String, s: &str) {
+pub(super) fn escape_text(out: &mut String, s: &str) {
     for c in s.chars() {
         match c {
             '&' => out.push_str("&amp;"),
