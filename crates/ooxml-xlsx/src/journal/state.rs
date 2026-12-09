@@ -957,6 +957,72 @@ mod tests {
         assert!(journal.style_comparison.by_index.is_empty());
     }
 
+    /// With the registries kept across a structural rebuild (PR #554) and across
+    /// a Rebase save (C6), R3's cached comparison must answer as a cold one
+    /// does. The reference resets the cache before every read.
+    #[test]
+    fn style_comparison_matches_cold_answers_across_kept_registries_and_rebase_save() {
+        use crate::journal::ids::{Axis, StepKind};
+        use crate::journal::op::{Api, CellCall, OpInput, OpKind, SheetCall};
+        use crate::journal::tests::c1;
+        use crate::journal::{Journal, SavePolicy};
+
+        let font = |name: &str| crate::Font { name: name.into(), ..crate::Font::default() };
+        let rows = OpInput { sheet: 0, kind: OpKind::Structural { axis: Axis::Row, kind: StepKind::Insert, at: 5, count: 1 } };
+        let fixture = style_journal_fixture();
+        let mut journal = Journal::open(fixture.clone()).unwrap();
+        let mut reference = Journal::open(fixture).unwrap();
+        for j in [&mut journal, &mut reference] {
+            j.set_save_policy(SavePolicy::Rebase);
+        }
+        let seeds = |j: &mut Journal, cold: bool| {
+            if cold {
+                j.style_comparison.reset();
+            }
+            j.calc_inputs().unwrap().style_seeds
+        };
+        let both = |journal: &mut Journal, reference: &mut Journal, input: OpInput| {
+            journal.append(Api::Native, input.clone()).unwrap();
+            reference.append(Api::Native, input).unwrap();
+            assert_eq!(seeds(journal, false), seeds(reference, true));
+        };
+
+        both(&mut journal, &mut reference, c1("A1", CellCall::StyleIndex(4)));
+        assert!(!journal.style_comparison.by_index.is_empty(), "the cache is filled");
+        let revision = journal.shadow().style_registry_revision;
+        let add = OpInput { sheet: 0, kind: OpKind::Sheet(SheetCall::Add { name: "Sx".into(), position: 2, id: None }) };
+        for structural in [add, rows] {
+            both(&mut journal, &mut reference, structural);
+            assert!(journal.shadow().cached_style_growth_mark().is_some(), "the structural op kept the registry");
+            both(&mut journal, &mut reference, c1("A2", CellCall::Font(font("Grown"))));
+        }
+        assert!(journal.shadow().style_registry_revision != revision);
+
+        // a save that renumbers fonts (same counts), then more style writes:
+        // every pair of target indices, so a comparison cached from the old
+        // numbering cannot match the cold answer by luck
+        let mut differing = 0;
+        for first in 0..7 {
+            for second in 0..7 {
+                let fixture = style_journal_fixture();
+                let mut journal = Journal::open(fixture.clone()).unwrap();
+                let mut reference = Journal::open(fixture).unwrap();
+                for j in [&mut journal, &mut reference] {
+                    j.set_save_policy(SavePolicy::Rebase);
+                }
+                both(&mut journal, &mut reference, c1("A2", CellCall::Font(font("Earlier"))));
+                both(&mut journal, &mut reference, c1("A1", CellCall::Font(font("Later"))));
+                both(&mut journal, &mut reference, c1("C1", CellCall::StyleIndex(4)));
+                assert_eq!(journal.save().unwrap(), reference.save().unwrap());
+                both(&mut journal, &mut reference, c1("A1", CellCall::StyleIndex(first)));
+                both(&mut journal, &mut reference, c1("A2", CellCall::StyleIndex(second)));
+                differing += usize::from(!seeds(&mut journal, false).is_empty());
+                assert_eq!(journal.save().unwrap(), reference.save().unwrap());
+            }
+        }
+        assert!(differing > 0);
+    }
+
     #[test]
     fn style_comparison_reset_covers_same_count_r4_remap() {
         use crate::journal::Journal;
