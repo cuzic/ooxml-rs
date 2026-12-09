@@ -598,10 +598,12 @@ After T4 merges, the JS API summary goes to the artifact session (cuzic-29). T2 
   pre-T2 check is dropped. The retry loop is `buildPrompt` → model → `validateData` → errors back
   to the model. The page may also pass `validateData` to the model as a tool (`opts.tools`;
   `inputSchema` ≤ 4 KB, result ≤ 32 KB), so `validateData` accepts the data as a JSON string and
-  returns plain `DataError[]`; T4 caps the returned list (first 50 errors and a count) so the
-  result stays under 32 KB. Long decks may hit the model's output limit; the page may generate
-  `slides` in chunks and concatenate them before `renderPptx`, which needs nothing from this
-  library.
+  returns plain `DataError[]`. T4 takes `opts?: { limit?: number }` (default 50). If there
+  are more than `limit` errors, it returns the first `limit` followed by one
+  `{ path: "", code: "Truncated", message: "<total> errors; the first <limit> are shown" }`
+  so the tool can bound the returned list. Rust validation and `renderPptx`'s
+  `TemplateError.errors` remain untruncated. Long decks may hit the model's output limit;
+  the page may generate `slides` in chunks and concatenate them before `renderPptx`.
 
 - **T1 implemented in #557.** `TextBodyMut::duplicate_paragraph` copies a paragraph subtree at a
   paragraph position. `TextBodyMut::check_duplicate_paragraph` checks the source and
@@ -675,6 +677,16 @@ After T4 merges, the JS API summary goes to the artifact session (cuzic-29). T2 
   analysis fingerprint. The §6 step 2 edit set also includes `viewProps.xml`
   and its relationships part only when there is an outline reference to a
   template slide, following `delete_slide` (ADR-0012 §4.2).
+
+- **T4 implemented in #568.** `@ooxml-rs/pptx/template` exposes analysis, validation,
+  rendering and bilingual prompts. The default `buildPrompt` language is `en`.
+  Both `validateData` and `renderPptx` accept JSON text. A `null` options argument to
+  `validateData` uses its defaults. In addition to the §7 fields, `TemplateError.code`
+  carries the Rust error kind (such as `InvalidTemplateInfo` or `InvalidData`).
+  `TemplateMismatch` cannot occur through the JS API because `renderPptx` analyzes
+  the bytes passed into each call before rendering them.
+  The ESM package loads Wasm on first use, and `@ooxml-rs/pptx/bundle` embeds the same
+  Wasm. CI exercises both builds and compares the shared subset against docxtemplater.
 
 ## PowerPoint check
 
