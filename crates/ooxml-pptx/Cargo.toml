@@ -13,6 +13,9 @@ readme = "README.md"
 # and they are never packaged into this crate (ADR-0005 §7, review m9).
 include = ["src/**/*.rs", "Cargo.toml", "README.md", "THIRD-PARTY-NOTICES"]
 
+[features]
+json = ["dep:serde", "dep:serde_json"]
+
 [dependencies]
 ooxml-core = { workspace = true }
 ooxml-schema = { workspace = true, features = ["pml", "dml"] }
@@ -20,6 +23,8 @@ thiserror = { workspace = true }
 getrandom = { workspace = true }
 iri-string = "0.7"
 sha2 = "0.11"
+serde = { version = "1", features = ["derive"], optional = true }
+serde_json = { version = "1", features = ["preserve_order"], optional = true }
 
 [dev-dependencies]
 regex = "1"

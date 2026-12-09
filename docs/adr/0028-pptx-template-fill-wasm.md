@@ -646,6 +646,29 @@ After T4 merges, the JS API summary goes to the artifact session (cuzic-29). T2 
   gives `a` an `ObjectList` with `x: Text` and `b: Bool` in either occurrence
   order.
 
+- **T2b implemented in #564.** The `template` module adds `Data`, `SlideData`,
+  `Value`, `DataError`, `DataErrorCode`, and `Template::validate`. With feature
+  `json`, it adds `Data::from_json`, `Template::json_schema`, `Template::info_json`,
+  and `Template::from_info_json`.
+  - `info_json` has `layouts`, `problems`, and `schema` (the §6 schema).
+  - Each layout has `name`, optional `description` and `slideLayout { name, type }`,
+    and `fields`. Each field has `name`, `type` (`text`, `bool`, `textList`,
+    or `objectList`), optional `description`, `singleLine`, and `properties`
+    for object-list items. Fields and properties retain first occurrence order.
+  - Each problem has `severity` (`error` or `warning`), `slide`, optional
+    `shape` and `paragraph`, `code`, and `message`. The wire format omits
+    occurrence locations and the input fingerprint. Reconstructed templates
+    support validation and carry no render fingerprint.
+  - A zero-slide deck reports `NoLayouts` as an analysis error at slide 0.
+    Its schema describes the `slides` array without `items`, since `anyOf`
+    requires at least one alternative. Validation always reports `TemplateProblem`.
+  - A repeated key reports `DuplicateKey` at its JSON Pointer for each repeat,
+    in Rust data and JSON alike, to prevent silently choosing a value.
+  - Invalid info returns `InvalidTemplateInfo`. Info rejects unknown keys and
+    duplicate layout or same-scope field names, and requires a schema object.
+    This also rejects reconstruction of an analyzed deck with duplicate layout names.
+  - If `Data::from_json` reports shape errors, layout-aware validation waits for a successful parse.
+
 ## PowerPoint check
 
 Not run when the ADR was accepted: the Windows VM's shared session-1 lock was held by other work.

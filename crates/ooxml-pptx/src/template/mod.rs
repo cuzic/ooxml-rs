@@ -5,9 +5,14 @@
 //! hint through notes directives.
 
 mod checks;
+mod data;
+#[cfg(feature = "json")]
+mod json;
 mod notes;
 mod parse;
 mod scope;
+
+pub use data::{Data, DataError, DataErrorCode, SlideData, Value};
 
 use std::collections::BTreeSet;
 use std::ops::Range;
@@ -23,7 +28,7 @@ pub struct Template {
     problems: Vec<Problem>,
     // Used by T3 to ensure the saved positions are applied to the same bytes.
     #[expect(dead_code, reason = "stored for template rendering in T3")]
-    fingerprint: [u8; 32],
+    fingerprint: Option<[u8; 32]>,
     bodies: Vec<Vec<Body>>,
 }
 
@@ -70,6 +75,8 @@ pub struct Occurrence {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[cfg_attr(feature = "json", derive(serde::Serialize, serde::Deserialize))]
+#[cfg_attr(feature = "json", serde(rename_all = "lowercase"))]
 pub enum Severity {
     Error,
     Warning,
@@ -77,11 +84,15 @@ pub enum Severity {
 
 /// An issue found while analysing a template.
 #[derive(Clone, Debug, PartialEq, Eq)]
+#[cfg_attr(feature = "json", derive(serde::Serialize, serde::Deserialize))]
+#[cfg_attr(feature = "json", serde(deny_unknown_fields))]
 pub struct Problem {
     pub severity: Severity,
     /// Zero-based source slide index.
     pub slide: usize,
+    #[cfg_attr(feature = "json", serde(skip_serializing_if = "Option::is_none"))]
     pub shape: Option<u32>,
+    #[cfg_attr(feature = "json", serde(skip_serializing_if = "Option::is_none"))]
     pub paragraph: Option<usize>,
     pub code: ProblemCode,
     pub message: String,
@@ -91,6 +102,7 @@ macro_rules! problem_codes {
     ($($name:ident),+ $(,)?) => {
         #[derive(Clone, Copy, Debug, PartialEq, Eq)]
         #[non_exhaustive]
+        #[cfg_attr(feature = "json", derive(serde::Serialize, serde::Deserialize))]
         pub enum ProblemCode { $($name),+ }
 
         impl ProblemCode {
@@ -133,6 +145,7 @@ problem_codes!(
     SlideDelete,
     SlideLink,
     SlideZoom,
+    NoLayouts,
 );
 
 #[derive(Debug, Default)]
@@ -200,9 +213,20 @@ impl Template {
         let mut result = Self {
             layouts: Vec::new(),
             problems: Vec::new(),
-            fingerprint: Sha256::digest(pptx).into(),
+            fingerprint: Some(Sha256::digest(pptx).into()),
             bodies: Vec::new(),
         };
+        if presentation.slide_count() == 0 {
+            result.problems.push(Problem {
+                severity: Severity::Error,
+                slide: 0,
+                shape: None,
+                paragraph: None,
+                code: ProblemCode::NoLayouts,
+                message: "The template has no slides.".into(),
+            });
+            return Ok(result);
+        }
         let layouts = presentation.layouts();
         let cleanup = checks::remove_slide_references(&mut presentation);
         let mut names = BTreeSet::new();
