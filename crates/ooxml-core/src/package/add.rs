@@ -695,10 +695,10 @@ impl RegistryPlan {
     }
 
     /// Every relationship in the plan's view (relationships parts the plan
-    /// keeps, and those it creates). `strict`: a relationships part that
-    /// cannot be read, or cannot be attributed, and mentions `mention` (or
-    /// anything, when `mention` is empty) is `Err`; otherwise it is skipped.
-    fn view_rels(&self, pkg: &Package, strict: bool, mention: &str) -> R<Vec<ViewRel>> {
+    /// keeps, and those it creates). An unreadable or unattributable
+    /// relationships part that mentions `mention` is an error. An empty
+    /// `mention` matches every part.
+    fn view_rels(&self, pkg: &Package, mention: &str) -> R<Vec<ViewRel>> {
         let mut out = Vec::new();
         for (pi, kind) in pkg.rels_parts() {
             if self.gone.contains(&pi) {
@@ -706,7 +706,7 @@ impl RegistryPlan {
             }
             let name = &pkg.parts[pi].name;
             let fail = |reason: String| -> R<()> {
-                if strict && mentions(pkg, pi, mention) {
+                if mentions(pkg, pi, mention) {
                     Err(RegistryRefusal::RegistryNotEditable { part: name.clone(), reason })
                 } else {
                     Ok(())
@@ -1320,7 +1320,7 @@ impl RegistryPlan {
     /// an orphan now" is never answered from a partial view (review m6).
     pub fn incoming_relationships(&self, pkg: &Package, name: &str) -> Result<Vec<IncomingRelationship>> {
         let file = file_name_of(name);
-        let rels = self.view_rels(pkg, true, &file).map_err(|r| refused(name, r))?;
+        let rels = self.view_rels(pkg, &file).map_err(|r| refused(name, r))?;
         Ok(rels
             .into_iter()
             .filter(|r| r.part().is_some_and(|t| same_part_name(&t, name)))
