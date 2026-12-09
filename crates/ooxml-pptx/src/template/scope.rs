@@ -70,6 +70,7 @@ fn hint(definitions: &Definitions, path: &[String]) -> Option<Hint> {
 
 #[derive(Default)]
 struct Uses<'a> {
+    first: usize,
     value: Vec<&'a LocatedTag>,
     positive: Vec<&'a LocatedTag>,
     inverted: Vec<&'a LocatedTag>,
@@ -115,7 +116,7 @@ pub(super) fn fields(
     };
 
     let mut uses = BTreeMap::<Path, Uses<'_>>::new();
-    for r in &resolved {
+    for (index, r) in resolved.iter().enumerate() {
         let at = Some(&r.tag.occurrence);
         if matches!(r.tag.kind, Kind::Current) && r.field.is_empty() {
             diag.error(
@@ -132,7 +133,10 @@ pub(super) fn fields(
                 "layout is reserved at the top level",
             );
         }
-        let field = uses.entry(r.field.clone()).or_default();
+        let field = uses.entry(r.field.clone()).or_insert_with(|| Uses {
+            first: index,
+            ..Uses::default()
+        });
         match r.tag.kind {
             Kind::Value => field.value.push(r.tag),
             Kind::Open { inverted: false } => field.positive.push(r.tag),
@@ -142,12 +146,12 @@ pub(super) fn fields(
         }
     }
 
-    let mut properties = BTreeMap::<Path, Vec<Field>>::new();
+    let mut properties = BTreeMap::<Path, Vec<(usize, Field)>>::new();
     let mut objects = BTreeSet::<Path>::new();
     let mut visited = BTreeSet::new();
     // A path sorts before all its descendants. Build the item fields first.
     for (mut path, uses) in uses.into_iter().rev() {
-        let children = properties.remove(&path).unwrap_or_default();
+        let children = ordered(properties.remove(&path).unwrap_or_default());
         let definition = definitions.fields.get(&path);
         visited.insert(path.clone());
         let ty = field_type(&uses, definition, children, diag);
@@ -155,17 +159,20 @@ pub(super) fn fields(
             objects.insert(path.clone());
         }
         let name = path.pop().expect("a field has a name");
-        properties.entry(path).or_default().push(Field {
-            name,
-            ty,
-            description: definition.map(|d| d.value.clone()),
-            single_line: uses
-                .value
-                .iter()
-                .chain(&uses.current)
-                .any(|tag| tag.single_line),
-            occurrences: uses.tags().map(|tag| tag.occurrence.clone()).collect(),
-        });
+        properties.entry(path).or_default().push((
+            uses.first,
+            Field {
+                name,
+                ty,
+                description: definition.map(|d| d.value.clone()),
+                single_line: uses
+                    .value
+                    .iter()
+                    .chain(&uses.current)
+                    .any(|tag| tag.single_line),
+                occurrences: uses.tags().map(|tag| tag.occurrence.clone()).collect(),
+            },
+        ));
     }
     for (path, definition) in &definitions.fields {
         if !visited.contains(path) || (1..path.len()).any(|n| !objects.contains(&path[..n])) {
@@ -211,9 +218,9 @@ fn shadow_problem(r: &Resolved<'_>, scope: &[String], diag: &mut Diagnostics) {
     );
 }
 
-fn ordered(mut fields: Vec<Field>) -> Vec<Field> {
-    fields.reverse();
-    fields
+fn ordered(mut fields: Vec<(usize, Field)>) -> Vec<Field> {
+    fields.sort_unstable_by_key(|(index, _)| *index);
+    fields.into_iter().map(|(_, field)| field).collect()
 }
 
 fn field_type(
@@ -278,7 +285,7 @@ fn field_type(
         _ => {}
     }
     if properties || hint == Some(Hint::Objects) {
-        FieldType::ObjectList(ordered(children))
+        FieldType::ObjectList(children)
     } else if dot || hint == Some(Hint::List) {
         FieldType::TextList
     } else {

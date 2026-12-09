@@ -1,4 +1,8 @@
 //! Analysis of PowerPoint templates described by ADR-0028.
+//!
+//! The notes directive `description:` always describes the layout. A
+//! top-level field named `description` cannot receive a description or type
+//! hint through notes directives.
 
 mod checks;
 mod notes;
@@ -30,6 +34,7 @@ pub struct Layout {
     pub description: Option<String>,
     pub slide_index: usize,
     pub slide_layout: Option<LayoutRef>,
+    /// Fields in first tag occurrence order, with speaker notes scanned last.
     pub fields: Vec<Field>,
 }
 
@@ -48,6 +53,7 @@ pub enum FieldType {
     Text,
     Bool,
     TextList,
+    /// Item properties in first tag occurrence order.
     ObjectList(Vec<Field>),
 }
 
@@ -112,6 +118,7 @@ problem_codes!(
     UnsupportedParagraph,
     SectionCopy,
     InvalidDirective,
+    DuplicateDirective,
     DirectiveLike,
     UnresolvedDirective,
     ConflictingHint,

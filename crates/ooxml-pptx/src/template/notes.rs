@@ -18,6 +18,7 @@ pub(super) struct Definition {
 
 #[derive(Default)]
 pub(super) struct Definitions {
+    seen: BTreeSet<String>,
     pub layout: Option<Definition>,
     pub description: Option<String>,
     pub fields: BTreeMap<Vec<String>, Definition>,
@@ -94,6 +95,14 @@ pub(super) fn read(
             "a directive value contains a template tag",
         );
     }
+    if !definitions.seen.insert(key.to_owned()) {
+        diag.error(
+            ProblemCode::DuplicateDirective,
+            Some(at),
+            format!("duplicate notes directive {key:?}"),
+        );
+        return true;
+    }
     let definition = Definition {
         value: value.to_owned(),
         hint,
@@ -107,13 +116,6 @@ pub(super) fn read(
                 "layout requires a name and has no type hint",
             );
         }
-        "layout" if definitions.layout.is_some() => {
-            diag.error(
-                ProblemCode::DuplicateLayout,
-                Some(at),
-                "this slide already declares a layout name",
-            );
-        }
         "layout" => definitions.layout = Some(definition),
         "description" if hint.is_some() => {
             diag.error(
@@ -125,26 +127,7 @@ pub(super) fn read(
         "description" => definitions.description = Some(definition.value),
         _ => {
             let path = key.split('.').map(str::to_owned).collect::<Vec<_>>();
-            if let Some(previous) = definitions.fields.get(&path)
-                && previous.hint.is_some()
-                && hint.is_some()
-                && previous.hint != hint
-            {
-                diag.error(
-                    ProblemCode::ConflictingHint,
-                    Some(at),
-                    format!("conflicting hints for {key:?}"),
-                );
-            } else {
-                let prior_hint = definitions.fields.get(&path).and_then(|prior| prior.hint);
-                definitions.fields.insert(
-                    path,
-                    Definition {
-                        hint: hint.or(prior_hint),
-                        ..definition
-                    },
-                );
-            }
+            definitions.fields.insert(path, definition);
         }
     }
     true

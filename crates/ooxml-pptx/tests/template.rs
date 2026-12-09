@@ -131,12 +131,12 @@ fn scope_row_03_object_list_and_bool_hint() {
     check(text, "has_date:ObjectList{date:Text}");
     let t = analyze(with_notes(&[text], "has_date (bool): show the date"));
     assert!(t.problems().is_empty(), "{:?}", t.problems());
-    assert_eq!(schema(&t.layouts()[0].fields), "date:Text,has_date:Bool");
+    assert_eq!(schema(&t.layouts()[0].fields), "has_date:Bool,date:Text");
 }
 
 #[test]
 fn scope_row_04_inverted_has_no_scope() {
-    check("{{^x}}{{msg}}{{/x}}", "msg:Text,x:Bool");
+    check("{{^x}}{{msg}}{{/x}}", "x:Bool,msg:Text");
 }
 
 #[test]
@@ -161,7 +161,7 @@ fn scope_row_06_properties_from_multiple_sections() {
 fn scope_row_07_outer_item_property() {
     check(
         "{{#a}}{{x}}{{#b}}{{x}}{{/b}}{{/a}}",
-        "a:ObjectList{b:Bool,x:Text}",
+        "a:ObjectList{x:Text,b:Bool}",
     );
 }
 
@@ -189,7 +189,7 @@ fn scope_row_10_recursive_section() {
 fn scope_shared_direct_uses_forward() {
     check(
         "{{#a}}{{x}}{{/a}} … {{#a}}{{#b}}{{x}}{{/b}}{{/a}}",
-        "a:ObjectList{b:Bool,x:Text}",
+        "a:ObjectList{x:Text,b:Bool}",
     );
 }
 
@@ -250,7 +250,7 @@ fn reports_all_lexical_errors_with_locations() {
 fn paragraph_sections_nest_and_stay_in_one_text_body() {
     check(
         "{{#points}}\n{{head}}\n{{#details}}\n{{.}}\n{{/}}\n{{/points}}",
-        "points:ObjectList{details:TextList,head:Text}",
+        "points:ObjectList{head:Text,details:TextList}",
     );
     let t = analyze(deck(&[&["text {{#a}}\n{{/a}}", "{{#b}}", "{{/b}}"]]));
     error_at(&t, ProblemCode::SectionPlacement, 0);
@@ -274,14 +274,14 @@ fn notes_directives_and_fields_share_the_slide() {
     );
     assert_eq!(
         schema(&layout.fields),
-        "points:ObjectList{head:Text},見出し:Text"
+        "見出し:Text,points:ObjectList{head:Text}"
     );
-    assert_eq!(layout.fields[0].description.as_deref(), Some("箇条書き"));
-    let FieldType::ObjectList(item) = &layout.fields[0].ty else {
+    assert_eq!(layout.fields[1].description.as_deref(), Some("箇条書き"));
+    let FieldType::ObjectList(item) = &layout.fields[1].ty else {
         panic!("expected object list");
     };
     assert_eq!(item[0].description.as_deref(), Some("要点"));
-    let title = &layout.fields[1];
+    let title = &layout.fields[0];
     assert_eq!(title.occurrences.len(), 2);
     assert!(
         title
@@ -731,4 +731,39 @@ fn empty_cached_fields_still_participate_in_tag_and_copy_checks() {
     let t = analyze_pkg(&p);
     error_at(&t, ProblemCode::FieldInTag, 0);
     error_at(&t, ProblemCode::SectionCopy, 1);
+}
+
+#[test]
+fn duplicate_directives_point_to_each_repeated_paragraph() {
+    let t = analyze(with_notes(
+        &["{{#list}}{{text}}{{/list}}"],
+        "layout: first\ndescription: original\nlist.text: initial\nlayout：second\nlist.text (text): ignored\ndescription: later\nlist.text: third",
+    ));
+    assert_eq!(t.problems().len(), 4, "{:?}", t.problems());
+    for paragraph in [3, 4, 5, 6] {
+        error_at(&t, ProblemCode::DuplicateDirective, paragraph);
+    }
+    let layout = &t.layouts()[0];
+    assert_eq!(layout.name, "first");
+    assert_eq!(layout.description.as_deref(), Some("original"));
+    let FieldType::ObjectList(fields) = &layout.fields[0].ty else {
+        panic!("expected object list");
+    };
+    assert_eq!(fields[0].description.as_deref(), Some("initial"));
+}
+
+#[test]
+fn fields_and_item_properties_follow_first_tag_occurrence() {
+    let t = analyze(with_notes(
+        &[
+            "{{zulu}} {{beta}}\n{{#items}}{{zeta}}{{/items}}",
+            "{{alpha}} {{#items}}{{aardvark}}{{zeta}}{{/items}}",
+        ],
+        "{{alpha_notes}} {{beta}}",
+    ));
+    assert!(t.problems().is_empty(), "{:?}", t.problems());
+    assert_eq!(
+        schema(&t.layouts()[0].fields),
+        "zulu:Text,beta:Text,items:ObjectList{zeta:Text,aardvark:Text},alpha:Text,alpha_notes:Text"
+    );
 }

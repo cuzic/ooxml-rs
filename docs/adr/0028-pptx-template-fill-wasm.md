@@ -620,19 +620,31 @@ After T4 merges, the JS API summary goes to the artifact session (cuzic-29). T2 
   records the input SHA-256, paragraph-relative tag byte ranges, section
   pairings, and notes directive paragraph indexes for rendering. The Rust
   variant names are the strings returned by `ProblemCode::as_str()`.
+  Layout fields and object-list properties follow first tag occurrence,
+  scanning slide shapes in order, then paragraphs and tags in order, then the
+  speaker notes. Duplicate directive keys report `DuplicateDirective` on
+  every subsequent directive paragraph. The `description:` directive always
+  describes the layout. A top-level field named `description` cannot receive
+  a description or type hint through notes directives.
+
+  **Follow-up.** Decks with `p:htmlPubPr/p:sldRg` report both `SlideDuplicate`
+  and `SlideDelete` for every slide. The slide-edit checks also see this HTML
+  publishing range after the show range is removed, and rendering uses the
+  same preparation.
 
   | Area | Problem codes |
   |---|---|
   | Tags | `InvalidTag`, `UnclosedTag`, `UnopenedTag`, `TagWhitespace`, `ReservedName`, `FieldInTag`, `BreakInTag` |
   | Section placement and text editing | `UnclosedSection`, `UnopenedSection`, `MismatchedSection`, `SectionPlacement`, `LockedText`, `UnsupportedParagraph`, `SectionCopy` |
   | Field resolution | `RecursiveSection`, `ValueSectionConflict`, `ListTypeConflict`, `CurrentItemOutsideList`, `ShadowedName` |
-  | Notes and layout names | `InvalidDirective`, `DirectiveLike` (warning), `UnresolvedDirective`, `ConflictingHint`, `DuplicateLayout` |
+  | Notes and layout names | `InvalidDirective`, `DuplicateDirective`, `DirectiveLike` (warning), `UnresolvedDirective`, `ConflictingHint`, `DuplicateLayout` |
   | Slide checks | `SlideRead`, `SlideDuplicate`, `SlideDelete`, `SlideLink`, `SlideZoom` |
 
 - **§2.2 clarification (PR #558).** A scope is all `#` occurrences of one
   name that resolve to the same scope. “Used directly in s” means used
   directly in any of them. `{{#a}}{{x}}{{/a}} … {{#a}}{{#b}}{{x}}{{/b}}{{/a}}`
-  gives `a: ObjectList{x: Text, b: Bool}` in either occurrence order.
+  gives `a` an `ObjectList` with `x: Text` and `b: Bool` in either occurrence
+  order.
 
 ## PowerPoint check
 
