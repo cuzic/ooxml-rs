@@ -231,8 +231,8 @@ impl Workbook {
         let text_op = match &opts.text {
             Some(t) => {
                 let (op, extra) = self.plan_string_write(t)?;
-                self.plan_cell_write(sheet, r.first, op, extra)?;
-                Some(self.plan_string_write(t)?)
+                self.plan_cell_write(sheet, r.first, op.clone(), extra.clone())?;
+                Some((op, extra))
             }
             None => None,
         };

@@ -122,6 +122,19 @@ fn a_refused_structural_op_leaves_the_model_log_and_workbook_alone() {
     assert!(!p.seq_rec.structural_ops);
 }
 
+/// PR #513 round 2 m1: the record of the sheets a structural op touched is by
+/// stable id, not by the position the op named. After `move_sheet`, position 0
+/// holds the Base's sheet 1.
+#[test]
+fn the_structural_sheet_record_is_by_id_after_a_sheet_move() {
+    let mut p = Pair::new(&oracle_workbook("A1:C5"));
+    p.step(super::sheets::sheet_op(0, crate::journal::op::SheetCall::Move { to: 1 })).unwrap();
+    p.step_structural(op(0, Axis::Row, true, 4, 1)).expect("an insert after the data");
+    assert_eq!(p.struct_log.len(), 1);
+    assert_eq!(p.struct_sheet_ids, BTreeSet::from([1]), "position 0 is Base sheet 1");
+    assert_eq!(p.journal_side_record(&p.j).structural_sheets, BTreeSet::from([1]));
+}
+
 #[test]
 fn the_sequential_side_satisfies_every_predicate_through_structural_ops() {
     let runs: Vec<(&str, Vec<u8>, Vec<StructOp>)> = vec![
