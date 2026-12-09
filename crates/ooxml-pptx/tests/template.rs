@@ -1776,6 +1776,14 @@ fn powerpoint_probe_renders_proofing_split_tags() {
         ]
     );
 
+    let bullets = shapes[1].text_body().unwrap().paragraphs();
+    for (paragraph, tag) in bullets[1..3].iter().zip(["{{.}}", "{{/bullets}}"]) {
+        assert_eq!(
+            proofing(*paragraph),
+            [expected(tag, "en-US", Some("ja-JP"), None)]
+        );
+    }
+
     let template = Template::analyze(bytes).unwrap();
     assert!(template.problems().is_empty(), "{:?}", template.problems());
     let layouts = template.layouts();
@@ -1822,6 +1830,13 @@ fn powerpoint_probe_renders_proofing_split_tags() {
         points[1].text_body().unwrap().text(),
         "調査\n検証\n固定の行"
     );
+    let bullets = points[1].text_body().unwrap().paragraphs();
+    for (paragraph, value) in bullets.iter().zip(["調査", "検証"]) {
+        assert_eq!(
+            proofing(*paragraph),
+            [expected(value, "en-US", Some("ja-JP"), None)]
+        );
+    }
     for index in 0..2 {
         let notes = filled.notes(index).unwrap().unwrap();
         assert!(notes.text().is_empty());

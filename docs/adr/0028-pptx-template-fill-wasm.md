@@ -302,7 +302,8 @@ value is inserted. (Review r1 M2; acceptance tests of T3.)
 A value tag is filled by the ADR-0008 §4 rules with `MixedFormat::Allow`:
 
 - the run where the tag starts keeps its `a:rPr`; the value takes that format (the owner's "書式は
-  目印の run のものを引き継ぐ"; Carbone's rule too);
+  目印の run のものを引き継ぐ"; Carbone's rule too). This includes `lang` and `altLang`,
+  which can affect PowerPoint's East Asian font selection (see "PowerPoint check");
 - covered runs are removed or trimmed; proofing attributes never split a tag (`lang`, `altLang`,
   `err`, `dirty`, … — `PROOFING_ATTRIBUTES`);
 - in a value, `\r\n` and `\r` become `\n`, and `\n` becomes a line break (`a:br`, the `\v` rule of
@@ -712,7 +713,7 @@ literals and writes no log).
   Every split seen differs only in `PROOFING_ATTRIBUTES`, so §4's rule (proofing attributes never
   split a tag) covers what PowerPoint produces. The replacement value takes the first run's
   `a:rPr`. A Japanese value in `提案：{{タイトル}}` therefore gets `lang="en-US" altLang="ja-JP"`
-  from the `{{` run, which only affects proofing.
+  from the `{{` run. PowerPoint can use those language attributes when selecting a font.
 - **Notes.** Each directive is a single paragraph, possibly split by language
   (`title: 20` / `字以内の見出し`). The notes page also has its slide-number placeholder, a
   separate shape with an `a:fld type="slidenum"`. That field is never inside a tag or a directive
@@ -724,3 +725,14 @@ literals and writes no log).
   not have.
 
 T5: manual-check case added in #571.
+
+- **T5 manual-check output.** In PowerPoint for Microsoft 365, the unfilled deck (2 slides) and the
+  filled deck (3 slides) opened without a repair prompt and could be saved and reopened. PNG
+  exports confirmed the expected paragraph levels, bold headings and italic table cell. The
+  speaker notes matched the checklist and contained no directives.
+- **T5 known limitation (v1).** A filled value inherits `lang` and `altLang` from the run where
+  its tag starts. PowerPoint rendered Japanese bullet values from a `lang="en-US"` run without
+  `altLang`, as can occur in an English authoring environment, in a different East Asian font
+  from the adjacent fixed text. Adding `altLang="ja-JP"` made the bullet font match in the same
+  deck. For Japanese values, author the template in a Japanese PowerPoint environment or set
+  `altLang="ja-JP"` on the tag's starting run.
