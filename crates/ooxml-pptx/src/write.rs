@@ -778,6 +778,35 @@ impl<'a> TextBodyMut<'a> {
     }
 }
 
+// The copy uses ADR-0005's formatting restrictions for the entire
+// paragraph. The preflight excludes fields before detaching the subtree.
+enum CopyableParagraph {}
+
+impl ElementSpec for CopyableParagraph {
+    const QNAME: QName = Paragraph::QNAME;
+    const SDK_NAME: &'static str = Paragraph::SDK_NAME;
+    const ATTRS: &'static [ooxml_core::AttrSpec] = Paragraph::ATTRS;
+    const CONTENT: ooxml_core::Content = Paragraph::CONTENT;
+}
+
+impl ooxml_core::schema::__private::Sealed for CopyableParagraph {}
+impl Detachable for CopyableParagraph {
+    const UNIQUE_ATTRS: &'static [ooxml_core::UniqueAttr] = ParagraphProperties::UNIQUE_ATTRS;
+}
+
+impl<B: ElementSpec> ChildOf<B> for CopyableParagraph where Paragraph: ChildOf<B> {}
+
+fn contains_field(node: &RawNode) -> bool {
+    node.is(Field::QNAME) || node.elements().any(contains_field)
+}
+
+fn paragraph_copy_error(error: ooxml_core::Error) -> Error {
+    match error {
+        ooxml_core::Error::NotDetachable { .. } => Error::FormatNotCopyable("a:p"),
+        error => error.into(),
+    }
+}
+
 impl TextBodyMut<'_> {
     fn node(&self) -> &RawNode {
         node_at(self.doc.root(), &self.path).expect("checked on creation")
@@ -811,6 +840,47 @@ impl TextBodyMut<'_> {
     pub fn paragraph_mut(&mut self, index: usize) -> Result<ParagraphMut<'_>> {
         self.para_child(index)?;
         Ok(ParagraphMut { doc: self.doc.reborrow(), loc: ParaLoc { body: self.path.clone(), guard: self.guard.clone(), index } })
+    }
+
+    /// Checks whether paragraph `index` can be copied in this body.
+    /// Core read and parse errors return `Err`. Other errors return
+    /// `Ok(Some(error))`. The text remains unchanged.
+    pub fn check_duplicate_paragraph(&self, index: usize) -> Result<Option<Error>> {
+        crate::slides::edit_refusal(self.plan_paragraph_copy(index))
+    }
+
+    /// Copies paragraph `index` and inserts it before paragraph `at`.
+    /// Pass the paragraph count to append. Fields, non-copyable formatting
+    /// and the text structure guards can refuse the edit.
+    pub fn duplicate_paragraph(&mut self, index: usize, at: usize) -> Result<ParagraphMut<'_>> {
+        let copy = self.plan_paragraph_copy(index)?;
+        if at > self.paragraph_count() {
+            return Err(Error::ParagraphNotFound(at));
+        }
+        let mut body = body_lens(&mut self.doc, &self.path)?;
+        with_body!(&mut body, l => {
+            l.insert_detached_by(&copy, |k, _| k == at).map_err(paragraph_copy_error)?;
+        });
+        Ok(ParagraphMut {
+            doc: self.doc.reborrow(),
+            loc: ParaLoc { body: self.path.clone(), guard: self.guard.clone(), index: at },
+        })
+    }
+
+    fn plan_paragraph_copy(&self, index: usize) -> Result<Detached<CopyableParagraph>> {
+        self.guard.structure()?;
+        let paras = body_paragraphs(self.node())?;
+        let &child = paras.get(index).ok_or(Error::ParagraphNotFound(index))?;
+        let path = [self.path.as_slice(), &[child]].concat();
+        let source = Lens::<CopyableParagraph>::at(self.doc.root(), &path)?;
+        if contains_field(source.raw()) {
+            return Err(Error::FieldInParagraph { paragraph: index });
+        }
+        // Detach first so Markup Compatibility is reported as a copy refusal.
+        let copy = source.detach_as(&[]).map_err(paragraph_copy_error)?;
+        para_shape(source.raw())?;
+        copy.check_insert_under(&self.doc, &self.path, 0).map_err(paragraph_copy_error)?;
+        Ok(copy)
     }
 
     /// Appends a paragraph after the last `a:p`. `\v` becomes `a:br`. The new

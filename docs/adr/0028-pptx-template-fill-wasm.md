@@ -603,6 +603,17 @@ After T4 merges, the JS API summary goes to the artifact session (cuzic-29). T2 
   `slides` in chunks and concatenate them before `renderPptx`, which needs nothing from this
   library.
 
+- **T1 implemented in #557.** `TextBodyMut::duplicate_paragraph` copies a paragraph subtree at a
+  paragraph position. `TextBodyMut::check_duplicate_paragraph` checks the source and
+  body without inserting. Both reuse `FieldInParagraph` for a field, use ADR-0005 copy
+  refusals (including `FormatNotCopyable("a:p")` for Markup Compatibility), and retain
+  the existing text structure guards. Invalid paragraph positions use `ParagraphNotFound`.
+  `Presentation::check_duplicate` and `Presentation::check_delete` build the same
+  pre-apply registry plans as the edits and discard them. All three check APIs return
+  core read and parse errors (such as I/O, ZIP, XML and size-limit errors) as `Err(error)`.
+  Other errors, including `DanglingSlide` for a slide check, return `Ok(Some(error))`
+  as edit refusals.
+
 ## PowerPoint check
 
 Not run when the ADR was accepted: the Windows VM's shared session-1 lock was held by other work.

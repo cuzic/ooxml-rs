@@ -149,10 +149,10 @@ pub enum Error {
     /// No field (`a:fld`) with that index in the paragraph.
     #[error("no field {0}")]
     FieldNotFound(usize),
-    /// The edit would remove an `a:fld` (slide number, date, …), whose text
+    /// The edit would remove or copy an `a:fld` (slide number, date, …), whose text
     /// is a cache Office computes. Remove the field explicitly with
     /// `ParagraphMut::remove_field` first.
-    #[error("paragraph {paragraph} contains a field (a:fld) that this edit would remove")]
+    #[error("paragraph {paragraph} contains a field (a:fld) that this edit would remove or copy")]
     FieldInParagraph {
         /// Index of the paragraph holding the field.
         paragraph: usize,

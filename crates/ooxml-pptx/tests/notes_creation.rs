@@ -444,6 +444,7 @@ fn delete_cascades_aliased_notes_but_respects_shared_backlinks() {
     );
     let input = pkg.to_bytes().unwrap();
     let mut p = Presentation::from_bytes(input.clone()).unwrap();
+    assert_matches!(p.check_delete(0), Ok(Some(Error::SlideIsReferenced { from_part, .. })) if from_part == NOTES);
     assert_matches!(p.delete_slide(0), Err(Error::SlideIsReferenced { from_part, .. }) if from_part == NOTES);
     assert!(p.to_bytes().unwrap() == input);
 }
