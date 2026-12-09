@@ -507,6 +507,8 @@ impl Doc {
         self.caches().remove(&c)
     }
 
+    /// The Base id the model maps `position` to: stable across `move_sheet` only (the model
+    /// does not follow a delete or a mid-book add; PR #556 round 1 m1).
     fn stable_sheet(&self, position: usize) -> usize {
         self.model.as_ref().map_or(position, |m| m.sheet_id(position))
     }
