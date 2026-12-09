@@ -646,6 +646,12 @@ After T4 merges, the JS API summary goes to the artifact session (cuzic-29). T2 
   gives `a` an `ObjectList` with `x: Text` and `b: Bool` in either occurrence
   order.
 
+- **T2b pending (issue #553).** A presentation created with `Presentation::new`
+  can have zero slides and therefore no template layouts. The §6 schema
+  shape would have an empty `anyOf` in this case. JSON Schema 2020-12 requires
+  a nonempty `anyOf`. The zero-layout case needs a decision before the
+  schema and `TemplateInfo` contract can be finalized.
+
 ## PowerPoint check
 
 Not run when the ADR was accepted: the Windows VM's shared session-1 lock was held by other work.
