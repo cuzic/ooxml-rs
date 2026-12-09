@@ -843,9 +843,10 @@ impl TextBodyMut<'_> {
     }
 
     /// Checks whether paragraph `index` can be copied in this body.
-    /// Returns the refusal as `Some` and leaves the text unchanged.
+    /// Core read and parse errors return `Err`. Other errors return
+    /// `Ok(Some(error))`. The text remains unchanged.
     pub fn check_duplicate_paragraph(&self, index: usize) -> Result<Option<Error>> {
-        Ok(self.plan_paragraph_copy(index).err())
+        crate::slides::edit_refusal(self.plan_paragraph_copy(index))
     }
 
     /// Copies paragraph `index` and inserts it before paragraph `at`.

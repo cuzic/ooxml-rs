@@ -609,9 +609,10 @@ After T4 merges, the JS API summary goes to the artifact session (cuzic-29). T2 
   refusals (including `FormatNotCopyable("a:p")` for Markup Compatibility), and retain
   the existing text structure guards. Invalid paragraph positions use `ParagraphNotFound`.
   `Presentation::check_duplicate` and `Presentation::check_delete` build the same
-  pre-apply registry plans as the edits and discard them. Core read and parse errors
-  (such as I/O, ZIP, XML and size-limit errors) return `Err(error)`. Other errors,
-  including `DanglingSlide`, return `Ok(Some(error))` as edit refusals.
+  pre-apply registry plans as the edits and discard them. All three check APIs return
+  core read and parse errors (such as I/O, ZIP, XML and size-limit errors) as `Err(error)`.
+  Other errors, including `DanglingSlide` for a slide check, return `Ok(Some(error))`
+  as edit refusals.
 
 ## PowerPoint check
 
