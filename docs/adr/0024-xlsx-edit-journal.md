@@ -3826,6 +3826,66 @@ Numbers follow the bibliography compiled for this ADR (Evidence, above).
   (`mutant_ignoring_the_style_scan_text_is_killed`). Five `journal/tests/fast.rs` tests used an insert as the way to a cold
   style registry; `insert_first_row` now drops the registries itself. Oracles 12 and 13 (both families), 2,000 cases,
   `PROPTEST_RNG_SEED=7`, Rebase, `--all-features`: pass. (e) *Cost*: `measure::structural_ops_cost` (release, `--all-features`, 2,000 session writes first, median of 3; before = the same tree with `OOXML_KR_DROP=1`'s behaviour, run from main). The next string write plus the next style write, 100,000 rows: `add_sheet` 1,110 -> **71 ms**, `move_sheet` 1,320 -> 267 ms (71 ms of it the registries, the rest the first write loading the moved sheet's index), `rename_sheet` 1,114 -> 72, `set_sheet_state` 1,113 -> 71, `set_tab_color` 1,113 -> 72, `set_defined_name` 1,119 -> 71, `set_print_references` 1,108 -> 72, `insert_rows` 1,767 -> 75, `insert_cols` 1,130 -> 73, `rename_table` 1,119 -> 82; `delete_sheet`, `delete_rows`, `delete_cols` and `rename_table_column` (header cell) unchanged (1,110 / 1,748 / 1,278 / 1,034 ms before, 1,117 / 1,707 / 1,215 / 1,108 after). A Journal save under Rebase after one logged op, against a sequential `to_bytes`, 100,000 rows: `add_sheet` 3.73x -> **2.25x**, `move_sheet` 4.03x -> 2.50x, `rename_sheet` 3.74x -> 2.23x, `insert_rows` 4.45x -> 2.62x, `delete_sheet` 4.69x -> 4.61x and `delete_rows` 4.43x -> 4.43x (unchanged); 10,000 rows: 3.81x -> 2.39x, 4.21x -> 2.74x, 3.94x -> 2.43x, 4.73x -> 2.79x, delete_sheet 4.62x -> 4.76x, delete_rows 4.66x -> 4.61x. What remains of a kept save is the Rebase's own cost, `refresh_styles_registry` and, for a structural op, `rebuild()` itself (0.44 s at 100,000 rows in the op, not in the save). The deleting ops stay at the scan; the same argument per op (the exact `refs` and `max_ref` after the deleted cells) would remove it.
+- **C6f follow-up 3: deletes keep the string registry, with its `t="s"` count lowered (2026-12-09).**
+  (a) *What changes.* `delete_sheet` (and `_strict`, `_allow_empty`), `Worksheet::delete_rows` and `delete_cols`
+  no longer drop the string registry (PR #554 round 1's recommendation). The registry's only state a delete moves
+  is `refs`, the number of `t="s"` cells over the census sheets (the part, the item lookup and `entries` are those of
+  the untouched `sst`), so keeping it is exact when `refs` is lowered by every `t="s"` cell that leaves the scan:
+  the deleted cells and the cells `invalidate` strips (under `StripDependentCaches` only; the other two policies
+  plan the strip and apply nothing). *The style registry is still dropped* (the deleted cells' `s`, a deleted sheet's
+  `<col style>` and the `numFmtId`/`dxfId` text of its parts leave the scan, as in PR #554 m2). (b) *The count.*
+  `delete_sheet`: the scan of the deleted worksheet's part (what the sequential op already uses for `sst/@count`)
+  plus `strip_cells`' count for the other sheets, taken off in `finish` after the rebuild (`Change::exact_refs`,
+  `lower_kept_refs`); a chart sheet has no cell, only the strips count. The sheet's part is the first member of
+  `closed_set`, and another census sheet's part is never in it (its workbook relationship is a use from outside the
+  set, so the fixpoint keeps it), so no other sheet loses cells. `delete_rows`/`delete_cols`: `SharedStrings::apply`
+  already adds `delta = -(deleted t="s" cells + strip.shared_refs)` to `refs` when the registry is active (the call
+  activates it first), so the grid path only stops dropping it. *Spelling*: the grid plan reads `t` through
+  `attr().trim() == "s"`, `scan_sheet` through the normalised value; the test table pins that `t=" s "`,
+  `t="&#115;"` and `t="s&#10;"` agree. *Overlap guard*: a cell both deleted and stripped would be subtracted twice;
+  the grid records the deleted `t="s"` cells' positions and drops the registry when a strip position equals one.
+  It is reachable (PR #555 round 1, M1): an array formula whose anchor lies outside its own `ref` (`A5` with
+  `ref="A1:A3"`, or `E1` with `ref="A1:C1"`) reads the deleted band; the anchor survives as a dependent and the
+  strip clears the `t="s"` caches of the whole `ref` rectangle, which the delete removes (the `ArrayFormulaSplit`
+  refusal only covers a `ref` cut partly). Without the guard `refs` goes below zero. Tested by
+  `a_cell_both_deleted_and_stripped_is_not_counted_twice` and `the_overlap_guard_fires_under_the_default_policy_only`
+  (rows and columns, three policies, scan equality and bytes = reopen), killed-mutant `DELETE_IGNORES_OVERLAP`
+  (which no earlier test killed). Other shapes probed: a deleted shared-formula master whose child is stripped (the
+  deleted master is not a dependent: no overlap); `delete_sheet` excludes the deleted part from its strip
+  (`gone_part`): no overlap. (c) *Paths that still drop*: the style registry on
+  every delete; both registries on `rename_table_column` with a header write and the table-row ops (unchanged,
+  they end in a shifted write); the string registry of a grid delete with the overlap above. No path of the three
+  ops drops the string registry otherwise. Not touched: an insert that strips still drops it (`delta != 0`;
+  PR #554 round 1 shows `apply`'s `refs` equals a scan there, a follow-up). (d) *Tests*
+  (`journal/tests/keep.rs`): the 18-op table (per op, per calc policy, bare activation and activation by writes)
+  now expects the string registry kept after a delete and the style registry dropped, with six more delete cases
+  (a sheet in the 3D range, with the table, with the formulas; rows under a dependent; rows of cached formulas; a
+  precedent column); `deletes_lower_the_kept_string_count_exactly` (a hand-made sheet with three spellings of
+  `t="s"`, a `t="str"` cell, a shared formula whose master is deleted, merged cells, caches of a precedent; each
+  op in all three policies, by bare activation and by writes: `refs` equals the cells left, the registry equals a
+  scan, the writes after equal a reopen's, and the table of cells each op takes is pinned, so the strips are
+  counted: 8/3/3 for the first row delete, 11/9/9 for `delete_sheet(Sheet1)`, ...);
+  `an_item_whose_last_use_is_deleted_is_reused_and_saved_as_after_a_reopen` (the last use of an item, a sheet holding
+  the only uses of three items, a column holding the only uses of two: then a reuse of an item nothing uses, a new
+  item, an orphan written then overwritten, saved bytes equal to a reopen's); `the_caches_a_delete_strips_are_counted`
+  (3D strips, dependents and a precedent column under the default policy);
+  `journal/tests/rebase.rs::deletes_keep_the_string_registry_across_saves` (four Journal saves per base, row and
+  column and sheet deletes between writes, Reopen = Rebase bytes, white-box `check_shadow` and `compare` after each
+  save). *Mutants*: `DELETE_FORGETS_STRIPPED_USES` (lowers by the deleted cells only; killed by
+  `mutant_forgetting_the_stripped_uses_is_killed`, i.e. `the_caches_a_delete_strips_are_counted` and the pinned
+  table; the Journal's shadow strips nothing, so the Journal sessions cannot see it), `DELETE_SUBTRACTS_TWICE` (killed
+  by `mutant_subtracting_twice_is_killed` and by `mutant_subtracting_twice_is_killed_by_the_journal_sessions`: R4
+  asserts its count equals the registry's running `refs`), and the existing `DELETING_OPS_KEEP` (restores both
+  registries unrefreshed; killed by the style expectation and the scan equality). Oracles 12 and 13 (both
+  families), 2,000 cases, `PROPTEST_RNG_SEED=7`, Rebase, `--all-features`, release: pass. (e) *Cost*
+  (`measure::structural_ops_cost`, release, `--all-features`, 2,000 session writes first, median of 3; before =
+  `OOXML_KR_DROP=1`, which gives the old behaviour of the three ops). 100,000 rows: the next string write after
+  `delete_sheet` 547 -> **61 ms**, `delete_rows` 741 -> 63, `delete_cols` 567 -> 61; the next string plus style
+  write 1,114 -> 630, 1,698 -> 1,025, 1,210 -> 697 (the style write still scans every sheet). A Journal save under
+  Rebase after one logged op against a sequential `to_bytes`: `delete_sheet` 4.66x -> **3.96x**, `delete_rows`
+  4.44x -> **3.69x**; 10,000 rows 4.64x -> 3.93x and 4.70x -> 3.99x (next string write 57 -> 6 ms, 73 -> 6). What
+  remains is the style registry (`refresh_styles_registry` and the style write's scan: dropping it needs the
+  deleted `s` and `style` maxima argued, the same as PR #554 m2) and the op itself.
 - **C6g: the rebase covers a worksheet's relationships part that only gained hyperlink relationships (2026-12-08).**
   (a) *Which saves.* The tally of C6f's fallbacks (same cases and seed) had `xl/worksheets/_rels/sheet1.xml.rels`
   in every fallback of oracle 12 (420) and 12 structural (104), and in 297 of oracle 13's 325 and 117 of 13

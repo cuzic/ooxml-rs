@@ -369,6 +369,9 @@ struct GridPlan {
     drop_rows: Vec<usize>,
     drop_cells: Vec<(usize, Vec<usize>)>,
     deleted_strings: i64,
+    /// `(row, cell)` child indices of the deleted `t="s"` cells (the strip's positions are
+    /// in the same space): a cell both deleted and stripped would be counted twice.
+    deleted_string_cells: Vec<(usize, usize)>,
 }
 
 fn is_alternate_content(node: &RawNode) -> bool {
@@ -415,6 +418,7 @@ impl GridPlan {
             drop_rows: Vec::new(),
             drop_cells: Vec::new(),
             deleted_strings: 0,
+            deleted_string_cells: Vec::new(),
         };
         let Some(data) = doc.root().elements().find(|n| n.is(tag("sheetData"))) else {
             return Ok(plan);
@@ -472,10 +476,11 @@ impl GridPlan {
                 match band.cell(from)? {
                     Some(to) if to != from => plan.cells.push((ri, ci, to.to_string())),
                     None => {
-                        plan.deleted_strings += i64::from(
-                            cell.attr(attr("t"))
-                                .is_some_and(|value| value.trim() == "s"),
-                        );
+                        let shared = cell.attr(attr("t")).is_some_and(|value| value.trim() == "s");
+                        plan.deleted_strings += i64::from(shared);
+                        if shared {
+                            plan.deleted_string_cells.push((ri, ci));
+                        }
                         if row_number.is_some() {
                             drop.push(ci);
                             removed(report, part, format!("cell {from}"));
@@ -1066,7 +1071,12 @@ impl Workbook {
             crate::edit::set_full_calc_on_load(change.doc(&mut self.pkg, &book)?)?;
         }
         let deleted_strings = grid.deleted_strings;
-        let delta = -(deleted_strings + strip.shared_refs);
+        #[cfg(test)]
+        let forgets = crate::sheet_ops::DELETE_FORGETS_STRIPPED_USES.with(std::cell::Cell::get)
+            && matches!(shift, Shift::Delete { .. });
+        #[cfg(not(test))]
+        let forgets = false;
+        let delta = -(deleted_strings + if forgets { 0 } else { strip.shared_refs });
         // under Deferred the strip is not applied, but the sequential op reads
         // the shared strings for it, so the read must succeed here too
         if delta != 0 || planned_shared_refs != 0 {
@@ -1077,11 +1087,24 @@ impl Workbook {
         // of the new package finds is what the registries hold, except when the strip
         // cleared `t="s"` caches (`delta != 0`: the string registry counts them, and its
         // `refs` is dropped rather than argued), or when a `<col>` is deleted past XFD (its `style`
-        // leaves the package: the style registry is dropped). A delete removes cells and their `s` and
-        // `t="s"`: both registries are dropped (a scan of the new package can find less).
+        // leaves the package: the style registry is dropped). A delete removes cells with their `s`
+        // and `t="s"`: the style registry is dropped (a scan of the new package can find less),
+        // the string registry's `refs` was lowered by `apply` below.
+        let deleted_cell_is_stripped = strip.sheets.iter().any(|(name, items)| {
+            *name == part && {
+                let stripped: HashSet<(usize, usize)> = items.iter().copied().collect();
+                grid.deleted_string_cells.iter().any(|at| stripped.contains(at))
+            }
+        });
+        #[cfg(test)]
+        let deleted_cell_is_stripped =
+            deleted_cell_is_stripped && !crate::sheet_ops::DELETE_IGNORES_OVERLAP.with(std::cell::Cell::get);
         let keep = match shift {
             Shift::Insert { .. } => Keep { strings: delta == 0, styles: !drops_col },
-            Shift::Delete { .. } => Keep::NONE,
+            // A delete takes its `t="s"` cells and the strips' off `refs` (applied above): kept
+            // when no cell is both deleted and stripped (counted twice); the styles go (the
+            // deleted cells' `s`, a deleted `<col>` leave the scan).
+            Shift::Delete { .. } => Keep { strings: !deleted_cell_is_stripped, styles: false },
         };
         #[cfg(test)]
         let keep = if crate::sheet_ops::STRUCTURAL_DROPS_REGISTRIES.with(std::cell::Cell::get) {
@@ -1122,6 +1145,10 @@ impl Workbook {
                 features.finish(wb.pkg.xml_part_mut(&name)?)?;
             }
             SharedStrings::apply(wb, &[], delta, delta != 0)?;
+            #[cfg(test)]
+            if crate::sheet_ops::DELETE_SUBTRACTS_TWICE.with(std::cell::Cell::get) && matches!(shift, Shift::Delete { .. }) {
+                SharedStrings::apply(wb, &[], delta, delta != 0)?;
+            }
             wb.fault_point(Step::StructuralRebuild)?;
             wb.rebuild_keeping(wb.sheets.is_empty(), keep)
         })?;
