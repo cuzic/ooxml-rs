@@ -600,6 +600,9 @@ impl Journal {
     fn save_inner(&mut self, mark: Mark) -> Result<Vec<u8>> {
         // R3 (step 2)
         let inputs = self.calc_inputs()?;
+        // before the strips below lower the shadow's `t="s"` cells: the record counts deletes only
+        #[cfg(test)]
+        self.check_sst_removed(&inputs)?;
         #[cfg(test)]
         let skip_r3 = self.is_mutant(SaveMutant::NoR3);
         #[cfg(not(test))]
@@ -618,8 +621,6 @@ impl Journal {
             self.shadow
                 .finish_calc_with(&inputs.as_edit(), inputs.formula_set_changed)?;
         }
-        #[cfg(test)]
-        self.check_sst_removed(&inputs)?;
         #[cfg(test)]
         self.save_fault_point(SaveStep::FinishCalc)?;
         #[cfg(test)]

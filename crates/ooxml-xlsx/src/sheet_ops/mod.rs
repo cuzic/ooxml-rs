@@ -1041,6 +1041,9 @@ impl Workbook {
         let mut after = before.clone();
         after.insert(position, Listed { name: name.to_owned(), kind, very_hidden: false });
         self.stage_app_xml(&mut change, &before, &after, None, None)?;
+        // the invalidation above may have stripped `t="s"` caches: `sst/@count` follows them
+        // (as `commit` does for the other ops), so the file's count equals a fresh scan's
+        self.stage_shared_string_count(&mut change)?;
         // A new empty worksheet or a chart sheet adds no cell, string or style, and the
         // registries are not position-keyed: they are what a fresh activation of the
         // new package gives (ADR-0024 C6f follow-ups). Two exceptions, both handled

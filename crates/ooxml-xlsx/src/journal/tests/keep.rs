@@ -760,3 +760,69 @@ fn mutant_ignoring_the_overlap_is_killed() {
     crate::sheet_ops::DELETE_IGNORES_OVERLAP.with(|c| c.set(false));
     assert!(r.is_err() && r2.is_err(), "the mutant is seen: {} {}", r.is_err(), r2.is_err());
 }
+
+// ---- PR #551 round-1 m1: a sheet's add lowers `sst/@count` with the strips it causes ----
+
+/// The `count` attribute of the shared-string part of `bytes` and the number of `t="s"`
+/// cells a fresh open of it finds.
+fn sst_count_and_cells(bytes: &[u8]) -> (i64, i64) {
+    let pkg = ooxml_core::Package::from_bytes(bytes.to_vec()).unwrap();
+    let xml = String::from_utf8(pkg.read_part("xl/sharedStrings.xml").unwrap()).unwrap();
+    let head = &xml[xml.find("<sst").unwrap()..];
+    let head = &head[..head.find('>').unwrap()];
+    let at = head.find(" count=\"").expect("the part has a count") + 8;
+    let count = head[at..].split('"').next().unwrap().parse().unwrap();
+    (count, Workbook::from_bytes(bytes.to_vec()).unwrap().count_shared_cells().unwrap())
+}
+
+/// The add of a worksheet or a chart sheet strips the `t="s"` caches of the 3D-reference
+/// formulas (default policy); the saved `sst/@count` is a fresh scan's straight away, not
+/// only after a later write. The bytes after one more write equal a reopen's, and a Journal
+/// that adds the sheet writes the same count under either save policy.
+#[test]
+fn adding_a_sheet_lowers_the_shared_string_count_with_its_strips() {
+    let ops: [(&str, Run); 4] = [
+        ("add_sheet front", |wb| wb.add_sheet("New", 0)),
+        ("add_sheet inside the 3D range", |wb| wb.add_sheet("New", 2)),
+        ("add_sheet at the end", |wb| wb.add_sheet("New", 4)),
+        ("add_chart_sheet", |wb| {
+            let chart = crate::Chart::new(crate::ChartType::Column).series(crate::Series::values("Sheet1!$A$1:$A$3"));
+            wb.add_chart_sheet("Plot", &chart, 1)
+        }),
+    ];
+    // `keep_base` writes its own count by hand; one string write makes it a scan's
+    let base = {
+        let mut wb = open_with(&keep_base(), CalcPolicy::Deferred);
+        crate::journal::op::apply_seq(&mut wb, &cell(0, "Z99", CellCall::String("z".into()))).unwrap();
+        wb.to_bytes().unwrap()
+    };
+    let (before, before_cells) = sst_count_and_cells(&base);
+    assert_eq!(before, before_cells, "the base's count is a scan's");
+    for (name, run) in ops {
+        for policy in POLICIES {
+            let mut wb = open_with(&base, policy);
+            run(&mut wb).unwrap_or_else(|e| panic!("{name}: {e:?}"));
+            let out = wb.to_bytes().unwrap();
+            let (count, cells) = sst_count_and_cells(&out);
+            assert_eq!(count, cells, "{name} ({policy:?}): the saved count is a fresh scan's");
+            assert_eq!(count < before, policy == CalcPolicy::StripDependentCaches, "{name} ({policy:?}): the strips lower it");
+            // the bytes after one more write: this workbook's and a reopen's
+            let mut reopened = open_with(&out, policy);
+            for w in [&mut wb, &mut reopened] {
+                let at = w.sheets.iter().position(|s| s.name == "Sheet1").unwrap();
+                crate::journal::op::apply_seq(w, &cell(at, "H30", CellCall::String("fresh".into()))).unwrap();
+            }
+            assert!(wb.to_bytes().unwrap() == reopened.to_bytes().unwrap(), "{name} ({policy:?}): the next write equals a reopen's");
+        }
+    }
+    // the Journal: the add is a barrier-free sheet op; its saves count a fresh scan's under both policies
+    for p in [crate::journal::SavePolicy::Reopen, crate::journal::SavePolicy::Rebase] {
+        let mut j = Journal::open(base.clone()).unwrap();
+        j.set_save_policy(p);
+        let add = OpInput { sheet: 0, kind: OpKind::Sheet(crate::journal::op::SheetCall::Add { name: "New".into(), position: 2, id: None }) };
+        j.append(Api::Native, add).unwrap();
+        let out = j.save().unwrap();
+        let (count, cells) = sst_count_and_cells(&out);
+        assert_eq!(count, cells, "Journal ({p:?}): the saved count is a fresh scan's");
+    }
+}
