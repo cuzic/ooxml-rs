@@ -558,9 +558,11 @@ impl crate::Presentation {
     }
 
     /// Checks whether deleting slide `index` would be refused.
-    /// Returns a refusal as `Some` and a read failure as `Err`.
+    /// Core read and parse errors (such as I/O, ZIP, XML and size-limit
+    /// errors) return `Err`. Other errors, including
+    /// [`Error::DanglingSlide`], return `Ok(Some(error))`.
     pub fn check_delete(&mut self, index: usize) -> Result<Option<Error>> {
-        slide_edit_refusal(self.plan_delete(index))
+        edit_refusal(self.plan_delete(index))
     }
 
     fn plan_delete(&mut self, index: usize) -> Result<(RegistryPlan, u32, bool)> {
@@ -756,9 +758,13 @@ impl crate::Presentation {
     }
 
     /// Checks whether duplicating slide `index` at the default position
-    /// would be refused. Returns a refusal as `Some` and a read failure as `Err`.
+    /// (`index + 1`) would be refused. The bounds of an explicit `at` are
+    /// checked by [`Self::duplicate_slide`].
+    /// Core read and parse errors (such as I/O, ZIP, XML and size-limit
+    /// errors) return `Err`. Other errors, including
+    /// [`Error::DanglingSlide`], return `Ok(Some(error))`.
     pub fn check_duplicate(&mut self, index: usize) -> Result<Option<Error>> {
-        slide_edit_refusal(self.plan_duplicate(index, None))
+        edit_refusal(self.plan_duplicate(index, None))
     }
 
     fn plan_duplicate(&mut self, index: usize, at: Option<usize>) -> Result<(RegistryPlan, u32, usize)> {
@@ -900,7 +906,7 @@ impl crate::Presentation {
 
 // ---------------------------------------------------------------- helpers
 
-fn slide_edit_refusal<T>(plan: Result<T>) -> Result<Option<Error>> {
+pub(crate) fn edit_refusal<T>(plan: Result<T>) -> Result<Option<Error>> {
     use ooxml_core::Error as Core;
     match plan {
         Ok(_) => Ok(None),

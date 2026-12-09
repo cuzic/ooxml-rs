@@ -82,11 +82,13 @@ fn unchanged(b: &[u8]) -> Vec<u8> {
 fn assert_slide_check(
     p: &mut Presentation,
     index: usize,
+    want: &str,
     check: fn(&mut Presentation, usize) -> ooxml_pptx::Result<Option<Error>>,
     edit: fn(&mut Presentation, usize) -> ooxml_pptx::Result<()>,
 ) {
     let before = p.to_bytes().unwrap();
     let checked = check(p, index).unwrap().expect("expected a refusal");
+    assert_eq!(checked.kind(), want);
     assert_eq!(p.to_bytes().unwrap(), before);
     // Run on a second presentation so the fixture's existing assertions can
     // still check the concrete refusal and its details.
@@ -366,7 +368,7 @@ fn slide_ids_exhausted() {
     let mut p = Presentation::from_bytes(src.clone()).unwrap();
     let l = p.layouts().unwrap()[0].clone();
     assert_matches!(p.add_slide(&l, None), Err(Error::SlideIdsExhausted));
-    assert_slide_check(&mut p, 0, Presentation::check_duplicate, |p, index| p.duplicate_slide(index, None).map(drop));
+    assert_slide_check(&mut p, 0, "SlideIdsExhausted", Presentation::check_duplicate, |p, index| p.duplicate_slide(index, None).map(drop));
     assert_matches!(p.duplicate_slide(0, None), Err(Error::SlideIdsExhausted));
     assert_eq!(p.to_bytes().unwrap(), unchanged(&src));
 }
@@ -383,7 +385,7 @@ fn layout_not_found_and_bad_positions() {
     l.part = "ppt/slideLayouts/nope.xml".into();
     assert_matches!(p.add_slide(&l, None), Err(Error::LayoutNotFound(_)));
     assert_matches!(p.move_slide(0, 2), Err(Error::SlideIndexOutOfRange { .. }));
-    assert_slide_check(&mut p, 2, Presentation::check_delete, Presentation::delete_slide);
+    assert_slide_check(&mut p, 2, "SlideIndexOutOfRange", Presentation::check_delete, Presentation::delete_slide);
     assert_matches!(p.delete_slide(2), Err(Error::SlideIndexOutOfRange { .. }));
     assert_matches!(
         p.duplicate_slide(0, Some(3)),
@@ -503,7 +505,7 @@ fn inconsistent_or_unsupported_sections_refuse() {
     );
     let mut p = Presentation::from_bytes(src.clone()).unwrap();
     assert_matches!(p.move_slide(0, 1), Err(Error::SectionsInconsistent));
-    assert_slide_check(&mut p, 0, Presentation::check_delete, Presentation::delete_slide);
+    assert_slide_check(&mut p, 0, "SectionsInconsistent", Presentation::check_delete, Presentation::delete_slide);
     assert_matches!(p.delete_slide(0), Err(Error::SectionsInconsistent));
     assert_eq!(p.to_bytes().unwrap(), unchanged(&src));
     let src = patch(
@@ -645,7 +647,7 @@ fn delete_refusals_leave_the_package_unchanged() {
         s.replace("</Relationships>", "<Relationship Id=\"rId99\" Type=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships/slide\" Target=\"slide1.xml\"/></Relationships>")
     });
     let mut p = Presentation::from_bytes(src.clone()).unwrap();
-    assert_slide_check(&mut p, 0, Presentation::check_delete, Presentation::delete_slide);
+    assert_slide_check(&mut p, 0, "SlideIsReferenced", Presentation::check_delete, Presentation::delete_slide);
     assert_matches!(p.delete_slide(0), Err(Error::SlideIsReferenced { ref from_part, ref rel_type }) if from_part == "ppt/slides/slide2.xml" && rel_type.ends_with("/slide"));
     assert_eq!(p.to_bytes().unwrap(), unchanged(&src));
     // a Slide Zoom naming the slide's id
@@ -655,7 +657,7 @@ fn delete_refusals_leave_the_package_unchanged() {
         s.replace("</p:sld>", &format!("<p:extLst><p:ext uri=\"{{x}}\"><pslz:sldZmObj xmlns:pslz=\"http://schemas.microsoft.com/office/powerpoint/2016/slidezoom\" sldId=\"{id}\"/></p:ext></p:extLst></p:sld>"))
     });
     let mut p = Presentation::from_bytes(src.clone()).unwrap();
-    assert_slide_check(&mut p, 0, Presentation::check_delete, Presentation::delete_slide);
+    assert_slide_check(&mut p, 0, "SlideIsReferenced", Presentation::check_delete, Presentation::delete_slide);
     assert_matches!(p.delete_slide(0), Err(Error::SlideIsReferenced { ref rel_type, .. }) if rel_type == "sldId");
     assert_eq!(p.to_bytes().unwrap(), unchanged(&src));
     // a custom show
@@ -674,7 +676,7 @@ fn delete_refusals_leave_the_package_unchanged() {
         s.replace("<p:sldSz", &format!("<p:custShowLst><p:custShow name=\"x\" id=\"0\"><p:sldLst><p:sld r:id=\"{rid}\"/></p:sldLst></p:custShow></p:custShowLst><p:sldSz"))
     });
     let mut p = Presentation::from_bytes(src.clone()).unwrap();
-    assert_slide_check(&mut p, 0, Presentation::check_delete, Presentation::delete_slide);
+    assert_slide_check(&mut p, 0, "SlideInCustomShow", Presentation::check_delete, Presentation::delete_slide);
     assert_matches!(p.delete_slide(0), Err(Error::SlideInCustomShow));
     p.delete_slide(1).unwrap(); // the other slide is not in the show
     // a positional show range refuses every position change
@@ -688,12 +690,12 @@ fn delete_refusals_leave_the_package_unchanged() {
         let before = unchanged(&src);
         let mut p = Presentation::from_bytes(src.clone()).unwrap();
         let l = p.layouts().unwrap()[0].clone();
-        assert_slide_check(&mut p, 0, Presentation::check_delete, Presentation::delete_slide);
+        assert_slide_check(&mut p, 0, "ShowRangeByPosition", Presentation::check_delete, Presentation::delete_slide);
         assert_matches!(p.delete_slide(0), Err(Error::ShowRangeByPosition));
         assert_eq!(p.to_bytes().unwrap(), before);
         assert_matches!(p.move_slide(0, 1), Err(Error::ShowRangeByPosition));
         assert_eq!(p.to_bytes().unwrap(), before);
-        assert_slide_check(&mut p, 0, Presentation::check_duplicate, |p, index| p.duplicate_slide(index, None).map(drop));
+        assert_slide_check(&mut p, 0, "ShowRangeByPosition", Presentation::check_duplicate, |p, index| p.duplicate_slide(index, None).map(drop));
         assert_matches!(p.duplicate_slide(0, None), Err(Error::ShowRangeByPosition));
         assert_eq!(p.to_bytes().unwrap(), before);
         assert_matches!(p.add_slide(&l, None), Err(Error::ShowRangeByPosition));
@@ -706,13 +708,13 @@ fn delete_refusals_leave_the_package_unchanged() {
         |_| "<not-rels".into(),
     );
     let mut p = Presentation::from_bytes(src.clone()).unwrap();
-    assert_slide_check(&mut p, 0, Presentation::check_delete, Presentation::delete_slide);
+    assert_slide_check(&mut p, 0, "SlideIsReferenced", Presentation::check_delete, Presentation::delete_slide);
     assert_matches!(p.delete_slide(0), Err(Error::SlideIsReferenced { ref rel_type, .. }) if rel_type == "?");
     assert_eq!(p.to_bytes().unwrap(), unchanged(&src));
     // an unsupported cascade type
     let src = fixture("open-xml-sdk/Of16-01.pptx");
     let mut p = Presentation::from_bytes(src.clone()).unwrap();
-    assert_slide_check(&mut p, 0, Presentation::check_delete, Presentation::delete_slide);
+    assert_slide_check(&mut p, 0, "UnsupportedSlidePart", Presentation::check_delete, Presentation::delete_slide);
     assert_matches!(p.delete_slide(0), Err(Error::UnsupportedSlidePart(t)) if t.ends_with("chartEx"));
     assert_eq!(p.to_bytes().unwrap(), unchanged(&src));
 }
@@ -1007,7 +1009,7 @@ fn duplicate_refusals() {
     ] {
         let src = fixture(f);
         let mut p = Presentation::from_bytes(src.clone()).unwrap();
-        assert_slide_check(&mut p, 0, Presentation::check_duplicate, |p, i| p.duplicate_slide(i, None).map(drop));
+        assert_slide_check(&mut p, 0, "UnsupportedSlidePart", Presentation::check_duplicate, |p, i| p.duplicate_slide(i, None).map(drop));
         let r = p.duplicate_slide(0, None).map(|_| ());
         assert_matches!(r, Err(Error::UnsupportedSlidePart(ref t)) if t.contains(want), "{f}");
         assert_eq!(p.to_bytes().unwrap(), unchanged(&src), "{f}");
@@ -1019,7 +1021,7 @@ fn duplicate_refusals() {
         s.replace("</Relationships>", "<Relationship Id=\"rId97\" Type=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships/slide\" Target=\"../slide1.xml\"/></Relationships>")
     });
     let mut p = Presentation::from_bytes(src.clone()).unwrap();
-    assert_slide_check(&mut p, 0, Presentation::check_delete, Presentation::delete_slide);
+    assert_slide_check(&mut p, 0, "RegistryRefused", Presentation::check_delete, Presentation::delete_slide);
     assert_matches!(p.delete_slide(0), Err(Error::Core(_)));
     assert_eq!(p.to_bytes().unwrap(), unchanged(&src));
     // a tags part with its own relationships
@@ -1047,7 +1049,7 @@ fn duplicate_refusals() {
         "<Relationships xmlns=\"http://schemas.openxmlformats.org/package/2006/relationships\"><Relationship Id=\"rId1\" Type=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships/hyperlink\" Target=\"http://x/\" TargetMode=\"External\"/></Relationships>".into()
     });
     let mut p = Presentation::from_bytes(src.clone()).unwrap();
-    assert_slide_check(&mut p, 0, Presentation::check_duplicate, |p, index| p.duplicate_slide(index, None).map(drop));
+    assert_slide_check(&mut p, 0, "UnsupportedSlidePart", Presentation::check_duplicate, |p, index| p.duplicate_slide(index, None).map(drop));
     assert_matches!(p.duplicate_slide(0, None), Err(Error::UnsupportedSlidePart(ref t)) if t == "tags");
     assert_eq!(p.to_bytes().unwrap(), unchanged(&src));
 }
@@ -1298,7 +1300,7 @@ fn a_comment_id_used_outside_comment_rel_refuses_duplicate() {
         s.replacen("<p:cSld>", "<p:cSld xmlns:r=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships\" r:id=\"rId2\">", 1)
     });
     let mut p = Presentation::from_bytes(src.clone()).unwrap();
-    assert_slide_check(&mut p, 0, Presentation::check_duplicate, |p, index| p.duplicate_slide(index, None).map(drop));
+    assert_slide_check(&mut p, 0, "UnsupportedContent", Presentation::check_duplicate, |p, index| p.duplicate_slide(index, None).map(drop));
     assert_matches!(p.duplicate_slide(0, None), Err(Error::UnsupportedContent(_)));
     assert_eq!(p.to_bytes().unwrap(), unchanged(&src));
 }
@@ -1310,7 +1312,7 @@ fn a_package_relationship_to_the_slide_refuses_delete() {
         s.replace("</Relationships>", "<Relationship Id=\"rId99\" Type=\"http://example.com/x\" Target=\"ppt/slides/slide1.xml\"/></Relationships>")
     });
     let mut p = Presentation::from_bytes(src.clone()).unwrap();
-    assert_slide_check(&mut p, 0, Presentation::check_delete, Presentation::delete_slide);
+    assert_slide_check(&mut p, 0, "SlideIsReferenced", Presentation::check_delete, Presentation::delete_slide);
     assert_matches!(p.delete_slide(0), Err(Error::SlideIsReferenced { .. }));
     assert_eq!(p.to_bytes().unwrap(), unchanged(&src));
 }
@@ -1348,7 +1350,7 @@ fn custom_shows_naming_the_slide_by_another_rid_refuse() {
     });
     for src in [src, show_alias, both_aliases] {
         let mut p = Presentation::from_bytes(src.clone()).unwrap();
-        assert_slide_check(&mut p, 0, Presentation::check_delete, Presentation::delete_slide);
+        assert_slide_check(&mut p, 0, "SlideInCustomShow", Presentation::check_delete, Presentation::delete_slide);
         assert_matches!(p.delete_slide(0), Err(Error::SlideInCustomShow));
         assert_eq!(p.to_bytes().unwrap(), unchanged(&src));
     }
@@ -1638,16 +1640,16 @@ fn an_alias_does_not_add_an_editable_entry_when_a_slide_has_multiple_claims() {
         assert_matches!(p.slide(1), Err(Error::DanglingSlide { .. }));
         if first_readable {
             use ooxml_core::{RegistryRefusal, RemoveRefusal};
-            assert_slide_check(&mut p, 0, Presentation::check_delete, Presentation::delete_slide);
+            assert_slide_check(&mut p, 0, "RegistryRefused", Presentation::check_delete, Presentation::delete_slide);
             assert_matches!(p.delete_slide(0), Err(Error::Core(ooxml_core::Error::RegistryRefused {
                 reason: RegistryRefusal::Remove(RemoveRefusal::StillReferenced { ref id, .. }),
                 ..
             })) if id == "rId3");
         } else {
-            assert_slide_check(&mut p, 0, Presentation::check_delete, Presentation::delete_slide);
+            assert_slide_check(&mut p, 0, "DanglingSlide", Presentation::check_delete, Presentation::delete_slide);
             assert_matches!(p.delete_slide(0), Err(Error::DanglingSlide { .. }));
         }
-        assert_slide_check(&mut p, 1, Presentation::check_delete, Presentation::delete_slide);
+        assert_slide_check(&mut p, 1, "DanglingSlide", Presentation::check_delete, Presentation::delete_slide);
         assert_matches!(p.delete_slide(1), Err(Error::DanglingSlide { .. }));
         assert_eq!(p.to_bytes().unwrap(), saved);
     }
@@ -1663,7 +1665,7 @@ fn missing_and_external_slide_targets_stay_dangling() {
         let saved = unchanged(&input);
         let mut p = Presentation::from_bytes(input).unwrap();
         assert_matches!(p.slide(0), Err(Error::DanglingSlide { .. }));
-        assert_slide_check(&mut p, 0, Presentation::check_delete, Presentation::delete_slide);
+        assert_slide_check(&mut p, 0, "DanglingSlide", Presentation::check_delete, Presentation::delete_slide);
         assert_matches!(p.delete_slide(0), Err(Error::DanglingSlide { .. }));
         assert_eq!(p.to_bytes().unwrap(), saved);
     }

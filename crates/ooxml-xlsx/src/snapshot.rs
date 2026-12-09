@@ -100,7 +100,56 @@ pub(crate) struct Spot {
     cell_insert_at: usize,
 }
 
+pub(crate) struct IndexedCells<'a> {
+    part: &'a str,
+    sheet_data: Option<&'a RawNode>,
+    index: &'a crate::index::SheetIndex,
+    rows: &'a [crate::index::RowEntry],
+    previous_row: usize,
+}
+
+impl<'a> IndexedCells<'a> {
+    /// Borrow a cell without copying its node or undo metadata.
+    pub(crate) fn node(&mut self, at: CellIndex) -> Result<Option<&'a RawNode>> {
+        let row_no = at.row + 1;
+        let previous = self.previous_row;
+        let row_index = if self.rows.get(previous).is_some_and(|row| row.row == row_no) {
+            previous
+        } else if self.rows.get(previous + 1).is_some_and(|row| row.row == row_no) {
+            previous + 1
+        } else {
+            let Ok(index) = self.rows.binary_search_by_key(&row_no, |row| row.row) else {
+                return Ok(None);
+            };
+            index
+        };
+        self.previous_row = row_index;
+        let row = &self.rows[row_index];
+        let cells = self.index.target_cells(row, self.part)?;
+        let Ok(cell_index) = cells.binary_search_by_key(&at.col, |cell| cell.0) else {
+            return Ok(None);
+        };
+        let node = self.sheet_data
+            .and_then(|data| data.children()[row.item].as_element())
+            .and_then(|row| row.children()[cells[cell_index].1].as_element());
+        if let Some(cell) = node {
+            crate::worksheet::check_located_cell(cell)?;
+        }
+        Ok(node)
+    }
+}
+
 impl Workbook {
+    pub(crate) fn indexed_cells(&mut self, sheet: usize) -> Result<IndexedCells<'_>> {
+        self.check_poisoned()?;
+        self.ensure_index(sheet)?;
+        let part = self.sheets[sheet].part.as_deref().ok_or_else(|| Error::Malformed("worksheet part".into()))?;
+        let doc = self.pkg.xml_part(part)?;
+        let index = self.indexes.get(&sheet).expect("built by ensure_index");
+        let rows = index.target_rows(part)?;
+        Ok(IndexedCells { part, sheet_data: crate::index::sheet_data(doc), index, rows, previous_row: 0 })
+    }
+
     pub(crate) fn cell_spot(&mut self, sheet: usize, at: CellIndex) -> Result<(String, Spot)> {
         self.check_poisoned()?;
         self.ensure_index(sheet)?;
@@ -336,6 +385,38 @@ mod tests {
 
     fn at(a1: &str) -> CellIndex {
         CellIndex::parse(a1).unwrap()
+    }
+
+    #[test]
+    fn indexed_cells_follow_sparse_and_backward_rows_and_match_locate_refusals() {
+        let head = HEAD.replace("<worksheet ", r#"<worksheet xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006" "#);
+        let rows = concat!(
+            r#"<row r="1"><c r="A1" s="1"/><c r="C1" s="2"/></row>"#,
+            r#"<row r="7"><c r="B7" s="3"/></row>"#,
+            r#"<row r="8"><mc:AlternateContent><mc:Fallback/></mc:AlternateContent></row>"#,
+            r#"<row r="10"><c r="A10" t="inlineStr"><is><mc:AlternateContent><mc:Fallback/></mc:AlternateContent></is></c></row>"#,
+        );
+        let xml = format!("{head}{rows}{TAIL}");
+        let mut single = open(&xml);
+        let mut batch = open(&xml);
+        let mut cells = batch.indexed_cells(0).unwrap();
+        fn test_style(node: &RawNode) -> String {
+            node.attr(ooxml_core::QName::new("", "s")).unwrap_or_default().to_owned()
+        }
+        for address in ["B7", "C1", "A1", "B1", "A2", "B7", "A8", "A10", "B7"] {
+            let expected = single.snapshot_cell(0, at(address))
+                .map(|snapshot| snapshot.node().map(test_style))
+                .map_err(|error| error.to_string());
+            let actual = cells.node(at(address))
+                .map(|node| node.map(test_style))
+                .map_err(|error| error.to_string());
+            assert_eq!(actual, expected, "{address}");
+            if ["A8", "A10"].contains(&address) {
+                assert!(actual.is_err(), "{address}");
+            } else {
+                assert!(actual.is_ok(), "{address}");
+            }
+        }
     }
 
     fn part(wb: &mut Workbook) -> String {

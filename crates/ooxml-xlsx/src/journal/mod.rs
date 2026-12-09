@@ -45,7 +45,7 @@ use op::{
     row_prop, writes_content,
 };
 use replay::Mark;
-use state::{CellState, PContent, p_content, state_of};
+use state::{CellState, PContent, StyleComparison, p_content, state_of};
 
 use crate::dynamic::MetaAction;
 use crate::edit::{CellOp, CellWritePlan, Extra};
@@ -245,6 +245,7 @@ pub(crate) struct Journal {
     broken: bool,
     /// `calc_inputs()` for the current log (normalized reads, J1f).
     calc_cache: Option<normalized::CalcCache>,
+    style_comparison: StyleComparison,
     /// Bumped on every append, recovery, replay and save (and, in J3, every
     /// truncate): the calc-inputs cache is valid for one generation.
     generation: u64,
@@ -407,6 +408,7 @@ impl Journal {
             tracked: BTreeMap::new(),
             broken: false,
             calc_cache: None,
+            style_comparison: StyleComparison::default(),
             generation: 0,
             stale: None,
             quiet_keys: false,
