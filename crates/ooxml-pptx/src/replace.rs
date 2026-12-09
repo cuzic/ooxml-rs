@@ -234,9 +234,10 @@ struct Item<'d> {
     /// Format of a created run.
     fmt: Fmt,
     touched: bool,
+    retain_empty: bool,
 }
 
-fn item_text(n: &RawNode) -> String {
+pub(crate) fn item_text(n: &RawNode) -> String {
     n.elements().find(|c| c.is(Text::QNAME)).map(|t| t.text().into_owned()).unwrap_or_default()
 }
 
@@ -412,6 +413,20 @@ pub(crate) fn plan_paragraph(
         plan.refused = found.into_iter().map(|r| (r, Error::UnsupportedContent(msg.clone()))).collect();
         return plan;
     }
+    plan_ranges(doc, para_path, found.into_iter().map(|range| (range, segments)), opts.mixed_format, false)
+}
+
+// The template renderer supplies analysed positions and a replacement per
+// position. It preserves runs emptied by explicit empty values.
+pub(crate) fn plan_ranges<'a>(
+    doc: &XmlDocument,
+    para_path: &[usize],
+    replacements: impl IntoIterator<Item = (Range<usize>, &'a [&'a str])>,
+    mixed_format: MixedFormat,
+    keep_empty: bool,
+) -> ParaPlan {
+    let p = node_at(doc.root(), para_path).expect("paragraph path");
+    let mut plan = ParaPlan::default();
     // The model: the run slot (a:r, a:br, a:fld) in document order.
     let mut items: Vec<Item<'_>> = p
         .indexed_elements()
@@ -427,7 +442,7 @@ pub(crate) fn plan_paragraph(
             };
             let text = if kind == Kind::Break { "\u{b}".into() } else { item_text(c) };
             let rpr = if kind == Kind::Run { rpr_of(c) } else { None };
-            Some(Item { orig: Some(i), kind, text, rpr, fmt: None, touched: false })
+            Some(Item { orig: Some(i), kind, text, rpr, fmt: None, touched: false, retain_empty: false })
         })
         .collect();
     let spans = |items: &[Item<'_>]| {
@@ -447,8 +462,8 @@ pub(crate) fn plan_paragraph(
     // Checks per match, on the original model.
     let sp = spans(&items);
     let mut accepted = Vec::new();
-    let mut copies: Vec<Fmt> = Vec::new();
-    for m in found {
+    let mut edits = Vec::new();
+    for (m, segments) in replacements {
         let mut copy: Fmt = None;
         let cov = covered(&sp, &m);
         let refuse = |e: Error| Some(e);
@@ -456,7 +471,7 @@ pub(crate) fn plan_paragraph(
             refuse(Error::FieldInMatch)
         } else if cov.iter().any(|&i| items[i].kind == Kind::Break) {
             refuse(Error::BreakInMatch)
-        } else if opts.mixed_format == MixedFormat::Refuse
+        } else if mixed_format == MixedFormat::Refuse
             && cov.windows(2).any(|w| canon(items[w[0]].rpr, true) != canon(items[w[1]].rpr, true))
         {
             refuse(Error::MixedFormatInMatch)
@@ -476,12 +491,12 @@ pub(crate) fn plan_paragraph(
             Some(e) => plan.refused.push((m, e)),
             None => {
                 accepted.push(m);
-                copies.push(copy);
+                edits.push((segments, copy));
             }
         }
     }
     // Apply accepted matches to the model, right to left.
-    for (m, fmt) in accepted.iter().zip(&copies).rev() {
+    for (m, (segments, fmt)) in accepted.iter().zip(&edits).rev() {
         let sp = spans(&items);
         let cov = covered(&sp, m);
         let (first, last) = (cov[0], *cov.last().expect("non-empty match"));
@@ -492,6 +507,7 @@ pub(crate) fn plan_paragraph(
         let prefix = items[first].text[..m.start - a0].to_owned();
         items[first].text = if segments.len() == 1 { format!("{prefix}{}{suffix}", segments[0]) } else { format!("{prefix}{}", segments[0]) };
         items[first].touched = true;
+        items[first].retain_empty |= keep_empty && segments == &[""];
         let mut remove = Vec::new();
         if first != last {
             remove.extend(cov[1..cov.len() - 1].iter().copied());
@@ -505,10 +521,10 @@ pub(crate) fn plan_paragraph(
         let mut added = Vec::new();
         if segments.len() > 1 {
             for (k, seg) in segments.iter().enumerate().skip(1) {
-                added.push(Item { orig: None, kind: Kind::Break, text: "\u{b}".into(), rpr: None, fmt: None, touched: false });
+                added.push(Item { orig: None, kind: Kind::Break, text: "\u{b}".into(), rpr: None, fmt: None, touched: false, retain_empty: false });
                 let t = if k == segments.len() - 1 { format!("{seg}{suffix}") } else { (*seg).to_owned() };
                 if !t.is_empty() {
-                    added.push(Item { orig: None, kind: Kind::Run, text: t, rpr: items[first].rpr, fmt: fmt.clone(), touched: false });
+                    added.push(Item { orig: None, kind: Kind::Run, text: t, rpr: items[first].rpr, fmt: fmt.clone(), touched: false, retain_empty: false });
                 }
             }
         }
@@ -519,7 +535,7 @@ pub(crate) fn plan_paragraph(
         items.splice(at..at, added);
     }
     // Rule 4: touched runs left empty are removed unless no run would remain.
-    let empty_touched = |it: &Item<'_>| it.kind == Kind::Run && it.touched && it.text.is_empty();
+    let empty_touched = |it: &Item<'_>| it.kind == Kind::Run && it.touched && !it.retain_empty && it.text.is_empty();
     let runs_left = items.iter().filter(|it| it.kind == Kind::Run && !empty_touched(it)).count();
     if runs_left > 0 {
         items.retain(|it| !empty_touched(it));

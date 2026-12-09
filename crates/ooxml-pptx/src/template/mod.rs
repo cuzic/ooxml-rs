@@ -6,10 +6,12 @@
 
 mod checks;
 mod data;
+mod inline;
 #[cfg(feature = "json")]
 mod json;
 mod notes;
 mod parse;
+mod render;
 mod scope;
 
 pub use data::{Data, DataError, DataErrorCode, SlideData, Value};
@@ -27,7 +29,6 @@ pub struct Template {
     layouts: Vec<Layout>,
     problems: Vec<Problem>,
     // Used by T3 to ensure the saved positions are applied to the same bytes.
-    #[expect(dead_code, reason = "stored for template rendering in T3")]
     fingerprint: Option<[u8; 32]>,
     bodies: Vec<Vec<Body>>,
 }
@@ -150,11 +151,16 @@ problem_codes!(
 
 #[derive(Debug, Default)]
 struct Body {
-    // Node paths locate text bodies even inside groups and tables.
-    #[expect(dead_code, reason = "stored for template rendering in T3")]
-    path: Vec<usize>,
+    // Notes use the speaker-notes body. Slide bodies retain their shape and cell.
+    target: Option<SlideBody>,
     tags: Vec<LocatedTag>,
     directives: Vec<usize>,
+}
+
+#[derive(Debug)]
+struct SlideBody {
+    shape: crate::read::ShapePath,
+    cell: Option<(usize, usize)>,
 }
 
 #[derive(Clone, Debug)]

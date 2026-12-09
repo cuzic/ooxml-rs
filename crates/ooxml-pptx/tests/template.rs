@@ -1,4 +1,6 @@
-use ooxml_core::Package;
+use ooxml_core::{Package, PartNameRequest, QName, RegistryPlan, Target};
+use ooxml_pptx::Error;
+use ooxml_pptx::template::{Data, SlideData, Value};
 use ooxml_pptx::template::{Field, FieldType, Problem, ProblemCode, Severity, Template};
 use ooxml_pptx::{Presentation, Rect};
 
@@ -1185,4 +1187,539 @@ mod data_validation {
             assert_eq!(rebuilt.problems(), t.problems());
         }
     }
+}
+
+fn slide_data(layout: &str, values: &[(&str, Value)]) -> SlideData {
+    SlideData {
+        layout: layout.into(),
+        values: values
+            .iter()
+            .map(|(key, value)| ((*key).into(), value.clone()))
+            .collect(),
+    }
+}
+
+fn text(value: &str) -> Value {
+    Value::Text(value.into())
+}
+
+fn render_package(pkg: &Package, slides: Vec<SlideData>) -> Vec<u8> {
+    let bytes = pkg.to_bytes().unwrap();
+    let template = Template::analyze(&bytes).unwrap();
+    assert!(
+        template
+            .problems()
+            .iter()
+            .all(|problem| problem.severity == Severity::Warning),
+        "{:?}",
+        template.problems()
+    );
+    template.render(&bytes, &Data { slides }).unwrap()
+}
+
+#[test]
+fn render_uses_analyzed_positions_and_keeps_literal_values() {
+    let pkg = pkg(with_notes(
+        &["{{title}} / {{subtitle}} / {{third}}"],
+        "layout: story\nSpeaker notes\n{{note}}",
+    ));
+    let bytes = render_package(
+        &pkg,
+        vec![slide_data(
+            "story",
+            &[
+                ("title", text("{{subtitle}}")),
+                ("subtitle", text("{{/points}}")),
+                ("third", text("{{#x}}")),
+                ("note", text("layout: x")),
+            ],
+        )],
+    );
+    let mut out = Presentation::from_bytes(bytes).unwrap();
+    let slide = out.slide(0).unwrap();
+    assert_eq!(
+        slide.shapes()[0].text_body().unwrap().text(),
+        "{{subtitle}} / {{/points}} / {{#x}}"
+    );
+    assert_eq!(
+        out.notes(0).unwrap().unwrap().body().unwrap().text(),
+        "Speaker notes\nlayout: x"
+    );
+}
+
+#[test]
+fn render_split_tag_keeps_first_format_and_encodes_line_breaks_and_empty_values() {
+    let mut pkg = pkg(deck(&[&["{{title}}\n{{other}}{{empty}}suffix\n{{alone}}"]]));
+    patch(
+        &mut pkg,
+        SLIDE,
+        "<a:t>{{title}}</a:t>",
+        r#"<a:rPr lang="en-US" b="1"/><a:t>{{</a:t></a:r><a:r><a:rPr lang="ja-JP" altLang="en-US" b="1"/><a:t>title</a:t></a:r><a:r><a:rPr dirty="0" b="1"/><a:t>}}!</a:t>"#,
+    );
+    // Give the empty slot its own run so we can inspect it next to other runs.
+    patch(
+        &mut pkg,
+        SLIDE,
+        "{{other}}{{empty}}suffix",
+        "{{other}}</a:t></a:r><a:r><a:t>{{empty}}</a:t></a:r><a:r><a:t>suffix",
+    );
+    let bytes = render_package(
+        &pkg,
+        vec![slide_data(
+            "slide1",
+            &[
+                ("title", text("first\r\nsecond\rthird\nfourth")),
+                ("other", text("other")),
+                ("empty", text("")),
+                ("alone", text("")),
+            ],
+        )],
+    );
+    let mut out = Presentation::from_bytes(bytes).unwrap();
+    let slide = out.slide(0).unwrap();
+    let shapes = slide.shapes();
+    let paragraphs = shapes[0].text_body().unwrap().paragraphs();
+    assert_eq!(
+        paragraphs[0].text(),
+        "first\u{b}second\u{b}third\u{b}fourth!"
+    );
+    let runs = paragraphs[0].runs();
+    assert_eq!(
+        runs[0]
+            .raw()
+            .elements()
+            .next()
+            .unwrap()
+            .attr(QName::new("", "lang")),
+        Some("en-US")
+    );
+    assert_eq!(
+        runs[0]
+            .raw()
+            .elements()
+            .next()
+            .unwrap()
+            .attr(QName::new("", "b")),
+        Some("1")
+    );
+    assert_eq!(runs[4].text(), "!");
+    assert_eq!(
+        paragraphs[1]
+            .runs()
+            .iter()
+            .map(|r| r.text())
+            .collect::<Vec<_>>(),
+        ["other", "", "suffix"]
+    );
+    assert_eq!(paragraphs[2].runs().len(), 1);
+    assert_eq!(paragraphs[2].text(), "");
+}
+
+#[test]
+fn render_nested_paragraph_sections_and_keep_first_empty_paragraph() {
+    let mut src = pkg(deck(&[&[
+        "{{#points}}\n{{head}}\n{{#details}}\n{{.}}\n{{/details}}\n{{/points}}",
+    ]]));
+    patch(
+        &mut src,
+        SLIDE,
+        "<a:p><a:r><a:t>{{.}}",
+        r#"<a:p><a:pPr lvl="1"/><a:r><a:t>{{.}}"#,
+    );
+    patch(
+        &mut src,
+        SLIDE,
+        "<a:p><a:r><a:t>{{#points}}",
+        r#"<a:p><a:pPr lvl="2"/><a:r><a:t>{{#points}}"#,
+    );
+    patch(
+        &mut src,
+        SLIDE,
+        "{{#points}}</a:t></a:r></a:p>",
+        r#"{{#points}}</a:t></a:r><a:endParaRPr lang="ja-JP"/></a:p>"#,
+    );
+    let points = Value::List(vec![
+        Value::Object(vec![
+            ("head".into(), text("A")),
+            ("details".into(), Value::List(vec![text("a1"), text("a2")])),
+        ]),
+        Value::Object(vec![
+            ("head".into(), text("B")),
+            ("details".into(), Value::List(vec![])),
+        ]),
+    ]);
+    let bytes = render_package(
+        &src,
+        vec![
+            slide_data("slide1", &[("points", points)]),
+            slide_data("slide1", &[("points", Value::List(vec![]))]),
+        ],
+    );
+    let mut out = Presentation::from_bytes(bytes).unwrap();
+    for (slide_index, want) in [
+        vec![
+            ("A", None),
+            ("a1", Some("1")),
+            ("a2", Some("1")),
+            ("B", None),
+        ],
+        vec![("", Some("2"))],
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let slide = out.slide(slide_index).unwrap();
+        let shapes = slide.shapes();
+        let paragraphs = shapes[0].text_body().unwrap().paragraphs();
+        assert_eq!(paragraphs.len(), want.len());
+        for (p, (content, level)) in paragraphs.iter().zip(want) {
+            assert_eq!(p.text(), content);
+            let properties = p
+                .raw()
+                .elements()
+                .find(|child| child.name().local() == "pPr");
+            assert_eq!(
+                properties.and_then(|pr| pr.attr(QName::new("", "lvl"))),
+                level
+            );
+        }
+        if slide_index == 1 {
+            assert!(paragraphs[0].runs().is_empty());
+            assert_eq!(
+                paragraphs[0]
+                    .raw()
+                    .elements()
+                    .last()
+                    .unwrap()
+                    .name()
+                    .local(),
+                "endParaRPr"
+            );
+        }
+    }
+}
+
+#[test]
+fn render_inline_sections_and_inverted_sections() {
+    let src = pkg(deck(&[&[
+        "前{{#tags}}[{{.}}]、{{/tags}}{{^tags}}なし{{/tags}}{{#vip}}（重要）{{/vip}}{{^vip}}（通常）{{/vip}}後",
+    ]]));
+    let bytes = render_package(
+        &src,
+        vec![
+            slide_data(
+                "slide1",
+                &[
+                    ("tags", Value::List(vec![text("一"), text("二")])),
+                    ("vip", Value::Bool(true)),
+                ],
+            ),
+            slide_data(
+                "slide1",
+                &[("tags", Value::List(vec![])), ("vip", Value::Bool(false))],
+            ),
+        ],
+    );
+    let mut out = Presentation::from_bytes(bytes).unwrap();
+    for (index, want) in ["前[一]、[二]、（重要）後", "前なし（通常）後"]
+        .into_iter()
+        .enumerate()
+    {
+        assert_eq!(
+            out.slide(index).unwrap().shapes()[0]
+                .text_body()
+                .unwrap()
+                .text(),
+            want
+        );
+    }
+}
+
+#[test]
+fn render_leaves_one_empty_notes_paragraph_when_all_directives_are_removed() {
+    let src = pkg(with_notes(&[], "layout: story\ndescription: just a name"));
+    let bytes = render_package(&src, vec![slide_data("story", &[])]);
+    let mut out = Presentation::from_bytes(bytes).unwrap();
+    let notes = out.notes(0).unwrap().unwrap();
+    let paragraphs = notes.body().unwrap().paragraphs();
+    assert_eq!(paragraphs.len(), 1);
+    assert!(paragraphs[0].runs().is_empty());
+}
+
+const VIEW: &str = "ppt/viewProps.xml";
+const VIEW_RELS: &str = "ppt/_rels/viewProps.xml.rels";
+
+fn add_view_relationship(pkg: &mut Package, outline: bool) -> String {
+    let prefix = "http://schemas.openxmlformats.org/officeDocument/2006/relationships";
+    let (ty, target) = if outline {
+        (format!("{prefix}/slide"), Target::Part(SLIDE.into()))
+    } else {
+        (
+            format!("{prefix}/hyperlink"),
+            Target::External("https://example.invalid/".into()),
+        )
+    };
+    let mut plan = RegistryPlan::new(pkg);
+    let id = plan.add_relationship(pkg, Some(VIEW), &ty, target).unwrap();
+    pkg.apply(plan).unwrap();
+    id
+}
+
+#[test]
+fn render_view_props_matches_delete_slide_when_it_references_a_template() {
+    let mut src = pkg(deck(&[&[]]));
+    let id = add_view_relationship(&mut src, true);
+    patch(
+        &mut src,
+        VIEW,
+        "<p:gridSpacing",
+        &format!(
+            r#"<p:outlineViewPr><p:cViewPr><p:scale><a:sx n="1" d="1"/><a:sy n="1" d="1"/></p:scale><p:origin x="0" y="0"/></p:cViewPr><p:sldLst><p:sld r:id="{id}" collapse="1"/></p:sldLst></p:outlineViewPr><p:gridSpacing"#
+        ),
+    );
+    let mut reference = Presentation::from_bytes(src.to_bytes().unwrap()).unwrap();
+    reference.delete_slide(0).unwrap();
+    let reference = pkg(reference);
+    let result =
+        Package::from_bytes(render_package(&src, vec![slide_data("slide1", &[])])).unwrap();
+    for part in [VIEW, VIEW_RELS] {
+        assert_ne!(
+            src.read_part(part).unwrap(),
+            reference.read_part(part).unwrap()
+        );
+        assert_eq!(
+            result.read_part(part).unwrap(),
+            reference.read_part(part).unwrap()
+        );
+    }
+}
+
+#[test]
+fn render_view_props_is_byte_identical_without_outline_references() {
+    let mut src = pkg(deck(&[&[]]));
+    add_view_relationship(&mut src, false);
+    let result =
+        Package::from_bytes(render_package(&src, vec![slide_data("slide1", &[])])).unwrap();
+    for part in [VIEW, VIEW_RELS] {
+        assert_eq!(
+            src.read_part(part).unwrap(),
+            result.read_part(part).unwrap()
+        );
+    }
+}
+
+#[test]
+fn render_rejects_invalid_data_and_different_input_bytes_without_changes() {
+    let input = deck(&[&["{{title}}"]]).to_bytes().unwrap();
+    let before = input.clone();
+    let template = Template::analyze(&input).unwrap();
+    let invalid = Data {
+        slides: vec![slide_data("slide1", &[])],
+    };
+    std::assert_matches!(
+        template.render(&input, &invalid),
+        Err(Error::InvalidData(errors)) if errors == template.validate(&invalid)
+    );
+    assert_eq!(input, before);
+    let valid = Data {
+        slides: vec![slide_data("slide1", &[("title", text("done"))])],
+    };
+    let different = deck(&[&["{{title}}!"]]).to_bytes().unwrap();
+    let different_before = different.clone();
+    std::assert_matches!(
+        template.render(&different, &valid),
+        Err(Error::TemplateMismatch)
+    );
+    assert_eq!(different, different_before);
+    #[cfg(feature = "json")]
+    {
+        let reconstructed = Template::from_info_json(&template.info_json()).unwrap();
+        std::assert_matches!(
+            reconstructed.render(&input, &valid),
+            Err(Error::TemplateMismatch)
+        );
+        assert_eq!(input, before);
+    }
+}
+
+#[test]
+fn render_assembles_visible_copies_and_preserves_unrelated_parts() {
+    let mut src = pkg(deck(&[&["{{title}}"], &["second layout"]]));
+    patch(&mut src, SLIDE, "<p:sld ", "<p:sld show=\"0\" ");
+    patch(
+        &mut src,
+        "docProps/app.xml",
+        "<HiddenSlides>0",
+        "<HiddenSlides>9",
+    );
+    patch(
+        &mut src,
+        MAIN,
+        "</p:presentation>",
+        r#"<p:extLst><p:ext uri="{521415D9-36F7-43E2-AB2F-B90AF26B5E84}"><p14:sectionLst xmlns:p14="http://schemas.microsoft.com/office/powerpoint/2010/main"><p14:section name="A" id="{A5D10CBC-8775-4521-AE02-8332358EF15D}"><p14:sldIdLst><p14:sldId id="256"/><p14:sldId id="257"/></p14:sldIdLst></p14:section></p14:sectionLst></p:ext></p:extLst></p:presentation>"#,
+    );
+    let props = "ppt/presProps.xml";
+    patch(
+        &mut src,
+        props,
+        "/>",
+        r#"><p:showPr loop="1"><p:sldRg st="1" end="2"/></p:showPr></p:presentationPr>"#,
+    );
+
+    // This image relationship is shared with the copies of slide1.
+    let mut plan = RegistryPlan::new(&src);
+    let image = plan
+        .add_part(
+            &src,
+            PartNameRequest::Exact("ppt/media/image1.png".into()),
+            "image/png",
+            b"opaque image bytes".as_slice(),
+        )
+        .unwrap();
+    let layout_type =
+        "http://schemas.openxmlformats.org/officeDocument/2006/relationships/slideLayout";
+    let rels = src.relationships(SLIDE).unwrap();
+    let layout_target = rels
+        .by_type(layout_type)
+        .find_map(|r| rels.resolve(r))
+        .unwrap();
+    plan.add_relationship(
+        &src,
+        Some(SLIDE),
+        "http://schemas.openxmlformats.org/officeDocument/2006/relationships/image",
+        Target::Part(image.clone()),
+    )
+    .unwrap();
+    src.apply(plan).unwrap();
+
+    let bytes = render_package(
+        &src,
+        vec![
+            slide_data("slide1", &[("title", text("first"))]),
+            slide_data("slide2", &[]),
+            slide_data("slide1", &[("title", text("third"))]),
+        ],
+    );
+    let mut deck = Presentation::from_bytes(bytes.clone()).unwrap();
+    assert_eq!(deck.slide_count(), 3);
+    for (index, expected) in ["first", "second layout", "third"].into_iter().enumerate() {
+        let slide = deck.slide(index).unwrap();
+        assert_eq!(slide.document().root().attr(QName::new("", "show")), None);
+        assert_eq!(slide.shapes()[0].text_body().unwrap().text(), expected);
+    }
+    let result = Package::from_bytes(bytes).unwrap();
+    assert!(!result.contains(SLIDE));
+    assert!(!result.contains("ppt/slides/slide2.xml"));
+    for name in ["ppt/slides/slide3.xml", "ppt/slides/slide5.xml"] {
+        let rels = result.relationships(name).unwrap();
+        assert_eq!(
+            rels.by_type(layout_type)
+                .find_map(|r| rels.resolve(r))
+                .as_deref(),
+            Some(layout_target.as_str())
+        );
+    }
+    assert!(xml(&result, "docProps/app.xml").contains("<HiddenSlides>0</HiddenSlides>"));
+    assert!(!xml(&result, MAIN).contains("extLst"));
+    assert!(!xml(&result, props).contains("sldRg"));
+    assert!(xml(&result, props).contains("loop=\"1\""));
+
+    for part in src.part_names() {
+        if part.starts_with("ppt/slides/")
+            || matches!(
+                part,
+                MAIN | "[Content_Types].xml"
+                    | "ppt/_rels/presentation.xml.rels"
+                    | "ppt/presProps.xml"
+                    | "docProps/app.xml"
+            )
+        {
+            continue;
+        }
+        assert_eq!(
+            result.read_part(part).unwrap(),
+            src.read_part(part).unwrap(),
+            "{part}"
+        );
+    }
+    assert_eq!(result.read_part(&image).unwrap(), b"opaque image bytes");
+}
+
+#[test]
+fn render_nested_inline_sections_can_read_an_outer_item_after_a_repeat() {
+    let source = pkg(deck(&[&[
+        "{{#points}}{{head}}:{{#details}}{{.}}({{head}}){{/details}};{{/points}}",
+    ]]));
+    let point = |head, details| {
+        Value::Object(vec![
+            ("head".into(), text(head)),
+            ("details".into(), Value::List(details)),
+        ])
+    };
+    let bytes = render_package(
+        &source,
+        vec![slide_data(
+            "slide1",
+            &[(
+                "points",
+                Value::List(vec![
+                    point("A", vec![text("a1"), text("a2")]),
+                    point("B", vec![text("b")]),
+                ]),
+            )],
+        )],
+    );
+    let mut out = Presentation::from_bytes(bytes).unwrap();
+    assert_eq!(
+        out.slide(0).unwrap().shapes()[0]
+            .text_body()
+            .unwrap()
+            .text(),
+        "A:a1(A)a2(A);B:b(B);"
+    );
+}
+
+#[test]
+fn render_empty_inline_section_keeps_its_containing_link_in_one_run() {
+    let mut source = pkg(deck(&[&["pre{{#flag}}{{/flag}}post"]]));
+    let mut plan = RegistryPlan::new(&source);
+    let link = plan
+        .add_relationship(
+            &source,
+            Some(SLIDE),
+            "http://schemas.openxmlformats.org/officeDocument/2006/relationships/hyperlink",
+            Target::External("https://example.invalid/".into()),
+        )
+        .unwrap();
+    source.apply(plan).unwrap();
+    patch(
+        &mut source,
+        SLIDE,
+        "<a:t>pre",
+        &format!(r#"<a:rPr><a:hlinkClick r:id="{link}"/></a:rPr><a:t>pre"#),
+    );
+    let bytes = render_package(
+        &source,
+        vec![slide_data("slide1", &[("flag", Value::Bool(true))])],
+    );
+    let mut out = Presentation::from_bytes(bytes).unwrap();
+    let slide = out.slide(0).unwrap();
+    let shapes = slide.shapes();
+    let paragraphs = shapes[0].text_body().unwrap().paragraphs();
+    let runs = paragraphs[0].runs();
+    assert_eq!(runs.len(), 1);
+    assert_eq!(runs[0].text(), "prepost");
+    assert_eq!(
+        runs[0]
+            .raw()
+            .elements()
+            .next()
+            .unwrap()
+            .elements()
+            .next()
+            .unwrap()
+            .name()
+            .local(),
+        "hlinkClick"
+    );
 }

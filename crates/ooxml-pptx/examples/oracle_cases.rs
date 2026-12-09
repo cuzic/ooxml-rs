@@ -29,6 +29,8 @@ mod comment_lifecycle_case;
 mod advance_case;
 #[path = "../tests/oracle/chart_cache_case.rs"]
 mod chart_cache_case;
+#[path = "../tests/oracle/template_case.rs"]
+mod template_case;
 
 use std::path::PathBuf;
 
@@ -82,6 +84,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     comment_lifecycle_case::lifecycle_cases(&out)?;
     alternate_table_style_case(&out)?;
     chart_cache_case::write(&out)?;
+    template_case::write(&out)?;
     let mut advance = Vec::new();
     for case in advance_case::CASES {
         let mut deck = ooxml_pptx::Presentation::from_bytes(cases::read_fixture(case.fixture))?;

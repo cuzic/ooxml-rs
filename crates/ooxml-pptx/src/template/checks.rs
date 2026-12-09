@@ -11,7 +11,7 @@ use crate::{Error, LayoutRef, Presentation, Result};
 
 use super::notes::{self, Definitions};
 use super::parse::{self, LexError, Tag};
-use super::{Body, Diagnostics, Kind, LocatedTag, Occurrence, ProblemCode, occurrence};
+use super::{Body, Diagnostics, Kind, LocatedTag, Occurrence, ProblemCode, SlideBody, occurrence};
 
 fn child(parent: &RawNode, name: QName) -> Option<(usize, &RawNode)> {
     parent.indexed_elements().find(|(_, node)| node.is(name))
@@ -154,7 +154,7 @@ fn read_slide(
             continue;
         }
         let at = occurrence(shape, false, target.cell);
-        let body = scan_body(
+        let mut body = scan_body(
             doc,
             &target.body,
             &at,
@@ -163,6 +163,7 @@ fn read_slide(
             diag,
         );
         if !body.tags.is_empty() {
+            body.target = Some(SlideBody { shape: target.shape.clone(), cell: target.cell });
             pending.push((target, body, at));
         }
     }
@@ -409,10 +410,7 @@ fn scan_body(
 ) -> Body {
     let node = node_at(doc.root(), path).expect("text body path");
     let children = replace::paragraphs(node);
-    let mut body = Body {
-        path: path.to_vec(),
-        ..Body::default()
-    };
+    let mut body = Body::default();
     let mut open = Vec::new();
     let mut lengths = Vec::with_capacity(children.len());
     for (paragraph, &index) in children.iter().enumerate() {
@@ -646,9 +644,9 @@ fn check_inline_copy(
 ) -> Result<()> {
     // Include zero-width XML items physically between the tags too. An
     // empty cached field still has an ID and cannot be duplicated.
-    let after_open = items.partition_point(|item| item.range.start < range.start);
-    let before_close = items.partition_point(|item| item.range.end <= range.end);
-    let open = &items[after_open - 1];
+    let (after_open, _) = super::inline::after(items, range.start);
+    let (before_close, _) = super::inline::before(items, range.end);
+    let open = &items[after_open];
     let close = &items[before_close];
     if open.child == close.child && range.is_empty() {
         return Ok(());

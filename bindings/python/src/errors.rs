@@ -371,6 +371,8 @@ static TABLE: &[((&str, &str), Category)] = &[
     (("pptx", "UnsupportedFill"), Category::Refused),
     (("pptx", "UnsupportedGeometry"), Category::Refused),
     (("pptx", "UnknownAdjustment"), Category::NotFound),
+    (("pptx", "InvalidData"), Category::InvalidInput),
+    (("pptx", "TemplateMismatch"), Category::InvalidInput),
     (("pptx", "InvalidPattern"), Category::InvalidInput),
     (("pptx", "FieldInMatch"), Category::Refused),
     (("pptx", "BreakInMatch"), Category::Refused),

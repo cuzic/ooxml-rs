@@ -599,6 +599,22 @@ def check_alternate_table_style(outdir):
     print('U4 python-pptx: appended style and alternate branches read back after round-trip')
 
 
+def check_template_render(outdir, site):
+    Presentation, _, _, _ = readback.import_pptx(site)
+    deck = Presentation(os.path.join(outdir, 'template-render.pptx'))
+    assert len(deck.slides) == 3
+    assert [slide.slide_layout.name for slide in deck.slides] == ['Blank', 'Title Slide', 'Blank']
+    expected = [
+        [('Start\vHere', 0), ('Head', 0), ('Detail', 1)],
+        [('Closing', 0)],
+        [('Empty list', 0)],
+    ]
+    for slide, want in zip(deck.slides, expected):
+        frame = slide.shapes[-1].text_frame
+        assert [(p.text, p.level) for p in frame.paragraphs] == want
+    print('ADR-0028 python-pptx: rendered slides, layouts, text and levels read back')
+
+
 def main():
     args = sys.argv[1:]
     site = None
@@ -637,6 +653,7 @@ def main():
     advance.main(Path(outdir), Path(fixtures), site)
     chart_cache.main(Path(outdir), site)
     check_alternate_table_style(outdir)
+    check_template_render(outdir, site)
     sys.exit(1 if failures else 0)
 
 
