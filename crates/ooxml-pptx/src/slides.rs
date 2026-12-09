@@ -549,8 +549,23 @@ impl crate::Presentation {
     /// only it references (ADR-0012 §4.2, §6). Refused when anything else
     /// references the slide.
     pub fn delete_slide(&mut self, index: usize) -> Result<()> {
+        let (plan, id, removes_comments) = self.plan_delete(index)?;
+        let reserved = removes_comments.then(|| comments::reserve_ids_before_delete(&mut self.pkg));
+        self.finish(plan)?;
+        self.comment_ids.extend(reserved.into_iter().flatten());
+        self.slide_id_high_water = self.slide_id_high_water.max(id);
+        Ok(())
+    }
+
+    /// Checks whether deleting slide `index` would be refused.
+    /// Returns a refusal as `Some` and a read failure as `Err`.
+    pub fn check_delete(&mut self, index: usize) -> Result<Option<Error>> {
+        slide_edit_refusal(self.plan_delete(index))
+    }
+
+    fn plan_delete(&mut self, index: usize) -> Result<(RegistryPlan, u32, bool)> {
         let part = self.slide_part(index)?;
-        let rid = self.slide_rel_id(index)?;
+        self.slide_rel_id(index)?;
         let id = self.slides[index].slide_id;
         self.check_show_range()?;
         let sections = self.sections()?;
@@ -558,7 +573,6 @@ impl crate::Presentation {
         let main = self.main.clone();
         // custom shows name slides by r:id: any presentation relationship
         // to the slide part, not only the one in p:sldIdLst (review n3)
-        let _ = &rid;
         let pres_rels = self.rels_of(&main)?;
         let rids: Vec<String> = pres_rels
             .iter()
@@ -671,13 +685,10 @@ impl crate::Presentation {
         })? {
             plan.stage_part(&self.pkg, &app, adoc)?;
         }
-        let reserved = set.iter().any(|part| {
+        let removes_comments = set.iter().any(|part| {
             self.pkg.content_type(part) == Some(comments::COMMENTS_CT)
-        }).then(|| comments::reserve_ids_before_delete(&mut self.pkg));
-        self.finish(plan)?;
-        self.comment_ids.extend(reserved.into_iter().flatten());
-        self.slide_id_high_water = self.slide_id_high_water.max(id);
-        Ok(())
+        });
+        Ok((plan, id, removes_comments))
     }
 
     /// The slide and every part it reaches through cascade types that no
@@ -738,6 +749,19 @@ impl crate::Presentation {
     /// relationships are skipped and the modern-comment reference
     /// (`p188:commentRel`) is dropped from the copy's `p:extLst`.
     pub fn duplicate_slide(&mut self, index: usize, at: Option<usize>) -> Result<SlideMut<'_>> {
+        let (plan, id, at) = self.plan_duplicate(index, at)?;
+        self.finish(plan)?;
+        self.slide_id_high_water = self.slide_id_high_water.max(id);
+        self.slide_mut(at)
+    }
+
+    /// Checks whether duplicating slide `index` at the default position
+    /// would be refused. Returns a refusal as `Some` and a read failure as `Err`.
+    pub fn check_duplicate(&mut self, index: usize) -> Result<Option<Error>> {
+        slide_edit_refusal(self.plan_duplicate(index, None))
+    }
+
+    fn plan_duplicate(&mut self, index: usize, at: Option<usize>) -> Result<(RegistryPlan, u32, usize)> {
         let part = self.slide_part(index)?;
         let count = self.slides.len();
         let at = at.unwrap_or(index + 1);
@@ -870,13 +894,36 @@ impl crate::Presentation {
         if let Some((app, doc)) = self.app_with(counts)? {
             plan.stage_part(&self.pkg, &app, doc)?;
         }
-        self.finish(plan)?;
-        self.slide_id_high_water = self.slide_id_high_water.max(id);
-        self.slide_mut(at)
+        Ok((plan, id, at))
     }
 }
 
 // ---------------------------------------------------------------- helpers
+
+fn slide_edit_refusal<T>(plan: Result<T>) -> Result<Option<Error>> {
+    use ooxml_core::Error as Core;
+    match plan {
+        Ok(_) => Ok(None),
+        Err(
+            error @ Error::Core(
+                Core::Io(_)
+                | Core::Zip(_)
+                | Core::PartNotFound(_)
+                | Core::Package(_)
+                | Core::StrictNotSupported(_)
+                | Core::Xml { .. }
+                | Core::NotWellFormed { .. }
+                | Core::DtdNotAllowed { .. }
+                | Core::UnsupportedEncoding(_)
+                | Core::TooDeep { .. }
+                | Core::PartTooLarge { .. }
+                | Core::PackageTooLarge { .. }
+                | Core::XmlPartTooLarge { .. },
+            ),
+        ) => Err(error),
+        Err(error) => Ok(Some(error)),
+    }
+}
 
 /// A `p:sldId` the move can rebuild: `id` and `r:id` only, no children.
 fn plain_slide_id(n: &RawNode) -> Result<()> {

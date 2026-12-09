@@ -317,6 +317,7 @@ fn supported_actions_and_slide_target_survive_reordering() {
     assert_eq!(rels_to_slide.len(), 1);
     assert_eq!(rels.resolve(rels_to_slide[0]), Some(target_part));
     assert!(xml(&p, PART).contains("ppaction://hlinksldjump"));
+    assert_matches!(p.check_delete(2), Ok(Some(Error::SlideIsReferenced { .. })));
     assert_matches!(
         refused(&mut p, |p| p.delete_slide(2)),
         Error::SlideIsReferenced { .. }

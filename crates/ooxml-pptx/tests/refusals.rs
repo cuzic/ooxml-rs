@@ -531,6 +531,7 @@ fn animations() {
     let id = 584_707;
     let e = refused(&mut p, |p| p.slide_mut(0)?.shape_mut_by_id(id)?.text_body_mut()?.add_paragraph("x").map(|_| ()));
     assert_matches!(e, Error::AnimatedParagraphs { shape_id: 584_707 });
+    assert_matches!(duplicate_refusal(&mut p, id, 0), Error::AnimatedParagraphs { shape_id: 584_707 });
     let n = p.slide(0).unwrap().shape_by_id(id).unwrap().unwrap().text_body().unwrap().paragraphs().len();
     assert!(n > 1);
     let e = refused(&mut p, |p| p.slide_mut(0)?.shape_mut_by_id(id)?.text_body_mut()?.remove_paragraph(0));
@@ -542,11 +543,14 @@ fn animations() {
     let r = p.slide_mut(0).unwrap().shape_mut_by_id(id).unwrap().text_body_mut().unwrap().set_text(&same);
     assert!(r.is_ok() || matches!(r, Err(Error::FormatNotCopyable(_)) | Err(Error::FieldInParagraph { .. })), "{r:?}");
 
-    // SYNTHETIC: the same slide with its p:pRg turned into p:charRg
-    let chars = patch("poi/45545_Comment.pptx", "ppt/slides/slide1.xml", |x| x.replace("<p:pRg ", "<p:charRg "));
+    // SYNTHETIC: a character range with the paragraph build disabled.
+    let chars = patch("poi/45545_Comment.pptx", "ppt/slides/slide1.xml", |x| {
+        x.replace("<p:pRg ", "<p:charRg ").replace(r#"build="p""#, r#"build="whole""#)
+    });
     let mut p = Presentation::from_bytes(chars).unwrap();
     let e = refused(&mut p, |p| p.slide_mut(0)?.shape_mut_by_id(id)?.text_body_mut()?.paragraph_mut(0)?.add_run("x"));
     assert_matches!(e, Error::AnimatedCharacters { shape_id: 584_707 });
+    assert_matches!(duplicate_refusal(&mut p, id, 0), Error::AnimatedCharacters { shape_id: 584_707 });
 }
 
 #[test]
@@ -564,6 +568,7 @@ fn modern_comments() {
     let mut p = Presentation::from_bytes(txt).unwrap();
     let e = refused(&mut p, |p| p.slide_mut(0)?.shape_mut_by_id(2)?.text_body_mut()?.paragraph_mut(0)?.run_mut(0)?.set_text("x"));
     assert_matches!(e, Error::CommentAnchoredText { shape_id: 2 });
+    assert_matches!(duplicate_refusal(&mut p, 2, 0), Error::CommentAnchoredText { shape_id: 2 });
     p.slide_mut(0).unwrap().shape_mut_by_id(3).unwrap().text_body_mut().unwrap().set_text("other shape ok").unwrap();
     // SYNTHETIC: an anchor kind this crate does not know, with no ids: the whole slide
     let unknown = patch("libreoffice/modern-comments.pptx", PART, |x| {
@@ -1088,4 +1093,47 @@ fn paragraph_insertion_preserves_text_body_with_same_slot_alternate_content() {
         }),
         Error::UnsupportedContent(_)
     );
+}
+
+fn duplicate_refusal(p: &mut Presentation, shape: u32, index: usize) -> Error {
+    refused(p, |p| {
+        let mut slide = p.slide_mut(0)?;
+        let mut shape = slide.shape_mut_by_id(shape)?;
+        let mut body = shape.text_body_mut()?;
+        let checked = body.check_duplicate_paragraph(index)?.expect("expected a refusal");
+        let refused = body.duplicate_paragraph(index, 0).unwrap_err();
+        assert_eq!(checked.kind(), refused.kind());
+        assert_eq!(checked.to_string(), refused.to_string());
+        Err::<(), _>(refused)
+    })
+}
+
+#[test]
+fn paragraph_duplicate_refusals() {
+    const SLIDE: &str = "ppt/slides/slide1.xml";
+    for (paragraph, kind) in [
+        ("<a:p><a:fld id='field'><a:t>field</a:t></a:fld></a:p>", "FieldInParagraph"),
+        ("<a:p><mc:AlternateContent xmlns:mc='http://schemas.openxmlformats.org/markup-compatibility/2006'><mc:Fallback><a:r><a:t>fallback</a:t></a:r></mc:Fallback></mc:AlternateContent></a:p>", "FormatNotCopyable"),
+        ("<a:p><a:r><a:rPr smtId='9'/><a:t>unique</a:t></a:r></a:p>", "FormatNotCopyable"),
+        ("<a:p><a:endParaRPr/><a:r><a:t>out of order</a:t></a:r></a:p>", "UnsupportedContent"),
+    ] {
+        let input = patch("poi/sample.pptx", SLIDE, |xml| {
+            let start = xml.find("<a:p>").unwrap();
+            let end = start + xml[start..].find("</a:p>").unwrap() + "</a:p>".len();
+            format!("{}{paragraph}{}", &xml[..start], &xml[end..])
+        });
+        let mut p = Presentation::from_bytes(input).unwrap();
+        assert_eq!(duplicate_refusal(&mut p, 2049, 0).kind(), kind);
+    }
+
+    let mut p = open("poi/sample.pptx");
+    assert_matches!(duplicate_refusal(&mut p, 2049, usize::MAX), Error::ParagraphNotFound(usize::MAX));
+    let e = refused(&mut p, |p| {
+        let mut slide = p.slide_mut(0)?;
+        let mut shape = slide.shape_mut_by_id(2049)?;
+        let mut body = shape.text_body_mut()?;
+        assert_matches!(body.check_duplicate_paragraph(0), Ok(None));
+        body.duplicate_paragraph(0, usize::MAX).map(drop)
+    });
+    assert_matches!(e, Error::ParagraphNotFound(usize::MAX));
 }
