@@ -1709,6 +1709,64 @@ fn structural_kept_sessions(base: &[u8], p: SavePolicy) -> Result<Vec<Vec<u8>>, 
     Ok(outs)
 }
 
+fn delete_axis(sheet: usize, axis: crate::journal::ids::Axis, at: u32, count: u32) -> OpInput {
+    use crate::journal::ids::StepKind;
+    OpInput { sheet, kind: OpKind::Structural { axis, kind: StepKind::Delete, at, count } }
+}
+
+/// Sessions of deletes (ADR-0024 C6f follow-up 3: the string registry is kept, its `t="s"` count
+/// lowered by the deleted and the stripped cells) between writes of every string kind: a base item
+/// reused after its last use went, a new item whose only cells are deleted, an orphan, an item
+/// added after. Each save is checked against a fresh open, white box (the registry's lookup and
+/// count included) and by `compare`.
+fn delete_sessions(base: &[u8], sheet: usize, p: SavePolicy) -> Result<Vec<Vec<u8>>, String> {
+    use crate::journal::ids::Axis;
+    let mut j = open(base, None);
+    j.set_save_policy(p);
+    let mut outs = Vec::new();
+    let mut step = |j: &mut Journal, ops: &[OpInput], when: &str| -> Result<(), String> {
+        run_ops(j, ops);
+        let out = j.save().map_err(|e| format!("{when}: {e:?}"))?;
+        let mut fresh = open(&out, None);
+        check_shadow(j, &mut fresh, when)?;
+        compare(j, &mut fresh, when)?;
+        outs.push(out);
+        Ok(())
+    };
+    let ws = |name: &str, s: &str| cell(sheet, name, CellCall::String(s.into()));
+    let del = |axis, at, n| delete_axis(sheet, axis, at, n);
+    step(&mut j, &[ws("A8", "new1"), ws("A9", "x"), ws("A10", "new2"), del(Axis::Row, 3, 1)], "strings, then the row of a last use")?;
+    step(&mut j, &[ws("A12", "m"), ws("A13", "new1"), del(Axis::Col, 1, 1), ws("E14", "after")], "a base item reused after its last use went, a column deleted")?;
+    step(&mut j, &[ws("F1", "orphan"), cell(sheet, "F1", CellCall::Number(2.0)), del(Axis::Row, 0, 1), ws("G2", "new2")], "an orphan item, a row deleted")?;
+    step(&mut j, &[del(Axis::Row, 6, 4), ws("A20", "x"), num("A1", 1.0)], "rows holding session strings deleted")?;
+    Ok(outs)
+}
+
+#[test]
+fn deletes_keep_the_string_registry_across_saves() {
+    for (name, base, sheet) in [("oracle", oracle(), 0), ("the strip base", super::keep::keep_base(), 0), ("the strip base, Sheet4", super::keep::keep_base(), 3)] {
+        let reopen = delete_sessions(&base, sheet, SavePolicy::Reopen).unwrap_or_else(|e| panic!("{name}: {e}"));
+        let rebase = delete_sessions(&base, sheet, SavePolicy::Rebase).unwrap_or_else(|e| panic!("{name}: {e}"));
+        assert!(reopen == rebase, "{name}: Rebase writes what Reopen writes");
+    }
+}
+
+/// Mutant: a delete lowers the kept count twice. Killed by the Journal sessions above (R4 asserts
+/// that the cells it counts are the registry's running `refs`). The shadow runs under
+/// `KeepStaleCaches`/`Deferred`, which strip nothing: the other mutant (the strips forgotten) is
+/// killed by `keep.rs`, under the default policy.
+#[test]
+fn mutant_subtracting_twice_is_killed_by_the_journal_sessions() {
+    crate::sheet_ops::DELETE_SUBTRACTS_TWICE.with(|c| c.set(true));
+    let r = std::panic::catch_unwind(|| {
+        for (base, sheet) in [(oracle(), 0), (super::keep::keep_base(), 0), (super::keep::keep_base(), 3)] {
+            delete_sessions(&base, sheet, SavePolicy::Rebase).unwrap();
+        }
+    });
+    crate::sheet_ops::DELETE_SUBTRACTS_TWICE.with(|c| c.set(false));
+    assert!(r.is_err(), "the mutant is seen");
+}
+
 /// Journal saves under `Rebase` and `Reopen` write the same bytes across structural ops
 /// that keep the registries, and the shadow equals a fresh open after each save.
 #[test]

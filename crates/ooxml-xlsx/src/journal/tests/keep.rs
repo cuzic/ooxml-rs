@@ -462,3 +462,209 @@ fn the_cases_run_under_all_policies_in_one_go() {
     run_all(false).unwrap();
     run_all(true).unwrap();
 }
+
+// ---- deletes keep the string registry: exact counts (ADR-0024 C6f follow-up 3) ----
+
+/// `Sheet1`: row 1 holds `t="s"` cells in three spellings (`t=" s "`, `t="&#115;"`, `t="s&#10;"`)
+/// and a `t="str"` cell (not a shared string); row 2 a shared formula whose master (`B2`) and
+/// children (`B3`, `B4`) cache a shared string; `A3` is the precedent of the cached `C5`; `A5`
+/// is a plain string. `Sheet2` reads `Sheet1!A3` (cache `t="s"`) and a 3D range over both.
+fn exact_base(three_d: bool) -> Vec<u8> {
+    let s1 = concat!(
+        r#"<dimension ref="A1:D5"/><sheetData>"#,
+        r#"<row r="1"><c r="A1" t=" s "><v>0</v></c><c r="B1" t="&#115;"><v>1</v></c><c r="C1" t="s&#10;"><v>2</v></c><c r="D1" t="str"><f>"q"</f><v>q</v></c></row>"#,
+        r#"<row r="2"><c r="A2"><v>1</v></c><c r="B2" t="s"><f t="shared" ref="B2:B4" si="0">A2</f><v>0</v></c></row>"#,
+        r#"<row r="3"><c r="A3" t="s"><v>3</v></c><c r="B3" t="s"><f t="shared" si="0"/><v>0</v></c></row>"#,
+        r#"<row r="4"><c r="A4"><v>2</v></c><c r="B4" t="s"><f t="shared" si="0"/><v>0</v></c></row>"#,
+        r#"<row r="5"><c r="A5" t="s"><v>4</v></c><c r="C5" t="s"><f>A3</f><v>3</v></c></row>"#,
+        r#"</sheetData><mergeCells count="1"><mergeCell ref="A1:B1"/></mergeCells>"#,
+    );
+    // (a row or column delete refuses a formula with a 3D reference, so only the sheet deletes get one)
+    let three = if three_d { r#"<row r="2"><c r="A2" t="s"><f>INDEX(Sheet1:Sheet2!A1,1)</f><v>3</v></c></row>"# } else { "" };
+    let s2 = format!(r#"<dimension ref="A1:B2"/><sheetData><row r="1"><c r="A1" t="s"><f>Sheet1!A3</f><v>3</v></c><c r="B1" t="s"><v>5</v></c></row>{three}</sheetData>"#);
+    custom_book_with(&[("Sheet1", s1.into()), ("Sheet2", s2)], &["a", "b", "c", "d", "e", "f"])
+}
+
+fn custom_book_with(sheets: &[(&str, String)], items: &[&str]) -> Vec<u8> {
+    let sst: Vec<String> = items.iter().map(|i| plain(i)).collect();
+    package(sheets, &sst, None, &custom_styles(false))
+}
+
+type ExactOp = (&'static str, Run, bool);
+const EXACT_OPS: &[ExactOp] = &[
+    ("delete_rows(0,1): three spellings of t=s", |wb| sheet(wb, "Sheet1")?.delete_rows(0, 1).map(drop), false),
+    ("delete_rows(1,1): a shared formula's master", |wb| sheet(wb, "Sheet1")?.delete_rows(1, 1).map(drop), false),
+    ("delete_rows(2,1): a precedent of two caches", |wb| sheet(wb, "Sheet1")?.delete_rows(2, 1).map(drop), false),
+    ("delete_rows(0,5): every row", |wb| sheet(wb, "Sheet1")?.delete_rows(0, 5).map(drop), false),
+    ("delete_cols(0,1)", |wb| sheet(wb, "Sheet1")?.delete_cols(0, 1).map(drop), false),
+    ("delete_cols(1,2)", |wb| sheet(wb, "Sheet1")?.delete_cols(1, 2).map(drop), false),
+    ("delete_sheet(Sheet1)", |wb| wb.delete_sheet("Sheet1").map(drop), true),
+    ("delete_sheet(Sheet2)", |wb| wb.delete_sheet("Sheet2").map(drop), true),
+];
+
+/// The `t="s"` cells the sheets hold, as the registry counts them (its `refs`), `None` if inactive.
+fn refs_of(wb: &Workbook) -> Option<i64> {
+    wb.registries.strings.as_ref().map(|s| s.refs)
+}
+
+/// For every op and policy: the registry is kept and equals a scan (`refs` included), its count is
+/// the number of `t="s"` cells the sheets hold, and what is written next, and saved, equals a
+/// reopen's. Returns, per op and policy, how many `t="s"` cells the op took in all.
+fn exact_drops() -> Vec<(String, i64)> {
+    let mut drops = Vec::new();
+    for (name, run, three_d) in EXACT_OPS {
+        for policy in POLICIES {
+            for by_writes in [false, true] {
+                let when = format!("{name} ({policy:?}, by_writes = {by_writes})");
+                let mut wb = open_with(&exact_base(*three_d), policy);
+                if by_writes {
+                    writes(&mut wb);
+                } else {
+                    wb.shared_strings_active().unwrap();
+                }
+                let before = refs_of(&wb).unwrap_or_else(|| panic!("{when}: active"));
+                assert_eq!(before, wb.count_shared_cells().unwrap(), "{when}: the count before");
+                run(&mut wb).unwrap_or_else(|e| panic!("{when}: {e:?}"));
+                let after = refs_of(&wb).unwrap_or_else(|| panic!("{when}: the registry is kept"));
+                assert_eq!(after, wb.count_shared_cells().unwrap(), "{when}: refs equals the cells left");
+                scan_equal(&mut wb, &when).unwrap_or_else(|e| panic!("{e}"));
+                let out = wb.to_bytes().unwrap();
+                let mut reopened = open_with(&out, policy);
+                for w in [&mut wb, &mut reopened] {
+                    let at = w.sheets.iter().position(|s| s.name == "Sheet2").unwrap_or(0);
+                    for (a1, call) in [
+                        ("F30", CellCall::String("a".into())),
+                        ("F31", CellCall::String("new".into())),
+                        ("F32", CellCall::String("e".into())),
+                        ("F31", CellCall::Number(1.0)),
+                    ] {
+                        crate::journal::op::apply_seq(w, &cell(at, a1, call)).unwrap_or_else(|e| panic!("{when} {a1}: {e:?}"));
+                    }
+                }
+                assert!(wb.to_bytes().unwrap() == reopened.to_bytes().unwrap(), "{when}: the writes after equal a reopen's");
+                if !by_writes {
+                    drops.push((format!("{name} {policy:?}"), before - after));
+                }
+            }
+        }
+    }
+    drops
+}
+
+/// The `t="s"` cells each op takes (deleted and stripped), per policy (default, `KeepStaleCaches`,
+/// `Deferred`): the strip adds the dependents' caches under the default policy only.
+const EXACT_DROPS: &[(&str, [i64; 3])] = &[
+    ("delete_rows(0,1): three spellings of t=s", [8, 3, 3]),
+    ("delete_rows(1,1): a shared formula's master", [5, 1, 1]),
+    ("delete_rows(2,1): a precedent of two caches", [6, 2, 2]),
+    ("delete_rows(0,5): every row", [10, 9, 9]),
+    ("delete_cols(0,1)", [8, 3, 3]),
+    ("delete_cols(1,2)", [7, 6, 6]),
+    ("delete_sheet(Sheet1)", [11, 9, 9]),
+    ("delete_sheet(Sheet2)", [3, 3, 3]),
+];
+
+#[test]
+fn deletes_lower_the_kept_string_count_exactly() {
+    let drops = exact_drops();
+    for (name, want) in EXACT_DROPS {
+        let got: Vec<i64> = POLICIES.iter().map(|p| drops.iter().find(|(k, _)| *k == format!("{name} {p:?}")).unwrap().1).collect();
+        assert_eq!(got, want, "{name}: the t=\"s\" cells taken, per policy");
+    }
+}
+
+/// An item whose last use is deleted, and a sheet that holds the only uses of several items: the
+/// item stays in the table (a base item is never dropped), is reused by the next write, and the
+/// saved bytes equal a reopen's after the same writes.
+#[test]
+fn an_item_whose_last_use_is_deleted_is_reused_and_saved_as_after_a_reopen() {
+    // Sheet2 holds the only uses of items 3, 4 and 5; Sheet1 the only use of item 0
+    let s1 = r#"<dimension ref="A1:A2"/><sheetData><row r="1"><c r="A1" t="s"><v>0</v></c></row><row r="2"><c r="A2"><v>1</v></c></row></sheetData>"#;
+    let s2 = r#"<dimension ref="A1:C1"/><sheetData><row r="1"><c r="A1" t="s"><v>3</v></c><c r="B1" t="s"><v>4</v></c><c r="C1" t="s"><v>5</v></c></row></sheetData>"#;
+    let bytes = custom_book_with(&[("Sheet1", s1.into()), ("Sheet2", s2.into())], &["last", "unused1", "unused2", "d", "e", "f"]);
+    let ops: [(&str, Run); 3] = [
+        ("the last use of an item", |wb| sheet(wb, "Sheet1")?.delete_rows(0, 1).map(drop)),
+        ("a sheet with the only uses of three items", |wb| wb.delete_sheet("Sheet2").map(drop)),
+        ("a column with the only uses of two items", |wb| sheet(wb, "Sheet2")?.delete_cols(1, 2).map(drop)),
+    ];
+    for (name, run) in ops {
+        for policy in POLICIES {
+            let mut wb = open_with(&bytes, policy);
+            wb.shared_strings_active().unwrap();
+            run(&mut wb).unwrap();
+            scan_equal(&mut wb, name).unwrap();
+            assert!(wb.registries.strings.is_some(), "{name}: kept");
+            let out = wb.to_bytes().unwrap();
+            let mut reopened = open_with(&out, policy);
+            let first = wb.sheets.iter().position(|s| s.name == "Sheet1").unwrap_or(0);
+            // reuse of an item nothing uses now, a new item, an orphan (written, then overwritten)
+            let writes = [
+                ("B5", CellCall::String("last".into())),
+                ("B6", CellCall::String("d".into())),
+                ("B7", CellCall::String("brand new".into())),
+                ("B8", CellCall::String("orphan".into())),
+                ("B8", CellCall::Number(3.0)),
+                ("B9", CellCall::String("brand new".into())),
+            ];
+            for w in [&mut wb, &mut reopened] {
+                for (a1, call) in &writes {
+                    crate::journal::op::apply_seq(w, &cell(first, a1, call.clone())).unwrap_or_else(|e| panic!("{name} {a1}: {e:?}"));
+                }
+            }
+            let (a, b) = (wb.to_bytes().unwrap(), reopened.to_bytes().unwrap());
+            assert!(a == b, "{name} ({policy:?}): the writes after equal a reopen's");
+        }
+    }
+}
+
+/// A delete under the default policy that strips the `t="s"` caches of 3D-reference formulas and
+/// of the formulas that read the deleted cells: the kept count is that of a fresh scan, so the
+/// strips are counted (killed by `DELETE_FORGETS_STRIPPED_USES`).
+#[test]
+fn the_caches_a_delete_strips_are_counted() {
+    for (name, run) in [
+        ("delete_sheet in a 3D range", (|wb| wb.delete_sheet("Sheet2").map(drop)) as Run),
+        ("delete_rows under a dependent", |wb| sheet(wb, "Sheet1")?.delete_rows(3, 1).map(drop)),
+        ("delete_cols of a precedent", |wb| sheet(wb, "Sheet1")?.delete_cols(0, 1).map(drop)),
+    ] {
+        let mut wb = open_with(&keep_base(), CalcPolicy::StripDependentCaches);
+        wb.shared_strings_active().unwrap();
+        let before = wb.count_shared_cells().unwrap();
+        run(&mut wb).unwrap();
+        let after = wb.count_shared_cells().unwrap();
+        assert!(before > after, "{name}: cells left");
+        scan_equal(&mut wb, name).unwrap();
+        assert_eq!(refs_of(&wb), Some(after), "{name}: the count");
+    }
+}
+
+fn exact_run() -> Result<(), String> {
+    std::panic::catch_unwind(|| {
+        deletes_lower_the_kept_string_count_exactly();
+        the_caches_a_delete_strips_are_counted();
+    })
+    .map_err(|_| "a test fails".to_owned())
+}
+
+/// Mutant: a delete lowers the kept count by the deleted cells only. Killed by
+/// `the_caches_a_delete_strips_are_counted` (and the exact table).
+#[test]
+fn mutant_forgetting_the_stripped_uses_is_killed() {
+    crate::sheet_ops::DELETE_FORGETS_STRIPPED_USES.with(|c| c.set(true));
+    let r = std::panic::catch_unwind(the_caches_a_delete_strips_are_counted);
+    let r2 = std::panic::catch_unwind(deletes_lower_the_kept_string_count_exactly);
+    crate::sheet_ops::DELETE_FORGETS_STRIPPED_USES.with(|c| c.set(false));
+    assert!(r.is_err() && r2.is_err(), "the mutant is seen by both: {} {}", r.is_err(), r2.is_err());
+    assert!(exact_run().is_ok());
+}
+
+/// Mutant: a delete lowers the kept count twice. Killed by the scan equality of any delete that
+/// takes a `t="s"` cell.
+#[test]
+fn mutant_subtracting_twice_is_killed() {
+    crate::sheet_ops::DELETE_SUBTRACTS_TWICE.with(|c| c.set(true));
+    let r = std::panic::catch_unwind(the_caches_a_delete_strips_are_counted);
+    let r2 = std::panic::catch_unwind(an_item_whose_last_use_is_deleted_is_reused_and_saved_as_after_a_reopen);
+    crate::sheet_ops::DELETE_SUBTRACTS_TWICE.with(|c| c.set(false));
+    assert!(r.is_err() && r2.is_err(), "the mutant is seen: {} {}", r.is_err(), r2.is_err());
+}

@@ -234,7 +234,7 @@ impl Change {
         #[cfg(test)]
         let stripped = self.removed_shared_refs != 0
             && !STRUCTURAL_KEEPS_STRIPPED_STRINGS.with(std::cell::Cell::get)
-            && !(self.exact_refs || DELETE_KEEPS_UNCOUNTABLE.with(std::cell::Cell::get) && self.deleting);
+            && !self.exact_refs;
         #[cfg(not(test))]
         let stripped = self.removed_shared_refs != 0 && !self.exact_refs;
         Keep { strings: self.keep.strings && !stripped, styles: self.keep.styles }
@@ -1896,32 +1896,17 @@ impl Workbook {
         let edit = PrefixEdit::Delete { deleted: d, order, names, worksheet };
         self.closed_world_scan(&entry.name, &skip, &edit)?;
         let mut change = Change { allow_empty: allow_empty && visible.is_empty(), ..Change::default() };
-        // Not kept: the sheet's cells go with it, and the registries count them (`t="s"`
-        // cells, the largest `s`, the `numFmtId`/`dxfId` text of its parts and the
-        // drawings they relate to). The test mutant restores them as an add does.
-        let own_part = set.iter().any(|p| same_name(p, &part));
-        if entry.kind == SheetKind::Worksheet && own_part {
+        if entry.kind == SheetKind::Worksheet && set.iter().any(|p| same_name(p, &part)) {
             change.removed_shared_refs = crate::registry::scan_sheet(&self.pkg.read_part(&part)?)?.shared as i64;
         }
-        // The string registry is kept with its `t="s"` count lowered when that count is exact:
-        // a worksheet whose part goes with it (the scan above is what leaves the census), and no
-        // other census sheet loses its part with it. Anything else drops it (a scan then counts).
-        let other_sheet_part_goes = self.sheets.iter().enumerate().any(|(i, s)| {
-            i != d
-                && matches!(s.kind, SheetKind::Worksheet | SheetKind::MacroSheet | SheetKind::DialogSheet)
-                && s.part.as_deref().is_some_and(|q| set.iter().any(|p| same_name(p, q)))
-        });
-        let countable = match entry.kind {
-            SheetKind::Worksheet => own_part && !other_sheet_part_goes,
-            _ => !other_sheet_part_goes,
-        };
-        #[cfg(test)]
-        let countable = countable || DELETE_KEEPS_UNCOUNTABLE.with(std::cell::Cell::get);
-        if countable {
-            // the styles go: the sheet's largest `s` and the text of its parts leave the scan
-            change.keep = Keep { strings: true, styles: false };
-            change.exact_refs = true;
-        }
+        // The string registry is kept, its `t="s"` count lowered by the sheet's cells (the scan
+        // above, of the part that goes with it) and by the strips of `invalidate`: no other
+        // census sheet loses cells (the sheet's part is `set`'s first member; another sheet's
+        // part is kept by the fixpoint of `closed_set`, its workbook relationship being a use
+        // from outside the set). The styles go: the sheet's largest `s` and the text of its
+        // parts leave the scan.
+        change.keep = Keep { strings: true, styles: false };
+        change.exact_refs = true;
         #[cfg(test)]
         {
             change.deleted_refs = change.removed_shared_refs;
@@ -2306,9 +2291,6 @@ thread_local! {
     pub(crate) static DELETE_FORGETS_STRIPPED_USES: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
     /// Mutant: a delete lowers the kept string registry twice.
     pub(crate) static DELETE_SUBTRACTS_TWICE: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
-    /// Mutant: a delete keeps the string registry on a path whose count is not exact (a sheet part
-    /// that does not leave with the sheet; a stripped cell that is also deleted).
-    pub(crate) static DELETE_KEEPS_UNCOUNTABLE: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
 }
 
 #[cfg(test)]

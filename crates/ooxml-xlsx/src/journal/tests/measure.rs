@@ -988,23 +988,24 @@ fn structural_ops_cost() {
             if only.as_ref().is_some_and(|o| !o.split(',').any(|x| x == *name)) {
                 continue;
             }
-            let (mut t_op, mut t_next, mut t_bytes) = (Vec::new(), Vec::new(), Vec::new());
+            let (mut t_op, mut t_next, mut t_str, mut t_bytes) = (Vec::new(), Vec::new(), Vec::new(), Vec::new());
             for _ in 0..runs {
                 let mut wb = prepared(&base);
                 t_op.push(micros(|| op(&mut wb)) / 1e3);
                 let at = sheet1(&mut wb);
-                t_next.push(micros(|| {
-                    let write = |wb: &mut Workbook, call: CellCall, row: u32| {
-                        let input = OpInput { sheet: at, kind: OpKind::Cell { at: CellIndex { row, col: 0 }, call } };
-                        super::super::op::apply_seq(wb, &input).unwrap();
-                    };
-                    write(&mut wb, CellCall::String("next-write".into()), 20);
-                    write(&mut wb, CellCall::Fill(red()), 21);
-                }) / 1e3);
+                let write = |wb: &mut Workbook, call: CellCall, row: u32| {
+                    let input = OpInput { sheet: at, kind: OpKind::Cell { at: CellIndex { row, col: 0 }, call } };
+                    super::super::op::apply_seq(wb, &input).unwrap();
+                };
+                // the string write alone (the string registry), then the style write
+                let one = micros(|| write(&mut wb, CellCall::String("next-write".into()), 20)) / 1e3;
+                let two = micros(|| write(&mut wb, CellCall::Fill(red()), 21)) / 1e3;
+                t_str.push(one);
+                t_next.push(one + two);
                 t_bytes.push(micros(|| drop(wb.to_bytes().unwrap())) / 1e3);
             }
-            let (o, nx, b) = (median(t_op), median(t_next), median(t_bytes));
-            println!("  {name:<22} op {o:8.1} ms   next string+style write {nx:8.1} ms   to_bytes {b:8.1} ms   (write+bytes {:.2}x)", (nx + b) / s);
+            let (o, nx, b, st) = (median(t_op), median(t_next), median(t_bytes), median(t_str));
+            println!("  {name:<22} op {o:8.1} ms   next string write {st:8.1} ms   next string+style write {nx:8.1} ms   to_bytes {b:8.1} ms   (write+bytes {:.2}x)", (nx + b) / s);
         }
         // Journal saves, Rebase, for the ops the Journal logs
         let jops: Vec<(&str, OpInput)> = vec![

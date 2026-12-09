@@ -1071,7 +1071,12 @@ impl Workbook {
             crate::edit::set_full_calc_on_load(change.doc(&mut self.pkg, &book)?)?;
         }
         let deleted_strings = grid.deleted_strings;
-        let delta = -(deleted_strings + strip.shared_refs);
+        #[cfg(test)]
+        let forgets = crate::sheet_ops::DELETE_FORGETS_STRIPPED_USES.with(std::cell::Cell::get)
+            && matches!(shift, Shift::Delete { .. });
+        #[cfg(not(test))]
+        let forgets = false;
+        let delta = -(deleted_strings + if forgets { 0 } else { strip.shared_refs });
         // under Deferred the strip is not applied, but the sequential op reads
         // the shared strings for it, so the read must succeed here too
         if delta != 0 || planned_shared_refs != 0 {
@@ -1091,9 +1096,6 @@ impl Workbook {
                 grid.deleted_string_cells.iter().any(|at| stripped.contains(at))
             }
         });
-        #[cfg(test)]
-        let deleted_cell_is_stripped =
-            deleted_cell_is_stripped && !crate::sheet_ops::DELETE_KEEPS_UNCOUNTABLE.with(std::cell::Cell::get);
         let keep = match shift {
             Shift::Insert { .. } => Keep { strings: delta == 0, styles: !drops_col },
             // A delete takes its `t="s"` cells and the strips' off `refs` (applied above): kept
@@ -1140,6 +1142,10 @@ impl Workbook {
                 features.finish(wb.pkg.xml_part_mut(&name)?)?;
             }
             SharedStrings::apply(wb, &[], delta, delta != 0)?;
+            #[cfg(test)]
+            if crate::sheet_ops::DELETE_SUBTRACTS_TWICE.with(std::cell::Cell::get) && matches!(shift, Shift::Delete { .. }) {
+                SharedStrings::apply(wb, &[], delta, delta != 0)?;
+            }
             wb.fault_point(Step::StructuralRebuild)?;
             wb.rebuild_keeping(wb.sheets.is_empty(), keep)
         })?;
