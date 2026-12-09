@@ -1742,6 +1742,36 @@ fn delete_sessions(base: &[u8], sheet: usize, p: SavePolicy) -> Result<Vec<Vec<u
     Ok(outs)
 }
 
+/// m1 (PR #555 round 1): `delete_sheet` between writes (its `lower_kept_refs` is the finish-side
+/// path, apart from the grid's). Each save is checked as in `delete_sessions`.
+fn delete_sheet_sessions(p: SavePolicy) -> Result<Vec<Vec<u8>>, String> {
+    let mut j = open(&super::keep::keep_base(), None);
+    j.set_save_policy(p);
+    let mut outs = Vec::new();
+    let mut step = |j: &mut Journal, ops: &[OpInput], when: &str| -> Result<(), String> {
+        run_ops(j, ops);
+        let out = j.save().map_err(|e| format!("{when}: {e:?}"))?;
+        let mut fresh = open(&out, None);
+        check_shadow(j, &mut fresh, when)?;
+        compare(j, &mut fresh, when)?;
+        outs.push(out);
+        Ok(())
+    };
+    let ws = |name: &str, s: &str| cell(0, name, CellCall::String(s.into()));
+    let drop_sheet = |name: &str| OpInput { sheet: 0, kind: OpKind::Sheet(crate::journal::op::SheetCall::Delete { name: name.into(), mode: crate::journal::op::DeleteMode::Lenient }) };
+    step(&mut j, &[ws("A8", "new1"), ws("A9", "only4"), drop_sheet("Sheet4"), ws("A10", "only4")], "a sheet with a last use deleted between writes")?;
+    step(&mut j, &[ws("A12", "new2"), drop_sheet("Sheet2"), ws("A13", "new1"), ws("A14", "only2")], "a sheet under a 3D range deleted")?;
+    step(&mut j, &[ws("B20", "x"), drop_sheet("Sheet3"), ws("B21", "h1")], "the table sheet deleted")?;
+    Ok(outs)
+}
+
+#[test]
+fn delete_sheet_keeps_the_string_registry_across_saves() {
+    let reopen = delete_sheet_sessions(SavePolicy::Reopen).unwrap();
+    let rebase = delete_sheet_sessions(SavePolicy::Rebase).unwrap();
+    assert!(reopen == rebase, "Rebase writes what Reopen writes");
+}
+
 #[test]
 fn deletes_keep_the_string_registry_across_saves() {
     for (name, base, sheet) in [("oracle", oracle(), 0), ("the strip base", super::keep::keep_base(), 0), ("the strip base, Sheet4", super::keep::keep_base(), 3)] {
@@ -1762,6 +1792,7 @@ fn mutant_subtracting_twice_is_killed_by_the_journal_sessions() {
         for (base, sheet) in [(oracle(), 0), (super::keep::keep_base(), 0), (super::keep::keep_base(), 3)] {
             delete_sessions(&base, sheet, SavePolicy::Rebase).unwrap();
         }
+        delete_sheet_sessions(SavePolicy::Rebase).unwrap();
     });
     crate::sheet_ops::DELETE_SUBTRACTS_TWICE.with(|c| c.set(false));
     assert!(r.is_err(), "the mutant is seen");

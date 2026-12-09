@@ -3844,9 +3844,15 @@ Numbers follow the bibliography compiled for this ADR (Evidence, above).
   `attr().trim() == "s"`, `scan_sheet` through the normalised value; the test table pins that `t=" s "`,
   `t="&#115;"` and `t="s&#10;"` agree. *Overlap guard*: a cell both deleted and stripped would be subtracted twice;
   the grid records the deleted `t="s"` cells' positions and drops the registry when a strip position equals one.
-  That needs a spilled or array result rectangle that the delete cuts into, and a partly deleted array is refused
-  (`ArrayFormulaSplit`; probed with one-row and two-row deletes at and inside a three-row array, all three policies), so the guard is not
-  reachable through the public API and has no test of its own. (c) *Paths that still drop*: the style registry on
+  It is reachable (PR #555 round 1, M1): an array formula whose anchor lies outside its own `ref` (`A5` with
+  `ref="A1:A3"`, or `E1` with `ref="A1:C1"`) reads the deleted band; the anchor survives as a dependent and the
+  strip clears the `t="s"` caches of the whole `ref` rectangle, which the delete removes (the `ArrayFormulaSplit`
+  refusal only covers a `ref` cut partly). Without the guard `refs` goes below zero. Tested by
+  `a_cell_both_deleted_and_stripped_is_not_counted_twice` and `the_overlap_guard_fires_under_the_default_policy_only`
+  (rows and columns, three policies, scan equality and bytes = reopen), killed-mutant `DELETE_IGNORES_OVERLAP`
+  (which no earlier test killed). Other shapes probed: a deleted shared-formula master whose child is stripped (the
+  deleted master is not a dependent: no overlap); `delete_sheet` excludes the deleted part from its strip
+  (`gone_part`): no overlap. (c) *Paths that still drop*: the style registry on
   every delete; both registries on `rename_table_column` with a header write and the table-row ops (unchanged,
   they end in a shifted write); the string registry of a grid delete with the overlap above. No path of the three
   ops drops the string registry otherwise. Not touched: an insert that strips still drops it (`delta != 0`;

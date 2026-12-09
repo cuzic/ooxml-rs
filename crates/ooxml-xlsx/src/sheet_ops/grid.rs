@@ -1096,6 +1096,9 @@ impl Workbook {
                 grid.deleted_string_cells.iter().any(|at| stripped.contains(at))
             }
         });
+        #[cfg(test)]
+        let deleted_cell_is_stripped =
+            deleted_cell_is_stripped && !crate::sheet_ops::DELETE_IGNORES_OVERLAP.with(std::cell::Cell::get);
         let keep = match shift {
             Shift::Insert { .. } => Keep { strings: delta == 0, styles: !drops_col },
             // A delete takes its `t="s"` cells and the strips' off `refs` (applied above): kept

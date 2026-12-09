@@ -2291,6 +2291,9 @@ thread_local! {
     pub(crate) static DELETE_FORGETS_STRIPPED_USES: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
     /// Mutant: a delete lowers the kept string registry twice.
     pub(crate) static DELETE_SUBTRACTS_TWICE: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    /// Mutant: a delete keeps the string registry even when a cell is both deleted and stripped
+    /// (the guard of `deleted_cell_is_stripped` removed).
+    pub(crate) static DELETE_IGNORES_OVERLAP: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
 }
 
 #[cfg(test)]

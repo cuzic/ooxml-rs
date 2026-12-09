@@ -668,3 +668,95 @@ fn mutant_subtracting_twice_is_killed() {
     crate::sheet_ops::DELETE_SUBTRACTS_TWICE.with(|c| c.set(false));
     assert!(r.is_err() && r2.is_err(), "the mutant is seen: {} {}", r.is_err(), r2.is_err());
 }
+
+/// M1 (PR #555 round 1): a cell can be both deleted and stripped. An array formula whose anchor
+/// lies outside its own `ref` reads the deleted band; the strip clears the `t="s"` caches of the
+/// whole `ref` rectangle, which the delete removes. Counting both would take them off twice
+/// (`refs` below zero), so the string registry is dropped then (default policy) and kept, still
+/// equal to a scan, under the others.
+fn overlap_cases() -> Vec<(&'static str, Vec<u8>, Run)> {
+    // rows: A1:A3 cache t=s, B1:B3 numbers, anchor A5 outside ref A1:A3 reads B1:B3
+    let rows = concat!(
+        r#"<dimension ref="A1:B5"/><sheetData>"#,
+        r#"<row r="1"><c r="A1" t="s"><v>0</v></c><c r="B1"><v>1</v></c></row>"#,
+        r#"<row r="2"><c r="A2" t="s"><v>1</v></c><c r="B2"><v>2</v></c></row>"#,
+        r#"<row r="3"><c r="A3" t="s"><v>2</v></c><c r="B3"><v>3</v></c></row>"#,
+        r#"<row r="5"><c r="A5" t="s"><f t="array" ref="A1:A3">B1:B3&amp;""</f><v>0</v></c></row>"#,
+        r#"</sheetData>"#,
+    );
+    // columns: A1:C1 cache t=s, A2:C2 numbers, anchor E1 outside ref A1:C1 reads A2:C2
+    let cols = concat!(
+        r#"<dimension ref="A1:E2"/><sheetData>"#,
+        r#"<row r="1"><c r="A1" t="s"><v>0</v></c><c r="B1" t="s"><v>1</v></c><c r="C1" t="s"><v>2</v></c>"#,
+        r#"<c r="E1" t="s"><f t="array" ref="A1:C1">A2:C2&amp;""</f><v>0</v></c></row>"#,
+        r#"<row r="2"><c r="A2"><v>1</v></c><c r="B2"><v>2</v></c><c r="C2"><v>3</v></c></row>"#,
+        r#"</sheetData>"#,
+    );
+    // a shared formula whose master (B1) is deleted and whose child (B5, outside the band)
+    // reads the band: the child is re-mastered and stripped, but the deleted master is not a
+    // dependent, so no cell is both (probed: the registry stays kept; a neighbouring shape)
+    let shared = concat!(
+        r#"<dimension ref="A1:B5"/><sheetData>"#,
+        r#"<row r="1"><c r="A1"><v>1</v></c><c r="B1" t="s"><f t="shared" ref="B1:B5" si="0">A1</f><v>0</v></c></row>"#,
+        r#"<row r="2"><c r="A2"><v>2</v></c></row>"#,
+        r#"<row r="5"><c r="A5"><v>5</v></c><c r="B5" t="s"><f t="shared" si="0"/><v>1</v></c></row>"#,
+        r#"</sheetData>"#,
+    );
+    let items = ["a", "b", "c"];
+    let book = |s: &str| custom_book_with(&[("Sheet1", s.into())], &items);
+    vec![
+        ("array anchor outside ref, delete_rows", book(rows), (|wb| sheet(wb, "Sheet1")?.delete_rows(0, 3).map(drop)) as Run),
+        ("array anchor outside ref, delete_cols", book(cols), |wb| sheet(wb, "Sheet1")?.delete_cols(0, 3).map(drop)),
+        ("shared master deleted, child stripped, delete_rows", book(shared), |wb| sheet(wb, "Sheet1")?.delete_rows(0, 1).map(drop)),
+    ]
+}
+
+#[test]
+fn a_cell_both_deleted_and_stripped_is_not_counted_twice() {
+    for (name, bytes, run) in overlap_cases() {
+        for policy in POLICIES {
+            let mut wb = open_with(&bytes, policy);
+            wb.shared_strings_active().unwrap();
+            run(&mut wb).unwrap();
+            let when = format!("{name} ({policy:?})");
+            let (had_strings, _) = scan_equal(&mut wb, &when).unwrap();
+            if let Some(refs) = refs_of(&wb) {
+                assert!(refs >= 0, "{when}: refs {refs}");
+            }
+            let _ = had_strings;
+            let out = wb.to_bytes().unwrap();
+            let mut reopened = open_with(&out, policy);
+            let writes = [("C7", CellCall::String("a".into())), ("C8", CellCall::String("new".into())), ("C9", CellCall::String("new".into()))];
+            for w in [&mut wb, &mut reopened] {
+                for (a1, call) in &writes {
+                    crate::journal::op::apply_seq(w, &cell(0, a1, call.clone())).unwrap_or_else(|e| panic!("{when} {a1}: {e:?}"));
+                }
+            }
+            assert!(wb.to_bytes().unwrap() == reopened.to_bytes().unwrap(), "{when}: the writes after equal a reopen's");
+        }
+    }
+}
+
+/// The overlap exists: under the default policy the array cases drop the string registry (the
+/// guard fires), under the others it is kept.
+#[test]
+fn the_overlap_guard_fires_under_the_default_policy_only() {
+    for (name, bytes, run) in overlap_cases().into_iter().take(2) {
+        for policy in POLICIES {
+            let mut wb = open_with(&bytes, policy);
+            wb.shared_strings_active().unwrap();
+            run(&mut wb).unwrap();
+            assert_eq!(wb.registries.strings.is_some(), policy != CalcPolicy::StripDependentCaches, "{name} ({policy:?})");
+        }
+    }
+}
+
+/// Mutant: the overlap guard removed. Killed by the two tests above (and by nothing before).
+#[test]
+fn mutant_ignoring_the_overlap_is_killed() {
+    crate::sheet_ops::DELETE_IGNORES_OVERLAP.with(|c| c.set(true));
+    let r = std::panic::catch_unwind(a_cell_both_deleted_and_stripped_is_not_counted_twice);
+    let r2 = std::panic::catch_unwind(the_overlap_guard_fires_under_the_default_policy_only);
+    crate::sheet_ops::DELETE_IGNORES_OVERLAP.with(|c| c.set(false));
+    assert!(r.is_err() && r2.is_err(), "the mutant is seen: {} {}", r.is_err(), r2.is_err());
+}
