@@ -3797,13 +3797,14 @@ Numbers follow the bibliography compiled for this ADR (Evidence, above).
   scan names (a sheet, name or table name `a dxfId='9' b`; a pathological name, but the scan reads text). (c) *Ops and
   conditions.* **Kept** (strings unless a strip of `t="s"`; styles unless a scan name): `add_sheet`, `add_sheet_with_id`
   (the new sheet has no cell; the name is checked), `add_chart_sheet` (the name and the chart's `Debug` text),
-  `move_sheet` (a reorder; no text added), `rename_sheet` (formula text, names and targets are rewritten, no cell; old and
-  new name checked), `rename_table` and `rename_table_column` when the header cell is not rewritten (names checked).
+  `move_sheet` (a reorder; no text added), `rename_sheet` (formula text, names and targets are rewritten, no cell; the old and
+  new name and every rewritten text are checked for scan names; PR #554 round 1 m1), `rename_table` and `rename_table_column` when the header cell is not rewritten (names checked).
   Kept without the strip condition (the op has no `invalidate`, no cell): `set_sheet_state` (strings; styles unless the
   workbook part has a scan name), `set_tab_color(_attributes)` (strings; styles unless an old or new attribute value
   has one), `set_defined_name(s)`, `set_global_defined_name(s)`, `Worksheet::set_print_references` (strings; styles
-  unless the workbook part or an argument has one). `Worksheet::insert_rows` and `insert_cols`: styles always (an insert
-  adds no cell and renumbers; no `s`, `style`, `dxfId` is added or removed), strings iff `delta == 0`, i.e. no `t="s"`
+  unless the workbook part or an argument has one). `Worksheet::insert_rows` and `insert_cols`: styles unless the insert deletes a `<col>` (formatting shifted
+  entirely past XFD leaves with its `style`; PR #554 round 1 m2), because an insert adds no cell and renumbers and no
+  other `s`, `style`, `dxfId` is added or removed, strings iff `delta == 0`, i.e. no `t="s"`
   cache was stripped (when it was, `SharedStrings::apply` has adjusted `refs` by the strip's count already, but the
   count is not argued here, so the registry is dropped). **Not changed** (equality not shown): `delete_sheet`,
   `delete_sheet_strict`, `delete_sheet_allow_empty` (the sheet's `t="s"` cells, its largest `s` and the text of its

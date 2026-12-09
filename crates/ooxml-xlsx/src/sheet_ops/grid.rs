@@ -1019,10 +1019,12 @@ impl Workbook {
             });
         }
         let mut patches = Vec::new();
+        let mut drops_col = false;
         for (index, name) in worksheets {
             let doc = self.pkg.xml_part(&name)?;
             let formula = formula_paths(doc, index, &mut formulas);
             let features = features::plan(doc, &name, index, &ctx, &self.env, &mut report)?;
+            drops_col |= features.drops_col;
             if !formula.is_empty() || !features.is_empty() {
                 patches.push((name, formula, features));
             }
@@ -1074,10 +1076,11 @@ impl Workbook {
         // or style and renumbers, rewrites formula text and shifts features, so what a scan
         // of the new package finds is what the registries hold, except when the strip
         // cleared `t="s"` caches (`delta != 0`: the string registry counts them, and its
-        // `refs` is dropped rather than argued). A delete removes cells and their `s` and
+        // `refs` is dropped rather than argued), or when a `<col>` is deleted past XFD (its `style`
+        // leaves the package: the style registry is dropped). A delete removes cells and their `s` and
         // `t="s"`: both registries are dropped (a scan of the new package can find less).
         let keep = match shift {
-            Shift::Insert { .. } => Keep { strings: delta == 0, styles: true },
+            Shift::Insert { .. } => Keep { strings: delta == 0, styles: !drops_col },
             Shift::Delete { .. } => Keep::NONE,
         };
         #[cfg(test)]

@@ -1396,7 +1396,11 @@ impl Workbook {
         }
         // a rename rewrites formula text, names and targets, no cell, string or style; the style
         // scan reads text, so a name (old or new) with a scan name drops the style registry
-        change.keep = Keep::ALL.unless_style_scan_text(&[old.as_str(), new_name]);
+        // (the rewritten formulas, names and targets are text too: `numFmtId='9'!A1` is a formula
+        // naming a sheet `'9'`, and renaming that sheet changes what the scan reads)
+        let mut texts = vec![old.as_str(), new_name];
+        texts.extend(change.rewritten.iter().flat_map(|r| [r.before.as_str(), r.after.as_str()]));
+        change.keep = Keep::ALL.unless_style_scan_text(&texts);
         let out = self.commit(change, |plan, pkg| {
             for (src, id, _, after) in &targets {
                 plan.set_relationship_target(pkg, src.as_deref(), id, after)?;

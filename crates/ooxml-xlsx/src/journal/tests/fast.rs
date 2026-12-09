@@ -1160,8 +1160,8 @@ fn reserved_fills_then_cut(after_insert: bool, growth_mark: Option<crate::mutant
     let op = c1("A1", CellCall::Fill(crate::Fill::NoFill));
     let before = fast.shadow_mut().style_growth_mark().unwrap();
     if after_insert {
-        insert_first_row(&mut fast);
-        insert_first_row(&mut replay);
+        insert_first_row_cold(&mut fast);
+        insert_first_row_cold(&mut replay);
         assert!(fast.shadow().registries.styles.is_none());
     }
     let cut = fast.current_seq();
@@ -1191,7 +1191,7 @@ fn a_cell_xfs_only_mark_misses_reserved_fill_growth() {
     }
 }
 
-fn insert_first_row(j: &mut Journal) {
+fn insert_first_row_cold(j: &mut Journal) {
     use super::model::{Axis, StructOp};
 
     journal_structural(j, &StructOp { sheet: 0, axis: Axis::Row, insert: true, at: 0, count: 1 })
@@ -1209,7 +1209,7 @@ fn no_style_plan_leaves_the_registry_cold_during_append_and_replay() {
     let starts = activation_count();
     for j in [&mut live, &mut replay] {
         for _ in 0..2 {
-            insert_first_row(j);
+            insert_first_row_cold(j);
             for op in [
                 num("D1", 4.0),
                 formula("E1", "D1+1"),
@@ -1236,7 +1236,7 @@ fn value_only_fast_cuts_leave_styles_cold() {
     for reapply in [false, true] {
         let (mut fast, mut replay) = pair(&oracle());
         for j in [&mut fast, &mut replay] {
-            insert_first_row(j);
+            insert_first_row_cold(j);
             if reapply {
                 put(j, num("A2", 6.0));
             }
@@ -1257,7 +1257,7 @@ fn value_only_fast_cuts_leave_styles_cold() {
 fn fast_reapply_reports_growth_and_falls_back() {
     let (mut fast, mut replay) = pair(&oracle());
     for j in [&mut fast, &mut replay] {
-        insert_first_row(j);
+        insert_first_row_cold(j);
         put(j, c1("A2", CellCall::Font(bold())));
         put(j, num("A2", 8.0));
     }
@@ -1282,7 +1282,7 @@ fn style_plans_after_an_insert_observe_if_they_grow_a_table() {
     ] {
         let mut j = open(&oracle());
         let before = j.shadow_mut().style_growth_mark().unwrap();
-        insert_first_row(&mut j);
+        insert_first_row_cold(&mut j);
         let cut = j.current_seq();
         let starts = activation_count();
         put(&mut j, op);
@@ -1301,7 +1301,7 @@ fn style_plans_after_an_insert_observe_if_they_grow_a_table() {
 fn raw_style_indices_after_a_post_insert_growth_cut_match_replay() {
     let (mut fast, mut replay) = pair(&oracle());
     for j in [&mut fast, &mut replay] {
-        insert_first_row(j);
+        insert_first_row_cold(j);
         let cut = j.current_seq();
         put(j, c1("A1", CellCall::Font(italic())));
         j.truncate(cut).unwrap();
@@ -1330,7 +1330,7 @@ fn a_fault_in_a_cold_value_write_after_an_insert_recovers_without_activating_sty
     for step in [ApplyStep::Registries, ApplyStep::Target] {
         let (mut faulted, mut twin) = pair(&oracle());
         for j in [&mut faulted, &mut twin] {
-            insert_first_row(j);
+            insert_first_row_cold(j);
             assert!(j.shadow().registries.styles.is_none());
         }
         let starts = activation_count();

@@ -269,6 +269,95 @@ fn a_name_the_style_scan_reads_drops_the_style_registry() {
     }
 }
 
+fn custom_book(sheets: &[(&str, String)]) -> Vec<u8> {
+    package(sheets, &[plain("x")], None, &custom_styles(false))
+}
+
+/// Property 1 and 2 for one hand-made package and op: the kept registries equal a scan and the
+/// next writes equal a reopen's. Returns whether the style registry stayed active.
+fn kept_equals_scan_and_reopen(bytes: &[u8], run: Run) -> bool {
+    for policy in POLICIES {
+        let mut wb = open_with(bytes, policy);
+        wb.shared_strings_active().unwrap();
+        wb.styles().unwrap();
+        run(&mut wb).unwrap();
+        scan_equal(&mut wb, "hand-made").unwrap();
+        let out = wb.to_bytes().unwrap();
+        let mut reopened = open_with(&out, policy);
+        writes(&mut wb);
+        writes(&mut reopened);
+        assert!(wb.to_bytes().unwrap() == reopened.to_bytes().unwrap(), "writes after equal a reopen's ({policy:?})");
+    }
+    let mut wb = open_with(bytes, CalcPolicy::KeepStaleCaches);
+    wb.styles().unwrap();
+    run(&mut wb).unwrap();
+    wb.registries.styles.is_some()
+}
+
+/// m1 (PR #554 round 1): the formulas a rename rewrites are text the style scan reads too.
+/// `numFmtId='900'!A1` names the sheet `900`; renaming it to `950` moves the scan's maximum.
+fn rename_900() -> (Vec<u8>, Run) {
+    let s1 = r#"<dimension ref="A1:A1"/><sheetData><row r="1"><c r="A1"><f>numFmtId='900'!A1</f><v>0</v></c></row></sheetData>"#;
+    let s2 = r#"<dimension ref="A1:A1"/><sheetData><row r="1"><c r="A1"><v>1</v></c></row></sheetData>"#;
+    (custom_book(&[("Sheet1", s1.into()), ("900", s2.into())]), |wb| wb.rename_sheet("900", "950").map(drop))
+}
+
+#[test]
+fn a_rewritten_formula_with_a_scan_name_drops_the_style_registry() {
+    let (bytes, run) = rename_900();
+    assert!(!kept_equals_scan_and_reopen(&bytes, run), "the style registry is dropped");
+}
+
+/// Mutant: only the old and new names are checked (the PR's first version). Killed by the case above.
+#[test]
+fn mutant_checking_only_the_names_is_killed() {
+    crate::sheet_ops::STYLE_SCAN_TEXT_IGNORED.with(|c| c.set(true));
+    let r = std::panic::catch_unwind(a_rewritten_formula_with_a_scan_name_drops_the_style_registry);
+    crate::sheet_ops::STYLE_SCAN_TEXT_IGNORED.with(|c| c.set(false));
+    assert!(r.is_err(), "the mutant is seen");
+}
+
+/// m2 (PR #554 round 1): `insert_cols` deletes a `<col>` pushed past XFD with its `style`.
+#[test]
+fn an_insert_that_deletes_a_col_drops_the_style_registry() {
+    let s1 = |cols: &str| format!(r#"<dimension ref="A1:A1"/>{cols}<sheetData><row r="1"><c r="A1"><v>1</v></c></row></sheetData>"#);
+    let past = custom_book(&[("Sheet1", s1(r#"<cols><col min="16384" max="16384" width="9" style="9"/></cols>"#))]);
+    assert!(!kept_equals_scan_and_reopen(&past, |wb| sheet(wb, "Sheet1")?.insert_cols(0, 1).map(drop)), "dropped");
+    // a column that survives the insert keeps the registry
+    let inside = custom_book(&[("Sheet1", s1(r#"<cols><col min="3" max="3" width="9" style="2"/></cols>"#))]);
+    assert!(kept_equals_scan_and_reopen(&inside, |wb| sheet(wb, "Sheet1")?.insert_cols(0, 1).map(drop)), "kept");
+}
+
+/// n2 (PR #554 round 1): `rename_table_column` when the header cell already reads the new name
+/// writes no cell: both registries are kept and equal a scan.
+#[test]
+fn rename_table_column_with_the_header_unchanged_keeps_the_registries() {
+    // the header cell's shared string reads `h9`, the table part still says `h1`
+    let bytes = {
+        use std::io::Read;
+        let mut z = zip::ZipArchive::new(std::io::Cursor::new(keep_base())).unwrap();
+        let mut parts: Vec<(String, String)> = Vec::new();
+        for i in 0..z.len() {
+            let mut f = z.by_index(i).unwrap();
+            let name = f.name().unwrap().into_owned();
+            let mut body = String::new();
+            f.read_to_string(&mut body).unwrap();
+            if name == "xl/sharedStrings.xml" {
+                assert!(body.contains(">h1<"));
+                body = body.replace(">h1<", ">h9<");
+            }
+            parts.push((name, body));
+        }
+        let parts: Vec<(&str, String)> = parts.iter().map(|(n, b)| (n.as_str(), b.clone())).collect();
+        super::fixtures::zip(&parts)
+    };
+    assert!(kept_equals_scan_and_reopen(&bytes, |wb| wb.rename_table_column("Tbl", "h1", "h9").map(drop)), "kept");
+    let mut wb = open_with(&bytes, CalcPolicy::KeepStaleCaches);
+    wb.shared_strings_active().unwrap();
+    wb.rename_table_column("Tbl", "h1", "h9").unwrap();
+    assert!(wb.registries.strings.is_some(), "strings kept");
+}
+
 /// Err => byte-identical, and the registries stay as they were.
 #[test]
 fn refused_structural_calls_change_nothing() {
