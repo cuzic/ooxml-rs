@@ -773,7 +773,9 @@ impl RegistryPlan {
         let norm = normalize_part_name(name);
         let conflict = |other: &str| {
             let o = normalize_part_name(other);
-            o == norm || o.starts_with(&format!("{norm}/")) || norm.starts_with(&format!("{o}/"))
+            o == norm
+                || o.strip_prefix(&norm).is_some_and(|suffix| suffix.starts_with('/'))
+                || norm.strip_prefix(&o).is_some_and(|suffix| suffix.starts_with('/'))
         };
         if let Some(p) = pkg.parts.iter().enumerate().find(|(i, p)| !self.gone.contains(i) && conflict(&p.name)) {
             return Some(format!("part {:?}", p.1.name));
@@ -784,8 +786,31 @@ impl RegistryPlan {
         if pkg.content_types.overrides().iter().any(|(p, _)| same_part_name(p, name) && !self.is_gone(p)) {
             return Some("an Override".into());
         }
-        let rels = self.view_rels(pkg, false, "").unwrap_or_default();
-        rels.iter().filter_map(ViewRel::part).find(|t| same_part_name(t, name)).map(|t| format!("a relationship target {t:?}"))
+        for (pi, part) in pkg.parts.iter().enumerate() {
+            if self.gone.contains(&pi) {
+                continue;
+            }
+            let target = if self.edits.iter().any(|e| e.part == pi) {
+                match rels_kind(&part.name) {
+                    Some(RelsKind::Of(source)) => self.view_rels_of(pkg, pi, &source).unwrap_or_default().iter().filter_map(ViewRel::part).find(|t| same_part_name(t, name)),
+                    _ => None,
+                }
+            } else {
+                pkg.part_name_targets(pi).iter().find(|(_, normalized)| normalized == &norm).map(|(target, _)| target.clone())
+            };
+            if let Some(target) = target {
+                return Some(format!("a relationship target {target:?}"));
+            }
+        }
+        for p in &self.new_parts {
+            if let NewContent::Rels(nodes) = &p.content
+                && let Some(source) = source_of_rels_part(&p.name)
+                && let Some(target) = nodes.iter().filter_map(|n| ViewRel::from_node(&p.name, source.clone(), n).part()).find(|t| same_part_name(t, name))
+            {
+                return Some(format!("a relationship target {target:?}"));
+            }
+        }
+        None
     }
 
     // ------------------------------------------------------------ steps
@@ -892,22 +917,20 @@ impl RegistryPlan {
             return Err(RegistryRefusal::InvalidPartName { reason: "template must contain exactly one {}" });
         };
         let (npre, npost) = (normalize_part_name(pre), normalize_part_name(post));
-        let number = |name: &str| -> Option<u64> {
-            let n = normalize_part_name(name);
-            let mid = n.strip_prefix(&npre)?.strip_suffix(&npost)?;
+        let number = |normalized: &str| -> Option<u64> {
+            let mid = normalized.strip_prefix(&npre)?.strip_suffix(&npost)?;
             (!mid.is_empty() && mid.bytes().all(|b| b.is_ascii_digit())).then(|| mid.parse().ok()).flatten()
         };
-        let targets: Vec<String> = pkg.relationship_targets();
         let max = pkg
             .parts
             .iter()
             .map(|p| p.name.as_str())
             .chain(pkg.content_types.overrides().iter().map(|(p, _)| p.as_str()))
-            .chain(targets.iter().map(String::as_str))
             .chain(self.new_parts.iter().map(|p| p.name.as_str()))
             // (parts removed in this plan are still in `pkg.parts`)
             .chain(pkg.removed_names.iter().map(String::as_str))
-            .filter_map(number)
+            .filter_map(|name| number(&normalize_part_name(name)))
+            .chain((0..pkg.parts.len()).flat_map(|pi| pkg.part_name_targets(pi)).filter_map(|(_, normalized)| number(normalized)))
             .max()
             .unwrap_or(0);
         let mut n = max.checked_add(1).ok_or(RegistryRefusal::Exhausted)?;
@@ -1400,10 +1423,12 @@ impl Package {
             for node in edit.appends {
                 append_root_child(&mut doc, node);
             }
+            part.name_targets.take();
             part.state = PartState::Parsed(doc);
         }
         for s in plan.staged {
             let p = &mut self.parts[s.part];
+            p.name_targets.take();
             p.state = match Arc::unwrap_or_clone(s.content) {
                 PartContent::Bytes(b) => PartState::Replaced(b),
                 PartContent::Xml(d) => {
@@ -1416,6 +1441,10 @@ impl Package {
         gone.sort_unstable();
         for &i in gone.iter().rev() {
             self.parts.remove(i);
+        }
+        if !gone.is_empty() {
+            self.part_indices.clear();
+            self.part_indices.extend(self.parts.iter().enumerate().map(|(i, p)| (p.name.clone(), i)));
         }
         for n in &plan.gone_names {
             self.content_types.remove_override(n);
@@ -1440,7 +1469,8 @@ impl Package {
                     PartState::Parsed(doc)
                 }
             };
-            self.parts.push(Part { name: p.name, index: 0, detached: true, compression: CompressionMethod::Deflated, state });
+            self.part_indices.insert(p.name.clone(), self.parts.len());
+            self.parts.push(Part { name: p.name, index: 0, detached: true, compression: CompressionMethod::Deflated, state, name_targets: Default::default() });
         }
         for (e, t) in plan.defaults {
             self.content_types.push_default(&e, &t);
@@ -1604,11 +1634,25 @@ impl Package {
         RegistryPlan::new(self).name_user(self, name.trim_start_matches('/'))
     }
 
-    /// Every internal relationship target in the package, resolved
-    /// (dangling ones included; fragment-only targets name no part);
-    /// unreadable relationships parts are skipped (names only).
-    fn relationship_targets(&self) -> Vec<String> {
-        RegistryPlan::new(self).view_rels(self, false, "").unwrap_or_default().iter().filter_map(ViewRel::part).collect()
+    /// Original spelling and OPC-normalized name of each internal target.
+    /// Unreadable relationships parts are skipped for name allocation.
+    fn part_name_targets(&self, pi: usize) -> &[(String, String)] {
+        let part = &self.parts[pi];
+        part.name_targets.get_or_init(|| {
+            let Some(RelsKind::Of(source)) = rels_kind(&part.name) else {
+                return Vec::new();
+            };
+            RegistryPlan::new(self)
+                .view_rels_of(self, pi, &source)
+                .unwrap_or_default()
+                .iter()
+                .filter_map(ViewRel::part)
+                .map(|target| {
+                    let normalized = normalize_part_name(&target);
+                    (target, normalized)
+                })
+                .collect()
+        })
     }
 
     /// Every relationship whose internal target is `name`
@@ -1890,10 +1934,6 @@ impl RegistryPlan {
     pub fn stage_part(&mut self, pkg: &Package, name: &str, content: impl Into<PartContent>) -> Result<()> {
         let content = content.into();
         self.step(pkg, name, |plan| {
-            let bytes = match &content {
-                PartContent::Bytes(b) => b.clone(),
-                PartContent::Xml(d) => d.serialize().into_bytes(),
-            };
             let canonical = plan.view_part(pkg, name)?;
             if is_registry_name(&canonical) {
                 return Err(RegistryRefusal::RegistryPart);
@@ -1903,8 +1943,13 @@ impl RegistryPlan {
                 XmlDocument::parse_with(b, &pkg.parse_options).map_err(|e| RegistryRefusal::MalformedXml { reason: e.to_string() })?;
             }
             let rels = rels_part_name(Some(&canonical));
-            for (r, id) in &plan.removed_ids {
-                if same_part_name(r, &rels) && refers_to_rel_id(&bytes, id, xml).unwrap_or(true) {
+            let serialized = std::cell::OnceCell::new();
+            for (_, id) in plan.removed_ids.iter().filter(|(r, _)| same_part_name(r, &rels)) {
+                let bytes = match &content {
+                    PartContent::Bytes(b) => b,
+                    PartContent::Xml(d) => serialized.get_or_init(|| d.serialize().into_bytes()),
+                };
+                if refers_to_rel_id(bytes, id, xml).unwrap_or(true) {
                     return Err(RegistryRefusal::ConflictsWithPlan);
                 }
             }

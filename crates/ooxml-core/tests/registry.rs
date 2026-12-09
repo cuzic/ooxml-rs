@@ -150,6 +150,7 @@ fn add_part_registers_override_or_uses_default() {
     assert_eq!(name, "xl/worksheets/sheet2.xml");
     // an XML part whose type the `xml` Default does not give: Override
     assert_eq!(pkg.content_type(&name), Some(WS_CT));
+    assert_eq!(pkg.read_part(&name).unwrap(), SHEET_XML);
     // a part whose type a Default gives exactly: no Override
     pkg.add_part(PartNameRequest::Exact("customXml/item9.xml".into()), "application/xml", b"<a/>".as_slice()).unwrap();
     let out = pkg.to_bytes().unwrap();
@@ -289,6 +290,35 @@ fn numbered_names_take_max_plus_one() {
     assert!(pkg.part_name_in_use("xl/worksheets/sheet7.xml").is_some());
     assert!(pkg.part_name_in_use("XL/worksheets/SHEET9.xml").is_some());
     assert!(pkg.part_name_in_use("xl/worksheets/sheet8.xml").is_none());
+}
+
+#[test]
+fn numbered_names_observe_retargeted_relationships() {
+    let rels = WB_RELS.replace("worksheets/sheet3.xml", "worksheets/SHEET9.xml");
+    let mut pkg = Package::from_bytes(build(&[
+        ("[Content_Types].xml", CT_BASE),
+        ("_rels/.rels", ROOT_RELS),
+        ("xl/workbook.xml", WORKBOOK),
+        ("xl/_rels/workbook.xml.rels", &rels),
+        ("xl/worksheets/sheet1.xml", SHEET3),
+    ]))
+    .unwrap();
+    let request = || PartNameRequest::Numbered("xl/worksheets/sheet{}.xml".into());
+    assert_eq!(pkg.free_part_name(request()).unwrap(), "xl/worksheets/sheet10.xml");
+
+    // A pending retarget frees the old target for exact allocation, while
+    // numbered allocation still reserves the package's original targets.
+    let mut plan = RegistryPlan::new(&pkg);
+    plan.set_relationship_target(&pkg, Some("xl/workbook.xml"), "rId3", "worksheets/sheet1.xml")
+        .unwrap();
+    let mut exact = plan.clone();
+    exact.add_part(&pkg, PartNameRequest::Exact("xl/worksheets/sheet9.xml".into()), WS_CT, SHEET_XML.to_vec())
+        .unwrap();
+    assert_eq!(exact.add_part(&pkg, request(), WS_CT, SHEET_XML.to_vec()).unwrap(), "xl/worksheets/sheet10.xml");
+
+    pkg.apply(plan).unwrap();
+    assert!(pkg.part_name_in_use("xl/worksheets/sheet9.xml").is_none());
+    assert_eq!(pkg.free_part_name(request()).unwrap(), "xl/worksheets/sheet4.xml");
 }
 
 #[test]
@@ -490,6 +520,10 @@ fn remove_closed_set_with_own_relationships() {
     assert_eq!(removed.kept_targets, [("xl/drawings/drawing1.xml".to_owned(), "xl/media/image1.png".to_owned(), REL_IMAGE.to_owned())]);
     // relationships parts that were only scanned stay Raw (no parse leaks into the output state)
     assert_eq!(pkg.state("_rels/.rels"), Some(PartStateKind::Raw));
+    assert!(!pkg.contains("xl/worksheets/sheet3.xml"));
+    assert_eq!(pkg.content_type("xl/worksheets/sheet3.xml"), Some("application/xml"));
+    assert_eq!(pkg.content_type("xl/media/image1.png"), Some("image/png"));
+    assert_eq!(pkg.read_part("xl/media/image1.png").unwrap(), "\u{89}PNG".as_bytes());
     // the image is an orphan now; remove it too
     assert!(pkg.incoming_relationships("xl/media/image1.png").unwrap().is_empty());
     pkg.remove_parts(&["xl/media/image1.png"], &[]).unwrap();
