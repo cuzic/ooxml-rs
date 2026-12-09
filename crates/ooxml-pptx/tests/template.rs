@@ -767,3 +767,342 @@ fn fields_and_item_properties_follow_first_tag_occurrence() {
         "zulu:Text,beta:Text,items:ObjectList{zeta:Text,aardvark:Text},alpha:Text,alpha_notes:Text"
     );
 }
+
+mod data_validation {
+    use super::*;
+    use ooxml_pptx::template::{Data, DataError, DataErrorCode as Code, SlideData, Value};
+
+    fn slide(layout: &str, values: Vec<(String, Value)>) -> SlideData {
+        SlideData {
+            layout: layout.into(),
+            values,
+        }
+    }
+
+    fn text(key: &str, value: &str) -> (String, Value) {
+        (key.into(), Value::Text(value.into()))
+    }
+
+    fn codes(errors: &[DataError]) -> Vec<(&str, Code)> {
+        errors.iter().map(|e| (e.path.as_str(), e.code)).collect()
+    }
+
+    fn points() -> Template {
+        analyze(with_notes(
+            &[
+                "{{title}}",
+                "{{#vip}}VIP{{/vip}}",
+                "{{#points}}\n{{head}}\n{{#details}}{{.}}{{/details}}\n{{/points}}",
+            ],
+            "layout: points\ndescription: <layout description>\ntitle: <field description>",
+        ))
+    }
+
+    #[test]
+    fn validates_every_path_including_nested_duplicates() {
+        let t = points();
+        assert!(t.problems().is_empty(), "{:?}", t.problems());
+        let valid = || {
+            slide(
+                "points",
+                vec![
+                    text("title", "Agenda"),
+                    ("vip".into(), Value::Bool(false)),
+                    (
+                        "points".into(),
+                        Value::List(vec![Value::Object(vec![
+                            text("head", ""),
+                            ("details".into(), Value::List(vec![])),
+                        ])]),
+                    ),
+                ],
+            )
+        };
+        assert!(
+            t.validate(&Data {
+                slides: vec![valid()]
+            })
+            .is_empty()
+        );
+
+        let bad = slide(
+            "points",
+            vec![
+                text("title", "bad\u{B}"),
+                text("title", "also bad\u{FFFE}"),
+                text("a~/b", "extra"),
+                (
+                    "points".into(),
+                    Value::List(vec![
+                        Value::Bool(true),
+                        Value::Object(vec![
+                            ("head".into(), Value::Bool(false)),
+                            text("head", "Duplicate"),
+                            (
+                                "details".into(),
+                                Value::List(vec![Value::Text(String::new())]),
+                            ),
+                        ]),
+                    ]),
+                ),
+            ],
+        );
+        let errors = t.validate(&Data {
+            slides: vec![valid(), slide("Points", vec![]), valid(), bad],
+        });
+        assert_eq!(
+            codes(&errors),
+            [
+                ("/slides/1/layout", Code::UnknownLayout),
+                ("/slides/3/title", Code::DuplicateKey),
+                ("/slides/3/points/1/head", Code::DuplicateKey),
+                ("/slides/3/vip", Code::MissingKey),
+                ("/slides/3/title", Code::InvalidChar),
+                ("/slides/3/title", Code::InvalidChar),
+                ("/slides/3/a~0~1b", Code::UnknownKey),
+                ("/slides/3/points/0", Code::WrongType),
+                ("/slides/3/points/1/head", Code::WrongType),
+                ("/slides/3/points/1/details/0", Code::EmptyListItem),
+            ]
+        );
+        assert_eq!(
+            codes(&t.validate(&Data { slides: vec![] })),
+            [("/slides", Code::NoSlides)]
+        );
+    }
+
+    #[test]
+    fn single_line_checks_all_line_endings() {
+        let mut p = pkg(deck(&[&["{{link}} trailing\n{{plain}}"]]));
+        patch(
+            &mut p,
+            SLIDE,
+            "<a:t>{{link}}",
+            "<a:rPr><a:hlinkClick action=\"ppaction://hlinkshowjump?jump=endshow\"/></a:rPr><a:t>{{link}}",
+        );
+        let t = analyze_pkg(&p);
+        for value in ["a\nb", "a\r\nb", "a\rb"] {
+            let data = Data {
+                slides: vec![slide(
+                    "slide1",
+                    vec![text("link", value), text("plain", value)],
+                )],
+            };
+            assert_eq!(
+                codes(&t.validate(&data)),
+                [("/slides/0/link", Code::LineBreakInSingleLine)],
+            );
+        }
+        #[cfg(feature = "json")]
+        {
+            let schema: serde_json::Value = serde_json::from_str(&t.json_schema()).unwrap();
+            let fields = &schema["properties"]["slides"]["items"]["anyOf"][0]["properties"];
+            assert_eq!(fields["link"]["description"], "Use a single line.");
+            assert!(fields["plain"].get("description").is_none());
+        }
+    }
+
+    #[test]
+    fn zero_slides_is_a_template_problem() {
+        let template = analyze(deck(&[]));
+        assert!(template.layouts().is_empty());
+        let [problem] = template.problems() else {
+            panic!("{:?}", template.problems())
+        };
+        assert_eq!(
+            (problem.code, problem.severity, problem.slide),
+            (ProblemCode::NoLayouts, Severity::Error, 0)
+        );
+        assert_eq!(
+            codes(&template.validate(&Data { slides: vec![] })),
+            [("", Code::TemplateProblem), ("/slides", Code::NoSlides),]
+        );
+        #[cfg(feature = "json")]
+        {
+            let schema: serde_json::Value = serde_json::from_str(&template.json_schema()).unwrap();
+            assert_eq!(
+                schema["properties"]["slides"],
+                serde_json::json!({
+                    "type": "array",
+                    "description": "The template has no layouts; no data is valid.",
+                })
+            );
+            let rebuilt = Template::from_info_json(&template.info_json()).unwrap();
+            assert_eq!(
+                rebuilt.validate(&Data { slides: vec![] }),
+                template.validate(&Data { slides: vec![] })
+            );
+        }
+    }
+
+    #[cfg(feature = "json")]
+    mod json_api {
+        use super::*;
+        use serde_json::{Value as Json, json};
+
+        #[test]
+        fn parses_objects_in_input_order() {
+            let t = analyze(deck(&[&["{{見出し}}\n{{補足}}"]]));
+            let data = Data::from_json(
+                r#"{"slides":[{"layout":"slide1","補足":"notes","見出し":"title"}]}"#,
+            )
+            .unwrap();
+            assert_eq!(
+                data.slides[0].values,
+                [text("補足", "notes"), text("見出し", "title")]
+            );
+            assert!(t.validate(&data).is_empty());
+            let schema: Json = serde_json::from_str(&t.json_schema()).unwrap();
+            let layout = &schema["properties"]["slides"]["items"]["anyOf"][0];
+            assert_eq!(layout["required"], json!(["layout", "見出し", "補足"]));
+            assert_eq!(
+                layout["properties"]
+                    .as_object()
+                    .unwrap()
+                    .keys()
+                    .map(String::as_str)
+                    .collect::<Vec<_>>(),
+                ["layout", "見出し", "補足"],
+            );
+            check_keywords(&schema);
+        }
+
+        #[test]
+        fn parses_all_json_errors_with_pointers() {
+            assert_eq!(
+                codes(&Data::from_json("{").unwrap_err()),
+                [("", Code::InvalidJson)]
+            );
+            assert_eq!(
+                codes(&Data::from_json("{}").unwrap_err()),
+                [("/slides", Code::MissingKey)]
+            );
+            let errors = Data::from_json(
+                r#"{
+                "slides": [
+                    {"layout":"points","layout":"points","title":1,"title":null,
+                     "points":[{"~/":true,"~\u002f":false}]},
+                    {"title":0},
+                    false,
+                    {"layout":null}
+                ],
+                "extra":{}
+            }"#,
+            )
+            .unwrap_err();
+            assert_eq!(
+                codes(&errors),
+                [
+                    ("/slides/0/layout", Code::DuplicateKey),
+                    ("/slides/0/title", Code::DuplicateKey),
+                    ("/slides/0/points/0/~0~1", Code::DuplicateKey),
+                    ("/slides/0/title", Code::WrongType),
+                    ("/slides/0/title", Code::WrongType),
+                    ("/slides/1/title", Code::WrongType),
+                    ("/slides/1/layout", Code::MissingKey),
+                    ("/slides/2", Code::WrongType),
+                    ("/slides/3/layout", Code::WrongType),
+                    ("/extra", Code::UnknownKey),
+                ]
+            );
+        }
+
+        fn check_keywords(schema: &Json) {
+            for (key, value) in schema.as_object().unwrap() {
+                match key.as_str() {
+                    "type" | "required" | "enum" | "description" => {}
+                    "additionalProperties" => assert_eq!(*value, json!(false)),
+                    "properties" => {
+                        for value in value.as_object().unwrap().values() {
+                            check_keywords(value);
+                        }
+                    }
+                    "items" => check_keywords(value),
+                    "anyOf" => {
+                        for value in value.as_array().unwrap() {
+                            check_keywords(value);
+                        }
+                    }
+                    _ => panic!("Unexpected keyword {key}"),
+                }
+            }
+        }
+
+        #[test]
+        fn schema_matches_adr_and_info_roundtrips() {
+            let t = points();
+            let schema: Json = serde_json::from_str(&t.json_schema()).unwrap();
+            check_keywords(&schema);
+            let expected: Json = serde_json::from_str(r#"{
+              "type": "object", "required": ["slides"], "additionalProperties": false,
+              "properties": { "slides": { "type": "array", "items": { "anyOf": [
+                { "type": "object", "description": "<layout description>",
+                  "required": ["layout", "title", "vip", "points"], "additionalProperties": false,
+                  "properties": {
+                    "layout": { "type": "string", "enum": ["points"] },
+                    "title": { "type": "string", "description": "<field description>" },
+                    "vip": { "type": "boolean" },
+                    "points": { "type": "array", "items": {
+                      "type": "object", "required": ["head", "details"], "additionalProperties": false,
+                      "properties": {
+                        "head": { "type": "string" },
+                        "details": { "type": "array", "items": { "type": "string", "description": "non-empty" } }
+                      } } }
+                  } }
+              ] } } }
+            }"#).unwrap();
+            assert_eq!(schema, expected);
+
+            let info = t.info_json();
+            let json: Json = serde_json::from_str(&info).unwrap();
+            assert_eq!(json["schema"], expected);
+            assert_eq!(
+                json["layouts"][0]["fields"],
+                json!([
+                    {"name":"title","type":"text","description":"<field description>","singleLine":false},
+                    {"name":"vip","type":"bool","singleLine":false},
+                    {"name":"points","type":"objectList","singleLine":false,"properties":[
+                        {"name":"head","type":"text","singleLine":false},
+                        {"name":"details","type":"textList","singleLine":false}
+                    ]}
+                ])
+            );
+            assert_eq!(json["layouts"][0]["slideLayout"]["type"], "blank");
+            assert_eq!(json["problems"], json!([]));
+            let rebuilt = Template::from_info_json(&info).unwrap();
+            assert_eq!(rebuilt.info_json(), info);
+            for (source, valid) in [
+                (
+                    r#"{"slides":[{"layout":"points","title":"Agenda","vip":true,"points":[{"head":"A","details":["B"]}]}]}"#,
+                    true,
+                ),
+                (
+                    r#"{"slides":[{"layout":"points","title":"Agenda","vip":"yes","points":[{"details":[""]}]}]}"#,
+                    false,
+                ),
+            ] {
+                let data = Data::from_json(source).unwrap();
+                let expected = t.validate(&data);
+                assert_eq!(expected.is_empty(), valid);
+                assert_eq!(rebuilt.validate(&data), expected);
+            }
+            assert!(Template::from_info_json("{}").is_err());
+        }
+
+        #[test]
+        fn info_preserves_problem_locations_and_severity() {
+            let t = analyze(with_notes(&["{{broken", "{{title}}"], "title(bool):"));
+            let info = t.info_json();
+            let json: Json = serde_json::from_str(&info).unwrap();
+            let problems = json["problems"].as_array().unwrap();
+            assert!(
+                problems.iter().any(|p| p["severity"] == "error"
+                    && p["shape"].is_u64()
+                    && p["paragraph"] == 0)
+            );
+            assert!(problems.iter().any(|p| p["severity"] == "warning"));
+            let rebuilt = Template::from_info_json(&info).unwrap();
+            assert_eq!(rebuilt.problems(), t.problems());
+        }
+    }
+}

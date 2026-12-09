@@ -646,11 +646,24 @@ After T4 merges, the JS API summary goes to the artifact session (cuzic-29). T2 
   gives `a` an `ObjectList` with `x: Text` and `b: Bool` in either occurrence
   order.
 
-- **T2b pending (issue #553).** A presentation created with `Presentation::new`
-  can have zero slides and therefore no template layouts. The §6 schema
-  shape would have an empty `anyOf` in this case. JSON Schema 2020-12 requires
-  a nonempty `anyOf`. The zero-layout case needs a decision before the
-  schema and `TemplateInfo` contract can be finalized.
+- **T2b implemented in #564.** The `template` module adds `Data`, `SlideData`,
+  `Value`, `DataError`, `DataErrorCode`, and `Template::validate`. With feature
+  `json`, it adds `Data::from_json`, `Template::json_schema`, `Template::info_json`,
+  and `Template::from_info_json`.
+  - `info_json` has `layouts`, `problems`, and `schema` (the §6 schema).
+  - Each layout has `name`, optional `description` and `slideLayout { name, type }`,
+    and `fields`. Each field has `name`, `type` (`text`, `bool`, `textList`,
+    or `objectList`), optional `description`, `singleLine`, and `properties`
+    for object-list items. Fields and properties retain first occurrence order.
+  - Each problem has `severity` (`error` or `warning`), `slide`, optional
+    `shape` and `paragraph`, `code`, and `message`. The wire format omits
+    occurrence locations and the input fingerprint. Reconstructed templates
+    support validation and carry no render fingerprint.
+  - A zero-slide deck reports `NoLayouts` as an analysis error at slide 0.
+    Its schema describes the `slides` array without `items`, since `anyOf`
+    requires at least one alternative. Validation always reports `TemplateProblem`.
+  - A repeated key reports `DuplicateKey` at its JSON Pointer for each repeat,
+    in Rust data and JSON alike, to prevent silently choosing a value.
 
 ## PowerPoint check
 
