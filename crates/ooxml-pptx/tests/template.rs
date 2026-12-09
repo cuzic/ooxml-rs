@@ -1,3 +1,6 @@
+#[path = "template/manual_case.rs"]
+mod manual_case;
+
 use ooxml_core::{Package, PartNameRequest, QName, RegistryPlan, Target};
 use ooxml_pptx::Error;
 use ooxml_pptx::template::{Data, SlideData, Value};
@@ -1722,4 +1725,110 @@ fn render_empty_inline_section_keeps_its_containing_link_in_one_run() {
             .local(),
         "hlinkClick"
     );
+}
+
+#[test]
+fn powerpoint_probe_renders_proofing_split_tags() {
+    let bytes = manual_case::PROBE;
+    let mut input = Presentation::from_bytes(bytes.to_vec()).unwrap();
+    let slide = input.slide(1).unwrap();
+    let shapes = slide.shapes();
+    let proofing = |paragraph: ooxml_pptx::ParagraphRef<'_>| {
+        paragraph
+            .runs()
+            .iter()
+            .map(|run| {
+                let props = run.raw().elements().next().unwrap();
+                let attr = |name| props.attr(QName::new("", name)).map(str::to_owned);
+                (
+                    run.text().into_owned(),
+                    attr("lang"),
+                    attr("altLang"),
+                    attr("dirty"),
+                )
+            })
+            .collect::<Vec<_>>()
+    };
+    let expected = |text: &str, lang: &str, alt: Option<&str>, dirty: Option<&str>| {
+        (
+            text.into(),
+            Some(lang.into()),
+            alt.map(str::to_owned),
+            dirty.map(str::to_owned),
+        )
+    };
+    assert_eq!(
+        proofing(shapes[0].text_body().unwrap().paragraphs()[0]),
+        [
+            expected("提案：", "ja-JP", Some("en-US"), None),
+            expected("{{", "en-US", Some("ja-JP"), None),
+            expected("タイトル", "ja-JP", Some("en-US"), None),
+            expected("}}", "en-US", Some("ja-JP"), None),
+        ]
+    );
+    assert_eq!(
+        proofing(shapes[1].text_body().unwrap().paragraphs()[0]),
+        [
+            expected("{{#", "en-US", None, None),
+            expected("bull", "en-US", Some("ja-JP"), None),
+            expected("ets", "en-US", None, None),
+            expected("}}", "en-US", None, Some("0")),
+        ]
+    );
+
+    let template = Template::analyze(bytes).unwrap();
+    assert!(template.problems().is_empty(), "{:?}", template.problems());
+    let layouts = template.layouts();
+    assert_eq!(layouts.len(), 2);
+    assert_eq!(layouts[0].name, "cover");
+    assert_eq!(layouts[1].name, "points");
+    assert_eq!(schema(&layouts[1].fields), "タイトル:Text,bullets:TextList");
+    assert_eq!(
+        layouts[1].fields[0].description.as_deref(),
+        Some("20字以内の見出し")
+    );
+
+    let data = Data {
+        slides: vec![
+            slide_data(
+                "cover",
+                &[("title", text("計画")), ("subtitle", text("2026"))],
+            ),
+            slide_data(
+                "points",
+                &[
+                    ("タイトル", text("次の一手")),
+                    ("bullets", Value::List(vec![text("調査"), text("検証")])),
+                ],
+            ),
+        ],
+    };
+    let mut filled = Presentation::from_bytes(template.render(bytes, &data).unwrap()).unwrap();
+    assert_eq!(filled.slide_count(), 2);
+    let cover = filled.slide(0).unwrap().shapes();
+    assert_eq!(cover[0].text_body().unwrap().text(), "計画");
+    assert_eq!(cover[1].text_body().unwrap().text(), "2026");
+    let points = filled.slide(1).unwrap().shapes();
+    let title = points[0].text_body().unwrap();
+    assert_eq!(title.text(), "提案：次の一手");
+    assert_eq!(
+        proofing(title.paragraphs()[0]),
+        [
+            expected("提案：", "ja-JP", Some("en-US"), None),
+            expected("次の一手", "en-US", Some("ja-JP"), None),
+        ]
+    );
+    assert_eq!(
+        points[1].text_body().unwrap().text(),
+        "調査\n検証\n固定の行"
+    );
+    for index in 0..2 {
+        let notes = filled.notes(index).unwrap().unwrap();
+        assert!(notes.text().is_empty());
+        assert!(notes.shapes().iter().filter_map(|shape| shape.text_body()).any(|body| {
+            body.paragraphs().iter().flat_map(|paragraph| paragraph.items()).any(|item| {
+                matches!(item, ooxml_pptx::TextItem::Field(field) if field.field_type() == Some("slidenum"))
+            })
+        }));
+    }
 }
