@@ -196,9 +196,11 @@ pub(crate) struct Pair {
     /// The structural ops both sides accepted, each with the number of
     /// `applied` ops before it (the Journal's log order).
     pub(crate) struct_log: Vec<(usize, StructOp)>,
-    /// The Base ids of the sheets `struct_log` touched, recorded when each op was
-    /// accepted: `StructOp::sheet` is a position at that time, and an earlier
-    /// delete, move or add shifts positions (PR #513 round 2 m1).
+    /// The sheets `struct_log` touched, recorded when each op was accepted, as
+    /// `Model::sheet_id` maps the position the op named: the Base's id only while the
+    /// book's order differs from the Base's by `move_sheet`s (PR #513 round 2 m1). The
+    /// model does not follow a delete or a mid-book add, so after one the value is the
+    /// position (PR #556 round 1 m1); the reader (`p_dimension`) uses the same map.
     pub(crate) struct_sheet_ids: BTreeSet<usize>,
     /// Indices into `applied` of the sheet ops the sequential side accepted.
     pub(crate) sheet_accepted: BTreeSet<usize>,
