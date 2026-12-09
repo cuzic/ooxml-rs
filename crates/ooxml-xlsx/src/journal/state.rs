@@ -1023,6 +1023,62 @@ mod tests {
         assert!(differing > 0);
     }
 
+    /// Review round 8 (m1): a Rebase save that renumbers styles at equal counts
+    /// changes neither the registry revision nor the growth mark, so only the
+    /// reset at the end of `save()` keeps R3's cached comparison from going
+    /// stale. The output of the second session must equal a reopened Journal's.
+    #[test]
+    fn save_exit_reset_keeps_r3_style_comparison_fresh_after_same_count_renumbering() {
+        use crate::journal::op::{Api, CellCall};
+        use crate::journal::tests::c1;
+        use std::io::Read;
+        use crate::journal::tests::fixtures::package;
+        use crate::journal::{Journal, SavePolicy};
+
+        // Two fonts that equal the canonical form of `Font { name, .. }` as
+        // trees but differ from it as bytes (the whitespace), so the registry
+        // appends fresh fonts for the writes below and R4 renumbers them.
+        let spaced = |name: &str| format!(
+            r#"<font> <sz val="11"/><color theme="1"/><name val="{name}"/><family val="2"/><scheme val="minor"/> </font>"#
+        );
+        let calibri = r#"<font><sz val="11"/><color theme="1"/><name val="Calibri"/><family val="2"/><scheme val="minor"/></font>"#;
+        let styles = format!(
+            r#"<fonts count="3">{calibri}{}{}</fonts><fills count="2"><fill><patternFill patternType="none"/></fill><fill><patternFill patternType="gray125"/></fill></fills><borders count="1"><border><left/><right/><top/><bottom/><diagonal/></border></borders><cellStyleXfs count="1"><xf numFmtId="0" fontId="0" fillId="0" borderId="0"/></cellStyleXfs><cellXfs count="3"><xf numFmtId="0" fontId="0" fillId="0" borderId="0" xfId="0"/><xf numFmtId="0" fontId="1" fillId="0" borderId="0" xfId="0" applyFont="1"/><xf numFmtId="0" fontId="2" fillId="0" borderId="0" xfId="0" applyFont="1"/></cellXfs><cellStyles count="1"><cellStyle name="Normal" xfId="0" builtinId="0"/></cellStyles><dxfs count="0"/>"#,
+            spaced("Probe"), spaced("Other"),
+        );
+        let sheet = r#"<sheetData><row r="1"><c r="A1" s="2"><v>1</v></c><c r="B1"><f>CELL("color",E1)</f><v>0</v></c><c r="D1" s="1"><v>4</v></c><c r="E1" s="1"><v>5</v></c></row></sheetData>"#;
+        let fixture = package(&[("Sheet1", sheet.into())], &[], None, &styles);
+        let font = |name: &str| crate::Font { name: name.into(), ..crate::Font::default() };
+
+        let mut warm = Journal::open(fixture).unwrap();
+        warm.set_save_policy(SavePolicy::Rebase);
+        warm.append(Api::Native, c1("D1", CellCall::Font(font("Probe")))).unwrap();
+        warm.append(Api::Native, c1("A1", CellCall::Font(font("Other")))).unwrap();
+        let first = warm.save().unwrap();
+        let revision = warm.shadow().style_registry_revision;
+
+        // Reopening the first output gives the cold answer for the same edit.
+        let mut cold = Journal::open(first).unwrap();
+        cold.set_save_policy(SavePolicy::Rebase);
+        let edit = c1("E1", CellCall::StyleIndex(3));
+        warm.append(Api::Native, edit.clone()).unwrap();
+        cold.append(Api::Native, edit).unwrap();
+        assert_eq!(warm.shadow().style_registry_revision, revision, "no rebuild between the sessions");
+        let warm_out = warm.save().unwrap();
+        let cold_out = cold.save().unwrap();
+
+        let text = |name: &str| {
+            let mut z = zip::ZipArchive::new(std::io::Cursor::new(&warm_out)).unwrap();
+            let mut body = String::new();
+            z.by_name(name).unwrap().read_to_string(&mut body).unwrap();
+            body
+        };
+        let sheet = text("xl/worksheets/sheet1.xml");
+        assert!(!sheet.contains(r#"<c r="B1"><f>CELL("color",E1)</f><v>"#), "B1 cache dropped: {sheet}");
+        assert!(text("xl/workbook.xml").contains("fullCalcOnLoad"), "the flag");
+        assert_eq!(warm_out, cold_out);
+    }
+
     #[test]
     fn style_comparison_reset_covers_same_count_r4_remap() {
         use crate::journal::Journal;
