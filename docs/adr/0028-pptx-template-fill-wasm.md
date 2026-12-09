@@ -603,7 +603,7 @@ After T4 merges, the JS API summary goes to the artifact session (cuzic-29). T2 
   `slides` in chunks and concatenate them before `renderPptx`, which needs nothing from this
   library.
 
-- **T1 (Issue #547).** `TextBodyMut::duplicate_paragraph` copies a paragraph subtree at a
+- **T1 implemented in #557.** `TextBodyMut::duplicate_paragraph` copies a paragraph subtree at a
   paragraph position. `TextBodyMut::check_duplicate_paragraph` checks the source and
   body without inserting. Both reuse `FieldInParagraph` for a field, use ADR-0005 copy
   refusals (including `FormatNotCopyable("a:p")` for Markup Compatibility), and retain
