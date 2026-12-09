@@ -1897,7 +1897,7 @@ fn a_refused_chart_sheet_leaves_the_bytes_unchanged() {
 
 // ---- M1: a strip of `t="s"` caches under the default policy ----
 
-/// Three sheets; `B1` of Sheet1 and Sheet2 are 3D-reference formulas whose cached
+/// Three sheets; `A2` of Sheet1 and Sheet2 are 3D-reference formulas whose cached
 /// value is a shared string (`t="s"`), `A1` of Sheet1 is that string.
 fn strip_base() -> Vec<u8> {
     let mut wb = crate::Workbook::new().unwrap();

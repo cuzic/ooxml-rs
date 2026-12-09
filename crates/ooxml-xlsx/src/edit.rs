@@ -66,7 +66,7 @@ pub(crate) enum CellOp {
 
 /// Phase2 parts of an edit (ADR-0006): a shared-string plan made by the
 /// caller and a style request.
-#[derive(Debug, Default)]
+#[derive(Clone, Debug, Default)]
 pub(crate) struct Extra {
     pub(crate) string: Option<StringPlan>,
     pub(crate) style: Option<StyleRequest>,
