@@ -669,6 +669,13 @@ After T4 merges, the JS API summary goes to the artifact session (cuzic-29). T2 
     This also rejects reconstruction of an analyzed deck with duplicate layout names.
   - If `Data::from_json` reports shape errors, layout-aware validation waits for a successful parse.
 
+- **T3 implemented in #566.** `Template::render` validates data before opening
+  a private copy of the original PPTX. It reports `InvalidData(Vec<DataError>)`
+  for validation errors and `TemplateMismatch` for a missing or different
+  analysis fingerprint. The §6 step 2 edit set also includes `viewProps.xml`
+  and its relationships part only when there is an outline reference to a
+  template slide, following `delete_slide` (ADR-0012 §4.2).
+
 ## PowerPoint check
 
 Not run when the ADR was accepted: the Windows VM's shared session-1 lock was held by other work.

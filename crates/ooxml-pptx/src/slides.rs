@@ -387,16 +387,41 @@ impl crate::Presentation {
         Ok(doc)
     }
 
-    /// `app.xml` with the counts adjusted, if present, readable and
-    /// changed (ADR-0012 §7; otherwise untouched, not a refusal).
-    fn app_with(&self, counts: Counts) -> Result<Option<(String, XmlDocument)>> {
-        let Some(app) = self
-            .pkg
+    fn extended_properties_part(&self) -> Option<String> {
+        self.pkg
             .package_relationships()
             .by_type(REL_EXTENDED_PROPERTIES)
             .filter_map(|r| self.pkg.package_relationships().resolve(r))
             .find(|p| self.pkg.contains(p))
-        else {
+    }
+
+    // Every output slide is visible after template rendering.
+    pub(crate) fn clear_hidden_slide_count(&mut self) -> Result<()> {
+        let Some(app) = self.extended_properties_part() else {
+            return Ok(());
+        };
+        let Ok(mut doc) = self.parse_part(&app) else {
+            return Ok(());
+        };
+        let Ok(mut root) = doc.lens_mut::<pml::Properties>() else {
+            return Ok(());
+        };
+        let Some(mut hidden) = root.child_mut::<pml::HiddenSlides>() else {
+            return Ok(());
+        };
+        if hidden.node().text().trim() != "0" {
+            hidden.set_text("0")?;
+            let mut plan = RegistryPlan::new(&self.pkg);
+            plan.stage_part(&self.pkg, &app, doc)?;
+            self.pkg.apply(plan)?;
+        }
+        Ok(())
+    }
+
+    /// `app.xml` with the counts adjusted, if present, readable and
+    /// changed (ADR-0012 §7; otherwise untouched, not a refusal).
+    fn app_with(&self, counts: Counts) -> Result<Option<(String, XmlDocument)>> {
+        let Some(app) = self.extended_properties_part() else {
             return Ok(None);
         };
         let Ok(mut doc) = self.parse_part(&app) else {

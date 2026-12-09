@@ -766,8 +766,8 @@ impl ShapeMut<'_> {
 /// A text body opened for editing (`p:txBody` or a cell's `a:txBody`).
 #[derive(Debug)]
 pub struct TextBodyMut<'a> {
-    doc: EditPart<'a>,
-    path: Vec<usize>,
+    pub(crate) doc: EditPart<'a>,
+    pub(crate) path: Vec<usize>,
     guard: Guard,
 }
 
@@ -827,7 +827,7 @@ impl TextBodyMut<'_> {
         self.node().elements().filter(|c| c.is(Paragraph::QNAME)).count()
     }
 
-    fn para_child(&self, index: usize) -> Result<usize> {
+    pub(crate) fn para_child(&self, index: usize) -> Result<usize> {
         self.node()
             .indexed_elements()
             .filter(|(_, c)| c.is(Paragraph::QNAME))
