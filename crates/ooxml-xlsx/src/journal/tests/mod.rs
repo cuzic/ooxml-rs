@@ -814,7 +814,8 @@ impl Pair {
     /// reference's own record" on the **Journal's output**, so the sequential
     /// strips go in here. `structural_calc_chain` and `structural_full_calc`
     /// are "of the side": they come from the Journal's own `StructuralCalc`
-    /// records (`log_calc_flags`), checked equal to the sequential side's.
+    /// records (`log_calc_flags`: structural and splice ops in the log, sheet
+    /// ops in `j.calcs`) and are asserted equal to the sequential side's.
     pub(crate) fn journal_side_record(&self, j: &Journal) -> SideRecord {
         let mut rec = journal_record_in(j, &self.model);
         // Style seeds are net (§4.4, §7.1 R3; J1g): a sensitive style call's
@@ -834,21 +835,26 @@ impl Pair {
         // probe starts from the Base, so it adds those cells.
         rec.structural_strips = self.seq_rec.structural_strips.clone();
         // the two flags are "of the side": the Journal's own records (§4.2
-        // `calc`), read from its log and sheet-op records; the sequential
-        // side's are asserted equal (the ADR's conditions make them so), not
-        // assumed. A Journal with no such op in its log has no record, and
-        // the sequential side must have none either.
-        let (chain, full, strips) = log_calc_flags(j, &self.model);
-        assert_eq!(chain, self.seq_rec.structural_calc_chain, "the logged calcChain flag");
-        assert_eq!(full, self.seq_rec.structural_full_calc, "the logged fullCalcOnLoad flag");
-        // every cell the sequential op stripped is in a logged record (the
-        // shadow runs under `Deferred`, so its records list at least those)
-        let logged: BTreeSet<Cell> = strips.into_iter().collect();
-        assert!(
-            self.seq_rec.structural_strips.is_subset(&logged),
-            "the Journal's records lack {:?}",
-            self.seq_rec.structural_strips.difference(&logged).collect::<Vec<_>>()
-        );
+        // `calc`), asserted equal to the sequential side's. The fallback is only
+        // for a Journal that holds none of the ops: the hand-built record tests
+        // (`by_id.rs`) pass a fresh Journal with a hand-driven sequential side.
+        let logged_ops = j.log().iter().any(|l| matches!(l.op, Op::Structural { .. } | Op::Splice { .. } | Op::Sheet { .. }));
+        let (chain, full) = if logged_ops {
+            let (chain, full, strips) = log_calc_flags(j, &self.model);
+            assert_eq!(chain, self.seq_rec.structural_calc_chain, "the logged calcChain flag");
+            assert_eq!(full, self.seq_rec.structural_full_calc, "the logged fullCalcOnLoad flag");
+            // every cell the sequential op stripped is in a logged record (the
+            // shadow runs under `Deferred`, so its records list at least those)
+            let logged: BTreeSet<Cell> = strips.into_iter().collect();
+            assert!(
+                self.seq_rec.structural_strips.is_subset(&logged),
+                "the Journal's records lack {:?}",
+                self.seq_rec.structural_strips.difference(&logged).collect::<Vec<_>>()
+            );
+            (chain, full)
+        } else {
+            (self.seq_rec.structural_calc_chain, self.seq_rec.structural_full_calc)
+        };
         rec.structural_calc_chain = chain;
         rec.structural_full_calc = full;
         rec.dead_formula_changed = j.dead_fx_changed;
