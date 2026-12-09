@@ -1089,6 +1089,86 @@ mod data_validation {
             assert!(Template::from_info_json("{}").is_err());
         }
 
+        fn assert_invalid_info(info: &Json, reason: &str) {
+            let error = Template::from_info_json(&info.to_string()).unwrap_err();
+            std::assert_matches!(error, ooxml_pptx::Error::InvalidTemplateInfo(message)
+                if message.contains(reason));
+        }
+
+        #[test]
+        fn info_rejects_unknown_members() {
+            let t = analyze(with_notes(
+                &["{{broken", "{{#points}}{{head}}{{/points}}"],
+                "layout: points",
+            ));
+            let info: Json = serde_json::from_str(&t.info_json()).unwrap();
+            for path in [
+                "",
+                "/layouts/0",
+                "/layouts/0/slideLayout",
+                "/layouts/0/fields/0",
+                "/layouts/0/fields/0/properties/0",
+                "/problems/0",
+            ] {
+                let mut bad = info.clone();
+                bad.pointer_mut(path).unwrap()["bogus"] = json!(true);
+                assert_invalid_info(&bad, "unknown field `bogus`");
+            }
+        }
+
+        #[test]
+        fn info_rejects_duplicate_layouts_and_fields_in_the_same_scope() {
+            let t = points();
+            let info: Json = serde_json::from_str(&t.info_json()).unwrap();
+            for (path, reason) in [
+                ("/layouts", "duplicate layout"),
+                ("/layouts/0/fields", "duplicate field"),
+                ("/layouts/0/fields/2/properties", "duplicate field"),
+            ] {
+                let mut bad = info.clone();
+                let items = bad.pointer_mut(path).unwrap().as_array_mut().unwrap();
+                items.push(items[0].clone());
+                assert_invalid_info(&bad, reason);
+            }
+            let mut distinct_scopes = info.clone();
+            distinct_scopes["layouts"][0]["fields"][2]["properties"][0]["name"] = json!("title");
+            assert!(Template::from_info_json(&distinct_scopes.to_string()).is_ok());
+        }
+
+        #[test]
+        fn info_requires_schema_object_and_matching_field_properties() {
+            let mut info: Json = serde_json::from_str(&points().info_json()).unwrap();
+            for malformed in [Json::Null, json!([]), json!("schema")] {
+                let mut bad = info.clone();
+                bad["schema"] = malformed;
+                assert_invalid_info(&bad, "expected a map");
+            }
+            info["layouts"][0]["fields"][2]
+                .as_object_mut()
+                .unwrap()
+                .remove("properties");
+            assert_invalid_info(&info, "must have properties");
+        }
+
+        #[test]
+        fn schema_keeps_layout_enum_when_a_field_uses_the_reserved_name() {
+            let t = analyze(deck(&[&["{{layout}} {{b}}"]]));
+            assert!(
+                t.problems()
+                    .iter()
+                    .any(|p| p.code == ProblemCode::ReservedName)
+            );
+            let schema: Json = serde_json::from_str(&t.json_schema()).unwrap();
+            let layout = &schema["properties"]["slides"]["items"]["anyOf"][0];
+            assert_eq!(
+                layout["properties"]["layout"],
+                json!({
+                    "type": "string", "enum": ["slide1"],
+                })
+            );
+            assert_eq!(layout["required"], json!(["layout", "b"]));
+        }
+
         #[test]
         fn info_preserves_problem_locations_and_severity() {
             let t = analyze(with_notes(&["{{broken", "{{title}}"], "title(bool):"));

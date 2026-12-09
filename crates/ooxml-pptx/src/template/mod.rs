@@ -85,6 +85,7 @@ pub enum Severity {
 /// An issue found while analysing a template.
 #[derive(Clone, Debug, PartialEq, Eq)]
 #[cfg_attr(feature = "json", derive(serde::Serialize, serde::Deserialize))]
+#[cfg_attr(feature = "json", serde(deny_unknown_fields))]
 pub struct Problem {
     pub severity: Severity,
     /// Zero-based source slide index.

@@ -2,6 +2,8 @@
 
 mod input;
 
+use std::collections::HashSet;
+
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value, json};
 
@@ -11,10 +13,10 @@ use crate::{Error, LayoutRef, Result};
 impl Template {
     /// Generates the structural JSON Schema (draft 2020-12) for template data.
     pub fn json_schema(&self) -> String {
-        self.schema().to_string()
+        Value::Object(self.schema()).to_string()
     }
 
-    fn schema(&self) -> Value {
+    fn schema(&self) -> Map<String, Value> {
         let slides = if self.layouts.is_empty() {
             json!({ "type": "array", "description": "The template has no layouts; no data is valid." })
         } else {
@@ -38,31 +40,34 @@ impl Template {
     ///
     /// The resulting template has no source fingerprint or render locations.
     pub fn from_info_json(s: &str) -> Result<Self> {
-        let info: Info = serde_json::from_str(s).map_err(|error| {
-            Error::Core(ooxml_core::Error::Io(std::io::Error::new(
-                std::io::ErrorKind::InvalidData,
-                error,
-            )))
-        })?;
+        let info: Info = serde_json::from_str(s)
+            .map_err(|error| Error::InvalidTemplateInfo(error.to_string()))?;
+        let mut names = HashSet::new();
+        let mut layouts = Vec::new();
+        for (slide_index, layout) in info.layouts.into_iter().enumerate() {
+            if !names.insert(layout.name.clone()) {
+                return Err(Error::InvalidTemplateInfo(format!(
+                    "duplicate layout {:?}",
+                    layout.name,
+                )));
+            }
+            let fields = read_fields(layout.fields)?;
+            layouts.push(Layout {
+                name: layout.name,
+                description: layout.description,
+                slide_index,
+                slide_layout: layout.slide_layout.map(|reference| LayoutRef {
+                    master_index: 0,
+                    master_part: String::new(),
+                    part: String::new(),
+                    name: reference.name,
+                    layout_type: reference.layout_type,
+                }),
+                fields,
+            });
+        }
         Ok(Self {
-            layouts: info
-                .layouts
-                .into_iter()
-                .enumerate()
-                .map(|(slide_index, layout)| Layout {
-                    name: layout.name,
-                    description: layout.description,
-                    slide_index,
-                    slide_layout: layout.slide_layout.map(|reference| LayoutRef {
-                        master_index: 0,
-                        master_part: String::new(),
-                        part: String::new(),
-                        name: reference.name,
-                        layout_type: reference.layout_type,
-                    }),
-                    fields: layout.fields.into_iter().map(Field::from).collect(),
-                })
-                .collect(),
+            layouts,
             problems: info.problems,
             fingerprint: None,
             bodies: Vec::new(),
@@ -70,14 +75,14 @@ impl Template {
     }
 }
 
-fn object_schema(properties: Map<String, Value>) -> Value {
-    let required: Vec<_> = properties.keys().cloned().collect();
-    json!({
-        "type": "object",
-        "required": required,
-        "additionalProperties": false,
-        "properties": properties,
-    })
+fn object_schema(properties: Map<String, Value>) -> Map<String, Value> {
+    let required: Vec<_> = properties.keys().cloned().map(Value::String).collect();
+    Map::from_iter([
+        ("type".into(), json!("object")),
+        ("required".into(), Value::Array(required)),
+        ("additionalProperties".into(), Value::Bool(false)),
+        ("properties".into(), Value::Object(properties)),
+    ])
 }
 
 fn layout_schema(layout: &Layout) -> Value {
@@ -85,19 +90,21 @@ fn layout_schema(layout: &Layout) -> Value {
         "layout".into(),
         json!({ "type": "string", "enum": [&layout.name] }),
     ))
-    .chain(field_properties(&layout.fields))
+    .chain(field_properties(
+        layout.fields.iter().filter(|field| field.name != "layout"),
+    ))
     .collect();
     let mut schema = object_schema(properties);
     if let Some(description) = &layout.description {
-        schema["description"] = json!(description);
+        schema.insert("description".into(), json!(description));
     }
-    schema
+    Value::Object(schema)
 }
 
-fn field_properties(fields: &[Field]) -> impl Iterator<Item = (String, Value)> + '_ {
-    fields
-        .iter()
-        .map(|field| (field.name.clone(), field_schema(field)))
+fn field_properties<'a>(
+    fields: impl Iterator<Item = &'a Field> + 'a,
+) -> impl Iterator<Item = (String, Value)> + 'a {
+    fields.map(|field| (field.name.clone(), field_schema(field)))
 }
 
 fn field_schema(field: &Field) -> Value {
@@ -114,7 +121,7 @@ fn field_schema(field: &Field) -> Value {
         }
         FieldType::ObjectList(fields) => json!({
             "type": "array",
-            "items": object_schema(field_properties(fields).collect()),
+            "items": object_schema(field_properties(fields.iter()).collect()),
         }),
     };
     let description = match (
@@ -132,14 +139,15 @@ fn field_schema(field: &Field) -> Value {
 }
 
 #[derive(Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 struct Info {
     layouts: Vec<LayoutInfo>,
     problems: Vec<Problem>,
-    schema: Value,
+    schema: Map<String, Value>,
 }
 
 #[derive(Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
 struct LayoutInfo {
     name: String,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -150,6 +158,7 @@ struct LayoutInfo {
 }
 
 #[derive(Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 struct SlideLayoutInfo {
     name: Option<String>,
     #[serde(rename = "type")]
@@ -174,58 +183,79 @@ impl From<&Layout> for LayoutInfo {
 }
 
 #[derive(Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
 struct FieldInfo {
     name: String,
-    #[serde(flatten)]
+    #[serde(rename = "type")]
     ty: FieldKind,
     #[serde(skip_serializing_if = "Option::is_none")]
     description: Option<String>,
     single_line: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    properties: Option<Vec<FieldInfo>>,
 }
 
 #[derive(Serialize, Deserialize)]
-#[serde(tag = "type", content = "properties", rename_all = "camelCase")]
+#[serde(rename_all = "camelCase")]
 enum FieldKind {
     Text,
     Bool,
     TextList,
-    ObjectList(Vec<FieldInfo>),
+    ObjectList,
 }
 
 impl From<&Field> for FieldInfo {
     fn from(field: &Field) -> Self {
+        let (ty, properties) = match &field.ty {
+            FieldType::Text => (FieldKind::Text, None),
+            FieldType::Bool => (FieldKind::Bool, None),
+            FieldType::TextList => (FieldKind::TextList, None),
+            FieldType::ObjectList(fields) => (
+                FieldKind::ObjectList,
+                Some(fields.iter().map(Self::from).collect()),
+            ),
+        };
         Self {
             name: field.name.clone(),
-            ty: match &field.ty {
-                FieldType::Text => FieldKind::Text,
-                FieldType::Bool => FieldKind::Bool,
-                FieldType::TextList => FieldKind::TextList,
-                FieldType::ObjectList(fields) => {
-                    FieldKind::ObjectList(fields.iter().map(Self::from).collect())
-                }
-            },
+            ty,
             description: field.description.clone(),
             single_line: field.single_line,
+            properties,
         }
     }
 }
 
-impl From<FieldInfo> for Field {
-    fn from(field: FieldInfo) -> Self {
-        Self {
-            name: field.name,
-            ty: match field.ty {
-                FieldKind::Text => FieldType::Text,
-                FieldKind::Bool => FieldType::Bool,
-                FieldKind::TextList => FieldType::TextList,
-                FieldKind::ObjectList(fields) => {
-                    FieldType::ObjectList(fields.into_iter().map(Self::from).collect())
-                }
-            },
-            description: field.description,
-            single_line: field.single_line,
-            occurrences: Vec::new(),
+fn read_fields(infos: Vec<FieldInfo>) -> Result<Vec<Field>> {
+    let mut names = HashSet::new();
+    let mut fields = Vec::new();
+    for info in infos {
+        if !names.insert(info.name.clone()) {
+            return Err(Error::InvalidTemplateInfo(format!(
+                "duplicate field {:?}",
+                info.name,
+            )));
         }
+        let ty = match (info.ty, info.properties) {
+            (FieldKind::Text, None) => FieldType::Text,
+            (FieldKind::Bool, None) => FieldType::Bool,
+            (FieldKind::TextList, None) => FieldType::TextList,
+            (FieldKind::ObjectList, Some(properties)) => {
+                FieldType::ObjectList(read_fields(properties)?)
+            }
+            _ => {
+                return Err(Error::InvalidTemplateInfo(format!(
+                    "field {:?} must have properties exactly when its type is objectList",
+                    info.name,
+                )));
+            }
+        };
+        fields.push(Field {
+            name: info.name,
+            ty,
+            description: info.description,
+            single_line: info.single_line,
+            occurrences: Vec::new(),
+        });
     }
+    Ok(fields)
 }

@@ -664,6 +664,10 @@ After T4 merges, the JS API summary goes to the artifact session (cuzic-29). T2 
     requires at least one alternative. Validation always reports `TemplateProblem`.
   - A repeated key reports `DuplicateKey` at its JSON Pointer for each repeat,
     in Rust data and JSON alike, to prevent silently choosing a value.
+  - Invalid info returns `InvalidTemplateInfo`. Info rejects unknown keys and
+    duplicate layout or same-scope field names, and requires a schema object.
+    This also rejects reconstruction of an analyzed deck with duplicate layout names.
+  - If `Data::from_json` reports shape errors, layout-aware validation waits for a successful parse.
 
 ## PowerPoint check
 
