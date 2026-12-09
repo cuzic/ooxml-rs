@@ -591,7 +591,7 @@ impl Guard {
         Ok(())
     }
     /// A change of the number or order of paragraphs (plus [`Self::text`]).
-    fn structure(&self) -> Result<()> {
+    pub(crate) fn structure(&self) -> Result<()> {
         if self.paragraphs {
             return Err(Error::AnimatedParagraphs { shape_id: self.shape_id });
         }
@@ -796,7 +796,7 @@ impl Detachable for CopyableParagraph {
 
 impl<B: ElementSpec> ChildOf<B> for CopyableParagraph where Paragraph: ChildOf<B> {}
 
-fn contains_field(node: &RawNode) -> bool {
+pub(crate) fn contains_field(node: &RawNode) -> bool {
     node.is(Field::QNAME) || node.elements().any(contains_field)
 }
 

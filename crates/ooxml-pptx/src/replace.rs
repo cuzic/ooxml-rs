@@ -250,6 +250,67 @@ fn has_link(rpr: Option<&RawNode>) -> bool {
     rpr.is_some_and(|r| r.elements().any(|c| LINKS.iter().any(|q| c.is(*q))))
 }
 
+// ADR-0008 §4 rule 5. The new run sits at the depth of the original.
+fn break_format(doc: &XmlDocument, paragraph: &[usize], run: usize, ends_inside: bool) -> Result<Fmt> {
+    let run_path = [paragraph, &[run]].concat();
+    let node = node_at(doc.root(), &run_path).expect("original run");
+    if has_link(rpr_of(node)) && ends_inside {
+        return Err(Error::LinkSplitByBreak);
+    }
+    let source = node.indexed_elements().find(|(_, c)| c.is(RunProperties::QNAME)).map(|(i, _)| [run_path.as_slice(), &[i]].concat());
+    let copy = detach::<RunProperties, RunProperties>(doc.root(), source, &LINKS, "a:rPr")?;
+    if let Some(format) = &copy {
+        format.check(doc, paragraph, 1)?;
+    }
+    Ok(copy)
+}
+
+pub(crate) struct TextItem<'a> {
+    pub child: usize,
+    pub node: &'a RawNode,
+    pub range: Range<usize>,
+}
+
+/// Paragraph text slots, with offsets in the same joined text as ParagraphRef.
+pub(crate) fn text_items(paragraph: &RawNode) -> Vec<TextItem<'_>> {
+    let mut offset = 0;
+    paragraph.indexed_elements().filter_map(|(child, node)| {
+        let len = if node.is(Break::QNAME) {
+            1
+        } else if node.is(Run::QNAME) || node.is(Field::QNAME) {
+            item_text(node).len()
+        } else {
+            return None;
+        };
+        let range = offset..offset + len;
+        offset = range.end;
+        Some(TextItem { child, node, range })
+    }).collect()
+}
+
+pub(crate) fn template_tag_format(doc: &XmlDocument, paragraph: &[usize], items: &[TextItem<'_>], range: &Range<usize>) -> Result<bool> {
+    let mut covered = items.iter().skip(items.partition_point(|item| item.range.end <= range.start))
+        .take_while(|item| item.range.start < range.end);
+    let Some(start) = covered.next() else { return Ok(false) };
+    let mut field = false;
+    let mut line_break = false;
+    for item in std::iter::once(start).chain(covered) {
+        field |= item.node.is(Field::QNAME);
+        line_break |= item.node.is(Break::QNAME);
+    }
+    if field {
+        return Err(Error::FieldInMatch);
+    }
+    if line_break {
+        return Err(Error::BreakInMatch);
+    }
+    match break_format(doc, paragraph, start.child, range.end < start.range.end) {
+        Ok(_) => Ok(false),
+        Err(Error::LinkSplitByBreak | Error::FormatNotCopyable(_)) => Ok(true),
+        Err(error) => Err(error),
+    }
+}
+
 /// A canonical string of an `a:rPr` for rule 6: attributes sorted (proofing
 /// ones dropped at the top level), children in order.
 ///
@@ -401,31 +462,12 @@ pub(crate) fn plan_paragraph(
             refuse(Error::MixedFormatInMatch)
         } else if segments.len() > 1 {
             let start = &items[cov[0]];
-            let ends_inside = m.end < sp[cov[0]].end;
-            if has_link(start.rpr) && ends_inside {
-                refuse(Error::LinkSplitByBreak)
-            } else {
-                // The start run's a:rPr, copied as a subtree without links;
-                // checked at its destination (under a new a:r, one created
-                // element below the a:p) before any change. No separate
-                // depth check: a created a:r/a:rPr/a:t sits at the depth of
-                // the start run's own elements, which the parser accepted.
-                // The destination check is defensive: a copy of an a:rPr
-                // that already sits under an a:r of this paragraph always
-                // fits there, so it never fails in practice (review #48
-                // round 2: mutant R1-M12 survives for that reason).
-                let run = start.orig.expect("an original run");
-                let src = node_at(p, &[run])
-                    .and_then(|r| r.indexed_elements().find(|(_, c)| c.is(RunProperties::QNAME)))
-                    .map(|(i, _)| [para_path, &[run, i]].concat());
-                match detach::<RunProperties, RunProperties>(doc.root(), src, &LINKS, "a:rPr") {
-                    Err(e) => Some(e),
-                    Ok(d) => {
-                        let checked = d.as_ref().map_or(Ok(()), |d| d.check(doc, para_path, 1));
-                        copy = d;
-                        checked.err()
-                    }
+            match break_format(doc, para_path, start.orig.expect("original run"), m.end < sp[cov[0]].end) {
+                Ok(format) => {
+                    copy = format;
+                    None
                 }
+                Err(error) => Some(error),
             }
         } else {
             None
