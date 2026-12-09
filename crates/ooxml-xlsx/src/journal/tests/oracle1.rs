@@ -2229,6 +2229,52 @@ mod dimension_after_sheet_ops {
         });
     }
 
+    /// Issue #505: a sheet add, one column inserted at 1 on sheet 0, a hyperlink with text.
+    /// Reported as `DOHGS1` differing from the Base; no longer reproduces on main.
+    #[test]
+    fn add_sheet_insert_column_link_505() {
+        run(Case {
+            fx: Fx::Oracle("A1:C5"),
+            ops: vec![
+                sg(16, 0, 104),
+                GenOp::Structural(SGen { sheet2: false, row: false, insert: true, at: 1, count: 1 }),
+                GenOp::Barrier(BGen::Link { r: 8, kind: 0, text: 1 }),
+            ],
+            fault: None,
+        });
+    }
+
+    /// Issue #505, production side: the sequential Workbook shifts `dimension` by the
+    /// inserted column and the hyperlink text grows it to the written cell; no garbage ref.
+    #[test]
+    fn sequential_dimension_after_insert_column_505() {
+        use crate::Workbook;
+        use std::io::Read;
+        let mut wb = Workbook::from_bytes(super::super::fixtures::oracle_workbook("A1:C5")).unwrap();
+        wb.add_sheet("Added", 2).unwrap();
+        wb.worksheet_by_index(0).unwrap().insert_cols(1, 1).unwrap();
+        wb.worksheet_by_index(0)
+            .unwrap()
+            .set_hyperlink(
+                "D10",
+                &Link::Url("https://example.com/a".into()),
+                &LinkOptions { text: Some("x".into()), ..LinkOptions::default() },
+            )
+            .unwrap();
+        let bytes = wb.to_bytes().unwrap();
+        let mut z = zip::ZipArchive::new(std::io::Cursor::new(bytes)).unwrap();
+        let mut xml = String::new();
+        z.by_name("xl/worksheets/sheet1.xml").unwrap().read_to_string(&mut xml).unwrap();
+        assert!(xml.contains(r#"<dimension ref="A1:D10"/>"#), "{xml}");
+        assert!(!xml.contains("DOHGS"), "{xml}");
+    }
+
+    #[test]
+    fn add_sheet_insert_column_link_505_reopen() {
+        let _g = super::super::rebase::policy(crate::journal::SavePolicy::Reopen);
+        add_sheet_insert_column_link_505();
+    }
+
     /// Issue #536: a hyperlink with text at a cell outside `dimension`.
     #[test]
     fn dimension_after_hyperlink_barrier_536() {
