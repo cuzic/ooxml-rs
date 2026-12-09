@@ -558,7 +558,9 @@ impl crate::Presentation {
     }
 
     /// Checks whether deleting slide `index` would be refused.
-    /// Returns a refusal as `Some` and a read failure as `Err`.
+    /// Core read and parse errors (such as I/O, ZIP, XML and size-limit
+    /// errors) return `Err`. Other errors, including
+    /// [`Error::DanglingSlide`], return `Ok(Some(error))`.
     pub fn check_delete(&mut self, index: usize) -> Result<Option<Error>> {
         slide_edit_refusal(self.plan_delete(index))
     }
@@ -756,7 +758,10 @@ impl crate::Presentation {
     }
 
     /// Checks whether duplicating slide `index` at the default position
-    /// would be refused. Returns a refusal as `Some` and a read failure as `Err`.
+    /// would be refused.
+    /// Core read and parse errors (such as I/O, ZIP, XML and size-limit
+    /// errors) return `Err`. Other errors, including
+    /// [`Error::DanglingSlide`], return `Ok(Some(error))`.
     pub fn check_duplicate(&mut self, index: usize) -> Result<Option<Error>> {
         slide_edit_refusal(self.plan_duplicate(index, None))
     }

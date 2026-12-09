@@ -543,13 +543,17 @@ fn animations() {
     let r = p.slide_mut(0).unwrap().shape_mut_by_id(id).unwrap().text_body_mut().unwrap().set_text(&same);
     assert!(r.is_ok() || matches!(r, Err(Error::FormatNotCopyable(_)) | Err(Error::FieldInParagraph { .. })), "{r:?}");
 
-    // SYNTHETIC: a character range with the paragraph build disabled.
-    let chars = patch("poi/45545_Comment.pptx", "ppt/slides/slide1.xml", |x| {
-        x.replace("<p:pRg ", "<p:charRg ").replace(r#"build="p""#, r#"build="whole""#)
-    });
+    // SYNTHETIC: the same slide with its p:pRg turned into p:charRg
+    let chars = patch("poi/45545_Comment.pptx", "ppt/slides/slide1.xml", |x| x.replace("<p:pRg ", "<p:charRg "));
     let mut p = Presentation::from_bytes(chars).unwrap();
     let e = refused(&mut p, |p| p.slide_mut(0)?.shape_mut_by_id(id)?.text_body_mut()?.paragraph_mut(0)?.add_run("x"));
     assert_matches!(e, Error::AnimatedCharacters { shape_id: 584_707 });
+
+    // SYNTHETIC: disable the paragraph build to test the character lock on its own.
+    let chars_only = patch("poi/45545_Comment.pptx", "ppt/slides/slide1.xml", |x| {
+        x.replace("<p:pRg ", "<p:charRg ").replace(r#"build="p""#, r#"build="whole""#)
+    });
+    let mut p = Presentation::from_bytes(chars_only).unwrap();
     assert_matches!(duplicate_refusal(&mut p, id, 0), Error::AnimatedCharacters { shape_id: 584_707 });
 }
 
