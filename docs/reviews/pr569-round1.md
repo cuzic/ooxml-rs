@@ -18,7 +18,7 @@
   `set_text`、範囲外の `duplicate_slide`）を実行。main（4340e407）と PR head で出力ログ（各拒否の種類と最終出力の
   ハッシュ）が完全に一致した。拒否 27 件（`UnsupportedSlidePart`）と範囲外の拒否はすべて `Err ⇒ byte-identical`。
   最終出力に、大文字小文字を無視した重複パート名や、関係パート内で重複する Id は無く、すべて開き直せる
-  （`poi/with_japanese.pptx` のぶら下がりの増加は入力にある外部的な参照の複製で、main でも同じバイト列）。
+  （`poi/with_japanese.pptx` のぶら下がり（入力に 4 件）の増加は、入力のぶら下がり参照をスライドごと複製したもので、main でも同じバイト列）。
 - `name_in_use` の書き換え: 計画が編集した関係パートは従来どおり `view_rels_of`（計画の状態）、未編集のパートは
   キャッシュ、計画で新設した関係パートは `new_parts` から読む。`gone` と帰属できない関係パートの扱いも
   旧 `view_rels(pkg, false, "")` と同じ。削除予定の関係は必ず `edit_for` を通るので、キャッシュ側に漏れない。
