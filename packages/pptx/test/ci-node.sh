@@ -17,9 +17,12 @@ python3 -m venv "$scratch_dir/venv"
 cd "$scratch_dir"
 tarball=$(npm pack "$package_dir" --quiet)
 printf '{"private":true}\n' > package.json
-npm install --ignore-scripts --no-package-lock "./$tarball"
+npm install --ignore-scripts --no-package-lock "./$tarball" typescript@5.9.3
 cp "$test_dir/"*.test.mjs .
 for dependency in docxtemplater pizzip @xmldom; do
     ln -s "$package_dir/node_modules/$dependency" "node_modules/$dependency"
 done
 node --test ./*.test.mjs
+cp "$test_dir/imports.mts" .
+./node_modules/.bin/tsc --noEmit --strict --target es2022 --module nodenext imports.mts
+./node_modules/.bin/tsc --noEmit --strict --target es2022 --module esnext --moduleResolution bundler imports.mts

@@ -42,7 +42,9 @@ export class TemplateError extends Error {
 }
 
 export function analyzeTemplate(pptx: Uint8Array | ArrayBuffer): Promise<TemplateInfo>;
-export function validateData(info: TemplateInfo, data: unknown, opts?: { limit?: number }): Promise<DataError[]>;
+/** Validates a value or JSON text. A null options argument uses the defaults. */
+export function validateData(info: TemplateInfo, data: unknown, opts?: { limit?: number } | null): Promise<DataError[]>;
+/** Renders a deck using a value or JSON text as input. */
 export function renderPptx(pptx: Uint8Array | ArrayBuffer, data: unknown): Promise<Uint8Array>;
 /** Builds instructions for the template. The default language is `"en"`. */
 export function buildPrompt(info: TemplateInfo, opts?: { lang?: "ja" | "en" }): string;

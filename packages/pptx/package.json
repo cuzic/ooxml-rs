@@ -8,6 +8,10 @@
       "types": "./src/template.d.ts",
       "node": "./src/template-node.js",
       "default": "./src/template.js"
+    },
+    "./bundle": {
+      "types": "./dist/template.bundle.d.ts",
+      "default": "./dist/template.bundle.js"
     }
   },
   "files": ["src", "wasm", "dist", "LICENSE-MIT", "LICENSE-APACHE"],

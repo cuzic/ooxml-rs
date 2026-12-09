@@ -51,6 +51,8 @@ async function roundTrip(api) {
   assert.deepEqual(await api.validateData(info, data), []);
   assert.deepEqual(await api.validateData(info, JSON.stringify(data)), []);
   const out = await api.renderPptx(pptx, data);
+  const fromJson = await api.renderPptx(pptx, JSON.stringify(data));
+  assert.deepEqual(shapeParagraphs(fromJson), shapeParagraphs(out));
   assert.ok(out instanceof Uint8Array);
   const shapes = shapeParagraphs(out);
   assert.deepEqual(shapes[0], [{ text: "Title: Review & planning", level: 0 }]);
@@ -66,6 +68,7 @@ test("ESM round trip, validation limits, and error paths", async () => {
   const info = await roundTrip(esm);
   const invalid = (length) => ({ slides: Array.from({ length }, () => ({ layout: "unknown" })) });
   const errors = await esm.validateData(info, invalid(60));
+  assert.deepEqual(await esm.validateData(info, invalid(60), null), errors);
   assert.equal(errors.length, 51);
   assert.deepEqual(errors.at(-1), {
     path: "",
@@ -99,6 +102,26 @@ test("ESM round trip, validation limits, and error paths", async () => {
   await assert.rejects(esm.analyzeTemplate(new Uint8Array()), esm.TemplateError);
 });
 
+test("render and validation reject unpaired surrogates in JSON text and objects", async () => {
+  const info = await esm.analyzeTemplate(pptx);
+  const before = pptx.slice();
+  for (const surrogate of ["\ud800", "\udfff"]) {
+    const data = { slides: [{ ...populated, title: surrogate }] };
+    const escapedJson = JSON.stringify(data);
+    const rawJson = escapedJson.replace(/\\u[0-9a-f]{4}/, surrogate);
+    for (const input of [data, escapedJson, rawJson]) {
+      const errors = await esm.validateData(info, input);
+      assert.deepEqual(errors.map(({ code }) => code), ["InvalidJson"]);
+      await assert.rejects(esm.renderPptx(pptx, input), (error) => {
+        assert.ok(error instanceof esm.TemplateError);
+        assert.deepEqual(error.errors, errors);
+        return true;
+      });
+    }
+  }
+  assert.deepEqual(pptx, before);
+});
+
 test("prompt language defaults to English", async () => {
   const info = await esm.analyzeTemplate(pptx);
   const english = esm.buildPrompt(info, { lang: "en" });
@@ -120,6 +143,20 @@ test("bilingual prompts describe layouts, nested fields, and text constraints", 
     assert.match(prompt, list);
     assert.match(prompt, /\\n/);
     assert.match(prompt, /true\/false/);
+    assert.match(prompt, /"layout"/);
+  }
+});
+
+test("prompt descriptions preserve quotes and keep each entry on one line", async () => {
+  const info = await esm.analyzeTemplate(pptx);
+  const [layout] = info.layouts;
+  layout.description = 'Agenda "notes"\nSecond line';
+  const title = layout.fields.find(({ name }) => name === "title");
+  title.description = 'Field "example"\r\nNext line';
+  for (const lang of ["ja", "en"]) {
+    const lines = esm.buildPrompt(info, { lang }).split("\n");
+    assert.ok(lines.some((line) => line.endsWith(JSON.stringify(layout.description))));
+    assert.ok(lines.some((line) => line.endsWith(JSON.stringify(title.description))));
   }
 });
 
@@ -134,6 +171,9 @@ test("single-file bundle fits the budget and works without fetch", async () => {
     const bundle = await import(standaloneUrl);
     assert.deepEqual(Object.keys(bundle), Object.keys(esm));
     await roundTrip(bundle);
+    const installed = await import("@ooxml-rs/pptx/bundle");
+    assert.deepEqual(Object.keys(installed), Object.keys(esm));
+    await roundTrip(installed);
   } finally {
     globalThis.fetch = fetch;
   }

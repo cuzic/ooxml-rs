@@ -680,9 +680,13 @@ After T4 merges, the JS API summary goes to the artifact session (cuzic-29). T2 
 
 - **T4 implemented in #568.** `@ooxml-rs/pptx/template` exposes analysis, validation,
   rendering and bilingual prompts. The default `buildPrompt` language is `en`.
-  The ESM package loads Wasm on first use and the
-  standalone bundle embeds the same Wasm. CI exercises both builds and compares
-  the shared rendering subset against docxtemplater.
+  Both `validateData` and `renderPptx` accept JSON text. A `null` options argument to
+  `validateData` uses its defaults. In addition to the §7 fields, `TemplateError.code`
+  carries the Rust error kind (such as `InvalidTemplateInfo` or `InvalidData`).
+  `TemplateMismatch` cannot occur through the JS API because `renderPptx` analyzes
+  the bytes passed into each call before rendering them.
+  The ESM package loads Wasm on first use, and `@ooxml-rs/pptx/bundle` embeds the same
+  Wasm. CI exercises both builds and compares the shared subset against docxtemplater.
 
 ## PowerPoint check
 

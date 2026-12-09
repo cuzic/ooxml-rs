@@ -29,9 +29,11 @@ function bytes(pptx) {
 
 function dataJson(data) {
   try {
-    const json = JSON.stringify(data);
-    if (json !== undefined) return json;
-    throw new TypeError("Expected a JSON value.");
+    const json = typeof data === "string" ? data : JSON.stringify(data);
+    if (json === undefined) throw new TypeError("Expected a JSON value.");
+    // Preserve malformed UTF-16 as an error before wasm-bindgen encodes it.
+    if (!json.isWellFormed()) throw new TypeError("JSON contains an unpaired surrogate.");
+    return json;
   } catch (error) {
     throw new TemplateError("Invalid template data.", [
       { path: "", code: "InvalidJson", message: String(error) },
@@ -42,7 +44,10 @@ function dataJson(data) {
 export function templateApi(initialize) {
   let ready;
   function wasm() {
-    ready ??= initialize();
+    ready ??= initialize().catch((error) => {
+      ready = undefined;
+      throw error;
+    });
     return ready;
   }
 
@@ -52,14 +57,15 @@ export function templateApi(initialize) {
       return JSON.parse(call(analyze, bytes(pptx)));
     },
 
-    async validateData(info, data, { limit = 50 } = {}) {
+    async validateData(info, data, opts) {
+      const { limit = 50 } = opts ?? {};
       if (!Number.isSafeInteger(limit) || limit < 0) {
         throw new RangeError("limit must be a non-negative safe integer.");
       }
       await wasm();
       let errors;
       try {
-        const json = typeof data === "string" ? data : dataJson(data);
+        const json = dataJson(data);
         errors = JSON.parse(call(validate, JSON.stringify(info), json));
       } catch (error) {
         if (!(error instanceof TemplateError) || error.code !== "InvalidData") throw error;

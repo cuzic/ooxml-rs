@@ -3,7 +3,7 @@ import { readFile, realpath } from "node:fs/promises";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
 
-test("browser ESM loads its relative Wasm URL only once", async () => {
+test("browser ESM loads its relative Wasm URL only once after a failed fetch", async () => {
   const root = new URL("./node_modules/@ooxml-rs/pptx/", import.meta.url);
   const { analyzeTemplate } = await import(new URL("src/template.js", root));
   const pptx = new Uint8Array(await readFile(new URL("./template.pptx", import.meta.url)));
@@ -12,15 +12,22 @@ test("browser ESM loads its relative Wasm URL only once", async () => {
   const wasmFile = await realpath(new URL("wasm/ooxml_pptx_wasm_bg.wasm", root));
   globalThis.fetch = async (url) => {
     fetched.push(fileURLToPath(url));
+    if (fetched.length === 1) throw new Error("Temporary Wasm fetch failure");
     return new Response(await readFile(url), {
       headers: { "Content-Type": "application/wasm" },
     });
   };
   try {
+    const failures = await Promise.allSettled([analyzeTemplate(pptx), analyzeTemplate(pptx)]);
+    for (const failure of failures) {
+      assert.equal(failure.status, "rejected");
+      assert.equal(failure.reason.message, "Temporary Wasm fetch failure");
+    }
+    assert.deepEqual(fetched, [wasmFile]);
     const [first, second] = await Promise.all([analyzeTemplate(pptx), analyzeTemplate(pptx)]);
     assert.deepEqual(first, second);
     assert.equal(first.layouts[0].name, "agenda");
-    assert.deepEqual(fetched, [wasmFile]);
+    assert.deepEqual(fetched, [wasmFile, wasmFile]);
   } finally {
     globalThis.fetch = originalFetch;
   }
