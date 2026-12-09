@@ -679,7 +679,8 @@ After T4 merges, the JS API summary goes to the artifact session (cuzic-29). T2 
   template slide, following `delete_slide` (ADR-0012 §4.2).
 
 - **T4 implemented in #568.** `@ooxml-rs/pptx/template` exposes analysis, validation,
-  rendering and bilingual prompts. The ESM package loads Wasm on first use and the
+  rendering and bilingual prompts. The default `buildPrompt` language is `en`.
+  The ESM package loads Wasm on first use and the
   standalone bundle embeds the same Wasm. CI exercises both builds and compares
   the shared rendering subset against docxtemplater.
 

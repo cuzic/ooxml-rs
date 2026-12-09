@@ -99,6 +99,13 @@ test("ESM round trip, validation limits, and error paths", async () => {
   await assert.rejects(esm.analyzeTemplate(new Uint8Array()), esm.TemplateError);
 });
 
+test("prompt language defaults to English", async () => {
+  const info = await esm.analyzeTemplate(pptx);
+  const english = esm.buildPrompt(info, { lang: "en" });
+  assert.equal(esm.buildPrompt(info), english);
+  assert.equal(esm.buildPrompt(info, {}), english);
+});
+
 test("bilingual prompts describe layouts, nested fields, and text constraints", async () => {
   const info = await esm.analyzeTemplate(pptx);
   for (const [lang, singleLine, list] of [

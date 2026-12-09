@@ -33,7 +33,7 @@ function describeFields(fields, words, indent) {
   });
 }
 
-export function buildPrompt(info, { lang }) {
+export function buildPrompt(info, { lang = "en" } = {}) {
   const words = prompts[lang];
   return [
     ...words.intro,
