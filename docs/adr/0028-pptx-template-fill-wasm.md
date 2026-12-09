@@ -598,10 +598,12 @@ After T4 merges, the JS API summary goes to the artifact session (cuzic-29). T2 
   pre-T2 check is dropped. The retry loop is `buildPrompt` → model → `validateData` → errors back
   to the model. The page may also pass `validateData` to the model as a tool (`opts.tools`;
   `inputSchema` ≤ 4 KB, result ≤ 32 KB), so `validateData` accepts the data as a JSON string and
-  returns plain `DataError[]`; T4 caps the returned list (first 50 errors and a count) so the
-  result stays under 32 KB. Long decks may hit the model's output limit; the page may generate
-  `slides` in chunks and concatenate them before `renderPptx`, which needs nothing from this
-  library.
+  returns plain `DataError[]`. T4 takes `opts?: { limit?: number }` (default 50). If there
+  are more than `limit` errors, it returns the first `limit` followed by one
+  `{ path: "", code: "Truncated", message: "<total> errors; the first <limit> are shown" }`
+  so the tool can bound the returned list. Rust validation and `renderPptx`'s
+  `TemplateError.errors` remain untruncated. Long decks may hit the model's output limit;
+  the page may generate `slides` in chunks and concatenate them before `renderPptx`.
 
 - **T1 implemented in #557.** `TextBodyMut::duplicate_paragraph` copies a paragraph subtree at a
   paragraph position. `TextBodyMut::check_duplicate_paragraph` checks the source and
