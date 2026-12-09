@@ -239,12 +239,17 @@ impl<'a> CellRef<'a> {
 pub(crate) fn locate(doc: &XmlDocument, index: &SheetIndex, part: &str, at: CellIndex) -> Result<Located> {
     let loc = index.locate(part, at)?;
     if let Some(c) = located_cell(doc, &loc) {
-        refuse_alternate_content(c, sml::Cell::QNAME)?;
-        for is in c.elements().filter(|n| n.is(sml::InlineString::QNAME)) {
-            refuse_alternate_content(is, sml::InlineString::QNAME)?;
-        }
+        check_located_cell(c)?;
     }
     Ok(loc)
+}
+
+pub(crate) fn check_located_cell(cell: &RawNode) -> Result<()> {
+    refuse_alternate_content(cell, sml::Cell::QNAME)?;
+    for inline in cell.elements().filter(|node| node.is(sml::InlineString::QNAME)) {
+        refuse_alternate_content(inline, sml::InlineString::QNAME)?;
+    }
+    Ok(())
 }
 
 /// `Err(UnresolvedSibling(parent))` if `n` has an `mc:AlternateContent`
