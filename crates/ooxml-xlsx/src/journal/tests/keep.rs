@@ -815,14 +815,35 @@ fn adding_a_sheet_lowers_the_shared_string_count_with_its_strips() {
             assert!(wb.to_bytes().unwrap() == reopened.to_bytes().unwrap(), "{name} ({policy:?}): the next write equals a reopen's");
         }
     }
-    // the Journal: the add is a barrier-free sheet op; its saves count a fresh scan's under both policies
-    for p in [crate::journal::SavePolicy::Reopen, crate::journal::SavePolicy::Rebase] {
-        let mut j = Journal::open(base.clone()).unwrap();
-        j.set_save_policy(p);
-        let add = OpInput { sheet: 0, kind: OpKind::Sheet(crate::journal::op::SheetCall::Add { name: "New".into(), position: 2, id: None }) };
-        j.append(Api::Native, add).unwrap();
-        let out = j.save().unwrap();
-        let (count, cells) = sst_count_and_cells(&out);
-        assert_eq!(count, cells, "Journal ({p:?}): the saved count is a fresh scan's");
+    // the Journal: the add is a sheet op whose strips the save applies (its shadow runs
+    // under `Deferred`, so R4 and the save's strip set, not the shadow's add, lower the
+    // count). PR #562 review n1: every op above, both save policies, the bytes of the two
+    // policies equal, and the shared-string part equal to the sequential `Strip` output's.
+    use crate::journal::op::SheetCall;
+    let chart = || Box::new(crate::Chart::new(crate::ChartType::Column).series(crate::Series::values("Sheet1!$A$1:$A$3")));
+    let calls = [
+        SheetCall::Add { name: "New".into(), position: 0, id: None },
+        SheetCall::Add { name: "New".into(), position: 2, id: None },
+        SheetCall::Add { name: "New".into(), position: 4, id: None },
+        SheetCall::AddChart { name: "Plot".into(), chart: chart(), position: 1 },
+    ];
+    let sst = |bytes: &[u8]| ooxml_core::Package::from_bytes(bytes.to_vec()).unwrap().read_part("xl/sharedStrings.xml").unwrap();
+    for ((name, run), call) in ops.into_iter().zip(calls) {
+        let mut seq = open_with(&base, CalcPolicy::StripDependentCaches);
+        run(&mut seq).unwrap();
+        let seq_out = seq.to_bytes().unwrap();
+        let mut outs = Vec::new();
+        for p in [crate::journal::SavePolicy::Reopen, crate::journal::SavePolicy::Rebase] {
+            let mut j = Journal::open(base.clone()).unwrap();
+            j.set_save_policy(p);
+            j.append(Api::Native, OpInput { sheet: 0, kind: OpKind::Sheet(call.clone()) }).unwrap();
+            let out = j.save().unwrap();
+            let (count, cells) = sst_count_and_cells(&out);
+            assert_eq!(count, cells, "{name}, Journal ({p:?}): the saved count is a fresh scan's");
+            assert!(count < before, "{name}, Journal ({p:?}): the 3D-reference strips lower the count");
+            assert!(sst(&out) == sst(&seq_out), "{name}, Journal ({p:?}): the shared strings are the sequential Strip output's");
+            outs.push(out);
+        }
+        assert!(outs[0] == outs[1], "{name}: Reopen and Rebase save the same bytes");
     }
 }
