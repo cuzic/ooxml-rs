@@ -200,6 +200,15 @@ struct Change {
     /// The op deletes cells or sheets (the test mutant `DELETING_OPS_KEEP`).
     #[cfg(test)]
     deleting: bool,
+    /// `removed_shared_refs` is the exact number of `t="s"` cells that leave the
+    /// census sheets' scan (a delete counts its own cells and its strips): the string
+    /// registry is kept with `refs` lowered by it, instead of being dropped (ADR-0024
+    /// C6f follow-up 3).
+    exact_refs: bool,
+    /// The part of `removed_shared_refs` that is the deleted sheet's own cells (the test
+    /// mutant `DELETE_FORGETS_STRIPPED_USES` subtracts no more).
+    #[cfg(test)]
+    deleted_refs: i64,
     docs: BTreeMap<String, XmlDocument>,
     /// Parts rewritten at the byte level (charts: only the `c:f` text
     /// changes, every other byte is kept).
@@ -223,9 +232,11 @@ impl Change {
             return Keep::ALL;
         }
         #[cfg(test)]
-        let stripped = self.removed_shared_refs != 0 && !STRUCTURAL_KEEPS_STRIPPED_STRINGS.with(std::cell::Cell::get);
+        let stripped = self.removed_shared_refs != 0
+            && !STRUCTURAL_KEEPS_STRIPPED_STRINGS.with(std::cell::Cell::get)
+            && !(self.exact_refs || DELETE_KEEPS_UNCOUNTABLE.with(std::cell::Cell::get) && self.deleting);
         #[cfg(not(test))]
-        let stripped = self.removed_shared_refs != 0;
+        let stripped = self.removed_shared_refs != 0 && !self.exact_refs;
         Keep { strings: self.keep.strings && !stripped, styles: self.keep.styles }
     }
 
@@ -719,6 +730,29 @@ impl Workbook {
         Ok(())
     }
 
+    /// The kept string registry counts `t="s"` cells (`refs`): a change whose
+    /// `removed_shared_refs` is exact (`exact_refs`) takes them off, so the registry equals
+    /// a scan of the new package (the file's `@count` was staged by the op).
+    fn lower_kept_refs(&mut self, change: &Change, keep: Keep) {
+        if !(change.exact_refs && keep.strings) {
+            return;
+        }
+        #[allow(unused_mut)]
+        let mut by = change.removed_shared_refs;
+        #[cfg(test)]
+        {
+            if DELETE_FORGETS_STRIPPED_USES.with(std::cell::Cell::get) {
+                by = change.deleted_refs;
+            }
+            if DELETE_SUBTRACTS_TWICE.with(std::cell::Cell::get) {
+                by *= 2;
+            }
+        }
+        if let Some(reg) = self.registries.strings.as_mut() {
+            reg.refs -= by;
+        }
+    }
+
     /// Stages the change's clones and runs `steps`, applies, rebuilds.
     fn commit(&mut self, mut change: Change, steps: impl FnOnce(&mut RegistryPlan, &Package) -> Result<()>) -> Result<Vec<RewrittenLocation>> {
         let mut plan = RegistryPlan::new(&self.pkg);
@@ -726,7 +760,9 @@ impl Workbook {
         self.stage_shared_string_count(&mut change)?;
         #[cfg(test)]
         let deleting = change.deleting;
-        let Change { docs, bytes, rewritten, allow_empty, keep, removed_shared_refs, .. } = change;
+        let Change { docs, bytes, rewritten, allow_empty, keep, removed_shared_refs, exact_refs, .. } = change;
+        #[cfg(test)]
+        let deleted_refs = change.deleted_refs;
         for (part, doc) in docs {
             plan.stage_part(&self.pkg, &part, doc)?;
         }
@@ -734,7 +770,7 @@ impl Workbook {
             plan.stage_part(&self.pkg, &part, b)?;
         }
         steps(&mut plan, &self.pkg)?;
-        self.finish(plan, Change { rewritten, allow_empty, removed_shared_refs, keep, #[cfg(test)] deleting, ..Change::default() })
+        self.finish(plan, Change { rewritten, allow_empty, removed_shared_refs, keep, exact_refs, #[cfg(test)] deleting, #[cfg(test)] deleted_refs, ..Change::default() })
     }
 
     /// Stages the change's clones into `plan`, then applies and rebuilds
@@ -755,6 +791,7 @@ impl Workbook {
         match r {
             Ok(()) => {
                 self.poisoned = None;
+                self.lower_kept_refs(&change, keep);
                 Ok(change.rewritten)
             }
             Err(e) => {
@@ -1862,13 +1899,37 @@ impl Workbook {
         // Not kept: the sheet's cells go with it, and the registries count them (`t="s"`
         // cells, the largest `s`, the `numFmtId`/`dxfId` text of its parts and the
         // drawings they relate to). The test mutant restores them as an add does.
-        #[cfg(test)]
-        if DELETING_OPS_KEEP.with(std::cell::Cell::get) {
-            change.deleting = true;
-            change.keep = Keep::ALL;
-        }
-        if entry.kind == SheetKind::Worksheet && set.iter().any(|p| same_name(p, &part)) {
+        let own_part = set.iter().any(|p| same_name(p, &part));
+        if entry.kind == SheetKind::Worksheet && own_part {
             change.removed_shared_refs = crate::registry::scan_sheet(&self.pkg.read_part(&part)?)?.shared as i64;
+        }
+        // The string registry is kept with its `t="s"` count lowered when that count is exact:
+        // a worksheet whose part goes with it (the scan above is what leaves the census), and no
+        // other census sheet loses its part with it. Anything else drops it (a scan then counts).
+        let other_sheet_part_goes = self.sheets.iter().enumerate().any(|(i, s)| {
+            i != d
+                && matches!(s.kind, SheetKind::Worksheet | SheetKind::MacroSheet | SheetKind::DialogSheet)
+                && s.part.as_deref().is_some_and(|q| set.iter().any(|p| same_name(p, q)))
+        });
+        let countable = match entry.kind {
+            SheetKind::Worksheet => own_part && !other_sheet_part_goes,
+            _ => !other_sheet_part_goes,
+        };
+        #[cfg(test)]
+        let countable = countable || DELETE_KEEPS_UNCOUNTABLE.with(std::cell::Cell::get);
+        if countable {
+            // the styles go: the sheet's largest `s` and the text of its parts leave the scan
+            change.keep = Keep { strings: true, styles: false };
+            change.exact_refs = true;
+        }
+        #[cfg(test)]
+        {
+            change.deleted_refs = change.removed_shared_refs;
+            change.deleting = true;
+            if DELETING_OPS_KEEP.with(std::cell::Cell::get) {
+                change.keep = Keep::ALL;
+                change.exact_refs = false;
+            }
         }
         // the `t="s"` cells the delete takes with the sheet (the strips of
         // `invalidate` add to the field under the strip policy only)
@@ -2236,6 +2297,18 @@ thread_local! {
     /// Mutant: a deleting op (`delete_sheet`, `delete_rows`, `delete_cols`) restores both
     /// registries unconditionally, as the adding ops do (the registries count what it deletes).
     pub(crate) static DELETING_OPS_KEEP: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+#[cfg(test)]
+thread_local! {
+    /// Mutant: a delete lowers the kept string registry by the deleted cells only, not by the
+    /// `t="s"` caches its strip clears.
+    pub(crate) static DELETE_FORGETS_STRIPPED_USES: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    /// Mutant: a delete lowers the kept string registry twice.
+    pub(crate) static DELETE_SUBTRACTS_TWICE: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    /// Mutant: a delete keeps the string registry on a path whose count is not exact (a sheet part
+    /// that does not leave with the sheet; a stripped cell that is also deleted).
+    pub(crate) static DELETE_KEEPS_UNCOUNTABLE: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
 }
 
 #[cfg(test)]
