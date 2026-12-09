@@ -722,3 +722,5 @@ literals and writes no log).
   rewritten to the §1 grammar. Render it and open the output in PowerPoint. This covers the
   language-split tags and notes with a slide-number field, which the python-made spike template did
   not have.
+
+T5: manual-check case added in #571.
