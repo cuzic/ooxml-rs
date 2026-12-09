@@ -614,6 +614,26 @@ After T4 merges, the JS API summary goes to the artifact session (cuzic-29). T2 
   Other errors, including `DanglingSlide` for a slide check, return `Ok(Some(error))`
   as edit refusals.
 
+- **T2a implemented in #558.** `ooxml_pptx::template` publishes `Template`,
+  `Layout`, `Field`, `FieldType`, `Occurrence`, `Problem`, `Severity`, and
+  `ProblemCode`. `Template::analyze` gathers template problems per slide and
+  records the input SHA-256, paragraph-relative tag byte ranges, section
+  pairings, and notes directive paragraph indexes for rendering. The Rust
+  variant names are the strings returned by `ProblemCode::as_str()`.
+
+  | Area | Problem codes |
+  |---|---|
+  | Tags | `InvalidTag`, `UnclosedTag`, `UnopenedTag`, `TagWhitespace`, `ReservedName`, `FieldInTag`, `BreakInTag` |
+  | Section placement and text editing | `UnclosedSection`, `UnopenedSection`, `MismatchedSection`, `SectionPlacement`, `LockedText`, `UnsupportedParagraph`, `SectionCopy` |
+  | Field resolution | `RecursiveSection`, `ValueSectionConflict`, `ListTypeConflict`, `CurrentItemOutsideList`, `ShadowedName` |
+  | Notes and layout names | `InvalidDirective`, `DirectiveLike` (warning), `UnresolvedDirective`, `ConflictingHint`, `DuplicateLayout` |
+  | Slide checks | `SlideRead`, `SlideDuplicate`, `SlideDelete`, `SlideLink`, `SlideZoom` |
+
+- **§2.2 clarification (PR #558).** A scope is all `#` occurrences of one
+  name that resolve to the same scope. “Used directly in s” means used
+  directly in any of them. `{{#a}}{{x}}{{/a}} … {{#a}}{{#b}}{{x}}{{/b}}{{/a}}`
+  gives `a: ObjectList{x: Text, b: Bool}` in either occurrence order.
+
 ## PowerPoint check
 
 Not run when the ADR was accepted: the Windows VM's shared session-1 lock was held by other work.

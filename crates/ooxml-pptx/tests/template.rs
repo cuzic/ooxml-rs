@@ -1,0 +1,734 @@
+use ooxml_core::Package;
+use ooxml_pptx::template::{Field, FieldType, Problem, ProblemCode, Severity, Template};
+use ooxml_pptx::{Presentation, Rect};
+
+const SLIDE: &str = "ppt/slides/slide1.xml";
+const SLIDE_RELS: &str = "ppt/slides/_rels/slide1.xml.rels";
+const MAIN: &str = "ppt/presentation.xml";
+const NOTES: &str = "ppt/notesSlides/notesSlide1.xml";
+const MC: &str = "http://schemas.openxmlformats.org/markup-compatibility/2006";
+
+fn deck(slides: &[&[&str]]) -> Presentation {
+    let mut deck = Presentation::new().unwrap();
+    let layout = deck
+        .layouts()
+        .unwrap()
+        .into_iter()
+        .find(|l| l.layout_type.as_deref() == Some("blank"))
+        .unwrap();
+    for boxes in slides {
+        let mut slide = deck.add_slide(&layout, None).unwrap();
+        for &text in *boxes {
+            slide
+                .add_text_box(
+                    Rect {
+                        x: 0,
+                        y: 0,
+                        cx: 300_000,
+                        cy: 300_000,
+                    },
+                    text,
+                )
+                .unwrap();
+        }
+    }
+    deck
+}
+
+fn with_notes(boxes: &[&str], notes: &str) -> Presentation {
+    let mut p = deck(&[boxes]);
+    p.notes_mut_or_create(0)
+        .unwrap()
+        .body_mut()
+        .unwrap()
+        .set_text(notes)
+        .unwrap();
+    p
+}
+
+fn xml(pkg: &Package, part: &str) -> String {
+    String::from_utf8(pkg.read_part(part).unwrap()).unwrap()
+}
+
+fn patch(pkg: &mut Package, part: &str, from: &str, to: &str) {
+    let xml = xml(pkg, part);
+    assert!(xml.contains(from), "missing {from:?} in {part}: {xml}");
+    pkg.set_part(part, xml.replacen(from, to, 1).into_bytes())
+        .unwrap();
+}
+
+fn pkg(deck: Presentation) -> Package {
+    Package::from_bytes(deck.to_bytes().unwrap()).unwrap()
+}
+
+fn analyze(p: Presentation) -> Template {
+    Template::analyze(&p.to_bytes().unwrap()).unwrap()
+}
+
+fn analyze_pkg(pkg: &Package) -> Template {
+    let pptx = pkg.to_bytes().unwrap();
+    let before = pptx.clone();
+    let info = Template::analyze(&pptx).unwrap();
+    assert_eq!(pptx, before);
+    info
+}
+
+fn schema(fields: &[Field]) -> String {
+    fields
+        .iter()
+        .map(|f| {
+            let ty = match &f.ty {
+                FieldType::Text => "Text".into(),
+                FieldType::Bool => "Bool".into(),
+                FieldType::TextList => "TextList".into(),
+                FieldType::ObjectList(children) => format!("ObjectList{{{}}}", schema(children)),
+            };
+            format!("{}:{ty}", f.name)
+        })
+        .collect::<Vec<_>>()
+        .join(",")
+}
+
+fn check(text: &str, expected: &str) {
+    let t = analyze(deck(&[&[text]]));
+    assert!(t.problems().is_empty(), "{:?}", t.problems());
+    assert_eq!(schema(&t.layouts()[0].fields), expected);
+}
+
+fn error_at(template: &Template, code: ProblemCode, paragraph: usize) -> &Problem {
+    let problem = template
+        .problems()
+        .iter()
+        .find(|p| p.code == code && p.paragraph == Some(paragraph))
+        .unwrap_or_else(|| {
+            panic!(
+                "missing {code:?} in paragraph {paragraph}: {:?}",
+                template.problems()
+            )
+        });
+    assert_eq!(problem.severity, Severity::Error);
+    assert_eq!(problem.slide, 0);
+    assert!(problem.shape.is_some_and(|id| id > 0), "{problem:?}");
+    problem
+}
+
+#[test]
+fn scope_row_01_literal_section() {
+    check("{{#vip}}（重要）{{/vip}}", "vip:Bool");
+}
+
+#[test]
+fn scope_row_02_outer_name_in_condition() {
+    check(
+        "{{title}} … {{#vip}}（重要）{{title}}{{/vip}}",
+        "title:Text,vip:Bool",
+    );
+}
+
+#[test]
+fn scope_row_03_object_list_and_bool_hint() {
+    let text = "{{#has_date}}日付: {{date}}{{/has_date}}";
+    check(text, "has_date:ObjectList{date:Text}");
+    let t = analyze(with_notes(&[text], "has_date (bool): show the date"));
+    assert!(t.problems().is_empty(), "{:?}", t.problems());
+    assert_eq!(schema(&t.layouts()[0].fields), "date:Text,has_date:Bool");
+}
+
+#[test]
+fn scope_row_04_inverted_has_no_scope() {
+    check("{{^x}}{{msg}}{{/x}}", "msg:Text,x:Bool");
+}
+
+#[test]
+fn scope_row_05_text_list_with_inverted() {
+    check(
+        "{{#items}}{{.}}{{/items}} … {{^items}}該当なし{{/items}}",
+        "items:TextList",
+    );
+}
+
+#[test]
+fn scope_row_06_properties_from_multiple_sections() {
+    let t = analyze(deck(&[&["{{#a}}{{x}}{{/a}}", "{{#a}}{{y}}{{/a}}"]]));
+    assert!(t.problems().is_empty(), "{:?}", t.problems());
+    assert_eq!(
+        schema(&t.layouts()[0].fields),
+        "a:ObjectList{x:Text,y:Text}"
+    );
+}
+
+#[test]
+fn scope_row_07_outer_item_property() {
+    check(
+        "{{#a}}{{x}}{{#b}}{{x}}{{/b}}{{/a}}",
+        "a:ObjectList{b:Bool,x:Text}",
+    );
+}
+
+#[test]
+fn scope_row_08_section_resolves_to_top() {
+    check(
+        "{{#a}}{{#b}}{{.}}{{/b}}{{/a}} … {{#b}}{{.}}{{/b}}",
+        "a:Bool,b:TextList",
+    );
+}
+
+#[test]
+fn scope_row_09_section_and_value_conflict() {
+    let t = analyze(deck(&[&["{{#x}}{{x}}{{/x}}"]]));
+    error_at(&t, ProblemCode::ValueSectionConflict, 0);
+}
+
+#[test]
+fn scope_row_10_recursive_section() {
+    let t = analyze(deck(&[&["{{#a}}…{{#a}}…{{/a}}…{{/a}}"]]));
+    error_at(&t, ProblemCode::RecursiveSection, 0);
+}
+
+#[test]
+fn scope_shared_direct_uses_forward() {
+    check(
+        "{{#a}}{{x}}{{/a}} … {{#a}}{{#b}}{{x}}{{/b}}{{/a}}",
+        "a:ObjectList{b:Bool,x:Text}",
+    );
+}
+
+#[test]
+fn scope_shared_direct_uses_reverse() {
+    check(
+        "{{#a}}{{#b}}{{x}}{{/b}}{{/a}} … {{#a}}{{x}}{{/a}}",
+        "a:ObjectList{b:Bool,x:Text}",
+    );
+}
+
+#[test]
+fn scope_runtime_shadowing() {
+    let t = analyze(deck(&[&[
+        "{{#tags}}{{name}}{{/tags}}",
+        "{{#chapters}}{{name}}: {{#tags}}{{name}}{{/tags}}{{/chapters}}",
+    ]]));
+    error_at(&t, ProblemCode::ShadowedName, 0);
+}
+
+#[test]
+fn scope_list_conflicts_and_reserved_top_level() {
+    let t = analyze(deck(&[&[
+        "{{.}}\n{{#items}}{{.}} {{item}}{{/items}}\n{{layout}}",
+    ]]));
+    error_at(&t, ProblemCode::CurrentItemOutsideList, 0);
+    error_at(&t, ProblemCode::ListTypeConflict, 1);
+    error_at(&t, ProblemCode::ReservedName, 2);
+    check("{{#a}}{{layout}}{{/a}}", "a:ObjectList{layout:Text}");
+}
+
+#[test]
+fn reports_all_lexical_errors_with_locations() {
+    let t = analyze(deck(&[&[
+        "{{ x }}\n{{a.b}} {{x|y}} {{@x}} {{-x}} {{:x}}\n{{\n}}\n{{length}} {{123}}\n{{#a}}\n{{/b}}\n{{#z}}",
+    ]]));
+    assert!(
+        error_at(&t, ProblemCode::TagWhitespace, 0)
+            .message
+            .contains("{{x}}")
+    );
+    error_at(&t, ProblemCode::InvalidTag, 1);
+    assert_eq!(
+        t.problems()
+            .iter()
+            .filter(|p| p.code == ProblemCode::InvalidTag)
+            .count(),
+        5
+    );
+    error_at(&t, ProblemCode::UnclosedTag, 2);
+    error_at(&t, ProblemCode::UnopenedTag, 3);
+    error_at(&t, ProblemCode::ReservedName, 4);
+    error_at(&t, ProblemCode::MismatchedSection, 6);
+    error_at(&t, ProblemCode::UnclosedSection, 7);
+}
+
+#[test]
+fn paragraph_sections_nest_and_stay_in_one_text_body() {
+    check(
+        "{{#points}}\n{{head}}\n{{#details}}\n{{.}}\n{{/}}\n{{/points}}",
+        "points:ObjectList{details:TextList,head:Text}",
+    );
+    let t = analyze(deck(&[&["text {{#a}}\n{{/a}}", "{{#b}}", "{{/b}}"]]));
+    error_at(&t, ProblemCode::SectionPlacement, 0);
+    error_at(&t, ProblemCode::UnclosedSection, 0);
+    error_at(&t, ProblemCode::UnopenedSection, 0);
+}
+
+#[test]
+fn notes_directives_and_fields_share_the_slide() {
+    let t = analyze(with_notes(
+        &["{{見出し}}\n{{#points}}{{head}}{{/points}}"],
+        "layout: 提案\ndescription：案内\npoints（objects）：箇条書き\npoints.head　：要点\n{{見出し}}\nURL: https://example.com\n10:00 開始",
+    ));
+    assert!(t.problems().is_empty(), "{:?}", t.problems());
+    let layout = &t.layouts()[0];
+    assert_eq!(layout.name, "提案");
+    assert_eq!(layout.description.as_deref(), Some("案内"));
+    assert_eq!(
+        layout.slide_layout.as_ref().unwrap().layout_type.as_deref(),
+        Some("blank")
+    );
+    assert_eq!(
+        schema(&layout.fields),
+        "points:ObjectList{head:Text},見出し:Text"
+    );
+    assert_eq!(layout.fields[0].description.as_deref(), Some("箇条書き"));
+    let FieldType::ObjectList(item) = &layout.fields[0].ty else {
+        panic!("expected object list");
+    };
+    assert_eq!(item[0].description.as_deref(), Some("要点"));
+    let title = &layout.fields[1];
+    assert_eq!(title.occurrences.len(), 2);
+    assert!(
+        title
+            .occurrences
+            .iter()
+            .any(|o| o.notes && o.paragraph == 4)
+    );
+    assert!(
+        title
+            .occurrences
+            .iter()
+            .any(|o| !o.notes && o.paragraph == 0)
+    );
+}
+
+#[test]
+fn notes_near_misses_warnings_and_invalid_definitions() {
+    let t = analyze(with_notes(
+        &["{{title}} {{#points}}{{head}}{{/points}}"],
+        "title(bool):\ntitle :\npoints (text): invalid\nhead.points: unresolved\nlayout: {{title}}\nURL: https://example.com\n10:00 開始",
+    ));
+    let warnings: Vec<_> = t
+        .problems()
+        .iter()
+        .filter(|p| p.severity == Severity::Warning)
+        .collect();
+    assert_eq!(
+        warnings.iter().map(|p| p.paragraph).collect::<Vec<_>>(),
+        [Some(0), Some(1)]
+    );
+    assert!(
+        warnings
+            .iter()
+            .all(|p| p.code == ProblemCode::DirectiveLike && p.shape.is_some())
+    );
+    error_at(&t, ProblemCode::ConflictingHint, 2);
+    error_at(&t, ProblemCode::UnresolvedDirective, 3);
+    error_at(&t, ProblemCode::InvalidDirective, 4);
+}
+
+#[test]
+fn duplicate_layout_names_are_an_error() {
+    let mut p = deck(&[&[], &[]]);
+    for index in 0..2 {
+        p.notes_mut_or_create(index)
+            .unwrap()
+            .body_mut()
+            .unwrap()
+            .set_text("layout: shared")
+            .unwrap();
+    }
+    let t = analyze(p);
+    assert!(
+        t.problems().iter().any(|p| p.slide == 1
+            && p.code == ProblemCode::DuplicateLayout
+            && p.paragraph == Some(0))
+    );
+}
+
+#[test]
+fn tags_split_over_runs_and_proofing_attributes() {
+    let mut p = pkg(deck(&[&["{{title}}\n{{見出し}}"]]));
+    patch(
+        &mut p,
+        SLIDE,
+        "<a:t>{{title}}</a:t>",
+        "<a:t>{{</a:t></a:r><a:r><a:t>title</a:t></a:r><a:r><a:t>}}</a:t>",
+    );
+    patch(
+        &mut p,
+        SLIDE,
+        "<a:t>{{見出し}}</a:t>",
+        "<a:rPr lang=\"en-US\"/><a:t>{{</a:t></a:r><a:r><a:rPr lang=\"ja-JP\" altLang=\"en-US\"/><a:t>見出し</a:t></a:r><a:r><a:rPr dirty=\"0\"/><a:t>}}</a:t>",
+    );
+    let t = analyze_pkg(&p);
+    assert!(t.problems().is_empty(), "{:?}", t.problems());
+    assert_eq!(schema(&t.layouts()[0].fields), "title:Text,見出し:Text");
+    for field in &t.layouts()[0].fields {
+        assert!(!field.single_line);
+    }
+}
+
+#[test]
+fn single_line_uses_replace_rule_five() {
+    let mut p = pkg(deck(&[&[
+        "{{link}} trailing\n{{format}}\n{{plain}}\n{{#items}}{{.}} trailing{{/items}}",
+    ]]));
+    patch(
+        &mut p,
+        SLIDE,
+        "<a:t>{{link}}",
+        "<a:rPr><a:hlinkClick action=\"ppaction://hlinkshowjump?jump=endshow\"/></a:rPr><a:t>{{link}}",
+    );
+    patch(
+        &mut p,
+        SLIDE,
+        "<a:t>{{format}}",
+        "<a:rPr smtId=\"123\"/><a:t>{{format}}",
+    );
+    let t = analyze_pkg(&p);
+    assert!(t.problems().is_empty(), "{:?}", t.problems());
+    let single_line = |name| {
+        t.layouts()[0]
+            .fields
+            .iter()
+            .find(|f| f.name == name)
+            .unwrap()
+            .single_line
+    };
+    assert!(single_line("link"));
+    assert!(single_line("format"));
+    assert!(!single_line("plain"));
+}
+
+#[test]
+fn tags_and_sections_refuse_fields_and_breaks_at_their_positions() {
+    let mut p = pkg(with_notes(
+        &[
+            "{{one}}\n{{two}}\n{{safe}} tail\n{{#inline}}part{{/inline}}\n{{#loop}}\ncopy\n{{/loop}}",
+        ],
+        "layout: cover",
+    ));
+    patch(
+        &mut p,
+        SLIDE,
+        "<a:r><a:t>{{one}}</a:t></a:r>",
+        "<a:fld id=\"{1}\"><a:t>{{one}}</a:t></a:fld>",
+    );
+    patch(
+        &mut p,
+        SLIDE,
+        "{{two}}",
+        "{{tw</a:t></a:r><a:br/><a:r><a:t>o}}",
+    );
+    patch(
+        &mut p,
+        SLIDE,
+        "{{safe}} tail",
+        "{{safe}}</a:t></a:r><a:fld id=\"{2}\"><a:t> tail</a:t></a:fld><a:r><a:t>",
+    );
+    patch(
+        &mut p,
+        SLIDE,
+        "part{{/inline}}",
+        "</a:t></a:r><a:fld id=\"{3}\"><a:t>part</a:t></a:fld><a:r><a:t>{{/inline}}",
+    );
+    patch(
+        &mut p,
+        SLIDE,
+        "<a:r><a:t>copy</a:t></a:r>",
+        "<a:fld id=\"{4}\"><a:t>copy</a:t></a:fld>",
+    );
+    patch(
+        &mut p,
+        SLIDE,
+        "{{#loop}}</a:t></a:r>",
+        "{{#loop}}</a:t></a:r><a:fld id=\"{5}\"><a:t/></a:fld>",
+    );
+    patch(
+        &mut p,
+        NOTES,
+        "layout: cover</a:t></a:r>",
+        "layout: cover</a:t></a:r><a:fld id=\"{6}\"><a:t/></a:fld>",
+    );
+    let t = analyze_pkg(&p);
+    error_at(&t, ProblemCode::FieldInTag, 0);
+    error_at(&t, ProblemCode::BreakInTag, 1);
+    error_at(&t, ProblemCode::SectionCopy, 3);
+    error_at(&t, ProblemCode::FieldInTag, 4);
+    error_at(&t, ProblemCode::SectionCopy, 5);
+    assert!(
+        !t.problems().iter().any(|p| p.paragraph == Some(2)),
+        "{:?}",
+        t.problems()
+    );
+    assert_eq!(
+        t.problems()
+            .iter()
+            .filter(|p| p.code == ProblemCode::FieldInTag && p.paragraph == Some(0))
+            .count(),
+        2
+    );
+}
+
+#[test]
+fn animated_text_and_unsupported_paragraphs_are_located() {
+    let mut p = pkg(deck(&[&["{{value}}", "{{#loop}}copy{{/loop}}", "{{bad}}"]]));
+    patch(
+        &mut p,
+        SLIDE,
+        "</p:sld>",
+        "<p:timing><p:bldLst><p:bldP spid=\"3\" build=\"p\"/></p:bldLst><p:tnLst><p:spTgt spid=\"2\"><p:txEl><p:charRg/></p:txEl></p:spTgt></p:tnLst></p:timing></p:sld>",
+    );
+    patch(
+        &mut p,
+        SLIDE,
+        "<a:p><a:r><a:t>{{bad}}",
+        "<a:p><a:unexpected/><a:r><a:t>{{bad}}",
+    );
+    let t = analyze_pkg(&p);
+    assert_eq!(error_at(&t, ProblemCode::LockedText, 0).shape, Some(2));
+    assert_eq!(error_at(&t, ProblemCode::SectionCopy, 0).shape, Some(3));
+    assert_eq!(
+        error_at(&t, ProblemCode::UnsupportedParagraph, 0).shape,
+        Some(4)
+    );
+}
+
+#[test]
+fn alternate_content_checks_choice_as_well_as_fallback() {
+    let mut p = pkg(deck(&[&["{{value}}"]]));
+    let slide = xml(&p, SLIDE);
+    let start = slide.find("<p:sp>").unwrap();
+    let end = slide.find("</p:sp>").unwrap() + "</p:sp>".len();
+    let full = &slide[start..end];
+    let fallback = full.replace("{{value}}", "plain");
+    let wrapped = format!(
+        "<mc:AlternateContent xmlns:mc=\"{MC}\"><mc:Choice Requires=\"a\">{full}</mc:Choice><mc:Fallback>{fallback}</mc:Fallback></mc:AlternateContent>"
+    );
+    patch(&mut p, SLIDE, full, &wrapped);
+    error_at(&analyze_pkg(&p), ProblemCode::LockedText, 0);
+}
+
+#[test]
+fn slide_jump_custom_show_and_zooms_are_errors() {
+    let mut p = pkg(deck(&[&[], &[]]));
+    let rels = p.relationships(MAIN).unwrap();
+    let slide_type = "http://schemas.openxmlformats.org/officeDocument/2006/relationships/slide";
+    let rid = rels.by_type(slide_type).next().unwrap().id.clone();
+    patch(
+        &mut p,
+        MAIN,
+        "</p:presentation>",
+        &format!(
+            "<p:custShowLst><p:custShow name=\"custom\" id=\"0\"><p:sldLst><p:sld r:id=\"{rid}\"/></p:sldLst></p:custShow></p:custShowLst></p:presentation>"
+        ),
+    );
+    patch(
+        &mut p,
+        SLIDE_RELS,
+        "</Relationships>",
+        &format!(
+            "<Relationship Id=\"rId42\" Type=\"{slide_type}\" Target=\"slide2.xml\"/></Relationships>"
+        ),
+    );
+    patch(
+        &mut p,
+        SLIDE,
+        "</p:spTree>",
+        "<z:sldZmObj xmlns:z=\"http://schemas.microsoft.com/office/powerpoint/2016/slidezoom\" sldId=\"256\"/><z:sectionZm xmlns:z=\"http://schemas.microsoft.com/office/powerpoint/2016/sectionzoom\"/><z:summaryZm xmlns:z=\"http://schemas.microsoft.com/office/powerpoint/2016/summaryzoom\"/></p:spTree>",
+    );
+    let t = analyze_pkg(&p);
+    for code in [
+        ProblemCode::SlideLink,
+        ProblemCode::SlideDelete,
+        ProblemCode::SlideZoom,
+    ] {
+        assert!(
+            t.problems()
+                .iter()
+                .any(|p| p.code == code && p.severity == Severity::Error),
+            "missing {code:?} in {:?}",
+            t.problems()
+        );
+    }
+    assert_eq!(
+        t.problems()
+            .iter()
+            .filter(|p| p.code == ProblemCode::SlideZoom)
+            .count(),
+        3
+    );
+}
+
+#[test]
+fn hidden_slide_sections_and_show_range_are_allowed() {
+    let mut p = pkg(deck(&[&["{{title}}"]]));
+    patch(&mut p, SLIDE, "<p:sld ", "<p:sld show=\"0\" ");
+    patch(
+        &mut p,
+        MAIN,
+        "</p:presentation>",
+        "<p:extLst><p:ext uri=\"{521415D9-36F7-43E2-AB2F-B90AF26B5E84}\"><p14:sectionLst xmlns:p14=\"http://schemas.microsoft.com/office/powerpoint/2010/main\"><p14:section name=\"A\" id=\"{A5D10CBC-8775-4521-AE02-8332358EF15D}\"><p14:sldIdLst><p14:sldId id=\"256\"/></p14:sldIdLst></p14:section></p14:sectionLst></p:ext></p:extLst></p:presentation>",
+    );
+    let props = "ppt/presProps.xml";
+    patch(
+        &mut p,
+        props,
+        "/>",
+        "><p:showPr><p:sldRg st=\"1\" end=\"1\"/></p:showPr></p:presentationPr>",
+    );
+    let t = analyze_pkg(&p);
+    assert!(t.problems().is_empty(), "{:?}", t.problems());
+    assert_eq!(t.layouts()[0].name, "slide1");
+}
+
+#[test]
+fn unreadable_package_errors_but_other_slides_are_still_analysed() {
+    assert!(Template::analyze(b"invalid zip").is_err());
+    let mut p = pkg(deck(&[&[], &["{{survivor}}"]]));
+    p.set_part(SLIDE, b"<broken".to_vec()).unwrap();
+    let t = analyze_pkg(&p);
+    assert!(
+        t.problems()
+            .iter()
+            .any(|entry| entry.slide == 0 && entry.code == ProblemCode::SlideRead)
+    );
+    assert_eq!(schema(&t.layouts()[1].fields), "survivor:Text");
+}
+
+#[test]
+fn inline_and_paragraph_copies_refuse_unclonable_formats() {
+    let mut p = pkg(deck(&[&[
+        "{{#inline}}copy_here{{/inline}}\n{{#paragraph}}\ncopy_paragraph\n{{/paragraph}}",
+    ]]));
+    patch(
+        &mut p,
+        SLIDE,
+        "{{#inline}}copy_here{{/inline}}",
+        "{{#inline}}</a:t></a:r><a:r><a:rPr smtId=\"123\"/><a:t>copy_here</a:t></a:r><a:r><a:t>{{/inline}}",
+    );
+    patch(
+        &mut p,
+        SLIDE,
+        "<a:t>copy_paragraph",
+        "<a:rPr smtId=\"123\"/><a:t>copy_paragraph",
+    );
+    let t = analyze_pkg(&p);
+    error_at(&t, ProblemCode::SectionCopy, 0);
+    error_at(&t, ProblemCode::SectionCopy, 2);
+}
+
+#[test]
+fn markup_compatibility_in_copied_content_is_refused() {
+    let mut p = pkg(deck(&[&[
+        "{{#inline}}copy_here{{/inline}}\n{{#paragraph}}\ncopy_paragraph\n{{/paragraph}}",
+    ]]));
+    let ac = format!(
+        "<mc:AlternateContent xmlns:mc=\"{MC}\"><mc:Fallback><a:r><a:t>fallback</a:t></a:r></mc:Fallback></mc:AlternateContent>"
+    );
+    patch(
+        &mut p,
+        SLIDE,
+        "{{#inline}}copy_here{{/inline}}",
+        &format!("{{{{#inline}}}}</a:t></a:r>{ac}<a:r><a:t>{{{{/inline}}}}"),
+    );
+    patch(&mut p, SLIDE, "<a:r><a:t>copy_paragraph</a:t></a:r>", &ac);
+    let t = analyze_pkg(&p);
+    error_at(&t, ProblemCode::SectionCopy, 0);
+    error_at(&t, ProblemCode::SectionCopy, 2);
+}
+
+#[test]
+fn paragraph_range_targets_refuse_section_copies() {
+    let mut p = pkg(deck(&[&["{{#loop}}\ncopy\n{{/loop}}"]]));
+    patch(
+        &mut p,
+        SLIDE,
+        "</p:sld>",
+        "<p:timing><p:tnLst><p:spTgt spid=\"2\"><p:txEl><p:pRg st=\"0\" end=\"2\"/></p:txEl></p:spTgt></p:tnLst></p:timing></p:sld>",
+    );
+    let t = analyze_pkg(&p);
+    error_at(&t, ProblemCode::SectionCopy, 0);
+    error_at(&t, ProblemCode::SectionCopy, 1);
+}
+
+#[test]
+fn comment_anchors_lock_tags() {
+    let mut p = pkg(deck(&[&["{{locked}}", "{{free}}"]]));
+    p.add_related_part(
+        Some(SLIDE),
+        "http://schemas.microsoft.com/office/2018/10/relationships/comments",
+        ooxml_core::PartNameRequest::Exact("ppt/comments/modernComment1.xml".into()),
+        "application/vnd.ms-powerpoint.comments+xml",
+        br#"<p188:cmLst xmlns:p188="http://schemas.microsoft.com/office/powerpoint/2018/8/main" xmlns:ac="http://schemas.microsoft.com/office/drawing/2013/main/command"><p188:cm><ac:txMkLst><ac:spMk id="2"/><ac:txMk cp="0" len="2"/></ac:txMkLst></p188:cm></p188:cmLst>"#.to_vec(),
+    ).unwrap();
+    let t = analyze_pkg(&p);
+    let problem = error_at(&t, ProblemCode::LockedText, 0);
+    assert_eq!(problem.shape, Some(2));
+    assert!(problem.message.contains("comment"), "{problem:?}");
+    assert!(
+        !t.problems().iter().any(|p| p.shape == Some(3)),
+        "{:?}",
+        t.problems()
+    );
+}
+
+#[test]
+fn table_cells_are_separate_bodies_and_merged_cells_are_locked() {
+    let mut p = pkg(deck(&[&[]]));
+    patch(
+        &mut p,
+        SLIDE,
+        "</p:spTree>",
+        r#"
+        <p:graphicFrame><p:nvGraphicFramePr><p:cNvPr id="2" name="Table"/><p:cNvGraphicFramePr/><p:nvPr/></p:nvGraphicFramePr>
+          <p:xfrm><a:off x="0" y="0"/><a:ext cx="200" cy="100"/></p:xfrm>
+          <a:graphic><a:graphicData uri="http://schemas.openxmlformats.org/drawingml/2006/table"><a:tbl>
+            <a:tblPr/><a:tblGrid><a:gridCol w="100"/><a:gridCol w="100"/></a:tblGrid>
+            <a:tr h="100">
+              <a:tc gridSpan="2"><a:txBody><a:bodyPr/><a:lstStyle/><a:p><a:r><a:t>{{#loop}}</a:t></a:r><a:r><a:t>{{first}}</a:t></a:r></a:p></a:txBody><a:tcPr/></a:tc>
+              <a:tc hMerge="1"><a:txBody><a:bodyPr/><a:lstStyle/><a:p><a:r><a:t>{{/loop}}</a:t></a:r><a:r><a:t>{{second}}</a:t></a:r></a:p></a:txBody><a:tcPr/></a:tc>
+            </a:tr>
+          </a:tbl></a:graphicData></a:graphic>
+        </p:graphicFrame></p:spTree>"#,
+    );
+    let t = analyze_pkg(&p);
+    assert_eq!(error_at(&t, ProblemCode::LockedText, 0).shape, Some(2));
+    error_at(&t, ProblemCode::UnclosedSection, 0);
+    error_at(&t, ProblemCode::UnopenedSection, 0);
+    let fields = &t.layouts()[0].fields;
+    assert_eq!(
+        fields
+            .iter()
+            .find(|field| field.name == "first")
+            .unwrap()
+            .occurrences[0]
+            .cell,
+        Some((0, 0))
+    );
+    assert_eq!(
+        fields
+            .iter()
+            .find(|field| field.name == "second")
+            .unwrap()
+            .occurrences[0]
+            .cell,
+        Some((0, 1))
+    );
+}
+
+#[test]
+fn empty_cached_fields_still_participate_in_tag_and_copy_checks() {
+    let mut p = pkg(deck(&[&["{{tag}}\n{{#loop}}{{/loop}}"]]));
+    patch(
+        &mut p,
+        SLIDE,
+        "{{tag}}",
+        "{{ta</a:t></a:r><a:fld id=\"{1}\"><a:t/></a:fld><a:r><a:t>g}}",
+    );
+    patch(
+        &mut p,
+        SLIDE,
+        "{{#loop}}{{/loop}}",
+        "{{#loop}}</a:t></a:r><a:fld id=\"{2}\"><a:t/></a:fld><a:r><a:t>{{/loop}}",
+    );
+    let t = analyze_pkg(&p);
+    error_at(&t, ProblemCode::FieldInTag, 0);
+    error_at(&t, ProblemCode::SectionCopy, 1);
+}
