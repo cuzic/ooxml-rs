@@ -321,6 +321,92 @@ fn numbered_names_observe_retargeted_relationships() {
     assert_eq!(pkg.free_part_name(request()).unwrap(), "xl/worksheets/sheet4.xml");
 }
 
+const WORKBOOK_RELS_PART: &str = "xl/_rels/workbook.xml.rels";
+
+fn numbered_sheet_name(pkg: &Package) -> String {
+    pkg.free_part_name(PartNameRequest::Numbered("xl/worksheets/sheet{}.xml".into())).unwrap()
+}
+
+#[test]
+fn numbered_names_refresh_after_set_part() {
+    let mut pkg = Package::from_bytes(synthetic()).unwrap();
+    assert_eq!(numbered_sheet_name(&pkg), "xl/worksheets/sheet4.xml");
+
+    let rels = WB_RELS.replace("worksheets/sheet3.xml", "worksheets/sheet4.xml");
+    pkg.set_part(WORKBOOK_RELS_PART, rels.into_bytes()).unwrap();
+
+    assert_eq!(numbered_sheet_name(&pkg), "xl/worksheets/sheet5.xml");
+    assert!(pkg.part_name_in_use("xl/worksheets/sheet4.xml").is_some());
+}
+
+#[test]
+fn numbered_names_refresh_after_xml_part_mut() {
+    let mut pkg = Package::from_bytes(synthetic()).unwrap();
+    assert_eq!(numbered_sheet_name(&pkg), "xl/worksheets/sheet4.xml");
+
+    let rels = WB_RELS.replace("worksheets/sheet3.xml", "worksheets/sheet4.xml");
+    let doc = pkg.xml_part_mut(WORKBOOK_RELS_PART).unwrap();
+    *doc = XmlDocument::parse(rels.as_bytes()).unwrap();
+    doc.force_rerender();
+
+    assert_eq!(numbered_sheet_name(&pkg), "xl/worksheets/sheet5.xml");
+    assert!(pkg.part_name_in_use("xl/worksheets/sheet4.xml").is_some());
+}
+
+#[test]
+fn numbered_names_refresh_after_reset_part() {
+    let original_rels = WB_RELS.replace("worksheets/sheet3.xml", "worksheets/sheet4.xml");
+    let input = build(&[
+        ("[Content_Types].xml", CT_BASE),
+        ("_rels/.rels", ROOT_RELS),
+        ("xl/workbook.xml", WORKBOOK),
+        (WORKBOOK_RELS_PART, &original_rels),
+        ("xl/worksheets/sheet1.xml", "<w/>"),
+    ]);
+    let mut pkg = Package::from_bytes(input).unwrap();
+    let doc = pkg.xml_part_mut(WORKBOOK_RELS_PART).unwrap();
+    *doc = XmlDocument::parse(WB_RELS.as_bytes()).unwrap();
+    doc.force_rerender();
+    assert_eq!(numbered_sheet_name(&pkg), "xl/worksheets/sheet4.xml");
+
+    pkg.reset_part(WORKBOOK_RELS_PART).unwrap();
+
+    assert_eq!(numbered_sheet_name(&pkg), "xl/worksheets/sheet5.xml");
+    assert!(pkg.part_name_in_use("xl/worksheets/sheet4.xml").is_some());
+}
+
+#[test]
+fn numbered_names_refresh_after_rebase_after_save() {
+    let options = ooxml_core::ParseOptions::default().with_max_part_bytes(4096);
+    let mut pkg = Package::from_bytes_with(synthetic(), options).unwrap();
+    let rels = WB_RELS.replace("worksheets/sheet3.xml", "worksheets/sheet20.xml") + &" ".repeat(4096);
+    pkg.set_part(WORKBOOK_RELS_PART, rels.into_bytes()).unwrap();
+    assert_eq!(numbered_sheet_name(&pkg), "xl/worksheets/sheet21.xml");
+
+    let (output, rebase) = pkg.to_bytes_rebasable().unwrap();
+    pkg.rebase_after_save(rebase.unwrap()).unwrap();
+
+    // The replacement now reads from the ZIP and exceeds its inflation limit.
+    assert_matches!(pkg.read_part(WORKBOOK_RELS_PART), Err(Error::PartTooLarge { .. }));
+    let reopened = Package::from_bytes_with(output, options).unwrap();
+    assert_eq!(numbered_sheet_name(&reopened), "xl/worksheets/sheet4.xml");
+    assert_eq!(numbered_sheet_name(&pkg), numbered_sheet_name(&reopened));
+    assert!(pkg.part_name_in_use("xl/worksheets/sheet20.xml").is_none());
+}
+
+#[test]
+fn numbered_names_and_override_lookup_after_override_removal() {
+    let mut pkg = Package::from_bytes(synthetic()).unwrap();
+    assert_eq!(numbered_sheet_name(&pkg), "xl/worksheets/sheet4.xml");
+    assert_eq!(pkg.content_type("xl/media/image1.png"), Some("image/png"));
+
+    pkg.remove_parts(&["xl/worksheets/sheet3.xml", "xl/drawings/drawing1.xml"], &[REL_WS, REL_DRAWING]).unwrap();
+
+    assert_eq!(pkg.content_type("xl/worksheets/sheet3.xml"), Some("application/xml"));
+    assert_eq!(pkg.content_type("xl/media/image1.png"), Some("image/png"));
+    assert_eq!(numbered_sheet_name(&pkg), "xl/worksheets/sheet4.xml");
+}
+
 #[test]
 fn related_part_and_relationship_ids() {
     let input = synthetic();
