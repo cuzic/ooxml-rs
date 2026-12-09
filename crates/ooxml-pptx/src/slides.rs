@@ -255,7 +255,6 @@ impl crate::Presentation {
     /// The section lists (`None` without sections), checked against
     /// `p:sldIdLst` (ADR-0012 §5).
     fn sections(&mut self) -> Result<Option<Vec<Vec<u32>>>> {
-        let ids = self.slide_ids();
         let main = self.main.clone();
         let root = self.tree(&main)?.root();
         let mut all = 0usize;
@@ -292,7 +291,7 @@ impl crate::Presentation {
             }
             sections.push(v);
         }
-        if sections.concat() != ids {
+        if sections.iter().flatten().copied().ne(self.slides.iter().map(|entry| entry.slide_id)) {
             return Err(Error::SectionsInconsistent);
         }
         Ok(Some(sections))
@@ -325,8 +324,9 @@ impl crate::Presentation {
     /// allocated or removed in this session, at least 256 (ADR-0012 §3).
     fn next_slide_id(&self) -> Result<u32> {
         let max = self
-            .slide_ids()
-            .into_iter()
+            .slides
+            .iter()
+            .map(|entry| entry.slide_id)
             .chain([self.slide_id_high_water, 255])
             .max()
             .unwrap_or(255);
@@ -371,7 +371,6 @@ impl crate::Presentation {
         rid: &str,
         sections: &Option<Vec<Vec<u32>>>,
     ) -> Result<XmlDocument> {
-        let ids = self.slide_ids();
         let main = self.main.clone();
         let mut doc = self.tree(&main)?.clone();
         {
@@ -382,7 +381,7 @@ impl crate::Presentation {
             s.set_attr(pml::SlideId::ATTR_R_ID, rid)?;
         }
         if let Some(secs) = sections {
-            insert_into_sections(&mut doc, secs, &ids, at, id)?;
+            insert_into_sections(&mut doc, secs, &self.slide_ids(), at, id)?;
         }
         Ok(doc)
     }

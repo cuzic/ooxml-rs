@@ -1656,6 +1656,20 @@ fn an_alias_does_not_add_an_editable_entry_when_a_slide_has_multiple_claims() {
 }
 
 #[test]
+fn slide_scan_uses_the_first_relationship_with_a_repeated_id() {
+    let original = fixture("poi/sample.pptx");
+    let input = patch(&original, "ppt/_rels/presentation.xml.rels", |s| {
+        s.replace(
+            "</Relationships>",
+            r#"<Relationship Id="rId2" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/slide" Target="slides/slide2.xml"/></Relationships>"#,
+        )
+    });
+    let p = Presentation::from_bytes(input).unwrap();
+    let names: Vec<_> = p.slides().map(|slide| slide.unwrap().part_name).collect();
+    assert_eq!(names, [FIRST_SLIDE, "ppt/slides/slide2.xml"]);
+}
+
+#[test]
 fn missing_and_external_slide_targets_stay_dangling() {
     let original = fixture("poi/sample.pptx");
     for value in ["slides/missing.xml\"", "slides/slide1.xml\" TargetMode=\"External\""] {
