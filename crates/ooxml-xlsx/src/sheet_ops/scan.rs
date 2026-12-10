@@ -212,25 +212,103 @@ fn scan(part: &str, bytes: &[u8], kind: PartKind, name: &str, edit: Option<&Pref
 /// (`fold` of one character is `perchar` of it, up to `ς`: tested for every
 /// character). The raw text can only contain more than any one value.
 pub(super) fn cannot_mention(bytes: &[u8], name: &str) -> bool {
+    Needle::new(name).part_cannot_mention(bytes)
+}
+
+/// What a text or part must contain, folded, to mention the sheet `name`
+/// (see [`cannot_mention`]): the longest run of `perchar(name)` without a
+/// delimiter. `None`: nothing to search for, nothing is skipped.
+pub(super) struct Needle {
+    run: Option<String>,
     #[cfg(test)]
-    if let Some(answer) = prefilter_mode::answer(bytes, name) {
-        return answer;
+    name: String,
+}
+
+impl Needle {
+    pub(super) fn new(name: &str) -> Self {
+        let folded: String = name.chars().flat_map(perchar).collect();
+        let run = folded
+            .split(|c: char| matches!(c, ' ' | '\t' | '\n' | '\r' | '\'' | '"' | '&' | '<' | '>' | '\u{fffd}'))
+            .filter(|run| !run.is_empty())
+            .fold(None::<&str>, |best, run| match best {
+                Some(b) if b.len() >= run.len() => Some(b),
+                _ => Some(run),
+            })
+            .map(str::to_owned);
+        Needle {
+            run,
+            #[cfg(test)]
+            name: name.to_owned(),
+        }
     }
-    if matches!(bytes, [0xff, 0xfe, ..] | [0xfe, 0xff, ..]) {
+
+    /// `true` only if no text or attribute value of this raw part can satisfy
+    /// `mentions_prefix(value, name)`.
+    pub(super) fn part_cannot_mention(&self, bytes: &[u8]) -> bool {
+        #[cfg(test)]
+        if let Some(answer) = prefilter_mode::answer(bytes, &self.name) {
+            return answer;
+        }
+        let Some(run) = &self.run else { return false };
+        if matches!(bytes, [0xff, 0xfe, ..] | [0xfe, 0xff, ..]) {
+            return false;
+        }
+        let Ok(text) = std::str::from_utf8(bytes) else { return false };
+        #[cfg(test)]
+        let hazards = prefilter_mode::MODE.get() != prefilter_mode::Mode::IgnoresHazards;
+        #[cfg(not(test))]
+        let hazards = true;
+        if hazards && has_markup_hazard(text) {
+            return false;
+        }
+        !contains_folded(text, run)
+    }
+
+    /// `true` only if this decoded text (a formula, a location, a name's
+    /// text) cannot satisfy `mentions_prefix(text, name)`, nor name the sheet
+    /// in a prefix `rewrite_formula` or `rewrite_location` would rewrite
+    /// (such a prefix is `fold(a) == fold(name)`, `a` the prefix text with its
+    /// quotes undone: it holds every run of `perchar(name)`).
+    pub(super) fn text_cannot_mention(&self, text: &str) -> bool {
+        #[cfg(test)]
+        if let Some(answer) = prefilter_mode::answer(text.as_bytes(), &self.name) {
+            return answer;
+        }
+        self.run.as_ref().is_some_and(|run| !contains_folded(text, run))
+    }
+}
+
+/// Is `run` (already folded per character) inside the per-character fold of `text`?
+fn contains_folded(text: &str, run: &str) -> bool {
+    if text.is_ascii() {
+        // ASCII letters fold to their lower case, nothing else changes
+        if run.is_ascii() {
+            let (hay, needle) = (text.as_bytes(), run.as_bytes());
+            if hay.len() < 4096 {
+                return hay.windows(needle.len()).any(|w| w.eq_ignore_ascii_case(needle));
+            }
+            return text.to_ascii_lowercase().contains(run);
+        }
         return false;
     }
-    let Ok(text) = std::str::from_utf8(bytes) else { return false };
-    let bytes = text.as_bytes();
-    if has_markup_hazard(bytes) {
-        return false;
+    // ASCII stretches are lower-cased in bulk, any other character folds alone
+    let mut out: Vec<u8> = Vec::with_capacity(text.len());
+    let mut rest = text;
+    while !rest.is_empty() {
+        let n = rest.bytes().position(|b| !b.is_ascii()).unwrap_or(rest.len());
+        let start = out.len();
+        out.extend_from_slice(&rest.as_bytes()[..n]);
+        out[start..].make_ascii_lowercase();
+        rest = &rest[n..];
+        if let Some(c) = rest.chars().next() {
+            let mut buf = [0; 4];
+            for f in perchar(c) {
+                out.extend_from_slice(f.encode_utf8(&mut buf).as_bytes());
+            }
+            rest = &rest[c.len_utf8()..];
+        }
     }
-    let Some(run) = needle(name) else { return false };
-    if run.is_ascii() && bytes.is_ascii() {
-        // the same fold on ASCII, without a character loop
-        return !String::from_utf8_lossy(&bytes.to_ascii_lowercase()).contains(run.as_str());
-    }
-    let folded: String = text.chars().flat_map(perchar).collect();
-    !folded.contains(run.as_str())
+    String::from_utf8(out).is_ok_and(|folded| folded.contains(run))
 }
 
 /// `upper` then `lower` case of one character (what `fold` does to a string,
@@ -239,43 +317,20 @@ fn perchar(c: char) -> impl Iterator<Item = char> {
     c.to_uppercase().flat_map(char::to_lowercase)
 }
 
-/// The longest run of `perchar(name)` without a delimiter, or `None`.
-fn needle(name: &str) -> Option<String> {
-    let folded: String = name.chars().flat_map(perchar).collect();
-    folded
-        .split(|c: char| matches!(c, ' ' | '\t' | '\n' | '\r' | '\'' | '"' | '&' | '<' | '>' | '\u{fffd}'))
-        .filter(|run| !run.is_empty())
-        .fold(None::<&str>, |best, run| match best {
-            Some(b) if b.len() >= run.len() => Some(b),
-            _ => Some(run),
-        })
-        .map(str::to_owned)
-}
-
 /// Something other than literal text can feed a value: see [`cannot_mention`].
-fn has_markup_hazard(bytes: &[u8]) -> bool {
-    if bytes.windows(2).any(|w| w == b"&#" || w == b"<!") {
+fn has_markup_hazard(text: &str) -> bool {
+    if text.contains("&#") || text.contains("<!") {
         return true;
     }
     // a PI other than the declaration at the very start
-    let mut from = 0;
-    while let Some(at) = bytes[from..].windows(2).position(|w| w == b"<?") {
-        let at = from + at;
-        if at != 0 && !(at == 3 && bytes.starts_with(&[0xEF, 0xBB, 0xBF])) {
-            return true;
-        }
-        from = at + 2;
+    if text.match_indices("<?").any(|(at, _)| at != 0 && !(at == '\u{feff}'.len_utf8() && text.starts_with('\u{feff}'))) {
+        return true;
     }
     // `_xHHHH_`, the escape `escape::decode` reads (`_xlfn.` is not one)
-    let mut from = 0;
-    while let Some(at) = bytes[from..].windows(2).position(|w| w == b"_x") {
-        let at = from + at;
-        if bytes.get(at + 2..at + 7).is_some_and(|e| e[..4].iter().all(u8::is_ascii_hexdigit) && e[4] == b'_') {
-            return true;
-        }
-        from = at + 1;
-    }
-    false
+    let bytes = text.as_bytes();
+    text.match_indices("_x").any(|(at, _)| {
+        bytes.get(at + 2..at + 7).is_some_and(|e| e[..4].iter().all(u8::is_ascii_hexdigit) && e[4] == b'_')
+    })
 }
 
 /// Test switches for the prefilter: off (the reference), and two mutants that
@@ -293,6 +348,8 @@ pub(super) mod prefilter_mode {
         MissesQuoted,
         /// mutant: `name!` and `'name'!`, so a 3-D endpoint `name:X!` is missed
         MissesEndpoints,
+        /// mutant: entities, comments, CDATA and `_xHHHH_` escapes are not treated as hiding a name
+        IgnoresHazards,
     }
 
     thread_local! {
@@ -304,7 +361,7 @@ pub(super) mod prefilter_mode {
         let name = name.to_lowercase();
         let any = |forms: &[String]| forms.iter().any(|f| text.contains(f.as_str()));
         match MODE.get() {
-            Mode::On => None,
+            Mode::On | Mode::IgnoresHazards => None,
             Mode::Off => Some(false),
             Mode::MissesQuoted => Some(!any(&[format!("{name}!")])),
             Mode::MissesEndpoints => Some(!any(&[format!("{name}!"), format!("{name}'!")])),

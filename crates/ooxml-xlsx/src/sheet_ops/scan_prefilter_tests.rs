@@ -72,9 +72,13 @@ enum At {
     DefinedName,
     /// text of a cached value (neither a rewrite nor a refusal)
     CachedValue,
+    /// `hyperlink/@location` (rewritten)
+    Hyperlink,
+    /// a chart series formula (rewritten)
+    Chart,
 }
 
-const PLACES: [At; 7] = [At::Validation, At::ConditionalFormat, At::DrawingAttribute, At::BrokenPart, At::CellFormula, At::DefinedName, At::CachedValue];
+const PLACES: [At; 9] = [At::Validation, At::ConditionalFormat, At::DrawingAttribute, At::BrokenPart, At::CellFormula, At::DefinedName, At::CachedValue, At::Hyperlink, At::Chart];
 
 fn case(at: At, sheets: &[&str], f: &str) -> Vec<u8> {
     // sheet 0 is the host; `f` is XML text, spelled as the part holds it
@@ -87,6 +91,8 @@ fn case(at: At, sheets: &[&str], f: &str) -> Vec<u8> {
         At::BrokenPart => extra.push(("xl/extra/broken.xml", "application/vnd.ms-excel.custom+xml", format!("<root><unclosed>{f}"))),
         At::CellFormula => data = format!(r#"<row r="1"><c r="A1"><f>{f}</f></c></row>"#),
         At::DefinedName => names = format!(r#"<definedName name="N1">{f}</definedName>"#),
+        At::Hyperlink => tail = format!(r#"<hyperlinks><hyperlink ref="A1" location="{f}"/></hyperlinks>"#),
+        At::Chart => extra.push(("xl/charts/chart1.xml", "application/vnd.openxmlformats-officedocument.drawingml.chart+xml", format!(r#"<c:chartSpace xmlns:c="http://schemas.openxmlformats.org/drawingml/2006/chart"><c:chart><c:plotArea><c:barChart><c:ser><c:val><c:numRef><c:f>{f}</c:f></c:numRef></c:val></c:ser></c:barChart></c:plotArea></c:chart></c:chartSpace>"#))),
         At::CachedValue => data = format!(r#"<row r="1"><c r="A1" t="str"><v>{f}</v></c></row>"#),
     }
     let rest: Vec<(&str, String, String)> = sheets.iter().map(|n| (*n, String::new(), String::new())).collect();
@@ -315,4 +321,12 @@ fn mutant_prefilter_missing_3d_endpoints_is_killed() {
     let diffs = differences(Mode::MissesEndpoints, &reference);
     assert!(!diffs.is_empty(), "the corpus does not see a prefilter that misses 3-D endpoints");
     assert!(diffs.iter().any(|d| d.contains("SUM(Sheet1:Zed!A1)")), "{diffs:#?}");
+}
+
+#[test]
+fn mutant_prefilter_ignoring_entities_and_escapes_is_killed() {
+    let reference = with_mode(Mode::Off);
+    let diffs = differences(Mode::IgnoresHazards, &reference);
+    assert!(diffs.iter().any(|d| d.contains("&#")), "{diffs:#?}");
+    assert!(diffs.iter().any(|d| d.contains("_x0044_")), "{diffs:#?}");
 }
