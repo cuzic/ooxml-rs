@@ -184,6 +184,134 @@ fn scan(part: &str, bytes: &[u8], kind: PartKind, name: &str, edit: Option<&Pref
     }
 }
 
+/// Can the scan of this part (with an edit, so only sheet-prefix hits refuse)
+/// be skipped because no text or attribute value in it can satisfy
+/// [`mentions_prefix`]`(value, name)`? `false` means "scan it": the answer is
+/// conservative, a `true` is a proof.
+///
+/// `mentions_prefix` finds `fold(name)` (or its quote-doubled form) inside
+/// `fold(value)`. Let `R` be a maximal run of `perchar(name)` between
+/// delimiters that no entity, normalization or escape can spell or change:
+/// ASCII whitespace (attribute values and line ends are normalized), `'` `"`
+/// `&` `<` `>` (named entities), and U+FFFD (an unknown entity decodes to it).
+/// Both patterns contain `R` whole (the quoted form only doubles `'`, a
+/// delimiter). So a hit needs `R` inside the decoded value, and the decoded
+/// value's characters in `R` are literal characters of the raw part, in
+/// order, unless something other than literal text feeds the value:
+/// - a numeric character reference (`&#`), a comment, CDATA, a DOCTYPE or a PI
+///   (`<!`, `<?` past the declaration): then this returns `false`;
+/// - an `_xHHHH_` escape (`escape::decode`): `false` if the part has one;
+/// - UTF-16 or bytes that are not UTF-8: `false` (the scan reads them as text).
+/// The scan's fall-back for a part that does not parse (`scan_text`) calls
+/// `mentions_prefix` on the raw text, which contains `R` too when it hits.
+/// Folding is compared per character (`perchar`: upper then lower case of each
+/// character). `fold(s)` is `perchar(s)` with a final `σ` written `ς`, the one
+/// context rule of the string fold, and `perchar` never writes `ς`: so
+/// `fold(name)` inside `fold(value)` means `perchar(name)` inside
+/// `perchar(value)`, whatever the neighbours of a value in the raw part are
+/// (`fold` of one character is `perchar` of it, up to `ς`: tested for every
+/// character). The raw text can only contain more than any one value.
+pub(super) fn cannot_mention(bytes: &[u8], name: &str) -> bool {
+    #[cfg(test)]
+    if let Some(answer) = prefilter_mode::answer(bytes, name) {
+        return answer;
+    }
+    if matches!(bytes, [0xff, 0xfe, ..] | [0xfe, 0xff, ..]) {
+        return false;
+    }
+    let Ok(text) = std::str::from_utf8(bytes) else { return false };
+    let bytes = text.as_bytes();
+    if has_markup_hazard(bytes) {
+        return false;
+    }
+    let Some(run) = needle(name) else { return false };
+    if run.is_ascii() && bytes.is_ascii() {
+        // the same fold on ASCII, without a character loop
+        return !String::from_utf8_lossy(&bytes.to_ascii_lowercase()).contains(run.as_str());
+    }
+    let folded: String = text.chars().flat_map(perchar).collect();
+    !folded.contains(run.as_str())
+}
+
+/// `upper` then `lower` case of one character (what `fold` does to a string,
+/// without the string-level final-sigma rule).
+fn perchar(c: char) -> impl Iterator<Item = char> {
+    c.to_uppercase().flat_map(char::to_lowercase)
+}
+
+/// The longest run of `perchar(name)` without a delimiter, or `None`.
+fn needle(name: &str) -> Option<String> {
+    let folded: String = name.chars().flat_map(perchar).collect();
+    folded
+        .split(|c: char| matches!(c, ' ' | '\t' | '\n' | '\r' | '\'' | '"' | '&' | '<' | '>' | '\u{fffd}'))
+        .filter(|run| !run.is_empty())
+        .fold(None::<&str>, |best, run| match best {
+            Some(b) if b.len() >= run.len() => Some(b),
+            _ => Some(run),
+        })
+        .map(str::to_owned)
+}
+
+/// Something other than literal text can feed a value: see [`cannot_mention`].
+fn has_markup_hazard(bytes: &[u8]) -> bool {
+    if bytes.windows(2).any(|w| w == b"&#" || w == b"<!") {
+        return true;
+    }
+    // a PI other than the declaration at the very start
+    let mut from = 0;
+    while let Some(at) = bytes[from..].windows(2).position(|w| w == b"<?") {
+        let at = from + at;
+        if at != 0 && !(at == 3 && bytes.starts_with(&[0xEF, 0xBB, 0xBF])) {
+            return true;
+        }
+        from = at + 2;
+    }
+    // `_xHHHH_`, the escape `escape::decode` reads (`_xlfn.` is not one)
+    let mut from = 0;
+    while let Some(at) = bytes[from..].windows(2).position(|w| w == b"_x") {
+        let at = from + at;
+        if bytes.get(at + 2..at + 7).is_some_and(|e| e[..4].iter().all(u8::is_ascii_hexdigit) && e[4] == b'_') {
+            return true;
+        }
+        from = at + 1;
+    }
+    false
+}
+
+/// Test switches for the prefilter: off (the reference), and two mutants that
+/// look for fewer spellings than `mentions_prefix` accepts.
+#[cfg(test)]
+pub(super) mod prefilter_mode {
+    use std::cell::Cell;
+
+    #[derive(Clone, Copy, PartialEq, Eq, Debug)]
+    pub(crate) enum Mode {
+        On,
+        /// never skip: every part is scanned (what main does)
+        Off,
+        /// mutant: only `name!` is looked for, so `'name'!` (quoted) is missed
+        MissesQuoted,
+        /// mutant: `name!` and `'name'!`, so a 3-D endpoint `name:X!` is missed
+        MissesEndpoints,
+    }
+
+    thread_local! {
+        pub(crate) static MODE: Cell<Mode> = const { Cell::new(Mode::On) };
+    }
+
+    pub(super) fn answer(bytes: &[u8], name: &str) -> Option<bool> {
+        let text = String::from_utf8_lossy(bytes).to_lowercase();
+        let name = name.to_lowercase();
+        let any = |forms: &[String]| forms.iter().any(|f| text.contains(f.as_str()));
+        match MODE.get() {
+            Mode::On => None,
+            Mode::Off => Some(false),
+            Mode::MissesQuoted => Some(!any(&[format!("{name}!")])),
+            Mode::MissesEndpoints => Some(!any(&[format!("{name}!"), format!("{name}'!")])),
+        }
+    }
+}
+
 fn scan_text(part: &str, text: &str, name: &str) -> Result<()> {
     if mentions_prefix(text, name) {
         return Err(Error::UnrewritableReference { part: part.to_owned(), location: "a part that is not well-formed XML".into() });

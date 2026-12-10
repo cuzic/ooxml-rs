@@ -18,6 +18,8 @@ mod scan;
 mod table_rename;
 #[cfg(test)]
 mod structural_calc_tests;
+#[cfg(test)]
+mod scan_prefilter_tests;
 
 /// The one sheet-prefix quoting rule (ADR-0009 §6 "Quoting"), shared by
 /// every writer of `Sheet!` prefixes (issue #112).
@@ -1851,7 +1853,11 @@ impl Workbook {
             } else {
                 locations::additional_part(&essence)
             };
-            scan_part(p, &self.pkg.read_part(p)?, kind, name, Some(edit))?;
+            let bytes = self.pkg.read_part(p)?;
+            if scan::cannot_mention(&bytes, name) {
+                continue;
+            }
+            scan_part(p, &bytes, kind, name, Some(edit))?;
         }
         Ok(())
     }
