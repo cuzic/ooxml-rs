@@ -153,6 +153,15 @@ impl CensusReuse<'_> {
             }
             // a strip's mark on an array anchor is the session's: a scan reads false
             c.results_stripped = c.results_stripped && self.keep_results_stripped;
+            // a strip removed the cached value `spill_error` was read from; a scan reads false
+            // (the other fields come from `f` and `cm`, which a strip leaves alone)
+            #[cfg(test)]
+            let keep_spill = crate::workbook::NARROW_MUTANT.with(std::cell::Cell::get) == crate::workbook::NarrowMutant::CensusKeepsSpill;
+            #[cfg(not(test))]
+            let keep_spill = false;
+            if !keep_spill {
+                c.spill_error &= c.has_cache;
+            }
             census.push(c);
         }
         census.vm_cells.extend(self.old.vm_cells.iter().filter(|(s, _)| *s == old).map(|(_, at)| (sheet, *at)));

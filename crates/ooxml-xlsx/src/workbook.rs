@@ -1108,6 +1108,8 @@ pub(crate) enum NarrowMutant {
     None,
     /// The census slices are copied under their old sheet index.
     CensusKeepsOldIndex,
+    /// The copied census slices keep `spill_error` after a strip lowered `has_cache`.
+    CensusKeepsSpill,
     /// The row indexes and contexts keep their old keys (after a move they name other sheets).
     StaleIndexKeys,
     /// The first visible sheet's context is not loaded, as a fresh open does.

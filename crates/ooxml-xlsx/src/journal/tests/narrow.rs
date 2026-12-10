@@ -389,3 +389,60 @@ fn the_built_in_comparison_sees_a_mutant() {
     NARROW_MUTANT.with(|c| c.set(NarrowMutant::None));
     assert!(r.is_err());
 }
+
+/// `narrow_base` with Sheet1!G2's cache replaced by `#SPILL!` (a third-party writer's file).
+fn spill_base() -> Vec<u8> {
+    use std::io::{Cursor, Read, Write};
+    let (from, to) = (r#"<c r="G2" t="n"><f>Sheet2!A1+1</f><v>3</v></c>"#, r#"<c r="G2" t="e"><f>Sheet2!A1+1</f><v>#SPILL!</v></c>"#);
+    let mut z = zip::ZipArchive::new(Cursor::new(narrow_base())).unwrap();
+    let mut out = zip::ZipWriter::new(Cursor::new(Vec::new()));
+    let opts = zip::write::SimpleFileOptions::default().compression_method(zip::CompressionMethod::Deflated);
+    for i in 0..z.len() {
+        let mut f = z.by_index(i).unwrap();
+        let name = f.name().unwrap().into_owned();
+        let mut body = Vec::new();
+        f.read_to_end(&mut body).unwrap();
+        if name == "xl/worksheets/sheet1.xml" {
+            let text = String::from_utf8(body).unwrap();
+            assert_eq!(text.matches(from).count(), 1);
+            body = text.replace(from, to).into_bytes();
+        }
+        out.start_file(name, opts).unwrap();
+        out.write_all(&body).unwrap();
+    }
+    out.finish().unwrap().into_inner()
+}
+
+/// PR #575 round 1 M1: a strip lowers `has_cache` and a scan then reads `spill_error` false;
+/// the census slice a narrowed rebuild copies must say the same, so that (1) it equals a fresh
+/// open and (2) later writes behave as they do after a reopen (no stale spill area).
+fn spill_session(op: SheetOp) -> Result<(), String> {
+    let mut live = Workbook::from_bytes(spill_base()).unwrap();
+    load_all(&mut live);
+    live.worksheet_by_name("Sheet2").unwrap().cell_mut(0, 0).unwrap().set_number(5.0).unwrap();
+    op(&mut live).map_err(|e| format!("{e:?}"))?;
+    fresh_diff(&mut live)?;
+    let mut reopened = Workbook::from_bytes(live.to_bytes().unwrap()).unwrap();
+    for wb in [&mut live, &mut reopened] {
+        wb.worksheet_by_name("Sheet3").unwrap().cell_mut(1, 0).unwrap().set_formula_with_result("Sheet2!D9", CellValue::Number(7.0)).unwrap();
+        wb.worksheet_by_name("Sheet1").unwrap().cell_mut(0, 0).unwrap().set_number(6.0).unwrap();
+    }
+    if live.to_bytes().unwrap() != reopened.to_bytes().unwrap() {
+        return Err("a later write differs from the same write after a reopen".into());
+    }
+    Ok(())
+}
+
+#[test]
+fn a_stripped_spill_cache_does_not_survive_a_narrowed_rebuild() {
+    for (name, op) in [("add", OPS[0].1), ("move", OPS[6].1), ("rename", OPS[10].1)] {
+        with_mutant(NarrowMutant::None, || spill_session(op)).unwrap_or_else(|e| panic!("{name}: {e}"));
+    }
+}
+
+/// Mutant: the copied slice keeps `spill_error` after its cache was stripped.
+#[test]
+fn mutant_stale_spill_error_is_killed() {
+    let e = with_mutant(NarrowMutant::CensusKeepsSpill, || spill_session(OPS[0].1)).expect_err("the mutant is seen");
+    assert!(e.contains("spill_error") || e.contains("later write"), "{e}");
+}
