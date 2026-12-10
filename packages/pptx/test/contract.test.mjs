@@ -102,6 +102,31 @@ test("ESM round trip, validation limits, and error paths", async () => {
   await assert.rejects(esm.analyzeTemplate(new Uint8Array()), esm.TemplateError);
 });
 
+test("validation combines shape and template errors before applying the limit", async () => {
+  const info = await esm.analyzeTemplate(pptx);
+  const { title, ...withoutTitle } = populated;
+  const data = { slides: [{ ...withoutTitle, extra: 1 }] };
+  const errors = await esm.validateData(info, data);
+  assert.deepEqual(errors.map(({ path, code }) => [path, code]), [
+    ["/slides/0/extra", "UnknownKey"],
+    ["/slides/0/title", "MissingKey"],
+  ]);
+  assert.deepEqual(await esm.validateData(info, data, { limit: 1 }), [
+    errors[0],
+    { path: "", code: "Truncated", message: "2 errors; the first 1 are shown" },
+  ]);
+
+  const before = pptx.slice();
+  await assert.rejects(esm.renderPptx(pptx, data), (error) => {
+    assert.ok(error instanceof esm.TemplateError);
+    assert.deepEqual(error.errors.map(({ path, code }) => [path, code]), [
+      ["/slides/0/extra", "WrongType"],
+    ]);
+    return true;
+  });
+  assert.deepEqual(pptx, before);
+});
+
 test("render and validation reject unpaired surrogates in JSON text and objects", async () => {
   const info = await esm.analyzeTemplate(pptx);
   const before = pptx.slice();

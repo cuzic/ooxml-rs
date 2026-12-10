@@ -110,6 +110,16 @@ impl Template {
     /// Checks all slides and returns every error with its JSON Pointer.
     pub fn validate(&self, data: &Data) -> Vec<DataError> {
         let mut errors = Vec::new();
+        self.validate_document(data.slides.is_empty(), &mut errors);
+        for (i, slide) in data.slides.iter().enumerate() {
+            let path = index("/slides", i);
+            check_duplicates(&slide.values, &path, &mut errors);
+            self.validate_slide(slide, &path, &mut errors);
+        }
+        errors
+    }
+
+    pub(super) fn validate_document(&self, empty_slides: bool, errors: &mut Vec<DataError>) {
         for p in self
             .problems()
             .iter()
@@ -126,27 +136,30 @@ impl Template {
                 ),
             ));
         }
-        if data.slides.is_empty() {
+        if empty_slides {
             errors.push(DataError::new(
                 "/slides",
                 DataErrorCode::NoSlides,
                 "Provide at least one slide.",
             ));
         }
-        for (i, slide) in data.slides.iter().enumerate() {
-            let path = index("/slides", i);
-            check_duplicates(&slide.values, &path, &mut errors);
-            if let Some(layout) = self.layouts().iter().find(|l| l.name == slide.layout) {
-                validate_object(&layout.fields, &slide.values, &path, &mut errors);
-            } else {
-                errors.push(DataError::new(
-                    &pointer(&path, "layout"),
-                    DataErrorCode::UnknownLayout,
-                    format!("Unknown layout {:?}.", slide.layout),
-                ));
-            }
+    }
+
+    pub(super) fn validate_slide(
+        &self,
+        slide: &SlideData,
+        path: &str,
+        errors: &mut Vec<DataError>,
+    ) {
+        if let Some(layout) = self.layouts().iter().find(|l| l.name == slide.layout) {
+            validate_object(&layout.fields, &slide.values, path, errors);
+        } else {
+            errors.push(DataError::new(
+                &pointer(path, "layout"),
+                DataErrorCode::UnknownLayout,
+                format!("Unknown layout {:?}.", slide.layout),
+            ));
         }
-        errors
     }
 }
 
