@@ -274,11 +274,20 @@ fn a_refused_sheet_op_changes_nothing() {
 fn a_census_the_old_state_cannot_vouch_for_does_the_whole_rebuild() {
     let mut wb = Workbook::from_bytes(narrow_base()).unwrap();
     load_all(&mut wb);
-    let taken = (narrowed(), fell_back());
     wb.census.bx_any = true;
+    let taken = (narrowed(), fell_back());
     wb.add_sheet("A0", 0).unwrap();
     assert_eq!((narrowed(), fell_back()), taken, "no narrowed rebuild was counted");
     fresh_diff(&mut wb).unwrap();
+    // a census read against a `cm` block the metadata part no longer has: the slices are not
+    // copied (a fall back, counted), the shared-string cache is still the part's
+    let mut wb = Workbook::from_bytes(narrow_base()).unwrap();
+    wb.census.dynamic_cms.insert(99);
+    let taken = (narrowed(), fell_back());
+    wb.add_sheet("A0", 0).unwrap();
+    assert_eq!((narrowed(), fell_back()), (taken.0, taken.1 + 1), "the narrowed rebuild fell back to the scan");
+    fresh_diff(&mut wb).unwrap();
+    assert!(wb.shared_strings.is_some(), "the cache of the untouched sst part is kept");
 }
 
 /// A sheet's row index and context move with it: after a move they are still there (the

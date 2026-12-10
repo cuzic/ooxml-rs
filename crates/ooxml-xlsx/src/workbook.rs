@@ -498,7 +498,9 @@ impl Workbook {
             self.workbook_part = l.workbook_part;
             self.sheets = l.sheets;
             self.first_visible = l.first_visible;
-            if !(reused && keep_sst) {
+            // `load` read no items when `reuse` said the cache is kept, whether or not the census
+            // slices were reused
+            if !keep_sst {
                 self.shared_strings = l.shared_strings;
             }
             self.census = l.census;
