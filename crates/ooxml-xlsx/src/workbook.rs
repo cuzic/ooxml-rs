@@ -1134,13 +1134,16 @@ thread_local! { pub(crate) static PROF: std::cell::RefCell<Vec<(&'static str, f6
 #[cfg(test)]
 type Tick = std::time::Instant;
 #[cfg(not(test))]
-type Tick = ();
+#[derive(Clone, Copy)]
+struct Tick;
 #[cfg(test)]
 fn tick() -> Tick {
     std::time::Instant::now()
 }
 #[cfg(not(test))]
-fn tick() -> Tick {}
+fn tick() -> Tick {
+    Tick
+}
 
 /// Test-only phase timer of `Loaded::load` and the rebuild (the profile of ADR-0024 C6f follow-up 5).
 #[allow(unused_variables)]
