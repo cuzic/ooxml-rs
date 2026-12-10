@@ -364,6 +364,13 @@ fn scan_ids(wb: &Workbook, styles_part: &str) -> Result<IdScan> {
     Ok(out)
 }
 
+/// The largest `numFmtId` and the largest `dxfId`/`DxfId` value in `text`, as `scan_ids` finds them.
+fn text_ids(text: &str) -> Result<(Option<u32>, Option<u32>)> {
+    let numfmt = max_attr("removed text", text, "numFmtId", &[])?;
+    let dxf = max_attr("removed text", text, "dxfId", &[])?.max(max_attr("removed text", text, "DxfId", &[])?);
+    Ok((numfmt, dxf))
+}
+
 /// What a structural op takes out of the package that a style activation reads (ADR-0024 C6f
 /// follow-up 4): the largest `s` of a removed `c`/`row`, the largest `style` of a removed `col`,
 /// and the largest `numFmtId` and `dxfId` text of everything removed or rewritten. The style
@@ -407,38 +414,97 @@ impl StyleUses {
             // shorter than every needle
             return;
         }
-        for (needle, slot) in [("numFmtId", 0), ("dxfId", 1), ("DxfId", 1)] {
-            match max_attr("removed text", text, needle, &[]) {
-                Ok(v) => {
-                    let to = if slot == 0 { &mut self.numfmt } else { &mut self.dxf };
-                    *to = (*to).max(v);
-                }
-                Err(_) => self.opaque = true,
+        match text_ids(text) {
+            Ok((numfmt, dxf)) => {
+                self.numfmt = self.numfmt.max(numfmt);
+                self.dxf = self.dxf.max(dxf);
             }
+            Err(_) => self.opaque = true,
         }
     }
 
-    /// An XML part that goes away or is replaced, read from the package as it is now.
-    pub(crate) fn add_part(&mut self, wb: &Workbook, name: &str) {
+    /// The decoded text of an XML part as it is now; `None` for a part that is not XML (the
+    /// scan reads XML parts only) or is absent, which nothing is lost with.
+    fn part_text(&mut self, wb: &Workbook, name: &str) -> Option<String> {
         let Ok(Some(styles)) = styles_part(wb) else {
             self.opaque = true;
-            return;
+            return None;
         };
-        if name == styles || !wb.pkg.contains(name) {
-            self.opaque |= name == styles;
-            return;
+        if name == styles {
+            self.opaque = true;
+            return None;
+        }
+        if !wb.pkg.contains(name) {
+            return None;
         }
         let is_xml = wb.pkg.content_type(name).is_some_and(|ct| {
             let e = ct.split(';').next().unwrap_or_default().trim().to_ascii_lowercase();
             e.ends_with("/xml") || e.ends_with("+xml")
         });
         if !is_xml {
+            return None;
+        }
+        let text = wb.pkg.read_part(name).ok().and_then(|b| decode_xml_text(&b));
+        self.opaque |= text.is_none();
+        text
+    }
+
+    /// Cells whose cached value a strip clears (`positions` are child indices of `<row>` in
+    /// `<sheetData>` and of `<c>` in the row): the text of their `<v>` and `<is>` goes.
+    pub(crate) fn add_stripped(&mut self, doc: &XmlDocument, positions: &[(usize, usize)]) {
+        let Some(data) = doc.root().elements().find(|n| n.is(sml::SheetData::QNAME)) else {
+            self.opaque = true;
+            return;
+        };
+        for &(ri, ci) in positions {
+            let cell = data.children().get(ri).and_then(ooxml_core::RawItem::as_element).and_then(|r| r.children().get(ci)).and_then(ooxml_core::RawItem::as_element);
+            let Some(cell) = cell else {
+                self.opaque = true;
+                continue;
+            };
+            for child in cell.elements().filter(|e| !e.is(sml::CellFormula::QNAME)) {
+                self.add_node(child);
+            }
+        }
+    }
+
+    /// An XML part that goes away, read from the package as it is now.
+    pub(crate) fn add_part(&mut self, wb: &Workbook, name: &str) {
+        if let Some(text) = self.part_text(wb, name) {
+            self.add_text(&text);
+        }
+    }
+
+    /// An XML part the op replaces by `new` (its bytes, rendered only when the old text has a
+    /// scan name): when its largest `numFmtId` and `dxfId` do not change, the part loses nothing
+    /// a scan reads, whatever else changed in it (a rewritten formula, a selected tab).
+    pub(crate) fn add_replaced(&mut self, wb: &Workbook, name: &str, new: Option<&dyn Fn() -> Vec<u8>>) {
+        let Some(old) = self.part_text(wb, name) else { return };
+        if old.len() < 5 {
             return;
         }
-        match wb.pkg.read_part(name).ok().and_then(|b| decode_xml_text(&b)) {
-            Some(text) => self.add_text(&text),
-            None => self.opaque = true,
+        let Ok(before) = text_ids(&old) else {
+            self.opaque = true;
+            return;
+        };
+        if before == (None, None) {
+            return;
         }
+        #[cfg(test)]
+        if crate::mutant_hooks::on(crate::mutant_hooks::Hook::StyleUsesIgnoreText) {
+            return;
+        }
+        if let Some(new) = new {
+            match decode_xml_text(&new()).and_then(|t| text_ids(&t).ok()) {
+                Some(after) if after == before => return,
+                // a replaced part that gained a larger value is no removal
+                Some(after) if after.0 > before.0 || after.1 > before.1 => self.opaque = true,
+                Some(_) => {}
+                None => self.opaque = true,
+            }
+        }
+        self.numfmt = self.numfmt.max(before.0);
+        self.dxf = self.dxf.max(before.1);
     }
 
     /// An element that is removed with its subtree: `s` of cells and rows, `style` of columns,
@@ -465,7 +531,11 @@ impl StyleUses {
                 self.max_s = self.max_s.max(Some(v));
             }
         }
-        for a in node.attrs() {
+        #[cfg(test)]
+        let ignore_text = crate::mutant_hooks::on(crate::mutant_hooks::Hook::StyleUsesIgnoreText);
+        #[cfg(not(test))]
+        let ignore_text = false;
+        for a in node.attrs().iter().filter(|_| !ignore_text) {
             self.add_text(a.value());
             let local = a.name().local();
             for (needle, slot) in [("numFmtId", 0), ("dxfId", 1), ("DxfId", 1)] {

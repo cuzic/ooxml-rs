@@ -215,6 +215,8 @@ struct Change {
     /// kept when none of it reaches a maximum the registry holds (a delete, ADR-0024 C6f
     /// follow-up 4). `commit` adds the old text of every part the op stages.
     style_removal: Option<crate::registry::styles::StyleUses>,
+    /// `commit` adds the old text of every part the op stages to `style_removal` (a delete).
+    scan_staged_for_styles: bool,
 }
 
 impl Change {
@@ -695,6 +697,10 @@ impl Workbook {
                     if skip {
                         continue;
                     }
+                    // the cached values a strip clears are text a style scan reads too
+                    let mut cleared = crate::registry::styles::StyleUses::default();
+                    cleared.add_stripped(change.doc(&mut self.pkg, part)?, positions);
+                    change.style_removal.get_or_insert_with(Default::default).merge(&cleared);
                     change.removed_shared_refs += strip_cells(change.doc(&mut self.pkg, part)?, positions)?;
                 }
             }
@@ -769,9 +775,12 @@ impl Workbook {
         self.stage_shared_string_count(&mut change)?;
         // the text of every part the op stages is read as it is now: what it replaces is
         // removed text for a style scan (a delete)
-        if let Some(mut removal) = change.style_removal.take() {
-            for part in change.docs.keys().chain(change.bytes.keys()) {
-                removal.add_part(self, part);
+        if change.scan_staged_for_styles && let Some(mut removal) = change.style_removal.take() {
+            for (part, doc) in &change.docs {
+                removal.add_replaced(self, part, Some(&|| doc.serialize().into_bytes()));
+            }
+            for (part, bytes) in &change.bytes {
+                removal.add_replaced(self, part, Some(&|| bytes.clone()));
             }
             change.style_removal = Some(removal);
         }
@@ -1939,6 +1948,7 @@ impl Workbook {
         }
         removal.add_part(self, &ooxml_core::opc::rels_part_name(Some(&self.workbook_part)));
         change.style_removal = Some(removal);
+        change.scan_staged_for_styles = true;
         change.keep = Keep::ALL;
         #[cfg(test)]
         {

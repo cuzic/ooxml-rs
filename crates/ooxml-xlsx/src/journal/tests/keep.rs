@@ -930,3 +930,216 @@ fn mutant_keeping_strings_after_a_strip_is_killed_by_the_spellings() {
     crate::sheet_ops::STRUCTURAL_KEEPS_STRIPPED_STRINGS.with(|c| c.set(false));
     assert!(r.is_err(), "the mutant is seen");
 }
+
+// ---- deletes keep the style registry: nothing removed reaches a maximum (ADR-0024 C6f follow-up 4) ----
+
+/// One hand-made package and delete: whether the style registry stays active (`kept`), by what
+/// the delete removes against the maxima the registry holds (the largest `s`, `dxfId` and
+/// `numFmtId` text of the package).
+struct StyleCase {
+    name: &'static str,
+    sheets: Vec<(&'static str, String)>,
+    run: Run,
+    kept: bool,
+}
+
+fn rows_body(rows: &str, after: &str) -> String {
+    format!(r#"<dimension ref="A1:C5"/><sheetData>{rows}</sheetData>{after}"#)
+}
+
+fn style_cases() -> Vec<StyleCase> {
+    let cell = |r: u32, s: u32| format!(r#"<c r="A{r}" s="{s}"><v>{r}</v></c>"#);
+    // A1 s=1, A2 s=2, A3 s=3: the largest `s` (3) is held by A3 alone
+    let plain = rows_body(&format!("<row r=\"1\">{}</row><row r=\"2\">{}</row><row r=\"3\">{}</row>", cell(1, 1), cell(2, 2), cell(3, 3)), "");
+    // the same, the largest `s` also held by a cell of Sheet2
+    let other = rows_body(r#"<row r="1"><c r="A1" s="3"><v>1</v></c></row>"#, "");
+    // the largest `s` (3) held by a row's `s` only, and a column's `style` only
+    let row_s = rows_body(r#"<row r="1"><c r="A1" s="1"><v>1</v></c></row><row r="2" s="3" customFormat="1"><c r="A2"><v>2</v></c></row>"#, "");
+    let col_style = |style: u32| format!(r#"<cols><col min="2" max="2" width="9" customWidth="1" style="{style}"/></cols>{}"#, "");
+    let with_cols = |style: u32| {
+        format!(r#"<dimension ref="A1:C2"/>{}<sheetData><row r="1"><c r="A1" s="1"><v>1</v></c><c r="C1" s="2"><v>2</v></c></row></sheetData>"#, col_style(style))
+    };
+    let cf = |dxf: u32| format!(r#"<conditionalFormatting sqref="A1:A2"><cfRule type="cellIs" dxfId="{dxf}" priority="1" operator="equal"><formula>1</formula></cfRule></conditionalFormatting>"#);
+    let with_cf = |dxf: u32| rows_body(r#"<row r="1"><c r="A1"><v>1</v></c></row><row r="2"><c r="A2"><v>2</v></c></row>"#, &cf(dxf));
+    let formula_in = |name: &str| rows_body(&format!("<row r=\"1\"><c r=\"A1\"><f>numFmtId='{name}'!A1</f><v>0</v></c></row><row r=\"2\"><c r=\"A2\"><v>2</v></c></row>"), "");
+    let one = rows_body(r#"<row r="1"><c r="A1"><v>1</v></c></row>"#, "");
+    vec![
+        StyleCase { name: "rows below the maximum", sheets: vec![("Sheet1", plain.clone())], run: |wb| sheet(wb, "Sheet1")?.delete_rows(0, 2).map(drop), kept: true },
+        StyleCase { name: "the row with the maximum", sheets: vec![("Sheet1", plain.clone())], run: |wb| sheet(wb, "Sheet1")?.delete_rows(2, 1).map(drop), kept: false },
+        StyleCase { name: "cols below the maximum", sheets: vec![("Sheet1", plain.clone())], run: |wb| sheet(wb, "Sheet1")?.delete_cols(0, 1).map(drop), kept: false },
+        // (another cell holds the maximum too, but the registry keeps no count: not provable, dropped)
+        StyleCase { name: "the maximum held elsewhere too", sheets: vec![("Sheet1", plain.clone()), ("Sheet2", other)], run: |wb| sheet(wb, "Sheet1")?.delete_rows(2, 1).map(drop), kept: false },
+        StyleCase { name: "a row's s is the maximum", sheets: vec![("Sheet1", row_s.clone())], run: |wb| sheet(wb, "Sheet1")?.delete_rows(1, 1).map(drop), kept: false },
+        StyleCase { name: "a row's s below the maximum", sheets: vec![("Sheet1", row_s)], run: |wb| sheet(wb, "Sheet1")?.delete_rows(0, 1).map(drop), kept: true },
+        StyleCase { name: "a col's style is the maximum", sheets: vec![("Sheet1", with_cols(3))], run: |wb| sheet(wb, "Sheet1")?.delete_cols(1, 1).map(drop), kept: false },
+        StyleCase { name: "a col's style below the maximum", sheets: vec![("Sheet1", with_cols(1))], run: |wb| sheet(wb, "Sheet1")?.delete_cols(1, 1).map(drop), kept: true },
+        StyleCase { name: "a rule with the largest dxfId", sheets: vec![("Sheet1", with_cf(2))], run: |wb| sheet(wb, "Sheet1")?.delete_rows(0, 2).map(drop), kept: false },
+        StyleCase {
+            name: "a rule below the largest dxfId",
+            sheets: vec![("Sheet1", with_cf(0)), ("Sheet2", with_cf(2))],
+            run: |wb| sheet(wb, "Sheet1")?.delete_rows(0, 2).map(drop),
+            kept: true,
+        },
+        StyleCase { name: "a deleted formula with the largest numFmtId text", sheets: vec![("Sheet1", formula_in("900")), ("900", one.clone())], run: |wb| sheet(wb, "Sheet1")?.delete_rows(0, 1).map(drop), kept: false },
+        StyleCase { name: "a deleted formula with a small numFmtId text", sheets: vec![("Sheet1", formula_in("100")), ("100", one.clone())], run: |wb| sheet(wb, "Sheet1")?.delete_rows(0, 1).map(drop), kept: true },
+        // the formula survives, its text is rewritten (`#REF!`): the old text had the number
+        StyleCase { name: "a rewritten formula with the largest numFmtId text", sheets: vec![("Sheet1", formula_in("900")), ("900", one.clone())], run: |wb| sheet(wb, "900")?.delete_rows(0, 1).map(drop), kept: false },
+        StyleCase { name: "delete_sheet below the maximum", sheets: vec![("Sheet1", plain.clone()), ("Sheet2", rows_body(r#"<row r="1"><c r="A1" s="2"><v>1</v></c></row>"#, ""))], run: |wb| wb.delete_sheet("Sheet2").map(drop), kept: true },
+        StyleCase { name: "delete_sheet with the maximum", sheets: vec![("Sheet1", plain.clone()), ("Sheet2", rows_body(r#"<row r="1"><c r="A1" s="3"><v>1</v></c></row>"#, ""))], run: |wb| wb.delete_sheet("Sheet2").map(drop), kept: false },
+        StyleCase { name: "delete_sheet whose sheet has the largest dxfId", sheets: vec![("Sheet1", with_cf(0)), ("Sheet2", with_cf(2))], run: |wb| wb.delete_sheet("Sheet2").map(drop), kept: false },
+        StyleCase { name: "delete_sheet whose rule is below the largest dxfId", sheets: vec![("Sheet1", with_cf(2)), ("Sheet2", with_cf(1))], run: |wb| wb.delete_sheet("Sheet2").map(drop), kept: true },
+        StyleCase { name: "delete_sheet named with the largest numFmtId", sheets: vec![("Sheet1", plain), ("a numFmtId='900' b", one)], run: |wb| wb.delete_sheet("a numFmtId='900' b").map(drop), kept: false },
+    ]
+}
+
+/// The style writes after the op: a number format (a new id), the same again (reuse), a fill
+/// the table has, a new one, and one written and replaced (an orphan).
+fn style_writes(wb: &mut Workbook) {
+    let at = wb.sheets.iter().position(|s| s.name == "Sheet1").unwrap_or(0);
+    for (a1, call) in [
+        ("E10", CellCall::NumFormat("0.000".into())),
+        ("E11", CellCall::NumFormat("0.000".into())),
+        ("F10", CellCall::Fill(red())),
+        ("F11", CellCall::Fill(blue())),
+        ("F12", CellCall::Fill(blue())),
+        ("F12", CellCall::StyleIndex(0)),
+        ("G10", CellCall::Font(bold())),
+        ("G11", CellCall::String("fresh".into())),
+    ] {
+        crate::journal::op::apply_seq(wb, &cell(at, a1, call)).unwrap_or_else(|e| panic!("{a1}: {e:?}"));
+    }
+}
+
+/// The registry equals a scan after the op, the expected `kept` holds, and the style (and string)
+/// writes after the op give the bytes of a reopen's.
+fn check_style_case(case: &StyleCase, policy: CalcPolicy) -> Result<(), String> {
+    let when = format!("{} ({policy:?})", case.name);
+    let bytes = custom_book(&case.sheets);
+    let mut wb = open_with(&bytes, policy);
+    wb.shared_strings_active().map_err(|e| format!("{when}: {e:?}"))?;
+    wb.styles().map_err(|e| format!("{when}: {e:?}"))?;
+    (case.run)(&mut wb).map_err(|e| format!("{when}: the op: {e:?}"))?;
+    let (_, had_styles) = scan_equal(&mut wb, &when)?;
+    if had_styles != case.kept {
+        return Err(format!("{when}: style registry kept = {had_styles}, expected {}", case.kept));
+    }
+    let out = wb.to_bytes().map_err(|e| format!("{when}: {e:?}"))?;
+    let mut reopened = open_with(&out, policy);
+    style_writes(&mut wb);
+    style_writes(&mut reopened);
+    writes(&mut wb);
+    writes(&mut reopened);
+    if wb.to_bytes().unwrap() != reopened.to_bytes().unwrap() {
+        return Err(format!("{when}: the writes after the op differ from a reopen's"));
+    }
+    Ok(())
+}
+
+fn check_all_style_cases() -> Result<(), String> {
+    for case in style_cases() {
+        for policy in POLICIES {
+            check_style_case(&case, policy)?;
+        }
+    }
+    Ok(())
+}
+
+#[test]
+fn a_delete_keeps_the_style_registry_when_nothing_removed_reaches_a_maximum() {
+    check_all_style_cases().unwrap();
+}
+
+/// Mutant: a delete keeps the style registry without looking at what it removes. Killed by the
+/// "the row with the maximum" family (the stale maximum differs from a scan).
+#[test]
+fn mutant_keeping_styles_after_a_delete_without_subtracting_is_killed() {
+    crate::sheet_ops::DELETING_OPS_KEEP.with(|c| c.set(true));
+    let r = check_all_style_cases();
+    crate::sheet_ops::DELETING_OPS_KEEP.with(|c| c.set(false));
+    assert!(r.is_err(), "the mutant is seen: {r:?}");
+}
+
+/// Mutant: a removed `<row s>` and `<col style>` are not counted. Killed by the two cases whose
+/// maximum is held by a row's `s` and by a column's `style` alone.
+#[test]
+fn mutant_forgetting_a_removed_row_or_col_style_is_killed() {
+    let _g = crate::mutant_hooks::Guard::set(crate::mutant_hooks::Hook::StyleUsesIgnoreRowCol);
+    for name in ["a row's s is the maximum", "a col's style is the maximum"] {
+        let case = style_cases().into_iter().find(|c| c.name == name).unwrap();
+        let r = POLICIES.iter().try_for_each(|p| check_style_case(&case, *p));
+        assert!(r.is_err(), "{name}: the mutant is seen: {r:?}");
+    }
+}
+
+/// Mutant: the `numFmtId`/`dxfId` text of what a delete removes is not counted. Killed by the
+/// rule, the formula, the rewritten formula and the sheet-name cases.
+#[test]
+fn mutant_forgetting_removed_scan_text_is_killed() {
+    let _g = crate::mutant_hooks::Guard::set(crate::mutant_hooks::Hook::StyleUsesIgnoreText);
+    for name in [
+        "a rule with the largest dxfId",
+        "a deleted formula with the largest numFmtId text",
+        "a rewritten formula with the largest numFmtId text",
+        "delete_sheet whose sheet has the largest dxfId",
+        "delete_sheet named with the largest numFmtId",
+    ] {
+        let case = style_cases().into_iter().find(|c| c.name == name).unwrap();
+        let r = POLICIES.iter().try_for_each(|p| check_style_case(&case, *p));
+        assert!(r.is_err(), "{name}: the mutant is seen: {r:?}");
+    }
+}
+
+/// A strip clears the cached value of a formula; text in it that the style scan reads
+/// (`numFmtId='900'`) leaves the package with it. Under the default policy the style registry is
+/// dropped then (the largest `numFmtId` was that text), under the others nothing is cleared.
+fn stripped_text_cases() -> Vec<(&'static str, Vec<u8>, Run)> {
+    let cell_only = rows_body(r#"<row r="1"><c r="A1" t="str"><f>CELL("filename",A1)</f><v>numFmtId='900'</v></c></row>"#, "");
+    let three_d = rows_body(r#"<row r="1"><c r="A1" t="str"><f>INDEX(Sheet2:Sheet3!A1,1)</f><v>numFmtId='900'</v></c></row>"#, "");
+    let one = rows_body(r#"<row r="1"><c r="A1"><v>1</v></c></row>"#, "");
+    let book = |first: &str| custom_book(&[("Sheet1", first.into()), ("Sheet2", one.clone()), ("Sheet3", one.clone())]);
+    vec![
+        ("insert_rows", book(&cell_only), (|wb| sheet(wb, "Sheet1")?.insert_rows(5, 1).map(drop)) as Run),
+        ("delete_rows", book(&cell_only), |wb| sheet(wb, "Sheet1")?.delete_rows(5, 1).map(drop)),
+        ("insert_cols", book(&cell_only), |wb| sheet(wb, "Sheet1")?.insert_cols(5, 1).map(drop)),
+        ("add_sheet", book(&three_d), |wb| wb.add_sheet("New", 2)),
+        ("rename_sheet", book(&cell_only), |wb| wb.rename_sheet("Sheet2", "Two").map(drop)),
+        ("delete_sheet", book(&three_d), |wb| wb.delete_sheet("Sheet2").map(drop)),
+    ]
+}
+
+fn check_stripped_text() -> Result<(), String> {
+    for (name, bytes, run) in stripped_text_cases() {
+        for policy in POLICIES {
+            let when = format!("{name} ({policy:?})");
+            let mut wb = open_with(&bytes, policy);
+            wb.shared_strings_active().map_err(|e| format!("{when}: {e:?}"))?;
+            wb.styles().map_err(|e| format!("{when}: {e:?}"))?;
+            run(&mut wb).map_err(|e| format!("{when}: the op: {e:?}"))?;
+            let (_, had_styles) = scan_equal(&mut wb, &when)?;
+            let stripped = policy == CalcPolicy::StripDependentCaches;
+            if had_styles == stripped {
+                return Err(format!("{when}: style registry kept = {had_styles}"));
+            }
+            let out = wb.to_bytes().map_err(|e| format!("{when}: {e:?}"))?;
+            let mut reopened = open_with(&out, policy);
+            style_writes(&mut wb);
+            style_writes(&mut reopened);
+            if wb.to_bytes().unwrap() != reopened.to_bytes().unwrap() {
+                return Err(format!("{when}: the writes after the op differ from a reopen's"));
+            }
+        }
+    }
+    Ok(())
+}
+
+#[test]
+fn a_strip_that_clears_scan_text_drops_the_style_registry() {
+    check_stripped_text().unwrap();
+}
+
+/// Mutant: the cached values a strip clears are not read as removed text. Killed by the test above.
+#[test]
+fn mutant_forgetting_the_stripped_values_is_killed() {
+    let _g = crate::mutant_hooks::Guard::set(crate::mutant_hooks::Hook::StyleUsesIgnoreText);
+    assert!(check_stripped_text().is_err(), "the mutant is seen");
+}

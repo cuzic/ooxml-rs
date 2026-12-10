@@ -1108,6 +1108,10 @@ impl Workbook {
         #[cfg(test)]
         let deleted_cell_is_stripped =
             deleted_cell_is_stripped && !crate::sheet_ops::DELETE_IGNORES_OVERLAP.with(std::cell::Cell::get);
+        // the cached values the strip clears are text a style scan reads too
+        for (name, positions) in &strip.sheets {
+            removed_uses.add_stripped(self.pkg.xml_part(name)?, positions);
+        }
         let keep = match shift {
             Shift::Insert { .. } => Keep { strings: true, styles: !drops_col },
             // A delete takes its `t="s"` cells and the strips' off `refs` (applied above): kept
@@ -1140,7 +1144,8 @@ impl Workbook {
             }
             Keep { styles: self.registries.styles.as_ref().is_none_or(|st| st.survives_removal(&removed_uses)), ..keep }
         } else {
-            keep
+            // an insert removes the strip's cached values only
+            Keep { styles: keep.styles && self.registries.styles.as_ref().is_none_or(|st| st.survives_removal(&removed_uses)), ..keep }
         };
         #[cfg(test)]
         let keep = if crate::sheet_ops::STRUCTURAL_DROPS_REGISTRIES.with(std::cell::Cell::get) {
