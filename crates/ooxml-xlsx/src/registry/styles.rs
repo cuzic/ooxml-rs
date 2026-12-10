@@ -507,14 +507,12 @@ impl StyleUses {
         self.dxf = self.dxf.max(before.1);
     }
 
-    /// An element that is removed with its subtree: `s` of cells and rows, `style` of columns,
-    /// the text and the attributes of everything in it.
-    pub(crate) fn add_node(&mut self, node: &RawNode) {
+    /// `s` of a removed `c` or `row`, `style` of a removed `col`.
+    fn add_style_attr(&mut self, node: &RawNode) {
         let ignore_style = {
             #[cfg(test)]
             {
-                crate::mutant_hooks::on(crate::mutant_hooks::Hook::StyleUsesIgnoreRowCol)
-                    && matches!(node.name().local(), "row" | "col")
+                crate::mutant_hooks::on(crate::mutant_hooks::Hook::StyleUsesIgnoreRowCol) && matches!(node.name().local(), "row" | "col")
             }
             #[cfg(not(test))]
             {
@@ -531,6 +529,32 @@ impl StyleUses {
                 self.max_s = self.max_s.max(Some(v));
             }
         }
+    }
+
+    /// A removed `row` or `c` of a worksheet parsed from `source`. When its subtree is unedited the
+    /// text is read from its span in `source` (what a scan reads, and no child is built: a delete
+    /// of a column removes a cell per row); an edited one is walked as [`StyleUses::add_node`].
+    pub(crate) fn add_removed(&mut self, source: &str, node: &RawNode) {
+        let Some(span) = node.span().filter(|_| !node.subtree_dirty()) else {
+            return self.add_node(node);
+        };
+        let Some(raw) = source.get(span.start..span.end()) else {
+            self.opaque = true;
+            return;
+        };
+        self.add_text(raw);
+        self.add_style_attr(node);
+        if node.name().local() == "row" {
+            for cell in node.elements() {
+                self.add_style_attr(cell);
+            }
+        }
+    }
+
+    /// An element that is removed with its subtree: `s` of cells and rows, `style` of columns,
+    /// the text and the attributes of everything in it.
+    pub(crate) fn add_node(&mut self, node: &RawNode) {
+        self.add_style_attr(node);
         #[cfg(test)]
         let ignore_text = crate::mutant_hooks::on(crate::mutant_hooks::Hook::StyleUsesIgnoreText);
         #[cfg(not(test))]

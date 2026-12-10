@@ -449,7 +449,7 @@ impl GridPlan {
                 plan.drop_rows.push(ri);
                 removed(report, part, format!("row {}", old + 1));
                 // the row with its cells
-                plan.deleted_uses.add_node(row);
+                plan.deleted_uses.add_removed(doc.source(), row);
             }
             if let Some(new) = row_number.filter(|&new| new != old) {
                 plan.rows.push((ri, new + 1));
@@ -489,7 +489,7 @@ impl GridPlan {
                         if row_number.is_some() {
                             drop.push(ci);
                             removed(report, part, format!("cell {from}"));
-                            plan.deleted_uses.add_node(cell);
+                            plan.deleted_uses.add_removed(doc.source(), cell);
                         }
                     }
                     _ => {}
