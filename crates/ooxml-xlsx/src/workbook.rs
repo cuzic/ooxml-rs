@@ -476,7 +476,10 @@ impl Workbook {
             self.registries = Default::default();
             self.style_registry_revision = self.style_registry_revision.wrapping_add(1);
             self.style_sensitive = None;
-            self.first_visible.map_or(Ok(()), |index| self.load_context(index))
+            let t0 = std::time::Instant::now();
+            let r = self.first_visible.map_or(Ok(()), |index| self.load_context(index));
+            prof("load_context(first_visible)", t0);
+            r
         });
         if let Err(e) = &r {
             self.poisoned = Some(format!("re-indexing after a structural edit failed: {e}"));
@@ -949,6 +952,14 @@ pub(crate) struct Loaded {
     pub(crate) calc_chain: Option<String>,
 }
 
+#[cfg(test)]
+thread_local! { pub(crate) static PROF: std::cell::RefCell<Vec<(&'static str, f64)>> = Default::default(); }
+/// Test-only phase timer of `Loaded::load` and the rebuild (the profile of ADR-0024 C6f follow-up 5).
+#[allow(unused_variables)]
+fn prof(name: &'static str, t0: std::time::Instant) {
+    #[cfg(test)]
+    PROF.with(|p| p.borrow_mut().push((name, t0.elapsed().as_secs_f64() * 1e3)));
+}
 impl Loaded {
     /// With `reuse` (a rebase after a save, `rebase.rs`) the census of the
     /// sheets the save did not re-render is copied, not scanned, and the shared
@@ -956,7 +967,9 @@ impl Loaded {
     pub(crate) fn load(pkg: &mut Package, allow_empty: bool, reuse: Option<&CensusReuse<'_>>) -> Result<Loaded> {
         let workbook_part = pkg.main_document_part().ok_or(Error::NoWorkbook)?;
         let wb_rels = pkg.relationships(&workbook_part)?;
+        let t0 = std::time::Instant::now();
         let (sheets, names, calc) = read_workbook(pkg, &workbook_part, &wb_rels, allow_empty)?;
+        prof("read_workbook", t0);
         let first_visible = sheets
             .iter()
             .position(|s| s.visible && s.kind == SheetKind::Worksheet);
@@ -973,8 +986,12 @@ impl Loaded {
         {
             return Err(Error::Malformed("rebase: the sheet list changed".into()));
         }
+        let t0 = std::time::Instant::now();
         let census = formula_census(pkg, &wb_rels, &sheets, reuse)?;
+        prof("formula_census", t0);
+        let t0 = std::time::Instant::now();
         let shared_strings = if reuse.is_some_and(|r| r.keep_shared_strings) { None } else { load_shared_strings(pkg, &wb_rels)? };
+        prof("load_shared_strings", t0);
         let env = Env {
             sheets_lc: sheets.iter().map(|s| fold(&s.name)).collect(),
             names: names

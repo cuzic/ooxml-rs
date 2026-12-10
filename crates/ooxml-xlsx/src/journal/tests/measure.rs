@@ -826,7 +826,9 @@ fn chart_sheet_phases() {
             for op in &ops {
                 let _ = super::super::op::apply_seq(&mut wb, op);
             }
+            crate::workbook::PROF.with(|p| p.borrow_mut().clear());
             m[0].push(micros(|| wb.rebuild().unwrap()) / 1e3);
+            crate::workbook::PROF.with(|p| println!("  rebuild phases: {:?}", p.borrow()));
             let chart = crate::Chart::new(crate::ChartType::Column).series(crate::Series::values("Sheet1!$A$1:$A$50"));
             m[1].push(micros(|| wb.add_chart_sheet("Plot", &chart, 1).unwrap()) / 1e3);
             m[2].push(micros(|| drop(wb.to_bytes().unwrap())) / 1e3);
