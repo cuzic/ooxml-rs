@@ -691,10 +691,12 @@ After T4 merges, the JS API summary goes to the artifact session (cuzic-29). T2 
 
 - **Combined JSON validation (#572).** With feature `json`, `Template::validate_json`
   checks JSON shape and validates readable slides against their layouts. Wasm
-  `validate` uses this path for `validateData`. It returns one diagnostic per
-  JSON Pointer, keeps the original array indices, and reports an unsupported
-  value on an unknown field as `UnknownKey`. A syntax failure returns only
-  `InvalidJson`. `Data::from_json` remains strict for rendering.
+  `validate` uses this path for `validateData`. Validation keeps the original
+  array indices and merges overlapping diagnostics for unsupported values.
+  An unknown key also suppresses unsupported-value diagnostics below it.
+  JSON shape errors precede template errors, so `limit` gives earlier errors
+  priority. A syntax failure returns only `InvalidJson`. `Data::from_json`
+  remains strict for rendering.
 
 ## PowerPoint check
 
