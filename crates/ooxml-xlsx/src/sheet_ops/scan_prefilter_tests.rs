@@ -238,7 +238,8 @@ fn prefilter_agrees_with_the_full_scan_on_the_fixed_corpus() {
         let dir = std::path::PathBuf::from(dir);
         std::fs::create_dir_all(&dir).unwrap();
         let mut text = String::new();
-        for (label, o) in &reference {
+        // what this tree does (prefilter on), not the reference
+        for (label, o) in &with_mode(Mode::On) {
             text.push_str(&format!("{label}\t{o}\n"));
         }
         std::fs::write(dir.join("outcomes.tsv"), text).unwrap();
