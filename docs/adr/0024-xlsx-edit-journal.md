@@ -3886,6 +3886,58 @@ Numbers follow the bibliography compiled for this ADR (Evidence, above).
   4.44x -> **3.69x**; 10,000 rows 4.64x -> 3.93x and 4.70x -> 3.99x (next string write 57 -> 6 ms, 73 -> 6). What
   remains is the style registry (`refresh_styles_registry` and the style write's scan: dropping it needs the
   deleted `s` and `style` maxima argued, the same as PR #554 m2) and the op itself.
+- **C6f follow-up 4: deletes keep the style registry; stripping ops keep the string registry (2026-12-10).**
+  (a) *Strips (string registry).* A strip clears `t` and `<v>` of cells that stay, so the registry's `refs` goes down
+  by exactly the `t="s"` cells it cleared (`strip_cells` counts them with the same trim as `scan_sheet`). Every
+  op whose `invalidate` stripped (`add_sheet`, `add_chart_sheet`, `move_sheet`, `rename_sheet`, `rename_table`,
+  `rename_table_column` without a header write, `insert_rows`, `insert_cols`) now keeps the string registry
+  and takes `removed_shared_refs` off it after the rebuild (`lower_kept_refs`, in `finish`, the chart-sheet add and
+  `commit_table_rename`); `Change::exact_refs` is gone: the count is exact for every op that has one, because none of
+  them deletes a cell (the delete's overlap guard is unchanged). PR #554 round 1's hand mutant (`strings: true` on an
+  insert) gave the same `refs` as a scan; the new test pins it for four spellings of `t="s"` in all three policies.
+  (b) *Deletes (style registry).* What the registry holds that a delete can change: `max_ref[cellXfs]` (the largest
+  `s` of a cell or row, `style` of a column, over the census sheets), `max_ref[dxfs]` (the largest `dxfId`/`DxfId`
+  value in any XML part) and `next_numfmt` (one past the largest `numFmtId`, at least 164). A maximum survives the
+  removal of values **strictly below it**: the element that holds it is still there. So a delete collects what it
+  removes (`StyleUses`: the largest `s`, `dxfId`, `numFmtId`, and an `opaque` flag) and
+  `Styles::survives_removal` keeps the registry iff each is below the registry's own maximum (`numFmtId` <= 163 also
+  passes). Equality with the maximum is not provable (another element may hold it; the registry keeps no count): dropped.
+  Sources: the deleted cells and rows of a grid delete (`s`, and the text of their source span, so a cell that
+  carries `numFmtId='900'!A1` in its formula is read; an edited cell is walked); the removed nodes of the features
+  scan (a `<col>` with its `style`, a rule with its `dxfId`, anything with a scan name); every rewritten text's old
+  value (`report.rewritten`, which includes relationship targets and defined names); the cached values a strip
+  clears (a `<v>` that says `numFmtId='900'` is text a scan reads: this also fixes the insert, which kept the
+  registry); for `delete_sheet`, the deleted worksheet's own `scan_sheet` maximum, the text of every part in
+  `closed_set` and of their relationships parts, of the workbook relationships and of every part the op stages (its old text; when
+  its largest `numFmtId` and `dxfId` do not change, as when only a tab selection or a formula changed, it counts
+  for nothing). (c) *What still drops* (exactness not shown): a removed value equal to or above a maximum (the
+  session's own styled cells have `s` above the memo `max_ref` that writes do not raise, so deleting cells a
+  session styled drops it; a CF rule or a number format holding the largest id); a grid delete that stages a part
+  other than the workbook (comments of a deleted cell, a chart, a drawing, a table); a `<col>` deleted past XFD by an
+  insert (follow-up 2, unchanged); `rename_table_column` with a header write and the table-row ops (unchanged); a
+  part that cannot be decoded. (d) *Tests* (`journal/tests/keep.rs`): the delete cases of the table now say which
+  drop the style registry (`drops_styles`); `a_delete_keeps_the_style_registry_when_nothing_removed_reaches_a_maximum`
+  (18 hand-made deletes: cells, rows, `<row s>`, `<col style>`, rules, formula text, rewritten formula text, sheet
+  deletes, a sheet named `a numFmtId='900' b`; each in three policies: scan equality, expected kept/dropped, and
+  style (reuse, new, orphan, number format) and string writes equal to a reopen's);
+  `a_strip_that_clears_scan_text_drops_the_style_registry`; `strips_lower_the_kept_string_count_exactly`;
+  `rebase.rs::style_registry_across_deletes_and_inserts_in_journal_sessions` (white-box `check_shadow` and
+  `compare`, Reopen = Rebase). *Mutants*: `DELETING_OPS_KEEP` (styles kept without looking; killed by
+  `mutant_keeping_styles_after_a_delete_without_subtracting_is_killed` and, in the Journal,
+  `mutant_deleting_ops_keep_styles_is_killed_by_the_journal_sessions`), `StyleUsesIgnoreRowCol`
+  (`<row s>`/`<col style>` forgotten; `mutant_forgetting_a_removed_row_or_col_style_is_killed`),
+  `StyleUsesIgnoreText` (`mutant_forgetting_removed_scan_text_is_killed` and
+  `mutant_forgetting_the_stripped_values_is_killed`), `STRUCTURAL_KEEPS_STRIPPED_STRINGS` now keeps the strings after
+  a strip without subtracting (`mutant_keeping_strings_after_a_strip_without_subtracting_is_killed`,
+  `mutant_keeping_strings_after_a_strip_is_killed_by_the_spellings`, the chart-sheet mutant of `rebase.rs`).
+  Oracles 12 and 13 (both families), 2,000 cases, `PROPTEST_RNG_SEED=7`, Rebase, `--all-features`, release: pass.
+  (e) *Cost* (`measure::structural_ops_cost` and `strip_insert_cost`, release, `--all-features`, 2,000 session
+  writes first, median of 3, 100,000 rows; before = main). The next string plus style write: `delete_sheet`
+  631 -> **97 ms**, `delete_rows` 1,069 -> **89**, `delete_cols` of a styled column 713 -> 727 (dropped: the session's
+  styled cells), `delete_cols` of an unstyled column 534 -> **0.2**; an insert that strips `t="s"`: `insert_rows` 790 ->
+  **77**, `insert_cols` 561 -> **74** (the next string write 776 -> 64 and 548 -> 62). A Journal save under Rebase after
+  the logged op against a sequential `to_bytes`: `delete_sheet` 3.94x -> 3.0-3.8x, `delete_rows` 3.64x -> 2.6x (the machine
+  was loaded; two runs); an insert 2,455 -> 2,484 ms (unchanged: the shadow strips nothing under `Deferred`).
 - **C6f follow-up 5: the sheet-list ops update the derived state in place instead of `Workbook::rebuild` (2026-12-10).**
   (a) *Profile* (release, `measure::chart_sheet_phases`, the §7.3 fixture, 2,000 session ops, then `rebuild()` alone).
   100,000 rows: 434-452 ms = `formula_census` 218-238 ms (a scan of the big sheet) + `load_context(first_visible)`

@@ -970,6 +970,8 @@ fn structural_ops_cost() {
         ("delete_rows", |wb| drop(wb.worksheet_by_name("Sheet1").unwrap().delete_rows(5, 1).unwrap())),
         ("insert_cols", |wb| drop(wb.worksheet_by_name("Sheet1").unwrap().insert_cols(11, 1).unwrap())),
         ("delete_cols", |wb| drop(wb.worksheet_by_name("Sheet1").unwrap().delete_cols(9, 1).unwrap())),
+        // the formula column `K`: no style in it (the session's styled cells are in `A`..`J`)
+        ("delete_cols_unstyled", |wb| drop(wb.worksheet_by_name("Sheet1").unwrap().delete_cols(10, 1).unwrap())),
         ("rename_table", |wb| drop(wb.rename_table("Sales", "Sales2").unwrap())),
         ("rename_table_column", |wb| drop(wb.rename_table_column("Sales", "h1", "h3").unwrap())),
     ];
@@ -1057,6 +1059,85 @@ fn structural_ops_cost() {
             let (a, q) = (median(t), median(seqs));
             println!("  journal {name:<14} save+rebase {a:8.1} ms ({:.2}x of a sequential to_bytes {q:.1} ms)", a / q);
         }
+    }
+    #[cfg(test)]
+    crate::sheet_ops::STRUCTURAL_DROPS_REGISTRIES.with(|c| c.set(false));
+}
+
+/// `large_workbook` and a second sheet whose formula caches a shared string (`t="s"`) that reads
+/// `Sheet1`: an insert in `Sheet1` strips it (default policy), taking the cache off the string
+/// registry's count.
+fn large_strip_workbook(rows: u32) -> Vec<u8> {
+    use super::fixtures::{custom_styles, package, plain};
+    let base = large_workbook(rows);
+    let pkg = ooxml_core::Package::from_bytes(base).unwrap();
+    let s1 = String::from_utf8(pkg.read_part("xl/worksheets/sheet1.xml").unwrap()).unwrap();
+    let a = s1.find("<dimension").unwrap();
+    let b = s1.find("</worksheet>").unwrap();
+    let other = r#"<dimension ref="A1:A1"/><sheetData><row r="1"><c r="A1" t="s"><f>INDEX(Sheet1!A1:A5,1)&amp;""</f><v>0</v></c></row></sheetData>"#;
+    package(&[("Sheet1", s1[a..b].to_owned()), ("Other", other.into())], &[plain("x")], None, &custom_styles(false))
+}
+
+/// What a stripping insert costs (ADR-0024 C6f follow-up 4): the op, the next string write and the
+/// next string+style write (a scan of every sheet when the op dropped the string registry), and a
+/// Journal save. `OOXML_KR_DROP=1` makes every structural op drop the registries.
+///
+/// `cargo test -p ooxml-xlsx --release --all-features --lib journal::tests::measure::strip_insert_cost -- --ignored --nocapture`
+#[test]
+#[ignore = "a measurement, not a gate"]
+fn strip_insert_cost() {
+    use crate::journal::SavePolicy;
+    let n = env("OOXML_J0_OPS", 2_000);
+    let runs = env("OOXML_C6_RUNS", 3);
+    let rows: Vec<u32> = std::env::var("OOXML_J1G_ROWS").unwrap_or_else(|_| "10000,100000".into()).split(',').filter_map(|v| v.trim().parse().ok()).collect();
+    #[cfg(test)]
+    crate::sheet_ops::STRUCTURAL_DROPS_REGISTRIES.with(|c| c.set(std::env::var_os("OOXML_KR_DROP").is_some()));
+    println!("profile: {}, ops {n}, runs {runs}, drop registries (before): {}", profile(), std::env::var_os("OOXML_KR_DROP").is_some());
+    for rows in rows {
+        let base = large_strip_workbook(rows);
+        let session = ops(rows, n);
+        for (name, op) in [
+            ("insert_rows", (|wb: &mut Workbook| drop(wb.worksheet_by_name("Sheet1").unwrap().insert_rows(5, 1).unwrap())) as fn(&mut Workbook)),
+            ("insert_cols", |wb| drop(wb.worksheet_by_name("Sheet1").unwrap().insert_cols(11, 1).unwrap())),
+        ] {
+            let (mut t_op, mut t_str, mut t_both, mut t_strips) = (Vec::new(), Vec::new(), Vec::new(), Vec::new());
+            for _ in 0..runs {
+                let mut wb = Workbook::from_bytes(base.clone()).unwrap();
+                for o in &session {
+                    let _ = super::super::op::apply_seq(&mut wb, o);
+                }
+                let before = wb.count_shared_cells().unwrap();
+                t_op.push(micros(|| op(&mut wb)) / 1e3);
+                t_strips.push(f64::from(u32::try_from(before - wb.count_shared_cells().unwrap()).unwrap()));
+                let write = |wb: &mut Workbook, call: CellCall, row: u32| {
+                    super::super::op::apply_seq(wb, &OpInput { sheet: 0, kind: OpKind::Cell { at: CellIndex { row, col: 0 }, call } }).unwrap();
+                };
+                let one = micros(|| write(&mut wb, CellCall::String("next-write".into()), 20)) / 1e3;
+                let two = micros(|| write(&mut wb, CellCall::Fill(red()), 21)) / 1e3;
+                t_str.push(one);
+                t_both.push(one + two);
+            }
+            println!(
+                "rows {rows}: {name:<12} op {:8.1} ms   next string write {:8.1} ms   next string+style write {:8.1} ms   (t=\"s\" caches stripped: {})",
+                median(t_op),
+                median(t_str),
+                median(t_both),
+                median(t_strips)
+            );
+        }
+        // a Journal save after the insert (the shadow runs without strips)
+        let jop = OpInput { sheet: 0, kind: OpKind::Structural { axis: crate::journal::ids::Axis::Row, kind: crate::journal::ids::StepKind::Insert, at: 5, count: 1 } };
+        let mut t = Vec::new();
+        for _ in 0..runs {
+            let mut j = Journal::open(base.clone()).unwrap();
+            j.set_save_policy(SavePolicy::Rebase);
+            for o in &session {
+                let _ = j.append(Api::Native, o.clone());
+            }
+            j.append(Api::Native, jop.clone()).unwrap();
+            t.push(micros(|| drop(j.save().unwrap())) / 1e3);
+        }
+        println!("rows {rows}: journal insert_rows save+rebase {:8.1} ms", median(t));
     }
     #[cfg(test)]
     crate::sheet_ops::STRUCTURAL_DROPS_REGISTRIES.with(|c| c.set(false));

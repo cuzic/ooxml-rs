@@ -21,6 +21,8 @@ pub(super) struct Features {
     /// A `<col>` element is deleted (shifted past XFD): its `style` leaves the package, so
     /// the style registry's `max_ref` is no longer what a scan finds.
     pub(super) drops_col: bool,
+    /// What the removed nodes take out of a style scan (a `col`'s `style`, a rule's `dxfId`).
+    pub(super) removed: crate::registry::styles::StyleUses,
 }
 
 struct ColumnSplit {
@@ -505,6 +507,7 @@ impl Planner<'_, '_> {
         }
         names.pop();
         if remove_node {
+            self.edits.removed.add_node(node);
             removed(
                 self.report,
                 self.part,
