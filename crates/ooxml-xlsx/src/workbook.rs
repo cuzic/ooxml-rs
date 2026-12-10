@@ -515,7 +515,7 @@ impl Workbook {
             self.registries = Default::default();
             self.style_registry_revision = self.style_registry_revision.wrapping_add(1);
             self.style_sensitive = None;
-            let t0 = std::time::Instant::now();
+            let t0 = tick();
             #[cfg(test)]
             let skip_load = reused && NARROW_MUTANT.with(std::cell::Cell::get) == NarrowMutant::NoFirstVisibleLoad;
             #[cfg(not(test))]
@@ -1130,9 +1130,21 @@ thread_local! {
 
 #[cfg(test)]
 thread_local! { pub(crate) static PROF: std::cell::RefCell<Vec<(&'static str, f64)>> = Default::default(); }
+/// A phase timer's start: `Instant` in tests, nothing otherwise (`Instant::now` panics on wasm32).
+#[cfg(test)]
+type Tick = std::time::Instant;
+#[cfg(not(test))]
+type Tick = ();
+#[cfg(test)]
+fn tick() -> Tick {
+    std::time::Instant::now()
+}
+#[cfg(not(test))]
+fn tick() -> Tick {}
+
 /// Test-only phase timer of `Loaded::load` and the rebuild (the profile of ADR-0024 C6f follow-up 5).
 #[allow(unused_variables)]
-fn prof(name: &'static str, t0: std::time::Instant) {
+fn prof(name: &'static str, t0: Tick) {
     #[cfg(test)]
     PROF.with(|p| p.borrow_mut().push((name, t0.elapsed().as_secs_f64() * 1e3)));
 }
@@ -1143,7 +1155,7 @@ impl Loaded {
     pub(crate) fn load(pkg: &mut Package, allow_empty: bool, reuse: Option<&CensusReuse<'_>>) -> Result<Loaded> {
         let workbook_part = pkg.main_document_part().ok_or(Error::NoWorkbook)?;
         let wb_rels = pkg.relationships(&workbook_part)?;
-        let t0 = std::time::Instant::now();
+        let t0 = tick();
         let (sheets, names, calc) = read_workbook(pkg, &workbook_part, &wb_rels, allow_empty)?;
         prof("read_workbook", t0);
         let first_visible = sheets
@@ -1163,10 +1175,10 @@ impl Loaded {
         {
             return Err(Error::Malformed("rebase: the sheet list changed".into()));
         }
-        let t0 = std::time::Instant::now();
+        let t0 = tick();
         let (census, census_reused) = formula_census(pkg, &wb_rels, &sheets, reuse)?;
         prof("formula_census", t0);
-        let t0 = std::time::Instant::now();
+        let t0 = tick();
         let shared_strings = if reuse.is_some_and(|r| r.keep_shared_strings) { None } else { load_shared_strings(pkg, &wb_rels)? };
         prof("load_shared_strings", t0);
         let env = Env {
@@ -1633,5 +1645,24 @@ mod shared_string_markup {
         let sheet = saved.worksheet().unwrap();
         assert_eq!(sheet.cell(0, 0).unwrap().unwrap().shared_string_index(), Some(0));
         assert_eq!(sheet.cell(0, 1).unwrap().unwrap().value().unwrap(), crate::CellValue::String("y".into()));
+    }
+}
+
+/// Guard: `Instant::now` panics on wasm32-unknown-unknown, so the library path of this
+/// file (everything before the test modules) may call it only under `cfg(test)`.
+#[cfg(test)]
+#[test]
+fn no_instant_now_in_the_library_path() {
+    let src = include_str!("workbook.rs");
+    let library = &src[..src.find("#[cfg(test)]\nmod open_performance").expect("the test module")];
+    let lines: Vec<&str> = library.lines().collect();
+    for (i, l) in lines.iter().enumerate() {
+        if l.contains("Instant::now()") && !l.trim_start().starts_with("//") {
+            assert!(
+                lines[i.saturating_sub(2)..i].iter().any(|p| p.contains("#[cfg(test)]")),
+                "line {}: Instant::now() outside cfg(test) (a wasm32 panic)",
+                i + 1
+            );
+        }
     }
 }
