@@ -84,6 +84,10 @@ pub(crate) struct CensusReuse<'a> {
     /// Test mutant: the `cm` blocks the old census was read against are used
     /// again, the metadata part is not read.
     pub(crate) stale_dynamic_cms: Option<HashSet<u32>>,
+    /// A structural op that changed the sheet list (ADR-0024 C6f follow-up 5): for
+    /// each new sheet index, the old index of the same sheet (`None`: a sheet the op
+    /// added). `None`: the sheet list is the old one, index for index (a rebase).
+    pub(crate) old_of: Option<&'a [Option<usize>]>,
 }
 
 impl CensusReuse<'_> {
@@ -93,11 +97,41 @@ impl CensusReuse<'_> {
             && self.old_sheets.iter().zip(sheets).all(|(a, b)| a.part == b.part && a.kind == b.kind)
     }
 
+    /// The old index of the sheet at new index `sheet`.
+    fn old_index(&self, sheet: usize) -> Option<usize> {
+        match self.old_of {
+            None => Some(sheet),
+            Some(map) => map.get(sheet).copied().flatten(),
+        }
+    }
+
+    /// The new sheet list is the old one under the op's map: every old sheet appears
+    /// once, with the same part and kind, and the others are the sheets the op added.
+    pub(crate) fn maps_sheets(&self, sheets: &[SheetEntry]) -> bool {
+        let Some(map) = self.old_of else { return self.same_sheets(sheets) };
+        let mut seen = vec![false; self.old_sheets.len()];
+        map.len() == sheets.len()
+            && map.iter().zip(sheets).all(|(old, new)| match old {
+                None => true,
+                Some(o) => {
+                    let ok = self.old_sheets.get(*o).is_some_and(|a| a.part == new.part && a.kind == new.kind) && !seen[*o];
+                    seen[*o] = true;
+                    ok
+                }
+            })
+            && seen.iter().all(|s| *s)
+    }
+
     /// The sheet's census slice is what a scan of the output reads, in the same
     /// order: its part is the output's byte for byte and no edit removed or
     /// added one of its entries (a restored cell has a new, later id).
     pub(crate) fn is_clean(&self, sheet: usize, part: &str) -> bool {
-        !self.replaced.contains(part) && (self.ignore_disturbed || !self.old.disturbed.contains(&sheet))
+        let Some(old) = self.old_index(sheet) else { return false };
+        #[cfg(test)]
+        if self.old_of.is_some() && crate::workbook::NARROW_MUTANT.with(std::cell::Cell::get) == crate::workbook::NarrowMutant::CopyTouchedCensus {
+            return !self.old.disturbed.contains(&old);
+        }
+        !self.replaced.contains(part) && (self.ignore_disturbed || !self.old.disturbed.contains(&old))
     }
 
     pub(crate) fn skipped(&self, sheet: usize) -> bool {
@@ -107,14 +141,31 @@ impl CensusReuse<'_> {
     /// The old census of one sheet: its formula cells in id order, its `vm`
     /// cells and its implicit-reference flag.
     pub(crate) fn copy_sheet(&self, sheet: usize, census: &mut Census) {
-        for (_, c) in self.old.alive().filter(|(_, c)| c.sheet == sheet) {
+        let Some(old) = self.old_index(sheet) else { return };
+        for (_, c) in self.old.alive().filter(|(_, c)| c.sheet == old) {
             let mut c = c.clone();
+            #[cfg(test)]
+            let keep_old = crate::workbook::NARROW_MUTANT.with(std::cell::Cell::get) == crate::workbook::NarrowMutant::CensusKeepsOldIndex;
+            #[cfg(not(test))]
+            let keep_old = false;
+            if !keep_old {
+                c.sheet = sheet;
+            }
             // a strip's mark on an array anchor is the session's: a scan reads false
             c.results_stripped = c.results_stripped && self.keep_results_stripped;
+            // a strip removed the cached value `spill_error` was read from; a scan reads false
+            // (the other fields come from `f` and `cm`, which a strip leaves alone)
+            #[cfg(test)]
+            let keep_spill = crate::workbook::NARROW_MUTANT.with(std::cell::Cell::get) == crate::workbook::NarrowMutant::CensusKeepsSpill;
+            #[cfg(not(test))]
+            let keep_spill = false;
+            if !keep_spill {
+                c.spill_error &= c.has_cache;
+            }
             census.push(c);
         }
-        census.vm_cells.extend(self.old.vm_cells.iter().filter(|(s, _)| *s == sheet).copied());
-        if self.old.implicit_references.contains(&sheet) {
+        census.vm_cells.extend(self.old.vm_cells.iter().filter(|(s, _)| *s == old).map(|(_, at)| (sheet, *at)));
+        if self.old.implicit_references.contains(&old) {
             census.implicit_references.insert(sheet);
         }
     }
@@ -632,6 +683,7 @@ impl Workbook {
             keep_shared_strings,
             skip,
             stale_dynamic_cms,
+            old_of: None,
         };
         let l = crate::workbook::Loaded::load(&mut self.pkg, self.sheets.is_empty(), Some(&reuse))?;
         self.workbook_part = l.workbook_part;

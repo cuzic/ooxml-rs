@@ -535,6 +535,7 @@ fn rebase_cost_dynamic() {
 #[test]
 #[ignore = "a measurement, not a gate"]
 fn rebase_cost_chartsheet() {
+    measuring();
     use crate::journal::SavePolicy;
     let n = env("OOXML_J0_OPS", 2_000);
     let runs = env("OOXML_C6_RUNS", 3);
@@ -800,6 +801,14 @@ fn rebase_cost_tables() {
     super::super::rebase::NO_TABLE_PARTS.with(|c| c.set(false));
 }
 
+/// The measurements time the narrowed rebuild, not its verification (a whole rebuild
+/// beside it); `OOXML_NARROW_OFF=1` makes every structural op do the whole rebuild
+/// (the "before" column of ADR-0024 C6f follow-up 5).
+fn measuring() {
+    crate::workbook::VERIFY_NARROW.with(|c| c.set(false));
+    crate::workbook::NARROW_OFF.with(|c| c.set(std::env::var_os("OOXML_NARROW_OFF").is_some()));
+}
+
 /// Perf follow-up to C6f: where a chart sheet's save time goes. The §7.3
 /// fixture and its ops, then one `add_chart_sheet` (sequential `Workbook`),
 /// timed apart from `to_bytes`; also the same with a worksheet add, and
@@ -809,6 +818,7 @@ fn rebase_cost_tables() {
 #[test]
 #[ignore = "a measurement, not a gate"]
 fn chart_sheet_phases() {
+    measuring();
     let n = env("OOXML_J0_OPS", 2_000);
     let runs = env("OOXML_C6_RUNS", 3);
     let rows: Vec<u32> = std::env::var("OOXML_J1G_ROWS")
@@ -826,7 +836,9 @@ fn chart_sheet_phases() {
             for op in &ops {
                 let _ = super::super::op::apply_seq(&mut wb, op);
             }
+            crate::workbook::PROF.with(|p| p.borrow_mut().clear());
             m[0].push(micros(|| wb.rebuild().unwrap()) / 1e3);
+            crate::workbook::PROF.with(|p| println!("  rebuild phases: {:?}", p.borrow()));
             let chart = crate::Chart::new(crate::ChartType::Column).series(crate::Series::values("Sheet1!$A$1:$A$50"));
             m[1].push(micros(|| wb.add_chart_sheet("Plot", &chart, 1).unwrap()) / 1e3);
             m[2].push(micros(|| drop(wb.to_bytes().unwrap())) / 1e3);
@@ -924,6 +936,7 @@ fn rebase_cost_images() {
 #[test]
 #[ignore = "a measurement, not a gate"]
 fn structural_ops_cost() {
+    measuring();
     use crate::journal::SavePolicy;
     use crate::journal::op::{DeleteMode, SheetCall};
     let n = env("OOXML_J0_OPS", 2_000);

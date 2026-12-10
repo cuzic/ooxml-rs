@@ -1633,13 +1633,13 @@ fn a_header_cell_write_that_renames_a_column_is_rebased() {
 // ---- ADR-0024 C6f follow-up: `add_chart_sheet` keeps the registries ----
 
 /// A chart sheet at `position` named `name` over `range`.
-fn chart_at(name: &str, position: usize, range: &str) -> OpInput {
+pub(super) fn chart_at(name: &str, position: usize, range: &str) -> OpInput {
     let chart = crate::Chart::new(crate::ChartType::Column).series(crate::Series::values(range));
     super::sheets::sheet_op(0, crate::journal::op::SheetCall::AddChart { name: name.into(), chart: Box::new(chart), position })
 }
 
 /// Sheet1, Sheet2 and a name local to each, a table and an image on Sheet1.
-fn rich_base() -> Vec<u8> {
+pub(super) fn rich_base() -> Vec<u8> {
     let mut j = open(&oracle(), None);
     run_ops(&mut j, &[add("Sheet3", 2), tbl(0, "J1:K3", Some("Sales")), image("E8")]);
     let mut wb = crate::Workbook::from_bytes(j.save().unwrap()).unwrap();

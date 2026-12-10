@@ -1,0 +1,8 @@
+# Seeds for failure cases proptest has generated in the past. It is
+# automatically read and these particular cases re-run before any
+# novel cases are generated.
+#
+# It is recommended to check this file in to source control so that
+# everyone who runs the test benefits from these saved cases.
+cc ed3c17a6682df8e2ee07a5b04c37b1740c24ded70863713362234ff30713c240 # shrinks to case = Case { fx: Position, ops: [SheetOp(SheetG { kind: 46, which: 0, name: 0 })], fault: None }, s2 = []
+cc 71e5ffb4fd2279a7d0812a7f4e5d49249147d7a68b2001ff78f55a3542799bc8 # shrinks to case = Case { fx: Oracle("A1:C5"), ops: [SheetOp(SheetG { kind: 6, which: 0, name: 29 })], fault: None }, s2 = []

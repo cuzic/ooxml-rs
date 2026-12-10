@@ -82,6 +82,8 @@ mod index;
 mod journal;
 #[cfg(test)]
 mod mutant_hooks;
+#[cfg(test)]
+mod wasm_guard;
 mod layout;
 pub mod xlsb;
 mod locations;
