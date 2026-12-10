@@ -689,6 +689,13 @@ After T4 merges, the JS API summary goes to the artifact session (cuzic-29). T2 
   The ESM package loads Wasm on first use, and `@ooxml-rs/pptx/bundle` embeds the same
   Wasm. CI exercises both builds and compares the shared subset against docxtemplater.
 
+- **Combined JSON validation (#572).** With feature `json`, `Template::validate_json`
+  checks JSON shape and validates readable slides against their layouts. Wasm
+  `validate` uses this path for `validateData`. It returns one diagnostic per
+  JSON Pointer, keeps the original array indices, and reports an unsupported
+  value on an unknown field as `UnknownKey`. A syntax failure returns only
+  `InvalidJson`. `Data::from_json` remains strict for rendering.
+
 ## PowerPoint check
 
 Not run when the ADR was accepted: the Windows VM's shared session-1 lock was held by other work.

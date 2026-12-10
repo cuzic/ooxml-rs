@@ -1012,6 +1012,62 @@ mod data_validation {
             );
         }
 
+        #[test]
+        fn validates_json_shape_and_fields_together() {
+            let t = analyze(with_notes(&["{{title}}\n{{subtitle}}"], "layout: cover"));
+            for (source, expected) in [
+                (
+                    r#"{"slides":[{"layout":"cover","title":1,"subtitle":"b"}]}"#,
+                    vec![("/slides/0/title", Code::WrongType)],
+                ),
+                (
+                    r#"{"slides":[{"layout":"cover","title":"a","extra":1}]}"#,
+                    vec![
+                        ("/slides/0/extra", Code::UnknownKey),
+                        ("/slides/0/subtitle", Code::MissingKey),
+                    ],
+                ),
+                (
+                    r#"{"slides":[{"layout":"cover","title":"a"}]}"#,
+                    vec![("/slides/0/subtitle", Code::MissingKey)],
+                ),
+                (
+                    r#"{"slides":[null,{"layout":"cover","title":"a"},{"layout":null},{}]}"#,
+                    vec![
+                        ("/slides/0", Code::WrongType),
+                        ("/slides/2/layout", Code::WrongType),
+                        ("/slides/3/layout", Code::MissingKey),
+                        ("/slides/1/subtitle", Code::MissingKey),
+                    ],
+                ),
+                (
+                    r#"{"slides":[{"layout":"cover","title":1,"title":null,"subtitle":"b"}]}"#,
+                    vec![("/slides/0/title", Code::DuplicateKey)],
+                ),
+                ("{", vec![("", Code::InvalidJson)]),
+            ] {
+                assert_eq!(codes(&t.validate_json(source)), expected, "{source}");
+            }
+        }
+
+        #[test]
+        fn validates_json_list_items_at_their_original_indices() {
+            let t = points();
+            let errors = t.validate_json(
+                r#"{"slides":[{"layout":"points","title":"a","points":[null,{}],"vip":false},
+                              {"layout":"points","title":"b","vip":false}]}"#,
+            );
+            assert_eq!(
+                codes(&errors),
+                [
+                    ("/slides/0/points/0", Code::WrongType),
+                    ("/slides/0/points/1/head", Code::MissingKey),
+                    ("/slides/0/points/1/details", Code::MissingKey),
+                    ("/slides/1/points", Code::MissingKey),
+                ]
+            );
+        }
+
         fn check_keywords(schema: &Json) {
             for (key, value) in schema.as_object().unwrap() {
                 match key.as_str() {
