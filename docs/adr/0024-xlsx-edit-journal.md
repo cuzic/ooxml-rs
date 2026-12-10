@@ -3886,6 +3886,44 @@ Numbers follow the bibliography compiled for this ADR (Evidence, above).
   4.44x -> **3.69x**; 10,000 rows 4.64x -> 3.93x and 4.70x -> 3.99x (next string write 57 -> 6 ms, 73 -> 6). What
   remains is the style registry (`refresh_styles_registry` and the style write's scan: dropping it needs the
   deleted `s` and `style` maxima argued, the same as PR #554 m2) and the op itself.
+- **C6f follow-up 5: the sheet-list ops update the derived state in place instead of `Workbook::rebuild` (2026-12-10).**
+  (a) *Profile* (release, `measure::chart_sheet_phases`, the §7.3 fixture, 2,000 session ops, then `rebuild()` alone).
+  100,000 rows: 434-452 ms = `formula_census` 218-238 ms (a scan of the big sheet) + `load_context(first_visible)`
+  203-219 ms (the context is cleared, so the sheet is parsed and `SheetIndex::build` runs again) + `read_workbook`
+  0.01 ms + `load_shared_strings` 0.08 ms. 10,000 rows: 43 ms = 22 + 20. (b) *What replaces it.* `add_sheet`,
+  `add_sheet_with_id`, `add_chart_sheet`, `move_sheet` and `rename_sheet` pass `rebuild_narrow` the map "new sheet
+  index -> old index" (`Change::narrow`; a sheet the op adds has none) and the parts they staged (`Change::touched`).
+  The sheet list, names, `calcPr` and `calcChain` are read as before (they are the parts the op changed, and cheap).
+  The census slices of the sheets the op left alone are copied under their new index (`CensusReuse::old_of`, the
+  rebase's copy), a staged sheet and a sheet with removed or added entries (`Census::disturbed`: ids not in
+  document order) are scanned as at open, and the `sst` cache is kept when its part was not staged. The contexts and
+  row indexes of the sheets the op left alone are moved to their new keys (a staged sheet's are dropped; so are all
+  contexts when a relationships or table part was staged, none of these ops does); the first visible sheet's context
+  is loaded as at open; the graph, registries and `style_sensitive` are reset as before. (c) *Why equal to a fresh
+  open.* The census, context and index of a sheet are functions of that sheet's tree (and, for the census, of the
+  `cm` blocks of the metadata part; for a context, of its relationships and table parts), so a sheet whose tree the
+  op did not stage has the state a scan of it gives, provided the session kept the old state in step: the census by
+  `push`/`remove` (both mark the sheet disturbed), the index by the edits that move rows and cells. The same
+  assumption the rebase after a save already makes. Declined, with the whole rebuild: an edit block or a `bx`
+  formula in the old census (the rebase declines the same), an empty workbook, a new sheet list that is not the old
+  one under the map (same part and kind for every old sheet), and an old census read against a `cm` block that the
+  metadata part no longer has (`Narrow` fell back, counted). `move_sheet` is a permutation of the keys, so the moved
+  sheet's index is kept, not rebuilt (the "next write after a move" cost of #554). (d) *Cost* (release,
+  `measure::structural_ops_cost`, median of 3; `OOXML_NARROW_OFF=1` is the "before"). Op time, 10,000 rows /
+  100,000 rows: `add_sheet` 43 -> 2.6 ms / 433 -> 27 ms; `add_chart_sheet` 44 -> 2.9 ms / 443 -> 30 ms (with 2,000
+  session ops, `chart_sheet_phases`: 49 -> 8.7 ms / 499 -> 83 ms); `move_sheet` 25 -> 4.1 ms / 254 -> 41 ms, and the
+  next string write after it 26.5 -> 5.7 ms / 258 -> 60 ms; `rename_sheet` 182 -> 146 ms / 1,893 -> 1,483 ms (the
+  rename's own closed-world scan and rewrite remain). A Journal save after one logged op is unchanged (2.2-2.7x of a
+  sequential `to_bytes`): the op runs on the shadow at `append`, not in the save. (e) *Checks.* Every narrowed
+  rebuild compares itself with a whole one in tests (`Workbook::verify_narrow`: sheet list, names, `calcPr`, census
+  cells and index, kept contexts and indexes), which the existing structural tests, oracles 1, 12 and 13 and the
+  chart-sheet generators run through; `journal/tests/narrow.rs` holds the fixed cases against a fresh open of the
+  output (`fresh_diff`, and the strict `check_shadow` + `compare` under `Reopen` and `Rebase`), the refusals
+  (`Err` => byte-identical, derived state untouched), the declined cases and four mutants: the census copied under its
+  old index, stale index and context keys after a move, the census of a staged sheet copied, the first visible
+  sheet's context not loaded. No `ooxml-core` change. Not done: `rename_sheet`'s own scan, `delete_sheet`,
+  `insert_*`/`delete_*` (their rebuild is a shift of rows, not a map of sheets) and the other ops that end in
+  `rebuild_keeping`.
 - **C6g: the rebase covers a worksheet's relationships part that only gained hyperlink relationships (2026-12-08).**
   (a) *Which saves.* The tally of C6f's fallbacks (same cases and seed) had `xl/worksheets/_rels/sheet1.xml.rels`
   in every fallback of oracle 12 (420) and 12 structural (104), and in 297 of oracle 13's 325 and 117 of 13
