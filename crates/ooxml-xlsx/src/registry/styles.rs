@@ -364,6 +364,143 @@ fn scan_ids(wb: &Workbook, styles_part: &str) -> Result<IdScan> {
     Ok(out)
 }
 
+/// What a structural op takes out of the package that a style activation reads (ADR-0024 C6f
+/// follow-up 4): the largest `s` of a removed `c`/`row`, the largest `style` of a removed `col`,
+/// and the largest `numFmtId` and `dxfId` text of everything removed or rewritten. The style
+/// registry holds a maximum of each (`max_ref`, `next_numfmt`); a maximum survives the removal
+/// of values strictly below it, because the element that holds it is still there. A removal
+/// that reaches or passes a maximum, or that this type cannot see through (`opaque`), is no
+/// proof, and the registry is dropped.
+#[derive(Clone, Debug, Default)]
+pub(crate) struct StyleUses {
+    max_s: Option<u32>,
+    numfmt: Option<u32>,
+    dxf: Option<u32>,
+    opaque: bool,
+}
+
+impl StyleUses {
+    /// Something was removed that cannot be accounted for.
+    pub(crate) fn mark_opaque(&mut self) {
+        self.opaque = true;
+    }
+
+    pub(crate) fn merge(&mut self, other: &StyleUses) {
+        self.max_s = self.max_s.max(other.max_s);
+        self.numfmt = self.numfmt.max(other.numfmt);
+        self.dxf = self.dxf.max(other.dxf);
+        self.opaque |= other.opaque;
+    }
+
+    /// A worksheet part that goes away (its `SheetScan`).
+    pub(crate) fn add_sheet_scan(&mut self, scan: &super::SheetScan) {
+        self.max_s = self.max_s.max(scan.max_s);
+    }
+
+    /// Text that goes away or is replaced: every `numFmtId`/`dxfId`/`DxfId` value in it.
+    pub(crate) fn add_text(&mut self, text: &str) {
+        #[cfg(test)]
+        if crate::mutant_hooks::on(crate::mutant_hooks::Hook::StyleUsesIgnoreText) {
+            return;
+        }
+        if text.len() < 5 {
+            // shorter than every needle
+            return;
+        }
+        for (needle, slot) in [("numFmtId", 0), ("dxfId", 1), ("DxfId", 1)] {
+            match max_attr("removed text", text, needle, &[]) {
+                Ok(v) => {
+                    let to = if slot == 0 { &mut self.numfmt } else { &mut self.dxf };
+                    *to = (*to).max(v);
+                }
+                Err(_) => self.opaque = true,
+            }
+        }
+    }
+
+    /// An XML part that goes away or is replaced, read from the package as it is now.
+    pub(crate) fn add_part(&mut self, wb: &Workbook, name: &str) {
+        let Ok(Some(styles)) = styles_part(wb) else {
+            self.opaque = true;
+            return;
+        };
+        if name == styles || !wb.pkg.contains(name) {
+            self.opaque |= name == styles;
+            return;
+        }
+        let is_xml = wb.pkg.content_type(name).is_some_and(|ct| {
+            let e = ct.split(';').next().unwrap_or_default().trim().to_ascii_lowercase();
+            e.ends_with("/xml") || e.ends_with("+xml")
+        });
+        if !is_xml {
+            return;
+        }
+        match wb.pkg.read_part(name).ok().and_then(|b| decode_xml_text(&b)) {
+            Some(text) => self.add_text(&text),
+            None => self.opaque = true,
+        }
+    }
+
+    /// An element that is removed with its subtree: `s` of cells and rows, `style` of columns,
+    /// the text and the attributes of everything in it.
+    pub(crate) fn add_node(&mut self, node: &RawNode) {
+        let ignore_style = {
+            #[cfg(test)]
+            {
+                crate::mutant_hooks::on(crate::mutant_hooks::Hook::StyleUsesIgnoreRowCol)
+                    && matches!(node.name().local(), "row" | "col")
+            }
+            #[cfg(not(test))]
+            {
+                false
+            }
+        };
+        if !ignore_style && node.name().ns() == crate::SML_NS {
+            let style_attr = match node.name().local() {
+                "c" | "row" => Some("s"),
+                "col" => Some("style"),
+                _ => None,
+            };
+            if let Some(v) = style_attr.and_then(|a| node.attr(QName::new("", a))).and_then(|v| v.trim().parse::<u32>().ok()) {
+                self.max_s = self.max_s.max(Some(v));
+            }
+        }
+        for a in node.attrs() {
+            self.add_text(a.value());
+            let local = a.name().local();
+            for (needle, slot) in [("numFmtId", 0), ("dxfId", 1), ("DxfId", 1)] {
+                if local.ends_with(needle)
+                    && let Ok(v) = a.value().trim().parse::<u64>()
+                {
+                    let v = Some(v.min(u64::from(u32::MAX)) as u32);
+                    let to = if slot == 0 { &mut self.numfmt } else { &mut self.dxf };
+                    *to = (*to).max(v);
+                }
+            }
+        }
+        for item in node.children() {
+            match item {
+                ooxml_core::RawItem::Element(n) => self.add_node(n),
+                ooxml_core::RawItem::Text(t) => self.add_text(t.value()),
+                _ => self.opaque = true,
+            }
+        }
+    }
+}
+
+impl Styles {
+    /// Whether this registry is what a fresh activation of the package gives after `removed`
+    /// left it: nothing removed reaches a maximum the registry holds (`max_ref` of `cellXfs`
+    /// and `dxfs`, `next_numfmt`).
+    pub(crate) fn survives_removal(&self, removed: &StyleUses) -> bool {
+        let below = |r: Option<u32>, w: Which| r.is_none_or(|r| self.max_ref.get(&w).is_some_and(|m| r < *m));
+        !removed.opaque
+            && below(removed.max_s, Which::CellXfs)
+            && below(removed.dxf, Which::Dxfs)
+            && removed.numfmt.is_none_or(|n| n <= 163 || n + 1 < self.next_numfmt)
+    }
+}
+
 /// Opening tags whose unqualified dxfId indexes x14:dxfs (MS-XLSX
 /// §2.6.45 and §2.4.24). Match the namespace and the extension path.
 fn slicer_style_tags(text: &str) -> Vec<Range<usize>> {

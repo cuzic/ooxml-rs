@@ -372,6 +372,8 @@ struct GridPlan {
     /// `(row, cell)` child indices of the deleted `t="s"` cells (the strip's positions are
     /// in the same space): a cell both deleted and stripped would be counted twice.
     deleted_string_cells: Vec<(usize, usize)>,
+    /// What the deleted cells and rows take out of a style scan (`s`, text with a scan name).
+    deleted_uses: crate::registry::styles::StyleUses,
 }
 
 fn is_alternate_content(node: &RawNode) -> bool {
@@ -419,6 +421,7 @@ impl GridPlan {
             drop_cells: Vec::new(),
             deleted_strings: 0,
             deleted_string_cells: Vec::new(),
+            deleted_uses: Default::default(),
         };
         let Some(data) = doc.root().elements().find(|n| n.is(tag("sheetData"))) else {
             return Ok(plan);
@@ -445,6 +448,8 @@ impl GridPlan {
             if row_number.is_none() {
                 plan.drop_rows.push(ri);
                 removed(report, part, format!("row {}", old + 1));
+                // the row with its cells
+                plan.deleted_uses.add_node(row);
             }
             if let Some(new) = row_number.filter(|&new| new != old) {
                 plan.rows.push((ri, new + 1));
@@ -484,6 +489,7 @@ impl GridPlan {
                         if row_number.is_some() {
                             drop.push(ci);
                             removed(report, part, format!("cell {from}"));
+                            plan.deleted_uses.add_node(cell);
                         }
                     }
                     _ => {}
@@ -968,7 +974,8 @@ impl Workbook {
             });
         }
         let mut report = StructuralEditReport::default();
-        let grid = GridPlan::validate(worksheet, &part, band, &mut report)?;
+        let mut grid = GridPlan::validate(worksheet, &part, band, &mut report)?;
+        let mut removed_uses = std::mem::take(&mut grid.deleted_uses);
         let worksheets: Vec<_> = self
             .sheets
             .iter()
@@ -1030,6 +1037,7 @@ impl Workbook {
             let formula = formula_paths(doc, index, &mut formulas);
             let features = features::plan(doc, &name, index, &ctx, &self.env, &mut report)?;
             drops_col |= features.drops_col;
+            removed_uses.merge(&features.removed);
             if !formula.is_empty() || !features.is_empty() {
                 patches.push((name, formula, features));
             }
@@ -1086,11 +1094,11 @@ impl Workbook {
         // or style and renumbers, rewrites formula text and shifts features, so what a scan
         // of the new package finds is what the registries hold: the strip clears `t` and `<v>` of
         // cells that stay, so the string registry's `refs` goes down by exactly the cleared
-        // `t="s"` cells (`apply` below; no cell is deleted, so none is counted twice, ADR-0024
-        // C6f follow-up 4), except when a `<col>` is deleted past XFD (its `style`
-        // leaves the package: the style registry is dropped). A delete removes cells with their `s`
-        // and `t="s"`: the style registry is dropped (a scan of the new package can find less),
-        // the string registry's `refs` was lowered by `apply` below.
+        // `t="s"` cells (`apply` below; no cell is deleted, so none is counted twice, follow-up 4),
+        // except when a `<col>` is deleted past XFD (its `style` leaves the package: the style
+        // registry is dropped). A delete removes cells with their `s` and `t="s"`: the string
+        // registry's `refs` was lowered by `apply` below; the style registry is kept when the
+        // removed `s`, `style`, `numFmtId` and `dxfId` all lie below the maxima it holds.
         let deleted_cell_is_stripped = strip.sheets.iter().any(|(name, items)| {
             *name == part && {
                 let stripped: HashSet<(usize, usize)> = items.iter().copied().collect();
@@ -1103,18 +1111,14 @@ impl Workbook {
         let keep = match shift {
             Shift::Insert { .. } => Keep { strings: true, styles: !drops_col },
             // A delete takes its `t="s"` cells and the strips' off `refs` (applied above): kept
-            // when no cell is both deleted and stripped (counted twice); the styles go (the
-            // deleted cells' `s`, a deleted `<col>` leave the scan).
+            // when no cell is both deleted and stripped (counted twice). The style registry is
+            // kept when nothing the delete removes or rewrites reaches a maximum it holds
+            // (`Styles::survives_removal`, decided below, once every rewrite is known).
             Shift::Delete { .. } => Keep { strings: !deleted_cell_is_stripped, styles: false },
         };
-        #[cfg(test)]
-        let keep = if crate::sheet_ops::STRUCTURAL_DROPS_REGISTRIES.with(std::cell::Cell::get) {
-            Keep::NONE
-        } else if matches!(shift, Shift::Delete { .. }) && crate::sheet_ops::DELETING_OPS_KEEP.with(std::cell::Cell::get) {
-            Keep::ALL
-        } else {
-            keep
-        };
+        // a part other than the workbook staged in `change` (a drawing, a comments part, a chart,
+        // a table) loses text this plan does not read
+        let other_parts_staged = change.docs.keys().any(|k| *k != book) || !change.bytes.is_empty();
         let mut registry = RegistryPlan::new(&self.pkg);
         for (part, doc) in change.docs {
             registry.stage_part(&self.pkg, &part, doc)?;
@@ -1127,6 +1131,25 @@ impl Workbook {
             removed(&mut report, name, "calculation chain".into());
         }
         features::relationships(self, &ctx, &mut registry, &mut report)?;
+        let keep = if matches!(shift, Shift::Delete { .. }) {
+            for r in &report.rewritten {
+                removed_uses.add_text(&r.before);
+            }
+            if other_parts_staged {
+                removed_uses.mark_opaque();
+            }
+            Keep { styles: self.registries.styles.as_ref().is_none_or(|st| st.survives_removal(&removed_uses)), ..keep }
+        } else {
+            keep
+        };
+        #[cfg(test)]
+        let keep = if crate::sheet_ops::STRUCTURAL_DROPS_REGISTRIES.with(std::cell::Cell::get) {
+            Keep::NONE
+        } else if matches!(shift, Shift::Delete { .. }) && crate::sheet_ops::DELETING_OPS_KEEP.with(std::cell::Cell::get) {
+            Keep::ALL
+        } else {
+            keep
+        };
         self.apply_registry_edit(registry, |wb| {
             wb.fault_point(Step::Strip)?;
             for (name, positions) in strip.sheets {

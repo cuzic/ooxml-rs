@@ -270,7 +270,7 @@ impl Workbook {
 
     fn commit_table_rename(&mut self, mut change: Change) -> Result<Vec<RewrittenLocation>> {
         self.stage_shared_string_count(&mut change)?;
-        let keep = change.keep_effective();
+        let keep = change.keep_effective(self.registries.styles.as_ref());
         let by = change.refs_to_lower();
         let mut plan = RegistryPlan::new(&self.pkg);
         for (part, doc) in change.docs {
