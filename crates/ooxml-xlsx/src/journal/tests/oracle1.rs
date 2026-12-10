@@ -2324,6 +2324,34 @@ mod full_calc_after_revert_and_group_write {
     }
 }
 
+/// PR #539 review m1, PR #556 review n1: raw-only writes (`IsoDate` is `t="d"`, which P
+/// compares as raw `t`/`v`) were drawn too rarely by the shared generators to kill a
+/// mutant that stops R3 seeding them. This is a separate family (the shared streams do
+/// not move): up to two ordinary ops, then one `groups` batch made only of Iso writes
+/// (same place or others), so the Iso write is the call that decides `fullCalcOnLoad`
+/// and the dependents' caches. Kills `PContent` mapping `"d"` to `Empty` in
+/// `state::p_content` at the default case count.
+fn iso_case_s() -> impl Strategy<Value = Case> {
+    let iso = prop::sample::select(vec!["2024-01-02T03:04:05.000Z", "2025-06-01T05:04:03.012Z"]);
+    let batch = prop::collection::vec((where_s(), iso), 1..=3)
+        .prop_map(|c| GenOp::Groups(c.into_iter().map(|(w, s)| (w, WVal::Iso(s))).collect()));
+    (prop::collection::vec(keyed_op_s(), 0..=2), batch, prop_oneof![Just(Fx::Position), Just(Fx::Sensitive)])
+        .prop_map(|(mut ops, batch, fx)| {
+            ops.push(batch);
+            Case { fx, ops, fault: None }
+        })
+}
+
+proptest! {
+    #![proptest_config(ProptestConfig::with_cases(cases()))]
+
+    /// Oracle 1 over cases that end in an Iso-only `groups` batch.
+    #[test]
+    fn oracle1_with_iso_writes(case in iso_case_s()) {
+        drive(&case, &mut Tally::default(), &mut FaultQueue::new()).finish_live();
+    }
+}
+
 /// Found by a proptest draw while fixing PR #548 (independent of table naming): columns
 /// inserted at D shift the fixture's D1 (stored outside its stale dimension A1:C5) to G1, where
 /// the table header reuses its text without writing it; the sequential-side dimension predicate
