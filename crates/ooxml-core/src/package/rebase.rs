@@ -189,6 +189,9 @@ impl Package {
         }
         // Nothing below can fail.
         for ((part, plan), compression) in self.parts.iter_mut().zip(rebase.parts).zip(rebase.compression) {
+            // Previously detached or replaced content now reads through
+            // the ZIP entry's inflation limit.
+            part.name_targets.take();
             match plan {
                 PartPlan::Keep => {
                     // Not walked, but a preference set without an edit must go.

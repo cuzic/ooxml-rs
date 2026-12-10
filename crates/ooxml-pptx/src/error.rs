@@ -4,9 +4,18 @@
 ///
 /// Every refusal is raised **before** the first change to the tree, so a
 /// refused edit leaves the package exactly as it was (ADR-0005 §3).
+/// Template rendering edits a private package and publishes its bytes on success.
 #[derive(Debug, thiserror::Error)]
 #[non_exhaustive]
 pub enum Error {
+    /// Validation errors with JSON Pointer paths into the supplied data.
+    #[error("invalid template data ({} errors)", .0.len())]
+    InvalidData(Vec<crate::template::DataError>),
+    /// Rendering requires the exact input used for analysis.
+    #[error("PPTX does not match the analyzed template")]
+    TemplateMismatch,
+    #[error("invalid template info: {0}")]
+    InvalidTemplateInfo(String),
     #[error("comment {id} was not found")]
     CommentNotFound { id: String },
     #[error("comment {id} has a non-plain text body")]
@@ -462,6 +471,9 @@ impl Error {
     /// breaking change recorded in the owning ADR (ADR-0023 §8).
     pub fn kind(&self) -> &'static str {
         match self {
+            Error::InvalidData(..) => "InvalidData",
+            Error::TemplateMismatch => "TemplateMismatch",
+            Error::InvalidTemplateInfo(..) => "InvalidTemplateInfo",
             Error::CommentNotFound { .. } => "CommentNotFound",
             Error::CommentBodyNotPlain { .. } => "CommentBodyNotPlain",
             Error::CommentClosed { .. } => "CommentClosed",
@@ -563,6 +575,8 @@ impl Error {
     /// The A1 cell the error is about, for variants that carry one.
     pub fn cell(&self) -> Option<&str> {
         match self {
+            Error::InvalidData(..) | Error::TemplateMismatch => None,
+            Error::InvalidTemplateInfo(..) => None,
             Error::CommentNotFound { .. } => None,
             Error::CommentBodyNotPlain { .. } => None,
             Error::CommentClosed { .. } => None,
@@ -665,6 +679,9 @@ impl Error {
 #[doc(hidden)]
 pub fn __error_samples() -> Vec<(Error, Option<&'static str>)> {
     vec![
+        (Error::InvalidData(Vec::new()), None),
+        (Error::TemplateMismatch, None),
+        (Error::InvalidTemplateInfo(String::from("x")), None),
         (Error::CommentNotFound { id: String::from("x") }, None),
         (Error::CommentBodyNotPlain { id: String::from("x") }, None),
         (Error::CommentClosed { id: String::from("x") }, None),
@@ -767,7 +784,16 @@ pub fn __error_samples() -> Vec<(Error, Option<&'static str>)> {
 /// core error surfaces as `("core", kind)`).
 #[doc(hidden)]
 pub fn __surface_kinds() -> Vec<&'static str> {
-    __error_samples().into_iter().filter(|(e, _)| !matches!(e, Error::Core(_))).map(|(e, _)| e.kind()).collect()
+    __error_samples()
+        .into_iter()
+        .filter(|(error, _)| match error {
+            Error::Core(_) => false,
+            // No entry point can emit this error unless the JSON API is enabled.
+            Error::InvalidTemplateInfo(_) => cfg!(feature = "json"),
+            _ => true,
+        })
+        .map(|(error, _)| error.kind())
+        .collect()
 }
 
 #[cfg(test)]

@@ -12,6 +12,8 @@
 //! Part names in this crate are zip entry names: no leading `/`
 //! (`xl/workbook.xml`). OPC's `/`-prefixed names are converted on input.
 
+use std::collections::BTreeMap;
+
 use crate::error::{Error, Result};
 use crate::name::{CONTENT_TYPES_NS, PACKAGE_RELATIONSHIPS_NS, QName};
 use crate::xml::XmlDocument;
@@ -30,6 +32,7 @@ pub const REL_OFFICE_DOCUMENT: &str =
 pub struct ContentTypes {
     defaults: Vec<(String, String)>,
     overrides: Vec<(String, String)>,
+    first_override: BTreeMap<String, usize>,
 }
 
 impl ContentTypes {
@@ -50,7 +53,7 @@ impl ContentTypes {
             } else if e.is(QName::new(CONTENT_TYPES_NS, "Override"))
                 && let (Some(p), Some(t)) = (get("PartName"), get("ContentType"))
             {
-                ct.overrides.push((p.trim_start_matches('/').to_owned(), t));
+                ct.push_override(&p, &t);
             }
         }
         Ok(ct)
@@ -69,6 +72,7 @@ impl ContentTypes {
     /// Records a new override (after [`crate::Package::add_part`] or
     /// [`crate::Package::set_content_type`] wrote it to the XML).
     pub(crate) fn push_override(&mut self, part: &str, content_type: &str) {
+        self.first_override.entry(normalize_part_name(part)).or_insert(self.overrides.len());
         self.overrides.push((part.trim_start_matches('/').to_owned(), content_type.to_owned()));
     }
 
@@ -89,23 +93,22 @@ impl ContentTypes {
     /// Drops every override for `part` (after [`crate::Package::remove_part`]
     /// removed it from the XML).
     pub(crate) fn remove_override(&mut self, part: &str) {
+        let size = self.overrides.len();
         self.overrides.retain(|(p, _)| !same_part_name(p, part));
+        if self.overrides.len() != size {
+            self.first_override.clear();
+            for (i, (name, _)) in self.overrides.iter().enumerate() {
+                self.first_override.entry(normalize_part_name(name)).or_insert(i);
+            }
+        }
     }
 
     /// Content type of a part: an override, else the extension default.
     /// Overrides match by OPC part-name equivalence in document order.
     pub fn content_type_of(&self, part: &str) -> Option<&str> {
         let part = part.trim_start_matches('/');
-        let normalized = part.contains('%').then(|| normalize_part_name(part));
-        let lookup = normalized.as_deref().unwrap_or(part);
-        if let Some((_, t)) = self.overrides.iter().find(|(p, _)| {
-            if p.contains('%') {
-                normalize_part_name(p).eq_ignore_ascii_case(lookup)
-            } else {
-                p.eq_ignore_ascii_case(lookup)
-            }
-        }) {
-            return Some(t);
+        if let Some(&i) = self.first_override.get(&normalize_part_name(part)) {
+            return Some(&self.overrides[i].1);
         }
         let ext = part.rsplit_once('.').map(|(_, e)| e)?;
         self.defaults.iter().find(|(e, _)| e.eq_ignore_ascii_case(ext)).map(|(_, t)| t.as_str())
@@ -152,7 +155,11 @@ pub(crate) fn normalize_part_name(s: &str) -> String {
 
 /// OPC part-name equivalence (see [`normalize_part_name`]).
 pub(crate) fn same_part_name(a: &str, b: &str) -> bool {
-    normalize_part_name(a) == normalize_part_name(b)
+    if a.contains('%') || b.contains('%') {
+        normalize_part_name(a) == normalize_part_name(b)
+    } else {
+        a.trim_start_matches('/').eq_ignore_ascii_case(b.trim_start_matches('/'))
+    }
 }
 
 /// Is a relationship's target inside or outside the package?

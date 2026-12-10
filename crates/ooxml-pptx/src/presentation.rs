@@ -1,6 +1,6 @@
 //! `Presentation`: open/save, the slide list, lazy slide access (ADR-0005 §2).
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::path::Path;
 
 use ooxml_core::{ElementSpec, Lens, Package, QName, XmlDocument};
@@ -483,10 +483,17 @@ pub(crate) fn scan_slides(pkg: &mut Package, main: &str) -> Result<Vec<SlideEntr
             ids.push((slide_id, v.relationship_id().map(String::from)));
         }
     }
+    let mut relationships_by_id = HashMap::new();
+    for rel in rels.iter() {
+        relationships_by_id.entry(rel.id.as_str()).or_insert(rel);
+    }
     let entries: Vec<_> = ids
         .into_iter()
         .map(|(slide_id, rid)| {
-            let target = rid.and_then(|r| rels.by_id(&r).and_then(|r| rels.resolve(r)));
+            let target = rid
+                .as_deref()
+                .and_then(|id| relationships_by_id.get(id))
+                .and_then(|rel| rels.resolve(rel));
             let stored = target.as_deref().and_then(|name| existing_part_name(pkg, name)).map(str::to_owned);
             let exact = target == stored;
             (slide_id, stored, exact)

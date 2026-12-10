@@ -302,7 +302,8 @@ value is inserted. (Review r1 M2; acceptance tests of T3.)
 A value tag is filled by the ADR-0008 §4 rules with `MixedFormat::Allow`:
 
 - the run where the tag starts keeps its `a:rPr`; the value takes that format (the owner's "書式は
-  目印の run のものを引き継ぐ"; Carbone's rule too);
+  目印の run のものを引き継ぐ"; Carbone's rule too). This includes `lang` and `altLang`,
+  which can affect PowerPoint's East Asian font selection (see "PowerPoint check");
 - covered runs are removed or trimmed; proofing attributes never split a tag (`lang`, `altLang`,
   `err`, `dirty`, … — `PROOFING_ATTRIBUTES`);
 - in a value, `\r\n` and `\r` become `\n`, and `\n` becomes a line break (`a:br`, the `\v` rule of
@@ -598,10 +599,12 @@ After T4 merges, the JS API summary goes to the artifact session (cuzic-29). T2 
   pre-T2 check is dropped. The retry loop is `buildPrompt` → model → `validateData` → errors back
   to the model. The page may also pass `validateData` to the model as a tool (`opts.tools`;
   `inputSchema` ≤ 4 KB, result ≤ 32 KB), so `validateData` accepts the data as a JSON string and
-  returns plain `DataError[]`; T4 caps the returned list (first 50 errors and a count) so the
-  result stays under 32 KB. Long decks may hit the model's output limit; the page may generate
-  `slides` in chunks and concatenate them before `renderPptx`, which needs nothing from this
-  library.
+  returns plain `DataError[]`. T4 takes `opts?: { limit?: number }` (default 50). If there
+  are more than `limit` errors, it returns the first `limit` followed by one
+  `{ path: "", code: "Truncated", message: "<total> errors; the first <limit> are shown" }`
+  so the tool can bound the returned list. Rust validation and `renderPptx`'s
+  `TemplateError.errors` remain untruncated. Long decks may hit the model's output limit;
+  the page may generate `slides` in chunks and concatenate them before `renderPptx`.
 
 - **T1 implemented in #557.** `TextBodyMut::duplicate_paragraph` copies a paragraph subtree at a
   paragraph position. `TextBodyMut::check_duplicate_paragraph` checks the source and
@@ -613,6 +616,78 @@ After T4 merges, the JS API summary goes to the artifact session (cuzic-29). T2 
   core read and parse errors (such as I/O, ZIP, XML and size-limit errors) as `Err(error)`.
   Other errors, including `DanglingSlide` for a slide check, return `Ok(Some(error))`
   as edit refusals.
+
+- **T2a implemented in #558.** `ooxml_pptx::template` publishes `Template`,
+  `Layout`, `Field`, `FieldType`, `Occurrence`, `Problem`, `Severity`, and
+  `ProblemCode`. `Template::analyze` gathers template problems per slide and
+  records the input SHA-256, paragraph-relative tag byte ranges, section
+  pairings, and notes directive paragraph indexes for rendering. The Rust
+  variant names are the strings returned by `ProblemCode::as_str()`.
+  Layout fields and object-list properties follow first tag occurrence,
+  scanning slide shapes in order, then paragraphs and tags in order, then the
+  speaker notes. Duplicate directive keys report `DuplicateDirective` on
+  every subsequent directive paragraph. The `description:` directive always
+  describes the layout. A top-level field named `description` cannot receive
+  a description or type hint through notes directives.
+
+  **Follow-up.** Decks with `p:htmlPubPr/p:sldRg` report both `SlideDuplicate`
+  and `SlideDelete` for every slide. The slide-edit checks also see this HTML
+  publishing range after the show range is removed, and rendering uses the
+  same preparation.
+
+  | Area | Problem codes |
+  |---|---|
+  | Tags | `InvalidTag`, `UnclosedTag`, `UnopenedTag`, `TagWhitespace`, `ReservedName`, `FieldInTag`, `BreakInTag` |
+  | Section placement and text editing | `UnclosedSection`, `UnopenedSection`, `MismatchedSection`, `SectionPlacement`, `LockedText`, `UnsupportedParagraph`, `SectionCopy` |
+  | Field resolution | `RecursiveSection`, `ValueSectionConflict`, `ListTypeConflict`, `CurrentItemOutsideList`, `ShadowedName` |
+  | Notes and layout names | `InvalidDirective`, `DuplicateDirective`, `DirectiveLike` (warning), `UnresolvedDirective`, `ConflictingHint`, `DuplicateLayout` |
+  | Slide checks | `SlideRead`, `SlideDuplicate`, `SlideDelete`, `SlideLink`, `SlideZoom` |
+
+- **§2.2 clarification (PR #558).** A scope is all `#` occurrences of one
+  name that resolve to the same scope. “Used directly in s” means used
+  directly in any of them. `{{#a}}{{x}}{{/a}} … {{#a}}{{#b}}{{x}}{{/b}}{{/a}}`
+  gives `a` an `ObjectList` with `x: Text` and `b: Bool` in either occurrence
+  order.
+
+- **T2b implemented in #564.** The `template` module adds `Data`, `SlideData`,
+  `Value`, `DataError`, `DataErrorCode`, and `Template::validate`. With feature
+  `json`, it adds `Data::from_json`, `Template::json_schema`, `Template::info_json`,
+  and `Template::from_info_json`.
+  - `info_json` has `layouts`, `problems`, and `schema` (the §6 schema).
+  - Each layout has `name`, optional `description` and `slideLayout { name, type }`,
+    and `fields`. Each field has `name`, `type` (`text`, `bool`, `textList`,
+    or `objectList`), optional `description`, `singleLine`, and `properties`
+    for object-list items. Fields and properties retain first occurrence order.
+  - Each problem has `severity` (`error` or `warning`), `slide`, optional
+    `shape` and `paragraph`, `code`, and `message`. The wire format omits
+    occurrence locations and the input fingerprint. Reconstructed templates
+    support validation and carry no render fingerprint.
+  - A zero-slide deck reports `NoLayouts` as an analysis error at slide 0.
+    Its schema describes the `slides` array without `items`, since `anyOf`
+    requires at least one alternative. Validation always reports `TemplateProblem`.
+  - A repeated key reports `DuplicateKey` at its JSON Pointer for each repeat,
+    in Rust data and JSON alike, to prevent silently choosing a value.
+  - Invalid info returns `InvalidTemplateInfo`. Info rejects unknown keys and
+    duplicate layout or same-scope field names, and requires a schema object.
+    This also rejects reconstruction of an analyzed deck with duplicate layout names.
+  - If `Data::from_json` reports shape errors, layout-aware validation waits for a successful parse.
+
+- **T3 implemented in #566.** `Template::render` validates data before opening
+  a private copy of the original PPTX. It reports `InvalidData(Vec<DataError>)`
+  for validation errors and `TemplateMismatch` for a missing or different
+  analysis fingerprint. The §6 step 2 edit set also includes `viewProps.xml`
+  and its relationships part only when there is an outline reference to a
+  template slide, following `delete_slide` (ADR-0012 §4.2).
+
+- **T4 implemented in #568.** `@ooxml-rs/pptx/template` exposes analysis, validation,
+  rendering and bilingual prompts. The default `buildPrompt` language is `en`.
+  Both `validateData` and `renderPptx` accept JSON text. A `null` options argument to
+  `validateData` uses its defaults. In addition to the §7 fields, `TemplateError.code`
+  carries the Rust error kind (such as `InvalidTemplateInfo` or `InvalidData`).
+  `TemplateMismatch` cannot occur through the JS API because `renderPptx` analyzes
+  the bytes passed into each call before rendering them.
+  The ESM package loads Wasm on first use, and `@ooxml-rs/pptx/bundle` embeds the same
+  Wasm. CI exercises both builds and compares the shared subset against docxtemplater.
 
 ## PowerPoint check
 
@@ -638,7 +713,7 @@ literals and writes no log).
   Every split seen differs only in `PROOFING_ATTRIBUTES`, so §4's rule (proofing attributes never
   split a tag) covers what PowerPoint produces. The replacement value takes the first run's
   `a:rPr`. A Japanese value in `提案：{{タイトル}}` therefore gets `lang="en-US" altLang="ja-JP"`
-  from the `{{` run, which only affects proofing.
+  from the `{{` run. PowerPoint can use those language attributes when selecting a font.
 - **Notes.** Each directive is a single paragraph, possibly split by language
   (`title: 20` / `字以内の見出し`). The notes page also has its slide-number placeholder, a
   separate shape with an `a:fld type="slidenum"`. That field is never inside a tag or a directive
@@ -648,3 +723,16 @@ literals and writes no log).
   rewritten to the §1 grammar. Render it and open the output in PowerPoint. This covers the
   language-split tags and notes with a slide-number field, which the python-made spike template did
   not have.
+
+T5: manual-check case added in #571.
+
+- **T5 manual-check output.** In PowerPoint for Microsoft 365, the unfilled deck (2 slides) and the
+  filled deck (3 slides) opened without a repair prompt and could be saved and reopened. PNG
+  exports confirmed the expected paragraph levels, bold headings and italic table cell. The
+  speaker notes matched the checklist and contained no directives.
+- **T5 known limitation (v1).** A filled value inherits `lang` and `altLang` from the run where
+  its tag starts. PowerPoint rendered Japanese bullet values from a `lang="en-US"` run without
+  `altLang`, as can occur in an English authoring environment, in a different East Asian font
+  from the adjacent fixed text. Adding `altLang="ja-JP"` made the bullet font match in the same
+  deck. For Japanese values, author the template in a Japanese PowerPoint environment or set
+  `altLang="ja-JP"` on the tag's starting run.

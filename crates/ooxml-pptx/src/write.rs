@@ -591,7 +591,7 @@ impl Guard {
         Ok(())
     }
     /// A change of the number or order of paragraphs (plus [`Self::text`]).
-    fn structure(&self) -> Result<()> {
+    pub(crate) fn structure(&self) -> Result<()> {
         if self.paragraphs {
             return Err(Error::AnimatedParagraphs { shape_id: self.shape_id });
         }
@@ -766,8 +766,8 @@ impl ShapeMut<'_> {
 /// A text body opened for editing (`p:txBody` or a cell's `a:txBody`).
 #[derive(Debug)]
 pub struct TextBodyMut<'a> {
-    doc: EditPart<'a>,
-    path: Vec<usize>,
+    pub(crate) doc: EditPart<'a>,
+    pub(crate) path: Vec<usize>,
     guard: Guard,
 }
 
@@ -796,7 +796,7 @@ impl Detachable for CopyableParagraph {
 
 impl<B: ElementSpec> ChildOf<B> for CopyableParagraph where Paragraph: ChildOf<B> {}
 
-fn contains_field(node: &RawNode) -> bool {
+pub(crate) fn contains_field(node: &RawNode) -> bool {
     node.is(Field::QNAME) || node.elements().any(contains_field)
 }
 
@@ -827,7 +827,7 @@ impl TextBodyMut<'_> {
         self.node().elements().filter(|c| c.is(Paragraph::QNAME)).count()
     }
 
-    fn para_child(&self, index: usize) -> Result<usize> {
+    pub(crate) fn para_child(&self, index: usize) -> Result<usize> {
         self.node()
             .indexed_elements()
             .filter(|(_, c)| c.is(Paragraph::QNAME))

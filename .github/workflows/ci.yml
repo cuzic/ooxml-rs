@@ -79,6 +79,36 @@ jobs:
       - name: Test the packed XLSX package
         run: bash packages/xlsx/test/ci-node.sh
 
+  pptx-node:
+    name: PPTX package tests (Node 26)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '26'
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.13'
+      - uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: "1.99"
+          targets: wasm32-unknown-unknown
+      - uses: Swatinem/rust-cache@v2
+        with:
+          cache-bin: false
+      - name: Cache wasm-bindgen CLI
+        id: wasm-bindgen
+        uses: actions/cache@v4
+        with:
+          path: ~/.cargo/bin/wasm-bindgen
+          key: wasm-bindgen-cli-${{ runner.os }}-${{ runner.arch }}-0.2.130
+      - name: Install wasm-bindgen CLI
+        if: steps.wasm-bindgen.outputs.cache-hit != 'true'
+        run: cargo install wasm-bindgen-cli --version 0.2.130 --locked
+      - name: Test the packed PPTX package
+        run: bash packages/pptx/test/ci-node.sh
+
   pptx-readback:
     # ADR-0005 §7 T3, independent half: python-pptx (pinned) reads every
     # edited output and its input; check.py compares with the expected

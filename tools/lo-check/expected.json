@@ -406,6 +406,21 @@
       ["ppt/slides/_rels/slide1.xml.rels", "./rel:Relationship[@Id='rId4'][@Target='slide2.xml'][@TargetMode='External']", 0]
     ]
   },
+  "pptx/template-before.pptx": {
+    "text": ["{{title}}", "{{#bullets}}", "{{status}}"], "pages": 2,
+    "resaved_text": ["{{subtitle}}", "提案：{{タイトル}}", "{{#bullets}} {{.}} {{/bullets}} 固定の行", "{{#topics}}", "{{#details}}", "{{status}}"],
+    "notes": {"1": ["layout: cover"], "2": ["layout: points", "{{note}}"]}
+  },
+  "pptx/template-filled.pptx": {
+    "text": ["製品計画", "優先", "通常"], "pages": 3,
+    "resaved_text": [
+      "製品計画", "12月", "提案：次の一手", "調査 試作 評価 固定の行",
+      "開発 実装 検証 公開 優先 担当：佐藤 鈴木", "進行中",
+      "提案：振り返り", "固定の行", "開発 実装 検証 公開 通常 担当：未定", "完了"
+    ],
+    "notes": {"2": ["試作結果を共有"], "3": ["次回の日程を確認"]}
+  },
+
   "xlsx/01-minimal.xlsx": {"sheets": {"Sheet1": {"A1": "Name (edited)", "A2": "  padded ", "B2": 91.0, "C2": 0.0, "D2": 7.0, "F5": "new"}}},
   "xlsx/02-61605-cyrillic-x14ac.xlsx": {"sheets": {"Лист1": {"B2": 2.0, "B5": "edited", "A20": "new row"}}},
   "xlsx/03-fillwithoutcolor-row2.xlsx": {"sheets": {"LPH": {"B2": 5.0, "K61": "x"}, "User Guide": {"B5": "MARKETING REPORT UPDATE"}}},

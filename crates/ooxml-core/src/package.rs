@@ -170,6 +170,8 @@ struct Part {
     detached: bool,
     compression: CompressionMethod,
     state: PartState,
+    /// Internal targets as seen by registry name allocation.
+    name_targets: std::sync::OnceLock<Vec<(String, String)>>,
 }
 
 /// An OPC package (zip of parts) opened for lossless editing.
@@ -177,6 +179,7 @@ struct Part {
 pub struct Package {
     archive: ZipArchive<Cursor<Arc<[u8]>>>,
     parts: Vec<Part>,
+    part_indices: std::collections::HashMap<String, usize>,
     content_types: ContentTypes,
     package_rels: Relationships,
     parse_options: ParseOptions,
@@ -201,6 +204,7 @@ impl Package {
         Self {
             archive: self.archive.clone(),
             parts: self.parts.clone(),
+            part_indices: self.part_indices.clone(),
             content_types: self.content_types.clone(),
             package_rels: self.package_rels.clone(),
             parse_options: self.parse_options,
@@ -253,6 +257,7 @@ impl Package {
         // OPC part-name equivalence (ASCII case-insensitive, an IRI entry
         // name equals its percent-encoded form; review N8): each name is
         // normalized once, so the check is linear (review N11).
+        let mut part_indices = std::collections::HashMap::with_capacity(archive.len());
         let mut seen = std::collections::HashSet::with_capacity(archive.len());
         for index in 0..archive.len() {
             let file = archive.by_index_raw(index)?;
@@ -268,7 +273,8 @@ impl Package {
             if !seen.insert(normalize_part_name(&name)) {
                 return Err(Error::Package(format!("duplicate part name {name:?}")));
             }
-            parts.push(Part { name, index, detached: false, compression: file.compression(), state: PartState::Raw });
+            part_indices.insert(name.clone(), index);
+            parts.push(Part { name, index, detached: false, compression: file.compression(), state: PartState::Raw, name_targets: Default::default() });
         }
         if declared > options.max_package_bytes {
             return Err(Error::PackageTooLarge { size: declared, limit: options.max_package_bytes });
@@ -276,6 +282,7 @@ impl Package {
         let mut pkg = Package {
             archive,
             parts,
+            part_indices,
             content_types: ContentTypes::default(),
             package_rels: Relationships::empty(None),
             parse_options: options,
@@ -298,7 +305,7 @@ impl Package {
     }
 
     fn find(&self, name: &str) -> Option<usize> {
-        self.parts.iter().position(|p| p.name == name)
+        self.part_indices.get(name).copied()
     }
 
     fn get(&self, name: &str) -> Result<&Part> {
@@ -486,6 +493,7 @@ impl Package {
     pub fn xml_part_mut(&mut self, name: &str) -> Result<&mut XmlDocument> {
         let i = self.ensure_parsed(name, self.parse_options)?;
         // The caller may edit the tree: a registry plan made before is stale.
+        self.parts[i].name_targets.take();
         self.touch();
         match &mut self.parts[i].state {
             PartState::Parsed(d) => Ok(d),
@@ -498,6 +506,7 @@ impl Package {
     /// [`Self::add_part`], which registers the content type as well.
     pub fn set_part(&mut self, name: &str, bytes: impl Into<Vec<u8>>) -> Result<()> {
         let i = self.find(name).ok_or_else(|| Error::NewPartUnsupported(name.into()))?;
+        self.parts[i].name_targets.take();
         self.parts[i].state = PartState::Replaced(bytes.into());
         self.touch();
         Ok(())
@@ -524,6 +533,7 @@ impl Package {
         }
         match self.parts[i].state {
             PartState::Parsed(_) => {
+                self.parts[i].name_targets.take();
                 self.parts[i].state = PartState::Raw;
                 self.touch();
                 Ok(())
