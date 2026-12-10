@@ -1652,22 +1652,3 @@ mod shared_string_markup {
         assert_eq!(sheet.cell(0, 1).unwrap().unwrap().value().unwrap(), crate::CellValue::String("y".into()));
     }
 }
-
-/// Guard: `Instant::now` panics on wasm32-unknown-unknown, so the library path of this
-/// file (everything before the test modules) may call it only under `cfg(test)`.
-#[cfg(test)]
-#[test]
-fn no_instant_now_in_the_library_path() {
-    let src = include_str!("workbook.rs");
-    let library = &src[..src.find("#[cfg(test)]\nmod open_performance").expect("the test module")];
-    let lines: Vec<&str> = library.lines().collect();
-    for (i, l) in lines.iter().enumerate() {
-        if l.contains("Instant::now()") && !l.trim_start().starts_with("//") {
-            assert!(
-                lines[i.saturating_sub(2)..i].iter().any(|p| p.contains("#[cfg(test)]")),
-                "line {}: Instant::now() outside cfg(test) (a wasm32 panic)",
-                i + 1
-            );
-        }
-    }
-}

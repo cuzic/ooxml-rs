@@ -3955,8 +3955,11 @@ Numbers follow the bibliography compiled for this ADR (Evidence, above).
   open.* The census, context and index of a sheet are functions of that sheet's tree (and, for the census, of the
   `cm` blocks of the metadata part; for a context, of its relationships and table parts), so a sheet whose tree the
   op did not stage has the state a scan of it gives, provided the session kept the old state in step: the census by
-  `push`/`remove` (both mark the sheet disturbed), the index by the edits that move rows and cells. The same
-  assumption the rebase after a save already makes. Declined, with the whole rebuild: an edit block or a `bx`
+  `push`/`remove` (both mark the sheet disturbed), the index by the edits that move rows and cells. The one field
+  that a strip leaves stale is read from the cached value: a strip lowers `has_cache` and a scan then reads
+  `spill_error` false, so the copied slice applies `spill_error &= has_cache` (PR #575 round 1, M1; every other
+  field comes from `f`, `cm` or the cell's position, which a strip does not touch, and `results_stripped` is
+  already cleared in the copy). The rebase after a save re-reads a re-rendered part, so it never met this. Declined, with the whole rebuild: an edit block or a `bx`
   formula in the old census (the rebase declines the same), an empty workbook, a new sheet list that is not the old
   one under the map (same part and kind for every old sheet), and an old census read against a `cm` block that the
   metadata part no longer has (`Narrow` fell back, counted). `move_sheet` is a permutation of the keys, so the moved
@@ -3967,13 +3970,16 @@ Numbers follow the bibliography compiled for this ADR (Evidence, above).
   next string write after it 26.5 -> 5.7 ms / 258 -> 60 ms; `rename_sheet` 182 -> 146 ms / 1,893 -> 1,483 ms (the
   rename's own closed-world scan and rewrite remain). A Journal save after one logged op is unchanged (2.2-2.7x of a
   sequential `to_bytes`): the op runs on the shadow at `append`, not in the save. (e) *Checks.* Every narrowed
-  rebuild compares itself with a whole one in tests (`Workbook::verify_narrow`: sheet list, names, `calcPr`, census
-  cells and index, kept contexts and indexes), which the existing structural tests, oracles 1, 12 and 13 and the
+  rebuild compares itself with a whole one in tests (`Workbook::verify_narrow`: sheet list, names, `calcPr`, calcChain,
+  the shared-string cache (only when `kept_sst`), census cells and index, kept contexts and indexes), which the existing structural tests, oracles 1, 12 and 13 and the
   chart-sheet generators run through; `journal/tests/narrow.rs` holds the fixed cases against a fresh open of the
   output (`fresh_diff`, and the strict `check_shadow` + `compare` under `Reopen` and `Rebase`), the refusals
-  (`Err` => byte-identical, derived state untouched), the declined cases and four mutants: the census copied under its
+  (`Err` => byte-identical, derived state untouched), the declined cases and five mutants: the census copied under its
   old index, stale index and context keys after a move, the census of a staged sheet copied, the first visible
-  sheet's context not loaded. No `ooxml-core` change. Not done: `rename_sheet`'s own scan, `delete_sheet`,
+  sheet's context not loaded, and a copied slice that keeps `spill_error` after a strip (M1; the probe is
+  `a_stripped_spill_cache_does_not_survive_a_narrowed_rebuild`). The wasm guard (`wasm_guard.rs`) scans every
+  non-test file of the crate for `Instant::now` and `SystemTime::now`, as a call or as a path (m1); two older
+  constructors that read the clock are listed in it. No `ooxml-core` change. Not done: `rename_sheet`'s own scan, `delete_sheet`,
   `insert_*`/`delete_*` (their rebuild is a shift of rows, not a map of sheets) and the other ops that end in
   `rebuild_keeping`.
 - **C6g: the rebase covers a worksheet's relationships part that only gained hyperlink relationships (2026-12-08).**
