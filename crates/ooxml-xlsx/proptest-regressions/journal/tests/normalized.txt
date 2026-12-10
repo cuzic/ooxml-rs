@@ -6,3 +6,4 @@
 # everyone who runs the test benefits from these saved cases.
 cc b53a1bfbe0f8838a4ad82d24ab96b12d9984cb0065a9385e3d7b2b5be1ab03f4 # shrinks to case = Case { fx: Group, ops: [SharedBait], fault: None }, step = 0, panic = false
 cc 3e7ca6083e869a4060f80a78da4f3f6c5faaaab3718bdbe38b14b4b7b1d8719f # shrinks to case = Case { fx: OutOfOrder, ops: [Content(Hot(0), Revert)], fault: None }, step = 0, panic = false
+cc a8fd3e684a3bb9ba086d38ae10b8cd84e1138d16d1bd57692896f5c87f161f32 # shrinks to case = Case { fx: Sensitive, ops: [SheetOp(SheetG { kind: 6, which: 0, name: 39 })], fault: None }, step = 0, panic = false

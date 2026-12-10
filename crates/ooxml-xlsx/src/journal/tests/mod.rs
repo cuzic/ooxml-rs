@@ -13,6 +13,7 @@ pub(crate) mod fixtures;
 mod keep;
 mod keys;
 mod measure;
+mod narrow;
 mod model;
 mod normalized;
 mod oracle1;

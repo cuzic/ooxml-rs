@@ -209,6 +209,13 @@ struct Change {
     /// mutant `DELETE_FORGETS_STRIPPED_USES` subtracts no more).
     #[cfg(test)]
     deleted_refs: i64,
+    /// The op changed only the sheet list (and the parts it staged): for each new sheet
+    /// index, the old index of the same sheet (`None`: added by the op). The rebuild then
+    /// moves the state of the sheets the op left alone instead of reading it again
+    /// (ADR-0024 C6f follow-up 5).
+    narrow: Option<Vec<Option<usize>>>,
+    /// The parts the op staged (a trees' or bytes' name), noted when they are staged.
+    touched: HashSet<String>,
     docs: BTreeMap<String, XmlDocument>,
     /// Parts rewritten at the byte level (charts: only the `c:f` text
     /// changes, every other byte is kept).
@@ -241,6 +248,7 @@ impl Change {
     }
 
     fn stage(mut self, pkg: &Package, plan: &mut RegistryPlan) -> Result<Self> {
+        self.touched.extend(self.docs.keys().chain(self.bytes.keys()).cloned());
         for (part, doc) in std::mem::take(&mut self.docs) {
             plan.stage_part(pkg, &part, doc)?;
         }
@@ -716,11 +724,20 @@ impl Workbook {
     /// or save a scan of every worksheet. A failed rebuild poisons the workbook as
     /// before (the registries are not restored).
     pub(crate) fn rebuild_keeping(&mut self, allow_empty: bool, keep: Keep) -> Result<()> {
+        self.rebuild_keeping_narrow(allow_empty, keep, None)
+    }
+
+    /// [`Self::rebuild_keeping`] with the narrowed update of [`Workbook::rebuild_narrow`]
+    /// when the op's `change` names the sheet map.
+    fn rebuild_keeping_narrow(&mut self, allow_empty: bool, keep: Keep, change: Option<&Change>) -> Result<()> {
+        let narrow = change.and_then(|c| {
+            c.narrow.as_deref().map(|old_of| crate::workbook::Narrow { old_of, touched: &c.touched })
+        });
         if keep == Keep::NONE {
-            return self.rebuild_with_empty(allow_empty);
+            return self.rebuild_narrow(allow_empty, narrow);
         }
         let mut old = std::mem::take(&mut self.registries);
-        self.rebuild_with_empty(allow_empty)?;
+        self.rebuild_narrow(allow_empty, narrow)?;
         if keep.strings {
             self.registries.strings = old.strings.take();
         }
@@ -760,7 +777,8 @@ impl Workbook {
         self.stage_shared_string_count(&mut change)?;
         #[cfg(test)]
         let deleting = change.deleting;
-        let Change { docs, bytes, rewritten, allow_empty, keep, removed_shared_refs, exact_refs, .. } = change;
+        let Change { docs, bytes, rewritten, allow_empty, keep, removed_shared_refs, exact_refs, narrow, mut touched, .. } = change;
+        touched.extend(docs.keys().chain(bytes.keys()).cloned());
         #[cfg(test)]
         let deleted_refs = change.deleted_refs;
         for (part, doc) in docs {
@@ -770,7 +788,7 @@ impl Workbook {
             plan.stage_part(&self.pkg, &part, b)?;
         }
         steps(&mut plan, &self.pkg)?;
-        self.finish(plan, Change { rewritten, allow_empty, removed_shared_refs, keep, exact_refs, #[cfg(test)] deleting, #[cfg(test)] deleted_refs, ..Change::default() })
+        self.finish(plan, Change { rewritten, allow_empty, removed_shared_refs, keep, exact_refs, narrow, touched, #[cfg(test)] deleting, #[cfg(test)] deleted_refs, ..Change::default() })
     }
 
     /// Stages the change's clones into `plan`, then applies and rebuilds
@@ -786,7 +804,7 @@ impl Workbook {
             self.fault_point(crate::workbook::ApplyStep::StructuralApply)?;
             self.pkg.apply(plan)?;
             self.fault_point(crate::workbook::ApplyStep::StructuralRebuild)?;
-            self.rebuild_keeping(change.allow_empty || self.sheets.is_empty(), keep)
+            self.rebuild_keeping_narrow(change.allow_empty || self.sheets.is_empty(), keep, Some(&change))
         })();
         match r {
             Ok(()) => {
@@ -1052,12 +1070,18 @@ impl Workbook {
         // cells), and a name that has a `numFmtId`/`dxfId` text changes the style scan.
         let chart_text = chart_debug.as_deref().unwrap_or_default();
         change.keep = Keep::ALL.unless_style_scan_text(&[name, chart_text]);
+        // the old sheets keep their order and shift up past `position`
+        change.narrow = Some((0..=self.sheets.len()).map(|i| match i.cmp(&position) {
+            std::cmp::Ordering::Less => Some(i),
+            std::cmp::Ordering::Equal => None,
+            std::cmp::Ordering::Greater => Some(i - 1),
+        }).collect());
         if kind == SheetKind::Chartsheet {
             let keep = change.keep_effective();
-            change.stage(&self.pkg, &mut plan)?;
+            let change = change.stage(&self.pkg, &mut plan)?;
             self.apply_registry_edit(plan, |wb| {
                 wb.fault_point(crate::workbook::ApplyStep::StructuralRebuild)?;
-                wb.rebuild_keeping(wb.sheets.is_empty(), keep)
+                wb.rebuild_keeping_narrow(wb.sheets.is_empty(), keep, Some(&change))
             })?;
         } else {
             self.finish(plan, change)?;
@@ -1188,6 +1212,8 @@ impl Workbook {
         // a reorder: no cell, string, style or text with a scan name is added or removed
         // (the strip of 3D-reference caches, if any, is `keep_effective`'s)
         change.keep = Keep::ALL;
+        // the sheet now at `p` is the one that was at `perm[p]`
+        change.narrow = Some(perm.iter().map(|&o| Some(o)).collect());
         self.commit(change, |_, _| Ok(()))?;
         self.record_structural(inv, false, 0);
         Ok(())
@@ -1441,6 +1467,7 @@ impl Workbook {
         let mut texts = vec![old.as_str(), new_name];
         texts.extend(change.rewritten.iter().flat_map(|r| [r.before.as_str(), r.after.as_str()]));
         change.keep = Keep::ALL.unless_style_scan_text(&texts);
+        change.narrow = Some((0..self.sheets.len()).map(Some).collect());
         let out = self.commit(change, |plan, pkg| {
             for (src, id, _, after) in &targets {
                 plan.set_relationship_target(pkg, src.as_deref(), id, after)?;

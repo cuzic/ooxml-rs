@@ -1,0 +1,382 @@
+//! ADR-0024 C6f follow-up 5: a structural op that changes only the sheet list
+//! (`add_sheet`, `add_chart_sheet`, `move_sheet`, `rename_sheet`) updates the derived
+//! state in place instead of calling the whole `Workbook::rebuild` (a scan of every
+//! worksheet and a parse and index of the first visible one): the census slices, the
+//! contexts and the row indexes of the sheets the op left alone move to their new
+//! positions; a sheet the op staged is read again.
+//!
+//! What must hold, and the test that holds it:
+//! - the state after the op equals a fresh open of the output, on fixed cases (several
+//!   sheets, names with a `localSheetId`, tables, an image, chart sheets, sheet-scoped print
+//!   areas, a strip of 3D-reference caches), sequentially (`fresh_diff`) and through the
+//!   Journal under `Reopen` and `Rebase` (the strict white box of oracles 12 and 13);
+//! - every refusal leaves the bytes and the derived state alone;
+//! - what the old state cannot vouch for does the whole rebuild;
+//! - the mutants (a skipped piece of the update, a stale index after a move) are seen.
+//!
+//! Every narrowed rebuild of every other test also compares itself with a whole one
+//! (`Workbook::verify_narrow`, on by default in tests).
+
+use super::bisim::compare;
+use super::commit::{open, run_ops};
+use super::rebase::{chart_at, check_shadow, rich_base};
+use super::sheets::{add, mv, ren};
+use super::*;
+use crate::journal::SavePolicy;
+use crate::workbook::{NARROW_MUTANT, NARROWED, NarrowMutant, VERIFY_NARROW};
+use crate::{CellValue, Workbook};
+
+/// `rich_base` (Sheet1 with a table and an image, Sheet2, Sheet3, a name local to each),
+/// plus: formulas on Sheet1 with caches (`G1` over the 3D range `Sheet2:Sheet3`, `G2` over
+/// `Sheet2`, so an add or a rename strips or rewrites in the big sheet), a print area on
+/// Sheet2 and print titles on Sheet3 (sheet-scoped names), and a chart sheet `Plot0` at the end.
+fn narrow_base() -> Vec<u8> {
+    let mut wb = Workbook::from_bytes(rich_base()).unwrap();
+    {
+        let mut ws = wb.worksheet_by_name("Sheet1").unwrap();
+        ws.cell_mut(0, 6).unwrap().set_formula_with_result("INDEX(Sheet2:Sheet3!A1,1)", CellValue::Number(1.0)).unwrap();
+        ws.cell_mut(1, 6).unwrap().set_formula_with_result("Sheet2!A1+1", CellValue::Number(3.0)).unwrap();
+    }
+    wb.worksheet_by_name("Sheet2").unwrap().set_print_references(false, &["Sheet2!$A$1:$B$2".to_owned()]).unwrap();
+    wb.worksheet_by_name("Sheet3").unwrap().set_print_references(true, &["Sheet3!$1:$1".to_owned()]).unwrap();
+    let chart = crate::Chart::new(crate::ChartType::Column).series(crate::Series::values("Sheet1!$A$1:$A$3"));
+    let end = wb.sheets.len();
+    wb.add_chart_sheet("Plot0", &chart, end).unwrap();
+    wb.to_bytes().unwrap()
+}
+
+/// `narrow_base` after edits of the session: a formula written beyond the sheet's last
+/// one (an entry out of document order: the sheet is rescanned) and a string.
+fn edited_base() -> Workbook {
+    let mut wb = Workbook::from_bytes(narrow_base()).unwrap();
+    let mut ws = wb.worksheet_by_name("Sheet1").unwrap();
+    ws.cell_mut(0, 8).unwrap().set_formula("A1+1").unwrap();
+    ws.cell_mut(7, 0).unwrap().set_string("kept").unwrap();
+    wb
+}
+
+/// Loads the context and index of every worksheet (a session that touched them all).
+fn load_all(wb: &mut Workbook) {
+    for i in 0..wb.sheets.len() {
+        if wb.sheets[i].kind == crate::census::SheetKind::Worksheet {
+            wb.load_context(i).unwrap();
+        }
+    }
+}
+
+/// `live` against a fresh open of its own output: the sheet list, the names, the calculation
+/// state, the shared-string cache, the census (ids and all), and every context and row index
+/// `live` holds against the one a fresh open reads (a fresh open also holds the first
+/// visible sheet's).
+fn fresh_diff(live: &mut Workbook) -> Result<(), String> {
+    let mut fresh = Workbook::from_bytes(live.to_bytes().map_err(|e| format!("{e:?}"))?).map_err(|e| format!("{e:?}"))?;
+    let (ctxs, idxs): (Vec<usize>, Vec<usize>) = (live.contexts.keys().copied().collect(), live.indexes.keys().copied().collect());
+    for k in ctxs {
+        fresh.load_context(k).map_err(|e| format!("fresh context {k}: {e:?}"))?;
+    }
+    for k in idxs {
+        fresh.ensure_index(k).map_err(|e| format!("fresh index {k}: {e:?}"))?;
+    }
+    macro_rules! same {
+        ($name:literal, $a:expr, $b:expr) => {
+            let (a, b) = (format!("{:?}", $a), format!("{:?}", $b));
+            if a != b {
+                return Err(format!("{}: {a} != {b}", $name));
+            }
+        };
+    }
+    same!("sheet list", live.sheets, fresh.sheets);
+    same!("first visible", live.first_visible, fresh.first_visible);
+    same!("names", live.env, fresh.env);
+    same!("calc state", live.calc, fresh.calc);
+    same!("calcChain", live.calc_chain, fresh.calc_chain);
+    same!("shared-string cache", live.shared_strings, fresh.shared_strings);
+    same!("census cells", live.census.cells, fresh.census.cells);
+    let sorted = |c: &crate::census::Census| {
+        let mut pos: Vec<_> = c.by_pos.iter().map(|(&(s, at), &fid)| format!("{s}!{at}->{fid}")).collect();
+        pos.sort();
+        let mut vm: Vec<_> = c.vm_cells.iter().map(|(s, at)| format!("{s}!{at}")).collect();
+        vm.sort();
+        let mut imp: Vec<_> = c.implicit_references.iter().copied().collect();
+        imp.sort();
+        let mut cms: Vec<_> = c.dynamic_cms.iter().copied().collect();
+        cms.sort_unstable();
+        let mut dist: Vec<_> = c.disturbed.iter().copied().collect();
+        dist.sort_unstable();
+        format!("{pos:?} {vm:?} {imp:?} {:?} {} {cms:?} {dist:?}", c.block, c.bx_any)
+    };
+    same!("census index", sorted(&live.census), sorted(&fresh.census));
+    for (k, c) in &live.contexts {
+        same!("context", Some(c), fresh.contexts.get(k));
+    }
+    for k in fresh.contexts.keys() {
+        if !live.contexts.contains_key(k) {
+            return Err(format!("the fresh open loaded sheet {k}'s context and the live workbook did not"));
+        }
+    }
+    for (k, x) in &live.indexes {
+        same!("row index", Some(x.dump()), fresh.indexes.get(k).map(|x| x.dump()));
+    }
+    Ok(())
+}
+
+type SheetOp = fn(&mut Workbook) -> crate::Result<()>;
+
+fn plot(name: &str, at: usize, wb: &mut Workbook) -> crate::Result<()> {
+    let chart = crate::Chart::new(crate::ChartType::Column).series(crate::Series::values("Sheet1!$A$1:$A$3"));
+    wb.add_chart_sheet(name, &chart, at)
+}
+
+/// Sheets of `narrow_base`: Sheet1, Sheet2, Sheet3, Plot0 (positions 0..=3).
+const OPS: &[(&str, SheetOp)] = &[
+    ("add_sheet in front", |wb| wb.add_sheet("A0", 0)),
+    ("add_sheet inside the 3D range", |wb| wb.add_sheet("Mid", 3)),
+    ("add_sheet at the end", |wb| {
+        let end = wb.sheets.len();
+        wb.add_sheet("Last", end)
+    }),
+    ("add_chart_sheet in front", |wb| plot("Plot1", 0, wb)),
+    ("add_chart_sheet in the middle", |wb| plot("Plot2", 2, wb)),
+    ("add_chart_sheet at the end", |wb| {
+        let end = wb.sheets.len();
+        plot("Plot3", end, wb)
+    }),
+    ("move_sheet to the front", |wb| {
+        let last = wb.sheets.len() - 1;
+        wb.move_sheet(last, 0)
+    }),
+    ("move_sheet to the end", |wb| {
+        let last = wb.sheets.len() - 1;
+        wb.move_sheet(0, last)
+    }),
+    ("move_sheet one step", |wb| wb.move_sheet(1, 2)),
+    ("move_sheet back", |wb| wb.move_sheet(2, 1)),
+    ("rename_sheet that formulas name", |wb| wb.rename_sheet("Sheet2", "Two").map(drop)),
+    ("rename_sheet that nothing names", |wb| wb.rename_sheet("Plot0", "Plot00").map(drop)),
+    ("rename_sheet of a worksheet no formula names", |wb| wb.rename_sheet("Mid", "Mid2").map(drop)),
+];
+
+fn narrowed() -> u32 {
+    NARROWED.with(|c| c.get().0)
+}
+
+fn fell_back() -> u32 {
+    NARROWED.with(|c| c.get().1)
+}
+
+/// Runs `OPS` on `wb`, comparing it with a fresh open of its output after each op (contexts
+/// and indexes of every worksheet loaded before it). Each op takes the narrowed rebuild.
+fn run_ops_against_fresh(wb: &mut Workbook, label: &str) -> Result<(), String> {
+    for (name, op) in OPS {
+        load_all(wb);
+        let before = (narrowed(), fell_back());
+        op(wb).map_err(|e| format!("{label}: {name}: {e:?}"))?;
+        if (narrowed() - before.0, fell_back() - before.1) != (1, 0) {
+            return Err(format!("{label}: {name}: the narrowed rebuild was not taken once"));
+        }
+        fresh_diff(wb).map_err(|e| format!("{label}: after {name}: {e}"))?;
+    }
+    Ok(())
+}
+
+#[test]
+fn narrowed_ops_equal_a_fresh_open() {
+    let mut wb = Workbook::from_bytes(narrow_base()).unwrap();
+    run_ops_against_fresh(&mut wb, "the narrow base").unwrap();
+    let mut wb = edited_base();
+    run_ops_against_fresh(&mut wb, "the base after session edits").unwrap();
+    let mut wb = Workbook::from_bytes(narrow_base()).unwrap();
+    wb.set_calc_policy(crate::workbook::CalcPolicy::Deferred);
+    run_ops_against_fresh(&mut wb, "the narrow base under Deferred").unwrap();
+}
+
+/// The ops on a workbook of the strip case: the default policy strips the cached results of
+/// the 3D-reference formula, so the big sheet is staged (and read again) by the add.
+#[test]
+fn an_op_that_strips_a_sheet_reads_that_sheet_again() {
+    let mut wb = Workbook::from_bytes(narrow_base()).unwrap();
+    load_all(&mut wb);
+    wb.add_sheet("A0", 0).unwrap();
+    let g1 = wb.census.alive().find(|(_, c)| c.text == "INDEX(Sheet2:Sheet3!A1,1)").map(|(_, c)| (c.sheet, c.has_cache));
+    assert_eq!(g1, Some((1, false)), "Sheet1 is at position 1 now, its 3D cache stripped");
+    fresh_diff(&mut wb).unwrap();
+}
+
+/// The sessions through the Journal: adds, a chart sheet, a move and a rename between
+/// writes, each save checked against a fresh open, white box and by `compare`; `Reopen`
+/// and `Rebase` write the same bytes.
+fn journal_sessions(base: &[u8], p: SavePolicy) -> Result<Vec<Vec<u8>>, String> {
+    let mut j = open(base, None);
+    j.set_save_policy(p);
+    let mut outs = Vec::new();
+    let mut step = |j: &mut Journal, ops: &[OpInput], when: &str| -> Result<(), String> {
+        run_ops(j, ops);
+        let out = j.save().map_err(|e| format!("{when}: {e:?}"))?;
+        let mut fresh = open(&out, None);
+        check_shadow(j, &mut fresh, when)?;
+        compare(j, &mut fresh, when)?;
+        outs.push(out);
+        Ok(())
+    };
+    let ws = |a1: &str, s: &str| c1(a1, CellCall::String(s.into()));
+    step(&mut j, &[ws("A8", "kept"), add("A0", 0), c1("C3", CellCall::Fill(red()))], "an add in front")?;
+    step(&mut j, &[chart_at("PlotJ", 2, "Sheet1!$A$1:$A$3"), num("A1", 4.0)], "a chart sheet in the middle")?;
+    step(&mut j, &[mv(0, 3), ws("A9", "kept2"), ren("A0", "Zero")], "a move and a rename")?;
+    step(&mut j, &[mv(3, 0), ren("Sheet2", "Two"), add("End", 3)], "a move back, a rename of a named sheet, an add")?;
+    Ok(outs)
+}
+
+#[test]
+fn journal_sessions_with_narrowed_ops_equal_a_fresh_open_under_both_policies() {
+    for (name, base) in [("oracle", super::fixtures::oracle_workbook("A1:C5")), ("tables, an image, names, print areas, chart sheets", narrow_base())] {
+        let reopen = journal_sessions(&base, SavePolicy::Reopen).unwrap_or_else(|e| panic!("{name}: {e}"));
+        let rebase = journal_sessions(&base, SavePolicy::Rebase).unwrap_or_else(|e| panic!("{name}: {e}"));
+        assert!(reopen == rebase, "{name}: Rebase writes what Reopen writes");
+    }
+}
+
+/// Err => byte-identical, and the derived state is not touched either.
+#[test]
+fn a_refused_sheet_op_changes_nothing() {
+    let mut wb = Workbook::from_bytes(narrow_base()).unwrap();
+    load_all(&mut wb);
+    let refusals: Vec<(&str, SheetOp)> = vec![
+        ("add_sheet with a taken name", |wb| wb.add_sheet("Sheet1", 0)),
+        ("add_sheet out of range", |wb| wb.add_sheet("Far", 99)),
+        ("add_chart_sheet with a taken name", |wb| plot("sheet2", 0, wb)),
+        ("add_chart_sheet out of range", |wb| plot("Far", 99, wb)),
+        ("move_sheet out of range", |wb| wb.move_sheet(0, 99)),
+        ("move_sheet that reverses the 3D range", |wb| wb.move_sheet(2, 1)),
+        ("rename_sheet to a taken name", |wb| wb.rename_sheet("Sheet1", "Sheet2").map(drop)),
+        ("rename_sheet of a missing sheet", |wb| wb.rename_sheet("Nope", "Other").map(drop)),
+    ];
+    let before_bytes = wb.to_bytes().unwrap();
+    let keys = |wb: &Workbook| {
+        let (mut c, mut i): (Vec<_>, Vec<_>) = (wb.contexts.keys().copied().collect(), wb.indexes.keys().copied().collect());
+        c.sort_unstable();
+        i.sort_unstable();
+        (c, i)
+    };
+    let before_keys = keys(&wb);
+    let taken = (narrowed(), fell_back());
+    for (name, op) in refusals {
+        assert!(op(&mut wb).is_err(), "{name} is refused");
+        assert!(wb.to_bytes().unwrap() == before_bytes, "{name}: the bytes are unchanged");
+        assert_eq!(keys(&wb), before_keys, "{name}: the derived state is unchanged");
+        assert_eq!((narrowed(), fell_back()), taken, "{name}: no rebuild ran");
+    }
+    fresh_diff(&mut wb).unwrap();
+}
+
+/// The old state cannot vouch for the census of a workbook with a `bx` formula (an edit block
+/// refuses the op before the rebuild): the whole rebuild runs, and what it gives equals a fresh open's.
+#[test]
+fn a_census_the_old_state_cannot_vouch_for_does_the_whole_rebuild() {
+    let mut wb = Workbook::from_bytes(narrow_base()).unwrap();
+    load_all(&mut wb);
+    let taken = (narrowed(), fell_back());
+    wb.census.bx_any = true;
+    wb.add_sheet("A0", 0).unwrap();
+    assert_eq!((narrowed(), fell_back()), taken, "no narrowed rebuild was counted");
+    fresh_diff(&mut wb).unwrap();
+}
+
+/// A sheet's row index and context move with it: after a move they are still there (the
+/// next write does not build them again) under the sheet's new position.
+#[test]
+fn move_sheet_keeps_the_index_of_the_moved_sheet() {
+    let mut wb = Workbook::from_bytes(narrow_base()).unwrap();
+    load_all(&mut wb);
+    let dump = |wb: &Workbook, name: &str| {
+        let i = wb.sheets.iter().position(|s| s.name == name).unwrap();
+        wb.indexes.get(&i).map(|x| x.dump())
+    };
+    let before: Vec<Option<String>> = ["Sheet1", "Sheet2", "Sheet3"].iter().map(|n| dump(&wb, n)).collect();
+    assert!(before.iter().all(Option::is_some));
+    wb.move_sheet(0, 2).unwrap();
+    let after: Vec<Option<String>> = ["Sheet1", "Sheet2", "Sheet3"].iter().map(|n| dump(&wb, n)).collect();
+    assert_eq!(before, after, "each sheet's index followed it to its new position");
+    assert_eq!(wb.sheets[2].name, "Sheet1");
+    assert!(wb.contexts.contains_key(&2), "and its context");
+    fresh_diff(&mut wb).unwrap();
+}
+
+/// Runs `f` with a mutant switched on and the built-in comparison off (the mutant is seen by
+/// `fresh_diff`, the strict comparison with a fresh open, not by the self-check).
+fn with_mutant<T>(m: NarrowMutant, f: impl FnOnce() -> T) -> T {
+    struct Reset;
+    impl Drop for Reset {
+        fn drop(&mut self) {
+            NARROW_MUTANT.with(|c| c.set(NarrowMutant::None));
+            VERIFY_NARROW.with(|c| c.set(true));
+        }
+    }
+    let _reset = Reset;
+    NARROW_MUTANT.with(|c| c.set(m));
+    VERIFY_NARROW.with(|c| c.set(false));
+    f()
+}
+
+/// `op` on `narrow_base` (every context and index loaded) under `m`: `fresh_diff` fails.
+fn seen(m: NarrowMutant, op: SheetOp) -> Result<(), String> {
+    with_mutant(m, || {
+        let mut wb = Workbook::from_bytes(narrow_base()).unwrap();
+        load_all(&mut wb);
+        op(&mut wb).map_err(|e| format!("{e:?}"))?;
+        fresh_diff(&mut wb)
+    })
+}
+
+#[test]
+fn the_ops_pass_without_a_mutant_in_the_same_harness() {
+    for (name, op) in [("add", OPS[0].1), ("move", OPS[6].1), ("rename", OPS[10].1)] {
+        seen(NarrowMutant::None, op).unwrap_or_else(|e| panic!("{name}: {e}"));
+    }
+}
+
+/// Mutant: the census slices are copied under their old sheet index.
+#[test]
+fn mutant_census_keeps_the_old_index_is_killed() {
+    let e = seen(NarrowMutant::CensusKeepsOldIndex, OPS[0].1).expect_err("the mutant is seen");
+    assert!(e.contains("census"), "{e}");
+}
+
+/// Mutant: the row indexes and contexts keep their old keys (stale after a move).
+#[test]
+fn mutant_stale_index_after_a_move_is_killed() {
+    let e = seen(NarrowMutant::StaleIndexKeys, OPS[6].1).expect_err("the mutant is seen");
+    assert!(e.contains("context") || e.contains("row index"), "{e}");
+}
+
+/// Mutant: the census slice of a sheet the op staged is copied, not scanned again (a rename
+/// rewrote the formula text the slice still holds).
+#[test]
+fn mutant_copying_the_census_of_a_staged_sheet_is_killed() {
+    let e = seen(NarrowMutant::CopyTouchedCensus, OPS[10].1).expect_err("the mutant is seen");
+    assert!(e.contains("census"), "{e}");
+}
+
+/// Mutant: the first visible sheet's context is not loaded (a fresh open has it).
+#[test]
+fn mutant_not_loading_the_first_visible_sheet_is_killed() {
+    let e = with_mutant(NarrowMutant::NoFirstVisibleLoad, || {
+        let mut wb = Workbook::from_bytes(narrow_base()).unwrap();
+        wb.add_sheet("A0", 0).unwrap();
+        fresh_diff(&mut wb)
+    })
+    .expect_err("the mutant is seen");
+    assert!(e.contains("context"), "{e}");
+}
+
+/// The built-in comparison sees a mutant too (a narrowed rebuild that differs from the whole
+/// one panics), so a wrong update cannot pass any structural test of the crate.
+#[test]
+fn the_built_in_comparison_sees_a_mutant() {
+    NARROW_MUTANT.with(|c| c.set(NarrowMutant::CensusKeepsOldIndex));
+    let r = std::panic::catch_unwind(|| {
+        let mut wb = Workbook::from_bytes(narrow_base()).unwrap();
+        let _ = wb.add_sheet("A0", 0);
+    });
+    NARROW_MUTANT.with(|c| c.set(NarrowMutant::None));
+    assert!(r.is_err());
+}
