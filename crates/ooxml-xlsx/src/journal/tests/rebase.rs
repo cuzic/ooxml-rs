@@ -1798,6 +1798,54 @@ fn mutant_subtracting_twice_is_killed_by_the_journal_sessions() {
     assert!(r.is_err(), "the mutant is seen");
 }
 
+/// ADR-0024 C6f follow-up 4: deletes keep the style registry when nothing they remove reaches a
+/// maximum it holds, and stripping inserts keep the string registry. Style and string writes
+/// between the structural ops (a new number format, a fill reused and a new one, an orphan); each
+/// save is checked against a fresh open, white box (the registries' state included) and by `compare`.
+fn style_delete_sessions(p: SavePolicy) -> Result<Vec<Vec<u8>>, String> {
+    use crate::journal::ids::{Axis, StepKind};
+    let mut j = open(&super::keep::keep_base(), None);
+    j.set_save_policy(p);
+    let mut outs = Vec::new();
+    let mut step = |j: &mut Journal, ops: &[OpInput], when: &str| -> Result<(), String> {
+        run_ops(j, ops);
+        let out = j.save().map_err(|e| format!("{when}: {e:?}"))?;
+        let mut fresh = open(&out, None);
+        check_shadow(j, &mut fresh, when)?;
+        compare(j, &mut fresh, when)?;
+        outs.push(out);
+        Ok(())
+    };
+    let w = |name: &str, call: CellCall| cell(0, name, call);
+    let ws = |name: &str, s: &str| cell(0, name, CellCall::String(s.into()));
+    let del = |axis, at, n| delete_axis(0, axis, at, n);
+    let ins = |axis, at, n| OpInput { sheet: 0, kind: OpKind::Structural { axis, kind: StepKind::Insert, at, count: n } };
+    let drop_sheet = |name: &str| OpInput { sheet: 0, kind: OpKind::Sheet(crate::journal::op::SheetCall::Delete { name: name.into(), mode: crate::journal::op::DeleteMode::Lenient }) };
+    step(&mut j, &[w("C6", CellCall::Fill(red())), del(Axis::Row, 3, 1), w("C7", CellCall::Fill(blue())), w("D6", CellCall::NumFormat("0.000".into()))], "a row below the maximum deleted between style writes")?;
+    step(&mut j, &[w("E8", CellCall::NumFormat("0.000".into())), del(Axis::Col, 1, 1), w("F8", CellCall::Fill(red())), ws("G8", "new1")], "a column with a styled cell deleted")?;
+    step(&mut j, &[ins(Axis::Row, 2, 1), w("C9", CellCall::Font(bold())), ins(Axis::Col, 0, 1), ws("H9", "only4"), w("H10", CellCall::Fill(blue()))], "inserts between writes")?;
+    step(&mut j, &[w("A12", CellCall::StyleIndex(1)), drop_sheet("Sheet4"), w("B12", CellCall::Fill(red())), ws("B13", "only4")], "the sheet holding the largest s deleted")?;
+    step(&mut j, &[drop_sheet("Sheet2"), w("B14", CellCall::NumFormat("0.00".into())), w("B15", CellCall::Fill(blue()))], "a sheet under a 3D range deleted")?;
+    Ok(outs)
+}
+
+#[test]
+fn style_registry_across_deletes_and_inserts_in_journal_sessions() {
+    let reopen = style_delete_sessions(SavePolicy::Reopen).unwrap();
+    let rebase = style_delete_sessions(SavePolicy::Rebase).unwrap();
+    assert!(reopen == rebase, "Rebase writes what Reopen writes");
+}
+
+/// Mutant: a delete keeps the style registry without looking at what it removes. Killed by the
+/// sessions above (the shadow's registry differs from a fresh open's after the sheet delete).
+#[test]
+fn mutant_deleting_ops_keep_styles_is_killed_by_the_journal_sessions() {
+    crate::sheet_ops::DELETING_OPS_KEEP.with(|c| c.set(true));
+    let r = std::panic::catch_unwind(|| style_delete_sessions(SavePolicy::Rebase).unwrap());
+    crate::sheet_ops::DELETING_OPS_KEEP.with(|c| c.set(false));
+    assert!(r.is_err(), "the mutant is seen");
+}
+
 /// Journal saves under `Rebase` and `Reopen` write the same bytes across structural ops
 /// that keep the registries, and the shadow equals a fresh open after each save.
 #[test]
@@ -1958,7 +2006,7 @@ fn strip_session(policy: crate::CalcPolicy, pos: usize) -> (Vec<u8>, Vec<u8>, bo
 fn a_chart_sheet_that_strips_string_caches_leaves_the_counts_of_a_fresh_open() {
     for pos in 0..=3 {
         let (seq, fresh, kept) = strip_session(crate::CalcPolicy::StripDependentCaches, pos);
-        assert!(!kept, "pos {pos}: the string registry is dropped when the add stripped t=\"s\" cells");
+        assert!(kept, "pos {pos}: the string registry is kept, lowered by the stripped t=\"s\" cells");
         assert!(seq == fresh, "pos {pos}: the next write equals a fresh open's");
         // no strip, nothing to drop: the registries are kept and equal a scan
         let (seq, fresh, kept) = strip_session(crate::CalcPolicy::Deferred, pos);

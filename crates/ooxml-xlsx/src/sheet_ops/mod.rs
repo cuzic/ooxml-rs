@@ -200,11 +200,6 @@ struct Change {
     /// The op deletes cells or sheets (the test mutant `DELETING_OPS_KEEP`).
     #[cfg(test)]
     deleting: bool,
-    /// `removed_shared_refs` is the exact number of `t="s"` cells that leave the
-    /// census sheets' scan (a delete counts its own cells and its strips): the string
-    /// registry is kept with `refs` lowered by it, instead of being dropped (ADR-0024
-    /// C6f follow-up 3).
-    exact_refs: bool,
     /// The part of `removed_shared_refs` that is the deleted sheet's own cells (the test
     /// mutant `DELETE_FORGETS_STRIPPED_USES` subtracts no more).
     #[cfg(test)]
@@ -216,13 +211,21 @@ struct Change {
     rewritten: Vec<RewrittenLocation>,
     removed_shared_refs: i64,
     allow_empty: bool,
+    /// What the op removes that a style scan reads: with `keep.styles`, the style registry is
+    /// kept when none of it reaches a maximum the registry holds (a delete, ADR-0024 C6f
+    /// follow-up 4). `commit` adds the old text of every part the op stages.
+    style_removal: Option<crate::registry::styles::StyleUses>,
+    /// `commit` adds the old text of every part the op stages to `style_removal` (a delete).
+    scan_staged_for_styles: bool,
 }
 
 impl Change {
-    /// What the rebuild may carry over: the string registry counts `t="s"`
-    /// cells (`refs`), so it goes when the op stripped any (the strip clears
-    /// `t` and `<v>`, never `s`: the style registry is unaffected).
-    fn keep_effective(&self) -> Keep {
+    /// What the rebuild may carry over. `removed_shared_refs` is the exact number of
+    /// `t="s"` cells that leave the census sheets' scan (a delete counts its own cells and
+    /// its strips, a strip clears `t` and `<v>` of cells that stay, never `s`), so the
+    /// string registry is kept with `refs` lowered by it ([`Workbook::lower_kept_refs`],
+    /// ADR-0024 C6f follow-ups 3 and 4) and the style registry is unaffected by a strip.
+    fn keep_effective(&self, styles: Option<&crate::registry::styles::Styles>) -> Keep {
         #[cfg(test)]
         if STRUCTURAL_DROPS_REGISTRIES.with(std::cell::Cell::get) {
             return Keep::NONE;
@@ -231,13 +234,32 @@ impl Change {
         if DELETING_OPS_KEEP.with(std::cell::Cell::get) && self.keep == Keep::ALL && self.deleting {
             return Keep::ALL;
         }
+        let mut keep = self.keep;
+        if keep.styles
+            && let (Some(removal), Some(styles)) = (&self.style_removal, styles)
+        {
+            keep.styles = styles.survives_removal(removal);
+        }
+        keep
+    }
+
+    /// How much the kept string registry's `refs` goes down.
+    fn refs_to_lower(&self) -> i64 {
+        #[allow(unused_mut)]
+        let mut by = self.removed_shared_refs;
         #[cfg(test)]
-        let stripped = self.removed_shared_refs != 0
-            && !STRUCTURAL_KEEPS_STRIPPED_STRINGS.with(std::cell::Cell::get)
-            && !self.exact_refs;
-        #[cfg(not(test))]
-        let stripped = self.removed_shared_refs != 0 && !self.exact_refs;
-        Keep { strings: self.keep.strings && !stripped, styles: self.keep.styles }
+        {
+            if STRUCTURAL_KEEPS_STRIPPED_STRINGS.with(std::cell::Cell::get) || DELETING_OPS_KEEP.with(std::cell::Cell::get) && self.deleting {
+                by = 0;
+            }
+            if DELETE_FORGETS_STRIPPED_USES.with(std::cell::Cell::get) {
+                by = self.deleted_refs;
+            }
+            if DELETE_SUBTRACTS_TWICE.with(std::cell::Cell::get) {
+                by *= 2;
+            }
+        }
+        by
     }
 
     fn stage(mut self, pkg: &Package, plan: &mut RegistryPlan) -> Result<Self> {
@@ -675,6 +697,10 @@ impl Workbook {
                     if skip {
                         continue;
                     }
+                    // the cached values a strip clears are text a style scan reads too
+                    let mut cleared = crate::registry::styles::StyleUses::default();
+                    cleared.add_stripped(change.doc(&mut self.pkg, part)?, positions);
+                    change.style_removal.get_or_insert_with(Default::default).merge(&cleared);
                     change.removed_shared_refs += strip_cells(change.doc(&mut self.pkg, part)?, positions)?;
                 }
             }
@@ -730,23 +756,12 @@ impl Workbook {
         Ok(())
     }
 
-    /// The kept string registry counts `t="s"` cells (`refs`): a change whose
-    /// `removed_shared_refs` is exact (`exact_refs`) takes them off, so the registry equals
-    /// a scan of the new package (the file's `@count` was staged by the op).
-    fn lower_kept_refs(&mut self, change: &Change, keep: Keep) {
-        if !(change.exact_refs && keep.strings) {
+    /// The kept string registry counts `t="s"` cells (`refs`): the change takes `by` of them
+    /// off, so the registry equals a scan of the new package (the file's `@count` was staged
+    /// by the op).
+    fn lower_kept_refs(&mut self, by: i64, keep: Keep) {
+        if !keep.strings {
             return;
-        }
-        #[allow(unused_mut)]
-        let mut by = change.removed_shared_refs;
-        #[cfg(test)]
-        {
-            if DELETE_FORGETS_STRIPPED_USES.with(std::cell::Cell::get) {
-                by = change.deleted_refs;
-            }
-            if DELETE_SUBTRACTS_TWICE.with(std::cell::Cell::get) {
-                by *= 2;
-            }
         }
         if let Some(reg) = self.registries.strings.as_mut() {
             reg.refs -= by;
@@ -758,9 +773,20 @@ impl Workbook {
         let mut plan = RegistryPlan::new(&self.pkg);
         // staged content first: the removals' reference scans read it
         self.stage_shared_string_count(&mut change)?;
+        // the text of every part the op stages is read as it is now: what it replaces is
+        // removed text for a style scan (a delete)
+        if change.scan_staged_for_styles && let Some(mut removal) = change.style_removal.take() {
+            for (part, doc) in &change.docs {
+                removal.add_replaced(self, part, Some(&|| doc.serialize().into_bytes()));
+            }
+            for (part, bytes) in &change.bytes {
+                removal.add_replaced(self, part, Some(&|| bytes.clone()));
+            }
+            change.style_removal = Some(removal);
+        }
         #[cfg(test)]
         let deleting = change.deleting;
-        let Change { docs, bytes, rewritten, allow_empty, keep, removed_shared_refs, exact_refs, .. } = change;
+        let Change { docs, bytes, rewritten, allow_empty, keep, removed_shared_refs, style_removal, .. } = change;
         #[cfg(test)]
         let deleted_refs = change.deleted_refs;
         for (part, doc) in docs {
@@ -770,7 +796,7 @@ impl Workbook {
             plan.stage_part(&self.pkg, &part, b)?;
         }
         steps(&mut plan, &self.pkg)?;
-        self.finish(plan, Change { rewritten, allow_empty, removed_shared_refs, keep, exact_refs, #[cfg(test)] deleting, #[cfg(test)] deleted_refs, ..Change::default() })
+        self.finish(plan, Change { rewritten, allow_empty, removed_shared_refs, keep, style_removal, #[cfg(test)] deleting, #[cfg(test)] deleted_refs, ..Change::default() })
     }
 
     /// Stages the change's clones into `plan`, then applies and rebuilds
@@ -779,7 +805,8 @@ impl Workbook {
     /// succeeded, so a failure or a panic in between leaves it refusing
     /// every edit and save.
     fn finish(&mut self, mut plan: RegistryPlan, change: Change) -> Result<Vec<RewrittenLocation>> {
-        let keep = change.keep_effective();
+        let keep = change.keep_effective(self.registries.styles.as_ref());
+        let by = change.refs_to_lower();
         let change = change.stage(&self.pkg, &mut plan)?;
         self.poisoned = Some("a structural edit was interrupted".into());
         let r = (|| -> Result<()> {
@@ -791,7 +818,7 @@ impl Workbook {
         match r {
             Ok(()) => {
                 self.poisoned = None;
-                self.lower_kept_refs(&change, keep);
+                self.lower_kept_refs(by, keep);
                 Ok(change.rewritten)
             }
             Err(e) => {
@@ -1047,18 +1074,20 @@ impl Workbook {
         // A new empty worksheet or a chart sheet adds no cell, string or style, and the
         // registries are not position-keyed: they are what a fresh activation of the
         // new package gives (ADR-0024 C6f follow-ups). Two exceptions, both handled
-        // by `keep_effective`/`unless_style_scan_text`: the invalidation may strip
-        // `t="s"` caches of 3D-reference formulas (the string registry counts those
-        // cells), and a name that has a `numFmtId`/`dxfId` text changes the style scan.
+        // by `unless_style_scan_text`: a name that has a `numFmtId`/`dxfId` text changes the
+        // style scan. The invalidation may strip `t="s"` caches of 3D-reference formulas: the
+        // string registry counts those cells, so it is lowered by them (`lower_kept_refs`).
         let chart_text = chart_debug.as_deref().unwrap_or_default();
         change.keep = Keep::ALL.unless_style_scan_text(&[name, chart_text]);
         if kind == SheetKind::Chartsheet {
-            let keep = change.keep_effective();
+            let keep = change.keep_effective(self.registries.styles.as_ref());
+            let by = change.refs_to_lower();
             change.stage(&self.pkg, &mut plan)?;
             self.apply_registry_edit(plan, |wb| {
                 wb.fault_point(crate::workbook::ApplyStep::StructuralRebuild)?;
                 wb.rebuild_keeping(wb.sheets.is_empty(), keep)
             })?;
+            self.lower_kept_refs(by, keep);
         } else {
             self.finish(plan, change)?;
         }
@@ -1899,24 +1928,34 @@ impl Workbook {
         let edit = PrefixEdit::Delete { deleted: d, order, names, worksheet };
         self.closed_world_scan(&entry.name, &skip, &edit)?;
         let mut change = Change { allow_empty: allow_empty && visible.is_empty(), ..Change::default() };
+        let mut removal = crate::registry::styles::StyleUses::default();
         if entry.kind == SheetKind::Worksheet && set.iter().any(|p| same_name(p, &part)) {
-            change.removed_shared_refs = crate::registry::scan_sheet(&self.pkg.read_part(&part)?)?.shared as i64;
+            let scan = crate::registry::scan_sheet(&self.pkg.read_part(&part)?)?;
+            change.removed_shared_refs = scan.shared as i64;
+            removal.add_sheet_scan(&scan);
         }
         // The string registry is kept, its `t="s"` count lowered by the sheet's cells (the scan
         // above, of the part that goes with it) and by the strips of `invalidate`: no other
         // census sheet loses cells (the sheet's part is `set`'s first member; another sheet's
         // part is kept by the fixpoint of `closed_set`, its workbook relationship being a use
-        // from outside the set). The styles go: the sheet's largest `s` and the text of its
-        // parts leave the scan.
-        change.keep = Keep { strings: true, styles: false };
-        change.exact_refs = true;
+        // from outside the set). The styles are kept when nothing that leaves reaches a maximum the
+        // style registry holds (`Styles::survives_removal`): the sheet's largest `s` (above), the
+        // text of its parts and of their relationships, of the workbook's relationships (the
+        // sheet's entry goes) and of every part the op stages (added by `commit`).
+        for p in &set {
+            removal.add_part(self, p);
+            removal.add_part(self, &ooxml_core::opc::rels_part_name(Some(p)));
+        }
+        removal.add_part(self, &ooxml_core::opc::rels_part_name(Some(&self.workbook_part)));
+        change.style_removal = Some(removal);
+        change.scan_staged_for_styles = true;
+        change.keep = Keep::ALL;
         #[cfg(test)]
         {
             change.deleted_refs = change.removed_shared_refs;
             change.deleting = true;
             if DELETING_OPS_KEEP.with(std::cell::Cell::get) {
                 change.keep = Keep::ALL;
-                change.exact_refs = false;
             }
         }
         // the `t="s"` cells the delete takes with the sheet (the strips of

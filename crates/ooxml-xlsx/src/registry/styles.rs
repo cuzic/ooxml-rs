@@ -364,6 +364,237 @@ fn scan_ids(wb: &Workbook, styles_part: &str) -> Result<IdScan> {
     Ok(out)
 }
 
+/// The largest `numFmtId` and the largest `dxfId`/`DxfId` value in `text`, as `scan_ids` finds them.
+fn text_ids(text: &str) -> Result<(Option<u32>, Option<u32>)> {
+    let numfmt = max_attr("removed text", text, "numFmtId", &[])?;
+    let dxf = max_attr("removed text", text, "dxfId", &[])?.max(max_attr("removed text", text, "DxfId", &[])?);
+    Ok((numfmt, dxf))
+}
+
+/// What a structural op takes out of the package that a style activation reads (ADR-0024 C6f
+/// follow-up 4): the largest `s` of a removed `c`/`row`, the largest `style` of a removed `col`,
+/// and the largest `numFmtId` and `dxfId` text of everything removed or rewritten. The style
+/// registry holds a maximum of each (`max_ref`, `next_numfmt`); a maximum survives the removal
+/// of values strictly below it, because the element that holds it is still there. A removal
+/// that reaches or passes a maximum, or that this type cannot see through (`opaque`), is no
+/// proof, and the registry is dropped.
+#[derive(Clone, Debug, Default)]
+pub(crate) struct StyleUses {
+    max_s: Option<u32>,
+    numfmt: Option<u32>,
+    dxf: Option<u32>,
+    opaque: bool,
+}
+
+impl StyleUses {
+    /// Something was removed that cannot be accounted for.
+    pub(crate) fn mark_opaque(&mut self) {
+        self.opaque = true;
+    }
+
+    pub(crate) fn merge(&mut self, other: &StyleUses) {
+        self.max_s = self.max_s.max(other.max_s);
+        self.numfmt = self.numfmt.max(other.numfmt);
+        self.dxf = self.dxf.max(other.dxf);
+        self.opaque |= other.opaque;
+    }
+
+    /// A worksheet part that goes away (its `SheetScan`).
+    pub(crate) fn add_sheet_scan(&mut self, scan: &super::SheetScan) {
+        self.max_s = self.max_s.max(scan.max_s);
+    }
+
+    /// Text that goes away or is replaced: every `numFmtId`/`dxfId`/`DxfId` value in it.
+    pub(crate) fn add_text(&mut self, text: &str) {
+        #[cfg(test)]
+        if crate::mutant_hooks::on(crate::mutant_hooks::Hook::StyleUsesIgnoreText) {
+            return;
+        }
+        if text.len() < 5 {
+            // shorter than every needle
+            return;
+        }
+        match text_ids(text) {
+            Ok((numfmt, dxf)) => {
+                self.numfmt = self.numfmt.max(numfmt);
+                self.dxf = self.dxf.max(dxf);
+            }
+            Err(_) => self.opaque = true,
+        }
+    }
+
+    /// The decoded text of an XML part as it is now; `None` for a part that is not XML (the
+    /// scan reads XML parts only) or is absent, which nothing is lost with.
+    fn part_text(&mut self, wb: &Workbook, name: &str) -> Option<String> {
+        let Ok(Some(styles)) = styles_part(wb) else {
+            self.opaque = true;
+            return None;
+        };
+        if name == styles {
+            self.opaque = true;
+            return None;
+        }
+        if !wb.pkg.contains(name) {
+            return None;
+        }
+        let is_xml = wb.pkg.content_type(name).is_some_and(|ct| {
+            let e = ct.split(';').next().unwrap_or_default().trim().to_ascii_lowercase();
+            e.ends_with("/xml") || e.ends_with("+xml")
+        });
+        if !is_xml {
+            return None;
+        }
+        let text = wb.pkg.read_part(name).ok().and_then(|b| decode_xml_text(&b));
+        self.opaque |= text.is_none();
+        text
+    }
+
+    /// Cells whose cached value a strip clears (`positions` are child indices of `<row>` in
+    /// `<sheetData>` and of `<c>` in the row): the text of their `<v>` and `<is>` goes.
+    pub(crate) fn add_stripped(&mut self, doc: &XmlDocument, positions: &[(usize, usize)]) {
+        let Some(data) = doc.root().elements().find(|n| n.is(sml::SheetData::QNAME)) else {
+            self.opaque = true;
+            return;
+        };
+        for &(ri, ci) in positions {
+            let cell = data.children().get(ri).and_then(ooxml_core::RawItem::as_element).and_then(|r| r.children().get(ci)).and_then(ooxml_core::RawItem::as_element);
+            let Some(cell) = cell else {
+                self.opaque = true;
+                continue;
+            };
+            for child in cell.elements().filter(|e| !e.is(sml::CellFormula::QNAME)) {
+                self.add_node(child);
+            }
+        }
+    }
+
+    /// An XML part that goes away, read from the package as it is now.
+    pub(crate) fn add_part(&mut self, wb: &Workbook, name: &str) {
+        if let Some(text) = self.part_text(wb, name) {
+            self.add_text(&text);
+        }
+    }
+
+    /// An XML part the op replaces by `new` (its bytes, rendered only when the old text has a
+    /// scan name): when its largest `numFmtId` and `dxfId` do not change, the part loses nothing
+    /// a scan reads, whatever else changed in it (a rewritten formula, a selected tab).
+    pub(crate) fn add_replaced(&mut self, wb: &Workbook, name: &str, new: Option<&dyn Fn() -> Vec<u8>>) {
+        let Some(old) = self.part_text(wb, name) else { return };
+        if old.len() < 5 {
+            return;
+        }
+        let Ok(before) = text_ids(&old) else {
+            self.opaque = true;
+            return;
+        };
+        if before == (None, None) {
+            return;
+        }
+        #[cfg(test)]
+        if crate::mutant_hooks::on(crate::mutant_hooks::Hook::StyleUsesIgnoreText) {
+            return;
+        }
+        if let Some(new) = new {
+            match decode_xml_text(&new()).and_then(|t| text_ids(&t).ok()) {
+                Some(after) if after == before => return,
+                // a replaced part that gained a larger value is no removal
+                Some(after) if after.0 > before.0 || after.1 > before.1 => self.opaque = true,
+                Some(_) => {}
+                None => self.opaque = true,
+            }
+        }
+        self.numfmt = self.numfmt.max(before.0);
+        self.dxf = self.dxf.max(before.1);
+    }
+
+    /// `s` of a removed `c` or `row`, `style` of a removed `col`.
+    fn add_style_attr(&mut self, node: &RawNode) {
+        let ignore_style = {
+            #[cfg(test)]
+            {
+                crate::mutant_hooks::on(crate::mutant_hooks::Hook::StyleUsesIgnoreRowCol) && matches!(node.name().local(), "row" | "col")
+            }
+            #[cfg(not(test))]
+            {
+                false
+            }
+        };
+        if !ignore_style && node.name().ns() == crate::SML_NS {
+            let style_attr = match node.name().local() {
+                "c" | "row" => Some("s"),
+                "col" => Some("style"),
+                _ => None,
+            };
+            if let Some(v) = style_attr.and_then(|a| node.attr(QName::new("", a))).and_then(|v| v.trim().parse::<u32>().ok()) {
+                self.max_s = self.max_s.max(Some(v));
+            }
+        }
+    }
+
+    /// A removed `row` or `c` of a worksheet parsed from `source`. When its subtree is unedited the
+    /// text is read from its span in `source` (what a scan reads, and no child is built: a delete
+    /// of a column removes a cell per row); an edited one is walked as [`StyleUses::add_node`].
+    pub(crate) fn add_removed(&mut self, source: &str, node: &RawNode) {
+        let Some(span) = node.span().filter(|_| !node.subtree_dirty()) else {
+            return self.add_node(node);
+        };
+        let Some(raw) = source.get(span.start..span.end()) else {
+            self.opaque = true;
+            return;
+        };
+        self.add_text(raw);
+        self.add_style_attr(node);
+        if node.name().local() == "row" {
+            for cell in node.elements() {
+                self.add_style_attr(cell);
+            }
+        }
+    }
+
+    /// An element that is removed with its subtree: `s` of cells and rows, `style` of columns,
+    /// the text and the attributes of everything in it.
+    pub(crate) fn add_node(&mut self, node: &RawNode) {
+        self.add_style_attr(node);
+        #[cfg(test)]
+        let ignore_text = crate::mutant_hooks::on(crate::mutant_hooks::Hook::StyleUsesIgnoreText);
+        #[cfg(not(test))]
+        let ignore_text = false;
+        for a in node.attrs().iter().filter(|_| !ignore_text) {
+            self.add_text(a.value());
+            let local = a.name().local();
+            for (needle, slot) in [("numFmtId", 0), ("dxfId", 1), ("DxfId", 1)] {
+                if local.ends_with(needle)
+                    && let Ok(v) = a.value().trim().parse::<u64>()
+                {
+                    let v = Some(v.min(u64::from(u32::MAX)) as u32);
+                    let to = if slot == 0 { &mut self.numfmt } else { &mut self.dxf };
+                    *to = (*to).max(v);
+                }
+            }
+        }
+        for item in node.children() {
+            match item {
+                ooxml_core::RawItem::Element(n) => self.add_node(n),
+                ooxml_core::RawItem::Text(t) => self.add_text(t.value()),
+                _ => self.opaque = true,
+            }
+        }
+    }
+}
+
+impl Styles {
+    /// Whether this registry is what a fresh activation of the package gives after `removed`
+    /// left it: nothing removed reaches a maximum the registry holds (`max_ref` of `cellXfs`
+    /// and `dxfs`, `next_numfmt`).
+    pub(crate) fn survives_removal(&self, removed: &StyleUses) -> bool {
+        let below = |r: Option<u32>, w: Which| r.is_none_or(|r| self.max_ref.get(&w).is_some_and(|m| r < *m));
+        !removed.opaque
+            && below(removed.max_s, Which::CellXfs)
+            && below(removed.dxf, Which::Dxfs)
+            && removed.numfmt.is_none_or(|n| n <= 163 || n + 1 < self.next_numfmt)
+    }
+}
+
 /// Opening tags whose unqualified dxfId indexes x14:dxfs (MS-XLSX
 /// §2.6.45 and §2.4.24). Match the namespace and the extension path.
 fn slicer_style_tags(text: &str) -> Vec<Range<usize>> {

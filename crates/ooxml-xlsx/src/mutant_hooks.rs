@@ -24,6 +24,10 @@ pub(crate) enum Hook {
     DropSeenRow,
     /// The style growth mark looks at `cellXfs` only (PR #302 round 1, m2/m3).
     OnlyCellXfsMark,
+    /// A removed `row`'s `s` and `col`'s `style` are not counted as removed style uses (C6f follow-up 4).
+    StyleUsesIgnoreRowCol,
+    /// The `numFmtId`/`dxfId` text of what a delete removes is not counted (C6f follow-up 4).
+    StyleUsesIgnoreText,
 }
 
 thread_local! {
