@@ -7,10 +7,11 @@
 //!    `refs`, the style registry's whole state, `max_ref` included);
 //! 2. the next writes' bytes equal those of a reopen of the op's output with the
 //!    same writes (with the registries activated by a bare activation and by writes);
-//! 3. the ops that add nothing the registries count keep them, the ones that stripped
-//!    `t="s"` cells keep neither; the deleting ones keep the string registry (its `refs`
-//!    lowered by the deleted and the stripped `t="s"` cells, ADR-0024 C6f follow-up 3) and
-//!    drop the style registry.
+//! 3. the ops that add nothing the registries count keep them; the ones that stripped
+//!    `t="s"` cells keep them too, the string registry's `refs` lowered by the stripped cells
+//!    (ADR-0024 C6f follow-up 4); the deleting ones keep the string registry (its `refs`
+//!    lowered by the deleted and the stripped `t="s"` cells, follow-up 3) and, when what they
+//!    delete cannot change what a scan finds, the style registry (follow-up 4).
 
 use super::fixtures::{custom_styles, package, plain};
 use super::*;
@@ -178,7 +179,7 @@ fn check_scan(case: &Case, policy: CalcPolicy, by_writes: bool) -> Result<(), St
     } else {
         scan_equal(&mut wb, &when)?
     };
-    let want_strings = !case.drops && !stripped;
+    let want_strings = !case.drops;
     if had_strings != want_strings {
         return Err(format!("{when}: string registry kept = {had_strings}, expected {want_strings}"));
     }
@@ -424,13 +425,14 @@ fn mutant_deleting_ops_keep_the_registries_is_killed() {
     assert!(r.is_err(), "the mutant is seen: {r:?}");
 }
 
-/// Mutant: the string registry is restored although the op stripped `t="s"` caches. Killed by the
-/// same test, on the 3D-reference and dependent-cache cases under the default policy.
+/// Mutant: the string registry is kept after a strip of `t="s"` caches without taking the stripped
+/// cells off its `refs`. Killed by the same test, on the 3D-reference and dependent-cache cases
+/// under the default policy (the sheet ops, the inserts and the table renames).
 #[test]
-fn mutant_restoring_after_a_strip_is_killed() {
+fn mutant_keeping_strings_after_a_strip_without_subtracting_is_killed() {
     crate::sheet_ops::STRUCTURAL_KEEPS_STRIPPED_STRINGS.with(|c| c.set(true));
     let r = (|| {
-        for case in CASES.iter().filter(|c| c.strips && !c.name.starts_with("insert")) {
+        for case in CASES.iter().filter(|c| c.strips && !c.name.starts_with("delete")) {
             check_scan(case, CalcPolicy::StripDependentCaches, false)?;
         }
         Ok::<(), String>(())
@@ -825,4 +827,93 @@ fn adding_a_sheet_lowers_the_shared_string_count_with_its_strips() {
         let (count, cells) = sst_count_and_cells(&out);
         assert_eq!(count, cells, "Journal ({p:?}): the saved count is a fresh scan's");
     }
+}
+
+// ---- strips keep the string registry: exact counts (ADR-0024 C6f follow-up 4) ----
+
+/// Three sheets whose 3D-reference formulas cache a shared string in four spellings of `t="s"`
+/// (`s`, ` s `, `&#115;`, `s&#10;`); `Sheet1` also holds a table-free plain string and `Sheet2`
+/// the items the caches point at.
+fn strip_spellings_base() -> Vec<u8> {
+    let s1 = concat!(
+        r#"<dimension ref="A1:C3"/><sheetData>"#,
+        r#"<row r="1"><c r="A1" t="s"><v>0</v></c><c r="B1" t="s&#10;"><f>INDEX(Sheet2:Sheet3!A1,1)</f><v>0</v></c><c r="C1" t="s"><f>CELL("filename",A1)</f><v>0</v></c></row>"#,
+        r#"<row r="2"><c r="A2" t=" s "><f>INDEX(Sheet2:Sheet3!A1,1)</f><v>0</v></c></row>"#,
+        r#"<row r="3"><c r="A3" t="&#115;"><f>INDEX(Sheet2:Sheet3!A1,2)</f><v>1</v></c></row>"#,
+        r#"</sheetData>"#,
+    );
+    let s2 = r#"<dimension ref="A1:A1"/><sheetData><row r="1"><c r="A1" t="s"><v>1</v></c></row></sheetData>"#;
+    let s3 = r#"<dimension ref="A1:A1"/><sheetData><row r="1"><c r="A1" t="s"><f>INDEX(Sheet2:Sheet3!A1,1)</f><v>0</v></c></row></sheetData>"#;
+    custom_book_with(&[("Sheet1", s1.into()), ("Sheet2", s2.into()), ("Sheet3", s3.into())], &["a", "b"])
+}
+
+const STRIP_OPS: &[(&str, Run)] = &[
+    ("add_sheet", |wb| wb.add_sheet("New", 2)),
+    ("add_chart_sheet", |wb| {
+        let chart = crate::Chart::new(crate::ChartType::Column).series(crate::Series::values("Sheet1!$A$1:$A$3"));
+        wb.add_chart_sheet("Plot", &chart, 2)
+    }),
+    ("move_sheet", |wb| wb.move_sheet(0, 1)),
+    ("rename_sheet", |wb| wb.rename_sheet("Sheet2", "Two").map(drop)),
+    ("insert_rows", |wb| sheet(wb, "Sheet1")?.insert_rows(0, 2).map(drop)),
+    ("insert_cols", |wb| sheet(wb, "Sheet1")?.insert_cols(0, 1).map(drop)),
+];
+
+/// For every strip op and policy: the string registry is kept, its `refs` is the number of `t="s"`
+/// cells the sheets hold (the strip took the cached ones off, whatever their spelling), it equals a
+/// scan, and the writes after equal a reopen's. Returns the cells each op stripped, per policy.
+fn strip_counts() -> Vec<(String, i64)> {
+    let mut out = Vec::new();
+    for (name, run) in STRIP_OPS {
+        for policy in POLICIES {
+            for by_writes in [false, true] {
+                let when = format!("{name} ({policy:?}, by_writes = {by_writes})");
+                let mut wb = open_with(&strip_spellings_base(), policy);
+                if by_writes {
+                    let at = wb.sheets.iter().position(|s| s.name == "Sheet2").unwrap();
+                    crate::journal::op::apply_seq(&mut wb, &cell(at, "C9", CellCall::String("a".into()))).unwrap();
+                } else {
+                    wb.shared_strings_active().unwrap();
+                }
+                let before = wb.count_shared_cells().unwrap();
+                run(&mut wb).unwrap_or_else(|e| panic!("{when}: {e:?}"));
+                let after = wb.count_shared_cells().unwrap();
+                let kept = refs_of(&wb).unwrap_or_else(|| panic!("{when}: the registry is kept"));
+                assert_eq!(kept, after, "{when}: refs equals the cells left");
+                scan_equal(&mut wb, &when).unwrap_or_else(|e| panic!("{e}"));
+                let bytes = wb.to_bytes().unwrap();
+                let mut reopened = open_with(&bytes, policy);
+                for w in [&mut wb, &mut reopened] {
+                    let at = w.sheets.iter().position(|s| s.name == "Sheet2" || s.name == "Two").unwrap();
+                    for (a1, call) in [("F30", CellCall::String("a".into())), ("F31", CellCall::String("new".into())), ("F32", CellCall::String("b".into()))] {
+                        crate::journal::op::apply_seq(w, &cell(at, a1, call)).unwrap_or_else(|e| panic!("{when} {a1}: {e:?}"));
+                    }
+                }
+                assert!(wb.to_bytes().unwrap() == reopened.to_bytes().unwrap(), "{when}: the writes after equal a reopen's");
+                if !by_writes {
+                    out.push((format!("{name} {policy:?}"), before - after));
+                }
+            }
+        }
+    }
+    out
+}
+
+#[test]
+fn strips_lower_the_kept_string_count_exactly() {
+    let counts = strip_counts();
+    for (name, _) in STRIP_OPS {
+        let got: Vec<i64> = POLICIES.iter().map(|p| counts.iter().find(|(k, _)| *k == format!("{name} {p:?}")).unwrap().1).collect();
+        assert!(got[0] > 0, "{name}: the default policy strips");
+        assert_eq!(&got[1..], &[0, 0], "{name}: the other policies keep the caches");
+    }
+}
+
+/// Mutant: a stripping op keeps the string registry without taking the stripped cells off.
+#[test]
+fn mutant_keeping_strings_after_a_strip_is_killed_by_the_spellings() {
+    crate::sheet_ops::STRUCTURAL_KEEPS_STRIPPED_STRINGS.with(|c| c.set(true));
+    let r = std::panic::catch_unwind(strips_lower_the_kept_string_count_exactly);
+    crate::sheet_ops::STRUCTURAL_KEEPS_STRIPPED_STRINGS.with(|c| c.set(false));
+    assert!(r.is_err(), "the mutant is seen");
 }

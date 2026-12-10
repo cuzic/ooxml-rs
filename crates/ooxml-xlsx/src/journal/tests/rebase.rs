@@ -1958,7 +1958,7 @@ fn strip_session(policy: crate::CalcPolicy, pos: usize) -> (Vec<u8>, Vec<u8>, bo
 fn a_chart_sheet_that_strips_string_caches_leaves_the_counts_of_a_fresh_open() {
     for pos in 0..=3 {
         let (seq, fresh, kept) = strip_session(crate::CalcPolicy::StripDependentCaches, pos);
-        assert!(!kept, "pos {pos}: the string registry is dropped when the add stripped t=\"s\" cells");
+        assert!(kept, "pos {pos}: the string registry is kept, lowered by the stripped t=\"s\" cells");
         assert!(seq == fresh, "pos {pos}: the next write equals a fresh open's");
         // no strip, nothing to drop: the registries are kept and equal a scan
         let (seq, fresh, kept) = strip_session(crate::CalcPolicy::Deferred, pos);

@@ -200,11 +200,6 @@ struct Change {
     /// The op deletes cells or sheets (the test mutant `DELETING_OPS_KEEP`).
     #[cfg(test)]
     deleting: bool,
-    /// `removed_shared_refs` is the exact number of `t="s"` cells that leave the
-    /// census sheets' scan (a delete counts its own cells and its strips): the string
-    /// registry is kept with `refs` lowered by it, instead of being dropped (ADR-0024
-    /// C6f follow-up 3).
-    exact_refs: bool,
     /// The part of `removed_shared_refs` that is the deleted sheet's own cells (the test
     /// mutant `DELETE_FORGETS_STRIPPED_USES` subtracts no more).
     #[cfg(test)]
@@ -219,9 +214,11 @@ struct Change {
 }
 
 impl Change {
-    /// What the rebuild may carry over: the string registry counts `t="s"`
-    /// cells (`refs`), so it goes when the op stripped any (the strip clears
-    /// `t` and `<v>`, never `s`: the style registry is unaffected).
+    /// What the rebuild may carry over. `removed_shared_refs` is the exact number of
+    /// `t="s"` cells that leave the census sheets' scan (a delete counts its own cells and
+    /// its strips, a strip clears `t` and `<v>` of cells that stay, never `s`), so the
+    /// string registry is kept with `refs` lowered by it ([`Workbook::lower_kept_refs`],
+    /// ADR-0024 C6f follow-ups 3 and 4) and the style registry is unaffected by a strip.
     fn keep_effective(&self) -> Keep {
         #[cfg(test)]
         if STRUCTURAL_DROPS_REGISTRIES.with(std::cell::Cell::get) {
@@ -231,13 +228,26 @@ impl Change {
         if DELETING_OPS_KEEP.with(std::cell::Cell::get) && self.keep == Keep::ALL && self.deleting {
             return Keep::ALL;
         }
+        self.keep
+    }
+
+    /// How much the kept string registry's `refs` goes down.
+    fn refs_to_lower(&self) -> i64 {
+        #[allow(unused_mut)]
+        let mut by = self.removed_shared_refs;
         #[cfg(test)]
-        let stripped = self.removed_shared_refs != 0
-            && !STRUCTURAL_KEEPS_STRIPPED_STRINGS.with(std::cell::Cell::get)
-            && !self.exact_refs;
-        #[cfg(not(test))]
-        let stripped = self.removed_shared_refs != 0 && !self.exact_refs;
-        Keep { strings: self.keep.strings && !stripped, styles: self.keep.styles }
+        {
+            if STRUCTURAL_KEEPS_STRIPPED_STRINGS.with(std::cell::Cell::get) || DELETING_OPS_KEEP.with(std::cell::Cell::get) && self.deleting {
+                by = 0;
+            }
+            if DELETE_FORGETS_STRIPPED_USES.with(std::cell::Cell::get) {
+                by = self.deleted_refs;
+            }
+            if DELETE_SUBTRACTS_TWICE.with(std::cell::Cell::get) {
+                by *= 2;
+            }
+        }
+        by
     }
 
     fn stage(mut self, pkg: &Package, plan: &mut RegistryPlan) -> Result<Self> {
@@ -730,23 +740,12 @@ impl Workbook {
         Ok(())
     }
 
-    /// The kept string registry counts `t="s"` cells (`refs`): a change whose
-    /// `removed_shared_refs` is exact (`exact_refs`) takes them off, so the registry equals
-    /// a scan of the new package (the file's `@count` was staged by the op).
-    fn lower_kept_refs(&mut self, change: &Change, keep: Keep) {
-        if !(change.exact_refs && keep.strings) {
+    /// The kept string registry counts `t="s"` cells (`refs`): the change takes `by` of them
+    /// off, so the registry equals a scan of the new package (the file's `@count` was staged
+    /// by the op).
+    fn lower_kept_refs(&mut self, by: i64, keep: Keep) {
+        if !keep.strings {
             return;
-        }
-        #[allow(unused_mut)]
-        let mut by = change.removed_shared_refs;
-        #[cfg(test)]
-        {
-            if DELETE_FORGETS_STRIPPED_USES.with(std::cell::Cell::get) {
-                by = change.deleted_refs;
-            }
-            if DELETE_SUBTRACTS_TWICE.with(std::cell::Cell::get) {
-                by *= 2;
-            }
         }
         if let Some(reg) = self.registries.strings.as_mut() {
             reg.refs -= by;
@@ -760,7 +759,7 @@ impl Workbook {
         self.stage_shared_string_count(&mut change)?;
         #[cfg(test)]
         let deleting = change.deleting;
-        let Change { docs, bytes, rewritten, allow_empty, keep, removed_shared_refs, exact_refs, .. } = change;
+        let Change { docs, bytes, rewritten, allow_empty, keep, removed_shared_refs, .. } = change;
         #[cfg(test)]
         let deleted_refs = change.deleted_refs;
         for (part, doc) in docs {
@@ -770,7 +769,7 @@ impl Workbook {
             plan.stage_part(&self.pkg, &part, b)?;
         }
         steps(&mut plan, &self.pkg)?;
-        self.finish(plan, Change { rewritten, allow_empty, removed_shared_refs, keep, exact_refs, #[cfg(test)] deleting, #[cfg(test)] deleted_refs, ..Change::default() })
+        self.finish(plan, Change { rewritten, allow_empty, removed_shared_refs, keep, #[cfg(test)] deleting, #[cfg(test)] deleted_refs, ..Change::default() })
     }
 
     /// Stages the change's clones into `plan`, then applies and rebuilds
@@ -780,6 +779,7 @@ impl Workbook {
     /// every edit and save.
     fn finish(&mut self, mut plan: RegistryPlan, change: Change) -> Result<Vec<RewrittenLocation>> {
         let keep = change.keep_effective();
+        let by = change.refs_to_lower();
         let change = change.stage(&self.pkg, &mut plan)?;
         self.poisoned = Some("a structural edit was interrupted".into());
         let r = (|| -> Result<()> {
@@ -791,7 +791,7 @@ impl Workbook {
         match r {
             Ok(()) => {
                 self.poisoned = None;
-                self.lower_kept_refs(&change, keep);
+                self.lower_kept_refs(by, keep);
                 Ok(change.rewritten)
             }
             Err(e) => {
@@ -1047,18 +1047,20 @@ impl Workbook {
         // A new empty worksheet or a chart sheet adds no cell, string or style, and the
         // registries are not position-keyed: they are what a fresh activation of the
         // new package gives (ADR-0024 C6f follow-ups). Two exceptions, both handled
-        // by `keep_effective`/`unless_style_scan_text`: the invalidation may strip
-        // `t="s"` caches of 3D-reference formulas (the string registry counts those
-        // cells), and a name that has a `numFmtId`/`dxfId` text changes the style scan.
+        // by `unless_style_scan_text`: a name that has a `numFmtId`/`dxfId` text changes the
+        // style scan. The invalidation may strip `t="s"` caches of 3D-reference formulas: the
+        // string registry counts those cells, so it is lowered by them (`lower_kept_refs`).
         let chart_text = chart_debug.as_deref().unwrap_or_default();
         change.keep = Keep::ALL.unless_style_scan_text(&[name, chart_text]);
         if kind == SheetKind::Chartsheet {
             let keep = change.keep_effective();
+            let by = change.refs_to_lower();
             change.stage(&self.pkg, &mut plan)?;
             self.apply_registry_edit(plan, |wb| {
                 wb.fault_point(crate::workbook::ApplyStep::StructuralRebuild)?;
                 wb.rebuild_keeping(wb.sheets.is_empty(), keep)
             })?;
+            self.lower_kept_refs(by, keep);
         } else {
             self.finish(plan, change)?;
         }
@@ -1909,14 +1911,12 @@ impl Workbook {
         // from outside the set). The styles go: the sheet's largest `s` and the text of its
         // parts leave the scan.
         change.keep = Keep { strings: true, styles: false };
-        change.exact_refs = true;
         #[cfg(test)]
         {
             change.deleted_refs = change.removed_shared_refs;
             change.deleting = true;
             if DELETING_OPS_KEEP.with(std::cell::Cell::get) {
                 change.keep = Keep::ALL;
-                change.exact_refs = false;
             }
         }
         // the `t="s"` cells the delete takes with the sheet (the strips of

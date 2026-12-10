@@ -1072,8 +1072,8 @@ impl Workbook {
         }
         let deleted_strings = grid.deleted_strings;
         #[cfg(test)]
-        let forgets = crate::sheet_ops::DELETE_FORGETS_STRIPPED_USES.with(std::cell::Cell::get)
-            && matches!(shift, Shift::Delete { .. });
+        let forgets = crate::sheet_ops::DELETE_FORGETS_STRIPPED_USES.with(std::cell::Cell::get) && matches!(shift, Shift::Delete { .. })
+            || crate::sheet_ops::STRUCTURAL_KEEPS_STRIPPED_STRINGS.with(std::cell::Cell::get) && matches!(shift, Shift::Insert { .. });
         #[cfg(not(test))]
         let forgets = false;
         let delta = -(deleted_strings + if forgets { 0 } else { strip.shared_refs });
@@ -1084,9 +1084,10 @@ impl Workbook {
         }
         // What survives the rebuild (ADR-0024 C6f follow-ups). An insert adds no cell, string
         // or style and renumbers, rewrites formula text and shifts features, so what a scan
-        // of the new package finds is what the registries hold, except when the strip
-        // cleared `t="s"` caches (`delta != 0`: the string registry counts them, and its
-        // `refs` is dropped rather than argued), or when a `<col>` is deleted past XFD (its `style`
+        // of the new package finds is what the registries hold: the strip clears `t` and `<v>` of
+        // cells that stay, so the string registry's `refs` goes down by exactly the cleared
+        // `t="s"` cells (`apply` below; no cell is deleted, so none is counted twice, ADR-0024
+        // C6f follow-up 4), except when a `<col>` is deleted past XFD (its `style`
         // leaves the package: the style registry is dropped). A delete removes cells with their `s`
         // and `t="s"`: the style registry is dropped (a scan of the new package can find less),
         // the string registry's `refs` was lowered by `apply` below.
@@ -1100,7 +1101,7 @@ impl Workbook {
         let deleted_cell_is_stripped =
             deleted_cell_is_stripped && !crate::sheet_ops::DELETE_IGNORES_OVERLAP.with(std::cell::Cell::get);
         let keep = match shift {
-            Shift::Insert { .. } => Keep { strings: delta == 0, styles: !drops_col },
+            Shift::Insert { .. } => Keep { strings: true, styles: !drops_col },
             // A delete takes its `t="s"` cells and the strips' off `refs` (applied above): kept
             // when no cell is both deleted and stripped (counted twice); the styles go (the
             // deleted cells' `s`, a deleted `<col>` leave the scan).

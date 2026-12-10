@@ -271,6 +271,7 @@ impl Workbook {
     fn commit_table_rename(&mut self, mut change: Change) -> Result<Vec<RewrittenLocation>> {
         self.stage_shared_string_count(&mut change)?;
         let keep = change.keep_effective();
+        let by = change.refs_to_lower();
         let mut plan = RegistryPlan::new(&self.pkg);
         for (part, doc) in change.docs {
             plan.stage_part(&self.pkg, &part, doc)?;
@@ -282,6 +283,7 @@ impl Workbook {
             book.fault_point(crate::workbook::ApplyStepHook::StructuralRebuild)?;
             book.rebuild_keeping(book.sheets.is_empty(), keep)
         })?;
+        self.lower_kept_refs(by, keep);
         Ok(change.rewritten)
     }
 
