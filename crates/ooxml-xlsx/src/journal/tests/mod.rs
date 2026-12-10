@@ -812,10 +812,10 @@ impl Pair {
     /// the probe, and the sequential side's structural record (round 1, M1).
     /// The structural direction is "checked by id against the sequential
     /// reference's own record" on the **Journal's output**, so the sequential
-    /// strips go in here. TODO(J2b): `structural_calc_chain` and
-    /// `structural_full_calc` are "of the side": take them from the Journal's
-    /// own `StructuralCalc` (C3c's `take_structural_calc()`); until then they
-    /// are the sequential side's, which the ADR's conditions make equal.
+    /// strips go in here. `structural_calc_chain` and `structural_full_calc`
+    /// are "of the side": they come from the Journal's own `StructuralCalc`
+    /// records (`log_calc_flags`: structural and splice ops in the log, sheet
+    /// ops in `j.calcs`) and are asserted equal to the sequential side's.
     pub(crate) fn journal_side_record(&self, j: &Journal) -> SideRecord {
         let mut rec = journal_record_in(j, &self.model);
         // Style seeds are net (§4.4, §7.1 R3; J1g): a sensitive style call's
@@ -835,9 +835,9 @@ impl Pair {
         // probe starts from the Base, so it adds those cells.
         rec.structural_strips = self.seq_rec.structural_strips.clone();
         // the two flags are "of the side": the Journal's own records (§4.2
-        // `calc`), which the ADR's conditions make equal to the sequential side's
-        // (a Journal that holds none of the ops, as the hand-built record tests
-        // pass, falls back to the sequential side's)
+        // `calc`), asserted equal to the sequential side's. The fallback is only
+        // for a Journal that holds none of the ops: the hand-built record tests
+        // (`by_id.rs`) pass a fresh Journal with a hand-driven sequential side.
         let logged_ops = j.log().iter().any(|l| matches!(l.op, Op::Structural { .. } | Op::Splice { .. } | Op::Sheet { .. }));
         let (chain, full) = if logged_ops {
             let (chain, full, strips) = log_calc_flags(j, &self.model);
