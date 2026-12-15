@@ -9,7 +9,7 @@ use ooxml_core::{ElementSpec, LensMut, QName, RawNode, XmlDocument};
 use ooxml_schema::sml;
 
 use crate::cell_state::{FormulaState, rich_state_of_runs};
-use crate::census::{FCell, FKind, SheetKind};
+use crate::census::{Census, FCell, FKind, SheetKind};
 use crate::error::{Error, Result};
 use crate::journal::state::{CellState, Content, state_of};
 use crate::formula::parse::parse;
@@ -206,6 +206,18 @@ pub(crate) struct StripPlan {
     pub(crate) shared_refs: i64,
     fids: Vec<usize>,
     anchors: Vec<usize>,
+}
+
+/// A strip by position (a result rect of another anchor) can clear a formula cell that is not a
+/// dependent itself; its census entry must then read `has_cache` false, as a scan does (#575 m1).
+fn lower_stripped_caches(census: &mut Census, cells: &[(usize, CellIndex)]) {
+    for &(sheet, at) in cells {
+        if let Some(fid) = census.at(sheet, at)
+            && let Some(Some(c)) = census.cells.get_mut(fid)
+        {
+            c.has_cache = false;
+        }
+    }
 }
 
 /// The R3 inputs of one save (ADR-0024 C3b): the content-changed `seeds`,
@@ -1660,6 +1672,7 @@ impl Workbook {
                 c.has_cache = false;
             }
         }
+        lower_stripped_caches(&mut self.census, &strip.cells);
         for &fid in &strip.anchors {
             if let Some(Some(c)) = self.census.cells.get_mut(fid) {
                 c.results_stripped = true;
@@ -1906,6 +1919,7 @@ impl Workbook {
                 c.has_cache = false;
             }
         }
+        lower_stripped_caches(&mut self.census, &strip.cells);
         for &fid in &strip.anchors {
             if let Some(Some(c)) = self.census.cells.get_mut(fid) {
                 c.results_stripped = true;

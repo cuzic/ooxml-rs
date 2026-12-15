@@ -3959,7 +3959,10 @@ Numbers follow the bibliography compiled for this ADR (Evidence, above).
   that a strip leaves stale is read from the cached value: a strip lowers `has_cache` and a scan then reads
   `spill_error` false, so the copied slice applies `spill_error &= has_cache` (PR #575 round 1, M1; every other
   field comes from `f`, `cm` or the cell's position, which a strip does not touch, and `results_stripped` is
-  already cleared in the copy). The rebase after a save re-reads a re-rendered part, so it never met this. Declined, with the whole rebuild: an edit block or a `bx`
+  already cleared in the copy). The rebase after a save re-reads a re-rendered part, so it never met this. "The session kept `has_cache` in step" includes a strip by position: a formula cell inside
+  another anchor's result rect (an overlap Excel does not write) is cleared without being a dependent, so every strip
+  lowers `has_cache` of the census entry at each position it cleared, not only of the dependents (PR #575 round 2, m1;
+  `a_formula_stripped_by_position_loses_its_cache_in_the_census`). Declined, with the whole rebuild: an edit block or a `bx`
   formula in the old census (the rebase declines the same), an empty workbook, a new sheet list that is not the old
   one under the map (same part and kind for every old sheet), and an old census read against a `cm` block that the
   metadata part no longer has (`Narrow` fell back, counted). `move_sheet` is a permutation of the keys, so the moved
