@@ -1,7 +1,7 @@
 import { readFileSync, writeFileSync } from 'node:fs';
 import { contracts as exceljs } from './exceljs-option-contracts.mjs';
 import {
-  contracts as sheetjs, fileOutputFormats, readOptionsByFormat, writeOptionsByFormat, writeOutputTypes,
+  contracts as sheetjs, fileOutputFormats, readFormats, readOptionsByFormat, writeOptionsByFormat, writeOutputTypes,
 } from './sheetjs-option-contracts.mjs';
 
 const read = path => readFileSync(new URL(path, import.meta.url), 'utf8');
@@ -16,28 +16,61 @@ function table(headers, rows) {
 
 // Semicolons inside inline objects and callbacks belong to the nested type.
 // Namespace interfaces can end without a semicolon.
-function splitMembers(body) {
+function splitMembers(body, offset, fail) {
   const items = [];
   let start = 0;
+  function push(end) {
+    const part = body.slice(start, end);
+    const item = part.trim();
+    if (item) items.push({ item, index: offset + start + part.search(/\S/) });
+  }
   let depth = 0;
   for (let i = 0; i < body.length; i++) {
     if ('({['.includes(body[i])) depth++;
     if (')}]'.includes(body[i])) depth--;
     if (depth) continue;
     if (body[i] === ';' || (body[i] === '}' && body.slice(start, i).trimStart().startsWith('interface '))) {
-      items.push(body.slice(start, body[i] === ';' ? i : i + 1).trim());
+      push(body[i] === ';' ? i : i + 1);
       start = i + 1;
     }
   }
-  if (depth) throw new Error('Unbalanced declaration members');
-  items.push(body.slice(start).trim());
+  if (depth) fail(offset + start, 'Unbalanced declaration members');
+  push(body.length);
   return items;
 }
 
-function declarations(source) {
+function declarations(...files) {
+  const locations = [];
+  let source = '';
+  for (const file of files) {
+    locations.push({ file, start: source.length });
+    source += read('./src/' + file) + '\n';
+  }
+  function fail(index, message) {
+    const { file, start } = locations.findLast(location => location.start <= index);
+    const line = source.slice(start, index).split('\n').length;
+    throw new Error(file + ':' + line + ': ' + message);
+  }
+  // Preserve offsets and newlines for diagnostics. Recover quoted property
+  // names from the original source after scanning.
+  const tokens = /\/\/[^\n]*|\/\*[\s\S]*?\*\/|'(?:\\[\s\S]|[^'\\])*'|"(?:\\[\s\S]|[^"\\])*"|`(?:\\[\s\S]|[^`\\])*`/g;
+  const masked = source.replace(tokens, token => token.startsWith('/')
+    ? token.replace(/[^\n]/g, ' ')
+    : token[0] + token.slice(1, -1).replace(/[^\n]/g, '_') + token.at(-1));
+  const parentheses = [];
+  // Join wrapped parameter lists without shifting any source offsets.
+  const signatures = masked.replace(/[()\n]/g, (char, index) => {
+    if (char === '\n') return parentheses.length ? ' ' : char;
+    if (char === '(') parentheses.push(index);
+    else if (!parentheses.length) fail(index, 'Unexpected closing parenthesis');
+    else parentheses.pop();
+    return char;
+  });
+  if (parentheses.length) fail(parentheses.at(-1), 'Unclosed parenthesis');
+
   const options = new Map();
   function collectOptions(api, signature) {
-    const parameters = signature.slice(signature.indexOf('('), signature.lastIndexOf(')'));
+    const parameters = signature.slice(signature.indexOf('('), signature.lastIndexOf(')')).replace(/\s+/g, ' ');
     const parameter = parameters.match(/(?:^\(|, )options\??: (.*)/)?.[1];
     if (!parameter) return;
     // Nested objects (e.g. table style) have their own contracts.
@@ -51,66 +84,83 @@ function declarations(source) {
       options.set(api, row);
     }
   }
-  // Join continuation lines in signatures before collecting option references.
-  const lines = [];
-  let depth = 0;
-  for (const line of source.replace(/\/\*[\s\S]*?\*\//g, '').split('\n')) {
-    if (depth) lines[lines.length - 1] += ' ' + line.trim();
-    else lines.push(line);
-    depth += line.split('(').length - line.split(')').length;
-  }
-  if (depth !== 0) throw new Error('Unbalanced declaration parentheses');
-  const signatures = lines.join('\n');
-  for (const [, name, signature] of signatures.matchAll(/^export function (\w+)(.*)/gm)) {
-    collectOptions(name, signature);
-  }
   const groups = new Map();
   function add(group, name) {
     if (!groups.has(group)) groups.set(group, new Set());
     groups.get(group).add(name);
   }
-  for (const [, kind, name] of source.matchAll(/^export (function|const|type|interface|class|namespace) (\w+)/gm)) {
-    add(kind, name);
+  const exports = new Set();
+  let hasDefault = false;
+  for (const match of signatures.matchAll(/(?<=^|[;}])[ \t]*export\s+(?=([^\n]*))/gm)) {
+    const declaration = match[1];
+    const named = declaration.match(/^(?:declare\s+)?(function|const|type|interface|class|namespace)\s+([\w$]+)/);
+    if (named) {
+      const [, kind, name] = named;
+      add(kind, name);
+      if (kind === 'function') collectOptions(name, declaration);
+      continue;
+    }
+    const single = declaration.match(/^\{\s*([\w$]+)\s*\}\s*;?\s*$/);
+    if (single) exports.add(single[1]);
+    else if (/^(?:\* as default from |default [\w$]+\s*;?\s*$)/.test(declaration)) hasDefault = true;
+    else if (!declaration.startsWith('* from ')) fail(match.index, 'Unsupported export');
   }
-  for (const [, name] of signatures.matchAll(/^export \{ (\w+) \}/gm)) add('export', name);
-  if (/^export (?:\* as default from|default )/m.test(signatures)) add('export', 'default');
+
+  if (hasDefault) exports.add('default');
+  for (const name of exports) add('export', name);
 
   // Match a member only at its own nesting level. In particular, callback
   // parameters and object types inside method arguments are not properties.
-  function members(owner, body, resolveIO = false) {
-    for (const item of splitMembers(body)) {
+  function members(owner, { body, start }, resolveIO = false) {
+    for (const member of splitMembers(body, start, fail)) {
+      const prefix = member.item.match(/^static\s+/)?.[0] ?? '';
+      const item = member.item.slice(prefix.length);
+      const index = member.index + prefix.length;
+      const group = prefix ? owner + ' static' : owner;
       const namespaceMember = item.match(/^(function|const|interface|type) (\w+)/);
       if (namespaceMember) {
         const [, kind, member] = namespaceMember;
         add(owner, member);
         if (kind === 'function') collectOptions(owner + '.' + member, item);
-        if (kind === 'interface') members(owner + '.' + member, item.slice(item.indexOf('{') + 1, item.lastIndexOf('}')));
+        if (kind === 'interface') {
+          const open = item.indexOf('{') + 1;
+          members(owner + '.' + member, { body: item.slice(open, item.lastIndexOf('}')), start: index + open });
+        }
         continue;
       }
-      const method = item.match(/^([\w$]+)\??(?:<[^()]*>)?\s*\(/);
+      const method = item.match(/^([\w$]+)\??(?:<.*>)?\s*\(/s);
       if (method) {
         const api = method[1] === 'new' ? owner : owner + '.' + method[1];
         collectOptions(api, item);
-        add(owner, method[1] + (item.endsWith(': never') ? '(): never' : '()'));
+        add(group, method[1] + (item.endsWith(': never') ? '(): never' : '()'));
         continue;
       }
-      const field = item.match(/^(?:readonly )?([\w$]+|'[^']+')\??:\s*(.*)$/s);
+      const field = item.match(/^(?:readonly )?([\w$]+|'[^']+'|"[^"]+")\??:\s*(.*)$/ds);
       const accessor = item.match(/^(?:get|set) ([\w$]+)\(/);
-      if (accessor) add(owner + ' accessors', accessor[1]);
-      if (!field) continue;
-      const [, key, type] = field;
-      add(owner + ' properties', key);
+      if (accessor) {
+        add(group + ' accessors', accessor[1]);
+        continue;
+      }
+      // Index signatures and mapped types have no individual API name.
+      if (/^(?:readonly\s+)?\[\w+\s*(?::|\bin\b)/.test(item)) continue;
+      if (!field) fail(index, 'Unsupported member of ' + owner);
+      const [, name, type] = field;
+      const keyStart = index + field.indices[1][0];
+      const key = source.slice(keyStart, keyStart + name.length);
+      add(group + ' properties', key);
       const inline = type.match(/(?:^| & )\{([\s\S]*)\}$/);
-      if (inline) members(owner + '.' + key, inline[1]);
+      if (inline) members(owner + '.' + key, { body: inline[1], start: index + item.length - inline[1].length - 1 });
       // Node workbook I/O is declared through named interfaces.
       const target = type.match(/^(\w+)(?:<|$)/)?.[1];
-      if (resolveIO && interfaces.has(target) && /\b(?:read|write)\(/.test(interfaces.get(target))) {
+      if (resolveIO && interfaces.has(target) && /\b(?:read|write)\(/.test(interfaces.get(target).body)) {
         members(owner + '.' + key, interfaces.get(target));
       }
     }
   }
   const blocks = [];
-  for (const match of signatures.matchAll(/^(export )?(class|interface|namespace|const) (\w+)[^{;]*\{/gm)) {
+  let blockEnd = 0;
+  for (const match of signatures.matchAll(/(?<=^|[;}])[ \t]*(export\s+)?(?:declare\s+)?(class|interface|namespace|const)\s+([\w$]+)[^{;]*\{/gm)) {
+    if (match.index < blockEnd) continue; // Nested interfaces are visited by members().
     const start = match.index + match[0].length;
     let end = start;
     let braces = 1;
@@ -119,14 +169,16 @@ function declarations(source) {
       if (signatures[end] === '}') braces--;
       end++;
     }
-    if (braces) throw new Error('Unclosed declaration ' + match[3]);
+    if (braces) fail(match.index, 'Unclosed declaration ' + match[3]);
     const [, exported, kind, name] = match;
-    blocks.push({ exported, kind, name, body: signatures.slice(start, end - 1) });
+    blockEnd = end;
+    blocks.push({ exported, kind, name, start, body: signatures.slice(start, end - 1) });
   }
   const interfaces = new Map(blocks.filter(({ kind }) => kind === 'interface')
-    .map(({ name, body }) => [name, body]));
-  for (const { exported, kind, name, body } of blocks) {
-    if (exported || kind === 'interface') members(name, body, kind === 'class');
+    .map(block => [block.name, block]));
+  for (const block of blocks) {
+    const { exported, kind, name } = block;
+    if (exported || kind === 'interface') members(name, block, kind === 'class');
   }
   const apiRows = [...groups].flatMap(([group, values]) => {
     const rows = [];
@@ -181,7 +233,13 @@ function contractRows(contracts) {
 
 function formats(source) {
   const rows = [];
-  for (const [format, options] of Object.entries(readOptionsByFormat)) {
+  for (const [format, profile] of Object.entries(readFormats)) {
+    if (!Object.hasOwn(readOptionsByFormat, profile)) {
+      const { fields, variants } = sheetjs.textReadSettings;
+      rows.push(['Read', format, list([...keys(fields), ...(variants[profile].prefix ?? [])])]);
+      continue;
+    }
+    const options = readOptionsByFormat[profile];
     const ignored = keys(options).filter(key => /\bNo effect\b/i.test(options[key].referenceNote));
     rows.push(['Read', format, list(keys(options).filter(key => !ignored.includes(key)))]);
     if (ignored.length) rows.push(['Read (no effect)', format, list(ignored)]);
@@ -228,18 +286,16 @@ function formats(source) {
 }
 
 function section(entry, version, contracts) {
-  const source = read('./src/' + entry + '.d.ts');
   return [
     '<details>\n<summary><strong>' + version + '</strong> · <code>@ooxml-rs/xlsx/' + entry + '</code></summary>',
     '#### Shared declarations',
-    declarations(source + '\n' + read(entry === 'exceljs' ? './src/exceljs-entry.d.ts' : './src/sheetjs-browser.d.ts')),
+    declarations(entry + '.d.ts', entry === 'exceljs' ? 'exceljs-entry.d.ts' : 'sheetjs-browser.d.ts'),
     '#### Node.js declarations',
     'These rows show Node.js additions and overrides. Shared names can have different signatures in Node.js.',
-    declarations(read('./src/' + entry + '-node.d.ts') +
-      (entry === 'exceljs' ? '\n' + read('./src/exceljs-node-entry.d.ts') : '')),
+    declarations(entry + '-node.d.ts', ...(entry === 'exceljs' ? ['exceljs-node-entry.d.ts'] : [])),
     ...(entry === 'sheetjs' ? ['#### Book types',
-      'Book type rows show literals declared directly on each type. Read results may omit the input format. Rows marked “no effect” list keys accepted without effect for that format. See the contracts below for other options.',
-      formats(source)] : []),
+      'Read rows list accepted keys. Some keys apply only to specific inputs. Book type rows show literals declared directly on each type. Read results may omit the input format. Rows marked “no effect” list keys accepted without effect for that format. See the contracts below for other options.',
+      formats(read('./src/sheetjs.d.ts'))] : []),
     '#### Option and input contracts',
     'These are validation rule names. Indented rows add variant-specific keys. A listed key can have value restrictions. The unknown-key column covers checks made by that contract. A dash means no check is listed here. An arrow refers to the parent contract.',
     table(['Contract or variant', 'Keys checked', 'Unknown key', 'Value or descriptor errors'], contractRows(contracts)),
