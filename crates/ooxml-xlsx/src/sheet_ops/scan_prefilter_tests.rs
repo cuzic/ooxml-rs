@@ -389,6 +389,8 @@ fn a_start_tag_after_text_is_a_hazard_and_markup_alone_is_not() {
     for part in ["<f>Q<x/>ux!A1</f>", "<f>Q<x>zz</x>ux!A1</f>", "<f>Q<x a=\"1\"/>ux!A1</f>", "<?foo '?><f>Q<x/>ux!A1</f>"] {
         assert!(!cannot_mention(part.as_bytes(), "Qux"), "{part}");
     }
+    // m1 (round 3): a non-ASCII name character before the child tag
+    assert!(!cannot_mention("<f>Dä<x/>tä!A1</f>".as_bytes(), "Dätä"));
     // tags after `>` or whitespace, end tags and the declaration do not count
     assert!(cannot_mention(b"<?xml version=\"1.0\"?>\n<a>\n  <c r=\"A1\"><f>Zed!A1</f><v>1</v></c>\n</a>", "Qux"));
     assert!(cannot_mention("\u{feff}<?foo '?><a><f>Q</f><f>ux</f></a>".as_bytes(), "Qux"));
