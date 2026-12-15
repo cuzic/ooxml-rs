@@ -1,0 +1,15 @@
+{
+  "name": "xlsx-browser-test",
+  "private": true,
+  "dependencies": {
+    "@types/node": "26.6.6",
+    "exceljs": "4.4.0",
+    "playwright": "1.58.2",
+    "typescript": "5.9.3",
+    "webpack": "5.113.0",
+    "xlsx": "file:xlsx-0.20.3.tgz"
+  },
+  "overrides": {
+    "@types/node": "26.6.6"
+  }
+}

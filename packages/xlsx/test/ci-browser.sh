@@ -8,15 +8,17 @@ scratch_dir=$(mktemp -d)
 trap 'rm -rf -- "$scratch_dir"' EXIT
 export npm_config_cache="$scratch_dir/npm-cache"
 
-bash "$package_dir/build.sh"
-
 cd "$scratch_dir"
+cp "$test_dir/browser-project/"{package.json,package-lock.json} .
+curl -fsSL https://cdn.sheetjs.com/xlsx-0.20.3/xlsx-0.20.3.tgz -o xlsx-0.20.3.tgz
+# SHA-512 from the SheetJS CDN URL above on 2026-12-15.
+sheetjs_sha512=a0b0eade3c3b01c2ea2961f60210a9553665f267fa5f661178ff8d7a1d12254cd5fc1759623b61f78b46e6da22301d4f3eb62dc4e09f6a850292fb6e1fedc024
+printf '%s  xlsx-0.20.3.tgz\n' "$sheetjs_sha512" | sha512sum --check
+npm ci --ignore-scripts
+
+bash "$package_dir/build.sh"
 tarball=$(npm pack "$package_dir" --quiet)
-# Match the Node declarations used by the package types job.
-printf '{"private":true,"overrides":{"@types/node":"26.6.6"}}\n' > package.json
-npm install --ignore-scripts --no-package-lock "./$tarball" \
-  webpack@5.113.0 typescript@5.9.3 @types/node@26.6.6 playwright@1.58.2 \
-  exceljs@4.4.0 https://cdn.sheetjs.com/xlsx-0.20.3/xlsx-0.20.3.tgz
+npm install --ignore-scripts --no-save ./xlsx-0.20.3.tgz "./$tarball"
 
 python3 -I "$test_dir/make-fixtures.py" "$scratch_dir/fixtures"
 node "$test_dir/bundle.mjs"
