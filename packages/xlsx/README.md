@@ -871,20 +871,30 @@ For a build alone, run `bash packages/xlsx/build.sh`. Serve the repository
 root over HTTP and open `/packages/xlsx/test/browser.html` for the native
 ESM smoke test.
 
-For distribution verification, pack `packages/xlsx` with npm, install the
-tarball in a scratch project together with webpack 5.113.0, TypeScript
-5.9.3, Playwright 1.58.2, ExcelJS 4.4.0, and SheetJS CE 0.20.3 from the
-SheetJS CDN. Generate fixtures under the scratch project's `fixtures` folder
-using the script below, then run `node /path/to/packages/xlsx/test/bundle.mjs` from that
-project. Serve the scratch project over HTTP and open `/bundles.html?exceljs`,
-`/bundles.html?exceljs-default`, `/bundles.html?sheetjs`, and `/bundles.html?both`.
-Copy `test/imports.mts` into the scratch project and run
-`npx tsc --noEmit --strict --target es2022 --module nodenext imports.mts`.
-Copy `test/imports-browser.mts` to the same project and run `npx tsc --noEmit --strict --target es2022 --module esnext
---moduleResolution bundler imports-browser.mts`. To run all distribution probes, use
-`node /path/to/test/run-distribution.mjs chromium http://127.0.0.1:8124`
-and repeat with `firefox`. Use `OOXML_BROWSER_BINARY` if Playwright needs a
-specific executable.
+With Node 24, run `bash packages/xlsx/test/ci-browser.sh` from the repository root to
+verify the distribution in Chromium and Firefox. The script builds and
+installs the npm tarball in a temporary project, generates fixtures, checks
+production bundles and tree shaking with webpack 5.113.0, and checks both
+NodeNext and browser imports with TypeScript 5.9.3. It serves the project
+on a local port and compares the adapters with ExcelJS 4.4.0 and SheetJS
+CE 0.20.3 (from the SheetJS CDN). The project is removed on exit.
+
+By default, `npx playwright install --with-deps chromium firefox` uses
+sudo and apt on Ubuntu to install system dependencies. Playwright 1.58.2
+fails on Ubuntu 26.04, so CI uses Ubuntu 24.04. If the system dependencies
+are already installed, set `OOXML_SKIP_PLAYWRIGHT_DEPS=1` to install only
+the browsers. On Ubuntu 26.04 x86-64, also select the Ubuntu 24.04 builds
+as a local workaround:
+
+```sh
+OOXML_SKIP_PLAYWRIGHT_DEPS=1 PLAYWRIGHT_HOST_PLATFORM_OVERRIDE=ubuntu24.04-x64 \
+  bash packages/xlsx/test/ci-browser.sh
+```
+
+On Linux, the browser cache remains in `~/.cache/ms-playwright` by default
+after the temporary project is removed. To use a custom executable, set
+`OOXML_BROWSER_BINARY` to its path when running `run-distribution.mjs` for
+one engine. Leave it unset for `ci-browser.sh`, which runs both engines.
 
 ## Characteristic fixtures
 

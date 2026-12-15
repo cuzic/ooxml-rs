@@ -2019,10 +2019,12 @@ try {
     requests++;
     return route.fulfill({ status: 404 });
   });
-  await page.goto(origin + '/bundles.html?both');
-  await page.waitForFunction(() => document.body.innerText !== 'Running');
+  // Use a fresh document so a cached module cannot bypass the missing asset.
+  await page.goto(origin + '/fixtures/');
+  const rejected = await page.evaluate(() =>
+    import('../dist/both/bundle.mjs').then(() => false, () => true));
   assert.ok(requests > 0, 'expected an attempted Wasm load');
-  assert.match(await page.locator('body').innerText(), /^FAIL/);
+  assert.ok(rejected, 'expected import to reject when Wasm is missing');
   await page.unroute('**/*.wasm');
 
   for (const name of ['scalar', 'sparse']) {
