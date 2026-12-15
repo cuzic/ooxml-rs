@@ -76,9 +76,11 @@ enum At {
     Hyperlink,
     /// a chart series formula (rewritten)
     Chart,
+    /// the same chart after a leading PI with an unclosed quote (PR #581 M2)
+    ChartAfterPi,
 }
 
-const PLACES: [At; 9] = [At::Validation, At::ConditionalFormat, At::DrawingAttribute, At::BrokenPart, At::CellFormula, At::DefinedName, At::CachedValue, At::Hyperlink, At::Chart];
+const PLACES: [At; 10] = [At::Validation, At::ConditionalFormat, At::DrawingAttribute, At::BrokenPart, At::CellFormula, At::DefinedName, At::CachedValue, At::Hyperlink, At::Chart, At::ChartAfterPi];
 
 fn case(at: At, sheets: &[&str], f: &str) -> Vec<u8> {
     // sheet 0 is the host; `f` is XML text, spelled as the part holds it
@@ -92,7 +94,7 @@ fn case(at: At, sheets: &[&str], f: &str) -> Vec<u8> {
         At::CellFormula => data = format!(r#"<row r="1"><c r="A1"><f>{f}</f></c></row>"#),
         At::DefinedName => names = format!(r#"<definedName name="N1">{f}</definedName>"#),
         At::Hyperlink => tail = format!(r#"<hyperlinks><hyperlink ref="A1" location="{f}"/></hyperlinks>"#),
-        At::Chart => extra.push(("xl/charts/chart1.xml", "application/vnd.openxmlformats-officedocument.drawingml.chart+xml", format!(r#"<c:chartSpace xmlns:c="http://schemas.openxmlformats.org/drawingml/2006/chart"><c:chart><c:plotArea><c:barChart><c:ser><c:val><c:numRef><c:f>{f}</c:f></c:numRef></c:val></c:ser></c:barChart></c:plotArea></c:chart></c:chartSpace>"#))),
+        At::Chart | At::ChartAfterPi => extra.push(("xl/charts/chart1.xml", "application/vnd.openxmlformats-officedocument.drawingml.chart+xml", format!(r#"{}<c:chartSpace xmlns:c="http://schemas.openxmlformats.org/drawingml/2006/chart"><c:chart><c:plotArea><c:barChart><c:ser><c:val><c:numRef><c:f>{f}</c:f></c:numRef></c:val></c:ser></c:barChart></c:plotArea></c:chart></c:chartSpace>"#, if matches!(at, At::ChartAfterPi) { "<?foo '?>" } else { "" }))),
         At::CachedValue => data = format!(r#"<row r="1"><c r="A1" t="str"><v>{f}</v></c></row>"#),
     }
     let rest: Vec<(&str, String, String)> = sheets.iter().map(|n| (*n, String::new(), String::new())).collect();
@@ -184,10 +186,11 @@ fn corpus() -> Vec<(&'static str, Vec<&'static str>, Vec<String>)> {
             format!("{}!A1", spelled.replace('\'', "&#39;")),
             format!("{plain}\n!A1"),
             // an element's text runs on across a child element (PR #581 M1)
-            {
-                let (a, b) = spelled.split_at(spelled.chars().next().map_or(0, char::len_utf8));
-                format!("{a}<x/>{b}!A1")
-            },
+            split(spelled, "<x/>"),
+            split(spelled, "<x a=\"1\"/>"),
+            split(spelled, "<x>zz</x>"),
+            split(spelled, "<x a=\"1\">zz</x>"),
+            // not a split: the first half is the child's text, the element's own text is only the rest
             {
                 let (a, b) = spelled.split_at(spelled.chars().next().map_or(0, char::len_utf8));
                 format!("<x>{a}</x>{b}!A1")
@@ -207,6 +210,12 @@ fn corpus() -> Vec<(&'static str, Vec<&'static str>, Vec<String>)> {
         out.push((name, sheets, fs));
     }
     out
+}
+
+/// `{first character}{child}{rest}!A1`
+fn split(spelled: &str, child: &str) -> String {
+    let (a, b) = spelled.split_at(spelled.chars().next().map_or(0, char::len_utf8));
+    format!("{a}{child}{b}!A1")
 }
 
 fn run_corpus() -> Vec<(String, String)> {
@@ -368,11 +377,21 @@ fn mutant_prefilter_ignoring_entities_and_escapes_is_killed() {
 fn mutant_prefilter_ignoring_split_text_is_killed() {
     let reference = with_mode(Mode::Off);
     let diffs = differences(Mode::IgnoresSplitText, &reference);
-    for at in ["CellFormula", "Validation", "ConditionalFormat", "Chart"] {
-        assert!(diffs.iter().any(|d| d.starts_with(&format!("\"Qux\" {at} ")) && d.contains("Q<x/>ux!A1")), "{at}: {diffs:#?}");
+    for at in ["CellFormula", "Validation", "ConditionalFormat", "Chart", "ChartAfterPi"] {
+        for f in ["Q<x/>ux!A1", "Q<x>zz</x>ux!A1", "Q<x a=\\\"1\\\">zz</x>ux!A1"] {
+            assert!(diffs.iter().any(|d| d.starts_with(&format!("\"Qux\" {at} ")) && d.contains(f)), "{at} {f}: {diffs:#?}");
+        }
     }
-    assert!(cannot_mention(b"<a b=\"Q>\"/>ux", "Qux"), "a `>` in a quoted attribute does not end the tag");
-    assert!(!cannot_mention(b"<f>Q<x a=\"1\"/>ux!A1</f>", "Qux"));
+}
+
+#[test]
+fn a_start_tag_after_text_is_a_hazard_and_markup_alone_is_not() {
+    for part in ["<f>Q<x/>ux!A1</f>", "<f>Q<x>zz</x>ux!A1</f>", "<f>Q<x a=\"1\"/>ux!A1</f>", "<?foo '?><f>Q<x/>ux!A1</f>"] {
+        assert!(!cannot_mention(part.as_bytes(), "Qux"), "{part}");
+    }
+    // tags after `>` or whitespace, end tags and the declaration do not count
+    assert!(cannot_mention(b"<?xml version=\"1.0\"?>\n<a>\n  <c r=\"A1\"><f>Zed!A1</f><v>1</v></c>\n</a>", "Qux"));
+    assert!(cannot_mention("\u{feff}<?foo '?><a><f>Q</f><f>ux</f></a>".as_bytes(), "Qux"));
 }
 
 /// PR #581 m1: a pivot cache that does not parse refuses the rename even when
