@@ -1,3 +1,6 @@
+import ts from 'typescript';
+import { basename } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { readFileSync, writeFileSync } from 'node:fs';
 import { contracts as exceljs } from './exceljs-option-contracts.mjs';
 import {
@@ -14,173 +17,160 @@ function table(headers, rows) {
     .map(row => '| ' + row.join(' | ') + ' |').join('\n');
 }
 
-// Semicolons inside inline objects and callbacks belong to the nested type.
-// Namespace interfaces can end without a semicolon.
-function splitMembers(body, offset, fail) {
-  const items = [];
-  let start = 0;
-  function push(end) {
-    const part = body.slice(start, end);
-    const item = part.trim();
-    if (item) items.push({ item, index: offset + start + part.search(/\S/) });
-  }
-  let depth = 0;
-  for (let i = 0; i < body.length; i++) {
-    if ('({['.includes(body[i])) depth++;
-    if (')}]'.includes(body[i])) depth--;
-    if (depth) continue;
-    if (body[i] === ';' || (body[i] === '}' && body.slice(start, i).trimStart().startsWith('interface '))) {
-      push(body[i] === ';' ? i : i + 1);
-      start = i + 1;
-    }
-  }
-  if (depth) fail(offset + start, 'Unbalanced declaration members');
-  push(body.length);
-  return items;
+const sections = new Map([
+  ['./exceljs', { version: 'ExcelJS 4.4.0', contracts: exceljs }],
+  ['./sheetjs', { version: 'SheetJS CE 0.20.3', contracts: sheetjs }],
+]);
+const manifest = JSON.parse(read('./package.json'));
+const entries = Object.entries(manifest.exports).map(([key, conditions]) => {
+  if (!sections.has(key)) throw new Error('Unsupported package export ' + key);
+  const browser = conditions.import?.types;
+  const node = conditions.import?.node?.types;
+  if (typeof browser !== 'string' || typeof node !== 'string') throw new Error('Missing types for ' + key);
+  const path = target => fileURLToPath(new URL(target, import.meta.url));
+  return { key, ...sections.get(key), browser: path(browser), node: path(node) };
+});
+const program = ts.createProgram(entries.flatMap(entry => [entry.browser, entry.node]), {
+  module: ts.ModuleKind.NodeNext, types: [], strict: true,
+});
+const checker = program.getTypeChecker();
+function source(path) {
+  const file = program.getSourceFile(path);
+  if (!file) throw new Error('Missing declaration file ' + path);
+  return file;
+}
+function report(file, position, message) {
+  const { line } = file.getLineAndCharacterOfPosition(position);
+  throw new Error(basename(file.fileName) + ':' + (line + 1) + ': ' + message);
+}
+function fail(node, message) {
+  report(node.getSourceFile(), node.getStart(), message);
+}
+for (const error of program.getSyntacticDiagnostics()) {
+  report(error.file, error.start, ts.flattenDiagnosticMessageText(error.messageText, '\n'));
 }
 
-function declarations(...files) {
-  const locations = [];
-  let source = '';
-  for (const file of files) {
-    locations.push({ file, start: source.length });
-    source += read('./src/' + file) + '\n';
+const resolve = symbol => symbol.flags & ts.SymbolFlags.Alias ? checker.getAliasedSymbol(symbol) : symbol;
+function exportsOf(file) {
+  const module = checker.getSymbolAtLocation(file);
+  return module ? checker.getExportsOfModule(module) : [];
+}
+function isAdapterFile(file) {
+  return !program.isSourceFileDefaultLibrary(file) && !program.isSourceFileFromExternalLibrary(file);
+}
+// An unresolved star export contributes no symbols, so check the edge itself.
+for (const file of program.getSourceFiles()) {
+  if (!isAdapterFile(file)) continue;
+  for (const node of file.statements) {
+    if (ts.isExportDeclaration(node) && node.moduleSpecifier && !checker.getSymbolAtLocation(node.moduleSpecifier)) {
+      fail(node, 'Unsupported export from ' + node.moduleSpecifier.getText());
+    }
   }
-  function fail(index, message) {
-    const { file, start } = locations.findLast(location => location.start <= index);
-    const line = source.slice(start, index).split('\n').length;
-    throw new Error(file + ':' + line + ': ' + message);
-  }
-  // Preserve offsets and newlines for diagnostics. Recover quoted property
-  // names from the original source after scanning.
-  const tokens = /\/\/[^\n]*|\/\*[\s\S]*?\*\/|'(?:\\[\s\S]|[^'\\])*'|"(?:\\[\s\S]|[^"\\])*"|`(?:\\[\s\S]|[^`\\])*`/g;
-  const masked = source.replace(tokens, token => token.startsWith('/')
-    ? token.replace(/[^\n]/g, ' ')
-    : token[0] + token.slice(1, -1).replace(/[^\n]/g, '_') + token.at(-1));
-  const parentheses = [];
-  // Join wrapped parameter lists without shifting any source offsets.
-  const signatures = masked.replace(/[()\n]/g, (char, index) => {
-    if (char === '\n') return parentheses.length ? ' ' : char;
-    if (char === '(') parentheses.push(index);
-    else if (!parentheses.length) fail(index, 'Unexpected closing parenthesis');
-    else parentheses.pop();
-    return char;
-  });
-  if (parentheses.length) fail(parentheses.at(-1), 'Unclosed parenthesis');
+}
+const optionType = node => node.parameters.find(p => p.name.getText() === 'options')?.type;
+function visit(node, callback) {
+  if (node && callback(node) !== false) ts.forEachChild(node, child => visit(child, callback));
+}
 
+function declarations(file, shared) {
   const options = new Map();
   function collectOptions(api, signature) {
-    const parameters = signature.slice(signature.indexOf('('), signature.lastIndexOf(')')).replace(/\s+/g, ' ');
-    const parameter = parameters.match(/(?:^\(|, )options\??: (.*)/)?.[1];
-    if (!parameter) return;
-    // Nested objects (e.g. table style) have their own contracts.
-    const topLevel = parameter.replace(/(\w+\??:)\s*\{[^{}]*\}/g, '$1 {}');
-    const types = topLevel.match(/\b\w+Options\b|Partial<\w+>/g) ?? [];
-    const fields = [...topLevel.matchAll(/(?:\{|;)\s*(\w+)\??:/g)].map(match => match[1]);
-    if (types.length || fields.length) {
-      const row = options.get(api) ?? { types: [], fields: [] };
-      row.types.push(...types);
-      row.fields.push(...fields);
-      options.set(api, row);
-    }
+    const row = options.get(api) ?? { types: [], fields: [] };
+    visit(optionType(signature), node => {
+      if (ts.isPropertySignature(node)) {
+        row.fields.push(node.name.getText());
+        if (node.type && ts.isTypeLiteralNode(node.type)) return false;
+      }
+      if (ts.isTypeReferenceNode(node)) {
+        const name = node.typeName.getText();
+        if (name.endsWith('Options')) row.types.push(name);
+        if (name === 'Partial') {
+          row.types.push(node.getText());
+          return false;
+        }
+      }
+    });
+    if (row.types.length || row.fields.length) options.set(api, row);
   }
   const groups = new Map();
-  function add(group, name) {
-    if (!groups.has(group)) groups.set(group, new Set());
-    groups.get(group).add(name);
-  }
-  const exports = new Set();
-  let hasDefault = false;
-  for (const match of signatures.matchAll(/(?<=^|[;}])[ \t]*export\s+(?=([^\n]*))/gm)) {
-    const declaration = match[1];
-    const named = declaration.match(/^(?:declare\s+)?(function|const|type|interface|class|namespace)\s+([\w$]+)/);
-    if (named) {
-      const [, kind, name] = named;
-      add(kind, name);
-      if (kind === 'function') collectOptions(name, declaration);
-      continue;
-    }
-    const single = declaration.match(/^\{\s*([\w$]+)\s*\}\s*;?\s*$/);
-    if (single) exports.add(single[1]);
-    else if (/^(?:\* as default from |default [\w$]+\s*;?\s*$)/.test(declaration)) hasDefault = true;
-    else if (!declaration.startsWith('* from ')) fail(match.index, 'Unsupported export');
+  const exportGroups = new Map();
+  function add(group, name, rows = groups) {
+    if (!rows.has(group)) rows.set(group, new Set());
+    rows.get(group).add(name);
   }
 
-  if (hasDefault) exports.add('default');
-  for (const name of exports) add('export', name);
+  function members(owner, type, container = {}) {
+    const unsupported = 'Unsupported member of ' + owner;
+    for (const node of container.members ?? []) {
+      if (ts.isConstructorDeclaration(node) || ts.isConstructSignatureDeclaration(node)) {
+        add(owner, ts.isConstructorDeclaration(node) ? 'constructor()' : 'new()');
+        collectOptions(owner, node);
+      } else if (ts.isCallSignatureDeclaration(node) || node.name && ts.isComputedPropertyName(node.name)) {
+        fail(node, unsupported);
+      }
+    }
+    for (const symbol of checker.getPropertiesOfType(type)) {
+      for (const node of symbol.declarations ?? []) {
+        // Only document members declared by the adapter, including inherited ones.
+        const file = node.getSourceFile();
+        if (!isAdapterFile(file)) continue;
+        if (ts.getCombinedModifierFlags(node) & (ts.ModifierFlags.Private | ts.ModifierFlags.Protected) ||
+            !node.name || ts.isPrivateIdentifier(node.name) || ts.isComputedPropertyName(node.name)) fail(node, unsupported);
+        const key = node.name.getText();
+        if (ts.isMethodDeclaration(node) || ts.isMethodSignature(node)) {
+          collectOptions(owner + '.' + key, node);
+          add(owner, key + (node.type?.kind === ts.SyntaxKind.NeverKeyword ? '(): never' : '()'));
+        } else if (ts.isAccessor(node)) {
+          add(owner + ' accessors', key);
+        } else if (ts.isPropertySignature(node) || ts.isPropertyDeclaration(node)) {
+          add(owner + ' properties', key);
+          inline(owner + '.' + key, node.type);
+          // Workbook I/O can be an interface intersected with extra methods.
+          if (ts.isClassDeclaration(container) && node.type) {
+            const field = checker.getTypeAtLocation(node.type);
+            if (field.getProperty('read') || field.getProperty('write')) {
+              members(owner + '.' + key, field, node);
+            }
+          }
+        } else fail(node, unsupported);
+      }
+    }
+  }
+  function inline(owner, node) {
+    if (!node) return;
+    if (ts.isTypeLiteralNode(node)) members(owner, checker.getTypeAtLocation(node), node);
+    if (ts.isIntersectionTypeNode(node)) node.types.forEach(part => inline(owner, part));
+  }
 
-  // Match a member only at its own nesting level. In particular, callback
-  // parameters and object types inside method arguments are not properties.
-  function members(owner, { body, start }, resolveIO = false) {
-    for (const member of splitMembers(body, start, fail)) {
-      const prefix = member.item.match(/^static\s+/)?.[0] ?? '';
-      const item = member.item.slice(prefix.length);
-      const index = member.index + prefix.length;
-      const group = prefix ? owner + ' static' : owner;
-      const namespaceMember = item.match(/^(function|const|interface|type) (\w+)/);
-      if (namespaceMember) {
-        const [, kind, member] = namespaceMember;
-        add(owner, member);
-        if (kind === 'function') collectOptions(owner + '.' + member, item);
-        if (kind === 'interface') {
-          const open = item.indexOf('{') + 1;
-          members(owner + '.' + member, { body: item.slice(open, item.lastIndexOf('}')), start: index + open });
-        }
-        continue;
-      }
-      const method = item.match(/^([\w$]+)\??(?:<.*>)?\s*\(/s);
-      if (method) {
-        const api = method[1] === 'new' ? owner : owner + '.' + method[1];
-        collectOptions(api, item);
-        add(group, method[1] + (item.endsWith(': never') ? '(): never' : '()'));
-        continue;
-      }
-      const field = item.match(/^(?:readonly )?([\w$]+|'[^']+'|"[^"]+")\??:\s*(.*)$/ds);
-      const accessor = item.match(/^(?:get|set) ([\w$]+)\(/);
-      if (accessor) {
-        add(group + ' accessors', accessor[1]);
-        continue;
-      }
-      // Index signatures and mapped types have no individual API name.
-      if (/^(?:readonly\s+)?\[\w+\s*(?::|\bin\b)/.test(item)) continue;
-      if (!field) fail(index, 'Unsupported member of ' + owner);
-      const [, name, type] = field;
-      const keyStart = index + field.indices[1][0];
-      const key = source.slice(keyStart, keyStart + name.length);
-      add(group + ' properties', key);
-      const inline = type.match(/(?:^| & )\{([\s\S]*)\}$/);
-      if (inline) members(owner + '.' + key, { body: inline[1], start: index + item.length - inline[1].length - 1 });
-      // Node workbook I/O is declared through named interfaces.
-      const target = type.match(/^(\w+)(?:<|$)/)?.[1];
-      if (resolveIO && interfaces.has(target) && /\b(?:read|write)\(/.test(interfaces.get(target).body)) {
-        members(owner + '.' + key, interfaces.get(target));
-      }
-    }
+  function publish(symbol, owner = '') {
+    const target = resolve(symbol);
+    const name = symbol.name;
+    const api = owner ? owner + '.' + name : name;
+    const node = target.declarations?.[0];
+    if (!node) fail(symbol.declarations[0], 'Unsupported export');
+    if (name === 'default' && ts.isSourceFile(node)) return add('export', name, exportGroups);
+    const kind = ts.isClassDeclaration(node) ? 'class' : ts.isInterfaceDeclaration(node) ? 'interface' :
+      ts.isFunctionDeclaration(node) ? 'function' : ts.isModuleDeclaration(node) ? 'namespace' :
+      ts.isTypeAliasDeclaration(node) ? 'type' :
+      ts.isVariableDeclaration(node) && node.parent.flags & ts.NodeFlags.Const ? 'const' : undefined;
+    if (!kind) fail(node, 'Unsupported export ' + name);
+    if (owner) add(owner, name);
+    else add(name === 'default' ? 'export' : kind, name, exportGroups);
+    if (kind === 'function') target.declarations.forEach(d => collectOptions(api, d));
+    if (kind === 'namespace') checker.getExportsOfModule(target).forEach(child => publish(child, api));
+    if (kind === 'const') inline(api, node.type);
+    if (kind === 'interface' || kind === 'class') members(api, checker.getDeclaredTypeOfSymbol(target), node);
+    if (kind === 'class') members(api + ' static', checker.getTypeOfSymbolAtLocation(target, node));
   }
-  const blocks = [];
-  let blockEnd = 0;
-  for (const match of signatures.matchAll(/(?<=^|[;}])[ \t]*(export\s+)?(?:declare\s+)?(class|interface|namespace|const)\s+([\w$]+)[^{;]*\{/gm)) {
-    if (match.index < blockEnd) continue; // Nested interfaces are visited by members().
-    const start = match.index + match[0].length;
-    let end = start;
-    let braces = 1;
-    while (end < signatures.length && braces) {
-      if (signatures[end] === '{') braces++;
-      if (signatures[end] === '}') braces--;
-      end++;
-    }
-    if (braces) fail(match.index, 'Unclosed declaration ' + match[3]);
-    const [, exported, kind, name] = match;
-    blockEnd = end;
-    blocks.push({ exported, kind, name, start, body: signatures.slice(start, end - 1) });
+  // Node tables only repeat a shared name when it resolves to a different declaration.
+  const common = new Map(shared ? exportsOf(shared).map(s => [s.name, resolve(s)]) : []);
+  for (const symbol of exportsOf(file)) {
+    if (common.get(symbol.name) !== resolve(symbol) || symbol.name === 'default') publish(symbol);
   }
-  const interfaces = new Map(blocks.filter(({ kind }) => kind === 'interface')
-    .map(block => [block.name, block]));
-  for (const block of blocks) {
-    const { exported, kind, name } = block;
-    if (exported || kind === 'interface') members(name, block, kind === 'class');
+  for (const module of checker.getAmbientModules()) {
+    if (module.declarations.some(d => d.getSourceFile() === file)) publish(module);
   }
-  const apiRows = [...groups].flatMap(([group, values]) => {
+  const apiRows = [...exportGroups, ...groups].flatMap(([group, values]) => {
     const rows = [];
     const names = [...values];
     for (let i = 0; i < names.length; i += 10) rows.push([code(group), list(names.slice(i, i + 10))]);
@@ -231,7 +221,7 @@ function contractRows(contracts) {
   return rows;
 }
 
-function formats(source) {
+function formats(browser) {
   const rows = [];
   for (const [format, profile] of Object.entries(readFormats)) {
     if (!Object.hasOwn(readOptionsByFormat, profile)) {
@@ -248,28 +238,43 @@ function formats(source) {
   // inherited metadata of read results and aliases used as bookType.
   const readTypes = new Set();
   const writeTypes = new Set();
-  const names = text => text.match(/\b\w+\b/g) ?? [];
-  for (const [, api, args, result] of source.matchAll(/^export function (read\w*|write\w*)\((.*?)\): (.*?);$/gms)) {
-    if (api.startsWith('read')) {
-      for (const name of names(result)) readTypes.add(name);
-    } else {
-      const options = args.split(/\boptions\??:/)[1] ?? '';
-      for (const name of names(options)) writeTypes.add(name);
+  const aliases = new Set();
+  const publicTypes = new Map();
+  for (const symbol of exportsOf(browser)) {
+    publicTypes.set(symbol.name, resolve(symbol));
+    for (const fn of resolve(symbol).declarations ?? []) {
+      if (!ts.isFunctionDeclaration(fn)) continue;
+      const reading = symbol.name.startsWith('read');
+      if (!reading && !symbol.name.startsWith('write')) continue;
+      visit(reading ? fn.type : optionType(fn), node => {
+        if (!ts.isTypeReferenceNode(node)) return;
+        const type = checker.getSymbolAtLocation(node.typeName);
+        if (!type) return;
+        (reading ? readTypes : writeTypes).add(resolve(type));
+        if (ts.isPropertySignature(node.parent) && node.parent.name.getText() === 'bookType') aliases.add(resolve(type));
+      });
     }
   }
-  for (const [, name, base] of source.matchAll(/^export interface (\w+) extends (\w+)/gm)) {
-    if (readTypes.has(name)) readTypes.add(base);
+  for (const type of readTypes) {
+    for (const base of checker.getDeclaredTypeOfSymbol(type).getBaseTypes() ?? []) readTypes.add(base.symbol);
   }
-  const aliases = new Set([...source.matchAll(/\bbookType\??:\s*(\w+)/g)].map(match => match[1]));
-  for (const [, name, body] of source.matchAll(/^(?:export )?(?:type|interface) (\w+)\b([^\n]*(?:\n[ \t]+[^\n]*)*)/gm)) {
-    const literals = aliases.has(name) ? [body] :
-      [...body.matchAll(/\bbookType\??:\s*([^;}]+)/g)].map(match => match[1]);
-    if (!literals.length) continue;
-    const values = [...literals.join(' ').matchAll(/'([^']+)'/g)].map(match => match[1]);
-    if (!values.length || readTypes.has(name) === writeTypes.has(name)) {
-      throw new Error('Cannot classify bookType declaration ' + name);
-    }
-    rows.push([readTypes.has(name) ? 'Read result' : 'Write book type', code(name), list(values)]);
+  const files = new Set([...readTypes, ...writeTypes].flatMap(type =>
+    type.declarations?.map(node => node.getSourceFile()) ?? []));
+  for (const node of [...files].filter(isAdapterFile).flatMap(file => file.statements)) {
+    if (!ts.isTypeAliasDeclaration(node) && !ts.isInterfaceDeclaration(node)) continue;
+    const type = checker.getSymbolAtLocation(node.name);
+    const values = [];
+    visit(node, child => {
+      if (!aliases.has(type) && !(ts.isPropertySignature(child) && child.name.getText() === 'bookType')) return;
+      visit(child.type, part => {
+        if (ts.isStringLiteral(part)) values.push(part.text);
+      });
+      return false;
+    });
+    if (!values.length) continue;
+    if (readTypes.has(type) === writeTypes.has(type)) fail(node, 'Cannot classify bookType declaration ' + type.name);
+    const label = code(type.name) + (publicTypes.get(type.name) === type ? '' : ' (internal, not importable)');
+    rows.push([readTypes.has(type) ? 'Read result' : 'Write book type', label, list(values)]);
   }
   for (const [format, options] of Object.entries(writeOptionsByFormat)) {
     rows.push(['Write (no effect)', format, list(keys(options))]);
@@ -285,17 +290,19 @@ function formats(source) {
   return table(['Direction', 'Format or declaration', 'Keys or values'], rows);
 }
 
-function section(entry, version, contracts) {
+function section({ key, version, contracts, browser: browserPath, node: nodePath }) {
+  const browser = source(browserPath);
+  const node = source(nodePath);
   return [
-    '<details>\n<summary><strong>' + version + '</strong> · <code>@ooxml-rs/xlsx/' + entry + '</code></summary>',
+    '<details>\n<summary><strong>' + version + '</strong> · <code>@ooxml-rs/xlsx/' + key.slice(2) + '</code></summary>',
     '#### Shared declarations',
-    declarations(entry + '.d.ts', entry === 'exceljs' ? 'exceljs-entry.d.ts' : 'sheetjs-browser.d.ts'),
+    declarations(browser),
     '#### Node.js declarations',
     'These rows show Node.js additions and overrides. Shared names can have different signatures in Node.js.',
-    declarations(entry + '-node.d.ts', ...(entry === 'exceljs' ? ['exceljs-node-entry.d.ts'] : [])),
-    ...(entry === 'sheetjs' ? ['#### Book types',
+    declarations(node, browser),
+    ...(key === './sheetjs' ? ['#### Book types',
       'Read rows list accepted keys. Some keys apply only to specific inputs. Book type rows show literals declared directly on each type. Read results may omit the input format. Rows marked “no effect” list keys accepted without effect for that format. See the contracts below for other options.',
-      formats(read('./src/sheetjs.d.ts'))] : []),
+      formats(browser)] : []),
     '#### Option and input contracts',
     'These are validation rule names. Indented rows add variant-specific keys. A listed key can have value restrictions. The unknown-key column covers checks made by that contract. A dash means no check is listed here. An arrow refers to the parent contract.',
     table(['Contract or variant', 'Keys checked', 'Unknown key', 'Value or descriptor errors'], contractRows(contracts)),
@@ -311,8 +318,7 @@ if (original.split(begin).length !== 2 || original.split(end).length !== 2 ||
 
 const generated = [
   'Rejection codes depend on the contract and the failed check. Each entry point lists its declarations and validation rules below.',
-  section('exceljs', 'ExcelJS 4.4.0', exceljs),
-  section('sheetjs', 'SheetJS CE 0.20.3', sheetjs),
+  ...entries.map(section),
 ].join('\n\n');
 const updated = original.slice(0, original.indexOf(begin) + begin.length) + '\n' + generated + '\n' +
   original.slice(original.indexOf(end));

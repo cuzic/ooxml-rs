@@ -151,7 +151,8 @@ reference and relationship checks are refused before publication.
 
 ## API compatibility
 
-Regenerate these tables with `node packages/xlsx/generate-compat-table.mjs` from the repository root.
+From the repository root, install the development dependencies with `npm install --prefix packages/xlsx --include=dev --ignore-scripts --no-package-lock`.
+Regenerate these tables with `node packages/xlsx/generate-compat-table.mjs`.
 
 <!-- compat-table:begin -->
 Rejection codes depend on the contract and the failed check. Each entry point lists its declarations and validation rules below.
@@ -163,6 +164,7 @@ Rejection codes depend on the contract and the failed check. Each entry point li
 
 | Export kind or owner | Names (overloads grouped) |
 | --- | --- |
+| `export` | `default` |
 | `interface` | `CellBorderSide`, `CellBorder`, `CellPatternFill`, `CellFont`, `CellAlignment`, `CellErrorValue`, `CellRichTextValue`, `CellHyperlinkValue`, `CellFormulaValue`, `CellArrayFormulaValue` |
 | `interface` | `CellSharedFormulaMasterValue`, `CellSharedFormulaValue`, `CellStyle`, `BufferedWorkbookImage`, `FileWorkbookImage`, `CellNote`, `CellNoteInput`, `CellModel`, `Cell`, `RowModel` |
 | `interface` | `Row`, `Column`, `ColumnDefinition`, `PageMargins`, `PrintOptions`, `PageLayoutSettings`, `PageSetupOptions`, `HeaderFooter`, `WorksheetView`, `ConditionalFormattingBlock` |
@@ -170,10 +172,10 @@ Rejection codes depend on the contract and the failed check. Each entry point li
 | `interface` | `WorksheetMergeRange`, `WorksheetModel`, `WorksheetTableModel`, `WorksheetProtectionModel`, `WorksheetModelInput`, `Worksheet`, `LoadOptions`, `WorkbookView`, `DefinedNamesRanges`, `DefinedNameMatrixCell` |
 | `interface` | `DefinedNameCellMatrix`, `DefinedNameMatrix`, `DefinedNames`, `CsvReadOptions`, `CsvWriteOptions`, `XlsxWriteOptions`, `WorkbookModel`, `WorkbookModelInput` |
 | `type` | `CellGradientFill`, `DataValidation`, `WorkbookImage`, `CellModelInput`, `RowModelInput`, `RowInput`, `ColumnStyle`, `FilterPoint`, `AutoFilter`, `ConditionalFormattingThreshold` |
-| `type` | `ExtendedDataBarThreshold`, `ConditionalFormattingRule`, `TableCellValue`, `ImageMarker`, `ImageRange`, `WorksheetState`, `DefinedNameLocation` |
+| `type` | `ExtendedDataBarThreshold`, `ConditionalFormattingRule`, `TableCellValue`, `ImageMarker`, `ImageRange`, `WorksheetState`, `WorksheetMergeEndpoints`, `WorksheetMergeArgumentList`, `WorksheetMergeArguments`, `WorksheetImageModelAnchor` |
+| `type` | `TableColumnDxfKey`, `TableBorderDxfKey`, `TableDifferentialFormats`, `DefinedNameLocation`, `CsvQuoteSelection`, `CsvFormatterRow`, `CsvRowCallback` |
 | `const` | `ValueType`, `FormulaType`, `RelationshipType`, `DocumentType`, `ReadingOrder`, `ErrorValue` |
 | `class` | `Workbook` |
-| `export` | `default` |
 | `CellBorderSide properties` | `style`, `color` |
 | `CellBorder properties` | `top`, `left`, `bottom`, `right`, `diagonal` |
 | `CellBorder.diagonal properties` | `up`, `down` |
@@ -192,8 +194,8 @@ Rejection codes depend on the contract and the failed check. Each entry point li
 | `CellRichTextValue properties` | `richText` |
 | `CellHyperlinkValue properties` | `text`, `hyperlink`, `tooltip` |
 | `CellFormulaValue properties` | `formula`, `result` |
-| `CellArrayFormulaValue properties` | `shareType`, `ref` |
-| `CellSharedFormulaMasterValue properties` | `shareType`, `ref` |
+| `CellArrayFormulaValue properties` | `shareType`, `ref`, `formula`, `result` |
+| `CellSharedFormulaMasterValue properties` | `shareType`, `ref`, `formula`, `result` |
 | `CellSharedFormulaValue properties` | `sharedFormula`, `result` |
 | `CellStyle properties` | `numFmt`, `font`, `fill`, `border`, `alignment`, `protection` |
 | `CellStyle.protection properties` | `locked`, `hidden` |
@@ -226,7 +228,9 @@ Rejection codes depend on the contract and the failed check. Each entry point li
 | `PrintOptions properties` | `showGridLines`, `showRowColHeaders`, `horizontalCentered`, `verticalCentered` |
 | `PageLayoutSettings properties` | `orientation`, `paperSize`, `scale`, `fitToWidth`, `fitToHeight`, `fitToPage`, `pageOrder`, `cellComments`, `errors`, `blackAndWhite` |
 | `PageLayoutSettings properties` | `draft`, `useFirstPageNumber`, `usePrinterDefaults`, `horizontalDpi`, `verticalDpi`, `firstPageNumber`, `copies`, `printArea`, `printTitlesRow`, `printTitlesColumn` |
-| `PageSetupOptions properties` | `margins` |
+| `PageSetupOptions properties` | `margins`, `showGridLines`, `showRowColHeaders`, `horizontalCentered`, `verticalCentered`, `orientation`, `paperSize`, `scale`, `fitToWidth`, `fitToHeight` |
+| `PageSetupOptions properties` | `fitToPage`, `pageOrder`, `cellComments`, `errors`, `blackAndWhite`, `draft`, `useFirstPageNumber`, `usePrinterDefaults`, `horizontalDpi`, `verticalDpi` |
+| `PageSetupOptions properties` | `firstPageNumber`, `copies`, `printArea`, `printTitlesRow`, `printTitlesColumn` |
 | `HeaderFooter properties` | `oddHeader`, `oddFooter`, `evenHeader`, `evenFooter`, `firstHeader`, `firstFooter`, `differentOddEven`, `differentFirst` |
 | `WorksheetView properties` | `state`, `xSplit`, `ySplit`, `zoomScale`, `zoomScaleNormal`, `showRuler`, `showRowColHeaders`, `tabSelected`, `style`, `showGridLines` |
 | `WorksheetView properties` | `rightToLeft`, `workbookViewId`, `topLeftCell`, `activePane`, `activeCell` |
@@ -251,11 +255,14 @@ Rejection codes depend on the contract and the failed check. Each entry point li
 | `WorksheetDimensions properties` | `top`, `left`, `bottom`, `right`, `tl`, `br`, `$t$l`, `$b$r`, `range`, `$range` |
 | `WorksheetDimensions properties` | `count`, `shortRange`, `$shortRange` |
 | `WorksheetMergeRange properties` | `top`, `left`, `bottom`, `right`, `sheetName` |
-| `WorksheetModel properties` | `dataValidations`, `rows`, `dimensions`, `merges`, `cols`, `tables`, `media` |
+| `WorksheetModel properties` | `dataValidations`, `rows`, `dimensions`, `merges`, `cols`, `tables`, `media`, `id`, `name`, `properties` |
+| `WorksheetModel properties` | `state`, `rowBreaks`, `sheetProtection`, `conditionalFormattings` |
 | `WorksheetModel.dimensions properties` | `model` |
+| `WorksheetModel accessors` | `pageSetup`, `headerFooter`, `views`, `autoFilter` |
 | `WorksheetTableModel properties` | `name`, `displayName`, `ref`, `tableRef`, `headerRow`, `totalsRow`, `theme`, `showFirstColumn`, `showLastColumn`, `showRowStripes` |
-| `WorksheetTableModel properties` | `showColumnStripes`, `style`, `columns` |
-| `WorksheetProtectionModel properties` | `sheet`, `algorithmName`, `hashValue`, `saltValue` |
+| `WorksheetTableModel properties` | `showColumnStripes`, `style`, `columns`, `differentialStyles` |
+| `WorksheetProtectionModel properties` | `sheet`, `algorithmName`, `hashValue`, `saltValue`, `objects`, `scenarios`, `selectLockedCells`, `selectUnlockedCells`, `formatCells`, `formatColumns` |
+| `WorksheetProtectionModel properties` | `formatRows`, `insertColumns`, `insertRows`, `insertHyperlinks`, `deleteColumns`, `deleteRows`, `sort`, `autoFilter`, `pivotTables`, `spinCount` |
 | `WorksheetModelInput properties` | `id`, `name`, `rows`, `rowBreaks`, `dimensions`, `media`, `tables`, `merges`, `mergeCells`, `cols` |
 | `WorksheetModelInput properties` | `dataValidations`, `conditionalFormattings`, `sheetProtection`, `properties`, `pageSetup`, `headerFooter`, `views`, `autoFilter`, `state` |
 | `WorksheetModelInput.pageSetup properties` | `rowBreaks`, `colBreaks` |
@@ -274,7 +281,7 @@ Rejection codes depend on the contract and the failed check. Each entry point li
 | `DefinedNameMatrixCell properties` | `sheetName`, `address`, `row`, `col`, `mark` |
 | `DefinedNameCellMatrix` | `findCellAt()`, `forEach()`, `map()` |
 | `DefinedNameMatrix` | `addCell()`, `addCellEx()`, `findCell()`, `findCellEx()`, `getCell()`, `getCellEx()`, `getCellAt()`, `removeCellEx()`, `spliceRows()`, `spliceColumns()` |
-| `DefinedNameMatrix` | `forEachInSheet()` |
+| `DefinedNameMatrix` | `forEachInSheet()`, `findCellAt()`, `forEach()`, `map()` |
 | `DefinedNames` | `add()`, `addEx()`, `remove()`, `removeEx()`, `removeAllNames()`, `spliceRows()`, `spliceColumns()`, `getRanges()`, `normaliseMatrix()`, `getMatrix()` |
 | `DefinedNames` | `getNames()`, `getNamesEx()`, `forEach()` |
 | `DefinedNames properties` | `model` |
@@ -287,7 +294,11 @@ Rejection codes depend on the contract and the failed check. Each entry point li
 | `XlsxWriteOptions properties` | `useSharedStrings`, `useStyles`, `zip` |
 | `XlsxWriteOptions.zip properties` | `compression`, `compressionOptions` |
 | `WorkbookModel properties` | `creator`, `lastModifiedBy`, `worksheets`, `sheets`, `definedNames`, `themes`, `media` |
-| `WorkbookModelInput properties` | `worksheets`, `sheets`, `media` |
+| `WorkbookModel accessors` | `properties`, `views`, `lastPrinted`, `created`, `modified`, `company`, `manager`, `title`, `subject`, `keywords` |
+| `WorkbookModel accessors` | `category`, `description`, `language`, `revision`, `contentStatus`, `calcProperties` |
+| `WorkbookModelInput properties` | `worksheets`, `sheets`, `media`, `creator`, `lastModifiedBy`, `definedNames`, `themes` |
+| `WorkbookModelInput accessors` | `properties`, `views`, `lastPrinted`, `created`, `modified`, `company`, `manager`, `title`, `subject`, `keywords` |
+| `WorkbookModelInput accessors` | `category`, `description`, `language`, `revision`, `contentStatus`, `calcProperties` |
 | `Workbook accessors` | `model`, `company`, `manager`, `created`, `modified`, `lastPrinted`, `revision`, `creator`, `lastModifiedBy`, `title` |
 | `Workbook accessors` | `subject`, `keywords`, `category`, `description`, `language`, `identifier`, `version`, `contentStatus`, `contentType`, `properties` |
 | `Workbook accessors` | `calcProperties`, `views` |
@@ -319,19 +330,24 @@ These rows show Node.js additions and overrides. Shared names can have different
 
 | Export kind or owner | Names (overloads grouped) |
 | --- | --- |
+| `export` | `default` |
 | `type` | `Cell`, `Column`, `Row`, `Worksheet`, `StreamingCellValue`, `StreamingRowInput`, `StreamingWorksheetReadEvent`, `StreamingWorkbookReadEvent`, `StreamingWorkbookEntry` |
 | `interface` | `CsvReadOptions`, `CsvWriteOptions`, `Csv`, `StreamingWorkbookWriterOptions`, `StreamingCell`, `StreamingRow`, `StreamingWriteColumn`, `StreamingWorksheet`, `StreamingWorksheetWriterOptions`, `StreamingWorkbookWriter` |
 | `interface` | `StreamingWorkbookReaderOptions`, `StreamingReadCell`, `StreamingReadRow`, `StreamingReadColumn`, `StreamingReadDimensions`, `StreamingWorksheetReader`, `StreamingHyperlinkRelationship`, `StreamingHyperlinkReader`, `StreamingWorkbookReader` |
 | `class` | `Workbook`, `ModelContainer` |
 | `const` | `stream` |
-| `export` | `default` |
-| `CsvReadOptions properties` | `parserOptions` |
-| `CsvWriteOptions properties` | `encoding` |
+| `CsvReadOptions properties` | `parserOptions`, `sheetName`, `dateFormats`, `map` |
+| `CsvWriteOptions properties` | `encoding`, `sheetName`, `sheetId`, `dateFormat`, `dateUTC`, `map`, `includeEmptyRows`, `formatterOptions` |
+| `CsvWriteOptions.formatterOptions properties` | `delimiter`, `rowDelimiter`, `quote`, `escape`, `headers`, `writeHeaders`, `quoteColumns`, `quoteHeaders`, `includeEndRowDelimiter`, `writeBOM` |
+| `CsvWriteOptions.formatterOptions properties` | `alwaysWriteHeaders`, `transform` |
 | `Csv` | `read()`, `readFile()`, `createInputStream(): never`, `write()`, `writeFile()`, `writeBuffer()` |
-| `NodeXlsx` | `load()`, `read()`, `readFile()`, `write()`, `writeFile()`, `writeBuffer()` |
-| `Workbook properties` | `csv`, `xlsx` |
+| `Workbook properties` | `csv`, `xlsx`, `worksheets`, `nextId`, `definedNames`, `media` |
 | `Workbook.csv` | `read()`, `readFile()`, `createInputStream(): never`, `write()`, `writeFile()`, `writeBuffer()` |
 | `Workbook.xlsx` | `load()`, `read()`, `readFile()`, `write()`, `writeFile()`, `writeBuffer()` |
+| `Workbook accessors` | `model`, `company`, `manager`, `created`, `modified`, `lastPrinted`, `revision`, `creator`, `lastModifiedBy`, `title` |
+| `Workbook accessors` | `subject`, `keywords`, `category`, `description`, `language`, `identifier`, `version`, `contentStatus`, `contentType`, `properties` |
+| `Workbook accessors` | `calcProperties`, `views` |
+| `Workbook` | `clearThemes()`, `addImage()`, `getImage()`, `addWorksheet()`, `removeWorksheet()`, `removeWorksheetEx()`, `getWorksheet()`, `eachSheet()` |
 | `ModelContainer` | `constructor()` |
 | `ModelContainer properties` | `model`, `xlsx` |
 | `ModelContainer.xlsx` | `createInputStream(): never`, `load()`, `read()`, `readFile()`, `write()`, `writeFile()`, `writeBuffer()` |
@@ -343,15 +359,18 @@ These rows show Node.js additions and overrides. Shared names can have different
 | `StreamingCell accessors` | `model`, `name`, `dataValidation`, `note` |
 | `StreamingCell properties` | `worksheet`, `workbook`, `row`, `col`, `fullAddress`, `$col$row`, `names`, `style`, `address`, `master` |
 | `StreamingCell properties` | `isMerged`, `hyperlink`, `text`, `html`, `isHyperlink`, `type`, `effectiveType`, `formulaType`, `formula`, `result` |
-| `StreamingCell properties` | `value` |
+| `StreamingCell properties` | `value`, `numFmt`, `font`, `fill`, `border`, `alignment`, `protection` |
+| `StreamingCell.protection properties` | `locked`, `hidden` |
 | `StreamingRow` | `destroy()`, `eachCell()`, `addPageBreak()`, `getCell()`, `getCellEx()`, `splice()`, `findCell()`, `commit()` |
 | `StreamingRow accessors` | `model`, `values` |
 | `StreamingRow properties` | `worksheet`, `style`, `number`, `cellCount`, `actualCellCount`, `dimensions`, `hasValues`, `height`, `hidden`, `outlineLevel` |
-| `StreamingRow properties` | `collapsed` |
+| `StreamingRow properties` | `collapsed`, `numFmt`, `font`, `fill`, `border`, `alignment`, `protection` |
+| `StreamingRow.protection properties` | `locked`, `hidden` |
 | `StreamingWriteColumn properties` | `worksheet`, `collapsed`, `style`, `number`, `letter`, `header`, `headers`, `headerCount`, `isCustomWidth`, `isDefault` |
-| `StreamingWriteColumn properties` | `key`, `width`, `hidden`, `outlineLevel` |
+| `StreamingWriteColumn properties` | `key`, `width`, `hidden`, `outlineLevel`, `numFmt`, `font`, `fill`, `border`, `alignment`, `protection` |
 | `StreamingWriteColumn accessors` | `defn`, `values` |
 | `StreamingWriteColumn` | `eachCell()`, `equivalentTo()`, `toString()` |
+| `StreamingWriteColumn.protection properties` | `locked`, `hidden` |
 | `StreamingWorksheet properties` | `workbook`, `dimensions`, `dataValidations`, `useSharedStrings`, `id`, `name`, `committed`, `startedData`, `hasComments`, `lastRow` |
 | `StreamingWorksheet properties` | `rowBreaks`, `properties`, `state`, `conditionalFormatting`, `sheetProtection` |
 | `StreamingWorksheet` | `destroy(): never`, `getRow()`, `findRow()`, `findCell()`, `eachRow()`, `getCell()`, `mergeCells()`, `addBackgroundImage()`, `getBackgroundImageId()`, `addConditionalFormatting()` |
@@ -375,17 +394,16 @@ These rows show Node.js additions and overrides. Shared names can have different
 | `StreamingReadColumn properties` | `number`, `letter`, `numFmt`, `font`, `fill`, `border`, `alignment`, `protection`, `key`, `width` |
 | `StreamingReadColumn properties` | `hidden`, `outlineLevel`, `collapsed`, `style` |
 | `StreamingReadDimensions properties` | `model`, `top`, `left`, `bottom`, `right`, `tl`, `br`, `range` |
-| `StreamingEventEmitter` | `on()`, `once()` |
 | `StreamingWorksheetReader properties` | `workbook`, `id`, `name`, `state`, `columns`, `dimensions` |
-| `StreamingWorksheetReader` | `getColumn()`, `getColumnKey()`, `setColumnKey()`, `deleteColumnKey()`, `eachColumnKey()`, `destroy(): never`, `parse()`, `read()` |
+| `StreamingWorksheetReader` | `getColumn()`, `getColumnKey()`, `setColumnKey()`, `deleteColumnKey()`, `eachColumnKey()`, `destroy(): never`, `parse()`, `read()`, `on()`, `once()` |
 | `StreamingHyperlinkRelationship properties` | `type`, `rId`, `target`, `targetMode` |
 | `StreamingHyperlinkReader properties` | `workbook`, `options`, `id`, `count` |
-| `StreamingHyperlinkReader` | `read()` |
+| `StreamingHyperlinkReader` | `read()`, `on()`, `once()` |
 | `StreamingWorkbookReader properties` | `input`, `options`, `sharedStrings`, `properties`, `model` |
 | `StreamingWorkbookReader.properties properties` | `model` |
 | `StreamingWorkbookReader.properties.model properties` | `date1904` |
 | `StreamingWorkbookReader.model properties` | `sheets` |
-| `StreamingWorkbookReader` | `parse()`, `read()` |
+| `StreamingWorkbookReader` | `parse()`, `read()`, `on()`, `once()` |
 | `stream properties` | `xlsx` |
 | `stream.xlsx properties` | `WorkbookReader`, `WorkbookWriter` |
 | `stream.xlsx.WorkbookReader` | `new()` |
@@ -399,12 +417,6 @@ These rows show Node.js additions and overrides. Shared names can have different
 | `Csv.write` | `CsvWriteOptions` | — |
 | `Csv.writeFile` | `CsvWriteOptions` | — |
 | `Csv.writeBuffer` | `CsvWriteOptions` | — |
-| `NodeXlsx.load` | `LoadOptions` | `base64` |
-| `NodeXlsx.read` | `LoadOptions` | `base64` |
-| `NodeXlsx.readFile` | `LoadOptions` | `base64` |
-| `NodeXlsx.write` | `XlsxWriteOptions` | — |
-| `NodeXlsx.writeFile` | `XlsxWriteOptions` | — |
-| `NodeXlsx.writeBuffer` | `XlsxWriteOptions` | — |
 | `Workbook.csv.read` | `CsvReadOptions` | — |
 | `Workbook.csv.readFile` | `CsvReadOptions` | — |
 | `Workbook.csv.write` | `CsvWriteOptions` | — |
@@ -416,6 +428,7 @@ These rows show Node.js additions and overrides. Shared names can have different
 | `Workbook.xlsx.write` | `XlsxWriteOptions` | — |
 | `Workbook.xlsx.writeFile` | `XlsxWriteOptions` | — |
 | `Workbook.xlsx.writeBuffer` | `XlsxWriteOptions` | — |
+| `Workbook.addWorksheet` | `PageSetupOptions`, `Partial<HeaderFooter>`, `Partial<WorksheetProperties>` | `state`, `autoFilter`, `views`, `pageSetup`, `headerFooter`, `properties` |
 | `ModelContainer.xlsx.load` | `LoadOptions` | `base64` |
 | `ModelContainer.xlsx.read` | `LoadOptions` | `base64` |
 | `ModelContainer.xlsx.readFile` | `LoadOptions` | `base64` |
@@ -581,17 +594,21 @@ These are validation rule names. Indented rows add variant-specific keys. A list
 
 | Export kind or owner | Names (overloads grouped) |
 | --- | --- |
+| `const` | `CFB`, `writeFileSync`, `readFileSync`, `version` |
+| `export` | `default` |
+| `function` | `read`, `write`, `writeXLSX`, `writeFile`, `set_fs`, `readFile`, `writeFileAsync`, `writeFileXLSX`, `parse_xlscfb`, `parse_zip` |
+| `function` | `set_cptable` |
 | `interface` | `CellFillColor`, `CellFill`, `XlsbStringRun`, `CellHyperlink`, `RowLayout`, `ColumnLayout`, `SheetMargins`, `SheetProtection`, `Worksheet`, `DefinedName` |
 | `interface` | `LoadedWorkbookMetadata`, `CalculationChainEntry`, `ZipFileEntry`, `Workbook`, `DelimitedReadOptions`, `SelectedWorkbook`, `DenseWorksheet`, `DenseWorkbook`, `SheetNamesWorkbook`, `PropertiesWorkbook` |
 | `interface` | `CsvWriteOptions`, `HtmlWriteOptions`, `BinarySheetWriteOptions`, `OdsWriteOptions`, `XlsbWriteOptions`, `XlsxWriteOptions`, `SheetJsFileSystem`, `CellAddress`, `Range`, `SheetJsonOptions` |
 | `interface` | `UtilityCell`, `ArraySheetOptions`, `JsonSheetOptions`, `UtilityWorksheet`, `JsonSource`, `DraftDocumentProperties`, `UtilityWorkbook`, `SheetCsvOptions`, `SheetHtmlOptions`, `TableReadOptions` |
 | `interface` | `ZipContainerEntry`, `CodepageTable` |
 | `type` | `Cell`, `ByteInput`, `SheetSelection`, `DocumentProperty`, `SpreadsheetMlWriteOptions`, `XmlWorkbookFormat`, `ArrayCell`, `ZipContainer` |
-| `function` | `read`, `write`, `writeXLSX`, `writeFile`, `set_fs`, `readFile`, `writeFileAsync`, `writeFileXLSX`, `parse_xlscfb`, `parse_zip` |
-| `function` | `set_cptable` |
-| `const` | `writeFileSync`, `readFileSync`, `version` |
 | `namespace` | `utils`, `SSF`, `stream` |
-| `export` | `CFB`, `default` |
+| `CFB properties` | `version`, `find`, `parse`, `read`, `write`, `writeFile`, `utils` |
+| `CFB.utils` | `cfb_new()`, `cfb_add()`, `prep_blob()`, `use_zlib()`, `_deflateRaw()`, `_inflateRaw()` |
+| `CFB.utils properties` | `consts` |
+| `default properties` | `CFB` |
 | `CellFillColor properties` | `rgb`, `raw_rgb`, `theme`, `tint`, `indexed` |
 | `CellFill properties` | `patternType`, `fgColor`, `bgColor` |
 | `XlsbStringRun properties` | `ich`, `ifnt` |
@@ -611,18 +628,20 @@ These are validation rule names. Indented rows add variant-specific keys. A list
 | `LoadedWorkbookMetadata.WBProps properties` | `date1904`, `CodeName`, `filterPrivacy`, `defaultThemeVersion` |
 | `CalculationChainEntry properties` | `i`, `r`, `a`, `l`, `s`, `t` |
 | `ZipFileEntry properties` | `name`, `type`, `content`, `size`, `mt` |
-| `LoadedDocumentProperties properties` | `bookType`, `keys`, `files`, `cfb`, `Deps`, `vbaraw`, `Props`, `Custprops` |
-| `Workbook properties` | `Workbook`, `SheetNames`, `Sheets` |
+| `Workbook properties` | `Workbook`, `SheetNames`, `Sheets`, `bookType`, `keys`, `files`, `cfb`, `Deps`, `vbaraw`, `Props` |
+| `Workbook properties` | `Custprops` |
 | `DelimitedReadOptions properties` | `cellFormula`, `sheetStubs`, `type`, `codepage`, `PRN`, `cellDates`, `cellNF`, `dateNF`, `UTC`, `raw` |
 | `DelimitedReadOptions properties` | `dense`, `FS`, `sheets`, `cellText`, `sheetRows` |
-| `SelectedWorkbook properties` | `Workbook`, `SheetNames`, `Sheets` |
+| `SelectedWorkbook properties` | `Workbook`, `SheetNames`, `Sheets`, `bookType`, `keys`, `files`, `cfb`, `Deps`, `vbaraw`, `Props` |
+| `SelectedWorkbook properties` | `Custprops` |
 | `DenseWorksheet properties` | `'!ref'`, `'!fullref'`, `'!autofilter'`, `'!merges'`, `'!margins'`, `'!protect'`, `'!rows'`, `'!cols'`, `'!data'` |
 | `DenseWorksheet.'!autofilter' properties` | `ref` |
-| `DenseWorkbook properties` | `Workbook`, `SheetNames`, `Sheets` |
+| `DenseWorkbook properties` | `Workbook`, `SheetNames`, `Sheets`, `bookType`, `keys`, `files`, `cfb`, `Deps`, `vbaraw`, `Props` |
+| `DenseWorkbook properties` | `Custprops` |
 | `SheetNamesWorkbook properties` | `cfb`, `Workbook`, `SheetNames` |
 | `PropertiesWorkbook properties` | `cfb`, `Props`, `Custprops` |
-| `CsvWriteOptions properties` | `codepage`, `sheet` |
-| `HtmlWriteOptions properties` | `codepage`, `sheet` |
+| `CsvWriteOptions properties` | `codepage`, `sheet`, `dateNF`, `FS`, `RS`, `skipHidden`, `blankrows`, `strip`, `forceQuotes`, `rawNumbers` |
+| `HtmlWriteOptions properties` | `codepage`, `sheet`, `id`, `editable`, `header`, `footer` |
 | `BinarySheetWriteOptions properties` | `bookType`, `bookSST`, `WTF`, `sheet`, `codepage` |
 | `OdsWriteOptions properties` | `bookType`, `compression` |
 | `XlsbWriteOptions properties` | `bookType`, `compression`, `bookSST`, `Props` |
@@ -633,7 +652,9 @@ These are validation rule names. Indented rows add variant-specific keys. A list
 | `SheetJsonOptions properties` | `dateNF`, `header`, `range`, `raw`, `rawNumbers`, `defval`, `blankrows`, `skipHidden`, `UTC` |
 | `UtilityCell properties` | `l`, `s`, `t`, `v`, `w`, `z`, `f`, `F` |
 | `ArraySheetOptions properties` | `origin`, `dense`, `dateNF`, `cellDates`, `sheetStubs`, `nullError`, `UTC`, `date1904` |
-| `JsonSheetOptions properties` | `header`, `skipHeader` |
+| `JsonSheetOptions properties` | `header`, `skipHeader`, `dateNF`, `origin`, `dense`, `cellDates`, `nullError`, `UTC` |
+| `UtilityWorksheet properties` | `'!ref'`, `'!autofilter'`, `'!merges'`, `'!margins'`, `'!protect'`, `'!data'`, `'!rows'`, `'!cols'` |
+| `UtilityWorksheet.'!autofilter' properties` | `ref` |
 | `JsonSource properties` | `'!ref'`, `'!autofilter'`, `'!merges'`, `'!margins'`, `'!protect'`, `'!data'`, `'!rows'`, `'!cols'` |
 | `JsonSource.'!autofilter' properties` | `ref` |
 | `DraftDocumentProperties properties` | `Author`, `Title`, `Subject`, `Comments`, `Identifier`, `Language`, `Keywords`, `Category`, `LastAuthor`, `RevNumber` |
@@ -642,12 +663,13 @@ These are validation rule names. Indented rows add variant-specific keys. A list
 | `SheetCsvOptions properties` | `dateNF`, `FS`, `RS`, `skipHidden`, `blankrows`, `strip`, `forceQuotes`, `rawNumbers`, `type` |
 | `SheetHtmlOptions properties` | `id`, `editable`, `header`, `footer` |
 | `TableReadOptions properties` | `cellDates`, `cellNF`, `dateNF`, `UTC`, `raw`, `dense`, `display`, `sheetRows`, `origin`, `sheet` |
-| `utils` | `consts`, `table_to_sheet`, `table_to_book`, `sheet_add_dom`, `sheet_to_html`, `book_set_sheet_visibility`, `sheet_new`, `sheet_get_cell`, `sheet_set_array_formula`, `cell_add_comment` |
-| `utils` | `cell_set_hyperlink`, `cell_set_internal_link`, `cell_set_number_format`, `format_cell`, `sheet_to_csv`, `sheet_to_txt`, `sheet_to_formulae`, `book_new`, `book_append_sheet`, `json_to_sheet` |
-| `utils` | `sheet_add_json`, `aoa_to_sheet`, `sheet_add_aoa`, `sheet_to_json`, `sheet_to_row_object_array`, `encode_row`, `decode_row`, `encode_col`, `decode_col`, `encode_cell` |
-| `utils` | `decode_cell`, `encode_range`, `decode_range`, `split_cell` |
-| `SSF` | `_table`, `get_table`, `load`, `load_table`, `is_date`, `parse_date_code`, `format` |
-| `stream` | `Readable`, `ReadableOptions`, `set_readable`, `to_xlml`, `to_csv`, `to_html`, `to_json` |
+| `utils` | `table_to_sheet`, `table_to_book`, `sheet_add_dom`, `sheet_to_html`, `book_set_sheet_visibility`, `sheet_new`, `sheet_get_cell`, `sheet_set_array_formula`, `cell_add_comment`, `cell_set_hyperlink` |
+| `utils` | `cell_set_internal_link`, `cell_set_number_format`, `format_cell`, `sheet_to_csv`, `sheet_to_txt`, `sheet_to_formulae`, `book_new`, `book_append_sheet`, `json_to_sheet`, `sheet_add_json` |
+| `utils` | `aoa_to_sheet`, `sheet_add_aoa`, `sheet_to_json`, `encode_row`, `decode_row`, `encode_col`, `decode_col`, `encode_cell`, `decode_cell`, `encode_range` |
+| `utils` | `decode_range`, `split_cell`, `consts`, `sheet_to_row_object_array` |
+| `utils.consts properties` | `SHEET_VISIBLE`, `SHEET_HIDDEN`, `SHEET_VERY_HIDDEN` |
+| `SSF` | `get_table`, `load`, `load_table`, `is_date`, `parse_date_code`, `format`, `_table` |
+| `stream` | `set_readable`, `to_xlml`, `to_csv`, `to_html`, `to_json`, `Readable`, `ReadableOptions` |
 | `stream.Readable` | `push()`, `destroy()` |
 | `ZipContainerEntry properties` | `content`, `type`, `dir` |
 | `ZipContainerEntry` | `asUint8Array()`, `asNodeBuffer()`, `asBinary()` |
@@ -656,6 +678,8 @@ These are validation rule names. Indented rows add variant-specific keys. A list
 
 | API | Named option types | Inline option keys across overloads |
 | --- | --- | --- |
+| `CFB.utils.cfb_new` | — | `root`, `CLSID` |
+| `CFB.utils.cfb_add` | — | `CLSID`, `ct`, `mt` |
 | `read` | `DelimitedReadOptions`, `FileReadOptions` | `type`, `bookProps`, `bookSheets`, `cellStyles`, `raw`, `FS`, `PRN`, `codepage`, `bookVBA`, `bookDeps`, `bookFiles`, `WTF`, `sheets`, `sheetRows`, `cellNF`, `cellText`, `cellDates`, `sheetStubs`, `nodim`, `cellFormula`, `cellHTML`, `xlfn`, `dateNF`, `dense` |
 | `write` | `SpreadsheetMlWriteOptions`, `BinarySheetWriteOptions`, `OdsWriteOptions`, `XlsbWriteOptions`, `TextWriteOptions`, `XlsxWriteOptions` | `type`, `file`, `bookType` |
 | `writeXLSX` | `XlsxWriteOptions` | `type`, `file`, `bookType` |
@@ -693,8 +717,9 @@ These rows show Node.js additions and overrides. Shared names can have different
 | Export kind or owner | Names (overloads grouped) |
 | --- | --- |
 | `namespace` | `stream` |
-| `export` | `CFB`, `default` |
-| `stream` | `Readable`, `ReadableOptions`, `set_readable`, `to_xlml`, `to_csv`, `to_html`, `to_json` |
+| `export` | `default` |
+| `stream` | `set_readable`, `to_xlml`, `to_csv`, `to_html`, `to_json`, `Readable`, `ReadableOptions` |
+| `default properties` | `stream`, `CFB` |
 
 | API | Named option types | Inline option keys across overloads |
 | --- | --- | --- |
@@ -735,14 +760,14 @@ Read rows list accepted keys. Some keys apply only to specific inputs. Book type
 | Read | XLML | `type`, `raw`, `dense`, `FS`, `cellText`, `sheetRows`, `WTF`, `cellDates`, `cellNF`, `dateNF`, `UTC`, `PRN`, `codepage`, `cellFormula`, `sheetStubs`, `bookProps`, `bookSheets`, `cellStyles`, `sheets` |
 | Read | FODS | `type`, `raw`, `dense`, `FS`, `cellText`, `sheetRows`, `WTF`, `cellDates`, `cellNF`, `dateNF`, `UTC`, `PRN`, `codepage`, `cellFormula`, `sheetStubs`, `sheets`, `bookProps`, `bookSheets` |
 | Read | ODS | `type`, `raw`, `dense`, `FS`, `cellText`, `sheetRows`, `WTF`, `cellDates`, `cellNF`, `dateNF`, `UTC`, `PRN`, `codepage`, `cellFormula`, `sheetStubs`, `sheets`, `bookProps`, `bookSheets` |
-| Read result | `LoadedDocumentProperties` | `xlsx`, `xlsb` |
-| Write book type | `TextWriteOptions` | `csv`, `txt`, `html`, `htm`, `prn`, `dif`, `sylk`, `slk`, `eth`, `rtf` |
+| Read result | `LoadedDocumentProperties` (internal, not importable) | `xlsx`, `xlsb` |
+| Write book type | `TextWriteOptions` (internal, not importable) | `csv`, `txt`, `html`, `htm`, `prn`, `dif`, `sylk`, `slk`, `eth`, `rtf` |
 | Write book type | `SpreadsheetMlWriteOptions` | `xml`, `xlml`, `fods` |
 | Write book type | `BinarySheetWriteOptions` | `dbf`, `wk1`, `wk3`, `biff2`, `biff3`, `biff4`, `biff5`, `biff8`, `xls`, `xla` |
 | Write book type | `OdsWriteOptions` | `ods` |
 | Write book type | `XlsbWriteOptions` | `xlsb` |
 | Write book type | `XmlWorkbookFormat` | `xlsx`, `xlsm`, `xlam` |
-| Write book type | `AsyncFileOptions` | `socialcalc` |
+| Write book type | `AsyncFileOptions` (internal, not importable) | `socialcalc` |
 | Read result | `UtilityWorkbook` | `html`, `xlml`, `dif`, `sylk`, `rtf`, `fods`, `ods` |
 | Write (no effect) | xlsx / xlsm / xlam | `sheet`, `WTF`, `numbers`, `bookVBA`, `FS`, `RS` |
 | Write (no effect) | xlsb | `sheet`, `WTF`, `cellDates`, `cellStyles`, `sheetStubs`, `numbers`, `codepage`, `bookVBA`, `FS`, `RS` |

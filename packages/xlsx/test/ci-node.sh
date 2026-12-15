@@ -8,9 +8,11 @@ scratch_dir=$(mktemp -d)
 trap 'rm -rf -- "$scratch_dir"' EXIT
 export npm_config_cache="$scratch_dir/npm-cache"
 
+npm install --prefix "$package_dir" --include=dev --ignore-scripts --no-package-lock
 node "$package_dir/generate-compat-table.mjs" --check
 node --test "$test_dir/compat-table.test.mjs"
 bash "$package_dir/build.sh"
+node --test "$test_dir/read-formats.test.mjs"
 
 cd "$scratch_dir"
 tarball=$(npm pack "$package_dir" --quiet)
