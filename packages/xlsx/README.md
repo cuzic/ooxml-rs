@@ -760,14 +760,14 @@ Read rows list accepted keys. Some keys apply only to specific inputs. Book type
 | Read | XLML | `type`, `raw`, `dense`, `FS`, `cellText`, `sheetRows`, `WTF`, `cellDates`, `cellNF`, `dateNF`, `UTC`, `PRN`, `codepage`, `cellFormula`, `sheetStubs`, `bookProps`, `bookSheets`, `cellStyles`, `sheets` |
 | Read | FODS | `type`, `raw`, `dense`, `FS`, `cellText`, `sheetRows`, `WTF`, `cellDates`, `cellNF`, `dateNF`, `UTC`, `PRN`, `codepage`, `cellFormula`, `sheetStubs`, `sheets`, `bookProps`, `bookSheets` |
 | Read | ODS | `type`, `raw`, `dense`, `FS`, `cellText`, `sheetRows`, `WTF`, `cellDates`, `cellNF`, `dateNF`, `UTC`, `PRN`, `codepage`, `cellFormula`, `sheetStubs`, `sheets`, `bookProps`, `bookSheets` |
-| Read result | `LoadedDocumentProperties` | `xlsx`, `xlsb` |
-| Write book type | `TextWriteOptions` | `csv`, `txt`, `html`, `htm`, `prn`, `dif`, `sylk`, `slk`, `eth`, `rtf` |
+| Read result | `LoadedDocumentProperties` (internal, not importable) | `xlsx`, `xlsb` |
+| Write book type | `TextWriteOptions` (internal, not importable) | `csv`, `txt`, `html`, `htm`, `prn`, `dif`, `sylk`, `slk`, `eth`, `rtf` |
 | Write book type | `SpreadsheetMlWriteOptions` | `xml`, `xlml`, `fods` |
 | Write book type | `BinarySheetWriteOptions` | `dbf`, `wk1`, `wk3`, `biff2`, `biff3`, `biff4`, `biff5`, `biff8`, `xls`, `xla` |
 | Write book type | `OdsWriteOptions` | `ods` |
 | Write book type | `XlsbWriteOptions` | `xlsb` |
 | Write book type | `XmlWorkbookFormat` | `xlsx`, `xlsm`, `xlam` |
-| Write book type | `AsyncFileOptions` | `socialcalc` |
+| Write book type | `AsyncFileOptions` (internal, not importable) | `socialcalc` |
 | Read result | `UtilityWorkbook` | `html`, `xlml`, `dif`, `sylk`, `rtf`, `fods`, `ods` |
 | Write (no effect) | xlsx / xlsm / xlam | `sheet`, `WTF`, `numbers`, `bookVBA`, `FS`, `RS` |
 | Write (no effect) | xlsb | `sheet`, `WTF`, `cellDates`, `cellStyles`, `sheetStubs`, `numbers`, `codepage`, `bookVBA`, `FS`, `RS` |

@@ -17,12 +17,28 @@ function table(headers, rows) {
     .map(row => '| ' + row.join(' | ') + ' |').join('\n');
 }
 
-const path = name => fileURLToPath(new URL('./src/' + name + '.d.ts', import.meta.url));
-const program = ts.createProgram(['exceljs-entry', 'exceljs-node-entry', 'sheetjs-browser', 'sheetjs-node'].map(path), {
+const sections = new Map([
+  ['./exceljs', { version: 'ExcelJS 4.4.0', contracts: exceljs }],
+  ['./sheetjs', { version: 'SheetJS CE 0.20.3', contracts: sheetjs }],
+]);
+const manifest = JSON.parse(read('./package.json'));
+const entries = Object.entries(manifest.exports).map(([key, conditions]) => {
+  if (!sections.has(key)) throw new Error('Unsupported package export ' + key);
+  const browser = conditions.import?.types;
+  const node = conditions.import?.node?.types;
+  if (typeof browser !== 'string' || typeof node !== 'string') throw new Error('Missing types for ' + key);
+  const path = target => fileURLToPath(new URL(target, import.meta.url));
+  return { key, ...sections.get(key), browser: path(browser), node: path(node) };
+});
+const program = ts.createProgram(entries.flatMap(entry => [entry.browser, entry.node]), {
   module: ts.ModuleKind.NodeNext, types: [], strict: true,
 });
 const checker = program.getTypeChecker();
-const source = name => program.getSourceFile(path(name));
+function source(path) {
+  const file = program.getSourceFile(path);
+  if (!file) throw new Error('Missing declaration file ' + path);
+  return file;
+}
 function report(file, position, message) {
   const { line } = file.getLineAndCharacterOfPosition(position);
   throw new Error(basename(file.fileName) + ':' + (line + 1) + ': ' + message);
@@ -39,9 +55,12 @@ function exportsOf(file) {
   const module = checker.getSymbolAtLocation(file);
   return module ? checker.getExportsOfModule(module) : [];
 }
+function isAdapterFile(file) {
+  return !program.isSourceFileDefaultLibrary(file) && !program.isSourceFileFromExternalLibrary(file);
+}
 // An unresolved star export contributes no symbols, so check the edge itself.
 for (const file of program.getSourceFiles()) {
-  if (program.isSourceFileDefaultLibrary(file) || program.isSourceFileFromExternalLibrary(file)) continue;
+  if (!isAdapterFile(file)) continue;
   for (const node of file.statements) {
     if (ts.isExportDeclaration(node) && node.moduleSpecifier && !checker.getSymbolAtLocation(node.moduleSpecifier)) {
       fail(node, 'Unsupported export from ' + node.moduleSpecifier.getText());
@@ -94,7 +113,7 @@ function declarations(file, shared) {
       for (const node of symbol.declarations ?? []) {
         // Only document members declared by the adapter, including inherited ones.
         const file = node.getSourceFile();
-        if (program.isSourceFileDefaultLibrary(file) || program.isSourceFileFromExternalLibrary(file)) continue;
+        if (!isAdapterFile(file)) continue;
         if (ts.getCombinedModifierFlags(node) & (ts.ModifierFlags.Private | ts.ModifierFlags.Protected) ||
             !node.name || ts.isPrivateIdentifier(node.name) || ts.isComputedPropertyName(node.name)) fail(node, unsupported);
         const key = node.name.getText();
@@ -202,7 +221,7 @@ function contractRows(contracts) {
   return rows;
 }
 
-function formats() {
+function formats(browser) {
   const rows = [];
   for (const [format, profile] of Object.entries(readFormats)) {
     if (!Object.hasOwn(readOptionsByFormat, profile)) {
@@ -220,7 +239,9 @@ function formats() {
   const readTypes = new Set();
   const writeTypes = new Set();
   const aliases = new Set();
-  for (const symbol of exportsOf(source('sheetjs-browser'))) {
+  const publicTypes = new Map();
+  for (const symbol of exportsOf(browser)) {
+    publicTypes.set(symbol.name, resolve(symbol));
     for (const fn of resolve(symbol).declarations ?? []) {
       if (!ts.isFunctionDeclaration(fn)) continue;
       const reading = symbol.name.startsWith('read');
@@ -237,7 +258,9 @@ function formats() {
   for (const type of readTypes) {
     for (const base of checker.getDeclaredTypeOfSymbol(type).getBaseTypes() ?? []) readTypes.add(base.symbol);
   }
-  for (const node of source('sheetjs')?.statements ?? []) {
+  const files = new Set([...readTypes, ...writeTypes].flatMap(type =>
+    type.declarations?.map(node => node.getSourceFile()) ?? []));
+  for (const node of [...files].filter(isAdapterFile).flatMap(file => file.statements)) {
     if (!ts.isTypeAliasDeclaration(node) && !ts.isInterfaceDeclaration(node)) continue;
     const type = checker.getSymbolAtLocation(node.name);
     const values = [];
@@ -250,7 +273,8 @@ function formats() {
     });
     if (!values.length) continue;
     if (readTypes.has(type) === writeTypes.has(type)) fail(node, 'Cannot classify bookType declaration ' + type.name);
-    rows.push([readTypes.has(type) ? 'Read result' : 'Write book type', code(type.name), list(values)]);
+    const label = code(type.name) + (publicTypes.get(type.name) === type ? '' : ' (internal, not importable)');
+    rows.push([readTypes.has(type) ? 'Read result' : 'Write book type', label, list(values)]);
   }
   for (const [format, options] of Object.entries(writeOptionsByFormat)) {
     rows.push(['Write (no effect)', format, list(keys(options))]);
@@ -266,19 +290,19 @@ function formats() {
   return table(['Direction', 'Format or declaration', 'Keys or values'], rows);
 }
 
-function section(entry, version, contracts) {
-  const browser = source(entry === 'exceljs' ? 'exceljs-entry' : 'sheetjs-browser');
-  const node = source(entry === 'exceljs' ? 'exceljs-node-entry' : 'sheetjs-node');
+function section({ key, version, contracts, browser: browserPath, node: nodePath }) {
+  const browser = source(browserPath);
+  const node = source(nodePath);
   return [
-    '<details>\n<summary><strong>' + version + '</strong> · <code>@ooxml-rs/xlsx/' + entry + '</code></summary>',
+    '<details>\n<summary><strong>' + version + '</strong> · <code>@ooxml-rs/xlsx/' + key.slice(2) + '</code></summary>',
     '#### Shared declarations',
     declarations(browser),
     '#### Node.js declarations',
     'These rows show Node.js additions and overrides. Shared names can have different signatures in Node.js.',
     declarations(node, browser),
-    ...(entry === 'sheetjs' ? ['#### Book types',
+    ...(key === './sheetjs' ? ['#### Book types',
       'Read rows list accepted keys. Some keys apply only to specific inputs. Book type rows show literals declared directly on each type. Read results may omit the input format. Rows marked “no effect” list keys accepted without effect for that format. See the contracts below for other options.',
-      formats()] : []),
+      formats(browser)] : []),
     '#### Option and input contracts',
     'These are validation rule names. Indented rows add variant-specific keys. A listed key can have value restrictions. The unknown-key column covers checks made by that contract. A dash means no check is listed here. An arrow refers to the parent contract.',
     table(['Contract or variant', 'Keys checked', 'Unknown key', 'Value or descriptor errors'], contractRows(contracts)),
@@ -294,8 +318,7 @@ if (original.split(begin).length !== 2 || original.split(end).length !== 2 ||
 
 const generated = [
   'Rejection codes depend on the contract and the failed check. Each entry point lists its declarations and validation rules below.',
-  section('exceljs', 'ExcelJS 4.4.0', exceljs),
-  section('sheetjs', 'SheetJS CE 0.20.3', sheetjs),
+  ...entries.map(section),
 ].join('\n\n');
 const updated = original.slice(0, original.indexOf(begin) + begin.length) + '\n' + generated + '\n' +
   original.slice(original.indexOf(end));

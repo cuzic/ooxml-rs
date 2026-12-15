@@ -11,7 +11,7 @@ function generate(t, declaration) {
   t.after(() => rmSync(cwd, { recursive: true, force: true }));
   mkdirSync(join(cwd, 'src'));
   symlinkSync(new URL('../node_modules/', import.meta.url), join(cwd, 'node_modules'), 'junction');
-  for (const file of ['generate-compat-table.mjs', 'exceljs-option-contracts.mjs',
+  for (const file of ['package.json', 'generate-compat-table.mjs', 'exceljs-option-contracts.mjs',
     'sheetjs-option-contracts.mjs', 'core-property-kinds.mjs', 'print-margin-defaults.mjs',
     'worksheet-visibility.mjs']) {
     copyFileSync(new URL('../' + file, import.meta.url), join(cwd, file));
@@ -19,13 +19,12 @@ function generate(t, declaration) {
   for (const entry of ['exceljs', 'exceljs-node', 'exceljs-node-entry', 'sheetjs', 'sheetjs-browser', 'sheetjs-node']) {
     writeFileSync(join(cwd, 'src', entry + '.d.ts'), '// placeholder\n\n');
   }
-  // Use the second file in the shared section to check file-relative line numbers.
   writeFileSync(join(cwd, 'src/exceljs-entry.d.ts'), declaration);
   const path = join(cwd, 'README.md');
   const original = '<!-- compat-table:begin -->\n<!-- compat-table:end -->\n';
   writeFileSync(path, original);
   const result = spawnSync(process.execPath, ['generate-compat-table.mjs'], { cwd, encoding: 'utf8' });
-  return { ...result, original, output: readFileSync(path, 'utf8') };
+  return { ...result, cwd, original, output: readFileSync(path, 'utf8') };
 }
 
 for (const [name, declaration, expected] of [
@@ -87,4 +86,41 @@ test('lists read formats and the keys of their readText variants', t => {
     assert.match(row(format), /bookProps/);
     assert.doesNotMatch(row(format), /cellStyles/);
   }
+});
+
+test('--check rejects an additional package export even when it reuses existing types', t => {
+  const { cwd, status, stderr } = generate(t, 'export interface Item { name: string }');
+  assert.equal(status, 0, stderr);
+  const check = () => spawnSync(process.execPath, ['generate-compat-table.mjs', '--check'], { cwd, encoding: 'utf8' });
+  assert.equal(check().status, 0);
+  const path = join(cwd, 'package.json');
+  const manifest = JSON.parse(readFileSync(path, 'utf8'));
+  manifest.exports['./extra'] = manifest.exports['./exceljs'];
+  writeFileSync(path, JSON.stringify(manifest));
+  const result = check();
+  assert.equal(result.status, 1);
+  assert.match(result.stderr, /Unsupported package export \.\/extra/);
+});
+
+test('follows both types conditions and labels internal book types', t => {
+  const { cwd } = generate(t, '');
+  const path = join(cwd, 'package.json');
+  const manifest = JSON.parse(readFileSync(path, 'utf8'));
+  const entry = manifest.exports['./sheetjs'].import;
+  entry.types = './browser.d.ts';
+  entry.node.types = './node.d.ts';
+  writeFileSync(path, JSON.stringify(manifest));
+  writeFileSync(join(cwd, 'browser.d.ts'), `
+    interface Metadata { bookType: 'xlsx' }
+    export interface BrowserBook extends Metadata {}
+    export function read(): BrowserBook;
+    export default read;
+  `);
+  writeFileSync(join(cwd, 'node.d.ts'), 'export interface NodeBook { path: string }');
+  const result = spawnSync(process.execPath, ['generate-compat-table.mjs'], { cwd, encoding: 'utf8' });
+  assert.equal(result.status, 0, result.stderr);
+  const output = readFileSync(join(cwd, 'README.md'), 'utf8');
+  assert.ok(output.includes('| `BrowserBook properties` | `bookType` |'));
+  assert.ok(output.includes('| `NodeBook properties` | `path` |'));
+  assert.ok(output.includes('| Read result | `Metadata` (internal, not importable) | `xlsx` |'));
 });
