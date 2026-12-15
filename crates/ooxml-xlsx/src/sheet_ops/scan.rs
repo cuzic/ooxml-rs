@@ -197,7 +197,10 @@ fn scan(part: &str, bytes: &[u8], kind: PartKind, name: &str, edit: Option<&Pref
 /// Both patterns contain `R` whole (the quoted form only doubles `'`, a
 /// delimiter). So a hit needs `R` inside the decoded value, and the decoded
 /// value's characters in `R` are literal characters of the raw part, in
-/// order, unless something other than literal text feeds the value:
+/// order, possibly with tags between them (an element's text joins its
+/// children's text, `<f>Q<x/>ux</f>` reads `Qux`: so `R` is also searched in
+/// the part with its tags removed), unless something other than literal text
+/// feeds the value:
 /// - a numeric character reference (`&#`), a comment, CDATA, a DOCTYPE or a PI
 ///   (`<!`, `<?` past the declaration): then this returns `false`;
 /// - an `_xHHHH_` escape (`escape::decode`): `false` if the part has one;
@@ -263,7 +266,15 @@ impl Needle {
         if hazards && has_markup_hazard(text) {
             return false;
         }
-        !contains_folded(text, run)
+        if contains_folded(text, run) {
+            return false;
+        }
+        // an element's text runs on across its children (`<f>Q<x/>ux</f>` reads `Qux`, PR #581 M1)
+        #[cfg(test)]
+        if prefilter_mode::MODE.get() == prefilter_mode::Mode::IgnoresSplitText {
+            return true;
+        }
+        !contains_folded(&char_data(text), run)
     }
 
     /// `true` only if this decoded text (a formula, a location, a name's
@@ -313,6 +324,33 @@ fn contains_folded(text: &str, run: &str) -> bool {
     String::from_utf8(out).is_ok_and(|folded| folded.contains(run))
 }
 
+/// The part with its tags removed: every element's text, its descendants'
+/// text included, is a substring (a quoted attribute value may hold `>`;
+/// comments, CDATA and PIs are hazards, see [`has_markup_hazard`]).
+fn char_data(text: &str) -> String {
+    let b = text.as_bytes();
+    let mut out = String::new();
+    let (mut i, mut start) = (0, 0);
+    while let Some(lt) = b[i..].iter().position(|&c| c == b'<').map(|p| i + p) {
+        out.push_str(&text[start..lt]);
+        let mut quote = None;
+        i = lt + 1;
+        while i < b.len() {
+            match (quote, b[i]) {
+                (Some(q), c) if c == q => quote = None,
+                (None, c @ (b'"' | b'\'')) => quote = Some(c),
+                (None, b'>') => break,
+                _ => {}
+            }
+            i += 1;
+        }
+        i = (i + 1).min(b.len());
+        start = i;
+    }
+    out.push_str(&text[start..]);
+    out
+}
+
 /// `upper` then `lower` case of one character (what `fold` does to a string,
 /// without the string-level final-sigma rule).
 fn perchar(c: char) -> impl Iterator<Item = char> {
@@ -352,6 +390,8 @@ pub(crate) mod prefilter_mode {
         MissesEndpoints,
         /// mutant: entities, comments, CDATA and `_xHHHH_` escapes are not treated as hiding a name
         IgnoresHazards,
+        /// mutant: a name split by a child element (`Q<x/>ux`) is not looked for
+        IgnoresSplitText,
     }
 
     thread_local! {
@@ -361,7 +401,7 @@ pub(crate) mod prefilter_mode {
     pub(super) fn answer(bytes: &[u8], name: &str) -> Option<bool> {
         // decided before the text is lowered, so `On` costs nothing in a measurement
         match MODE.get() {
-            Mode::On | Mode::IgnoresHazards => return None,
+            Mode::On | Mode::IgnoresHazards | Mode::IgnoresSplitText => return None,
             Mode::Off => return Some(false),
             Mode::MissesQuoted | Mode::MissesEndpoints => {}
         }
@@ -369,7 +409,7 @@ pub(crate) mod prefilter_mode {
         let name = name.to_lowercase();
         let any = |forms: &[String]| forms.iter().any(|f| text.contains(f.as_str()));
         match MODE.get() {
-            Mode::On | Mode::IgnoresHazards | Mode::Off => None,
+            Mode::On | Mode::IgnoresHazards | Mode::IgnoresSplitText | Mode::Off => None,
             Mode::MissesQuoted => Some(!any(&[format!("{name}!")])),
             Mode::MissesEndpoints => Some(!any(&[format!("{name}!"), format!("{name}'!")])),
         }

@@ -136,7 +136,8 @@ fn corpus() -> Vec<(&'static str, Vec<&'static str>, Vec<String>)> {
     let mut out = Vec::new();
     // (name, XML-escaped name as a formula spells it, `other` sheets that
     // contain it as a prefix, suffix or 3-D partner)
-    let names: [(&str, &str, Vec<&str>); 8] = [
+    // `Qux` is in no tag name, so a part holding only a split spelling of it has no raw hit
+    let names: [(&str, &str, Vec<&str>); 9] = [
         ("Data", "Data", vec!["Data2", "xData", "Zed"]),
         ("It's", "It&apos;s", vec!["It", "Its", "Zed"]),
         ("My Sheet", "My Sheet", vec!["My", "Sheet", "My Sheet 2", "Zed"]),
@@ -145,6 +146,7 @@ fn corpus() -> Vec<(&'static str, Vec<&'static str>, Vec<String>)> {
         ("Dätä", "Dätä", vec!["Zed"]),
         ("Kb", "Kb", vec!["Zed"]),
         ("a", "a", vec!["ab", "ba", "Zed"]),
+        ("Qux", "Qux", vec!["Zed"]),
     ];
     for (name, spelled, others) in names {
         let plain = if spelled.contains(' ') || spelled.contains("&apos;") { q(spelled) } else { spelled.to_owned() };
@@ -181,6 +183,15 @@ fn corpus() -> Vec<(&'static str, Vec<&'static str>, Vec<String>)> {
             format!("{}!A1", spelled.replace('a', "&#97;")),
             format!("{}!A1", spelled.replace('\'', "&#39;")),
             format!("{plain}\n!A1"),
+            // an element's text runs on across a child element (PR #581 M1)
+            {
+                let (a, b) = spelled.split_at(spelled.chars().next().map_or(0, char::len_utf8));
+                format!("{a}<x/>{b}!A1")
+            },
+            {
+                let (a, b) = spelled.split_at(spelled.chars().next().map_or(0, char::len_utf8));
+                format!("<x>{a}</x>{b}!A1")
+            },
             // a longer name that contains this one after a prefix or before a suffix
         ];
         if spelled == "Kb" {
@@ -351,4 +362,30 @@ fn mutant_prefilter_ignoring_entities_and_escapes_is_killed() {
     let diffs = differences(Mode::IgnoresHazards, &reference);
     assert!(diffs.iter().any(|d| d.contains("&#")), "{diffs:#?}");
     assert!(diffs.iter().any(|d| d.contains("_x0044_")), "{diffs:#?}");
+}
+
+#[test]
+fn mutant_prefilter_ignoring_split_text_is_killed() {
+    let reference = with_mode(Mode::Off);
+    let diffs = differences(Mode::IgnoresSplitText, &reference);
+    for at in ["CellFormula", "Validation", "ConditionalFormat", "Chart"] {
+        assert!(diffs.iter().any(|d| d.starts_with(&format!("\"Qux\" {at} ")) && d.contains("Q<x/>ux!A1")), "{at}: {diffs:#?}");
+    }
+    assert!(cannot_mention(b"<a b=\"Q>\"/>ux", "Qux"), "a `>` in a quoted attribute does not end the tag");
+    assert!(!cannot_mention(b"<f>Q<x a=\"1\"/>ux!A1</f>", "Qux"));
+}
+
+/// PR #581 m1: a pivot cache that does not parse refuses the rename even when
+/// its text cannot name the sheet (the prefilter must not make it quiet).
+#[test]
+fn an_unparsable_pivot_cache_refuses_even_when_quiet() {
+    let pivot = format!(r#"<pivotCacheDefinition xmlns="{SML}"><cacheSource type="worksheet"><worksheetSource ref="A1:B2" sheet="Zed"/></cacheSource>"#);
+    let input = book(
+        &[("Qux", "", ""), ("Zed", "", "")],
+        "",
+        &[("xl/pivotCache/pivotCacheDefinition1.xml", "application/vnd.openxmlformats-officedocument.spreadsheetml.pivotCacheDefinition+xml", &pivot)],
+    );
+    assert!(cannot_mention(pivot.as_bytes(), "Qux"), "the part is quiet");
+    let got = outcome(&input, "Qux", "Renamed");
+    assert!(got.starts_with("err") && got.contains("pivot cache this version cannot parse"), "{got}");
 }
