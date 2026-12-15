@@ -50,6 +50,35 @@ fn model_merge_preserves_covered_values() {
 }
 
 #[test]
+fn unmerge_restores_visibility_of_existing_covered_values() {
+    const SHEET: &str = "xl/worksheets/sheet1.xml";
+    let records = concat!(
+        r#"<row r="1"><c r="A1"><v>7</v></c><c r="B1" t="inlineStr"><is><t>covered</t></is></c></row>"#,
+        r#"<row r="2"><c r="B2"><v>42</v></c></row>"#,
+    );
+    let original_merges = r#"<mergeCells count="2"><mergeCell ref="A1:B2"/><mergeCell ref="D1:E1"/></mergeCells>"#;
+    let remaining_merge = r#"<mergeCells count="1"><mergeCell ref="D1:E1"/></mergeCells>"#;
+    let input = sheet_with(original_merges, records);
+    let (wb, result) = try_on(&input, 0, |ws| ws.unmerge("A1:B2"));
+    result.unwrap();
+    let output = wb.to_bytes().unwrap();
+
+    let mut reopened = Workbook::from_bytes(output.clone()).unwrap();
+    let sheet = reopened.worksheet().unwrap();
+    assert_eq!(sheet.merged_ranges().iter().map(ToString::to_string).collect::<Vec<_>>(), ["D1:E1"]);
+    for (row, col, expected) in [
+        (0, 0, CellValue::Number(7.0)),
+        (0, 1, CellValue::String("covered".into())),
+        (1, 1, CellValue::Number(42.0)),
+    ] {
+        assert_eq!(sheet.cell(row, col).unwrap().unwrap().value().unwrap(), expected);
+    }
+    assert_l1_except(&input, &output, &[SHEET]);
+    let expected = text(&input, SHEET).replace(original_merges, remaining_merge);
+    assert_eq!(text(&output, SHEET), expected);
+}
+
+#[test]
 fn exact_static_array_row_clear_preserves_cell_styles() {
     use ooxml_xlsx::CellRange;
     let input = sheet_with("", r#"<row r="1"><c r="B1"><f t="array" ref="B1:C1">B2+1</f><v>2</v></c><c r="C1" s="0"><v>3</v></c></row>"#);

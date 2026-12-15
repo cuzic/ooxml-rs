@@ -16,9 +16,13 @@ pub(crate) mod grid;
 mod names;
 
 mod scan;
+#[cfg(test)]
+pub(crate) use scan::prefilter_mode;
 mod table_rename;
 #[cfg(test)]
 mod structural_calc_tests;
+#[cfg(test)]
+mod scan_prefilter_tests;
 
 /// The one sheet-prefix quoting rule (ADR-0009 §6 "Quoting"), shared by
 /// every writer of `Sheet!` prefixes (issue #112).
@@ -160,9 +164,62 @@ impl Workbook {
     }
 }
 
+/// Which registries an op's `rebuild` carries over (ADR-0024 C6f follow-up). The
+/// default drops both, as `Workbook::rebuild` does: the next write or R4 scans
+/// every worksheet to activate them again. An op sets what it can *show* equal
+/// to a fresh activation of the new package, and [`Change::keep_effective`]
+/// takes the string registry back when the op stripped `t="s"` cells.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) struct Keep {
+    pub(crate) strings: bool,
+    pub(crate) styles: bool,
+}
+
+impl Keep {
+    pub(crate) const NONE: Keep = Keep { strings: false, styles: false };
+    pub(crate) const ALL: Keep = Keep { strings: true, styles: true };
+
+    /// The style registry's activation reads, from every XML part of the package,
+    /// the text after `numFmtId`, `dxfId` and `DxfId` (`registry::styles::scan_ids`);
+    /// an edit that adds or removes such text (a sheet name, a defined name, a table
+    /// name that contains one) changes what a scan finds, so the style registry is
+    /// dropped when any of `texts` has one.
+    pub(crate) fn unless_style_scan_text(mut self, texts: &[&str]) -> Self {
+        #[cfg(test)]
+        if STYLE_SCAN_TEXT_IGNORED.with(std::cell::Cell::get) {
+            return self;
+        }
+        if texts.iter().any(|t| has_style_scan_text(t)) {
+            self.styles = false;
+        }
+        self
+    }
+}
+
+/// Whether `text` has a name `scan_ids` looks for (a superset of what it matches).
+pub(crate) fn has_style_scan_text(text: &str) -> bool {
+    ["numFmtId", "dxfId", "DxfId"].iter().any(|needle| text.contains(needle))
+}
+
 /// The staged clones of one operation, one per part.
 #[derive(Default)]
 struct Change {
+    /// The registries to carry over the op's rebuild (default: none).
+    keep: Keep,
+    /// The op deletes cells or sheets (the test mutant `DELETING_OPS_KEEP`).
+    #[cfg(test)]
+    deleting: bool,
+    /// The part of `removed_shared_refs` that is the deleted sheet's own cells (the test
+    /// mutant `DELETE_FORGETS_STRIPPED_USES` subtracts no more).
+    #[cfg(test)]
+    deleted_refs: i64,
+    /// The op changed only the sheet list (and the parts it staged): for each new sheet
+    /// index, the old index of the same sheet (`None`: added by the op). The rebuild then
+    /// moves the state of the sheets the op left alone instead of reading it again
+    /// (ADR-0024 C6f follow-up 5).
+    narrow: Option<Vec<Option<usize>>>,
+    /// The parts the op staged (a trees' or bytes' name), noted when they are staged.
+    touched: HashSet<String>,
     docs: BTreeMap<String, XmlDocument>,
     /// Parts rewritten at the byte level (charts: only the `c:f` text
     /// changes, every other byte is kept).
@@ -172,10 +229,59 @@ struct Change {
     added_shared_refs: i64,
     preserve_cache_attr_spelling: bool,
     allow_empty: bool,
+    /// What the op removes that a style scan reads: with `keep.styles`, the style registry is
+    /// kept when none of it reaches a maximum the registry holds (a delete, ADR-0024 C6f
+    /// follow-up 4). `commit` adds the old text of every part the op stages.
+    style_removal: Option<crate::registry::styles::StyleUses>,
+    /// `commit` adds the old text of every part the op stages to `style_removal` (a delete).
+    scan_staged_for_styles: bool,
 }
 
 impl Change {
+    /// What the rebuild may carry over. `removed_shared_refs` is the exact number of
+    /// `t="s"` cells that leave the census sheets' scan (a delete counts its own cells and
+    /// its strips, a strip clears `t` and `<v>` of cells that stay, never `s`), so the
+    /// string registry is kept with `refs` lowered by it ([`Workbook::lower_kept_refs`],
+    /// ADR-0024 C6f follow-ups 3 and 4) and the style registry is unaffected by a strip.
+    fn keep_effective(&self, styles: Option<&crate::registry::styles::Styles>) -> Keep {
+        #[cfg(test)]
+        if STRUCTURAL_DROPS_REGISTRIES.with(std::cell::Cell::get) {
+            return Keep::NONE;
+        }
+        #[cfg(test)]
+        if DELETING_OPS_KEEP.with(std::cell::Cell::get) && self.keep == Keep::ALL && self.deleting {
+            return Keep::ALL;
+        }
+        let mut keep = self.keep;
+        if keep.styles
+            && let (Some(removal), Some(styles)) = (&self.style_removal, styles)
+        {
+            keep.styles = styles.survives_removal(removal);
+        }
+        keep
+    }
+
+    /// How much the kept string registry's `refs` goes down.
+    fn refs_to_lower(&self) -> i64 {
+        #[allow(unused_mut)]
+        let mut by = self.removed_shared_refs;
+        #[cfg(test)]
+        {
+            if STRUCTURAL_KEEPS_STRIPPED_STRINGS.with(std::cell::Cell::get) || DELETING_OPS_KEEP.with(std::cell::Cell::get) && self.deleting {
+                by = 0;
+            }
+            if DELETE_FORGETS_STRIPPED_USES.with(std::cell::Cell::get) {
+                by = self.deleted_refs;
+            }
+            if DELETE_SUBTRACTS_TWICE.with(std::cell::Cell::get) {
+                by *= 2;
+            }
+        }
+        by
+    }
+
     fn stage(mut self, pkg: &Package, plan: &mut RegistryPlan) -> Result<Self> {
+        self.touched.extend(self.docs.keys().chain(self.bytes.keys()).cloned());
         for (part, doc) in std::mem::take(&mut self.docs) {
             plan.stage_part(pkg, &part, doc)?;
         }
@@ -274,32 +380,40 @@ impl Workbook {
     }
 
     /// Updates a workbook-wide name, or removes it when the formula is empty.
+    /// See [Self::set_defined_names] for validation on creation.
     pub fn set_global_defined_name(&mut self, name: &str, formula: &str) -> Result<()> {
         self.set_defined_name(name, formula, None, None)
     }
 
     /// Updates a defined name with an optional zero-based worksheet scope.
+    /// See [Self::set_defined_names] for validation on creation.
     pub fn set_defined_name(&mut self, name: &str, formula: &str, sheet: Option<u32>, comment: Option<&str>) -> Result<()> {
         self.set_defined_names([(name, formula, sheet, comment)])
     }
 
     /// Applies workbook-wide name additions, updates, and removals in order.
+    /// See [Self::set_defined_names] for validation on creation.
     pub fn set_global_defined_names<'a>(&mut self, edits: impl IntoIterator<Item = (&'a str, &'a str)>) -> Result<()> {
         self.set_defined_names(edits.into_iter().map(|(name, formula)| (name, formula, None, None)))
     }
 
     /// Applies defined name edits with their optional scopes and comments in order.
+    ///
+    /// Creating a name that fails lexical validation returns [Error::InvalidName].
+    /// Existing names can still be updated or removed. Validation refusals
+    /// leave the workbook unchanged.
     pub fn set_defined_names<'a>(&mut self, edits: impl IntoIterator<Item = (&'a str, &'a str, Option<u32>, Option<&'a str>)>) -> Result<()> {
         self.check_editable()?;
         let part = self.workbook_part.clone();
         let doc = self.pkg.xml_part(&part)?;
-        let root = doc.lens::<sml::Workbook>()?;
-        crate::worksheet::refuse_alternate_content(root.raw(), sml::DefinedNames::QNAME)?;
-        if let Some(names) = root.child::<sml::DefinedNames>() {
-            crate::worksheet::refuse_alternate_content(names.raw(), sml::DefinedName::QNAME)?;
-        }
+        check_defined_name_edit(doc)?;
         let mut staged = None;
+        // the workbook part as it is, and every text the edits bring: the style scan reads text
+        let mut texts: Vec<&str> = Vec::new();
+        let before_text = doc.serialize();
         for (name, formula, sheet, comment) in edits {
+            texts.extend([name, formula]);
+            texts.extend(comment);
             if sheet.is_some_and(|index| index as usize >= self.sheets.len()) {
                 return Err(Error::invalid_argument(None, "defined name sheet is outside the workbook".into()));
             }
@@ -311,6 +425,9 @@ impl Workbook {
                 continue;
             }
             let old_index = old.map(|(index, _)| index);
+            if old_index.is_none() {
+                validate_new_defined_name(name)?;
+            }
             let staged = staged.get_or_insert_with(|| doc.clone());
             let mut root = staged.lens_mut::<sml::Workbook>()?;
             let mut names = root.get_or_insert::<sml::DefinedNames>()?;
@@ -344,11 +461,46 @@ impl Workbook {
             }
         }
         let Some(staged) = staged else { return Ok(()) };
+        texts.push(&before_text);
+        // names only: no cell, string or style changes, no strip
+        let keep = Keep::ALL.unless_style_scan_text(&texts);
         let mut plan = RegistryPlan::new(&self.pkg);
         plan.stage_part(&self.pkg, &part, staged)?;
-        self.finish(plan, Change::default()).map(drop)
+        self.finish(plan, Change { keep, ..Change::default() }).map(drop)
     }
 
+}
+
+fn check_defined_name_edit(doc: &XmlDocument) -> Result<()> {
+    let root = doc.lens::<sml::Workbook>()?;
+    crate::worksheet::refuse_alternate_content(root.raw(), sml::DefinedNames::QNAME)?;
+    if let Some(names) = root.child::<sml::DefinedNames>() {
+        crate::worksheet::refuse_alternate_content(names.raw(), sml::DefinedName::QNAME)?;
+    }
+    Ok(())
+}
+
+fn validate_new_defined_name(name: &str) -> Result<()> {
+    let invalid = |reason| Error::InvalidName { name: name.to_owned(), reason };
+    if !(1..=255).contains(&name.encode_utf16().count()) {
+        return Err(invalid("expected 1 to 255 UTF-16 units"));
+    }
+
+    let mut chars = name.chars();
+    let first = chars.next().expect("nonempty name");
+    if first.is_ascii() && !first.is_ascii_alphabetic() && !matches!(first, '_' | '\\') {
+        return Err(invalid("invalid first character"));
+    }
+    if first.is_whitespace() || first.is_control() || chars.any(|ch| {
+        if ch.is_ascii() {
+            !ch.is_ascii_alphanumeric() && !matches!(ch, '.' | '_' | '\\' | '?')
+        } else {
+            ch.is_whitespace() || ch.is_control()
+        }
+    }) {
+        return Err(invalid("invalid character"));
+    }
+    Ok(())
 }
 
 impl crate::Worksheet<'_> {
@@ -361,42 +513,49 @@ impl crate::Worksheet<'_> {
             .map(|(_, raw)| raw.text).collect()
     }
 
-    /// Replaces a sheet-local print reference list.
+    /// Replaces a sheet-local print reference list, preserving the input order.
+    /// Validation refusals leave the workbook unchanged.
     pub fn set_print_references(&mut self, titles: bool, formulas: &[String]) -> Result<()> {
+        self.wb.check_editable()?;
         let name = if titles { "_xlnm.Print_Titles" } else { "_xlnm.Print_Area" };
         let sheet = self.sheet as u32;
         let part = self.wb.workbook_part.clone();
-        let old = self.wb.pkg.parsed_part(&part).map(raw_defined_names).unwrap_or_default();
-        let matches: Vec<_> = old.into_iter().filter(|(_, raw)| {
+        let doc = self.wb.pkg.xml_part(&part)?;
+        check_defined_name_edit(doc)?;
+        let doc_text = doc.serialize();
+        let matches: Vec<_> = raw_defined_names(doc).into_iter().filter(|(_, raw)| {
             raw.name == name && raw.local_id() == Some(sheet)
         }).collect();
         if matches.iter().map(|(_, raw)| &raw.text).eq(formulas.iter()) {
             return Ok(());
         }
-        self.wb.poisoning(|wb| {
-            let doc = wb.pkg.xml_part_mut(&part)?;
-            let mut root = doc.lens_mut::<sml::Workbook>()?;
-            let mut names = root.get_or_insert::<sml::DefinedNames>()?;
-            for (index, _) in matches.into_iter().rev() {
-                names.remove_at(index);
+
+        let mut staged = doc.clone();
+        let mut root = staged.lens_mut::<sml::Workbook>()?;
+        let mut names = root.get_or_insert::<sml::DefinedNames>()?;
+        for (index, _) in matches.into_iter().rev() {
+            names.remove_at(index);
+        }
+        for formula in formulas {
+            let mut node = sml::DefinedNameViewMut(names.insert::<sml::DefinedName>()?);
+            node.set_name(name)?;
+            node.set_local_sheet_id(sheet)?;
+            node.set_text(formula)?;
+        }
+        if names.node().elements().next().is_none() {
+            let index = root.node().indexed_elements()
+                .find(|(_, node)| node.is(sml::DefinedNames::QNAME))
+                .map(|(index, _)| index);
+            if let Some(index) = index {
+                root.remove_at(index);
             }
-            for formula in formulas {
-                let mut node = sml::DefinedNameViewMut(names.insert::<sml::DefinedName>()?);
-                node.set_name(name)?;
-                node.set_local_sheet_id(sheet)?;
-                node.set_text(formula)?;
-            }
-            if names.node().elements().next().is_none() {
-                let index = root.node().indexed_elements()
-                    .find(|(_, node)| node.is(sml::DefinedNames::QNAME))
-                    .map(|(index, _)| index);
-                if let Some(index) = index {
-                    root.remove_at(index);
-                }
-            }
-            Ok(())
-        })?;
-        self.wb.rebuild()
+        }
+        let keep = Keep::ALL.unless_style_scan_text(
+            &std::iter::once(doc_text.as_str()).chain(formulas.iter().map(String::as_str)).collect::<Vec<_>>(),
+        );
+        let mut plan = RegistryPlan::new(&self.wb.pkg);
+        plan.stage_part(&self.wb.pkg, &part, staged)?;
+        self.wb.finish(plan, Change { keep, ..Change::default() }).map(drop)
     }
 }
 
@@ -558,6 +717,10 @@ impl Workbook {
                     if skip {
                         continue;
                     }
+                    // the cached values a strip clears are text a style scan reads too
+                    let mut cleared = crate::registry::styles::StyleUses::default();
+                    cleared.add_stripped(change.doc(&mut self.pkg, part)?, positions);
+                    change.style_removal.get_or_insert_with(Default::default).merge(&cleared);
                     change.removed_shared_refs += strip_cells(change.doc(&mut self.pkg, part)?, positions, preserve)?;
                 }
             }
@@ -595,12 +758,69 @@ impl Workbook {
         Ok(())
     }
 
+    /// [`Workbook::rebuild`] (with `allow_empty` as `rebuild_with_empty` takes it) that
+    /// puts back the registries `keep` names: a rebuild resets them, and an op that
+    /// shows they equal a fresh activation of the new package saves the next write
+    /// or save a scan of every worksheet. A failed rebuild poisons the workbook as
+    /// before (the registries are not restored).
+    pub(crate) fn rebuild_keeping(&mut self, allow_empty: bool, keep: Keep) -> Result<()> {
+        self.rebuild_keeping_narrow(allow_empty, keep, None)
+    }
+
+    /// [`Self::rebuild_keeping`] with the narrowed update of [`Workbook::rebuild_narrow`]
+    /// when the op's `change` names the sheet map.
+    fn rebuild_keeping_narrow(&mut self, allow_empty: bool, keep: Keep, change: Option<&Change>) -> Result<()> {
+        let narrow = change.and_then(|c| {
+            c.narrow.as_deref().map(|old_of| crate::workbook::Narrow { old_of, touched: &c.touched })
+        });
+        if keep == Keep::NONE {
+            return self.rebuild_narrow(allow_empty, narrow);
+        }
+        let mut old = std::mem::take(&mut self.registries);
+        self.rebuild_narrow(allow_empty, narrow)?;
+        if keep.strings {
+            self.registries.strings = old.strings.take();
+        }
+        if keep.styles {
+            self.registries.styles = old.styles.take();
+        }
+        Ok(())
+    }
+
+    /// The kept string registry counts `t="s"` cells (`refs`): the change takes `by` of them
+    /// off, so the registry equals a scan of the new package (the file's `@count` was staged
+    /// by the op).
+    fn lower_kept_refs(&mut self, by: i64, keep: Keep) {
+        if !keep.strings {
+            return;
+        }
+        if let Some(reg) = self.registries.strings.as_mut() {
+            reg.refs -= by;
+        }
+    }
+
     /// Stages the change's clones and runs `steps`, applies, rebuilds.
     fn commit(&mut self, mut change: Change, steps: impl FnOnce(&mut RegistryPlan, &Package) -> Result<()>) -> Result<Vec<RewrittenLocation>> {
         let mut plan = RegistryPlan::new(&self.pkg);
         // staged content first: the removals' reference scans read it
         self.stage_shared_string_count(&mut change)?;
-        let Change { docs, bytes, rewritten, allow_empty, .. } = change;
+        // the text of every part the op stages is read as it is now: what it replaces is
+        // removed text for a style scan (a delete)
+        if change.scan_staged_for_styles && let Some(mut removal) = change.style_removal.take() {
+            for (part, doc) in &change.docs {
+                removal.add_replaced(self, part, Some(&|| doc.serialize().into_bytes()));
+            }
+            for (part, bytes) in &change.bytes {
+                removal.add_replaced(self, part, Some(&|| bytes.clone()));
+            }
+            change.style_removal = Some(removal);
+        }
+        #[cfg(test)]
+        let deleting = change.deleting;
+        let Change { docs, bytes, rewritten, allow_empty, keep, removed_shared_refs, style_removal, narrow, mut touched, .. } = change;
+        touched.extend(docs.keys().chain(bytes.keys()).cloned());
+        #[cfg(test)]
+        let deleted_refs = change.deleted_refs;
         for (part, doc) in docs {
             plan.stage_part(&self.pkg, &part, doc)?;
         }
@@ -608,7 +828,7 @@ impl Workbook {
             plan.stage_part(&self.pkg, &part, b)?;
         }
         steps(&mut plan, &self.pkg)?;
-        self.finish(plan, Change { rewritten, allow_empty, ..Change::default() })
+        self.finish(plan, Change { rewritten, allow_empty, removed_shared_refs, keep, style_removal, narrow, touched, #[cfg(test)] deleting, #[cfg(test)] deleted_refs, ..Change::default() })
     }
 
     /// Stages the change's clones into `plan`, then applies and rebuilds
@@ -617,17 +837,20 @@ impl Workbook {
     /// succeeded, so a failure or a panic in between leaves it refusing
     /// every edit and save.
     fn finish(&mut self, mut plan: RegistryPlan, change: Change) -> Result<Vec<RewrittenLocation>> {
+        let keep = change.keep_effective(self.registries.styles.as_ref());
+        let by = change.refs_to_lower();
         let change = change.stage(&self.pkg, &mut plan)?;
         self.poisoned = Some("a structural edit was interrupted".into());
         let r = (|| -> Result<()> {
             self.fault_point(crate::workbook::ApplyStep::StructuralApply)?;
             self.pkg.apply(plan)?;
             self.fault_point(crate::workbook::ApplyStep::StructuralRebuild)?;
-            if change.allow_empty { self.rebuild_with_empty(true) } else { self.rebuild() }
+            self.rebuild_keeping_narrow(change.allow_empty || self.sheets.is_empty(), keep, Some(&change))
         })();
         match r {
             Ok(()) => {
                 self.poisoned = None;
+                self.lower_kept_refs(by, keep);
                 Ok(change.rewritten)
             }
             Err(e) => {
@@ -778,16 +1001,33 @@ impl Workbook {
     /// Adds a worksheet with a requested nonzero OOXML ID, if unreserved.
     /// With no requested ID, uses the usual allocator.
     pub fn add_sheet_with_id(&mut self, name: &str, position: usize, id: Option<u32>) -> Result<()> {
-        self.add_sheet_part(name, position, id, None)
+        self.add_sheet_part(name, position, id, None, None)
     }
 
     /// Adds a chart sheet at a zero-based position in workbook order.
     /// The series read their source data from existing worksheets.
     pub fn add_chart_sheet(&mut self, name: &str, chart: &Chart, position: usize) -> Result<()> {
-        self.add_sheet_part(name, position, None, Some(chart))
+        self.add_chart_sheet_with_inputs(name, chart, position, None)
     }
 
-    fn add_sheet_part(&mut self, name: &str, position: usize, id: Option<u32>, chart: Option<&Chart>) -> Result<()> {
+    pub(crate) fn add_chart_sheet_with_inputs(
+        &mut self,
+        name: &str,
+        chart: &Chart,
+        position: usize,
+        inputs: Option<crate::charts::ChartCacheInputs<'_>>,
+    ) -> Result<()> {
+        self.add_sheet_part(name, position, None, Some(chart), inputs)
+    }
+
+    fn add_sheet_part(
+        &mut self,
+        name: &str,
+        position: usize,
+        id: Option<u32>,
+        chart: Option<&Chart>,
+        inputs: Option<crate::charts::ChartCacheInputs<'_>>,
+    ) -> Result<()> {
         self.structural_calc = None;
         self.sheet_structure_guard("add_sheet")?;
         self.check_new_name(name, None)?;
@@ -796,7 +1036,8 @@ impl Workbook {
         }
         let wb_part = self.workbook_part.clone();
         let mut change = Change::default();
-        let chart = chart.map(|chart| ChartSheet::prepare(self, chart)).transpose()?;
+        let chart_debug = chart.map(|chart| format!("{chart:?}"));
+        let chart = chart.map(|chart| ChartSheet::prepare(self, chart, inputs)).transpose()?;
         let seeds = self.three_d_and_sheet_callers();
         let inv = self.invalidate(&mut change, &seeds, Vec::new(), &[])?;
         // ids
@@ -824,12 +1065,32 @@ impl Workbook {
             chart.stage(self, &mut plan, &part)?;
         }
         self.stage_sheet_insertion(&mut change, name, position, sheet_id, kind, &rid)?;
+        // the invalidation above may have stripped `t="s"` caches: `sst/@count` follows them
+        // (as `commit` does for the other ops), so the file's count equals a fresh scan's
+        self.stage_shared_string_count(&mut change)?;
+        // A new empty worksheet or a chart sheet adds no cell, string or style, and the
+        // registries are not position-keyed: they are what a fresh activation of the
+        // new package gives (ADR-0024 C6f follow-ups). Two exceptions, both handled
+        // by `unless_style_scan_text`: a name that has a `numFmtId`/`dxfId` text changes the
+        // style scan. The invalidation may strip `t="s"` caches of 3D-reference formulas: the
+        // string registry counts those cells, so it is lowered by them (`lower_kept_refs`).
+        let chart_text = chart_debug.as_deref().unwrap_or_default();
+        change.keep = Keep::ALL.unless_style_scan_text(&[name, chart_text]);
+        // the old sheets keep their order and shift up past `position`
+        change.narrow = Some((0..=self.sheets.len()).map(|i| match i.cmp(&position) {
+            std::cmp::Ordering::Less => Some(i),
+            std::cmp::Ordering::Equal => None,
+            std::cmp::Ordering::Greater => Some(i - 1),
+        }).collect());
         if kind == SheetKind::Chartsheet {
-            change.stage(&self.pkg, &mut plan)?;
+            let keep = change.keep_effective(self.registries.styles.as_ref());
+            let by = change.refs_to_lower();
+            let change = change.stage(&self.pkg, &mut plan)?;
             self.apply_registry_edit(plan, |wb| {
                 wb.fault_point(crate::workbook::ApplyStep::StructuralRebuild)?;
-                wb.rebuild()
+                wb.rebuild_keeping_narrow(wb.sheets.is_empty(), keep, Some(&change))
             })?;
+            self.lower_kept_refs(by, keep);
         } else {
             self.finish(plan, change)?;
         }
@@ -1005,6 +1266,11 @@ impl Workbook {
         let before = self.listed()?;
         let after: Vec<Listed> = perm.iter().map(|&o| before[o].clone()).collect();
         self.stage_app_xml(&mut change, &before, &after, None, None)?;
+        // a reorder: no cell, string, style or text with a scan name is added or removed
+        // (the strip of 3D-reference caches, if any, is `keep_effective`'s)
+        change.keep = Keep::ALL;
+        // the sheet now at `p` is the one that was at `perm[p]`
+        change.narrow = Some(perm.iter().map(|&o| Some(o)).collect());
         self.commit(change, |_, _| Ok(()))?;
         self.record_structural(inv, false, 0);
         Ok(())
@@ -1113,6 +1379,10 @@ impl Workbook {
         let mut after = before.clone();
         after[i].very_hidden = state == SheetState::VeryHidden;
         self.stage_app_xml(&mut change, &before, &after, None, None)?;
+        // only `workbook.xml` (the `state` attribute, the views) and `app.xml` change, and no
+        // cell: kept, unless the workbook part has a text the style scan reads (the attribute
+        // it rewrites might be that text)
+        change.keep = Keep::ALL.unless_style_scan_text(&[String::from_utf8_lossy(&self.pkg.read_part(&wb_part)?).as_ref()]);
         self.commit(change, |_, _| Ok(())).map(drop)
     }
 
@@ -1138,8 +1408,17 @@ impl Workbook {
         }
         let part = self.sheets[i].part.clone().expect("worksheet");
         let mut change = Change::default();
+        let keep;
         {
             let doc = change.doc(&mut self.pkg, &part)?;
+            // the attributes this call sets or removes, old and new: no scan name among them
+            let mut texts: Vec<String> = colors.iter().map(|(_, value)| (*value).clone()).collect();
+            for node in doc.root().elements().filter(|e| e.is(sml::SheetProperties::QNAME)) {
+                for color in node.elements().filter(|e| e.is(sml::TabColor::QNAME)) {
+                    texts.extend(KEYS.iter().filter_map(|key| color.attr(ooxml_core::QName::new("", key)).map(str::to_owned)));
+                }
+            }
+            keep = Keep::ALL.unless_style_scan_text(&texts.iter().map(String::as_str).collect::<Vec<_>>());
             let mut ws = doc.lens_mut::<sml::Worksheet>()?;
             match colors.as_slice() {
                 [] => {
@@ -1162,6 +1441,7 @@ impl Workbook {
                 }
             }
         }
+        change.keep = keep;
         self.commit(change, |_, _| Ok(())).map(drop)
     }
 
@@ -1193,17 +1473,33 @@ impl Workbook {
             return Err(Error::BinaryReferencesPossible);
         }
         let edit = PrefixEdit::Rename { old: fold(&old), new: new_name };
-        self.closed_world_scan(&old, &[], &edit)?;
+        use crate::workbook::{prof, tick};
+        let t = tick();
+        let quiet = self.closed_world_scan(&old, &[], &edit)?;
+        prof("rename: closed_world_scan", t);
         let mut change = Change::default();
         let mentions = |t: &str| names::mentions_prefix(t, &old);
-        self.rewrite_everywhere(&mut change, &edit, &mentions, &[], &[])?;
-        self.rewrite_registered_formulas(&mut change, &edit, &mentions, &[])?;
-        self.rewrite_raw_sheet_names(&mut change, &old, new_name)?;
+        let needle = scan::Needle::new(&old);
+        let skipping = Skipping { needle: Some(&needle), quiet: Some(&quiet) };
+        let t = tick();
+        self.rewrite_everywhere(&mut change, &edit, &mentions, &[], &[], &skipping)?;
+        prof("rename: rewrite_everywhere", t);
+        let t = tick();
+        self.rewrite_registered_formulas(&mut change, &edit, &mentions, &[], &skipping)?;
+        prof("rename: rewrite_registered_formulas", t);
+        let t = tick();
+        self.rewrite_raw_sheet_names(&mut change, &old, new_name, &quiet)?;
+        prof("rename: rewrite_raw_sheet_names", t);
+        let t = tick();
         // Phase1: CELL/INFO callers and Everything (ADR-0009 §6)
         let seeds = self.formulas_where(&|t| {
             lex(t).is_ok_and(|toks| toks.iter().any(|k| matches!(&k.kind, TokKind::Func(f) if f == "CELL" || f == "INFO")))
         });
+        prof("rename: CELL/INFO seeds", t);
+        let t = tick();
         let inv = self.invalidate(&mut change, &seeds, Vec::new(), &[])?;
+        prof("rename: invalidate", t);
+        let t = tick();
         let wb_part = self.workbook_part.clone();
         {
             let doc = change.doc(&mut self.pkg, &wb_part)?;
@@ -1237,12 +1533,23 @@ impl Workbook {
                 after: after.clone(),
             });
         }
+        // a rename rewrites formula text, names and targets, no cell, string or style; the style
+        // scan reads text, so a name (old or new) with a scan name drops the style registry
+        // (the rewritten formulas, names and targets are text too: `numFmtId='9'!A1` is a formula
+        // naming a sheet `'9'`, and renaming that sheet changes what the scan reads)
+        let mut texts = vec![old.as_str(), new_name];
+        texts.extend(change.rewritten.iter().flat_map(|r| [r.before.as_str(), r.after.as_str()]));
+        change.keep = Keep::ALL.unless_style_scan_text(&texts);
+        change.narrow = Some((0..self.sheets.len()).map(Some).collect());
+        prof("rename: sheet list, targets, app.xml", t);
+        let t = tick();
         let out = self.commit(change, |plan, pkg| {
             for (src, id, _, after) in &targets {
                 plan.set_relationship_target(pkg, src.as_deref(), id, after)?;
             }
             Ok(())
         })?;
+        prof("rename: commit (+ narrowed rebuild)", t);
         self.record_structural(inv, false, 0);
         Ok(out)
     }
@@ -1278,7 +1585,7 @@ impl Workbook {
 
     /// Rewrites cell formulas (worksheets except `skip`), defined names and
     /// (renames only) `hyperlink/@location`s into the change.
-    fn rewrite_everywhere(&mut self, change: &mut Change, edit: &PrefixEdit<'_>, mentions: &dyn Fn(&str) -> bool, skip: &[usize], skip_parts: &[String]) -> Result<()> {
+    fn rewrite_everywhere(&mut self, change: &mut Change, edit: &PrefixEdit<'_>, mentions: &dyn Fn(&str) -> bool, skip: &[usize], skip_parts: &[String], skipping: &Skipping<'_>) -> Result<()> {
         fn refuse(part: &str, location: String) -> impl FnOnce(Unrewritable) -> Error + use<> {
             let part = part.to_owned();
             move |Unrewritable(why)| Error::UnrewritableReference { part, location: format!("{location} ({why})") }
@@ -1295,6 +1602,9 @@ impl Workbook {
             // a name local to a deleted sheet goes with it: not a rewrite
             // (review of PR #53, m2)
             if local.is_some_and(|l| skip.contains(&(l as usize))) {
+                continue;
+            }
+            if skipping.text_cannot_mention(text) {
                 continue;
             }
             if let Some(new) = rewrite_formula(text, edit, mentions).map_err(refuse(&wb_part, format!("definedName {name}")))? {
@@ -1316,6 +1626,9 @@ impl Workbook {
                 continue;
             }
             let Some(part) = &s.part else { continue };
+            if skipping.is_quiet(part) {
+                continue;
+            }
             let (cells, links) = {
                 let doc = self.pkg.xml_part(part)?;
                 let root = doc.root();
@@ -1325,6 +1638,9 @@ impl Workbook {
                         for (ci, c) in row.indexed_elements().filter(|(_, e)| e.is(sml::Cell::QNAME)) {
                             if let Some(f) = c.elements().find(|e| e.is(sml::CellFormula::QNAME)) {
                                 let text = crate::escape::decode(&f.text()).into_owned();
+                                if skipping.text_cannot_mention(&text) {
+                                    continue;
+                                }
                                 let r = c.attr(sml::Cell::ATTR_R).unwrap_or("?").to_owned();
                                 if let Some(new) = rewrite_formula(&text, edit, mentions).map_err(refuse(part, format!("{r} formula")))? {
                                     cells.push((ri, ci, r, text, new));
@@ -1337,6 +1653,7 @@ impl Workbook {
                 if rewrites(14) && let Some(hl) = root.elements().find(|e| e.is(sml::Hyperlinks::QNAME)) {
                     for (hi, h) in hl.indexed_elements().filter(|(_, e)| e.is(sml::Hyperlink::QNAME)) {
                         if let Some(loc) = h.attr(ooxml_core::QName::new("", "location"))
+                            && !skipping.text_cannot_mention(loc)
                             && let Some(new) = rewrite_location(loc, edit)
                         {
                             links.push((hi, h.attr(ooxml_core::QName::new("", "ref")).unwrap_or("?").to_owned(), loc.to_owned(), new));
@@ -1375,6 +1692,9 @@ impl Workbook {
             .map(str::to_owned)
             .collect();
         for part in charts {
+            if skipping.is_quiet(&part) {
+                continue;
+            }
             let bytes = self.pkg.read_part(&part)?;
             let Ok(doc) = XmlDocument::parse(&bytes) else {
                 // quick-xml may read what the tree parser refuses (DTD, depth):
@@ -1393,6 +1713,9 @@ impl Workbook {
                     continue;
                 }
                 let text = n.text().into_owned();
+                if skipping.text_cannot_mention(&text) {
+                    continue;
+                }
                 let Some(new) = rewrite_formula(&text, edit, mentions).map_err(refuse(&part, "c:f".into()))? else { continue };
                 let span = n.span().ok_or_else(|| malformed("c:f span"))?;
                 let Some((close, _)) = span.close else { return Err(malformed("c:f without text")) };
@@ -1431,7 +1754,7 @@ impl Workbook {
     /// table, review of PR #53 B2): a pivot cache's `worksheetSource/@sheet`
     /// is rewritten; a consolidation `rangeSet/@sheet` or `dataRef/@sheet`
     /// naming the sheet refuses. A source with `r:id` is another workbook.
-    fn rewrite_raw_sheet_names(&mut self, change: &mut Change, old: &str, new: &str) -> Result<()> {
+    fn rewrite_raw_sheet_names(&mut self, change: &mut Change, old: &str, new: &str, quiet: &HashSet<String>) -> Result<()> {
         let of = fold(old);
         let parts: Vec<String> = self
             .pkg
@@ -1440,6 +1763,12 @@ impl Workbook {
             .map(str::to_owned)
             .collect();
         for p in parts {
+            let pivot = self.pkg.content_type(&p).is_some_and(|ct| ct.ends_with("pivotCacheDefinition+xml"));
+            // a part whose text cannot name the sheet has no `sheet` attribute that equals it; a
+            // pivot cache that does not parse refuses whatever it says, so those are read
+            if !pivot && quiet.contains(&p) {
+                continue;
+            }
             let bytes = self.pkg.read_part(&p)?;
             // pre-filter on the element names, which XML cannot escape: the
             // name itself may be written with entities (`R&amp;D`, `D&#97;ta`)
@@ -1447,7 +1776,6 @@ impl Workbook {
             if !["worksheetSource", "rangeSet", "dataRef"].iter().any(|e| bytes.windows(e.len()).any(|w| w == e.as_bytes())) {
                 continue;
             }
-            let pivot = self.pkg.content_type(&p).is_some_and(|ct| ct.ends_with("pivotCacheDefinition+xml"));
             let Ok(d) = XmlDocument::parse(&bytes) else {
                 if pivot {
                     return Err(Error::UnrewritableReference { part: p, location: "a pivot cache this version cannot parse".into() });
@@ -1490,9 +1818,13 @@ impl Workbook {
     /// Stages formulas in the additional ADR-0018 locations. Legacy writers
     /// retain their existing report labels and serialization order.
     fn rewrite_registered_formulas(
-        &self, change: &mut Change, edit: &PrefixEdit<'_>, mentions: &dyn Fn(&str) -> bool, skip: &[String],
+        &self, change: &mut Change, edit: &PrefixEdit<'_>, mentions: &dyn Fn(&str) -> bool, skip: &[String], skipping: &Skipping<'_>,
     ) -> Result<()> {
         for part in self.pkg.part_names().filter(|part| !skip.iter().any(|p| p == part)) {
+            // untouched by this change and unable to name the sheet: nothing in it is a mention
+            if skipping.is_quiet(part) && !change.docs.contains_key(part) && !change.bytes.contains_key(part) {
+                continue;
+            }
             let ct = self.pkg.content_type(part).unwrap_or_default();
             let ct = ct.split(';').next().unwrap_or_default().trim().to_ascii_lowercase();
             let kind = if ct == CT_WORKSHEET && self.sheets.iter().any(|sheet| sheet.part.as_deref() == Some(part)) {
@@ -1558,7 +1890,13 @@ impl Workbook {
     /// The closed-world scan over every XML part except `skip` (ADR-0009
     /// §6): a mention of `name` in sheet-prefix form outside the places
     /// this version rewrites (or leaves on purpose) refuses.
-    fn closed_world_scan(&self, name: &str, skip: &[String], edit: &PrefixEdit<'_>) -> Result<()> {
+    ///
+    /// Returns the parts it did not need to scan because their raw text cannot
+    /// name the sheet (`scan::Needle::part_cannot_mention`): no later pass over
+    /// the package's own bytes of such a part can find a mention either.
+    fn closed_world_scan(&self, name: &str, skip: &[String], edit: &PrefixEdit<'_>) -> Result<HashSet<String>> {
+        let needle = scan::Needle::new(name);
+        let mut quiet = HashSet::new();
         let worksheets: HashSet<&str> = self.sheets.iter().filter(|s| s.kind == SheetKind::Worksheet).filter_map(|s| s.part.as_deref()).collect();
         for p in self.pkg.part_names() {
             if skip.iter().any(|s| s == p) || Some(p) == self.calc_chain.as_deref() {
@@ -1591,9 +1929,14 @@ impl Workbook {
             } else {
                 locations::additional_part(&essence)
             };
-            scan_part(p, &self.pkg.read_part(p)?, kind, name, Some(edit))?;
+            let bytes = self.pkg.read_part(p)?;
+            if needle.part_cannot_mention(&bytes) {
+                quiet.insert(p.to_owned());
+                continue;
+            }
+            scan_part(p, &bytes, kind, name, Some(edit))?;
         }
-        Ok(())
+        Ok(quiet)
     }
 
     // ------------------------------------------------------------ delete
@@ -1693,18 +2036,49 @@ impl Workbook {
         let names: Vec<String> = self.sheets.iter().map(|s| s.name.clone()).collect();
         let worksheet: Vec<bool> = self.sheets.iter().map(|s| s.kind == SheetKind::Worksheet).collect();
         let edit = PrefixEdit::Delete { deleted: d, order, names, worksheet };
-        self.closed_world_scan(&entry.name, &skip, &edit)?;
+        let _ = self.closed_world_scan(&entry.name, &skip, &edit)?;
         let mut change = Change { allow_empty: allow_empty && visible.is_empty(), ..Change::default() };
+        let mut removal = crate::registry::styles::StyleUses::default();
         if entry.kind == SheetKind::Worksheet && set.iter().any(|p| same_name(p, &part)) {
-            change.removed_shared_refs = crate::registry::scan_sheet(&self.pkg.read_part(&part)?)?.shared as i64;
+            let scan = crate::registry::scan_sheet(&self.pkg.read_part(&part)?)?;
+            change.removed_shared_refs = scan.shared as i64;
+            removal.add_sheet_scan(&scan);
+        }
+        // The string registry is kept, its `t="s"` count lowered by the sheet's cells (the scan
+        // above, of the part that goes with it) and by the strips of `invalidate`: no other
+        // census sheet loses cells (the sheet's part is `set`'s first member; another sheet's
+        // part is kept by the fixpoint of `closed_set`, its workbook relationship being a use
+        // from outside the set). The styles are kept when nothing that leaves reaches a maximum the
+        // style registry holds (`Styles::survives_removal`): the sheet's largest `s` (above), the
+        // text of its parts and of their relationships, of the workbook's relationships (the
+        // sheet's entry goes) and of every part the op stages (added by `commit`).
+        for p in &set {
+            removal.add_part(self, p);
+            removal.add_part(self, &ooxml_core::opc::rels_part_name(Some(p)));
+        }
+        removal.add_part(self, &ooxml_core::opc::rels_part_name(Some(&self.workbook_part)));
+        // the calcChain the commit removes below (not under Deferred) (#574 m1)
+        if self.policy != CalcPolicy::Deferred && let Some(cc) = &self.calc_chain {
+            removal.add_part(self, cc);
+        }
+        change.style_removal = Some(removal);
+        change.scan_staged_for_styles = true;
+        change.keep = Keep::ALL;
+        #[cfg(test)]
+        {
+            change.deleted_refs = change.removed_shared_refs;
+            change.deleting = true;
+            if DELETING_OPS_KEEP.with(std::cell::Cell::get) {
+                change.keep = Keep::ALL;
+            }
         }
         // the `t="s"` cells the delete takes with the sheet (the strips of
         // `invalidate` add to the field under the strip policy only)
         let sst_removed = change.removed_shared_refs;
         let ename = entry.name.clone();
         let mentions = move |t: &str| names::mentions_prefix(t, &ename);
-        self.rewrite_everywhere(&mut change, &edit, &mentions, &[d], &skip)?;
-        self.rewrite_registered_formulas(&mut change, &edit, &mentions, &skip)?;
+        self.rewrite_everywhere(&mut change, &edit, &mentions, &[d], &skip, &Skipping::NOTHING)?;
+        self.rewrite_registered_formulas(&mut change, &edit, &mentions, &skip, &Skipping::NOTHING)?;
         if strict {
             // everything that refers to the sheet counts, including what
             // the lenient delete leaves alone: 3-D spans through it,
@@ -1964,6 +2338,26 @@ impl Workbook {
 
 type FormulaRewrite = (std::ops::Range<usize>, RewrittenLocation, bool);
 
+/// What a rename may leave unread (the prefilter of `scan::Needle`, ADR-0009 §6 note): `quiet`
+/// are the parts the closed-world scan found unable to name the sheet, `needle` is for a text
+/// or a part read here. A delete passes [`Skipping::NOTHING`].
+struct Skipping<'a> {
+    needle: Option<&'a scan::Needle>,
+    quiet: Option<&'a HashSet<String>>,
+}
+
+impl Skipping<'_> {
+    const NOTHING: Skipping<'static> = Skipping { needle: None, quiet: None };
+
+    fn text_cannot_mention(&self, text: &str) -> bool {
+        self.needle.is_some_and(|n| n.text_cannot_mention(text))
+    }
+
+    fn is_quiet(&self, part: &str) -> bool {
+        self.quiet.is_some_and(|q| q.contains(part))
+    }
+}
+
 #[expect(clippy::too_many_arguments, reason = "the traversal carries the same dispatch context at each node")]
 fn collect_registered_formulas(
     source: &str, node: &ooxml_core::RawNode, path: &mut Vec<(String, String)>, extension: Option<&str>, kind: PartKind,
@@ -2045,4 +2439,41 @@ fn collect_registered_formulas(
     }
     path.pop();
     Ok(())
+}
+
+#[cfg(test)]
+thread_local! {
+    /// Mutant: every structural op drops the registries, as `rebuild` does.
+    pub(crate) static STRUCTURAL_DROPS_REGISTRIES: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+#[cfg(test)]
+thread_local! {
+    /// Mutant: a structural op restores the string registry even after a strip of `t="s"` cells.
+    pub(crate) static STRUCTURAL_KEEPS_STRIPPED_STRINGS: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+#[cfg(test)]
+thread_local! {
+    /// Mutant: a deleting op (`delete_sheet`, `delete_rows`, `delete_cols`) restores both
+    /// registries unconditionally, as the adding ops do (the registries count what it deletes).
+    pub(crate) static DELETING_OPS_KEEP: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+#[cfg(test)]
+thread_local! {
+    /// Mutant: a delete lowers the kept string registry by the deleted cells only, not by the
+    /// `t="s"` caches its strip clears.
+    pub(crate) static DELETE_FORGETS_STRIPPED_USES: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    /// Mutant: a delete lowers the kept string registry twice.
+    pub(crate) static DELETE_SUBTRACTS_TWICE: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    /// Mutant: a delete keeps the string registry even when a cell is both deleted and stripped
+    /// (the guard of `deleted_cell_is_stripped` removed).
+    pub(crate) static DELETE_IGNORES_OVERLAP: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+#[cfg(test)]
+thread_local! {
+    /// Mutant: a name the style scan reads (`dxfId`, ...) does not drop the style registry.
+    pub(crate) static STYLE_SCAN_TEXT_IGNORED: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
 }

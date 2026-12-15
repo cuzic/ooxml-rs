@@ -556,13 +556,14 @@ fn main() -> std::result::Result<(), Box<dyn std::error::Error>> {
         ),
         (
             "48-p5e1-chart-scatter.xlsx",
-            "a scatter chart titled ‘Scatter’ over the numeric D column",
+            "a scatter chart titled ‘Scatter’ with circle markers over the numeric D column",
             Box::new(|| {
                 Chart::new(ChartType::Scatter)
                     .series(
                         Series::values("Sheet1!$B$2:$B$4")
                             .categories("Sheet1!$D$2:$D$4")
-                            .name("Sheet1!$B$1"),
+                            .name("Sheet1!$B$1")
+                            .marker(ChartMarker::Circle),
                     )
                     .title("Scatter")
                     .x_axis_title("Input")
@@ -583,6 +584,17 @@ fn main() -> std::result::Result<(), Box<dyn std::error::Error>> {
                     .title("Area growth")
                     .x_axis_title("Categories")
                     .y_axis_title("Amount")
+            }),
+        ),
+        (
+            "53-p5e1-chart-no-title.xlsx",
+            "a column chart with one series named ‘Values’. Check whether Excel shows an automatic title",
+            Box::new(|| {
+                Chart::new(ChartType::Column).series(
+                    Series::values("Sheet1!B2:B4")
+                        .categories("Sheet1!A2:A4")
+                        .name("Sheet1!B1"),
+                )
             }),
         ),
     ];
@@ -651,6 +663,13 @@ fn main() -> std::result::Result<(), Box<dyn std::error::Error>> {
     wb.save(out_dir.join("51-p5e2-chartsheet.xlsx"))?;
     md.push_str("- [ ] Open `51-p5e2-chartsheet.xlsx` without repair. The Sales chart tab displays a column chart titled ‘Regional sales’ using the data on Sheet1. Save and reopen.\n");
 
+    let mut wb = Workbook::open(out_dir.join("51-p5e2-chartsheet.xlsx"))?;
+    wb.worksheet()?.write_number(0, 1, 42.0)?;
+    assert_eq!(wb.refresh_chart_caches()?, 1);
+    wb.save(out_dir.join("52-p5e3-chart-refresh.xlsx"))?;
+    md.push_str("\n## Phase 5e-3 — chart cache refresh (ADR-0017)\n\n");
+    md.push_str("- [ ] Open `52-p5e3-chart-refresh.xlsx` without repair. The Sales chart tab plots the new North value (42), with South and West still at 20 and 30. Save and reopen.\n");
+
     md.push_str(CHECKLIST_TAIL);
     std::fs::write(out_dir.join("CHECKLIST.md"), md)?;
     // Self-check before handing the bundle over: every output re-opens with
@@ -678,6 +697,8 @@ fn main() -> std::result::Result<(), Box<dyn std::error::Error>> {
             "49-p5e1-chart-area.xlsx",
             rename_out,
             "51-p5e2-chartsheet.xlsx",
+            "52-p5e3-chart-refresh.xlsx",
+            "53-p5e1-chart-no-title.xlsx",
         ])
         .collect();
     for out in &outs {

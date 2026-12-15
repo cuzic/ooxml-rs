@@ -11,7 +11,7 @@
 use super::ids::{Axis, Run, StepKind};
 use super::op::{Op, OpInput, OpKind, SpliceStep, splice_cells};
 use super::replay::Mark;
-use super::{Accepted, Journal, JournalError};
+use super::{Accepted, Fast, Journal, JournalError};
 use crate::error::Error;
 
 impl Journal {
@@ -90,7 +90,7 @@ impl Journal {
         if !cells.is_empty() {
             let write = OpInput {
                 sheet: input.sheet,
-                kind: OpKind::WriteCells(cells),
+                kind: OpKind::WriteCells { cells, groups: false },
             };
             match self.accept(&write, seq, None) {
                 Ok(Accepted {
@@ -108,6 +108,7 @@ impl Journal {
             }
         }
         Ok(Accepted {
+            fast: Fast::default(),
             applied: wrote || steps.iter().any(|s| matches!(s, SpliceStep::Structural { .. })),
             op: Op::Splice { sheet, steps },
             targets,
@@ -166,7 +167,7 @@ impl Journal {
             let SpliceStep::Write { cells, .. } = s else {
                 continue;
             };
-            let (_, run) = insert.ok_or(JournalError::Broken)?;
+            let (_, run) = insert.ok_or(JournalError::Broken { at: self.commit_mark })?;
             for (row, col, v) in cells {
                 let (main, cross) = match axis {
                     Axis::Row => (

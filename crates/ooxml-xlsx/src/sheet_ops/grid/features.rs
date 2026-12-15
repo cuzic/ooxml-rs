@@ -7,6 +7,7 @@ use ooxml_core::{Content, LensMut, RawItem, SimpleType};
 
 const MC: &str = "http://schemas.openxmlformats.org/markup-compatibility/2006";
 const DRAWING_NS: &str = "http://schemas.openxmlformats.org/drawingml/2006/spreadsheetDrawing";
+const CHART_DRAWING_NS: &str = "http://schemas.openxmlformats.org/drawingml/2006/chartDrawing";
 const DRAWING_ROOT: QName = QName::new(DRAWING_NS, "wsDr");
 const CT_DRAWING: &str = "application/vnd.openxmlformats-officedocument.drawing+xml";
 const REL_DRAWING: &str =
@@ -17,6 +18,11 @@ pub(super) struct Features {
     rewrites: Vec<(Vec<usize>, QName, Update)>,
     removals: Vec<(Vec<usize>, QName, Vec<usize>)>,
     splits: Vec<ColumnSplit>,
+    /// A `<col>` element is deleted (shifted past XFD): its `style` leaves the package, so
+    /// the style registry's `max_ref` is no longer what a scan finds.
+    pub(super) drops_col: bool,
+    /// What the removed nodes take out of a style scan (a `col`'s `style`, a rule's `dxfId`).
+    pub(super) removed: crate::registry::styles::StyleUses,
 }
 
 struct ColumnSplit {
@@ -112,6 +118,8 @@ elements! {
     TableFormula: crate::SML_NS, "calculatedColumnFormula";
     TotalsFormula: crate::SML_NS, "totalsRowFormula";
     PivotWorksheetSource: crate::SML_NS, "worksheetSource";
+    DrawingShape: DRAWING_NS, "sp";
+    ChartDrawingShape: CHART_DRAWING_NS, "sp";
     DrawingCol: DRAWING_NS, "col";
     DrawingColOffset: DRAWING_NS, "colOff";
     DrawingRow: DRAWING_NS, "row";
@@ -188,6 +196,26 @@ struct Site<'a> {
     area: Option<&'a str>,
     filter: Option<CellRange>,
     breaks: Option<Axis>,
+    in_alternate_content: bool,
+}
+
+/// This bounded L46 rewrite keeps the existing text link's single-cell form.
+fn surviving_absolute_text_link(before: &str, after: &str) -> bool {
+    let Ok(tokens) = lex(before) else {
+        return false;
+    };
+    let [token] = tokens.as_slice() else {
+        return false;
+    };
+    token.start == 0
+        && token.end == before.len()
+        && !after.ends_with("#REF!")
+        && matches!(
+            &token.kind,
+            TokKind::Ref(reference)
+                if matches!(reference.prefix, Prefix::Sheet(_))
+                    && matches!(reference.area, Area::Cell { row, col } if row.abs && col.abs)
+        )
 }
 
 impl Planner<'_, '_> {
@@ -293,6 +321,7 @@ impl Planner<'_, '_> {
             return Ok(false);
         }
         names.push((ns.into(), local.into()));
+        site.in_alternate_content |= ns == MC && local == "AlternateContent";
         if local == "worksheetSource" {
             self.pivot_source(node, path, names)?;
         }
@@ -347,6 +376,9 @@ impl Planner<'_, '_> {
         let band = self.ctx.band;
         if self.own() && matches!(local, "col" | "brk") && ns == crate::SML_NS {
             remove_node = self.numeric(node, path, site)?;
+            if remove_node && local == "col" {
+                self.edits.drops_col = true;
+            }
         }
         if !remove_node
             && self.own()
@@ -421,11 +453,16 @@ impl Planner<'_, '_> {
                     || ns == NS_X14 && local == "conditionalFormatting" && child.is(XmSqref::QNAME))
                 {
                     alive += 1;
-                    manual += usize::from(matches!(child.attr(attr("man")), Some("1" | "true")));
+                    manual += usize::from(
+                        child.is(BreakItem::QNAME)
+                            && child.attr(attr("man")).and_then(ooxml_core::value::parse_bool)
+                                == Some(true),
+                    );
                 }
                 path.pop();
             }
             if !gone.is_empty() {
+                self.edits.removed.add_container(node);
                 remove_node = alive == 0
                     && (ns == NS_X14 && local == "conditionalFormatting"
                         || matches!(
@@ -471,6 +508,7 @@ impl Planner<'_, '_> {
         }
         names.pop();
         if remove_node {
+            self.edits.removed.add_node(node);
             removed(
                 self.report,
                 self.part,
@@ -559,7 +597,12 @@ impl Planner<'_, '_> {
             if after == before {
                 return Ok(Rewrite::Keep);
             }
-            if matches!(row.id, 30 | 42 | 46 | 48 | 55 | 56 | 70) {
+            if matches!(row.id, 30 | 42 | 48 | 55 | 56 | 70) {
+                return Err(self.blocked(local));
+            }
+            if row.id == 46
+                && (site.in_alternate_content || !surviving_absolute_text_link(before, &after))
+            {
                 return Err(self.blocked(local));
             }
             if row.id == 21 && after.contains("#REF!") && !before.contains("#REF!") {
@@ -969,6 +1012,16 @@ pub(super) fn objects(
     change: &mut Change,
     report: &mut StructuralEditReport,
 ) -> Result<()> {
+    let mut note_patches: BTreeMap<_, _> = crate::comments::plan_note_grid(
+        &mut wb.pkg,
+        part,
+        ctx.band.axis,
+        matches!(ctx.band.shift, Shift::Insert { .. }),
+        |index, what| ctx.band.after(index, what),
+    )?
+    .into_iter()
+    .map(|patch| (patch.part.clone(), patch))
+    .collect();
     let mut ownership = HashMap::new();
     let mut shared_objects = HashSet::new();
     let mut direct_drawings = HashSet::new();
@@ -983,7 +1036,7 @@ pub(super) fn objects(
                     let mapping = content_type.eq_ignore_ascii_case(locations::CT_SINGLE_XML_CELLS);
                     // These parts may be edited only when no other sheet refers
                     // to them. Compare by the package name, including aliases.
-                    let target = if (mapping || drawing) && resolved != target {
+                    let target = if (mapping || drawing || note_patches.contains_key(resolved)) && resolved != target {
                         resolved.to_owned()
                     } else {
                         target
@@ -1042,8 +1095,8 @@ pub(super) fn objects(
             continue;
         }
         let chart_doc;
-        let parsed = if chart {
-            // Charts inserted or rewritten in this session have staged bytes.
+        let parsed = if chart || note_patches.contains_key(&name) {
+            // Parts rewritten in this session may have staged bytes.
             // Parse the current part so successive grid edits see the last rewrite.
             chart_doc = wb
                 .pkg
@@ -1068,8 +1121,15 @@ pub(super) fn objects(
             && direct_drawings.contains(&name)
             && !shared_objects.contains(&name)
             && doc.root().is(DRAWING_ROOT);
+        let note_patch = own.then(|| note_patches.remove(&name)).flatten();
         if own && !move_anchors {
-            check_object(doc.root(), ctx.band, &name, false)?;
+            check_object_with_notes(
+                doc.root(),
+                ctx.band,
+                &name,
+                false,
+                note_patch.as_ref().map(|patch| &patch.handled),
+            )?;
         }
         if own {
             let registered_mapping_root = kind == PartKind::SingleXmlCells
@@ -1098,7 +1158,17 @@ pub(super) fn objects(
             &mut Vec::new(),
             Site::default(),
         )?;
-        if !planner.chart_edits.is_empty() {
+        if let Some(patch) = note_patch {
+            if !planner.chart_edits.is_empty() || !planner.edits.is_empty() {
+                return Err(Error::StructureBlocked {
+                    part: name,
+                    place: "additional note part changes".into(),
+                });
+            }
+            let updated = XmlDocument::parse_with(&patch.bytes, &wb.pkg.parse_options())?;
+            report.rewritten.extend(patch.rewritten);
+            change.docs.insert(name, updated);
+        } else if !planner.chart_edits.is_empty() {
             let source = doc.source();
             let mut edits = planner.chart_edits;
             edits.sort_by_key(|(span, _)| span.start);
@@ -1114,6 +1184,9 @@ pub(super) fn objects(
         } else if !planner.edits.is_empty() {
             planner.edits.rewrite(change.doc(&mut wb.pkg, &name)?)?;
         }
+    }
+    if let Some((name, _)) = note_patches.into_iter().next() {
+        return Err(Error::StructureBlocked { part: name, place: "unresolved note ownership".into() });
     }
     // The workbook context may expose pivot parts not listed under an ordinary location.
     if !wb.contexts[&ctx.edited].pivots.is_empty()
@@ -1213,8 +1286,19 @@ impl Planner<'_, '_> {
 }
 
 fn check_object(node: &RawNode, band: Band, part: &str, direct_drawing_child: bool) -> Result<()> {
+    check_object_with_notes(node, band, part, direct_drawing_child, None)
+}
+
+fn check_object_with_notes(
+    node: &RawNode,
+    band: Band,
+    part: &str,
+    direct_drawing_child: bool,
+    handled: Option<&HashSet<usize>>,
+) -> Result<()> {
     let local = node.name().local();
-    if matches!(local, "comment" | "threadedComment" | "location")
+    let handled_node = handled.is_some_and(|handled| node.span().is_some_and(|span| handled.contains(&span.start)));
+    if !handled_node && matches!(local, "comment" | "threadedComment" | "location")
         && let Some(reference) = node.attr(attr("ref"))
     {
         band.blocked(CellRange::parse(reference)?, part, local)?;
@@ -1245,7 +1329,7 @@ fn check_object(node: &RawNode, band: Band, part: &str, direct_drawing_child: bo
             }
         }
     }
-    if node.name().ns() == "urn:schemas-microsoft-com:office:excel"
+    if !handled_node && node.name().ns() == "urn:schemas-microsoft-com:office:excel"
         && matches!(
             (band.axis, local),
             (Axis::Row, "Row") | (Axis::Column, "Column")
@@ -1253,7 +1337,7 @@ fn check_object(node: &RawNode, band: Band, part: &str, direct_drawing_child: bo
     {
         check_marker(band, &node.text(), part)?;
     }
-    if local == "Anchor" && node.name().ns() == "urn:schemas-microsoft-com:office:excel" {
+    if !handled_node && local == "Anchor" && node.name().ns() == "urn:schemas-microsoft-com:office:excel" {
         let text = node.text();
         let markers: Vec<_> = text.split(',').collect();
         let coordinate = match band.axis {
@@ -1272,7 +1356,7 @@ fn check_object(node: &RawNode, band: Band, part: &str, direct_drawing_child: bo
     }
     let drawing_root = node.is(DRAWING_ROOT);
     for child in node.elements() {
-        check_object(child, band, part, drawing_root)?;
+        check_object_with_notes(child, band, part, drawing_root, handled)?;
     }
     Ok(())
 }

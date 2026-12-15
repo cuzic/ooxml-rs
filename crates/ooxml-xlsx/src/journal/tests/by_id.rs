@@ -122,6 +122,40 @@ fn a_refused_structural_op_leaves_the_model_log_and_workbook_alone() {
     assert!(!p.seq_rec.structural_ops);
 }
 
+/// PR #513 round 2 m1: the record of the sheets a structural op touched is by
+/// id across a `move_sheet`, not by the position the op named. After `move_sheet`, position 0
+/// holds the Base's sheet 1.
+#[test]
+fn the_structural_sheet_record_is_by_id_after_a_sheet_move() {
+    let mut p = Pair::new(&oracle_workbook("A1:C5"));
+    p.step(super::sheets::sheet_op(0, crate::journal::op::SheetCall::Move { to: 1 })).unwrap();
+    p.step_structural(op(0, Axis::Row, true, 4, 1)).expect("an insert after the data");
+    assert_eq!(p.struct_log.len(), 1);
+    assert_eq!(p.struct_sheet_ids, BTreeSet::from([1]), "position 0 is Base sheet 1");
+    assert_eq!(p.journal_side_record(&p.j).structural_sheets, BTreeSet::from([1]));
+}
+
+/// PR #556 round 1 m1: the id is stable across `move_sheet` only. `Model` does not track a
+/// delete or a mid-book add, so after one the recorded value is the position the op named,
+/// not the Base's id; the writer (`struct_sheet_ids`) and the reader (the side record that
+/// `p_dimension` checks) still agree, which is all the predicate needs.
+#[test]
+fn the_structural_sheet_record_is_a_position_after_a_delete_or_an_add() {
+    // Sa, Sb, Sc, Sd: Sd is Base sheet 3
+    let mut p = Pair::new(&super::sheets::book());
+    p.step(super::sheets::del("Sb")).unwrap();
+    p.step_structural(op(2, Axis::Row, true, 9, 1)).expect("an insert below the data of Sd");
+    assert_eq!(p.struct_log.len(), 1);
+    assert_eq!(p.struct_sheet_ids, BTreeSet::from([2]), "Sd is now at position 2: the position, not Base id 3");
+    assert_eq!(p.journal_side_record(&p.j).structural_sheets, p.struct_sheet_ids, "writer and reader agree");
+    // an add before it shifts the position the other way
+    let mut p = Pair::new(&super::sheets::book());
+    p.step(super::sheets::add("Sn", 1)).unwrap();
+    p.step_structural(op(4, Axis::Row, true, 9, 1)).expect("an insert below the data of Sd");
+    assert_eq!(p.struct_sheet_ids, BTreeSet::from([4]), "Sd is at position 4: the position, not Base id 3");
+    assert_eq!(p.journal_side_record(&p.j).structural_sheets, p.struct_sheet_ids, "writer and reader agree");
+}
+
 #[test]
 fn the_sequential_side_satisfies_every_predicate_through_structural_ops() {
     let runs: Vec<(&str, Vec<u8>, Vec<StructOp>)> = vec![
@@ -231,7 +265,7 @@ fn the_probe_clause_fails_a_targeted_cell_the_probe_stripped() {
 fn the_probe_stops_at_a_refused_structural_op() {
     // the first op is refused (a 3-D range would change); the probe reports
     // it and keeps what the earlier ops stripped
-    let ops = [op(0, Axis::Row, true, 2, 1), op(0, Axis::Row, true, 0, 1)];
+    let ops = [op(0, Axis::Row, true, 2, 1), op(0, Axis::Row, true, 0, 1)].map(super::model::ProbeOp::Struct);
     let (strips, refused) = probe_strips(&position_workbook(), &ops);
     assert!(refused);
     assert!(strips.contains(&id("C4")));

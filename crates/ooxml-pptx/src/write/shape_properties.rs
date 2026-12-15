@@ -65,7 +65,7 @@ fn num(node: &RawNode, attr: &'static str) -> Option<i64> {
     node.attr(un(attr))?.parse().ok()
 }
 
-fn validate_rect(rect: Rect) -> Result<()> {
+pub(super) fn validate_rect(rect: Rect) -> Result<()> {
     if [rect.x, rect.y]
         .into_iter()
         .all(|v| (-27_273_042_329_600..=MAX_COORD).contains(&v))
@@ -105,7 +105,7 @@ fn set_num<E: ElementSpec>(
     Ok(())
 }
 
-fn write_box<E, O, X>(node: &mut LensMut<'_, E>, value: Rect) -> Result<()>
+pub(super) fn write_box<E, O, X>(node: &mut LensMut<'_, E>, value: Rect) -> Result<()>
 where
     E: ElementSpec,
     O: ChildOf<E>,
@@ -818,7 +818,7 @@ impl ShapeMut<'_> {
         Ok(())
     }
 
-    fn preset(&self) -> Result<Option<&RawNode>> {
+    fn preset(&self) -> Result<Option<dml::ShapeTypeValues>> {
         let shape = self.node();
         if shape.is(GraphicFrame::QNAME) {
             return Err(graphics_error());
@@ -830,16 +830,15 @@ impl ShapeMut<'_> {
         if props.is_some_and(|node| child(node, dml::CustomGeometry::QNAME).is_some()) {
             return Err(Error::UnsupportedGeometry);
         }
-        Ok(props.and_then(|node| child(node, PresetGeometry::QNAME)))
+        Ok(props
+            .and_then(|node| child(node, PresetGeometry::QNAME))
+            .and_then(|node| node.attr(PresetGeometry::ATTR_PRST))
+            .and_then(dml::ShapeTypeValues::parse))
     }
 
     /// Writes a preset shape. Changing the preset removes its old adjustment list.
     pub fn set_preset(&mut self, preset: dml::ShapeTypeValues) -> Result<()> {
-        if self
-            .preset()?
-            .and_then(|node| node.attr(PresetGeometry::ATTR_PRST))
-            == Some(preset.as_str())
-        {
+        if self.preset()? == Some(preset) {
             return Ok(());
         }
         let mut staged = self.doc.clone();
@@ -858,8 +857,7 @@ impl ShapeMut<'_> {
     /// 365 refuses to open a preset whose `a:avLst` holds only some of its
     /// adjustments (issue #113); an empty list or a complete one opens.
     pub fn set_adjustment(&mut self, name: &str, value: i64) -> Result<()> {
-        let geometry = self.preset()?;
-        let preset = geometry.and_then(|node| node.attr(PresetGeometry::ATTR_PRST));
+        let preset = self.preset()?.map(EnumType::as_str);
         let defaults = preset.and_then(|preset| {
             let index = PRESET_ADJUSTMENTS
                 .binary_search_by_key(&preset, |(name, _)| *name)

@@ -14,7 +14,7 @@
 //! both parts are edited on clones and installed in one registry
 //! transaction, so a refusal changes nothing.
 
-use ooxml_core::{PartContent, QName, RawNode, RegistryPlan, XmlDocument};
+use ooxml_core::{PartContent, QName, RawItem, RawNode, RegistryPlan, XmlDocument};
 use ooxml_schema::dml;
 
 use super::{EditPart, Guard, TextBodyMut, node_at};
@@ -653,13 +653,20 @@ fn clear_placeholder(data: &mut XmlDocument, pl: usize, pt: usize) -> Result<()>
 
 fn remove_data_model_ext(data: &mut XmlDocument) -> Result<()> {
     let Some((li, ei, _)) = data_model_ext(data.root()) else { return Ok(()) };
-    let only = node_at(data.root(), &[li]).expect("extLst").elements().count() == 1;
     let mut root = data.lens_mut::<dml::DgmDataModelRoot>()?;
-    if only {
+    let mut list = root
+        .child_mut::<dml::DgmDataModelExtensionList>()
+        .ok_or(Error::NotSmartArt)?;
+    list.remove_at(ei);
+    let list = list.node();
+    // As with slide comment extensions, only ordinary XML whitespace is
+    // disposable here. CDATA, comments and processing instructions stay.
+    if list.attrs().iter().all(|attr| attr.name().is_namespace_declaration())
+        && list.children().iter().all(|item| {
+            matches!(item, RawItem::Text(text) if text.is_whitespace() && !text.is_cdata())
+        })
+    {
         root.remove_at(li);
-    } else {
-        let mut lst = root.into_child_at::<dml::DgmDataModelExtensionList>(li).ok_or(Error::NotSmartArt)?;
-        lst.remove_at(ei);
     }
     Ok(())
 }

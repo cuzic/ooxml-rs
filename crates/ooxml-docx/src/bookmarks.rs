@@ -9,6 +9,7 @@ use ooxml_schema::wml::{
     RunProperties, Table, TableCell, TableRow,
 };
 
+use crate::comments::check_alternate_content;
 use crate::document::node_at;
 use crate::fields::FieldScan;
 use crate::names::{ANCHORS, BOOKMARK_END, BOOKMARK_START, NAME, W_ID, bookmark_key, descendants, is, w};
@@ -45,6 +46,7 @@ struct BookmarkScope {
     starts: usize,
     field: bool,
     anchor: bool,
+    story_parts: Vec<String>,
 }
 
 impl Document {
@@ -178,6 +180,7 @@ impl Document {
     }
 
     /// Remove the uniquely named bookmark. References and ambiguous marker pairs refuse.
+    /// Either marker inside `mc:AlternateContent` is `UnsupportedContext`.
     pub fn remove_bookmark(&mut self, name: &str) -> Result<()> {
         self.write_gate_w1_w3()?;
         let used = self.bookmark_scope(name)?;
@@ -194,7 +197,7 @@ impl Document {
 
         let folded = bookmark_key(name);
         let invalid = || Error::InvalidBookmark { name: name.into() };
-        for part in self.registry_parts_with_glossary(&[], false)? {
+        for part in used.story_parts {
             let story = self.stories().find(|s| s.id().part() == part).map(|s| s.index());
             let xml = self.pkg.xml_part(&part)?;
             let markers = marker_paths(xml.root());
@@ -211,6 +214,8 @@ impl Document {
             if start >= end || ends.next().is_some() || markers.iter().filter(|(_, n)| n.is(BOOKMARK_START) && same_id(n)).count() != 1 {
                 return Err(invalid());
             }
+            check_alternate_content(xml.root(), start)?;
+            check_alternate_content(xml.root(), end)?;
             let affected = story.map_or_default(|story| {
                 let index = &self.stories[story.get()].index;
                 index
@@ -246,10 +251,10 @@ impl Document {
             starts: 0,
             field: false,
             anchor: false,
+            story_parts: self.annotation_story_parts()?,
         };
-        let story_parts = self.registry_parts_with_glossary(&[], false)?;
         for part in self.registry_parts(&[])? {
-            let in_story = story_parts.binary_search(&part).is_ok();
+            let in_story = used.story_parts.binary_search(&part).is_ok();
             let root = self.pkg.xml_part(&part)?.root();
             used.field |= in_story && FieldScan::bookmark_targets(root).contains(&name);
             for node in descendants(root).filter(|n| n.name().ns() == NS_W) {

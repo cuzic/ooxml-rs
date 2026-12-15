@@ -48,7 +48,11 @@ pub(crate) fn spark(entries: &[(&str, &str)]) -> OpInput {
 }
 
 pub(crate) fn table(range: &str, f: impl FnOnce(Table) -> Table) -> OpInput {
-    on(0, BarrierCall::AddTable(f(Table::new(CellRange::parse(range).unwrap()))))
+    table_on(0, range, f)
+}
+
+pub(crate) fn table_on(sheet: usize, range: &str, f: impl FnOnce(Table) -> Table) -> OpInput {
+    on(sheet, BarrierCall::AddTable(f(Table::new(CellRange::parse(range).unwrap()))))
 }
 
 pub(crate) fn image(at: &str) -> OpInput {

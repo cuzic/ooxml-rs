@@ -11,6 +11,8 @@ Usage: python -I tables.py [--site DIR] <cases-dir> <fixtures-dir>
 import json
 import os
 import sys
+import xml.etree.ElementTree as ET
+from zipfile import ZipFile
 
 if sys.argv[1:2] == ["--site"]:
     sys.path.insert(0, sys.argv[2])
@@ -117,14 +119,44 @@ def expected(m, op, a):
     return texts, rects
 
 
+def cell_property_values(path, case):
+    """Read only the saved cell's tcPr from the explicit slide part."""
+    args = case["args"]
+    with ZipFile(path) as package:
+        xml = package.read(args["part"])
+    if b"\0" in xml or b"<!DOCTYPE" in xml.upper() or b"<!ENTITY" in xml.upper():
+        raise ValueError("table oracle expects UTF-8 without DTDs or entity declarations")
+    ns = {
+        "a": "http://schemas.openxmlformats.org/drawingml/2006/main",
+        "p": "http://schemas.openxmlformats.org/presentationml/2006/main",
+    }
+    root = ET.fromstring(xml)
+    for frame in root.findall(".//p:graphicFrame", ns):
+        identity = frame.find("p:nvGraphicFramePr/p:cNvPr", ns)
+        if identity is None or identity.get("id") != str(case["shape_id"]):
+            continue
+        table = frame.find("a:graphic/a:graphicData/a:tbl", ns)
+        assert table is not None, path
+        cell = table.findall("a:tr", ns)[args["r"]].findall("a:tc", ns)[args["c"]]
+        properties = cell.find("a:tcPr", ns)
+        return dict(properties.attrib) if properties is not None else {}
+    raise AssertionError(f"{path}: no table frame {case['shape_id']}")
+
+
 def main():
     cases_dir, fixtures = sys.argv[1], sys.argv[2]
     cases = json.load(open(os.path.join(cases_dir, "cases.json")))
     for c in cases:
         label = f"{c['input']} slide {c['slide']} table {c['shape_id']} {c['op']} {c['args']}"
-        before = model(table_of(os.path.join(fixtures, c["input"]), c["slide"], c["shape_id"]))
-        after = model(table_of(os.path.join(cases_dir, c["output"]), c["slide"], c["shape_id"]))
-        if c["op"] == "border":
+        input_path = os.path.join(fixtures, c["input"])
+        output_path = os.path.join(cases_dir, c["output"])
+        if c["op"] == "cell_text_layout":
+            expected_props = cell_property_values(input_path, c)
+            expected_props.update(anchorCtr="1", vert="vert270", horzOverflow="overflow")
+            assert cell_property_values(output_path, c) == expected_props, label
+        before = model(table_of(input_path, c["slide"], c["shape_id"]))
+        after = model(table_of(output_path, c["slide"], c["shape_id"]))
+        if c["op"] in ("border", "cell_text_layout"):
             assert after == before, label
             continue
         texts, rects = expected(before, c["op"], c["args"])

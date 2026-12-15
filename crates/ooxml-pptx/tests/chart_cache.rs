@@ -1,6 +1,6 @@
 use ooxml_core::Package;
 use ooxml_pptx::{BarChart, ChartCache, ChartSetting, ChartSource, Presentation};
-use ooxml_schema::dml::BarDirectionValues;
+use ooxml_schema::dml::{BarDirectionValues, BarGroupingValues};
 
 const SLIDE: &str = "ppt/slides/slide1.xml";
 const RELS: &str = "ppt/slides/_rels/slide1.xml.rels";
@@ -69,6 +69,10 @@ fn reads_saved_poi_series_without_following_the_workbook() {
         group.direction,
         ChartSetting::Known(BarDirectionValues::Bar)
     );
+    assert_eq!(
+        group.grouping,
+        Some(ChartSetting::Known(BarGroupingValues::Clustered))
+    );
     let [series] = &group.series[..] else {
         panic!("one series")
     };
@@ -110,6 +114,63 @@ fn reads_saved_poi_series_without_following_the_workbook() {
     // A missing embedded workbook does not affect the read of chart data.
     let no_external_data = changed(CHART, |s| s.replace("rId1", "missingWorkbook"));
     assert_eq!(read(no_external_data, 2).unwrap(), chart);
+}
+
+#[test]
+fn chart_cache_ignores_chart_group_and_cache_extensions() {
+    let expected = read(fixture(), 2).unwrap();
+    // The first extension occurs in LibreOffice's tdf114821.pptx fixture.
+    // The second has series-like content in an unrelated extension namespace.
+    let extension = r#"<c:extLst>
+      <c:ext uri="{56B9EC1D-385E-4148-901F-78D8002777C0}">
+        <c16r3:dataDisplayOptions16 xmlns:c16r3="http://schemas.microsoft.com/office/drawing/2017/03/chart">
+          <c16r3:dispNaAsBlank val="1"/>
+        </c16r3:dataDisplayOptions16>
+      </c:ext>
+      <c:ext uri="urn:example:chart-extension">
+        <x:shadowSeries xmlns:x="urn:example:chart-extension">
+          <c:ser><c:idx val="99"/><c:order val="88"/>
+            <c:val><c:numLit><c:pt idx="0"><c:v>123</c:v></c:pt></c:numLit></c:val>
+          </c:ser>
+        </x:shadowSeries>
+      </c:ext>
+    </c:extLst>"#;
+
+    for parent in ["chart", "barChart", "numCache"] {
+        let input = changed(CHART, |xml| {
+            let closing = format!("</c:{parent}>");
+            assert_eq!(xml.matches(&closing).count(), 1, "{parent}");
+            xml.replacen(&closing, &format!("{extension}{closing}"), 1)
+        });
+        assert_eq!(read(input, 2).expect(parent), expected, "{parent}");
+    }
+}
+
+#[test]
+fn reads_bar_grouping_defaults_and_stored_values() {
+    use BarGroupingValues::{Clustered, PercentStacked, Stacked, Standard};
+    use ChartSetting::{Known, Unknown};
+
+    for (element, expected) in [
+        ("", None),
+        ("<c:grouping/>", Some(Known(Clustered))),
+        (r#"<c:grouping val="standard"/>"#, Some(Known(Standard))),
+        (r#"<c:grouping val="stacked"/>"#, Some(Known(Stacked))),
+        (
+            r#"<c:grouping val="percentStacked"/>"#,
+            Some(Known(PercentStacked)),
+        ),
+        (
+            r#"<c:grouping val="futureGrouping"/>"#,
+            Some(Unknown("futureGrouping".into())),
+        ),
+    ] {
+        let chart = read(raw_chart(&bars(element)), 2).unwrap();
+        let [group] = chart.groups.as_slice() else {
+            panic!("expected one group for {element:?}");
+        };
+        assert_eq!(group.grouping, expected, "{element:?}");
+    }
 }
 
 #[test]
@@ -174,6 +235,44 @@ fn keeps_document_order_and_sparse_indices_with_bounded_allocation() {
 }
 
 #[test]
+fn reads_all_other_transitional_plot_group_names_in_document_order() {
+    // CT_PlotArea in the vendored Transitional chart XSD. Use a different
+    // order from the schema so schema order cannot satisfy the assertion.
+    let expected = [
+        "surface3DChart",
+        "stockChart",
+        "areaChart",
+        "line3DChart",
+        "bubbleChart",
+        "bar3DChart",
+        "pieChart",
+        "radarChart",
+        "doughnutChart",
+        "surfaceChart",
+        "lineChart",
+        "ofPieChart",
+        "pie3DChart",
+        "scatterChart",
+        "area3DChart",
+    ];
+    let plot = format!(
+        "<c:layout/>{}<c:barChart><c:barDir/></c:barChart>{}<c:catAx/><c:valAx/><c:extLst/>",
+        expected[..6]
+            .iter()
+            .map(|name| format!("<c:{name}/>"))
+            .collect::<String>(),
+        expected[6..]
+            .iter()
+            .map(|name| format!("<c:{name}/>"))
+            .collect::<String>(),
+    );
+
+    let chart = read(raw_chart(&plot), 2).unwrap();
+    assert_eq!(chart.groups.len(), 1);
+    assert_eq!(chart.other_plot_groups, expected);
+}
+
+#[test]
 fn distinguishes_missing_empty_and_unsupported_sources() {
     let source = series(
         r#"<c:tx><c:strRef><c:f><![CDATA[ '[1]Sheet'!$A$1 ]]></c:f></c:strRef></c:tx>
@@ -206,6 +305,47 @@ fn distinguishes_missing_empty_and_unsupported_sources() {
                 points: Vec::new()
             })
         }
+    );
+}
+
+#[test]
+fn reads_numeric_category_reference_and_cached_points() {
+    // This category cache shape occurs in the pinned ShapeCrawler 021 deck.
+    let source = series(
+        r#"<c:cat><c:numRef><c:f>Графики!$D$189:$F$189</c:f>
+          <c:numCache><c:formatCode>General</c:formatCode><c:ptCount val="3"/>
+            <c:pt idx="0"><c:v>2015</c:v></c:pt>
+            <c:pt idx="1"><c:v>2016</c:v></c:pt>
+            <c:pt idx="2"><c:v>2017</c:v></c:pt>
+          </c:numCache></c:numRef></c:cat>"#,
+    );
+    let chart = read(raw_chart(&bars(&source)), 2).unwrap();
+    let categories = &chart.groups[0].series[0].categories;
+    let ChartSource::Ref {
+        formula,
+        cache:
+            Some(ChartCache::Numbers {
+                declared_count,
+                format_code,
+                points,
+            }),
+    } = categories
+    else {
+        panic!("expected numeric categories, got {categories:?}");
+    };
+    assert_eq!(formula, "Графики!$D$189:$F$189");
+    assert_eq!(*declared_count, Some(3));
+    assert_eq!(format_code.as_deref(), Some("General"));
+    assert_eq!(
+        points
+            .iter()
+            .map(|point| (point.idx, point.value.raw.as_str(), point.value.value))
+            .collect::<Vec<_>>(),
+        [
+            (0, "2015", 2015.0),
+            (1, "2016", 2016.0),
+            (2, "2017", 2017.0)
+        ]
     );
 }
 
@@ -291,6 +431,37 @@ fn rejects_ambiguous_or_unsupported_data_paths() {
         )
     });
     reject(input, 2, "UnsupportedContent");
+}
+
+#[test]
+fn rejects_alternate_content_at_each_direct_chart_scope() {
+    for (parent, wrapped) in [
+        ("chart", "<c:title/>"),
+        ("plotArea", "<c:lineChart/>"),
+        (
+            "barChart",
+            "<c:ser><c:idx val=\"4\"/><c:order val=\"3\"/></c:ser>",
+        ),
+    ] {
+        let input = changed(CHART, |_| {
+            let chart = format!(
+                r#"<c:chartSpace xmlns:c="{C}" xmlns:mc="{MC}" xmlns:feature="urn:future">
+                  <c:chart><c:plotArea>{}</c:plotArea></c:chart>
+                </c:chartSpace>"#,
+                bars(&series(""))
+            );
+            let closing = format!("</c:{parent}>");
+            let wrapper = format!(
+                r#"<mc:AlternateContent><mc:Choice Requires="feature">{wrapped}</mc:Choice>
+                  <mc:Fallback>{wrapped}</mc:Fallback></mc:AlternateContent>"#
+            );
+            assert_eq!(chart.matches(&closing).count(), 1);
+            chart.replacen(&closing, &format!("{wrapper}{closing}"), 1)
+        });
+        let error = read(input, 2).expect_err(parent);
+        assert_eq!(error.kind(), "UnsupportedContent", "{parent}: {error:?}");
+        assert!(error.cell().is_none(), "{parent}: {error:?}");
+    }
 }
 
 #[test]
@@ -439,4 +610,37 @@ fn pinned_chart_cache() {
         "{} distinct files, standard chart reads: {outcomes:?}",
         seen.len()
     );
+}
+
+#[test]
+fn rejects_foreign_children_of_the_slide_chart_carrier() {
+    for injected in [
+        format!(
+            r#"<mc:AlternateContent xmlns:mc="{MC}" xmlns:feature="urn:future"><mc:Choice Requires="feature"/><mc:Fallback/></mc:AlternateContent>"#
+        ),
+        r#"<x:foreign xmlns:x="urn:future"/>"#.to_owned(),
+    ] {
+        for (id, kind) in [
+            (r#"r:id="rId2""#, "UnsupportedContent"),
+            (r#"r:id="""#, "NotAChart"),
+            ("", "NotAChart"),
+        ] {
+            let input = changed(SLIDE, |slide| {
+                let carrier_end = r#"r:id="rId2" />"#;
+                assert_eq!(slide.matches(carrier_end).count(), 1);
+                slide.replace(carrier_end, &format!("{id}>{injected}</c:chart>"))
+            });
+            reject(input, 2, kind);
+        }
+    }
+}
+
+#[test]
+fn chart_cache_resolves_an_internal_target_with_surrounding_xml_whitespace() {
+    let input = changed(RELS, |xml| {
+        xml.replace("../charts/chart1.xml", "&#x9;../charts/chart1.xml&#xA;")
+    });
+    let mut deck = Presentation::from_bytes(input.clone()).unwrap();
+    assert_eq!(deck.bar_chart(0, 2).unwrap(), read(fixture(), 2).unwrap());
+    assert!(deck.to_bytes().unwrap() == input, "reading the chart changed its package");
 }

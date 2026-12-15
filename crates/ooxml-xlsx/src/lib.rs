@@ -65,9 +65,9 @@ pub use core_props::{encode_document_properties, package_document_properties};
 mod edit;
 mod dynamic;
 mod error;
-/// ST_Xstring escapes (test hook for chart cache assertions; not API).
+mod escape;
 #[doc(hidden)]
-pub mod escape;
+pub use escape::decode as __xstring_decode;
 mod formula;
 mod graph;
 mod condfmt;
@@ -82,16 +82,24 @@ mod index;
 mod journal;
 #[cfg(test)]
 mod mutant_hooks;
+#[cfg(test)]
+mod wasm_guard;
 mod layout;
 pub mod xlsb;
 mod locations;
 mod protect;
 mod range;
+mod rebase;
 mod rangefmla;
 mod validation;
 mod x14;
 mod sparklines;
 pub use sparklines::{SparklineAxis, SparklineColors, SparklineEmptyCells, SparklineGroup, SparklineType};
+mod read_range;
+mod scalar;
+pub use scalar::{ScalarDates, ScalarOptions};
+#[doc(hidden)]
+pub use scalar::ScalarGuards;
 mod reference;
 mod sheet_ops;
 mod registry;
@@ -109,9 +117,14 @@ mod streaming_manifest;
 mod tables;
 pub use tables::{Col, ColumnTotal, Table, TableStyle, Total};
 
-pub use error::{Error, Result};
+pub use error::{Error, Result, TruncateRefusal};
+pub use journal::public::Journal;
 #[doc(hidden)]
 pub use error::__surface_kinds;
+pub use read_range::{
+    CellRole, DateRead, FormulaRead, FormulaRole, FormulaText, MergeRole, RangeCell, RangeRead,
+    ReadOptions, ReadValue,
+};
 pub use reference::{CellIndex, CellRange, SheetRef, MAX_COLS, MAX_ROWS};
 #[doc(hidden)]
 pub use workbook::ApplyStep;

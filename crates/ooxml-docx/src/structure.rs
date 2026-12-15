@@ -1,7 +1,7 @@
 //! Word Phase2, part 1 (ADR-0011): new paragraphs (§9.1), section breaks
 //! (§6) and hyperlinks (§4).
 //!
-//! Every operation runs in ADR-0011 §1's order: checks and the Layer 2 dry
+//! Operations that add relationships follow ADR-0011 §1: the Layer 2 dry
 //! run first (which may call `xml_part_mut`), then the registry plan for new
 //! relationships, then `Package::apply`, then the tree edits, which cannot
 //! fail after the dry run.
@@ -18,6 +18,7 @@ use crate::document::{Document, ends_with_section_break, node_at, write_pieces};
 use crate::error::{Error, Result};
 use crate::fields::Operation;
 use crate::names::is;
+use crate::replace::mark_run_properties;
 use crate::story::{ParaRef, RunRef, StoryIndex, StoryKind};
 use crate::styles::StyleKind;
 use crate::text::map_text;
@@ -207,6 +208,11 @@ pub(crate) fn container_at<'a>(xml: &'a mut XmlDocument, kind: StoryKind, path: 
 // The operations
 // ---------------------------------------------------------------------
 
+pub(crate) struct ParagraphCopies {
+    paragraph: Option<Detached<ParagraphProperties>>,
+    run: Option<Detached<RunProperties>>,
+}
+
 impl Document {
     /// The item index of a paragraph in its parent, the parent's path, and
     /// the wrappers between the story container and the paragraph.
@@ -273,8 +279,9 @@ impl Document {
     /// Inserts a paragraph with `text` before or after an existing one, in
     /// the same container (body, header, footer, note, comment or table
     /// cell; ADR-0011 §9.1). `\t` and `\n` in `text` become `w:tab` and
-    /// `w:br`; the run has no `w:rPr` (copying the paragraph mark's run
-    /// properties needs ADR-0007 §8.2's generator rule, Phase1 part 3).
+    /// `w:br`. With [`ParagraphSpec::LikeNeighbour`] and nonempty text, the
+    /// new run also copies the neighbour's paragraph mark formatting under
+    /// ADR-0007 §3.2. The mark-copy checks can refuse before any change.
     /// Inserting after a section-ending paragraph places the new paragraph
     /// in the next section. If the final paragraph carries the document's
     /// final `w:sectPr`, it moves to the new paragraph as in
@@ -292,6 +299,10 @@ impl Document {
     /// of [`Self::set_paragraph_style`] for [`ParagraphSpec::Style`];
     /// `Core(NotDetachable)` for a `w:pPr` that cannot be copied;
     /// [`Error::InvalidXmlChar`]; dry-run failures (`UnresolvedSibling`, …).
+    /// Copying mark properties also applies the refusals in ADR-0007 §3.2,
+    /// including [`Error::MarkHidden`], [`Error::UnsupportedMarkProperties`],
+    /// [`Error::DuplicateProperty`] and [`Error::InsideRevision`] for
+    /// tracked mark conflicts.
     pub fn insert_paragraph(&mut self, place: Place, text: &str, spec: &ParagraphSpec) -> Result<ParaRef> {
         self.write_gate_for(Operation::Structure)?;
         let (anchor, before) = match place {
@@ -321,33 +332,39 @@ impl Document {
         }
         let kind = self.stories[anchor.story.0].id.kind;
         let part = self.stories[anchor.story.0].id.part.clone();
-        // the copy of the neighbour's pPr (read-only, before any change)
-        let copy = match spec {
-            ParagraphSpec::LikeNeighbour => {
-                let doc = self.pkg.parsed_part(&part).expect("story parts are parsed");
-                let mut ppath = parent_path.clone();
-                ppath.push(item);
-                let p = node_at(doc.root(), &ppath);
-                match p.indexed_elements().find(|(_, e)| is::<ParagraphProperties>(e)) {
-                    Some((i, _)) => {
-                        ppath.push(i);
-                        let lens = doc.lens_at::<ParagraphProperties>(&ppath)?;
-                        Some(lens.detach_as::<ParagraphProperties>(&[w("sectPr"), w("pPrChange")])?)
-                    }
-                    None => None,
-                }
-            }
-            _ => None,
+        // Prepare both copies from the neighbour before touching the story.
+        let doc = self.pkg.parsed_part(&part).expect("story parts are parsed");
+        let copies = if matches!(spec, ParagraphSpec::LikeNeighbour) {
+            let mut path = parent_path.clone();
+            path.push(item);
+            let paragraph = doc.lens_at::<P>(&path)?;
+            let copy = paragraph
+                .child::<ParagraphProperties>()
+                .map(|ppr| ppr.detach_as::<ParagraphProperties>(&[w("sectPr"), w("pPrChange")]))
+                .transpose()?;
+            let run_props = if pieces.is_empty() {
+                None
+            } else {
+                mark_run_properties(&paragraph)?
+            };
+            Some(ParagraphCopies { paragraph: copy, run: run_props })
+        } else {
+            None
         };
         if move_section {
-            let index = self.append_moving_section(&pieces, spec, copy.as_ref())?;
+            let index = self.append_moving_section(&pieces, spec, copies.as_ref())?;
             return Ok(ParaRef::new(StoryIndex::MAIN, index));
         }
-        if let Some(copy) = &copy {
-            let doc = self.pkg.parsed_part(&part).expect("story parts are parsed");
+        let copy = copies.as_ref().and_then(|copies| copies.paragraph.as_ref());
+        let run_props = copies.as_ref().and_then(|copies| copies.run.as_ref());
+        if let Some(copy) = copy {
             copy.check_insert_under(doc, &parent_path, 1)?;
         }
-        // dry run: the new w:p in the container, at its position
+        if let Some(run_props) = run_props {
+            run_props.check_insert_under(doc, &parent_path, 2)?;
+        }
+        // Dry-run the outer paragraph and the depth of its new children.
+        let depth_limit = self.pkg.parse_options().max_depth;
         let xml = self.pkg.xml_part_mut(&part)?;
         let mut c = container_at(xml, kind, &parent_path)?.ok_or(Error::NoSuchParagraph(anchor.index))?;
         let target = item;
@@ -355,14 +372,16 @@ impl Document {
             let pos = if before { target } else { next_slot_sibling(l.node(), target) };
             l.check_insert_at::<P>(pos)?;
         });
+        // Text and explicit style each need two levels below the paragraph.
+        if (!pieces.is_empty() || matches!(spec, ParagraphSpec::Style(_))) && parent_path.len() + 4 > depth_limit {
+            return Err(Error::Core(ooxml_core::Error::TooDeep { limit: depth_limit, position: 0 }));
+        }
         // write
         on_container!(c, mut l => {
             let pos = if before { target } else { next_slot_sibling(l.node(), target) };
             let mut p = l.insert_at::<P>(pos)?;
-            write_paragraph_properties(&mut p, spec, copy.as_ref())?;
-            if !pieces.is_empty() {
-                write_pieces(&mut p.insert::<R>()?, &pieces)?;
-            }
+            write_paragraph_properties(&mut p, spec, copy)?;
+            write_paragraph_text(&mut p, &pieces, run_props)?;
         });
         let new = ParaRef::new(anchor.story, if before { anchor.index } else { anchor.index + 1 });
         self.paragraph_inserted(new);
@@ -478,7 +497,9 @@ impl Document {
         // dry run: pPr in p (or sectPr in its existing pPr), w:type in S
         let has_ppr = p_node.elements().any(is::<ParagraphProperties>);
         let s_has_type = s_node.elements().any(|e| e.is(SectionType::QNAME));
-        let xml = self.pkg.xml_part_mut(&part)?;
+        // The detached copy and the later half can still refuse after the
+        // slot checks. Keep both edits off the live tree until they succeed.
+        let mut xml = doc.clone();
         {
             let doc_lens = xml.lens_mut::<wml::Document>()?;
             let body = doc_lens.into_child_at::<Body>(body_index).ok_or(Error::NoBody)?;
@@ -493,7 +514,7 @@ impl Document {
             }
         }
         if !s_has_type {
-            let s = sect_lens(xml, &s_path)?;
+            let s = sect_lens(&mut xml, &s_path)?;
             let idx = crate::format::slot_index::<SectionProperties>(s.node(), SectionType::QNAME);
             s.check_insert_at::<SectionType>(idx)?;
         }
@@ -508,7 +529,7 @@ impl Document {
         }
         // the later half: S (its path is unchanged: S comes after p)
         {
-            let mut s = sect_lens(xml, &s_path)?;
+            let mut s = sect_lens(&mut xml, &s_path)?;
             s.get_or_insert::<SectionType>()?.set_attr(w("val"), kind.as_str())?;
             if let Some(mut pg) = s.child_mut::<PageNumberType>() {
                 pg.remove_attr(w("start"))?;
@@ -519,6 +540,9 @@ impl Document {
                 ln.set_attr(w("restart"), "continuous")?;
             }
         }
+        let mut plan = RegistryPlan::new(&self.pkg);
+        plan.stage_part(&self.pkg, &part, xml)?;
+        self.pkg.apply(plan)?;
         self.reindex(StoryIndex::MAIN);
         self.bump(after);
         if let Some(later) = later {
@@ -688,7 +712,7 @@ impl Document {
         &mut self,
         pieces: &[crate::text::Piece],
         spec: &ParagraphSpec,
-        properties: Option<&Detached<ParagraphProperties>>,
+        copies: Option<&ParagraphCopies>,
     ) -> Result<usize> {
         let index = &self.stories[0].index;
         let last = index.paragraphs.last().expect("A2 implies a last paragraph");
@@ -732,8 +756,13 @@ impl Document {
             .lens_at::<SectionProperties>(&s_path)?
             .detach_as::<SectionProperties>(&[HeaderReference::QNAME, FooterReference::QNAME])?;
         copy.check_insert_under(doc, &[body_index], 2)?;
+        let properties = copies.and_then(|copies| copies.paragraph.as_ref());
+        let run_props = copies.and_then(|copies| copies.run.as_ref());
         if let Some(properties) = properties {
             properties.check_insert_under(doc, &[body_index], 1)?;
+        }
+        if let Some(run_props) = run_props {
+            run_props.check_insert_under(doc, &[body_index], 2)?;
         }
         // dry run: the new paragraph in the body
         let xml = self.pkg.xml_part_mut(&part)?;
@@ -764,9 +793,7 @@ impl Document {
                 let mut sect = ppr.insert_detached(&copy)?;
                 write_refs(&mut sect, &refs)?;
             }
-            if !pieces.is_empty() {
-                write_pieces(&mut p.insert::<R>()?, pieces)?;
-            }
+            write_paragraph_text(&mut p, pieces, run_props)?;
         }
         {
             let body = xml.lens_mut::<wml::Document>()?.into_child_at::<Body>(body_index).ok_or(Error::NoBody)?;
@@ -800,6 +827,21 @@ fn write_paragraph_properties(
         }
     }
     Ok(())
+}
+
+fn write_paragraph_text(
+    paragraph: &mut LensMut<'_, P>,
+    pieces: &[crate::text::Piece],
+    run_props: Option<&Detached<RunProperties>>,
+) -> Result<()> {
+    if pieces.is_empty() {
+        return Ok(());
+    }
+    let mut run = paragraph.insert::<R>()?;
+    if let Some(run_props) = run_props {
+        run.insert_detached(run_props)?;
+    }
+    write_pieces(&mut run, pieces)
 }
 
 /// Writes header/footer references (type, id) into a new `w:sectPr`.

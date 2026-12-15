@@ -566,3 +566,47 @@ fn absolute_and_one_cell_drawing_modes_keep_their_position() {
         assert_eq!(text(&wb.to_bytes().unwrap(), part), xml);
     }
 }
+
+#[test]
+fn grid_deletion_counts_surviving_breaks_with_xml_boolean_semantics() {
+    const SHEET: &str = "xl/worksheets/sheet1.xml";
+    const REMOVED: &str = r#"<brk id="2" min='0' max='5' man='1'/>"#;
+    const SURVIVORS: &str = concat!(
+        r#"<brk id="4" min='0' max='5' man=' true '/>"#,
+        r#"<brk id="5" min='0' max='5' man='&#x9;1&#xA;'/>"#,
+        r#"<brk id="6" min='0' max='5' man=' false '/>"#,
+        r#"<brk id="7" min='0' max='5' man='&#xA0;true&#xA0;'/>"#,
+        r#"<brk id="8" min='0' max='5'/>"#,
+    );
+    let source = p1::book(&[("Data", ""), ("Other", "")], "", "");
+    for (tag, custom_view) in [("rowBreaks", false), ("colBreaks", false), ("rowBreaks", true)] {
+        let breaks = format!(
+            r#"<{tag} count="6" manualBreakCount="3">{REMOVED}{SURVIVORS}</{tag}>"#
+        );
+        let markup = if custom_view {
+            format!(r#"<customSheetViews><customSheetView guid="{{8E32C50F-5E9C-4B3D-A3C0-7320DE9A283C}}">{breaks}</customSheetView></customSheetViews>"#)
+        } else {
+            breaks
+        };
+        let original = text(&source, SHEET)
+            .replace("</worksheet>", &format!("{markup}</worksheet>"));
+        let input = rebuild(&source, &[(SHEET, original.as_bytes().to_vec())]);
+        let mut wb = Workbook::from_bytes(input.clone()).unwrap();
+        let mut sheet = wb.worksheet_mut("Data").unwrap();
+        if tag == "rowBreaks" {
+            sheet.delete_rows(2, 1).unwrap();
+        } else {
+            sheet.delete_cols(2, 1).unwrap();
+        }
+        let out = wb.to_bytes().unwrap();
+        common::assert_l1_except(&input, &out, &[SHEET]);
+
+        let mut expected = original
+            .replace(r#"count="6" manualBreakCount="3""#, r#"count="5" manualBreakCount="2""#)
+            .replace(REMOVED, "");
+        for id in 4..=8 {
+            expected = expected.replace(&format!(r#"id="{id}""#), &format!(r#"id="{}""#, id - 1));
+        }
+        assert_eq!(text(&out, SHEET), expected, "{tag}, custom view {custom_view}");
+    }
+}

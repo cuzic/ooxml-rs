@@ -1908,6 +1908,22 @@ returns `ReferenceDeleted` before applying the registry plan, even if another
 token in the formula is already `#REF!`. Other P7b objects retain their
 existing behavior pending their own implementation.
 
+### P7b implementation note — DrawingML text links (#337)
+
+Grid edits move L46 `xdr:sp/@textlink` and `cdr:sp/@textlink` when the
+attribute is one sheet-qualified absolute cell reference and the edited
+cell survives. The change is staged with the grid and any existing anchor
+edits. The unedited attributes, displayed text and other part bytes are
+preserved; the edited attribute's separator whitespace, quotes and
+entity spelling may be normalized. The structural report records the attribute change.
+
+A link whose target is deleted, a changed relative or compound link,
+and a changed link inside `mc:AlternateContent` keep the existing
+refusal. Native DrawingML spelling for deleted links is unresolved.
+Unqualified chart-shape links lack an owning worksheet and remain
+unchanged. The existing off-sheet, 3-D and external-reference rules still
+apply.
+
 ### P7c implementation note — table and column renames
 
 The owner clarified §3.7 for §6. Renaming a column with a changed header cell
@@ -1956,3 +1972,35 @@ keeps its bytes. A missing or ambiguous map and query tables refuse before apply
 Registered L47 chart formula fields, including the c15 field family, are
 rewritten under chart extensions. The worksheet extension URI and path
 checks still apply, and unregistered chart extension reference fields refuse.
+
+### P7b implementation note — direct legacy note movement
+
+On a direct, uniquely owned legacy comments and VML pair, grid edits update
+legacy comment references, their matched `Note` shape cell coordinate and both
+box corner coordinates along the edited axis. This applies when the note
+cell and both corners survive. Offsets and unrelated XML bytes are preserved.
+Multiple legacy comment records at the same cell move with their one shape.
+The comments and drawing parts enter the existing atomic grid edit plan.
+
+Deletion of a note or of a surviving note's box corner, affected threaded
+comments, and changes to notes with ambiguous shape or part ownership keep
+the existing refusal. The corner rule and the removal of last-note parts
+remain separate decisions under §3.6.2–§3.6.3.
+
+### P7b implementation note — threaded-comment insertion
+
+For row and column insertion, a direct uniquely owned threaded-comment part,
+legacy fallback and VML Note can move together when insertion changes the
+comment's cell. A single root and its direct replies must explicitly refer
+to the same cell. The fallback's revision UID and `tc=` author identify that
+root. The cell shift applies to every thread entry and the fallback, and
+the legacy Note shape follows the same cell and corner rules above.
+Identities, message text, person IDs, offsets and unrelated bytes are
+preserved. These changes enter one grid edit plan. This follows
+[MS-XLSX Reconciliation](https://learn.microsoft.com/en-us/openspecs/office_standards/ms-xlsx/0d3b99e6-9bb2-448c-be6f-f7a97a4ae7e4).
+
+Affected threaded-comment deletions, box-only edits, and ambiguous ownership
+or compatibility wrappers continue to refuse.
+
+On insertion a fallback marker without a corresponding thread refuses.
+The marker alone does not change the pre-existing legacy deletion behavior.

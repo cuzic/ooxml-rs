@@ -25,6 +25,8 @@ pub(crate) enum BarrierMutant {
     ReplayCanonical,
     /// `add_table` has no target (J1c2).
     TableNoTargets,
+    /// Constructing the ordinary input prefix for add_table fails.
+    TableProjectionFails,
     /// A salted-by-the-OS password protection is accepted (J1c2).
     AllowUnsalted,
 }
@@ -255,10 +257,35 @@ fn b07_hyperlink_text_written_back_and_on_a_range_anchor() {
     p.finish();
     assert_eq!(p.j.cell_key(0, at("A1")), p.j.changed_cells()[0]);
     assert_eq!(p.j.open_snapshots(), 1, "the anchor A1, not A2");
-    // B1 already holds the shared string "x"; the link's text is written inline
+    // B1 already holds the shared string "x"; the link's text reuses it (#540)
     p.step(link("B1", Link::Url("https://e.org/b".into()), Some("x"))).unwrap();
     p.finish();
     assert_replays(&mut p);
+}
+
+/// Issue #540 (ADR-0014 section 4, R2-2): a hyperlink's text is the same write as
+/// `set_string`: a shared string when the workbook has a table (an existing item
+/// reused, else one appended), never `t="inlineStr"`. Both sides agree.
+#[test]
+fn b07b_hyperlink_text_is_a_shared_string_540() {
+    let mut p = Pair::new(&base());
+    p.step(link("A1", Link::Url("https://e.org/a".into()), Some("x"))).unwrap();
+    p.step(link("A2", Link::Url("https://e.org/b".into()), Some("fresh text"))).unwrap();
+    p.finish();
+    for wb in [&mut p.seq, p.j.shadow_mut()] {
+        let xml = sheet_xml540(wb);
+        assert!(xml.contains(r#"<c r="A1" t="s"><v>0</v></c>"#), "reuse of item 0: {xml}");
+        assert!(xml.contains(r#"<c r="A2" t="s"><v>3</v></c>"#), "a new item: {xml}");
+        assert!(!xml.contains("fresh text"), "{xml}");
+        let sst = String::from_utf8(super::allowed::part(&wb.to_bytes().unwrap(), "xl/sharedStrings.xml")).unwrap();
+        assert!(sst.contains("<t>fresh text</t>"), "{sst}");
+    }
+    assert_replays(&mut p);
+}
+
+fn sheet_xml540(wb: &mut Workbook) -> String {
+    let part = wb.sheets[0].part.clone().unwrap();
+    wb.pkg.xml_part(&part).unwrap().serialize()
 }
 
 #[test]
@@ -430,6 +457,15 @@ fn scenario(m: Option<BarrierMutant>) {
     assert_eq!(barrier_seqs(&p.j), vec![1, 2, 3, 4]);
     p.finish();
     assert_replays(&mut p);
+    // The logged ops come back as the inputs given (ranges as written). A byte
+    // comparison of the shadow does not see a range text that parses to the same
+    // ranges, and the replay's own `debug_assert_eq!` exists in debug builds only:
+    // this keeps `ReplayCanonical` killed with and without debug assertions.
+    assert_eq!(p.j.log().len(), p.applied.len());
+    for (l, given) in p.j.log().iter().zip(&p.applied) {
+        let back = p.j.input_of(&l.op).expect("input_of");
+        assert_eq!(format!("{:?}", back.kind), format!("{:?}", given.kind), "seq {}: input_of gives back what was appended", l.seq);
+    }
 }
 
 #[test]

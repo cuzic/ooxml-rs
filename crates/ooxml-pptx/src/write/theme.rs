@@ -291,12 +291,16 @@ fn set_typeface<P: ElementSpec, C: ChildOf<P>>(
     Ok(())
 }
 
+fn contains_alternate_content(node: &RawNode) -> bool {
+    node.is(MC_ALTERNATE_CONTENT) || node.elements().any(contains_alternate_content)
+}
+
 fn set_color<E: ElementSpec>(node: &mut LensMut<'_, E>, color: ThemeColor) -> Result<()>
 where
     dml::RgbColorModelHex: ChildOf<E>,
     dml::SystemColor: ChildOf<E>,
 {
-    if child(node.node(), MC_ALTERNATE_CONTENT).is_some() {
+    if contains_alternate_content(node.node()) {
         return Err(alternate_color());
     }
     let spec = ColorSpec::from(WriteColor::from(color));

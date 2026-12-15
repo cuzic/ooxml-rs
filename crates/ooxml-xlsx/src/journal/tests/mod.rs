@@ -4,26 +4,39 @@
 pub(crate) mod barrier;
 mod barrier2;
 mod commit;
+mod compaction;
 mod ledger;
+mod ledger_j2;
+mod ledger_j3;
 mod fixed;
 pub(crate) mod fixtures;
+mod keep;
 mod keys;
 mod measure;
+mod narrow;
 mod model;
 mod normalized;
 mod oracle1;
 pub(crate) mod poi;
 mod predicates;
 mod r2;
+mod linear;
+mod range_writes;
 mod saved;
+mod second_session;
 mod by_id;
+mod bisim;
+mod rebase;
 pub(crate) mod structural;
 mod view;
+pub(super) mod truncate;
+mod fast;
 mod allowed;
 mod history;
 pub(crate) mod splice;
 mod structural_calc;
 mod sheets;
+mod oracle_strength;
 
 use std::collections::{BTreeSet, HashMap};
 use std::mem::discriminant;
@@ -31,7 +44,7 @@ use std::mem::discriminant;
 use super::ids::{ColId, RowId};
 use super::op::{Api, CellCall, Key, Op, OpInput, OpKind, WriteValue, cell_write, plan_call};
 use model::{Model, StructOp};
-use predicates::{Cell, Doc, SideRecord, Who};
+use predicates::{Cell, DimensionCarries, Doc, SideRecord, Who};
 use super::project::{first_diff, project};
 use super::state::tree;
 use super::{CellKey, Journal, JournalError};
@@ -72,7 +85,10 @@ pub(crate) fn remove_formula(a1: &str) -> OpInput {
 pub(crate) fn write_cells(cells: &[(&str, WriteValue)]) -> OpInput {
     OpInput {
         sheet: 0,
-        kind: OpKind::WriteCells(cells.iter().map(|(a, w)| (at(a), w.clone())).collect()),
+        kind: OpKind::WriteCells {
+            cells: cells.iter().map(|(a, w)| (at(a), w.clone())).collect(),
+            groups: false,
+        },
     }
 }
 
@@ -181,6 +197,32 @@ pub(crate) struct Pair {
     /// The structural ops both sides accepted, each with the number of
     /// `applied` ops before it (the Journal's log order).
     pub(crate) struct_log: Vec<(usize, StructOp)>,
+    /// The sheets `struct_log` touched, recorded when each op was accepted, as
+    /// `Model::sheet_id` maps the position the op named: the Base's id only while the
+    /// book's order differs from the Base's by `move_sheet`s (PR #513 round 2 m1). The
+    /// model does not follow a delete or a mid-book add, so after one the value is the
+    /// position (PR #556 round 1 m1); the reader (`p_dimension`) uses the same map.
+    pub(crate) struct_sheet_ids: BTreeSet<usize>,
+    /// Indices into `applied` of the sheet ops the sequential side accepted.
+    pub(crate) sheet_accepted: BTreeSet<usize>,
+    /// The sheets accepted sheet ops affected (the Journal side's `loosened_sheets`).
+    pub(crate) loosened_sheets: BTreeSet<usize>,
+    /// Barrier writes independently observed in the Journal's shadow bytes.
+    /// Retained across sheet epochs for the dimension predicate only.
+    dimension_barrier_cells: BTreeSet<Cell>,
+    /// Start-of-epoch shadow bytes and model. Before the first boundary,
+    /// the Base is the start of the epoch.
+    dimension_epoch_start: Option<(Vec<u8>, Model)>,
+    dimension_epoch_targets: BTreeSet<Cell>,
+    dimension_carries: DimensionCarries,
+    /// Judge a chart sheet against `save(prefix)` at the step even with a sheet mutant set
+    /// (the older mutant tests expect their own, later detection). Off by default: `step`
+    /// skips the prefix comparison whenever `sheet_mutant` is set, and only a test of the
+    /// stale-cache mutant itself (`the_prefix_comparison_at_the_step_sees_the_stale_cache_mutant`)
+    /// turns it on (the generated mutant runs set it from their tally).
+    pub(crate) prefix_check_under_mutant: bool,
+    /// Where each chart point came from (PR #336 round 2 M1), by chart part.
+    pub(crate) chart_origins: sheets::ChartOrigins,
 }
 
 /// Does the generator draw structural ops, and does [`Pair`] run them on the
@@ -197,7 +239,7 @@ thread_local! {
 }
 
 /// The Journal's append of a structural op (`OpKind::Structural`, §4.1).
-fn journal_structural(j: &mut Journal, op: &StructOp) -> Result<(), JournalError> {
+pub(super) fn journal_structural(j: &mut Journal, op: &StructOp) -> Result<(), JournalError> {
     use crate::journal::ids::{Axis as JAxis, StepKind};
     let input = OpInput {
         sheet: op.sheet,
@@ -234,7 +276,7 @@ pub(crate) struct Outputs {
 /// reported). Planning forgets a fresh string activation, as a refused
 /// sequential setter does, so `wb` is as before.
 /// `(cell, content write)` targets, and the targets the call leaves as they are.
-type Planned = (Vec<(Cell, bool)>, BTreeSet<Cell>);
+type Planned = (Vec<(Cell, bool)>, BTreeSet<Cell>, BTreeSet<Cell>);
 
 fn plan_targets(wb: &mut Workbook, input: &OpInput) -> Planned {
     let was_active = wb.registries.strings.is_some();
@@ -255,14 +297,20 @@ fn plan_targets(wb: &mut Workbook, input: &OpInput) -> Planned {
                     .1
                     .report(wb)?
             }
-            OpKind::WriteCells(cells) => {
+            OpKind::WriteCells { cells, groups } => {
                 wb.check_editable()?;
                 let mut prepared = Vec::with_capacity(cells.len());
                 for (at, v) in cells {
                     let (op, extra) = wb.plan_write_value(*at, cell_write(v))?;
                     prepared.push((input.sheet, *at, op, extra));
                 }
-                wb.plan_with_headers(prepared)?.1.report(wb)?
+                let clearing = if *groups {
+                    let targets = cells.iter().map(|(at, _)| *at).collect();
+                    wb.worksheet_by_index(input.sheet)?.covered_shared_groups(&targets)
+                } else {
+                    Vec::new()
+                };
+                wb.plan_with_headers_clearing(prepared, &clearing)?.1.report(wb)?
             }
             OpKind::Row { .. } | OpKind::Cols { .. } | OpKind::Structural { .. } | OpKind::Splice { .. } | OpKind::Sheet(_) => Vec::new(),
             // a barrier op writes cells through the cell plan only for a
@@ -275,6 +323,7 @@ fn plan_targets(wb: &mut Workbook, input: &OpInput) -> Planned {
                 };
                 return Ok((
                     cells.into_iter().map(|at| ((input.sheet, at), true)).collect(),
+                    BTreeSet::new(),
                     BTreeSet::new(),
                 ));
             }
@@ -292,12 +341,16 @@ fn plan_targets(wb: &mut Workbook, input: &OpInput) -> Planned {
             .filter(|t| t.exists && t.state_same && t.node_same)
             .map(|t| (t.sheet, t.at))
             .collect();
+        // a hand-off's new master is named by no op: the call rewrites its `f`
+        // (same content) and never its style, so it is no style seed (#464)
+        let handed_off = report.iter().filter(|t| !t.named).map(|t| (t.sheet, t.at)).collect();
         Ok((
             report
                 .iter()
                 .map(|t| ((t.sheet, t.at), t.named && content))
                 .collect(),
             unchanged,
+            handed_off,
         ))
     })();
     if !was_active {
@@ -354,7 +407,7 @@ fn barrier_cells(
 
 /// The structural records of the log: the calcChain and `fullCalcOnLoad`
 /// conditions, and the strips as test ids.
-fn log_test_id(j: &Journal, sheet: super::ids::SheetId, row: RowId, col: ColId) -> Cell {
+fn log_test_id(j: &Journal, model: &Model, sheet: super::ids::SheetId, row: RowId, col: ColId) -> Cell {
     let line_row = match row {
         RowId::Base(r) => r - 1,
         RowId::New(n) => model::new_line_id(n),
@@ -363,26 +416,35 @@ fn log_test_id(j: &Journal, sheet: super::ids::SheetId, row: RowId, col: ColId) 
         ColId::Base(c) => c - 1,
         ColId::New(n) => model::new_line_id(n),
     };
-    (j.sheet_index_of(sheet).expect("a sheet"), CellIndex { row: line_row, col: line_col })
+    (
+        model.sheet_id(j.sheet_index_of(sheet).expect("a sheet")),
+        CellIndex { row: line_row, col: line_col },
+    )
 }
 
-fn log_calc_flags(j: &Journal) -> (bool, bool, Vec<Cell>) {
-    use crate::journal::op::{IdCalc, SpliceStep};
-    let test_id = |sheet, row, col| log_test_id(j, sheet, row, col);
+fn log_calc_flags(j: &Journal, model: &Model) -> (bool, bool, Vec<Cell>) {
+    use crate::journal::op::SpliceStep;
+    let test_id = |sheet, row, col| log_test_id(j, model, sheet, row, col);
     let (mut chain, mut full, mut strips) = (false, false, Vec::new());
-    let mut add = |c: &IdCalc| {
-        chain |= c.removes_calc_chain;
-        full |= c.needs_full_calc;
-        strips.extend(c.strips.iter().map(|&(s, r, c)| test_id(s, r, c)));
+    let mut add = |rc: bool, nf: bool, s: Vec<Cell>| {
+        chain |= rc;
+        full |= nf;
+        strips.extend(s);
     };
     for l in j.log() {
         match &l.op {
-            Op::Structural { calc, .. } => add(calc),
+            Op::Structural { calc, .. } => add(calc.removes_calc_chain, calc.needs_full_calc, calc.strips.iter().map(|&(s, r, c)| test_id(s, r, c)).collect()),
             Op::Splice { steps, .. } => {
                 for st in steps {
                     if let SpliceStep::Structural { calc, .. } = st {
-                        add(calc);
+                        add(calc.removes_calc_chain, calc.needs_full_calc, calc.strips.iter().map(|&(s, r, c)| test_id(s, r, c)).collect());
                     }
+                }
+            }
+            Op::Sheet { .. } => {
+                // a sheet op's record is kept by seq (J2c); a no-op call logs nothing
+                if let Some(c) = j.calcs.get(&l.seq) {
+                    add(c.removes_calc_chain, c.needs_full_calc, c.strips.iter().map(|k| test_id(k.sheet, k.row, k.col)).collect());
                 }
             }
             _ => {}
@@ -394,23 +456,12 @@ fn log_calc_flags(j: &Journal) -> (bool, bool, Vec<Cell>) {
 /// The Journal side's record, from its log and changed set. J0's vectors are
 /// identity, so a cell's id is its Base position.
 pub(crate) fn journal_record(j: &Journal) -> SideRecord {
+    journal_record_in(j, &Model::identity())
+}
+
+fn journal_record_in(j: &Journal, model: &Model) -> SideRecord {
     let mut rec = SideRecord::new(Who::Journal);
-    // a Journal line id is a test id: `Base(r)` is the Base's row `r - 1`
-    // (0-based), `New(n)` is `FRESH + n` (J2b reconciles it with the model's)
-    let key = |sheet, row, col| {
-        let line_row = match row {
-            RowId::Base(r) => r - 1,
-            RowId::New(n) => model::new_line_id(n),
-        };
-        let line_col = match col {
-            ColId::Base(c) => c - 1,
-            ColId::New(n) => model::new_line_id(n),
-        };
-        (
-            j.sheet_index_of(sheet).expect("a sheet"),
-            CellIndex { row: line_row, col: line_col },
-        )
-    };
+    let key = |sheet, row, col| log_test_id(j, model, sheet, row, col);
     for l in j.log() {
         match &l.op {
             Op::Cell { sheet, row, col, call } => {
@@ -421,7 +472,7 @@ pub(crate) fn journal_record(j: &Journal) -> SideRecord {
                 let dynamic = l.applied && matches!(call, CellCall::DynamicFormula(_));
                 rec.dynamic_formula |= dynamic;
             }
-            Op::WriteCells { sheet, cells } => {
+            Op::WriteCells { sheet, cells, .. } => {
                 let ids = cells.iter().map(|(r, c, _)| key(*sheet, *r, *c));
                 rec.targets.extend(ids.clone());
                 if l.applied {
@@ -469,17 +520,31 @@ impl Pair {
             struct_mutant: None,
             model: Model::identity(),
             struct_log: Vec::new(),
+            struct_sheet_ids: BTreeSet::new(),
+            sheet_accepted: BTreeSet::new(),
+            loosened_sheets: BTreeSet::new(),
+            dimension_barrier_cells: BTreeSet::new(),
+            dimension_epoch_start: None,
+            dimension_epoch_targets: BTreeSet::new(),
+            dimension_carries: DimensionCarries::default(),
+            prefix_check_under_mutant: false,
+            chart_origins: Default::default(),
         }
     }
 
     /// The sequential call, recording the cells its plan targets (kept when
     /// the call is accepted).
     pub(crate) fn apply_seq_recorded(&mut self, input: &OpInput) -> Result<(), Error> {
-        let (targets, unchanged) = plan_targets(&mut self.seq, input);
+        self.apply_seq_with_targets(input).0
+    }
+
+    fn apply_seq_with_targets(&mut self, input: &OpInput) -> (Result<(), Error>, Vec<(Cell, bool)>) {
+        let (targets, unchanged, handed_off) = plan_targets(&mut self.seq, input);
         // positions now; the record is keyed by id (J2h)
         let ids = |(c, content): &(Cell, bool)| (self.model.id_of(*c), *content);
         let id_targets: Vec<(Cell, bool)> = targets.iter().map(ids).collect();
         let id_unchanged: BTreeSet<Cell> = unchanged.iter().map(|c| self.model.id_of(*c)).collect();
+        let id_handed_off: BTreeSet<Cell> = handed_off.iter().map(|c| self.model.id_of(*c)).collect();
         let holds = |wb: &Workbook| -> Vec<bool> {
             targets
                 .iter()
@@ -490,8 +555,7 @@ impl Pair {
         let strips_unwritten = unwritten_strip(&mut self.seq, &targets);
         // R3 (c): a style write is a seed only if the workbook was
         // style-sensitive when the call found it
-        let style_call = matches!(&input.kind, OpKind::Cell { call, .. }
-            if super::op::fields(call).iter().any(|f| matches!(f, super::op::Field::Style(_))));
+        let style_call = super::op::writes_style(&input.kind);
         let sensitive = style_call && self.seq.style_sensitive().unwrap_or(true);
         let r = super::op::apply_seq(&mut self.seq, input);
         if r.is_ok() {
@@ -516,7 +580,7 @@ impl Pair {
                     id_targets
                         .iter()
                         .map(|t| t.0)
-                        .filter(|c| !id_unchanged.contains(c)),
+                        .filter(|c| !id_unchanged.contains(c) && !id_handed_off.contains(c)),
                 );
             }
             if style_call {
@@ -524,19 +588,22 @@ impl Pair {
                 // is no seed (R2 restores it, §4.4)
                 if sensitive {
                     self.net_style.extend(
-                        id_targets.iter().map(|t| t.0).filter(|c| !id_unchanged.contains(c)),
+                        id_targets.iter().map(|t| t.0).filter(|c| !id_unchanged.contains(c) && !id_handed_off.contains(c)),
                     );
                 }
                 for (sheet, at) in targets.iter().map(|t| t.0) {
-                    let idx = |wb: &mut Workbook| {
+                    let idx = |wb: &mut Workbook, sheet| {
                         wb.worksheet_by_index(sheet).ok().and_then(|w| w.effective_cell_style_index(at.row, at.col).ok()).flatten()
                     };
-                    if idx(&mut self.seq) == idx(&mut self.base_wb) {
+                    if idx(&mut self.seq, sheet) == idx(&mut self.base_wb, self.model.sheet_id(sheet)) {
                         self.net_style.remove(&self.model.id_of((sheet, at)));
                     }
                 }
             }
-            for (c, content) in id_targets {
+            if self.struct_log.is_empty() {
+                self.dimension_epoch_targets.extend(id_targets.iter().map(|&(cell, _)| cell));
+            }
+            for &(c, content) in &id_targets {
                 self.seq_rec.targets.insert(c);
                 if content {
                     self.seq_rec.content_written.insert(c);
@@ -547,18 +614,105 @@ impl Pair {
                 OpKind::Cell { call: CellCall::DynamicFormula(_), .. }
             );
         }
-        r
+        (r, id_targets)
     }
 
     /// One op on both sides, with (i), the refusal-leaves-nothing check and
     /// the write-back invariant. Returns the sequential result.
     pub(crate) fn step(&mut self, input: OpInput) -> Result<(), Error> {
         let before = state_of_journal(&self.j);
-        let rs = self.apply_seq_recorded(&input);
+        let sheet_op = matches!(input.kind, OpKind::Sheet(_));
+        let model_before = (sheet_op && self.struct_log.is_empty()).then(|| self.model.clone());
+        let names_before: Vec<String> = if sheet_op { self.seq.sheet_names().map(str::to_owned).collect() } else { Vec::new() };
+        let ids_before: Vec<usize> = (0..names_before.len())
+            .map(|position| self.model.sheet_id(position))
+            .collect();
+        let log_len = self.j.log().len();
+        let doc_before = sheet_op.then(|| Doc::of_model(&self.seq.to_bytes().unwrap(), &self.model));
+        let _ = self.seq.take_structural_calc();
+        let (rs, candidates) = self.apply_seq_with_targets(&input);
+        if sheet_op && rs.is_ok() {
+            let calc = self.seq.take_structural_calc();
+            // A sheet op lists strips in the coordinates before the op.
+            let strips = calc
+                .iter()
+                .flat_map(|c| &c.strips)
+                .map(|&c| self.model.id_of(c))
+                .collect();
+            self.model.apply_sheet(&input);
+            if let Some(calc) = calc {
+                let after = Doc::of_model(&self.seq.to_bytes().unwrap(), &self.model);
+                // PR #270 round 1 m3: a sheet op loosens no predicate for the whole case
+                // (a rename's rewritten formula text is `Doc::unrenamed`'s, and an added or
+                // deleted appended sheet is referenced by nothing): only its strips are noted
+                let loosened = self.seq_rec.structural_ops;
+                self.seq_rec.note_structural(
+                    doc_before.as_ref().unwrap(),
+                    &after,
+                    strips,
+                    calc.removes_calc_chain,
+                    calc.needs_full_calc,
+                );
+                self.seq_rec.structural_ops = loosened;
+            }
+        }
+        let charts_before = (is_add_chart(&input) && (self.j.sheet_mutant.is_none() || self.prefix_check_under_mutant)).then(|| sheets::chart_parts(&self.j.shadow().to_bytes().unwrap()));
         let rj = self.j.append(Api::Native, input.clone());
+        if sheet_op && rs.is_ok() {
+            self.sheet_accepted.insert(self.applied.len());
+            if is_add_chart(&input) || !self.chart_origins.is_empty() {
+                self.record_chart_origins();
+            }
+            use super::op::SheetCall as S;
+            let OpKind::Sheet(call) = &input.kind else { unreachable!() };
+            let named = |n: &String| names_before.iter().position(|x| x == n);
+            let affected: Vec<usize> = match call {
+                S::Add { position, .. } | S::AddChart { position, .. } => {
+                    vec![self.model.sheet_id((*position).min(names_before.len()))]
+                }
+                S::Delete { name, .. } | S::Rename { name, .. } => {
+                    named(name).map(|position| ids_before[position]).into_iter().collect()
+                }
+                S::Move { to } => vec![ids_before[input.sheet], ids_before[*to]],
+                S::AddWorksheet => Vec::new(),
+            };
+            self.seq_rec.loosened_sheets.extend(affected.iter().copied());
+            self.loosened_sheets.extend(affected);
+        }
         self.applied.push(input.clone());
         match (&rs, &rj) {
-            (Ok(()), Ok(_)) => self.check_accepted(&input, &before),
+            // A same-name rename or same-position move leaves no trace (J2c).
+            (Ok(()), Ok(_)) if sheet_op && self.j.log().len() == log_len => {}
+            (Ok(()), Ok(_)) => {
+                if let Some(model_before) = model_before {
+                    let base_model = Model::identity();
+                    let start = self.dimension_epoch_start.as_ref().map_or(
+                        (self.base.as_slice(), &base_model),
+                        |(bytes, model)| (bytes.as_slice(), model),
+                    );
+                    self.dimension_carries.observe(
+                        start,
+                        (&before.bytes, &model_before),
+                        &self.dimension_epoch_targets,
+                    );
+                    self.dimension_epoch_targets.clear();
+                    self.dimension_epoch_start = Some((self.j.shadow().to_bytes().unwrap(), self.model.clone()));
+                }
+                if matches!(input.kind, OpKind::Barrier { .. }) && !candidates.is_empty() {
+                    let before = Doc::of_model(&before.bytes, &self.model);
+                    let after = Doc::of_model(&self.j.shadow().to_bytes().unwrap(), &self.model);
+                    self.dimension_barrier_cells.extend(
+                        candidates.into_iter().map(|(cell, _)| cell).filter(|&cell| {
+                            predicates::cell_differs(&before, &after, cell)
+                                || after.content_differs(&before, cell, true)
+                        }),
+                    );
+                }
+                self.check_accepted(&input, &before);
+                if let Some(before) = charts_before {
+                    self.check_chart_over_saved_prefix(&input, &before);
+                }
+            }
             (Err(es), Err(JournalError::Op(ej))) => {
                 assert_eq!(
                     discriminant(es),
@@ -576,6 +730,41 @@ impl Pair {
         rs
     }
 
+    /// PR #278 round 6 m7, owner decision 4: right after an accepted `add_chart_sheet`, the
+    /// Journal's new chart parts equal, byte for byte, the chart a plain sequential
+    /// `Workbook` builds over `save(prefix)`, where `prefix` is a fresh Journal that ran
+    /// exactly the ops (structural ones included) before the chart. The prefix's own save
+    /// is held to the sequential run by oracle 1's predicates (`finish`), so a wrong prefix
+    /// save cannot hide a wrong chart. `before` is the shadow's chart parts before the op.
+    fn check_chart_over_saved_prefix(&mut self, input: &OpInput, before: &std::collections::BTreeMap<String, String>) {
+        let upto = self.applied.len() - 1;
+        let mut j = Journal::open(self.base.clone()).unwrap();
+        let mut next = self.struct_log.iter().peekable();
+        for (n, input) in self.applied[..upto].iter().enumerate() {
+            while let Some((_, op)) = next.next_if(|(at, _)| *at <= n) {
+                journal_structural(&mut j, op).expect("accepted => replays");
+            }
+            let _ = j.append(Api::Native, input.clone());
+        }
+        for (_, op) in next.take_while(|(at, _)| *at <= upto) {
+            journal_structural(&mut j, op).expect("accepted => replays");
+        }
+        let saved = journal_save(&mut j);
+        let saved_parts = sheets::chart_parts(&saved);
+        let mut plain = Workbook::from_bytes(saved).unwrap();
+        super::op::apply_seq(&mut plain, input).expect("the prefix save accepts the chart");
+        let mut expected: Vec<String> = sheets::chart_parts(&plain.to_bytes().unwrap()).into_iter().filter(|(n, _)| !saved_parts.contains_key(n)).map(|(_, x)| x).collect();
+        let mut got: Vec<String> = sheets::chart_parts(&self.j.shadow().to_bytes().unwrap()).into_iter().filter(|(n, _)| !before.contains_key(n)).map(|(_, x)| x).collect();
+        expected.sort();
+        got.sort();
+        assert!(!expected.is_empty(), "{input:?}: a chart sheet adds a chart part");
+        assert!(
+            got == expected,
+            "the Journal's chart differs from the plain chart over save(prefix)\nops: {:#?}\n{got:#?}\n{expected:#?}",
+            self.applied
+        );
+    }
+
     /// One structural op: the sequential call, recording by id the cells it
     /// stripped (white-box, by diffing the output around the call: the
     /// structural direction's record, round 8, M6), then the model. With
@@ -591,6 +780,7 @@ impl Pair {
                 let calc = self.seq.take_structural_calc().expect("an accepted op records");
                 // the record is in coordinates before the op: ids by the old vectors
                 let strips = calc.strips.iter().map(|&c| self.model.id_of(c)).collect();
+                self.struct_sheet_ids.insert(self.model.sheet_id(op.sheet));
                 self.model.apply(&op);
                 let after = Doc::of_model(&self.seq.to_bytes().unwrap(), &self.model);
                 self.seq_rec.note_structural(
@@ -623,18 +813,22 @@ impl Pair {
     /// the probe, and the sequential side's structural record (round 1, M1).
     /// The structural direction is "checked by id against the sequential
     /// reference's own record" on the **Journal's output**, so the sequential
-    /// strips go in here. TODO(J2b): `structural_calc_chain` and
-    /// `structural_full_calc` are "of the side": take them from the Journal's
-    /// own `StructuralCalc` (C3c's `take_structural_calc()`); until then they
-    /// are the sequential side's, which the ADR's conditions make equal.
+    /// strips go in here. `structural_calc_chain` and `structural_full_calc`
+    /// are "of the side": they come from the Journal's own `StructuralCalc`
+    /// records (`log_calc_flags`: structural and splice ops in the log, sheet
+    /// ops in `j.calcs`) and are asserted equal to the sequential side's.
     pub(crate) fn journal_side_record(&self, j: &Journal) -> SideRecord {
-        let mut rec = journal_record(j);
+        let mut rec = journal_record_in(j, &self.model);
         // Style seeds are net (§4.4, §7.1 R3; J1g): a sensitive style call's
         // target counts only while its style differs from the Base's; a
         // write R2 reverted is not a seed, so the Journal may keep the
         // dependent's Base cache
         rec.style_targets = self.net_style.clone();
         rec.structural_ops = !self.struct_log.is_empty();
+        rec.structural_sheets = self.struct_sheet_ids.clone();
+        rec.loosened_sheets = self.loosened_sheets.clone();
+        rec.dimension_barrier_cells = self.dimension_barrier_cells.clone();
+        rec.dimension_carries = self.dimension_carries.clone();
         // The sequential op's record lists the cells holding a cache when it
         // ran; one an earlier write already stripped is missing (round 1, M2:
         // write A1, revert, insert a row: `OFFSET(A1,2,0)` moves, its Base
@@ -642,12 +836,12 @@ impl Pair {
         // probe starts from the Base, so it adds those cells.
         rec.structural_strips = self.seq_rec.structural_strips.clone();
         // the two flags are "of the side": the Journal's own records (§4.2
-        // `calc`), which the ADR's conditions make equal to the sequential side's
-        // (a Journal that holds none of the ops, as the hand-built record tests
-        // pass, falls back to the sequential side's)
-        let logged_ops = j.log().iter().any(|l| matches!(l.op, Op::Structural { .. } | Op::Splice { .. }));
+        // `calc`), asserted equal to the sequential side's. The fallback is only
+        // for a Journal that holds none of the ops: the hand-built record tests
+        // (`by_id.rs`) pass a fresh Journal with a hand-driven sequential side.
+        let logged_ops = j.log().iter().any(|l| matches!(l.op, Op::Structural { .. } | Op::Splice { .. } | Op::Sheet { .. }));
         let (chain, full) = if logged_ops {
-            let (chain, full, strips) = log_calc_flags(j);
+            let (chain, full, strips) = log_calc_flags(j, &self.model);
             assert_eq!(chain, self.seq_rec.structural_calc_chain, "the logged calcChain flag");
             assert_eq!(full, self.seq_rec.structural_full_calc, "the logged fullCalcOnLoad flag");
             // every cell the sequential op stripped is in a logged record (the
@@ -670,7 +864,7 @@ impl Pair {
             .iter()
             .filter(|(_, c)| c.content_seq.is_some())
             .filter(|(k, _)| j.cell_index(k).is_some())
-            .map(|(k, _)| log_test_id(j, k.sheet, k.row, k.col))
+            .map(|(k, _)| log_test_id(j, &self.model, k.sheet, k.row, k.col))
             .collect();
         (rec.probe_strips, rec.probe_refused) = self.probe();
         if !rec.probe_refused {
@@ -688,8 +882,36 @@ impl Pair {
     /// The probe (round 9, M1): the Base with only the log's structural
     /// ops applied in order, and the cells each stripped, by id.
     pub(crate) fn probe(&self) -> (BTreeSet<Cell>, bool) {
-        let ops: Vec<StructOp> = self.struct_log.iter().map(|(_, o)| *o).collect();
+        // the structural ops and the accepted sheet ops, in order (`struct_log` holds
+        // the number of ops applied before each structural op)
+        let mut ops: Vec<model::ProbeOp> = Vec::new();
+        let mut next = self.struct_log.iter().peekable();
+        for (n, input) in self.applied.iter().enumerate() {
+            while let Some((_, op)) = next.next_if(|(at, _)| *at <= n) {
+                ops.push(model::ProbeOp::Struct(*op));
+            }
+            if matches!(input.kind, OpKind::Sheet(_)) && self.sheet_accepted.contains(&n) {
+                ops.push(model::ProbeOp::Sheet(Box::new(input.clone())));
+            }
+        }
+        ops.extend(next.map(|(_, o)| model::ProbeOp::Struct(*o)));
         model::probe_strips(&self.base, &ops)
+    }
+
+    /// After an accepted sheet op: forget the chart parts that are gone, and record, for each
+    /// new one, the Base cell of every point (PR #336 round 2 M1). Points keep the numbering
+    /// of the range as it was when the chart was added.
+    fn record_chart_origins(&mut self) {
+        let parts = sheets::chart_parts(&self.seq.to_bytes().unwrap());
+        self.chart_origins.retain(|name, _| parts.contains_key(name));
+        let names: Vec<String> = self.seq.sheet_names().map(str::to_owned).collect();
+        for (name, xml) in parts {
+            if !self.chart_origins.contains_key(&name) {
+                let refs = sheets::chart_cache_parts(&xml).1;
+                let origin = refs.iter().map(|(f, _)| sheets::range_origin(f, &names, &self.model)).collect();
+                self.chart_origins.insert(name, origin);
+            }
+        }
     }
 
     /// After an accepted op: the write-back invariant, plus R1's skip
@@ -749,16 +971,32 @@ impl Pair {
         if Some(&live) != outs.journal.as_ref() {
             panic!("the live Journal's save differs from a fresh replay of the accepted ops\nops: {:#?}", self.applied);
         }
+        // C6c: a rebased shadow is what a fresh open of the output is (oracle 13's white box)
+        if self.j.save_policy == crate::journal::SavePolicy::Rebase {
+            let mut fresh = Journal::open(live.clone()).expect("the output opens");
+            if let Err(e) = rebase::check_shadow(&mut self.j, &mut fresh, "after the save").and_then(|()| bisim::compare(&mut self.j, &mut fresh, "after the save")) {
+                panic!("the rebased shadow differs from a fresh open of the output: {e}\nops: {:#?}", self.applied);
+            }
+        }
+        self.dimension_epoch_start = Some((live, self.model.clone()));
+        self.dimension_epoch_targets.clear();
+        self.dimension_carries = DimensionCarries::default();
         outs
     }
 
     /// P(sequential) == P(shadow), then oracle 1's validity predicates (iv)
     /// on each side's save against the Base.
     pub(crate) fn finish(&mut self) -> Outputs {
+        let (charts, base, origins) = (self.applied.iter().any(is_add_chart), self.base.clone(), self.chart_origins.clone());
+        self.finish_with_projection(|seq, actual| p_equal_allowing_chart_caches(seq, actual, &base, &origins, charts))
+    }
+
+    fn finish_with_projection(
+        &mut self,
+        compare: impl Fn(&[u8], &[u8]) -> Result<(), String>,
+    ) -> Outputs {
         let seq_out = self.seq.to_bytes().unwrap();
-        let a = project(&seq_out);
-        let b = project(&self.j.shadow().to_bytes().unwrap());
-        if let Some(d) = first_diff(&a, &b) {
+        if let Err(d) = compare(&seq_out, &self.j.shadow().to_bytes().unwrap()) {
             panic!("P differs at {d}\nops: {:#?}", self.applied);
         }
         if let Err(e) =
@@ -791,7 +1029,7 @@ impl Pair {
                 journal_save(&mut j)
             };
             // (iii): the two outputs have equal projections
-            if let Some(d) = first_diff(&a, &project(&out)) {
+            if let Err(d) = compare(&seq_out, &out) {
                 panic!("P(sequential) != P(Journal save) at {d}\nops: {:#?}", self.applied);
             }
             if let Err(e) = predicates::check_side_in(&self.base, &out, &rec, &self.model) {
@@ -814,6 +1052,23 @@ impl Pair {
             journal,
         }
     }
+}
+
+/// P(sequential) == P(actual). J3e-a, owner decisions 4 and 9 (2026-12-03): with a chart sheet
+/// in the case, the chart caches may differ where the Journal keeps the Base cache of a cell
+/// back at the Base (R3's net rule); nothing else of P may. The Base cache a chart point was
+/// built from is looked up through the case's structural and sheet ops (`model`), so the
+/// allowance stays exact after them (PR #336 M1: there is no tolerance for "a chart, then a
+/// structural op").
+pub(crate) fn p_equal_allowing_chart_caches(seq: &[u8], actual: &[u8], base: &[u8], origins: &sheets::ChartOrigins, charts: bool) -> Result<(), String> {
+    match first_diff(&project(seq), &project(actual)) {
+        Some(d) if charts => sheets::chart_output_allowance(seq, actual, base, origins).map(drop).map_err(|e| format!("{d}\n{e}")),
+        d => d.map_or(Ok(()), Err),
+    }
+}
+
+fn is_add_chart(input: &OpInput) -> bool {
+    matches!(&input.kind, OpKind::Sheet(super::op::SheetCall::AddChart { .. }))
 }
 
 /// The last logged op was applied (not skipped by R1).

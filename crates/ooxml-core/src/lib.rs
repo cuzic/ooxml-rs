@@ -16,6 +16,17 @@
 //! Schema knowledge ([`ElementSpec`] implementations) is generated into the
 //! `ooxml-schema` crate; see `README.md` for the API tour.
 
+/// Is the hand mutant `$m` (`xml::mutant`, ADR-0024 C6) switched on? Always `false` outside tests.
+macro_rules! mutated {
+    ($m:ident) => {{
+        #[cfg(test)]
+        let on = crate::xml::mutant::on(crate::xml::mutant::Mutant::$m);
+        #[cfg(not(test))]
+        let on = false;
+        on
+    }};
+}
+
 pub mod error;
 pub mod lens;
 pub mod name;
@@ -32,8 +43,8 @@ pub use error::__surface_kinds;
 pub use lens::{Detached, Lens, LensMut, MoveSource, NsDecl, SamePartDetached, SamePartOptions};
 pub use name::{QName, XName};
 pub use package::{
-    IncomingRelationship, Package, PartContent, PartNameRequest, PartState, PartStateKind, RegistryPlan, RegistryRefusal, RemoveRefusal,
-    RemovedPart, RemovedParts, Target,
+    IncomingRelationship, Package, PartContent, PartNameRequest, PartState, PartStateKind, Rebase, RebaseDeclined, RegistryPlan, RegistryRefusal, RemoveRefusal,
+    RemovedPart, RemovedParts, Target, write_atomic,
 };
 pub use schema::{AttrError, AttrSpec, ChildOf, Content, Detachable, ElementSpec, EnumType, EnumValue, SameType, SimpleType, Slot, UniqueAttr, Wildcard};
-pub use xml::{DEFAULT_MAX_DEPTH, DEFAULT_MAX_PACKAGE_BYTES, DEFAULT_MAX_PART_BYTES, ElementSpan, LeafStep, ParseOptions, RawAttr, RawItem, RawNode, RawText, XmlDocument};
+pub use xml::{DEFAULT_MAX_DEPTH, DEFAULT_MAX_PACKAGE_BYTES, DEFAULT_MAX_PART_BYTES, ElementSpan, LeafStep, ParseOptions, RawAttr, RawItem, RawNode, RawText, RebaseDeclineReason, XmlDocument};

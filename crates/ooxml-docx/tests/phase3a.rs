@@ -776,6 +776,62 @@ fn computed_theme_fonts_and_colors_have_provenance() {
 }
 
 #[test]
+fn named_table_look_flags_replace_the_whole_legacy_mask() {
+    let styles = format!(
+        r#"<w:styles xmlns:w="{W_NS}">
+        <w:style w:type="table" w:styleId="T">
+          <w:tblPr><w:tblStyleRowBandSize w:val="1"/></w:tblPr>
+          <w:tblStylePr w:type="firstRow"><w:rPr><w:color w:val="620080"/></w:rPr></w:tblStylePr>
+          <w:tblStylePr w:type="band1Horz"><w:rPr><w:color w:val="112233"/></w:rPr></w:tblStylePr>
+          <w:tblStylePr w:type="band2Horz"><w:rPr><w:color w:val="445566"/></w:rPr></w:tblStylePr>
+        </w:style></w:styles>"#
+    );
+    let band_colors = [Some("112233"), Some("445566")];
+    for (look, expected) in [
+        (r#"w:val="0220""#, [Some("620080"), None]),
+        (r#"w:val="0220" w:firstColumn="0""#, band_colors),
+        (r#"w:val="0220" w:lastColumn="0""#, band_colors),
+        (r#"w:val="0220" w:firstRow="0""#, band_colors),
+        (r#"w:val="0220" w:lastRow="0""#, band_colors),
+        (r#"w:val="0220" w:noHBand="0""#, band_colors),
+        (r#"w:val="0220" w:noVBand="0""#, band_colors),
+        (r#"w:val="0220" w:firstColumn="invalid""#, band_colors),
+        (
+            r#"w:val="0220" w:firstRow="1""#,
+            [Some("620080"), Some("112233")],
+        ),
+        (r#"w:val="0020" w:noHBand="1""#, [None, None]),
+        (
+            r#"w:val="0220" xmlns:x="urn:foreign" x:firstColumn="0" firstColumn="0""#,
+            [Some("620080"), None],
+        ),
+    ] {
+        let body = format!(
+            r#"<w:tbl>
+            <w:tblPr><w:tblStyle w:val="T"/><w:tblLook {look}/></w:tblPr>
+            <w:tblGrid><w:gridCol/></w:tblGrid>
+            <w:tr><w:tc><w:p><w:r><w:t>top</w:t></w:r></w:p></w:tc></w:tr>
+            <w:tr><w:tc><w:p><w:r><w:t>bottom</w:t></w:r></w:p></w:tc></w:tr>
+            </w:tbl>"#
+        );
+        let input = package(&document(&body), &[("styles", "styles.xml", &styles)]);
+        let doc = Document::from_bytes(input.clone()).unwrap();
+        let actual: Vec<_> = doc
+            .paragraphs()
+            .map(|p| {
+                let run = p.run(0).unwrap().effective().unwrap();
+                run.properties
+                    .value("color")
+                    .filter(|value| value.provenance == Provenance::TableStyle)
+                    .map(|value| value.value.clone())
+            })
+            .collect();
+        assert_eq!(actual, expected.map(|rgb| rgb.map(str::to_owned)), "{look}");
+        assert_eq!(doc.to_bytes().unwrap(), input, "{look}");
+    }
+}
+
+#[test]
 fn table_banding_uses_grid_columns_and_vertical_merge_start() {
     let styles = format!(
         r#"<w:styles xmlns:w="{W_NS}">
@@ -813,6 +869,161 @@ fn table_banding_uses_grid_columns_and_vertical_merge_start() {
 }
 
 #[test]
+fn explicit_zero_table_band_size_disables_only_its_axis() {
+    let styles = format!(
+        r#"<w:styles xmlns:w="{W_NS}">
+        <w:style w:type="table" w:styleId="Base">
+          <w:tblPr><w:tblStyleRowBandSize w:val="2"/><w:tblStyleColBandSize w:val="1"/></w:tblPr>
+          <w:tblStylePr w:type="band1Horz"><w:rPr><w:color w:val="112233"/></w:rPr></w:tblStylePr>
+          <w:tblStylePr w:type="band2Horz"><w:rPr><w:color w:val="445566"/></w:rPr></w:tblStylePr>
+          <w:tblStylePr w:type="band1Vert"><w:rPr><w:sz w:val="24"/></w:rPr></w:tblStylePr>
+          <w:tblStylePr w:type="band2Vert"><w:rPr><w:sz w:val="28"/></w:rPr></w:tblStylePr>
+          <w:tblStylePr w:type="firstRow"><w:rPr><w:b/></w:rPr></w:tblStylePr>
+          <w:tblStylePr w:type="firstCol"><w:rPr><w:strike/></w:rPr></w:tblStylePr>
+          <w:tblStylePr w:type="nwCell"><w:rPr><w:caps/></w:rPr></w:tblStylePr>
+        </w:style>
+        <w:style w:type="table" w:styleId="RowOff">
+          <w:basedOn w:val="Base"/><w:tblPr><w:tblStyleRowBandSize w:val="0"/></w:tblPr>
+        </w:style>
+        <w:style w:type="table" w:styleId="RowOffChild"><w:basedOn w:val="RowOff"/></w:style>
+        <w:style w:type="table" w:styleId="ColumnOff">
+          <w:basedOn w:val="Base"/><w:tblPr><w:tblStyleColBandSize w:val="0"/></w:tblPr>
+        </w:style>
+        <w:style w:type="table" w:styleId="RowRestored">
+          <w:basedOn w:val="RowOffChild"/><w:tblPr><w:tblStyleRowBandSize w:val="2"/></w:tblPr>
+        </w:style>
+        <w:style w:type="table" w:styleId="BothOff">
+          <w:basedOn w:val="RowOff"/><w:tblPr><w:tblStyleColBandSize w:val="0"/></w:tblPr>
+        </w:style>
+        </w:styles>"#
+    );
+    let row = r#"<w:tr>
+        <w:tc><w:p><w:r><w:t>left</w:t></w:r></w:p></w:tc>
+        <w:tc><w:p><w:r><w:t>right</w:t></w:r></w:p></w:tc>
+        </w:tr>"#;
+    let colors = [
+        Some("112233"),
+        Some("112233"),
+        Some("112233"),
+        Some("112233"),
+        Some("445566"),
+        Some("445566"),
+    ];
+    let sizes = [Some(24), Some(28), Some(24), Some(28), Some(24), Some(28)];
+    for (style, look, expected_color, expected_size) in [
+        ("Base", "0000", colors, sizes),
+        ("RowOffChild", "0000", [None; 6], sizes),
+        ("ColumnOff", "0000", colors, [None; 6]),
+        ("RowRestored", "0000", colors, sizes),
+        ("BothOff", "00A0", [None; 6], [None; 6]),
+    ] {
+        let body = format!(
+            r#"<w:tbl>
+            <w:tblPr><w:tblStyle w:val="{style}"/><w:tblLook w:val="{look}"/></w:tblPr>
+            <w:tblGrid><w:gridCol/><w:gridCol/></w:tblGrid>{row}{row}{row}</w:tbl>"#
+        );
+        let input = package(&document(&body), &[("styles", "styles.xml", &styles)]);
+        let doc = Document::from_bytes(input.clone()).unwrap();
+        let formats: Vec<_> = doc
+            .paragraphs()
+            .map(|p| p.run(0).unwrap().effective().unwrap())
+            .collect();
+        let actual_color: Vec<_> = formats
+            .iter()
+            .map(|run| {
+                run.properties
+                    .value("color")
+                    .filter(|value| value.provenance == Provenance::TableStyle)
+                    .map(|value| value.value.as_str())
+            })
+            .collect();
+        let actual_size: Vec<_> = formats
+            .iter()
+            .map(|run| {
+                run.size_half_points()
+                    .filter(|value| value.provenance == Provenance::TableStyle)
+                    .map(|value| value.value)
+            })
+            .collect();
+        assert_eq!(actual_color, expected_color, "{style}");
+        assert_eq!(actual_size, expected_size, "{style}");
+        if style == "BothOff" {
+            for (property, expected) in [
+                ("b", [true, true, false, false, false, false]),
+                ("strike", [true, false, true, false, true, false]),
+                ("caps", [true, false, false, false, false, false]),
+            ] {
+                let actual: Vec<_> = formats
+                    .iter()
+                    .map(|run| run.toggle(property).is_some_and(|value| value.value))
+                    .collect();
+                assert_eq!(actual, expected, "{property}");
+            }
+        }
+        assert_eq!(doc.to_bytes().unwrap(), input, "{style}");
+    }
+}
+
+#[test]
+fn conditional_table_formatting_uses_only_wordprocessingml_wrappers() {
+    let styles = format!(
+        r#"<w:styles xmlns:w="{W_NS}">
+        <w:style w:type="table" w:styleId="T">
+          <w:tblStylePr w:type="firstRow"><w:rPr><w:b/></w:rPr></w:tblStylePr>
+          <w:tblStylePr w:type="firstCol"><w:rPr><w:i/></w:rPr></w:tblStylePr>
+          <w:tblStylePr w:type="band1Horz"><w:rPr><w:color w:val="112233"/></w:rPr></w:tblStylePr>
+          <w:tblStylePr w:type="band2Horz"><w:rPr><w:color w:val="445566"/></w:rPr></w:tblStylePr>
+        </w:style></w:styles>"#
+    );
+    let body = format!(
+        r#"<w:tbl xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"
+             xmlns:x="urn:foreign" xmlns:alias="{W_NS}" mc:Ignorable="x">
+           <w:tblPr><w:tblStyle w:val="T"/><w:tblLook w:val="04A0"/></w:tblPr>
+           <w:tblGrid><w:gridCol/><w:gridCol/></w:tblGrid>
+           <x:customXml><w:tr><w:tc><w:p><w:r><w:t>hidden row</w:t></w:r></w:p></w:tc></w:tr></x:customXml>
+           <alias:customXml alias:element="row"><w:tr>
+             <x:sdt><w:tc><w:p><w:r><w:t>hidden cell</w:t></w:r></w:p></w:tc></x:sdt>
+             <alias:customXml alias:element="cell">
+               <w:tc><w:p><w:r><w:t>A</w:t></w:r></w:p></w:tc>
+             </alias:customXml>
+             <w:tc><w:p><w:r><w:t>B</w:t></w:r></w:p></w:tc>
+           </w:tr></alias:customXml>
+           <w:tr>
+             <w:tc><w:p><w:r><w:t>C</w:t></w:r></w:p></w:tc>
+             <w:tc><w:p><w:r><w:t>D</w:t></w:r></w:p></w:tc>
+           </w:tr>
+        </w:tbl>"#
+    );
+    let input = package(&document(&body), &[("styles", "styles.xml", &styles)]);
+    let doc = Document::from_bytes(input.clone()).unwrap();
+    let formatting: Vec<_> = doc
+        .paragraphs()
+        .map(|paragraph| {
+            let run = paragraph.run(0).unwrap().effective().unwrap();
+            (
+                paragraph.text(),
+                run.toggle("b").is_some_and(|toggle| toggle.value),
+                run.toggle("i").is_some_and(|toggle| toggle.value),
+                run.properties
+                    .value("color")
+                    .filter(|value| value.provenance == Provenance::TableStyle)
+                    .map(|value| value.value.clone()),
+            )
+        })
+        .collect();
+    assert_eq!(
+        formatting,
+        [
+            ("A".into(), true, true, None),
+            ("B".into(), true, false, None),
+            ("C".into(), false, true, Some("112233".into())),
+            ("D".into(), false, false, Some("112233".into())),
+        ]
+    );
+    assert_eq!(doc.to_bytes().unwrap(), input);
+}
+
+#[test]
 fn creating_a_missing_companion_keeps_existing_separator_ids() {
     let footnotes = format!(
         r#"<w:footnotes xmlns:w="{W_NS}">
@@ -839,4 +1050,113 @@ fn creating_a_missing_companion_keeps_existing_separator_ids() {
         settings
             .contains("<w:endnotePr><w:endnote w:id=\"-1\"/><w:endnote w:id=\"0\"/></w:endnotePr>")
     );
+}
+
+#[test]
+fn cached_theme_shades_match_the_resolver() {
+    let input = common::fixture("sdk-coverpage1");
+    let document_part = "word/document.xml";
+    let mut document_xml = String::from_utf8(part(&input, document_part)).unwrap();
+    let original = roxmltree::Document::parse(&document_xml).unwrap();
+    let expected: Vec<_> = original
+        .descendants()
+        .filter(|node| node.has_tag_name((W_NS, "r")))
+        .map(|run| {
+            let properties = run
+                .children()
+                .find(|node| node.has_tag_name((W_NS, "rPr")))?;
+            let color = properties
+                .children()
+                .find(|node| node.has_tag_name((W_NS, "color")))?;
+            let shade = color.attribute((W_NS, "themeShade"))?;
+            let cached = color.attribute_node((W_NS, "val")).unwrap();
+            assert_matches!(
+                (color.attribute((W_NS, "themeColor")), shade, cached.value()),
+                (Some("accent3"), "BF", "76923C") | (Some("background1"), "7F", "7F7F7F")
+            );
+            Some((cached.range_value(), cached.value().to_owned()))
+        })
+        .collect();
+    assert_eq!(expected.len(), 9);
+    let colors: Vec<_> = expected
+        .iter()
+        .flatten()
+        .map(|(_, rgb)| rgb.as_str())
+        .collect();
+    assert_eq!(
+        colors,
+        ["76923C", "76923C", "76923C", "76923C", "76923C", "7F7F7F"]
+    );
+
+    // An unresolved theme falls back to w:val. Make that fallback visibly
+    // wrong on the test copy while keeping the original cache as the oracle.
+    for (span, _) in expected.iter().rev().flatten() {
+        document_xml.replace_range(span.clone(), "123456");
+    }
+    let doc =
+        Document::from_bytes(with_part(&input, document_part, document_xml.as_bytes())).unwrap();
+    let runs: Vec<_> = doc
+        .paragraphs()
+        .flat_map(|paragraph| paragraph.runs())
+        .collect();
+    assert_eq!(runs.len(), expected.len());
+    for (run, expected) in runs.into_iter().zip(expected) {
+        if let Some((_, expected)) = expected {
+            let effective = run.effective().unwrap();
+            let color = effective.properties.value("color").unwrap();
+            assert_eq!(color.value, expected, "run {:?}", run.text());
+            assert_eq!(color.provenance, Provenance::Direct);
+        }
+    }
+}
+
+#[test]
+fn creating_a_companion_matches_numeric_separator_ids_in_settings() {
+    for (existing, added) in [("footnote", "endnote"), ("endnote", "footnote")] {
+        let container = format!("{existing}s");
+        let filename = format!("{container}.xml");
+        let part_name = format!("word/{filename}");
+        let old_note = story_xml(
+            &container,
+            &format!(
+                r#"<w:{existing} w:type="separator" w:id="0"><w:p><w:r><w:separator/></w:r></w:p></w:{existing}><w:{existing} w:type="continuationSeparator" w:id="1"><w:p><w:r><w:continuationSeparator/></w:r></w:p></w:{existing}>"#
+            ),
+        );
+        for (settings_ids, expected_ids) in [
+            (vec!["+0", "&#x9;01 "], vec!["+0", "&#x9;01 "]),
+            (vec!["+0"], vec!["+0", "1"]),
+        ] {
+            let props = |ids: &[&str]| {
+                let references: String = ids
+                    .iter()
+                    .map(|id| format!(r#"<w:{existing} w:id="{id}"/>"#))
+                    .collect();
+                format!("<w:{existing}Pr>{references}</w:{existing}Pr>")
+            };
+            let settings_xml = story_xml("settings", &props(&settings_ids));
+            let input = package(
+                &document("<w:p><w:r><w:t>Anchor</w:t></w:r></w:p>"),
+                &[(&container, &filename, &old_note), ("settings", "settings.xml", &settings_xml)],
+            );
+            let mut doc = Document::from_bytes(input).unwrap();
+            let at = RunPosition::EndOf(doc.paragraph(0).unwrap().para_ref());
+            let id = if added == "endnote" {
+                doc.add_endnote(at, vec!["note".into()])
+            } else {
+                doc.add_footnote(at, vec!["note".into()])
+            };
+            assert_eq!(id.unwrap(), NoteId(1));
+            let saved = doc.to_bytes().unwrap();
+            assert_eq!(part(&saved, &part_name), old_note.as_bytes());
+            let settings = String::from_utf8(part(&saved, "word/settings.xml")).unwrap();
+            assert!(settings.contains(&props(&expected_ids)), "{settings}");
+            assert!(
+                settings.contains(&format!(
+                    "<w:{added}Pr><w:{added} w:id=\"-1\"/><w:{added} w:id=\"0\"/></w:{added}Pr>"
+                )),
+                "{settings}"
+            );
+            assert!(Document::from_bytes(saved).is_ok());
+        }
+    }
 }

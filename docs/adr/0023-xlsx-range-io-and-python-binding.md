@@ -1064,8 +1064,10 @@ journal-based, so the units that implement them wait for the J series. Order:
 
 1. **No-op round trip.** For every xlsx fixture: open, `used_range` (both modes),
    `first_free_row`, `read_range` of the stored extent (all option combinations),
-   `defined_names`, `resolve_defined_name` of every name; `to_bytes` is byte-identical to the
-   input (T1/T1b). Same through the Python binding (`open` → reads → `to_bytes`).
+   `defined_names`, `resolve_defined_name` of every name. The `to_bytes` results before and
+   after reading are byte-identical, and the saved archive matches the input by
+   ADR-0001's Layer 1 criteria. Apply the same checks through the Python binding
+   (`open` → baseline `to_bytes` → reads → `to_bytes`).
 2. **Refusals are byte-identical.** Every new refusal and every existing refusal reached
    through the new workbook-scoped writes: a merge member with a changed value, an array
    member, an array anchor, a spill anchor and member, a `vm` cell, a table header, a
@@ -1375,12 +1377,197 @@ Issue #209 open-question decisions:
 `Worksheet::first_free_row(Option<u32>, UsedRange)` read the stored grid.
 `Values` checks cell content without cloning shared strings and includes
 merges with a content-bearing anchor. `Stored` uses the existing stored
-extent for the whole sheet. The selected-column append calculation counts
-stored cells in that column and content-bearing merges that span it.
+extent for the whole sheet without merge expansion. The selected-column
+append calculation counts stored cells in that column and content-bearing
+merges that span it.
 Invalid values encountered during a content check return `InvalidValue`,
 including an invalid merge anchor checked by the selected-column
-`first_free_row` in Stored mode. The Journal's internal reads use the settled shadow. Workbook wrappers
-follow U2's `worksheet_ref` dependency.
+`first_free_row` in Stored mode. The Journal's internal reads use the settled shadow.
+`Workbook::used_range` and `Workbook::first_free_row` resolve the sheet once
+with U2's `worksheet_ref` and delegate to the corresponding worksheet method.
+
+### U4a — sequential dense reads (#286)
+
+`Worksheet::read_range` and `Workbook::read_range` return the dense
+`RangeRead` projection described in §5. The size guard reports
+`RangeTooLarge { cells, limit }` before allocating the result. The effective
+limit also accounts for the platform's maximum vector size.
+The workbook entry point resolves the sheet through `worksheet_ref`.
+
+Reads clip the row and cell indexes to the rectangle. They classify formats
+from a read-only style snapshot, share the existing verified-master rule and
+date classifier, and populate merge and formula ranges independently.
+Date-only ISO text uses midnight. Seconds without a fraction and fractional
+seconds with one or two digits are normalized to the writer's millisecond
+ISO parser. The reader accepts these stored forms with UTC or no offset.
+
+The shared read implementation accepts a cache-mask predicate for the
+normalized Journal path in U4c. It asks the fallible predicate once per cached
+formula or array result after releasing worksheet views. Sequential reads
+pass no mask and stage no deferred projections.
+
+On 2026-12-03 the owner approved comparing complete saves before and after
+reading byte for byte, and comparing the saved archive with the input by
+ADR-0001's Layer 1 criteria. Saving without edits already changes ZIP
+container metadata in some archives.
+
+When the formula census is blocked, a shared cell with a `ref` and an empty
+formula body reports `Unavailable("census incomplete")`.
+
+A numeric time below one day is rounded to milliseconds and remains time
+only, so rounding across midnight yields 00:00. An ISO date outside the
+selected workbook serial system can still be read as a typed date. Serial
+mode refuses it with `InvalidValue`. Both modes refuse unsupported offsets
+and fractional precision finer than milliseconds.
+
+U4c must check mask candidates against the Journal strip rules independently
+of the displayed array roles. The twin oracle should cover `#SPILL!` anchors
+with a result rectangle and ordinary cached values inside it, including when
+sheet-wide array roles are incomplete. The sequential path passes no mask.
+
+### U4c — normalized Journal reads (#281)
+
+The crate-private `Journal::read_range` checks for `Broken`, settles the
+shadow, refreshes the calc inputs once, and calls the same reader as
+`Worksheet::read_range`. Range validation errors (`RangeTooLarge`,
+`OutOfRange`) propagate through `JournalError::Op`.
+
+With content, style or structural seeds, a range read collects the
+cached candidates before choosing a strip plan. A range with no candidates
+makes no strip query. With a single candidate, the reader uses
+`would_strip` once. A lone candidate with a deep dependency cone can
+take longer than a bulk plan (about 1.7 times as long for the last cell
+in the 4,000-formula chain benchmark). Reads with two or more candidates
+build the R3 `pending_strips` set once and test
+membership for each candidate. Chart cache reads keep their existing
+whole-workbook plan. If a whole-workbook plan fails, the reader falls
+back to `would_strip` for each candidate so a strip error
+elsewhere does not prevent a valid local read. The fallback asks at most
+once per requested coordinate (bounded by `max_cells`), but each call can
+revisit a workbook-sized dependency cone or scan an entire result rectangle
+even outside the requested range. In that error path, reading N cached
+cells in a long dependency chain or the same N-cell result rectangle can
+still take quadratic time in N. `max_cells` bounds the number of queries,
+while each query is bounded by its cone, seed walks and result rectangles.
+
+Strip candidates come from cached formula cells and the result rectangles
+the calculation graph uses for R3. These include recorded `#SPILL!`
+rectangles even when the display role is absent or array classification is
+incomplete. A positive mask leaves the cell stored and suppresses
+its cached value and rich-text flag. Formula text, roles and style come
+from the shadow. A cache restored by R2 remains readable unless R3 would
+strip it again. The generated twin oracle uses first writes that change
+Base content, since sequential invalidation takes effect on each write
+and Journal invalidation uses net changes. The fixed R2 oracle compares
+the restored cache with the equivalent unchanged sequential Base.
+
+The style index in this internal projection is the shadow's session index.
+U8 must decide how to represent styles at its public boundary under
+ADR-0024 §6.1.
+
+### U4b-1 — sequential range writes (#501)
+
+`Workbook::write_changed_cells(sheet, writes) -> Result<usize>` and
+`Workbook::clear_range(sheet, range) -> Result<usize>` land for the sequential
+side; the Journal twins and the `WriteValue` extension are U4b-2. Both resolve
+the sheet through `worksheet_ref`; the `Worksheet` methods are crate-private.
+
+- **Shared predicate.** The §4.4 core of R1 is `edit::content_style_same(op,
+  planned_s, state, node)`. `report_write` calls it on the plan, the pre-drop
+  calls it on the state read from the cell; R1's results are unchanged.
+- **Pre-drop** (reads only). Every write is validated first through
+  `plan_write_value` (an invalid value is an `Err` even if the cell would
+  drop; `DuplicateCellWrite` is judged on the input). That function only plans:
+  the shared-string slot is reserved later, by the batch plan, so dropped
+  strings reserve nothing. A string is compared as R1 compares it (the
+  prospective index of `StringPlan`). A write that sets no `s` is equal on
+  style; `DateTime`/`Duration` are equal only when the cell's current
+  `DateKind` equals the write's (`Elapsed` for `Duration`). A constant on a
+  formula cell drops when it equals the cache (number by value; `str`, `b`,
+  `e` by type and value; none when the cache is stripped). A `Formula` write
+  drops on the effective formula (shared member: master text translated by
+  `translate_shared_formula`; master and every other kind: the stored text);
+  an ambiguous group or a member without a master never drops.
+  `FormulaWithResult` never drops. `RemoveFormula` on a cell without a formula
+  drops (the plan skips it as well). `Clear`/`ClearValue` on an empty or absent
+  cell drop. Numbers compare as f64 with `==` (`-0` and `0` drop each other; `NaN` never drops). A string compares with the text `read_range` returns (`text_of`: outer whitespace of a `t` without `xml:space="preserve"`, `_xHHHH_` decoded per `t`). A constant `t="str"` (Excel's array result cells) compares the same way. Known behavior: a formula whose cache is `t="d"` loses the formula on a value-mode round trip, because `read_range` returns `date_kind: None` for it and a date write then changes the style; Excel does not write `t="d"`, so it is not handled.
+- **Clearing set.** `plan_cell_writes` takes a slice of
+  `ClearingFormulaGroup`. A shared group joins it when the writes **left after
+  the drop** cover its master and every member, it has exactly one master with
+  a `ref`, no `ambiguous_group`, and every member lies inside that `ref`. A
+  group in the set gets no hand-off. A call covering part of a group refuses
+  with `SharedFormulaMaster` when it holds two or more of its cells, as
+  `write_cells` does; a single cell of a group still takes the ordinary
+  hand-off (also after a drop left only one).
+- **`clear_range`** writes `ClearValue` to the stored cells with content in the
+  normalized range (`has_extent_content`, the test of `used_range(Values)`).
+  A range outside the sheet is `OutOfRange`, as in `read_range`. Merge members
+  without content are skipped; with content they are `MergedCell`. Array
+  members and anchors, table headers and `vm` cells refuse the whole call.
+- **Round 1 (#509): the pre-drop compares by value and plain text.** A
+  non-formula cell's number is compared by the parsed `f64` of its stored `v`
+  against the written value (`t` absent or `n`; an unreadable `v` never drops),
+  so Excel's 17-digit and `E` spellings (`0.33333333333333331`, `2E-3`) read
+  equal; `DateTime`/`Duration` compare the serial the same way and still need
+  the current `DateKind` to match. A string write drops when it equals the
+  plain text the cell reads (shared or inline, run texts concatenated,
+  `rPh`/`phoneticPr` left out), whatever the item's runs, phonetics or `sst`
+  duplicates: not writing loses no data. R1 is unchanged and keeps the literal
+  §4.4 spelling rule. An equal `Formula` write drops without the formula-text
+  validation (`MissingFunctionPrefix` etc.): a stored `XLOOKUP(...)` without
+  `_xlfn.` round-trips as `Ok(0)`, while `write_cells` would refuse it; a
+  changed formula is validated as before.
+- A text write to a table header renames the column, as in `write_cells`; any
+  other write to a header is `TableHeaderCell`. A protected sheet is not a
+  refusal of cell writes in this crate, so the range writes do not refuse it
+  either.
+
+### U4b-2 — Journal range writes (#512)
+
+`Journal::write_changed_cells(sheet, writes)` and `Journal::clear_range(sheet,
+range)` (both `pub(crate)`, like the rest of the Journal until U8/J3) are the
+twins of the U4b-1 methods. Decisions (#179 items 3 and 5):
+
+- **`WriteValue` mirrors `CellWrite`** (owned), without
+  `FormulaWithResult`: `Number`, `String`, `IsoDate`, `DateTime(ExcelDateTime,
+  DateKind)`, `Duration`, `Error`, `Bool`, `Clear`, `Formula`, `RemoveFormula`,
+  `ClearValue`. `WriteCells` stays a list of `(cell, WriteValue)`, not of
+  `CellCall`s. `cell_write` is the one translation (`apply_seq`, the plan
+  input). Existing `write_cells` behaviour is unchanged.
+- **`CellWrite::FormulaWithResult` is `Unsupported` in the Journal** (ADR-0024
+  J1a (a): the Journal has no call that supplies a cache; `finish_calc`'s
+  `cached` stays empty). `Journal::write_changed_cells` takes `CellWrite`s and
+  refuses one with `JournalError::Unsupported { op: "with_result" }` before
+  anything is read or dropped (the Journal is unchanged); a `WriteValue` cannot
+  carry one, so a `groups: false` `WriteCells` cannot either. The sequential
+  `Workbook::write_changed_cells` still takes it: a known part B difference
+  between the two.
+- **`groups: bool`** on `OpKind::WriteCells` and `Op::WriteCells` (`false` for
+  every earlier call and for a splice's writes). With `groups`, the shadow
+  (`accept_inner`) and `apply_seq` judge the clearing set on the op's own cells
+  with `Worksheet::covered_shared_groups` and plan with `plan_with_headers_clearing`
+  / `write_with_headers_clearing`: the same functions as the sequential tail of
+  U4b-1. Replay, truncate and `op_of` carry the flag. `truncate_fast` still
+  takes only a one-cell call with `groups: false`.
+- **Pre-drop on the View.** `Worksheet::plan_changed` is the shared validation
+  and drop (`write_changed_cells` passes no mask). The Journal passes a strip
+  mask built from the U4c `PendingCacheMask`: a formula cell whose cache is
+  pending a strip reads as having none (§6.2 m1), so a constant never equals
+  it, as in the sequential twin where the strip already happened. The rule of
+  `reads_equal` is not copied. Validation and `DuplicateCellWrite` come before
+  the drop. The rest is **one** `append(WriteCells { groups: true })` whose
+  cells are the post-drop list, so the echo's cell order is the raw input's.
+- **No-op.** When every write is dropped (or `clear_range` finds no cell with
+  content) nothing is appended: no `seq`, no generation, no log entry; a string
+  registry the plan activated is forgotten, as the sequential call does.
+  `clear_range` collects the targets from the shadow with the sequential
+  `clear_targets` and logs them as `ClearValue` with `groups: true`.
+- A Journal save is compared with the sequential save through oracle 1's
+  projection, not by raw bytes: the commit restores cells from snapshots and may
+  spell an empty cell `<c r="B1"/>` where the sequential edit leaves `<c r="B1"></c>`.
+- A pre-drop `clear_range` reads a formula cell with a pending cache strip as
+  having content (the strip mask, round 1 M2), as the sequential twin does
+  after its strip.
 
 ### U6 — defined names (#172)
 
@@ -1418,6 +1605,134 @@ follow U2's `worksheet_ref` dependency.
   `winerror`, both set on the Rust side.
 - m8: PyO3 0.30.1 under abi3 builds `datetime` through Python-level calls; U8 uses
   `PyDateTime::new` and friends directly.
+
+### U8a — public Journal API (#517)
+
+`ooxml_xlsx::Journal` is the public window onto the ADR-0024 Journal, a thin wrapper
+(`journal/public.rs`) that only calls the `pub(crate)` methods. **Deviation from the task text:**
+it is a new struct that holds the internal journal, not the internal `Journal` made `pub`:
+the internal type already has `open(base)`, `save() -> Vec<u8>`, `truncate`, `used_range`, ...
+under the names §11.1 gives the public ones, and an inherent method name can be defined once.
+The wrapper also carries the `Api` mark (`set_api_python`) without a new field in the journal.
+
+Public API (all return `ooxml_xlsx::Result`, owned values; `Send`, checked at compile time):
+
+- Constructors and commit: `open(path)`, `from_bytes(impl Into<Arc<[u8]>>)`, `new()`,
+  `to_bytes(&mut self)` (the commit), `save(&mut self, path)` (commit, then the commit's bytes written as is by
+  `ooxml_core::write_atomic`: temporary file + rename; round 1 M1).
+- Transactions: `current_seq(&self) -> u64`, `truncate(&mut self, seq)`.
+- Reads: `sheet_names`, `date1904`, `used_range`, `first_free_row`, `read_range`,
+  `defined_names`, `resolve_defined_name`, `edit_refusal`.
+- Writes: `write_cells` (one op, `groups: false`), `write_changed_cells`, `clear_range`,
+  `add_sheet`, `rename_sheet`, `delete_sheet` (lenient), `move_sheet`, `insert_rows`,
+  `delete_rows`, `insert_cols`, `delete_cols`.
+- `#[doc(hidden)] set_api_python`: later ops, the two range writes included, are logged `Api::Python` (round 1 M3).
+
+Error mapping (one function, `journal::public::lift`; the new kinds are in the U1 samples):
+
+| `JournalError` | `Error` | `kind()` |
+| --- | --- | --- |
+| `Op(e)` | `e` | its own |
+| `Unsupported { op, reason }` | `JournalUnsupported { op, reason }` | `JournalUnsupported` |
+| `Internal { seq, source }` | `JournalInternal { seq, source: Box<Error> }` (the call was undone by replay; the Journal is usable; a replay that failed too is reported as `JournalBroken`, round 1 m1) | `JournalInternal` |
+| `StaleHandle` | `StaleHandle` | `StaleHandle` |
+| `Broken { at }` | `JournalBroken { at }` | `JournalBroken` |
+| `TruncateBeforeCommit` / `TruncateInsideCall` / `TruncatePastEnd` | `TruncateRefused { seq, reason: TruncateRefusal }` (`#[non_exhaustive]`: `BeforeCommit { committed }`, `InsideCall { call_end }`, `PastEnd { last }`) | `TruncateRefused` |
+
+`current_seq()` is the `seq` of the last op taken, or the commit mark when none is live since
+(0 for a fresh Journal): the largest value `truncate` accepts, and the next op's `seq` is greater.
+So `let e = j.current_seq()` at a transaction's entry and `j.truncate(e)` on failure restore the
+entry state, unless `to_bytes` committed in between (then `TruncateRefused`, nothing changed). A
+sheet call the sequential API takes as a no-op is not logged and leaves it unchanged.
+
+`sheet_names(&mut self) -> Result<Vec<String>>` and `edit_refusal(&mut self)` settle a shadow left
+stale by a panicked call first (round 1 M4); `Err` only for a broken Journal.
+
+Python exception categories (`bindings/python/src/errors.rs`, §11.2/§11.3; PoisonedError means
+the handle is dead):
+
+| kind | exception |
+| --- | --- |
+| `JournalUnsupported`, `StaleHandle`, `TruncateRefused` | `RefusedError` |
+| `JournalInternal` (the call was undone, the handle stays usable) | `RefusedError` ("the edit was not made") |
+| `JournalBroken` | `PoisonedError` |
+
+### U8b-1 — Python xlsx API on the Journal (#519)
+
+`ooxml_rs.Workbook` is now a `Handle<ooxml_xlsx::Journal>` (`set_api_python()` after every
+open); `save`/`to_bytes` commit. No transaction state in the `Slot` yet (U8b-2). Final
+signatures (rows and columns 1-based, A1 strings accepted, sheets `str` or 0-based `int`; a
+cell is an A1 string or `(row, col)`, a range an A1 string or a pair of cells; columns are
+letters or a 1-based int):
+
+- `sheet_names()`, `date1904` (read-only property), `add_sheet(name, position=None)` (0-based
+  `position`, end by default), `rename_sheet(sheet, new)`, `delete_sheet(sheet)`,
+  `move_sheet(sheet, to)` (0-based `to`).
+- `used_range(sheet, mode="values") -> str | None`; `first_free_row(sheet, column=None,
+  mode="values") -> int | None` (**1-based** row).
+- `read_range(sheet, ref, *, header=False, formulas="value", dates=True)`; `read_cell(sheet,
+  ref)`; `read_formula(sheet, ref) -> Formula | None` (raises `FormulaUnavailable` like
+  `"formula"` mode). `dates=False` maps to `DateRead::Serial`.
+- `write_cells(sheet, [(ref, value), ...]) -> None`; `write_range(sheet, top_left, rows) ->
+  int` (cells written); `append_rows(sheet, rows, start_column="A", key_column=None) -> int`
+  (the 1-based first appended row; `key_column` is the `column` of `first_free_row`;
+  `first_free_row` and the write run under one lock; a full sheet raises `OutOfRange`);
+  `clear(sheet, ref) -> int`.
+- `insert_rows`/`delete_rows(sheet, at, count=1)` (1-based row), `insert_cols`/`delete_cols(
+  sheet, at, count=1)` (letters or 1-based int).
+- `defined_names() -> list[DefinedName]` (frozen dataclass: `name, formula, scope, comment,
+  hidden, builtin, invalid_scope`; `scope` is the sheet's name or `None`),
+  `resolve_name(name, scope=None) -> (sheet_name, ref)`, `edit_refusal() -> (crate, kind) | None`.
+
+Differences from §12: the structural edits return `None`, not a report dict (the public
+Journal returns none); whole-column/row references (`"A:C"`, `"3:5"`) are clipped to
+`used_range(sheet, "stored")` on the **open axis only** (rows for columns, columns for rows), so
+the width of `"A:C"` stays 3; `FormulaUnavailable` is a `RefusedError` with `cell` set;
+`__inject_fault` is gone from `Workbook` (the Journal has no public fault hook; the
+fault-injection wheel test only checks that the feature build edits and saves).
+
+Round 1 fixes (#520): an elapsed-time cell whose value does not fit a `timedelta` (beyond
+999,999,999 days) reads as a `float` of days instead of failing the whole read. Ints that do not
+fit 64 bits (coordinates, sheet position) and a negative or oversized `count` raise `ValueError`
+before any Rust call (not `OverflowError`); a non-int `count` is `TypeError`. An error on a sheet
+given by position carries the sheet's name in `sheet` (resolved under the lock; `None` if the
+position resolves to nothing). Times round to milliseconds, so `time(23, 59, 59, 999500)` wraps to
+`00:00` (a `datetime` rolls over to the next day instead).
+
+### U8b-2 — Python transactions and threads (#523)
+
+- `Slot<T>` gains `owner: Option<ThreadId>`, `entry: u64` and `recovered: Option<ThreadId>`.
+  `handles::run` (so every method) first locks and, while another thread's transaction is open,
+  waits on the condvar with the GIL released. `save`/`to_bytes` use `run_commit`, which raises
+  `RefusedError` `("binding", "TransactionOpen")` while a transaction is open (a call from
+  another thread waits first, then is not refused). Binding kinds are not in the `(crate, kind)`
+  category table (like `HandlePoisoned`); they are raised by `convert_binding`.
+- `Workbook.transaction()` returns a `Transaction` context manager. `__enter__`: wait for other
+  threads' transactions, record `owner` and `entry = journal.current_seq()`; a second
+  `transaction()` on the owner thread is `RuntimeError`. `__exit__`: no exception, clear the
+  owner and `notify_all`; exception, `journal.truncate(entry)` first. A failed truncate raises its
+  mapped error with the original exception as `__cause__`; the owner is cleared either way.
+  `__exit__` on another thread is `RuntimeError` and changes nothing.
+- Panics: a panic inside a transaction poisons the mutex. The owner's next lock (a call or
+  `__exit__`) recovers the guard (`PoisonError::into_inner`), truncates to `entry`, clears the
+  owner and, if the rollback succeeded, the poison (`Mutex::clear_poison`), notifies waiters, and
+  raises `PanicException` (from `__exit__` with an exception, the block's own panic propagates and
+  the exit stays silent; after an in-block recovery the exit is a no-op). Other threads treat a
+  poisoned mutex with an owner as "wait", so they resume after recovery. A panic outside a
+  transaction (or a rollback that failed) leaves `HandlePoisoned`.
+- `ooxml_xlsx::Journal::inject_fault(step, panic) -> bool` (`fault-injection` feature,
+  `#[doc(hidden)]`) arms the shadow's fault; the binding's `Workbook.__inject_fault` is back in
+  the fault-injection wheel only.
+- Docstring caveats (§11.2): enter and exit on one thread; an open transaction blocks other
+  threads; `__del__` does not recover it.
+- Round 1 (#524): the rollback in the normal `__exit__` path runs under `catch_unwind` like
+  `recover`: a panic still clears the owner and notifies, then re-panics with the guard held, so
+  the mutex is poisoned and every later call is `HandlePoisoned` (no thread waits forever).
+  A rollback `Err` clears the owner and chains onto the block's exception. Both are tested
+  through `Workbook.__inject_rollback_fault(panic)` (fault-injection wheel only, binding-side).
+  The owner is the OS thread: other asyncio tasks on it are not excluded, so do not `await`
+  inside the block (docstring). A foreign `__exit__` no longer clears another thread's
+  `recovered` mark.
 
 ### U9 — Python docx/pptx API (#174)
 
@@ -1522,3 +1837,40 @@ No finding is rebutted.
 |---|---|
 | m1 | Fixed: stale-cache write-back replacing the formula is documented with workarounds (re-read or `formulas="formula"`) in §6.2 and §11.4. |
 | n1 | Fixed: superseded "shared report" wordings annotated. |
+
+### U5 implementation note
+
+- `ScalarDates::Serial` returns the original numeric serial, including when a
+  typed range read projects it as a date, time, or duration. ISO date cells
+  (`t="d"`) are always non-scalar under both date options, preserving Wasm behavior
+  (owner decision, 2026-12-03).
+- `Worksheet::scalar_guards` takes `&mut self` to populate the Workbook's
+  per-sheet, per-package-generation cache. Worksheet scalar reads validate cell
+  coordinates across the whole sheet. Range scalar reads validate cell contents
+  within the requested rectangle and propagate incomplete role scans.
+- The Wasm adapter uses the same classifier for reads and edit preflight. Its
+  batch validation can keep a guard snapshot, and its error boundary adds the
+  sheet name to `NonScalarCell` to preserve the existing JavaScript message.
+- The hidden `ScalarGuards` type and `Worksheet::{scalar_guard_snapshot,
+  scalar_guard_contains, read_guarded_scalar, check_scalar_edit}` methods are
+  for the Wasm adapter and carry no compatibility guarantee. Snapshot consumers
+  require the originating workbook, sheet and package generation. A stopped
+  census returns its original error before a snapshot can be used.
+- A range containing an unprojectable value fails during `read_range`; a
+  single-cell scalar read can return `Ok(None)` for that cell.
+- Successful in-place cell edits that keep coordinate indexes valid and
+  preserve merges and formula result ranges carry the validated guard ranges
+  forward internally. They issue snapshots for the new package generation.
+  Snapshots already held by an adapter still expire when the package changes.
+
+### Oracle 5 implementation note (#292)
+
+- `reference/fixtures/xlsx/shared-formula/` holds the synthetic shared-formula workbook and the
+  LibreOffice 25.2.7.2 observations from run 47557468965 (commit `9ae7aad7`); the README there
+  records the checksums. `tests/read_range_oracle.rs` checks that `read_range` with
+  `FormulaRead::Text` returns the same four formulas LibreOffice translated, that the stored
+  caches read as zero while the recalculated values differ, and that saving keeps every
+  archive entry identical (L1; the ZIP container metadata is rewritten on save, as for every
+  fixture).
+- The fixture stays in the ordinary corpus scan: the exact completed-read count in
+  `read_range.rs` rose by four (one worksheet, four option combinations).

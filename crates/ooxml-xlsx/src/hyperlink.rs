@@ -8,18 +8,17 @@
 //! package as it is now, and applied; then the `hyperlink` element. A
 //! failure after the first change is a bug and poisons the workbook.
 
-use ooxml_core::{ElementSpec, NsDecl, Package, QName, RegistryPlan, Target, XmlDocument};
+use ooxml_core::{ElementSpec, NsDecl, Package, QName, RawItem, RegistryPlan, Target, XmlDocument};
+use ooxml_core::name::XMLNS_NS;
 use ooxml_schema::sml;
 
-use crate::edit::CellOp;
 use crate::error::{Error, Result};
-use crate::escape;
 use crate::formula::lexer::Prefix;
 use crate::formula::parse::{Expr, parse};
 use crate::formula::precedents::fold;
 use crate::reference::{CellIndex, CellRange};
 use crate::workbook::Workbook;
-use crate::worksheet::Worksheet;
+use crate::worksheet::{Worksheet, branch_has_child};
 
 const REL_HYPERLINK: &str = "http://schemas.openxmlformats.org/officeDocument/2006/relationships/hyperlink";
 const R_NS: &str = "http://schemas.openxmlformats.org/officeDocument/2006/relationships";
@@ -176,6 +175,14 @@ impl Workbook {
     }
 
     fn set_hyperlink(&mut self, sheet: usize, range: &str, link: &Link, opts: &LinkOptions) -> Result<()> {
+        let was_active = self.registries.strings.is_some();
+        let r = self.set_hyperlink_inner(sheet, range, link, opts);
+        // a refused call leaves the string registry as it found it (ADR-0024 §4.4, R2)
+        self.forget_activation_on_error(was_active, &r);
+        r
+    }
+
+    fn set_hyperlink_inner(&mut self, sheet: usize, range: &str, link: &Link, opts: &LinkOptions) -> Result<()> {
         self.check_editable()?;
         let r = CellRange::parse(range)?;
         let (target, location) = split_link(link)?;
@@ -219,14 +226,13 @@ impl Workbook {
                 None => ws.check_insert::<sml::Hyperlinks>()?,
             }
         }
+        // the same write as `set_string` (ADR-0014 §4, R2-2): a shared string
+        // when the workbook has a table, else inline
         let text_op = match &opts.text {
             Some(t) => {
-                if t.encode_utf16().count() > 32_767 {
-                    return Err(Error::StringTooLong(t.encode_utf16().count()));
-                }
-                let op = CellOp::Text(escape::encode(t).into_owned());
-                self.check_edit_cell(sheet, r.first, op.clone())?;
-                Some(op)
+                let (op, extra) = self.plan_string_write(t)?;
+                self.plan_cell_write(sheet, r.first, op.clone(), extra.clone())?;
+                Some((op, extra))
             }
             None => None,
         };
@@ -236,8 +242,8 @@ impl Workbook {
             plan.add_relationship(&self.pkg, Some(&part), REL_HYPERLINK, Target::External(t.clone()))?;
         }
         // ---- apply ----
-        if let Some(op) = text_op {
-            self.edit_cell(sheet, r.first, op)?;
+        if let Some((op, extra)) = text_op {
+            self.edit_cell_ext(sheet, r.first, op, extra)?;
         }
         let (display, tooltip) = (opts.display.clone(), opts.tooltip.clone());
         self.poisoning(|wb| {
@@ -277,12 +283,14 @@ impl Workbook {
         matches: impl Fn(CellRange) -> bool,
     ) -> Result<bool> {
         let part = self.sheets[sheet].part.clone().expect("worksheet");
-        let (items, total) = hyperlink_deletions(self.pkg.xml_part(&part)?, |_, range| {
+        let document = self.pkg.xml_part(&part)?;
+        let (items, total) = hyperlink_deletions(document, |_, range| {
             Ok(range.is_some_and(&matches))
         })?;
         if items.is_empty() {
             return Ok(false);
         }
+        check_hyperlink_edit(document, items.len() == total)?;
         self.poisoning(|wb| apply_hyperlink_deletions(wb.pkg.xml_part_mut(&part)?, &items, total))?;
         Ok(true)
     }
@@ -321,6 +329,24 @@ fn hyperlink_deletions(
         }
     }
     Ok((items, total))
+}
+
+/// Check before the caller mutates or stages the worksheet. Deleting the
+/// container is only safe when its remaining contents are formatting space.
+fn check_hyperlink_edit(document: &XmlDocument, remove_group: bool) -> Result<()> {
+    let group = document.root().elements().find(|node| node.is(sml::Hyperlinks::QNAME))
+        .expect("planned hyperlink edit");
+    let loses_xml = remove_group
+        && (group.attrs().iter().any(|attr| attr.name().ns() != XMLNS_NS)
+            || group.children().iter().any(|item| match item {
+                RawItem::Element(node) => !node.is(sml::Hyperlink::QNAME),
+                RawItem::Text(text) => !text.is_whitespace() || text.is_cdata(),
+                RawItem::Markup(_) => true,
+            }));
+    if loses_xml || branch_has_child(group, sml::Hyperlink::QNAME) {
+        return Err(ooxml_core::Error::UnresolvedSibling(sml::Hyperlinks::QNAME).into());
+    }
+    Ok(())
 }
 
 fn apply_hyperlink_deletions(document: &mut XmlDocument, items: &[usize], total: usize) -> Result<()> {
@@ -433,6 +459,7 @@ pub(crate) fn table_edit_hyperlinks(
     if items.is_empty() && rewritten.is_empty() {
         return Ok(None);
     }
+    check_hyperlink_edit(document, !items.is_empty() && items.len() == total)?;
     let mut edited = document.clone();
     for (index, range) in rewritten {
         let mut worksheet = edited.lens_mut::<sml::Worksheet>()?;
@@ -543,7 +570,7 @@ impl Worksheet<'_> {
 
 #[cfg(test)]
 mod tests {
-    use super::hyperlink_address;
+    use super::*;
 
     #[test]
     fn address_joins_target_and_location_once() {
@@ -555,5 +582,32 @@ mod tests {
         assert_eq!(hyperlink_address(Some("Sheet2!B2"), Some("Sheet2!B2")), "Sheet2!B2");
         assert_eq!(hyperlink_address(Some("#Sheet2!B2"), Some("#Sheet2!B2")), "#Sheet2!B2");
         assert_eq!(hyperlink_address(Some("#Sheet2!B2"), Some("Sheet2!B2")), "#Sheet2!B2#Sheet2!B2");
+    }
+
+    #[test]
+    fn table_hyperlink_edits_check_the_container_before_staging() {
+        let input = format!(
+            r#"<worksheet xmlns="{}"><hyperlinks><hyperlink ref="A2" location="A1"/><?keep table-metadata?></hyperlinks></worksheet>"#,
+            crate::SML_NS,
+        );
+        let source = XmlDocument::parse(input.as_bytes()).unwrap();
+        std::assert_matches!(
+            table_edit_hyperlinks(&source, TableLinks::Remove {
+                deleted: CellRange::parse("A2").unwrap(),
+                moved: None,
+            }),
+            Err(Error::Core(ooxml_core::Error::UnresolvedSibling(parent))) if parent == sml::Hyperlinks::QNAME
+        );
+
+        let branch = r#"<mc:AlternateContent xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006" xmlns:x="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><mc:Choice Requires="x"><hyperlink ref="B2" location="C2"/></mc:Choice><mc:Fallback><hyperlink ref="B2" location="D2"/></mc:Fallback></mc:AlternateContent>"#;
+        let input = input.replace("<?keep table-metadata?>", branch);
+        let source = XmlDocument::parse(input.as_bytes()).unwrap();
+        std::assert_matches!(
+            table_edit_hyperlinks(&source, TableLinks::Insert {
+                moved: CellRange::parse("A2:A3").unwrap(),
+                added: CellRange::parse("A1").unwrap(),
+            }),
+            Err(Error::Core(ooxml_core::Error::UnresolvedSibling(parent))) if parent == sml::Hyperlinks::QNAME
+        );
     }
 }

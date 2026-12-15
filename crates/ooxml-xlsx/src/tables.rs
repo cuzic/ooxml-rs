@@ -16,13 +16,13 @@ use crate::formula::precedents::fold;
 use crate::hyperlink::TableLinks;
 use crate::registry::styles::StyleRequest;
 use crate::workbook::{ApplyStepHook, REL_TABLE, TableHeader};
-use crate::{CellIndex, CellRange, CellValue, CellWrite, Error, Result, Workbook, Worksheet};
+use crate::{CellIndex, CellRange, CellRef, CellValue, CellWrite, Error, Result, Workbook, Worksheet};
 
 const SML: &str = crate::SML_NS;
 const R: &str = "http://schemas.openxmlformats.org/officeDocument/2006/relationships";
 const RID: QName = QName::new(R, "id");
 const REL_NS: [NsDecl<'static>; 1] = [NsDecl::new("r", R)];
-const TABLE_TYPE: &str = "application/vnd.openxmlformats-officedocument.spreadsheetml.table+xml";
+pub(crate) const TABLE_TYPE: &str = "application/vnd.openxmlformats-officedocument.spreadsheetml.table+xml";
 
 fn attr(local: &'static str) -> QName {
     QName::new("", local)
@@ -522,9 +522,20 @@ impl Workbook {
     /// `write_with_headers` funnel): renames staged on cloned table docs,
     /// cells planned without applying. The caller applies both
     /// ([`apply_with_headers`](Self::apply_with_headers)).
+    #[cfg(test)]
     pub(crate) fn plan_with_headers(
         &mut self,
         writes: Vec<Write>,
+    ) -> Result<(StagedTables, CellWritePlan)> {
+        self.plan_with_headers_clearing(writes, &[])
+    }
+
+    /// [`Self::plan_with_headers`] with a clearing set of shared groups
+    /// (ADR-0023 §6.3).
+    pub(crate) fn plan_with_headers_clearing(
+        &mut self,
+        writes: Vec<Write>,
+        clearing: &[crate::edit::ClearingFormulaGroup],
     ) -> Result<(StagedTables, CellWritePlan)> {
         self.check_editable()?;
         let mut staged = HashMap::new();
@@ -621,7 +632,7 @@ impl Workbook {
                 )?;
             }
         }
-        let plan = self.plan_writes_after(None, writes, &headers, Default::default())?;
+        let plan = self.plan_writes_after_clearing(None, writes, &headers, Default::default(), clearing)?;
         Ok((StagedTables { docs: staged }, plan))
     }
 
@@ -643,7 +654,15 @@ impl Workbook {
     }
 
     pub(crate) fn write_with_headers(&mut self, writes: Vec<Write>) -> Result<()> {
-        let (staged, plan) = self.plan_with_headers(writes)?;
+        self.write_with_headers_clearing(writes, &[])
+    }
+
+    pub(crate) fn write_with_headers_clearing(
+        &mut self,
+        writes: Vec<Write>,
+        clearing: &[crate::edit::ClearingFormulaGroup],
+    ) -> Result<()> {
+        let (staged, plan) = self.plan_with_headers_clearing(writes, clearing)?;
         self.apply_with_headers(staged, plan)
     }
 }
@@ -652,6 +671,25 @@ fn table_id(root: &ooxml_core::Lens<'_, TableElement>) -> Result<u32> {
     root.attr(attr("id"))
         .and_then(|s| s.parse().ok())
         .ok_or_else(|| Error::Malformed("table without a valid id".into()))
+}
+
+#[cfg(test)]
+thread_local! {
+    /// Mutant (M1): cache the table's name, not its display name.
+    pub(crate) static CACHE_TABLE_NAME_NOT_DISPLAY_NAME: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+#[cfg(test)]
+fn cached_table_name(name: &str, display_name: &str) -> String {
+    if CACHE_TABLE_NAME_NOT_DISPLAY_NAME.with(std::cell::Cell::get) {
+        return name.to_owned();
+    }
+    display_name.to_owned()
+}
+
+#[cfg(not(test))]
+fn cached_table_name(_name: &str, display_name: &str) -> String {
+    display_name.to_owned()
 }
 
 pub(crate) fn table_names(root: &ooxml_core::Lens<'_, TableElement>) -> Vec<String> {
@@ -686,9 +724,33 @@ fn check_unique<T: AsRef<str>>(names: impl IntoIterator<Item = T>) -> Result<()>
     Ok(())
 }
 
+enum TableCellContent<'a> {
+    Header(&'a str),
+    Label(&'a str),
+    Formula(&'a str),
+}
+
+type TableCacheMask<'a> = dyn FnMut(CellIndex) -> Result<bool> + 'a;
+
+fn table_cell_has_content(cell: &CellRef<'_>) -> bool {
+    cell.raw().elements().any(|node| {
+        node.is(sml::CellFormula::QNAME)
+            || node.is(sml::CellValue::QNAME)
+            || node.is(sml::InlineString::QNAME)
+    })
+}
+
 impl Worksheet<'_> {
     /// Creates a table and returns its workbook-wide name.
-    pub fn add_table(&mut self, mut table: Table) -> Result<String> {
+    pub fn add_table(&mut self, table: Table) -> Result<String> {
+        self.add_table_with_cache_mask(table, None)
+    }
+
+    pub(crate) fn add_table_with_cache_mask(
+        &mut self,
+        mut table: Table,
+        mut cache_mask: Option<&mut TableCacheMask<'_>>,
+    ) -> Result<String> {
         self.wb.check_editable()?;
         self.check_table_range(&table)?;
         self.wb.load_table_names()?;
@@ -783,10 +845,9 @@ impl Worksheet<'_> {
                         row: range.first.row,
                         col: c,
                     },
-                    Some(&col.name),
-                    None,
+                    TableCellContent::Header(&col.name),
                     table.overwrite,
-                    true,
+                    &mut cache_mask,
                 )?;
             }
             if let Some(total) = &mut col.total {
@@ -805,13 +866,18 @@ impl Worksheet<'_> {
                     ColumnTotal::Label(label) => self.plan_table_cell(
                         &mut writes,
                         at,
-                        Some(label),
-                        None,
+                        TableCellContent::Label(label),
                         table.overwrite,
-                        false,
+                        &mut cache_mask,
                     )?,
                     ColumnTotal::Formula(formula) => {
-                        self.plan_table_cell(&mut writes, at, None, Some(formula), table.overwrite, false)?;
+                        self.plan_table_cell(
+                            &mut writes,
+                            at,
+                            TableCellContent::Formula(formula),
+                            table.overwrite,
+                            &mut cache_mask,
+                        )?;
                     }
                     ColumnTotal::Function(total) => {
                         let (_, code) = total.file_form();
@@ -820,10 +886,9 @@ impl Worksheet<'_> {
                         self.plan_table_cell(
                             &mut writes,
                             at,
-                            None,
-                            Some(&formula),
+                            TableCellContent::Formula(&formula),
                             table.overwrite,
-                            false,
+                            &mut cache_mask,
                         )?;
                     }
                 }
@@ -837,10 +902,9 @@ impl Worksheet<'_> {
                     self.plan_table_cell(
                         &mut writes,
                         CellIndex { row, col: c },
-                        None,
-                        Some(formula),
+                        TableCellContent::Formula(formula),
                         table.overwrite,
-                        false,
+                        &mut cache_mask,
                     )?;
                 }
             }
@@ -902,7 +966,8 @@ impl Worksheet<'_> {
                 .expect("worksheet context")
                 .tables
                 .push(TableHeader {
-                    name: name.clone(),
+                    // Keyed as `load_tables` keys a fresh open: by displayName.
+                    name: cached_table_name(&name, display_name),
                     part,
                     rel,
                     rows,
@@ -914,37 +979,54 @@ impl Worksheet<'_> {
         Ok(name)
     }
 
+    /// Raw occupancy, as tested when planning a table write.
+    pub(crate) fn table_cell_is_empty(&self, at: CellIndex) -> Result<bool> {
+        Ok(self.cell(at.row, at.col)?.is_none_or(|cell| !table_cell_has_content(&cell)))
+    }
+
     fn plan_table_cell(
         &mut self,
         writes: &mut Vec<Write>,
         at: CellIndex,
-        text: Option<&str>,
-        formula: Option<&str>,
+        content: TableCellContent<'_>,
         overwrite: bool,
-        header: bool,
+        cache_mask: &mut Option<&mut TableCacheMask<'_>>,
     ) -> Result<()> {
         if !overwrite && let Some(cell) = self.cell(at.row, at.col)? {
-            let value = cell.value()?;
-            if header
-                && cell.formula().is_none()
-                && matches!((&value, text), (CellValue::String(s), Some(t)) if s == t)
+            let occupied = table_cell_has_content(&cell);
+            // A table containing a result cell must contain the whole array.
+            // Its header would already have refused at the anchor. Only
+            // totals and calculated-column writes read a result-only cache.
+            let masked = if occupied
+                && !matches!(content, TableCellContent::Header(_))
+                && let Some(mask) = cache_mask.as_deref_mut()
+                && !cell.raw().elements().any(|node| node.is(sml::CellFormula::QNAME))
+                && self.wb.census.result_anchor(self.sheet, at).is_some()
             {
-                return Ok(());
-            }
-            if cell.raw().elements().any(|n| {
-                n.is(sml::CellFormula::QNAME)
-                    || n.is(sml::CellValue::QNAME)
-                    || n.is(sml::InlineString::QNAME)
-            }) {
-                return Err(range_error("cell not empty"));
+                mask(at)?
+            } else {
+                false
+            };
+            if !masked {
+                let value = cell.value()?;
+                if let TableCellContent::Header(text) = content
+                    && cell.formula().is_none()
+                    && matches!(value, CellValue::String(s) if s == text)
+                {
+                    return Ok(());
+                }
+                if occupied {
+                    return Err(range_error("cell not empty"));
+                }
             }
         }
-        let (op, extra) = match text {
-            Some(text) => self.wb.plan_string_write(text)?,
-            None => (
-                CellOp::Formula(formula.expect("formula supplied").into(), None),
-                Extra::default(),
-            ),
+        let (op, extra) = match content {
+            TableCellContent::Header(text) | TableCellContent::Label(text) => {
+                self.wb.plan_string_write(text)?
+            }
+            TableCellContent::Formula(formula) => {
+                (CellOp::Formula(formula.into(), None), Extra::default())
+            }
         };
         writes.push((self.sheet, at, op, extra));
         Ok(())

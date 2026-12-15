@@ -14,7 +14,7 @@
 use super::ids::{Axis, Epoch, Run, StepKind, StepMap};
 use super::op::{IdCalc, Key, Op, OpInput, OpKind};
 use super::state::{p_content, state_of};
-use super::{Accepted, CellKey, Carry, Journal, JournalError};
+use super::{Accepted, CellKey, Carry, Fast, Journal, JournalError};
 use crate::error::{Error, Result};
 
 impl Journal {
@@ -109,6 +109,7 @@ impl Journal {
             own.push(seq);
         }
         Ok(Accepted {
+            fast: Fast::default(),
             op: Op::Structural {
                 sheet,
                 step,
@@ -197,10 +198,12 @@ impl Journal {
             if self.cell_index(&k).is_none() {
                 continue;
             }
-            if t.differs {
+            // a cell back at a later epoch's snapshot keeps its carried mark and
+            // adds the epoch's sensitive style writes to it (#582)
+            if t.differs || (!t.style_seqs.is_empty() && self.carried.contains_key(&k)) {
                 let prev = self.carried.get(&k).copied();
                 let base_formula = prev.map_or_else(|| t.base_p.is_formula(), |c| c.base_formula);
-                let base_s = prev.map_or(t.state.s, |c| c.base_s);
+                let base_s = prev.map_or_else(|| t.state.present.then_some(t.state.s), |c| c.base_s);
                 #[cfg(test)]
                 let drop_style = self.structural_mutant
                     == Some(super::tests::structural::StructuralMutant::DropCarriedStyleSeeds);

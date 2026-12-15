@@ -31,7 +31,7 @@ pub(crate) fn rich() -> String {
     r#"<si><r><rPr><b/><sz val="11"/><color theme="1"/><rFont val="Calibri"/><family val="2"/><scheme val="minor"/></rPr><t>ab</t></r><r><t>c</t></r></si>"#.to_owned()
 }
 
-fn zip(parts: &[(&str, String)]) -> Vec<u8> {
+pub(crate) fn zip(parts: &[(&str, String)]) -> Vec<u8> {
     let mut z = zip::ZipWriter::new(Cursor::new(Vec::new()));
     let opts = zip::write::SimpleFileOptions::default()
         .compression_method(zip::CompressionMethod::Deflated);

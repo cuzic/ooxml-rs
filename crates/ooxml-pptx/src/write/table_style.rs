@@ -116,7 +116,7 @@ pub(crate) fn existing_part(pkg: &Package, main: &str) -> Result<Option<String>>
     Ok(rels
         .by_type(REL)
         .filter_map(|rel| rels.resolve(rel))
-        .find(|part| pkg.contains(part)))
+        .find_map(|target| crate::presentation::existing_part_name(pkg, &target).map(str::to_owned)))
 }
 
 /// Reserve IDs in every choice and fallback, descending only through MC wrappers.

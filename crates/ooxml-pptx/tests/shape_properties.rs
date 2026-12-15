@@ -855,3 +855,88 @@ fn completing_adjustments_refuses_same_slot_alternate_content() {
         Error::InsideAlternateContent
     );
 }
+
+const PRESET_GUIDES: &str = "<a:gd name='adj1' fmla='val 30000'/><a:gd name='adj2' fmla='val 45000'/>";
+
+fn custom_preset_shape(preset: Option<&str>, guides: &str) -> Presentation {
+    let attribute = preset.map_or_else(String::new, |raw| format!(" prst='{raw}'"));
+    synthetic(&member(81, 10, 20, 30, 40).replace(
+        "<a:prstGeom prst=\"rect\"/>",
+        &format!("<a:prstGeom{attribute}><?retain-geometry fixture?><a:avLst>{guides}</a:avLst></a:prstGeom>"),
+    ))
+}
+
+#[test]
+fn reapplying_the_same_preset_token_keeps_custom_guides_and_original_spelling() {
+    for raw in ["rightArrow", "  rightArrow  ", "\trightArrow\n", "&#x9;rightArrow&#xA;"] {
+        let mut pres = custom_preset_shape(Some(raw), PRESET_GUIDES);
+        let before = pres.to_bytes().unwrap();
+        edit(&mut pres, 81, |shape| shape.set_preset(ShapeTypeValues::RightArrow)).unwrap();
+        assert!(pres.to_bytes().unwrap() == before, "changed equivalent preset {raw:?}");
+    }
+}
+
+#[test]
+fn replacing_a_different_or_unknown_preset_clears_only_the_old_guides() {
+    for (raw, replacement) in [
+        (Some("rightArrow"), ShapeTypeValues::LeftArrow),
+        (Some(" rightArrow "), ShapeTypeValues::LeftArrow),
+        (Some("RightArrow"), ShapeTypeValues::RightArrow),
+        (Some("right Arrow"), ShapeTypeValues::RightArrow),
+        (Some("\u{a0}rightArrow"), ShapeTypeValues::RightArrow),
+        (Some("unknownPreset"), ShapeTypeValues::RightArrow),
+        (None, ShapeTypeValues::RightArrow),
+    ] {
+        use ooxml_core::EnumType as _;
+
+        let mut pres = custom_preset_shape(raw, PRESET_GUIDES);
+        let before = String::from_utf8(pres.package().read_part(SLIDE).unwrap()).unwrap();
+        let start = before.rfind("<a:prstGeom").unwrap();
+        let end = start + before[start..].find("</a:prstGeom>").unwrap() + "</a:prstGeom>".len();
+        let expected = format!(
+            "{}<a:prstGeom prst=\"{}\"><?retain-geometry fixture?></a:prstGeom>{}",
+            &before[..start],
+            replacement.as_str(),
+            &before[end..],
+        );
+        edit(&mut pres, 81, |shape| shape.set_preset(replacement)).unwrap();
+        let reopened = Package::from_bytes(pres.to_bytes().unwrap()).unwrap();
+        let after = String::from_utf8(reopened.read_part(SLIDE).unwrap()).unwrap();
+        assert!(after == expected, "changed XML outside the preset and guides for {raw:?}");
+    }
+}
+
+#[test]
+fn preset_adjustment_after_reapplying_uses_the_same_token_value() {
+    let raw = "&#x9;rightArrow&#xA;";
+    let mut pres = custom_preset_shape(Some(raw), "<a:gd name='adj2' fmla='val 45000'/>");
+    edit(&mut pres, 81, |shape| {
+        shape.set_preset(ShapeTypeValues::RightArrow)?;
+        shape.set_adjustment("adj1", 30_000)
+    })
+    .unwrap();
+    let reopened = Package::from_bytes(pres.to_bytes().unwrap()).unwrap();
+    let xml = String::from_utf8(reopened.read_part(SLIDE).unwrap()).unwrap();
+    assert!(xml.contains(&format!(
+        "<a:prstGeom prst='{raw}'><?retain-geometry fixture?><a:avLst><a:gd name=\"adj1\" fmla=\"val 30000\"/><a:gd name='adj2' fmla='val 45000'/></a:avLst></a:prstGeom>"
+    )));
+
+    let mut unknown = custom_preset_shape(Some("RightArrow"), PRESET_GUIDES);
+    assert_matches!(
+        refused(&mut unknown, 81, |shape| shape.set_adjustment("adj1", 30_000)),
+        Error::UnknownAdjustment { .. }
+    );
+}
+
+#[test]
+fn equal_preset_does_not_bypass_alternate_content_refusal() {
+    let guides = format!(
+        "<mc:AlternateContent xmlns:mc='{}'><mc:Choice Requires='a'>{PRESET_GUIDES}</mc:Choice></mc:AlternateContent>",
+        ooxml_core::name::MC_NS,
+    );
+    let mut pres = custom_preset_shape(Some(" rightArrow "), &guides);
+    assert_matches!(
+        refused(&mut pres, 81, |shape| shape.set_preset(ShapeTypeValues::RightArrow)),
+        Error::InsideAlternateContent
+    );
+}

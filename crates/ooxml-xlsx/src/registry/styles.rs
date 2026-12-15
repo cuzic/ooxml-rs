@@ -31,6 +31,16 @@ use crate::workbook::Workbook;
 
 const REL_STYLES: &str = "http://schemas.openxmlformats.org/officeDocument/2006/relationships/styles";
 
+#[cfg(test)]
+thread_local! {
+    static ACTIVATIONS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
+#[cfg(test)]
+pub(crate) fn activation_count() -> usize {
+    ACTIVATIONS.get()
+}
+
 /// The tables a registry can grow.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub(crate) enum Which {
@@ -135,6 +145,54 @@ pub(crate) struct Styles {
     /// Largest existing reference into each table (cell/row `s`, column
     /// `style`, `xf` ids).
     max_ref: HashMap<Which, u32>,
+}
+
+#[cfg(test)]
+impl Styles {
+    /// The whole registry, every map sorted: a rebased shadow's registry must
+    /// equal a fresh activation (ADR-0024 C6c).
+    pub(crate) fn dump(&self) -> String {
+        fn sorted<K: std::fmt::Debug, V: std::fmt::Debug>(m: &HashMap<K, V>) -> Vec<String> {
+            let mut v: Vec<String> = m.iter().map(|e| format!("{e:?}")).collect();
+            v.sort();
+            v
+        }
+        let table = |t: &Table| format!("{} {} {} {:?}", t.count, t.has_ac, t.stable, sorted(&t.reuse));
+        let tables: Vec<String> = {
+            let mut v: Vec<String> = self.tables.iter().map(|(w, t)| format!("{w:?}: {}", table(t))).collect();
+            v.sort();
+            v
+        };
+        let mut exists: Vec<String> = self.exists.iter().map(|w| format!("{w:?}")).collect();
+        exists.sort();
+        let mut counts: Vec<String> = self.count_attr.iter().map(|w| format!("{w:?}")).collect();
+        counts.sort();
+        let mut redefined: Vec<_> = self.redefined.iter().copied().collect();
+        redefined.sort();
+        format!(
+            "{:?}",
+            (
+                (&self.part, &self.root_prefix, tables, sorted(&self.prefixes), table(&self.csx), exists, counts),
+                (self.next_numfmt, sorted(&self.custom_codes), sorted(&self.dxf_codes), redefined, sorted(&self.codes), self.custom_count),
+                (&self.default, self.default_unreadable, &self.xfs, &self.csx_infos, &self.named, sorted(&self.max_ref)),
+            )
+        )
+    }
+}
+
+impl Styles {
+    /// How many entries each style table holds now (and the custom codes a
+    /// `dxf` took): two marks differ exactly when a write appended to any of
+    /// them. `truncate_fast` replays a cut that grew a table (PR #302 round 1,
+    /// owner decision 2026-12-03).
+    pub(crate) fn growth_mark(&self) -> [u32; 7] {
+        let n = |w: Which| self.tables.get(&w).map_or(0, |t| t.count);
+        #[cfg(test)]
+        if crate::mutant_hooks::on(crate::mutant_hooks::Hook::OnlyCellXfsMark) {
+            return [0, 0, 0, 0, n(Which::CellXfs), 0, 0];
+        }
+        [n(Which::NumFmts), n(Which::Fonts), n(Which::Fills), n(Which::Borders), n(Which::CellXfs), n(Which::Dxfs), self.dxf_codes.len() as u32]
+    }
 }
 
 /// What a style plan produces.
@@ -306,6 +364,261 @@ fn scan_ids(wb: &Workbook, styles_part: &str) -> Result<IdScan> {
     Ok(out)
 }
 
+/// The start tags named `c`, `row` or `col` (any prefix) in `raw`; an overcount (a comment, a
+/// foreign namespace) only sends the caller to the exact walk.
+fn style_tags(raw: &str) -> usize {
+    raw.split('<')
+        .skip(1)
+        .filter(|t| {
+            let name = t.split(|c: char| c.is_ascii_whitespace() || c == '/' || c == '>').next().unwrap_or_default();
+            matches!(name.rsplit(':').next(), Some("c" | "row" | "col"))
+        })
+        .count()
+}
+
+/// The largest `numFmtId` and the largest `dxfId`/`DxfId` value in `text`, as `scan_ids` finds them.
+fn text_ids(text: &str) -> Result<(Option<u32>, Option<u32>)> {
+    let numfmt = max_attr("removed text", text, "numFmtId", &[])?;
+    let dxf = max_attr("removed text", text, "dxfId", &[])?.max(max_attr("removed text", text, "DxfId", &[])?);
+    Ok((numfmt, dxf))
+}
+
+/// What a structural op takes out of the package that a style activation reads (ADR-0024 C6f
+/// follow-up 4): the largest `s` of a removed `c`/`row`, the largest `style` of a removed `col`,
+/// and the largest `numFmtId` and `dxfId` text of everything removed or rewritten. The style
+/// registry holds a maximum of each (`max_ref`, `next_numfmt`); a maximum survives the removal
+/// of values strictly below it, because the element that holds it is still there. A removal
+/// that reaches or passes a maximum, or that this type cannot see through (`opaque`), is no
+/// proof, and the registry is dropped.
+#[derive(Clone, Debug, Default)]
+pub(crate) struct StyleUses {
+    max_s: Option<u32>,
+    numfmt: Option<u32>,
+    dxf: Option<u32>,
+    opaque: bool,
+}
+
+impl StyleUses {
+    /// Something was removed that cannot be accounted for.
+    pub(crate) fn mark_opaque(&mut self) {
+        self.opaque = true;
+    }
+
+    pub(crate) fn merge(&mut self, other: &StyleUses) {
+        self.max_s = self.max_s.max(other.max_s);
+        self.numfmt = self.numfmt.max(other.numfmt);
+        self.dxf = self.dxf.max(other.dxf);
+        self.opaque |= other.opaque;
+    }
+
+    /// A worksheet part that goes away (its `SheetScan`).
+    pub(crate) fn add_sheet_scan(&mut self, scan: &super::SheetScan) {
+        self.max_s = self.max_s.max(scan.max_s);
+    }
+
+    /// Text that goes away or is replaced: every `numFmtId`/`dxfId`/`DxfId` value in it.
+    pub(crate) fn add_text(&mut self, text: &str) {
+        #[cfg(test)]
+        if crate::mutant_hooks::on(crate::mutant_hooks::Hook::StyleUsesIgnoreText) {
+            return;
+        }
+        if text.len() < 5 {
+            // shorter than every needle
+            return;
+        }
+        match text_ids(text) {
+            Ok((numfmt, dxf)) => {
+                self.numfmt = self.numfmt.max(numfmt);
+                self.dxf = self.dxf.max(dxf);
+            }
+            Err(_) => self.opaque = true,
+        }
+    }
+
+    /// The decoded text of an XML part as it is now; `None` for a part that is not XML (the
+    /// scan reads XML parts only) or is absent, which nothing is lost with.
+    fn part_text(&mut self, wb: &Workbook, name: &str) -> Option<String> {
+        let Ok(Some(styles)) = styles_part(wb) else {
+            self.opaque = true;
+            return None;
+        };
+        if name == styles {
+            self.opaque = true;
+            return None;
+        }
+        if !wb.pkg.contains(name) {
+            return None;
+        }
+        let is_xml = wb.pkg.content_type(name).is_some_and(|ct| {
+            let e = ct.split(';').next().unwrap_or_default().trim().to_ascii_lowercase();
+            e.ends_with("/xml") || e.ends_with("+xml")
+        });
+        if !is_xml {
+            return None;
+        }
+        let text = wb.pkg.read_part(name).ok().and_then(|b| decode_xml_text(&b));
+        self.opaque |= text.is_none();
+        text
+    }
+
+    /// Cells whose cached value a strip clears (`positions` are child indices of `<row>` in
+    /// `<sheetData>` and of `<c>` in the row): the text of their `<v>` and `<is>` goes.
+    pub(crate) fn add_stripped(&mut self, doc: &XmlDocument, positions: &[(usize, usize)]) {
+        let Some(data) = doc.root().elements().find(|n| n.is(sml::SheetData::QNAME)) else {
+            self.opaque = true;
+            return;
+        };
+        for &(ri, ci) in positions {
+            let cell = data.children().get(ri).and_then(ooxml_core::RawItem::as_element).and_then(|r| r.children().get(ci)).and_then(ooxml_core::RawItem::as_element);
+            let Some(cell) = cell else {
+                self.opaque = true;
+                continue;
+            };
+            for child in cell.elements().filter(|e| !e.is(sml::CellFormula::QNAME)) {
+                self.add_node(child);
+            }
+        }
+    }
+
+    /// An XML part that goes away, read from the package as it is now.
+    pub(crate) fn add_part(&mut self, wb: &Workbook, name: &str) {
+        if let Some(text) = self.part_text(wb, name) {
+            self.add_text(&text);
+        }
+    }
+
+    /// An XML part the op replaces by `new` (its bytes, rendered only when the old text has a
+    /// scan name): when its largest `numFmtId` and `dxfId` do not change, the part loses nothing
+    /// a scan reads, whatever else changed in it (a rewritten formula, a selected tab).
+    pub(crate) fn add_replaced(&mut self, wb: &Workbook, name: &str, new: Option<&dyn Fn() -> Vec<u8>>) {
+        let Some(old) = self.part_text(wb, name) else { return };
+        if old.len() < 5 {
+            return;
+        }
+        let Ok(before) = text_ids(&old) else {
+            self.opaque = true;
+            return;
+        };
+        if before == (None, None) {
+            return;
+        }
+        #[cfg(test)]
+        if crate::mutant_hooks::on(crate::mutant_hooks::Hook::StyleUsesIgnoreText) {
+            return;
+        }
+        if let Some(new) = new {
+            match decode_xml_text(&new()).and_then(|t| text_ids(&t).ok()) {
+                Some(after) if after == before => return,
+                // a replaced part that gained a larger value is no removal
+                Some(after) if after.0 > before.0 || after.1 > before.1 => self.opaque = true,
+                Some(_) => {}
+                None => self.opaque = true,
+            }
+        }
+        self.numfmt = self.numfmt.max(before.0);
+        self.dxf = self.dxf.max(before.1);
+    }
+
+    /// `s` of a removed `c` or `row`, `style` of a removed `col`.
+    fn add_style_attr(&mut self, node: &RawNode) {
+        let ignore_style = {
+            #[cfg(test)]
+            {
+                crate::mutant_hooks::on(crate::mutant_hooks::Hook::StyleUsesIgnoreRowCol) && matches!(node.name().local(), "row" | "col")
+            }
+            #[cfg(not(test))]
+            {
+                false
+            }
+        };
+        if !ignore_style && node.name().ns() == crate::SML_NS {
+            let style_attr = match node.name().local() {
+                "c" | "row" => Some("s"),
+                "col" => Some("style"),
+                _ => None,
+            };
+            if let Some(v) = style_attr.and_then(|a| node.attr(QName::new("", a))).and_then(|v| v.trim().parse::<u32>().ok()) {
+                self.max_s = self.max_s.max(Some(v));
+            }
+        }
+    }
+
+    /// A removed `row` or `c` of a worksheet parsed from `source`. When its subtree is unedited the
+    /// text is read from its span in `source` (what a scan reads, and no child is built: a delete
+    /// of a column removes a cell per row); an edited one is walked as [`StyleUses::add_node`].
+    pub(crate) fn add_removed(&mut self, source: &str, node: &RawNode) {
+        let Some(span) = node.span().filter(|_| !node.subtree_dirty()) else {
+            return self.add_node(node);
+        };
+        let Some(raw) = source.get(span.start..span.end()) else {
+            self.opaque = true;
+            return;
+        };
+        // a scan counts `s` of a `c`/`row` at any depth: a start tag of that name nested deeper
+        // than the row's own cells (in an `extLst`, say) is read by the walk (#574 m2)
+        let direct = if node.name().local() == "row" { node.elements().filter(|e| matches!(e.name().local(), "c" | "row" | "col")).count() } else { 0 };
+        if style_tags(raw) > 1 + direct {
+            return self.add_node(node);
+        }
+        self.add_text(raw);
+        self.add_style_attr(node);
+        if node.name().local() == "row" {
+            for cell in node.elements() {
+                self.add_style_attr(cell);
+            }
+        }
+    }
+
+    /// A container that loses element children: a non-whitespace text child may join another
+    /// across the gap into text a scan reads (`numFmtId='` + `9000'`), which is not shown (#574 m3).
+    pub(crate) fn add_container(&mut self, node: &RawNode) {
+        self.opaque |= node.children().iter().any(|i| matches!(i, ooxml_core::RawItem::Text(t) if !t.value().trim().is_empty()));
+    }
+
+    /// An element that is removed with its subtree: `s` of cells and rows, `style` of columns,
+    /// the text and the attributes of everything in it.
+    pub(crate) fn add_node(&mut self, node: &RawNode) {
+        self.add_style_attr(node);
+        #[cfg(test)]
+        let ignore_text = crate::mutant_hooks::on(crate::mutant_hooks::Hook::StyleUsesIgnoreText);
+        #[cfg(not(test))]
+        let ignore_text = false;
+        for a in node.attrs().iter().filter(|_| !ignore_text) {
+            self.add_text(a.value());
+            let local = a.name().local();
+            for (needle, slot) in [("numFmtId", 0), ("dxfId", 1), ("DxfId", 1)] {
+                if local.ends_with(needle)
+                    && let Ok(v) = a.value().trim().parse::<u64>()
+                {
+                    let v = Some(v.min(u64::from(u32::MAX)) as u32);
+                    let to = if slot == 0 { &mut self.numfmt } else { &mut self.dxf };
+                    *to = (*to).max(v);
+                }
+            }
+        }
+        for item in node.children() {
+            match item {
+                ooxml_core::RawItem::Element(n) => self.add_node(n),
+                ooxml_core::RawItem::Text(t) => self.add_text(t.value()),
+                _ => self.opaque = true,
+            }
+        }
+    }
+}
+
+impl Styles {
+    /// Whether this registry is what a fresh activation of the package gives after `removed`
+    /// left it: nothing removed reaches a maximum the registry holds (`max_ref` of `cellXfs`
+    /// and `dxfs`, `next_numfmt`).
+    pub(crate) fn survives_removal(&self, removed: &StyleUses) -> bool {
+        let below = |r: Option<u32>, w: Which| r.is_none_or(|r| self.max_ref.get(&w).is_some_and(|m| r < *m));
+        !removed.opaque
+            && below(removed.max_s, Which::CellXfs)
+            && below(removed.dxf, Which::Dxfs)
+            && removed.numfmt.is_none_or(|n| n <= 163 || n + 1 < self.next_numfmt)
+    }
+}
+
 /// Opening tags whose unqualified dxfId indexes x14:dxfs (MS-XLSX
 /// §2.6.45 and §2.4.24). Match the namespace and the extension path.
 fn slicer_style_tags(text: &str) -> Vec<Range<usize>> {
@@ -433,6 +746,8 @@ impl Styles {
     /// part; [`Error::UnsupportedStylesPart`] when its root is not a
     /// SpreadsheetML `styleSheet`.
     pub(crate) fn activate(wb: &mut Workbook) -> Result<Styles> {
+        #[cfg(test)]
+        ACTIVATIONS.set(ACTIVATIONS.get() + 1);
         let part = styles_part(wb)?.ok_or(Error::NoStylesPart)?;
         let ids = scan_ids(wb, &part)?;
         let max_id = ids.numfmt;
@@ -499,18 +814,41 @@ impl Styles {
         Arc::make_mut(&mut st.tables.get_mut(&Which::Fills).expect("read").reuse).retain(|k, i| *i >= 2 || (*i == 0 && *k == none_key) || (*i == 1 && *k == gray_key));
         // number formats
         if let Some(n) = table_node(root, "numFmts") {
+            let use_smallest = !st.table(Which::NumFmts).has_ac;
+            let mut exact_by_id = HashMap::new();
             for e in n.elements().filter(|e| e.is(sml::NumberingFormat::QNAME)) {
-                let (Some(id), Some(code)) = (e.attr(QName::new("", "numFmtId")).and_then(|v| v.trim().parse::<u32>().ok()), e.attr(QName::new("", "formatCode"))) else {
+                let Some(id) = e.attr(QName::new("", "numFmtId")).and_then(|v| v.trim().parse::<u32>().ok()) else {
                     continue;
                 };
+                let code = e.attr(QName::new("", "formatCode"));
+                let exact = code.filter(|_| e.attrs().len() == 2 && e.elements().next().is_none());
+                if use_smallest && id >= 164 {
+                    // An incomplete, non-exact or conflicting record disqualifies the ID.
+                    exact_by_id.entry(id).and_modify(|prior| {
+                        if *prior != exact {
+                            *prior = None;
+                        }
+                    }).or_insert(exact);
+                }
+                let Some(code) = code else { continue };
                 Arc::make_mut(&mut st.codes).insert(id, code.to_owned());
                 if id < 164 {
                     Arc::make_mut(&mut st.redefined).insert(id);
                 } else {
                     st.custom_count += 1;
-                    if e.attrs().len() == 2 && e.elements().next().is_none() {
+                    if exact.is_some() {
                         Arc::make_mut(&mut st.custom_codes).entry(code.to_owned()).or_insert(id);
                     }
+                }
+            }
+            // Keep the first-entry policy when the current choice is ambiguous.
+            let choices = Arc::make_mut(&mut st.custom_codes);
+            for (&id, &code) in &exact_by_id {
+                if let Some(code) = code
+                    && let Some(choice) = choices.get_mut(code)
+                    && exact_by_id.get(choice).copied().flatten() == Some(code)
+                {
+                    *choice = (*choice).min(id);
                 }
             }
         }
@@ -587,7 +925,7 @@ impl Styles {
     /// The number format code of a `cellXfs` index (built-in table, or
     /// the file's `numFmts`), and whether it is a date.
     pub(crate) fn num_format_of(&self, s: u32) -> (Option<u32>, Option<String>) {
-        let id = self.xfs.get(s as usize).cloned().flatten().and_then(|x| x.get("numFmtId").and_then(|v| v.parse::<u32>().ok()));
+        let id = self.xfs.get(s as usize).cloned().flatten().and_then(|x| x.get("numFmtId").and_then(|v| v.trim().parse::<u32>().ok()));
         let code = id.and_then(|i| self.codes.get(&i).cloned().or_else(|| BUILTIN.iter().find(|(b, _)| u32::from(*b) == i).map(|(_, c)| (*c).to_owned())));
         (id, code)
     }
@@ -1500,8 +1838,17 @@ impl Workbook {
     /// cannot fail: paths and indices come from the live tree in this call,
     /// and attribute values are writer-produced digits.
     // The Journal's Commit (J1) is the first caller.
-    #[cfg_attr(not(test), expect(dead_code))]
+    #[cfg(test)]
     pub(crate) fn compact_styles(&mut self, base: &BaseStyleCounts) -> Result<()> {
+        self.compact_styles_deferred(base)?;
+        self.refresh_styles_registry()
+    }
+
+    /// `compact_styles` without the final registry refresh: the tree is
+    /// compacted, the registry is left as it was (stale). The Journal calls
+    /// [`Self::refresh_styles_registry`] after C7, which can still take an
+    /// `s="0"` away, so the kept registry equals a scan of the output.
+    pub(crate) fn compact_styles_deferred(&mut self, base: &BaseStyleCounts) -> Result<()> {
         if self.registries.styles.is_none() {
             match Styles::activate(self) {
                 Ok(reg) => self.registries.styles = Some(reg),
@@ -1515,23 +1862,21 @@ impl Workbook {
         }
         let mut reg = self.registries.styles.take().expect("activated");
         let result = self.compact_styles_inner(base, &mut reg);
-        match &result {
-            Ok(()) => {
-                // The state after the save must equal a fresh activation of
-                // the output (oracles 12, 13): rebuild it. This cannot fail
-                // when the pre-compact activation succeeded: the edits keep
-                // the root, add no `mc:AlternateContent` and write digits.
-                match Styles::activate(self) {
-                    Ok(fresh) => self.registries.styles = Some(fresh),
-                    Err(e) => {
-                        self.registries.styles = Some(reg);
-                        return Err(e);
-                    }
-                }
-            }
-            Err(_) => self.registries.styles = Some(reg),
-        }
+        self.registries.styles = Some(reg);
         result
+    }
+
+    /// The state after the save must equal a fresh activation of the output
+    /// (oracles 12, 13): rebuild it. Nothing runs when no registry is active
+    /// (the part was unusable, or untouched). This cannot fail when the
+    /// pre-compact activation succeeded: the edits keep the root, add no
+    /// `mc:AlternateContent` and write digits. On an error the old registry
+    /// stays.
+    pub(crate) fn refresh_styles_registry(&mut self) -> Result<()> {
+        if self.registries.styles.is_some() {
+            self.registries.styles = Some(Styles::activate(self)?);
+        }
+        Ok(())
     }
 
     fn compact_styles_inner(&mut self, base: &BaseStyleCounts, reg: &mut Styles) -> Result<()> {

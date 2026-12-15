@@ -559,6 +559,8 @@ def check_styles_and_theme(outdir):
     assert accent.find(qn('a:srgbClr')).get('val') == '1C8494'
     font = elements.find(qn('a:fontScheme')).find(qn('a:majorFont'))
     assert font.find(qn('a:latin')).get('typeface') == 'Georgia'
+    assert font.find(qn('a:ea')).get('typeface') == 'Yu Mincho'
+    assert font.find(qn('a:cs')).get('typeface') == 'Arial'
     print('P3e python-pptx: custom table style and master theme read back')
 
 
@@ -595,6 +597,22 @@ def check_alternate_table_style(outdir):
     saved.seek(0)
     assert read_style(Presentation(saved)) == original
     print('U4 python-pptx: appended style and alternate branches read back after round-trip')
+
+
+def check_template_render(outdir, site):
+    Presentation, _, _, _ = readback.import_pptx(site)
+    deck = Presentation(os.path.join(outdir, 'template-render.pptx'))
+    assert len(deck.slides) == 3
+    assert [slide.slide_layout.name for slide in deck.slides] == ['Blank', 'Title Slide', 'Blank']
+    expected = [
+        [('Start\vHere', 0), ('Head', 0), ('Detail', 1)],
+        [('Closing', 0)],
+        [('Empty list', 0)],
+    ]
+    for slide, want in zip(deck.slides, expected):
+        frame = slide.shapes[-1].text_frame
+        assert [(p.text, p.level) for p in frame.paragraphs] == want
+    print('ADR-0028 python-pptx: rendered slides, layouts, text and levels read back')
 
 
 def main():
@@ -635,6 +653,7 @@ def main():
     advance.main(Path(outdir), Path(fixtures), site)
     chart_cache.main(Path(outdir), site)
     check_alternate_table_style(outdir)
+    check_template_render(outdir, site)
     sys.exit(1 if failures else 0)
 
 

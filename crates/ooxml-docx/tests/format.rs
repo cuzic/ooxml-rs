@@ -685,3 +685,353 @@ fn property_changes_refuse_a_value_supplied_by_any_branch() {
     let para = ParagraphFormat { space_before: Prop::Clear, ..ParagraphFormat::default() };
     assert_matches!(refused(&mut doc, |d| d.format_paragraph(p(0), &para)), Error::Core(CoreError::UnresolvedSibling(q)) if q == wml::ParagraphProperties::QNAME);
 }
+
+#[test]
+fn paragraph_properties_supplied_by_alternate_content_refuse_clears() {
+    let chosen = r#"<w:pPr><w:pStyle w:val="Heading1"/><w:spacing w:before="120"/><w:jc w:val="right"/></w:pPr>"#;
+    let clear_alignment = ParagraphFormat { alignment: Prop::Clear, ..ParagraphFormat::default() };
+    let clear_spacing = ParagraphFormat { space_before: Prop::Clear, ..ParagraphFormat::default() };
+    for ac in [
+        alternate_content(chosen, ""),
+        alternate_content("", chosen),
+        alternate_content(chosen, chosen),
+        alternate_content("", &alternate_content(chosen, "")),
+    ] {
+        let mut doc = open(&format!("<w:p>{ac}<w:r><w:t>text</w:t></w:r></w:p>"));
+        for format in [&clear_alignment, &clear_spacing, &ParagraphFormat::default()] {
+            assert_matches!(
+                refused(&mut doc, |d| d.format_paragraph(p(0), format)),
+                Error::Core(CoreError::UnresolvedSibling(q)) if q == wml::Paragraph::QNAME
+            );
+        }
+        assert_matches!(
+            refused(&mut doc, |d| d.set_paragraph_style(p(0), None)),
+            Error::Core(CoreError::UnresolvedSibling(q)) if q == wml::Paragraph::QNAME
+        );
+    }
+}
+
+#[test]
+fn paragraph_properties_can_change_beside_alternate_content_without_ppr() {
+    let ac = alternate_content("<w:r/>", "<w:r/>");
+    let body = format!("<w:p><w:pPr><w:keepNext/></w:pPr>{ac}<w:r><w:t>text</w:t></w:r></w:p>");
+    let mut doc = open(&body);
+    let set = ParagraphFormat { alignment: Prop::Set(Alignment::Center), ..ParagraphFormat::default() };
+    doc.format_paragraph(p(0), &set).unwrap();
+    assert_eq!(body_of(&doc), body.replace("<w:keepNext/>", r#"<w:keepNext/><w:jc w:val="center"/>"#));
+    let clear = ParagraphFormat { alignment: Prop::Clear, ..ParagraphFormat::default() };
+    doc.format_paragraph(p(0), &clear).unwrap();
+    assert_eq!(body_of(&doc), body);
+}
+
+fn nested_table_paragraph(para: &str, tables: usize) -> String {
+    (0..tables).fold(para.to_owned(), |body, _| {
+        format!(
+            "<w:tbl><w:tblPr/><w:tblGrid><w:gridCol w:w='1000'/></w:tblGrid><w:tr><w:tc>{body}<w:p/></w:tc></w:tr></w:tbl>"
+        )
+    })
+}
+
+#[test]
+fn paragraph_format_depth_refusal_leaves_no_new_properties() {
+    let styles = story_xml("styles", r#"<w:style w:type="paragraph" w:styleId="Para"/>"#);
+    let input = package(
+        &document_xml(&nested_table_paragraph("<w:p/>", 84)),
+        &[("styles", "styles.xml", &styles)],
+    );
+    let mut doc = Document::from_bytes(input.clone()).unwrap();
+    let generation = doc.generation(p(0));
+    let error = doc
+        .format_paragraph(p(0), &ParagraphFormat {
+            alignment: Prop::Set(Alignment::Center),
+            ..Default::default()
+        })
+        .unwrap_err();
+    assert_matches!(error, Error::Core(CoreError::TooDeep { .. }));
+    assert_eq!(doc.generation(p(0)), generation);
+    assert!(doc.to_bytes().unwrap() == input, "Err ⇒ byte-identical");
+    assert_matches!(doc.set_paragraph_style(p(0), Some("Para")), Err(Error::Core(CoreError::TooDeep { .. })));
+    assert_eq!(doc.generation(p(0)), generation);
+    assert!(doc.to_bytes().unwrap() == input, "Err ⇒ byte-identical");
+}
+
+#[test]
+fn run_format_depth_refusal_leaves_no_new_properties() {
+    let header = story_xml("hdr", &nested_table_paragraph("<w:p><w:r><w:t>Text</w:t></w:r></w:p>", 84));
+    let styles = story_xml("styles", r#"<w:style w:type="character" w:styleId="Char"/>"#);
+    let input = package(
+        &document_xml(r#"<w:p/><w:sectPr><w:headerReference w:type="default" r:id="rIdX0"/></w:sectPr>"#),
+        &[("header", "header1.xml", &header), ("styles", "styles.xml", &styles)],
+    );
+    let mut doc = Document::from_bytes(input.clone()).unwrap();
+    let para = doc.stories().nth(1).unwrap().paragraphs().next().unwrap().para_ref();
+    let generation = doc.generation(para);
+    let error = doc
+        .format_run(RunRef::new(para, 0), &RunFormat {
+            bold: Prop::Set(true),
+            ..Default::default()
+        })
+        .unwrap_err();
+    assert_matches!(error, Error::Core(CoreError::TooDeep { .. }));
+    assert_eq!(doc.generation(para), generation);
+    assert!(doc.to_bytes().unwrap() == input, "Err ⇒ byte-identical");
+
+    assert_matches!(doc.set_run_style(RunRef::new(para, 0), Some("Char")), Err(Error::Core(CoreError::TooDeep { .. })));
+    assert_eq!(doc.generation(para), generation);
+    assert!(doc.to_bytes().unwrap() == input, "Err ⇒ byte-identical");
+
+    // The paragraph sits one level above the run, so its first property
+    // fits at the limit. The package must still open with that property.
+    doc.format_paragraph(para, &ParagraphFormat {
+        alignment: Prop::Set(Alignment::Center),
+        ..Default::default()
+    }).unwrap();
+    let saved = doc.to_bytes().unwrap();
+    assert_eq!(part(&saved, "word/document.xml"), part(&input, "word/document.xml"));
+    let reopened = Document::from_bytes(saved).unwrap();
+    let para = reopened.paragraph_at(para).unwrap();
+    assert_eq!(para.text(), "Text");
+    let ppr = para.raw().elements().find(|node| node.is(wml::ParagraphProperties::QNAME)).unwrap();
+    let jc = ppr.elements().find(|node| node.is(wml::Justification::QNAME)).unwrap();
+    assert_eq!(jc.attr(wml::Justification::ATTR_W_VAL), Some("center"));
+}
+
+#[test]
+fn paragraph_run_format_preflights_all_run_depths() {
+    // At depth 252, the three runs are at depths 253, 254 and 255.
+    let body = nested_table_paragraph(concat!(
+        "<w:p><w:r><w:t>First</w:t></w:r>",
+        "<w:hyperlink><w:r><w:t>Second</w:t></w:r>",
+        "<w:hyperlink><w:r><w:t>Third</w:t></w:r></w:hyperlink>",
+        "</w:hyperlink></w:p>"
+    ), 83);
+    let input = package(&document_xml(&body), &[]);
+    let mut doc = Document::from_bytes(input.clone()).unwrap();
+    let bold = RunFormat { bold: Prop::Set(true), ..Default::default() };
+    let generation = doc.generation(p(0));
+    assert_matches!(
+        doc.format_paragraph_runs(p(0), &bold),
+        Err(Error::Core(CoreError::TooDeep { .. }))
+    );
+    assert_eq!(doc.generation(p(0)), generation);
+    assert!(doc.to_bytes().unwrap() == input, "Err ⇒ byte-identical");
+
+    doc.format_run(r(0, 1), &bold).unwrap();
+    let reopened = Document::from_bytes(doc.to_bytes().unwrap()).unwrap();
+    assert_eq!(reopened.paragraph_at(p(0)).unwrap().text(), "FirstSecondThird");
+    let run = reopened.run_at(r(0, 1)).unwrap();
+    let rpr = run.raw().elements().find(|node| node.is(wml::RunProperties::QNAME)).unwrap();
+    assert!(rpr.elements().any(|node| node.is(wml::Bold::QNAME)));
+}
+
+fn assert_formatting_clear_xml(input_body: &str, expected_body: &str, edit: impl FnOnce(&mut Document) -> Result<(), Error>) {
+    let document = |body| {
+        document_xml(body).replace("<w:document ", concat!(
+            r#"<w:document xmlns:x="urn:vendor" "#,
+            r#"xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006" mc:Ignorable="x" "#,
+        ))
+    };
+    let input = package(&document(input_body), &[]);
+    let mut doc = Document::from_bytes(input.clone()).unwrap();
+    edit(&mut doc).unwrap();
+    let output = doc.to_bytes().unwrap();
+    let expected = document(expected_body);
+    assert_eq!(String::from_utf8(part(&output, "word/document.xml")).unwrap(), expected);
+    let untouched = |bytes: &[u8]| entries(bytes).into_iter().filter(|entry| entry.0 != "word/document.xml").collect::<Vec<_>>();
+    assert_eq!(untouched(&output), untouched(&input));
+    let reopened = Document::from_bytes(output.clone()).unwrap();
+    assert_eq!(reopened.paragraph(0).unwrap().text(), "text");
+    assert_eq!(reopened.to_bytes().unwrap(), output);
+}
+
+fn assert_run_formatting_clear_xml(input_properties: &str, expected_properties: &str, format: &RunFormat) {
+    let wrap = |props| format!("<w:p><w:r>{props}<w:t>text</w:t></w:r></w:p>");
+    assert_formatting_clear_xml(&wrap(input_properties), &wrap(expected_properties), |doc| {
+        doc.format_run(r(0, 0), format)
+    });
+}
+
+#[test]
+fn clearing_run_properties_preserves_raw_children() {
+    let format = RunFormat { bold: Prop::Clear, ..Default::default() };
+    for remaining in [
+        "<!-- kept -->",
+        "<?vendor bookmark?>",
+        "<![CDATA[ ]]>\n",
+        "<x:extension/>",
+        "<!-- kept --><w:i/>",
+    ] {
+        assert_run_formatting_clear_xml(
+            &format!("<w:rPr>{remaining}<w:b/></w:rPr>"),
+            &format!("<w:rPr>{remaining}</w:rPr>"),
+            &format,
+        );
+    }
+    assert_run_formatting_clear_xml("<w:rPr> \n<w:b/>\n </w:rPr>", "", &format);
+}
+
+#[test]
+fn clearing_font_attributes_preserves_raw_children() {
+    let format = RunFormat {
+        fonts: ooxml_docx::FontSlots { ascii: Prop::Clear, ..Default::default() },
+        ..Default::default()
+    };
+    for remaining in [
+        "<!-- kept -->",
+        "<?vendor bookmark?>",
+        "<![CDATA[ ]]>",
+        "<x:extension/>",
+    ] {
+        assert_run_formatting_clear_xml(
+            &format!(r#"<w:rPr><w:rFonts w:ascii="Arial">{remaining}</w:rFonts></w:rPr>"#),
+            &format!("<w:rPr><w:rFonts>{remaining}</w:rFonts></w:rPr>"),
+            &format,
+        );
+    }
+    assert_run_formatting_clear_xml(
+        r#"<w:rPr><w:rFonts w:ascii="Arial" w:hAnsi="Calibri"><!-- kept --></w:rFonts></w:rPr>"#,
+        r#"<w:rPr><w:rFonts w:hAnsi="Calibri"><!-- kept --></w:rFonts></w:rPr>"#,
+        &format,
+    );
+    assert_run_formatting_clear_xml(
+        "<w:rPr><w:rFonts w:ascii=\"Arial\"> \n</w:rFonts></w:rPr>",
+        "",
+        &format,
+    );
+}
+
+#[test]
+fn clearing_paragraph_formatting_preserves_raw_children() {
+    let wrap = |props| format!("<w:p><w:pPr>{props}</w:pPr><w:r><w:t>text</w:t></w:r></w:p>");
+    assert_formatting_clear_xml(
+        &wrap("<?vendor bookmark?><w:keepNext/>"),
+        &wrap("<?vendor bookmark?>"),
+        |doc| doc.format_paragraph(p(0), &ParagraphFormat { keep_next: Prop::Clear, ..Default::default() }),
+    );
+    assert_formatting_clear_xml(
+        &wrap(r#"<w:spacing w:before="80"><!-- kept --></w:spacing>"#),
+        &wrap("<w:spacing><!-- kept --></w:spacing>"),
+        |doc| doc.format_paragraph(p(0), &ParagraphFormat { space_before: Prop::Clear, ..Default::default() }),
+    );
+}
+
+#[test]
+fn effective_numbering_accepts_xml_space_in_each_decimal_lookup() {
+    let body =
+        r#"<w:p><w:pPr><w:numPr><w:ilvl w:val="2"/><w:numId w:val="1"/></w:numPr></w:pPr></w:p>"#;
+    let numbering = story_xml(
+        "numbering",
+        concat!(
+            r#"<w:abstractNum w:abstractNumId="0"><w:lvl w:ilvl="2"><w:pPr><w:ind w:left="2160"/></w:pPr></w:lvl></w:abstractNum>"#,
+            r#"<w:num w:numId="1"><w:abstractNumId w:val="0"/></w:num>"#,
+        ),
+    );
+    let document = document_xml(body);
+    let input = package(&document, &[("numbering", "numbering.xml", &numbering)]);
+    assert_numbering_indent(&input, Some("2160"));
+    for (part_name, original, element, padded) in [
+        (
+            "word/document.xml",
+            document.as_str(),
+            r#"<w:numId w:val="1"/>"#,
+            r#"<w:numId w:val=" &#x9;1 "/>"#,
+        ),
+        (
+            "word/document.xml",
+            document.as_str(),
+            r#"<w:ilvl w:val="2"/>"#,
+            r#"<w:ilvl w:val=" 2 "/>"#,
+        ),
+        (
+            "word/numbering.xml",
+            numbering.as_str(),
+            r#"<w:num w:numId="1">"#,
+            r#"<w:num w:numId=" 1 ">"#,
+        ),
+        (
+            "word/numbering.xml",
+            numbering.as_str(),
+            r#"<w:abstractNumId w:val="0"/>"#,
+            r#"<w:abstractNumId w:val=" 0 "/>"#,
+        ),
+        (
+            "word/numbering.xml",
+            numbering.as_str(),
+            r#"<w:abstractNum w:abstractNumId="0">"#,
+            r#"<w:abstractNum w:abstractNumId=" 0 ">"#,
+        ),
+        (
+            "word/numbering.xml",
+            numbering.as_str(),
+            r#"<w:lvl w:ilvl="2">"#,
+            r#"<w:lvl w:ilvl=" 2 ">"#,
+        ),
+    ] {
+        let altered = original.replace(element, padded);
+        assert_ne!(altered, original);
+        let changed = with_part(&input, part_name, altered.as_bytes());
+        assert_numbering_indent(&changed, Some("2160"));
+    }
+    for value in [" 0 ", "-1", "4294967296", "&#xA0;1", " 1 2 "] {
+        let altered = document.replace(
+            r#"<w:numId w:val="1"/>"#,
+            &format!(r#"<w:numId w:val="{value}"/>"#),
+        );
+        let changed = with_part(&input, "word/document.xml", altered.as_bytes());
+        assert_numbering_indent(&changed, None);
+    }
+}
+
+#[test]
+fn effective_numbering_accepts_xml_space_in_override_and_linked_style() {
+    let body = r#"<w:p><w:pPr><w:pStyle w:val="Para"/><w:numPr><w:numId w:val="1"/></w:numPr></w:pPr></w:p>"#;
+    for (linked_id, style_level, override_level) in [
+        ("2", "2", "2"),
+        (" 2 ", "2", "2"),
+        ("2", " 2 ", "2"),
+        ("2", "2", " 2 "),
+    ] {
+        let styles = story_xml(
+            "styles",
+            &format!(
+                concat!(
+                    r#"<w:style w:type="paragraph" w:styleId="Para"/>"#,
+                    r#"<w:style w:type="numbering" w:styleId="Linked"><w:pPr><w:numPr><w:numId w:val="{}"/></w:numPr></w:pPr></w:style>"#,
+                ),
+                linked_id
+            ),
+        );
+        let numbering = story_xml(
+            "numbering",
+            &format!(
+                concat!(
+                    r#"<w:abstractNum w:abstractNumId="0"><w:numStyleLink w:val="Linked"/></w:abstractNum>"#,
+                    r#"<w:abstractNum w:abstractNumId="1"><w:lvl w:ilvl="{}"><w:pStyle w:val="Para"/><w:pPr><w:ind w:left="2160"/></w:pPr></w:lvl></w:abstractNum>"#,
+                    r#"<w:num w:numId="1"><w:abstractNumId w:val="0"/></w:num>"#,
+                    r#"<w:num w:numId="2"><w:abstractNumId w:val="1"/><w:lvlOverride w:ilvl="{}"><w:lvl w:ilvl="2">"#,
+                    r#"<w:pPr><w:ind w:left="3000"/></w:pPr></w:lvl></w:lvlOverride></w:num>"#,
+                ),
+                style_level, override_level
+            ),
+        );
+        let input = package(
+            &document_xml(body),
+            &[
+                ("numbering", "numbering.xml", &numbering),
+                ("styles", "styles.xml", &styles),
+            ],
+        );
+        assert_numbering_indent(&input, Some("3000"));
+    }
+}
+
+fn assert_numbering_indent(bytes: &[u8], expected: Option<&str>) {
+    let doc = Document::from_bytes(bytes).unwrap();
+    let format = doc.paragraph(0).unwrap().effective().unwrap();
+    let value = format.properties.attribute("ind", "left");
+    assert_eq!(
+        value.map(|indent| (indent.value.as_str(), indent.provenance)),
+        expected.map(|indent| (indent, ooxml_docx::Provenance::Numbering))
+    );
+    assert_eq!(doc.to_bytes().unwrap(), bytes);
+}

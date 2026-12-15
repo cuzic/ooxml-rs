@@ -7,12 +7,13 @@
 
 use ooxml_core::opc::{Relationships, TargetMode};
 use ooxml_core::{
-    ElementSpec, LensMut, PartNameRequest, QName, RawNode, RegistryPlan, Target, XmlDocument,
+    ElementSpec, LensMut, Package, PartNameRequest, QName, RawNode, RegistryPlan, Target, XmlDocument,
 };
 use ooxml_schema::pml;
 
 use crate::error::{Error, Result};
 use crate::names::*;
+use crate::presentation::existing_part_name;
 use crate::write::SlideMut;
 mod notes;
 pub(crate) mod comments;
@@ -101,7 +102,7 @@ fn q(ns: &'static str, local: &'static str) -> QName {
 }
 
 fn is_hidden(slide: &RawNode) -> bool {
-    matches!(slide.attr(q("", "show")), Some("0" | "false"))
+    slide.attr(q("", "show")).and_then(ooxml_core::value::parse_bool) == Some(false)
 }
 
 fn walk<'a>(n: &'a RawNode, f: &mut impl FnMut(&'a RawNode)) {
@@ -232,7 +233,7 @@ impl crate::Presentation {
         let Some(props) = rels
             .by_type(REL_PRES_PROPS)
             .filter_map(|r| rels.resolve(r))
-            .find(|p| self.pkg.contains(p))
+            .find_map(|target| existing_part_name(&self.pkg, &target).map(str::to_owned))
         else {
             return Ok(());
         };
@@ -254,7 +255,6 @@ impl crate::Presentation {
     /// The section lists (`None` without sections), checked against
     /// `p:sldIdLst` (ADR-0012 §5).
     fn sections(&mut self) -> Result<Option<Vec<Vec<u32>>>> {
-        let ids = self.slide_ids();
         let main = self.main.clone();
         let root = self.tree(&main)?.root();
         let mut all = 0usize;
@@ -291,7 +291,7 @@ impl crate::Presentation {
             }
             sections.push(v);
         }
-        if sections.concat() != ids {
+        if sections.iter().flatten().copied().ne(self.slides.iter().map(|entry| entry.slide_id)) {
             return Err(Error::SectionsInconsistent);
         }
         Ok(Some(sections))
@@ -324,8 +324,9 @@ impl crate::Presentation {
     /// allocated or removed in this session, at least 256 (ADR-0012 §3).
     fn next_slide_id(&self) -> Result<u32> {
         let max = self
-            .slide_ids()
-            .into_iter()
+            .slides
+            .iter()
+            .map(|entry| entry.slide_id)
             .chain([self.slide_id_high_water, 255])
             .max()
             .unwrap_or(255);
@@ -370,7 +371,6 @@ impl crate::Presentation {
         rid: &str,
         sections: &Option<Vec<Vec<u32>>>,
     ) -> Result<XmlDocument> {
-        let ids = self.slide_ids();
         let main = self.main.clone();
         let mut doc = self.tree(&main)?.clone();
         {
@@ -381,21 +381,46 @@ impl crate::Presentation {
             s.set_attr(pml::SlideId::ATTR_R_ID, rid)?;
         }
         if let Some(secs) = sections {
-            insert_into_sections(&mut doc, secs, &ids, at, id)?;
+            insert_into_sections(&mut doc, secs, &self.slide_ids(), at, id)?;
         }
         Ok(doc)
+    }
+
+    fn extended_properties_part(&self) -> Option<String> {
+        self.pkg
+            .package_relationships()
+            .by_type(REL_EXTENDED_PROPERTIES)
+            .filter_map(|r| self.pkg.package_relationships().resolve(r))
+            .find(|p| self.pkg.contains(p))
+    }
+
+    // Every output slide is visible after template rendering.
+    pub(crate) fn clear_hidden_slide_count(&mut self) -> Result<()> {
+        let Some(app) = self.extended_properties_part() else {
+            return Ok(());
+        };
+        let Ok(mut doc) = self.parse_part(&app) else {
+            return Ok(());
+        };
+        let Ok(mut root) = doc.lens_mut::<pml::Properties>() else {
+            return Ok(());
+        };
+        let Some(mut hidden) = root.child_mut::<pml::HiddenSlides>() else {
+            return Ok(());
+        };
+        if hidden.node().text().trim() != "0" {
+            hidden.set_text("0")?;
+            let mut plan = RegistryPlan::new(&self.pkg);
+            plan.stage_part(&self.pkg, &app, doc)?;
+            self.pkg.apply(plan)?;
+        }
+        Ok(())
     }
 
     /// `app.xml` with the counts adjusted, if present, readable and
     /// changed (ADR-0012 §7; otherwise untouched, not a refusal).
     fn app_with(&self, counts: Counts) -> Result<Option<(String, XmlDocument)>> {
-        let Some(app) = self
-            .pkg
-            .package_relationships()
-            .by_type(REL_EXTENDED_PROPERTIES)
-            .filter_map(|r| self.pkg.package_relationships().resolve(r))
-            .find(|p| self.pkg.contains(p))
-        else {
+        let Some(app) = self.extended_properties_part() else {
             return Ok(None);
         };
         let Ok(mut doc) = self.parse_part(&app) else {
@@ -423,17 +448,8 @@ impl crate::Presentation {
     /// comment parts refuse (their ids are unknown).
     pub fn next_shape_id(&mut self, index: usize) -> Result<u32> {
         let part = self.slide_part(index)?;
-        let rels = self.rels_of(&part)?;
-        let mut comments = Vec::new();
-        for c in rels
-            .by_type(MODERN_COMMENTS_REL)
-            .filter_map(|r| rels.resolve(r))
-            .filter(|p| self.pkg.contains(p))
-        {
-            comments.push(self.parse_part(&c)?);
-        }
-        let roots: Vec<&RawNode> = comments.iter().map(XmlDocument::root).collect();
-        next_shape_id(self.tree(&part)?.root(), &roots)
+        self.tree(&part)?;
+        next_shape_id_in_part(&self.pkg, &part)
     }
 
     // ------------------------------------------------------------ add
@@ -557,8 +573,25 @@ impl crate::Presentation {
     /// only it references (ADR-0012 §4.2, §6). Refused when anything else
     /// references the slide.
     pub fn delete_slide(&mut self, index: usize) -> Result<()> {
+        let (plan, id, removes_comments) = self.plan_delete(index)?;
+        let reserved = removes_comments.then(|| comments::reserve_ids_before_delete(&mut self.pkg));
+        self.finish(plan)?;
+        self.comment_ids.extend(reserved.into_iter().flatten());
+        self.slide_id_high_water = self.slide_id_high_water.max(id);
+        Ok(())
+    }
+
+    /// Checks whether deleting slide `index` would be refused.
+    /// Core read and parse errors (such as I/O, ZIP, XML and size-limit
+    /// errors) return `Err`. Other errors, including
+    /// [`Error::DanglingSlide`], return `Ok(Some(error))`.
+    pub fn check_delete(&mut self, index: usize) -> Result<Option<Error>> {
+        edit_refusal(self.plan_delete(index))
+    }
+
+    fn plan_delete(&mut self, index: usize) -> Result<(RegistryPlan, u32, bool)> {
         let part = self.slide_part(index)?;
-        let rid = self.slide_rel_id(index)?;
+        self.slide_rel_id(index)?;
         let id = self.slides[index].slide_id;
         self.check_show_range()?;
         let sections = self.sections()?;
@@ -566,11 +599,15 @@ impl crate::Presentation {
         let main = self.main.clone();
         // custom shows name slides by r:id: any presentation relationship
         // to the slide part, not only the one in p:sldIdLst (review n3)
-        let _ = &rid;
         let pres_rels = self.rels_of(&main)?;
         let rids: Vec<String> = pres_rels
             .iter()
-            .filter(|r| r.target_mode == TargetMode::Internal && pres_rels.resolve(r).as_deref() == Some(part.as_str()))
+            .filter(|r| {
+                pres_rels.resolve(r)
+                    .as_deref()
+                    .and_then(|target| existing_part_name(&self.pkg, target))
+                    == Some(part.as_str())
+            })
             .map(|r| r.id.clone())
             .collect();
         let mut in_show = false;
@@ -589,7 +626,7 @@ impl crate::Presentation {
         let view_props: Option<String> = main_rels
             .by_type(REL_VIEW_PROPS)
             .filter_map(|r| main_rels.resolve(r))
-            .find(|p| self.pkg.contains(p));
+            .find_map(|target| existing_part_name(&self.pkg, &target).map(str::to_owned));
         // references by relationship
         for inc in self.pkg.incoming_relationships(&part)? {
             let src = inc.source.clone().unwrap_or_default();
@@ -645,8 +682,10 @@ impl crate::Presentation {
             let vids: Vec<String> = vrels
                 .iter()
                 .filter(|r| {
-                    r.target_mode == TargetMode::Internal
-                        && vrels.resolve(r).as_deref() == Some(part.as_str())
+                    vrels.resolve(r)
+                        .as_deref()
+                        .and_then(|target| existing_part_name(&self.pkg, target))
+                        == Some(part.as_str())
                 })
                 .map(|r| r.id.clone())
                 .collect();
@@ -672,13 +711,10 @@ impl crate::Presentation {
         })? {
             plan.stage_part(&self.pkg, &app, adoc)?;
         }
-        let reserved = set.iter().any(|part| {
+        let removes_comments = set.iter().any(|part| {
             self.pkg.content_type(part) == Some(comments::COMMENTS_CT)
-        }).then(|| comments::reserve_ids_before_delete(&mut self.pkg));
-        self.finish(plan)?;
-        self.comment_ids.extend(reserved.into_iter().flatten());
-        self.slide_id_high_water = self.slide_id_high_water.max(id);
-        Ok(())
+        });
+        Ok((plan, id, removes_comments))
     }
 
     /// The slide and every part it reaches through cascade types that no
@@ -697,7 +733,12 @@ impl crate::Presentation {
                 if !CASCADE_TYPES.contains(&r.rel_type.as_str()) {
                     return Err(Error::UnsupportedSlidePart(r.rel_type.clone()));
                 }
-                let Some(t) = rels.resolve(r).filter(|t| self.pkg.contains(t)) else {
+                let target = if r.rel_type == REL_NOTES_SLIDE {
+                    crate::notes::notes_target(&self.pkg, &rels, r)
+                } else {
+                    rels.resolve(r).filter(|target| self.pkg.contains(target))
+                };
+                let Some(t) = target else {
                     continue; // resolves to no part: relationship only
                 };
                 if t != slide && !reach.contains(&t) {
@@ -734,6 +775,23 @@ impl crate::Presentation {
     /// relationships are skipped and the modern-comment reference
     /// (`p188:commentRel`) is dropped from the copy's `p:extLst`.
     pub fn duplicate_slide(&mut self, index: usize, at: Option<usize>) -> Result<SlideMut<'_>> {
+        let (plan, id, at) = self.plan_duplicate(index, at)?;
+        self.finish(plan)?;
+        self.slide_id_high_water = self.slide_id_high_water.max(id);
+        self.slide_mut(at)
+    }
+
+    /// Checks whether duplicating slide `index` at the default position
+    /// (`index + 1`) would be refused. The bounds of an explicit `at` are
+    /// checked by [`Self::duplicate_slide`].
+    /// Core read and parse errors (such as I/O, ZIP, XML and size-limit
+    /// errors) return `Err`. Other errors, including
+    /// [`Error::DanglingSlide`], return `Ok(Some(error))`.
+    pub fn check_duplicate(&mut self, index: usize) -> Result<Option<Error>> {
+        edit_refusal(self.plan_duplicate(index, None))
+    }
+
+    fn plan_duplicate(&mut self, index: usize, at: Option<usize>) -> Result<(RegistryPlan, u32, usize)> {
         let part = self.slide_part(index)?;
         let count = self.slides.len();
         let at = at.unwrap_or(index + 1);
@@ -745,8 +803,7 @@ impl crate::Presentation {
         let rels = self.rels_of(&part)?;
         let notes: Option<String> = rels
             .by_type(REL_NOTES_SLIDE)
-            .filter_map(|r| rels.resolve(r))
-            .find(|p| self.pkg.contains(p));
+            .find_map(|edge| crate::notes::notes_target(&self.pkg, &rels, edge));
         let notes_rels = match &notes {
             Some(n) => Some(self.rels_of(n)?),
             None => None,
@@ -867,13 +924,36 @@ impl crate::Presentation {
         if let Some((app, doc)) = self.app_with(counts)? {
             plan.stage_part(&self.pkg, &app, doc)?;
         }
-        self.finish(plan)?;
-        self.slide_id_high_water = self.slide_id_high_water.max(id);
-        self.slide_mut(at)
+        Ok((plan, id, at))
     }
 }
 
 // ---------------------------------------------------------------- helpers
+
+pub(crate) fn edit_refusal<T>(plan: Result<T>) -> Result<Option<Error>> {
+    use ooxml_core::Error as Core;
+    match plan {
+        Ok(_) => Ok(None),
+        Err(
+            error @ Error::Core(
+                Core::Io(_)
+                | Core::Zip(_)
+                | Core::PartNotFound(_)
+                | Core::Package(_)
+                | Core::StrictNotSupported(_)
+                | Core::Xml { .. }
+                | Core::NotWellFormed { .. }
+                | Core::DtdNotAllowed { .. }
+                | Core::UnsupportedEncoding(_)
+                | Core::TooDeep { .. }
+                | Core::PartTooLarge { .. }
+                | Core::PackageTooLarge { .. }
+                | Core::XmlPartTooLarge { .. },
+            ),
+        ) => Err(error),
+        Err(error) => Ok(Some(error)),
+    }
+}
 
 /// A `p:sldId` the move can rebuild: `id` and `r:id` only, no children.
 fn plain_slide_id(n: &RawNode) -> Result<()> {
@@ -1184,6 +1264,21 @@ fn new_slide_xml(layout: &RawNode) -> String {
     )
 }
 
+pub(crate) fn next_shape_id_in_part(package: &Package, part: &str) -> Result<u32> {
+    let rels = package.relationships(part)?;
+    let comments = rels
+        .by_type(MODERN_COMMENTS_REL)
+        .filter_map(|r| rels.resolve(r))
+        .filter(|name| package.contains(name))
+        .map(|name| {
+            XmlDocument::parse_with(&package.read_part(&name)?, &package.parse_options())
+        })
+        .collect::<ooxml_core::Result<Vec<_>>>()?;
+    let roots: Vec<_> = comments.iter().map(XmlDocument::root).collect();
+    let slide = package.parsed_part(part).expect("slide parsed before id allocation");
+    next_shape_id(slide.root(), &roots)
+}
+
 /// The next shape id of a slide (ADR-0012 §3): one more than every
 /// numeric unprefixed `@id` in the part, every numeric `@spid` and
 /// `_x0000_s####` `@spid`, and every `ac:*Mk@id` of the slide's modern
@@ -1219,11 +1314,10 @@ pub(crate) fn next_shape_id(slide: &RawNode, comments: &[&RawNode]) -> Result<u3
             }
         });
     }
-    let next = max + 1;
-    if next > u64::from(MAX_SHAPE_ID) {
+    if max >= u64::from(MAX_SHAPE_ID) {
         return Err(Error::ShapeIdsExhausted);
     }
-    Ok(next as u32)
+    Ok(max as u32 + 1)
 }
 
 #[cfg(test)]

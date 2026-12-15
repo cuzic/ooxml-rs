@@ -7,6 +7,7 @@ use std::assert_matches;
 use std::io::{Cursor, Read, Write};
 
 use ooxml_pptx::{CellFill, Edge, Error, Line, Presentation, Side, TableColor, TableFlag, TableMut};
+use ooxml_schema::dml::{TextHorizontalOverflowValues, TextVerticalValues};
 
 const FIX: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../../reference/fixtures/pptx");
 const TT2: &str = "poi/table_test2.pptx";
@@ -347,8 +348,15 @@ fn comments_inside_the_table_lock_structure_only() {
             assert_eq!(out, base);
         }
         // properties are allowed
-        let (r, _) = edit(&b, |t| t.set_column_width(0, 1_000_000));
+        let (r, out) = edit(&b, |t| {
+            t.set_column_width(0, 1_000_000)?;
+            t.set_anchor_center(0, 0, Some(true))?;
+            t.set_vertical(0, 0, Some(TextVerticalValues::Vertical270))?;
+            t.set_horizontal_overflow(0, 0, Some(TextHorizontalOverflowValues::Overflow))
+        });
         r.unwrap();
+        others_unchanged(&base, &out);
+        assert!(grid(&part(&out, SLIDE))[0][0].1.contains("vert=\"vert270\""));
     }
     // a whole-frame anchor does not lock structural edits
     let b = with_comment(&src, "<ac:deMkLst><pc:docMk/><pc:sldMk cId=\"0\" sldId=\"256\"/><ac:graphicFrameMk id=\"4\" creationId=\"{0}\"/></ac:deMkLst>");
@@ -675,4 +683,146 @@ fn table_merge_move_dry_run_refuses_same_slot_alternate_content() {
     let (result, output) = edit(&input, |t| t.merge(0, 0, 0, 1));
     assert_matches!(result, Err(Error::Core(ooxml_core::Error::UnresolvedSibling(_))));
     assert_eq!(output, unchanged(&input));
+}
+
+#[test]
+fn cell_text_layout_updates_only_the_addressed_covered_cell() {
+    let src = fixture(TT2);
+    let (row, col) = (4, 0);
+    let set = |t: &mut TableMut<'_>| {
+        t.set_anchor_center(row, col, Some(true))?;
+        t.set_vertical(row, col, Some(TextVerticalValues::Vertical270))?;
+        t.set_horizontal_overflow(row, col, Some(TextHorizontalOverflowValues::Overflow))
+    };
+    let (r, out) = edit(&src, set);
+    r.unwrap();
+    others_unchanged(&unchanged(&src), &out);
+    let before = part(&src, SLIDE);
+    let after = part(&out, SLIDE);
+    let (flags, old) = &grid(&before)[row][col];
+    let (saved_flags, saved) = &grid(&after)[row][col];
+    assert!(flags.contains("vMerge=\"1\""));
+    assert_eq!(flags, saved_flags);
+    assert_eq!(
+        *saved,
+        old.replace("<a:tcPr/>", r#"<a:tcPr anchorCtr="1" vert="vert270" horzOverflow="overflow"/>"#),
+    );
+    assert_eq!(after.matches(saved).count(), 1);
+    assert_eq!(after.replacen(saved, old, 1), before);
+    let (r, same) = edit(&out, set);
+    r.unwrap();
+    assert_eq!(same, out);
+
+    let (r, replaced) = edit(&out, |t| {
+        t.set_anchor_center(row, col, Some(false))?;
+        t.set_vertical(row, col, Some(TextVerticalValues::Horizontal))?;
+        t.set_horizontal_overflow(row, col, Some(TextHorizontalOverflowValues::Clip))
+    });
+    r.unwrap();
+    assert!(
+        grid(&part(&replaced, SLIDE))[row][col].1.contains(
+            r#"<a:tcPr anchorCtr="0" vert="horz" horzOverflow="clip"/>"#
+        )
+    );
+
+    let (r, cleared) = edit(&replaced, |t| {
+        t.set_anchor_center(row, col, None)?;
+        t.set_vertical(row, col, None)?;
+        t.set_horizontal_overflow(row, col, None)
+    });
+    r.unwrap();
+    assert_eq!(part(&cleared, SLIDE), before);
+}
+
+#[test]
+fn cell_text_layout_no_ops_and_bounds_leave_save_unchanged() {
+    let src = patch(&fixture(TT2), SLIDE, |xml| xml.replacen("<a:tcPr/>", "", 1));
+    let (r, out) = edit(&src, |t| {
+        t.set_anchor_center(0, 0, None)?;
+        t.set_vertical(0, 0, None)?;
+        t.set_horizontal_overflow(0, 0, None)
+    });
+    r.unwrap();
+    assert_eq!(out, unchanged(&src));
+
+    let (r, out) = edit(&src, |t| t.set_vertical(0, 0, Some(TextVerticalValues::Vertical)));
+    r.unwrap();
+    assert!(grid(&part(&out, SLIDE))[0][0].1.contains(r#"<a:tcPr vert="vert"/>"#));
+    let (r, still_set) = edit(&out, |t| t.set_anchor_center(0, 0, None));
+    r.unwrap();
+    assert_eq!(still_set, out);
+
+    let src = patch(&fixture(TT2), SLIDE, |xml| {
+        xml.replacen("<a:tcPr/>", r#"<a:tcPr anchorCtr='true'/>"#, 1)
+    });
+    let base = unchanged(&src);
+    let (r, out) = edit(&src, |t| t.set_anchor_center(0, 0, Some(true)));
+    r.unwrap();
+    assert_eq!(out, base);
+    for op in [
+        (|t: &mut TableMut<'_>| t.set_anchor_center(0, usize::MAX, None))
+            as fn(&mut TableMut<'_>) -> Result<(), Error>,
+        |t| t.set_vertical(0, usize::MAX, Some(TextVerticalValues::Vertical)),
+        |t| t.set_horizontal_overflow(0, usize::MAX, Some(TextHorizontalOverflowValues::Clip)),
+    ] {
+        let (r, out) = edit(&src, op);
+        assert_matches!(r, Err(Error::CellNotFound { row: 0, col: usize::MAX }));
+        assert_eq!(out, base);
+    }
+}
+
+#[test]
+fn cell_text_layout_accepts_every_text_direction() {
+    use ooxml_core::EnumType;
+
+    let src = fixture(TT2);
+    for (index, token) in TextVerticalValues::VALUES.iter().enumerate() {
+        let direction = TextVerticalValues::from_index(index).unwrap();
+        let (result, out) = edit(&src, |t| t.set_vertical(0, 0, Some(direction)));
+        result.unwrap();
+        assert!(
+            grid(&part(&out, SLIDE))[0][0].1.contains(&format!(r#"<a:tcPr vert="{token}"/>"#))
+        );
+    }
+}
+
+#[test]
+fn merge_must_not_discard_an_origin_paragraph_with_wrapped_fields() {
+    let mut p = Presentation::from_bytes(fixture(TT2)).unwrap();
+    {
+        let mut slide = p.slide_mut(0).unwrap();
+        let mut shape = slide.shape_mut_by_id(4).unwrap();
+        shape.table_cell_mut(3, 1).unwrap().set_text("").unwrap();
+        shape.table_cell_mut(3, 2).unwrap().set_text("right-hand cell").unwrap();
+    }
+    let source = p.to_bytes().unwrap();
+    let source = patch(&source, SLIDE, |slide| {
+        let cell = &grid(&slide)[3][1].1;
+        let open_paragraph = cell.find("<a:p>").unwrap() + "<a:p>".len();
+        let content = concat!(
+            r#"<mc:AlternateContent xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006" xmlns:a14="http://schemas.microsoft.com/office/drawing/2010/main">"#,
+            r#"<mc:Choice Requires="a14"><a:fld id="{10000000-0000-0000-0000-000000000001}" type="slidenum"/></mc:Choice>"#,
+            r#"<mc:Fallback><a:fld id="{10000000-0000-0000-0000-000000000002}" type="slidenum"/></mc:Fallback>"#,
+            r#"</mc:AlternateContent>"#,
+        );
+        let at = slide.find(cell).unwrap() + open_paragraph;
+        [&slide[..at], content, &slide[at..]].concat()
+    });
+    let source_slide = part(&source, SLIDE);
+    let source_cells = grid(&source_slide);
+    let source_origin = &source_cells[3][1].1;
+    let paragraph_start = source_origin.find("<a:p>").unwrap();
+    let paragraph_end = source_origin.find("</a:p>").unwrap() + "</a:p>".len();
+    let origin_paragraph = &source_origin[paragraph_start..paragraph_end];
+    assert!(origin_paragraph.contains("10000000-0000-0000-0000-000000000001"));
+    assert!(origin_paragraph.contains("10000000-0000-0000-0000-000000000002"));
+    let (result, saved) = edit(&source, |table| table.merge(3, 1, 3, 2));
+    result.unwrap();
+    Presentation::from_bytes(saved.clone()).unwrap();
+    let slide = part(&saved, SLIDE);
+    let cell = &grid(&slide)[3][1].1;
+    let retained = cell.find(origin_paragraph).expect("the opaque origin paragraph is unchanged");
+    let moved = cell.find("right-hand cell").expect("the adjacent text moved into the origin");
+    assert!(retained + origin_paragraph.len() < moved);
+    assert!(!grid(&slide)[3][2].1.contains("right-hand cell"));
 }

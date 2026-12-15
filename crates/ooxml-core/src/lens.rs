@@ -30,7 +30,7 @@ mod move_subtree;
 pub use move_subtree::MoveSource;
 
 use crate::error::{DetachRefusal, Error, Result};
-use crate::name::{MC_ALTERNATE_CONTENT, MC_NS, QName, RELATIONSHIP_ATTRIBUTES, XML_NS, XML_SPACE, XMLNS_NS, XName};
+use crate::name::{MC_ALTERNATE_CONTENT, MC_NS, QName, RELATIONSHIP_ATTRIBUTES, XML_NS, XML_SPACE, XMLNS_NS, XName, is_ncname};
 use crate::schema::{ChildOf, Content, Detachable, ElementSpec, EnumType, EnumValue, AttrError, SameType, Slot, UniqueAttr};
 use crate::value::{check_xml_chars, has_edge_ws};
 use crate::xml::{DocToken, RawAttr, RawItem, RawNode, RawText, mark_path_dirty, node_at, node_at_mut};
@@ -522,31 +522,6 @@ struct InsertPlan {
     index: usize,
     name: XName,
     declarations: Vec<RawAttr>,
-}
-
-/// XML 1.0 (5th ed.) `NameStartChar` without `:` (Namespaces in XML
-/// `NCName`). Unicode "alphabetic" is not the same set: it admits `ª`, `µ`,
-/// `²`, `Ⓐ`, … which a strict parser rejects (review of PR #45, M1).
-fn is_name_start_char(c: char) -> bool {
-    matches!(c,
-        'A'..='Z' | '_' | 'a'..='z'
-        | '\u{C0}'..='\u{D6}' | '\u{D8}'..='\u{F6}' | '\u{F8}'..='\u{2FF}'
-        | '\u{370}'..='\u{37D}' | '\u{37F}'..='\u{1FFF}' | '\u{200C}'..='\u{200D}'
-        | '\u{2070}'..='\u{218F}' | '\u{2C00}'..='\u{2FEF}' | '\u{3001}'..='\u{D7FF}'
-        | '\u{F900}'..='\u{FDCF}' | '\u{FDF0}'..='\u{FFFD}' | '\u{10000}'..='\u{EFFFF}')
-}
-
-/// XML 1.0 (5th ed.) `NameChar` without `:`.
-fn is_name_char(c: char) -> bool {
-    is_name_start_char(c)
-        || matches!(c, '-' | '.' | '0'..='9' | '\u{B7}' | '\u{300}'..='\u{36F}' | '\u{203F}'..='\u{2040}')
-}
-
-/// Namespaces in XML 1.0 `NCName`, by the XML 1.0 5th-edition name
-/// productions.
-pub(crate) fn is_ncname(s: &str) -> bool {
-    let mut chars = s.chars();
-    chars.next().is_some_and(is_name_start_char) && chars.all(is_name_char)
 }
 
 /// Declaration attributes as `(prefix, uri)`.

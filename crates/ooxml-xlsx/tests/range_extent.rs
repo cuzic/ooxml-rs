@@ -3,7 +3,7 @@
 mod common;
 
 use common::{p1, text};
-use ooxml_xlsx::{CellRange, Error, UsedRange, Workbook};
+use ooxml_xlsx::{CellRange, Error, SheetRef, UsedRange, Workbook};
 
 const SHEET: &str = "xl/worksheets/sheet1.xml";
 
@@ -248,4 +248,110 @@ fn extent_reads_keep_working_on_the_same_handle_after_a_grid_edit() {
         sheet.first_free_row(Some(4), UsedRange::Values).unwrap(),
         Some(9)
     );
+}
+
+#[test]
+fn workbook_extent_resolves_the_requested_worksheet() {
+    let bytes = p1::book(
+        &[
+            ("First", ""),
+            (
+                "Data",
+                "<row r='3'><c r='B3'><v>4</v></c></row><row r='9'><c r='D9' s='3'/></row>",
+            ),
+        ],
+        "",
+        "",
+    );
+    let mut wb = Workbook::from_bytes(bytes.clone()).unwrap();
+    for sheet in [SheetRef::Name("dAtA"), SheetRef::Index(1)] {
+        for (mode, expected, next) in [
+            (UsedRange::Values, "B3", 3),
+            (UsedRange::Stored, "B3:D9", 9),
+        ] {
+            assert_eq!(wb.used_range(sheet, mode).unwrap(), range(expected));
+            assert_eq!(wb.first_free_row(sheet, None, mode).unwrap(), Some(next));
+            assert_eq!(wb.first_free_row(sheet, Some(1), mode).unwrap(), Some(3));
+        }
+    }
+    assert_eq!(wb.to_bytes().unwrap(), bytes);
+}
+
+#[test]
+fn workbook_extent_rejects_missing_and_nonworksheet_references_without_edits() {
+    let bytes = p1::book(&[("Data", ""), ("Chart", "")], "", "");
+    let rels_part = "xl/_rels/workbook.xml.rels";
+    let rels = text(&bytes, rels_part).replace(
+        r#"<Relationship Id="rId2" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet""#,
+        r#"<Relationship Id="rId2" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/chartsheet""#,
+    );
+    let bytes = p1::with_part(&bytes, rels_part, &rels);
+    let mut wb = Workbook::from_bytes(bytes.clone()).unwrap();
+    for sheet in [SheetRef::Name("Missing"), SheetRef::Index(2)] {
+        std::assert_matches!(
+            wb.used_range(sheet, UsedRange::Values),
+            Err(Error::NoSuchSheet(_))
+        );
+        assert_eq!(wb.to_bytes().unwrap(), bytes);
+        std::assert_matches!(
+            wb.first_free_row(sheet, None, UsedRange::Stored),
+            Err(Error::NoSuchSheet(_))
+        );
+        assert_eq!(wb.to_bytes().unwrap(), bytes);
+    }
+    for sheet in [SheetRef::Name("Chart"), SheetRef::Index(1)] {
+        std::assert_matches!(
+            wb.used_range(sheet, UsedRange::Values),
+            Err(Error::NotAWorksheet(name)) if name == "Chart"
+        );
+        assert_eq!(wb.to_bytes().unwrap(), bytes);
+        std::assert_matches!(
+            wb.first_free_row(sheet, Some(0), UsedRange::Stored),
+            Err(Error::NotAWorksheet(name)) if name == "Chart"
+        );
+        assert_eq!(wb.to_bytes().unwrap(), bytes);
+    }
+}
+
+#[test]
+fn stored_append_row_counts_content_merges_only_with_a_column() {
+    for (merge, next) in [("A2:C9", Some(9)), ("A2:B1048576", None)] {
+        let bytes = book(
+            "<row r='2'><c r='A2' t='str'><v/></c></row>",
+            "A1",
+            &format!("<mergeCells count='1'><mergeCell ref='{merge}'/></mergeCells>"),
+        );
+        let mut wb = Workbook::from_bytes(bytes.clone()).unwrap();
+        let sheet = wb.worksheet().unwrap();
+        assert_eq!(
+            sheet.first_free_row(None, UsedRange::Stored).unwrap(),
+            Some(2)
+        );
+        assert_eq!(
+            sheet.first_free_row(Some(0), UsedRange::Stored).unwrap(),
+            next
+        );
+        assert_eq!(wb.to_bytes().unwrap(), bytes);
+    }
+}
+
+#[test]
+fn stored_append_row_checks_invalid_merge_anchors_only_with_a_column() {
+    let bytes = book(
+        "<row r='2'><c r='A2'><v>bad</v></c></row>",
+        "A1",
+        "<mergeCells count='1'><mergeCell ref='A2:C9'/></mergeCells>",
+    );
+    let mut wb = Workbook::from_bytes(bytes.clone()).unwrap();
+    let sheet = wb.worksheet().unwrap();
+    assert_eq!(sheet.used_range(UsedRange::Stored).unwrap(), range("A2"));
+    assert_eq!(
+        sheet.first_free_row(None, UsedRange::Stored).unwrap(),
+        Some(2)
+    );
+    std::assert_matches!(
+        sheet.first_free_row(Some(1), UsedRange::Stored),
+        Err(Error::InvalidValue { cell, .. }) if cell == "A2"
+    );
+    assert_eq!(wb.to_bytes().unwrap(), bytes);
 }

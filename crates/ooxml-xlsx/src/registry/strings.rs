@@ -12,7 +12,8 @@
 
 use std::collections::{HashMap, HashSet};
 
-use ooxml_core::{ChildOf, ElementSpec, LensMut, Package, PartNameRequest, QName, RawNode, RegistryPlan, Target, XmlDocument, value::{parse_i64, parse_u32}};
+use ooxml_core::{ChildOf, ElementSpec, LensMut, Package, PartNameRequest, QName, RawItem, RawNode, RegistryPlan, Target, XmlDocument, value::{parse_i64, parse_u32}};
+use ooxml_core::name::{XMLNS_NS, XML_SPACE};
 use ooxml_schema::sml;
 
 use super::format::{Font, Underline};
@@ -31,6 +32,24 @@ pub(crate) struct SharedStrings {
     pub(crate) refs: i64,
     has_count: bool,
     has_unique: bool,
+}
+
+#[cfg(test)]
+impl SharedStrings {
+    /// A reverse-lookup entry no item has (oracle 13's mutant).
+    pub(crate) fn poison_lookup(&mut self) {
+        self.reuse.insert("<si><t>poison</t></si>".to_owned(), self.entries + 7);
+    }
+
+    /// The whole state, the reverse lookup sorted (oracle 13 compares it directly).
+    pub(crate) fn lookup_dump(&self) -> String {
+        let mut reuse: Vec<_> = self.reuse.iter().collect();
+        reuse.sort();
+        format!(
+            "{} {:?} {} {} {} {} {reuse:?}",
+            self.part, self.prefix, self.entries, self.refs, self.has_count, self.has_unique
+        )
+    }
 }
 
 /// One run of a rich string: its font (`None` = no `rPr`) and its text,
@@ -292,7 +311,6 @@ impl Workbook {
     /// `@count` value. `None` when the workbook has no shared-string part.
     /// Parsing alone never changes the saved output.
     // The Journal's Commit (J1) is the first caller.
-    #[cfg_attr(not(test), expect(dead_code))]
     pub(crate) fn base_sst_counts(&mut self) -> Result<Option<BaseSstCounts>> {
         let rels = self.pkg.relationships(&self.workbook_part)?;
         let Some(part) = rels
@@ -319,6 +337,27 @@ impl Workbook {
         Ok(Some(BaseSstCounts { entries, refs, count, unique_accurate }))
     }
 
+    /// The Base counts of the output the shadow is about to write, right after
+    /// [`Self::compact_sst`]: what [`Self::base_sst_counts`] would read from
+    /// the output, taken from the registry's running count of `t="s"` cells
+    /// instead of a scan of every sheet (ADR-0024 C6c, decision 1). `before` is
+    /// the Base's own counts, which stand when no registry was activated (no
+    /// session write could have used the part).
+    pub(crate) fn sst_counts_after_compaction(&mut self, before: &BaseSstCounts) -> Result<BaseSstCounts> {
+        let Some(reg) = self.registries.strings.as_ref() else { return Ok(*before) };
+        let (part, refs) = (reg.part.clone(), reg.refs);
+        let doc = self.pkg.xml_part(&part)?;
+        let root = doc.root();
+        if !root.is(sml::SharedStringTable::QNAME) {
+            return Err(Error::Malformed(format!("{part}: root is not sst")));
+        }
+        let entries = root.elements().filter(|e| e.is(sml::SharedStringItem::QNAME)).count() as u32;
+        let count = root.attr(QName::new("", "count")).map(|v| parse_i64(v).unwrap_or(refs));
+        let unique_accurate =
+            root.attr(QName::new("", "uniqueCount")).is_none_or(|v| parse_i64(v) == Some(entries as i64));
+        Ok(BaseSstCounts { entries, refs, count, unique_accurate })
+    }
+
     /// R4 `sst` compaction (ADR-0024 C4) on the shadow: drops the session
     /// `si` items no `t="s"` cell references and renumbers the survivors
     /// canonically — appended after the Base's items in first-reference
@@ -343,7 +382,6 @@ impl Workbook {
     /// tree in this call, and attribute and text values are writer-produced
     /// digits.
     // The Journal's Commit (J1) is the first caller.
-    #[cfg_attr(not(test), expect(dead_code))]
     pub(crate) fn compact_sst(&mut self, base: &BaseSstCounts) -> Result<()> {
         if self.registries.strings.is_none() {
             match SharedStrings::activate(self) {
@@ -603,6 +641,23 @@ fn shared_string_part(package: &Package, workbook_part: &str) -> Result<Option<S
         .ok_or_else(|| Error::Malformed("invalid shared string relationship".into()))
 }
 
+/// Returns the text node only when a scalar value can carry the item's
+/// content. The inline path otherwise preserves it or refuses to detach it.
+fn plain_shared_string(item: &RawNode) -> Option<&RawNode> {
+    if !item.attrs().is_empty() {
+        return None;
+    }
+    let mut content = item.children().iter().filter(|child| {
+        !matches!(child, RawItem::Text(text) if text.is_whitespace() && !text.is_cdata())
+    });
+    let text = content.next()?.as_element()?;
+    (text.is(sml::Text::QNAME)
+        && content.next().is_none()
+        && text.attrs().iter().all(|attr| attr.name().is(XML_SPACE) || attr.name().ns() == XMLNS_NS)
+        && text.children().iter().all(|child| matches!(child, RawItem::Text(_))))
+    .then_some(text)
+}
+
 /// Exports shared strings as cell-local values in a separate package.
 pub(crate) fn unshare(
     wb: &Workbook,
@@ -643,9 +698,7 @@ pub(crate) fn unshare(
                 .ok_or_else(|| Error::Malformed(format!("{sheet}: invalid shared string index")))?;
             let item = &items[index];
             let mut cell = sml::CellViewMut(doc.lens_mut_at::<sml::Cell>(&path)?);
-            if plain_as_value && item.raw().attrs().is_empty()
-                && let [child] = item.raw().elements().collect::<Vec<_>>().as_slice()
-                && child.is(sml::Text::QNAME)
+            if plain_as_value && let Some(child) = plain_shared_string(item.raw())
             {
                 cell.set_data_type(sml::CellValues::String)?;
                 cell.get_or_insert_cell_value()?.0.set_text(&child.text())?;

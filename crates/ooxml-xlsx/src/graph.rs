@@ -189,6 +189,25 @@ pub(crate) fn precedents_of(
 }
 
 impl Graph {
+    /// Every edge by the formula's position (dead formulas skipped), sorted:
+    /// the dependency graph as oracle 13 compares it, whole.
+    #[cfg(test)]
+    pub(crate) fn dump(&self, census: &Census) -> String {
+        let at = |fid: usize| census.get(fid).map(|c| format!("{}!{}", c.sheet, c.at));
+        let mut edges: Vec<String> = Vec::new();
+        for (r, fid) in self.buckets.values().flatten().chain(self.wide.iter()) {
+            if let Some(a) = at(*fid) {
+                edges.push(format!("{r:?} <- {a}"));
+            }
+        }
+        edges.sort();
+        edges.dedup();
+        let mut every: Vec<String> = self.everything.iter().filter_map(|f| at(*f)).collect();
+        every.sort();
+        every.dedup();
+        format!("everything {every:?} edges {edges:?}")
+    }
+
     pub(crate) fn build(env: &Env, census: &Census) -> Self {
         let mut g = Graph::default();
         let mut masters = HashMap::new();

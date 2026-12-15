@@ -1,0 +1,18 @@
+[package]
+name = "ooxml-pptx-wasm"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish = false
+
+[lib]
+crate-type = ["cdylib"]
+
+[target.'cfg(target_arch = "wasm32")'.dependencies]
+ooxml-pptx = { path = "../ooxml-pptx", features = ["json"] }
+getrandom = { workspace = true, features = ["wasm_js"] }
+js-sys = "=0.3.107"
+wasm-bindgen = "=0.2.130"
+serde_json = "1"

@@ -940,7 +940,27 @@ fn run_case(steps: &[Step]) -> (usize, usize) {
                 let bytes = j.shadow().to_bytes().unwrap();
                 j.rebuild().unwrap();
                 assert_eq!(fp(&mut j).maps, before.maps, "replay rebuilds the maps");
-                assert!(j.shadow().to_bytes().unwrap() == bytes, "replay rebuilds the shadow");
+                // The shadow's unsaved bytes equal a replay's but for the `sst` `@count`:
+                // a registry kept active over a rebased save (C6d) counts a string
+                // overwritten by a number at once, a replayed shadow's registry is
+                // inactive and leaves the Base's count until R4 sets it at the save
+                // (both saves agree: oracles 12 and 13).
+                let strip_count = |b: &[u8]| {
+                    let mut p = super::commit::parts(b);
+                    if let Some(sst) = p.get_mut("xl/sharedStrings.xml") {
+                        let t = String::from_utf8_lossy(sst).into_owned();
+                        let t = match t.find(" count=\"") {
+                            Some(i) => {
+                                let end = t[i + 8..].find('"').map_or(i, |e| i + 8 + e + 1);
+                                format!("{}{}", &t[..i], &t[end..])
+                            }
+                            None => t,
+                        };
+                        *sst = t.into_bytes();
+                    }
+                    p
+                };
+                assert!(strip_count(&j.shadow().to_bytes().unwrap()) == strip_count(&bytes), "replay rebuilds the shadow");
             }
             Step::Bad { axis } => {
                 let r = j.append(Api::Native, sop(0, *axis, StepKind::Delete, 0, 0));

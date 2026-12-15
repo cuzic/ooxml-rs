@@ -605,7 +605,8 @@ incoming theme relationships from other slide, notes and handout masters
 by source content type. Adding a table style refuses a direct
 `mc:AlternateContent` child of `a:tblStyleLst`. Editing a theme colour
 refuses `a:clrScheme`, the selected slot, or its colour value when wrapped
-in `mc:AlternateContent`. Font edits also refuse wrapped elements on the
+in `mc:AlternateContent`, or when the selected colour value contains
+`mc:AlternateContent` at any depth. Font edits also refuse wrapped elements on the
 path to a selected typeface. These refusals report `UnsupportedContent`.
 Newly created table style parts use the same XML declaration as new slides.
 Each field of `ThemeFonts` is an `Option<&str>`. `None` preserves the

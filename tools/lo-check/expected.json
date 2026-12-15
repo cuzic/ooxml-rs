@@ -352,6 +352,11 @@
       ["ppt/theme/theme1.xml", "./a:themeElements/a:fontScheme/a:majorFont/a:latin[@typeface='Georgia']", 1]
     ]
   },
+  "pptx/add-text-box.pptx": {
+    "text": ["New box: <first> & second", "Second paragraph"],
+    "pages": 2,
+    "resaved_text": ["New box: <first> & second", "Second paragraph"]
+  },
   "pptx/advance-direct.pptx": {"text": []},
   "pptx/advance-wrapped-playback.pptx": {"text": []},
   "pptx/advance-wrapped.pptx": {"text": []},
@@ -401,6 +406,21 @@
       ["ppt/slides/_rels/slide1.xml.rels", "./rel:Relationship[@Id='rId4'][@Target='slide2.xml'][@TargetMode='External']", 0]
     ]
   },
+  "pptx/template-before.pptx": {
+    "text": ["{{title}}", "{{#bullets}}", "{{status}}"], "pages": 2,
+    "resaved_text": ["{{subtitle}}", "提案：{{タイトル}}", "{{#bullets}} {{.}} {{/bullets}} 固定の行", "{{#topics}}", "{{#details}}", "{{status}}"],
+    "notes": {"1": ["layout: cover"], "2": ["layout: points", "{{note}}"]}
+  },
+  "pptx/template-filled.pptx": {
+    "text": ["製品計画", "優先", "通常"], "pages": 3,
+    "resaved_text": [
+      "製品計画", "12月", "提案：次の一手", "調査 試作 評価 固定の行",
+      "開発 実装 検証 公開 優先 担当：佐藤 鈴木", "進行中",
+      "提案：振り返り", "固定の行", "開発 実装 検証 公開 通常 担当：未定", "完了"
+    ],
+    "notes": {"2": ["試作結果を共有"], "3": ["次回の日程を確認"]}
+  },
+
   "xlsx/01-minimal.xlsx": {"sheets": {"Sheet1": {"A1": "Name (edited)", "A2": "  padded ", "B2": 91.0, "C2": 0.0, "D2": 7.0, "F5": "new"}}},
   "xlsx/02-61605-cyrillic-x14ac.xlsx": {"sheets": {"Лист1": {"B2": 2.0, "B5": "edited", "A20": "new row"}}},
   "xlsx/03-fillwithoutcolor-row2.xlsx": {"sheets": {"LPH": {"B2": 5.0, "K61": "x"}, "User Guide": {"B5": "MARKETING REPORT UPDATE"}}},
@@ -659,6 +679,10 @@
   "xlsx/44-p5e1-chart-column.xlsx": {"sheets": {"Sheet1": {"A1": "Cat", "B1": "Values", "A2": "a", "B2": 10.0, "B4": 30.0, "D4": 3.0}},
     "pdf_text": ["Column sales"],
     "xml": [
+      ["xl/charts/chart1.xml", ".//{http://schemas.openxmlformats.org/drawingml/2006/chart}title/{http://schemas.openxmlformats.org/drawingml/2006/chart}overlay[@val='0']", 3],
+      ["xl/charts/chart1.xml", ".//{http://schemas.openxmlformats.org/drawingml/2006/chart}legend/{http://schemas.openxmlformats.org/drawingml/2006/chart}overlay[@val='0']", 1],
+      ["xl/charts/chart1.xml", ".//{http://schemas.openxmlformats.org/drawingml/2006/chart}majorTickMark[@val='out']", 2],
+      ["xl/charts/chart1.xml", ".//{http://schemas.openxmlformats.org/drawingml/2006/chart}minorTickMark[@val='none']", 2],
       ["xl/charts/chart1.xml", ".//{http://schemas.openxmlformats.org/drawingml/2006/chart}barChart", 1],
       ["xl/charts/chart1.xml", ".//{http://schemas.openxmlformats.org/drawingml/2006/chart}barDir[@val='col']", 1],
       ["xl/charts/chart1.xml", ".//{http://schemas.openxmlformats.org/drawingml/2006/chart}f[.='Sheet1!$B$2:$B$4']", 1],
@@ -690,6 +714,10 @@
   "xlsx/47-p5e1-chart-pie.xlsx": {"sheets": {"Sheet1": {"A1": "Cat", "B1": "Values", "A2": "a", "B2": 10.0, "B4": 30.0, "D4": 3.0}},
     "pdf_text": ["Pie share"],
     "xml": [
+      ["xl/charts/chart1.xml", ".//{http://schemas.openxmlformats.org/drawingml/2006/chart}title/{http://schemas.openxmlformats.org/drawingml/2006/chart}overlay[@val='0']", 1],
+      ["xl/charts/chart1.xml", ".//{http://schemas.openxmlformats.org/drawingml/2006/chart}legend/{http://schemas.openxmlformats.org/drawingml/2006/chart}overlay[@val='0']", 1],
+      ["xl/charts/chart1.xml", ".//{http://schemas.openxmlformats.org/drawingml/2006/chart}majorTickMark[@val='out']", 0],
+      ["xl/charts/chart1.xml", ".//{http://schemas.openxmlformats.org/drawingml/2006/chart}minorTickMark[@val='none']", 0],
       ["xl/charts/chart1.xml", ".//{http://schemas.openxmlformats.org/drawingml/2006/chart}pieChart", 1],
       ["xl/charts/chart1.xml", ".//{http://schemas.openxmlformats.org/drawingml/2006/chart}pieChart/{http://schemas.openxmlformats.org/drawingml/2006/chart}ser/{http://schemas.openxmlformats.org/drawingml/2006/chart}dLbls/{http://schemas.openxmlformats.org/drawingml/2006/chart}showPercent[@val='1']", 1],
       ["xl/charts/chart1.xml", ".//{http://schemas.openxmlformats.org/drawingml/2006/chart}pieChart/{http://schemas.openxmlformats.org/drawingml/2006/chart}dLbls/{http://schemas.openxmlformats.org/drawingml/2006/chart}showPercent[@val='0']", 1],
@@ -701,6 +729,11 @@
   "xlsx/48-p5e1-chart-scatter.xlsx": {"sheets": {"Sheet1": {"A1": "Cat", "B1": "Values", "A2": "a", "B2": 10.0, "B4": 30.0, "D4": 3.0}},
     "pdf_text": ["Scatter"],
     "xml": [
+      ["xl/charts/chart1.xml", ".//{http://schemas.openxmlformats.org/drawingml/2006/chart}title/{http://schemas.openxmlformats.org/drawingml/2006/chart}overlay[@val='0']", 3],
+      ["xl/charts/chart1.xml", ".//{http://schemas.openxmlformats.org/drawingml/2006/chart}legend/{http://schemas.openxmlformats.org/drawingml/2006/chart}overlay[@val='0']", 1],
+      ["xl/charts/chart1.xml", ".//{http://schemas.openxmlformats.org/drawingml/2006/chart}majorTickMark[@val='out']", 2],
+      ["xl/charts/chart1.xml", ".//{http://schemas.openxmlformats.org/drawingml/2006/chart}minorTickMark[@val='none']", 2],
+      ["xl/charts/chart1.xml", ".//{http://schemas.openxmlformats.org/drawingml/2006/chart}scatterChart/{http://schemas.openxmlformats.org/drawingml/2006/chart}ser/{http://schemas.openxmlformats.org/drawingml/2006/chart}marker/{http://schemas.openxmlformats.org/drawingml/2006/chart}symbol[@val='circle']", 1],
       ["xl/charts/chart1.xml", ".//{http://schemas.openxmlformats.org/drawingml/2006/chart}scatterChart", 1],
       ["xl/charts/chart1.xml", ".//{http://schemas.openxmlformats.org/drawingml/2006/chart}xVal/{http://schemas.openxmlformats.org/drawingml/2006/chart}numRef", 1],
       ["xl/charts/chart1.xml", ".//{http://schemas.openxmlformats.org/drawingml/2006/chart}f[.='Sheet1!$D$2:$D$4']", 1],
@@ -730,11 +763,29 @@
   "xlsx/51-p5e2-chartsheet.xlsx": {"sheets": {"Sheet1": {"A1": "North", "B3": 30.0}, "Sales chart": {}},
     "pdf_text": ["Regional sales"],
     "xml": [
+      ["xl/charts/chart1.xml", ".//{http://schemas.openxmlformats.org/drawingml/2006/chart}title/{http://schemas.openxmlformats.org/drawingml/2006/chart}overlay[@val='0']", 1],
+      ["xl/charts/chart1.xml", ".//{http://schemas.openxmlformats.org/drawingml/2006/chart}legend/{http://schemas.openxmlformats.org/drawingml/2006/chart}overlay[@val='0']", 1],
+      ["xl/charts/chart1.xml", ".//{http://schemas.openxmlformats.org/drawingml/2006/chart}majorTickMark[@val='out']", 2],
+      ["xl/charts/chart1.xml", ".//{http://schemas.openxmlformats.org/drawingml/2006/chart}minorTickMark[@val='none']", 2],
       ["xl/chartsheets/sheet1.xml", "./x:drawing", 1],
       ["xl/drawings/drawing1.xml", "./{http://schemas.openxmlformats.org/drawingml/2006/spreadsheetDrawing}absoluteAnchor", 1],
       ["xl/charts/chart1.xml", ".//{http://schemas.openxmlformats.org/drawingml/2006/chart}barChart", 1],
       ["xl/charts/chart1.xml", ".//{http://schemas.openxmlformats.org/drawingml/2006/chart}barDir[@val='col']", 1],
       ["xl/charts/chart1.xml", ".//{http://schemas.openxmlformats.org/drawingml/2006/chart}f[.='Sheet1!$B$1:$B$3']", 1]
+    ]
+  },
+  "xlsx/52-p5e3-chart-refresh.xlsx": {"sheets": {"Sheet1": {"A1": "North", "B1": 42.0, "B3": 30.0}, "Sales chart": {}},
+    "pdf_text": ["Regional sales"],
+    "xml": [
+      ["xl/charts/chart1.xml", ".//{http://schemas.openxmlformats.org/drawingml/2006/chart}numCache/{http://schemas.openxmlformats.org/drawingml/2006/chart}ptCount[@val='3']", 1],
+      ["xl/charts/chart1.xml", ".//{http://schemas.openxmlformats.org/drawingml/2006/chart}numCache/{http://schemas.openxmlformats.org/drawingml/2006/chart}pt[@idx='0']/{http://schemas.openxmlformats.org/drawingml/2006/chart}v[.='42']", 1]
+    ]
+  },
+  "xlsx/53-p5e1-chart-no-title.xlsx": {"sheets": {"Sheet1": {"B1": "Values", "B4": 30.0}},
+    "xml": [
+      ["xl/charts/chart1.xml", ".//{http://schemas.openxmlformats.org/drawingml/2006/chart}chart/{http://schemas.openxmlformats.org/drawingml/2006/chart}title", 0],
+      ["xl/charts/chart1.xml", ".//{http://schemas.openxmlformats.org/drawingml/2006/chart}autoTitleDeleted", 0],
+      ["xl/charts/chart1.xml", ".//{http://schemas.openxmlformats.org/drawingml/2006/chart}ser", 1]
     ]
   }
 }

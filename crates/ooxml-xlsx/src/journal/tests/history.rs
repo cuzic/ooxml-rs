@@ -23,6 +23,7 @@ use crate::journal::op::{ColCall, RowCall};
 use super::barrier::{add_dxf, autofilter, cf, greater_than, link, merge, merge_clearing, remove_autofilter, remove_link, remove_validation, unmerge, validation};
 use crate::journal::op::CfMode;
 use crate::{Link, SheetProtection, SheetState, Validation, WorkbookProtection};
+use crate::journal::sheets::SheetMutant;
 
 // ---- fixtures ----
 
@@ -324,17 +325,21 @@ fn change_value(a: u8) -> CellCall {
 /// write-back of the Base index, a write of the Base value, or a write of
 /// the Base index.
 fn block(c: &NCell, kind: u8, a: u8, base_s: Option<u32>) -> Vec<OpInput> {
+    block_calls(c, kind, a, base_s).into_iter().map(|call| cell(c.sheet, c.a1, call)).collect()
+}
+
+/// The calls of [`block`], without the cell's address.
+fn block_calls(c: &NCell, kind: u8, a: u8, base_s: Option<u32>) -> Vec<CellCall> {
     let idx = CellCall::StyleIndex(base_s.unwrap_or(0));
     if c.missing {
         // a value then back to empty, or a patch then index 0
-        let ops = if kind.is_multiple_of(2) {
+        return if kind.is_multiple_of(2) {
             vec![change_value(a), CellCall::ClearValue]
         } else {
             vec![patch(a, a / 6), idx]
         };
-        return ops.into_iter().map(|call| cell(c.sheet, c.a1, call)).collect();
     }
-    let ops = match (kind % 4, &c.put) {
+    match (kind % 4, &c.put) {
         (0, Some(put)) => {
             let change = change_value(a);
             vec![change, put.clone()]
@@ -342,8 +347,7 @@ fn block(c: &NCell, kind: u8, a: u8, base_s: Option<u32>) -> Vec<OpInput> {
         (2, Some(put)) => vec![put.clone()],
         (3, _) => vec![idx],
         _ => vec![patch(a, a / 6), idx],
-    };
-    ops.into_iter().map(|call| cell(c.sheet, c.a1, call)).collect()
+    }
 }
 
 const RANGES: [&str; 8] = ["E1:F1", "E2:F3", "D7:E8", "A1:A3", "C1:C2", "B2:C3", "G1", "A8:B8"];
@@ -433,6 +437,83 @@ fn barrier_op(kind: u8, r: u8, v: u8) -> (OpInput, Vec<String>) {
 /// One F op: the cells it touches, its items, and a round trip after it.
 type FPlan = (Vec<String>, Vec<It>, Option<(usize, String, u8)>);
 
+/// One F op's plan (the cells it touches, its items, a round trip after it);
+/// `hidden` collects the cells a merge of F hides.
+fn f_plan_of(case: &Case, targets: &[&'static str], i: usize, op: &FOp, hidden: &mut Vec<String>) -> FPlan {
+    match op {
+        FOp::Single { pos, call, rt } => {
+            let a1 = targets[*pos as usize % targets.len()];
+            let c = call_of(call);
+            let mut items = Vec::new();
+            // variant 2: a different value before every full content op (not on
+            // cells F's op is refused on: the write before would be too, or not)
+            if case.variant == 2 && !case.fx.refuses(a1) && !hidden.iter().any(|h| h == a1) && is_full_content(call) {
+                items.push(It::Pre(c1(a1, different(&c))));
+            }
+            items.push(It::F(i, c1(a1, c)));
+            let mut rt_item = None;
+            if case.variant == 3
+                && is_content(call)
+                && let Some(k) = rt
+            {
+                rt_item = Some((0, a1.to_owned(), *k));
+            }
+            (vec![a1.to_owned()], items, rt_item)
+        }
+        FOp::Row(row, kind, v) => {
+            let call = match kind % 3 {
+                0 => RowCall::Height(10.0 + f64::from(*v % 30)),
+                1 => RowCall::Hidden(v % 2 == 0),
+                _ => RowCall::Outline(1 + v % 3),
+            };
+            let op = OpInput { sheet: 0, kind: OpKind::Row { row: u32::from(row % 9), call } };
+            (Vec::new(), vec![It::F(i, op)], None)
+        }
+        FOp::Cols(first, len, kind, v) => {
+            let first = u32::from(first % 6);
+            let last = first + u32::from(len % 3);
+            let call = match kind % 3 {
+                0 => ColCall::Width(8.0 + f64::from(*v % 20)),
+                1 => ColCall::Hidden(v % 2 == 0),
+                _ => ColCall::Outline(1 + v % 3),
+            };
+            let op = OpInput { sheet: 0, kind: OpKind::Cols { first, last, call } };
+            (Vec::new(), vec![It::F(i, op)], None)
+        }
+        FOp::Barrier(kind, r, v) => {
+            let (op, touched) = barrier_op(*kind, *r, *v);
+            if matches!(barrier_kind(*kind), 0 | 1) {
+                // a merge hides every cell of its range but the anchor
+                hidden.extend(touched.iter().skip(1).cloned());
+            }
+            (touched, vec![It::F(i, op)], None)
+        }
+        FOp::Write(cells) => {
+            let mut at_: Vec<&'static str> = Vec::new();
+            let mut list = Vec::new();
+            for (pos, w) in cells {
+                let a1 = targets[*pos as usize % targets.len()];
+                if !at_.contains(&a1) {
+                    at_.push(a1);
+                    list.push((a1, wvalue(w)));
+                }
+            }
+            let mut items = Vec::new();
+            // the same for each full content entry of a batch (a batch with
+            // a cell the API refuses is refused whole: no pre-writes then)
+            if case.variant == 2 && !at_.iter().any(|a| case.fx.refuses(a) || hidden.iter().any(|h| h == a)) {
+                for (a1, w) in &list {
+                    if matches!(w, WriteValue::Number(_) | WriteValue::String(_) | WriteValue::Formula(_)) {
+                        items.push(It::Pre(c1(a1, s("pre"))));
+                    }
+                }
+            }
+            items.push(It::F(i, write_cells(&list)));
+            (at_.iter().map(|a| (*a).to_owned()).collect(), items, None)
+        }
+    }
+}
+
 fn plan(case: &Case, scan: &BaseScan) -> Plan {
     let base = case.fx.bytes();
     let targets = case.fx.targets(case.variant);
@@ -442,78 +523,7 @@ fn plan(case: &Case, scan: &BaseScan) -> Plan {
     // F's ops, and the cells each touches
     let mut f_ops: Vec<FPlan> = Vec::new();
     for (i, op) in case.f.iter().enumerate() {
-        match op {
-            FOp::Single { pos, call, rt } => {
-                let a1 = targets[*pos as usize % targets.len()];
-                let c = call_of(call);
-                let mut items = Vec::new();
-                // variant 2: a different value before every full content op (not on
-                // cells F's op is refused on: the write before would be too, or not)
-                if case.variant == 2 && !case.fx.refuses(a1) && !hidden.iter().any(|h| h == a1) && is_full_content(call) {
-                    items.push(It::Pre(c1(a1, different(&c))));
-                }
-                items.push(It::F(i, c1(a1, c)));
-                let mut rt_item = None;
-                if case.variant == 3
-                    && is_content(call)
-                    && let Some(k) = rt
-                {
-                    rt_item = Some((0, a1.to_owned(), *k));
-                }
-                f_ops.push((vec![a1.to_owned()], items, rt_item));
-            }
-            FOp::Row(row, kind, v) => {
-                let call = match kind % 3 {
-                    0 => RowCall::Height(10.0 + f64::from(*v % 30)),
-                    1 => RowCall::Hidden(v % 2 == 0),
-                    _ => RowCall::Outline(1 + v % 3),
-                };
-                let op = OpInput { sheet: 0, kind: OpKind::Row { row: u32::from(row % 9), call } };
-                f_ops.push((Vec::new(), vec![It::F(i, op)], None));
-            }
-            FOp::Cols(first, len, kind, v) => {
-                let first = u32::from(first % 6);
-                let last = first + u32::from(len % 3);
-                let call = match kind % 3 {
-                    0 => ColCall::Width(8.0 + f64::from(*v % 20)),
-                    1 => ColCall::Hidden(v % 2 == 0),
-                    _ => ColCall::Outline(1 + v % 3),
-                };
-                let op = OpInput { sheet: 0, kind: OpKind::Cols { first, last, call } };
-                f_ops.push((Vec::new(), vec![It::F(i, op)], None));
-            }
-            FOp::Barrier(kind, r, v) => {
-                let (op, touched) = barrier_op(*kind, *r, *v);
-                if matches!(barrier_kind(*kind), 0 | 1) {
-                    // a merge hides every cell of its range but the anchor
-                    hidden.extend(touched.iter().skip(1).cloned());
-                }
-                f_ops.push((touched, vec![It::F(i, op)], None));
-            }
-            FOp::Write(cells) => {
-                let mut at_: Vec<&'static str> = Vec::new();
-                let mut list = Vec::new();
-                for (pos, w) in cells {
-                    let a1 = targets[*pos as usize % targets.len()];
-                    if !at_.contains(&a1) {
-                        at_.push(a1);
-                        list.push((a1, wvalue(w)));
-                    }
-                }
-                let mut items = Vec::new();
-                // the same for each full content entry of a batch (a batch with
-                // a cell the API refuses is refused whole: no pre-writes then)
-                if case.variant == 2 && !at_.iter().any(|a| case.fx.refuses(a) || hidden.iter().any(|h| h == a)) {
-                    for (a1, w) in &list {
-                        if matches!(w, WriteValue::Number(_) | WriteValue::String(_) | WriteValue::Formula(_)) {
-                            items.push(It::Pre(c1(a1, s("pre"))));
-                        }
-                    }
-                }
-                items.push(It::F(i, write_cells(&list)));
-                f_ops.push((at_.iter().map(|a| (*a).to_owned()).collect(), items, None));
-            }
-        }
+        f_ops.push(f_plan_of(case, &targets, i, op, &mut hidden));
     }
     // noise: where each block may go
     let pool: Vec<NCell> = if case.variant == 4 {
@@ -595,6 +605,10 @@ struct Out {
 fn drive(base: &[u8], items: &[It], with_noise: bool, strict: bool, m: Option<SaveMutant>) -> Result<Out, String> {
     let mut j = Journal::open(base.to_vec()).map_err(|e| format!("open: {e:?}"))?;
     j.mutant = m;
+    drive_journal(j, items, with_noise, strict)
+}
+
+fn drive_journal(mut j: Journal, items: &[It], with_noise: bool, strict: bool) -> Result<Out, String> {
     let (mut f_results, mut noise_ops, mut round_trips) = (Vec::new(), 0, 0);
     for it in items {
         match it {
@@ -844,6 +858,7 @@ proptest! {
     }
 }
 
+mod across;
 mod twenty_k;
 
 // ---- fixed cases and mutants ----
@@ -1110,9 +1125,33 @@ fn locality_accepts_the_part_writing_ops() {
     assert!(locality(&base, &other_sheet, &changed, &exp).is_err(), "another sheet's rels appeared under an image op");
     let other_drawing = add_entry(&out, "xl/drawings/other/drawing9.xml");
     assert!(locality(&base, &other_drawing, &changed, &exp).is_err(), "a stray drawing part appeared");
+    // PR #257 round 2 m1: the sheet's relationships may appear only with the family's
+    // own `Type` (an unrelated hyperlink relationship under an image op fails)
+    let stray_rel = edit_part(
+        &out,
+        "xl/worksheets/_rels/sheet1.xml.rels",
+        "</Relationships>",
+        r#"<Relationship Id="rId99" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/hyperlink" Target="https://example.com/" TargetMode="External"/></Relationships>"#,
+    );
+    assert!(locality(&base, &stray_rel, &changed, &exp).is_err(), "an unrelated hyperlink relationship passed under an image op");
     let (base, out, changed, exp) = journal_output(&o, &[spark(&[("D1", "Sheet1!A1:C1")])]);
     let no_tail = edit_part(&out, "xl/worksheets/sheet1.xml", "<sheetFormatPr defaultRowHeight=\"15\"/>", "<sheetFormatPr defaultRowHeight=\"16\"/>");
     assert!(locality(&base, &no_tail, &changed, &exp).is_err(), "a stray edit under a sparkline op");
+}
+
+/// PR #270 round 1 m4: an external hyperlink op may add a hyperlink
+/// relationship, not a drawing one.
+#[test]
+fn locality_rejects_a_foreign_relationship_under_a_hyperlink_op() {
+    let (base, out, changed, exp) = journal_output(&oracle_base(), &[link("D10", Link::Url("https://example.com/a".into()), Some("go"))]);
+    locality(&base, &out, &changed, &exp).expect("the hyperlink op's own output");
+    let stray = edit_part(
+        &out,
+        "xl/worksheets/_rels/sheet1.xml.rels",
+        "</Relationships>",
+        r#"<Relationship Id="rId99" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/drawing" Target="../drawings/drawing9.xml"/></Relationships>"#,
+    );
+    assert!(locality(&base, &stray, &changed, &exp).is_err(), "a drawing relationship passed under a hyperlink op");
 }
 
 #[test]
@@ -1276,4 +1315,212 @@ fn the_generator_exercises_noise_round_trips_and_every_variant() {
     assert!(st.skipped < 20, "variant 4 skips too many cases: {st:?}");
     assert!(st.part_ok > 20, "part-writing ops reach F: {st:?}");
     assert!(by_variant[1..].iter().all(|n| *n > 10), "{by_variant:?}");
+}
+
+/// Owner decision on PR #278 (2026-12-03): P equality of F and L is required
+/// for noise that does not overlap a chart's source cells or their precedents;
+/// the generator does not draw chart sheets (J3e), so overlapping noise is a
+/// fixed-order test. Noise that writes a precedent (`A1`) or a source cell
+/// (`C1`) and writes its Base content back, before or after the chart, leaves
+/// the Journal's net rule nothing to strip: both outputs hold the Base caches.
+#[test]
+fn noise_overlapping_a_chart_source_is_net_zero_in_both_outputs() {
+    use super::sheets::chart_over;
+    let base = oracle_workbook("A1:C5");
+    let chart = || It::F(0, chart_over("Sheet1!$C$1:$C$3"));
+    let noise = [
+        vec![It::N(num("A1", 9.0)), It::N(num("A1", 1.0))],
+        vec![It::N(num("C1", 9.0)), It::N(formula("C1", "A1*2"))],
+    ];
+    for block in noise {
+        for before in [true, false] {
+            let n = || block.iter().map(|it| match it { It::N(op) => It::N(op.clone()), _ => unreachable!() });
+            let items: Vec<It> = if before { n().chain([chart()]).collect() } else { [chart()].into_iter().chain(n()).collect() };
+            let f = drive(&base, &items, false, true, None).unwrap();
+            let l = drive(&base, &items, true, true, None).unwrap();
+            assert_eq!(f.f_results, l.f_results);
+            assert_eq!(first_diff(&project(&f.bytes), &project(&l.bytes)), None, "before={before}");
+        }
+    }
+}
+
+/// PR #278 m5. Owner decision 2: P equality of F (the history without noise)
+/// and L (the history with it) is not required when the noise overlaps a
+/// chart's source cells or their precedents and straddles the chart. The two
+/// histories then differ in `xl/charts/chart1.xml` only, and the caches are
+/// those of the state at the time of AddChart: F's chart sees the Base (2, 6, 7);
+/// L's sees the pending noise (its dependents stripped). Both are fixed here.
+/// The mutant `ChartReadsStaleCache` (the chart reads the Base caches) makes L
+/// equal F in the first two rows and fails this test.
+fn chart_points_of(base: &[u8], noise_before: &OpInput, noise_after: &OpInput, with_noise: bool, mutant: Option<SheetMutant>) -> (Vec<(usize, String)>, Vec<u8>) {
+    let mut j = Journal::open(base.to_vec()).unwrap();
+    j.sheet_mutant = mutant;
+    if with_noise {
+        j.append(Api::Native, noise_before.clone()).unwrap();
+    }
+    j.append(Api::Native, super::sheets::chart_over("Sheet1!$C$1:$C$3")).unwrap();
+    if with_noise {
+        j.append(Api::Native, noise_after.clone()).unwrap();
+    }
+    let bytes = j.save().unwrap();
+    let parts = super::sheets::chart_parts(&bytes);
+    let (_, mut refs) = super::sheets::chart_cache_parts(&parts["xl/charts/chart1.xml"]);
+    (refs.remove(0).1, bytes)
+}
+
+fn chart_f_and_l(mutant: Option<SheetMutant>) {
+    let base = oracle_workbook("A1:C5");
+    let p = |v: &[(usize, &str)]| v.iter().map(|(i, s)| (*i, (*s).to_owned())).collect::<Vec<_>>();
+    // (noise before, noise after, F's points, L's points)
+    let rows = [
+        (num("A1", 9.0), num("A1", 1.0), p(&[(0, "2"), (1, "6"), (2, "7")]), p(&[(2, "7")])),
+        (num("A3", 9.0), num("A3", 3.0), p(&[(0, "2"), (1, "6"), (2, "7")]), p(&[(0, "2"), (2, "7")])),
+        (num("C1", 9.0), formula("C1", "A1*2"), p(&[(0, "2"), (1, "6"), (2, "7")]), p(&[(0, "9"), (1, "6"), (2, "7")])),
+    ];
+    for (before, after, f_want, l_want) in rows {
+        let (f, fb) = chart_points_of(&base, &before, &after, false, mutant);
+        let (l, lb) = chart_points_of(&base, &before, &after, true, mutant);
+        assert_eq!(f, f_want, "F after {before:?}");
+        assert_eq!(l, l_want, "L after {before:?}");
+        // the one part in which the histories differ
+        let keys = crate::journal::project::diff_keys(&project(&fb), &project(&lb));
+        assert_eq!(keys, vec!["xl/charts/chart1.xml".to_owned()], "{before:?}");
+    }
+}
+
+#[test]
+fn noise_straddling_a_chart_makes_f_and_l_differ_in_the_chart_only() {
+    chart_f_and_l(None);
+}
+
+#[test]
+fn mutant_a_stale_chart_read_is_caught_by_the_straddling_case() {
+    let r = std::panic::catch_unwind(|| chart_f_and_l(Some(SheetMutant::ChartReadsStaleCache)));
+    assert!(r.is_err(), "the stale-cache mutant survives the F/L case");
+}
+
+/// Independent point and dependency model for the two chart ranges of this
+/// profile. The formulas and Base values are from oracle_workbook("A1:C5").
+/// The chart-specific checks in this profile do not run Oracle 4.
+struct ChartPoint {
+    cell: &'static str,
+    base: u16,
+    precedents: &'static [&'static str],
+}
+
+const CHART_POINTS: [ChartPoint; 3] = [
+    ChartPoint { cell: "C1", base: 2, precedents: &["A1"] },
+    ChartPoint { cell: "C2", base: 6, precedents: &["A1", "A2", "A3"] },
+    ChartPoint { cell: "C3", base: 7, precedents: &[] },
+];
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum ChartNoisePlacement {
+    Before,
+    Across,
+    After,
+}
+
+fn check_generated_chart_history(
+    start: usize,
+    noise_cell: &'static str,
+    restore: OpInput,
+    value: u16,
+    placement: ChartNoisePlacement,
+    mutant: Option<SheetMutant>,
+) -> Result<(), String> {
+    use super::sheets::{chart_cache_parts, chart_over, chart_parts};
+
+    let sources = &CHART_POINTS[start..start + 2];
+    let range = format!("Sheet1!$C${}:$C${}", start + 1, start + 2);
+    let chart = It::F(0, chart_over(&range));
+    let write = It::N(num(noise_cell, f64::from(value)));
+    let restore = It::N(restore);
+    let items = match placement {
+        ChartNoisePlacement::Before => [write, restore, chart],
+        ChartNoisePlacement::Across => [write, chart, restore],
+        ChartNoisePlacement::After => [chart, write, restore],
+    };
+    let base = oracle_workbook("A1:C5");
+    let f = drive(&base, &items, false, true, None)?;
+    let mut j = Journal::open(base).map_err(|e| format!("open L: {e:?}"))?;
+    j.sheet_mutant = mutant;
+    let l = drive_journal(j, &items, true, true)?;
+    assert_eq!(f.f_results, [None], "AddChart in F");
+    assert_eq!(l.f_results, f.f_results, "AddChart in L");
+    assert_eq!(l.noise_ops, 2);
+
+    let overlap = sources.iter().any(|point| {
+        point.cell == noise_cell || point.precedents.contains(&noise_cell)
+    });
+    let differs_at_chart = placement == ChartNoisePlacement::Across && overlap;
+    const CHART: &str = "xl/charts/chart1.xml";
+    let differences = crate::journal::project::diff_keys(&project(&f.bytes), &project(&l.bytes));
+    let expected: &[&str] = if differs_at_chart { &[CHART] } else { &[] };
+    if differences != expected {
+        return Err(format!("expected P differences {expected:?}, got {differences:?}"));
+    }
+    if placement != ChartNoisePlacement::Across && f.bytes != l.bytes {
+        return Err(format!("same-side noise changed bytes:\n{}", byte_diff(&f.bytes, &l.bytes)));
+    }
+
+    let f_charts = chart_parts(&f.bytes);
+    let l_charts = chart_parts(&l.bytes);
+    assert_eq!(f_charts.len(), 1);
+    assert_eq!(l_charts.len(), 1);
+    let (f_skeleton, f_caches) = chart_cache_parts(&f_charts[CHART]);
+    let (l_skeleton, l_caches) = chart_cache_parts(&l_charts[CHART]);
+    assert_eq!(l_skeleton, f_skeleton, "chart XML outside cache points");
+    let base_points: Vec<_> = sources.iter().enumerate()
+        .map(|(i, point)| (i, point.base.to_string()))
+        .collect();
+    assert_eq!(f_caches, [(range.clone(), base_points)]);
+    let noisy_points: Vec<_> = sources.iter().enumerate().filter_map(|(i, point)| {
+        if differs_at_chart && point.precedents.contains(&noise_cell) {
+            return None;
+        }
+        let value = if differs_at_chart && point.cell == noise_cell { value } else { point.base };
+        Some((i, value.to_string()))
+    }).collect();
+    assert_eq!(l_caches, [(range, noisy_points)]);
+    Ok(())
+}
+
+proptest::proptest! {
+    #![proptest_config(proptest::test_runner::Config::with_cases(4))]
+
+    #[test]
+    fn generated_chart_histories_classify_source_and_precedent_overlap(value in 10u16..1024) {
+        for start in 0..2 {
+            for (cell_name, restore) in [
+                ("A1", num("A1", 1.0)),
+                ("A3", num("A3", 3.0)),
+                ("A4", cell(0, "A4", CellCall::Bool(true))),
+                ("C1", formula("C1", "A1*2")),
+                ("C3", num("C3", 7.0)),
+            ] {
+                for placement in [
+                    ChartNoisePlacement::Before,
+                    ChartNoisePlacement::Across,
+                    ChartNoisePlacement::After,
+                ] {
+                    check_generated_chart_history(start, cell_name, restore.clone(), value, placement, None)
+                        .unwrap_or_else(|e| panic!("{cell_name}, range {start}, {placement:?}, value {value}: {e}"));
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn generated_chart_histories_reject_stale_precedent_caches() {
+    for start in 0..2 {
+        for (cell_name, restore) in [("A1", num("A1", 1.0)), ("A3", num("A3", 3.0))] {
+            let error = check_generated_chart_history(
+                start, cell_name, restore, 10, ChartNoisePlacement::Across,
+                Some(SheetMutant::ChartReadsStaleCache),
+            ).unwrap_err();
+            assert_eq!(error, "expected P differences [\"xl/charts/chart1.xml\"], got []");
+        }
+    }
 }

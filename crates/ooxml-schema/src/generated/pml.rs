@@ -1563,6 +1563,113 @@ impl<'a> NonVisualDrawingPropertiesViewMut<'a> {
         self.0.remove::<super::dml::HyperlinkOnHover>()
     }
 }
+/// `a:CT_NonVisualDrawingShapeProps/p:cNvSpPr` — Non-Visual Drawing Properties for a Shape.
+#[derive(Debug)]
+pub enum NonVisualShapeDrawingProperties {}
+impl NonVisualShapeDrawingProperties {
+    /// `txBox`
+    pub const ATTR_TX_BOX: ooxml_core::QName = ooxml_core::QName::new("", "txBox");
+}
+impl ooxml_core::ElementSpec for NonVisualShapeDrawingProperties {
+    const QNAME: ooxml_core::QName = ooxml_core::QName::new(NS_P, "cNvSpPr");
+    const SDK_NAME: &'static str = "a:CT_NonVisualDrawingShapeProps/p:cNvSpPr";
+    const ATTRS: &'static [ooxml_core::AttrSpec] = &[
+        ooxml_core::AttrSpec {
+            name: NonVisualShapeDrawingProperties::ATTR_TX_BOX,
+            ty: ooxml_core::SimpleType::Boolean,
+            default: Some("false"),
+        },
+    ];
+    const CONTENT: ooxml_core::Content = ooxml_core::Content::Slots(
+        &[
+            ooxml_core::Slot {
+                names: &[ooxml_core::QName::new(NS_A, "spLocks")],
+                wildcard: None,
+                max_each: Some(1),
+                max_total: Some(1),
+            },
+            ooxml_core::Slot {
+                names: &[ooxml_core::QName::new(NS_A, "extLst")],
+                wildcard: None,
+                max_each: Some(1),
+                max_total: Some(1),
+            },
+        ],
+    );
+}
+#[cfg(all(feature = "pml", feature = "dml"))]
+impl ooxml_core::ChildOf<NonVisualShapeDrawingProperties> for super::dml::ExtensionList {}
+/// Read-only view of [`NonVisualShapeDrawingProperties`].
+#[derive(Clone, Debug)]
+pub struct NonVisualShapeDrawingPropertiesView<'a>(
+    pub ooxml_core::Lens<'a, NonVisualShapeDrawingProperties>,
+);
+impl<'a> NonVisualShapeDrawingPropertiesView<'a> {
+    /// `txBox` — Text Box (default `false`)
+    pub fn text_box(&self) -> Result<bool, ooxml_core::AttrError> {
+        self.0
+            .attr_parsed_or(
+                NonVisualShapeDrawingProperties::ATTR_TX_BOX,
+                "false",
+                ooxml_core::value::parse_bool,
+            )
+    }
+    #[cfg(feature = "dml")]
+    /// First `a:extLst` child.
+    pub fn extension_list(&self) -> Option<super::dml::ExtensionListView<'a>> {
+        self.0.child::<super::dml::ExtensionList>().map(super::dml::ExtensionListView)
+    }
+    /// The underlying raw node.
+    pub fn raw(&self) -> &'a ooxml_core::RawNode {
+        self.0.raw()
+    }
+}
+/// Mutable view of [`NonVisualShapeDrawingProperties`]. Reads go through [`NonVisualShapeDrawingPropertiesViewMut::as_view`].
+#[derive(Debug)]
+pub struct NonVisualShapeDrawingPropertiesViewMut<'a>(
+    pub ooxml_core::LensMut<'a, NonVisualShapeDrawingProperties>,
+);
+impl<'a> NonVisualShapeDrawingPropertiesViewMut<'a> {
+    /// Read-only view of the same node.
+    pub fn as_view(&self) -> NonVisualShapeDrawingPropertiesView<'_> {
+        NonVisualShapeDrawingPropertiesView(self.0.as_lens())
+    }
+    /// Sets `txBox` — Text Box (default `false`)
+    pub fn set_text_box(&mut self, v: bool) -> Result<(), ooxml_core::Error> {
+        self.0
+            .set_attr(
+                NonVisualShapeDrawingProperties::ATTR_TX_BOX,
+                ooxml_core::value::format_bool(v),
+            )
+    }
+    /// Removes `txBox`.
+    pub fn remove_text_box(&mut self) -> Result<bool, ooxml_core::Error> {
+        self.0.remove_attr(NonVisualShapeDrawingProperties::ATTR_TX_BOX)
+    }
+    #[cfg(feature = "dml")]
+    /// First `a:extLst` child, mutably.
+    pub fn extension_list_mut(
+        &mut self,
+    ) -> Option<super::dml::ExtensionListViewMut<'_>> {
+        self.0
+            .child_mut::<super::dml::ExtensionList>()
+            .map(super::dml::ExtensionListViewMut)
+    }
+    #[cfg(feature = "dml")]
+    /// Existing `a:extLst` child, or a new one in schema position.
+    pub fn get_or_insert_extension_list(
+        &mut self,
+    ) -> Result<super::dml::ExtensionListViewMut<'_>, ooxml_core::Error> {
+        self.0
+            .get_or_insert::<super::dml::ExtensionList>()
+            .map(super::dml::ExtensionListViewMut)
+    }
+    #[cfg(feature = "dml")]
+    /// Removes the first `a:extLst` child.
+    pub fn remove_extension_list(&mut self) -> bool {
+        self.0.remove::<super::dml::ExtensionList>()
+    }
+}
 /// `a:CT_Point2D/p188:pos` — Defines the Point2DType Class.
 #[derive(Debug)]
 pub enum Point2DType {}
@@ -7805,6 +7912,7 @@ impl ooxml_core::ElementSpec for NonVisualShapeProperties {
     );
 }
 impl ooxml_core::ChildOf<NonVisualShapeProperties> for NonVisualDrawingProperties {}
+impl ooxml_core::ChildOf<NonVisualShapeProperties> for NonVisualShapeDrawingProperties {}
 impl ooxml_core::ChildOf<NonVisualShapeProperties>
 for ApplicationNonVisualDrawingProperties {}
 /// Read-only view of [`NonVisualShapeProperties`].
@@ -7818,6 +7926,14 @@ impl<'a> NonVisualShapePropertiesView<'a> {
         &self,
     ) -> Option<NonVisualDrawingPropertiesView<'a>> {
         self.0.child::<NonVisualDrawingProperties>().map(NonVisualDrawingPropertiesView)
+    }
+    /// First `p:cNvSpPr` child.
+    pub fn non_visual_shape_drawing_properties(
+        &self,
+    ) -> Option<NonVisualShapeDrawingPropertiesView<'a>> {
+        self.0
+            .child::<NonVisualShapeDrawingProperties>()
+            .map(NonVisualShapeDrawingPropertiesView)
     }
     /// First `p:nvPr` child.
     pub fn application_non_visual_drawing_properties(
@@ -9921,6 +10037,12 @@ const _: () = ooxml_core::schema::assert_child::<
     NonVisualDrawingProperties,
     super::dml::HyperlinkOnHover,
 >();
+const _: () = ooxml_core::schema::assert_spec::<NonVisualShapeDrawingProperties>();
+#[cfg(all(feature = "pml", feature = "dml"))]
+const _: () = ooxml_core::schema::assert_child::<
+    NonVisualShapeDrawingProperties,
+    super::dml::ExtensionList,
+>();
 const _: () = ooxml_core::schema::assert_spec::<Point2DType>();
 const _: () = ooxml_core::schema::assert_spec::<Position>();
 const _: () = ooxml_core::schema::assert_spec::<ShapeProperties>();
@@ -10454,6 +10576,10 @@ const _: () = ooxml_core::schema::assert_spec::<NonVisualShapeProperties>();
 const _: () = ooxml_core::schema::assert_child::<
     NonVisualShapeProperties,
     NonVisualDrawingProperties,
+>();
+const _: () = ooxml_core::schema::assert_child::<
+    NonVisualShapeProperties,
+    NonVisualShapeDrawingProperties,
 >();
 const _: () = ooxml_core::schema::assert_child::<
     NonVisualShapeProperties,

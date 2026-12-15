@@ -10,7 +10,7 @@ impl Journal {
         mode: UsedRange,
     ) -> Result<Option<CellRange>, JournalError> {
         if self.broken {
-            return Err(JournalError::Broken);
+            return Err(JournalError::Broken { at: self.commit_mark });
         }
         self.settle()?;
         self.shadow
@@ -26,7 +26,7 @@ impl Journal {
         mode: UsedRange,
     ) -> Result<Option<u32>, JournalError> {
         if self.broken {
-            return Err(JournalError::Broken);
+            return Err(JournalError::Broken { at: self.commit_mark });
         }
         self.settle()?;
         self.shadow
@@ -108,11 +108,11 @@ mod tests {
         journal.broken = true;
         std::assert_matches!(
             journal.used_range(0, UsedRange::Values),
-            Err(JournalError::Broken)
+            Err(JournalError::Broken { .. })
         );
         std::assert_matches!(
             journal.first_free_row(0, None, UsedRange::Stored),
-            Err(JournalError::Broken)
+            Err(JournalError::Broken { .. })
         );
     }
 }

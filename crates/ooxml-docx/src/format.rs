@@ -7,7 +7,7 @@
 //! rank-based placement as the write (ADR-0020 U3).
 
 use ooxml_core::name::MC_ALTERNATE_CONTENT;
-use ooxml_core::{ChildOf, Content, ElementSpec, LensMut, QName, RawNode};
+use ooxml_core::{ChildOf, Content, ElementSpec, LensMut, QName, RawItem, RawNode};
 use ooxml_schema::wml::{
     Bold, BoldComplexScript, Color as ColorEl, FontSize, FontSizeComplexScript, Highlight as HighlightEl,
     Indentation, Italic, ItalicComplexScript, Justification, KeepLines, KeepNext, NS_W, Paragraph as P,
@@ -327,12 +327,16 @@ impl ContainerPlan {
     }
 }
 
-/// No element child, no attribute other than namespace declarations, no
-/// text other than whitespace.
-fn is_empty_container(n: &RawNode) -> bool {
-    n.elements().next().is_none()
-        && n.attrs().iter().all(|a| a.name().is_namespace_declaration())
-        && n.children().iter().all(|c| !matches!(c, ooxml_core::RawItem::Text(t) if !t.is_whitespace()))
+/// Skips indentation and line breaks without discarding raw XML content.
+fn has_only_layout_whitespace(node: &RawNode) -> bool {
+    node.children().iter().all(|child| {
+        matches!(child, RawItem::Text(text) if !text.is_cdata() && text.is_whitespace())
+    })
+}
+
+fn is_empty_container(node: &RawNode) -> bool {
+    node.attrs().iter().all(|attr| attr.name().is_namespace_declaration())
+        && has_only_layout_whitespace(node)
 }
 
 /// Builds `PropPlan`s against an existing container (or none).
@@ -450,7 +454,7 @@ impl<'a> Planner<'a> {
             && let Some((i, e)) = ex
         {
             let left = e.attrs().iter().filter(|a| !a.name().is_namespace_declaration()).filter(|a| !remove.iter().any(|q| a.name().is(*q))).count();
-            if left == 0 && e.elements().next().is_none() && remove.iter().any(|q| e.attr(*q).is_some()) {
+            if left == 0 && has_only_layout_whitespace(e) && remove.iter().any(|q| e.attr(*q).is_some()) {
                 self.plan.props.push(PropPlan { kind, existing: Some(i), remove_element: true, set: vec![], remove: vec![] });
                 return Ok(());
             }
@@ -705,6 +709,15 @@ fn check_one<E: ElementSpec, C: ChildOf<E>>(parent: &LensMut<'_, E>, idx: usize)
     parent.check_insert_at::<C>(idx)
 }
 
+fn check_new_container_child<E: ElementSpec>(parent: &LensMut<'_, E>, limit: usize) -> ooxml_core::Result<()> {
+    // The root counts as one level, followed by the path, the container,
+    // and its property child. The new container has no source position.
+    if parent.path().len() + 3 > limit {
+        return Err(ooxml_core::Error::TooDeep { limit, position: 0 });
+    }
+    Ok(())
+}
+
 fn apply_one<E: ElementSpec, C: ChildOf<E>>(parent: &mut LensMut<'_, E>, op: &PropPlan) -> Result<()> {
     if op.remove_element {
         parent.remove::<C>();
@@ -824,6 +837,9 @@ impl Document {
         let info = data.index.paragraphs.get(at.index).ok_or(Error::NoSuchParagraph(at.index))?;
         let path = data.index.path(info.frame);
         let p = node_at(self.story_root_node(at.story), &path);
+        if branch_supplies(p, ParagraphProperties::QNAME) {
+            return Err(Error::Core(ooxml_core::Error::UnresolvedSibling(P::QNAME)));
+        }
         Ok((p.elements().find(|e| is::<ParagraphProperties>(e)), path))
     }
 
@@ -868,6 +884,7 @@ impl Document {
     }
 
     pub(crate) fn write_run_plans(&mut self, plans: Vec<(RunRef, ContainerPlan)>) -> Result<()> {
+        let max_depth = self.pkg.parse_options().max_depth;
         for (at, plan) in &plans {
             self.with_run(*at, |r| {
                 match r.child_mut::<RunProperties>() {
@@ -881,6 +898,7 @@ impl Document {
                     None => {
                         let idx = slot_index::<R>(r.node(), RunProperties::QNAME);
                         check_one::<R, RunProperties>(r, idx)?;
+                        check_new_container_child(r, max_depth)?;
                     }
                 }
                 Ok(())
@@ -964,6 +982,7 @@ impl Document {
     }
 
     pub(crate) fn write_para_plan(&mut self, p: ParaRef, plan: &ContainerPlan) -> Result<()> {
+        let max_depth = self.pkg.parse_options().max_depth;
         self.with_para(p, |para| {
             if para.node().elements().any(is::<ParagraphProperties>) {
                 let ppr = para.child_mut::<ParagraphProperties>().expect("exists");
@@ -974,6 +993,7 @@ impl Document {
                 }
             } else {
                 para.check_insert_at::<ParagraphProperties>(slot_index::<P>(para.node(), ParagraphProperties::QNAME))?;
+                check_new_container_child(para, max_depth)?;
             }
             Ok(())
         })?;

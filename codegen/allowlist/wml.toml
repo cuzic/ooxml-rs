@@ -209,6 +209,11 @@ names = [
 # footer references (r:id), which are written again with typed setters.
 [detach]
 names = [
+    # ADR-0015 §5.2: retag archived text within a tracked deletion.
+    "w:CT_Text/w:t",
+    "w:CT_Text/w:delText",
+    "w:CT_Text/w:instrText",
+    "w:CT_Text/w:delInstrText",
     "w:CT_RPrOriginal/w:rPr",
     "w:CT_PPrExtended/w:pPr",
     "w:CT_RPr/w:rPr",

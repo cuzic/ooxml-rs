@@ -24,6 +24,8 @@ names = [
     "p14:CT_SectionSlideIdList/p14:sldIdLst",
     "p14:CT_SectionSlideIdListEntry/p14:sldId",
     "p:CT_Slide/p:sld",
+    # Phase 2 text-box creation (ADR-0012 §4.5).
+    "a:CT_NonVisualDrawingShapeProps/p:cNvSpPr",
     "p:CT_CommonSlideData/p:cSld",
     "p:CT_CommonSlideDataExtensionList/p:extLst",
     "p:CT_CommonSlideDataExtension/p:ext",

@@ -43,7 +43,7 @@ fn install_panic_hook() {
 /// `f` panics from a test assertion or an oracle (the Journal tests' own files
 /// and the shared p4 judge), not from an internal `debug_assert!` or `assert!`
 /// of the code under test (round 1, M1): an incidental panic is no kill.
-fn caught(f: impl FnOnce()) -> bool {
+pub(super) fn caught(f: impl FnOnce()) -> bool {
     install_panic_hook();
     LAST_PANIC.with(|l| *l.borrow_mut() = None);
     let r = catch_unwind(AssertUnwindSafe(f));
@@ -309,7 +309,7 @@ fn generated_kills(m: M, n: u32) -> u32 {
     let mut runner = TestRunner::deterministic();
     let mut killed = 0;
     for _ in 0..n {
-        let case = super::oracle1::case_s().new_tree(&mut runner).unwrap().current();
+        let case = super::oracle1::keyed_case_s().new_tree(&mut runner).unwrap().current();
         killed += u32::from(caught(|| {
             let mut tally = super::oracle1::Tally::default();
             tally.mutant = Some(m);
@@ -328,7 +328,8 @@ fn the_generated_cases_catch_r3_seed_mutants_and_never_r1_group() {
     let case = super::oracle1::group_member_revert_case();
     super::oracle1::drive_with_mutant(&case, None);
     assert!(caught(|| super::oracle1::drive_with_mutant(&case, Some(M::R3SeedRaw))), "R3SeedRaw");
-    assert!(generated_kills(M::R3HandoffSeeded, 150) > 0, "R3HandoffSeeded");
+    // (500 draws: the keyed stream shifts whenever a generator arm is added, C6j)
+    assert!(generated_kills(M::R3HandoffSeeded, 500) > 0, "R3HandoffSeeded");
     assert_eq!(generated_kills(M::R1SkipGroup, 150), 0, "R1SkipGroup became observable");
 }
 

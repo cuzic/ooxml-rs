@@ -17,10 +17,13 @@
 //! place, so saving over the source path is safe and a crash never leaves a
 //! half-written file behind.
 
+use std::ffi::OsStr;
 use std::fs::{self, File};
+use std::hash::{BuildHasher, RandomState};
 use std::io::{BufWriter, Cursor, Read, Seek, Write};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
+use std::sync::atomic::{AtomicU64, Ordering};
 
 use zip::write::SimpleFileOptions;
 use zip::{CompressionMethod, ZipArchive, ZipWriter};
@@ -31,6 +34,8 @@ use crate::opc::{CONTENT_TYPES_PART, ContentTypes, REL_OFFICE_DOCUMENT, Relation
 use crate::xml::{ParseOptions, XmlDocument};
 
 mod add;
+mod rebase;
+pub use rebase::{Rebase, RebaseDeclined, RebasableBytes};
 pub use add::{
     IncomingRelationship, PartContent, PartNameRequest, RELATIONSHIPS_CONTENT_TYPE, RegistryPlan, RegistryRefusal, RemovedParts, Target,
 };
@@ -165,6 +170,8 @@ struct Part {
     detached: bool,
     compression: CompressionMethod,
     state: PartState,
+    /// Internal targets as seen by registry name allocation.
+    name_targets: std::sync::OnceLock<Vec<(String, String)>>,
 }
 
 /// An OPC package (zip of parts) opened for lossless editing.
@@ -172,6 +179,7 @@ struct Part {
 pub struct Package {
     archive: ZipArchive<Cursor<Arc<[u8]>>>,
     parts: Vec<Part>,
+    part_indices: std::collections::HashMap<String, usize>,
     content_types: ContentTypes,
     package_rels: Relationships,
     parse_options: ParseOptions,
@@ -196,6 +204,7 @@ impl Package {
         Self {
             archive: self.archive.clone(),
             parts: self.parts.clone(),
+            part_indices: self.part_indices.clone(),
             content_types: self.content_types.clone(),
             package_rels: self.package_rels.clone(),
             parse_options: self.parse_options,
@@ -248,6 +257,7 @@ impl Package {
         // OPC part-name equivalence (ASCII case-insensitive, an IRI entry
         // name equals its percent-encoded form; review N8): each name is
         // normalized once, so the check is linear (review N11).
+        let mut part_indices = std::collections::HashMap::with_capacity(archive.len());
         let mut seen = std::collections::HashSet::with_capacity(archive.len());
         for index in 0..archive.len() {
             let file = archive.by_index_raw(index)?;
@@ -263,7 +273,8 @@ impl Package {
             if !seen.insert(normalize_part_name(&name)) {
                 return Err(Error::Package(format!("duplicate part name {name:?}")));
             }
-            parts.push(Part { name, index, detached: false, compression: file.compression(), state: PartState::Raw });
+            part_indices.insert(name.clone(), index);
+            parts.push(Part { name, index, detached: false, compression: file.compression(), state: PartState::Raw, name_targets: Default::default() });
         }
         if declared > options.max_package_bytes {
             return Err(Error::PackageTooLarge { size: declared, limit: options.max_package_bytes });
@@ -271,6 +282,7 @@ impl Package {
         let mut pkg = Package {
             archive,
             parts,
+            part_indices,
             content_types: ContentTypes::default(),
             package_rels: Relationships::empty(None),
             parse_options: options,
@@ -293,7 +305,7 @@ impl Package {
     }
 
     fn find(&self, name: &str) -> Option<usize> {
-        self.parts.iter().position(|p| p.name == name)
+        self.part_indices.get(name).copied()
     }
 
     fn get(&self, name: &str) -> Result<&Part> {
@@ -481,6 +493,7 @@ impl Package {
     pub fn xml_part_mut(&mut self, name: &str) -> Result<&mut XmlDocument> {
         let i = self.ensure_parsed(name, self.parse_options)?;
         // The caller may edit the tree: a registry plan made before is stale.
+        self.parts[i].name_targets.take();
         self.touch();
         match &mut self.parts[i].state {
             PartState::Parsed(d) => Ok(d),
@@ -493,6 +506,7 @@ impl Package {
     /// [`Self::add_part`], which registers the content type as well.
     pub fn set_part(&mut self, name: &str, bytes: impl Into<Vec<u8>>) -> Result<()> {
         let i = self.find(name).ok_or_else(|| Error::NewPartUnsupported(name.into()))?;
+        self.parts[i].name_targets.take();
         self.parts[i].state = PartState::Replaced(bytes.into());
         self.touch();
         Ok(())
@@ -519,6 +533,7 @@ impl Package {
         }
         match self.parts[i].state {
             PartState::Parsed(_) => {
+                self.parts[i].name_targets.take();
                 self.parts[i].state = PartState::Raw;
                 self.touch();
                 Ok(())
@@ -668,11 +683,16 @@ impl Package {
         Relationships::parse(Some(source), &self.read_part(&self.parts[i].name)?)
     }
 
-    /// The main document part (target of the package's `officeDocument`
-    /// relationship), e.g. `xl/workbook.xml`.
+    /// The stored ZIP entry for the package's internal `officeDocument`
+    /// relationship under OPC part-name equivalence, e.g. `xl/workbook.xml`.
+    /// If no entry matches, returns the resolved target as-is.
     pub fn main_document_part(&self) -> Option<String> {
         let rel = self.package_rels.by_type(REL_OFFICE_DOCUMENT).next()?;
-        self.package_rels.resolve(rel)
+        let target = self.package_rels.resolve(rel)?;
+        if self.contains(&target) {
+            return Some(target);
+        }
+        Some(self.part_name(&target).map(str::to_owned).unwrap_or(target))
     }
 
     /// Writes the package. `Raw` and dirty-free `Parsed` parts are
@@ -749,29 +769,41 @@ impl Package {
     /// then renames it over `path`. Saving to the path the package was
     /// opened from is safe.
     pub fn save(&self, path: impl AsRef<Path>) -> Result<()> {
-        let path = path.as_ref();
-        let file_name = path
-            .file_name()
-            .ok_or_else(|| Error::Io(std::io::Error::new(std::io::ErrorKind::InvalidInput, "path has no file name")))?;
-        let dir = match path.parent() {
-            Some(d) if !d.as_os_str().is_empty() => d.to_path_buf(),
-            _ => PathBuf::from("."),
-        };
-        let (tmp, file) = create_temp(&dir, &file_name.to_string_lossy())?;
-        let result = (|| -> Result<()> {
-            {
-                let writer = self.write_to(BufWriter::new(file))?;
-                let file = writer.into_inner().map_err(|e| Error::Io(e.into_error()))?;
-                file.sync_all()?;
-            }
-            fs::rename(&tmp, path)?;
-            Ok(())
-        })();
-        if result.is_err() {
-            let _ = fs::remove_file(&tmp);
-        }
-        result
+        write_atomic_with(path.as_ref(), |file| {
+            let writer = self.write_to(BufWriter::new(file))?;
+            writer.into_inner().map_err(|e| Error::Io(e.into_error()))
+        })
     }
+}
+
+/// Writes `bytes` to `path` atomically, the way [`Package::save`] writes a
+/// package: a temporary file next to `path`, synced, then renamed over it. A
+/// failure leaves no temporary file behind and `path` as it was.
+pub fn write_atomic(path: impl AsRef<Path>, bytes: &[u8]) -> Result<()> {
+    write_atomic_with(path.as_ref(), |mut file| {
+        file.write_all(bytes)?;
+        Ok(file)
+    })
+}
+
+fn write_atomic_with(path: &Path, write: impl FnOnce(File) -> Result<File>) -> Result<()> {
+    let file_name = path
+        .file_name()
+        .ok_or_else(|| Error::Io(std::io::Error::new(std::io::ErrorKind::InvalidInput, "path has no file name")))?;
+    let dir = match path.parent() {
+        Some(d) if !d.as_os_str().is_empty() => d.to_path_buf(),
+        _ => PathBuf::from("."),
+    };
+    let (tmp, file) = create_temp(&dir, file_name)?;
+    let result = (|| -> Result<()> {
+        write(file)?.sync_all()?;
+        fs::rename(&tmp, path)?;
+        Ok(())
+    })();
+    if result.is_err() {
+        let _ = fs::remove_file(&tmp);
+    }
+    result
 }
 
 /// Whom a relationships part belongs to ([`Package::rels_parts`]).
@@ -856,33 +888,80 @@ fn source_of_rels_part(rels: &str) -> Option<RelsSource> {
 /// Does any attribute, in any namespace (`r:id`, VML `o:relid`, Strict
 /// relationships namespace, …), carry `id` after XML unescaping and
 /// character-reference decoding? Over-matching only ever refuses a removal.
-fn refers_to_rel_id(xml: &[u8], id: &str) -> std::result::Result<bool, String> {
+fn refers_to_rel_id(xml: &[u8], id: &str, require_document: bool) -> std::result::Result<bool, String> {
+    scan_relationship_attributes(xml, require_document, |value| value == xml_trim(id))
+}
+
+/// A positive match can refuse immediately. A negative result for an XML
+/// part requires a complete document, even if the event reader reached EOF.
+fn scan_relationship_attributes(
+    xml: &[u8],
+    require_document: bool,
+    mut matches: impl FnMut(&str) -> bool,
+) -> std::result::Result<bool, String> {
     use quick_xml::XmlVersion;
     use quick_xml::events::Event;
+
     let mut reader = quick_xml::Reader::from_reader(xml);
+    let mut depth = 0usize;
+    let mut seen_root = false;
     loop {
-        match reader.read_event() {
-            Ok(Event::Start(e) | Event::Empty(e)) => {
+        let event = reader.read_event().map_err(|e| format!("not well-formed XML: {e}"))?;
+        if require_document {
+            match &event {
+                Event::Start(_) | Event::Empty(_) if depth == 0 && seen_root => {
+                    return Err("multiple XML root elements".into());
+                }
+                Event::Start(_) => {
+                    seen_root = true;
+                    depth += 1;
+                }
+                Event::Empty(_) => seen_root = true,
+                // The reader checks that end tags match their opening tags.
+                Event::End(_) => depth -= 1,
+                Event::Eof if depth != 0 => return Err("unclosed XML element at end of input".into()),
+                Event::Eof if !seen_root => return Err("missing XML root element".into()),
+                _ => {}
+            }
+        }
+        match event {
+            Event::Start(e) | Event::Empty(e) => {
                 for a in e.attributes().with_checks(true) {
                     let a = a.map_err(|e| e.to_string())?;
-                    let v = a.normalized_value(XmlVersion::Implicit1_0).map_err(|e| e.to_string())?;
-                    if xml_trim(&v) == xml_trim(id) {
+                    let value = a.normalized_value(XmlVersion::Implicit1_0).map_err(|e| e.to_string())?;
+                    if matches(xml_trim(&value)) {
                         return Ok(true);
                     }
                 }
             }
-            Ok(Event::DocType(_)) => return Err("DTD (<!DOCTYPE>) is not allowed".into()),
-            Ok(Event::Eof) => return Ok(false),
-            Ok(_) => {}
-            Err(e) => return Err(format!("not well-formed XML: {e}")),
+            Event::DocType(_) => return Err("DTD (<!DOCTYPE>) is not allowed".into()),
+            Event::Eof => return Ok(false),
+            _ => {}
         }
     }
 }
 
-fn create_temp(dir: &Path, stem: &str) -> Result<(PathBuf, File)> {
+fn create_temp(dir: &Path, destination: &OsStr) -> Result<(PathBuf, File)> {
+    static SEQUENCE: AtomicU64 = AtomicU64::new(0);
+    // Bound the temporary basename length independently of the destination.
+    // Use a different leading byte even when the destination does not exist.
+    let prefix = if destination.as_encoded_bytes().starts_with(b".") {
+        "_"
+    } else {
+        "."
+    };
     let pid = std::process::id();
-    for attempt in 0u32..1000 {
-        let tmp = dir.join(format!(".{stem}.{pid}.{attempt}.tmp"));
+    let seed = RandomState::new();
+    let candidates = (0..1000).map(|_| {
+        let serial = SEQUENCE.fetch_add(1, Ordering::Relaxed);
+        let token = seed.hash_one(serial);
+        dir.join(format!("{prefix}ooxml.{pid}.{token:016x}.tmp"))
+    });
+    create_temp_from_candidates(candidates)
+}
+
+fn create_temp_from_candidates(candidates: impl IntoIterator<Item = PathBuf>) -> Result<(PathBuf, File)> {
+    for tmp in candidates {
         match File::create_new(&tmp) {
             Ok(f) => return Ok((tmp, f)),
             Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => continue,
@@ -895,6 +974,51 @@ fn create_temp(dir: &Path, stem: &str) -> Result<(PathBuf, File)> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn write_atomic_writes_the_bytes_and_leaves_no_temporary() {
+        let token = RandomState::new().hash_one(std::process::id());
+        let dir = std::env::temp_dir().join(format!("ooxml-write-atomic-{token:016x}"));
+        fs::create_dir(&dir).unwrap();
+        let path = dir.join("out.bin");
+        write_atomic(&path, b"first").unwrap();
+        write_atomic(&path, b"second, not a zip").unwrap();
+        assert_eq!(fs::read(&path).unwrap(), b"second, not a zip");
+        assert_eq!(fs::read_dir(&dir).unwrap().count(), 1);
+        // a failure (the destination is a directory) leaves nothing behind
+        let sub = dir.join("sub");
+        fs::create_dir(&sub).unwrap();
+        assert!(write_atomic(&sub, b"x").is_err());
+        assert_eq!(fs::read_dir(&dir).unwrap().count(), 2);
+        assert!(write_atomic(Path::new("/"), b"x").is_err());
+        fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn temporary_file_creation_is_distinct_and_exclusive() {
+        let test_token = RandomState::new().hash_one(std::process::id());
+        let dir = std::env::temp_dir().join(format!("ooxml-temp-collision-{test_token:016x}"));
+        fs::create_dir(&dir).unwrap();
+        for destination in [OsStr::new("book.xlsx"), OsStr::new(".book.xlsx")] {
+            let (path, file) = create_temp(&dir, destination).unwrap();
+            let basename = path.file_name().unwrap().as_encoded_bytes();
+            assert_ne!(basename.first(), destination.as_encoded_bytes().first());
+            assert!(basename.len() <= 38);
+            drop(file);
+            fs::remove_file(path).unwrap();
+        }
+
+        let occupied = dir.join("occupied.tmp");
+        let available = dir.join("available.tmp");
+        fs::write(&occupied, b"existing contents").unwrap();
+
+        let (selected, file) = create_temp_from_candidates([occupied.clone(), available.clone()]).unwrap();
+        drop(file);
+        let sentinel = fs::read(&occupied).unwrap();
+        fs::remove_dir_all(dir).unwrap();
+        assert_eq!(selected, available);
+        assert_eq!(sentinel, b"existing contents");
+    }
 
     #[test]
     fn rels_part_names() {

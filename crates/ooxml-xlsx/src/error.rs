@@ -1,5 +1,26 @@
 //! The crate's error type.
 
+/// Why [`Error::TruncateRefused`] refused a `truncate` (ADR-0023 U8a).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[non_exhaustive]
+pub enum TruncateRefusal {
+    /// `seq` is below the commit mark: committed ops are in the Base.
+    BeforeCommit {
+        /// The last committed `seq`.
+        committed: u64,
+    },
+    /// `seq` is inside a call of several ops; the call ends at `call_end`.
+    InsideCall {
+        /// Where that call ends.
+        call_end: u64,
+    },
+    /// `seq` is past the last op.
+    PastEnd {
+        /// The last `seq` there is.
+        last: u64,
+    },
+}
+
 /// Errors from `ooxml-xlsx`.
 ///
 /// Most variants are Phase0 *refusals* (ADR-0001 "fail honestly rather than
@@ -51,6 +72,14 @@ pub enum Error {
     #[error("invalid chart: {reason}")]
     InvalidChart {
         /// Why the definition is refused.
+        reason: String,
+    },
+    /// An existing chart uses a source or cache that cannot be refreshed (ADR-0017 §7.2).
+    #[error("cannot refresh chart {part}: {reason}")]
+    ChartNotRefreshable {
+        /// OPC chart part name.
+        part: String,
+        /// Why refresh is refused.
         reason: String,
     },
     /// The object container cannot be edited safely.
@@ -190,6 +219,15 @@ pub enum Error {
         col: u32,
     },
 
+    /// A dense range read exceeds the requested cell limit.
+    #[error("range has {cells} cells, exceeding the limit of {limit}")]
+    RangeTooLarge {
+        /// Number of requested coordinates.
+        cells: u64,
+        /// Caller-selected maximum.
+        limit: u64,
+    },
+
     /// NaN and infinities cannot be stored as a cell number.
     #[error("{0} is not a finite number")]
     InvalidNumber(f64),
@@ -207,6 +245,15 @@ pub enum Error {
         cell: String,
         /// What is wrong.
         message: String,
+    },
+
+    /// A cell cannot be edited as a scalar.
+    #[error("cell {cell}: {reason}")]
+    NonScalarCell {
+        /// The cell, A1 style.
+        cell: String,
+        /// Why the scalar edit was refused.
+        reason: &'static str,
     },
 
     /// Caller input (not file content) is invalid. `cell` is `Some` for cell-level
@@ -289,6 +336,51 @@ pub enum Error {
         text: String,
         /// Why.
         reason: String,
+    },
+
+    /// The Journal does not take this call (ADR-0023 U8a, from
+    /// `JournalError::Unsupported`): nothing was touched, nothing was logged.
+    #[error("the journal does not take {op}: {reason}")]
+    JournalUnsupported {
+        /// The call.
+        op: &'static str,
+        /// Why it is not taken.
+        reason: &'static str,
+    },
+
+    /// The Journal's shadow was poisoned or a restore failed inside the call
+    /// with sequence number `seq`. The call was undone by replay, so the
+    /// Journal is as it was and stays usable. If the replay failed too, the
+    /// call reports [`Error::JournalBroken`] instead.
+    #[error("journal call {seq} failed and was undone: {source}")]
+    JournalInternal {
+        /// The `seq` the call would have taken.
+        seq: u64,
+        /// What failed.
+        source: Box<Error>,
+    },
+
+    /// An op named a row, column or sheet that an earlier structural op or
+    /// sheet delete removed (ADR-0024 §5.5). Nothing changed.
+    #[error("stale handle: the row, column or sheet no longer exists")]
+    StaleHandle,
+
+    /// A replay failed and the Journal is broken: every call but
+    /// `truncate(seq)` with `seq <= at` is refused. The error that broke the
+    /// replay is not kept (the call was already undone; only `at` survives).
+    #[error("journal is broken at seq {at}; only truncate(seq <= {at}) is accepted")]
+    JournalBroken {
+        /// The commit mark the Journal can still be cut back to.
+        at: u64,
+    },
+
+    /// `truncate(seq)` was refused (nothing changed).
+    #[error("truncate({seq}) refused: {reason:?}")]
+    TruncateRefused {
+        /// The `seq` asked for.
+        seq: u64,
+        /// Why.
+        reason: TruncateRefusal,
     },
 
     /// No sheet with that name or index.
@@ -374,6 +466,15 @@ pub enum Error {
     /// leading or trailing `'`, or `History`.
     #[error("invalid sheet name {name:?}: {reason}")]
     InvalidSheetName {
+        /// The name.
+        name: String,
+        /// Which rule.
+        reason: &'static str,
+    },
+
+    /// A newly created defined name violates the lexical rules of ADR-0009 §9.
+    #[error("invalid defined name {name:?}: {reason}")]
+    InvalidName {
         /// The name.
         name: String,
         /// Which rule.
@@ -749,6 +850,7 @@ impl Error {
             Error::ArrayFormulaSplit { .. } => "ArrayFormulaSplit",
             Error::InvalidSparklineGroup => "InvalidSparklineGroup",
             Error::InvalidChart { .. } => "InvalidChart",
+            Error::ChartNotRefreshable { .. } => "ChartNotRefreshable",
             Error::PartNotEditable { .. } => "PartNotEditable",
             Error::Protected { .. } => "Protected",
             Error::NoteExists => "NoteExists",
@@ -771,9 +873,11 @@ impl Error {
             Error::OutOfOrder(..) => "OutOfOrder",
             Error::InvalidReference(..) => "InvalidReference",
             Error::OutOfRange { .. } => "OutOfRange",
+            Error::RangeTooLarge { .. } => "RangeTooLarge",
             Error::InvalidNumber(..) => "InvalidNumber",
             Error::StringTooLong(..) => "StringTooLong",
             Error::InvalidValue { .. } => "InvalidValue",
+            Error::NonScalarCell { .. } => "NonScalarCell",
             Error::InvalidArgument { .. } => "InvalidArgument",
             Error::SheetAdditionUnsupported => "SheetAdditionUnsupported",
             Error::ArrayResultCell { .. } => "ArrayResultCell",
@@ -783,6 +887,11 @@ impl Error {
             Error::IterativeCalculation => "IterativeCalculation",
             Error::SharedFormulaMaster { .. } => "SharedFormulaMaster",
             Error::InvalidFormula { .. } => "InvalidFormula",
+            Error::JournalUnsupported { .. } => "JournalUnsupported",
+            Error::JournalInternal { .. } => "JournalInternal",
+            Error::StaleHandle => "StaleHandle",
+            Error::JournalBroken { .. } => "JournalBroken",
+            Error::TruncateRefused { .. } => "TruncateRefused",
             Error::NoSuchSheet(..) => "NoSuchSheet",
             Error::NotAWorksheet(..) => "NotAWorksheet",
             Error::NoSuchName(..) => "NoSuchName",
@@ -794,6 +903,7 @@ impl Error {
             Error::MissingFunctionPrefix { .. } => "MissingFunctionPrefix",
             Error::DynamicArrayOperator { .. } => "DynamicArrayOperator",
             Error::InvalidSheetName { .. } => "InvalidSheetName",
+            Error::InvalidName { .. } => "InvalidName",
             Error::DuplicateSheetName(..) => "DuplicateSheetName",
             Error::LastVisibleSheet => "LastVisibleSheet",
             Error::SharedWorkbook => "SharedWorkbook",
@@ -867,6 +977,7 @@ impl Error {
             Error::ArrayFormulaSplit { cell, .. } => Some(cell.as_str()),
             Error::InvalidSparklineGroup => None,
             Error::InvalidChart { .. } => None,
+            Error::ChartNotRefreshable { .. } => None,
             Error::PartNotEditable { .. } => None,
             Error::Protected { .. } => None,
             Error::NoteExists => None,
@@ -889,9 +1000,11 @@ impl Error {
             Error::OutOfOrder(..) => None,
             Error::InvalidReference(..) => None,
             Error::OutOfRange { .. } => None,
+            Error::RangeTooLarge { .. } => None,
             Error::InvalidNumber(..) => None,
             Error::StringTooLong(..) => None,
             Error::InvalidValue { cell, .. } => Some(cell.as_str()),
+            Error::NonScalarCell { cell, .. } => Some(cell.as_str()),
             Error::InvalidArgument { cell, .. } => cell.as_deref(),
             Error::SheetAdditionUnsupported => None,
             Error::ArrayResultCell { cell, .. } => Some(cell.as_str()),
@@ -901,6 +1014,11 @@ impl Error {
             Error::IterativeCalculation => None,
             Error::SharedFormulaMaster { cell, .. } => Some(cell.as_str()),
             Error::InvalidFormula { .. } => None,
+            Error::JournalUnsupported { .. } => None,
+            Error::JournalInternal { source, .. } => source.cell(),
+            Error::StaleHandle => None,
+            Error::JournalBroken { .. } => None,
+            Error::TruncateRefused { .. } => None,
             Error::NoSuchSheet(..) => None,
             Error::NotAWorksheet(..) => None,
             Error::NoSuchName(..) => None,
@@ -912,6 +1030,7 @@ impl Error {
             Error::MissingFunctionPrefix { .. } => None,
             Error::DynamicArrayOperator { .. } => None,
             Error::InvalidSheetName { .. } => None,
+            Error::InvalidName { .. } => None,
             Error::DuplicateSheetName(..) => None,
             Error::LastVisibleSheet => None,
             Error::SharedWorkbook => None,
@@ -989,6 +1108,7 @@ pub fn __error_samples() -> Vec<(Error, Option<&'static str>)> {
         (Error::ArrayFormulaSplit { cell: String::from("B2") }, Some("B2")),
         (Error::InvalidSparklineGroup, None),
         (Error::InvalidChart { reason: String::from("x") }, None),
+        (Error::ChartNotRefreshable { part: String::from("x"), reason: String::from("x") }, None),
         (Error::PartNotEditable { part: String::from("x"), reason: String::from("x") }, None),
         (Error::Protected { scope: "x", operation: "x" }, None),
         (Error::NoteExists, None),
@@ -1011,9 +1131,11 @@ pub fn __error_samples() -> Vec<(Error, Option<&'static str>)> {
         (Error::OutOfOrder(String::from("x")), None),
         (Error::InvalidReference(String::from("x")), None),
         (Error::OutOfRange { row: 0, col: 0 }, None),
+        (Error::RangeTooLarge { cells: 2, limit: 1 }, None),
         (Error::InvalidNumber(0.0), None),
         (Error::StringTooLong(0), None),
         (Error::InvalidValue { cell: String::from("B2"), message: String::from("x") }, Some("B2")),
+        (Error::NonScalarCell { cell: String::from("B2"), reason: "x" }, Some("B2")),
         (Error::InvalidArgument { cell: None, message: String::from("x") }, None),
         (Error::InvalidArgument { cell: Some(String::from("B2")), message: String::from("x") }, Some("B2")),
         (Error::SheetAdditionUnsupported, None),
@@ -1035,6 +1157,7 @@ pub fn __error_samples() -> Vec<(Error, Option<&'static str>)> {
         (Error::MissingFunctionPrefix { name: String::from("x"), prefix: "x" }, None),
         (Error::DynamicArrayOperator { operator: 'x', file_form: "x" }, None),
         (Error::InvalidSheetName { name: String::from("x"), reason: "x" }, None),
+        (Error::InvalidName { name: String::from("x"), reason: "x" }, None),
         (Error::DuplicateSheetName(String::from("x")), None),
         (Error::LastVisibleSheet, None),
         (Error::SharedWorkbook, None),
@@ -1094,6 +1217,15 @@ pub fn __error_samples() -> Vec<(Error, Option<&'static str>)> {
         (Error::InvalidHeaderFooter(String::from("x")), None),
         (Error::InvalidSetting { what: String::from("x"), reason: String::from("x") }, None),
         (Error::Random(String::from("x")), None),
+        (Error::JournalUnsupported { op: "x", reason: "x" }, None),
+        (Error::JournalInternal { seq: 1, source: Box::new(Error::NoStylesPart) }, None),
+        (
+            Error::JournalInternal { seq: 1, source: Box::new(Error::DuplicateCellWrite { cell: String::from("B2") }) },
+            Some("B2"),
+        ),
+        (Error::StaleHandle, None),
+        (Error::JournalBroken { at: 0 }, None),
+        (Error::TruncateRefused { seq: 0, reason: TruncateRefusal::PastEnd { last: 0 } }, None),
     ]
 }
 

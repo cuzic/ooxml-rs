@@ -14,8 +14,9 @@ use crate::error::{Error, Result};
 use crate::formula::precedents::{Env, NameDef, Scope, fold};
 use crate::graph::Graph;
 use crate::index::SheetIndex;
+use crate::rebase::CensusReuse;
 use crate::reference::{CellIndex, CellRange, SheetRef};
-use crate::worksheet::{CellWrite, Worksheet, text_of};
+use crate::worksheet::{CellWrite, UsedRange, Worksheet, text_of};
 use crate::core_props;
 
 pub(crate) const REL_WORKSHEET: &str = "http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet";
@@ -159,6 +160,9 @@ pub enum ApplyStep {
 
 pub(crate) type ApplyStepHook = ApplyStep;
 
+#[cfg(test)]
+pub(crate) mod state_diff;
+
 /// An `.xlsx`/`.xlsm` workbook opened for lossless editing.
 ///
 /// Phase0's "sheet1" is the **first visible worksheet in workbook order**
@@ -197,7 +201,7 @@ pub struct Workbook {
     #[cfg(test)]
     pub(crate) comment_random: Option<fn() -> [u8; 16]>,
     pub(crate) sheets: Vec<SheetEntry>,
-    first_visible: Option<usize>,
+    pub(crate) first_visible: Option<usize>,
     pub(crate) shared_strings: Option<Vec<String>>,
     /// Positions of the shared-string items in the table part, for reading
     /// an item's tree by index in O(1). Keyed by [`Package::generation`], so
@@ -209,6 +213,7 @@ pub struct Workbook {
     /// every structural write; see `index.rs`).
     pub(crate) indexes: HashMap<usize, SheetIndex>,
     pub(crate) census: Census,
+    pub(crate) scalar_guard_cache: crate::scalar::ScalarGuardCache,
     pub(crate) env: Env,
     pub(crate) graph: Option<Graph>,
     pub(crate) calc: CalcState,
@@ -226,10 +231,23 @@ pub struct Workbook {
     /// is still refused, so the shadow refuses when the sequential workbook
     /// does. Structural ops rewrite it regardless.
     pub(crate) freeze_dimension: bool,
+    /// How many times the string registry was activated (a full scan of every
+    /// sheet): pins the Journal's per-append cost without a clock.
+    #[cfg(test)]
+    pub(crate) string_activations: u32,
+    /// A string registry the Journal forgot after a skipped or refused write,
+    /// as scanned from the document as it still is: the next activation takes
+    /// it instead of scanning every sheet again. The Journal alone sets it and
+    /// drops it when the document changes (`Journal::append`, `save`,
+    /// `shadow_mut`); never cloned.
+    pub(crate) parked_strings: Option<crate::registry::strings::SharedStrings>,
     pub(crate) poisoned: Option<String>,
     /// Phase2 registries (ADR-0006), activated by the first write that
     /// needs them.
     pub(crate) registries: crate::registry::Registries,
+    /// Counts rebuilds that discard the active styles registry. The Journal
+    /// uses this with the active registry's growth mark.
+    pub(crate) style_registry_revision: u64,
     /// `style_sensitive()`'s answer, computed once and dropped whenever a
     /// formula is written or removed (PR #50 review M5).
     pub(crate) style_sensitive: Option<bool>,
@@ -260,6 +278,7 @@ impl Workbook {
             first_visible: self.first_visible,
             shared_strings: self.shared_strings.clone(),
             shared_string_index: Default::default(),
+            scalar_guard_cache: Default::default(),
             contexts: self.contexts.clone(),
             indexes: self.indexes.clone(),
             census: self.census.clone(),
@@ -271,8 +290,12 @@ impl Workbook {
             validate_strips: self.validate_strips,
             structural_calc: self.structural_calc.clone(),
             freeze_dimension: self.freeze_dimension,
+            #[cfg(test)]
+            string_activations: self.string_activations,
+            parked_strings: None,
             poisoned: self.poisoned.clone(),
             registries: self.registries.clone(),
+            style_registry_revision: self.style_registry_revision,
             style_sensitive: self.style_sensitive,
             from_template: self.from_template,
             template_sheet_taken: self.template_sheet_taken,
@@ -379,7 +402,7 @@ impl Workbook {
     }
 
     fn load_package(mut pkg: Package, allow_empty: bool) -> Result<Self> {
-        let l = Loaded::load(&mut pkg, allow_empty)?;
+        let l = Loaded::load(&mut pkg, allow_empty, None)?;
         let mut wb = Self {
             pkg,
             workbook_part: l.workbook_part,
@@ -392,6 +415,7 @@ impl Workbook {
             first_visible: l.first_visible,
             shared_strings: l.shared_strings,
             shared_string_index: Default::default(),
+            scalar_guard_cache: Default::default(),
             contexts: HashMap::new(),
             indexes: HashMap::new(),
             census: l.census,
@@ -403,8 +427,12 @@ impl Workbook {
             validate_strips: false,
             structural_calc: None,
             freeze_dimension: false,
+            #[cfg(test)]
+            string_activations: 0,
+            parked_strings: None,
             poisoned: None,
             registries: Default::default(),
+            style_registry_revision: 0,
             style_sensitive: None,
             from_template: false,
             template_sheet_taken: false,
@@ -432,28 +460,174 @@ impl Workbook {
     }
 
     pub(crate) fn rebuild_with_empty(&mut self, allow_empty: bool) -> Result<()> {
-        let r = Loaded::load(&mut self.pkg, allow_empty).and_then(|l| {
+        self.rebuild_narrow(allow_empty, None)
+    }
+
+    /// [`Self::rebuild_with_empty`], or with `narrow` the update an op that changed only
+    /// the sheet list (and the parts `narrow.touched` names) needs: the census slices,
+    /// contexts and row indexes of the sheets it left alone are moved to their new
+    /// positions instead of scanned and built again (ADR-0024 C6f follow-up 5). What
+    /// comes out equals a fresh open of the package: a sheet the op touched, or one
+    /// whose census slice is not in document order, is read again as at open, and
+    /// whenever the old state cannot be vouched for (an edit block, a `bx` formula, a
+    /// sheet list that is not the old one under the map) the whole rebuild is done.
+    pub(crate) fn rebuild_narrow(&mut self, allow_empty: bool, narrow: Option<Narrow<'_>>) -> Result<()> {
+        #[cfg(test)]
+        let narrow = narrow.filter(|_| !NARROW_OFF.with(std::cell::Cell::get));
+        let narrow = narrow.filter(|_| !self.sheets.is_empty() && self.census.block.is_none() && !self.census.bx_any);
+        let keep_sst = narrow.as_ref().is_some_and(|n| self.shared_strings_part_untouched(n.touched));
+        let reuse = narrow.as_ref().map(|n| CensusReuse {
+            old: &self.census,
+            old_sheets: &self.sheets,
+            replaced: n.touched,
+            keep_results_stripped: false,
+            ignore_disturbed: false,
+            keep_shared_strings: keep_sst,
+            skip: None,
+            stale_dynamic_cms: None,
+            old_of: Some(n.old_of),
+        });
+        let loaded = Loaded::load(&mut self.pkg, allow_empty, reuse.as_ref());
+        let r = loaded.and_then(|l| {
             self.fault_point(ApplyStep::StructuralReindex)?;
+            let reused = l.census_reused && narrow.is_some();
+            #[cfg(test)]
+            if narrow.is_some() {
+                NARROWED.with(|c| c.set((c.get().0 + u32::from(reused), c.get().1 + u32::from(!reused))));
+            }
             self.workbook_part = l.workbook_part;
             self.sheets = l.sheets;
             self.first_visible = l.first_visible;
-            self.shared_strings = l.shared_strings;
+            // `load` read no items when `reuse` said the cache is kept, whether or not the census
+            // slices were reused
+            if !keep_sst {
+                self.shared_strings = l.shared_strings;
+            }
             self.census = l.census;
             self.env = l.env;
             self.calc = l.calc;
             self.calc_chain = l.calc_chain;
-            self.contexts.clear();
-            self.indexes.clear();
+            let (old_contexts, old_indexes) = (std::mem::take(&mut self.contexts), std::mem::take(&mut self.indexes));
+            if let (true, Some(n)) = (reused, narrow.as_ref()) {
+                self.carry_sheet_state(n, old_contexts, old_indexes);
+            }
             self.graph = None;
             self.registries = Default::default();
+            self.style_registry_revision = self.style_registry_revision.wrapping_add(1);
             self.style_sensitive = None;
-            self.first_visible.map_or(Ok(()), |index| self.load_context(index))
+            let t0 = tick();
+            #[cfg(test)]
+            let skip_load = reused && NARROW_MUTANT.with(std::cell::Cell::get) == NarrowMutant::NoFirstVisibleLoad;
+            #[cfg(not(test))]
+            let skip_load = false;
+            let r = self.first_visible.filter(|_| !skip_load).map_or(Ok(()), |index| self.load_context(index));
+            prof("load_context(first_visible)", t0);
+            r?;
+            #[cfg(test)]
+            if reused && VERIFY_NARROW.with(std::cell::Cell::get) {
+                self.verify_narrow(allow_empty, keep_sst)?;
+            }
+            Ok(())
         });
         if let Err(e) = &r {
             self.poisoned = Some(format!("re-indexing after a structural edit failed: {e}"));
             return Err(Error::Poisoned(self.poisoned.clone().unwrap_or_default()));
         }
         Ok(())
+    }
+
+    /// Whether the shared-strings part (whose items the cache holds) is one the op left alone.
+    fn shared_strings_part_untouched(&self, touched: &HashSet<String>) -> bool {
+        let Ok(rels) = self.pkg.relationships(&self.workbook_part) else { return false };
+        match rels.by_type(REL_SHARED_STRINGS).next().and_then(|r| rels.resolve(r)) {
+            None => self.shared_strings.is_none(),
+            Some(p) => !touched.iter().any(|t| t.eq_ignore_ascii_case(&p)),
+        }
+    }
+
+    /// Moves the contexts and row indexes of the sheets the op left alone to their new
+    /// positions. A sheet whose part the op staged is read again (its tree changed); a
+    /// context also reads the sheet's relationships and tables, which none of the ops that
+    /// narrow touch (a staged table part or relationships part drops it as well).
+    fn carry_sheet_state(&mut self, narrow: &Narrow<'_>, mut contexts: HashMap<usize, SheetContext>, mut indexes: HashMap<usize, SheetIndex>) {
+        #[cfg(test)]
+        let mutant = NARROW_MUTANT.with(std::cell::Cell::get);
+        #[cfg(test)]
+        if mutant == NarrowMutant::StaleIndexKeys {
+            // the old keys are kept: after a move they name other sheets
+            self.contexts = contexts;
+            self.indexes = indexes;
+            return;
+        }
+        let side_touched = |touched: &HashSet<String>| touched.iter().any(|t| t.ends_with(".rels") || t.contains("/tables/"));
+        for (new, old) in narrow.old_of.iter().enumerate() {
+            let Some(old) = *old else { continue };
+            let Some(part) = self.sheets.get(new).and_then(|s| s.part.as_deref()) else { continue };
+            let touched = narrow.touched.iter().any(|t| t.eq_ignore_ascii_case(part));
+            if touched {
+                continue;
+            }
+            if let Some(index) = indexes.remove(&old) {
+                self.indexes.insert(new, index);
+            }
+            if !side_touched(narrow.touched)
+                && let Some(context) = contexts.remove(&old)
+            {
+                self.contexts.insert(new, context);
+            }
+        }
+    }
+
+    /// Test-only: the narrowed rebuild's state against a whole rebuild's, field by field.
+    #[cfg(test)]
+    fn verify_narrow(&mut self, allow_empty: bool, kept_sst: bool) -> Result<()> {
+        let full = Loaded::load(&mut self.pkg, allow_empty, None)?;
+        let same = |what: &str, a: String, b: String| {
+            assert!(a == b, "a narrowed rebuild differs from a whole one in {what}:\n narrowed: {a}\n whole:    {b}");
+        };
+        same("the sheet list", format!("{:?}", self.sheets), format!("{:?}", full.sheets));
+        same("first visible", format!("{:?}", self.first_visible), format!("{:?}", full.first_visible));
+        same("the names", format!("{:?}", self.env), format!("{:?}", full.env));
+        same("calcPr", format!("{:?}", self.calc), format!("{:?}", full.calc));
+        same("calcChain", format!("{:?}", self.calc_chain), format!("{:?}", full.calc_chain));
+        if kept_sst {
+            same("the shared-string cache", format!("{:?}", self.shared_strings), format!("{:?}", full.shared_strings));
+        }
+        same("census cells", format!("{:?}", self.census.cells), format!("{:?}", full.census.cells));
+        let dump = |c: &Census| {
+            let mut pos: Vec<_> = c.by_pos.iter().map(|(&(s, at), &fid)| format!("{s}!{at}->{fid}")).collect();
+            pos.sort();
+            let mut vm: Vec<_> = c.vm_cells.iter().map(|(s, at)| format!("{s}!{at}")).collect();
+            vm.sort();
+            let mut imp: Vec<_> = c.implicit_references.iter().copied().collect();
+            imp.sort();
+            let mut cms: Vec<_> = c.dynamic_cms.iter().copied().collect();
+            cms.sort_unstable();
+            let mut dist: Vec<_> = c.disturbed.iter().copied().collect();
+            dist.sort_unstable();
+            format!("{pos:?} {vm:?} {imp:?} {:?} {} {cms:?} {dist:?}", c.block, c.bx_any)
+        };
+        same("the census index", dump(&self.census), dump(&full.census));
+        // the kept contexts and indexes against ones read from the package
+        let (contexts, indexes) = (std::mem::take(&mut self.contexts), std::mem::take(&mut self.indexes));
+        for (&k, c) in &contexts {
+            self.load_context(k)?;
+            same(&format!("sheet {k}'s context"), format!("{:?}", Some(c)), format!("{:?}", self.contexts.get(&k)));
+        }
+        for (&k, x) in &indexes {
+            self.indexes.remove(&k);
+            self.ensure_index(k)?;
+            same(&format!("sheet {k}'s row index"), x.dump(), self.indexes.get(&k).map(|x| x.dump()).unwrap_or_default());
+        }
+        // what was kept stays kept (the fresh ones are equal)
+        self.contexts.extend(contexts);
+        self.indexes.extend(indexes);
+        Ok(())
+    }
+
+    /// Drops the memo of the shared-string items' positions (a fresh open has none).
+    pub(crate) fn forget_shared_string_index(&mut self) {
+        self.shared_string_index = Default::default();
     }
 
     /// Parses a worksheet (once) and loads its merges and table headers.
@@ -525,6 +699,24 @@ impl Workbook {
         }
     }
 
+    /// Returns the used range of the specified worksheet.
+    ///
+    /// See [`Self::worksheet_ref`] for sheet resolution and
+    /// [`Worksheet::used_range`] for the extent modes.
+    pub fn used_range(&mut self, sheet: SheetRef<'_>, mode: UsedRange) -> Result<Option<CellRange>> {
+        self.worksheet_ref(sheet)?.used_range(mode)
+    }
+
+    /// Returns the zero-based row for appending to the specified worksheet.
+    ///
+    /// See [`Self::worksheet_ref`] for sheet resolution and
+    /// [`Worksheet::first_free_row`] for column selection and full-sheet behavior.
+    pub fn first_free_row(
+        &mut self, sheet: SheetRef<'_>, column: Option<u32>, mode: UsedRange,
+    ) -> Result<Option<u32>> {
+        self.worksheet_ref(sheet)?.first_free_row(column, mode)
+    }
+
     /// Writes an atomic batch to the specified worksheet.
     /// See [`Worksheet::write_cells`] for the edit guards.
     pub fn write_cells(&mut self, sheet: SheetRef<'_>, writes: &[(CellIndex, CellWrite<'_>)]) -> Result<()> {
@@ -537,6 +729,39 @@ impl Workbook {
         &mut self, sheet: SheetRef<'_>, writes: &[(CellIndex, CellWrite<'_>)], styles: &[Option<u32>],
     ) -> Result<()> {
         self.worksheet_ref(sheet)?.write_cells_with_styles(writes, styles)
+    }
+
+    /// Writes only the cells whose value differs from what the sheet reads
+    /// now, as one atomic call, and returns how many it wrote (ADR-0023 §6.2).
+    ///
+    /// Every write is validated first (an invalid value is an `Err` even if
+    /// the cell would be dropped). A write is then dropped when the target
+    /// already reads equal: the shared §4.4 state equality (same content and
+    /// style), a constant equal to a formula cell's cached value, or a
+    /// [`CellWrite::Formula`] equal to the cell's effective formula (a shared
+    /// member's translated master text). [`CellWrite::FormulaWithResult`] is
+    /// never dropped. The rest is applied as `write_cells` applies a batch,
+    /// except that a shared group whose master and members are all among the
+    /// remaining writes is replaced as a whole (no hand-off). When every
+    /// write is dropped nothing changes and the result is `Ok(0)`.
+    ///
+    /// Errors: those of [`Self::write_cells`].
+    pub fn write_changed_cells(&mut self, sheet: SheetRef<'_>, writes: &[(CellIndex, CellWrite<'_>)]) -> Result<usize> {
+        self.worksheet_ref(sheet)?.write_changed_cells(writes)
+    }
+
+    /// Clears the content of every stored cell with content (as
+    /// [`Worksheet::used_range`] with [`UsedRange::Values`] counts it) in
+    /// `range`, in one atomic call, and returns how many it cleared. Styles
+    /// are kept and no cell is created. Shared groups wholly inside `range`
+    /// are cleared as a whole; a partly covered group refuses with
+    /// [`Error::SharedFormulaMaster`]. The other guards of
+    /// [`Self::write_cells`] apply: a merge member with content is
+    /// [`Error::MergedCell`], an array member or anchor, a table header
+    /// and a `vm` cell refuse the whole call. `range` is normalized as in
+    /// [`Self::read_range`].
+    pub fn clear_range(&mut self, sheet: SheetRef<'_>, range: CellRange) -> Result<usize> {
+        self.worksheet_ref(sheet)?.clear_range(range)
     }
 
     pub(crate) fn sheet_index(&self, name: &str) -> Result<usize> {
@@ -853,22 +1078,91 @@ impl Workbook {
 }
 
 /// Everything [`Workbook`] derives from its package.
-struct Loaded {
-    workbook_part: String,
-    sheets: Vec<SheetEntry>,
-    first_visible: Option<usize>,
-    shared_strings: Option<Vec<String>>,
-    census: Census,
-    env: Env,
-    calc: CalcState,
-    calc_chain: Option<String>,
+pub(crate) struct Loaded {
+    pub(crate) workbook_part: String,
+    pub(crate) sheets: Vec<SheetEntry>,
+    pub(crate) first_visible: Option<usize>,
+    pub(crate) shared_strings: Option<Vec<String>>,
+    pub(crate) census: Census,
+    pub(crate) env: Env,
+    pub(crate) calc: CalcState,
+    pub(crate) calc_chain: Option<String>,
+    /// The census copied the old slices of the sheets the op left alone (`reuse` was applied).
+    pub(crate) census_reused: bool,
 }
 
+/// What a structural op that changed the sheet list tells [`Workbook::rebuild_narrow`]
+/// (ADR-0024 C6f follow-up 5).
+pub(crate) struct Narrow<'a> {
+    /// For each new sheet index, the old index of the same sheet (`None`: added by the op).
+    pub(crate) old_of: &'a [Option<usize>],
+    /// The parts the op staged (rewritten trees and bytes): their sheets are read again.
+    pub(crate) touched: &'a HashSet<String>,
+}
+
+/// Test switches of the narrowed rebuild.
+#[cfg(test)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) enum NarrowMutant {
+    #[default]
+    None,
+    /// The census slices are copied under their old sheet index.
+    CensusKeepsOldIndex,
+    /// The copied census slices keep `spill_error` after a strip lowered `has_cache`.
+    CensusKeepsSpill,
+    /// The row indexes and contexts keep their old keys (after a move they name other sheets).
+    StaleIndexKeys,
+    /// The first visible sheet's context is not loaded, as a fresh open does.
+    NoFirstVisibleLoad,
+    /// The census slices of the touched sheets are copied, not scanned.
+    CopyTouchedCensus,
+}
+
+#[cfg(test)]
+thread_local! {
+    /// Every structural op does the whole rebuild (the "before" of the measurements).
+    pub(crate) static NARROW_OFF: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    /// After a narrowed rebuild, compare it with a whole one and panic on a difference.
+    pub(crate) static VERIFY_NARROW: std::cell::Cell<bool> = const { std::cell::Cell::new(true) };
+    /// Narrowed rebuilds taken, and ones that fell back to the whole rebuild (the census slices
+    /// were not reused), on this thread.
+    pub(crate) static NARROWED: std::cell::Cell<(u32, u32)> = const { std::cell::Cell::new((0, 0)) };
+    pub(crate) static NARROW_MUTANT: std::cell::Cell<NarrowMutant> = const { std::cell::Cell::new(NarrowMutant::None) };
+}
+
+#[cfg(test)]
+thread_local! { pub(crate) static PROF: std::cell::RefCell<Vec<(&'static str, f64)>> = Default::default(); }
+/// A phase timer's start: `Instant` in tests, nothing otherwise (`Instant::now` panics on wasm32).
+#[cfg(test)]
+pub(crate) type Tick = std::time::Instant;
+#[cfg(not(test))]
+#[derive(Clone, Copy)]
+pub(crate) struct Tick;
+#[cfg(test)]
+pub(crate) fn tick() -> Tick {
+    std::time::Instant::now()
+}
+#[cfg(not(test))]
+pub(crate) fn tick() -> Tick {
+    Tick
+}
+
+/// Test-only phase timer of `Loaded::load` and the rebuild (the profile of ADR-0024 C6f follow-up 5).
+#[allow(unused_variables)]
+pub(crate) fn prof(name: &'static str, t0: Tick) {
+    #[cfg(test)]
+    PROF.with(|p| p.borrow_mut().push((name, t0.elapsed().as_secs_f64() * 1e3)));
+}
 impl Loaded {
-    fn load(pkg: &mut Package, allow_empty: bool) -> Result<Loaded> {
+    /// With `reuse` (a rebase after a save, `rebase.rs`) the census of the
+    /// sheets the save did not re-render is copied, not scanned, and the shared
+    /// strings are not read when the part is clean.
+    pub(crate) fn load(pkg: &mut Package, allow_empty: bool, reuse: Option<&CensusReuse<'_>>) -> Result<Loaded> {
         let workbook_part = pkg.main_document_part().ok_or(Error::NoWorkbook)?;
         let wb_rels = pkg.relationships(&workbook_part)?;
+        let t0 = tick();
         let (sheets, names, calc) = read_workbook(pkg, &workbook_part, &wb_rels, allow_empty)?;
+        prof("read_workbook", t0);
         let first_visible = sheets
             .iter()
             .position(|s| s.visible && s.kind == SheetKind::Worksheet);
@@ -880,8 +1174,18 @@ impl Loaded {
             .next()
             .and_then(|r| wb_rels.resolve(r))
             .filter(|p| pkg.contains(p));
-        let census = formula_census(pkg, &wb_rels, &sheets)?;
-        let shared_strings = load_shared_strings(pkg, &wb_rels)?;
+        if let Some(r) = reuse
+            && r.old_of.is_none()
+            && !r.same_sheets(&sheets)
+        {
+            return Err(Error::Malformed("rebase: the sheet list changed".into()));
+        }
+        let t0 = tick();
+        let (census, census_reused) = formula_census(pkg, &wb_rels, &sheets, reuse)?;
+        prof("formula_census", t0);
+        let t0 = tick();
+        let shared_strings = if reuse.is_some_and(|r| r.keep_shared_strings) { None } else { load_shared_strings(pkg, &wb_rels)? };
+        prof("load_shared_strings", t0);
         let env = Env {
             sheets_lc: sheets.iter().map(|s| fold(&s.name)).collect(),
             names: names
@@ -897,7 +1201,7 @@ impl Loaded {
                 .collect(),
             bx_any: census.bx_any,
         };
-        Ok(Loaded { workbook_part, sheets, first_visible, shared_strings, census, env, calc, calc_chain })
+        Ok(Loaded { workbook_part, sheets, first_visible, shared_strings, census, env, calc, calc_chain, census_reused })
     }
 }
 
@@ -960,12 +1264,28 @@ fn read_workbook(pkg: &mut Package, workbook_part: &str, rels: &Relationships, a
             calc.full_calc_on_load = c.full_calculation_on_load().unwrap_or(false);
         }
     }
-    let mut sheets = Vec::new();
+    let mut resolved = Vec::with_capacity(raw.len());
+    let mut claims = HashMap::new();
     for (name, id, sheet_id, visible) in raw {
         let rel = rels.by_id(&id).ok_or_else(|| Error::Malformed(format!("sheet {name:?}: relationship {id} not found")))?;
-        let part = rels.resolve(rel).filter(|p| pkg.contains(p));
+        let (stored, exact) = match rels.resolve(rel) {
+            Some(target) if pkg.contains(&target) => (Some(target), true),
+            Some(target) => (pkg.part_name(&target).map(str::to_owned), false),
+            None => (None, false),
+        };
+        if let Some(stored) = &stored {
+            *claims.entry(stored.clone()).or_insert(0usize) += 1;
+        }
+        resolved.push((name, sheet_id, visible, rel.rel_type.as_str(), stored, exact));
+    }
+
+    let mut sheets = Vec::with_capacity(resolved.len());
+    for (name, sheet_id, visible, rel_type, stored, exact) in resolved {
+        // Preserve all existing exact matches. Only recover aliases that
+        // do not expose the same worksheet through another registration.
+        let part = stored.filter(|stored| exact || (rel_type == REL_WORKSHEET && claims[stored] == 1));
         let ct = part.as_deref().and_then(|p| pkg.content_type(p));
-        let kind = match (rel.rel_type.as_str(), ct) {
+        let kind = match (rel_type, ct) {
             _ if part.is_none() => SheetKind::Other,
             (REL_WORKSHEET, Some(CT_WORKSHEET)) => SheetKind::Worksheet,
             (REL_CHARTSHEET, _) => SheetKind::Chartsheet,
@@ -982,18 +1302,27 @@ fn read_workbook(pkg: &mut Package, workbook_part: &str, rels: &Relationships, a
 /// ADR-0003 §1: scan every sheet part by element name. Sheet parts not
 /// listed in `<sheets>` that contain formulas block edits (their formulas
 /// could not be placed in the dependency graph).
-fn formula_census(pkg: &Package, wb_rels: &Relationships, sheets: &[SheetEntry]) -> Result<Census> {
+fn formula_census(pkg: &Package, wb_rels: &Relationships, sheets: &[SheetEntry], reuse: Option<&CensusReuse<'_>>) -> Result<(Census, bool)> {
     let mut census = Census::default();
-    let dynamic = match wb_rels.by_type(REL_METADATA).next().and_then(|r| wb_rels.resolve(r)).filter(|p| pkg.contains(p)) {
-        Some(p) => match census::dynamic_array_cms(&pkg.read_part(&p)?) {
-            Ok(set) => set,
-            Err(reason) => {
-                census.block = Some(EditBlock::ScanFailed { part: p, reason });
-                HashSet::new()
-            }
+    let dynamic = match reuse.and_then(|r| r.stale_dynamic_cms.as_ref()) {
+        Some(stale) => stale.clone(),
+        None => match wb_rels.by_type(REL_METADATA).next().and_then(|r| wb_rels.resolve(r)).filter(|p| pkg.contains(p)) {
+            Some(p) => match census::dynamic_array_cms(&pkg.read_part(&p)?) {
+                Ok(set) => set,
+                Err(reason) => {
+                    census.block = Some(EditBlock::ScanFailed { part: p, reason });
+                    HashSet::new()
+                }
+            },
+            None => HashSet::new(),
         },
-        None => HashSet::new(),
     };
+    census.dynamic_cms.clone_from(&dynamic);
+    // A structural op that changed the sheet list copies the old slices only when the new
+    // list is the old one under the op's map and every `cm` block they were read against is
+    // still a dynamic-array block; otherwise the census is scanned as at open.
+    let reuse = reuse.filter(|r| r.old_of.is_none() || (r.maps_sheets(sheets) && r.old.dynamic_cms.is_subset(&dynamic)));
+    let reused = reuse.is_some();
     let mut listed = HashSet::new();
     for (i, s) in sheets.iter().enumerate() {
         let Some(part) = &s.part else { continue };
@@ -1001,6 +1330,17 @@ fn formula_census(pkg: &Package, wb_rels: &Relationships, sheets: &[SheetEntry])
             continue;
         }
         listed.insert(part.clone());
+        if let Some(r) = reuse
+            && r.skipped(i)
+        {
+            continue;
+        }
+        if let Some(r) = reuse
+            && r.is_clean(i, part)
+        {
+            r.copy_sheet(i, &mut census);
+            continue;
+        }
         let scanned = match pkg.parsed_part(part).filter(|doc| doc.is_dirty()) {
             Some(doc) => census::scan_parsed_sheet(doc.root(), part, i, &dynamic, &mut census),
             None => census::scan_sheet(&pkg.read_part(part)?, part, i, &dynamic, &mut census),
@@ -1008,6 +1348,11 @@ fn formula_census(pkg: &Package, wb_rels: &Relationships, sheets: &[SheetEntry])
         if let Err(reason) = scanned {
             census.block.get_or_insert(EditBlock::ScanFailed { part: part.clone(), reason });
         }
+    }
+    // A rebase keeps the part list, and the census it rebases had no block, so
+    // the orphans are what they were.
+    if reuse.is_some() {
+        return Ok((census, reused));
     }
     // Orphan sheet parts (by content type, or by workbook relationship type),
     // as Phase0 scanned them.
@@ -1042,7 +1387,7 @@ fn formula_census(pkg: &Package, wb_rels: &Relationships, sheets: &[SheetEntry])
             }
         }
     }
-    Ok(census)
+    Ok((census, reused))
 }
 
 /// The cached item positions behind [`Workbook::shared_string_items`].
@@ -1145,7 +1490,7 @@ mod open_performance {
             let relationships = pkg.relationships(&workbook).unwrap();
             let (sheets, _, _) = read_workbook(&mut pkg, &workbook, &relationships, false).unwrap();
             let start = Instant::now();
-            let census = formula_census(&pkg, &relationships, &sheets).unwrap();
+            let census = formula_census(&pkg, &relationships, &sheets, None).unwrap();
             let census_elapsed = start.elapsed();
             std::hint::black_box(census);
 

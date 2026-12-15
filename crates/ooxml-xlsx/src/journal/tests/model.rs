@@ -66,9 +66,12 @@ impl StructOp {
     }
 }
 
-/// Position -> id for every sheet's rows and columns.
+/// Position -> Base sheet id, and position -> line id on each Base sheet.
 #[derive(Clone, Debug, Default)]
 pub(crate) struct Model {
+    /// A permutation of a prefix of the Base sheet positions. Unlisted
+    /// positions are identity. Generated Move cases neither add nor delete.
+    sheets: Vec<usize>,
     axes: BTreeMap<(usize, bool), Vec<u32>>,
     next_fresh: u32,
     /// id -> position per axis, built on first use after an `apply` (a lookup
@@ -82,9 +85,37 @@ impl Model {
         Model::default()
     }
 
-    /// No structural op has run: every id is its position.
+    /// Every sheet and line id is at its Base position.
     pub(crate) fn is_identity(&self) -> bool {
-        self.axes.is_empty()
+        self.axes.is_empty() && self.sheets.iter().copied().eq(0..self.sheets.len())
+    }
+
+    pub(super) fn sheet_id(&self, position: usize) -> usize {
+        self.sheets.get(position).copied().unwrap_or(position)
+    }
+
+    pub(super) fn sheet_position(&self, id: usize) -> usize {
+        self.sheets.iter().position(|&sheet| sheet == id).unwrap_or(id)
+    }
+
+    /// Update the independent model after an accepted sheet operation.
+    pub(super) fn apply_sheet(&mut self, input: &crate::journal::op::OpInput) {
+        use crate::journal::op::{OpKind, SheetCall};
+        // The Journal draws a new sheet's ids (the sheet, a `New` run per axis) from the
+        // counter its structural ops draw from (`new_sheet_ids`), so the model's counter
+        // moves with it; without this, a fresh line after an added sheet has a different
+        // id on the two sides.
+        if let OpKind::Sheet(SheetCall::Add { .. } | SheetCall::AddChart { .. }) = input.kind {
+            self.next_fresh += 1 + MAX_ROWS + MAX_COLS;
+        }
+        if let OpKind::Sheet(SheetCall::Move { to }) = input.kind
+            && input.sheet != to
+        {
+            self.sheets.extend(self.sheets.len()..=input.sheet.max(to));
+            let id = self.sheets.remove(input.sheet);
+            self.sheets.insert(to, id);
+            self.inverse.borrow_mut().clear();
+        }
     }
 
     fn limit(axis: Axis) -> u32 {
@@ -108,7 +139,7 @@ impl Model {
             Axis::Col => MAX_COLS,
         } as usize;
         self.inverse.borrow_mut().clear();
-        let key = (op.sheet, op.axis == Axis::Col);
+        let key = (self.sheet_id(op.sheet), op.axis == Axis::Col);
         let mut v = self
             .axes
             .remove(&key)
@@ -140,6 +171,7 @@ impl Model {
 
     /// The id of the cell at `pos` now.
     pub(crate) fn id_of(&self, (sheet, pos): Cell) -> Cell {
+        let sheet = self.sheet_id(sheet);
         (
             sheet,
             CellIndex {
@@ -166,7 +198,7 @@ impl Model {
     /// The position of a cell id now, or `None` if one of its lines died.
     pub(crate) fn pos_of(&self, (sheet, id): Cell) -> Option<Cell> {
         Some((
-            sheet,
+            self.sheet_position(sheet),
             CellIndex {
                 row: self.position(sheet, Axis::Row, id.row)?,
                 col: self.position(sheet, Axis::Col, id.col)?,
@@ -190,7 +222,7 @@ pub(crate) fn new_line_id(n: u64) -> u32 {
 /// the Journal's own bookkeeping; J2b can cross-check the two.
 pub(crate) fn probe_strips(
     base: &[u8],
-    ops: &[StructOp],
+    ops: &[ProbeOp],
 ) -> (std::collections::BTreeSet<Cell>, bool) {
     use super::predicates::{Doc, strips};
     let mut wb = Workbook::from_bytes(base.to_vec()).expect("Base workbook");
@@ -198,12 +230,26 @@ pub(crate) fn probe_strips(
     let mut found = std::collections::BTreeSet::new();
     for op in ops {
         let before = Doc::of_model(&wb.to_bytes().expect("bytes"), &model);
-        if op.apply_seq(&mut wb).is_err() {
+        let r = match op {
+            ProbeOp::Struct(op) => op.apply_seq(&mut wb),
+            ProbeOp::Sheet(input) => crate::journal::op::apply_seq(&mut wb, input),
+        };
+        if r.is_err() {
             return (found, true);
         }
-        model.apply(op);
+        match op {
+            ProbeOp::Struct(op) => model.apply(op),
+            ProbeOp::Sheet(input) => model.apply_sheet(input),
+        }
         let after = Doc::of_model(&wb.to_bytes().expect("bytes"), &model);
         found.extend(strips(&before, &after));
     }
     (found, false)
+}
+
+/// One op of the probe's replay: a structural op or a sheet op.
+#[derive(Clone, Debug)]
+pub(crate) enum ProbeOp {
+    Struct(StructOp),
+    Sheet(Box<crate::journal::op::OpInput>),
 }

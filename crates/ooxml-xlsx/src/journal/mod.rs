@@ -18,7 +18,12 @@ mod extent;
 pub(crate) mod ids;
 pub(crate) mod op;
 mod normalized;
+pub(crate) mod public;
+mod range_writes;
+mod read_range;
+pub(crate) mod rebase;
 mod replay;
+mod truncate;
 pub(crate) mod state;
 mod sheets;
 mod splice;
@@ -30,7 +35,7 @@ mod project;
 #[cfg(test)]
 mod tests;
 
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::sync::Arc;
 
 use ids::{Axis, AxisVec, ColId, Epoch, HandleId, IdCounter, RowId, Run, SheetId};
@@ -40,7 +45,7 @@ use op::{
     row_prop, writes_content,
 };
 use replay::Mark;
-use state::{CellState, PContent, p_content, state_of};
+use state::{CellState, PContent, StyleComparison, p_content, state_of};
 
 use crate::dynamic::MetaAction;
 use crate::edit::{CellOp, CellWritePlan, Extra};
@@ -69,8 +74,19 @@ pub(crate) enum JournalError {
     /// An op named an id that is no longer on its axis (§5.5): a row or
     /// column a structural delete killed, or a sheet. Nothing changed.
     StaleHandle { id: HandleId },
-    /// After a replay failed (§9.3); `truncate` and reload are J3.
-    Broken,
+    /// After a replay failed (§9.3): every call but `truncate(seq)` with
+    /// `seq <= at` is refused. `at` is the commit mark in J3 (a failed flush,
+    /// §11, will set the flush's start `seq`).
+    Broken { at: u64 },
+    /// `truncate(seq)` below the commit mark (§10.3): committed ops are in
+    /// the Base. Nothing changed.
+    TruncateBeforeCommit { seq: u64, committed: u64 },
+    /// `truncate(seq)` at a `seq` inside a call of several ops (§10.3):
+    /// `call_end` is where that call ends. Nothing changed.
+    TruncateInsideCall { seq: u64, call_end: u64 },
+    /// `truncate(seq)` past the last op (owner decision 2026-12-02): `last`
+    /// is the last `seq` there is. Nothing changed.
+    TruncatePastEnd { seq: u64, last: u64 },
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
@@ -83,6 +99,9 @@ pub(crate) struct CellKey {
 /// A cell the Journal has opened a snapshot for (§4.4): the first touch of
 /// the session, kept until a commit (J1).
 struct Tracked {
+    /// The seq of the op that took the snapshot (`truncate_fast` re-applies
+    /// the cell's ops from this one, §10.3).
+    since: u64,
     snap: CellSnapshot,
     state: CellState,
     /// The cell differs from its snapshot state now (§4.4 "changed").
@@ -114,8 +133,8 @@ pub(crate) struct Carry {
     /// differed (R3's style seed, §7.1 (c)); it counts only while the cell's
     /// style is not the Base's (net rule, J1g).
     pub(crate) style_seq: Option<u64>,
-    /// The cell's `s` at the Base (inherited by later snapshots).
-    pub(crate) base_s: u32,
+    /// The cell's `s` at the Base, or `None` for a missing Base cell.
+    pub(crate) base_s: Option<u32>,
 }
 
 /// The id maps as of the commit mark: what a replay starts from (§3.2).
@@ -128,8 +147,49 @@ struct MapMark {
     dead_sheets: Vec<SheetId>,
 }
 
+/// What a save does to the shadow after it has written the output (ADR-0024
+/// §7.2 step 7, §7.4 C6).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) enum SavePolicy {
+    /// Q7 (A′): open the output again as a new shadow. The escape hatch, and
+    /// what [`SavePolicy::Rebase`] falls back to.
+    Reopen,
+    /// C6 (the default since C6d): rebase the shadow in place onto the output
+    /// the save wrote (the core's span walk; `rebase.rs` rebuilds the derived
+    /// state); any doubt falls back to [`SavePolicy::Reopen`].
+    #[default]
+    Rebase,
+}
+
+#[cfg(test)]
+thread_local! {
+    /// The policy a Journal opened on this thread starts with (tests run whole
+    /// oracles under either policy; `OOXML_SAVE_POLICY=reopen|rebase` sets it for a run).
+    pub(crate) static DEFAULT_POLICY: std::cell::Cell<Option<SavePolicy>> = const { std::cell::Cell::new(None) };
+}
+
+fn initial_policy() -> SavePolicy {
+    #[cfg(test)]
+    {
+        if let Some(p) = DEFAULT_POLICY.with(std::cell::Cell::get) {
+            return p;
+        }
+        if let Ok(v) = std::env::var("OOXML_SAVE_POLICY") {
+            if v.eq_ignore_ascii_case("rebase") {
+                return SavePolicy::Rebase;
+            }
+            if v.eq_ignore_ascii_case("reopen") {
+                return SavePolicy::Reopen;
+            }
+        }
+    }
+    SavePolicy::default()
+}
+
 pub(crate) struct Journal {
     base: Arc<[u8]>,
+    /// What the save does to the shadow afterwards.
+    save_policy: SavePolicy,
     shadow: Workbook,
     /// The style table sizes of the Base, read once at open (T5b): `Base(i)`
     /// components of a logged `xf` are checked against them.
@@ -152,7 +212,7 @@ pub(crate) struct Journal {
     dead_sheets: Vec<SheetId>,
     /// The `StructuralCalc` of each sheet op in the log, by `seq`, its strips
     /// named by id (`sheets.rs`); J2b applies them at the save.
-    calcs: BTreeMap<u64, sheets::LoggedCalc>,
+    pub(crate) calcs: BTreeMap<u64, sheets::LoggedCalc>,
     /// The id maps at the commit mark; replay rebuilds from them.
     mark_maps: MapMark,
     /// The structural epoch (§4.4): one counter for the workbook, the number
@@ -173,6 +233,11 @@ pub(crate) struct Journal {
     /// `(key, ended op's seq)` to the seq that ended that echo (§4.3, §6.3);
     /// derived like `keys`, view.rs.
     echo_ends: HashMap<(Key, u64), u64>,
+    /// The echo records of the commit mark (§10.1): each live echo at the
+    /// last save, by key, with a `seq` at or below the mark. The key index
+    /// starts from them (`seed_keys`), so a later write or an end finds the
+    /// record's `seq` there. Changed only by a save.
+    records: HashMap<Key, view::EchoRecord>,
     /// The caller's input of each live op since the commit mark, for echo
     /// reads (§6.1), view.rs.
     raw_input: BTreeMap<u64, OpInput>,
@@ -180,11 +245,15 @@ pub(crate) struct Journal {
     broken: bool,
     /// `calc_inputs()` for the current log (normalized reads, J1f).
     calc_cache: Option<normalized::CalcCache>,
+    style_comparison: StyleComparison,
     /// Bumped on every append, recovery, replay and save (and, in J3, every
     /// truncate): the calc-inputs cache is valid for one generation.
     generation: u64,
     /// Set while a call runs; a call that panicked leaves it (§3.3).
     stale: Option<Mark>,
+    /// `truncate_fast` is applying kept ops again: their keys are in the
+    /// index already (view.rs `push_key`). Cleared by every replay.
+    quiet_keys: bool,
     #[cfg(test)]
     stats: RestoreStats,
     /// Test hooks (`replay.rs`).
@@ -234,6 +303,23 @@ pub(crate) struct Journal {
     /// structural step succeeded (so it fires in the second step).
     #[cfg(all(test, feature = "fault-injection"))]
     splice_fault_after_first: Option<(crate::workbook::ApplyStep, bool)>,
+    /// A fast truncate put the shadow back by cell restores, which is not a
+    /// fresh open (a restore rewrites `sst/@count`, the string cache keeps the
+    /// cut ops' items). Cleared by a replay and by a save that re-renders; an
+    /// empty-log save (the Base bytes) replays first when it is set (PR #535
+    /// round 1 M2).
+    shadow_restored: bool,
+    /// Hand mutants of `truncate` (`tests/truncate.rs`).
+    #[cfg(test)]
+    trunc_mutant: Option<truncate::TruncMutant>,
+    /// `truncate` always replays (the reference side of oracle 14).
+    #[cfg(test)]
+    fast_off: bool,
+    #[cfg(test)]
+    fast_stats: truncate::FastStats,
+    /// Test hook: fail (or panic in) a step of `truncate_fast`.
+    #[cfg(all(test, feature = "fault-injection"))]
+    fast_fault: Option<(truncate::FastStep, bool)>,
 }
 
 /// R2's restores by kind of the snapshot's content (test coverage only).
@@ -296,6 +382,7 @@ impl Journal {
         };
         Ok(Journal {
             base,
+            save_policy: initial_policy(),
             shadow,
             base_counts,
             base_sst,
@@ -316,12 +403,15 @@ impl Journal {
             next_seq: 1,
             keys: HashMap::new(),
             echo_ends: HashMap::new(),
+            records: HashMap::new(),
             raw_input: BTreeMap::new(),
             tracked: BTreeMap::new(),
             broken: false,
             calc_cache: None,
+            style_comparison: StyleComparison::default(),
             generation: 0,
             stale: None,
+            quiet_keys: false,
             #[cfg(test)]
             stats: RestoreStats::default(),
             #[cfg(all(test, feature = "fault-injection"))]
@@ -358,7 +448,21 @@ impl Journal {
             splice_mutant: None,
             #[cfg(all(test, feature = "fault-injection"))]
             splice_fault_after_first: None,
+            shadow_restored: false,
+            #[cfg(test)]
+            trunc_mutant: None,
+            #[cfg(test)]
+            fast_off: false,
+            #[cfg(test)]
+            fast_stats: truncate::FastStats::default(),
+            #[cfg(all(test, feature = "fault-injection"))]
+            fast_fault: None,
         })
+    }
+
+    /// Chooses what the next saves do to the shadow (default: reopen).
+    pub(crate) fn set_save_policy(&mut self, policy: SavePolicy) {
+        self.save_policy = policy;
     }
 
     pub(crate) fn shadow(&self) -> &Workbook {
@@ -416,7 +520,7 @@ impl Journal {
         input: OpInput,
     ) -> std::result::Result<u64, JournalError> {
         if self.broken {
-            return Err(JournalError::Broken);
+            return Err(JournalError::Broken { at: self.commit_mark });
         }
         self.settle()?;
         self.generation += 1;
@@ -438,6 +542,7 @@ impl Journal {
     /// `Err` if the replay failed (the Journal is then broken).
     pub(crate) fn settle(&mut self) -> std::result::Result<(), JournalError> {
         if self.stale.is_some() || self.shadow.check_poisoned().is_err() {
+            self.shadow.parked_strings = None;
             let mark = self.stale.take().unwrap_or(Mark {
                 log_len: self.log.len(),
                 next_seq: self.next_seq,
@@ -522,6 +627,7 @@ impl Journal {
             origin: Origin::Session { seq, api },
             born,
             applied: acc.applied,
+            fast: acc.fast,
             op: acc.op,
         });
         self.r2(input, &acc.targets, acc.snapshot_failed, seq, acc.style_sensitive)?;
@@ -543,17 +649,36 @@ impl Journal {
         // R3 (c): whether a style write is a seed is decided by the workbook
         // as the call finds it, not at the save (the sequential plan asks
         // `style_sensitive()` before it applies, too)
-        let sensitive = match &input.kind {
-            OpKind::Cell { call, .. }
-                if fields(call).iter().any(|f| matches!(f, Field::Style(_)))
-                    && self.shadow.worksheet_by_index(input.sheet).is_ok() =>
-            {
-                self.shadow.style_sensitive().map_err(JournalError::Op)?
-            }
-            _ => false,
+        let sensitive = if matches!(&input.kind, OpKind::Cell { .. } | OpKind::WriteCells { .. })
+            && op::writes_style(&input.kind)
+            && self.shadow.worksheet_by_index(input.sheet).is_ok()
+        {
+            self.shadow.style_sensitive().map_err(JournalError::Op)?
+        } else {
+            false
         };
-        let mut acc = self.accept_inner(input, seq, fresh)?;
+        let r = self.accept_inner(input, seq, fresh);
+        // The parked string registry (see `forget_activation`) is a scan of
+        // the document as it was: it survives only a call that left the
+        // document alone, an R1 skip or a refusal of a plain cell write (a
+        // refused splice or barrier can leave earlier steps applied).
+        let plain = matches!(&input.kind, OpKind::Cell { .. } | OpKind::WriteCells { .. });
+        let unchanged = match &r {
+            Ok(acc) => !acc.applied,
+            Err(JournalError::Op(_)) => plain,
+            Err(_) => false,
+        };
+        if !unchanged {
+            self.shadow.parked_strings = None;
+        }
+        let mut acc = r?;
         acc.style_sensitive = sensitive;
+        acc.fast.style_sensitive = sensitive;
+        // a barrier op's or a splice's targets are cells a cut op may touch
+        // again: `truncate_fast` must see that it would have to apply them
+        if acc.fast.cells.is_empty() {
+            acc.fast.cells = acc.targets.iter().map(|t| self.cell_key(input.sheet, t.at)).collect();
+        }
         Ok(acc)
     }
 
@@ -602,6 +727,7 @@ impl Journal {
                     self.push_key(key, seq);
                 }
                 Ok(Accepted {
+                    fast: Fast::default(),
                     op,
                     targets: Vec::new(),
                     snapshot_failed: false,
@@ -619,9 +745,9 @@ impl Journal {
                     Ok(p) => p,
                     Err(e) => return Err(self.plan_err(was_active, e)),
                 };
-                self.accept_headers(input, vec![(input.sheet, *at, op, extra)], was_active, seq)
+                self.accept_headers(input, vec![(input.sheet, *at, op, extra)], &[], was_active, seq)
             }
-            OpKind::WriteCells(cells) => {
+            OpKind::WriteCells { cells, groups } => {
                 // `check_editable` before prep, as `write_cells` does
                 if let Err(e) = self.shadow.check_editable() {
                     return Err(JournalError::Op(e));
@@ -634,7 +760,19 @@ impl Journal {
                         Err(e) => return Err(self.plan_err(was_active, e)),
                     }
                 }
-                self.accept_headers(input, prepared, was_active, seq)
+                // `groups`: the shared groups the batch covers whole are
+                // cleared as a whole, judged on this (post-drop) batch, as
+                // `apply_seq` does (ADR-0023 U4b-2)
+                let clearing = if *groups {
+                    let targets: std::collections::HashSet<CellIndex> = cells.iter().map(|(at, _)| *at).collect();
+                    match self.shadow.worksheet_by_index(input.sheet) {
+                        Ok(ws) => ws.covered_shared_groups(&targets),
+                        Err(e) => return Err(self.plan_err(was_active, e)),
+                    }
+                } else {
+                    Vec::new()
+                };
+                self.accept_headers(input, prepared, &clearing, was_active, seq)
             }
         }
     }
@@ -642,19 +780,24 @@ impl Journal {
     /// Forgets a fresh string activation (a skipped or refused op leaves none).
     #[cfg(test)]
     fn forget_fresh_activation(&mut self, was_active: bool) {
-        if !was_active {
-            self.shadow.registries.strings = None;
-        }
+        self.forget_activation(was_active);
     }
 
     /// A prep or plan refusal: forget a fresh string activation, as the
     /// sequential setters do, and return the refusal. Nothing else changed.
     fn plan_err(&mut self, was_active: bool, e: Error) -> JournalError {
-        let r: Result<()> = Err(e);
-        self.shadow.forget_activation_on_error(was_active, &r);
-        match r {
-            Err(e) => JournalError::Op(e),
-            Ok(()) => unreachable!("just constructed as Err"),
+        self.forget_activation(was_active);
+        JournalError::Op(e)
+    }
+
+    /// Forgets a fresh string activation (a skipped or refused op leaves
+    /// none: an active registry also keeps `sst/@count` exact, so the output
+    /// would depend on history). The registry is parked, not dropped, so the
+    /// next activation does not scan every sheet again: nothing has changed
+    /// the document since, which `append` checks.
+    fn forget_activation(&mut self, was_active: bool) {
+        if !was_active && self.shadow.check_poisoned().is_ok() && self.shadow.registries.strings.is_some() {
+            self.shadow.parked_strings = self.shadow.registries.strings.take();
         }
     }
 
@@ -663,10 +806,11 @@ impl Journal {
         &mut self,
         input: &OpInput,
         prepared: Vec<(usize, CellIndex, CellOp, Extra)>,
+        clearing: &[crate::edit::ClearingFormulaGroup],
         was_active: bool,
         seq: u64,
     ) -> std::result::Result<Accepted, JournalError> {
-        let (staged, plan) = match self.shadow.plan_with_headers(prepared) {
+        let (staged, plan) = match self.shadow.plan_with_headers_clearing(prepared, clearing) {
             Ok(p) => p,
             Err(e) => {
                 #[cfg(test)]
@@ -681,6 +825,7 @@ impl Journal {
                         self.push_key(key, seq);
                     }
                     return Ok(Accepted {
+                        fast: Fast::default(),
                         op,
                         targets: Vec::new(),
                         snapshot_failed: false,
@@ -759,9 +904,7 @@ impl Journal {
             // even white-box. This is `forget_activation_on_error`'s Err
             // branch inlined: the plan and the report only read, so the
             // shadow cannot have poisoned here and its guard is vacuous.
-            if !was_active {
-                self.shadow.registries.strings = None;
-            }
+            self.forget_activation(was_active);
             #[cfg(test)]
             self.skipped.extend(report.iter().map(|t| (t.sheet, t.at)));
             let op = self.op_of(input).map_err(|source| JournalError::Internal { seq, source })?;
@@ -769,6 +912,8 @@ impl Journal {
                 self.push_key(key, seq);
             }
             return Ok(Accepted {
+                // a skipped call changed nothing: a cut one has nothing to undo
+                fast: Fast { eligible: true, ..Fast::default() },
                 op,
                 targets: Vec::new(),
                 snapshot_failed: false,
@@ -788,10 +933,12 @@ impl Journal {
             .collect();
         // snapshots of the targets not yet tracked (kept local until the op is accepted)
         let mut fresh: Vec<(CellKey, Tracked)> = Vec::new();
+        // the keys in `fresh` (a lookup per target, not a scan of `fresh`)
+        let mut fresh_keys: HashSet<CellKey> = HashSet::new();
         let mut snapshot_error = None;
         for t in &targets {
             let key = self.cell_key(input.sheet, t.at);
-            if self.tracked.contains_key(&key) || fresh.iter().any(|(k, _)| *k == key) {
+            if self.tracked.contains_key(&key) || fresh_keys.contains(&key) {
                 continue;
             }
             let snap = match self.shadow.snapshot_cell(input.sheet, t.at) {
@@ -805,9 +952,11 @@ impl Journal {
             match state_of(&mut self.shadow, input.sheet, t.at, snap.node()) {
                 Ok(state) => {
                     let base_p = p_content(&self.shadow, input.sheet, t.at, &state);
+                    fresh_keys.insert(key);
                     fresh.push((
                         key,
                         Tracked {
+                            since: seq,
                             snap,
                             state,
                             differs: false,
@@ -824,6 +973,20 @@ impl Journal {
                 }
             }
         }
+        // `truncate_fast` (§10.3), judged now: one cell of a plain call, no
+        // staged header rename or metadata work, no shared-group or array cell
+        // (a hand-off would make a second target)
+        let one_cell_call = match &input.kind {
+            OpKind::Cell { .. } => true,
+            OpKind::WriteCells { cells, groups: false } => cells.len() == 1,
+            _ => false,
+        };
+        let eligible = one_cell_call
+            && matches!(&staged, Staged::Headers(s) if s.is_empty())
+            && targets.len() == 1
+            && report.iter().all(|t| !t.group_or_array)
+            && snapshot_error.is_none();
+        let fast_cells: Vec<CellKey> = targets.iter().map(|t| self.cell_key(input.sheet, t.at)).collect();
         // A sheet the journal cannot index can still take an op that changes
         // nothing (a no-op `remove_formula` never reads the row index). The
         // part's serialization before the op tells, afterwards, whether it
@@ -832,6 +995,11 @@ impl Journal {
         let part_before = snapshot_error
             .as_ref()
             .map(|_| self.sheet_part_text(input.sheet));
+        let has_style_plan = plan.has_style_plan();
+        let observe_style_tables = has_style_plan || cfg!(test);
+        let styles_before = observe_style_tables
+            .then(|| self.shadow.cached_style_growth_mark())
+            .flatten();
         let applied = match staged {
             Staged::Headers(staged) => self.shadow.apply_with_headers(staged, plan),
             Staged::Dynamic(action) => {
@@ -866,12 +1034,27 @@ impl Journal {
         if std::mem::take(&mut self.drop_fresh_once) {
             fresh.clear();
         }
+        // Only the style plan can change these tables. A style write
+        // normally activated the registry during planning; if we cannot
+        // compare its marks, fall back to replay on a cut.
+        let styles_after = observe_style_tables
+            .then(|| self.shadow.cached_style_growth_mark())
+            .flatten();
+        let grew_styles = has_style_plan && (styles_before.is_none() || styles_after != styles_before);
+        #[cfg(test)]
+        if let (Some(before), Some(after)) = (styles_before, styles_after) {
+            assert_eq!(grew_styles, before != after);
+        }
+        #[cfg(test)]
+        let grew_styles = (grew_styles && self.trunc_mutant != Some(truncate::TruncMutant::FastNoGrowthMark))
+            || (self.quiet_keys && self.trunc_mutant == Some(truncate::TruncMutant::ForceKeptStyleGrowth));
         self.tracked.extend(fresh);
         let op = self.op_of(input).map_err(|source| JournalError::Internal { seq, source })?;
         for key in self.keys_of(&op) {
             self.push_key(key, seq);
         }
         Ok(Accepted {
+            fast: Fast { eligible, style_sensitive: false, cells: fast_cells, grew_styles },
             op,
             targets,
             snapshot_failed,
@@ -889,9 +1072,7 @@ impl Journal {
         seq: u64,
         style_sensitive: bool,
     ) -> std::result::Result<(), JournalError> {
-        let style_written = style_sensitive
-            && matches!(&input.kind, OpKind::Cell { call, .. }
-                if fields(call).iter().any(|f| matches!(f, Field::Style(_))));
+        let style_written = style_sensitive && op::writes_style(&input.kind);
         let content_written = match &input.kind {
             OpKind::Cell { call, .. } => writes_content(call),
             _ => true,
@@ -932,19 +1113,27 @@ impl Journal {
                     });
                 }
             }
-            Op::WriteCells { sheet, cells } => {
-                let mut seen: Vec<(RowId, ColId)> = Vec::new();
+            Op::WriteCells { sheet, cells, .. } => {
+                // each cell's last item (later items overwrite earlier ones)
+                let mut last_of = HashMap::with_capacity(cells.len());
+                for (row, col, w) in cells {
+                    last_of.insert((*row, *col), w);
+                }
+                let mut seen: HashSet<(RowId, ColId)> = HashSet::with_capacity(last_of.len());
                 for (row, col, _) in cells {
-                    if seen.contains(&(*row, *col)) {
+                    if !seen.insert((*row, *col)) {
                         continue;
                     }
-                    seen.push((*row, *col));
-                    out.push(Key::Cell {
-                        sheet: *sheet,
-                        row: *row,
-                        col: *col,
-                        field: Field::Content,
-                    });
+                    // the fields of the cell's last item, as its `CellCall`
+                    let last = last_of.get(&(*row, *col)).copied();
+                    for &field in last.map_or(&[Field::Content][..], op::write_fields) {
+                        out.push(Key::Cell {
+                            sheet: *sheet,
+                            row: *row,
+                            col: *col,
+                            field,
+                        });
+                    }
                 }
             }
             // a barrier op's key is its seq, pushed by `accept_barrier`; a
@@ -1124,6 +1313,37 @@ impl Journal {
         Ok(cells)
     }
 
+    /// The ordinary workbook at the table call's input boundary. Use the
+    /// raw inputs in their historical coordinates, including R1 skips.
+    fn table_validation_prefix(
+        base: &Arc<[u8]>,
+        raw_input: &BTreeMap<u64, OpInput>,
+        before: u64,
+    ) -> Result<Workbook> {
+        let mut refused_splices = std::collections::BTreeSet::new();
+        'rebuild: loop {
+            let mut workbook = Workbook::from_bytes(base.clone())?;
+            for (&seq, raw) in raw_input.range(..before) {
+                if refused_splices.contains(&seq) {
+                    continue;
+                }
+                if let Err(error) = apply_seq(&mut workbook, raw) {
+                    if workbook.check_poisoned().is_err() {
+                        return Err(error);
+                    }
+                    // Ordinary single calls leave the workbook unchanged on
+                    // refusal. A splice can refuse after a grid edit. Rebuild
+                    // without it to preserve the atomic reference (§4.5).
+                    if matches!(raw.kind, OpKind::Splice { .. }) {
+                        refused_splices.insert(seq);
+                        continue 'rebuild;
+                    }
+                }
+            }
+            return Ok(workbook);
+        }
+    }
+
     /// A barrier op: its targets take snapshots first (so R2 sees them), then
     /// its one sequential call runs; nothing is skipped (R1 never judges a
     /// barrier op) and nothing but the cells it writes is restored (§4.1). A
@@ -1157,11 +1377,13 @@ impl Journal {
         // its text) keeps its echo. Only targets with a live echo are read.
         // A state that cannot be read counts as changed.
         let mut echoed: Vec<(Key, CellIndex, Option<CellState>)> = Vec::new();
+        let mut echoed_keys: HashSet<Key> = HashSet::new();
         for &at in &cells {
             let key = self.field_key(input.sheet, at, Field::Content);
-            if self.live_echo_seq(&key).is_none() || echoed.iter().any(|(k, ..)| *k == key) {
+            if self.live_echo_seq(&key).is_none() || echoed_keys.contains(&key) {
                 continue;
             }
+            echoed_keys.insert(key);
             let before = self
                 .shadow
                 .snapshot_cell(input.sheet, at)
@@ -1170,10 +1392,11 @@ impl Journal {
             echoed.push((key, at, before));
         }
         let mut fresh: Vec<(CellKey, Tracked)> = Vec::new();
+        let mut fresh_keys: HashSet<CellKey> = HashSet::new();
         let mut snapshot_ok = targets_read;
         for &at in &cells {
             let key = self.cell_key(input.sheet, at);
-            if self.tracked.contains_key(&key) || fresh.iter().any(|(k, _)| *k == key) {
+            if self.tracked.contains_key(&key) || fresh_keys.contains(&key) {
                 continue;
             }
             let tracked = self
@@ -1183,6 +1406,7 @@ impl Journal {
                     let state = state_of(&mut self.shadow, input.sheet, at, snap.node())?;
                     let base_p = p_content(&self.shadow, input.sheet, at, &state);
                     Ok(Tracked {
+                        since: seq,
                         snap,
                         state,
                         differs: false,
@@ -1192,7 +1416,10 @@ impl Journal {
                     })
                 });
             match tracked {
-                Ok(t) => fresh.push((key, t)),
+                Ok(t) => {
+                    fresh_keys.insert(key);
+                    fresh.push((key, t));
+                }
                 Err(_) => {
                     snapshot_ok = false;
                     fresh.clear();
@@ -1200,8 +1427,48 @@ impl Journal {
                 }
             }
         }
-        if let Err(e) = apply_seq(&mut self.shadow, input) {
-            if self.shadow.check_poisoned().is_err() {
+        let projection_failed = std::cell::Cell::new(false);
+        let applied = match call {
+            BarrierCall::AddTable(table)
+                if self.raw_input.first_key_value().is_some_and(|(&first, _)| first < seq) =>
+            {
+                // Replay the caller's prefix even when R1 skipped a write or
+                // the history restored its Base value. Those writes still strip
+                // caches in the sequential API.
+                let mut prefix = None;
+                let mut cache_mask = |at| {
+                    let result = (|| {
+                        if prefix.is_none() {
+                            #[cfg(test)]
+                            if self.barrier_mutant == Some(tests::barrier::BarrierMutant::TableProjectionFails) {
+                                return Err(Error::Malformed("injected table projection failure".into()));
+                            }
+                            prefix = Some(Self::table_validation_prefix(
+                                &self.base,
+                                &self.raw_input,
+                                seq,
+                            )?);
+                        }
+                        prefix
+                            .as_mut()
+                            .expect("prefix built")
+                            .worksheet_by_index(input.sheet)?
+                            .table_cell_is_empty(at)
+                    })();
+                    projection_failed.set(result.is_err());
+                    result
+                };
+                self.shadow
+                    .worksheet_by_index(input.sheet)
+                    .and_then(|mut sheet| {
+                        sheet.add_table_with_cache_mask(table.clone(), Some(&mut cache_mask))
+                    })
+                    .map(drop)
+            }
+            _ => apply_seq(&mut self.shadow, input),
+        };
+        if let Err(e) = applied {
+            if projection_failed.get() || self.shadow.check_poisoned().is_err() {
                 return Err(JournalError::Internal { seq, source: e });
             }
             return Err(JournalError::Op(e));
@@ -1238,6 +1505,7 @@ impl Journal {
             self.keys.entry(Key::Barrier(seq)).or_default().push(seq);
         }
         Ok(Accepted {
+            fast: Fast::default(),
             op,
             targets: cells
                 .into_iter()
@@ -1270,6 +1538,9 @@ impl Journal {
         (content_written, style_written, named): (bool, bool, bool),
     ) -> std::result::Result<(), JournalError> {
         let internal = |source| JournalError::Internal { seq, source };
+        // a hand-off's new master is written without being named: the call
+        // rewrites its `f` and never its style, so it is no style seed
+        // (#464; R3 (c): only a style *write* seeds)
         let cur = self
             .shadow
             .snapshot_cell(sheet, at)
@@ -1290,7 +1561,7 @@ impl Journal {
             if content_written {
                 t.content_seq = Some(seq);
             }
-            if style_written {
+            if style_written && named {
                 t.style_seqs.push(seq);
             }
             Ok(())
@@ -1303,7 +1574,16 @@ impl Journal {
             }
             t.differs = false;
             t.content_seq = None;
-            t.style_seqs.clear();
+            // under a carried mark the snapshot is a later epoch's, whose style
+            // need not be the Base's: a sensitive style write stays a style seed
+            // (R3's net rule compares the Base's `s` at the save; #582)
+            if self.carried.contains_key(&key) {
+                if style_written && named {
+                    t.style_seqs.push(seq);
+                }
+            } else {
+                t.style_seqs.clear();
+            }
             if cur.present || t.state.present {
                 #[cfg(test)]
                 {
@@ -1328,7 +1608,7 @@ impl Journal {
         } else if cur.present && t.state.present && cur.content == t.state.content {
             t.differs = true;
             t.content_seq = None;
-            if style_written {
+            if style_written && named {
                 t.style_seqs.push(seq);
             }
             if content_written {
@@ -1383,7 +1663,7 @@ impl Journal {
                     t.content_seq
                 };
             }
-            if style_written {
+            if style_written && named {
                 t.style_seqs.push(seq);
             }
             Ok(())
@@ -1427,7 +1707,7 @@ impl Journal {
                     call: call.clone(),
                 }
             }
-            OpKind::WriteCells(cells) => {
+            OpKind::WriteCells { cells, groups } => {
                 let cells = cells
                     .iter()
                     .map(|(at, v): &(CellIndex, WriteValue)| {
@@ -1435,7 +1715,7 @@ impl Journal {
                         (k.row, k.col, v.clone())
                     })
                     .collect();
-                Op::WriteCells { sheet, cells }
+                Op::WriteCells { sheet, cells, groups: *groups }
             }
             OpKind::Row { row, call } => {
                 let rows = &self.rows[&sheet];
@@ -1486,9 +1766,33 @@ fn restore(
     wb.restore_cell(sheet, at, snap, style)
 }
 
+/// What `truncate_fast` needs to know about a call (§10.3), judged when the
+/// call was appended and kept with its logged op.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub(crate) struct Fast {
+    /// A cut or re-applied call of this kind is undone by its cell restore:
+    /// one cell of a plain keyed call (not a shared-group or array cell, no
+    /// staged header rename, no metadata work, a snapshot taken), or a call R1
+    /// skipped. Everything else (structural, sheet, splice, barrier, row and
+    /// column properties, `write_cells` of several cells, a hand-off) makes
+    /// `truncate` replay.
+    pub(crate) eligible: bool,
+    /// The workbook was style-sensitive at append (R3 (c)): re-applying the
+    /// call must seed the cell as it did then, not as the workbook is now.
+    pub(crate) style_sensitive: bool,
+    /// The cells the call targeted (the keys of its restore).
+    pub(crate) cells: Vec<CellKey>,
+    /// The call appended to a style table (owner decision 2026-12-03): a cut of
+    /// it replays, because a restore leaves the item, and a raw `StyleIndex`
+    /// naming it would be taken. Judged at append from the registry's sizes
+    /// before and after a style plan. Replay does not replace the stored mark.
+    pub(crate) grew_styles: bool,
+}
+
 /// What `accept` hands on: the logged form, the targets, whether a
 /// snapshot failed (R2 then skips the untracked cells), and R1's verdict.
 struct Accepted {
+    fast: Fast,
     op: Op,
     targets: Vec<Target>,
     snapshot_failed: bool,
@@ -1569,6 +1873,10 @@ impl Journal {
         self.next_seq
     }
 
+    pub(crate) fn records(&self) -> &HashMap<Key, view::EchoRecord> {
+        &self.records
+    }
+
     pub(crate) fn keys(&self) -> &HashMap<Key, Vec<u64>> {
         &self.keys
     }
@@ -1582,6 +1890,7 @@ impl Journal {
     }
 
     pub(crate) fn shadow_mut(&mut self) -> &mut Workbook {
+        self.shadow.parked_strings = None;
         &mut self.shadow
     }
 }

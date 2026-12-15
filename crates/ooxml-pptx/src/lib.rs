@@ -43,6 +43,7 @@ mod slides;
 mod replace;
 mod resolve;
 mod text;
+pub mod template;
 mod write;
 
 pub use chart_cache::{BarChart, BarGroup, BarSeries, ChartCache, ChartNumber, ChartPoint, ChartSetting, ChartSource};

@@ -422,22 +422,26 @@ fn with_properties(body: &str) -> Vec<u8> {
         ),
     );
     let input = common::with_part(&input, "_rels/.rels", rels.as_bytes());
+    let custom = format!(
+        "<Properties xmlns='http://schemas.openxmlformats.org/officeDocument/2006/custom-properties' xmlns:vt='http://schemas.openxmlformats.org/officeDocument/2006/docPropsVTypes'>{body}</Properties>"
+    );
+    with_archive_parts(input, &[
+        (
+            "metadata/core.xml",
+            "<coreProperties xmlns='http://schemas.openxmlformats.org/package/2006/metadata/core-properties' xmlns:dc='http://purl.org/dc/elements/1.1/' xmlns:dcterms='http://purl.org/dc/terms/'><dc:title>Core &amp; title</dc:title><dcterms:created>2024-01-01T00:00:00Z</dcterms:created><dcterms:modified>2024-02-01T00:00:00Z</dcterms:modified><lastPrinted>2024-03-01T00:00:00Z</lastPrinted></coreProperties>",
+        ),
+        ("metadata/custom.xml", &custom),
+    ])
+}
+
+fn with_archive_parts(input: Vec<u8>, parts: &[(&str, &str)]) -> Vec<u8> {
     let mut archive = zip::ZipArchive::new(Cursor::new(input)).unwrap();
     let mut zip = zip::ZipWriter::new(Cursor::new(Vec::new()));
     for index in 0..archive.len() {
         zip.raw_copy_file(archive.by_index_raw(index).unwrap())
             .unwrap();
     }
-    let custom = format!(
-        "<Properties xmlns='http://schemas.openxmlformats.org/officeDocument/2006/custom-properties' xmlns:vt='http://schemas.openxmlformats.org/officeDocument/2006/docPropsVTypes'>{body}</Properties>"
-    );
-    for (part, xml) in [
-        (
-            "metadata/core.xml",
-            "<coreProperties xmlns='http://schemas.openxmlformats.org/package/2006/metadata/core-properties' xmlns:dc='http://purl.org/dc/elements/1.1/' xmlns:dcterms='http://purl.org/dc/terms/'><dc:title>Core &amp; title</dc:title><dcterms:created>2024-01-01T00:00:00Z</dcterms:created><dcterms:modified>2024-02-01T00:00:00Z</dcterms:modified><lastPrinted>2024-03-01T00:00:00Z</lastPrinted></coreProperties>",
-        ),
-        ("metadata/custom.xml", &custom),
-    ] {
+    for &(part, xml) in parts {
         zip.start_file(part, SimpleFileOptions::default()).unwrap();
         zip.write_all(xml.as_bytes()).unwrap();
     }
@@ -514,4 +518,188 @@ fn date_properties_have_an_empty_dirty_cache_without_opt_in() {
         "Plain2024-06-01T00:00:00Z"
     );
     reopened.insert_field(end(0), FieldSpec::Page).unwrap();
+}
+
+#[test]
+fn ref_cache_excludes_ruby_annotations_only_for_a_surrounding_bookmark() {
+    let start = r#"<w:bookmarkStart w:id="1" w:name="Probe"/>"#;
+    let end_marker = r#"<w:bookmarkEnd w:id="1"/>"#;
+    let reading = "<w:r><w:t>Reading</w:t></w:r>";
+    let left = "<w:r><w:t>Left</w:t></w:r>";
+    let right = "<w:r><w:t>Right</w:t></w:r>";
+    let ruby = |annotation: &str| {
+        format!(
+            r#"<w:r><w:ruby xmlns:alias="{}">
+            <w:rubyPr><w:rubyAlign w:val="center"/><w:hps w:val="12"/><w:hpsRaise w:val="20"/><w:hpsBaseText w:val="20"/><w:lid w:val="ja-JP"/></w:rubyPr>
+            <alias:rt>{annotation}</alias:rt>
+            <w:rubyBase><w:r><w:t>Base</w:t><w:tab/></w:r><w:r><w:t>Tail</w:t></w:r></w:rubyBase>
+            </w:ruby></w:r>"#,
+            common::W_NS,
+        )
+    };
+    let foreign_reading = ruby(reading).replace(
+        &format!(r#"xmlns:alias="{}""#, common::W_NS),
+        r#"xmlns:alias="urn:foreign" xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006" mc:Ignorable="alias""#,
+    );
+    for (source, expected) in [
+        (
+            format!("{start}{foreign_reading}{end_marker}"),
+            "ReadingBase\tTail",
+        ),
+        (
+            format!("{start}<w:r><w:rt>{reading}</w:rt></w:r>{end_marker}"),
+            "Reading",
+        ),
+        (
+            format!("{}{right}{end_marker}", ruby(&format!("{start}{reading}"))),
+            "ReadingBase\tTailRight",
+        ),
+        (
+            format!("{start}{left}{}{right}{end_marker}", ruby(reading)),
+            "LeftBase\tTailRight",
+        ),
+        (
+            format!(
+                "{start}{left}{}{right}",
+                ruby(&format!("{reading}{end_marker}"))
+            ),
+            "Left",
+        ),
+        (ruby(&format!("{start}{reading}{end_marker}")), "Reading"),
+    ] {
+        let source = format!("<w:p>{source}</w:p>");
+        let body = format!("{source}<w:p/><w:p/>");
+        let mut doc = Document::from_bytes(common::docx(&body, Some(""), None)).unwrap();
+        doc.enable_update_fields_on_open().unwrap();
+        let before = doc.to_bytes().unwrap();
+        doc.insert_field(end(1), reference("Probe")).unwrap();
+        doc.insert_field(
+            end(2),
+            FieldSpec::PageRef {
+                bookmark: "Probe".into(),
+                hyperlink: false,
+            },
+        )
+        .unwrap();
+        let after = doc.to_bytes().unwrap();
+        assert!(
+            String::from_utf8(common::part(&after, MAIN))
+                .unwrap()
+                .contains(&source)
+        );
+        let other_entries = |bytes: &[u8]| {
+            common::entries(bytes)
+                .into_iter()
+                .filter(|entry| entry.0 != MAIN)
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(other_entries(&after), other_entries(&before));
+        let reopened = Document::from_bytes(after).unwrap();
+        assert_eq!(reopened.paragraph(1).unwrap().text(), expected, "{source}");
+        assert_eq!(reopened.paragraph(2).unwrap().text(), "?");
+    }
+}
+
+fn with_extended_properties(custom: &str) -> Vec<u8> {
+    let input = with_properties(custom);
+    let rels_name = "_rels/.rels";
+    let rels = String::from_utf8(common::part(&input, rels_name)).unwrap().replace(
+        "</Relationships>",
+        concat!(
+            "<Relationship Id='rId4' Type='http://schemas.openxmlformats.org/officeDocument/2006/relationships/extended-properties' Target='metadata/app.xml'/>",
+            "</Relationships>",
+        ),
+    );
+    let input = common::with_part(&input, rels_name, rels.as_bytes());
+    with_archive_parts(
+        input,
+        &[(
+            "metadata/app.xml",
+            "<Properties xmlns='http://schemas.openxmlformats.org/officeDocument/2006/extended-properties'><Company>Open Company</Company></Properties>",
+        )],
+    )
+}
+
+fn replace_property_rel(input: &[u8], before: &str, after: &str) -> Vec<u8> {
+    let name = "_rels/.rels";
+    let rels = String::from_utf8(common::part(input, name)).unwrap();
+    let altered = rels.replace(before, after);
+    assert_ne!(rels, altered);
+    common::with_part(input, name, altered.as_bytes())
+}
+
+fn assert_inserted_builtin_cache(input: &[u8], names: &[&str], expected: &str) {
+    let mut doc = Document::from_bytes(input.to_vec()).unwrap();
+    for &name in names {
+        doc.insert_field(end(0), FieldSpec::DocProperty { name: name.into() })
+            .unwrap();
+    }
+    let output = doc.to_bytes().unwrap();
+    let untouched = |bytes: &[u8]| {
+        common::entries(bytes)
+            .into_iter()
+            .filter(|(name, ..)| name != MAIN)
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(untouched(&output), untouched(input));
+
+    let before = String::from_utf8(common::part(input, MAIN)).unwrap();
+    let after = String::from_utf8(common::part(&output, MAIN)).unwrap();
+    let at = before.find("</w:p>").unwrap();
+    assert!(after.starts_with(&before[..at]));
+    assert!(after.ends_with(&before[at..]));
+
+    let reopened = Document::from_bytes(output).unwrap();
+    assert_eq!(reopened.paragraph(0).unwrap().text(), expected);
+}
+
+#[test]
+fn docproperty_builtin_caches_resolve_equivalent_core_and_extended_targets() {
+    let input = with_extended_properties("");
+    let fields = ["Title", "Company"];
+    let expected = "PlainCore & titleOpen Company";
+    assert_inserted_builtin_cache(&input, &fields, expected);
+    for (core, extended) in [
+        ("Metadata/Core.xml", "Metadata/App.xml"),
+        ("metadata/%43ore.xml", "metadata/%41pp.xml"),
+        ("metadata/c%6Fre.xml", "metadata/%61pp.xml"),
+    ] {
+        let alias = replace_property_rel(&input, "metadata/core.xml", core);
+        let alias = replace_property_rel(&alias, "metadata/app.xml", extended);
+        assert_inserted_builtin_cache(&alias, &fields, expected);
+    }
+    let input = with_extended_properties(
+        "<property name='Title'><vt:lpwstr>Custom title</vt:lpwstr></property>",
+    );
+    let alias = replace_property_rel(&input, "metadata/core.xml", "Metadata/Core.xml");
+    assert_inserted_builtin_cache(&alias, &fields, "PlainCustom titleOpen Company");
+}
+
+#[test]
+fn docproperty_builtin_cache_keeps_missing_external_and_malformed_behavior() {
+    let input = with_properties("");
+    for target in [
+        "Target='metadata/missing.xml'",
+        "Target='https://example.invalid/metadata/core.xml' TargetMode='External'",
+    ] {
+        let input = replace_property_rel(&input, "Target='metadata/core.xml'", target);
+        assert_inserted_builtin_cache(&input, &["Title"], "Plain");
+    }
+
+    let malformed = common::with_part(&input, "metadata/core.xml", b"<coreProperties>");
+    let alias = replace_property_rel(&malformed, "metadata/core.xml", "Metadata/Core.xml");
+    let refusal = |bytes: Vec<u8>| {
+        let mut doc = Document::from_bytes(bytes.clone()).unwrap();
+        let error = doc
+            .insert_field(
+                end(0),
+                FieldSpec::DocProperty {
+                    name: "Title".into(),
+                },
+            )
+            .unwrap_err();
+        assert_eq!(doc.to_bytes().unwrap(), bytes);
+        error.to_string()
+    };
+    assert_eq!(refusal(alias), refusal(malformed));
 }

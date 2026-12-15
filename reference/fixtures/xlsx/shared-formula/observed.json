@@ -1,0 +1,92 @@
+{
+  "provenance": {
+    "github_sha": "9ae7aad7a15b39c16b900f8ef77f09a5c60fb456",
+    "github_ref": "refs/heads/main",
+    "github_run_id": "47557468965",
+    "libreoffice_version": "LibreOffice 25.2.7.2 5cbfd1ab6520636bb5f7b99185aa69bd7456825d",
+    "libreoffice_tarball_sha256": "3f6a85c57d2d16a222b219b5eb42aacda82fa8ce9590c90e2f9b649c6e3d1581",
+    "locale": {
+      "LANG": "C.UTF-8",
+      "LC_ALL": "C.UTF-8"
+    },
+    "timezone": "UTC",
+    "input_sha256": "97420128f84ad50b0b175e2effbd9fa215aecccd3e7b24882c39db4c2fba8fe7",
+    "fods_sha256": "04a4795672d8ae7e634cc09f6db1cfcbe824986ed8564ada9a24956dc8104255",
+    "fods_generator": "",
+    "status": "observed"
+  },
+  "rows": [
+    {
+      "cell": "Sheet1!A1",
+      "formula": null,
+      "value_type": "float",
+      "value": "1"
+    },
+    {
+      "cell": "Sheet1!B1",
+      "formula": null,
+      "value_type": "float",
+      "value": "2"
+    },
+    {
+      "cell": "Sheet1!C1",
+      "formula": null,
+      "value_type": "float",
+      "value": "5"
+    },
+    {
+      "cell": "Sheet1!D1",
+      "formula": "of:=[.A1]+[.$C1]*100+[.B$4]",
+      "value_type": "float",
+      "value": "508"
+    },
+    {
+      "cell": "Sheet1!E1",
+      "formula": "of:=[.B1]+[.$C1]*100+[.C$4]",
+      "value_type": "float",
+      "value": "510"
+    },
+    {
+      "cell": "Sheet1!A2",
+      "formula": null,
+      "value_type": "float",
+      "value": "3"
+    },
+    {
+      "cell": "Sheet1!B2",
+      "formula": null,
+      "value_type": "float",
+      "value": "4"
+    },
+    {
+      "cell": "Sheet1!C2",
+      "formula": null,
+      "value_type": "float",
+      "value": "6"
+    },
+    {
+      "cell": "Sheet1!D2",
+      "formula": "of:=[.A2]+[.$C2]*100+[.B$4]",
+      "value_type": "float",
+      "value": "610"
+    },
+    {
+      "cell": "Sheet1!E2",
+      "formula": "of:=[.B2]+[.$C2]*100+[.C$4]",
+      "value_type": "float",
+      "value": "612"
+    },
+    {
+      "cell": "Sheet1!B4",
+      "formula": null,
+      "value_type": "float",
+      "value": "7"
+    },
+    {
+      "cell": "Sheet1!C4",
+      "formula": null,
+      "value_type": "float",
+      "value": "8"
+    }
+  ]
+}

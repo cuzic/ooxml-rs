@@ -72,6 +72,20 @@ pub(crate) struct FCell {
 }
 
 impl FCell {
+    /// The verified master for this shared formula, with its source range.
+    pub(crate) fn shared_source<'a>(
+        &'a self,
+        find_master: impl FnOnce(u32) -> Option<&'a FCell>,
+    ) -> Option<(&'a FCell, CellRange)> {
+        let FKind::Shared { si, master } = self.kind else { return None };
+        if self.ambiguous_group {
+            return None;
+        }
+        let source = if master { self } else { find_master(si)? };
+        let range = source.range?;
+        range.contains(self.at).then_some((source, range))
+    }
+
     /// Cells other than the anchor that hold this formula's results.
     pub(crate) fn result_range(&self) -> Option<CellRange> {
         match self.kind {
@@ -82,7 +96,7 @@ impl FCell {
 }
 
 /// Why every edit of the workbook is refused (ADR-0003 §1, §5).
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) enum EditBlock {
     ScanFailed { part: String, reason: String },
     MissingReference { part: String },
@@ -125,6 +139,15 @@ pub(crate) struct Census {
     pub(crate) block: Option<EditBlock>,
     /// Some formula has `bx` true.
     pub(crate) bx_any: bool,
+    /// Sheets whose entries an edit removed or added since the census was
+    /// scanned: their ids are no longer in document order, so a rebase after a
+    /// save (ADR-0024 C6c) scans them again instead of copying them.
+    pub(crate) disturbed: HashSet<usize>,
+    /// The `cm` values the formula entries were read against: the dynamic-array
+    /// blocks of the metadata part the census was built from (ADR-0024 C6: a
+    /// rebase that re-rendered the part keeps its census slices only while
+    /// these are still dynamic-array blocks).
+    pub(crate) dynamic_cms: HashSet<u32>,
 }
 
 impl Census {
@@ -145,6 +168,7 @@ impl Census {
 
     pub(crate) fn remove(&mut self, fid: usize) {
         if let Some(c) = self.cells.get_mut(fid).and_then(Option::take) {
+            self.disturbed.insert(c.sheet);
             self.by_pos.remove(&(c.sheet, c.at));
         }
     }

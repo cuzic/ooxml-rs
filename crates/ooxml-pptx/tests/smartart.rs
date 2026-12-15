@@ -540,3 +540,60 @@ fn cache_run_insertion_refuses_same_slot_alternate_content() {
     assert_matches!(result, Err(Error::UnsupportedContent(_)));
     assert_eq!(output, unchanged(&input));
 }
+
+#[test]
+fn drop_drawing_cache_preserves_unrelated_extension_list_content() {
+    let source = src();
+    let data = part(&source, DATA);
+    let left = "<dgm:extLst>";
+    let right = "</dgm:extLst>";
+    let start = data.find(left).unwrap() + left.len();
+    let end = start + data[start..].find(right).unwrap();
+    let cache = &data[start..end];
+    let original_list = &data[start - left.len()..end + right.len()];
+
+    for (attributes, before, after, prune) in [
+        ("", "<?retain-cache-list-provenance sample?>", "", false),
+        ("", "", "<!-- retain annotation -->", false),
+        ("", "meaningful text", "", false),
+        ("", "\r\n  ", "\t", true),
+        ("", "&#32;&#x9;", "&#xA;", true),
+        ("", "<![CDATA[ \n]]>", "", false),
+        ("", "", "&#160;", false),
+        (" xmlns:v='urn:fixture'", "\n ", "", true),
+        (" xmlns:v='urn:fixture' v:flag='keep'", "", "", false),
+        ("", "<a:ext uri='urn:vendor'/>", "", false),
+        ("", "", "", true),
+    ] {
+        let candidate = format!("<dgm:extLst{attributes}>{before}{cache}{after}{right}");
+        let expected_list = if prune {
+            String::new()
+        } else {
+            format!("<dgm:extLst{attributes}>{before}{after}{right}")
+        };
+        let input = patch(&source, DATA, |xml| xml.replacen(original_list, &candidate, 1));
+        let expected = data.replacen(original_list, &expected_list, 1);
+
+        let (result, out) = edit(&input, |sa| sa.drop_drawing_cache());
+        result.unwrap();
+        assert!(part(&out, DATA) == expected, "wrong data XML for {candidate}");
+        assert!(!has(&out, DRAWING));
+        assert!(!part(&out, "ppt/slides/_rels/slide1.xml.rels").contains("diagramDrawing"));
+
+        let (result, again) = edit(&out, |sa| sa.drop_drawing_cache());
+        result.unwrap();
+        assert!(again == out, "repeating cache removal changed bytes for {candidate}");
+    }
+}
+
+#[test]
+fn drop_drawing_cache_with_an_existing_empty_extension_list_is_a_noop() {
+    let (result, without_cache) = edit(&src(), |sa| sa.drop_drawing_cache());
+    result.unwrap();
+    let input = patch(&without_cache, DATA, |xml| {
+        xml.replace("</dgm:dataModel>", "<dgm:extLst/></dgm:dataModel>")
+    });
+    let (result, out) = edit(&input, |sa| sa.drop_drawing_cache());
+    result.unwrap();
+    assert!(out == unchanged(&input));
+}

@@ -213,6 +213,49 @@ fn reads_row_page_breaks_from_worksheet_xml() {
 }
 
 #[test]
+fn counts_existing_manual_page_breaks_by_xml_boolean_value() {
+    const PART: &str = "xl/worksheets/sheet1.xml";
+    let breaks = concat!(
+        r#"<brk id="1" max="20" man="&#x9;true&#xA;"/>"#,
+        r#"<brk id="2" max="20" man=" 1 "/>"#,
+        r#"<brk id="3" max="20" man=" false "/>"#,
+        r#"<brk id="4" max="20" man=" 0 "/>"#,
+        r#"<brk id="5" max="20"/>"#,
+        "<brk id=\"6\" max=\"20\" man=\"\u{a0}true\"/>",
+        r#"<brk id="8" max="20" man="yes"/>"#,
+    );
+    let original = format!(
+        r#"<rowBreaks count="7" manualBreakCount="2">{breaks}</rowBreaks><colBreaks count="7" manualBreakCount="2">{breaks}</colBreaks>"#,
+    );
+    let input = sheet_with("", &original, "");
+    let mut workbook = Workbook::from_bytes(input.clone()).unwrap();
+    {
+        let mut sheet = workbook.worksheet().unwrap();
+        assert!(sheet.add_row_break(9).unwrap());
+        assert!(sheet.add_row_break_span(11, 2, 5).unwrap());
+        assert!(sheet.add_col_break(9).unwrap());
+    }
+    let output = workbook.to_bytes().unwrap();
+    let replacement = format!(concat!(
+        r#"<rowBreaks count="9" manualBreakCount="4">{breaks}"#,
+        r#"<brk id="9" max="16383" man="1"/><brk id="11" min="2" max="5" man="1"/></rowBreaks>"#,
+        r#"<colBreaks count="8" manualBreakCount="3">{breaks}"#,
+        r#"<brk id="9" max="1048575" man="1"/></colBreaks>"#,
+    ), breaks = breaks);
+    assert_eq!(sheet_xml(&output), sheet_xml(&input).replace(&original, &replacement));
+    assert_l1_except(&input, &output, &[PART]);
+    let mut reopened = Workbook::from_bytes(output.clone()).unwrap();
+    let mut sheet = reopened.worksheet().unwrap();
+    assert_eq!(
+        sheet.row_page_breaks().unwrap().iter().filter(|entry| entry.manual).map(|entry| entry.id).collect::<Vec<_>>(),
+        [1, 2, 9, 11],
+    );
+    assert!(!sheet.add_row_break(1).unwrap());
+    assert!(!sheet.add_col_break(2).unwrap());
+    assert_eq!(reopened.to_bytes().unwrap(), output);
+}
+
+#[test]
 fn page_setup_margins_print_header_footer_breaks() {
     let input = sheet_with("", r#"<pageSetup paperSize="9" r:id="rId1" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"/>"#, "");
     let (wb, r) = try_on(&input, |ws| {
@@ -247,6 +290,42 @@ fn page_setup_margins_print_header_footer_breaks() {
 }
 
 // ---- workbook protection (§11) ----
+
+#[test]
+fn replacing_workbook_protection_preserves_revision_attributes() {
+    const PART: &str = "xl/workbook.xml";
+    let base = book(&[("S", "")], "", "");
+    for revision in [
+        r#"lockRevision="true" revisionsPassword="ABCD" revisionsPasswordCharacterSet="windows-1252""#,
+        r#"lockRevision="1" revisionsAlgorithmName="SHA-512" revisionsHashValue="AQID" revisionsSaltValue="BAUG" revisionsSpinCount="10""#,
+    ] {
+        let kept = format!(r#"{revision} xmlns:ext="urn:example:protection" mc:Ignorable="ext" ext:tag="keep""#);
+        let original = format!(
+            r#"<workbookProtection {kept} workbookAlgorithmName="SHA-512" workbookHashValue="AAAA" workbookSaltValue="AQID" workbookSpinCount="20" lockStructure="1"/>"#,
+        );
+        let xml = text(&base, PART).replacen("<sheets>", &format!("{original}<sheets>"), 1);
+        let input = with_part(&base, PART, &xml);
+        let mut workbook = Workbook::from_bytes(input.clone()).unwrap();
+
+        for (protection, managed) in [
+            (
+                WorkbookProtection::new().password("password").legacy_hash(),
+                r#"workbookPassword="83AF" lockStructure="1""#,
+            ),
+            (
+                WorkbookProtection::new().lock_windows(true),
+                r#"lockStructure="1" lockWindows="1""#,
+            ),
+        ] {
+            workbook.protect_workbook(&protection).unwrap();
+            let output = workbook.to_bytes().unwrap();
+            let expected = format!(r#"<workbookProtection {kept} {managed}/>"#);
+            assert_eq!(text(&output, PART), xml.replace(&original, &expected));
+            assert_l1_except(&input, &output, &[PART]);
+            workbook = Workbook::from_bytes(output).unwrap();
+        }
+    }
+}
 
 #[test]
 fn workbook_protection_and_legacy_hash() {
@@ -425,6 +504,78 @@ fn remove_x14_validation_preserves_unknown_siblings() {
 
 // ---- hyperlinks (§4) ----
 
+const FIRST_INTERNAL_LINK: &str = r#"<hyperlink ref="A1" location="B1"/>"#;
+const OTHER_INTERNAL_LINK: &str = r#"<hyperlink ref="Z9" location="A2"/>"#;
+const ALTERNATE_INTERNAL_LINK: &str = concat!(
+    r#"<mc:AlternateContent xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006" xmlns:x="http://schemas.openxmlformats.org/spreadsheetml/2006/main">"#,
+    r#"<mc:Choice Requires="x"><hyperlink ref="B2" location="C2"/></mc:Choice>"#,
+    r#"<mc:Fallback><hyperlink ref="B2" location="D2"/></mc:Fallback></mc:AlternateContent>"#,
+);
+
+fn assert_unresolved_hyperlink_removal<T: std::fmt::Debug>(result: ooxml_xlsx::Result<T>) {
+    assert_matches!(
+        result,
+        Err(Error::Core(ooxml_core::Error::UnresolvedSibling(parent)))
+            if parent == ooxml_core::QName::new(SML, "hyperlinks")
+    );
+}
+
+#[test]
+fn last_hyperlink_removal_refuses_to_discard_unrelated_container_xml() {
+    use ooxml_xlsx::{CellIndex, CellRange};
+    for remainder in [
+        "<?keep hyperlink-metadata?>",
+        "<!-- retain -->",
+        "<![CDATA[ ]]>",
+        "unmodeled text",
+        r#"<v:unknown xmlns:v="urn:vendor"/>"#,
+        ALTERNATE_INTERNAL_LINK,
+    ] {
+        let container = format!("<hyperlinks>{FIRST_INTERNAL_LINK}{remainder}</hyperlinks>");
+        let input = sheet_with("", &container, "");
+        let (mut wb, result) = try_on(&input, |ws| ws.remove_hyperlink("A1"));
+        assert_unresolved_hyperlink_removal(result);
+        let range = CellRange::parse("A1").unwrap();
+        let (_, result) = try_on(&input, |ws| ws.remove_cell_hyperlinks(range));
+        assert_unresolved_hyperlink_removal(result);
+        let selected = [CellIndex::parse("A1").unwrap()].into_iter().collect();
+        let (_, result) = try_on(&input, |ws| ws.remove_cell_hyperlinks_at(&selected));
+        assert_unresolved_hyperlink_removal(result);
+        wb.worksheet().unwrap().cell_mut(2, 2).unwrap().set_number(1.0).unwrap();
+    }
+
+    let input = sheet_with("", &format!(r#"<hyperlinks xml:space="preserve">{FIRST_INTERNAL_LINK}</hyperlinks>"#), "");
+    let (_, result) = try_on(&input, |ws| ws.remove_hyperlink("A1"));
+    assert_unresolved_hyperlink_removal(result);
+}
+
+#[test]
+fn hyperlink_removal_keeps_unrelated_markup_and_removes_a_truly_empty_container() {
+    let markup = "<?keep hyperlink-metadata?>";
+    let empty_branches = r#"<mc:AlternateContent xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006" xmlns:x="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><mc:Choice Requires="x"/><mc:Fallback/></mc:AlternateContent>"#;
+    for unrelated in [markup, empty_branches] {
+        let two = format!("<hyperlinks>{FIRST_INTERNAL_LINK}{unrelated}{OTHER_INTERNAL_LINK}</hyperlinks>");
+        let input = sheet_with("", &two, "");
+        let (wb, result) = try_on(&input, |ws| ws.remove_hyperlink("A1"));
+        result.unwrap();
+        assert_eq!(out_xml(&wb), sheet_xml(&input).replacen(FIRST_INTERNAL_LINK, "", 1));
+    }
+
+    let empty_after = format!("<hyperlinks xmlns:u=\"urn:unused\">\n{FIRST_INTERNAL_LINK}\n</hyperlinks>");
+    let input = sheet_with("", &empty_after, "");
+    let (wb, result) = try_on(&input, |ws| ws.remove_hyperlink("A1"));
+    result.unwrap();
+    assert_eq!(out_xml(&wb), sheet_xml(&input).replacen(&empty_after, "", 1));
+}
+
+#[test]
+fn non_last_hyperlink_removal_refuses_an_unresolved_alternate_link() {
+    let container = format!("<hyperlinks>{FIRST_INTERNAL_LINK}{OTHER_INTERNAL_LINK}{ALTERNATE_INTERNAL_LINK}</hyperlinks>");
+    let input = sheet_with("", &container, "");
+    let (_, result) = try_on(&input, |ws| ws.remove_hyperlink("A1"));
+    assert_unresolved_hyperlink_removal(result);
+}
+
 #[test]
 fn removes_only_single_cell_hyperlinks_in_the_requested_range() {
     use ooxml_xlsx::{CellRange, Link, LinkOptions};
@@ -459,6 +610,52 @@ fn removes_only_single_cell_hyperlinks_at_selected_positions() {
     assert!(xml.contains(r#"ref="B1""#) && xml.contains(r#"ref="D1:D2""#), "{xml}");
     wb.worksheet().unwrap().remove_cell_hyperlinks_at(&cells).unwrap();
     assert_eq!(wb.to_bytes().unwrap(), bytes);
+}
+
+/// Issue #540 (ADR-0014 section 4, R2-2): `opts.text` is the same write as
+/// `set_string`, so a workbook with a shared-string table gets a shared string.
+#[test]
+fn hyperlink_text_is_a_shared_string_when_the_table_exists_540() {
+    use ooxml_xlsx::{Link, LinkOptions};
+    let base = Workbook::new().unwrap().to_bytes().unwrap();
+    let sst = r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<sst xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" count="1" uniqueCount="2"><si><t>kept</t></si><si><t>Example</t></si></sst>"#;
+    let input = with_part(&base, "xl/sharedStrings.xml", sst);
+    let mut wb = Workbook::from_bytes(input.clone()).unwrap();
+    let url = Link::Url("https://example.com/".into());
+    let with_text = |t: &str| LinkOptions { text: Some(t.into()), ..LinkOptions::default() };
+    {
+        let mut ws = wb.worksheet().unwrap();
+        ws.set_hyperlink("A1", &url, &with_text("Example")).unwrap();
+        ws.set_hyperlink("A2", &url, &with_text("Brand new")).unwrap();
+    }
+    let out = wb.to_bytes().unwrap();
+    let xml = sheet_xml(&out);
+    assert!(xml.contains(r#"<c r="A1" t="s"><v>1</v></c>"#), "reuses item 1: {xml}");
+    assert!(xml.contains(r#"<c r="A2" t="s"><v>2</v></c>"#), "appends item 2: {xml}");
+    assert!(!xml.contains("inlineStr"), "{xml}");
+    let sst = text(&out, "xl/sharedStrings.xml");
+    assert!(sst.contains(r#"uniqueCount="3""#) && sst.contains("<si><t>Brand new</t></si>"), "{sst}");
+    assert!(sst.contains(r#" count="2""#), "two t=\"s\" cells: {sst}");
+    // no table: still inline (ADR-0014 section 4)
+    let mut plain = Workbook::from_bytes(book(&[("S", "")], "", "")).unwrap();
+    assert!(!plain.to_bytes().unwrap().windows(16).any(|w| w == b"xl/sharedStrings"), "no table");
+    plain.worksheet().unwrap().set_hyperlink("A1", &url, &with_text("Example")).unwrap();
+    let xml = sheet_xml(&plain.to_bytes().unwrap());
+    assert!(xml.contains("inlineStr"), "{xml}");
+}
+
+/// Issue #540: a refused shared write leaves every byte as it was.
+#[test]
+fn hyperlink_text_refused_by_the_shared_table_changes_nothing_540() {
+    use ooxml_xlsx::{Link, LinkOptions};
+    let base = Workbook::new().unwrap().to_bytes().unwrap();
+    let sst = r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<sst xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006" count="0" uniqueCount="2"><si><t>a</t></si><mc:AlternateContent><mc:Choice Requires="x14"><si><t>b</t></si></mc:Choice><mc:Fallback><si><t>b</t></si></mc:Fallback></mc:AlternateContent></sst>"#;
+    let input = with_part(&base, "xl/sharedStrings.xml", sst);
+    let opts = LinkOptions { text: Some("new".into()), ..LinkOptions::default() };
+    let (_, res) = try_on(&input, |ws| ws.set_hyperlink("A1", &Link::Url("https://example.com/".into()), &opts));
+    assert!(res.is_err());
 }
 
 #[test]

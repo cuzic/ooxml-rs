@@ -135,10 +135,13 @@ fn frame_chart_id(frame: &RawNode) -> Result<&str> {
         .filter(|data| data.attr(QName::new("", "uri")) == Some(CHART_NS))
         .ok_or(Error::NotAChart)?;
     validate_scope(data)?;
-    sole(data, c("chart"))
-        .and_then(|chart| chart.attr(QName::new(R_NS, "id")))
+    let chart = sole(data, c("chart")).ok_or(Error::NotAChart)?;
+    let id = chart
+        .attr(QName::new(R_NS, "id"))
         .filter(|id| !id.is_empty())
-        .ok_or(Error::NotAChart)
+        .ok_or(Error::NotAChart)?;
+    validate_scope(chart)?;
+    Ok(id)
 }
 
 fn chart_target(package: &mut Package, part: &str, id: &str) -> Result<String> {

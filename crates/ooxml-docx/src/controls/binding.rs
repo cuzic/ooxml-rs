@@ -1,5 +1,6 @@
 use std::collections::{BTreeMap, BTreeSet};
 
+use ooxml_core::name::is_ncname;
 use ooxml_core::{LeafStep, QName, RawNode, XmlDocument};
 
 use crate::fields::FieldScan;
@@ -98,7 +99,7 @@ fn parse_prefixes(mut text: &str) -> Option<BTreeMap<&str, &str>> {
         let declaration = declaration.trim_end();
         let value = value.trim_start();
         let quote = value.chars().next()?;
-        if !matches!(quote, '\'' | '"') || !ncname(declaration) {
+        if !matches!(quote, '\'' | '"') || !is_ncname(declaration) {
             return None;
         }
         let (uri, rest) = value[1..].split_once(quote)?;
@@ -108,12 +109,6 @@ fn parse_prefixes(mut text: &str) -> Option<BTreeMap<&str, &str>> {
         text = rest;
     }
     Some(prefixes)
-}
-
-fn ncname(name: &str) -> bool {
-    let mut chars = name.chars();
-    chars.next().is_some_and(|c| c == '_' || c.is_alphabetic())
-        && chars.all(|c| matches!(c, '_' | '-' | '.') || c.is_alphanumeric())
 }
 
 fn parse_step(step: &str, prefixes: &BTreeMap<&str, &str>) -> Option<(String, String, usize)> {
@@ -132,7 +127,7 @@ fn parse_step(step: &str, prefixes: &BTreeMap<&str, &str>) -> Option<(String, St
     } else {
         ("", name)
     };
-    ncname(name).then(|| (uri.into(), name.into(), index))
+    is_ncname(name).then(|| (uri.into(), name.into(), index))
 }
 
 impl Target {

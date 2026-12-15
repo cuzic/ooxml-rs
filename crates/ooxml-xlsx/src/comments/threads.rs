@@ -15,12 +15,12 @@ const EXT: QName = QName::new(NS, "extLst");
 const TEXT: QName = QName::new(NS, "text");
 const PERSONS: QName = sml::PersonList::QNAME;
 const PERSON: QName = sml::Person::QNAME;
-const PERSON_TYPE: &str = "application/vnd.ms-excel.person+xml";
+pub(crate) const PERSON_TYPE: &str = "application/vnd.ms-excel.person+xml";
 pub(super) const PERSON_REL: &str =
     "http://schemas.microsoft.com/office/2017/10/relationships/person";
 pub(super) const ROOT: QName = sml::ThreadedComments::QNAME;
 pub(super) const ENTRY: QName = sml::ThreadedComment::QNAME;
-pub(super) const TYPE: &str = "application/vnd.ms-excel.threadedcomments+xml";
+pub(crate) const TYPE: &str = "application/vnd.ms-excel.threadedcomments+xml";
 pub(super) const REL: &str =
     "http://schemas.microsoft.com/office/2017/10/relationships/threadedComment";
 pub(super) const FALLBACK: &str = "[Threaded comment]\n\n";
@@ -245,14 +245,21 @@ pub(super) fn read(pkg: &Package, sheet: &str) -> Result<Option<(String, XmlDocu
         .transpose()
 }
 
+pub(super) fn direct_entries<'doc>(
+    part: &str,
+    doc: &'doc XmlDocument,
+) -> Result<impl Iterator<Item = &'doc RawNode>> {
+    xml::ordered(doc.root(), ROOT, &[ENTRY, EXT], part)?;
+    Ok(doc.root().elements().filter(|node| node.is(ENTRY)))
+}
+
 pub(super) fn at<'doc>(
     part: &str,
     doc: &'doc XmlDocument,
     at: CellIndex,
 ) -> Result<Vec<&'doc RawNode>> {
-    xml::ordered(doc.root(), ROOT, &[ENTRY, EXT], part)?;
     let mut entries = Vec::new();
-    for node in doc.root().elements().filter(|node| node.is(ENTRY)) {
+    for node in direct_entries(part, doc)? {
         let reference = node
             .attr(attr("ref"))
             .and_then(|at| CellIndex::parse(at).ok())

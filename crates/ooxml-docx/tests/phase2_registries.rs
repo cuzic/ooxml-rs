@@ -94,6 +94,73 @@ fn bookmark_split_id_and_removal() {
 }
 
 #[test]
+fn remove_bookmark_refuses_to_edit_either_marker_inside_alternate_content() {
+    let start = r#"<w:bookmarkStart w:id="1" w:name="Mark"/>"#;
+    let end = r#"<w:bookmarkEnd w:id="1"/>"#;
+    let direct = |markers: &str| format!("<w:p>{markers}</w:p>");
+    let ac = |choice: &str, fallback: &str| {
+        format!(
+            r#"<mc:AlternateContent xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"><mc:Choice Requires="w">{choice}</mc:Choice><mc:Fallback>{fallback}</mc:Fallback></mc:AlternateContent>"#
+        )
+    };
+    let pair = direct(&format!("{start}{end}"));
+    let unrelated = r#"<w:p><w:bookmarkStart w:id="2" w:name="Direct"/><w:bookmarkEnd w:id="2"/></w:p>"#;
+    let nested = ac(&pair, "<w:p/>");
+    let cases = [
+        ac(&pair, "<w:p/>"),
+        ac("<w:p/>", &pair),
+        format!("{}{}", direct(start), ac(&direct(end), "<w:p/>")),
+        format!("{}{}", ac("<w:p/>", &direct(start)), direct(end)),
+        ac(&nested, "<w:p/>"),
+    ];
+    for body in cases {
+        let mut doc = open(&format!("{body}{unrelated}"), &[]);
+        assert_matches!(
+            refusals(&mut doc, |d| d.remove_bookmark("Mark")),
+            Error::UnsupportedContext { ancestor: "mc:AlternateContent" }
+        );
+        doc.remove_bookmark("Direct").unwrap();
+        assert!(xml(&doc, MAIN).contains(&body));
+        assert!(!xml(&doc, MAIN).contains(r#"w:name="Direct""#));
+    }
+
+    let mut duplicate = open(&ac(&pair, &pair), &[]);
+    assert_matches!(refusals(&mut duplicate, |d| d.remove_bookmark("Mark")), Error::DuplicateBookmarkName { .. });
+    let anchor = r#"<w:p><w:hyperlink w:anchor="Mark"/></w:p>"#;
+    let mut referenced = open(&format!("{nested}{anchor}"), &[]);
+    assert_matches!(refusals(&mut referenced, |d| d.remove_bookmark("Mark")), Error::BookmarkReferenced { .. });
+    let mut unpaired = open(&ac(&direct(start), "<w:p/>"), &[]);
+    assert_matches!(refusals(&mut unpaired, |d| d.remove_bookmark("Mark")), Error::InvalidBookmark { .. });
+}
+
+#[test]
+fn remove_bookmark_preserves_the_existing_alternate_content_choice() {
+    let input = fixture("sdk-HelloO14");
+    let source = String::from_utf8(part(&input, MAIN)).unwrap();
+    let start = r#"<w:bookmarkStart w:id="0" w:name="_GoBack"/>"#;
+    let end = r#"<w:bookmarkEnd w:id="0"/>"#;
+    assert_eq!(source.matches(start).count(), 1);
+    assert_eq!(source.matches(end).count(), 1);
+
+    let without_markers = source.replace(start, "").replace(end, "");
+    let mut normal = Document::from_bytes(input.clone()).unwrap();
+    normal.remove_bookmark("_GoBack").unwrap();
+    assert_eq!(xml(&normal, MAIN), without_markers);
+
+    let choice_tag = r#"<mc:Choice Requires="wpc">"#;
+    let (prefix, rest) = without_markers.split_once(choice_tag).unwrap();
+    let (choice, suffix) = rest.split_once("</mc:Choice>").unwrap();
+    assert_eq!(choice.matches("<w:p/>").count(), 1);
+    let choice = choice.replacen("<w:p/>", &format!("<w:p>{start}{end}</w:p>"), 1);
+    let branch = format!("{prefix}{choice_tag}{choice}</mc:Choice>{suffix}");
+    let mut wrapped = Document::from_bytes(with_part(&input, MAIN, branch.as_bytes())).unwrap();
+    assert_matches!(
+        refusals(&mut wrapped, |d| d.remove_bookmark("_GoBack")),
+        Error::UnsupportedContext { ancestor: "mc:AlternateContent" }
+    );
+}
+
+#[test]
 fn bookmark_refusals_cover_dangling_and_live_references() {
     let target = r#"<w:p><w:bookmarkStart w:id="1" w:name="Mark"/><w:bookmarkEnd w:id="1"/></w:p>"#;
     let ref_field = r#"<w:p><w:r><w:fldChar w:fldCharType="begin"/></w:r><w:r><w:instrText> PAGEREF "ma</w:instrText></w:r><w:r><w:instrText>RK" \h</w:instrText></w:r><w:r><w:fldChar w:fldCharType="end"/></w:r></w:p>"#;
@@ -568,21 +635,21 @@ impl FixtureRegistry {
         registry
     }
 
-    fn check_additions(&self, after: &Self, mut kinds: Vec<&str>) {
+    fn check_additions(&self, after: &Self, mut kinds: Vec<&str>, context: &str) {
         let mut added = Vec::new();
         for (key, count) in &after.definitions {
             if !self.definitions.contains_key(key) {
-                assert!(!self.occupied.contains(key), "allocated a referenced id: {key:?}");
-                assert_eq!(*count, 1, "duplicate new id: {key:?}");
+                assert!(!self.occupied.contains(key), "{context}: allocated a referenced id: {key:?}");
+                assert_eq!(*count, 1, "{context}: duplicate new id: {key:?}");
                 added.push(key.0);
             }
         }
         for (key, count) in &self.definitions {
-            assert_eq!(after.definitions.get(key), Some(count), "{key:?}");
+            assert_eq!(after.definitions.get(key), Some(count), "{context}: {key:?}");
         }
         added.sort_unstable();
         kinds.sort_unstable();
-        assert_eq!(added, kinds);
+        assert_eq!(added, kinds, "{context}: allocated id kinds");
     }
 }
 
@@ -641,23 +708,23 @@ fn fixture_sweep() {
         if let Some(num) = fixture_edit(&mut doc, &allowed, |d| d.create_list(ListTemplate::Decimal)) {
             successes[0] += 1;
             let created = registry(&doc);
-            initial.check_additions(&created, vec!["num", "abstract", "nsid"]);
+            initial.check_additions(&created, vec!["num", "abstract", "nsid"], stem);
             let numbering = related_part(&doc, "numbering").unwrap();
             for i in 0..texts[0].len() {
                 if fixture_edit(&mut doc, &[&main], |d| d.apply_list(p(i), num, 0)).is_none() {
                     continue;
                 }
                 successes[1] += 1;
-                created.check_additions(&registry(&doc), vec![]);
+                created.check_additions(&registry(&doc), vec![], stem);
                 let before = registry(&doc);
                 if fixture_edit(&mut doc, &[&main, &numbering], |d| d.restart_list(p(i), 3)).is_some() {
                     successes[2] += 1;
-                    before.check_additions(&registry(&doc), vec!["num"]);
+                    before.check_additions(&registry(&doc), vec!["num"], stem);
                 }
                 let before = registry(&doc);
                 if fixture_edit(&mut doc, &[&main], |d| d.remove_from_list(p(i))).is_some() {
                     successes[3] += 1;
-                    before.check_additions(&registry(&doc), vec![]);
+                    before.check_additions(&registry(&doc), vec![], stem);
                 }
                 break;
             }
@@ -666,10 +733,10 @@ fn fixture_sweep() {
         for i in 0..texts[0].len() {
             if fixture_edit(&mut doc, &[&main], |d| d.add_bookmark("RegistrySweepBookmark", whole(i))).is_some() {
                 successes[4] += 1;
-                before.check_additions(&registry(&doc), vec!["annotation"]);
+                before.check_additions(&registry(&doc), vec!["annotation"], stem);
                 if fixture_edit(&mut doc, &[&main], |d| d.remove_bookmark("RegistrySweepBookmark")).is_some() {
                     successes[5] += 1;
-                    before.check_additions(&registry(&doc), vec![]);
+                    before.check_additions(&registry(&doc), vec![], stem);
                 }
                 break;
             }
@@ -679,10 +746,315 @@ fn fixture_sweep() {
         let allowed: Vec<_> = styles_part.as_deref().into_iter().collect();
         if fixture_edit(&mut doc, &allowed, |d| d.add_style(&style("Registry Sweep Style"))).is_some() {
             successes[6] += 1;
-            before.check_additions(&registry(&doc), vec!["style"]);
+            before.check_additions(&registry(&doc), vec!["style"], stem);
         }
         let reopened = Document::from_bytes(doc.to_bytes().unwrap()).unwrap();
         assert_eq!(story_texts(&reopened), texts, "{stem}");
     }
     assert!(successes.iter().all(|&count| count > 0), "{successes:?}");
+}
+
+/// Fixed-seed LCG, using high bits for bounded choices. Random IDs returned
+/// by the document do not participate in drawing the next operation.
+fn registry_choice(state: &mut u64, upper: usize) -> usize {
+    *state = state.wrapping_mul(6_364_136_223_846_793_005).wrapping_add(1);
+    (*state >> 32) as usize % upper
+}
+
+#[test]
+fn t_reg_random_operations_on_every_writable_fixture() {
+    const SEED: u64 = 0x0011_7e69_5295_6be7;
+    const STEPS: usize = 100;
+    const OPERATIONS: [&str; 6] = [
+        "create list",
+        "apply list",
+        "restart list",
+        "remove from list",
+        "add bookmark",
+        "add style",
+    ];
+
+    let expected: Vec<_> = writable().collect();
+    let mut checked = Vec::new();
+    let mut successes = [0; OPERATIONS.len()];
+    for (index, &stem) in ALL.iter().enumerate() {
+        let input = fixture(stem);
+        let mut doc = match Document::from_bytes(input) {
+            Ok(doc) => doc,
+            Err(error) => {
+                assert!(UNOPENABLE.contains(&stem), "{stem}: {error}");
+                continue;
+            }
+        };
+        assert!(!UNOPENABLE.contains(&stem), "{stem}: unexpectedly opened");
+        let gate = doc.write_gate();
+        assert_eq!(gate.is_ok(), expected.contains(&stem), "{stem}: {gate:?}");
+        if gate.is_err() {
+            continue;
+        }
+        checked.push(stem);
+
+        let paragraphs = doc.story_at(StoryIndex::MAIN).unwrap().paragraphs().count();
+        let seed = SEED ^ (index as u64 + 1).wrapping_mul(0x9E37_79B9_7F4A_7C15);
+        let mut state = seed;
+        let mut lists = Vec::new();
+        let mut before = doc.to_bytes().unwrap();
+        let mut registry = FixtureRegistry::read(&before);
+        for step in 0..STEPS {
+            let operation = registry_choice(&mut state, OPERATIONS.len());
+            let para = registry_choice(&mut state, paragraphs.max(1));
+            let list = registry_choice(&mut state, lists.len().max(1));
+            let id = lists.get(list).copied().unwrap_or(0);
+            let level = registry_choice(&mut state, 10) as u8;
+            let name = format!("TregRandom{step}");
+            let context = format!("{stem}, seed {seed:#x}, step {step}, {} (paragraph {para}, list {id}, level {level})", OPERATIONS[operation]);
+
+            let (result, additions) = match operation {
+                0 => (
+                    doc.create_list(if level.is_multiple_of(2) { ListTemplate::Decimal } else { ListTemplate::Bullet })
+                        .map(|id| lists.push(id)),
+                    vec!["num", "abstract", "nsid"],
+                ),
+                1 => (doc.apply_list(p(para), id, level), vec![]),
+                2 => (doc.restart_list(p(para), u32::from(level) + 1).map(|id| lists.push(id)), vec!["num"]),
+                3 => (doc.remove_from_list(p(para)), vec![]),
+                4 => (doc.add_bookmark(&name, whole(para)).map(drop), vec!["annotation"]),
+                5 => (doc.add_style(&style(&name)).map(drop), vec!["style"]),
+                _ => unreachable!(),
+            };
+            let after = doc.to_bytes().unwrap_or_else(|error| panic!("{context}: {error}"));
+            match result {
+                Ok(()) => {
+                    successes[operation] += usize::from(after != before);
+                    let actual = FixtureRegistry::read(&after);
+                    registry.check_additions(&actual, additions, &context);
+                    before = after;
+                    registry = actual;
+                }
+                Err(error) => assert_eq!(after, before, "{context}: {error}: refusal changed ZIP bytes"),
+            }
+        }
+        Document::from_bytes(before).unwrap_or_else(|error| panic!("{stem}, seed {seed:#x}: cannot reopen: {error}"));
+    }
+    assert_eq!(checked, expected);
+    for (operation, count) in OPERATIONS.into_iter().zip(successes) {
+        assert!(count > 0, "no {operation} changed the output for base seed {SEED:#x}");
+    }
+}
+
+#[test]
+fn numbering_restart_round_trips_through_docx_rs() {
+    use docx_rs::{DocumentChild, IndentLevel, LevelOverride, LevelText, Numbering, NumberingId, NumberingProperty, Start};
+
+    let mut doc = open(
+        "<w:p><w:r><w:t>First</w:t></w:r></w:p><w:p><w:r><w:t>Restart</w:t></w:r></w:p><w:p><w:r><w:t>Continue</w:t></w:r></w:p>",
+        &[],
+    );
+    let original = doc.create_list(ListTemplate::Bullet).unwrap();
+    doc.apply_list(p(0), original, 2).unwrap();
+    doc.apply_list(p(1), original, 5).unwrap();
+    doc.apply_list(p(2), original, 5).unwrap();
+    let restarted = doc.restart_list(p(1), 7).unwrap();
+
+    let reopened = docx_rs::read_docx(&doc.to_bytes().unwrap()).expect("docx-rs reads the numbered document");
+    let [abstract_numbering] = reopened.numberings.abstract_nums.as_slice() else {
+        panic!("expected one abstract numbering: {:?}", reopened.numberings.abstract_nums);
+    };
+    assert_eq!(abstract_numbering.id, 0);
+    assert_eq!(abstract_numbering.levels.len(), 9);
+    for (index, level) in abstract_numbering.levels.iter().enumerate() {
+        assert_eq!(level.level, index);
+        assert_eq!(level.start, Start::new(1));
+        assert_eq!(level.format.val, "bullet");
+        assert_eq!(level.text, LevelText::new(["•", "○", "▪"][index % 3]));
+    }
+
+    let original = usize::try_from(original).unwrap();
+    let restarted = usize::try_from(restarted).unwrap();
+    assert_ne!(original, restarted);
+    assert_eq!(
+        reopened.numberings.numberings,
+        [
+            Numbering::new(original, abstract_numbering.id),
+            Numbering::new(restarted, abstract_numbering.id).add_override(LevelOverride::new(5).start(7)),
+        ],
+    );
+    let numbering: Vec<_> = reopened.document.children.iter().filter_map(|child| match child {
+        DocumentChild::Paragraph(paragraph) => Some(paragraph.property.numbering_property.as_ref()),
+        _ => None,
+    }).collect();
+    let expected = [
+        NumberingProperty::new().add_num(NumberingId::new(original), IndentLevel::new(2)),
+        NumberingProperty::new().add_num(NumberingId::new(restarted), IndentLevel::new(5)),
+        NumberingProperty::new().add_num(NumberingId::new(restarted), IndentLevel::new(5)),
+    ];
+    assert_eq!(numbering, expected.iter().map(Some).collect::<Vec<_>>());
+}
+
+const GLOSSARY_FOOTNOTES: &str = "word/glossary/footnotes.xml";
+const GLOSSARY_RELS: &str = "word/glossary/_rels/document.xml.rels";
+
+fn glossary_bookmark_fixture(glossary_name: &str, main_owns: bool, glossary_owns: bool) -> Vec<u8> {
+    use std::io::{Cursor, Write};
+    use zip::{ZipArchive, ZipWriter, write::SimpleFileOptions};
+
+    const FOOTNOTE_REL: &str = r#"<Relationship Id="rIdX1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/footnotes" Target="glossary/footnotes.xml"/>"#;
+    const DOCUMENT_RELS: &str = "word/_rels/document.xml.rels";
+    const TYPES: &str = "[Content_Types].xml";
+    let note_ref = r#"<w:r><w:footnoteReference w:id="1"/></w:r>"#;
+    let main_note = if main_owns { note_ref } else { "" };
+    let glossary_note = if glossary_owns { note_ref } else { "" };
+    let main = document_xml(&format!(
+        r#"<w:p><w:bookmarkStart w:id="7" w:name="MainBookmark"/><w:r><w:t>Main</w:t></w:r><w:bookmarkEnd w:id="7"/>{main_note}</w:p>"#
+    ));
+    let glossary = story_xml("glossaryDocument", &format!(
+        r#"<w:docParts><w:docPart><w:docPartPr><w:name w:val="Stored"/></w:docPartPr><w:docPartBody><w:p><w:r><w:t>Stored</w:t></w:r>{glossary_note}</w:p></w:docPartBody></w:docPart></w:docParts>"#
+    ));
+    let footnotes = story_xml("footnotes", &format!(
+        r#"<w:footnote w:id="1"><w:p><w:r><w:footnoteRef/></w:r><w:bookmarkStart w:id="7" w:name="{glossary_name}"/><w:r><w:t>Glossary footnote</w:t></w:r><w:bookmarkEnd w:id="7"/><w:bookmarkStart w:id="55" w:name="AllocationFence"/><w:bookmarkEnd w:id="55"/></w:p></w:footnote>"#
+    ));
+    let input = package(&main, &[
+        ("glossaryDocument", "glossary/document.xml", &glossary),
+        ("footnotes", "glossary/footnotes.xml", &footnotes),
+    ]);
+    let overrides = String::from_utf8(part(&input, TYPES)).unwrap().replace(
+        "</Types>",
+        concat!(
+            r#"<Override PartName="/word/glossary/document.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.document.glossary+xml"/>"#,
+            r#"<Override PartName="/word/glossary/footnotes.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.footnotes+xml"/>"#,
+            "</Types>",
+        ),
+    );
+    let input = with_part(&input, TYPES, overrides.as_bytes());
+    let input = if main_owns {
+        input
+    } else {
+        let rels = String::from_utf8(part(&input, DOCUMENT_RELS)).unwrap().replace(FOOTNOTE_REL, "");
+        with_part(&input, DOCUMENT_RELS, rels.as_bytes())
+    };
+
+    let mut archive = ZipArchive::new(Cursor::new(input)).unwrap();
+    let mut zip = ZipWriter::new(Cursor::new(Vec::new()));
+    for i in 0..archive.len() {
+        zip.raw_copy_file(archive.by_index_raw(i).unwrap()).unwrap();
+    }
+    if glossary_owns {
+        zip.start_file(GLOSSARY_RELS, SimpleFileOptions::default()).unwrap();
+        zip.write_all(br#"<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId2" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/footnotes" Target="footnotes.xml"/></Relationships>"#).unwrap();
+    }
+    zip.finish().unwrap().into_inner()
+}
+
+#[test]
+fn glossary_only_bookmarks_are_outside_main_bookmark_scope() {
+    let input = glossary_bookmark_fixture("StoredBookmark", false, true);
+    let mut doc = Document::from_bytes(input.clone()).unwrap();
+    assert_matches!(
+        refusals(&mut doc, |doc| doc.remove_bookmark("StoredBookmark")),
+        Error::UnknownBookmark { .. }
+    );
+
+    let input = glossary_bookmark_fixture("MainBookmark", false, true);
+    let mut doc = Document::from_bytes(input.clone()).unwrap();
+    doc.remove_bookmark("MainBookmark").unwrap();
+    assert!(!xml(&doc, MAIN).contains("MainBookmark"));
+    assert_eq!(doc.add_bookmark("MainBookmark", whole(0)).unwrap(), 56);
+    unchanged_parts(&doc, &input, &[MAIN]);
+    let reopened = Document::from_bytes(doc.to_bytes().unwrap()).unwrap();
+    assert_eq!(reopened.paragraph(0).unwrap().text(), "Main");
+}
+
+#[test]
+fn shared_and_orphan_bookmarks_keep_their_previous_scope() {
+    for (main_owns, glossary_owns) in [(true, true), (false, false)] {
+        let input = glossary_bookmark_fixture("StoredBookmark", main_owns, glossary_owns);
+        let mut doc = Document::from_bytes(input.clone()).unwrap();
+        doc.remove_bookmark("StoredBookmark").unwrap();
+        let footnotes = xml(&doc, GLOSSARY_FOOTNOTES);
+        assert!(!footnotes.contains("StoredBookmark"));
+        assert!(footnotes.contains("AllocationFence"));
+        unchanged_parts(&doc, &input, &[GLOSSARY_FOOTNOTES]);
+    }
+}
+
+#[test]
+fn glossary_only_references_do_not_protect_a_main_bookmark() {
+    let input = glossary_bookmark_fixture("StoredBookmark", false, true);
+    let glossary = String::from_utf8(part(&input, GLOSSARY_FOOTNOTES)).unwrap();
+    for reference in [
+        r#"<w:fldSimple w:instr=" REF MainBookmark "><w:r><w:t>stored field</w:t></w:r></w:fldSimple>"#,
+        r#"<w:hyperlink w:anchor="MainBookmark"><w:r><w:t>stored link</w:t></w:r></w:hyperlink>"#,
+    ] {
+        let glossary = glossary.replace("</w:footnote>", &format!("<w:p>{reference}</w:p></w:footnote>"));
+        let input = with_part(&input, GLOSSARY_FOOTNOTES, glossary.as_bytes());
+        let mut doc = Document::from_bytes(input.clone()).unwrap();
+        doc.remove_bookmark("MainBookmark").unwrap();
+        assert_eq!(doc.add_bookmark("MainBookmark", whole(0)).unwrap(), 56);
+        unchanged_parts(&doc, &input, &[MAIN]);
+    }
+}
+
+#[test]
+fn numbering_reads_and_edits_an_opc_equivalent_target() {
+    let rels_name = "word/_rels/document.xml.rels";
+    let numbering_name = "word/numbering.xml";
+    let mut doc = open("<w:p/><w:p/>", &[]);
+    let id = doc.create_list(ListTemplate::Decimal).unwrap();
+    doc.apply_list(p(0), id, 2).unwrap();
+    let initial = doc.to_bytes().unwrap();
+    let expected = doc.paragraph(0).unwrap().effective().unwrap();
+    let indent = expected.properties.attribute("ind", "left").unwrap();
+    assert_eq!(indent.value, "2160");
+    assert_eq!(indent.provenance, ooxml_docx::Provenance::Numbering);
+    let rels = String::from_utf8(part(&initial, rels_name)).unwrap();
+    for spelling in ["Numbering.xml", "%4Eumbering.xml"] {
+        let altered = rels.replace("numbering.xml", spelling);
+        assert_ne!(altered, rels);
+        let input = with_part(&initial, rels_name, altered.as_bytes());
+        let mut doc = Document::from_bytes(input.clone()).unwrap();
+        assert_eq!(doc.paragraph(0).unwrap().effective().unwrap(), expected);
+        assert_eq!(doc.to_bytes().unwrap(), input);
+        doc.apply_list(p(1), id, 2).unwrap();
+        assert_eq!(doc.paragraph(1).unwrap().effective().unwrap(), expected);
+        let restarted = doc.restart_list(p(1), 7).unwrap();
+        assert_eq!(restarted, id + 1);
+        assert_eq!(doc.create_list(ListTemplate::Bullet).unwrap(), restarted + 1);
+        let saved = doc.to_bytes().unwrap();
+        let unchanged = |bytes: &[u8]| {
+            entries(bytes)
+                .into_iter()
+                .filter(|(name, ..)| name != MAIN && name != numbering_name)
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(unchanged(&saved), unchanged(&input));
+        let numbering = String::from_utf8(part(&saved, numbering_name)).unwrap();
+        assert!(numbering.contains(r#"<w:startOverride w:val="7"/>"#), "{numbering}");
+        let reloaded = Document::from_bytes(saved).unwrap();
+        assert_eq!(reloaded.paragraph(0).unwrap().effective().unwrap(), expected);
+        assert_eq!(reloaded.paragraph(1).unwrap().effective().unwrap(), expected);
+    }
+}
+
+#[test]
+fn external_or_dangling_numbering_targets_still_refuse() {
+    let rels_name = "word/_rels/document.xml.rels";
+    let mut doc = open("<w:p/>", &[]);
+    let id = doc.create_list(ListTemplate::Decimal).unwrap();
+    doc.apply_list(p(0), id, 2).unwrap();
+    let initial = doc.to_bytes().unwrap();
+    let rels = String::from_utf8(part(&initial, rels_name)).unwrap();
+    for replacement in [
+        r#"Target="missing.xml""#,
+        r#"Target="https://example.invalid/numbering.xml" TargetMode="External""#,
+    ] {
+        let altered = rels.replace(r#"Target="numbering.xml""#, replacement);
+        assert_ne!(altered, rels);
+        let input = with_part(&initial, rels_name, altered.as_bytes());
+        let mut doc = Document::from_bytes(input.clone()).unwrap();
+        assert!(doc.paragraph(0).unwrap().effective().unwrap().properties.attribute("ind", "left").is_none());
+        assert_matches!(doc.apply_list(p(0), id, 2), Err(Error::InvalidNumbering));
+        assert_matches!(doc.restart_list(p(0), 7), Err(Error::InvalidNumbering));
+        assert_matches!(doc.create_list(ListTemplate::Decimal), Err(Error::InvalidNumbering));
+        assert_eq!(doc.to_bytes().unwrap(), input);
+    }
 }

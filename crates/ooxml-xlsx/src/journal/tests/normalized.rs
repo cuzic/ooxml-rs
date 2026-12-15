@@ -13,11 +13,12 @@ use super::*;
 use crate::journal::commit::SaveMutant;
 use crate::journal::normalized::{NormMutant, NormalizedCell};
 use crate::journal::JournalError;
+#[cfg(feature = "fault-injection")]
 use crate::journal::op::WriteValue;
 use crate::worksheet::CellValue;
 
 /// A refused read (an out-of-order sheet) compares by its error text.
-type Grid = Vec<((usize, CellIndex), Result<NormalizedCell, String>)>;
+pub(super) type Grid = Vec<((usize, CellIndex), Result<NormalizedCell, String>)>;
 
 /// Both fixture sheets' used range plus one row and one column around it
 /// (every fixture's used range is within A1:H6).
@@ -35,7 +36,7 @@ fn read_grid(j: &mut Journal) -> Grid {
     out
 }
 
-fn first_diff_grid(a: &Grid, b: &Grid) -> Option<String> {
+pub(super) fn first_diff_grid(a: &Grid, b: &Grid) -> Option<String> {
     a.iter().zip(b).find_map(|((p, x), (_, y))| {
         (x != y).then(|| format!("{p:?}: {x:?} != {y:?}"))
     })
@@ -249,6 +250,21 @@ fn a_style_write_strips_a_style_sensitive_dependent() {
 }
 
 #[test]
+fn range_read_masks_style_sensitive_caches() {
+    let mut journal = journal_with(
+        &sensitive_workbook(),
+        None,
+        &[c1("A1", CellCall::Font(bold()))],
+    );
+    let range = crate::CellRange::parse("A1:E1").unwrap();
+    let read = journal.read_range(0, range, &crate::ReadOptions::default()).unwrap();
+    for cell in [&read.cells[2], &read.cells[4]] {
+        assert!(cell.has_formula);
+        assert_eq!(cell.value, crate::ReadValue::Blank);
+    }
+}
+
+#[test]
 fn each_normalized_mutant_breaks_the_reload_law() {
     let cases: [(NormMutant, Vec<u8>, Vec<OpInput>); 4] = [
         (NormMutant::IgnoreStrip, oracle_workbook("A1:C5"), strip_ops()),
@@ -420,7 +436,7 @@ fn a_read_after_a_panicked_write_is_the_pre_panic_read() {
 fn a_broken_journal_refuses_a_normalized_read() {
     let mut j = journal_with(&oracle_workbook("A1:C5"), None, &[num("A1", 2.0)]);
     j.broken = true;
-    assert!(matches!(j.read_normalized(0, at("A1")), Err(JournalError::Broken)));
+    assert!(matches!(j.read_normalized(0, at("A1")), Err(JournalError::Broken { .. })));
 }
 
 /// m1: after the log is cut and a different op appended, the log has the
@@ -430,10 +446,8 @@ fn the_calc_cache_does_not_survive_a_cut_log() {
     for (m, stale) in [(None, false), (Some(NormMutant::OldCacheKey), true)] {
         let mut j = journal_with(&oracle_workbook("A1:C5"), m, &[num("A1", 9.0)]);
         let _ = j.read_normalized(0, at("C1")).unwrap();
-        // what J3's `truncate(0)` does: the log emptied, the shadow replayed
-        j.log.clear();
-        j.next_seq = 1;
-        j.rebuild().unwrap();
+        // the log emptied and the shadow replayed, by the real call
+        j.truncate(0).unwrap();
         j.append(Api::Native, num("A3", 10.0)).unwrap();
         let _ = j.read_normalized(0, at("C1")).unwrap();
         let cached = format!("{:?}", j.calc_cache.as_ref().unwrap().inputs);
@@ -442,6 +456,96 @@ fn the_calc_cache_does_not_survive_a_cut_log() {
         if m.is_none() {
             // C1 = A1*2 is not under A3's change, and reads its cache
             assert_eq!(value(&mut j, 0, "C1"), CellValue::Number(2.0));
+        }
+    }
+}
+
+/// Serial range reads can be compared directly with the scalar value.
+fn check_range_scalar_reads(j: &mut Journal, sheet: usize, read: &crate::RangeRead) {
+    use crate::ReadValue;
+
+    for row in read.range.first.row..=read.range.last.row {
+        for col in read.range.first.col..=read.range.last.col {
+            let at = CellIndex { row, col };
+            let offset = (row - read.range.first.row) * read.width + col - read.range.first.col;
+            let cell = &read.cells[offset as usize];
+            let scalar = j.read_normalized(sheet, at).unwrap();
+            // In these fixtures and generated writes, dates are stored as
+            // styled numbers, so Serial preserves the scalar value directly.
+            let value = match scalar.value {
+                CellValue::Empty => ReadValue::Blank,
+                CellValue::Number(value) => ReadValue::Number(value),
+                CellValue::String(value) => ReadValue::Text(value),
+                CellValue::Bool(value) => ReadValue::Bool(value),
+                CellValue::Error(value) => ReadValue::Error(value),
+                // `t="d"` (a generated `IsoDate` write, U4b-2) is non-scalar under
+                // both date options (U5): only its formula role is compared
+                CellValue::Date(_) => {
+                    assert_eq!(cell.has_formula, scalar.content.is_formula(), "sheet {sheet} {at}");
+                    continue;
+                }
+            };
+            assert_eq!(
+                cell.has_formula,
+                scalar.content.is_formula(),
+                "sheet {sheet} {at}"
+            );
+            assert_eq!(cell.value, value, "sheet {sheet} {at}");
+        }
+    }
+}
+
+proptest! {
+    #![proptest_config(ProptestConfig::with_cases(cases()))]
+
+    #[test]
+    fn range_reads_follow_reload_law(case in case_s()) {
+        use crate::{DateRead, FormulaRead, ReadOptions, UsedRange};
+
+        let mut pair = drive(&case, &mut Tally::default(), &mut FaultQueue::new());
+        let sheet_count = pair.j.shadow().sheet_names().count();
+        let mut before = Vec::new();
+        let mut extents = Vec::new();
+        for sheet in 0..sheet_count {
+            let extent = pair.j.used_range(sheet, UsedRange::Stored).map_err(|e| format!("{e:?}"));
+            if let Ok(Some(range)) = extent {
+                for dates in [DateRead::Typed, DateRead::Serial] {
+                    for formulas in [FormulaRead::Omit, FormulaRead::Text] {
+                        let opts = ReadOptions { dates, formulas, ..ReadOptions::default() };
+                        let read = pair.j.read_range(sheet, range, &opts).map_err(|e| format!("{e:?}"));
+                        if dates == DateRead::Serial
+                            && formulas == FormulaRead::Omit
+                            && let Ok(read) = &read
+                        {
+                            check_range_scalar_reads(&mut pair.j, sheet, read);
+                        }
+                        before.push((sheet, range, opts, read));
+                    }
+                }
+            }
+            extents.push(extent);
+        }
+        let mut reopened = Workbook::from_bytes(pair.j.save().unwrap()).unwrap();
+        assert_eq!(reopened.sheet_names().count(), sheet_count);
+        for (sheet, extent) in extents.into_iter().enumerate() {
+            // As in read_grid, compare refusals on out-of-order sheets by
+            // their error text. A non-worksheet has no stored extent.
+            let after = reopened.worksheet_by_index(sheet)
+                .and_then(|ws| ws.used_range(UsedRange::Stored))
+                .map_err(|e| format!("{:?}", JournalError::Op(e)));
+            assert_eq!(extent, after, "{case:?}, sheet {sheet}");
+        }
+        for (sheet, range, opts, read) in before {
+            let mut after = reopened.worksheet_by_index(sheet).unwrap().read_range(range, &opts)
+                .map_err(|e| format!("{:?}", JournalError::Op(e)));
+            let mut read = read;
+            // ADR-0024 §6.1 excludes session style indices from the Reload law.
+            for result in [&mut read, &mut after].into_iter().filter_map(|result| result.as_mut().ok()) {
+                for cell in &mut result.cells {
+                    cell.style = 0;
+                }
+            }
+            assert_eq!(read, after, "{case:?}, sheet {sheet}, {range}, {opts:?}");
         }
     }
 }

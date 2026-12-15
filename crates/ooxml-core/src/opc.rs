@@ -12,6 +12,8 @@
 //! Part names in this crate are zip entry names: no leading `/`
 //! (`xl/workbook.xml`). OPC's `/`-prefixed names are converted on input.
 
+use std::collections::BTreeMap;
+
 use crate::error::{Error, Result};
 use crate::name::{CONTENT_TYPES_NS, PACKAGE_RELATIONSHIPS_NS, QName};
 use crate::xml::XmlDocument;
@@ -30,6 +32,7 @@ pub const REL_OFFICE_DOCUMENT: &str =
 pub struct ContentTypes {
     defaults: Vec<(String, String)>,
     overrides: Vec<(String, String)>,
+    first_override: BTreeMap<String, usize>,
 }
 
 impl ContentTypes {
@@ -50,7 +53,7 @@ impl ContentTypes {
             } else if e.is(QName::new(CONTENT_TYPES_NS, "Override"))
                 && let (Some(p), Some(t)) = (get("PartName"), get("ContentType"))
             {
-                ct.overrides.push((p.trim_start_matches('/').to_owned(), t));
+                ct.push_override(&p, &t);
             }
         }
         Ok(ct)
@@ -69,6 +72,7 @@ impl ContentTypes {
     /// Records a new override (after [`crate::Package::add_part`] or
     /// [`crate::Package::set_content_type`] wrote it to the XML).
     pub(crate) fn push_override(&mut self, part: &str, content_type: &str) {
+        self.first_override.entry(normalize_part_name(part)).or_insert(self.overrides.len());
         self.overrides.push((part.trim_start_matches('/').to_owned(), content_type.to_owned()));
     }
 
@@ -89,15 +93,22 @@ impl ContentTypes {
     /// Drops every override for `part` (after [`crate::Package::remove_part`]
     /// removed it from the XML).
     pub(crate) fn remove_override(&mut self, part: &str) {
+        let size = self.overrides.len();
         self.overrides.retain(|(p, _)| !same_part_name(p, part));
+        if self.overrides.len() != size {
+            self.first_override.clear();
+            for (i, (name, _)) in self.overrides.iter().enumerate() {
+                self.first_override.entry(normalize_part_name(name)).or_insert(i);
+            }
+        }
     }
 
     /// Content type of a part: an override, else the extension default.
-    /// Comparison is ASCII case-insensitive, as OPC requires.
+    /// Overrides match by OPC part-name equivalence in document order.
     pub fn content_type_of(&self, part: &str) -> Option<&str> {
         let part = part.trim_start_matches('/');
-        if let Some((_, t)) = self.overrides.iter().find(|(p, _)| p.eq_ignore_ascii_case(part)) {
-            return Some(t);
+        if let Some(&i) = self.first_override.get(&normalize_part_name(part)) {
+            return Some(&self.overrides[i].1);
         }
         let ext = part.rsplit_once('.').map(|(_, e)| e)?;
         self.defaults.iter().find(|(e, _)| e.eq_ignore_ascii_case(ext)).map(|(_, t)| t.as_str())
@@ -144,7 +155,11 @@ pub(crate) fn normalize_part_name(s: &str) -> String {
 
 /// OPC part-name equivalence (see [`normalize_part_name`]).
 pub(crate) fn same_part_name(a: &str, b: &str) -> bool {
-    normalize_part_name(a) == normalize_part_name(b)
+    if a.contains('%') || b.contains('%') {
+        normalize_part_name(a) == normalize_part_name(b)
+    } else {
+        a.trim_start_matches('/').eq_ignore_ascii_case(b.trim_start_matches('/'))
+    }
 }
 
 /// Is a relationship's target inside or outside the package?
@@ -295,9 +310,11 @@ pub fn relative_target(source: Option<&str>, part: &str) -> String {
     out.join("/")
 }
 
-/// Resolves a relative relationship target against its source part.
+/// Resolves a relationship target against its source part.
+/// Surrounding XML whitespace is ignored for the `xsd:anyURI` value.
+/// The query and fragment are omitted from the returned part name.
 pub fn resolve_target(source: Option<&str>, target: &str) -> String {
-    let target = target.split(['#', '?']).next().unwrap_or_default();
+    let target = xml_trim(target).split(['#', '?']).next().unwrap_or_default();
     let mut segs: Vec<&str> = Vec::new();
     if let Some(abs) = target.strip_prefix('/') {
         segs.extend(abs.split('/'));
@@ -323,6 +340,58 @@ pub fn resolve_target(source: Option<&str>, target: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn content_type_overrides_use_opc_equivalence_in_document_order() {
+        let xml = concat!(
+            r#"<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">"#,
+            r#"<Default Extension="xml" ContentType="application/xml"/>"#,
+            r#"<Override PartName="/p/%E6%B3%A8.xml" ContentType="application/first+xml"/>"#,
+            r#"<Override PartName="/p/注.xml" ContentType="application/second+xml"/>"#,
+            r#"<Override PartName="/p/図.xml" ContentType="application/figure+xml"/>"#,
+            r#"<Override PartName="/p/Case.xml" ContentType="application/case+xml"/>"#,
+            "</Types>",
+        );
+        let types = ContentTypes::parse(xml.as_bytes()).unwrap();
+        assert_eq!(types.content_type_of("p/注.xml"), Some("application/first+xml"));
+        assert_eq!(types.content_type_of("/P/%e6%b3%a8.XML"), Some("application/first+xml"));
+        assert_eq!(types.content_type_of("p/%E5%9B%B3.xml"), Some("application/figure+xml"));
+        assert_eq!(types.content_type_of("p/case.XML"), Some("application/case+xml"));
+        assert_eq!(types.content_type_of("p/other.XML"), Some("application/xml"));
+    }
+
+    #[test]
+    fn resolves_internal_target_values_without_rewriting_the_raw_relationship() {
+        let bytes = br#"<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">
+            <Relationship Id="rId1" Type="urn:example:internal" Target="&#x9;../a.xml?key=value#part&#xD;"/>
+            <Relationship Id="rId2" Type="urn:example:external" TargetMode="External" Target="&#x9;https://example.invalid/a#part&#xA;"/>
+        </Relationships>"#;
+        let rels = Relationships::parse(Some("p/x/doc.xml"), bytes).unwrap();
+        let internal = rels.by_id("rId1").unwrap();
+        assert_eq!(internal.target, "\t../a.xml?key=value#part\r");
+        assert_eq!(rels.resolve(internal).as_deref(), Some("p/a.xml"));
+        let external = rels.by_id("rId2").unwrap();
+        assert_eq!(external.target, "\thttps://example.invalid/a#part\n");
+        assert_eq!(rels.resolve(external), None);
+        assert!(Relationships::parse(
+            None,
+            br#"<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="urn:example:internal"/></Relationships>"#,
+        ).is_err());
+
+        let source = Some("p/x/doc.xml");
+        for (target, expected) in [
+            (" \t/a.xml#part\n", "a.xml"),
+            ("\r../path%20name.xml?key=value ", "p/path%20name.xml"),
+            ("\u{a0}a.xml", "p/x/\u{a0}a.xml"),
+            ("a file.xml", "p/x/a file.xml"),
+            ("a.xml #part", "p/x/a.xml "),
+            ("", "p/x"),
+            ("\t \n", "p/x"),
+            ("\t#part\n", "p/x"),
+        ] {
+            assert_eq!(resolve_target(source, target), expected, "{target:?}");
+        }
+    }
 
     #[test]
     fn names() {

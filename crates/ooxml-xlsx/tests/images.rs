@@ -36,6 +36,53 @@ fn unchanged_except(before: &Package, after: &Package, allowed: &[&str]) {
 }
 
 #[test]
+fn reads_picture_edit_as_using_xml_token_whitespace() {
+    let mut workbook = Workbook::new().unwrap();
+    let coordinates = Anchor::two_cell(at(1, 2), at(3, 4));
+    workbook.worksheet().unwrap().insert_image(
+        coordinates.edit_as(EditAs::Absolute),
+        &Image::from_bytes(BLUE).unwrap(),
+    ).unwrap();
+    let base = workbook.to_bytes().unwrap();
+    for (token, mode, wrapped) in [
+        (None, Some(EditAs::TwoCell), false),
+        (Some("absolute"), Some(EditAs::Absolute), false),
+        (Some(" absolute "), Some(EditAs::Absolute), false),
+        (Some("&#x9;absolute&#xA;"), Some(EditAs::Absolute), false),
+        (Some("&#xD;oneCell "), Some(EditAs::OneCell), false),
+        (Some(" twoCell"), Some(EditAs::TwoCell), false),
+        (Some("\u{a0}absolute"), None, false),
+        (Some("abs olute"), None, false),
+        (Some("Absolute"), None, false),
+        (Some(""), None, false),
+        (Some("unknown"), None, false),
+        (Some(" absolute "), None, true),
+    ] {
+        let mut package = Package::from_bytes(base.clone()).unwrap();
+        let drawing = String::from_utf8(package.read_part(DRAWING).unwrap()).unwrap();
+        let attribute = token.map_or_default(|token| format!(r#" editAs="{token}""#));
+        let mut edited = drawing.replacen(r#" editAs="absolute""#, &attribute, 1);
+        if wrapped {
+            let start = edited.find("<xdr:twoCellAnchor").unwrap();
+            let close = "</xdr:twoCellAnchor>";
+            let end = edited.find(close).unwrap() + close.len();
+            edited = format!(
+                r#"{}<mc:AlternateContent xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"><mc:Choice Requires="xdr">{}</mc:Choice><mc:Fallback/></mc:AlternateContent>{}"#,
+                &edited[..start], &edited[start..end], &edited[end..],
+            );
+        }
+        package.set_part(DRAWING, edited.into_bytes()).unwrap();
+        let input = package.to_bytes().unwrap();
+        let mut reopened = Workbook::from_bytes(input.clone()).unwrap();
+        let images = reopened.worksheet().unwrap().images().unwrap();
+        assert_eq!(images.len(), 1);
+        let expected = mode.map_or(Anchor::Unresolved, |mode| coordinates.edit_as(mode));
+        assert_eq!(images[0].anchor, expected, "{token:?}, wrapped={wrapped}");
+        assert_eq!(reopened.to_bytes().unwrap(), input);
+    }
+}
+
+#[test]
 fn replacing_image_bytes_preserves_drawings_and_reindexes_media() {
     let mut wb = Workbook::new().unwrap();
     put(&mut wb).unwrap();

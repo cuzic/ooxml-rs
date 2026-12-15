@@ -26,6 +26,22 @@ class CellError:
         return self.code
 
 
+@dataclass(frozen=True)
+class DefinedName:
+    """A defined name as stored. ``scope`` is ``None`` for a workbook-wide
+    name, else the sheet's name; ``invalid_scope`` holds a stored
+    ``localSheetId`` that is not a sheet position. ``formula`` is the file
+    form (no ``=``)."""
+
+    name: str
+    formula: str
+    scope: str | None = None
+    comment: str | None = None
+    hidden: bool = False
+    builtin: bool = False
+    invalid_scope: str | None = None
+
+
 class _Clear:
     """Sentinel: clear the value (never creates a blank cell)."""
 

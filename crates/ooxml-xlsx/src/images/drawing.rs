@@ -1,5 +1,8 @@
 use std::fmt::Write;
 
+use ooxml_core::EnumType;
+use ooxml_schema::dml::EditAsValues;
+
 use super::*;
 
 pub(super) struct Position {
@@ -202,11 +205,13 @@ fn position(node: &RawNode) -> Option<Anchor> {
             ))
         }
         "twoCellAnchor" => {
-            let edit_as = match node.attr(attr("editAs")) {
-                Some("oneCell") => EditAs::OneCell,
-                Some("absolute") => EditAs::Absolute,
-                None | Some("twoCell") => EditAs::TwoCell,
-                _ => return None,
+            let mode = node
+                .attr(attr("editAs"))
+                .map_or(Some(EditAsValues::TwoCell), EditAsValues::parse)?;
+            let edit_as = match mode {
+                EditAsValues::OneCell => EditAs::OneCell,
+                EditAsValues::Absolute => EditAs::Absolute,
+                EditAsValues::TwoCell => EditAs::TwoCell,
             };
             Some(Anchor::two_cell(marker("from")?, marker("to")?).edit_as(edit_as))
         }

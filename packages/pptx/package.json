@@ -1,0 +1,24 @@
+{
+  "name": "@ooxml-rs/pptx",
+  "version": "0.1.0",
+  "type": "module",
+  "license": "MIT OR Apache-2.0",
+  "exports": {
+    "./template": {
+      "types": "./src/template.d.ts",
+      "node": "./src/template-node.js",
+      "default": "./src/template.js"
+    },
+    "./bundle": {
+      "types": "./dist/template.bundle.d.ts",
+      "default": "./dist/template.bundle.js"
+    }
+  },
+  "files": ["src", "wasm", "dist", "LICENSE-MIT", "LICENSE-APACHE"],
+  "devDependencies": {
+    "@xmldom/xmldom": "0.9.12",
+    "docxtemplater": "3.68.6",
+    "esbuild": "0.28.1",
+    "pizzip": "3.2.0"
+  }
+}

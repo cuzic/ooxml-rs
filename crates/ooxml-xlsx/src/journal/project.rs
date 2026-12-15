@@ -30,6 +30,14 @@ pub(crate) fn first_diff(a: &Model, b: &Model) -> Option<String> {
         .map(|k| format!("{k}: {:?} vs {:?}", a.0.get(k), b.0.get(k)))
 }
 
+/// The paths of every item that differs.
+pub(crate) fn diff_keys(a: &Model, b: &Model) -> Vec<String> {
+    let mut keys: Vec<&String> = a.0.keys().chain(b.0.keys()).collect();
+    keys.sort();
+    keys.dedup();
+    keys.into_iter().filter(|k| a.0.get(*k) != b.0.get(*k)).cloned().collect()
+}
+
 /// A cell value as P sees it: storage is not a type (decision A4).
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) enum Val {
@@ -90,6 +98,10 @@ pub(crate) struct BaseCell {
     pub(crate) style: String,
     /// The formula's kind and attributes (`ca`, array range, data table), debug form.
     pub(crate) formula_shape: String,
+    /// A storage type P does not model (`t="d"`, an unknown `t`) or an
+    /// unparsable number: the raw `t` and `v`, which P compares (`value` is
+    /// `Empty` then). Content as P compares it includes this (ADR-0024 §4.4, R3).
+    pub(crate) raw: Option<(Option<String>, String)>,
 }
 
 pub(crate) fn project(bytes: &[u8]) -> Model {
@@ -867,6 +879,7 @@ fn cells_and_rows(
                     .as_ref()
                     .map_or_default(|(_, k, a)| format!("{k:?} {a:?}")),
                 value,
+                raw: raw_value.clone(),
                 formula: formula.map(|(t, _, _)| t),
             });
         }

@@ -100,7 +100,56 @@ pub(crate) struct Spot {
     cell_insert_at: usize,
 }
 
+pub(crate) struct IndexedCells<'a> {
+    part: &'a str,
+    sheet_data: Option<&'a RawNode>,
+    index: &'a crate::index::SheetIndex,
+    rows: &'a [crate::index::RowEntry],
+    previous_row: usize,
+}
+
+impl<'a> IndexedCells<'a> {
+    /// Borrow a cell without copying its node or undo metadata.
+    pub(crate) fn node(&mut self, at: CellIndex) -> Result<Option<&'a RawNode>> {
+        let row_no = at.row + 1;
+        let previous = self.previous_row;
+        let row_index = if self.rows.get(previous).is_some_and(|row| row.row == row_no) {
+            previous
+        } else if self.rows.get(previous + 1).is_some_and(|row| row.row == row_no) {
+            previous + 1
+        } else {
+            let Ok(index) = self.rows.binary_search_by_key(&row_no, |row| row.row) else {
+                return Ok(None);
+            };
+            index
+        };
+        self.previous_row = row_index;
+        let row = &self.rows[row_index];
+        let cells = self.index.target_cells(row, self.part)?;
+        let Ok(cell_index) = cells.binary_search_by_key(&at.col, |cell| cell.0) else {
+            return Ok(None);
+        };
+        let node = self.sheet_data
+            .and_then(|data| data.children()[row.item].as_element())
+            .and_then(|row| row.children()[cells[cell_index].1].as_element());
+        if let Some(cell) = node {
+            crate::worksheet::check_located_cell(cell)?;
+        }
+        Ok(node)
+    }
+}
+
 impl Workbook {
+    pub(crate) fn indexed_cells(&mut self, sheet: usize) -> Result<IndexedCells<'_>> {
+        self.check_poisoned()?;
+        self.ensure_index(sheet)?;
+        let part = self.sheets[sheet].part.as_deref().ok_or_else(|| Error::Malformed("worksheet part".into()))?;
+        let doc = self.pkg.xml_part(part)?;
+        let index = self.indexes.get(&sheet).expect("built by ensure_index");
+        let rows = index.target_rows(part)?;
+        Ok(IndexedCells { part, sheet_data: crate::index::sheet_data(doc), index, rows, previous_row: 0 })
+    }
+
     pub(crate) fn cell_spot(&mut self, sheet: usize, at: CellIndex) -> Result<(String, Spot)> {
         self.check_poisoned()?;
         self.ensure_index(sheet)?;
@@ -210,9 +259,14 @@ impl Workbook {
                     doc.remove_element_at(&[si, ri, ci], clean);
                     index.cell_removed(row_no, at.col, ci);
                     let row = doc.root().children()[si].as_element().and_then(|sd| sd.children()[ri].as_element());
-                    // a row the session created has no source span, whichever
-                    // snapshot saw it (a snapshot taken later saw it as existing)
-                    let session_row = row.is_some_and(|r| r.span().is_none())
+                    // a row the session created has no source span; it goes only
+                    // if this snapshot saw no row (a snapshot taken after the
+                    // row was made saw it as existing and keeps it)
+                    #[cfg(test)]
+                    let saw_row = marks[2].is_some() && !crate::mutant_hooks::on(crate::mutant_hooks::Hook::DropSeenRow);
+                    #[cfg(not(test))]
+                    let saw_row = marks[2].is_some();
+                    let session_row = !saw_row && row.is_some_and(|r| r.span().is_none())
                         && row.is_some_and(|r| r.children().is_empty() && r.attrs().iter().all(|a| a.name().is(sml::Row::ATTR_R)));
                     if session_row {
                         doc.remove_element_at(&[si, ri], clean);
@@ -239,6 +293,11 @@ impl Workbook {
         #[cfg(not(test))]
         let no_derived = false;
         if let Some((c, prec)) = snapshot.formula.as_ref().filter(|_| !no_derived) {
+            // Defensive and equivalent today (review pr534 m2): a restore only
+            // follows an edit of this cell that removed its census entry, and
+            // `Census::remove` already marked the sheet disturbed. It would
+            // matter for a restore into a cell that never held a formula.
+            self.census.disturbed.insert(c.sheet);
             let fid = self.census.push(c.clone());
             if let Some(g) = self.graph.as_mut() {
                 g.add(fid, prec.clone());
@@ -326,6 +385,38 @@ mod tests {
 
     fn at(a1: &str) -> CellIndex {
         CellIndex::parse(a1).unwrap()
+    }
+
+    #[test]
+    fn indexed_cells_follow_sparse_and_backward_rows_and_match_locate_refusals() {
+        let head = HEAD.replace("<worksheet ", r#"<worksheet xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006" "#);
+        let rows = concat!(
+            r#"<row r="1"><c r="A1" s="1"/><c r="C1" s="2"/></row>"#,
+            r#"<row r="7"><c r="B7" s="3"/></row>"#,
+            r#"<row r="8"><mc:AlternateContent><mc:Fallback/></mc:AlternateContent></row>"#,
+            r#"<row r="10"><c r="A10" t="inlineStr"><is><mc:AlternateContent><mc:Fallback/></mc:AlternateContent></is></c></row>"#,
+        );
+        let xml = format!("{head}{rows}{TAIL}");
+        let mut single = open(&xml);
+        let mut batch = open(&xml);
+        let mut cells = batch.indexed_cells(0).unwrap();
+        fn test_style(node: &RawNode) -> String {
+            node.attr(ooxml_core::QName::new("", "s")).unwrap_or_default().to_owned()
+        }
+        for address in ["B7", "C1", "A1", "B1", "A2", "B7", "A8", "A10", "B7"] {
+            let expected = single.snapshot_cell(0, at(address))
+                .map(|snapshot| snapshot.node().map(test_style))
+                .map_err(|error| error.to_string());
+            let actual = cells.node(at(address))
+                .map(|node| node.map(test_style))
+                .map_err(|error| error.to_string());
+            assert_eq!(actual, expected, "{address}");
+            if ["A8", "A10"].contains(&address) {
+                assert!(actual.is_err(), "{address}");
+            } else {
+                assert!(actual.is_ok(), "{address}");
+            }
+        }
     }
 
     fn part(wb: &mut Workbook) -> String {
@@ -602,8 +693,11 @@ mod tests {
     }
 
     #[test]
-    fn a_session_row_goes_whichever_snapshot_saw_it() {
-        // M1: F6's snapshot saw no row 6, A6's snapshot saw the one F6 created
+    fn a_session_row_goes_with_the_snapshot_that_saw_none() {
+        // F6's snapshot saw no row 6, A6's snapshot saw the one F6 created: the
+        // newest snapshot first brings the original back; the other order
+        // leaves the row the later snapshot saw (PR #302 M2: only a snapshot
+        // that saw no row drops it)
         for a_first in [true, false] {
             let xml = sheet_xml();
             let mut wb = open(&xml);
@@ -614,12 +708,13 @@ mod tests {
             if a_first {
                 wb.restore_cell(0, at("A6"), &a6, RestoreStyle::Snapshot).unwrap();
                 wb.restore_cell(0, at("F6"), &f6, RestoreStyle::Snapshot).unwrap();
+                assert_eq!(part(&mut wb), xml);
+                assert!(!doc_dirty(&mut wb));
             } else {
                 wb.restore_cell(0, at("F6"), &f6, RestoreStyle::Snapshot).unwrap();
                 wb.restore_cell(0, at("A6"), &a6, RestoreStyle::Snapshot).unwrap();
+                assert!(part(&mut wb).contains("<row r=\"6\"/>"));
             }
-            assert_eq!(part(&mut wb), xml, "a_first={a_first}");
-            assert!(!doc_dirty(&mut wb), "a_first={a_first}");
         }
     }
 
@@ -807,5 +902,30 @@ mod tests {
         let r = wb.worksheet().unwrap().write_cells(&[(at("C1"), CellWrite::Number(f64::NAN))]);
         assert!(r.is_err());
         assert!(wb.registries.strings.is_some(), "an active registry stays");
+    }
+
+    /// PR #541 round 1 m1: a refused `set_hyperlink` with text leaves the
+    /// string registry as it found it. The text is planned (activating the
+    /// registry) before the cell write is refused.
+    #[test]
+    fn a_refused_set_hyperlink_does_not_activate_the_registry() {
+        use crate::{Link, LinkOptions};
+        let sheet = format!(
+            "{HEAD}{}{TAIL}",
+            r#"<row r="1"><c r="A1" t="s"><v>0</v></c><c r="B1"><f t="array" ref="B1:B2">1</f><v>1</v></c></row><row r="2"><c r="B2"><v>1</v></c></row>"#
+        );
+        let sst = r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<sst xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" count="5" uniqueCount="1"><si><t>zero</t></si></sst>"#;
+        let mut pkg = Package::from_bytes(TEMPLATE).unwrap();
+        pkg.set_part(PART, sheet.into_bytes()).unwrap();
+        pkg.set_part(SST, sst.as_bytes().to_vec()).unwrap();
+        let mut wb = Workbook::from_bytes(pkg.to_bytes().unwrap()).unwrap();
+        let opts = LinkOptions { text: Some("x".into()), ..Default::default() };
+        let r = wb.worksheet().unwrap().set_hyperlink("B2", &Link::Url("https://e.com".into()), &opts);
+        std::assert_matches!(r, Err(crate::Error::ArrayResultCell { .. }));
+        assert!(wb.registries.strings.is_none(), "set_hyperlink");
+        // an accepted call activates
+        wb.worksheet().unwrap().set_hyperlink("A1", &Link::Url("https://e.com".into()), &opts).unwrap();
+        assert!(wb.registries.strings.is_some());
     }
 }

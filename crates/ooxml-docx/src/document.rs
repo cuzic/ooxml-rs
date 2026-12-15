@@ -28,6 +28,9 @@ use crate::story::{
 use crate::text::{Piece, check_text_only, current_pieces, lacks_needed_preserve, map_text, needs_preserve, run_text};
 use crate::{RunContext, WriteProtection};
 
+const WORD_REL: &str = "http://schemas.openxmlformats.org/officeDocument/2006/relationships/";
+const GLOSSARY_REL: &str = "http://schemas.openxmlformats.org/officeDocument/2006/relationships/glossaryDocument";
+
 /// A document-level write gate (ADR-0004 §6, W1–W3), computed at open.
 #[derive(Clone, Debug)]
 enum Gate {
@@ -91,7 +94,7 @@ pub struct Document {
     /// paragraphs a value never used before in this `Document`.
     gen_counter: u64,
     gates: Vec<Gate>,
-    /// Parts named by the main part's settings relationships (ADR-0007 §6.3).
+    /// Stored names resolved from the main part's settings relationships (ADR-0007 §6.3).
     pub(crate) settings_parts: Vec<String>,
     /// The part named by the main part's styles relationship (ADR-0007 §5).
     pub(crate) styles_part: Option<String>,
@@ -158,33 +161,42 @@ impl Document {
         fields::bookmark_names(xml.root(), &mut bookmarks);
 
         let rels = pkg.relationships(&main)?;
-        let target = |rel_type: &str| -> Vec<String> {
+        let target = |rel_type: &str, allow_equivalent: bool| -> Vec<String> {
             rels.by_type(rel_type)
                 .filter(|r| r.target_mode == TargetMode::Internal)
                 .filter_map(|r| rels.resolve(r))
-                .filter(|n| pkg.contains(n))
+                .filter_map(|name| {
+                    if allow_equivalent {
+                        stored_story_part(&pkg, name)
+                    } else {
+                        pkg.contains(&name).then_some(name)
+                    }
+                })
                 .collect()
         };
         // Every settings relationship (ECMA-376 allows one; with more, any
         // part that turns a gate on turns it on, review round 3, m11).
-        let settings = target(SETTINGS_RELATIONSHIP);
+        let settings = target(SETTINGS_RELATIONSHIP, true);
         let settings_parts = settings.clone();
         // two styles relationships: the style operations fail closed (review of
         // PR #59, n3), as settings do with AmbiguousSettings
-        let styles_targets = target(STYLES_RELATIONSHIP);
+        let styles_targets = target(STYLES_RELATIONSHIP, false);
         let styles_ambiguous = styles_targets.len() > 1;
         let styles_part = styles_targets.into_iter().next();
         let story_parts: Vec<(StoryKind, String)> = STORY_KINDS
             .iter()
             .zip(STORY_RELATIONSHIPS)
-            .flat_map(|(&k, t)| target(t).into_iter().map(move |n| (k, n)))
+            .flat_map(|(&kind, rel_type)| {
+                let allow_equivalent = matches!(kind, StoryKind::Header | StoryKind::Footer);
+                target(rel_type, allow_equivalent).into_iter().map(move |part| (kind, part))
+            })
             .collect();
-        let related = |kind| {
+        let related = |kind, allow_equivalent| {
             let relation = format!("http://schemas.openxmlformats.org/officeDocument/2006/relationships/{kind}");
-            target(&relation).into_iter().next()
+            target(&relation, allow_equivalent).into_iter().next()
         };
-        let theme_part = related("theme");
-        let numbering_part = related("numbering");
+        let theme_part = related("theme", false);
+        let numbering_part = related("numbering", true);
         let mut seen = std::collections::BTreeSet::new();
         for (kind, part) in story_parts {
             if !seen.insert(part.clone()) || part == main {
@@ -285,7 +297,7 @@ impl Document {
             gates.push(Gate::StaleFieldRisk(refused));
         }
         let main_root = pkg.parsed_part(&main).expect("parsed above").root();
-        let uses = section_uses(main_root, &stories[0].index, &rels, even_and_odd);
+        let uses = section_uses(main_root, &stories[0].index, &pkg, &rels, even_and_odd);
         for story in &mut stories {
             if let Some(u) = uses.get(&story.id.part) {
                 story.sections.clone_from(u);
@@ -680,10 +692,20 @@ pub(crate) fn on_off(e: &RawNode) -> bool {
     e.attr(VAL).is_none_or(|v| ooxml_core::value::parse_on_off(v) != Some(false))
 }
 
+/// Looks up the stored header or footer name without rewriting its target.
+fn stored_story_part(pkg: &Package, resolved: String) -> Option<String> {
+    if pkg.contains(&resolved) {
+        Some(resolved)
+    } else {
+        pkg.part_name(&resolved).map(str::to_owned)
+    }
+}
+
 /// ADR-0007 §2.3: for each header or footer part, the sections that use it.
 fn section_uses(
     root: &RawNode,
     index: &BodyIndex,
+    pkg: &Package,
     rels: &ooxml_core::opc::Relationships,
     even_and_odd: bool,
 ) -> std::collections::HashMap<String, Vec<SectionUse>> {
@@ -713,7 +735,8 @@ fn section_uses(
                     .attr(R_ID)
                     .and_then(|id| rels.by_id(id))
                     .filter(|rel| rel.target_mode == TargetMode::Internal)
-                    .and_then(|rel| rels.resolve(rel));
+                    .and_then(|rel| rels.resolve(rel))
+                    .and_then(|resolved| stored_story_part(pkg, resolved));
                 current[hf][t] = part;
             }
         }
@@ -1080,8 +1103,12 @@ impl CustomProperties {
     fn read_for_field(pkg: &Package, field_name: Option<&str>) -> Result<Self> {
         let rels = pkg.package_relationships();
         let mut out = Self::default();
-        for name in rels.by_type(CUSTOM_PROPERTIES_RELATIONSHIP).filter_map(|r| rels.resolve(r)).filter(|n| pkg.contains(n)) {
-            let doc = XmlDocument::parse(&pkg.read_part(&name)?)?;
+        for name in rels
+            .by_type(CUSTOM_PROPERTIES_RELATIONSHIP)
+            .filter_map(|rel| rels.resolve(rel))
+            .filter_map(|target| pkg.part_name(&target))
+        {
+            let doc = XmlDocument::parse(&pkg.read_part(name)?)?;
             let attr = |e: &RawNode, local| e.attr(QName::new("", local)).map(str::to_owned);
             for prop in doc.root().elements().filter(|e| e.is(QName::new(CUSTOM_PROPERTIES_NS, "property"))) {
                 let name = attr(prop, "name").unwrap_or_default();
@@ -1126,6 +1153,58 @@ impl Document {
     /// and auxiliary parts that are outside the public story index.
     pub(crate) fn registry_parts(&self, additional: &[&str]) -> Result<Vec<String>> {
         self.registry_parts_with_glossary(additional, true)
+    }
+
+    /// Story parts eligible for main-document annotation edits.
+    pub(crate) fn annotation_story_parts(&self) -> Result<Vec<String>> {
+        let mut parts = self.registry_parts_with_glossary(&[], false)?;
+        if let Some(glossary_parts) = self.glossary_only_story_parts() {
+            parts.retain(|part| !glossary_parts.contains(part));
+        }
+        Ok(parts)
+    }
+
+    /// Story parts related directly to the glossary alone.
+    fn glossary_only_story_parts(&self) -> Option<std::collections::BTreeSet<String>> {
+        let main = self.pkg.relationships(self.main_part_name()).ok()?;
+        let mut glossary_rels = main.by_type(GLOSSARY_REL);
+        let glossary = main.resolve(glossary_rels.next()?)?;
+        if glossary_rels.next().is_some() || !self.pkg.contains(&glossary) {
+            return None;
+        }
+        let relations = self.pkg.relationships(&glossary).ok()?;
+        let mut glossary_parts: std::collections::BTreeSet<_> = relations
+            .iter()
+            .filter(|rel| {
+                matches!(
+                    rel.rel_type.strip_prefix(WORD_REL),
+                    Some("header" | "footer" | "footnotes" | "endnotes" | "comments")
+                )
+            })
+            .filter_map(|rel| relations.resolve(rel))
+            .filter(|part| self.pkg.contains(part))
+            .collect();
+        if glossary_parts.is_empty() {
+            return None;
+        }
+
+        for story in self.stories() {
+            let part = story.id().part();
+            glossary_parts.remove(part);
+            let story_rels;
+            let relations = if part == self.main_part_name() {
+                &main
+            } else {
+                story_rels = self.pkg.relationships(part).ok()?;
+                &story_rels
+            };
+            for target in relations.iter().filter_map(|rel| relations.resolve(rel)) {
+                if let Some(stored) = self.pkg.part_name(&target) {
+                    glossary_parts.remove(stored);
+                }
+            }
+        }
+        Some(glossary_parts)
     }
 
     pub(crate) fn registry_parts_with_glossary(&self, additional: &[&str], glossary: bool) -> Result<Vec<String>> {

@@ -1,6 +1,6 @@
 # ADR-0021. Browser XLSX APIs compatible with SheetJS CE and ExcelJS
 
-- Status: **Proposed** (revision 4)
+- Status: **Accepted** (revision 4; owner decision 2026-12-15, see [Post-acceptance notes](#post-acceptance-notes))
 - Date: 2026-11-23
 - Repository baseline: `f88d02c`
 - Depends on [ADR-0001](0001-lossless-round-trip-architecture.md), [ADR-0003](0003-xlsx-phase1-formula-and-calc-state.md), [ADR-0006](0006-xlsx-phase2-shared-strings-and-styles.md), and [ADR-0009](0009-xlsx-phase3-sheet-operations.md).
@@ -143,10 +143,12 @@ Keep automatic Wasm initialization on the compatibility import path so the migra
 
 ## Open questions
 
-- Collect additional production call sites to prioritize profiles beyond the tested initial workflows.
-- Confirm whether the first release should include new workbook creation or ship the existing-file workflow first. Proposed default is the existing-file workflow.
-- Choose the public package name and entry point names. Proposed shape is a single ESM package with distinct `sheetjs` and `exceljs` subpaths and a common initialization export.
-- Confirm whether SheetJS consumers need formatted values, object-mode `sheet_to_json`, or dense cells in their first release. Proposed default is the sparse edit workflow followed by raw array export.
+Resolved by the owner on 2026-12-15 (see [Post-acceptance notes](#post-acceptance-notes)):
+
+- Production call sites: no further collection gates acceptance. New profiles are added when a caller needs them and fixtures verify them.
+- New workbook creation: included. SheetJS `book_new`, `book_append_sheet` and `aoa_to_sheet` and ExcelJS `addWorksheet` and row APIs are implemented.
+- Package and entry names: `@ooxml-rs/xlsx` with `./exceljs` and `./sheetjs` subpaths, as proposed.
+- SheetJS first release: formatted `w` values, object-mode `sheet_to_json` and dense (`!data`) sheets are implemented.
 
 ## Implementation notes
 
@@ -451,3 +453,40 @@ A nonpositive ExcelJS CSV maxRows leaves the browser reader
 unlimited, matching the pinned Node parser. Positive limits count
 returned rows after comment handling, ignoreEmpty, skipLines,
 and skipRows.
+
+## Post-acceptance notes
+
+### Acceptance (owner, 2026-12-15)
+
+The ADR is accepted as implemented. The implementation landed in #170 and
+follow-ups through #252, and it goes beyond the first milestone:
+
+- **SheetJS entry.** `read`/`write` and the file helpers, about sixty `utils`
+  functions (creation, `sheet_add_*`, `sheet_to_json`/`csv`/`html`/`formulae`,
+  A1 helpers, formatting), and `CFB`. The book types named in `src/sheetjs.d.ts`
+  include XLSX/XLSM, XLSB, BIFF2–8, CSV/TXT/PRN, DIF, DBF, SYLK, ETH, HTML,
+  RTF, ODS/FODS and XLML; the declarations and option contracts state which
+  direction each supports.
+- **ExcelJS entry.** `xlsx.load`/`writeBuffer`, Node `readFile`/`writeFile`,
+  streaming reader and writer, CSV, worksheet IDs and lookup, cell values
+  including rich text, formulas, hyperlinks, dates and errors, styles, notes,
+  tables, conditional formatting, data validation, images, page setup,
+  views, protection and defined names, as declared in `src/exceljs.d.ts`.
+- Inputs outside the verified contracts are rejected with `UNSUPPORTED_*`
+  errors (options, structure, cell, format, range, environment) rather than
+  approximated. The option matrices in `exceljs-option-contracts.mjs` and
+  `sheetjs-option-contracts.mjs` are the source of truth for accepted options.
+
+Owner decisions recorded with acceptance:
+
+1. **Browser verification moves into CI.** Acceptance criteria 2 and 6 were
+   verified by hand with `test/run-distribution.mjs`. A CI job runs the
+   distribution probes in Chromium and Firefox for changes that touch
+   `packages/xlsx` or `crates/ooxml-xlsx-wasm`.
+2. **The compatibility table is generated.** The published table of
+   supported APIs and options is generated from the option-contract files and
+   the type declarations, and a `--check` mode in CI keeps it in step with
+   the README.
+3. **Publication is deferred.** The package name and entry points above are
+   final. Publishing to npm is decided separately once the browser CI job and
+   the generated compatibility table have landed.

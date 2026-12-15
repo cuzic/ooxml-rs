@@ -23312,6 +23312,44 @@ impl ooxml_core::ElementSpec for DeletedFieldCode {
         ooxml_core::SimpleType::String,
     );
 }
+impl ooxml_core::schema::__private::Sealed for DeletedFieldCode {}
+impl ooxml_core::Detachable for DeletedFieldCode {
+    const UNIQUE_ATTRS: &'static [ooxml_core::UniqueAttr] = &[
+        ooxml_core::UniqueAttr {
+            element: ooxml_core::QName::new(NS_A, "defRPr"),
+            attr: ooxml_core::QName::new("", "smtId"),
+            default: Some("0"),
+        },
+        ooxml_core::UniqueAttr {
+            element: ooxml_core::QName::new(NS_A, "endParaRPr"),
+            attr: ooxml_core::QName::new("", "smtId"),
+            default: Some("0"),
+        },
+        ooxml_core::UniqueAttr {
+            element: ooxml_core::QName::new(NS_A, "rPr"),
+            attr: ooxml_core::QName::new("", "smtId"),
+            default: Some("0"),
+        },
+        ooxml_core::UniqueAttr {
+            element: ooxml_core::QName::new(NS_CS, "defRPr"),
+            attr: ooxml_core::QName::new("", "smtId"),
+            default: Some("0"),
+        },
+        ooxml_core::UniqueAttr {
+            element: ooxml_core::QName::new(NS_A, "cont"),
+            attr: ooxml_core::QName::new("", "name"),
+            default: None,
+        },
+        ooxml_core::UniqueAttr {
+            element: ooxml_core::QName::new(NS_A, "effectDag"),
+            attr: ooxml_core::QName::new("", "name"),
+            default: None,
+        },
+    ];
+}
+impl ooxml_core::SameType<DeletedText> for DeletedFieldCode {}
+impl ooxml_core::SameType<FieldCode> for DeletedFieldCode {}
+impl ooxml_core::SameType<Text> for DeletedFieldCode {}
 /// Read-only view of [`DeletedFieldCode`].
 #[derive(Clone, Debug)]
 pub struct DeletedFieldCodeView<'a>(pub ooxml_core::Lens<'a, DeletedFieldCode>);
@@ -23380,6 +23418,44 @@ impl ooxml_core::ElementSpec for DeletedText {
         ooxml_core::SimpleType::String,
     );
 }
+impl ooxml_core::schema::__private::Sealed for DeletedText {}
+impl ooxml_core::Detachable for DeletedText {
+    const UNIQUE_ATTRS: &'static [ooxml_core::UniqueAttr] = &[
+        ooxml_core::UniqueAttr {
+            element: ooxml_core::QName::new(NS_A, "defRPr"),
+            attr: ooxml_core::QName::new("", "smtId"),
+            default: Some("0"),
+        },
+        ooxml_core::UniqueAttr {
+            element: ooxml_core::QName::new(NS_A, "endParaRPr"),
+            attr: ooxml_core::QName::new("", "smtId"),
+            default: Some("0"),
+        },
+        ooxml_core::UniqueAttr {
+            element: ooxml_core::QName::new(NS_A, "rPr"),
+            attr: ooxml_core::QName::new("", "smtId"),
+            default: Some("0"),
+        },
+        ooxml_core::UniqueAttr {
+            element: ooxml_core::QName::new(NS_CS, "defRPr"),
+            attr: ooxml_core::QName::new("", "smtId"),
+            default: Some("0"),
+        },
+        ooxml_core::UniqueAttr {
+            element: ooxml_core::QName::new(NS_A, "cont"),
+            attr: ooxml_core::QName::new("", "name"),
+            default: None,
+        },
+        ooxml_core::UniqueAttr {
+            element: ooxml_core::QName::new(NS_A, "effectDag"),
+            attr: ooxml_core::QName::new("", "name"),
+            default: None,
+        },
+    ];
+}
+impl ooxml_core::SameType<DeletedFieldCode> for DeletedText {}
+impl ooxml_core::SameType<FieldCode> for DeletedText {}
+impl ooxml_core::SameType<Text> for DeletedText {}
 /// Read-only view of [`DeletedText`].
 #[derive(Clone, Debug)]
 pub struct DeletedTextView<'a>(pub ooxml_core::Lens<'a, DeletedText>);
@@ -23447,6 +23523,44 @@ impl ooxml_core::ElementSpec for FieldCode {
         ooxml_core::SimpleType::String,
     );
 }
+impl ooxml_core::schema::__private::Sealed for FieldCode {}
+impl ooxml_core::Detachable for FieldCode {
+    const UNIQUE_ATTRS: &'static [ooxml_core::UniqueAttr] = &[
+        ooxml_core::UniqueAttr {
+            element: ooxml_core::QName::new(NS_A, "defRPr"),
+            attr: ooxml_core::QName::new("", "smtId"),
+            default: Some("0"),
+        },
+        ooxml_core::UniqueAttr {
+            element: ooxml_core::QName::new(NS_A, "endParaRPr"),
+            attr: ooxml_core::QName::new("", "smtId"),
+            default: Some("0"),
+        },
+        ooxml_core::UniqueAttr {
+            element: ooxml_core::QName::new(NS_A, "rPr"),
+            attr: ooxml_core::QName::new("", "smtId"),
+            default: Some("0"),
+        },
+        ooxml_core::UniqueAttr {
+            element: ooxml_core::QName::new(NS_CS, "defRPr"),
+            attr: ooxml_core::QName::new("", "smtId"),
+            default: Some("0"),
+        },
+        ooxml_core::UniqueAttr {
+            element: ooxml_core::QName::new(NS_A, "cont"),
+            attr: ooxml_core::QName::new("", "name"),
+            default: None,
+        },
+        ooxml_core::UniqueAttr {
+            element: ooxml_core::QName::new(NS_A, "effectDag"),
+            attr: ooxml_core::QName::new("", "name"),
+            default: None,
+        },
+    ];
+}
+impl ooxml_core::SameType<DeletedFieldCode> for FieldCode {}
+impl ooxml_core::SameType<DeletedText> for FieldCode {}
+impl ooxml_core::SameType<Text> for FieldCode {}
 /// Read-only view of [`FieldCode`].
 #[derive(Clone, Debug)]
 pub struct FieldCodeView<'a>(pub ooxml_core::Lens<'a, FieldCode>);
@@ -23514,6 +23628,44 @@ impl ooxml_core::ElementSpec for Text {
         ooxml_core::SimpleType::String,
     );
 }
+impl ooxml_core::schema::__private::Sealed for Text {}
+impl ooxml_core::Detachable for Text {
+    const UNIQUE_ATTRS: &'static [ooxml_core::UniqueAttr] = &[
+        ooxml_core::UniqueAttr {
+            element: ooxml_core::QName::new(NS_A, "defRPr"),
+            attr: ooxml_core::QName::new("", "smtId"),
+            default: Some("0"),
+        },
+        ooxml_core::UniqueAttr {
+            element: ooxml_core::QName::new(NS_A, "endParaRPr"),
+            attr: ooxml_core::QName::new("", "smtId"),
+            default: Some("0"),
+        },
+        ooxml_core::UniqueAttr {
+            element: ooxml_core::QName::new(NS_A, "rPr"),
+            attr: ooxml_core::QName::new("", "smtId"),
+            default: Some("0"),
+        },
+        ooxml_core::UniqueAttr {
+            element: ooxml_core::QName::new(NS_CS, "defRPr"),
+            attr: ooxml_core::QName::new("", "smtId"),
+            default: Some("0"),
+        },
+        ooxml_core::UniqueAttr {
+            element: ooxml_core::QName::new(NS_A, "cont"),
+            attr: ooxml_core::QName::new("", "name"),
+            default: None,
+        },
+        ooxml_core::UniqueAttr {
+            element: ooxml_core::QName::new(NS_A, "effectDag"),
+            attr: ooxml_core::QName::new("", "name"),
+            default: None,
+        },
+    ];
+}
+impl ooxml_core::SameType<DeletedFieldCode> for Text {}
+impl ooxml_core::SameType<DeletedText> for Text {}
+impl ooxml_core::SameType<FieldCode> for Text {}
 /// Read-only view of [`Text`].
 #[derive(Clone, Debug)]
 pub struct TextView<'a>(pub ooxml_core::Lens<'a, Text>);

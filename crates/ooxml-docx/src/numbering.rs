@@ -98,9 +98,9 @@ impl Document {
         }
         let name = relationships
             .resolve(rel)
-            .filter(|name| self.pkg.contains(name))
+            .and_then(|name| self.pkg.part_name(&name))
             .ok_or(Error::InvalidNumbering)?;
-        Ok(Some(name))
+        Ok(Some(name.to_owned()))
     }
 
     fn used_numbering(&mut self, part: Option<&str>) -> Result<UsedNumbering> {

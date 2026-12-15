@@ -1,9 +1,12 @@
 //! Worksheet notes and threaded comments (ADR-0017 §§4–5).
 
+mod grid;
 mod notes;
 pub(crate) mod threads;
 pub(crate) mod vml;
 mod xml;
+
+pub(crate) use grid::plan_note_grid;
 
 pub use notes::{Note, NoteBox, NoteEditAs};
 pub use threads::{Comment, Person, PersonId};
@@ -17,7 +20,7 @@ use crate::{CellIndex, Error, Result, Worksheet};
 
 const REL_NOTES: &str =
     "http://schemas.openxmlformats.org/officeDocument/2006/relationships/comments";
-const NOTES_TYPE: &str = "application/vnd.openxmlformats-officedocument.spreadsheetml.comments+xml";
+pub(crate) const NOTES_TYPE: &str = "application/vnd.openxmlformats-officedocument.spreadsheetml.comments+xml";
 const REL_NS: [NsDecl<'static>; 1] = [NsDecl::new("r", xml::RID.ns)];
 
 enum Operation<'a> {

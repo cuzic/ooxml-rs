@@ -27,6 +27,12 @@ impl Journal {
     /// both use it, so a replayed shadow cannot differ in policy.
     pub(super) fn open_shadow(base: &Arc<[u8]>) -> Result<Workbook> {
         let mut shadow = Workbook::from_bytes(base.clone())?;
+        Self::configure_shadow(&mut shadow);
+        Ok(shadow)
+    }
+
+    /// The flags every shadow carries, however it was built.
+    pub(super) fn configure_shadow(shadow: &mut Workbook) {
         // R3 (ADR-0024 §7.1): no strip, flag or calcChain step at write; the
         // save's `finish_calc` decides once (J1; the J0 shadow kept stale caches)
         shadow.set_calc_policy(CalcPolicy::Deferred);
@@ -34,7 +40,6 @@ impl Journal {
         shadow.validate_strips = true;
         // cell writes leave `dimension` to the save (ADR-0024 C5)
         shadow.freeze_dimension = true;
-        Ok(shadow)
     }
 
     /// A logged op in today's indices. An id that is not on its axis was
@@ -73,7 +78,7 @@ impl Journal {
                     call: call.clone(),
                 },
             },
-            Op::WriteCells { sheet, cells } => {
+            Op::WriteCells { sheet, cells, groups } => {
                 let mut out = Vec::with_capacity(cells.len());
                 for (row, col, v) in cells {
                     out.push((
@@ -86,7 +91,7 @@ impl Journal {
                 }
                 OpInput {
                     sheet: sheet_of(*sheet)?,
-                    kind: OpKind::WriteCells(out),
+                    kind: OpKind::WriteCells { cells: out, groups: *groups },
                 }
             }
             Op::Row { sheet, id, call } => OpInput {
@@ -176,6 +181,7 @@ impl Journal {
     /// consumed), and replays what is left. Always returns `Internal`; the
     /// Journal is `broken` only if the replay failed.
     pub(super) fn recover(&mut self, mark: Mark, seq: u64, source: Error) -> JournalError {
+        self.shadow.parked_strings = None;
         self.generation += 1;
         self.log.truncate(mark.log_len);
         drop(self.raw_input.split_off(&mark.next_seq));
@@ -232,6 +238,8 @@ impl Journal {
         let stats = self.stats.clone();
         let fresh = Journal::open_shadow(&self.base)?;
         self.shadow = fresh;
+        self.style_comparison.reset();
+        self.shadow_restored = false;
         // the id maps of the commit mark; every structural op in the log is
         // re-applied in order, with its own logged ids (the counter is never
         // reset, §5.1)
@@ -245,9 +253,9 @@ impl Journal {
         self.carried.clear();
         self.dead_fx_changed = false;
         self.in_splice = false;
+        self.quiet_keys = false;
         self.tracked.clear();
-        self.keys.clear();
-        self.echo_ends.clear();
+        self.seed_keys(true);
         #[cfg(all(test, feature = "fault-injection"))]
         {
             self.shadow.fault = self.replay_fault.take();
@@ -655,7 +663,7 @@ pub(crate) mod tests {
         assert!(matches!(r, Err(JournalError::Internal { .. })), "{r:?}");
         assert!(j.broken);
         let r = j.append(Api::Native, num("A3", 4.0));
-        assert!(matches!(r, Err(JournalError::Broken)), "{r:?}");
+        assert!(matches!(r, Err(JournalError::Broken { .. })), "{r:?}");
     }
 
     /// M1 (round 1): a panic inside a recovery's replay must not leave a
@@ -673,7 +681,7 @@ pub(crate) mod tests {
         assert!(r.is_err(), "the panic got out of the replay");
         assert!(j.broken, "a replay that did not finish keeps the mark");
         let r = j.append(Api::Native, c1("C1", CellCall::Number(2.0)));
-        assert!(matches!(r, Err(JournalError::Broken)), "{r:?}");
+        assert!(matches!(r, Err(JournalError::Broken { .. })), "{r:?}");
         // an explicit rebuild succeeds and equals the twin
         j.rebuild().unwrap();
         let mut t = twin(

@@ -935,3 +935,203 @@ fn fixed_52_j2h1_a_style_write_on_an_xlookup_keeps_its_own_cache() {
     assert!(matches!(r, Err(Error::ArrayAnchor { .. })), "{r:?}");
     p.finish();
 }
+
+fn group_array_result_totals_table() -> OpInput {
+    super::barrier2::table("G1:G3", |table| {
+        table.columns([crate::Col::new("Amount").total(crate::Total::Sum)]).totals_row(true)
+    })
+}
+
+#[test]
+fn add_table_array_result_refusals_use_the_sequential_prefix() {
+    use super::barrier2::table;
+
+    let source = group();
+    let horizontal = rezip_replace(
+        &rezip_replace(
+            &source,
+            "xl/worksheets/sheet1.xml",
+            r#"<c r="G2"><f t="array" ref="G2:G3">A2:A3*2</f><v>2</v></c>"#,
+            r#"<c r="F2"><f t="array" ref="F2:G3">A2:A3*{1,2}</f><v>1</v></c><c r="G2"><v>2</v></c>"#,
+        ),
+        "xl/worksheets/sheet1.xml",
+        r#"<c r="G3"><v>4</v></c>"#,
+        r#"<c r="F3"><v>2</v></c><c r="G3"><v>4</v></c>"#,
+    );
+    let totals = group_array_result_totals_table();
+    let calculated = table("F1:G4", |table| {
+        table.columns([crate::Col::new("Left"), crate::Col::new("Right").formula("1+1")])
+    });
+    for (fixture, input, cell, anchor) in [
+        (source.as_slice(), totals.clone(), "G3", "G2"),
+        (horizontal.as_slice(), calculated, "G2", "F2"),
+    ] {
+        for history in [&[][..], &[99.0][..], &[99.0, 1.0][..], &[1.0][..]] {
+            let mut pair = Pair::new(fixture);
+            for &value in history {
+                pair.step(num("A2", value)).unwrap();
+            }
+            if history == [1.0] {
+                assert!(!last_applied(&pair));
+            }
+            let before = (pair.seq.to_bytes().unwrap(), pair.j.shadow().to_bytes().unwrap());
+            let before_state = state_of_journal(&pair.j);
+            let sequential = super::super::op::apply_seq(&mut pair.seq, &input).unwrap_err();
+            let journal = pair.j.append(Api::Native, input.clone()).unwrap_err();
+            let JournalError::Op(journal) = journal else { panic!("{journal:?}") };
+            for refusal in [sequential, journal] {
+                if history.is_empty() {
+                    std::assert_matches!(refusal, Error::TableRange { reason: "cell not empty" });
+                } else {
+                    std::assert_matches!(
+                        refusal,
+                        Error::ArrayResultCell { cell: ref actual, anchor: ref owner }
+                            if actual == cell && owner == anchor
+                    );
+                }
+            }
+            assert_eq!((pair.seq.to_bytes().unwrap(), pair.j.shadow().to_bytes().unwrap()), before);
+            assert_eq!(state_of_journal(&pair.j), before_state);
+            if history == [99.0, 1.0] {
+                let saved = pair.j.save().unwrap();
+                let mut workbook = Workbook::from_bytes(saved.clone()).unwrap();
+                assert!(matches!(
+                    workbook.worksheet().unwrap().cell_a1(cell).unwrap().unwrap().value().unwrap(),
+                    crate::CellValue::Number(_)
+                ));
+                let sequential = super::super::op::apply_seq(&mut workbook, &input);
+                let journal = pair.j.append(Api::Native, input.clone());
+                std::assert_matches!(sequential, Err(Error::TableRange { reason: "cell not empty" }));
+                std::assert_matches!(journal, Err(JournalError::Op(Error::TableRange { reason: "cell not empty" })));
+                assert_eq!(workbook.to_bytes().unwrap(), saved);
+                assert_eq!(pair.j.shadow().to_bytes().unwrap(), saved);
+            }
+        }
+    }
+
+    // A real occupied cell later in the plan still takes precedence.
+    let mut pair = Pair::new(&source);
+    pair.step(num("A2", 99.0)).unwrap();
+    pair.step(num("H3", 13.0)).unwrap();
+    let input = table("G1:H3", |table| {
+        table.columns([
+            crate::Col::new("Left").total(crate::Total::Sum),
+            crate::Col::new("Right").total(crate::Total::Sum),
+        ]).totals_row(true)
+    });
+    std::assert_matches!(pair.step(input), Err(Error::TableRange { reason: "cell not empty" }));
+
+    let mut pair = Pair::new(&source);
+    pair.step(num("A2", 99.0)).unwrap();
+    pair.j.truncate(0).unwrap();
+    pair.seq = Workbook::from_bytes(source).unwrap();
+    std::assert_matches!(pair.step(totals), Err(Error::TableRange { reason: "cell not empty" }));
+}
+
+#[test]
+fn add_table_refusal_projection_excludes_future_raw_inputs() {
+    let mut pair = Pair::new(&group());
+    pair.step(num("H4", 13.0)).unwrap();
+    let cut = pair.j.next_seq;
+    pair.step(num("A2", 99.0)).unwrap();
+    let before_bytes = pair.j.shadow().to_bytes().unwrap();
+    let before_state = state_of_journal(&pair.j);
+    let input = group_array_result_totals_table();
+    let OpKind::Barrier { call, range } = &input.kind else { unreachable!() };
+    let refusal = pair.j.accept_barrier(&input, range.as_deref(), call, cut)
+        .err()
+        .expect("the earlier table plan refuses");
+    std::assert_matches!(refusal, JournalError::Op(Error::TableRange { reason: "cell not empty" }));
+    assert_eq!(pair.j.shadow().to_bytes().unwrap(), before_bytes);
+    assert_eq!(state_of_journal(&pair.j), before_state);
+}
+
+#[test]
+fn table_validation_prefix_drops_partly_refused_splices() {
+    use crate::journal::ids::Axis;
+    use crate::journal::op::apply_seq;
+
+    let base: std::sync::Arc<[u8]> = group().into();
+    let refused = super::splice::splice(
+        Axis::Row,
+        0,
+        0,
+        vec![vec![(0, WriteValue::Number(1.0)), (0, WriteValue::Number(2.0))]],
+    );
+    let mut partial = Workbook::from_bytes(base.clone()).unwrap();
+    std::assert_matches!(apply_seq(&mut partial, &refused), Err(Error::DuplicateCellWrite { .. }));
+    assert_ne!(partial.to_bytes().unwrap(), base.as_ref());
+
+    let next = num("A2", 99.0);
+    let mut expected = Workbook::from_bytes(base.clone()).unwrap();
+    apply_seq(&mut expected, &next).unwrap();
+    let history = std::collections::BTreeMap::from([(1, refused), (2, next)]);
+    let rebuilt = Journal::table_validation_prefix(&base, &history, 3).unwrap();
+    assert_eq!(rebuilt.to_bytes().unwrap(), expected.to_bytes().unwrap());
+}
+
+#[test]
+fn table_validation_prefix_replays_the_raw_session_style_index() {
+    let mut pair = Pair::new(&group());
+    pair.step(c1("A1", CellCall::Font(italic()))).unwrap();
+    pair.step(c1("A2", CellCall::StyleIndex(4))).unwrap();
+    let cutoff = pair.j.next_seq;
+    assert!(matches!(
+        pair.j.raw_input.get(&(cutoff - 1)).map(|input| &input.kind),
+        Some(OpKind::Cell { call: CellCall::StyleIndex(4), .. })
+    ));
+    let prefix = Journal::table_validation_prefix(&pair.j.base, &pair.j.raw_input, cutoff).unwrap();
+    assert_eq!(prefix.to_bytes().unwrap(), pair.seq.to_bytes().unwrap());
+}
+
+#[cfg(feature = "fault-injection")]
+#[test]
+fn add_table_array_validation_excludes_recovered_writes() {
+    use crate::workbook::ApplyStep;
+
+    // An interrupted input write cannot make a later validation treat G3 as empty.
+    for prefix in [false, true] {
+        let mut pair = Pair::new(&group());
+        if prefix {
+            pair.step(num("A2", 99.0)).unwrap();
+        }
+        let before = pair.j.shadow().to_bytes().unwrap();
+        let cutoff = pair.j.next_seq;
+        pair.j.shadow_mut().inject_apply_failure(ApplyStep::Target);
+        std::assert_matches!(
+            pair.j.append(Api::Native, num("A2", 42.0)),
+            Err(JournalError::Internal { seq, .. }) if seq == cutoff
+        );
+        assert_eq!(pair.j.shadow().to_bytes().unwrap(), before);
+        assert!(!pair.j.raw_input.contains_key(&cutoff));
+        let result = pair.step(group_array_result_totals_table());
+        if prefix {
+            std::assert_matches!(result, Err(Error::ArrayResultCell { .. }));
+        } else {
+            std::assert_matches!(result, Err(Error::TableRange { reason: "cell not empty" }));
+        }
+    }
+}
+
+#[test]
+fn add_table_projection_failure_is_internal_and_leaves_state_unchanged() {
+    use super::barrier::BarrierMutant;
+
+    let mut pair = Pair::new(&group());
+    pair.step(num("A2", 99.0)).unwrap();
+    let before = pair.j.shadow().to_bytes().unwrap();
+    let before_state = state_of_journal(&pair.j);
+    let next = pair.j.next_seq;
+    pair.j.barrier_mutant = Some(BarrierMutant::TableProjectionFails);
+    let result = pair.j.append(Api::Native, group_array_result_totals_table());
+    std::assert_matches!(
+        result,
+        Err(JournalError::Internal { seq, source: Error::Malformed(ref message) })
+            if seq == next && message == "injected table projection failure"
+    );
+    assert_eq!(pair.j.shadow().to_bytes().unwrap(), before);
+    assert_eq!(state_of_journal(&pair.j), before_state);
+
+    pair.j.barrier_mutant = None;
+    std::assert_matches!(pair.step(group_array_result_totals_table()), Err(Error::ArrayResultCell { .. }));
+}

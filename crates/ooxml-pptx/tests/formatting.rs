@@ -991,3 +991,98 @@ fn range_formatting_refuses_same_slot_alternate_content() {
         Error::UnsupportedContent(_)
     );
 }
+
+#[test]
+fn equivalent_tab_measures_preserve_spelling_and_processing_instruction() {
+    use ooxml_pptx::TabStop;
+    use ooxml_schema::dml::TextTabAlignmentValues::{Left, Right};
+
+    for (raw, position) in [
+        ("1in", 914_400),
+        ("2.54cm", 914_400),
+        ("25.4mm", 914_400),
+        ("72pt", 914_400),
+        ("6pc", 914_400),
+        ("6pi", 914_400),
+        ("0.1pt", 1_270),
+        ("0.000025cm", 9),
+        ("0.00025mm", 9),
+        ("-0in", 0),
+        ("-1in", -914_400),
+        ("001.00000000000000000000in", 914_400),
+        ("169093pt", 2_147_481_100),
+    ] {
+        let mut pres = patch(
+            "<a:pPr hangingPunct=\"1\"/>",
+            &format!(
+                "<a:pPr hangingPunct=\"1\"><a:tabLst><?keep-tabs fixture?><a:tab pos='{raw}' algn='l'/><a:tab pos='01000' algn='r'/></a:tabLst></a:pPr>"
+            ),
+        );
+        let before = pres.to_bytes().unwrap();
+        edit(&mut pres, |body| {
+            body.paragraph_mut(0)?.tab_stops(&[
+                TabStop {
+                    position,
+                    alignment: Left,
+                },
+                TabStop {
+                    position: 1_000,
+                    alignment: Right,
+                },
+            ])
+        })
+        .unwrap();
+        assert!(
+            before == pres.to_bytes().unwrap(),
+            "changed equal tab position {raw}"
+        );
+    }
+}
+
+#[test]
+fn unequal_and_invalid_tab_measures_still_replace_only_the_list() {
+    use ooxml_pptx::TabStop;
+    use ooxml_schema::dml::TextTabAlignmentValues::Left;
+
+    for (raw, position) in [
+        ("1in", 914_401),
+        ("0.001pt", 12),
+        ("0.0000001in", 0),
+        ("169094pt", i32::MAX),
+        ("2349in", i32::MAX),
+        ("99999999999999999999in", i32::MAX),
+        ("1IN", 914_400),
+        ("1em", 914_400),
+        (".5in", 457_200),
+        ("1.in", 914_400),
+        ("+1in", 914_400),
+        (" 1in", 914_400),
+        ("1e0in", 914_400),
+    ] {
+        let original_list =
+            format!("<a:tabLst><?old-list fixture?><a:tab pos='{raw}' algn='l'/></a:tabLst>");
+        let mut pres = patch(
+            "<a:pPr hangingPunct=\"1\"/>",
+            &format!("<a:pPr hangingPunct=\"1\"><?keep-sibling fixture?>{original_list}</a:pPr>"),
+        );
+        let original = String::from_utf8(pres.package().read_part(PART).unwrap()).unwrap();
+        edit(&mut pres, |body| {
+            body.paragraph_mut(0)?.tab_stops(&[TabStop {
+                position,
+                alignment: Left,
+            }])
+        })
+        .unwrap();
+        let reopened = Presentation::from_bytes(pres.to_bytes().unwrap()).unwrap();
+        let output = String::from_utf8(reopened.package().read_part(PART).unwrap()).unwrap();
+        let expected = original.replacen(
+            &original_list,
+            &format!("<a:tabLst><a:tab pos=\"{position}\" algn=\"l\"/></a:tabLst>"),
+            1,
+        );
+        assert!(
+            output == expected,
+            "unexpected replacement for {raw}: {output}"
+        );
+    }
+}

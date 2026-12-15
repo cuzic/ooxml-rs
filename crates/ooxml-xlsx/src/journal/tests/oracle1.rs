@@ -18,6 +18,9 @@ use crate::{CfOperator, Link, LinkOptions, Rule, RuleKind, Validation};
 use crate::workbook::ApplyStep;
 use crate::journal::project::{self, BaseCell, Val as PVal};
 
+mod moves;
+mod spill;
+
 #[derive(Clone, Copy, Debug)]
 enum Fx {
     Oracle(&'static str),
@@ -106,12 +109,27 @@ enum WVal {
     Formula(&'static str),
     Remove,
     ClearValue,
+    // the rest of `CellWrite` (U4b-2)
+    Iso(&'static str),
+    DateTime,
+    Duration(f64),
+    Error(&'static str),
+    Bool(bool),
+    Clear,
 }
 
 #[derive(Clone, Debug)]
 enum GenOp {
     Content(Where, Value),
     Write(Vec<(Where, WVal)>, bool),
+    /// `write_cells` with `groups` (U4b-2): the post-drop batch of a
+    /// `write_changed_cells`, which replaces whole shared groups.
+    Groups(Vec<(Where, WVal)>),
+    /// A `groups` batch over a block of the group fixture (`C2:E3` is its
+    /// shared group): `kind` picks the whole group, a row of it, the group
+    /// and a neighbour, or two cells of it; `write` writes numbers, else
+    /// `ClearValue` (a `clear_range` batch).
+    Block { kind: u8, write: bool },
     Style(Where, StyleK),
     TwoHalf(Where, u8),
     Bait(u8),
@@ -127,6 +145,57 @@ enum GenOp {
     /// A row or column insert or delete (J2h; drawn only under
     /// `STRUCTURAL_OPS`).
     Structural(SGen),
+    /// A sheet op (J2e): add, delete an appended sheet, or rename. The
+    /// dedicated Move generator tracks Base sheet identity without additions.
+    SheetOp(SheetG),
+}
+
+/// One sheet op, drawn by kind and a name index.
+#[derive(Clone, Debug)]
+pub(super) struct SheetG {
+    kind: u8,
+    which: u8,
+    name: u8,
+}
+
+const SHEET_NAMES: [&str; 5] = ["Extra", "Renamed", "A B", "Sheet2", "Extra2"];
+
+impl SheetG {
+    /// The call against the sequential workbook's sheets now (`None`: nothing to do).
+    pub(super) fn input(&self, names: &[String]) -> Option<OpInput> {
+        use crate::journal::op::{DeleteMode, SheetCall};
+        let n = names.len();
+        let name = SHEET_NAMES[usize::from(self.name) % SHEET_NAMES.len()].to_owned();
+        let call = match self.kind % 8 {
+            0..=2 => SheetCall::Add { name, position: n, id: None },
+            // a chart sheet over `Sheet1!A1:A3` (J3e-a: owner decisions 4 and 5 of 2026-12-03; the
+            // comparison allows the net-zero cache difference and judges the chart against
+            // `save(prefix)`, see `Pair::check_chart_over_saved_prefix`)
+            3 => {
+                // constants, formulas with caches (`A1*2`, `SUM(A1:A3)`), an array's results
+                let src = ["Sheet1!$A$1:$A$3", "Sheet1!$C$1:$C$3", "Sheet1!$G$2:$G$3"][usize::from(self.which) % 3];
+                let chart = crate::Chart::new(crate::ChartType::Column).series(crate::Series::values(src));
+                SheetCall::AddChart { name, chart: Box::new(chart), position: n }
+            }
+            // an appended sheet only
+            4 | 5 if n > 2 => SheetCall::Delete {
+                name: names[n - 1].clone(),
+                mode: [DeleteMode::Lenient, DeleteMode::Strict, DeleteMode::AllowEmpty][usize::from(self.which) % 3],
+            },
+            4 | 5 => return None,
+            _ => SheetCall::Rename { name: names[usize::from(self.which) % n].clone(), new_name: name },
+        };
+        Some(OpInput { sheet: 0, kind: OpKind::Sheet(call) })
+    }
+}
+
+fn sheet_g_s() -> impl Strategy<Value = SheetG> {
+    (any::<u8>(), any::<u8>(), any::<u8>()).prop_map(|(kind, which, name)| SheetG { kind, which, name })
+}
+
+/// A structural op or a sheet op.
+fn struct_or_sheet_s() -> impl Strategy<Value = GenOp> {
+    prop_oneof![3 => sgen_s().prop_map(GenOp::Structural), 1 => sheet_g_s().prop_map(GenOp::SheetOp)]
 }
 
 /// One structural op, drawn small and biased to the fixtures' boundaries.
@@ -178,6 +247,8 @@ enum BGen {
     Thread(u8),
     Image { kind: u8, at: u8 },
     Table { kind: u8, r: u8 },
+    /// A table named `Alpha{k}` with display name `Beta{k}` (kind 0), styled (1) or removed (2) by the display name.
+    DispTable { kind: u8, k: u8 },
     Break { kind: u8, n: u8 },
     View(u8, u8),
     State { sheet2: bool, s: u8 },
@@ -187,6 +258,12 @@ enum BGen {
 /// Cells the note and image calls draw (a missing cell, a merged one, an
 /// existing one).
 const NOTE_CELLS: [&str; 5] = ["A1", "C3", "D10", "B4", "H1"];
+
+/// The table a generated table op names: `r < 6` by its generated name,
+/// otherwise (r >= 6) by a display name that differs from the name.
+fn table_ref(r: u8) -> String {
+    if r >= 6 { format!("Disp{}", r % 3) } else { format!("Table{}", r % 3 + 1) }
+}
 
 /// Ranges the table calls draw: a free area, an existing header text, a
 /// range over numbers, one beside the merge, a totals-row one.
@@ -228,6 +305,18 @@ pub(super) struct Case {
     fx: Fx,
     ops: Vec<GenOp>,
     fault: Fault,
+}
+
+impl Case {
+    /// The case's first `k` ops, without a fault: what oracle 8 compares a
+    /// truncated Journal with.
+    pub(super) fn prefix(&self, k: usize) -> Case {
+        Case { fx: self.fx, ops: self.ops[..k.min(self.ops.len())].to_vec(), fault: None }
+    }
+
+    pub(super) fn len(&self) -> usize {
+        self.ops.len()
+    }
 }
 
 fn where_s() -> impl Strategy<Value = Where> {
@@ -287,6 +376,37 @@ fn wval_s() -> impl Strategy<Value = WVal> {
     ]
 }
 
+/// Every kind of `WriteValue` (U4b-2), for the `groups` batches. (No
+/// `FormulaWithResult`: the Journal does not take a call that supplies a
+/// cache, ADR-0024 J1a (a).)
+fn wval_all_s() -> impl Strategy<Value = WVal> {
+    prop_oneof![
+        4 => wval_s(),
+        1 => Just(WVal::Iso("2024-01-02T03:04:05.000Z")),
+        1 => Just(WVal::DateTime),
+        1 => prop::sample::select(vec![0.5, 2.0]).prop_map(WVal::Duration),
+        1 => prop::sample::select(vec!["#N/A", "#DIV/0!"]).prop_map(WVal::Error),
+        1 => any::<bool>().prop_map(WVal::Bool),
+        1 => Just(WVal::Clear),
+    ]
+}
+
+fn write_value(v: &WVal) -> WriteValue {
+    match v {
+        WVal::Number(n) => WriteValue::Number(*n),
+        WVal::Str(s) => WriteValue::String((*s).into()),
+        WVal::Formula(t) => WriteValue::Formula((*t).into()),
+        WVal::Remove => WriteValue::RemoveFormula,
+        WVal::ClearValue => WriteValue::ClearValue,
+        WVal::Iso(s) => WriteValue::IsoDate((*s).into()),
+        WVal::DateTime => WriteValue::DateTime(date(), crate::DateKind::Date),
+        WVal::Duration(d) => WriteValue::Duration(*d),
+        WVal::Error(e) => WriteValue::Error((*e).into()),
+        WVal::Bool(b) => WriteValue::Bool(*b),
+        WVal::Clear => WriteValue::Clear,
+    }
+}
+
 fn rc_s() -> impl Strategy<Value = Rc> {
     (
         0u32..10,
@@ -313,7 +433,7 @@ fn op_s() -> BoxedStrategy<GenOp> {
     // structural ops about 1 in 5 (ADR-0024 oracle 1, generator), once the
     // Journal runs them
     if super::STRUCTURAL_OPS {
-        prop_oneof![4 => keyed, 1 => sgen_s().prop_map(GenOp::Structural)].boxed()
+        prop_oneof![4 => keyed, 1 => struct_or_sheet_s()].boxed()
     } else {
         keyed.boxed()
     }
@@ -323,12 +443,19 @@ fn keyed_op_s() -> impl Strategy<Value = GenOp> {
     prop_oneof![
         42 => (where_s(), value_s()).prop_map(|(w, v)| GenOp::Content(w, v)),
         8 => (prop::collection::vec((where_s(), wval_s()), 1..=3), 0u32..10).prop_map(|(c, d)| GenOp::Write(c, d == 0)),
+        4 => prop::collection::vec((where_s(), wval_all_s()), 1..=3).prop_map(GenOp::Groups),
+        4 => (0u8..4, any::<bool>()).prop_map(|(kind, write)| GenOp::Block { kind, write }),
         26 => (where_s(), style_s()).prop_map(|(w, s)| GenOp::Style(w, s)),
-        9 => (where_s(), 0u8..4).prop_map(|(w, k)| GenOp::TwoHalf(w, k)),
+        12 => (where_s(), 0u8..4).prop_map(|(w, k)| GenOp::TwoHalf(w, k)),
         7 => (0u8..5).prop_map(GenOp::Bait),
         7 => Just(GenOp::SharedBait),
         8 => rc_s().prop_map(GenOp::RowCol),
         14 => bgen_s().prop_map(GenOp::Barrier),
+        // PR #548 round 2 m1: tables whose display name differs from the name, added, then
+        // styled or removed by the display name, are drawn often enough that the default-count
+        // oracle kills a table cached by its name (`table_display_name_mutant_is_killed_by_generated_cases`)
+        5 => (prop_oneof![4 => Just(0u8), 1 => Just(1u8), 1 => Just(2u8)], 0u8..2)
+            .prop_map(|(kind, k)| GenOp::Barrier(BGen::DispTable { kind, k })),
     ]
 }
 
@@ -360,7 +487,7 @@ fn bgen2_s() -> impl Strategy<Value = BGen> {
         4 => (0u8..5, 0u8..3).prop_map(|(cell, kind)| BGen::Note { cell, kind }),
         1 => (0u8..5).prop_map(BGen::Thread),
         2 => (0u8..2, 0u8..5).prop_map(|(kind, at)| BGen::Image { kind, at }),
-        5 => (0u8..4, 0u8..6).prop_map(|(kind, r)| BGen::Table { kind, r }),
+        5 => (0u8..4, 0u8..9).prop_map(|(kind, r)| BGen::Table { kind, r }),
         3 => (0u8..3, 0u8..8).prop_map(|(kind, n)| BGen::Break { kind, n }),
         5 => (0u8..9, 0u8..2).prop_map(|(a, b)| BGen::View(a, b)),
         2 => (any::<bool>(), 0u8..3).prop_map(|(sheet2, s)| BGen::State { sheet2, s }),
@@ -437,9 +564,38 @@ pub(super) fn structural_case_s() -> impl Strategy<Value = Case> {
         3 => Just(Fx::Oracle("A1:C5")),
         2 => Just(Fx::Group),
     ];
-    let op = prop_oneof![1 => keyed_op_s(), 1 => sgen_s().prop_map(GenOp::Structural)];
+    let op = prop_oneof![1 => keyed_op_s(), 1 => struct_or_sheet_s()];
     (fx, prop::collection::vec(op, 1..=10), fault_s())
         .prop_map(|(fx, ops, fault)| Case { fx, ops, fault })
+}
+
+/// A keyed case with a chart sheet drawn in at a random place (J3e-a): the sources are
+/// constants, formulas with caches and an array's results, so a write to their inputs
+/// before the chart makes the Journal's chart caches differ from a stale read.
+pub(super) fn chart_case_s() -> impl Strategy<Value = Case> {
+    (keyed_case_s(), any::<prop::sample::Index>(), sheet_g_s(), prop::option::of(any::<prop::sample::Index>()))
+        .prop_map(|(mut case, at, g, again)| {
+            let chart = |g: &SheetG| GenOp::SheetOp(SheetG { kind: 3, which: g.which, name: g.name });
+            case.ops.insert(at.index(case.ops.len() + 1), chart(&g));
+            if let Some(a) = again {
+                // a second one, or a delete/rename of the first, after more ops
+                case.ops.insert(a.index(case.ops.len() + 1), GenOp::SheetOp(SheetG { kind: g.kind, which: g.which.wrapping_add(1), name: g.name.wrapping_add(1) }));
+            }
+            case
+        })
+}
+
+/// Cases made to carry marks across epochs (J2e's ledger): cell writes (and
+/// style writes) between row and column ops, so a cell is written, closed by a
+/// structural op, restored in a later epoch or killed with its row or column.
+pub(super) fn carried_case_s() -> impl Strategy<Value = Case> {
+    let fx = prop_oneof![Just(Fx::Oracle("A1:C5")), Just(Fx::Position), Just(Fx::Group)];
+    let op = prop_oneof![
+        3 => (where_s(), value_s()).prop_map(|(w, v)| GenOp::Content(w, v)),
+        1 => (where_s(), style_s()).prop_map(|(w, s)| GenOp::Style(w, s)),
+        3 => sgen_s().prop_map(GenOp::Structural),
+    ];
+    (fx, prop::collection::vec(op, 2..=8)).prop_map(|(fx, ops)| Case { fx, ops, fault: None })
 }
 
 /// Resolves a generated case against its fixture's Base.
@@ -610,14 +766,23 @@ impl Resolver {
                     1 => t.columns([Col::new("Amount").total(Total::Sum)]).totals_row(true),
                     _ => t.header_row(false),
                 };
+                // r >= 6: a display name that differs from the (generated) name
+                let t = if *r >= 6 { t.display_name(table_ref(*r)) } else { t };
                 on(0, BarrierCall::AddTable(t))
             }
-            BGen::Table { kind: 1, r } => on(0, BarrierCall::RemoveTable(format!("Table{}", r % 3 + 1))),
+            BGen::DispTable { kind: 0, k } => {
+                let range = ["E1:G4", "H7:J9"][usize::from(*k)];
+                let t = Table::new(crate::CellRange::parse(range).unwrap()).name(format!("Alpha{k}")).display_name(format!("Beta{k}"));
+                on(0, BarrierCall::AddTable(t))
+            }
+            BGen::DispTable { kind: 1, k } => on(0, BarrierCall::SetTableStyle(format!("Beta{k}"), Some(TableStyle::Medium(3)), [true, false, true, false])),
+            BGen::DispTable { k, .. } => on(0, BarrierCall::RemoveTable(format!("Beta{k}"))),
+            BGen::Table { kind: 1, r } => on(0, BarrierCall::RemoveTable(table_ref(*r))),
             BGen::Table { kind: 2, r } => on(
                 0,
-                BarrierCall::SetTableStyle(format!("Table{}", r % 3 + 1), Some(TableStyle::Medium(2)), [true, false, true, false]),
+                BarrierCall::SetTableStyle(table_ref(*r), Some(TableStyle::Medium(2)), [true, false, true, false]),
             ),
-            BGen::Table { r, .. } => on(0, BarrierCall::SetTableFilterButton(format!("Table{}", r % 3 + 1), u32::from(r % 2), false)),
+            BGen::Table { r, .. } => on(0, BarrierCall::SetTableFilterButton(table_ref(*r), u32::from(r % 2), false)),
             BGen::Break { kind: 0, n } => on(0, BarrierCall::AddRowBreak(u32::from(*n))),
             BGen::Break { kind: 1, n } => on(0, BarrierCall::AddColBreak(u32::from(*n))),
             BGen::Break { n, .. } => on(0, BarrierCall::AddRowBreakSpan(u32::from(*n), 1, u32::from(*n % 4))),
@@ -735,14 +900,7 @@ impl Resolver {
                 let mut out: Vec<(CellIndex, WriteValue)> = Vec::new();
                 for (w, v) in cells {
                     let (_, a) = self.place_on_sheet1(w);
-                    let wv = match v {
-                        WVal::Number(n) => WriteValue::Number(*n),
-                        WVal::Str(s) => WriteValue::String((*s).into()),
-                        WVal::Formula(t) => WriteValue::Formula((*t).into()),
-                        WVal::Remove => WriteValue::RemoveFormula,
-                        WVal::ClearValue => WriteValue::ClearValue,
-                    };
-                    out.push((a, wv));
+                    out.push((a, write_value(v)));
                 }
                 if *dup {
                     let first = out[0].clone();
@@ -750,7 +908,37 @@ impl Resolver {
                 }
                 OpInput {
                     sheet: 0,
-                    kind: OpKind::WriteCells(out),
+                    kind: OpKind::WriteCells { cells: out, groups: false },
+                }
+            }
+            GenOp::Groups(cells) => {
+                let mut out: Vec<(CellIndex, WriteValue)> = Vec::new();
+                for (w, v) in cells {
+                    let (_, a) = self.place_on_sheet1(w);
+                    // one item per cell, as a drop leaves it
+                    if out.iter().all(|(b, _)| *b != a) {
+                        out.push((a, write_value(v)));
+                    }
+                }
+                OpInput {
+                    sheet: 0,
+                    kind: OpKind::WriteCells { cells: out, groups: true },
+                }
+            }
+            GenOp::Block { kind, write } => {
+                let names: &[&str] = match kind {
+                    0 => &["C2", "D2", "E2", "C3", "D3", "E3"],
+                    1 => &["C2", "D2", "E2"],
+                    2 => &["C2", "D2", "E2", "C3", "D3", "E3", "H1"],
+                    _ => &["D2", "D3"],
+                };
+                let cells = names
+                    .iter()
+                    .map(|a| (at(a), if *write { WriteValue::Number(9.0) } else { WriteValue::ClearValue }))
+                    .collect();
+                OpInput {
+                    sheet: 0,
+                    kind: OpKind::WriteCells { cells, groups: true },
                 }
             }
             GenOp::Style(w, s) => {
@@ -861,7 +1049,7 @@ impl Resolver {
                 }
             }
             // `drive` runs a structural op itself (it is not an `OpInput`)
-            GenOp::Structural(_) => unreachable!("a structural op has no OpInput"),
+            GenOp::Structural(_) | GenOp::SheetOp(_) => unreachable!("`drive` runs it itself"),
         }
     }
 
@@ -898,6 +1086,12 @@ pub(super) struct Tally {
     pub(super) hooks: Hooks,
     /// A hand mutant for the whole case (J1g's ledger over generated cases).
     pub(super) mutant: Option<crate::journal::commit::SaveMutant>,
+    /// A hand mutant of the structural ops (J2e's ledger over generated cases).
+    pub(super) struct_mutant: Option<super::structural::StructuralMutant>,
+    /// A hand mutant of the sheet ops (J3e-a: the chart sheets of the generated cases).
+    pub(super) sheet_mutant: Option<crate::journal::sheets::SheetMutant>,
+    /// Accepted chart sheets (`AddChart`).
+    pub(super) charts_ok: u32,
     ok: u32,
     refused: u32,
     rc_ok: u32,
@@ -950,8 +1144,8 @@ fn reachable(kind: &OpKind) -> Vec<ApplyStep> {
             call: CellCall::DynamicFormula(_),
             ..
         } => vec![Registry],
-        OpKind::WriteCells(c) if c.len() >= 2 => vec![LaterTarget, Target, HandOff, Index],
-        OpKind::WriteCells(_) => vec![Target, HandOff, Index],
+        OpKind::WriteCells { cells: c, .. } if c.len() >= 2 => vec![LaterTarget, Target, HandOff, Index],
+        OpKind::WriteCells { .. } => vec![Target, HandOff, Index],
         OpKind::Cell { call, .. } if crate::journal::op::writes_content(call) => {
             vec![Target, Index, HandOff, Registries]
         }
@@ -972,7 +1166,7 @@ fn family(kind: &OpKind) -> (bool, bool, bool) {
             call: CellCall::DynamicFormula(_),
             ..
         } => (false, false, true),
-        OpKind::WriteCells(c) => (
+        OpKind::WriteCells { cells: c, .. } => (
             false,
             c.iter().any(|(_, w)| matches!(w, WriteValue::ClearValue)),
             false,
@@ -1031,7 +1225,7 @@ fn tally_skip(tally: &mut Tally, p: &Pair, input: &OpInput) {
     }
     tally.skips += 1;
     match &input.kind {
-        OpKind::WriteCells(_) => tally.skip_cells += 1,
+        OpKind::WriteCells { .. } => tally.skip_cells += 1,
         OpKind::Cell { call, .. } => match call {
             CellCall::DateTime(_)
             | CellCall::DateTimeKind(..)
@@ -1075,6 +1269,10 @@ pub(super) fn drive(case: &Case, tally: &mut Tally, carried: &mut FaultQueue) ->
     let mut p = Pair::new(&case.fx.bytes());
     p.mutant = tally.mutant;
     p.j.mutant = tally.mutant;
+    p.struct_mutant = tally.struct_mutant;
+    p.j.structural_mutant = tally.struct_mutant;
+    p.j.sheet_mutant = tally.sheet_mutant;
+    p.prefix_check_under_mutant = tally.sheet_mutant.is_some();
     if let Some(f) = case.fault {
         carried.push_back(f);
     }
@@ -1084,6 +1282,14 @@ pub(super) fn drive(case: &Case, tally: &mut Tally, carried: &mut FaultQueue) ->
     for (i, op) in case.ops.iter().enumerate() {
         if let GenOp::Structural(s) = op {
             let _ = p.step_structural(s.op());
+            continue;
+        }
+        if let GenOp::SheetOp(g) = op {
+            let names: Vec<String> = p.seq.sheet_names().map(str::to_owned).collect();
+            if let Some(input) = g.input(&names) {
+                let chart = super::is_add_chart(&input);
+                tally.charts_ok += u32::from(p.step(input).is_ok() && chart);
+            }
             continue;
         }
         let input = r.resolve(op);
@@ -1206,6 +1412,53 @@ pub(super) fn drive(case: &Case, tally: &mut Tally, carried: &mut FaultQueue) ->
     p
 }
 
+/// One resolved step of a case (J3c: a second session replays a case's steps
+/// on two Journals).
+#[derive(Clone, Debug)]
+#[expect(clippy::large_enum_variant, reason = "test-only; boxed ops would churn every use")]
+pub(super) enum Step {
+    Op(OpInput),
+    Structural(StructOp),
+    /// Drawn against the sheets the runner holds when it gets there (`SheetG::input`).
+    Sheet(SheetG),
+}
+
+/// A case's steps resolved against its fixture's Base, no sequential side.
+pub(super) fn steps_of(case: &Case) -> Vec<Step> {
+    let mut r = Resolver::new(case.fx);
+    case.ops
+        .iter()
+        .map(|op| match op {
+            GenOp::Structural(s) => Step::Structural(s.op()),
+            GenOp::SheetOp(g) => Step::Sheet(g.clone()),
+            _ => Step::Op(r.resolve(op)),
+        })
+        .collect()
+}
+
+/// A first session and a second one over the same fixture (J3c, oracle 13):
+/// `structural` draws the structural generator's mix, otherwise [`case_s`]'s.
+pub(super) fn paired_case_s(structural: bool) -> BoxedStrategy<(Case, Case)> {
+    let first: BoxedStrategy<Case> = if structural {
+        structural_case_s().boxed()
+    } else {
+        case_s().boxed()
+    };
+    first
+        .prop_flat_map(move |c1| {
+            let fx = c1.fx;
+            let op: BoxedStrategy<GenOp> = if structural {
+                prop_oneof![1 => keyed_op_s().boxed(), 1 => struct_or_sheet_s().boxed()].boxed()
+            } else {
+                op_s()
+            };
+            let l2 = prop::collection::vec(op, 1..=8)
+                .prop_map(move |ops| Case { fx, ops, fault: None });
+            (Just(c1), l2)
+        })
+        .boxed()
+}
+
 /// Cases over the position-dependent fixture (J2h). Its own strategy, so the
 /// draws of [`case_s`] (and its coverage tests) are what they were.
 fn position_case_s() -> impl Strategy<Value = Case> {
@@ -1238,6 +1491,42 @@ proptest! {
     fn sequential_equals_shadow(case in case_s()) {
         let mut tally = Tally::default();
         drive(&case, &mut tally, &mut FaultQueue::new()).finish_live();
+        super::rebase::print_tally("oracle12");
+    }
+}
+
+proptest! {
+    #![proptest_config(ProptestConfig::with_cases(cases()))]
+
+    /// Oracle 12 under the default policy (`Rebase`, C6d): the live Journal's
+    /// save equals a fresh replay's, and the rebased shadow is a fresh open of the output.
+    #[test]
+    fn oracle12_under_the_default_policy(case in case_s()) {
+        drive(&case, &mut Tally::default(), &mut FaultQueue::new()).finish_live();
+        super::rebase::print_tally("oracle12");
+    }
+
+    /// The same over the structural generator.
+    #[test]
+    fn oracle12_under_the_default_policy_with_structural_ops(case in structural_case_s()) {
+        drive(&case, &mut Tally::default(), &mut FaultQueue::new()).finish_live();
+        super::rebase::print_tally("oracle12s");
+    }
+
+    /// Oracle 12 under the escape hatch (`Reopen`; the default `Rebase` is the
+    /// unguarded oracle 12 tests): the live Journal's save equals a fresh
+    /// replay's, and the shadow is a fresh open of the output.
+    #[test]
+    fn oracle12_under_reopen(case in case_s()) {
+        let _g = super::rebase::policy(crate::journal::SavePolicy::Reopen);
+        drive(&case, &mut Tally::default(), &mut FaultQueue::new()).finish_live();
+    }
+
+    /// The same over the structural generator.
+    #[test]
+    fn oracle12_under_reopen_with_structural_ops(case in structural_case_s()) {
+        let _g = super::rebase::policy(crate::journal::SavePolicy::Reopen);
+        drive(&case, &mut Tally::default(), &mut FaultQueue::new()).finish_live();
     }
 }
 
@@ -1253,6 +1542,50 @@ proptest! {
         drive(&case, &mut tally, &mut FaultQueue::new()).finish_live();
         super::probe_report();
     }
+}
+
+proptest! {
+    #![proptest_config(ProptestConfig::with_cases(structural_cases()))]
+
+    /// Oracle 1 over cases with a chart sheet (J3e-a): every chart equals the chart a plain
+    /// workbook builds over `save(prefix)` (at the `AddChart` step, `Pair::step`), P differs
+    /// at most in the chart caches the net rule allows, and the save meets the predicates.
+    #[test]
+    fn oracle1_with_chart_sheets(case in chart_case_s()) {
+        let mut tally = Tally::default();
+        drive(&case, &mut tally, &mut FaultQueue::new()).finish_live();
+    }
+
+    /// The same over the structural generator, which draws sheet ops (chart sheets among them).
+    #[test]
+    fn oracle1_with_structural_chart_sheets(case in structural_case_s()) {
+        let mut tally = Tally::default();
+        drive(&case, &mut tally, &mut FaultQueue::new()).finish_live();
+    }
+}
+
+/// The chart-sheet generators reach accepted chart sheets, and the stale-cache mutant
+/// (`ChartReadsStaleCache`) is caught by generated cases, not only by the fixed ones.
+#[test]
+fn the_generated_chart_sheets_are_accepted_and_kill_the_stale_cache_mutant() {
+    use proptest::strategy::ValueTree;
+    use proptest::test_runner::TestRunner;
+    let mut runner = TestRunner::deterministic();
+    let (mut accepted, mut killed) = (0, 0);
+    for i in 0..300 {
+        let case = if i % 3 == 2 { structural_case_s().new_tree(&mut runner).unwrap().current() } else { chart_case_s().new_tree(&mut runner).unwrap().current() };
+        let mut tally = Tally::default();
+        drive(&case, &mut tally, &mut FaultQueue::new()).finish();
+        accepted += tally.charts_ok;
+        let case2 = case.clone();
+        killed += u32::from(std::panic::catch_unwind(std::panic::AssertUnwindSafe(move || {
+            let mut tally = Tally { sheet_mutant: Some(crate::journal::sheets::SheetMutant::ChartReadsStaleCache), ..Tally::default() };
+            drive(&case2, &mut tally, &mut FaultQueue::new()).finish();
+        })).is_err());
+    }
+    println!("chart sheets accepted {accepted}, stale-cache mutant killed in {killed} cases");
+    assert!(accepted >= 100, "{accepted} accepted chart sheets");
+    assert!(killed >= 5, "the stale-cache mutant survives the generated cases: {killed}");
 }
 
 /// The structural generator draws both axes, insert and delete, and its ops
@@ -1273,6 +1606,33 @@ fn the_structural_generator_accepts_and_refuses_structural_ops() {
     }
     assert!(drawn >= 150 && accepted >= 100 && drawn - accepted >= 1, "drawn {drawn}, accepted {accepted}");
     assert!(kinds.len() >= 6, "{kinds:?}");
+}
+
+/// PR #548 round 2 m1: the display-name table arm of the generator is drawn often
+/// enough that the default-count oracle (256 cases, keyed and structural alternating,
+/// `finish_live`, the default policy) kills a table cached by its name instead of
+/// its display name (`CACHE_TABLE_NAME_NOT_DISPLAY_NAME`), the M1 regression of
+/// PR #548. Before the `DispTable` arm 9 of 256 cases drew such a table op and
+/// none killed the mutant; now 40 of 256 do (an add accepted, then a save) and 20 kill it.
+#[test]
+fn table_display_name_mutant_is_killed_by_generated_cases() {
+    use proptest::strategy::ValueTree;
+    use proptest::test_runner::TestRunner;
+    let mut runner = TestRunner::deterministic();
+    let (mut drawn, mut killed) = (0, 0);
+    for i in 0..256 {
+        let case = if i % 2 == 0 { case_s().new_tree(&mut runner).unwrap().current() } else { structural_case_s().new_tree(&mut runner).unwrap().current() };
+        drawn += u32::from(case.ops.iter().any(|op| matches!(op, GenOp::Barrier(BGen::DispTable { kind: 0, .. }))));
+        crate::tables::CACHE_TABLE_NAME_NOT_DISPLAY_NAME.with(|c| c.set(true));
+        let r = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            drive(&case, &mut Tally::default(), &mut FaultQueue::new()).finish_live();
+        }));
+        crate::tables::CACHE_TABLE_NAME_NOT_DISPLAY_NAME.with(|c| c.set(false));
+        killed += u32::from(r.is_err());
+    }
+    println!("display-name table adds drawn in {drawn} of 256 cases, mutant killed in {killed}");
+    assert!(drawn >= 25, "the display-name arm is drawn in {drawn} cases");
+    assert!(killed >= 10, "the table-cached-by-name mutant survives the generated cases: {killed}");
 }
 
 #[test]
@@ -1321,7 +1681,7 @@ fn the_generator_hits_every_op_family_and_some_refusals() {
         "full restores {full:?}"
     );
     assert!(content >= 10, "content restores {content}");
-    assert_eq!(families.len(), 8);
+    assert_eq!(families.len(), 10);
     let t = &tally;
     println!(
         "ok {} refused {}; row/col ok {} refused {}; clear ok {}; dynamic ok {}; faults fired {} recovered {}; steps {:?}",
@@ -1440,4 +1800,565 @@ fn a_mixed_sequence_accepts_every_removal_and_edit_kind() {
     ] {
         assert!(tally.barrier_kinds.contains_key(kind), "no accepted {kind}: {:?}", tally.barrier_kinds);
     }
+}
+
+fn chart_sheet(series: crate::Series) -> OpInput {
+    let chart = crate::Chart::new(crate::ChartType::Column).series(series);
+    OpInput {
+        sheet: 0,
+        kind: OpKind::Sheet(crate::journal::op::SheetCall::AddChart {
+            name: "Plot".into(),
+            chart: Box::new(chart),
+            position: 2,
+        }),
+    }
+}
+
+fn keyed_write_then_chart_sheet(unmasked: bool) -> Pair {
+    let mut p = Pair::new(&group_workbook("A1:H6"));
+    if unmasked {
+        p.j.sheet_mutant = Some(crate::journal::sheets::SheetMutant::ChartReadsStaleCache);
+    }
+    p.step(OpInput {
+        sheet: 0,
+        kind: OpKind::Cell { at: CellIndex { row: 1, col: 0 }, call: CellCall::Number(9.0) },
+    }).unwrap();
+    p.step(chart_sheet(
+        crate::Series::values("Sheet1!$G$2:$G$3")
+            .categories("Sheet1!$A$2:$A$3")
+            .name("Sheet1!$G$2"),
+    )).unwrap();
+    p
+}
+
+#[test]
+fn keyed_write_then_chart_sheet_masks_array_and_formula_cache_reads() {
+    keyed_write_then_chart_sheet(false).finish_live();
+    let p = keyed_write_then_chart_sheet(true);
+    let seq = project::project(&p.seq.to_bytes().unwrap());
+    let journal = project::project(&p.j.shadow().to_bytes().unwrap());
+    let difference = first_diff(&seq, &journal).expect("unmasked chart cache must change P");
+    assert!(difference.contains("xl/charts/chart1.xml"), "{difference}");
+}
+
+#[test]
+fn chart_sheet_refusal_with_pending_cache_strips_preserves_bytes() {
+    let base = oracle_workbook("A1:C5");
+    let mut p = Pair::new(&base);
+    p.step(OpInput {
+        sheet: 0,
+        kind: OpKind::Cell { at: CellIndex { row: 0, col: 0 }, call: CellCall::Number(9.0) },
+    }).unwrap();
+    let before = p.j.shadow().to_bytes().unwrap();
+    assert!(p.step(chart_sheet(crate::Series::values("Missing!$A$1"))).is_err());
+    assert_eq!(p.j.shadow().to_bytes().unwrap(), before);
+    p.finish_live();
+}
+
+#[test]
+fn chart_sheet_masks_malformed_cache_before_decoding() {
+    for (ty, value) in [("", "abc"), (r#" t="s""#, "9999")] {
+        let sheet = format!(
+            r#"<sheetData><row r="1"><c r="A1"><v>1</v></c><c r="C1"{ty}><f>A1*2</f><v>{value}</v></c></row></sheetData>"#,
+        );
+        let base = fixtures::package(
+            &[("Sheet1", sheet), ("Sheet2", "<sheetData/>".into())],
+            &[fixtures::plain("known")],
+            None,
+            &fixtures::custom_styles(false),
+        );
+        let mut j = Journal::open(base.clone()).unwrap();
+        let mut seq = Workbook::from_bytes(base).unwrap();
+        let write = num("A1", 9.0);
+        let add = chart_sheet(crate::Series::values("Sheet1!$C$1"));
+        for op in [write, add] {
+            crate::journal::op::apply_seq(&mut seq, &op).unwrap();
+            j.append(Api::Native, op).unwrap();
+        }
+        chart_parts_match(&seq, j.shadow());
+    }
+}
+
+fn chart_part(wb: &Workbook) -> Vec<u8> {
+    let package = ooxml_core::Package::from_bytes(wb.to_bytes().unwrap()).unwrap();
+    package.read_part("xl/charts/chart1.xml").unwrap()
+}
+
+fn chart_parts_match(first: &Workbook, second: &Workbook) {
+    assert_eq!(chart_part(first), chart_part(second));
+}
+
+#[test]
+fn chart_sheet_rebuild_masks_only_records_before_its_operation() {
+    use crate::journal::sheets::SheetMutant;
+    let base = oracle_workbook("A1:C5");
+    let make = |mutant| {
+        let mut j = Journal::open(base.clone()).unwrap();
+        j.sheet_mutant = mutant;
+        let add = chart_sheet(crate::Series::values("Sheet2!$A$1"));
+        j.append(Api::Native, add).unwrap();
+        let chart = chart_part(j.shadow());
+        journal_structural(&mut j, &StructOp { sheet: 0, axis: Axis::Col, insert: false, at: 0, count: 2 }).unwrap();
+        j.append(Api::Native, num("A1", 9.0)).unwrap();
+        assert_eq!(chart_part(j.shadow()), chart, "later source changes must not recache a chart");
+        let before = j.shadow().to_bytes().unwrap();
+        j.rebuild().unwrap();
+        (before, j.shadow().to_bytes().unwrap())
+    };
+    let (live, rebuilt) = make(None);
+    assert_eq!(live, rebuilt);
+    let (live, rebuilt) = make(Some(SheetMutant::ChartReadsFutureStrips));
+    assert_ne!(live, rebuilt, "including future strips must change rebuild output");
+}
+
+/// Manual release measurement. Both paths read the same formulas after insertion.
+#[test]
+#[ignore = "manual chart source scaling measurement"]
+fn chart_sheet_structural_mask_cost() {
+    use std::fmt::Write as _;
+    use std::time::Instant;
+
+    for rows in [1000, 2000, 4000] {
+        let mut xml = "<sheetData>".to_owned();
+        for row in 1..=rows {
+            write!(xml, r#"<row r="{row}"><c r="A{row}"><v>1</v></c><c r="C{row}"><f>A{row}*2</f><v>2</v></c></row>"#).unwrap();
+        }
+        xml.push_str("</sheetData>");
+        let base = fixtures::package(
+            &[("Sheet1", xml), ("Sheet2", "<sheetData/>".into())],
+            &[],
+            None,
+            &fixtures::custom_styles(false),
+        );
+        let mut j = Journal::open(base.clone()).unwrap();
+        let mut seq = Workbook::from_bytes(base).unwrap();
+        let structural = OpInput {
+            sheet: 0,
+            kind: OpKind::Structural {
+                axis: crate::journal::ids::Axis::Row,
+                kind: crate::journal::ids::StepKind::Insert,
+                at: 0,
+                count: 1,
+            },
+        };
+        crate::journal::op::apply_seq(&mut seq, &structural).unwrap();
+        j.append(Api::Native, structural).unwrap();
+
+        let add = chart_sheet(crate::Series::values(format!("Sheet1!$C$2:$C${}", rows + 1)));
+        let start = Instant::now();
+        crate::journal::op::apply_seq(&mut seq, &add).unwrap();
+        let sequential = start.elapsed();
+        let start = Instant::now();
+        j.append(Api::Native, add).unwrap();
+        eprintln!("{rows} formula cells: sequential {sequential:?}, Journal {:?}", start.elapsed());
+        chart_parts_match(&seq, j.shadow());
+    }
+}
+
+#[test]
+fn chart_sheet_limits_strip_errors_to_source_cells() {
+    use crate::journal::commit::CalcInputs;
+
+    let base = out_of_order_dependent_workbook();
+    let mut workbook = Workbook::from_bytes(base.clone()).unwrap();
+    let at = CellIndex { row: 0, col: 0 };
+    let inputs = || CalcInputs {
+        seeds: vec![(0, at)],
+        written: vec![(0, at, 1)],
+        ..CalcInputs::default()
+    };
+    assert!(workbook.pending_strips(&inputs().as_edit()).is_err());
+    let chart = |reference| crate::Chart::new(crate::ChartType::Column)
+        .series(crate::Series::values(reference));
+    let bad = chart("Sheet2!$A$1");
+    let projection_failed = std::cell::Cell::new(false);
+    let pending = || Some(crate::charts::ChartCacheInputs {
+        inputs: Ok(inputs()),
+        projection_failed: &projection_failed,
+    });
+    assert!(workbook.add_chart_sheet_with_inputs("Plot", &bad, 2, pending()).is_err());
+    assert!(projection_failed.get());
+    assert_eq!(workbook.to_bytes().unwrap(), base);
+
+    let good = chart("Sheet1!$A$1");
+    projection_failed.set(false);
+    workbook.add_chart_sheet_with_inputs("Plot", &good, 2, pending()).unwrap();
+    assert!(!projection_failed.get());
+}
+
+#[cfg(feature = "fault-injection")]
+#[test]
+fn chart_sheet_failure_restores_pending_sources_for_retry() {
+    let base = oracle_workbook("A1:C5");
+    let mut j = Journal::open(base.clone()).unwrap();
+    let write = num("A1", 9.0);
+    let add = chart_sheet(crate::Series::values("Sheet1!$C$1"));
+    j.append(Api::Native, write.clone()).unwrap();
+    let before = j.shadow().to_bytes().unwrap();
+    j.shadow_mut().inject_apply_failure(ApplyStep::StructuralRebuild);
+    assert!(matches!(j.append(Api::Native, add.clone()), Err(JournalError::Internal { .. })));
+    assert_eq!(j.shadow().to_bytes().unwrap(), before);
+    j.append(Api::Native, add.clone()).unwrap();
+
+    let mut sequential = Workbook::from_bytes(base).unwrap();
+    crate::journal::op::apply_seq(&mut sequential, &write).unwrap();
+    crate::journal::op::apply_seq(&mut sequential, &add).unwrap();
+    chart_parts_match(&sequential, j.shadow());
+}
+
+
+#[test]
+fn chart_sheet_projection_errors_are_internal_and_preserve_bytes() {
+    let mut journal = Journal::open(oracle_workbook("A1:C5")).unwrap();
+    journal.append(Api::Native, num("A1", 9.0)).unwrap();
+    journal.sheet_mutant = Some(crate::journal::sheets::SheetMutant::ChartProjectionFails);
+    let before = journal.shadow().to_bytes().unwrap();
+    let add = chart_sheet(crate::Series::values("Sheet1!$C$1"));
+    assert!(matches!(
+        journal.append(Api::Native, add),
+        Err(JournalError::Internal { .. })
+    ));
+    assert_eq!(journal.shadow().to_bytes().unwrap(), before);
+}
+
+/// J2e finding (fixed by PR #278): a chart sheet added after a structural op builds its
+/// `numCache` from the cells' cached values. The sequential op has stripped
+/// the cells its record names (`C1 = A1*2` after `delete_cols(0, 2)`), the
+/// Journal's shadow (`Deferred`) has not, so P differs in `xl/charts/chart1.xml`.
+/// It was a J2 acceptance blocker; the chart now reads the R3 inputs before its
+/// operation. The generator draws chart sheets since J3e-a.
+#[test]
+fn a_chart_sheet_after_a_structural_op_matches_the_sequential_call() {
+    use crate::journal::op::SheetCall;
+    let chart = crate::Chart::new(crate::ChartType::Column).series(crate::Series::values("Sheet1!$A$1:$A$3"));
+    let mut p = Pair::new(&oracle_workbook("A1:C5"));
+    p.step_structural(StructOp { sheet: 0, axis: Axis::Col, insert: false, at: 0, count: 2 }).unwrap();
+    p.step(OpInput { sheet: 0, kind: OpKind::Sheet(SheetCall::AddChart { name: "Plot".into(), chart: Box::new(chart), position: 2 }) }).unwrap();
+    p.finish();
+}
+
+#[test]
+fn writing_an_old_sheet_reference_after_rename_changes_formula_content() {
+    use crate::journal::op::SheetCall;
+
+    let base = oracle_workbook("A1:C5");
+    let base_doc = Doc::of(&base);
+    let formula_cell = (1, CellIndex { row: 0, col: 0 });
+    for reuse_name in [false, true] {
+        let mut pair = Pair::new(&base);
+        pair.step(OpInput {
+            sheet: 0,
+            kind: OpKind::Sheet(SheetCall::Rename {
+                name: "Sheet1".into(),
+                new_name: "Extra2".into(),
+            }),
+        }).unwrap();
+        let renamed = Doc::of(&pair.j.shadow().to_bytes().unwrap());
+        assert!(!renamed.content_differs(&base_doc, formula_cell, false));
+        if reuse_name {
+            pair.step(OpInput {
+                sheet: 0,
+                kind: OpKind::Sheet(SheetCall::Add { name: "Sheet1".into(), position: 2, id: None }),
+            }).unwrap();
+            pair.step(cell(2, "A1", CellCall::Number(5.0))).unwrap();
+        } else {
+            pair.step(num("D7", 1.0)).unwrap();
+        }
+        pair.step(cell(1, "A1", CellCall::Formula("Sheet1!A1+1".into()))).unwrap();
+        let old_reference = Doc::of(&pair.j.shadow().to_bytes().unwrap());
+        assert!(old_reference.content_differs(&base_doc, formula_cell, false), "reuse_name={reuse_name}");
+        pair.finish_live();
+    }
+}
+
+// Sequential writes strip immediately, while Journal R3 uses net seeds.
+// Use oracle 1's fixture, coordinate and literal generators, but ensure
+// each content write changes the Base and only write each coordinate once.
+// The fixed R2 case checks restoration against the unchanged sequential Base.
+fn range_case_s() -> impl Strategy<Value = Case> {
+    let writes = lit_s().prop_filter_map("fresh literal cell value", |value| {
+        Some(match value {
+            Lit::Number(value) => Lit::Number(value + 1000.0),
+            Lit::Str(_) => Lit::Str("new shared string"),
+            Lit::Inline(_) => Lit::Inline("new inline string"),
+            Lit::Rich(_) => Lit::Rich(true),
+            Lit::Bool(_) => Lit::Bool(false),
+            Lit::Error(error) => Lit::Error(error),
+            Lit::DateTime => Lit::DateTime,
+            Lit::Formula(_) => Lit::Formula("42+1"),
+            _ => return None,
+        })
+    });
+    case_over(
+        (where_s(), writes)
+            .prop_map(|(pos, value)| GenOp::Content(pos, Value::Lit(value)))
+            .boxed(),
+    )
+    .prop_map(|mut case| {
+        case.fault = None;
+        case
+    })
+}
+
+proptest! {
+    #![proptest_config(ProptestConfig::with_cases(cases()))]
+
+    #[test]
+    fn sequential_equals_journal_range_reads(case in range_case_s()) {
+        use crate::{CellRange, DateRead, FormulaRead, ReadOptions, UsedRange};
+
+        let mut resolver = Resolver::new(case.fx);
+        let mut pair = Pair::new(&case.fx.bytes());
+        let mut written = std::collections::HashSet::new();
+        for op in &case.ops {
+            let input = resolver.resolve(op);
+            let OpKind::Cell { at, .. } = input.kind else { unreachable!() };
+            if written.insert((input.sheet, at)) {
+                let _ = pair.step(input);
+            }
+        }
+        for sheet in 0..pair.seq.sheet_names().count() {
+            let mut worksheet = pair.seq.worksheet_by_index(sheet).unwrap();
+            let stored = match worksheet.used_range(UsedRange::Stored) {
+                Ok(stored) => {
+                    assert_eq!(pair.j.used_range(sheet, UsedRange::Stored).unwrap(), stored);
+                    stored
+                }
+                Err(crate::Error::OutOfOrder(_)) => {
+                    std::assert_matches!(
+                        pair.j.used_range(sheet, UsedRange::Stored),
+                        Err(JournalError::Op(crate::Error::OutOfOrder(_)))
+                    );
+                    None
+                }
+                Err(error) => panic!("stored extent: {error}"),
+            };
+            let touched = written.iter()
+                .filter(|&&(s, _)| s == sheet)
+                .map(|&(_, at)| at)
+                .fold(None, |range: Option<CellRange>, at| {
+                    Some(range.map_or(CellRange { first: at, last: at }, |r| r.union(at)))
+                });
+            for range in [touched, stored].into_iter().flatten() {
+                for dates in [DateRead::Typed, DateRead::Serial] {
+                    for formulas in [FormulaRead::Omit, FormulaRead::Text] {
+                        let opts = ReadOptions { dates, formulas, ..ReadOptions::default() };
+                        let actual = pair.j.read_range(sheet, range, &opts);
+                        let expected = match worksheet.read_range(range, &opts) {
+                            Ok(expected) => expected,
+                            Err(crate::Error::OutOfOrder(_)) => {
+                                std::assert_matches!(actual, Err(JournalError::Op(crate::Error::OutOfOrder(_))));
+                                continue;
+                            }
+                            Err(error) => panic!("range read: {error}"),
+                        };
+                        let actual = actual.unwrap();
+                        assert_eq!(
+                            actual, expected,
+                            "{case:?}, sheet {sheet}, {range}, {opts:?}"
+                        );
+                    }
+                }
+            }
+        }
+    }
+}
+
+/// Main-red cases (PR #474 follow-up): the dimension clause after sheet ops.
+#[cfg(test)]
+mod dimension_after_sheet_ops {
+    use super::*;
+
+    fn sg(kind: u8, which: u8, name: u8) -> GenOp {
+        GenOp::SheetOp(SheetG { kind, which, name })
+    }
+
+    fn run(case: Case) {
+        let mut p = drive(&case, &mut Tally::default(), &mut FaultQueue::new());
+        p.finish();
+    }
+
+    #[test]
+    fn chart_sheet_between_baits_then_write() {
+        run(Case {
+            fx: Fx::Oracle("A1:A2"),
+            ops: vec![
+                sg(3, 0, 74),
+                GenOp::SharedBait,
+                sg(212, 1, 75),
+                GenOp::SharedBait,
+                GenOp::Write(vec![(Where::Earlier(0), WVal::Number(1.0)), (Where::Earlier(0), WVal::Number(1.0))], true),
+            ],
+            fault: None,
+        });
+    }
+
+    #[test]
+    fn bait_chart_sheet_bait() {
+        run(Case {
+            fx: Fx::Oracle("A1:A2"),
+            ops: vec![GenOp::SharedBait, sg(3, 0, 0), GenOp::SharedBait],
+            fault: None,
+        });
+    }
+
+    #[test]
+    fn rename_structural_link() {
+        run(Case {
+            fx: Fx::Position,
+            ops: vec![
+                sg(144, 0, 24),
+                GenOp::Structural(SGen { sheet2: false, row: false, insert: true, at: 0, count: 2 }),
+                GenOp::Barrier(BGen::Link { r: 0, kind: 0, text: 1 }),
+            ],
+            fault: None,
+        });
+    }
+
+    /// PR #508's failing case: a sheet add, 3 rows inserted at 7, a hyperlink with text.
+    #[test]
+    fn add_sheet_insert_rows_link() {
+        run(Case {
+            fx: Fx::Oracle("A1:C5"),
+            ops: vec![
+                sg(0, 0, 24),
+                GenOp::Structural(SGen { sheet2: false, row: true, insert: true, at: 7, count: 3 }),
+                GenOp::Barrier(BGen::Link { r: 4, kind: 0, text: 1 }),
+            ],
+            fault: None,
+        });
+    }
+
+    /// Issue #505: a sheet add, one column inserted at 1 on sheet 0, a hyperlink with text.
+    /// Reported as `DOHGS1` differing from the Base; no longer reproduces on main.
+    #[test]
+    fn add_sheet_insert_column_link_505() {
+        run(Case {
+            fx: Fx::Oracle("A1:C5"),
+            ops: vec![
+                sg(16, 0, 104),
+                GenOp::Structural(SGen { sheet2: false, row: false, insert: true, at: 1, count: 1 }),
+                GenOp::Barrier(BGen::Link { r: 8, kind: 0, text: 1 }),
+            ],
+            fault: None,
+        });
+    }
+
+    /// Issue #505, production side: the sequential Workbook shifts `dimension` by the
+    /// inserted column and the hyperlink text grows it to the written cell; no garbage ref.
+    #[test]
+    fn sequential_dimension_after_insert_column_505() {
+        use crate::Workbook;
+        use std::io::Read;
+        let mut wb = Workbook::from_bytes(super::super::fixtures::oracle_workbook("A1:C5")).unwrap();
+        wb.add_sheet("Added", 2).unwrap();
+        wb.worksheet_by_index(0).unwrap().insert_cols(1, 1).unwrap();
+        wb.worksheet_by_index(0)
+            .unwrap()
+            .set_hyperlink(
+                "D10",
+                &Link::Url("https://example.com/a".into()),
+                &LinkOptions { text: Some("x".into()), ..LinkOptions::default() },
+            )
+            .unwrap();
+        let bytes = wb.to_bytes().unwrap();
+        let mut z = zip::ZipArchive::new(std::io::Cursor::new(bytes)).unwrap();
+        let mut xml = String::new();
+        z.by_name("xl/worksheets/sheet1.xml").unwrap().read_to_string(&mut xml).unwrap();
+        assert!(xml.contains(r#"<dimension ref="A1:D10"/>"#), "{xml}");
+        assert!(!xml.contains("DOHGS"), "{xml}");
+    }
+
+    #[test]
+    fn add_sheet_insert_column_link_505_reopen() {
+        let _g = super::super::rebase::policy(crate::journal::SavePolicy::Reopen);
+        add_sheet_insert_column_link_505();
+    }
+
+    /// Issue #536: a hyperlink with text at a cell outside `dimension`.
+    #[test]
+    fn dimension_after_hyperlink_barrier_536() {
+        run(Case {
+            fx: Fx::Oracle("A1:A2"),
+            ops: vec![GenOp::Barrier(BGen::Link { r: 8, kind: 0, text: 1 })],
+            fault: None,
+        });
+    }
+
+    #[test]
+    fn dimension_after_hyperlink_barrier_536_reopen() {
+        let _g = super::super::rebase::policy(crate::journal::SavePolicy::Reopen);
+        dimension_after_hyperlink_barrier_536();
+    }
+}
+
+/// Issue #537: a `t="d"` write (`IsoDate`) reads as a content change to R3 (P compares
+/// the raw `t`/`v`) and the sequential path, so `fullCalcOnLoad` is set; the predicate's
+/// `Doc` ignored the raw value and expected it unset.
+#[cfg(test)]
+mod full_calc_after_revert_and_group_write {
+    use super::*;
+
+    #[test]
+    fn revert_then_group_write_of_an_empty_cell() {
+        run();
+    }
+
+    /// The bug was independent of the save policy.
+    #[test]
+    fn revert_then_group_write_of_an_empty_cell_under_reopen() {
+        let _g = super::super::rebase::policy(crate::journal::SavePolicy::Reopen);
+        run();
+    }
+
+    fn run() {
+        let case = Case {
+            fx: Fx::Position,
+            ops: vec![
+                GenOp::Content(Where::Grid(0, 3), Value::Revert),
+                GenOp::Groups(vec![(Where::Earlier(0), WVal::Iso("2024-01-02T03:04:05.000Z"))]),
+            ],
+            fault: None,
+        };
+        drive(&case, &mut Tally::default(), &mut FaultQueue::new()).finish_live();
+    }
+}
+
+/// PR #539 review m1, PR #556 review n1: raw-only writes (`IsoDate` is `t="d"`, which P
+/// compares as raw `t`/`v`) were drawn too rarely by the shared generators to kill a
+/// mutant that stops R3 seeding them. This is a separate family (the shared streams do
+/// not move): up to two ordinary ops, then one `groups` batch made only of Iso writes
+/// (same place or others), so the Iso write is the call that decides `fullCalcOnLoad`
+/// and the dependents' caches. Kills `PContent` mapping `"d"` to `Empty` in
+/// `state::p_content` at the default case count.
+fn iso_case_s() -> impl Strategy<Value = Case> {
+    let iso = prop::sample::select(vec!["2024-01-02T03:04:05.000Z", "2025-06-01T05:04:03.012Z"]);
+    let batch = prop::collection::vec((where_s(), iso), 1..=3)
+        .prop_map(|c| GenOp::Groups(c.into_iter().map(|(w, s)| (w, WVal::Iso(s))).collect()));
+    (prop::collection::vec(keyed_op_s(), 0..=2), batch, prop_oneof![Just(Fx::Position), Just(Fx::Sensitive)])
+        .prop_map(|(mut ops, batch, fx)| {
+            ops.push(batch);
+            Case { fx, ops, fault: None }
+        })
+}
+
+proptest! {
+    #![proptest_config(ProptestConfig::with_cases(cases()))]
+
+    /// Oracle 1 over cases that end in an Iso-only `groups` batch.
+    #[test]
+    fn oracle1_with_iso_writes(case in iso_case_s()) {
+        drive(&case, &mut Tally::default(), &mut FaultQueue::new()).finish_live();
+    }
+}
+
+/// Found by a proptest draw while fixing PR #548 (independent of table naming): columns
+/// inserted at D shift the fixture's D1 (stored outside its stale dimension A1:C5) to G1, where
+/// the table header reuses its text without writing it; the sequential-side dimension predicate
+/// demanded every target of the table (a superset) be inside the dimension.
+#[test]
+fn a_table_after_a_column_insert_is_inside_the_dimension() {
+    let case = Case { fx: Fx::Oracle("A1:C5"), ops: vec![GenOp::Structural(SGen { sheet2: false, row: false, insert: true, at: 3, count: 3 }), GenOp::Barrier(BGen::Table { kind: 0, r: 0 })], fault: None };
+    let _g = super::rebase::policy(crate::journal::SavePolicy::Reopen);
+    drive(&case, &mut Tally::default(), &mut FaultQueue::new()).finish_live();
 }

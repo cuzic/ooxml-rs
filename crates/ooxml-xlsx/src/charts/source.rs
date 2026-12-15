@@ -9,11 +9,16 @@
 //! a number series becoming a missing point (covered by `ptCount`, with no
 //! `pt`), never 0.
 
+use std::cell::Cell;
+
 use ooxml_core::value::first_invalid_xml_char;
+
+use crate::edit::CalcInputs;
 
 use crate::census::SheetKind;
 use crate::error::{Error, Result};
 use crate::formula::lexer::{Area, Prefix, TokKind, lex};
+use crate::read_range::PendingCacheMask;
 use crate::reference::{CellIndex, CellRange};
 use crate::sheet_ops::quote_sheet;
 use crate::workbook::Workbook;
@@ -54,6 +59,16 @@ fn used_range(wb: &mut Workbook, sheet: usize) -> Result<Option<(u32, u32)>> {
 /// Whole columns and rows keep their compact form (`$A:$C`) in `c:f` and
 /// read only the sheet's used range for the cache.
 pub(crate) fn parse_ref(wb: &mut Workbook, text: &str) -> Result<SeriesRef> {
+    parse_reference(wb, text, true)
+}
+
+/// Refresh supports only bounded A1 references, even when insertion accepts
+/// a whole column or row. Check before reading the worksheet used range.
+pub(super) fn parse_cache_ref(wb: &mut Workbook, text: &str) -> Result<SeriesRef> {
+    parse_reference(wb, text, false)
+}
+
+fn parse_reference(wb: &mut Workbook, text: &str, allow_whole: bool) -> Result<SeriesRef> {
     let bad = || Error::InvalidFormula {
         text: text.to_owned(),
         reason: "expected a sheet-qualified A1 range".into(),
@@ -66,6 +81,16 @@ pub(crate) fn parse_ref(wb: &mut Workbook, text: &str) -> Result<SeriesRef> {
     let TokKind::Ref(reference) = &token.kind else {
         return Err(bad());
     };
+    if !allow_whole {
+        let reason = match (&reference.prefix, &reference.area) {
+            (Prefix::External, _) => Some("external workbook reference"),
+            (_, Area::Cols { .. } | Area::Rows { .. }) => Some("whole-column or whole-row reference"),
+            _ => None,
+        };
+        if let Some(reason) = reason {
+            return Err(Error::InvalidFormula { text: text.to_owned(), reason: reason.into() });
+        }
+    }
     let Prefix::Sheet(name) = &reference.prefix else {
         return Err(bad());
     };
@@ -149,6 +174,46 @@ pub(crate) struct Datum {
     pub has_formula: bool,
 }
 
+/// A chart shares one pending strip plan across all series and text reads.
+pub(super) struct CacheMask<'a> {
+    pending: PendingCacheMask<'a>,
+    projection_failed: Option<&'a Cell<bool>>,
+}
+
+impl<'a> CacheMask<'a> {
+    const NONE: Self = Self {
+        pending: PendingCacheMask::None,
+        projection_failed: None,
+    };
+
+    pub(super) fn new(wb: &mut Workbook, inputs: Option<(CalcInputs<'a>, &'a Cell<bool>)>) -> Self {
+        let Some((inputs, projection_failed)) = inputs else {
+            return Self::NONE;
+        };
+        Self {
+            pending: PendingCacheMask::new(wb, inputs),
+            projection_failed: Some(projection_failed),
+        }
+    }
+
+    pub(super) fn read_range(
+        &self,
+        wb: &mut Workbook,
+        sheet: usize,
+        range: Option<CellRange>,
+    ) -> Result<Vec<Datum>> {
+        read_range_masked(wb, sheet, range, self)
+    }
+
+    fn strips(&self, wb: &mut Workbook, sheet: usize, at: CellIndex) -> Result<bool> {
+        self.pending.strips(wb, sheet, at).inspect_err(|_| {
+            if let Some(failed) = self.projection_failed {
+                failed.set(true);
+            }
+        })
+    }
+}
+
 /// Reads `range` row by row. A missing cell reads as an empty value without
 /// a formula. Corrupt cells refuse with the read error. A `None` range (a
 /// whole column or row on an empty sheet) reads no cells.
@@ -157,30 +222,41 @@ pub(crate) fn read_range(
     sheet: usize,
     range: Option<CellRange>,
 ) -> Result<Vec<Datum>> {
+    read_range_masked(wb, sheet, range, &CacheMask::NONE)
+}
+
+fn read_range_masked(
+    wb: &mut Workbook,
+    sheet: usize,
+    range: Option<CellRange>,
+    mask: &CacheMask<'_>,
+) -> Result<Vec<Datum>> {
     let Some(range) = range else {
         return Ok(Vec::new());
     };
     wb.load_context(sheet)?;
     let rows = range.last.row - range.first.row + 1;
     let cols = range.last.col - range.first.col + 1;
+    let too_large = || Error::InvalidChart {
+        reason: "series range is too large to cache".into(),
+    };
+    // The chart schema stores ptCount as an unsigned 32-bit integer.
+    let count = rows.checked_mul(cols).ok_or_else(too_large)?;
     let mut out = Vec::new();
-    out.try_reserve_exact(rows as usize * cols as usize)
-        .map_err(|_| Error::InvalidChart {
-            reason: "series range is too large to cache".into(),
-        })?;
+    out.try_reserve_exact(count as usize)
+        .map_err(|_| too_large())?;
     for row in range.first.row..=range.last.row {
         for col in range.first.col..=range.last.col {
+            let masked = mask.strips(wb, sheet, CellIndex { row, col })?;
             let ws = Worksheet::new(&mut *wb, sheet);
-            match ws.cell(row, col)? {
-                None => out.push(Datum {
-                    value: CellValue::Empty,
-                    has_formula: false,
-                }),
-                Some(found) => out.push(Datum {
-                    value: found.value()?,
+            let datum = match ws.cell(row, col)? {
+                None => Datum { value: CellValue::Empty, has_formula: false },
+                Some(found) => Datum {
+                    value: if masked { CellValue::Empty } else { found.value()? },
                     has_formula: found.formula().is_some(),
-                }),
-            }
+                },
+            };
+            out.push(datum);
         }
     }
     Ok(out)

@@ -418,7 +418,7 @@ fn set_number_then_the_same_set_formula_keeps_the_snapshot_cache() {
 // ---- oracle 3: save rows ----
 
 #[cfg(feature = "fault-injection")]
-const STEPS: [SaveStep; 7] = [
+pub(super) const STEPS: [SaveStep; 7] = [
     SaveStep::FinishCalc,
     SaveStep::Compact,
     SaveStep::Dimension,
@@ -442,12 +442,26 @@ fn fault_ops() -> Vec<OpInput> {
 #[test]
 #[cfg(feature = "fault-injection")]
 fn a_failed_or_panicking_save_changes_nothing_and_a_retry_gives_the_same_bytes() {
+    fault_rows(crate::journal::SavePolicy::Reopen);
+}
+
+/// The same rows under C6c's `Rebase`: a fault after the in-place rebase
+/// (`Reopen` or `Swap`) is recovered from the Base, and the Base is unchanged.
+#[test]
+#[cfg(feature = "fault-injection")]
+fn a_failed_or_panicking_save_changes_nothing_under_rebase_too() {
+    fault_rows(crate::journal::SavePolicy::Rebase);
+}
+
+#[cfg(feature = "fault-injection")]
+fn fault_rows(policy: crate::journal::SavePolicy) {
     let base = oracle();
     let ops = fault_ops();
     let reference = saved(&base, &ops, None);
     for step in STEPS {
         for panic in [false, true] {
             let mut j = open(&base, None);
+            j.set_save_policy(policy);
             run_ops(&mut j, &ops);
             let log_before = j.log().len();
             j.save_fault = Some((step, panic));
@@ -498,7 +512,7 @@ fn a_fault_in_the_replay_of_a_failed_save_breaks_the_journal() {
     let r = j.save();
     assert!(matches!(r, Err(JournalError::Internal { .. })), "{r:?}");
     assert!(j.broken);
-    assert!(matches!(j.save(), Err(JournalError::Broken)));
+    assert!(matches!(j.save(), Err(JournalError::Broken { .. })));
 }
 
 #[test]
