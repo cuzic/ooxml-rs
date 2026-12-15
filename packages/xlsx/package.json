@@ -32,6 +32,9 @@
     "fast-csv": "4.3.6",
     "parse5": "7.3.0"
   },
+  "devDependencies": {
+    "typescript": "5.9.3"
+  },
   "files": ["src", "wasm", "LICENSE-MIT", "LICENSE-APACHE"],
   "sideEffects": ["./src/runtime.js", "./src/runtime-node.js", "./src/sheetjs-node.js"]
 }

@@ -1,14 +1,16 @@
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { copyFileSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { copyFileSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
+import { readFormats } from '../sheetjs-option-contracts.mjs';
 
 function generate(t, declaration) {
   const cwd = mkdtempSync(join(tmpdir(), 'xlsx-compat-'));
   t.after(() => rmSync(cwd, { recursive: true, force: true }));
   mkdirSync(join(cwd, 'src'));
+  symlinkSync(new URL('../node_modules/', import.meta.url), join(cwd, 'node_modules'), 'junction');
   for (const file of ['generate-compat-table.mjs', 'exceljs-option-contracts.mjs',
     'sheetjs-option-contracts.mjs', 'core-property-kinds.mjs', 'print-margin-defaults.mjs',
     'worksheet-visibility.mjs']) {
@@ -27,6 +29,16 @@ function generate(t, declaration) {
 }
 
 for (const [name, declaration, expected] of [
+  ['object constraint and newline separators', `export interface Foo<T extends { a: 1 }> {
+    other: string
+    realMember(): void
+  }`, ['| `Foo properties` | `other` |', '| `Foo` | `realMember()` |']],
+  ['ambient module', "declare module 'x' { export function hidden(): void; }",
+    ['| `namespace` | `"x"` |', '| `"x"` | `hidden` |']],
+  ['re-export and inheritance', `declare class Base<T> { inherited(): void; static make(): void; }
+    declare class Hid extends Base<{ x: 1 }> { m(): void; }
+    export { Hid as Visible };`, ['| `class` | `Visible` |', '| `Visible` | `m()`, `inherited()` |',
+    '| `Visible static` | `make()` |']],
   ['generic callback', 'export interface List { sortBy<T extends (a: number) => void>(fn: T): void; }',
     ['| `List` | `sortBy()` |']],
   ['static members', 'export class Item { static of(): Item; static readonly count: number; }',
@@ -48,7 +60,9 @@ for (const [name, declaration, expected] of [
 }
 
 for (const [name, declaration, diagnostic] of [
+  ['const enum', 'export declare const enum E { A }', '1: Unsupported export E'],
   ['enum', '\nexport enum Mode { A, B }', '2: Unsupported export'],
+  ['unresolved star', "export * from './missing.js';", '1: Unsupported export'],
   ['re-export', "export { a as b } from './other.js';", '1: Unsupported export'],
   ['computed method', 'export interface Items {\n  // iterator\n  [Symbol.iterator](): Iterator<number>;\n}',
     '3: Unsupported member of Items'],
@@ -65,10 +79,7 @@ test('lists read formats and the keys of their readText variants', t => {
   const { status, stderr, output } = generate(t, '');
   assert.equal(status, 0, stderr);
   const rows = output.split('\n').filter(row => row.startsWith('| Read | '));
-  assert.deepEqual(rows.map(row => row.split(' | ')[1]).sort(), [
-    'XLSX', 'XLSM', 'XLAM', 'XLSB', 'compound XLS (BIFF5/8)', 'early BIFF (BIFF2/3/4)',
-    'Lotus WK1/WK3', 'DBF', 'CSV', 'TXT', 'PRN', 'HTML', 'DIF', 'SYLK', 'ETH', 'RTF', 'XLML', 'FODS', 'ODS',
-  ].sort());
+  assert.deepEqual(rows.map(row => row.split(' | ')[1]).sort(), Object.keys(readFormats).sort());
   const row = format => rows.find(line => line.startsWith('| Read | ' + format + ' |'));
   assert.doesNotMatch(row('CSV'), /bookProps/);
   assert.match(row('XLML'), /cellStyles/);
