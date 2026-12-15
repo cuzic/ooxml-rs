@@ -96,6 +96,9 @@ jobs:
               - 'crates/ooxml-xlsx-wasm/**'
               - 'crates/ooxml-xlsx/**'
               - 'crates/ooxml-core/**'
+              - 'crates/ooxml-schema/**'
+              - 'Cargo.toml'
+              - 'Cargo.lock'
               - '.github/workflows/ci.yml'
 
   xlsx-browser:

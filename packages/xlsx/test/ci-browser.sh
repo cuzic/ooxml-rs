@@ -24,7 +24,11 @@ cp "$test_dir/imports.mts" "$test_dir/imports-browser.mts" .
 ./node_modules/.bin/tsc --noEmit --strict --target es2022 --module nodenext imports.mts
 ./node_modules/.bin/tsc --noEmit --strict --target es2022 --module esnext --moduleResolution bundler imports-browser.mts
 
-npx playwright install --with-deps chromium firefox
+if [[ ${OOXML_SKIP_PLAYWRIGHT_DEPS:-0} == 1 ]]; then
+  npx playwright install chromium firefox
+else
+  npx playwright install --with-deps chromium firefox
+fi
 
 # Bind an available loopback port before launching either browser.
 python3 -I - "$test_dir/run-distribution.mjs" <<'PY'

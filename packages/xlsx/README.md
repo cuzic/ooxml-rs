@@ -217,9 +217,22 @@ NodeNext and browser imports with TypeScript 5.9.3. It serves the project
 on a local port and compares the adapters with ExcelJS 4.4.0 and SheetJS
 CE 0.20.3 (from the SheetJS CDN). The project is removed on exit.
 
-Playwright 1.58.2 installs both browsers and their system dependencies
-with `--with-deps`, which may require sudo on Linux. CI uses Ubuntu 24.04
-because this Playwright version does not support Ubuntu 26.04.
+By default, `npx playwright install --with-deps chromium firefox` uses
+sudo and apt on Ubuntu to install system dependencies. Playwright 1.58.2
+fails on Ubuntu 26.04, so CI uses Ubuntu 24.04. If the system dependencies
+are already installed, set `OOXML_SKIP_PLAYWRIGHT_DEPS=1` to install only
+the browsers. On Ubuntu 26.04 x86-64, also select the Ubuntu 24.04 builds
+as a local workaround:
+
+```sh
+OOXML_SKIP_PLAYWRIGHT_DEPS=1 PLAYWRIGHT_HOST_PLATFORM_OVERRIDE=ubuntu24.04-x64 \
+  bash packages/xlsx/test/ci-browser.sh
+```
+
+On Linux, the browser cache remains in `~/.cache/ms-playwright` by default
+after the temporary project is removed. To use a custom executable, set
+`OOXML_BROWSER_BINARY` to its path when running `run-distribution.mjs` for
+one engine. Leave it unset for `ci-browser.sh`, which runs both engines.
 
 ## Characteristic fixtures
 
