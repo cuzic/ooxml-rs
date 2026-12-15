@@ -1134,22 +1134,22 @@ thread_local! {
 thread_local! { pub(crate) static PROF: std::cell::RefCell<Vec<(&'static str, f64)>> = Default::default(); }
 /// A phase timer's start: `Instant` in tests, nothing otherwise (`Instant::now` panics on wasm32).
 #[cfg(test)]
-type Tick = std::time::Instant;
+pub(crate) type Tick = std::time::Instant;
 #[cfg(not(test))]
 #[derive(Clone, Copy)]
-struct Tick;
+pub(crate) struct Tick;
 #[cfg(test)]
-fn tick() -> Tick {
+pub(crate) fn tick() -> Tick {
     std::time::Instant::now()
 }
 #[cfg(not(test))]
-fn tick() -> Tick {
+pub(crate) fn tick() -> Tick {
     Tick
 }
 
 /// Test-only phase timer of `Loaded::load` and the rebuild (the profile of ADR-0024 C6f follow-up 5).
 #[allow(unused_variables)]
-fn prof(name: &'static str, t0: Tick) {
+pub(crate) fn prof(name: &'static str, t0: Tick) {
     #[cfg(test)]
     PROF.with(|p| p.borrow_mut().push((name, t0.elapsed().as_secs_f64() * 1e3)));
 }

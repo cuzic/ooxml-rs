@@ -15,6 +15,8 @@ pub(crate) mod grid;
 mod names;
 
 mod scan;
+#[cfg(test)]
+pub(crate) use scan::prefilter_mode;
 mod table_rename;
 #[cfg(test)]
 mod structural_calc_tests;
@@ -1447,19 +1449,33 @@ impl Workbook {
             return Err(Error::BinaryReferencesPossible);
         }
         let edit = PrefixEdit::Rename { old: fold(&old), new: new_name };
+        use crate::workbook::{prof, tick};
+        let t = tick();
         let quiet = self.closed_world_scan(&old, &[], &edit)?;
+        prof("rename: closed_world_scan", t);
         let mut change = Change::default();
         let mentions = |t: &str| names::mentions_prefix(t, &old);
         let needle = scan::Needle::new(&old);
         let skipping = Skipping { needle: Some(&needle), quiet: Some(&quiet) };
+        let t = tick();
         self.rewrite_everywhere(&mut change, &edit, &mentions, &[], &[], &skipping)?;
+        prof("rename: rewrite_everywhere", t);
+        let t = tick();
         self.rewrite_registered_formulas(&mut change, &edit, &mentions, &[], &skipping)?;
+        prof("rename: rewrite_registered_formulas", t);
+        let t = tick();
         self.rewrite_raw_sheet_names(&mut change, &old, new_name, &quiet)?;
+        prof("rename: rewrite_raw_sheet_names", t);
+        let t = tick();
         // Phase1: CELL/INFO callers and Everything (ADR-0009 §6)
         let seeds = self.formulas_where(&|t| {
             lex(t).is_ok_and(|toks| toks.iter().any(|k| matches!(&k.kind, TokKind::Func(f) if f == "CELL" || f == "INFO")))
         });
+        prof("rename: CELL/INFO seeds", t);
+        let t = tick();
         let inv = self.invalidate(&mut change, &seeds, Vec::new(), &[])?;
+        prof("rename: invalidate", t);
+        let t = tick();
         let wb_part = self.workbook_part.clone();
         {
             let doc = change.doc(&mut self.pkg, &wb_part)?;
@@ -1501,12 +1517,15 @@ impl Workbook {
         texts.extend(change.rewritten.iter().flat_map(|r| [r.before.as_str(), r.after.as_str()]));
         change.keep = Keep::ALL.unless_style_scan_text(&texts);
         change.narrow = Some((0..self.sheets.len()).map(Some).collect());
+        prof("rename: sheet list, targets, app.xml", t);
+        let t = tick();
         let out = self.commit(change, |plan, pkg| {
             for (src, id, _, after) in &targets {
                 plan.set_relationship_target(pkg, src.as_deref(), id, after)?;
             }
             Ok(())
         })?;
+        prof("rename: commit (+ narrowed rebuild)", t);
         self.record_structural(inv, false, 0);
         Ok(out)
     }
@@ -2291,7 +2310,6 @@ impl Workbook {
 
 type FormulaRewrite = (std::ops::Range<usize>, RewrittenLocation, bool);
 
-#[expect(clippy::too_many_arguments, reason = "the traversal carries the same dispatch context at each node")]
 /// What a rename may leave unread (the prefilter of `scan::Needle`, ADR-0009 §6 note): `quiet`
 /// are the parts the closed-world scan found unable to name the sheet, `needle` is for a text
 /// or a part read here. A delete passes [`Skipping::NOTHING`].
@@ -2312,6 +2330,7 @@ impl Skipping<'_> {
     }
 }
 
+#[expect(clippy::too_many_arguments, reason = "the traversal carries the same dispatch context at each node")]
 fn collect_registered_formulas(
     source: &str, node: &ooxml_core::RawNode, path: &mut Vec<(String, String)>, extension: Option<&str>, kind: PartKind,
     part: &str, edit: &PrefixEdit<'_>, mentions: &dyn Fn(&str) -> bool, ranges: &mut Vec<FormulaRewrite>,

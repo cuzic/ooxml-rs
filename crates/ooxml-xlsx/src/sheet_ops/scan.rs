@@ -202,6 +202,7 @@ fn scan(part: &str, bytes: &[u8], kind: PartKind, name: &str, edit: Option<&Pref
 ///   (`<!`, `<?` past the declaration): then this returns `false`;
 /// - an `_xHHHH_` escape (`escape::decode`): `false` if the part has one;
 /// - UTF-16 or bytes that are not UTF-8: `false` (the scan reads them as text).
+///
 /// The scan's fall-back for a part that does not parse (`scan_text`) calls
 /// `mentions_prefix` on the raw text, which contains `R` too when it hits.
 /// Folding is compared per character (`perchar`: upper then lower case of each
@@ -211,6 +212,7 @@ fn scan(part: &str, bytes: &[u8], kind: PartKind, name: &str, edit: Option<&Pref
 /// `perchar(value)`, whatever the neighbours of a value in the raw part are
 /// (`fold` of one character is `perchar` of it, up to `ς`: tested for every
 /// character). The raw text can only contain more than any one value.
+#[cfg(test)]
 pub(super) fn cannot_mention(bytes: &[u8], name: &str) -> bool {
     Needle::new(name).part_cannot_mention(bytes)
 }
@@ -228,7 +230,7 @@ impl Needle {
     pub(super) fn new(name: &str) -> Self {
         let folded: String = name.chars().flat_map(perchar).collect();
         let run = folded
-            .split(|c: char| matches!(c, ' ' | '\t' | '\n' | '\r' | '\'' | '"' | '&' | '<' | '>' | '\u{fffd}'))
+            .split([' ', '\t', '\n', '\r', '\'', '"', '&', '<', '>', '\u{fffd}'])
             .filter(|run| !run.is_empty())
             .fold(None::<&str>, |best, run| match best {
                 Some(b) if b.len() >= run.len() => Some(b),
@@ -336,7 +338,7 @@ fn has_markup_hazard(text: &str) -> bool {
 /// Test switches for the prefilter: off (the reference), and two mutants that
 /// look for fewer spellings than `mentions_prefix` accepts.
 #[cfg(test)]
-pub(super) mod prefilter_mode {
+pub(crate) mod prefilter_mode {
     use std::cell::Cell;
 
     #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -357,12 +359,17 @@ pub(super) mod prefilter_mode {
     }
 
     pub(super) fn answer(bytes: &[u8], name: &str) -> Option<bool> {
+        // decided before the text is lowered, so `On` costs nothing in a measurement
+        match MODE.get() {
+            Mode::On | Mode::IgnoresHazards => return None,
+            Mode::Off => return Some(false),
+            Mode::MissesQuoted | Mode::MissesEndpoints => {}
+        }
         let text = String::from_utf8_lossy(bytes).to_lowercase();
         let name = name.to_lowercase();
         let any = |forms: &[String]| forms.iter().any(|f| text.contains(f.as_str()));
         match MODE.get() {
-            Mode::On | Mode::IgnoresHazards => None,
-            Mode::Off => Some(false),
+            Mode::On | Mode::IgnoresHazards | Mode::Off => None,
             Mode::MissesQuoted => Some(!any(&[format!("{name}!")])),
             Mode::MissesEndpoints => Some(!any(&[format!("{name}!"), format!("{name}'!")])),
         }

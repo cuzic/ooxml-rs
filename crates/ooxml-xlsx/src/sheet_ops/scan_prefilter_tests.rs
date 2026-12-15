@@ -4,8 +4,8 @@
 //! the two must agree on the outcome (the output bytes, or the refusal and an
 //! unchanged package).
 //!
-//! `OOXML_RENAME_DUMP=<dir>` writes every outcome to a file, so the output of
-//! this tree can be compared byte for byte with another tree's.
+//! `OOXML_RENAME_DUMP=<dir>` writes every input and its output (or refusal) to
+//! files, so another tree can run the same renames and compare the bytes.
 
 use std::io::{Cursor, Write};
 
@@ -147,7 +147,7 @@ fn corpus() -> Vec<(&'static str, Vec<&'static str>, Vec<String>)> {
         ("a", "a", vec!["ab", "ba", "Zed"]),
     ];
     for (name, spelled, others) in names {
-        let plain = if spelled.contains(' ') || spelled.contains("&apos;") { q(spelled).replace("&apos;&apos;", "&apos;&apos;") } else { spelled.to_owned() };
+        let plain = if spelled.contains(' ') || spelled.contains("&apos;") { q(spelled) } else { spelled.to_owned() };
         let quoted_form = |inner: &str| format!("&apos;{}&apos;", inner.replace("&apos;", "&apos;&apos;"));
         let mut fs = vec![
             format!("{plain}!A1"),
@@ -162,7 +162,7 @@ fn corpus() -> Vec<(&'static str, Vec<&'static str>, Vec<String>)> {
             format!("SUM({}!A1)", quoted_form(&format!("{spelled}:Zed"))),
             format!("SUM({}!A1)", quoted_form(&format!("Zed:{spelled}"))),
             // not references to it
-            format!("{spelled}"),
+            spelled.to_owned(),
             format!("x{spelled}!A1"),
             format!("{spelled}x!A1"),
             format!("{spelled}.x!A1"),
@@ -237,12 +237,33 @@ fn prefilter_agrees_with_the_full_scan_on_the_fixed_corpus() {
     if let Some(dir) = std::env::var_os("OOXML_RENAME_DUMP") {
         let dir = std::path::PathBuf::from(dir);
         std::fs::create_dir_all(&dir).unwrap();
-        let mut text = String::new();
-        // what this tree does (prefilter on), not the reference
-        for (label, o) in &with_mode(Mode::On) {
-            text.push_str(&format!("{label}\t{o}\n"));
+        // what this tree does (prefilter on): each input, and the output bytes or the refusal,
+        // so another tree can run the same renames and compare the files
+        let mut index = String::new();
+        let mut k = 0;
+        for (name, sheets, fs) in corpus() {
+            let mut order: Vec<&str> = vec!["Host"];
+            order.extend(sheets.iter().copied());
+            for f in &fs {
+                for at in PLACES {
+                    let input = case(at, &order, f);
+                    std::fs::write(dir.join(format!("{k:05}.in.xlsx")), &input).unwrap();
+                    let Ok(mut wb) = Workbook::from_bytes(input) else {
+                        std::fs::write(dir.join(format!("{k:05}.err")), "open refused").unwrap();
+                        index.push_str(&format!("{k:05}\t{name}\n"));
+                        k += 1;
+                        continue;
+                    };
+                    match wb.rename_sheet(name, "Renamed") {
+                        Ok(_) => std::fs::write(dir.join(format!("{k:05}.out.xlsx")), wb.to_bytes().unwrap()).unwrap(),
+                        Err(e) => std::fs::write(dir.join(format!("{k:05}.err")), e.to_string()).unwrap(),
+                    }
+                    index.push_str(&format!("{k:05}\t{name}\n"));
+                    k += 1;
+                }
+            }
         }
-        std::fs::write(dir.join("outcomes.tsv"), text).unwrap();
+        std::fs::write(dir.join("cases.tsv"), index).unwrap();
     }
 }
 
