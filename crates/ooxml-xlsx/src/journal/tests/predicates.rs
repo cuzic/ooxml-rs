@@ -1203,15 +1203,20 @@ pub(crate) fn p_cache(base: &Doc, out: &Doc, rec: &SideRecord) -> Res {
         }
         Ok(())
     })?;
-    let changed: BTreeSet<Cell> = out
-        .content
-        .keys()
-        .chain(base.content.keys())
+    let cells: BTreeSet<Cell> = out.content.keys().chain(base.content.keys()).copied().collect();
+    // the net content-changed cells (R3's flag clause looks beyond these) and,
+    // as walk seeds only, the sensitive style-only ones (#585: a restyled
+    // formula whose input changed is stripped, so it raises the flag)
+    let content_changed: BTreeSet<Cell> = cells
+        .iter()
         .copied()
-        .collect::<BTreeSet<_>>()
-        .into_iter()
-        .filter(|c| out.content_differs(base, *c, false) || out.style_seed(base, *c, rec))
+        .filter(|c| out.content_differs(base, *c, false))
         .chain(rec.carried_content.iter().copied())
+        .collect();
+    let changed: BTreeSet<Cell> = cells
+        .into_iter()
+        .filter(|c| out.style_seed(base, *c, rec))
+        .chain(content_changed.iter().copied())
         .collect();
     let mut owb = Workbook::from_bytes(out.bytes.clone()).expect("output workbook");
     // the dependents (transitively) of the net content-changed cells, on the
@@ -1296,7 +1301,7 @@ pub(crate) fn p_cache(base: &Doc, out: &Doc, rec: &SideRecord) -> Res {
                     .into_iter()
                     .any(|c| !rec.content_written.contains(&c))
         }
-        Who::Journal => deps_all.iter().any(|c| !changed.contains(c)),
+        Who::Journal => deps_all.iter().any(|c| !content_changed.contains(c)),
     };
     // a structural op that deletes a formula cell is not a write that changed
     // the set (ADR-0003 §3.3 item 2: the flag is `calc.needs_full_calc`'s
