@@ -662,6 +662,21 @@ only refuses more; review R2-m4).
 
 ### 9. Defined names
 
+**Post-acceptance note (#597, supersedes the deletion rule below for the setters).**
+Compare each scoped definition before and after the batch.
+
+- Changing its formula or deleting it (empty formula) invalidates cell formulas using
+  it directly or through other names, all Phase1 `Everything` formulas, and their
+  transitive dependents under the usual §12 guards and `CalcPolicy`.
+- Creating it does the same for previously unresolved uses and uses shadowed by
+  a new local definition, including the `Everything` closure.
+- Identical formula text needs no invalidation. Repeating an identical edit is a
+  byte-for-byte no-op. An independent metadata change can still be applied.
+
+A use in a formula outside the census (including conditional formatting, data
+validation and chart series) refuses a changed definition with `NameInUse`
+before commit. Chart caches are never rewritten.
+
 - **Scope:** workbook, or sheet-local (`localSheetId` = the sheet's *current position*,
   recomputed by §4/§5/§7).
 - **Name rules:**

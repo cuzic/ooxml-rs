@@ -500,6 +500,10 @@ nobody widens the table ad hoc.
 
 ### 7. AutoFilter and sort state
 
+**Post-acceptance note (#597).** Creating or rewriting the sheet-local
+`_xlnm._FilterDatabase` follows ADR-0009 §9's name invalidation and refusal
+rules. An unchanged definition does not trigger invalidation.
+
 - **`set_autofilter(range)` (revision 2, review B1).**
   - **The sheet's `autoFilter`:**
     - none → a new `autoFilter ref=…`;

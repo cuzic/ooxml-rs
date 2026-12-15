@@ -13,6 +13,7 @@
 mod app_xml;
 pub(crate) mod grid;
 mod names;
+mod name_edit;
 
 mod scan;
 #[cfg(test)]
@@ -199,6 +200,8 @@ pub(crate) fn has_style_scan_text(text: &str) -> bool {
 /// The staged clones of one operation, one per part.
 #[derive(Default)]
 struct Change {
+    /// The filter is a Phase4 range edit applied by a structural transaction.
+    filter_edit: bool,
     /// The registries to carry over the op's rebuild (default: none).
     keep: Keep,
     /// The op deletes cells or sheets (the test mutant `DELETING_OPS_KEEP`).
@@ -393,6 +396,8 @@ impl Workbook {
     /// Applies defined name edits with their optional scopes and comments in order.
     ///
     /// Creating a name that fails lexical validation returns [Error::InvalidName].
+    /// Changes invalidate dependent caches under the workbook's calculation policy.
+    /// A use outside the formula census returns [Error::NameInUse].
     /// Existing names can still be updated or removed. Validation refusals
     /// leave the workbook unchanged.
     pub fn set_defined_names<'a>(&mut self, edits: impl IntoIterator<Item = (&'a str, &'a str, Option<u32>, Option<&'a str>)>) -> Result<()> {
@@ -455,11 +460,8 @@ impl Workbook {
         }
         let Some(staged) = staged else { return Ok(()) };
         texts.push(&before_text);
-        // names only: no cell, string or style changes, no strip
         let keep = Keep::ALL.unless_style_scan_text(&texts);
-        let mut plan = RegistryPlan::new(&self.pkg);
-        plan.stage_part(&self.pkg, &part, staged)?;
-        self.finish(plan, Change { keep, ..Change::default() }).map(drop)
+        self.commit_name_edit(staged, None, keep)
     }
 
 }
@@ -807,7 +809,7 @@ impl Workbook {
         }
         #[cfg(test)]
         let deleting = change.deleting;
-        let Change { docs, bytes, rewritten, allow_empty, keep, removed_shared_refs, style_removal, narrow, mut touched, .. } = change;
+        let Change { filter_edit, docs, bytes, rewritten, allow_empty, keep, removed_shared_refs, style_removal, narrow, mut touched, .. } = change;
         touched.extend(docs.keys().chain(bytes.keys()).cloned());
         #[cfg(test)]
         let deleted_refs = change.deleted_refs;
@@ -818,7 +820,7 @@ impl Workbook {
             plan.stage_part(&self.pkg, &part, b)?;
         }
         steps(&mut plan, &self.pkg)?;
-        self.finish(plan, Change { rewritten, allow_empty, removed_shared_refs, keep, style_removal, narrow, touched, #[cfg(test)] deleting, #[cfg(test)] deleted_refs, ..Change::default() })
+        self.finish(plan, Change { filter_edit, rewritten, allow_empty, removed_shared_refs, keep, style_removal, narrow, touched, #[cfg(test)] deleting, #[cfg(test)] deleted_refs, ..Change::default() })
     }
 
     /// Stages the change's clones into `plan`, then applies and rebuilds
@@ -832,6 +834,9 @@ impl Workbook {
         let change = change.stage(&self.pkg, &mut plan)?;
         self.poisoned = Some("a structural edit was interrupted".into());
         let r = (|| -> Result<()> {
+            if change.filter_edit {
+                self.fault_point(crate::workbook::ApplyStep::RangeFeature)?;
+            }
             self.fault_point(crate::workbook::ApplyStep::StructuralApply)?;
             self.pkg.apply(plan)?;
             self.fault_point(crate::workbook::ApplyStep::StructuralRebuild)?;

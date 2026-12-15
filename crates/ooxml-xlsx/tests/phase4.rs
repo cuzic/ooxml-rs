@@ -535,12 +535,6 @@ fn autofilter_refusals_change_nothing() {
     );
     let (_, r) = try_on(&dup, 0, |ws| ws.set_autofilter("A1:B2"));
     assert_matches!(r, Err(Error::DuplicateBuiltInName { .. }));
-    let used = book(&[("S", r#"<row r="1"><c r="A1"><f>ROWS(_xlnm._FilterDatabase)</f><v>1</v></c></row>"#)], "", "");
-    let (_, r) = try_on(&used, 0, |ws| ws.set_autofilter("A1:B2"));
-    assert_matches!(r, Err(Error::NameInUse { .. }));
-    let via_name = book(&[("S", "")], r#"<definedName name="Rows">ROWS(_xlnm._FilterDatabase)</definedName>"#, "");
-    let (_, r) = try_on(&via_name, 0, |ws| ws.set_autofilter("A1:B2"));
-    assert_matches!(r, Err(Error::NameInUse { ref cell, .. }) if cell == "defined name Rows");
     for child in [r#"<autoFilter ref="A1:B3"><filterColumn colId="0"><filters><filter val="1"/></filters></filterColumn></autoFilter>"#, r#"<autoFilter ref="A1:B3"><sortState ref="A2:B3"><sortCondition ref="A2:A3"/></sortState></autoFilter>"#] {
         let (_, r) = try_on(&sheet_with(child, ""), 0, |ws| ws.set_autofilter("A1:C9"));
         assert_matches!(r, Err(Error::AutoFilterExists), "{child}");
@@ -715,4 +709,104 @@ fn range_append_dry_runs_refuse_occupied_alternate_content_slots() {
     let unedited = wb.to_bytes().unwrap();
     assert_matches!(wb.protect_workbook(&WorkbookProtection::new()), Err(Error::Core(ooxml_core::Error::AlreadyPresent(_))));
     assert_eq!(wb.to_bytes().unwrap(), unedited);
+}
+
+#[test]
+fn name_edit_filter_indirect_and_literal() {
+    let name = r#"<definedName name="_xlnm._FilterDatabase" localSheetId="0" hidden="1">S!$A$1:$A$2</definedName>"#;
+    for a in [
+        r#"<c r="A1" t="inlineStr"><is><t>_xlnm._FilterDatabase</t></is></c>"#,
+        r#"<c r="A1" t="str"><f>"_xlnm._FilterDatabase"</f><v>_xlnm._FilterDatabase</v></c>"#,
+    ] {
+        let input = with_part(&book(&[("S", "")], name, ""), "xl/worksheets/sheet1.xml",
+            &format!(r#"<worksheet xmlns="{SML}"><sheetData><row r="1">{a}<c r="C1"><f>ROWS(INDIRECT(A1))</f><v>2</v></c><c r="D1"><f>C1+1</f><v>3</v></c><c r="E1"><f>ROWS(_xlnm._FilterDatabase)</f><v>2</v></c></row></sheetData><autoFilter ref="A1:A2"/></worksheet>"#));
+        let (same, result) = try_on(&input, 0, |ws| ws.set_autofilter("A1:A2"));
+        result.unwrap();
+        assert_unchanged(&same, &input);
+        let (wb, result) = try_on(&input, 0, |ws| ws.set_autofilter("A1:A4"));
+        result.unwrap();
+        let out = wb.to_bytes().unwrap();
+        let xml = sheet_xml(&out);
+        assert!(xml.contains(a), "{xml}");
+        assert!(!xml.contains("<v>2</v>") && !xml.contains("<v>3</v>"), "{xml}");
+        assert!(xml.contains(r#"autoFilter ref="A1:A4""#));
+        assert!(names(&out)[0].ends_with("S!$A$1:$A$4"));
+    }
+}
+
+#[test]
+fn name_edit_change_delete_create_and_noop() {
+    let other = r#"<c r="D1" s="0"><f>1+2</f><v>3</v></c>"#;
+    let row = format!(r#"<row r="1"><c r="A1"><f>Rate</f><v>7</v></c><c r="B1"><f>Alias</f><v>8</v></c><c r="C1"><f>B1+1</f><v>9</v></c>{other}</row>"#);
+    for (old, new) in [("7", "8"), ("7", ""), ("", "8"), ("7", "7")] {
+        let mut defs = r#"<definedName name="Alias">Rate+1</definedName>"#.to_owned();
+        if !old.is_empty() {
+            defs.push_str(&format!(r#"<definedName name="Rate">{old}</definedName>"#));
+        }
+        let input = book(&[("S", &row)], &defs, "");
+        let mut wb = Workbook::from_bytes(input.clone()).unwrap();
+        wb.set_defined_name("Rate", new, None, None).unwrap();
+        if old == new {
+            assert_unchanged(&wb, &input);
+        } else {
+            let xml = sheet_xml(&wb.to_bytes().unwrap());
+            assert!(xml.contains(other), "{xml}");
+            assert_eq!(xml.matches("<v>").count(), 1, "{xml}");
+        }
+    }
+}
+
+#[test]
+fn name_edit_outside_census_refuses_atomically() {
+    for child in [
+        r#"<conditionalFormatting sqref="A1"><cfRule type="expression" priority="1"><formula>Rate&gt;0</formula></cfRule></conditionalFormatting>"#,
+        r#"<dataValidations count="1"><dataValidation type="list" sqref="A1"><formula1>Rate</formula1></dataValidation></dataValidations>"#,
+    ] {
+        let input = sheet_with(child, "");
+        let mut wb = Workbook::from_bytes(input.clone()).unwrap();
+        assert_matches!(wb.set_global_defined_names([("Other", "1"), ("Rate", "2")]), Err(Error::NameInUse { .. }));
+        assert_unchanged(&wb, &input);
+        let filter = sheet_with(&child.replace("Rate", "_xlnm._FilterDatabase"), "");
+        assert_matches!(try_on(&filter, 0, |ws| ws.set_autofilter("A1:B2")).1, Err(Error::NameInUse { .. }));
+    }
+}
+
+#[test]
+fn name_edit_chart_alias_refuses_without_touching_cache() {
+    let defs = r#"<definedName name="Rate">S!$A$1</definedName><definedName name="Alias">Rate</definedName>"#;
+    let chart = r#"<c:chartSpace xmlns:c="http://schemas.openxmlformats.org/drawingml/2006/chart"><c:chart><c:plotArea><c:lineChart><c:ser><c:val><c:numRef><c:f>S!Alias</c:f><c:numCache/></c:numRef></c:val></c:ser></c:lineChart></c:plotArea></c:chart></c:chartSpace>"#;
+    let input = rebuild(&book(&[("S", "")], defs, ""), &[("xl/charts/chart1.xml", chart.as_bytes().to_vec())]);
+    let mut wb = Workbook::from_bytes(input.clone()).unwrap();
+    assert_matches!(wb.set_global_defined_name("Rate", "S!$A$2"), Err(Error::NameInUse { .. }));
+    assert_unchanged(&wb, &input);
+}
+
+#[test]
+fn name_edit_local_creation_shadows_global_only_on_its_sheet() {
+    let row = r#"<row r="1"><c r="A1"><f>Rate</f><v>7</v></c></row>"#;
+    let input = book(&[("S", row), ("T", row)], r#"<definedName name="Rate">7</definedName>"#, "");
+    let mut wb = Workbook::from_bytes(input.clone()).unwrap();
+    wb.set_defined_name("Rate", "8", Some(0), None).unwrap();
+    let out = wb.to_bytes().unwrap();
+    assert!(!sheet_xml(&out).contains("<v>7</v>"));
+    let other = "xl/worksheets/sheet2.xml";
+    assert_eq!(part(&out, other), part(&input, other));
+}
+
+#[test]
+fn name_edit_obeys_calc_policy_and_iterative_guard() {
+    let row = r#"<row r="1"><c r="A1"><f>Rate</f><v>7</v></c></row>"#;
+    let defs = r#"<definedName name="Rate">7</definedName>"#;
+    let input = book(&[("S", row)], defs, "");
+    let mut wb = Workbook::from_bytes(input).unwrap();
+    wb.set_calc_policy(ooxml_xlsx::CalcPolicy::KeepStaleCaches);
+    wb.set_global_defined_name("Rate", "8").unwrap();
+    let out = wb.to_bytes().unwrap();
+    assert!(sheet_xml(&out).contains(row));
+    assert!(String::from_utf8(part(&out, "xl/workbook.xml")).unwrap().contains("fullCalcOnLoad="));
+
+    let input = book(&[("S", row)], defs, r#"<calcPr iterate="1"/>"#);
+    let mut wb = Workbook::from_bytes(input.clone()).unwrap();
+    assert_matches!(wb.set_global_defined_name("Rate", "8"), Err(Error::IterativeCalculation));
+    assert_unchanged(&wb, &input);
 }
