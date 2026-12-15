@@ -87,3 +87,27 @@ fn a_restored_carried_cell_keeps_its_style_seed_across_the_next_epoch_issue_582(
     drive(&case, &mut tally, &mut FaultQueue::new()).finish_live();
     assert_eq!(tally.charts_ok, 2, "both chart sheets are accepted");
 }
+
+/// #583 m1: a carried cell whose style differs from the Base with no style seed
+/// (`A1` made italic, then bold too, while the workbook was not style-sensitive;
+/// a sheet op between them closes the epoch), then, sensitive, one style write
+/// back to the epoch's snapshot (the italic `xf`). That call takes
+/// `write_back`'s restore branch, and its own seq must stay a style seed:
+/// `C1 = A1*2` loses its `<v>`.
+#[test]
+fn a_carried_cell_restored_by_a_sensitive_style_write_keeps_its_seed() {
+    use GenOp::{Content, SheetOp, Style};
+    let a1 = |k| Style(Where::Grid(0, 0), k);
+    let case = Case {
+        fx: Fx::Oracle("A1:C5"),
+        ops: vec![
+            a1(StyleK::Font(false)),
+            SheetOp(SheetG { kind: 0, which: 0, name: 0 }),
+            a1(StyleK::Font(true)),
+            Content(Where::Grid(6, 4), Value::Lit(Lit::Dynamic("_xlfn.SEQUENCE(3)"))),
+            a1(StyleK::Session(0)),
+        ],
+        fault: None,
+    };
+    drive(&case, &mut Tally::default(), &mut FaultQueue::new()).finish_live();
+}
