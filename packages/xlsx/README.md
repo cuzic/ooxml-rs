@@ -209,7 +209,7 @@ For a build alone, run `bash packages/xlsx/build.sh`. Serve the repository
 root over HTTP and open `/packages/xlsx/test/browser.html` for the native
 ESM smoke test.
 
-Run `bash packages/xlsx/test/ci-browser.sh` from the repository root to
+With Node 24, run `bash packages/xlsx/test/ci-browser.sh` from the repository root to
 verify the distribution in Chromium and Firefox. The script builds and
 installs the npm tarball in a temporary project, generates fixtures, checks
 production bundles and tree shaking with webpack 5.113.0, and checks both
