@@ -1958,7 +1958,6 @@ function writeXlsb(workbook, options, expected) {
 }
 
 export function write(workbook, options) {
-  if (options?.type === "array") return new ArrayBuffer(1);
   const type = options && data(options, 'type');
   if (type === 'file') {
     const [filename, settings] = writeFileOptions(options);
