@@ -1141,3 +1141,21 @@ spellings (quoted, doubled quotes, case, 3-D endpoints, prefix and suffix names,
 sign, a name split by a child element) with the prefilter on and off and requires equal outcomes; four mutants
 (misses quoted names, misses 3-D endpoints, ignores entities and escapes, ignores a start tag after text) are killed by
 named tests.
+
+### Post-acceptance note — VBA removal (#392, #596)
+
+`Workbook::remove_vba_project(&mut self) -> Result<bool>` runs the common structural
+guard (including `SharedWorkbook`). No project returns `Ok(false)`. With a project,
+an add-in returns `AddinNeedsVba` and a non-macro or unrecognized workbook type
+is malformed. Duplicate, external, unknown or unresolved VBA relationships,
+incompatible target content types and outgoing signature relationships refuse
+before apply. The project and all three possible signature targets are identified
+by relationship type. One registry plan removes them, their relationships parts
+and overrides, and switches the workbook type from xlsm to xlsx or xltm to xltx.
+Success returns `Ok(true)`. Code names, VML and shape macro bindings survive even
+if they now dangle. No binary contents are inspected.
+
+Only this conversion arms the `save(path)` extension check for the current session
+and its forks. A missing or mismatched extension (ASCII case ignored) returns
+`ExtensionMismatch` before writing. Reopening starts a fresh session. Serialization
+to bytes and format selection on a new template-based workbook are unchanged.

@@ -68,6 +68,7 @@ pub(crate) fn workbook_diff(live: &mut Workbook, fresh: &mut Workbook) -> Result
         registries: lreg,
         style_registry_revision: _,
         style_sensitive: lstyle,
+        required_extension: lext,
         from_template: lft,
         template_sheet_taken: ltst,
         removed_sheet_ids: lrem,
@@ -108,6 +109,7 @@ pub(crate) fn workbook_diff(live: &mut Workbook, fresh: &mut Workbook) -> Result
         registries: freg,
         style_registry_revision: _,
         style_sensitive: fstyle,
+        required_extension: fext,
         from_template: fft,
         template_sheet_taken: ftst,
         removed_sheet_ids: frem,
@@ -184,6 +186,7 @@ pub(crate) fn workbook_diff(live: &mut Workbook, fresh: &mut Workbook) -> Result
     same!("deleted sheet ids", lrem, frem);
     same!("table bookkeeping", (lthw, ltn), (fthw, ftn));
     same!("object bookkeeping", lobj, fobj);
+    same!("required_extension", lext, fext);
     same!("flags", (lpolicy, lvs, lfd, lft, ltst, lparked.is_some(), lpois, lsc.is_some()), (fpolicy, fvs, ffd, fft, ftst, fparked.is_some(), fpois, fsc.is_some()));
     // the package: the same parts, none re-rendered, serialized to the same bytes
     let names = |p: &ooxml_core::Package| p.part_names().map(str::to_owned).collect::<Vec<_>>();
