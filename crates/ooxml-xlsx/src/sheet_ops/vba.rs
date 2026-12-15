@@ -51,6 +51,13 @@ fn target<'a>(
     Ok(part)
 }
 
+fn unsupported(part: &str, rel: &Relationship) -> Error {
+    Error::StructureBlocked {
+        part: part.to_owned(),
+        place: format!("unsupported VBA relationship {}", rel.rel_type),
+    }
+}
+
 impl Workbook {
     /// Removes the VBA project and its legacy, Agile and V3 signatures.
     /// Returns `false` if there is no project. Leaves code names and macro
@@ -71,10 +78,7 @@ impl Workbook {
                 || rels.resolve(other).and_then(|name| pkg.content_type(&name))
                     == Some(PROJECT_TYPE)
             {
-                return Err(Error::Malformed(format!(
-                    "unexpected VBA relationship {}",
-                    other.rel_type
-                )));
+                return Err(unsupported(&self.workbook_part, other));
             }
         }
         let mut projects = rels.by_type(PROJECT);
@@ -101,14 +105,14 @@ impl Workbook {
         for sig in signatures.iter() {
             let Some((_, content_type)) = SIGNATURES.iter().find(|(kind, _)| *kind == sig.rel_type)
             else {
-                return Err(Error::Malformed(format!(
-                    "unknown VBA relationship {}",
-                    sig.rel_type
-                )));
+                return Err(unsupported(project, sig));
             };
             let part = target(pkg, &signatures, sig, content_type)?;
-            if !seen.insert(content_type) || pkg.relationships(part)?.iter().next().is_some() {
+            if !seen.insert(content_type) {
                 return Err(Error::Malformed(format!("invalid VBA signature {part}")));
+            }
+            if let Some(outgoing) = pkg.relationships(part)?.iter().next() {
+                return Err(unsupported(part, outgoing));
             }
             parts.push(part);
         }
@@ -120,6 +124,7 @@ impl Workbook {
                 "unexpected relationships to or from VBA parts".into(),
             ));
         }
+        plan.remove_unused_default_content_type(pkg, "bin", PROJECT_TYPE)?;
         plan.set_content_type(pkg, &self.workbook_part, mime)?;
         self.finish(plan, Change::default())?;
         self.required_extension = Some(extension);

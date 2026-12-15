@@ -143,8 +143,6 @@ fn refuses_inconsistent_graphs_without_changes() {
         (RELS, "custom/code.bin", "missing.bin"),
         (RELS, "Id=\"code\"", "Id=\"rId1\""),
         (RELS, "Id=\"code\"", "Id=\"code\" TargetMode=\"External\""),
-        (RELS, "/vbaProject\"", "/unknown\""),
-        (SIGS, "SignatureV3", "SignatureUnknown"),
         (SIGS, "../one.bin", "../missing.bin"),
         (SIGS, "Id=\"two\"", "Id=\"one\""),
         (SIGS, "Id=\"two\"", "Id=\"two\" TargetMode=\"External\""),
@@ -162,10 +160,16 @@ fn refuses_inconsistent_graphs_without_changes() {
         );
         refused(edit(name, "</Relationships>", &extra));
     }
-    refused(rebuild(
-        &input,
-        &[("xl/_rels/one.bin.rels", part(&input, SIGS))],
-    ));
+    for (input, source) in [
+        (edit(RELS, "/vbaProject\"", "/unknown\""), BOOK),
+        (edit(SIGS, "SignatureV3", "SignatureUnknown"), PROJECT),
+        (
+            rebuild(&input, &[("xl/_rels/one.bin.rels", part(&input, SIGS))]),
+            "xl/one.bin",
+        ),
+    ] {
+        std::assert_matches!(refused(input), Error::StructureBlocked { part, .. } if part == source);
+    }
 }
 
 #[test]
@@ -202,4 +206,50 @@ fn unsigned_fixture_and_no_project() {
     let dir = temp_dir("no-project");
     book.save(dir.join("mismatch.xlsx")).unwrap();
     std::fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn drops_vba_default_only_after_the_last_bin_part() {
+    const VBA: &str = "application/vnd.ms-office.vbaProject";
+    let rel = format!(
+        r#"<Relationship Id="code" Type="{REL}/vbaProject" Target="custom/code.bin"/></Relationships>"#
+    );
+    for other in [None, Some("xl/printer.BIN"), Some("xl/other.bin")] {
+        let mut types = format!(r#"<Default Extension="Bin" ContentType="{VBA}"/>"#);
+        if other == Some("xl/printer.BIN") {
+            types.push_str(&format!(
+                r#"<Override PartName="/xl/printer.BIN" ContentType="{PRINTER}"/>"#
+            ));
+        }
+        let types = text(BLANK, TYPES)
+            .replace(XLSX, XLSM)
+            .replace("</Types>", &format!("{types}</Types>"));
+        let mut edits = vec![
+            (TYPES, types.into_bytes()),
+            (RELS, patched(BLANK, RELS, "</Relationships>", &rel)),
+            (PROJECT, vec![1]),
+        ];
+        if let Some(name) = other {
+            edits.push((name, vec![2]));
+        }
+        let mut book = Workbook::from_bytes(rebuild(BLANK, &edits)).unwrap();
+        assert!(book.remove_vba_project().unwrap());
+        let output = book.to_bytes().unwrap();
+        assert_eq!(text(&output, TYPES).contains(VBA), other.is_some());
+        let reopened = Workbook::from_bytes(output).unwrap();
+        for pkg in [book.package(), reopened.package()] {
+            assert_eq!(pkg.content_type("probe.bin"), other.map(|_| VBA));
+            if let Some(name) = other {
+                assert_eq!(
+                    pkg.content_type(name),
+                    Some(if name == "xl/printer.BIN" {
+                        PRINTER
+                    } else {
+                        VBA
+                    })
+                );
+                assert_eq!(pkg.read_part(name).unwrap(), [2]);
+            }
+        }
+    }
 }

@@ -1168,8 +1168,12 @@ incompatible target content types and outgoing signature relationships refuse
 before apply. The project and all three possible signature targets are identified
 by relationship type. One registry plan removes them, their relationships parts
 and overrides, and switches the workbook type from xlsm to xlsx or xltm to xltx.
-Success returns `Ok(true)`. Code names, VML and shape macro bindings survive even
-if they now dangle. No binary contents are inspected.
+The same plan explicitly removes a VBA project `bin` Default only if no `.bin`
+part remains, even counting parts with an Override. Unknown relationship types
+block this edit with `StructureBlocked` (Python `RefusedError`).
+Success returns `Ok(true)`. Code names, VML and shape macro bindings and ribbon
+callbacks such as `customUI`'s `onAction` survive even if they now dangle.
+No binary contents are inspected.
 
 Only this conversion arms the `save(path)` extension check for the current session
 and its forks. A missing or mismatched extension (ASCII case ignored) returns
