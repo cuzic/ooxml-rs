@@ -1,5 +1,6 @@
 //! ADR-0024 C6f follow-up 5: a structural op that changes only the sheet list
-//! (`add_sheet`, `add_chart_sheet`, `move_sheet`, `rename_sheet`) updates the derived
+//! (`add_sheet`, `add_chart_sheet`, `move_sheet`, `rename_sheet`, and since follow-up 6
+//! `delete_sheet`) updates the derived
 //! state in place instead of calling the whole `Workbook::rebuild` (a scan of every
 //! worksheet and a parse and index of the first visible one): the census slices, the
 //! contexts and the row indexes of the sheets the op left alone move to their new
@@ -20,7 +21,7 @@
 use super::bisim::compare;
 use super::commit::{open, run_ops};
 use super::rebase::{chart_at, check_shadow, rich_base};
-use super::sheets::{add, mv, ren};
+use super::sheets::{add, del, mv, ren};
 use super::*;
 use crate::journal::SavePolicy;
 use crate::workbook::{NARROW_MUTANT, NARROWED, NarrowMutant, VERIFY_NARROW};
@@ -466,4 +467,199 @@ fn a_formula_stripped_by_position_loses_its_cache_in_the_census() {
 fn mutant_stale_spill_error_is_killed() {
     let e = with_mutant(NarrowMutant::CensusKeepsSpill, || spill_session(OPS[0].1)).expect_err("the mutant is seen");
     assert!(e.contains("spill_error") || e.contains("later write"), "{e}");
+}
+
+/// Deletes on `narrow_base` (Sheet1, Sheet2, Sheet3, Plot0), between adds: in front, the chart
+/// sheet at the end, a sheet inside the 3D range (strips Sheet1's 3D cache, so Sheet1 is
+/// staged), a 3D endpoint, a sheet with a local name that a formula names (ADR-0024 C6f
+/// follow-up 6). Every op takes the narrowed rebuild.
+const DELETES: &[(&str, SheetOp)] = &[
+    ("add_sheet in front", |wb| wb.add_sheet("A0", 0)),
+    ("delete_sheet in front", |wb| wb.delete_sheet("A0").map(drop)),
+    ("delete_sheet of the chart sheet at the end", |wb| wb.delete_sheet("Plot0").map(drop)),
+    ("add_sheet inside the 3D range", |wb| wb.add_sheet("Mid", 2)),
+    ("delete_sheet inside the 3D range", |wb| wb.delete_sheet("Mid").map(drop)),
+    ("delete_sheet of a 3D endpoint", |wb| wb.delete_sheet("Sheet3").map(drop)),
+    ("delete_sheet with a local name that a formula names", |wb| wb.delete_sheet("Sheet2").map(drop)),
+];
+
+fn run_deletes_against_fresh(wb: &mut Workbook, label: &str) -> Result<(), String> {
+    for (name, op) in DELETES {
+        load_all(wb);
+        let before = (narrowed(), fell_back());
+        op(wb).map_err(|e| format!("{label}: {name}: {e:?}"))?;
+        if (narrowed() - before.0, fell_back() - before.1) != (1, 0) {
+            return Err(format!("{label}: {name}: the narrowed rebuild was not taken once"));
+        }
+        fresh_diff(wb).map_err(|e| format!("{label}: after {name}: {e}"))?;
+    }
+    Ok(())
+}
+
+#[test]
+fn narrowed_deletes_equal_a_fresh_open() {
+    let mut wb = Workbook::from_bytes(narrow_base()).unwrap();
+    run_deletes_against_fresh(&mut wb, "the narrow base").unwrap();
+    let mut wb = edited_base();
+    run_deletes_against_fresh(&mut wb, "the base after session edits").unwrap();
+    let mut wb = Workbook::from_bytes(narrow_base()).unwrap();
+    wb.set_calc_policy(crate::workbook::CalcPolicy::Deferred);
+    run_deletes_against_fresh(&mut wb, "the narrow base under Deferred").unwrap();
+    // the last sheet, with `allow_empty`: nothing is left to carry
+    let mut wb = Workbook::from_bytes(narrow_base()).unwrap();
+    for name in ["Plot0", "Sheet3", "Sheet2"] {
+        wb.delete_sheet(name).unwrap();
+    }
+    wb.delete_sheet_allow_empty("Sheet1").unwrap();
+    assert!(wb.sheets.is_empty() && wb.contexts.is_empty() && wb.indexes.is_empty());
+}
+
+/// Deletes through the Journal, between writes, each save checked against a fresh open; `Reopen`
+/// and `Rebase` write the same bytes, and every save after a delete rebases in place.
+fn journal_delete_sessions(base: &[u8], p: SavePolicy) -> Result<Vec<Vec<u8>>, String> {
+    let mut j = open(base, None);
+    j.set_save_policy(p);
+    let mut outs = Vec::new();
+    let mut step = |j: &mut Journal, ops: &[OpInput], when: &str| -> Result<(), String> {
+        run_ops(j, ops);
+        let rebased = super::rebase::outcomes().0;
+        let out = j.save().map_err(|e| format!("{when}: {e:?}"))?;
+        if p == SavePolicy::Rebase && super::rebase::outcomes().0 != rebased + 1 {
+            return Err(format!("{when}: the save fell back to a reopen"));
+        }
+        let mut fresh = open(&out, None);
+        check_shadow(j, &mut fresh, when)?;
+        compare(j, &mut fresh, when)?;
+        outs.push(out);
+        Ok(())
+    };
+    let ws = |a1: &str, s: &str| c1(a1, CellCall::String(s.into()));
+    step(&mut j, &[ws("A8", "kept"), add("A0", 0), c1("C3", CellCall::Fill(red()))], "an add in front")?;
+    step(&mut j, &[del("A0"), num("A1", 4.0), ws("A9", "after")], "a delete in front, then writes")?;
+    step(&mut j, &[add("Mid", 2), ws("A10", "x"), del("Mid"), c1("C4", CellCall::Fill(blue()))], "a delete inside the 3D range")?;
+    step(&mut j, &[del("Sheet3"), ws("A11", "y")], "a delete of a 3D endpoint")?;
+    Ok(outs)
+}
+
+#[test]
+fn journal_sessions_with_narrowed_deletes_equal_a_fresh_open_under_both_policies() {
+    let base = narrow_base();
+    let reopen = journal_delete_sessions(&base, SavePolicy::Reopen).unwrap();
+    let rebase = journal_delete_sessions(&base, SavePolicy::Rebase).unwrap();
+    assert!(reopen == rebase, "Rebase writes what Reopen writes");
+}
+
+/// Err => byte-identical for the delete, and the derived state is not touched either.
+#[test]
+fn a_refused_delete_changes_nothing() {
+    let mut wb = Workbook::from_bytes(narrow_base()).unwrap();
+    load_all(&mut wb);
+    let refusals: Vec<(&str, SheetOp)> = vec![
+        ("delete_sheet of a missing sheet", |wb| wb.delete_sheet("Nope").map(drop)),
+        ("delete_sheet_strict of a sheet a formula names", |wb| wb.delete_sheet_strict("Sheet2").map(drop)),
+        ("delete_sheet_strict of a 3D endpoint", |wb| wb.delete_sheet_strict("Sheet3").map(drop)),
+    ];
+    let keys = |wb: &Workbook| {
+        let (mut c, mut i): (Vec<_>, Vec<_>) = (wb.contexts.keys().copied().collect(), wb.indexes.keys().copied().collect());
+        c.sort_unstable();
+        i.sort_unstable();
+        (c, i)
+    };
+    for (name, op) in refusals {
+        let before_bytes = wb.to_bytes().unwrap();
+        let before_keys = keys(&wb);
+        let taken = (narrowed(), fell_back());
+        assert!(op(&mut wb).is_err(), "{name} is refused");
+        assert!(wb.to_bytes().unwrap() == before_bytes, "{name}: the bytes are unchanged");
+        assert_eq!(keys(&wb), before_keys, "{name}: the derived state is unchanged");
+        assert_eq!((narrowed(), fell_back()), taken, "{name}: no rebuild ran");
+    }
+    fresh_diff(&mut wb).unwrap();
+}
+
+/// Mutant: the row indexes and contexts keep their old keys after a delete in front (each names
+/// the next sheet then).
+#[test]
+fn mutant_stale_index_after_a_delete_is_killed() {
+    let e = seen(NarrowMutant::StaleIndexKeys, |wb| {
+        wb.add_sheet("A0", 0)?;
+        load_all(wb);
+        wb.delete_sheet("A0").map(drop)
+    })
+    .expect_err("the mutant is seen");
+    assert!(e.contains("context") || e.contains("row index"), "{e}");
+}
+
+/// The sheet map of a delete: the deleted sheet has no new index and its part left the list. A
+/// map that drops a sheet whose part is still listed is not a delete (the census is scanned).
+#[test]
+fn a_map_that_drops_a_listed_sheet_is_not_vouched_for() {
+    let wb = Workbook::from_bytes(narrow_base()).unwrap();
+    let old = wb.sheets.clone();
+    let touched = std::collections::HashSet::new();
+    let reuse = |map: &[Option<usize>], new: &[crate::census::SheetEntry]| {
+        crate::rebase::CensusReuse {
+            old: &wb.census,
+            old_sheets: &old,
+            replaced: &touched,
+            keep_results_stripped: false,
+            ignore_disturbed: false,
+            keep_shared_strings: false,
+            skip: None,
+            stale_dynamic_cms: None,
+            old_of: Some(map),
+        }
+        .maps_sheets(new)
+    };
+    let without_1: Vec<_> = old.iter().enumerate().filter(|(i, _)| *i != 1).map(|(_, s)| s.clone()).collect();
+    assert!(reuse(&[Some(0), Some(2), Some(3)], &without_1), "a delete of sheet 1");
+    // sheet 1's part is still listed (under a sheet the map calls new): not a delete
+    let mut relisted = without_1.clone();
+    relisted.push(old[1].clone());
+    assert!(!reuse(&[Some(0), Some(2), Some(3), None], &relisted));
+    // the map misses a sheet that is still there
+    assert!(!reuse(&[Some(0), Some(2), None], &without_1));
+}
+
+/// A delete that changes the big sheet only by `select_tab` (it gains `tabSelected`, the active
+/// sheet's mark) keeps that sheet's census slice, row index and context: none reads the attribute.
+fn tab_only_delete(views_only_off: bool) -> Result<(), String> {
+    struct Reset;
+    impl Drop for Reset {
+        fn drop(&mut self) {
+            crate::sheet_ops::VIEWS_ONLY_OFF.with(|c| c.set(false));
+        }
+    }
+    let _reset = Reset;
+    crate::sheet_ops::VIEWS_ONLY_OFF.with(|c| c.set(views_only_off));
+    let mut wb = Workbook::from_bytes(super::fixtures::large_workbook(30)).unwrap();
+    // `Front` is the first visible sheet (its context and index are loaded as at open), the
+    // active tab stays on Sheet1
+    wb.add_sheet("Front", 0).unwrap();
+    wb.add_sheet("Extra", 2).unwrap();
+    load_all(&mut wb);
+    let before = wb.to_bytes().unwrap();
+    wb.delete_sheet("Extra").unwrap();
+    fresh_diff(&mut wb)?;
+    let sheet1 = |b: &[u8]| String::from_utf8(ooxml_core::Package::from_bytes(b.to_vec()).unwrap().read_part("xl/worksheets/sheet1.xml").unwrap()).unwrap();
+    let after = wb.to_bytes().unwrap();
+    if sheet1(&before).contains("tabSelected") || !sheet1(&after).contains("tabSelected=\"1\"") {
+        return Err("the case does not stage Sheet1 through select_tab".into());
+    }
+    if !wb.indexes.contains_key(&1) {
+        return Err("Sheet1's row index was dropped (read again on the next write)".into());
+    }
+    Ok(())
+}
+
+#[test]
+fn a_sheet_staged_only_for_tab_selected_keeps_its_state() {
+    tab_only_delete(false).unwrap();
+}
+
+/// Mutant: a sheet `select_tab` alone staged counts as touched.
+#[test]
+fn mutant_tab_staging_counts_as_touched_is_killed() {
+    let e = tab_only_delete(true).expect_err("the mutant is seen");
+    assert!(e.contains("row index"), "{e}");
 }

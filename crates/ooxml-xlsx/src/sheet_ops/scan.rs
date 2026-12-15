@@ -366,22 +366,37 @@ fn has_markup_hazard(text: &str) -> bool {
 /// `true` only if parsing this part cannot find any of `markers` in an
 /// element's local name, a text or an attribute value: the delete's
 /// `check_tables_and_pivots` prefilter (ADR-0009 §5 note). Each marker is
-/// one character (`[`) or an element name: an element name is spelled
-/// literally in its start tag, and a single character of a decoded value is
-/// a literal character of the raw part unless a numeric reference, a DOCTYPE
-/// entity, CDATA, a comment or an escape feeds it ([`has_markup_hazard`]),
-/// so no split by a child element can hide it. The parse falls back to the
-/// raw text (lossy UTF-8) when it fails; that holds the literal marker too.
+/// one character (`[`) or a name: a name is spelled literally in its start
+/// tag, and a single character of a decoded value is a literal character of
+/// the raw part unless a numeric reference, a DOCTYPE entity, CDATA or a
+/// comment feeds it, so no split by a child element can hide it. The hazards
+/// are the rename's ([`has_markup_hazard`]) as they are: a PI or an
+/// `_xHHHH_` escape supplies no value this check reads, so testing them here
+/// is only conservative. The parse falls back to the raw text (lossy UTF-8)
+/// when it fails; that holds the literal marker too. A part that is not UTF-8
+/// (a UTF-16 BOM included: 0xFE and 0xFF never occur in UTF-8) is parsed.
 pub(super) fn part_lacks_markers(bytes: &[u8], markers: &[&str]) -> bool {
     #[cfg(test)]
     if prefilter_mode::MARKERS_OFF.get() {
         return false;
     }
-    if matches!(bytes, [0xff, 0xfe, ..] | [0xfe, 0xff, ..]) {
-        return false;
-    }
     let Ok(text) = std::str::from_utf8(bytes) else { return false };
     !has_markup_hazard(text) && !markers.iter().any(|m| text.contains(m))
+}
+
+/// `true` only if parsing this worksheet cannot find a `tabSelected` attribute:
+/// `select_tab`'s prefilter. An attribute name is literal in its start tag; a DOCTYPE (which
+/// the parse refuses) and invalid UTF-8 are among [`part_lacks_markers`]'s hazards, so such a
+/// part is still parsed (and refused).
+pub(super) fn lacks_tab_selected(bytes: &[u8]) -> bool {
+    #[cfg(test)]
+    if prefilter_mode::TAB_OFF.get() {
+        return false;
+    }
+    let lacks = part_lacks_markers(bytes, &["tabSelected"]);
+    #[cfg(test)]
+    prefilter_mode::TAB_SKIPS.set(prefilter_mode::TAB_SKIPS.get() + u32::from(lacks));
+    lacks
 }
 
 /// Test switches for the prefilter: off (the reference), and two mutants that
@@ -409,6 +424,10 @@ pub(crate) mod prefilter_mode {
         pub(crate) static MODE: Cell<Mode> = const { Cell::new(Mode::On) };
         /// the delete's table/pivot prefilter off (`part_lacks_markers` never skips): main's path
         pub(crate) static MARKERS_OFF: Cell<bool> = const { Cell::new(false) };
+        /// `select_tab`'s prefilter off (every worksheet without a staged or parsed tree is parsed): main's path
+        pub(crate) static TAB_OFF: Cell<bool> = const { Cell::new(false) };
+        /// worksheets `select_tab` did not parse, on this thread
+        pub(crate) static TAB_SKIPS: Cell<u32> = const { Cell::new(0) };
     }
 
     pub(super) fn answer(bytes: &[u8], name: &str) -> Option<bool> {

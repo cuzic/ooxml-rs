@@ -957,6 +957,9 @@ fn structural_ops_cost() {
     }
     // `OOXML_MARKERS_OFF=1`: the delete parses every part for tables and pivots (the "before" of its prefilter)
     crate::sheet_ops::prefilter_mode::MARKERS_OFF.with(|m| m.set(std::env::var_os("OOXML_MARKERS_OFF").is_some()));
+    // `OOXML_TAB_OFF=1`: `select_tab` parses every worksheet (with `OOXML_NARROW_OFF=1`: the delete's
+    // "before" of C6f follow-up 6)
+    crate::sheet_ops::prefilter_mode::TAB_OFF.with(|m| m.set(std::env::var_os("OOXML_TAB_OFF").is_some()));
     type Op = fn(&mut Workbook);
     let sheet1 = |wb: &mut Workbook| wb.sheets.iter().position(|s| s.name == "Sheet1").unwrap();
     let ops_list: Vec<(&str, Op)> = vec![

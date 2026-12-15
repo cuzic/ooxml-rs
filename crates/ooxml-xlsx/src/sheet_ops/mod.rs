@@ -24,6 +24,8 @@ mod structural_calc_tests;
 mod scan_prefilter_tests;
 #[cfg(test)]
 mod delete_prefilter_tests;
+#[cfg(test)]
+mod select_tab_prefilter_tests;
 
 /// The one sheet-prefix quoting rule (ADR-0009 §6 "Quoting"), shared by
 /// every writer of `Sheet!` prefixes (issue #112).
@@ -217,6 +219,10 @@ struct Change {
     narrow: Option<Vec<Option<usize>>>,
     /// The parts the op staged (a trees' or bytes' name), noted when they are staged.
     touched: HashSet<String>,
+    /// Worksheets staged only to set or remove `sheetView/@tabSelected` (`select_tab`): no
+    /// census entry, row index or context reads that attribute, so they are not `touched` for
+    /// the narrowed rebuild. A later [`Change::doc`] of the part takes it out.
+    views_only: HashSet<String>,
     docs: BTreeMap<String, XmlDocument>,
     /// Parts rewritten at the byte level (charts: only the `c:f` text
     /// changes, every other byte is kept).
@@ -287,6 +293,7 @@ impl Change {
     }
 
     fn doc(&mut self, pkg: &mut Package, part: &str) -> Result<&mut XmlDocument> {
+        self.views_only.remove(part);
         if !self.docs.contains_key(part) {
             let d = pkg.xml_part(part)?.clone();
             self.docs.insert(part.to_owned(), d);
@@ -809,8 +816,8 @@ impl Workbook {
         }
         #[cfg(test)]
         let deleting = change.deleting;
-        let Change { docs, bytes, rewritten, allow_empty, keep, removed_shared_refs, style_removal, narrow, mut touched, .. } = change;
-        touched.extend(docs.keys().chain(bytes.keys()).cloned());
+        let Change { docs, bytes, rewritten, allow_empty, keep, removed_shared_refs, style_removal, narrow, mut touched, views_only, .. } = change;
+        touched.extend(docs.keys().filter(|k| !views_only.contains(*k)).chain(bytes.keys()).cloned());
         #[cfg(test)]
         let deleted_refs = change.deleted_refs;
         for (part, doc) in docs {
@@ -903,6 +910,16 @@ impl Workbook {
             let Some(part) = s.part.clone() else { continue };
             let part = &part;
             let want = Some(i) == active;
+            // nothing to remove, and the raw part cannot spell the attribute: the parse is skipped
+            // (an attribute name is literal in its start tag; `part_lacks_markers` also refuses
+            // anything that could produce markup). A staged or parsed tree is read instead.
+            if !want
+                && !change.docs.contains_key(part)
+                && self.pkg.parsed_part(part).is_none()
+                && scan::lacks_tab_selected(&self.pkg.read_part(part)?)
+            {
+                continue;
+            }
             let has = {
                 // borrowed, not cloned: the root of a big sheet is the whole sheet
                 let d = match change.docs.get(part) {
@@ -917,17 +934,22 @@ impl Workbook {
             if has == want {
                 continue;
             }
+            let fresh = !change.docs.contains_key(part);
             let doc = change.doc(&mut self.pkg, part)?;
             let ws = doc.lens_mut::<sml::Worksheet>()?;
-            let Some(mut views) = ws.into_child_by::<sml::SheetViews>(|_| true) else { continue };
-            let n = views.node().elements().filter(|e| e.is(sml::SheetViewElement::QNAME)).count();
-            for k in 0..n {
-                let mut v = sml::SheetViewElementViewMut(views.nth_child_mut::<sml::SheetViewElement>(k).expect("counted"));
-                if want && k == 0 {
-                    v.set_tab_selected(true)?;
-                } else if !want {
-                    v.remove_tab_selected()?;
+            if let Some(mut views) = ws.into_child_by::<sml::SheetViews>(|_| true) {
+                let n = views.node().elements().filter(|e| e.is(sml::SheetViewElement::QNAME)).count();
+                for k in 0..n {
+                    let mut v = sml::SheetViewElementViewMut(views.nth_child_mut::<sml::SheetViewElement>(k).expect("counted"));
+                    if want && k == 0 {
+                        v.set_tab_selected(true)?;
+                    } else if !want {
+                        v.remove_tab_selected()?;
+                    }
                 }
+            }
+            if fresh && !views_only_off() {
+                change.views_only.insert(part.clone());
             }
         }
         Ok(())
@@ -2028,6 +2050,8 @@ impl Workbook {
         let _ = self.closed_world_scan(&entry.name, &skip, &edit)?;
         prof("delete: closed_world_scan", t);
         let mut change = Change { allow_empty: allow_empty && visible.is_empty(), ..Change::default() };
+        // the sheets after `d` move down one; `d` has no new index (its state is dropped)
+        change.narrow = Some((0..self.sheets.len()).filter(|&i| i != d).map(Some).collect());
         let mut removal = crate::registry::styles::StyleUses::default();
         if entry.kind == SheetKind::Worksheet && set.iter().any(|p| same_name(p, &part)) {
             let scan = crate::registry::scan_sheet(&self.pkg.read_part(&part)?)?;
@@ -2440,6 +2464,20 @@ fn collect_registered_formulas(
     }
     path.pop();
     Ok(())
+}
+
+#[cfg(test)]
+thread_local! {
+    /// Mutant: a worksheet `select_tab` alone staged counts as touched (its census slice is
+    /// scanned and its row index and context are read again).
+    pub(crate) static VIEWS_ONLY_OFF: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+fn views_only_off() -> bool {
+    #[cfg(test)]
+    return VIEWS_ONLY_OFF.with(std::cell::Cell::get);
+    #[cfg(not(test))]
+    false
 }
 
 #[cfg(test)]
