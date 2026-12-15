@@ -3910,11 +3910,15 @@ Numbers follow the bibliography compiled for this ADR (Evidence, above).
   registry); for `delete_sheet`, the deleted worksheet's own `scan_sheet` maximum, the text of every part in
   `closed_set` and of their relationships parts, of the workbook relationships and of every part the op stages (its old text; when
   its largest `numFmtId` and `dxfId` do not change, as when only a tab selection or a formula changed, it counts
-  for nothing). (c) *What still drops* (exactness not shown): a removed value equal to or above a maximum (the
+  for nothing). "Every part the op stages" includes the calcChain a grid delete or `delete_sheet` removes (not
+  under `Deferred`): its old text is read as a removed part (PR #574 round 1, m1). An unedited row or cell read
+  from its span is walked like an edited one when the span holds a `c`/`row`/`col` start tag below its own cells
+  (an `extLst`), since a scan counts `s` at any depth (m2). (c) *What still drops* (exactness not shown): a removed value equal to or above a maximum (the
   session's own styled cells have `s` above the memo `max_ref` that writes do not raise, so deleting cells a
   session styled drops it; a CF rule or a number format holding the largest id); a grid delete that stages a part
   other than the workbook (comments of a deleted cell, a chart, a drawing, a table); a `<col>` deleted past XFD by an
-  insert (follow-up 2, unchanged); `rename_table_column` with a header write and the table-row ops (unchanged); a
+  insert (follow-up 2, unchanged); a delete from `sheetData`, a row or a features container that has a
+  non-whitespace text child (the gap may join two texts into `numFmtId='9000'`; m3); `rename_table_column` with a header write and the table-row ops (unchanged); a
   part that cannot be decoded. (d) *Tests* (`journal/tests/keep.rs`): the delete cases of the table now say which
   drop the style registry (`drops_styles`); `a_delete_keeps_the_style_registry_when_nothing_removed_reaches_a_maximum`
   (18 hand-made deletes: cells, rows, `<row s>`, `<col style>`, rules, formula text, rewritten formula text, sheet
@@ -3959,7 +3963,10 @@ Numbers follow the bibliography compiled for this ADR (Evidence, above).
   that a strip leaves stale is read from the cached value: a strip lowers `has_cache` and a scan then reads
   `spill_error` false, so the copied slice applies `spill_error &= has_cache` (PR #575 round 1, M1; every other
   field comes from `f`, `cm` or the cell's position, which a strip does not touch, and `results_stripped` is
-  already cleared in the copy). The rebase after a save re-reads a re-rendered part, so it never met this. Declined, with the whole rebuild: an edit block or a `bx`
+  already cleared in the copy). The rebase after a save re-reads a re-rendered part, so it never met this. "The session kept `has_cache` in step" includes a strip by position: a formula cell inside
+  another anchor's result rect (an overlap Excel does not write) is cleared without being a dependent, so every strip
+  lowers `has_cache` of the census entry at each position it cleared, not only of the dependents (PR #575 round 2, m1;
+  `a_formula_stripped_by_position_loses_its_cache_in_the_census`). Declined, with the whole rebuild: an edit block or a `bx`
   formula in the old census (the rebase declines the same), an empty workbook, a new sheet list that is not the old
   one under the map (same part and kind for every old sheet), and an old census read against a `cm` block that the
   metadata part no longer has (`Narrow` fell back, counted). `move_sheet` is a permutation of the keys, so the moved

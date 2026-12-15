@@ -392,8 +392,13 @@ fn the_built_in_comparison_sees_a_mutant() {
 
 /// `narrow_base` with Sheet1!G2's cache replaced by `#SPILL!` (a third-party writer's file).
 fn spill_base() -> Vec<u8> {
+    patched_base(r#"<c r="G2" t="e"><f>Sheet2!A1+1</f><v>#SPILL!</v></c>"#)
+}
+
+/// `narrow_base` with Sheet1!G2 replaced by `to`.
+fn patched_base(to: &str) -> Vec<u8> {
     use std::io::{Cursor, Read, Write};
-    let (from, to) = (r#"<c r="G2" t="n"><f>Sheet2!A1+1</f><v>3</v></c>"#, r#"<c r="G2" t="e"><f>Sheet2!A1+1</f><v>#SPILL!</v></c>"#);
+    let from = r#"<c r="G2" t="n"><f>Sheet2!A1+1</f><v>3</v></c>"#;
     let mut z = zip::ZipArchive::new(Cursor::new(narrow_base())).unwrap();
     let mut out = zip::ZipWriter::new(Cursor::new(Vec::new()));
     let opts = zip::write::SimpleFileOptions::default().compression_method(zip::CompressionMethod::Deflated);
@@ -417,7 +422,12 @@ fn spill_base() -> Vec<u8> {
 /// the census slice a narrowed rebuild copies must say the same, so that (1) it equals a fresh
 /// open and (2) later writes behave as they do after a reopen (no stale spill area).
 fn spill_session(op: SheetOp) -> Result<(), String> {
-    let mut live = Workbook::from_bytes(spill_base()).unwrap();
+    patched_session(spill_base(), op)
+}
+
+/// `spill_session` over any base.
+fn patched_session(base: Vec<u8>, op: SheetOp) -> Result<(), String> {
+    let mut live = Workbook::from_bytes(base).unwrap();
     load_all(&mut live);
     live.worksheet_by_name("Sheet2").unwrap().cell_mut(0, 0).unwrap().set_number(5.0).unwrap();
     op(&mut live).map_err(|e| format!("{e:?}"))?;
@@ -437,6 +447,17 @@ fn spill_session(op: SheetOp) -> Result<(), String> {
 fn a_stripped_spill_cache_does_not_survive_a_narrowed_rebuild() {
     for (name, op) in [("add", OPS[0].1), ("move", OPS[6].1), ("rename", OPS[10].1)] {
         with_mutant(NarrowMutant::None, || spill_session(op)).unwrap_or_else(|e| panic!("{name}: {e}"));
+    }
+}
+
+/// PR #575 round 2 m1: a formula cell inside another anchor's result rect (an overlap Excel
+/// does not write) is stripped by position, not as a dependent; its census `has_cache` must
+/// fall as a scan reads it, or the narrowed copy keeps it true.
+#[test]
+fn a_formula_stripped_by_position_loses_its_cache_in_the_census() {
+    let base = || patched_base(r#"<c r="G2"><f t="array" ref="G2:H2">Sheet2!A1+1</f><v>3</v></c><c r="H2"><f>1+1</f><v>2</v></c>"#);
+    for (name, op) in [("add", OPS[0].1), ("move", OPS[6].1), ("rename", OPS[10].1)] {
+        with_mutant(NarrowMutant::None, || patched_session(base(), op)).unwrap_or_else(|e| panic!("{name}: {e}"));
     }
 }
 

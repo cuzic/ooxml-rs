@@ -462,6 +462,7 @@ impl Planner<'_, '_> {
                 path.pop();
             }
             if !gone.is_empty() {
+                self.edits.removed.add_container(node);
                 remove_node = alive == 0
                     && (ns == NS_X14 && local == "conditionalFormatting"
                         || matches!(

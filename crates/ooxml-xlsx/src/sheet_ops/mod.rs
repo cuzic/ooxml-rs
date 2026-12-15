@@ -2033,6 +2033,10 @@ impl Workbook {
             removal.add_part(self, &ooxml_core::opc::rels_part_name(Some(p)));
         }
         removal.add_part(self, &ooxml_core::opc::rels_part_name(Some(&self.workbook_part)));
+        // the calcChain the commit removes below (not under Deferred) (#574 m1)
+        if self.policy != CalcPolicy::Deferred && let Some(cc) = &self.calc_chain {
+            removal.add_part(self, cc);
+        }
         change.style_removal = Some(removal);
         change.scan_staged_for_styles = true;
         change.keep = Keep::ALL;
