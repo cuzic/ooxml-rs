@@ -218,7 +218,8 @@ on a local port and compares the adapters with ExcelJS 4.4.0 and SheetJS
 CE 0.20.3 (from the SheetJS CDN). The project is removed on exit.
 
 Playwright 1.58.2 installs both browsers and their system dependencies
-with `--with-deps`, which may require sudo on Linux.
+with `--with-deps`, which may require sudo on Linux. CI uses Ubuntu 24.04
+because this Playwright version does not support Ubuntu 26.04.
 
 ## Characteristic fixtures
 
