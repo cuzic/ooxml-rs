@@ -1574,7 +1574,16 @@ impl Journal {
             }
             t.differs = false;
             t.content_seq = None;
-            t.style_seqs.clear();
+            // under a carried mark the snapshot is a later epoch's, whose style
+            // need not be the Base's: a sensitive style write stays a style seed
+            // (R3's net rule compares the Base's `s` at the save; #582)
+            if self.carried.contains_key(&key) {
+                if style_written && named {
+                    t.style_seqs.push(seq);
+                }
+            } else {
+                t.style_seqs.clear();
+            }
             if cur.present || t.state.present {
                 #[cfg(test)]
                 {

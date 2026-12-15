@@ -1,6 +1,6 @@
 # ADR-0022. Rust worksheet projection and generated JavaScript adapters
 
-- Status: **Proposed** (revision 3)
+- Status: **Accepted** (revision 3; owner decision 2026-12-15 together with [ADR-0021](0021-xlsx-browser-js-compatibility.md#post-acceptance-notes))
 - Date: 2026-11-23
 - Related: [ADR-0001](0001-lossless-round-trip-architecture.md), [ADR-0021](0021-xlsx-browser-js-compatibility.md)
 
@@ -32,6 +32,7 @@ Keeping the codec in JavaScript avoids additional boundary traffic but keeps val
 
 - [Round 1](0022-opus-review-round1.md) led to revision 2.
 - [Round 2](0022-opus-review-round2.md) led to revision 3. The prototype is evidence for the current XLSB surface. Trailing features and trap recovery remain adoption gates.
+- Accepted by the owner on 2026-12-15 as implemented. The "Spike outcome" sections below record the projections that landed. A shared XLSX projection remains a hypothesis and needs its own spike before it is adopted.
 
 ## Spike outcome
 

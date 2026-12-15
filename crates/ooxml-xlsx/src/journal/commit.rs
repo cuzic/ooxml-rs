@@ -341,7 +341,7 @@ impl Journal {
                     out.formula_set_changed = true;
                 }
             }
-            let net_style_seq = style_seq.filter(|_| differs).or(carried.and_then(|c| c.style_seq));
+            let net_style_seq = style_seq.filter(|_| differs || carried.is_some()).or(carried.and_then(|c| c.style_seq));
             if let Some(q) = net_style_seq {
                 // Style sensitivity is recorded at append time. At the save
                 // or read, compare the resolved style and presence to Base.

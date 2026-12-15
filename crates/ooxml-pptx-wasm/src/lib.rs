@@ -38,11 +38,7 @@ pub fn analyze(pptx: &[u8]) -> Result<String, JsValue> {
 #[wasm_bindgen]
 pub fn validate(info: &str, data: &str) -> Result<String, JsValue> {
     let template = Template::from_info_json(info).map_err(failure)?;
-    let errors = match Data::from_json(data) {
-        Ok(data) => template.validate(&data),
-        Err(errors) => errors,
-    };
-    Ok(json!(data_errors(errors)).to_string())
+    Ok(json!(data_errors(template.validate_json(data))).to_string())
 }
 
 #[wasm_bindgen]
