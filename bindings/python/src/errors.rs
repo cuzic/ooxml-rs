@@ -145,6 +145,8 @@ static TABLE: &[((&str, &str), Category)] = &[
     (("xlsx", "DuplicateSheetName"), Category::InvalidInput),
     (("xlsx", "LastVisibleSheet"), Category::Refused),
     (("xlsx", "SharedWorkbook"), Category::Refused),
+    (("xlsx", "AddinNeedsVba"), Category::Refused),
+    (("xlsx", "ExtensionMismatch"), Category::InvalidInput),
     (("xlsx", "SheetHasUnsupportedParts"), Category::Refused),
     (("xlsx", "SheetIsPivotSource"), Category::Refused),
     (("xlsx", "TableInUse"), Category::Refused),
