@@ -148,7 +148,7 @@ fn delete_prefilter_agrees_with_the_full_check_on_the_fixed_corpus() {
     let reference = run_corpus(true);
     let refused = reference.iter().filter(|(_, o)| o.starts_with("err")).count();
     let deleted = reference.iter().filter(|(_, o)| o.starts_with("ok")).count();
-    let opened = reference.iter().filter(|(_, o)| o != &"open refused").count();
+    let opened = reference.iter().filter(|(_, o)| *o != "open refused").count();
     assert!(refused > 50 && deleted > 50 && opened == reference.len(), "the corpus has teeth: {refused} refusals, {deleted} deletes, {opened} opened of {}", reference.len());
     // every refusal kind of `check_tables_and_pivots` occurs
     for kind in ["is used elsewhere", "is the source of a pivot cache", "<rangeSet> attribute sheet", "<dataRef> attribute sheet"] {
