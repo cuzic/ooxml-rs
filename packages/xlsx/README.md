@@ -149,6 +149,342 @@ through the master value, while existing cell styles are preserved.
 handles. The last visible worksheet and deletions rejected by the Rust
 reference and relationship checks are refused before publication.
 
+## API compatibility
+
+Regenerate these tables with `node packages/xlsx/generate-compat-table.mjs` from the repository root.
+
+<!-- compat-table:begin -->
+Unsupported options are rejected with `UNSUPPORTED_OPTIONS`. The tables cover the shared declarations and the option contracts for each entry point.
+
+<details>
+<summary><strong>ExcelJS 4.4.0</strong> · <code>@ooxml-rs/xlsx/exceljs</code></summary>
+
+#### Public declarations
+
+| Export kind or owner | Names (overloads grouped) |
+| --- | --- |
+| `interface` | `CellBorderSide`, `CellBorder`, `CellPatternFill`, `CellFont`, `CellAlignment`, `CellErrorValue`, `CellRichTextValue`, `CellHyperlinkValue`, `CellFormulaValue`, `CellArrayFormulaValue` |
+| `interface` | `CellSharedFormulaMasterValue`, `CellSharedFormulaValue`, `CellStyle`, `BufferedWorkbookImage`, `FileWorkbookImage`, `CellNote`, `CellNoteInput`, `CellModel`, `Cell`, `RowModel` |
+| `interface` | `Row`, `Column`, `ColumnDefinition`, `PageMargins`, `PrintOptions`, `PageLayoutSettings`, `PageSetupOptions`, `HeaderFooter`, `WorksheetView`, `ConditionalFormattingBlock` |
+| `interface` | `TableColumn`, `TableColumnOptions`, `Table`, `ImageAnchor`, `WorksheetImage`, `TabColor`, `OutlineProperties`, `WorksheetProperties`, `WorksheetProtection`, `WorksheetDimensions` |
+| `interface` | `WorksheetMergeRange`, `WorksheetModel`, `WorksheetTableModel`, `WorksheetProtectionModel`, `WorksheetModelInput`, `Worksheet`, `LoadOptions`, `WorkbookView`, `DefinedNamesRanges`, `DefinedNameMatrixCell` |
+| `interface` | `DefinedNameCellMatrix`, `DefinedNameMatrix`, `DefinedNames`, `CsvReadOptions`, `CsvWriteOptions`, `XlsxWriteOptions`, `WorkbookModel`, `WorkbookModelInput` |
+| `type` | `CellGradientFill`, `DataValidation`, `WorkbookImage`, `CellModelInput`, `RowModelInput`, `RowInput`, `ColumnStyle`, `FilterPoint`, `AutoFilter`, `ConditionalFormattingThreshold` |
+| `type` | `ExtendedDataBarThreshold`, `ConditionalFormattingRule`, `TableCellValue`, `ImageMarker`, `ImageRange`, `WorksheetState`, `DefinedNameLocation` |
+| `const` | `ValueType`, `FormulaType`, `RelationshipType`, `DocumentType`, `ReadingOrder`, `ErrorValue` |
+| `class` | `Workbook` |
+| `Cell` | `destroy()`, `addName()`, `removeName()`, `removeAllNames()`, `merge()`, `unmerge()`, `addMergeRef()`, `releaseMergeRef()`, `isMergedTo()`, `toString()` |
+| `Cell` | `toCsvString()` |
+| `Cell accessors` | `model`, `name`, `border`, `fill`, `font`, `alignment`, `protection`, `numFmt`, `dataValidation`, `note` |
+| `Cell accessors` | `value` |
+| `Row` | `destroy()`, `commit()`, `splice()`, `addPageBreak()`, `eachCell()`, `getCell()`, `getCellEx()`, `findCell()` |
+| `Row accessors` | `model`, `border`, `fill`, `protection`, `alignment`, `font`, `numFmt`, `height`, `values` |
+| `Column accessors` | `border`, `fill`, `protection`, `alignment`, `font`, `numFmt`, `defn`, `values`, `width` |
+| `Column` | `equivalentTo()`, `toString()`, `eachCell()` |
+| `TableColumn accessors` | `totalsRowFunction` |
+| `Table accessors` | `theme` |
+| `Table` | `addRow()`, `addColumn()`, `removeColumns()`, `removeRows()`, `commit()`, `getColumn()` |
+| `Worksheet accessors` | `model`, `headerFooter`, `pageSetup`, `views`, `autoFilter`, `columns` |
+| `Worksheet` | `destroy()`, `protect()`, `unprotect()`, `addTable()`, `addImage()`, `getImages()`, `addBackgroundImage()`, `getBackgroundImageId()`, `getTables()`, `getTable()` |
+| `Worksheet` | `removeTable()`, `removeConditionalFormatting()`, `addConditionalFormatting()`, `mergeCells()`, `mergeCellsWithoutStyle()`, `unMergeCells()`, `getCell()`, `findCell()`, `eachRow()`, `getSheetValues()` |
+| `Worksheet` | `addRow()`, `addRows()`, `getColumn()`, `getRow()`, `findRow()`, `findRows()`, `getColumnKey()`, `setColumnKey()`, `deleteColumnKey()`, `eachColumnKey()` |
+| `Worksheet` | `insertRow()`, `spliceColumns()`, `duplicateRow()`, `fillFormula()`, `spliceRows()`, `insertRows()`, `getRows()` |
+| `Worksheet.dataValidations` | `add()`, `find()`, `remove()` |
+| `DefinedNameCellMatrix` | `findCellAt()`, `forEach()`, `map()` |
+| `DefinedNameMatrix` | `addCell()`, `addCellEx()`, `findCell()`, `findCellEx()`, `getCell()`, `getCellEx()`, `getCellAt()`, `removeCellEx()`, `spliceRows()`, `spliceColumns()` |
+| `DefinedNameMatrix` | `forEachInSheet()` |
+| `DefinedNames` | `add()`, `addEx()`, `remove()`, `removeEx()`, `removeAllNames()`, `spliceRows()`, `spliceColumns()`, `getRanges()`, `normaliseMatrix()`, `getMatrix()` |
+| `DefinedNames` | `getNames()`, `getNamesEx()`, `forEach()` |
+| `Workbook accessors` | `model`, `company`, `manager`, `created`, `modified`, `lastPrinted`, `revision`, `creator`, `lastModifiedBy`, `title` |
+| `Workbook accessors` | `subject`, `keywords`, `category`, `description`, `language`, `identifier`, `version`, `contentStatus`, `contentType`, `properties` |
+| `Workbook accessors` | `calcProperties`, `views` |
+| `Workbook.csv` | `read()`, `createInputStream(): never`, `write()`, `writeBuffer()` |
+| `Workbook.xlsx` | `load()`, `read()`, `write()`, `writeBuffer()` |
+| `Workbook` | `clearThemes()`, `addImage()`, `getImage()`, `addWorksheet()`, `removeWorksheet()`, `removeWorksheetEx()`, `getWorksheet()`, `eachSheet()` |
+
+| API | Named option types | Inline option keys across overloads |
+| --- | --- | --- |
+| `Row.eachCell` | — | `includeEmpty` |
+| `Column.eachCell` | — | `includeEmpty` |
+| `Worksheet.protect` | `Partial<WorksheetProtection>` | — |
+| `Worksheet.addTable` | `TableColumnOptions` | `name`, `displayName`, `ref`, `headerRow`, `totalsRow`, `columns`, `rows`, `style` |
+| `Worksheet.addConditionalFormatting` | — | `ref`, `rules` |
+| `Worksheet.eachRow` | — | `includeEmpty` |
+| `Workbook.csv.read` | `CsvReadOptions` | — |
+| `Workbook.csv.write` | `CsvWriteOptions` | — |
+| `Workbook.csv.writeBuffer` | `CsvWriteOptions` | — |
+| `Workbook.xlsx.load` | `LoadOptions` | `base64` |
+| `Workbook.xlsx.read` | `LoadOptions` | `base64` |
+| `Workbook.xlsx.write` | `XlsxWriteOptions` | — |
+| `Workbook.xlsx.writeBuffer` | `XlsxWriteOptions` | — |
+| `Workbook.addWorksheet` | `PageSetupOptions`, `Partial<HeaderFooter>`, `Partial<WorksheetProperties>` | `state`, `autoFilter`, `views`, `pageSetup`, `headerFooter`, `properties` |
+
+#### Option and input contracts
+
+These are validation rule names. Indented rows add variant-specific keys. A listed key can have value restrictions. The last column shows explicit error codes only.
+
+| Contract or variant | Keys checked | Explicit errors |
+| --- | --- | --- |
+| `streamingWorkbookReaderSettings` | `worksheets`, `sharedStrings`, `hyperlinks`, `styles`, `entries` | `INVALID_VALUE` |
+| `streamingWorksheetOptions` | `useSharedStrings`, `tabColor` | — |
+| `streamingWorkbookWriterSettings` | `filename`, `stream`, `creator`, `lastModifiedBy`, `created`, `modified`, `lastPrinted`, `useStyles`, `useSharedStrings`, `zip` | `INVALID_VALUE` |
+| `streamingZipSettings` | `store`, `forceLocalTime`, `forceZip64`, `comment`, `level`, `zlib` | `INVALID_VALUE` |
+| `streamingZlibSettings` | `level` | `INVALID_VALUE` |
+| `workbookModelSettings` | `creator`, `lastModifiedBy`, `title`, `subject`, `keywords`, `category`, `description`, `language`, `identifier`, `version`, `contentStatus`, `contentType`, `company`, `manager`, `created`, `modified`, `lastPrinted`, `revision`, `properties`, `calcProperties`, `worksheets`, `sheets`, `definedNames`, `views`, `themes`, `media` | `INVALID_VALUE` |
+| `worksheetModelSettings` | `id`, `name`, `rows`, `pageSetup`, `headerFooter`, `views`, `autoFilter`, `state`, `dataValidations`, `merges`, `mergeCells`, `cols`, `properties`, `conditionalFormattings`, `sheetProtection`, `rowBreaks`, `dimensions`, `media`, `tables` | `INVALID_VALUE` |
+| `columnModelSettings` | `min`, `max`, `width`, `style`, `isCustomWidth`, `hidden`, `outlineLevel`, `collapsed` | `INVALID_VALUE` |
+| `rowModelSettings` | `cells`, `number`, `min`, `max`, `height`, `style`, `hidden`, `outlineLevel`, `collapsed` | `INVALID_VALUE` |
+| `cellModelSettings` | `address`, `type`, `value`, `master`, `text`, `hyperlink`, `tooltip`, `shareType`, `ref`, `formula`, `sharedFormula`, `result`, `style`, `comment` | — |
+| `streamingReaderCellModelSettings` | `address`, `type`, `value`, `master`, `text`, `hyperlink`, `tooltip`, `shareType`, `ref`, `formula`, `sharedFormula`, `result`, `style`, `comment`, `rawValue` | — |
+| `cellNoteSettings` | `texts`, `margins`, `protection`, `editAs` | `INVALID_VALUE` |
+| `cellNoteMarginsSettings` | `insetmode`, `inset` | `INVALID_VALUE` |
+| `cellNoteProtectionSettings` | `locked`, `lockText` | — |
+| `checkedCellNote` | — | `UNSUPPORTED_OPTIONS` |
+| `autofilterEndpointSettings` | `row`, `column` | — |
+| `readCellFormulaResult` | `formula`, `result` | — |
+| ↳ `range` | `shareType`, `ref` | — |
+| `readSharedFormulaResult` | `sharedFormula`, `result` | — |
+| `cellHyperlinkSettings` | `hyperlink`, `text`, `tooltip` | `INVALID_VALUE` |
+| `cellRichTextSettings` | `richText` | `INVALID_VALUE` |
+| `cellRichTextRunSettings` | `text`, `font` | `INVALID_VALUE` |
+| `workbookImageSettings` | `extension`, `buffer`, `base64` | `INVALID_VALUE` |
+| `workbookImageFileSettings` | `extension`, `filename`, `buffer`, `base64` | `INVALID_VALUE` |
+| `worksheetMediaSettings` | `type`, `imageId`, `range`, `hyperlinks` | `INVALID_VALUE` |
+| `imageAnchorSettings` | `tl`, `br`, `ext`, `hyperlinks`, `editAs` | `INVALID_VALUE` |
+| `imageHyperlinkSettings` | `hyperlink`, `tooltip` | `INVALID_VALUE` |
+| `imageGridCoordinates` | `col`, `row` | `INVALID_ADDRESS` |
+| `definedNameLocationSettings` | `sheetName`, `top`, `left`, `bottom`, `right`, `row`, `col` | `INVALID_ADDRESS` |
+| `definedNameSpliceSettings` | `start`, `count`, `insert` | `INVALID_ADDRESS` |
+| `definedNameModelEntry` | `name`, `ranges` | `INVALID_VALUE` |
+| `workbookPropertySettings` | `date1904` | `INVALID_VALUE` |
+| `workbookCalculationSettings` | `fullCalcOnLoad` | `INVALID_VALUE` |
+| `workbookViewSettings` | `x`, `y`, `width`, `height`, `firstSheet`, `activeTab`, `visibility` | `INVALID_VALUE` |
+| `defaultCellStyleSettings` | `numFmt`, `font`, `alignment`, `protection`, `fill`, `border` | `INVALID_VALUE` |
+| `validateCellStyle` | `numFmt`, `font`, `alignment`, `protection`, `fill`, `border` | — |
+| `patternFillSettings` | `type`, `pattern`, `fgColor`, `bgColor` | — |
+| `differentialPatternFillSettings` | `type`, `pattern`, `fgColor`, `bgColor` | — |
+| `gradientFillSettings` | `type`, `gradient`, `degree`, `center`, `stops` | `INVALID_VALUE` |
+| `gradientCenterSettings` | `left`, `top`, `right`, `bottom` | `INVALID_VALUE` |
+| `gradientStopSettings` | `position`, `color` | `INVALID_VALUE` |
+| `cellProtectionSettings` | `locked`, `hidden` | `INVALID_VALUE` |
+| `excelColorSettings` | `argb`, `theme`, `indexed`, `tint` | `INVALID_VALUE` |
+| `cellBorderSettings` | `top`, `left`, `bottom`, `right`, `diagonal` | `INVALID_VALUE` |
+| `cellBorderSideSettings` | `style`, `color` | `INVALID_VALUE` |
+| `cellBorderDiagonalSettings` | `style`, `color`, `up`, `down` | `INVALID_VALUE` |
+| `cellFontSettings` | `name`, `size`, `bold`, `italic`, `strike`, `underline`, `vertAlign`, `scheme`, `family`, `charset`, `color` | `INVALID_VALUE` |
+| `cellAlignmentSettings` | `horizontal`, `vertical`, `textRotation`, `wrapText`, `indent`, `shrinkToFit`, `readingOrder` | `INVALID_VALUE` |
+| `dataValidationSettings` | `type`, `operator`, `formulae`, `errorStyle`, `allowBlank`, `showInputMessage`, `showErrorMessage`, `promptTitle`, `prompt`, `errorTitle`, `error` | `INVALID_VALUE` |
+| `conditionalFormattingSettings` | `ref`, `rules` | `INVALID_VALUE` |
+| `conditionalRuleSettings` | `priority`, `stopIfTrue` | `INVALID_VALUE` |
+| `conditionalRankSettings` | `rank`, `percent`, `bottom` | `INVALID_VALUE` |
+| `conditionalAverageSettings` | `aboveAverage`, `equalAverage`, `stdDev` | `INVALID_VALUE` |
+| `validateConditionalRule` | `type`, `priority`, `stopIfTrue`, `style` | — |
+| ↳ `expression` | `formulae` | — |
+| ↳ `cellIs` | `operator`, `formulae` | — |
+| ↳ `containsText` | `operator`, `text` | — |
+| ↳ `colorScale` | `cfvo`, `color` | — |
+| ↳ `dataBar` | `cfvo`, `color`, `minLength`, `maxLength`, `showValue` | — |
+| ↳ `iconSet` | `cfvo`, `iconSet`, `reverse`, `showValue`, `custom` | — |
+| ↳ `timePeriod` | `timePeriod`, `formulae` | — |
+| ↳ `top10` | `rank`, `percent`, `bottom` | — |
+| ↳ `aboveAverage` | `aboveAverage`, `equalAverage`, `stdDev` | — |
+| `extendedDataBarSettings` | `border`, `gradient`, `negativeBarColorSameAsPositive`, `negativeBarBorderColorSameAsPositive`, `axisPosition`, `direction`, `minLength`, `maxLength` | `INVALID_VALUE` |
+| `conditionalDataBarSettings` | `cfvo`, `color`, `minLength`, `maxLength`, `showValue` | `INVALID_VALUE` |
+| `conditionalCustomIconSettings` | `iconSet`, `iconId` | `INVALID_VALUE` |
+| `conditionalIconSetSettings` | `cfvo`, `iconSet`, `reverse`, `showValue`, `custom` | `INVALID_VALUE` |
+| `formulaRectangleSettings` | `top`, `left`, `bottom`, `right` | `INVALID_ADDRESS` |
+| `checkedFillFormulaMode` | — | `UNSUPPORTED_OPTIONS` |
+| `worksheetPropertySettings` | `tabColor`, `dyDescent`, `defaultRowHeight`, `defaultColWidth`, `outlineLevelRow`, `outlineLevelCol`, `outlineProperties` | `INVALID_VALUE` |
+| `worksheetOutlineSettings` | `summaryBelow`, `summaryRight` | `INVALID_VALUE` |
+| `worksheetViewSettings` | `state`, `xSplit`, `ySplit`, `zoomScale`, `showGridLines`, `rightToLeft`, `workbookViewId`, `topLeftCell`, `activeCell`, `zoomScaleNormal`, `showRuler`, `showRowColHeaders`, `tabSelected`, `style`, `activePane` | `INVALID_VALUE` |
+| `validateColumnDefinition` | `key`, `header`, `width`, `hidden`, `outlineLevel`, `style` | — |
+| `pageSetupSettings` | `margins`, `rowBreaks`, `colBreaks`, `showGridLines`, `showRowColHeaders`, `horizontalCentered`, `verticalCentered`, `orientation`, `paperSize`, `scale`, `fitToWidth`, `fitToHeight`, `fitToPage`, `printArea`, `printTitlesRow`, `printTitlesColumn`, `pageOrder`, `cellComments`, `errors`, `blackAndWhite`, `draft`, `useFirstPageNumber`, `usePrinterDefaults`, `horizontalDpi`, `verticalDpi`, `firstPageNumber`, `copies` | `INVALID_VALUE` |
+| `headerFooterSettings` | `oddHeader`, `oddFooter`, `evenHeader`, `evenFooter`, `firstHeader`, `firstFooter`, `differentOddEven`, `differentFirst` | `INVALID_VALUE` |
+| `sheetProtectionModelSettings` | `sheet`, `objects`, `scenarios`, `selectLockedCells`, `selectUnlockedCells`, `formatCells`, `formatColumns`, `formatRows`, `insertColumns`, `insertRows`, `insertHyperlinks`, `deleteColumns`, `deleteRows`, `sort`, `autoFilter`, `pivotTables`, `algorithmName`, `hashValue`, `saltValue`, `spinCount` | `INVALID_VALUE` |
+| `sheetProtectionSettings` | `objects`, `scenarios`, `selectLockedCells`, `selectUnlockedCells`, `formatCells`, `formatColumns`, `formatRows`, `insertColumns`, `insertRows`, `insertHyperlinks`, `deleteColumns`, `deleteRows`, `sort`, `autoFilter`, `pivotTables`, `spinCount` | `INVALID_VALUE` |
+| `tableDifferentialStyles` | `headerRowDxfId`, `dataDxfId`, `totalsRowDxfId`, `headerRowBorderDxfId`, `tableBorderDxfId`, `totalsRowBorderDxfId` | — |
+| `tableModelSettings` | `id`, `headerRowDxfId`, `dataDxfId`, `totalsRowDxfId`, `headerRowBorderDxfId`, `tableBorderDxfId`, `totalsRowBorderDxfId`, `differentialStyles`, `name`, `displayName`, `ref`, `tableRef`, `autoFilterRef`, `headerRow`, `totalsRow`, `style`, `theme`, `columns`, `rows`, `tl`, `showFirstColumn`, `showLastColumn`, `showRowStripes`, `showColumnStripes` | `INVALID_VALUE` |
+| `tableModelColumnSettings` | `name`, `filterButton`, `totalsRowFunction`, `totalsRowLabel`, `totalsRowFormula`, `totalsRowResult`, `calculatedColumnFormula`, `colId`, `dxfId`, `headerRowDxfId`, `dataDxfId`, `totalsRowDxfId`, `differentialStyles` | `INVALID_VALUE`, `UNSUPPORTED_OPTIONS` |
+| `tableSettings` | `name`, `displayName`, `ref`, `headerRow`, `totalsRow`, `style`, `columns`, `rows` | `INVALID_VALUE` |
+| `tableStyleSettings` | `theme`, `showFirstColumn`, `showLastColumn`, `showRowStripes`, `showColumnStripes` | `INVALID_VALUE` |
+| `tableColumnSettings` | `name`, `filterButton`, `totalsRowFunction`, `totalsRowLabel`, `totalsRowFormula`, `totalsRowResult`, `style` | `INVALID_VALUE` |
+| `worksheetIterationSettings` | `includeEmpty` | — |
+| `csvWorksheetSettings` | `sheetName`, `sheetId`, `includeEmptyRows`, `map`, `dateFormat`, `dateUTC` | `INVALID_VALUE` |
+| `csvReadSettings` | `map`, `dateFormats` | `INVALID_VALUE` |
+| `csvReadDestinationSettings` | `sheetName` | — |
+| `csvReadStreamSettings` | `parserOptions` | — |
+| `csvWriteStreamSettings` | `formatterOptions` | — |
+| `csvWriteFileSettings` | `encoding` | — |
+| `csvParserSettings` | `delimiter`, `quote`, `escape`, `encoding`, `trim`, `ltrim`, `rtrim`, `comment`, `headers`, `objectMode`, `renameHeaders`, `ignoreEmpty`, `maxRows`, `skipRows`, `skipLines` | — |
+| `csvFormatterSettings` | `delimiter`, `rowDelimiter`, `quote`, `escape`, `quoteColumns`, `quoteHeaders`, `headers`, `writeHeaders`, `alwaysWriteHeaders`, `writeBOM`, `includeEndRowDelimiter`, `transform` | — |
+| `workbookLoadSettings` | `base64`, `maxRows`, `maxCols`, `ignoreNodes` | — |
+| `workbookOutputSettings` | `zip`, `useSharedStrings`, `useStyles` | — |
+| `zipOutputSettings` | `compression`, `compressionOptions` | — |
+| `zipLevelSettings` | `level` | — |
+| `checkedWorksheetCreationState` | — | `UNSUPPORTED_OPTIONS` |
+| `worksheetSettings` | `state`, `autoFilter`, `views`, `pageSetup`, `headerFooter`, `properties` | — |
+
+</details>
+
+<details>
+<summary><strong>SheetJS CE 0.20.3</strong> · <code>@ooxml-rs/xlsx/sheetjs</code></summary>
+
+#### Public declarations
+
+| Export kind or owner | Names (overloads grouped) |
+| --- | --- |
+| `interface` | `CellFillColor`, `CellFill`, `XlsbStringRun`, `CellHyperlink`, `RowLayout`, `ColumnLayout`, `SheetMargins`, `SheetProtection`, `Worksheet`, `DefinedName` |
+| `interface` | `LoadedWorkbookMetadata`, `CalculationChainEntry`, `ZipFileEntry`, `Workbook`, `DelimitedReadOptions`, `SelectedWorkbook`, `DenseWorksheet`, `DenseWorkbook`, `SheetNamesWorkbook`, `PropertiesWorkbook` |
+| `interface` | `CsvWriteOptions`, `HtmlWriteOptions`, `BinarySheetWriteOptions`, `OdsWriteOptions`, `XlsbWriteOptions`, `XlsxWriteOptions`, `SheetJsFileSystem`, `CellAddress`, `Range`, `SheetJsonOptions` |
+| `interface` | `UtilityCell`, `ArraySheetOptions`, `JsonSheetOptions`, `UtilityWorksheet`, `JsonSource`, `DraftDocumentProperties`, `UtilityWorkbook`, `SheetCsvOptions`, `SheetHtmlOptions`, `TableReadOptions` |
+| `interface` | `ZipContainerEntry`, `CodepageTable` |
+| `type` | `Cell`, `ByteInput`, `SheetSelection`, `DocumentProperty`, `SpreadsheetMlWriteOptions`, `XmlWorkbookFormat`, `ArrayCell`, `ZipContainer` |
+| `function` | `read`, `write`, `writeXLSX`, `writeFile`, `set_fs`, `readFile`, `writeFileAsync`, `writeFileXLSX`, `parse_xlscfb`, `parse_zip` |
+| `function` | `set_cptable` |
+| `const` | `writeFileSync`, `readFileSync`, `version` |
+| `namespace` | `utils`, `SSF`, `stream` |
+| `SheetJsFileSystem` | `readFileSync()`, `writeFileSync()`, `writeFile()` |
+| `utils` | `consts`, `table_to_sheet`, `table_to_book`, `sheet_add_dom`, `sheet_to_html`, `book_set_sheet_visibility`, `sheet_new`, `sheet_get_cell`, `sheet_set_array_formula`, `cell_add_comment` |
+| `utils` | `cell_set_hyperlink`, `cell_set_internal_link`, `cell_set_number_format`, `format_cell`, `sheet_to_csv`, `sheet_to_txt`, `sheet_to_formulae`, `book_new`, `book_append_sheet`, `json_to_sheet` |
+| `utils` | `sheet_add_json`, `aoa_to_sheet`, `sheet_add_aoa`, `sheet_to_json`, `sheet_to_row_object_array`, `encode_row`, `decode_row`, `encode_col`, `decode_col`, `encode_cell` |
+| `utils` | `decode_cell`, `encode_range`, `decode_range`, `split_cell` |
+| `SSF` | `_table`, `get_table`, `load`, `load_table`, `is_date`, `parse_date_code`, `format` |
+| `stream` | `Readable`, `ReadableOptions`, `set_readable`, `to_xlml`, `to_csv`, `to_html`, `to_json` |
+| `stream.Readable` | `push()`, `destroy()` |
+| `ZipContainerEntry` | `asUint8Array()`, `asNodeBuffer()`, `asBinary()` |
+| `CodepageTable.utils` | `decode()`, `encode()` |
+
+| API | Named option types | Inline option keys across overloads |
+| --- | --- | --- |
+| `read` | `DelimitedReadOptions`, `FileReadOptions` | `type`, `bookProps`, `bookSheets`, `cellStyles`, `raw`, `FS`, `PRN`, `codepage`, `bookVBA`, `bookDeps`, `bookFiles`, `WTF`, `sheets`, `sheetRows`, `cellNF`, `cellText`, `cellDates`, `sheetStubs`, `nodim`, `cellFormula`, `cellHTML`, `xlfn`, `dateNF`, `dense` |
+| `write` | `SpreadsheetMlWriteOptions`, `BinarySheetWriteOptions`, `OdsWriteOptions`, `XlsbWriteOptions`, `TextWriteOptions`, `XlsxWriteOptions` | `type`, `file`, `bookType` |
+| `writeXLSX` | `XlsxWriteOptions` | `type`, `file`, `bookType` |
+| `writeFile` | `SpreadsheetMlWriteOptions`, `OdsWriteOptions`, `XlsbWriteOptions`, `BinarySheetWriteOptions`, `XlsxWriteOptions`, `CsvWriteOptions`, `HtmlWriteOptions` | `Props`, `bookType`, `sheet`, `codepage` |
+| `readFile` | `FileReadOptions` | `bookProps`, `bookSheets`, `dense`, `sheets` |
+| `writeFileAsync` | `AsyncFileOptions` | — |
+| `writeFileXLSX` | `XlsxWriteOptions` | `bookType` |
+| `parse_xlscfb` | `BiffReadOptions` | `bookProps`, `bookSheets`, `dense`, `sheets` |
+| `parse_zip` | `ZipReadOptions` | `bookProps`, `bookSheets`, `dense`, `sheets` |
+| `utils.table_to_sheet` | `TableReadOptions` | — |
+| `utils.table_to_book` | `TableReadOptions` | — |
+| `utils.sheet_add_dom` | `TableReadOptions` | — |
+| `utils.sheet_to_html` | `SheetHtmlOptions` | — |
+| `utils.sheet_new` | — | `dense` |
+| `utils.format_cell` | — | `dateNF` |
+| `utils.sheet_to_csv` | `SheetCsvOptions` | — |
+| `utils.sheet_to_txt` | `SheetCsvOptions` | — |
+| `utils.sheet_to_formulae` | — | `values` |
+| `utils.json_to_sheet` | `JsonSheetOptions` | — |
+| `utils.sheet_add_json` | `JsonSheetOptions` | — |
+| `utils.aoa_to_sheet` | `ArraySheetOptions` | — |
+| `utils.sheet_add_aoa` | `ArraySheetOptions` | — |
+| `utils.sheet_to_json` | `SheetJsonOptions` | `header` |
+| `SSF.parse_date_code` | — | `date1904` |
+| `SSF.format` | — | `date1904`, `dateNF`, `table` |
+| `stream.to_xlml` | — | `stride`, `Props` |
+| `stream.to_csv` | `SheetCsvOptions` | — |
+| `stream.to_html` | `SheetHtmlOptions` | — |
+| `stream.to_json` | `SheetJsonOptions` | — |
+
+#### Book types
+
+Book type rows show literals declared directly on each type. Read results may omit the input format. “Write (no effect)” lists keys accepted without effect for that format. See the contracts below for other options.
+
+| Direction | Format or declaration | Keys or values |
+| --- | --- | --- |
+| Read | XLSX | `type`, `sheets`, `bookSheets`, `bookProps`, `bookVBA`, `bookDeps`, `bookFiles`, `sheetRows`, `dense`, `cellNF`, `cellText`, `cellDates`, `sheetStubs`, `nodim`, `cellStyles`, `cellFormula`, `cellHTML`, `xlfn`, `dateNF`, `codepage`, `raw`, `password`, `PRN`, `FS`, `UTC`, `WTF` |
+| Read | XLSB | `type`, `sheets`, `bookSheets`, `dense`, `sheetRows`, `sheetStubs`, `cellDates`, `cellNF`, `cellText`, `cellFormula`, `cellStyles`, `codepage`, `nodim`, `cellHTML`, `bookFiles`, `bookVBA`, `bookProps`, `bookDeps`, `dateNF`, `xlfn`, `raw`, `password`, `PRN`, `FS`, `UTC`, `WTF` |
+| Read | compound XLS (BIFF5/8) | `type`, `sheets`, `bookSheets`, `dense`, `sheetRows`, `sheetStubs`, `cellDates`, `cellNF`, `cellText`, `cellFormula`, `cellStyles`, `codepage`, `dateNF`, `bookFiles`, `bookProps`, `cellHTML`, `WTF`, `xlfn`, `raw` |
+| Read | early BIFF (BIFF2/3/4) | `type`, `dense`, `sheetRows`, `sheetStubs`, `cellDates`, `cellNF`, `cellText`, `codepage`, `dateNF`, `cellHTML`, `raw`, `WTF` |
+| Read | Lotus WK1/WK3 | `type`, `dense`, `cellDates`, `dateNF`, `codepage`, `sheetRows`, `cellFormula`, `raw`, `WTF` |
+| Read | DBF | `type`, `sheetRows`, `dense`, `cellDates`, `cellText`, `dateNF`, `codepage`, `UTC`, `sheetStubs`, `raw`, `WTF` |
+| Read result | `LoadedDocumentProperties` | `xlsx`, `xlsb` |
+| Write book type | `BinarySheetWriteOptions` | `dbf`, `wk1`, `wk3`, `biff2`, `biff3`, `biff4`, `biff5`, `biff8`, `xls`, `xla` |
+| Write book type | `OdsWriteOptions` | `ods` |
+| Write book type | `XlsbWriteOptions` | `xlsb` |
+| Read result | `UtilityWorkbook` | `html`, `xlml`, `dif`, `sylk`, `rtf`, `fods`, `ods` |
+| Write book type | `TextWriteOptions` | `csv`, `txt`, `html`, `htm`, `prn`, `dif`, `sylk`, `slk`, `eth`, `rtf` |
+| Write book type | `SpreadsheetMlWriteOptions` | `xml`, `xlml`, `fods` |
+| Write book type | `XmlWorkbookFormat` | `xlsx`, `xlsm`, `xlam` |
+| Write book type | `AsyncFileOptions` | `socialcalc` |
+| Write (no effect) | xlsx / xlsm / xlam | `sheet`, `WTF`, `numbers`, `bookVBA`, `FS`, `RS` |
+| Write (no effect) | xlsb | `sheet`, `WTF`, `cellDates`, `cellStyles`, `sheetStubs`, `numbers`, `codepage`, `bookVBA`, `FS`, `RS` |
+| Write (no effect) | ods | `sheet`, `bookSST`, `cellDates`, `Props`, `cellStyles`, `sheetStubs`, `ignoreEC`, `themeXLSX`, `WTF`, `numbers`, `codepage`, `bookVBA`, `FS`, `RS` |
+| Write (no effect) | fods | `sheet`, `compression`, `bookSST`, `cellDates`, `Props`, `cellStyles`, `sheetStubs`, `ignoreEC`, `themeXLSX`, `WTF`, `numbers`, `password`, `bookVBA`, `FS`, `RS`, `codepage` |
+| Write (no effect) | xlml / xml | `sheet`, `compression`, `bookSST`, `cellDates`, `cellStyles`, `sheetStubs`, `ignoreEC`, `themeXLSX`, `WTF`, `numbers`, `password`, `bookVBA`, `FS`, `RS`, `codepage` |
+| Write (no effect) | csv / txt | `compression`, `bookSST`, `cellDates`, `Props`, `cellStyles`, `sheetStubs`, `ignoreEC`, `themeXLSX`, `WTF`, `numbers`, `password`, `bookVBA` |
+| Write (no effect) | html, prn, dif, sylk / slk, eth, rtf, dbf, wk1, wk3 | `compression`, `bookSST`, `cellDates`, `Props`, `cellStyles`, `sheetStubs`, `ignoreEC`, `themeXLSX`, `WTF`, `numbers`, `password`, `bookVBA`, `FS`, `RS` |
+| Write (no effect) | biff5 / biff8 / xls / xla | `sheet`, `compression`, `cellDates`, `Props`, `cellStyles`, `sheetStubs`, `ignoreEC`, `themeXLSX`, `numbers`, `password`, `bookVBA`, `FS`, `RS` |
+| Write (no effect) | biff2 / biff3 / biff4 | `compression`, `bookSST`, `cellDates`, `Props`, `cellStyles`, `sheetStubs`, `ignoreEC`, `themeXLSX`, `numbers`, `password`, `bookVBA`, `FS`, `RS` |
+| `writeAliases` | `htm` | → `html` |
+| `asyncWriteAliases` | `socialcalc` | → `eth` |
+| Write output type | `xlsx` | `array`, `buffer`, `base64`, `binary` |
+| Write output type | `xlsb` | `array`, `buffer`, `base64`, `binary` |
+| Write output type | `ods` | `array`, `buffer`, `base64`, `binary` |
+| Write output type | `fods` | `array`, `buffer`, `base64`, `binary`, `string` |
+| Write output type | `xlml` | `array`, `buffer`, `base64`, `binary`, `string` |
+| Write output type | `text` | `array`, `buffer`, `base64`, `binary`, `string` |
+| Write output type | `binarySheet` | `array`, `buffer`, `base64`, `binary` |
+
+#### Option and input contracts
+
+These are validation rule names. Indented rows add variant-specific keys. A listed key can have value restrictions. The last column shows explicit error codes only.
+
+| Contract or variant | Keys checked | Explicit errors |
+| --- | --- | --- |
+| `writeFileOptionFields` | `type`, `file` | — |
+| `asyncFileOptionFields` | `bookType` | — |
+| `validateWorksheetRowLayout` | `hidden`, `level`, `hpt`, `hpx` | `UNSUPPORTED_STRUCTURE` |
+| `validateWorksheetColumnLayout` | `hidden`, `level`, `DBF`, `outlineLevel`, `outlinelevel`, `customwidth`, `style`, `bestFit`, `bestfit`, `collapsed`, `phonetic`, `width`, `wpx`, `wch`, `MDW` | `UNSUPPORTED_STRUCTURE` |
+| `checkedWorkbookViews` | — | `UNSUPPORTED_STRUCTURE` |
+| `xlsxWorkbookViewSettings` | `RTL`, `zoom` | `UNSUPPORTED_STRUCTURE`, `INVALID_VALUE` |
+| `workbookDateSystemSettings` | `date1904`, `allowRefreshQuery`, `autoCompressPictures`, `backupFile`, `checkCompatibility`, `CodeName`, `defaultThemeVersion`, `filterPrivacy`, `hidePivotFieldList`, `promptedSolutions`, `publishItems`, `refreshAllConnections`, `saveExternalLinkValues`, `showBorderUnselectedTables`, `showInkAnnotation`, `showObjects`, `showPivotChartFilter`, `updateLinks` | `UNSUPPORTED_STRUCTURE`, `INVALID_VALUE` |
+| `worksheetPrintMarginPatch` | `left`, `right`, `top`, `bottom`, `header`, `footer` | `INVALID_VALUE` |
+| `worksheetAutofilterSettings` | `ref` | `INVALID_VALUE` |
+| `checkedLegacyComments` | — | `UNSUPPORTED_CELL` |
+| `xlsxCellCommentSettings` | `a`, `t`, `r`, `h`, `T` | `INVALID_VALUE`, `UNSUPPORTED_CELL` |
+| `xlsxCellHyperlinkSettings` | `Target`, `Tooltip`, `display`, `ref`, `id`, `location`, `Rel`, `uid` | `INVALID_VALUE` |
+| `xlsxDefinedNameSettings` | `Name`, `Ref`, `Sheet`, `Comment` | `INVALID_VALUE` |
+| `sheetArrayInputSettings` | `dense`, `origin`, `dateNF`, `cellDates`, `nullError`, `UTC`, `sheetStubs`, `date1904` | — |
+| `sheetJsonInputSettings` | `dense`, `origin`, `dateNF`, `cellDates`, `nullError`, `UTC`, `header`, `skipHeader` | — |
+| `sheetDomSettings` | `origin`, `sheetRows`, `display`, `raw`, `cellDates`, `UTC`, `dateNF`, `cellText` | — |
+| `sheetHtmlSettings` | `header`, `footer`, `id`, `editable` | — |
+| `sheetNewSettings` | `dense` | — |
+| `sheetFormulaSettings` | `values` | — |
+| `sheetArrayFormulaSettings` | `formula`, `dynamic` | `INVALID_VALUE` |
+| `sheetJsonSettings` | `range`, `header`, `skipHidden`, `defval`, `blankrows`, `rawNumbers`, `UTC` | — |
+| `sheetCsvSettings` | `FS`, `RS`, `skipHidden`, `blankrows`, `strip`, `forceQuotes`, `rawNumbers`, `dateNF`, `date1904` | — |
+| `readInputSettings` | `codepage`, `type` | — |
+| `textReadSettings` | `type`, `raw`, `dense`, `FS`, `cellText`, `sheetRows`, `WTF`, `cellDates`, `cellNF`, `dateNF`, `UTC`, `PRN`, `codepage`, `cellFormula`, `sheetStubs` | — |
+| ↳ `spreadsheetMl` | `bookProps`, `bookSheets`, `cellStyles`, `sheets` | — |
+| ↳ `openDocument` | `sheets`, `bookProps`, `bookSheets` | — |
+| `textWriteSettings` | `bookType`, `sheet`, `codepage` | — |
+| ↳ `csv`, `txt` | `FS`, `RS`, `skipHidden`, `blankrows`, `strip`, `forceQuotes`, `rawNumbers`, `dateNF`, `compression`, `bookSST`, `cellDates`, `Props`, `cellStyles`, `sheetStubs`, `ignoreEC`, `themeXLSX`, `WTF`, `numbers`, `password`, `bookVBA`, `type` | — |
+| ↳ `csv:file`, `txt:file` | `FS`, `RS`, `skipHidden`, `blankrows`, `strip`, `forceQuotes`, `rawNumbers`, `dateNF`, `compression`, `bookSST`, `cellDates`, `Props`, `cellStyles`, `sheetStubs`, `ignoreEC`, `themeXLSX`, `WTF`, `numbers`, `password`, `bookVBA` | — |
+| ↳ `html` | `header`, `footer`, `id`, `editable`, `compression`, `bookSST`, `cellDates`, `Props`, `cellStyles`, `sheetStubs`, `ignoreEC`, `themeXLSX`, `WTF`, `numbers`, `password`, `bookVBA`, `FS`, `RS`, `type` | — |
+| ↳ `html:file` | `header`, `footer`, `id`, `editable`, `compression`, `bookSST`, `cellDates`, `Props`, `cellStyles`, `sheetStubs`, `ignoreEC`, `themeXLSX`, `WTF`, `numbers`, `password`, `bookVBA`, `FS`, `RS` | — |
+| ↳ `biff5`, `biff8`, `xls`, `xla` | `bookSST`, `WTF`, `compression`, `cellDates`, `Props`, `cellStyles`, `sheetStubs`, `ignoreEC`, `themeXLSX`, `numbers`, `password`, `bookVBA`, `FS`, `RS`, `type` | — |
+| ↳ `biff5:file`, `biff8:file`, `xls:file`, `xla:file` | `bookSST`, `WTF`, `compression`, `cellDates`, `Props`, `cellStyles`, `sheetStubs`, `ignoreEC`, `themeXLSX`, `numbers`, `password`, `bookVBA`, `FS`, `RS` | — |
+| ↳ `biff2`, `biff3`, `biff4` | `WTF`, `compression`, `bookSST`, `cellDates`, `Props`, `cellStyles`, `sheetStubs`, `ignoreEC`, `themeXLSX`, `numbers`, `password`, `bookVBA`, `FS`, `RS`, `type` | — |
+| ↳ `biff2:file`, `biff3:file`, `biff4:file` | `WTF`, `compression`, `bookSST`, `cellDates`, `Props`, `cellStyles`, `sheetStubs`, `ignoreEC`, `themeXLSX`, `numbers`, `password`, `bookVBA`, `FS`, `RS` | — |
+| ↳ `prn`, `dif`, `sylk`, `slk`, `eth`, `rtf`, `dbf`, `wk1`, `wk3` | `compression`, `bookSST`, `cellDates`, `Props`, `cellStyles`, `sheetStubs`, `ignoreEC`, `themeXLSX`, `WTF`, `numbers`, `password`, `bookVBA`, `FS`, `RS`, `type` | — |
+| ↳ `prn:file`, `dif:file`, `sylk:file`, `slk:file`, `eth:file`, `rtf:file`, `dbf:file`, `wk1:file`, `wk3:file` | `compression`, `bookSST`, `cellDates`, `Props`, `cellStyles`, `sheetStubs`, `ignoreEC`, `themeXLSX`, `WTF`, `numbers`, `password`, `bookVBA`, `FS`, `RS` | — |
+| `xlsbReadSettings` | `type`, `sheets`, `bookSheets`, `dense`, `sheetRows`, `sheetStubs`, `cellDates`, `cellNF`, `cellText`, `cellFormula`, `cellStyles`, `codepage`, `nodim`, `cellHTML`, `bookFiles`, `bookVBA`, `bookProps`, `bookDeps`, `dateNF`, `xlfn`, `raw`, `password`, `PRN`, `FS`, `UTC`, `WTF` | — |
+| `compoundReadSettings` | `type`, `sheets`, `bookSheets`, `dense`, `sheetRows`, `sheetStubs`, `cellDates`, `cellNF`, `cellText`, `cellFormula`, `cellStyles`, `codepage`, `dateNF`, `bookFiles`, `bookProps`, `cellHTML`, `WTF`, `xlfn`, `raw` | — |
+| `earlyBiffReadSettings` | `type`, `dense`, `sheetRows`, `sheetStubs`, `cellDates`, `cellNF`, `cellText`, `codepage`, `dateNF`, `cellHTML`, `raw`, `WTF` | — |
+| `lotusReadSettings` | `type`, `dense`, `cellDates`, `dateNF`, `codepage`, `sheetRows`, `cellFormula`, `raw`, `WTF` | — |
+| `dbfReadSettings` | `type`, `sheetRows`, `dense`, `cellDates`, `cellText`, `dateNF`, `codepage`, `UTC`, `sheetStubs`, `raw`, `WTF` | — |
+| `xlsxReadSettings` | `type`, `sheets`, `bookSheets`, `bookProps`, `bookVBA`, `bookDeps`, `bookFiles`, `sheetRows`, `dense`, `cellNF`, `cellText`, `cellDates`, `sheetStubs`, `nodim`, `cellStyles`, `cellFormula`, `cellHTML`, `xlfn`, `dateNF`, `codepage`, `raw`, `password`, `PRN`, `FS`, `UTC`, `WTF` | — |
+| `xlsxWriteSettings` | `cellStyles`, `sheetStubs`, `compression`, `ignoreEC`, `bookSST`, `cellDates`, `themeXLSX`, `codepage`, `Props`, `sheet`, `WTF`, `numbers`, `bookVBA`, `FS`, `RS` | — |
+| `odsWriteSettings` | `compression`, `sheet`, `bookSST`, `cellDates`, `Props`, `cellStyles`, `sheetStubs`, `ignoreEC`, `themeXLSX`, `WTF`, `numbers`, `codepage`, `bookVBA`, `FS`, `RS` | — |
+| `fodsWriteSettings` | `sheet`, `compression`, `bookSST`, `cellDates`, `Props`, `cellStyles`, `sheetStubs`, `ignoreEC`, `themeXLSX`, `WTF`, `numbers`, `password`, `bookVBA`, `FS`, `RS`, `codepage` | — |
+| `xlmlWriteSettings` | `Props`, `sheet`, `compression`, `bookSST`, `cellDates`, `cellStyles`, `sheetStubs`, `ignoreEC`, `themeXLSX`, `WTF`, `numbers`, `password`, `bookVBA`, `FS`, `RS`, `codepage` | — |
+| `xlmlStreamSettings` | `stride` | `INVALID_VALUE` |
+| `xlsbWriteSettings` | `compression`, `bookSST`, `Props`, `sheet`, `WTF`, `cellDates`, `cellStyles`, `sheetStubs`, `numbers`, `codepage`, `bookVBA`, `FS`, `RS` | — |
+
+</details>
+<!-- compat-table:end -->
+
 ## Declare JS input options
 
 Add API input fields to `exceljs-option-contracts.mjs` or

@@ -8,6 +8,7 @@ scratch_dir=$(mktemp -d)
 trap 'rm -rf -- "$scratch_dir"' EXIT
 export npm_config_cache="$scratch_dir/npm-cache"
 
+node "$package_dir/generate-compat-table.mjs" --check
 bash "$package_dir/build.sh"
 
 cd "$scratch_dir"
