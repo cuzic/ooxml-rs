@@ -4,6 +4,16 @@ set -euo pipefail
 test_dir=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)
 package_dir=$(dirname -- "$test_dir")
 
+cd "$test_dir"
+node --input-type=commonjs <<'JS'
+const assert = require('node:assert/strict');
+assert.deepStrictEqual(
+  require('./browser-project/package.json').dependencies,
+  require('../package.json').dependencies,
+  'browser-project dependencies must match @ooxml-rs/xlsx',
+);
+JS
+
 scratch_dir=$(mktemp -d)
 trap 'rm -rf -- "$scratch_dir"' EXIT
 export npm_config_cache="$scratch_dir/npm-cache"
@@ -18,7 +28,7 @@ npm ci --ignore-scripts
 
 bash "$package_dir/build.sh"
 tarball=$(npm pack "$package_dir" --quiet)
-npm install --ignore-scripts --no-save ./xlsx-0.20.3.tgz "./$tarball"
+npm install --offline --ignore-scripts --no-save "./$tarball"
 
 python3 -I "$test_dir/make-fixtures.py" "$scratch_dir/fixtures"
 node "$test_dir/bundle.mjs"
