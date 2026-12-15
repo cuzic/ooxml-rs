@@ -14,8 +14,26 @@ function table(headers, rows) {
     .map(row => '| ' + row.join(' | ') + ' |').join('\n');
 }
 
-// The two declarations use top-level exports and two-space indentation for
-// members. Keep overloads together and qualify methods on inline objects.
+// Semicolons inside inline objects and callbacks belong to the nested type.
+// Namespace interfaces can end without a semicolon.
+function splitMembers(body) {
+  const items = [];
+  let start = 0;
+  let depth = 0;
+  for (let i = 0; i < body.length; i++) {
+    if ('({['.includes(body[i])) depth++;
+    if (')}]'.includes(body[i])) depth--;
+    if (depth) continue;
+    if (body[i] === ';' || (body[i] === '}' && body.slice(start, i).trimStart().startsWith('interface '))) {
+      items.push(body.slice(start, body[i] === ';' ? i : i + 1).trim());
+      start = i + 1;
+    }
+  }
+  if (depth) throw new Error('Unbalanced declaration members');
+  items.push(body.slice(start).trim());
+  return items;
+}
+
 function declarations(source) {
   const options = new Map();
   function collectOptions(api, signature) {
@@ -54,26 +72,61 @@ function declarations(source) {
   for (const [, kind, name] of source.matchAll(/^export (function|const|type|interface|class|namespace) (\w+)/gm)) {
     add(kind, name);
   }
-  for (const [, kind, name, body] of signatures.matchAll(/^export (class|interface|namespace) (\w+)[^{]*\{\n([\s\S]*?)^}/gm)) {
-    if (kind === 'namespace') {
-      for (const [, member, signature] of body.matchAll(/^  (?:function|const|interface|type) (\w+)(.*)/gm)) {
-        add(name, member);
-        collectOptions(name + '.' + member, signature);
+  for (const [, name] of signatures.matchAll(/^export \{ (\w+) \}/gm)) add('export', name);
+  if (/^export (?:\* as default from|default )/m.test(signatures)) add('export', 'default');
+
+  // Match a member only at its own nesting level. In particular, callback
+  // parameters and object types inside method arguments are not properties.
+  function members(owner, body, resolveIO = false) {
+    for (const item of splitMembers(body)) {
+      const namespaceMember = item.match(/^(function|const|interface|type) (\w+)/);
+      if (namespaceMember) {
+        const [, kind, member] = namespaceMember;
+        add(owner, member);
+        if (kind === 'function') collectOptions(owner + '.' + member, item);
+        if (kind === 'interface') members(owner + '.' + member, item.slice(item.indexOf('{') + 1, item.lastIndexOf('}')));
+        continue;
+      }
+      const method = item.match(/^([\w$]+)\??(?:<[^()]*>)?\s*\(/);
+      if (method) {
+        const api = method[1] === 'new' ? owner : owner + '.' + method[1];
+        collectOptions(api, item);
+        add(owner, method[1] + (item.endsWith(': never') ? '(): never' : '()'));
+        continue;
+      }
+      const field = item.match(/^(?:readonly )?([\w$]+|'[^']+')\??:\s*(.*)$/s);
+      const accessor = item.match(/^(?:get|set) ([\w$]+)\(/);
+      if (accessor) add(owner + ' accessors', accessor[1]);
+      if (!field) continue;
+      const [, key, type] = field;
+      add(owner + ' properties', key);
+      const inline = type.match(/(?:^| & )\{([\s\S]*)\}$/);
+      if (inline) members(owner + '.' + key, inline[1]);
+      // Node workbook I/O is declared through named interfaces.
+      const target = type.match(/^(\w+)(?:<|$)/)?.[1];
+      if (resolveIO && interfaces.has(target) && /\b(?:read|write)\(/.test(interfaces.get(target))) {
+        members(owner + '.' + key, interfaces.get(target));
       }
     }
-    let owner = name;
-    for (const line of body.split('\n')) {
-      const nested = line.match(/^  (?:(?:readonly )?(\w+)\??:|interface (\w+)) \{$/);
-      if (nested) owner = name + '.' + (nested[1] ?? nested[2]);
-      if (/^  \S/.test(line) && !nested) owner = name;
-      const method = line.match(/^( {2}| {4})(\w+)\??(?:<[^()]*>)?\(/);
-      if (method && (method[1].length === 2 || owner !== name)) {
-        collectOptions(owner + '.' + method[2], line);
-        add(owner, method[2] + (line.endsWith(': never;') ? '(): never' : '()'));
-      }
-      const accessor = line.match(/^  (?:get|set) (\w+)\(/);
-      if (accessor) add(name + ' accessors', accessor[1]);
+  }
+  const blocks = [];
+  for (const match of signatures.matchAll(/^(export )?(class|interface|namespace|const) (\w+)[^{;]*\{/gm)) {
+    const start = match.index + match[0].length;
+    let end = start;
+    let braces = 1;
+    while (end < signatures.length && braces) {
+      if (signatures[end] === '{') braces++;
+      if (signatures[end] === '}') braces--;
+      end++;
     }
+    if (braces) throw new Error('Unclosed declaration ' + match[3]);
+    const [, exported, kind, name] = match;
+    blocks.push({ exported, kind, name, body: signatures.slice(start, end - 1) });
+  }
+  const interfaces = new Map(blocks.filter(({ kind }) => kind === 'interface')
+    .map(({ name, body }) => [name, body]));
+  for (const { exported, kind, name, body } of blocks) {
+    if (exported || kind === 'interface') members(name, body, kind === 'class');
   }
   const apiRows = [...groups].flatMap(([group, values]) => {
     const rows = [];
@@ -85,7 +138,7 @@ function declarations(source) {
     [code(api), list(types) || '—', list(fields) || '—']);
   return [
     table(['Export kind or owner', 'Names (overloads grouped)'], apiRows),
-    table(['API', 'Named option types', 'Inline option keys across overloads'], optionRows),
+    ...(optionRows.length ? [table(['API', 'Named option types', 'Inline option keys across overloads'], optionRows)] : []),
   ].join('\n\n');
 }
 
@@ -98,10 +151,20 @@ function contractRows(contracts) {
       ...(descriptorFields?.required ?? []), ...(descriptorFields?.optional ?? []),
       ...(variantOwnKeys?.common ?? []),
     ];
-    const errors = [contract.ownKeysCode, contract.scalarArgument?.code,
-      ...Object.values(fields ?? {}).map(field => field.code)].filter(Boolean);
-    if (common.length || errors.some(error => error.startsWith('UNSUPPORTED_'))) {
-      rows.push([code(name), list(common) || '—', list(errors) || '—']);
+    // Mirror the checks in generate-sheetjs-options.mjs. Partial matches
+    // and descriptor extraction pass unconsumed keys to the caller.
+    const rejectsKeys = contract.ownKeysError !== undefined || variantOwnKeys ||
+      (contract.matchOptions && !contract.partial);
+    const unknown = rejectsKeys ? code(contract.ownKeysCode ?? 'UNSUPPORTED_OPTIONS') : '—';
+    const errors = Object.values({ ...fields, ...contract.variantFields })
+      .filter(field => field.check || field.type)
+      .map(field => field.code ?? 'UNSUPPORTED_OPTIONS');
+    if (descriptorFields?.message || variantOwnKeys?.readDataProperty) errors.push('UNSUPPORTED_OPTIONS');
+    if (contract.exactlyOne) errors.push('INVALID_VALUE');
+    if (contract.scalarArgument) errors.push(contract.scalarArgument.code ?? 'INVALID_VALUE');
+    if (contract.enumArgument) errors.push('UNSUPPORTED_OPTIONS');
+    if (common.length || errors.length || rejectsKeys) {
+      rows.push([code(name), list(common) || '—', unknown, list(errors) || '—']);
     }
     // Group formats with identical additional keys, including file variants.
     const additions = new Map();
@@ -111,26 +174,44 @@ function contractRows(contracts) {
       if (!additions.has(extra)) additions.set(extra, []);
       additions.get(extra).push(variant);
     }
-    for (const [extra, names] of additions) rows.push(['↳ ' + list(names), extra, '—']);
+    for (const [extra, names] of additions) rows.push(['↳ ' + list(names), extra, unknown, '↑']);
   }
   return rows;
 }
 
 function formats(source) {
-  const rows = Object.entries(readOptionsByFormat).map(([format, options]) =>
-    ['Read', format, list(keys(options))]);
-  for (const [, name, body] of source.matchAll(/^(?:export )?interface (\w+)[^{]*\{\n([\s\S]*?)^}/gm)) {
-    const type = body.match(/^  (?:readonly )?bookType\??: (.+);/m);
-    if (!type) continue;
-    const direction = name.endsWith('WriteOptions') ? 'Write book type' : 'Read result';
-    rows.push([direction, code(name), list([...type[1].matchAll(/'([^']+)'/g)].map(match => match[1]))]);
+  const rows = [];
+  for (const [format, options] of Object.entries(readOptionsByFormat)) {
+    const ignored = keys(options).filter(key => /\bNo effect\b/i.test(options[key].referenceNote));
+    rows.push(['Read', format, list(keys(options).filter(key => !ignored.includes(key)))]);
+    if (ignored.length) rows.push(['Read (no effect)', format, list(ignored)]);
   }
-  for (const [, name, body] of source.matchAll(/^(?:export )?type (\w+) = ([^\n]*(?:\n +[^\n]*)*)/gm)) {
-    const literals = name === 'XmlWorkbookFormat' ? [body] :
-      [...body.matchAll(/\bbookType\??: ([^;}]+)/g)].map(match => match[1]);
-    if (literals.length) {
-      rows.push(['Write book type', code(name), list([...literals.join(' ').matchAll(/'([^']+)'/g)].map(match => match[1]))]);
+  // Classify declarations by where the API uses them, including the
+  // inherited metadata of read results and aliases used as bookType.
+  const readTypes = new Set();
+  const writeTypes = new Set();
+  const names = text => text.match(/\b\w+\b/g) ?? [];
+  for (const [, api, args, result] of source.matchAll(/^export function (read\w*|write\w*)\((.*?)\): (.*?);$/gms)) {
+    if (api.startsWith('read')) {
+      for (const name of names(result)) readTypes.add(name);
+    } else {
+      const options = args.split(/\boptions\??:/)[1] ?? '';
+      for (const name of names(options)) writeTypes.add(name);
     }
+  }
+  for (const [, name, base] of source.matchAll(/^export interface (\w+) extends (\w+)/gm)) {
+    if (readTypes.has(name)) readTypes.add(base);
+  }
+  const aliases = new Set([...source.matchAll(/\bbookType\??:\s*(\w+)/g)].map(match => match[1]));
+  for (const [, name, body] of source.matchAll(/^(?:export )?(?:type|interface) (\w+)\b([^\n]*(?:\n[ \t]+[^\n]*)*)/gm)) {
+    const literals = aliases.has(name) ? [body] :
+      [...body.matchAll(/\bbookType\??:\s*([^;}]+)/g)].map(match => match[1]);
+    if (!literals.length) continue;
+    const values = [...literals.join(' ').matchAll(/'([^']+)'/g)].map(match => match[1]);
+    if (!values.length || readTypes.has(name) === writeTypes.has(name)) {
+      throw new Error('Cannot classify bookType declaration ' + name);
+    }
+    rows.push([readTypes.has(name) ? 'Read result' : 'Write book type', code(name), list(values)]);
   }
   for (const [format, options] of Object.entries(writeOptionsByFormat)) {
     rows.push(['Write (no effect)', format, list(keys(options))]);
@@ -150,14 +231,18 @@ function section(entry, version, contracts) {
   const source = read('./src/' + entry + '.d.ts');
   return [
     '<details>\n<summary><strong>' + version + '</strong> · <code>@ooxml-rs/xlsx/' + entry + '</code></summary>',
-    '#### Public declarations',
-    declarations(source),
+    '#### Shared declarations',
+    declarations(source + '\n' + read(entry === 'exceljs' ? './src/exceljs-entry.d.ts' : './src/sheetjs-browser.d.ts')),
+    '#### Node.js declarations',
+    'These rows show Node.js additions and overrides. Shared names can have different signatures in Node.js.',
+    declarations(read('./src/' + entry + '-node.d.ts') +
+      (entry === 'exceljs' ? '\n' + read('./src/exceljs-node-entry.d.ts') : '')),
     ...(entry === 'sheetjs' ? ['#### Book types',
-      'Book type rows show literals declared directly on each type. Read results may omit the input format. “Write (no effect)” lists keys accepted without effect for that format. See the contracts below for other options.',
+      'Book type rows show literals declared directly on each type. Read results may omit the input format. Rows marked “no effect” list keys accepted without effect for that format. See the contracts below for other options.',
       formats(source)] : []),
     '#### Option and input contracts',
-    'These are validation rule names. Indented rows add variant-specific keys. A listed key can have value restrictions. The last column shows explicit error codes only.',
-    table(['Contract or variant', 'Keys checked', 'Explicit errors'], contractRows(contracts)),
+    'These are validation rule names. Indented rows add variant-specific keys. A listed key can have value restrictions. The unknown-key column covers checks made by that contract. A dash means no check is listed here. An arrow refers to the parent contract.',
+    table(['Contract or variant', 'Keys checked', 'Unknown key', 'Value or descriptor errors'], contractRows(contracts)),
     '</details>',
   ].join('\n\n');
 }
@@ -169,7 +254,7 @@ if (original.split(begin).length !== 2 || original.split(end).length !== 2 ||
     original.indexOf(begin) >= original.indexOf(end)) throw new Error('Expected one compatibility table region');
 
 const generated = [
-  'Unsupported options are rejected with `UNSUPPORTED_OPTIONS`. The tables cover the shared declarations and the option contracts for each entry point.',
+  'Rejection codes depend on the contract and the failed check. Each entry point lists its declarations and validation rules below.',
   section('exceljs', 'ExcelJS 4.4.0', exceljs),
   section('sheetjs', 'SheetJS CE 0.20.3', sheetjs),
 ].join('\n\n');
