@@ -9,6 +9,7 @@ trap 'rm -rf -- "$scratch_dir"' EXIT
 export npm_config_cache="$scratch_dir/npm-cache"
 
 node "$package_dir/generate-compat-table.mjs" --check
+node --test "$test_dir/compat-table.test.mjs"
 bash "$package_dir/build.sh"
 
 cd "$scratch_dir"

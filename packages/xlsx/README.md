@@ -705,7 +705,7 @@ These rows show Node.js additions and overrides. Shared names can have different
 
 #### Book types
 
-Book type rows show literals declared directly on each type. Read results may omit the input format. Rows marked “no effect” list keys accepted without effect for that format. See the contracts below for other options.
+Read rows list accepted keys. Some keys apply only to specific inputs. Book type rows show literals declared directly on each type. Read results may omit the input format. Rows marked “no effect” list keys accepted without effect for that format. See the contracts below for other options.
 
 | Direction | Format or declaration | Keys or values |
 | --- | --- | --- |
@@ -720,6 +720,21 @@ Book type rows show literals declared directly on each type. Read results may om
 | Read (no effect) | Lotus WK1/WK3 | `raw` |
 | Read | DBF | `type`, `sheetRows`, `dense`, `cellDates`, `cellText`, `dateNF`, `codepage`, `UTC`, `sheetStubs`, `WTF` |
 | Read (no effect) | DBF | `raw` |
+| Read | XLSM | `type`, `sheets`, `bookSheets`, `bookProps`, `bookVBA`, `bookDeps`, `bookFiles`, `sheetRows`, `dense`, `cellNF`, `cellText`, `cellDates`, `sheetStubs`, `nodim`, `cellStyles`, `cellFormula`, `cellHTML`, `xlfn`, `dateNF`, `codepage`, `WTF` |
+| Read (no effect) | XLSM | `raw`, `password`, `PRN`, `FS`, `UTC` |
+| Read | XLAM | `type`, `sheets`, `bookSheets`, `bookProps`, `bookVBA`, `bookDeps`, `bookFiles`, `sheetRows`, `dense`, `cellNF`, `cellText`, `cellDates`, `sheetStubs`, `nodim`, `cellStyles`, `cellFormula`, `cellHTML`, `xlfn`, `dateNF`, `codepage`, `WTF` |
+| Read (no effect) | XLAM | `raw`, `password`, `PRN`, `FS`, `UTC` |
+| Read | CSV | `type`, `raw`, `dense`, `FS`, `cellText`, `sheetRows`, `WTF`, `cellDates`, `cellNF`, `dateNF`, `UTC`, `PRN`, `codepage`, `cellFormula`, `sheetStubs` |
+| Read | TXT | `type`, `raw`, `dense`, `FS`, `cellText`, `sheetRows`, `WTF`, `cellDates`, `cellNF`, `dateNF`, `UTC`, `PRN`, `codepage`, `cellFormula`, `sheetStubs` |
+| Read | PRN | `type`, `raw`, `dense`, `FS`, `cellText`, `sheetRows`, `WTF`, `cellDates`, `cellNF`, `dateNF`, `UTC`, `PRN`, `codepage`, `cellFormula`, `sheetStubs` |
+| Read | HTML | `type`, `raw`, `dense`, `FS`, `cellText`, `sheetRows`, `WTF`, `cellDates`, `cellNF`, `dateNF`, `UTC`, `PRN`, `codepage`, `cellFormula`, `sheetStubs` |
+| Read | DIF | `type`, `raw`, `dense`, `FS`, `cellText`, `sheetRows`, `WTF`, `cellDates`, `cellNF`, `dateNF`, `UTC`, `PRN`, `codepage`, `cellFormula`, `sheetStubs` |
+| Read | SYLK | `type`, `raw`, `dense`, `FS`, `cellText`, `sheetRows`, `WTF`, `cellDates`, `cellNF`, `dateNF`, `UTC`, `PRN`, `codepage`, `cellFormula`, `sheetStubs` |
+| Read | ETH | `type`, `raw`, `dense`, `FS`, `cellText`, `sheetRows`, `WTF`, `cellDates`, `cellNF`, `dateNF`, `UTC`, `PRN`, `codepage`, `cellFormula`, `sheetStubs` |
+| Read | RTF | `type`, `raw`, `dense`, `FS`, `cellText`, `sheetRows`, `WTF`, `cellDates`, `cellNF`, `dateNF`, `UTC`, `PRN`, `codepage`, `cellFormula`, `sheetStubs` |
+| Read | XLML | `type`, `raw`, `dense`, `FS`, `cellText`, `sheetRows`, `WTF`, `cellDates`, `cellNF`, `dateNF`, `UTC`, `PRN`, `codepage`, `cellFormula`, `sheetStubs`, `bookProps`, `bookSheets`, `cellStyles`, `sheets` |
+| Read | FODS | `type`, `raw`, `dense`, `FS`, `cellText`, `sheetRows`, `WTF`, `cellDates`, `cellNF`, `dateNF`, `UTC`, `PRN`, `codepage`, `cellFormula`, `sheetStubs`, `sheets`, `bookProps`, `bookSheets` |
+| Read | ODS | `type`, `raw`, `dense`, `FS`, `cellText`, `sheetRows`, `WTF`, `cellDates`, `cellNF`, `dateNF`, `UTC`, `PRN`, `codepage`, `cellFormula`, `sheetStubs`, `sheets`, `bookProps`, `bookSheets` |
 | Read result | `LoadedDocumentProperties` | `xlsx`, `xlsb` |
 | Write book type | `TextWriteOptions` | `csv`, `txt`, `html`, `htm`, `prn`, `dif`, `sylk`, `slk`, `eth`, `rtf` |
 | Write book type | `SpreadsheetMlWriteOptions` | `xml`, `xlml`, `fods` |

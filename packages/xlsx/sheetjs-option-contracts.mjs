@@ -402,6 +402,16 @@ export const readOptionsByFormat = {
   DBF: dbfReadOptions,
 };
 
+// read() routes XML workbooks through xlsxReadSettings. readText() selects
+// a textReadSettings variant, including for content.xml extracted from ODS.
+export const readFormats = {
+  ...Object.fromEntries(Object.keys(readOptionsByFormat).map(format => [format, format])),
+  XLSM: 'XLSX', XLAM: 'XLSX',
+  CSV: 'plain', TXT: 'plain', PRN: 'plain', HTML: 'plain',
+  DIF: 'plain', SYLK: 'plain', ETH: 'plain', RTF: 'plain',
+  XLML: 'spreadsheetMl', FODS: 'openDocument', ODS: 'openDocument',
+};
+
 export const contracts = {
   checkedZipEntryName: {
     scalarArgument: { check: 'unicodeString', message: 'Invalid ZIP entry name', code: 'INVALID_INPUT' },
