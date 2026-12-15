@@ -3910,11 +3910,15 @@ Numbers follow the bibliography compiled for this ADR (Evidence, above).
   registry); for `delete_sheet`, the deleted worksheet's own `scan_sheet` maximum, the text of every part in
   `closed_set` and of their relationships parts, of the workbook relationships and of every part the op stages (its old text; when
   its largest `numFmtId` and `dxfId` do not change, as when only a tab selection or a formula changed, it counts
-  for nothing). (c) *What still drops* (exactness not shown): a removed value equal to or above a maximum (the
+  for nothing). "Every part the op stages" includes the calcChain a grid delete or `delete_sheet` removes (not
+  under `Deferred`): its old text is read as a removed part (PR #574 round 1, m1). An unedited row or cell read
+  from its span is walked like an edited one when the span holds a `c`/`row`/`col` start tag below its own cells
+  (an `extLst`), since a scan counts `s` at any depth (m2). (c) *What still drops* (exactness not shown): a removed value equal to or above a maximum (the
   session's own styled cells have `s` above the memo `max_ref` that writes do not raise, so deleting cells a
   session styled drops it; a CF rule or a number format holding the largest id); a grid delete that stages a part
   other than the workbook (comments of a deleted cell, a chart, a drawing, a table); a `<col>` deleted past XFD by an
-  insert (follow-up 2, unchanged); `rename_table_column` with a header write and the table-row ops (unchanged); a
+  insert (follow-up 2, unchanged); a delete from `sheetData`, a row or a features container that has a
+  non-whitespace text child (the gap may join two texts into `numFmtId='9000'`; m3); `rename_table_column` with a header write and the table-row ops (unchanged); a
   part that cannot be decoded. (d) *Tests* (`journal/tests/keep.rs`): the delete cases of the table now say which
   drop the style registry (`drops_styles`); `a_delete_keeps_the_style_registry_when_nothing_removed_reaches_a_maximum`
   (18 hand-made deletes: cells, rows, `<row s>`, `<col style>`, rules, formula text, rewritten formula text, sheet
