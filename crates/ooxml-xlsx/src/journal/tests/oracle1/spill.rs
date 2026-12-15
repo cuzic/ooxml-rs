@@ -26,3 +26,64 @@ fn a_spill_over_a_dependency_leaves_no_stale_cache_issue_464() {
     let mut tally = Tally::default();
     drive(&case464(), &mut tally, &mut FaultQueue::new()).finish_live();
 }
+
+/// The shrunk case of issue #582 (`chart_case_s`): a `SEQUENCE` spill, a chart
+/// sheet, a column op on `Sheet2` and a revert of a shared group's input.
+fn case582() -> Case {
+    use GenOp::{Content, SharedBait, Style};
+    let c_rev = || Content(Where::Hot(0), Value::Revert);
+    let font = || Style(Where::Hot(0), StyleK::Font(false));
+    Case {
+        fx: Fx::Group,
+        ops: vec![
+            GenOp::Bait(0),
+            c_rev(),
+            font(),
+            font(),
+            Style(Where::Hot(6), StyleK::Format),
+            GenOp::SheetOp(SheetG { kind: 3, which: 0, name: 4 }),
+            Content(Where::Grid(0, 1), Value::Lit(Lit::Dynamic("_xlfn.SEQUENCE(3)"))),
+            c_rev(),
+            c_rev(),
+            font(),
+            font(),
+            c_rev(),
+            font(),
+            c_rev(),
+            c_rev(),
+            GenOp::RowCol(Rc { sheet2: true, row: false, first: 0, len: 1, shape: 0, prop: 0, val: 0 }),
+            c_rev(),
+            c_rev(),
+            font(),
+            font(),
+            font(),
+            GenOp::TwoHalf(Where::Earlier(23), 0),
+            font(),
+            c_rev(),
+            c_rev(),
+            c_rev(),
+            font(),
+            SharedBait,
+            c_rev(),
+            SharedBait,
+        ],
+        fault: None,
+    }
+}
+
+#[test]
+fn a_spill_then_a_reverted_shared_input_leaves_no_stale_cache_issue_582() {
+    let mut tally = Tally::default();
+    drive(&case582(), &mut tally, &mut FaultQueue::new()).finish_live();
+}
+
+/// The same, then one more sheet op: the epoch that restored `A2` closes, and its
+/// sensitive style write must reach the carried mark (`close_epoch`).
+#[test]
+fn a_restored_carried_cell_keeps_its_style_seed_across_the_next_epoch_issue_582() {
+    let mut case = case582();
+    case.ops.push(GenOp::SheetOp(SheetG { kind: 3, which: 0, name: 5 }));
+    let mut tally = Tally::default();
+    drive(&case, &mut tally, &mut FaultQueue::new()).finish_live();
+    assert_eq!(tally.charts_ok, 2, "both chart sheets are accepted");
+}
