@@ -930,7 +930,8 @@ fn rebase_cost_images() {
 /// dropped the registries) and for the `to_bytes` after them. A Journal save
 /// (Rebase) after the ops it logs, against a sequential `to_bytes`, follows.
 /// `OOXML_KR_DROP=1` makes every structural op drop the registries, as before
-/// (the "before" column).
+/// (the "before" column). `OOXML_PREFILTER_OFF=1` turns off the rename's scan
+/// prefilter, `OOXML_PHASES=1` prints the op's phase timers.
 ///
 /// `cargo test -p ooxml-xlsx --release --all-features --lib journal::tests::measure::structural_ops_cost -- --ignored --nocapture`
 #[test]
@@ -949,6 +950,10 @@ fn structural_ops_cost() {
     let only = std::env::var("OOXML_KR_ONLY").ok();
     #[cfg(test)]
     crate::sheet_ops::STRUCTURAL_DROPS_REGISTRIES.with(|c| c.set(std::env::var_os("OOXML_KR_DROP").is_some()));
+    // `OOXML_PREFILTER_OFF=1`: the rename scans every part and formula (the "before" of the prefilter)
+    if std::env::var_os("OOXML_PREFILTER_OFF").is_some() {
+        crate::sheet_ops::prefilter_mode::MODE.with(|m| m.set(crate::sheet_ops::prefilter_mode::Mode::Off));
+    }
     type Op = fn(&mut Workbook);
     let sheet1 = |wb: &mut Workbook| wb.sheets.iter().position(|s| s.name == "Sheet1").unwrap();
     let ops_list: Vec<(&str, Op)> = vec![
@@ -1006,7 +1011,11 @@ fn structural_ops_cost() {
             let (mut t_op, mut t_next, mut t_str, mut t_bytes) = (Vec::new(), Vec::new(), Vec::new(), Vec::new());
             for _ in 0..runs {
                 let mut wb = prepared(&base);
+                crate::workbook::PROF.with(|p| p.borrow_mut().clear());
                 t_op.push(micros(|| op(&mut wb)) / 1e3);
+                if std::env::var_os("OOXML_PHASES").is_some() {
+                    crate::workbook::PROF.with(|p| println!("    {name} phases: {:?}", p.borrow()));
+                }
                 let at = sheet1(&mut wb);
                 let write = |wb: &mut Workbook, call: CellCall, row: u32| {
                     let input = OpInput { sheet: at, kind: OpKind::Cell { at: CellIndex { row, col: 0 }, call } };

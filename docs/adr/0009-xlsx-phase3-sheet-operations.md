@@ -1120,3 +1120,24 @@ Apply and index rebuild use the structural transaction's poisoning rule.
 The setter continues to accept and preserve the input order of a raw
 list for a sheet-local Print_Area or Print_Titles. An empty list clears
 that target.
+
+### Post-acceptance note — the rename scan reads only what can name the sheet (perf)
+
+No behaviour change: a rename or delete refuses, rewrites and reports exactly as before. The closed-world scan
+(§6) now skips a part whose raw bytes cannot satisfy `mentions_prefix(value, name)` for any text or attribute
+value, and a rename then also leaves that part unread in its later passes (cell formulas, hyperlink
+locations, chart `c:f`, registered formulas, pivot sources); a formula, name or location text is lexed only
+if it holds a run of the sheet's name. The test is a necessary condition: the longest run of the folded name
+(per character, so no context rule) that no entity, whitespace normalization or `_xHHHH_` escape can spell,
+searched in the raw part. A pivot cache definition is always read by the pivot-source pass (one that does
+not parse refuses whatever it says).
+A part with a numeric character reference, a comment, CDATA, a DOCTYPE or a PI past the start of the part, an
+`_xHHHH_` escape, UTF-16 or invalid UTF-8 is always scanned. So is a part where a start tag (`<` then a name,
+not `</` `<?` `<!`) follows a character that is not a delimiter: an element's text joins its direct text
+children (`<f>Q<x/>ux</f>` is the formula `Qux`, PR #581 M1), and a name can be split by a child element only
+when the child's start tag comes right after a character of the name. A tag after `>` or whitespace does not
+count, so ordinary and indented XML is still skipped. `scan_prefilter_tests.rs` runs a corpus of
+spellings (quoted, doubled quotes, case, 3-D endpoints, prefix and suffix names, entities, escapes, Kelvin
+sign, a name split by a child element) with the prefilter on and off and requires equal outcomes; four mutants
+(misses quoted names, misses 3-D endpoints, ignores entities and escapes, ignores a start tag after text) are killed by
+named tests.

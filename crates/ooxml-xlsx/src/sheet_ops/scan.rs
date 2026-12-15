@@ -184,6 +184,228 @@ fn scan(part: &str, bytes: &[u8], kind: PartKind, name: &str, edit: Option<&Pref
     }
 }
 
+/// Can the scan of this part (with an edit, so only sheet-prefix hits refuse)
+/// be skipped because no text or attribute value in it can satisfy
+/// [`mentions_prefix`]`(value, name)`? `false` means "scan it": the answer is
+/// conservative, a `true` is a proof.
+///
+/// `mentions_prefix` finds `fold(name)` (or its quote-doubled form) inside
+/// `fold(value)`. Let `R` be a maximal run of `perchar(name)` between
+/// delimiters that no entity, normalization or escape can spell or change:
+/// ASCII whitespace (attribute values and line ends are normalized), `'` `"`
+/// `&` `<` `>` (named entities), and U+FFFD (an unknown entity decodes to it).
+/// Both patterns contain `R` whole (the quoted form only doubles `'`, a
+/// delimiter). So a hit needs `R` inside the decoded value, and the decoded
+/// value's characters in `R` are literal characters of the raw part, in
+/// order, unless something other than literal text feeds the value:
+/// - a child element: an element's text joins its direct text children
+///   (`RawNode::text()`), so `<f>Q<x/>ux</f>` reads `Qux`. `R` can straddle
+///   two text children only if the first ends in a character of `R` (not a
+///   delimiter) and the child's start tag follows it: a non-delimiter
+///   character right before `<` and a name (not `</`, `<?`, `<!`) makes this
+///   return `false` (PR #581 M1);
+/// - a numeric character reference (`&#`), a comment, CDATA, a DOCTYPE or a PI
+///   (`<!`, `<?` past the start of the part): then this returns `false`;
+/// - an `_xHHHH_` escape (`escape::decode`): `false` if the part has one;
+/// - UTF-16 or bytes that are not UTF-8: `false` (the scan reads them as text).
+///
+/// The scan's fall-back for a part that does not parse (`scan_text`) calls
+/// `mentions_prefix` on the raw text, which contains `R` too when it hits.
+/// Folding is compared per character (`perchar`: upper then lower case of each
+/// character). `fold(s)` is `perchar(s)` with a final `σ` written `ς`, the one
+/// context rule of the string fold, and `perchar` never writes `ς`: so
+/// `fold(name)` inside `fold(value)` means `perchar(name)` inside
+/// `perchar(value)`, whatever the neighbours of a value in the raw part are
+/// (`fold` of one character is `perchar` of it, up to `ς`: tested for every
+/// character). The raw text can only contain more than any one value.
+#[cfg(test)]
+pub(super) fn cannot_mention(bytes: &[u8], name: &str) -> bool {
+    Needle::new(name).part_cannot_mention(bytes)
+}
+
+/// What a text or part must contain, folded, to mention the sheet `name`
+/// (see [`cannot_mention`]): the longest run of `perchar(name)` without a
+/// delimiter. `None`: nothing to search for, nothing is skipped.
+pub(super) struct Needle {
+    run: Option<String>,
+    #[cfg(test)]
+    name: String,
+}
+
+impl Needle {
+    pub(super) fn new(name: &str) -> Self {
+        let folded: String = name.chars().flat_map(perchar).collect();
+        let run = folded
+            .split(DELIMITERS)
+            .filter(|run| !run.is_empty())
+            .fold(None::<&str>, |best, run| match best {
+                Some(b) if b.len() >= run.len() => Some(b),
+                _ => Some(run),
+            })
+            .map(str::to_owned);
+        Needle {
+            run,
+            #[cfg(test)]
+            name: name.to_owned(),
+        }
+    }
+
+    /// `true` only if no text or attribute value of this raw part can satisfy
+    /// `mentions_prefix(value, name)`.
+    pub(super) fn part_cannot_mention(&self, bytes: &[u8]) -> bool {
+        #[cfg(test)]
+        if let Some(answer) = prefilter_mode::answer(bytes, &self.name) {
+            return answer;
+        }
+        let Some(run) = &self.run else { return false };
+        if matches!(bytes, [0xff, 0xfe, ..] | [0xfe, 0xff, ..]) {
+            return false;
+        }
+        let Ok(text) = std::str::from_utf8(bytes) else { return false };
+        #[cfg(test)]
+        let hazards = prefilter_mode::MODE.get() != prefilter_mode::Mode::IgnoresHazards;
+        #[cfg(not(test))]
+        let hazards = true;
+        if hazards && has_markup_hazard(text) {
+            return false;
+        }
+        #[cfg(test)]
+        let split = prefilter_mode::MODE.get() != prefilter_mode::Mode::IgnoresSplitText;
+        #[cfg(not(test))]
+        let split = true;
+        if split && has_text_before_a_child(text) {
+            return false;
+        }
+        !contains_folded(text, run)
+    }
+
+    /// `true` only if this decoded text (a formula, a location, a name's
+    /// text) cannot satisfy `mentions_prefix(text, name)`, nor name the sheet
+    /// in a prefix `rewrite_formula` or `rewrite_location` would rewrite
+    /// (such a prefix is `fold(a) == fold(name)`, `a` the prefix text with its
+    /// quotes undone: it holds every run of `perchar(name)`).
+    pub(super) fn text_cannot_mention(&self, text: &str) -> bool {
+        #[cfg(test)]
+        if let Some(answer) = prefilter_mode::answer(text.as_bytes(), &self.name) {
+            return answer;
+        }
+        self.run.as_ref().is_some_and(|run| !contains_folded(text, run))
+    }
+}
+
+/// Is `run` (already folded per character) inside the per-character fold of `text`?
+fn contains_folded(text: &str, run: &str) -> bool {
+    if text.is_ascii() {
+        // ASCII letters fold to their lower case, nothing else changes
+        if run.is_ascii() {
+            let (hay, needle) = (text.as_bytes(), run.as_bytes());
+            if hay.len() < 4096 {
+                return hay.windows(needle.len()).any(|w| w.eq_ignore_ascii_case(needle));
+            }
+            return text.to_ascii_lowercase().contains(run);
+        }
+        return false;
+    }
+    // ASCII stretches are lower-cased in bulk, any other character folds alone
+    let mut out: Vec<u8> = Vec::with_capacity(text.len());
+    let mut rest = text;
+    while !rest.is_empty() {
+        let n = rest.bytes().position(|b| !b.is_ascii()).unwrap_or(rest.len());
+        let start = out.len();
+        out.extend_from_slice(&rest.as_bytes()[..n]);
+        out[start..].make_ascii_lowercase();
+        rest = &rest[n..];
+        if let Some(c) = rest.chars().next() {
+            let mut buf = [0; 4];
+            for f in perchar(c) {
+                out.extend_from_slice(f.encode_utf8(&mut buf).as_bytes());
+            }
+            rest = &rest[c.len_utf8()..];
+        }
+    }
+    String::from_utf8(out).is_ok_and(|folded| folded.contains(run))
+}
+
+/// What no entity, normalization or escape can spell or change: [`Needle`]'s
+/// runs lie between these.
+const DELIMITERS: [char; 10] = [' ', '\t', '\n', '\r', '\'', '"', '&', '<', '>', '\u{fffd}'];
+
+/// Does a start tag follow a character that is not a delimiter (`Q<x/>ux`)?
+/// Only then can an element's joined text hold a run its raw bytes split
+/// (`</f><v>` and indented XML do not count).
+fn has_text_before_a_child(text: &str) -> bool {
+    text.match_indices('<').any(|(at, _)| {
+        !matches!(text.as_bytes().get(at + 1), Some(b'/' | b'?' | b'!'))
+            && text[..at].chars().next_back().is_some_and(|c| !DELIMITERS.contains(&c))
+    })
+}
+
+/// `upper` then `lower` case of one character (what `fold` does to a string,
+/// without the string-level final-sigma rule).
+fn perchar(c: char) -> impl Iterator<Item = char> {
+    c.to_uppercase().flat_map(char::to_lowercase)
+}
+
+/// Something other than literal text can feed a value: see [`cannot_mention`].
+fn has_markup_hazard(text: &str) -> bool {
+    if text.contains("&#") || text.contains("<!") {
+        return true;
+    }
+    // a PI other than the one at the very start (the declaration): that one is
+    // before the root element, so it is in no element's text
+    if text.match_indices("<?").any(|(at, _)| at != 0 && !(at == '\u{feff}'.len_utf8() && text.starts_with('\u{feff}'))) {
+        return true;
+    }
+    // `_xHHHH_`, the escape `escape::decode` reads (`_xlfn.` is not one)
+    let bytes = text.as_bytes();
+    text.match_indices("_x").any(|(at, _)| {
+        bytes.get(at + 2..at + 7).is_some_and(|e| e[..4].iter().all(u8::is_ascii_hexdigit) && e[4] == b'_')
+    })
+}
+
+/// Test switches for the prefilter: off (the reference), and two mutants that
+/// look for fewer spellings than `mentions_prefix` accepts.
+#[cfg(test)]
+pub(crate) mod prefilter_mode {
+    use std::cell::Cell;
+
+    #[derive(Clone, Copy, PartialEq, Eq, Debug)]
+    pub(crate) enum Mode {
+        On,
+        /// never skip: every part is scanned (what main does)
+        Off,
+        /// mutant: only `name!` is looked for, so `'name'!` (quoted) is missed
+        MissesQuoted,
+        /// mutant: `name!` and `'name'!`, so a 3-D endpoint `name:X!` is missed
+        MissesEndpoints,
+        /// mutant: entities, comments, CDATA and `_xHHHH_` escapes are not treated as hiding a name
+        IgnoresHazards,
+        /// mutant: a start tag right after text (`Q<x/>ux`, a name split by a child element) is not a hazard
+        IgnoresSplitText,
+    }
+
+    thread_local! {
+        pub(crate) static MODE: Cell<Mode> = const { Cell::new(Mode::On) };
+    }
+
+    pub(super) fn answer(bytes: &[u8], name: &str) -> Option<bool> {
+        // decided before the text is lowered, so `On` costs nothing in a measurement
+        match MODE.get() {
+            Mode::On | Mode::IgnoresHazards | Mode::IgnoresSplitText => return None,
+            Mode::Off => return Some(false),
+            Mode::MissesQuoted | Mode::MissesEndpoints => {}
+        }
+        let text = String::from_utf8_lossy(bytes).to_lowercase();
+        let name = name.to_lowercase();
+        let any = |forms: &[String]| forms.iter().any(|f| text.contains(f.as_str()));
+        match MODE.get() {
+            Mode::On | Mode::IgnoresHazards | Mode::IgnoresSplitText | Mode::Off => None,
+            Mode::MissesQuoted => Some(!any(&[format!("{name}!")])),
+            Mode::MissesEndpoints => Some(!any(&[format!("{name}!"), format!("{name}'!")])),
+        }
+    }
+}
+
 fn scan_text(part: &str, text: &str, name: &str) -> Result<()> {
     if mentions_prefix(text, name) {
         return Err(Error::UnrewritableReference { part: part.to_owned(), location: "a part that is not well-formed XML".into() });

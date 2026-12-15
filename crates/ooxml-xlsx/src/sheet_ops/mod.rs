@@ -15,9 +15,13 @@ pub(crate) mod grid;
 mod names;
 
 mod scan;
+#[cfg(test)]
+pub(crate) use scan::prefilter_mode;
 mod table_rename;
 #[cfg(test)]
 mod structural_calc_tests;
+#[cfg(test)]
+mod scan_prefilter_tests;
 
 /// The one sheet-prefix quoting rule (ADR-0009 §6 "Quoting"), shared by
 /// every writer of `Sheet!` prefixes (issue #112).
@@ -1445,17 +1449,33 @@ impl Workbook {
             return Err(Error::BinaryReferencesPossible);
         }
         let edit = PrefixEdit::Rename { old: fold(&old), new: new_name };
-        self.closed_world_scan(&old, &[], &edit)?;
+        use crate::workbook::{prof, tick};
+        let t = tick();
+        let quiet = self.closed_world_scan(&old, &[], &edit)?;
+        prof("rename: closed_world_scan", t);
         let mut change = Change::default();
         let mentions = |t: &str| names::mentions_prefix(t, &old);
-        self.rewrite_everywhere(&mut change, &edit, &mentions, &[], &[])?;
-        self.rewrite_registered_formulas(&mut change, &edit, &mentions, &[])?;
-        self.rewrite_raw_sheet_names(&mut change, &old, new_name)?;
+        let needle = scan::Needle::new(&old);
+        let skipping = Skipping { needle: Some(&needle), quiet: Some(&quiet) };
+        let t = tick();
+        self.rewrite_everywhere(&mut change, &edit, &mentions, &[], &[], &skipping)?;
+        prof("rename: rewrite_everywhere", t);
+        let t = tick();
+        self.rewrite_registered_formulas(&mut change, &edit, &mentions, &[], &skipping)?;
+        prof("rename: rewrite_registered_formulas", t);
+        let t = tick();
+        self.rewrite_raw_sheet_names(&mut change, &old, new_name, &quiet)?;
+        prof("rename: rewrite_raw_sheet_names", t);
+        let t = tick();
         // Phase1: CELL/INFO callers and Everything (ADR-0009 §6)
         let seeds = self.formulas_where(&|t| {
             lex(t).is_ok_and(|toks| toks.iter().any(|k| matches!(&k.kind, TokKind::Func(f) if f == "CELL" || f == "INFO")))
         });
+        prof("rename: CELL/INFO seeds", t);
+        let t = tick();
         let inv = self.invalidate(&mut change, &seeds, Vec::new(), &[])?;
+        prof("rename: invalidate", t);
+        let t = tick();
         let wb_part = self.workbook_part.clone();
         {
             let doc = change.doc(&mut self.pkg, &wb_part)?;
@@ -1497,12 +1517,15 @@ impl Workbook {
         texts.extend(change.rewritten.iter().flat_map(|r| [r.before.as_str(), r.after.as_str()]));
         change.keep = Keep::ALL.unless_style_scan_text(&texts);
         change.narrow = Some((0..self.sheets.len()).map(Some).collect());
+        prof("rename: sheet list, targets, app.xml", t);
+        let t = tick();
         let out = self.commit(change, |plan, pkg| {
             for (src, id, _, after) in &targets {
                 plan.set_relationship_target(pkg, src.as_deref(), id, after)?;
             }
             Ok(())
         })?;
+        prof("rename: commit (+ narrowed rebuild)", t);
         self.record_structural(inv, false, 0);
         Ok(out)
     }
@@ -1538,7 +1561,7 @@ impl Workbook {
 
     /// Rewrites cell formulas (worksheets except `skip`), defined names and
     /// (renames only) `hyperlink/@location`s into the change.
-    fn rewrite_everywhere(&mut self, change: &mut Change, edit: &PrefixEdit<'_>, mentions: &dyn Fn(&str) -> bool, skip: &[usize], skip_parts: &[String]) -> Result<()> {
+    fn rewrite_everywhere(&mut self, change: &mut Change, edit: &PrefixEdit<'_>, mentions: &dyn Fn(&str) -> bool, skip: &[usize], skip_parts: &[String], skipping: &Skipping<'_>) -> Result<()> {
         fn refuse(part: &str, location: String) -> impl FnOnce(Unrewritable) -> Error + use<> {
             let part = part.to_owned();
             move |Unrewritable(why)| Error::UnrewritableReference { part, location: format!("{location} ({why})") }
@@ -1555,6 +1578,9 @@ impl Workbook {
             // a name local to a deleted sheet goes with it: not a rewrite
             // (review of PR #53, m2)
             if local.is_some_and(|l| skip.contains(&(l as usize))) {
+                continue;
+            }
+            if skipping.text_cannot_mention(text) {
                 continue;
             }
             if let Some(new) = rewrite_formula(text, edit, mentions).map_err(refuse(&wb_part, format!("definedName {name}")))? {
@@ -1576,6 +1602,9 @@ impl Workbook {
                 continue;
             }
             let Some(part) = &s.part else { continue };
+            if skipping.is_quiet(part) {
+                continue;
+            }
             let (cells, links) = {
                 let doc = self.pkg.xml_part(part)?;
                 let root = doc.root();
@@ -1585,6 +1614,9 @@ impl Workbook {
                         for (ci, c) in row.indexed_elements().filter(|(_, e)| e.is(sml::Cell::QNAME)) {
                             if let Some(f) = c.elements().find(|e| e.is(sml::CellFormula::QNAME)) {
                                 let text = crate::escape::decode(&f.text()).into_owned();
+                                if skipping.text_cannot_mention(&text) {
+                                    continue;
+                                }
                                 let r = c.attr(sml::Cell::ATTR_R).unwrap_or("?").to_owned();
                                 if let Some(new) = rewrite_formula(&text, edit, mentions).map_err(refuse(part, format!("{r} formula")))? {
                                     cells.push((ri, ci, r, text, new));
@@ -1597,6 +1629,7 @@ impl Workbook {
                 if rewrites(14) && let Some(hl) = root.elements().find(|e| e.is(sml::Hyperlinks::QNAME)) {
                     for (hi, h) in hl.indexed_elements().filter(|(_, e)| e.is(sml::Hyperlink::QNAME)) {
                         if let Some(loc) = h.attr(ooxml_core::QName::new("", "location"))
+                            && !skipping.text_cannot_mention(loc)
                             && let Some(new) = rewrite_location(loc, edit)
                         {
                             links.push((hi, h.attr(ooxml_core::QName::new("", "ref")).unwrap_or("?").to_owned(), loc.to_owned(), new));
@@ -1635,6 +1668,9 @@ impl Workbook {
             .map(str::to_owned)
             .collect();
         for part in charts {
+            if skipping.is_quiet(&part) {
+                continue;
+            }
             let bytes = self.pkg.read_part(&part)?;
             let Ok(doc) = XmlDocument::parse(&bytes) else {
                 // quick-xml may read what the tree parser refuses (DTD, depth):
@@ -1653,6 +1689,9 @@ impl Workbook {
                     continue;
                 }
                 let text = n.text().into_owned();
+                if skipping.text_cannot_mention(&text) {
+                    continue;
+                }
                 let Some(new) = rewrite_formula(&text, edit, mentions).map_err(refuse(&part, "c:f".into()))? else { continue };
                 let span = n.span().ok_or_else(|| malformed("c:f span"))?;
                 let Some((close, _)) = span.close else { return Err(malformed("c:f without text")) };
@@ -1691,7 +1730,7 @@ impl Workbook {
     /// table, review of PR #53 B2): a pivot cache's `worksheetSource/@sheet`
     /// is rewritten; a consolidation `rangeSet/@sheet` or `dataRef/@sheet`
     /// naming the sheet refuses. A source with `r:id` is another workbook.
-    fn rewrite_raw_sheet_names(&mut self, change: &mut Change, old: &str, new: &str) -> Result<()> {
+    fn rewrite_raw_sheet_names(&mut self, change: &mut Change, old: &str, new: &str, quiet: &HashSet<String>) -> Result<()> {
         let of = fold(old);
         let parts: Vec<String> = self
             .pkg
@@ -1700,6 +1739,12 @@ impl Workbook {
             .map(str::to_owned)
             .collect();
         for p in parts {
+            let pivot = self.pkg.content_type(&p).is_some_and(|ct| ct.ends_with("pivotCacheDefinition+xml"));
+            // a part whose text cannot name the sheet has no `sheet` attribute that equals it; a
+            // pivot cache that does not parse refuses whatever it says, so those are read
+            if !pivot && quiet.contains(&p) {
+                continue;
+            }
             let bytes = self.pkg.read_part(&p)?;
             // pre-filter on the element names, which XML cannot escape: the
             // name itself may be written with entities (`R&amp;D`, `D&#97;ta`)
@@ -1707,7 +1752,6 @@ impl Workbook {
             if !["worksheetSource", "rangeSet", "dataRef"].iter().any(|e| bytes.windows(e.len()).any(|w| w == e.as_bytes())) {
                 continue;
             }
-            let pivot = self.pkg.content_type(&p).is_some_and(|ct| ct.ends_with("pivotCacheDefinition+xml"));
             let Ok(d) = XmlDocument::parse(&bytes) else {
                 if pivot {
                     return Err(Error::UnrewritableReference { part: p, location: "a pivot cache this version cannot parse".into() });
@@ -1750,9 +1794,13 @@ impl Workbook {
     /// Stages formulas in the additional ADR-0018 locations. Legacy writers
     /// retain their existing report labels and serialization order.
     fn rewrite_registered_formulas(
-        &self, change: &mut Change, edit: &PrefixEdit<'_>, mentions: &dyn Fn(&str) -> bool, skip: &[String],
+        &self, change: &mut Change, edit: &PrefixEdit<'_>, mentions: &dyn Fn(&str) -> bool, skip: &[String], skipping: &Skipping<'_>,
     ) -> Result<()> {
         for part in self.pkg.part_names().filter(|part| !skip.iter().any(|p| p == part)) {
+            // untouched by this change and unable to name the sheet: nothing in it is a mention
+            if skipping.is_quiet(part) && !change.docs.contains_key(part) && !change.bytes.contains_key(part) {
+                continue;
+            }
             let ct = self.pkg.content_type(part).unwrap_or_default();
             let ct = ct.split(';').next().unwrap_or_default().trim().to_ascii_lowercase();
             let kind = if ct == CT_WORKSHEET && self.sheets.iter().any(|sheet| sheet.part.as_deref() == Some(part)) {
@@ -1818,7 +1866,13 @@ impl Workbook {
     /// The closed-world scan over every XML part except `skip` (ADR-0009
     /// §6): a mention of `name` in sheet-prefix form outside the places
     /// this version rewrites (or leaves on purpose) refuses.
-    fn closed_world_scan(&self, name: &str, skip: &[String], edit: &PrefixEdit<'_>) -> Result<()> {
+    ///
+    /// Returns the parts it did not need to scan because their raw text cannot
+    /// name the sheet (`scan::Needle::part_cannot_mention`): no later pass over
+    /// the package's own bytes of such a part can find a mention either.
+    fn closed_world_scan(&self, name: &str, skip: &[String], edit: &PrefixEdit<'_>) -> Result<HashSet<String>> {
+        let needle = scan::Needle::new(name);
+        let mut quiet = HashSet::new();
         let worksheets: HashSet<&str> = self.sheets.iter().filter(|s| s.kind == SheetKind::Worksheet).filter_map(|s| s.part.as_deref()).collect();
         for p in self.pkg.part_names() {
             if skip.iter().any(|s| s == p) || Some(p) == self.calc_chain.as_deref() {
@@ -1851,9 +1905,14 @@ impl Workbook {
             } else {
                 locations::additional_part(&essence)
             };
-            scan_part(p, &self.pkg.read_part(p)?, kind, name, Some(edit))?;
+            let bytes = self.pkg.read_part(p)?;
+            if needle.part_cannot_mention(&bytes) {
+                quiet.insert(p.to_owned());
+                continue;
+            }
+            scan_part(p, &bytes, kind, name, Some(edit))?;
         }
-        Ok(())
+        Ok(quiet)
     }
 
     // ------------------------------------------------------------ delete
@@ -1953,7 +2012,7 @@ impl Workbook {
         let names: Vec<String> = self.sheets.iter().map(|s| s.name.clone()).collect();
         let worksheet: Vec<bool> = self.sheets.iter().map(|s| s.kind == SheetKind::Worksheet).collect();
         let edit = PrefixEdit::Delete { deleted: d, order, names, worksheet };
-        self.closed_world_scan(&entry.name, &skip, &edit)?;
+        let _ = self.closed_world_scan(&entry.name, &skip, &edit)?;
         let mut change = Change { allow_empty: allow_empty && visible.is_empty(), ..Change::default() };
         let mut removal = crate::registry::styles::StyleUses::default();
         if entry.kind == SheetKind::Worksheet && set.iter().any(|p| same_name(p, &part)) {
@@ -1990,8 +2049,8 @@ impl Workbook {
         let sst_removed = change.removed_shared_refs;
         let ename = entry.name.clone();
         let mentions = move |t: &str| names::mentions_prefix(t, &ename);
-        self.rewrite_everywhere(&mut change, &edit, &mentions, &[d], &skip)?;
-        self.rewrite_registered_formulas(&mut change, &edit, &mentions, &skip)?;
+        self.rewrite_everywhere(&mut change, &edit, &mentions, &[d], &skip, &Skipping::NOTHING)?;
+        self.rewrite_registered_formulas(&mut change, &edit, &mentions, &skip, &Skipping::NOTHING)?;
         if strict {
             // everything that refers to the sheet counts, including what
             // the lenient delete leaves alone: 3-D spans through it,
@@ -2250,6 +2309,26 @@ impl Workbook {
 }
 
 type FormulaRewrite = (std::ops::Range<usize>, RewrittenLocation, bool);
+
+/// What a rename may leave unread (the prefilter of `scan::Needle`, ADR-0009 §6 note): `quiet`
+/// are the parts the closed-world scan found unable to name the sheet, `needle` is for a text
+/// or a part read here. A delete passes [`Skipping::NOTHING`].
+struct Skipping<'a> {
+    needle: Option<&'a scan::Needle>,
+    quiet: Option<&'a HashSet<String>>,
+}
+
+impl Skipping<'_> {
+    const NOTHING: Skipping<'static> = Skipping { needle: None, quiet: None };
+
+    fn text_cannot_mention(&self, text: &str) -> bool {
+        self.needle.is_some_and(|n| n.text_cannot_mention(text))
+    }
+
+    fn is_quiet(&self, part: &str) -> bool {
+        self.quiet.is_some_and(|q| q.contains(part))
+    }
+}
 
 #[expect(clippy::too_many_arguments, reason = "the traversal carries the same dispatch context at each node")]
 fn collect_registered_formulas(
