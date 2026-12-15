@@ -887,12 +887,17 @@ root over HTTP and open `/packages/xlsx/test/browser.html` for the native
 ESM smoke test.
 
 With Node 24, run `bash packages/xlsx/test/ci-browser.sh` from the repository root to
-verify the distribution in Chromium and Firefox. The script builds and
-installs the npm tarball in a temporary project, generates fixtures, checks
+verify the distribution in Chromium and Firefox. The script uses `curl` to
+download SheetJS CE 0.20.3 from the SheetJS CDN and checks its SHA-512
+digest with `sha512sum` before installation. In a temporary directory,
+`npm ci --ignore-scripts` installs the dependencies locked in
+`test/browser-project/`, including the verified local SheetJS tarball.
+The script then builds and installs the adapter tarball with `--no-save`
+to keep it out of the lockfile. It generates fixtures, checks
 production bundles and tree shaking with webpack 5.113.0, and checks both
 NodeNext and browser imports with TypeScript 5.9.3. It serves the project
 on a local port and compares the adapters with ExcelJS 4.4.0 and SheetJS
-CE 0.20.3 (from the SheetJS CDN). The project is removed on exit.
+CE 0.20.3. The project is removed on exit.
 
 By default, `npx playwright install --with-deps chromium firefox` uses
 sudo and apt on Ubuntu to install system dependencies. Playwright 1.58.2
