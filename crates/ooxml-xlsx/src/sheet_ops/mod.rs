@@ -23,6 +23,8 @@ mod vba;
 mod structural_calc_tests;
 #[cfg(test)]
 mod scan_prefilter_tests;
+#[cfg(test)]
+mod delete_prefilter_tests;
 
 /// The one sheet-prefix quoting rule (ADR-0009 §6 "Quoting"), shared by
 /// every writer of `Sheet!` prefixes (issue #112).
@@ -894,15 +896,22 @@ impl Workbook {
 
     /// `tabSelected` only on the active sheet (ADR-0009 review m11).
     fn select_tab(&mut self, change: &mut Change, active: Option<usize>, skip: &[usize]) -> Result<()> {
-        for (i, s) in self.sheets.clone().iter().enumerate() {
+        for i in 0..self.sheets.len() {
+            let s = &self.sheets[i];
             if s.kind != SheetKind::Worksheet || skip.contains(&i) {
                 continue;
             }
-            let Some(part) = &s.part else { continue };
+            let Some(part) = s.part.clone() else { continue };
+            let part = &part;
             let want = Some(i) == active;
             let has = {
-                let d = change.docs.get(part).map_or_else(|| self.pkg.xml_part(part).map(|d| d.root().clone()), |d| Ok(d.root().clone()))?;
-                d.elements()
+                // borrowed, not cloned: the root of a big sheet is the whole sheet
+                let d = match change.docs.get(part) {
+                    Some(d) => d,
+                    None => self.pkg.xml_part(part)?,
+                };
+                d.root()
+                    .elements()
                     .find(|e| e.is(sml::SheetViews::QNAME))
                     .is_some_and(|v| v.elements().any(|e| matches!(e.attr(ooxml_core::QName::new("", "tabSelected")).map(str::trim), Some("1" | "true"))))
             };
@@ -2004,8 +2013,11 @@ impl Workbook {
                 return Err(Error::CustomViewReferencesSheet);
             }
         }
+        use crate::workbook::{prof, tick};
         let set = self.closed_set(&part)?;
+        let t = tick();
         self.check_tables_and_pivots(&entry.name, &set)?;
+        prof("delete: check_tables_and_pivots", t);
         let mut skip = set.clone();
         skip.extend(self.calc_chain.clone());
         // rewrites
@@ -2013,7 +2025,9 @@ impl Workbook {
         let names: Vec<String> = self.sheets.iter().map(|s| s.name.clone()).collect();
         let worksheet: Vec<bool> = self.sheets.iter().map(|s| s.kind == SheetKind::Worksheet).collect();
         let edit = PrefixEdit::Delete { deleted: d, order, names, worksheet };
+        let t = tick();
         let _ = self.closed_world_scan(&entry.name, &skip, &edit)?;
+        prof("delete: closed_world_scan", t);
         let mut change = Change { allow_empty: allow_empty && visible.is_empty(), ..Change::default() };
         let mut removal = crate::registry::styles::StyleUses::default();
         if entry.kind == SheetKind::Worksheet && set.iter().any(|p| same_name(p, &part)) {
@@ -2086,7 +2100,9 @@ impl Workbook {
         };
         // the active sheet after the delete, as an old position
         let active_old = active.map(|a| if a as usize >= d { a as usize + 1 } else { a as usize });
+        let t = tick();
         self.select_tab(&mut change, active_old, &[d])?;
+        prof("delete: select_tab", t);
         let before = self.listed()?;
         let mut after = before.clone();
         after.remove(d);
@@ -2258,6 +2274,12 @@ impl Workbook {
             }
             names_on_sheet.extend(more);
         }
+        // what a refusal below needs in a part: a structured reference or slicer to a table of the
+        // set, a pivot or consolidation source (an unparsable pivot cache is always read)
+        let mut markers = vec!["worksheetSource", "rangeSet", "dataRef"];
+        if !tables.is_empty() {
+            markers.extend(["[", "tableSlicerCache"]);
+        }
         let parts: Vec<String> = self.pkg.part_names().filter(|p| !set.iter().any(|x| x == p)).map(str::to_owned).collect();
         for p in parts {
             let ct = self.pkg.content_type(&p).unwrap_or_default().to_ascii_lowercase();
@@ -2266,6 +2288,9 @@ impl Workbook {
                 continue;
             }
             let bytes = self.pkg.read_part(&p)?;
+            if !ct.ends_with("pivotcachedefinition+xml") && scan::part_lacks_markers(&bytes, &markers) {
+                continue;
+            }
             let Ok(d) = XmlDocument::parse(&bytes) else {
                 let text = fold(&String::from_utf8_lossy(&bytes));
                 if let Some((t, _)) = tables.iter().find(|(t, _)| text.contains(&format!("{}[", fold(t)))) {
