@@ -365,6 +365,18 @@ fn scan_ids(wb: &Workbook, styles_part: &str) -> Result<IdScan> {
 }
 
 /// The largest `numFmtId` and the largest `dxfId`/`DxfId` value in `text`, as `scan_ids` finds them.
+/// The start tags named `c`, `row` or `col` (any prefix) in `raw`; an overcount (a comment, a
+/// foreign namespace) only sends the caller to the exact walk.
+fn style_tags(raw: &str) -> usize {
+    raw.split('<')
+        .skip(1)
+        .filter(|t| {
+            let name = t.split(|c: char| c.is_ascii_whitespace() || c == '/' || c == '>').next().unwrap_or_default();
+            matches!(name.rsplit(':').next(), Some("c" | "row" | "col"))
+        })
+        .count()
+}
+
 fn text_ids(text: &str) -> Result<(Option<u32>, Option<u32>)> {
     let numfmt = max_attr("removed text", text, "numFmtId", &[])?;
     let dxf = max_attr("removed text", text, "dxfId", &[])?.max(max_attr("removed text", text, "DxfId", &[])?);
@@ -542,6 +554,12 @@ impl StyleUses {
             self.opaque = true;
             return;
         };
+        // a scan counts `s` of a `c`/`row` at any depth: a start tag of that name nested deeper
+        // than the row's own cells (in an `extLst`, say) is read by the walk (#574 m2)
+        let direct = if node.name().local() == "row" { node.elements().filter(|e| matches!(e.name().local(), "c" | "row" | "col")).count() } else { 0 };
+        if style_tags(raw) > 1 + direct {
+            return self.add_node(node);
+        }
         self.add_text(raw);
         self.add_style_attr(node);
         if node.name().local() == "row" {
@@ -549,6 +567,12 @@ impl StyleUses {
                 self.add_style_attr(cell);
             }
         }
+    }
+
+    /// A container that loses element children: a non-whitespace text child may join another
+    /// across the gap into text a scan reads (`numFmtId='` + `9000'`), which is not shown (#574 m3).
+    pub(crate) fn add_container(&mut self, node: &RawNode) {
+        self.opaque |= node.children().iter().any(|i| matches!(i, ooxml_core::RawItem::Text(t) if !t.value().trim().is_empty()));
     }
 
     /// An element that is removed with its subtree: `s` of cells and rows, `style` of columns,

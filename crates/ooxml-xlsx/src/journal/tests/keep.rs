@@ -984,6 +984,13 @@ fn style_cases() -> Vec<StyleCase> {
     let with_cf = |dxf: u32| rows_body(r#"<row r="1"><c r="A1"><v>1</v></c></row><row r="2"><c r="A2"><v>2</v></c></row>"#, &cf(dxf));
     let formula_in = |name: &str| rows_body(&format!("<row r=\"1\"><c r=\"A1\"><f>numFmtId='{name}'!A1</f><v>0</v></c></row><row r=\"2\"><c r=\"A2\"><v>2</v></c></row>"), "");
     let one = rows_body(r#"<row r="1"><c r="A1"><v>1</v></c></row>"#, "");
+    const EXT: &str = r#"<extLst><ext uri="{X}"><c xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" s="3"/></ext></extLst>"#;
+    let nested_row = rows_body(&format!(r#"<row r="1"><c r="A1" s="1"><v>1</v></c>{EXT}</row><row r="2"><c r="A2" s="2"><v>2</v></c></row>"#), "");
+    let nested_cell = rows_body(
+        r#"<row r="1"><c r="A1" s="1"><v>1</v></c><c r="B1"><v>1</v><extLst><ext uri="{X}"><row xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" s="3"/></ext></extLst></c></row><row r="2"><c r="A2" s="2"><v>2</v></c></row>"#,
+        "",
+    );
+    let joined = rows_body(r#"numFmtId='<row r="1"><c r="A1"><v>1</v></c></row>9000'<row r="2"><c r="A2"><v>2</v></c></row>"#, "");
     vec![
         StyleCase { name: "rows below the maximum", sheets: vec![("Sheet1", plain.clone())], run: |wb| sheet(wb, "Sheet1")?.delete_rows(0, 2).map(drop), kept: true },
         StyleCase { name: "the row with the maximum", sheets: vec![("Sheet1", plain.clone())], run: |wb| sheet(wb, "Sheet1")?.delete_rows(2, 1).map(drop), kept: false },
@@ -1010,6 +1017,11 @@ fn style_cases() -> Vec<StyleCase> {
         StyleCase { name: "delete_sheet whose sheet has the largest dxfId", sheets: vec![("Sheet1", with_cf(0)), ("Sheet2", with_cf(2))], run: |wb| wb.delete_sheet("Sheet2").map(drop), kept: false },
         StyleCase { name: "delete_sheet whose rule is below the largest dxfId", sheets: vec![("Sheet1", with_cf(2)), ("Sheet2", with_cf(1))], run: |wb| wb.delete_sheet("Sheet2").map(drop), kept: true },
         StyleCase { name: "delete_sheet named with the largest numFmtId", sheets: vec![("Sheet1", plain), ("a numFmtId='900' b", one)], run: |wb| wb.delete_sheet("a numFmtId='900' b").map(drop), kept: false },
+        // PR #574 round 1 m2: a scan counts a `c`/`row` nested in an `extLst` (the largest `s`, 3)
+        StyleCase { name: "a c nested in a deleted row's extLst", sheets: vec![("Sheet1", nested_row)], run: |wb| sheet(wb, "Sheet1")?.delete_rows(0, 1).map(drop), kept: false },
+        StyleCase { name: "a row nested in a deleted cell's extLst", sheets: vec![("Sheet1", nested_cell)], run: |wb| sheet(wb, "Sheet1")?.delete_cols(1, 1).map(drop), kept: false },
+        // PR #574 round 1 m3: the delete joins `numFmtId='` and `9000'` into text a scan reads
+        StyleCase { name: "a deleted row joins sheetData text", sheets: vec![("Sheet1", joined)], run: |wb| sheet(wb, "Sheet1")?.delete_rows(0, 1).map(drop), kept: false },
     ]
 }
 
@@ -1034,9 +1046,13 @@ fn style_writes(wb: &mut Workbook) {
 /// The registry equals a scan after the op, the expected `kept` holds, and the style (and string)
 /// writes after the op give the bytes of a reopen's.
 fn check_style_case(case: &StyleCase, policy: CalcPolicy) -> Result<(), String> {
+    check_style_bytes(case, &custom_book(&case.sheets), policy)
+}
+
+/// [`check_style_case`] over a given package (`case.sheets` unused).
+fn check_style_bytes(case: &StyleCase, bytes: &[u8], policy: CalcPolicy) -> Result<(), String> {
     let when = format!("{} ({policy:?})", case.name);
-    let bytes = custom_book(&case.sheets);
-    let mut wb = open_with(&bytes, policy);
+    let mut wb = open_with(bytes, policy);
     wb.shared_strings_active().map_err(|e| format!("{when}: {e:?}"))?;
     wb.styles().map_err(|e| format!("{when}: {e:?}"))?;
     (case.run)(&mut wb).map_err(|e| format!("{when}: the op: {e:?}"))?;
@@ -1156,6 +1172,21 @@ fn check_stripped_text() -> Result<(), String> {
 #[test]
 fn a_strip_that_clears_scan_text_drops_the_style_registry() {
     check_stripped_text().unwrap();
+}
+
+/// PR #574 round 1 m1: the calcChain a delete removes (not under `Deferred`) is text the style
+/// scan reads (`numFmtId="900"`, the largest); under `Deferred` it stays and the registry is kept.
+#[test]
+fn a_removed_calc_chain_is_read_as_removed_text() {
+    let s1 = rows_body(r#"<row r="1"><c r="A1"><f>1+1</f><v>2</v></c></row><row r="2"><c r="A2"><v>2</v></c></row>"#, "");
+    let s2 = rows_body(r#"<row r="1"><c r="A1"><v>1</v></c></row>"#, "");
+    let bytes = package(&[("Sheet1", s1), ("Sheet2", s2)], &[plain("x")], Some(r#"<c r="A1" i="1" numFmtId="900"/>"#), &custom_styles(false));
+    for (name, run) in [("delete_rows", (|wb| sheet(wb, "Sheet1")?.delete_rows(0, 1).map(drop)) as Run), ("delete_sheet", |wb| wb.delete_sheet("Sheet2").map(drop))] {
+        for policy in POLICIES {
+            let case = StyleCase { name, sheets: Vec::new(), run, kept: policy == CalcPolicy::Deferred };
+            check_style_bytes(&case, &bytes, policy).unwrap();
+        }
+    }
 }
 
 /// Mutant: the cached values a strip clears are not read as removed text. Killed by the test above.

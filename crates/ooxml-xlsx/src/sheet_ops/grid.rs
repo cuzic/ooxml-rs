@@ -496,8 +496,12 @@ impl GridPlan {
                 }
             }
             if !drop.is_empty() {
+                plan.deleted_uses.add_container(row);
                 plan.drop_cells.push((ri, drop));
             }
+        }
+        if !plan.drop_rows.is_empty() {
+            plan.deleted_uses.add_container(data);
         }
         Ok(plan)
     }
@@ -1131,6 +1135,8 @@ impl Workbook {
             registry.stage_part(&self.pkg, &part, bytes)?;
         }
         if chain && !deferred && let Some(name) = &self.calc_chain {
+            // its text goes too (#574 m1)
+            removed_uses.add_part(self, name);
             registry.remove_parts(&self.pkg, &[name.as_str()], &[REL_CALC_CHAIN])?;
             removed(&mut report, name, "calculation chain".into());
         }
