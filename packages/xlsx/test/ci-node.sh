@@ -8,6 +8,7 @@ scratch_dir=$(mktemp -d)
 trap 'rm -rf -- "$scratch_dir"' EXIT
 export npm_config_cache="$scratch_dir/npm-cache"
 
+node "$package_dir/generate-compat-table.mjs" --check
 bash "$package_dir/build.sh"
 
 cd "$scratch_dir"
@@ -19,3 +20,24 @@ python3 -I "$test_dir/make-fixtures.py" "$scratch_dir/fixtures"
 cp "$test_dir/node-install.mjs" .
 node node-install.mjs
 node --test "$test_dir/contract.test.js"
+
+# Compare the installed adapter with the unknown-key column in its packed README.
+node --input-type=module <<'JS'
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import { test } from 'node:test';
+import { Workbook } from '@ooxml-rs/xlsx/exceljs';
+
+test('conditional formatting rejects unknown keys with the documented code', () => {
+  const readme = readFileSync('node_modules/@ooxml-rs/xlsx/README.md', 'utf8');
+  const row = readme.split('\n').find(line => line.startsWith('| `conditionalFormattingSettings` |'));
+  assert.ok(row);
+  const unknownKey = row.split('|')[3].trim();
+  assert.equal(unknownKey, '`INVALID_VALUE`');
+  const sheet = new Workbook().addWorksheet('Test');
+  const rules = [{ type: 'expression', formulae: ['A1>0'] }];
+  assert.throws(() => sheet.addConditionalFormatting({ ref: 'A1', rules, extra: true }),
+    { code: unknownKey.slice(1, -1) });
+  assert.doesNotThrow(() => sheet.addConditionalFormatting({ ref: 'A1', rules }));
+});
+JS
