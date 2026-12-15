@@ -177,6 +177,7 @@ fn check_formulas(node: &RawNode, part: &str, names: &HashSet<String>, cell: boo
         match attr.name().local() {
             "val" if local == "cfvo" => check(attr.value())?,
             "cell" if local == "parameter" => check(attr.value())?,
+            "linkTarget" if local == "property" => check(attr.value())?,
             "linkedCell" | "listFillRange" | "textlink" | "formula" => check(attr.value())?,
             s if s.starts_with("fmla") => check(attr.value())?,
             _ => {}

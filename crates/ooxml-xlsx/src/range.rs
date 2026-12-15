@@ -661,8 +661,10 @@ impl Worksheet<'_> {
     /// `_xlnm._FilterDatabase` name that Excel keeps is reused (its text
     /// rewritten, `hidden="1"`), or created. Refused: overlap with a table
     /// ([`Error::TableOverlap`]), two such names
-    /// ([`Error::DuplicateBuiltInName`]), a formula outside the cell graph that uses the name
-    /// ([`Error::NameInUse`]).
+    /// ([`Error::DuplicateBuiltInName`]), or a use outside the cell graph
+    /// ([`Error::NameInUse`]). When the name changes, invalidating dependent
+    /// caches can also return [`Error::IterativeCalculation`],
+    /// [`Error::MacroSheetDependent`] or [`Error::RichValueCell`].
     pub fn set_autofilter(&mut self, range: &str) -> Result<()> {
         self.wb.set_autofilter(self.sheet, range)
     }

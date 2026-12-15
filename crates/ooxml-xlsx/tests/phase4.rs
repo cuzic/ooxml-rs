@@ -810,3 +810,21 @@ fn name_edit_obeys_calc_policy_and_iterative_guard() {
     assert_matches!(wb.set_global_defined_name("Rate", "8"), Err(Error::IterativeCalculation));
     assert_unchanged(&wb, &input);
 }
+
+#[test]
+fn name_edit_linked_custom_property_refuses_atomically() {
+    let defs = r#"<definedName name="Rate">S!$A$1</definedName>"#;
+    let properties = br#"<Properties xmlns="http://schemas.openxmlformats.org/officeDocument/2006/custom-properties"
+        xmlns:vt="http://schemas.openxmlformats.org/officeDocument/2006/docPropsVTypes">
+        <property fmtid="{D5CDD505-2E9C-101B-9397-08002B2CF9AE}" pid="2" name="Linked" linkTarget="Rate">
+            <vt:r8>7</vt:r8>
+        </property>
+    </Properties>"#;
+    let input = rebuild(&book(&[("S", "")], defs, ""), &[("docProps/custom.xml", properties.to_vec())]);
+    let mut wb = Workbook::from_bytes(input.clone()).unwrap();
+    assert_matches!(
+        wb.set_global_defined_name("Rate", "S!$A$2"),
+        Err(Error::NameInUse { name, cell }) if name == "Rate" && cell.contains("docProps/custom.xml")
+    );
+    assert_unchanged(&wb, &input);
+}

@@ -675,7 +675,16 @@ Compare each scoped definition before and after the batch.
 
 A use in a formula outside the census (including conditional formatting, data
 validation and chart series) refuses a changed definition with `NameInUse`
-before commit. Chart caches are never rewritten.
+before commit. This also applies to a linked custom property whose
+`docProps/custom.xml` `property/@linkTarget` uses the name. Chart caches and
+linked property values are never rewritten.
+
+The scan must parse every XML part it examines to rule out such uses. A
+malformed part or a DTD therefore refuses the edit even when the part is
+unrelated to the name. This includes `set_autofilter` when it creates or
+changes the filter name. A pivot cache's `worksheetSource/@name` does not
+block the edit. As with a cell value edit, the pivot cache reads its source
+again on refresh.
 
 - **Scope:** workbook, or sheet-local (`localSheetId` = the sheet's *current position*,
   recomputed by §4/§5/§7).
