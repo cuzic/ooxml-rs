@@ -1,12 +1,12 @@
 //! Decodes ordered JSON objects without collapsing duplicate keys.
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::fmt;
 
 use serde::de::{self, Deserialize, Deserializer, MapAccess, SeqAccess, Visitor};
 
 use super::super::data::{duplicate_key, missing_key, pointer, unknown_key, wrong_type};
-use super::super::{Data, DataError, DataErrorCode, SlideData, Value};
+use super::super::{Data, DataError, DataErrorCode, SlideData, Template, Value};
 
 enum Json {
     Text(String),
@@ -76,22 +76,105 @@ impl Data {
     /// Parses template data from JSON, preserving field order and reporting
     /// syntax errors or all shape errors with their JSON Pointers.
     pub fn from_json(s: &str) -> Result<Self, Vec<DataError>> {
-        let input: Json = serde_json::from_str(s).map_err(|error| {
-            vec![DataError::new(
-                "",
-                DataErrorCode::InvalidJson,
-                error.to_string(),
-            )]
-        })?;
-        let mut errors = Vec::new();
-        input.check_duplicates("", &mut errors);
-        let slides = read_data(input, &mut errors);
-        if errors.is_empty() {
-            Ok(Self { slides })
+        let (input, errors) = decode(s).map_err(|error| vec![error])?;
+        if errors.entries.is_empty() {
+            Ok(Self {
+                slides: input.slides.into_iter().map(|(_, slide)| slide).collect(),
+            })
         } else {
-            Err(errors)
+            Err(errors.entries)
         }
     }
+}
+
+impl Template {
+    /// Checks JSON shape and template fields together. Invalid JSON yields a
+    /// single syntax error.
+    pub fn validate_json(&self, s: &str) -> Vec<DataError> {
+        let (input, shape) = match decode(s) {
+            Ok(decoded) => decoded,
+            Err(error) => return vec![error],
+        };
+        let mut errors = Vec::new();
+        self.validate_document(input.empty_slides, &mut errors);
+        for (i, slide) in input.slides {
+            self.validate_slide(&slide, &format!("/slides/{i}"), &mut errors);
+        }
+        merge_errors(shape, errors)
+    }
+}
+
+#[derive(Default)]
+struct ShapeErrors {
+    entries: Vec<DataError>,
+    // These WrongType errors mark values replaced with placeholders.
+    unsupported: HashSet<usize>,
+}
+
+fn merge_errors(shape: ShapeErrors, template: Vec<DataError>) -> Vec<DataError> {
+    let unknown_keys: HashSet<_> = template
+        .iter()
+        .filter(|error| error.code == DataErrorCode::UnknownKey)
+        .map(|error| error.path.as_str())
+        .collect();
+    let mut duplicate_keys = HashSet::new();
+    let mut unsupported_positions = HashMap::new();
+    let mut errors = Vec::new();
+    for (i, error) in shape.entries.into_iter().enumerate() {
+        if shape.unsupported.contains(&i) {
+            if error
+                .path
+                .rmatch_indices('/')
+                .any(|(end, _)| unknown_keys.contains(&error.path[..end]))
+            {
+                continue;
+            }
+            if unsupported_positions.contains_key(&error.path) {
+                continue;
+            }
+            let position = (!duplicate_keys.contains(&error.path)).then_some(errors.len());
+            unsupported_positions.insert(error.path.clone(), position);
+            if position.is_none() {
+                continue;
+            }
+        } else if error.code == DataErrorCode::DuplicateKey {
+            duplicate_keys.insert(error.path.clone());
+        }
+        errors.push(error);
+    }
+
+    for error in template {
+        if let Some(position) = unsupported_positions.get(&error.path) {
+            match error.code {
+                DataErrorCode::WrongType => continue,
+                DataErrorCode::UnknownKey | DataErrorCode::MissingKey => {
+                    if let Some(position) = position {
+                        errors[*position] = error;
+                    }
+                    continue;
+                }
+                _ => {}
+            }
+        }
+        errors.push(error);
+    }
+    errors
+}
+
+#[derive(Default)]
+struct DecodedInput {
+    // Keep the original indices when some entries cannot be read.
+    slides: Vec<(usize, SlideData)>,
+    empty_slides: bool,
+}
+
+fn decode(s: &str) -> Result<(DecodedInput, ShapeErrors), DataError> {
+    let input: Json = serde_json::from_str(s)
+        .map_err(|error| DataError::new("", DataErrorCode::InvalidJson, error.to_string()))?;
+    let mut errors = ShapeErrors::default();
+    input.check_duplicates("", &mut errors.entries);
+    let input = read_data(input, &mut errors);
+    Ok((input, errors))
 }
 
 impl Json {
@@ -117,42 +200,44 @@ impl Json {
     }
 }
 
-fn read_data(input: Json, errors: &mut Vec<DataError>) -> Vec<SlideData> {
+fn read_data(input: Json, errors: &mut ShapeErrors) -> DecodedInput {
     let Json::Object(entries) = input else {
-        errors.push(wrong_type("", "an object"));
-        return Vec::new();
+        errors.entries.push(wrong_type("", "an object"));
+        return DecodedInput::default();
     };
     let mut seen_slides = false;
-    let mut slides = Vec::new();
+    let mut input = DecodedInput::default();
     for (key, value) in entries {
         if key != "slides" {
-            errors.push(unknown_key(&pointer("", &key)));
+            errors.entries.push(unknown_key(&pointer("", &key)));
             continue;
         }
         seen_slides = true;
         match value {
             Json::Array(items) => {
-                for (i, item) in items.into_iter().enumerate() {
-                    if let Some(slide) = read_slide(item, &format!("/slides/{i}"), errors) {
-                        slides.push(slide);
-                    }
-                }
+                input.empty_slides = items.is_empty();
+                input
+                    .slides
+                    .extend(items.into_iter().enumerate().filter_map(|(i, item)| {
+                        read_slide(item, &format!("/slides/{i}"), errors).map(|slide| (i, slide))
+                    }));
             }
-            _ => errors.push(wrong_type("/slides", "an array")),
+            _ => errors.entries.push(wrong_type("/slides", "an array")),
         }
     }
     if !seen_slides {
-        errors.push(missing_key("/slides"));
+        errors.entries.push(missing_key("/slides"));
     }
-    slides
+    input
 }
 
-fn read_slide(input: Json, path: &str, errors: &mut Vec<DataError>) -> Option<SlideData> {
+fn read_slide(input: Json, path: &str, errors: &mut ShapeErrors) -> Option<SlideData> {
     let Json::Object(entries) = input else {
-        errors.push(wrong_type(path, "an object"));
+        errors.entries.push(wrong_type(path, "an object"));
         return None;
     };
     let mut seen_layout = false;
+    let mut invalid_layout = false;
     let mut layout = None;
     let mut values = Vec::new();
     for (key, value) in entries {
@@ -161,40 +246,51 @@ fn read_slide(input: Json, path: &str, errors: &mut Vec<DataError>) -> Option<Sl
             seen_layout = true;
             match value {
                 Json::Text(name) => layout = Some(name),
-                _ => errors.push(wrong_type(&child, "a string")),
+                _ => {
+                    invalid_layout = true;
+                    errors.entries.push(wrong_type(&child, "a string"));
+                }
             }
-        } else if let Some(value) = read_value(value, &child, errors) {
-            values.push((key, value));
+        } else {
+            values.push((key, read_value(value, &child, errors)));
         }
     }
     if !seen_layout {
-        errors.push(missing_key(&pointer(path, "layout")));
+        errors.entries.push(missing_key(&pointer(path, "layout")));
     }
-    layout.map(|layout| SlideData { layout, values })
+    layout
+        .filter(|_| !invalid_layout)
+        .map(|layout| SlideData { layout, values })
 }
 
-fn read_value(input: Json, path: &str, errors: &mut Vec<DataError>) -> Option<Value> {
-    Some(match input {
+fn read_value(input: Json, path: &str, errors: &mut ShapeErrors) -> Value {
+    match input {
         Json::Text(value) => Value::Text(value),
         Json::Bool(value) => Value::Bool(value),
         Json::Array(items) => Value::List(
             items
                 .into_iter()
                 .enumerate()
-                .filter_map(|(i, item)| read_value(item, &format!("{path}/{i}"), errors))
+                .map(|(i, item)| read_value(item, &format!("{path}/{i}"), errors))
                 .collect(),
         ),
         Json::Object(entries) => Value::Object(
             entries
                 .into_iter()
-                .filter_map(|(key, value)| {
-                    read_value(value, &pointer(path, &key), errors).map(|value| (key, value))
+                .map(|(key, value)| {
+                    let value = read_value(value, &pointer(path, &key), errors);
+                    (key, value)
                 })
                 .collect(),
         ),
         Json::Unsupported => {
-            errors.push(wrong_type(path, "a string, boolean, array, or object"));
-            return None;
+            errors.unsupported.insert(errors.entries.len());
+            errors
+                .entries
+                .push(wrong_type(path, "a string, boolean, array, or object"));
+            // Keep the key or list index for template validation. The recorded
+            // shape error takes precedence over any type error for this value.
+            Value::Bool(false)
         }
-    })
+    }
 }
