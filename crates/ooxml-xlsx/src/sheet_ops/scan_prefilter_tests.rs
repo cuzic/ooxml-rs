@@ -21,7 +21,7 @@ fn xml_attr(s: &str) -> String {
 
 /// A hand-built workbook: sheets with the XML that follows their `sheetData`
 /// (a host sheet's validations, say), defined names, and extra parts.
-fn book(sheets: &[(&str, &str, &str)], defined_names: &str, extra: &[(&str, &str, &str)]) -> Vec<u8> {
+pub(super) fn book(sheets: &[(&str, &str, &str)], defined_names: &str, extra: &[(&str, &str, &str)]) -> Vec<u8> {
     let mut zw = zip::ZipWriter::new(Cursor::new(Vec::new()));
     let o = zip::write::SimpleFileOptions::default();
     let mut ct = String::from(r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Override PartName="/xl/workbook.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml"/>"#);
@@ -123,7 +123,7 @@ fn outcome(input: &[u8], old: &str, new: &str) -> String {
     }
 }
 
-fn hex(bytes: &[u8]) -> String {
+pub(super) fn hex(bytes: &[u8]) -> String {
     // a digest is enough to compare two outcomes
     let mut h: u64 = 0xcbf29ce484222325;
     for b in bytes {
