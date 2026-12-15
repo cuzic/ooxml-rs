@@ -284,7 +284,9 @@ impl Journal {
 
     /// R3's inputs (§7.1). A cell restored to its snapshot has neither seed
     /// (`write_back` cleared them); a style seed needs the cell to still
-    /// differ.
+    /// differ, except under a carried mark: there the restore keeps the
+    /// sensitive style writes, and the seed is the resolved style compared
+    /// with the Base's `s` here (#582).
     pub(crate) fn calc_inputs(&mut self) -> Result<CalcInputs> {
         self.calc_inputs_before(None)
     }
