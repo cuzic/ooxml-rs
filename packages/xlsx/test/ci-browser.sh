@@ -1,0 +1,41 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+test_dir=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)
+package_dir=$(dirname -- "$test_dir")
+
+scratch_dir=$(mktemp -d)
+trap 'rm -rf -- "$scratch_dir"' EXIT
+export npm_config_cache="$scratch_dir/npm-cache"
+
+bash "$package_dir/build.sh"
+
+cd "$scratch_dir"
+tarball=$(npm pack "$package_dir" --quiet)
+# Match the Node declarations used by the package types job.
+printf '{"private":true,"overrides":{"@types/node":"26.6.6"}}\n' > package.json
+npm install --ignore-scripts --no-package-lock "./$tarball" \
+  webpack@5.113.0 typescript@5.9.3 @types/node@26.6.6 playwright@1.58.2 \
+  exceljs@4.4.0 https://cdn.sheetjs.com/xlsx-0.20.3/xlsx-0.20.3.tgz
+
+python3 -I "$test_dir/make-fixtures.py" "$scratch_dir/fixtures"
+node "$test_dir/bundle.mjs"
+cp "$test_dir/imports.mts" "$test_dir/imports-browser.mts" .
+./node_modules/.bin/tsc --noEmit --strict --target es2022 --module nodenext imports.mts
+./node_modules/.bin/tsc --noEmit --strict --target es2022 --module esnext --moduleResolution bundler imports-browser.mts
+
+npx playwright install --with-deps chromium firefox
+
+# Bind an available loopback port before launching either browser.
+python3 -I - "$test_dir/run-distribution.mjs" <<'PY'
+import subprocess
+import sys
+from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
+from threading import Thread
+
+with ThreadingHTTPServer(("127.0.0.1", 0), SimpleHTTPRequestHandler) as server:
+    Thread(target=server.serve_forever, daemon=True).start()
+    origin = f"http://127.0.0.1:{server.server_port}"
+    for engine in ("chromium", "firefox"):
+        subprocess.run(["node", sys.argv[1], engine, origin], check=True)
+PY

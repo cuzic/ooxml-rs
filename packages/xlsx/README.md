@@ -209,20 +209,16 @@ For a build alone, run `bash packages/xlsx/build.sh`. Serve the repository
 root over HTTP and open `/packages/xlsx/test/browser.html` for the native
 ESM smoke test.
 
-For distribution verification, pack `packages/xlsx` with npm, install the
-tarball in a scratch project together with webpack 5.113.0, TypeScript
-5.9.3, Playwright 1.58.2, ExcelJS 4.4.0, and SheetJS CE 0.20.3 from the
-SheetJS CDN. Generate fixtures under the scratch project's `fixtures` folder
-using the script below, then run `node /path/to/packages/xlsx/test/bundle.mjs` from that
-project. Serve the scratch project over HTTP and open `/bundles.html?exceljs`,
-`/bundles.html?exceljs-default`, `/bundles.html?sheetjs`, and `/bundles.html?both`.
-Copy `test/imports.mts` into the scratch project and run
-`npx tsc --noEmit --strict --target es2022 --module nodenext imports.mts`.
-Copy `test/imports-browser.mts` to the same project and run `npx tsc --noEmit --strict --target es2022 --module esnext
---moduleResolution bundler imports-browser.mts`. To run all distribution probes, use
-`node /path/to/test/run-distribution.mjs chromium http://127.0.0.1:8124`
-and repeat with `firefox`. Use `OOXML_BROWSER_BINARY` if Playwright needs a
-specific executable.
+Run `bash packages/xlsx/test/ci-browser.sh` from the repository root to
+verify the distribution in Chromium and Firefox. The script builds and
+installs the npm tarball in a temporary project, generates fixtures, checks
+production bundles and tree shaking with webpack 5.113.0, and checks both
+NodeNext and browser imports with TypeScript 5.9.3. It serves the project
+on a local port and compares the adapters with ExcelJS 4.4.0 and SheetJS
+CE 0.20.3 (from the SheetJS CDN). The project is removed on exit.
+
+Playwright 1.58.2 installs both browsers and their system dependencies
+with `--with-deps`, which may require sudo on Linux.
 
 ## Characteristic fixtures
 
