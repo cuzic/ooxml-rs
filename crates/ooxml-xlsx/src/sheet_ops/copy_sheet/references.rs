@@ -38,7 +38,7 @@ impl References<'_> {
         };
         if prefixes {
             let old = fold(self.source_name);
-            let edit = PrefixEdit::Rename {
+            let edit = PrefixEdit::Copy {
                 old: old.clone(),
                 new: self.new_name,
             };
@@ -157,7 +157,7 @@ impl<'a> FormulaScan<'a, '_> {
             location.push('@');
             location.push_str(attr);
         }
-        let prefixes = matches!(row.id, 21 | 47);
+        let prefixes = matches!(row.id, 21 | 46 | 47);
         if let Some(after) = self.refs.rewrite(self.part, &before, &location, prefixes)? {
             self.patches
                 .value(self.doc, node, attribute, &after, self.part)?;

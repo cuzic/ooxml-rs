@@ -1089,3 +1089,101 @@ fn copying_between_3d_endpoints_preserves_formula_text_and_strips_cache() {
     assert_eq!(value.formula().as_deref(), Some("SUM(Data:End!A1)"));
     assert_eq!(value.value().unwrap(), CellValue::Empty);
 }
+
+#[test]
+fn copied_links_and_local_names_retarget_only_single_sheet_references() {
+    const DRAWING: &str = "xl/drawings/drawing1.xml";
+    let names = "<definedName name='Span' localSheetId='0'>SUM(Data:Last!A1)+Data!B1</definedName>";
+    for position in [1, 3] {
+        let input = common::p1::book(&[("Data", ""), ("Middle", ""), ("Last", "")], names, "");
+        let mut pkg = Package::from_bytes(input).unwrap();
+        let drawing = concat!(
+            "<xdr:wsDr xmlns:xdr='http://schemas.openxmlformats.org/drawingml/2006/spreadsheetDrawing'>",
+            "<xdr:sp textlink='Data!A1'/><xdr:sp textlink='Last:Data!B2'/>",
+            "<xdr:sp textlink='Middle!C3'/></xdr:wsDr>"
+        );
+        let id = add_part(
+            &mut pkg,
+            SHEET,
+            "drawing",
+            DRAWING,
+            "application/vnd.openxmlformats-officedocument.drawing+xml",
+            drawing.as_bytes(),
+        );
+        let before = replace_part(
+            &pkg.to_bytes().unwrap(),
+            SHEET,
+            "</worksheet>",
+            &format!("<drawing xmlns:r='{R}' r:id='{id}'/></worksheet>"),
+        );
+        let mut wb = Workbook::from_bytes(before).unwrap();
+        let report = wb.copy_sheet(SheetRef::Index(0), "Copy", position).unwrap();
+        let output = wb.to_bytes().unwrap();
+        assert_eq!(common::text(&output, DRAWING), drawing);
+        assert_eq!(
+            common::text(&output, "xl/drawings/drawing2.xml"),
+            drawing.replace("Data!A1", "Copy!A1")
+        );
+        assert!(
+            report
+                .rewritten
+                .iter()
+                .any(|r| r.location.ends_with("@textlink")
+                    && r.before == "Data!A1"
+                    && r.after == "Copy!A1")
+        );
+        let book = common::text(&output, BOOK);
+        assert!(book.contains("SUM(Data:Last!A1)+Data!B1"));
+        assert!(book.contains("SUM(Data:Last!A1)+Copy!B1"));
+    }
+}
+
+#[test]
+fn copied_table_avoids_cell_addresses_and_checks_utf16_length() {
+    let input = mapped_table_book("xml", 4);
+    let renamed = |name: &str| {
+        replace_part(
+            &input,
+            "xl/tables/table1.xml",
+            "name='Mapped' displayName='Mapped'",
+            &format!("name='{name}' displayName='{name}'"),
+        )
+    };
+    let mut wb = Workbook::from_bytes(renamed("Tbl")).unwrap();
+    for (position, expected) in [(1, "Tbl_2"), (2, "Tbl_3")] {
+        wb.copy_sheet(SheetRef::Index(0), &format!("Copy{position}"), position)
+            .unwrap();
+        let table = common::text(
+            &wb.to_bytes().unwrap(),
+            &format!("xl/tables/table{}.xml", position + 1),
+        );
+        assert!(table.contains(&format!("name='{expected}' displayName='{expected}'")));
+    }
+    let limit = format!("{}a", "𐐀".repeat(127));
+    copy_must_refuse(renamed(&limit), "InvalidTableName");
+}
+
+#[test]
+fn copy_invalidates_scalar_guards_before_the_next_cell_write() {
+    let input = common::p1::book(&[("Data", ""), ("Other", "")], "", "");
+    let mut wb = Workbook::from_bytes(input).unwrap();
+    wb.worksheet_by_name("Data")
+        .unwrap()
+        .merge("A1:B1")
+        .unwrap();
+    let old = wb
+        .worksheet_by_index(1)
+        .unwrap()
+        .scalar_guard_snapshot()
+        .unwrap();
+    wb.copy_sheet(SheetRef::Index(0), "Copy", 1).unwrap();
+    let mut copy = wb.worksheet_by_index(1).unwrap();
+    let at = ooxml_xlsx::CellIndex::parse("B1").unwrap();
+    std::assert_matches!(
+        copy.scalar_guard_contains(&old, at, false),
+        Err(Error::InvalidArgument { .. })
+    );
+    copy.cell_mut(0, 3).unwrap().set_number(1.0).unwrap();
+    let current = copy.scalar_guard_snapshot().unwrap();
+    assert!(copy.scalar_guard_contains(&current, at, false).unwrap());
+}

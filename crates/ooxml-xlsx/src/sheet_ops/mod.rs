@@ -2375,7 +2375,7 @@ fn collect_registered_formulas(
             return Ok(());
         }
         if matches!(row.id, 4 | 32 | 47) || row.syntax != Syntax::PivotSource
-            && match edit { PrefixEdit::Rename { .. } => row.rename, PrefixEdit::Delete { .. } => row.delete } != Rule::Rewrite
+            && row.sheet_rule(matches!(edit, PrefixEdit::Delete { .. })) != Rule::Rewrite
         {
             return Ok(());
         }

@@ -72,7 +72,14 @@ impl Identities {
                 let base = old.trim_end_matches(|c: char| c.is_ascii_digit());
                 let aliases = crate::tables::table_names(&table);
                 let name = (2..=u32::MAX)
-                    .map(|n| format!("{base}{n}"))
+                    .map(|n| {
+                        let candidate = format!("{base}{n}");
+                        if crate::tables::reference_like_name(&candidate) {
+                            format!("{base}_{n}")
+                        } else {
+                            candidate
+                        }
+                    })
                     .find(|name| !used.contains(&fold(name)) && !wb.env.is_name(name))
                     .ok_or_else(|| part_error(part, "table name space exhausted"))?;
                 crate::tables::valid_name(&name)?;
