@@ -931,7 +931,8 @@ fn rebase_cost_images() {
 /// (Rebase) after the ops it logs, against a sequential `to_bytes`, follows.
 /// `OOXML_KR_DROP=1` makes every structural op drop the registries, as before
 /// (the "before" column). `OOXML_PREFILTER_OFF=1` turns off the rename's scan
-/// prefilter, `OOXML_PHASES=1` prints the op's phase timers.
+/// prefilter, `OOXML_MARKERS_OFF=1` the delete's table/pivot prefilter,
+/// `OOXML_PHASES=1` prints the op's phase timers.
 ///
 /// `cargo test -p ooxml-xlsx --release --all-features --lib journal::tests::measure::structural_ops_cost -- --ignored --nocapture`
 #[test]
@@ -954,6 +955,8 @@ fn structural_ops_cost() {
     if std::env::var_os("OOXML_PREFILTER_OFF").is_some() {
         crate::sheet_ops::prefilter_mode::MODE.with(|m| m.set(crate::sheet_ops::prefilter_mode::Mode::Off));
     }
+    // `OOXML_MARKERS_OFF=1`: the delete parses every part for tables and pivots (the "before" of its prefilter)
+    crate::sheet_ops::prefilter_mode::MARKERS_OFF.with(|m| m.set(std::env::var_os("OOXML_MARKERS_OFF").is_some()));
     type Op = fn(&mut Workbook);
     let sheet1 = |wb: &mut Workbook| wb.sheets.iter().position(|s| s.name == "Sheet1").unwrap();
     let ops_list: Vec<(&str, Op)> = vec![

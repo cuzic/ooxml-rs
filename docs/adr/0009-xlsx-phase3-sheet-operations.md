@@ -1141,3 +1141,19 @@ spellings (quoted, doubled quotes, case, 3-D endpoints, prefix and suffix names,
 sign, a name split by a child element) with the prefilter on and off and requires equal outcomes; four mutants
 (misses quoted names, misses 3-D endpoints, ignores entities and escapes, ignores a start tag after text) are killed by
 named tests.
+
+### Post-acceptance note — the delete's table and pivot check reads only parts with a marker (perf)
+
+No behaviour change. `check_tables_and_pivots` (§5 `TableInUse` / `SheetIsPivotSource`, consolidation sources) parsed
+and walked every XML part outside the closed set (1.2 s of a 2.2 s delete at 100k rows). It now skips a part whose
+raw bytes contain none of the markers a refusal needs: the element names `worksheetSource`, `rangeSet` and `dataRef`,
+and, when the closed set has a table, `[` (a structured reference `Name[`) and `tableSlicerCache`. An element name is
+spelled literally in its start tag, and a single character of a decoded text or attribute value is a literal
+character of the raw part unless a numeric character reference, a comment, CDATA, a DOCTYPE, a PI past the start, an
+`_xHHHH_` escape, UTF-16 or invalid UTF-8 can feed it; a part with any of these is always parsed (the hazard test of
+the rename note above; a split by a child element cannot hide one character, so that hazard is not needed). The
+fall-back for a part that does not parse reads the raw text, which holds the same literal marker. A pivot cache
+definition is always parsed (one that does not parse refuses when its text names the sheet). `delete_prefilter_tests.rs`
+runs a corpus (structured references, hidden or not, slicers, pivot sources by sheet, table and name, consolidation
+sources, in well-formed and broken custom parts, pivot caches and a worksheet) with the prefilter on and off and
+requires equal outcomes.
