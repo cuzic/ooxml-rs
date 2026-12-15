@@ -364,7 +364,6 @@ fn scan_ids(wb: &Workbook, styles_part: &str) -> Result<IdScan> {
     Ok(out)
 }
 
-/// The largest `numFmtId` and the largest `dxfId`/`DxfId` value in `text`, as `scan_ids` finds them.
 /// The start tags named `c`, `row` or `col` (any prefix) in `raw`; an overcount (a comment, a
 /// foreign namespace) only sends the caller to the exact walk.
 fn style_tags(raw: &str) -> usize {
@@ -377,6 +376,7 @@ fn style_tags(raw: &str) -> usize {
         .count()
 }
 
+/// The largest `numFmtId` and the largest `dxfId`/`DxfId` value in `text`, as `scan_ids` finds them.
 fn text_ids(text: &str) -> Result<(Option<u32>, Option<u32>)> {
     let numfmt = max_attr("removed text", text, "numFmtId", &[])?;
     let dxf = max_attr("removed text", text, "dxfId", &[])?.max(max_attr("removed text", text, "DxfId", &[])?);

@@ -69,7 +69,8 @@ fn code_of(line: &str) -> String {
 
 /// The lines of `src` that lie outside every `#[cfg(test)]` item, as (line number, code).
 /// An item runs from its attribute to the `;` or `,` at depth 0 (a statement, a field), the `}`
-/// closing its body, or a `}` closing the enclosing block (a last field without `,`). Parentheses
+/// closing its body, or a `}`, `)` or `]` closing the enclosing block (a last field, element or
+/// argument without `,`). Parentheses
 /// and brackets count as depth too, so a `,` or `;` inside `(a, b)` or `[u8; 3]` does not end it.
 fn library_lines(src: &str) -> Vec<(usize, String)> {
     let mut out = Vec::new();
@@ -96,7 +97,12 @@ fn library_lines(src: &str) -> Vec<(usize, String)> {
                     opened = true;
                 }
                 '(' | '[' => depth += 1,
-                ')' | ']' => depth -= 1,
+                ')' | ']' => {
+                    depth -= 1;
+                    if depth < 0 {
+                        done = true;
+                    }
+                }
                 '}' => {
                     depth -= 1;
                     if (depth == 0 && opened) || depth < 0 {
@@ -183,6 +189,10 @@ fn the_guard_sees_what_it_must() {
         "struct S {\n    #[cfg(test)]\n    a: bool,\n    b: u8,\n}\nfn f() { let t = Instant::now(); }",
         "fn g() -> S {\n    S {\n        #[cfg(test)]\n        a: true,\n        b: 0,\n    }\n}\nfn f() { let t = Instant::now(); }",
         "struct S {\n    #[cfg(test)]\n    a: bool\n}\nfn f() { let t = Instant::now(); }",
+        // the last cfg(test) tuple field, array element, argument (594-m1)
+        "struct S(\n    #[cfg(test)] u8\n);\nfn g() {\n    let t = Instant::now();\n}",
+        "fn g() {\n    let v = [\n        1,\n        #[cfg(test)]\n        2\n    ];\n    let t = Instant::now();\n}",
+        "fn f(\n    #[cfg(test)] a: u8\n) {\n    let t = Instant::now();\n}",
     ] {
         assert_eq!(hits(src).len(), 1, "{src}");
     }

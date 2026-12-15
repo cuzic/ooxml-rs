@@ -991,6 +991,12 @@ fn style_cases() -> Vec<StyleCase> {
         "",
     );
     let joined = rows_body(r#"numFmtId='<row r="1"><c r="A1"><v>1</v></c></row>9000'<row r="2"><c r="A2"><v>2</v></c></row>"#, "");
+    // PR #594 round 1 m2: the same join inside a row (a deleted cell) and inside `mergeCells`
+    let joined_row = rows_body(r#"<row r="1"><c r="A1"><v>1</v></c>numFmtId='<c r="B1"><v>1</v></c>9000'<c r="C1"><v>1</v></c></row>"#, "");
+    let joined_merges = rows_body(
+        r#"<row r="1"><c r="A1"><v>1</v></c></row><row r="3"><c r="A3"><v>3</v></c></row>"#,
+        r#"<mergeCells count="2">numFmtId='<mergeCell ref="A1:B1"/>9000'<mergeCell ref="A3:B3"/></mergeCells>"#,
+    );
     vec![
         StyleCase { name: "rows below the maximum", sheets: vec![("Sheet1", plain.clone())], run: |wb| sheet(wb, "Sheet1")?.delete_rows(0, 2).map(drop), kept: true },
         StyleCase { name: "the row with the maximum", sheets: vec![("Sheet1", plain.clone())], run: |wb| sheet(wb, "Sheet1")?.delete_rows(2, 1).map(drop), kept: false },
@@ -1022,6 +1028,8 @@ fn style_cases() -> Vec<StyleCase> {
         StyleCase { name: "a row nested in a deleted cell's extLst", sheets: vec![("Sheet1", nested_cell)], run: |wb| sheet(wb, "Sheet1")?.delete_cols(1, 1).map(drop), kept: false },
         // PR #574 round 1 m3: the delete joins `numFmtId='` and `9000'` into text a scan reads
         StyleCase { name: "a deleted row joins sheetData text", sheets: vec![("Sheet1", joined)], run: |wb| sheet(wb, "Sheet1")?.delete_rows(0, 1).map(drop), kept: false },
+        StyleCase { name: "a deleted cell joins row text", sheets: vec![("Sheet1", joined_row)], run: |wb| sheet(wb, "Sheet1")?.delete_cols(1, 1).map(drop), kept: false },
+        StyleCase { name: "a deleted merge joins mergeCells text", sheets: vec![("Sheet1", joined_merges)], run: |wb| sheet(wb, "Sheet1")?.delete_rows(0, 1).map(drop), kept: false },
     ]
 }
 
