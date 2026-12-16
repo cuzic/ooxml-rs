@@ -686,6 +686,11 @@ changes the filter name. A pivot cache's `worksheetSource/@name` does not
 block the edit. As with a cell value edit, the pivot cache reads its source
 again on refresh.
 
+**Post-acceptance note (#602).** A name edit that changes a definition leaves the
+ADR-0024 structural record (strips, `fullCalcOnLoad`; no calcChain removal, no deleted
+cells), and the Journal's `set_autofilter` barrier keeps it with its seq, so the
+Journal's save strips and flags what the sequential save does.
+
 - **Scope:** workbook, or sheet-local (`localSheetId` = the sheet's *current position*,
   recomputed by §4/§5/§7).
 - **Name rules:**
