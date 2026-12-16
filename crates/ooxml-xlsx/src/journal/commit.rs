@@ -84,6 +84,58 @@ pub(crate) enum SaveStep {
     Swap,
 }
 
+#[cfg(test)]
+thread_local! {
+    /// Compare the text the deferred style refresh reads of each re-rendered part (its rebased
+    /// source) with the part serialized when the output's memo was taken (panics on a difference).
+    pub(crate) static VERIFY_SERIALIZE_ONCE: std::cell::Cell<bool> = const { std::cell::Cell::new(true) };
+    /// Off: the style refresh runs before the serialization under `Rebase` too (the order before
+    /// "the save serializes an edited sheet once"), to compare with.
+    pub(crate) static SERIALIZE_ONCE: std::cell::Cell<bool> = const { std::cell::Cell::new(true) };
+    /// Saves whose style refresh ran on the rebased shadow, on this thread.
+    pub(crate) static DEFERRED_REFRESHES: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
+/// The save's style refresh under `Rebase` (ADR-0024, "the save serializes an edited sheet
+/// once"): it runs on the rebased shadow, whose re-rendered trees have the output's text as
+/// their source, so an edited sheet is serialized once, by the save. What the refresh needs of
+/// the edits is taken before the serialization (`output_memo`); nothing changes the shadow
+/// between the two.
+struct DeferredRefresh {
+    /// The output's memo (`None` without a memo of the Base: every part is read).
+    memo: Option<ScanMemo>,
+    /// The Base's memo (the `RefreshTakesBaseMemo` mutant).
+    #[cfg(test)]
+    base: Option<ScanMemo>,
+    /// Each re-rendered tree, serialized when `memo` was taken (`VERIFY_SERIALIZE_ONCE`).
+    #[cfg(test)]
+    texts: Vec<(String, String)>,
+}
+
+impl DeferredRefresh {
+    fn take(shadow: &Workbook, memo: Option<&ScanMemo>) -> Self {
+        DeferredRefresh {
+            memo: memo.map(|m| crate::registry::styles::output_memo(shadow, m)),
+            #[cfg(test)]
+            base: memo.cloned(),
+            #[cfg(test)]
+            texts: if VERIFY_SERIALIZE_ONCE.get() {
+                shadow
+                    .rerendered_parts()
+                    .into_iter()
+                    .filter(|n| shadow.pkg.parsed_part(n).is_some())
+                    .map(|n| {
+                        let text = String::from_utf8(shadow.pkg.read_part(&n).expect("a tree serializes")).expect("UTF-8");
+                        (n, text)
+                    })
+                    .collect()
+            } else {
+                Vec::new()
+            },
+        }
+    }
+}
+
 /// A deliberately wrong save, one per piece of J1a's code (oracle 9).
 #[cfg(test)]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -104,6 +156,13 @@ pub(crate) enum SaveMutant {
     NoReopen,
     /// A failed save leaves the style scan memo of the output it did not publish.
     KeepScanMemoOnError,
+    /// The refresh of the rebased shadow takes the Base's memo, not the output's: the scans
+    /// of the re-rendered parts are reused although their text changed (ADR-0024, "the save
+    /// serializes an edited sheet once").
+    RefreshTakesBaseMemo,
+    /// The output's memo is taken before C5 and C7, which still change the trees it was taken
+    /// from (caught by `VERIFY_SERIALIZE_ONCE`).
+    OutputMemoBeforeC7,
     /// The reopened shadow keeps the old session's deleted sheet ids (oracle 13).
     StaleRemovedSheetIds,
     /// The reopened shadow's styles and shared-strings parts stay dirty (C6's
@@ -221,7 +280,8 @@ impl Journal {
         &mut self,
         plan: Option<WorkbookRebase>,
         sst: Option<Option<BaseSstCounts>>,
-    ) -> Option<(BaseStyleCounts, Option<BaseSstCounts>)> {
+        refresh: Option<DeferredRefresh>,
+    ) -> Option<(BaseStyleCounts, Option<BaseSstCounts>, Option<ScanMemo>)> {
         let plan = plan?;
         let Some(sst) = sst else {
             #[cfg(test)]
@@ -254,6 +314,31 @@ impl Journal {
             return None;
         }
         Journal::configure_shadow(&mut self.shadow);
+        // the deferred style refresh, before the counts read the registry; an error falls back
+        // to the reopen, whose activation of the same text fails the save as the refresh did
+        let mut new_memo = None;
+        if let Some(refresh) = refresh {
+            // (the mutant that skips the core rebase is killed by its own checks)
+            #[cfg(test)]
+            for (name, text) in refresh.texts.iter().filter(|_| !self.is_mutant(SaveMutant::RebaseKeepsOldPackage)) {
+                let source = self.shadow.pkg.parsed_part(name).map(ooxml_core::XmlDocument::source);
+                assert!(source == Some(text.as_str()), "{name}: the rebased source is not the serialized tree");
+            }
+            #[cfg(test)]
+            let memo = if self.is_mutant(SaveMutant::RefreshTakesBaseMemo) { refresh.base } else { refresh.memo };
+            #[cfg(not(test))]
+            let memo = refresh.memo;
+            let t0 = crate::workbook::tick();
+            let Ok(m) = self.shadow.refresh_styles_registry(memo.as_ref()) else {
+                #[cfg(test)]
+                super::rebase::note_reason(super::rebase::Reason::StyleCounts);
+                return None;
+            };
+            crate::workbook::prof("refresh_styles_registry", t0);
+            #[cfg(test)]
+            DEFERRED_REFRESHES.set(DEFERRED_REFRESHES.get() + 1);
+            new_memo = m;
+        }
         let Ok(counts) = self.shadow.base_style_counts() else {
             #[cfg(test)]
             super::rebase::note_reason(super::rebase::Reason::StyleCounts);
@@ -268,7 +353,7 @@ impl Journal {
         } else {
             sst
         };
-        Some((counts, sst))
+        Some((counts, sst, new_memo))
     }
 
     /// The last `seq` the Base includes (0 before the first save).
@@ -649,6 +734,18 @@ impl Journal {
             self.shadow.compact_styles_deferred(&self.base_counts, memo)?;
         }
         crate::workbook::prof("R4", t0);
+        let rebase_policy = self.save_policy == SavePolicy::Rebase;
+        #[cfg(test)]
+        let keep_shadow = self.is_mutant(SaveMutant::NoReopen);
+        #[cfg(not(test))]
+        let keep_shadow = false;
+        // under `Rebase` the style refresh runs on the rebased shadow (`DeferredRefresh`)
+        let refresh = !skip_r4 && self.shadow.registries.styles.is_some();
+        let defer = refresh && rebase_policy && !keep_shadow;
+        #[cfg(test)]
+        let defer = defer && SERIALIZE_ONCE.get();
+        #[cfg(test)]
+        let mut early = (defer && self.is_mutant(SaveMutant::OutputMemoBeforeC7)).then(|| DeferredRefresh::take(&self.shadow, memo));
         // the new Base's `sst` counts, from what R4 just left (not re-read from
         // every sheet of the output, decision 1)
         let sst_after: Option<Option<BaseSstCounts>> = match (self.save_policy, self.base_sst) {
@@ -682,16 +779,28 @@ impl Journal {
         self.shadow.canonicalize_rows_cols()?;
         // the style registry is refreshed last: C7 may take the final `s="0"`
         // away, and the kept registry must equal a scan of the output
-        // with the Base's scan memo only the parts the session re-renders are read
+        // with the Base's scan memo only the parts the session re-renders are read;
+        // under `Rebase` what it needs of the edits is taken here and it runs after the rebase,
+        // on the output's text (nothing below changes the shadow before the serialization)
         let t0 = crate::workbook::tick();
         let mut new_memo = None;
-        if !skip_r4 {
+        let mut deferred = None;
+        if defer {
+            #[cfg(test)]
+            {
+                deferred = Some(early.take().unwrap_or_else(|| DeferredRefresh::take(&self.shadow, memo)));
+            }
+            #[cfg(not(test))]
+            {
+                deferred = Some(DeferredRefresh::take(&self.shadow, memo));
+            }
+        } else if refresh {
             new_memo = self.shadow.refresh_styles_registry(memo)?;
         }
         crate::workbook::prof("refresh_styles_registry", t0);
         #[cfg(test)]
         if self.is_mutant(SaveMutant::KeepScanMemoOnError) {
-            self.style_scan = new_memo.clone();
+            self.style_scan = deferred.as_ref().map_or_else(|| new_memo.clone(), |d| d.memo.clone());
         }
         #[cfg(test)]
         self.save_fault_point(SaveStep::Canonical)?;
@@ -703,7 +812,6 @@ impl Journal {
         // C6c: under `Rebase` the serialization also prepares the rebase; the
         // Base counts of the output are R4's own (decision 1), read before
         // anything else can change the registries
-        let rebase_policy = self.save_policy == SavePolicy::Rebase;
         let t0 = crate::workbook::tick();
         let (new_base, plan, bytes): (Arc<[u8]>, _, Option<Vec<u8>>) = if rebase_policy {
             let (out, plan) = self.shadow.to_bytes_rebasable_against(Some(&self.base))?;
@@ -722,20 +830,25 @@ impl Journal {
         // error while rebuilding (the half-rebased shadow is then replaced at
         // the swap below, never kept).
         #[cfg(test)]
-        let keep_shadow = self.is_mutant(SaveMutant::NoReopen);
-        #[cfg(not(test))]
-        let keep_shadow = false;
-        #[cfg(test)]
         let stale = self.shadow.removed_sheet_ids.clone();
+        // no rebase will be tried: the shadow is still the state that was serialized, and is
+        // refreshed as under `Reopen` (it serializes the edited parts again)
+        if deferred.is_some() && (plan.is_none() || sst_after.is_none()) {
+            deferred = None;
+            new_memo = self.shadow.refresh_styles_registry(memo)?;
+        }
         let mut rebased_counts = None;
         if !keep_shadow && rebase_policy {
-            rebased_counts = self.try_rebase(plan, sst_after);
+            rebased_counts = self.try_rebase(plan, sst_after, deferred.take());
             #[cfg(test)]
             super::rebase::note_outcome(rebased_counts.is_some());
         }
         let reopened = if keep_shadow {
             None
-        } else if let Some((counts, sst)) = rebased_counts {
+        } else if let Some((counts, sst, memo)) = rebased_counts {
+            if defer {
+                new_memo = memo;
+            }
             Some((None, counts, sst))
         } else {
             let mut shadow = Journal::open_shadow(&new_base)?;

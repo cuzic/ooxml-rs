@@ -367,3 +367,85 @@ fn column_edits_save_with_the_style_delta_verified() {
         assert!(SCAN_DELTA_HITS.get() > hits, "{policy:?}: the style delta was never taken");
     }
 }
+
+/// ADR-0024, "the save serializes an edited sheet once": under `Rebase` the refresh runs on the
+/// rebased shadow and reads each re-rendered part from its source, the output's text
+/// (`VERIFY_SERIALIZE_ONCE` compares that text with the tree serialized when the output's memo was
+/// taken). A session of edits (writes, a session `xf`, scan text, structural ops) gives the same
+/// outputs, the same kept registries and the same memos as the order before (the refresh before
+/// the serialization), with the memo and without it.
+#[test]
+fn the_deferred_refresh_equals_the_refresh_before_the_serialization() {
+    use crate::journal::commit::{DEFERRED_REFRESHES, SERIALIZE_ONCE};
+    use crate::journal::ids::StepKind;
+    let ops = || {
+        vec![
+            on(0, 0, 0, CellCall::Font(bold())),
+            on(0, 2, 0, CellCall::Number(9.0)),
+            on(0, 2, 1, CellCall::Fill(red())),
+            on(1, 4, 0, CellCall::String("<c s=\"99\"/> numFmtId=\"900\" dxfId=\"7\"".into())),
+            rows(StepKind::Insert, 1),
+            on(0, 0, 1, CellCall::StyleIndex(0)),
+            rows(StepKind::Delete, 0),
+            on(0, 6, 3, CellCall::Formula("1+1".into())),
+            rows(StepKind::Insert, 0),
+        ]
+    };
+    for memo in [true, false] {
+        let run = |once: bool| {
+            let was = SERIALIZE_ONCE.replace(once);
+            let mut j = Journal::open(delta_base()).unwrap();
+            let deferred = DEFERRED_REFRESHES.get();
+            let mut out = vec![j.save().unwrap()];
+            let mut kept = Vec::new();
+            for op in ops() {
+                if !memo {
+                    j.style_scan = None;
+                }
+                put(&mut j, op);
+                out.push(j.save().unwrap());
+                kept.push((j.shadow.registries.styles.as_ref().map(Styles::dump), j.style_scan.clone()));
+                assert!(registry_is_a_whole_scan(&mut j));
+            }
+            SERIALIZE_ONCE.set(was);
+            (out, kept, DEFERRED_REFRESHES.get() - deferred)
+        };
+        let (once, once_kept, deferred) = run(true);
+        let (twice, twice_kept, none) = run(false);
+        assert!(once == twice, "memo {memo}: the output changed");
+        assert!(once_kept == twice_kept, "memo {memo}: the kept registry or memo changed");
+        assert_eq!((deferred, none), (ops().len(), 0), "memo {memo}");
+    }
+}
+
+/// Mutant: the refresh of the rebased shadow takes the Base's memo; the restyled `Sheet1` (a new
+/// `xf`, a larger `s`) is read from the stale entry.
+#[test]
+fn mutant_refresh_taking_the_base_memo_is_killed() {
+    assert!(!kept_registries_are_whole_scans(Some(SaveMutant::RefreshTakesBaseMemo), false));
+}
+
+/// Mutant: the output's memo is taken before C5 and C7 change the trees (the written cell grows
+/// `dimension` and takes its canonical form); `VERIFY_SERIALIZE_ONCE` finds the rebased source
+/// differs from the tree serialized then. Without the verification the save goes through.
+#[test]
+fn mutant_output_memo_before_c7_is_caught_by_the_verification() {
+    use crate::journal::commit::VERIFY_SERIALIZE_ONCE;
+    let s1 = r#"<dimension ref="A1:B1"/><sheetData><row r="1"><c r="A1"><v>1</v></c><c r="B1" s="1"><v>2</v></c></row></sheetData>"#;
+    let base = package(&[("Sheet1", s1.into())], &[plain("x")], None, &custom_styles(false));
+    let session = || {
+        let mut j = Journal::open(base.clone()).unwrap();
+        put(&mut j, on(0, 0, 0, CellCall::Font(bold())));
+        j.save().unwrap();
+        j.mutant = Some(SaveMutant::OutputMemoBeforeC7);
+        put(&mut j, on(0, 9, 5, CellCall::Number(4.0)));
+        std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| j.save().map(drop)))
+            .err()
+            .is_some_and(|p| p.downcast_ref::<String>().is_some_and(|m| m.contains("the rebased source is not the serialized tree")))
+    };
+    assert!(session(), "the verification let the stale text through");
+    let was = VERIFY_SERIALIZE_ONCE.replace(false);
+    let panicked = session();
+    VERIFY_SERIALIZE_ONCE.set(was);
+    assert!(!panicked);
+}

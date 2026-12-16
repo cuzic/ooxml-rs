@@ -4312,3 +4312,38 @@ Numbers follow the bibliography compiled for this ADR (Evidence, above).
   a string write to `B3` (`s="3"`) **1,301 -> 894 ms**; a number write to `B3` (only its `v` is re-rendered) 889 ->
   894 ms and to `A8` 890 -> 914 ms (both already took the delta); no-op write 167 -> 161 ms. `Reopen`: 5,281 ->
   4,889, 3,865 -> 3,397, 3,923 -> 3,815, 3,815 -> 3,810, 3,287 -> 3,183 ms.
+- **The save serializes an edited sheet once (2026-12-16).** Follow-up of the two notes above (their "not done":
+  the refresh serialized an edited sheet for its `numFmtId`/`dxfId` text, and the save serialized it again).
+  (a) *Change.* Under `Rebase` the style refresh moves after the rebase (`DeferredRefresh`, `journal/commit.rs`).
+  Before the serialization, where the refresh ran, the save takes `output_memo` (`registry/styles.rs`): the Base
+  memo's entry of every part the save raw-copies (`reads_original`), and for an edited census sheet whose source
+  the memo describes its largest `s` from the edits (`edited_max_s`, unchanged) with no ids. After
+  `rebase_after_save`, before `base_style_counts` reads the registry, `refresh_styles_registry` runs on the
+  rebased shadow with that memo. Its original is the output, and every re-rendered tree's source is the text the
+  serializer wrote, so the refresh reads the ids of the re-rendered parts from `XmlDocument::source` (no second
+  serialization, no inflate). `scan_parts` now reads any clean, non-detached tree from its source (the text
+  `read_part` would inflate; `decode_xml_text` borrows UTF-8 text), and takes the largest `s` of an entry without
+  ids. No `ooxml-core` API changed. *Why the output and the registry are main's.* The refresh changes only
+  `registries.styles` (it parses no part that is not already parsed but the styles part, which is clean), so the
+  output, serialized from the same trees, is byte-identical. Between `output_memo` and the serialization nothing
+  runs but test fault points (`to_bytes_rebasable_against` is `&self`), so the trees the delta read are the trees
+  the output was written from; the refresh then reads the output's own text for every re-rendered part and the
+  Base's (= the output's raw-copied) bytes' scan for the rest, which is what the refresh before the serialization
+  read. *Paths that keep the old order.* `Reopen` (its registry is dropped by the reopen; it still serializes
+  twice), a registry that is not active, the `NoReopen` mutant, and a `Rebase` save that will not rebase (no plan:
+  the core declined or the workbook layer cannot vouch, or no `sst` counts): then the old shadow, unchanged since the
+  serialization, is refreshed right after it with the Base memo, as before. A rebase that fails after it changed
+  the shadow, or a refresh error after the rebase, falls back to the reopen, whose `base_style_counts` activates the
+  registry over the same text (so a refresh error is still the save's error) and no memo is kept (the next save
+  reads every part). A failed save keeps no memo, as before. (b) *Checks.* `VERIFY_SERIALIZE_ONCE` (tests, on by
+  default) serializes every re-rendered tree when `output_memo` is taken and asserts that the rebased source the
+  refresh reads equals it; `VERIFY_SCAN_MEMO` compares the refresh with a whole scan of the rebased shadow (the
+  output), so every Journal save of the suite and the oracles runs through both. `journal/tests/style_scan.rs`
+  `the_deferred_refresh_equals_the_refresh_before_the_serialization` (a session of writes, a session `xf`, scan
+  text, inserts and deletes, with and without the memo: outputs, kept registries and memos equal the old order,
+  `SERIALIZE_ONCE` off; every save deferred). Hand mutants: `RefreshTakesBaseMemo` (the rebased shadow's refresh
+  takes the Base memo, reusing the scans of parts whose text changed: killed, verification off, by the white-box
+  whole-scan comparison), `OutputMemoBeforeC7` (the memo and texts taken before C5/C7 change the trees: caught by
+  `VERIFY_SERIALIZE_ONCE`, `mutant_output_memo_before_c7_is_caught_by_the_verification`); the verification
+  removed by hand makes that test fail. `KeepScanMemoOnError` now leaks the output's memo taken before the
+  serialization and is still killed.
