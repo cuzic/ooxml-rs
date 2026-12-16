@@ -21,10 +21,15 @@ use crate::core_props;
 
 pub(crate) const REL_WORKSHEET: &str = "http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet";
 pub(crate) const REL_CHARTSHEET: &str = "http://schemas.openxmlformats.org/officeDocument/2006/relationships/chartsheet";
+pub(crate) const CT_XLSX: &str = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml";
+pub(crate) const CT_XLSM: &str = "application/vnd.ms-excel.sheet.macroEnabled.main+xml";
+pub(crate) const CT_XLAM: &str = "application/vnd.ms-excel.addin.macroEnabled.main+xml";
+pub(crate) const CT_XLTM: &str = "application/vnd.ms-excel.template.macroEnabled.main+xml";
+pub(crate) const CT_XLTX: &str = "application/vnd.openxmlformats-officedocument.spreadsheetml.template.main+xml";
 const XML_WORKBOOK_TYPES: &[(&str, &str)] = &[
-    ("xlsx", "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml"),
-    ("xlsm", "application/vnd.ms-excel.sheet.macroEnabled.main+xml"),
-    ("xlam", "application/vnd.ms-excel.addin.macroEnabled.main+xml"),
+    ("xlsx", CT_XLSX),
+    ("xlsm", CT_XLSM),
+    ("xlam", CT_XLAM),
 ];
 
 pub(crate) const REL_SHARED_STRINGS: &str = "http://schemas.openxmlformats.org/officeDocument/2006/relationships/sharedStrings";
@@ -251,6 +256,8 @@ pub struct Workbook {
     /// `style_sensitive()`'s answer, computed once and dropped whenever a
     /// formula is written or removed (PR #50 review M5).
     pub(crate) style_sensitive: Option<bool>,
+    /// Set only by VBA removal, including on forks of that session.
+    pub(crate) required_extension: Option<&'static str>,
     from_template: bool,
     template_sheet_taken: bool,
     /// `sheetId`s of sheets deleted in this session (never reused).
@@ -297,6 +304,7 @@ impl Workbook {
             registries: self.registries.clone(),
             style_registry_revision: self.style_registry_revision,
             style_sensitive: self.style_sensitive,
+            required_extension: self.required_extension,
             from_template: self.from_template,
             template_sheet_taken: self.template_sheet_taken,
             removed_sheet_ids: self.removed_sheet_ids.clone(),
@@ -434,6 +442,7 @@ impl Workbook {
             registries: Default::default(),
             style_registry_revision: 0,
             style_sensitive: None,
+            required_extension: None,
             from_template: false,
             template_sheet_taken: false,
             removed_sheet_ids: Vec::new(),
@@ -940,9 +949,17 @@ impl Workbook {
     }
 
     /// Writes the workbook to `path` atomically (temporary file + rename).
+    /// After [`Self::remove_vba_project`] changes the workbook type, a mismatched
+    /// or missing extension returns [`Error::ExtensionMismatch`] before writing.
     /// [`Error::Poisoned`] after a failed apply.
     pub fn save(&self, path: impl AsRef<Path>) -> Result<()> {
         self.check_poisoned()?;
+        let path = path.as_ref();
+        if let Some(expected) = self.required_extension
+            && !path.extension().is_some_and(|ext| ext.eq_ignore_ascii_case(expected))
+        {
+            return Err(Error::ExtensionMismatch);
+        }
         Ok(self.pkg.save(path)?)
     }
 

@@ -832,3 +832,26 @@ fn registry_zip_oracle_detects_unexpected_entry_loss() {
     let missing = build(&[("edited.xml", "<updated/>"), ("added.xml", "<new/>")]);
     assert_l1(&input, &missing, &["edited.xml"], &[], &["added.xml"]);
 }
+
+#[test]
+fn unused_default_removal_is_visible_to_later_steps() {
+    let mut pkg = Package::from_bytes(synthetic()).unwrap();
+    pkg.add_default_content_type("BIN", "application/x-old").unwrap();
+    let mut plan = RegistryPlan::new(&pkg);
+    assert!(!plan.remove_unused_default_content_type(&pkg, "bin", "application/x-other").unwrap());
+    assert!(plan.is_empty());
+    assert!(plan.remove_unused_default_content_type(&pkg, "bin", "application/x-old").unwrap());
+    assert!(!plan.remove_unused_default_content_type(&pkg, "BIN", "application/x-old").unwrap());
+    assert_eq!(plan.content_type(&pkg, "new.bin"), None);
+    assert_eq!(pkg.content_type("new.bin"), Some("application/x-old"));
+    assert!(plan.add_default_content_type(&pkg, "bin", "application/x-new").unwrap());
+    assert_eq!(plan.content_type(&pkg, "new.bin"), Some("application/x-new"));
+    pkg.apply(plan).unwrap();
+    let reopened = Package::from_bytes(pkg.to_bytes().unwrap()).unwrap();
+    assert_eq!(pkg.content_types().defaults(), reopened.content_types().defaults());
+    assert_eq!(pkg.content_type("new.bin"), Some("application/x-new"));
+
+    let mut plan = RegistryPlan::new(&pkg);
+    plan.add_part(&pkg, PartNameRequest::Exact("new.Bin".into()), "application/x-other", vec![1u8]).unwrap();
+    assert!(!plan.remove_unused_default_content_type(&pkg, "bin", "application/x-new").unwrap());
+}
