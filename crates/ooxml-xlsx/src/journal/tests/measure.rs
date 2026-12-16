@@ -808,6 +808,7 @@ fn measuring() {
     crate::workbook::VERIFY_NARROW.with(|c| c.set(false));
     crate::registry::styles::VERIFY_SCAN_MEMO.set(false);
     crate::journal::commit::VERIFY_SERIALIZE_ONCE.set(false);
+    crate::edit::VERIFY_SEED_DEDUP.set(false);
     crate::workbook::NARROW_OFF.with(|c| c.set(std::env::var_os("OOXML_NARROW_OFF").is_some()));
 }
 
@@ -986,8 +987,10 @@ fn structural_ops_cost() {
         ("rename_table_column", |wb| drop(wb.rename_table_column("Sales", "h1", "h3").unwrap())),
     ];
     println!("profile: {}, ops {n}, runs {runs}, drop registries (before): {}", profile(), std::env::var_os("OOXML_KR_DROP").is_some());
+    // `OOXML_STYLED=1`: column `B` styled (`large_workbook_with`)
+    let styled = std::env::var_os("OOXML_STYLED").is_some();
     for rows in rows {
-        let base = large_workbook(rows);
+        let base = super::fixtures::large_workbook_with(rows, styled);
         let session = ops(rows, n);
         // the workbook every op starts from: two more sheets, a table, the session's writes
         let prepared = |base: &[u8]| {

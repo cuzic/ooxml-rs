@@ -17,7 +17,7 @@ use crate::formula::structural::{
 use crate::formula::translate::translate;
 use crate::reference::{MAX_COLS, MAX_ROWS};
 use crate::registry::strings::SharedStrings;
-use crate::workbook::{ApplyStepHook as Step, REL_CALC_CHAIN};
+use crate::workbook::{ApplyStepHook as Step, REL_CALC_CHAIN, prof, tick};
 use crate::{CalcPolicy, CellIndex, CellRange, Error, Result, Workbook, Worksheet};
 
 const fn attr(local: &'static str) -> QName {
@@ -978,6 +978,7 @@ impl Workbook {
             });
         }
         let mut report = StructuralEditReport::default();
+        let t = tick();
         let mut grid = GridPlan::validate(worksheet, &part, band, &mut report)?;
         let mut removed_uses = std::mem::take(&mut grid.deleted_uses);
         let worksheets: Vec<_> = self
@@ -992,6 +993,8 @@ impl Workbook {
             self.pkg.xml_part(name)?;
             self.ensure_index(*index)?;
         }
+        prof("grid: validate + indexes", t);
+        let t = tick();
         self.load_context(sheet)?;
         let context = &self.contexts[&sheet];
         for table in &context.tables {
@@ -1024,7 +1027,11 @@ impl Workbook {
                     .set_text(&new)?;
             }
         }
+        prof("grid: names", t);
+        let t = tick();
         let (mut formulas, seeds, chain) = plan_formulas(self, &ctx, &mut report)?;
+        prof("grid: plan_formulas", t);
+        let t = tick();
         if let Some((index, _)) = formulas
             .keys()
             .find(|(index, _)| self.sheets[*index].kind != SheetKind::Worksheet)
@@ -1053,7 +1060,11 @@ impl Workbook {
         }
         features::objects(self, &part, &ctx, &mut change, &mut report)?;
         features::completeness(self, &ctx, &part)?;
+        prof("grid: features", t);
+        let t = tick();
         let mut deps = self.dependents_of_seeds(&seeds, vec![Band::seed_all(sheet)]);
+        prof("grid: dependents_of_seeds", t);
+        let t = tick();
         deps.formulas.retain(|&fid| {
             self.census
                 .get(fid)
@@ -1082,6 +1093,8 @@ impl Workbook {
         if !deferred && !self.calc.manual && !self.calc.full_calc_on_load && !deps.formulas.is_empty() {
             crate::edit::set_full_calc_on_load(change.doc(&mut self.pkg, &book)?)?;
         }
+        prof("grid: retain + check + plan_strip", t);
+        let t = tick();
         let deleted_strings = grid.deleted_strings;
         #[cfg(test)]
         let forgets = crate::sheet_ops::DELETE_FORGETS_STRIPPED_USES.with(std::cell::Cell::get) && matches!(shift, Shift::Delete { .. })
@@ -1161,6 +1174,8 @@ impl Workbook {
         } else {
             keep
         };
+        prof("grid: registry plan", t);
+        let t = tick();
         self.apply_registry_edit(registry, |wb| {
             wb.fault_point(Step::Strip)?;
             for (name, positions) in strip.sheets {
@@ -1185,7 +1200,11 @@ impl Workbook {
                 SharedStrings::apply(wb, &[], delta, delta != 0)?;
             }
             wb.fault_point(Step::StructuralRebuild)?;
-            wb.rebuild_keeping(wb.sheets.is_empty(), keep)
+            prof("grid: apply", t);
+            let t = tick();
+            let r = wb.rebuild_keeping(wb.sheets.is_empty(), keep);
+            prof("grid: rebuild", t);
+            r
         })?;
         self.record_structural(
             Invalidated { strips: record_strips, needs_full_calc },
