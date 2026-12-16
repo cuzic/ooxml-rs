@@ -221,3 +221,168 @@ fn absolute_anchors_keep_drawing_bytes_in_both_axes() {
         assert_eq!(text(&after, DRAWING), original);
     }
 }
+
+const DEFAULT: &str = "<sheetFormatPr defaultRowHeight='15'/>";
+
+fn one_cell(from: [u32; 2], to: [u32; 2]) -> String {
+    anchor(
+        " editAs='oneCell'",
+        1,
+        [2, 21, from[0], from[1]],
+        [6, 61, to[0], to[1]],
+    )
+}
+
+fn with_rows(shape: &str, format: &str, rows: &str) -> Vec<u8> {
+    let before = book(shape, false);
+    let xml = text(&before, DATA).replace(
+        "<sheetData><row r='3'><c r='B3'><v>7</v></c></row>",
+        &format!("{format}<sheetData>{rows}"),
+    );
+    let mut pkg = Package::from_bytes(before).unwrap();
+    pkg.set_part(DATA, xml.into_bytes()).unwrap();
+    pkg.to_bytes().unwrap()
+}
+
+fn check_clamp(before: Vec<u8>, at: u32, count: u32, to: [u32; 2]) {
+    let mut wb = Workbook::from_bytes(before.clone()).unwrap();
+    wb.worksheet_mut("Data")
+        .unwrap()
+        .delete_rows(at, count)
+        .unwrap();
+    let after = wb.to_bytes().unwrap();
+    assert_l1_except(&before, &after, &[DATA, DRAWING]);
+    assert_eq!(text(&after, DRAWING), drawing(&one_cell([at, 0], to)));
+}
+
+#[test]
+fn one_cell_excel_row_heights() {
+    let shape = one_cell([3, 63500], [8, 25400]);
+    for (heights, expected) in [
+        ([15; 12], [5, 152400]),
+        ([15, 21, 11, 24, 18, 27, 12, 20, 16, 19, 14, 30], [6, 66675]),
+    ] {
+        let rows = heights
+            .iter()
+            .enumerate()
+            .map(|(i, h)| format!("<row r='{}' ht='{h}'/>", i + 1))
+            .collect::<String>();
+        check_clamp(with_rows(&shape, "", &rows), 1, 3, expected);
+    }
+}
+
+#[test]
+fn one_cell_floors_deleted_start_row_height() {
+    // Only the old height includes row 4. Its 11 pt contribute 14 whole pixels.
+    let shape = one_cell([3, 0], [4, 0]);
+    check_clamp(
+        with_rows(&shape, DEFAULT, "<row r='4' ht='11'/>"),
+        1,
+        3,
+        [1, 14 * 9525],
+    );
+}
+
+#[test]
+fn one_cell_hidden_row_blocks_only_the_anchor_that_reaches_it() {
+    let rows = "<row r='15' hidden='1'/>";
+    let first = one_cell([3, 63500], [8, 25400]);
+    check_clamp(with_rows(&first, DEFAULT, rows), 1, 3, [5, 152400]);
+
+    // The second anchor ends on the hidden row. Neither edit may survive.
+    let second = anchor(
+        " editAs='oneCell'",
+        2,
+        [2, 21, 3, 63500],
+        [6, 61, 14, 25400],
+    );
+    let before = with_rows(&format!("{first}{second}"), DEFAULT, rows);
+    let mut wb = Workbook::from_bytes(before.clone()).unwrap();
+    let result = wb.worksheet_mut("Data").unwrap().delete_rows(1, 3);
+    std::assert_matches!(result, Err(Error::StructureBlocked { part, .. }) if part == DRAWING);
+    assert_eq!(wb.to_bytes().unwrap(), before);
+}
+
+#[test]
+fn one_cell_sparse_default_boundary_and_last_row() {
+    let shape = one_cell([3, 100], [8, 100]);
+    check_clamp(
+        with_rows(&shape, DEFAULT, "<row r='4'/><row r='5' ht='30'/>"),
+        1,
+        3,
+        [6, 0],
+    );
+    // The removed row is twice the default height. Its extra 20 pixels
+    // carry the end through one more unrecorded row.
+    check_clamp(
+        with_rows(&shape, DEFAULT, "<row r='4' ht='30'/>"),
+        1,
+        3,
+        [7, 0],
+    );
+    let shape = one_cell([1_048_574, 0], [1_048_575, 190499]);
+    check_clamp(
+        with_rows(&shape, DEFAULT, ""),
+        1_048_574,
+        1,
+        [1_048_575, 190499],
+    );
+}
+
+#[test]
+fn one_cell_end_only_does_not_need_heights() {
+    let before = book(&one_cell([0, 1], [3, 2]), false);
+    let mut wb = Workbook::from_bytes(before.clone()).unwrap();
+    wb.worksheet_mut("Data").unwrap().delete_rows(1, 3).unwrap();
+    assert_eq!(
+        text(&wb.to_bytes().unwrap(), DRAWING),
+        text(&before, DRAWING)
+    );
+}
+
+#[test]
+fn one_cell_refusals_are_atomic() {
+    let shape = one_cell([3, 63500], [8, 25400]);
+    for (format, rows, anchor, at, count) in [
+        ("", "", shape.clone(), 1, 3),
+        (DEFAULT, "<row r='6' hidden='true'/>", shape.clone(), 1, 3),
+        (DEFAULT, "<row r='9' ht='0'/>", shape.clone(), 1, 3),
+        (
+            DEFAULT,
+            "<row r='4' ht='30'/><row r='10' hidden='1'/>",
+            shape.clone(),
+            1,
+            3,
+        ),
+        (
+            "<sheetFormatPr defaultRowHeight='15' zeroHeight='1'/>",
+            "",
+            shape.clone(),
+            1,
+            3,
+        ),
+        (DEFAULT, "", shape.replace("63500", "-1"), 1, 3),
+        (DEFAULT, "", shape.replace("25400", "190500"), 1, 3),
+        (
+            DEFAULT,
+            "<row r='1048575' ht='30'/>",
+            one_cell([1_048_574, 0], [1_048_575, 0]),
+            1_048_574,
+            1,
+        ),
+        (DEFAULT, "", one_cell([1_048_575, 0], [1_048_574, 0]), 1_048_575, 1),
+    ] {
+        let before = with_rows(&anchor, format, rows);
+        let mut wb = Workbook::from_bytes(before.clone()).unwrap();
+        let result = wb.worksheet_mut("Data").unwrap().delete_rows(at, count);
+        std::assert_matches!(result, Err(Error::StructureBlocked { part, .. }) if part == DRAWING);
+        assert_eq!(wb.to_bytes().unwrap(), before);
+    }
+    for count in [8, 1_048_575] {
+        let before = with_rows(&shape, DEFAULT, "");
+        let mut wb = Workbook::from_bytes(before.clone()).unwrap();
+        let result = wb.worksheet_mut("Data").unwrap().delete_rows(1, count);
+        std::assert_matches!(result, Err(Error::ObjectInDeletedRange { .. }));
+        assert_eq!(wb.to_bytes().unwrap(), before);
+    }
+}
