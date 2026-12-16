@@ -1159,3 +1159,25 @@ definition is always parsed (one that does not parse refuses when its text names
 runs a corpus (structured references, hidden or not, slicers, pivot sources by sheet, table and name, consolidation
 sources, in well-formed and broken custom parts, pivot caches, a worksheet, a defined name, a relationships part and
 a part that is not UTF-8 (PR #599 round 1 m1)) with the prefilter on and off and requires equal outcomes.
+
+### Post-acceptance note — VBA removal (#392, #596)
+
+`Workbook::remove_vba_project(&mut self) -> Result<bool>` runs the common structural
+guard (including `SharedWorkbook`). No project returns `Ok(false)`. With a project,
+an add-in returns `AddinNeedsVba` and a non-macro or unrecognized workbook type
+is malformed. Duplicate, external, unknown or unresolved VBA relationships,
+incompatible target content types and outgoing signature relationships refuse
+before apply. The project and all three possible signature targets are identified
+by relationship type. One registry plan removes them, their relationships parts
+and overrides, and switches the workbook type from xlsm to xlsx or xltm to xltx.
+The same plan explicitly removes a VBA project `bin` Default only if no `.bin`
+part remains, even counting parts with an Override. Unknown relationship types
+block this edit with `StructureBlocked` (Python `RefusedError`).
+Success returns `Ok(true)`. Code names, VML and shape macro bindings and ribbon
+callbacks such as `customUI`'s `onAction` survive even if they now dangle.
+No binary contents are inspected.
+
+Only this conversion arms the `save(path)` extension check for the current session
+and its forks. A missing or mismatched extension (ASCII case ignored) returns
+`ExtensionMismatch` before writing. Reopening starts a fresh session. Serialization
+to bytes and format selection on a new template-based workbook are unchanged.

@@ -19,6 +19,7 @@ mod scan;
 #[cfg(test)]
 pub(crate) use scan::prefilter_mode;
 mod table_rename;
+mod vba;
 #[cfg(test)]
 mod structural_calc_tests;
 #[cfg(test)]

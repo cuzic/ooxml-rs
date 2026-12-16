@@ -81,6 +81,10 @@ impl ContentTypes {
         self.defaults.push((ext.to_owned(), content_type.to_owned()));
     }
 
+    pub(crate) fn remove_default(&mut self, ext: &str) {
+        self.defaults.retain(|(e, _)| !e.eq_ignore_ascii_case(ext));
+    }
+
     /// Sets the content type of every override for `part`.
     pub(crate) fn set_override(&mut self, part: &str, content_type: &str) {
         for (p, t) in &mut self.overrides {

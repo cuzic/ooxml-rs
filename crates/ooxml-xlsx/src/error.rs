@@ -494,6 +494,14 @@ pub enum Error {
     #[error("shared workbooks are not supported for sheet operations")]
     SharedWorkbook,
 
+    /// Removing VBA would leave an add-in without a valid workbook type.
+    #[error("an Excel add-in requires VBA")]
+    AddinNeedsVba,
+
+    /// The save path does not match the workbook type after VBA removal.
+    #[error("expected a matching workbook extension after VBA removal (.xlsx or .xltx)")]
+    ExtensionMismatch,
+
     /// The sheet to delete owns parts Phase3 does not cascade (pivot tables,
     /// slicers, OLE objects, controls, …), by relationship type.
     #[error("the sheet has parts that cannot be deleted with it: {rel_types:?}")]
@@ -907,6 +915,8 @@ impl Error {
             Error::DuplicateSheetName(..) => "DuplicateSheetName",
             Error::LastVisibleSheet => "LastVisibleSheet",
             Error::SharedWorkbook => "SharedWorkbook",
+            Error::AddinNeedsVba => "AddinNeedsVba",
+            Error::ExtensionMismatch => "ExtensionMismatch",
             Error::SheetHasUnsupportedParts { .. } => "SheetHasUnsupportedParts",
             Error::SheetIsPivotSource(..) => "SheetIsPivotSource",
             Error::TableInUse(..) => "TableInUse",
@@ -1034,6 +1044,8 @@ impl Error {
             Error::DuplicateSheetName(..) => None,
             Error::LastVisibleSheet => None,
             Error::SharedWorkbook => None,
+            Error::AddinNeedsVba => None,
+            Error::ExtensionMismatch => None,
             Error::SheetHasUnsupportedParts { .. } => None,
             Error::SheetIsPivotSource(..) => None,
             Error::TableInUse(..) => None,
@@ -1161,6 +1173,8 @@ pub fn __error_samples() -> Vec<(Error, Option<&'static str>)> {
         (Error::DuplicateSheetName(String::from("x")), None),
         (Error::LastVisibleSheet, None),
         (Error::SharedWorkbook, None),
+        (Error::AddinNeedsVba, None),
+        (Error::ExtensionMismatch, None),
         (Error::SheetHasUnsupportedParts { rel_types: vec![String::from("x")] }, None),
         (Error::SheetIsPivotSource(String::from("x")), None),
         (Error::TableInUse(String::from("x")), None),
