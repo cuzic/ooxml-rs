@@ -416,7 +416,7 @@ pub(crate) fn valid_name(name: &str) -> Result<()> {
     Ok(())
 }
 
-fn reference_like_name(name: &str) -> bool {
+pub(crate) fn reference_like_name(name: &str) -> bool {
     let split = name.bytes().take_while(u8::is_ascii_alphabetic).count();
     let (letters, rest) = name.split_at(split);
     let digits = rest.trim_start_matches('0');
