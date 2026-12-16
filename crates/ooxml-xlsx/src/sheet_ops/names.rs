@@ -78,6 +78,8 @@ fn quote_span(a: &str, z: &str) -> String {
 pub(crate) enum PrefixEdit<'a> {
     /// Rename the sheet folding to `old` to `new`.
     Rename { old: String, new: &'a str },
+    /// Retarget single-sheet references in copied objects and local names only.
+    Copy { old: String, new: &'a str },
     /// Delete the sheet at `deleted`; `order` is the folded names of every
     /// sheet in workbook order before the delete, `worksheet` whether each is
     /// a worksheet (3-D endpoints move to worksheets only).
@@ -115,7 +117,7 @@ impl PrefixEdit<'_> {
                     _ => None,
                 }
             }
-            PrefixEdit::Rename { .. } => None,
+            PrefixEdit::Rename { .. } | PrefixEdit::Copy { .. } => None,
         }
     }
 
@@ -124,7 +126,9 @@ impl PrefixEdit<'_> {
     fn rewrite_prefix(&self, prefix_text: &str, can_ref: bool) -> Result<Option<Option<String>>, Unrewritable> {
         let Some((a, z)) = split_prefix(prefix_text) else { return Ok(None) };
         match self {
-            PrefixEdit::Rename { old, new } => {
+            // Insertion determines 3-D membership. Keep both endpoints verbatim.
+            PrefixEdit::Copy { .. } if z.is_some() => Ok(None),
+            PrefixEdit::Rename { old, new } | PrefixEdit::Copy { old, new } => {
                 let hit = |s: &str| fold(s) == *old;
                 match z {
                     None if hit(&a) => Ok(Some(Some(quote_sheet(new)))),

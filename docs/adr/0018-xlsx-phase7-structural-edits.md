@@ -1943,6 +1943,56 @@ do not participate in reference matching. A formula rewrite preserves
 unmodified tokens and whitespace in decoded formula text. Its edited XML
 value can differ in its entity spellings.
 
+### P7d implementation note — copy a worksheet
+
+`Workbook::copy_sheet(SheetRef, new_name, position)` returns a
+`StructuralEditReport`. The insertion uses the same position, visibility,
+and activation handling as `add_sheet`, and copies the source's current
+session state. Copied relationships get a new owning part and relationship
+part. Their local ID spellings are preserved, with internal targets remapped
+to new owned parts or retained shared media. Workbook membership gets a new
+relationship ID.
+
+The owner resolved the remaining copy rules in PR #276 on 2026-12-15.
+
+- Like sparklines (L21) and charts (L47), copied text box links (L46,
+  `xdr:sp/@textlink` and `cdr:sp/@textlink`) retarget a single-sheet
+  reference from the source sheet to the copy. Cell formulas and navigation
+  targets keep explicit source qualifiers.
+- Copied sheet-local names and objects keep both endpoints of a 3-D
+  reference exactly as written, even when one names the source. The
+  insertion position determines whether the span includes the copy.
+- For each numeric suffix in §4.3, if the candidate looks like a cell
+  reference, insert an underscore before the digits (`Tbl` → `Tbl_2`).
+  Check availability after this substitution. A final name longer than
+  255 UTF-16 code units fails with `InvalidTableName` before apply.
+
+Copy uses the structural registry transaction and a full rebuild. Its
+package generation change invalidates Wasm scalar guard snapshots, even
+if a scalar write follows immediately. The narrow rebuild for inserting
+an empty worksheet does not apply to copies. The merge of main introduced
+no new formula rows in the location registry.
+
+In accordance with the owner's clarification in #255, the source can lose
+only the cached values that existing structural invalidation requires.
+When `copy_sheet` strips a cache directly, the other attributes of that
+cell retain their original spelling.
+Copy-specific dependencies are resolved with the copied local names,
+retargeted tables, and new membership in place. The optional shared-string
+count reflects the net addition of copied references minus the cache
+references stripped from the old and new sheet set. A zero net change
+preserves the part exactly. An absent count remains absent, and when count is
+updated the other attributes and string entries keep their spelling.
+
+A mapped XML table can be cloned within the same workbook when its column map
+IDs resolve uniquely in the workbook XML map part. The cloned table gets a new
+table ID and name. It retains its column map IDs, and the workbook map part
+keeps its bytes. A missing or ambiguous map and query tables refuse before apply.
+
+Registered L47 chart formula fields, including the c15 field family, are
+rewritten under chart extensions. The worksheet extension URI and path
+checks still apply, and unregistered chart extension reference fields refuse.
+
 ### P7b implementation note — direct legacy note movement
 
 On a direct, uniquely owned legacy comments and VML pair, grid edits update
