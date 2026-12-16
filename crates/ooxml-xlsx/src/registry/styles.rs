@@ -21,7 +21,7 @@ use std::ops::Range;
 use std::sync::Arc;
 
 use ooxml_core::name::MC_ALTERNATE_CONTENT;
-use ooxml_core::{ChildOf, ElementSpec, LensMut, QName, RawNode, XmlDocument};
+use ooxml_core::{ChildOf, ElementSpec, LensMut, PartStateKind, QName, RawNode, XmlDocument};
 use ooxml_schema::sml;
 
 use super::format::{Alignment, BUILTIN, Border, Color, DateKind, DxfFormat, Fill, Font, Format, NumFormat, Protection, Side, Underline, date_kind, is_date_format};
@@ -34,6 +34,10 @@ const REL_STYLES: &str = "http://schemas.openxmlformats.org/officeDocument/2006/
 #[cfg(test)]
 thread_local! {
     static ACTIVATIONS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+    /// Compare every activation that used a scan memo with a whole scan (panics on a difference).
+    pub(crate) static VERIFY_SCAN_MEMO: std::cell::Cell<bool> = const { std::cell::Cell::new(true) };
+    /// Parts whose scan was taken from a memo, on this thread.
+    pub(crate) static SCAN_MEMO_HITS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
 
 #[cfg(test)]
@@ -344,24 +348,122 @@ fn scan_ids(wb: &Workbook, styles_part: &str) -> Result<IdScan> {
     let mut out = IdScan { numfmt: 0, dxf: None };
     let names: Vec<String> = wb.pkg.part_names().map(str::to_owned).collect();
     for name in names {
-        let is_xml = wb.pkg.content_type(&name).is_some_and(|ct| {
-            let e = ct.split(';').next().unwrap_or_default().trim().to_ascii_lowercase();
-            e.ends_with("/xml") || e.ends_with("+xml")
-        });
-        if !is_xml {
+        if !is_xml_part(wb, &name) {
             continue;
         }
-        let bytes = wb.pkg.read_part(&name)?;
-        let text = decode_xml_text(&bytes).ok_or_else(|| Error::Malformed(format!("{name}: cannot decode to scan numFmtId")))?;
-        out.numfmt = out.numfmt.max(max_attr(&name, &text, "numFmtId", &[])?.unwrap_or(0));
-        let slicer_tags = if name == styles_part && text.contains("slicerStyleElement") { slicer_style_tags(&text) } else { Vec::new() };
-        for (needle, excluded) in [("dxfId", slicer_tags.as_slice()), ("DxfId", &[])] {
-            if let Some(v) = max_attr(&name, &text, needle, excluded)? {
-                out.dxf = out.dxf.max(Some(v));
-            }
-        }
+        let (numfmt, dxf) = part_ids(&name, &wb.pkg.read_part(&name)?, styles_part)?;
+        out.numfmt = out.numfmt.max(numfmt);
+        out.dxf = out.dxf.max(dxf);
     }
     Ok(out)
+}
+
+fn is_xml_part(wb: &Workbook, name: &str) -> bool {
+    wb.pkg.content_type(name).is_some_and(|ct| {
+        let e = ct.split(';').next().unwrap_or_default().trim().to_ascii_lowercase();
+        e.ends_with("/xml") || e.ends_with("+xml")
+    })
+}
+
+/// One part's largest `numFmtId` (0 without one) and largest `dxfId`/`DxfId`, as `scan_ids` reads them.
+fn part_ids(name: &str, bytes: &[u8], styles_part: &str) -> Result<(u32, Option<u32>)> {
+    let text = decode_xml_text(bytes).ok_or_else(|| Error::Malformed(format!("{name}: cannot decode to scan numFmtId")))?;
+    let numfmt = max_attr(name, &text, "numFmtId", &[])?.unwrap_or(0);
+    let slicer_tags = if name == styles_part && text.contains("slicerStyleElement") { slicer_style_tags(&text) } else { Vec::new() };
+    let mut dxf = None;
+    for (needle, excluded) in [("dxfId", slicer_tags.as_slice()), ("DxfId", &[])] {
+        if let Some(v) = max_attr(name, &text, needle, excluded)? {
+            dxf = dxf.max(Some(v));
+        }
+    }
+    Ok((numfmt, dxf))
+}
+
+/// What a style activation reads from one part's text: the largest `numFmtId` and
+/// `dxfId`/`DxfId` (an XML part, `scan_ids`) and the largest `s`/`style` (a census sheet,
+/// `scan_sheet`); `None` where the part was not read for it.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) struct PartScan {
+    ids: Option<(u32, Option<u32>)>,
+    max_s: Option<Option<u32>>,
+}
+
+/// The [`PartScan`] of every part an activation read, by part name (ADR-0024, "the style
+/// scan memo"). A memo passed to [`Styles::activate_with`] must describe the text of the
+/// package's original archive (the Journal's Base): only then is an entry the text of a part
+/// that still reads through to that archive.
+pub(crate) type ScanMemo = HashMap<String, PartScan>;
+
+/// Whether the part's current text is its original bytes (a raw part or an unedited tree).
+fn reads_original(wb: &Workbook, name: &str) -> bool {
+    #[cfg(test)]
+    if crate::mutant_hooks::on(crate::mutant_hooks::Hook::StyleScanReusesEdited) {
+        return true;
+    }
+    matches!(wb.pkg.state(name), Some(PartStateKind::Raw | PartStateKind::Parsed { dirty: false })) && !wb.pkg.is_detached(name)
+}
+
+/// Scans every XML part once (review n6: lexical rules, content-type
+/// selection, UTF-16 decoded; a part that cannot be decoded refuses), and every
+/// census sheet for its largest `s`, reading each part's bytes once. With a
+/// `memo` (of the original archive), a part other than the styles part whose
+/// text is still the original takes its entry instead of being read. Errors come
+/// in the order of the two separate passes this replaces: the `numFmtId`/`dxfId`
+/// pass over every part first, then the census sheets in sheet order.
+fn scan_parts(wb: &Workbook, styles_part: &str, memo: Option<&ScanMemo>) -> Result<(IdScan, Option<u32>, ScanMemo)> {
+    let census = super::census_sheet_parts(wb);
+    let mut out = IdScan { numfmt: 0, dxf: None };
+    let mut seen = ScanMemo::new();
+    let mut sheet_errors: HashMap<String, Error> = HashMap::new();
+    let names: Vec<String> = wb.pkg.part_names().map(str::to_owned).collect();
+    for name in names {
+        if !is_xml_part(wb, &name) {
+            continue;
+        }
+        let is_census = census.contains(&name);
+        let kept = memo
+            .filter(|_| name != styles_part && reads_original(wb, &name))
+            .and_then(|m| m.get(&name))
+            .filter(|e| e.ids.is_some() && (!is_census || e.max_s.is_some()));
+        let entry = match kept {
+            Some(e) => {
+                #[cfg(test)]
+                SCAN_MEMO_HITS.set(SCAN_MEMO_HITS.get() + 1);
+                *e
+            }
+            None => {
+                let bytes = wb.pkg.read_part(&name)?;
+                let mut e = PartScan { ids: Some(part_ids(&name, &bytes, styles_part)?), max_s: None };
+                if is_census {
+                    match super::scan_sheet(&bytes) {
+                        Ok(scan) => e.max_s = Some(scan.max_s),
+                        Err(err) => {
+                            sheet_errors.insert(name.clone(), err);
+                        }
+                    }
+                }
+                e
+            }
+        };
+        if let Some((numfmt, dxf)) = entry.ids {
+            out.numfmt = out.numfmt.max(numfmt);
+            out.dxf = out.dxf.max(dxf);
+        }
+        seen.insert(name, entry);
+    }
+    let mut sheet_max_s: Option<u32> = None;
+    for p in &census {
+        let max_s = match seen.get(p).and_then(|e| e.max_s) {
+            Some(m) => m,
+            None => match sheet_errors.remove(p) {
+                Some(err) => return Err(err),
+                // not an XML part by its content type (or listed twice): read as before
+                None => super::scan_sheet(&wb.pkg.read_part(p)?)?.max_s,
+            },
+        };
+        sheet_max_s = sheet_max_s.max(max_s);
+    }
+    Ok((out, sheet_max_s, seen))
 }
 
 /// The start tags named `c`, `row` or `col` (any prefix) in `raw`; an overcount (a comment, a
@@ -746,16 +848,30 @@ impl Styles {
     /// part; [`Error::UnsupportedStylesPart`] when its root is not a
     /// SpreadsheetML `styleSheet`.
     pub(crate) fn activate(wb: &mut Workbook) -> Result<Styles> {
+        Ok(Self::activate_with(wb, None)?.0)
+    }
+
+    /// [`Self::activate`], also returning what it read of each part; with a `memo` of the
+    /// original archive (see [`ScanMemo`]), the parts whose text is still the original are
+    /// not read again. In tests (`VERIFY_SCAN_MEMO`, on by default) a result that used the
+    /// memo is compared with an activation that reads every part.
+    pub(crate) fn activate_with(wb: &mut Workbook, memo: Option<&ScanMemo>) -> Result<(Styles, ScanMemo)> {
         #[cfg(test)]
         ACTIVATIONS.set(ACTIVATIONS.get() + 1);
-        let part = styles_part(wb)?.ok_or(Error::NoStylesPart)?;
-        let ids = scan_ids(wb, &part)?;
-        let max_id = ids.numfmt;
-        let mut sheet_max_s: Option<u32> = None;
-        for p in super::census_sheet_parts(wb) {
-            let scan = super::scan_sheet(&wb.pkg.read_part(&p)?)?;
-            sheet_max_s = sheet_max_s.max(scan.max_s);
+        let out = Self::activate_inner(wb, memo)?;
+        #[cfg(test)]
+        if memo.is_some() && VERIFY_SCAN_MEMO.get() {
+            let (full, full_scan) = Self::activate_inner(wb, None)?;
+            assert_eq!(out.0.dump(), full.dump(), "the style registry from the scan memo differs from a whole scan");
+            assert_eq!(out.1, full_scan, "the scan memo differs from a whole scan");
         }
+        Ok(out)
+    }
+
+    fn activate_inner(wb: &mut Workbook, memo: Option<&ScanMemo>) -> Result<(Styles, ScanMemo)> {
+        let part = styles_part(wb)?.ok_or(Error::NoStylesPart)?;
+        let (ids, sheet_max_s, scanned) = scan_parts(wb, &part, memo)?;
+        let max_id = ids.numfmt;
         let doc = super::current_document(wb.pkg.xml_part(&part)?)?;
         let root = doc.root();
         if !root.is(sml::Stylesheet::QNAME) {
@@ -896,7 +1012,7 @@ impl Styles {
                 }
             }
         }
-        Ok(st)
+        Ok((st, scanned))
     }
 
     fn prefix(&self, w: Which) -> Option<String> {
@@ -1840,18 +1956,19 @@ impl Workbook {
     // The Journal's Commit (J1) is the first caller.
     #[cfg(test)]
     pub(crate) fn compact_styles(&mut self, base: &BaseStyleCounts) -> Result<()> {
-        self.compact_styles_deferred(base)?;
-        self.refresh_styles_registry()
+        self.compact_styles_deferred(base, None)?;
+        self.refresh_styles_registry(None).map(drop)
     }
 
     /// `compact_styles` without the final registry refresh: the tree is
     /// compacted, the registry is left as it was (stale). The Journal calls
     /// [`Self::refresh_styles_registry`] after C7, which can still take an
-    /// `s="0"` away, so the kept registry equals a scan of the output.
-    pub(crate) fn compact_styles_deferred(&mut self, base: &BaseStyleCounts) -> Result<()> {
+    /// `s="0"` away, so the kept registry equals a scan of the output. An
+    /// inactive registry is activated with `memo` (a [`ScanMemo`] of the Base).
+    pub(crate) fn compact_styles_deferred(&mut self, base: &BaseStyleCounts, memo: Option<&ScanMemo>) -> Result<()> {
         if self.registries.styles.is_none() {
-            match Styles::activate(self) {
-                Ok(reg) => self.registries.styles = Some(reg),
+            match Styles::activate_with(self, memo) {
+                Ok((reg, _)) => self.registries.styles = Some(reg),
                 Err(_) => {
                     // No session write could have used this part (any style
                     // write would have activated it first and hit the same
@@ -1871,12 +1988,16 @@ impl Workbook {
     /// (the part was unusable, or untouched). This cannot fail when the
     /// pre-compact activation succeeded: the edits keep the root, add no
     /// `mc:AlternateContent` and write digits. On an error the old registry
-    /// stays.
-    pub(crate) fn refresh_styles_registry(&mut self) -> Result<()> {
-        if self.registries.styles.is_some() {
-            self.registries.styles = Some(Styles::activate(self)?);
+    /// stays. With `memo` (a [`ScanMemo`] of the Base) only the parts whose
+    /// text is no longer the Base's are read; returns what was read of every
+    /// part, which describes the output once it is serialized from this state.
+    pub(crate) fn refresh_styles_registry(&mut self, memo: Option<&ScanMemo>) -> Result<Option<ScanMemo>> {
+        if self.registries.styles.is_none() {
+            return Ok(None);
         }
-        Ok(())
+        let (reg, scanned) = Styles::activate_with(self, memo)?;
+        self.registries.styles = Some(reg);
+        Ok(Some(scanned))
     }
 
     fn compact_styles_inner(&mut self, base: &BaseStyleCounts, reg: &mut Styles) -> Result<()> {

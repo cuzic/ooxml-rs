@@ -172,8 +172,10 @@ pub(crate) fn scan_sheet(xml: &[u8]) -> Result<SheetScan> {
         let (ns, ev) = reader.read_resolved_event().map_err(|e| fail(e.to_string()))?;
         match ev {
             Event::Start(ref e) | Event::Empty(ref e) if matches!(ns, ResolveResult::Bound(b) if b.into_inner() == crate::SML_NS) => {
-                let local = e.local_name().into_inner().to_owned();
-                let style_attr = match local.as_str() {
+                // compared as bytes: no allocation per element or attribute (a save's style refresh
+                // scans every cell of the big sheets)
+                let local = e.local_name().into_inner();
+                let style_attr = match local {
                     "c" | "row" => "s",
                     "col" => "style",
                     _ => continue,
@@ -183,7 +185,7 @@ pub(crate) fn scan_sheet(xml: &[u8]) -> Result<SheetScan> {
                     if a.key.prefix().is_some() {
                         continue;
                     }
-                    let k = a.key.local_name().into_inner().to_owned();
+                    let k = a.key.local_name().into_inner();
                     if local == "c" && k == "t" || k == style_attr {
                         let v = a.normalized_value(XmlVersion::Implicit1_0).map_err(|e| fail(e.to_string()))?;
                         if k == "t" {

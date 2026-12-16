@@ -246,6 +246,10 @@ pub(crate) struct Journal {
     /// `calc_inputs()` for the current log (normalized reads, J1f).
     calc_cache: Option<normalized::CalcCache>,
     style_comparison: StyleComparison,
+    /// What the last save's style refresh read of each part of the output, which is the Base
+    /// (`ScanMemo`): the next save reads again only the parts the session re-renders. `None`
+    /// after an open, a failed save or a save without an active style registry.
+    style_scan: Option<crate::registry::styles::ScanMemo>,
     /// Bumped on every append, recovery, replay and save (and, in J3, every
     /// truncate): the calc-inputs cache is valid for one generation.
     generation: u64,
@@ -409,6 +413,7 @@ impl Journal {
             broken: false,
             calc_cache: None,
             style_comparison: StyleComparison::default(),
+            style_scan: None,
             generation: 0,
             stale: None,
             quiet_keys: false,

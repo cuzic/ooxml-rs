@@ -28,6 +28,8 @@ pub(crate) enum Hook {
     StyleUsesIgnoreRowCol,
     /// The `numFmtId`/`dxfId` text of what a delete removes is not counted (C6f follow-up 4).
     StyleUsesIgnoreText,
+    /// The style scan memo is taken for an edited part too (ADR-0024, the style scan memo).
+    StyleScanReusesEdited,
 }
 
 thread_local! {
