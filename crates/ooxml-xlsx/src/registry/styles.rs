@@ -444,6 +444,17 @@ fn edited_max_s(doc: &XmlDocument, memo_max: Option<u32>) -> Option<Option<u32>>
     (!d.opaque && survives).then(|| memo_max.max(d.added))
 }
 
+/// Whether a start tag may hold an attribute named `s` or `style`: some `=` follows that name
+/// (an over-estimate: a quoted value can hold the same text). Lets the walk skip the parse of the
+/// source tags of re-rendered cells and rows that have no style (an insert shifts every row).
+fn may_name_style(tag: &str) -> bool {
+    tag.match_indices('=').any(|(i, _)| {
+        let name = tag[..i].trim_end();
+        let name = &name[name.rfind(|c: char| c.is_ascii_whitespace() || matches!(c, '<' | '"' | '\'')).map_or(0, |p| p + 1)..];
+        name == "s" || name == "style"
+    })
+}
+
 /// What [`edited_max_s`] collects while it follows the serializer (`ooxml_core` `write_node`).
 #[derive(Default)]
 struct StyleDelta {
@@ -470,44 +481,59 @@ impl StyleDelta {
             if let Some(s) = span.filter(|_| !ignore_tag) {
                 let tag = &src[s.start..s.open_end];
                 self.opaque |= tag.contains("xmlns");
-                self.add_removed_text(tag);
+                if may_name_style(tag) {
+                    self.add_removed_text(tag);
+                }
             }
         }
         if node.is_deferred() {
             // the content is written as its source
             return;
         }
-        let mut kept: Vec<Range<usize>> = Vec::new();
+        #[cfg(test)]
+        let ignore_gaps = crate::mutant_hooks::on(crate::mutant_hooks::Hook::StyleDeltaIgnoresGaps);
+        #[cfg(not(test))]
+        let ignore_gaps = false;
+        // the source of the content that no child writes any more: the gaps between the spans
+        // the children keep, in source order (a child out of that order, as a move makes, or
+        // from outside the content is not followed: read the whole part)
+        let content = node.content_span().filter(|_| !ignore_gaps);
+        let mut at = content.as_ref().map_or(0, |c| c.start);
+        let mut keep = |this: &mut Self, r: Range<usize>| {
+            let Some(c) = &content else { return };
+            if r.start < at || r.end > c.end {
+                this.opaque = true;
+                return;
+            }
+            if r.start > at {
+                this.add_removed_text(&src[at..r.start]);
+            }
+            at = r.end;
+        };
         for item in node.children() {
             match item {
                 ooxml_core::RawItem::Element(c) => match c.span() {
-                    Some(cs) if !c.subtree_dirty() => kept.push(cs.start..cs.end()),
+                    Some(cs) if !c.subtree_dirty() => keep(self, cs.start..cs.end()),
                     cs => {
-                        kept.extend(cs.map(|cs| cs.start..cs.end()));
+                        if let Some(cs) = cs {
+                            keep(self, cs.start..cs.end());
+                        }
                         self.walk(src, c);
                     }
                 },
-                ooxml_core::RawItem::Text(t) => kept.extend(t.span()),
+                ooxml_core::RawItem::Text(t) => {
+                    if let Some(r) = t.span() {
+                        keep(self, r);
+                    }
+                }
                 // a comment or processing instruction: no element a scan reads
                 _ => {}
             }
         }
-        #[cfg(test)]
-        if crate::mutant_hooks::on(crate::mutant_hooks::Hook::StyleDeltaIgnoresGaps) {
-            return;
-        }
-        // the source of the content that no child writes any more
-        let Some(content) = node.content_span() else { return };
-        kept.sort_unstable_by_key(|r| r.start);
-        let mut at = content.start;
-        for r in kept {
-            if r.start > at {
-                self.add_removed_text(&src[at..r.start.min(content.end)]);
-            }
-            at = at.max(r.end);
-        }
-        if at < content.end {
-            self.add_removed_text(&src[at..content.end]);
+        if let Some(c) = content
+            && at < c.end
+        {
+            self.add_removed_text(&src[at..c.end]);
         }
     }
 
@@ -583,13 +609,19 @@ fn scan_parts(wb: &Workbook, styles_part: &str, memo: Option<&ScanMemo>) -> Resu
                 *e
             }
             None => {
+                let t0 = crate::workbook::tick();
                 let bytes = wb.pkg.read_part(&name)?;
+                crate::workbook::prof("scan:read_part", t0);
+                let t0 = crate::workbook::tick();
                 let mut e = PartScan { ids: Some(part_ids(&name, &bytes, styles_part)?), max_s: None };
+                crate::workbook::prof("scan:part_ids", t0);
+                let t0 = crate::workbook::tick();
                 // an edited census sheet whose source the memo describes: its `s` from the edits
                 let delta = memo
                     .filter(|_| is_census && name != styles_part && !original_lost(wb, &name))
                     .and_then(|m| m.get(&name)?.max_s)
                     .and_then(|m| edited_max_s(wb.pkg.parsed_part(&name)?, m));
+                crate::workbook::prof("scan:delta", t0);
                 if let Some(max_s) = delta {
                     #[cfg(test)]
                     SCAN_DELTA_HITS.set(SCAN_DELTA_HITS.get() + 1);
@@ -4724,5 +4756,34 @@ mod compact_styles_tests {
         assert_eq!(a, b);
         assert_eq!(a.0, 1, "the Base's number");
         assert_eq!(table_count(&a.1, "cellXfs").as_deref(), Some("2"));
+    }
+}
+
+#[cfg(test)]
+mod style_delta_tests {
+    use super::*;
+
+    #[test]
+    fn may_name_style_finds_every_spelling_of_s_and_style() {
+        for tag in [r#"<c r="A1" s="3">"#, r#"<c s = '3'/>"#, "<col min=\"1\" style=\"2\">", r#"<x:c r="A1"s="3">"#, "<c\ns\n=\n\"3\">"] {
+            assert!(may_name_style(tag), "{tag}");
+        }
+        for tag in [r#"<c r="A1">"#, r#"<row r="1" spans="1:11">"#, r#"<c r="A1" x:s="3">"#, r#"<c r="A1" t="s">"#] {
+            assert!(!may_name_style(tag), "{tag}");
+        }
+    }
+
+    #[test]
+    fn removed_text_counts_c_row_col_at_any_prefix_and_refuses_what_it_cannot_read() {
+        let removed = |text: &str| {
+            let mut d = StyleDelta::default();
+            d.add_removed_text(text);
+            (d.removed, d.opaque)
+        };
+        assert_eq!(removed(r#"<row r="2" s="4"><x:c r="A2" s=" 7 "/><v>1</v></row><col style="5"/>"#), (Some(7), false));
+        assert_eq!(removed(r#"<c r="A2" t="s"><v>9</v></c><f s="99"/>"#), (None, false));
+        assert_eq!(removed(r#"<c r="A2" s="&#56;"/>"#), (Some(8), false));
+        assert!(removed(r#"<c r="A2" s="&bogus;"/>"#).1);
+        assert!(removed(r#"<c r="A2" s="1></c>"#).1);
     }
 }
