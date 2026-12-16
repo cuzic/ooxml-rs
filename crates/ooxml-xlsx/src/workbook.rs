@@ -452,9 +452,11 @@ impl Workbook {
             #[cfg(feature = "fault-injection")]
             fault: None,
         };
+        let t0 = tick();
         if let Some(index) = wb.first_visible {
             wb.load_context(index)?;
         }
+        prof("load_context(first_visible)", t0);
         Ok(wb)
     }
 

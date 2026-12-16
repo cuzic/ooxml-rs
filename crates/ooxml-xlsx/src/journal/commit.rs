@@ -852,8 +852,7 @@ impl Journal {
             Some((None, counts, sst))
         } else {
             let mut shadow = Journal::open_shadow(&new_base)?;
-            let counts = shadow.base_style_counts()?;
-            let sst = shadow.base_sst_counts()?;
+            let (counts, sst) = shadow.base_counts()?;
             Some((Some(shadow), counts, sst))
         };
         #[cfg(test)]

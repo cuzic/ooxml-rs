@@ -288,6 +288,15 @@ impl SharedStrings {
     }
 }
 
+#[cfg(test)]
+thread_local! {
+    /// Tests: [`Workbook::base_counts`] compares the counts it took from the style scan with
+    /// [`Workbook::base_sst_counts`] (a scan of every sheet) and panics on a difference.
+    pub(crate) static VERIFY_OPEN_COUNTS: std::cell::Cell<bool> = const { std::cell::Cell::new(true) };
+    /// Census sheets whose `t="s"` count was taken from the style scan, on this thread.
+    pub(crate) static SHARED_HITS: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
+}
+
 /// The Base `sst` counts for R4 compaction, taken at Journal open.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct BaseSstCounts {
@@ -310,8 +319,39 @@ impl Workbook {
     /// items, the `t="s"` cells over every census sheet part, and the
     /// `@count` value. `None` when the workbook has no shared-string part.
     /// Parsing alone never changes the saved output.
-    // The Journal's Commit (J1) is the first caller.
+    // Tests only: the Journal takes these counts through `base_counts`, which compares with this.
+    #[cfg(test)]
     pub(crate) fn base_sst_counts(&mut self) -> Result<Option<BaseSstCounts>> {
+        self.sst_counts_with(None)
+    }
+
+    /// [`Self::base_style_counts`] then [`Self::base_sst_counts`], reading each census sheet
+    /// once (ADR-0024, "the open reads each census sheet once for both registries"): when this
+    /// call activates the style registry, the `t="s"` counts that activation's `scan_sheet` read
+    /// of each census sheet are summed instead of reading and scanning the sheet again. The
+    /// values, and the error of the first failing step, are those of the two calls.
+    pub(crate) fn base_counts(&mut self) -> Result<(crate::registry::styles::BaseStyleCounts, Option<BaseSstCounts>)> {
+        // what `styles()` does first, so a poisoned workbook fails as `base_style_counts` would
+        self.check_poisoned()?;
+        let shared = match self.registries.styles {
+            Some(_) => None,
+            None => {
+                let (st, _, shared) = crate::registry::styles::Styles::activate_counting(self, None)?;
+                self.registries.styles = Some(st);
+                Some(shared)
+            }
+        };
+        let styles = self.base_style_counts()?;
+        let sst = self.sst_counts_with(shared.as_ref())?;
+        #[cfg(test)]
+        if shared.is_some() && VERIFY_OPEN_COUNTS.get() {
+            assert_eq!(sst, self.base_sst_counts()?, "the sst counts from the style scan differ from a scan of every sheet");
+        }
+        Ok((styles, sst))
+    }
+
+    /// [`Self::base_sst_counts`]; a census sheet named in `shared` takes its count from there.
+    fn sst_counts_with(&mut self, shared: Option<&crate::registry::styles::SharedCounts>) -> Result<Option<BaseSstCounts>> {
         let rels = self.pkg.relationships(&self.workbook_part)?;
         let Some(part) = rels
             .by_type(crate::workbook::REL_SHARED_STRINGS)
@@ -323,7 +363,14 @@ impl Workbook {
         };
         let mut refs = 0i64;
         for p in census_sheet_parts(self) {
-            refs += scan_sheet(&self.pkg.read_part(&p)?)?.shared as i64;
+            refs += match shared.and_then(|m| m.get(&p)) {
+                Some(&n) => {
+                    #[cfg(test)]
+                    SHARED_HITS.set(SHARED_HITS.get() + 1);
+                    n
+                }
+                None => scan_sheet(&self.pkg.read_part(&p)?)?.shared,
+            } as i64;
         }
         let doc = self.pkg.xml_part(&part)?;
         let root = doc.root();

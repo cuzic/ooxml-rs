@@ -594,10 +594,11 @@ impl StyleDelta {
 /// text is still the original takes its entry instead of being read. Errors come
 /// in the order of the two separate passes this replaces: the `numFmtId`/`dxfId`
 /// pass over every part first, then the census sheets in sheet order.
-fn scan_parts(wb: &Workbook, styles_part: &str, memo: Option<&ScanMemo>) -> Result<(IdScan, Option<u32>, ScanMemo)> {
+fn scan_parts(wb: &Workbook, styles_part: &str, memo: Option<&ScanMemo>) -> Result<(IdScan, Option<u32>, ScanMemo, SharedCounts)> {
     let census = super::census_sheet_parts(wb);
     let mut out = IdScan { numfmt: 0, dxf: None };
     let mut seen = ScanMemo::new();
+    let mut shared = SharedCounts::new();
     let mut sheet_errors: HashMap<String, Error> = HashMap::new();
     let names: Vec<String> = wb.pkg.part_names().map(str::to_owned).collect();
     for name in names {
@@ -664,12 +665,17 @@ fn scan_parts(wb: &Workbook, styles_part: &str, memo: Option<&ScanMemo>) -> Resu
                 if let Some(max_s) = delta {
                     e.max_s = Some(max_s);
                 } else if is_census {
+                    let t0 = crate::workbook::tick();
                     match super::scan_sheet(bytes) {
-                        Ok(scan) => e.max_s = Some(scan.max_s),
+                        Ok(scan) => {
+                            e.max_s = Some(scan.max_s);
+                            shared.insert(name.clone(), scan.shared);
+                        }
                         Err(err) => {
                             sheet_errors.insert(name.clone(), err);
                         }
                     }
+                    crate::workbook::prof("scan:scan_sheet", t0);
                 }
                 e
             }
@@ -687,13 +693,23 @@ fn scan_parts(wb: &Workbook, styles_part: &str, memo: Option<&ScanMemo>) -> Resu
             None => match sheet_errors.remove(p) {
                 Some(err) => return Err(err),
                 // not an XML part by its content type (or listed twice): read as before
-                None => super::scan_sheet(&wb.pkg.read_part(p)?)?.max_s,
+                None => {
+                    let scan = super::scan_sheet(&wb.pkg.read_part(p)?)?;
+                    shared.insert(p.clone(), scan.shared);
+                    scan.max_s
+                }
             },
         };
         sheet_max_s = sheet_max_s.max(max_s);
     }
-    Ok((out, sheet_max_s, seen))
+    Ok((out, sheet_max_s, seen, shared))
 }
+
+/// The `t="s"` cell count `scan_sheet` read of each census sheet in one activation, by part
+/// name: what [`Workbook::base_sst_counts`] would read again of the same text (ADR-0024, "the
+/// open reads each census sheet once for both registries"). A part the activation took from a
+/// memo or a style delta is not in it.
+pub(crate) type SharedCounts = HashMap<String, u64>;
 
 /// The memo of the output the package serializes to now (ADR-0024, "the save serializes an edited
 /// sheet once"), from `memo` (of its original archive), taken before the save serializes: the
@@ -1122,21 +1138,27 @@ impl Styles {
     /// not read again. In tests (`VERIFY_SCAN_MEMO`, on by default) a result that used the
     /// memo is compared with an activation that reads every part.
     pub(crate) fn activate_with(wb: &mut Workbook, memo: Option<&ScanMemo>) -> Result<(Styles, ScanMemo)> {
+        let (st, scanned, _) = Self::activate_counting(wb, memo)?;
+        Ok((st, scanned))
+    }
+
+    /// [`Self::activate_with`], also returning the `t="s"` counts of the census sheets it read.
+    pub(crate) fn activate_counting(wb: &mut Workbook, memo: Option<&ScanMemo>) -> Result<(Styles, ScanMemo, SharedCounts)> {
         #[cfg(test)]
         ACTIVATIONS.set(ACTIVATIONS.get() + 1);
         let out = Self::activate_inner(wb, memo)?;
         #[cfg(test)]
         if memo.is_some() && VERIFY_SCAN_MEMO.get() {
-            let (full, full_scan) = Self::activate_inner(wb, None)?;
+            let (full, full_scan, _) = Self::activate_inner(wb, None)?;
             assert_eq!(out.0.dump(), full.dump(), "the style registry from the scan memo differs from a whole scan");
             assert_eq!(out.1, full_scan, "the scan memo differs from a whole scan");
         }
         Ok(out)
     }
 
-    fn activate_inner(wb: &mut Workbook, memo: Option<&ScanMemo>) -> Result<(Styles, ScanMemo)> {
+    fn activate_inner(wb: &mut Workbook, memo: Option<&ScanMemo>) -> Result<(Styles, ScanMemo, SharedCounts)> {
         let part = styles_part(wb)?.ok_or(Error::NoStylesPart)?;
-        let (ids, sheet_max_s, scanned) = scan_parts(wb, &part, memo)?;
+        let (ids, sheet_max_s, scanned, shared) = scan_parts(wb, &part, memo)?;
         let max_id = ids.numfmt;
         let doc = super::current_document(wb.pkg.xml_part(&part)?)?;
         let root = doc.root();
@@ -1278,7 +1300,7 @@ impl Styles {
                 }
             }
         }
-        Ok((st, scanned))
+        Ok((st, scanned, shared))
     }
 
     fn prefix(&self, w: Which) -> Option<String> {

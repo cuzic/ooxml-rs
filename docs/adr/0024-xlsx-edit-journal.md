@@ -4400,3 +4400,30 @@ Numbers follow the bibliography compiled for this ADR (Evidence, above).
   logged op (1,868 / 1,863 -> 1,899 / 1,881 ms; styled 1,876 / 1,911 -> 1,877 / 1,881) are unchanged within noise:
   the Journal runs the op at `append`, not in the save. What remains of the op is the rebuild and the apply (about
   0.44 s each), `plan_formulas`, `validate` and `features`.
+- **The open reads each census sheet once for both registries (2026-12-16).** (a) *Profile* (release,
+  `--all-features`, `measure::open_cost`, the §7.3 fixture, 100,000 rows, main ecca3bb9, median of 3). `Journal::open`
+  OPEN_BEFORE: `Workbook::from_bytes` (the census: inflate and scan of the big sheet, CENSUS ms; the first visible
+  sheet's context: inflate, parse and `SheetIndex`, CONTEXT ms), then `base_style_counts` (the style activation: the
+  ids over every XML part, PART_IDS ms, and `registry::scan_sheet` over each census sheet for its largest `s`, SCAN ms)
+  and `base_sst_counts` (each census sheet inflated again, INFLATE ms, and the same `registry::scan_sheet` over the
+  same text for its `t="s"` count, SCAN2 ms). The big sheet was read by four passes; the last one repeated the third.
+  (b) *Change.* `Workbook::base_counts` replaces the two calls in `Journal::open` and in the save's reopen
+  (`journal/commit.rs`). When it activates the style registry (none active: always at open and on a reopened
+  shadow), the activation returns the `t="s"` count its `scan_sheet` read of each census sheet
+  (`Styles::activate_counting`, `SharedCounts`), and `base_sst_counts`' loop takes that count instead of reading
+  and scanning the sheet again. A sheet without a count (none at open; a registry already active, a memo or delta
+  entry) is read as before. No public API and no `ooxml-core` change. *Why equal.* The count is the same function
+  (`registry::scan_sheet`) over the same bytes: the activation read every census sheet with no memo, from
+  `read_part` or from a clean tree's source (asserted equal to `read_part` under `VERIFY_SCAN_MEMO`, and checked
+  against `max_part_bytes`), and nothing runs between the two calls. *Errors.* `base_counts` first does what
+  `styles()` did (`check_poisoned`, the activation), then `base_style_counts`, then the sst counts, so the first
+  error is the old first error: a census sheet the scan refuses fails the activation, before the sst pass, as
+  before; when the activation succeeded every census sheet was read and scanned without error, so the skipped
+  second pass could not have failed. The part size limit and the DTD/entity refusals are in the reads, which run
+  as before. (c) *Checks.* `VERIFY_OPEN_COUNTS` (tests, on by default; `measuring()` turns it off) compares every
+  count taken this way with `base_sst_counts` (a scan of every sheet), so every Journal open and reopen of the
+  suite and the oracles runs through it. `journal/tests/open_counts.rs`: counts and the style registry equal the
+  two old calls (three workbooks: several sheets with `t="s"`, `t=" s "`, a foreign `y:c t="s"`, a row style, an
+  empty sheet, the styled fixture; every census sheet took its count), an active registry scans as before, the
+  errors of a refused sheet (one and two), a missing styles part and a poisoned workbook equal the old calls' and
+  `Journal::open`'s, Journal sessions in both policies. Hand mutants: MUTANTS. (d) *Cost* COST

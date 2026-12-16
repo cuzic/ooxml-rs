@@ -809,6 +809,7 @@ fn measuring() {
     crate::registry::styles::VERIFY_SCAN_MEMO.set(false);
     crate::journal::commit::VERIFY_SERIALIZE_ONCE.set(false);
     crate::edit::VERIFY_SEED_DEDUP.set(false);
+    crate::registry::strings::VERIFY_OPEN_COUNTS.set(false);
     crate::workbook::NARROW_OFF.with(|c| c.set(std::env::var_os("OOXML_NARROW_OFF").is_some()));
 }
 
@@ -1220,6 +1221,59 @@ fn save_fixed_cost() {
                 }
                 println!("rows {rows} {policy:?} {name:<12} save {:8.1} ms, delta {delta}/{runs}", median(t));
             }
+        }
+    }
+}
+
+/// The cost of `Journal::open` (activation) by phase, then one write and a save on the opened
+/// Journal: the §7.3 fixture, `OOXML_J1G_ROWS` rows (default 100,000), median of `OOXML_C6_RUNS`
+/// (default 3). `OOXML_STYLED=1` styles column `B`. A phase reached more than once in one open
+/// is summed.
+///
+/// `cargo test -p ooxml-xlsx --release --all-features --lib journal::tests::measure::open_cost -- --ignored --nocapture`
+#[test]
+#[ignore = "a measurement, not a gate"]
+fn open_cost() {
+    measuring();
+    let runs = env("OOXML_C6_RUNS", 3);
+    let rows: Vec<u32> = std::env::var("OOXML_J1G_ROWS")
+        .unwrap_or_else(|_| "100000".into())
+        .split(',')
+        .filter_map(|v| v.trim().parse().ok())
+        .collect();
+    let styled = std::env::var_os("OOXML_STYLED").is_some();
+    println!("profile: {}, runs {runs}, styled: {styled}", profile());
+    let write = OpInput { sheet: 0, kind: OpKind::Cell { at: CellIndex { row: 7, col: 0 }, call: CellCall::Number(81.5) } };
+    for rows in rows {
+        let base = super::fixtures::large_workbook_with(rows, styled);
+        let (mut open, mut append, mut save) = (Vec::new(), Vec::new(), Vec::new());
+        let mut phases: Vec<(&'static str, Vec<f64>)> = Vec::new();
+        for _ in 0..runs {
+            crate::workbook::PROF.with(|p| p.borrow_mut().clear());
+            let mut j = None;
+            open.push(micros(|| j = Some(Journal::open(base.clone()).unwrap())) / 1e3);
+            let mut sums: Vec<(&'static str, f64)> = Vec::new();
+            crate::workbook::PROF.with(|p| {
+                for &(name, ms) in p.borrow().iter() {
+                    match sums.iter_mut().find(|(n, _)| *n == name) {
+                        Some(e) => e.1 += ms,
+                        None => sums.push((name, ms)),
+                    }
+                }
+            });
+            for (name, ms) in sums {
+                match phases.iter_mut().find(|(n, _)| *n == name) {
+                    Some(e) => e.1.push(ms),
+                    None => phases.push((name, vec![ms])),
+                }
+            }
+            let mut j = j.unwrap();
+            append.push(micros(|| { j.append(Api::Native, write.clone()).unwrap(); }) / 1e3);
+            save.push(micros(|| drop(j.save().unwrap())) / 1e3);
+        }
+        println!("rows {rows}: open {:.1} ms, first write {:.2} ms, save {:.1} ms", median(open), median(append), median(save));
+        for (name, v) in phases {
+            println!("    {name:<32} {:8.1} ms", median(v));
         }
     }
 }

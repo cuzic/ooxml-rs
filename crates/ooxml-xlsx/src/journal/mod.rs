@@ -364,10 +364,15 @@ impl Staged {
 impl Journal {
     pub(crate) fn open(base: impl Into<Arc<[u8]>>) -> Result<Journal> {
         let base: Arc<[u8]> = base.into();
+        let t0 = crate::workbook::tick();
         let mut shadow = Journal::open_shadow(&base)?;
-        let base_counts = shadow.base_style_counts()?;
-        let base_sst = shadow.base_sst_counts()?;
+        crate::workbook::prof("open: open_shadow", t0);
+        let t0 = crate::workbook::tick();
+        let (base_counts, base_sst) = shadow.base_counts()?;
+        crate::workbook::prof("open: base_counts", t0);
+        let t0 = crate::workbook::tick();
         let sheets = sheet_ids(&mut shadow)?;
+        crate::workbook::prof("open: sheet_ids", t0);
         // identity vectors for every sheet, so a refused op creates nothing
         let rows: HashMap<SheetId, AxisVec<RowId>> = sheets
             .iter()
