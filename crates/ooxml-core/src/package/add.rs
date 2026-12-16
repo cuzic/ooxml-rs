@@ -30,7 +30,8 @@
 //! one relationship's `Target`; [`RegistryPlan::remove_relationship`]
 //! removes one relationship of an allowed type that its source does not
 //! refer to; [`Package::remove_parts`] removes the entries that register
-//! the removed parts.
+//! the removed parts. [`RegistryPlan::remove_unused_default_content_type`]
+//! can separately remove an existing default when its extension is unused.
 //!
 //! # The plan's view
 //!
@@ -528,6 +529,7 @@ pub struct RegistryPlan {
     edits: Vec<RegEdit>,
     new_parts: Vec<NewPart>,
     defaults: Vec<(String, String)>,
+    removed_defaults: Vec<String>,
     overrides: Vec<(String, String)>,
     set_overrides: Vec<(String, String)>,
     /// `(rels part, Id)` added, for Id allocation within the plan.
@@ -554,6 +556,7 @@ impl RegistryPlan {
             edits: Vec::new(),
             new_parts: Vec::new(),
             defaults: Vec::new(),
+            removed_defaults: Vec::new(),
             overrides: Vec::new(),
             set_overrides: Vec::new(),
             new_ids: Vec::new(),
@@ -749,7 +752,9 @@ impl RegistryPlan {
     }
 
     fn default_for<'a>(&'a self, pkg: &'a Package, ext: &str) -> Option<&'a str> {
-        pkg.content_types.defaults().iter().chain(&self.defaults).find(|(e, _)| e.eq_ignore_ascii_case(ext)).map(|(_, t)| t.as_str())
+        let existing = pkg.content_types.defaults().iter()
+            .filter(|(e, _)| !self.removed_defaults.iter().any(|gone| gone.eq_ignore_ascii_case(e)));
+        existing.chain(&self.defaults).find(|(e, _)| e.eq_ignore_ascii_case(ext)).map(|(_, t)| t.as_str())
     }
 
     /// Registers the content type of a new name: nothing when a `Default`
@@ -814,6 +819,37 @@ impl RegistryPlan {
     }
 
     // ------------------------------------------------------------ steps
+
+    /// Removes an existing, unique `Default` matching the extension and MIME type
+    /// only if no part in the plan's view has that extension, even with an
+    /// override. Returns false otherwise. Defaults added by this plan are kept.
+    pub fn remove_unused_default_content_type(&mut self, pkg: &Package, ext: &str, content_type: &str) -> Result<bool> {
+        self.step(pkg, CONTENT_TYPES_PART, |plan| {
+            let mut matches = pkg.content_types.defaults().iter().filter(|(e, _)| e.eq_ignore_ascii_case(ext));
+            let Some((_, mime)) = matches.next() else { return Ok(false) };
+            if !mime.eq_ignore_ascii_case(content_type) || matches.next().is_some()
+                || plan.removed_defaults.iter().any(|e| e.eq_ignore_ascii_case(ext))
+            {
+                return Ok(false);
+            }
+            let live = pkg.parts.iter().enumerate().filter(|(i, _)| !plan.gone.contains(i)).map(|(_, p)| p.name.as_str());
+            if live.chain(plan.new_parts.iter().map(|p| p.name.as_str()))
+                .any(|name| extension_of(name).is_some_and(|e| e.eq_ignore_ascii_case(ext)))
+            {
+                return Ok(false);
+            }
+            let pos = plan.content_types_edit(pkg)?;
+            let index = plan.tree(pos).root().indexed_elements().find_map(|(i, node)| {
+                (node.is(QName::new(CONTENT_TYPES_NS, "Default"))
+                    && node.attr(QName::new("", "Extension")).is_some_and(|e| e.eq_ignore_ascii_case(ext))
+                    && node.attr(QName::new("", "ContentType")) == Some(mime)).then_some(i)
+            });
+            let Some(index) = index else { return Ok(false) };
+            plan.edits[pos].removes.push(index);
+            plan.removed_defaults.push(ext.to_owned());
+            Ok(true)
+        })
+    }
 
     /// Adds `Default Extension=ext ContentType=content_type`. Returns
     /// `false` (and plans nothing) if that exact `Default` exists.
@@ -1471,6 +1507,9 @@ impl Package {
             };
             self.part_indices.insert(p.name.clone(), self.parts.len());
             self.parts.push(Part { name: p.name, index: 0, detached: true, compression: CompressionMethod::Deflated, state, name_targets: Default::default() });
+        }
+        for ext in plan.removed_defaults {
+            self.content_types.remove_default(&ext);
         }
         for (e, t) in plan.defaults {
             self.content_types.push_default(&e, &t);
