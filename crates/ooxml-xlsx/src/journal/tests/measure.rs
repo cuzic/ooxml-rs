@@ -1159,7 +1159,9 @@ fn strip_insert_cost() {
 /// The fixed cost of a Journal save (the style registry refresh, ADR-0024 C4b note): the §7.3
 /// fixture (no session ops), a first save, then one more op and a timed save, per policy:
 /// a write of the value the cell already has ("no-op"), a number write, and `insert_rows(5, 1)`.
-/// `OOXML_PHASES=1` prints the save's phase timers.
+/// `OOXML_PHASES=1` prints the save's phase timers; `OOXML_STYLED=1` styles column `B` and adds
+/// a number and a string write to a cell with the largest `s`. `delta` counts the timed saves
+/// whose style refresh took the style delta.
 ///
 /// `cargo test -p ooxml-xlsx --release --all-features --lib journal::tests::measure::save_fixed_cost -- --ignored --nocapture`
 #[test]
@@ -1175,18 +1177,28 @@ fn save_fixed_cost() {
         .collect();
     let phases = std::env::var_os("OOXML_PHASES").is_some();
     println!("profile: {}, runs {runs}", profile());
+    // `OOXML_STYLED=1`: column `B` styled, the largest `s` on every fourth row (`B3` has it)
+    let styled = std::env::var_os("OOXML_STYLED").is_some();
     let cell = |row: u32, v: f64| OpInput { sheet: 0, kind: OpKind::Cell { at: CellIndex { row, col: 0 }, call: CellCall::Number(v) } };
     for rows in rows {
-        let base = large_workbook(rows);
-        let cases: Vec<(&str, OpInput)> = vec![
+        let base = super::fixtures::large_workbook_with(rows, styled);
+        let mut cases: Vec<(&str, OpInput)> = vec![
             // `A8` holds 80 in the Base
             ("no-op write", cell(7, 80.0)),
             ("one write", cell(7, 81.5)),
             ("insert_rows", OpInput { sheet: 0, kind: OpKind::Structural { axis: crate::journal::ids::Axis::Row, kind: crate::journal::ids::StepKind::Insert, at: 5, count: 1 } }),
         ];
+        if styled {
+            let b3 = |call| OpInput { sheet: 0, kind: OpKind::Cell { at: CellIndex { row: 2, col: 1 }, call } };
+            cases.push(("B3 number", b3(CellCall::Number(7.5))));
+            // re-renders the `c` tag that holds the largest `s`
+            cases.push(("B3 string", b3(CellCall::String("x".into()))));
+        }
+        println!("styled: {styled}");
         for policy in [SavePolicy::Rebase, SavePolicy::Reopen] {
             for (name, op) in &cases {
                 let mut t = Vec::new();
+                let mut delta = 0;
                 for _ in 0..runs {
                     let mut j = Journal::open(base.clone()).unwrap();
                     j.set_save_policy(policy);
@@ -1195,12 +1207,14 @@ fn save_fixed_cost() {
                     drop(j.save().unwrap());
                     j.append(Api::Native, op.clone()).unwrap();
                     crate::workbook::PROF.with(|p| p.borrow_mut().clear());
+                    let hits = crate::registry::styles::SCAN_DELTA_HITS.get();
                     t.push(micros(|| drop(j.save().unwrap())) / 1e3);
+                    delta += crate::registry::styles::SCAN_DELTA_HITS.get() - hits;
                     if phases {
                         crate::workbook::PROF.with(|p| println!("    {name} phases: {:?}", p.borrow()));
                     }
                 }
-                println!("rows {rows} {policy:?} {name:<12} save {:8.1} ms", median(t));
+                println!("rows {rows} {policy:?} {name:<12} save {:8.1} ms, delta {delta}/{runs}", median(t));
             }
         }
     }

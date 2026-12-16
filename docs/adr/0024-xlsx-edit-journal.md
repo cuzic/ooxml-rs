@@ -4287,3 +4287,28 @@ Numbers follow the bibliography compiled for this ADR (Evidence, above).
   a follow-up. A sheet whose largest `s` is on the cells an edit re-renders (a write to a cell with that style, an
   insert above such cells) still reads the whole sheet: a removed value equal to `m` is no proof under the rule
   above, although `added >= m` would make `max(m, added)` exact too (an open question of the PR).
+- **The style delta also holds when `added` reaches the source's maximum (2026-12-16).** PR #609's open question 1
+  (its review's proposal). (a) *Change.* `edited_max_s` returns `max(m, added)` when nothing is opaque and either
+  every removed value is strictly below `m` (as before) or `added >= m`; with `m` `None` (a source without SML
+  `s`) the second always holds. *Why it is exact.* The output is the source's verbatim spans and the re-rendered
+  nodes. Every SML `s`/`style` of a verbatim span is at most `m` (`m` is the census scan of those same bytes, and
+  no re-rendered tag declares a namespace, old or new, so their bindings are the source's: the opaque rule, which
+  is unchanged). Every re-rendered node is written and its value is counted in `added` (a node the walk counts
+  that the serializer writes verbatim carries its source value, which is in the output too). So the output's
+  maximum is at most `max(m, added)` and at least `added`; when `added >= m` both are `added`, whatever was
+  removed (a removed value at or above `m`, or a lexically counted foreign `c`, included). This covers an insert
+  above cells with the largest `s` and a write that re-renders such a cell's tag. A removal at the maximum with
+  `added < m` (a restyle of the only such cell to a smaller `s`, its row deleted) still reads the whole sheet.
+  (b) *Checks.* `VERIFY_SCAN_MEMO` covers it as before; `journal/tests/style_scan.rs`
+  `the_style_delta_is_taken_when_added_reaches_the_maximum` (an insert above `B1`, the largest `s`, and a string
+  write to `B1` take the delta and equal a whole scan; a restyle of `B1` to `s="2"` falls back),
+  `the_style_delta_without_a_source_maximum_is_added` (a deleted row with a foreign `x:c s="9"`, `m` `None`), and
+  an insert of row 1 added to the Journal session (verification on, both policies). Hand mutants:
+  `StyleDeltaAddedBelowMax` (`added >= m - 1` passes: the restyle to `s="2"` keeps 3, killed) and
+  `StyleDeltaAddedAboveMax` (`added > m`: correct but the insert reads the whole sheet, killed by the delta count).
+  (c) *Cost* (`measure::save_fixed_cost` with `OOXML_STYLED=1`: column `B` has `s = r % 4`, so the largest `s`
+  is on every fourth row; release, `--all-features`, 100,000 rows, median of 3; before = this branch with main's
+  `styles.rs`, load average 9.2 -> 5.3; after, 7.0 -> 5.9). `Rebase`: `insert_rows(5, 1)` **2,315 -> 1,873 ms**,
+  a string write to `B3` (`s="3"`) **1,301 -> 894 ms**; a number write to `B3` (only its `v` is re-rendered) 889 ->
+  894 ms and to `A8` 890 -> 914 ms (both already took the delta); no-op write 167 -> 161 ms. `Reopen`: 5,281 ->
+  4,889, 3,865 -> 3,397, 3,923 -> 3,815, 3,815 -> 3,810, 3,287 -> 3,183 ms.

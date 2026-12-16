@@ -34,6 +34,11 @@ pub(crate) enum Hook {
     ScanMemoIgnoresDetached,
     /// An edited sheet's memo maximum survives a removed `s` equal to it (the style delta).
     StyleDeltaRemovedAtMax,
+    /// The style delta takes `added` one below the memo's maximum as reaching it.
+    StyleDeltaAddedBelowMax,
+    /// The style delta takes only `added` above the memo's maximum as reaching it (a whole read
+    /// when it is equal: correct, only slower).
+    StyleDeltaAddedAboveMax,
     /// The style delta does not read the source content a node no longer writes.
     StyleDeltaIgnoresGaps,
     /// The style delta does not read the source tag of a re-rendered node.
