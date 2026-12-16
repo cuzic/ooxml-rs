@@ -1481,6 +1481,11 @@ impl Journal {
                 source: Error::Malformed("a barrier op was accepted, its targets unread".into()),
             });
         }
+        // a name edit (`set_autofilter`) records its strips and flag like a sheet op (#602)
+        if let Some(c) = self.shadow.take_structural_calc() {
+            let c = self.calc_by_id(c);
+            self.calcs.insert(seq, c);
+        }
         self.tracked.extend(fresh);
         #[cfg(test)]
         if self.mutant_barrier_keeps_echo {

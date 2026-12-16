@@ -37,6 +37,8 @@ impl Workbook {
         sheet: Option<(String, XmlDocument)>,
         keep: Keep,
     ) -> Result<()> {
+        // a refused edit leaves no record (ADR-0024 C3c)
+        self.structural_calc = None;
         let before = definitions(self.pkg.xml_part(&self.workbook_part)?);
         let after = definitions(&doc);
         let changed: HashSet<_> = before
@@ -51,6 +53,7 @@ impl Workbook {
         };
         change.docs.insert(self.workbook_part.clone(), doc);
         change.docs.extend(sheet);
+        let mut inv = None;
         if !changed.is_empty() {
             let mut names: HashSet<_> = changed.iter().map(|k| k.0.clone()).collect();
             // Follow aliases even when their only consumer is outside the census.
@@ -116,9 +119,15 @@ impl Workbook {
             let old = self.graph.replace(Graph::build(&env, &self.census));
             let result = self.invalidate(&mut change, &[], Vec::new(), &[]);
             self.graph = old;
-            result?;
+            inv = Some(result?);
         }
-        self.commit(change, |_, _| Ok(())).map(drop)
+        self.commit(change, |_, _| Ok(()))?;
+        // No cell is deleted: calcChain stays and `sst_cells_removed` is 0, as for
+        // `add_sheet`; a stripped `t="s"` cache is in `strips`.
+        if let Some(inv) = inv {
+            self.record_structural(inv, false, 0);
+        }
+        Ok(())
     }
 }
 
