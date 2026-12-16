@@ -4825,6 +4825,9 @@ mod style_delta_tests {
         let mut doc = sheet(ROWS);
         doc.lens_mut_at::<sml::Row>(&[0, 1]).unwrap().ensure_namespace_prefix(ooxml_core::NsDecl::new("x", "urn:x")).unwrap();
         assert_eq!(edited_max_s(&doc, Some(3)), None);
+        // PR #610 round 1, m1: the `added >= m` acceptance (and m = None) must not bypass it.
+        assert_eq!(edited_max_s(&doc, Some(2)), None);
+        assert_eq!(edited_max_s(&doc, None), None);
 
         let decl = r#"<row r="1" s="1" xmlns:x="urn:x"><c r="A1" s="3"/></row><row r="2" s="2"/>"#;
         let none = r#"<row r="1" s="1" abcdefg="urn:x"><c r="A1" s="3"/></row><row r="2" s="2"/>"#;
