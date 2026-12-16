@@ -18,7 +18,7 @@ use crate::error::Result;
 use crate::reference::CellIndex;
 use crate::rebase::{RebaseHooks, WorkbookRebase};
 use crate::registry::strings::BaseSstCounts;
-use crate::registry::styles::BaseStyleCounts;
+use crate::registry::styles::{BaseStyleCounts, ScanMemo};
 use crate::workbook::Workbook;
 
 fn read_current_styles(shadow: &mut Workbook, candidates: &mut [StyleSeedCandidate]) -> Result<()> {
@@ -102,6 +102,8 @@ pub(crate) enum SaveMutant {
     EmptyLogKeepsRestoredShadow,
     /// The shadow is kept, not reopened from the output.
     NoReopen,
+    /// A failed save leaves the style scan memo of the output it did not publish.
+    KeepScanMemoOnError,
     /// The reopened shadow keeps the old session's deleted sheet ids (oracle 13).
     StaleRemovedSheetIds,
     /// The reopened shadow's styles and shared-strings parts stay dirty (C6's
@@ -581,7 +583,10 @@ impl Journal {
         if !late_mark {
             self.stale = Some(mark);
         }
-        let r = self.save_inner(mark);
+        // the memo describes the Base: taken here, so a failed save leaves none
+        // (the next save reads every part) and only the swap puts one back
+        let memo = self.style_scan.take();
+        let r = self.save_inner(mark, memo.as_ref());
         let result = match r {
             Ok(bytes) => {
                 self.stale = None;
@@ -599,7 +604,7 @@ impl Journal {
         result
     }
 
-    fn save_inner(&mut self, mark: Mark) -> Result<Vec<u8>> {
+    fn save_inner(&mut self, mark: Mark, memo: Option<&ScanMemo>) -> Result<Vec<u8>> {
         // R3 (step 2)
         let inputs = self.calc_inputs()?;
         // before the strips below lower the shadow's `t="s"` cells: the record counts deletes only
@@ -636,12 +641,14 @@ impl Journal {
         let skip_r4 = self.is_mutant(SaveMutant::NoR4);
         #[cfg(not(test))]
         let skip_r4 = false;
+        let t0 = crate::workbook::tick();
         if !skip_r4 {
             if let Some(counts) = self.base_sst {
                 self.shadow.compact_sst(&counts)?;
             }
-            self.shadow.compact_styles_deferred(&self.base_counts)?;
+            self.shadow.compact_styles_deferred(&self.base_counts, memo)?;
         }
+        crate::workbook::prof("R4", t0);
         // the new Base's `sst` counts, from what R4 just left (not re-read from
         // every sheet of the output, decision 1)
         let sst_after: Option<Option<BaseSstCounts>> = match (self.save_policy, self.base_sst) {
@@ -675,8 +682,16 @@ impl Journal {
         self.shadow.canonicalize_rows_cols()?;
         // the style registry is refreshed last: C7 may take the final `s="0"`
         // away, and the kept registry must equal a scan of the output
+        // with the Base's scan memo only the parts the session re-renders are read
+        let t0 = crate::workbook::tick();
+        let mut new_memo = None;
         if !skip_r4 {
-            self.shadow.refresh_styles_registry()?;
+            new_memo = self.shadow.refresh_styles_registry(memo)?;
+        }
+        crate::workbook::prof("refresh_styles_registry", t0);
+        #[cfg(test)]
+        if self.is_mutant(SaveMutant::KeepScanMemoOnError) {
+            self.style_scan = new_memo.clone();
         }
         #[cfg(test)]
         self.save_fault_point(SaveStep::Canonical)?;
@@ -689,6 +704,7 @@ impl Journal {
         // Base counts of the output are R4's own (decision 1), read before
         // anything else can change the registries
         let rebase_policy = self.save_policy == SavePolicy::Rebase;
+        let t0 = crate::workbook::tick();
         let (new_base, plan, bytes): (Arc<[u8]>, _, Option<Vec<u8>>) = if rebase_policy {
             let (out, plan) = self.shadow.to_bytes_rebasable_against(Some(&self.base))?;
             (out, plan, None)
@@ -696,6 +712,7 @@ impl Journal {
             let bytes = self.shadow.to_bytes()?;
             (Arc::from(bytes.as_slice()), None, Some(bytes))
         };
+        crate::workbook::prof("serialize", t0);
         #[cfg(test)]
         self.save_fault_point(SaveStep::Serialize)?;
         // step 7 under (A′): the shadow is reopened from the output, so its
@@ -784,6 +801,9 @@ impl Journal {
             self.base_counts = counts;
             self.base_sst = sst;
         }
+        // the shadow reads through to the output now (reopened or rebased), which is the
+        // text the refresh read; a kept shadow (a test mutant) still reads the old Base
+        self.style_scan = if keep_shadow { None } else { new_memo };
         self.records = records;
         self.seed_keys(false);
         self.log.clear();

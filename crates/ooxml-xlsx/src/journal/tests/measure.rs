@@ -806,6 +806,7 @@ fn rebase_cost_tables() {
 /// (the "before" column of ADR-0024 C6f follow-up 5).
 fn measuring() {
     crate::workbook::VERIFY_NARROW.with(|c| c.set(false));
+    crate::registry::styles::VERIFY_SCAN_MEMO.set(false);
     crate::workbook::NARROW_OFF.with(|c| c.set(std::env::var_os("OOXML_NARROW_OFF").is_some()));
 }
 
@@ -1153,4 +1154,54 @@ fn strip_insert_cost() {
     }
     #[cfg(test)]
     crate::sheet_ops::STRUCTURAL_DROPS_REGISTRIES.with(|c| c.set(false));
+}
+
+/// The fixed cost of a Journal save (the style registry refresh, ADR-0024 C4b note): the §7.3
+/// fixture (no session ops), a first save, then one more op and a timed save, per policy:
+/// a write of the value the cell already has ("no-op"), a number write, and `insert_rows(5, 1)`.
+/// `OOXML_PHASES=1` prints the save's phase timers.
+///
+/// `cargo test -p ooxml-xlsx --release --all-features --lib journal::tests::measure::save_fixed_cost -- --ignored --nocapture`
+#[test]
+#[ignore = "a measurement, not a gate"]
+fn save_fixed_cost() {
+    use crate::journal::SavePolicy;
+    measuring();
+    let runs = env("OOXML_C6_RUNS", 3);
+    let rows: Vec<u32> = std::env::var("OOXML_J1G_ROWS")
+        .unwrap_or_else(|_| "100000".into())
+        .split(',')
+        .filter_map(|v| v.trim().parse().ok())
+        .collect();
+    let phases = std::env::var_os("OOXML_PHASES").is_some();
+    println!("profile: {}, runs {runs}", profile());
+    let cell = |row: u32, v: f64| OpInput { sheet: 0, kind: OpKind::Cell { at: CellIndex { row, col: 0 }, call: CellCall::Number(v) } };
+    for rows in rows {
+        let base = large_workbook(rows);
+        let cases: Vec<(&str, OpInput)> = vec![
+            // `A8` holds 80 in the Base
+            ("no-op write", cell(7, 80.0)),
+            ("one write", cell(7, 81.5)),
+            ("insert_rows", OpInput { sheet: 0, kind: OpKind::Structural { axis: crate::journal::ids::Axis::Row, kind: crate::journal::ids::StepKind::Insert, at: 5, count: 1 } }),
+        ];
+        for policy in [SavePolicy::Rebase, SavePolicy::Reopen] {
+            for (name, op) in &cases {
+                let mut t = Vec::new();
+                for _ in 0..runs {
+                    let mut j = Journal::open(base.clone()).unwrap();
+                    j.set_save_policy(policy);
+                    // a first save, so the timed one starts from a saved shadow
+                    j.append(Api::Native, cell(3, 1.25)).unwrap();
+                    drop(j.save().unwrap());
+                    j.append(Api::Native, op.clone()).unwrap();
+                    crate::workbook::PROF.with(|p| p.borrow_mut().clear());
+                    t.push(micros(|| drop(j.save().unwrap())) / 1e3);
+                    if phases {
+                        crate::workbook::PROF.with(|p| println!("    {name} phases: {:?}", p.borrow()));
+                    }
+                }
+                println!("rows {rows} {policy:?} {name:<12} save {:8.1} ms", median(t));
+            }
+        }
+    }
 }

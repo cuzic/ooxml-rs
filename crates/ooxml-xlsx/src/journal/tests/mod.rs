@@ -35,6 +35,7 @@ mod allowed;
 mod history;
 pub(crate) mod splice;
 mod structural_calc;
+mod style_scan;
 mod sheets;
 mod oracle_strength;
 
