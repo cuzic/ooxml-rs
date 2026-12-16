@@ -2024,3 +2024,27 @@ or compatibility wrappers continue to refuse.
 
 On insertion a fallback marker without a corresponding thread refuses.
 The marker alone does not change the pre-existing legacy deletion behavior.
+
+### P7b implementation note — preserving oneCell height on row deletion
+
+For L44 (§3.6.3, owner decision in #253, 2026-12-15), a direct
+`xdr:twoCellAnchor editAs="oneCell"` in an unshared standard drawing uses a
+fixed 96 dpi profile measured in Excel. Each visible row contributes
+`floor(4 × pt / 3) × 9525` EMU, rounded individually before summing.
+Use explicit `row/@ht`, falling back to explicit
+`sheetFormatPr/@defaultRowHeight` for rows without a height, including
+unrecorded rows and new rows at the bottom.
+
+If only the start is deleted, move it to offset zero in the first surviving
+row after the band at its new index. Measure the old height between the two
+markers and advance by that height in the edited grid. An exact boundary
+belongs to the next row at offset zero. Preserve column fields and all other
+drawing bytes. Deleting only the end leaves the anchor unchanged. Deleting
+both markers returns `ObjectInDeletedRange`.
+
+Refuse before apply if a required row is hidden, zero-height or unknown, if
+either row offset falls outside [0, row height), if no original row survives
+after the band, or if the end reaches or passes the bottom of the last row.
+An end inside the last row is valid. Refusal preserves every input byte.
+This rule does not extend to column edits, insertions, native
+`xdr:oneCellAnchor`, wrappers or VML.
