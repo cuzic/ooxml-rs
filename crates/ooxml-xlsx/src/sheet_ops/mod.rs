@@ -26,6 +26,8 @@ mod structural_calc_tests;
 mod scan_prefilter_tests;
 #[cfg(test)]
 mod delete_prefilter_tests;
+#[cfg(test)]
+mod select_tab_tests;
 
 /// The one sheet-prefix quoting rule (ADR-0009 §6 "Quoting"), shared by
 /// every writer of `Sheet!` prefixes (issue #112).
@@ -803,7 +805,15 @@ impl Workbook {
     }
 
     /// Stages the change's clones and runs `steps`, applies, rebuilds.
-    fn commit(&mut self, mut change: Change, steps: impl FnOnce(&mut RegistryPlan, &Package) -> Result<()>) -> Result<Vec<RewrittenLocation>> {
+    fn commit(&mut self, change: Change, steps: impl FnOnce(&mut RegistryPlan, &Package) -> Result<()>) -> Result<Vec<RewrittenLocation>> {
+        self.commit_with_views(change, &HashSet::new(), steps)
+    }
+
+    /// [`Workbook::commit`], with the worksheets `select_tab` alone staged (its return value,
+    /// passed straight here so that nothing restages them in between): no census entry, row
+    /// index or context reads `sheetView/@tabSelected`, so they are not `touched` for the
+    /// narrowed rebuild.
+    fn commit_with_views(&mut self, mut change: Change, views_only: &HashSet<String>, steps: impl FnOnce(&mut RegistryPlan, &Package) -> Result<()>) -> Result<Vec<RewrittenLocation>> {
         let mut plan = RegistryPlan::new(&self.pkg);
         // staged content first: the removals' reference scans read it
         self.stage_shared_string_count(&mut change)?;
@@ -821,7 +831,7 @@ impl Workbook {
         #[cfg(test)]
         let deleting = change.deleting;
         let Change { docs, bytes, rewritten, allow_empty, keep, removed_shared_refs, style_removal, narrow, mut touched, .. } = change;
-        touched.extend(docs.keys().chain(bytes.keys()).cloned());
+        touched.extend(docs.keys().filter(|k| !views_only.contains(*k)).chain(bytes.keys()).cloned());
         #[cfg(test)]
         let deleted_refs = change.deleted_refs;
         for (part, doc) in docs {
@@ -904,8 +914,10 @@ impl Workbook {
         Ok(first_active)
     }
 
-    /// `tabSelected` only on the active sheet (ADR-0009 review m11).
-    fn select_tab(&mut self, change: &mut Change, active: Option<usize>, skip: &[usize]) -> Result<()> {
+    /// `tabSelected` only on the active sheet (ADR-0009 review m11). Returns the worksheets it
+    /// alone staged, for [`Workbook::commit_with_views`]: call it last, right before the commit.
+    fn select_tab(&mut self, change: &mut Change, active: Option<usize>, skip: &[usize]) -> Result<HashSet<String>> {
+        let mut views_only = HashSet::new();
         for i in 0..self.sheets.len() {
             let s = &self.sheets[i];
             if s.kind != SheetKind::Worksheet || skip.contains(&i) {
@@ -928,20 +940,25 @@ impl Workbook {
             if has == want {
                 continue;
             }
+            let fresh = !change.docs.contains_key(part);
             let doc = change.doc(&mut self.pkg, part)?;
             let ws = doc.lens_mut::<sml::Worksheet>()?;
-            let Some(mut views) = ws.into_child_by::<sml::SheetViews>(|_| true) else { continue };
-            let n = views.node().elements().filter(|e| e.is(sml::SheetViewElement::QNAME)).count();
-            for k in 0..n {
-                let mut v = sml::SheetViewElementViewMut(views.nth_child_mut::<sml::SheetViewElement>(k).expect("counted"));
-                if want && k == 0 {
-                    v.set_tab_selected(true)?;
-                } else if !want {
-                    v.remove_tab_selected()?;
+            if let Some(mut views) = ws.into_child_by::<sml::SheetViews>(|_| true) {
+                let n = views.node().elements().filter(|e| e.is(sml::SheetViewElement::QNAME)).count();
+                for k in 0..n {
+                    let mut v = sml::SheetViewElementViewMut(views.nth_child_mut::<sml::SheetViewElement>(k).expect("counted"));
+                    if want && k == 0 {
+                        v.set_tab_selected(true)?;
+                    } else if !want {
+                        v.remove_tab_selected()?;
+                    }
                 }
             }
+            if fresh && !views_only_off() {
+                views_only.insert(part.clone());
+            }
         }
-        Ok(())
+        Ok(views_only)
     }
 
     /// Formulas with a 3-D reference or a `SHEET`/`SHEETS` call (ADR-0009
@@ -1382,9 +1399,6 @@ impl Workbook {
             }
             Self::remap_views(doc, &|x| x, &visible)?
         };
-        if state != SheetState::Visible {
-            self.select_tab(&mut change, active.map(|a| a as usize), &[])?;
-        }
         let before = self.listed()?;
         let mut after = before.clone();
         after[i].very_hidden = state == SheetState::VeryHidden;
@@ -1393,7 +1407,8 @@ impl Workbook {
         // cell: kept, unless the workbook part has a text the style scan reads (the attribute
         // it rewrites might be that text)
         change.keep = Keep::ALL.unless_style_scan_text(&[String::from_utf8_lossy(&self.pkg.read_part(&wb_part)?).as_ref()]);
-        self.commit(change, |_, _| Ok(())).map(drop)
+        let views_only = if state != SheetState::Visible { self.select_tab(&mut change, active.map(|a| a as usize), &[])? } else { HashSet::new() };
+        self.commit_with_views(change, &views_only, |_, _| Ok(())).map(drop)
     }
 
     /// Sets (`Some(0xRRGGBB)`) or removes (`None`) a worksheet's tab colour
@@ -2053,6 +2068,8 @@ impl Workbook {
         let _ = self.closed_world_scan(&entry.name, &skip, &edit)?;
         prof("delete: closed_world_scan", t);
         let mut change = Change { allow_empty: allow_empty && visible.is_empty(), ..Change::default() };
+        // the sheets after `d` move down one; `d` has no new index (its state is dropped)
+        change.narrow = Some((0..self.sheets.len()).filter(|&i| i != d).map(Some).collect());
         let mut removal = crate::registry::styles::StyleUses::default();
         if entry.kind == SheetKind::Worksheet && set.iter().any(|p| same_name(p, &part)) {
             let scan = crate::registry::scan_sheet(&self.pkg.read_part(&part)?)?;
@@ -2124,9 +2141,6 @@ impl Workbook {
         };
         // the active sheet after the delete, as an old position
         let active_old = active.map(|a| if a as usize >= d { a as usize + 1 } else { a as usize });
-        let t = tick();
-        self.select_tab(&mut change, active_old, &[d])?;
-        prof("delete: select_tab", t);
         let before = self.listed()?;
         let mut after = before.clone();
         after.remove(d);
@@ -2138,7 +2152,10 @@ impl Workbook {
         let keep_chain = self.policy == CalcPolicy::Deferred;
         let set_refs: Vec<String> = set.clone();
         let removed_table_max = self.removed_table_max(&set);
-        let out = self.commit(change, move |plan, pkg| {
+        let t = tick();
+        let views_only = self.select_tab(&mut change, active_old, &[d])?;
+        prof("delete: select_tab", t);
+        let out = self.commit_with_views(change, &views_only, move |plan, pkg| {
             let names: Vec<&str> = set_refs.iter().map(String::as_str).collect();
             plan.remove_parts(pkg, &names, &[sheet_relationship])?;
             if !keep_chain && let Some(cc) = &calc_chain {
@@ -2465,6 +2482,20 @@ fn collect_registered_formulas(
     }
     path.pop();
     Ok(())
+}
+
+#[cfg(test)]
+thread_local! {
+    /// Mutant: a worksheet `select_tab` alone staged counts as touched (its census slice is
+    /// scanned and its row index and context are read again).
+    pub(crate) static VIEWS_ONLY_OFF: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+fn views_only_off() -> bool {
+    #[cfg(test)]
+    return VIEWS_ONLY_OFF.with(std::cell::Cell::get);
+    #[cfg(not(test))]
+    false
 }
 
 #[cfg(test)]

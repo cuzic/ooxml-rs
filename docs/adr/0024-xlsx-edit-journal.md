@@ -3989,6 +3989,38 @@ Numbers follow the bibliography compiled for this ADR (Evidence, above).
   constructors that read the clock are listed in it. No `ooxml-core` change. Not done: `rename_sheet`'s own scan, `delete_sheet`,
   `insert_*`/`delete_*` (their rebuild is a shift of rows, not a map of sheets) and the other ops that end in
   `rebuild_keeping`.
+- **C6f follow-up 6: `delete_sheet` takes the narrowed rebuild too (2026-12-15).** (a) *Map.* The delete passes
+  `Change::narrow` = the old positions without the deleted one (`d`), so the sheets after it move down one; the deleted
+  sheet's census slice, context and index are not carried. `CensusReuse::maps_sheets` accepts an old sheet the map
+  does not name only when its part is in no entry of the new list (the part left with the sheet); a map that drops a
+  sheet whose part is still listed is not vouched for and the census is scanned (`a_map_that_drops_a_listed_sheet_is_not_vouched_for`).
+  Every other rule of follow-up 5 holds as written: a staged sheet (rewritten formulas, stripped caches) is scanned
+  and its context and index are read again, an edit block, a `bx` formula or a stale `cm` block do the whole rebuild,
+  and `verify_narrow` compares each narrowed rebuild with a whole one in tests. The orphan scan stays skipped: the
+  old census had no block, and the delete removes the sheet's part with it. (b) *`select_tab`'s staging is not a
+  touch.* A worksheet that `select_tab` alone staged (to set or remove `sheetView/@tabSelected`, the active sheet's
+  mark, ADR-0009 m11) is left out of `touched`: `select_tab` returns them and runs last, right before `commit_with_views`, so nothing
+  restages them in between (PR #603 round 1 m1, n1):
+  no census entry, row index or context reads that attribute. Without this the big active sheet was scanned and
+  indexed again after every delete that moved the active tab. Mutant: `VIEWS_ONLY_OFF` ->
+  `mutant_tab_staging_counts_as_touched_is_killed`. (c) *No `select_tab` prefilter.* A raw-byte test (no `tabSelected`, no hazard) could skip the parse of a sheet
+  that is not to be selected, but it turned `set_sheet_state` refusals into `Ok` (a duplicated attribute, an unbound
+  prefix, nesting past `max_depth` in a sheet nothing else parses; PR #603 round 1 M1), and a delete parses every
+  worksheet in its rewrite pass anyway. `select_tab` parses every worksheet it may change;
+  `sheet_ops/select_tab_tests.rs` keeps those three refusals (`Err` => byte-identical). (d) *Save.* The `Rebase` save after a delete does not fall back to the reopen
+  (test-only tally at 100,000 rows with 2,000 session ops: rebased 1, fell back 0). It costs more than after an
+  add (about 2,300-2,600 ms against 1,600-2,200 ms in the same probe) because the rebase scans the census of the
+  active sheet again (`formula_census` 740-850 ms against 12-18 ms): `select_tab` staged that sheet through the
+  registry plan, which leaves the part detached, and the rebase counts a detached part as replaced
+  (`to_bytes_rebasable_against`). Vouching for such a part is a change to the rebase's rule, not made here. (e) *Cost* (release, `measure::structural_ops_cost`, 100,000 rows,
+  median of 3; "before" = `OOXML_NARROW_OFF=1`, main's path): `delete_sheet` op 1,005 -> 640-680 ms
+  (`formula_census` 197-200 -> 11-22 ms, `load_context(first_visible)` 156-160 -> 0 ms; `select_tab` 118-380 ms
+  both, the clone); the Journal save after it 2,194 -> 2,181-2,193 ms (unchanged). (f) *Checks.*
+  `journal/tests/narrow.rs`: deletes in front, of a chart sheet, inside a 3D range, of a 3D endpoint, of a sheet with
+  a local name, under `Deferred`, after session edits, down to zero sheets, each against a fresh open (`fresh_diff`);
+  Journal sessions with deletes under `Reopen` and `Rebase` (the strict `check_shadow` + `compare`, every save rebased,
+  same bytes); refused deletes change neither bytes nor state; the stale-key mutant after a delete.
+  `sheet_ops/select_tab_tests.rs`: the three refusals of (c).
 - **C6g: the rebase covers a worksheet's relationships part that only gained hyperlink relationships (2026-12-08).**
   (a) *Which saves.* The tally of C6f's fallbacks (same cases and seed) had `xl/worksheets/_rels/sheet1.xml.rels`
   in every fallback of oracle 12 (420) and 12 structural (104), and in 297 of oracle 13's 325 and 117 of 13

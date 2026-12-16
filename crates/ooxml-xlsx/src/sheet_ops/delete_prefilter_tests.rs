@@ -26,9 +26,19 @@ enum At {
     BrokenPivot,
     /// the host worksheet, after its `sheetData`
     HostSheet,
+    /// the text of a defined name in the workbook part (`<f>` dropped) (#599 m1)
+    Name,
+    /// a relationships part (of the custom part) (#599 m1)
+    Rels,
+    /// a custom part that is not UTF-8 (a 0xFF byte before the spelling): the parse fails and
+    /// the fall-back reads the lossy text (#599 m1)
+    BadUtf8,
 }
 
-const PLACES: [At; 5] = [At::Custom, At::Broken, At::Pivot, At::BrokenPivot, At::HostSheet];
+const PLACES: [At; 8] = [At::Custom, At::Broken, At::Pivot, At::BrokenPivot, At::HostSheet, At::Name, At::Rels, At::BadUtf8];
+
+/// The placeholder `case` turns into a 0xFF byte (`book` takes text).
+const FF: &str = "@@FF@@";
 
 /// Spellings: structured references (hidden or not), slicers, pivot and
 /// consolidation sources, and noise.
@@ -107,13 +117,44 @@ fn case(at: At, f: &str, with_table: bool) -> Vec<u8> {
         At::Broken => extra.push(("xl/extra/probe.xml".into(), CUSTOM_CT.into(), format!("<root><unclosed>{f}"))),
         At::Pivot => extra.push(("xl/pivotCache/pivotCacheDefinition1.xml".into(), PIVOT_CT.into(), format!("<pivotCacheDefinition><cacheSource>{f}</cacheSource></pivotCacheDefinition>"))),
         At::BrokenPivot => extra.push(("xl/pivotCache/pivotCacheDefinition1.xml".into(), PIVOT_CT.into(), format!("<pivotCacheDefinition><unclosed>{f}"))),
-        At::HostSheet => {}
+        At::HostSheet | At::Name => {}
+        At::Rels => extra.push((
+            "xl/extra/_rels/probe.xml.rels".into(),
+            "application/vnd.openxmlformats-package.relationships+xml".into(),
+            format!(r#"<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">{f}</Relationships>"#),
+        )),
+        At::BadUtf8 => extra.push(("xl/extra/probe.xml".into(), CUSTOM_CT.into(), format!("<root>{FF}{f}</root>"))),
     }
     let data_tail = if with_table { table_tail.as_str() } else { "" };
     let sheets = [("Host", "", host_tail.as_str()), ("Data", data_rows, data_tail), ("Other", "", "")];
-    let names = r#"<definedName name="N1">Data!$A$1</definedName><definedName name="N2">N1+1</definedName><definedName name="N3">Other!$A$1</definedName>"#;
+    let mut names = r#"<definedName name="N1">Data!$A$1</definedName><definedName name="N2">N1+1</definedName><definedName name="N3">Other!$A$1</definedName>"#.to_owned();
+    if let At::Name = at {
+        let text = f.strip_circumfix("<f>", "</f>").unwrap_or(f);
+        names.push_str(&format!(r#"<definedName name="P">{text}</definedName>"#));
+    }
     let extra: Vec<(&str, &str, &str)> = extra.iter().map(|(p, c, b)| (p.as_str(), c.as_str(), b.as_str())).collect();
-    book(&sheets, names, &extra)
+    let bytes = book(&sheets, &names, &extra);
+    if let At::BadUtf8 = at { with_ff(&bytes) } else { bytes }
+}
+
+/// `bytes` with every `FF` placeholder of `xl/extra/probe.xml` replaced by the byte 0xFF.
+fn with_ff(bytes: &[u8]) -> Vec<u8> {
+    use std::io::{Cursor, Read, Write};
+    let mut z = zip::ZipArchive::new(Cursor::new(bytes)).unwrap();
+    let mut out = zip::ZipWriter::new(Cursor::new(Vec::new()));
+    for i in 0..z.len() {
+        let mut e = z.by_index(i).unwrap();
+        let name = e.name().unwrap().into_owned();
+        let mut body = Vec::new();
+        e.read_to_end(&mut body).unwrap();
+        if name == "xl/extra/probe.xml" {
+            let at = body.windows(FF.len()).position(|w| w == FF.as_bytes()).unwrap();
+            body.splice(at..at + FF.len(), [0xff]);
+        }
+        out.start_file(name, zip::write::SimpleFileOptions::default()).unwrap();
+        out.write_all(&body).unwrap();
+    }
+    out.finish().unwrap().into_inner()
 }
 
 fn outcome(input: &[u8]) -> String {
@@ -153,6 +194,12 @@ fn delete_prefilter_agrees_with_the_full_check_on_the_fixed_corpus() {
     // every refusal kind of `check_tables_and_pivots` occurs
     for kind in ["is used elsewhere", "is the source of a pivot cache", "<rangeSet> attribute sheet", "<dataRef> attribute sheet"] {
         assert!(reference.iter().any(|(_, o)| o.starts_with("err") && o.contains(kind)), "no refusal mentioning {kind:?}");
+    }
+    // #599 m1: the refusal stays for a defined name, a relationships part and a part that is not UTF-8
+    for at in ["Name", "Rels", "BadUtf8"] {
+        let key = format!("table true {at} \"<f>T1[Col]</f>\"");
+        let o = reference.iter().find(|(k, _)| *k == key).map(|(_, o)| o.as_str());
+        assert!(o.is_some_and(|o| o.starts_with("err") && o.contains("is used elsewhere")), "{key}: {o:?}");
     }
     let on = run_corpus(false);
     let diffs: Vec<String> = on.iter().zip(&reference).filter(|(a, b)| a.1 != b.1).map(|(a, b)| format!("{}: on {} / off {}", a.0, a.1, b.1)).collect();

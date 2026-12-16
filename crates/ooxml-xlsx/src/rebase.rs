@@ -105,8 +105,9 @@ impl CensusReuse<'_> {
         }
     }
 
-    /// The new sheet list is the old one under the op's map: every old sheet appears
-    /// once, with the same part and kind, and the others are the sheets the op added.
+    /// The new sheet list is the old one under the op's map: every old sheet the map names
+    /// appears once, with the same part and kind, the others are the sheets the op added,
+    /// and an old sheet the map does not name (a delete) left the list with its part.
     pub(crate) fn maps_sheets(&self, sheets: &[SheetEntry]) -> bool {
         let Some(map) = self.old_of else { return self.same_sheets(sheets) };
         let mut seen = vec![false; self.old_sheets.len()];
@@ -119,7 +120,7 @@ impl CensusReuse<'_> {
                     ok
                 }
             })
-            && seen.iter().all(|s| *s)
+            && seen.iter().zip(self.old_sheets).all(|(s, a)| *s || a.part.as_ref().is_none_or(|p| sheets.iter().all(|n| n.part.as_ref() != Some(p))))
     }
 
     /// The sheet's census slice is what a scan of the output reads, in the same
