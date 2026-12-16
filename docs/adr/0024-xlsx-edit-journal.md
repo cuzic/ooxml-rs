@@ -4364,6 +4364,14 @@ Numbers follow the bibliography compiled for this ADR (Evidence, above).
   killed. m1: `scan_parts` reading a clean tree's source checks the source's length against
   `ParseOptions::max_part_bytes` and returns the `PartTooLarge` that `read_part` gave (a rebased tree's source is the
   output's text, which nothing else checks): `the_scan_of_a_rebased_tree_keeps_the_part_size_limit` (limit 4,096, a
-  sheet grown past it, rebased: the same `Err` as main); hook `ScanSourceIgnoresLimit` makes it `Ok` and is killed.
+  sheet grown past it, rebased: the next activation's `Err` is main's); hook `ScanSourceIgnoresLimit` makes it `Ok`
+  and is killed. *New refusal* (review round 2 m1): the save itself changed. A `Rebase` save whose output sheet
+  exceeds `max_part_bytes` is now `Err(JournalInternal { Core(PartTooLarge { part, limit }) })` where main gave `Ok`:
+  the deferred refresh reads the rebased clean tree's source within the limit and fails, and the fallback reopen
+  refuses the same part. This is main's `Reopen` result, and main's `Ok` wrote a file that could not be opened again
+  under the same limit. `a_save_that_grows_a_sheet_past_the_part_size_limit_is_refused_and_changes_nothing` (shadow
+  limit 4,096 through the test-only `SHADOW_MAX_PART_BYTES` in `open_shadow`; both policies: the `Err`, the Base
+  byte-identical, after cutting the edit the save is the Base and the session goes on); with no limit the same
+  `Rebase` save is `Ok`, and `open_shadow` ignoring the hook fails the test.
   Under `VERIFY_SCAN_MEMO` a clean tree's source is also asserted equal to `read_part`'s bytes. m2:
   `the_output_memo_takes_no_style_delta_for_a_detached_sheet` (direct); hook `OutputMemoIgnoresDetached` is killed.

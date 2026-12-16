@@ -540,3 +540,51 @@ fn the_scan_of_a_rebased_tree_keeps_the_part_size_limit() {
     let _g = crate::mutant_hooks::Guard::set(crate::mutant_hooks::Hook::ScanSourceIgnoresLimit);
     assert!(rebased_oversized_sheet_scan().is_ok());
 }
+
+/// PR #611 round 2 m1: the save of a sheet an edit grew past `max_part_bytes` is refused under
+/// both policies (main's `Rebase` wrote it with `Ok`; the file could not be opened again under the
+/// same limit). The refusal changes nothing: the Base is the same bytes, and once the edit is cut
+/// the session saves the Base and goes on.
+fn oversized_sheet_save(policy: SavePolicy) -> std::result::Result<Vec<u8>, crate::journal::JournalError> {
+    let base = package(&[("Sheet1", "<sheetData/>".into())], &[plain("x")], None, &custom_styles(false));
+    let mut j = Journal::open(base).unwrap();
+    j.set_save_policy(policy);
+    put(&mut j, on(0, 0, 0, CellCall::Font(bold())));
+    let saved = j.save().unwrap();
+    for r in 0..200 {
+        put(&mut j, on(0, r, 1, CellCall::Number(1.0)));
+    }
+    let r = j.save();
+    if r.is_err() {
+        assert_eq!(&j.base()[..], &saved[..], "{policy:?}: the refused save changed the Base");
+        j.truncate(j.commit_mark).unwrap();
+        assert_eq!(j.save().unwrap(), saved, "{policy:?}: the save after the refusal is not the Base");
+        put(&mut j, on(0, 1, 0, CellCall::Number(2.0)));
+        j.save().unwrap();
+    }
+    r
+}
+
+#[test]
+fn a_save_that_grows_a_sheet_past_the_part_size_limit_is_refused_and_changes_nothing() {
+    let _limit = scopeguard(4096);
+    for policy in [SavePolicy::Rebase, SavePolicy::Reopen] {
+        let e = format!("{:?}", oversized_sheet_save(policy).expect_err("over the limit"));
+        assert!(e.contains("PartTooLarge") && e.contains("xl/worksheets/sheet1.xml") && e.contains("4096"), "{policy:?}: {e}");
+    }
+    // without the limit (main's `Rebase` result) the same edit saves
+    crate::journal::replay::SHADOW_MAX_PART_BYTES.set(None);
+    assert!(oversized_sheet_save(SavePolicy::Rebase).is_ok());
+}
+
+/// Sets the shadows' `max_part_bytes` until dropped.
+fn scopeguard(limit: u64) -> impl Drop {
+    struct Reset;
+    impl Drop for Reset {
+        fn drop(&mut self) {
+            crate::journal::replay::SHADOW_MAX_PART_BYTES.set(None);
+        }
+    }
+    crate::journal::replay::SHADOW_MAX_PART_BYTES.set(Some(limit));
+    Reset
+}
