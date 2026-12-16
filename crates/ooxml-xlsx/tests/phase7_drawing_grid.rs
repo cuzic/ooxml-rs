@@ -272,6 +272,38 @@ fn one_cell_excel_row_heights() {
 }
 
 #[test]
+fn one_cell_floors_deleted_start_row_height() {
+    // Only the old height includes row 4. Its 11 pt contribute 14 whole pixels.
+    let shape = one_cell([3, 0], [4, 0]);
+    check_clamp(
+        with_rows(&shape, DEFAULT, "<row r='4' ht='11'/>"),
+        1,
+        3,
+        [1, 14 * 9525],
+    );
+}
+
+#[test]
+fn one_cell_hidden_row_blocks_only_the_anchor_that_reaches_it() {
+    let rows = "<row r='15' hidden='1'/>";
+    let first = one_cell([3, 63500], [8, 25400]);
+    check_clamp(with_rows(&first, DEFAULT, rows), 1, 3, [5, 152400]);
+
+    // The second anchor ends on the hidden row. Neither edit may survive.
+    let second = anchor(
+        " editAs='oneCell'",
+        2,
+        [2, 21, 3, 63500],
+        [6, 61, 14, 25400],
+    );
+    let before = with_rows(&format!("{first}{second}"), DEFAULT, rows);
+    let mut wb = Workbook::from_bytes(before.clone()).unwrap();
+    let result = wb.worksheet_mut("Data").unwrap().delete_rows(1, 3);
+    std::assert_matches!(result, Err(Error::StructureBlocked { part, .. }) if part == DRAWING);
+    assert_eq!(wb.to_bytes().unwrap(), before);
+}
+
+#[test]
 fn one_cell_sparse_default_boundary_and_last_row() {
     let shape = one_cell([3, 100], [8, 100]);
     check_clamp(
