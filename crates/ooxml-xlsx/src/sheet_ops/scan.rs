@@ -363,6 +363,27 @@ fn has_markup_hazard(text: &str) -> bool {
     })
 }
 
+/// `true` only if parsing this part cannot find any of `markers` in an
+/// element's local name, a text or an attribute value: the delete's
+/// `check_tables_and_pivots` prefilter (ADR-0009 §5 note). Each marker is
+/// one character (`[`) or an element name: an element name is spelled
+/// literally in its start tag, and a single character of a decoded value is
+/// a literal character of the raw part unless a numeric reference, a DOCTYPE
+/// entity, CDATA, a comment or an escape feeds it ([`has_markup_hazard`]),
+/// so no split by a child element can hide it. The parse falls back to the
+/// raw text (lossy UTF-8) when it fails; that holds the literal marker too.
+pub(super) fn part_lacks_markers(bytes: &[u8], markers: &[&str]) -> bool {
+    #[cfg(test)]
+    if prefilter_mode::MARKERS_OFF.get() {
+        return false;
+    }
+    if matches!(bytes, [0xff, 0xfe, ..] | [0xfe, 0xff, ..]) {
+        return false;
+    }
+    let Ok(text) = std::str::from_utf8(bytes) else { return false };
+    !has_markup_hazard(text) && !markers.iter().any(|m| text.contains(m))
+}
+
 /// Test switches for the prefilter: off (the reference), and two mutants that
 /// look for fewer spellings than `mentions_prefix` accepts.
 #[cfg(test)]
@@ -386,6 +407,8 @@ pub(crate) mod prefilter_mode {
 
     thread_local! {
         pub(crate) static MODE: Cell<Mode> = const { Cell::new(Mode::On) };
+        /// the delete's table/pivot prefilter off (`part_lacks_markers` never skips): main's path
+        pub(crate) static MARKERS_OFF: Cell<bool> = const { Cell::new(false) };
     }
 
     pub(super) fn answer(bytes: &[u8], name: &str) -> Option<bool> {
@@ -413,7 +436,7 @@ fn scan_text(part: &str, text: &str, name: &str) -> Result<()> {
     Ok(())
 }
 
-fn guid_shaped(value: &str) -> bool {
+pub(super) fn guid_shaped(value: &str) -> bool {
     let value = value.trim();
     let value = value.strip_circumfix('{', '}').unwrap_or(value);
     value.len() == 36 && value.bytes().enumerate().all(|(index, byte)| {

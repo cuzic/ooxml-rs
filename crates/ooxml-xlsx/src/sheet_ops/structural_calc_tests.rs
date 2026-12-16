@@ -572,3 +572,23 @@ fn a_broken_shared_string_part_refuses_under_both_policies() {
     assert!(seq.to_bytes().unwrap() == before_s && def.to_bytes().unwrap() == before_d, "Err changed bytes");
     assert!(def.take_structural_calc().is_none());
 }
+
+#[test]
+fn copy_record_retains_existing_strips_in_pre_insertion_coordinates() {
+    const PART: &str = "xl/worksheets/sheet1.xml";
+    let original = Workbook::new().unwrap().to_bytes().unwrap();
+    let mut pkg = ooxml_core::Package::from_bytes(original).unwrap();
+    let sheet = String::from_utf8(pkg.read_part(PART).unwrap()).unwrap();
+    let populated = sheet.replace(
+        "<sheetData/>",
+        "<sheetData><row r='1'><c r='A1'><f>SHEETS()</f><v>1</v></c></row></sheetData>",
+    );
+    assert_ne!(populated, sheet);
+    pkg.set_part(PART, populated.into_bytes()).unwrap();
+    let mut book = Workbook::from_bytes(pkg.to_bytes().unwrap()).unwrap();
+    book.copy_sheet(crate::SheetRef::Index(0), "Copy", 0).unwrap();
+    let calc = book.take_structural_calc().unwrap();
+    assert_eq!(calc.strips, [(0, at("A1"))]);
+    assert!(calc.removes_calc_chain);
+    assert_eq!(calc.sst_cells_removed, 0);
+}

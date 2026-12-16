@@ -11,6 +11,7 @@
 //! poisons the workbook (ADR-0009 §2).
 
 mod app_xml;
+mod copy_sheet;
 pub(crate) mod grid;
 mod names;
 mod name_edit;
@@ -23,6 +24,8 @@ mod table_rename;
 mod structural_calc_tests;
 #[cfg(test)]
 mod scan_prefilter_tests;
+#[cfg(test)]
+mod delete_prefilter_tests;
 
 /// The one sheet-prefix quoting rule (ADR-0009 §6 "Quoting"), shared by
 /// every writer of `Sheet!` prefixes (issue #112).
@@ -107,7 +110,8 @@ pub struct RewrittenLocation {
 /// the Journal's save to apply once (ADR-0024 §4.2 `StructuralCalc`, C3c).
 /// Recorded under every policy by [`Workbook::take_structural_calc`]'s
 /// producers (the row/column ops and `add_sheet`, `move_sheet`,
-/// `rename_sheet`, `delete_sheet`); `Err` and no-op calls record nothing.
+/// `rename_sheet`, `delete_sheet`, `copy_sheet`); `Err` and no-op calls
+/// record nothing.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub(crate) struct StructuralCalc {
     /// The cells the op's own ADR strips sequentially (ADR-0018 §3.7;
@@ -115,9 +119,12 @@ pub(crate) struct StructuralCalc {
     /// op: the cells `plan_strip` finds holding a cache. Empty under
     /// `KeepStaleCaches` without `validate_strips` (no plan runs there).
     /// `delete_sheet` leaves out the deleted sheet's own cells.
+    /// The `copy_sheet` record omits new-sheet cells, which have no pre-op
+    /// coordinates. The copy plan strips their caches directly.
     pub(crate) strips: Vec<(usize, CellIndex)>,
     /// The op meets its ADR's condition for removing `calcChain.xml`: a
     /// formula cell moved or deleted (ADR-0018 §3.7), or `delete_sheet`.
+    /// `copy_sheet` also invalidates the chain when it adds formula cells.
     pub(crate) removes_calc_chain: bool,
     /// The op meets its ADR's `fullCalcOnLoad` condition: any formula among
     /// its dependents, cached or not. Raw: manual mode and an already-set
@@ -224,6 +231,8 @@ struct Change {
     bytes: BTreeMap<String, Vec<u8>>,
     rewritten: Vec<RewrittenLocation>,
     removed_shared_refs: i64,
+    added_shared_refs: i64,
+    preserve_cache_attr_spelling: bool,
     allow_empty: bool,
     /// What the op removes that a style scan reads: with `keep.styles`, the style registry is
     /// kept when none of it reaches a maximum the registry holds (a delete, ADR-0024 C6f
@@ -706,6 +715,7 @@ impl Workbook {
             let gone_part = |part: &str| gone.iter().any(|&g| self.sheets[g].part.as_deref() == Some(part));
             strips = strip.cells.iter().copied().filter(|(s, _)| !gone.contains(s)).collect();
             if self.policy == CalcPolicy::StripDependentCaches {
+                let preserve = change.preserve_cache_attr_spelling;
                 let skip: Vec<bool> = strip.sheets.iter().map(|(part, _)| gone_part(part)).collect();
                 for ((part, positions), skip) in strip.sheets.iter().zip(skip) {
                     if skip {
@@ -715,7 +725,7 @@ impl Workbook {
                     let mut cleared = crate::registry::styles::StyleUses::default();
                     cleared.add_stripped(change.doc(&mut self.pkg, part)?, positions);
                     change.style_removal.get_or_insert_with(Default::default).merge(&cleared);
-                    change.removed_shared_refs += strip_cells(change.doc(&mut self.pkg, part)?, positions)?;
+                    change.removed_shared_refs += strip_cells(change.doc(&mut self.pkg, part)?, positions, preserve)?;
                 }
             }
         }
@@ -729,7 +739,8 @@ impl Workbook {
 
     /// Updates the optional count in the same plan as the sheet changes.
     fn stage_shared_string_count(&mut self, change: &mut Change) -> Result<()> {
-        if change.removed_shared_refs == 0 {
+        let delta = change.added_shared_refs - change.removed_shared_refs;
+        if delta == 0 {
             return Ok(());
         }
         let rels = self.pkg.relationships(&self.workbook_part)?;
@@ -744,9 +755,10 @@ impl Workbook {
         for p in crate::registry::census_sheet_parts(self) {
             refs += crate::registry::scan_sheet(&self.pkg.read_part(&p)?)?.shared as i64;
         }
-        let remaining = refs - change.removed_shared_refs;
-        change.doc(&mut self.pkg, &part)?.lens_mut::<sml::SharedStringTable>()?
-            .set_attr(count, &remaining.to_string())?;
+        let remaining = refs + delta;
+        let mut sst = change.doc(&mut self.pkg, &part)?.lens_mut::<sml::SharedStringTable>()?;
+        sst.preserve_attribute_spelling();
+        sst.set_attr(count, &remaining.to_string())?;
         Ok(())
     }
 
@@ -898,15 +910,22 @@ impl Workbook {
 
     /// `tabSelected` only on the active sheet (ADR-0009 review m11).
     fn select_tab(&mut self, change: &mut Change, active: Option<usize>, skip: &[usize]) -> Result<()> {
-        for (i, s) in self.sheets.clone().iter().enumerate() {
+        for i in 0..self.sheets.len() {
+            let s = &self.sheets[i];
             if s.kind != SheetKind::Worksheet || skip.contains(&i) {
                 continue;
             }
-            let Some(part) = &s.part else { continue };
+            let Some(part) = s.part.clone() else { continue };
+            let part = &part;
             let want = Some(i) == active;
             let has = {
-                let d = change.docs.get(part).map_or_else(|| self.pkg.xml_part(part).map(|d| d.root().clone()), |d| Ok(d.root().clone()))?;
-                d.elements()
+                // borrowed, not cloned: the root of a big sheet is the whole sheet
+                let d = match change.docs.get(part) {
+                    Some(d) => d,
+                    None => self.pkg.xml_part(part)?,
+                };
+                d.root()
+                    .elements()
                     .find(|e| e.is(sml::SheetViews::QNAME))
                     .is_some_and(|v| v.elements().any(|e| matches!(e.attr(ooxml_core::QName::new("", "tabSelected")).map(str::trim), Some("1" | "true"))))
             };
@@ -1051,14 +1070,6 @@ impl Workbook {
             let content = NEW_SHEET.replace("{h}", &self.default_row_height()?);
             (format!("{dir}/sheet{{}}.xml"), CT_WORKSHEET, REL_WORKSHEET, SheetKind::Worksheet, content)
         };
-        let pos32 = position as u32;
-        {
-            let doc = change.doc(&mut self.pkg, &wb_part)?;
-            remap_local_names(doc, &|i| Some(if i >= pos32 { i + 1 } else { i }))?;
-            let mut visible: Vec<bool> = self.sheets.iter().map(|s| s.visible).collect();
-            visible.insert(position, true);
-            Self::remap_views(doc, &|i| if i >= pos32 { i + 1 } else { i }, &visible)?;
-        }
         // the plan: part, relationship, then the <sheet> with its r:id
         let doc = XmlDocument::parse(content.as_bytes())?;
         let mut plan = RegistryPlan::new(&self.pkg);
@@ -1067,34 +1078,7 @@ impl Workbook {
         if let Some(chart) = chart {
             chart.stage(self, &mut plan, &part)?;
         }
-        {
-            let doc = change.doc(&mut self.pkg, &wb_part)?;
-            if self.sheets.is_empty() && !doc.root().elements().any(|node| node.is(sml::Sheets::QNAME)) {
-                doc.lens_mut::<sml::Workbook>()?.insert::<sml::Sheets>()?;
-            }
-            let mut sheets = sheets_lens(doc)?;
-            let mut seen = 0usize;
-            // `r:id` needs the relationships namespace in scope: declared on
-            // the new element when the workbook does not bind it (PR #45)
-            let decl = [ooxml_core::NsDecl { prefix: "r", uri: R_NS }];
-            let mut s = sml::SheetViewMut(sheets.insert_by_with_ns::<sml::Sheet>(
-                |_, n| {
-                    let hit = n.is(sml::Sheet::QNAME) && seen == position;
-                    if n.is(sml::Sheet::QNAME) {
-                        seen += 1;
-                    }
-                    hit
-                },
-                &decl,
-            )?);
-            s.set_name(name)?;
-            s.set_sheet_id(sheet_id)?;
-            s.0.set_attr(ooxml_core::QName::new(R_NS, "id"), &rid)?;
-        }
-        let before = self.listed()?;
-        let mut after = before.clone();
-        after.insert(position, Listed { name: name.to_owned(), kind, very_hidden: false });
-        self.stage_app_xml(&mut change, &before, &after, None, None)?;
+        self.stage_sheet_insertion(&mut change, name, position, sheet_id, kind, &rid)?;
         // the invalidation above may have stripped `t="s"` caches: `sst/@count` follows them
         // (as `commit` does for the other ops), so the file's count equals a fresh scan's
         self.stage_shared_string_count(&mut change)?;
@@ -1125,6 +1109,55 @@ impl Workbook {
             self.finish(plan, change)?;
         }
         self.record_structural(inv, false, 0);
+        Ok(())
+    }
+
+    fn stage_sheet_insertion(
+        &mut self,
+        change: &mut Change,
+        name: &str,
+        position: usize,
+        sheet_id: u32,
+        kind: SheetKind,
+        rid: &str,
+    ) -> Result<()> {
+        let wb_part = self.workbook_part.clone();
+        let pos32 = position as u32;
+        {
+            let doc = change.doc(&mut self.pkg, &wb_part)?;
+            remap_local_names(doc, &|i| Some(if i >= pos32 { i + 1 } else { i }))?;
+            let mut visible: Vec<bool> = self.sheets.iter().map(|s| s.visible).collect();
+            visible.insert(position, true);
+            Self::remap_views(doc, &|i| if i >= pos32 { i + 1 } else { i }, &visible)?;
+        }
+        {
+            let doc = change.doc(&mut self.pkg, &wb_part)?;
+            if self.sheets.is_empty() && !doc.root().elements().any(|node| node.is(sml::Sheets::QNAME)) {
+                doc.lens_mut::<sml::Workbook>()?.insert::<sml::Sheets>()?;
+            }
+            let mut sheets = sheets_lens(doc)?;
+            let mut seen = 0usize;
+            // `r:id` needs the relationships namespace in scope: declared on
+            // the new element when the workbook does not bind it (PR #45)
+            let decl = [ooxml_core::NsDecl { prefix: "r", uri: R_NS }];
+            let mut s = sml::SheetViewMut(sheets.insert_by_with_ns::<sml::Sheet>(
+                |_, n| {
+                    let hit = n.is(sml::Sheet::QNAME) && seen == position;
+                    if n.is(sml::Sheet::QNAME) {
+                        seen += 1;
+                    }
+                    hit
+                },
+                &decl,
+            )?);
+            s.set_name(name)?;
+            s.set_sheet_id(sheet_id)?;
+            s.0.set_attr(ooxml_core::QName::new(R_NS, "id"), rid)?;
+        }
+        let before = self.listed()?;
+        let mut after = before.clone();
+        after.insert(position, Listed { name: name.to_owned(), kind, very_hidden: false });
+        self.stage_app_xml(change, &before, &after, None, None)?;
         Ok(())
     }
 
@@ -2008,8 +2041,11 @@ impl Workbook {
                 return Err(Error::CustomViewReferencesSheet);
             }
         }
+        use crate::workbook::{prof, tick};
         let set = self.closed_set(&part)?;
+        let t = tick();
         self.check_tables_and_pivots(&entry.name, &set)?;
+        prof("delete: check_tables_and_pivots", t);
         let mut skip = set.clone();
         skip.extend(self.calc_chain.clone());
         // rewrites
@@ -2017,7 +2053,9 @@ impl Workbook {
         let names: Vec<String> = self.sheets.iter().map(|s| s.name.clone()).collect();
         let worksheet: Vec<bool> = self.sheets.iter().map(|s| s.kind == SheetKind::Worksheet).collect();
         let edit = PrefixEdit::Delete { deleted: d, order, names, worksheet };
+        let t = tick();
         let _ = self.closed_world_scan(&entry.name, &skip, &edit)?;
+        prof("delete: closed_world_scan", t);
         let mut change = Change { allow_empty: allow_empty && visible.is_empty(), ..Change::default() };
         let mut removal = crate::registry::styles::StyleUses::default();
         if entry.kind == SheetKind::Worksheet && set.iter().any(|p| same_name(p, &part)) {
@@ -2090,7 +2128,9 @@ impl Workbook {
         };
         // the active sheet after the delete, as an old position
         let active_old = active.map(|a| if a as usize >= d { a as usize + 1 } else { a as usize });
+        let t = tick();
         self.select_tab(&mut change, active_old, &[d])?;
+        prof("delete: select_tab", t);
         let before = self.listed()?;
         let mut after = before.clone();
         after.remove(d);
@@ -2262,6 +2302,12 @@ impl Workbook {
             }
             names_on_sheet.extend(more);
         }
+        // what a refusal below needs in a part: a structured reference or slicer to a table of the
+        // set, a pivot or consolidation source (an unparsable pivot cache is always read)
+        let mut markers = vec!["worksheetSource", "rangeSet", "dataRef"];
+        if !tables.is_empty() {
+            markers.extend(["[", "tableSlicerCache"]);
+        }
         let parts: Vec<String> = self.pkg.part_names().filter(|p| !set.iter().any(|x| x == p)).map(str::to_owned).collect();
         for p in parts {
             let ct = self.pkg.content_type(&p).unwrap_or_default().to_ascii_lowercase();
@@ -2270,6 +2316,9 @@ impl Workbook {
                 continue;
             }
             let bytes = self.pkg.read_part(&p)?;
+            if !ct.ends_with("pivotcachedefinition+xml") && scan::part_lacks_markers(&bytes, &markers) {
+                continue;
+            }
             let Ok(d) = XmlDocument::parse(&bytes) else {
                 let text = fold(&String::from_utf8_lossy(&bytes));
                 if let Some((t, _)) = tables.iter().find(|(t, _)| text.contains(&format!("{}[", fold(t)))) {
@@ -2356,7 +2405,7 @@ fn collect_registered_formulas(
             return Ok(());
         }
         if matches!(row.id, 4 | 32 | 47) || row.syntax != Syntax::PivotSource
-            && match edit { PrefixEdit::Rename { .. } => row.rename, PrefixEdit::Delete { .. } => row.delete } != Rule::Rewrite
+            && row.sheet_rule(matches!(edit, PrefixEdit::Delete { .. })) != Rule::Rewrite
         {
             return Ok(());
         }
