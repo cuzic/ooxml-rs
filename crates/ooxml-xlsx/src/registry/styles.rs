@@ -431,17 +431,24 @@ fn style_value(node: &RawNode) -> Option<u32> {
 /// `memo_max` (the scan of the tree's source, which is the part's original bytes) and the edits
 /// (ADR-0024, "the style refresh of an edited sheet"): what the serializer re-renders is read from
 /// the tree (added), what it no longer writes of the source is read from the source (removed).
-/// The source's maximum survives when everything removed is strictly below it, so the result is
-/// `max(memo_max, added)`; otherwise `None` (read the whole part).
+/// The result is `max(memo_max, added)` when the source's maximum survives (everything removed is
+/// strictly below it) or when `added` reaches it: the output is verbatim source, whose values are
+/// all at most `memo_max`, and re-rendered nodes, which are all written and counted in `added`, so
+/// `added >= memo_max` (always so for a source without `s`) makes `added` the output's maximum.
+/// Otherwise `None` (read the whole part).
 fn edited_max_s(doc: &XmlDocument, memo_max: Option<u32>) -> Option<Option<u32>> {
     let mut d = StyleDelta::default();
     d.walk(doc.source(), doc.root());
     #[cfg(test)]
-    let at_max = crate::mutant_hooks::on(crate::mutant_hooks::Hook::StyleDeltaRemovedAtMax);
+    let (at_max, below, strict) = {
+        use crate::mutant_hooks::{Hook, on};
+        (on(Hook::StyleDeltaRemovedAtMax), on(Hook::StyleDeltaAddedBelowMax), on(Hook::StyleDeltaAddedAboveMax))
+    };
     #[cfg(not(test))]
-    let at_max = false;
+    let (at_max, below, strict) = (false, false, false);
     let survives = d.removed.is_none_or(|r| memo_max.is_some_and(|m| r < m || at_max && r == m));
-    (!d.opaque && survives).then(|| memo_max.max(d.added))
+    let reaches = if strict { d.added > memo_max } else { d.added >= memo_max.map(|m| m.saturating_sub(u32::from(below))) };
+    (!d.opaque && (survives || reaches)).then(|| memo_max.max(d.added))
 }
 
 /// Whether a start tag may hold an attribute named `s` or `style`: some `=` follows that name

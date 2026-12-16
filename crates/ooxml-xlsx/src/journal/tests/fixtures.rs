@@ -265,12 +265,19 @@ pub(crate) fn out_of_order_dependent_workbook() -> Vec<u8> {
 /// A synthetic sheet of `rows` x 10 numbers (A..J) plus `K = A*2` formulas
 /// with cached values, and a shared-string table.
 pub(crate) fn large_workbook(rows: u32) -> Vec<u8> {
+    large_workbook_with(rows, false)
+}
+
+/// [`large_workbook`]; `styled` gives column `B` `s="{r % 4}"`, so the largest `s` (3) is on
+/// every fourth row of the sheet.
+pub(crate) fn large_workbook_with(rows: u32, styled: bool) -> Vec<u8> {
     let mut sd = String::with_capacity(rows as usize * 300);
     for r in 1..=rows {
         sd.push_str(&format!(r#"<row r="{r}" spans="1:11">"#));
         for (i, c) in "ABCDEFGHIJ".chars().enumerate() {
+            let s = if styled && c == 'B' { format!(r#" s="{}""#, r % 4) } else { String::new() };
             sd.push_str(&format!(
-                r#"<c r="{c}{r}"><v>{}</v></c>"#,
+                r#"<c r="{c}{r}"{s}><v>{}</v></c>"#,
                 r as usize * 10 + i
             ));
         }

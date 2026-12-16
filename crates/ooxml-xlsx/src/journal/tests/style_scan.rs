@@ -165,6 +165,8 @@ fn edited_sheet_saves_with_the_style_delta_equal_saves_without_the_memo() {
             on(0, 0, 1, CellCall::StyleIndex(0)),
             rows(StepKind::Delete, 0),
             on(0, 6, 3, CellCall::Formula("1+1".into())),
+            // every row re-rendered: the largest `s` removed and added back (the delta)
+            rows(StepKind::Insert, 0),
         ]
     };
     for policy in [SavePolicy::Rebase, SavePolicy::Reopen] {
@@ -223,6 +225,50 @@ fn the_style_delta_falls_back_when_the_maximum_is_removed() {
 fn mutant_style_delta_removed_at_the_maximum_is_killed() {
     let _g = crate::mutant_hooks::Guard::set(crate::mutant_hooks::Hook::StyleDeltaRemovedAtMax);
     assert!(!kept_after(on(0, 0, 1, CellCall::StyleIndex(0))).0);
+}
+
+/// PR #609 open question 1: an edit that re-renders the cell holding the largest `s` (`B1`, 3)
+/// removes it and writes it back; `added` reaches the memo's maximum, so the delta is exact.
+/// A restyle of that cell below the maximum (removed 3, added 2) still reads the whole sheet.
+#[test]
+fn the_style_delta_is_taken_when_added_reaches_the_maximum() {
+    use crate::journal::ids::StepKind;
+    assert_eq!(kept_after(rows(StepKind::Insert, 0)), (true, 1));
+    assert_eq!(kept_after(on(0, 0, 1, CellCall::String("y".into()))), (true, 1));
+    assert_eq!(kept_after(on(0, 0, 1, CellCall::StyleIndex(2))), (true, 0));
+}
+
+/// Mutant: `added` one below the maximum counts as reaching it (the restyle to `s="2"`).
+#[test]
+fn mutant_style_delta_added_below_the_maximum_is_killed() {
+    let _g = crate::mutant_hooks::Guard::set(crate::mutant_hooks::Hook::StyleDeltaAddedBelowMax);
+    assert!(!kept_after(on(0, 0, 1, CellCall::StyleIndex(2))).0);
+}
+
+/// Mutant: only `added` above the maximum reaches it; correct, but the insert reads the whole sheet.
+#[test]
+fn mutant_style_delta_added_above_the_maximum_is_killed() {
+    let _g = crate::mutant_hooks::Guard::set(crate::mutant_hooks::Hook::StyleDeltaAddedAboveMax);
+    assert_ne!(kept_after(rows(crate::journal::ids::StepKind::Insert, 0)).1, 1);
+}
+
+/// A source without SML `s` (memo maximum `None`): a deleted row holds a foreign `c s="9"`, which
+/// the lexical reader counts as removed and the census does not; the result is `added` (none).
+#[test]
+fn the_style_delta_without_a_source_maximum_is_added() {
+    let verify = VERIFY_SCAN_MEMO.replace(false);
+    let s1 = r#"<sheetData><row r="1"><c r="A1"><v>1</v></c></row><row r="2"><x:c xmlns:x="urn:x" s="9"/><c r="A2"><v>2</v></c></row><row r="3"><c r="A3"><v>3</v></c></row></sheetData>"#;
+    let base = package(&[("Sheet1", s1.into())], &[plain("x")], None, &custom_styles(false));
+    let mut wb = crate::workbook::Workbook::from_bytes(base).unwrap();
+    let (_, memo) = Styles::activate_with(&mut wb, None).unwrap();
+    wb.worksheet_by_index(0).unwrap().delete_rows(1, 1).unwrap();
+    let hits = SCAN_DELTA_HITS.get();
+    let (with, with_scan) = Styles::activate_with(&mut wb, Some(&memo)).unwrap();
+    let hits = SCAN_DELTA_HITS.get() - hits;
+    let (whole, whole_scan) = Styles::activate_with(&mut wb, None).unwrap();
+    VERIFY_SCAN_MEMO.set(verify);
+    assert!(with.dump() == whole.dump() && with_scan == whole_scan);
+    assert_eq!(hits, 1);
 }
 
 /// Mutant: the source content a node no longer writes (a deleted row) is not read.
