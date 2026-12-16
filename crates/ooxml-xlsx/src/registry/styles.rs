@@ -4786,4 +4786,62 @@ mod style_delta_tests {
         assert!(removed(r#"<c r="A2" s="&bogus;"/>"#).1);
         assert!(removed(r#"<c r="A2" s="1></c>"#).1);
     }
+
+    /// A sheet whose `sheetData` holds `rows`; path `[0, i]` is row `i`.
+    fn sheet(rows: &str) -> XmlDocument {
+        XmlDocument::parse(format!(r#"<worksheet xmlns="{}"><sheetData>{rows}</sheetData></worksheet>"#, crate::SML_NS).as_bytes()).unwrap()
+    }
+
+    /// Re-renders row `i`'s start tag (a changed `spans`).
+    fn touch(doc: &mut XmlDocument, i: usize) {
+        doc.lens_mut_at::<sml::Row>(&[0, i]).unwrap().set_attr(QName::new("", "spans"), "1:1").unwrap();
+    }
+
+    const ROWS: &str = r#"<row r="1" s="1"><c r="A1" s="3"/></row><row r="2" s="2"/>"#;
+
+    // m2 (c), removed text the lexical reader cannot read, has no parsed tree: the core parser
+    // refuses the same attribute text (`removed_text_counts_...` covers `add_removed_text`).
+
+    /// The cases below fall back only for the reason each names: the same edit without it
+    /// takes the delta.
+    #[test]
+    fn a_re_rendered_tag_without_a_reason_to_fall_back_takes_the_delta() {
+        let mut doc = sheet(ROWS);
+        touch(&mut doc, 1);
+        assert_eq!(edited_max_s(&doc, Some(3)), Some(Some(3)));
+    }
+
+    /// PR #609 round 1, m2 (a): a namespace declaration on a re-rendered tag, in the tree or only
+    /// in its source tag (the tree's row is another tree's, at the same offsets, without it).
+    #[test]
+    fn a_namespace_declaration_on_a_re_rendered_tag_falls_back() {
+        let mut doc = sheet(ROWS);
+        doc.lens_mut_at::<sml::Row>(&[0, 1]).unwrap().ensure_namespace_prefix(ooxml_core::NsDecl::new("x", "urn:x")).unwrap();
+        assert_eq!(edited_max_s(&doc, Some(3)), None);
+
+        let decl = r#"<row r="1" s="1" xmlns:x="urn:x"><c r="A1" s="3"/></row><row r="2" s="2"/>"#;
+        let none = r#"<row r="1" s="1" abcdefg="urn:x"><c r="A1" s="3"/></row><row r="2" s="2"/>"#;
+        let mut other = sheet(none);
+        touch(&mut other, 0);
+        let row = other.root().children()[0].as_element().unwrap().children()[0].as_element().unwrap().clone();
+        let mut doc = sheet(decl);
+        assert!(doc.replace_element_at(&[0, 0], row, |_, _| false));
+        assert!(!doc.root().children()[0].as_element().unwrap().children()[0].as_element().unwrap().attrs().iter().any(|a| a.name().is_namespace_declaration()));
+        assert_eq!(edited_max_s(&doc, Some(3)), None);
+    }
+
+    /// PR #609 round 1, m2 (b): a child the serializer writes as its source span out of source
+    /// order (moved, reordered) or twice (duplicated).
+    #[test]
+    fn a_moved_or_duplicated_child_falls_back() {
+        let mut doc = sheet(ROWS);
+        let row = doc.remove_element_at(&[0, 1], |_, _| false).unwrap();
+        assert!(doc.insert_element_at(&[0], 0, row));
+        assert_eq!(edited_max_s(&doc, Some(3)), None);
+
+        let mut doc = sheet(ROWS);
+        let row = doc.root().children()[0].as_element().unwrap().children()[1].as_element().unwrap().clone();
+        assert!(doc.insert_element_at(&[0], 2, row));
+        assert_eq!(edited_max_s(&doc, Some(3)), None);
+    }
 }

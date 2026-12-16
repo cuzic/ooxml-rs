@@ -266,3 +266,58 @@ fn detached_scan_is_whole() -> bool {
     VERIFY_SCAN_MEMO.set(verify);
     with.dump() == whole.dump() && with_scan == whole_scan
 }
+
+/// PR #609 round 1, m1: `Sheet1` has its largest `style` (2) on `col` B, above every cell's `s`.
+fn col_base() -> Vec<u8> {
+    let s1 = r#"<cols><col min="2" max="2" width="10" style="2" customWidth="1"/></cols><sheetData><row r="1"><c r="A1" s="1"><v>1</v></c><c r="C1" s="1"><v>2</v></c></row></sheetData>"#;
+    let s2 = r#"<sheetData><row r="1"><c r="A1" s="1"><v>5</v></c></row></sheetData>"#;
+    package(&[("Sheet1", s1.into()), ("Sheet2", s2.into())], &[plain("x")], None, &custom_styles(false))
+}
+
+/// Verification off: a scan (the memo), `edit` of `Sheet1`, an activation with the memo;
+/// whether it equals a whole scan, and how often the delta was taken.
+fn col_edit_scan_is_whole(edit: impl FnOnce(&mut crate::Worksheet<'_>)) -> (bool, usize) {
+    let verify = VERIFY_SCAN_MEMO.replace(false);
+    let mut wb = crate::workbook::Workbook::from_bytes(col_base()).unwrap();
+    let (_, memo) = Styles::activate_with(&mut wb, None).unwrap();
+    edit(&mut wb.worksheet_by_index(0).unwrap());
+    let hits = SCAN_DELTA_HITS.get();
+    let (with, with_scan) = Styles::activate_with(&mut wb, Some(&memo)).unwrap();
+    let hits = SCAN_DELTA_HITS.get() - hits;
+    let (whole, whole_scan) = Styles::activate_with(&mut wb, None).unwrap();
+    VERIFY_SCAN_MEMO.set(verify);
+    (with.dump() == whole.dump() && with_scan == whole_scan, hits)
+}
+
+/// Deleting the `col` that holds the maximum falls back (mutant B: removed text ignores `col`);
+/// a new `col` above the maximum takes the delta and counts it (mutant E: `added` ignores `col`).
+#[test]
+fn the_style_delta_reads_col_style() {
+    assert_eq!(col_edit_scan_is_whole(|ws| _ = ws.delete_cols(1, 1).unwrap()), (true, 0));
+    assert_eq!(col_edit_scan_is_whole(|ws| ws.set_column_style_index(4, 4, 3).unwrap()), (true, 1));
+}
+
+/// Column edits through the Journal, verification on: each activation that used the memo is
+/// compared with a whole scan.
+#[test]
+fn column_edits_save_with_the_style_delta_verified() {
+    use crate::journal::ids::{Axis, StepKind};
+    let cols = |kind, at| OpInput { sheet: 0, kind: OpKind::Structural { axis: Axis::Col, kind, at, count: 1 } };
+    for policy in [SavePolicy::Rebase, SavePolicy::Reopen] {
+        let mut j = Journal::open(col_base()).unwrap();
+        j.set_save_policy(policy);
+        j.save().unwrap();
+        let hits = SCAN_DELTA_HITS.get();
+        for op in [
+            OpInput { sheet: 0, kind: OpKind::Cols { first: 5, last: 5, call: crate::journal::op::ColCall::Width(20.0) } },
+            cols(StepKind::Insert, 0),
+            on(0, 0, 4, CellCall::Number(3.0)),
+            cols(StepKind::Delete, 2),
+        ] {
+            put(&mut j, op);
+            j.save().unwrap();
+            assert!(registry_is_a_whole_scan(&mut j) || policy == SavePolicy::Reopen, "{policy:?}");
+        }
+        assert!(SCAN_DELTA_HITS.get() > hits, "{policy:?}: the style delta was never taken");
+    }
+}
