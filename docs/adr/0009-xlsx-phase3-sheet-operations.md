@@ -1159,14 +1159,3 @@ definition is always parsed (one that does not parse refuses when its text names
 runs a corpus (structured references, hidden or not, slicers, pivot sources by sheet, table and name, consolidation
 sources, in well-formed and broken custom parts, pivot caches, a worksheet, a defined name, a relationships part and
 a part that is not UTF-8 (PR #599 round 1 m1)) with the prefilter on and off and requires equal outcomes.
-
-### Post-acceptance note — `select_tab` skips worksheets that cannot hold `tabSelected` (perf)
-
-`select_tab` (the active sheet alone carries `tabSelected`, review m11; used by `delete_sheet` and `set_sheet_state`)
-no longer parses a worksheet that is not to be selected, has no staged or parsed tree, and whose raw bytes contain
-no `tabSelected` and no hazard of the note above (`scan::lacks_tab_selected`): an attribute name is spelled literally
-in its start tag, so such a sheet has nothing to remove. The output is unchanged. One refusal can go: a worksheet
-that the parse refuses for a reason the bytes test does not see (nesting deeper than `max_depth`, an encoding
-declaration the parser refuses) and that the op does not otherwise parse no longer makes `set_sheet_state` fail
-(`delete_sheet` parses every worksheet in its rewrite pass first); a DOCTYPE or invalid UTF-8 is still parsed and refused.
-`select_tab_prefilter_tests.rs` compares the prefilter on and off over a corpus (see ADR-0024 C6f follow-up 6).

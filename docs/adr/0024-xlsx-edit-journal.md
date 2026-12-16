@@ -3999,32 +3999,28 @@ Numbers follow the bibliography compiled for this ADR (Evidence, above).
   and `verify_narrow` compares each narrowed rebuild with a whole one in tests. The orphan scan stays skipped: the
   old census had no block, and the delete removes the sheet's part with it. (b) *`select_tab`'s staging is not a
   touch.* A worksheet that `select_tab` alone staged (to set or remove `sheetView/@tabSelected`, the active sheet's
-  mark, ADR-0009 m11) is left out of `touched` (`Change::views_only`; any later `Change::doc` of the part takes it out):
+  mark, ADR-0009 m11) is left out of `touched`: `select_tab` returns them and runs last, right before `commit_with_views`, so nothing
+  restages them in between (PR #603 round 1 m1, n1):
   no census entry, row index or context reads that attribute. Without this the big active sheet was scanned and
   indexed again after every delete that moved the active tab. Mutant: `VIEWS_ONLY_OFF` ->
-  `mutant_tab_staging_counts_as_touched_is_killed`. (c) *`select_tab` prefilter.* A worksheet that is not to be
-  selected, has no staged or parsed tree, and whose raw bytes hold no `tabSelected` and no hazard
-  (`scan::lacks_tab_selected`, the delete prefilter's `part_lacks_markers`) is not parsed. A `delete_sheet` parses every
-  worksheet in its rewrite pass before, so this saves the parse for `set_sheet_state` (hide); the delete's
-  `select_tab` time is the clone of the active sheet it stages, which this does not change. A worksheet that fails
-  the parse for a reason the raw-byte test does not see (nesting deeper than `max_depth`, an encoding declaration the
-  parser refuses) and is not otherwise parsed by the op is no longer refused by `set_sheet_state`; a DOCTYPE and
-  invalid UTF-8 still are (hazards). (d) *Save.* The `Rebase` save after a delete does not fall back to the reopen
+  `mutant_tab_staging_counts_as_touched_is_killed`. (c) *No `select_tab` prefilter.* A raw-byte test (no `tabSelected`, no hazard) could skip the parse of a sheet
+  that is not to be selected, but it turned `set_sheet_state` refusals into `Ok` (a duplicated attribute, an unbound
+  prefix, nesting past `max_depth` in a sheet nothing else parses; PR #603 round 1 M1), and a delete parses every
+  worksheet in its rewrite pass anyway. `select_tab` parses every worksheet it may change;
+  `sheet_ops/select_tab_tests.rs` keeps those three refusals (`Err` => byte-identical). (d) *Save.* The `Rebase` save after a delete does not fall back to the reopen
   (test-only tally at 100,000 rows with 2,000 session ops: rebased 1, fell back 0). It costs more than after an
   add (about 2,300-2,600 ms against 1,600-2,200 ms in the same probe) because the rebase scans the census of the
   active sheet again (`formula_census` 740-850 ms against 12-18 ms): `select_tab` staged that sheet through the
   registry plan, which leaves the part detached, and the rebase counts a detached part as replaced
   (`to_bytes_rebasable_against`). Vouching for such a part is a change to the rebase's rule, not made here. (e) *Cost* (release, `measure::structural_ops_cost`, 100,000 rows,
-  median of 3; "before" = `OOXML_NARROW_OFF=1 OOXML_TAB_OFF=1`, main's path): `delete_sheet` op 1,005 -> 640-680 ms
+  median of 3; "before" = `OOXML_NARROW_OFF=1`, main's path): `delete_sheet` op 1,005 -> 640-680 ms
   (`formula_census` 197-200 -> 11-22 ms, `load_context(first_visible)` 156-160 -> 0 ms; `select_tab` 118-380 ms
   both, the clone); the Journal save after it 2,194 -> 2,181-2,193 ms (unchanged). (f) *Checks.*
   `journal/tests/narrow.rs`: deletes in front, of a chart sheet, inside a 3D range, of a 3D endpoint, of a sheet with
   a local name, under `Deferred`, after session edits, down to zero sheets, each against a fresh open (`fresh_diff`);
   Journal sessions with deletes under `Reopen` and `Rebase` (the strict `check_shadow` + `compare`, every save rebased,
   same bytes); refused deletes change neither bytes nor state; the stale-key mutant after a delete.
-  `sheet_ops/select_tab_prefilter_tests.rs`: a corpus of `sheetView` spellings (on, off, `true`, padded, prefixed,
-  hidden by a reference, in a comment, a PI, text) x active tab x DOCTYPE x delete / hide, prefilter on and off, equal
-  outcomes, `Err` => byte-identical.
+  `sheet_ops/select_tab_tests.rs`: the three refusals of (c).
 - **C6g: the rebase covers a worksheet's relationships part that only gained hyperlink relationships (2026-12-08).**
   (a) *Which saves.* The tally of C6f's fallbacks (same cases and seed) had `xl/worksheets/_rels/sheet1.xml.rels`
   in every fallback of oracle 12 (420) and 12 structural (104), and in 297 of oracle 13's 325 and 117 of 13

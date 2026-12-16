@@ -25,7 +25,7 @@ mod scan_prefilter_tests;
 #[cfg(test)]
 mod delete_prefilter_tests;
 #[cfg(test)]
-mod select_tab_prefilter_tests;
+mod select_tab_tests;
 
 /// The one sheet-prefix quoting rule (ADR-0009 §6 "Quoting"), shared by
 /// every writer of `Sheet!` prefixes (issue #112).
@@ -219,10 +219,6 @@ struct Change {
     narrow: Option<Vec<Option<usize>>>,
     /// The parts the op staged (a trees' or bytes' name), noted when they are staged.
     touched: HashSet<String>,
-    /// Worksheets staged only to set or remove `sheetView/@tabSelected` (`select_tab`): no
-    /// census entry, row index or context reads that attribute, so they are not `touched` for
-    /// the narrowed rebuild. A later [`Change::doc`] of the part takes it out.
-    views_only: HashSet<String>,
     docs: BTreeMap<String, XmlDocument>,
     /// Parts rewritten at the byte level (charts: only the `c:f` text
     /// changes, every other byte is kept).
@@ -293,7 +289,6 @@ impl Change {
     }
 
     fn doc(&mut self, pkg: &mut Package, part: &str) -> Result<&mut XmlDocument> {
-        self.views_only.remove(part);
         if !self.docs.contains_key(part) {
             let d = pkg.xml_part(part)?.clone();
             self.docs.insert(part.to_owned(), d);
@@ -799,7 +794,15 @@ impl Workbook {
     }
 
     /// Stages the change's clones and runs `steps`, applies, rebuilds.
-    fn commit(&mut self, mut change: Change, steps: impl FnOnce(&mut RegistryPlan, &Package) -> Result<()>) -> Result<Vec<RewrittenLocation>> {
+    fn commit(&mut self, change: Change, steps: impl FnOnce(&mut RegistryPlan, &Package) -> Result<()>) -> Result<Vec<RewrittenLocation>> {
+        self.commit_with_views(change, &HashSet::new(), steps)
+    }
+
+    /// [`Workbook::commit`], with the worksheets `select_tab` alone staged (its return value,
+    /// passed straight here so that nothing restages them in between): no census entry, row
+    /// index or context reads `sheetView/@tabSelected`, so they are not `touched` for the
+    /// narrowed rebuild.
+    fn commit_with_views(&mut self, mut change: Change, views_only: &HashSet<String>, steps: impl FnOnce(&mut RegistryPlan, &Package) -> Result<()>) -> Result<Vec<RewrittenLocation>> {
         let mut plan = RegistryPlan::new(&self.pkg);
         // staged content first: the removals' reference scans read it
         self.stage_shared_string_count(&mut change)?;
@@ -816,7 +819,7 @@ impl Workbook {
         }
         #[cfg(test)]
         let deleting = change.deleting;
-        let Change { docs, bytes, rewritten, allow_empty, keep, removed_shared_refs, style_removal, narrow, mut touched, views_only, .. } = change;
+        let Change { docs, bytes, rewritten, allow_empty, keep, removed_shared_refs, style_removal, narrow, mut touched, .. } = change;
         touched.extend(docs.keys().filter(|k| !views_only.contains(*k)).chain(bytes.keys()).cloned());
         #[cfg(test)]
         let deleted_refs = change.deleted_refs;
@@ -900,8 +903,10 @@ impl Workbook {
         Ok(first_active)
     }
 
-    /// `tabSelected` only on the active sheet (ADR-0009 review m11).
-    fn select_tab(&mut self, change: &mut Change, active: Option<usize>, skip: &[usize]) -> Result<()> {
+    /// `tabSelected` only on the active sheet (ADR-0009 review m11). Returns the worksheets it
+    /// alone staged, for [`Workbook::commit_with_views`]: call it last, right before the commit.
+    fn select_tab(&mut self, change: &mut Change, active: Option<usize>, skip: &[usize]) -> Result<HashSet<String>> {
+        let mut views_only = HashSet::new();
         for i in 0..self.sheets.len() {
             let s = &self.sheets[i];
             if s.kind != SheetKind::Worksheet || skip.contains(&i) {
@@ -910,16 +915,6 @@ impl Workbook {
             let Some(part) = s.part.clone() else { continue };
             let part = &part;
             let want = Some(i) == active;
-            // nothing to remove, and the raw part cannot spell the attribute: the parse is skipped
-            // (an attribute name is literal in its start tag; `part_lacks_markers` also refuses
-            // anything that could produce markup). A staged or parsed tree is read instead.
-            if !want
-                && !change.docs.contains_key(part)
-                && self.pkg.parsed_part(part).is_none()
-                && scan::lacks_tab_selected(&self.pkg.read_part(part)?)
-            {
-                continue;
-            }
             let has = {
                 // borrowed, not cloned: the root of a big sheet is the whole sheet
                 let d = match change.docs.get(part) {
@@ -949,10 +944,10 @@ impl Workbook {
                 }
             }
             if fresh && !views_only_off() {
-                change.views_only.insert(part.clone());
+                views_only.insert(part.clone());
             }
         }
-        Ok(())
+        Ok(views_only)
     }
 
     /// Formulas with a 3-D reference or a `SHEET`/`SHEETS` call (ADR-0009
@@ -1379,9 +1374,6 @@ impl Workbook {
             }
             Self::remap_views(doc, &|x| x, &visible)?
         };
-        if state != SheetState::Visible {
-            self.select_tab(&mut change, active.map(|a| a as usize), &[])?;
-        }
         let before = self.listed()?;
         let mut after = before.clone();
         after[i].very_hidden = state == SheetState::VeryHidden;
@@ -1390,7 +1382,8 @@ impl Workbook {
         // cell: kept, unless the workbook part has a text the style scan reads (the attribute
         // it rewrites might be that text)
         change.keep = Keep::ALL.unless_style_scan_text(&[String::from_utf8_lossy(&self.pkg.read_part(&wb_part)?).as_ref()]);
-        self.commit(change, |_, _| Ok(())).map(drop)
+        let views_only = if state != SheetState::Visible { self.select_tab(&mut change, active.map(|a| a as usize), &[])? } else { HashSet::new() };
+        self.commit_with_views(change, &views_only, |_, _| Ok(())).map(drop)
     }
 
     /// Sets (`Some(0xRRGGBB)`) or removes (`None`) a worksheet's tab colour
@@ -2123,9 +2116,6 @@ impl Workbook {
         };
         // the active sheet after the delete, as an old position
         let active_old = active.map(|a| if a as usize >= d { a as usize + 1 } else { a as usize });
-        let t = tick();
-        self.select_tab(&mut change, active_old, &[d])?;
-        prof("delete: select_tab", t);
         let before = self.listed()?;
         let mut after = before.clone();
         after.remove(d);
@@ -2137,7 +2127,10 @@ impl Workbook {
         let keep_chain = self.policy == CalcPolicy::Deferred;
         let set_refs: Vec<String> = set.clone();
         let removed_table_max = self.removed_table_max(&set);
-        let out = self.commit(change, move |plan, pkg| {
+        let t = tick();
+        let views_only = self.select_tab(&mut change, active_old, &[d])?;
+        prof("delete: select_tab", t);
+        let out = self.commit_with_views(change, &views_only, move |plan, pkg| {
             let names: Vec<&str> = set_refs.iter().map(String::as_str).collect();
             plan.remove_parts(pkg, &names, &[sheet_relationship])?;
             if !keep_chain && let Some(cc) = &calc_chain {
