@@ -12,7 +12,6 @@ use ooxml_schema::sml;
 use crate::census::FKind;
 use crate::edit::CellOp;
 use crate::error::{Error, Result};
-use crate::formula::precedents::{NameDef, Scope, fold};
 use crate::protect::{MANAGED, MANAGED_WORKBOOK, SheetProtection, SheetProtectionModel, WorkbookProtection};
 use crate::reference::{CellIndex, CellRange};
 use crate::sheet_ops::quote_sheet;
@@ -274,20 +273,17 @@ impl Workbook {
         if let Some(t) = ctx.tables.iter().find(|t| t.range.intersects(&r)) {
             return Err(Error::TableOverlap { range: r.to_string(), table: t.name.clone() });
         }
-        // the sheet's autoFilter
         let part = self.sheet_part(sheet);
-        {
-            let doc = self.pkg.xml_part_mut(&part)?;
-            let mut ws = doc.lens_mut::<sml::Worksheet>()?;
-            match ws.child_mut::<sml::AutoFilter>() {
-                Some(af) => {
-                    let busy = af.node().elements().any(|e| e.is(sml::FilterColumn::QNAME) || e.is(sml::SortState::QNAME));
-                    if busy {
-                        return Err(Error::AutoFilterExists);
-                    }
-                }
-                None => ws.check_insert::<sml::AutoFilter>()?,
-            }
+        let mut worksheet = self.pkg.xml_part(&part)?.clone();
+        let mut ws = worksheet.lens_mut::<sml::Worksheet>()?;
+        let mut af = ws.get_or_insert::<sml::AutoFilter>()?;
+        if af.node().elements().any(|e| e.is(sml::FilterColumn::QNAME) || e.is(sml::SortState::QNAME)) {
+            return Err(Error::AutoFilterExists);
+        }
+        let reference = r.to_string();
+        let same_filter = af.node().attr(REF) == Some(reference.as_str());
+        if !same_filter {
+            af.set_attr(REF, &reference)?;
         }
         // the sheet-local _xlnm._FilterDatabase
         let local = sheet as u32;
@@ -313,72 +309,31 @@ impl Workbook {
         if existing.len() > 1 {
             return Err(Error::DuplicateBuiltInName { name: FILTER_DATABASE.into() });
         }
-        if let Some((_, c)) = self.census.alive().find(|(_, c)| c.text.to_ascii_lowercase().contains("_filterdatabase")) {
-            return Err(Error::NameInUse { name: FILTER_DATABASE.into(), cell: format!("{}!{}", self.sheets[c.sheet].name, c.at) });
-        }
-        // a defined name that refers to it (formulas using that name would
-        // need re-analysis): refused as well
-        {
-            let doc = self.pkg.xml_part(&wb_part)?;
-            let wb = doc.lens::<sml::Workbook>()?;
-            if let Some(dn) = wb.child::<sml::DefinedNames>()
-                && let Some(n) = dn.raw().elements().find(|e| {
-                    e.is(sml::DefinedName::QNAME)
-                        && !e.attr(sml::DefinedName::ATTR_NAME).is_some_and(|n| n.eq_ignore_ascii_case(FILTER_DATABASE))
-                        && e.text().to_ascii_lowercase().contains("_filterdatabase")
-                })
-            {
-                let name = n.attr(sml::DefinedName::ATTR_NAME).unwrap_or_default();
-                return Err(Error::NameInUse { name: FILTER_DATABASE.into(), cell: format!("defined name {name}") });
+        let mut doc = self.pkg.xml_part(&wb_part)?.clone();
+        let mut w = doc.lens_mut::<sml::Workbook>()?;
+        let mut dn = w.get_or_insert::<sml::DefinedNames>()?;
+        let item = match existing.first() {
+            Some(&i) => i,
+            None => {
+                let mut n = dn.insert::<sml::DefinedName>()?;
+                n.set_attr(sml::DefinedName::ATTR_NAME, FILTER_DATABASE)?;
+                n.set_attr(sml::DefinedName::ATTR_LOCAL_SHEET_ID, &local.to_string())?;
+                *n.path().last().expect("a child")
             }
+        };
+        let mut name = dn.into_child_at::<sml::DefinedName>(item).expect("planned");
+        let hidden = matches!(name.node().attr(sml::DefinedName::ATTR_HIDDEN), Some("1" | "true"));
+        if !hidden {
+            name.set_attr(sml::DefinedName::ATTR_HIDDEN, "1")?;
         }
-        if existing.is_empty() {
-            let doc = self.pkg.xml_part_mut(&wb_part)?;
-            let mut wb = doc.lens_mut::<sml::Workbook>()?;
-            match wb.child_mut::<sml::DefinedNames>() {
-                Some(dn) => dn.check_insert::<sml::DefinedName>()?,
-                None => wb.check_insert::<sml::DefinedNames>()?,
-            }
+        let same_name = name.node().text() == text;
+        if !same_name {
+            name.set_text(&text)?;
         }
-        if let Some((offset, ch)) = ooxml_core::value::first_invalid_xml_char(&text) {
-            return Err(ooxml_core::Error::InvalidXmlChar { ch, offset }.into());
+        if same_filter && same_name && hidden {
+            return Ok(());
         }
-
-        self.poisoning(|wb| {
-            // workbook.xml: the name
-            {
-                let doc = wb.pkg.xml_part_mut(&wb_part)?;
-                let mut w = doc.lens_mut::<sml::Workbook>()?;
-                let mut dn = w.get_or_insert::<sml::DefinedNames>()?;
-                let item = match existing.first() {
-                    Some(&i) => i,
-                    None => {
-                        let mut n = dn.insert::<sml::DefinedName>()?;
-                        n.set_attr(sml::DefinedName::ATTR_NAME, FILTER_DATABASE)?;
-                        n.set_attr(sml::DefinedName::ATTR_LOCAL_SHEET_ID, &local.to_string())?;
-                        *n.path().last().expect("a child")
-                    }
-                };
-                let mut name = dn.into_child_at::<sml::DefinedName>(item).expect("planned");
-                if name.node().attr(sml::DefinedName::ATTR_HIDDEN).is_none_or(|v| v != "1" && v != "true") {
-                    name.set_attr(sml::DefinedName::ATTR_HIDDEN, "1")?;
-                }
-                name.set_text(&text)?;
-            }
-            // the sheet's autoFilter
-            {
-                let doc = wb.pkg.xml_part_mut(&part)?;
-                let mut ws = doc.lens_mut::<sml::Worksheet>()?;
-                let mut af = ws.get_or_insert::<sml::AutoFilter>()?;
-                af.set_attr(REF, &r.to_string())?;
-            }
-            // Phase1's view of the names
-            let lc = fold(FILTER_DATABASE);
-            wb.env.names.retain(|n| !(n.name_lc == lc && n.scope == Scope::Local(sheet)));
-            wb.env.names.push(NameDef::new(FILTER_DATABASE, Scope::Local(sheet), &text));
-            wb.graph = None;
-            Ok(())
-        })
+        self.commit_filter_edit(doc, part, worksheet)
     }
 
     pub(crate) fn remove_autofilter(&mut self, sheet: usize) -> Result<bool> {
@@ -706,8 +661,10 @@ impl Worksheet<'_> {
     /// `_xlnm._FilterDatabase` name that Excel keeps is reused (its text
     /// rewritten, `hidden="1"`), or created. Refused: overlap with a table
     /// ([`Error::TableOverlap`]), two such names
-    /// ([`Error::DuplicateBuiltInName`]), a formula that uses the name
-    /// ([`Error::NameInUse`]).
+    /// ([`Error::DuplicateBuiltInName`]), or a use outside the cell graph
+    /// ([`Error::NameInUse`]). When the name changes, invalidating dependent
+    /// caches can also return [`Error::IterativeCalculation`],
+    /// [`Error::MacroSheetDependent`] or [`Error::RichValueCell`].
     pub fn set_autofilter(&mut self, range: &str) -> Result<()> {
         self.wb.set_autofilter(self.sheet, range)
     }
