@@ -75,7 +75,7 @@ fn blocks(data: &str, part: &str) -> Result<Vec<u32>> {
         .collect()
 }
 
-fn all_blocks(pkg: &Package) -> Result<u32> {
+pub(crate) fn all_blocks(pkg: &Package) -> Result<u32> {
     static DATA: LazyLock<regex::bytes::Regex> = LazyLock::new(|| {
         regex::bytes::Regex::new(r#"(?-u:<o:idmap\b[^>]*?\bdata\s*=\s*(?:"([^"]*)"|'([^']*)'))"#)
             .expect("fixed idmap pattern")
