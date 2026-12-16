@@ -15,6 +15,7 @@ mod keys;
 mod measure;
 mod narrow;
 mod seed_dedup;
+mod open_counts;
 mod model;
 mod normalized;
 mod oracle1;
