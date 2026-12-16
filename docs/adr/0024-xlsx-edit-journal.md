@@ -4252,3 +4252,38 @@ Numbers follow the bibliography compiled for this ADR (Evidence, above).
   activation, which reads every sheet and is not touched here). Not done: a save that edits the big sheet still reads all of
   it; skipping that needs the maxima of what the edit removed and added (the delete argument of C6f follow-up 4
   for every write), an open question of the PR.
+- **The style refresh of an edited sheet: `s` from the memo and the edits (2026-12-16).** Follow-up of the note
+  above (PR #605's open question, its review's proposal). (a) *Change.* For an edited census sheet (an edited,
+  not detached tree, whose memo entry has the census maximum `m`), `scan_parts` no longer runs `scan_sheet` over
+  the serialized text. `edited_max_s` follows the serializer (`ooxml_core` `write_node`) over the dirty part of
+  the tree: every node it re-renders (own-dirty, created, or self-closing with children) gives its `s`/`style`
+  (`added`; SML `c`/`row`/`col`, read from the tree as `scan_sheet` reads the text), and everything of the source it
+  no longer writes gives `removed`: the source tag of a re-rendered node, and the gaps of a dirty node's content
+  between the spans its children keep (deleted or replaced children, old text). `removed` is read lexically
+  (`c`/`row`/`col` at any prefix: an over-count only falls back). The tree's source is the part's original bytes
+  (a non-detached tree: a staged dirty tree is detached, `package/add.rs`), which the memo describes. The result is
+  `max(m, added)` when every removed value is **strictly below** `m` (the element that holds `m` is still written,
+  verbatim: the C6f follow-up 4 argument), and the whole sheet is read otherwise: a removed value at or above `m`,
+  a namespace declaration on a re-rendered tag (old or new: it could re-bind verbatim descendants), a child out of
+  source order or outside its parent's content (a move), source text the lexical reader cannot read. `numFmtId`
+  and `dxfId` are still read from the whole serialized text (`part_ids`: a gap could join two texts). (b) *m1 of
+  PR #605.* The detached check of `reads_original` is now pinned
+  (`the_scan_memo_is_not_taken_for_a_detached_part`: a part staged clean by a registry plan, detached, whose memo
+  entry holds a larger `s` and `numFmtId`). (c) *Checks.* `VERIFY_SCAN_MEMO` compares every activation that used
+  the memo, the delta included, with a whole scan (dump and per-part scans) in the whole suite and the oracles.
+  `journal/tests/style_scan.rs`: a session of writes, a session `xf`, scan text, `insert_rows`, `StyleIndex`
+  writes and `delete_rows` on the memo's sheet, outputs equal to a session without the memo in both policies, the
+  delta taken; `the_style_delta_falls_back_when_the_maximum_is_removed`. Hand mutants, each killed with the
+  verification off by comparing the kept registry with a whole scan: `StyleDeltaRemovedAtMax` (a removed value
+  equal to `m` passes), `StyleDeltaIgnoresGaps` (deleted rows not read), `StyleDeltaIgnoresOldTag` (the restyled
+  cell's old `s` not read), `ScanMemoIgnoresDetached` (m1); `may_name_style` always false (by hand) is killed too.
+  (d) *Cost* (`measure::save_fixed_cost`, release, `--all-features`, median of 3, 100,000 rows; before = main
+  9c18081b in its own target dir, load average 9.3 -> 5.2; after, 7.6 -> 5.6). `Rebase`: no-op write 151 -> 138 ms,
+  one number write **1,320 -> 908 ms** (refresh 0.46 s -> 48-56 ms: the serialized text for `part_ids` 23 ms,
+  `part_ids` 20-26 ms, the delta 1.3 ms), `insert_rows(5, 1)` **2,117 -> 1,847 ms** (refresh 0.67 -> 0.42-0.43 s:
+  the serialized text 222-228 ms, `part_ids` 42-47 ms, the delta walk over the 1.1 M re-rendered rows and cells
+  150-155 ms). `Reopen`: 3,143 -> 3,207, 4,175 -> 3,822, 5,116 -> 5,038 ms. (e) *Not done.* The refresh still
+  serializes an edited sheet for the `numFmtId`/`dxfId` text and the save serializes it again; sharing that text is
+  a follow-up. A sheet whose largest `s` is on the cells an edit re-renders (a write to a cell with that style, an
+  insert above such cells) still reads the whole sheet: a removed value equal to `m` is no proof under the rule
+  above, although `added >= m` would make `max(m, added)` exact too (an open question of the PR).

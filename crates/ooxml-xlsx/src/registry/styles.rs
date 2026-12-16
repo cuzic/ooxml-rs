@@ -38,6 +38,8 @@ thread_local! {
     pub(crate) static VERIFY_SCAN_MEMO: std::cell::Cell<bool> = const { std::cell::Cell::new(true) };
     /// Parts whose scan was taken from a memo, on this thread.
     pub(crate) static SCAN_MEMO_HITS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+    /// Edited census sheets whose largest `s` was taken from the memo and the edits, on this thread.
+    pub(crate) static SCAN_DELTA_HITS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
 
 #[cfg(test)]
@@ -400,7 +402,182 @@ fn reads_original(wb: &Workbook, name: &str) -> bool {
     if crate::mutant_hooks::on(crate::mutant_hooks::Hook::StyleScanReusesEdited) {
         return true;
     }
-    matches!(wb.pkg.state(name), Some(PartStateKind::Raw | PartStateKind::Parsed { dirty: false })) && !wb.pkg.is_detached(name)
+    matches!(wb.pkg.state(name), Some(PartStateKind::Raw | PartStateKind::Parsed { dirty: false })) && !original_lost(wb, name)
+}
+
+/// The part was re-registered by a registry plan (detached): its tree is not its original bytes.
+fn original_lost(wb: &Workbook, name: &str) -> bool {
+    #[cfg(test)]
+    if crate::mutant_hooks::on(crate::mutant_hooks::Hook::ScanMemoIgnoresDetached) {
+        return false;
+    }
+    wb.pkg.is_detached(name)
+}
+
+/// `s` of an SML `c` or `row`, `style` of an SML `col`, as `scan_sheet` reads it.
+fn style_value(node: &RawNode) -> Option<u32> {
+    if node.name().ns() != crate::SML_NS {
+        return None;
+    }
+    let attr = match node.name().local() {
+        "c" | "row" => "s",
+        "col" => "style",
+        _ => return None,
+    };
+    node.attr(QName::new("", attr)).and_then(|v| v.trim().parse::<u32>().ok())
+}
+
+/// The largest `s`/`style` a census scan of an edited sheet's serialized tree finds, from
+/// `memo_max` (the scan of the tree's source, which is the part's original bytes) and the edits
+/// (ADR-0024, "the style refresh of an edited sheet"): what the serializer re-renders is read from
+/// the tree (added), what it no longer writes of the source is read from the source (removed).
+/// The source's maximum survives when everything removed is strictly below it, so the result is
+/// `max(memo_max, added)`; otherwise `None` (read the whole part).
+fn edited_max_s(doc: &XmlDocument, memo_max: Option<u32>) -> Option<Option<u32>> {
+    let mut d = StyleDelta::default();
+    d.walk(doc.source(), doc.root());
+    #[cfg(test)]
+    let at_max = crate::mutant_hooks::on(crate::mutant_hooks::Hook::StyleDeltaRemovedAtMax);
+    #[cfg(not(test))]
+    let at_max = false;
+    let survives = d.removed.is_none_or(|r| memo_max.is_some_and(|m| r < m || at_max && r == m));
+    (!d.opaque && survives).then(|| memo_max.max(d.added))
+}
+
+/// Whether a start tag may hold an attribute named `s` or `style`: some `=` follows that name
+/// (an over-estimate: a quoted value can hold the same text). Lets the walk skip the parse of the
+/// source tags of re-rendered cells and rows that have no style (an insert shifts every row).
+fn may_name_style(tag: &str) -> bool {
+    tag.match_indices('=').any(|(i, _)| {
+        let name = tag[..i].trim_end();
+        let name = &name[name.rfind(|c: char| c.is_ascii_whitespace() || matches!(c, '<' | '"' | '\'')).map_or(0, |p| p + 1)..];
+        name == "s" || name == "style"
+    })
+}
+
+/// What [`edited_max_s`] collects while it follows the serializer (`ooxml_core` `write_node`).
+#[derive(Default)]
+struct StyleDelta {
+    added: Option<u32>,
+    removed: Option<u32>,
+    opaque: bool,
+}
+
+impl StyleDelta {
+    /// `node` is written by the serializer and is not a verbatim span: subtree-dirty or created.
+    fn walk(&mut self, src: &str, node: &RawNode) {
+        let span = node.span();
+        // re-rendered from its attributes; a wrong guess only over-counts (the attributes of a
+        // tag written as its source are the source's)
+        let rerender = node.own_dirty() || span.is_none_or(|s| s.close.is_none() && !node.children().is_empty());
+        if rerender {
+            // a changed namespace declaration could re-bind the names of verbatim descendants
+            self.opaque |= node.attrs().iter().any(|a| a.name().is_namespace_declaration());
+            self.added = self.added.max(style_value(node));
+            #[cfg(test)]
+            let ignore_tag = crate::mutant_hooks::on(crate::mutant_hooks::Hook::StyleDeltaIgnoresOldTag);
+            #[cfg(not(test))]
+            let ignore_tag = false;
+            if let Some(s) = span.filter(|_| !ignore_tag) {
+                let tag = &src[s.start..s.open_end];
+                self.opaque |= tag.contains("xmlns");
+                if may_name_style(tag) {
+                    self.add_removed_text(tag);
+                }
+            }
+        }
+        if node.is_deferred() {
+            // the content is written as its source
+            return;
+        }
+        #[cfg(test)]
+        let ignore_gaps = crate::mutant_hooks::on(crate::mutant_hooks::Hook::StyleDeltaIgnoresGaps);
+        #[cfg(not(test))]
+        let ignore_gaps = false;
+        // the source of the content that no child writes any more: the gaps between the spans
+        // the children keep, in source order (a child out of that order, as a move makes, or
+        // from outside the content is not followed: read the whole part)
+        let content = node.content_span().filter(|_| !ignore_gaps);
+        let mut at = content.as_ref().map_or(0, |c| c.start);
+        let mut keep = |this: &mut Self, r: Range<usize>| {
+            let Some(c) = &content else { return };
+            if r.start < at || r.end > c.end {
+                this.opaque = true;
+                return;
+            }
+            if r.start > at {
+                this.add_removed_text(&src[at..r.start]);
+            }
+            at = r.end;
+        };
+        for item in node.children() {
+            match item {
+                ooxml_core::RawItem::Element(c) => match c.span() {
+                    Some(cs) if !c.subtree_dirty() => keep(self, cs.start..cs.end()),
+                    cs => {
+                        if let Some(cs) = cs {
+                            keep(self, cs.start..cs.end());
+                        }
+                        self.walk(src, c);
+                    }
+                },
+                ooxml_core::RawItem::Text(t) => {
+                    if let Some(r) = t.span() {
+                        keep(self, r);
+                    }
+                }
+                // a comment or processing instruction: no element a scan reads
+                _ => {}
+            }
+        }
+        if let Some(c) = content
+            && at < c.end
+        {
+            self.add_removed_text(&src[at..c.end]);
+        }
+    }
+
+    /// Source text that is no longer written: the largest `s`/`style` of any `c`, `row` or `col`
+    /// start tag in it (any prefix: an over-count only sends the save to a whole read).
+    fn add_removed_text(&mut self, text: &str) {
+        use quick_xml::events::Event;
+        if !text.contains('<') {
+            return;
+        }
+        let mut reader = quick_xml::Reader::from_str(text);
+        reader.config_mut().check_end_names = false;
+        loop {
+            match reader.read_event() {
+                Ok(Event::Start(e) | Event::Empty(e)) => {
+                    let local = e.local_name().into_inner();
+                    let style_attr: &str = match local {
+                        "c" | "row" => "s",
+                        "col" => "style",
+                        _ => continue,
+                    };
+                    for a in e.attributes().with_checks(false) {
+                        let Ok(a) = a else {
+                            self.opaque = true;
+                            break;
+                        };
+                        if a.key.into_inner() != style_attr {
+                            continue;
+                        }
+                        match a.normalized_value(quick_xml::XmlVersion::Implicit1_0) {
+                            Ok(v) => self.removed = self.removed.max(v.trim().parse::<u32>().ok()),
+                            Err(_) => self.opaque = true,
+                        }
+                    }
+                }
+                Ok(Event::Eof) => return,
+                Ok(_) => {}
+                Err(_) => {
+                    self.opaque = true;
+                    return;
+                }
+            }
+        }
+    }
 }
 
 /// Scans every XML part once (review n6: lexical rules, content-type
@@ -432,9 +609,24 @@ fn scan_parts(wb: &Workbook, styles_part: &str, memo: Option<&ScanMemo>) -> Resu
                 *e
             }
             None => {
+                let t0 = crate::workbook::tick();
                 let bytes = wb.pkg.read_part(&name)?;
+                crate::workbook::prof("scan:read_part", t0);
+                let t0 = crate::workbook::tick();
                 let mut e = PartScan { ids: Some(part_ids(&name, &bytes, styles_part)?), max_s: None };
-                if is_census {
+                crate::workbook::prof("scan:part_ids", t0);
+                let t0 = crate::workbook::tick();
+                // an edited census sheet whose source the memo describes: its `s` from the edits
+                let delta = memo
+                    .filter(|_| is_census && name != styles_part && !original_lost(wb, &name))
+                    .and_then(|m| m.get(&name)?.max_s)
+                    .and_then(|m| edited_max_s(wb.pkg.parsed_part(&name)?, m));
+                crate::workbook::prof("scan:delta", t0);
+                if let Some(max_s) = delta {
+                    #[cfg(test)]
+                    SCAN_DELTA_HITS.set(SCAN_DELTA_HITS.get() + 1);
+                    e.max_s = Some(max_s);
+                } else if is_census {
                     match super::scan_sheet(&bytes) {
                         Ok(scan) => e.max_s = Some(scan.max_s),
                         Err(err) => {
@@ -4564,5 +4756,92 @@ mod compact_styles_tests {
         assert_eq!(a, b);
         assert_eq!(a.0, 1, "the Base's number");
         assert_eq!(table_count(&a.1, "cellXfs").as_deref(), Some("2"));
+    }
+}
+
+#[cfg(test)]
+mod style_delta_tests {
+    use super::*;
+
+    #[test]
+    fn may_name_style_finds_every_spelling_of_s_and_style() {
+        for tag in [r#"<c r="A1" s="3">"#, r#"<c s = '3'/>"#, "<col min=\"1\" style=\"2\">", r#"<x:c r="A1"s="3">"#, "<c\ns\n=\n\"3\">"] {
+            assert!(may_name_style(tag), "{tag}");
+        }
+        for tag in [r#"<c r="A1">"#, r#"<row r="1" spans="1:11">"#, r#"<c r="A1" x:s="3">"#, r#"<c r="A1" t="s">"#] {
+            assert!(!may_name_style(tag), "{tag}");
+        }
+    }
+
+    #[test]
+    fn removed_text_counts_c_row_col_at_any_prefix_and_refuses_what_it_cannot_read() {
+        let removed = |text: &str| {
+            let mut d = StyleDelta::default();
+            d.add_removed_text(text);
+            (d.removed, d.opaque)
+        };
+        assert_eq!(removed(r#"<row r="2" s="4"><x:c r="A2" s=" 7 "/><v>1</v></row><col style="5"/>"#), (Some(7), false));
+        assert_eq!(removed(r#"<c r="A2" t="s"><v>9</v></c><f s="99"/>"#), (None, false));
+        assert_eq!(removed(r#"<c r="A2" s="&#56;"/>"#), (Some(8), false));
+        assert!(removed(r#"<c r="A2" s="&bogus;"/>"#).1);
+        assert!(removed(r#"<c r="A2" s="1></c>"#).1);
+    }
+
+    /// A sheet whose `sheetData` holds `rows`; path `[0, i]` is row `i`.
+    fn sheet(rows: &str) -> XmlDocument {
+        XmlDocument::parse(format!(r#"<worksheet xmlns="{}"><sheetData>{rows}</sheetData></worksheet>"#, crate::SML_NS).as_bytes()).unwrap()
+    }
+
+    /// Re-renders row `i`'s start tag (a changed `spans`).
+    fn touch(doc: &mut XmlDocument, i: usize) {
+        doc.lens_mut_at::<sml::Row>(&[0, i]).unwrap().set_attr(QName::new("", "spans"), "1:1").unwrap();
+    }
+
+    const ROWS: &str = r#"<row r="1" s="1"><c r="A1" s="3"/></row><row r="2" s="2"/>"#;
+
+    // m2 (c), removed text the lexical reader cannot read, has no parsed tree: the core parser
+    // refuses the same attribute text (`removed_text_counts_...` covers `add_removed_text`).
+
+    /// The cases below fall back only for the reason each names: the same edit without it
+    /// takes the delta.
+    #[test]
+    fn a_re_rendered_tag_without_a_reason_to_fall_back_takes_the_delta() {
+        let mut doc = sheet(ROWS);
+        touch(&mut doc, 1);
+        assert_eq!(edited_max_s(&doc, Some(3)), Some(Some(3)));
+    }
+
+    /// PR #609 round 1, m2 (a): a namespace declaration on a re-rendered tag, in the tree or only
+    /// in its source tag (the tree's row is another tree's, at the same offsets, without it).
+    #[test]
+    fn a_namespace_declaration_on_a_re_rendered_tag_falls_back() {
+        let mut doc = sheet(ROWS);
+        doc.lens_mut_at::<sml::Row>(&[0, 1]).unwrap().ensure_namespace_prefix(ooxml_core::NsDecl::new("x", "urn:x")).unwrap();
+        assert_eq!(edited_max_s(&doc, Some(3)), None);
+
+        let decl = r#"<row r="1" s="1" xmlns:x="urn:x"><c r="A1" s="3"/></row><row r="2" s="2"/>"#;
+        let none = r#"<row r="1" s="1" abcdefg="urn:x"><c r="A1" s="3"/></row><row r="2" s="2"/>"#;
+        let mut other = sheet(none);
+        touch(&mut other, 0);
+        let row = other.root().children()[0].as_element().unwrap().children()[0].as_element().unwrap().clone();
+        let mut doc = sheet(decl);
+        assert!(doc.replace_element_at(&[0, 0], row, |_, _| false));
+        assert!(!doc.root().children()[0].as_element().unwrap().children()[0].as_element().unwrap().attrs().iter().any(|a| a.name().is_namespace_declaration()));
+        assert_eq!(edited_max_s(&doc, Some(3)), None);
+    }
+
+    /// PR #609 round 1, m2 (b): a child the serializer writes as its source span out of source
+    /// order (moved, reordered) or twice (duplicated).
+    #[test]
+    fn a_moved_or_duplicated_child_falls_back() {
+        let mut doc = sheet(ROWS);
+        let row = doc.remove_element_at(&[0, 1], |_, _| false).unwrap();
+        assert!(doc.insert_element_at(&[0], 0, row));
+        assert_eq!(edited_max_s(&doc, Some(3)), None);
+
+        let mut doc = sheet(ROWS);
+        let row = doc.root().children()[0].as_element().unwrap().children()[1].as_element().unwrap().clone();
+        assert!(doc.insert_element_at(&[0], 2, row));
+        assert_eq!(edited_max_s(&doc, Some(3)), None);
     }
 }
