@@ -4215,3 +4215,40 @@ Numbers follow the bibliography compiled for this ADR (Evidence, above).
   sequential `to_bytes` 68 ms: save + rebase 5.97x before (it fell back; save + reopen 5.95-6.33x) -> **2.35x**, second
   session 83 -> 35 us/op, second save 1.99x -> 2.04x. 100,000 rows, 655-661 ms: 6.12x -> **2.04x** (save + reopen
   6.08-6.15x), second session 460 -> 176 us/op, second save 2.02x -> 1.99x.
+- **The save's style refresh reads only the parts the session re-renders (2026-12-16).** (a) *Cost.* Every Journal
+  save ended in `refresh_styles_registry`, a whole activation of the style registry: every XML part read for the
+  largest `numFmtId`/`dxfId`/`DxfId` (`scan_ids`) and every census sheet read **again** for its largest `s`/`style`
+  (`scan_sheet`), whether or not the session touched it. Phase timers (test-only `prof`, release, 100,000 rows, main):
+  the census pass was most of it (a clean sheet is inflated and walked by the namespace reader: 0.55-1.05 s under
+  load), `scan_ids` 0.06-0.36 s. (b) *Change.* The Journal keeps what the last save's refresh read of each part
+  (`Journal::style_scan`, a `ScanMemo`: per part name, the two id maxima and, for a census sheet, the largest `s`).
+  That is the text of the output, which is the new Base: the shadow after the save (rebased or reopened) reads
+  through to it. The next save passes the memo to R4's activation (`compact_styles_deferred`, when no registry is
+  active) and to the refresh (`Styles::activate_with`). A part takes its memo entry only when its current text is
+  its original bytes: state `Raw` or an unedited tree, and not detached — exactly the parts `Package::write_to`
+  raw-copies, so the entry describes the bytes that part has in both the Base and the output. Every other part
+  (an edited tree, replaced or detached content, a part the memo does not name, an entry that lacks the census
+  maximum) is read, once for both scans (the error order of the two passes is kept: id errors in part order first,
+  then census errors in sheet order). The styles part is always read. The memo is taken at the start of `save` and
+  put back only at the swap (§10.1), so a failed save leaves none and the next save reads every part; a save with
+  no active registry, or the `NoReopen` test mutant (the shadow keeps reading the old Base), stores none. Nothing
+  else is skipped: compaction, C7 and the refresh run as before, and the registry is still a whole activation of the
+  output, built from per-part maxima that are each either read now or read from the same bytes at the last save.
+  `scan_sheet` also compares names without allocating. (c) *Checks.* In tests every activation that used the memo
+  is compared with an activation that reads every part (`VERIFY_SCAN_MEMO`, on by default; the registry dump and
+  the per-part scans), so every Journal save of the suite and the oracles runs through it.
+  `journal/tests/style_scan.rs`: outputs with and without the memo equal under both policies (a style write, number
+  and scan-text writes on the other sheet; the memo was taken), a failed save leaves no memo (`Err` => byte-identical
+  Base). Hand mutants, each killed with the verification off by a white-box comparison of the kept registry with a
+  whole scan: the memo taken for an edited part (`StyleScanReusesEdited`,
+  `mutant_scan_memo_for_an_edited_part_is_killed`), a failed save leaving the memo of the output it did not publish
+  (`KeepScanMemoOnError`, a truncate back to the Base and a write on the other sheet:
+  `mutant_scan_memo_kept_after_a_failed_save_is_killed`). (d) *Cost* (`measure::save_fixed_cost`, release,
+  `--all-features`, the §7.3 fixture without session ops, a first save, then one op and the timed save; median of 3,
+  two runs each; load average 5-13 before and after each run). `Rebase`: a write of the value the cell has 736 / 727 -> **150 / 146** ms (refresh
+  0.15 ms), one number write 1,435 / 1,391 -> 1,400 / 1,330 ms (unchanged: the written sheet is the big one and is read
+  again, 0.50 s), `insert_rows(5, 1)` 2,410 / 2,397 -> 2,138 / 2,126 ms (refresh 0.68 s). `Reopen`: 4,060 / 3,926 -> 3,409 / 3,145,
+  4,733 / 4,410 -> 4,360 / 4,208, 5,729 / 5,652 -> 5,129 / 5,343 ms (R4 there includes the string registry's
+  activation, which reads every sheet and is not touched here). Not done: a save that edits the big sheet still reads all of
+  it; skipping that needs the maxima of what the edit removed and added (the delete argument of C6f follow-up 4
+  for every write), an open question of the PR.
