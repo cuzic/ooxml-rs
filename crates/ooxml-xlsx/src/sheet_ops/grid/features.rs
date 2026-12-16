@@ -1,9 +1,12 @@
+mod row_heights;
+
 use super::*;
 use crate::formula::precedents::Env;
 use crate::formula::structural::{rewrite_cell, rewrite_range, rewrite_sqref};
 use crate::locations::{self, PartKind, Syntax};
 use crate::x14::{NS_X14, NS_XM};
 use ooxml_core::{Content, LensMut, RawItem, SimpleType};
+use row_heights::RowHeights;
 
 const MC: &str = "http://schemas.openxmlformats.org/markup-compatibility/2006";
 const DRAWING_NS: &str = "http://schemas.openxmlformats.org/drawingml/2006/spreadsheetDrawing";
@@ -1058,6 +1061,13 @@ pub(super) fn objects(
             }
         }
     }
+    let heights = if !direct_drawings.is_empty()
+        && matches!((ctx.band.axis, ctx.band.shift), (Axis::Row, Shift::Delete { .. }))
+    {
+        RowHeights::read(wb.pkg.xml_part(part)?.root())
+    } else {
+        None
+    };
     let parts: Vec<_> = wb.pkg.part_names().map(str::to_owned).collect();
     for name in parts {
         let content_type = wb
@@ -1150,7 +1160,7 @@ pub(super) fn objects(
             removed_cf_links: HashSet::new(),
         };
         if move_anchors {
-            planner.drawing_anchors()?;
+            planner.drawing_anchors(heights.as_ref())?;
         }
         planner.scan(
             doc.root(),
@@ -1217,15 +1227,18 @@ struct DrawingMarker<'a> {
 }
 
 impl Planner<'_, '_> {
-    fn drawing_anchors(&mut self) -> Result<()> {
+    fn drawing_anchors(&mut self, heights: Option<&RowHeights>) -> Result<()> {
         let band = self.ctx.band;
         let (coordinate, offset) = match band.axis {
             Axis::Row => ("row", "rowOff"),
             Axis::Column => ("col", "colOff"),
         };
         for (anchor_idx, anchor) in self.doc.root().indexed_elements() {
+            let mode = anchor.attr(attr("editAs")).map(str::trim_ascii);
+            let one_cell = mode == Some("oneCell")
+                && matches!((band.axis, band.shift), (Axis::Row, Shift::Delete { .. }));
             if !anchor.is(QName::new(DRAWING_NS, "twoCellAnchor"))
-                || !matches!(anchor.attr(attr("editAs")).map(str::trim), None | Some("twoCell"))
+                || !(one_cell || matches!(mode, None | Some("twoCell")))
             {
                 check_object(anchor, band, self.part, true)?;
                 continue;
@@ -1249,6 +1262,14 @@ impl Planner<'_, '_> {
                 })
             };
             let from = parse("from")?;
+            if one_cell && from.shifted.is_some() {
+                // Only the start governs movement. A deleted end stays put.
+                check_marker(band, &from.field.text(), self.part)?;
+                for child in anchor.elements() {
+                    check_object(child, band, self.part, false)?;
+                }
+                continue;
+            }
             let to = parse("to")?;
             if from.shifted.is_none() && to.shifted.is_none() {
                 return Err(Error::ObjectInDeletedRange {
@@ -1256,8 +1277,19 @@ impl Planner<'_, '_> {
                     what: "twoCellAnchor".into(),
                 });
             }
-            for marker in [from, to] {
-                let next = marker.shifted.unwrap_or(band.at);
+            let clamped = if one_cell {
+                let position = |marker: &DrawingMarker<'_>| {
+                    let (_, field) = drawing_child(marker.marker, offset)?;
+                    Some((marker.index, field.text().trim().parse::<u64>().ok()?))
+                };
+                Some(heights
+                    .and_then(|h| h.clamp(band, position(&from)?, position(&to)?))
+                    .ok_or_else(|| self.blocked("anchor"))?)
+            } else {
+                None
+            };
+            for (marker, target) in [(from, None), (to, clamped)] {
+                let next = target.map_or_else(|| marker.shifted.unwrap_or(band.at), |p| p.0);
                 if next != marker.index {
                     self.add(
                         marker.field,
@@ -1267,13 +1299,25 @@ impl Planner<'_, '_> {
                         next.to_string(),
                     )?;
                 }
-                if marker.shifted.is_none() {
+                if marker.shifted.is_none() || target.is_some() {
+                    let new_offset = target.map_or(0, |p| p.1);
                     let (offset_idx, field) =
                         drawing_child(marker.marker, offset).ok_or_else(|| self.blocked("anchor"))?;
                     let before = field.text();
-                    if before.trim() != "0" {
+                    let changed = if one_cell {
+                        before.trim().parse::<u64>().ok() != Some(new_offset)
+                    } else {
+                        before.trim() != "0"
+                    };
+                    if changed {
                         let [anchor_idx, marker_idx, _] = marker.path;
-                        self.add(field, &[anchor_idx, marker_idx, offset_idx], None, &before, "0".into())?;
+                        self.add(
+                            field,
+                            &[anchor_idx, marker_idx, offset_idx],
+                            None,
+                            &before,
+                            new_offset.to_string(),
+                        )?;
                     }
                 }
             }

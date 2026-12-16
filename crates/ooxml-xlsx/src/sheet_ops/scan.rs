@@ -366,18 +366,18 @@ fn has_markup_hazard(text: &str) -> bool {
 /// `true` only if parsing this part cannot find any of `markers` in an
 /// element's local name, a text or an attribute value: the delete's
 /// `check_tables_and_pivots` prefilter (ADR-0009 §5 note). Each marker is
-/// one character (`[`) or an element name: an element name is spelled
-/// literally in its start tag, and a single character of a decoded value is
-/// a literal character of the raw part unless a numeric reference, a DOCTYPE
-/// entity, CDATA, a comment or an escape feeds it ([`has_markup_hazard`]),
-/// so no split by a child element can hide it. The parse falls back to the
-/// raw text (lossy UTF-8) when it fails; that holds the literal marker too.
+/// one character (`[`) or a name: a name is spelled literally in its start
+/// tag, and a single character of a decoded value is a literal character of
+/// the raw part unless a numeric reference, a DOCTYPE entity, CDATA or a
+/// comment feeds it, so no split by a child element can hide it. The hazards
+/// are the rename's ([`has_markup_hazard`]) as they are: a PI or an
+/// `_xHHHH_` escape supplies no value this check reads, so testing them here
+/// is only conservative. The parse falls back to the raw text (lossy UTF-8)
+/// when it fails; that holds the literal marker too. A part that is not UTF-8
+/// (a UTF-16 BOM included: 0xFE and 0xFF never occur in UTF-8) is parsed.
 pub(super) fn part_lacks_markers(bytes: &[u8], markers: &[&str]) -> bool {
     #[cfg(test)]
     if prefilter_mode::MARKERS_OFF.get() {
-        return false;
-    }
-    if matches!(bytes, [0xff, 0xfe, ..] | [0xfe, 0xff, ..]) {
         return false;
     }
     let Ok(text) = std::str::from_utf8(bytes) else { return false };
