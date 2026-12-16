@@ -442,8 +442,9 @@ fn log_calc_flags(j: &Journal, model: &Model) -> (bool, bool, Vec<Cell>) {
                     }
                 }
             }
-            Op::Sheet { .. } => {
-                // a sheet op's record is kept by seq (J2c); a no-op call logs nothing
+            Op::Sheet { .. } | Op::Barrier { .. } => {
+                // a sheet op's (and a name edit's) record is kept by seq (J2c, #602);
+                // a no-op call logs nothing
                 if let Some(c) = j.calcs.get(&l.seq) {
                     add(c.removes_calc_chain, c.needs_full_calc, c.strips.iter().map(|k| test_id(k.sheet, k.row, k.col)).collect());
                 }
@@ -657,6 +658,15 @@ impl Pair {
                 self.seq_rec.structural_ops = loosened;
             }
         }
+        // a name edit (`set_autofilter`) moves no cell: its strips are noted
+        // like a sheet op's, against the same document (#602)
+        if matches!(input.kind, OpKind::Barrier { .. }) && rs.is_ok() && let Some(calc) = self.seq.take_structural_calc() {
+            let strips = calc.strips.iter().map(|&c| self.model.id_of(c)).collect();
+            let doc = Doc::of_model(&self.seq.to_bytes().unwrap(), &self.model);
+            let loosened = self.seq_rec.structural_ops;
+            self.seq_rec.note_structural(&doc, &doc, strips, calc.removes_calc_chain, calc.needs_full_calc);
+            self.seq_rec.structural_ops = loosened;
+        }
         let charts_before = (is_add_chart(&input) && (self.j.sheet_mutant.is_none() || self.prefix_check_under_mutant)).then(|| sheets::chart_parts(&self.j.shadow().to_bytes().unwrap()));
         let rj = self.j.append(Api::Native, input.clone());
         if sheet_op && rs.is_ok() {
@@ -840,7 +850,7 @@ impl Pair {
         // `calc`), asserted equal to the sequential side's. The fallback is only
         // for a Journal that holds none of the ops: the hand-built record tests
         // (`by_id.rs`) pass a fresh Journal with a hand-driven sequential side.
-        let logged_ops = j.log().iter().any(|l| matches!(l.op, Op::Structural { .. } | Op::Splice { .. } | Op::Sheet { .. }));
+        let logged_ops = j.log().iter().any(|l| matches!(l.op, Op::Structural { .. } | Op::Splice { .. } | Op::Sheet { .. }) || j.calcs.contains_key(&l.seq));
         let (chain, full) = if logged_ops {
             let (chain, full, strips) = log_calc_flags(j, &self.model);
             assert_eq!(chain, self.seq_rec.structural_calc_chain, "the logged calcChain flag");

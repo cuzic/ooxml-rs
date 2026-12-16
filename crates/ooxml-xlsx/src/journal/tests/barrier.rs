@@ -532,3 +532,20 @@ fn add_dxf_with_an_out_of_range_sheet_matches_sequential() {
     ));
     p.step(add_dxf(false)).unwrap();
 }
+
+/// Issue #602: `set_autofilter` creates `_xlnm._FilterDatabase`, so the formulas
+/// that use it (and their dependents) lose their caches and `fullCalcOnLoad` is
+/// set. The Journal's save strips and flags what the sequential save does.
+#[test]
+fn autofilter_name_dependents_lose_their_caches_on_both_sides_602() {
+    let sheet = r#"<sheetData><row r="1"><c r="A1"><v>1</v></c><c r="E1"><f>ROWS(_xlnm._FilterDatabase)</f><v>9</v></c><c r="F1"><f>E1+1</f><v>10</v></c><c r="G1"><f>1+1</f><v>2</v></c></row><row r="2"><c r="A2"><v>2</v></c></row></sheetData>"#;
+    let bytes = package(&[("Sheet1", sheet.to_owned())], &[plain("x")], None, &custom_styles(false));
+    let mut p = Pair::new(&bytes);
+    p.step(autofilter("A1:A2")).unwrap();
+    let out = p.finish();
+    let (seq, j) = (Doc::of(&out.seq), Doc::of(out.journal.as_ref().expect("the Journal saved")));
+    assert_eq!(seq.caches().len(), 1, "the sequential side strips E1 and F1 only");
+    assert_eq!(j.caches(), seq.caches());
+    assert!(seq.full_calc_on_load());
+    assert_eq!(j.full_calc_on_load(), seq.full_calc_on_load());
+}
