@@ -618,7 +618,22 @@ fn scan_parts(wb: &Workbook, styles_part: &str, memo: Option<&ScanMemo>) -> Resu
                 let read;
                 let bytes: &[u8] = match wb.pkg.parsed_part(&name) {
                     // a clean tree's source is the part's current text (what `read_part` inflates)
-                    Some(d) if !d.is_dirty() && !wb.pkg.is_detached(&name) => d.source().as_bytes(),
+                    Some(d) if !d.is_dirty() && !wb.pkg.is_detached(&name) => {
+                        let source = d.source().as_bytes();
+                        // the limit `read_part` checks when it inflates the part: a rebased tree's
+                        // source is the output's text, which no read has checked
+                        let limit = wb.pkg.parse_options().max_part_bytes;
+                        #[cfg(test)]
+                        let limit = if crate::mutant_hooks::on(crate::mutant_hooks::Hook::ScanSourceIgnoresLimit) { u64::MAX } else { limit };
+                        if source.len() as u64 > limit {
+                            return Err(ooxml_core::Error::PartTooLarge { part: name, limit }.into());
+                        }
+                        #[cfg(test)]
+                        if VERIFY_SCAN_MEMO.get() {
+                            assert!(wb.pkg.read_part(&name)? == source, "{name}: a clean tree's source is not its stored bytes");
+                        }
+                        source
+                    }
                     _ => {
                         read = wb.pkg.read_part(&name)?;
                         &read
@@ -690,19 +705,28 @@ fn scan_parts(wb: &Workbook, styles_part: &str, memo: Option<&ScanMemo>) -> Resu
 /// before it serializes.
 pub(crate) fn output_memo(wb: &Workbook, memo: &ScanMemo) -> ScanMemo {
     let census = super::census_sheet_parts(wb);
+    #[cfg(test)]
+    let (keeps_ids, ignores_detached) = {
+        use crate::mutant_hooks::{Hook, on};
+        (on(Hook::OutputMemoKeepsIds), on(Hook::OutputMemoIgnoresDetached))
+    };
+    #[cfg(not(test))]
+    let (keeps_ids, ignores_detached) = (false, false);
     let mut out = ScanMemo::new();
     for name in wb.pkg.part_names() {
         let Some(e) = memo.get(name) else { continue };
         if reads_original(wb, name) {
             out.insert(name.to_owned(), *e);
         } else if census.iter().any(|c| c == name)
-            && !original_lost(wb, name)
+            && (!original_lost(wb, name) || ignores_detached)
             && let Some(m) = e.max_s
             && let Some(max_s) = wb.pkg.parsed_part(name).and_then(|d| edited_max_s(d, m))
         {
             #[cfg(test)]
             SCAN_DELTA_HITS.set(SCAN_DELTA_HITS.get() + 1);
-            out.insert(name.to_owned(), PartScan { ids: None, max_s: Some(max_s) });
+            // the ids are read from the output's text (the re-rendered source)
+            let ids = if keeps_ids { e.ids } else { None };
+            out.insert(name.to_owned(), PartScan { ids, max_s: Some(max_s) });
         }
     }
     out

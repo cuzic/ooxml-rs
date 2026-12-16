@@ -449,3 +449,94 @@ fn mutant_output_memo_before_c7_is_caught_by_the_verification() {
     VERIFY_SERIALIZE_ONCE.set(was);
     assert!(!panicked);
 }
+
+/// PR #611 M1: `Sheet1` gains `dxfId="1"` (two new `dxf`s and a conditional format) and a cell
+/// write, saved under `Rebase` after a save that left a memo: the deferred refresh must read the
+/// edited sheet's ids from the output's text, not from the Base's memo. Verification off; whether
+/// the kept registry equals a whole scan.
+fn dxf_edit_is_rescanned() -> bool {
+    use super::barrier::{add_dxf, cf, greater_than};
+    use crate::journal::commit::DEFERRED_REFRESHES;
+    use crate::journal::op::CfMode;
+    let verify = VERIFY_SCAN_MEMO.replace(false);
+    let mut j = Journal::open(base()).unwrap();
+    put(&mut j, on(0, 0, 0, CellCall::Font(bold())));
+    j.save().unwrap();
+    assert!(j.style_scan.is_some());
+    put(&mut j, add_dxf(true));
+    put(&mut j, add_dxf(false));
+    put(&mut j, cf("A1:A3", greater_than(Some(1)), CfMode::Add));
+    put(&mut j, on(0, 1, 0, CellCall::Number(3.0)));
+    let deferred = DEFERRED_REFRESHES.get();
+    j.save().unwrap();
+    assert_eq!(DEFERRED_REFRESHES.get() - deferred, 1, "the refresh was not deferred");
+    let ok = registry_is_a_whole_scan(&mut j);
+    VERIFY_SCAN_MEMO.set(verify);
+    ok
+}
+
+#[test]
+fn the_deferred_refresh_reads_an_edited_sheets_ids_from_the_output() {
+    assert!(dxf_edit_is_rescanned());
+    let _g = crate::mutant_hooks::Guard::set(crate::mutant_hooks::Hook::OutputMemoKeepsIds);
+    assert!(!dxf_edit_is_rescanned());
+}
+
+/// PR #611 m2: `output_memo` on a package whose `Sheet2` a registry plan re-registered (detached,
+/// a clean tree with a smaller `s` than the memo's): the tree is not the text the memo describes,
+/// so no style delta is taken for it and the refresh of the output reads it whole.
+fn output_memo_of_a_detached_sheet() -> Option<crate::registry::styles::PartScan> {
+    let sheet2 = "xl/worksheets/sheet2.xml";
+    let s2 = r#"<sheetData><row r="1"><c r="A1" s="3"><v>5</v></c></row></sheetData>"#;
+    let base = package(&[("Sheet1", "<sheetData/>".into()), ("Sheet2", s2.into())], &[plain("x")], None, &custom_styles(false));
+    let mut wb = crate::workbook::Workbook::from_bytes(base).unwrap();
+    let (_, memo) = Styles::activate_with(&mut wb, None).unwrap();
+    let doc = ooxml_core::XmlDocument::parse(br#"<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><sheetData><row r="1"><c r="A1" s="1"><v>5</v></c></row></sheetData></worksheet>"#).unwrap();
+    let mut plan = ooxml_core::RegistryPlan::new(&wb.pkg);
+    plan.stage_part(&wb.pkg, sheet2, doc).unwrap();
+    wb.pkg.apply(plan).unwrap();
+    assert!(wb.pkg.is_detached(sheet2));
+    crate::registry::styles::output_memo(&wb, &memo).get(sheet2).copied()
+}
+
+#[test]
+fn the_output_memo_takes_no_style_delta_for_a_detached_sheet() {
+    assert_eq!(output_memo_of_a_detached_sheet(), None);
+    let _g = crate::mutant_hooks::Guard::set(crate::mutant_hooks::Hook::OutputMemoIgnoresDetached);
+    assert!(output_memo_of_a_detached_sheet().is_some());
+}
+
+/// PR #611 m1: a clean tree is scanned from its source, but within the part size limit, as
+/// `read_part` inflating it was. A sheet that fits the limit when opened grows past it in an
+/// edit; after the rebase its clean tree's source is the output's text, and the next activation
+/// refuses it with the error the read gave.
+fn rebased_oversized_sheet_scan() -> crate::Result<()> {
+    let base = package(&[("Sheet1", "<sheetData/>".into())], &[plain("x")], None, &custom_styles(false));
+    let limit = 4096;
+    let options = ooxml_core::Package::from_bytes(base.clone()).unwrap().parse_options().with_max_part_bytes(limit);
+    let pkg = ooxml_core::Package::from_bytes_with(std::sync::Arc::<[u8]>::from(base), options).unwrap();
+    let mut wb = crate::workbook::Workbook::from_package(pkg).unwrap();
+    let mut ws = wb.worksheet_by_index(0).unwrap();
+    for r in 0..200 {
+        ws.cell_mut(r, 0).unwrap().set_number(1.0).unwrap();
+    }
+    let (bytes, plan) = wb.to_bytes_rebasable().unwrap();
+    wb.rebase_after_save(plan.expect("rebasable"), &crate::rebase::RebaseHooks::default()).unwrap();
+    let sheet = "xl/worksheets/sheet1.xml";
+    let reopened = ooxml_core::Package::from_bytes_with(bytes, options).unwrap();
+    assert!(matches!(reopened.read_part(sheet), Err(ooxml_core::Error::PartTooLarge { .. })), "the output's sheet is within the limit");
+    assert_eq!(wb.pkg.state(sheet), Some(ooxml_core::PartStateKind::Parsed { dirty: false }));
+    // off: its own `read_part` would refuse the part too
+    let verify = VERIFY_SCAN_MEMO.replace(false);
+    let r = Styles::activate_with(&mut wb, None).map(drop);
+    VERIFY_SCAN_MEMO.set(verify);
+    r
+}
+
+#[test]
+fn the_scan_of_a_rebased_tree_keeps_the_part_size_limit() {
+    let limit = |r: crate::Result<()>| matches!(r, Err(crate::Error::Core(ooxml_core::Error::PartTooLarge { part, limit: 4096 })) if part == "xl/worksheets/sheet1.xml");
+    assert!(limit(rebased_oversized_sheet_scan()));
+    let _g = crate::mutant_hooks::Guard::set(crate::mutant_hooks::Hook::ScanSourceIgnoresLimit);
+    assert!(rebased_oversized_sheet_scan().is_ok());
+}

@@ -4358,3 +4358,12 @@ Numbers follow the bibliography compiled for this ADR (Evidence, above).
   refresh); time 134 / 924 / 1,569 -> 137 / 895 / 1,300 ms. *Not done*: `Reopen` still serializes an edited
   sheet twice (its reopened shadow activates the registry again in `base_style_counts`; using that activation for
   the memo is a separate change).
+  (d) *Review round 1* (`docs/reviews/pr611-round1.md`). M1: `the_deferred_refresh_reads_an_edited_sheets_ids_from_the_output`
+  (two `dxf`s and a conditional format with `dxfId="1"` on `Sheet1`, `Rebase`) guards that the deferred refresh reads an
+  edited sheet's `numFmtId`/`dxfId` from the output's text; hook `OutputMemoKeepsIds` (the Base memo's ids kept) is
+  killed. m1: `scan_parts` reading a clean tree's source checks the source's length against
+  `ParseOptions::max_part_bytes` and returns the `PartTooLarge` that `read_part` gave (a rebased tree's source is the
+  output's text, which nothing else checks): `the_scan_of_a_rebased_tree_keeps_the_part_size_limit` (limit 4,096, a
+  sheet grown past it, rebased: the same `Err` as main); hook `ScanSourceIgnoresLimit` makes it `Ok` and is killed.
+  Under `VERIFY_SCAN_MEMO` a clean tree's source is also asserted equal to `read_part`'s bytes. m2:
+  `the_output_memo_takes_no_style_delta_for_a_detached_sheet` (direct); hook `OutputMemoIgnoresDetached` is killed.
