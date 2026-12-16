@@ -89,6 +89,13 @@ pub(crate) struct RegistryApply {
     patched_styles: HashMap<(usize, u32), (std::sync::Arc<crate::Format>, u32)>,
 }
 
+#[cfg(test)]
+thread_local! {
+    /// `dependents_of_seeds` also dedups its seed formulas by searching the walk's list (the
+    /// old way) and asserts the same list (on in tests; the measurements turn it off).
+    pub(crate) static VERIFY_SEED_DEDUP: std::cell::Cell<bool> = const { std::cell::Cell::new(true) };
+}
+
 /// The cells an edit invalidates.
 #[derive(Debug, Default)]
 pub(crate) struct DepSet {
@@ -712,14 +719,34 @@ impl Workbook {
             None => g.dependents(&self.census, rects),
             Some(scope) => g.dependents_within(&self.census, rects, scope),
         };
+        // the seeds not found by the walk, in order: a mark per id, not a search of
+        // `d.formulas` per seed (a row op seeds every formula it rewrites)
+        #[cfg(test)]
+        let expected = VERIFY_SEED_DEDUP.get().then(|| {
+            let mut f = d.formulas.clone();
+            for &fid in fids {
+                if self.census.get(fid).is_some() && !f.contains(&fid) {
+                    f.push(fid);
+                }
+            }
+            f
+        });
+        let mut found = vec![false; self.census.cells.len()];
+        for &fid in &d.formulas {
+            found[fid] = true;
+        }
         for &fid in fids {
-            if self.census.get(fid).is_some() && !d.formulas.contains(&fid) {
+            if self.census.get(fid).is_some() && !std::mem::replace(&mut found[fid], true) {
                 d.formulas.push(fid);
                 if let Some(r) = self.census.get(fid).and_then(|c| c.result_range().map(|r| (c.sheet, r))) {
                     let (sheet, r) = r;
                     d.results.push((fid, Rect { sheet, r1: r.first.row, c1: r.first.col, r2: r.last.row, c2: r.last.col }));
                 }
             }
+        }
+        #[cfg(test)]
+        if let Some(expected) = expected {
+            assert_eq!(d.formulas, expected, "seed dedup by mark != by search");
         }
         let mut cells = Vec::new();
         for &fid in &d.formulas {

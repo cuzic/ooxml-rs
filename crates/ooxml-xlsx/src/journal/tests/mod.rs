@@ -14,6 +14,7 @@ mod keep;
 mod keys;
 mod measure;
 mod narrow;
+mod seed_dedup;
 mod model;
 mod normalized;
 mod oracle1;
