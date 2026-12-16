@@ -8,7 +8,7 @@ use super::fixtures::{custom_styles, package, plain};
 use super::*;
 use crate::journal::SavePolicy;
 use crate::journal::commit::SaveMutant;
-use crate::registry::styles::{SCAN_MEMO_HITS, Styles, VERIFY_SCAN_MEMO};
+use crate::registry::styles::{SCAN_DELTA_HITS, SCAN_MEMO_HITS, Styles, VERIFY_SCAN_MEMO};
 
 fn base() -> Vec<u8> {
     let sheet = |v: u32| format!(r#"<sheetData><row r="1"><c r="A1"><v>{v}</v></c><c r="B1" s="1"><v>2</v></c></row></sheetData>"#);
@@ -134,4 +134,135 @@ fn mutant_scan_memo_for_an_edited_part_is_killed() {
 #[cfg(feature = "fault-injection")]
 fn mutant_scan_memo_kept_after_a_failed_save_is_killed() {
     assert!(!kept_registries_are_whole_scans(Some(SaveMutant::KeepScanMemoOnError), true));
+}
+
+/// A Base for the style delta: `Sheet1` has its largest `s` (3) on `B1` and a smaller one on `C2`.
+fn delta_base() -> Vec<u8> {
+    let s1 = r#"<sheetData><row r="1"><c r="A1"><v>1</v></c><c r="B1" s="3"><v>2</v></c></row><row r="2"><c r="C2" s="1"><v>3</v></c></row><row r="3"><c r="A3"><v>4</v></c></row></sheetData>"#;
+    let s2 = r#"<sheetData><row r="1"><c r="A1" s="2"><v>5</v></c></row></sheetData>"#;
+    package(&[("Sheet1", s1.into()), ("Sheet2", s2.into())], &[plain("x")], None, &custom_styles(false))
+}
+
+fn rows(kind: crate::journal::ids::StepKind, at: u32) -> OpInput {
+    OpInput { sheet: 0, kind: OpKind::Structural { axis: crate::journal::ids::Axis::Row, kind, at, count: 1 } }
+}
+
+/// Edits of the sheet the memo describes, one per save, in both policies. Every activation that
+/// used the memo (and the edits) is compared with a whole scan (`VERIFY_SCAN_MEMO`); the output
+/// equals a session without the memo, and the delta was taken.
+#[test]
+fn edited_sheet_saves_with_the_style_delta_equal_saves_without_the_memo() {
+    use crate::journal::ids::StepKind;
+    let ops = || {
+        vec![
+            on(0, 2, 0, CellCall::Number(9.0)),
+            // a new largest `s` (a session `xf`)
+            on(0, 2, 1, CellCall::Fill(red())),
+            on(0, 4, 0, CellCall::String("<c s=\"99\"/> numFmtId=\"900\"".into())),
+            rows(StepKind::Insert, 1),
+            on(0, 0, 2, CellCall::StyleIndex(1)),
+            // the cell that holds the largest `s` loses it: a whole read
+            on(0, 0, 1, CellCall::StyleIndex(0)),
+            rows(StepKind::Delete, 0),
+            on(0, 6, 3, CellCall::Formula("1+1".into())),
+        ]
+    };
+    for policy in [SavePolicy::Rebase, SavePolicy::Reopen] {
+        let run = |memo: bool| {
+            let mut j = Journal::open(delta_base()).unwrap();
+            j.set_save_policy(policy);
+            let hits = SCAN_DELTA_HITS.get();
+            let mut out = vec![j.save().unwrap()];
+            for op in ops() {
+                if !memo {
+                    j.style_scan = None;
+                }
+                put(&mut j, op);
+                out.push(j.save().unwrap());
+                assert!(registry_is_a_whole_scan(&mut j) || policy == SavePolicy::Reopen, "{policy:?}");
+            }
+            (out, SCAN_DELTA_HITS.get() - hits)
+        };
+        let (with, hits) = run(true);
+        let (without, none) = run(false);
+        assert!(with == without, "{policy:?}: the style delta changes the output");
+        assert_eq!(none, 0, "{policy:?}");
+        assert!(hits >= 3, "{policy:?}: the style delta was taken {hits} times");
+    }
+}
+
+/// `Rebase`, verification off: a first save (the memo), `op` on `Sheet1`, a save; whether the
+/// kept registry equals a whole scan, and how often the delta was taken.
+fn kept_after(op: OpInput) -> (bool, usize) {
+    let verify = VERIFY_SCAN_MEMO.replace(false);
+    let mut j = Journal::open(delta_base()).unwrap();
+    put(&mut j, on(1, 3, 0, CellCall::Number(1.0)));
+    j.save().unwrap();
+    let hits = SCAN_DELTA_HITS.get();
+    put(&mut j, op);
+    j.save().unwrap();
+    let ok = registry_is_a_whole_scan(&mut j);
+    VERIFY_SCAN_MEMO.set(verify);
+    (ok, SCAN_DELTA_HITS.get() - hits)
+}
+
+/// The cases the mutants below break: the row that holds the largest `s` deleted (a gap of the
+/// source), and the cell that holds it restyled to `s="0"` (its source tag). Both fall back to a
+/// whole read; a write that removes nothing at the maximum takes the delta.
+#[test]
+fn the_style_delta_falls_back_when_the_maximum_is_removed() {
+    use crate::journal::ids::StepKind;
+    assert_eq!(kept_after(rows(StepKind::Delete, 0)), (true, 0));
+    assert_eq!(kept_after(on(0, 0, 1, CellCall::StyleIndex(0))), (true, 0));
+    assert_eq!(kept_after(on(0, 1, 2, CellCall::StyleIndex(0))), (true, 1));
+    assert_eq!(kept_after(on(0, 0, 1, CellCall::Number(7.0))), (true, 1));
+}
+
+/// Mutant: a removed `s` equal to the memo's maximum passes.
+#[test]
+fn mutant_style_delta_removed_at_the_maximum_is_killed() {
+    let _g = crate::mutant_hooks::Guard::set(crate::mutant_hooks::Hook::StyleDeltaRemovedAtMax);
+    assert!(!kept_after(on(0, 0, 1, CellCall::StyleIndex(0))).0);
+}
+
+/// Mutant: the source content a node no longer writes (a deleted row) is not read.
+#[test]
+fn mutant_style_delta_ignoring_gaps_is_killed() {
+    let _g = crate::mutant_hooks::Guard::set(crate::mutant_hooks::Hook::StyleDeltaIgnoresGaps);
+    assert!(!kept_after(rows(crate::journal::ids::StepKind::Delete, 0)).0);
+}
+
+/// Mutant: the source tag of a re-rendered node (a restyled cell) is not read.
+#[test]
+fn mutant_style_delta_ignoring_the_old_tag_is_killed() {
+    let _g = crate::mutant_hooks::Guard::set(crate::mutant_hooks::Hook::StyleDeltaIgnoresOldTag);
+    assert!(!kept_after(on(0, 0, 1, CellCall::StyleIndex(0))).0);
+}
+
+/// PR #605 round 1, m1: a part a registry plan re-registered is detached, so its clean tree is
+/// not its original bytes; the memo of those bytes (here with a larger `s` and `numFmtId` than
+/// the new tree has) must not be taken for it.
+#[test]
+fn the_scan_memo_is_not_taken_for_a_detached_part() {
+    assert!(detached_scan_is_whole());
+    let _g = crate::mutant_hooks::Guard::set(crate::mutant_hooks::Hook::ScanMemoIgnoresDetached);
+    assert!(!detached_scan_is_whole());
+}
+
+fn detached_scan_is_whole() -> bool {
+    let verify = VERIFY_SCAN_MEMO.replace(false);
+    let sheet2 = "xl/worksheets/sheet2.xml";
+    let s2 = r#"<sheetData><row r="1"><c r="A1" s="3" numFmtId="300"><v>5</v></c></row></sheetData>"#;
+    let base = package(&[("Sheet1", "<sheetData/>".into()), ("Sheet2", s2.into())], &[plain("x")], None, &custom_styles(false));
+    let mut wb = crate::workbook::Workbook::from_bytes(base).unwrap();
+    let (_, memo) = Styles::activate_with(&mut wb, None).unwrap();
+    let doc = ooxml_core::XmlDocument::parse(br#"<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><sheetData><row r="1"><c r="A1" s="1"><v>5</v></c></row></sheetData></worksheet>"#).unwrap();
+    let mut plan = ooxml_core::RegistryPlan::new(&wb.pkg);
+    plan.stage_part(&wb.pkg, sheet2, doc).unwrap();
+    wb.pkg.apply(plan).unwrap();
+    assert!(wb.pkg.is_detached(sheet2) && wb.pkg.state(sheet2) == Some(ooxml_core::PartStateKind::Parsed { dirty: false }));
+    let (with, with_scan) = Styles::activate_with(&mut wb, Some(&memo)).unwrap();
+    let (whole, whole_scan) = Styles::activate_with(&mut wb, None).unwrap();
+    VERIFY_SCAN_MEMO.set(verify);
+    with.dump() == whole.dump() && with_scan == whole_scan
 }

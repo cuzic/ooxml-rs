@@ -30,6 +30,14 @@ pub(crate) enum Hook {
     StyleUsesIgnoreText,
     /// The style scan memo is taken for an edited part too (ADR-0024, the style scan memo).
     StyleScanReusesEdited,
+    /// The memo is taken for a detached part too (PR #605 round 1, m1).
+    ScanMemoIgnoresDetached,
+    /// An edited sheet's memo maximum survives a removed `s` equal to it (the style delta).
+    StyleDeltaRemovedAtMax,
+    /// The style delta does not read the source content a node no longer writes.
+    StyleDeltaIgnoresGaps,
+    /// The style delta does not read the source tag of a re-rendered node.
+    StyleDeltaIgnoresOldTag,
 }
 
 thread_local! {

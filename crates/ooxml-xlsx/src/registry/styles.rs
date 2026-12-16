@@ -38,6 +38,8 @@ thread_local! {
     pub(crate) static VERIFY_SCAN_MEMO: std::cell::Cell<bool> = const { std::cell::Cell::new(true) };
     /// Parts whose scan was taken from a memo, on this thread.
     pub(crate) static SCAN_MEMO_HITS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+    /// Edited census sheets whose largest `s` was taken from the memo and the edits, on this thread.
+    pub(crate) static SCAN_DELTA_HITS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
 
 #[cfg(test)]
@@ -400,7 +402,156 @@ fn reads_original(wb: &Workbook, name: &str) -> bool {
     if crate::mutant_hooks::on(crate::mutant_hooks::Hook::StyleScanReusesEdited) {
         return true;
     }
-    matches!(wb.pkg.state(name), Some(PartStateKind::Raw | PartStateKind::Parsed { dirty: false })) && !wb.pkg.is_detached(name)
+    matches!(wb.pkg.state(name), Some(PartStateKind::Raw | PartStateKind::Parsed { dirty: false })) && !original_lost(wb, name)
+}
+
+/// The part was re-registered by a registry plan (detached): its tree is not its original bytes.
+fn original_lost(wb: &Workbook, name: &str) -> bool {
+    #[cfg(test)]
+    if crate::mutant_hooks::on(crate::mutant_hooks::Hook::ScanMemoIgnoresDetached) {
+        return false;
+    }
+    wb.pkg.is_detached(name)
+}
+
+/// `s` of an SML `c` or `row`, `style` of an SML `col`, as `scan_sheet` reads it.
+fn style_value(node: &RawNode) -> Option<u32> {
+    if node.name().ns() != crate::SML_NS {
+        return None;
+    }
+    let attr = match node.name().local() {
+        "c" | "row" => "s",
+        "col" => "style",
+        _ => return None,
+    };
+    node.attr(QName::new("", attr)).and_then(|v| v.trim().parse::<u32>().ok())
+}
+
+/// The largest `s`/`style` a census scan of an edited sheet's serialized tree finds, from
+/// `memo_max` (the scan of the tree's source, which is the part's original bytes) and the edits
+/// (ADR-0024, "the style refresh of an edited sheet"): what the serializer re-renders is read from
+/// the tree (added), what it no longer writes of the source is read from the source (removed).
+/// The source's maximum survives when everything removed is strictly below it, so the result is
+/// `max(memo_max, added)`; otherwise `None` (read the whole part).
+fn edited_max_s(doc: &XmlDocument, memo_max: Option<u32>) -> Option<Option<u32>> {
+    let mut d = StyleDelta::default();
+    d.walk(doc.source(), doc.root());
+    #[cfg(test)]
+    let at_max = crate::mutant_hooks::on(crate::mutant_hooks::Hook::StyleDeltaRemovedAtMax);
+    #[cfg(not(test))]
+    let at_max = false;
+    let survives = d.removed.is_none_or(|r| memo_max.is_some_and(|m| r < m || at_max && r == m));
+    (!d.opaque && survives).then(|| memo_max.max(d.added))
+}
+
+/// What [`edited_max_s`] collects while it follows the serializer (`ooxml_core` `write_node`).
+#[derive(Default)]
+struct StyleDelta {
+    added: Option<u32>,
+    removed: Option<u32>,
+    opaque: bool,
+}
+
+impl StyleDelta {
+    /// `node` is written by the serializer and is not a verbatim span: subtree-dirty or created.
+    fn walk(&mut self, src: &str, node: &RawNode) {
+        let span = node.span();
+        // re-rendered from its attributes; a wrong guess only over-counts (the attributes of a
+        // tag written as its source are the source's)
+        let rerender = node.own_dirty() || span.is_none_or(|s| s.close.is_none() && !node.children().is_empty());
+        if rerender {
+            // a changed namespace declaration could re-bind the names of verbatim descendants
+            self.opaque |= node.attrs().iter().any(|a| a.name().is_namespace_declaration());
+            self.added = self.added.max(style_value(node));
+            #[cfg(test)]
+            let ignore_tag = crate::mutant_hooks::on(crate::mutant_hooks::Hook::StyleDeltaIgnoresOldTag);
+            #[cfg(not(test))]
+            let ignore_tag = false;
+            if let Some(s) = span.filter(|_| !ignore_tag) {
+                let tag = &src[s.start..s.open_end];
+                self.opaque |= tag.contains("xmlns");
+                self.add_removed_text(tag);
+            }
+        }
+        if node.is_deferred() {
+            // the content is written as its source
+            return;
+        }
+        let mut kept: Vec<Range<usize>> = Vec::new();
+        for item in node.children() {
+            match item {
+                ooxml_core::RawItem::Element(c) => match c.span() {
+                    Some(cs) if !c.subtree_dirty() => kept.push(cs.start..cs.end()),
+                    cs => {
+                        kept.extend(cs.map(|cs| cs.start..cs.end()));
+                        self.walk(src, c);
+                    }
+                },
+                ooxml_core::RawItem::Text(t) => kept.extend(t.span()),
+                // a comment or processing instruction: no element a scan reads
+                _ => {}
+            }
+        }
+        #[cfg(test)]
+        if crate::mutant_hooks::on(crate::mutant_hooks::Hook::StyleDeltaIgnoresGaps) {
+            return;
+        }
+        // the source of the content that no child writes any more
+        let Some(content) = node.content_span() else { return };
+        kept.sort_unstable_by_key(|r| r.start);
+        let mut at = content.start;
+        for r in kept {
+            if r.start > at {
+                self.add_removed_text(&src[at..r.start.min(content.end)]);
+            }
+            at = at.max(r.end);
+        }
+        if at < content.end {
+            self.add_removed_text(&src[at..content.end]);
+        }
+    }
+
+    /// Source text that is no longer written: the largest `s`/`style` of any `c`, `row` or `col`
+    /// start tag in it (any prefix: an over-count only sends the save to a whole read).
+    fn add_removed_text(&mut self, text: &str) {
+        use quick_xml::events::Event;
+        if !text.contains('<') {
+            return;
+        }
+        let mut reader = quick_xml::Reader::from_str(text);
+        reader.config_mut().check_end_names = false;
+        loop {
+            match reader.read_event() {
+                Ok(Event::Start(e) | Event::Empty(e)) => {
+                    let local = e.local_name().into_inner();
+                    let style_attr: &str = match local {
+                        "c" | "row" => "s",
+                        "col" => "style",
+                        _ => continue,
+                    };
+                    for a in e.attributes().with_checks(false) {
+                        let Ok(a) = a else {
+                            self.opaque = true;
+                            break;
+                        };
+                        if a.key.into_inner() != style_attr {
+                            continue;
+                        }
+                        match a.normalized_value(quick_xml::XmlVersion::Implicit1_0) {
+                            Ok(v) => self.removed = self.removed.max(v.trim().parse::<u32>().ok()),
+                            Err(_) => self.opaque = true,
+                        }
+                    }
+                }
+                Ok(Event::Eof) => return,
+                Ok(_) => {}
+                Err(_) => {
+                    self.opaque = true;
+                    return;
+                }
+            }
+        }
+    }
 }
 
 /// Scans every XML part once (review n6: lexical rules, content-type
@@ -434,7 +585,16 @@ fn scan_parts(wb: &Workbook, styles_part: &str, memo: Option<&ScanMemo>) -> Resu
             None => {
                 let bytes = wb.pkg.read_part(&name)?;
                 let mut e = PartScan { ids: Some(part_ids(&name, &bytes, styles_part)?), max_s: None };
-                if is_census {
+                // an edited census sheet whose source the memo describes: its `s` from the edits
+                let delta = memo
+                    .filter(|_| is_census && name != styles_part && !original_lost(wb, &name))
+                    .and_then(|m| m.get(&name)?.max_s)
+                    .and_then(|m| edited_max_s(wb.pkg.parsed_part(&name)?, m));
+                if let Some(max_s) = delta {
+                    #[cfg(test)]
+                    SCAN_DELTA_HITS.set(SCAN_DELTA_HITS.get() + 1);
+                    e.max_s = Some(max_s);
+                } else if is_census {
                     match super::scan_sheet(&bytes) {
                         Ok(scan) => e.max_s = Some(scan.max_s),
                         Err(err) => {
