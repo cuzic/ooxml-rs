@@ -4402,11 +4402,11 @@ Numbers follow the bibliography compiled for this ADR (Evidence, above).
   0.44 s each), `plan_formulas`, `validate` and `features`.
 - **The open reads each census sheet once for both registries (2026-12-16).** (a) *Profile* (release,
   `--all-features`, `measure::open_cost`, the §7.3 fixture, 100,000 rows, main ecca3bb9, median of 3). `Journal::open`
-  OPEN_BEFORE: `Workbook::from_bytes` (the census: inflate and scan of the big sheet, CENSUS ms; the first visible
-  sheet's context: inflate, parse and `SheetIndex`, CONTEXT ms), then `base_style_counts` (the style activation: the
-  ids over every XML part, PART_IDS ms, and `registry::scan_sheet` over each census sheet for its largest `s`, SCAN ms)
-  and `base_sst_counts` (each census sheet inflated again, INFLATE ms, and the same `registry::scan_sheet` over the
-  same text for its `t="s"` count, SCAN2 ms). The big sheet was read by four passes; the last one repeated the third.
+  2,424 ms: `Workbook::from_bytes` (the census: inflate and scan of the big sheet, 647 ms; the first visible
+  sheet's context: inflate, parse and `SheetIndex`, 902 ms), then `base_style_counts` (the style activation: the
+  ids over every XML part, 17 ms, and `registry::scan_sheet` over each census sheet for its largest `s`, 404 ms)
+  and `base_sst_counts` (each census sheet inflated again, about 50 ms, and the same `registry::scan_sheet` over the
+  same text for its `t="s"` count, about 400 ms; the pass 461 ms). The big sheet was read by four passes; the last one repeated the third.
   (b) *Change.* `Workbook::base_counts` replaces the two calls in `Journal::open` and in the save's reopen
   (`journal/commit.rs`). When it activates the style registry (none active: always at open and on a reopened
   shadow), the activation returns the `t="s"` count its `scan_sheet` read of each census sheet
@@ -4426,4 +4426,15 @@ Numbers follow the bibliography compiled for this ADR (Evidence, above).
   two old calls (three workbooks: several sheets with `t="s"`, `t=" s "`, a foreign `y:c t="s"`, a row style, an
   empty sheet, the styled fixture; every census sheet took its count), an active registry scans as before, the
   errors of a refused sheet (one and two), a missing styles part and a poisoned workbook equal the old calls' and
-  `Journal::open`'s, Journal sessions in both policies. Hand mutants: MUTANTS. (d) *Cost* COST
+  `Journal::open`'s, Journal sessions in both policies. Hand mutants, each killed by `base_counts_equal_the_two_scans` with the verification off (and by 9 or more
+  lib tests with it on): the activation records the largest `s` for the count (the wrong field of `SheetScan`),
+  and every census sheet takes one sheet's count (`m.values().min()` for `m.get(&p)`). (d) *Cost* (`measure::open_cost`, release, `--all-features`, 100,000 rows, median of 3; before = main ecca3bb9 in
+  its own worktree and target dir; load average 8.5 -> 7.6 before, 7.6 -> 9.4 after). `Journal::open` **2,424 ->
+  1,966 ms** (`base_style_counts` + `base_sst_counts` 421 + 461 -> `base_counts` 421 ms); with `OOXML_STYLED=1`
+  **2,507 -> 2,006 ms**. The first write after the open (54 -> 57 ms; styled 55 -> 57) and the `Rebase` save after it
+  (1,748 -> 1,766 ms; styled 1,749 -> 1,759) are unchanged within noise. A `Reopen` save calls `base_counts` on the
+  reopened shadow and skips the same pass (not timed here). *Not done:* the census (`formula_census`, 647 ms) and
+  the style activation (`scan_sheet`, 404 ms) still read the big sheet apart, and the first visible sheet is
+  inflated by the census and again by its context; folding the census scan into the registry scan would need the
+  two readers (`census::scan_sheet` and `registry::scan_sheet`) shown equal on every input, including the
+  refusals, so it is left.
