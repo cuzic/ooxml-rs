@@ -367,3 +367,224 @@ fn column_edits_save_with_the_style_delta_verified() {
         assert!(SCAN_DELTA_HITS.get() > hits, "{policy:?}: the style delta was never taken");
     }
 }
+
+/// ADR-0024, "the save serializes an edited sheet once": under `Rebase` the refresh runs on the
+/// rebased shadow and reads each re-rendered part from its source, the output's text
+/// (`VERIFY_SERIALIZE_ONCE` compares that text with the tree serialized when the output's memo was
+/// taken). A session of edits (writes, a session `xf`, scan text, structural ops) gives the same
+/// outputs, the same kept registries and the same memos as the order before (the refresh before
+/// the serialization), with the memo and without it.
+#[test]
+fn the_deferred_refresh_equals_the_refresh_before_the_serialization() {
+    use crate::journal::commit::{DEFERRED_REFRESHES, SERIALIZE_ONCE};
+    use crate::journal::ids::StepKind;
+    let ops = || {
+        vec![
+            on(0, 0, 0, CellCall::Font(bold())),
+            on(0, 2, 0, CellCall::Number(9.0)),
+            on(0, 2, 1, CellCall::Fill(red())),
+            on(1, 4, 0, CellCall::String("<c s=\"99\"/> numFmtId=\"900\" dxfId=\"7\"".into())),
+            rows(StepKind::Insert, 1),
+            on(0, 0, 1, CellCall::StyleIndex(0)),
+            rows(StepKind::Delete, 0),
+            on(0, 6, 3, CellCall::Formula("1+1".into())),
+            rows(StepKind::Insert, 0),
+        ]
+    };
+    for memo in [true, false] {
+        let run = |once: bool| {
+            let was = SERIALIZE_ONCE.replace(once);
+            let mut j = Journal::open(delta_base()).unwrap();
+            let deferred = DEFERRED_REFRESHES.get();
+            let mut out = vec![j.save().unwrap()];
+            let mut kept = Vec::new();
+            for op in ops() {
+                if !memo {
+                    j.style_scan = None;
+                }
+                put(&mut j, op);
+                out.push(j.save().unwrap());
+                kept.push((j.shadow.registries.styles.as_ref().map(Styles::dump), j.style_scan.clone()));
+                assert!(registry_is_a_whole_scan(&mut j));
+            }
+            SERIALIZE_ONCE.set(was);
+            (out, kept, DEFERRED_REFRESHES.get() - deferred)
+        };
+        let (once, once_kept, deferred) = run(true);
+        let (twice, twice_kept, none) = run(false);
+        assert!(once == twice, "memo {memo}: the output changed");
+        assert!(once_kept == twice_kept, "memo {memo}: the kept registry or memo changed");
+        assert_eq!((deferred, none), (ops().len(), 0), "memo {memo}");
+    }
+}
+
+/// Mutant: the refresh of the rebased shadow takes the Base's memo; the restyled `Sheet1` (a new
+/// `xf`, a larger `s`) is read from the stale entry.
+#[test]
+fn mutant_refresh_taking_the_base_memo_is_killed() {
+    assert!(!kept_registries_are_whole_scans(Some(SaveMutant::RefreshTakesBaseMemo), false));
+}
+
+/// Mutant: the output's memo is taken before C5 and C7 change the trees (the written cell grows
+/// `dimension` and takes its canonical form); `VERIFY_SERIALIZE_ONCE` finds the rebased source
+/// differs from the tree serialized then. Without the verification the save goes through.
+#[test]
+fn mutant_output_memo_before_c7_is_caught_by_the_verification() {
+    use crate::journal::commit::VERIFY_SERIALIZE_ONCE;
+    let s1 = r#"<dimension ref="A1:B1"/><sheetData><row r="1"><c r="A1"><v>1</v></c><c r="B1" s="1"><v>2</v></c></row></sheetData>"#;
+    let base = package(&[("Sheet1", s1.into())], &[plain("x")], None, &custom_styles(false));
+    let session = || {
+        let mut j = Journal::open(base.clone()).unwrap();
+        put(&mut j, on(0, 0, 0, CellCall::Font(bold())));
+        j.save().unwrap();
+        j.mutant = Some(SaveMutant::OutputMemoBeforeC7);
+        put(&mut j, on(0, 9, 5, CellCall::Number(4.0)));
+        std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| j.save().map(drop)))
+            .err()
+            .is_some_and(|p| p.downcast_ref::<String>().is_some_and(|m| m.contains("the rebased source is not the serialized tree")))
+    };
+    assert!(session(), "the verification let the stale text through");
+    let was = VERIFY_SERIALIZE_ONCE.replace(false);
+    let panicked = session();
+    VERIFY_SERIALIZE_ONCE.set(was);
+    assert!(!panicked);
+}
+
+/// PR #611 M1: `Sheet1` gains `dxfId="1"` (two new `dxf`s and a conditional format) and a cell
+/// write, saved under `Rebase` after a save that left a memo: the deferred refresh must read the
+/// edited sheet's ids from the output's text, not from the Base's memo. Verification off; whether
+/// the kept registry equals a whole scan.
+fn dxf_edit_is_rescanned() -> bool {
+    use super::barrier::{add_dxf, cf, greater_than};
+    use crate::journal::commit::DEFERRED_REFRESHES;
+    use crate::journal::op::CfMode;
+    let verify = VERIFY_SCAN_MEMO.replace(false);
+    let mut j = Journal::open(base()).unwrap();
+    put(&mut j, on(0, 0, 0, CellCall::Font(bold())));
+    j.save().unwrap();
+    assert!(j.style_scan.is_some());
+    put(&mut j, add_dxf(true));
+    put(&mut j, add_dxf(false));
+    put(&mut j, cf("A1:A3", greater_than(Some(1)), CfMode::Add));
+    put(&mut j, on(0, 1, 0, CellCall::Number(3.0)));
+    let deferred = DEFERRED_REFRESHES.get();
+    j.save().unwrap();
+    assert_eq!(DEFERRED_REFRESHES.get() - deferred, 1, "the refresh was not deferred");
+    let ok = registry_is_a_whole_scan(&mut j);
+    VERIFY_SCAN_MEMO.set(verify);
+    ok
+}
+
+#[test]
+fn the_deferred_refresh_reads_an_edited_sheets_ids_from_the_output() {
+    assert!(dxf_edit_is_rescanned());
+    let _g = crate::mutant_hooks::Guard::set(crate::mutant_hooks::Hook::OutputMemoKeepsIds);
+    assert!(!dxf_edit_is_rescanned());
+}
+
+/// PR #611 m2: `output_memo` on a package whose `Sheet2` a registry plan re-registered (detached,
+/// a clean tree with a smaller `s` than the memo's): the tree is not the text the memo describes,
+/// so no style delta is taken for it and the refresh of the output reads it whole.
+fn output_memo_of_a_detached_sheet() -> Option<crate::registry::styles::PartScan> {
+    let sheet2 = "xl/worksheets/sheet2.xml";
+    let s2 = r#"<sheetData><row r="1"><c r="A1" s="3"><v>5</v></c></row></sheetData>"#;
+    let base = package(&[("Sheet1", "<sheetData/>".into()), ("Sheet2", s2.into())], &[plain("x")], None, &custom_styles(false));
+    let mut wb = crate::workbook::Workbook::from_bytes(base).unwrap();
+    let (_, memo) = Styles::activate_with(&mut wb, None).unwrap();
+    let doc = ooxml_core::XmlDocument::parse(br#"<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><sheetData><row r="1"><c r="A1" s="1"><v>5</v></c></row></sheetData></worksheet>"#).unwrap();
+    let mut plan = ooxml_core::RegistryPlan::new(&wb.pkg);
+    plan.stage_part(&wb.pkg, sheet2, doc).unwrap();
+    wb.pkg.apply(plan).unwrap();
+    assert!(wb.pkg.is_detached(sheet2));
+    crate::registry::styles::output_memo(&wb, &memo).get(sheet2).copied()
+}
+
+#[test]
+fn the_output_memo_takes_no_style_delta_for_a_detached_sheet() {
+    assert_eq!(output_memo_of_a_detached_sheet(), None);
+    let _g = crate::mutant_hooks::Guard::set(crate::mutant_hooks::Hook::OutputMemoIgnoresDetached);
+    assert!(output_memo_of_a_detached_sheet().is_some());
+}
+
+/// PR #611 m1: a clean tree is scanned from its source, but within the part size limit, as
+/// `read_part` inflating it was. A sheet that fits the limit when opened grows past it in an
+/// edit; after the rebase its clean tree's source is the output's text, and the next activation
+/// refuses it with the error the read gave.
+fn rebased_oversized_sheet_scan() -> crate::Result<()> {
+    let base = package(&[("Sheet1", "<sheetData/>".into())], &[plain("x")], None, &custom_styles(false));
+    let limit = 4096;
+    let options = ooxml_core::Package::from_bytes(base.clone()).unwrap().parse_options().with_max_part_bytes(limit);
+    let pkg = ooxml_core::Package::from_bytes_with(std::sync::Arc::<[u8]>::from(base), options).unwrap();
+    let mut wb = crate::workbook::Workbook::from_package(pkg).unwrap();
+    let mut ws = wb.worksheet_by_index(0).unwrap();
+    for r in 0..200 {
+        ws.cell_mut(r, 0).unwrap().set_number(1.0).unwrap();
+    }
+    let (bytes, plan) = wb.to_bytes_rebasable().unwrap();
+    wb.rebase_after_save(plan.expect("rebasable"), &crate::rebase::RebaseHooks::default()).unwrap();
+    let sheet = "xl/worksheets/sheet1.xml";
+    let reopened = ooxml_core::Package::from_bytes_with(bytes, options).unwrap();
+    assert!(matches!(reopened.read_part(sheet), Err(ooxml_core::Error::PartTooLarge { .. })), "the output's sheet is within the limit");
+    assert_eq!(wb.pkg.state(sheet), Some(ooxml_core::PartStateKind::Parsed { dirty: false }));
+    // off: its own `read_part` would refuse the part too
+    let verify = VERIFY_SCAN_MEMO.replace(false);
+    let r = Styles::activate_with(&mut wb, None).map(drop);
+    VERIFY_SCAN_MEMO.set(verify);
+    r
+}
+
+#[test]
+fn the_scan_of_a_rebased_tree_keeps_the_part_size_limit() {
+    let limit = |r: crate::Result<()>| matches!(r, Err(crate::Error::Core(ooxml_core::Error::PartTooLarge { part, limit: 4096 })) if part == "xl/worksheets/sheet1.xml");
+    assert!(limit(rebased_oversized_sheet_scan()));
+    let _g = crate::mutant_hooks::Guard::set(crate::mutant_hooks::Hook::ScanSourceIgnoresLimit);
+    assert!(rebased_oversized_sheet_scan().is_ok());
+}
+
+/// PR #611 round 2 m1: the save of a sheet an edit grew past `max_part_bytes` is refused under
+/// both policies (main's `Rebase` wrote it with `Ok`; the file could not be opened again under the
+/// same limit). The refusal changes nothing: the Base is the same bytes, and once the edit is cut
+/// the session saves the Base and goes on.
+fn oversized_sheet_save(policy: SavePolicy) -> std::result::Result<Vec<u8>, crate::journal::JournalError> {
+    let base = package(&[("Sheet1", "<sheetData/>".into())], &[plain("x")], None, &custom_styles(false));
+    let mut j = Journal::open(base).unwrap();
+    j.set_save_policy(policy);
+    put(&mut j, on(0, 0, 0, CellCall::Font(bold())));
+    let saved = j.save().unwrap();
+    for r in 0..200 {
+        put(&mut j, on(0, r, 1, CellCall::Number(1.0)));
+    }
+    let r = j.save();
+    if r.is_err() {
+        assert_eq!(&j.base()[..], &saved[..], "{policy:?}: the refused save changed the Base");
+        j.truncate(j.commit_mark).unwrap();
+        assert_eq!(j.save().unwrap(), saved, "{policy:?}: the save after the refusal is not the Base");
+        put(&mut j, on(0, 1, 0, CellCall::Number(2.0)));
+        j.save().unwrap();
+    }
+    r
+}
+
+#[test]
+fn a_save_that_grows_a_sheet_past_the_part_size_limit_is_refused_and_changes_nothing() {
+    let _limit = scopeguard(4096);
+    for policy in [SavePolicy::Rebase, SavePolicy::Reopen] {
+        let e = format!("{:?}", oversized_sheet_save(policy).expect_err("over the limit"));
+        assert!(e.contains("PartTooLarge") && e.contains("xl/worksheets/sheet1.xml") && e.contains("4096"), "{policy:?}: {e}");
+    }
+    // without the limit (main's `Rebase` result) the same edit saves
+    crate::journal::replay::SHADOW_MAX_PART_BYTES.set(None);
+    assert!(oversized_sheet_save(SavePolicy::Rebase).is_ok());
+}
+
+/// Sets the shadows' `max_part_bytes` until dropped.
+fn scopeguard(limit: u64) -> impl Drop {
+    struct Reset;
+    impl Drop for Reset {
+        fn drop(&mut self) {
+            crate::journal::replay::SHADOW_MAX_PART_BYTES.set(None);
+        }
+    }
+    crate::journal::replay::SHADOW_MAX_PART_BYTES.set(Some(limit));
+    Reset
+}

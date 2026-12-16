@@ -43,6 +43,12 @@ pub(crate) enum Hook {
     StyleDeltaIgnoresGaps,
     /// The style delta does not read the source tag of a re-rendered node.
     StyleDeltaIgnoresOldTag,
+    /// `output_memo` keeps the Base memo's ids for an edited census sheet (PR #611 M1).
+    OutputMemoKeepsIds,
+    /// `output_memo` takes the style delta for a detached census sheet too (PR #611 m2).
+    OutputMemoIgnoresDetached,
+    /// `scan_parts` reads a clean tree's source without the part size limit (PR #611 m1).
+    ScanSourceIgnoresLimit,
 }
 
 thread_local! {

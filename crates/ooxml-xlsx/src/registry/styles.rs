@@ -605,10 +605,8 @@ fn scan_parts(wb: &Workbook, styles_part: &str, memo: Option<&ScanMemo>) -> Resu
             continue;
         }
         let is_census = census.contains(&name);
-        let kept = memo
-            .filter(|_| name != styles_part && reads_original(wb, &name))
-            .and_then(|m| m.get(&name))
-            .filter(|e| e.ids.is_some() && (!is_census || e.max_s.is_some()));
+        let original = memo.filter(|_| name != styles_part && reads_original(wb, &name)).and_then(|m| m.get(&name));
+        let kept = original.filter(|e| e.ids.is_some() && (!is_census || e.max_s.is_some()));
         let entry = match kept {
             Some(e) => {
                 #[cfg(test)]
@@ -617,24 +615,56 @@ fn scan_parts(wb: &Workbook, styles_part: &str, memo: Option<&ScanMemo>) -> Resu
             }
             None => {
                 let t0 = crate::workbook::tick();
-                let bytes = wb.pkg.read_part(&name)?;
+                let read;
+                let bytes: &[u8] = match wb.pkg.parsed_part(&name) {
+                    // a clean tree's source is the part's current text (what `read_part` inflates)
+                    Some(d) if !d.is_dirty() && !wb.pkg.is_detached(&name) => {
+                        let source = d.source().as_bytes();
+                        // the limit `read_part` checks when it inflates the part: a rebased tree's
+                        // source is the output's text, which no read has checked
+                        let limit = wb.pkg.parse_options().max_part_bytes;
+                        #[cfg(test)]
+                        let limit = if crate::mutant_hooks::on(crate::mutant_hooks::Hook::ScanSourceIgnoresLimit) { u64::MAX } else { limit };
+                        if source.len() as u64 > limit {
+                            return Err(ooxml_core::Error::PartTooLarge { part: name, limit }.into());
+                        }
+                        #[cfg(test)]
+                        if VERIFY_SCAN_MEMO.get() {
+                            assert!(wb.pkg.read_part(&name)? == source, "{name}: a clean tree's source is not its stored bytes");
+                        }
+                        source
+                    }
+                    _ => {
+                        read = wb.pkg.read_part(&name)?;
+                        &read
+                    }
+                };
                 crate::workbook::prof("scan:read_part", t0);
                 let t0 = crate::workbook::tick();
-                let mut e = PartScan { ids: Some(part_ids(&name, &bytes, styles_part)?), max_s: None };
+                let mut e = PartScan { ids: Some(part_ids(&name, bytes, styles_part)?), max_s: None };
                 crate::workbook::prof("scan:part_ids", t0);
                 let t0 = crate::workbook::tick();
-                // an edited census sheet whose source the memo describes: its `s` from the edits
-                let delta = memo
-                    .filter(|_| is_census && name != styles_part && !original_lost(wb, &name))
-                    .and_then(|m| m.get(&name)?.max_s)
-                    .and_then(|m| edited_max_s(wb.pkg.parsed_part(&name)?, m));
+                // an entry of `output_memo` without ids: the largest `s` the save took from the edits
+                let delta = match original.filter(|_| is_census).and_then(|e| e.max_s) {
+                    Some(max_s) => Some(max_s),
+                    // an edited census sheet whose source the memo describes: its `s` from the edits
+                    None => {
+                        let d = memo
+                            .filter(|_| is_census && name != styles_part && !original_lost(wb, &name))
+                            .and_then(|m| m.get(&name)?.max_s)
+                            .and_then(|m| edited_max_s(wb.pkg.parsed_part(&name)?, m));
+                        #[cfg(test)]
+                        if d.is_some() {
+                            SCAN_DELTA_HITS.set(SCAN_DELTA_HITS.get() + 1);
+                        }
+                        d
+                    }
+                };
                 crate::workbook::prof("scan:delta", t0);
                 if let Some(max_s) = delta {
-                    #[cfg(test)]
-                    SCAN_DELTA_HITS.set(SCAN_DELTA_HITS.get() + 1);
                     e.max_s = Some(max_s);
                 } else if is_census {
-                    match super::scan_sheet(&bytes) {
+                    match super::scan_sheet(bytes) {
                         Ok(scan) => e.max_s = Some(scan.max_s),
                         Err(err) => {
                             sheet_errors.insert(name.clone(), err);
@@ -663,6 +693,43 @@ fn scan_parts(wb: &Workbook, styles_part: &str, memo: Option<&ScanMemo>) -> Resu
         sheet_max_s = sheet_max_s.max(max_s);
     }
     Ok((out, sheet_max_s, seen))
+}
+
+/// The memo of the output the package serializes to now (ADR-0024, "the save serializes an edited
+/// sheet once"), from `memo` (of its original archive), taken before the save serializes: the
+/// entry of every part the save raw-copies (its text is the original, [`reads_original`]), and for
+/// an edited census sheet whose source the memo describes, its largest `s` from the edits
+/// ([`edited_max_s`]) with no ids. Passed to the refresh of the rebased package, whose original is
+/// the output and whose re-rendered trees have the output's text as their source, the refresh
+/// reads only those trees' ids, from that text. Valid only while nothing changes the package
+/// before it serializes.
+pub(crate) fn output_memo(wb: &Workbook, memo: &ScanMemo) -> ScanMemo {
+    let census = super::census_sheet_parts(wb);
+    #[cfg(test)]
+    let (keeps_ids, ignores_detached) = {
+        use crate::mutant_hooks::{Hook, on};
+        (on(Hook::OutputMemoKeepsIds), on(Hook::OutputMemoIgnoresDetached))
+    };
+    #[cfg(not(test))]
+    let (keeps_ids, ignores_detached) = (false, false);
+    let mut out = ScanMemo::new();
+    for name in wb.pkg.part_names() {
+        let Some(e) = memo.get(name) else { continue };
+        if reads_original(wb, name) {
+            out.insert(name.to_owned(), *e);
+        } else if census.iter().any(|c| c == name)
+            && (!original_lost(wb, name) || ignores_detached)
+            && let Some(m) = e.max_s
+            && let Some(max_s) = wb.pkg.parsed_part(name).and_then(|d| edited_max_s(d, m))
+        {
+            #[cfg(test)]
+            SCAN_DELTA_HITS.set(SCAN_DELTA_HITS.get() + 1);
+            // the ids are read from the output's text (the re-rendered source)
+            let ids = if keeps_ids { e.ids } else { None };
+            out.insert(name.to_owned(), PartScan { ids, max_s: Some(max_s) });
+        }
+    }
+    out
 }
 
 /// The start tags named `c`, `row` or `col` (any prefix) in `raw`; an overcount (a comment, a
@@ -757,7 +824,7 @@ impl StyleUses {
         if !is_xml {
             return None;
         }
-        let text = wb.pkg.read_part(name).ok().and_then(|b| decode_xml_text(&b));
+        let text = wb.pkg.read_part(name).ok().and_then(|b| decode_xml_text(&b).map(std::borrow::Cow::into_owned));
         self.opaque |= text.is_none();
         text
     }
@@ -1023,15 +1090,15 @@ fn decode_references(raw: &str) -> Option<String> {
     Some(out)
 }
 
-fn decode_xml_text(b: &[u8]) -> Option<String> {
-    let utf16 = |le: bool, b: &[u8]| -> Option<String> {
+fn decode_xml_text(b: &[u8]) -> Option<std::borrow::Cow<'_, str>> {
+    let utf16 = |le: bool, b: &[u8]| -> Option<std::borrow::Cow<'_, str>> {
         let units: Vec<u16> = b.as_chunks::<2>().0.iter().map(|c| if le { u16::from_le_bytes(*c) } else { u16::from_be_bytes(*c) }).collect();
-        String::from_utf16(&units).ok()
+        String::from_utf16(&units).ok().map(std::borrow::Cow::Owned)
     };
     match b {
         [0xFF, 0xFE, rest @ ..] => utf16(true, rest),
         [0xFE, 0xFF, rest @ ..] => utf16(false, rest),
-        _ => std::str::from_utf8(b.strip_prefix(&[0xEF, 0xBB, 0xBF]).unwrap_or(b)).ok().map(str::to_owned),
+        _ => std::str::from_utf8(b.strip_prefix(&[0xEF, 0xBB, 0xBF]).unwrap_or(b)).ok().map(std::borrow::Cow::Borrowed),
     }
 }
 

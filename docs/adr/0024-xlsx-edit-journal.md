@@ -4312,3 +4312,66 @@ Numbers follow the bibliography compiled for this ADR (Evidence, above).
   a string write to `B3` (`s="3"`) **1,301 -> 894 ms**; a number write to `B3` (only its `v` is re-rendered) 889 ->
   894 ms and to `A8` 890 -> 914 ms (both already took the delta); no-op write 167 -> 161 ms. `Reopen`: 5,281 ->
   4,889, 3,865 -> 3,397, 3,923 -> 3,815, 3,815 -> 3,810, 3,287 -> 3,183 ms.
+- **The save serializes an edited sheet once (2026-12-16).** Follow-up of the two notes above (their "not done":
+  the refresh serialized an edited sheet for its `numFmtId`/`dxfId` text, and the save serialized it again).
+  (a) *Change.* Under `Rebase` the style refresh moves after the rebase (`DeferredRefresh`, `journal/commit.rs`).
+  Before the serialization, where the refresh ran, the save takes `output_memo` (`registry/styles.rs`): the Base
+  memo's entry of every part the save raw-copies (`reads_original`), and for an edited census sheet whose source
+  the memo describes its largest `s` from the edits (`edited_max_s`, unchanged) with no ids. After
+  `rebase_after_save`, before `base_style_counts` reads the registry, `refresh_styles_registry` runs on the
+  rebased shadow with that memo. Its original is the output, and every re-rendered tree's source is the text the
+  serializer wrote, so the refresh reads the ids of the re-rendered parts from `XmlDocument::source` (no second
+  serialization, no inflate). `scan_parts` now reads any clean, non-detached tree from its source (the text
+  `read_part` would inflate; `decode_xml_text` borrows UTF-8 text), and takes the largest `s` of an entry without
+  ids. No `ooxml-core` API changed. *Why the output and the registry are main's.* The refresh changes only
+  `registries.styles` (it parses no part that is not already parsed but the styles part, which is clean), so the
+  output, serialized from the same trees, is byte-identical. Between `output_memo` and the serialization nothing
+  runs but test fault points (`to_bytes_rebasable_against` is `&self`), so the trees the delta read are the trees
+  the output was written from; the refresh then reads the output's own text for every re-rendered part and the
+  Base's (= the output's raw-copied) bytes' scan for the rest, which is what the refresh before the serialization
+  read. *Paths that keep the old order.* `Reopen` (its registry is dropped by the reopen; it still serializes
+  twice), a registry that is not active, the `NoReopen` mutant, and a `Rebase` save that will not rebase (no plan:
+  the core declined or the workbook layer cannot vouch, or no `sst` counts): then the old shadow, unchanged since the
+  serialization, is refreshed right after it with the Base memo, as before. A rebase that fails after it changed
+  the shadow, or a refresh error after the rebase, falls back to the reopen, whose `base_style_counts` activates the
+  registry over the same text (so a refresh error is still the save's error) and no memo is kept (the next save
+  reads every part). A failed save keeps no memo, as before. (b) *Checks.* `VERIFY_SERIALIZE_ONCE` (tests, on by
+  default) serializes every re-rendered tree when `output_memo` is taken and asserts that the rebased source the
+  refresh reads equals it; `VERIFY_SCAN_MEMO` compares the refresh with a whole scan of the rebased shadow (the
+  output), so every Journal save of the suite and the oracles runs through both. `journal/tests/style_scan.rs`
+  `the_deferred_refresh_equals_the_refresh_before_the_serialization` (a session of writes, a session `xf`, scan
+  text, inserts and deletes, with and without the memo: outputs, kept registries and memos equal the old order,
+  `SERIALIZE_ONCE` off; every save deferred). Hand mutants: `RefreshTakesBaseMemo` (the rebased shadow's refresh
+  takes the Base memo, reusing the scans of parts whose text changed: killed, verification off, by the white-box
+  whole-scan comparison), `OutputMemoBeforeC7` (the memo and texts taken before C5/C7 change the trees: caught by
+  `VERIFY_SERIALIZE_ONCE`, `mutant_output_memo_before_c7_is_caught_by_the_verification`); the verification
+  removed by hand makes that test fail. `KeepScanMemoOnError` now leaks the output's memo taken before the
+  serialization and is still killed. (c) *Cost* (`measure::save_fixed_cost`, release, `--all-features`, 100,000 rows,
+  median of 3; before = main 8c4d8e9e in its own worktree and target dir; load average 4.7-16 over the runs).
+  `Rebase` `insert_rows(5, 1)` **1,881 -> 1,615 ms** (styled: 1,897 -> 1,650 ms); the refresh 0.42 s -> 145 ms
+  before the serialization (the delta walk) + 18 ms after the rebase (`part_ids` over the rebased source). One
+  number write 964 -> 897 ms, no-op write 148 -> 155 ms, styled `B3` writes 904 / 898 -> 899 / 901 ms (only a
+  small part of the sheet is re-rendered, so its serialization was ~23 ms). `Reopen` unchanged (3,147 -> 3,062,
+  3,784 -> 3,765, 4,831 -> 4,836 ms). Peak heap above the live heap of a timed `Journal::to_bytes` (a scratch
+  probe with `ooxml_bench::PeakAlloc`, a 100,000 x 11 numbers sheet, median of 3): 9.6 / 71.3 / 154.4 MiB for
+  no-op / one write / `insert_rows` before and after (the peak is in the serialization and the rebase, not the
+  refresh); time 134 / 924 / 1,569 -> 137 / 895 / 1,300 ms. *Not done*: `Reopen` still serializes an edited
+  sheet twice (its reopened shadow activates the registry again in `base_style_counts`; using that activation for
+  the memo is a separate change).
+  (d) *Review round 1* (`docs/reviews/pr611-round1.md`). M1: `the_deferred_refresh_reads_an_edited_sheets_ids_from_the_output`
+  (two `dxf`s and a conditional format with `dxfId="1"` on `Sheet1`, `Rebase`) guards that the deferred refresh reads an
+  edited sheet's `numFmtId`/`dxfId` from the output's text; hook `OutputMemoKeepsIds` (the Base memo's ids kept) is
+  killed. m1: `scan_parts` reading a clean tree's source checks the source's length against
+  `ParseOptions::max_part_bytes` and returns the `PartTooLarge` that `read_part` gave (a rebased tree's source is the
+  output's text, which nothing else checks): `the_scan_of_a_rebased_tree_keeps_the_part_size_limit` (limit 4,096, a
+  sheet grown past it, rebased: the next activation's `Err` is main's); hook `ScanSourceIgnoresLimit` makes it `Ok`
+  and is killed. *New refusal* (review round 2 m1): the save itself changed. A `Rebase` save whose output sheet
+  exceeds `max_part_bytes` is now `Err(JournalInternal { Core(PartTooLarge { part, limit }) })` where main gave `Ok`:
+  the deferred refresh reads the rebased clean tree's source within the limit and fails, and the fallback reopen
+  refuses the same part. This is main's `Reopen` result, and main's `Ok` wrote a file that could not be opened again
+  under the same limit. `a_save_that_grows_a_sheet_past_the_part_size_limit_is_refused_and_changes_nothing` (shadow
+  limit 4,096 through the test-only `SHADOW_MAX_PART_BYTES` in `open_shadow`; both policies: the `Err`, the Base
+  byte-identical, after cutting the edit the save is the Base and the session goes on); with no limit the same
+  `Rebase` save is `Ok`, and `open_shadow` ignoring the hook fails the test.
+  Under `VERIFY_SCAN_MEMO` a clean tree's source is also asserted equal to `read_part`'s bytes. m2:
+  `the_output_memo_takes_no_style_delta_for_a_detached_sheet` (direct); hook `OutputMemoIgnoresDetached` is killed.

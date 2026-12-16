@@ -807,6 +807,7 @@ fn rebase_cost_tables() {
 fn measuring() {
     crate::workbook::VERIFY_NARROW.with(|c| c.set(false));
     crate::registry::styles::VERIFY_SCAN_MEMO.set(false);
+    crate::journal::commit::VERIFY_SERIALIZE_ONCE.set(false);
     crate::workbook::NARROW_OFF.with(|c| c.set(std::env::var_os("OOXML_NARROW_OFF").is_some()));
 }
 

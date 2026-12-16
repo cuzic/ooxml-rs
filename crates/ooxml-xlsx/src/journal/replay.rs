@@ -22,10 +22,25 @@ pub(super) struct Mark {
     pub(super) next_seq: u64,
 }
 
+#[cfg(test)]
+thread_local! {
+    /// Tests only: the `max_part_bytes` of every shadow `open_shadow` builds (`None`: the default).
+    pub(crate) static SHADOW_MAX_PART_BYTES: std::cell::Cell<Option<u64>> = const { std::cell::Cell::new(None) };
+}
+
 impl Journal {
     /// A shadow over `base` with every flag `open` sets. `open` and replay
     /// both use it, so a replayed shadow cannot differ in policy.
     pub(super) fn open_shadow(base: &Arc<[u8]>) -> Result<Workbook> {
+        #[cfg(test)]
+        let mut shadow = match SHADOW_MAX_PART_BYTES.get() {
+            Some(limit) => {
+                let options = ooxml_core::ParseOptions::default().with_max_part_bytes(limit);
+                Workbook::from_package(ooxml_core::Package::from_bytes_with(base.clone(), options)?)?
+            }
+            None => Workbook::from_bytes(base.clone())?,
+        };
+        #[cfg(not(test))]
         let mut shadow = Workbook::from_bytes(base.clone())?;
         Self::configure_shadow(&mut shadow);
         Ok(shadow)
