@@ -4375,3 +4375,28 @@ Numbers follow the bibliography compiled for this ADR (Evidence, above).
   `Rebase` save is `Ok`, and `open_shadow` ignoring the hook fails the test.
   Under `VERIFY_SCAN_MEMO` a clean tree's source is also asserted equal to `read_part`'s bytes. m2:
   `the_output_memo_takes_no_style_delta_for_a_detached_sheet` (direct); hook `OutputMemoIgnoresDetached` is killed.
+- **A row or column op adds its seed formulas by mark, not by search (2026-12-16).** (a) *Where the op's time
+  went.* Phase timers along `edit_grid` (test-only `prof`, `measure::structural_ops_cost` with `OOXML_PHASES=1`,
+  release, 100,000 rows, 2,000 session writes): `insert_rows(5, 1)` 2,447-2,471 ms, of which
+  `dependents_of_seeds` 920-960 ms, the rebuild 440, the apply 440, `plan_formulas` 180-200, `validate` and the
+  indexes 185-190, `features` 150; `delete_rows(5, 1)` the same. Inside `dependents_of_seeds` the graph walk took
+  13 ms. The rest was the loop that adds the seed formulas the walk did not find: a row op seeds every formula it
+  rewrites (`plan_formulas`, about 100,000 here), and each was added after `d.formulas.contains(&fid)`, a linear
+  search of a list that also grows to 100,000. (b) *Change.* A `Vec<bool>` over the census ids, set for the walk's
+  formulas and then per seed as it is added (`mem::replace`), takes the place of the search. The list is the same,
+  element for element and in order: a seed is pushed exactly when it is alive and neither found by the walk nor
+  pushed before, which is what the search tested. Everything downstream (`results`, `cells`, the strip plan, the
+  record, `fullCalcOnLoad`) is read from that list, so the output and every refusal are unchanged. No public API
+  and no `ooxml-core` change. (c) *Checks.* `VERIFY_SEED_DEDUP` (tests, on by default; `measuring()` turns it off)
+  repeats the old search on every call and asserts the same list, so every structural test and oracle runs
+  through it. `journal/tests/seed_dedup.rs`: a repeated seed, a seed the walk found, seed order. Hand mutants:
+  the walk's formulas not marked first (a seed the walk found is added twice) and a seed not marked when added (a
+  repeated seed is added twice); each fails `seed_dedup` with the verification off, and 12 or more lib tests
+  with it on. (d) *Cost* (release, `--all-features`, `structural_ops_cost`, `OOXML_KR_ONLY=insert_rows,delete_rows`,
+  median of 3; before = main 3ccb6ebd in its own worktree and target dir; load average 9.3 -> 5.4 before, 7.7 ->
+  5.2 after). Op: `insert_rows` 2,446 -> **1,572 ms**, `delete_rows` 2,511 -> **1,532 ms**; with `OOXML_STYLED=1`
+  2,493 -> 1,567 and 2,464 -> 1,531 ms (`dependents_of_seeds` 920-1,010 -> 22 ms). The sequential `to_bytes`
+  after the op (926 / 925 -> 950 / 939 ms; styled 904 / 896 -> 912 / 920) and the Journal's `Rebase` save after one
+  logged op (1,868 / 1,863 -> 1,899 / 1,881 ms; styled 1,876 / 1,911 -> 1,877 / 1,881) are unchanged within noise:
+  the Journal runs the op at `append`, not in the save. What remains of the op is the rebuild and the apply (about
+  0.44 s each), `plan_formulas`, `validate` and `features`.
