@@ -4346,4 +4346,15 @@ Numbers follow the bibliography compiled for this ADR (Evidence, above).
   whole-scan comparison), `OutputMemoBeforeC7` (the memo and texts taken before C5/C7 change the trees: caught by
   `VERIFY_SERIALIZE_ONCE`, `mutant_output_memo_before_c7_is_caught_by_the_verification`); the verification
   removed by hand makes that test fail. `KeepScanMemoOnError` now leaks the output's memo taken before the
-  serialization and is still killed.
+  serialization and is still killed. (c) *Cost* (`measure::save_fixed_cost`, release, `--all-features`, 100,000 rows,
+  median of 3; before = main 8c4d8e9e in its own worktree and target dir; load average 4.7-16 over the runs).
+  `Rebase` `insert_rows(5, 1)` **1,881 -> 1,615 ms** (styled: 1,897 -> 1,650 ms); the refresh 0.42 s -> 145 ms
+  before the serialization (the delta walk) + 18 ms after the rebase (`part_ids` over the rebased source). One
+  number write 964 -> 897 ms, no-op write 148 -> 155 ms, styled `B3` writes 904 / 898 -> 899 / 901 ms (only a
+  small part of the sheet is re-rendered, so its serialization was ~23 ms). `Reopen` unchanged (3,147 -> 3,062,
+  3,784 -> 3,765, 4,831 -> 4,836 ms). Peak heap above the live heap of a timed `Journal::to_bytes` (a scratch
+  probe with `ooxml_bench::PeakAlloc`, a 100,000 x 11 numbers sheet, median of 3): 9.6 / 71.3 / 154.4 MiB for
+  no-op / one write / `insert_rows` before and after (the peak is in the serialization and the rebase, not the
+  refresh); time 134 / 924 / 1,569 -> 137 / 895 / 1,300 ms. *Not done*: `Reopen` still serializes an edited
+  sheet twice (its reopened shadow activates the registry again in `base_style_counts`; using that activation for
+  the memo is a separate change).
