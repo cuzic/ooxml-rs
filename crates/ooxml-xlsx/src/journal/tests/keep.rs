@@ -78,7 +78,7 @@ const CASES: &[Case] = &[
     Case { name: "delete_sheet", run: |wb| wb.delete_sheet("Sheet4").map(drop), strips: false, drops: false, deletes: true, drops_styles: true },
     Case { name: "set_sheet_state", run: |wb| wb.set_sheet_state("Sheet4", SheetState::Hidden), strips: false, drops: false, deletes: false, drops_styles: false },
     Case { name: "set_tab_color", run: |wb| wb.set_tab_color("Sheet2", Some(0x00FF00)), strips: false, drops: false, deletes: false, drops_styles: false },
-    Case { name: "set_defined_name", run: |wb| wb.set_defined_name("Kept", "Sheet1!$A$1:$A$3", None, None), strips: false, drops: false, deletes: false, drops_styles: false },
+    Case { name: "set_defined_name", run: |wb| wb.set_defined_name("Kept", "Sheet1!$A$1:$A$3", None, None), strips: true, drops: false, deletes: false, drops_styles: false },
     Case { name: "set_print_references", run: |wb| {
         sheet(wb, "Sheet2")?.set_print_references(false, &["Sheet2!$A$1:$B$2".to_owned()])
     }, strips: false, drops: false, deletes: false, drops_styles: false },

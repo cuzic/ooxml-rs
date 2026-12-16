@@ -1,0 +1,190 @@
+//! ADR-0009 §9. Stage the name, filter and Phase1 strips together.
+use super::{Change, Keep};
+use crate::defined_names::raw_defined_names;
+use crate::formula::lexer::{TokKind, is_name_char, lex};
+use crate::formula::precedents::{NameDef, Scope, fold};
+use crate::graph::Graph;
+use crate::{Error, Result, Workbook};
+use ooxml_core::{ElementSpec, RawNode, XmlDocument};
+use ooxml_schema::sml;
+use std::collections::{BTreeMap, HashSet};
+
+type Key = (String, Option<u32>);
+
+fn definitions(doc: &XmlDocument) -> BTreeMap<Key, Vec<String>> {
+    let mut out = BTreeMap::new();
+    for (_, raw) in raw_defined_names(doc) {
+        out.entry((fold(&raw.name), raw.local_id()))
+            .or_insert_with(Vec::new)
+            .push(raw.text);
+    }
+    out
+}
+
+impl Workbook {
+    pub(crate) fn commit_filter_edit(
+        &mut self,
+        doc: XmlDocument,
+        part: String,
+        sheet: XmlDocument,
+    ) -> Result<()> {
+        self.commit_name_edit(doc, Some((part, sheet)), Keep::ALL)
+    }
+
+    pub(super) fn commit_name_edit(
+        &mut self,
+        doc: XmlDocument,
+        sheet: Option<(String, XmlDocument)>,
+        keep: Keep,
+    ) -> Result<()> {
+        let before = definitions(self.pkg.xml_part(&self.workbook_part)?);
+        let after = definitions(&doc);
+        let changed: HashSet<_> = before
+            .keys()
+            .chain(after.keys())
+            .filter(|k| before.get(*k) != after.get(*k))
+            .collect();
+        let mut change = Change {
+            filter_edit: sheet.is_some(),
+            keep,
+            ..Change::default()
+        };
+        change.docs.insert(self.workbook_part.clone(), doc);
+        change.docs.extend(sheet);
+        if !changed.is_empty() {
+            let mut names: HashSet<_> = changed.iter().map(|k| k.0.clone()).collect();
+            // Follow aliases even when their only consumer is outside the census.
+            let mut aliases = BTreeMap::<String, Vec<&String>>::new();
+            for ((name, _), bodies) in &before {
+                for body in bodies {
+                    for used in references(body) {
+                        aliases.entry(fold(&used)).or_default().push(name);
+                    }
+                }
+            }
+            let mut pending: Vec<_> = names.iter().cloned().collect();
+            while let Some(key) = pending.pop() {
+                for alias in aliases.remove(&key).unwrap_or_default() {
+                    if names.insert(alias.clone()) {
+                        pending.push(alias.clone());
+                    }
+                }
+            }
+            // Reuse opened trees, but do not retain every XML part in memory.
+            for part in self.pkg.part_names() {
+                let ct = self
+                    .pkg
+                    .content_type(part)
+                    .unwrap_or_default()
+                    .split(';')
+                    .next()
+                    .unwrap_or_default()
+                    .trim()
+                    .to_ascii_lowercase();
+                if !(ct.ends_with("+xml")
+                    || ct.ends_with("/xml")
+                    || ct.ends_with("vmldrawing")
+                    || part.ends_with(".xml"))
+                {
+                    continue;
+                }
+                let parsed;
+                let doc = match self.pkg.parsed_part(part) {
+                    Some(doc) => doc,
+                    None => {
+                        parsed = self.pkg.parse_part(part)?;
+                        &parsed
+                    }
+                };
+                check_formulas(doc.root(), part, &names, false)?;
+            }
+
+            // Mask the changed bindings in a temporary graph. A use now
+            // resolves to an unparseable definition (or an ambiguous one),
+            // so Phase1 seeds it as Everything, including shared members,
+            // aliases and new locals shadowing globals. Restore the original
+            // graph even on refusal.
+            let mut env = self.env.clone();
+            for (name, local) in changed {
+                let scope = local.map_or(Scope::Global, |i| Scope::Local(i as usize));
+                env.names.push(NameDef {
+                    name_lc: name.clone(),
+                    scope,
+                    expr: None,
+                });
+            }
+            let old = self.graph.replace(Graph::build(&env, &self.census));
+            let result = self.invalidate(&mut change, &[], Vec::new(), &[]);
+            self.graph = old;
+            result?;
+        }
+        self.commit(change, |_, _| Ok(())).map(drop)
+    }
+}
+
+// Outside the graph, retain possible names in opaque syntax and dynamic
+// references. Ordinary formula strings are data, not name tokens.
+fn references(text: &str) -> Vec<String> {
+    let text = crate::escape::decode(text);
+    if let Ok(tokens) = lex(&text)
+        && !tokens.iter().any(|t| {
+            matches!(&t.kind, TokKind::Opaque)
+                || matches!(&t.kind, TokKind::Func(f) if f.eq_ignore_ascii_case("INDIRECT"))
+        })
+    {
+        return tokens
+            .into_iter()
+            .filter_map(|t| match t.kind {
+                TokKind::Name { name, .. } | TokKind::Func(name) => Some(name),
+                _ => None,
+            })
+            .collect();
+    }
+    text.split(|c| !is_name_char(c))
+        .filter(|w| !w.is_empty())
+        .map(str::to_owned)
+        .collect()
+}
+
+fn check_formulas(node: &RawNode, part: &str, names: &HashSet<String>, cell: bool) -> Result<()> {
+    let check = |text: &str| {
+        if let Some(name) = references(text)
+            .into_iter()
+            .find(|n| names.contains(&fold(n)))
+        {
+            return Err(Error::NameInUse {
+                name,
+                cell: format!("{part} <{}>", node.name().local()),
+            });
+        }
+        Ok(())
+    };
+    let local = node.name().local();
+    if !(cell && node.is(sml::CellFormula::QNAME))
+        && (matches!(
+            local,
+            "f" | "formula"
+                | "formula1"
+                | "formula2"
+                | "calculatedColumnFormula"
+                | "totalsRowFormula"
+                | "oldFormula"
+        ) || local.starts_with("Fmla"))
+    {
+        check(&node.text())?;
+    }
+    for attr in node.attrs() {
+        match attr.name().local() {
+            "val" if local == "cfvo" => check(attr.value())?,
+            "cell" if local == "parameter" => check(attr.value())?,
+            "linkTarget" if local == "property" => check(attr.value())?,
+            "linkedCell" | "listFillRange" | "textlink" | "formula" => check(attr.value())?,
+            s if s.starts_with("fmla") => check(attr.value())?,
+            _ => {}
+        }
+    }
+    for child in node.elements() {
+        check_formulas(child, part, names, node.is(sml::Cell::QNAME))?;
+    }
+    Ok(())
+}
