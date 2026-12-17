@@ -177,6 +177,8 @@ impl SheetIndex {
     /// One pass over the sheet (ADR-0002 §4.2 rules, Phase0 review F6/N3
     /// alternate-content refusals).
     pub(crate) fn build(doc: &XmlDocument) -> Self {
+        #[cfg(test)]
+        crate::read_counts::note(crate::read_counts::Read::Index);
         let root = doc.root();
         let mut grids = root.elements().filter(|e| e.is(sml::SheetData::QNAME));
         let sd = grids.next();

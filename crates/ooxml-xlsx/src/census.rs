@@ -244,6 +244,8 @@ pub(crate) fn scan_sheet(
     dynamic_cm: &HashSet<u32>,
     census: &mut Census,
 ) -> Result<(), String> {
+    #[cfg(test)]
+    crate::read_counts::note(crate::read_counts::Read::Census);
     if xml.starts_with(&[0xFF, 0xFE]) || xml.starts_with(&[0xFE, 0xFF]) {
         return Err("UTF-16 parts are not supported".into());
     }
@@ -322,6 +324,8 @@ pub(crate) fn scan_parsed_sheet(
     dynamic_cm: &HashSet<u32>,
     census: &mut Census,
 ) -> Result<(), String> {
+    #[cfg(test)]
+    crate::read_counts::note(crate::read_counts::Read::Census);
     let mut scan = SheetScan::new(sheet, dynamic_cm);
     scan.visit(root, None)?;
     scan.finish(part, census);

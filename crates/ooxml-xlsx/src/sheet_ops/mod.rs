@@ -1972,6 +1972,8 @@ impl Workbook {
             } else {
                 locations::additional_part(&essence)
             };
+            #[cfg(test)]
+            crate::read_counts::note(crate::read_counts::Read::FormulaScan);
             let bytes = self.pkg.read_part(p)?;
             if needle.part_cannot_mention(&bytes) {
                 quiet.insert(p.to_owned());

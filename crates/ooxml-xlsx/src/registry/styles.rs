@@ -353,6 +353,8 @@ fn scan_ids(wb: &Workbook, styles_part: &str) -> Result<IdScan> {
         if !is_xml_part(wb, &name) {
             continue;
         }
+        #[cfg(test)]
+        crate::read_counts::note(crate::read_counts::Read::StylePart);
         let (numfmt, dxf) = part_ids(&name, &wb.pkg.read_part(&name)?, styles_part)?;
         out.numfmt = out.numfmt.max(numfmt);
         out.dxf = out.dxf.max(dxf);
@@ -616,6 +618,8 @@ fn scan_parts(wb: &Workbook, styles_part: &str, memo: Option<&ScanMemo>) -> Resu
                 *e
             }
             None => {
+                #[cfg(test)]
+                crate::read_counts::note(crate::read_counts::Read::StylePart);
                 let t0 = crate::workbook::tick();
                 let read;
                 let bytes: &[u8] = match wb.pkg.parsed_part(&name) {

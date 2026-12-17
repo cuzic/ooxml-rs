@@ -83,6 +83,8 @@ mod journal;
 #[cfg(test)]
 mod mutant_hooks;
 #[cfg(test)]
+mod read_counts;
+#[cfg(test)]
 mod wasm_guard;
 mod layout;
 pub mod xlsb;
