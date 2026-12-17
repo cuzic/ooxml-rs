@@ -804,7 +804,7 @@ fn rebase_cost_tables() {
 /// The measurements time the narrowed rebuild, not its verification (a whole rebuild
 /// beside it); `OOXML_NARROW_OFF=1` makes every structural op do the whole rebuild
 /// (the "before" column of ADR-0024 C6f follow-up 5).
-fn measuring() {
+pub(super) fn measuring() {
     crate::workbook::VERIFY_NARROW.with(|c| c.set(false));
     crate::registry::styles::VERIFY_SCAN_MEMO.set(false);
     crate::journal::commit::VERIFY_SERIALIZE_ONCE.set(false);

@@ -162,6 +162,8 @@ pub(crate) fn census_sheet_parts(wb: &crate::workbook::Workbook) -> Vec<String> 
 }
 
 pub(crate) fn scan_sheet(xml: &[u8]) -> Result<SheetScan> {
+    #[cfg(test)]
+    crate::read_counts::note(crate::read_counts::Read::SheetScan);
     use quick_xml::events::Event;
     use quick_xml::name::ResolveResult;
     use quick_xml::{NsReader, XmlVersion};

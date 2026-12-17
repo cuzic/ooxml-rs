@@ -1,0 +1,172 @@
+//! The reads of fixed Journal sequences, pinned by count (ADR-0024, "the save's reads are pinned
+//! by count"). The speed-ups of PRs #605 and #609-#617 (the scan memo, the style delta, the open's
+//! counts, the narrowed rebuilds, the views-only sheet, `sst_scan`) change no output, so only a
+//! count of what was read sees one undone. Each phase's counts ([`crate::read_counts`]) must equal
+//! [`PINNED`] (main 469794ad's values): more fails as a speed-up undone, fewer fails until the table
+//! is lowered, so a later regression cannot hide under a stale bound. #612 (CPU only) reads nothing
+//! less and is not covered. The verifications that read more (`VERIFY_SCAN_MEMO`, `VERIFY_NARROW`,
+//! ...) are off here, as in the measurements.
+
+use super::barrier2::on;
+use super::commit::{open, run_ops};
+use super::fixtures::{custom_styles, package, plain};
+use super::sheets::{del, ren};
+use super::*;
+use crate::journal::SavePolicy;
+use crate::journal::ids::{Axis, StepKind};
+use crate::journal::op::BarrierCall::SetSheetState;
+use crate::read_counts::{NAMES, get};
+
+/// `Sheet1` (300 rows: numbers, a formula, a `t="s"` cell, `s` up to 1; no `tabSelected`, so a delete
+/// or a hide that moves the active tab stages it for `select_tab`), `Sheet2` (60 rows, formulas
+/// over `Sheet1`), `Extra` (10 rows); one `sst` item.
+fn base() -> Vec<u8> {
+    let mut s1 = String::from(r#"<sheetViews><sheetView workbookViewId="0"/></sheetViews><sheetData>"#);
+    for r in 1..=300 {
+        s1.push_str(&format!(r#"<row r="{r}"><c r="A{r}"><v>{r}</v></c><c r="B{r}" s="{}"><v>{}</v></c><c r="C{r}" t="s"><v>0</v></c><c r="D{r}"><f>A{r}*2</f><v>{}</v></c></row>"#, r % 2, r * 3, r * 2));
+    }
+    s1.push_str("</sheetData>");
+    let mut s2 = String::from(r#"<sheetViews><sheetView workbookViewId="0"/></sheetViews><sheetData>"#);
+    for r in 1..=60 {
+        s2.push_str(&format!(r#"<row r="{r}"><c r="A{r}"><f>Sheet1!A{r}+1</f><v>{}</v></c></row>"#, r + 1));
+    }
+    s2.push_str("</sheetData>");
+    let mut extra = String::from(r#"<sheetViews><sheetView workbookViewId="0"/></sheetViews><sheetData>"#);
+    for r in 1..=10 {
+        extra.push_str(&format!(r#"<row r="{r}"><c r="A{r}"><v>{r}</v></c></row>"#));
+    }
+    extra.push_str("</sheetData>");
+    package(&[("Sheet1", s1), ("Sheet2", s2), ("Extra", extra)], &[plain("x")], None, &custom_styles(false))
+}
+
+type Counts = [u32; 8];
+
+/// The phases of every sequence, each opened afresh under `Rebase`: (label, counts).
+fn phases() -> Vec<(String, Counts)> {
+    use crate::SheetState::{Hidden, Visible};
+    let base = base();
+    let mut out = Vec::new();
+    let mut seq = |name: &str, steps: &[(&str, Vec<OpInput>)]| {
+        let before = get();
+        let mut j = open(&base, None);
+        j.set_save_policy(SavePolicy::Rebase);
+        out.push((format!("{name}: open"), sub(get(), before)));
+        for (label, ops) in steps {
+            let before = get();
+            run_ops(&mut j, ops);
+            if !ops.is_empty() {
+                out.push((format!("{name}: {label}"), sub(get(), before)));
+            }
+            let (reopened, before) = (super::rebase::outcomes().1, get());
+            j.save().unwrap_or_else(|e| panic!("{name}: {label}: {e:?}"));
+            out.push((format!("{name}: save after {label}"), sub(get(), before)));
+            assert_eq!(super::rebase::outcomes().1, reopened, "{name}: {label}: the save fell back to a reopen");
+        }
+    };
+    let ins = OpInput { sheet: 0, kind: OpKind::Structural { axis: Axis::Row, kind: StepKind::Insert, at: 5, count: 1 } };
+    seq("noop", &[("nothing", vec![])]);
+    seq("number", &[("num", vec![num("A1", 7.0)]), ("num 2", vec![num("A2", 8.0)]), ("nothing", vec![])]);
+    seq("string", &[("string", vec![c1("E1", CellCall::String("new".into()))])]);
+    seq("delete", &[("delete_sheet", vec![del("Extra")])]);
+    seq("state", &[("hide", vec![on(2, SetSheetState(Hidden))]), ("show", vec![on(2, SetSheetState(Visible))])]);
+    seq("rename", &[("rename", vec![ren("Extra", "Renamed")])]);
+    seq("insert", &[("insert_rows", vec![ins])]);
+    out
+}
+
+fn sub(a: Counts, b: Counts) -> Counts {
+    std::array::from_fn(|i| a[i] - b[i])
+}
+
+/// main 469794ad: whole_load, census, context, index, style_part, sheet_scan, sst_sheet, formula_scan.
+#[rustfmt::skip]
+const PINNED: &[(&str, Counts)] = &[
+    ("noop: open", [1, 3, 1, 1, 9, 3, 0, 0]),
+    ("noop: save after nothing", [0, 0, 0, 0, 0, 0, 0, 0]),
+    ("number: open", [1, 3, 1, 1, 9, 3, 0, 0]),
+    ("number: num", [0, 0, 0, 1, 0, 0, 0, 0]),
+    ("number: save after num", [0, 0, 0, 0, 4, 0, 0, 0]),
+    ("number: num 2", [0, 0, 0, 0, 0, 0, 0, 0]),
+    ("number: save after num 2", [0, 0, 0, 0, 3, 0, 0, 0]),
+    ("number: save after nothing", [0, 0, 0, 0, 0, 0, 0, 0]),
+    ("string: open", [1, 3, 1, 1, 9, 3, 0, 0]),
+    ("string: string", [0, 0, 0, 0, 0, 0, 0, 0]),
+    ("string: save after string", [0, 0, 0, 0, 3, 0, 0, 0]),
+    ("delete: open", [1, 3, 1, 1, 9, 3, 0, 0]),
+    ("delete: delete_sheet", [0, 0, 0, 0, 0, 1, 0, 8]),
+    ("delete: save after delete_sheet", [0, 0, 0, 0, 5, 0, 0, 0]),
+    ("state: open", [1, 3, 1, 1, 9, 3, 0, 0]),
+    ("state: hide", [0, 0, 1, 1, 0, 0, 0, 0]),
+    ("state: save after hide", [0, 0, 0, 0, 3, 0, 0, 0]),
+    ("state: show", [0, 0, 0, 0, 0, 0, 0, 0]),
+    ("state: save after show", [0, 0, 0, 0, 2, 0, 0, 0]),
+    ("rename: open", [1, 3, 1, 1, 9, 3, 0, 0]),
+    ("rename: rename", [0, 0, 0, 0, 0, 0, 0, 9]),
+    ("rename: save after rename", [0, 0, 0, 0, 2, 0, 0, 0]),
+    ("insert: open", [1, 3, 1, 1, 9, 3, 0, 0]),
+    ("insert: insert_rows", [1, 3, 1, 3, 0, 0, 0, 0]),
+    ("insert: save after insert_rows", [0, 0, 0, 1, 4, 0, 0, 0]),
+];
+
+/// The phases whose counts exceed their pinned value, and the ones below it: `phase: counter pinned -> got`.
+fn check() -> (Vec<String>, Vec<String>) {
+    let got = phases();
+    assert_eq!(got.len(), PINNED.len(), "the phases changed: {got:?}");
+    let (mut over, mut under) = (Vec::new(), Vec::new());
+    for ((label, counts), (pinned_label, pinned)) in got.iter().zip(PINNED) {
+        assert_eq!(label, pinned_label, "the phases changed");
+        let show = |i: usize| format!("{} {} -> {}", NAMES[i], pinned[i], counts[i]);
+        let o: Vec<_> = (0..8).filter(|&i| counts[i] > pinned[i]).map(show).collect();
+        let u: Vec<_> = (0..8).filter(|&i| counts[i] < pinned[i]).map(show).collect();
+        if !o.is_empty() {
+            over.push(format!("{label}: {}", o.join(", ")));
+        }
+        if !u.is_empty() {
+            under.push(format!("{label}: {}", u.join(", ")));
+        }
+    }
+    (over, under)
+}
+
+/// `measure::measuring`, with the switches that undo a speed-up set off here rather than read from
+/// the environment (`OOXML_NARROW_OFF`).
+fn measuring() {
+    super::measure::measuring();
+    crate::workbook::NARROW_OFF.with(|c| c.set(false));
+    crate::sheet_ops::VIEWS_ONLY_OFF.with(|c| c.set(false));
+}
+
+#[test]
+fn the_reads_of_fixed_sequences_match_their_pinned_counts() {
+    measuring();
+    let views = crate::rebase::VIEWS_REBASED.get();
+    let (over, under) = check();
+    assert!(over.is_empty(), "more reads than pinned (a speed-up undone?):\n  {}\nIf the extra reads are intended, raise the value in PINNED and say why in the PR.", over.join("\n  "));
+    assert!(under.is_empty(), "fewer reads than pinned: lower these values in PINNED (`print_counts` prints the table):\n  {}", under.join("\n  "));
+    // the delete and the hide move the active tab: `Sheet1` is staged for `tabSelected` alone and
+    // the save takes it as edited (`views_only`, PR #614)
+    assert!(crate::rebase::VIEWS_REBASED.get() > views, "no save took a views-only sheet: the fixture no longer covers PR #614");
+}
+
+#[test]
+#[ignore = "prints the table for PINNED"]
+fn print_counts() {
+    measuring();
+    for (label, c) in phases() {
+        println!("    ({label:?}, {c:?}),");
+    }
+}
+
+/// The switches that undo a speed-up exceed the pinned counts: every structural op does the whole
+/// rebuild (C6f follow-ups 5-7), and a worksheet `select_tab` alone staged counts as touched
+/// (PR #614, PR #616's hide).
+#[test]
+fn undoing_a_speed_up_exceeds_the_pinned_counts() {
+    measuring();
+    for (name, switch) in [("NARROW_OFF", &crate::workbook::NARROW_OFF), ("VIEWS_ONLY_OFF", &crate::sheet_ops::VIEWS_ONLY_OFF)] {
+        switch.set(true);
+        let (over, _) = check();
+        switch.set(false);
+        assert!(!over.is_empty(), "{name}: the pinned counts did not see it");
+    }
+}

@@ -236,7 +236,11 @@ impl SharedStrings {
                     SST_SCAN_HITS.set(SST_SCAN_HITS.get() + 1);
                     n
                 }
-                None => scan_sheet(&wb.pkg.read_part(&p)?)?.shared,
+                None => {
+                    #[cfg(test)]
+                    crate::read_counts::note(crate::read_counts::Read::SstSheet);
+                    scan_sheet(&wb.pkg.read_part(&p)?)?.shared
+                }
             } as i64;
         }
         let doc = current_document(wb.pkg.xml_part(&part)?)?;
@@ -630,7 +634,11 @@ impl Workbook {
                     SHARED_HITS.set(SHARED_HITS.get() + 1);
                     n
                 }
-                None => scan_sheet(&self.pkg.read_part(&p)?)?.shared,
+                None => {
+                    #[cfg(test)]
+                    crate::read_counts::note(crate::read_counts::Read::SstSheet);
+                    scan_sheet(&self.pkg.read_part(&p)?)?.shared
+                }
             } as i64;
         }
         let doc = self.pkg.xml_part(&part)?;

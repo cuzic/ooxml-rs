@@ -651,6 +651,8 @@ impl Workbook {
         if self.contexts.contains_key(&sheet) {
             return Ok(());
         }
+        #[cfg(test)]
+        crate::read_counts::note(crate::read_counts::Read::Context);
         let part = self.sheets[sheet].part.clone().expect("worksheet part");
         let sheet_rels = self.pkg.relationships(&part)?;
         let doc = self.pkg.xml_part(&part)?;
@@ -1198,6 +1200,10 @@ impl Loaded {
     /// sheets the save did not re-render is copied, not scanned, and the shared
     /// strings are not read when the part is clean.
     pub(crate) fn load(pkg: &mut Package, allow_empty: bool, reuse: Option<&CensusReuse<'_>>) -> Result<Loaded> {
+        #[cfg(test)]
+        if reuse.is_none() {
+            crate::read_counts::note(crate::read_counts::Read::WholeLoad);
+        }
         let workbook_part = pkg.main_document_part().ok_or(Error::NoWorkbook)?;
         let wb_rels = pkg.relationships(&workbook_part)?;
         let t0 = tick();
