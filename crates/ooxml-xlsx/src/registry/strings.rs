@@ -192,7 +192,8 @@ impl SharedStrings {
         self.entries == 0 && self.refs == 0
     }
 
-    /// Activates the registry if the workbook has a shared-string part.
+    /// Activates the registry if the workbook has a shared-string part, reading every sheet.
+    #[cfg(test)]
     pub(crate) fn activate(wb: &mut Workbook) -> Result<Option<SharedStrings>> {
         Self::activate_with(wb, None)
     }

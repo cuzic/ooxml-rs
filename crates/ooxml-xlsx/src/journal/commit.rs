@@ -674,7 +674,7 @@ impl Journal {
         // the memo describes the Base: taken here, so a failed save leaves none
         // (the next save reads every part) and only the swap puts one back
         let memo = self.style_scan.take();
-        let sst_scan = self.sst_scan.take();
+        let sst_scan = self.shadow.sst_scan.take();
         let r = self.save_inner(mark, memo.as_ref(), sst_scan.as_ref());
         let result = match r {
             Ok(bytes) => {
@@ -873,7 +873,7 @@ impl Journal {
             if let Some(shadow) = shadow {
                 self.shadow = shadow;
                 // the reopened shadow reads through to the output, which its activation read
-                self.sst_scan = shared;
+                self.shadow.sst_scan = shared;
             }
             #[cfg(test)]
             {

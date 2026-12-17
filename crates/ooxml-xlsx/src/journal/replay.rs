@@ -251,7 +251,9 @@ impl Journal {
     fn replay_inner(&mut self) -> Result<()> {
         #[cfg(test)]
         let stats = self.stats.clone();
-        let fresh = Journal::open_shadow(&self.base)?;
+        let mut fresh = Journal::open_shadow(&self.base)?;
+        // the counts describe `self.base`, the fresh shadow's original archive
+        fresh.sst_scan = self.shadow.sst_scan.take();
         self.shadow = fresh;
         self.style_comparison.reset();
         self.shadow_restored = false;

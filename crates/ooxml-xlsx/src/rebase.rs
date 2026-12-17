@@ -639,6 +639,8 @@ impl Workbook {
         let WorkbookRebase { rebase, rerendered, replaced } = plan;
         // the core rebase makes every part an ordinary entry of the new original
         self.views_only.clear();
+        // the open-time counts describe the old original (the Journal's save has taken them already)
+        self.sst_scan = None;
         #[cfg(test)]
         if hooks.fail {
             return Err(Error::Malformed("rebase: injected failure".into()));

@@ -4586,3 +4586,22 @@ Numbers follow the bibliography compiled for this ADR (Evidence, above).
   2,203 / 2,877 / 4,058 / 2,884 / 2,859 ms. *Not done:* a string write activates the registry at the write
   (`edit.rs`), which still reads every sheet: the counts live on the Journal, not the shadow; and
   `compact_sst_inner`'s recount (about 90 ms here) stays, since it is what ships (F2).
+- **A string write's `sst` activation takes the open's per-sheet counts too (2026-12-17).** Follow-up to the
+  note above (its *Not done*). (a) *Cost.* A string write activates an inactive string registry at the write
+  (`Workbook::shared_strings_active`), which read and scanned every census sheet: about 530 ms for the first
+  string write after the open of a 100,000-row sheet, as much as R4's activation was. (b) *Change.* The counts
+  move from the Journal to its shadow (`Workbook::sst_scan`, `None` on every sequential `Workbook`), and the
+  write's activation takes them through the same `SharedStrings::activate_with` as R4 (so `VERIFY_SST_SCAN`
+  checks it too; `SharedStrings::activate` is now tests only). Their lifetime keeps the note above's rules:
+  set by the open and by a reopen's swap, taken by every save (a rebased or failed one leaves none), kept by a
+  replay (the fresh shadow's original archive is the Base the counts describe; a recovered failed save has
+  none to keep) and by a `Workbook` clone (same original archive); a structural op or a truncate keeps them,
+  since `shared_now` decides per sheet from the part's state whether the count still holds. No public API, no
+  `ooxml-core` change, no new refusal or error; the registry is the same (`refs` included), so the output is
+  `main`'s. (c) *Checks.* `journal/tests/sst_scan.rs::a_string_write_takes_the_open_counts`: in both policies,
+  for a new string and one the cell already holds, a session of string writes, an insert, a rebuild, a
+  delete and a truncate, twice with a save after each round, with the verification on: the bytes equal a
+  session whose shadow never held counts, and the sheets that took their count are pinned per step (none after
+  a `Rebase` save). Hand mutants: the write's activation without the counts (killed by that test), the save
+  cloning the counts instead of taking them (killed by it and by
+  `saves_with_the_open_counts_equal_saves_without_them`), the replay dropping them (killed by the first).
