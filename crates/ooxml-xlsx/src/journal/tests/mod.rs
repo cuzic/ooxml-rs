@@ -16,6 +16,7 @@ mod measure;
 mod narrow;
 mod seed_dedup;
 mod open_counts;
+mod sst_scan;
 mod model;
 mod normalized;
 mod oracle1;

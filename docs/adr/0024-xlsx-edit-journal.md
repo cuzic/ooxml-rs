@@ -4530,3 +4530,59 @@ Numbers follow the bibliography compiled for this ADR (Evidence, above).
   either way) and would take the identity map unchanged; `set_defined_name(s)` and `set_print_references` change
   the defined names, for which no argument is made here, and `rename_table` stages table parts and rewrites
   formulas (every context is dropped then); none is changed here.
+- **The save's `sst` activation takes the open's per-sheet counts (2026-12-17).** (a) *Cost.* R4 activates an
+  inactive string registry (`compact_sst`: no string write since the open or the last reopen, or a structural op
+  dropped it). That activation read every census sheet only for its `t="s"` count (`refs`): an edited sheet
+  was serialized from its tree and scanned again (`registry::scan_sheet`), right before `compact_sst_inner`
+  walks the same trees and counts again for the output (F2). Profile (main 03fa709f, 100,000 rows): the first
+  save's R4 514-546 ms, a later `Rebase` save's (the registry kept) 90 ms. (b) *Change.* The open's style
+  activation already read each census sheet's count (`SharedCounts`, "the open reads each census sheet once");
+  `Workbook::base_counts_and_memo` returns it and the Journal keeps it as `sst_scan` (also after a reopen,
+  whose `base_counts` reads every sheet of the output; a `Rebase` save keeps none: its registry stays
+  active, and a failed save keeps none). R4's activation (`SharedStrings::activate_with`, through
+  `compact_sst_with`) takes, per census sheet named there: the count itself when the part's text is still the
+  original (raw or a clean tree, not detached unless `views_only_original`); for an edited tree whose source is
+  the original, the count from the edits (`edited_shared`); otherwise it reads the part as before. Nothing else
+  changes: `refs` is still `scan_sheet`'s count of the current text, so the kept registry, the next Base's
+  counts (`sst_counts_after_compaction`) and the output are main's; F2 (the output's `@count` from the
+  recount) is unchanged, and so is the debug cross-check of the recount against `refs`. *The count from the
+  edits.* It follows the serializer as the style delta does (`edited_max_s`): the output is the source's
+  verbatim spans and the re-rendered nodes, so its count is the source's count, minus the `t="s"` SML `c` in
+  what the serializer no longer writes of the source (the old tag of a re-rendered node, the gaps of a dirty
+  node's content), plus the re-rendered SML `c` nodes whose unprefixed `t` trims to `s`. A count needs every
+  removed and added `c` exactly (the style delta only needs a maximum), so the two counting rules are not
+  mixed: the tree's `sheetData/row/c` recount is never used for `refs`, and every removed tag is read as
+  `scan_sheet` reads it (namespace-resolved SML `c`, unprefixed `t`, normalized and trimmed). A removed old tag
+  is the node's own element (its qualified name must equal the node's, whose binding is unchanged); in a gap
+  an unprefixed `c` is SML iff the default namespace in scope there (the node's own declaration or its
+  ancestors', from the tree) is. The sheet is read instead when the walk cannot vouch: a namespace
+  declaration on a re-rendered tag, in an old tag or in removed text; a prefixed `c` in removed text; a child
+  out of source order or outside its parent's content (the style delta's rule); a spanned child under a
+  created parent (a copy or a move, which the maximum tolerates and a count does not); removed text the
+  lexical reader cannot read. *Errors.* An activation error is swallowed by `compact_sst` (nothing compacts),
+  so only the `Ok`/`Err` outcome must match: a sheet taken from `sst_scan` has the bytes the open scanned
+  without error, and an edited tree's serialization is the core writer's well-formed output around verbatim
+  spans that scanned without error; `VERIFY_SST_SCAN` compares the outcome as well. No public API, no
+  `ooxml-core` change, no new refusal. (c) *Checks.* `VERIFY_SST_SCAN` (tests, on by default): every
+  activation that took counts is compared with one that reads every sheet (the registry dump with `refs`, or
+  the error), so every Journal save of the suite and the oracles runs through it. `journal/tests/sst_scan.rs`:
+  after each op of a session (an insert that re-renders every row, `t="s"` cells made numbers or booleans,
+  `t=" s "` and `t="&#115;"` spellings, a string write, a row delete, the delete of a row holding an SML `c`
+  under its own prefix declaration, which falls back) the activation with the open's counts equals a whole
+  scan and took the expected sheets; sessions in both policies equal sessions without the counts (bytes, and
+  under `Rebase` the kept registry against a fresh activation); a failed save keeps none (`Err` =>
+  byte-identical). Mutants, each killed with the verification off by the direct comparison: hooks
+  `SstScanReusesEdited` (the open's count for an edited sheet) and `SstDeltaIgnoresRemoved`; by hand, the added
+  side without the trim (`t == "s"`) and the gap's default namespace not taken from the node (`inner = outer`).
+  (d) *Cost* (release, `--all-features`, 100,000 rows, median of 3; before = main 03fa709f in its own worktree
+  and target dir with the same `measure.rs` reporting; one `tools/heavy.sh` run, main then this branch, load
+  average 7.8 -> 6.0 for main, 8.8 -> 4.9 for this branch). `measure::open_cost` (one write after the open,
+  then the first save, `Rebase`; it now also prints the save's phases): the first save **1,384 -> 947 ms**, its
+  R4 526 -> 93 ms; with `OOXML_STYLED=1` **1,357 -> 922 ms**, R4 547 -> 111 ms. `measure::save_fixed_cost`
+  (a later save): `Rebase` unchanged (no-op 156 -> 156, one write 919 -> 897, `insert_rows` 1,617 -> 1,646 ms;
+  styled 163 / 877 / 1,624 / 875 / 871 -> 162 / 882 / 1,636 / 872 / 871 ms: its registry is kept, nothing is
+  activated); `Reopen` (every save activates, with the reopen's counts) no-op 2,630 -> **2,117**, one write
+  3,601 -> **2,833**, `insert_rows` 4,408 -> **3,940** ms; styled 2,628 / 3,224 / 4,304 / 3,200 / 2,806 ->
+  2,203 / 2,877 / 4,058 / 2,884 / 2,859 ms. *Not done:* a string write activates the registry at the write
+  (`edit.rs`), which still reads every sheet: the counts live on the Journal, not the shadow; and
+  `compact_sst_inner`'s recount (about 90 ms here) stays, since it is what ships (F2).

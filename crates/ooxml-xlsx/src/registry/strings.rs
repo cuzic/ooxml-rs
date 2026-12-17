@@ -11,6 +11,7 @@
 //!   absent attribute stays absent.
 
 use std::collections::{HashMap, HashSet};
+use std::ops::Range;
 
 use ooxml_core::{ChildOf, ElementSpec, LensMut, Package, PartNameRequest, QName, RawItem, RawNode, RegistryPlan, Target, XmlDocument, value::{parse_i64, parse_u32}};
 use ooxml_core::name::{XMLNS_NS, XML_SPACE};
@@ -19,6 +20,7 @@ use ooxml_schema::sml;
 use super::format::{Font, Underline};
 use super::{Table, census_sheet_parts, current_document, render, scan_sheet};
 use crate::error::{Error, Result};
+use crate::registry::styles::SharedCounts;
 use crate::workbook::Workbook;
 
 /// The registry state.
@@ -192,6 +194,30 @@ impl SharedStrings {
 
     /// Activates the registry if the workbook has a shared-string part.
     pub(crate) fn activate(wb: &mut Workbook) -> Result<Option<SharedStrings>> {
+        Self::activate_with(wb, None)
+    }
+
+    /// [`Self::activate`]; with `scan` (the `t="s"` count `scan_sheet` read of each census sheet
+    /// of the package's original archive, the Journal's Base), a sheet whose text is still the
+    /// original takes its count, and an edited tree whose source is the original takes its count
+    /// from the edits ([`edited_shared`]); any other sheet is read as before. In tests
+    /// (`VERIFY_SST_SCAN`, on by default) the result is compared with an activation that reads
+    /// every sheet.
+    pub(crate) fn activate_with(wb: &mut Workbook, scan: Option<&SharedCounts>) -> Result<Option<SharedStrings>> {
+        let out = Self::activate_inner(wb, scan);
+        #[cfg(test)]
+        if scan.is_some() && VERIFY_SST_SCAN.get() {
+            let full = Self::activate_inner(wb, None);
+            let dump = |r: &Result<Option<SharedStrings>>| match r {
+                Ok(reg) => Ok(reg.as_ref().map(SharedStrings::lookup_dump)),
+                Err(e) => Err(format!("{e:?}")),
+            };
+            assert_eq!(dump(&out), dump(&full), "the sst registry from the open's counts differs from a scan of every sheet");
+        }
+        out
+    }
+
+    fn activate_inner(wb: &mut Workbook, scan: Option<&SharedCounts>) -> Result<Option<SharedStrings>> {
         let rels = wb.pkg.relationships(&wb.workbook_part)?;
         let Some(part) = rels
             .by_type(crate::workbook::REL_SHARED_STRINGS)
@@ -203,7 +229,14 @@ impl SharedStrings {
         };
         let mut refs = 0i64;
         for p in census_sheet_parts(wb) {
-            refs += scan_sheet(&wb.pkg.read_part(&p)?)?.shared as i64;
+            refs += match scan.and_then(|m| m.get(&p)).and_then(|&n| shared_now(wb, &p, n)) {
+                Some(n) => {
+                    #[cfg(test)]
+                    SST_SCAN_HITS.set(SST_SCAN_HITS.get() + 1);
+                    n
+                }
+                None => scan_sheet(&wb.pkg.read_part(&p)?)?.shared,
+            } as i64;
         }
         let doc = current_document(wb.pkg.xml_part(&part)?)?;
         let root = doc.root();
@@ -288,6 +321,217 @@ impl SharedStrings {
     }
 }
 
+/// The `t="s"` count `scan_sheet` would read of census sheet `name` now, from `n`, its count in
+/// the package's original archive: `n` when the part's text is still the original (a raw part or
+/// a clean tree, not re-registered), the count from the edits when it is an edited tree whose
+/// source is the original; `None` (read the part) otherwise.
+fn shared_now(wb: &Workbook, name: &str, n: u64) -> Option<u64> {
+    use ooxml_core::PartStateKind;
+    #[cfg(test)]
+    let reuse_edited = crate::mutant_hooks::on(crate::mutant_hooks::Hook::SstScanReusesEdited);
+    #[cfg(not(test))]
+    let reuse_edited = false;
+    if wb.pkg.is_detached(name) && !wb.views_only_original(name) {
+        return None;
+    }
+    match wb.pkg.state(name)? {
+        PartStateKind::Raw | PartStateKind::Parsed { dirty: false } => Some(n),
+        PartStateKind::Parsed { dirty: true } if reuse_edited => Some(n),
+        PartStateKind::Parsed { dirty: true } => edited_shared(wb.pkg.parsed_part(name)?, n),
+        PartStateKind::Replaced => None,
+    }
+}
+
+/// The `t="s"` count a `scan_sheet` of an edited tree's serialization reads, from `source_count`
+/// (that scan of the tree's source) and the edits, as the style delta follows the serializer
+/// (ADR-0024, "the style refresh of an edited sheet"): the output is the source's verbatim spans
+/// and the re-rendered nodes, so its count is the source's, minus what the source had in the text
+/// the serializer no longer writes (a re-rendered node's old tag, the gaps of a dirty node's
+/// content), plus the re-rendered SML `c` nodes with `t="s"`. `None` (read the whole part) when a
+/// namespace binding could differ or cannot be told without a reader (a declaration on a
+/// re-rendered tag or in removed text, a prefixed `c` in removed text), a child is out of source
+/// order, outside its parent's content or under a created parent (a copy or a move), or the
+/// removed text cannot be read.
+fn edited_shared(doc: &XmlDocument, source_count: u64) -> Option<u64> {
+    let mut d = SharedDelta::default();
+    d.walk(doc.source(), doc.root(), "");
+    #[cfg(test)]
+    if crate::mutant_hooks::on(crate::mutant_hooks::Hook::SstDeltaIgnoresRemoved) {
+        d.removed = 0;
+    }
+    if d.opaque {
+        return None;
+    }
+    (source_count + d.added).checked_sub(d.removed)
+}
+
+/// What [`edited_shared`] collects.
+#[derive(Default)]
+struct SharedDelta {
+    added: u64,
+    removed: u64,
+    opaque: bool,
+}
+
+/// Whether `node` is an SML `c` with an unprefixed `t` that trims to `s`, as `scan_sheet` reads it.
+fn is_shared_cell(node: &RawNode) -> bool {
+    node.name().ns() == crate::SML_NS && node.name().local() == "c" && node.attr(QName::new("", "t")).is_some_and(|t| t.trim() == "s")
+}
+
+impl SharedDelta {
+    /// `node` is written by the serializer and is not a verbatim span; `outer` is the default
+    /// namespace in scope at its tag.
+    fn walk(&mut self, src: &str, node: &RawNode, outer: &str) {
+        let span = node.span();
+        let rerender = node.own_dirty() || span.is_none_or(|s| s.close.is_none() && !node.children().is_empty());
+        if rerender {
+            self.opaque |= node.attrs().iter().any(|a| a.name().is_namespace_declaration());
+            self.added += u64::from(is_shared_cell(node));
+            if let Some(s) = span {
+                let tag = &src[s.start..s.open_end];
+                self.opaque |= tag.contains("xmlns");
+                self.old_tag(tag, node);
+            }
+        }
+        if node.is_deferred() {
+            return;
+        }
+        // the default namespace of the content: the node's own declaration (the source's: a
+        // re-rendered tag with one is opaque) or the one it is in
+        let inner = node
+            .attrs()
+            .iter()
+            .find(|a| a.name().is_namespace_declaration() && a.name().declared_prefix().is_none())
+            .map_or(outer, |a| a.value());
+        let content = node.content_span();
+        let mut at = content.as_ref().map_or(0, |c| c.start);
+        let mut keep = |this: &mut Self, r: Range<usize>| {
+            let Some(c) = &content else {
+                // source text under a created parent: a copy or a move
+                this.opaque = true;
+                return;
+            };
+            if r.start < at || r.end > c.end {
+                this.opaque = true;
+                return;
+            }
+            if r.start > at {
+                this.removed_text(&src[at..r.start], inner);
+            }
+            at = r.end;
+        };
+        for item in node.children() {
+            match item {
+                RawItem::Element(c) => match c.span() {
+                    Some(cs) if !c.subtree_dirty() => keep(self, cs.start..cs.end()),
+                    cs => {
+                        if let Some(cs) = cs {
+                            keep(self, cs.start..cs.end());
+                        }
+                        self.walk(src, c, inner);
+                    }
+                },
+                RawItem::Text(t) => {
+                    if let Some(r) = t.span() {
+                        keep(self, r);
+                    }
+                }
+                _ => {}
+            }
+        }
+        if let Some(c) = content
+            && at < c.end
+        {
+            self.removed_text(&src[at..c.end], inner);
+        }
+    }
+
+    /// The source tag of a re-rendered node: the same element (its qualified name, bound as now).
+    fn old_tag(&mut self, tag: &str, node: &RawNode) {
+        use quick_xml::events::Event;
+        let mut reader = quick_xml::Reader::from_str(tag);
+        reader.config_mut().check_end_names = false;
+        let Ok(Event::Start(e) | Event::Empty(e)) = reader.read_event() else {
+            self.opaque = true;
+            return;
+        };
+        let name = node.name();
+        let qname = e.name().into_inner();
+        let same = match name.prefix() {
+            Some(p) => qname.strip_prefix(p).and_then(|r| r.strip_prefix(':')) == Some(name.local()),
+            None => qname == name.local(),
+        };
+        if !same {
+            self.opaque = true;
+        } else if name.ns() == crate::SML_NS && name.local() == "c" {
+            self.count_t(&e);
+        }
+    }
+
+    /// Source content the serializer no longer writes, in default namespace `default`.
+    fn removed_text(&mut self, text: &str, default: &str) {
+        use quick_xml::events::Event;
+        if !text.contains('<') {
+            return;
+        }
+        // a declaration in removed text could have bound what it held
+        if text.contains("xmlns") {
+            self.opaque = true;
+            return;
+        }
+        let mut reader = quick_xml::Reader::from_str(text);
+        reader.config_mut().check_end_names = false;
+        loop {
+            match reader.read_event() {
+                Ok(Event::Start(e) | Event::Empty(e)) => {
+                    if e.local_name().into_inner() != "c" {
+                        continue;
+                    }
+                    if e.name().prefix().is_some() {
+                        self.opaque = true;
+                        return;
+                    }
+                    if default == crate::SML_NS {
+                        self.count_t(&e);
+                    }
+                }
+                Ok(Event::Eof) => return,
+                Ok(_) => {}
+                Err(_) => {
+                    self.opaque = true;
+                    return;
+                }
+            }
+        }
+    }
+
+    /// Counts a removed SML `c` tag whose unprefixed `t` trims to `s`, as `scan_sheet` does.
+    fn count_t(&mut self, e: &quick_xml::events::BytesStart<'_>) {
+        for a in e.attributes().with_checks(true) {
+            let Ok(a) = a else {
+                self.opaque = true;
+                return;
+            };
+            if a.key.prefix().is_some() || a.key.local_name().into_inner() != "t" {
+                continue;
+            }
+            match a.normalized_value(quick_xml::XmlVersion::Implicit1_0) {
+                Ok(v) => self.removed += u64::from(v.trim() == "s"),
+                Err(_) => self.opaque = true,
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+thread_local! {
+    /// Tests: [`SharedStrings::activate_with`] compares an activation that took the open's
+    /// counts with one that reads every sheet and panics on a difference.
+    pub(crate) static VERIFY_SST_SCAN: std::cell::Cell<bool> = const { std::cell::Cell::new(true) };
+    /// Census sheets whose `t="s"` count an activation took from the open's counts, on this thread.
+    pub(crate) static SST_SCAN_HITS: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
+}
+
 #[cfg(test)]
 thread_local! {
     /// Tests: [`Workbook::base_counts`] compares the counts it took from the style scan with
@@ -330,16 +574,23 @@ impl Workbook {
     /// call activates the style registry, the `t="s"` counts that activation's `scan_sheet` read
     /// of each census sheet are summed instead of reading and scanning the sheet again. The
     /// values, and the error of the first failing step, are those of the two calls.
+    #[cfg(test)]
     pub(crate) fn base_counts(&mut self) -> Result<(crate::registry::styles::BaseStyleCounts, Option<BaseSstCounts>)> {
-        self.base_counts_and_memo().map(|(styles, sst, _)| (styles, sst))
+        self.base_counts_and_memo().map(|(styles, sst, _, _)| (styles, sst))
     }
 
-    /// [`Self::base_counts`], and the scan memo of the activation it ran (`None` when a registry
-    /// was already active): what the activation read of every part, which is the package's
-    /// current text.
+    /// [`Self::base_counts`], the scan memo of the activation it ran and the `t="s"` count it
+    /// read of each census sheet (`None` when a registry was already active): what the activation
+    /// read of every part, which is the package's current text.
+    #[expect(clippy::type_complexity)]
     pub(crate) fn base_counts_and_memo(
         &mut self,
-    ) -> Result<(crate::registry::styles::BaseStyleCounts, Option<BaseSstCounts>, Option<crate::registry::styles::ScanMemo>)> {
+    ) -> Result<(
+        crate::registry::styles::BaseStyleCounts,
+        Option<BaseSstCounts>,
+        Option<crate::registry::styles::ScanMemo>,
+        Option<SharedCounts>,
+    )> {
         // what `styles()` does first, so a poisoned workbook fails as `base_style_counts` would
         self.check_poisoned()?;
         let (shared, memo) = match self.registries.styles {
@@ -356,7 +607,7 @@ impl Workbook {
         if shared.is_some() && VERIFY_OPEN_COUNTS.get() {
             assert_eq!(sst, self.base_sst_counts()?, "the sst counts from the style scan differ from a scan of every sheet");
         }
-        Ok((styles, sst, memo))
+        Ok((styles, sst, memo, shared))
     }
 
     /// [`Self::base_sst_counts`]; a census sheet named in `shared` takes its count from there.
@@ -438,9 +689,16 @@ impl Workbook {
     /// tree in this call, and attribute and text values are writer-produced
     /// digits.
     // The Journal's Commit (J1) is the first caller.
+    #[cfg(test)]
     pub(crate) fn compact_sst(&mut self, base: &BaseSstCounts) -> Result<()> {
+        self.compact_sst_with(base, None)
+    }
+
+    /// [`Self::compact_sst`]; an activation it runs takes `scan`, the Base's per-sheet `t="s"`
+    /// counts ([`SharedStrings::activate_with`]).
+    pub(crate) fn compact_sst_with(&mut self, base: &BaseSstCounts, scan: Option<&SharedCounts>) -> Result<()> {
         if self.registries.strings.is_none() {
-            match SharedStrings::activate(self) {
+            match SharedStrings::activate_with(self, scan) {
                 Ok(reg) => self.registries.strings = reg,
                 Err(_) => {
                     // No session write could have used this part (any string

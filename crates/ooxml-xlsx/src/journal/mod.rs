@@ -250,6 +250,10 @@ pub(crate) struct Journal {
     /// (`ScanMemo`): the next save reads again only the parts the session re-renders. `None`
     /// after an open, a failed save or a save without an active style registry.
     style_scan: Option<crate::registry::styles::ScanMemo>,
+    /// The `t="s"` count of each census sheet of the Base, as the open's (or a reopen's) style
+    /// activation read it: a save's `sst` activation (R4) reads again only the sheets the session
+    /// re-renders. `None` after a rebased or failed save (a kept registry needs no activation).
+    sst_scan: Option<crate::registry::styles::SharedCounts>,
     /// Bumped on every append, recovery, replay and save (and, in J3, every
     /// truncate): the calc-inputs cache is valid for one generation.
     generation: u64,
@@ -370,7 +374,7 @@ impl Journal {
         let t0 = crate::workbook::tick();
         // the activation's scan memo describes the Base (nothing is edited yet): the first save's
         // style refresh takes it as a later save takes the last save's
-        let (base_counts, base_sst, style_scan) = shadow.base_counts_and_memo()?;
+        let (base_counts, base_sst, style_scan, sst_scan) = shadow.base_counts_and_memo()?;
         crate::workbook::prof("open: base_counts", t0);
         let t0 = crate::workbook::tick();
         let sheets = sheet_ids(&mut shadow)?;
@@ -421,6 +425,7 @@ impl Journal {
             calc_cache: None,
             style_comparison: StyleComparison::default(),
             style_scan,
+            sst_scan,
             generation: 0,
             stale: None,
             quiet_keys: false,
