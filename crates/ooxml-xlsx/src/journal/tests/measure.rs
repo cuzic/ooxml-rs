@@ -1330,7 +1330,7 @@ fn sheet_state_cost() {
                 for o in &session {
                     let _ = j.append(Api::Native, o.clone());
                 }
-                t_append.push(micros(|| drop(j.append(Api::Native, op.clone()).unwrap())) / 1e3);
+                t_append.push(micros(|| { j.append(Api::Native, op.clone()).unwrap(); }) / 1e3);
                 let mut out = Vec::new();
                 t_save.push(micros(|| out = j.save().unwrap()) / 1e3);
                 let mut h = DefaultHasher::new();
