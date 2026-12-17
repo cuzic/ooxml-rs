@@ -1,17 +1,22 @@
 # ADR-0029 — xlsx Journal: drop the Reopen save path
 
-- Status: **Proposed** (revision 1, 2026-12-17)
+- Status: **Proposed** (revision 2, 2026-12-17)
 - Date: 2026-12-17
-- Repository baseline: `469794ad` (main after PR #617)
+- Repository baseline: `469794ad` (main after PR #617). Main has since gained #618
+  (`27073bc2`), which touches neither the save path nor the policy.
 - Owner decision (2026-12-17): drop the Reopen save path. This ADR decides what replaces
-  each of its two roles and how the change lands in PRs.
+  each of its two roles and how the change lands in PRs. The owner decided its open questions
+  on the same day (§0).
+- Review: round 1 (`docs/adr/0029-opus-review-round1.md`, Major 1, Minor 9, nit 3). Revision 2
+  addresses all of them. The finding IDs are cited where the text changed.
 - Depends on [ADR-0024](0024-xlsx-edit-journal.md): §7.2 step 7, §7.4 C6, §9.3, §10.1 and Q7. It
   also depends on these post-acceptance notes: J1a, C6b, C6c, C6d, C6e–C6j, the C6f follow-ups,
   and the save-path notes of 2026-12-16/17 (PR #611 and the `sst` activation).
   [ADR-0001](0001-lossless-round-trip-architecture.md) supplies `Err` ⇒ byte-identical and the
   fail-closed rule.
-- Tracks [#606](https://github.com/cuzic/ooxml-rs/issues/606), which unit R3 closes.
-- Spike: an uncommitted patch on the baseline (Appendix A). The figures are in "Spike results".
+- Tracks [#606](https://github.com/cuzic/ooxml-rs/issues/606), which unit R2 closes.
+- Spike: an uncommitted patch on the baseline (Appendix A). Revision 2 adds S5, which rests on
+  a committed core test and the code. The figures are in "Spike results".
 
 ## Context
 
@@ -117,9 +122,12 @@ Appendix A shows the patch.
 
 ### S3. Cost
 
-`measure::rebase_cost` uses the §7.3 fixture with 2,000 ops, the median of 3 runs, and
-factors of a sequential `to_bytes`. The load average was 7.1 at the start and 18.1 at the
-end. The reopen row agrees between the two runs within 3%.
+**Provisional (review m9).** `measure::rebase_cost` uses the §7.3 fixture with 2,000 ops, the
+median of 3 runs, and factors of a sequential `to_bytes`. The load average was 7.1 at the
+start and 18.1 at the end, and the order of the rows and each row's load were not recorded.
+The reopen row agrees between the two runs within 3%, which shows the run repeats, but it does
+not rule out a bias in the full rows, which ran later. The decision does not depend on these
+figures within ±20%. R1 measures them again under recorded load (§6).
 
 | | 10,000 rows | 100,000 rows |
 |---|---|---|
@@ -154,6 +162,9 @@ measured. Locally, in debug, the 16 tests whose names contain `reopen` take 123 
 them stay: their names say "equals a reopen", but they compare against a fresh `open` and not
 against the policy. The `*_under_both_policies` fixed tests take 1 s.
 
+These are the gross figures. R1 adds four forced-full oracle runs of the same shape, so the
+net saving is smaller (Consequences, review m8).
+
 **Code, counted on the baseline (grep).**
 
 | Where | What goes | Size |
@@ -164,7 +175,58 @@ against the policy. The `*_under_both_policies` fixed tests take 1 s.
 | #606 | the policy-only failure | closed: there is no policy left |
 | added (R1) | `WorkbookRebase::full` and the full rebuild in `rebase.rs`, the counts in `try_rebase` | about 40 product lines and 60 test lines (the spike's patch: +113, −3, test hooks included) |
 
+### S5. The metadata open gives the reopen's error (revision 2, review M1)
+
+§4 builds the error of a declined save by opening the declined output's package metadata
+(`Package::from_bytes_with` with the shadow's `ParseOptions`). The evidence that this gives the
+error a reopen gives, by reason:
+
+- **`PackageTooLarge`.** A committed core test already does this. In
+  `crates/ooxml-core/src/package/rebase/tests.rs`,
+  `an_output_over_max_package_bytes_is_declined_like_a_reopen_refuses_it` grows a part past a
+  lowered `max_package_bytes`. It asserts that the core declines with `PackageTooLarge`, that
+  the declined bytes equal `to_bytes()`'s, and that `Package::from_bytes_with(out, options)` of those bytes
+  is `Err(PackageTooLarge { .. })`.
+- **`StrictPackage`.** In `from_bytes_with`, the Strict check is the last metadata step and
+  returns `StrictNotSupported(rel_type)` for the first Strict package relationship. `rebase_of`
+  declines on the same condition. A reopen (`Workbook::from_bytes`) reaches this check before
+  it reads any workbook part, so both report the same error. The xlsx test
+  `a_strict_package_relationship_declines_the_rebase_and_the_reopen_refuses` covers the
+  decline and the reopen's refusal today.
+- **`RegistryUnreadable`, `OutputUnreadable`.** These are the same reads in the same order
+  (`ContentTypes::parse`, `Relationships::parse`, the zip directory), so the metadata open
+  fails where `rebase_of` declined, except for the count mismatch that §4 maps to `Malformed`.
+- **`PartTooLarge`, `SpanLimit`, `DeferredNodes`.** The metadata open reads no workbook part,
+  so it succeeds. §4 builds the error from the reason.
+
+A test run of the Strict case through the Journal was prepared and not run: the shared machine's
+heavy-command queue was held by another agent's full test run, with more waiting, and the
+committed test above already shows the mechanism. R2's cross-check test (§6) runs that
+comparison for `PackageTooLarge`, `StrictPackage` and the order case.
+
 ## Decision
+
+### 0. Owner decisions (2026-12-17)
+
+The owner decided the five open questions of revision 1 on 2026-12-17, after review round 1
+(`docs/adr/0029-opus-review-round1.md`):
+
+1. **An unvouched save** takes path 2: the core rebase, then the workbook's derived state built
+   as `open` builds it (§1, outcome 2). Q1 (A).
+2. **A failure in the middle of the rebase** fails the save, and `recover` replays the log from
+   the **old** Base (§3). Q2 (A).
+3. **Errors:** no new public type and no new `Error` variant. The error of a declined save is
+   the error a reopen of the output reports, obtained as §4 states (review M1). Q3 (A).
+4. **A save whose output holds a part above `max_part_bytes`** (1 GiB by default) fails. The
+   core gains a decline reason for it (§4, unit R2). Q4 (A).
+5. **Implementer and split:** a Claude subagent on Opus implements the units (n3 below). Two
+   PRs, R1 and then R2, where R2 is revision 1's R2 and R3 together, as review m5 recommends
+   (§6). Q5 (B).
+
+**n3.** CLAUDE.md lets a Claude subagent, not Codex, implement ADR-0024 (the owner decision of
+2026-11-25). That exception extends to this ADR, because ADR-0029 changes ADR-0024's save path.
+The model for these units is Opus (owner decision 5). Task specs, review and merge follow
+CLAUDE.md as for any unit.
 
 ### 1. One save path, three outcomes
 
@@ -172,49 +234,91 @@ After this ADR, step 7 of §7.2 has exactly three outcomes:
 
 1. **Rebase** (unchanged): the core rebase, plus `rebuild_derived` with reuse (C6c–C6j).
 2. **Rebase with a full rebuild** (new). It replaces the "cannot vouch" fallback. The core
-   rebase runs. Then the workbook's derived state is rebuilt as `load_package` builds it, and
-   the Base counts are read as `Journal::open` reads them (S2). The allowed-part list of
-   `unvouched_parts` and the `block`/`bx` test stay, but they now choose between outcomes 1
-   and 2. They no longer decide whether a save rebases at all.
+   rebase runs on the shadow's package. The rebased `Package` is then moved out of the shadow
+   and passed to `Workbook::from_package`, which is how `Workbook::from_bytes` builds a
+   workbook after it has read the package (review m1). The derived state is therefore built by
+   `load_package` itself, not by a list of fields to reset. The Base counts are then read as
+   `Journal::open` reads them (`configure_shadow`, then `base_counts_and_memo`). Nothing is
+   unzipped or parsed again: the package keeps the parsed trees with their rebased spans (S2).
+   The allowed-part list of `unvouched_parts` and the `block`/`bx` test stay. They now choose
+   between outcomes 1 and 2, and no longer decide whether a save rebases at all.
 3. **`Err`.** This happens when the core declines, or when any step after serialization fails.
    The save returns `Err` and no output. The Base, the log and the commit mark stay unchanged.
-   The stale mark set at step 2 is still there, so the shadow is rebuilt by replay from the
-   **old** Base (§9.3, fifth row; `recover`). That is `Err` ⇒ byte-identical: a retry with no
-   other change fails the same way, and `truncate` followed by a save works as it does after
-   any failed save.
+   Inside the failed call, `save` calls `recover` (`journal/replay.rs`), which clears the stale
+   mark and replays the log onto a shadow opened from the **old** Base. That is
+   `Err` ⇒ byte-identical: a retry with no other change fails the same way, and `truncate`
+   followed by a save works as it does after any failed save. §3 gives the cost.
 
 No save opens its own output again.
 
+**What `Ok` guarantees about reopening the output (review m2).** A reopen after a save also
+checked the output as a side effect. The rebase does not parse the re-rendered trees again, so
+the following checks do not run on them: `max_depth`, well-formedness, and the refusal of DTDs
+and entities. They need not, because each such tree was parsed from the Base under those checks
+and then written by the Layer 2 writer, and C6b's Layer 2 oracle shows that a rebased tree
+equals a fresh parse of the output. C6b (e) names the differences that remain (empty and
+adjacent text items, `\r` inside CDATA), and they now apply to chart and VML trees as well.
+The size limits are checked by the core (`max_package_bytes` today, `max_part_bytes` from R2,
+§4). The package metadata is checked by `rebase_of` as an open checks it. So "`Ok` ⇒ the output
+opens again" rests on C6b's equivalence and on those limit checks, not on a parse.
+
+Today's vouched path has the same property, so this is not a new gap. The evidence differs by
+part, though. The 20,200 forced saves of S2 cover only the parts that the generators touch:
+sheets, workbook, styles, `sst`, metadata, tables, comments and drawings. The parts that only
+outcome 2 handles (worksheet charts, VML, backgrounds) have only S2's fixed sessions as
+evidence. R1 widens those sessions (§6).
+
 ### 2. Each reason for leaving the rebase, before and after
+
+"Today" is the default policy (`Rebase`, with the reopen as fallback). §4 gives the error of
+each `Err` in the "After" column.
 
 | Reason | Reachable through the public API? | Today | After |
 |---|---|---|---|
-| core `DeferredNodes` | **No.** No `ooxml-xlsx` code parses with `ParseOptions::defer`; only core tests and a bench do (C6b decision 3) | reopen, `Ok` | `Err` (`JournalInternal`) plus a `debug_assert!` |
-| core `SpanLimit` (a part longer than 2 GiB − 1) | Only through an output part above `max_part_bytes` (1 GiB by default, and `Journal::open` uses the default). The reopen refuses that part when it reads it | `Err` from the reopen | `Err` with the part-size error that a reopen gives |
-| core `RegistryUnreadable` | **No**, except through a writer bug. The Base's registries were read at open, and Layer 1 raw-copies them or re-renders them | `Err` from the reopen | `Err` |
-| core `PackageTooLarge` | **Yes.** A session can grow the output past `max_package_bytes` (4 GiB, declared uncompressed) | `Err` from the reopen | `Err` with the same error (`PackageTooLarge`) |
-| core `StrictPackage` | **No.** No public op writes a Strict package relationship. The test injects one with `set_part` | `Err` from the reopen | `Err` (`StrictNotSupported`) |
-| core `OutputUnreadable` | **No**, except through a writer bug | `Err` from the reopen | `Err` |
-| cannot vouch: a re-rendered part | **Yes**: a worksheet chart that a rename or a structural op rewrites, header or footer pictures, a background picture, and any part added later without its own rule | reopen, `Ok`, 5.9–6.1× | **full rebuild, `Ok`, 3.8–4.0×** |
+| core `DeferredNodes` | **No.** No `ooxml-xlsx` code parses with `ParseOptions::defer`; only core tests and a bench do (C6b decision 3) | reopen, `Ok` | `Err`; a `debug_assert!` fires first in debug builds (n1) |
+| core `SpanLimit` (a re-rendered tree longer than 2 GiB − 1) | Only through a part above `max_part_bytes` (1 GiB by default; `Journal::open` uses the default) | reopen: `Err` **only if the reopen reads that part** (census sheets, `sst`, `styles` and the other parts read at open); `Ok` for a part read lazily, such as a chart (review m3) | `Err` |
+| core `PartTooLarge` (**new**, owner decision 4): a part of the output declares more than `max_part_bytes` | **Yes.** A session can grow a written part past 1 GiB. A Base can also hold such a part that no open reads | vouched rebase: `Ok`, with an output that `Journal::open` may refuse; reopen: `Err` only if the reopen reads that part | `Err` |
+| core `RegistryUnreadable` | **No**, except through a writer bug. The Base's registries were read at open, and Layer 1 raw-copies or re-renders them | `Err` from the reopen | `Err` |
+| core `PackageTooLarge` | **Yes.** A session can grow the output past `max_package_bytes` (4 GiB, declared uncompressed) | `Err` from the reopen | `Err` |
+| core `StrictPackage` | **No.** No public op writes a Strict package relationship. The test injects one with `set_part` | `Err` from the reopen | `Err` |
+| core `OutputUnreadable` | **No**, except through a writer bug | reopen: `Err` for an unreadable zip; **`Ok`** for a mismatch that a reopen accepts, such as `new_archive.len() != parts.len()` without a duplicate name (review m3) | `Err` |
+| cannot vouch: a re-rendered part | **Yes**: a worksheet chart that a rename or a structural op rewrites, header or footer pictures, a background picture, and any part added later without its own rule | reopen, `Ok`, 5.9–6.1× (S3, provisional) | **full rebuild, `Ok`, 3.8–4.0×** |
 | cannot vouch: census `block` or `bx` | **Yes** for `bx`, from input: a `bx` formula does not block edits. A `block` refuses cell edits (`check_editable`), and R1 lists the ops that skip that check and can still reach a save | reopen, `Ok` | **full rebuild, `Ok`** |
 | `sst` counts not derivable | Only when the active string registry's part is not an `sst`, which R4 would already have refused | reopen | the full rebuild reads the counts as `open` does; if that read fails, `Err` |
 | `Workbook::rebase_after_save` fails | Only through a bug (0 of 20,200 saves in S2, 0 in S1) | reopen, `Ok` | **`Err`**, plus a replay from the old Base (§3) |
 | style refresh or `base_style_counts` fails after the rebase | Only where a reopen's activation of the same text fails too (the comment in `try_rebase`) | `Err` from the reopen | `Err` |
 
-Every `Err` above is an `Err` today as well, except two rows: the unreachable `DeferredNodes`
-row and the bug-only `rebase_after_save` row. No ordinary save gains a refusal. The saves that
-used to reopen now take the full rebuild.
+The saves that used to reopen and succeed now take the full rebuild and still succeed. Five
+rows turn a save that succeeds today, in some or all cases, into an `Err`:
+
+- `DeferredNodes`: unreachable.
+- `SpanLimit`: when the reopen would not have read the part. This needs a part above 2 GiB − 1.
+- `OutputUnreadable`: when the reopen would have accepted the mismatch. Only a writer bug gets
+  there.
+- a failed `rebase_after_save`: only a bug gets there.
+- `PartTooLarge`: **reachable**. This is the refusal owner decision 4 asks for. A save is
+  refused when its output holds a part that the next `Journal::open` could not read. That
+  includes a part that came unchanged from a Base that `Journal::open` accepted because it
+  never read that part. An empty-log save still returns the Base bytes (step 1), because no
+  rebase runs.
 
 ### 3. A failure in the middle of the rebase
 
 Today, if the rebase fails after the core rebase changed the shadow, the shadow is poisoned and
 the save reopens the output. The save then returns `Ok`.
 
-After this ADR the save returns `Err`, and `recover` replays the log onto a shadow opened from
-the old Base. This is the §9.3 row "save fails in steps 2–7", unchanged: Base and log are
-untouched, and the stale mark covers a panic as well. The output bytes are thrown away; they
-were never returned. The Journal breaks (`JournalBroken`) only when that replay fails, as for
-any other call.
+After this ADR the save returns `Err`. This is the §9.3 row "save fails in steps 2–7",
+unchanged: the Base and the log are untouched, and the output bytes are thrown away (they were
+never returned). The half-rebased shadow is never used: `self.base`, `base_counts`, `base_sst`
+and the memo change only at the swap, which a failed save does not reach.
+
+**Cost of the failure (review m6).** `save` calls `recover` synchronously, inside the failed
+call. `recover` opens the old Base again (about 2 s at 100,000 rows, ADR-0024's `open_cost`
+note) and replays the whole log (a structural op costs about 1.5 s on that fixture). The stale
+mark set at step 2 matters only if the save panics; then the next call's `settle` replays. The
+reachable failure, `PackageTooLarge`, pays the same today: the reopen fails, and `recover` runs
+the same replay. The Journal breaks (`JournalBroken`) only when that replay fails, as for any
+other call.
 
 The reason is that the failure is a bug. §4.5 says "an accepted Journal always saves; a
 Commit that fails anyway is a bug". A reopen that repairs the failure hides the bug. An `Err`
@@ -222,17 +326,58 @@ shows it, and leaves the session where it was.
 
 ### 4. Errors and the public API
 
-- **No public type changes.** `SavePolicy` is crate-private. The core's `RebaseDeclineReason`
-  and `RebaseDeclined` keep their shape; only their docs change ("the caller fails the save"
-  instead of "falls back to reopening"). That doc change touches `ooxml-core`, so the
-  python-pptx oracle job applies.
-- A save that fails reports `Error::JournalInternal { seq, source }`, as a failed reopen does
-  today. Its `source` is the error a reopen of the output would give: `PackageTooLarge`,
-  a part-size error, `StrictNotSupported`, or `Malformed` for a writer bug. **No new error
-  variant.**
-- **Two new `Err` cases**, both unreachable or bug-only: `DeferredNodes`, and a failed
-  `rebase_after_save`. Each gets an `Err` ⇒ byte-identical test (unit R2). They are recorded in
-  ADR-0024's post-acceptance note.
+- **No new public type, and no new `Error` variant** (owner decision 3). `SavePolicy` is
+  crate-private. The core's `RebaseDeclined` keeps its shape. `RebaseDeclineReason`, which is
+  `#[non_exhaustive]`, gains one variant, `PartTooLarge` (owner decision 4). The docs of both
+  change from "the caller falls back to reopening" to "the caller fails the save". These
+  changes touch `ooxml-core`, so the python-pptx oracle job applies to R2.
+- A failed save reports `Error::JournalInternal { seq, source }`, as a failed reopen does
+  today. The `source` of each failure is in the table below.
+
+**The `source` of a declined save (review M1).** `RebaseDeclined` carries only the part and the
+reason. It does not carry the numbers that the real errors hold: the declared size of
+`PackageTooLarge`, the relationship type of `StrictNotSupported`, or the parse error of an
+unreadable registry. The choice is to recover them without changing the core's types. When the
+core declines, the save opens the **package metadata** of the declined output:
+
+```rust
+Package::from_bytes_with(output.clone(), shadow.pkg.parse_options())
+```
+
+This reads the zip directory (with the truncated-entry and duplicate-name checks), sums the
+declared sizes against `max_package_bytes`, parses `[Content_Types].xml` and the package
+relationships, and refuses a Strict package. It is the first half of a reopen, with the same
+`ParseOptions`, and it parses no workbook part and builds no shadow. It reads only the small
+metadata parts, and it runs only on a declined save. Its `Err` is the error a reopen of the
+output would have reported first, because a reopen (`Workbook::from_bytes` =
+`Package::from_bytes` + `load_package`) runs these same checks before anything else. S5 gives
+the evidence for each reason, and R2's cross-check test confirms it.
+
+| Decline reason | Metadata open | `source` of `JournalInternal` |
+|---|---|---|
+| `PackageTooLarge` | `Err(PackageTooLarge { size, limit })` | `Core(PackageTooLarge { size, limit })` |
+| `StrictPackage` | `Err(StrictNotSupported(rel_type))` | `Core(StrictNotSupported(rel_type))` |
+| `RegistryUnreadable` | `Err(` the parse error of `[Content_Types].xml` or `_rels/.rels` `)` | `Core(` that error `)` |
+| `OutputUnreadable` | `Err(` the zip error, `TruncatedEntry` or the duplicate-name `Package` error `)` when the reopen refuses the zip | `Core(` that error `)` |
+| `OutputUnreadable` | `Ok` (a mismatch that the reopen accepts) | `Malformed(declined.to_string())` |
+| `PartTooLarge` (new), `SpanLimit` | `Ok` (no part is read) | `Core(PartTooLarge { part, limit })`, with `part` from `RebaseDeclined` and `limit` the shadow's `max_part_bytes`. This is what a reopen reports when it reads that part: `read_original_with_limit` refuses on the declared size first. A tree above the span limit is always above `max_part_bytes`, because the Journal never sets `max_part_bytes` above 1 GiB |
+| `DeferredNodes` | `Ok` | `debug_assert!` in debug builds; `Malformed(declined.to_string())` in release |
+| any reason | `Err` from a check that comes before the one the reason names | that `Err`. The metadata open decides the error whenever it fails, so a save that is both too large and Strict reports what a reopen reports first (`PackageTooLarge`) |
+
+When more than one part is above `max_part_bytes`, the core names the first in zip order. A
+reopen would name the first part it reads. Both are a `PartTooLarge`, and the tests assert the
+variant and that the named part is above the limit, not which part is named.
+
+The failures that are not core declines report their own error, unchanged: the error of
+`rebase_after_save`, of `base_counts_and_memo`, of the deferred style refresh, or of
+`base_style_counts`. A test fault reports the fault's error.
+
+**Where the core checks part sizes (owner decision 4).** `rebase_of` already reads each output
+entry's declared size for the `max_package_bytes` sum. In the same loop it declines with
+`PartTooLarge` when one entry declares more than `self.parse_options.max_part_bytes`. The check
+covers every part of the output: the written parts and the raw-copied ones. The declared size of
+a written entry is its length. It runs after the metadata checks (`PackageTooLarge`, the registries, `StrictPackage`), which is
+the order of a reopen: it reads the metadata first and a part only later.
 
 ### 5. Tests without a Reopen reference
 
@@ -250,61 +395,129 @@ test switch that forces it on every save. With that switch the S2 run is repeata
 
 ### 6. Units of implementation
 
-Three PRs, in this order. Each one passes the AGENTS.md definition of done. Unit R2 also passes
-the python-pptx oracle, because it touches core docs.
+Two PRs, in this order (owner decision 5). Each one passes the AGENTS.md definition of done.
+R2 also passes the python-pptx oracle, because it touches `ooxml-core`.
 
-**R1 — the full rebuild (`ooxml-xlsx`: `rebase.rs`, `journal/commit.rs`, `journal/tests/rebase.rs`).**
-`WorkbookRebase` carries `full`. `to_bytes_rebasable_against` returns a plan whenever the core
-produced a `Rebase`. `rebase_after_save` with `full` rebuilds as `load_package` does.
-`try_rebase` takes the counts from `base_counts_and_memo` on that path. Reopen still exists in
-R1, so the new path is compared with it one last time. Acceptance:
-- Each fallback fixed case of S1 takes the full path (the counter is asserted), passes
+**R1 — the full rebuild (`ooxml-xlsx`: `rebase.rs`, `journal/commit.rs`, `journal/rebase.rs`,
+`journal/tests/rebase.rs`).** `WorkbookRebase` carries `full`. `to_bytes_rebasable_against`
+returns a plan whenever the core produced a `Rebase`. On a `full` plan the shadow runs the core
+rebase, and its package then goes through `Workbook::from_package` (§1). How the package is
+moved out of the Journal's shadow is the implementer's choice, with one rule: when
+`from_package` fails, the save fails and `recover` replaces whatever the shadow holds, so no
+placeholder outlives the call. `try_rebase` reads the counts with `base_counts_and_memo` on that
+path. Reopen still exists in R1, so the new path is compared with it one last time.
+
+R1 changes no output bytes. It changes how the shadow is built after an unvouched save. The
+checks that only a reopen ran (§1, "What `Ok` guarantees") no longer run on those outputs, as
+they do not run on a vouched save today.
+
+The test counter `outcomes()` keeps its meaning: `.0` counts the saves that rebased (vouched or
+full) and `.1` the saves that reopened. After R1 only core declines and the Reopen policy
+reopen. A new counter, `full_outcomes()`, counts the full rebuilds. The tests that call
+`outcomes()` today, including those in `measure.rs` and the tests merged with #618, need no
+change from this.
+
+Acceptance:
+- Each fallback fixed case of S1 takes the full path (the `full` counter is asserted), passes
   `check_shadow` and `compare` after every save, and writes Reopen's bytes. The fixed cases are
   the worksheet chart after a rename and after a structural op, a header or footer picture, a
   background picture, `bx`, `block`, a re-rendered calcChain, a metadata part that drops a
   block, and a sheet rels part outside the family. New end-to-end cases cover the ones that
   exist only as plan assertions today (header and footer, background, `bx`, `block`).
+- **Each of those cases saves at least twice (review m2).** The second session edits the same
+  unvouched part again: the second rename rewrites the chart again, the header picture is
+  removed, the `bx` cell is written again, and so on. After each save the live Journal is
+  compared with a fresh Journal opened on the previous output that runs the same ops (§5).
 - The 10 tests that assert a decline now assert `full` instead, and keep their negative
   halves.
 - A test switch forces the full path on every save. Oracles 12, 12s, 13 and 13s pass under it
   in CI at the default count, and at 2,000 cases by hand (reported).
-- A hand mutant: the full path skips `Loaded::load` and keeps the old derived state. The chart
-  rename case kills it, because the sheet name is stale.
-- `measure::rebase_cost` with the switch reproduces S3. Load averages are reported.
+- **A hand mutant that the tests kill (review m7).** The mutant applies a `full` plan as a
+  vouched one: it runs `rebuild_derived` with the census reuse (`CensusReuse`) and does not
+  call `from_package`. The `bx` and `block` sessions are the expected killers, because their
+  census is the state the vouched path cannot rebuild. The PR names the test that kills it, after
+  running it. If no test kills it, R1 adds one or stops with an open question. The rename case
+  is not a killer: the rename op already runs `rebuild_narrow`, so the sheet list is up to date
+  before the save.
+- `measure::rebase_cost` with the switch measures S3 again (review m9). Each row records
+  `uptime` before and after, and the rows run twice, the second time in reverse order. If the
+  load average rises above 16 during a row, that row is measured again. The PR replaces S3's
+  provisional figures with these and notes it in this ADR.
 - The generators' fallback tally is unchanged: 0 (S1).
 
-**R2 — no fallback (`journal/commit.rs`; core docs only).** `try_rebase` returns
-`Result`. A core decline, a failed `rebase_after_save`, a failed count read and a failed
-refresh each fail the save. There is no reopen. Acceptance:
-- `Err` ⇒ byte-identical tests: `PackageTooLarge`, with a test hook that lowers the shadow's
-  `max_package_bytes` as `SHADOW_MAX_PART_BYTES` lowers `max_part_bytes`; `StrictPackage` (the
-  existing test, which becomes single-policy); and a once-only `RebaseFails` fault. In each
-  test the save is `Err` with the source a fresh `Journal::open` of the reference output
-  reports, the Base and the log are unchanged, and a retry after the fault (or after
-  `truncate`) saves the reference bytes. `a_failed_rebase_is_a_reopen` becomes
-  `a_failed_rebase_fails_the_save_and_changes_nothing`.
-- A hand mutant: a decline that returns `Ok` and keeps the old shadow. The `Err` tests and
-  oracle 13 kill it.
-- No code path calls `open_shadow` from the save (grep). It stays in `Journal::open` and in
-  replay.
+**R2 — no fallback, no `SavePolicy` (`ooxml-xlsx`: `journal/commit.rs`, `journal/mod.rs`,
+`rebase.rs`, the Journal tests, `journal/state.rs`; `ooxml-core`: `package/rebase.rs`,
+`xml/node/rebase.rs` and their tests).** This is revision 1's R2 and R3 in one PR (review m5,
+owner decision 5).
 
-**R3 — remove `SavePolicy` and the Reopen tests.** Remove the enum, `OOXML_SAVE_POLICY`,
-`DEFAULT_POLICY`, `PolicyGuard` and `set_save_policy`. `save_inner` gets one serialization
-(`to_bytes_rebasable_against`) and one refresh order: the deferred refresh, or, on the full
-path, none, with the memo taken as `open` takes it. Delete the Reopen-only tests (S4). Flatten
-the both-policy loops. Rewrite the "same bytes as Reopen" checks as comparisons with a fresh
-Journal (§5), and remove the reopen rows from `measure.rs`. Acceptance:
-- `grep -rn 'SavePolicy\|OOXML_SAVE_POLICY\|NoReopen\|set_save_policy'` returns nothing in
-  `crates/`.
+The no-fallback part:
+- `Workbook::to_bytes_rebasable_against` keeps the core's `RebaseDeclined` instead of dropping
+  it (a crate-private change).
+- `try_rebase` returns `Result`. A core decline, a failed `rebase_after_save`, a failed count
+  read and a failed refresh each fail the save, and the decline's error is made as §4 states.
+  There is no reopen.
+- In the core, `RebaseDeclineReason::PartTooLarge` and the check in `rebase_of` (§4).
+
+The removal part:
+- Remove the enum, `OOXML_SAVE_POLICY`, `DEFAULT_POLICY`, `PolicyGuard` and `set_save_policy`.
+- `save_inner` gets one serialization (`to_bytes_rebasable_against`) and one refresh order: the
+  deferred refresh, or, on the full path, none, with the memo taken as `open` takes it.
+- Delete the Reopen-only tests (S4). Flatten the both-policy loops.
+- Rewrite the "same bytes as Reopen" checks as comparisons with a fresh Journal (§5).
+- Remove the reopen rows from `measure.rs`.
+
+Acceptance:
+- `Err` ⇒ byte-identical tests. In each, the Base and the log are unchanged after the failed
+  save. A retry after the fault is removed, or after `truncate`, saves the reference bytes,
+  where the reference is a fresh Journal that runs the same ops under the default limits. Each
+  test checks the error **kind and its fields** with `assert_matches!` on the `source`
+  (review M1). The cases:
+  - **`PackageTooLarge`.** A test hook lowers the shadow's `max_package_bytes`, as
+    `SHADOW_MAX_PART_BYTES` lowers `max_part_bytes`. The source is
+    `Core(PackageTooLarge { size, limit })`, with `limit` the hook's value and `size > limit`.
+  - **`StrictPackage`.** This is the existing test, made single-policy. The source is
+    `Core(StrictNotSupported(t))`, where `t` is the injected relationship type.
+  - **`PartTooLarge`, written part.** `SHADOW_MAX_PART_BYTES` is lowered below the size of a
+    part that the session writes and that no open reads, for example a comments part. The
+    source is `Core(PartTooLarge { part, limit })`, where `part` declares more than `limit`.
+  - **`PartTooLarge`, raw-copied part.** A Base holds a part above the lowered limit that no
+    open reads, for example a media part. `Journal::open` succeeds and an empty-log save
+    returns the Base. A save after one cell edit fails with `Core(PartTooLarge { .. })` naming
+    that part.
+  - **Order.** The package is both too large and Strict. The source is the metadata check that
+    comes first (`PackageTooLarge`), as a reopen orders them. A second case has a part above
+    the limit in a Strict package and reports `StrictNotSupported`.
+  - **Cross-check.** For the `PackageTooLarge`, `StrictPackage` and order cases, the test takes
+    the declined output from `shadow().to_bytes_rebasable()` before the save. It opens that
+    output with `Package::from_bytes_with` and the shadow's `ParseOptions`, and asserts that
+    the save's `source` equals that error. This is the comparison with the failed output,
+    which review M1 asks for, instead of opening the reference output.
+  - **A once-only `RebaseFails` fault.** The source is the fault's error.
+    `a_failed_rebase_is_a_reopen` becomes `a_failed_rebase_fails_the_save_and_changes_nothing`.
+  - **In the core:** a `PartTooLarge` decline for a written part and for a raw-copied part,
+    the bytes equal `to_bytes()`'s, and `Package::from_bytes_with` of the output reads the
+    metadata but `read_part` of that part fails with `PartTooLarge`.
+- `DeferredNodes` gets no `Err` ⇒ byte-identical test (n1). It is unreachable through the
+  Journal, and its `debug_assert!` fires before the `Err` in debug builds. A core test already
+  covers the decline itself.
+- A hand mutant: a decline that returns `Ok` and keeps the old shadow. The `Err` tests and
+  oracle 13 kill it. A second mutant: the metadata open is skipped and every decline reports
+  `Malformed`. The `PackageTooLarge` and `StrictPackage` tests kill it.
+- No code path calls `open_shadow` from the save (grep in `journal/commit.rs`). It stays in
+  `Journal::open` and in replay.
+- `grep -rn 'SavePolicy\|OOXML_SAVE_POLICY\|NoReopen\|set_save_policy\|PolicyGuard'` over the
+  whole of `crates/` at R2's head returns nothing (n2). That covers every test merged before
+  R2. #618 is merged at `27073bc2`, and its tests do not name the policy.
 - No test loses its subject. Each deleted test is listed in the PR, together with the
   remaining test that covers the same rule under the single path.
 - #606 is closed with a note: the test passes under the only path.
 - A post-acceptance note in ADR-0024 records the change. It marks §7.2 step 7, §7.4 C6 ("Until
-  C6 lands, the shadow is reopened") and Q7 (A′) as historical, and gives the removed and kept
-  test times (from the PR's CI run against S4's figure).
+  C6 lands, the shadow is reopened") and Q7 (A′) as historical. It records the new `Err` cases
+  of §2 and the new decline reason. It gives the time of the deleted tests and of the added
+  forced-full runs, both from the PR's CI run (review m8).
 
-R1 changes no behaviour. R2 changes behaviour only for bug-only and unreachable saves. R3
-deletes code and tests. Each can be reverted alone.
+R1 changes no output bytes. R2 changes the result of the saves listed at the end of §2. Each
+PR can be reverted alone. Reverting R2 also brings back the policy.
 
 ## Alternatives considered
 
@@ -332,41 +545,60 @@ deletes code and tests. Each can be reverted alone.
   3.9×). But each needs its own derived-state analysis, and some part will always be left over,
   so a residual path is needed anyway. The full rebuild is that residual. Rules can still be
   added later as optimizations.
+- **(H) Add fields to `RebaseDeclined`** (the declared size, the relationship type, the parse
+  error), so that the save builds the error without the metadata open (review M1, option (a)).
+  `RebaseDeclined` is a public struct that is not `#[non_exhaustive]`, so this is a breaking
+  change to a core type, against owner decision 3. The metadata open costs a few small parts
+  on a save that fails anyway. Not chosen.
+- **(I) Reset the derived state field by field** (Appendix A's `spike_full_rebuild`), or
+  destructure the workbook without `..` (review m1, option (ii)). Both work, but the first
+  depends on a list kept by hand, and the second adds a second list to maintain next to
+  `load_package`. `from_package` is `load_package` itself. Not chosen.
 
 ## Consequences
 
 - The save has one path. Each future save optimization is designed and tested once.
-- Saves that reopen today become faster: 3.8–4.0× instead of 5.9–6.1×. No ordinary save
-  changes its output or its result.
+- Saves that reopen today become faster: 3.8–4.0× instead of 5.9–6.1× (S3, provisional until
+  R1 measures it again). Their output bytes do not change.
+- The results of the saves listed at the end of §2 change. One of them is reachable: a save
+  whose output holds a part above `max_part_bytes` now fails, where the vouched path returned a
+  file that `Journal::open` could refuse. The other four need a bug or a part above 2 GiB.
+- "`Ok` ⇒ the output opens again" rests on C6b's equivalence and the core's limit and metadata
+  checks, not on a parse of the output (§1).
 - A bug after serialization now fails the save (fail closed) where a reopen used to repair it.
-- CI saves about 389 s of thread time per run (S4), and #606 goes away.
+- **CI time (review m8).** R2 deletes the four Reopen-only proptests: 389 s of thread time (S4).
+  R1 adds four forced-full oracle runs of the same shape and count. A full save costs about
+  2/3 of a reopen save (3.9× against 6× a `to_bytes`), and saves are only part of each test's
+  time. So the net saving lies between about 0 s and 389 × (1 − 3.9/6) ≈ 135 s of thread time,
+  and it is smaller than revision 1's 389 s. R2's PR measures both from its CI log. The aim of
+  this ADR is the single path and #606, not CI time.
+- #606 goes away.
 - The full path is exercised only by fixed cases and the forcing switch, because the
   generators do not reach it. The switch run is part of R1's acceptance and of CI.
 
 ## Open questions for the owner
 
-1. **The replacement for an unvouched save.** (A) A full rebuild after the core rebase (§1,
-   outcome 2; recommended; S2, S3). (B) A lazy replay of the new Base (Alternative B). (C) `Err`
-   (Alternative C).
-2. **A failure after the core rebase** (bug-only). (A) The save returns `Err` and the shadow is
-   replayed from the old Base (§3, recommended: `Err` ⇒ byte-identical and fail closed). (B)
-   The save returns `Ok` with the output, and the shadow is replayed from the **new** Base on
-   the next call. That is a lazy reopen, and it keeps the current `Ok`.
-3. **Errors of a declined save.** (A) `JournalInternal` with the error a reopen would report
-   (§4, recommended, no new variant). (B) A new public variant, for example
-   `Error::SaveNotRebased { part, reason }`.
-4. **The part-size check.** The rebase keeps a re-rendered part larger than `max_part_bytes`
-   (1 GiB) that a reopen of the output would refuse. Today's default path already accepts such
-   a save, and the result is a file that `Journal::open` refuses. Should the core rebase also
-   decline it (`Err` under §1), so that "the output opens again" holds for every successful
-   save? (A) Yes, in R2 (recommended). (B) Not in this ADR.
-5. **Unit split and implementer.** (A) Three PRs R1 → R2 → R3, implemented by Codex
-   (recommended). (B) R2 and R3 together. Who implements: Codex, or a Sonnet subagent as for
-   ADR-0024's line (the CLAUDE.md exception)?
+None. Revision 1's five questions were decided on 2026-12-17 (§0). For the record, the options
+were:
+
+1. The replacement for an unvouched save: (A) a full rebuild after the core rebase, **chosen**;
+   (B) a lazy replay of the new Base; (C) `Err`.
+2. A failure after the core rebase: (A) `Err`, and a replay from the old Base, **chosen**; (B)
+   `Ok`, and a lazy replay from the new Base.
+3. Errors of a declined save: (A) `JournalInternal` with the error a reopen would report, no
+   new type, **chosen** (with §4's metadata open, review M1); (B) a new public variant.
+4. The part-size check: (A) the core declines a part above `max_part_bytes`, in R2,
+   **chosen**; (B) not in this ADR.
+5. Split and implementer: R1 and R2 (revision 1's R2 and R3 together), **chosen**; a Claude
+   subagent on Opus implements them (§0, n3).
 
 ## Appendix A. The spike patch
 
-The patch was applied to `469794ad` and was not committed. It added 113 lines and removed 3 in
+The patch was applied to `469794ad` and was not committed. R1 does not copy its
+`spike_full_rebuild`: it uses `Workbook::from_package` instead (§1, review m1). The list of
+fields below misses some that `load_package` sets (`style_registry_revision`,
+`required_extension`, `from_template`, `template_sheet_taken`, and the three that
+`configure_shadow` sets), which is why a list is not used. It added 113 lines and removed 3 in
 `rebase.rs`, `journal/commit.rs` and `journal/tests/rebase.rs`:
 
 - `WorkbookRebase` gains `full: bool`. `to_bytes_rebasable_against` keeps a plan when the core
