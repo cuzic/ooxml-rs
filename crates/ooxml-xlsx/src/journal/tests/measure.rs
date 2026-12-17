@@ -811,6 +811,7 @@ fn measuring() {
     crate::edit::VERIFY_SEED_DEDUP.set(false);
     crate::registry::strings::VERIFY_OPEN_COUNTS.set(false);
     crate::rebase::VERIFY_VIEWS_ONLY.set(false);
+    crate::registry::strings::VERIFY_SST_SCAN.set(false);
     crate::workbook::NARROW_OFF.with(|c| c.set(std::env::var_os("OOXML_NARROW_OFF").is_some()));
 }
 
@@ -1232,8 +1233,8 @@ fn save_fixed_cost() {
 
 /// The cost of `Journal::open` (activation) by phase, then one write and a save on the opened
 /// Journal: the §7.3 fixture, `OOXML_J1G_ROWS` rows (default 100,000), median of `OOXML_C6_RUNS`
-/// (default 3). `OOXML_STYLED=1` styles column `B`. A phase reached more than once in one open
-/// is summed.
+/// (default 3). `OOXML_STYLED=1` styles column `B`. The phases are those of the open and the
+/// save (`R4` is the save's); a phase reached more than once is summed.
 ///
 /// `cargo test -p ooxml-xlsx --release --all-features --lib journal::tests::measure::open_cost -- --ignored --nocapture`
 #[test]
@@ -1257,6 +1258,9 @@ fn open_cost() {
             crate::workbook::PROF.with(|p| p.borrow_mut().clear());
             let mut j = None;
             open.push(micros(|| j = Some(Journal::open(base.clone()).unwrap())) / 1e3);
+            let mut j = j.unwrap();
+            append.push(micros(|| { j.append(Api::Native, write.clone()).unwrap(); }) / 1e3);
+            save.push(micros(|| drop(j.save().unwrap())) / 1e3);
             let mut sums: Vec<(&'static str, f64)> = Vec::new();
             crate::workbook::PROF.with(|p| {
                 for &(name, ms) in p.borrow().iter() {
@@ -1272,9 +1276,6 @@ fn open_cost() {
                     None => phases.push((name, vec![ms])),
                 }
             }
-            let mut j = j.unwrap();
-            append.push(micros(|| { j.append(Api::Native, write.clone()).unwrap(); }) / 1e3);
-            save.push(micros(|| drop(j.save().unwrap())) / 1e3);
         }
         println!("rows {rows}: open {:.1} ms, first write {:.2} ms, save {:.1} ms", median(open), median(append), median(save));
         for (name, v) in phases {
