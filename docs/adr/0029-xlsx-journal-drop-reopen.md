@@ -1,6 +1,9 @@
 # ADR-0029 — xlsx Journal: drop the Reopen save path
 
-- Status: **Proposed** (revision 3, 2026-12-17)
+- Status: **Accepted** (revision 3, 2026-12-17)
+- Review: [round 1](0029-opus-review-round1.md) found one Major (the declined save's error), fixed in revision 2;
+  [round 2](0029-opus-review-round2.md) found one Major (the part-size check on copied parts), fixed in revision 3;
+  [round 3](0029-opus-review-round3.md) converged. Its Minor m1 and nits n1–n3 are taken up by R1 and R2.
 - Date: 2026-12-17
 - Repository baseline: `469794ad` (main after PR #617). Main has since gained #618
   (`27073bc2`), which touches neither the save path nor the policy.
