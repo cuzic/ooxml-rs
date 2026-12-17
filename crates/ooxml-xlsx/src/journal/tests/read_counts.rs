@@ -1,9 +1,11 @@
 //! The reads of fixed Journal sequences, pinned by count (ADR-0024, "the save's reads are pinned
 //! by count"). The speed-ups of PRs #605 and #609-#617 (the scan memo, the style delta, the open's
 //! counts, the narrowed rebuilds, the views-only sheet, `sst_scan`) change no output, so only a
-//! count of what was read sees one undone. Each phase's counts ([`crate::read_counts`]) must stay at
-//! or below the bound in [`PINNED`] (main 469794ad's values). The verifications that read more
-//! (`VERIFY_SCAN_MEMO`, `VERIFY_NARROW`, ...) are off here, as in the measurements.
+//! count of what was read sees one undone. Each phase's counts ([`crate::read_counts`]) must equal
+//! [`PINNED`] (main 469794ad's values): more fails as a speed-up undone, fewer fails until the table
+//! is lowered, so a later regression cannot hide under a stale bound. #612 (CPU only) reads nothing
+//! less and is not covered. The verifications that read more (`VERIFY_SCAN_MEMO`, `VERIFY_NARROW`,
+//! ...) are off here, as in the measurements.
 
 use super::barrier2::on;
 use super::commit::{open, run_ops};
@@ -106,16 +108,16 @@ const PINNED: &[(&str, Counts)] = &[
     ("insert: save after insert_rows", [0, 0, 0, 1, 4, 0, 0, 0]),
 ];
 
-/// The phases whose counts exceed their bound (with the counts), and the ones below it.
+/// The phases whose counts exceed their pinned value, and the ones below it: `phase: counter pinned -> got`.
 fn check() -> (Vec<String>, Vec<String>) {
     let got = phases();
     assert_eq!(got.len(), PINNED.len(), "the phases changed: {got:?}");
     let (mut over, mut under) = (Vec::new(), Vec::new());
-    for ((label, counts), (pinned_label, bound)) in got.iter().zip(PINNED) {
+    for ((label, counts), (pinned_label, pinned)) in got.iter().zip(PINNED) {
         assert_eq!(label, pinned_label, "the phases changed");
-        let show = |i: usize| format!("{} {} (bound {})", NAMES[i], counts[i], bound[i]);
-        let o: Vec<_> = (0..8).filter(|&i| counts[i] > bound[i]).map(show).collect();
-        let u: Vec<_> = (0..8).filter(|&i| counts[i] < bound[i]).map(show).collect();
+        let show = |i: usize| format!("{} {} -> {}", NAMES[i], pinned[i], counts[i]);
+        let o: Vec<_> = (0..8).filter(|&i| counts[i] > pinned[i]).map(show).collect();
+        let u: Vec<_> = (0..8).filter(|&i| counts[i] < pinned[i]).map(show).collect();
         if !o.is_empty() {
             over.push(format!("{label}: {}", o.join(", ")));
         }
@@ -126,15 +128,21 @@ fn check() -> (Vec<String>, Vec<String>) {
     (over, under)
 }
 
-#[test]
-fn the_reads_of_fixed_sequences_stay_within_their_bounds() {
+/// `measure::measuring`, with the switches that undo a speed-up set off here rather than read from
+/// the environment (`OOXML_NARROW_OFF`).
+fn measuring() {
     super::measure::measuring();
+    crate::workbook::NARROW_OFF.with(|c| c.set(false));
+    crate::sheet_ops::VIEWS_ONLY_OFF.with(|c| c.set(false));
+}
+
+#[test]
+fn the_reads_of_fixed_sequences_match_their_pinned_counts() {
+    measuring();
     let views = crate::rebase::VIEWS_REBASED.get();
     let (over, under) = check();
-    if !under.is_empty() {
-        eprintln!("fewer reads than pinned: lower these bounds in PINNED to the new counts:\n  {}", under.join("\n  "));
-    }
-    assert!(over.is_empty(), "more reads than pinned (a speed-up undone?):\n  {}\nIf the extra reads are intended, raise the bound and say why in the PR.", over.join("\n  "));
+    assert!(over.is_empty(), "more reads than pinned (a speed-up undone?):\n  {}\nIf the extra reads are intended, raise the value in PINNED and say why in the PR.", over.join("\n  "));
+    assert!(under.is_empty(), "fewer reads than pinned: lower these values in PINNED (`print_counts` prints the table):\n  {}", under.join("\n  "));
     // the delete and the hide move the active tab: `Sheet1` is staged for `tabSelected` alone and
     // the save takes it as edited (`views_only`, PR #614)
     assert!(crate::rebase::VIEWS_REBASED.get() > views, "no save took a views-only sheet: the fixture no longer covers PR #614");
@@ -143,22 +151,22 @@ fn the_reads_of_fixed_sequences_stay_within_their_bounds() {
 #[test]
 #[ignore = "prints the table for PINNED"]
 fn print_counts() {
-    super::measure::measuring();
+    measuring();
     for (label, c) in phases() {
         println!("    ({label:?}, {c:?}),");
     }
 }
 
-/// The switches that undo a speed-up exceed the bounds: every structural op does the whole
+/// The switches that undo a speed-up exceed the pinned counts: every structural op does the whole
 /// rebuild (C6f follow-ups 5-7), and a worksheet `select_tab` alone staged counts as touched
 /// (PR #614, PR #616's hide).
 #[test]
-fn undoing_a_speed_up_exceeds_the_bounds() {
-    super::measure::measuring();
+fn undoing_a_speed_up_exceeds_the_pinned_counts() {
+    measuring();
     for (name, switch) in [("NARROW_OFF", &crate::workbook::NARROW_OFF), ("VIEWS_ONLY_OFF", &crate::sheet_ops::VIEWS_ONLY_OFF)] {
         switch.set(true);
         let (over, _) = check();
         switch.set(false);
-        assert!(!over.is_empty(), "{name}: the bounds did not see it");
+        assert!(!over.is_empty(), "{name}: the pinned counts did not see it");
     }
 }

@@ -4605,8 +4605,12 @@ Numbers follow the bibliography compiled for this ADR (Evidence, above).
   a `Rebase` save). Hand mutants: the write's activation without the counts (killed by that test), the save
   cloning the counts instead of taking them (killed by it and by
   `saves_with_the_open_counts_equal_saves_without_them`), the replay dropping them (killed by the first).
-- **The reads of fixed sequences are pinned by count (2026-12-17).** The speed-ups of PRs #605 and #609-#617
-  change no output, so no output test sees one undone. `crate::read_counts` (tests only; every call site is
+- **The reads of fixed sequences are pinned by count (2026-12-17).** The speed-ups of PRs #605, #609-#611 and
+  #613-#617 change no output, so no output test sees one undone; a count of what was read does. Not covered:
+  #612, a CPU-only change (seed dedup by mark instead of a linear search) that reads nothing less; its
+  correctness is `VERIFY_SEED_DEDUP`'s and its speed only the measurements see. #611 (serialize once) is
+  covered only through `output_memo`'s `style_part`/`sheet_scan` counts; the number of serializations is not
+  counted. `crate::read_counts` (tests only; every call site is
   `#[cfg(test)]`, the non-test build is unchanged) counts per thread: whole index loads (`Loaded::load` without
   reuse), census sheet scans, sheet contexts, row indexes, parts the style activation scanned for ids,
   `registry::scan_sheet` passes, census sheets the `sst` count read again, and parts a sheet op's closed-world
@@ -4614,9 +4618,12 @@ Numbers follow the bibliography compiled for this ADR (Evidence, above).
   (`measure::measuring`), on a three-sheet fixture (300, 60 and 10 rows): open; a number write and its save,
   a second write and save, a save with nothing; a no-op save; the first string write; `delete_sheet`,
   `set_sheet_state` hide and show, `rename_sheet`, `insert_rows`, each with its save. Every phase's counts must
-  be at most main 469794ad's (`PINNED`); a lower count prints a request to lower the bound, and the test also
+  equal main 469794ad's (`PINNED`): a higher count fails as a speed-up undone, a lower one fails with a request
+  to lower `PINNED` (so a later regression cannot hide under a stale bound); each failure names the phase, the
+  counter and its pinned and new values. The switches `NARROW_OFF` and `VIEWS_ONLY_OFF` are set off in the test,
+  not read from `OOXML_NARROW_OFF`. The test also
   asserts that a save took the views-only sheet (the fixture covers PR #614). Mutants, each failing the test:
-  `NARROW_OFF` and `VIEWS_ONLY_OFF` (kept as `undoing_a_speed_up_exceeds_the_bounds`), and by hand: the scan
+  `NARROW_OFF` and `VIEWS_ONLY_OFF` (kept as `undoing_a_speed_up_exceeds_the_pinned_counts`), and by hand: the scan
   memo never taken (#605), `output_memo` without the style delta (#609/#611), the open's counts not shared
   (#613), `views_only_original` always false and the open's memo dropped (#614), `sst_scan` never taken
   (#616/#617). Not counted: `ooxml-core`'s own reads (`Package::read_part` has no test hook in this crate).
