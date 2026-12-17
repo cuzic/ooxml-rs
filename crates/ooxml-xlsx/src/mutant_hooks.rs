@@ -49,6 +49,11 @@ pub(crate) enum Hook {
     OutputMemoIgnoresDetached,
     /// `scan_parts` reads a clean tree's source without the part size limit (PR #611 m1).
     ScanSourceIgnoresLimit,
+    /// A registry edit leaves `Workbook::views_only` as it was (the worksheet it restages keeps
+    /// passing for its original's parse).
+    ViewsOnlyKeptOnRegistryEdit,
+    /// `commit_with_views` records a worksheet that was already detached in `views_only` too.
+    ViewsOnlyTakesDetached,
 }
 
 thread_local! {

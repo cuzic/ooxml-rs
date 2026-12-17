@@ -308,7 +308,10 @@ impl Journal {
         };
         #[cfg(not(test))]
         let hooks = RebaseHooks::default();
-        if self.shadow.rebase_after_save(plan, &hooks).is_err() {
+        let t0 = crate::workbook::tick();
+        let rebased = self.shadow.rebase_after_save(plan, &hooks);
+        crate::workbook::prof("rebase_after_save", t0);
+        if rebased.is_err() {
             #[cfg(test)]
             super::rebase::note_reason(super::rebase::Reason::RebaseErr);
             return None;

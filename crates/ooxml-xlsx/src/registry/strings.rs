@@ -331,14 +331,23 @@ impl Workbook {
     /// of each census sheet are summed instead of reading and scanning the sheet again. The
     /// values, and the error of the first failing step, are those of the two calls.
     pub(crate) fn base_counts(&mut self) -> Result<(crate::registry::styles::BaseStyleCounts, Option<BaseSstCounts>)> {
+        self.base_counts_and_memo().map(|(styles, sst, _)| (styles, sst))
+    }
+
+    /// [`Self::base_counts`], and the scan memo of the activation it ran (`None` when a registry
+    /// was already active): what the activation read of every part, which is the package's
+    /// current text.
+    pub(crate) fn base_counts_and_memo(
+        &mut self,
+    ) -> Result<(crate::registry::styles::BaseStyleCounts, Option<BaseSstCounts>, Option<crate::registry::styles::ScanMemo>)> {
         // what `styles()` does first, so a poisoned workbook fails as `base_style_counts` would
         self.check_poisoned()?;
-        let shared = match self.registries.styles {
-            Some(_) => None,
+        let (shared, memo) = match self.registries.styles {
+            Some(_) => (None, None),
             None => {
-                let (st, _, shared) = crate::registry::styles::Styles::activate_counting(self, None)?;
+                let (st, memo, shared) = crate::registry::styles::Styles::activate_counting(self, None)?;
                 self.registries.styles = Some(st);
-                Some(shared)
+                (Some(shared), Some(memo))
             }
         };
         let styles = self.base_style_counts()?;
@@ -347,7 +356,7 @@ impl Workbook {
         if shared.is_some() && VERIFY_OPEN_COUNTS.get() {
             assert_eq!(sst, self.base_sst_counts()?, "the sst counts from the style scan differ from a scan of every sheet");
         }
-        Ok((styles, sst))
+        Ok((styles, sst, memo))
     }
 
     /// [`Self::base_sst_counts`]; a census sheet named in `shared` takes its count from there.

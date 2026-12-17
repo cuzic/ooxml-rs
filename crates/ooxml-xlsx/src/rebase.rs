@@ -232,9 +232,29 @@ pub(crate) struct WorkbookRebase {
     rebase: Rebase,
     rerendered: HashSet<String>,
     replaced: HashSet<String>,
+    /// The detached worksheets taken as edited, not replaced ([`Workbook::views_only_original`]).
+    #[cfg(test)]
+    views: HashSet<String>,
+}
+
+#[cfg(test)]
+thread_local! {
+    /// Every rebase that took a views-only worksheet as edited also scans it and compares the
+    /// census with the copied one (on in tests).
+    pub(crate) static VERIFY_VIEWS_ONLY: std::cell::Cell<bool> = const { std::cell::Cell::new(true) };
+    /// Rebases that took a views-only worksheet as edited.
+    pub(crate) static VIEWS_REBASED: std::cell::Cell<u32> = const { std::cell::Cell::new(0) };
 }
 
 impl Workbook {
+    /// A worksheet that `select_tab` alone staged from its original entry's parse, with nothing
+    /// applied or rebuilt since (`views_only`): detached, but its tree's source is the original
+    /// text and only `sheetView/@tabSelected` and tracked edits differ, so the rebase and the
+    /// style scan take it as an edited part, not a replaced one.
+    pub(crate) fn views_only_original(&self, name: &str) -> bool {
+        self.views_only.contains(name) && matches!(self.pkg.state(name), Some(PartStateKind::Parsed { .. }))
+    }
+
     /// The parts whose bytes in the next output are not their original
     /// entry's: a tree with a dirty node, replaced bytes, or a detached part.
     pub(crate) fn rerendered_parts(&self) -> HashSet<String> {
@@ -265,9 +285,11 @@ impl Workbook {
         let replaced = self
             .pkg
             .part_names()
-            .filter(|n| matches!(self.pkg.state(n), Some(PartStateKind::Replaced)) || self.pkg.is_detached(n))
+            .filter(|n| matches!(self.pkg.state(n), Some(PartStateKind::Replaced)) || (self.pkg.is_detached(n) && !self.views_only_original(n)))
             .map(str::to_owned)
             .collect();
+        #[cfg(test)]
+        let views = self.pkg.part_names().filter(|n| self.pkg.is_detached(n) && self.views_only_original(n)).map(str::to_owned).collect();
         #[cfg(test)]
         {
             use crate::journal::rebase::{Reason, note_reason};
@@ -290,7 +312,13 @@ impl Workbook {
                 Ok(_) => {}
             }
         }
-        let plan = rebase.ok().filter(|_| self.can_rebase(&rerendered, base)).map(|rebase| WorkbookRebase { rebase, rerendered, replaced });
+        let plan = rebase.ok().filter(|_| self.can_rebase(&rerendered, base)).map(|rebase| WorkbookRebase {
+            rebase,
+            rerendered,
+            replaced,
+            #[cfg(test)]
+            views,
+        });
         Ok((bytes, plan))
     }
 
@@ -605,7 +633,12 @@ impl Workbook {
     /// poisons the workbook (the package and the derived state may disagree):
     /// the caller replaces it, as the Journal does with a reopen.
     pub(crate) fn rebase_after_save(&mut self, plan: WorkbookRebase, hooks: &RebaseHooks) -> Result<()> {
+        #[cfg(test)]
+        let WorkbookRebase { rebase, rerendered, replaced, views } = plan;
+        #[cfg(not(test))]
         let WorkbookRebase { rebase, rerendered, replaced } = plan;
+        // the core rebase makes every part an ordinary entry of the new original
+        self.views_only.clear();
         #[cfg(test)]
         if hooks.fail {
             return Err(Error::Malformed("rebase: injected failure".into()));
@@ -617,7 +650,11 @@ impl Workbook {
         if !skip_core {
             self.pkg.rebase_after_save(rebase)?;
         }
-        if let Err(e) = self.rebuild_derived(&rerendered, &replaced, hooks) {
+        #[cfg(test)]
+        let r = self.rebuild_derived(&rerendered, &replaced, &views, hooks);
+        #[cfg(not(test))]
+        let r = self.rebuild_derived(&rerendered, &replaced, hooks);
+        if let Err(e) = r {
             let why = format!("rebuilding after a save failed: {e}");
             self.poisoned = Some(why.clone());
             return Err(Error::Poisoned(why));
@@ -625,7 +662,13 @@ impl Workbook {
         Ok(())
     }
 
-    fn rebuild_derived(&mut self, rerendered: &HashSet<String>, replaced: &HashSet<String>, hooks: &RebaseHooks) -> Result<()> {
+    fn rebuild_derived(
+        &mut self,
+        rerendered: &HashSet<String>,
+        replaced: &HashSet<String>,
+        #[cfg(test)] views: &HashSet<String>,
+        hooks: &RebaseHooks,
+    ) -> Result<()> {
         #[cfg(not(test))]
         let _ = hooks;
         let rels = self.pkg.relationships(&self.workbook_part)?;
@@ -687,6 +730,20 @@ impl Workbook {
             old_of: None,
         };
         let l = crate::workbook::Loaded::load(&mut self.pkg, self.sheets.is_empty(), Some(&reuse))?;
+        // the census the views-only worksheets were copied into equals one that scans them
+        #[cfg(test)]
+        if !views.is_empty() {
+            VIEWS_REBASED.set(VIEWS_REBASED.get() + 1);
+        }
+        #[cfg(test)]
+        if !views.is_empty() && VERIFY_VIEWS_ONLY.get() {
+            let all: HashSet<String> = replaced.union(views).cloned().collect();
+            let scanned = crate::workbook::Loaded::load(&mut self.pkg, self.sheets.is_empty(), Some(&CensusReuse { replaced: &all, ..reuse }))?;
+            let (a, b) = (format!("{:?}", l.census.cells), format!("{:?}", scanned.census.cells));
+            assert!(a == b, "a views-only sheet's copied census differs from a scan:\n copied:  {a}\n scanned: {b}");
+            let (a, b) = (crate::workbook::census_dump(&l.census), crate::workbook::census_dump(&scanned.census));
+            assert!(a == b, "a views-only sheet's copied census index differs from a scan:\n copied:  {a}\n scanned: {b}");
+        }
         self.workbook_part = l.workbook_part;
         self.sheets = l.sheets;
         self.first_visible = l.first_visible;

@@ -72,6 +72,8 @@ pub(crate) fn workbook_diff(live: &mut Workbook, fresh: &mut Workbook) -> Result
         from_template: lft,
         template_sheet_taken: ltst,
         removed_sheet_ids: lrem,
+        // which detached sheets are tab-only stagings: a fresh open has no detached part
+        views_only: _,
         table_high_water: lthw,
         table_names: ltn,
         objects: lobj,
@@ -113,6 +115,8 @@ pub(crate) fn workbook_diff(live: &mut Workbook, fresh: &mut Workbook) -> Result
         from_template: fft,
         template_sheet_taken: ftst,
         removed_sheet_ids: frem,
+        // which detached sheets are tab-only stagings: a fresh open has no detached part
+        views_only: _,
         table_high_water: fthw,
         table_names: ftn,
         objects: fobj,

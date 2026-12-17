@@ -810,6 +810,7 @@ fn measuring() {
     crate::journal::commit::VERIFY_SERIALIZE_ONCE.set(false);
     crate::edit::VERIFY_SEED_DEDUP.set(false);
     crate::registry::strings::VERIFY_OPEN_COUNTS.set(false);
+    crate::rebase::VERIFY_VIEWS_ONLY.set(false);
     crate::workbook::NARROW_OFF.with(|c| c.set(std::env::var_os("OOXML_NARROW_OFF").is_some()));
 }
 
@@ -1072,7 +1073,11 @@ fn structural_ops_cost() {
                 j.append(Api::Native, op.clone()).unwrap();
                 super::super::op::apply_seq(&mut wb, &op).unwrap();
                 seqs.push(micros(|| drop(wb.to_bytes().unwrap())) / 1e3);
+                crate::workbook::PROF.with(|p| p.borrow_mut().clear());
                 t.push(micros(|| drop(j.save().unwrap())) / 1e3);
+                if std::env::var_os("OOXML_PHASES").is_some() {
+                    crate::workbook::PROF.with(|p| println!("    journal {name} save phases: {:?}", p.borrow()));
+                }
             }
             let (a, q) = (median(t), median(seqs));
             println!("  journal {name:<14} save+rebase {a:8.1} ms ({:.2}x of a sequential to_bytes {q:.1} ms)", a / q);
