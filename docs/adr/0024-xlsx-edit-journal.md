@@ -4438,3 +4438,57 @@ Numbers follow the bibliography compiled for this ADR (Evidence, above).
   inflated by the census and again by its context; folding the census scan into the registry scan would need the
   two readers (`census::scan_sheet` and `registry::scan_sheet`) shown equal on every input, including the
   refusals, so it is left.
+- **The save after a delete takes the tab-only sheet as edited, and the first save has the open's memo
+  (2026-12-16).** Follow-up of C6f follow-up 6 (d) ("vouching for such a part is a change to the rebase's rule,
+  not made here"). (a) *Profile* (release, `--all-features`, `measure::structural_ops_cost` with
+  `OOXML_KR_ONLY=delete_sheet OOXML_PHASES=1`, 100,000 rows, 2,000 session writes, then `delete_sheet("Extra")`
+  and the timed `Rebase` save; main a67faf7b). The save took 2,016-2,126 ms: serialization 733-755 ms, then
+  `rebase_after_save` 699-750 ms, of which `formula_census` 649-702 ms (the big `Sheet1` scanned again), and the
+  deferred style refresh 477-527 ms, of which `scan_sheet` of the same sheet 458-507 ms. The delete moved the
+  active tab to `Sheet1`; `select_tab` staged it through the registry plan for `tabSelected` alone, so the part is
+  detached, and the rebase and the style scan treat a detached part as replaced. (b) *Change 1: the tab-only
+  sheet.* `commit_with_views` records in `Workbook::views_only` each worksheet `select_tab` alone staged whose
+  part was **not detached** before the op; every rebuild (`rebuild_narrow`, so every structural op), every
+  `apply_registry_edit` and the rebase clear the set. `Workbook::views_only_original(p)` (in the set, state
+  `Parsed`) then makes the rebase leave `p` out of `replaced` (it stays re-rendered) and makes `original_lost` false
+  for the style scan. *Why it is exact.* A non-detached `Parsed` tree is the parse of its original entry
+  (`ensure_parsed` parses only `Raw` bytes; the core rebase makes the output the original); `select_tab` clones it
+  (the clone shares that source) and changes only `sheetView/@tabSelected`; no registry plan was applied since
+  (each clears the set), so the tree is that clone plus lens edits, which the census tracks (`disturbed`) and the
+  style delta reads like any other edit. Hence (i) the census slice the narrowed rebuild copied for the sheet
+  (follow-up 6 (b): no census entry reads the attribute), plus the tracked edits, is what a scan of the output
+  reads, so the rebase copies it unless `disturbed`, as for an edited sheet, and the graph's ids stay; (ii) the
+  tree's source is the bytes the Base's memo describes, which is all `edited_max_s` needs. Under `Reopen` the
+  refresh before the serialization takes the delta too. A sheet already detached before the op, one restaged
+  later, or any rebuild in between falls back to the old rule. No output and no derived state changes (the package
+  is untouched: the part is still detached and written as before); no refusal, error or public API changes.
+  (c) *Change 2: the open's memo.* `Journal::open` activates the style registry with no memo and read every part
+  (`base_counts`); that activation's `ScanMemo` describes the Base exactly as a save's refresh would, and was
+  dropped. `Workbook::base_counts_and_memo` returns it and the Journal keeps it as `style_scan`, so the first save
+  reads only the parts the session re-renders (before, it read every census sheet, the big one included, whatever
+  the session did). The same rules as for a save's memo apply (taken at the start of `save`, none after a failed
+  save). (d) *Checks.* `VERIFY_VIEWS_ONLY` (tests, on by default; `measuring()` turns it off): every rebase that
+  took a views-only sheet as edited loads the census again with that sheet in `replaced` and asserts the census
+  cells and index equal; `VERIFY_SCAN_MEMO` compares every activation that used a memo (the open's, the delta
+  of the tab-only sheet) with a whole scan, so every Journal save of the suite and the oracles runs through both.
+  `journal/tests/views_only.rs`: a session around a delete under both policies (every save rebased, the strict
+  white box against a fresh open, the views-only sheet taken once, same bytes under `Reopen` and `Rebase`); a
+  formula written after the delete; the style delta taken for the tab-only sheet and not after a registry edit
+  that restages it from new text or for a sheet detached before the delete (white box: the activation with the
+  memo against a whole scan). Hand mutants: `ViewsOnlyKeptOnRegistryEdit` (the restaged sheet keeps the Base's
+  maximum `s`, killed), `ViewsOnlyTakesDetached` (a sheet detached before is recorded, killed), and by hand
+  `views_only_original` always false (the old rule: the session test's count and the delta test fail).
+  `style_scan::saves_with_the_scan_memo_equal_saves_without_it` now also drops the open's memo in its run without
+  a memo.
+  (e) *Cost* (release, `--all-features`, 100,000 rows, median of 3, two runs each; before = main a67faf7b in its
+  own worktree and target dir, run right after; load average 10.4 -> 5.5 over the four runs). `structural_ops_cost`
+  (`OOXML_KR_ONLY=delete_sheet`), the `Rebase` save after the delete: **2,016 / 2,073 -> 971 / 982 ms** (1.40x
+  of a sequential `to_bytes`, was 2.9x); change 1 alone (no open memo) 1,370 / 1,369 ms. In the save:
+  `formula_census` 649-702 -> 11-16 ms, `rebase_after_save` 699-750 -> 54-62 ms, the deferred refresh 477-527 ->
+  18-21 ms (+ 2-3 ms before the serialization); the serialization (720-750 ms) is unchanged: it is the output.
+  The op (`delete_sheet` 685 / 674 -> 678 / 716 ms) is unchanged. `measure::open_cost` (one write after the open,
+  then the save; load average 12.5-17): `Journal::open` 2,077 -> 2,019 ms (unchanged, the memo is kept, not
+  computed), the save **1,839 -> 1,401 ms**. *Not done:* `select_tab` still clones the big sheet in the op
+  (120-395 ms) and the op's style removal serializes the staged clone; staging the attribute in place would make
+  the part non-detached, which changes the zip entry's options under `to_bytes_with_compression` (a detached part
+  is written with default options), so it is left.
