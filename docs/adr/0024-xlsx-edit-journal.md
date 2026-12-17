@@ -4673,3 +4673,12 @@ Numbers follow the bibliography compiled for this ADR (Evidence, above).
   memo never taken (#605), `output_memo` without the style delta (#609/#611), the open's counts not shared
   (#613), `views_only_original` always false and the open's memo dropped (#614), `sst_scan` never taken
   (#616/#617). Not counted: `ooxml-core`'s own reads (`Package::read_part` has no test hook in this crate).
+- **ADR-0029 R1: an unvouched save takes the full rebuild, not the reopen (2026-12-17).** A save the
+  rebase cannot vouch for (a re-rendered part outside `unvouched_parts`' allowed set, a census
+  `block`, a `bx` formula), or whose new `sst` counts R4 cannot give, still runs the core rebase;
+  the rebased package then goes through `Workbook::from_package` and the Base counts and memo are
+  read as `Journal::open` reads them (ADR-0029 §1, outcome 2). Output bytes are unchanged; such a
+  save costs about 4× a sequential `to_bytes` instead of about 6× (ADR-0029 S3). The save still
+  reopens on a core decline, a failed `rebase_after_save` or style read, and under `Reopen`; ADR-0029
+  R2 turns those into `Err` and removes the policy. Test counter `full_outcomes()`; switch
+  `FORCE_FULL` with four forced-full oracles; mutant `FullAsVouched`. Details in ADR-0029's note.
