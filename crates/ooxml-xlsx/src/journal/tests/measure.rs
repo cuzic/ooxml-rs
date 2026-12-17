@@ -812,6 +812,8 @@ fn measuring() {
     crate::registry::strings::VERIFY_OPEN_COUNTS.set(false);
     crate::rebase::VERIFY_VIEWS_ONLY.set(false);
     crate::registry::strings::VERIFY_SST_SCAN.set(false);
+    crate::sheet_ops::grid::VERIFY_RENUMBER.set(false);
+    crate::sheet_ops::grid::VERIFY_FORMULA_PATHS.set(false);
     crate::workbook::NARROW_OFF.with(|c| c.set(std::env::var_os("OOXML_NARROW_OFF").is_some()));
 }
 
@@ -1050,6 +1052,8 @@ fn structural_ops_cost() {
             ("delete_sheet", super::sheets::del("Extra")),
             ("insert_rows", OpInput { sheet: 0, kind: OpKind::Structural { axis: crate::journal::ids::Axis::Row, kind: crate::journal::ids::StepKind::Insert, at: 5, count: 1 } }),
             ("delete_rows", OpInput { sheet: 0, kind: OpKind::Structural { axis: crate::journal::ids::Axis::Row, kind: crate::journal::ids::StepKind::Delete, at: 5, count: 1 } }),
+            ("insert_cols", OpInput { sheet: 0, kind: OpKind::Structural { axis: crate::journal::ids::Axis::Col, kind: crate::journal::ids::StepKind::Insert, at: 1, count: 2 } }),
+            ("delete_cols", OpInput { sheet: 0, kind: OpKind::Structural { axis: crate::journal::ids::Axis::Col, kind: crate::journal::ids::StepKind::Delete, at: 1, count: 1 } }),
         ];
         let _ = (DeleteMode::Lenient, std::mem::size_of::<SheetCall>());
         for (name, op) in jops {
@@ -1071,11 +1075,22 @@ fn structural_ops_cost() {
                 for o in &session {
                     let _ = super::super::op::apply_seq(&mut wb, o);
                 }
-                j.append(Api::Native, op.clone()).unwrap();
-                super::super::op::apply_seq(&mut wb, &op).unwrap();
-                seqs.push(micros(|| drop(wb.to_bytes().unwrap())) / 1e3);
                 crate::workbook::PROF.with(|p| p.borrow_mut().clear());
-                t.push(micros(|| drop(j.save().unwrap())) / 1e3);
+                let ta = micros(|| { j.append(Api::Native, op.clone()).unwrap(); }) / 1e3;
+                if std::env::var_os("OOXML_PHASES").is_some() {
+                    crate::workbook::PROF.with(|p| println!("    journal {name} append {ta:.1} ms phases: {:?}", p.borrow()));
+                }
+                super::super::op::apply_seq(&mut wb, &op).unwrap();
+                let mut seq_out = Vec::new();
+                seqs.push(micros(|| seq_out = wb.to_bytes().unwrap()) / 1e3);
+                crate::workbook::PROF.with(|p| p.borrow_mut().clear());
+                let mut j_out = Vec::new();
+                t.push(micros(|| j_out = j.save().unwrap()) / 1e3);
+                if std::env::var_os("OOXML_HASH").is_some() {
+                    use std::hash::{Hash, Hasher};
+                    let h = |b: &[u8]| { let mut s = std::hash::DefaultHasher::new(); b.hash(&mut s); s.finish() };
+                    println!("    hash {name}: journal {:016x} sequential {:016x}", h(&j_out), h(&seq_out));
+                }
                 if std::env::var_os("OOXML_PHASES").is_some() {
                     crate::workbook::PROF.with(|p| println!("    journal {name} save phases: {:?}", p.borrow()));
                 }

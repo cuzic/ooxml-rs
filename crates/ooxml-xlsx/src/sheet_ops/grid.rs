@@ -1,6 +1,7 @@
 //! Row and column edits (ADR-0018).
 
 use std::collections::{BTreeMap, HashMap, HashSet};
+use std::fmt::Write as _;
 
 use ooxml_core::{ElementSpec, QName, RawItem, RawNode, RegistryPlan, XmlDocument};
 use ooxml_schema::sml;
@@ -330,7 +331,7 @@ fn rewrite_error(error: RewriteError, part: &str, location: &str) -> Error {
     }
 }
 
-#[derive(Clone, Default)]
+#[derive(Clone, Debug, Default, PartialEq)]
 struct FormulaEdit {
     text: Option<String>,
     reference: Option<Option<String>>,
@@ -363,8 +364,13 @@ fn removed(report: &mut StructuralEditReport, part: &str, location: String) {
 }
 
 struct GridPlan {
+    /// Child index of the `sheetData` the walk read (the first one under the root).
+    data: Option<usize>,
     rows: Vec<(usize, u32)>,
-    cells: Vec<(usize, usize, String)>,
+    cells: Vec<(usize, usize, CellIndex)>,
+    /// Every cell of the walk with an `f` child, in document order (`formula_paths` of the
+    /// edited sheet, read from this walk instead of a second one).
+    formula_cells: Vec<(usize, usize, CellIndex)>,
     spans: Vec<(usize, Option<String>)>,
     drop_rows: Vec<usize>,
     drop_cells: Vec<(usize, Vec<usize>)>,
@@ -414,8 +420,10 @@ impl GridPlan {
         report: &mut StructuralEditReport,
     ) -> Result<Self> {
         let mut plan = Self {
+            data: None,
             rows: Vec::new(),
             cells: Vec::new(),
+            formula_cells: Vec::new(),
             spans: Vec::new(),
             drop_rows: Vec::new(),
             drop_cells: Vec::new(),
@@ -423,9 +431,10 @@ impl GridPlan {
             deleted_string_cells: Vec::new(),
             deleted_uses: Default::default(),
         };
-        let Some(data) = doc.root().elements().find(|n| n.is(tag("sheetData"))) else {
+        let Some((di, data)) = doc.root().indexed_elements().find(|(_, n)| n.is(tag("sheetData"))) else {
             return Ok(plan);
         };
+        plan.data = Some(di);
         if data.elements().any(is_alternate_content) {
             return Err(Error::StructureBlocked {
                 part: part.into(),
@@ -472,6 +481,9 @@ impl GridPlan {
             let mut drop = Vec::new();
             for (ci, cell) in row.indexed_elements().filter(|(_, n)| n.is(tag("c"))) {
                 let from = xml_cell(cell, part)?;
+                if cell.elements().any(|n| n.is(tag("f"))) {
+                    plan.formula_cells.push((ri, ci, from));
+                }
                 if from.row != old {
                     return Err(Error::Malformed(format!(
                         "cell {from} disagrees with row {}",
@@ -479,7 +491,7 @@ impl GridPlan {
                     )));
                 }
                 match band.cell(from)? {
-                    Some(to) if to != from => plan.cells.push((ri, ci, to.to_string())),
+                    Some(to) if to != from => plan.cells.push((ri, ci, to)),
                     None => {
                         let shared = cell.attr(attr("t")).is_some_and(|value| value.trim() == "s");
                         plan.deleted_strings += i64::from(shared);
@@ -506,11 +518,21 @@ impl GridPlan {
         Ok(plan)
     }
 
+    /// The new `r` and `spans` of the walk's rows and cells. Each lens is taken by its path
+    /// under the `sheetData` found once, not by finding `sheetData` again per row and cell
+    /// (the same `set_attr` calls on the same nodes, in the same order).
     fn renumber(&self, doc: &mut XmlDocument) -> Result<()> {
+        if self.rows.is_empty() && self.spans.is_empty() && self.cells.is_empty() {
+            return Ok(());
+        }
+        #[cfg(test)]
+        let expected = VERIFY_RENUMBER.get().then(|| {
+            let mut copy = doc.clone();
+            self.renumber_by_search(&mut copy).map(|()| format!("{:?}", copy.root()))
+        });
+        let di = *sheet_data(doc)?.path().last().expect("sheetData is a child of the root");
         for (ri, value) in &self.rows {
-            let mut row = sheet_data(doc)?
-                .into_child_at::<sml::Row>(*ri)
-                .expect("planned row");
+            let mut row = doc.lens_mut_at::<sml::Row>(&[di, *ri])?;
             row.preserve_attribute_spelling();
             row.set_attr(
                 attr("r"),
@@ -518,9 +540,41 @@ impl GridPlan {
             )?;
         }
         for (ri, value) in &self.spans {
-            let mut row = sheet_data(doc)?
-                .into_child_at::<sml::Row>(*ri)
-                .expect("planned row");
+            let mut row = doc.lens_mut_at::<sml::Row>(&[di, *ri])?;
+            row.preserve_attribute_spelling();
+            if let Some(value) = value {
+                row.set_attr(attr("spans"), value)?;
+            } else {
+                row.remove_attr(attr("spans"))?;
+            }
+        }
+        let mut text = String::new();
+        for (ri, ci, value) in &self.cells {
+            let mut cell = doc.lens_mut_at::<sml::Cell>(&[di, *ri, *ci])?;
+            cell.preserve_attribute_spelling();
+            text.clear();
+            write!(text, "{value}").expect("a String takes any text");
+            cell.set_attr(attr("r"), &text)?;
+        }
+        #[cfg(test)]
+        if let Some(expected) = expected {
+            let expected = expected.expect("the search finds every planned row and cell");
+            assert_eq!(format!("{:?}", doc.root()), expected, "renumber by path != by search");
+        }
+        Ok(())
+    }
+
+    /// The renumbering as it was: `sheetData` found again for every row and cell (the
+    /// comparison of `VERIFY_RENUMBER`).
+    #[cfg(test)]
+    fn renumber_by_search(&self, doc: &mut XmlDocument) -> Result<()> {
+        for (ri, value) in &self.rows {
+            let mut row = sheet_data(doc)?.into_child_at::<sml::Row>(*ri).expect("planned row");
+            row.preserve_attribute_spelling();
+            row.set_attr(attr("r"), value.format_into(&mut core::fmt::NumBuffer::new()))?;
+        }
+        for (ri, value) in &self.spans {
+            let mut row = sheet_data(doc)?.into_child_at::<sml::Row>(*ri).expect("planned row");
             row.preserve_attribute_spelling();
             if let Some(value) = value {
                 row.set_attr(attr("spans"), value)?;
@@ -535,9 +589,24 @@ impl GridPlan {
                 .into_child_at::<sml::Cell>(*ci)
                 .expect("planned cell");
             cell.preserve_attribute_spelling();
-            cell.set_attr(attr("r"), value)?;
+            cell.set_attr(attr("r"), &value.to_string())?;
         }
         Ok(())
+    }
+
+    /// [`formula_paths`] of the sheet this plan walked: the walk's formula cells, in document
+    /// order, take their edits (the same cells, order and parse of `r` as a second walk).
+    fn formula_paths(&self, sheet: usize, edits: &mut FormulaEdits) -> Vec<([usize; 3], FormulaEdit)> {
+        let mut paths = Vec::new();
+        let Some(di) = self.data.filter(|_| !edits.is_empty()) else {
+            return paths;
+        };
+        for &(ri, ci, at) in &self.formula_cells {
+            if let Some(edit) = edits.remove(&(sheet, at)) {
+                paths.push(([di, ri, ci], edit));
+            }
+        }
+        paths
     }
 
     fn remove(self, doc: &mut XmlDocument) -> Result<()> {
@@ -552,6 +621,16 @@ impl GridPlan {
         }
         Ok(())
     }
+}
+
+#[cfg(test)]
+thread_local! {
+    /// `renumber` also runs the old per-row-and-cell search on a copy of the tree and asserts
+    /// the same tree, dirty flags included (on in tests; the measurements turn it off).
+    pub(crate) static VERIFY_RENUMBER: std::cell::Cell<bool> = const { std::cell::Cell::new(true) };
+    /// The edited sheet's formula paths taken from `validate`'s walk are compared with a
+    /// second walk (`formula_paths`), paths and the edits left over.
+    pub(crate) static VERIFY_FORMULA_PATHS: std::cell::Cell<bool> = const { std::cell::Cell::new(true) };
 }
 
 fn sheet_data(doc: &mut XmlDocument) -> Result<ooxml_core::LensMut<'_, sml::SheetData>> {
@@ -1045,7 +1124,23 @@ impl Workbook {
         let mut drops_col = false;
         for (index, name) in worksheets {
             let doc = self.pkg.xml_part(&name)?;
-            let formula = formula_paths(doc, index, &mut formulas);
+            // the edited sheet's formula cells were found by `validate`'s walk of the same tree
+            let formula = if index == sheet {
+                #[cfg(test)]
+                let expected = VERIFY_FORMULA_PATHS.get().then(|| {
+                    let mut rest = formulas.clone();
+                    (formula_paths(doc, index, &mut rest), rest)
+                });
+                let paths = grid.formula_paths(index, &mut formulas);
+                #[cfg(test)]
+                if let Some((paths_by_walk, rest)) = expected {
+                    assert_eq!(paths, paths_by_walk, "formula paths from the validate walk != a second walk");
+                    assert_eq!(formulas, rest, "formula edits left by the validate walk != a second walk");
+                }
+                paths
+            } else {
+                formula_paths(doc, index, &mut formulas)
+            };
             let features = features::plan(doc, &name, index, &ctx, &self.env, &mut report)?;
             drops_col |= features.drops_col;
             removed_uses.merge(&features.removed);
