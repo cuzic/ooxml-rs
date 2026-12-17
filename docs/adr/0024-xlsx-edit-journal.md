@@ -4492,3 +4492,41 @@ Numbers follow the bibliography compiled for this ADR (Evidence, above).
   (120-395 ms) and the op's style removal serializes the staged clone; staging the attribute in place would make
   the part non-detached, which changes the zip entry's options under `to_bytes_with_compression` (a detached part
   is written with default options), so it is left.
+- **C6f follow-up 7: `set_sheet_state` takes the narrowed rebuild (2026-12-17).** (a) *Why this op.* Of the calls
+  the Journal takes, `set_sheet_state` is the only workbook-level one that ends in a structural rebuild
+  (`protect_workbook`, `unprotect_workbook` and `add_differential_format` edit a tree in place); its `append` at
+  100,000 rows cost about 600 ms, of which the census scan and `load_context(first_visible)` were each about 200 ms.
+  (b) *Map and touched parts.* The op passes the identity map (`Change::narrow`, no sheet moves) and stages
+  `workbook.xml` (the `state` attribute and `workbookView/@activeTab`), `docProps/app.xml` when its shape is
+  recognized, and, on a hide, the worksheets `select_tab` alone stages for `sheetView/@tabSelected`. Those go to
+  `commit_with_views` as before: they are not `touched` (follow-up 6 (b)) and, when not detached before the op, are
+  recorded in `views_only` for the save (PR #614's rule, unchanged). Everything else of follow-up 5 holds: the sheet
+  list (with each sheet's `visible`), the names, `calcPr` and `calcChain` are read again; no census entry, row
+  index or context reads the sheet's state (`SheetEntry::visible` is the only field that does, and it is read
+  from the new list). (c) *First visible sheet.* Hiding or showing a sheet can move the first visible sheet. The
+  narrowed rebuild sets `first_visible` from the new list and loads that sheet's context and index as at open (or
+  keeps the ones the session loaded); the old first visible sheet's context stays, as any context the session
+  loaded does. `verify_narrow` compares `first_visible` and every kept context and index with a whole rebuild's.
+  (d) *Checks.* `journal/tests/narrow.rs`: ten state changes in a row (hide after the first visible sheet, very
+  hide, a chart sheet, show a very hidden and a hidden sheet, hide and very hide the first visible, active sheet,
+  a repeated state, show it again) on the narrow base, after session edits and under `Deferred`, with every context
+  loaded and with only the session's, each taken narrowed once and compared with a fresh open (`fresh_diff`);
+  Journal sessions of `SetSheetState` between writes under `Reopen` and `Rebase` (the strict `check_shadow` +
+  `compare`, same bytes); the refusals (`LastVisibleSheet` hidden or very hidden, a missing sheet) change neither
+  bytes nor state and run no rebuild. Mutants: `NoFirstVisibleLoad` after a hide of the first visible sheet
+  (`mutant_not_loading_the_new_first_visible_sheet_is_killed`), `VIEWS_ONLY_OFF` after a hide that selects the big
+  sheet (`mutant_tab_staging_counts_as_touched_after_a_hide_is_killed`), and by hand: the op without `narrow`, a
+  rotated map (declined by `maps_sheets`, the "taken once" checks fail) and `first_visible` kept from before the op
+  (`verify_narrow` and `fresh_diff` fail). No error, refusal, public API or `ooxml-core` change. (e) *Cost*
+  (release, `--all-features`, `measure::sheet_state_cost`: `large_workbook` 100,000 rows with `Extra` at 1, 2,000
+  session writes, then the logged op and the `Rebase` save; median of 3, two runs each, main 03fa709f in its own
+  worktree and target dir; load average 11.6 before, 7.3 after). `append` main -> this: hide `Extra` 626 / 623 ->
+  275 / 266 ms, very hide 638 / 610 -> 258 / 241 ms, show `Extra` 424 / 430 -> 15 / 12 ms, hide `Sheet1` (the first
+  visible sheet moves to `Extra`) 217 / 220 -> 13 / 13 ms, show `Sheet1` (it moves back) 424 / 429 -> 13 / 14 ms.
+  The save after it is unchanged (940-1,030 ms) except after the hide of `Sheet1`, 1,148 / 1,146 -> 957 / 948 ms.
+  The saved bytes are main's in every case (hash of the output). What remains in a hide of `Extra` is
+  `select_tab`'s clone of the big active sheet to give it `tabSelected` (the "not done" of PR #614).
+  *Not done.* The ops the Journal does not take: `set_tab_color` stages the sheet it colors (that sheet is scanned
+  either way) and would take the identity map unchanged; `set_defined_name(s)` and `set_print_references` change
+  the defined names, for which no argument is made here, and `rename_table` stages table parts and rewrites
+  formulas (every context is dropped then); none is changed here.

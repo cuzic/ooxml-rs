@@ -1422,6 +1422,9 @@ impl Workbook {
         // cell: kept, unless the workbook part has a text the style scan reads (the attribute
         // it rewrites might be that text)
         change.keep = Keep::ALL.unless_style_scan_text(&[String::from_utf8_lossy(&self.pkg.read_part(&wb_part)?).as_ref()]);
+        // no sheet moves and no worksheet changes but `tabSelected`: the narrowed rebuild keeps every
+        // sheet's census, index and context, and loads the new first visible sheet's (ADR-0024 C6f follow-up 7)
+        change.narrow = Some((0..self.sheets.len()).map(Some).collect());
         let views_only = if state != SheetState::Visible { self.select_tab(&mut change, active.map(|a| a as usize), &[])? } else { HashSet::new() };
         self.commit_with_views(change, &views_only, |_, _| Ok(())).map(drop)
     }
