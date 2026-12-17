@@ -171,3 +171,66 @@ fn killed(hook: Hook) {
     assert_ne!(with, dump(SharedStrings::activate(&mut j.shadow)), "{hook:?} survives");
     VERIFY_SST_SCAN.set(true);
 }
+
+/// PR #616 m1: the guards that make the count from the edits fall back (read the sheet), each
+/// with an edit that needs it. `Sheet1` holds an `ext` that redeclares the default namespace
+/// (its `c` is not SML); `Sheet2` a cell with `t="s"` and a prefixed `q:t="s"` (the scan reads
+/// the unprefixed `t` only).
+fn guarded_base() -> Vec<u8> {
+    let s1 = r#"<sheetData><row r="1"><c r="A1" t="s"><v>0</v></c></row><row r="2"><c r="A2" t="s"><v>1</v></c></row></sheetData><extLst><ext uri="u" xmlns="urn:o"><c t="s"/></ext></extLst>"#;
+    let s2 = r#"<sheetData><row r="1" xmlns:q="urn:q"><c r="A1" t="s" q:t="s"><v>0</v></c><c r="B1" q:t="s"><v>1</v></c></row></sheetData>"#;
+    package(&[("Sheet1", s1.into()), ("Sheet2", s2.into())], &[plain("x"), plain("y")], None, &custom_styles(false))
+}
+
+/// `edit`, then the activation with the open's counts (verification off) equals one that reads
+/// every sheet, and took `taken` sheets without a read.
+fn guarded(edit: impl FnOnce(&mut Journal), taken: u64) {
+    VERIFY_SST_SCAN.set(false);
+    let mut j = Journal::open(guarded_base()).unwrap();
+    let scan = j.sst_scan.clone().unwrap();
+    edit(&mut j);
+    let hits = SST_SCAN_HITS.get();
+    let with = dump(SharedStrings::activate_with(&mut j.shadow, Some(&scan)));
+    assert_eq!(SST_SCAN_HITS.get() - hits, taken);
+    assert_eq!(with, dump(SharedStrings::activate(&mut j.shadow)));
+    VERIFY_SST_SCAN.set(true);
+}
+
+/// The first row (its `t="s"` cell) copied to the end of `sheetData` while it stays: a span
+/// written twice, out of source order (the `r.start < at` check of `keep`). A row, not a `c`:
+/// the same edit with the first `c` copied still fell back without that check.
+#[test]
+fn a_copied_row_falls_back() {
+    guarded(
+        |j| {
+            let doc = j.shadow.pkg.xml_part_mut("xl/worksheets/sheet1.xml").unwrap();
+            let row = doc.root().children()[0].as_element().unwrap().children()[0].as_element().unwrap().clone();
+            assert!(doc.insert_element_at(&[0], 2, row));
+        },
+        1,
+    );
+}
+
+/// The removal of an `ext` that declares `xmlns="urn:o"`: its `c` is not SML, which only a
+/// reader can tell (the `xmlns` check of the removed text).
+#[test]
+fn a_removed_default_namespace_declaration_falls_back() {
+    guarded(
+        |j| {
+            let doc = j.shadow.pkg.xml_part_mut("xl/worksheets/sheet1.xml").unwrap();
+            assert!(doc.remove_element_at(&[1, 0], |_, _| false).is_some());
+        },
+        1,
+    );
+}
+
+/// The cell with `t="s" q:t="s"` made a number: its old tag counts the unprefixed `t` only.
+#[test]
+fn a_prefixed_t_in_an_old_tag_is_not_counted() {
+    guarded(
+        |j| {
+            j.append(Api::Native, on(1, 0, 0, CellCall::Number(1.0))).unwrap();
+        },
+        2,
+    );
+}
