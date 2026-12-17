@@ -1,6 +1,6 @@
 //! ADR-0024 C6f follow-up 5: a structural op that changes only the sheet list
-//! (`add_sheet`, `add_chart_sheet`, `move_sheet`, `rename_sheet`, and since follow-up 6
-//! `delete_sheet`) updates the derived
+//! (`add_sheet`, `add_chart_sheet`, `move_sheet`, `rename_sheet`, since follow-up 6
+//! `delete_sheet`, and since follow-up 7 `set_sheet_state`) updates the derived
 //! state in place instead of calling the whole `Workbook::rebuild` (a scan of every
 //! worksheet and a parse and index of the first visible one): the census slices, the
 //! contexts and the row indexes of the sheets the op left alone move to their new
@@ -624,6 +624,12 @@ fn a_map_that_drops_a_listed_sheet_is_not_vouched_for() {
 /// A delete that changes the big sheet only by `select_tab` (it gains `tabSelected`, the active
 /// sheet's mark) keeps that sheet's census slice, row index and context: none reads the attribute.
 fn tab_only_delete(views_only_off: bool) -> Result<(), String> {
+    tab_only(views_only_off, |wb| wb.delete_sheet("Extra").map(drop))
+}
+
+/// `op` on `large_workbook` with `Front` at 0 and `Extra` at 2 (the active tab on Sheet1, which has
+/// no `tabSelected`): `op` must stage Sheet1 through `select_tab` alone, and Sheet1's row index stays.
+fn tab_only(views_only_off: bool, op: SheetOp) -> Result<(), String> {
     struct Reset;
     impl Drop for Reset {
         fn drop(&mut self) {
@@ -639,7 +645,7 @@ fn tab_only_delete(views_only_off: bool) -> Result<(), String> {
     wb.add_sheet("Extra", 2).unwrap();
     load_all(&mut wb);
     let before = wb.to_bytes().unwrap();
-    wb.delete_sheet("Extra").unwrap();
+    op(&mut wb).map_err(|e| format!("{e:?}"))?;
     fresh_diff(&mut wb)?;
     let sheet1 = |b: &[u8]| String::from_utf8(ooxml_core::Package::from_bytes(b.to_vec()).unwrap().read_part("xl/worksheets/sheet1.xml").unwrap()).unwrap();
     let after = wb.to_bytes().unwrap();
@@ -661,5 +667,144 @@ fn a_sheet_staged_only_for_tab_selected_keeps_its_state() {
 #[test]
 fn mutant_tab_staging_counts_as_touched_is_killed() {
     let e = tab_only_delete(true).expect_err("the mutant is seen");
+    assert!(e.contains("row index"), "{e}");
+}
+
+// ---------------------------------------------------------------- set_sheet_state (follow-up 7)
+
+/// Sheets of `narrow_base`: Sheet1 (first visible, active), Sheet2, Sheet3, Plot0. Run in order: the
+/// first visible sheet moves to Sheet2 and back, and a very hidden sheet is shown again.
+const STATES: &[(&str, SheetOp)] = &[
+    ("hide a sheet after the first visible one", |wb| wb.set_sheet_state("Sheet2", crate::SheetState::Hidden)),
+    ("very hide a sheet", |wb| wb.set_sheet_state("Sheet3", crate::SheetState::VeryHidden)),
+    ("hide a chart sheet", |wb| wb.set_sheet_state("Plot0", crate::SheetState::Hidden)),
+    ("show a very hidden sheet", |wb| wb.set_sheet_state("Sheet3", crate::SheetState::Visible)),
+    ("show a hidden sheet", |wb| wb.set_sheet_state("Sheet2", crate::SheetState::Visible)),
+    ("hide the first visible, active sheet", |wb| wb.set_sheet_state("Sheet1", crate::SheetState::Hidden)),
+    ("show it again", |wb| wb.set_sheet_state("Sheet1", crate::SheetState::Visible)),
+    ("very hide the first visible sheet", |wb| wb.set_sheet_state("Sheet1", crate::SheetState::VeryHidden)),
+    ("set a hidden sheet's state again", |wb| wb.set_sheet_state("Sheet1", crate::SheetState::VeryHidden)),
+    ("show the first sheet", |wb| wb.set_sheet_state("Sheet1", crate::SheetState::Visible)),
+];
+
+/// Each state change takes the narrowed rebuild once and equals a fresh open of its output, with
+/// every context loaded before it (`load_all`) or only what the session loaded.
+fn run_states_against_fresh(wb: &mut Workbook, label: &str, all: bool) -> Result<(), String> {
+    for (name, op) in STATES {
+        if all {
+            load_all(wb);
+        }
+        let before = (narrowed(), fell_back());
+        op(wb).map_err(|e| format!("{label}: {name}: {e:?}"))?;
+        if (narrowed() - before.0, fell_back() - before.1) != (1, 0) {
+            return Err(format!("{label}: {name}: the narrowed rebuild was not taken once"));
+        }
+        fresh_diff(wb).map_err(|e| format!("{label}: after {name}: {e}"))?;
+    }
+    Ok(())
+}
+
+#[test]
+fn narrowed_sheet_states_equal_a_fresh_open() {
+    for all in [true, false] {
+        let mut wb = Workbook::from_bytes(narrow_base()).unwrap();
+        run_states_against_fresh(&mut wb, "the narrow base", all).unwrap();
+        let mut wb = edited_base();
+        run_states_against_fresh(&mut wb, "the base after session edits", all).unwrap();
+        let mut wb = Workbook::from_bytes(narrow_base()).unwrap();
+        wb.set_calc_policy(crate::workbook::CalcPolicy::Deferred);
+        run_states_against_fresh(&mut wb, "the narrow base under Deferred", all).unwrap();
+    }
+}
+
+/// Err => byte-identical for `set_sheet_state`, and the derived state is not touched either.
+#[test]
+fn a_refused_sheet_state_changes_nothing() {
+    let mut wb = Workbook::from_bytes(narrow_base()).unwrap();
+    wb.set_sheet_state("Sheet2", crate::SheetState::Hidden).unwrap();
+    wb.set_sheet_state("Sheet3", crate::SheetState::VeryHidden).unwrap();
+    load_all(&mut wb);
+    let refusals: Vec<(&str, SheetOp)> = vec![
+        ("hide the last visible worksheet", |wb| wb.set_sheet_state("Sheet1", crate::SheetState::Hidden)),
+        ("very hide the last visible worksheet", |wb| wb.set_sheet_state("Sheet1", crate::SheetState::VeryHidden)),
+        ("a missing sheet", |wb| wb.set_sheet_state("Nope", crate::SheetState::Hidden)),
+    ];
+    let keys = |wb: &Workbook| {
+        let (mut c, mut i): (Vec<_>, Vec<_>) = (wb.contexts.keys().copied().collect(), wb.indexes.keys().copied().collect());
+        c.sort_unstable();
+        i.sort_unstable();
+        (c, i)
+    };
+    for (name, op) in refusals {
+        let before_bytes = wb.to_bytes().unwrap();
+        let before_keys = keys(&wb);
+        let taken = (narrowed(), fell_back());
+        assert!(op(&mut wb).is_err(), "{name} is refused");
+        assert!(wb.to_bytes().unwrap() == before_bytes, "{name}: the bytes are unchanged");
+        assert_eq!(keys(&wb), before_keys, "{name}: the derived state is unchanged");
+        assert_eq!((narrowed(), fell_back()), taken, "{name}: no rebuild ran");
+    }
+    fresh_diff(&mut wb).unwrap();
+}
+
+/// State changes through the Journal between writes, each save checked against a fresh open; `Reopen`
+/// and `Rebase` write the same bytes.
+fn journal_state_sessions(base: &[u8], p: SavePolicy) -> Result<Vec<Vec<u8>>, String> {
+    use super::barrier2::on;
+    use crate::SheetState::{Hidden, VeryHidden, Visible};
+    use crate::journal::op::BarrierCall::SetSheetState;
+    let mut j = open(base, None);
+    j.set_save_policy(p);
+    let mut outs = Vec::new();
+    let mut step = |j: &mut Journal, ops: &[OpInput], when: &str| -> Result<(), String> {
+        run_ops(j, ops);
+        let out = j.save().map_err(|e| format!("{when}: {e:?}"))?;
+        let mut fresh = open(&out, None);
+        check_shadow(j, &mut fresh, when)?;
+        compare(j, &mut fresh, when)?;
+        outs.push(out);
+        Ok(())
+    };
+    let ws = |a1: &str, s: &str| c1(a1, CellCall::String(s.into()));
+    step(&mut j, &[ws("A8", "kept"), on(1, SetSheetState(Hidden)), c1("C3", CellCall::Fill(red()))], "a hidden sheet")?;
+    step(&mut j, &[on(1, SetSheetState(Visible)), on(0, SetSheetState(Hidden)), num("A1", 4.0)], "the first visible sheet hidden")?;
+    step(&mut j, &[on(0, SetSheetState(Visible)), ws("A9", "x"), on(1, SetSheetState(VeryHidden))], "shown again, another very hidden")?;
+    step(&mut j, &[on(1, SetSheetState(Visible)), on(0, SetSheetState(VeryHidden)), on(0, SetSheetState(Visible)), ws("A10", "y")], "very hidden and shown")?;
+    Ok(outs)
+}
+
+#[test]
+fn journal_sessions_with_narrowed_sheet_states_equal_a_fresh_open_under_both_policies() {
+    for (name, base) in [("oracle", super::fixtures::oracle_workbook("A1:C5")), ("tables, an image, names, print areas, chart sheets", narrow_base())] {
+        let reopen = journal_state_sessions(&base, SavePolicy::Reopen).unwrap_or_else(|e| panic!("{name}: {e}"));
+        let rebase = journal_state_sessions(&base, SavePolicy::Rebase).unwrap_or_else(|e| panic!("{name}: {e}"));
+        assert!(reopen == rebase, "{name}: Rebase writes what Reopen writes");
+    }
+}
+
+/// Mutant: the first visible sheet's context is not loaded after a hide moved it to Sheet2.
+#[test]
+fn mutant_not_loading_the_new_first_visible_sheet_is_killed() {
+    let e = with_mutant(NarrowMutant::NoFirstVisibleLoad, || {
+        let mut wb = Workbook::from_bytes(narrow_base()).unwrap();
+        wb.set_sheet_state("Sheet1", crate::SheetState::Hidden).unwrap();
+        fresh_diff(&mut wb)
+    })
+    .expect_err("the mutant is seen");
+    assert!(e.contains("context"), "{e}");
+}
+
+/// Hiding `Extra` gives the active Sheet1 `tabSelected` (`select_tab` alone stages it): its census
+/// slice, row index and context are kept. (A hide of `Front` would make Sheet1 the first visible
+/// sheet, whose index the rebuild loads anyway, so the mutant below would not be seen.)
+#[test]
+fn a_hide_that_only_selects_the_big_sheet_keeps_its_state() {
+    tab_only(false, |wb| wb.set_sheet_state("Extra", crate::SheetState::Hidden)).unwrap();
+}
+
+/// Mutant: a sheet `select_tab` alone staged counts as touched (after a hide).
+#[test]
+fn mutant_tab_staging_counts_as_touched_after_a_hide_is_killed() {
+    let e = tab_only(true, |wb| wb.set_sheet_state("Extra", crate::SheetState::Hidden)).expect_err("the mutant is seen");
     assert!(e.contains("row index"), "{e}");
 }

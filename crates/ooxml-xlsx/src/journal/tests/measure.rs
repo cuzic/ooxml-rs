@@ -1283,3 +1283,62 @@ fn open_cost() {
         }
     }
 }
+
+/// ADR-0024 C6f follow-up 7: a Journal `set_sheet_state` (the only workbook-only op the Journal
+/// takes that ends in a rebuild) after the session's writes: the `append` and the `Rebase` save
+/// after it, with a hash of the saved bytes (to compare with another build). The base is
+/// `large_workbook` with `Extra` at 1; "show" cases hide the sheet in the base first.
+///
+/// `cargo test -p ooxml-xlsx --release --all-features --lib journal::tests::measure::sheet_state_cost -- --ignored --nocapture`
+#[test]
+#[ignore = "a measurement, not a gate"]
+fn sheet_state_cost() {
+    use crate::SheetState::{Hidden, VeryHidden, Visible};
+    use crate::journal::SavePolicy;
+    use crate::journal::op::BarrierCall::SetSheetState;
+    use std::hash::{DefaultHasher, Hash, Hasher};
+    measuring();
+    let n = env("OOXML_J0_OPS", 2_000);
+    let runs = env("OOXML_C6_RUNS", 3);
+    let rows: Vec<u32> = std::env::var("OOXML_J1G_ROWS")
+        .unwrap_or_else(|_| "100000".into())
+        .split(',')
+        .filter_map(|v| v.trim().parse().ok())
+        .collect();
+    let on = super::barrier2::on;
+    // (name, the sheet hidden in the base, the op)
+    let cases: Vec<(&str, Option<&str>, OpInput)> = vec![
+        ("hide Extra", None, on(1, SetSheetState(Hidden))),
+        ("very hide Extra", None, on(1, SetSheetState(VeryHidden))),
+        ("show Extra", Some("Extra"), on(1, SetSheetState(Visible))),
+        ("hide Sheet1 (first visible moves)", None, on(0, SetSheetState(Hidden))),
+        ("show Sheet1 (first visible moves)", Some("Sheet1"), on(0, SetSheetState(Visible))),
+    ];
+    println!("profile: {}, ops {n}, runs {runs}", profile());
+    for rows in rows {
+        let session = ops(rows, n);
+        for (name, hidden, op) in &cases {
+            let mut with_extra = Workbook::from_bytes(super::fixtures::large_workbook(rows)).unwrap();
+            with_extra.add_sheet("Extra", 1).unwrap();
+            if let Some(h) = hidden {
+                with_extra.set_sheet_state(h, Hidden).unwrap();
+            }
+            let base = with_extra.to_bytes().unwrap();
+            let (mut t_append, mut t_save, mut hashes) = (Vec::new(), Vec::new(), std::collections::BTreeSet::new());
+            for _ in 0..runs {
+                let mut j = Journal::open(base.clone()).unwrap();
+                j.set_save_policy(SavePolicy::Rebase);
+                for o in &session {
+                    let _ = j.append(Api::Native, o.clone());
+                }
+                t_append.push(micros(|| { j.append(Api::Native, op.clone()).unwrap(); }) / 1e3);
+                let mut out = Vec::new();
+                t_save.push(micros(|| out = j.save().unwrap()) / 1e3);
+                let mut h = DefaultHasher::new();
+                out.hash(&mut h);
+                hashes.insert(format!("{:016x}", h.finish()));
+            }
+            println!("  rows {rows} {name:<36} append {:8.1} ms   save+rebase {:8.1} ms   output {hashes:?}", median(t_append), median(t_save));
+        }
+    }
+}
