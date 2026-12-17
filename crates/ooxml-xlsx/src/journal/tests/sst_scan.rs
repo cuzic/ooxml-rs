@@ -73,7 +73,7 @@ fn dump(r: crate::error::Result<Option<SharedStrings>>) -> Option<String> {
 fn the_count_from_the_edits_equals_a_whole_scan() {
     VERIFY_SST_SCAN.set(false);
     let mut j = Journal::open(base()).unwrap();
-    let scan = j.sst_scan.clone().expect("the open's counts");
+    let scan = j.shadow.sst_scan.clone().expect("the open's counts");
     assert_eq!(scan.len(), 2);
     for (i, (op, taken)) in ops().into_iter().enumerate() {
         j.append(Api::Native, op).unwrap_or_else(|e| panic!("{i}: {e:?}"));
@@ -98,12 +98,12 @@ fn saves_with_the_open_counts_equal_saves_without_them() {
             let mut out = Vec::new();
             for (op, _) in ops() {
                 if !counts {
-                    j.sst_scan = None;
+                    j.shadow.sst_scan = None;
                 }
                 j.append(Api::Native, op).unwrap();
                 out.push(j.save().unwrap());
                 // a reopen keeps the counts its activation read; a rebase keeps none
-                assert_eq!(j.sst_scan.is_some(), policy == SavePolicy::Reopen, "{policy:?}");
+                assert_eq!(j.shadow.sst_scan.is_some(), policy == SavePolicy::Reopen, "{policy:?}");
                 let kept = j.shadow.registries.strings.as_ref().map(SharedStrings::lookup_dump);
                 if policy == SavePolicy::Rebase {
                     assert_eq!(kept, dump(SharedStrings::activate(&mut j.shadow)), "{policy:?}: the kept registry");
@@ -134,7 +134,7 @@ fn a_failed_save_keeps_no_counts() {
             j.save_fault = Some((SaveStep::Serialize, false));
             assert!(j.save().is_err());
             assert!(j.base() == &before, "Err => byte-identical");
-            assert!(j.sst_scan.is_none());
+            assert!(j.shadow.sst_scan.is_none());
         }
         let hits = SST_SCAN_HITS.get();
         let out = j.save().unwrap();
@@ -162,7 +162,7 @@ fn mutant_sst_delta_ignoring_removed_text_is_killed() {
 fn killed(hook: Hook) {
     VERIFY_SST_SCAN.set(false);
     let mut j = Journal::open(base()).unwrap();
-    let scan = j.sst_scan.clone().unwrap();
+    let scan = j.shadow.sst_scan.clone().unwrap();
     j.append(Api::Native, on(0, 0, 0, CellCall::Number(1.0))).unwrap();
     let with = {
         let _g = Guard::set(hook);
@@ -187,7 +187,7 @@ fn guarded_base() -> Vec<u8> {
 fn guarded(edit: impl FnOnce(&mut Journal), taken: u64) {
     VERIFY_SST_SCAN.set(false);
     let mut j = Journal::open(guarded_base()).unwrap();
-    let scan = j.sst_scan.clone().unwrap();
+    let scan = j.shadow.sst_scan.clone().unwrap();
     edit(&mut j);
     let hits = SST_SCAN_HITS.get();
     let with = dump(SharedStrings::activate_with(&mut j.shadow, Some(&scan)));
@@ -233,4 +233,66 @@ fn a_prefixed_t_in_an_old_tag_is_not_counted() {
         },
         2,
     );
+}
+
+/// A string write's activation (`Workbook::shared_strings_active`) takes the counts too: after
+/// the open, after a structural op (which drops the registry), in a replay (the fresh shadow keeps
+/// the Base's counts) and after a `Reopen` save (the output's); after a `Rebase` save the shadow
+/// keeps none. With the verification on, and with the output of every save equal to a session
+/// whose shadow never held counts.
+#[test]
+fn a_string_write_takes_the_open_counts() {
+    type Step = Box<dyn Fn(&mut Journal)>;
+    for policy in [SavePolicy::Rebase, SavePolicy::Reopen] {
+        for text in ["new", "y"] {
+            let write = move |r: u32| -> Step { Box::new(move |j| {
+                j.append(Api::Native, on(0, r, 0, CellCall::String(text.into()))).unwrap();
+            }) };
+            let op = |op: OpInput| -> Step { Box::new(move |j| {
+                j.append(Api::Native, op.clone()).unwrap();
+            }) };
+            let steps: Vec<Step> = vec![
+                write(0),
+                op(rows(0, StepKind::Insert, 0, 1)),
+                write(1),
+                // the replay re-applies the three ops above: two activations
+                Box::new(|j| j.rebuild().unwrap()),
+                op(rows(1, StepKind::Delete, 0, 1)),
+                write(2),
+                Box::new(|j| {
+                    let at = j.current_seq() - 2;
+                    j.truncate(at).unwrap()
+                }),
+                write(3),
+            ];
+            let run = |counts: bool| {
+                let mut j = Journal::open(base()).unwrap();
+                j.set_save_policy(policy);
+                let mut hits = Vec::new();
+                let mut out = Vec::new();
+                for _ in 0..2 {
+                    for s in &steps {
+                        if !counts {
+                            j.shadow.sst_scan = None;
+                        }
+                        let h = SST_SCAN_HITS.get();
+                        s(&mut j);
+                        hits.push(SST_SCAN_HITS.get() - h);
+                    }
+                    out.push(j.save().unwrap());
+                }
+                (out, hits)
+            };
+            let (with, hits) = run(true);
+            let (without, none) = run(false);
+            assert!(with == without, "{policy:?} {text:?}: the counts change the output");
+            assert!(none.iter().all(|&n| n == 0), "{policy:?} {text:?}: {none:?}");
+            // sheets that took their count, per step ("y" is the value `A1` already holds, which
+            // R1 skips: the registry it activated does not outlive the insert); after a `Rebase`
+            // save there are no counts
+            let first = if text == "y" { [2, 0, 2, 4, 0, 0, 4, 0] } else { [2, 0, 0, 2, 0, 0, 2, 0] };
+            let second = if policy == SavePolicy::Reopen { [2, 0, 0, 2, 0, 0, 2, 0] } else { [0; 8] };
+            assert_eq!(hits, [first, second].concat(), "{policy:?} {text:?}");
+        }
+    }
 }

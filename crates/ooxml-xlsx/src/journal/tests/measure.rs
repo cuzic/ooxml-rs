@@ -1342,3 +1342,32 @@ fn sheet_state_cost() {
         }
     }
 }
+
+/// PR "string write sst": the first string write after the open activates the shared-string
+/// registry; a new string and one already in the `sst` ("x"), and the `Rebase` save after it.
+///
+/// `cargo test -p ooxml-xlsx --release --all-features --lib journal::tests::measure::string_write_cost -- --ignored --nocapture`
+#[test]
+#[ignore = "a measurement, not a gate"]
+fn string_write_cost() {
+    measuring();
+    let runs = env("OOXML_C6_RUNS", 3);
+    let rows = env("OOXML_J1G_ROWS", 100_000);
+    println!("profile: {}, runs {runs}", profile());
+    let base = super::fixtures::large_workbook_with(rows, false);
+    for text in ["new text", "x"] {
+        let write = OpInput { sheet: 0, kind: OpKind::Cell { at: CellIndex { row: 7, col: 0 }, call: CellCall::String(text.into()) } };
+        let (mut append, mut save, mut hash) = (Vec::new(), Vec::new(), 0u64);
+        for _ in 0..runs {
+            let mut j = Journal::open(base.clone()).unwrap();
+            append.push(micros(|| { j.append(Api::Native, write.clone()).unwrap(); }) / 1e3);
+            let mut out = Vec::new();
+            save.push(micros(|| out = j.save().unwrap()) / 1e3);
+            use std::hash::{DefaultHasher, Hash, Hasher};
+            let mut h = DefaultHasher::new();
+            out.hash(&mut h);
+            hash = h.finish();
+        }
+        println!("rows {rows} {text:?}: first string write {:.1} ms, save {:.1} ms, out {hash:016x}", median(append), median(save));
+    }
+}

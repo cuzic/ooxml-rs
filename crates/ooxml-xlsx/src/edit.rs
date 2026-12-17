@@ -776,7 +776,11 @@ impl Workbook {
             {
                 self.string_activations += 1;
             }
-            self.registries.strings = SharedStrings::activate(self)?;
+            // the Journal shadow's Base counts: only the sheets the session re-rendered are read
+            let scan = self.sst_scan.take();
+            let reg = SharedStrings::activate_with(self, scan.as_ref());
+            self.sst_scan = scan;
+            self.registries.strings = reg?;
         }
         Ok(self.registries.strings.is_some())
     }
