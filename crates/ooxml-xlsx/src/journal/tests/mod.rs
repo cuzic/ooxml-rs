@@ -15,6 +15,7 @@ mod keys;
 pub(super) mod measure;
 mod narrow;
 mod read_counts;
+mod grid_walk;
 mod seed_dedup;
 mod open_counts;
 mod sst_scan;
