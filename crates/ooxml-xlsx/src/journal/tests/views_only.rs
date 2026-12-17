@@ -86,10 +86,15 @@ fn a_formula_after_the_delete_rescans_the_sheet() {
 /// `Sheet1` restaged by a registry plan with a tree parsed from new text (a larger `s`), not its
 /// original's parse.
 fn restage(wb: &mut crate::Workbook) {
-    let doc = ooxml_core::XmlDocument::parse(
-        br#"<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><sheetViews><sheetView workbookViewId="0"/></sheetViews><sheetData><row r="1"><c r="A1"><v>1</v></c><c r="B1" s="3"><v>2</v></c><c r="C1"><f>A1*2</f><v>2</v></c></row><row r="2"><c r="A2"><v>3</v></c></row></sheetData></worksheet>"#,
-    )
-    .unwrap();
+    restage_with(wb, "A1*2");
+}
+
+/// [`restage`] with `C1`'s formula `f`. The registry edit does not rebuild the census.
+fn restage_with(wb: &mut crate::Workbook, f: &str) {
+    let text = format!(
+        r#"<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><sheetViews><sheetView workbookViewId="0"/></sheetViews><sheetData><row r="1"><c r="A1"><v>1</v></c><c r="B1" s="3"><v>2</v></c><c r="C1"><f>{f}</f><v>2</v></c></row><row r="2"><c r="A2"><v>3</v></c></row></sheetData></worksheet>"#
+    );
+    let doc = ooxml_core::XmlDocument::parse(text.as_bytes()).unwrap();
     let mut plan = ooxml_core::RegistryPlan::new(&wb.pkg);
     plan.stage_part(&wb.pkg, SHEET1, doc).unwrap();
     wb.apply_registry_edit(plan, |_| Ok(())).unwrap();
@@ -137,4 +142,44 @@ fn mutant_views_only_kept_on_a_registry_edit_is_killed() {
 fn mutant_views_only_takes_a_detached_sheet_is_killed() {
     let _g = Guard::set(Hook::ViewsOnlyTakesDetached);
     assert_eq!(delete_scan_is_whole(restage, |_| {}), (false, 1));
+}
+
+/// A structural op after the delete rebuilds the workbook (`rebuild_narrow`), which clears the set:
+/// the rebuild's census is the tree's, not the original's (PR #614 m1).
+#[test]
+fn a_structural_op_after_the_delete_clears_the_set() {
+    type Op = (&'static str, fn(&mut crate::Workbook));
+    let ops: [Op; 4] = [
+        ("insert rows", |wb| drop(wb.worksheet_by_index(0).unwrap().insert_rows(0, 1).unwrap())),
+        ("add a sheet", |wb| wb.add_sheet("New", 1).unwrap()),
+        ("rename", |wb| drop(wb.rename_sheet("Sheet1", "S1").unwrap())),
+        ("rebuild", |wb| wb.rebuild().unwrap()),
+    ];
+    for (what, op) in ops {
+        let mut wb = crate::Workbook::from_bytes(base()).unwrap();
+        wb.delete_sheet("Extra").unwrap();
+        assert!(wb.views_only.contains(SHEET1), "{what}: the delete does not record Sheet1");
+        op(&mut wb);
+        assert!(wb.views_only.is_empty(), "{what}: the rebuild keeps the set");
+    }
+}
+
+/// A detached `Sheet1` that is not views-only (restaged by a registry plan from text with another
+/// formula in `C1`) is scanned by the rebase: its census slice is the original's, not the tree's
+/// (PR #614 n1; a rebase that copies every detached `Parsed` sheet's census fails here).
+#[test]
+fn a_detached_sheet_with_a_new_formula_is_scanned_by_the_rebase() {
+    let mut j = open(&base(), None);
+    j.set_save_policy(SavePolicy::Rebase);
+    run_ops(&mut j, &[num("A1", 4.0)]);
+    j.save().unwrap();
+    restage_with(&mut j.shadow, "A1*5+A2");
+    assert!(j.shadow.pkg.is_detached(SHEET1) && !j.shadow.views_only_original(SHEET1));
+    run_ops(&mut j, &[num("A2", 6.0)]);
+    let rebased = super::rebase::outcomes().0;
+    let out = j.save().unwrap();
+    assert_eq!(super::rebase::outcomes().0, rebased + 1, "the save fell back to a reopen");
+    let mut fresh = open(&out, None);
+    check_shadow(&mut j, &mut fresh, "a restaged formula").unwrap();
+    compare(&mut j, &mut fresh, "a restaged formula").unwrap();
 }
