@@ -674,7 +674,8 @@ impl Journal {
         // the memo describes the Base: taken here, so a failed save leaves none
         // (the next save reads every part) and only the swap puts one back
         let memo = self.style_scan.take();
-        let r = self.save_inner(mark, memo.as_ref());
+        let sst_scan = self.sst_scan.take();
+        let r = self.save_inner(mark, memo.as_ref(), sst_scan.as_ref());
         let result = match r {
             Ok(bytes) => {
                 self.stale = None;
@@ -692,7 +693,7 @@ impl Journal {
         result
     }
 
-    fn save_inner(&mut self, mark: Mark, memo: Option<&ScanMemo>) -> Result<Vec<u8>> {
+    fn save_inner(&mut self, mark: Mark, memo: Option<&ScanMemo>, sst_scan: Option<&crate::registry::styles::SharedCounts>) -> Result<Vec<u8>> {
         // R3 (step 2)
         let inputs = self.calc_inputs()?;
         // before the strips below lower the shadow's `t="s"` cells: the record counts deletes only
@@ -732,7 +733,7 @@ impl Journal {
         let t0 = crate::workbook::tick();
         if !skip_r4 {
             if let Some(counts) = self.base_sst {
-                self.shadow.compact_sst(&counts)?;
+                self.shadow.compact_sst_with(&counts, sst_scan)?;
             }
             self.shadow.compact_styles_deferred(&self.base_counts, memo)?;
         }
@@ -852,11 +853,11 @@ impl Journal {
             if defer {
                 new_memo = memo;
             }
-            Some((None, counts, sst))
+            Some((None, counts, sst, None))
         } else {
             let mut shadow = Journal::open_shadow(&new_base)?;
-            let (counts, sst) = shadow.base_counts()?;
-            Some((Some(shadow), counts, sst))
+            let (counts, sst, _, shared) = shadow.base_counts_and_memo()?;
+            Some((Some(shadow), counts, sst, shared))
         };
         #[cfg(test)]
         self.save_fault_point(SaveStep::Reopen)?;
@@ -868,9 +869,11 @@ impl Journal {
         // and the key index is seeded from them (J3a).
         let records = self.compact_records();
         self.base = new_base;
-        if let Some((shadow, counts, sst)) = reopened {
+        if let Some((shadow, counts, sst, shared)) = reopened {
             if let Some(shadow) = shadow {
                 self.shadow = shadow;
+                // the reopened shadow reads through to the output, which its activation read
+                self.sst_scan = shared;
             }
             #[cfg(test)]
             {

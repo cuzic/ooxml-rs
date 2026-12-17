@@ -54,6 +54,11 @@ pub(crate) enum Hook {
     ViewsOnlyKeptOnRegistryEdit,
     /// `commit_with_views` records a worksheet that was already detached in `views_only` too.
     ViewsOnlyTakesDetached,
+    /// The save's `sst` activation takes the open's count for an edited sheet too (ADR-0024,
+    /// "the first save's `sst` activation").
+    SstScanReusesEdited,
+    /// The `t="s"` count from the edits does not subtract what the serializer no longer writes.
+    SstDeltaIgnoresRemoved,
 }
 
 thread_local! {
