@@ -1,26 +1,30 @@
 # ADR-0030 — Deterministic chunked DEFLATE for re-rendered worksheets
 
-- Status: **Proposed** (revision 2, 2026-12-17)
+- Status: **Accepted** (revision 3, 2026-12-17)
+- Review: [round 1](0030-opus-review-round1.md) found two Majors (M1 full flush depends on free
+  output space, M2 reuse table not bound to its text), fixed in revision 2;
+  [round 2](0030-opus-review-round2.md) converged (Minor 7, nit 3), all taken up in revision 3
+  and cited as "round 2 m1" and so on (table at the end of §0).
 - Date: 2026-12-17
 - Depends on [ADR-0001](0001-lossless-round-trip-architecture.md) (Layer 1 passthrough, T1/T1b/T2),
   [ADR-0010](0010-core-performance.md) §4 (compression level, never implemented),
   [ADR-0024](0024-xlsx-edit-journal.md) §7 and §10 (Commit, `rebase_after_save`).
-  ADR-0029 (PR #620, Proposed) changes what a save does after a decline. This ADR does not depend
+  [ADR-0029](0029-xlsx-journal-drop-reopen.md) (Accepted, revision 3) changes what a save does after a decline. This ADR does not depend
   on it; §4 says how the two fit together.
 - Spike: not committed. Appendix A has the key code and Appendix B has the raw numbers. Base `main` at `27073bc2`.
 - Owner decision this ADR starts from (2026-12-17): the compressed bytes of the output may change
   **once**. The design should remove the compression floor (about 670 ms for an edited
   100,000-row sheet, which is almost all of a plain `to_bytes`).
-- Review: [round 1](0030-opus-review-round1.md) (M1, M2, m1–m6, n1, n2). Revision 2 answers all of
-  them; the table at the end of §0 says where.
 
 ## 0. Owner decisions (2026-12-17)
 
 1. **Adopt** the deterministic chunked writer (D1) and reuse (D3).
 2. **1,024 rows per chunk.** The owner first chose 256, then changed to 1,024 after the round-1
    numbers (m6: 256 saves about 5 ms on a local edit but costs about 0.8% more size on every
-   large write). Boundaries follow the m1 rule: cut before the first row whose `N div 1024`
-   differs from the previous row's, so sparse sheets still split (§2).
+   large write). Boundaries follow the m1 rule: cut where the row group changes, so sparse sheets
+   still split (§2). Revision 3 (round 2 m4, Claude's call within this decision) makes the sheet
+   header its own chunk and groups rows as `(N - 1) div 1024` (rows 1–1,024, 1,025–2,048, …), which
+   are exactly the spike's cuts.
 3. **Parallel compression**: the `parallel-deflate` feature is on by default, up to 8 workers.
    The threshold below which no thread starts is left to Claude; §3 sets it from the spike.
 4. **Level (D4)**: add an opt-in public API; the default stays 6. The level is part of the reuse
@@ -33,14 +37,29 @@
 |---|---|
 | M1 (full flush depends on free output space) | §1 compression call rule; D1 test with three buffer capacities; D2 mutant "reuse worker buffers" |
 | M2 (reuse table not bound to the text it was built from) | §4 table holds the source `Arc`, used only on `Arc::ptr_eq` and not detached; D3 registry-plan test and "drop `ptr_eq`" mutant |
-| m1 (sparse sheets do not split) | §2 boundary rule on `N div 1024` change |
+| m1 (sparse sheets do not split) | §2 boundary rule on a row-group change (revision 3: `(N - 1) div 1024` with a header chunk) |
 | m2 (Stored, bit 11, `max_part_bytes`, callback) | §2 (Stored source excluded; size guard as a real path), §5 and D1 (bit 11, non-ASCII name test), §6 D1 (registration per content type) |
-| m3 (level not in the key) | §4 key includes level and R; D4 acceptance |
+| m3 (level not in the key) | §4 key includes the level (revision 3 drops R, round 2 m3); D4 acceptance |
 | m4 (readers) | §0 item 6, §6 reader checks (Excel VM, LibreOffice CI, SheetJS, ExcelJS) |
 | m5 (reuse scope, S3 heading, how deflate time is measured) | S3 heading and note, Consequences, §6 "how to measure" |
 | m6 (owner trade-offs) | §0 items 2, 3, 5; §3 threshold and concurrent-embedder note |
 | n1 (determinism scope) | §1 "within one build"; D1 dependency line |
 | n2 (ADR-0029) | §4 last bullets |
+
+Round 2 (converged) and where revision 3 answers it. Claude decided the open choices (m4, m5, m7).
+
+| Finding | Where revision 3 answers it |
+|---|---|
+| round 2 m1 (capacity 0 never finishes by doubling) | §1 retry capacity `max(bound, 2 × previous)`; D1 (5) goes through a crate-internal entry point that takes the initial capacity; level 1 may exceed the bound and only retries |
+| round 2 m2 (D2 "reuse buffers" mutant cannot be killed; memory) | §1 rule restated as "the result does not depend on the output buffer"; per-worker scratch buffer allowed, chunk output copied out at its exact length; memory paragraph (wasm) in §1; D2 mutant replaced by "call `compress_vec` again on the same compressor instead of restarting" |
+| round 2 m3 (D3 "drop `ptr_eq`" mutant cannot be killed; R not visible to core) | §4: correctness comes from the byte comparison with the table's source; `ptr_eq` and the detached check only narrow; R removed from the condition; D3 mutant replaced by "drop `ptr_eq` and compare with the current tree's source" |
+| round 2 m4 (header in the first chunk; "same cuts as the spike" was wrong) | §2: the header is its own chunk (key `Header`), rows grouped by `(N - 1) div 1024`; About R corrected; D1 (8) asserts exact cut positions |
+| round 2 m5 (small sheets were split too) | §2: a part is chunked only when its text is at least **1 MiB**; D1 (12) |
+| round 2 m6 (registration on every `Package` path) | §2 registration in one place, a `fn` pointer; D1 (13) checks every construction path |
+| round 2 m7 (threshold rule undecidable) | §3: the threshold is the smallest text size at which 8 workers save at least 50 ms (policy, not the bare crossover) |
+| round 2 n1 (scan details) | §2 boundary rule: overflow / `0`, leading zeros, repeated keys, rows without `r` |
+| round 2 n2 (`PartPlan::Bytes` tables) | §4 "What is kept": only `PartPlan::Tree` parts build a table |
+| round 2 n3 (ADR-0029 status) | header: ADR-0029 is Accepted |
 
 ## Context
 
@@ -82,10 +101,12 @@ All runs were release builds through `tools/heavy.sh` on the shared 32-thread ho
 `8` worker threads where parallel. Load average: 8.48 / 14.86 / 19.96 at the start and
 6.23 / 11.45 / 17.99 at the end of the native run, and 5.27 → 5.31 (1 min) for the wasm run.
 
-**About R.** The spike cut before rows with `N mod R = 1` and treated R = 256 as the main case.
-The decision is R = 1,024 with the `N div R` rule (§2). On the spike's fixture every row is
-present, so the two rules give the same cuts, and the R = 1,024 rows below (S2, Appendix B) are
-valid for the decided design. Figures shown only for R = 256 (S3, part of S4) are the 256-row
+**About R.** The spike cut before rows with `N mod R = 1` (including row 1, so the sheet header
+was its own chunk) and treated R = 256 as the main case. The decision is R = 1,024 with the header
+as its own chunk and rows grouped by `(N - 1) div R` (§2, round 2 m4). On the spike's fixture every
+row is present, so the two rules give the same cuts (99 chunks = header + 98 row groups), and the
+R = 1,024 rows below (S2, Appendix B) are valid for the decided design. (Revision 2's `N div R`
+rule would have put the header with rows 1–1,023 and was not the same cut.) Figures shown only for R = 256 (S3, part of S4) are the 256-row
 spike's values; D1–D3 measure them again at R = 1,024 (§6).
 
 ### S1. Levels (whole stream, zlib-rs, native)
@@ -205,15 +226,25 @@ versions are the embedder's. Different builds may write different bytes, as they
 - Chunk boundaries are computed from the text alone (§2).
 - Each chunk is deflated by a **fresh** compressor with no preset dictionary, and ends with a full
   flush. The stream ends with `03 00` (an empty final block with fixed Huffman codes).
-- **Compression call rule (M1).** zlib (and zlib-rs) writes an extra 5-byte flush marker when a
-  `Z_FULL_FLUSH` call returns with no output space left, so the bytes depend on the free space of
-  the output buffer. The rule that removes this: a chunk of `len` bytes is compressed into a
-  **new** `Vec` whose capacity is at least the bound
-  `len + (len >> 12) + (len >> 14) + (len >> 25) + 13 + 5`, with **one** call of
-  `compress_vec(chunk, &mut out, FlushCompress::Full)`. After the call the writer checks that the
-  whole input was consumed and that more than 6 bytes of space are left. If either fails, it
-  discards the output and starts **from the beginning** with a fresh compressor and a larger new
-  `Vec` (doubling). Buffers are never reused between chunks, workers or saves.
+- **Compression call rule (M1, round 2 m1/m2).** zlib (and zlib-rs) writes an extra 5-byte flush
+  marker when a `Z_FULL_FLUSH` call returns with no output space left, so the bytes depend on the
+  free space of the output buffer. The rule that removes this: **the result does not depend on the
+  output buffer.** A chunk of `len` bytes is compressed by a fresh compressor with **one** call of
+  `compress_vec(chunk, &mut out, FlushCompress::Full)` into an empty buffer whose spare capacity is
+  at least the bound `len + (len >> 12) + (len >> 14) + (len >> 25) + 13 + 5`. After the call the
+  writer checks that the whole input was consumed and that more than 6 bytes of space are left.
+  If either fails, it discards the output and starts **from the beginning** with a fresh
+  compressor and capacity `max(bound, 2 × previous capacity)`. It never calls `compress_vec` again
+  on the same compressor. (Level 1 on zlib-rs uses fixed Huffman codes, where bytes ≥ 0x90 take
+  9 bits, so it can exceed the bound; it then retries and finishes, which costs only time.)
+  Because the bytes depend only on the input once a call ends with space left, the buffer may be a
+  per-worker scratch buffer that is cleared and reused across chunks; the chunk's output is
+  copied out at its exact length.
+- **Memory.** Each chunk's compressed bytes (about 10% of its text at level 6, exact length) are
+  held until the part is assembled, plus one scratch buffer of the largest chunk's bound per worker,
+  plus the assembled stream. For the 37 MiB sheet that is about 4 MB of chunk outputs, one ~0.4 MB
+  scratch on wasm (one worker) and the 4 MB stream. This matters on wasm, whose linear memory grows
+  and does not shrink; holding bound-sized buffers per chunk (≈ the text size) is not allowed.
 - Reuse is **memoization only**. A reused chunk's bytes are exactly the bytes deflating it again
   would give, because the input bytes are equal (compared byte for byte against the text the
   bytes were made from, §4), the level is equal, and the compressor is deterministic.
@@ -233,25 +264,37 @@ Consequences:
 ### 2. Which parts are chunked, and where
 
 - **Worksheet parts that are written fresh and deflated today** (dirty trees, `Replaced` bytes from
-  xlsx sheet ops, whose method is `Deflated`) and that have **at least two chunks** under the rule
-  below. A part whose source entry was `Stored` stays `Stored` and is not chunked. Everything else
+  xlsx sheet ops, whose method is `Deflated`) whose text is **at least 1 MiB** and that have **at
+  least two chunks** under the rule below (round 2 m5). Below 1 MiB a part is one stream, as today:
+  from S2 that is under about 18 ms at level 6 on one thread, so the most chunking could save is
+  small, and the condition depends on the text alone (§1 holds). A part whose source entry was `Stored` stays `Stored` and is not chunked. Everything else
   is written exactly as today: small sheets, every other part, every docx/pptx part, and every part
   of the explicit export paths (`to_bytes_with_compression`, `to_bytes_with_deflate_level`, the
-  string-storage and style exports). So no fixture-sized test sees new bytes.
-- **Boundary rule** (xlsx, R = 1,024): scan the serialized text for the literal bytes `<row r="`
-  followed by a decimal `N` and `"`. Cut before such a row when it is not the first row found and
-  `N div 1024` differs from the previous found row's `N div 1024`. Each chunk's key is the
-  `N div 1024` of its first row (the part before the first row, the sheet header, is part of the
-  first chunk). The rule depends on the text alone, and sparse sheets (missing rows, every other
-  row) still split. Rows whose numbers go down, or repeat, are still cut deterministically, and
-  reuse stays correct because it compares bytes. A sheet written with a prefix (`<x:row`), or with
-  `r` not first, has no boundaries and stays one stream. A false match (the same bytes inside a
+  string-storage and style exports). So no test with a sheet under 1 MiB sees new bytes (sparse
+  sheets such as rows 1 and 1,048,576 only stay one stream).
+- **Boundary rule** (xlsx, R = 1,024, round 2 m4): scan the serialized text for the literal bytes
+  `<row r="` followed by decimal digits `N` and `"`. A match counts as a row only when `N` fits in
+  a `u32` and is not 0 (leading zeros are read as the value); any other match is ignored. Cut
+  before the first row found (the text before it, the sheet header, is its own chunk with key
+  `Header`), and before each later row whose `(N - 1) div 1024` differs from the previous counted
+  row's. Each row chunk's key is the `(N - 1) div 1024` of its first row. A row without `r`, or
+  ignored, stays in the preceding chunk. The rule depends on the text alone, and sparse sheets
+  (missing rows, only even rows) still split. Rows whose numbers go down, or repeat, are still cut
+  deterministically; if two chunks get the same key, the reuse table keeps the first, and reuse
+  stays correct because it compares bytes (round 2 n1). A sheet whose rows are all written with a
+  prefix (`<x:row`) or with `r` not first has no boundaries and stays one stream. A false match (the same bytes inside a
   comment or CDATA) only moves a cut. Any cut gives valid DEFLATE, so correctness does not depend
   on the scan.
 - **Registration.** The rule is in `ooxml-xlsx`. Core takes a boundary function per **content
   type**, registered once on the `Package` through a public but `#[doc(hidden)]` setter (the two
   crates are separate, so it cannot be crate-visible). Registering per content type covers sheets
   added later (`new_parts`, sheet copy) without a per-part step. Core knows nothing about rows.
+  The value is a plain `fn` pointer, so `Package` keeps its `Clone` and `Debug`. Round 2 m6: the
+  equality of a Journal save, a reopen + the same edit and `Workbook::to_bytes` depends on every
+  xlsx `Package` having the function, so xlsx registers it in **one** place that every
+  construction path goes through (`load_package` or its successor): `Workbook::from_bytes`,
+  `from_bytes_allow_empty`, `from_package` (ADR-0029 outcome 2), creation from a template or from
+  nothing, and the Journal's shadow and `recover`. D1 (13) tests each path.
 - **Size guard.** Entries whose compressed or uncompressed size would reach `u32::MAX` are written
   the old way, because the one-entry helper writes no zip64. `max_part_bytes` caps parts only on
   **read**. Until ADR-0029's R2 (`PartTooLarge` on write) lands, a save on `main` can write a part
@@ -267,12 +310,17 @@ Consequences:
   never in completion order.
 - **Inline threshold.** If the text of the chunks to deflate in one save is under **4 MiB**, the
   save deflates inline and starts no thread. From S2, 4 MiB is about 70 ms at level 6 and 15 ms at
-  level 3 on one thread, while starting 8 scoped threads should cost well under 1 ms (not measured by the spike), so above the line
-  parallelism pays clearly and below it the gain is at most tens of ms. The line also keeps small
-  saves of a server or a multi-threaded Python embedder from starting 8 threads per save; such an
-  embedder saving large sheets concurrently can still have 8 threads per save in flight, and can
-  turn the feature off. D2 measures the crossover on the host and moves the constant if it is
-  clearly elsewhere (recorded in the PR).
+  level 3 on one thread, while starting 8 scoped threads should cost well under 1 ms (not measured
+  by the spike). The line keeps small saves of a server or a multi-threaded Python embedder from
+  starting 8 threads per save; such an embedder saving large sheets concurrently can still have
+  8 threads per save in flight, and can turn the feature off.
+- **How the threshold is set (round 2 m7).** Policy, not the bare crossover: the threshold is the
+  smallest amount of text to deflate, rounded up to a whole MiB, at which 8 workers make the
+  deflate at level 6 at least **50 ms** shorter than inline on the D2 host (median of 3, load
+  average recorded). The crossover where parallel first wins (likely about 1 MiB) is measured and
+  recorded but not used: a gain under 50 ms does not pay for starting 8 threads per save in an
+  embedder. From S2 (about 17.6 ms/MiB inline, 2.4 ms/MiB at 8 workers) the rule gives 4 MiB;
+  D2 sets the constant to whatever the rule gives on its numbers.
 - With the feature off, or on wasm, the same code runs on one thread. Output bytes do not depend on
   the feature or the threshold (§1). Wasm's first save costs what it costs today (S4); its later
   saves get the reuse.
@@ -282,17 +330,25 @@ Consequences:
 - **What is kept.** After a successful rebase (ADR-0024 §7.2 step 7), each re-rendered tree's parse
   source *is* the text that was just written, and the new archive *is* the output. The rebase
   keeps, per chunked part, a table with: the source `Arc<str>` the chunks were cut from, the Base
-  archive's `Arc<[u8]>` (or the entry index in it), the level and R, and for each chunk its key,
+  archive's `Arc<[u8]>` (or the entry index in it), the level, and for each chunk its key,
   its range in that source, its range in the entry's compressed payload, and its CRC-32. No text
   or compressed bytes are copied; the `Arc`s keep them alive and are already held by the tree and
-  the Base.
-- **When it is used (M2).** At the next save, a part's table is used only when
-  `Arc::ptr_eq(table.source, plan.old_source())`, the part is not detached, and the level and R of
-  the save equal the table's (m3). The `ptr_eq` check is the same one `rebase_after_save` already
-  makes (`package/rebase.rs`). It rejects every path that puts a different text under the same
-  part: a registry plan's `staged` replacement (`PartState::Parsed(d)` with a new document),
-  `set_part` (`Replaced`), `reset_part` and reparse (a new `Arc`, so no reuse, which is only
-  slower), and `gone` removing a part (the table is attached to the part, not to a position).
+  the Base. Only `PartPlan::Tree` parts build a table (round 2 n2): a `PartPlan::Bytes` part
+  (`Replaced`) becomes `Raw` after the rebase and gets a new `Arc` when parsed again, so a table
+  would never be used; the same holds after `release_part` and `reset_part`.
+- **What makes it correct (M2, round 2 m3).** The byte comparison with **the table's own source**
+  (below). The copied compressed bytes are the compression of exactly that text, so whatever text
+  is now under the part, a chunk is reused only if it equals the text those bytes encode. The level
+  must also equal the table's (m3). R is not compared: it is a constant of the registered function
+  that core cannot see (function pointers have no reliable equality in Rust), and the byte
+  comparison makes it unnecessary.
+- **When it is consulted (a narrowing, not the correctness rule).** A part's table is consulted
+  only when `Arc::ptr_eq(table.source, plan.old_source())` and the part is not detached. This is
+  the same check `rebase_after_save` already makes (`package/rebase.rs`). It only avoids comparing
+  37 MiB against a table that cannot match: a registry plan's `staged` replacement
+  (`PartState::Parsed(d)` with a new document), `set_part` (`Replaced`), `reset_part` and reparse
+  (a new `Arc`, so no reuse, which is only slower), and `gone` removing a part (the table is
+  attached to the part, not to a position).
 - **How it is used.** For each new chunk whose key is in the table, the writer compares it
   **byte for byte** with that key's range in **the table's source**. If equal, it copies the
   compressed range from the table's Base and combines the stored CRC. Otherwise it deflates per §1.
@@ -345,9 +401,9 @@ chunked writer's entry point alone on the sheet text. The PR says which.
 
 | Unit | Scope | Acceptance |
 |---|---|---|
-| **D1** core writer | `ooxml-core`: `chunked` module with the deterministic writer (§1 call rule, full flush, `03 00`, CRC combine) and the one-entry raw zip helper; boundary function per content type (§2 registration); used by `write_with_compression(None, None)` and `to_bytes_rebasable` for fresh `Deflated` parts with ≥ 2 chunks; `flate2 = { default-features = false, features = ["zlib-rs"] }` and `crc32fast` as direct deps (no new crates in the lock). xlsx registers the §2 rule for the worksheet content type. | (1) Decompressed output equals today's for every fixture and the oracle generators; (2) `to_bytes_rebasable` bytes == `to_bytes` bytes on a chunked sheet; (3) an untouched reopen's `to_bytes` is byte-identical (S5); (4) calamine and `zip` read the chunked sheet; (5) **M1**: the same chunk compressed with initial capacity 0, exactly the compressed length, and 1 MiB gives the same bytes (with 0 and exact going through the restart path); (6) a `Stored` worksheet stays `Stored`; (7) header fields equal a `start_file` entry for an ASCII and a non-ASCII name (bit 11); (8) a sparse sheet (every other row, and rows starting at 1,500) splits by the `N div 1024` rule; (9) the size guard writes the old way; (10) R = 1,024 first-save size and single-thread time on the 100k fixture, native and wasm, recorded in the PR; (11) readers (below). Mutants: drop the final `03 00` (read fails); take the CRC of the first chunk only (CRC check fails); start chunks with a shared dictionary (the reopen-equality test fails); compress in a loop that grows the buffer by small steps instead of the §1 rule (test 5 fails); cut on `N mod 1024 = 1` (test 8 fails). |
-| **D2** parallel | `parallel-deflate` feature (default on), `std::thread::scope`, `min(8, available_parallelism, chunks)` workers, inline under 4 MiB (§3); wasm build unaffected (`cargo build -p ooxml-xlsx-wasm --target wasm32-unknown-unknown` in CI as today) | Bytes equal with the feature on and off and with 1, 2 and 8 workers (a test that forces the worker count and the threshold); 100k fixture, R = 1,024: deflate share of a first Journal save ≤ 150 ms at 8 workers (from 672); crossover around the 4 MiB threshold measured and recorded. Mutants: assemble chunks in completion order; **reuse one output buffer per worker across chunks** (with the forced-capacity test of D1 (5) run through workers, the bytes differ). |
-| **D3** reuse | `ooxml-core` rebase keeps the per-part table (§4); the writer consults it under the §4 conditions; `ooxml-xlsx` needs nothing new beyond D1 | 100k fixture, R = 1,024, a later save of the same Journal after 10 local cells: deflate share ≤ 50 ms; the output equals a fresh `Journal::from_bytes(prev)` + the same edit, **byte for byte**; a declined rebase drops the table and the next save is still byte-equal; **M2**: after a rebase, replace the sheet's tree through a registry plan with a different document whose row groups contain the same text for some keys, save, and get bytes equal to a fresh compression of that text. Mutants: skip the byte comparison (a changed chunk reuses old bytes → content check fails); keep the table after a decline; **drop the `Arc::ptr_eq` check** (the registry-plan test fails). |
+| **D1** core writer | `ooxml-core`: `chunked` module with the deterministic writer (§1 call rule, full flush, `03 00`, CRC combine) and the one-entry raw zip helper; boundary function per content type (§2 registration); used by `write_with_compression(None, None)` and `to_bytes_rebasable` for fresh `Deflated` parts with ≥ 2 chunks; `flate2 = { default-features = false, features = ["zlib-rs"] }` and `crc32fast` as direct deps (no new crates in the lock). xlsx registers the §2 rule for the worksheet content type. | (1) Decompressed output equals today's for every fixture and the oracle generators; (2) `to_bytes_rebasable` bytes == `to_bytes` bytes on a chunked sheet; (3) an untouched reopen's `to_bytes` is byte-identical (S5); (4) calamine and `zip` read the chunked sheet; (5) **M1**: through a crate-internal entry point that takes the initial capacity, the same chunk compressed with initial capacity 0, exactly the compressed length, and 1 MiB gives the same bytes (0 and exact go through the restart path, which grows by `max(bound, 2 × previous)`; round 2 m1); (6) a `Stored` worksheet stays `Stored`; (7) header fields equal a `start_file` entry for an ASCII and a non-ASCII name (bit 11); (8) a sheet with only even rows and a sheet whose rows start at 1,500 split by the §2 rule, and the test asserts the **exact** cut positions and keys (header chunk, then `(N - 1) div 1024` groups; round 2 m4); (9) the size guard writes the old way; (10) R = 1,024 first-save size and single-thread time on the 100k fixture, native and wasm, recorded in the PR; (11) readers (below); (12) **round 2 m5**: a sheet just under 1 MiB with many row groups is one stream and its bytes equal today's writer, and one just over 1 MiB is chunked; (13) **round 2 m6**: on the `Package` of every xlsx construction path (§2 registration list; the PR lists them from a grep of where xlsx builds a `Package`), a ≥ 1 MiB sheet with two row groups is split. Mutants: drop the final `03 00` (read fails); take the CRC of the first chunk only (CRC check fails); start chunks with a shared dictionary (the reopen-equality test fails); compress in a loop that grows the buffer by small steps instead of the §1 rule (test 5 fails); cut on `N mod 1024 = 1` (the even-rows sheet of test 8 does not split); put the header in the first row chunk (test 8's positions fail); drop the 1 MiB minimum (test 12 fails); register only in `from_bytes` (test 13 fails). |
+| **D2** parallel | `parallel-deflate` feature (default on), `std::thread::scope`, `min(8, available_parallelism, chunks)` workers, inline under the §3 threshold (4 MiB until D2 applies the round 2 m7 rule); wasm build unaffected (`cargo build -p ooxml-xlsx-wasm --target wasm32-unknown-unknown` in CI as today) | Bytes equal with the feature on and off and with 1, 2 and 8 workers (a test that forces the worker count and the threshold); 100k fixture, R = 1,024: deflate share of a first Journal save ≤ 150 ms at 8 workers (from 672); the crossover and the 50 ms point of §3 measured and recorded, and the constant set by the round 2 m7 rule; peak memory of the chunk outputs on the 100k fixture recorded (§1 memory). Mutants: assemble chunks in completion order; **when the output is short, call `compress_vec` again on the same compressor instead of restarting** (round 2 m2; with the forced-capacity test of D1 (5) run through workers, the bytes differ). |
+| **D3** reuse | `ooxml-core` rebase keeps the per-part table (§4); the writer consults it under the §4 conditions; `ooxml-xlsx` needs nothing new beyond D1 | 100k fixture, R = 1,024, a later save of the same Journal after 10 local cells: deflate share ≤ 50 ms; the output equals a fresh `Journal::from_bytes(prev)` + the same edit, **byte for byte**; a declined rebase drops the table and the next save is still byte-equal; **M2**: after a rebase, replace the sheet's tree through a registry plan with a different document whose row groups contain the same text for some keys, save, and get bytes equal to a fresh compression of that text. Mutants: skip the byte comparison (a changed chunk reuses old bytes → content check fails); keep the table after a decline; **drop the `Arc::ptr_eq` check and compare against the current tree's source instead of the table's** (round 2 m3; the registry-plan test fails). The PR states that `ptr_eq` is a narrowing only (§4). |
 | **D4** level | Public opt-in `Journal::set_deflate_level(u8)` (0–9; `Err(InvalidArgument)` otherwise, nothing changed), applies to fresh parts only (chunked or not), default 6; level stored in the reuse table (§4) | Bytes at 6 unchanged; level 3 on the 100k fixture ≤ 25 ms at 8 workers; a refused level leaves the next save byte-identical to one without the call; **m3**: a save after changing the level equals a reopen + the same edit at that level, byte for byte. Mutant: leave the level out of the table check (the m3 test fails). Record the API in a post-acceptance note. |
 
 **Readers (D1 acceptance, m4).** A chunked 100k sheet (R = 1,024, level 6) is checked by:
@@ -370,7 +426,7 @@ chunked writer's entry point alone on the sheet text. The PR says which.
 - **256 rows per chunk.** About 5 ms faster on a local later save (19.4 vs 24.4 ms) but +1.02%
   instead of +0.24% size on every large write. Not chosen (§0 item 2).
 - **`N mod R = 1` boundaries** (revision 1). Sparse sheets lose their cuts (rows 257, 513, … may be
-  empty; a sheet with only even rows never splits). Replaced by the `N div R` change rule.
+  empty; a sheet with only even rows never splits). Replaced by the row-group change rule (§2).
 - **Reuse keyed by a hash** instead of a byte comparison. It would let plain `Workbook` reuse too,
   but it needs a strong hash in core (none in std; `sha2` is only in `ooxml-xlsx`), and a weak
   one risks silently wrong output. The byte comparison is cheaper (4.9 ms for 37 MiB) and needs
@@ -396,9 +452,9 @@ chunked writer's entry point alone on the sheet text. The PR says which.
   **of the same Journal** (S3). A Journal's first save goes from about 1,561 to about 970 ms; its
   later local-edit saves are then bounded by the rebase and derived state (about 890 ms). Wasm gets
   the later-save gain. No new crate.
-- Negative: an edited worksheet with more than one 1,024-row group comes out about 0.24% larger, and
+- Negative: an edited worksheet of at least 1 MiB with more than one 1,024-row group comes out about 0.24% larger, and
   its compressed bytes differ from what earlier versions wrote (once). A save of more than 4 MiB of
-  sheet text starts up to 8 threads on native by default. About 250 lines in core (writer, helper,
+  sheet text (the §3 threshold) starts up to 8 threads on native by default. About 250 lines in core (writer, helper,
   table), plus a boundary scan in xlsx.
 - Unchanged: the decompressed bytes of every part, every untouched entry, every export path, and
   docx/pptx output.
