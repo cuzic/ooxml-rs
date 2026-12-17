@@ -368,7 +368,9 @@ impl Journal {
         let mut shadow = Journal::open_shadow(&base)?;
         crate::workbook::prof("open: open_shadow", t0);
         let t0 = crate::workbook::tick();
-        let (base_counts, base_sst) = shadow.base_counts()?;
+        // the activation's scan memo describes the Base (nothing is edited yet): the first save's
+        // style refresh takes it as a later save takes the last save's
+        let (base_counts, base_sst, style_scan) = shadow.base_counts_and_memo()?;
         crate::workbook::prof("open: base_counts", t0);
         let t0 = crate::workbook::tick();
         let sheets = sheet_ids(&mut shadow)?;
@@ -418,7 +420,7 @@ impl Journal {
             broken: false,
             calc_cache: None,
             style_comparison: StyleComparison::default(),
-            style_scan: None,
+            style_scan,
             generation: 0,
             stale: None,
             quiet_keys: false,

@@ -406,12 +406,13 @@ fn reads_original(wb: &Workbook, name: &str) -> bool {
 }
 
 /// The part was re-registered by a registry plan (detached): its tree is not its original bytes.
+/// A worksheet `select_tab` alone staged from its original's parse keeps them (its tree's source).
 fn original_lost(wb: &Workbook, name: &str) -> bool {
     #[cfg(test)]
     if crate::mutant_hooks::on(crate::mutant_hooks::Hook::ScanMemoIgnoresDetached) {
         return false;
     }
-    wb.pkg.is_detached(name)
+    wb.pkg.is_detached(name) && !wb.views_only_original(name)
 }
 
 /// `s` of an SML `c` or `row`, `style` of an SML `col`, as `scan_sheet` reads it.

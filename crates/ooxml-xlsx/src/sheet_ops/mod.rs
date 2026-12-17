@@ -832,6 +832,13 @@ impl Workbook {
         }
         #[cfg(test)]
         let deleting = change.deleting;
+        // a views-only worksheet whose tree is its original entry's parse (not detached before
+        // this op): the rebase and the style scan may take it as an edited, not a replaced, part
+        #[cfg(test)]
+        let takes_detached = crate::mutant_hooks::on(crate::mutant_hooks::Hook::ViewsOnlyTakesDetached);
+        #[cfg(not(test))]
+        let takes_detached = false;
+        let original_views: Vec<String> = views_only.iter().filter(|p| takes_detached || !self.pkg.is_detached(p)).cloned().collect();
         let Change { filter_edit, docs, bytes, rewritten, allow_empty, keep, removed_shared_refs, style_removal, narrow, mut touched, .. } = change;
         touched.extend(docs.keys().filter(|k| !views_only.contains(*k)).chain(bytes.keys()).cloned());
         #[cfg(test)]
@@ -843,7 +850,10 @@ impl Workbook {
             plan.stage_part(&self.pkg, &part, b)?;
         }
         steps(&mut plan, &self.pkg)?;
-        self.finish(plan, Change { filter_edit, rewritten, allow_empty, removed_shared_refs, keep, style_removal, narrow, touched, #[cfg(test)] deleting, #[cfg(test)] deleted_refs, ..Change::default() })
+        let out = self.finish(plan, Change { filter_edit, rewritten, allow_empty, removed_shared_refs, keep, style_removal, narrow, touched, #[cfg(test)] deleting, #[cfg(test)] deleted_refs, ..Change::default() })?;
+        // after the rebuild, which clears the set
+        self.views_only.extend(original_views);
+        Ok(out)
     }
 
     /// Stages the change's clones into `plan`, then applies and rebuilds

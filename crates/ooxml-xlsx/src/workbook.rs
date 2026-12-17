@@ -262,6 +262,12 @@ pub struct Workbook {
     template_sheet_taken: bool,
     /// `sheetId`s of sheets deleted in this session (never reused).
     pub(crate) removed_sheet_ids: Vec<u32>,
+    /// Worksheets that `select_tab` alone staged (ADR-0024 C6f follow-up 6 (b)) from a tree that
+    /// was not detached, with no registry plan applied and no rebuild since: detached, but their
+    /// tree is the original entry's parse (shared source) with `tabSelected` changed, and their
+    /// census slice describes them. Read by [`Workbook::views_only_original`]; cleared by every
+    /// rebuild, every registry edit and the rebase.
+    pub(crate) views_only: HashSet<String>,
     pub(crate) table_high_water: u32,
     pub(crate) table_names: Option<HashMap<String, Vec<String>>>,
     pub(crate) objects: crate::images::ObjectState,
@@ -308,6 +314,7 @@ impl Workbook {
             from_template: self.from_template,
             template_sheet_taken: self.template_sheet_taken,
             removed_sheet_ids: self.removed_sheet_ids.clone(),
+            views_only: self.views_only.clone(),
             table_high_water: self.table_high_water,
             table_names: self.table_names.clone(),
             objects: self.objects.clone(),
@@ -446,6 +453,7 @@ impl Workbook {
             from_template: false,
             template_sheet_taken: false,
             removed_sheet_ids: Vec::new(),
+            views_only: HashSet::new(),
             table_high_water: 0,
             table_names: None,
             objects: Default::default(),
@@ -483,6 +491,7 @@ impl Workbook {
     /// whenever the old state cannot be vouched for (an edit block, a `bx` formula, a
     /// sheet list that is not the old one under the map) the whole rebuild is done.
     pub(crate) fn rebuild_narrow(&mut self, allow_empty: bool, narrow: Option<Narrow<'_>>) -> Result<()> {
+        self.views_only.clear();
         #[cfg(test)]
         let narrow = narrow.filter(|_| !NARROW_OFF.with(std::cell::Cell::get));
         let narrow = narrow.filter(|_| !self.sheets.is_empty() && self.census.block.is_none() && !self.census.bx_any);
@@ -605,20 +614,7 @@ impl Workbook {
             same("the shared-string cache", format!("{:?}", self.shared_strings), format!("{:?}", full.shared_strings));
         }
         same("census cells", format!("{:?}", self.census.cells), format!("{:?}", full.census.cells));
-        let dump = |c: &Census| {
-            let mut pos: Vec<_> = c.by_pos.iter().map(|(&(s, at), &fid)| format!("{s}!{at}->{fid}")).collect();
-            pos.sort();
-            let mut vm: Vec<_> = c.vm_cells.iter().map(|(s, at)| format!("{s}!{at}")).collect();
-            vm.sort();
-            let mut imp: Vec<_> = c.implicit_references.iter().copied().collect();
-            imp.sort();
-            let mut cms: Vec<_> = c.dynamic_cms.iter().copied().collect();
-            cms.sort_unstable();
-            let mut dist: Vec<_> = c.disturbed.iter().copied().collect();
-            dist.sort_unstable();
-            format!("{pos:?} {vm:?} {imp:?} {:?} {} {cms:?} {dist:?}", c.block, c.bx_any)
-        };
-        same("the census index", dump(&self.census), dump(&full.census));
+        same("the census index", census_dump(&self.census), census_dump(&full.census));
         // the kept contexts and indexes against ones read from the package
         let (contexts, indexes) = (std::mem::take(&mut self.contexts), std::mem::take(&mut self.indexes));
         for (&k, c) in &contexts {
@@ -1147,6 +1143,22 @@ thread_local! {
     /// were not reused), on this thread.
     pub(crate) static NARROWED: std::cell::Cell<(u32, u32)> = const { std::cell::Cell::new((0, 0)) };
     pub(crate) static NARROW_MUTANT: std::cell::Cell<NarrowMutant> = const { std::cell::Cell::new(NarrowMutant::None) };
+}
+
+/// A census's index, sorted, for the tests' comparisons with a whole scan.
+#[cfg(test)]
+pub(crate) fn census_dump(c: &Census) -> String {
+    let mut pos: Vec<_> = c.by_pos.iter().map(|(&(s, at), &fid)| format!("{s}!{at}->{fid}")).collect();
+    pos.sort();
+    let mut vm: Vec<_> = c.vm_cells.iter().map(|(s, at)| format!("{s}!{at}")).collect();
+    vm.sort();
+    let mut imp: Vec<_> = c.implicit_references.iter().copied().collect();
+    imp.sort();
+    let mut cms: Vec<_> = c.dynamic_cms.iter().copied().collect();
+    cms.sort_unstable();
+    let mut dist: Vec<_> = c.disturbed.iter().copied().collect();
+    dist.sort_unstable();
+    format!("{pos:?} {vm:?} {imp:?} {:?} {} {cms:?} {dist:?}", c.block, c.bx_any)
 }
 
 #[cfg(test)]

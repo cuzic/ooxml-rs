@@ -1380,6 +1380,14 @@ impl Workbook {
         if let Err(e) = self.fault_point(Step::Registry) {
             return self.finish_apply(Err(e));
         }
+        // the plan may restage a worksheet `select_tab` staged (`Workbook::views_only`)
+        #[cfg(test)]
+        let keep = crate::mutant_hooks::on(crate::mutant_hooks::Hook::ViewsOnlyKeptOnRegistryEdit);
+        #[cfg(not(test))]
+        let keep = false;
+        if !keep {
+            self.views_only.clear();
+        }
         if let Err(e) = self.pkg.apply(registry) {
             // only StalePlan, returned before anything changed
             self.poisoned = None;

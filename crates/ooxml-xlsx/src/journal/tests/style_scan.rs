@@ -42,6 +42,10 @@ fn saves_with_the_scan_memo_equal_saves_without_it() {
             j.set_save_policy(policy);
             let mut out = Vec::new();
             let hits = SCAN_MEMO_HITS.get();
+            // the open's memo too
+            if !memo {
+                j.style_scan = None;
+            }
             put(&mut j, on(0, 0, 0, CellCall::Font(bold())));
             out.push(j.save().unwrap());
             for (sheet, call) in [
