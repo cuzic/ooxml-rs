@@ -4605,3 +4605,49 @@ Numbers follow the bibliography compiled for this ADR (Evidence, above).
   a `Rebase` save). Hand mutants: the write's activation without the counts (killed by that test), the save
   cloning the counts instead of taking them (killed by it and by
   `saves_with_the_open_counts_equal_saves_without_them`), the replay dropping them (killed by the first).
+- **A row or column op walks the edited sheet once for its plan and renumbers by path (2026-12-17).** Follow-up of
+  "a row or column op adds its seed formulas by mark" (its "what remains"). (a) *Profile* (release, `--all-features`,
+  `measure::structural_ops_cost` with `OOXML_KR_ONLY=insert_rows,delete_rows OOXML_PHASES=1`, 100,000 rows, 2,000
+  session writes, main 469794ad, test-only timers inside the phases). A Journal `append` of `insert_rows(5, 1)` took
+  1,400-1,540 ms: `validate` 176-196 ms, `plan_formulas` 178-206, the features 143-158 (of which `formula_paths` of
+  the big sheet 75-91 and `completeness` 65-68), the retain, check and strip plan 74-91, the apply 353-419 (of which
+  `renumber` 289-340), the rebuild 422-432 (`formula_census` 208-219, `load_context(first_visible)` 205-209);
+  `delete_rows` the same. Two of these repeat work on the edited sheet's tree. `validate` walks every row and cell
+  and parses each `r`; `formula_paths` walked the same tree again for the cells with an `f` child and parsed their
+  `r` again. `renumber` took every row and cell lens by finding `sheetData` under the root again (a lens from the
+  root, a search of its children, then the row and the cell), about 1.2 million times here, and `validate` had
+  formatted each moved cell's new `r` into its own `String` beforehand. (b) *Change.* `GridPlan::validate`
+  records the child index of the `sheetData` it walks (the root's first, as before) and, in the same walk, every
+  cell with an `f` child (row and cell child index, parsed `r`), in document order; the edited sheet's
+  `formula_paths` takes its edits from that list (other sheets still walk theirs). `renumber` finds `sheetData`
+  once and takes each row and cell lens by its path under it (`lens_mut_at`); a moved cell's new `r` is kept as a
+  `CellIndex` and formatted into one reused buffer at the write. *Why equal.* The walks are the same iteration
+  (the root's first `sheetData`, its `row` children, their `c` children, by child index), `formula_paths`' test
+  was "has an `f` child and `CellIndex::parse(r)` succeeds", and `validate` has already parsed every such `r` with
+  `CellIndex::parse` (it refuses the op otherwise); nothing changes the tree between the two (the names part, the
+  plan and the features read only). The renumbering makes the same `set_attr` / `remove_attr` calls, with the same
+  values (the `Display` of the same `CellIndex`), on the same nodes and in the same order; only the way to the node
+  changed. `sheet_data` still runs once before any write, so a missing `sheetData` or a root that is not a
+  worksheet fails as before, and an op that renumbers nothing does not call it, as before. No public API, no
+  `ooxml-core` change, no new refusal, error or error order. (c) *Checks.* `VERIFY_RENUMBER` (tests, on by default;
+  `measuring()` turns it off) runs the old search on a copy of the tree and asserts the same tree, its dirty
+  flags and counts included (`Debug` of the root); `VERIFY_FORMULA_PATHS` runs the second walk on a copy of the
+  edits and asserts the same paths and the same edits left. Every structural test and oracle runs through both.
+  `journal/tests/grid_walk.rs`: a row insert above a shared group with a formula that does not move but is
+  rewritten and a formula on another sheet, a row delete, a column insert and delete (spans), each with the
+  verification on and off and the same output. Hand mutants: a moved cell not renumbered (`self.cells` from the
+  second) fails the three `grid_walk` tests and 17 or more `journal::tests::structural` tests; formula cells listed only
+  when they move fails `row_inserts_rewrite_moved_and_unmoved_formulas` (the unmoved `H1` keeps an edit:
+  "structural formula has no editable cell") and 7 `journal::tests::structural` tests.
+  (d) *Cost* (release, `--all-features`, `structural_ops_cost`, `OOXML_KR_ONLY=insert_rows,delete_rows`, 100,000
+  rows, median of 3; before = main 469794ad in its own worktree and target dir, run right after this branch,
+  both with the same `measure.rs` reporting; load average 7.9 -> 9.7 for this branch, 9.7 -> 6.6 for main).
+  Journal `append`: `insert_rows` 1,408 -> **1,213 ms**, `delete_rows` 1,424 -> **1,221 ms**; the sequential op
+  1,552 -> 1,317 and 1,519 -> 1,345 ms. By phase: `validate` 171-190 -> 78-101 ms (the `String` per moved cell),
+  the features 139-155 -> 80-89 (`formula_paths` of the big sheet), the apply 363-453 -> 265-363 (`renumber`). The
+  `Rebase` save after the op is unchanged (1,628 / 1,620 -> 1,645 / 1,683 ms, within the machine's noise; the save
+  runs no grid op). *Output.* The Journal's `Rebase` save and the sequential `to_bytes` after `insert_rows`,
+  `delete_rows`, `insert_cols` and `delete_cols`, at 10,000 and 100,000 rows, plain and with `OOXML_STYLED=1`, hash
+  the same on main and on this branch (16 pairs). *Not done:* the rebuild (`formula_census` and the context of the
+  first visible sheet, about 0.43 s) and `plan_formulas` (about 0.19 s) are left: making them cheaper means moving
+  the edited sheet's census and row index by the op, which this note does not argue for.

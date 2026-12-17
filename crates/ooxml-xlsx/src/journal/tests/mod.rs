@@ -14,6 +14,7 @@ mod keep;
 mod keys;
 mod measure;
 mod narrow;
+mod grid_walk;
 mod seed_dedup;
 mod open_counts;
 mod sst_scan;
