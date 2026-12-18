@@ -4702,5 +4702,12 @@ Numbers follow the bibliography compiled for this ADR (Evidence, above).
   fails, and a shorter log (`truncate`) saves. A part only copied from the Base is never refused, so a
   Journal `open` accepted still saves when its ops grow no part past the limit. **Removed:** `SavePolicy`,
   `OOXML_SAVE_POLICY`, `DEFAULT_POLICY`, `set_save_policy`, `PolicyGuard`, the `NoReopen` mutant, the
-  Reopen-only proptests and fixed cases, `outcomes().1`. **CI time** (PR's CI run, `ooxml-xlsx` lib
-  tests): CI_TIMES_TBD. Details in ADR-0029's note R2.
+  Reopen-only proptests and fixed cases, `outcomes().1`. **CI time:** CI times, from the "test, clippy, codegen --check" job's log (wall clock in a parallel run,
+  start taken as the "running for over 60 seconds" line minus 60 s): the deleted reopen tests, last
+  run on main `c9c9434e`'s CI (they cannot run in this PR's), took about 182 s
+  (`oracle12_under_reopen`), 132 s (its structural twin), 115 s and 88 s
+  (`bisimulation_after_a_reopened_save` and its structural twin), about 517 s in all; the
+  forced-full runs in PR #629's CI (head `b2aa4eca`) took about 137 s and 110 s (oracle 12 and
+  12s) and 88 s and 64 s (oracle 13 and 13s), about 399 s. The `ooxml-xlsx` lib suite took
+  2,193 s on main `c9c9434e` and 1,544 s on PR #629; the job took 54 min and 40 min (the
+  runners differ, so the difference is not all R2's).. Details in ADR-0029's note R2.

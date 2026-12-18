@@ -773,12 +773,20 @@ were:
   Release, `--all-features`, `PROPTEST_RNG_SEED=7`, 2,000 cases each (`OOXML_J0_CASES`,
   `OOXML_J3C_CASES`): oracles 12, 12s, 13 and 13s, each also with the full rebuild forced, all
   pass (8 tests, 104 s, load average 7.1 before and 9.2 after on the shared 32-thread host).
-  (f) *Tests whose subject moved.* `the_scan_of_a_rebased_tree_keeps_the_part_size_limit`
+  (e) *Tests whose subject moved.* `the_scan_of_a_rebased_tree_keeps_the_part_size_limit`
   (PR #611 m1) built a rebased tree above the limit, which the core now declines: it becomes
   `a_sheet_grown_past_the_part_size_limit_is_not_rebased`, and its hook `ScanSourceIgnoresLimit`
   is removed (the scan's check stays as a second guard that nothing reaches). The core's
   `numbered_names_refresh_after_rebase_after_save` padded the replaced rels part above the limit;
-  it now asserts that decline and checks the numbered names on a rebase within the limit. (e) *CI time.* CI_TIMES_TBD.
+  it now asserts that decline and checks the numbered names on a rebase within the limit. (f) *CI time.* CI times, from the "test, clippy, codegen --check" job's log (wall clock in a parallel run,
+  start taken as the "running for over 60 seconds" line minus 60 s): the deleted reopen tests, last
+  run on main `c9c9434e`'s CI (they cannot run in this PR's), took about 182 s
+  (`oracle12_under_reopen`), 132 s (its structural twin), 115 s and 88 s
+  (`bisimulation_after_a_reopened_save` and its structural twin), about 517 s in all; the
+  forced-full runs in PR #629's CI (head `b2aa4eca`) took about 137 s and 110 s (oracle 12 and
+  12s) and 88 s and 64 s (oracle 13 and 13s), about 399 s. The `ooxml-xlsx` lib suite took
+  2,193 s on main `c9c9434e` and 1,544 s on PR #629; the job took 54 min and 40 min (the
+  runners differ, so the difference is not all R2's)..
 
 ## Appendix A. The spike patch
 
