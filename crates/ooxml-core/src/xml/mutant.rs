@@ -52,6 +52,16 @@ pub(crate) enum Mutant {
     RegistriesKept,
     /// The part size limit is checked on parts copied from the original too (ADR-0029 round 2 M1).
     PartLimitOnKeep,
+    /// ADR-0030 D1: the chunked stream has no final `03 00` block.
+    ChunkTerminatorDropped,
+    /// ADR-0030 D1: the entry's CRC-32 is the first chunk's only.
+    ChunkCrcFirstOnly,
+    /// ADR-0030 D1: a chunk starts with the previous chunk compressed (in any save) as its dictionary.
+    ChunkSharedDictionary,
+    /// ADR-0030 D1: a short output buffer grows by small steps on the same compressor (not §1).
+    ChunkGrowsInSteps,
+    /// ADR-0030 D1: parts under 1 MiB are chunked too.
+    ChunkAnySize,
 }
 
 thread_local! {

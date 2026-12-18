@@ -94,7 +94,7 @@ impl Package {
             plans.push(plan);
             fresh.push(content);
         }
-        // The same writing as `write_with_compression(None, None)`.
+        // The same writing as `write_with_compression(None, None, true)`.
         let mut zw = ZipWriter::new(Cursor::new(Vec::new()));
         let mut archive = self.archive.clone();
         for (part, content) in self.parts.iter().zip(&fresh) {
@@ -105,12 +105,12 @@ impl Package {
                         CompressionMethod::Stored => CompressionMethod::Stored,
                         _ => CompressionMethod::Deflated,
                     };
-                    let options = SimpleFileOptions::default().compression_method(method).compression_level(None);
-                    zw.start_file(part.name.as_str(), options)?;
-                    match content {
-                        Fresh::Tree(s) => zw.write_all(s.as_bytes())?,
-                        Fresh::Bytes(b) => zw.write_all(b)?,
-                    }
+                    let bytes = match content {
+                        Fresh::Tree(s) => s.as_bytes(),
+                        Fresh::Bytes(b) => b,
+                    };
+                    let boundaries = self.chunk_boundaries_of(&part.name);
+                    chunked::write_fresh(&mut zw, &part.name, bytes, method, boundaries, chunked::ZIP32_LIMIT)?;
                 }
             }
         }

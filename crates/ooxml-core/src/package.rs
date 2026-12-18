@@ -34,7 +34,10 @@ use crate::opc::{CONTENT_TYPES_PART, ContentTypes, REL_OFFICE_DOCUMENT, Relation
 use crate::xml::{ParseOptions, XmlDocument};
 
 mod add;
+mod chunked;
 mod rebase;
+#[doc(hidden)]
+pub use chunked::{ChunkBoundaries, ChunkKey};
 pub use rebase::{Rebase, RebaseDeclined, RebasableBytes};
 pub use add::{
     IncomingRelationship, PartContent, PartNameRequest, RELATIONSHIPS_CONTENT_TYPE, RegistryPlan, RegistryRefusal, RemovedParts, Target,
@@ -193,6 +196,8 @@ pub struct Package {
     /// `(relationships part, Id)` removed in this session: a new `Id` stays
     /// above them (session high-water; ADR-0009 review m2).
     removed_rel_ids: Vec<(String, String)>,
+    /// Chunk boundary functions by content type (ADR-0030 §2).
+    chunk_boundaries: Vec<(String, ChunkBoundaries)>,
 }
 
 impl Package {
@@ -212,6 +217,7 @@ impl Package {
             generation: self.generation,
             removed_names: self.removed_names.clone(),
             removed_rel_ids: self.removed_rel_ids.clone(),
+            chunk_boundaries: self.chunk_boundaries.clone(),
         }
     }
 
@@ -290,6 +296,7 @@ impl Package {
             generation: 0,
             removed_names: Vec::new(),
             removed_rel_ids: Vec::new(),
+            chunk_boundaries: Vec::new(),
         };
         pkg.content_types = ContentTypes::parse(&pkg.read_part(CONTENT_TYPES_PART)?)?;
         // matched as the registry matches it (OPC names are case-insensitive;
@@ -695,14 +702,31 @@ impl Package {
         Some(self.part_name(&target).map(str::to_owned).unwrap_or(target))
     }
 
+    /// Registers the chunk boundary function of a content type (ADR-0030 §2):
+    /// a fresh `Deflated` part of that type with at least 1 MiB of text that
+    /// `boundaries` cuts into two or more chunks is written as a chunked
+    /// DEFLATE stream by [`Self::to_bytes`], [`Self::write_to`],
+    /// [`Self::save`] and [`Self::to_bytes_rebasable`]. A second call for the
+    /// same type replaces the first. Changes no content.
+    #[doc(hidden)]
+    pub fn set_chunk_boundaries(&mut self, content_type: &str, boundaries: ChunkBoundaries) {
+        self.chunk_boundaries.retain(|(t, _)| t != content_type);
+        self.chunk_boundaries.push((content_type.to_owned(), boundaries));
+    }
+
+    fn chunk_boundaries_of(&self, part: &str) -> Option<ChunkBoundaries> {
+        let content_type = self.content_type(part)?;
+        self.chunk_boundaries.iter().find(|(t, _)| t == content_type).map(|&(_, f)| f)
+    }
+
     /// Writes the package. `Raw` and dirty-free `Parsed` parts are
     /// raw-copied; part order is preserved.
     pub fn write_to<W: Write + Seek>(&self, writer: W) -> Result<W> {
-        self.write_with_compression(writer, None, None)
+        self.write_with_compression(writer, None, None, true)
     }
 
     fn write_with_compression<W: Write + Seek>(
-        &self, writer: W, compression: Option<CompressionMethod>, deflate_level: Option<i64>,
+        &self, writer: W, compression: Option<CompressionMethod>, deflate_level: Option<i64>, chunk: bool,
     ) -> Result<W> {
         let mut zw = ZipWriter::new(writer);
         let mut archive = self.archive.clone();
@@ -734,7 +758,10 @@ impl Package {
                     let options = options
                         .compression_method(method)
                         .compression_level(deflate_level.filter(|_| method == CompressionMethod::Deflated));
-                    if requested.is_some() && directory && bytes.is_empty() {
+                    if requested.is_none() {
+                        let boundaries = self.chunk_boundaries_of(&part.name).filter(|_| chunk);
+                        chunked::write_fresh(&mut zw, &part.name, &bytes, method, boundaries, chunked::ZIP32_LIMIT)?;
+                    } else if directory && bytes.is_empty() {
                         zw.add_directory(part.name.as_str(), options)?;
                     } else {
                         zw.start_file(part.name.as_str(), options)?;
@@ -755,14 +782,21 @@ impl Package {
     /// Entries already using the requested method can retain their raw bytes.
     pub fn to_bytes_with_compression(&self, compressed: bool) -> Result<Vec<u8>> {
         let method = if compressed { CompressionMethod::Deflated } else { CompressionMethod::Stored };
-        Ok(self.write_with_compression(Cursor::new(Vec::new()), Some(method), None)?.into_inner())
+        Ok(self.write_with_compression(Cursor::new(Vec::new()), Some(method), None, false)?.into_inner())
     }
 
     /// Serializes each file using DEFLATE at the requested compression level.
     pub fn to_bytes_with_deflate_level(&self, level: u8) -> Result<Vec<u8>> {
         Ok(self.write_with_compression(
-            Cursor::new(Vec::new()), Some(CompressionMethod::Deflated), Some(i64::from(level)),
+            Cursor::new(Vec::new()), Some(CompressionMethod::Deflated), Some(i64::from(level)), false,
         )?.into_inner())
+    }
+
+    /// [`Self::to_bytes`] with every fresh part written as one stream, as
+    /// before ADR-0030: what the xlsx export paths write (§2).
+    #[doc(hidden)]
+    pub fn to_bytes_unchunked(&self) -> Result<Vec<u8>> {
+        Ok(self.write_with_compression(Cursor::new(Vec::new()), None, None, false)?.into_inner())
     }
 
     /// Saves atomically: writes a temporary file next to `path`, syncs it,

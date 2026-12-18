@@ -373,6 +373,8 @@ dependencies = [
 name = "ooxml-core"
 version = "0.1.0"
 dependencies = [
+ "crc32fast",
+ "flate2",
  "quick-xml",
  "thiserror",
  "zip",
