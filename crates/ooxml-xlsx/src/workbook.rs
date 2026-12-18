@@ -345,6 +345,12 @@ impl Workbook {
 
     /// Opens a workbook from bytes.
     pub fn from_bytes(bytes: impl Into<std::sync::Arc<[u8]>>) -> Result<Self> {
+        #[cfg(test)]
+        if crate::mutant_hooks::on(crate::mutant_hooks::Hook::ChunkRegisterOnlyFromBytes) {
+            let mut pkg = Package::from_bytes(bytes)?;
+            pkg.set_chunk_boundaries(CT_WORKSHEET, crate::sheet_chunks::boundaries);
+            return Self::from_package(pkg);
+        }
         Self::from_package(Package::from_bytes(bytes)?)
     }
 
@@ -424,7 +430,16 @@ impl Workbook {
         Self::load_package(Package::from_bytes(bytes)?, true)
     }
 
+    /// Every `Workbook` is built here, so every xlsx `Package` gets the
+    /// worksheet chunk boundaries (ADR-0030 §2, round 2 m6).
     fn load_package(mut pkg: Package, allow_empty: bool) -> Result<Self> {
+        #[cfg(test)]
+        let register = !crate::mutant_hooks::on(crate::mutant_hooks::Hook::ChunkRegisterOnlyFromBytes);
+        #[cfg(not(test))]
+        let register = true;
+        if register {
+            pkg.set_chunk_boundaries(CT_WORKSHEET, crate::sheet_chunks::boundaries);
+        }
         let l = Loaded::load(&mut pkg, allow_empty, None)?;
         let mut wb = Self {
             pkg,
@@ -1028,7 +1043,8 @@ impl Workbook {
             (Some(false), _) => package.to_bytes_with_compression(false)?,
             (_, Some(level)) => package.to_bytes_with_deflate_level(level)?,
             (Some(true), _) => package.to_bytes_with_compression(true)?,
-            (None, _) => package.to_bytes()?,
+            // the export paths are written as before ADR-0030 (§2)
+            (None, _) => package.to_bytes_unchunked()?,
         })
     }
 

@@ -59,6 +59,12 @@ pub(crate) enum Hook {
     SstScanReusesEdited,
     /// The `t="s"` count from the edits does not subtract what the serializer no longer writes.
     SstDeltaIgnoresRemoved,
+    /// ADR-0030 D1: cut before rows with `N mod 1024 = 1` (revision 1's rule).
+    ChunkModRows,
+    /// ADR-0030 D1: the sheet header goes into the first row chunk.
+    ChunkHeaderInFirstRows,
+    /// ADR-0030 D1: the chunk boundaries are registered in `Workbook::from_bytes` only.
+    ChunkRegisterOnlyFromBytes,
 }
 
 thread_local! {
