@@ -32,8 +32,9 @@ use crate::name::QName;
 use crate::xml::write::{escape_text, render_open_tag, render_preserved_tag};
 use crate::xml::{DocToken, RawItem, XmlDocument};
 
-/// Why a tree cannot be rebased. The caller keeps the serialized bytes and
-/// falls back to reopening them.
+/// Why a saved output cannot become the package's original. The bytes are still
+/// [`Package::to_bytes`](crate::Package::to_bytes)'s; the caller fails the save
+/// (ADR-0029: there is no reopen to fall back to).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[non_exhaustive]
 pub enum RebaseDeclineReason {
@@ -54,6 +55,11 @@ pub enum RebaseDeclineReason {
     StrictPackage,
     /// The output's zip does not match the package's parts.
     OutputUnreadable,
+    /// A part the save wrote (a re-rendered tree or replaced bytes) is longer
+    /// than the package's `max_part_bytes`: an open of the output would refuse
+    /// to read it with `PartTooLarge`. A part copied from the original
+    /// unchanged is not checked (ADR-0029 §0, decision 4).
+    PartTooLarge,
 }
 
 impl std::fmt::Display for RebaseDeclineReason {
@@ -65,6 +71,7 @@ impl std::fmt::Display for RebaseDeclineReason {
             RebaseDeclineReason::PackageTooLarge => f.write_str("the output exceeds the package size limit"),
             RebaseDeclineReason::StrictPackage => f.write_str("the output is an ECMA-376 Strict package"),
             RebaseDeclineReason::OutputUnreadable => f.write_str("the output's zip does not match the package's parts"),
+            RebaseDeclineReason::PartTooLarge => f.write_str("a part the save wrote exceeds the part size limit"),
         }
     }
 }

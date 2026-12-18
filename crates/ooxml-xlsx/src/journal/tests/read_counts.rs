@@ -12,7 +12,6 @@ use super::commit::{open, run_ops};
 use super::fixtures::{custom_styles, package, plain};
 use super::sheets::{del, ren};
 use super::*;
-use crate::journal::SavePolicy;
 use crate::journal::ids::{Axis, StepKind};
 use crate::journal::op::BarrierCall::SetSheetState;
 use crate::read_counts::{NAMES, get};
@@ -49,7 +48,6 @@ fn phases() -> Vec<(String, Counts)> {
     let mut seq = |name: &str, steps: &[(&str, Vec<OpInput>)]| {
         let before = get();
         let mut j = open(&base, None);
-        j.set_save_policy(SavePolicy::Rebase);
         out.push((format!("{name}: open"), sub(get(), before)));
         for (label, ops) in steps {
             let before = get();
@@ -57,11 +55,10 @@ fn phases() -> Vec<(String, Counts)> {
             if !ops.is_empty() {
                 out.push((format!("{name}: {label}"), sub(get(), before)));
             }
-            let (reopened, full, before) = (super::rebase::outcomes().1, super::rebase::full_outcomes(), get());
+            let (full, before) = (super::rebase::full_outcomes(), get());
             j.save().unwrap_or_else(|e| panic!("{name}: {label}: {e:?}"));
             out.push((format!("{name}: save after {label}"), sub(get(), before)));
-            assert_eq!(super::rebase::outcomes().1, reopened, "{name}: {label}: the save fell back to a reopen");
-            // ADR-0029 R1: the pinned counts are a vouched save's (a full rebuild loads the whole workbook)
+            // ADR-0029: the pinned counts are a vouched save's (a full rebuild loads the whole workbook)
             assert_eq!(super::rebase::full_outcomes(), full, "{name}: {label}: the save took the full rebuild");
         }
     };

@@ -1,39 +1,24 @@
-//! C6c (ADR-0024 §7.4 C6): the rebase after a save under
-//! [`SavePolicy::Rebase`]. Oracle 13 (a fresh open of the output is the
+//! C6c (ADR-0024 §7.4 C6): the rebase after a save (since ADR-0029 the only
+//! path: no save reopens its output). Oracle 13 (a fresh open of the output is the
 //! reference of the shadow) and oracle 12 are run under it as generated
 //! tests (`bisim.rs`, `oracle1.rs`); this file holds the white-box comparison
-//! of a rebased workbook with a fresh open, the fixed cases, the fallbacks and
-//! the mutants of the rebase.
+//! of a rebased workbook with a fresh open, the fixed cases, the full rebuild,
+//! the failed saves (ADR-0029 R2) and the mutants of the rebase.
 
 use super::bisim::{bisimulate, compare, saved_with, steps};
 use super::commit::{open, parts, run_ops, saved, text};
 use super::fixtures::{group_workbook, meta_workbook, oracle_workbook};
 use super::*;
-use crate::journal::DEFAULT_POLICY;
-use crate::journal::SavePolicy;
 use crate::journal::commit::SaveMutant;
 use crate::journal::rebase::OUTCOMES;
 
-/// Journals opened on this thread while it lives start under `policy`.
-pub(super) struct PolicyGuard(Option<SavePolicy>);
-
-pub(super) fn policy(p: SavePolicy) -> PolicyGuard {
-    PolicyGuard(DEFAULT_POLICY.with(|c| c.replace(Some(p))))
-}
-
-impl Drop for PolicyGuard {
-    fn drop(&mut self) {
-        DEFAULT_POLICY.with(|c| c.set(self.0));
-    }
-}
-
-/// `(rebased, fell back)` saves of this thread so far.
-pub(super) fn outcomes() -> (u32, u32) {
+/// The saves of this thread so far that rebased (vouched or full).
+pub(super) fn outcomes() -> u32 {
     OUTCOMES.with(std::cell::Cell::get)
 }
 
 /// The saves of this thread so far that took the full rebuild (ADR-0029 §1,
-/// outcome 2); each is also in `outcomes().0`.
+/// outcome 2); each is also in `outcomes()`.
 pub(super) fn full_outcomes() -> u32 {
     crate::journal::rebase::FULL_OUTCOMES.get()
 }
@@ -53,19 +38,20 @@ impl Drop for ForceFull {
 }
 
 /// With `OOXML_REBASE_TALLY` set, prints this thread's cumulative saves so far:
-/// rebased, fell back, and the reasons (the last line of a run is its total).
+/// rebased, full, and the reasons a save left the vouched path or failed (the last line of a
+/// run is its total).
 pub(super) fn print_tally(label: &str) {
     if std::env::var_os("OOXML_REBASE_TALLY").is_none() {
         return;
     }
-    let (rebased, fell_back) = outcomes();
+    let rebased = outcomes();
     let reasons = crate::journal::rebase::REASONS.with(std::cell::Cell::get);
     let by: Vec<String> = crate::journal::rebase::REASON_NAMES.iter().zip(reasons).map(|(n, c)| format!("{n}: {c}")).collect();
     let metadata = crate::journal::rebase::unvouched_count("metadata");
     let chartsheets = crate::journal::rebase::unvouched_count("chartsheets/sheet");
     let parts = crate::journal::rebase::UNVOUCHED.with(|m| format!("{:?}", m.borrow()));
     let full = full_outcomes();
-    eprintln!("REBASE_TALLY {label}: rebased {rebased} (full rebuild {full}), fell back {fell_back} ({}), unvouched metadata parts: {metadata}", by.join(", "));
+    eprintln!("REBASE_TALLY {label}: rebased {rebased} (full rebuild {full}) ({}), unvouched metadata parts: {metadata}", by.join(", "));
     let sets = crate::journal::rebase::UNVOUCHED_SETS.with(|m| format!("{:?}", m.borrow()));
     eprintln!("REBASE_SETS {label}: {sets}");
     let rels_alone = crate::journal::rebase::unvouched_count("sheet rels alone");
@@ -76,6 +62,26 @@ pub(super) fn print_tally(label: &str) {
 /// open of the same output, on the Journals' shadows.
 pub(super) fn check_shadow(live: &mut Journal, fresh: &mut Journal, when: &str) -> Result<(), String> {
     crate::workbook::state_diff::workbook_diff(live.shadow_mut(), fresh.shadow_mut()).map_err(|e| format!("{when}: the shadow differs from a fresh open: {e}"))
+}
+
+/// ADR-0029 §5 (the reference that replaces a reopen's bytes): a fresh Journal opened on the
+/// previous output (`prev`) that runs the same ops saves `out`.
+/// The reference's save is not counted in this thread's tallies.
+pub(super) fn same_as_fresh(prev: &[u8], ops: &[OpInput], out: &[u8], when: &str) -> Result<(), String> {
+    use crate::journal::rebase as t;
+    let tallies = (OUTCOMES.get(), t::FULL_OUTCOMES.get(), t::REASONS.get(), t::UNVOUCHED.take(), t::UNVOUCHED_SETS.take());
+    let again = {
+        let mut fresh = open(prev, None);
+        run_ops(&mut fresh, ops);
+        fresh.save()
+    };
+    OUTCOMES.set(tallies.0);
+    t::FULL_OUTCOMES.set(tallies.1);
+    t::REASONS.set(tallies.2);
+    t::UNVOUCHED.set(tallies.3);
+    t::UNVOUCHED_SETS.set(tallies.4);
+    let again = again.map_err(|e| format!("{when}: a fresh Journal: {e:?}"))?;
+    if again == out { Ok(()) } else { Err(format!("{when}: a fresh Journal on the previous output saves other bytes")) }
 }
 
 fn oracle() -> Vec<u8> {
@@ -93,43 +99,35 @@ fn first_session() -> Vec<OpInput> {
     ]
 }
 
-/// Runs `l1`, saves, runs `l2`, saves, once per policy; the outputs and the
-/// shadows (against a fresh open of each output) agree.
+/// Runs `l1`, saves, runs `l2`, saves; the shadows equal a fresh open of each output,
+/// and each output is what a fresh Journal on the previous output writes (§5).
 fn two_sessions(l1: &[OpInput], l2: &[OpInput]) -> (Vec<u8>, Vec<u8>) {
-    let mut outs: Vec<(Vec<u8>, Vec<u8>)> = Vec::new();
-    for p in [SavePolicy::Reopen, SavePolicy::Rebase] {
-        let mut j = open(&oracle(), None);
-        j.set_save_policy(p);
-        run_ops(&mut j, l1);
-        let a = j.save().unwrap();
-        let mut fresh = open(&a, None);
-        check_shadow(&mut j, &mut fresh, "after the first save").unwrap();
-        compare(&mut j, &mut fresh, "after the first save").unwrap();
-        run_ops(&mut j, l2);
-        let b = j.save().unwrap();
-        let mut fresh = open(&b, None);
-        check_shadow(&mut j, &mut fresh, "after the second save").unwrap();
-        compare(&mut j, &mut fresh, "after the second save").unwrap();
-        outs.push((a, b));
-    }
-    assert!(outs[0] == outs[1], "Rebase writes what Reopen writes");
-    outs.remove(1)
+    let base = oracle();
+    let mut j = open(&base, None);
+    run_ops(&mut j, l1);
+    let a = j.save().unwrap();
+    same_as_fresh(&base, l1, &a, "the first save").unwrap();
+    let mut fresh = open(&a, None);
+    check_shadow(&mut j, &mut fresh, "after the first save").unwrap();
+    compare(&mut j, &mut fresh, "after the first save").unwrap();
+    run_ops(&mut j, l2);
+    let b = j.save().unwrap();
+    same_as_fresh(&a, l2, &b, "the second save").unwrap();
+    let mut fresh = open(&b, None);
+    check_shadow(&mut j, &mut fresh, "after the second save").unwrap();
+    compare(&mut j, &mut fresh, "after the second save").unwrap();
+    (a, b)
 }
 
 #[test]
-fn a_rebased_save_is_taken_and_equals_the_reopen() {
-    let before = outcomes();
+fn a_rebased_save_is_taken_and_equals_a_fresh_journal() {
+    let (before, full) = (outcomes(), full_outcomes());
     let (_, second) = two_sessions(
         &first_session(),
         &[num("A5", 8.0), num("A1", 7.0), formula("C1", "A1+3")],
     );
-    let after = outcomes();
-    assert_eq!(
-        after.0 - before.0,
-        2,
-        "both saves of the Rebase run were rebased"
-    );
-    assert_eq!(after.1, before.1, "none fell back");
+    assert_eq!(outcomes() - before, 2, "both saves were rebased");
+    assert_eq!(full_outcomes(), full, "on the vouched path");
     assert!(!second.is_empty());
 }
 
@@ -139,7 +137,6 @@ fn a_rebased_save_is_taken_and_equals_the_reopen() {
 #[test]
 fn a_rebase_keeps_the_untouched_sheet_and_rebuilds_the_touched_one() {
     let mut j = open(&oracle(), None);
-    j.set_save_policy(SavePolicy::Rebase);
     // parse both sheets in the session: a read of Sheet2, a write on Sheet1
     j.read_normalized(1, at("A1")).unwrap();
     // B3 is read by no formula of Sheet2, so the save leaves Sheet2's part alone
@@ -178,9 +175,8 @@ fn a_rebase_keeps_the_untouched_sheet_and_rebuilds_the_touched_one() {
 /// original and old spans).
 #[test]
 fn a_restore_in_the_second_session_reads_the_new_base() {
-    for p in [SavePolicy::Reopen, SavePolicy::Rebase] {
+    {
         let mut j = open(&oracle(), None);
-        j.set_save_policy(p);
         run_ops(
             &mut j,
             &[
@@ -192,11 +188,11 @@ fn a_restore_in_the_second_session_reads_the_new_base() {
         let out1 = j.save().unwrap();
         assert!(
             j.shadow().rerendered_parts().is_empty(),
-            "{p:?}: the output is the original"
+            "the output is the original"
         );
         assert!(
             j.shadow().to_bytes().unwrap() == out1,
-            "{p:?}: the shadow serializes to the output"
+            "the shadow serializes to the output"
         );
         run_ops(
             &mut j,
@@ -210,7 +206,7 @@ fn a_restore_in_the_second_session_reads_the_new_base() {
         let out2 = j.save().unwrap();
         assert!(
             out2 == out1,
-            "{p:?}: a net no-op second session saves the first output"
+            "a net no-op second session saves the first output"
         );
         // the part the second session never changed is the first output's entry
         assert_eq!(
@@ -218,9 +214,8 @@ fn a_restore_in_the_second_session_reads_the_new_base() {
             text(&parts(&out1), "xl/worksheets/sheet2.xml")
         );
     }
-    // with no rebase the shadow keeps the old original: the probe sees it
-    let mut j = open(&oracle(), Some(SaveMutant::NoReopen));
-    j.set_save_policy(SavePolicy::Rebase);
+    // with no core rebase the shadow keeps the old original: the probe sees it
+    let mut j = open(&oracle(), Some(SaveMutant::RebaseKeepsOldPackage));
     run_ops(
         &mut j,
         &[
@@ -237,55 +232,28 @@ fn a_restore_in_the_second_session_reads_the_new_base() {
 }
 
 /// A save a rebase cannot vouch for takes the full rebuild (ADR-0029 R1; it reopened
-/// the output before), and says so in the counters: a sheet rename rewrites the
+/// the output before R1), and says so in the counters: a sheet rename rewrites the
 /// formulas of a worksheet's chart (a hyperlink's relationships part is vouched for
 /// since C6g, an image's drawing since C6j, a worksheet's chart is not).
 #[test]
-fn a_part_outside_the_whitelist_falls_back_to_the_reopen() {
+fn a_part_outside_the_whitelist_takes_the_full_rebuild() {
     let link = || super::sheets::ren("Sheet1", "Data");
     let (before, full_before) = (outcomes(), full_outcomes());
     let mut j = open(&chart_drawing_base(), None);
-    j.set_save_policy(SavePolicy::Rebase);
-    run_ops(&mut j, &[num("B3", 6.0), link()]);
+    let prev = j.base().clone();
+    let ops = [num("B3", 6.0), link()];
+    run_ops(&mut j, &ops);
     let out = j.save().unwrap();
-    let after = outcomes();
-    assert_eq!(
-        (after.0 - before.0, after.1 - before.1, full_outcomes() - full_before),
-        (1, 0, 1),
-        "a new part: the full rebuild, no reopen"
-    );
+    same_as_fresh(&prev, &ops, &out, "save 1").unwrap();
+    assert_eq!((outcomes() - before, full_outcomes() - full_before), (1, 1), "a new part: the full rebuild");
     let mut fresh = open(&out, None);
-    compare(&mut j, &mut fresh, "after the fallback").unwrap();
-    let mut r = open(&chart_drawing_base(), None);
-    run_ops(&mut r, &[num("B3", 6.0), link()]);
-    assert!(r.save().unwrap() == out, "the same bytes as the reopen");
-}
-
-/// A rebuild that fails falls back to the reopen: the save succeeds with the
-/// same bytes and the Journal goes on (Err of the rebase is never the save's Err).
-#[test]
-fn a_failed_rebase_is_a_reopen() {
-    let before = outcomes();
-    let mut j = open(&oracle(), Some(SaveMutant::RebaseFails));
-    j.set_save_policy(SavePolicy::Rebase);
-    run_ops(&mut j, &first_session());
-    let out = j.save().unwrap();
-    let after = outcomes();
-    assert_eq!((after.0 - before.0, after.1 - before.1), (0, 1));
-    let mut r = open(&oracle(), None);
-    run_ops(&mut r, &first_session());
-    assert!(r.save().unwrap() == out, "the reopen's bytes");
-    let mut fresh = open(&out, None);
-    compare(&mut j, &mut fresh, "after the failed rebase").unwrap();
-    // and the Journal is usable
-    run_ops(&mut j, &[num("A2", 3.0)]);
-    j.save().unwrap();
+    compare(&mut j, &mut fresh, "after the full rebuild").unwrap();
+    same_as_fresh(&chart_drawing_base(), &[num("B3", 6.0), link()], &out, "the full rebuild").unwrap();
 }
 
 // ---- the mutants of the rebase (ADR-0024 oracle 9, C6): each is seen by oracle 13's comparison ----
 
 fn seen(m: SaveMutant, needle: &str) {
-    let _g = policy(SavePolicy::Rebase);
     let before = outcomes();
     let r = saved_with(m, &[]);
     assert!(
@@ -293,15 +261,7 @@ fn seen(m: SaveMutant, needle: &str) {
         "{m:?}: {:?}",
         r.map(drop)
     );
-    if m != SaveMutant::NoReopen {
-        assert!(outcomes().0 > before.0, "{m:?}: the save was rebased");
-    }
-}
-
-/// No rebase (the shadow is kept with its old spans, dirty flags and package).
-#[test]
-fn mutant_no_rebase_is_killed() {
-    seen(SaveMutant::NoReopen, "differs from a fresh open");
+    assert!(outcomes() > before, "{m:?}: the save was rebased");
 }
 
 /// A re-rendered sheet the rebase skips: its formulas are missing from the census.
@@ -331,7 +291,6 @@ fn mutant_rebase_keeps_the_old_package_is_killed() {
 /// A save of `ops` on `base` under `Rebase` (with `m`, if any), and the shadow's
 /// comparison with a fresh open of the output.
 fn rebased_diff(base: &[u8], ops: &[OpInput], m: Option<SaveMutant>) -> Result<(), String> {
-    let _g = policy(SavePolicy::Rebase);
     let mut j = open(base, m);
     run_ops(&mut j, ops);
     let out = j.save().unwrap();
@@ -396,17 +355,15 @@ fn mutant_rebase_stale_sst_count_is_killed() {
 /// is no save mutant: the fixture's first session has nothing to restore).
 #[test]
 fn the_mutants_fixture_passes_unmutated() {
-    let _g = policy(SavePolicy::Rebase);
     let before = outcomes();
     saved_with(SaveMutant::NoR2, &[num("A2", 9.0), formula("C3", "A1+A2")]).unwrap();
-    assert!(outcomes().0 > before.0);
+    assert!(outcomes() > before);
 }
 
 /// A second session on a sheet the first never touched, and one a rebase
-/// kept: reads, a refusal and a write go the same on a rebased and a reopened Journal.
+/// kept: reads, a refusal and a write go the same on a rebased and a freshly opened Journal.
 #[test]
 fn the_second_session_goes_the_same_after_a_rebase() {
-    let _g = policy(SavePolicy::Rebase);
     let mut live = open(&oracle(), None);
     run_ops(&mut live, &first_session());
     let bad = c1("A1", CellCall::Formula(String::new()));
@@ -425,36 +382,36 @@ fn the_second_session_goes_the_same_after_a_rebase() {
 
 // ---- generated: coverage of the policy (the oracles themselves are in bisim.rs and oracle1.rs) ----
 
-/// The generators reach saves that are rebased and saves that fall back.
+/// The generators reach rebased saves (the full rebuild is rare: the forced-full oracles and
+/// the fixed cases cover it).
 #[test]
-fn the_generators_reach_rebased_and_reopened_saves() {
+fn the_generators_reach_rebased_saves() {
     use super::oracle1::{FaultQueue, Tally, drive, paired_case_s};
     use proptest::strategy::{Strategy, ValueTree};
     use proptest::test_runner::TestRunner;
-    let _g = policy(SavePolicy::Rebase);
-    let before = outcomes();
+    let before = (outcomes(), full_outcomes());
     let mut runner = TestRunner::deterministic();
-    // (what still falls back is rare since C6j, and may not occur in these cases: the loop
-    // stops at the first one, the fixed cases cover the fallbacks)
+    // (an unvouched save is rare since C6j, and may not occur in these cases: the loop
+    // stops at the first one, the fixed cases cover the full rebuild)
     'cases: for structural in [false, true] {
         let s = paired_case_s(structural);
         for _ in 0..150 {
             let (l1, l2) = s.new_tree(&mut runner).unwrap().current();
             let mut p = drive(&l1, &mut Tally::default(), &mut FaultQueue::new());
             bisimulate(&mut p.j, &super::oracle1::steps_of(&l2), None).unwrap();
-            let seen = outcomes();
+            let seen = (outcomes(), full_outcomes());
             if seen.0 - before.0 > 30 && seen.1 - before.1 > 0 {
                 break 'cases;
             }
         }
     }
-    let after = outcomes();
+    let after = (outcomes(), full_outcomes());
     assert!(
         after.0 - before.0 > 30,
         "rebased saves: {}",
         after.0 - before.0
     );
-    println!("generated saves rebased {}, fell back {}", after.0 - before.0, after.1 - before.1);
+    println!("generated saves rebased {}, full {}", after.0 - before.0, after.1 - before.1);
 }
 
 // ---- the guards of `to_bytes_rebasable`, one by one (each makes the plan `full`; the plain case does not) ----
@@ -462,7 +419,7 @@ fn the_generators_reach_rebased_and_reopened_saves() {
 /// ADR-0029 R1: whether the plan of a package the core rebases is vouched for
 /// (`false`: it is `full`, the save takes the full rebuild). Before R1 these rule
 /// tests read "declined" as "no plan"; now an unvouched save still has a plan.
-pub(super) fn vouched(plan: Option<crate::rebase::WorkbookRebase>) -> bool {
+pub(super) fn vouched(plan: std::result::Result<crate::rebase::WorkbookRebase, ooxml_core::RebaseDeclined>) -> bool {
     !plan.expect("the core rebases: the plan is vouched or full").full
 }
 
@@ -512,43 +469,6 @@ fn the_rebase_declines_what_it_cannot_vouch_for() {
     assert!(j.shadow().to_bytes_rebasable().is_err());
 }
 
-// ---- Strict package: the core declines, the save reopens, which refuses (#532 round 2 m1) ----
-
-/// A package relationship of a Strict namespace is something a reopen refuses
-/// (`StrictNotSupported`), so the core declines the rebase (`StrictPackage`).
-/// The Workbook has no plan; the Journal's save then fails like the reopen
-/// policy's does, leaves the Base and the log alone, and is usable.
-#[test]
-fn a_strict_package_relationship_declines_the_rebase_and_the_reopen_refuses() {
-    let strict = |j: &mut Journal| {
-        let rels = String::from_utf8(j.shadow().pkg.read_part("_rels/.rels").unwrap()).unwrap();
-        let strict = rels.replace(
-            "http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument",
-            "http://purl.oclc.org/ooxml/officeDocument/relationships/officeDocument",
-        );
-        assert_ne!(rels, strict);
-        j.shadow_mut().pkg.set_part("_rels/.rels", strict).unwrap();
-    };
-    let mut j = open(&oracle(), None);
-    run_ops(&mut j, &[num("A1", 6.0)]);
-    strict(&mut j);
-    assert!(j.shadow().to_bytes_rebasable().unwrap().1.is_none(), "declined");
-    for p in [SavePolicy::Reopen, SavePolicy::Rebase] {
-        let mut j = open(&oracle(), None);
-        j.set_save_policy(p);
-        run_ops(&mut j, &[num("A1", 6.0)]);
-        let mut reference = open(&oracle(), None);
-        run_ops(&mut reference, &[num("A1", 6.0)]);
-        let expected = reference.save().unwrap();
-        let log = j.log().len();
-        strict(&mut j);
-        assert!(j.save().is_err(), "{p:?}: the reopen refuses a Strict output");
-        assert_eq!(j.log().len(), log);
-        // Err => the Base is untouched: the retry (a replay from the Base) saves what the reference saves
-        assert!(j.save().unwrap() == expected, "{p:?}: a retry gives the reference bytes");
-    }
-}
-
 // ---- every committed fixture: the rebased shadow is a fresh open of the output ----
 
 fn fixture_paths(dir: &std::path::Path, out: &mut Vec<std::path::PathBuf>) {
@@ -564,14 +484,14 @@ fn fixture_paths(dir: &std::path::Path, out: &mut Vec<std::path::PathBuf>) {
 }
 
 /// Two sessions of a few writes on every editable xlsx of `reference/fixtures`,
-/// saved under `Rebase`: after each save the shadow equals a fresh open of the
-/// output field by field, and the saves equal the reopen policy's.
+/// saved: after each save the shadow equals a fresh open of the output field by
+/// field, and the output is what a fresh Journal on the previous output writes (§5).
 #[test]
 fn a_rebased_shadow_equals_a_fresh_open_on_every_fixture() {
     let mut paths = Vec::new();
     fixture_paths(&std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../reference/fixtures/xlsx"), &mut paths);
     paths.sort();
-    let (mut checked, before) = (0, outcomes());
+    let (mut checked, before) = (0, (outcomes(), full_outcomes()));
     for path in paths {
         let bytes = std::fs::read(&path).unwrap();
         if !crate::Workbook::from_bytes(bytes.clone()).is_ok_and(|wb| wb.edit_refusal().is_none()) {
@@ -581,28 +501,26 @@ fn a_rebased_shadow_equals_a_fresh_open_on_every_fixture() {
             vec![num("Z90", 6.0), c1("Z91", CellCall::String("new text".into())), c1("Z90", CellCall::Fill(red())), formula("Z92", "Z90+1")],
             vec![num("Z90", 7.0), num("Z93", 1.0), c1("A1", CellCall::String("again".into()))],
         ];
-        let mut outs: Vec<Vec<Vec<u8>>> = Vec::new();
-        for p in [SavePolicy::Reopen, SavePolicy::Rebase] {
-            let Ok(mut j) = Journal::open(bytes.clone()) else { break };
-            j.set_save_policy(p);
-            let mut saved = Vec::new();
-            for ops in &sessions {
-                for op in ops {
-                    let _ = j.append(Api::Native, op.clone());
-                }
-                let Ok(out) = j.save() else { break };
-                let mut fresh = Journal::open(out.clone()).unwrap();
-                check_shadow(&mut j, &mut fresh, "after a save").unwrap_or_else(|e| panic!("{}: {e}", path.display()));
-                saved.push(out);
+        let Ok(mut j) = Journal::open(bytes.clone()) else { continue };
+        let mut saves = 0;
+        for ops in &sessions {
+            let prev = j.base().clone();
+            for op in ops {
+                let _ = j.append(Api::Native, op.clone());
             }
-            outs.push(saved);
+            let Ok(out) = j.save() else { break };
+            let mut again = Journal::open(prev.to_vec()).unwrap();
+            for op in ops {
+                let _ = again.append(Api::Native, op.clone());
+            }
+            assert!(again.save().unwrap() == out, "{}: a fresh Journal on the previous output writes other bytes", path.display());
+            let mut fresh = Journal::open(out.clone()).unwrap();
+            check_shadow(&mut j, &mut fresh, "after a save").unwrap_or_else(|e| panic!("{}: {e}", path.display()));
+            saves += 1;
         }
-        if outs.len() == 2 {
-            assert!(outs[0] == outs[1], "{}: Rebase writes what Reopen writes", path.display());
-            checked += 1;
-        }
+        checked += usize::from(saves == 2);
     }
-    let after = outcomes();
+    let after = (outcomes(), full_outcomes());
     assert!(checked > 30, "fixtures checked: {checked}");
     assert!(after.0 - before.0 > 30, "rebased saves: {}", after.0 - before.0);
 }
@@ -641,13 +559,12 @@ fn empty_log_cases(m: Option<SaveMutant>) -> Result<(), String> {
             ],
         ),
     ];
-    for p in [SavePolicy::Reopen, SavePolicy::Rebase] {
+    {
         for prior in [false, true] {
             for fast in [true, false] {
                 for (name, ops) in &cut {
-                    let when = format!("{p:?} prior {prior} fast {fast} {name}");
+                    let when = format!("prior {prior} fast {fast} {name}");
                     let mut j = open(&oracle(), m);
-                    j.set_save_policy(p);
                     if prior {
                         run_ops(&mut j, &first_session());
                         j.save().unwrap();
@@ -691,21 +608,26 @@ fn insert_rows(at: u32, count: u32) -> OpInput {
 /// structural op; a session cut back to the commit mark (empty-log save); a
 /// last session. After each the shadow is a fresh open of the output
 /// (white box, `state_diff`, and oracle 13's comparison). The outputs.
-fn dynamic_sessions(base: &[u8], p: SavePolicy) -> Result<Vec<Vec<u8>>, String> {
+fn dynamic_sessions(base: &[u8]) -> Result<Vec<Vec<u8>>, String> {
     let mut j = open(base, None);
-    j.set_save_policy(p);
     let mut outs = Vec::new();
     let check = |j: &mut Journal, out: &[u8], when: &str| -> Result<(), String> {
         let mut fresh = open(out, None);
         check_shadow(j, &mut fresh, when)?;
         compare(j, &mut fresh, when)
     };
-    run_ops(&mut j, &[dynamic("A6", "_xlfn.SEQUENCE(3)"), num("A1", 6.0)]);
+    let prev = j.base().clone();
+    let ops = [dynamic("A6", "_xlfn.SEQUENCE(3)"), num("A1", 6.0)];
+    run_ops(&mut j, &ops);
     let out = j.save().map_err(|e| format!("{e:?}"))?;
+    same_as_fresh(&prev, &ops, &out, "save 2")?;
     check(&mut j, &out, "after the first save")?;
     outs.push(out);
-    run_ops(&mut j, &[dynamic("D8", "_xlfn.SEQUENCE(2)"), insert_rows(1, 2), num("A2", 3.0)]);
+    let prev = j.base().clone();
+    let ops = [dynamic("D8", "_xlfn.SEQUENCE(2)"), insert_rows(1, 2), num("A2", 3.0)];
+    run_ops(&mut j, &ops);
     let out = j.save().map_err(|e| format!("{e:?}"))?;
+    same_as_fresh(&prev, &ops, &out, "save 3")?;
     check(&mut j, &out, "after the structural save")?;
     outs.push(out);
     let mark = j.commit_mark();
@@ -717,8 +639,11 @@ fn dynamic_sessions(base: &[u8], p: SavePolicy) -> Result<Vec<Vec<u8>>, String> 
     }
     check(&mut j, &out, "after the truncate")?;
     outs.push(out);
-    run_ops(&mut j, &[dynamic("A20", "_xlfn.SEQUENCE(3)"), formula("C2", "A1+1"), num("A1", 2.0)]);
+    let prev = j.base().clone();
+    let ops = [dynamic("A20", "_xlfn.SEQUENCE(3)"), formula("C2", "A1+1"), num("A1", 2.0)];
+    run_ops(&mut j, &ops);
     let out = j.save().map_err(|e| format!("{e:?}"))?;
+    same_as_fresh(&prev, &ops, &out, "save 4")?;
     check(&mut j, &out, "after the last save")?;
     outs.push(out);
     Ok(outs)
@@ -726,18 +651,16 @@ fn dynamic_sessions(base: &[u8], p: SavePolicy) -> Result<Vec<Vec<u8>>, String> 
 
 /// Dynamic arrays across two saves, a truncate after a save and a structural
 /// op, over a workbook with no metadata part (the first write creates it) and
-/// one with a block: every save is rebased (none reopens), the outputs are the
-/// reopen's, and the shadow equals a fresh open throughout.
+/// one with a block: every save stays on the vouched rebase, the outputs are a
+/// fresh Journal's on the previous output, and the shadow equals a fresh open throughout.
 #[test]
 fn dynamic_arrays_across_saves_are_rebased() {
     for (name, base) in [("no metadata part", oracle()), ("a dynamic block", meta_workbook())] {
-        let reopen = dynamic_sessions(&base, SavePolicy::Reopen).unwrap_or_else(|e| panic!("{name}, Reopen: {e}"));
-        let before = outcomes();
+        let before = (outcomes(), full_outcomes());
         let unvouched = crate::journal::rebase::unvouched_count("metadata");
-        let rebase = dynamic_sessions(&base, SavePolicy::Rebase).unwrap_or_else(|e| panic!("{name}, Rebase: {e}"));
-        assert!(rebase == reopen, "{name}: Rebase writes what Reopen writes");
-        let after = outcomes();
-        assert_eq!(after.1, before.1, "{name}: no save fell back to the reopen");
+        dynamic_sessions(&base).unwrap_or_else(|e| panic!("{name}: {e}"));
+        let after = (outcomes(), full_outcomes());
+        assert_eq!(after.1, before.1, "{name}: no save took the full rebuild");
         assert!(after.0 - before.0 >= 3, "{name}: the saves were rebased: {}", after.0 - before.0);
         assert_eq!(crate::journal::rebase::unvouched_count("metadata"), unvouched, "{name}: metadata.xml is no longer unvouched");
     }
@@ -747,13 +670,12 @@ fn dynamic_arrays_across_saves_are_rebased() {
 /// the allowed set, not a save that never touches metadata).
 #[test]
 fn a_dynamic_write_rerenders_the_metadata_part_and_the_save_is_rebased() {
-    let _g = policy(SavePolicy::Rebase);
     let mut j = open(&oracle(), None);
     run_ops(&mut j, &[dynamic("A6", "_xlfn.SEQUENCE(3)")]);
     assert!(j.shadow().rerendered_parts().contains("xl/metadata.xml"));
-    let before = outcomes();
+    let before = (outcomes(), full_outcomes());
     let out = j.save().unwrap();
-    assert_eq!(outcomes(), (before.0 + 1, before.1));
+    assert_eq!((outcomes(), full_outcomes()), (before.0 + 1, before.1));
     assert!(j.shadow().census.dynamic_cms.contains(&1));
     let mut fresh = open(&out, None);
     check_shadow(&mut j, &mut fresh, "after the save").unwrap();
@@ -761,7 +683,7 @@ fn a_dynamic_write_rerenders_the_metadata_part_and_the_save_is_rebased() {
 
 /// The `cm` blocks the census was read against must still be dynamic-array
 /// blocks of the output; the part, or the relationship naming it, changing
-/// otherwise declines (the save reopens).
+/// otherwise is not vouched for (the save takes the full rebuild).
 fn metadata_guard_cases() -> Result<(), String> {
     let session = |base: &[u8], ops: &[OpInput]| {
         let mut j = open(base, None);
@@ -846,9 +768,8 @@ use super::sheets::{add, chart_over, del};
 /// a session cut back to the commit mark after a save; the chart sheet removed;
 /// a new chart sheet in the freed names. After each the shadow is a fresh open
 /// of the output (white box and oracle 13's comparison). The outputs.
-fn chart_sessions(base: &[u8], p: SavePolicy) -> Result<Vec<Vec<u8>>, String> {
+fn chart_sessions(base: &[u8]) -> Result<Vec<Vec<u8>>, String> {
     let mut j = open(base, None);
-    j.set_save_policy(p);
     let mut outs = Vec::new();
     fn check(j: &mut Journal, out: &[u8], when: &str) -> Result<(), String> {
         let mut fresh = open(out, None);
@@ -856,8 +777,10 @@ fn chart_sessions(base: &[u8], p: SavePolicy) -> Result<Vec<Vec<u8>>, String> {
         compare(j, &mut fresh, when)
     }
     fn step(j: &mut Journal, outs: &mut Vec<Vec<u8>>, ops: &[OpInput], when: &str) -> Result<(), String> {
+        let prev = j.base().clone();
         run_ops(j, ops);
         let out = j.save().map_err(|e| format!("{when}: {e:?}"))?;
+        same_as_fresh(&prev, ops, &out, when)?;
         check(j, &out, when)?;
         outs.push(out);
         Ok(())
@@ -880,7 +803,7 @@ fn chart_sessions(base: &[u8], p: SavePolicy) -> Result<Vec<Vec<u8>>, String> {
     Ok(outs)
 }
 
-/// Fixed cases of the bundle: every save is rebased, the outputs are `Reopen`'s
+/// Fixed cases of the bundle: every save is rebased, the outputs are a fresh Journal's on the previous output
 /// and the shadow equals a fresh open throughout; on a Base without a chart
 /// sheet and on one that has it.
 #[test]
@@ -891,16 +814,14 @@ fn chart_sheets_across_saves_are_rebased() {
         j.save().unwrap()
     };
     for (name, base) in [("no chart sheet", oracle()), ("a chart sheet", with_chart)] {
-        let reopen = chart_sessions(&base, SavePolicy::Reopen);
-        let before = outcomes();
+        let before = (outcomes(), full_outcomes());
         let unvouched = crate::journal::rebase::unvouched_count("chartsheets/");
-        let rebase = chart_sessions(&base, SavePolicy::Rebase);
-        match (&reopen, &rebase) {
-            (Ok(a), Ok(b)) => assert!(a == b, "{name}: Rebase writes what Reopen writes"),
-            (a, b) => panic!("{name}: Reopen {:?}, Rebase {:?}", a.as_ref().err(), b.as_ref().err()),
+        let rebase = chart_sessions(&base);
+        if let Err(e) = &rebase {
+            panic!("{name}: {e}");
         }
-        let after = outcomes();
-        assert_eq!(after.1, before.1, "{name}: no save fell back to the reopen");
+        let after = (outcomes(), full_outcomes());
+        assert_eq!(after.1, before.1, "{name}: no save took the full rebuild");
         assert!(after.0 - before.0 >= 6, "{name}: the saves were rebased: {}", after.0 - before.0);
         assert_eq!(crate::journal::rebase::unvouched_count("chartsheets/"), unvouched, "{name}: the chart sheet is no longer unvouched");
     }
@@ -912,25 +833,24 @@ fn chart_sheets_across_saves_are_rebased() {
 /// already has it.
 #[test]
 fn a_chart_sheet_save_rerenders_the_bundle_and_is_rebased() {
-    let _g = policy(SavePolicy::Rebase);
     let mut j = open(&oracle(), None);
     run_ops(&mut j, &[chart_over("Sheet1!$A$2:$A$4")]);
     let parts = j.shadow().rerendered_parts();
     for n in ["xl/chartsheets/sheet1.xml", "xl/drawings/drawing1.xml", "xl/charts/chart1.xml", "xl/chartsheets/_rels/sheet1.xml.rels", "xl/drawings/_rels/drawing1.xml.rels"] {
         assert!(parts.contains(n), "{n} is re-rendered: {parts:?}");
     }
-    let before = outcomes();
+    let before = (outcomes(), full_outcomes());
     let out = j.save().unwrap();
-    assert_eq!(outcomes(), (before.0 + 1, before.1));
+    assert_eq!((outcomes(), full_outcomes()), (before.0 + 1, before.1));
     let mut fresh = open(&out, None);
     check_shadow(&mut j, &mut fresh, "after the save").unwrap();
     // the chart's formulas are rewritten by a row insert: only the chart part
     run_ops(&mut j, &[insert_rows(0, 1)]);
     let parts = j.shadow().rerendered_parts();
     assert!(parts.contains("xl/charts/chart1.xml") && !parts.contains("xl/chartsheets/sheet1.xml"), "{parts:?}");
-    let before = outcomes();
+    let before = (outcomes(), full_outcomes());
     let out = j.save().unwrap();
-    assert_eq!(outcomes(), (before.0 + 1, before.1), "a chart re-rendered alone is rebased");
+    assert_eq!((outcomes(), full_outcomes()), (before.0 + 1, before.1), "a chart re-rendered alone is rebased");
     let mut fresh = open(&out, None);
     check_shadow(&mut j, &mut fresh, "after the second save").unwrap();
 }
@@ -953,14 +873,14 @@ fn a_worksheets_chart_is_declined() -> bool {
 }
 
 /// A chart on a worksheet is not part of a chart sheet's bundle: a sheet
-/// rename that rewrites its formulas still reopens (the C6f rule is the bundle only).
+/// rename that rewrites its formulas takes the full rebuild (the C6f rule is the bundle only).
 #[test]
 fn a_worksheets_chart_is_not_in_the_bundle() {
     assert!(a_worksheets_chart_is_declined());
 }
 
 /// Mutant: the drawings and charts are vouched for by name (not by what a chart
-/// sheet reaches); killed by the worksheet chart that must reopen.
+/// sheet reaches); killed by the worksheet chart that must take the full rebuild.
 #[test]
 fn mutant_rebase_vouches_every_drawing_is_killed() {
     crate::journal::rebase::VOUCH_EVERY_DRAWING.with(|c| c.set(true));
@@ -980,7 +900,7 @@ fn mutant_rebase_keeps_the_removed_sheet_ids_is_killed() {
     rebased_diff(&oracle(), &ops, None).unwrap();
 }
 
-/// Mutant: the bundle is not vouched for (every chart-sheet save reopens, as
+/// Mutant: the bundle is not vouched for (every chart-sheet save takes the full rebuild, as
 /// before C6f); killed by the fixed cases, which expect every save rebased.
 #[test]
 fn mutant_rebase_without_the_bundle_is_killed() {
@@ -1015,16 +935,17 @@ fn check_out(j: &mut Journal, out: &[u8], when: &str) -> Result<(), String> {
 /// link and a structural op; a session cut back to the commit mark after a
 /// save; a link removed and the same cell linked elsewhere (replace); a
 /// last link. Then the same sheet gets an image and a note (a drawing, a
-/// comments part, their relationships: those saves reopen), and a link after
+/// comments part, their relationships: vouched since C6h/C6j), and a link after
 /// them (the Base's other relationships are unchanged: rebased). Each save's
 /// shadow is a fresh open of its output. The outputs.
-fn link_sessions(base: &[u8], p: SavePolicy, structural: bool) -> Result<Vec<Vec<u8>>, String> {
+fn link_sessions(base: &[u8], structural: bool) -> Result<Vec<Vec<u8>>, String> {
     let mut j = open(base, None);
-    j.set_save_policy(p);
     let mut outs = Vec::new();
     fn step(j: &mut Journal, outs: &mut Vec<Vec<u8>>, ops: &[OpInput], when: &str) -> Result<(), String> {
+        let prev = j.base().clone();
         run_ops(j, ops);
         let out = j.save().map_err(|e| format!("{when}: {e:?}"))?;
+        same_as_fresh(&prev, ops, &out, when)?;
         check_out(j, &out, when)?;
         outs.push(out);
         Ok(())
@@ -1055,8 +976,8 @@ fn link_sessions(base: &[u8], p: SavePolicy, structural: bool) -> Result<Vec<Vec
 }
 
 /// Fixed cases: every save that re-renders only hyperlink relationships is
-/// rebased (the saves with an image or a note reopen, and are counted), the
-/// outputs are `Reopen`'s byte for byte (the Ids of the relationships a later
+/// rebased (the saves with an image or a note too, since C6h/C6j), the
+/// outputs are a fresh Journal's on the previous output byte for byte (the Ids of the relationships a later
 /// image, note or link gets are a reopen's), the shadow equals a fresh open
 /// throughout. On a Base with no relationships part, and on one whose sheet has
 /// a note, an image and a link already.
@@ -1069,17 +990,15 @@ fn hyperlink_sheet_rels_across_saves_are_rebased() {
         j.save().unwrap()
     };
     for (name, base, rels_unvouched, structural) in [("plain", oracle(), 0, true), ("rich", rich, 0, false)] {
-        let reopen = link_sessions(&base, SavePolicy::Reopen, structural);
-        let before = outcomes();
+        let before = (outcomes(), full_outcomes());
         let unvouched = crate::journal::rebase::unvouched_count(SHEET1_RELS);
-        let rebase = link_sessions(&base, SavePolicy::Rebase, structural);
-        match (&reopen, &rebase) {
-            (Ok(a), Ok(b)) => assert!(a == b, "{name}: Rebase writes what Reopen writes"),
-            (a, b) => panic!("{name}: Reopen {:?}, Rebase {:?}", a.as_ref().err(), b.as_ref().err()),
+        let rebase = link_sessions(&base, structural);
+        if let Err(e) = &rebase {
+            panic!("{name}: {e}");
         }
-        let after = outcomes();
+        let after = (outcomes(), full_outcomes());
         // 8 saves with a log: the two that add an image or a note were reopened before C6h/C6j, all are rebased now
-        assert_eq!((after.0 - before.0, after.1 - before.1), (8, 0), "{name}: rebased and reopened saves");
+        assert_eq!((after.0 - before.0, after.1 - before.1), (8, 0), "{name}: rebased and full saves");
         assert_eq!(crate::journal::rebase::unvouched_count(SHEET1_RELS) - unvouched, rels_unvouched, "{name}: no sheet rels part is unvouched");
     }
 }
@@ -1094,16 +1013,17 @@ fn table_base() -> Vec<u8> {
     j.save().unwrap()
 }
 
-fn table_sessions(base: &[u8], p: SavePolicy) -> Result<Vec<Vec<u8>>, String> {
+fn table_sessions(base: &[u8]) -> Result<Vec<Vec<u8>>, String> {
     let mut j = open(base, None);
-    j.set_save_policy(p);
     let mut outs = Vec::new();
     for (ops, when) in [
         (vec![link("A1", url("https://example.com/t"), None)], "a link on a sheet with a table"),
         (vec![link("A2", url("https://example.com/u"), None), num("J2", 4.0)], "another link and a write in the table"),
     ] {
+        let prev = j.base().clone();
         run_ops(&mut j, &ops);
         let out = j.save().map_err(|e| format!("{when}: {e:?}"))?;
+        same_as_fresh(&prev, &ops, &out, when)?;
         check_out(&mut j, &out, when)?;
         outs.push(out);
     }
@@ -1123,12 +1043,9 @@ fn table_base_with_another_rel() -> Vec<u8> {
 #[test]
 fn a_link_on_a_sheet_with_a_table_is_rebased() {
     for base in [table_base(), table_base_with_another_rel()] {
-        let reopen = table_sessions(&base, SavePolicy::Reopen).unwrap();
         let (before, full_before) = (outcomes(), full_outcomes());
-        let rebase = table_sessions(&base, SavePolicy::Rebase).unwrap();
-        assert!(reopen == rebase, "Rebase writes what Reopen writes");
-        let after = outcomes();
-        assert_eq!((after.0 - before.0, after.1 - before.1), (2, 0), "both saves are rebased");
+        table_sessions(&base).unwrap();
+        assert_eq!(outcomes() - before, 2, "both saves are rebased");
         assert_eq!(full_outcomes(), full_before, "on the vouched path (ADR-0029 R1)");
     }
 }
@@ -1244,13 +1161,14 @@ fn note_base() -> Vec<u8> {
 /// freed ones); a note and a link in one save; every note removed. `first` is
 /// the cell of the first note, `extra` ops of the base's own notes. Each
 /// save's shadow is a fresh open of its output. The outputs.
-fn note_sessions(base: &[u8], p: SavePolicy, structural: bool, first: &str, existing: &[&str]) -> Result<Vec<Vec<u8>>, String> {
+fn note_sessions(base: &[u8], structural: bool, first: &str, existing: &[&str]) -> Result<Vec<Vec<u8>>, String> {
     let mut j = open(base, None);
-    j.set_save_policy(p);
     let mut outs = Vec::new();
     fn step(j: &mut Journal, outs: &mut Vec<Vec<u8>>, ops: &[OpInput], when: &str) -> Result<(), String> {
+        let prev = j.base().clone();
         run_ops(j, ops);
         let out = j.save().map_err(|e| format!("{when}: {e:?}"))?;
+        same_as_fresh(&prev, ops, &out, when)?;
         check_out(j, &out, when)?;
         outs.push(out);
         Ok(())
@@ -1288,7 +1206,7 @@ fn note_sessions(base: &[u8], p: SavePolicy, structural: bool, first: &str, exis
 }
 
 /// Fixed cases: every save that only touches notes (and links) is rebased, the
-/// outputs are `Reopen`'s byte for byte (so the Ids and part names a later
+/// outputs are a fresh Journal's on the previous output byte for byte (so the Ids and part names a later
 /// note gets are a reopen's), the shadow equals a fresh open throughout. On a
 /// Base without notes (rows inserted too), on one whose sheet has two notes
 /// already, and on one holding a threaded comment.
@@ -1300,16 +1218,14 @@ fn note_parts_across_saves_are_rebased() {
         ("with notes", note_base(), true, "A5", &["B2", "C4"][..]),
         ("with a thread", super::barrier2::thread_base(), false, "B4", &[][..]),
     ] {
-        let reopen = note_sessions(&base, SavePolicy::Reopen, structural, first, existing);
-        let before = outcomes();
+        let before = (outcomes(), full_outcomes());
         let comments = crate::journal::rebase::unvouched_count("comments");
         let vml = crate::journal::rebase::unvouched_count("vml");
-        let rebase = note_sessions(&base, SavePolicy::Rebase, structural, first, existing);
-        match (&reopen, &rebase) {
-            (Ok(a), Ok(b)) => assert!(a == b, "{name}: Rebase writes what Reopen writes"),
-            (a, b) => panic!("{name}: Reopen {:?}, Rebase {:?}", a.as_ref().err(), b.as_ref().err()),
+        let rebase = note_sessions(&base, structural, first, existing);
+        if let Err(e) = &rebase {
+            panic!("{name}: {e}");
         }
-        let after = outcomes();
+        let after = (outcomes(), full_outcomes());
         assert_eq!((after.0 - before.0, after.1 - before.1), (8, 0), "{name}: every save with a log is rebased");
         assert_eq!(crate::journal::rebase::unvouched_count("comments") - comments, 0, "{name}");
         assert_eq!(crate::journal::rebase::unvouched_count("vml") - vml, 0, "{name}");
@@ -1444,7 +1360,7 @@ fn mutant_rebase_vouches_every_object_part_is_killed() {
     assert!(r.is_err(), "the mutant is seen");
 }
 
-/// Mutant: the comment parts are not vouched for (every note save reopens);
+/// Mutant: the comment parts are not vouched for (every note save takes the full rebuild);
 /// killed by the fixed cases that expect them rebased.
 #[test]
 fn mutant_rebase_without_the_comment_parts_is_killed() {
@@ -1476,13 +1392,14 @@ fn table_call(name: &str, call: impl FnOnce(String) -> BarrierCall) -> OpInput {
 /// a table added after the removal (a freed id and name); a table with a
 /// totals row; two tables removed (the totals table is referenced, so it stays). Each save's shadow is a fresh open of its
 /// output. `first` is the first table's range. The outputs.
-fn table_ops_sessions(base: &[u8], p: SavePolicy, first: &str) -> Result<Vec<Vec<u8>>, String> {
+fn table_ops_sessions(base: &[u8], first: &str) -> Result<Vec<Vec<u8>>, String> {
     let mut j = open(base, None);
-    j.set_save_policy(p);
     let mut outs = Vec::new();
     fn step(j: &mut Journal, outs: &mut Vec<Vec<u8>>, ops: &[OpInput], when: &str) -> Result<(), String> {
+        let prev = j.base().clone();
         run_ops(j, ops);
         let out = j.save().map_err(|e| format!("{when}: {e:?}"))?;
+        same_as_fresh(&prev, ops, &out, when)?;
         check_out(j, &out, when)?;
         outs.push(out);
         Ok(())
@@ -1516,22 +1433,20 @@ fn table_ops_sessions(base: &[u8], p: SavePolicy, first: &str) -> Result<Vec<Vec
 }
 
 /// Fixed cases: saves that add, restyle, resize, remove and re-add tables are
-/// rebased (all of them), the outputs are `Reopen`'s byte for byte (so the
+/// rebased (all of them), the outputs are a fresh Journal's on the previous output byte for byte (so the
 /// table ids, names and part names a later table gets are a reopen's), the
 /// shadow equals a fresh open throughout. On a Base without tables and on one
 /// whose sheet has a table (with a note and an image) already.
 #[test]
 fn table_ops_across_saves_are_rebased() {
     for (name, base, first) in [("plain", oracle(), "J1:K3"), ("with a table", table_base(), "R1:S3")] {
-        let reopen = table_ops_sessions(&base, SavePolicy::Reopen, first);
-        let before = outcomes();
+        let before = (outcomes(), full_outcomes());
         let tables = crate::journal::rebase::unvouched_count("xl/tables");
-        let rebase = table_ops_sessions(&base, SavePolicy::Rebase, first);
-        match (&reopen, &rebase) {
-            (Ok(a), Ok(b)) => assert!(a == b, "{name}: Rebase writes what Reopen writes"),
-            (a, b) => panic!("{name}: Reopen {:?}, Rebase {:?}", a.as_ref().err(), b.as_ref().err()),
+        let rebase = table_ops_sessions(&base, first);
+        if let Err(e) = &rebase {
+            panic!("{name}: {e}");
         }
-        let after = outcomes();
+        let after = (outcomes(), full_outcomes());
         assert_eq!(after.1 - before.1, 0, "{name}: every save with a log is rebased");
         assert!(after.0 - before.0 >= 9, "{name}: saves rebased: {}", after.0 - before.0);
         assert_eq!(crate::journal::rebase::unvouched_count("xl/tables") - tables, 0, "{name}");
@@ -1573,19 +1488,20 @@ fn mutant_rebase_without_the_table_parts_is_killed_by_the_fixed_cases() {
 
 /// M1: a table whose display name differs from its name. A fresh open keys the
 /// table by displayName, so the cached key, the registry and the later
-/// style/remove calls (by display name) agree with `Reopen` after each save; by
+/// style/remove calls (by display name) agree with a fresh Journal on the previous output after each save; by
 /// name the calls are refused in both. Returns the outputs.
-fn display_name_sessions(p: SavePolicy) -> Result<Vec<Vec<u8>>, String> {
+fn display_name_sessions() -> Result<Vec<Vec<u8>>, String> {
     let mut j = open(&oracle(), None);
-    j.set_save_policy(p);
     let mut outs = Vec::new();
     let add = super::barrier2::table_on(0, "J1:K3", |t| t.name("Alpha").display_name("Beta"));
     let style = table_call("Beta", |n| BarrierCall::SetTableStyle(n, Some(crate::TableStyle::Medium(3)), [true, false, true, false]));
     let by_name = table_call("Alpha", |n| BarrierCall::SetTableStyle(n, None, [true; 4]));
     let remove = table_call("Beta", BarrierCall::RemoveTable);
     let mut step = |j: &mut Journal, ops: &[OpInput], when: &str| -> Result<(), String> {
+        let prev = j.base().clone();
         run_ops(j, ops);
         let out = j.save().map_err(|e| format!("{when}: {e:?}"))?;
+        same_as_fresh(&prev, ops, &out, when)?;
         check_out(j, &out, when)?;
         outs.push(out);
         Ok(())
@@ -1601,11 +1517,9 @@ fn display_name_sessions(p: SavePolicy) -> Result<Vec<Vec<u8>>, String> {
 
 #[test]
 fn a_table_is_keyed_by_its_display_name_across_saves() {
-    let reopen = display_name_sessions(SavePolicy::Reopen).unwrap();
-    let before = outcomes();
-    let rebase = display_name_sessions(SavePolicy::Rebase).unwrap();
-    assert!(reopen == rebase, "Rebase writes what Reopen writes");
-    let after = outcomes();
+    let before = (outcomes(), full_outcomes());
+    let rebase = display_name_sessions().unwrap();
+    let after = (outcomes(), full_outcomes());
     assert_eq!((after.0 - before.0, after.1 - before.1), (3, 0), "all three saves are rebased");
     let p = parts(&rebase[1]);
     assert!(text(&p, "xl/tables/table1.xml").contains("Medium3"));
@@ -1623,25 +1537,33 @@ fn mutant_table_cached_by_name_is_killed() {
 
 /// A table's column renamed through the public Journal path: the header cell of
 /// a column is written (the column is renamed), the saves are rebased and equal
-/// `Reopen`'s. (The formula `SUM(Sales[Column2])` refers to another column, so
+/// a fresh Journal's on the previous output. (The formula `SUM(Sales[Column2])` refers to another column, so
 /// it does not follow the rename: PR #548 round 2 n1; the cached header and the
 /// table part's column name are what the test checks.) (`rename_table` is not a Journal op,
 /// so the old shadow-only test of it is gone: it changed the shadow outside the
 /// log.)
-fn header_rename_sessions(p: SavePolicy) -> Result<Vec<Vec<u8>>, String> {
+fn header_rename_sessions() -> Result<Vec<Vec<u8>>, String> {
     let mut j = open(&oracle(), None);
-    j.set_save_policy(p);
     let mut outs = Vec::new();
-    run_ops(&mut j, &[tbl(0, "J1:K3", Some("Sales")), formula("A5", "SUM(Sales[Column2])")]);
+    let prev = j.base().clone();
+    let ops = [tbl(0, "J1:K3", Some("Sales")), formula("A5", "SUM(Sales[Column2])")];
+    run_ops(&mut j, &ops);
     let out = j.save().map_err(|e| format!("{e:?}"))?;
+    same_as_fresh(&prev, &ops, &out, "save 5")?;
     check_out(&mut j, &out, "a table with a reference")?;
     outs.push(out);
-    run_ops(&mut j, &[cell(0, "J1", CellCall::String("Amount".into())), num("A1", 9.0)]);
+    let prev = j.base().clone();
+    let ops = [cell(0, "J1", CellCall::String("Amount".into())), num("A1", 9.0)];
+    run_ops(&mut j, &ops);
     let out = j.save().map_err(|e| format!("{e:?}"))?;
+    same_as_fresh(&prev, &ops, &out, "save 6")?;
     check_out(&mut j, &out, "a header cell rewritten")?;
     outs.push(out);
-    run_ops(&mut j, &[tbl(1, "J1:K3", None), num("A2", 3.0)]);
+    let prev = j.base().clone();
+    let ops = [tbl(1, "J1:K3", None), num("A2", 3.0)];
+    run_ops(&mut j, &ops);
     let out = j.save().map_err(|e| format!("{e:?}"))?;
+    same_as_fresh(&prev, &ops, &out, "save 7")?;
     check_out(&mut j, &out, "a table after the header write")?;
     outs.push(out);
     Ok(outs)
@@ -1649,11 +1571,9 @@ fn header_rename_sessions(p: SavePolicy) -> Result<Vec<Vec<u8>>, String> {
 
 #[test]
 fn a_header_cell_write_that_renames_a_column_is_rebased() {
-    let reopen = header_rename_sessions(SavePolicy::Reopen).unwrap();
-    let before = outcomes();
-    let rebase = header_rename_sessions(SavePolicy::Rebase).unwrap();
-    assert!(reopen == rebase, "Rebase writes what Reopen writes");
-    let after = outcomes();
+    let before = (outcomes(), full_outcomes());
+    let rebase = header_rename_sessions().unwrap();
+    let after = (outcomes(), full_outcomes());
     assert_eq!((after.0 - before.0, after.1 - before.1), (3, 0), "all three saves are rebased");
     let p = parts(&rebase[1]);
     assert!(text(&p, "xl/tables/table1.xml").contains("Amount"));
@@ -1681,13 +1601,14 @@ pub(super) fn rich_base() -> Vec<u8> {
 /// The sessions of the follow-up: chart sheets added, a second one in front,
 /// one removed, between writes of every registry kind; each save checked against a
 /// fresh open, white box and by `compare`.
-fn kept_registry_sessions(base: &[u8], p: SavePolicy) -> Result<Vec<Vec<u8>>, String> {
+fn kept_registry_sessions(base: &[u8]) -> Result<Vec<Vec<u8>>, String> {
     let mut j = open(base, None);
-    j.set_save_policy(p);
     let mut outs = Vec::new();
     let mut step = |j: &mut Journal, ops: &[OpInput], when: &str| -> Result<(), String> {
+        let prev = j.base().clone();
         run_ops(j, ops);
         let out = j.save().map_err(|e| format!("{when}: {e:?}"))?;
+        same_as_fresh(&prev, ops, &out, when)?;
         let mut fresh = open(&out, None);
         check_shadow(j, &mut fresh, when)?;
         compare(j, &mut fresh, when)?;
@@ -1702,27 +1623,26 @@ fn kept_registry_sessions(base: &[u8], p: SavePolicy) -> Result<Vec<Vec<u8>>, St
     Ok(outs)
 }
 
-/// The fixed cases: Journal saves under `Rebase` and `Reopen` write the same
-/// bytes, and the shadow equals a fresh open after each save.
+/// The fixed cases: Journal saves write what a fresh Journal on the previous output writes, and
+/// the shadow equals a fresh open after each save.
 #[test]
 fn chart_sheets_keep_the_registries_across_saves() {
     for (name, base) in [("oracle", oracle()), ("tables, an image, names with a localSheetId", rich_base())] {
-        let reopen = kept_registry_sessions(&base, SavePolicy::Reopen).unwrap_or_else(|e| panic!("{name}: {e}"));
-        let rebase = kept_registry_sessions(&base, SavePolicy::Rebase).unwrap_or_else(|e| panic!("{name}: {e}"));
-        assert!(reopen == rebase, "{name}: Rebase writes what Reopen writes");
+        kept_registry_sessions(&base).unwrap_or_else(|e| panic!("{name}: {e}"));
     }
 }
 
 /// The sessions of the structural-ops follow-up: worksheet adds, renames, moves, row inserts and
 /// a delete between writes of every registry kind; each save checked against a fresh open.
-fn structural_kept_sessions(base: &[u8], p: SavePolicy) -> Result<Vec<Vec<u8>>, String> {
+fn structural_kept_sessions(base: &[u8]) -> Result<Vec<Vec<u8>>, String> {
     use super::sheets::{add, del, mv, ren};
     let mut j = open(base, None);
-    j.set_save_policy(p);
     let mut outs = Vec::new();
     let mut step = |j: &mut Journal, ops: &[OpInput], when: &str| -> Result<(), String> {
+        let prev = j.base().clone();
         run_ops(j, ops);
         let out = j.save().map_err(|e| format!("{when}: {e:?}"))?;
+        same_as_fresh(&prev, ops, &out, when)?;
         let mut fresh = open(&out, None);
         check_shadow(j, &mut fresh, when)?;
         compare(j, &mut fresh, when)?;
@@ -1748,14 +1668,15 @@ fn delete_axis(sheet: usize, axis: crate::journal::ids::Axis, at: u32, count: u3
 /// reused after its last use went, a new item whose only cells are deleted, an orphan, an item
 /// added after. Each save is checked against a fresh open, white box (the registry's lookup and
 /// count included) and by `compare`.
-fn delete_sessions(base: &[u8], sheet: usize, p: SavePolicy) -> Result<Vec<Vec<u8>>, String> {
+fn delete_sessions(base: &[u8], sheet: usize) -> Result<Vec<Vec<u8>>, String> {
     use crate::journal::ids::Axis;
     let mut j = open(base, None);
-    j.set_save_policy(p);
     let mut outs = Vec::new();
     let mut step = |j: &mut Journal, ops: &[OpInput], when: &str| -> Result<(), String> {
+        let prev = j.base().clone();
         run_ops(j, ops);
         let out = j.save().map_err(|e| format!("{when}: {e:?}"))?;
+        same_as_fresh(&prev, ops, &out, when)?;
         let mut fresh = open(&out, None);
         check_shadow(j, &mut fresh, when)?;
         compare(j, &mut fresh, when)?;
@@ -1773,13 +1694,14 @@ fn delete_sessions(base: &[u8], sheet: usize, p: SavePolicy) -> Result<Vec<Vec<u
 
 /// m1 (PR #555 round 1): `delete_sheet` between writes (its `lower_kept_refs` is the finish-side
 /// path, apart from the grid's). Each save is checked as in `delete_sessions`.
-fn delete_sheet_sessions(p: SavePolicy) -> Result<Vec<Vec<u8>>, String> {
+fn delete_sheet_sessions() -> Result<Vec<Vec<u8>>, String> {
     let mut j = open(&super::keep::keep_base(), None);
-    j.set_save_policy(p);
     let mut outs = Vec::new();
     let mut step = |j: &mut Journal, ops: &[OpInput], when: &str| -> Result<(), String> {
+        let prev = j.base().clone();
         run_ops(j, ops);
         let out = j.save().map_err(|e| format!("{when}: {e:?}"))?;
+        same_as_fresh(&prev, ops, &out, when)?;
         let mut fresh = open(&out, None);
         check_shadow(j, &mut fresh, when)?;
         compare(j, &mut fresh, when)?;
@@ -1796,17 +1718,13 @@ fn delete_sheet_sessions(p: SavePolicy) -> Result<Vec<Vec<u8>>, String> {
 
 #[test]
 fn delete_sheet_keeps_the_string_registry_across_saves() {
-    let reopen = delete_sheet_sessions(SavePolicy::Reopen).unwrap();
-    let rebase = delete_sheet_sessions(SavePolicy::Rebase).unwrap();
-    assert!(reopen == rebase, "Rebase writes what Reopen writes");
+    delete_sheet_sessions().unwrap();
 }
 
 #[test]
 fn deletes_keep_the_string_registry_across_saves() {
     for (name, base, sheet) in [("oracle", oracle(), 0), ("the strip base", super::keep::keep_base(), 0), ("the strip base, Sheet4", super::keep::keep_base(), 3)] {
-        let reopen = delete_sessions(&base, sheet, SavePolicy::Reopen).unwrap_or_else(|e| panic!("{name}: {e}"));
-        let rebase = delete_sessions(&base, sheet, SavePolicy::Rebase).unwrap_or_else(|e| panic!("{name}: {e}"));
-        assert!(reopen == rebase, "{name}: Rebase writes what Reopen writes");
+        delete_sessions(&base, sheet).unwrap_or_else(|e| panic!("{name}: {e}"));
     }
 }
 
@@ -1819,9 +1737,9 @@ fn mutant_subtracting_twice_is_killed_by_the_journal_sessions() {
     crate::sheet_ops::DELETE_SUBTRACTS_TWICE.with(|c| c.set(true));
     let r = std::panic::catch_unwind(|| {
         for (base, sheet) in [(oracle(), 0), (super::keep::keep_base(), 0), (super::keep::keep_base(), 3)] {
-            delete_sessions(&base, sheet, SavePolicy::Rebase).unwrap();
+            delete_sessions(&base, sheet).unwrap();
         }
-        delete_sheet_sessions(SavePolicy::Rebase).unwrap();
+        delete_sheet_sessions().unwrap();
     });
     crate::sheet_ops::DELETE_SUBTRACTS_TWICE.with(|c| c.set(false));
     assert!(r.is_err(), "the mutant is seen");
@@ -1831,14 +1749,15 @@ fn mutant_subtracting_twice_is_killed_by_the_journal_sessions() {
 /// maximum it holds, and stripping inserts keep the string registry. Style and string writes
 /// between the structural ops (a new number format, a fill reused and a new one, an orphan); each
 /// save is checked against a fresh open, white box (the registries' state included) and by `compare`.
-fn style_delete_sessions(p: SavePolicy) -> Result<Vec<Vec<u8>>, String> {
+fn style_delete_sessions() -> Result<Vec<Vec<u8>>, String> {
     use crate::journal::ids::{Axis, StepKind};
     let mut j = open(&super::keep::keep_base(), None);
-    j.set_save_policy(p);
     let mut outs = Vec::new();
     let mut step = |j: &mut Journal, ops: &[OpInput], when: &str| -> Result<(), String> {
+        let prev = j.base().clone();
         run_ops(j, ops);
         let out = j.save().map_err(|e| format!("{when}: {e:?}"))?;
+        same_as_fresh(&prev, ops, &out, when)?;
         let mut fresh = open(&out, None);
         check_shadow(j, &mut fresh, when)?;
         compare(j, &mut fresh, when)?;
@@ -1860,9 +1779,7 @@ fn style_delete_sessions(p: SavePolicy) -> Result<Vec<Vec<u8>>, String> {
 
 #[test]
 fn style_registry_across_deletes_and_inserts_in_journal_sessions() {
-    let reopen = style_delete_sessions(SavePolicy::Reopen).unwrap();
-    let rebase = style_delete_sessions(SavePolicy::Rebase).unwrap();
-    assert!(reopen == rebase, "Rebase writes what Reopen writes");
+    style_delete_sessions().unwrap();
 }
 
 /// Mutant: a delete keeps the style registry without looking at what it removes. Killed by the
@@ -1870,19 +1787,17 @@ fn style_registry_across_deletes_and_inserts_in_journal_sessions() {
 #[test]
 fn mutant_deleting_ops_keep_styles_is_killed_by_the_journal_sessions() {
     crate::sheet_ops::DELETING_OPS_KEEP.with(|c| c.set(true));
-    let r = std::panic::catch_unwind(|| style_delete_sessions(SavePolicy::Rebase).unwrap());
+    let r = std::panic::catch_unwind(|| style_delete_sessions().unwrap());
     crate::sheet_ops::DELETING_OPS_KEEP.with(|c| c.set(false));
     assert!(r.is_err(), "the mutant is seen");
 }
 
-/// Journal saves under `Rebase` and `Reopen` write the same bytes across structural ops
+/// Journal saves write what a fresh Journal on the previous output writes across structural ops
 /// that keep the registries, and the shadow equals a fresh open after each save.
 #[test]
 fn structural_ops_keep_the_registries_across_saves() {
     for (name, base) in [("oracle", oracle()), ("tables, an image, names with a localSheetId", rich_base()), ("the strip base", super::keep::keep_base())] {
-        let reopen = structural_kept_sessions(&base, SavePolicy::Reopen).unwrap_or_else(|e| panic!("{name}: {e}"));
-        let rebase = structural_kept_sessions(&base, SavePolicy::Rebase).unwrap_or_else(|e| panic!("{name}: {e}"));
-        assert!(reopen == rebase, "{name}: Rebase writes what Reopen writes");
+        structural_kept_sessions(&base).unwrap_or_else(|e| panic!("{name}: {e}"));
     }
 }
 
@@ -2106,13 +2021,14 @@ fn shape_ids(j: &mut Journal, sheet: usize) -> Vec<u32> {
 /// after the removal (the freed shape id); every picture removed (the media
 /// and the drawing's relationships go). `first` is where the first image goes.
 /// Each save's shadow is a fresh open of its output. The outputs.
-fn image_sessions(base: &[u8], p: SavePolicy, first: &str, two_cell: bool) -> Result<Vec<Vec<u8>>, String> {
+fn image_sessions(base: &[u8], first: &str, two_cell: bool) -> Result<Vec<Vec<u8>>, String> {
     let mut j = open(base, None);
-    j.set_save_policy(p);
     let mut outs = Vec::new();
     fn step(j: &mut Journal, outs: &mut Vec<Vec<u8>>, ops: &[OpInput], when: &str) -> Result<(), String> {
+        let prev = j.base().clone();
         run_ops(j, ops);
         let out = j.save().map_err(|e| format!("{when}: {e:?}"))?;
+        same_as_fresh(&prev, ops, &out, when)?;
         check_out(j, &out, when)?;
         outs.push(out);
         Ok(())
@@ -2149,7 +2065,7 @@ fn image_sessions(base: &[u8], p: SavePolicy, first: &str, two_cell: bool) -> Re
 }
 
 /// Fixed cases: the saves that add, share, move and remove images are rebased
-/// (all of them), the outputs are `Reopen`'s byte for byte (so the drawing and
+/// (all of them), the outputs are a fresh Journal's on the previous output byte for byte (so the drawing and
 /// media part names, the relationship Ids, the shape ids and the dedupe a later
 /// image gets are a reopen's), the shadow equals a fresh open throughout (the
 /// white box compares the media index, the shape ids and the next part names).
@@ -2162,16 +2078,14 @@ fn image_ops_across_saves_are_rebased() {
         ("plain, two-cell anchors", oracle(), "E2", true, 8),
         ("with a picture", table_base(), "E30", false, 8),
     ] {
-        let reopen = image_sessions(&base, SavePolicy::Reopen, first, two_cell);
-        let before = outcomes();
+        let before = (outcomes(), full_outcomes());
         let drawings = crate::journal::rebase::unvouched_count("xl/drawings");
         let media = crate::journal::rebase::unvouched_count("xl/media");
-        let rebase = image_sessions(&base, SavePolicy::Rebase, first, two_cell);
-        match (&reopen, &rebase) {
-            (Ok(a), Ok(b)) => assert!(a == b, "{name}: Rebase writes what Reopen writes"),
-            (a, b) => panic!("{name}: Reopen {:?}, Rebase {:?}", a.as_ref().err(), b.as_ref().err()),
+        let rebase = image_sessions(&base, first, two_cell);
+        if let Err(e) = &rebase {
+            panic!("{name}: {e}");
         }
-        let after = outcomes();
+        let after = (outcomes(), full_outcomes());
         assert_eq!((after.0 - before.0, after.1 - before.1), (saves, 0), "{name}: every save with a log is rebased");
         assert_eq!(crate::journal::rebase::unvouched_count("xl/drawings") - drawings, 0, "{name}");
         assert_eq!(crate::journal::rebase::unvouched_count("xl/media") - media, 0, "{name}");
@@ -2189,7 +2103,7 @@ fn image_ops_across_saves_are_rebased() {
 }
 
 /// A Base whose first sheet's drawing holds a chart.
-fn chart_drawing_base() -> Vec<u8> {
+pub(super) fn chart_drawing_base() -> Vec<u8> {
     use crate::{Anchor, Chart, ChartType, Series};
     let mut wb = crate::Workbook::from_bytes(oracle()).unwrap();
     let chart = Chart::new(ChartType::Column).series(Series::values("Sheet1!$A$2:$A$4"));
@@ -2200,23 +2114,27 @@ fn chart_drawing_base() -> Vec<u8> {
 /// An image on a sheet whose drawing already holds a chart: the drawing and its
 /// relationships are re-rendered, the chart part is not, and the save is
 /// rebased; the chart is still there, and the next ids are a reopen's.
-fn chart_drawing_sessions(p: SavePolicy) -> Result<Vec<Vec<u8>>, String> {
+fn chart_drawing_sessions() -> Result<Vec<Vec<u8>>, String> {
     let mut j = open(&chart_drawing_base(), None);
-    j.set_save_policy(p);
     let mut outs = Vec::new();
     for (ops, when) in [
         (vec![img(0, "L2", None)], "an image next to a chart"),
         (vec![num("A1", 6.0)], "second save"),
         (vec![img_other(0, "L20", None)], "a different image"),
     ] {
+        let prev = j.base().clone();
         run_ops(&mut j, &ops);
         let out = j.save().map_err(|e| format!("{when}: {e:?}"))?;
+        same_as_fresh(&prev, &ops, &out, when)?;
         check_out(&mut j, &out, when)?;
         outs.push(out);
     }
     let ids = shape_ids(&mut j, 0);
-    run_ops(&mut j, &[rm_img(0, *ids.last().unwrap())]);
+    let prev = j.base().clone();
+    let ops = [rm_img(0, *ids.last().unwrap())];
+    run_ops(&mut j, &ops);
     let out = j.save().map_err(|e| format!("{e:?}"))?;
+    same_as_fresh(&prev, &ops, &out, "save 8")?;
     check_out(&mut j, &out, "the last picture removed")?;
     outs.push(out);
     Ok(outs)
@@ -2224,11 +2142,9 @@ fn chart_drawing_sessions(p: SavePolicy) -> Result<Vec<Vec<u8>>, String> {
 
 #[test]
 fn an_image_beside_a_chart_is_rebased() {
-    let reopen = chart_drawing_sessions(SavePolicy::Reopen).unwrap();
-    let before = outcomes();
-    let rebase = chart_drawing_sessions(SavePolicy::Rebase).unwrap();
-    assert!(reopen == rebase, "Rebase writes what Reopen writes");
-    let after = outcomes();
+    let before = (outcomes(), full_outcomes());
+    let rebase = chart_drawing_sessions().unwrap();
+    let after = (outcomes(), full_outcomes());
     assert_eq!((after.0 - before.0, after.1 - before.1), (4, 0), "the four saves with a log are rebased");
     assert!(parts(&rebase[1]).iter().any(|(n, _)| n.starts_with("xl/charts/chart")), "the chart is kept");
 }
@@ -2296,17 +2212,18 @@ fn mutant_rebase_without_the_drawing_parts_is_killed_by_the_fixed_cases() {
 /// the other bytes added to the other sheet. A rebase that kept the session's shape-id
 /// marks or media index would number the third picture after the removed one, or
 /// dedupe against a part that was dropped. Each save is compared with a fresh open.
-fn stale_object_sessions(p: SavePolicy, m: Option<SaveMutant>) -> Result<Vec<Vec<u8>>, String> {
+fn stale_object_sessions(m: Option<SaveMutant>) -> Result<Vec<Vec<u8>>, String> {
     let mut j = open(&oracle(), m);
-    j.set_save_policy(p);
     let mut outs = Vec::new();
     for (ops, when) in [
         (vec![img(0, "E2", None), img_other(0, "E20", None)], "two pictures"),
         (vec![rm_img(0, 3)], "the second removed"),
         (vec![img_other(0, "E30", None), img(1, "A9", None)], "a picture after the removal, and one on the second sheet"),
     ] {
+        let prev = j.base().clone();
         run_ops(&mut j, &ops);
         let out = j.save().map_err(|e| format!("{when}: {e:?}"))?;
+        same_as_fresh(&prev, &ops, &out, when)?;
         check_out(&mut j, &out, when)?;
         outs.push(out);
     }
@@ -2315,11 +2232,9 @@ fn stale_object_sessions(p: SavePolicy, m: Option<SaveMutant>) -> Result<Vec<Vec
 
 #[test]
 fn the_object_state_after_a_rebase_is_a_reopens() {
-    let reopen = stale_object_sessions(SavePolicy::Reopen, None).unwrap();
-    let before = outcomes();
-    let rebase = stale_object_sessions(SavePolicy::Rebase, None).unwrap();
-    assert!(reopen == rebase, "Rebase writes what Reopen writes");
-    let after = outcomes();
+    let before = (outcomes(), full_outcomes());
+    let rebase = stale_object_sessions(None).unwrap();
+    let after = (outcomes(), full_outcomes());
     assert_eq!((after.0 - before.0, after.1 - before.1), (3, 0), "all three saves are rebased");
     // the freed shape id is a fresh open's (2 is kept, 3 was removed, the new picture takes 3)
     let p = parts(&rebase[2]);
@@ -2336,7 +2251,6 @@ fn mutant_rebase_keeps_the_object_state_is_killed() {
     assert!(r.as_ref().is_err_and(|e| e.contains("object bookkeeping")), "{r:?}");
     rebased_diff(&oracle(), &[img(0, "E2", None)], None).unwrap();
     // the behavioural effect, on the output alone
-    let _g = policy(SavePolicy::Rebase);
     let mut outs = Vec::new();
     for m in [None, Some(SaveMutant::RebaseKeepsObjectState)] {
         let mut j = open(&oracle(), m);
@@ -2367,14 +2281,13 @@ fn full_step(ops: Vec<OpInput>, inject: Option<fn(&mut Journal)>, full: bool, wh
     FullStep { ops, inject, full, when }
 }
 
-/// Runs `steps` on `base` under `p` (with `m`). After each save: the full counter moved
-/// as the step says (under `Rebase`; no save reopens), the shadow equals a fresh open of
+/// Runs `steps` on `base` (with `m`). After each save: the full counter moved
+/// as the step says (every save rebases), the shadow equals a fresh open of
 /// the output (white box and oracle 13's `compare`), and a fresh Journal opened on the
 /// previous output (the Base for the first save) that runs the same step saves the same
 /// bytes (ADR-0029 §5). The outputs.
-fn full_sessions(base: &[u8], p: SavePolicy, m: Option<SaveMutant>, steps: &[FullStep]) -> Result<Vec<Vec<u8>>, String> {
+fn full_sessions(base: &[u8], m: Option<SaveMutant>, steps: &[FullStep]) -> Result<Vec<Vec<u8>>, String> {
     let mut j = open(base, m);
-    j.set_save_policy(p);
     let mut outs: Vec<Vec<u8>> = Vec::new();
     for s in steps {
         let (before, full_before) = (outcomes(), full_outcomes());
@@ -2383,22 +2296,19 @@ fn full_sessions(base: &[u8], p: SavePolicy, m: Option<SaveMutant>, steps: &[Ful
             f(&mut j);
         }
         let out = j.save().map_err(|e| format!("{}: {e:?}", s.when))?;
-        if p == SavePolicy::Rebase {
-            let (after, full) = (outcomes(), full_outcomes() - full_before);
-            if full != u32::from(s.full) || after.1 != before.1 || after.0 != before.0 + 1 {
-                return Err(format!("{}: {} rebased, {} reopened, {full} full; expected full = {}", s.when, after.0 - before.0, after.1 - before.1, s.full));
-            }
+        let (after, full) = (outcomes(), full_outcomes() - full_before);
+        if full != u32::from(s.full) || after != before + 1 {
+            return Err(format!("{}: {} rebased, {full} full; expected full = {}", s.when, after - before, s.full));
         }
         let mut fresh = open(&out, None);
         // PR #623 m1: a full save keeps the caches `open` keeps; dropping one changes no byte, only the reads
         let caches = |j: &Journal| (j.shadow.sst_scan.is_some(), j.style_scan.is_some());
-        if p == SavePolicy::Rebase && s.full && caches(&j) != caches(&fresh) {
+        if s.full && caches(&j) != caches(&fresh) {
             return Err(format!("{}: the full save keeps the caches {:?}, a fresh open {:?}", s.when, caches(&j), caches(&fresh)));
         }
         check_shadow(&mut j, &mut fresh, s.when)?;
         compare(&mut j, &mut fresh, s.when)?;
         let mut again = open(outs.last().map_or(base, Vec::as_slice), None);
-        again.set_save_policy(p);
         run_ops(&mut again, &s.ops);
         if let Some(f) = s.inject {
             f(&mut again);
@@ -2411,11 +2321,9 @@ fn full_sessions(base: &[u8], p: SavePolicy, m: Option<SaveMutant>, steps: &[Ful
     Ok(outs)
 }
 
-/// [`full_sessions`] under both policies: the full rebuild writes Reopen's bytes.
+/// [`full_sessions`] without a mutant (each save compared with a fresh Journal, §5).
 fn full_case(base: &[u8], steps: &[FullStep]) {
-    let reopen = full_sessions(base, SavePolicy::Reopen, None, steps).unwrap();
-    let rebase = full_sessions(base, SavePolicy::Rebase, None, steps).unwrap();
-    assert!(reopen == rebase, "the full rebuild writes Reopen's bytes");
+    full_sessions(base, None, steps).unwrap();
 }
 
 /// A worksheet's chart that a sheet rename rewrites, twice (the second rename rewrites
@@ -2621,9 +2529,9 @@ fn a_sheet_rels_part_outside_the_family_takes_the_full_rebuild() {
 /// session: the copied census of the clean sheet loses the `bx` mark a fresh open reads.
 #[test]
 fn mutant_full_as_vouched_is_killed() {
-    let r = full_sessions(&bx_base(), SavePolicy::Rebase, Some(SaveMutant::FullAsVouched), &bx_steps());
+    let r = full_sessions(&bx_base(), Some(SaveMutant::FullAsVouched), &bx_steps());
     assert!(r.is_err(), "the mutant is seen: {r:?}");
-    full_sessions(&bx_base(), SavePolicy::Rebase, None, &bx_steps()).unwrap();
+    full_sessions(&bx_base(), None, &bx_steps()).unwrap();
 }
 
 /// The switch of the forced-full oracles takes effect: a plain session's save, vouched

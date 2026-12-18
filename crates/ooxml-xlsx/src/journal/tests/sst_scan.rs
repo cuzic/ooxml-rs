@@ -7,7 +7,6 @@
 
 use super::fixtures::{custom_styles, package, plain};
 use super::*;
-use crate::journal::SavePolicy;
 use crate::journal::ids::{Axis, StepKind};
 use crate::mutant_hooks::{Guard, Hook};
 use crate::registry::strings::{SST_SCAN_HITS, SharedStrings, VERIFY_SST_SCAN};
@@ -85,15 +84,13 @@ fn the_count_from_the_edits_equals_a_whole_scan() {
     VERIFY_SST_SCAN.set(true);
 }
 
-/// Sessions of saves in both policies, with the verification on: the output equals sessions
-/// without the counts, every save after an open or a reopen took them, and a `Rebase` save keeps
-/// none (its registry stays active).
+/// Sessions of saves, with the verification on: the output equals sessions without the counts,
+/// the saves took them, and a save keeps none (its registry stays active).
 #[test]
 fn saves_with_the_open_counts_equal_saves_without_them() {
-    for policy in [SavePolicy::Rebase, SavePolicy::Reopen] {
+    {
         let run = |counts: bool| {
             let mut j = Journal::open(base()).unwrap();
-            j.set_save_policy(policy);
             let hits = SST_SCAN_HITS.get();
             let mut out = Vec::new();
             for (op, _) in ops() {
@@ -102,20 +99,18 @@ fn saves_with_the_open_counts_equal_saves_without_them() {
                 }
                 j.append(Api::Native, op).unwrap();
                 out.push(j.save().unwrap());
-                // a reopen keeps the counts its activation read; a rebase keeps none
-                assert_eq!(j.shadow.sst_scan.is_some(), policy == SavePolicy::Reopen, "{policy:?}");
+                // a rebase keeps no counts
+                assert!(j.shadow.sst_scan.is_none());
                 let kept = j.shadow.registries.strings.as_ref().map(SharedStrings::lookup_dump);
-                if policy == SavePolicy::Rebase {
-                    assert_eq!(kept, dump(SharedStrings::activate(&mut j.shadow)), "{policy:?}: the kept registry");
-                }
+                assert_eq!(kept, dump(SharedStrings::activate(&mut j.shadow)), "the kept registry");
             }
             (out, SST_SCAN_HITS.get() - hits)
         };
         let (with, hits) = run(true);
         let (without, none) = run(false);
-        assert!(with == without, "{policy:?}: the counts change the output");
-        assert_eq!(none, 0, "{policy:?}");
-        assert!(hits > 0, "{policy:?}: the counts were never taken");
+        assert!(with == without, "the counts change the output");
+        assert_eq!(none, 0);
+        assert!(hits > 0, "the counts were never taken");
     }
 }
 
@@ -127,7 +122,6 @@ fn a_failed_save_keeps_no_counts() {
     use crate::journal::commit::SaveStep;
     let session = |fail: bool| {
         let mut j = Journal::open(base()).unwrap();
-        j.set_save_policy(SavePolicy::Reopen);
         j.append(Api::Native, on(0, 0, 0, CellCall::Number(1.0))).unwrap();
         if fail {
             let before = j.base().clone();
@@ -237,13 +231,12 @@ fn a_prefixed_t_in_an_old_tag_is_not_counted() {
 
 /// A string write's activation (`Workbook::shared_strings_active`) takes the counts too: after
 /// the open, after a structural op (which drops the registry), in a replay (the fresh shadow keeps
-/// the Base's counts) and after a `Reopen` save (the output's); after a `Rebase` save the shadow
-/// keeps none. With the verification on, and with the output of every save equal to a session
+/// the Base's counts); after a save the shadow keeps none. With the verification on, and with the output of every save equal to a session
 /// whose shadow never held counts.
 #[test]
 fn a_string_write_takes_the_open_counts() {
     type Step = Box<dyn Fn(&mut Journal)>;
-    for policy in [SavePolicy::Rebase, SavePolicy::Reopen] {
+    {
         for text in ["new", "y"] {
             let write = move |r: u32| -> Step { Box::new(move |j| {
                 j.append(Api::Native, on(0, r, 0, CellCall::String(text.into()))).unwrap();
@@ -267,7 +260,6 @@ fn a_string_write_takes_the_open_counts() {
             ];
             let run = |counts: bool| {
                 let mut j = Journal::open(base()).unwrap();
-                j.set_save_policy(policy);
                 let mut hits = Vec::new();
                 let mut out = Vec::new();
                 for _ in 0..2 {
@@ -285,14 +277,14 @@ fn a_string_write_takes_the_open_counts() {
             };
             let (with, hits) = run(true);
             let (without, none) = run(false);
-            assert!(with == without, "{policy:?} {text:?}: the counts change the output");
-            assert!(none.iter().all(|&n| n == 0), "{policy:?} {text:?}: {none:?}");
+            assert!(with == without, "{text:?}: the counts change the output");
+            assert!(none.iter().all(|&n| n == 0), "{text:?}: {none:?}");
             // sheets that took their count, per step ("y" is the value `A1` already holds, which
             // R1 skips: the registry it activated does not outlive the insert); after a `Rebase`
             // save there are no counts
             let first = if text == "y" { [2, 0, 2, 4, 0, 0, 4, 0] } else { [2, 0, 0, 2, 0, 0, 2, 0] };
-            let second = if policy == SavePolicy::Reopen { [2, 0, 0, 2, 0, 0, 2, 0] } else { [0; 8] };
-            assert_eq!(hits, [first, second].concat(), "{policy:?} {text:?}");
+            let second = [0; 8];
+            assert_eq!(hits, [first, second].concat(), "{text:?}");
         }
     }
 }

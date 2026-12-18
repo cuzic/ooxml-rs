@@ -10,7 +10,8 @@
 //! - the state after the op equals a fresh open of the output, on fixed cases (several
 //!   sheets, names with a `localSheetId`, tables, an image, chart sheets, sheet-scoped print
 //!   areas, a strip of 3D-reference caches), sequentially (`fresh_diff`) and through the
-//!   Journal under `Reopen` and `Rebase` (the strict white box of oracles 12 and 13);
+//!   Journal, against a fresh Journal on the previous output (the strict white box of oracles 12
+//!   and 13);
 //! - every refusal leaves the bytes and the derived state alone;
 //! - what the old state cannot vouch for does the whole rebuild;
 //! - the mutants (a skipped piece of the update, a stale index after a move) are seen.
@@ -23,7 +24,6 @@ use super::commit::{open, run_ops};
 use super::rebase::{chart_at, check_shadow, rich_base};
 use super::sheets::{add, del, mv, ren};
 use super::*;
-use crate::journal::SavePolicy;
 use crate::workbook::{NARROW_MUTANT, NARROWED, NarrowMutant, VERIFY_NARROW};
 use crate::{CellValue, Workbook};
 
@@ -204,15 +204,16 @@ fn an_op_that_strips_a_sheet_reads_that_sheet_again() {
 }
 
 /// The sessions through the Journal: adds, a chart sheet, a move and a rename between
-/// writes, each save checked against a fresh open, white box and by `compare`; `Reopen`
-/// and `Rebase` write the same bytes.
-fn journal_sessions(base: &[u8], p: SavePolicy) -> Result<Vec<Vec<u8>>, String> {
+/// writes, each save checked against a fresh open, white box and by `compare`, and against a
+/// fresh Journal on the previous output running the same ops (ADR-0029 §5).
+fn journal_sessions(base: &[u8]) -> Result<Vec<Vec<u8>>, String> {
     let mut j = open(base, None);
-    j.set_save_policy(p);
     let mut outs = Vec::new();
     let mut step = |j: &mut Journal, ops: &[OpInput], when: &str| -> Result<(), String> {
         run_ops(j, ops);
         let out = j.save().map_err(|e| format!("{when}: {e:?}"))?;
+        let prev = outs.last().map_or(base, Vec::as_slice);
+        super::rebase::same_as_fresh(prev, ops, &out, when)?;
         let mut fresh = open(&out, None);
         check_shadow(j, &mut fresh, when)?;
         compare(j, &mut fresh, when)?;
@@ -228,11 +229,9 @@ fn journal_sessions(base: &[u8], p: SavePolicy) -> Result<Vec<Vec<u8>>, String> 
 }
 
 #[test]
-fn journal_sessions_with_narrowed_ops_equal_a_fresh_open_under_both_policies() {
+fn journal_sessions_with_narrowed_ops_equal_a_fresh_open() {
     for (name, base) in [("oracle", super::fixtures::oracle_workbook("A1:C5")), ("tables, an image, names, print areas, chart sheets", narrow_base())] {
-        let reopen = journal_sessions(&base, SavePolicy::Reopen).unwrap_or_else(|e| panic!("{name}: {e}"));
-        let rebase = journal_sessions(&base, SavePolicy::Rebase).unwrap_or_else(|e| panic!("{name}: {e}"));
-        assert!(reopen == rebase, "{name}: Rebase writes what Reopen writes");
+        journal_sessions(&base).unwrap_or_else(|e| panic!("{name}: {e}"));
     }
 }
 
@@ -514,19 +513,20 @@ fn narrowed_deletes_equal_a_fresh_open() {
     assert!(wb.sheets.is_empty() && wb.contexts.is_empty() && wb.indexes.is_empty());
 }
 
-/// Deletes through the Journal, between writes, each save checked against a fresh open; `Reopen`
-/// and `Rebase` write the same bytes, and every save after a delete rebases in place.
-fn journal_delete_sessions(base: &[u8], p: SavePolicy) -> Result<Vec<Vec<u8>>, String> {
+/// Deletes through the Journal, between writes, each save checked against a fresh open and a fresh
+/// Journal on the previous output; every save after a delete stays on the vouched rebase.
+fn journal_delete_sessions(base: &[u8]) -> Result<Vec<Vec<u8>>, String> {
     let mut j = open(base, None);
-    j.set_save_policy(p);
     let mut outs = Vec::new();
     let mut step = |j: &mut Journal, ops: &[OpInput], when: &str| -> Result<(), String> {
         run_ops(j, ops);
-        let rebased = super::rebase::outcomes().0;
+        let full = super::rebase::full_outcomes();
         let out = j.save().map_err(|e| format!("{when}: {e:?}"))?;
-        if p == SavePolicy::Rebase && super::rebase::outcomes().0 != rebased + 1 {
-            return Err(format!("{when}: the save fell back to a reopen"));
+        if super::rebase::full_outcomes() != full {
+            return Err(format!("{when}: the save took the full rebuild"));
         }
+        let prev = outs.last().map_or(base, Vec::as_slice);
+        super::rebase::same_as_fresh(prev, ops, &out, when)?;
         let mut fresh = open(&out, None);
         check_shadow(j, &mut fresh, when)?;
         compare(j, &mut fresh, when)?;
@@ -542,11 +542,8 @@ fn journal_delete_sessions(base: &[u8], p: SavePolicy) -> Result<Vec<Vec<u8>>, S
 }
 
 #[test]
-fn journal_sessions_with_narrowed_deletes_equal_a_fresh_open_under_both_policies() {
-    let base = narrow_base();
-    let reopen = journal_delete_sessions(&base, SavePolicy::Reopen).unwrap();
-    let rebase = journal_delete_sessions(&base, SavePolicy::Rebase).unwrap();
-    assert!(reopen == rebase, "Rebase writes what Reopen writes");
+fn journal_sessions_with_narrowed_deletes_equal_a_fresh_open() {
+    journal_delete_sessions(&narrow_base()).unwrap();
 }
 
 /// Err => byte-identical for the delete, and the derived state is not touched either.
@@ -747,18 +744,19 @@ fn a_refused_sheet_state_changes_nothing() {
     fresh_diff(&mut wb).unwrap();
 }
 
-/// State changes through the Journal between writes, each save checked against a fresh open; `Reopen`
-/// and `Rebase` write the same bytes.
-fn journal_state_sessions(base: &[u8], p: SavePolicy) -> Result<Vec<Vec<u8>>, String> {
+/// State changes through the Journal between writes, each save checked against a fresh open and a
+/// fresh Journal on the previous output.
+fn journal_state_sessions(base: &[u8]) -> Result<Vec<Vec<u8>>, String> {
     use super::barrier2::on;
     use crate::SheetState::{Hidden, VeryHidden, Visible};
     use crate::journal::op::BarrierCall::SetSheetState;
     let mut j = open(base, None);
-    j.set_save_policy(p);
     let mut outs = Vec::new();
     let mut step = |j: &mut Journal, ops: &[OpInput], when: &str| -> Result<(), String> {
         run_ops(j, ops);
         let out = j.save().map_err(|e| format!("{when}: {e:?}"))?;
+        let prev = outs.last().map_or(base, Vec::as_slice);
+        super::rebase::same_as_fresh(prev, ops, &out, when)?;
         let mut fresh = open(&out, None);
         check_shadow(j, &mut fresh, when)?;
         compare(j, &mut fresh, when)?;
@@ -774,11 +772,9 @@ fn journal_state_sessions(base: &[u8], p: SavePolicy) -> Result<Vec<Vec<u8>>, St
 }
 
 #[test]
-fn journal_sessions_with_narrowed_sheet_states_equal_a_fresh_open_under_both_policies() {
+fn journal_sessions_with_narrowed_sheet_states_equal_a_fresh_open() {
     for (name, base) in [("oracle", super::fixtures::oracle_workbook("A1:C5")), ("tables, an image, names, print areas, chart sheets", narrow_base())] {
-        let reopen = journal_state_sessions(&base, SavePolicy::Reopen).unwrap_or_else(|e| panic!("{name}: {e}"));
-        let rebase = journal_state_sessions(&base, SavePolicy::Rebase).unwrap_or_else(|e| panic!("{name}: {e}"));
-        assert!(reopen == rebase, "{name}: Rebase writes what Reopen writes");
+        journal_state_sessions(&base).unwrap_or_else(|e| panic!("{name}: {e}"));
     }
 }
 
