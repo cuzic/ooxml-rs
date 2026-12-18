@@ -15,6 +15,7 @@
 
 pub(crate) mod commit;
 mod extent;
+mod names;
 pub(crate) mod ids;
 pub(crate) mod op;
 mod normalized;
@@ -632,7 +633,16 @@ impl Journal {
         // the epoch whose coordinates the payload is written in: a structural
         // op's own step is in the epoch before it
         let born = self.epoch;
-        let acc = self.accept(input, seq, None)?;
+        let acc = if let OpKind::Names(_) = &input.kind {
+            // a name call the setter takes as a no-op leaves no trace (ADR-0031 §2.5)
+            self.shadow.parked_strings = None;
+            match self.accept_names(input, seq)? {
+                Some(acc) => acc,
+                None => return Ok(self.next_seq - 1),
+            }
+        } else {
+            self.accept(input, seq, None)?
+        };
         self.next_seq += 1;
         self.raw_input.insert(seq, raw);
         self.log.push(LoggedOp {
@@ -714,7 +724,7 @@ impl Journal {
                 reason: op::unsupported_reason(op),
             });
         }
-        let workbook_scoped = matches!(&input.kind, OpKind::Sheet(_))
+        let workbook_scoped = matches!(&input.kind, OpKind::Sheet(_) | OpKind::Names(op::NameCall::Set { .. }))
             || matches!(&input.kind, OpKind::Barrier { call, .. } if call.workbook_scoped());
         if !workbook_scoped
             && let Err(e) = self.shadow.worksheet_by_index(input.sheet).map(drop)
@@ -726,6 +736,11 @@ impl Journal {
             OpKind::Structural { .. } => self.accept_structural(input, seq, fresh),
             OpKind::Splice { .. } => self.accept_splice(input, seq, fresh),
             OpKind::Sheet(_) => self.accept_sheet(input, seq, fresh),
+            // a logged name op changed the shadow when it ran: on the same prefix it does again
+            OpKind::Names(_) => self.accept_names(input, seq)?.ok_or_else(|| JournalError::Internal {
+                seq,
+                source: Error::Malformed("a logged name op staged nothing on replay".into()),
+            }),
             // row/column properties target no cell (§4.4) and R1 never
             // skips them: no plan, the sequential call directly, as before C1
             OpKind::Row { .. } | OpKind::Cols { .. } => {
@@ -1151,7 +1166,7 @@ impl Journal {
             }
             // a barrier op's key is its seq, pushed by `accept_barrier`; a
             // structural op's, by `accept_structural`
-            Op::Barrier { .. } | Op::Structural { .. } | Op::Splice { .. } | Op::Sheet { .. } => {}
+            Op::Barrier { .. } | Op::Structural { .. } | Op::Splice { .. } | Op::Sheet { .. } | Op::Names(_) => {}
             Op::Row { sheet, id, call } => out.push(Key::Row {
                 sheet: *sheet,
                 id: *id,
@@ -1499,6 +1514,17 @@ impl Journal {
             let c = self.calc_by_id(c);
             self.calcs.insert(seq, c);
         }
+        // it redefines `_xlnm._FilterDatabase`, which a formula can read: epoch-closing like a
+        // name op (ADR-0031 §3 "Interactions", Q5); it has no targets for R2 to restore
+        #[cfg(test)]
+        let filter_epoch = self.sheet_mutant != Some(sheets::SheetMutant::AutofilterNoEpoch);
+        #[cfg(not(test))]
+        let filter_epoch = true;
+        if filter_epoch && matches!(call, BarrierCall::SetAutofilter) {
+            debug_assert!(cells.is_empty() && fresh.is_empty(), "set_autofilter targets no cell");
+            self.close_epoch(self.sheets[input.sheet]);
+            self.epoch = Epoch(self.epoch.0 + 1);
+        }
         self.tracked.extend(fresh);
         #[cfg(test)]
         if self.mutant_barrier_keeps_echo {
@@ -1708,7 +1734,7 @@ impl Journal {
         }
         let sheet = self.sheets[input.sheet];
         Ok(match &input.kind {
-            OpKind::Structural { .. } | OpKind::Splice { .. } | OpKind::Sheet(_) => {
+            OpKind::Structural { .. } | OpKind::Splice { .. } | OpKind::Sheet(_) | OpKind::Names(_) => {
                 unreachable!("a structural op or splice is logged by its own accept")
             }
             OpKind::Barrier { range, call } => Op::Barrier {

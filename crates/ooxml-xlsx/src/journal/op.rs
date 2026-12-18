@@ -89,6 +89,36 @@ pub(crate) enum OpKind {
         delete: u32,
         values: Vec<Vec<(u32, WriteValue)>>,
     },
+    /// A defined-name edit or a print-reference list (ADR-0031 §3, unit N):
+    /// epoch-closing, logged by sheet id. `Set` is workbook-scoped;
+    /// `PrintRefs` is on `OpInput::sheet`.
+    Names(NameCall),
+}
+
+/// One edit of `set_defined_names`: the scope is a sheet position as the
+/// caller gives it (`S = usize`) or a sheet id as logged (`S = SheetId`).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct NameEdit<S> {
+    pub(crate) name: String,
+    pub(crate) formula: String,
+    pub(crate) scope: Option<S>,
+    pub(crate) comment: Option<String>,
+}
+
+/// A name call as the caller gives it (ADR-0031 §3).
+#[derive(Clone, Debug)]
+pub(crate) enum NameCall {
+    /// `set_defined_names` (and its one-edit and global forms): one atomic batch.
+    Set { edits: Vec<NameEdit<usize>> },
+    /// `Worksheet::set_print_references` on `OpInput::sheet`.
+    PrintRefs { titles: bool, formulas: Vec<String> },
+}
+
+/// A name call as logged: sheets by id (ADR-0031 §2.3).
+#[derive(Clone, Debug)]
+pub(crate) enum NameLogged {
+    Set { edits: Vec<NameEdit<SheetId>> },
+    PrintRefs { sheet: SheetId, titles: bool, formulas: Vec<String> },
 }
 
 /// The cell writes of a splice, row-major over its new lines, in today's
@@ -491,6 +521,8 @@ pub(crate) enum Op {
         call: SheetLogged,
         fresh: Vec<Run>,
     },
+    /// A name op (ADR-0031 §3): its record is in `Journal::calcs`, by seq.
+    Names(NameLogged),
 }
 
 /// One sub-step of a logged splice. The structural steps are in the
@@ -832,6 +864,12 @@ pub(crate) fn apply_seq(wb: &mut Workbook, input: &OpInput) -> Result<()> {
                 return Ok(());
             }
             wb.worksheet_by_index(input.sheet)?.write_cells(&writes)
+        }
+        OpKind::Names(NameCall::Set { edits }) => wb.set_defined_names(
+            edits.iter().map(|e| (e.name.as_str(), e.formula.as_str(), e.scope.map(|s| u32::try_from(s).unwrap_or(u32::MAX)), e.comment.as_deref())),
+        ),
+        OpKind::Names(NameCall::PrintRefs { titles, formulas }) => {
+            wb.worksheet_by_index(input.sheet)?.set_print_references(*titles, formulas)
         }
         OpKind::Cell { at, call } => {
             if let CellCall::StyleXf(x, base) = call {

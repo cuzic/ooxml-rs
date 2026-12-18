@@ -148,6 +148,59 @@ enum GenOp {
     /// A sheet op (J2e): add, delete an appended sheet, or rename. The
     /// dedicated Move generator tracks Base sheet identity without additions.
     SheetOp(SheetG),
+    /// A defined-name edit or a print-reference list (ADR-0031 §3, unit N).
+    Names(NameG),
+}
+
+/// One name op, drawn by kind and indices into the tables of [`NameG::input`].
+#[derive(Clone, Debug)]
+pub(super) struct NameG {
+    kind: u8,
+    which: u8,
+    scope: u8,
+}
+
+/// Name texts: the position fixture's `MyRange`, new names (`NewN` is the one a
+/// test fixture's formula already uses), and one that is not a valid name.
+const NAME_NAMES: [&str; 5] = ["MyRange", "Nn", "NewN", "myrange", "1bad"];
+/// Definitions: ranges of both sheets, a constant, a removal, one naming another name.
+const NAME_FORMULAS: [&str; 6] = ["Sheet1!$A$1:$A$2", "Sheet1!$A$2:$A$5", "Sheet2!$A$1", "7", "", "MyRange"];
+/// Print references (the first is an empty list: a removal).
+const PRINT_REFS: [&[&str]; 4] = [&[], &["Sheet1!$A$1:$C$4"], &["Sheet1!$A$1:$B$2", "Sheet1!$D$1:$D$3"], &["Sheet1!$1:$1"]];
+
+impl NameG {
+    fn input(&self) -> OpInput {
+        use crate::journal::op::{NameCall, NameEdit};
+        let w = usize::from(self.which);
+        // scope 2 is out of range on the two-sheet fixtures (the setter's refusal)
+        let scope = match self.scope % 4 {
+            0 | 1 => None,
+            2 => Some(0),
+            _ => Some(1 + usize::from(self.scope / 4 % 2)),
+        };
+        let edit = |k: usize| NameEdit {
+            name: NAME_NAMES[k % NAME_NAMES.len()].to_owned(),
+            formula: NAME_FORMULAS[(k / 5) % NAME_FORMULAS.len()].to_owned(),
+            scope,
+            comment: (k % 7 == 3).then(|| "c".to_owned()),
+        };
+        match self.kind % 6 {
+            0..=2 => OpInput { sheet: 0, kind: OpKind::Names(NameCall::Set { edits: vec![edit(w)] }) },
+            // a batch of two
+            3 => OpInput { sheet: 0, kind: OpKind::Names(NameCall::Set { edits: vec![edit(w), edit(w / 3 + 1)] }) },
+            _ => OpInput {
+                sheet: usize::from(self.scope % 3 == 2),
+                kind: OpKind::Names(NameCall::PrintRefs {
+                    titles: self.kind % 6 == 5,
+                    formulas: PRINT_REFS[w % PRINT_REFS.len()].iter().map(|&f| f.to_owned()).collect(),
+                }),
+            },
+        }
+    }
+}
+
+fn name_g_s() -> impl Strategy<Value = NameG> {
+    (any::<u8>(), any::<u8>(), any::<u8>()).prop_map(|(kind, which, scope)| NameG { kind, which, scope })
 }
 
 /// One sheet op, drawn by kind and a name index.
@@ -195,7 +248,11 @@ fn sheet_g_s() -> impl Strategy<Value = SheetG> {
 
 /// A structural op or a sheet op.
 fn struct_or_sheet_s() -> impl Strategy<Value = GenOp> {
-    prop_oneof![3 => sgen_s().prop_map(GenOp::Structural), 1 => sheet_g_s().prop_map(GenOp::SheetOp)]
+    prop_oneof![
+        3 => sgen_s().prop_map(GenOp::Structural),
+        1 => sheet_g_s().prop_map(GenOp::SheetOp),
+        1 => name_g_s().prop_map(GenOp::Names),
+    ]
 }
 
 /// One structural op, drawn small and biased to the fixtures' boundaries.
@@ -1048,6 +1105,7 @@ impl Resolver {
                     kind: OpKind::Cell { at: p.1, call },
                 }
             }
+            GenOp::Names(g) => g.input(),
             // `drive` runs a structural op itself (it is not an `OpInput`)
             GenOp::Structural(_) | GenOp::SheetOp(_) => unreachable!("`drive` runs it itself"),
         }
@@ -1129,7 +1187,7 @@ fn reachable(kind: &OpKind) -> Vec<ApplyStep> {
     match kind {
         OpKind::Row { .. } | OpKind::Cols { .. } => vec![RangeFeature],
         // the generator draws no structural op until J2b; `structural.rs` injects its own faults
-        OpKind::Structural { .. } | OpKind::Splice { .. } | OpKind::Sheet(_) => vec![],
+        OpKind::Structural { .. } | OpKind::Splice { .. } | OpKind::Sheet(_) | OpKind::Names(_) => vec![],
         // the cell writes of `merge_clearing` and of a hyperlink's text
         OpKind::Barrier {
             call: BarrierCall::MergeClearing | BarrierCall::SetHyperlink(..),
@@ -1220,7 +1278,8 @@ fn barrier_name(c: &BarrierCall) -> &'static str {
 
 /// R1 coverage: when the Journal skipped the op, tally its kind.
 fn tally_skip(tally: &mut Tally, p: &Pair, input: &OpInput) {
-    if p.j.log().last().is_none_or(|o| o.applied) {
+    // a name op is never skipped (a no-op call logs nothing: the last entry is an earlier op's)
+    if matches!(input.kind, OpKind::Names(_)) || p.j.log().last().is_none_or(|o| o.applied) {
         return;
     }
     tally.skips += 1;
@@ -1244,7 +1303,7 @@ fn tally_skip(tally: &mut Tally, p: &Pair, input: &OpInput) {
             | CellCall::NamedStyle(_) => tally.skip_style += 1,
             _ => tally.skip_content += 1,
         },
-        OpKind::Row { .. } | OpKind::Cols { .. } | OpKind::Barrier { .. } | OpKind::Structural { .. } | OpKind::Splice { .. } | OpKind::Sheet(_) => {
+        OpKind::Row { .. } | OpKind::Cols { .. } | OpKind::Barrier { .. } | OpKind::Structural { .. } | OpKind::Splice { .. } | OpKind::Sheet(_) | OpKind::Names(_) => {
             unreachable!("row/col and barrier ops bypass R1 and are always applied (C2)")
         }
     }
@@ -1741,6 +1800,30 @@ fn the_generator_hits_every_op_family_and_some_refusals() {
         assert!(t.fired > 10 && t.recovered > 10, "faults {} {}", t.fired, t.recovered);
         assert_eq!(t.steps.len(), 7, "steps fired: {:?}", t.steps);
     }
+}
+
+/// ADR-0031 N: the structural generator draws name ops (`set_defined_names`, print
+/// references); a floor of them is logged (accepted and not a no-op), and some are refused or
+/// no-ops. Each case meets oracle 1 and replays byte for byte (oracle 12).
+#[test]
+fn the_structural_generator_draws_name_ops() {
+    use proptest::strategy::ValueTree;
+    use proptest::test_runner::TestRunner;
+    let mut runner = TestRunner::deterministic();
+    let (mut drawn, mut logged) = (0, 0);
+    for _ in 0..128 {
+        let case = structural_case_s().new_tree(&mut runner).unwrap().current();
+        drawn += case.ops.iter().filter(|op| matches!(op, GenOp::Names(_))).count();
+        let mut p = drive(&case, &mut Tally::default(), &mut FaultQueue::new());
+        logged += p.j.log().iter().filter(|l| matches!(l.op, crate::journal::op::Op::Names(_))).count();
+        p.finish();
+        let before = p.j.shadow().to_bytes().unwrap();
+        p.j.rebuild().expect("replay");
+        assert!(p.j.shadow().to_bytes().unwrap() == before, "replay changed the shadow\nops: {:#?}", case.ops);
+    }
+    println!("name ops drawn {drawn}, logged {logged}");
+    assert!(logged >= 30, "logged name ops {logged} of {drawn}");
+    assert!(drawn - logged >= 10, "refused or no-op name ops {}", drawn - logged);
 }
 
 /// J1c2's kinds are all accepted somewhere: cases of only those ops (a
