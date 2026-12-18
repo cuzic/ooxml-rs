@@ -47,6 +47,7 @@ pub(super) const ROWS: &[Row] = &[
     // J3b: the cache key that ignores truncation (`NormMutant::OldCacheKey`), through the real call
     row("OldCacheKey", NORMALIZED, "the_calc_cache_does_not_survive_a_cut_log", false),
     // J3c: the comparison's own mutants
+    row("RebaseKeepsOldPackage (oracle 13)", BISIM, "a_kept_shadow_is_not_a_fresh_open", false),
     row("L2 op dropped on J2 (oracle 13 harness)", BISIM, "a_dropped_l2_op_on_one_side_is_seen", true),
     // J3e-a: oracle 13's comparison (`SaveMutant`; PR #513 round 1 m2)
     row("DirtyNonSheetParts", BISIM, "a_dirty_styles_part_after_a_save_is_seen", false),
@@ -205,7 +206,7 @@ fn body_of(src: &str, name: &str) -> String {
     rest[..end].to_owned()
 }
 
-/// `Hook::DropSeenRow` -> `DropSeenRow`; `StaleGraphEdge (oracle 13)` -> `StaleGraphEdge`.
+/// `Hook::DropSeenRow` -> `DropSeenRow`; `RebaseKeepsOldPackage (oracle 13)` -> `RebaseKeepsOldPackage`.
 fn mutant_ident(row: &str) -> &str {
     let name = row.split(' ').next().unwrap_or(row);
     name.rsplit("::").next().unwrap_or(name)

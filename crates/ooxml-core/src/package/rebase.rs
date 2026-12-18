@@ -199,8 +199,9 @@ impl Package {
         }
         // Nothing below can fail.
         for ((part, plan), compression) in self.parts.iter_mut().zip(rebase.parts).zip(rebase.compression) {
-            // Previously detached or replaced content now reads through
-            // the ZIP entry's inflation limit.
+            // Kept as a safe default: since ADR-0029 R2 a written part above the
+            // inflation limit declines, so the output's text reads back as the
+            // cached targets did and this is equivalent (PR #629 m3).
             part.name_targets.take();
             match plan {
                 PartPlan::Keep => {

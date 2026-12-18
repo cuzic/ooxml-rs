@@ -375,6 +375,12 @@ fn numbered_names_refresh_after_reset_part() {
     assert!(pkg.part_name_in_use("xl/worksheets/sheet4.xml").is_some());
 }
 
+/// Numbered names after a rebase are a reopen's. Before ADR-0029 R2 a replaced rels part
+/// above the inflation limit read back as unreadable after the rebase, and only the
+/// `name_targets` invalidation in `rebase_after_save` refreshed the names; R2 declines that
+/// save, and within the limit the output's text is the cached one, so the invalidation no
+/// longer changes a result (PR #629 m3: no case kills its removal). The test pins the decline
+/// and the names after a rebase within the limit.
 #[test]
 fn numbered_names_refresh_after_rebase_after_save() {
     let options = ooxml_core::ParseOptions::default().with_max_part_bytes(4096);

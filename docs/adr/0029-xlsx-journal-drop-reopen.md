@@ -596,8 +596,10 @@ Acceptance:
 - `DeferredNodes` gets no `Err` ⇒ byte-identical test (n1). It is unreachable through the
   Journal, and its `debug_assert!` fires before the `Err` in debug builds. A core test already
   covers the decline itself.
-- A hand mutant: a decline that returns `Ok` and keeps the old shadow. The `Err` tests and
-  oracle 13 kill it. A third mutant: the core checks copied parts too (`Keep` included). The
+- A hand mutant: a decline that returns `Ok` and keeps the old shadow. The `Err` tests kill it
+  (`mutant_decline_keeps_the_shadow_is_killed`; oracle 13 does not run a declined save). Oracle
+  13's own check, that a kept old shadow is seen, runs `bisimulate` with `RebaseKeepsOldPackage`
+  (`a_kept_shadow_is_not_a_fresh_open`, PR #629 m2). A third mutant: the core checks copied parts too (`Keep` included). The
   copied-part test kills it (round 2 M1). A second mutant: the metadata open is skipped and every decline reports
   `Malformed`. The `PackageTooLarge` and `StrictPackage` tests kill it.
 - No code path calls `open_shadow` from the save (grep in `journal/commit.rs`). It stays in
@@ -766,7 +768,8 @@ were:
   `a_written_part_over_the_limit_declines_after_the_metadata_checks`. The both-policy tests compare
   each save with a fresh Journal on the previous output instead (`same_as_fresh`, §5).
   (c) *Mutants* (each kept as a switch with its killer): `DeclineKeepsShadow`
-  (`mutant_decline_keeps_the_shadow_is_killed`), `DeclineWithoutMetadataOpen`
+  (`mutant_decline_keeps_the_shadow_is_killed`), oracle 13's self-check `RebaseKeepsOldPackage`
+  through `bisimulate` (`a_kept_shadow_is_not_a_fresh_open`, ledger J3c; PR #629 m2), `DeclineWithoutMetadataOpen`
   (`mutant_decline_without_the_metadata_open_is_killed`, by the `PackageTooLarge` and Strict cases),
   core `PartLimitOnKeep` (`package_mutants_are_killed`, by the copied-part test), and
   `NoSstFullUpgrade` (`mutant_no_sst_full_upgrade_is_killed`, PR #623 mutant C). (d) *Oracles.*
@@ -776,9 +779,13 @@ were:
   (e) *Tests whose subject moved.* `the_scan_of_a_rebased_tree_keeps_the_part_size_limit`
   (PR #611 m1) built a rebased tree above the limit, which the core now declines: it becomes
   `a_sheet_grown_past_the_part_size_limit_is_not_rebased`, and its hook `ScanSourceIgnoresLimit`
-  is removed (the scan's check stays as a second guard that nothing reaches). The core's
+  is removed, and so is the scan's check, which nothing reaches (PR #629 m3). The core's
   `numbered_names_refresh_after_rebase_after_save` padded the replaced rels part above the limit;
-  it now asserts that decline and checks the numbered names on a rebase within the limit. (f) *CI time.* CI times, from the "test, clippy, codegen --check" job's log (wall clock in a parallel run,
+  it now asserts that decline and checks the numbered names on a rebase within the limit. Within
+  the limit the output's text reads back as the cached relationship targets did, so the
+  `name_targets` invalidation in `rebase_after_save` no longer changes a result (an equivalent
+  mutant, PR #629 m3); it stays as a safe default. The core's part-limit check is the read's
+  (`declared > limit`): `a_written_part_of_exactly_max_part_bytes_rebases` pins the boundary (PR #629 m1). (f) *CI time.* CI times, from the "test, clippy, codegen --check" job's log (wall clock in a parallel run,
   start taken as the "running for over 60 seconds" line minus 60 s): the deleted reopen tests, last
   run on main `c9c9434e`'s CI (they cannot run in this PR's), took about 182 s
   (`oracle12_under_reopen`), 132 s (its structural twin), 115 s and 88 s
@@ -786,7 +793,7 @@ were:
   forced-full runs in PR #629's CI (head `b2aa4eca`) took about 137 s and 110 s (oracle 12 and
   12s) and 88 s and 64 s (oracle 13 and 13s), about 399 s. The `ooxml-xlsx` lib suite took
   2,193 s on main `c9c9434e` and 1,544 s on PR #629; the job took 54 min and 40 min (the
-  runners differ, so the difference is not all R2's)..
+  runners differ, so the difference is not all R2's).
 
 ## Appendix A. The spike patch
 

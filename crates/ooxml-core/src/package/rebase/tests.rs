@@ -536,6 +536,25 @@ fn a_written_part_over_max_part_bytes_is_declined_like_a_read_refuses_it() {
     }
 }
 
+/// PR #629 m1: the check is the read's (`declared > limit`): a written part of exactly
+/// `max_part_bytes` rebases and reads back, one byte more declines.
+#[test]
+fn a_written_part_of_exactly_max_part_bytes_rebases() {
+    let data = fixture("xlsx/poi/shared_formulas.xlsx");
+    let limit = entry_size(&data, SHEET) + 10;
+    let options = ParseOptions::default().with_max_part_bytes(limit);
+    let len = usize::try_from(limit).unwrap();
+    let mut pkg = Package::from_bytes_with(data.clone(), options).unwrap();
+    pkg.set_part(SHEET, vec![b' '; len]).unwrap();
+    let (out, rebase) = pkg.to_bytes_rebasable().unwrap();
+    pkg.rebase_after_save(rebase.expect("a part of exactly the limit rebases")).unwrap();
+    assert_eq!(pkg.read_part(SHEET).unwrap().len(), len);
+    assert_eq!(Package::from_bytes_with(out, options).unwrap().read_part(SHEET).unwrap().len(), len);
+    let mut pkg = Package::from_bytes_with(data, options).unwrap();
+    pkg.set_part(SHEET, vec![b' '; len + 1]).unwrap();
+    assert_eq!(pkg.to_bytes_rebasable().unwrap().1.unwrap_err().reason, RebaseDeclineReason::PartTooLarge);
+}
+
 /// ADR-0029 round 2 M1: a part copied from the original unchanged is not checked,
 /// however large: the output's copy is the original's, and opens as it did.
 #[test]

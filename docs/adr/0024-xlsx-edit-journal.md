@@ -4710,4 +4710,4 @@ Numbers follow the bibliography compiled for this ADR (Evidence, above).
   forced-full runs in PR #629's CI (head `b2aa4eca`) took about 137 s and 110 s (oracle 12 and
   12s) and 88 s and 64 s (oracle 13 and 13s), about 399 s. The `ooxml-xlsx` lib suite took
   2,193 s on main `c9c9434e` and 1,544 s on PR #629; the job took 54 min and 40 min (the
-  runners differ, so the difference is not all R2's).. Details in ADR-0029's note R2.
+  runners differ, so the difference is not all R2's). Details in ADR-0029's note R2.

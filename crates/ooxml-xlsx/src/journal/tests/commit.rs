@@ -205,9 +205,9 @@ fn m4_a_later_clean_node_written_and_back_keeps_the_first_output() {
 
 /// After a save the shadow is the rebased output: nothing dirty, the same
 /// bytes, and the same derived state as a Journal opened from the output.
-fn after_save_shadow_is_a_fresh_open(m: Option<SaveMutant>) {
+fn after_save_shadow_is_a_fresh_open() {
     let base = oracle();
-    let mut j = open(&base, m);
+    let mut j = open(&base, None);
     run_ops(
         &mut j,
         &[
@@ -235,7 +235,7 @@ fn after_save_shadow_is_a_fresh_open(m: Option<SaveMutant>) {
 
 #[test]
 fn the_shadow_after_a_save_is_a_fresh_open_of_the_output() {
-    after_save_shadow_is_a_fresh_open(None);
+    after_save_shadow_is_a_fresh_open();
 }
 
 #[test]

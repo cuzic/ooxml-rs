@@ -102,8 +102,9 @@ thread_local! {
     pub(crate) static SERIALIZE_ONCE: std::cell::Cell<bool> = const { std::cell::Cell::new(true) };
     /// Saves whose style refresh ran on the rebased shadow, on this thread.
     pub(crate) static DEFERRED_REFRESHES: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
-    /// The output the last save on this thread serialized (ADR-0029 §6 R2, round 2 m1: the
-    /// declined output, for the cross-check of a declined save's error).
+    /// The output of the last declined save on this thread (ADR-0029 §6 R2, round 2 m1: for the
+    /// cross-check of a declined save's error; set on a decline only, so an accepted save's
+    /// output is not held, PR #629 n2).
     pub(crate) static SERIALIZED: std::cell::RefCell<Option<Arc<[u8]>>> = const { std::cell::RefCell::new(None) };
 }
 
@@ -873,8 +874,6 @@ impl Journal {
         let (new_base, plan) = self.shadow.to_bytes_rebasable_against(Some(&self.base))?;
         crate::workbook::prof("serialize", t0);
         #[cfg(test)]
-        SERIALIZED.set(Some(new_base.clone()));
-        #[cfg(test)]
         self.save_fault_point(SaveStep::Serialize)?;
         // step 7: the shadow is rebased in place (C6), vouched or with the full
         // rebuild (ADR-0029 §1). A decline or an error while rebuilding fails the
@@ -890,7 +889,10 @@ impl Journal {
             Err(_) if self.is_mutant(SaveMutant::DeclineKeepsShadow) => return self.publish(new_base, None, stale),
             Err(declined) => {
                 #[cfg(test)]
-                super::rebase::note_reason(super::rebase::Reason::CoreDeclined);
+                {
+                    super::rebase::note_reason(super::rebase::Reason::CoreDeclined);
+                    SERIALIZED.set(Some(new_base.clone()));
+                }
                 return Err(self.declined_error(&declined, &new_base));
             }
         };

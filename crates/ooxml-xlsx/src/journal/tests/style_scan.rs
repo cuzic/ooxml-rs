@@ -508,9 +508,9 @@ fn the_output_memo_takes_no_style_delta_for_a_detached_sheet() {
 
 /// PR #611 m1, ADR-0029 R2: a sheet that fits the limit when opened grows past it in an edit.
 /// Before R2 the rebase made the output's text the clean tree's source, and the next style scan
-/// refused it (`scan_parts` checks the limit on a clean tree's source); since R2 the core declines
-/// the written part first, so no rebased tree above the limit exists (the scan's check stays as a
-/// second guard, and its mutant hook is gone: nothing reaches it).
+/// refused it (`scan_parts` checked the limit on a clean tree's source); since R2 the core declines
+/// the written part first, so no rebased tree above the limit exists, and the scan's check and its
+/// mutant hook are gone (PR #629 m3: nothing reached them).
 #[test]
 fn a_sheet_grown_past_the_part_size_limit_is_not_rebased() {
     let base = package(&[("Sheet1", "<sheetData/>".into())], &[plain("x")], None, &custom_styles(false));

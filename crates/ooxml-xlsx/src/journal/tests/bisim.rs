@@ -438,6 +438,22 @@ fn a_reversed_sheet_id_vector_after_a_save_is_seen() {
     assert_ne!(before, (0..2).map(|i| j.sheet_id(i)).collect::<Vec<_>>());
 }
 
+/// PR #629 m2: oracle 13's own check on the R2 path. A save that keeps the old package
+/// (`RebaseKeepsOldPackage`: its original and spans stay the shadow's) is not a fresh open
+/// of the output, and the bisimulation's comparison (not the save) says so.
+#[test]
+fn a_kept_shadow_is_not_a_fresh_open() {
+    let ops = [num("A1", 6.0), c1("B3", CellCall::String("new".into())), formula("A3", "A1+1")];
+    let mut live = Journal::open(oracle_workbook("A1:C5")).unwrap();
+    live.mutant = Some(SaveMutant::RebaseKeepsOldPackage);
+    run_ops(&mut live, &ops);
+    let r = bisimulate(&mut live, &[], None);
+    assert!(r.as_ref().is_err_and(|e| !e.starts_with("save of L1") && !e.starts_with("open of the output")), "RebaseKeepsOldPackage survived the bisimulation: {:?}", r.map(drop));
+    let mut ok = Journal::open(oracle_workbook("A1:C5")).unwrap();
+    run_ops(&mut ok, &ops);
+    bisimulate(&mut ok, &[], None).unwrap();
+}
+
 /// A divergence the oracle must see: J2 misses one L2 op (the harness's own
 /// switch). The next outputs or the reads differ.
 #[test]
