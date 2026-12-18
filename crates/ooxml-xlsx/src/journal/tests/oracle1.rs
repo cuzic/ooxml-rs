@@ -317,13 +317,15 @@ enum BGen {
 }
 
 /// The attribute lists the tab colour op draws: a removal, two colours, a theme colour, a list
-/// with a repeated key (the first is taken), and an invalid key (the call's refusal). A small
-/// table, so the same colour is drawn again (the no-op rule).
-const TAB_COLORS: [&[(&str, &str)]; 6] = [
+/// with a repeated key (the first is taken), and an invalid key (the call's refusal), and a
+/// theme colour without the tint (fewer keys than the current colour: logged). A small table, so
+/// the same colour is drawn again (the no-op rule).
+const TAB_COLORS: [&[(&str, &str)]; 7] = [
     &[],
     &[("rgb", "FF00FF00")],
     &[("rgb", "FFFF0000")],
     &[("theme", "4"), ("tint", "0.5")],
+    &[("theme", "4")],
     &[("rgb", "FF00FF00"), ("rgb", "FF0000FF")],
     &[("bad", "1")],
 ];

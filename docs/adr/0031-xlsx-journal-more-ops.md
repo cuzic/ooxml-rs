@@ -850,7 +850,7 @@ task specs, review and merge as for every PR.
   - *Generators.* Oracle 1's structural slot (`struct_or_sheet_s`, so also oracles 7, 12, 13, 14)
     draws `set_tab_color_attributes` on `Sheet1`, `Sheet2` and an out-of-range sheet with a small
     table of lists (so the same colour comes again); oracle 11's within-epoch generator
-    (`history.rs`) draws it in place of its duplicate row break (kind 8), with oracle 4's allowed
+    (`history.rs`) draws it in kind 8 (even `v`; odd `v` keeps the row break with bounds), with oracle 4's allowed
     rows `sheetPr` (create) and `sheetPr/tabColor` (subtree).
   - *Measured* (S3's fixture and session, `measure::structural_ops_cost` with
     `OOXML_KR_ONLY=set_tab_color`, release, median of 3; load average 5.3 → 4.6 before, 4.6 →

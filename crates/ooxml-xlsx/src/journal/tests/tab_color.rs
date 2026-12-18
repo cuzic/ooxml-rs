@@ -142,8 +142,8 @@ fn the_same_colour_again_is_not_logged() {
     }
     assert!(j.shadow().to_bytes().unwrap() == bytes);
     assert_eq!(rebuilds(), taken, "no rebuild ran");
-    // any other call is logged: another key set, the colour removed
-    for op in [tab(0, &[("rgb", "FF00FF00"), ("tint", "0.5")]), tab(0, &[])] {
+    // any other call is logged: more keys, fewer keys (the call drops `tint`), the colour removed
+    for op in [tab(0, &[("rgb", "FF00FF00"), ("tint", "0.5")]), tab(0, GREEN), tab(0, &[])] {
         let n = j.log().len();
         j.append(Api::Native, op.clone()).unwrap();
         assert_eq!(j.log().len(), n + 1, "{op:?}: logged");

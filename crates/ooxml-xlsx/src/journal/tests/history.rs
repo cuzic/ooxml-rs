@@ -388,11 +388,13 @@ fn barrier_op(kind: u8, r: u8, v: u8) -> (OpInput, Vec<String>) {
             (cf(range, greater_than(None), mode), Vec::new())
         }
         // `set_autofilter` closes the epoch since ADR-0031 N (#626), so a write-back across it is
-        // compared only up to P: it is drawn in `history/across.rs`, and this kind is a tab colour
-        // (ADR-0031 T: a barrier without an epoch; the same colour again is a no-op)
+        // compared only up to P: it is drawn in `history/across.rs`, and this kind is a row break
+        // with bounds (odd `v`) or a tab colour (even `v`; ADR-0031 T: a barrier without an epoch,
+        // the same colour again is a no-op)
+        8 if v % 2 == 1 => (super::barrier::barrier(0, None, crate::journal::op::BarrierCall::AddRowBreakSpan(1 + u32::from(v % 8), 0, 2 + u32::from(v % 5))), Vec::new()),
         8 => {
             const COLORS: [&[(&str, &str)]; 4] = [&[("rgb", "FF00FF00")], &[], &[("theme", "4"), ("tint", "0.5")], &[("rgb", "FFFF0000")]];
-            (super::tab_color::tab(0, COLORS[usize::from(v) % COLORS.len()]), Vec::new())
+            (super::tab_color::tab(0, COLORS[usize::from(v / 2) % COLORS.len()]), Vec::new())
         }
         9 => (remove_autofilter(), Vec::new()),
         10 => (add_dxf(v.is_multiple_of(2)), Vec::new()),
