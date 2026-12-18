@@ -815,6 +815,10 @@ task specs, review and merge as for every PR.
   - *`NameScopeByIndex`.* A position logged and replayed as a position replays the same (ops
     replay in order), so the mutant is a position read in the Base's sheet order; the
     move-then-name case kills it.
+  - *Measured* (S3's fixture and session, `measure::structural_ops_cost`, release, median of
+    3; load average 5.5–5.6): `set_defined_name` 545 → 138 ms, `set_print_references`
+    424 → 14 ms (whole rebuild, `OOXML_NARROW_OFF=1` → the identity map). What stays in
+    `set_defined_name` is its scan of every XML part for uses (ADR-0009 #597).
   - *Oracle 11 across epochs* (`history/across.rs`) does not draw name ops (its generator has
     no sheet ops either); names reach oracles 1, 7, 12, 13 and 14 through `struct_or_sheet_s`.
 
