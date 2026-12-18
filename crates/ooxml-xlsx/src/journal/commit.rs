@@ -179,6 +179,9 @@ pub(crate) enum SaveMutant {
     RebaseSkipsPart,
     /// The rebuild fails: the save must fall back to the reopen.
     RebaseFails,
+    /// ADR-0029 R1: a `full` plan is applied as a vouched one (`rebuild_derived` with the
+    /// census reuse, no `from_package`).
+    FullAsVouched,
     /// A census entry of the old shadow survives with a stale field.
     RebaseStaleCensusEntry,
     /// The session's `results_stripped` marks survive in the census.
@@ -273,9 +276,11 @@ pub(crate) enum SaveMutant {
 
 impl Journal {
     /// C6: rebases the shadow on the output in place. `None` means "reopen
-    /// instead": the core or the workbook declined (`plan` is `None`), the
-    /// Base counts are unknown, or the rebuild failed (the shadow is then
-    /// poisoned or half-rebased, and the caller replaces it).
+    /// instead": the core declined (`plan` is `None`), the Base counts are
+    /// unknown, or the rebuild failed (the shadow is then poisoned or
+    /// half-rebased, and the caller replaces it). A `full` plan (ADR-0029 §1,
+    /// outcome 2) builds the shadow with `from_package` and reads the counts and
+    /// the memo as `Journal::open` does; `sst` and `refresh` are not used then.
     fn try_rebase(
         &mut self,
         plan: Option<WorkbookRebase>,
@@ -283,10 +288,16 @@ impl Journal {
         refresh: Option<DeferredRefresh>,
     ) -> Option<(BaseStyleCounts, Option<BaseSstCounts>, Option<ScanMemo>)> {
         let plan = plan?;
-        let Some(sst) = sst else {
-            #[cfg(test)]
-            super::rebase::note_reason(super::rebase::Reason::SstCounts);
-            return None;
+        let full = plan.full;
+        let sst = match sst {
+            Some(sst) => sst,
+            // `save_inner` makes such a plan `full` (ADR-0029 R1, round 2 m3)
+            None if full => None,
+            None => {
+                #[cfg(test)]
+                super::rebase::note_reason(super::rebase::Reason::SstCounts);
+                return None;
+            }
         };
         #[cfg(test)]
         let hooks = RebaseHooks {
@@ -305,6 +316,7 @@ impl Journal {
             keep_comment_state: self.is_mutant(SaveMutant::RebaseKeepsCommentState),
             keep_table_registry: self.is_mutant(SaveMutant::RebaseKeepsTableRegistry),
             keep_object_state: self.is_mutant(SaveMutant::RebaseKeepsObjectState),
+            full_as_vouched: self.is_mutant(SaveMutant::FullAsVouched),
         };
         #[cfg(not(test))]
         let hooks = RebaseHooks::default();
@@ -317,6 +329,16 @@ impl Journal {
             return None;
         }
         Journal::configure_shadow(&mut self.shadow);
+        if full {
+            // ADR-0029 §1: the counts, the memo and the shared counts as `Journal::open` reads them
+            let Ok((counts, sst, memo, shared)) = self.shadow.base_counts_and_memo() else {
+                #[cfg(test)]
+                super::rebase::note_reason(super::rebase::Reason::StyleCounts);
+                return None;
+            };
+            self.shadow.sst_scan = shared;
+            return Some((counts, sst, memo));
+        }
         // the deferred style refresh, before the counts read the registry; an error falls back
         // to the reopen, whose activation of the same text fails the save as the refresh did
         let mut new_memo = None;
@@ -835,22 +857,38 @@ impl Journal {
         // the swap below, never kept).
         #[cfg(test)]
         let stale = self.shadow.removed_sheet_ids.clone();
+        // ADR-0029 R1 (round 2 m3, round 3 n3): new `sst` counts R4 cannot give make the
+        // plan `full`, whose counts are read as `open` reads them; the serialization does
+        // not depend on `full`, so marking the plan it returned is the upgrade "before" it
+        let mut plan = plan;
+        if sst_after.is_none()
+            && let Some(p) = plan.as_mut()
+        {
+            p.full = true;
+        }
         // no rebase will be tried: the shadow is still the state that was serialized, and is
-        // refreshed as under `Reopen` (it serializes the edited parts again)
-        if deferred.is_some() && (plan.is_none() || sst_after.is_none()) {
+        // refreshed as under `Reopen` (it serializes the edited parts again). A `full` plan
+        // needs no refresh: the rebuilt shadow activates its styles as `open` does.
+        if deferred.is_some() && plan.is_none() {
             deferred = None;
             new_memo = self.shadow.refresh_styles_registry(memo)?;
         }
         let mut rebased_counts = None;
+        let full = plan.as_ref().is_some_and(|p| p.full);
         if !keep_shadow && rebase_policy {
             rebased_counts = self.try_rebase(plan, sst_after, deferred.take());
             #[cfg(test)]
             super::rebase::note_outcome(rebased_counts.is_some());
+            #[cfg(test)]
+            if full && rebased_counts.is_some() {
+                super::rebase::note_full();
+            }
         }
         let reopened = if keep_shadow {
             None
         } else if let Some((counts, sst, memo)) = rebased_counts {
-            if defer {
+            // the full rebuild's memo is the one `open` takes (no refresh ran on it)
+            if defer || full {
                 new_memo = memo;
             }
             Some((None, counts, sst, None))

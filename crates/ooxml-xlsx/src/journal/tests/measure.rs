@@ -389,7 +389,9 @@ fn second_session_cost() {
 /// cost per op after each (the same ops reversed, mostly write-backs: the
 /// §7.3 fixture). ADR-0024 §7.3's target is 2x a sequential `to_bytes`.
 /// `OOXML_J1G_ROWS` is a comma-separated list (default `10000,100000`),
-/// `OOXML_J0_OPS` the ops, `OOXML_C6_RUNS` the runs (default 3).
+/// `OOXML_J0_OPS` the ops, `OOXML_C6_RUNS` the runs (default 3). ADR-0029 R1 adds the
+/// row of the full rebuild (forced on both saves); `OOXML_C6_VARIANTS` picks rows and
+/// their order (`kept`, `reopen`, `rebase`, `full`).
 ///
 /// `cargo test -p ooxml-xlsx --release --lib journal::tests::measure::rebase_cost -- --ignored --nocapture`
 #[test]
@@ -404,6 +406,18 @@ fn rebase_cost() {
         .split(',')
         .filter_map(|v| v.trim().parse().ok())
         .collect();
+    // (name, policy, kept shadow, full rebuild forced: ADR-0029 R1's switch)
+    let all = [
+        ("kept", "save, no reopen (kept shadow, old spans)", SavePolicy::Reopen, true, false),
+        ("reopen", "save + reopen (A')", SavePolicy::Reopen, false, false),
+        ("rebase", "save + rebase (C6c)", SavePolicy::Rebase, false, false),
+        ("full", "save + rebase + full rebuild (ADR-0029, forced)", SavePolicy::Rebase, false, true),
+    ];
+    // `OOXML_C6_VARIANTS=rebase,full,reopen`: these rows, in this order (default: all four)
+    let picked: Vec<_> = match std::env::var("OOXML_C6_VARIANTS") {
+        Ok(v) => v.split(',').filter_map(|k| all.iter().find(|a| a.0 == k.trim()).copied()).collect(),
+        Err(_) => all.to_vec(),
+    };
     println!("profile: {}, ops {n}, runs {runs}", profile());
     for rows in rows {
         let base = large_workbook(rows);
@@ -411,21 +425,16 @@ fn rebase_cost() {
         let back: Vec<OpInput> = ops.iter().rev().cloned().collect();
         let mut seq = Vec::new();
         // per variant: save ms, then the second session's append µs/op and second save ms
-        let mut t: [(Vec<f64>, Vec<f64>, Vec<f64>); 3] = Default::default();
+        let mut t: Vec<(Vec<f64>, Vec<f64>, Vec<f64>)> = vec![Default::default(); picked.len()];
         for _ in 0..runs {
             let mut wb = Workbook::from_bytes(base.clone()).unwrap();
             for op in &ops {
                 let _ = super::super::op::apply_seq(&mut wb, op);
             }
             seq.push(micros(|| drop(wb.to_bytes().unwrap())) / 1e3);
-            for (i, (policy, no_reopen)) in [
-                (SavePolicy::Reopen, true),
-                (SavePolicy::Reopen, false),
-                (SavePolicy::Rebase, false),
-            ]
-            .into_iter()
-            .enumerate()
-            {
+            for (i, &(_, _, policy, no_reopen, full)) in picked.iter().enumerate() {
+                let _g = full.then(super::rebase::force_full);
+                let full_before = super::rebase::full_outcomes();
                 let mut j = Journal::open(base.clone()).unwrap();
                 j.set_save_policy(policy);
                 if no_reopen {
@@ -441,11 +450,12 @@ fn rebase_cost() {
                     }
                 }) / back.len() as f64);
                 t[i].2.push(micros(|| drop(j.save().unwrap())) / 1e3);
+                assert_eq!(super::rebase::full_outcomes() - full_before, if full { 2 } else { 0 }, "the full rebuilds of the row");
             }
         }
         let s = median(seq);
         println!("rows {rows}: sequential to_bytes {s:.1} ms");
-        for (i, name) in ["save, no reopen (kept shadow, old spans)", "save + reopen (A')", "save + rebase (C6c)"].into_iter().enumerate() {
+        for (i, (_, name, ..)) in picked.iter().enumerate() {
             let (a, b, c) = t[i].clone();
             let a = median(a);
             let tail = if b.is_empty() {
