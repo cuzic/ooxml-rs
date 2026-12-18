@@ -11,6 +11,9 @@ readme = "README.md"
 include = ["src/**/*.rs", "template/blank.xlsx", "Cargo.toml", "README.md"]
 
 [features]
+default = ["parallel-deflate"]
+# ADR-0030 §3: deflate large re-rendered sheets on up to 8 threads (native only; the bytes do not change).
+parallel-deflate = ["ooxml-core/parallel-deflate"]
 # Test hook for ADR-0003 §7.3: make an edit fail inside its apply phase.
 fault-injection = []
 

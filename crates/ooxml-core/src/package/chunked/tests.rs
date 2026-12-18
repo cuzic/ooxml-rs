@@ -250,6 +250,55 @@ fn a_large_sheet_with_no_boundary_is_one_stream() {
     assert_eq!(pkg.to_bytes().unwrap(), plain);
 }
 
+/// One large chunk, then many small ones: with two or more workers the first
+/// chunk finishes last, so an order other than the chunk order shows.
+fn uneven_ranges(text: &[u8]) -> Vec<Range<usize>> {
+    let half = text.len() / 2;
+    let mut starts = vec![0, half];
+    starts.extend((half..text.len()).step_by(16 << 10).skip(1));
+    let ends = starts[1..].iter().copied().chain([text.len()]);
+    starts.iter().copied().zip(ends).map(|(a, b)| a..b).collect()
+}
+
+const ONE_THREAD: Parallel = Parallel { workers: 1, inline_below: usize::MAX };
+
+/// ADR-0030 D2: the bytes are the same with 1, 2 and 8 workers, with the
+/// threshold forced on and off, and as this build writes them (`parallel-deflate`
+/// on or off; CI also runs this test with `--no-default-features`).
+#[test]
+fn the_bytes_do_not_depend_on_workers_or_threshold() {
+    let body = text(30_000);
+    let ranges = uneven_ranges(&body);
+    let reference = deflate_chunked_with(&body, &ranges, LEVEL, ONE_THREAD, None);
+    assert_eq!(inflate(&reference.0).as_deref(), Some(&body[..]));
+    assert_eq!(reference.1, crc32fast::hash(&body));
+    for workers in [1, 2, 8] {
+        for inline_below in [0, usize::MAX] {
+            let got = deflate_chunked_with(&body, &ranges, LEVEL, Parallel { workers, inline_below }, None);
+            assert!(got == reference, "{workers} workers, inline below {inline_below}");
+        }
+    }
+    assert!(deflate_chunked(&body, &ranges, LEVEL) == reference, "this build's workers and threshold");
+    // and through the package, with the registered function's cuts
+    let out = package(&body, CompressionMethod::Deflated, true).to_bytes().unwrap();
+    let cuts = chunk_ranges(&body, cut_rows).unwrap();
+    assert_eq!(raw_entry(&out, SHEET).0, deflate_chunked_with(&body, &cuts, LEVEL, ONE_THREAD, None).0);
+}
+
+/// ADR-0030 D2, round 2 m2: the §1 restart holds on workers too. A first call
+/// with too little room starts again with a fresh compressor, so the bytes
+/// equal those of a first call with the bound.
+#[test]
+fn a_short_output_restarts_on_workers() {
+    let body = text(30_000);
+    let ranges = uneven_ranges(&body);
+    let reference = deflate_chunked_with(&body, &ranges, LEVEL, ONE_THREAD, None);
+    for capacity in [0, 4096] {
+        let got = deflate_chunked_with(&body, &ranges, LEVEL, Parallel { workers: 2, inline_below: 0 }, Some(capacity));
+        assert!(got == reference, "initial capacity {capacity}");
+    }
+}
+
 /// The fields of the central directory entry and local header at `name`.
 fn headers(zip: &[u8], name: &str) -> (Vec<u8>, Vec<u8>) {
     let central = zip.windows(4).rposition(|w| w == [0x50, 0x4b, 0x01, 0x02]).unwrap();
@@ -295,14 +344,76 @@ fn a_chunked_entry_has_the_header_fields_of_start_file() {
 #[test]
 fn chunked_mutants_are_killed() {
     type Killer = (Mutant, &'static str, fn());
-    let cases: [Killer; 5] = [
+    let cases: [Killer; 7] = [
         (Mutant::ChunkTerminatorDropped, "a_chunked_entry_reads_back_with_its_crc_and_final_block", a_chunked_entry_reads_back_with_its_crc_and_final_block),
         (Mutant::ChunkCrcFirstOnly, "a_chunked_entry_reads_back_with_its_crc_and_final_block", a_chunked_entry_reads_back_with_its_crc_and_final_block),
         (Mutant::ChunkSharedDictionary, "chunked_bytes_do_not_depend_on_earlier_saves", chunked_bytes_do_not_depend_on_earlier_saves),
         (Mutant::ChunkGrowsInSteps, "a_chunk_is_the_same_for_every_initial_capacity", a_chunk_is_the_same_for_every_initial_capacity),
         (Mutant::ChunkAnySize, "a_sheet_under_one_mib_is_one_stream_and_one_over_is_chunked", a_sheet_under_one_mib_is_one_stream_and_one_over_is_chunked),
+        (Mutant::ChunkCompletionOrder, "the_bytes_do_not_depend_on_workers_or_threshold", the_bytes_do_not_depend_on_workers_or_threshold),
+        (Mutant::ChunkRetriesSameCompressor, "a_short_output_restarts_on_workers", a_short_output_restarts_on_workers),
     ];
     for (m, killer, f) in cases {
         assert!(panics_with(m, f), "{m:?} survives {killer}");
     }
+}
+
+/// The rows of the xlsx crate's `large_workbook` fixture (ADR-0024 §7.3) up to
+/// `rows`, cut by the xlsx rule: a header chunk, then `(N - 1) div 1024` groups.
+fn sheet_rows(rows: u32) -> (Vec<u8>, Vec<Range<usize>>) {
+    let mut s = String::from(r#"<worksheet><dimension ref="A1"/><sheetData>"#);
+    let mut starts = vec![0];
+    for r in 1..=rows {
+        if (r - 1).is_multiple_of(1024) {
+            starts.push(s.len());
+        }
+        s.push_str(&format!(r#"<row r="{r}" spans="1:11">"#));
+        for (i, c) in "ABCDEFGHIJ".chars().enumerate() {
+            s.push_str(&format!(r#"<c r="{c}{r}"><v>{}</v></c>"#, r as usize * 10 + i));
+        }
+        s.push_str(&format!(r#"<c r="K{r}"><f>A{r}*2</f><v>{}</v></c></row>"#, r * 20));
+    }
+    s.push_str("</sheetData></worksheet>");
+    let ends = starts[1..].iter().copied().chain([s.len()]);
+    let ranges = starts.iter().copied().zip(ends).map(|(a, b)| a..b).collect();
+    (s.into_bytes(), ranges)
+}
+
+/// ADR-0030 D2 numbers: the writer's entry point alone on the sheet text, inline
+/// and on 8 workers, for the §3 threshold (round 2 m7) and the 100k fixture.
+/// `tools/heavy.sh cargo test --release -p ooxml-core --lib chunked_parallel_time -- --ignored --nocapture`
+#[test]
+#[ignore = "a measurement, not a gate"]
+fn chunked_parallel_time() {
+    use std::time::Instant;
+    let median = |text: &[u8], ranges: &[Range<usize>], parallel: Parallel| {
+        let mut runs: Vec<(f64, usize)> = (0..3)
+            .map(|_| {
+                let t = Instant::now();
+                let (stream, _) = deflate_chunked_with(text, ranges, LEVEL, parallel, None);
+                (t.elapsed().as_secs_f64() * 1e3, stream.len())
+            })
+            .collect();
+        runs.sort_by(|a, b| a.0.total_cmp(&b.0));
+        runs[1]
+    };
+    let eight = Parallel { workers: 8, inline_below: 0 };
+    println!("profile: {}", if cfg!(debug_assertions) { "debug" } else { "release" });
+    println!("| text MiB | chunks | inline ms | 8 workers ms | saved ms |");
+    for mib in [1usize, 2, 3, 4, 5, 6, 8] {
+        let mut rows = 1;
+        while sheet_rows(rows * 256).0.len() < mib << 20 {
+            rows += 1;
+        }
+        let (text, ranges) = sheet_rows(rows * 256);
+        let (one, _) = median(&text, &ranges, ONE_THREAD);
+        let (par, _) = median(&text, &ranges, eight);
+        println!("| {:.2} | {} | {one:.1} | {par:.1} | {:.1} |", text.len() as f64 / f64::from(1 << 20), ranges.len(), one - par);
+    }
+    let (text, ranges) = sheet_rows(100_000);
+    let (one, len) = median(&text, &ranges, ONE_THREAD);
+    let (par, _) = median(&text, &ranges, eight);
+    println!("100k rows: {} bytes of text, {} chunks, inline {one:.1} ms, 8 workers {par:.1} ms", text.len(), ranges.len());
+    // on workers every chunk's output is held until the stream is assembled, then the stream
+    println!("chunk outputs held at once on workers: {} bytes, plus the stream {len} bytes", len - 2);
 }

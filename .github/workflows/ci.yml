@@ -23,6 +23,8 @@ jobs:
         run: cargo test --workspace --all-features
       - name: cargo clippy
         run: cargo clippy --workspace --all-targets --all-features -- -D warnings
+      - name: chunked deflate without parallel-deflate (ADR-0030 D2)
+        run: cargo test -p ooxml-core --no-default-features --lib chunked
       - name: cargo xtask codegen --check
         run: cargo xtask codegen --check
       - name: cargo xtask pptx-template --check
