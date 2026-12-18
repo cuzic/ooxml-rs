@@ -9,9 +9,18 @@
 //! on earlier saves. The entry reaches the output through a one-entry zip and
 //! `ZipWriter::raw_copy_file`, because `zip` has no public way to add
 //! precompressed bytes.
+//!
+//! D3 (§4): after a rebase, the chunks of a re-rendered tree's entry are kept
+//! as a [`ChunkTable`] on the part. The next save copies the compressed bytes
+//! of every chunk whose text equals, byte for byte, the table's chunk of the
+//! same key, and deflates the others. Equal text and level give equal bytes,
+//! so the output is the one a save without the table writes.
 
+use std::borrow::Cow;
+use std::collections::HashMap;
 use std::io::{Cursor, Seek, Write};
 use std::ops::Range;
+use std::sync::Arc;
 
 use flate2::{Compress, Compression, FlushCompress};
 use zip::write::SimpleFileOptions;
@@ -46,21 +55,125 @@ const LEVEL: u32 = 6;
 pub(crate) const ZIP32_LIMIT: u64 = u32::MAX as u64;
 
 /// The chunk ranges of `text`, or `None` when it stays one stream.
+#[cfg(test)]
 pub(crate) fn chunk_ranges(text: &[u8], boundaries: ChunkBoundaries) -> Option<Vec<Range<usize>>> {
+    Some(chunk_cuts(text, boundaries)?.into_iter().map(|(r, _)| r).collect())
+}
+
+/// The chunk ranges of `text` with their keys (the first is [`ChunkKey::Header`]),
+/// or `None` when it stays one stream.
+pub(crate) fn chunk_cuts(text: &[u8], boundaries: ChunkBoundaries) -> Option<Vec<(Range<usize>, ChunkKey)>> {
     if text.len() < MIN_CHUNKED_LEN && !mutated!(ChunkAnySize) {
         return None;
     }
-    let mut starts = vec![0];
-    for (start, _) in boundaries(text) {
-        if start > *starts.last().expect("not empty") && start < text.len() {
-            starts.push(start);
+    let mut starts = vec![(0, ChunkKey::Header)];
+    for (start, key) in boundaries(text) {
+        if start > starts.last().expect("not empty").0 && start < text.len() {
+            starts.push((start, key));
         }
     }
     if starts.len() < 2 {
         return None;
     }
-    let ends = starts[1..].iter().copied().chain([text.len()]);
-    Some(starts.iter().copied().zip(ends).map(|(a, b)| a..b).collect())
+    let ends = starts[1..].iter().map(|&(s, _)| s).chain([text.len()]);
+    Some(starts.iter().zip(ends).map(|(&(a, key), b)| (a..b, key)).collect())
+}
+
+/// One chunk of a chunked entry: its key, its text in the source, its
+/// compressed bytes counted from the start of the entry's data, and its CRC-32.
+#[derive(Clone, Debug)]
+pub(crate) struct Chunk {
+    key: ChunkKey,
+    text: Range<usize>,
+    deflated: Range<usize>,
+    crc: u32,
+}
+
+/// What a later save of a part may reuse (ADR-0030 §4): the chunks of the
+/// entry a rebase made the original, the text they were cut from and the
+/// archive that holds their compressed bytes. Both are `Arc`s the package
+/// holds anyway (the tree's source and the archive), so nothing is copied.
+#[derive(Clone)]
+pub(crate) struct ChunkTable {
+    source: Arc<str>,
+    base: Arc<[u8]>,
+    /// Where the entry's compressed data starts in `base`.
+    data: usize,
+    level: u32,
+    chunks: Vec<Chunk>,
+}
+
+impl std::fmt::Debug for ChunkTable {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("ChunkTable").field("level", &self.level).field("chunks", &self.chunks.len()).finish_non_exhaustive()
+    }
+}
+
+impl ChunkTable {
+    /// The table of an entry written from `source` with `chunks`, whose data starts at `data` in `base`.
+    pub(crate) fn new(source: Arc<str>, chunks: Vec<Chunk>, base: Arc<[u8]>, data: usize) -> Self {
+        Self { source, base, data, level: LEVEL, chunks }
+    }
+
+    /// The same table for the entry raw-copied into `base` at `data` (a part the rebase keeps).
+    pub(crate) fn moved(&self, base: Arc<[u8]>, data: usize) -> Self {
+        Self { base, data, ..self.clone() }
+    }
+
+    pub(crate) fn source(&self) -> &Arc<str> {
+        &self.source
+    }
+
+    pub(crate) fn len(&self) -> usize {
+        self.chunks.len()
+    }
+
+    /// For each cut of `text`, the compressed bytes and CRC-32 of the table's
+    /// chunk of the same key (the first, if the key repeats) when its text in
+    /// the table's source is byte for byte the cut's and the level is the
+    /// table's; `None` where the cut must be deflated.
+    fn reusable(&self, text: &[u8], cuts: &[(Range<usize>, ChunkKey)], level: u32) -> Vec<Option<Reused<'_>>> {
+        if level != self.level {
+            return vec![None; cuts.len()];
+        }
+        let mut by_key = HashMap::with_capacity(self.chunks.len());
+        for c in &self.chunks {
+            by_key.entry(c.key).or_insert(c);
+        }
+        let source = self.source.as_bytes();
+        cuts.iter()
+            .map(|(range, key)| {
+                let old = by_key.get(key)?;
+                let same = mutated!(ChunkReuseSkipsCompare) || source.get(old.text.clone()) == Some(&text[range.clone()]);
+                same.then(|| (&self.base[self.data + old.deflated.start..self.data + old.deflated.end], old.crc))
+            })
+            .collect()
+    }
+}
+
+/// The table a fresh write of a parsed part consults (§4): only while the
+/// tree's source is the table's own and the part is not detached. This only
+/// keeps a save from comparing a whole part against a table that cannot
+/// match; correctness comes from comparing each chunk with the table's source.
+pub(crate) fn consulted<'a>(table: Option<&'a ChunkTable>, source: &Arc<str>, detached: bool) -> Option<Cow<'a, ChunkTable>> {
+    let table = table?;
+    if mutated!(ChunkReuseAnySource) {
+        // round 2 m3 mutant: no narrowing, and the comparison is with the current tree's source
+        return Some(Cow::Owned(ChunkTable { source: source.clone(), ..table.clone() }));
+    }
+    (Arc::ptr_eq(&table.source, source) && !detached).then_some(Cow::Borrowed(table))
+}
+
+/// A chunk's compressed bytes and CRC-32 taken from a table.
+type Reused<'a> = (&'a [u8], u32);
+
+/// A chunk's range in the stream and its CRC-32.
+type Placed = (Range<usize>, u32);
+
+#[cfg(test)]
+thread_local! {
+    /// Chunks the writer took from a table in this thread (tests only).
+    pub(crate) static REUSED: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
 
 /// zlib's `deflateBound` for a raw stream, plus the 5 bytes of a flush marker.
@@ -168,35 +281,67 @@ fn retry_same_compressor(chunk: &[u8], mut compress: Compress, mut out: Vec<u8>)
 }
 
 /// The chunked stream of `text` and its CRC-32.
+#[cfg(test)]
 pub(crate) fn deflate_chunked(text: &[u8], ranges: &[Range<usize>], level: u32) -> (Vec<u8>, u32) {
-    let cpus = || std::thread::available_parallelism().map_or(1, std::num::NonZero::get);
-    deflate_chunked_with(text, ranges, level, workers(text.len(), ranges.len(), cpus), None)
+    let (stream, crc, _) = deflate_chunks(text, ranges, level, &[], this_build, None);
+    (stream, crc)
+}
+
+/// This build's workers for `len` bytes of text in `chunks` chunks to deflate (§3).
+fn this_build(len: usize, chunks: usize) -> usize {
+    workers(len, chunks, || std::thread::available_parallelism().map_or(1, std::num::NonZero::get))
 }
 
 /// [`deflate_chunked`] on a forced number of workers, with an initial
 /// capacity for every chunk's first call (`None`: the §1 bound).
+#[cfg(test)]
 pub(crate) fn deflate_chunked_with(
     text: &[u8], ranges: &[Range<usize>], level: u32, workers: usize, capacity: Option<usize>,
 ) -> (Vec<u8>, u32) {
+    let (stream, crc, _) = deflate_chunks(text, ranges, level, &[], |_, _| workers, capacity);
+    (stream, crc)
+}
+
+/// The chunked stream of `text`, its CRC-32, and each chunk's range in the
+/// stream and CRC-32. A chunk with `Some` in `reused` (an index past its end
+/// is `None`) is copied from there; the others are deflated on
+/// `workers(text to deflate, chunks to deflate)` workers (D2: the §3 threshold
+/// counts only what is deflated).
+pub(crate) fn deflate_chunks(
+    text: &[u8], ranges: &[Range<usize>], level: u32, reused: &[Option<Reused<'_>>],
+    workers: impl FnOnce(usize, usize) -> usize, capacity: Option<usize>,
+) -> (Vec<u8>, u32, Vec<Placed>) {
     let capacity = |chunk: &[u8]| capacity.unwrap_or_else(|| bound(chunk.len()));
+    let reused_at = |i: usize| reused.get(i).copied().flatten();
+    let todo: Vec<Range<usize>> = ranges.iter().enumerate().filter(|&(i, _)| reused_at(i).is_none()).map(|(_, r)| r.clone()).collect();
+    let workers = workers(todo.iter().map(ExactSizeIterator::len).sum(), todo.len()).min(todo.len());
+    // with one worker each chunk goes straight into the stream, no per-chunk output is held
+    let mut deflated = if workers > 1 { deflate_on_workers(text, &todo, level, workers, &capacity) } else { Vec::new() }.into_iter();
+    let mut scratch = Vec::new();
     let mut stream = Vec::new();
-    let workers = workers.min(ranges.len());
-    if workers > 1 {
-        for out in deflate_on_workers(text, ranges, level, workers, &capacity) {
-            stream.extend_from_slice(&out);
-        }
-    } else {
-        // one thread: each chunk goes straight into the stream, no per-chunk output is held
-        let mut scratch = Vec::new();
-        for range in ranges {
-            let chunk = &text[range.clone()];
-            stream.extend_from_slice(&deflate_chunk(chunk, level, capacity(chunk), &mut scratch));
-        }
-    }
     let mut crc = crc32fast::Hasher::new();
+    let mut layout = Vec::with_capacity(ranges.len());
     for (i, range) in ranges.iter().enumerate() {
-        let mut one = crc32fast::Hasher::new();
-        one.update(&text[range.clone()]);
+        let chunk = &text[range.clone()];
+        let start = stream.len();
+        let one = match reused_at(i) {
+            Some((bytes, crc)) => {
+                #[cfg(test)]
+                REUSED.with(|n| n.set(n.get() + 1));
+                stream.extend_from_slice(bytes);
+                crc32fast::Hasher::new_with_initial_len(crc, chunk.len() as u64)
+            }
+            None => {
+                match deflated.next() {
+                    Some(out) => stream.extend_from_slice(&out),
+                    None => stream.extend_from_slice(&deflate_chunk(chunk, level, capacity(chunk), &mut scratch)),
+                }
+                let mut one = crc32fast::Hasher::new();
+                one.update(chunk);
+                one
+            }
+        };
+        layout.push((start..stream.len(), one.clone().finalize()));
         if i == 0 || !mutated!(ChunkCrcFirstOnly) {
             crc.combine(&one);
         }
@@ -204,7 +349,7 @@ pub(crate) fn deflate_chunked_with(
     if !mutated!(ChunkTerminatorDropped) {
         stream.extend_from_slice(&[0x03, 0x00]);
     }
-    (stream, crc.finalize())
+    (stream, crc.finalize(), layout)
 }
 
 /// Deflates every chunk on `workers` threads, the caller's included, each
@@ -306,28 +451,33 @@ fn one_entry_zip(name: &str, data: &[u8], crc: u32, size: u32) -> Vec<u8> {
 
 /// Writes a fresh part the way `write_with_compression(None, None, true)` does:
 /// chunked when `boundaries` cuts it (§2) and every size stays below `limit`,
-/// otherwise `start_file` with the default options.
+/// otherwise `start_file` with the default options. A chunked part takes what
+/// it can from `reuse` (§4) and returns its chunks, for the table of a rebase.
 pub(crate) fn write_fresh<W: Write + Seek>(
     zw: &mut ZipWriter<W>, name: &str, bytes: &[u8], method: CompressionMethod, boundaries: Option<ChunkBoundaries>, limit: u64,
-) -> Result<()> {
+    reuse: Option<&ChunkTable>,
+) -> Result<Option<Vec<Chunk>>> {
     let limit = limit.min(ZIP32_LIMIT);
     if method == CompressionMethod::Deflated
         && let Some(boundaries) = boundaries
         && (bytes.len() as u64) < limit
-        && let Some(ranges) = chunk_ranges(bytes, boundaries)
+        && let Some(cuts) = chunk_cuts(bytes, boundaries)
     {
-        let (stream, crc) = deflate_chunked(bytes, &ranges, LEVEL);
+        let reused = reuse.map_or_default(|t| t.reusable(bytes, &cuts, LEVEL));
+        let ranges: Vec<Range<usize>> = cuts.iter().map(|(r, _)| r.clone()).collect();
+        let (stream, crc, layout) = deflate_chunks(bytes, &ranges, LEVEL, &reused, this_build, None);
         // the local header (30 bytes and the name) is inside the offsets `one_entry_zip` keeps in u32
         if ((stream.len() + 30 + name.len()) as u64) < limit {
             let size = u32::try_from(bytes.len()).expect("below the limit");
             let mut one = ZipArchive::new(Cursor::new(one_entry_zip(name, &stream, crc, size)))?;
             zw.raw_copy_file(one.by_index_raw(0)?)?;
-            return Ok(());
+            let chunks = cuts.into_iter().zip(layout).map(|((text, key), (deflated, crc))| Chunk { key, text, deflated, crc });
+            return Ok(Some(chunks.collect()));
         }
     }
     zw.start_file(name, SimpleFileOptions::default().compression_method(method).compression_level(None))?;
     zw.write_all(bytes)?;
-    Ok(())
+    Ok(None)
 }
 
 #[cfg(test)]

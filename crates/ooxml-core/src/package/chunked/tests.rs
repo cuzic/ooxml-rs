@@ -5,8 +5,9 @@
 use std::io::Read;
 
 use super::*;
-use crate::Package;
+use crate::xml::XmlDocument;
 use crate::xml::mutant::{Mutant, panics_with};
+use crate::{Package, PartContent, PartNameRequest, RegistryPlan};
 
 const SHEET_CT: &str = "application/test.sheet+xml";
 const SHEET: &str = "x/sheet1.xml";
@@ -209,7 +210,7 @@ fn the_size_guard_writes_the_old_way() {
     let body = text(30_000);
     let write = |limit: u64, chunker: Option<ChunkBoundaries>, bytes: &[u8]| {
         let mut zw = ZipWriter::new(Cursor::new(Vec::new()));
-        write_fresh(&mut zw, SHEET, bytes, CompressionMethod::Deflated, chunker, limit).unwrap();
+        write_fresh(&mut zw, SHEET, bytes, CompressionMethod::Deflated, chunker, limit, None).unwrap();
         zw.finish().unwrap().into_inner()
     };
     let plain = write(ZIP32_LIMIT, None, &body);
@@ -355,7 +356,7 @@ fn a_chunked_entry_has_the_header_fields_of_start_file() {
     let body = text(30_000);
     for name in ["xl/worksheets/sheet1.xml", "xl/worksheets/表1.xml"] {
         let mut zw = ZipWriter::new(Cursor::new(Vec::new()));
-        write_fresh(&mut zw, name, &body, CompressionMethod::Deflated, Some(cut_rows), ZIP32_LIMIT).unwrap();
+        write_fresh(&mut zw, name, &body, CompressionMethod::Deflated, Some(cut_rows), ZIP32_LIMIT, None).unwrap();
         let chunked = zw.finish().unwrap().into_inner();
         assert!(is_chunked(&raw_entry(&chunked, name).0));
         let mut zw = ZipWriter::new(Cursor::new(Vec::new()));
@@ -447,4 +448,268 @@ fn chunked_parallel_time() {
     println!("100k rows: {} bytes of text, {} chunks, inline {one:.1} ms, 8 workers {par:.1} ms", text.len(), ranges.len());
     // on workers every chunk's output is held until the stream is assembled, then the stream
     println!("chunk outputs held at once on workers: {} bytes, plus the stream {len} bytes", len - 2);
+}
+
+// ---- ADR-0030 D3: reuse of a rebase's chunks by a later save ----
+
+/// The elements before the first row of [`text`] (60 header triples).
+const HEADER_ELEMENTS: usize = 180;
+
+/// A package opened from a zip whose sheet entry is `body`, with the boundary function.
+fn opened(zip: &[u8]) -> Package {
+    let mut pkg = Package::from_bytes(zip.to_vec()).unwrap();
+    pkg.set_chunk_boundaries(SHEET_CT, cut_rows);
+    pkg
+}
+
+fn base_with(body: &[u8]) -> Vec<u8> {
+    let ct = format!(
+        r#"<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="xml" ContentType="application/xml"/><Override PartName="/{SHEET}" ContentType="{SHEET_CT}"/></Types>"#
+    );
+    zip_of(&[("[Content_Types].xml", ct.as_bytes(), CompressionMethod::Deflated), (SHEET, body, CompressionMethod::Deflated)])
+}
+
+/// Replaces the text of element `path` of the sheet (an edit of the tree, so the part is re-rendered).
+fn set_text(pkg: &mut Package, path: &[usize], value: &str) {
+    use crate::xml::{RawItem, RawText, SStr, mark_path_dirty, node_at_mut};
+    let doc = pkg.xml_part_mut(SHEET).unwrap();
+    mark_path_dirty(doc.root_mut(), path);
+    node_at_mut(doc.root_mut(), path).set_children(vec![RawItem::Text(RawText::written(SStr::from(value), false))]);
+}
+
+/// The first child of row `n` (rows of [`text`] are numbered from 0).
+fn row(n: usize) -> [usize; 2] {
+    [HEADER_ELEMENTS + n, 0]
+}
+
+/// A save as the Journal makes it: `to_bytes_rebasable`, then the rebase.
+/// Returns the output and how many chunks it took from a table.
+fn save(pkg: &mut Package) -> (Vec<u8>, usize) {
+    REUSED.with(|n| n.set(0));
+    let (out, rebase) = pkg.to_bytes_rebasable().unwrap();
+    let reused = REUSED.with(std::cell::Cell::get);
+    pkg.rebase_after_save(rebase.unwrap()).unwrap();
+    (out.to_vec(), reused)
+}
+
+type Edit = fn(&mut Package);
+
+/// A later save that reuses the chunks it can writes the bytes of a reopen of
+/// the previous output with the same edit (§1: reuse is memoization only).
+#[test]
+fn a_later_save_reuses_unchanged_chunks_and_writes_a_reopens_bytes() {
+    let body = text(30_000);
+    let chunks = chunk_ranges(&body, cut_rows).unwrap().len();
+    assert_eq!(chunks, 31);
+    let mut pkg = opened(&base_with(&body));
+    assert_eq!(pkg.chunk_table_len(SHEET), None, "an opened package has no table");
+    set_text(&mut pkg, &row(5), "x");
+    let (mut prev, reused) = save(&mut pkg);
+    assert_eq!(reused, 0);
+    assert_eq!(pkg.chunk_table_len(SHEET), Some(chunks));
+    let cases: [(&str, Edit, usize); 5] = [
+        ("one row", |p| set_text(p, &row(12_345), "y"), chunks - 1),
+        ("the header only", |p| set_text(p, &[0], "head"), chunks - 1),
+        ("one row, longer", |p| set_text(p, &row(29_999), "a much longer value than before"), chunks - 1),
+        ("every chunk", |p| {
+            set_text(p, &[1], "h");
+            for g in 0..30 {
+                set_text(p, &row(g * 1000 + 7), "z");
+            }
+        }, 0),
+        ("the same row again, back to its first value", |p| set_text(p, &row(12_345), &(12_345 * 7).to_string()), chunks - 1),
+    ];
+    for (what, edit, expected) in cases {
+        edit(&mut pkg);
+        let mut reopened = opened(&prev);
+        edit(&mut reopened);
+        let reference = reopened.to_bytes().unwrap();
+        // `to_bytes` consults the table too
+        REUSED.with(|n| n.set(0));
+        assert!(pkg.to_bytes().unwrap() == reference, "{what}: to_bytes");
+        assert_eq!(REUSED.with(std::cell::Cell::get), expected, "{what}: to_bytes reused");
+        let (out, reused) = save(&mut pkg);
+        assert!(out == reference, "{what}: the bytes of a reopen + the same edit");
+        assert_eq!(reused, expected, "{what}: chunks reused");
+        assert!(is_chunked(&raw_entry(&out, SHEET).0));
+        assert_eq!(read_entry(&out, SHEET).unwrap(), reopened.read_part(SHEET).unwrap(), "{what}: CRC and text");
+        prev = out;
+    }
+}
+
+/// §4 lifetime: a save that leaves the sheet untouched keeps its table, moved
+/// to the new output; a part removed and added back starts without one.
+#[test]
+fn a_kept_part_keeps_its_table_and_a_part_added_back_has_none() {
+    let body = text(30_000);
+    let mut pkg = opened(&base_with(&body));
+    set_text(&mut pkg, &row(5), "x");
+    save(&mut pkg);
+    // a save that does not touch the sheet: raw-copied, at another offset
+    pkg.add_part(PartNameRequest::Exact("a/first.xml".into()), "application/test.other+xml", PartContent::Bytes(b"<a/>".to_vec())).unwrap();
+    let (prev, _) = save(&mut pkg);
+    assert_eq!(pkg.chunk_table_len(SHEET), Some(31), "the kept part's table");
+    set_text(&mut pkg, &row(20_000), "y");
+    let mut reopened = opened(&prev);
+    set_text(&mut reopened, &row(20_000), "y");
+    let (out, reused) = save(&mut pkg);
+    assert!(out == reopened.to_bytes().unwrap());
+    assert_eq!(reused, 30);
+    // removed, saved, and added back with the same text
+    let text_now = pkg.read_part(SHEET).unwrap();
+    pkg.remove_part(SHEET, &[]).unwrap();
+    let (prev, _) = save(&mut pkg);
+    let add = |p: &mut Package| {
+        let doc = XmlDocument::parse(&text_now).unwrap();
+        p.add_part(PartNameRequest::Exact(SHEET.into()), SHEET_CT, PartContent::Xml(doc)).unwrap();
+    };
+    add(&mut pkg);
+    let mut reopened = opened(&prev);
+    add(&mut reopened);
+    let (out, reused) = save(&mut pkg);
+    assert_eq!(reused, 0);
+    assert!(out == reopened.to_bytes().unwrap());
+    assert!(is_chunked(&raw_entry(&out, SHEET).0));
+}
+
+/// M2 (round 2 m3): after a rebase, a registry plan puts another document
+/// under the sheet's name whose text equals the old one in some row groups and
+/// differs in others at the same offsets. The save compresses that text afresh.
+#[test]
+fn a_tree_staged_by_a_registry_plan_is_compressed_afresh() {
+    let body = text(30_000);
+    let mut pkg = opened(&base_with(&body));
+    set_text(&mut pkg, &row(5), "x");
+    let (prev, _) = save(&mut pkg);
+    let old = pkg.read_part(SHEET).unwrap();
+    // `é` and `è` are both two bytes: the rows before 15,000 change, every offset stays
+    let half = String::from_utf8(old.clone()).unwrap();
+    let cut = half.find("<r n=\"15000\"").unwrap();
+    let staged = format!("{}{}", half[..cut].replace('é', "è"), &half[cut..]);
+    assert_eq!(staged.len(), old.len());
+    let stage = |p: &mut Package| {
+        let mut plan = RegistryPlan::new(p);
+        plan.stage_part(p, SHEET, XmlDocument::parse(staged.as_bytes()).unwrap()).unwrap();
+        p.apply(plan).unwrap();
+    };
+    stage(&mut pkg);
+    let consulted = pkg.chunk_table_len(SHEET);
+    let mut reopened = opened(&prev);
+    stage(&mut reopened);
+    let (out, reused) = save(&mut pkg);
+    assert!(out == reopened.to_bytes().unwrap(), "a fresh compression of the staged text");
+    assert_eq!(read_entry(&out, SHEET).unwrap(), staged.as_bytes());
+    assert_eq!((reused, consulted), (0, None), "a detached part with a new source consults no table");
+}
+
+/// §4 lifetime: a rebase refused as stale installs nothing; the next save
+/// reuses the table of the last rebase that took effect.
+#[test]
+fn a_refused_rebase_installs_no_table() {
+    let body = text(30_000);
+    let mut pkg = opened(&base_with(&body));
+    set_text(&mut pkg, &row(5), "x");
+    let (prev, _) = save(&mut pkg);
+    set_text(&mut pkg, &row(1_234), "y");
+    let (_, rebase) = pkg.to_bytes_rebasable().unwrap();
+    set_text(&mut pkg, &row(20_000), "z");
+    assert!(pkg.rebase_after_save(rebase.unwrap()).is_err());
+    let mut reopened = opened(&prev);
+    set_text(&mut reopened, &row(1_234), "y");
+    set_text(&mut reopened, &row(20_000), "z");
+    let (out, reused) = save(&mut pkg);
+    assert!(out == reopened.to_bytes().unwrap());
+    assert_eq!(reused, 29, "the table of the last rebase, consulted");
+}
+
+/// D3 through the writer: chunks taken from a table, on one thread or on
+/// workers, give the stream and CRC-32 of deflating every chunk.
+#[test]
+fn reused_chunks_give_the_bytes_of_deflating_them() {
+    let body = text(30_000);
+    let ranges = uneven_ranges(&body);
+    let (stream, crc, layout) = deflate_chunks(&body, &ranges, LEVEL, &[], |_, _| ONE_THREAD, None);
+    let reused: Vec<Option<Reused<'_>>> =
+        layout.iter().enumerate().map(|(i, (r, c))| (i % 3 != 1).then(|| (&stream[r.clone()], *c))).collect();
+    for workers in [1, 2, 8] {
+        REUSED.with(|n| n.set(0));
+        let (s, c, l) = deflate_chunks(&body, &ranges, LEVEL, &reused, |_, _| workers, None);
+        assert!(s == stream && c == crc && l == layout, "{workers} workers");
+        assert_eq!(REUSED.with(std::cell::Cell::get), reused.iter().flatten().count());
+    }
+    assert_eq!(crc, crc32fast::hash(&body));
+}
+
+/// Every hand mutant of D3, with the test that kills it.
+#[test]
+fn reuse_mutants_are_killed() {
+    type Killer = (Mutant, &'static str, fn());
+    let cases: [Killer; 3] = [
+        (Mutant::ChunkReuseSkipsCompare, "a_later_save_reuses_unchanged_chunks_and_writes_a_reopens_bytes", a_later_save_reuses_unchanged_chunks_and_writes_a_reopens_bytes),
+        (Mutant::ChunkReuseAnySource, "a_tree_staged_by_a_registry_plan_is_compressed_afresh", a_tree_staged_by_a_registry_plan_is_compressed_afresh),
+        (Mutant::ChunkTablesBeforeCheck, "a_refused_rebase_installs_no_table", a_refused_rebase_installs_no_table),
+    ];
+    for (m, killer, f) in cases {
+        assert!(panics_with(m, f), "{m:?} survives {killer}");
+    }
+}
+
+/// ADR-0030 D3 numbers: the writer's entry point alone on the 100k fixture's
+/// sheet text, a later save after 10 cells in one row group, with the table of
+/// the previous text (the byte comparison included) and without.
+/// `tools/heavy.sh cargo test --release -p ooxml-core --lib chunked_reuse_entry_time -- --ignored --nocapture`
+#[test]
+#[ignore = "a measurement, not a gate"]
+fn chunked_reuse_entry_time() {
+    use std::time::Instant;
+    let (old, ranges) = sheet_rows(100_000);
+    let keys = |text: &[u8]| -> Vec<(Range<usize>, ChunkKey)> {
+        crate::package::chunked::chunk_cuts(text, |t| {
+            // the xlsx rule on this text: the ranges of `sheet_rows` (same lengths below)
+            let (_, r) = sheet_rows(100_000);
+            let _ = t;
+            r.iter().skip(1).enumerate().map(|(g, r)| (r.start, ChunkKey::Group(g as u32))).collect()
+        })
+        .unwrap()
+    };
+    let cuts = keys(&old);
+    assert_eq!(cuts.len(), ranges.len());
+    let (stream, _, layout) = deflate_chunks(&old, &ranges, LEVEL, &[], this_build, None);
+    let chunks = cuts.iter().zip(&layout).map(|((text, key), (deflated, crc))| Chunk { key: *key, text: text.clone(), deflated: deflated.clone(), crc: *crc }).collect();
+    let source: Arc<str> = Arc::from(String::from_utf8(old.clone()).unwrap());
+    let table = ChunkTable::new(source, chunks, Arc::from(stream), 0);
+    // 10 cells of rows 70,000 and 70,001 get other digits of the same length
+    let mut new = old.clone();
+    let at = String::from_utf8_lossy(&old).find(r#"<row r="70000""#).unwrap();
+    let mut changed = 0;
+    for b in &mut new[at..] {
+        if changed == 10 {
+            break;
+        }
+        if *b == b'>' {
+            changed += 1;
+        } else if b.is_ascii_digit() && changed % 2 == 1 {
+            *b = b'0' + (*b - b'0' + 1) % 10;
+        }
+    }
+    let median = |f: &dyn Fn() -> (Vec<u8>, usize)| {
+        let mut runs: Vec<(f64, (Vec<u8>, usize))> = (0..3)
+            .map(|_| {
+                let t = Instant::now();
+                let r = f();
+                (t.elapsed().as_secs_f64() * 1e3, r)
+            })
+            .collect();
+        runs.sort_by(|a, b| a.0.total_cmp(&b.0));
+        runs.swap_remove(1)
+    };
+    let (with_ms, (with, reused)) = median(&|| {
+        let reused = table.reusable(&new, &cuts, LEVEL);
+        let n = reused.iter().flatten().count();
+        (deflate_chunks(&new, &ranges, LEVEL, &reused, this_build, None).0, n)
+    });
+    let (without_ms, (without, _)) = median(&|| (deflate_chunks(&new, &ranges, LEVEL, &[], this_build, None).0, 0));
+    assert!(with == without, "reuse writes the same bytes");
+    println!("profile: {}, parallel-deflate {}", if cfg!(debug_assertions) { "debug" } else { "release" }, cfg!(feature = "parallel-deflate"));
+    println!("100k rows: {} bytes, {} chunks, {reused} reused; with the table {with_ms:.1} ms, without {without_ms:.1} ms", new.len(), ranges.len());
 }

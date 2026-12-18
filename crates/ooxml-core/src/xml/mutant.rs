@@ -66,6 +66,13 @@ pub(crate) enum Mutant {
     ChunkRetriesSameCompressor,
     /// Not a mutant: a test hook (ADR-0030 D2, PR #630 M1). Every worker thread fails to start.
     ChunkSpawnFails,
+    /// ADR-0030 D3: a chunk whose key is in the table is reused without comparing its text.
+    ChunkReuseSkipsCompare,
+    /// ADR-0030 D3 (round 2 m3): the table is consulted whatever the tree's source and the
+    /// detached flag, and its chunks are compared with the current tree's source.
+    ChunkReuseAnySource,
+    /// ADR-0030 D3: a rebase refused as stale has installed its tables already.
+    ChunkTablesBeforeCheck,
 }
 
 thread_local! {

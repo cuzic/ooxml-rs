@@ -502,6 +502,40 @@ D2 is implemented as §3 says. What the implementation fixed that the text left 
   4,099,888 bytes of chunk outputs plus the 4,099,890-byte stream on the 100k fixture, and one
   scratch buffer per worker of its largest chunk's bound (about 0.4 MB each).
 
+### Post-acceptance note (2026-12-18, D3)
+
+D3 is implemented as §4 says. What the implementation fixed that the text left open:
+
+- **Where the table lives:** a field of the part (`Part::deflated`, `package/chunked.rs`
+  `ChunkTable`): the tree's source `Arc<str>`, the output `Arc<[u8]>` (the archive's own bytes),
+  where the entry's data starts in it, the level, and per chunk its key, its range in the source,
+  its range in the entry's data and its CRC-32. Nothing is copied. `to_bytes_rebasable` builds the
+  tables into the `Rebase` (only for `PartPlan::Tree` parts that were written chunked, round 2 n2);
+  `rebase_after_save` sets **every** part's table in its infallible tail, so a part the rebase
+  does not re-render loses its table unless it is kept below. A refused rebase (`Err`, stale) and a
+  declined one (no `Rebase`) install nothing; in the Journal both fall back to a reopen, whose
+  package has no table.
+- **Kept parts:** a part the rebase keeps (`PartPlan::Keep`, a clean tree raw-copied) keeps its
+  table, moved to the new output and the entry's new data offset, when the tree's source is still
+  the table's (the §4 performance choice left to D3). So a save that touches only other parts does
+  not lose the next save's reuse.
+- **Who consults it:** the one writer of fresh parts (`write_fresh`), from both `to_bytes_rebasable`
+  and `to_bytes`/`write_to`/`save` (a `to_bytes` after a rebase also reuses; equal bytes either
+  way). A table is consulted only when `Arc::ptr_eq(table.source, tree.source)` and the part is not
+  detached. **`ptr_eq` and the detached check are a narrowing only:** the correctness rule is the
+  byte comparison of each new chunk with the table's chunk of the same key in the table's own
+  source, plus an equal level (§4, round 2 m3). A repeated key uses the table's first chunk.
+- **Threshold (D2):** the §3 inline threshold and the worker count count only the chunks that are
+  deflated, not the reused ones.
+- **Memory:** a reused chunk's bytes are copied once, from the output `Arc` straight into the new
+  stream. Until the next rebase a stale table (its tree replaced by `set_part`, `reset_part` or a
+  registry plan) still holds the old source and output `Arc`s; the next rebase drops it.
+- **xlsx:** nothing new beyond D1. `Package::chunk_table_len` (`#[doc(hidden)]`) says whether, and
+  with how many chunks, the next save of a part consults a table; the tests use it.
+- **ADR-0029 outcome 2** (`full`, `Workbook::from_package`): the tables stay on the `Package` and are
+  consulted by the next save (`a_full_rebuild_keeps_the_table`).
+- **Numbers:** see the D3 PR.
+
 ## Alternatives considered
 
 - **(b) alone: a lower default level.** Level 3 is 5.1× faster and 1.5% larger, and it helps wasm's
