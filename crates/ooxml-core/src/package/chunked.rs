@@ -150,7 +150,7 @@ pub(crate) fn deflate_chunked(text: &[u8], ranges: &[Range<usize>], level: u32) 
 
 /// A zip with one `Deflated` entry holding `data`, with the header fields
 /// `start_file(name, SimpleFileOptions::default())` writes (ADR-0030 §5).
-/// The caller keeps every size below [`ZIP32_LIMIT`].
+/// The caller keeps the local header and `data` below [`ZIP32_LIMIT`].
 fn one_entry_zip(name: &str, data: &[u8], crc: u32, size: u32) -> Vec<u8> {
     let name = name.as_bytes();
     let flags: u16 = if name.is_ascii() { 0 } else { 1 << 11 };
@@ -183,7 +183,7 @@ fn one_entry_zip(name: &str, data: &[u8], crc: u32, size: u32) -> Vec<u8> {
     out.extend_from_slice(&(0o100_644u32 << 16).to_le_bytes()); // external: regular file, 0644
     out.extend_from_slice(&0u32.to_le_bytes()); // local header offset
     out.extend_from_slice(name);
-    let central_len = u32::try_from(out.len()).expect("fits") - central;
+    let central_len = u32::try_from(out.len() - central as usize).expect("one central entry fits");
     out.extend_from_slice(&0x0605_4b50u32.to_le_bytes());
     for v in [0u16, 0, 1, 1] {
         out.extend_from_slice(&v.to_le_bytes());
@@ -207,7 +207,8 @@ pub(crate) fn write_fresh<W: Write + Seek>(
         && let Some(ranges) = chunk_ranges(bytes, boundaries)
     {
         let (stream, crc) = deflate_chunked(bytes, &ranges, LEVEL);
-        if (stream.len() as u64) < limit {
+        // the local header (30 bytes and the name) is inside the offsets `one_entry_zip` keeps in u32
+        if ((stream.len() + 30 + name.len()) as u64) < limit {
             let size = u32::try_from(bytes.len()).expect("below the limit");
             let mut one = ZipArchive::new(Cursor::new(one_entry_zip(name, &stream, crc, size)))?;
             zw.raw_copy_file(one.by_index_raw(0)?)?;

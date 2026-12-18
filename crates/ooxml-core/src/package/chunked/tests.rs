@@ -231,7 +231,23 @@ fn the_size_guard_writes_the_old_way() {
     assert!(stream.len() > noise.len());
     let limit = noise.len() as u64 + 1;
     assert_eq!(write(limit, Some(cut_noise), &noise), write(ZIP32_LIMIT, None, &noise));
-    assert!(is_chunked(&raw_entry(&write(stream.len() as u64 + 1, Some(cut_noise), &noise), SHEET).0));
+    // the limit counts the local header too (review m2): 30 bytes and the name
+    let entry = (stream.len() + 30 + SHEET.len()) as u64;
+    assert_eq!(write(entry, Some(cut_noise), &noise), write(ZIP32_LIMIT, None, &noise));
+    assert!(is_chunked(&raw_entry(&write(entry + 1, Some(cut_noise), &noise), SHEET).0));
+}
+
+/// §2 "at least two chunks": a part of 1 MiB or more in which the function
+/// finds only the header is written as if no function were registered (review m1).
+#[test]
+fn a_large_sheet_with_no_boundary_is_one_stream() {
+    let body = text(30_000);
+    assert!(body.len() >= MIN_CHUNKED_LEN);
+    let mut pkg = Package::from_bytes(base(CompressionMethod::Deflated)).unwrap();
+    pkg.set_chunk_boundaries(SHEET_CT, |_| vec![(0, ChunkKey::Header)]);
+    pkg.set_part(SHEET, body.clone()).unwrap();
+    let plain = package(&body, CompressionMethod::Deflated, false).to_bytes().unwrap();
+    assert_eq!(pkg.to_bytes().unwrap(), plain);
 }
 
 /// The fields of the central directory entry and local header at `name`.
