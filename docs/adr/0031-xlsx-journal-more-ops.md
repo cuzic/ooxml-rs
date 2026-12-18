@@ -852,6 +852,12 @@ task specs, review and merge as for every PR.
     table of lists (so the same colour comes again); oracle 11's within-epoch generator
     (`history.rs`) draws it in place of its duplicate row break (kind 8), with oracle 4's allowed
     rows `sheetPr` (create) and `sheetPr/tabColor` (subtree).
+  - *Measured* (S3's fixture and session, `measure::structural_ops_cost` with
+    `OOXML_KR_ONLY=set_tab_color`, release, median of 3; load average 5.3 → 4.6 before, 4.6 →
+    4.3 after): `set_tab_color("Sheet1", …)` 626 → 277 ms (whole rebuild, `OOXML_NARROW_OFF=1`
+    → the identity map with the sheet not touched). What stays is staging the clone of the
+    37 MiB sheet and applying the plan. The Journal's save after the op (outcome 1, the sheet
+    taken as edited) is 963–972 ms either way.
 
 ## Open questions for the owner (decided 2026-12-17)
 
