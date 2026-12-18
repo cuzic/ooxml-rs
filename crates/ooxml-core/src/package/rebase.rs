@@ -238,8 +238,7 @@ impl Package {
             }
         }
         // Nothing below can fail.
-        for (((part, plan), compression), table) in self.parts.iter_mut().zip(rebase.parts).zip(rebase.compression).zip(rebase.tables) {
-            part.deflated = table;
+        for ((part, plan), compression) in self.parts.iter_mut().zip(rebase.parts).zip(rebase.compression) {
             // Previously detached or replaced content now reads through
             // the ZIP entry's inflation limit.
             part.name_targets.take();
@@ -273,6 +272,10 @@ impl Package {
             for (i, part) in self.parts.iter_mut().enumerate() {
                 part.index = i;
             }
+        }
+        // ADR-0030 §4: every part's table is the output's (or none), so none outlives its rebase
+        for (part, table) in self.parts.iter_mut().zip(rebase.tables) {
+            part.deflated = table;
         }
         if !mutated!(OldArchiveKept) {
             self.archive = rebase.archive;
