@@ -13,6 +13,11 @@ use crate::journal::op::{BarrierCall, NameCall, NameEdit};
 use crate::journal::sheets::SheetMutant;
 use crate::workbook::NARROWED;
 
+/// The rebuilds run so far: the narrowed ones (reused, not) and the whole ones.
+fn rebuilds() -> ((u32, u32), u32) {
+    (NARROWED.with(std::cell::Cell::get), crate::read_counts::get()[crate::read_counts::Read::WholeLoad as usize])
+}
+
 pub(super) fn set(name: &str, formula: &str, scope: Option<usize>) -> OpInput {
     OpInput {
         sheet: 0,
@@ -91,6 +96,7 @@ fn round_9_m1_a_name_edit_closes_the_epoch() {
     assert_eq!(j.open_snapshots(), 1);
     run_ops(&mut j, &m1_ops()[1..2]);
     assert_eq!((j.open_snapshots(), j.epoch), (0, Epoch(1)), "every snapshot closed, the epoch bumped");
+    assert_eq!(super::barrier::barrier_seqs(&j), vec![2], "the name op is keyed `Key::Barrier(seq)` (§2.2)");
     assert!(j.carried.contains_key(&j.cell_key(0, at("C4"))), "the changed cell is carried");
     let out = check(&base, &m1_ops());
     assert_eq!(cell_xml(&sheet1(&out), "C4"), r#"<c r="C4"><f>SUM(MyRange)</f></c>"#);
@@ -117,6 +123,23 @@ fn round_9_m1_filter_database_variant() {
     // the barrier closes the epoch now; before N it did not, and R2 restored the Base cache
     let out = save_with(&base, &ops, Some(SheetMutant::AutofilterNoEpoch));
     assert!(cell_xml(&sheet1(&out), "C4").contains("<v>3</v>"), "the mutant keeps the stale cache");
+}
+
+/// A `set_autofilter` that stages nothing (the same range again) keeps the epoch, as a name
+/// no-op does (§2.5): `C4` written back across it restores the Base cache, and oracle 1 holds.
+#[test]
+fn a_set_autofilter_that_stages_nothing_keeps_the_epoch() {
+    let base = position_workbook_flat();
+    let filter = || super::barrier::barrier(0, Some("A1:A5"), BarrierCall::SetAutofilter);
+    let ops = vec![filter(), num("C4", 9.0), filter(), formula("C4", "SUM(MyRange)")];
+    let mut j = Journal::open(base.clone()).unwrap();
+    run_ops(&mut j, &ops[..1]);
+    assert_eq!(j.epoch, Epoch(1), "a staged call closes the epoch");
+    run_ops(&mut j, &ops[1..3]);
+    assert_eq!((j.open_snapshots(), j.epoch), (1, Epoch(1)), "the no-op closes nothing");
+    let out = check(&base, &ops);
+    assert_eq!(cell_xml(&sheet1(&out), "C4"), r#"<c r="C4"><f>SUM(MyRange)</f><v>9</v></c>"#);
+    assert!(replays(&base, &ops, None));
 }
 
 fn filter_database_base() -> Vec<u8> {
@@ -240,7 +263,7 @@ fn an_identical_edit_is_not_logged() {
     let mut j = Journal::open(base.clone()).unwrap();
     run_ops(&mut j, &[prints(0, false, &["Sheet1!$A$1:$B$2"]), num("A1", 2.0)]);
     let (seq, len, bytes, epoch) = (j.current_seq(), j.log().len(), j.shadow().to_bytes().unwrap(), j.epoch);
-    let taken = NARROWED.with(std::cell::Cell::get);
+    let taken = rebuilds();
     for op in [
         set("MyRange", "Sheet1!$A$2:$A$4", None),
         set("myrange", "Sheet1!$A$2:$A$4", None),
@@ -253,7 +276,7 @@ fn an_identical_edit_is_not_logged() {
         assert_eq!(j.open_snapshots(), 1, "{op:?}: no snapshot closed");
     }
     assert!(j.shadow().to_bytes().unwrap() == bytes);
-    assert_eq!(NARROWED.with(std::cell::Cell::get), taken, "no rebuild ran");
+    assert_eq!(rebuilds(), taken, "no rebuild ran");
 }
 
 // ---------------------------------------------------------------- the narrowed rebuild (§3 "Rebuild")
@@ -265,6 +288,7 @@ fn a_name_op_takes_the_narrowed_rebuild_once() {
         let before = NARROWED.with(std::cell::Cell::get);
         run_ops(&mut j, std::slice::from_ref(&op));
         let after = NARROWED.with(std::cell::Cell::get);
+        assert_eq!(super::barrier::barrier_seqs(&j), vec![1], "{op:?}: keyed `Key::Barrier(seq)`");
         assert_eq!((after.0 - before.0, after.1 - before.1), (1, 0), "{op:?}: the narrowed rebuild, taken once");
     }
 }
@@ -287,16 +311,52 @@ fn a_refused_name_op_changes_nothing() {
         let mut j = Journal::open(base.clone()).unwrap();
         run_ops(&mut j, &[num("A1", 2.0), validated.clone()]);
         let fp = (j.shadow().to_bytes().unwrap(), j.current_seq(), j.keys().clone(), j.open_snapshots(), j.epoch, j.calcs.clone());
-        let taken = NARROWED.with(std::cell::Cell::get);
+        let taken = rebuilds();
         let e = j.append(Api::Native, op.clone()).expect_err(what);
         assert!(matches!(e, JournalError::Op(_)), "{what}: {e:?}");
         let after = (j.shadow().to_bytes().unwrap(), j.current_seq(), j.keys().clone(), j.open_snapshots(), j.epoch, j.calcs.clone());
         assert!(after == fp, "{what}: the Journal changed");
-        assert_eq!(NARROWED.with(std::cell::Cell::get), taken, "{what}: no rebuild ran");
+        assert_eq!(rebuilds(), taken, "{what}: no rebuild ran");
         // and the sequential call refuses the same way (oracle 1)
         let mut p = Pair::new(&base);
         p.step(num("A1", 2.0)).unwrap();
         p.step(validated.clone()).unwrap();
         assert!(p.step(op).is_err(), "{what}");
     }
+}
+
+// ---------------------------------------------------------------- faults (§3 "Replay")
+
+/// A fault inside a name op (a global name, a local one, print references; at each of the four
+/// steps of the review's probe) is undone by replay:
+/// `Internal` at seq n+1, the Journal not broken and equal to its never-failed twin, and the
+/// same op appended again takes the same seq.
+#[test]
+fn a_fault_in_a_name_op_is_undone_by_replay() {
+    use crate::journal::replay::tests::{feed, same, twin};
+    use crate::workbook::ApplyStep;
+    let base = position_workbook_flat();
+    let prefix = vec![num("A1", 2.0), set("Nn", "1", None)];
+    let mut reached = Vec::new();
+    for (which, op) in [set("MyRange", "Sheet1!$A$1:$A$2", None), set("Loc", "Sheet2!$A$1", Some(1)), prints(1, true, &["Sheet2!$1:$1"])].into_iter().enumerate() {
+        for step in [ApplyStep::StructuralApply, ApplyStep::StructuralRebuild, ApplyStep::Strip, ApplyStep::Registry] {
+            let mut j = Journal::open(base.clone()).unwrap();
+            let ok = feed(&mut j, &prefix);
+            let n = ok.len() as u64;
+            j.shadow_mut().inject_apply_failure(step);
+            let Err(JournalError::Internal { seq, .. }) = j.append(Api::Native, op.clone()) else { continue };
+            reached.push((which, step));
+            assert_eq!(seq, n + 1, "{op:?} at {step:?}");
+            assert!(!j.broken, "{op:?} at {step:?}");
+            let mut t = twin(&base, &ok);
+            same(&mut j, &mut t);
+            assert_eq!(j.append(Api::Native, op.clone()).unwrap(), n + 1, "{op:?} at {step:?}");
+            t.append(Api::Native, op.clone()).unwrap();
+            same(&mut j, &mut t);
+            assert!(j.shadow().to_bytes().unwrap() == t.shadow().to_bytes().unwrap(), "{op:?} at {step:?}");
+        }
+    }
+    // `Strip` and `Registry` are fault points of the cell path only: a name op passes neither
+    let on_path = [ApplyStep::StructuralApply, ApplyStep::StructuralRebuild];
+    assert_eq!(reached, (0..3).flat_map(|w| on_path.map(|s| (w, s))).collect::<Vec<_>>());
 }

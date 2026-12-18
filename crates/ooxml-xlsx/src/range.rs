@@ -266,7 +266,8 @@ impl Workbook {
 
     // ---- autofilter (ADR-0014 §7) ----
 
-    pub(crate) fn set_autofilter(&mut self, sheet: usize, range: &str) -> Result<()> {
+    /// `Ok(false)`: nothing staged (the filter and its name already as asked).
+    pub(crate) fn set_autofilter(&mut self, sheet: usize, range: &str) -> Result<bool> {
         self.check_editable()?;
         let r = CellRange::parse(range)?;
         let ctx = self.contexts.get(&sheet).expect("context");
@@ -331,9 +332,9 @@ impl Workbook {
             name.set_text(&text)?;
         }
         if same_filter && same_name && hidden {
-            return Ok(());
+            return Ok(false);
         }
-        self.commit_filter_edit(doc, part, worksheet)
+        self.commit_filter_edit(doc, part, worksheet).map(|()| true)
     }
 
     pub(crate) fn remove_autofilter(&mut self, sheet: usize) -> Result<bool> {
@@ -666,6 +667,11 @@ impl Worksheet<'_> {
     /// caches can also return [`Error::IterativeCalculation`],
     /// [`Error::MacroSheetDependent`] or [`Error::RichValueCell`].
     pub fn set_autofilter(&mut self, range: &str) -> Result<()> {
+        self.set_autofilter_staged(range).map(drop)
+    }
+
+    /// [`Self::set_autofilter`]; `Ok(false)` if it staged nothing.
+    pub(crate) fn set_autofilter_staged(&mut self, range: &str) -> Result<bool> {
         self.wb.set_autofilter(self.sheet, range)
     }
 

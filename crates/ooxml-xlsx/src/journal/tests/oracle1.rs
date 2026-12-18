@@ -169,7 +169,7 @@ const NAME_FORMULAS: [&str; 6] = ["Sheet1!$A$1:$A$2", "Sheet1!$A$2:$A$5", "Sheet
 const PRINT_REFS: [&[&str]; 4] = [&[], &["Sheet1!$A$1:$C$4"], &["Sheet1!$A$1:$B$2", "Sheet1!$D$1:$D$3"], &["Sheet1!$1:$1"]];
 
 impl NameG {
-    fn input(&self) -> OpInput {
+    pub(super) fn input(&self) -> OpInput {
         use crate::journal::op::{NameCall, NameEdit};
         let w = usize::from(self.which);
         // scope 2 is out of range on the two-sheet fixtures (the setter's refusal)
@@ -199,7 +199,7 @@ impl NameG {
     }
 }
 
-fn name_g_s() -> impl Strategy<Value = NameG> {
+pub(super) fn name_g_s() -> impl Strategy<Value = NameG> {
     (any::<u8>(), any::<u8>(), any::<u8>()).prop_map(|(kind, which, scope)| NameG { kind, which, scope })
 }
 

@@ -19,13 +19,22 @@ use std::collections::{BTreeSet, HashMap};
 
 use super::*;
 use crate::journal::ids::{Axis, SheetId, StepKind};
+use crate::journal::op::BarrierCall;
+use super::super::barrier::barrier;
+use super::super::oracle1::{NameG, name_g_s};
 
 #[derive(Clone, Debug)]
 enum AOp {
     Plain(FOp),
     Struct { sheet2: bool, row: bool, insert: bool, at: u8, count: u8 },
     Splice { row: bool, at: u8, delete: u8, lines: Vec<Vec<(u8, u8)>> },
+    /// A name op (ADR-0031 N): epoch-closing, it moves no cell and rewrites no formula text.
+    Names(NameG),
+    /// `set_autofilter` on one of [`FILTER_RANGES`]: epoch-closing when it stages (#626).
+    Filter(u8),
 }
+
+const FILTER_RANGES: [&str; 3] = ["A1:C5", "A1:A5", "B2:C4"];
 
 #[derive(Clone, Debug)]
 struct ANoise {
@@ -42,14 +51,17 @@ struct ACase {
     noise: Vec<ANoise>,
 }
 
+/// An op that moves cells (a formula's Base text is no longer its content after it).
 fn is_structural(op: &AOp) -> bool {
-    !matches!(op, AOp::Plain(_))
+    matches!(op, AOp::Struct { .. } | AOp::Splice { .. })
 }
 
 fn input_of(op: &AOp) -> Option<OpInput> {
     let axis = |b: bool| if b { Axis::Row } else { Axis::Col };
     match op {
         AOp::Plain(_) => None,
+        AOp::Names(g) => Some(g.input()),
+        AOp::Filter(r) => Some(barrier(0, Some(FILTER_RANGES[usize::from(*r) % FILTER_RANGES.len()]), BarrierCall::SetAutofilter)),
         AOp::Struct { sheet2, row, insert, at, count } => Some(OpInput {
             sheet: usize::from(*sheet2 && at % 3 == 0),
             kind: OpKind::Structural {
@@ -111,6 +123,8 @@ struct ARun {
     spanning: u32,
     closed: u32,
     structural_ok: u32,
+    /// Accepted name ops and `set_autofilter` calls of F.
+    epoch_ops_ok: u32,
     /// L's record and id model for oracle 1's predicates (PR #270 round 1 m1);
     /// `None` when F holds an accepted splice (the naive model has no splice).
     rec: Option<(SideRecord, Model)>,
@@ -129,16 +143,19 @@ fn position(j: &Journal, sheet: usize, b: CellIndex) -> Option<CellIndex> {
 fn run(p: &APlan, with_noise: bool, strict: bool, f_ok: &[bool], m: Option<SaveMutant>) -> Result<ARun, String> {
     let mut j = Journal::open(p.base.clone()).map_err(|e| format!("open: {e:?}"))?;
     j.mutant = m;
-    let mut out = ARun { bytes: Vec::new(), f_results: Vec::new(), first_touch: HashMap::new(), spanning: 0, closed: 0, structural_ok: 0, rec: None };
+    let mut out = ARun { bytes: Vec::new(), f_results: Vec::new(), first_touch: HashMap::new(), spanning: 0, closed: 0, structural_ok: 0, epoch_ops_ok: 0, rec: None };
     let (mut model, mut model_ok, mut struct_ok) = (Model::identity(), true, false);
     let mut open_epoch: HashMap<usize, u32> = HashMap::new();
     let mut last_f = 0usize;
+    // the Base cells of the noise blocks that spanned an epoch
+    let mut spanned: Vec<(usize, CellIndex)> = Vec::new();
     for st in &p.steps {
         match st {
             Step::It(It::F(i, op)) => {
                 let r = match j.append(Api::Native, op.clone()) {
                     Ok(_) => {
                         out.structural_ok += u32::from(matches!(op.kind, OpKind::Structural { .. } | OpKind::Splice { .. }));
+                        out.epoch_ops_ok += u32::from(matches!(op.kind, OpKind::Names(_) | OpKind::Barrier { call: BarrierCall::SetAutofilter, .. }));
                         match &op.kind {
                             OpKind::Structural { axis, kind, at, count } => {
                                 struct_ok = true;
@@ -209,6 +226,7 @@ fn run(p: &APlan, with_noise: bool, strict: bool, f_ok: &[bool], m: Option<SaveM
                         out.closed += 1;
                     } else {
                         out.spanning += 1;
+                        spanned.push((b.sheet, b.base));
                     }
                 } else if *from == 0 && *to == b.calls.len() {
                     out.closed += 1;
@@ -235,6 +253,10 @@ fn run(p: &APlan, with_noise: bool, strict: bool, f_ok: &[bool], m: Option<SaveM
         rec.structural_full_calc = full;
         rec.structural_strips = strips.into_iter().collect();
         rec.dead_formula_changed = j.dead_fx_changed;
+        for (sheet, b) in spanned {
+            let (r, c) = base_id(b);
+            rec.dimension_carries.may_carry(super::super::log_test_id(&j, &model, j.sheet_id(sheet), r, c));
+        }
         rec.carried_content = j
             .carried
             .iter()
@@ -379,6 +401,7 @@ struct Counts {
     blocks_closed: u32,
     blocks_spanning: u32,
     structural_ok: u32,
+    epoch_ops_ok: u32,
     /// Spanning (P-only) cases that also ran oracle 1's predicates.
     predicates_checked: u32,
     by_variant: [u32; 5],
@@ -405,6 +428,7 @@ fn check(case: &ACase, counts: &mut Counts, m: Option<SaveMutant>) -> Result<(),
     counts.blocks_closed += lo.closed;
     counts.blocks_spanning += lo.spanning;
     counts.structural_ok += fo.structural_ok;
+    counts.epoch_ops_ok += fo.epoch_ops_ok;
     if lo.spanning == 0 && strict {
         counts.byte_asserted += 1;
         if fo.bytes != lo.bytes {
@@ -448,6 +472,8 @@ fn aop_s() -> impl Strategy<Value = AOp> {
             .prop_map(|(sheet2, row, insert, at, count)| AOp::Struct { sheet2, row, insert, at, count }),
         1 => (any::<bool>(), any::<u8>(), any::<u8>(), prop::collection::vec(prop::collection::vec((any::<u8>(), any::<u8>()), 0..3), 0..3))
             .prop_map(|(row, at, delete, lines)| AOp::Splice { row, at, delete, lines }),
+        1 => name_g_s().prop_map(AOp::Names),
+        1 => any::<u8>().prop_map(AOp::Filter),
     ]
 }
 
@@ -516,6 +542,7 @@ fn across_structural_ops_reaches_every_kind() {
     assert!(counts.byte_asserted > 50 && counts.p_only > 50, "{counts:?}");
     assert!(counts.blocks_closed > 50 && counts.blocks_spanning > 20, "{counts:?}");
     assert!(counts.structural_ok > 200, "{counts:?}");
+    assert!(counts.epoch_ops_ok > 100, "{counts:?}");
     assert!(counts.by_variant[1..].iter().all(|&v| v > 20), "{counts:?}");
 }
 

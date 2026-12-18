@@ -1456,6 +1456,7 @@ impl Journal {
             }
         }
         let projection_failed = std::cell::Cell::new(false);
+        let mut filter_staged = false;
         let applied = match call {
             BarrierCall::AddTable(table)
                 if self.raw_input.first_key_value().is_some_and(|(&first, _)| first < seq) =>
@@ -1493,6 +1494,11 @@ impl Journal {
                     })
                     .map(drop)
             }
+            BarrierCall::SetAutofilter => self
+                .shadow
+                .worksheet_by_index(input.sheet)
+                .and_then(|mut ws| ws.set_autofilter_staged(range.expect("set_autofilter carries its range")))
+                .map(|staged| filter_staged = staged),
             _ => apply_seq(&mut self.shadow, input),
         };
         if let Err(e) = applied {
@@ -1515,12 +1521,13 @@ impl Journal {
             self.calcs.insert(seq, c);
         }
         // it redefines `_xlnm._FilterDatabase`, which a formula can read: epoch-closing like a
-        // name op (ADR-0031 §3 "Interactions", Q5); it has no targets for R2 to restore
+        // name op (ADR-0031 §3 "Interactions", Q5); it has no targets for R2 to restore. A call
+        // that staged nothing changed no value: it keeps the epoch, as a name no-op (§2.5)
         #[cfg(test)]
         let filter_epoch = self.sheet_mutant != Some(sheets::SheetMutant::AutofilterNoEpoch);
         #[cfg(not(test))]
         let filter_epoch = true;
-        if filter_epoch && matches!(call, BarrierCall::SetAutofilter) {
+        if filter_epoch && filter_staged {
             debug_assert!(cells.is_empty() && fresh.is_empty(), "set_autofilter targets no cell");
             self.close_epoch(self.sheets[input.sheet]);
             self.epoch = Epoch(self.epoch.0 + 1);

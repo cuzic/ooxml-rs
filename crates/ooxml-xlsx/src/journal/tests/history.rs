@@ -387,10 +387,10 @@ fn barrier_op(kind: u8, r: u8, v: u8) -> (OpInput, Vec<String>) {
             let mode = [CfMode::Add, CfMode::First, CfMode::Append][usize::from(v % 3)];
             (cf(range, greater_than(None), mode), Vec::new())
         }
-        // `set_autofilter` closes the epoch since ADR-0031 N (#626), which a write-back across it
-        // is compared across only up to P (oracle 11's scope, `history/across.rs`): drawn here as
-        // its removal, which keeps the name and stays a barrier
-        8 => (remove_autofilter(), Vec::new()),
+        // `set_autofilter` closes the epoch since ADR-0031 N (#626), so a write-back across it is
+        // compared only up to P: it is drawn in `history/across.rs`, and this kind is a row break
+        // with bounds
+        8 => (super::barrier::barrier(0, None, crate::journal::op::BarrierCall::AddRowBreakSpan(1 + u32::from(v % 8), 0, 2 + u32::from(v % 5))), Vec::new()),
         9 => (remove_autofilter(), Vec::new()),
         10 => (add_dxf(v.is_multiple_of(2)), Vec::new()),
         // J1c2's sheet-level ops (no cells), and the part-writing ones
