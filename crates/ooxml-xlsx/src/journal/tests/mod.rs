@@ -15,6 +15,7 @@ pub(crate) mod fixtures;
 mod keep;
 mod keys;
 pub(super) mod measure;
+mod names;
 mod narrow;
 mod read_counts;
 mod grid_walk;
@@ -321,7 +322,7 @@ fn plan_targets(wb: &mut Workbook, input: &OpInput) -> Planned {
                 };
                 wb.plan_with_headers_clearing(prepared, &clearing)?.1.report(wb)?
             }
-            OpKind::Row { .. } | OpKind::Cols { .. } | OpKind::Structural { .. } | OpKind::Splice { .. } | OpKind::Sheet(_) => Vec::new(),
+            OpKind::Row { .. } | OpKind::Cols { .. } | OpKind::Structural { .. } | OpKind::Splice { .. } | OpKind::Sheet(_) | OpKind::Names(_) => Vec::new(),
             // a barrier op writes cells through the cell plan only for a
             // hyperlink with text and `merge_clearing` (§4.4 "targets")
             OpKind::Barrier { range, call } => {
@@ -450,7 +451,7 @@ fn log_calc_flags(j: &Journal, model: &Model) -> (bool, bool, Vec<Cell>) {
                     }
                 }
             }
-            Op::Sheet { .. } | Op::Barrier { .. } => {
+            Op::Sheet { .. } | Op::Barrier { .. } | Op::Names(_) => {
                 // a sheet op's (and a name edit's) record is kept by seq (J2c, #602);
                 // a no-op call logs nothing
                 if let Some(c) = j.calcs.get(&l.seq) {
@@ -500,7 +501,7 @@ fn journal_record_in(j: &Journal, model: &Model) -> SideRecord {
                     }
                 }
             }
-            Op::Row { .. } | Op::Cols { .. } | Op::Barrier { .. } | Op::Structural { .. } | Op::Sheet { .. } => {}
+            Op::Row { .. } | Op::Cols { .. } | Op::Barrier { .. } | Op::Structural { .. } | Op::Sheet { .. } | Op::Names(_) => {}
         }
     }
     // the cells a barrier op wrote are tracked (snapshotted) when it is
@@ -632,7 +633,11 @@ impl Pair {
     pub(crate) fn step(&mut self, input: OpInput) -> Result<(), Error> {
         let before = state_of_journal(&self.j);
         let sheet_op = matches!(input.kind, OpKind::Sheet(_));
-        let model_before = (sheet_op && self.struct_log.is_empty()).then(|| self.model.clone());
+        // an op that closes the epoch without being a sheet op: a name op, `set_autofilter`
+        // (ADR-0031 §3); the dimension predicate observes its carried marks like a sheet op's
+        let closes_epoch = sheet_op
+            || matches!(input.kind, OpKind::Names(_) | OpKind::Barrier { call: crate::journal::op::BarrierCall::SetAutofilter, .. });
+        let model_before = (closes_epoch && self.struct_log.is_empty()).then(|| self.model.clone());
         let names_before: Vec<String> = if sheet_op { self.seq.sheet_names().map(str::to_owned).collect() } else { Vec::new() };
         let ids_before: Vec<usize> = (0..names_before.len())
             .map(|position| self.model.sheet_id(position))
@@ -666,9 +671,9 @@ impl Pair {
                 self.seq_rec.structural_ops = loosened;
             }
         }
-        // a name edit (`set_autofilter`) moves no cell: its strips are noted
-        // like a sheet op's, against the same document (#602)
-        if matches!(input.kind, OpKind::Barrier { .. }) && rs.is_ok() && let Some(calc) = self.seq.take_structural_calc() {
+        // a name edit (`set_autofilter`, a name op of ADR-0031 §3) moves no cell: its strips
+        // are noted like a sheet op's, against the same document (#602)
+        if matches!(input.kind, OpKind::Barrier { .. } | OpKind::Names(_)) && rs.is_ok() && let Some(calc) = self.seq.take_structural_calc() {
             let strips = calc.strips.iter().map(|&c| self.model.id_of(c)).collect();
             let doc = Doc::of_model(&self.seq.to_bytes().unwrap(), &self.model);
             let loosened = self.seq_rec.structural_ops;
@@ -700,8 +705,9 @@ impl Pair {
         }
         self.applied.push(input.clone());
         match (&rs, &rj) {
-            // A same-name rename or same-position move leaves no trace (J2c).
-            (Ok(()), Ok(_)) if sheet_op && self.j.log().len() == log_len => {}
+            // A same-name rename or same-position move leaves no trace (J2c), nor does a name
+            // call the setter takes as a no-op (ADR-0031 §2.5).
+            (Ok(()), Ok(_)) if (sheet_op || matches!(input.kind, OpKind::Names(_))) && self.j.log().len() == log_len => {}
             (Ok(()), Ok(_)) => {
                 if let Some(model_before) = model_before {
                     let base_model = Model::identity();

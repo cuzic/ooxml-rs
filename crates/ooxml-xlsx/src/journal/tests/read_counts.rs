@@ -70,6 +70,11 @@ fn phases() -> Vec<(String, Counts)> {
     seq("state", &[("hide", vec![on(2, SetSheetState(Hidden))]), ("show", vec![on(2, SetSheetState(Visible))])]);
     seq("rename", &[("rename", vec![ren("Extra", "Renamed")])]);
     seq("insert", &[("insert_rows", vec![ins])]);
+    // ADR-0031 N: a name edit and a print reference take the narrowed rebuild
+    seq("names", &[
+        ("set_defined_name", vec![super::names::set("Kept", "Sheet1!$A$1:$A$3", None)]),
+        ("set_print_references", vec![super::names::prints(0, false, &["Sheet1!$A$1:$B$2"])]),
+    ]);
     out
 }
 
@@ -105,6 +110,12 @@ const PINNED: &[(&str, Counts)] = &[
     ("insert: open", [1, 3, 1, 1, 9, 3, 0, 0]),
     ("insert: insert_rows", [1, 3, 1, 3, 0, 0, 0, 0]),
     ("insert: save after insert_rows", [0, 0, 0, 1, 4, 0, 0, 0]),
+    // ADR-0031 N: the identity map (the whole rebuild would read the census and the contexts)
+    ("names: open", [1, 3, 1, 1, 9, 3, 0, 0]),
+    ("names: set_defined_name", [0, 0, 0, 0, 0, 0, 0, 0]),
+    ("names: save after set_defined_name", [0, 0, 0, 0, 2, 0, 0, 0]),
+    ("names: set_print_references", [0, 0, 0, 0, 0, 0, 0, 0]),
+    ("names: save after set_print_references", [0, 0, 0, 0, 2, 0, 0, 0]),
 ];
 
 /// The phases whose counts exceed their pinned value, and the ones below it: `phase: counter pinned -> got`.

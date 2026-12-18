@@ -789,6 +789,39 @@ task specs, review and merge as for every PR.
   compared up to P, not in bytes (oracle 11's scope), as across a sheet op.
 - The other "no op" rows of Context stay out; the table remains the list to choose from next.
 
+## Post-acceptance notes
+
+- **N — names and print references (PR for `impl/xlsx-journal-names`).** As §3 decides:
+  `OpKind::Names(NameCall::{Set, PrintRefs})`, logged as `Op::Names(NameLogged)` with every
+  scope and print-reference sheet by `SheetId`; epoch-closing; the call's `StructuralCalc` kept
+  in `Journal.calcs` by seq; not fast; not on the public `Journal` (P). Details the ADR left to
+  the unit:
+  - *No-op.* The setters gained crate-private forms that return whether they staged
+    (`Workbook::set_defined_names_staged`, `Worksheet::set_print_references_staged`); the
+    public setters are those forms with the flag dropped. A call that staged nothing consumes no
+    seq, closes nothing and logs nothing; its validation ran (a refusal is still the setter's).
+    A replayed name op that stages nothing is `JournalInternal`.
+  - *The identity map.* `commit_name_edit` (so also `set_autofilter`'s filter edit) and
+    `set_print_references` pass `Change::narrow` = identity; `set_print_references` marks the
+    workbook part touched. Every census sheet `invalidate` stages is touched by `commit` as
+    before. `verify_narrow` runs in every test; `read_counts` pins the two calls (phase
+    `names`).
+  - *Q5 (`set_autofilter`).* The `_FilterDatabase` case of §3 fails on main: a cell reading
+    `_xlnm._FilterDatabase`, overwritten, then written back across `set_autofilter`, saves the
+    Base cache (stale). Issue #626. N moves `set_autofilter` to the epoch-closing class (it has
+    no targets, so it closes after its record is kept); `remove_autofilter` keeps the name and
+    stays a barrier. Oracle 11's within-epoch generator (`history.rs`) now draws the removal
+    where it drew `set_autofilter`.
+  - *`NameScopeByIndex`.* A position logged and replayed as a position replays the same (ops
+    replay in order), so the mutant is a position read in the Base's sheet order; the
+    move-then-name case kills it.
+  - *Measured* (S3's fixture and session, `measure::structural_ops_cost`, release, median of
+    3; load average 5.5–5.6): `set_defined_name` 545 → 138 ms, `set_print_references`
+    424 → 14 ms (whole rebuild, `OOXML_NARROW_OFF=1` → the identity map). What stays in
+    `set_defined_name` is its scan of every XML part for uses (ADR-0009 #597).
+  - *Oracle 11 across epochs* (`history/across.rs`) does not draw name ops (its generator has
+    no sheet ops either); names reach oracles 1, 7, 12, 13 and 14 through `struct_or_sheet_s`.
+
 ## Open questions for the owner (decided 2026-12-17)
 
 All eight are decided (§0). The options are kept for the record; the chosen one is marked

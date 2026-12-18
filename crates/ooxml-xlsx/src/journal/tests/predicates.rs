@@ -935,6 +935,12 @@ fn cell_state_tree(cell: &RawNode, formula: bool) -> Tree {
 }
 
 impl DimensionCarries {
+    /// A cell an epoch may have carried: oracle 11 across epoch-closing ops marks the cell of
+    /// every noise block that spanned an epoch, as it observes no epoch one by one.
+    pub(super) fn may_carry(&mut self, cell: Cell) {
+        self.may.insert(cell);
+    }
+
     pub(super) fn observe(
         &mut self,
         start: (&[u8], &Model),

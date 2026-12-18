@@ -52,6 +52,17 @@ pub(crate) enum SheetMutant {
     ReuseDeadId,
     /// The echoes of a deleted sheet's keys are not ended (§6.1).
     EchoKeptOnDelete,
+    /// A name op does not close the epoch (ADR-0031 §3).
+    NameNoEpoch,
+    /// A name op logs its sheets by position, not by id (ADR-0031 §2.3): the position is
+    /// read in the Base's sheet order. (A position logged and replayed as a position replays
+    /// the same, since ops replay in order; the order a position is read in is what a move
+    /// changes.)
+    NameScopeByIndex,
+    /// A name op's `StructuralCalc` is not kept (ADR-0031 §2.4).
+    NameCalcDropped,
+    /// `set_autofilter` does not close the epoch (ADR-0031 §3 "Interactions", Q5).
+    AutofilterNoEpoch,
 }
 
 impl Journal {

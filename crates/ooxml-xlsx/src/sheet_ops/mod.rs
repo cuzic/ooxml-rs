@@ -413,6 +413,12 @@ impl Workbook {
     /// Existing names can still be updated or removed. Validation refusals
     /// leave the workbook unchanged.
     pub fn set_defined_names<'a>(&mut self, edits: impl IntoIterator<Item = (&'a str, &'a str, Option<u32>, Option<&'a str>)>) -> Result<()> {
+        self.set_defined_names_staged(edits).map(drop)
+    }
+
+    /// [`Self::set_defined_names`], returning whether it changed the workbook (`false`: every
+    /// edit was a no-op and nothing was staged; the Journal logs nothing, ADR-0031 §3).
+    pub(crate) fn set_defined_names_staged<'a>(&mut self, edits: impl IntoIterator<Item = (&'a str, &'a str, Option<u32>, Option<&'a str>)>) -> Result<bool> {
         self.check_editable()?;
         let part = self.workbook_part.clone();
         let doc = self.pkg.xml_part(&part)?;
@@ -470,10 +476,10 @@ impl Workbook {
                 }
             }
         }
-        let Some(staged) = staged else { return Ok(()) };
+        let Some(staged) = staged else { return Ok(false) };
         texts.push(&before_text);
         let keep = Keep::ALL.unless_style_scan_text(&texts);
-        self.commit_name_edit(staged, None, keep)
+        self.commit_name_edit(staged, None, keep).map(|()| true)
     }
 
 }
@@ -523,6 +529,12 @@ impl crate::Worksheet<'_> {
     /// Replaces a sheet-local print reference list, preserving the input order.
     /// Validation refusals leave the workbook unchanged.
     pub fn set_print_references(&mut self, titles: bool, formulas: &[String]) -> Result<()> {
+        self.set_print_references_staged(titles, formulas).map(drop)
+    }
+
+    /// [`Self::set_print_references`], returning whether it changed the workbook (`false`: the
+    /// list is already the sheet's; nothing was staged).
+    pub(crate) fn set_print_references_staged(&mut self, titles: bool, formulas: &[String]) -> Result<bool> {
         self.wb.check_editable()?;
         let name = if titles { "_xlnm.Print_Titles" } else { "_xlnm.Print_Area" };
         let sheet = self.sheet as u32;
@@ -534,7 +546,7 @@ impl crate::Worksheet<'_> {
             raw.name == name && raw.local_id() == Some(sheet)
         }).collect();
         if matches.iter().map(|(_, raw)| &raw.text).eq(formulas.iter()) {
-            return Ok(());
+            return Ok(false);
         }
 
         let mut staged = doc.clone();
@@ -562,7 +574,9 @@ impl crate::Worksheet<'_> {
         );
         let mut plan = RegistryPlan::new(&self.wb.pkg);
         plan.stage_part(&self.wb.pkg, &part, staged)?;
-        self.wb.finish(plan, Change { keep, ..Change::default() }).map(drop)
+        // only the workbook part changes: no census sheet is staged (ADR-0031 §3, the identity map)
+        let narrow = Some((0..self.wb.sheets.len()).map(Some).collect());
+        self.wb.finish(plan, Change { keep, narrow, touched: HashSet::from([part]), ..Change::default() }).map(|_| true)
     }
 }
 

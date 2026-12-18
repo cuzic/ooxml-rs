@@ -46,9 +46,12 @@ impl Workbook {
             .chain(after.keys())
             .filter(|k| before.get(*k) != after.get(*k))
             .collect();
+        // the identity map (ADR-0031 §3): a name edit moves no sheet and stages the workbook part
+        // (and `set_autofilter`'s sheet, or a sheet `invalidate` strips, which `commit` marks touched)
         let mut change = Change {
             filter_edit: sheet.is_some(),
             keep,
+            narrow: Some((0..self.sheets.len()).map(Some).collect()),
             ..Change::default()
         };
         change.docs.insert(self.workbook_part.clone(), doc);

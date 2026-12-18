@@ -20,7 +20,7 @@ use super::fixtures::{group_workbook, oracle_workbook, out_of_order_dependent_wo
 use super::*;
 use crate::journal::commit::SaveMutant;
 use crate::journal::op::{ColCall, RowCall};
-use super::barrier::{add_dxf, autofilter, cf, greater_than, link, merge, merge_clearing, remove_autofilter, remove_link, remove_validation, unmerge, validation};
+use super::barrier::{add_dxf, cf, greater_than, link, merge, merge_clearing, remove_autofilter, remove_link, remove_validation, unmerge, validation};
 use crate::journal::op::CfMode;
 use crate::{Link, SheetProtection, SheetState, Validation, WorkbookProtection};
 use crate::journal::sheets::SheetMutant;
@@ -387,7 +387,10 @@ fn barrier_op(kind: u8, r: u8, v: u8) -> (OpInput, Vec<String>) {
             let mode = [CfMode::Add, CfMode::First, CfMode::Append][usize::from(v % 3)];
             (cf(range, greater_than(None), mode), Vec::new())
         }
-        8 => (autofilter(range), Vec::new()),
+        // `set_autofilter` closes the epoch since ADR-0031 N (#626), so a write-back across it is
+        // compared only up to P: it is drawn in `history/across.rs`, and this kind is a row break
+        // with bounds
+        8 => (super::barrier::barrier(0, None, crate::journal::op::BarrierCall::AddRowBreakSpan(1 + u32::from(v % 8), 0, 2 + u32::from(v % 5))), Vec::new()),
         9 => (remove_autofilter(), Vec::new()),
         10 => (add_dxf(v.is_multiple_of(2)), Vec::new()),
         // J1c2's sheet-level ops (no cells), and the part-writing ones
