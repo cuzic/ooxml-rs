@@ -241,7 +241,7 @@ impl XlsxZipReader {
     pub fn open_rows(&mut self, name: &str) -> Result<XlsxRowStream, JsError> {
         let entry = self
             .archive
-            .by_name_raw(name.as_bytes())
+            .get_raw_by_raw_name(name.as_bytes())
             .map_err(zip_io_error)?;
         if entry.encrypted() {
             return Err(JsError::new("Encrypted worksheet entries are unsupported"));
