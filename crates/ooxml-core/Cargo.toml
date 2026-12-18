@@ -12,6 +12,8 @@ readme = "README.md"
 
 [dependencies]
 zip = { workspace = true }
+flate2 = { workspace = true }
+crc32fast = { workspace = true }
 quick-xml = { workspace = true }
 thiserror = { workspace = true }
 

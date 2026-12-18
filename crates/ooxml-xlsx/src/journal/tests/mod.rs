@@ -3,6 +3,7 @@
 
 pub(crate) mod barrier;
 mod barrier2;
+mod chunked;
 mod commit;
 mod compaction;
 mod ledger;

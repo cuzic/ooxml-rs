@@ -87,6 +87,7 @@ mod read_counts;
 #[cfg(test)]
 mod wasm_guard;
 mod layout;
+mod sheet_chunks;
 pub mod xlsb;
 mod locations;
 mod protect;
