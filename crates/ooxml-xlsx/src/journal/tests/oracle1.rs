@@ -1498,7 +1498,7 @@ proptest! {
 proptest! {
     #![proptest_config(ProptestConfig::with_cases(cases()))]
 
-    /// Oracle 12 under the default policy (`Rebase`, C6d): the live Journal's
+    /// Oracle 12 (the rebase, C6d; the only save path since ADR-0029): the live Journal's
     /// save equals a fresh replay's, and the rebased shadow is a fresh open of the output.
     #[test]
     fn oracle12_under_the_default_policy(case in case_s()) {
@@ -1528,22 +1528,6 @@ proptest! {
         let _g = super::rebase::force_full();
         drive(&case, &mut Tally::default(), &mut FaultQueue::new()).finish_live();
         super::rebase::print_tally("oracle12s forced full");
-    }
-
-    /// Oracle 12 under the escape hatch (`Reopen`; the default `Rebase` is the
-    /// unguarded oracle 12 tests): the live Journal's save equals a fresh
-    /// replay's, and the shadow is a fresh open of the output.
-    #[test]
-    fn oracle12_under_reopen(case in case_s()) {
-        let _g = super::rebase::policy(crate::journal::SavePolicy::Reopen);
-        drive(&case, &mut Tally::default(), &mut FaultQueue::new()).finish_live();
-    }
-
-    /// The same over the structural generator.
-    #[test]
-    fn oracle12_under_reopen_with_structural_ops(case in structural_case_s()) {
-        let _g = super::rebase::policy(crate::journal::SavePolicy::Reopen);
-        drive(&case, &mut Tally::default(), &mut FaultQueue::new()).finish_live();
     }
 }
 
@@ -1627,7 +1611,7 @@ fn the_structural_generator_accepts_and_refuses_structural_ops() {
 
 /// PR #548 round 2 m1: the display-name table arm of the generator is drawn often
 /// enough that the default-count oracle (256 cases, keyed and structural alternating,
-/// `finish_live`, the default policy) kills a table cached by its name instead of
+/// `finish_live`; since ADR-0029 R2 the only save path, so #606 is gone) kills a table cached by its name instead of
 /// its display name (`CACHE_TABLE_NAME_NOT_DISPLAY_NAME`), the M1 regression of
 /// PR #548. Before the `DispTable` arm 9 of 256 cases drew such a table op and
 /// none killed the mutant; now 40 of 256 do (an add accepted, then a save) and 20 kill it.
@@ -2286,12 +2270,6 @@ mod dimension_after_sheet_ops {
         assert!(!xml.contains("DOHGS"), "{xml}");
     }
 
-    #[test]
-    fn add_sheet_insert_column_link_505_reopen() {
-        let _g = super::super::rebase::policy(crate::journal::SavePolicy::Reopen);
-        add_sheet_insert_column_link_505();
-    }
-
     /// Issue #536: a hyperlink with text at a cell outside `dimension`.
     #[test]
     fn dimension_after_hyperlink_barrier_536() {
@@ -2300,12 +2278,6 @@ mod dimension_after_sheet_ops {
             ops: vec![GenOp::Barrier(BGen::Link { r: 8, kind: 0, text: 1 })],
             fault: None,
         });
-    }
-
-    #[test]
-    fn dimension_after_hyperlink_barrier_536_reopen() {
-        let _g = super::super::rebase::policy(crate::journal::SavePolicy::Reopen);
-        dimension_after_hyperlink_barrier_536();
     }
 }
 
@@ -2318,13 +2290,6 @@ mod full_calc_after_revert_and_group_write {
 
     #[test]
     fn revert_then_group_write_of_an_empty_cell() {
-        run();
-    }
-
-    /// The bug was independent of the save policy.
-    #[test]
-    fn revert_then_group_write_of_an_empty_cell_under_reopen() {
-        let _g = super::super::rebase::policy(crate::journal::SavePolicy::Reopen);
         run();
     }
 
@@ -2376,6 +2341,5 @@ proptest! {
 #[test]
 fn a_table_after_a_column_insert_is_inside_the_dimension() {
     let case = Case { fx: Fx::Oracle("A1:C5"), ops: vec![GenOp::Structural(SGen { sheet2: false, row: false, insert: true, at: 3, count: 3 }), GenOp::Barrier(BGen::Table { kind: 0, r: 0 })], fault: None };
-    let _g = super::rebase::policy(crate::journal::SavePolicy::Reopen);
     drive(&case, &mut Tally::default(), &mut FaultQueue::new()).finish_live();
 }

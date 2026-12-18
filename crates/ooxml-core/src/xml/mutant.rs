@@ -50,6 +50,8 @@ pub(crate) enum Mutant {
     CompressionKept,
     /// The registries are not re-read from the output.
     RegistriesKept,
+    /// The part size limit is checked on parts copied from the original too (ADR-0029 round 2 M1).
+    PartLimitOnKeep,
 }
 
 thread_local! {

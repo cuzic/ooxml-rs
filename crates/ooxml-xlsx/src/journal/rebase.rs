@@ -4,16 +4,13 @@
 
 #[cfg(test)]
 thread_local! {
-    /// `(rebased, fell back to a reopen)` saves on this thread.
-    pub(crate) static OUTCOMES: std::cell::Cell<(u32, u32)> = const { std::cell::Cell::new((0, 0)) };
+    /// Saves that rebased (vouched or full) on this thread.
+    pub(crate) static OUTCOMES: std::cell::Cell<u32> = const { std::cell::Cell::new(0) };
 }
 
 #[cfg(test)]
-pub(crate) fn note_outcome(rebased: bool) {
-    OUTCOMES.with(|c| {
-        let (a, b) = c.get();
-        c.set(if rebased { (a + 1, b) } else { (a, b + 1) });
-    });
+pub(crate) fn note_outcome() {
+    OUTCOMES.set(OUTCOMES.get() + 1);
 }
 
 #[cfg(test)]
@@ -30,21 +27,22 @@ pub(crate) fn note_full() {
 
 #[cfg(test)]
 thread_local! {
-    /// Why saves fell back to a reopen on this thread, by [`Reason`].
+    /// Why saves left the vouched path (the full rebuild) or failed on this thread, by [`Reason`].
     pub(crate) static REASONS: std::cell::Cell<[u32; 5]> = const { std::cell::Cell::new([0; 5]) };
 }
 
-/// Why a save under `Rebase` fell back to the reopen.
+/// Why a save left the vouched path: `CannotVouch` takes the full rebuild; the others fail
+/// the save (ADR-0029 §1, outcome 3).
 #[cfg(test)]
 #[derive(Clone, Copy, Debug)]
 pub(crate) enum Reason {
     /// the core declined (deferred node, unreadable registry, size, Strict, zip mismatch)
     CoreDeclined = 0,
     /// a part the rebase cannot vouch for was re-rendered, or the census has a block / `bx`
-    /// (since ADR-0029 R1 such a save takes the full rebuild, not the reopen: counted here, and
-    /// in `FULL_OUTCOMES` when it succeeds)
+    /// (the full rebuild: counted here, and in `FULL_OUTCOMES` when it succeeds)
     CannotVouch = 1,
-    /// the new `sst` counts could not be derived from R4
+    /// the new `sst` counts could not be derived from R4 on a vouched plan (unreachable: such a
+    /// plan is made `full`)
     SstCounts = 2,
     /// `rebase_after_save` failed
     RebaseErr = 3,
@@ -53,7 +51,7 @@ pub(crate) enum Reason {
 }
 
 #[cfg(test)]
-pub(crate) const REASON_NAMES: [&str; 5] = ["core declined", "cannot vouch (part/census; full rebuild since ADR-0029 R1)", "sst counts", "rebase_after_save Err", "style counts"];
+pub(crate) const REASON_NAMES: [&str; 5] = ["core declined", "cannot vouch (part/census; full rebuild)", "sst counts", "rebase_after_save Err", "style counts"];
 
 #[cfg(test)]
 pub(crate) fn note_reason(r: Reason) {
@@ -135,7 +133,7 @@ thread_local! {
 #[cfg(test)]
 thread_local! {
     /// Test switch: the chart-sheet bundle is not vouched for (every save that
-    /// re-renders one reopens, as before C6f). The "before" of the measurement.
+    /// re-renders one takes the full rebuild, as before C6f). The "before" of the measurement.
     pub(crate) static NO_CHARTSHEET_BUNDLE: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
 }
 
@@ -155,7 +153,7 @@ thread_local! {
 #[cfg(test)]
 thread_local! {
     /// Test switch: a worksheet's relationships part is never vouched for (every
-    /// save that re-renders one reopens, as before C6g). The "before" of the
+    /// save that re-renders one takes the full rebuild, as before C6g). The "before" of the
     /// measurement.
     pub(crate) static NO_HYPERLINK_RELS: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
 }
@@ -163,7 +161,7 @@ thread_local! {
 #[cfg(test)]
 thread_local! {
     /// Test switch: the comment parts are not vouched for (a save that
-    /// re-renders one reopens, as before C6h). The "before" of the measurement.
+    /// re-renders one takes the full rebuild, as before C6h). The "before" of the measurement.
     pub(crate) static NO_COMMENT_PARTS: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
 }
 
@@ -177,7 +175,7 @@ thread_local! {
 #[cfg(test)]
 thread_local! {
     /// Test switch: the table parts are not vouched for (a save that re-renders
-    /// one reopens, as before C6i). The "before" of the measurement.
+    /// one takes the full rebuild, as before C6i). The "before" of the measurement.
     pub(crate) static NO_TABLE_PARTS: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
 }
 
@@ -198,7 +196,7 @@ thread_local! {
 #[cfg(test)]
 thread_local! {
     /// Test switch: the worksheets' drawings and media are not vouched for (a save
-    /// that re-renders one reopens, as before C6j). The "before" of the measurement.
+    /// that re-renders one takes the full rebuild, as before C6j). The "before" of the measurement.
     pub(crate) static NO_DRAWING_PARTS: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
 }
 

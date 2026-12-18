@@ -10,7 +10,6 @@ use proptest::prelude::*;
 use super::fixtures::{large_workbook, oracle_workbook};
 use super::oracle1::{FaultQueue, Hooks, Tally, case_s, drive, sensitive_case_s};
 use super::*;
-use crate::journal::commit::SaveMutant;
 use crate::journal::normalized::{NormMutant, NormalizedCell};
 use crate::journal::JournalError;
 #[cfg(feature = "fault-injection")]
@@ -88,7 +87,7 @@ fn cache_is_fresh(j: &mut Journal) {
 #[cfg(feature = "fault-injection")]
 const STEPS: [crate::journal::commit::SaveStep; 7] = {
     use crate::journal::commit::SaveStep::*;
-    [FinishCalc, Compact, Dimension, Canonical, Serialize, Reopen, Swap]
+    [FinishCalc, Compact, Dimension, Canonical, Serialize, Rebase, Swap]
 };
 
 thread_local! {
@@ -318,21 +317,6 @@ fn bisimulation_after_a_save_m1() {
     );
     // M1: writing 6 over 6 after 7 puts the cell back, so the bytes are session 1's
     assert!(o_live == out1, "M1: L2 is a net no-op");
-}
-
-/// A mutant of the save that the bisimulation catches: with no reopen the
-/// live shadow differs from J2's (the mutant keeps the old spans), which
-/// shows up as different next outputs or reads only if the save is wrong;
-/// here it only needs to keep passing, so it is the plain equality.
-#[test]
-fn bisimulation_holds_with_the_kept_shadow_mutant_too() {
-    let base = oracle_workbook("A1:C5");
-    let mut live = journal_with(&base, None, &[num("A1", 5.0), num("A1", 6.0)]);
-    live.mutant = Some(SaveMutant::NoReopen);
-    let out1 = live.save().unwrap();
-    let mut j2 = Journal::open(out1).unwrap();
-    let (a, b) = (read_grid(&mut live), read_grid(&mut j2));
-    assert_eq!(first_diff_grid(&a, &b), None);
 }
 
 /// Oracle 10 (no gate): would_strip-based normalized reads in an

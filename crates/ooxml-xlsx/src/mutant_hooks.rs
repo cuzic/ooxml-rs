@@ -47,8 +47,6 @@ pub(crate) enum Hook {
     OutputMemoKeepsIds,
     /// `output_memo` takes the style delta for a detached census sheet too (PR #611 m2).
     OutputMemoIgnoresDetached,
-    /// `scan_parts` reads a clean tree's source without the part size limit (PR #611 m1).
-    ScanSourceIgnoresLimit,
     /// A registry edit leaves `Workbook::views_only` as it was (the worksheet it restages keeps
     /// passing for its original's parse).
     ViewsOnlyKeptOnRegistryEdit,

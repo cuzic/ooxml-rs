@@ -4,6 +4,7 @@
 pub(crate) mod barrier;
 mod barrier2;
 mod commit;
+mod decline;
 mod compaction;
 mod ledger;
 mod ledger_j2;
@@ -989,7 +990,7 @@ impl Pair {
             panic!("the live Journal's save differs from a fresh replay of the accepted ops\nops: {:#?}", self.applied);
         }
         // C6c: a rebased shadow is what a fresh open of the output is (oracle 13's white box)
-        if self.j.save_policy == crate::journal::SavePolicy::Rebase {
+        {
             let mut fresh = Journal::open(live.clone()).expect("the output opens");
             if let Err(e) = rebase::check_shadow(&mut self.j, &mut fresh, "after the save").and_then(|()| bisim::compare(&mut self.j, &mut fresh, "after the save")) {
                 panic!("the rebased shadow differs from a fresh open of the output: {e}\nops: {:#?}", self.applied);

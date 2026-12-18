@@ -6,7 +6,6 @@
 
 use super::fixtures::{custom_styles, package, plain, without_styles};
 use super::*;
-use crate::journal::SavePolicy;
 use crate::registry::strings::{SHARED_HITS, VERIFY_OPEN_COUNTS};
 
 /// Two worksheets with different `t="s"` counts and styles, a sheet whose largest `s` is on a
@@ -87,15 +86,13 @@ fn base_counts_fail_as_the_two_calls() {
     assert_eq!(format!("{:?}", new.base_counts().unwrap_err()), format!("{:?}", old_counts(&mut old).unwrap_err()));
 }
 
-/// Journal sessions in both save policies (the `Reopen` save calls `base_counts` on the reopened
-/// shadow) with the verification on: string writes and deletes change the `t="s"` counts.
+/// Journal sessions (each `Journal::open` reads `base_counts`) with the verification on: string writes and deletes change the `t="s"` counts.
 #[test]
 fn journal_sessions_take_the_counts_from_the_style_scan() {
     let on = |sheet: usize, row: u32, col: u32, call: CellCall| OpInput { sheet, kind: OpKind::Cell { at: CellIndex { row, col }, call } };
-    for policy in [SavePolicy::Rebase, SavePolicy::Reopen] {
+    {
         let hits = SHARED_HITS.get();
         let mut j = Journal::open(bases().swap_remove(0)).unwrap();
-        j.set_save_policy(policy);
         j.append(Api::Native, on(0, 0, 0, CellCall::String("new".into()))).unwrap();
         j.append(Api::Native, on(1, 0, 0, CellCall::Number(3.0))).unwrap();
         let first = j.save().unwrap();

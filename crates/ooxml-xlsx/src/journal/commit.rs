@@ -1,8 +1,9 @@
-//! Commit under Q7 (A′) (ADR-0024 §7.2, §9.3, §10.1): the shadow is
-//! serialized once and then reopened from the output. R3 (`finish_calc`),
-//! R4 (`compact_sst`, `compact_styles`), C5 (`grow_dimension`) and C7
-//! (`canonicalize_cells`) run on the shadow first; C6's rebase is not here
-//! (the reopen replaces it, so every later restore reads the new Base).
+//! Commit (ADR-0024 §7.2, §9.3, §10.1): the shadow is serialized once and then
+//! rebased onto the output (C6; `crate::rebase`), vouched or with the full
+//! rebuild (ADR-0029 §1). R3 (`finish_calc`), R4 (`compact_sst`,
+//! `compact_styles`), C5 (`grow_dimension`) and C7 (`canonicalize_cells`) run
+//! on the shadow first. A save the core declines, or whose rebase fails, fails
+//! (ADR-0029 §1, outcome 3): no save opens its own output again.
 //!
 //! A save that fails or panics in steps 2-7 leaves the Base, the log and
 //! the id vectors as they were; the shadow is rebuilt by replay from the old
@@ -13,7 +14,7 @@ use std::sync::Arc;
 
 use super::replay::Mark;
 use super::state::{StyleSeedCandidate, p_content, state_of, style_index};
-use super::{CellKey, Journal, JournalError, SavePolicy};
+use super::{CellKey, Journal, JournalError};
 use crate::error::Result;
 use crate::reference::CellIndex;
 use crate::rebase::{RebaseHooks, WorkbookRebase};
@@ -69,6 +70,12 @@ impl CalcInputs {
     }
 }
 
+/// The deleted sheet ids before the rebase (the `StaleRemovedSheetIds` mutant).
+#[cfg(test)]
+type StaleSheetIds = Vec<u32>;
+#[cfg(not(test))]
+type StaleSheetIds = ();
+
 /// Where a test makes a save fail or panic (after the step's work, before
 /// the next).
 #[cfg(test)]
@@ -79,7 +86,8 @@ pub(crate) enum SaveStep {
     Dimension,
     Canonical,
     Serialize,
-    Reopen,
+    /// After the rebase.
+    Rebase,
     /// Just before the state is exchanged.
     Swap,
 }
@@ -94,6 +102,9 @@ thread_local! {
     pub(crate) static SERIALIZE_ONCE: std::cell::Cell<bool> = const { std::cell::Cell::new(true) };
     /// Saves whose style refresh ran on the rebased shadow, on this thread.
     pub(crate) static DEFERRED_REFRESHES: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+    /// The output the last save on this thread serialized (ADR-0029 §6 R2, round 2 m1: the
+    /// declined output, for the cross-check of a declined save's error).
+    pub(crate) static SERIALIZED: std::cell::RefCell<Option<Arc<[u8]>>> = const { std::cell::RefCell::new(None) };
 }
 
 /// The save's style refresh under `Rebase` (ADR-0024, "the save serializes an edited sheet
@@ -152,8 +163,17 @@ pub(crate) enum SaveMutant {
     StaleAfterStep2,
     /// An empty-log save keeps the shadow a fast truncate restored (PR #535 M2).
     EmptyLogKeepsRestoredShadow,
-    /// The shadow is kept, not reopened from the output.
-    NoReopen,
+    /// ADR-0029 R2: a core decline returns `Ok` and keeps the old shadow.
+    DeclineKeepsShadow,
+    /// ADR-0029 R2: a decline's error skips the metadata open (every decline is `Malformed`).
+    DeclineWithoutMetadataOpen,
+    /// PR #623 n2: the full rebuild fails just before `from_package`.
+    FullRebuildFails,
+    /// PR #623 n1: the new `sst` counts cannot be derived from R4 (the plan becomes `full`).
+    SstCountsFail,
+    /// ADR-0029 R1, round 3 n3 removed: a save whose `sst` counts R4 cannot give (as
+    /// `SstCountsFail`) keeps a vouched plan.
+    NoSstFullUpgrade,
     /// A failed save leaves the style scan memo of the output it did not publish.
     KeepScanMemoOnError,
     /// The refresh of the rebased shadow takes the Base's memo, not the output's: the scans
@@ -163,9 +183,9 @@ pub(crate) enum SaveMutant {
     /// The output's memo is taken before C5 and C7, which still change the trees it was taken
     /// from (caught by `VERIFY_SERIALIZE_ONCE`).
     OutputMemoBeforeC7,
-    /// The reopened shadow keeps the old session's deleted sheet ids (oracle 13).
+    /// The saved shadow keeps the old session's deleted sheet ids (oracle 13).
     StaleRemovedSheetIds,
-    /// The reopened shadow's styles and shared-strings parts stay dirty (C6's
+    /// The saved shadow's styles and shared-strings parts stay dirty (C6's
     /// missed part, oracle 13).
     DirtyNonSheetParts,
     /// A stale `by_pos` entry outside the grid survives the save (oracle 13: PR #280 m2).
@@ -177,7 +197,7 @@ pub(crate) enum SaveMutant {
     // ---- C6c: the rebase (`crate::rebase`; each is a switch inside it) ----
     /// A re-rendered sheet is left out of the rebuilt census.
     RebaseSkipsPart,
-    /// The rebuild fails: the save must fall back to the reopen.
+    /// The rebuild fails: the save must fail and change nothing.
     RebaseFails,
     /// ADR-0029 R1: a `full` plan is applied as a vouched one (`rebuild_derived` with the
     /// census reuse, no `from_package`).
@@ -275,30 +295,43 @@ pub(crate) enum SaveMutant {
 }
 
 impl Journal {
-    /// C6: rebases the shadow on the output in place. `None` means "reopen
-    /// instead": the core declined (`plan` is `None`), the Base counts are
-    /// unknown, or the rebuild failed (the shadow is then poisoned or
-    /// half-rebased, and the caller replaces it). A `full` plan (ADR-0029 §1,
-    /// outcome 2) builds the shadow with `from_package` and reads the counts and
-    /// the memo as `Journal::open` does; `sst` and `refresh` are not used then.
+    /// The error of a save the core declined (ADR-0029 §4): the error a reopen of
+    /// the output reports first. The output's package metadata is opened with the
+    /// shadow's `ParseOptions` (the first half of a reopen); when that passes, the
+    /// error is built from the reason.
+    fn declined_error(&self, declined: &ooxml_core::RebaseDeclined, output: &Arc<[u8]>) -> crate::error::Error {
+        use crate::error::Error;
+        use ooxml_core::RebaseDeclineReason as Why;
+        debug_assert!(declined.reason != Why::DeferredNodes, "the Journal never parses with `defer`: {declined}");
+        let options = self.shadow.pkg.parse_options();
+        #[cfg(test)]
+        let skip = self.is_mutant(SaveMutant::DeclineWithoutMetadataOpen);
+        #[cfg(not(test))]
+        let skip = false;
+        if !skip && let Err(e) = ooxml_core::Package::from_bytes_with(output.clone(), options) {
+            return e.into();
+        }
+        match declined.reason {
+            Why::PartTooLarge | Why::SpanLimit if !skip => {
+                ooxml_core::Error::PartTooLarge { part: declined.part.clone(), limit: options.max_part_bytes }.into()
+            }
+            _ => Error::Malformed(declined.to_string()),
+        }
+    }
+
+    /// C6: rebases the shadow on the output in place, vouched or with the full
+    /// rebuild. An `Err` fails the save: the rebuild failed (the shadow is then
+    /// poisoned or half-rebased, and `save`'s `recover` replaces it), or the Base
+    /// counts cannot be read. A `full` plan (ADR-0029 §1, outcome 2) builds the
+    /// shadow with `from_package` and reads the counts and the memo as
+    /// `Journal::open` does; `sst` and `refresh` are not used then.
     fn try_rebase(
         &mut self,
-        plan: Option<WorkbookRebase>,
+        plan: WorkbookRebase,
         sst: Option<Option<BaseSstCounts>>,
         refresh: Option<DeferredRefresh>,
-    ) -> Option<(BaseStyleCounts, Option<BaseSstCounts>, Option<ScanMemo>)> {
-        let plan = plan?;
+    ) -> Result<(BaseStyleCounts, Option<BaseSstCounts>, Option<ScanMemo>)> {
         let full = plan.full;
-        let sst = match sst {
-            Some(sst) => sst,
-            // `save_inner` makes such a plan `full` (ADR-0029 R1, round 2 m3)
-            None if full => None,
-            None => {
-                #[cfg(test)]
-                super::rebase::note_reason(super::rebase::Reason::SstCounts);
-                return None;
-            }
-        };
         #[cfg(test)]
         let hooks = RebaseHooks {
             skip_first_rerendered: self.is_mutant(SaveMutant::RebaseSkipsPart),
@@ -307,6 +340,7 @@ impl Journal {
             ignore_disturbed: self.is_mutant(SaveMutant::RebaseIgnoresDisturbed),
             keep_graph_always: self.is_mutant(SaveMutant::RebaseKeepsStaleGraph),
             fail: self.is_mutant(SaveMutant::RebaseFails),
+            fail_full: self.is_mutant(SaveMutant::FullRebuildFails),
             keep_dirty: self.is_mutant(SaveMutant::RebaseKeepsDirty),
             keep_old_package: self.is_mutant(SaveMutant::RebaseKeepsOldPackage),
             keep_registries: self.is_mutant(SaveMutant::RebaseKeepsRegistries),
@@ -323,24 +357,27 @@ impl Journal {
         let t0 = crate::workbook::tick();
         let rebased = self.shadow.rebase_after_save(plan, &hooks);
         crate::workbook::prof("rebase_after_save", t0);
-        if rebased.is_err() {
-            #[cfg(test)]
-            super::rebase::note_reason(super::rebase::Reason::RebaseErr);
-            return None;
-        }
+        #[cfg(test)]
+        let rebased = rebased.inspect_err(|_| super::rebase::note_reason(super::rebase::Reason::RebaseErr));
+        rebased?;
         Journal::configure_shadow(&mut self.shadow);
         if full {
             // ADR-0029 §1: the counts, the memo and the shared counts as `Journal::open` reads them
-            let Ok((counts, sst, memo, shared)) = self.shadow.base_counts_and_memo() else {
+            let (counts, sst, memo, shared) = self.shadow.base_counts_and_memo().inspect_err(|_| {
                 #[cfg(test)]
                 super::rebase::note_reason(super::rebase::Reason::StyleCounts);
-                return None;
-            };
+            })?;
             self.shadow.sst_scan = shared;
-            return Some((counts, sst, memo));
+            return Ok((counts, sst, memo));
         }
-        // the deferred style refresh, before the counts read the registry; an error falls back
-        // to the reopen, whose activation of the same text fails the save as the refresh did
+        // `save_inner` makes a plan whose `sst` counts R4 cannot give `full` (ADR-0029 R1)
+        let sst = sst.ok_or_else(|| {
+            #[cfg(test)]
+            super::rebase::note_reason(super::rebase::Reason::SstCounts);
+            crate::error::Error::Malformed("the new shared-string counts are unknown on a vouched rebase".into())
+        })?;
+        // the deferred style refresh, before the counts read the registry; an error fails the
+        // save, as a reopen's activation of the same text would
         let mut new_memo = None;
         if let Some(refresh) = refresh {
             // (the mutant that skips the core rebase is killed by its own checks)
@@ -354,21 +391,19 @@ impl Journal {
             #[cfg(not(test))]
             let memo = refresh.memo;
             let t0 = crate::workbook::tick();
-            let Ok(m) = self.shadow.refresh_styles_registry(memo.as_ref()) else {
+            let m = self.shadow.refresh_styles_registry(memo.as_ref()).inspect_err(|_| {
                 #[cfg(test)]
                 super::rebase::note_reason(super::rebase::Reason::StyleCounts);
-                return None;
-            };
+            })?;
             crate::workbook::prof("refresh_styles_registry", t0);
             #[cfg(test)]
             DEFERRED_REFRESHES.set(DEFERRED_REFRESHES.get() + 1);
             new_memo = m;
         }
-        let Ok(counts) = self.shadow.base_style_counts() else {
+        let counts = self.shadow.base_style_counts().inspect_err(|_| {
             #[cfg(test)]
             super::rebase::note_reason(super::rebase::Reason::StyleCounts);
-            return None;
-        };
+        })?;
         #[cfg(test)]
         let sst = if self.is_mutant(SaveMutant::RebaseStaleSstCount) {
             sst.map(|mut c| {
@@ -378,7 +413,7 @@ impl Journal {
         } else {
             sst
         };
-        Some((counts, sst, new_memo))
+        Ok((counts, sst, new_memo))
     }
 
     /// The last `seq` the Base includes (0 before the first save).
@@ -665,7 +700,7 @@ impl Journal {
         }
         self.settle()?;
         self.generation += 1;
-        // a guard for the kept shadow (the default `Rebase`, C6): the parked
+        // a guard for the kept (rebased, C6) shadow: the parked
         // strings of the last session must not leak into this save
         self.shadow.parked_strings = None;
         // 1. empty log since the commit mark: the Base bytes (GetPut)
@@ -701,7 +736,7 @@ impl Journal {
         let result = match r {
             Ok(bytes) => {
                 self.stale = None;
-                // the shadow is the output's (a reopen or a rebase)
+                // the shadow is the output's (rebased)
                 self.shadow_restored = false;
                 Ok(bytes)
             }
@@ -760,25 +795,21 @@ impl Journal {
             self.shadow.compact_styles_deferred(&self.base_counts, memo)?;
         }
         crate::workbook::prof("R4", t0);
-        let rebase_policy = self.save_policy == SavePolicy::Rebase;
-        #[cfg(test)]
-        let keep_shadow = self.is_mutant(SaveMutant::NoReopen);
-        #[cfg(not(test))]
-        let keep_shadow = false;
-        // under `Rebase` the style refresh runs on the rebased shadow (`DeferredRefresh`)
+        // the style refresh runs on the rebased shadow (`DeferredRefresh`)
         let refresh = !skip_r4 && self.shadow.registries.styles.is_some();
-        let defer = refresh && rebase_policy && !keep_shadow;
+        let defer = refresh;
         #[cfg(test)]
         let defer = defer && SERIALIZE_ONCE.get();
         #[cfg(test)]
         let mut early = (defer && self.is_mutant(SaveMutant::OutputMemoBeforeC7)).then(|| DeferredRefresh::take(&self.shadow, memo));
         // the new Base's `sst` counts, from what R4 just left (not re-read from
         // every sheet of the output, decision 1)
-        let sst_after: Option<Option<BaseSstCounts>> = match (self.save_policy, self.base_sst) {
-            (SavePolicy::Rebase, Some(before)) => self.shadow.sst_counts_after_compaction(&before).ok().map(Some),
-            (SavePolicy::Rebase, None) => Some(None),
-            _ => None,
+        let sst_after: Option<Option<BaseSstCounts>> = match self.base_sst {
+            Some(before) => self.shadow.sst_counts_after_compaction(&before).ok().map(Some),
+            None => Some(None),
         };
+        #[cfg(test)]
+        let sst_after = if self.is_mutant(SaveMutant::SstCountsFail) || self.is_mutant(SaveMutant::NoSstFullUpgrade) { None } else { sst_after };
         #[cfg(test)]
         self.save_fault_point(SaveStep::Compact)?;
         // C5 (step 4): `dimension` grows by the changed set only
@@ -806,7 +837,7 @@ impl Journal {
         // the style registry is refreshed last: C7 may take the final `s="0"`
         // away, and the kept registry must equal a scan of the output
         // with the Base's scan memo only the parts the session re-renders are read;
-        // under `Rebase` what it needs of the edits is taken here and it runs after the rebase,
+        // what it needs of the edits is taken here and it runs after the rebase,
         // on the output's text (nothing below changes the shadow before the serialization)
         let t0 = crate::workbook::tick();
         let mut new_memo = None;
@@ -835,70 +866,70 @@ impl Journal {
         if self.is_mutant(SaveMutant::PublishEarly) {
             self.log.clear();
         }
-        // C6c: under `Rebase` the serialization also prepares the rebase; the
-        // Base counts of the output are R4's own (decision 1), read before
-        // anything else can change the registries
+        // C6c: the serialization also prepares the rebase; the Base counts of the
+        // output are R4's own (decision 1), read before anything else can change
+        // the registries
         let t0 = crate::workbook::tick();
-        let (new_base, plan, bytes): (Arc<[u8]>, _, Option<Vec<u8>>) = if rebase_policy {
-            let (out, plan) = self.shadow.to_bytes_rebasable_against(Some(&self.base))?;
-            (out, plan, None)
-        } else {
-            let bytes = self.shadow.to_bytes()?;
-            (Arc::from(bytes.as_slice()), None, Some(bytes))
-        };
+        let (new_base, plan) = self.shadow.to_bytes_rebasable_against(Some(&self.base))?;
         crate::workbook::prof("serialize", t0);
         #[cfg(test)]
+        SERIALIZED.set(Some(new_base.clone()));
+        #[cfg(test)]
         self.save_fault_point(SaveStep::Serialize)?;
-        // step 7 under (A′): the shadow is reopened from the output, so its
-        // parse source and spans are the new Base's. Under `Rebase` the shadow
-        // is rebased in place (C6) and the reopen is the fallback: the core
-        // declined, a part the rebase cannot vouch for was re-rendered, or any
-        // error while rebuilding (the half-rebased shadow is then replaced at
-        // the swap below, never kept).
+        // step 7: the shadow is rebased in place (C6), vouched or with the full
+        // rebuild (ADR-0029 §1). A decline or an error while rebuilding fails the
+        // save; `save` then replays the log from the old Base (the half-rebased
+        // shadow is never kept).
         #[cfg(test)]
         let stale = self.shadow.removed_sheet_ids.clone();
+        #[cfg(not(test))]
+        let stale = ();
+        let mut plan = match plan {
+            Ok(plan) => plan,
+            #[cfg(test)]
+            Err(_) if self.is_mutant(SaveMutant::DeclineKeepsShadow) => return self.publish(new_base, None, stale),
+            Err(declined) => {
+                #[cfg(test)]
+                super::rebase::note_reason(super::rebase::Reason::CoreDeclined);
+                return Err(self.declined_error(&declined, &new_base));
+            }
+        };
         // ADR-0029 R1 (round 2 m3, round 3 n3): new `sst` counts R4 cannot give make the
         // plan `full`, whose counts are read as `open` reads them; the serialization does
         // not depend on `full`, so marking the plan it returned is the upgrade "before" it
-        let mut plan = plan;
-        if sst_after.is_none()
-            && let Some(p) = plan.as_mut()
+        #[cfg(test)]
+        let upgrade = !self.is_mutant(SaveMutant::NoSstFullUpgrade);
+        #[cfg(not(test))]
+        let upgrade = true;
+        if sst_after.is_none() && upgrade {
+            plan.full = true;
+        }
+        let full = plan.full;
+        let (counts, sst, rebased_memo) = self.try_rebase(plan, sst_after, deferred.take())?;
+        #[cfg(test)]
         {
-            p.full = true;
-        }
-        // no rebase will be tried: the shadow is still the state that was serialized, and is
-        // refreshed as under `Reopen` (it serializes the edited parts again). A `full` plan
-        // needs no refresh: the rebuilt shadow activates its styles as `open` does.
-        if deferred.is_some() && plan.is_none() {
-            deferred = None;
-            new_memo = self.shadow.refresh_styles_registry(memo)?;
-        }
-        let mut rebased_counts = None;
-        let full = plan.as_ref().is_some_and(|p| p.full);
-        if !keep_shadow && rebase_policy {
-            rebased_counts = self.try_rebase(plan, sst_after, deferred.take());
-            #[cfg(test)]
-            super::rebase::note_outcome(rebased_counts.is_some());
-            #[cfg(test)]
-            if full && rebased_counts.is_some() {
+            super::rebase::note_outcome();
+            if full {
                 super::rebase::note_full();
             }
         }
-        let reopened = if keep_shadow {
-            None
-        } else if let Some((counts, sst, memo)) = rebased_counts {
-            // the full rebuild's memo is the one `open` takes (no refresh ran on it)
-            if defer || full {
-                new_memo = memo;
-            }
-            Some((None, counts, sst, None))
-        } else {
-            let mut shadow = Journal::open_shadow(&new_base)?;
-            let (counts, sst, _, shared) = shadow.base_counts_and_memo()?;
-            Some((Some(shadow), counts, sst, shared))
-        };
+        // the full rebuild's memo is the one `open` takes (no refresh ran on it)
+        if defer || full {
+            new_memo = rebased_memo;
+        }
         #[cfg(test)]
-        self.save_fault_point(SaveStep::Reopen)?;
+        self.save_fault_point(SaveStep::Rebase)?;
+        self.publish(new_base, Some((counts, sst, new_memo)), stale)
+    }
+
+    /// Step 8 (§10.1): the output becomes the Base. `rebased` is `None` only under
+    /// the `DeclineKeepsShadow` mutant (the old shadow and counts are kept).
+    fn publish(
+        &mut self,
+        new_base: Arc<[u8]>,
+        rebased: Option<(BaseStyleCounts, Option<BaseSstCounts>, Option<ScanMemo>)>,
+        stale: StaleSheetIds,
+    ) -> Result<Vec<u8>> {
         #[cfg(test)]
         self.save_fault_point(SaveStep::Swap)?;
         // §10.1, the minimal part: nothing below can fail. The Base is the
@@ -907,12 +938,13 @@ impl Journal {
         // and the key index is seeded from them (J3a).
         let records = self.compact_records();
         self.base = new_base;
-        if let Some((shadow, counts, sst, shared)) = reopened {
-            if let Some(shadow) = shadow {
-                self.shadow = shadow;
-                // the reopened shadow reads through to the output, which its activation read
-                self.shadow.sst_scan = shared;
-            }
+        #[cfg(not(test))]
+        let () = stale;
+        let (rebased, new_memo) = match rebased {
+            Some((counts, sst, memo)) => (Some((counts, sst)), memo),
+            None => (None, None),
+        };
+        if let Some((counts, sst)) = rebased {
             #[cfg(test)]
             {
                 if self.is_mutant(SaveMutant::StaleRemovedSheetIds) {
@@ -957,9 +989,9 @@ impl Journal {
             self.base_counts = counts;
             self.base_sst = sst;
         }
-        // the shadow reads through to the output now (reopened or rebased), which is the
-        // text the refresh read; a kept shadow (a test mutant) still reads the old Base
-        self.style_scan = if keep_shadow { None } else { new_memo };
+        // the rebased shadow reads through to the output now, which is the text the
+        // refresh read; a kept shadow (a test mutant) still reads the old Base
+        self.style_scan = new_memo;
         self.records = records;
         self.seed_keys(false);
         self.log.clear();
@@ -985,6 +1017,6 @@ impl Journal {
         #[cfg(test)]
         self.skipped.clear();
         self.commit_mark = self.next_seq - 1;
-        Ok(bytes.unwrap_or_else(|| self.base.to_vec()))
+        Ok(self.base.to_vec())
     }
 }

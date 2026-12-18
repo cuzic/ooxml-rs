@@ -627,10 +627,9 @@ fn scan_parts(wb: &Workbook, styles_part: &str, memo: Option<&ScanMemo>) -> Resu
                     Some(d) if !d.is_dirty() && !wb.pkg.is_detached(&name) => {
                         let source = d.source().as_bytes();
                         // the limit `read_part` checks when it inflates the part: a rebased tree's
-                        // source is the output's text, which no read has checked
+                        // source is the output's text, which no read has checked (since ADR-0029 R2
+                        // the core declines a save that writes a part above it, so this is a second guard)
                         let limit = wb.pkg.parse_options().max_part_bytes;
-                        #[cfg(test)]
-                        let limit = if crate::mutant_hooks::on(crate::mutant_hooks::Hook::ScanSourceIgnoresLimit) { u64::MAX } else { limit };
                         if source.len() as u64 > limit {
                             return Err(ooxml_core::Error::PartTooLarge { part: name, limit }.into());
                         }

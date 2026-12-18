@@ -6,7 +6,6 @@
 
 use super::fixtures::{custom_styles, package, plain};
 use super::*;
-use crate::journal::SavePolicy;
 use crate::journal::commit::SaveMutant;
 use crate::registry::styles::{SCAN_DELTA_HITS, SCAN_MEMO_HITS, Styles, VERIFY_SCAN_MEMO};
 
@@ -31,15 +30,14 @@ fn registry_is_a_whole_scan(j: &mut Journal) -> bool {
     kept == fresh
 }
 
-/// A session of saves in both policies: with the memo on (the default verification compares
+/// A session of saves: with the memo on (the default verification compares
 /// each activation that used it with a whole scan), the bytes equal a session without the memo,
 /// and the memo is taken for the parts the session left alone.
 #[test]
 fn saves_with_the_scan_memo_equal_saves_without_it() {
-    for policy in [SavePolicy::Rebase, SavePolicy::Reopen] {
+    {
         let run = |memo: bool| {
             let mut j = Journal::open(base()).unwrap();
-            j.set_save_policy(policy);
             let mut out = Vec::new();
             let hits = SCAN_MEMO_HITS.get();
             // the open's memo too
@@ -59,15 +57,15 @@ fn saves_with_the_scan_memo_equal_saves_without_it() {
                 }
                 put(&mut j, on(sheet, 2, 1, call));
                 out.push(j.save().unwrap());
-                assert!(registry_is_a_whole_scan(&mut j) || policy == SavePolicy::Reopen, "{policy:?}");
+                assert!(registry_is_a_whole_scan(&mut j));
             }
             (out, SCAN_MEMO_HITS.get() - hits)
         };
         let (with, hits) = run(true);
         let (without, none) = run(false);
-        assert!(with == without, "{policy:?}: the memo changes the output");
-        assert_eq!(none, 0, "{policy:?}");
-        assert!(hits > 0, "{policy:?}: the memo was never taken");
+        assert!(with == without, "the memo changes the output");
+        assert_eq!(none, 0);
+        assert!(hits > 0, "the memo was never taken");
     }
 }
 
@@ -173,10 +171,9 @@ fn edited_sheet_saves_with_the_style_delta_equal_saves_without_the_memo() {
             rows(StepKind::Insert, 0),
         ]
     };
-    for policy in [SavePolicy::Rebase, SavePolicy::Reopen] {
+    {
         let run = |memo: bool| {
             let mut j = Journal::open(delta_base()).unwrap();
-            j.set_save_policy(policy);
             let hits = SCAN_DELTA_HITS.get();
             let mut out = vec![j.save().unwrap()];
             for op in ops() {
@@ -185,15 +182,15 @@ fn edited_sheet_saves_with_the_style_delta_equal_saves_without_the_memo() {
                 }
                 put(&mut j, op);
                 out.push(j.save().unwrap());
-                assert!(registry_is_a_whole_scan(&mut j) || policy == SavePolicy::Reopen, "{policy:?}");
+                assert!(registry_is_a_whole_scan(&mut j));
             }
             (out, SCAN_DELTA_HITS.get() - hits)
         };
         let (with, hits) = run(true);
         let (without, none) = run(false);
-        assert!(with == without, "{policy:?}: the style delta changes the output");
-        assert_eq!(none, 0, "{policy:?}");
-        assert!(hits >= 3, "{policy:?}: the style delta was taken {hits} times");
+        assert!(with == without, "the style delta changes the output");
+        assert_eq!(none, 0);
+        assert!(hits >= 3, "the style delta was taken {hits} times");
     }
 }
 
@@ -353,9 +350,8 @@ fn the_style_delta_reads_col_style() {
 fn column_edits_save_with_the_style_delta_verified() {
     use crate::journal::ids::{Axis, StepKind};
     let cols = |kind, at| OpInput { sheet: 0, kind: OpKind::Structural { axis: Axis::Col, kind, at, count: 1 } };
-    for policy in [SavePolicy::Rebase, SavePolicy::Reopen] {
+    {
         let mut j = Journal::open(col_base()).unwrap();
-        j.set_save_policy(policy);
         j.save().unwrap();
         let hits = SCAN_DELTA_HITS.get();
         for op in [
@@ -366,9 +362,9 @@ fn column_edits_save_with_the_style_delta_verified() {
         ] {
             put(&mut j, op);
             j.save().unwrap();
-            assert!(registry_is_a_whole_scan(&mut j) || policy == SavePolicy::Reopen, "{policy:?}");
+            assert!(registry_is_a_whole_scan(&mut j));
         }
-        assert!(SCAN_DELTA_HITS.get() > hits, "{policy:?}: the style delta was never taken");
+        assert!(SCAN_DELTA_HITS.get() > hits, "the style delta was never taken");
     }
 }
 
@@ -510,11 +506,13 @@ fn the_output_memo_takes_no_style_delta_for_a_detached_sheet() {
     assert!(output_memo_of_a_detached_sheet().is_some());
 }
 
-/// PR #611 m1: a clean tree is scanned from its source, but within the part size limit, as
-/// `read_part` inflating it was. A sheet that fits the limit when opened grows past it in an
-/// edit; after the rebase its clean tree's source is the output's text, and the next activation
-/// refuses it with the error the read gave.
-fn rebased_oversized_sheet_scan() -> crate::Result<()> {
+/// PR #611 m1, ADR-0029 R2: a sheet that fits the limit when opened grows past it in an edit.
+/// Before R2 the rebase made the output's text the clean tree's source, and the next style scan
+/// refused it (`scan_parts` checks the limit on a clean tree's source); since R2 the core declines
+/// the written part first, so no rebased tree above the limit exists (the scan's check stays as a
+/// second guard, and its mutant hook is gone: nothing reaches it).
+#[test]
+fn a_sheet_grown_past_the_part_size_limit_is_not_rebased() {
     let base = package(&[("Sheet1", "<sheetData/>".into())], &[plain("x")], None, &custom_styles(false));
     let limit = 4096;
     let options = ooxml_core::Package::from_bytes(base.clone()).unwrap().parse_options().with_max_part_bytes(limit);
@@ -525,34 +523,19 @@ fn rebased_oversized_sheet_scan() -> crate::Result<()> {
         ws.cell_mut(r, 0).unwrap().set_number(1.0).unwrap();
     }
     let (bytes, plan) = wb.to_bytes_rebasable().unwrap();
-    wb.rebase_after_save(plan.expect("rebasable"), &crate::rebase::RebaseHooks::default()).unwrap();
-    let sheet = "xl/worksheets/sheet1.xml";
+    let Err(declined) = plan else { panic!("the rebase is declined") };
+    assert_eq!((declined.part.as_str(), declined.reason), ("xl/worksheets/sheet1.xml", ooxml_core::RebaseDeclineReason::PartTooLarge));
     let reopened = ooxml_core::Package::from_bytes_with(bytes, options).unwrap();
-    assert!(matches!(reopened.read_part(sheet), Err(ooxml_core::Error::PartTooLarge { .. })), "the output's sheet is within the limit");
-    assert_eq!(wb.pkg.state(sheet), Some(ooxml_core::PartStateKind::Parsed { dirty: false }));
-    // off: its own `read_part` would refuse the part too
-    let verify = VERIFY_SCAN_MEMO.replace(false);
-    let r = Styles::activate_with(&mut wb, None).map(drop);
-    VERIFY_SCAN_MEMO.set(verify);
-    r
+    assert!(matches!(reopened.read_part("xl/worksheets/sheet1.xml"), Err(ooxml_core::Error::PartTooLarge { .. })), "a read refuses it too");
 }
 
-#[test]
-fn the_scan_of_a_rebased_tree_keeps_the_part_size_limit() {
-    let limit = |r: crate::Result<()>| matches!(r, Err(crate::Error::Core(ooxml_core::Error::PartTooLarge { part, limit: 4096 })) if part == "xl/worksheets/sheet1.xml");
-    assert!(limit(rebased_oversized_sheet_scan()));
-    let _g = crate::mutant_hooks::Guard::set(crate::mutant_hooks::Hook::ScanSourceIgnoresLimit);
-    assert!(rebased_oversized_sheet_scan().is_ok());
-}
-
-/// PR #611 round 2 m1: the save of a sheet an edit grew past `max_part_bytes` is refused under
-/// both policies (main's `Rebase` wrote it with `Ok`; the file could not be opened again under the
+/// PR #611 round 2 m1, ADR-0029 §4: the save of a sheet an edit grew past `max_part_bytes` is
+/// refused (the core declines the written part; the file could not be opened again under the
 /// same limit). The refusal changes nothing: the Base is the same bytes, and once the edit is cut
 /// the session saves the Base and goes on.
-fn oversized_sheet_save(policy: SavePolicy) -> std::result::Result<Vec<u8>, crate::journal::JournalError> {
+fn oversized_sheet_save() -> std::result::Result<Vec<u8>, crate::journal::JournalError> {
     let base = package(&[("Sheet1", "<sheetData/>".into())], &[plain("x")], None, &custom_styles(false));
     let mut j = Journal::open(base).unwrap();
-    j.set_save_policy(policy);
     put(&mut j, on(0, 0, 0, CellCall::Font(bold())));
     let saved = j.save().unwrap();
     for r in 0..200 {
@@ -560,9 +543,9 @@ fn oversized_sheet_save(policy: SavePolicy) -> std::result::Result<Vec<u8>, crat
     }
     let r = j.save();
     if r.is_err() {
-        assert_eq!(&j.base()[..], &saved[..], "{policy:?}: the refused save changed the Base");
+        assert_eq!(&j.base()[..], &saved[..], "the refused save changed the Base");
         j.truncate(j.commit_mark).unwrap();
-        assert_eq!(j.save().unwrap(), saved, "{policy:?}: the save after the refusal is not the Base");
+        assert_eq!(j.save().unwrap(), saved, "the save after the refusal is not the Base");
         put(&mut j, on(0, 1, 0, CellCall::Number(2.0)));
         j.save().unwrap();
     }
@@ -572,13 +555,13 @@ fn oversized_sheet_save(policy: SavePolicy) -> std::result::Result<Vec<u8>, crat
 #[test]
 fn a_save_that_grows_a_sheet_past_the_part_size_limit_is_refused_and_changes_nothing() {
     let _limit = scopeguard(4096);
-    for policy in [SavePolicy::Rebase, SavePolicy::Reopen] {
-        let e = format!("{:?}", oversized_sheet_save(policy).expect_err("over the limit"));
-        assert!(e.contains("PartTooLarge") && e.contains("xl/worksheets/sheet1.xml") && e.contains("4096"), "{policy:?}: {e}");
-    }
-    // without the limit (main's `Rebase` result) the same edit saves
+    std::assert_matches!(
+        oversized_sheet_save(),
+        Err(crate::journal::JournalError::Internal { source: crate::Error::Core(ooxml_core::Error::PartTooLarge { part, limit: 4096 }), .. }) if part == "xl/worksheets/sheet1.xml"
+    );
+    // without the limit the same edit saves
     crate::journal::replay::SHADOW_MAX_PART_BYTES.set(None);
-    assert!(oversized_sheet_save(SavePolicy::Rebase).is_ok());
+    assert!(oversized_sheet_save().is_ok());
 }
 
 /// Sets the shadows' `max_part_bytes` until dropped.

@@ -352,8 +352,9 @@ and the memo change only at the swap, which a failed save does not reach.
 call. `recover` opens the old Base again (about 2 s at 100,000 rows, ADR-0024's `open_cost`
 note) and replays the whole log (a structural op costs about 1.5 s on that fixture). The stale
 mark set at step 2 matters only if the save panics; then the next call's `settle` replays. The
-reachable failure, `PackageTooLarge`, pays the same today: the reopen fails, and `recover` runs
-the same replay. The Journal breaks (`JournalBroken`) only when that replay fails, as for any
+reachable failures, `PackageTooLarge` and `PartTooLarge` on a part the save writes, pay the same
+(for `PackageTooLarge` the reopen failed before this ADR, and `recover` ran the same replay; round 3
+m1). The Journal breaks (`JournalBroken`) only when that replay fails, as for any
 other call.
 
 The reason is that the failure is a bug. §4.5 says "an accepted Journal always saves; a
@@ -419,7 +420,9 @@ decision 4). The loop does not decline. `rebase_of` declines with `PartTooLarge`
 remembered entry only **after** the metadata checks (`PackageTooLarge`, the registries,
 `StrictPackage`), which is the order of a reopen: it reads the metadata first and a part only
 later. This order is visible only in the public `RebaseDeclined::reason`, because the Journal's
-error comes from the metadata open either way; R2's core tests pin it.
+error comes from the metadata open either way; R2's core tests pin it. It holds for `PartTooLarge`
+only: `SpanLimit` and `DeferredNodes` are declined by `serialize_for_rebase`, before `rebase_of`
+runs (round 3 n2).
 
 ### 5. Tests without a Reopen reference
 
@@ -738,6 +741,44 @@ were:
   6.3 -> 6.4, rebase 10k 6.4 -> 6.6. No row went above 16, so none was measured again. The
   forward full row at 100,000 rows (5.14×) ran while the load rose to 14.7; its second save
   (3.81×) and the reverse run (4.09×) agree with S3's provisional figure.
+- **R2: no fallback, no `SavePolicy` (2026-12-18).** (a) *What landed.* The core gains
+  `RebaseDeclineReason::PartTooLarge`: `rebase_of` remembers the first entry the save wrote
+  (`PartPlan::Tree` or `Bytes`) that declares more than `max_part_bytes` and declines it after the
+  metadata checks (§4); a `Keep` entry is not checked. `to_bytes_rebasable_against` keeps the core's
+  `RebaseDeclined`; `save_inner` serializes once (`to_bytes_rebasable_against`), and a decline returns
+  `Error::JournalInternal` with the source of §4's table (`Journal::declined_error`: the metadata open,
+  then `PartTooLarge { part, limit }` for `PartTooLarge`/`SpanLimit`, `Malformed` otherwise, a
+  `debug_assert!` for `DeferredNodes`). `try_rebase` returns `Result`: a failed `rebase_after_save`
+  (full or vouched), count read or refresh fails the save, and `save`'s `recover` replays the log from
+  the old Base. The old-order refresh is gone (`SERIALIZE_ONCE` off, a test switch, still refreshes
+  before the serialization). `SavePolicy`, `DEFAULT_POLICY`, `initial_policy`, `set_save_policy`,
+  `OOXML_SAVE_POLICY`, `PolicyGuard`, `SaveMutant::NoReopen` and `SaveStep::Reopen` (now `Rebase`) are
+  removed; `outcomes()` counts rebased saves only. No public API changes. (b) *Tests.*
+  `journal/tests/decline.rs`: `PackageTooLarge` (new hook `SHADOW_MAX_PACKAGE_BYTES`),
+  `StrictPackage`, `PartTooLarge` on a written comments/VML part, a copied media part above the
+  limit that still saves (and reopens), the order cases, a once-only `RebaseFails`, a failed full
+  rebuild (`FullRebuildFails`, PR #623 n2), and a failed `sst` count (`SstCountsFail`, PR #623 n1: the
+  plan becomes `full` and the save is `Ok`). Each `Err` asserts the source with `assert_matches!`,
+  the Base and the log unchanged, the replayed shadow against a fresh Journal on the Base (oracle 13's
+  `compare`), and the retry; the declines compare the source with the metadata open of the recorded
+  output (`SERIALIZED`, round 2 m1). Core: `a_written_part_over_max_part_bytes_is_declined_like_a_read_refuses_it`
+  (`Tree` and `Bytes`), `a_copied_part_over_max_part_bytes_is_not_declined`,
+  `a_written_part_over_the_limit_declines_after_the_metadata_checks`. The both-policy tests compare
+  each save with a fresh Journal on the previous output instead (`same_as_fresh`, §5).
+  (c) *Mutants* (each kept as a switch with its killer): `DeclineKeepsShadow`
+  (`mutant_decline_keeps_the_shadow_is_killed`), `DeclineWithoutMetadataOpen`
+  (`mutant_decline_without_the_metadata_open_is_killed`, by the `PackageTooLarge` and Strict cases),
+  core `PartLimitOnKeep` (`package_mutants_are_killed`, by the copied-part test), and
+  `NoSstFullUpgrade` (`mutant_no_sst_full_upgrade_is_killed`, PR #623 mutant C). (d) *Oracles.*
+  Release, `--all-features`, `PROPTEST_RNG_SEED=7`, 2,000 cases each (`OOXML_J0_CASES`,
+  `OOXML_J3C_CASES`): oracles 12, 12s, 13 and 13s, each also with the full rebuild forced, all
+  pass (8 tests, 104 s, load average 7.1 before and 9.2 after on the shared 32-thread host).
+  (f) *Tests whose subject moved.* `the_scan_of_a_rebased_tree_keeps_the_part_size_limit`
+  (PR #611 m1) built a rebased tree above the limit, which the core now declines: it becomes
+  `a_sheet_grown_past_the_part_size_limit_is_not_rebased`, and its hook `ScanSourceIgnoresLimit`
+  is removed (the scan's check stays as a second guard that nothing reaches). The core's
+  `numbered_names_refresh_after_rebase_after_save` padded the replaced rels part above the limit;
+  it now asserts that decline and checks the numbered names on a rebase within the limit. (e) *CI time.* CI_TIMES_TBD.
 
 ## Appendix A. The spike patch
 

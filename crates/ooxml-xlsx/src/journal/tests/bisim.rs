@@ -6,9 +6,8 @@
 //! bytes) and, white-box, the census, the row index and the dependents of every
 //! cell read are equal.
 //!
-//! Under the default policy (C6d: `Rebase`) the shadow is rebased in place after a
-//! save, so the comparison is C6's gate; under the `Reopen` escape hatch it
-//! holds by construction.
+//! The shadow is rebased in place after a save (C6; ADR-0029: the only path), so
+//! the comparison is C6's gate.
 
 use proptest::prelude::*;
 
@@ -233,8 +232,7 @@ pub(super) fn bisimulate(
         return Err(format!("sheet ids changed over the save: {ids_before:?} != {ids_after:?}"));
     }
     let mut j2 = Journal::open(out1.clone()).map_err(|e| format!("open of the output: {e:?}"))?;
-    // C6c: field by field, the live shadow is a fresh open of the output (under
-    // either policy: the reopen satisfies it trivially). First: `compare` below
+    // C6c: field by field, the live shadow is a fresh open of the output. First: `compare` below
     // reads through both shadows and builds their memos.
     super::rebase::check_shadow(live, &mut j2, "before L2")?;
     compare(live, &mut j2, "before L2")?;
@@ -319,24 +317,6 @@ proptest! {
         let _g = super::rebase::force_full();
         if let Err(e) = run_case(&l1, &l2, None, None) { panic!("{e}"); }
         super::rebase::print_tally("oracle13s forced full");
-    }
-}
-
-proptest! {
-    #![proptest_config(ProptestConfig::with_cases(cases()))]
-
-    /// Oracle 13 over oracle 1's generator under the escape hatch (`Reopen`); the unguarded tests above run the default (`Rebase`).
-    #[test]
-    fn bisimulation_after_a_reopened_save((l1, l2) in paired_case_s(false)) {
-        let _g = super::rebase::policy(crate::journal::SavePolicy::Reopen);
-        if let Err(e) = run_case(&l1, &l2, None, None) { panic!("{e}"); }
-    }
-
-    /// The same over the structural generator.
-    #[test]
-    fn bisimulation_after_a_reopened_save_with_structural_ops((l1, l2) in paired_case_s(true)) {
-        let _g = super::rebase::policy(crate::journal::SavePolicy::Reopen);
-        if let Err(e) = run_case(&l1, &l2, None, None) { panic!("{e}"); }
     }
 }
 
@@ -466,23 +446,6 @@ fn a_dropped_l2_op_on_one_side_is_seen() {
     run_ops(&mut live, &[num("A1", 6.0)]);
     let r = bisimulate(&mut live, &steps(&[num("A2", 99.0)]), Some(0));
     assert!(r.is_err(), "a skipped op on J2 went unseen: {:?}", r.map(drop));
-}
-
-/// The kept-shadow save (C6's absence): the white-box comparison sees that the
-/// shadow is not a fresh open of the output.
-#[test]
-fn a_kept_shadow_is_not_a_fresh_open() {
-    let mut live = Journal::open(oracle_workbook("A1:C5")).unwrap();
-    live.mutant = Some(SaveMutant::NoReopen);
-    run_ops(
-        &mut live,
-        &[num("A1", 6.0), c1("B3", CellCall::String("new".into())), formula("A3", "A1+1")],
-    );
-    let r = bisimulate(&mut live, &[], None);
-    assert!(r.is_err(), "NoReopen survived the bisimulation: {:?}", r.map(drop));
-    let mut ok = Journal::open(oracle_workbook("A1:C5")).unwrap();
-    run_ops(&mut ok, &[num("A1", 6.0), c1("B3", CellCall::String("new".into())), formula("A3", "A1+1")]);
-    bisimulate(&mut ok, &[], None).unwrap();
 }
 
 /// The generators reach what the oracle is about: accepted and refused L2 ops,

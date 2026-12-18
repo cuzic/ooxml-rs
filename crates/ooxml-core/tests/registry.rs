@@ -378,20 +378,24 @@ fn numbered_names_refresh_after_reset_part() {
 #[test]
 fn numbered_names_refresh_after_rebase_after_save() {
     let options = ooxml_core::ParseOptions::default().with_max_part_bytes(4096);
+    let rels = WB_RELS.replace("worksheets/sheet3.xml", "worksheets/sheet20.xml");
+    // ADR-0029 R2: a written part above the inflation limit declines the rebase
     let mut pkg = Package::from_bytes_with(synthetic(), options).unwrap();
-    let rels = WB_RELS.replace("worksheets/sheet3.xml", "worksheets/sheet20.xml") + &" ".repeat(4096);
+    pkg.set_part(WORKBOOK_RELS_PART, (rels.clone() + &" ".repeat(4096)).into_bytes()).unwrap();
+    let (_, rebase) = pkg.to_bytes_rebasable().unwrap();
+    assert_matches!(rebase, Err(d) if d.part == WORKBOOK_RELS_PART && d.reason == ooxml_core::RebaseDeclineReason::PartTooLarge);
+
+    let mut pkg = Package::from_bytes_with(synthetic(), options).unwrap();
     pkg.set_part(WORKBOOK_RELS_PART, rels.into_bytes()).unwrap();
     assert_eq!(numbered_sheet_name(&pkg), "xl/worksheets/sheet21.xml");
 
     let (output, rebase) = pkg.to_bytes_rebasable().unwrap();
     pkg.rebase_after_save(rebase.unwrap()).unwrap();
 
-    // The replacement now reads from the ZIP and exceeds its inflation limit.
-    assert_matches!(pkg.read_part(WORKBOOK_RELS_PART), Err(Error::PartTooLarge { .. }));
     let reopened = Package::from_bytes_with(output, options).unwrap();
-    assert_eq!(numbered_sheet_name(&reopened), "xl/worksheets/sheet4.xml");
+    assert_eq!(numbered_sheet_name(&reopened), "xl/worksheets/sheet21.xml");
     assert_eq!(numbered_sheet_name(&pkg), numbered_sheet_name(&reopened));
-    assert!(pkg.part_name_in_use("xl/worksheets/sheet20.xml").is_none());
+    assert!(pkg.part_name_in_use("xl/worksheets/sheet20.xml").is_some());
 }
 
 #[test]

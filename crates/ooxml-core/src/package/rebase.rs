@@ -14,8 +14,8 @@ use super::*;
 use crate::xml::{RebaseDeclineReason, SpanPlan};
 
 /// Why [`Package::to_bytes_rebasable`] produced no [`Rebase`]. The bytes it
-/// returned are the same as [`Package::to_bytes`]'s; the caller falls back to
-/// opening them.
+/// returned are the same as [`Package::to_bytes`]'s; the caller fails the save
+/// (ADR-0029).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct RebaseDeclined {
     /// The part that cannot be rebased.
@@ -128,12 +128,19 @@ impl Package {
         if new_archive.len() != self.parts.len() {
             return Err(unreadable());
         }
-        // The open-time size check (`from_bytes_with`).
+        // The open-time size check (`from_bytes_with`), and the first part the save
+        // wrote above `max_part_bytes` (ADR-0029 §4: declined after the metadata checks,
+        // in a reopen's order; a part copied from the original is not checked).
         let mut declared: u64 = 0;
+        let mut too_large = None;
         let mut compression = Vec::with_capacity(self.parts.len());
-        for i in 0..self.parts.len() {
+        for (i, plan) in plans.iter().enumerate() {
             let file = new_archive.by_index_raw(i).map_err(|_| unreadable())?;
             declared = declared.saturating_add(file.size());
+            let written = !matches!(plan, PartPlan::Keep) || mutated!(PartLimitOnKeep);
+            if too_large.is_none() && written && file.size() > self.parse_options.max_part_bytes {
+                too_large = Some(i);
+            }
             compression.push(file.compression());
         }
         if declared > self.parse_options.max_package_bytes && !mutated!(SizeLimitIgnored) {
@@ -154,6 +161,9 @@ impl Package {
         };
         if package_rels.iter().any(|r| r.rel_type.starts_with(STRICT_NS_PREFIX)) {
             return Err((rels_part_name(None), Why::StrictPackage));
+        }
+        if let Some(i) = too_large {
+            return Err((self.parts[i].name.clone(), Why::PartTooLarge));
         }
         Ok(Rebase { package: self.id, generation: self.generation, parts: plans, archive: new_archive, compression, content_types, package_rels })
     }
