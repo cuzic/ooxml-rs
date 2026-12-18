@@ -260,11 +260,11 @@ fn uneven_ranges(text: &[u8]) -> Vec<Range<usize>> {
     starts.iter().copied().zip(ends).map(|(a, b)| a..b).collect()
 }
 
-const ONE_THREAD: Parallel = Parallel { workers: 1, inline_below: usize::MAX };
+const ONE_THREAD: usize = 1;
 
-/// ADR-0030 D2: the bytes are the same with 1, 2 and 8 workers, with the
-/// threshold forced on and off, and as this build writes them (`parallel-deflate`
-/// on or off; CI also runs this test with `--no-default-features`).
+/// ADR-0030 D2: the bytes are the same with 1, 2 and 8 workers and as this
+/// build writes them (`parallel-deflate` on or off; CI also runs this test with
+/// `--no-default-features`).
 #[test]
 fn the_bytes_do_not_depend_on_workers_or_threshold() {
     let body = text(30_000);
@@ -273,10 +273,8 @@ fn the_bytes_do_not_depend_on_workers_or_threshold() {
     assert_eq!(inflate(&reference.0).as_deref(), Some(&body[..]));
     assert_eq!(reference.1, crc32fast::hash(&body));
     for workers in [1, 2, 8] {
-        for inline_below in [0, usize::MAX] {
-            let got = deflate_chunked_with(&body, &ranges, LEVEL, Parallel { workers, inline_below }, None);
-            assert!(got == reference, "{workers} workers, inline below {inline_below}");
-        }
+        let got = deflate_chunked_with(&body, &ranges, LEVEL, workers, None);
+        assert!(got == reference, "{workers} workers");
     }
     assert!(deflate_chunked(&body, &ranges, LEVEL) == reference, "this build's workers and threshold");
     // and through the package, with the registered function's cuts
@@ -287,15 +285,48 @@ fn the_bytes_do_not_depend_on_workers_or_threshold() {
 
 /// ADR-0030 D2, round 2 m2: the §1 restart holds on workers too. A first call
 /// with too little room starts again with a fresh compressor, so the bytes
-/// equal those of a first call with the bound.
+/// equal those of a first call with the bound. (With capacity 0 the mutant
+/// gives the same bytes; 4096 is the case that catches it, so keep it.)
 #[test]
 fn a_short_output_restarts_on_workers() {
     let body = text(30_000);
     let ranges = uneven_ranges(&body);
     let reference = deflate_chunked_with(&body, &ranges, LEVEL, ONE_THREAD, None);
     for capacity in [0, 4096] {
-        let got = deflate_chunked_with(&body, &ranges, LEVEL, Parallel { workers: 2, inline_below: 0 }, Some(capacity));
+        let got = deflate_chunked_with(&body, &ranges, LEVEL, 2, Some(capacity));
         assert!(got == reference, "initial capacity {capacity}");
+    }
+}
+
+/// ADR-0030 D2, PR #630 M1: when no worker thread can be started, the caller
+/// deflates every chunk itself and the bytes are those of one thread.
+#[test]
+fn the_caller_finishes_when_no_thread_starts() {
+    let body = text(30_000);
+    let ranges = uneven_ranges(&body);
+    let reference = deflate_chunked_with(&body, &ranges, LEVEL, ONE_THREAD, None);
+    for workers in [2, 8] {
+        crate::xml::mutant::set(Some(Mutant::ChunkSpawnFails));
+        let got = deflate_chunked_with(&body, &ranges, LEVEL, workers, None);
+        crate::xml::mutant::set(None);
+        assert!(got == reference, "{workers} workers, none started");
+    }
+}
+
+/// ADR-0030 §3: the workers and the threshold this build chooses.
+#[test]
+fn this_build_chooses_its_workers_by_size_and_cpus() {
+    const T: usize = 4 << 20;
+    let never = || -> usize { panic!("cpus asked below the threshold") };
+    assert_eq!(workers(T - 1, 100, never), 1);
+    assert_eq!(workers(0, 100, never), 1);
+    if cfg!(all(feature = "parallel-deflate", not(target_family = "wasm"))) {
+        assert_eq!(workers(T, 100, || 16), 8);
+        assert_eq!(workers(T, 100, || 3), 3);
+        assert_eq!(workers(T, 5, || 16), 5);
+        assert_eq!(workers(T, 1, || 16), 1);
+    } else {
+        assert_eq!(workers(T, 100, || 16), 1);
     }
 }
 
@@ -386,18 +417,18 @@ fn sheet_rows(rows: u32) -> (Vec<u8>, Vec<Range<usize>>) {
 #[ignore = "a measurement, not a gate"]
 fn chunked_parallel_time() {
     use std::time::Instant;
-    let median = |text: &[u8], ranges: &[Range<usize>], parallel: Parallel| {
+    let median = |text: &[u8], ranges: &[Range<usize>], workers: usize| {
         let mut runs: Vec<(f64, usize)> = (0..3)
             .map(|_| {
                 let t = Instant::now();
-                let (stream, _) = deflate_chunked_with(text, ranges, LEVEL, parallel, None);
+                let (stream, _) = deflate_chunked_with(text, ranges, LEVEL, workers, None);
                 (t.elapsed().as_secs_f64() * 1e3, stream.len())
             })
             .collect();
         runs.sort_by(|a, b| a.0.total_cmp(&b.0));
         runs[1]
     };
-    let eight = Parallel { workers: 8, inline_below: 0 };
+    let eight = 8;
     println!("profile: {}", if cfg!(debug_assertions) { "debug" } else { "release" });
     println!("| text MiB | chunks | inline ms | 8 workers ms | saved ms |");
     for mib in [1usize, 2, 3, 4, 5, 6, 8] {

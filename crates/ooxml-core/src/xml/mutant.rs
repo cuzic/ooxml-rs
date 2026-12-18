@@ -64,6 +64,8 @@ pub(crate) enum Mutant {
     ChunkCompletionOrder,
     /// ADR-0030 D2: a short output calls `compress_vec` again on the same compressor instead of restarting.
     ChunkRetriesSameCompressor,
+    /// Not a mutant: a test hook (ADR-0030 D2, PR #630 M1). Every worker thread fails to start.
+    ChunkSpawnFails,
 }
 
 thread_local! {

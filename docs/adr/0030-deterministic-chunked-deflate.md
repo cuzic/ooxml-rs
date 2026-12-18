@@ -460,9 +460,16 @@ D2 is implemented as §3 says. What the implementation fixed that the text left 
   `cfg_select!` in `package/chunked.rs` takes the one-thread arm whatever the feature says.
 - **Workers:** `std::thread::scope`, `min(8, available_parallelism(), chunks)` workers, chunk
   indexes from an `AtomicUsize`. Each worker has one scratch buffer and sends `(index, Vec)` over
-  an `mpsc` channel; the receiver puts each output at its index. No new dependency.
+  an `mpsc` channel; the receiver puts each output at its index. No new dependency. The calling
+  thread is one of the workers, so `workers - 1` threads are started with
+  `thread::Builder::spawn_scoped`; when one fails to start (`RLIMIT_NPROC`, a pids limit), no more
+  are tried and the threads already running and the caller finish the part (down to the caller
+  alone). The save does not panic and the bytes are those of one thread. `available_parallelism`
+  is asked only for a part at or above the threshold.
 - **Threshold:** applied per part, to the text of the part being written (D2 deflates every chunk of
-  it; D3 will count only the chunks it does not reuse). Under it, and on one thread, the D1 path
+  it; D3 will count only the chunks it does not reuse). §3's "the text of the chunks to deflate in
+  one save" is read as per part: threads start per part, and a total over the save would start
+  16 threads for a save of two 3 MiB sheets, which §3 meant to avoid. Under it, and on one thread, the D1 path
   runs unchanged (each chunk appended to the stream, no per-chunk `Vec`).
 - **Numbers** (round 2 m7 rule; release, the writer's entry point alone on the rows of
   `large_workbook`, cut by the xlsx rule, level 6, median of 3; two runs, load average
@@ -475,15 +482,21 @@ D2 is implemented as §3 says. What the implementation fixed that the text left 
   | 3.02 | 10 | 55.5 | 10.2 | 45.4 |
   | 4.04 | 13 | 71.2 | 13.4 | 57.9 |
   | 5.08 | 15 | 87.8 | 15.4 | 72.4 |
+  | 6.04 | 18 | 103.4 | 15.9 | 87.6 |
   | 8.03 | 23 | 135.1 | 20.2 | 114.9 |
 
   The crossover is at or below 1 MiB (parallel already wins at the smallest chunked part). The
-  first size saving at least 50 ms is 4.04 MiB (3.02 MiB saves 45.2–45.4 ms in both runs), so the
-  rule gives **4 MiB** and `INLINE_BELOW` stays `4 << 20`.
+  50 ms point lies between 3.02 MiB (45.4 ms saved; 45.2 ms in the first run) and 4.04 MiB
+  (57.9 ms); linear interpolation puts it at about 3.4 MiB, which the rule rounds up to
+  **4 MiB**, so `INLINE_BELOW` stays `4 << 20`.
 - **100k fixture** (38.8 MB of text, 99 chunks): the entry point takes 638.3 ms inline and
   **89.9 ms** on 8 workers (98.9 ms in the first run). `Package::to_bytes` with the sheet
   pre-serialized (the D1 ignored test) takes 144.3 ms with the default build against 697.0 ms as
-  one stream (load 7.35 → 10.11); the rest of that save is 2.4 ms. The entry is 4,100,069 bytes,
+  one stream (load 7.35 → 10.11); the rest of that save is 2.4 ms. The other ~52 ms
+  (144.3 − 2.4 − 89.9) is what the entry-point measurement leaves out, read from the path and not
+  timed apart: the xlsx boundary function's regex pass over the 38.8 MB of text (100k captures),
+  the copies of the 4.1 MB stream into the one-entry zip and through `raw_copy_file`, and the
+  different load of the two runs. The entry is 4,100,069 bytes,
   the same bytes as D1's single-threaded writer.
 - **Memory** (§1): on workers every chunk's output is held until the stream is assembled:
   4,099,888 bytes of chunk outputs plus the 4,099,890-byte stream on the 100k fixture, and one
