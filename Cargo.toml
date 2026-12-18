@@ -21,7 +21,7 @@ authors = ["Tomoya Kawanishi"]
 [workspace.dependencies]
 ooxml-core = { path = "crates/ooxml-core", version = "0.1.0" }
 ooxml-schema = { path = "crates/ooxml-schema", version = "0.1.0", default-features = false }
-zip = { version = "9", default-features = false, features = ["deflate"] }
+zip = { version = "9.10", default-features = false, features = ["deflate"] }
 # the same backend and versions zip already pulls in (ADR-0030 D1)
 flate2 = { version = "1.1", default-features = false, features = ["zlib-rs"] }
 crc32fast = "1.5"
