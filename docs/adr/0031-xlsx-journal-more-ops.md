@@ -821,6 +821,37 @@ task specs, review and merge as for every PR.
     `set_defined_name` is its scan of every XML part for uses (ADR-0009 #597).
   - *Oracle 11 across epochs* (`history/across.rs`) does not draw name ops (its generator has
     no sheet ops either); names reach oracles 1, 7, 12, 13 and 14 through `struct_or_sheet_s`.
+- **T — tab colour (PR for `impl/xlsx-journal-tab-color`).** As §4 decides:
+  `BarrierCall::SetTabColor(Vec<(String, String)>)` on `OpInput::sheet`, the pairs
+  `set_tab_color_attributes` takes, logged as `Op::Barrier` with the sheet by id (every barrier op
+  is); no epoch, no target, no record; keyed `Key::Barrier(seq)`; never fast; not on the public
+  `Journal` (P). Details the ADR left to the unit:
+  - *No-op.* `Workbook::tab_color_is` (crate-private) runs the call's own checks in its order (the
+    keys, `structural_guard`, the sheet, `NotAWorksheet`) and compares the attributes of the
+    sheet's first `sheetPr/tabColor` with the call's (the first value given of a key, as the call
+    writes it; the empty list matches no `tabColor`). `append` asks it before the op takes a seq:
+    a match consumes no seq and logs nothing; a refusal is the call's. The public call is
+    unchanged (it still always stages).
+  - *Rebuild.* `set_tab_color_attributes` passes the identity map and its sheet as views-only
+    (`commit_with_views`): not `touched`, so its census slice, context and row index are kept; it
+    is recorded in `Workbook::views_only` only when it was not detached before the op, as for
+    `select_tab`. No reader of `sheetPr` was found among the census, the contexts
+    (`load_context`: merges, tables, pivots, query table) and the row index (`SheetIndex`: the
+    `sheetData` children); a `sheetPr` the call inserts shifts no `sheetData` child.
+    `verify_narrow` runs in every test. The call's `Keep` is passed on unchanged (a value with a
+    style scan name, old or new, drops the style registry). This reaches every `Workbook` user:
+    no output byte changes (the output is the staged tree's, as before).
+  - *A sheet coloured twice, or another sheet coloured after it,* is saved as replaced, not as
+    edited: the second op's rebuild clears the set and the first op detached the sheet. Correct,
+    slower; as for `select_tab`.
+  - *Set and removed.* Removing the colour leaves the `sheetPr` the first call created (the
+    sequential call's behaviour): the save equals the Base in P when the Base's sheet has a
+    `sheetPr`, and differs by an empty `<sheetPr/>` otherwise, on both sides.
+  - *Generators.* Oracle 1's structural slot (`struct_or_sheet_s`, so also oracles 7, 12, 13, 14)
+    draws `set_tab_color_attributes` on `Sheet1`, `Sheet2` and an out-of-range sheet with a small
+    table of lists (so the same colour comes again); oracle 11's within-epoch generator
+    (`history.rs`) draws it in place of its duplicate row break (kind 8), with oracle 4's allowed
+    rows `sheetPr` (create) and `sheetPr/tabColor` (subtree).
 
 ## Open questions for the owner (decided 2026-12-17)
 

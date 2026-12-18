@@ -252,6 +252,7 @@ fn struct_or_sheet_s() -> impl Strategy<Value = GenOp> {
         3 => sgen_s().prop_map(GenOp::Structural),
         1 => sheet_g_s().prop_map(GenOp::SheetOp),
         1 => name_g_s().prop_map(GenOp::Names),
+        1 => tab_color_s(),
     ]
 }
 
@@ -310,6 +311,27 @@ enum BGen {
     View(u8, u8),
     State { sheet2: bool, s: u8 },
     Prot(u8),
+    /// `set_tab_color_attributes` (ADR-0031 T): the sheet (2 is out of range on the two-sheet
+    /// fixtures) and an index into [`TAB_COLORS`].
+    TabColor { sheet: u8, k: u8 },
+}
+
+/// The attribute lists the tab colour op draws: a removal, two colours, a theme colour, a list
+/// with a repeated key (the first is taken), and an invalid key (the call's refusal). A small
+/// table, so the same colour is drawn again (the no-op rule).
+const TAB_COLORS: [&[(&str, &str)]; 6] = [
+    &[],
+    &[("rgb", "FF00FF00")],
+    &[("rgb", "FFFF0000")],
+    &[("theme", "4"), ("tint", "0.5")],
+    &[("rgb", "FF00FF00"), ("rgb", "FF0000FF")],
+    &[("bad", "1")],
+];
+
+/// One tab colour op, drawn into the structural slot (ADR-0031 §9).
+fn tab_color_s() -> impl Strategy<Value = GenOp> {
+    (prop_oneof![3 => Just(0u8), 2 => Just(1u8), 1 => Just(2u8)], 0u8..TAB_COLORS.len() as u8)
+        .prop_map(|(sheet, k)| GenOp::Barrier(BGen::TabColor { sheet, k }))
 }
 
 /// Cells the note and image calls draw (a missing cell, a merged one, an
@@ -867,6 +889,10 @@ impl Resolver {
                 2 => on(0, BarrierCall::ProtectWorkbook(WorkbookProtection::default().password("pw").with_salt([3; 16]))),
                 _ => on(0, BarrierCall::UnprotectWorkbook),
             },
+            BGen::TabColor { sheet, k } => on(
+                usize::from(*sheet),
+                BarrierCall::SetTabColor(TAB_COLORS[usize::from(*k)].iter().map(|&(k, v)| (k.to_owned(), v.to_owned())).collect()),
+            ),
             _ => unreachable!("part one's draws are handled in `barrier`"),
         }
     }
@@ -1268,6 +1294,7 @@ fn barrier_name(c: &BarrierCall) -> &'static str {
         BarrierCall::ShowGridlines(_) => "gridlines",
         BarrierCall::RightToLeft(_) => "rtl",
         BarrierCall::SetSheetState(_) => "sheet_state",
+        BarrierCall::SetTabColor(_) => "tab_color",
         BarrierCall::ProtectSheet(_) => "protect_sheet",
         BarrierCall::UnprotectSheet => "unprotect_sheet",
         BarrierCall::ProtectWorkbook(_) => "protect_workbook",
@@ -1278,8 +1305,11 @@ fn barrier_name(c: &BarrierCall) -> &'static str {
 
 /// R1 coverage: when the Journal skipped the op, tally its kind.
 fn tally_skip(tally: &mut Tally, p: &Pair, input: &OpInput) {
-    // a name op is never skipped (a no-op call logs nothing: the last entry is an earlier op's)
-    if matches!(input.kind, OpKind::Names(_)) || p.j.log().last().is_none_or(|o| o.applied) {
+    // a name op or a tab colour is never skipped (a no-op call logs nothing: the last entry is an
+    // earlier op's)
+    if matches!(input.kind, OpKind::Names(_) | OpKind::Barrier { call: BarrierCall::SetTabColor(_), .. })
+        || p.j.log().last().is_none_or(|o| o.applied)
+    {
         return;
     }
     tally.skips += 1;
@@ -1824,6 +1854,37 @@ fn the_structural_generator_draws_name_ops() {
     println!("name ops drawn {drawn}, logged {logged}");
     assert!(logged >= 30, "logged name ops {logged} of {drawn}");
     assert!(drawn - logged >= 10, "refused or no-op name ops {}", drawn - logged);
+}
+
+/// ADR-0031 T: the structural generator draws tab colour ops; a floor of them is logged, some
+/// are refused or no-ops (the same colour again), and some are logged on a sheet a move or a
+/// later op moved. Each case meets oracle 1 and replays byte for byte (oracle 12).
+#[test]
+fn the_structural_generator_draws_tab_colour_ops() {
+    use crate::journal::op::Op;
+    use proptest::strategy::ValueTree;
+    use proptest::test_runner::TestRunner;
+    let mut runner = TestRunner::deterministic();
+    let (mut drawn, mut logged, mut with_sheet_ops) = (0, 0, 0);
+    for _ in 0..128 {
+        let case = structural_case_s().new_tree(&mut runner).unwrap().current();
+        let n = case.ops.iter().filter(|op| matches!(op, GenOp::Barrier(BGen::TabColor { .. }))).count();
+        drawn += n;
+        let mut p = drive(&case, &mut Tally::default(), &mut FaultQueue::new());
+        let l = p.j.log().iter().filter(|l| matches!(&l.op, Op::Barrier { call: BarrierCall::SetTabColor(_), .. })).count();
+        logged += l;
+        if l > 0 && case.ops.iter().any(|op| matches!(op, GenOp::SheetOp(_))) {
+            with_sheet_ops += 1;
+        }
+        p.finish();
+        let before = p.j.shadow().to_bytes().unwrap();
+        p.j.rebuild().expect("replay");
+        assert!(p.j.shadow().to_bytes().unwrap() == before, "replay changed the shadow\nops: {:#?}", case.ops);
+    }
+    println!("tab colour ops drawn {drawn}, logged {logged}, cases with sheet ops {with_sheet_ops}");
+    assert!(logged >= 20, "logged tab colour ops {logged} of {drawn}");
+    assert!(drawn - logged >= 10, "refused or no-op tab colour ops {}", drawn - logged);
+    assert!(with_sheet_ops >= 5, "logged tab colours in cases with sheet ops {with_sheet_ops}");
 }
 
 /// J1c2's kinds are all accepted somewhere: cases of only those ops (a
