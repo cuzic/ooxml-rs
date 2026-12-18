@@ -563,7 +563,7 @@ impl Journal {
         let writes = self.log.iter().any(|l| match &l.op {
             Op::Cell { .. } | Op::WriteCells { .. } | Op::Barrier { .. } => true,
             Op::Splice { steps, .. } => steps.iter().any(|s| matches!(s, SpliceStep::Write { .. })),
-            Op::Row { .. } | Op::Cols { .. } | Op::Structural { .. } | Op::Sheet { .. } => false,
+            Op::Row { .. } | Op::Cols { .. } | Op::Structural { .. } | Op::Sheet { .. } | Op::Names(_) => false,
         });
         if writes {
             return Ok(());
