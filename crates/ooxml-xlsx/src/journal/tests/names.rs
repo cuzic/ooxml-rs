@@ -7,7 +7,6 @@ use super::fixed::rezip_replace;
 use super::fixtures::{oracle_workbook, position_workbook_flat};
 use super::sheets::{mv, ren};
 use super::*;
-use crate::journal::SavePolicy;
 use crate::journal::ids::Epoch;
 use crate::journal::op::{BarrierCall, NameCall, NameEdit};
 use crate::journal::sheets::SheetMutant;
@@ -50,16 +49,15 @@ fn cell_xml(xml: &str, a1: &str) -> String {
     xml[start..end].to_owned()
 }
 
-/// The Journal over `base` after `ops` (with `m`), saved under `Rebase`: the output, and
-/// asserts that the save took outcome 1 (rebased, not the full rebuild; ADR-0029).
+/// The Journal over `base` after `ops` (with `m`), saved: the output, and asserts that the
+/// save took outcome 1 (rebased, not the full rebuild; ADR-0029).
 fn save_with(base: &[u8], ops: &[OpInput], m: Option<SheetMutant>) -> Vec<u8> {
     let mut j = Journal::open(base.to_vec()).unwrap();
     j.sheet_mutant = m;
-    j.set_save_policy(SavePolicy::Rebase);
     run_ops(&mut j, ops);
-    let (rebased, reopened, full) = (super::rebase::outcomes().0, super::rebase::outcomes().1, super::rebase::full_outcomes());
+    let (rebased, full) = (super::rebase::outcomes(), super::rebase::full_outcomes());
     let out = j.save().unwrap();
-    assert_eq!(super::rebase::outcomes(), (rebased + 1, reopened), "the save is rebased");
+    assert_eq!(super::rebase::outcomes(), rebased + 1, "the save is rebased");
     assert_eq!(super::rebase::full_outcomes(), full, "outcome 1: no full rebuild");
     out
 }

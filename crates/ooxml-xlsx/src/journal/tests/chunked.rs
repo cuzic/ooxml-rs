@@ -2,7 +2,7 @@
 //! chunk boundaries (13), and a chunked sheet is written alike by a Journal
 //! save, `to_bytes_rebasable`, `Workbook::to_bytes` and a reopen (2, 3), and
 //! read by `zip` and calamine (4). D3: a later save of the same Journal reuses
-//! the chunks the rebase kept, and a failed rebase drops them.
+//! the chunks the rebase kept, and a failed or declined rebase installs none.
 
 use std::io::{Cursor, Read};
 use std::time::{Duration, UNIX_EPOCH};
@@ -221,25 +221,58 @@ fn a_later_journal_save_reuses_the_rebased_chunks() {
     }
 }
 
-/// D3: a rebase that fails falls back to the reopen, which has no table; the
-/// next save deflates everything and still writes a reopen's bytes.
+/// D3 with ADR-0029 R2: a rebase that fails, or a save the core declines, fails the save
+/// and installs no table; `recover` replays onto the old Base, and the retry writes the
+/// bytes of a Journal that never failed, whether the old Base carried a table or not.
 #[test]
-fn a_failed_rebase_drops_the_table() {
+fn a_failed_or_declined_rebase_installs_no_table() {
+    use crate::journal::replay::SHADOW_MAX_PART_BYTES;
     let base = base();
-    let mut j = open(&base, Some(SaveMutant::RebaseFails));
-    run_ops(&mut j, &[num("A3000", 0.5)]);
-    let first = j.save().unwrap();
-    assert_eq!(j.shadow_mut().pkg.chunk_table_len(SHEET), None, "the reopened shadow");
-    run_ops(&mut j, &[num("A10", 7.0)]);
-    let second = j.save().unwrap();
-    let mut reopened = open(&first, None);
-    run_ops(&mut reopened, &[num("A10", 7.0)]);
-    assert!(reopened.save().unwrap() == second);
-    // the same Journal without the failure keeps a table
+    let a = [num("A3000", 0.5)];
     let mut ok = open(&base, None);
-    run_ops(&mut ok, &[num("A3000", 0.5)]);
-    assert!(ok.save().unwrap() == first);
+    run_ops(&mut ok, &a);
+    let first = ok.save().unwrap();
     assert_eq!(ok.shadow_mut().pkg.chunk_table_len(SHEET), Some(6));
+    // the old Base has no table: a failure, then a retry
+    let mut j = open(&base, Some(SaveMutant::RebaseFails));
+    run_ops(&mut j, &a);
+    assert!(j.save().is_err());
+    assert!(**j.base() == *base);
+    assert_eq!(j.shadow_mut().pkg.chunk_table_len(SHEET), None, "a failed rebase installs no table");
+    j.mutant = None;
+    assert!(j.save().unwrap() == first, "the retry");
+    assert_eq!(j.shadow_mut().pkg.chunk_table_len(SHEET), Some(6));
+    // the old Base has a table: a failure, then a retry
+    let b = [num("A10", 7.0), num("A6000", 1.0)];
+    let mut reopened = open(&first, None);
+    run_ops(&mut reopened, &b);
+    let second = reopened.save().unwrap();
+    run_ops(&mut j, &b);
+    j.mutant = Some(SaveMutant::RebaseFails);
+    assert!(j.save().is_err());
+    assert!(**j.base() == *first);
+    assert_eq!(j.shadow_mut().pkg.chunk_table_len(SHEET), None, "the replay onto the old Base has no table");
+    j.mutant = None;
+    assert!(j.save().unwrap() == second, "the retry writes a reopen's bytes");
+    // header and six row groups (A6000 starts one)
+    assert_eq!(j.shadow_mut().pkg.chunk_table_len(SHEET), Some(7));
+    // a decline: the shadow, opened under a part limit, keeps it, and `b` grows the sheet
+    // past it; the replay opens without the limit, so the retry saves
+    let size = |z: &[u8]| Package::from_bytes(z.to_vec()).unwrap().read_part(SHEET).unwrap().len() as u64;
+    let limit = size(&second) - 1;
+    assert!(size(&first) <= limit);
+    SHADOW_MAX_PART_BYTES.set(Some(limit));
+    let mut d = open(&base, None);
+    SHADOW_MAX_PART_BYTES.set(None);
+    run_ops(&mut d, &a);
+    assert!(d.save().unwrap() == first);
+    assert_eq!(d.shadow_mut().pkg.chunk_table_len(SHEET), Some(6));
+    run_ops(&mut d, &b);
+    let declined = d.save();
+    std::assert_matches!(declined, Err(crate::journal::JournalError::Internal { source: crate::Error::Core(ooxml_core::Error::PartTooLarge { .. }), .. }));
+    assert!(**d.base() == *first);
+    assert_eq!(d.shadow_mut().pkg.chunk_table_len(SHEET), None, "a declined save installs no table");
+    assert!(d.save().unwrap() == second, "the retry writes a reopen's bytes");
 }
 
 /// D3 acceptance: the second save of a Journal on the 100k fixture after 10

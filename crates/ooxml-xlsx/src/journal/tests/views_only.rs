@@ -12,7 +12,6 @@ use super::fixtures::{custom_styles, package, plain};
 use super::rebase::check_shadow;
 use super::sheets::del;
 use super::*;
-use crate::journal::SavePolicy;
 use crate::mutant_hooks::{Guard, Hook};
 use crate::rebase::VIEWS_REBASED;
 use crate::registry::styles::{SCAN_DELTA_HITS, Styles, VERIFY_SCAN_MEMO};
@@ -27,20 +26,20 @@ fn base() -> Vec<u8> {
     package(&[("Sheet1", s1.into()), ("Extra", extra.into())], &[plain("x")], None, &custom_styles(false))
 }
 
-/// A Journal session around a delete of `Extra`, saved twice; each save rebases (under
-/// `Rebase`), equals a fresh open (the strict white box) and took `Sheet1` as edited.
-fn session(p: SavePolicy) -> Vec<Vec<u8>> {
+/// A Journal session around a delete of `Extra`, saved three times; each save stays on the
+/// vouched rebase, equals a fresh open (the strict white box), took `Sheet1` as edited, and writes
+/// what a fresh Journal on the previous output writes for the same ops (ADR-0029 §5).
+fn session() -> Vec<Vec<u8>> {
     let mut j = open(&base(), None);
-    j.set_save_policy(p);
-    let mut outs = Vec::new();
+    let mut outs: Vec<Vec<u8>> = Vec::new();
     let mut step = |j: &mut Journal, ops: &[OpInput], when: &str, views: u32| {
         run_ops(j, ops);
-        let (rebased, taken) = (super::rebase::outcomes().0, VIEWS_REBASED.get());
+        let (full, taken) = (super::rebase::full_outcomes(), VIEWS_REBASED.get());
         let out = j.save().unwrap_or_else(|e| panic!("{when}: {e:?}"));
-        if p == SavePolicy::Rebase {
-            assert_eq!(super::rebase::outcomes().0, rebased + 1, "{when}: the save fell back to a reopen");
-            assert_eq!(VIEWS_REBASED.get() - taken, views, "{when}: views-only sheets the rebase took as edited");
-        }
+        assert_eq!(super::rebase::full_outcomes(), full, "{when}: the save took the full rebuild");
+        assert_eq!(VIEWS_REBASED.get() - taken, views, "{when}: views-only sheets the rebase took as edited");
+        let prev = outs.last().cloned().unwrap_or_else(base);
+        super::rebase::same_as_fresh(&prev, ops, &out, when).unwrap();
         let mut fresh = open(&out, None);
         check_shadow(j, &mut fresh, when).unwrap();
         compare(j, &mut fresh, when).unwrap();
@@ -56,10 +55,8 @@ fn session(p: SavePolicy) -> Vec<Vec<u8>> {
 }
 
 #[test]
-fn a_tab_only_staged_sheet_saves_as_an_edited_sheet_under_both_policies() {
-    let rebase = session(SavePolicy::Rebase);
-    let reopen = session(SavePolicy::Reopen);
-    assert!(rebase == reopen, "Rebase writes what Reopen writes");
+fn a_tab_only_staged_sheet_saves_as_an_edited_sheet() {
+    let rebase = session();
     let sheet1 = String::from_utf8(ooxml_core::Package::from_bytes(rebase[1].clone()).unwrap().read_part(SHEET1).unwrap()).unwrap();
     assert!(sheet1.contains(r#"tabSelected="1""#), "the case does not stage Sheet1 through select_tab");
 }
@@ -69,7 +66,6 @@ fn a_tab_only_staged_sheet_saves_as_an_edited_sheet_under_both_policies() {
 #[test]
 fn a_formula_after_the_delete_rescans_the_sheet() {
     let mut j = open(&base(), None);
-    j.set_save_policy(SavePolicy::Rebase);
     run_ops(&mut j, &[num("A1", 4.0)]);
     j.save().unwrap();
     run_ops(&mut j, &[del("Extra"), formula("D2", "A1+C1")]);
@@ -170,15 +166,14 @@ fn a_structural_op_after_the_delete_clears_the_set() {
 #[test]
 fn a_detached_sheet_with_a_new_formula_is_scanned_by_the_rebase() {
     let mut j = open(&base(), None);
-    j.set_save_policy(SavePolicy::Rebase);
     run_ops(&mut j, &[num("A1", 4.0)]);
     j.save().unwrap();
     restage_with(&mut j.shadow, "A1*5+A2");
     assert!(j.shadow.pkg.is_detached(SHEET1) && !j.shadow.views_only_original(SHEET1));
     run_ops(&mut j, &[num("A2", 6.0)]);
-    let rebased = super::rebase::outcomes().0;
+    let full = super::rebase::full_outcomes();
     let out = j.save().unwrap();
-    assert_eq!(super::rebase::outcomes().0, rebased + 1, "the save fell back to a reopen");
+    assert_eq!(super::rebase::full_outcomes(), full, "the save took the full rebuild");
     let mut fresh = open(&out, None);
     check_shadow(&mut j, &mut fresh, "a restaged formula").unwrap();
     compare(&mut j, &mut fresh, "a restaged formula").unwrap();

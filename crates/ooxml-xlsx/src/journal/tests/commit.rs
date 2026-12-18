@@ -203,11 +203,11 @@ fn m4_a_later_clean_node_written_and_back_keeps_the_first_output() {
     assert!(out2 == out1, "M4");
 }
 
-/// After a save the shadow is the reopened output: nothing dirty, the same
+/// After a save the shadow is the rebased output: nothing dirty, the same
 /// bytes, and the same derived state as a Journal opened from the output.
-fn after_save_shadow_is_a_fresh_open(m: Option<SaveMutant>) {
+fn after_save_shadow_is_a_fresh_open() {
     let base = oracle();
-    let mut j = open(&base, m);
+    let mut j = open(&base, None);
     run_ops(
         &mut j,
         &[
@@ -235,7 +235,7 @@ fn after_save_shadow_is_a_fresh_open(m: Option<SaveMutant>) {
 
 #[test]
 fn the_shadow_after_a_save_is_a_fresh_open_of_the_output() {
-    after_save_shadow_is_a_fresh_open(None);
+    after_save_shadow_is_a_fresh_open();
 }
 
 #[test]
@@ -357,10 +357,6 @@ fn dimension_scenario(m: Option<SaveMutant>) {
     assert!(text(&parts(&out), "xl/worksheets/sheet1.xml").contains(r#"<dimension ref="A1:C3"/>"#));
 }
 
-fn reopen_scenario(m: Option<SaveMutant>) {
-    after_save_shadow_is_a_fresh_open(m);
-}
-
 /// `scenario` passes unmutated and fails under `m`.
 fn kills(m: SaveMutant, scenario: fn(Option<SaveMutant>)) {
     scenario(None);
@@ -386,11 +382,6 @@ fn mutant_no_c7_is_killed() {
 #[test]
 fn mutant_dimension_by_restored_cell_is_killed() {
     kills(SaveMutant::DimensionByTracked, dimension_scenario);
-}
-
-#[test]
-fn mutant_no_reopen_is_killed() {
-    kills(SaveMutant::NoReopen, reopen_scenario);
 }
 
 // ---- the owner's J1 decision: a restored formula keeps its snapshot cache ----
@@ -424,7 +415,7 @@ pub(super) const STEPS: [SaveStep; 7] = [
     SaveStep::Dimension,
     SaveStep::Canonical,
     SaveStep::Serialize,
-    SaveStep::Reopen,
+    SaveStep::Rebase,
     SaveStep::Swap,
 ];
 
@@ -442,26 +433,13 @@ fn fault_ops() -> Vec<OpInput> {
 #[test]
 #[cfg(feature = "fault-injection")]
 fn a_failed_or_panicking_save_changes_nothing_and_a_retry_gives_the_same_bytes() {
-    fault_rows(crate::journal::SavePolicy::Reopen);
-}
-
-/// The same rows under C6c's `Rebase`: a fault after the in-place rebase
-/// (`Reopen` or `Swap`) is recovered from the Base, and the Base is unchanged.
-#[test]
-#[cfg(feature = "fault-injection")]
-fn a_failed_or_panicking_save_changes_nothing_under_rebase_too() {
-    fault_rows(crate::journal::SavePolicy::Rebase);
-}
-
-#[cfg(feature = "fault-injection")]
-fn fault_rows(policy: crate::journal::SavePolicy) {
+    // a fault after the in-place rebase (`Rebase` or `Swap`) is recovered from the Base too
     let base = oracle();
     let ops = fault_ops();
     let reference = saved(&base, &ops, None);
     for step in STEPS {
         for panic in [false, true] {
             let mut j = open(&base, None);
-            j.set_save_policy(policy);
             run_ops(&mut j, &ops);
             let log_before = j.log().len();
             j.save_fault = Some((step, panic));

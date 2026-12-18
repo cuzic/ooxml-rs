@@ -965,16 +965,13 @@ mod tests {
         use crate::journal::ids::{Axis, StepKind};
         use crate::journal::op::{Api, CellCall, OpInput, OpKind, SheetCall};
         use crate::journal::tests::c1;
-        use crate::journal::{Journal, SavePolicy};
+        use crate::journal::Journal;
 
         let font = |name: &str| crate::Font { name: name.into(), ..crate::Font::default() };
         let rows = OpInput { sheet: 0, kind: OpKind::Structural { axis: Axis::Row, kind: StepKind::Insert, at: 5, count: 1 } };
         let fixture = style_journal_fixture();
         let mut journal = Journal::open(fixture.clone()).unwrap();
         let mut reference = Journal::open(fixture).unwrap();
-        for j in [&mut journal, &mut reference] {
-            j.set_save_policy(SavePolicy::Rebase);
-        }
         let seeds = |j: &mut Journal, cold: bool| {
             if cold {
                 j.style_comparison.reset();
@@ -1007,9 +1004,6 @@ mod tests {
                 let fixture = style_journal_fixture();
                 let mut journal = Journal::open(fixture.clone()).unwrap();
                 let mut reference = Journal::open(fixture).unwrap();
-                for j in [&mut journal, &mut reference] {
-                    j.set_save_policy(SavePolicy::Rebase);
-                }
                 both(&mut journal, &mut reference, c1("A2", CellCall::Font(font("Earlier"))));
                 both(&mut journal, &mut reference, c1("A1", CellCall::Font(font("Later"))));
                 both(&mut journal, &mut reference, c1("C1", CellCall::StyleIndex(4)));
@@ -1033,7 +1027,7 @@ mod tests {
         use crate::journal::tests::c1;
         use std::io::Read;
         use crate::journal::tests::fixtures::package;
-        use crate::journal::{Journal, SavePolicy};
+        use crate::journal::Journal;
 
         // Two fonts that equal the canonical form of `Font { name, .. }` as
         // trees but differ from it as bytes (the whitespace), so the registry
@@ -1051,7 +1045,6 @@ mod tests {
         let font = |name: &str| crate::Font { name: name.into(), ..crate::Font::default() };
 
         let mut warm = Journal::open(fixture).unwrap();
-        warm.set_save_policy(SavePolicy::Rebase);
         warm.append(Api::Native, c1("D1", CellCall::Font(font("Probe")))).unwrap();
         warm.append(Api::Native, c1("A1", CellCall::Font(font("Other")))).unwrap();
         let first = warm.save().unwrap();
@@ -1059,7 +1052,6 @@ mod tests {
 
         // Reopening the first output gives the cold answer for the same edit.
         let mut cold = Journal::open(first).unwrap();
-        cold.set_save_policy(SavePolicy::Rebase);
         let edit = c1("E1", CellCall::StyleIndex(3));
         warm.append(Api::Native, edit.clone()).unwrap();
         cold.append(Api::Native, edit).unwrap();
@@ -1082,7 +1074,6 @@ mod tests {
     #[test]
     fn style_comparison_reset_covers_same_count_r4_remap() {
         use crate::journal::Journal;
-        use crate::journal::commit::SaveMutant;
         use crate::journal::op::{Api, CellCall};
         use crate::journal::tests::c1;
 
@@ -1095,9 +1086,8 @@ mod tests {
         assert!(!journal.style_comparison.different_pairs.is_empty());
         let prior_growth = journal.shadow().cached_style_growth_mark().unwrap();
         let a1_before = journal.shadow_mut().worksheet().unwrap().effective_cell_style_index(0, 0).unwrap();
-        // Keep the compacted document to prove that reopening alone is not
+        // The rebase keeps the compacted document, so the shadow alone is not
         // what invalidates comparisons when R4 reuses the existing counts.
-        journal.mutant = Some(SaveMutant::NoReopen);
         journal.save().unwrap();
         let a1_after = journal.shadow_mut().worksheet().unwrap().effective_cell_style_index(0, 0).unwrap();
         assert_ne!(a1_before, a1_after);

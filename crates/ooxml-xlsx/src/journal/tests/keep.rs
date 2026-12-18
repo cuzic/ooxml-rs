@@ -793,7 +793,7 @@ fn sst_count_and_cells(bytes: &[u8]) -> (i64, i64) {
 /// The add of a worksheet or a chart sheet strips the `t="s"` caches of the 3D-reference
 /// formulas (default policy); the saved `sst/@count` is a fresh scan's straight away, not
 /// only after a later write. The bytes after one more write equal a reopen's, and a Journal
-/// that adds the sheet writes the same count under either save policy.
+/// that adds the sheet writes the same count.
 #[test]
 fn adding_a_sheet_lowers_the_shared_string_count_with_its_strips() {
     let ops: [(&str, Run); 4] = [
@@ -847,19 +847,13 @@ fn adding_a_sheet_lowers_the_shared_string_count_with_its_strips() {
         let mut seq = open_with(&base, CalcPolicy::StripDependentCaches);
         run(&mut seq).unwrap();
         let seq_out = seq.to_bytes().unwrap();
-        let mut outs = Vec::new();
-        for p in [crate::journal::SavePolicy::Reopen, crate::journal::SavePolicy::Rebase] {
-            let mut j = Journal::open(base.clone()).unwrap();
-            j.set_save_policy(p);
-            j.append(Api::Native, OpInput { sheet: 0, kind: OpKind::Sheet(call.clone()) }).unwrap();
-            let out = j.save().unwrap();
-            let (count, cells) = sst_count_and_cells(&out);
-            assert_eq!(count, cells, "{name}, Journal ({p:?}): the saved count is a fresh scan's");
-            assert!(count < before, "{name}, Journal ({p:?}): the 3D-reference strips lower the count");
-            assert!(sst(&out) == sst(&seq_out), "{name}, Journal ({p:?}): the shared strings are the sequential Strip output's");
-            outs.push(out);
-        }
-        assert!(outs[0] == outs[1], "{name}: Reopen and Rebase save the same bytes");
+        let mut j = Journal::open(base.clone()).unwrap();
+        j.append(Api::Native, OpInput { sheet: 0, kind: OpKind::Sheet(call) }).unwrap();
+        let out = j.save().unwrap();
+        let (count, cells) = sst_count_and_cells(&out);
+        assert_eq!(count, cells, "{name}, Journal: the saved count is a fresh scan's");
+        assert!(count < before, "{name}, Journal: the 3D-reference strips lower the count");
+        assert!(sst(&out) == sst(&seq_out), "{name}, Journal: the shared strings are the sequential Strip output's");
     }
 }
 

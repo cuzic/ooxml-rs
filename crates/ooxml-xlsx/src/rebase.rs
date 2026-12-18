@@ -37,12 +37,12 @@
 //! outcome 2): the core rebase still runs, and the rebased package then goes
 //! through [`Workbook::from_package`], so every piece of derived state is built as
 //! `open` builds it. Only a package the core declines is not rebased: the Journal
-//! reopens the output instead (decision 3; ADR-0029 R2 turns that into an `Err`).
+//! fails the save (ADR-0029 §1, outcome 3).
 
 use std::collections::HashSet;
 use std::sync::Arc;
 
-use ooxml_core::{Package, PartStateKind, Rebase};
+use ooxml_core::{Package, PartStateKind, Rebase, RebaseDeclined};
 
 use crate::census::{Census, SheetEntry, SheetKind};
 use crate::error::{Error, Result};
@@ -193,9 +193,12 @@ pub(crate) struct RebaseHooks {
     /// The dependency graph is kept although the census ids changed.
     #[cfg(test)]
     pub(crate) keep_graph_always: bool,
-    /// The rebuild fails (the save must then fall back to the reopen).
+    /// The rebuild fails (the save must then fail and change nothing).
     #[cfg(test)]
     pub(crate) fail: bool,
+    /// A `full` plan fails just before `from_package`, after the core rebase (PR #623 n2).
+    #[cfg(test)]
+    pub(crate) fail_full: bool,
     /// A sheet's tree keeps a dirty flag.
     #[cfg(test)]
     pub(crate) keep_dirty: bool,
@@ -258,6 +261,9 @@ thread_local! {
     pub(crate) static FORCE_FULL: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
 }
 
+/// A save's output plan: the rebase, or the core's decline (the save then fails, ADR-0029).
+pub(crate) type RebasePlan = std::result::Result<WorkbookRebase, RebaseDeclined>;
+
 impl Workbook {
     /// A worksheet that `select_tab` alone staged from its original entry's parse, with nothing
     /// applied or rebuilt since (`views_only`): detached, but its tree's source is the original
@@ -282,15 +288,15 @@ impl Workbook {
     }
 
     /// [`Self::to_bytes`] that also prepares [`Self::rebase_after_save`]: the
-    /// same bytes, and the rebase unless the core declines (the caller reopens
-    /// the output then). A plan this module cannot vouch for is `full`
+    /// same bytes, and the rebase or the core's [`RebaseDeclined`] (the caller
+    /// fails the save then, ADR-0029 §4). A plan this module cannot vouch for is `full`
     /// (ADR-0029 §1). Changes nothing.
     ///
     /// `base` is the package's original bytes (the Journal's Base): a
     /// worksheet's relationships part that the save re-renders is vouched for
     /// when it differs from the Base's only in hyperlink relationships (C6g);
     /// without it such a part is not.
-    pub(crate) fn to_bytes_rebasable_against(&self, base: Option<&Arc<[u8]>>) -> Result<(Arc<[u8]>, Option<WorkbookRebase>)> {
+    pub(crate) fn to_bytes_rebasable_against(&self, base: Option<&Arc<[u8]>>) -> Result<(Arc<[u8]>, RebasePlan)> {
         self.check_poisoned()?;
         let rerendered = self.rerendered_parts();
         let (bytes, rebase) = self.pkg.to_bytes_rebasable()?;
@@ -328,7 +334,7 @@ impl Workbook {
         let forced = FORCE_FULL.get();
         #[cfg(not(test))]
         let forced = false;
-        let plan = rebase.ok().map(|rebase| WorkbookRebase {
+        let plan = rebase.map(|rebase| WorkbookRebase {
             full: forced || !self.can_rebase(&rerendered, base),
             rebase,
             rerendered,
@@ -341,7 +347,7 @@ impl Workbook {
 
     /// [`Self::to_bytes_rebasable_against`] with no Base.
     #[cfg(test)]
-    pub(crate) fn to_bytes_rebasable(&self) -> Result<(Arc<[u8]>, Option<WorkbookRebase>)> {
+    pub(crate) fn to_bytes_rebasable(&self) -> Result<(Arc<[u8]>, RebasePlan)> {
         self.to_bytes_rebasable_against(None)
     }
 
@@ -544,7 +550,7 @@ impl Workbook {
     /// type), that drawing's relationships part, and the media (parts of an
     /// `image/*` content type) its `image` relationships name. A relationship
     /// that does not resolve to a part of the package names nothing. A chart a
-    /// drawing holds is not vouched (a worksheet's chart still reopens), nor
+    /// drawing holds is not vouched (a worksheet's chart takes the full rebuild), nor
     /// is a media part only a VML drawing (a header picture) or a sheet's
     /// background `image` relationship names.
     fn drawing_parts(&self) -> Vec<String> {
@@ -651,7 +657,7 @@ impl Workbook {
     ///
     /// An error before the core rebase changes nothing. An error after it
     /// poisons the workbook (the package and the derived state may disagree):
-    /// the caller replaces it, as the Journal does with a reopen.
+    /// the caller replaces it (the Journal fails the save and replays the old Base).
     pub(crate) fn rebase_after_save(&mut self, plan: WorkbookRebase, hooks: &RebaseHooks) -> Result<()> {
         #[cfg(test)]
         let WorkbookRebase { rebase, rerendered, replaced, full, views } = plan;
@@ -675,7 +681,11 @@ impl Workbook {
         #[cfg(test)]
         let full = full && !hooks.full_as_vouched;
         if full {
-            return self.rebuild_from_package();
+            #[cfg(test)]
+            if hooks.fail_full {
+                return self.rebuild_from_package(true);
+            }
+            return self.rebuild_from_package(false);
         }
         #[cfg(test)]
         let r = self.rebuild_derived(&rerendered, &replaced, &views, hooks);
@@ -692,11 +702,16 @@ impl Workbook {
     /// ADR-0029 §1 outcome 2: the workbook becomes `from_package` of its rebased
     /// package. The package is moved out behind a placeholder (the blank template);
     /// on an error the workbook is poisoned, so the placeholder is never edited or
-    /// saved, and the Journal replaces the whole shadow.
-    fn rebuild_from_package(&mut self) -> Result<()> {
-        let r = Package::from_bytes(crate::workbook::TEMPLATE)
-            .map_err(Error::from)
-            .and_then(|placeholder| Workbook::from_package(std::mem::replace(&mut self.pkg, placeholder)));
+    /// saved, and the Journal replaces the whole shadow. `fail` is a test fault
+    /// just before `from_package`.
+    fn rebuild_from_package(&mut self, fail: bool) -> Result<()> {
+        let r = Package::from_bytes(crate::workbook::TEMPLATE).map_err(Error::from).and_then(|placeholder| {
+            let pkg = std::mem::replace(&mut self.pkg, placeholder);
+            if fail {
+                return Err(Error::Malformed("rebase: injected failure before from_package".into()));
+            }
+            Workbook::from_package(pkg)
+        });
         match r {
             Ok(wb) => {
                 *self = wb;
