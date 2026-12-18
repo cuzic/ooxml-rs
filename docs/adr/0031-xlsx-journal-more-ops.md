@@ -1,7 +1,8 @@
 # ADR-0031 — xlsx Journal: defined names, print references, tab colour, table renames and `copy_sheet` as Journal ops
 
-- Status: **Proposed** (revision 2, 2026-12-18: review round 1 (`0031-opus-review-round1.md`)
-  B1, B2, M1, m1–m7, n1 and the owner decisions of §0)
+- Status: **Proposed** (revision 3, 2026-12-18: review round 2 (`0031-opus-review-round2.md`)
+  M1, m1, m2, n1, n2; revision 2: review round 1 (`0031-opus-review-round1.md`) B1, B2, M1,
+  m1–m7, n1 and the owner decisions of §0)
 - Date: 2026-12-17
 - Repository baseline: `8f159641` (main after PR #620). Open ADR PRs: #196 (ADR-0025), #621
   (ADR-0030); this ADR takes the next free number.
@@ -470,15 +471,23 @@ must take the source's pending Commit work with it:
   sheets (`SUM(MyRange)` with `MyRange` on another sheet, `SUM(Sheet2:Sheet4!A1)`, a `#REF!`
   left by a delete). The sequential side has no such cache to copy: it stripped the source when
   the earlier op ran. So the op does this after the call, while it still knows the source:
-  1. *Which entries.* Every entry of `calc_inputs()` `.structural` (the live cells of every
-     record logged before the copy, in today's coordinates; dead ids drop out as they do for
-     R3) whose sheet is the source. Entries come from any op with a record: sheet ops, row and
+  1. *Which entries.* Every entry of `calc_inputs_before(Some(seq))` `.structural`, with `seq`
+     the copy op's (the live cells of every record logged before the copy, in today's
+     coordinates; dead ids drop out as they do for R3) whose sheet is the source. It is
+     `calc_inputs_before`, not `calc_inputs()`, because a replay keeps the whole log's records
+     while it rebuilds `calcs` op by op, and `calc_inputs()` would also map the records of
+     **later** row and column ops; `add_chart_sheet` avoids the same trap the same way
+     (`journal/sheets.rs`, mutant `ChartReadsFutureStrips`) (round 2 m1). Entries come from any op with a record: sheet ops, row and
      column ops, the barrier ops that record (`set_autofilter`), and the N, R and C ops of this
      ADR. R3's content and style seeds are not entries here: they are handled by the inherited
      changed set above.
   2. *The mapping.* Source `(sheet, CellIndex { row, col })` → copy `(copy sheet, the same
-     CellIndex)`, then to a `CellKey` through the copy's fresh row and column runs (§6.1). A
-     position the copy has no formula cell at is skipped (only a cached formula can be stale).
+     CellIndex)`, then to a `CellKey` through the copy's fresh row and column runs (§6.1). Every
+     entry is mapped, whatever the copy holds at the position: a record names the **result
+     cells** of a dependent array or spill (`plan_strip` puts the result range in `cells`, and R3
+     strips such a position through `structural_deps` as the anchor's result range), and a
+     result cell has no formula of its own but holds a cached value. A position with neither a
+     formula nor a covering anchor is a no-op for R3, so nothing needs skipping (round 2 M1).
   3. *Where it goes.* The mapped keys are appended to the copy op's own `LoggedCalc.strips`
      (with the copy's own strips, next item), so they carry the copy op's seq, die with the
      copy's ids, and leave with the copy on `truncate`. R3, the normalized reads and
@@ -487,7 +496,6 @@ must take the source's pending Commit work with it:
   Oracle 1's "Journal strips ⊆ sequential strips" holds: each mapped cell is a cell whose
   source the sequential side had already stripped before the copy, so the sequential copy holds
   no cache there either.
-- **The copy's own strips are recorded.**
 - **The copy's own strips are recorded.** `copy_sheet.rs` keeps out of `StructuralCalc` the
   strips on the new sheet ("New-sheet caches are handled by the copy plan itself") and applies
   them only under `StripDependentCaches` (S2). Product change: the record carries them as a
@@ -534,7 +542,10 @@ every other file the Journal writes (round 1 M1). The design (round 1 M1 (1)–(
    `xr:uid`s would differ from the Journal's. The oracle's sequential side therefore runs each
    `copy_sheet` with its `Workbook` in `Replay(the GUIDs the Journal logged for that op)`
    (crate-private, test code), and P then compares `xr:uid` and thread ids exactly; no
-   allowance is added.
+   allowance is added. Order: for each copy op the oracle appends to the Journal side first and
+   then runs the sequential `copy_sheet` with that op's `SheetLogged::Copy.guids`. The counts
+   match although the sequential side runs `StripDependentCaches`: the GUIDs drawn are one per
+   `xr:uid` and thread of the copied parts, which no strip adds or removes (round 2 m2).
 
 The live call of a plain `Workbook` stays `Draw`; nothing changes for it.
 
@@ -683,7 +694,7 @@ epoch-closing path for a non-sheet op).
   (the header's echo not ended, killed by B2's case).
 
 **C1 — `copy_sheet` in the Journal** (`journal/…`, `sheet_ops/copy_sheet.rs`,
-`comments/threads.rs`, `workbook.rs`, tests). After N and R (it uses their epoch path; it does
+`comments/threads.rs`, `workbook.rs`, `workbook/state_diff.rs`, tests). After N and R (it uses their epoch path; it does
 not need their rebuild work).
 - §6: the op and ids, the inherited changed set (with m6's `Carry` fields), the source's
   recorded strips mapped to the copy (B1), the copy's strips recorded, the GUID log (M1).
@@ -700,14 +711,24 @@ not need their rebuild work).
   them before the save); a copy after a `move_sheet` that changed a 3-D span's membership; a
   source cell changed only in style (a style mark, no content mark, on the copy); two copies
   that draw GUIDs in one replay (each takes its own logged GUIDs; the live source is `Draw`
-  again after each).
+  again after each); round 2's array case (`synthetic/o1_arrays.xlsx` with `B1`'s array
+  formula `A1:A3*2` (ref `B1:B3`, caches 2/4/6) changed to `MyR*2` and
+  `MyR = Sheet1!$A$1:$A$3`, `set_defined_name("MyR", "Sheet1!$A$9:$A$11")`, then
+  `copy_sheet(Sheet1, …)`, save: the copy's `B1:B3` all hold no value, as on the sequential
+  side, and `read_range` masks them before the save).
+- `state_diff` (round 2 n1): `workbook/state_diff.rs` destructures `Workbook` exhaustively, so
+  it names `guid_source`; it does not compare it but asserts that both sides are `Draw` (outside
+  an op the source is always `Draw`, §6.3 (1)).
 - Generators: a coverage floor for sequences where a recording op (a name edit, a sheet op, a
   row or column op, `set_autofilter`) precedes a `copy_sheet` of a sheet its record names.
 - Mutants: `CopyRedrawsGuids` (oracle 12's replay equality), `CopyStripsDropped` (cache
   predicate), `CopyNoInheritance` (`dimension` predicate, C7 attribute order), `CopyFreshRedrawn`
   (replay draws new ids), `CopyNoEpoch`, `CopyDropsPendingRecords` (the source's recorded
   strips not mapped, killed by the B1 case), `CopyForkConsumesQueue` (the queue copied into
-  the fork and not moved back, killed by the two-copies case).
+  the fork and not moved back, killed by the two-copies case), `CopySkipsResultCells`
+  (positions without a formula cell skipped, killed by round 2's array case),
+  `CopyMapsFutureStrips` (`calc_inputs()` instead of `calc_inputs_before(Some(seq))`, killed by
+  oracle 12's replay equality, `assert_eq!(live.calcs, twin.calcs)`).
 
 **C2 — `copy_sheet` speed** (`sheet_ops/copy_sheet.rs`, `sheet_ops/mod.rs`, `workbook.rs`,
 tests). Independent of C1; can land before it. The items of §8, each with its verification
