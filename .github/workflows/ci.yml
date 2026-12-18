@@ -245,6 +245,41 @@ jobs:
       - name: openpyxl table read-back (ADR-0017 P5b)
         run: python -I crates/ooxml-xlsx/tests/oracle/tables.py "$RUNNER_TEMP/xlsx-oracle" && python -I crates/ooxml-xlsx/tests/oracle/comments.py "$RUNNER_TEMP/xlsx-oracle"
 
+  xlsx-chunked-readers:
+    # ADR-0030 D1: a chunked 100,000-row worksheet read by LibreOffice (headless),
+    # SheetJS, ExcelJS (their own inflate code), zipfile and openpyxl.
+    name: xlsx chunked worksheet readers (ADR-0030 D1)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: "1.99"
+      - uses: Swatinem/rust-cache@v2
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '26'
+      - name: install readers
+        run: |
+          python -m pip install openpyxl==3.1.5
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends libreoffice-calc
+          mkdir -p "$RUNNER_TEMP/js"
+          cd "$RUNNER_TEMP/js"
+          printf '{"private":true}\n' > package.json
+          npm install --ignore-scripts --no-package-lock xlsx@0.18.5 exceljs@4.4.0
+      - name: write the chunked workbook
+        run: cargo run --release -p ooxml-xlsx --example chunked_sheet -- "$RUNNER_TEMP/chunked" 100000
+      - name: SheetJS and ExcelJS
+        run: NODE_PATH="$RUNNER_TEMP/js/node_modules" node crates/ooxml-xlsx/tests/oracle/chunked.cjs "$RUNNER_TEMP/chunked/chunked-100000.xlsx" 100000
+      - name: LibreOffice CSV export
+        run: soffice --headless --convert-to csv --outdir "$RUNNER_TEMP/chunked/csv" "$RUNNER_TEMP/chunked/chunked-100000.xlsx"
+      - name: zipfile, openpyxl and the LibreOffice CSV
+        run: python -I crates/ooxml-xlsx/tests/oracle/chunked.py "$RUNNER_TEMP/chunked/chunked-100000.xlsx" 100000 "$RUNNER_TEMP/chunked/csv/chunked-100000.csv"
+
   python:
     # ADR-0023 §10: the binding workspace. No path filter: runs on every push
     # and PR, so a Rust change that breaks the binding fails CI.

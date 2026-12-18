@@ -414,6 +414,41 @@ chunked writer's entry point alone on the sheet text. The PR says which.
   inflate code, not zlib) and compares the cell values.
 - **openpyxl**: S5 repeated in CI with the python job if cheap.
 
+### Post-acceptance note (2026-12-18, D1)
+
+D1 is implemented as §1 and §2 say. What the implementation fixed that the text left open:
+
+- **Core API** (all `#[doc(hidden)]`): `Package::set_chunk_boundaries(content_type, f)` with
+  `ChunkBoundaries = fn(&[u8]) -> Vec<(usize, ChunkKey)>` and `ChunkKey { Header, Group(u32) }`
+  (re-exported at the crate root). The function returns each chunk's start and key; a start not above the
+  previous one or outside the text is ignored, and the first chunk starts at 0. Registering changes
+  no content and does not bump the generation. `Package::fork` copies the registrations; the
+  rebase keeps them (they live on the `Package`).
+- **Which writes chunk:** `to_bytes`, `write_to`, `save` and `to_bytes_rebasable`, through one
+  function (`package/chunked.rs`, `write_fresh`). `to_bytes_with_compression` and
+  `to_bytes_with_deflate_level` never chunk. The xlsx export paths (string storage, without cell
+  styles) without a compression option used to call `to_bytes`; to keep them "as before" (§2) they
+  now call a new `#[doc(hidden)] Package::to_bytes_unchunked`.
+- **Writer:** one scratch buffer reused across chunks (§1 permits it); each chunk's output is
+  appended to the stream at its exact length, so D1 holds no per-chunk `Vec`. The CRC is the
+  combination of per-chunk CRCs (`crc32fast::Hasher::combine`), as D3 will need. Level 6.
+- **One-entry zip:** version needed 2.0, made by Unix 2.0, time 00:00 1980-01-01, external
+  attributes `0o100644 << 16`, no extra field, bit 11 for a non-ASCII name: what `start_file` with
+  `SimpleFileOptions::default()` writes in this build (zip without its `time` feature). The
+  workspace now resolves `zip` 9.10.0, which still has no way to add precompressed bytes.
+- **xlsx:** `sheet_chunks.rs` scans with a `regex::bytes` literal `<row r="([0-9]+)"` (an existing
+  dependency); `Workbook::load_package` registers it for the worksheet content type, and every
+  `Workbook` is built there (`open`, `from_bytes`, `from_bytes_allow_empty`, `from_package`,
+  `new`/`new_at`, `new_empty_at`, the Journal's `open_shadow`, which replay and `recover` use).
+- **Numbers** (D1 (10); release, 1 thread, median of 3; load average 10.02 → 9.22 native and
+  5.69 → 5.93 wasm). The §7.3 fixture (`large_workbook(100_000)`, 38.8 MB of sheet text, 99 chunks):
+  `Package::to_bytes` with the sheet text pre-serialized, 673.6 ms as one stream and 676.4 ms
+  chunked; the rest of that save is 2.3 ms. The entry is 4,089,468 → 4,100,069 bytes (+0.26%).
+  Wasm (node 26, `XlsxDocument.to_bytes` after one cell write on `--example chunked_sheet`'s
+  base, 32.9 MB of text): 723.4–740.1 ms on `main`, 751.1–754.2 ms with D1 (two runs of 3); the
+  entry is +0.43% on that sheet (ten numbers a row compress better as one stream). The wasm output
+  is byte-identical to the native one.
+
 ## Alternatives considered
 
 - **(b) alone: a lower default level.** Level 3 is 5.1× faster and 1.5% larger, and it helps wasm's
