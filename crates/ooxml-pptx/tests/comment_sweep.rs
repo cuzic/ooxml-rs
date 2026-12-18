@@ -106,8 +106,8 @@ fn compare_parts(before: &[u8], after: &[u8], allowed: &[&str]) {
     {
         // The sweep includes packages whose untouched entries have bad CRCs.
         // ZIP raw readers compare what the lossless writer passes through.
-        let mut original = input_zip.by_name_raw(part.as_bytes()).unwrap();
-        let mut saved = output_zip.by_name_raw(part.as_bytes()).unwrap();
+        let mut original = input_zip.get_raw_by_raw_name(part.as_bytes()).unwrap();
+        let mut saved = output_zip.get_raw_by_raw_name(part.as_bytes()).unwrap();
         assert_eq!(original.crc32(), saved.crc32(), "{part}");
         let mut original_bytes = Vec::new();
         let mut saved_bytes = Vec::new();
