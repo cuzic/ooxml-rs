@@ -1,8 +1,10 @@
 # ADR-0031 — xlsx Journal: defined names, print references, tab colour, table renames and `copy_sheet` as Journal ops
 
-- Status: **Proposed** (revision 3, 2026-12-18: review round 2 (`0031-opus-review-round2.md`)
-  M1, m1, m2, n1, n2; revision 2: review round 1 (`0031-opus-review-round1.md`) B1, B2, M1,
-  m1–m7, n1 and the owner decisions of §0)
+- Status: **Accepted** (revision 3, 2026-12-18)
+- Review: [round 1](0031-opus-review-round1.md) found two Blockers and one Major, fixed in
+  revision 2; [round 2](0031-opus-review-round2.md) found one Major, fixed in revision 3;
+  [round 3](0031-opus-review-round3.md) converged. Its Minor m1 is taken up in §6.2 step 1
+  (read the entries with `structural_inputs(…, Some(seq))`, which cannot fail).
 - Date: 2026-12-17
 - Repository baseline: `8f159641` (main after PR #620). Open ADR PRs: #196 (ADR-0025), #621
   (ADR-0030); this ADR takes the next free number.
@@ -477,7 +479,10 @@ must take the source's pending Commit work with it:
      `calc_inputs_before`, not `calc_inputs()`, because a replay keeps the whole log's records
      while it rebuilds `calcs` op by op, and `calc_inputs()` would also map the records of
      **later** row and column ops; `add_chart_sheet` avoids the same trap the same way
-     (`journal/sheets.rs`, mutant `ChartReadsFutureStrips`) (round 2 m1). Entries come from any op with a record: sheet ops, row and
+     (`journal/sheets.rs`, mutant `ChartReadsFutureStrips`) (round 2 m1). The op reads only the
+     `.structural` entries, through `structural_inputs(…, Some(seq))`: unlike
+     `calc_inputs_before`, it reads no cell state, so it adds no error path after the shadow has
+     changed (round 3 m1). Entries come from any op with a record: sheet ops, row and
      column ops, the barrier ops that record (`set_autofilter`), and the N, R and C ops of this
      ADR. R3's content and style seeds are not entries here: they are handled by the inherited
      changed set above.
