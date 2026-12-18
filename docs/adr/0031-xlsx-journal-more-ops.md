@@ -1,6 +1,7 @@
 # ADR-0031 — xlsx Journal: defined names, print references, tab colour, table renames and `copy_sheet` as Journal ops
 
-- Status: **Proposed** (revision 1, 2026-12-17)
+- Status: **Proposed** (revision 2, 2026-12-18: review round 1 (`0031-opus-review-round1.md`)
+  B1, B2, M1, m1–m7, n1 and the owner decisions of §0)
 - Date: 2026-12-17
 - Repository baseline: `8f159641` (main after PR #620). Open ADR PRs: #196 (ADR-0025), #621
   (ADR-0030); this ADR takes the next free number.
@@ -133,6 +134,7 @@ The owner's 7.7 s is reproduced (the first copy of each run pays a cold cache). 
 | — `registry::scan_sheet` of the copy (`t="s"` count) | 404–414 | 416–430 |
 | stage the preview plan and the local names | 122–131 | 115–116 |
 | `formerly_everything` | 55–58 | 0 |
+| the preview apply (`shadow.pkg.apply(preview)`) | ≈ 300–400 | ≈ 300–400 |
 | **the fork's whole `rebuild`** (census of both 100k sheets, first visible context) | 1,376–1,381 | 935–944 |
 | seeds | 49–54 | 50–53 |
 | `invalidate` (the copy's whole rectangle as a seed) | 550–555 | 530–551 |
@@ -140,6 +142,10 @@ The owner's 7.7 s is reproduced (the first copy of each run pays a cold cache). 
 | stage the live plan | 237–289 | 217–221 |
 | **`finish`'s whole rebuild** of the live workbook | 1,122–1,124 | 672–687 |
 | total | ≈ 7,300 | ≈ 6,900 |
+
+Revision 1 timed the preview apply (Appendix A) but left its row out; the other rows sum to
+about 7.17 s and 6.59 s, and the preview apply is the ≈ 0.3–0.4 s between that sum and the
+total (round 1 m1; not re-measured).
 
 Five items are three quarters of the time: the retargeting walk (1.7 s), two parses of the
 sheet (1.2 s), two whole rebuilds (1.6–2.5 s), the `t="s"` counts (0.4–0.8 s) and `invalidate`
@@ -195,13 +201,30 @@ ADR-0009's note "the rename scan reads only what can name the sheet").
 
 ## Decision
 
+### 0. Owner decisions (2026-12-17)
+
+Answers to the open questions of revision 1 (the section "Open questions for the owner" keeps
+the options for the record):
+
+- **Q1 (order)**: (A) N and T, then R, then C1; C2 at any time.
+- **Q2 (public methods)**: (B) one unit P after C1.
+- **Q3 (copy of a source the session changed)**: (A) the copy inherits the source's changes
+  (§6.2), including the source's recorded pending strips (B1).
+- **Q4 (GUIDs)**: (A) logged and taken back at replay (§6.3). The reason is that a GUID stays
+  unique across files; deterministic GUIDs would repeat in another file (M1).
+- **Q5–Q8**: left to Claude, who takes the recommended answer of each: Q5 (A) (with m7's
+  addition: a failing `_FilterDatabase` case is a main bug and gets its own Issue at once);
+  Q6: the implementer is a **Claude (Opus) subagent**, within CLAUDE.md's ADR-0024 exception
+  (these units extend ADR-0024's op set; task specs, review and merge as for every PR); Q7 (A)
+  with the target corrected by m1 (§9, C2); Q8 (A).
+
 ### 1. Scope
 
 In scope: the five candidates of D1 as ops of the Journal's op set, with their replay,
 truncation, recovery, save, reads and oracles; the product changes in `sheet_ops` that the
 Journal needs from them (§3–§6: a record, a GUID source, the copy's strips); the speed-ups of
 `copy_sheet` and of the other four's rebuild that make the ops usable at 100,000 rows (§8); and
-the public `Journal` methods for them, if the owner wants them (Q2).
+the public `Journal` methods for them, in one unit P after C1 (Q2 (B)).
 
 Out of scope: every other row of the table in Context (they stay "no op" or refused); the table
 row and column ops (owner decision J2 stands); `add_comment` and `reply` (§6.3's GUID log would
@@ -229,8 +252,9 @@ serve them too, but their clock timestamp needs its own rule); P6.
    (J2c (e); the `set_autofilter` barrier does the same since #602). R3, the normalized reads
    and `read_range`'s pending-cache mask read it as they read a sheet op's.
 5. **No-op calls leave no trace** (§9.2, J2c (c)): a call that the sequential API takes as a
-   byte-for-byte no-op (an identical name edit, the same print-reference list, the same tab
-   colour, a rename to the same name) runs its validation and is not logged.
+   byte-for-byte no-op (an identical name edit, the same print-reference list, a rename to the
+   same name) runs its validation and is not logged. The tab colour call has no such branch;
+   the op compares the attributes itself (§4).
 6. **Never fast.** None of the five is eligible for `truncate_fast` (J3d (a)); a cut that
    contains one replays.
 7. **Replay is exact.** A replay re-runs the op on the same prefix and must make the same
@@ -238,7 +262,9 @@ serve them too, but their clock timestamp needs its own rule); P6.
    counter is logged and fed back (§6.3).
 8. **Echoes.** An op that rewrites formula text calls `end_rewritten_echoes` (J2d (c)), as the
    sheet ops do. No new key kind: none of the five has an echo of its own (an adapter that
-   wants to echo a name reads `defined_names()`, which is normalized).
+   wants to echo a name reads `defined_names()`, which is normalized). An op that writes a cell
+   (the header of `rename_table_column`) also ends that cell's `Content` echo when the cell's
+   state changed, as `accept_barrier` does for its targets (§5).
 
 ### 3. Defined names and print references (unit N)
 
@@ -290,6 +316,9 @@ carries it. `set_autofilter` (a barrier today) also edits a name (`_FilterDataba
 its strips, but does not close the epoch. The unit adds a fixed case for the round 9 M1 shape
 with `_FilterDatabase` and either shows it unreachable (no formula can name it) or moves
 `set_autofilter` to the epoch-closing class; it does not decide this by argument alone.
+`set_autofilter` is already a barrier op of the Journal on main, so a failing case is a bug of
+main today: whoever finds it opens an Issue at once, without waiting for N (round 1 m7), and
+N's move of the class then closes that Issue.
 
 ### 4. Tab colour (unit T)
 
@@ -298,8 +327,17 @@ with `_FilterDatabase` and either shows it unreachable (no formula can name it) 
 id. The sequential call takes the sheet by name; the op resolves the name from the id at
 replay.
 
-**Class.** Barrier, no epoch: `sheetPr/tabColor` is read by no formula, census entry, context,
-index or registry.
+**Class.** Barrier, no epoch: `sheetPr/tabColor` is read by no formula, census entry, context
+or index. One registry reads the call's values: `set_tab_color_attributes` drops the style
+registry when an old or new attribute value contains a style scan name
+(`Keep::ALL.unless_style_scan_text(…)`).
+
+**No-op.** `set_tab_color_attributes` has no "same value" branch: it always stages the sheet
+and commits. So the op decides it itself: before the call it reads the sheet's current
+`sheetPr/tabColor` attributes on the shadow and, if the call would set exactly those (same
+keys, same values; for the empty list, no `tabColor` at all), it validates the call's
+arguments, runs no call and logs nothing (§2.5). Any other call is logged, also one that
+brings the colour back to the Base's (round 1 m3).
 
 **Rebuild.** Today the call stages the sheet and ends in a whole rebuild, which also scans the
 staged sheet (S3). The unit passes the identity map and treats a sheet whose only staged change
@@ -307,7 +345,9 @@ is `sheetPr/tabColor` like a sheet `select_tab` alone staged (#603, #614: not `t
 recorded in `views_only` when not detached before the op), so its census, context and index are
 kept and the save takes the tab-only sheet as edited. The argument is the one #603 made for
 `tabSelected`: no census entry, row index or context reads `sheetPr`. If the PR finds a reader,
-the sheet stays `touched` and only the identity map is passed.
+the sheet stays `touched` and only the identity map is passed. Either way the call's `Keep` is
+passed on unchanged, so a value that names a style scan name still drops the style registry
+(round 1 m4).
 
 **Save.** The sheet part is re-rendered (allowed: a worksheet): outcome 1.
 
@@ -321,7 +361,9 @@ a replay runs the ops in order, so a name is meaningful at its place in the log.
 
 **Product change: the record.** `commit_table_rename` gains `record_structural` with the
 `Invalidated` its `invalidate` returned, no calcChain removal and no deleted cells, as
-`commit_name_edit` does. Under `StripDependentCaches` and `KeepStaleCaches` the output is
+`commit_name_edit` does. Both renames also set `structural_calc` to `None` on entry, as
+`copy_sheet` and `commit_name_edit` do, so a refused call leaves no record (C3c (a); round 1
+n1). Under `StripDependentCaches` and `KeepStaleCaches` the output is
 unchanged (the record is not read there); under `Deferred` the op now keeps the strips that it
 drops today. A fixed case shows the loss first: `=ROWS(INDIRECT("Sales[h1]"))` with a cache, a
 session write anywhere, `rename_table("Sales", "Sales2")`, save: the sequential side strips the
@@ -331,13 +373,28 @@ cache, the Journal side must too.
 so the J2d hook `end_rewritten_echoes` runs and every open snapshot is closed.
 
 **The header cell.** `rename_table_column` on a table with a header row writes the header cell
-through the composed `CellWritePlan` (ADR-0018 §6). That cell is a **target** of the op: before
-the call the Journal takes its snapshot if none is open (C2), and after the call the epoch
-closes it, so a header whose content changed gets a carried content mark. It is then in the
-changed set (C5 `dimension`, C7 canonical order) and an R3 content seed, which is P7c's
-owner-clarified rule (the header cell seeds invalidation). A header-sync write of the same cell
-earlier in the session (`set_string` on a header, `Staged::Headers`) is an ordinary content op
-and stays as it is.
+through the composed `CellWritePlan` (ADR-0018 §6). That cell is a **target** of the op.
+
+- *Finding it before the call* (round 1 m5). `barrier_targets` has no table range. The op asks
+  the shadow through a crate-private lookup that shares `table_for_rename`'s code (the table by
+  folded name or alias, its sheet and `TableHeader`): if the table has a header row and a
+  column whose name matches `old` as the call matches it, the target is that column's header
+  cell (sheet, the header row, the column); otherwise (no such table or column, no header row)
+  the op has no target and the call's own validation decides. The lookup loads the table names
+  and the sheet's context, as the call itself does next, so it reads nothing extra.
+- *Snapshot and mark.* Before the call the Journal takes the target's snapshot if none is open
+  (C2), and after the call the epoch closes it, so a header whose content changed gets a
+  carried content mark. It is then in the changed set (C5 `dimension`, C7 canonical order) and
+  an R3 content seed, which is P7c's owner-clarified rule (the header cell seeds invalidation).
+- *Echo* (round 1 B2). `end_rewritten_echoes` ends only keys whose formula text changed, and
+  the header holds a string. So the op treats the target as `accept_barrier` treats its targets:
+  if the target's `Content` key has a live echo, it reads the target's state before the call
+  and again after it, and if the state changed (or could not be read) it ends that echo at the
+  op's seq. A header-sync write of the same cell earlier in the session (`set_string` on a
+  header, `Staged::Headers`) is an ordinary content op whose echo is live until then; after
+  `set_string("h9")` and `rename_table_column("Sales", "h9", "h10")` the echo has ended, and P,
+  the normalized read and `read_range` give `h10`. A header the call leaves as it was (a rename
+  that only changes case where the cell already matches, if the call allows it) keeps its echo.
 
 **Rebuild.** Today `commit_table_rename` stages the table part and every part whose formulas it
 rewrites and ends in a whole rebuild; C6f follow-up 5 drops every context when a table part is
@@ -376,10 +433,19 @@ must take the source's pending Commit work with it:
 
 - **The copy inherits the source's changed set by position.** For every source cell in the
   changed set (a current difference or a carried mark) that exists on the copy, the copy's cell
-  at the same position gets a carried mark, with a content mark when it holds content, and
-  "missing in the Base" (`base_formula = false`, `base_s = None`), since the copy has no Base. (A
-  source cell the session removed has no copy cell, and a missing cell on a sheet without a Base
-  is no difference.) Then C5 grows the copy's `dimension` and C7 canonicalizes those cells at the
+  at the same position gets a carried mark (`Carry`, J2a) whose fields are (round 1 m6):
+  - `content_seq` = the copy op's seq if the source cell has a content mark (carried
+    `content_seq`) or a current content difference from its snapshot as P compares it; else
+    `None`. A source cell changed only in style gives no content mark, so R3 does not seed its
+    dependents as content (the sequential side does not strip them either).
+  - `style_seq` = the copy op's seq if the source cell has a live style mark (a carried
+    `style_seq`, or a sensitive-at-append style write while its style differs, the net rule of
+    J1g); else `None`.
+  - `base_formula = false` and `base_s = None` ("missing in the Base"), since the copy has no
+    Base.
+
+  (A source cell the session removed has no copy cell, and a missing cell on a sheet without a
+  Base is no difference.) Then C5 grows the copy's `dimension` and C7 canonicalizes those cells at the
   save as it does on the source. R3 seeds them. Their dependents are on the copy, where ADR-0018
   §4.5's copy rule strips them anyway, or are references that the new name makes resolve, which
   the copy seeds anyway; `Everything` formulas are seeds of every copy. So no strip is added that
@@ -393,6 +459,35 @@ must take the source's pending Commit work with it:
   references depends, in the final graph, on the same changed cells as its source and is
   stripped by R3 at the save. `read_range` on the copy masks both through the record and R3's
   inputs.
+- **The source's recorded strips are copied to the copy** (round 1 B1). Besides R3's inputs,
+  the shadow holds a second kind of pending strip: the cells that earlier ops' records name by
+  id (`Journal.calcs`, read as `calc_inputs().structural`). A name redefinition (N), a table
+  rename (R), `move_sheet`'s 3-D membership change, a name that `rename_sheet` newly resolves,
+  `delete_sheet`'s dependents, a row or column op's §3.7 strips, `set_autofilter` (#602) and an
+  earlier copy (this section) all leave the cache in place under `Deferred` and name only the
+  **source's** ids. The copy duplicates those caches, and the copy's own `invalidate` (its
+  whole rectangle as the written range) does not reach a copied formula that reads only other
+  sheets (`SUM(MyRange)` with `MyRange` on another sheet, `SUM(Sheet2:Sheet4!A1)`, a `#REF!`
+  left by a delete). The sequential side has no such cache to copy: it stripped the source when
+  the earlier op ran. So the op does this after the call, while it still knows the source:
+  1. *Which entries.* Every entry of `calc_inputs()` `.structural` (the live cells of every
+     record logged before the copy, in today's coordinates; dead ids drop out as they do for
+     R3) whose sheet is the source. Entries come from any op with a record: sheet ops, row and
+     column ops, the barrier ops that record (`set_autofilter`), and the N, R and C ops of this
+     ADR. R3's content and style seeds are not entries here: they are handled by the inherited
+     changed set above.
+  2. *The mapping.* Source `(sheet, CellIndex { row, col })` → copy `(copy sheet, the same
+     CellIndex)`, then to a `CellKey` through the copy's fresh row and column runs (§6.1). A
+     position the copy has no formula cell at is skipped (only a cached formula can be stale).
+  3. *Where it goes.* The mapped keys are appended to the copy op's own `LoggedCalc.strips`
+     (with the copy's own strips, next item), so they carry the copy op's seq, die with the
+     copy's ids, and leave with the copy on `truncate`. R3, the normalized reads and
+     `read_range`'s pending-cache mask then see them like any record.
+
+  Oracle 1's "Journal strips ⊆ sequential strips" holds: each mapped cell is a cell whose
+  source the sequential side had already stripped before the copy, so the sequential copy holds
+  no cache there either.
+- **The copy's own strips are recorded.**
 - **The copy's own strips are recorded.** `copy_sheet.rs` keeps out of `StructuralCalc` the
   strips on the new sheet ("New-sheet caches are handled by the copy plan itself") and applies
   them only under `StripDependentCaches` (S2). Product change: the record carries them as a
@@ -407,17 +502,48 @@ of the same rules is what ADR-0024 §3.2 forbids.
 
 The call regenerates every `xr:uid` of the copied parts and the threaded comments' ids with
 `threads::guid` (random). A replay would draw others, so the replayed shadow and the live one
-would differ (oracle 12). The op logs the GUIDs it drew, in draw order, and the shadow takes
-them back at replay through a crate-private source on `Workbook` (the place of the
-`comment_random` test hook, made a real field: `None` = draw, `Some(queue)` = take). A replay
-that asks for more GUIDs than the log holds is `JournalInternal` (it cannot happen on the same
-prefix). The live call still draws from the OS; nothing changes for a plain `Workbook`.
+would differ (oracle 12). The op logs the GUIDs it used, in order, and the shadow takes them
+back at replay (Q4 (A)). The reason to log rather than derive them is uniqueness: a GUID drawn
+from the OS is unique across files, a GUID derived from `seq` and a counter would repeat in
+every other file the Journal writes (round 1 M1). The design (round 1 M1 (1)–(4)):
+
+1. **The source and the fork.** `Workbook` gets a crate-private field
+   `guid_source: GuidSource` with `Draw` (the default: draw from the OS, today's behaviour),
+   `Record(Vec<String>)` (draw, and push every GUID `guid()` returns) and
+   `Replay(VecDeque<String>)` (take). The `comment_random` test hook stays a `#[cfg(test)]`
+   override of the OS draw inside `Draw`/`Record`. The GUIDs are drawn on the **fork**
+   (`copy_sheet.rs` → `self.fork()` → `Identities::prepare`), and `fork()` copies fields by
+   value, so the source must not be copied: `copy_sheet` moves the live source into the fork
+   (`mem::take`, leaving `Draw`) right after `fork()`, and moves the fork's source back into the
+   live `Workbook` on every path out of the call (`Ok`, and every `Err` after the fork), next to
+   today's write-back of `comment_guids`. `fork()` itself copies `Draw`, never a queue, so no
+   other fork can consume or duplicate it. The Journal sets the shadow's source per op: before
+   the copy op's call `Record(vec![])` (live append) or `Replay(the op's logged GUIDs)`
+   (replay), and after the call it takes the source back to `Draw`.
+2. **The layer.** The log holds what `threads::guid` **returns**, not the raw 16-byte draws. In
+   `Replay`, `guid()` still runs its first-call scan of `known_ids` (setting
+   `comment_guids_scanned`) and its callers still insert the GUID into `comment_guids`; only
+   the draw-and-retry loop is replaced by taking the next GUID from the queue. A taken GUID
+   that is already in `comment_guids` is `JournalInternal` (it cannot happen on the same
+   prefix; no redraw). So the replayed shadow's `comment_guids` and `comment_guids_scanned`
+   equal the live ones (state_diff compares them), and a live redraw after a collision leaves
+   no trace in the log.
+3. **Shortage and leftover.** A replay that asks for more GUIDs than the op logged, or that
+   leaves some unused when the call returns, is `JournalInternal`.
+4. **Oracle 1.** The sequential reference draws its own GUIDs, so with (A) as with (B) its
+   `xr:uid`s would differ from the Journal's. The oracle's sequential side therefore runs each
+   `copy_sheet` with its `Workbook` in `Replay(the GUIDs the Journal logged for that op)`
+   (crate-private, test code), and P then compares `xr:uid` and thread ids exactly; no
+   allowance is added.
+
+The live call of a plain `Workbook` stays `Draw`; nothing changes for it.
 
 #### 6.4 Class, record, atomicity
 
 Epoch-closing, like `add_sheet`. The record is the call's `StructuralCalc` (3-D spans,
 `SHEET()`/`SHEETS()`, every `Everything` formula, newly resolving names; calcChain removal when
-the copy holds a formula), plus the copy's own strips (§6.2). The call runs on a fork and
+the copy holds a formula), plus the copy's own strips and the source's recorded strips mapped
+to the copy (§6.2). The call runs on a fork and
 stages one registry plan, so a refusal before `finish` leaves the shadow untouched; a failure
 inside `finish` poisons it and the Journal returns `JournalInternal` and recovers by replay
 (§4.5 of ADR-0024).
@@ -465,6 +591,7 @@ generators must reach (each is one fixed case too):
 | `copy_sheet` | `rename_table` of the source's table | the copy's retargeted references name the copy's table and are not rewritten |
 | `copy_sheet` | `delete_sheet` of the source | the copy's `Source!A1` texts become `#REF!` (ADR-0009 §5) and are stripped and flagged as the delete records; the copy's carried marks stay |
 | a name `N` | `copy_sheet` of a sheet whose formulas use `N` | the copy's formulas see the shadow's `N`; a local `N` is duplicated with the copy's position |
+| a name redefinition, `move_sheet` changing a 3-D span, a row op, `set_autofilter` | `copy_sheet` of a sheet those records name | the copy's cells at the recorded positions are stripped through the copy op's record (§6.2, B1) |
 | `copy_sheet`, a name edit, a table rename | `truncate` before it | replay without it; the copy's ids and GUIDs are not reissued (ids never reused, ADR-0024 §5.1) |
 
 ### 8. Cost and the rebuilds
@@ -481,9 +608,13 @@ sequential call and serves `Workbook` users too. In order of the time each saves
 | 4 | The fork and the live workbook take the narrowed rebuild with the map "old sheets in place, the copy new" (C6f follow-up 5's `Change::narrow`, `None` for the copy); the copy's census slice is scanned once, on the fork, and handed to the live rebuild (the live package then holds the same tree) | 1.6–2.5 s | ≈ 0.5 s (one census scan of the copy) |
 | 5 | Profile `invalidate` with the copy's whole rectangle as the seed (0.55 s for 100,000 formulas whose dependents are all on the copy) and remove what is linear in the formula count per seed, as #612 did for the row ops | 0.55 s | unknown until profiled |
 
-With 1–4 the sequential call is expected at about 1.2–1.5 s at 100,000 rows (the fork, the
-staging, one census scan of the copy, the context of the first visible sheet, `invalidate`):
-about a fifth of today's, and about two `to_bytes` of the workbook. A further step, deriving
+With 1–4 the sequential call is expected at about **2.0–2.3 s** at 100,000 rows: what stays is
+the fork (0.13 s), guards and ids (0.10), staging the preview (0.12), `formerly_everything`
+(0.06), the seeds (0.05), `invalidate` (0.55, item 5), staging the live plan (0.24–0.29), the
+copy's census scan (about 0.5) and the preview apply (≈ 0.3–0.4). That is under a third of
+today's. **1.5 s** (about two `to_bytes` of the workbook) is reached only if item 5 removes
+most of `invalidate` and the preview apply goes too (for example by applying the preview to
+the fork's tree in place, which C2 may try with its own `verify_*` switch). A further step, deriving
 the copy's census slice from the source's (the cells are the same; only formulas the copy
 rewrote differ), would remove the scan too; it needs its own equality argument and is not
 part of C2.
@@ -529,10 +660,12 @@ ran.
 parallel with N.
 - §4: the barrier, sheet by id, no-op rule, identity map, the tab-only sheet not `touched`.
 - Fixed cases: colour then `move_sheet` then replay; colour of a sheet then a save (outcome 1,
-  the views-only rule taken); colour set and removed (no-op detection when it returns to the
-  Base).
+  the views-only rule taken); the same colour again (not logged: `current_seq` and the log
+  unchanged); a colour set and then removed (both ops logged, and the save equals the Base in
+  P); a value holding a style scan name (the style registry dropped as on a `Workbook`).
 - Mutants: the sheet by index (`TabColorByIndex`); the tab-only sheet counted as touched
-  (`TAB_COLOR_TOUCHED`, killed by a `read_counts` pin or the kept-index assertion).
+  (`TAB_COLOR_TOUCHED`, killed by a `read_counts` pin or the kept-index assertion);
+  `TabColorNoOpLogged` (the same colour logged, killed by the "same colour again" case).
 
 **R — table renames** (`journal/…`, `sheet_ops/table_rename.rs`, tests). After N (it reuses the
 epoch-closing path for a non-sheet op).
@@ -540,37 +673,58 @@ epoch-closing path for a non-sheet op).
 - Fixed cases: the `INDIRECT("Sales[h1]")` strip (sequential vs Journal); a header rename with
   a dependent `=Sales[[#Headers],[h1]]&"x"`; a session formula with a structured reference whose
   echo ends; a rename then `truncate` before it (replay); a rename then a column rename then a
-  save under each fixture with a pivot cache or a chart (outcome 2 counted).
+  save under each fixture with a pivot cache or a chart (outcome 2 counted); B2's case
+  (`set_string("h9")` on the header, then `rename_table_column("Sales", "h9", "h10")`: the
+  echo has ended, and P and the normalized read give `h10`); a column rename on a table without
+  a header row and one naming a missing column (no target; the second is the call's refusal,
+  `Err ⇒ byte-identical`); a refused rename leaves no record (n1).
 - Mutants: `TableRenameNoRecord` (cache predicate), `HeaderNotTarget` (the `dimension` and C7
-  predicates, oracle 11), `EchoKeptOnTableRename` (oracle 7 / the echo case).
+  predicates, oracle 11), `EchoKeptOnTableRename` (oracle 7 / the echo case), `HeaderEchoKept`
+  (the header's echo not ended, killed by B2's case).
 
 **C1 — `copy_sheet` in the Journal** (`journal/…`, `sheet_ops/copy_sheet.rs`,
 `comments/threads.rs`, `workbook.rs`, tests). After N and R (it uses their epoch path; it does
 not need their rebuild work).
-- §6: the op and ids, the inherited changed set, the copy's strips recorded, the GUID log.
+- §6: the op and ids, the inherited changed set (with m6's `Carry` fields), the source's
+  recorded strips mapped to the copy (B1), the copy's strips recorded, the GUID log (M1).
 - Generators: the structural slot draws `copy_sheet` of a Base sheet, of a sheet added in the
   session and of an earlier copy, at a random position, on the oracle fixtures (tables, notes,
   threaded comments, an image, a chart sheet; the threaded-comment fixture of oracle 11).
 - Fixed cases: S2's two shapes (a pending source cache; the copy's own strip) against the
   sequential side; a copy after writes outside the Base `dimension` (C5); a copy of a sheet with
   threads, replayed and truncated (GUIDs); a copy then a write back of a source cell (the
-  epoch); a copy refused by each of ADR-0018 §4.1's refusal kinds (`Err ⇒ byte-identical`).
+  epoch); a copy refused by each of ADR-0018 §4.1's refusal kinds (`Err ⇒ byte-identical`);
+  round 1's B1 spike (`position_workbook_flat`, `Sheet1!C4 = SUM(MyRange)` with cache 9,
+  `set_defined_name("MyRange", "Sheet1!$A$1:$A$2")`, `copy_sheet(Sheet1, "Copy", 2)`, save:
+  the copy's `C2` and `C4` hold no cache, as on the sequential side, and `read_range` masks
+  them before the save); a copy after a `move_sheet` that changed a 3-D span's membership; a
+  source cell changed only in style (a style mark, no content mark, on the copy); two copies
+  that draw GUIDs in one replay (each takes its own logged GUIDs; the live source is `Draw`
+  again after each).
+- Generators: a coverage floor for sequences where a recording op (a name edit, a sheet op, a
+  row or column op, `set_autofilter`) precedes a `copy_sheet` of a sheet its record names.
 - Mutants: `CopyRedrawsGuids` (oracle 12's replay equality), `CopyStripsDropped` (cache
   predicate), `CopyNoInheritance` (`dimension` predicate, C7 attribute order), `CopyFreshRedrawn`
-  (replay draws new ids), `CopyNoEpoch`.
+  (replay draws new ids), `CopyNoEpoch`, `CopyDropsPendingRecords` (the source's recorded
+  strips not mapped, killed by the B1 case), `CopyForkConsumesQueue` (the queue copied into
+  the fork and not moved back, killed by the two-copies case).
 
 **C2 — `copy_sheet` speed** (`sheet_ops/copy_sheet.rs`, `sheet_ops/mod.rs`, `workbook.rs`,
 tests). Independent of C1; can land before it. The items of §8, each with its verification
 switch and mutant, and the S1 measurement repeated (before/after, `uptime` around each run).
-Target: the sequential `copy_sheet` at 100,000 rows (S1's fixture, no session and after the
-session) at or below 1.5 s, about two `to_bytes` of the workbook; reported, not a CI gate. The
-PR reports the figure whether or not it meets the target.
+Target (Q7 (A), corrected by round 1 m1): the sequential `copy_sheet` at 100,000 rows (S1's
+fixture, no session and after the session) at or below **2.3 s** with items 1–4, and at or
+below **1.5 s** (about two `to_bytes` of the workbook) only once item 5 and the preview apply
+have been dealt with; reported, not a CI gate. The PR reports the figure and the per-phase
+table (with the preview apply row) whether or not it meets the target.
 
-**P — public methods** (only if the owner chooses Q2 (A) or (B)): `Journal::set_defined_name`
+**P — public methods** (Q2 (B): one unit after C1): `Journal::set_defined_name`
 and the rest on the public `Journal`, and the Python binding's methods, with their tests in
 `bindings/python/tests`. CI's `python` job must be green.
 
-Order: N and T in parallel, then R, then C1; C2 at any time. P with each unit or last (Q2).
+Order (Q1 (A), Q2 (B)): N and T in parallel, then R, then C1; C2 at any time; P after C1.
+Implementer (Q6): a Claude (Opus) subagent per unit, within CLAUDE.md's ADR-0024 exception;
+task specs, review and merge as for every PR.
 
 ## Alternatives considered
 
@@ -580,12 +734,15 @@ Order: N and T in parallel, then R, then C1; C2 at any time. P with each unit or
 - **Refuse `copy_sheet` of a sheet with session changes** (`Unsupported` unless its changed set
   is empty). Simple, and it covers "copy a template sheet, then fill it". It makes the op depend
   on the session's history in a way callers cannot see, and a save first is a workaround that
-  costs a save. Offered as Q3 (B).
+  costs a save. It would not remove B1's work either: an empty changed set can still have
+  recorded pending strips on the source. Offered as Q3 (B); the owner chose (A).
 - **Project the Commit onto the source at the op** (§6.2, last paragraph). Rejected: a second
   implementation of R3, C5 and C7 inside `append`.
 - **Deterministic GUIDs in the Journal** (derived from `seq` and a counter). Replay is then
-  exact without a log, but the Journal's output would differ from the sequential call's in every
-  `xr:uid`, which oracle 1 compares in P; it would need an allowance. Offered as Q4 (B).
+  exact without a log, but the GUIDs would repeat across the files the Journal writes (the same
+  `seq` and counter give the same value in another file), where a GUID is meant to be unique.
+  Oracle 1 is not the difference: with either choice its sequential side takes the Journal's
+  GUIDs (§6.3 (4)). Offered as Q4 (B); the owner chose (A).
 - **Refuse copies that need GUIDs** (`xr:uid`, threads). It refuses every sheet that carries
   an `xr:uid` (64 such attributes in corpus sheets, ADR-0018 §4.2) or a thread. Rejected
   unless the owner wants the smallest C1 (Q4 (C)).
@@ -597,42 +754,47 @@ Order: N and T in parallel, then R, then C1; C2 at any time. P with each unit or
 - The Journal takes the five ops of D1, and its oracles generate them.
 - Two product changes reach every `Workbook` user without changing any output byte under the
   default policy: the table renames' `StructuralCalc` (§5) and the copy's own strips in the
-  record (§6.2); a `Deferred` `Workbook` (the shadow, and any caller that sets `Deferred`) now
-  strips what it dropped. A third, the GUID source (§6.3), is crate-private.
+  record (§6.2). Only the Journal reads the record (`CalcPolicy::Deferred` is `#[doc(hidden)]`
+  and has no finish step of its own), so the effect is that the Journal (the `Deferred` shadow)
+  strips at the save what it dropped before; the output of any other `Workbook`, `Deferred` or
+  not, is unchanged (round 1 m2). A third, the GUID source (§6.3), is crate-private.
 - `copy_sheet` gets faster for every caller (C2).
 - Name and table-rename ops close every open snapshot, so a write-back across one of them is
   compared up to P, not in bytes (oracle 11's scope), as across a sheet op.
 - The other "no op" rows of Context stay out; the table remains the list to choose from next.
 
-## Open questions for the owner
+## Open questions for the owner (decided 2026-12-17)
 
-The text above assumes the recommended answer (marked) of each.
+All eight are decided (§0). The options are kept for the record; the chosen one is marked
+**chosen**.
 
-1. **Order.** (A) N and T in parallel, then R, then C1; C2 at any time (**recommended**: the
+1. **Order.** (A) N and T in parallel, then R, then C1; C2 at any time (**chosen**; recommended: the
    small units first prove the epoch-closing path for non-sheet ops that C1 needs). (B) C2 and C1
    first, because `copy_sheet`'s cost is the largest user-visible gain.
 2. **Public methods** on the public `Journal` and in the Python binding. (A) each unit adds
-   its own; (B) one unit P after C1 (**recommended**: the units stay in `ooxml-xlsx`, and the
+   its own; (B) one unit P after C1 (**chosen**; recommended: the units stay in `ooxml-xlsx`, and the
    binding's names and argument forms are designed once); (C) the op set only, no public method
    for now.
 3. **`copy_sheet` of a source the session changed.** (A) the copy inherits the source's
-   changed set (§6.2, **recommended**); (B) `JournalUnsupported` while the source's changed set is
+   changed set (§6.2, **chosen**, with B1's recorded strips); (B) `JournalUnsupported` while the source's changed set is
    not empty (smaller C1; callers save first).
-4. **GUIDs of a copy.** (A) logged and fed back at replay (§6.3, **recommended**); (B)
-   deterministic GUIDs in the Journal, with an oracle 1 allowance for `xr:uid` values; (C)
+4. **GUIDs of a copy.** (A) logged and fed back at replay (§6.3, **chosen**: a GUID stays unique across files); (B)
+   deterministic GUIDs in the Journal (oracle 1 is handled the same way as for (A), §6.3 (4)); (C)
    refuse copies that need GUIDs.
 5. **`set_autofilter`'s name edit without an epoch** (§3, *Interactions*). (A) N decides it
    with a fixed case and moves the call to the epoch-closing class only if the case fails
-   (**recommended**); (B) move it now.
+   (**chosen**, by Claude; a failing case is a main bug and gets an Issue at once, m7); (B)
+   move it now.
 6. **Implementer.** CLAUDE.md's exception for ADR-0024 (a Claude subagent instead of Codex)
    reaches these units, as it did for ADR-0029 and ADR-0030, because they extend ADR-0024's op
    set. Which model: (A) Sonnet, as for ADR-0024's units; (B) Opus, as for ADR-0029 and ADR-0030;
-   (C) Codex.
-7. **C2's target.** (A) 1.5 s at 100,000 rows, reported, not a gate (**recommended**); (B) a
+   (C) Codex. **Chosen** (owner): a Claude (Opus) subagent, as (B).
+7. **C2's target.** (A) reported, not a gate: ≤ 2.3 s at 100,000 rows with items 1–4, ≤ 1.5 s
+   once item 5 and the preview apply are dealt with (§8, m1) (**chosen**, by Claude); (B) a
    gate in CI's measurement job.
 8. **Everything else stays out.** The other "no op" rows of Context stay unreachable through
-   the Journal until a later ADR names them (**recommended**), or the owner names the next ones
-   now.
+   the Journal until a later ADR names them (**chosen**, by Claude), or the owner names the next
+   ones now.
 
 ## Appendix A. The spike patch
 
