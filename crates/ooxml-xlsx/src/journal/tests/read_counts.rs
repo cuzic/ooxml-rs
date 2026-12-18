@@ -57,10 +57,12 @@ fn phases() -> Vec<(String, Counts)> {
             if !ops.is_empty() {
                 out.push((format!("{name}: {label}"), sub(get(), before)));
             }
-            let (reopened, before) = (super::rebase::outcomes().1, get());
+            let (reopened, full, before) = (super::rebase::outcomes().1, super::rebase::full_outcomes(), get());
             j.save().unwrap_or_else(|e| panic!("{name}: {label}: {e:?}"));
             out.push((format!("{name}: save after {label}"), sub(get(), before)));
             assert_eq!(super::rebase::outcomes().1, reopened, "{name}: {label}: the save fell back to a reopen");
+            // ADR-0029 R1: the pinned counts are a vouched save's (a full rebuild loads the whole workbook)
+            assert_eq!(super::rebase::full_outcomes(), full, "{name}: {label}: the save took the full rebuild");
         }
     };
     let ins = OpInput { sheet: 0, kind: OpKind::Structural { axis: Axis::Row, kind: StepKind::Insert, at: 5, count: 1 } };

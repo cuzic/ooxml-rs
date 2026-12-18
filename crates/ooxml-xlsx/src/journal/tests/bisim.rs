@@ -305,6 +305,26 @@ proptest! {
 proptest! {
     #![proptest_config(ProptestConfig::with_cases(cases()))]
 
+    /// Oracle 13 with the full rebuild forced on every save (ADR-0029 §5, R1).
+    #[test]
+    fn bisimulation_with_the_full_rebuild_forced((l1, l2) in paired_case_s(false)) {
+        let _g = super::rebase::force_full();
+        if let Err(e) = run_case(&l1, &l2, None, None) { panic!("{e}"); }
+        super::rebase::print_tally("oracle13 forced full");
+    }
+
+    /// The same over the structural generator.
+    #[test]
+    fn bisimulation_with_the_full_rebuild_forced_with_structural_ops((l1, l2) in paired_case_s(true)) {
+        let _g = super::rebase::force_full();
+        if let Err(e) = run_case(&l1, &l2, None, None) { panic!("{e}"); }
+        super::rebase::print_tally("oracle13s forced full");
+    }
+}
+
+proptest! {
+    #![proptest_config(ProptestConfig::with_cases(cases()))]
+
     /// Oracle 13 over oracle 1's generator under the escape hatch (`Reopen`); the unguarded tests above run the default (`Rebase`).
     #[test]
     fn bisimulation_after_a_reopened_save((l1, l2) in paired_case_s(false)) {

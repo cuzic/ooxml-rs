@@ -1513,6 +1513,23 @@ proptest! {
         super::rebase::print_tally("oracle12s");
     }
 
+    /// Oracle 12 with the full rebuild forced on every save (ADR-0029 §5, R1): each save
+    /// builds the shadow with `from_package` on the rebased package.
+    #[test]
+    fn oracle12_with_the_full_rebuild_forced(case in case_s()) {
+        let _g = super::rebase::force_full();
+        drive(&case, &mut Tally::default(), &mut FaultQueue::new()).finish_live();
+        super::rebase::print_tally("oracle12 forced full");
+    }
+
+    /// The same over the structural generator.
+    #[test]
+    fn oracle12_with_the_full_rebuild_forced_with_structural_ops(case in structural_case_s()) {
+        let _g = super::rebase::force_full();
+        drive(&case, &mut Tally::default(), &mut FaultQueue::new()).finish_live();
+        super::rebase::print_tally("oracle12s forced full");
+    }
+
     /// Oracle 12 under the escape hatch (`Reopen`; the default `Rebase` is the
     /// unguarded oracle 12 tests): the live Journal's save equals a fresh
     /// replay's, and the shadow is a fresh open of the output.

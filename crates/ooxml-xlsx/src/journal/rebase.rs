@@ -18,6 +18,18 @@ pub(crate) fn note_outcome(rebased: bool) {
 
 #[cfg(test)]
 thread_local! {
+    /// Saves that took the full rebuild (ADR-0029 §1, outcome 2) on this thread; each is
+    /// also counted as rebased in [`OUTCOMES`].
+    pub(crate) static FULL_OUTCOMES: std::cell::Cell<u32> = const { std::cell::Cell::new(0) };
+}
+
+#[cfg(test)]
+pub(crate) fn note_full() {
+    FULL_OUTCOMES.set(FULL_OUTCOMES.get() + 1);
+}
+
+#[cfg(test)]
+thread_local! {
     /// Why saves fell back to a reopen on this thread, by [`Reason`].
     pub(crate) static REASONS: std::cell::Cell<[u32; 5]> = const { std::cell::Cell::new([0; 5]) };
 }
@@ -29,6 +41,8 @@ pub(crate) enum Reason {
     /// the core declined (deferred node, unreadable registry, size, Strict, zip mismatch)
     CoreDeclined = 0,
     /// a part the rebase cannot vouch for was re-rendered, or the census has a block / `bx`
+    /// (since ADR-0029 R1 such a save takes the full rebuild, not the reopen: counted here, and
+    /// in `FULL_OUTCOMES` when it succeeds)
     CannotVouch = 1,
     /// the new `sst` counts could not be derived from R4
     SstCounts = 2,
@@ -39,7 +53,7 @@ pub(crate) enum Reason {
 }
 
 #[cfg(test)]
-pub(crate) const REASON_NAMES: [&str; 5] = ["core declined", "cannot vouch (part/census)", "sst counts", "rebase_after_save Err", "style counts"];
+pub(crate) const REASON_NAMES: [&str; 5] = ["core declined", "cannot vouch (part/census; full rebuild since ADR-0029 R1)", "sst counts", "rebase_after_save Err", "style counts"];
 
 #[cfg(test)]
 pub(crate) fn note_reason(r: Reason) {

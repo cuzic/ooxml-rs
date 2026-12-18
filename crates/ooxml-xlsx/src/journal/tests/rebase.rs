@@ -6,7 +6,7 @@
 //! the mutants of the rebase.
 
 use super::bisim::{bisimulate, compare, saved_with, steps};
-use super::commit::{open, parts, run_ops, text};
+use super::commit::{open, parts, run_ops, saved, text};
 use super::fixtures::{group_workbook, meta_workbook, oracle_workbook};
 use super::*;
 use crate::journal::DEFAULT_POLICY;
@@ -32,6 +32,26 @@ pub(super) fn outcomes() -> (u32, u32) {
     OUTCOMES.with(std::cell::Cell::get)
 }
 
+/// The saves of this thread so far that took the full rebuild (ADR-0029 §1,
+/// outcome 2); each is also in `outcomes().0`.
+pub(super) fn full_outcomes() -> u32 {
+    crate::journal::rebase::FULL_OUTCOMES.get()
+}
+
+/// While it lives, every save on this thread that the core rebases takes the full
+/// rebuild (ADR-0029 §5: the test switch the forced-full oracles run under).
+pub(super) struct ForceFull(bool);
+
+pub(super) fn force_full() -> ForceFull {
+    ForceFull(crate::rebase::FORCE_FULL.replace(true))
+}
+
+impl Drop for ForceFull {
+    fn drop(&mut self) {
+        crate::rebase::FORCE_FULL.set(self.0);
+    }
+}
+
 /// With `OOXML_REBASE_TALLY` set, prints this thread's cumulative saves so far:
 /// rebased, fell back, and the reasons (the last line of a run is its total).
 pub(super) fn print_tally(label: &str) {
@@ -44,7 +64,8 @@ pub(super) fn print_tally(label: &str) {
     let metadata = crate::journal::rebase::unvouched_count("metadata");
     let chartsheets = crate::journal::rebase::unvouched_count("chartsheets/sheet");
     let parts = crate::journal::rebase::UNVOUCHED.with(|m| format!("{:?}", m.borrow()));
-    eprintln!("REBASE_TALLY {label}: rebased {rebased}, fell back {fell_back} ({}), unvouched metadata parts: {metadata}", by.join(", "));
+    let full = full_outcomes();
+    eprintln!("REBASE_TALLY {label}: rebased {rebased} (full rebuild {full}), fell back {fell_back} ({}), unvouched metadata parts: {metadata}", by.join(", "));
     let sets = crate::journal::rebase::UNVOUCHED_SETS.with(|m| format!("{:?}", m.borrow()));
     eprintln!("REBASE_SETS {label}: {sets}");
     let rels_alone = crate::journal::rebase::unvouched_count("sheet rels alone");
@@ -215,23 +236,23 @@ fn a_restore_in_the_second_session_reads_the_new_base() {
     let _ = out;
 }
 
-/// A save a rebase cannot vouch for reopens the output, and says so in the
-/// counters: a sheet rename rewrites the formulas of a worksheet's chart (a
-/// hyperlink's relationships part is vouched for since C6g, an image's drawing
-/// since C6j, a worksheet's chart is not).
+/// A save a rebase cannot vouch for takes the full rebuild (ADR-0029 R1; it reopened
+/// the output before), and says so in the counters: a sheet rename rewrites the
+/// formulas of a worksheet's chart (a hyperlink's relationships part is vouched for
+/// since C6g, an image's drawing since C6j, a worksheet's chart is not).
 #[test]
 fn a_part_outside_the_whitelist_falls_back_to_the_reopen() {
     let link = || super::sheets::ren("Sheet1", "Data");
-    let before = outcomes();
+    let (before, full_before) = (outcomes(), full_outcomes());
     let mut j = open(&chart_drawing_base(), None);
     j.set_save_policy(SavePolicy::Rebase);
     run_ops(&mut j, &[num("B3", 6.0), link()]);
     let out = j.save().unwrap();
     let after = outcomes();
     assert_eq!(
-        (after.0 - before.0, after.1 - before.1),
-        (0, 1),
-        "a new part: reopened"
+        (after.0 - before.0, after.1 - before.1, full_outcomes() - full_before),
+        (1, 0, 1),
+        "a new part: the full rebuild, no reopen"
     );
     let mut fresh = open(&out, None);
     compare(&mut j, &mut fresh, "after the fallback").unwrap();
@@ -436,7 +457,14 @@ fn the_generators_reach_rebased_and_reopened_saves() {
     println!("generated saves rebased {}, fell back {}", after.0 - before.0, after.1 - before.1);
 }
 
-// ---- the guards of `to_bytes_rebasable`, one by one (each declines; the plain case does not) ----
+// ---- the guards of `to_bytes_rebasable`, one by one (each makes the plan `full`; the plain case does not) ----
+
+/// ADR-0029 R1: whether the plan of a package the core rebases is vouched for
+/// (`false`: it is `full`, the save takes the full rebuild). Before R1 these rule
+/// tests read "declined" as "no plan"; now an unvouched save still has a plan.
+pub(super) fn vouched(plan: Option<crate::rebase::WorkbookRebase>) -> bool {
+    !plan.expect("the core rebases: the plan is vouched or full").full
+}
 
 /// A shadow with a session's edits (both sheets, a string, a style, a formula),
 /// not yet saved.
@@ -450,12 +478,12 @@ fn session_shadow() -> Journal {
 /// The rebase a plain session prepares, from a shadow brought to the state a
 /// save leaves it in (R3 to C7 are the Journal's; here the edits are enough).
 fn rebasable(j: &Journal) -> bool {
-    j.shadow().to_bytes_rebasable().unwrap().1.is_some()
+    vouched(j.shadow().to_bytes_rebasable().unwrap().1)
 }
 
 /// [`rebasable`] given the Journal's Base (as the save does).
 fn rebasable_against_base(j: &Journal) -> bool {
-    j.shadow().to_bytes_rebasable_against(Some(&j.base.clone())).unwrap().1.is_some()
+    vouched(j.shadow().to_bytes_rebasable_against(Some(&j.base.clone())).unwrap().1)
 }
 
 #[test]
@@ -741,7 +769,7 @@ fn metadata_guard_cases() -> Result<(), String> {
         j.shadow_mut();
         j
     };
-    let rebasable = |j: &Journal| j.shadow().to_bytes_rebasable().unwrap().1.is_some();
+    let rebasable = |j: &Journal| vouched(j.shadow().to_bytes_rebasable().unwrap().1);
     // plain cases are taken
     let j = session(&oracle(), &[dynamic("A6", "_xlfn.SEQUENCE(3)")]);
     if !rebasable(&j) {
@@ -1096,11 +1124,12 @@ fn table_base_with_another_rel() -> Vec<u8> {
 fn a_link_on_a_sheet_with_a_table_is_rebased() {
     for base in [table_base(), table_base_with_another_rel()] {
         let reopen = table_sessions(&base, SavePolicy::Reopen).unwrap();
-        let before = outcomes();
+        let (before, full_before) = (outcomes(), full_outcomes());
         let rebase = table_sessions(&base, SavePolicy::Rebase).unwrap();
         assert!(reopen == rebase, "Rebase writes what Reopen writes");
         let after = outcomes();
         assert_eq!((after.0 - before.0, after.1 - before.1), (2, 0), "both saves are rebased");
+        assert_eq!(full_outcomes(), full_before, "on the vouched path (ADR-0029 R1)");
     }
 }
 
@@ -1117,7 +1146,7 @@ fn sheet_rels_plan(extra: impl FnOnce(&mut Journal), with_base: bool) -> bool {
     let _ = Target::External;
     let base = j.base.clone();
     assert!(j.shadow().rerendered_parts().contains(SHEET1_RELS), "the sheet's rels are re-rendered");
-    j.shadow().to_bytes_rebasable_against(with_base.then_some(&base)).unwrap().1.is_some()
+    vouched(j.shadow().to_bytes_rebasable_against(with_base.then_some(&base)).unwrap().1)
 }
 
 fn add_rel(j: &mut Journal, ty: &str, target: &str) {
@@ -1297,12 +1326,12 @@ fn comment_parts_are_vouched_and_other_object_parts_are_not() {
     run_ops(&mut j, &[set_note("B2", "edited")]);
     let parts = j.shadow().rerendered_parts();
     assert!(parts.iter().any(|p| p.contains("comments")), "the comments part is re-rendered: {parts:?}");
-    assert!(j.shadow().to_bytes_rebasable_against(Some(&j.base.clone())).unwrap().1.is_some(), "a note edit is rebased");
+    assert!(vouched(j.shadow().to_bytes_rebasable_against(Some(&j.base.clone())).unwrap().1), "a note edit is rebased");
     // a drawing's image (the Base has an image): vouched for since C6j (its relationship and content type)
     let mut j = open(&table_base(), None);
     run_ops(&mut j, &[image("E30")]);
     assert!(j.shadow().rerendered_parts().iter().any(|p| p.starts_with("xl/drawings/")), "the drawing is re-rendered");
-    assert!(j.shadow().to_bytes_rebasable_against(Some(&j.base.clone())).unwrap().1.is_some(), "an image edit is vouched for");
+    assert!(vouched(j.shadow().to_bytes_rebasable_against(Some(&j.base.clone())).unwrap().1), "an image edit is vouched for");
     // a worksheet's chart is not
     assert!(a_worksheets_chart_is_declined());
 }
@@ -1326,7 +1355,7 @@ fn table_base_plan(edit: impl FnOnce(&mut Journal), ops: &[OpInput]) -> bool {
     let mut j = open(&table_base(), None);
     run_ops(&mut j, ops);
     edit(&mut j);
-    j.shadow().to_bytes_rebasable_against(Some(&j.base.clone())).unwrap().1.is_some()
+    vouched(j.shadow().to_bytes_rebasable_against(Some(&j.base.clone())).unwrap().1)
 }
 
 /// PR #546 review m1: a relationship of a comment type vouches the part it
@@ -1356,7 +1385,7 @@ fn chart_plan(edit: impl FnOnce(&mut Journal)) -> bool {
     let mut j = open(&chart_drawing_base(), None);
     run_ops(&mut j, &[super::sheets::ren("Sheet1", "Data")]);
     edit(&mut j);
-    j.shadow().to_bytes_rebasable_against(Some(&j.base.clone())).unwrap().1.is_some()
+    vouched(j.shadow().to_bytes_rebasable_against(Some(&j.base.clone())).unwrap().1)
 }
 
 fn chart_part(j: &Journal) -> String {
@@ -2319,4 +2348,297 @@ fn mutant_rebase_keeps_the_object_state_is_killed() {
         outs.push(last);
     }
     assert!(outs[0] != outs[1], "the stale shape id numbers the picture differently");
+}
+
+
+// ---- ADR-0029 R1: the full rebuild (outcome 2) on the saves the rebase cannot vouch for ----
+
+/// One session of a fixed full-rebuild case: its ops, an edit of the shadow outside the
+/// log for a part no public op re-renders (ADR-0029 R1, round 2 m5), and whether its
+/// save takes the full rebuild.
+struct FullStep {
+    ops: Vec<OpInput>,
+    inject: Option<fn(&mut Journal)>,
+    full: bool,
+    when: &'static str,
+}
+
+fn full_step(ops: Vec<OpInput>, inject: Option<fn(&mut Journal)>, full: bool, when: &'static str) -> FullStep {
+    FullStep { ops, inject, full, when }
+}
+
+/// Runs `steps` on `base` under `p` (with `m`). After each save: the full counter moved
+/// as the step says (under `Rebase`; no save reopens), the shadow equals a fresh open of
+/// the output (white box and oracle 13's `compare`), and a fresh Journal opened on the
+/// previous output (the Base for the first save) that runs the same step saves the same
+/// bytes (ADR-0029 §5). The outputs.
+fn full_sessions(base: &[u8], p: SavePolicy, m: Option<SaveMutant>, steps: &[FullStep]) -> Result<Vec<Vec<u8>>, String> {
+    let mut j = open(base, m);
+    j.set_save_policy(p);
+    let mut outs: Vec<Vec<u8>> = Vec::new();
+    for s in steps {
+        let (before, full_before) = (outcomes(), full_outcomes());
+        run_ops(&mut j, &s.ops);
+        if let Some(f) = s.inject {
+            f(&mut j);
+        }
+        let out = j.save().map_err(|e| format!("{}: {e:?}", s.when))?;
+        if p == SavePolicy::Rebase {
+            let (after, full) = (outcomes(), full_outcomes() - full_before);
+            if full != u32::from(s.full) || after.1 != before.1 || after.0 != before.0 + 1 {
+                return Err(format!("{}: {} rebased, {} reopened, {full} full; expected full = {}", s.when, after.0 - before.0, after.1 - before.1, s.full));
+            }
+        }
+        let mut fresh = open(&out, None);
+        // PR #623 m1: a full save keeps the caches `open` keeps; dropping one changes no byte, only the reads
+        let caches = |j: &Journal| (j.shadow.sst_scan.is_some(), j.style_scan.is_some());
+        if p == SavePolicy::Rebase && s.full && caches(&j) != caches(&fresh) {
+            return Err(format!("{}: the full save keeps the caches {:?}, a fresh open {:?}", s.when, caches(&j), caches(&fresh)));
+        }
+        check_shadow(&mut j, &mut fresh, s.when)?;
+        compare(&mut j, &mut fresh, s.when)?;
+        let mut again = open(outs.last().map_or(base, Vec::as_slice), None);
+        again.set_save_policy(p);
+        run_ops(&mut again, &s.ops);
+        if let Some(f) = s.inject {
+            f(&mut again);
+        }
+        if again.save().map_err(|e| format!("{}: a fresh Journal: {e:?}", s.when))? != out {
+            return Err(format!("{}: a fresh Journal on the previous output saves other bytes", s.when));
+        }
+        outs.push(out);
+    }
+    Ok(outs)
+}
+
+/// [`full_sessions`] under both policies: the full rebuild writes Reopen's bytes.
+fn full_case(base: &[u8], steps: &[FullStep]) {
+    let reopen = full_sessions(base, SavePolicy::Reopen, None, steps).unwrap();
+    let rebase = full_sessions(base, SavePolicy::Rebase, None, steps).unwrap();
+    assert!(reopen == rebase, "the full rebuild writes Reopen's bytes");
+}
+
+/// A worksheet's chart that a sheet rename rewrites, twice (the second rename rewrites
+/// it again), then a save that does not touch it.
+#[test]
+fn a_worksheets_chart_after_a_rename_takes_the_full_rebuild() {
+    full_case(
+        &chart_drawing_base(),
+        &[
+            full_step(vec![num("B3", 6.0), super::sheets::ren("Sheet1", "Data")], None, true, "rename"),
+            full_step(vec![super::sheets::ren("Data", "Sheet1")], None, true, "the rename back"),
+            full_step(vec![num("B4", 7.0)], None, false, "a cell write"),
+        ],
+    );
+}
+
+/// A worksheet's chart whose series a structural op shifts, twice. The chart is on
+/// Sheet2 and reads Sheet1 (a structural op on a sheet whose drawing has an anchor is
+/// refused).
+#[test]
+fn a_worksheets_chart_after_a_structural_op_takes_the_full_rebuild() {
+    use crate::journal::ids::Axis;
+    use crate::{Anchor, Chart, ChartType, Series};
+    let mut wb = crate::Workbook::from_bytes(oracle()).unwrap();
+    let chart = Chart::new(ChartType::Column).series(Series::values("Sheet1!$A$2:$A$4"));
+    wb.worksheet_by_index(1).unwrap().insert_chart(Anchor::two_cell(at("E2"), at("J12")), &chart).unwrap();
+    full_case(
+        &wb.to_bytes().unwrap(),
+        &[
+            full_step(vec![insert_rows(1, 2)], None, true, "rows inserted above the series"),
+            full_step(vec![delete_axis(0, Axis::Row, 1, 1)], None, true, "a row deleted above the series"),
+        ],
+    );
+}
+
+const VML_HF: &str = "xl/drawings/vmlDrawingHF1.vml";
+const HF_MEDIA: &str = "xl/media/hf1.png";
+const BG_MEDIA: &str = "xl/media/bg1.png";
+
+/// `oracle()` with a header picture on Sheet1: a `legacyDrawingHF` VML drawing whose
+/// `image` relationship names a PNG (as Excel writes one).
+fn hf_base() -> Vec<u8> {
+    use ooxml_core::PartNameRequest::Exact;
+    let mut wb = crate::Workbook::from_bytes(oracle()).unwrap();
+    let vml = r##"<xml xmlns:v="urn:schemas-microsoft-com:vml" xmlns:o="urn:schemas-microsoft-com:office:office"><v:shape id="LH" type="#_x0000_t75" style="position:absolute;width:10pt;height:10pt"><v:imagedata o:relid="rId1" o:title="hf"/><o:lock v:ext="edit" rotation="t"/></v:shape></xml>"##;
+    let sheet = "xl/worksheets/sheet1.xml";
+    let (_, rid) = wb.pkg.add_related_part(Some(sheet), &format!("{REL_TY}vmlDrawing"), Exact(VML_HF.into()), crate::comments::vml::CONTENT_TYPE, vml.as_bytes().to_vec()).unwrap();
+    wb.pkg.add_related_part(Some(VML_HF), &format!("{REL_TY}image"), Exact(HF_MEDIA.into()), "image/png", super::barrier2::png()).unwrap();
+    let xml = String::from_utf8(wb.pkg.read_part(sheet).unwrap()).unwrap();
+    let xml = xml.replace("</worksheet>", &format!(r#"<headerFooter><oddHeader>&amp;L&amp;G</oddHeader></headerFooter><legacyDrawingHF r:id="{rid}"/></worksheet>"#));
+    wb.pkg.set_part(sheet, xml.into_bytes()).unwrap();
+    wb.to_bytes().unwrap()
+}
+
+/// `oracle()` with a background picture on Sheet1 (`picture`, an `image` relationship).
+fn bg_base() -> Vec<u8> {
+    use ooxml_core::PartNameRequest::Exact;
+    let mut wb = crate::Workbook::from_bytes(oracle()).unwrap();
+    let sheet = "xl/worksheets/sheet1.xml";
+    let (_, rid) = wb.pkg.add_related_part(Some(sheet), &format!("{REL_TY}image"), Exact(BG_MEDIA.into()), "image/png", super::barrier2::png()).unwrap();
+    let xml = String::from_utf8(wb.pkg.read_part(sheet).unwrap()).unwrap();
+    let xml = xml.replace("</worksheet>", &format!(r#"<picture r:id="{rid}"/></worksheet>"#));
+    wb.pkg.set_part(sheet, xml.into_bytes()).unwrap();
+    wb.to_bytes().unwrap()
+}
+
+/// No public op rewrites a header or footer picture or a background picture
+/// (ADR-0029 R1, round 2 m5): the session replaces the picture's media part in the
+/// shadow, and the save that writes it is full. A second save replaces it again, a
+/// third reaches the save through a cell write on the same sheet.
+#[test]
+fn a_header_picture_takes_the_full_rebuild() {
+    let base = hf_base();
+    assert!(Journal::open(base.clone()).is_ok_and(|j| j.shadow().pkg.contains(HF_MEDIA)));
+    fn replace(j: &mut Journal) {
+        j.shadow_mut().pkg.set_part(HF_MEDIA, other_png()).unwrap();
+    }
+    fn back(j: &mut Journal) {
+        j.shadow_mut().pkg.set_part(HF_MEDIA, super::barrier2::png()).unwrap();
+    }
+    full_case(
+        &base,
+        &[
+            full_step(vec![num("A1", 6.0)], Some(replace), true, "the header picture replaced"),
+            full_step(vec![num("A2", 7.0)], Some(back), true, "the header picture replaced again"),
+            full_step(vec![num("A3", 8.0)], None, false, "a cell write on the same sheet"),
+        ],
+    );
+}
+
+#[test]
+fn a_background_picture_takes_the_full_rebuild() {
+    let base = bg_base();
+    fn replace(j: &mut Journal) {
+        j.shadow_mut().pkg.set_part(BG_MEDIA, other_png()).unwrap();
+    }
+    fn back(j: &mut Journal) {
+        j.shadow_mut().pkg.set_part(BG_MEDIA, super::barrier2::png()).unwrap();
+    }
+    full_case(
+        &base,
+        &[
+            full_step(vec![num("A1", 6.0)], Some(replace), true, "the background replaced"),
+            full_step(vec![num("A2", 7.0)], Some(back), true, "the background replaced again"),
+            full_step(vec![num("A3", 8.0)], None, false, "a cell write on the same sheet"),
+        ],
+    );
+}
+
+/// The committed fixture with a `bx="1"` formula (Sheet1!F1).
+fn bx_base() -> Vec<u8> {
+    std::fs::read(concat!(env!("CARGO_MANIFEST_DIR"), "/../../reference/fixtures/xlsx/synthetic/o1_everything_bx_name.xlsx")).unwrap()
+}
+
+/// `bx` blocks no edit, so every save of a workbook with one is full; the second
+/// session writes the cell next to it, the third the `bx` cell itself.
+fn bx_steps() -> Vec<FullStep> {
+    vec![
+        full_step(vec![num("A2", 7.0)], None, true, "a write beside a bx formula"),
+        full_step(vec![num("A3", 8.0), formula("E1", "A1+A2")], None, true, "a second session"),
+        full_step(vec![num("F1", 3.0)], None, true, "the bx cell written"),
+    ]
+}
+
+#[test]
+fn a_bx_formula_takes_the_full_rebuild() {
+    full_case(&bx_base(), &bx_steps());
+}
+
+/// A census `block` refuses every op that reaches a save (probed in ADR-0029 R1: cell
+/// writes, rename, move, add and delete sheet, chart sheet, structural ops, row height,
+/// view, pane, state, protection and page-break ops), so it is set on the shadow's census
+/// after the session's ops; the output holds no block, and the full rebuild reads none.
+#[test]
+fn a_census_block_takes_the_full_rebuild() {
+    fn block(j: &mut Journal) {
+        j.shadow_mut().census.block = Some(crate::census::EditBlock::MissingReference { part: "xl/worksheets/sheet2.xml".into() });
+    }
+    full_case(
+        &oracle(),
+        &[
+            full_step(first_session(), Some(block), true, "a session, then a block"),
+            full_step(vec![num("A2", 9.0)], Some(block), true, "a block again"),
+            full_step(vec![num("A4", 1.0)], None, false, "no block"),
+        ],
+    );
+}
+
+/// A re-rendered calcChain (no rule vouches it).
+#[test]
+fn a_rerendered_calc_chain_takes_the_full_rebuild() {
+    fn chain(j: &mut Journal) {
+        j.shadow_mut().pkg.xml_part_mut("xl/calcChain.xml").unwrap().force_rerender();
+    }
+    full_case(
+        &oracle(),
+        &[
+            full_step(vec![num("A1", 6.0)], Some(chain), true, "calcChain re-rendered"),
+            full_step(vec![num("A2", 7.0)], Some(chain), true, "calcChain re-rendered again"),
+        ],
+    );
+}
+
+/// A metadata part that drops a dynamic-array block the census read.
+#[test]
+fn a_metadata_part_that_drops_a_block_takes_the_full_rebuild() {
+    fn drop_block(j: &mut Journal) {
+        let md = String::from_utf8(j.shadow().pkg.read_part("xl/metadata.xml").unwrap()).unwrap();
+        j.shadow_mut().pkg.set_part("xl/metadata.xml", md.replace("fDynamic=\"1\"", "fDynamic=\"0\"").into_bytes()).unwrap();
+    }
+    full_case(
+        &meta_workbook(),
+        &[
+            // the anchor that read the block is deleted first (column F): a fresh open of an output
+            // whose cell still names a dropped block is census-blocked, and no op would reach a next save
+            full_step(vec![delete_axis(0, crate::journal::ids::Axis::Col, 5, 1)], Some(drop_block), true, "a dynamic block dropped"),
+            full_step(vec![dynamic("A6", "_xlfn.SEQUENCE(3)")], None, false, "a new dynamic array"),
+            full_step(vec![num("A1", 7.0)], Some(drop_block), true, "the new block dropped"),
+        ],
+    );
+}
+
+/// A sheet's relationships part that gains a relationship outside the family.
+#[test]
+fn a_sheet_rels_part_outside_the_family_takes_the_full_rebuild() {
+    fn ole(j: &mut Journal) {
+        add_rel(j, OLE_REL, "file:///x.bin");
+    }
+    fn ole2(j: &mut Journal) {
+        add_rel(j, OLE_REL, "file:///y.bin");
+    }
+    full_case(
+        &table_base(),
+        &[
+            full_step(vec![num("A1", 6.0)], Some(ole), true, "an oleObject relationship added"),
+            full_step(vec![num("A2", 7.0)], Some(ole2), true, "a second one"),
+        ],
+    );
+}
+
+/// ADR-0029 R1 (review m7): the hand mutant that applies a `full` plan as a vouched one
+/// (`rebuild_derived` with the census reuse, no `from_package`) is killed by the `bx`
+/// session: the copied census of the clean sheet loses the `bx` mark a fresh open reads.
+#[test]
+fn mutant_full_as_vouched_is_killed() {
+    let r = full_sessions(&bx_base(), SavePolicy::Rebase, Some(SaveMutant::FullAsVouched), &bx_steps());
+    assert!(r.is_err(), "the mutant is seen: {r:?}");
+    full_sessions(&bx_base(), SavePolicy::Rebase, None, &bx_steps()).unwrap();
+}
+
+/// The switch of the forced-full oracles takes effect: a plain session's save, vouched
+/// without it, takes the full rebuild under it, writes the same bytes, and leaves the
+/// shadow a fresh open of the output.
+#[test]
+fn the_forced_switch_makes_a_vouched_save_full() {
+    let plain = saved(&oracle(), &first_session(), None);
+    let full_before = full_outcomes();
+    let _g = force_full();
+    let mut j = open(&oracle(), None);
+    run_ops(&mut j, &first_session());
+    let out = j.save().unwrap();
+    assert_eq!(full_outcomes() - full_before, 1, "the save is full");
+    assert!(out == plain, "the same bytes");
+    let mut fresh = open(&out, None);
+    check_shadow(&mut j, &mut fresh, "after a forced full save").unwrap();
 }

@@ -127,6 +127,18 @@ Appendix A shows the patch.
 
 ### S3. Cost
 
+**Measured again by R1 (2026-12-17).** The table below replaces the provisional one: see the
+post-acceptance note "R1" for the load of every row. The provisional figures follow it for the
+record.
+
+| | 10,000 rows | 100,000 rows |
+|---|---|---|
+| save + rebase (vouched path) | 2.49× / 2.39× | 2.29× / 2.26× |
+| **save + rebase + full rebuild** (forced on both saves) | **4.29× / 4.21×** | **5.14× / 4.09×** |
+| save + reopen | 6.14× / 6.01× | 5.97× / 5.84× |
+
+(forward order / reverse order; first save, factor of a sequential `to_bytes`, median of 3.)
+
 **Provisional (review m9).** `measure::rebase_cost` uses the §7.3 fixture with 2,000 ops, the
 median of 3 runs, and factors of a sequential `to_bytes`. The load average was 7.1 at the
 start and 18.1 at the end, and the order of the rows and each row's load were not recorded.
@@ -445,8 +457,8 @@ checks that only a reopen ran (§1, "What `Ok` guarantees") no longer run on tho
 they do not run on a vouched save today.
 
 The test counter `outcomes()` keeps its meaning: `.0` counts the saves that rebased (vouched or
-full) and `.1` the saves that reopened. After R1 only core declines and the Reopen policy
-reopen. A new counter, `full_outcomes()`, counts the full rebuilds. The tests that call
+full) and `.1` the saves that reopened; the saves that still reopen after R1 are listed two
+paragraphs below (round 3 n1). A new counter, `full_outcomes()`, counts the full rebuilds. The tests that call
 `outcomes()` today, including those in `measure.rs` and the tests merged with #618, need no
 change from this.
 
@@ -567,6 +579,8 @@ Acceptance:
     and asserts that the save's `source` equals that error, field for field.
   - **A once-only `RebaseFails` fault.** The source is the fault's error.
     `a_failed_rebase_is_a_reopen` becomes `a_failed_rebase_fails_the_save_and_changes_nothing`.
+  - **A failed full rebuild (PR #623 n2).** A hook like `RebaseFails` fails just before `from_package`.
+  - **A failed `sst` count (PR #623 n1).** A hook makes `sst_counts_after_compaction` fail (the `full` upgrade).
   - **In the core:**
     - a `PartTooLarge` decline for a written part (`Tree` and `Bytes`); the declined bytes
       equal `to_bytes()`'s, and `Package::from_bytes_with` of them reads the metadata but
@@ -681,6 +695,49 @@ were:
    **chosen**, applied to the parts the save writes (§0, round 2 M1); (B) not in this ADR.
 5. Split and implementer: R1 and R2 (revision 1's R2 and R3 together), **chosen**; a Claude
    subagent on Opus implements them (§0, n3).
+
+## Post-acceptance notes
+
+- **R1: the full rebuild (2026-12-17).** (a) *What landed.* `WorkbookRebase` carries `full`;
+  `to_bytes_rebasable_against` returns a plan whenever the core produced a `Rebase`, `full` when
+  `can_rebase` is false (or under the test switch `crate::rebase::FORCE_FULL`). On a `full` plan
+  `Workbook::rebase_after_save` runs the core rebase and then replaces the workbook with
+  `Workbook::from_package` of its rebased package; the package is moved out behind a placeholder
+  (the blank template's package), and on an error the workbook is poisoned so the placeholder is
+  never edited or saved (the Journal then reopens, as before R1; R2 makes it an `Err`).
+  `Journal::try_rebase` runs `configure_shadow` and reads `(counts, sst, memo, shared)` with
+  `base_counts_and_memo`, as `Journal::open` does; the deferred style refresh is not run and the
+  memo is the one `open` takes. Round 3 n3: the plan the serialization returned is marked `full`
+  when `sst_after` is `None` (the serialization does not depend on `full`), and the old-order
+  refresh now runs only when there is no plan. No public API or output byte changes. One result
+  changes (PR #623 review m2): an unvouched save that writes a part above `max_part_bytes` was an
+  `Err` under main's reopen and is `Ok` under R1. §6 accepts this, and R2's core check makes it an
+  `Err` again.
+  (b) *Tests.* Fixed two- or three-save cases, each compared under Reopen (same bytes), with a
+  fresh open after each save (`check_shadow`, `compare`) and with a fresh Journal on the previous
+  output running the same step: a worksheet chart after a rename and after a structural op (the
+  chart sits on Sheet2: a structural op on a sheet whose drawing has an anchor is refused), a
+  header picture, a background picture, `bx`, a census `block`, a re-rendered calcChain, a
+  metadata part that drops a block, a sheet rels part outside the family. Round 2 m5: no public
+  op rewrites a header/footer or background picture, so those cases replace the media part in the
+  shadow; no op reaches a save on a workbook with a census block (probed: cell writes, rename,
+  move, add/delete sheet, chart sheet, insert/delete rows, row height, zoom, gridlines, RTL,
+  freeze panes, sheet state, sheet and workbook protection, row break), so that case sets the
+  block on the shadow's census after the session's ops; the metadata case deletes the array's
+  column first, since an output whose cell names a dropped block is census-blocked. The 10 rule
+  tests that asserted a decline assert a `full` plan (`vouched()`). Forced-full oracles:
+  `oracle12_with_the_full_rebuild_forced{,_with_structural_ops}` and
+  `bisimulation_with_the_full_rebuild_forced{,_with_structural_ops}`. (c) *Mutant.*
+  `SaveMutant::FullAsVouched` (a `full` plan rebuilt by `rebuild_derived` with the census reuse) is
+  killed by `mutant_full_as_vouched_is_killed` (the `bx` session: `bx_any` is lost); the block
+  session also sees it. (d) *Cost.* See S3; release, `--all-features`, `tools/heavy.sh`,
+  `measure::rebase_cost` one row per process, forward then reverse. Load averages (1 min) before
+  -> after each row, forward: rebase 10k 12.2 -> 12.2, full 10k 12.2 -> 11.7, reopen 10k 11.7 ->
+  11.3, rebase 100k 11.3 -> 8.8, full 100k 8.8 -> 14.7, reopen 100k 14.7 -> 14.3; reverse: reopen
+  100k 14.3 -> 9.0, full 100k 9.0 -> 7.0, rebase 100k 7.0 -> 6.1, reopen 10k 6.1 -> 6.3, full 10k
+  6.3 -> 6.4, rebase 10k 6.4 -> 6.6. No row went above 16, so none was measured again. The
+  forward full row at 100,000 rows (5.14×) ran while the load rose to 14.7; its second save
+  (3.81×) and the reverse run (4.09×) agree with S3's provisional figure.
 
 ## Appendix A. The spike patch
 

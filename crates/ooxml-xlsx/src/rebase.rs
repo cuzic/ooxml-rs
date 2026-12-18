@@ -32,14 +32,17 @@
 //! the package relationships, `styles`, `sharedStrings`, and the parts named by
 //! the rules below: `metadata`, chart sheets, hyperlink, comment, table and
 //! drawing relationships and the comment, table, drawing and image parts they
-//! name, each only when the part has the content type its relationship promises), a census with a
-//! block or a `bx` formula, or a package the core declines, is not rebased: the
-//! Journal reopens the output instead (decision 3).
+//! name, each only when the part has the content type its relationship promises), or
+//! a census with a block or a `bx` formula, takes the **full rebuild** (ADR-0029 §1,
+//! outcome 2): the core rebase still runs, and the rebased package then goes
+//! through [`Workbook::from_package`], so every piece of derived state is built as
+//! `open` builds it. Only a package the core declines is not rebased: the Journal
+//! reopens the output instead (decision 3; ADR-0029 R2 turns that into an `Err`).
 
 use std::collections::HashSet;
 use std::sync::Arc;
 
-use ooxml_core::{PartStateKind, Rebase};
+use ooxml_core::{Package, PartStateKind, Rebase};
 
 use crate::census::{Census, SheetEntry, SheetKind};
 use crate::error::{Error, Result};
@@ -224,6 +227,10 @@ pub(crate) struct RebaseHooks {
     /// them (C6j).
     #[cfg(test)]
     pub(crate) keep_object_state: bool,
+    /// ADR-0029 R1 mutant: a `full` plan is applied as a vouched one (the census
+    /// reuse of `rebuild_derived`, no `from_package`).
+    #[cfg(test)]
+    pub(crate) full_as_vouched: bool,
 }
 
 /// What [`Workbook::to_bytes_rebasable`] prepared: the core's rebase and the
@@ -232,6 +239,9 @@ pub(crate) struct WorkbookRebase {
     rebase: Rebase,
     rerendered: HashSet<String>,
     replaced: HashSet<String>,
+    /// ADR-0029 §1 outcome 2: the derived state cannot be vouched for, so it is built
+    /// again by [`Workbook::from_package`] after the core rebase.
+    pub(crate) full: bool,
     /// The detached worksheets taken as edited, not replaced ([`Workbook::views_only_original`]).
     #[cfg(test)]
     views: HashSet<String>,
@@ -244,6 +254,8 @@ thread_local! {
     pub(crate) static VERIFY_VIEWS_ONLY: std::cell::Cell<bool> = const { std::cell::Cell::new(true) };
     /// Rebases that took a views-only worksheet as edited.
     pub(crate) static VIEWS_REBASED: std::cell::Cell<u32> = const { std::cell::Cell::new(0) };
+    /// ADR-0029 §5: every plan is `full` (the full rebuild forced on every save that rebases).
+    pub(crate) static FORCE_FULL: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
 }
 
 impl Workbook {
@@ -270,9 +282,9 @@ impl Workbook {
     }
 
     /// [`Self::to_bytes`] that also prepares [`Self::rebase_after_save`]: the
-    /// same bytes, and the rebase unless the core declines or this module
-    /// cannot vouch for the result (the caller reopens the output then).
-    /// Changes nothing.
+    /// same bytes, and the rebase unless the core declines (the caller reopens
+    /// the output then). A plan this module cannot vouch for is `full`
+    /// (ADR-0029 §1). Changes nothing.
     ///
     /// `base` is the package's original bytes (the Journal's Base): a
     /// worksheet's relationships part that the save re-renders is vouched for
@@ -312,7 +324,12 @@ impl Workbook {
                 Ok(_) => {}
             }
         }
-        let plan = rebase.ok().filter(|_| self.can_rebase(&rerendered, base)).map(|rebase| WorkbookRebase {
+        #[cfg(test)]
+        let forced = FORCE_FULL.get();
+        #[cfg(not(test))]
+        let forced = false;
+        let plan = rebase.ok().map(|rebase| WorkbookRebase {
+            full: forced || !self.can_rebase(&rerendered, base),
             rebase,
             rerendered,
             replaced,
@@ -627,6 +644,9 @@ impl Workbook {
     /// and brings the derived state to what a fresh open of it reads (see the
     /// module doc).
     ///
+    /// A `full` plan (ADR-0029 §1, outcome 2) builds the derived state with
+    /// [`Workbook::from_package`] on the rebased package, as `open` does.
+    ///
     /// # Errors
     ///
     /// An error before the core rebase changes nothing. An error after it
@@ -634,9 +654,9 @@ impl Workbook {
     /// the caller replaces it, as the Journal does with a reopen.
     pub(crate) fn rebase_after_save(&mut self, plan: WorkbookRebase, hooks: &RebaseHooks) -> Result<()> {
         #[cfg(test)]
-        let WorkbookRebase { rebase, rerendered, replaced, views } = plan;
+        let WorkbookRebase { rebase, rerendered, replaced, full, views } = plan;
         #[cfg(not(test))]
-        let WorkbookRebase { rebase, rerendered, replaced } = plan;
+        let WorkbookRebase { rebase, rerendered, replaced, full } = plan;
         // the core rebase makes every part an ordinary entry of the new original
         self.views_only.clear();
         // the open-time counts describe the old original (the Journal's save has taken them already)
@@ -653,6 +673,11 @@ impl Workbook {
             self.pkg.rebase_after_save(rebase)?;
         }
         #[cfg(test)]
+        let full = full && !hooks.full_as_vouched;
+        if full {
+            return self.rebuild_from_package();
+        }
+        #[cfg(test)]
         let r = self.rebuild_derived(&rerendered, &replaced, &views, hooks);
         #[cfg(not(test))]
         let r = self.rebuild_derived(&rerendered, &replaced, hooks);
@@ -662,6 +687,27 @@ impl Workbook {
             return Err(Error::Poisoned(why));
         }
         Ok(())
+    }
+
+    /// ADR-0029 §1 outcome 2: the workbook becomes `from_package` of its rebased
+    /// package. The package is moved out behind a placeholder (the blank template);
+    /// on an error the workbook is poisoned, so the placeholder is never edited or
+    /// saved, and the Journal replaces the whole shadow.
+    fn rebuild_from_package(&mut self) -> Result<()> {
+        let r = Package::from_bytes(crate::workbook::TEMPLATE)
+            .map_err(Error::from)
+            .and_then(|placeholder| Workbook::from_package(std::mem::replace(&mut self.pkg, placeholder)));
+        match r {
+            Ok(wb) => {
+                *self = wb;
+                Ok(())
+            }
+            Err(e) => {
+                let why = format!("rebuilding after a save failed: {e}");
+                self.poisoned = Some(why.clone());
+                Err(Error::Poisoned(why))
+            }
+        }
     }
 
     fn rebuild_derived(
