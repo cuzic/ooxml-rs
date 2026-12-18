@@ -352,8 +352,9 @@ and the memo change only at the swap, which a failed save does not reach.
 call. `recover` opens the old Base again (about 2 s at 100,000 rows, ADR-0024's `open_cost`
 note) and replays the whole log (a structural op costs about 1.5 s on that fixture). The stale
 mark set at step 2 matters only if the save panics; then the next call's `settle` replays. The
-reachable failure, `PackageTooLarge`, pays the same today: the reopen fails, and `recover` runs
-the same replay. The Journal breaks (`JournalBroken`) only when that replay fails, as for any
+reachable failures, `PackageTooLarge` and `PartTooLarge` on a part the save writes, pay the same
+(for `PackageTooLarge` the reopen failed before this ADR, and `recover` ran the same replay; round 3
+m1). The Journal breaks (`JournalBroken`) only when that replay fails, as for any
 other call.
 
 The reason is that the failure is a bug. §4.5 says "an accepted Journal always saves; a
@@ -419,7 +420,9 @@ decision 4). The loop does not decline. `rebase_of` declines with `PartTooLarge`
 remembered entry only **after** the metadata checks (`PackageTooLarge`, the registries,
 `StrictPackage`), which is the order of a reopen: it reads the metadata first and a part only
 later. This order is visible only in the public `RebaseDeclined::reason`, because the Journal's
-error comes from the metadata open either way; R2's core tests pin it.
+error comes from the metadata open either way; R2's core tests pin it. It holds for `PartTooLarge`
+only: `SpanLimit` and `DeferredNodes` are declined by `serialize_for_rebase`, before `rebase_of`
+runs (round 3 n2).
 
 ### 5. Tests without a Reopen reference
 
@@ -593,8 +596,10 @@ Acceptance:
 - `DeferredNodes` gets no `Err` ⇒ byte-identical test (n1). It is unreachable through the
   Journal, and its `debug_assert!` fires before the `Err` in debug builds. A core test already
   covers the decline itself.
-- A hand mutant: a decline that returns `Ok` and keeps the old shadow. The `Err` tests and
-  oracle 13 kill it. A third mutant: the core checks copied parts too (`Keep` included). The
+- A hand mutant: a decline that returns `Ok` and keeps the old shadow. The `Err` tests kill it
+  (`mutant_decline_keeps_the_shadow_is_killed`; oracle 13 does not run a declined save). Oracle
+  13's own check, that a kept old shadow is seen, runs `bisimulate` with `RebaseKeepsOldPackage`
+  (`a_kept_shadow_is_not_a_fresh_open`, PR #629 m2). A third mutant: the core checks copied parts too (`Keep` included). The
   copied-part test kills it (round 2 M1). A second mutant: the metadata open is skipped and every decline reports
   `Malformed`. The `PackageTooLarge` and `StrictPackage` tests kill it.
 - No code path calls `open_shadow` from the save (grep in `journal/commit.rs`). It stays in
@@ -738,6 +743,57 @@ were:
   6.3 -> 6.4, rebase 10k 6.4 -> 6.6. No row went above 16, so none was measured again. The
   forward full row at 100,000 rows (5.14×) ran while the load rose to 14.7; its second save
   (3.81×) and the reverse run (4.09×) agree with S3's provisional figure.
+- **R2: no fallback, no `SavePolicy` (2026-12-18).** (a) *What landed.* The core gains
+  `RebaseDeclineReason::PartTooLarge`: `rebase_of` remembers the first entry the save wrote
+  (`PartPlan::Tree` or `Bytes`) that declares more than `max_part_bytes` and declines it after the
+  metadata checks (§4); a `Keep` entry is not checked. `to_bytes_rebasable_against` keeps the core's
+  `RebaseDeclined`; `save_inner` serializes once (`to_bytes_rebasable_against`), and a decline returns
+  `Error::JournalInternal` with the source of §4's table (`Journal::declined_error`: the metadata open,
+  then `PartTooLarge { part, limit }` for `PartTooLarge`/`SpanLimit`, `Malformed` otherwise, a
+  `debug_assert!` for `DeferredNodes`). `try_rebase` returns `Result`: a failed `rebase_after_save`
+  (full or vouched), count read or refresh fails the save, and `save`'s `recover` replays the log from
+  the old Base. The old-order refresh is gone (`SERIALIZE_ONCE` off, a test switch, still refreshes
+  before the serialization). `SavePolicy`, `DEFAULT_POLICY`, `initial_policy`, `set_save_policy`,
+  `OOXML_SAVE_POLICY`, `PolicyGuard`, `SaveMutant::NoReopen` and `SaveStep::Reopen` (now `Rebase`) are
+  removed; `outcomes()` counts rebased saves only. No public API changes. (b) *Tests.*
+  `journal/tests/decline.rs`: `PackageTooLarge` (new hook `SHADOW_MAX_PACKAGE_BYTES`),
+  `StrictPackage`, `PartTooLarge` on a written comments/VML part, a copied media part above the
+  limit that still saves (and reopens), the order cases, a once-only `RebaseFails`, a failed full
+  rebuild (`FullRebuildFails`, PR #623 n2), and a failed `sst` count (`SstCountsFail`, PR #623 n1: the
+  plan becomes `full` and the save is `Ok`). Each `Err` asserts the source with `assert_matches!`,
+  the Base and the log unchanged, the replayed shadow against a fresh Journal on the Base (oracle 13's
+  `compare`), and the retry; the declines compare the source with the metadata open of the recorded
+  output (`SERIALIZED`, round 2 m1). Core: `a_written_part_over_max_part_bytes_is_declined_like_a_read_refuses_it`
+  (`Tree` and `Bytes`), `a_copied_part_over_max_part_bytes_is_not_declined`,
+  `a_written_part_over_the_limit_declines_after_the_metadata_checks`. The both-policy tests compare
+  each save with a fresh Journal on the previous output instead (`same_as_fresh`, §5).
+  (c) *Mutants* (each kept as a switch with its killer): `DeclineKeepsShadow`
+  (`mutant_decline_keeps_the_shadow_is_killed`), oracle 13's self-check `RebaseKeepsOldPackage`
+  through `bisimulate` (`a_kept_shadow_is_not_a_fresh_open`, ledger J3c; PR #629 m2), `DeclineWithoutMetadataOpen`
+  (`mutant_decline_without_the_metadata_open_is_killed`, by the `PackageTooLarge` and Strict cases),
+  core `PartLimitOnKeep` (`package_mutants_are_killed`, by the copied-part test), and
+  `NoSstFullUpgrade` (`mutant_no_sst_full_upgrade_is_killed`, PR #623 mutant C). (d) *Oracles.*
+  Release, `--all-features`, `PROPTEST_RNG_SEED=7`, 2,000 cases each (`OOXML_J0_CASES`,
+  `OOXML_J3C_CASES`): oracles 12, 12s, 13 and 13s, each also with the full rebuild forced, all
+  pass (8 tests, 104 s, load average 7.1 before and 9.2 after on the shared 32-thread host).
+  (e) *Tests whose subject moved.* `the_scan_of_a_rebased_tree_keeps_the_part_size_limit`
+  (PR #611 m1) built a rebased tree above the limit, which the core now declines: it becomes
+  `a_sheet_grown_past_the_part_size_limit_is_not_rebased`, and its hook `ScanSourceIgnoresLimit`
+  is removed, and so is the scan's check, which nothing reaches (PR #629 m3). The core's
+  `numbered_names_refresh_after_rebase_after_save` padded the replaced rels part above the limit;
+  it now asserts that decline and checks the numbered names on a rebase within the limit. Within
+  the limit the output's text reads back as the cached relationship targets did, so the
+  `name_targets` invalidation in `rebase_after_save` no longer changes a result (an equivalent
+  mutant, PR #629 m3); it stays as a safe default. The core's part-limit check is the read's
+  (`declared > limit`): `a_written_part_of_exactly_max_part_bytes_rebases` pins the boundary (PR #629 m1). (f) *CI time.* CI times, from the "test, clippy, codegen --check" job's log (wall clock in a parallel run,
+  start taken as the "running for over 60 seconds" line minus 60 s): the deleted reopen tests, last
+  run on main `c9c9434e`'s CI (they cannot run in this PR's), took about 182 s
+  (`oracle12_under_reopen`), 132 s (its structural twin), 115 s and 88 s
+  (`bisimulation_after_a_reopened_save` and its structural twin), about 517 s in all; the
+  forced-full runs in PR #629's CI (head `b2aa4eca`) took about 137 s and 110 s (oracle 12 and
+  12s) and 88 s and 64 s (oracle 13 and 13s), about 399 s. The `ooxml-xlsx` lib suite took
+  2,193 s on main `c9c9434e` and 1,544 s on PR #629; the job took 54 min and 40 min (the
+  runners differ, so the difference is not all R2's).
 
 ## Appendix A. The spike patch
 

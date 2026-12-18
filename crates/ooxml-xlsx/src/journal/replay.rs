@@ -26,6 +26,8 @@ pub(super) struct Mark {
 thread_local! {
     /// Tests only: the `max_part_bytes` of every shadow `open_shadow` builds (`None`: the default).
     pub(crate) static SHADOW_MAX_PART_BYTES: std::cell::Cell<Option<u64>> = const { std::cell::Cell::new(None) };
+    /// Tests only: the `max_package_bytes` of every shadow `open_shadow` builds (`None`: the default).
+    pub(crate) static SHADOW_MAX_PACKAGE_BYTES: std::cell::Cell<Option<u64>> = const { std::cell::Cell::new(None) };
 }
 
 impl Journal {
@@ -33,12 +35,18 @@ impl Journal {
     /// both use it, so a replayed shadow cannot differ in policy.
     pub(super) fn open_shadow(base: &Arc<[u8]>) -> Result<Workbook> {
         #[cfg(test)]
-        let mut shadow = match SHADOW_MAX_PART_BYTES.get() {
-            Some(limit) => {
-                let options = ooxml_core::ParseOptions::default().with_max_part_bytes(limit);
+        let mut shadow = match (SHADOW_MAX_PART_BYTES.get(), SHADOW_MAX_PACKAGE_BYTES.get()) {
+            (None, None) => Workbook::from_bytes(base.clone())?,
+            (part, package) => {
+                let mut options = ooxml_core::ParseOptions::default();
+                if let Some(limit) = part {
+                    options = options.with_max_part_bytes(limit);
+                }
+                if let Some(limit) = package {
+                    options = options.with_max_package_bytes(limit);
+                }
                 Workbook::from_package(ooxml_core::Package::from_bytes_with(base.clone(), options)?)?
             }
-            None => Workbook::from_bytes(base.clone())?,
         };
         #[cfg(not(test))]
         let mut shadow = Workbook::from_bytes(base.clone())?;

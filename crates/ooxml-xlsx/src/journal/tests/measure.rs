@@ -301,7 +301,7 @@ fn axis_vec_cost() {
     }
 }
 
-/// Oracle 10, J1g: the save under (A′) against a sequential `to_bytes`, on
+/// Oracle 10, J1g: the save (with its rebase) against a sequential `to_bytes`, on
 /// the same ops (ADR-0024 §7.3's target is 2x; no gate). `OOXML_J1G_ROWS` is
 /// a comma-separated list (default `10000,100000`), `OOXML_J0_OPS` the ops.
 ///
@@ -309,7 +309,6 @@ fn axis_vec_cost() {
 #[test]
 #[ignore = "a measurement, not a gate"]
 fn save_cost() {
-    use crate::journal::commit::SaveMutant;
     let n = env("OOXML_J0_OPS", 2_000);
     let rows: Vec<u32> = std::env::var("OOXML_J1G_ROWS")
         .unwrap_or_else(|_| "10000,100000".into())
@@ -320,7 +319,7 @@ fn save_cost() {
     for rows in rows {
         let base = large_workbook(rows);
         let ops = ops(rows, n);
-        let (mut seq, mut save, mut keep, mut bytes) = (Vec::new(), Vec::new(), Vec::new(), 0);
+        let (mut seq, mut save, mut bytes) = (Vec::new(), Vec::new(), 0);
         for _ in 0..3 {
             // sequential: the ops through the public path, then one `to_bytes`
             let mut wb = Workbook::from_bytes(base.clone()).unwrap();
@@ -328,26 +327,19 @@ fn save_cost() {
                 let _ = super::super::op::apply_seq(&mut wb, op);
             }
             seq.push(micros(|| bytes = wb.to_bytes().unwrap().len()) / 1e3);
-            // the Journal: append all, then the save (steps 2-7, reopen included)
-            for no_reopen in [false, true] {
-                let mut j = Journal::open(base.clone()).unwrap();
-                if no_reopen {
-                    j.mutant = Some(SaveMutant::NoReopen);
-                }
-                for op in &ops {
-                    let _ = j.append(Api::Native, op.clone());
-                }
-                let t = micros(|| drop(j.save().unwrap())) / 1e3;
-                if no_reopen { keep.push(t) } else { save.push(t) }
+            // the Journal: append all, then the save (steps 2-7, the rebase included)
+            let mut j = Journal::open(base.clone()).unwrap();
+            for op in &ops {
+                let _ = j.append(Api::Native, op.clone());
             }
+            save.push(micros(|| drop(j.save().unwrap())) / 1e3);
         }
-        let (s, j, k) = (median(seq), median(save), median(keep));
+        let (s, j) = (median(seq), median(save));
         println!(
-            "rows {rows} ({} KiB base, {} KiB out): sequential to_bytes {s:.1} ms; Journal::save {j:.1} ms ({:.2}x), without the reopen {k:.1} ms ({:.2}x)",
+            "rows {rows} ({} KiB base, {} KiB out): sequential to_bytes {s:.1} ms; Journal::save {j:.1} ms ({:.2}x)",
             base.len() / 1024,
             bytes / 1024,
             j / s,
-            k / s
         );
     }
 }
@@ -384,21 +376,18 @@ fn second_session_cost() {
     }
 }
 
-/// Oracle 10, C6c: the save with no reopen, with the reopen (A′) and with the
-/// rebase, against a sequential `to_bytes`, and the second session's append
+/// Oracle 10, C6c: the save with the rebase, against a sequential `to_bytes`, and the second session's append
 /// cost per op after each (the same ops reversed, mostly write-backs: the
 /// §7.3 fixture). ADR-0024 §7.3's target is 2x a sequential `to_bytes`.
 /// `OOXML_J1G_ROWS` is a comma-separated list (default `10000,100000`),
 /// `OOXML_J0_OPS` the ops, `OOXML_C6_RUNS` the runs (default 3). ADR-0029 R1 adds the
 /// row of the full rebuild (forced on both saves); `OOXML_C6_VARIANTS` picks rows and
-/// their order (`kept`, `reopen`, `rebase`, `full`).
+/// their order (`rebase`, `full`). R2 removed the reopen rows (the path is gone).
 ///
 /// `cargo test -p ooxml-xlsx --release --lib journal::tests::measure::rebase_cost -- --ignored --nocapture`
 #[test]
 #[ignore = "a measurement, not a gate"]
 fn rebase_cost() {
-    use crate::journal::SavePolicy;
-    use crate::journal::commit::SaveMutant;
     let n = env("OOXML_J0_OPS", 2_000);
     let runs = env("OOXML_C6_RUNS", 3);
     let rows: Vec<u32> = std::env::var("OOXML_J1G_ROWS")
@@ -406,14 +395,12 @@ fn rebase_cost() {
         .split(',')
         .filter_map(|v| v.trim().parse().ok())
         .collect();
-    // (name, policy, kept shadow, full rebuild forced: ADR-0029 R1's switch)
+    // (name, label, full rebuild forced: ADR-0029 R1's switch)
     let all = [
-        ("kept", "save, no reopen (kept shadow, old spans)", SavePolicy::Reopen, true, false),
-        ("reopen", "save + reopen (A')", SavePolicy::Reopen, false, false),
-        ("rebase", "save + rebase (C6c)", SavePolicy::Rebase, false, false),
-        ("full", "save + rebase + full rebuild (ADR-0029, forced)", SavePolicy::Rebase, false, true),
+        ("rebase", "save + rebase (C6c)", false),
+        ("full", "save + rebase + full rebuild (ADR-0029, forced)", true),
     ];
-    // `OOXML_C6_VARIANTS=rebase,full,reopen`: these rows, in this order (default: all four)
+    // `OOXML_C6_VARIANTS=full,rebase`: these rows, in this order (default: both)
     let picked: Vec<_> = match std::env::var("OOXML_C6_VARIANTS") {
         Ok(v) => v.split(',').filter_map(|k| all.iter().find(|a| a.0 == k.trim()).copied()).collect(),
         Err(_) => all.to_vec(),
@@ -432,14 +419,10 @@ fn rebase_cost() {
                 let _ = super::super::op::apply_seq(&mut wb, op);
             }
             seq.push(micros(|| drop(wb.to_bytes().unwrap())) / 1e3);
-            for (i, &(_, _, policy, no_reopen, full)) in picked.iter().enumerate() {
+            for (i, &(_, _, full)) in picked.iter().enumerate() {
                 let _g = full.then(super::rebase::force_full);
                 let full_before = super::rebase::full_outcomes();
                 let mut j = Journal::open(base.clone()).unwrap();
-                j.set_save_policy(policy);
-                if no_reopen {
-                    j.mutant = Some(SaveMutant::NoReopen);
-                }
                 for op in &ops {
                     let _ = j.append(Api::Native, op.clone());
                 }
@@ -470,16 +453,14 @@ fn rebase_cost() {
 }
 
 /// The cost of a save that re-renders `xl/metadata.xml`: the §7.3 fixture's ops
-/// plus 20 dynamic-array (SEQUENCE) writes, save + reopen against save +
-/// rebase (before the metadata part was covered the second fell back to the
-/// first), and the second session's save.
+/// plus 20 dynamic-array (SEQUENCE) writes, save + rebase, and the second
+/// session's save.
 ///
 /// `cargo test -p ooxml-xlsx --release --lib journal::tests::measure::rebase_cost_dynamic -- --ignored --nocapture`
 #[test]
 #[ignore = "a measurement, not a gate"]
 fn rebase_cost_dynamic() {
-    use crate::journal::SavePolicy;
-    let n = env("OOXML_J0_OPS", 2_000);
+        let n = env("OOXML_J0_OPS", 2_000);
     let runs = env("OOXML_C6_RUNS", 3);
     let rows: Vec<u32> = std::env::var("OOXML_J1G_ROWS")
         .unwrap_or_else(|_| "10000,100000".into())
@@ -499,37 +480,34 @@ fn rebase_cost_dynamic() {
         }));
         let back: Vec<OpInput> = ops.iter().rev().cloned().collect();
         let mut seq = Vec::new();
-        let mut t: [(Vec<f64>, Vec<f64>, Vec<f64>); 2] = Default::default();
+        let mut t: (Vec<f64>, Vec<f64>, Vec<f64>) = Default::default();
         for _ in 0..runs {
             let mut wb = Workbook::from_bytes(base.clone()).unwrap();
             for op in &ops {
                 let _ = super::super::op::apply_seq(&mut wb, op);
             }
             seq.push(micros(|| drop(wb.to_bytes().unwrap())) / 1e3);
-            for (i, policy) in [SavePolicy::Reopen, SavePolicy::Rebase].into_iter().enumerate() {
+            {
                 let mut j = Journal::open(base.clone()).unwrap();
-                j.set_save_policy(policy);
                 for op in &ops {
                     let _ = j.append(Api::Native, op.clone());
                 }
-                let before = super::rebase::outcomes();
-                t[i].0.push(micros(|| drop(j.save().unwrap())) / 1e3);
-                if i == 1 {
-                    let after = super::rebase::outcomes();
-                    println!("  first save rebased {} fell back {}", after.0 - before.0, after.1 - before.1);
-                }
-                t[i].1.push(micros(|| {
+                let before = (super::rebase::outcomes(), super::rebase::full_outcomes());
+                t.0.push(micros(|| drop(j.save().unwrap())) / 1e3);
+                println!("  first save rebased {} (full rebuild {})", super::rebase::outcomes() - before.0, super::rebase::full_outcomes() - before.1);
+                t.1.push(micros(|| {
                     for op in &back {
                         let _ = j.append(Api::Native, op.clone());
                     }
                 }) / back.len() as f64);
-                t[i].2.push(micros(|| drop(j.save().unwrap())) / 1e3);
+                t.2.push(micros(|| drop(j.save().unwrap())) / 1e3);
             }
         }
         let s = median(seq);
         println!("rows {rows}: sequential to_bytes {s:.1} ms");
-        for (i, name) in ["save + reopen", "save + rebase"].into_iter().enumerate() {
-            let (a, b, c) = t[i].clone();
+        {
+            let name = "save + rebase";
+            let (a, b, c) = t.clone();
             let (a, c) = (median(a), median(c));
             println!("  {name}: {a:.1} ms ({:.2}x); second session {:.1} us/op, second save {c:.1} ms ({:.2}x)", a / s, median(b), c / s);
         }
@@ -537,7 +515,7 @@ fn rebase_cost_dynamic() {
 }
 
 /// ADR-0024 C6f: save + rebase of a workbook with a chart sheet, against the
-/// reopen the save fell back to before the bundle was vouched for
+/// path the save took before (the full rebuild since ADR-0029) the bundle was vouched for
 /// (`OOXML_NO_CHARTSHEET_BUNDLE=1` is that "before"). The §7.3 fixture, the
 /// session's ops plus a chart sheet over the first column.
 ///
@@ -546,8 +524,7 @@ fn rebase_cost_dynamic() {
 #[ignore = "a measurement, not a gate"]
 fn rebase_cost_chartsheet() {
     measuring();
-    use crate::journal::SavePolicy;
-    let n = env("OOXML_J0_OPS", 2_000);
+        let n = env("OOXML_J0_OPS", 2_000);
     let runs = env("OOXML_C6_RUNS", 3);
     let off = std::env::var_os("OOXML_NO_CHARTSHEET_BUNDLE").is_some();
     super::super::rebase::NO_CHARTSHEET_BUNDLE.with(|c| c.set(off));
@@ -571,37 +548,34 @@ fn rebase_cost_chartsheet() {
         }
         let back: Vec<OpInput> = ops[..ops.len() - 1].iter().rev().cloned().collect();
         let mut seq = Vec::new();
-        let mut t: [(Vec<f64>, Vec<f64>, Vec<f64>); 2] = Default::default();
+        let mut t: (Vec<f64>, Vec<f64>, Vec<f64>) = Default::default();
         for _ in 0..runs {
             let mut wb = Workbook::from_bytes(base.clone()).unwrap();
             for op in &ops {
                 let _ = super::super::op::apply_seq(&mut wb, op);
             }
             seq.push(micros(|| drop(wb.to_bytes().unwrap())) / 1e3);
-            for (i, policy) in [SavePolicy::Reopen, SavePolicy::Rebase].into_iter().enumerate() {
+            {
                 let mut j = Journal::open(base.clone()).unwrap();
-                j.set_save_policy(policy);
                 for op in &ops {
                     let _ = j.append(Api::Native, op.clone());
                 }
-                let before = super::rebase::outcomes();
-                t[i].0.push(micros(|| drop(j.save().unwrap())) / 1e3);
-                if i == 1 {
-                    let after = super::rebase::outcomes();
-                    println!("  first save rebased {} fell back {}", after.0 - before.0, after.1 - before.1);
-                }
-                t[i].1.push(micros(|| {
+                let before = (super::rebase::outcomes(), super::rebase::full_outcomes());
+                t.0.push(micros(|| drop(j.save().unwrap())) / 1e3);
+                println!("  first save rebased {} (full rebuild {})", super::rebase::outcomes() - before.0, super::rebase::full_outcomes() - before.1);
+                t.1.push(micros(|| {
                     for op in &back {
                         let _ = j.append(Api::Native, op.clone());
                     }
                 }) / back.len() as f64);
-                t[i].2.push(micros(|| drop(j.save().unwrap())) / 1e3);
+                t.2.push(micros(|| drop(j.save().unwrap())) / 1e3);
             }
         }
         let s = median(seq);
         println!("rows {rows}: sequential to_bytes {s:.1} ms");
-        for (i, name) in ["save + reopen", "save + rebase"].into_iter().enumerate() {
-            let (a, b, c) = t[i].clone();
+        {
+            let name = "save + rebase";
+            let (a, b, c) = t.clone();
             let (a, c) = (median(a), median(c));
             println!("  {name}: {a:.1} ms ({:.2}x); second session {:.1} us/op, second save {c:.1} ms ({:.2}x)", a / s, median(b), c / s);
         }
@@ -612,15 +586,14 @@ fn rebase_cost_chartsheet() {
 
 /// ADR-0024 C6g: save + rebase of a workbook whose session adds external
 /// hyperlinks (a worksheet relationships part is re-rendered), against the
-/// reopen the save fell back to before the rule (`OOXML_NO_HYPERLINK_RELS=1` is
+/// path the save took before (the full rebuild since ADR-0029) the rule (`OOXML_NO_HYPERLINK_RELS=1` is
 /// that "before"). The §7.3 fixture, the session's ops plus 20 links.
 ///
 /// `cargo test -p ooxml-xlsx --release --lib journal::tests::measure::rebase_cost_hyperlinks -- --ignored --nocapture`
 #[test]
 #[ignore = "a measurement, not a gate"]
 fn rebase_cost_hyperlinks() {
-    use crate::journal::SavePolicy;
-    let n = env("OOXML_J0_OPS", 2_000);
+        let n = env("OOXML_J0_OPS", 2_000);
     let runs = env("OOXML_C6_RUNS", 3);
     let off = std::env::var_os("OOXML_NO_HYPERLINK_RELS").is_some();
     super::super::rebase::NO_HYPERLINK_RELS.with(|c| c.set(off));
@@ -639,37 +612,34 @@ fn rebase_cost_hyperlinks() {
         }
         let back: Vec<OpInput> = ops[..plain].iter().rev().cloned().collect();
         let mut seq = Vec::new();
-        let mut t: [(Vec<f64>, Vec<f64>, Vec<f64>); 2] = Default::default();
+        let mut t: (Vec<f64>, Vec<f64>, Vec<f64>) = Default::default();
         for _ in 0..runs {
             let mut wb = Workbook::from_bytes(base.clone()).unwrap();
             for op in &ops {
                 let _ = super::super::op::apply_seq(&mut wb, op);
             }
             seq.push(micros(|| drop(wb.to_bytes().unwrap())) / 1e3);
-            for (i, policy) in [SavePolicy::Reopen, SavePolicy::Rebase].into_iter().enumerate() {
+            {
                 let mut j = Journal::open(base.clone()).unwrap();
-                j.set_save_policy(policy);
                 for op in &ops {
                     let _ = j.append(Api::Native, op.clone());
                 }
-                let before = super::rebase::outcomes();
-                t[i].0.push(micros(|| drop(j.save().unwrap())) / 1e3);
-                if i == 1 {
-                    let after = super::rebase::outcomes();
-                    println!("  first save rebased {} fell back {}", after.0 - before.0, after.1 - before.1);
-                }
-                t[i].1.push(micros(|| {
+                let before = (super::rebase::outcomes(), super::rebase::full_outcomes());
+                t.0.push(micros(|| drop(j.save().unwrap())) / 1e3);
+                println!("  first save rebased {} (full rebuild {})", super::rebase::outcomes() - before.0, super::rebase::full_outcomes() - before.1);
+                t.1.push(micros(|| {
                     for op in &back {
                         let _ = j.append(Api::Native, op.clone());
                     }
                 }) / back.len() as f64);
-                t[i].2.push(micros(|| drop(j.save().unwrap())) / 1e3);
+                t.2.push(micros(|| drop(j.save().unwrap())) / 1e3);
             }
         }
         let s = median(seq);
         println!("rows {rows}: sequential to_bytes {s:.1} ms");
-        for (i, name) in ["save + reopen", "save + rebase"].into_iter().enumerate() {
-            let (a, b, c) = t[i].clone();
+        {
+            let name = "save + rebase";
+            let (a, b, c) = t.clone();
             let (a, c) = (median(a), median(c));
             println!("  {name}: {a:.1} ms ({:.2}x); second session {:.1} us/op, second save {c:.1} ms ({:.2}x)", a / s, median(b), c / s);
         }
@@ -679,15 +649,14 @@ fn rebase_cost_hyperlinks() {
 
 /// ADR-0024 C6h: save + rebase of a workbook whose session adds notes (a comments
 /// part, a VML drawing and the sheet's relationships are re-rendered), against
-/// the reopen the save fell back to before the rule (`OOXML_NO_COMMENT_PARTS=1`
+/// the path the save took before the rule (the full rebuild since ADR-0029) (`OOXML_NO_COMMENT_PARTS=1`
 /// is that "before"). The §7.3 fixture, the session's ops plus 20 notes.
 ///
 /// `cargo test -p ooxml-xlsx --release --lib journal::tests::measure::rebase_cost_notes -- --ignored --nocapture`
 #[test]
 #[ignore = "a measurement, not a gate"]
 fn rebase_cost_notes() {
-    use crate::journal::SavePolicy;
-    let n = env("OOXML_J0_OPS", 2_000);
+        let n = env("OOXML_J0_OPS", 2_000);
     let runs = env("OOXML_C6_RUNS", 3);
     let off = std::env::var_os("OOXML_NO_COMMENT_PARTS").is_some();
     super::super::rebase::NO_COMMENT_PARTS.with(|c| c.set(off));
@@ -706,37 +675,34 @@ fn rebase_cost_notes() {
         }
         let back: Vec<OpInput> = ops[..plain].iter().rev().cloned().collect();
         let mut seq = Vec::new();
-        let mut t: [(Vec<f64>, Vec<f64>, Vec<f64>); 2] = Default::default();
+        let mut t: (Vec<f64>, Vec<f64>, Vec<f64>) = Default::default();
         for _ in 0..runs {
             let mut wb = Workbook::from_bytes(base.clone()).unwrap();
             for op in &ops {
                 let _ = super::super::op::apply_seq(&mut wb, op);
             }
             seq.push(micros(|| drop(wb.to_bytes().unwrap())) / 1e3);
-            for (i, policy) in [SavePolicy::Reopen, SavePolicy::Rebase].into_iter().enumerate() {
+            {
                 let mut j = Journal::open(base.clone()).unwrap();
-                j.set_save_policy(policy);
                 for op in &ops {
                     let _ = j.append(Api::Native, op.clone());
                 }
-                let before = super::rebase::outcomes();
-                t[i].0.push(micros(|| drop(j.save().unwrap())) / 1e3);
-                if i == 1 {
-                    let after = super::rebase::outcomes();
-                    println!("  first save rebased {} fell back {}", after.0 - before.0, after.1 - before.1);
-                }
-                t[i].1.push(micros(|| {
+                let before = (super::rebase::outcomes(), super::rebase::full_outcomes());
+                t.0.push(micros(|| drop(j.save().unwrap())) / 1e3);
+                println!("  first save rebased {} (full rebuild {})", super::rebase::outcomes() - before.0, super::rebase::full_outcomes() - before.1);
+                t.1.push(micros(|| {
                     for op in &back {
                         let _ = j.append(Api::Native, op.clone());
                     }
                 }) / back.len() as f64);
-                t[i].2.push(micros(|| drop(j.save().unwrap())) / 1e3);
+                t.2.push(micros(|| drop(j.save().unwrap())) / 1e3);
             }
         }
         let s = median(seq);
         println!("rows {rows}: sequential to_bytes {s:.1} ms");
-        for (i, name) in ["save + reopen", "save + rebase"].into_iter().enumerate() {
-            let (a, b, c) = t[i].clone();
+        {
+            let name = "save + rebase";
+            let (a, b, c) = t.clone();
             let (a, c) = (median(a), median(c));
             println!("  {name}: {a:.1} ms ({:.2}x); second session {:.1} us/op, second save {c:.1} ms ({:.2}x)", a / s, median(b), c / s);
         }
@@ -746,15 +712,14 @@ fn rebase_cost_notes() {
 
 /// ADR-0024 C6i: save + rebase of a workbook whose session adds tables (their parts
 /// and the sheet's relationships are re-rendered), against
-/// the reopen the save fell back to before the rule (`OOXML_NO_TABLE_PARTS=1`
+/// the path the save took before the rule (the full rebuild since ADR-0029) (`OOXML_NO_TABLE_PARTS=1`
 /// is that "before"). The §7.3 fixture, the session's ops plus 20 tables.
 ///
 /// `cargo test -p ooxml-xlsx --release --lib journal::tests::measure::rebase_cost_tables -- --ignored --nocapture`
 #[test]
 #[ignore = "a measurement, not a gate"]
 fn rebase_cost_tables() {
-    use crate::journal::SavePolicy;
-    let n = env("OOXML_J0_OPS", 2_000);
+        let n = env("OOXML_J0_OPS", 2_000);
     let runs = env("OOXML_C6_RUNS", 3);
     let off = std::env::var_os("OOXML_NO_TABLE_PARTS").is_some();
     super::super::rebase::NO_TABLE_PARTS.with(|c| c.set(off));
@@ -773,37 +738,34 @@ fn rebase_cost_tables() {
         }
         let back: Vec<OpInput> = ops[..plain].iter().rev().cloned().collect();
         let mut seq = Vec::new();
-        let mut t: [(Vec<f64>, Vec<f64>, Vec<f64>); 2] = Default::default();
+        let mut t: (Vec<f64>, Vec<f64>, Vec<f64>) = Default::default();
         for _ in 0..runs {
             let mut wb = Workbook::from_bytes(base.clone()).unwrap();
             for op in &ops {
                 let _ = super::super::op::apply_seq(&mut wb, op);
             }
             seq.push(micros(|| drop(wb.to_bytes().unwrap())) / 1e3);
-            for (i, policy) in [SavePolicy::Reopen, SavePolicy::Rebase].into_iter().enumerate() {
+            {
                 let mut j = Journal::open(base.clone()).unwrap();
-                j.set_save_policy(policy);
                 for op in &ops {
                     let _ = j.append(Api::Native, op.clone());
                 }
-                let before = super::rebase::outcomes();
-                t[i].0.push(micros(|| drop(j.save().unwrap())) / 1e3);
-                if i == 1 {
-                    let after = super::rebase::outcomes();
-                    println!("  first save rebased {} fell back {}", after.0 - before.0, after.1 - before.1);
-                }
-                t[i].1.push(micros(|| {
+                let before = (super::rebase::outcomes(), super::rebase::full_outcomes());
+                t.0.push(micros(|| drop(j.save().unwrap())) / 1e3);
+                println!("  first save rebased {} (full rebuild {})", super::rebase::outcomes() - before.0, super::rebase::full_outcomes() - before.1);
+                t.1.push(micros(|| {
                     for op in &back {
                         let _ = j.append(Api::Native, op.clone());
                     }
                 }) / back.len() as f64);
-                t[i].2.push(micros(|| drop(j.save().unwrap())) / 1e3);
+                t.2.push(micros(|| drop(j.save().unwrap())) / 1e3);
             }
         }
         let s = median(seq);
         println!("rows {rows}: sequential to_bytes {s:.1} ms");
-        for (i, name) in ["save + reopen", "save + rebase"].into_iter().enumerate() {
-            let (a, b, c) = t[i].clone();
+        {
+            let name = "save + rebase";
+            let (a, b, c) = t.clone();
             let (a, c) = (median(a), median(c));
             println!("  {name}: {a:.1} ms ({:.2}x); second session {:.1} us/op, second save {c:.1} ms ({:.2}x)", a / s, median(b), c / s);
         }
@@ -875,15 +837,14 @@ fn chart_sheet_phases() {
 
 /// ADR-0024 C6j: save + rebase of a workbook whose session adds images (the drawing, its
 /// relationships, the media and the sheet's relationships are re-rendered), against
-/// the reopen the save fell back to before the rule (`OOXML_NO_DRAWING_PARTS=1`
+/// the path the save took before the rule (the full rebuild since ADR-0029) (`OOXML_NO_DRAWING_PARTS=1`
 /// is that "before"). The §7.3 fixture, the session's ops plus 20 images.
 ///
 /// `cargo test -p ooxml-xlsx --release --lib journal::tests::measure::rebase_cost_images -- --ignored --nocapture`
 #[test]
 #[ignore = "a measurement, not a gate"]
 fn rebase_cost_images() {
-    use crate::journal::SavePolicy;
-    let n = env("OOXML_J0_OPS", 2_000);
+        let n = env("OOXML_J0_OPS", 2_000);
     let runs = env("OOXML_C6_RUNS", 3);
     let off = std::env::var_os("OOXML_NO_DRAWING_PARTS").is_some();
     super::super::rebase::NO_DRAWING_PARTS.with(|c| c.set(off));
@@ -903,37 +864,34 @@ fn rebase_cost_images() {
         }
         let back: Vec<OpInput> = ops[..plain].iter().rev().cloned().collect();
         let mut seq = Vec::new();
-        let mut t: [(Vec<f64>, Vec<f64>, Vec<f64>); 2] = Default::default();
+        let mut t: (Vec<f64>, Vec<f64>, Vec<f64>) = Default::default();
         for _ in 0..runs {
             let mut wb = Workbook::from_bytes(base.clone()).unwrap();
             for op in &ops {
                 let _ = super::super::op::apply_seq(&mut wb, op);
             }
             seq.push(micros(|| drop(wb.to_bytes().unwrap())) / 1e3);
-            for (i, policy) in [SavePolicy::Reopen, SavePolicy::Rebase].into_iter().enumerate() {
+            {
                 let mut j = Journal::open(base.clone()).unwrap();
-                j.set_save_policy(policy);
                 for op in &ops {
                     let _ = j.append(Api::Native, op.clone());
                 }
-                let before = super::rebase::outcomes();
-                t[i].0.push(micros(|| drop(j.save().unwrap())) / 1e3);
-                if i == 1 {
-                    let after = super::rebase::outcomes();
-                    println!("  first save rebased {} fell back {}", after.0 - before.0, after.1 - before.1);
-                }
-                t[i].1.push(micros(|| {
+                let before = (super::rebase::outcomes(), super::rebase::full_outcomes());
+                t.0.push(micros(|| drop(j.save().unwrap())) / 1e3);
+                println!("  first save rebased {} (full rebuild {})", super::rebase::outcomes() - before.0, super::rebase::full_outcomes() - before.1);
+                t.1.push(micros(|| {
                     for op in &back {
                         let _ = j.append(Api::Native, op.clone());
                     }
                 }) / back.len() as f64);
-                t[i].2.push(micros(|| drop(j.save().unwrap())) / 1e3);
+                t.2.push(micros(|| drop(j.save().unwrap())) / 1e3);
             }
         }
         let s = median(seq);
         println!("rows {rows}: sequential to_bytes {s:.1} ms");
-        for (i, name) in ["save + reopen", "save + rebase"].into_iter().enumerate() {
-            let (a, b, c) = t[i].clone();
+        {
+            let name = "save + rebase";
+            let (a, b, c) = t.clone();
             let (a, c) = (median(a), median(c));
             println!("  {name}: {a:.1} ms ({:.2}x); second session {:.1} us/op, second save {c:.1} ms ({:.2}x)", a / s, median(b), c / s);
         }
@@ -957,8 +915,7 @@ fn rebase_cost_images() {
 #[ignore = "a measurement, not a gate"]
 fn structural_ops_cost() {
     measuring();
-    use crate::journal::SavePolicy;
-    use crate::journal::op::{DeleteMode, SheetCall};
+        use crate::journal::op::{DeleteMode, SheetCall};
     let n = env("OOXML_J0_OPS", 2_000);
     let runs = env("OOXML_C6_RUNS", 3);
     let rows: Vec<u32> = std::env::var("OOXML_J1G_ROWS")
@@ -1078,7 +1035,6 @@ fn structural_ops_cost() {
                 with_extra.add_sheet("Extra", 1).unwrap();
                 let base2 = with_extra.to_bytes().unwrap();
                 let mut j = Journal::open(base2.clone()).unwrap();
-                j.set_save_policy(SavePolicy::Rebase);
                 for o in &session {
                     let _ = j.append(Api::Native, o.clone());
                 }
@@ -1136,8 +1092,7 @@ fn large_strip_workbook(rows: u32) -> Vec<u8> {
 #[test]
 #[ignore = "a measurement, not a gate"]
 fn strip_insert_cost() {
-    use crate::journal::SavePolicy;
-    let n = env("OOXML_J0_OPS", 2_000);
+        let n = env("OOXML_J0_OPS", 2_000);
     let runs = env("OOXML_C6_RUNS", 3);
     let rows: Vec<u32> = std::env::var("OOXML_J1G_ROWS").unwrap_or_else(|_| "10000,100000".into()).split(',').filter_map(|v| v.trim().parse().ok()).collect();
     #[cfg(test)]
@@ -1180,7 +1135,6 @@ fn strip_insert_cost() {
         let mut t = Vec::new();
         for _ in 0..runs {
             let mut j = Journal::open(base.clone()).unwrap();
-            j.set_save_policy(SavePolicy::Rebase);
             for o in &session {
                 let _ = j.append(Api::Native, o.clone());
             }
@@ -1204,8 +1158,7 @@ fn strip_insert_cost() {
 #[test]
 #[ignore = "a measurement, not a gate"]
 fn save_fixed_cost() {
-    use crate::journal::SavePolicy;
-    measuring();
+        measuring();
     let runs = env("OOXML_C6_RUNS", 3);
     let rows: Vec<u32> = std::env::var("OOXML_J1G_ROWS")
         .unwrap_or_else(|_| "100000".into())
@@ -1232,13 +1185,12 @@ fn save_fixed_cost() {
             cases.push(("B3 string", b3(CellCall::String("x".into()))));
         }
         println!("styled: {styled}");
-        for policy in [SavePolicy::Rebase, SavePolicy::Reopen] {
+        {
             for (name, op) in &cases {
                 let mut t = Vec::new();
                 let mut delta = 0;
                 for _ in 0..runs {
                     let mut j = Journal::open(base.clone()).unwrap();
-                    j.set_save_policy(policy);
                     // a first save, so the timed one starts from a saved shadow
                     j.append(Api::Native, cell(3, 1.25)).unwrap();
                     drop(j.save().unwrap());
@@ -1251,7 +1203,7 @@ fn save_fixed_cost() {
                         crate::workbook::PROF.with(|p| println!("    {name} phases: {:?}", p.borrow()));
                     }
                 }
-                println!("rows {rows} {policy:?} {name:<12} save {:8.1} ms, delta {delta}/{runs}", median(t));
+                println!("rows {rows} {name:<12} save {:8.1} ms, delta {delta}/{runs}", median(t));
             }
         }
     }
@@ -1320,8 +1272,7 @@ fn open_cost() {
 #[ignore = "a measurement, not a gate"]
 fn sheet_state_cost() {
     use crate::SheetState::{Hidden, VeryHidden, Visible};
-    use crate::journal::SavePolicy;
-    use crate::journal::op::BarrierCall::SetSheetState;
+        use crate::journal::op::BarrierCall::SetSheetState;
     use std::hash::{DefaultHasher, Hash, Hasher};
     measuring();
     let n = env("OOXML_J0_OPS", 2_000);
@@ -1353,7 +1304,6 @@ fn sheet_state_cost() {
             let (mut t_append, mut t_save, mut hashes) = (Vec::new(), Vec::new(), std::collections::BTreeSet::new());
             for _ in 0..runs {
                 let mut j = Journal::open(base.clone()).unwrap();
-                j.set_save_policy(SavePolicy::Rebase);
                 for o in &session {
                     let _ = j.append(Api::Native, o.clone());
                 }

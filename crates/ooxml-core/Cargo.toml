@@ -10,6 +10,11 @@ description = "OPC package + lossless XML tree foundation shared by ooxml-rs's E
 include = ["src/**/*.rs", "Cargo.toml", "README.md", "THIRD-PARTY-NOTICES"]
 readme = "README.md"
 
+[features]
+default = ["parallel-deflate"]
+# ADR-0030 §3: deflate a large chunked part on up to 8 threads (native only; the bytes do not change).
+parallel-deflate = []
+
 [dependencies]
 zip = { workspace = true }
 flate2 = { workspace = true }

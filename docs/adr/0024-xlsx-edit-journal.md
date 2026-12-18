@@ -4682,3 +4682,32 @@ Numbers follow the bibliography compiled for this ADR (Evidence, above).
   reopens on a core decline, a failed `rebase_after_save` or style read, and under `Reopen`; ADR-0029
   R2 turns those into `Err` and removes the policy. Test counter `full_outcomes()`; switch
   `FORCE_FULL` with four forced-full oracles; mutant `FullAsVouched`. Details in ADR-0029's note.
+- **ADR-0029 R2: no save reopens its output; `SavePolicy` is gone (2026-12-18).** Step 7 of §7.2 now has
+  three outcomes: the vouched rebase, the full rebuild (R1), or `Err`. A save the core declines, or whose
+  `rebase_after_save`, count read (`base_counts_and_memo` on the full path) or deferred style refresh /
+  `base_style_counts` fails, returns `Error::JournalInternal`; `save` then calls `recover`, which replays the
+  log onto a shadow opened from the **old** Base, so the Base, the log and the commit mark are unchanged
+  (`Err` ⇒ byte-identical, ADR-0029 §1 and §3). The `source` of a declined save is the error a reopen of the
+  output reports first: the save opens the declined output's package metadata
+  (`Package::from_bytes_with` with the shadow's `ParseOptions`) and reports its error; when that passes,
+  `PartTooLarge`/`SpanLimit` report `PartTooLarge { part, limit }` and anything else `Malformed` (ADR-0029
+  §4). **Historical from here:** §7.2 step 7's reopen, §7.4 C6's "Until C6 lands, the shadow is reopened
+  from the output after a save (Q7 (A′))", and Q7 (A′) itself; the J1a reopen and the C6d–C6j "falls back
+  to the reopen" wording describe the save before ADR-0029. **New `Err` cases** (ADR-0029 §2): a core
+  decline of any reason, including the new `RebaseDeclineReason::PartTooLarge` (the core declines a part the
+  save **wrote**, a re-rendered tree or replaced bytes, above `max_part_bytes`, after the metadata checks; a
+  part copied unchanged from the Base is not checked), and a failed rebuild after the core rebase. **§4.5
+  exception (ADR-0029 round 3 m1):** "an accepted Journal always saves" does not cover the size limits of
+  the output the session itself grows, `PackageTooLarge` and `PartTooLarge` on a written part: the save
+  fails, and a shorter log (`truncate`) saves. A part only copied from the Base is never refused, so a
+  Journal `open` accepted still saves when its ops grow no part past the limit. **Removed:** `SavePolicy`,
+  `OOXML_SAVE_POLICY`, `DEFAULT_POLICY`, `set_save_policy`, `PolicyGuard`, the `NoReopen` mutant, the
+  Reopen-only proptests and fixed cases, `outcomes().1`. **CI time:** CI times, from the "test, clippy, codegen --check" job's log (wall clock in a parallel run,
+  start taken as the "running for over 60 seconds" line minus 60 s): the deleted reopen tests, last
+  run on main `c9c9434e`'s CI (they cannot run in this PR's), took about 182 s
+  (`oracle12_under_reopen`), 132 s (its structural twin), 115 s and 88 s
+  (`bisimulation_after_a_reopened_save` and its structural twin), about 517 s in all; the
+  forced-full runs in PR #629's CI (head `b2aa4eca`) took about 137 s and 110 s (oracle 12 and
+  12s) and 88 s and 64 s (oracle 13 and 13s), about 399 s. The `ooxml-xlsx` lib suite took
+  2,193 s on main `c9c9434e` and 1,544 s on PR #629; the job took 54 min and 40 min (the
+  runners differ, so the difference is not all R2's). Details in ADR-0029's note R2.

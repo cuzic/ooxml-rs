@@ -501,6 +501,99 @@ fn a_rebased_part_has_the_compression_of_the_output() {
     same_package(&pkg, &reopened, &out).unwrap();
 }
 
+/// The declared size of `name` in `data`'s zip.
+fn entry_size(data: &[u8], name: &str) -> u64 {
+    ZipArchive::new(Cursor::new(data.to_vec())).unwrap().by_name(name).unwrap().size()
+}
+
+/// ADR-0029 §4 (owner decision 4): a part the save wrote above `max_part_bytes`
+/// declines with `PartTooLarge`, both a re-rendered tree and replaced bytes. The
+/// bytes are `to_bytes()`'s; an open of them reads the metadata, and a read of
+/// that part is refused as the decline says.
+#[test]
+fn a_written_part_over_max_part_bytes_is_declined_like_a_read_refuses_it() {
+    use crate::xml::{RawAttr, SStr, mark_path_dirty, node_at_mut};
+    let data = fixture("xlsx/poi/shared_formulas.xlsx");
+    let limit = entry_size(&data, SHEET) + 10;
+    let options = ParseOptions::default().with_max_part_bytes(limit);
+    for tree in [true, false] {
+        let mut pkg = Package::from_bytes_with(data.clone(), options).unwrap();
+        if tree {
+            let doc = pkg.xml_part_mut(SHEET).unwrap();
+            node_at_mut(doc.root_mut(), &[]).push_attr(RawAttr { name: crate::name::XName::new("".into(), "zz", None), value: SStr::from("x".repeat(100).as_str()) });
+            mark_path_dirty(doc.root_mut(), &[]).mark_own_dirty();
+        } else {
+            pkg.set_part(SHEET, vec![b' '; usize::try_from(limit).unwrap() + 1]).unwrap();
+        }
+        let before = pkg.to_bytes().unwrap();
+        let (out, rebase) = pkg.to_bytes_rebasable().unwrap();
+        assert_eq!(&out[..], &before[..], "tree {tree}");
+        let declined = rebase.unwrap_err();
+        assert_eq!((declined.reason, declined.part.as_str()), (RebaseDeclineReason::PartTooLarge, SHEET), "tree {tree}");
+        assert_eq!(pkg.to_bytes().unwrap(), before, "tree {tree}: a decline changes nothing");
+        let reopened = Package::from_bytes_with(out, options).unwrap();
+        std::assert_matches!(reopened.read_part(SHEET), Err(Error::PartTooLarge { part, limit: l }) if part == SHEET && l == limit);
+    }
+}
+
+/// PR #629 m1: the check is the read's (`declared > limit`): a written part of exactly
+/// `max_part_bytes` rebases and reads back, one byte more declines.
+#[test]
+fn a_written_part_of_exactly_max_part_bytes_rebases() {
+    let data = fixture("xlsx/poi/shared_formulas.xlsx");
+    let limit = entry_size(&data, SHEET) + 10;
+    let options = ParseOptions::default().with_max_part_bytes(limit);
+    let len = usize::try_from(limit).unwrap();
+    let mut pkg = Package::from_bytes_with(data.clone(), options).unwrap();
+    pkg.set_part(SHEET, vec![b' '; len]).unwrap();
+    let (out, rebase) = pkg.to_bytes_rebasable().unwrap();
+    pkg.rebase_after_save(rebase.expect("a part of exactly the limit rebases")).unwrap();
+    assert_eq!(pkg.read_part(SHEET).unwrap().len(), len);
+    assert_eq!(Package::from_bytes_with(out, options).unwrap().read_part(SHEET).unwrap().len(), len);
+    let mut pkg = Package::from_bytes_with(data, options).unwrap();
+    pkg.set_part(SHEET, vec![b' '; len + 1]).unwrap();
+    assert_eq!(pkg.to_bytes_rebasable().unwrap().1.unwrap_err().reason, RebaseDeclineReason::PartTooLarge);
+}
+
+/// ADR-0029 round 2 M1: a part copied from the original unchanged is not checked,
+/// however large: the output's copy is the original's, and opens as it did.
+#[test]
+fn a_copied_part_over_max_part_bytes_is_not_declined() {
+    let data = fixture("xlsx/poi/shared_formulas.xlsx");
+    let options = ParseOptions::default().with_max_part_bytes(entry_size(&data, SHEET) - 1);
+    let mut pkg = Package::from_bytes_with(data, options).unwrap();
+    pkg.set_part("docProps/app.xml", b"<Properties/>".to_vec()).unwrap();
+    let (out, rebase) = pkg.to_bytes_rebasable().unwrap();
+    pkg.rebase_after_save(rebase.expect("a copied part is not checked")).unwrap();
+    Package::from_bytes_with(out, options).unwrap();
+}
+
+/// ADR-0029 round 2 m2: `PartTooLarge` is declined after the metadata checks, in a
+/// reopen's order.
+#[test]
+fn a_written_part_over_the_limit_declines_after_the_metadata_checks() {
+    let data = fixture("xlsx/poi/shared_formulas.xlsx");
+    let total: u64 = {
+        let mut a = ZipArchive::new(Cursor::new(data.clone())).unwrap();
+        (0..a.len()).map(|i| a.by_index_raw(i).unwrap().size()).sum()
+    };
+    let big = vec![b' '; usize::try_from(total).unwrap() + 2_000];
+    // Strict, with a written part above the limit
+    let options = ParseOptions::default().with_max_part_bytes(entry_size(&data, SHEET) + 10);
+    let mut pkg = Package::from_bytes_with(data.clone(), options).unwrap();
+    let rels = String::from_utf8(pkg.read_part("_rels/.rels").unwrap()).unwrap();
+    let strict = rels.replace("http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument", "http://purl.oclc.org/ooxml/officeDocument/relationships/officeDocument");
+    assert_ne!(strict, rels);
+    pkg.set_part("_rels/.rels", strict.into_bytes()).unwrap();
+    pkg.set_part(SHEET, big.clone()).unwrap();
+    assert_eq!(pkg.to_bytes_rebasable().unwrap().1.unwrap_err().reason, RebaseDeclineReason::StrictPackage);
+    // above `max_package_bytes`, with a written part above the part limit
+    let options = options.with_max_package_bytes(total + 1_000);
+    let mut pkg = Package::from_bytes_with(data, options).unwrap();
+    pkg.set_part(SHEET, big).unwrap();
+    assert_eq!(pkg.to_bytes_rebasable().unwrap().1.unwrap_err().reason, RebaseDeclineReason::PackageTooLarge);
+}
+
 /// Every hand mutant of the package half, with the test that kills it.
 #[test]
 fn package_mutants_are_killed() {
@@ -511,7 +604,7 @@ fn package_mutants_are_killed() {
         }
     };
     type Killer = Box<dyn Fn() + std::panic::RefUnwindSafe>;
-    let cases: [(Mutant, &str, Killer); 12] = [
+    let cases: [(Mutant, &str, Killer); 13] = [
         (Mutant::OldArchiveKept, "package_rebase_equals_reopen_on_fixtures", Box::new(small)),
         (Mutant::IndexesKept, "removing_an_original_part_renumbers_the_zip_indexes", Box::new(removing_an_original_part_renumbers_the_zip_indexes)),
         (Mutant::DetachedKept, "detached_replaced_and_added_parts_become_ordinary_parts_of_the_new_original", Box::new(detached_replaced_and_added_parts_become_ordinary_parts_of_the_new_original)),
@@ -524,6 +617,7 @@ fn package_mutants_are_killed() {
         (Mutant::SpellingFlagKept, "a_spelling_preference_on_a_clean_kept_part_does_not_survive_a_rebase", Box::new(clean_kept_part_spelling_case)),
         (Mutant::SizeLimitIgnored, "an_output_over_max_package_bytes_is_declined_like_a_reopen_refuses_it", Box::new(an_output_over_max_package_bytes_is_declined_like_a_reopen_refuses_it)),
         (Mutant::CompressionKept, "a_rebased_part_has_the_compression_of_the_output", Box::new(a_rebased_part_has_the_compression_of_the_output)),
+        (Mutant::PartLimitOnKeep, "a_copied_part_over_max_part_bytes_is_not_declined", Box::new(a_copied_part_over_max_part_bytes_is_not_declined)),
     ];
     for (m, killer, f) in cases {
         assert!(panics_with(m, &*f), "{m:?} survives {killer}");
