@@ -181,7 +181,8 @@ fn chunked_first_save_size_and_time() {
     println!("to_bytes, sheet untouched (rest of the save): {rest_ms:.1} ms (median of 3)");
     println!("to_bytes, one stream: {plain_ms:.1} ms, entry {plain_len} bytes");
     println!(
-        "to_bytes, chunked (1 thread): {split_ms:.1} ms, entry {split_len} bytes ({:+.2}%)",
+        "to_bytes, chunked (this build: parallel-deflate {}): {split_ms:.1} ms, entry {split_len} bytes ({:+.2}%)",
+        cfg!(feature = "parallel-deflate"),
         (split_len as f64 / plain_len as f64 - 1.0) * 100.0
     );
 }

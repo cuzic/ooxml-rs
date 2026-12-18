@@ -98,6 +98,10 @@ pub(crate) fn deflate_chunk(chunk: &[u8], level: u32, mut capacity: usize, scrat
             }
             return scratch.as_slice().to_vec();
         }
+        #[cfg(test)]
+        if mutated!(ChunkRetriesSameCompressor) {
+            return retry_same_compressor(chunk, compress, std::mem::take(scratch));
+        }
         capacity = bound(chunk.len()).max(capacity.saturating_mul(2));
     }
 }
@@ -128,16 +132,71 @@ fn deflate_chunk_in_steps(chunk: &[u8], level: u32, capacity: usize) -> Vec<u8> 
     }
 }
 
+/// How many workers deflate a part of `len` bytes cut into `chunks` (§3):
+/// `min(8, cpus, chunks)` at or above 4 MiB on native targets with
+/// `parallel-deflate`, one otherwise. `cpus` is asked only above the
+/// threshold, since `available_parallelism` reads cgroup files on Linux. The
+/// bytes do not depend on the answer (§1).
+fn workers(len: usize, chunks: usize, cpus: impl FnOnce() -> usize) -> usize {
+    cfg_select! {
+        all(feature = "parallel-deflate", not(target_family = "wasm")) => {
+            /// Most workers on one part (ADR-0030 §0 item 3).
+            const MAX_WORKERS: usize = 8;
+            /// Less text than this is deflated inline (§3, round 2 m7 rule; numbers in the ADR note).
+            const INLINE_BELOW: usize = 4 << 20;
+            if len < INLINE_BELOW { 1 } else { cpus().min(MAX_WORKERS).min(chunks) }
+        }
+        _ => {
+            let _ = (len, chunks, cpus);
+            1
+        }
+    }
+}
+
+/// The `ChunkRetriesSameCompressor` mutant (ADR-0030 D2): a short output is
+/// finished by calling the same compressor again instead of restarting.
+#[cfg(test)]
+fn retry_same_compressor(chunk: &[u8], mut compress: Compress, mut out: Vec<u8>) -> Vec<u8> {
+    loop {
+        out.reserve(bound(chunk.len()));
+        let rest = &chunk[compress.total_in() as usize..];
+        compress.compress_vec(rest, &mut out, FlushCompress::Full).expect("deflate");
+        if compress.total_in() == chunk.len() as u64 && out.capacity() - out.len() > 6 {
+            return out;
+        }
+    }
+}
+
 /// The chunked stream of `text` and its CRC-32.
 pub(crate) fn deflate_chunked(text: &[u8], ranges: &[Range<usize>], level: u32) -> (Vec<u8>, u32) {
+    let cpus = || std::thread::available_parallelism().map_or(1, std::num::NonZero::get);
+    deflate_chunked_with(text, ranges, level, workers(text.len(), ranges.len(), cpus), None)
+}
+
+/// [`deflate_chunked`] on a forced number of workers, with an initial
+/// capacity for every chunk's first call (`None`: the §1 bound).
+pub(crate) fn deflate_chunked_with(
+    text: &[u8], ranges: &[Range<usize>], level: u32, workers: usize, capacity: Option<usize>,
+) -> (Vec<u8>, u32) {
+    let capacity = |chunk: &[u8]| capacity.unwrap_or_else(|| bound(chunk.len()));
     let mut stream = Vec::new();
+    let workers = workers.min(ranges.len());
+    if workers > 1 {
+        for out in deflate_on_workers(text, ranges, level, workers, &capacity) {
+            stream.extend_from_slice(&out);
+        }
+    } else {
+        // one thread: each chunk goes straight into the stream, no per-chunk output is held
+        let mut scratch = Vec::new();
+        for range in ranges {
+            let chunk = &text[range.clone()];
+            stream.extend_from_slice(&deflate_chunk(chunk, level, capacity(chunk), &mut scratch));
+        }
+    }
     let mut crc = crc32fast::Hasher::new();
-    let mut scratch = Vec::new();
     for (i, range) in ranges.iter().enumerate() {
-        let chunk = &text[range.clone()];
-        stream.extend_from_slice(&deflate_chunk(chunk, level, bound(chunk.len()), &mut scratch));
         let mut one = crc32fast::Hasher::new();
-        one.update(chunk);
+        one.update(&text[range.clone()]);
         if i == 0 || !mutated!(ChunkCrcFirstOnly) {
             crc.combine(&one);
         }
@@ -146,6 +205,57 @@ pub(crate) fn deflate_chunked(text: &[u8], ranges: &[Range<usize>], level: u32) 
         stream.extend_from_slice(&[0x03, 0x00]);
     }
     (stream, crc.finalize())
+}
+
+/// Deflates every chunk on `workers` threads, the caller's included, each
+/// taking chunk indexes from a shared counter (§3). A thread that cannot be
+/// started (`RLIMIT_NPROC`, a pids limit) leaves its share to the others, down
+/// to the caller alone. The outputs come back in chunk order, whatever order
+/// the workers finish in.
+fn deflate_on_workers(
+    text: &[u8], ranges: &[Range<usize>], level: u32, workers: usize, capacity: &(dyn Fn(&[u8]) -> usize + Sync),
+) -> Vec<Vec<u8>> {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    let next = AtomicUsize::new(0);
+    let (tx, rx) = std::sync::mpsc::channel();
+    let mut outputs = vec![Vec::new(); ranges.len()];
+    let work = |tx: std::sync::mpsc::Sender<(usize, Vec<u8>)>| {
+        let mut scratch = Vec::new();
+        loop {
+            let i = next.fetch_add(1, Ordering::Relaxed);
+            let Some(range) = ranges.get(i) else { break };
+            let chunk = &text[range.clone()];
+            let out = deflate_chunk(chunk, level, capacity(chunk), &mut scratch);
+            if tx.send((i, out)).is_err() {
+                break;
+            }
+        }
+    };
+    #[cfg(test)]
+    let mutant = crate::xml::mutant::active();
+    std::thread::scope(|s| {
+        for _ in 1..workers {
+            let tx = tx.clone();
+            let spawned = if mutated!(ChunkSpawnFails) {
+                Err(std::io::Error::from(std::io::ErrorKind::WouldBlock))
+            } else {
+                std::thread::Builder::new().spawn_scoped(s, move || {
+                    #[cfg(test)]
+                    crate::xml::mutant::set(mutant);
+                    work(tx);
+                })
+            };
+            if spawned.is_err() {
+                break;
+            }
+        }
+        work(tx);
+        for (k, (i, out)) in rx.into_iter().enumerate() {
+            let at = if mutated!(ChunkCompletionOrder) { k } else { i };
+            outputs[at] = out;
+        }
+    });
+    outputs
 }
 
 /// A zip with one `Deflated` entry holding `data`, with the header fields

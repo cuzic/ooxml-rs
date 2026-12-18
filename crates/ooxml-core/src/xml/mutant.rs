@@ -62,6 +62,12 @@ pub(crate) enum Mutant {
     ChunkGrowsInSteps,
     /// ADR-0030 D1: parts under 1 MiB are chunked too.
     ChunkAnySize,
+    /// ADR-0030 D2: chunk outputs are assembled in the order the workers finish them.
+    ChunkCompletionOrder,
+    /// ADR-0030 D2: a short output calls `compress_vec` again on the same compressor instead of restarting.
+    ChunkRetriesSameCompressor,
+    /// Not a mutant: a test hook (ADR-0030 D2, PR #630 M1). Every worker thread fails to start.
+    ChunkSpawnFails,
 }
 
 thread_local! {
@@ -71,6 +77,16 @@ thread_local! {
 /// Is `m` switched on in this thread?
 pub(crate) fn on(m: Mutant) -> bool {
     ACTIVE.with(|a| a.get() == Some(m))
+}
+
+/// The mutant switched on in this thread, to carry into a worker thread.
+pub(crate) fn active() -> Option<Mutant> {
+    ACTIVE.with(Cell::get)
+}
+
+/// Switches `m` on (or every mutant off) in this thread.
+pub(crate) fn set(m: Option<Mutant>) {
+    ACTIVE.with(|a| a.set(m));
 }
 
 /// Runs `f` with `m` switched on; whether it panicked.
