@@ -579,6 +579,8 @@ Acceptance:
     and asserts that the save's `source` equals that error, field for field.
   - **A once-only `RebaseFails` fault.** The source is the fault's error.
     `a_failed_rebase_is_a_reopen` becomes `a_failed_rebase_fails_the_save_and_changes_nothing`.
+  - **A failed full rebuild (PR #623 n2).** A hook like `RebaseFails` fails just before `from_package`.
+  - **A failed `sst` count (PR #623 n1).** A hook makes `sst_counts_after_compaction` fail (the `full` upgrade).
   - **In the core:**
     - a `PartTooLarge` decline for a written part (`Tree` and `Bytes`); the declined bytes
       equal `to_bytes()`'s, and `Package::from_bytes_with` of them reads the metadata but
@@ -707,7 +709,10 @@ were:
   `base_counts_and_memo`, as `Journal::open` does; the deferred style refresh is not run and the
   memo is the one `open` takes. Round 3 n3: the plan the serialization returned is marked `full`
   when `sst_after` is `None` (the serialization does not depend on `full`), and the old-order
-  refresh now runs only when there is no plan. No public API, error or output byte changes.
+  refresh now runs only when there is no plan. No public API or output byte changes. One result
+  changes (PR #623 review m2): an unvouched save that writes a part above `max_part_bytes` was an
+  `Err` under main's reopen and is `Ok` under R1. §6 accepts this, and R2's core check makes it an
+  `Err` again.
   (b) *Tests.* Fixed two- or three-save cases, each compared under Reopen (same bytes), with a
   fresh open after each save (`check_shadow`, `compare`) and with a fresh Journal on the previous
   output running the same step: a worksheet chart after a rename and after a structural op (the
@@ -732,7 +737,7 @@ were:
   100k 14.3 -> 9.0, full 100k 9.0 -> 7.0, rebase 100k 7.0 -> 6.1, reopen 10k 6.1 -> 6.3, full 10k
   6.3 -> 6.4, rebase 10k 6.4 -> 6.6. No row went above 16, so none was measured again. The
   forward full row at 100,000 rows (5.14×) ran while the load rose to 14.7; its second save
-  (3.81×) and the reverse run (4.09×) agree with S2's spike figure.
+  (3.81×) and the reverse run (4.09×) agree with S3's provisional figure.
 
 ## Appendix A. The spike patch
 

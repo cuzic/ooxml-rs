@@ -2390,6 +2390,11 @@ fn full_sessions(base: &[u8], p: SavePolicy, m: Option<SaveMutant>, steps: &[Ful
             }
         }
         let mut fresh = open(&out, None);
+        // PR #623 m1: a full save keeps the caches `open` keeps; dropping one changes no byte, only the reads
+        let caches = |j: &Journal| (j.shadow.sst_scan.is_some(), j.style_scan.is_some());
+        if p == SavePolicy::Rebase && s.full && caches(&j) != caches(&fresh) {
+            return Err(format!("{}: the full save keeps the caches {:?}, a fresh open {:?}", s.when, caches(&j), caches(&fresh)));
+        }
         check_shadow(&mut j, &mut fresh, s.when)?;
         compare(&mut j, &mut fresh, s.when)?;
         let mut again = open(outs.last().map_or(base, Vec::as_slice), None);
