@@ -848,17 +848,45 @@ fn print_reference_edit_strips_the_formulas_that_read_it() {
     assert_l1_except(&input, &wb.to_bytes().unwrap(), &["xl/workbook.xml"]);
 }
 
-/// #628: the strip brings the name edit's guard: under iterative calculation a reader refuses,
-/// and the refusal changes nothing.
+/// #628 M2/M1 (owner 2026-12-19): where the strip would refuse (iterative calculation, a rich-value
+/// or macro-sheet dependent), and with a UTF-16, DTD or malformed XML part (no part scan), the
+/// print-reference edit is `Ok` and changes only the definition in `xl/workbook.xml`, as before.
 #[test]
-fn print_reference_edit_refuses_under_iteration_atomically() {
-    let row = r#"<row r="1"><c r="A1"><f>ROWS(Print_Area)</f><v>1</v></c></row>"#;
+fn print_reference_edit_refuses_nothing_new() {
     let defs = r#"<definedName name="_xlnm.Print_Area" localSheetId="0">S!$A$1</definedName>"#;
-    let input = book(&[("S", row)], defs, r#"<calcPr iterate="1"/>"#);
-    let mut wb = Workbook::from_bytes(input.clone()).unwrap();
-    assert_matches!(wb.worksheet().unwrap().set_print_references(false, &["S!$A$1:$A$3".into()]), Err(Error::IterativeCalculation));
-    assert_unchanged(&wb, &input);
-    assert_eq!(wb.to_bytes().unwrap(), input);
+    let as_before = |input: &[u8], sheet: usize| {
+        let mut wb = Workbook::from_bytes(input.to_vec()).unwrap();
+        wb.worksheet_by_index(sheet).unwrap().set_print_references(false, &["S!$A$1:$A$3".into()]).unwrap();
+        let out = wb.to_bytes().unwrap();
+        assert_l1_except(input, &out, &["xl/workbook.xml"]);
+        let want = String::from_utf8(part(input, "xl/workbook.xml")).unwrap().replace(">S!$A$1<", ">S!$A$1:$A$3<");
+        assert_eq!(String::from_utf8(part(&out, "xl/workbook.xml")).unwrap(), want);
+    };
+    let iterate = r#"<calcPr iterate="1"/>"#;
+    for (cells, calc) in [
+        (r#"<c r="A1"><f>INDIRECT("B1")</f><v>1</v></c>"#, iterate),
+        (r#"<c r="A1"><f>CELL("filename",B1)</f><v>1</v></c>"#, iterate),
+        (r#"<c r="A1"><f>ROWS(Print_Area)</f><v>1</v></c>"#, iterate),
+        (r#"<c r="A1" vm="1"><f>ROWS(Print_Area)</f><v>1</v></c>"#, ""),
+    ] {
+        as_before(&book(&[("S", &format!(r#"<row r="1">{cells}</row>"#))], defs, calc), 0);
+    }
+    // a macro sheet's `Everything` formula (`RETURN()`) depends on the changed name
+    let input = read("poi/xlmmacro.xlsm");
+    let m = patched(&input, "xl/macrosheets/sheet1.xml", "<sheetData/>", r#"<sheetData><row r="1"><c r="A1"><f>RETURN()</f></c></row></sheetData>"#);
+    // (without its `mc:AlternateContent`, which the lens cannot order `definedNames` against)
+    let w = text(&input, "xl/workbook.xml");
+    let (from, to) = (w.find("<mc:AlternateContent").unwrap(), w.find("</mc:AlternateContent>").unwrap() + "</mc:AlternateContent>".len());
+    let w = format!("{}{}", &w[..from], &w[to..])
+        .replacen("</sheets>", r#"</sheets><definedNames><definedName name="_xlnm.Print_Area" localSheetId="1">S!$A$1</definedName></definedNames>"#, 1)
+        .into_bytes();
+    as_before(&rebuild(&input, &[("xl/macrosheets/sheet1.xml", m), ("xl/workbook.xml", w)]), 1);
+
+    let constant = book(&[("S", r#"<row r="1"><c r="A1"><v>1</v></c></row>"#)], defs, "");
+    let utf16: Vec<u8> = [0xFF, 0xFE].into_iter().chain("<a/>".encode_utf16().flat_map(u16::to_le_bytes)).collect();
+    for item in [utf16, br#"<!DOCTYPE a [<!ENTITY e "x">]><a>&e;</a>"#.to_vec(), b"<a><b></a>".to_vec()] {
+        as_before(&rebuild(&constant, &[("customXml/item1.xml", item)]), 0);
+    }
 }
 
 #[test]

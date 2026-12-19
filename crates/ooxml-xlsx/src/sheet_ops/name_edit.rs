@@ -28,7 +28,7 @@ impl Workbook {
         part: String,
         sheet: XmlDocument,
     ) -> Result<()> {
-        self.commit_name_edit(doc, Some((part, sheet)), Keep::ALL)
+        self.commit_name_edit(doc, Some((part, sheet)), Keep::ALL, false)
     }
 
     pub(super) fn commit_name_edit(
@@ -36,6 +36,7 @@ impl Workbook {
         doc: XmlDocument,
         sheet: Option<(String, XmlDocument)>,
         keep: Keep,
+        print_refs: bool,
     ) -> Result<()> {
         // a refused edit leaves no record (ADR-0024 C3c)
         self.structural_calc = None;
@@ -54,6 +55,9 @@ impl Workbook {
             narrow: Some((0..self.sheets.len()).map(Some).collect()),
             ..Change::default()
         };
+        // #628 (owner 2026-12-19): print references refuse nothing they did not; this is
+        // their old change (the workbook part only, no strip, no record)
+        let fallback = print_refs.then(|| (doc.clone(), Change { keep: change.keep, narrow: change.narrow.clone(), ..Change::default() }));
         change.docs.insert(self.workbook_part.clone(), doc);
         change.docs.extend(sheet);
         let mut inv = None;
@@ -76,8 +80,9 @@ impl Workbook {
                     }
                 }
             }
-            // Reuse opened trees, but do not retain every XML part in memory.
-            for part in self.pkg.part_names() {
+            // Reuse opened trees, but do not retain every XML part in memory. Print references
+            // skip the scan: it could refuse where they never did (#628 M1).
+            for part in self.pkg.part_names().filter(|_| !print_refs) {
                 let ct = self
                     .pkg
                     .content_type(part)
@@ -122,7 +127,14 @@ impl Workbook {
             let old = self.graph.replace(Graph::build(&env, &self.census));
             let result = self.invalidate(&mut change, &[], Vec::new(), &[]);
             self.graph = old;
-            inv = Some(result?);
+            match (result, fallback) {
+                (Ok(result), _) => inv = Some(result),
+                (Err(_), Some((doc, old))) => {
+                    change = old;
+                    change.docs.insert(self.workbook_part.clone(), doc);
+                }
+                (Err(e), None) => return Err(e),
+            }
         }
         self.commit(change, |_, _| Ok(()))?;
         // No cell is deleted: calcChain stays and `sst_cells_removed` is 0, as for

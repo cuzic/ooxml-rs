@@ -250,6 +250,22 @@ fn a_print_reference_op_strips_a_formula_that_reads_it() {
     }
 }
 
+/// #628 M2: under iterative calculation the strip would refuse, so the op keeps the reader's
+/// cache and leaves no record, as the sequential call does (oracle 1, oracle 12).
+#[test]
+fn a_print_reference_op_under_iteration_changes_only_the_definition() {
+    let base = rezip_replace(&print_area_base(), "xl/workbook.xml", r#"<calcPr calcId="191029"/>"#, r#"<calcPr calcId="191029" iterate="1"/>"#);
+    for ops in [vec![prints(0, false, &["Sheet1!$A$1:$A$2"])], vec![prints(0, false, &["Sheet1!$A$1:$A$2"]), prints(0, true, &["Sheet1!$1:$1"])]] {
+        let mut j = Journal::open(base.clone()).unwrap();
+        run_ops(&mut j, &ops);
+        assert!(j.calcs.is_empty(), "{ops:?}: no record");
+        let out = check(&base, &ops);
+        assert!(cell_xml(&sheet1(&out), "C3").contains("<v>4</v>"), "{ops:?}: the cache stays");
+        assert!(!part(&out, "xl/workbook.xml").contains("fullCalcOnLoad"), "{ops:?}");
+        assert!(replays(&base, &ops, None), "{ops:?}");
+    }
+}
+
 #[test]
 fn mutant_name_calc_dropped_keeps_a_print_area_readers_cache() {
     let ops = vec![prints(0, false, &["Sheet1!$A$1:$A$2"])];
