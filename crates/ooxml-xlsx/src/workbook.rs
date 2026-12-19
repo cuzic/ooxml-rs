@@ -246,12 +246,10 @@ pub struct Workbook {
     /// drops it when the document changes (`Journal::append`, `save`,
     /// `shadow_mut`); never cloned.
     pub(crate) parked_strings: Option<crate::registry::strings::SharedStrings>,
-    /// The Journal shadow only: the `t="s"` count of each census sheet of the package's original
-    /// archive (the Base), from the open's (or a reopen's) style activation. Every `sst`
-    /// activation, at a string write or at the save's R4, reads again only the sheets whose text
-    /// it cannot derive ([`SharedStrings::activate_with`](crate::registry::strings::SharedStrings::activate_with)).
-    /// Taken by every save (a rebased or failed one leaves none) and by a rebase of the package.
-    pub(crate) sst_scan: Option<crate::registry::styles::SharedCounts>,
+    /// What the registries' activations read of each text, keyed by its source id (ADR-0032 §5):
+    /// the style scan, the save's output scans and the `t="s"` counts in one memo, which needs no
+    /// invalidation (a text never changes). Filled by the Journal's activations; cloned by `fork`.
+    pub(crate) text_memo: crate::registry::text_memo::TextMemo,
     pub(crate) poisoned: Option<String>,
     /// Phase2 registries (ADR-0006), activated by the first write that
     /// needs them.
@@ -312,8 +310,8 @@ impl Workbook {
             #[cfg(test)]
             string_activations: self.string_activations,
             parked_strings: None,
-            // the clone shares the package's original archive the counts describe
-            sst_scan: self.sst_scan.clone(),
+            // the fork shares the package's original archive, so its texts' entries hold
+            text_memo: self.text_memo.clone(),
             poisoned: self.poisoned.clone(),
             registries: self.registries.clone(),
             style_registry_revision: self.style_registry_revision,
@@ -468,7 +466,7 @@ impl Workbook {
             #[cfg(test)]
             string_activations: 0,
             parked_strings: None,
-            sst_scan: None,
+            text_memo: Default::default(),
             poisoned: None,
             registries: Default::default(),
             style_registry_revision: 0,

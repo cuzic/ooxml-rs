@@ -102,15 +102,15 @@ fn restage_with(wb: &mut crate::Workbook, f: &str) {
 fn delete_scan_is_whole(before: fn(&mut crate::Workbook), after: fn(&mut crate::Workbook)) -> (bool, usize) {
     let verify = VERIFY_SCAN_MEMO.replace(false);
     let mut wb = crate::Workbook::from_bytes(base()).unwrap();
-    let (_, memo) = Styles::activate_with(&mut wb, None).unwrap();
+    Styles::activate_with(&mut wb, true).unwrap();
     before(&mut wb);
     wb.delete_sheet("Extra").unwrap();
     assert!(wb.pkg.is_detached(SHEET1), "the delete does not stage Sheet1");
     after(&mut wb);
     let hits = SCAN_DELTA_HITS.get();
-    let (with, with_scan) = Styles::activate_with(&mut wb, Some(&memo)).unwrap();
+    let (with, with_scan) = Styles::activate_with(&mut wb, true).unwrap();
     let hits = SCAN_DELTA_HITS.get() - hits;
-    let (whole, whole_scan) = Styles::activate_with(&mut wb, None).unwrap();
+    let (whole, whole_scan) = Styles::activate_with(&mut wb, false).unwrap();
     VERIFY_SCAN_MEMO.set(verify);
     (with.dump() == whole.dump() && with_scan == whole_scan, hits)
 }
@@ -124,20 +124,58 @@ fn the_views_only_sheet_takes_the_style_delta_until_a_registry_edit() {
     assert_eq!(delete_scan_is_whole(restage, |_| {}), (true, 0));
 }
 
+/// ADR-0032 §7: the text memo looked up by part name takes the Base's entry for the restaged
+/// sheet (clean, so the entry is taken as it is) and keeps the Base's maximum (1) where the output
+/// has 3. By source id the restaged tree's text has no entry.
+#[test]
+fn mutant_text_memo_by_name_is_killed() {
+    let _g = Guard::set(Hook::TextMemoByName);
+    assert!(!delete_scan_is_whole(|_| {}, restage).0);
+}
+
+/// A Journal session: `Sheet1` restaged from text with another formula in `C1` after the delete
+/// that stages it for `select_tab` (or before it, `restage_first`), a write, a save; whether the
+/// rebase's census and the shadow equal a fresh open (`VERIFY_VIEWS_ONLY` compares a copied
+/// census with a scan and panics). The restage does not rebuild the census, so with
+/// `restage_first` the delete's narrowed rebuild keeps a stale slice for `Sheet1` (not touched):
+/// `VERIFY_NARROW` is off then, and the rebase must scan the replaced sheet.
+fn restaged_views_only_save_is_right(restage_first: bool) -> bool {
+    let narrow = crate::workbook::VERIFY_NARROW.replace(!restage_first);
+    let r = std::panic::catch_unwind(|| {
+        let mut j = open(&base(), None);
+        if restage_first {
+            restage_with(&mut j.shadow, "A1*5+A2");
+        }
+        run_ops(&mut j, &[del("Extra")]);
+        if !restage_first {
+            restage_with(&mut j.shadow, "A1*5+A2");
+        }
+        run_ops(&mut j, &[num("A2", 6.0)]);
+        let out = j.save().unwrap();
+        let mut fresh = open(&out, None);
+        check_shadow(&mut j, &mut fresh, "restaged").is_ok() && compare(&mut j, &mut fresh, "restaged").is_ok()
+    })
+    .unwrap_or(false);
+    crate::workbook::VERIFY_NARROW.set(narrow);
+    r
+}
+
 /// Mutant: a registry edit leaves the set alone, so the restaged sheet passes for its original's
-/// parse (clean, so the memo's entry is taken as it is) and the scan keeps the Base's maximum (1)
-/// where the output has 3.
+/// parse and the rebase copies the census of the old formula (since ADR-0032 G2 the text memo no
+/// longer reads the set: the rebase's check kills it).
 #[test]
 fn mutant_views_only_kept_on_a_registry_edit_is_killed() {
+    assert!(restaged_views_only_save_is_right(false));
     let _g = Guard::set(Hook::ViewsOnlyKeptOnRegistryEdit);
-    assert!(!delete_scan_is_whole(|_| {}, restage).0);
+    assert!(!restaged_views_only_save_is_right(false));
 }
 
 /// Mutant: a sheet that was already detached (restaged from new text) is recorded too.
 #[test]
 fn mutant_views_only_takes_a_detached_sheet_is_killed() {
+    assert!(restaged_views_only_save_is_right(true));
     let _g = Guard::set(Hook::ViewsOnlyTakesDetached);
-    assert_eq!(delete_scan_is_whole(restage, |_| {}), (false, 1));
+    assert!(!restaged_views_only_save_is_right(true));
 }
 
 /// A structural op after the delete rebuilds the workbook (`rebuild_narrow`), which clears the set:

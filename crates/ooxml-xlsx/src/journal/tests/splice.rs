@@ -172,7 +172,7 @@ fn a_splice_is_one_logged_op_of_up_to_three_steps() {
     // two structural steps, two epochs; the splice is born before both
     assert_eq!((j.epoch.0, j.log()[0].born.0), (2, 0));
     // the sequential reference is the same three calls
-    let mut wb = Journal::open_shadow(j.base()).unwrap();
+    let mut wb = Journal::open_shadow(j.base(), ooxml_core::ArchiveId::fresh()).unwrap();
     apply_seq(&mut wb, &op).unwrap();
     assert!(wb.to_bytes().unwrap() == bytes(&j), "the shadow is the sequential reference");
     // the values are where the splice put them, the delete is gone
@@ -202,7 +202,7 @@ fn delete_only_insert_only_empty_and_column_splices() {
             panic!("a splice");
         };
         assert_eq!(logged.len(), steps, "{op:?}");
-        let mut wb = Journal::open_shadow(j.base()).unwrap();
+        let mut wb = Journal::open_shadow(j.base(), ooxml_core::ArchiveId::fresh()).unwrap();
         apply_seq(&mut wb, &op).unwrap();
         assert!(wb.to_bytes().unwrap() == bytes(&j), "{op:?}");
         let mut t = twin(&base(), std::slice::from_ref(&op));

@@ -1080,7 +1080,7 @@ fn table_validation_prefix_replays_the_raw_session_style_index() {
         pair.j.raw_input.get(&(cutoff - 1)).map(|input| &input.kind),
         Some(OpKind::Cell { call: CellCall::StyleIndex(4), .. })
     ));
-    let prefix = Journal::table_validation_prefix(&pair.j.base, &pair.j.raw_input, cutoff).unwrap();
+    let prefix = Journal::table_validation_prefix(&pair.j.base.0, &pair.j.raw_input, cutoff).unwrap();
     assert_eq!(prefix.to_bytes().unwrap(), pair.seq.to_bytes().unwrap());
 }
 

@@ -440,7 +440,7 @@ fn rebasable(j: &Journal) -> bool {
 
 /// [`rebasable`] given the Journal's Base (as the save does).
 fn rebasable_against_base(j: &Journal) -> bool {
-    vouched(j.shadow().to_bytes_rebasable_against(Some(&j.base.clone())).unwrap().1)
+    vouched(j.shadow().to_bytes_rebasable_against(Some(&j.base.0.clone())).unwrap().1)
 }
 
 #[test]
@@ -1061,7 +1061,7 @@ fn sheet_rels_plan(extra: impl FnOnce(&mut Journal), with_base: bool) -> bool {
     extra(&mut j);
     let _ = RegistryPlan::new; // (the plans below are made by the extras)
     let _ = Target::External;
-    let base = j.base.clone();
+    let base = j.base.0.clone();
     assert!(j.shadow().rerendered_parts().contains(SHEET1_RELS), "the sheet's rels are re-rendered");
     vouched(j.shadow().to_bytes_rebasable_against(with_base.then_some(&base)).unwrap().1)
 }
@@ -1242,12 +1242,12 @@ fn comment_parts_are_vouched_and_other_object_parts_are_not() {
     run_ops(&mut j, &[set_note("B2", "edited")]);
     let parts = j.shadow().rerendered_parts();
     assert!(parts.iter().any(|p| p.contains("comments")), "the comments part is re-rendered: {parts:?}");
-    assert!(vouched(j.shadow().to_bytes_rebasable_against(Some(&j.base.clone())).unwrap().1), "a note edit is rebased");
+    assert!(vouched(j.shadow().to_bytes_rebasable_against(Some(&j.base.0.clone())).unwrap().1), "a note edit is rebased");
     // a drawing's image (the Base has an image): vouched for since C6j (its relationship and content type)
     let mut j = open(&table_base(), None);
     run_ops(&mut j, &[image("E30")]);
     assert!(j.shadow().rerendered_parts().iter().any(|p| p.starts_with("xl/drawings/")), "the drawing is re-rendered");
-    assert!(vouched(j.shadow().to_bytes_rebasable_against(Some(&j.base.clone())).unwrap().1), "an image edit is vouched for");
+    assert!(vouched(j.shadow().to_bytes_rebasable_against(Some(&j.base.0.clone())).unwrap().1), "an image edit is vouched for");
     // a worksheet's chart is not
     assert!(a_worksheets_chart_is_declined());
 }
@@ -1271,7 +1271,7 @@ fn table_base_plan(edit: impl FnOnce(&mut Journal), ops: &[OpInput]) -> bool {
     let mut j = open(&table_base(), None);
     run_ops(&mut j, ops);
     edit(&mut j);
-    vouched(j.shadow().to_bytes_rebasable_against(Some(&j.base.clone())).unwrap().1)
+    vouched(j.shadow().to_bytes_rebasable_against(Some(&j.base.0.clone())).unwrap().1)
 }
 
 /// PR #546 review m1: a relationship of a comment type vouches the part it
@@ -1301,7 +1301,7 @@ fn chart_plan(edit: impl FnOnce(&mut Journal)) -> bool {
     let mut j = open(&chart_drawing_base(), None);
     run_ops(&mut j, &[super::sheets::ren("Sheet1", "Data")]);
     edit(&mut j);
-    vouched(j.shadow().to_bytes_rebasable_against(Some(&j.base.clone())).unwrap().1)
+    vouched(j.shadow().to_bytes_rebasable_against(Some(&j.base.0.clone())).unwrap().1)
 }
 
 fn chart_part(j: &Journal) -> String {
@@ -2301,8 +2301,10 @@ fn full_sessions(base: &[u8], m: Option<SaveMutant>, steps: &[FullStep]) -> Resu
             return Err(format!("{}: {} rebased, {full} full; expected full = {}", s.when, after - before, s.full));
         }
         let mut fresh = open(&out, None);
-        // PR #623 m1: a full save keeps the caches `open` keeps; dropping one changes no byte, only the reads
-        let caches = |j: &Journal| (j.shadow.sst_scan.is_some(), j.style_scan.is_some());
+        // PR #623 m1, ADR-0032 §3: a full save keeps a text memo of the output's texts as `open`
+        // does (as many entries, all of the output's archive); dropping one changes no byte, only
+        // the reads (pinned by `read_counts`)
+        let caches = |j: &Journal| (j.shadow.text_memo.len(), j.shadow.text_memo.archives() == std::collections::HashSet::from([j.shadow.pkg.archive_id()]));
         if s.full && caches(&j) != caches(&fresh) {
             return Err(format!("{}: the full save keeps the caches {:?}, a fresh open {:?}", s.when, caches(&j), caches(&fresh)));
         }

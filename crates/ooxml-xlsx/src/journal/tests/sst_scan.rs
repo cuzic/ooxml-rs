@@ -72,12 +72,11 @@ fn dump(r: crate::error::Result<Option<SharedStrings>>) -> Option<String> {
 fn the_count_from_the_edits_equals_a_whole_scan() {
     VERIFY_SST_SCAN.set(false);
     let mut j = Journal::open(base()).unwrap();
-    let scan = j.shadow.sst_scan.clone().expect("the open's counts");
-    assert_eq!(scan.len(), 2);
+    assert!(!j.shadow.text_memo.is_empty(), "the open's counts");
     for (i, (op, taken)) in ops().into_iter().enumerate() {
         j.append(Api::Native, op).unwrap_or_else(|e| panic!("{i}: {e:?}"));
         let hits = SST_SCAN_HITS.get();
-        let with = dump(SharedStrings::activate_with(&mut j.shadow, Some(&scan)));
+        let with = dump(SharedStrings::activate_with(&mut j.shadow, true));
         assert_eq!(SST_SCAN_HITS.get() - hits, taken, "op {i}");
         assert_eq!(with, dump(SharedStrings::activate(&mut j.shadow)), "op {i}");
     }
@@ -95,12 +94,12 @@ fn saves_with_the_open_counts_equal_saves_without_them() {
             let mut out = Vec::new();
             for (op, _) in ops() {
                 if !counts {
-                    j.shadow.sst_scan = None;
+                    j.shadow.text_memo.clear();
                 }
                 j.append(Api::Native, op).unwrap();
                 out.push(j.save().unwrap());
-                // a rebase keeps no counts
-                assert!(j.shadow.sst_scan.is_none());
+                // a rebase keeps the output's entries only (ADR-0032 §3)
+                assert!(j.shadow.text_memo.archives().iter().all(|&a| a == j.shadow.pkg.archive_id()));
                 let kept = j.shadow.registries.strings.as_ref().map(SharedStrings::lookup_dump);
                 assert_eq!(kept, dump(SharedStrings::activate(&mut j.shadow)), "the kept registry");
             }
@@ -114,11 +113,12 @@ fn saves_with_the_open_counts_equal_saves_without_them() {
     }
 }
 
-/// A failed save keeps no counts (`Err` => byte-identical Base); the next save reads every sheet
-/// and writes what a session without the failure writes.
+/// A failed save keeps the counts (`Err` => byte-identical Base; ADR-0032 §3: they describe the
+/// Base's texts still); the next save takes them and writes what a session without the failure
+/// writes.
 #[test]
 #[cfg(feature = "fault-injection")]
-fn a_failed_save_keeps_no_counts() {
+fn a_failed_save_keeps_the_counts() {
     use crate::journal::commit::SaveStep;
     let session = |fail: bool| {
         let mut j = Journal::open(base()).unwrap();
@@ -128,16 +128,16 @@ fn a_failed_save_keeps_no_counts() {
             j.save_fault = Some((SaveStep::Serialize, false));
             assert!(j.save().is_err());
             assert!(j.base() == &before, "Err => byte-identical");
-            assert!(j.shadow.sst_scan.is_none());
+            assert!(!j.shadow.text_memo.is_empty());
         }
         let hits = SST_SCAN_HITS.get();
         let out = j.save().unwrap();
         (out, SST_SCAN_HITS.get() - hits)
     };
-    let (failed, none) = session(true);
+    let (failed, after_failure) = session(true);
     let (clean, hits) = session(false);
     assert!(failed == clean);
-    assert_eq!(none, 0);
+    assert!(after_failure > 0);
     assert!(hits > 0);
 }
 
@@ -156,11 +156,10 @@ fn mutant_sst_delta_ignoring_removed_text_is_killed() {
 fn killed(hook: Hook) {
     VERIFY_SST_SCAN.set(false);
     let mut j = Journal::open(base()).unwrap();
-    let scan = j.shadow.sst_scan.clone().unwrap();
     j.append(Api::Native, on(0, 0, 0, CellCall::Number(1.0))).unwrap();
     let with = {
         let _g = Guard::set(hook);
-        dump(SharedStrings::activate_with(&mut j.shadow, Some(&scan)))
+        dump(SharedStrings::activate_with(&mut j.shadow, true))
     };
     assert_ne!(with, dump(SharedStrings::activate(&mut j.shadow)), "{hook:?} survives");
     VERIFY_SST_SCAN.set(true);
@@ -181,10 +180,9 @@ fn guarded_base() -> Vec<u8> {
 fn guarded(edit: impl FnOnce(&mut Journal), taken: u64) {
     VERIFY_SST_SCAN.set(false);
     let mut j = Journal::open(guarded_base()).unwrap();
-    let scan = j.shadow.sst_scan.clone().unwrap();
     edit(&mut j);
     let hits = SST_SCAN_HITS.get();
-    let with = dump(SharedStrings::activate_with(&mut j.shadow, Some(&scan)));
+    let with = dump(SharedStrings::activate_with(&mut j.shadow, true));
     assert_eq!(SST_SCAN_HITS.get() - hits, taken);
     assert_eq!(with, dump(SharedStrings::activate(&mut j.shadow)));
     VERIFY_SST_SCAN.set(true);
@@ -231,7 +229,7 @@ fn a_prefixed_t_in_an_old_tag_is_not_counted() {
 
 /// A string write's activation (`Workbook::shared_strings_active`) takes the counts too: after
 /// the open, after a structural op (which drops the registry), in a replay (the fresh shadow keeps
-/// the Base's counts); after a save the shadow keeps none. With the verification on, and with the output of every save equal to a session
+/// the Base's counts), and after a save (the output's counts, ADR-0032 §3). With the verification on, and with the output of every save equal to a session
 /// whose shadow never held counts.
 #[test]
 fn a_string_write_takes_the_open_counts() {
@@ -265,7 +263,7 @@ fn a_string_write_takes_the_open_counts() {
                 for _ in 0..2 {
                     for s in &steps {
                         if !counts {
-                            j.shadow.sst_scan = None;
+                            j.shadow.text_memo.clear();
                         }
                         let h = SST_SCAN_HITS.get();
                         s(&mut j);
@@ -281,9 +279,10 @@ fn a_string_write_takes_the_open_counts() {
             assert!(none.iter().all(|&n| n == 0), "{text:?}: {none:?}");
             // sheets that took their count, per step ("y" is the value `A1` already holds, which
             // R1 skips: the registry it activated does not outlive the insert); after a `Rebase`
-            // save there are no counts
+            // save the memo holds the output's counts (ADR-0032 §3), which the activations after
+            // the structural ops take
             let first = if text == "y" { [2, 0, 2, 4, 0, 0, 4, 0] } else { [2, 0, 0, 2, 0, 0, 2, 0] };
-            let second = [0; 8];
+            let second = [0, 0, 0, 2, 0, 0, 2, 0];
             assert_eq!(hits, [first, second].concat(), "{text:?}");
         }
     }
