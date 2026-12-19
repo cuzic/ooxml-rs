@@ -1,13 +1,16 @@
 # ADR-0032 — xlsx derived-state memos keyed by source and revision
 
-- Status: **Proposed** (revision 1, 2026-12-18)
+- Status: **Accepted** (revision 2, 2026-12-19)
+- Review: [round 1](0032-opus-review-round1.md) converged (Minor m1–m5, nits n1–n3), all taken up in
+  revision 2.
 - Date: 2026-12-18
 - Repository baseline: `52faf7d7` (main after PR #629). Open ADR PRs: #196 (ADR-0025); ADR-0026 to
   ADR-0031 are on `main`, so this ADR takes 0032.
 - Owner decision this ADR starts from (2026-12-17, **A1**): replace the per-PR memos of the xlsx save
   path (the style scan memo, the style delta, `output_memo`, `views_only`, `sst_scan`) and their
   separate invalidation rules by one memo keyed by part and generation, in `ooxml-core`. A3 (row and
-  column shifts recorded and renumbered while serializing) is to build on it.
+  column shifts recorded and renumbered while serializing) is to build on it. The owner decided the
+  open questions of revision 1 on 2026-12-19 (§0).
 - Depends on [ADR-0001](0001-lossless-round-trip-architecture.md) (Layer 1–3, GetPut, `Err` ⇒
   byte-identical), [ADR-0024](0024-xlsx-edit-journal.md) (§3.2 shadow and replay, §7.2 Commit,
   §10.1 compaction, §10.3 truncation, and the post-acceptance notes C6b, C6c, C6e, C6f follow-ups
@@ -41,17 +44,19 @@ that clear it by hand.
 | M5 | `Workbook::views_only: HashSet<String>` (#603, #614) | worksheets that `select_tab` alone staged from a tree that was not detached | the op that staged them | membership, and state `Parsed` | `rebuild_narrow` (every structural rebuild), `apply_registry_edit`, `Workbook::rebase_after_save`; `commit_with_views` leaves the op's views-only sheets out of `touched` |
 | M6 | narrowed rebuild's `touched` set (`Change::touched`, C6f follow-ups 5–7, #603, #615, ADR-0031 N) | the parts an op staged; census slices, contexts and row indexes of the other sheets are moved, not read | the op, which notes each part "when it is staged" | `touched` lists every staged part | built per op; `verify_narrow` compares with a whole rebuild in tests |
 | M7 | `ooxml-core` `Part::name_targets` (`OnceLock`) | a part's internal relationship targets, for numbered-name allocation | the part's relationships | none (present ⇒ valid) | `take()` in `xml_part_mut`, `set_part`, `reset_part`, `RegistryPlan` apply (edited and staged parts) and `rebase_after_save` |
-| M8 | `Workbook::shared_string_index` | positions of the `si` items | the `sst` part's tree and the workbook relationships | `Package::generation()` equal | any package change (the generation is package-wide) |
-| M9 | `Workbook::scalar_guard_cache` | merge, array and table ranges per sheet for adapter batch validation | sheet trees and table parts | `Package::generation()` equal, plus `retain_after_cell_write` | any package change, except the in-place cell writes that `retain_after_cell_write` proves harmless; `edit.rs` notes that planning "borrows a mutable XML lens and increments the package generation even though planning does not edit the tree" |
+| M8 | `Workbook::shared_string_index` | positions of the `si` items | the `sst` part's tree and the workbook relationships | `Package::generation()` equal | any package change (the generation is package-wide); `forget_shared_string_index` in `Workbook::rebase_after_save` |
+| M9 | `Workbook::scalar_guard_cache` | merge, array and table ranges per sheet for adapter batch validation | sheet trees and table parts | `Package::generation()` equal, plus `retain_after_cell_write` | any package change, except the in-place cell writes that `retain_after_cell_write` proves harmless; `edit.rs` notes that planning "borrows a mutable XML lens and increments the package generation even though planning does not edit the tree"; cleared in `Workbook::rebase_after_save` |
 | M10 | `Workbook::parked_strings` | the string registry a skipped or refused write forgot | the document as it still is | membership | nine sites: `settle`, two paths of `append` (`journal/mod.rs`), `shadow_mut`, `recover`, `save`, `truncate` and its fast path, and `Workbook::rebase_after_save` |
 | M11 | `Workbook::style_sensitive: Option<bool>` (PR #50 M5) | whether a style-only write can change a formula result | every formula text and defined name | present ⇒ valid | formula writes and removals (`edit.rs`), a restore (`snapshot.rs`), every rebuild, `rebase_after_save` |
-| M12 | `Workbook::table_names` | table names by sheet | the table parts | present ⇒ valid | `rename_table`, `copy_sheet`, `rebase_after_save` |
+| M12 | `Workbook::table_names` (paired with `table_high_water`) | table names by sheet | the table parts | present ⇒ valid; kept current in place by `add_table` (insert) and `forget_removed_tables` | `rename_table`, `copy_sheet`, `rebase_after_save` |
 | M13 | `Journal::calc_cache` (J1f) | `calc_inputs()` | the log | `Journal::generation` equal | — (the generation is bumped by `append`, `recover`, `replay`, `save`, the fast truncate) |
 | M14 | `Journal::style_comparison` (#319, #442) | resolved-XF equivalence classes | the style registry | `(growth mark, style_registry_revision)` equal | `save`, `replay` |
 | M15 | registries kept across a rebuild (`Keep`, C6f follow-ups 1–4) and across a rebase (C6c) | the active string and style registries | every census sheet, `sst`, `styles` | a proof about the op (maxima strictly survive, the `t="s"` count lowered exactly) | the rebuild, unless the op's `keep` holds |
 | M16 | census reuse at a rebase (`Census::disturbed`, `dynamic_cms`, `results_stripped`) and in the narrowed rebuild | census slices | sheet text plus edits the census tracks | not disturbed, block set a subset, … | per rule (C6c, C6e) |
 | M17 | `Graph::everything_closure`, `Graph::reverse` (`OnceCell`) | dependency closures | the census | present ⇒ valid | `forget_everything_closure` and the graph's own edits |
 | M18 | ADR-0030 D3's reuse table (in progress) | compressed chunks of a part's last output | the table's source text | `Arc::ptr_eq` narrows; a byte comparison decides | the rebase installs it; a decline drops it |
+| M19 | `Workbook::shared_strings: Option<Vec<String>>` | the `sst` items' texts | the `sst` part | updated in place by the registry's appends (`registry/strings.rs`); kept by the narrowed rebuild when `shared_strings_part_untouched(touched)` (M6) | every rebuild that does not keep it |
+| M20 | `SheetIndex::columns` (`index.rs`, `OnceLock`), and the per-sheet `contexts` and row `indexes` | column index, sheet contexts, row indexes | the sheet's tree | present ⇒ valid; the narrowed rebuild moves those of untouched sheets (M6) | the rebuild of a touched sheet |
 
 Two more kinds of state look like memos but are not: the Journal's `base_counts` and `base_sst`
 (constants of the Base, replaced only at the swap), and `comment_guids`, `vml_block_high` and
@@ -88,7 +93,7 @@ The gaps fall into two groups.
    the workaround in M9), or have no key and are cleared by hand at a list of sites that every new
    op must extend (M7, M10, M12).
 
-The rest (M11, M14–M17) is state that the edits maintain or prove. Its correctness is a property of
+The rest (M11, M14–M17, M19, M20) is state that the edits maintain or prove. Its correctness is a property of
 the edits, not of a key. A1 does not change it (§6).
 
 ## Spike results
@@ -102,7 +107,7 @@ Before and after ran in one `tools/heavy.sh` invocation on one target directory 
 baseline plus the measurement test; after: the same plus the patch). The 1-minute load average is
 given before → after each row.
 
-**S1. The revision costs nothing measurable.** The Journal's harness at 100,000 rows (the §7.3
+**S1. The revision's cost is within the noise.** The Journal's harness at 100,000 rows (the §7.3
 fixture of ADR-0024):
 
 | Measurement | Before | After | Load before | Load after |
@@ -114,7 +119,8 @@ fixture of ADR-0024):
 | `open_cost`: first write | 59.0 ms | 55.3 ms | (same run) | (same run) |
 | `open_cost`: first save | 361.8 ms | 366.9 ms | (same run) | (same run) |
 
-Every difference is within 2% and in both directions; the after runs had the higher load. A bump is
+Every difference is within 2% and in both directions, inside the noise of n=3 (the after runs had
+the higher load, 12–14 against 7). A bump is
 one relaxed `fetch_add` per `xml_part_mut`, `set_part`, `reset_part`, `release_part`, staged or new
 part, and per part at a rebase.
 
@@ -136,6 +142,20 @@ prototyped, so its cost is argued (§8), not measured. The revision of a part th
 edit (§2) was not counted.
 
 ## Decision
+
+### 0. Owner decisions (2026-12-19)
+
+The owner decided the five open questions of revision 1 on 2026-12-19, after review round 1
+(`docs/adr/0032-opus-review-round1.md`, converged):
+
+1. **Scope:** G1, G2 and G3 (§10). Q1 (A).
+2. **Replays and recover open under the Base's `ArchiveId`**, so a replayed shadow keeps every memo
+   (§3, with the invariant of review m5). Q2 (A).
+3. **M5 (`views_only`) is keyed by the tree's identity** (`TreeId`, §5, with review m4's details). Dropping
+   the record and vouching for any tree whose `source_id` is the part's is a separate follow-up, not part
+   of this ADR. Q3 (A).
+4. **Implementer:** a Claude (Opus) subagent per unit, as for ADR-0029 to ADR-0031. Q4 (A).
+5. **A3's ADR is written after G1 merges** (§9). Q5 (A).
 
 ### 1. Two keys and one rule
 
@@ -180,7 +200,7 @@ per part. A read never changes it.
 | `xml_part_mut` | `Edited(next)` (the borrow may edit; as the generation today) | unchanged |
 | `set_part` | `Edited(next)` | unchanged (the replaced bytes have none) |
 | `reset_part`, `release_part` (a clean tree back to `Raw`) | back to `Original(SourceId)` (computed, not stored) | unchanged |
-| `RegistryPlan` apply: an edited part, a staged part | `Edited(next)` | a staged tree keeps its own `source_id` |
+| `RegistryPlan` apply: an edited part, a staged part | `Edited(next)`, except a staged tree that stays clean and not detached (below) | a staged tree keeps its own `source_id` |
 | `RegistryPlan` apply: a new part | `Edited(next)` | a fresh one |
 | `RegistryPlan` apply: a removed part | gone (a lookup by name finds no part) | — |
 | `set_chunk_boundaries` | unchanged (ADR-0030 D1 note: no content change) | unchanged |
@@ -190,6 +210,18 @@ per part. A read never changes it.
 `Original` is computed from the state on each call, not stored, so a tree that a restore makes
 clean again (`restore_cell`, the fast truncate of J3d) is `Original` again and the memos of its
 original text apply again, as `reads_original` allows today.
+
+**The definition decides, not the table.** `PartRev` is `Original(SourceId)` exactly when
+`Package::write_to` would raw-copy the part's original entry (§1), and `Edited(n)` otherwise. The
+table lists where an `Edited` part draws a new `n`; it does not override the definition. In
+particular, `stage_part` (`add.rs`) does not detach a clean tree that is byte-identical to the
+part's original entry, so after `apply` that part is `Original`, not `Edited(next)`. Both are
+correct (the content is the same bytes); the definition picks `Original`. Any revision-keyed memo
+keyed under the earlier `Edited(n)` is then discarded by the rule, which is safe. The walk test of
+§7 therefore asserts, after each `&mut self` method, the definition: `Original(id)` ⇔ the part
+would be raw-copied; otherwise `Edited(n)`, with an `n` it never held before after a method the
+table marks `Edited(next)`, and the same value after one it marks unchanged (`set_chunk_boundaries`).
+The test holds whichever way a method leaves a clean tree.
 
 **The borrow rule.** `xml_part_mut` bumps the revision when the borrow starts, so a value computed
 from the tree while the `&mut` borrow is still alive could be stored under a revision that later
@@ -213,6 +245,13 @@ never correctness, and the text memos (§1) do not use `PartRev` for an edited p
   parts have the source ids of the shadow it replaces and every text memo still applies. This is
   what moving `sst_scan` into the fresh shadow does today (`journal/replay.rs`); the move becomes a
   move of the one memo. A plain `Workbook::from_bytes` draws a fresh id each time.
+- **The invariant that makes reusing the id safe** (review m5). A `SourceId` is immutable only if an
+  `ArchiveId` is never used to open bytes other than the ones it was drawn for. The Journal therefore
+  keeps the Base's bytes and their `ArchiveId` as **one value** (one field, e.g.
+  `base: (Arc<[u8]>, ArchiveId)`), never two fields assigned separately. `publish` replaces the whole
+  value: the id is `Rebase::archive_id()` when the save rebased, and a freshly drawn id on every path
+  that reaches `publish` without a rebase (for example the test mutant `DeclineKeepsShadow`). No other
+  code assigns the Base.
 - **Rebase.** `to_bytes_rebasable` draws the output's `ArchiveId` and puts it in the `Rebase`
   (`Rebase::archive_id()`); nothing changes the package until `rebase_after_save`'s infallible tail,
   which installs it (§2's last row) together with the rest. The Journal records it as the new
@@ -223,7 +262,9 @@ never correctness, and the text memos (§1) do not use `PartRev` for an edited p
   name)`, since the bytes are the same; for a re-rendered census sheet, the style delta (M2) and the
   count delta (M4's `edited_shared`) of its tree, under its new key. This is today's `output_memo`
   with the keys made explicit. After the swap, the ids of the re-rendered parts are read from their
-  new source as the deferred refresh does now (#611). Entries whose `ArchiveId` is not the current
+  new source as the deferred refresh does now (#611). Between the two, a re-rendered sheet's entry has
+  `max_s` and `shared` but no `ids`, so the entry's fields are `Option`s and a lookup that needs a
+  missing field reads the part (review n2). Entries whose `ArchiveId` is not the current
   Base's are pruned at the swap; after the swap no tree has an older source id, because the core
   rebase repoints every tree (C6b).
 - **Full rebuild (ADR-0029 outcome 2).** `Workbook::from_package` takes the rebased package; the
@@ -256,13 +297,31 @@ never correctness, and the text memos (§1) do not use `PartRev` for an edited p
 |---|---|---|---|
 | M1, M3, M4 | three memos keyed by part name, with `reads_original`, `original_lost`, `shared_now` and the save's take/put-back order | **one** `TextMemo` on `Workbook`: `SourceId` → `{ ids, max_s, shared }` (the three values `scan_parts` and `scan_sheet` already read together). Lookup for a part: `Raw` → its source id; a tree → its `source_id`, then the clean entry or the deltas M2 and M4 over that tree; `Replaced` → none | `reads_original`, `original_lost`, the detached and `views_only` branches of `shared_now`, `output_memo` as a separate function, `Journal::style_scan`, `Workbook::sst_scan`, the `take`s in `save` and `rebase_after_save` |
 | M2 | delta over the part's tree when the part is not detached | the same delta, over any tree whose `source_id` has an entry: the walk compares the tree with its own source, which is exactly the text the entry describes | the "not detached" precondition |
-| M5 | `HashSet<String>`, cleared at three sites | `HashMap<String, TreeId>`: the tree `select_tab` staged. Valid while the part's tree is that tree object (lens edits keep it; a restage or the core rebase replaces it). The census roles of M5 (left out of `touched`, taken as edited by the rebase) keep their meaning | the three `clear()`s, the `ViewsOnlyKeptOnRegistryEdit` class of gap (#603 m1, #614 m1) |
-| M6 | `touched` noted by hand | `touched` stays the decision. Under test, the narrowed rebuild asserts that every census sheet whose `PartRev` changed during the op is in `touched` (#603 m1's class), next to `verify_narrow` | — (a check is added) |
+| M5 | `HashSet<String>`, cleared at three sites | `HashMap<String, TreeId>`: the tree `select_tab` staged. Valid while the part's tree is that tree object (lens edits keep it; a restage or the core rebase replaces it). The census roles of M5 (left out of `touched`, taken as edited by the rebase) keep their meaning. See "M5's `TreeId`" below | the three `clear()`s, the `ViewsOnlyKeptOnRegistryEdit` class of gap (#603 m1, #614 m1) |
+| M6 | `touched` noted by hand | `touched` stays the decision. Under test, the narrowed rebuild asserts that every census sheet whose `PartRev` changed during the op is in `touched` or among the op's views-only sheets (#603 m1's class; review m3), next to `verify_narrow` | — (a check is added) |
 | M7 | `OnceLock` plus six `take()`s | `(PartRev, Vec<…>)`: recomputed when the revision differs | the six `take()`s, the "safe default" in the rebase |
 | M8 | `Package::generation()` | `(PartRev of the workbook relationships part, PartRev of the sst part)` | the rebuild after every write to any other part |
 | M10 | cleared at nine sites | stored with `Package::generation()`; taken only when it is still equal | the nine clears |
-| M12 | cleared at three sites | stored with `Package::generation()` | the three clears |
+| M12 | cleared at three sites | stored with `Package::generation()`; the in-place updates (`add_table`, `forget_removed_tables`) may stay and are harmless | the three clears. Cost: after any cell write the generation differs, so the next `add_table` reads every table part again (a few small parts; accepted) |
 | M13 | `Journal::generation` | unchanged | — |
+
+**M5's `TreeId`** (review m4). `TreeId` is today's `DocToken` (`xml/mod.rs`), which is `pub(crate)`; G1
+exposes it as `XmlDocument::tree_id()` (`#[doc(hidden)]`). Three details:
+
+- **Read after `apply`.** `RegistryPlan` apply takes the staged tree out with `Arc::unwrap_or_clone`, so
+  the token of a document before it is staged need not be the token of the tree in the package. G3 reads
+  the `TreeId` from the package **after** `apply` returns, never from the document it handed to the plan.
+- **`fork` loses it.** `XmlDocument::clone` draws a new token, so after `Package::fork` no tree has the
+  token M5 recorded, and a forked workbook's views-only sheets are taken as edited. This is the safe
+  direction (the save re-renders a sheet it could have copied) and is accepted; G3 does not re-point the
+  record at a fork. The unit's note states the change in `Workbook::fork`'s behaviour.
+- **What it vouches for** stays as today: only a tree `select_tab` staged from a non-detached tree.
+
+**M6's check** (review m3). A census sheet whose `PartRev` changed during the op must be in `touched`
+or among the op's views-only sheets (`commit_with_views` leaves those out of `touched`). A sheet that the
+op borrowed with `xml_part_mut` without editing it also changes its revision (§2's spurious bump). If the
+check fails on such a borrow, that is not a defect of the check: it is the point at which to decide
+whether the op should note the sheet in `touched` or not borrow it, and the unit records which.
 
 ### 6. What does not move, and why
 
@@ -273,6 +332,8 @@ never correctness, and the text memos (§1) do not use `PartRev` for an edited p
 | M14 | Its source is the in-memory style registry (session `xf`s included), not a part's text. Its key `(growth mark, registry revision)` already is the generation rule. |
 | M15, M16, M17 | State the edits maintain, or proofs about an op (maxima, exact counts). There is no "value of the text" to key: a census slice is the scan of the text plus edits the census tracks. #575 M1 was a field the tracking missed, not a key. A3 changes how the census follows a row shift; that is where this belongs. |
 | M18 | ADR-0030 §4 makes the byte comparison decide and the `Arc::ptr_eq` only narrow. A `SourceId` comparison could replace the narrowing later; correctness does not depend on it, so D3 is not changed. |
+| M19 | The `sst` item texts are updated in place by the registry's appends, so a `PartRev` key would change at every append that updates them; the narrowed rebuild keeps them by M6's `touched` (`shared_strings_part_untouched`), a proof about the op like M15. |
+| M20 | The column index, contexts and row indexes are moved by the narrowed rebuild for the sheets outside `touched` (M6); they are part of M6's proof, not keyed. |
 
 ### 7. Correctness and how it is checked
 
@@ -290,7 +351,7 @@ producing a wrong source id, which only the core assigns.
 method of §2 (the core owns `PartState`; `ooxml-xlsx` gets a tree only through `xml_part_mut` or
 stages one through a plan), and every such method changes the revision before returning. A test
 walks every `&mut self` method of `Package` (and `apply` with a plan of each kind: an edit, a staged
-part, a new part, a removal) and asserts the revision change of §2's table, so a new method without a
+part, a new part, a removal) and asserts §2's definition of the revision (its last paragraph), so a new method without a
 bump fails it.
 
 **Checks that exist and stay on.** `VERIFY_SCAN_MEMO` (every activation that used a memo against a
@@ -326,7 +387,8 @@ note saying why.
 
 ### 8. Cost
 
-The spike (Spike results, S1) shows the revision itself costs nothing measurable on the Journal's
+The spike (Spike results, S1) shows the revision's cost within the noise (n=3, the after runs under
+higher load) on the Journal's
 open, first write and saves (after a no-op, a number write and `insert_rows`) at 100,000 rows, and that keying M8 per part removes the rebuild of the
 `sst` index from every read that follows a write to another part. The text memo does the same reads as
 M1+M3+M4 today, except where §5's M2 row serves more sheets by delta.
@@ -351,9 +413,13 @@ A3's ADR is written after G1 (below) is on `main`, so that it can name the `Pack
 
 | Unit | Scope | Acceptance |
 |---|---|---|
-| **G1** core | `ooxml-core`: `ArchiveId`, `SourceId`, `PartRev`, `Package::part_rev`, `XmlDocument::source_id`, the open under a given `ArchiveId`, `Rebase::archive_id`, `PartMemo` (§2's borrow rule); M7 keyed by `PartRev`. All `#[doc(hidden)]` or crate-private; no public API change | §2's table as one test over every `&mut self` method of `Package` and each kind of plan `apply`; fork divergence; rebase (every part `Original` under the new id, every tree's `source_id` repointed; a declined rebase changes nothing); `reset_part`/`release_part` back to `Original`; the core mutants of §7; docx and pptx output unchanged (the python-pptx oracle job, since core is touched); a `wasm32-unknown-unknown` build |
+| **G1** core | `ooxml-core`: `ArchiveId`, `SourceId`, `PartRev`, `Package::part_rev`, `XmlDocument::source_id`, `XmlDocument::tree_id` (today's `DocToken`), the open under a given `ArchiveId`, `Rebase::archive_id`, `PartMemo` (§2's borrow rule); M7 keyed by `PartRev`. All `#[doc(hidden)]` or crate-private; no public API change | §2's table as one test over every `&mut self` method of `Package` and each kind of plan `apply`; fork divergence; rebase (every part `Original` under the new id, every tree's `source_id` repointed; a declined rebase changes nothing); `reset_part`/`release_part` back to `Original`; the core mutants of §7; docx and pptx output unchanged (the python-pptx oracle job, since core is touched); a `wasm32-unknown-unknown` build |
 | **G2** text memo | `ooxml-xlsx`: one `TextMemo` replacing M1, M3, M4 and the rules of §5; the Journal's `base_archive_id`, replay and recover under it; the save's memo across the rebase and the full rebuild (§3) | the `VERIFY_*` switches on in the whole suite; oracles 12, 12s, 13, 13s at 2,000 cases in release, also with the full rebuild forced (load average recorded); `read_counts` with no raised count and the two new phases; the xlsx mutants of §7; `measure::save_fixed_cost`, `open_cost`, `string_write_cost` and `structural_ops_cost` (delete, rename) at 100,000 rows, before and after, median of 3, `uptime` before and after |
-| **G3** revision memos | `ooxml-xlsx`: M5 by `TreeId`, M6's check, M8 by `PartRev`, M10 and M12 by `Package::generation()` | `VERIFY_VIEWS_ONLY` and `VERIFY_NARROW` on; `views_only.rs`, `narrow.rs`, `read_counts` unchanged or lower; M6's new check fails on a test-only op that stages a sheet with `docs.insert` and leaves it out of `touched` (#603 m1); the spike's read-after-write measurement repeated |
+| **G3** revision memos | `ooxml-xlsx`: M5 by `TreeId`, M6's check, M8 by `PartRev`, M10 and M12 by `Package::generation()` | `VERIFY_VIEWS_ONLY` and `VERIFY_NARROW` on; `views_only.rs`, `narrow.rs`, `read_counts` unchanged or lower; M6's new check (excluding the op's views-only sheets) fails on a test-only op that stages a sheet with `docs.insert` and leaves it out of `touched` (#603 m1), and passes on `select_tab` alone; the `TreeId` read after `apply`; a forked workbook's views-only sheet taken as edited; the spike's read-after-write measurement repeated |
+
+G1 starts after PR #632 (ADR-0030 D3) merges: both change the infallible tail of the core
+`rebase_after_save`, and taking them in this order avoids the conflict (review n3). If #632 is still
+open when G1 is ready to start, G1 starts from `main` and merges `main` once #632 lands.
 
 G1 first; G2 and G3 after G1, in either order (they touch different memos; G3's M5 change and G2's
 `shared_now` both read `views_only` today, so the second to land merges the first).
@@ -394,6 +460,9 @@ G1 first; G2 and G3 after G1, in either order (they touch different memos; G3's 
 - `read_counts` may only go down; each unit says which phase and why.
 
 ## Open questions for the owner
+
+None. Revision 1's five questions were decided on 2026-12-19 (§0); each was decided as (A), the
+recommended option. For the record, the options were:
 
 1. **Scope.** (A) G1, G2 and G3; (B) G1 and G2 only (the text memos, which had most of the gaps), G3
    later or never. Recommended: (A). G3 is small, and M8 is the one memo with a measured cost (Spike
