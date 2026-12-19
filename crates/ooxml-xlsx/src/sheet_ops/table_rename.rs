@@ -34,6 +34,8 @@ impl Workbook {
     /// An unhandled reference, query or XML table, or data-model connection
     /// refuses the operation before changing the package.
     pub fn rename_table(&mut self, old: &str, new: &str) -> Result<Vec<RewrittenLocation>> {
+        // a refused call leaves no record (ADR-0024 C3c; ADR-0031 §5, round 1 n1)
+        self.structural_calc = None;
         self.check_table_rename_editable()?;
         valid_name(new)?;
         let (_, table) = self.table_for_rename(old)?;
@@ -88,12 +90,12 @@ impl Workbook {
         root.preserve_attribute_spelling();
         root.set_attr(attr("name"), new)?;
         root.set_attr(attr("displayName"), new)?;
-        self.invalidate(&mut change, &[], Vec::new(), &[])?;
+        let inv = self.invalidate(&mut change, &[], Vec::new(), &[])?;
         // names and formula text change, no cell, string or style (the strip, if any, is
         // `keep_effective`'s); a name with a style-scan name drops the style registry
         let texts: Vec<&str> = aliases.iter().map(String::as_str).chain([new]).collect();
         change.keep = Keep::ALL.unless_style_scan_text(&texts);
-        let rewritten = self.commit_table_rename(change)?;
+        let rewritten = self.commit_table_rename(change, inv)?;
         self.table_names = None;
         Ok(rewritten)
     }
@@ -106,45 +108,18 @@ impl Workbook {
         old: &str,
         new: &str,
     ) -> Result<Vec<RewrittenLocation>> {
+        // a refused call leaves no record (ADR-0024 C3c; ADR-0031 §5, round 1 n1)
+        self.structural_calc = None;
         self.check_table_rename_editable()?;
         let encoded = column_name(new)?;
         let (sheet, table) = self.table_for_rename(table)?;
         let table_doc = self.pkg.xml_part(&table.part)?;
         let root = table_doc.lens::<sml::Table>()?;
-        let columns = root
-            .child::<sml::TableColumns>()
-            .ok_or_else(|| range_error("missing table columns"))?;
-        let old_key = fold(old);
-        let new_key = fold(new);
-        let mut target = None;
-        let mut duplicate_new = false;
-        for (index, column) in columns.children::<sml::TableColumn>().enumerate() {
-            let name = column
-                .attr(attr("name"))
-                .ok_or_else(|| range_error("missing table column name"))?;
-            let name = crate::escape::decode(name);
-            let key = fold(&name);
-            if key == old_key {
-                if target.replace((index, name.into_owned())).is_some() {
-                    return Err(Error::DuplicateColumnName(old.to_owned()));
-                }
-            } else if key == new_key {
-                duplicate_new = true;
-            }
-        }
-        let (index, existing) = target.ok_or_else(|| range_error("unknown table column name"))?;
+        let (index, existing, duplicate_new) = column_by_name(&root, old, Some(new))?;
         if duplicate_new {
             return Err(Error::DuplicateColumnName(new.to_owned()));
         }
-        let column = u32::try_from(index)
-            .ok()
-            .and_then(|index| table.range.first.col.checked_add(index))
-            .filter(|column| *column <= table.range.last.col)
-            .ok_or_else(|| range_error("table column outside the table range"))?;
-        let at = CellIndex {
-            row: table.range.first.row,
-            col: column,
-        };
+        let at = header_cell(&table, index)?;
         let refused = || Error::TableHeaderCell {
             cell: at.to_string(),
             table: table.name.clone(),
@@ -218,12 +193,12 @@ impl Workbook {
         column.preserve_attribute_spelling();
         column.set_attr(attr("name"), &encoded)?;
         let header = header_changed.then_some(Rect::cell(sheet, at.row, at.col));
-        self.invalidate(&mut change, &[], header.into_iter().collect(), &[])?;
+        let inv = self.invalidate(&mut change, &[], header.into_iter().collect(), &[])?;
         if !header_changed {
             // as `rename_table`: the table part and formula text change, no cell
             let texts: Vec<&str> = aliases.iter().map(String::as_str).chain([old, new, existing.as_str()]).collect();
             change.keep = Keep::ALL.unless_style_scan_text(&texts);
-            return self.commit_table_rename(change);
+            return self.commit_table_rename(change, inv);
         }
 
         let (op, extra) = self.plan_string_write(new)?;
@@ -231,7 +206,7 @@ impl Workbook {
         registries.refs_delta = -change.removed_shared_refs;
         registries.refs_changed = change.removed_shared_refs != 0;
         let worksheet = change.doc(&mut self.pkg, &sheet_part)?;
-        let plan = self.plan_writes_after(
+        let mut plan = self.plan_writes_after(
             Some(WriteIndexMap {
                 sheet,
                 axis: Axis::Row,
@@ -242,6 +217,14 @@ impl Workbook {
             &HashSet::from([(sheet, at)]),
             registries,
         )?;
+        // the identity map (ADR-0031 §5 "Rebuild"): the staged parts and the workbook part are
+        // read again; no sheet moves. The shared strings part is redundant here (PR 634 n1):
+        // `StringRegistry::apply` pushes the new item to the cache itself, so re-reading it
+        // costs only the reload; kept as a belt-and-braces guard
+        let mut touched: HashSet<String> = change.docs.keys().chain(change.bytes.keys()).cloned().collect();
+        touched.insert(self.workbook_part.clone());
+        touched.extend(self.registries.strings.as_ref().map(|r| r.part.clone()));
+        plan.narrow_touched = Some(touched);
         let mut registry = RegistryPlan::new(&self.pkg);
         let staged_workbook = change.docs.remove(&self.workbook_part);
         for (part, doc) in change.docs {
@@ -251,7 +234,23 @@ impl Workbook {
             registry.stage_part(&self.pkg, &part, bytes)?;
         }
         self.apply_writes_with_insertion(plan, registry, staged_workbook, |_| Ok(()))?;
+        // ADR-0031 §5: the record, as `commit_name_edit` keeps one (no calcChain removal, no
+        // deleted cell); only `Deferred` (the Journal's shadow) reads it
+        self.record_structural(inv, false, 0);
         Ok(change.rewritten)
+    }
+
+    /// The header cell `rename_table_column(table, old, _)` writes, found as the call finds it
+    /// (ADR-0031 §5, round 1 m5): `None` when the call has no header to write (no such table or
+    /// column, no header row) or would refuse before it. Loads the table names and the sheet's
+    /// context, as the call does next; changes no byte.
+    pub(crate) fn table_header_target(&mut self, table: &str, old: &str) -> Option<(usize, CellIndex)> {
+        let (sheet, table) = self.table_for_rename(table).ok()?;
+        table.rows?;
+        let doc = self.pkg.xml_part(&table.part).ok()?;
+        let root = doc.lens::<sml::Table>().ok()?;
+        let (index, _, _) = column_by_name(&root, old, None).ok()?;
+        Some((sheet, header_cell(&table, index).ok()?))
     }
 
     fn check_table_rename_editable(&self) -> Result<()> {
@@ -268,10 +267,18 @@ impl Workbook {
         Ok(())
     }
 
-    fn commit_table_rename(&mut self, mut change: Change) -> Result<Vec<RewrittenLocation>> {
+    fn commit_table_rename(&mut self, mut change: Change, inv: super::Invalidated) -> Result<Vec<RewrittenLocation>> {
         self.stage_shared_string_count(&mut change)?;
         let keep = change.keep_effective(self.registries.styles.as_ref());
         let by = change.refs_to_lower();
+        // the identity map (ADR-0031 §5 "Rebuild"): no sheet moves; the staged parts (the table
+        // part, every part whose formulas were rewritten) are read again, and a staged table part
+        // drops the contexts (`carry_sheet_state`)
+        let narrow = Change {
+            narrow: Some((0..self.sheets.len()).map(Some).collect()),
+            touched: change.docs.keys().chain(change.bytes.keys()).cloned().collect(),
+            ..Change::default()
+        };
         let mut plan = RegistryPlan::new(&self.pkg);
         for (part, doc) in change.docs {
             plan.stage_part(&self.pkg, &part, doc)?;
@@ -281,9 +288,12 @@ impl Workbook {
         }
         self.apply_registry_edit(plan, |book| {
             book.fault_point(crate::workbook::ApplyStepHook::StructuralRebuild)?;
-            book.rebuild_keeping(book.sheets.is_empty(), keep)
+            book.rebuild_keeping_narrow(book.sheets.is_empty(), keep, Some(&narrow))
         })?;
         self.lower_kept_refs(by, keep);
+        // ADR-0031 §5: the record, as `commit_name_edit` keeps one (no calcChain removal, no
+        // deleted cell); only `Deferred` (the Journal's shadow) reads it
+        self.record_structural(inv, false, 0);
         Ok(change.rewritten)
     }
 
@@ -756,4 +766,45 @@ pub(super) fn value_span(source: &str, node: &RawNode, attribute: Option<&str>) 
         .iter()
         .all(|item| matches!(item, RawItem::Text(_)))
         .then_some(span.open_end..close)
+}
+
+/// The column of `root` named `old` as `rename_table_column` matches it (folded, entities
+/// decoded): its index, its name, and whether another column is named `new`.
+fn column_by_name(root: &ooxml_core::Lens<'_, sml::Table>, old: &str, new: Option<&str>) -> Result<(usize, String, bool)> {
+    let columns = root
+        .child::<sml::TableColumns>()
+        .ok_or_else(|| range_error("missing table columns"))?;
+    let old_key = fold(old);
+    let new_key = new.map(fold);
+    let mut target = None;
+    let mut duplicate_new = false;
+    for (index, column) in columns.children::<sml::TableColumn>().enumerate() {
+        let name = column
+            .attr(attr("name"))
+            .ok_or_else(|| range_error("missing table column name"))?;
+        let name = crate::escape::decode(name);
+        let key = fold(&name);
+        if key == old_key {
+            if target.replace((index, name.into_owned())).is_some() {
+                return Err(Error::DuplicateColumnName(old.to_owned()));
+            }
+        } else if new_key.as_ref() == Some(&key) {
+            duplicate_new = true;
+        }
+    }
+    let (index, existing) = target.ok_or_else(|| range_error("unknown table column name"))?;
+    Ok((index, existing, duplicate_new))
+}
+
+/// The header cell of column `index` of `table` (its first row).
+fn header_cell(table: &TableHeader, index: usize) -> Result<CellIndex> {
+    let column = u32::try_from(index)
+        .ok()
+        .and_then(|index| table.range.first.col.checked_add(index))
+        .filter(|column| *column <= table.range.last.col)
+        .ok_or_else(|| range_error("table column outside the table range"))?;
+    Ok(CellIndex {
+        row: table.range.first.row,
+        col: column,
+    })
 }

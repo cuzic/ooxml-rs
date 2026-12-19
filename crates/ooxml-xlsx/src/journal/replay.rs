@@ -148,6 +148,7 @@ impl Journal {
             },
             Op::Sheet { call, .. } => self.sheet_input_of(call)?,
             Op::Names(call) => self.names_input_of(call)?,
+            Op::Table(call) => OpInput { sheet: 0, kind: OpKind::Table(call.clone()) },
             Op::Splice { sheet, steps } => self.splice_input(sheet_of(*sheet)?, *sheet, steps)?,
             Op::Barrier {
                 sheet,

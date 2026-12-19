@@ -16,6 +16,7 @@
 pub(crate) mod commit;
 mod extent;
 mod names;
+mod tables;
 mod tab_color;
 pub(crate) mod ids;
 pub(crate) mod op;
@@ -591,10 +592,15 @@ impl Journal {
         // the epoch whose coordinates the payload is written in: a structural
         // op's own step is in the epoch before it
         let born = self.epoch;
-        let acc = if let OpKind::Names(_) = &input.kind {
-            // a name call the setter takes as a no-op leaves no trace (ADR-0031 §2.5)
+        let acc = if let OpKind::Names(_) | OpKind::Table(_) = &input.kind {
+            // a name or table call the sequential API takes as a no-op leaves no trace
+            // (ADR-0031 §2.5)
             self.shadow.parked_strings = None;
-            match self.accept_names(input, seq)? {
+            let acc = match &input.kind {
+                OpKind::Names(_) => self.accept_names(input, seq)?,
+                _ => self.accept_table(input, seq)?,
+            };
+            match acc {
                 Some(acc) => acc,
                 None => return Ok(self.next_seq - 1),
             }
@@ -682,7 +688,7 @@ impl Journal {
                 reason: op::unsupported_reason(op),
             });
         }
-        let workbook_scoped = matches!(&input.kind, OpKind::Sheet(_) | OpKind::Names(op::NameCall::Set { .. }))
+        let workbook_scoped = matches!(&input.kind, OpKind::Sheet(_) | OpKind::Names(op::NameCall::Set { .. }) | OpKind::Table(_))
             || matches!(&input.kind, OpKind::Barrier { call, .. } if call.workbook_scoped());
         if !workbook_scoped
             && let Err(e) = self.shadow.worksheet_by_index(input.sheet).map(drop)
@@ -698,6 +704,10 @@ impl Journal {
             OpKind::Names(_) => self.accept_names(input, seq)?.ok_or_else(|| JournalError::Internal {
                 seq,
                 source: Error::Malformed("a logged name op staged nothing on replay".into()),
+            }),
+            OpKind::Table(_) => self.accept_table(input, seq)?.ok_or_else(|| JournalError::Internal {
+                seq,
+                source: Error::Malformed("a logged table rename recorded nothing on replay".into()),
             }),
             // row/column properties target no cell (§4.4) and R1 never
             // skips them: no plan, the sequential call directly, as before C1
@@ -1124,7 +1134,7 @@ impl Journal {
             }
             // a barrier op's key is its seq, pushed by `accept_barrier`; a
             // structural op's, by `accept_structural`
-            Op::Barrier { .. } | Op::Structural { .. } | Op::Splice { .. } | Op::Sheet { .. } | Op::Names(_) => {}
+            Op::Barrier { .. } | Op::Structural { .. } | Op::Splice { .. } | Op::Sheet { .. } | Op::Names(_) | Op::Table(_) => {}
             Op::Row { sheet, id, call } => out.push(Key::Row {
                 sheet: *sheet,
                 id: *id,
@@ -1362,57 +1372,11 @@ impl Journal {
         // `add_table` candidate it left as it was (a header already holding
         // its text) keeps its echo. Only targets with a live echo are read.
         // A state that cannot be read counts as changed.
-        let mut echoed: Vec<(Key, CellIndex, Option<CellState>)> = Vec::new();
-        let mut echoed_keys: HashSet<Key> = HashSet::new();
-        for &at in &cells {
-            let key = self.field_key(input.sheet, at, Field::Content);
-            if self.live_echo_seq(&key).is_none() || echoed_keys.contains(&key) {
-                continue;
-            }
-            echoed_keys.insert(key);
-            let before = self
-                .shadow
-                .snapshot_cell(input.sheet, at)
-                .and_then(|snap| state_of(&mut self.shadow, input.sheet, at, snap.node()))
-                .ok();
-            echoed.push((key, at, before));
-        }
-        let mut fresh: Vec<(CellKey, Tracked)> = Vec::new();
-        let mut fresh_keys: HashSet<CellKey> = HashSet::new();
-        let mut snapshot_ok = targets_read;
-        for &at in &cells {
-            let key = self.cell_key(input.sheet, at);
-            if self.tracked.contains_key(&key) || fresh_keys.contains(&key) {
-                continue;
-            }
-            let tracked = self
-                .shadow
-                .snapshot_cell(input.sheet, at)
-                .and_then(|snap| {
-                    let state = state_of(&mut self.shadow, input.sheet, at, snap.node())?;
-                    let base_p = p_content(&self.shadow, input.sheet, at, &state);
-                    Ok(Tracked {
-                        since: seq,
-                        snap,
-                        state,
-                        differs: false,
-                        base_p,
-                        content_seq: None,
-                        style_seqs: Vec::new(),
-                    })
-                });
-            match tracked {
-                Ok(t) => {
-                    fresh_keys.insert(key);
-                    fresh.push((key, t));
-                }
-                Err(_) => {
-                    snapshot_ok = false;
-                    fresh.clear();
-                    break;
-                }
-            }
-        }
+        let echoed = self.echoed_states(input.sheet, &cells);
+        let (fresh, snapshot_ok) = match self.target_snapshots(input.sheet, &cells, seq) {
+            Some(fresh) => (fresh, targets_read),
+            None => (Vec::new(), false),
+        };
         let projection_failed = std::cell::Cell::new(false);
         let mut filter_staged = false;
         let applied = match call {
@@ -1492,19 +1456,8 @@ impl Journal {
         }
         self.tracked.extend(fresh);
         #[cfg(test)]
-        if self.mutant_barrier_keeps_echo {
-            echoed.clear();
-        }
-        for (key, at, before) in echoed {
-            let after = self
-                .shadow
-                .snapshot_cell(input.sheet, at)
-                .and_then(|snap| state_of(&mut self.shadow, input.sheet, at, snap.node()))
-                .ok();
-            if before.is_none() || after != before {
-                self.end_echo(&key, seq);
-            }
-        }
+        let echoed = if self.mutant_barrier_keeps_echo { Vec::new() } else { echoed };
+        self.end_changed_echoes(input.sheet, echoed, seq);
         let op = self.op_of(input).map_err(|source| JournalError::Internal { seq, source })?;
         #[cfg(test)]
         let op = self.tab_color_mutant(input, op);
@@ -1529,6 +1482,72 @@ impl Journal {
             // named), never style seeds
             style_sensitive: false,
         })
+    }
+
+    /// The targets among `cells` whose `Content` key has a live echo, each with its state now
+    /// (`None`: it cannot be read), for [`Self::end_changed_echoes`] after the call (§6.1).
+    fn echoed_states(&mut self, sheet: usize, cells: &[CellIndex]) -> Vec<(Key, CellIndex, Option<CellState>)> {
+        let mut echoed: Vec<(Key, CellIndex, Option<CellState>)> = Vec::new();
+        let mut echoed_keys: HashSet<Key> = HashSet::new();
+        for &at in cells {
+            let key = self.field_key(sheet, at, Field::Content);
+            if self.live_echo_seq(&key).is_none() || echoed_keys.contains(&key) {
+                continue;
+            }
+            echoed_keys.insert(key);
+            let before = self
+                .shadow
+                .snapshot_cell(sheet, at)
+                .and_then(|snap| state_of(&mut self.shadow, sheet, at, snap.node()))
+                .ok();
+            echoed.push((key, at, before));
+        }
+        echoed
+    }
+
+    /// Ends the echo of every target of [`Self::echoed_states`] whose state the op changed (or
+    /// that could not be read, before or after) at `seq`; an unchanged one keeps its echo.
+    fn end_changed_echoes(&mut self, sheet: usize, echoed: Vec<(Key, CellIndex, Option<CellState>)>, seq: u64) {
+        for (key, at, before) in echoed {
+            let after = self
+                .shadow
+                .snapshot_cell(sheet, at)
+                .and_then(|snap| state_of(&mut self.shadow, sheet, at, snap.node()))
+                .ok();
+            if before.is_none() || after != before {
+                self.end_echo(&key, seq);
+            }
+        }
+    }
+
+    /// Snapshots of the targets among `cells` not tracked yet (C2), taken by op `seq`, to be
+    /// tracked once the call succeeded. `None`: one could not be taken.
+    fn target_snapshots(&mut self, sheet: usize, cells: &[CellIndex], seq: u64) -> Option<Vec<(CellKey, Tracked)>> {
+        let mut fresh: Vec<(CellKey, Tracked)> = Vec::new();
+        let mut fresh_keys: HashSet<CellKey> = HashSet::new();
+        for &at in cells {
+            let key = self.cell_key(sheet, at);
+            if self.tracked.contains_key(&key) || fresh_keys.contains(&key) {
+                continue;
+            }
+            let snap = self.shadow.snapshot_cell(sheet, at).ok()?;
+            let state = state_of(&mut self.shadow, sheet, at, snap.node()).ok()?;
+            let base_p = p_content(&self.shadow, sheet, at, &state);
+            fresh_keys.insert(key);
+            fresh.push((
+                key,
+                Tracked {
+                    since: seq,
+                    snap,
+                    state,
+                    differs: false,
+                    base_p,
+                    content_seq: None,
+                    style_seqs: Vec::new(),
+                },
+            ));
+        }
+        Some(fresh)
     }
 
     /// The serialized sheet part (`None` if it cannot be read), to tell
@@ -1701,7 +1720,7 @@ impl Journal {
         }
         let sheet = self.sheets[input.sheet];
         Ok(match &input.kind {
-            OpKind::Structural { .. } | OpKind::Splice { .. } | OpKind::Sheet(_) | OpKind::Names(_) => {
+            OpKind::Structural { .. } | OpKind::Splice { .. } | OpKind::Sheet(_) | OpKind::Names(_) | OpKind::Table(_) => {
                 unreachable!("a structural op or splice is logged by its own accept")
             }
             OpKind::Barrier { range, call } => Op::Barrier {
