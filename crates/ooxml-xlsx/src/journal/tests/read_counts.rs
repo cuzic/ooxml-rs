@@ -55,17 +55,25 @@ fn phases() -> Vec<(String, Counts)> {
             if !ops.is_empty() {
                 out.push((format!("{name}: {label}"), sub(get(), before)));
             }
+            // ADR-0032 G2 (PR #623 m1): the "full" sequence forces the full rebuild on its first save
+            let forced = name == "full" && *label == "num";
+            crate::rebase::FORCE_FULL.set(forced);
             let (full, before) = (super::rebase::full_outcomes(), get());
-            j.save().unwrap_or_else(|e| panic!("{name}: {label}: {e:?}"));
+            let saved = j.save();
+            crate::rebase::FORCE_FULL.set(false);
+            saved.unwrap_or_else(|e| panic!("{name}: {label}: {e:?}"));
             out.push((format!("{name}: save after {label}"), sub(get(), before)));
-            // ADR-0029: the pinned counts are a vouched save's (a full rebuild loads the whole workbook)
-            assert_eq!(super::rebase::full_outcomes(), full, "{name}: {label}: the save took the full rebuild");
+            // ADR-0029: the other pinned counts are a vouched save's (a full rebuild loads the whole workbook)
+            assert_eq!(super::rebase::full_outcomes(), full + u32::from(forced), "{name}: {label}: the save took the full rebuild or not");
         }
     };
     let ins = OpInput { sheet: 0, kind: OpKind::Structural { axis: Axis::Row, kind: StepKind::Insert, at: 5, count: 1 } };
     seq("noop", &[("nothing", vec![])]);
     seq("number", &[("num", vec![num("A1", 7.0)]), ("num 2", vec![num("A2", 8.0)]), ("nothing", vec![])]);
     seq("string", &[("string", vec![c1("E1", CellCall::String("new".into()))])]);
+    // ADR-0032 G2 (PR #623 m1): a full-rebuild save takes the moved text memo; the next session's
+    // first string write and its save take the output's counts
+    seq("full", &[("num", vec![num("A1", 7.0)]), ("string", vec![ins.clone(), c1("E1", CellCall::String("new".into()))])]);
     seq("delete", &[("delete_sheet", vec![del("Extra")])]);
     seq("state", &[("hide", vec![on(2, SetSheetState(Hidden))]), ("show", vec![on(2, SetSheetState(Visible))])]);
     seq("rename", &[("rename", vec![ren("Extra", "Renamed")])]);
@@ -104,6 +112,15 @@ const PINNED: &[(&str, Counts)] = &[
     ("string: open", [1, 3, 1, 1, 9, 3, 0, 0]),
     ("string: string", [0, 0, 0, 0, 0, 0, 0, 0]),
     ("string: save after string", [0, 0, 0, 0, 3, 0, 0, 0]),
+    // ADR-0032 G2 (PR #623 m1): the full rebuild loads the workbook but its style counts take
+    // the moved text memo (4 parts read; an open reads 9); the save carries no `t="s"` count of
+    // a re-rendered sheet (G2 note, decision (B)), so the full rebuild's `sst` counts and the
+    // next session's string write after an insert scan the 2 re-rendered sheets
+    ("full: open", [1, 3, 1, 1, 9, 3, 0, 0]),
+    ("full: num", [0, 0, 0, 1, 0, 0, 0, 0]),
+    ("full: save after num", [1, 3, 1, 1, 4, 2, 2, 0]),
+    ("full: string", [1, 3, 1, 3, 0, 2, 2, 0]),
+    ("full: save after string", [0, 0, 0, 1, 4, 0, 0, 0]),
     ("delete: open", [1, 3, 1, 1, 9, 3, 0, 0]),
     ("delete: delete_sheet", [0, 0, 0, 0, 0, 1, 0, 8]),
     ("delete: save after delete_sheet", [0, 0, 0, 0, 5, 0, 0, 0]),
@@ -201,4 +218,42 @@ fn undoing_a_speed_up_exceeds_the_pinned_counts() {
         switch.set(false);
         assert!(over.iter().any(|o| o.starts_with(phase)), "{name}: the pinned counts did not see it: {over:?}");
     }
+}
+
+/// ADR-0032 §7: the save that does not carry the text memo's entries of the parts it raw-copies to
+/// their new source ids reads them again in the next save.
+#[test]
+fn a_save_without_the_kept_entries_exceeds_the_pinned_counts() {
+    measuring();
+    let _g = crate::mutant_hooks::Guard::set(crate::mutant_hooks::Hook::TextMemoDropsKept);
+    let (over, _) = check();
+    assert!(over.iter().any(|o| o.starts_with("number: save after num 2:")), "TextMemoDropsKept: {over:?}");
+}
+
+/// ADR-0032 §3: a failed save replays the log on a fresh shadow of the Base, opened under the
+/// Base's `ArchiveId`, so the text memo moved into it still describes its parts: the save after the
+/// failure reads only the parts the edit re-renders, twice (the replayed shadow's style registry is
+/// inactive, so R4 activates it before the deferred refresh: 4 + 4). The mutant opens the replay
+/// under a fresh id and reads every part at R4.
+#[cfg(feature = "fault-injection")]
+fn save_after_a_failed_save() -> Counts {
+    let mut j = open(&base(), None);
+    run_ops(&mut j, &[num("A1", 7.0)]);
+    j.save_fault = Some((crate::journal::commit::SaveStep::Serialize, false));
+    let before = j.base().clone();
+    assert!(j.save().is_err());
+    assert!(j.base() == &before, "Err => byte-identical");
+    let before = get();
+    j.save().unwrap();
+    sub(get(), before)
+}
+
+#[test]
+#[cfg(feature = "fault-injection")]
+fn the_save_after_a_recover_takes_the_text_memo() {
+    measuring();
+    assert_eq!(save_after_a_failed_save(), [0, 0, 0, 0, 8, 0, 0, 0]);
+    let _g = crate::mutant_hooks::Guard::set(crate::mutant_hooks::Hook::ReplayUnderFreshArchiveId);
+    let got = save_after_a_failed_save();
+    assert!(got[4] > 8, "ReplayUnderFreshArchiveId: {got:?}");
 }

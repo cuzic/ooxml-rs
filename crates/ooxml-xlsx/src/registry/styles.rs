@@ -21,12 +21,13 @@ use std::ops::Range;
 use std::sync::Arc;
 
 use ooxml_core::name::MC_ALTERNATE_CONTENT;
-use ooxml_core::{ChildOf, ElementSpec, LensMut, PartStateKind, QName, RawNode, XmlDocument};
+use ooxml_core::{ChildOf, ElementSpec, LensMut, QName, RawNode, XmlDocument};
 use ooxml_schema::sml;
 
 use super::format::{Alignment, BUILTIN, Border, Color, DateKind, DxfFormat, Fill, Font, Format, NumFormat, Protection, Side, Underline, date_kind, is_date_format};
 use super::{Table, census_sheet_parts, limit, render};
 use crate::error::{Error, Result};
+use super::text_memo::{TextMemo, TextScan};
 use crate::workbook::Workbook;
 
 const REL_STYLES: &str = "http://schemas.openxmlformats.org/officeDocument/2006/relationships/styles";
@@ -392,30 +393,10 @@ pub(crate) struct PartScan {
     max_s: Option<Option<u32>>,
 }
 
-/// The [`PartScan`] of every part an activation read, by part name (ADR-0024, "the style
-/// scan memo"). A memo passed to [`Styles::activate_with`] must describe the text of the
-/// package's original archive (the Journal's Base): only then is an entry the text of a part
-/// that still reads through to that archive.
+/// The [`PartScan`] of every part other than the styles part an activation read, by part name:
+/// what it read of each part's current text (compared with a whole scan in tests). What it read of
+/// a text with a source id goes into the workbook's [`TextMemo`].
 pub(crate) type ScanMemo = HashMap<String, PartScan>;
-
-/// Whether the part's current text is its original bytes (a raw part or an unedited tree).
-fn reads_original(wb: &Workbook, name: &str) -> bool {
-    #[cfg(test)]
-    if crate::mutant_hooks::on(crate::mutant_hooks::Hook::StyleScanReusesEdited) {
-        return true;
-    }
-    matches!(wb.pkg.state(name), Some(PartStateKind::Raw | PartStateKind::Parsed { dirty: false })) && !original_lost(wb, name)
-}
-
-/// The part was re-registered by a registry plan (detached): its tree is not its original bytes.
-/// A worksheet `select_tab` alone staged from its original's parse keeps them (its tree's source).
-fn original_lost(wb: &Workbook, name: &str) -> bool {
-    #[cfg(test)]
-    if crate::mutant_hooks::on(crate::mutant_hooks::Hook::ScanMemoIgnoresDetached) {
-        return false;
-    }
-    wb.pkg.is_detached(name) && !wb.views_only_original(name)
-}
 
 /// `s` of an SML `c` or `row`, `style` of an SML `col`, as `scan_sheet` reads it.
 fn style_value(node: &RawNode) -> Option<u32> {
@@ -431,7 +412,7 @@ fn style_value(node: &RawNode) -> Option<u32> {
 }
 
 /// The largest `s`/`style` a census scan of an edited sheet's serialized tree finds, from
-/// `memo_max` (the scan of the tree's source, which is the part's original bytes) and the edits
+/// `memo_max` (the scan of the tree's source, the text its `source_id` names) and the edits
 /// (ADR-0024, "the style refresh of an edited sheet"): what the serializer re-renders is read from
 /// the tree (added), what it no longer writes of the source is read from the source (removed).
 /// The result is `max(memo_max, added)` when the source's maximum survives (everything removed is
@@ -439,7 +420,7 @@ fn style_value(node: &RawNode) -> Option<u32> {
 /// all at most `memo_max`, and re-rendered nodes, which are all written and counted in `added`, so
 /// `added >= memo_max` (always so for a source without `s`) makes `added` the output's maximum.
 /// Otherwise `None` (read the whole part).
-fn edited_max_s(doc: &XmlDocument, memo_max: Option<u32>) -> Option<Option<u32>> {
+pub(crate) fn edited_max_s(doc: &XmlDocument, memo_max: Option<u32>) -> Option<Option<u32>> {
     let mut d = StyleDelta::default();
     d.walk(doc.source(), doc.root());
     #[cfg(test)]
@@ -593,29 +574,35 @@ impl StyleDelta {
 /// Scans every XML part once (review n6: lexical rules, content-type
 /// selection, UTF-16 decoded; a part that cannot be decoded refuses), and every
 /// census sheet for its largest `s`, reading each part's bytes once. With a
-/// `memo` (of the original archive), a part other than the styles part whose
-/// text is still the original takes its entry instead of being read. Errors come
+/// `memo`, a part other than the styles part whose current text has an entry takes
+/// it instead of being read, and an edited census sheet whose tree's source has one takes
+/// its largest `s` from the edits (ADR-0032 §5). Errors come
 /// in the order of the two separate passes this replaces: the `numFmtId`/`dxfId`
 /// pass over every part first, then the census sheets in sheet order.
-fn scan_parts(wb: &Workbook, styles_part: &str, memo: Option<&ScanMemo>) -> Result<(IdScan, Option<u32>, ScanMemo, SharedCounts)> {
+fn scan_parts(wb: &Workbook, styles_part: &str, memo: Option<&TextMemo>) -> Result<(IdScan, Option<u32>, ScanMemo, SharedCounts)> {
     let census = super::census_sheet_parts(wb);
     let mut out = IdScan { numfmt: 0, dxf: None };
     let mut seen = ScanMemo::new();
     let mut shared = SharedCounts::new();
     let mut sheet_errors: HashMap<String, Error> = HashMap::new();
     let names: Vec<String> = wb.pkg.part_names().map(str::to_owned).collect();
+    #[cfg(test)]
+    let reuse_edited = crate::mutant_hooks::on(crate::mutant_hooks::Hook::StyleScanReusesEdited);
+    #[cfg(not(test))]
+    let reuse_edited = false;
     for name in names {
         if !is_xml_part(wb, &name) {
             continue;
         }
         let is_census = census.contains(&name);
-        let original = memo.filter(|_| name != styles_part && reads_original(wb, &name)).and_then(|m| m.get(&name));
+        let memo = memo.filter(|_| name != styles_part);
+        let original = memo.and_then(|m| if reuse_edited { m.source(&wb.pkg, &name) } else { m.current(&wb.pkg, &name) });
         let kept = original.filter(|e| e.ids.is_some() && (!is_census || e.max_s.is_some()));
         let entry = match kept {
             Some(e) => {
                 #[cfg(test)]
                 SCAN_MEMO_HITS.set(SCAN_MEMO_HITS.get() + 1);
-                *e
+                PartScan { ids: e.ids, max_s: e.max_s.filter(|_| is_census) }
             }
             None => {
                 #[cfg(test)]
@@ -645,14 +632,15 @@ fn scan_parts(wb: &Workbook, styles_part: &str, memo: Option<&ScanMemo>) -> Resu
                 let mut e = PartScan { ids: Some(part_ids(&name, bytes, styles_part)?), max_s: None };
                 crate::workbook::prof("scan:part_ids", t0);
                 let t0 = crate::workbook::tick();
-                // an entry of `output_memo` without ids: the largest `s` the save took from the edits
+                // an entry without ids (the save's, across the rebase): the largest `s` it took
+                // from the edits
                 let delta = match original.filter(|_| is_census).and_then(|e| e.max_s) {
                     Some(max_s) => Some(max_s),
-                    // an edited census sheet whose source the memo describes: its `s` from the edits
+                    // an edited census sheet whose tree's source has an entry: its `s` from the edits
                     None => {
                         let d = memo
-                            .filter(|_| is_census && name != styles_part && !original_lost(wb, &name))
-                            .and_then(|m| m.get(&name)?.max_s)
+                            .filter(|_| is_census)
+                            .and_then(|m| m.source(&wb.pkg, &name)?.max_s)
                             .and_then(|m| edited_max_s(wb.pkg.parsed_part(&name)?, m));
                         #[cfg(test)]
                         if d.is_some() {
@@ -684,7 +672,9 @@ fn scan_parts(wb: &Workbook, styles_part: &str, memo: Option<&ScanMemo>) -> Resu
             out.numfmt = out.numfmt.max(numfmt);
             out.dxf = out.dxf.max(dxf);
         }
-        seen.insert(name, entry);
+        if name != styles_part {
+            seen.insert(name, entry);
+        }
     }
     let mut sheet_max_s: Option<u32> = None;
     for p in &census {
@@ -692,7 +682,7 @@ fn scan_parts(wb: &Workbook, styles_part: &str, memo: Option<&ScanMemo>) -> Resu
             Some(m) => m,
             None => match sheet_errors.remove(p) {
                 Some(err) => return Err(err),
-                // not an XML part by its content type (or listed twice): read as before
+                // not an XML part by its content type, the styles part, or listed twice: read as before
                 None => {
                     let scan = super::scan_sheet(&wb.pkg.read_part(p)?)?;
                     shared.insert(p.clone(), scan.shared);
@@ -706,43 +696,49 @@ fn scan_parts(wb: &Workbook, styles_part: &str, memo: Option<&ScanMemo>) -> Resu
 }
 
 /// The `t="s"` cell count `scan_sheet` read of each census sheet in one activation, by part
-/// name: what [`Workbook::base_sst_counts`] would read again of the same text (ADR-0024, "the
-/// open reads each census sheet once for both registries"). A part the activation took from a
-/// memo or a style delta is not in it.
+/// name (ADR-0024, "the open reads each census sheet once for both registries"). A part the
+/// activation took from the memo or a style delta is not in it.
 pub(crate) type SharedCounts = HashMap<String, u64>;
 
-/// The memo of the output the package serializes to now (ADR-0024, "the save serializes an edited
-/// sheet once"), from `memo` (of its original archive), taken before the save serializes: the
-/// entry of every part the save raw-copies (its text is the original, [`reads_original`]), and for
-/// an edited census sheet whose source the memo describes, its largest `s` from the edits
-/// ([`edited_max_s`]) with no ids. Passed to the refresh of the rebased package, whose original is
-/// the output and whose re-rendered trees have the output's text as their source, the refresh
-/// reads only those trees' ids, from that text. Valid only while nothing changes the package
-/// before it serializes.
-pub(crate) fn output_memo(wb: &Workbook, memo: &ScanMemo) -> ScanMemo {
+/// What the save takes of each part's output text before it serializes (ADR-0032 §3, ADR-0024 "the
+/// save serializes an edited sheet once"), by part name, for [`TextMemo::rekey`] once the rebase
+/// has given the parts their new source ids: the entry of every part whose current text has one
+/// (the output is that text), and for an edited census sheet whose tree's source has one, its
+/// largest `s` from the edits ([`edited_max_s`]) with no `t="s"` count and no ids (the refresh of the rebased package reads them from the output's text). Valid only while
+/// nothing changes the package before it serializes.
+pub(crate) fn output_scans(wb: &Workbook) -> Vec<(String, TextScan)> {
     let census = super::census_sheet_parts(wb);
     #[cfg(test)]
-    let (keeps_ids, ignores_detached) = {
+    let (keeps_ids, drops_kept, base_entry) = {
         use crate::mutant_hooks::{Hook, on};
-        (on(Hook::OutputMemoKeepsIds), on(Hook::OutputMemoIgnoresDetached))
+        // `StyleScanReusesEdited` takes the source's entry for an edited tree here too
+        (on(Hook::OutputMemoKeepsIds), on(Hook::TextMemoDropsKept), on(Hook::OutputTakesBaseEntry) || on(Hook::StyleScanReusesEdited))
     };
     #[cfg(not(test))]
-    let (keeps_ids, ignores_detached) = (false, false);
-    let mut out = ScanMemo::new();
+    let (keeps_ids, drops_kept, base_entry) = (false, false, false);
+    let memo = &wb.text_memo;
+    let mut out = Vec::new();
     for name in wb.pkg.part_names() {
-        let Some(e) = memo.get(name) else { continue };
-        if reads_original(wb, name) {
-            out.insert(name.to_owned(), *e);
+        if let Some(e) = memo.current(&wb.pkg, name).filter(|_| !drops_kept) {
+            out.push((name.to_owned(), *e));
         } else if census.iter().any(|c| c == name)
-            && (!original_lost(wb, name) || ignores_detached)
-            && let Some(m) = e.max_s
-            && let Some(max_s) = wb.pkg.parsed_part(name).and_then(|d| edited_max_s(d, m))
+            && let Some(doc) = wb.pkg.parsed_part(name)
+            && let Some(e) = memo.source(&wb.pkg, name)
         {
-            #[cfg(test)]
-            SCAN_DELTA_HITS.set(SCAN_DELTA_HITS.get() + 1);
-            // the ids are read from the output's text (the re-rendered source)
-            let ids = if keeps_ids { e.ids } else { None };
-            out.insert(name.to_owned(), PartScan { ids, max_s: Some(max_s) });
+            if base_entry {
+                out.push((name.to_owned(), *e));
+                continue;
+            }
+            let max_s = e.max_s.and_then(|m| edited_max_s(doc, m));
+            if max_s.is_some() {
+                #[cfg(test)]
+                SCAN_DELTA_HITS.set(SCAN_DELTA_HITS.get() + 1);
+                // the ids are read from the output's text (the re-rendered source). No `t="s"`
+                // count: its delta walk costs about as much as the next session's `scan_sheet`
+                // (ADR-0032 G2 note, decision (B))
+                let ids = if keeps_ids { e.ids } else { None };
+                out.push((name.to_owned(), TextScan { ids, max_s, shared: None }));
+            }
         }
     }
     out
@@ -1130,25 +1126,39 @@ impl Styles {
     /// part; [`Error::UnsupportedStylesPart`] when its root is not a
     /// SpreadsheetML `styleSheet`.
     pub(crate) fn activate(wb: &mut Workbook) -> Result<Styles> {
-        Ok(Self::activate_with(wb, None)?.0)
+        Ok(Self::activate_with(wb, false)?.0)
     }
 
-    /// [`Self::activate`], also returning what it read of each part; with a `memo` of the
-    /// original archive (see [`ScanMemo`]), the parts whose text is still the original are
-    /// not read again. In tests (`VERIFY_SCAN_MEMO`, on by default) a result that used the
-    /// memo is compared with an activation that reads every part.
-    pub(crate) fn activate_with(wb: &mut Workbook, memo: Option<&ScanMemo>) -> Result<(Styles, ScanMemo)> {
+    /// [`Self::activate`], also returning what it read of each part. With `memo`, the workbook's
+    /// [`TextMemo`] is taken for the parts whose text it describes (ADR-0032 §5), and what was read
+    /// of a text with a source id is recorded in it. In tests (`VERIFY_SCAN_MEMO`, on by default) a
+    /// result that used a non-empty memo is compared with an activation that reads every part.
+    pub(crate) fn activate_with(wb: &mut Workbook, memo: bool) -> Result<(Styles, ScanMemo)> {
         let (st, scanned, _) = Self::activate_counting(wb, memo)?;
         Ok((st, scanned))
     }
 
     /// [`Self::activate_with`], also returning the `t="s"` counts of the census sheets it read.
-    pub(crate) fn activate_counting(wb: &mut Workbook, memo: Option<&ScanMemo>) -> Result<(Styles, ScanMemo, SharedCounts)> {
+    pub(crate) fn activate_counting(wb: &mut Workbook, memo: bool) -> Result<(Styles, ScanMemo, SharedCounts)> {
         #[cfg(test)]
         ACTIVATIONS.set(ACTIVATIONS.get() + 1);
-        let out = Self::activate_inner(wb, memo)?;
+        let mut m = memo.then(|| std::mem::take(&mut wb.text_memo));
         #[cfg(test)]
-        if memo.is_some() && VERIFY_SCAN_MEMO.get() {
+        let verify = m.as_ref().is_some_and(|m| !m.is_empty()) && VERIFY_SCAN_MEMO.get();
+        let out = Self::activate_inner(wb, m.as_ref());
+        if let Some(m) = m.as_mut()
+            && let Ok((_, seen, shared)) = &out
+        {
+            for (name, e) in seen {
+                m.record(&wb.pkg, name, TextScan { ids: e.ids, max_s: e.max_s, shared: shared.get(name).copied() });
+            }
+        }
+        if let Some(m) = m {
+            wb.text_memo = m;
+        }
+        let out = out?;
+        #[cfg(test)]
+        if verify {
             let (full, full_scan, _) = Self::activate_inner(wb, None)?;
             assert_eq!(out.0.dump(), full.dump(), "the style registry from the scan memo differs from a whole scan");
             assert_eq!(out.1, full_scan, "the scan memo differs from a whole scan");
@@ -1156,7 +1166,7 @@ impl Styles {
         Ok(out)
     }
 
-    fn activate_inner(wb: &mut Workbook, memo: Option<&ScanMemo>) -> Result<(Styles, ScanMemo, SharedCounts)> {
+    fn activate_inner(wb: &mut Workbook, memo: Option<&TextMemo>) -> Result<(Styles, ScanMemo, SharedCounts)> {
         let part = styles_part(wb)?.ok_or(Error::NoStylesPart)?;
         let (ids, sheet_max_s, scanned, shared) = scan_parts(wb, &part, memo)?;
         let max_id = ids.numfmt;
@@ -2244,18 +2254,18 @@ impl Workbook {
     // The Journal's Commit (J1) is the first caller.
     #[cfg(test)]
     pub(crate) fn compact_styles(&mut self, base: &BaseStyleCounts) -> Result<()> {
-        self.compact_styles_deferred(base, None)?;
-        self.refresh_styles_registry(None).map(drop)
+        self.compact_styles_deferred(base)?;
+        self.refresh_styles_registry(false)
     }
 
     /// `compact_styles` without the final registry refresh: the tree is
     /// compacted, the registry is left as it was (stale). The Journal calls
     /// [`Self::refresh_styles_registry`] after C7, which can still take an
     /// `s="0"` away, so the kept registry equals a scan of the output. An
-    /// inactive registry is activated with `memo` (a [`ScanMemo`] of the Base).
-    pub(crate) fn compact_styles_deferred(&mut self, base: &BaseStyleCounts, memo: Option<&ScanMemo>) -> Result<()> {
+    /// inactive registry is activated with the text memo.
+    pub(crate) fn compact_styles_deferred(&mut self, base: &BaseStyleCounts) -> Result<()> {
         if self.registries.styles.is_none() {
-            match Styles::activate_with(self, memo) {
+            match Styles::activate_with(self, true) {
                 Ok((reg, _)) => self.registries.styles = Some(reg),
                 Err(_) => {
                     // No session write could have used this part (any style
@@ -2276,16 +2286,15 @@ impl Workbook {
     /// (the part was unusable, or untouched). This cannot fail when the
     /// pre-compact activation succeeded: the edits keep the root, add no
     /// `mc:AlternateContent` and write digits. On an error the old registry
-    /// stays. With `memo` (a [`ScanMemo`] of the Base) only the parts whose
-    /// text is no longer the Base's are read; returns what was read of every
-    /// part, which describes the output once it is serialized from this state.
-    pub(crate) fn refresh_styles_registry(&mut self, memo: Option<&ScanMemo>) -> Result<Option<ScanMemo>> {
+    /// stays. With `memo` only the parts whose text the text memo does not
+    /// describe are read.
+    pub(crate) fn refresh_styles_registry(&mut self, memo: bool) -> Result<()> {
         if self.registries.styles.is_none() {
-            return Ok(None);
+            return Ok(());
         }
-        let (reg, scanned) = Styles::activate_with(self, memo)?;
+        let (reg, _) = Styles::activate_with(self, memo)?;
         self.registries.styles = Some(reg);
-        Ok(Some(scanned))
+        Ok(())
     }
 
     fn compact_styles_inner(&mut self, base: &BaseStyleCounts, reg: &mut Styles) -> Result<()> {

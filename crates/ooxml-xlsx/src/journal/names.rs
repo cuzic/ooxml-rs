@@ -44,7 +44,7 @@ impl Journal {
         // sheet that was at that position when the Journal opened
         #[cfg(test)]
         let base_order = (self.sheet_mutant == Some(SheetMutant::NameScopeByIndex)).then(|| {
-            super::sheet_ids(&mut crate::Workbook::from_bytes(self.base.to_vec()).expect("the Base opens")).expect("Base ids")
+            super::sheet_ids(&mut crate::Workbook::from_bytes(self.base.0.to_vec()).expect("the Base opens")).expect("Base ids")
         });
         let id = |i: usize| {
             #[cfg(test)]

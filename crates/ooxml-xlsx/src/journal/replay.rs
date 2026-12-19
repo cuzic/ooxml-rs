@@ -31,25 +31,24 @@ thread_local! {
 }
 
 impl Journal {
-    /// A shadow over `base` with every flag `open` sets. `open` and replay
-    /// both use it, so a replayed shadow cannot differ in policy.
-    pub(super) fn open_shadow(base: &Arc<[u8]>) -> Result<Workbook> {
+    /// A shadow over `base` with every flag `open` sets, opened under `id`, the Base's
+    /// `ArchiveId` (ADR-0032 §3). `open` and replay both use it, so a replayed shadow cannot
+    /// differ in policy, and its parts have the source ids the text memo holds.
+    pub(super) fn open_shadow(base: &Arc<[u8]>, id: ooxml_core::ArchiveId) -> Result<Workbook> {
         #[cfg(test)]
-        let mut shadow = match (SHADOW_MAX_PART_BYTES.get(), SHADOW_MAX_PACKAGE_BYTES.get()) {
-            (None, None) => Workbook::from_bytes(base.clone())?,
-            (part, package) => {
-                let mut options = ooxml_core::ParseOptions::default();
-                if let Some(limit) = part {
-                    options = options.with_max_part_bytes(limit);
-                }
-                if let Some(limit) = package {
-                    options = options.with_max_package_bytes(limit);
-                }
-                Workbook::from_package(ooxml_core::Package::from_bytes_with(base.clone(), options)?)?
+        let options = {
+            let mut options = ooxml_core::ParseOptions::default();
+            if let Some(limit) = SHADOW_MAX_PART_BYTES.get() {
+                options = options.with_max_part_bytes(limit);
             }
+            if let Some(limit) = SHADOW_MAX_PACKAGE_BYTES.get() {
+                options = options.with_max_package_bytes(limit);
+            }
+            options
         };
         #[cfg(not(test))]
-        let mut shadow = Workbook::from_bytes(base.clone())?;
+        let options = ooxml_core::ParseOptions::default();
+        let mut shadow = Workbook::from_package(ooxml_core::Package::from_bytes_under(base.clone(), options, id)?)?;
         Self::configure_shadow(&mut shadow);
         Ok(shadow)
     }
@@ -266,9 +265,13 @@ impl Journal {
     fn replay_inner(&mut self) -> Result<()> {
         #[cfg(test)]
         let stats = self.stats.clone();
-        let mut fresh = Journal::open_shadow(&self.base)?;
-        // the counts describe `self.base`, the fresh shadow's original archive
-        fresh.sst_scan = self.shadow.sst_scan.take();
+        // under the Base's id, so the text memo's entries hold for the fresh shadow (ADR-0032 §3)
+        #[cfg(test)]
+        let id = if crate::mutant_hooks::on(crate::mutant_hooks::Hook::ReplayUnderFreshArchiveId) { ooxml_core::ArchiveId::fresh() } else { self.base.1 };
+        #[cfg(not(test))]
+        let id = self.base.1;
+        let mut fresh = Journal::open_shadow(&self.base.0, id)?;
+        fresh.text_memo = std::mem::take(&mut self.shadow.text_memo);
         self.shadow = fresh;
         self.style_comparison.reset();
         self.shadow_restored = false;

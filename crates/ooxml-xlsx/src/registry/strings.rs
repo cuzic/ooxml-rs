@@ -20,7 +20,7 @@ use ooxml_schema::sml;
 use super::format::{Font, Underline};
 use super::{Table, census_sheet_parts, current_document, render, scan_sheet};
 use crate::error::{Error, Result};
-use crate::registry::styles::SharedCounts;
+use crate::registry::text_memo::TextMemo;
 use crate::workbook::Workbook;
 
 /// The registry state.
@@ -195,19 +195,23 @@ impl SharedStrings {
     /// Activates the registry if the workbook has a shared-string part, reading every sheet.
     #[cfg(test)]
     pub(crate) fn activate(wb: &mut Workbook) -> Result<Option<SharedStrings>> {
-        Self::activate_with(wb, None)
+        Self::activate_with(wb, false)
     }
 
-    /// [`Self::activate`]; with `scan` (the `t="s"` count `scan_sheet` read of each census sheet
-    /// of the package's original archive, the Journal's Base), a sheet whose text is still the
-    /// original takes its count, and an edited tree whose source is the original takes its count
-    /// from the edits ([`edited_shared`]); any other sheet is read as before. In tests
-    /// (`VERIFY_SST_SCAN`, on by default) the result is compared with an activation that reads
-    /// every sheet.
-    pub(crate) fn activate_with(wb: &mut Workbook, scan: Option<&SharedCounts>) -> Result<Option<SharedStrings>> {
-        let out = Self::activate_inner(wb, scan);
+    /// [`Self::activate`]; with `memo`, a census sheet takes its `t="s"` count from the
+    /// workbook's text memo ([`shared_now`]); any other sheet is read as before. In tests
+    /// (`VERIFY_SST_SCAN`, on by default) a result that used a non-empty memo is compared with an
+    /// activation that reads every sheet.
+    pub(crate) fn activate_with(wb: &mut Workbook, memo: bool) -> Result<Option<SharedStrings>> {
+        let m = memo.then(|| std::mem::take(&mut wb.text_memo));
+        let out = Self::activate_inner(wb, m.as_ref());
         #[cfg(test)]
-        if scan.is_some() && VERIFY_SST_SCAN.get() {
+        let verify = m.as_ref().is_some_and(|m| !m.is_empty());
+        if let Some(m) = m {
+            wb.text_memo = m;
+        }
+        #[cfg(test)]
+        if verify && VERIFY_SST_SCAN.get() {
             let full = Self::activate_inner(wb, None);
             let dump = |r: &Result<Option<SharedStrings>>| match r {
                 Ok(reg) => Ok(reg.as_ref().map(SharedStrings::lookup_dump)),
@@ -218,7 +222,7 @@ impl SharedStrings {
         out
     }
 
-    fn activate_inner(wb: &mut Workbook, scan: Option<&SharedCounts>) -> Result<Option<SharedStrings>> {
+    fn activate_inner(wb: &mut Workbook, memo: Option<&TextMemo>) -> Result<Option<SharedStrings>> {
         let rels = wb.pkg.relationships(&wb.workbook_part)?;
         let Some(part) = rels
             .by_type(crate::workbook::REL_SHARED_STRINGS)
@@ -230,7 +234,7 @@ impl SharedStrings {
         };
         let mut refs = 0i64;
         for p in census_sheet_parts(wb) {
-            refs += match scan.and_then(|m| m.get(&p)).and_then(|&n| shared_now(wb, &p, n)) {
+            refs += match memo.and_then(|m| shared_now(m, wb, &p)) {
                 Some(n) => {
                     #[cfg(test)]
                     SST_SCAN_HITS.set(SST_SCAN_HITS.get() + 1);
@@ -326,25 +330,21 @@ impl SharedStrings {
     }
 }
 
-/// The `t="s"` count `scan_sheet` would read of census sheet `name` now, from `n`, its count in
-/// the package's original archive: `n` when the part's text is still the original (a raw part or
-/// a clean tree, not re-registered), the count from the edits when it is an edited tree whose
-/// source is the original; `None` (read the part) otherwise.
-fn shared_now(wb: &Workbook, name: &str, n: u64) -> Option<u64> {
-    use ooxml_core::PartStateKind;
+/// The `t="s"` count `scan_sheet` would read of census sheet `name` now, from the text memo
+/// (ADR-0032 §5): the entry's count when the part's current text has one (a raw part or a clean
+/// tree), the count from the edits when it is a dirty tree whose source has one; `None` (read the
+/// part) otherwise.
+pub(crate) fn shared_now(memo: &TextMemo, wb: &Workbook, name: &str) -> Option<u64> {
+    if let Some(e) = memo.current(&wb.pkg, name) {
+        return e.shared;
+    }
+    let doc = wb.pkg.parsed_part(name)?;
+    let n = memo.source(&wb.pkg, name)?.shared?;
     #[cfg(test)]
-    let reuse_edited = crate::mutant_hooks::on(crate::mutant_hooks::Hook::SstScanReusesEdited);
-    #[cfg(not(test))]
-    let reuse_edited = false;
-    if wb.pkg.is_detached(name) && !wb.views_only_original(name) {
-        return None;
+    if crate::mutant_hooks::on(crate::mutant_hooks::Hook::SstScanReusesEdited) {
+        return Some(n);
     }
-    match wb.pkg.state(name)? {
-        PartStateKind::Raw | PartStateKind::Parsed { dirty: false } => Some(n),
-        PartStateKind::Parsed { dirty: true } if reuse_edited => Some(n),
-        PartStateKind::Parsed { dirty: true } => edited_shared(wb.pkg.parsed_part(name)?, n),
-        PartStateKind::Replaced => None,
-    }
+    edited_shared(doc, n)
 }
 
 /// The `t="s"` count a `scan_sheet` of an edited tree's serialization reads, from `source_count`
@@ -357,7 +357,7 @@ fn shared_now(wb: &Workbook, name: &str, n: u64) -> Option<u64> {
 /// re-rendered tag or in removed text, a prefixed `c` in removed text), a child is out of source
 /// order, outside its parent's content or under a created parent (a copy or a move), or the
 /// removed text cannot be read.
-fn edited_shared(doc: &XmlDocument, source_count: u64) -> Option<u64> {
+pub(crate) fn edited_shared(doc: &XmlDocument, source_count: u64) -> Option<u64> {
     let mut d = SharedDelta::default();
     d.walk(doc.source(), doc.root(), "");
     #[cfg(test)]
@@ -575,48 +575,34 @@ impl Workbook {
     }
 
     /// [`Self::base_style_counts`] then [`Self::base_sst_counts`], reading each census sheet
-    /// once (ADR-0024, "the open reads each census sheet once for both registries"): when this
-    /// call activates the style registry, the `t="s"` counts that activation's `scan_sheet` read
-    /// of each census sheet are summed instead of reading and scanning the sheet again. The
-    /// values, and the error of the first failing step, are those of the two calls.
-    #[cfg(test)]
+    /// once (ADR-0024, "the open reads each census sheet once for both registries"): an inactive
+    /// style registry is activated with the text memo, which records the `t="s"` count its
+    /// `scan_sheet` read of each census sheet, and the counts are taken from the memo
+    /// ([`shared_now`]) instead of reading and scanning the sheet again. The values, and the error
+    /// of the first failing step, are those of the two calls.
     pub(crate) fn base_counts(&mut self) -> Result<(crate::registry::styles::BaseStyleCounts, Option<BaseSstCounts>)> {
-        self.base_counts_and_memo().map(|(styles, sst, _, _)| (styles, sst))
-    }
-
-    /// [`Self::base_counts`], the scan memo of the activation it ran and the `t="s"` count it
-    /// read of each census sheet (`None` when a registry was already active): what the activation
-    /// read of every part, which is the package's current text.
-    #[expect(clippy::type_complexity)]
-    pub(crate) fn base_counts_and_memo(
-        &mut self,
-    ) -> Result<(
-        crate::registry::styles::BaseStyleCounts,
-        Option<BaseSstCounts>,
-        Option<crate::registry::styles::ScanMemo>,
-        Option<SharedCounts>,
-    )> {
         // what `styles()` does first, so a poisoned workbook fails as `base_style_counts` would
         self.check_poisoned()?;
-        let (shared, memo) = match self.registries.styles {
-            Some(_) => (None, None),
-            None => {
-                let (st, memo, shared) = crate::registry::styles::Styles::activate_counting(self, None)?;
-                self.registries.styles = Some(st);
-                (Some(shared), Some(memo))
-            }
-        };
+        if self.registries.styles.is_none() {
+            let (st, _) = crate::registry::styles::Styles::activate_with(self, true)?;
+            self.registries.styles = Some(st);
+        }
         let styles = self.base_style_counts()?;
-        let sst = self.sst_counts_with(shared.as_ref())?;
+        let memo = std::mem::take(&mut self.text_memo);
+        let sst = self.sst_counts_with(Some(&memo));
         #[cfg(test)]
-        if shared.is_some() && VERIFY_OPEN_COUNTS.get() {
+        let verify = !memo.is_empty() && VERIFY_OPEN_COUNTS.get();
+        self.text_memo = memo;
+        let sst = sst?;
+        #[cfg(test)]
+        if verify {
             assert_eq!(sst, self.base_sst_counts()?, "the sst counts from the style scan differ from a scan of every sheet");
         }
-        Ok((styles, sst, memo, shared))
+        Ok((styles, sst))
     }
 
-    /// [`Self::base_sst_counts`]; a census sheet named in `shared` takes its count from there.
-    fn sst_counts_with(&mut self, shared: Option<&crate::registry::styles::SharedCounts>) -> Result<Option<BaseSstCounts>> {
+    /// [`Self::base_sst_counts`]; a census sheet takes its count from `memo` ([`shared_now`]).
+    fn sst_counts_with(&mut self, memo: Option<&TextMemo>) -> Result<Option<BaseSstCounts>> {
         let rels = self.pkg.relationships(&self.workbook_part)?;
         let Some(part) = rels
             .by_type(crate::workbook::REL_SHARED_STRINGS)
@@ -628,8 +614,8 @@ impl Workbook {
         };
         let mut refs = 0i64;
         for p in census_sheet_parts(self) {
-            refs += match shared.and_then(|m| m.get(&p)) {
-                Some(&n) => {
+            refs += match memo.and_then(|m| shared_now(m, self, &p)) {
+                Some(n) => {
                     #[cfg(test)]
                     SHARED_HITS.set(SHARED_HITS.get() + 1);
                     n
@@ -700,14 +686,14 @@ impl Workbook {
     // The Journal's Commit (J1) is the first caller.
     #[cfg(test)]
     pub(crate) fn compact_sst(&mut self, base: &BaseSstCounts) -> Result<()> {
-        self.compact_sst_with(base, None)
+        self.compact_sst_with(base, false)
     }
 
-    /// [`Self::compact_sst`]; an activation it runs takes `scan`, the Base's per-sheet `t="s"`
-    /// counts ([`SharedStrings::activate_with`]).
-    pub(crate) fn compact_sst_with(&mut self, base: &BaseSstCounts, scan: Option<&SharedCounts>) -> Result<()> {
+    /// [`Self::compact_sst`]; with `memo`, an activation it runs takes the text memo's
+    /// per-sheet `t="s"` counts ([`SharedStrings::activate_with`]).
+    pub(crate) fn compact_sst_with(&mut self, base: &BaseSstCounts, memo: bool) -> Result<()> {
         if self.registries.strings.is_none() {
-            match SharedStrings::activate_with(self, scan) {
+            match SharedStrings::activate_with(self, memo) {
                 Ok(reg) => self.registries.strings = reg,
                 Err(_) => {
                     // No session write could have used this part (any string

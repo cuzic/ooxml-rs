@@ -152,7 +152,9 @@ struct MapMark {
 }
 
 pub(crate) struct Journal {
-    base: Arc<[u8]>,
+    /// The Base's bytes and the `ArchiveId` every shadow of it is opened under (ADR-0032 §3):
+    /// one value, so the id never names other bytes; replaced only by `publish`.
+    base: (Arc<[u8]>, ooxml_core::ArchiveId),
     shadow: Workbook,
     /// The style table sizes of the Base, read once at open (T5b): `Base(i)`
     /// components of a logged `xf` are checked against them.
@@ -209,10 +211,6 @@ pub(crate) struct Journal {
     /// `calc_inputs()` for the current log (normalized reads, J1f).
     calc_cache: Option<normalized::CalcCache>,
     style_comparison: StyleComparison,
-    /// What the last save's style refresh read of each part of the output, which is the Base
-    /// (`ScanMemo`): the next save reads again only the parts the session re-renders. `None`
-    /// after an open, a failed save or a save without an active style registry.
-    style_scan: Option<crate::registry::styles::ScanMemo>,
     /// The DEFLATE level of the parts a save writes fresh (ADR-0030 D4); the
     /// save sets it on the shadow's package, so a replayed shadow keeps it.
     pub(super) deflate_level: u8,
@@ -332,15 +330,14 @@ impl Staged {
 
 impl Journal {
     pub(crate) fn open(base: impl Into<Arc<[u8]>>) -> Result<Journal> {
-        let base: Arc<[u8]> = base.into();
+        let base: (Arc<[u8]>, ooxml_core::ArchiveId) = (base.into(), ooxml_core::ArchiveId::fresh());
         let t0 = crate::workbook::tick();
-        let mut shadow = Journal::open_shadow(&base)?;
+        let mut shadow = Journal::open_shadow(&base.0, base.1)?;
         crate::workbook::prof("open: open_shadow", t0);
         let t0 = crate::workbook::tick();
-        // the activation's scan memo describes the Base (nothing is edited yet): the first save's
-        // style refresh takes it as a later save takes the last save's
-        let (base_counts, base_sst, style_scan, sst_scan) = shadow.base_counts_and_memo()?;
-        shadow.sst_scan = sst_scan;
+        // the activation fills the shadow's text memo with the Base's texts: the first save's
+        // style refresh and `sst` activation take it
+        let (base_counts, base_sst) = shadow.base_counts()?;
         crate::workbook::prof("open: base_counts", t0);
         let t0 = crate::workbook::tick();
         let sheets = sheet_ids(&mut shadow)?;
@@ -389,7 +386,6 @@ impl Journal {
             broken: false,
             calc_cache: None,
             style_comparison: StyleComparison::default(),
-            style_scan,
             deflate_level: 6,
             generation: 0,
             stale: None,
@@ -448,7 +444,7 @@ impl Journal {
     }
 
     pub(crate) fn base(&self) -> &Arc<[u8]> {
-        &self.base
+        &self.base.0
     }
 
     pub(crate) fn log(&self) -> &[LoggedOp] {
@@ -1404,7 +1400,7 @@ impl Journal {
                                 return Err(Error::Malformed("injected table projection failure".into()));
                             }
                             prefix = Some(Self::table_validation_prefix(
-                                &self.base,
+                                &self.base.0,
                                 &self.raw_input,
                                 seq,
                             )?);

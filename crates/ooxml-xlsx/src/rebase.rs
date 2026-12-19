@@ -261,6 +261,13 @@ thread_local! {
     pub(crate) static FORCE_FULL: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
 }
 
+impl WorkbookRebase {
+    /// The output's archive id (ADR-0032 §3), which the rebase installs.
+    pub(crate) fn archive_id(&self) -> ooxml_core::ArchiveId {
+        self.rebase.archive_id()
+    }
+}
+
 /// A save's output plan: the rebase, or the core's decline (the save then fails, ADR-0029).
 pub(crate) type RebasePlan = std::result::Result<WorkbookRebase, RebaseDeclined>;
 
@@ -665,8 +672,6 @@ impl Workbook {
         let WorkbookRebase { rebase, rerendered, replaced, full } = plan;
         // the core rebase makes every part an ordinary entry of the new original
         self.views_only.clear();
-        // the open-time counts describe the old original (the Journal's save has taken them already)
-        self.sst_scan = None;
         #[cfg(test)]
         if hooks.fail {
             return Err(Error::Malformed("rebase: injected failure".into()));
@@ -713,7 +718,9 @@ impl Workbook {
             Workbook::from_package(pkg)
         });
         match r {
-            Ok(wb) => {
+            Ok(mut wb) => {
+                // ADR-0032 §3: the memo moves to the rebuilt workbook (its texts are the same)
+                wb.text_memo = std::mem::take(&mut self.text_memo);
                 *self = wb;
                 Ok(())
             }

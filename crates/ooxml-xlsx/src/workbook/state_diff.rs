@@ -67,7 +67,7 @@ pub(crate) fn workbook_diff(live: &mut Workbook, fresh: &mut Workbook) -> Result
             string_activations: _,
         parked_strings: lparked,
         // a cache of the Base's counts, checked against a whole scan (`VERIFY_SST_SCAN`)
-        sst_scan: _,
+        text_memo: _,
         poisoned: lpois,
         registries: lreg,
         style_registry_revision: _,
@@ -113,7 +113,7 @@ pub(crate) fn workbook_diff(live: &mut Workbook, fresh: &mut Workbook) -> Result
         #[cfg(test)]
             string_activations: _,
         parked_strings: fparked,
-        sst_scan: _,
+        text_memo: _,
         poisoned: fpois,
         registries: freg,
         style_registry_revision: _,

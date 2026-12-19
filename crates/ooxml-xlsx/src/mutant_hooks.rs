@@ -28,10 +28,20 @@ pub(crate) enum Hook {
     StyleUsesIgnoreRowCol,
     /// The `numFmtId`/`dxfId` text of what a delete removes is not counted (C6f follow-up 4).
     StyleUsesIgnoreText,
-    /// The style scan memo is taken for an edited part too (ADR-0024, the style scan memo).
+    /// The text memo's entry of a tree's source is taken for an edited (dirty) tree too
+    /// (ADR-0024, the style scan memo).
     StyleScanReusesEdited,
-    /// The memo is taken for a detached part too (PR #605 round 1, m1).
-    ScanMemoIgnoresDetached,
+    /// ADR-0032 §7: the text memo is looked up by part name instead of source id (a part restaged
+    /// from other text takes the entry of the text it had; PR #605 m1 and #611 m2 re-expressed).
+    TextMemoByName,
+    /// ADR-0032 §7: the save does not carry the entries of the parts it raw-copies to their new
+    /// source ids.
+    TextMemoDropsKept,
+    /// ADR-0024, "the save serializes an edited sheet once": the save carries a re-rendered sheet's
+    /// entry of its old source to the output's text (was `RefreshTakesBaseMemo`).
+    OutputTakesBaseEntry,
+    /// ADR-0032 §7: a replay opens the fresh shadow under a fresh `ArchiveId`.
+    ReplayUnderFreshArchiveId,
     /// An edited sheet's memo maximum survives a removed `s` equal to it (the style delta).
     StyleDeltaRemovedAtMax,
     /// The style delta takes `added` one below the memo's maximum as reaching it.
@@ -43,10 +53,8 @@ pub(crate) enum Hook {
     StyleDeltaIgnoresGaps,
     /// The style delta does not read the source tag of a re-rendered node.
     StyleDeltaIgnoresOldTag,
-    /// `output_memo` keeps the Base memo's ids for an edited census sheet (PR #611 M1).
+    /// The save's output entries keep the Base memo's ids for an edited census sheet (PR #611 M1).
     OutputMemoKeepsIds,
-    /// `output_memo` takes the style delta for a detached census sheet too (PR #611 m2).
-    OutputMemoIgnoresDetached,
     /// A registry edit leaves `Workbook::views_only` as it was (the worksheet it restages keeps
     /// passing for its original's parse).
     ViewsOnlyKeptOnRegistryEdit,
