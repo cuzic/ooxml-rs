@@ -1,12 +1,14 @@
 # ADR-0033 — xlsx row ops: move the derived state instead of rebuilding it
 
-- Status: **Proposed** (revision 5, 2026-12-19)
+- Status: **Accepted** (revision 6, 2026-12-19)
 - Review: [round 1](0033-opus-review-round1.md) (converged: no; Blocker 2, Major 4, Minor 7, nit 3;
   reflected in revision 2), [round 2](0033-opus-review-round2.md) (converged: no; Blocker 1,
   Major 3, Minor 5, nit 1; reflected in revision 3), [round 3](0033-opus-review-round3.md)
   (converged: no; Major 2, Minor 4, nit 2; reflected in revision 4, see the table "Round 3 findings
   and revision 4"), [round 4](0033-opus-review-round4.md) (converged: no; Major 2, Minor 3, nit 1;
-  reflected in revision 5, see the table "Round 4 findings and revision 5").
+  reflected in revision 5, see the table "Round 4 findings and revision 5"),
+  [round 5](0033-opus-review-round5.md) (converged: yes; Minor 3, nit 1; reflected in revision 6,
+  see the table "Round 5 findings and revision 6").
 - Date: 2026-12-19
 - Repository baseline: `6c35b6ae` (main after PRs #634 and #635; ADR-0032 G1 is on `main`); the
   round 1 and round 2 reviews read `99a6b626`, which changes nothing this ADR relies on. Open ADR
@@ -23,6 +25,20 @@
   `touched` check).
 - Spike: `spikes/xlsx-deferred-row-moves/` (public API only, its own workspace) and the existing
   `journal::tests::measure::structural_ops_cost` with `OOXML_PHASES=1`. Figures in "Spike results".
+
+## Revision 6
+
+Round 5 converged (Blocker 0, Major 0). Revision 6 takes its Minor findings and nit:
+
+- corrects the reason `ambiguous_group` is kept: an ambiguous group anywhere in the workbook makes
+  every row op `Err(UnrewritableReference)` (`grid.rs:859`), so on an `Ok` op the value is always
+  `false`; the §7 test now expects the `Err` with byte-identical output, and the mutant
+  `AmbiguityLost` (equivalent) is dropped (round 5 m1);
+- says that the positions of the plan's edits are kept before `patches` is consumed, since
+  `formula_paths` re-keys the edits by tree path (§3, round 5 m2);
+- adds a sheet with a formula cell holding two `f` elements to R1's fallbacks, with a test (round 5
+  m3);
+- says that the strip skips positions in the deleted rows (round 5 n1).
 
 ## Revision 5
 
@@ -257,9 +273,14 @@ apply wrote is scanned again; and the result equals a whole load field for field
   - **Moved.** Every other entry is moved by the band: `at`, its `by_pos` key, and the `vm_cells` at
     or after the band. `range` is not moved by R1: when a `ref` changes, the plan holds the new one
     (below), and a `ref` the plan did not edit did not change in the file.
-  - **The plan's edits.** For each `FormulaEdit` the apply wrote on the edited sheet (`patches`; keyed
-    by the old position, so looked up before the move), **every field** is applied to the entry, as
-    `apply_formulas` (`grid.rs:971-999`) applied it to the `f` element (round 4 m2 (iii)):
+  - **The plan's edits.** For each `FormulaEdit` the apply wrote on the edited sheet (keyed by the old
+    position, so looked up before the move), **every field** is applied to the entry, as
+    `apply_formulas` (`grid.rs:971-999`) applied it to the `f` element (round 4 m2 (iii)). The
+    position is not in `patches`: `GridPlan::formula_paths` and `formula_paths` (`grid.rs:599-610`,
+    `999`) re-key each edit by its tree path (`[di, ri, ci]`), and the apply closure consumes
+    `patches` before `rebuild_keeping` runs (`grid.rs:1289-1301`). So the pairs `formula_paths`
+    returns also carry `at`, and the edited sheet's `(at, FormulaEdit)` pairs are handed to
+    `Narrow::Rows` before `patches` is consumed (round 5 m2):
     - `text` replaces `text`;
     - `reference` replaces `range` (`Some(None)` clears it);
     - `detach_shared` removes `t` and `si`: the kind becomes `Normal`;
@@ -277,18 +298,22 @@ apply wrote is scanned again; and the result equals a whole load field for field
     position** (`planned.cells`, i.e. `(sheet, at)`, after the move), not `planned.fids`: `plan_strip`
     also clears every cell inside an array or dynamic-array result range (`deps.results`,
     `edit.rs:1859-1863`, `2097-2121`), and a formula cell there (a broken `ref`, `Ok` today) loses its
-    cache without being in `fids` (round 4 m2 (i)).
+    cache without being in `fids` (round 4 m2 (i)). A position in the deleted rows is skipped
+    (`band.cell(at)` is `None`): `deps.results` is narrowed only by whether the anchor survives
+    (`grid.rs:1164-1165`), so a surviving array whose result range crosses the deleted rows puts
+    deleted positions in `planned.cells` (round 5 n1).
   - **Scan-only fields.** Every entry of the slice takes `results_stripped = false` (a scan never sets
     it; a session write may have, `edit.rs:1736,1983`). `volatile` (`ca`) and `dynamic` (`cm`) are
     attributes no `FormulaEdit` writes; they stay. `has_cache` and `spill_error` of an entry not
     stripped stay: the apply writes no cache.
   - **`ambiguous_group` is kept from the old entry** (round 4 M1). It is a sheet-wide value (a scan
     counts the masters per `si` over the slice, `census.rs:606-618`), so no per-cell rule can give it.
-    Keeping it is exact because an `Ok` op does not change the number of masters of any `si`:
-    `plan_formulas` refuses every group it would edit (a member moves, is deleted, or reads at or
-    after the band) when any member is ambiguous (`grid.rs:849-866`); an ambiguous group it does
-    not edit keeps its masters; and an edited group, unambiguous before, ends with one master (the
-    surviving master, or the candidate promoted in its place).
+    Keeping it is exact because on an `Ok` op it is always `false` (round 5 m1): an ambiguous entry
+    reads `Prec::Everything` (`graph.rs:166`), which `plan_formulas` takes as reading the band on any
+    sheet (`grid.rs:762-771`), so its group enters the group pass and every row op is refused with
+    `Err(UnrewritableReference)` (`grid.rs:859`), whether the group is on the edited sheet or
+    another. The census an `Ok` op hands to R1 holds no ambiguous entry, and an edited group ends
+    with one master (the surviving master, or the candidate promoted in its place).
 - **Fids and `disturbed`.** A whole load numbers the census in sheet order and document order, packed.
   R1 removes nothing with `Census::remove` (which leaves a hole and marks the sheet `disturbed`,
   `census.rs:169-171`); it builds the result census in that packed order over all sheets (carried,
@@ -329,6 +354,10 @@ apply wrote is scanned again; and the result equals a whole load field for field
     that row pass with `Ok` when no strip runs. A moved index would keep `true` where a fresh build
     gives `false` (the later cell writes refused with `UnresolvedSibling`); recomputing it needs a
     walk of the whole tree, so R1 falls back;
+  - a sheet holding a formula cell with two or more `f` elements (a schema violation `validate`
+    passes, `grid.rs:484-485`; counted in `validate`'s walk) (round 5 m3): the scan keeps the
+    **last** `f` (`census.rs:514-519`) while `apply_formulas` rewrites the **first**
+    (`grid.rs:973-976`), so the plan's text is not what a whole load reads;
   - a column op.
 
 **The verification (round 2 m4).** `VERIFY_ROW_SHIFT` (test builds, on by default; `measuring()`
@@ -391,11 +420,13 @@ Tests (R1):
 - **Indented delete (round 3 m3):** an indented sheet (whitespace text between rows), deleting two
   and three consecutive rows, then a cell read and write after the band through the moved index.
 - A sheet with implicit references (falls back); a workbook with `census.block` set (falls back).
-- **Ambiguous group (round 4 M1):** the fixture of `p1_two_masters_with_one_si`
+- **Ambiguous group (round 4 M1, round 5 m1):** the fixture of `p1_two_masters_with_one_si`
   (`tests/phase1_review_r3.rs`; A1:A2 and A5:A6 each hold a master of `si` 0, with caches), then
-  `insert_rows(10, 1)` with the default policy: `Ok`; the four entries keep `ambiguous_group: true`
-  (as a whole load), and `cell_mut(0, 0).set_number(1.0)` still returns
-  `Err(SharedFormulaMaster)`, as on main.
+  `insert_rows(10, 1)` with the default policy: `Err(UnrewritableReference)` and the saved bytes
+  equal the input's; the same with the fixture on Sheet2 and the op on Sheet1. R1 is not reached.
+- **Two `f` in one cell (round 5 m3):** `<c r="B10"><f>A10*2</f><f>A10*3</f></c>`, then
+  `insert_rows(5, 1)`: R1 falls back, the result equals main's (bytes and census), and
+  `VERIFY_ROW_SHIFT` does not run on that sheet.
 - **Wrapped grid (round 4 m1):** a sheet with `<row r="7"><x:wrap><c r="A7"/></x:wrap></row>` and no
   formulas, `delete_rows(7, 1)`: `Ok`, R1 falls back, the index equals a fresh build
   (`wrapped_grid: false`), and a following cell write succeeds as on main.
@@ -413,10 +444,10 @@ Hand mutants, each a switch with the named killing test:
 | `WhitespaceNotCounted` | items are lowered by the removed rows, not the removed item range | the indented delete test |
 | `CensusTextKept` | a rewritten formula's entry keeps its old text | `VERIFY_ROW_SHIFT` on `K10 = A10*2` after `insert_rows(5, 1)` |
 | `KindNotDerived` | the kind is not derived again after the edits (a promoted member keeps `master: false`, a detached cell stays `Shared`) | the plan-edits test |
-| `AmbiguityLost` | an updated or moved entry takes `ambiguous_group: false` | the ambiguous-group test; `VERIFY_ROW_SHIFT` |
 | `StripByFid` | the strip lowers `has_cache` by `planned.fids`, not by position | the plan-edits test (the formula cell in a result range) |
 | `VmCellsKept` | a deleted row's `vm_cells` stay | the plan-edits test (`vm` cells); `VERIFY_ROW_SHIFT` |
 | `WrappedGridMoved` | R1 moves an index whose `wrapped_grid` is true | the wrapped-grid test |
+| `DoubleFMoved` | R1 moves a sheet holding a cell with two `f` | the two-`f` test (`VERIFY_ROW_SHIFT` panics on the moved census) |
 | `ColumnsKept` | a delete keeps `columns` | the column-span test; `VERIFY_ROW_SHIFT`'s `stored_columns` comparison |
 | `StripCacheKept` | a stripped entry of the edited sheet keeps `has_cache: true` | the strip test (Sheet1 `B2`) |
 | `StripOnlySheetCarried` | a sheet the op only stripped is carried, not scanned again | the strip test (Sheet2); G3's `touched` check |
@@ -455,7 +486,7 @@ From S1 and S3 (100,000 rows):
 
 | Unit | Scope | Acceptance |
 |---|---|---|
-| **R1** | `ooxml-xlsx`: `Narrow::Rows`; every written part in `touched`; the census update from the plan (edits, strip positions, deleted `vm_cells`, `ambiguous_group` kept); the census and index moves (items lowered by the removed range, `columns` dropped on delete); fids packed, `disturbed` empty; the fallbacks (wrapped grid included); `VERIFY_ROW_SHIFT`; no public API change | §7's tests and mutants; `structural_ops_cost` (`insert_rows`, `delete_rows`, 100,000 rows, the §7.3 fixture with `K{r} = A{r}*2`, `OOXML_PHASES=1`, median of 3, `tools/heavy.sh`, `uptime` before and after) on main and on R1, for **the first op and a second op** on the same sheet, both with the default policy and in the Journal: **neither op is slower than on main** (whole op), and the rebuild phase of each is expected to drop from 0.43–0.47 s to under 0.05 s plus the context read; output hashes of the 16 pairs equal main's. **Guard:** if either op is slower than on main, R1 is not merged as is: the update is narrowed (for example, over a threshold of written cells the edited sheet takes `scan_parsed_sheet` while the index is still moved) or the op takes the whole rebuild, and the measurement is repeated |
+| **R1** | `ooxml-xlsx`: `Narrow::Rows`; every written part in `touched`; the census update from the plan (edits, strip positions, deleted `vm_cells`, `ambiguous_group` kept); the census and index moves (items lowered by the removed range, `columns` dropped on delete); fids packed, `disturbed` empty; the fallbacks (wrapped grid and two-`f` cells included); `VERIFY_ROW_SHIFT`; no public API change | §7's tests and mutants; `structural_ops_cost` (`insert_rows`, `delete_rows`, 100,000 rows, the §7.3 fixture with `K{r} = A{r}*2`, `OOXML_PHASES=1`, median of 3, `tools/heavy.sh`, `uptime` before and after) on main and on R1, for **the first op and a second op** on the same sheet, both with the default policy and in the Journal: **neither op is slower than on main** (whole op), and the rebuild phase of each is expected to drop from 0.43–0.47 s to under 0.05 s plus the context read; output hashes of the 16 pairs equal main's. **Guard:** if either op is slower than on main, R1 is not merged as is: the update is narrowed (for example, over a threshold of written cells the edited sheet takes `scan_parsed_sheet` while the index is still moved) or the op takes the whole rebuild, and the measurement is repeated |
 
 R1 records in ADR-0024's notes what it changed, with the measurements. After R1 is in, the
 measurements decide whether the deferral or a core primitive (below) is taken up, in a new revision
@@ -550,6 +581,15 @@ changes).
 None. Revision 2's five questions were decided on 2026-12-19 by the scope of §0 (Q1: M1 and E1
 only, E1 since dropped by revision 4 within that decision; Q2 and Q3: moot without a deferral; Q4:
 R1 after G3; Q5: a Claude (Opus) subagent, no core change).
+
+## Round 5 findings and revision 6
+
+| ID | Finding | Revision 6 |
+|---|---|---|
+| m1 | an ambiguous group anywhere makes every row op `Err` (`grid.rs:859`); §3's reason and §7's `Ok` test disagree with main; `AmbiguityLost` is equivalent | Taken: §3's reason rewritten (always `false` on an `Ok` op); §7's test expects `Err(UnrewritableReference)` with byte-identical output, on the edited sheet and on another; `AmbiguityLost` dropped |
+| m2 | `formula_paths` re-keys the edits by tree path and the closure consumes `patches`; the position is lost before R1 | Taken: §3 keeps `at` in the pairs `formula_paths` returns and hands the edited sheet's `(at, FormulaEdit)` to `Narrow::Rows` before `patches` is consumed |
+| m3 | a cell with two `f`: the scan keeps the last, `apply_formulas` rewrites the first | Taken: R1 falls back on such a sheet (§3); §7 test; mutant `DoubleFMoved` |
+| n1 | the strip may name positions in the deleted rows | Taken: §3 says a position with `band.cell(at) == None` is skipped |
 
 ## Round 4 findings and revision 5
 
