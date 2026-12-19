@@ -92,3 +92,13 @@ fn truncate_drops_the_parked_registry() {
     fresh.append(Api::Native, string("C3", "n")).unwrap();
     assert_eq!(got, fresh.save().unwrap(), "same bytes as a Journal that ran only the kept op");
 }
+
+/// Mutant (ADR-0032 §5, M10): the parked registry taken whatever the package generation (the
+/// nine clears it replaces are gone) counts references against a document the applied op or the
+/// truncate changed.
+#[test]
+fn mutant_parked_ignoring_the_generation_is_killed() {
+    let _g = crate::mutant_hooks::Guard::set(crate::mutant_hooks::Hook::ParkedIgnoresGeneration);
+    assert!(std::panic::catch_unwind(an_applied_op_drops_the_parked_registry).is_err());
+    assert!(std::panic::catch_unwind(truncate_drops_the_parked_registry).is_err());
+}

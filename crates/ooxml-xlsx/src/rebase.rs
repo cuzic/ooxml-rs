@@ -272,12 +272,19 @@ impl WorkbookRebase {
 pub(crate) type RebasePlan = std::result::Result<WorkbookRebase, RebaseDeclined>;
 
 impl Workbook {
-    /// A worksheet that `select_tab` alone staged from its original entry's parse, with nothing
-    /// applied or rebuilt since (`views_only`): detached, but its tree's source is the original
-    /// text and only `sheetView/@tabSelected` and tracked edits differ, so the rebase and the
-    /// style scan take it as an edited part, not a replaced one.
+    /// A detached worksheet whose tree is the one `select_tab` alone staged from its original
+    /// entry's parse (`views_only`, keyed by the tree's identity, ADR-0032 §5): its tree's source
+    /// is the original text and only `sheetView/@tabSelected` and tracked edits differ, so the
+    /// rebase takes it as an edited part, not a replaced one. A restage replaces the tree and a
+    /// fork clones it (a new identity), and the core rebase gives the (dirty) tree a new identity
+    /// too. `is_detached` is a safety net on top (a rebased part is not detached).
     pub(crate) fn views_only_original(&self, name: &str) -> bool {
-        self.views_only.contains(name) && matches!(self.pkg.state(name), Some(PartStateKind::Parsed { .. }))
+        #[cfg(test)]
+        let by_name = crate::mutant_hooks::on(crate::mutant_hooks::Hook::ViewsOnlyByName);
+        #[cfg(not(test))]
+        let by_name = false;
+        self.pkg.is_detached(name)
+            && self.views_only.get(name).is_some_and(|id| self.pkg.parsed_part(name).is_some_and(|d| by_name || d.tree_id() == *id))
     }
 
     /// The parts whose bytes in the next output are not their original
@@ -314,7 +321,7 @@ impl Workbook {
             .map(str::to_owned)
             .collect();
         #[cfg(test)]
-        let views = self.pkg.part_names().filter(|n| self.pkg.is_detached(n) && self.views_only_original(n)).map(str::to_owned).collect();
+        let views = self.pkg.part_names().filter(|n| self.views_only_original(n)).map(str::to_owned).collect();
         #[cfg(test)]
         {
             use crate::journal::rebase::{Reason, note_reason};
@@ -670,8 +677,6 @@ impl Workbook {
         let WorkbookRebase { rebase, rerendered, replaced, full, views } = plan;
         #[cfg(not(test))]
         let WorkbookRebase { rebase, rerendered, replaced, full } = plan;
-        // the core rebase makes every part an ordinary entry of the new original
-        self.views_only.clear();
         #[cfg(test)]
         if hooks.fail {
             return Err(Error::Malformed("rebase: injected failure".into()));
@@ -837,7 +842,6 @@ impl Workbook {
         self.comment_guids.clear();
         self.comment_guids_scanned = false;
         self.vml_block_high = None;
-        self.forget_shared_string_index();
         self.scalar_guard_cache = Default::default();
         if !keep_graph {
             self.graph = None;
@@ -854,7 +858,6 @@ impl Workbook {
             reg.poison_lookup();
             self.registries.strings = Some(reg);
         }
-        self.parked_strings = None;
         self.style_sensitive = None;
         self.structural_calc = None;
         #[cfg(test)]
@@ -866,8 +869,8 @@ impl Workbook {
         }
         #[cfg(test)]
         let kept_tables = hooks.keep_table_registry.then(|| (self.table_high_water, self.table_names.clone()));
+        // an accumulator a fresh open starts at 0; the names are read again (a new generation)
         self.table_high_water = 0;
-        self.table_names = None;
         #[cfg(test)]
         if let Some((high, names)) = kept_tables {
             (self.table_high_water, self.table_names) = (high, names);

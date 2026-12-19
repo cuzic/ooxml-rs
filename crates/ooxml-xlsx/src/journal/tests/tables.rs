@@ -367,6 +367,20 @@ fn a_table_rename_takes_the_narrowed_rebuild_once() {
     }
 }
 
+/// ADR-0032 §5, M6's check on the op that rebuilds past `finish` (PR #644 M1): a table rename
+/// that leaves the sheet it rewrites out of `touched` fails the check itself, before
+/// `verify_narrow` compares the rebuild with a whole one.
+#[test]
+fn the_touched_check_runs_on_a_table_rename() {
+    use crate::workbook::{NARROW_MUTANT, NarrowMutant};
+    let mut wb = Workbook::from_bytes(sales_base()).unwrap();
+    NARROW_MUTANT.set(NarrowMutant::RenameDocsUntouched);
+    let e = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| wb.rename_table("Sales", "Sales2"))).unwrap_err();
+    NARROW_MUTANT.set(NarrowMutant::None);
+    let msg = e.downcast_ref::<String>().cloned().unwrap_or_default();
+    assert!(msg.contains("not in `touched`"), "killed by another failure: {msg}");
+}
+
 /// The product change does not change a `Workbook`'s output under the default policy: the same
 /// calls with the whole rebuild (`NARROW_OFF`) and with the identity map write the same bytes,
 /// and the record is not read there (ADR-0031 Consequences).

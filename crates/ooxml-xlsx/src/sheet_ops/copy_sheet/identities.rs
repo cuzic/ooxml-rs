@@ -44,6 +44,7 @@ impl Identities {
                 .table_names
                 .as_ref()
                 .expect("loaded")
+                .1
                 .values()
                 .flatten()
                 .cloned()
