@@ -771,7 +771,14 @@ impl Workbook {
     pub(crate) fn shared_strings_active(&mut self) -> Result<bool> {
         self.check_poisoned()?;
         if self.registries.strings.is_none() {
-            if let Some(parked) = self.parked_strings.take() {
+            // parked at this generation: nothing has changed the document since (ADR-0032 §5, M10)
+            #[cfg(test)]
+            let any_generation = crate::mutant_hooks::on(crate::mutant_hooks::Hook::ParkedIgnoresGeneration);
+            #[cfg(not(test))]
+            let any_generation = false;
+            if let Some((generation, parked)) = self.parked_strings.take()
+                && (generation == self.pkg.generation() || any_generation)
+            {
                 self.registries.strings = Some(parked);
                 return Ok(true);
             }
@@ -1339,6 +1346,9 @@ impl Workbook {
         mut staged_workbook: Option<XmlDocument>,
         insert: impl FnOnce(&mut Self) -> Result<()>,
     ) -> Result<()> {
+        // M6's check (ADR-0032 §5): the planning above borrows but does not edit
+        #[cfg(test)]
+        let before = self.census_revs();
         if plan.full_calc_on_load {
             let doc = match &mut staged_workbook {
                 Some(doc) => doc,
@@ -1365,7 +1375,14 @@ impl Workbook {
                 match touched {
                     Some(touched) => {
                         let old_of: Vec<Option<usize>> = (0..wb.sheets.len()).map(Some).collect();
-                        let narrow = crate::workbook::Narrow { old_of: &old_of, touched: &touched };
+                        #[cfg(test)]
+                        let views = HashSet::new();
+                        let narrow = crate::workbook::Narrow {
+                            old_of: &old_of,
+                            touched: &touched,
+                            #[cfg(test)]
+                            before: Some((&before, &views)),
+                        };
                         wb.rebuild_narrow(wb.sheets.is_empty(), Some(narrow))?;
                     }
                     None => wb.rebuild()?,
@@ -1392,14 +1409,6 @@ impl Workbook {
         }
         if let Err(e) = self.fault_point(Step::Registry) {
             return self.finish_apply(Err(e));
-        }
-        // the plan may restage a worksheet `select_tab` staged (`Workbook::views_only`)
-        #[cfg(test)]
-        let keep = crate::mutant_hooks::on(crate::mutant_hooks::Hook::ViewsOnlyKeptOnRegistryEdit);
-        #[cfg(not(test))]
-        let keep = false;
-        if !keep {
-            self.views_only.clear();
         }
         if let Err(e) = self.pkg.apply(registry) {
             // only StalePlan, returned before anything changed

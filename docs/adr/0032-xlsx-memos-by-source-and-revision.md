@@ -600,6 +600,67 @@ output-byte change.
   | save after one number write | 264.7 / 281.7 / 278.3 → 278.3 ms | 261.4 / 258.5 / 270.5 → 261.4 ms |
   | save after `insert_rows(5, 1)` | 1,081.8 / 1,071.5 / 1,071.4 → 1,071.5 ms | 1,045.0 / 1,092.4 / 1,045.6 → 1,045.6 ms |
 
+### Post-acceptance note (2026-12-19, G3)
+
+G3 is implemented in `ooxml-xlsx` as §5 says for M5, M6, M8, M10 and M12. No public API change, no
+`ooxml-core` change and no output-byte change.
+
+- **M5** (`Workbook::views_only: HashMap<String, TreeId>`). `commit_with_views` records, after
+  `finish` (the apply and the rebuild), the `tree_id()` of the tree `parsed_part` returns from the
+  package for each sheet `select_tab` alone staged from a non-detached tree (review m4: never the
+  document handed to the plan). `views_only_original(name)` is: the part is detached, and its tree
+  is the recorded one. The three `clear()`s (`rebuild_narrow`, `apply_registry_edit`,
+  `rebase_after_save`) are gone. What the implementation fixed that the text left open:
+  - **The core rebase keeps the tree object** (`apply_rebase` rewrites it in place), so §5's "the
+    core rebase replaces it" does not hold for the token. The record still matches after a rebase,
+    but the part is no longer detached, and only a staging (a new tree) detaches a part again; so
+    `views_only_original` requires `is_detached`, and both callers in `to_bytes_rebasable_against`
+    already did.
+  - **A rebuild no longer drops the status.** A later op that edits the views-only tree in place
+    (an `insert_rows` on it) or leaves it alone (another sheet added, a rename, `rebuild`) keeps the
+    record; the census then describes that tree (scanned again by a whole rebuild, moved by a
+    narrowed one), and the save takes the sheet as edited. `VERIFY_VIEWS_ONLY` checks every such
+    save (`a_structural_op_after_the_delete_keeps_the_record_while_the_tree_stays`, which replaces
+    `a_structural_op_after_the_delete_clears_the_set`).
+  - **`fork` loses it** (review m4, accepted): `a_forked_workbook_loses_its_views_only_sheets`
+    saves the fork with the sheet scanned as replaced and the original with it taken as edited,
+    with equal bytes. `Workbook::fork` still clones the map; no tree of the fork matches it.
+- **M6's check** (review m3). Under test, `rebuild_narrow` asserts, when `VERIFY_NARROW` is on, that
+  every census sheet whose `PartRev` changed since the op began is in `touched`, among the op's
+  views-only sheets, or removed. "Since the op began" is the start of `finish` (sheet-list ops: they
+  change the package only through the plan) and the start of `apply_writes_with_insertion` (the
+  cell-plan path; the planning before it borrows but does not edit, `Err` ⇒ byte-identical). No
+  existing op failed it, so no op's `touched` changed and no spurious bump had to be decided.
+  `the_touched_check_fails_on_a_sheet_staged_out_of_touched` drives a test-only op
+  (`stage_out_of_touched`) that stages `Sheet1` straight into the plan, outside `touched` (PR #603
+  m1): the check panics; the same op passing the sheet as views-only, and the delete that stages it
+  through `select_tab` alone, pass.
+- **M8** (`SharedStringIndex::key`): `(PartRev of the workbook relationships part, PartRev of the
+  sst part)` read with `Package::part_rev` (G1 note); the relationships part is looked up under OPC
+  name equivalence, as `Package::relationships` finds it. `forget_shared_string_index` and its call
+  in `rebase_after_save` are gone (the rebase changes every key).
+- **M10** (`parked_strings: Option<(generation, SharedStrings)>`): parked with
+  `Package::generation()` by `forget_activation`, taken by `shared_strings_active` only at that
+  generation. The nine clears are gone. `state_diff` compares whether a current parked registry
+  exists, as a stale one is never taken.
+- **M12** (`table_names: Option<(generation, …)>`): `load_table_names` reads the parts again when
+  the generation differs; the clears in `rename_table` and `copy_sheet` are gone. The rebase keeps
+  setting `table_high_water` to 0 (an accumulator a fresh open starts at, not a memo) and the
+  rebase's generation bump reads the names again. `state_diff` loads both sides whenever either
+  has a memo.
+- **Mutants** (switches in `mutant_hooks.rs`):
+  - `ViewsOnlyByName` (§7: M5 by part name only; replaces `ViewsOnlyKeptOnRegistryEdit`, whose
+    clear is gone): killed by `mutant_views_only_by_name_is_killed` (the rebase's census check).
+    `ViewsOnlyTakesDetached` is kept (the vouching rule stays).
+  - `SstIndexIgnoresSstRev`: killed by `mutant_sst_index_ignoring_the_sst_revision_is_killed`.
+  - `ParkedIgnoresGeneration`: killed by `mutant_parked_ignoring_the_generation_is_killed`
+    (`an_applied_op_drops_the_parked_registry`, `truncate_drops_the_parked_registry`).
+  - `TableNamesIgnoreGeneration`: killed by
+    `mutant_table_names_ignoring_the_generation_is_killed` (`table_names_follow_a_rename`).
+  - M6's check, deleted by hand: `the_touched_check_fails_on_a_sheet_staged_out_of_touched` fails.
+- **Read counts**: PERF_PLACEHOLDER_READS
+- **Performance**: PERF_PLACEHOLDER
+
 ## Alternatives considered
 
 - **One generation per part, no source id** (the owner's first wording). A part's generation is

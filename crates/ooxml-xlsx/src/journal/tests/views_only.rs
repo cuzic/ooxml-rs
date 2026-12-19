@@ -69,11 +69,12 @@ fn a_formula_after_the_delete_rescans_the_sheet() {
     run_ops(&mut j, &[num("A1", 4.0)]);
     j.save().unwrap();
     run_ops(&mut j, &[del("Extra"), formula("D2", "A1+C1")]);
-    assert!(j.shadow.views_only.contains(SHEET1));
+    assert!(j.shadow.views_only_original(SHEET1));
     let hits = SCAN_DELTA_HITS.get();
     let out = j.save().unwrap();
     assert!(SCAN_DELTA_HITS.get() > hits, "the style delta was not taken");
-    assert!(j.shadow.views_only.is_empty(), "the rebase keeps the set");
+    // the core rebase keeps the tree, but the part is an ordinary entry of the new original
+    assert!(!j.shadow.views_only_original(SHEET1), "the rebased sheet still passes for a tab-only staging");
     let mut fresh = open(&out, None);
     check_shadow(&mut j, &mut fresh, "a formula after the delete").unwrap();
     compare(&mut j, &mut fresh, "a formula after the delete").unwrap();
@@ -165,13 +166,14 @@ fn restaged_views_only_save_is_right(restage_first: bool) -> Result<(), String> 
     r
 }
 
-/// Mutant: a registry edit leaves the set alone, so the restaged sheet passes for its original's
-/// parse and the rebase copies the census of the old formula (since ADR-0032 G2 the text memo no
-/// longer reads the set: the rebase's check kills it).
+/// Mutant (ADR-0032 §7): `views_only` looked up by part name only, so the sheet a registry edit
+/// restaged keeps passing for its original's parse and the rebase copies the census of the old
+/// formula (was `ViewsOnlyKeptOnRegistryEdit`; by the tree's identity the restaged tree is another
+/// tree). The rebase's census check kills it.
 #[test]
-fn mutant_views_only_kept_on_a_registry_edit_is_killed() {
+fn mutant_views_only_by_name_is_killed() {
     restaged_views_only_save_is_right(false).unwrap();
-    let _g = Guard::set(Hook::ViewsOnlyKeptOnRegistryEdit);
+    let _g = Guard::set(Hook::ViewsOnlyByName);
     let e = restaged_views_only_save_is_right(false).unwrap_err();
     assert!(e.contains(COPIED_CENSUS_DIFFERS), "killed by another failure: {e}");
 }
@@ -185,24 +187,82 @@ fn mutant_views_only_takes_a_detached_sheet_is_killed() {
     assert!(e.contains(COPIED_CENSUS_DIFFERS), "killed by another failure: {e}");
 }
 
-/// A structural op after the delete rebuilds the workbook (`rebuild_narrow`), which clears the set:
-/// the rebuild's census is the tree's, not the original's (PR #614 m1).
+/// ADR-0032 §5 (M5 by `TreeId`): nothing clears the record any more (PR #614 m1's rebuild clear
+/// is gone). It holds while `Sheet1`'s tree is the one the delete staged: an insert edits that
+/// tree in place, a sheet added or a rename leaves it, and a whole rebuild reads it again. The
+/// save after the op takes the sheet as edited exactly then; its rebase compares the copied census
+/// with a scan (`VERIFY_VIEWS_ONLY`) and the shadow equals a fresh open.
 #[test]
-fn a_structural_op_after_the_delete_clears_the_set() {
-    type Op = (&'static str, fn(&mut crate::Workbook));
+fn a_structural_op_after_the_delete_keeps_the_record_while_the_tree_stays() {
+    type Op = (&'static str, fn(&mut Journal));
     let ops: [Op; 4] = [
-        ("insert rows", |wb| drop(wb.worksheet_by_index(0).unwrap().insert_rows(0, 1).unwrap())),
-        ("add a sheet", |wb| wb.add_sheet("New", 1).unwrap()),
-        ("rename", |wb| drop(wb.rename_sheet("Sheet1", "S1").unwrap())),
-        ("rebuild", |wb| wb.rebuild().unwrap()),
+        ("insert rows", |j| run_ops(j, &[OpInput { sheet: 0, kind: OpKind::Structural { axis: crate::journal::ids::Axis::Row, kind: crate::journal::ids::StepKind::Insert, at: 0, count: 1 } }])),
+        ("add a sheet", |j| run_ops(j, &[super::sheets::add("New", 1)])),
+        ("rename", |j| run_ops(j, &[super::sheets::ren("Sheet1", "S1")])),
+        ("rebuild", |j| j.shadow.rebuild().unwrap()),
     ];
+    let mut kept = 0;
     for (what, op) in ops {
-        let mut wb = crate::Workbook::from_bytes(base()).unwrap();
-        wb.delete_sheet("Extra").unwrap();
-        assert!(wb.views_only.contains(SHEET1), "{what}: the delete does not record Sheet1");
-        op(&mut wb);
-        assert!(wb.views_only.is_empty(), "{what}: the rebuild keeps the set");
+        let mut j = open(&base(), None);
+        run_ops(&mut j, &[del("Extra")]);
+        assert!(j.shadow.views_only_original(SHEET1), "{what}: the delete does not record Sheet1");
+        let id = j.shadow.views_only[SHEET1];
+        op(&mut j);
+        let same_tree = j.shadow.pkg.parsed_part(SHEET1).is_some_and(|d| d.tree_id() == id);
+        assert_eq!(j.shadow.views_only_original(SHEET1), same_tree, "{what}: the record is not the tree's");
+        kept += u32::from(same_tree);
+        let taken = VIEWS_REBASED.get();
+        let out = j.save().unwrap_or_else(|e| panic!("{what}: {e:?}"));
+        assert_eq!(VIEWS_REBASED.get() - taken, u32::from(same_tree), "{what}: views-only sheets the rebase took as edited");
+        let mut fresh = open(&out, None);
+        check_shadow(&mut j, &mut fresh, what).unwrap();
+        compare(&mut j, &mut fresh, what).unwrap();
     }
+    assert!(kept > 0, "no op kept the tree");
+}
+
+/// ADR-0032 §5 (review m4): a fork clones every tree, so no tree of the fork has the identity
+/// `views_only` recorded. The fork's save takes its tab-only sheet as replaced (scanned again;
+/// the safe direction), the workbook it was forked from still as edited, and both write the same
+/// bytes.
+#[test]
+fn a_forked_workbook_loses_its_views_only_sheets() {
+    let mut wb = crate::Workbook::from_bytes(base()).unwrap();
+    wb.delete_sheet("Extra").unwrap();
+    let mut fork = wb.fork();
+    assert!(wb.views_only_original(SHEET1));
+    assert!(fork.pkg.is_detached(SHEET1) && !fork.views_only_original(SHEET1), "the fork's clone passes for the staged tree");
+    let save = |wb: &mut crate::Workbook| {
+        let taken = VIEWS_REBASED.get();
+        let (bytes, plan) = wb.to_bytes_rebasable_against(None).unwrap();
+        let Ok(plan) = plan else { panic!("the core declined the rebase") };
+        wb.rebase_after_save(plan, &Default::default()).unwrap();
+        (bytes, VIEWS_REBASED.get() - taken)
+    };
+    let (a, taken) = save(&mut wb);
+    assert_eq!(taken, 1, "the workbook does not take Sheet1 as edited");
+    let (b, taken) = save(&mut fork);
+    assert_eq!(taken, 0, "the fork takes Sheet1 as edited");
+    assert_eq!(a, b);
+}
+
+/// ADR-0032 §5, M6's check (review m3): a sheet-list op that stages `Sheet1` past `Change::doc`
+/// and leaves it out of `touched` fails the narrowed rebuild's check (PR #603 m1's class); the
+/// same op passing `Sheet1` as its views-only sheet, and `select_tab` alone (the delete of `Extra`
+/// that makes `Sheet1` the active tab), pass it.
+#[test]
+fn the_touched_check_fails_on_a_sheet_staged_out_of_touched() {
+    let mut wb = crate::Workbook::from_bytes(base()).unwrap();
+    let e = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| wb.stage_out_of_touched(SHEET1, false))).unwrap_err();
+    let msg = e.downcast_ref::<String>().cloned().unwrap_or_default();
+    assert!(msg.contains("not in `touched`") && msg.contains(SHEET1), "killed by another failure: {msg}");
+    let mut wb = crate::Workbook::from_bytes(base()).unwrap();
+    wb.stage_out_of_touched(SHEET1, true).unwrap();
+    let mut wb = crate::Workbook::from_bytes(base()).unwrap();
+    let narrowed = crate::workbook::NARROWED.get();
+    wb.delete_sheet("Extra").unwrap();
+    assert!(wb.views_only_original(SHEET1), "the delete does not stage Sheet1 through select_tab");
+    assert_eq!(crate::workbook::NARROWED.get().0, narrowed.0 + 1, "the delete is not narrowed");
 }
 
 /// A detached `Sheet1` that is not views-only (restaged by a registry plan from text with another

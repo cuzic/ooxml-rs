@@ -457,8 +457,14 @@ impl Workbook {
         self.table_referenced(table, &table_names(&root), table_id(&root)?, references::Use::Source, &[])
     }
 
+    /// Reads the table names and the high-water table id, unless the memo was read at the
+    /// package's current generation (ADR-0032 §5, M12).
     pub(crate) fn load_table_names(&mut self) -> Result<()> {
-        if self.table_names.is_some() {
+        #[cfg(test)]
+        let any_generation = crate::mutant_hooks::on(crate::mutant_hooks::Hook::TableNamesIgnoreGeneration);
+        #[cfg(not(test))]
+        let any_generation = false;
+        if self.table_names.as_ref().is_some_and(|(g, _)| *g == self.pkg.generation() || any_generation) {
             return Ok(());
         }
         let mut max = self.table_high_water;
@@ -492,13 +498,13 @@ impl Workbook {
             }
         }
         self.table_high_water = max;
-        self.table_names = Some(names);
+        self.table_names = Some((self.pkg.generation(), names));
         Ok(())
     }
 
     pub(crate) fn forget_removed_tables(&mut self, parts: &[String], max_removed: u32) {
         self.table_high_water = self.table_high_water.max(max_removed);
-        if let Some(names) = &mut self.table_names {
+        if let Some((_, names)) = &mut self.table_names {
             for part in parts {
                 names.remove(part);
             }
@@ -754,7 +760,7 @@ impl Worksheet<'_> {
         self.wb.check_editable()?;
         self.check_table_range(&table)?;
         self.wb.load_table_names()?;
-        let names = self.wb.table_names.as_ref().expect("table names loaded");
+        let names = &self.wb.table_names.as_ref().expect("table names loaded").1;
         let in_use = |name: &str| {
             let key = fold(name);
             names.values().flatten().any(|existing| *existing == key) || self.wb.env.is_name(name)
@@ -960,6 +966,7 @@ impl Worksheet<'_> {
             wb.table_names
                 .as_mut()
                 .expect("table names loaded")
+                .1
                 .insert(part.clone(), aliases);
             wb.contexts
                 .get_mut(&sheet_index)
@@ -2226,6 +2233,24 @@ mod tests {
         ws.add_table(Table::new(crate::CellRange::parse("A1:A2").unwrap()).name("T"))
             .unwrap();
         wb
+    }
+
+    /// ADR-0032 §5, M12: the table names are read again after any change of the package (no
+    /// clear at a rename): after `T` becomes `U`, a new table may take `T` and not `U`.
+    #[test]
+    fn table_names_follow_a_rename() {
+        let mut wb = table_wb();
+        wb.rename_table("T", "U").unwrap();
+        let add = |wb: &mut Workbook, name: &str| wb.worksheet().unwrap().add_table(Table::new(crate::CellRange::parse("C1:C2").unwrap()).name(name)).map(drop);
+        assert!(add(&mut wb, "U").is_err(), "U is in use");
+        add(&mut wb, "T").unwrap();
+    }
+
+    /// Mutant (ADR-0032 §5, M12): the names taken whatever the generation keep `T` after the rename.
+    #[test]
+    fn mutant_table_names_ignoring_the_generation_is_killed() {
+        let _g = crate::mutant_hooks::Guard::set(crate::mutant_hooks::Hook::TableNamesIgnoreGeneration);
+        assert!(std::panic::catch_unwind(table_names_follow_a_rename).is_err());
     }
 
     fn table_xml(wb: &Workbook, part: &str) -> String {

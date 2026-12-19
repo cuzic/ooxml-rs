@@ -46,7 +46,7 @@ impl Workbook {
         }
 
         let new_key = fold(new);
-        let tables = self.table_names.as_ref().expect("table names loaded");
+        let tables = &self.table_names.as_ref().expect("table names loaded").1;
         if self.env.is_name(new)
             || tables
                 .iter()
@@ -96,7 +96,6 @@ impl Workbook {
         let texts: Vec<&str> = aliases.iter().map(String::as_str).chain([new]).collect();
         change.keep = Keep::ALL.unless_style_scan_text(&texts);
         let rewritten = self.commit_table_rename(change, inv)?;
-        self.table_names = None;
         Ok(rewritten)
     }
 
@@ -312,6 +311,7 @@ impl Workbook {
                             self.table_names
                                 .as_ref()
                                 .expect("table names loaded")
+                                .1
                                 .get(&table.part)
                                 .is_some_and(|aliases| aliases.contains(&key))
                         })
