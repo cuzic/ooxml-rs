@@ -21,9 +21,17 @@
 //!    others rendered as `render_preserved_tag` renders a changed value
 //!    (` r="…"` after the previous attribute). (2) and (3) are passes over
 //!    the clean `serialize`. Texts compared with (1).
+//! E. (round 2 M3, revision 3) Today's eager renumber split into its plan
+//!    (the read walk that collects every moved row and cell with its new
+//!    value, as `GridPlan::validate` does) and its apply (`lens_mut_at` +
+//!    `set_attr` per planned node, as `GridPlan::renumber`), against one
+//!    direct walk that reads each moved node's `r` and writes the new value
+//!    at once (`lens_mut_at` by path, `format_into`, one reused buffer; no
+//!    plan vectors, no per-cell `String`). Public `ooxml-core` API only (no
+//!    core change). Texts after `serialize` compared on both fixtures of D.
 //!
 //! `cargo run --release -- [rows] [runs] [sections]`; `sections` is any of
-//! `ABCD` (default all).
+//! `ABCDE` (default all).
 
 use std::io::Write as _;
 use std::time::Instant;
@@ -185,6 +193,105 @@ fn renumber_eager(doc: &mut XmlDocument, at: u32) {
     }
 }
 
+/// E: today's plan alone (the read walk that collects the moved rows and cells
+/// with their new values), then its apply; returns the two times.
+fn renumber_plan_apply(doc: &mut XmlDocument, at: u32) -> (f64, f64) {
+    let r = QName::new("", "r");
+    let t = Instant::now();
+    let di = doc
+        .root()
+        .indexed_elements()
+        .find(|(_, n)| n.name().local() == "sheetData")
+        .unwrap()
+        .0;
+    let mut rows = Vec::new();
+    let mut cells = Vec::new();
+    for (ri, row) in doc.root().children()[di]
+        .as_element()
+        .unwrap()
+        .indexed_elements()
+    {
+        let n: u32 = row.attr(r).unwrap().parse().unwrap();
+        if n > at {
+            rows.push((ri, n + 1));
+            for (ci, c) in row.indexed_elements() {
+                let (col, _) = split_ref(c.attr(r).unwrap());
+                cells.push((ri, ci, format!("{col}{}", n + 1)));
+            }
+        }
+    }
+    let plan = ms(t);
+    let t = Instant::now();
+    for (ri, v) in rows {
+        let mut l = doc.lens_mut_at::<sml::Row>(&[di, ri]).unwrap();
+        l.preserve_attribute_spelling();
+        l.set_attr(r, v.format_into(&mut core::fmt::NumBuffer::new()))
+            .unwrap();
+    }
+    for (ri, ci, v) in cells {
+        let mut l = doc.lens_mut_at::<sml::Cell>(&[di, ri, ci]).unwrap();
+        l.preserve_attribute_spelling();
+        l.set_attr(r, &v).unwrap();
+    }
+    (plan, ms(t))
+}
+
+/// E: one direct walk: each moved row and cell is read and rewritten in place,
+/// in document order, with no plan vectors and no per-cell `String`.
+fn renumber_walk(doc: &mut XmlDocument, at: u32) {
+    let r = QName::new("", "r");
+    let di = doc
+        .root()
+        .indexed_elements()
+        .find(|(_, n)| n.name().local() == "sheetData")
+        .unwrap()
+        .0;
+    let n_rows = doc.root().children()[di]
+        .as_element()
+        .unwrap()
+        .children()
+        .len();
+    let mut buf = String::new();
+    for ri in 0..n_rows {
+        let (n, n_items) = {
+            let Some(row) =
+                doc.root().children()[di].as_element().unwrap().children()[ri].as_element()
+            else {
+                continue;
+            };
+            let n: u32 = row.attr(r).unwrap().parse().unwrap();
+            (n, row.children().len())
+        };
+        if n <= at {
+            continue;
+        }
+        let mut num = core::fmt::NumBuffer::new();
+        let new = (n + 1).format_into(&mut num);
+        {
+            let mut l = doc.lens_mut_at::<sml::Row>(&[di, ri]).unwrap();
+            l.preserve_attribute_spelling();
+            l.set_attr(r, new).unwrap();
+        }
+        for ci in 0..n_items {
+            let is_cell = doc.root().children()[di].as_element().unwrap().children()[ri]
+                .as_element()
+                .unwrap()
+                .children()[ci]
+                .as_element()
+                .is_some();
+            if !is_cell {
+                continue;
+            }
+            let mut l = doc.lens_mut_at::<sml::Cell>(&[di, ri, ci]).unwrap();
+            buf.clear();
+            buf.push_str(split_ref(l.node().attr(r).unwrap()).0);
+            buf.push_str(new);
+            l.preserve_attribute_spelling();
+            l.set_attr(r, &buf).unwrap();
+        }
+    }
+}
+
 /// B2: the moved `r` values rewritten in one pass over the text.
 fn renumber_text(text: &str, at: u32) -> String {
     let mut out = String::with_capacity(text.len() + text.len() / 50);
@@ -303,7 +410,7 @@ fn main() {
         .collect();
     let rows = args.first().copied().unwrap_or(100_000);
     let runs = args.get(1).copied().unwrap_or(3) as usize;
-    let sections = std::env::args().nth(3).unwrap_or_else(|| "ABCD".into());
+    let sections = std::env::args().nth(3).unwrap_or_else(|| "ABCDE".into());
     let sheet = sheet_xml(rows);
     let bytes = package(&sheet);
     println!(
@@ -454,6 +561,39 @@ fn main() {
                 "D {fixture:<9} splice == eager: {} ({differing} tags differ); splice+fallback == eager: {}",
                 naive_text == eager_text,
                 fast_text == eager_text
+            );
+        }
+    }
+
+    if sections.contains('E') {
+        for (fixture, text) in [
+            ("canonical", sheet_xml(rows)),
+            ("spelled", sheet_xml_spelled(rows)),
+        ] {
+            let parsed = XmlDocument::parse(text.as_bytes()).unwrap();
+            let (mut plan, mut apply, mut sum, mut walk) =
+                (Vec::new(), Vec::new(), Vec::new(), Vec::new());
+            let (mut eager_text, mut walk_text) = (String::new(), String::new());
+            for _ in 0..runs {
+                let mut doc = parsed.clone();
+                let (p, a) = renumber_plan_apply(&mut doc, 5);
+                plan.push(p);
+                apply.push(a);
+                sum.push(p + a);
+                eager_text = doc.serialize();
+                let mut doc = parsed.clone();
+                let t = Instant::now();
+                renumber_walk(&mut doc, 5);
+                walk.push(ms(t));
+                walk_text = doc.serialize();
+            }
+            println!(
+                "E {fixture:<9} eager plan {:7.1}  apply {:7.1}  plan+apply {:7.1} | direct walk {:7.1} | bytes equal: {}",
+                median(plan),
+                median(apply),
+                median(sum),
+                median(walk),
+                eager_text == walk_text
             );
         }
     }
