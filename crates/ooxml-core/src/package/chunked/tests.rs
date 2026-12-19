@@ -149,7 +149,7 @@ fn a_chunk_is_the_same_for_every_initial_capacity() {
     let body = text(4_000);
     let mut bin = body.clone();
     bin.extend((0..60_000u32).map(|i| (i.wrapping_mul(2_654_435_761) >> 13) as u8 | 0x90));
-    for (chunk, level) in [(&body, 6), (&bin, 6), (&bin, 1)] {
+    for (chunk, level) in [(&body, 6), (&bin, 6), (&bin, 1), (&body, 0), (&bin, 0), (&bin, 3), (&bin, 9)] {
         let reference = deflate_chunk(chunk, level, bound(chunk.len()), &mut Vec::new());
         for capacity in [0, reference.len(), 1 << 20] {
             let got = deflate_chunk(chunk, level, capacity, &mut Vec::new());
@@ -236,6 +236,27 @@ fn the_size_guard_writes_the_old_way() {
     let entry = (stream.len() + 30 + SHEET.len()) as u64;
     assert_eq!(write(entry, Some(cut_noise), &noise), write(ZIP32_LIMIT, None, &noise));
     assert!(is_chunked(&raw_entry(&write(entry + 1, Some(cut_noise), &noise), SHEET).0));
+}
+
+/// D4 (review m1): past the size guard every level reads back, with or
+/// without a chunker; zip refuses level 0, so 0 is written at 1.
+#[test]
+fn the_size_guard_writes_every_level() {
+    let body = text(30_000);
+    let write = |limit: u64, chunker: Option<ChunkBoundaries>, level: u32| {
+        let mut zw = ZipWriter::new(Cursor::new(Vec::new()));
+        write_fresh(&mut zw, SHEET, &body, CompressionMethod::Deflated, chunker, limit, None, level).unwrap();
+        zw.finish().unwrap().into_inner()
+    };
+    let limit = body.len() as u64;
+    for chunker in [None, Some(cut_rows as ChunkBoundaries)] {
+        for level in 0..=9 {
+            let out = write(limit, chunker, level);
+            assert_eq!(read_entry(&out, SHEET).unwrap(), body, "level {level}");
+            assert!(!is_chunked(&raw_entry(&out, SHEET).0), "level {level}: the old way");
+        }
+        assert_eq!(write(limit, chunker, 0), write(limit, chunker, 1));
+    }
 }
 
 /// §2 "at least two chunks": a part of 1 MiB or more in which the function
@@ -761,6 +782,8 @@ fn a_refused_level_changes_nothing() {
     pkg.set_deflate_level(1).unwrap();
     assert!(pkg.set_deflate_level(10).is_err());
     assert_eq!(pkg.deflate_level, 1, "a refusal keeps the level set before");
+    // `fork` copies the level (review m1)
+    assert!(pkg.fork().to_bytes().unwrap() == pkg.to_bytes().unwrap());
 }
 
 /// Every level writes a zip that reads back (CRC checked) with the same text,

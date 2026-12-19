@@ -561,7 +561,10 @@ D4 is implemented as §6 says. What the implementation fixed that the text left 
   its size; it builds no table. At 6 nothing changes: such a part still goes through
   `start_file` with the default options, and the bytes of every save are those of D3
   (`every_level_reads_back_and_six_is_the_default` compares with a package never given a
-  level). Past the §2 size guard zip writes the level itself, and level 0 is written at 1 there.
+  level). Past the §2 size guard zip writes the level itself, and level 0 is written at 1 there
+  (`the_size_guard_writes_every_level`). Memory: such a part (a large `sharedStrings.xml`, say)
+  is now held deflated whole, then copied into the one-entry zip, so at level 0 the peak is about
+  twice its text, as for a chunked part since D1; at 6 it is streamed through `start_file` as before.
 - **Reuse (m3):** a table records the level its chunks were written at (`ChunkTable::new` takes
   it), and `reusable` reuses nothing at another level. The mutant `ChunkReuseAnyLevel` (the
   level left out of the check, the equivalent mutant D3 left alive) is killed by
