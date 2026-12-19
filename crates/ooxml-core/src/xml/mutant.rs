@@ -75,6 +75,8 @@ pub(crate) enum Mutant {
     ChunkReuseAnySource,
     /// ADR-0030 D3: a rebase refused as stale has installed its tables already.
     ChunkTablesBeforeCheck,
+    /// ADR-0030 D4 (m3): a table is reused whatever level it was written at.
+    ChunkReuseAnyLevel,
 }
 
 thread_local! {

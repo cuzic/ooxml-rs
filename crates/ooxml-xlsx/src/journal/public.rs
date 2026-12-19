@@ -141,6 +141,24 @@ impl Journal {
         self.run(|j| j.truncate(seq))
     }
 
+    /// Sets the DEFLATE level (0–9; 6 until called) of the parts the next
+    /// commits write afresh, whether or not they are chunked (ADR-0030 D4).
+    /// Parts a commit copies unchanged keep their compressed bytes. Lower is
+    /// faster and larger: on a 100,000-row sheet, level 1 or 3 compresses
+    /// several times faster than 6. The level is not part of the log, so
+    /// [`Journal::truncate`] keeps it. At 6 the output is what it would be
+    /// without the call.
+    ///
+    /// # Errors
+    /// [`Error::InvalidArgument`] for a level above 9; nothing changed.
+    pub fn set_deflate_level(&mut self, level: u8) -> Result<()> {
+        if level > 9 {
+            return Err(Error::invalid_argument(None, format!("DEFLATE level {level} is not in 0..=9")));
+        }
+        self.inner.deflate_level = level;
+        Ok(())
+    }
+
     /// Marks the ops taken from now on as coming from the Python binding.
     ///
     /// This includes the two range writes ([`Journal::write_changed_cells`],

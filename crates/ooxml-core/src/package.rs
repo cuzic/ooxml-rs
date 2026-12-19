@@ -201,6 +201,8 @@ pub struct Package {
     removed_rel_ids: Vec<(String, String)>,
     /// Chunk boundary functions by content type (ADR-0030 §2).
     chunk_boundaries: Vec<(String, ChunkBoundaries)>,
+    /// The DEFLATE level of fresh parts (ADR-0030 D4).
+    deflate_level: u32,
 }
 
 impl Package {
@@ -221,6 +223,7 @@ impl Package {
             removed_names: self.removed_names.clone(),
             removed_rel_ids: self.removed_rel_ids.clone(),
             chunk_boundaries: self.chunk_boundaries.clone(),
+            deflate_level: self.deflate_level,
         }
     }
 
@@ -300,6 +303,7 @@ impl Package {
             removed_names: Vec::new(),
             removed_rel_ids: Vec::new(),
             chunk_boundaries: Vec::new(),
+            deflate_level: chunked::LEVEL,
         };
         pkg.content_types = ContentTypes::parse(&pkg.read_part(CONTENT_TYPES_PART)?)?;
         // matched as the registry matches it (OPC names are case-insensitive;
@@ -721,6 +725,22 @@ impl Package {
         self.chunk_boundaries.push((content_type.to_owned(), boundaries));
     }
 
+    /// Sets the DEFLATE level (0–9, default 6) of the parts the next saves
+    /// write fresh, chunked or not (ADR-0030 D4); raw-copied parts keep their
+    /// bytes. A chunk table is reused only at the level it was written at.
+    /// Changes no content.
+    ///
+    /// # Errors
+    /// [`Error::Package`] for a level above 9; nothing changed.
+    #[doc(hidden)]
+    pub fn set_deflate_level(&mut self, level: u8) -> Result<()> {
+        if level > 9 {
+            return Err(Error::Package(format!("DEFLATE level {level} is not in 0..=9")));
+        }
+        self.deflate_level = u32::from(level);
+        Ok(())
+    }
+
     /// The number of chunks in the table the next save of `part` consults
     /// (ADR-0030 §4), or `None` when it consults none. For tests.
     #[doc(hidden)]
@@ -780,7 +800,7 @@ impl Package {
                             PartState::Parsed(d) => chunked::consulted(part.deflated.as_ref(), d.source_arc(), part.detached),
                             _ => None,
                         };
-                        chunked::write_fresh(&mut zw, &part.name, &bytes, method, boundaries, chunked::ZIP32_LIMIT, reuse.as_deref())?;
+                        chunked::write_fresh(&mut zw, &part.name, &bytes, method, boundaries, chunked::ZIP32_LIMIT, reuse.as_deref(), self.deflate_level)?;
                     } else if directory && bytes.is_empty() {
                         zw.add_directory(part.name.as_str(), options)?;
                     } else {

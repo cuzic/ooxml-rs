@@ -334,3 +334,98 @@ fn a_full_rebuild_keeps_the_table() {
     run_ops(&mut r, &[num("A10", 7.0)]);
     assert!(r.save().unwrap() == out);
 }
+
+/// D4: a refused level changes nothing (the next save is the save without the
+/// call); level 6 is the default; every level writes a zip whose parts read
+/// back as the default's, and a lower level writes a larger entry.
+#[test]
+fn the_deflate_level_of_a_journal() {
+    let base = base();
+    let save = |level: Option<u8>, refused: &[u8]| {
+        let mut j = Journal::from_bytes(base.clone()).unwrap();
+        if let Some(level) = level {
+            j.set_deflate_level(level).unwrap();
+        }
+        for &bad in refused {
+            std::assert_matches!(j.set_deflate_level(bad), Err(crate::Error::InvalidArgument { cell: None, .. }));
+        }
+        journal_edit(&mut j, 3_000, 0.5);
+        j.to_bytes().unwrap()
+    };
+    let default = save(None, &[]);
+    assert!(save(None, &[10, u8::MAX]) == default, "a refused level");
+    assert!(save(Some(6), &[]) == default, "level 6");
+    assert!(save(Some(1), &[10]) == save(Some(1), &[]), "a refused level keeps the one set before");
+    let parts = |zip: &[u8]| {
+        let pkg = Package::from_bytes(zip.to_vec()).unwrap();
+        pkg.part_names().map(|n| (n.to_owned(), pkg.read_part(n).unwrap())).collect::<Vec<_>>()
+    };
+    let mut sizes = Vec::new();
+    for level in 0..=9 {
+        let out = save(Some(level), &[]);
+        assert!(parts(&out) == parts(&default), "level {level}: the same parts");
+        assert!(chunked(&out, SHEET), "level {level}");
+        sizes.push(raw(&out, SHEET).len());
+    }
+    assert!(sizes[0] > sizes[1] && sizes[1] > sizes[6] && sizes[6] >= sizes[9], "{sizes:?}");
+}
+
+/// D4 m3 at the Journal: a save after a level change writes the bytes of a
+/// reopen of the previous save with the same edit at that level (the table of
+/// the level-6 save is not reused), also after a failed save replays the shadow.
+#[test]
+fn a_level_change_writes_a_reopens_bytes() {
+    let base = base();
+    let mut j = open(&base, None);
+    run_ops(&mut j, &[num("A3000", 0.5)]);
+    let mut prev = j.save().unwrap();
+    for (level, ops, fail) in [(3u8, num("A10", 7.0), false), (3, num("B4500", 1.0), false), (1, num("C20", 2.0), true), (6, num("A1", 1.0), false)] {
+        j.deflate_level = level;
+        run_ops(&mut j, std::slice::from_ref(&ops));
+        if fail {
+            j.mutant = Some(SaveMutant::RebaseFails);
+            assert!(j.save().is_err());
+            j.mutant = None;
+        }
+        let out = j.save().unwrap();
+        let mut reopened = open(&prev, None);
+        reopened.deflate_level = level;
+        run_ops(&mut reopened, &[ops]);
+        assert!(reopened.save().unwrap() == out, "level {level}: a reopen + the same edit");
+        prev = out;
+    }
+}
+
+/// D4 numbers: `Package::to_bytes` on the 100k fixture with the sheet text
+/// set afresh, at levels 1, 3, 6 and 9 (the rest of the save is
+/// `chunked_first_save_size_and_time`'s "sheet untouched").
+///
+/// `tools/heavy.sh cargo test --release -p ooxml-xlsx --lib chunked_level_save_time -- --ignored --nocapture`
+#[test]
+#[ignore = "a measurement, not a gate"]
+fn chunked_level_save_time() {
+    use std::time::Instant;
+    const CT: &str = "application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml";
+    let base = large_workbook(100_000);
+    let text = Package::from_bytes(base.clone()).unwrap().read_part(SHEET).unwrap();
+    let mut pkg = Package::from_bytes(base).unwrap();
+    pkg.set_chunk_boundaries(CT, crate::sheet_chunks::boundaries);
+    pkg.set_part(SHEET, text.clone()).unwrap();
+    println!("profile: {}, parallel-deflate {}", if cfg!(debug_assertions) { "debug" } else { "release" }, cfg!(feature = "parallel-deflate"));
+    println!("sheet1.xml: {} bytes of text", text.len());
+    println!("| level | to_bytes ms | entry bytes | file bytes |");
+    for level in [1, 3, 6, 9] {
+        pkg.set_deflate_level(level).unwrap();
+        let mut runs: Vec<(f64, Vec<u8>)> = (0..3)
+            .map(|_| {
+                let t = Instant::now();
+                let out = pkg.to_bytes().unwrap();
+                (t.elapsed().as_secs_f64() * 1e3, out)
+            })
+            .collect();
+        runs.sort_by(|a, b| a.0.total_cmp(&b.0));
+        let (ms, out) = runs.swap_remove(1);
+        assert_eq!(Package::from_bytes(out.clone()).unwrap().read_part(SHEET).unwrap(), text);
+        println!("| {level} | {ms:.1} | {} | {} |", raw(&out, SHEET).len(), out.len());
+    }
+}

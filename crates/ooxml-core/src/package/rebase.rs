@@ -119,7 +119,7 @@ impl Package {
                         PartState::Parsed(d) => chunked::consulted(part.deflated.as_ref(), d.source_arc(), part.detached),
                         _ => None,
                     };
-                    let chunks = chunked::write_fresh(&mut zw, &part.name, bytes, method, boundaries, chunked::ZIP32_LIMIT, reuse.as_deref())?;
+                    let chunks = chunked::write_fresh(&mut zw, &part.name, bytes, method, boundaries, chunked::ZIP32_LIMIT, reuse.as_deref(), self.deflate_level)?;
                     // round 2 n2: only a tree's table can be used (replaced bytes get a new source when parsed)
                     if let (Fresh::Tree(source), Some(chunks)) = (content, chunks) {
                         *written.last_mut().expect("pushed") = Some((source.clone(), chunks));
@@ -152,7 +152,7 @@ impl Package {
             .map(|(i, ((part, plan), written))| {
                 let data = archive.by_index_raw(i).ok()?.data_start().and_then(|d| usize::try_from(d).ok())?;
                 match (written, &part.state, plan) {
-                    (Some((source, chunks)), _, PartPlan::Tree(_)) => Some(chunked::ChunkTable::new(source, chunks, output.clone(), data)),
+                    (Some((source, chunks)), _, PartPlan::Tree(_)) => Some(chunked::ChunkTable::new(source, chunks, output.clone(), data, self.deflate_level)),
                     (None, PartState::Parsed(d), PartPlan::Keep) => part
                         .deflated
                         .as_ref()
