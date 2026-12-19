@@ -881,7 +881,8 @@ task specs, review and merge as for every PR.
     takes `rebuild_keeping_narrow` with the staged parts as `touched`; with one,
     `apply_writes_with_insertion` takes the narrowed rebuild when the plan carries
     `narrow_touched` (only `rename_table_column` sets it: the staged parts, the workbook part and
-    the shared-strings part the header write may append to). For the contexts the unit keeps
+    the shared-strings part; the last is redundant, since `StringRegistry::apply` pushes the new
+    item to the cache itself, so it costs only a reload and is kept as a guard). For the contexts the unit keeps
     C6f follow-up 5's rule (a staged table part drops every context; the row indexes of the
     untouched sheets are kept), the cheap default of §5; patching `TableHeader` in place was not
     tried: the reload of the first visible context after the narrowed rebuild takes about
@@ -904,7 +905,8 @@ task specs, review and merge as for every PR.
   - *Measured* (S3's fixture and session, `measure::structural_ops_cost` with
     `OOXML_KR_ONLY=rename_table,rename_table_column`, release, median of 3; load average
     5.1 → 5.4 before, 5.4 → 5.1 after): `rename_table` 2,177 → 1,787 ms, `rename_table_column`
-    2,113 → 1,698 ms (whole rebuild, `OOXML_NARROW_OFF=1` → the identity map). What stays is the
+    2,113 → 1,698 ms (whole rebuild, `OOXML_NARROW_OFF=1` → the identity map; only the medians
+    were recorded, the three runs' spread was not kept). What stays is the
     closed-world scan and rewrite of every part (S3), not this unit's. The next string write
     after a column rename still pays the registry drop (480 ms), as before.
 

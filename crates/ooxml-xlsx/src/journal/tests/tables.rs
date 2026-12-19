@@ -244,6 +244,62 @@ fn mutant_header_echo_kept_is_killed_by_the_b2_case() {
     assert!(j.echo(&key).unwrap().is_some(), "the mutant keeps the stale `h9` echo");
 }
 
+/// Review m1: the table `Far` with headers on `Sheet2!C1:D3` (`h1`, `h2`), and on `Sheet1`
+/// `G1 = Sheet2!C1&"y"` ("h1y") and `G2 = Far[[#Headers],[h1]]&"x"` ("h1x") with their caches:
+/// the header target is on sheet 1, not 0.
+fn far_base() -> Vec<u8> {
+    let mut wb = Workbook::from_bytes(position_workbook_flat()).unwrap();
+    {
+        let mut ws = wb.worksheet_by_index(1).unwrap();
+        ws.cell_mut(0, 2).unwrap().set_string("h1").unwrap();
+        ws.cell_mut(0, 3).unwrap().set_string("h2").unwrap();
+        for (r, v) in [(1, 3.0), (2, 4.0)] {
+            ws.cell_mut(r, 2).unwrap().set_number(v).unwrap();
+            ws.cell_mut(r, 3).unwrap().set_number(v * 10.0).unwrap();
+        }
+        ws.add_table(crate::Table::new(crate::CellRange::parse("C1:D3").unwrap()).name("Far")).unwrap();
+    }
+    let bytes = wb.to_bytes().unwrap();
+    let row = |b: &[u8], next: u32, c: &str| rezip_replace(b, "xl/worksheets/sheet1.xml", &format!("</row><row r=\"{next}\">"), &format!("{c}</row><row r=\"{next}\">"));
+    let bytes = row(&bytes, 2, r#"<c r="G1" t="str"><f>Sheet2!C1&amp;"y"</f><v>h1y</v></c>"#);
+    row(&bytes, 3, r#"<c r="G2" t="str"><f>Far[[#Headers],[h1]]&amp;"x"</f><v>h1x</v></c>"#)
+}
+
+/// Review m1: a column rename of a table on `Sheet2` carries the header on `Sheet2` (not the
+/// same address on `Sheet1`), rewrites the structured reference and strips the direct one.
+#[test]
+fn a_column_rename_on_sheet2_carries_its_header() {
+    let base = far_base();
+    let ops = vec![num("A8", 5.0), rename_col("Far", "h1", "h3")];
+    let mut j = Journal::open(base.clone()).unwrap();
+    run_ops(&mut j, &ops);
+    let header = j.cell_key(1, at("C1"));
+    assert!(j.carried.get(&header).is_some_and(|c| c.content_seq == Some(2)), "the Sheet2 header is carried");
+    assert!(j.carried.get(&j.cell_key(0, at("C1"))).is_none(), "not Sheet1's C1");
+    let out = check(&base, &ops);
+    let xml = sheet1(&out);
+    assert_eq!(cell_xml(&xml, "G2"), r#"<c r="G2"><f>Far[[#Headers],[h3]]&amp;"x"</f></c>"#);
+    assert!(!cell_xml(&xml, "G1").contains("<v>h1y</v>"), "the direct reference's cache is stripped");
+    assert!(replays(&base, &ops));
+}
+
+/// Review m1, the B2 shape on `Sheet2`: the header `Sheet2!D1` written, then its column renamed:
+/// the header's echo ends.
+#[test]
+fn the_b2_header_echo_ends_on_sheet2() {
+    let base = far_base();
+    let ops = vec![cell(1, "D1", CellCall::String("h9".into())), rename_col("Far", "h9", "h10")];
+    let mut j = Journal::open(base.clone()).unwrap();
+    run_ops(&mut j, &ops[..1]);
+    let key = content_key(&j, 1, "D1");
+    assert!(j.echo(&key).unwrap().is_some(), "live before the rename");
+    run_ops(&mut j, &ops[1..]);
+    assert!(j.echo(&key).unwrap().is_none(), "ended by the rename");
+    assert_eq!(j.read_normalized(1, at("D1")).unwrap().value, crate::CellValue::String("h10".into()));
+    check(&base, &ops);
+    assert!(replays(&base, &ops));
+}
+
 /// A column rename on a headerless table has no target; one naming a missing column is the
 /// call's refusal (below).
 #[test]

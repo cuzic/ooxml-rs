@@ -217,8 +217,10 @@ impl Workbook {
             &HashSet::from([(sheet, at)]),
             registries,
         )?;
-        // the identity map (ADR-0031 §5 "Rebuild"): the staged parts, the workbook part and the
-        // shared strings the header write may append to are read again; no sheet moves
+        // the identity map (ADR-0031 §5 "Rebuild"): the staged parts and the workbook part are
+        // read again; no sheet moves. The shared strings part is redundant here (PR 634 n1):
+        // `StringRegistry::apply` pushes the new item to the cache itself, so re-reading it
+        // costs only the reload; kept as a belt-and-braces guard
         let mut touched: HashSet<String> = change.docs.keys().chain(change.bytes.keys()).cloned().collect();
         touched.insert(self.workbook_part.clone());
         touched.extend(self.registries.strings.as_ref().map(|r| r.part.clone()));
