@@ -197,6 +197,9 @@ impl Journal {
                 (i, SheetCall::Rename { name: name(i), new_name: new_name.clone() })
             }
             SheetLogged::Move { sheet, to } => (index(*sheet)?, SheetCall::Move { to: *to }),
+            SheetLogged::Copy { source, new_name, position, .. } => {
+                (0, SheetCall::Copy { source: index(*source)?, new_name: new_name.clone(), position: *position })
+            }
         };
         Ok(OpInput { sheet, kind: OpKind::Sheet(call) })
     }
@@ -251,6 +254,8 @@ impl Journal {
     fn replay(&mut self) -> Result<()> {
         self.generation += 1;
         let was_broken = std::mem::replace(&mut self.broken, true);
+        // a replay that failed before its copy took them leaves the GUIDs behind (PR #639 m1)
+        self.replay_guids = None;
         let r = self.replay_inner();
         if r.is_ok() {
             self.broken = was_broken;
@@ -322,6 +327,10 @@ impl Journal {
                 }
                 _ => None,
             };
+            // a copy takes back the GUIDs it logged (ADR-0031 §6.3)
+            if let Op::Sheet { call: SheetLogged::Copy { guids, .. }, .. } = &logged.op {
+                self.replay_guids = Some(guids.clone());
+            }
             debug_assert_eq!(self.epoch, logged.born, "a replayed op is born in its epoch");
             let acc = self.accept(&input, logged.seq, fresh).map_err(as_error)?;
             debug_assert_eq!(

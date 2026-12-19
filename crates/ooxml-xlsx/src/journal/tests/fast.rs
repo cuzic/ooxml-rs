@@ -195,6 +195,7 @@ fn oracle14(case: &Case, k: usize, near_end: bool, save_at: Option<usize>, ragge
 
 /// Oracle 14 over a Base and the steps taken on it.
 fn oracle14_on(base: &[u8], steps: &[Step], k: usize, near_end: bool, save_at: Option<usize>) -> Result<Counts, String> {
+    let _twins = crate::comments::threads::StateGuids::on();
     let base = base.to_vec();
     let n = steps.len();
     let k = if near_end { n.saturating_sub(1 + k % 2) } else { k % (n + 1) };

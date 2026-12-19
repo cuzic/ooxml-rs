@@ -63,6 +63,9 @@ pub(crate) enum Hook {
     ChunkHeaderInFirstRows,
     /// ADR-0030 D1: the chunk boundaries are registered in `Workbook::from_bytes` only.
     ChunkRegisterOnlyFromBytes,
+    /// `copy_sheet` copies the GUID source into its fork and does not move it back
+    /// (ADR-0031 C1).
+    CopyForkConsumesQueue,
 }
 
 thread_local! {

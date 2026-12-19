@@ -77,6 +77,22 @@ pub(crate) enum SheetMutant {
     HeaderEchoKept,
     /// A table rename does not close the epoch.
     TableNoEpoch,
+    /// A replayed copy draws new GUIDs instead of taking its logged ones (ADR-0031 §6.3).
+    CopyRedrawsGuids,
+    /// The copy's own strips are not kept in its record (§6.2).
+    CopyStripsDropped,
+    /// The copy does not inherit the source's changed set (§6.2).
+    CopyNoInheritance,
+    /// A replayed copy draws new ids instead of its logged `fresh` (§6.1).
+    CopyFreshRedrawn,
+    /// A copy does not close the epoch (§6.4).
+    CopyNoEpoch,
+    /// The source's recorded strips are not mapped to the copy (round 1 B1).
+    CopyDropsPendingRecords,
+    /// Only recorded positions holding a formula cell are mapped (round 2 M1).
+    CopySkipsResultCells,
+    /// The records of later ops are mapped too (`calc_inputs()`, round 2 m1).
+    CopyMapsFutureStrips,
 }
 
 impl Journal {
@@ -148,6 +164,30 @@ impl Journal {
             _ => false,
         };
         let formula_before = self.formula_echo_texts().map_err(internal)?;
+        // a copy: what it inherits from its source, read before the call (ADR-0031 §6.2), and
+        // where its GUIDs come from (§6.3): drawn and recorded live, the logged ones in a replay
+        let replay_guids = self.replay_guids.take();
+        let copy_inputs = match call {
+            SheetCall::Copy { source, .. } => {
+                #[cfg(test)]
+                let redraw = self.sheet_mutant == Some(SheetMutant::CopyRedrawsGuids);
+                #[cfg(not(test))]
+                let redraw = false;
+                self.shadow.guid_source = match &replay_guids {
+                    Some(g) if !redraw => crate::workbook::GuidSource::Replay(g.iter().cloned().collect()),
+                    _ => crate::workbook::GuidSource::Record(Vec::new()),
+                };
+                Some(self.copy_inputs(*source, seq).map_err(|e| {
+                    self.shadow.guid_source = crate::workbook::GuidSource::Draw;
+                    internal(e)
+                })?)
+            }
+            _ => None,
+        };
+        let source_id = match call {
+            SheetCall::Copy { source, .. } => self.sheets.get(*source).copied(),
+            _ => None,
+        };
         // validation and application: the sequential call
         let projection_failed = std::cell::Cell::new(false);
         let applied = match call {
@@ -177,14 +217,29 @@ impl Journal {
             }
             _ => super::op::apply_seq(&mut self.shadow, input),
         };
+        // the source is `Draw` again after every op (§6.3 (1))
+        let drawn = std::mem::take(&mut self.shadow.guid_source);
         if let Err(e) = applied {
-            if projection_failed.get() || self.shadow.check_poisoned().is_err() {
+            // a call given logged GUIDs fails only on a bad log: short of GUIDs (PR #639 m1)
+            let replayed = matches!(drawn, crate::workbook::GuidSource::Replay(_));
+            if replayed || projection_failed.get() || self.shadow.check_poisoned().is_err() {
                 return Err(JournalError::Internal { seq, source: e });
             }
             return Err(JournalError::Op(e));
         }
-        // the op's record, by id with the vectors from before the op
-        let calc = self.shadow.take_structural_calc().map(|c| self.calc_by_id(c));
+        // the op's record, by id with the vectors from before the op (a copy's own strips are
+        // in the copy's coordinates: mapped once its vectors exist)
+        let mut raw = self.shadow.take_structural_calc();
+        let copy_strips = raw.as_mut().map(|c| std::mem::take(&mut c.copy_strips)).unwrap_or_default();
+        let calc = raw.map(|c| self.calc_by_id(c));
+        let guids = match drawn {
+            crate::workbook::GuidSource::Record(g) => g,
+            crate::workbook::GuidSource::Replay(left) if left.is_empty() => replay_guids.unwrap_or_default(),
+            crate::workbook::GuidSource::Replay(_) => {
+                return Err(internal(Error::Malformed("a replayed copy left logged GUIDs unused".into())));
+            }
+            crate::workbook::GuidSource::Draw => Vec::new(),
+        };
         let vec_err = || Error::Malformed("a sheet op on a sheet without id maps".into());
         let (logged, ids, own) = match call {
             SheetCall::Add { name, position, id } => {
@@ -230,6 +285,18 @@ impl Journal {
                 let sid = target_id.ok_or_else(vec_err).map_err(internal)?;
                 (SheetLogged::Rename { sheet: sid, new_name: new_name.clone() }, Vec::new(), sid)
             }
+            SheetCall::Copy { new_name, position, .. } => {
+                let source = source_id.ok_or_else(vec_err).map_err(internal)?;
+                #[cfg(test)]
+                let fresh = fresh.filter(|_| self.sheet_mutant != Some(SheetMutant::CopyFreshRedrawn));
+                let (sid, ids) = self.new_sheet_ids(fresh);
+                self.add_sheet_vectors(*position, sid, ids);
+                (
+                    SheetLogged::Copy { source, id: sid, new_name: new_name.clone(), position: *position, guids },
+                    ids.to_vec(),
+                    sid,
+                )
+            }
             SheetCall::Move { to } => {
                 let (from, sid) = target.zip(target_id).ok_or_else(vec_err).map_err(internal)?;
                 let moved = self.sheets.remove(from);
@@ -243,7 +310,6 @@ impl Journal {
             self.end_dead_sheet_echoes(sid, seq);
         }
         self.end_rewritten_echoes(&formula_before, seq).map_err(internal)?;
-        #[cfg_attr(not(test), expect(unused_mut))]
         let mut calc = calc;
         #[cfg(test)]
         if self.sheet_mutant == Some(SheetMutant::DeleteKeepsChain)
@@ -252,12 +318,39 @@ impl Journal {
         {
             c.removes_calc_chain = false;
         }
+        // a copy's record also names its own strips and the source's recorded strips, by the
+        // copy's ids (§6.2, B1); its inherited marks are carried
+        if let (SheetCall::Copy { position, .. }, Some(inputs)) = (call, &copy_inputs) {
+            #[cfg(test)]
+            let own_strips = self.sheet_mutant != Some(SheetMutant::CopyStripsDropped);
+            #[cfg(not(test))]
+            let own_strips = true;
+            let mapped: Vec<CellKey> = copy_strips
+                .iter()
+                .filter(|_| own_strips)
+                .chain(&inputs.pending)
+                .map(|&at| self.cell_key(*position, at))
+                .collect();
+            #[cfg(test)]
+            super::copy::COPIES.with(|c| {
+                let (n, p, m) = c.get();
+                c.set((n, p + u32::from(!inputs.pending.is_empty()), m));
+            });
+            calc.get_or_insert_default().strips.extend(mapped);
+            self.copy_marks(*position, &inputs.marks, seq);
+        }
         if let Some(c) = calc {
             self.calcs.insert(seq, c);
         }
         self.dead_fx_changed |= dying_fx;
-        self.close_epoch(own);
-        self.epoch = Epoch(self.epoch.0 + 1);
+        #[cfg(test)]
+        let no_epoch = self.sheet_mutant == Some(SheetMutant::CopyNoEpoch) && matches!(call, SheetCall::Copy { .. });
+        #[cfg(not(test))]
+        let no_epoch = false;
+        if !no_epoch {
+            self.close_epoch(own);
+            self.epoch = Epoch(self.epoch.0 + 1);
+        }
         self.keys.entry(Key::Barrier(seq)).or_default().push(seq);
         debug_assert_eq!(self.sheets.len(), self.shadow.sheets.len(), "the sheets vector follows the shadow");
         Ok(Accepted {

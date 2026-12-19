@@ -909,6 +909,73 @@ task specs, review and merge as for every PR.
     were recorded, the three runs' spread was not kept). What stays is the
     closed-world scan and rewrite of every part (S3), not this unit's. The next string write
     after a column rename still pays the registry drop (480 ms), as before.
+- **C1 — `copy_sheet` in the Journal (PR for `impl/xlsx-journal-copy-sheet`).** As §6 decides:
+  - *Op.* `SheetCall::Copy { source, new_name, position }` (input) and
+    `SheetLogged::Copy { source, id, new_name, position, guids }` (log). The call is
+    `Workbook::copy_sheet`, split into the guards and fork (`copy_sheet`) and the body
+    (`copy_sheet_on`); `copy_sheet` moves `guid_source` into the fork and back on every path,
+    and `comment_guids` is moved back too. The copy draws `[sheet, rows, cols]` through
+    `new_sheet_ids`; replay takes the logged ids. The op closes the epoch (`close_epoch`, then
+    `epoch += 1`) and is keyed `Key::Barrier(seq)`.
+  - *Record.* `StructuralCalc` gains `copy_strips` (the copy's own strips, in copy
+    coordinates); `record_structural` empties it. On a `Workbook` it is extra data only: the
+    plan strips as before, and the default output is unchanged
+    (`the_product_change_keeps_the_default_output`). The Journal maps the copy's strips and the
+    source's recorded strips (`structural_inputs(.., Some(seq))`, array result cells included)
+    to the copy's keys in the op's `LoggedCalc`.
+  - *Inheritance.* The source's changed set (tracked ∪ carried, cells present in the shadow)
+    becomes `Carry` marks on the copy: a content mark if the cell has a content seed, a style
+    mark if it has a live style mark, `base_formula = false`, `base_s = None`.
+  - *GUIDs.* `GuidSource::{Draw, Record, Replay}` as §6.3. A replay short of GUIDs is
+    `Malformed` from the call (the Journal reports `Internal`); leftovers after the call are
+    `Internal`. `state_diff` refuses a workbook not in `Draw`. In test builds only, a Journal
+    copy in `Record` draws from a hash of the workbook's `comment_guids` and the GUIDs drawn so
+    far (`threads::STATE_GUIDS`), so a twin Journal that appends the same copy to the same state
+    (oracles 7, 8, 13, 14) draws the same GUIDs. It is off by default and on only in those
+    oracles' harnesses (`StateGuids::on`), so every other replay check draws from the OS and sees
+    a replay that redraws (round 1 M1). Release builds always draw from the OS.
+  - *Mutants* (hand, each killed by the named test in `journal/tests/copy.rs`):
+    `CopyRedrawsGuids` (`mutant_copy_redraws_guids_is_killed_by_replay`),
+    `CopyForkConsumesQueue` (`two_copies_take_their_own_guids_in_one_replay`),
+    `CopyStripsDropped` (`mutant_copy_strips_dropped_keeps_stale_caches`),
+    `CopyNoInheritance` (`a_copy_after_writes_outside_the_dimension_grows_its_dimension`),
+    `CopyFreshRedrawn` (`mutant_copy_fresh_redrawn_is_killed_by_replay`),
+    `CopyNoEpoch` (`mutant_copy_no_epoch_is_killed_by_the_write_back`),
+    `CopyDropsPendingRecords` (`round_1_b1_the_copy_keeps_the_sources_recorded_strips`),
+    `CopySkipsResultCells` (`round_2_m1_the_copy_strips_array_result_cells`),
+    `CopyMapsFutureStrips` (`mutant_copy_maps_future_strips_is_killed_by_replay`).
+  - *Removed cells.* `write_cells(Clear)` keeps the `<c>`, so the "removed source cell" case
+    is a cleared cell (`a_cleared_source_cell_gives_the_copy_a_content_mark`).
+  - *Generators.* `SheetG` kinds 8–9 draw a copy (of any sheet, to any position; names fresh or
+    taken) in the sheet slot and in a slot of its own in `struct_or_sheet_s`; the delete kind
+    deletes only a sheet the session made (an add or a copy). `structural_case_s` gains
+    `Fx::Thread` (oracle 11's threaded-comment fixture) so copies draw GUIDs. The floor test
+    `the_structural_generator_draws_copies` (256 cases) asks for 30 logged copies, copies of a
+    session sheet, copies with GUIDs, refused copies, copies with the source's recorded strips
+    and with inherited marks; the older floor tests run 180, 200 and 320 cases to keep theirs.
+    Oracle 11 across epochs (`AOp`) does not draw copies (a follow-up: its F and noise ops
+    address Base sheets by Base ids, and a copy's cells have neither; round 1 m3).
+  - *Harness.* The oracle 1 probe runs the copies (`Doc::with_copies`: the copy sheets of the
+    probe join the Base as virtual sheets, formula text in Base names); a copy's targets are
+    the source's, projected; strips and targets on a sheet deleted later are dropped from the
+    record checks (a copy can be deleted later).
+  - *Oracles* (release, `PROPTEST_RNG_SEED=7`, 2,000 cases each): oracle 1
+    (`oracle1_with_structural_ops`), 12 and 13 (`bisimulation_after_a_save_with_structural_ops`),
+    14 (`oracle14_structural_2k`), 8 (`oracle8_structural_20k` at 2,000), 11 across epochs
+    (`history_across_structural_20k` at 2,000) and 7 (`oracle_7_structural_cases`) pass.
+  - *Measured* (S3's fixture and session at 100,000 rows, `measure::structural_ops_cost` with
+    `OOXML_KR_ONLY=copy_sheet`, release, median of 3; load average 4.3 before, 4.4 after; a first
+    run at load 14.0 → 7.7 gave 7,095 / 6,947 / 3,127 ms): the sequential `copy_sheet` 6,960 ms
+    (S1's 6.9 s), the Journal append 7,030 ms (the call on the shadow, plus the inputs and the
+    record), the Journal save after it 3,057 ms against a sequential `to_bytes` of 270 ms. Of
+    the save (PR #639 round 1 m2, by phase): about 1.5 s is the save counting the shared
+    strings of every sheet again (`R4` 1.1 s and its first `scan_sheet` 0.4 s), because
+    `commit.rs` takes a copy as a string write (`SheetLogged::Copy => true`); the other about
+    2 s is the rebase over the new 100,000-row sheet (its census, `rebase_after_save`, its
+    `scan_sheet` and the style registry), which any sheet of that many rows costs. The speed
+    work is C2's: its item 3 also covers the Journal's `R4` (a copy adds the source's `t="s"`
+    count instead of a recount, as the sequential call does), and the rebase's census is of
+    item 4's kind (the copy's census slice once).
 
 ## Open questions for the owner (decided 2026-12-17)
 

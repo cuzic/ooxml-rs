@@ -15,6 +15,7 @@
 
 pub(crate) mod commit;
 mod extent;
+pub(crate) mod copy;
 mod names;
 mod tables;
 mod tab_color;
@@ -223,6 +224,9 @@ pub(crate) struct Journal {
     /// `truncate_fast` is applying kept ops again: their keys are in the
     /// index already (view.rs `push_key`). Cleared by every replay.
     quiet_keys: bool,
+    /// The GUIDs of the copy op being replayed (ADR-0031 §6.3), set by the replay for that
+    /// op and taken by `accept_sheet`; `None` live.
+    replay_guids: Option<Vec<String>>,
     #[cfg(test)]
     stats: RestoreStats,
     /// Test hooks (`replay.rs`).
@@ -390,6 +394,7 @@ impl Journal {
             generation: 0,
             stale: None,
             quiet_keys: false,
+            replay_guids: None,
             #[cfg(test)]
             stats: RestoreStats::default(),
             #[cfg(all(test, feature = "fault-injection"))]
