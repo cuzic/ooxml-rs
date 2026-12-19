@@ -987,6 +987,37 @@ task specs, review and merge as for every PR.
     work is C2's: its item 3 also covers the Journal's `R4` (a copy adds the source's `t="s"`
     count instead of a recount, as the sequential call does), and the rebase's census is of
     item 4's kind (the copy's census slice once).
+- **P — public methods (PR for `impl/xlsx-journal-public-p`).** As §9 decides: the public
+  `Journal` gains `set_global_defined_name`, `set_defined_name`, `set_global_defined_names`,
+  `set_defined_names`, `set_print_references(sheet, titles, formulas)`, `set_tab_color`,
+  `set_tab_color_attributes`, `rename_table`, `rename_table_column` and
+  `copy_sheet(source, new_name, position)`, each the `Workbook` method of the same name (the
+  `Worksheet` one for print references, with the sheet as a `SheetRef`). They return `()`: the
+  sequential calls' reports (`RewrittenLocation`s, `StructuralEditReport`) are not returned, as
+  for `add_sheet`. Only the public layer changed (`journal/public.rs`); commit, replay and rebase
+  are untouched. Details:
+  - *Refusal order.* `set_tab_color_attributes` runs `Workbook::tab_color_is` on the shadow
+    before resolving the sheet, so a bad key is refused before a missing sheet, as sequentially.
+    `copy_sheet` with a name that names no sheet passes the call a position past every sheet, so
+    the call's guards before its source lookup (the structure guard, the new name, the
+    position) refuse first, and the call's `NoSuchSheet("#…")` is given back as the name's.
+    `set_tab_color`'s `rgb` → attributes is `sheet_ops::tab_color_rgb`, shared with
+    `Workbook::set_tab_color` (no output change).
+  - *Python.* `Workbook.set_defined_name(name, formula, scope=None, comment=None)`,
+    `set_defined_names(edits)` (tuples of 2–4 items), `set_print_references(sheet, titles,
+    formulas)`, `set_tab_color(sheet, rgb=None)`, `set_tab_color_attributes(sheet, pairs)`,
+    `rename_table`, `rename_table_column`, `copy_sheet(sheet, new_name, position=None)` (the end
+    by default, as `add_sheet`) and `set_deflate_level(level)` (ADR-0030 D4, put off to this
+    unit by PR #637's review), with their type stubs. A name scope given as a sheet name is
+    resolved under the lock; a position is passed on (one past the sheets is the setter's
+    `InvalidArgument`). The global name forms are the `scope=None` default.
+  - *Tests.* `tests/journal_public.rs`: every method against the sequential `Workbook`
+    (names, sheets, cells, tab colours, table part), the no-ops (no seq), 14 refusals with the
+    sequential call's kind and message and `Err ⇒ byte-identical`, and truncation back to the
+    entry. `bindings/python/tests/test_xlsx.py`: each op, the refusals (byte-identical), argument
+    shapes, a transaction rollback, and the DEFLATE level. Hand mutants (the `tab_color_is`
+    pre-check removed; the `copy_sheet` name mapping removed) fail
+    `p_refusals_are_the_sequential_ones_and_change_nothing`.
 
 ## Open questions for the owner (decided 2026-12-17)
 

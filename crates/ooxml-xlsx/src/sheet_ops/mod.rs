@@ -520,6 +520,11 @@ fn validate_new_defined_name(name: &str) -> Result<()> {
     Ok(())
 }
 
+/// The attributes [`Workbook::set_tab_color`] writes for `rgb` (the Journal's form shares them).
+pub(crate) fn tab_color_rgb(rgb: Option<u32>) -> Vec<(&'static str, String)> {
+    rgb.map(|value| ("rgb", format!("FF{:06X}", value & 0xFF_FFFF))).into_iter().collect()
+}
+
 impl crate::Worksheet<'_> {
     /// Returns the sheet-local built-in print references.
     pub fn print_references(&self, titles: bool) -> Vec<String> {
@@ -1453,8 +1458,7 @@ impl Workbook {
     /// Sets (`Some(0xRRGGBB)`) or removes (`None`) a worksheet's tab colour
     /// (`sheetPr/tabColor/@rgb`).
     pub fn set_tab_color(&mut self, sheet: &str, rgb: Option<u32>) -> Result<()> {
-        let color = rgb.map(|value| ("rgb", format!("FF{:06X}", value & 0xFF_FFFF)));
-        self.set_tab_color_attributes(sheet, &color.into_iter().collect::<Vec<_>>())
+        self.set_tab_color_attributes(sheet, &tab_color_rgb(rgb))
     }
 
     /// Writes the color attributes of a worksheet tab, or clears the color
