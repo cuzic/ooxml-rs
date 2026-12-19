@@ -17,6 +17,7 @@ mod keys;
 pub(super) mod measure;
 mod names;
 mod tables;
+mod copy;
 mod tab_color;
 mod narrow;
 mod read_counts;
@@ -50,7 +51,7 @@ mod views_only;
 mod sheets;
 mod oracle_strength;
 
-use std::collections::{BTreeSet, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::mem::discriminant;
 
 use super::ids::{ColId, RowId};
@@ -235,6 +236,12 @@ pub(crate) struct Pair {
     pub(crate) prefix_check_under_mutant: bool,
     /// Where each chart point came from (PR #336 round 2 M1), by chart part.
     pub(crate) chart_origins: sheets::ChartOrigins,
+    /// The GUIDs the Journal logged for each accepted copy, by its index in `applied`: a
+    /// fresh Journal fed `applied` again takes them back (ADR-0031 §6.3 (4)).
+    pub(crate) copy_guids: BTreeMap<usize, Vec<String>>,
+    /// The targets a copy took from its source, by the copy's ids (ADR-0031 C1): the cells the
+    /// log targeted on the source are the copy's too, as far as `dimension` and the probe go.
+    pub(crate) copy_targets: BTreeSet<Cell>,
 }
 
 /// Does the generator draw structural ops, and does [`Pair`] run them on the
@@ -456,8 +463,9 @@ fn log_calc_flags(j: &Journal, model: &Model) -> (bool, bool, Vec<Cell>) {
             Op::Sheet { .. } | Op::Barrier { .. } | Op::Names(_) | Op::Table(_) => {
                 // a sheet op's (and a name edit's, a table rename's) record is kept by seq (J2c, #602);
                 // a no-op call logs nothing
+                // (a strip on a sheet deleted since is dropped at the save, as a dead id is)
                 if let Some(c) = j.calcs.get(&l.seq) {
-                    add(c.removes_calc_chain, c.needs_full_calc, c.strips.iter().map(|k| test_id(k.sheet, k.row, k.col)).collect());
+                    add(c.removes_calc_chain, c.needs_full_calc, c.strips.iter().filter(|k| j.sheet_index_of(k.sheet).is_some()).map(|k| test_id(k.sheet, k.row, k.col)).collect());
                 }
             }
             _ => {}
@@ -476,6 +484,15 @@ fn journal_record_in(j: &Journal, model: &Model) -> SideRecord {
     let mut rec = SideRecord::new(Who::Journal);
     let key = |sheet, row, col| log_test_id(j, model, sheet, row, col);
     for l in j.log() {
+        // a sheet deleted since takes its targets with it (a copy's source can be deleted
+        // after the session wrote it, ADR-0031 §7)
+        let dead = match &l.op {
+            Op::Cell { sheet, .. } | Op::WriteCells { sheet, .. } | Op::Splice { sheet, .. } => j.sheet_index_of(*sheet).is_none(),
+            _ => false,
+        };
+        if dead {
+            continue;
+        }
         match &l.op {
             Op::Cell { sheet, row, col, call } => {
                 rec.targets.insert(key(*sheet, *row, *col));
@@ -542,6 +559,8 @@ impl Pair {
             dimension_carries: DimensionCarries::default(),
             prefix_check_under_mutant: false,
             chart_origins: Default::default(),
+            copy_guids: BTreeMap::new(),
+            copy_targets: BTreeSet::new(),
         }
     }
 
@@ -641,6 +660,7 @@ impl Pair {
         let closes_epoch = sheet_op
             || matches!(input.kind, OpKind::Names(_) | OpKind::Table(_) | OpKind::Barrier { call: crate::journal::op::BarrierCall::SetAutofilter, .. });
         let model_before = (closes_epoch && self.struct_log.is_empty()).then(|| self.model.clone());
+        let model_pre_copy = matches!(input.kind, OpKind::Sheet(super::op::SheetCall::Copy { .. })).then(|| self.model.clone());
         let names_before: Vec<String> = if sheet_op { self.seq.sheet_names().map(str::to_owned).collect() } else { Vec::new() };
         let ids_before: Vec<usize> = (0..names_before.len())
             .map(|position| self.model.sheet_id(position))
@@ -648,7 +668,26 @@ impl Pair {
         let log_len = self.j.log().len();
         let doc_before = sheet_op.then(|| Doc::of_model(&self.seq.to_bytes().unwrap(), &self.model));
         let _ = self.seq.take_structural_calc();
+        // ADR-0031 §6.3 (4): a copy runs on the Journal first, and the sequential side takes the
+        // GUIDs the Journal logged for it
+        let copy = matches!(input.kind, OpKind::Sheet(super::op::SheetCall::Copy { .. }));
+        let rj_first = copy.then(|| {
+            let r = self.j.append(Api::Native, input.clone());
+            if self.j.log().len() > log_len
+                && let Some(Op::Sheet { call: super::op::SheetLogged::Copy { guids, .. }, .. }) = self.j.log().last().map(|l| &l.op)
+            {
+                self.seq.guid_source = crate::workbook::GuidSource::Replay(guids.iter().cloned().collect());
+            }
+            r
+        });
         let (rs, candidates) = self.apply_seq_with_targets(&input);
+        if copy {
+            let left = std::mem::take(&mut self.seq.guid_source);
+            assert!(
+                rs.is_err() || matches!(&left, crate::workbook::GuidSource::Draw) || matches!(&left, crate::workbook::GuidSource::Replay(q) if q.is_empty()),
+                "{input:?}: the sequential copy left logged GUIDs unused: {left:?}"
+            );
+        }
         if sheet_op && rs.is_ok() {
             let calc = self.seq.take_structural_calc();
             // A sheet op lists strips in the coordinates before the op.
@@ -657,7 +696,7 @@ impl Pair {
                 .flat_map(|c| &c.strips)
                 .map(|&c| self.model.id_of(c))
                 .collect();
-            self.model.apply_sheet(&input);
+            self.model.apply_sheet(&input, names_before.len());
             if let Some(calc) = calc {
                 let after = Doc::of_model(&self.seq.to_bytes().unwrap(), &self.model);
                 // PR #270 round 1 m3: a sheet op loosens no predicate for the whole case
@@ -684,7 +723,29 @@ impl Pair {
             self.seq_rec.structural_ops = loosened;
         }
         let charts_before = (is_add_chart(&input) && (self.j.sheet_mutant.is_none() || self.prefix_check_under_mutant)).then(|| sheets::chart_parts(&self.j.shadow().to_bytes().unwrap()));
-        let rj = self.j.append(Api::Native, input.clone());
+        let rj = match rj_first {
+            Some(r) => r,
+            None => self.j.append(Api::Native, input.clone()),
+        };
+        if copy && rs.is_ok() && self.j.log().len() > log_len {
+            if let Some(Op::Sheet { call: super::op::SheetLogged::Copy { guids, .. }, .. }) = self.j.log().last().map(|l| &l.op) {
+                self.copy_guids.insert(self.applied.len(), guids.clone());
+            }
+            let OpKind::Sheet(super::op::SheetCall::Copy { source, position, .. }) = input.kind else { unreachable!() };
+            // the source's position before the copy, its cells' positions now
+            let source_id = ids_before[source];
+            let moved: Vec<Cell> = self
+                .seq_rec
+                .targets
+                .iter()
+                .chain(&self.copy_targets)
+                .filter(|c| c.0 == source_id)
+                .filter_map(|&c| model_pre_copy.as_ref().and_then(|m| m.pos_of(c)))
+                .map(|(_, at)| self.model.id_of((position, at)))
+                .collect();
+            self.seq_rec.targets.extend(moved.iter().copied());
+            self.copy_targets.extend(moved);
+        }
         if sheet_op && rs.is_ok() {
             self.sheet_accepted.insert(self.applied.len());
             if is_add_chart(&input) || !self.chart_origins.is_empty() {
@@ -701,7 +762,8 @@ impl Pair {
                     named(name).map(|position| ids_before[position]).into_iter().collect()
                 }
                 S::Move { to } => vec![ids_before[input.sheet], ids_before[*to]],
-                S::AddWorksheet => Vec::new(),
+                // the copy is held to every predicate (ADR-0031 §6.2): nothing is loosened
+                S::AddWorksheet | S::Copy { .. } => Vec::new(),
             };
             self.seq_rec.loosened_sheets.extend(affected.iter().copied());
             self.loosened_sheets.extend(affected);
@@ -860,6 +922,7 @@ impl Pair {
         rec.loosened_sheets = self.loosened_sheets.clone();
         rec.dimension_barrier_cells = self.dimension_barrier_cells.clone();
         rec.dimension_carries = self.dimension_carries.clone();
+        rec.targets.extend(self.copy_targets.iter().copied());
         // The sequential op's record lists the cells holding a cache when it
         // ran; one an earlier write already stripped is missing (round 1, M2:
         // write A1, revert, insert a row: `OFFSET(A1,2,0)` moves, its Base
@@ -913,6 +976,23 @@ impl Pair {
     /// The probe (round 9, M1): the Base with only the log's structural
     /// ops applied in order, and the cells each stripped, by id.
     pub(crate) fn probe(&self) -> (BTreeSet<Cell>, bool) {
+        model::probe_strips(&self.base, &self.probe_ops())
+    }
+
+    /// The Base for the cell-level predicates: with the case's copies taken from the probe's
+    /// output (ADR-0031 C1, `Doc::with_copies`).
+    fn base_doc(&self) -> Doc {
+        let base = Doc::of(&self.base);
+        if !self.applied.iter().any(|i| matches!(i.kind, OpKind::Sheet(super::op::SheetCall::Copy { .. }))) {
+            return base;
+        }
+        match model::probe_doc(&self.base, &self.probe_ops()) {
+            Some((probe, model)) => base.with_copies(&probe, &model),
+            None => base,
+        }
+    }
+
+    fn probe_ops(&self) -> Vec<model::ProbeOp> {
         // the structural ops and the accepted sheet ops, in order (`struct_log` holds
         // the number of ops applied before each structural op)
         let mut ops: Vec<model::ProbeOp> = Vec::new();
@@ -926,7 +1006,7 @@ impl Pair {
             }
         }
         ops.extend(next.map(|(_, o)| model::ProbeOp::Struct(*o)));
-        model::probe_strips(&self.base, &ops)
+        ops
     }
 
     /// After an accepted sheet op: forget the chart parts that are gone, and record, for each
@@ -1030,8 +1110,9 @@ impl Pair {
         if let Err(d) = compare(&seq_out, &self.j.shadow().to_bytes().unwrap()) {
             panic!("P differs at {d}\nops: {:#?}", self.applied);
         }
+        let base_doc = self.base_doc();
         if let Err(e) =
-            predicates::check_side_in(&self.base, &seq_out, &self.seq_rec, &self.model)
+            predicates::check_side_with(&base_doc, &seq_out, &self.seq_rec, &self.model)
         {
             panic!("sequential side: {e}\nops: {:#?}", self.applied);
         }
@@ -1048,6 +1129,7 @@ impl Pair {
                 while let Some((_, op)) = next.next_if(|(at, _)| *at <= n) {
                     journal_structural(&mut j, op).expect("accepted => replays");
                 }
+                j.replay_guids = self.copy_guids.get(&n).cloned();
                 let _ = j.append(Api::Native, input.clone());
             }
             for (_, op) in next {
@@ -1063,7 +1145,7 @@ impl Pair {
             if let Err(d) = compare(&seq_out, &out) {
                 panic!("P(sequential) != P(Journal save) at {d}\nops: {:#?}", self.applied);
             }
-            if let Err(e) = predicates::check_side_in(&self.base, &out, &rec, &self.model) {
+            if let Err(e) = predicates::check_side_with(&base_doc, &out, &rec, &self.model) {
                 panic!("Journal side: {e}\nops: {:#?}", self.applied);
             }
             if let Err(e) =

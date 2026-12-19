@@ -222,6 +222,9 @@ pub(crate) struct Doc {
     back: BTreeMap<Cell, Cell>,
     /// The vectors the ids come from (`None`: the identity).
     model: Option<Model>,
+    /// A Base's copies (ADR-0031 C1, [`Doc::with_copies`]): sheets keyed by the copy's id,
+    /// read by the cell-level clauses only (not by the workbook-level counts).
+    virtual_sheets: BTreeSet<usize>,
 }
 
 fn local<'a>(n: &'a RawNode, name: &str) -> Option<&'a RawNode> {
@@ -307,6 +310,7 @@ impl Doc {
             fwd: BTreeMap::new(),
             back: BTreeMap::new(),
             model: None,
+            virtual_sheets: BTreeSet::new(),
         };
         // workbook.xml: calcPr
         let root = pkg
@@ -497,8 +501,9 @@ impl Doc {
     /// The position of a cell id in this output (`None`: no such cell here).
     fn pos(&self, id: Cell) -> Option<Cell> {
         match &self.model {
-            // a Base line's id is its position; any other id is not one
-            None => (id.1.row < FRESH && id.1.col < FRESH).then_some(id),
+            // a Base line's id is its position; any other id is not one (but a copy's cell
+            // in a Base with copies, `with_copies`)
+            None => self.back.get(&id).copied().or((id.1.row < FRESH && id.1.col < FRESH).then_some(id)),
             Some(m) => self.back.get(&id).copied().or_else(|| m.pos_of(id)),
         }
     }
@@ -554,9 +559,48 @@ impl Doc {
     }
 
     fn all_cells(&self) -> impl Iterator<Item = (Cell, &RawCell)> {
+        self.cells_in(false)
+    }
+
+    /// The cells, with a Base's copies (`with_copies`) when `copies`.
+    fn cells_in(&self, copies: bool) -> impl Iterator<Item = (Cell, &RawCell)> {
         self.sheets
             .iter()
+            .filter(move |(i, _)| copies || !self.virtual_sheets.contains(i))
             .flat_map(move |(i, s)| s.cells.iter().map(move |(at, c)| (self.id((*i, *at)), c)))
+    }
+
+    /// The Base with the copies a case made (ADR-0031 C1): a copy's cells have no Base, so they
+    /// are taken, by the copy's ids, from `probe` (the Base with only the case's structural and
+    /// sheet ops applied sequentially, `model`'s ids): what the copy holds when no cell write
+    /// ran. The cache and dimension clauses read them like Base cells.
+    pub(crate) fn with_copies(mut self, probe: &Doc, model: &Model) -> Doc {
+        for (&position, sh) in &probe.sheets {
+            let id = model.sheet_id(position);
+            if !super::model::is_copy(id) {
+                continue;
+            }
+            self.virtual_sheets.insert(id);
+            self.sheets.insert(id, sh.clone());
+            for &at in sh.cells.keys() {
+                let cid = probe.id((position, at));
+                self.fwd.insert((id, at), cid);
+                self.back.insert(cid, (id, at));
+            }
+            // formula text in the Base's sheet names, as `content_differs` reads an output's
+            let cells: Vec<(Cell, BaseCell)> = probe
+                .content
+                .iter()
+                .filter(|(c, _)| c.0 == id)
+                .map(|(c, x)| {
+                    let mut x = x.clone();
+                    x.formula = probe.unrenamed(x.formula.as_deref(), &self);
+                    (*c, x)
+                })
+                .collect();
+            self.content.extend(cells);
+        }
+        self
     }
 
     /// The cells holding a formula.
@@ -575,7 +619,7 @@ impl Doc {
 
     /// Cached cells that hold a `<v>`.
     pub(crate) fn caches(&self) -> BTreeMap<Cell, (Option<String>, String)> {
-        self.all_cells()
+        self.cells_in(true)
             .filter(|(k, _)| self.is_cache_cell(*k))
             .filter_map(|(k, c)| c.v.clone().map(|v| (k, (c.t.clone(), v))))
             .collect()
@@ -1240,6 +1284,10 @@ pub(crate) fn p_cache(base: &Doc, out: &Doc, rec: &SideRecord) -> Res {
             let Some(name) = doc.sheets.get(&sheet_pos).map(|s| s.name.clone()) else {
                 continue;
             };
+            // a Base's copy is not in the Base's graph (the output's covers it)
+            if doc.virtual_sheets.contains(&sheet_pos) {
+                continue;
+            }
             let deps = match wb.dependents(&name, ypos) {
                 Ok(d) => d,
                 Err(e) => {
@@ -1314,9 +1362,11 @@ pub(crate) fn p_cache(base: &Doc, out: &Doc, rec: &SideRecord) -> Res {
     // business): the ids that died are left out of the comparison, except
     // through a write (`dead_formula_changed`, the sequential side's sticky
     // flag, ADR §7.1 R3 "dead ids included")
+    // (a Base's copies count: a copy's formulas are no change of the set, ADR-0031 C1)
     let live_base: BTreeSet<Cell> = base
-        .formula_set()
-        .into_iter()
+        .cells_in(true)
+        .filter(|(_, c)| c.has_f)
+        .map(|(k, _)| k)
         .filter(|c| out.pos(*c).is_some())
         .collect();
     let set_changed = (rec.side == Who::Sequential && rec.formula_set_changed)
@@ -1363,6 +1413,11 @@ pub(crate) fn check_side_in(
 ) -> Result<Vec<String>, String> {
     let (b, o) = (Doc::of(base), Doc::of_model(out, model));
     check_docs(&b, &o, rec)
+}
+
+/// [`check_side_in`] against a Base Doc made already (a Base with copies, `Doc::with_copies`).
+pub(crate) fn check_side_with(base: &Doc, out: &[u8], rec: &SideRecord, model: &Model) -> Result<Vec<String>, String> {
+    check_docs(base, &Doc::of_model(out, model), rec)
 }
 
 pub(crate) fn check_docs(b: &Doc, o: &Doc, rec: &SideRecord) -> Result<Vec<String>, String> {

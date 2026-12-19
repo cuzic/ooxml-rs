@@ -197,6 +197,9 @@ impl Journal {
                 (i, SheetCall::Rename { name: name(i), new_name: new_name.clone() })
             }
             SheetLogged::Move { sheet, to } => (index(*sheet)?, SheetCall::Move { to: *to }),
+            SheetLogged::Copy { source, new_name, position, .. } => {
+                (0, SheetCall::Copy { source: index(*source)?, new_name: new_name.clone(), position: *position })
+            }
         };
         Ok(OpInput { sheet, kind: OpKind::Sheet(call) })
     }
@@ -322,6 +325,10 @@ impl Journal {
                 }
                 _ => None,
             };
+            // a copy takes back the GUIDs it logged (ADR-0031 §6.3)
+            if let Op::Sheet { call: SheetLogged::Copy { guids, .. }, .. } = &logged.op {
+                self.replay_guids = Some(guids.clone());
+            }
             debug_assert_eq!(self.epoch, logged.born, "a replayed op is born in its epoch");
             let acc = self.accept(&input, logged.seq, fresh).map_err(as_error)?;
             debug_assert_eq!(

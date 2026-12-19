@@ -957,6 +957,7 @@ fn structural_ops_cost() {
         ("delete_cols_unstyled", |wb| drop(wb.worksheet_by_name("Sheet1").unwrap().delete_cols(10, 1).unwrap())),
         ("rename_table", |wb| drop(wb.rename_table("Sales", "Sales2").unwrap())),
         ("rename_table_column", |wb| drop(wb.rename_table_column("Sales", "h1", "h3").unwrap())),
+        ("copy_sheet", |wb| drop(wb.copy_sheet(crate::SheetRef::Name("Sheet1"), "Copy", 1).unwrap())),
     ];
     println!("profile: {}, ops {n}, runs {runs}, drop registries (before): {}", profile(), std::env::var_os("OOXML_KR_DROP").is_some());
     // `OOXML_STYLED=1`: column `B` styled (`large_workbook_with`)
@@ -1022,6 +1023,7 @@ fn structural_ops_cost() {
             ("delete_rows", OpInput { sheet: 0, kind: OpKind::Structural { axis: crate::journal::ids::Axis::Row, kind: crate::journal::ids::StepKind::Delete, at: 5, count: 1 } }),
             ("insert_cols", OpInput { sheet: 0, kind: OpKind::Structural { axis: crate::journal::ids::Axis::Col, kind: crate::journal::ids::StepKind::Insert, at: 1, count: 2 } }),
             ("delete_cols", OpInput { sheet: 0, kind: OpKind::Structural { axis: crate::journal::ids::Axis::Col, kind: crate::journal::ids::StepKind::Delete, at: 1, count: 1 } }),
+            ("copy_sheet", OpInput { sheet: 0, kind: OpKind::Sheet(SheetCall::Copy { source: 0, new_name: "Copy".into(), position: 1 }) }),
         ];
         let _ = (DeleteMode::Lenient, std::mem::size_of::<SheetCall>());
         for (name, op) in jops {

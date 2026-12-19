@@ -24,6 +24,34 @@ use crate::workbook::Workbook;
 /// Ids at or above this are not Base lines (a Base row is below 2^20).
 pub(crate) const FRESH: u32 = 1 << 21;
 
+/// Sheet ids of copies start past this (no Base or appended position reaches it).
+const COPY_SHEETS: usize = 1000;
+
+/// Is a model sheet id a copy's (ADR-0031 C1)?
+pub(crate) fn is_copy(id: usize) -> bool {
+    id > COPY_SHEETS
+}
+
+/// The probe's output (see [`probe_strips`]): the Base with only `ops` applied sequentially, as
+/// a Doc under the probe's model; `None` when a call was refused.
+pub(crate) fn probe_doc(base: &[u8], ops: &[ProbeOp]) -> Option<(super::predicates::Doc, Model)> {
+    let mut wb = Workbook::from_bytes(base.to_vec()).expect("Base workbook");
+    let mut model = Model::identity();
+    for op in ops {
+        let n_before = wb.sheet_names().count();
+        let r = match op {
+            ProbeOp::Struct(op) => op.apply_seq(&mut wb),
+            ProbeOp::Sheet(input) => crate::journal::op::apply_seq(&mut wb, input),
+        };
+        r.ok()?;
+        match op {
+            ProbeOp::Struct(op) => model.apply(op),
+            ProbeOp::Sheet(input) => model.apply_sheet(input, n_before),
+        }
+    }
+    Some((super::predicates::Doc::of_model(&wb.to_bytes().expect("bytes"), &model), model))
+}
+
 const MAX_ROWS: u32 = 1 << 20;
 const MAX_COLS: u32 = 1 << 14;
 
@@ -74,6 +102,8 @@ pub(crate) struct Model {
     sheets: Vec<usize>,
     axes: BTreeMap<(usize, bool), Vec<u32>>,
     next_fresh: u32,
+    /// Copies so far: the `k`-th copy's sheet id is `COPY_SHEETS + k`.
+    copies: usize,
     /// id -> position per axis, built on first use after an `apply` (a lookup
     /// aid for the debug-build cost of scanning the vector per cell; the
     /// vectors above stay the model).
@@ -99,8 +129,24 @@ impl Model {
     }
 
     /// Update the independent model after an accepted sheet operation.
-    pub(super) fn apply_sheet(&mut self, input: &crate::journal::op::OpInput) {
+    pub(super) fn apply_sheet(&mut self, input: &crate::journal::op::OpInput, sheets_before: usize) {
         use crate::journal::op::{OpKind, SheetCall};
+        // A copy (ADR-0031 §6.1) is a new sheet at `position` whose lines are the `New` runs
+        // the Journal draws for it, as an add's: its id is past every Base and appended
+        // position, and its axes carry the Journal's run ids (`new_line_id`), so a record or
+        // a carried mark the Journal names by id meets the same cell here.
+        if let OpKind::Sheet(SheetCall::Copy { position, .. }) = input.kind {
+            let c = self.next_fresh;
+            self.next_fresh += 1 + MAX_ROWS + MAX_COLS;
+            self.sheets.extend(self.sheets.len()..sheets_before);
+            self.copies += 1;
+            let id = COPY_SHEETS + self.copies;
+            self.sheets.insert(position, id);
+            self.axes.insert((id, false), (0..ROW_WINDOW).map(|p| FRESH + c + 1 + p).collect());
+            self.axes.insert((id, true), (0..MAX_COLS).map(|p| FRESH + c + 1 + MAX_ROWS + p).collect());
+            self.inverse.borrow_mut().clear();
+            return;
+        }
         // The Journal draws a new sheet's ids (the sheet, a `New` run per axis) from the
         // counter its structural ops draw from (`new_sheet_ids`), so the model's counter
         // moves with it; without this, a fresh line after an added sheet has a different
@@ -230,6 +276,7 @@ pub(crate) fn probe_strips(
     let mut found = std::collections::BTreeSet::new();
     for op in ops {
         let before = Doc::of_model(&wb.to_bytes().expect("bytes"), &model);
+        let n_before = wb.sheet_names().count();
         let r = match op {
             ProbeOp::Struct(op) => op.apply_seq(&mut wb),
             ProbeOp::Sheet(input) => crate::journal::op::apply_seq(&mut wb, input),
@@ -239,7 +286,7 @@ pub(crate) fn probe_strips(
         }
         match op {
             ProbeOp::Struct(op) => model.apply(op),
-            ProbeOp::Sheet(input) => model.apply_sheet(input),
+            ProbeOp::Sheet(input) => model.apply_sheet(input, n_before),
         }
         let after = Doc::of_model(&wb.to_bytes().expect("bytes"), &model);
         found.extend(strips(&before, &after));

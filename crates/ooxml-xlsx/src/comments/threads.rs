@@ -207,10 +207,36 @@ fn known_ids(pkg: &Package) -> Result<HashSet<String>> {
     Ok(ids)
 }
 
-fn random_bytes(_wb: &Workbook) -> Result<[u8; 16]> {
+#[cfg(test)]
+thread_local! {
+    /// Tests: a Journal copy (`Record`) draws its GUIDs from the workbook's state, so a twin
+    /// Journal that appends the same copy to the same state (oracles 8, 13, 14, compaction)
+    /// draws the same ones. Off where a test needs a real redraw (`CopyRedrawsGuids`).
+    pub(crate) static STATE_GUIDS: std::cell::Cell<bool> = const { std::cell::Cell::new(true) };
+}
+
+fn random_bytes(_wb: &Workbook, _attempt: u32) -> Result<[u8; 16]> {
     #[cfg(test)]
     if let Some(source) = _wb.comment_random {
         return Ok(source());
+    }
+    #[cfg(test)]
+    if let crate::workbook::GuidSource::Record(log) = &_wb.guid_source
+        && STATE_GUIDS.with(std::cell::Cell::get)
+    {
+        use std::hash::{Hash, Hasher};
+        let mut known: Vec<&String> = _wb.comment_guids.iter().collect();
+        known.sort();
+        let half = |salt: u8| {
+            let mut h = std::hash::DefaultHasher::new();
+            (&known, log, _attempt, salt).hash(&mut h);
+            h.finish().to_le_bytes()
+        };
+        let (a, b) = (half(0), half(1));
+        let mut bytes = [0; 16];
+        bytes[..8].copy_from_slice(&a);
+        bytes[8..].copy_from_slice(&b);
+        return Ok(bytes);
     }
     let mut bytes = [0; 16];
     getrandom::fill(&mut bytes).map_err(|error| Error::Random(error.to_string()))?;
@@ -222,8 +248,18 @@ pub(crate) fn guid(wb: &mut Workbook) -> Result<String> {
         wb.comment_guids.extend(known_ids(&wb.pkg)?);
         wb.comment_guids_scanned = true;
     }
-    for _ in 0..32 {
-        let mut bytes = random_bytes(wb)?;
+    // a replayed copy op takes back what it logged (ADR-0031 §6.3 (2), (3)): no redraw
+    if let crate::workbook::GuidSource::Replay(queue) = &mut wb.guid_source {
+        let id = queue
+            .pop_front()
+            .ok_or_else(|| Error::Malformed("a replayed copy asked for more GUIDs than it logged".into()))?;
+        if wb.comment_guids.contains(&id) {
+            return Err(Error::Malformed(format!("a replayed GUID {id} is taken")));
+        }
+        return Ok(id);
+    }
+    for attempt in 0..32 {
+        let mut bytes = random_bytes(wb, attempt)?;
         bytes[6] = (bytes[6] & 0x0f) | 0x40;
         bytes[8] = (bytes[8] & 0x3f) | 0x80;
         let [a, b, c, d, e, f, g, h, i, j, k, l, m, n, o, p] = bytes;
@@ -231,6 +267,9 @@ pub(crate) fn guid(wb: &mut Workbook) -> Result<String> {
             "{{{a:02X}{b:02X}{c:02X}{d:02X}-{e:02X}{f:02X}-{g:02X}{h:02X}-{i:02X}{j:02X}-{k:02X}{l:02X}{m:02X}{n:02X}{o:02X}{p:02X}}}"
         );
         if !wb.comment_guids.contains(&id) {
+            if let crate::workbook::GuidSource::Record(log) = &mut wb.guid_source {
+                log.push(id.clone());
+            }
             return Ok(id);
         }
     }

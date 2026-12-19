@@ -209,8 +209,7 @@ fn apply(j: &mut Journal, step: &Step) -> Result<(), String> {
 fn resolve(live: &Journal, step: &Step) -> Option<Step> {
     match step {
         Step::Sheet(g) => {
-            let names: Vec<String> = live.shadow().sheet_names().map(str::to_owned).collect();
-            g.input(&names).map(Step::Op)
+            g.input(live).map(Step::Op)
         }
         s => Some(s.clone()),
     }
