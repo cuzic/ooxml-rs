@@ -16,6 +16,7 @@
 pub(crate) mod commit;
 mod extent;
 mod names;
+mod tab_color;
 pub(crate) mod ids;
 pub(crate) mod op;
 mod normalized;
@@ -581,6 +582,10 @@ impl Journal {
                 }
                 Err(e) => Err(JournalError::Op(e)),
             };
+        }
+        // a tab colour already as asked: the call's checks ran, no trace (ADR-0031 §4)
+        if self.tab_color_noop(input)? {
+            return Ok(self.next_seq - 1);
         }
         let seq = self.next_seq;
         // the epoch whose coordinates the payload is written in: a structural
@@ -1501,6 +1506,8 @@ impl Journal {
             }
         }
         let op = self.op_of(input).map_err(|source| JournalError::Internal { seq, source })?;
+        #[cfg(test)]
+        let op = self.tab_color_mutant(input, op);
         #[cfg(test)]
         let keyed = self.barrier_mutant != Some(tests::barrier::BarrierMutant::NoKey);
         #[cfg(not(test))]

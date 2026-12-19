@@ -1017,6 +1017,7 @@ fn structural_ops_cost() {
             ("move_sheet", super::sheets::mv(0, 1)),
             ("rename_sheet", super::sheets::ren("Extra", "Extra2")),
             ("delete_sheet", super::sheets::del("Extra")),
+            ("set_tab_color", super::tab_color::tab(0, &[("rgb", "FF00FF00")])),
             ("insert_rows", OpInput { sheet: 0, kind: OpKind::Structural { axis: crate::journal::ids::Axis::Row, kind: crate::journal::ids::StepKind::Insert, at: 5, count: 1 } }),
             ("delete_rows", OpInput { sheet: 0, kind: OpKind::Structural { axis: crate::journal::ids::Axis::Row, kind: crate::journal::ids::StepKind::Delete, at: 5, count: 1 } }),
             ("insert_cols", OpInput { sheet: 0, kind: OpKind::Structural { axis: crate::journal::ids::Axis::Col, kind: crate::journal::ids::StepKind::Insert, at: 1, count: 2 } }),

@@ -63,6 +63,10 @@ pub(crate) enum SheetMutant {
     NameCalcDropped,
     /// `set_autofilter` does not close the epoch (ADR-0031 §3 "Interactions", Q5).
     AutofilterNoEpoch,
+    /// A tab colour op logs its sheet by position, read in the Base's sheet order (ADR-0031 §4).
+    TabColorByIndex,
+    /// A tab colour call that sets the attributes the tab colour holds is logged (ADR-0031 §4).
+    TabColorNoOpLogged,
 }
 
 impl Journal {
