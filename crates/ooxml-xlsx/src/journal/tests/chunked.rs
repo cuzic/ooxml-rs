@@ -400,7 +400,7 @@ fn a_level_change_writes_a_reopens_bytes() {
 /// set afresh, at levels 1, 3, 6 and 9 (the rest of the save is
 /// `chunked_first_save_size_and_time`'s "sheet untouched").
 ///
-/// `tools/heavy.sh cargo test --release -p ooxml-xlsx --lib chunked_level_save_time -- --ignored --nocapture`
+/// `tools/heavy.sh cargo test --release -p ooxml-xlsx --all-features --lib chunked_level_save_time -- --ignored --nocapture`
 #[test]
 #[ignore = "a measurement, not a gate"]
 fn chunked_level_save_time() {
