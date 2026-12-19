@@ -35,7 +35,10 @@ use crate::xml::{ParseOptions, XmlDocument};
 
 mod add;
 mod chunked;
+mod memo;
 mod rebase;
+#[doc(hidden)]
+pub use memo::{ArchiveId, PartMemo, PartRev, SourceId};
 #[doc(hidden)]
 pub use chunked::{ChunkBoundaries, ChunkKey};
 pub use rebase::{Rebase, RebaseDeclined, RebasableBytes};
@@ -173,17 +176,29 @@ struct Part {
     detached: bool,
     compression: CompressionMethod,
     state: PartState,
-    /// Internal targets as seen by registry name allocation.
-    name_targets: std::sync::OnceLock<Vec<(String, String)>>,
+    /// The part's revision number and what is memoized for it.
+    rev: Rev,
     /// The chunks of this part's entry that a later save may reuse (ADR-0030 §4).
     /// Set by every rebase, to the table of the output or to none.
     deflated: Option<chunked::ChunkTable>,
+}
+
+/// A part's revision number (ADR-0032 §2: `PartRev::Edited(n)` while the part
+/// is not raw-copied) and the memo that belongs to it: a new number starts
+/// with an empty memo, so the memo is keyed by the revision (M7).
+#[derive(Clone, Debug, Default)]
+struct Rev {
+    n: u64,
+    /// Internal targets as seen by registry name allocation.
+    name_targets: std::sync::OnceLock<Vec<(String, String)>>,
 }
 
 /// An OPC package (zip of parts) opened for lossless editing.
 #[derive(Debug)]
 pub struct Package {
     archive: ZipArchive<Cursor<Arc<[u8]>>>,
+    /// Names `archive`'s bytes (ADR-0032 §3).
+    archive_id: ArchiveId,
     parts: Vec<Part>,
     part_indices: std::collections::HashMap<String, usize>,
     content_types: ContentTypes,
@@ -211,6 +226,7 @@ impl Package {
     pub fn fork(&self) -> Self {
         Self {
             archive: self.archive.clone(),
+            archive_id: self.archive_id,
             parts: self.parts.clone(),
             part_indices: self.part_indices.clone(),
             content_types: self.content_types.clone(),
@@ -255,6 +271,15 @@ impl Package {
     /// the larger of the default and `options.max_depth`. A lowered limit
     /// therefore never turns valid package metadata into an error.
     pub fn from_bytes_with(data: impl Into<Arc<[u8]>>, options: ParseOptions) -> Result<Self> {
+        Self::from_bytes_under(data, options, ArchiveId::fresh())
+    }
+
+    /// [`Self::from_bytes_with`] under a given [`ArchiveId`] (ADR-0032 §3: the
+    /// Journal opens every shadow of its Base under the Base's id). The caller
+    /// guarantees that `id` names these bytes and no others.
+    #[doc(hidden)]
+    pub fn from_bytes_under(data: impl Into<Arc<[u8]>>, options: ParseOptions, id: ArchiveId) -> Result<Self> {
+        let id = if mutated!(ArchiveIdIgnored) { ArchiveId::fresh() } else { id };
         let data: Arc<[u8]> = data.into();
         if data.starts_with(&CFB_MAGIC) {
             return Err(Error::EncryptedPackage);
@@ -283,13 +308,14 @@ impl Package {
                 return Err(Error::Package(format!("duplicate part name {name:?}")));
             }
             part_indices.insert(name.clone(), index);
-            parts.push(Part { name, index, detached: false, compression: file.compression(), state: PartState::Raw, name_targets: Default::default(), deflated: None });
+            parts.push(Part { name, index, detached: false, compression: file.compression(), state: PartState::Raw, rev: Rev::default(), deflated: None });
         }
         if declared > options.max_package_bytes {
             return Err(Error::PackageTooLarge { size: declared, limit: options.max_package_bytes });
         }
         let mut pkg = Package {
             archive,
+            archive_id: id,
             parts,
             part_indices,
             content_types: ContentTypes::default(),
@@ -413,11 +439,16 @@ impl Package {
         }
         let limit = self.parse_options.max_part_bytes.min(options.max_part_bytes);
         let bytes = self.read_current(part, limit)?;
-        if options.defer.is_empty() {
+        let mut doc = if options.defer.is_empty() {
             XmlDocument::parse_with(&bytes, &options)
         } else {
             XmlDocument::parse_inflated(bytes, &options)
+        }?;
+        // the text is the original entry exactly when the part is raw-copied (ADR-0032 §1)
+        if let Some(PartRev::Original(id)) = self.rev_of(part) {
+            doc.set_source_id(id);
         }
+        Ok(doc)
     }
 
     /// Parses the current content of a part into a fresh, owned XML tree.
@@ -452,7 +483,7 @@ impl Package {
         part.state = PartState::Raw;
         // the table holds the old source text; a reparse gets a new one, so it is never consulted again
         part.deflated = None;
-        self.touch();
+        self.changed(i, "release_part");
         true
     }
 
@@ -505,8 +536,7 @@ impl Package {
     pub fn xml_part_mut(&mut self, name: &str) -> Result<&mut XmlDocument> {
         let i = self.ensure_parsed(name, self.parse_options)?;
         // The caller may edit the tree: a registry plan made before is stale.
-        self.parts[i].name_targets.take();
-        self.touch();
+        self.changed(i, "xml_part_mut");
         match &mut self.parts[i].state {
             PartState::Parsed(d) => Ok(d),
             _ => unreachable!(),
@@ -518,10 +548,9 @@ impl Package {
     /// [`Self::add_part`], which registers the content type as well.
     pub fn set_part(&mut self, name: &str, bytes: impl Into<Vec<u8>>) -> Result<()> {
         let i = self.find(name).ok_or_else(|| Error::NewPartUnsupported(name.into()))?;
-        self.parts[i].name_targets.take();
         self.parts[i].state = PartState::Replaced(bytes.into());
         self.parts[i].deflated = None;
-        self.touch();
+        self.changed(i, "set_part");
         Ok(())
     }
 
@@ -546,10 +575,9 @@ impl Package {
         }
         match self.parts[i].state {
             PartState::Parsed(_) => {
-                self.parts[i].name_targets.take();
                 self.parts[i].state = PartState::Raw;
                 self.parts[i].deflated = None;
-                self.touch();
+                self.changed(i, "reset_part");
                 Ok(())
             }
             PartState::Raw => Ok(()),
@@ -653,6 +681,43 @@ impl Package {
     /// before it is stale (review of PR #38 m2).
     fn touch(&mut self) {
         self.generation += 1;
+    }
+
+    /// The content of part `i` changed (or may change through a borrow): it
+    /// gets a new revision number, with an empty memo, and the package a new
+    /// generation (ADR-0032 §2).
+    fn changed(&mut self, i: usize, by: &'static str) {
+        self.touch();
+        #[cfg(test)]
+        if crate::xml::mutant::on(crate::xml::mutant::Mutant::RevSkipped(by)) {
+            return;
+        }
+        let _ = by;
+        // the mutant: a counter per package, which a fork copies
+        let n = if mutated!(RevPerPackage) { self.generation } else { memo::next_id() };
+        self.parts[i].rev = Rev { n, name_targets: Default::default() };
+    }
+
+    /// The archive id of the package's original (ADR-0032 §3).
+    #[doc(hidden)]
+    pub fn archive_id(&self) -> ArchiveId {
+        self.archive_id
+    }
+
+    /// The part's [`PartRev`] (ADR-0032 §1), or `None` for a name that is not
+    /// a part. A read never changes it.
+    #[doc(hidden)]
+    pub fn part_rev(&self, name: &str) -> Option<PartRev> {
+        self.rev_of(&self.parts[self.find(name)?])
+    }
+
+    fn rev_of(&self, part: &Part) -> Option<PartRev> {
+        let raw_copied = match &part.state {
+            PartState::Raw => true,
+            PartState::Parsed(d) => !d.is_dirty() && !part.detached,
+            PartState::Replaced(_) => false,
+        };
+        Some(if raw_copied { PartRev::Original(SourceId::entry(self.archive_id, part.index)) } else { PartRev::Edited(part.rev.n) })
     }
 
     /// The part equivalent to `name` under OPC part-name equivalence

@@ -75,6 +75,18 @@ pub(crate) enum Mutant {
     ChunkReuseAnySource,
     /// ADR-0030 D3: a rebase refused as stale has installed its tables already.
     ChunkTablesBeforeCheck,
+    /// ADR-0032 G1: the named `Package` method changes a part without a new revision number.
+    RevSkipped(&'static str),
+    /// ADR-0032 G1: the revision counter is per package (a fork copies it), not per process.
+    RevPerPackage,
+    /// ADR-0032 G1: the rebase keeps the old `ArchiveId`.
+    ArchiveIdKept,
+    /// ADR-0032 G1: a re-rendered tree keeps its old `source_id` across the rebase.
+    SourceIdKeptOnTree,
+    /// ADR-0032 G1: a clone of a tree gets a fresh `source_id`.
+    CloneDropsSourceId,
+    /// ADR-0032 G1: the open under a given `ArchiveId` draws a fresh one.
+    ArchiveIdIgnored,
 }
 
 thread_local! {

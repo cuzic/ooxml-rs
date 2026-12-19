@@ -312,9 +312,13 @@ fn a_part_with_deferred_elements_is_declined_and_the_bytes_are_still_right() {
     assert!(any_deferred(doc.root()), "the fixture's rows are deferred");
     crate::xml::mark_path_dirty(doc.root_mut(), &[]).mark_own_dirty();
     let expected = pkg.to_bytes().unwrap();
+    let revs = |p: &Package| p.part_names().map(|n| (p.part_rev(n), p.parsed_part(n).map(XmlDocument::source_id))).collect::<Vec<_>>();
+    let (revs_before, id_before) = (revs(&pkg), pkg.archive_id());
     let (out, rebase) = pkg.to_bytes_rebasable().unwrap();
     assert_eq!(&*out, &expected[..]);
     let declined = rebase.unwrap_err();
+    // ADR-0032 G1: a declined rebase changes no key
+    assert_eq!((revs(&pkg), pkg.archive_id()), (revs_before, id_before));
     assert_eq!((declined.part.as_str(), declined.reason), (SHEET, crate::RebaseDeclineReason::DeferredNodes));
     assert_eq!(pkg.to_bytes().unwrap(), expected);
     assert!(pkg.state(SHEET) == Some(PartStateKind::Parsed { dirty: true }));
