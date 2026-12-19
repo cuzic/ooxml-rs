@@ -487,6 +487,93 @@ that the text left open:
   per parse from other bytes.
 - **No xlsx memo moves** (G2, G3). `ooxml-xlsx` gains only the test above.
 
+### Post-acceptance note (2026-12-19, G2)
+
+G2 is implemented in `ooxml-xlsx` as §3 and §5 say for M1, M3 and M4. No public API change and no
+output-byte change.
+
+- **`TextMemo`** (`registry/text_memo.rs`) on `Workbook`: `SourceId` → `TextScan { ids, max_s,
+  shared }`, every field an `Option` (review n2). A lookup of a part's current text takes a raw
+  part's entry (`PartRev::Original`) or a clean tree's `source_id`, whatever the detached flag; the
+  deltas (M2, M4's `edited_shared`) take the entry of any tree's `source_id`; `Replaced` has none.
+  An activation records only what it read of a text with a source id of the package's current
+  archive (a raw part or a clean tree; never the styles part, whose `dxfId` scan depends on its
+  name), so the memo holds at most one entry per entry of the archive between two saves.
+- **Who uses it.** The calls that took a memo before take the text memo: the Journal's open
+  (`Workbook::base_counts`, which replaces `base_counts_and_memo`), the save's R4 activations, the
+  deferred refresh, the full rebuild's counts and a string write's activation
+  (`shared_strings_active`). `Styles::activate` from `styles()` still reads every part and
+  records nothing, as before. A plain `Workbook` starts with an empty memo and only a Journal fills
+  it.
+- **The Journal's Base** is `base: (Arc<[u8]>, ArchiveId)`. `open` draws the id; `open_shadow(bytes,
+  id)` opens with `Package::from_bytes_under`, for `open` and for every replay (so `recover` and
+  the replay path of `truncate` too); `publish` is the only assignment and takes the id from
+  `WorkbookRebase::archive_id()` (`Rebase::archive_id`), or a fresh one under the test mutant
+  `DeclineKeepsShadow` (review m5). The replay moves the memo into the fresh shadow.
+- **Across the rebase.** The save computes `output_scans` after C7 (always, not only when the refresh
+  is deferred): by part name, the entry of every part whose current text has one, and for a dirty
+  census sheet whose tree's source has one, `max_s` and `shared` from the edits and no ids. After the
+  core rebase, `TextMemo::rekey` drops every entry of another archive and records the output entries
+  under the parts' new source ids; the deferred refresh then reads only the ids of the re-rendered
+  parts. `rebuild_from_package` moves the memo to the rebuilt workbook, so the full rebuild's
+  activation and `sst` counts take it (PR #623 m1). A failed save changes no entry.
+- **Read counts** (`journal/tests/read_counts.rs`): no pinned count changed, up or down (the
+  sheets "rename" and "delete" restage were already served through `views_only` or by a clean
+  tree). New phases (PR #623 m1): `full: save after num` reads 4
+  style parts and no sheet (an open reads 9 and 3), and `full: string` / `full: save after string`
+  (an insert, then a string write) read no `sst` sheet. In `sst_scan.rs`, the string writes after a
+  structural op in the session after a save now take the counts (2 and 2 sheets, was 0: the save
+  kept none).
+- **The non-deferred refresh** (`SERIALIZE_ONCE` off, tests only) runs with the memo before the
+  serialization and records nothing of the edited texts. `the_deferred_refresh_equals_the_refresh_
+  before_the_serialization` therefore compares the outputs and the kept registries, not the memos.
+- **Mutants** (switches in `mutant_hooks.rs`; ADR §7):
+  - `TextMemoByName` (the memo looked up by part name): killed by
+    `the_scan_memo_is_not_taken_for_a_detached_part`,
+    `the_output_memo_takes_no_style_delta_for_a_detached_sheet` (`style_scan.rs`) and
+    `mutant_text_memo_by_name_is_killed` (`views_only.rs`). It replaces `ScanMemoIgnoresDetached`
+    and `OutputMemoIgnoresDetached`, whose rule (a detached part is not its original) is now the key.
+  - `ReplayUnderFreshArchiveId`: killed by `the_save_after_a_recover_takes_the_text_memo`
+    (`read_counts.rs`, fault-injection): 8 style parts read after the recover, more under the mutant.
+  - `TextMemoDropsKept` (the Keep entries not carried to the new key): killed by
+    `a_save_without_the_kept_entries_exceeds_the_pinned_counts` (every save reads 9 parts).
+  - `OutputTakesBaseEntry` (a re-rendered sheet's old entry carried to the output's text; was the
+    save mutant `RefreshTakesBaseMemo`): killed by `mutant_refresh_taking_the_base_memo_is_killed`.
+  - G1's `CloneDropsSourceId`, by hand in `ooxml-core` (its switch is core-test-only): killed by
+    `the_reads_of_fixed_sequences_match_their_pinned_counts` (the views-only sheets of "delete",
+    "state" and "tab" read again: `sheet_scan 0 -> 2`, `sst_sheet 0 -> 1`).
+  - Kept: `StyleScanReusesEdited` (the source's entry taken for a dirty tree, in the activation and
+    in `output_scans`), `SstScanReusesEdited`, `OutputMemoKeepsIds`, `OutputMemoBeforeC7`, the style
+    and count delta mutants.
+  - Removed: `KeepScanMemoOnError` (no take and put-back is left to get wrong: a failed save keeps
+    the memo by design, `a_failed_save_keeps_the_text_memo`, `a_failed_save_keeps_the_counts`).
+  - M5's mutants (`ViewsOnlyKeptOnRegistryEdit`, `ViewsOnlyTakesDetached`) were killed through the
+    text memo, which no longer reads `views_only`. Their tests now run a Journal save of a sheet
+    restaged from text with another formula and are killed by the rebase's census check
+    (`VERIFY_VIEWS_ONLY`, `check_shadow`). M5 itself is G3's.
+- **Performance** (release, `--all-features`, `tools/heavy.sh`, 100,000 rows, median of 3 per row,
+  before = `main` c680fe60 and after in one invocation; 1-minute load 10.3 → 5.7 over the before
+  runs and 5.7 → 5.8 over the after runs):
+
+  | Measurement | Before | After |
+  |---|---|---|
+  | `save_fixed_cost`: save after a no-op write | 149.8 ms | 132.8 ms |
+  | `save_fixed_cost`: save after one number write | 263.5 ms | 251.4 ms |
+  | `save_fixed_cost`: save after `insert_rows(5, 1)` | 1,071.0 ms | **1,325.7 ms** |
+  | `open_cost`: `Journal::open` / first write / first save | 1,996.4 / 58.9 / 392.4 ms | 1,949.5 / 60.4 / 368.8 ms |
+  | `string_write_cost` "new text": first string write / save | 62.0 / 377.6 ms | 61.3 / 371.6 ms |
+  | `string_write_cost` "x": first string write / save | 59.1 / 375.8 ms | 59.7 / 367.5 ms |
+  | `structural_ops_cost` `rename_sheet`: op / Journal save+rebase | 155.2 / 470.0 ms | 151.7 / 458.0 ms |
+  | `structural_ops_cost` `delete_sheet`: op / Journal save+rebase | 687.6 / 427.9 ms | 664.9 / 414.5 ms |
+
+  The outputs' hashes are equal. Every row is within the noise except the save after
+  `insert_rows`, measured again twice with the phase timers (`OOXML_PHASES`, load 9.4–13.5):
+  1,096.3 → 1,408.2 ms and 1,125.8 → 1,433.4 ms. The phase that holds `output_scans` goes from
+  about 150 ms (the style delta, as `output_memo` did) to about 460 ms: the count delta
+  (`edited_shared`) that §3 asks the save to take as well walks every re-rendered row again. It
+  saves the next session a `scan_sheet` of the sheet (about 400 ms at 100,000 rows) only when that
+  session activates the string registry again. Left to the owner (PR Open questions).
+
 ## Alternatives considered
 
 - **One generation per part, no source id** (the owner's first wording). A part's generation is
