@@ -48,12 +48,20 @@ fn sheet_label(journal: &mut Journal, sheet: &SheetArg) -> Option<String> {
     }
 }
 
-/// The sheet's name for a call that takes a name: as given (the call resolves
-/// it and refuses in its own order), or the name at a position.
-fn sheet_name(journal: &mut Journal, sheet: &SheetArg) -> Result<String, Error> {
-    match sheet {
-        SheetArg::Name(name) => Ok(name.clone()),
-        SheetArg::Index(_) => sheet.name_in(&journal.sheet_names()?),
+/// `call` on the sheet's name. A position past the sheets is held, and the
+/// call runs on `""` (no sheet's name): its own earlier checks (keys, guard)
+/// refuse first, as in Rust; its missing-sheet refusal becomes the held one.
+fn on_sheet_name(journal: &mut Journal, sheet: &SheetArg, call: impl FnOnce(&mut Journal, &str) -> Result<(), Error>) -> Result<(), Error> {
+    let (name, held) = match sheet {
+        SheetArg::Name(name) => (name.clone(), None),
+        SheetArg::Index(_) => match sheet.name_in(&journal.sheet_names()?) {
+            Ok(name) => (name, None),
+            Err(e) => (String::new(), Some(e)),
+        },
+    };
+    match (call(journal, &name), held) {
+        (Err(Error::NoSuchSheet(_)), Some(held)) => Err(held),
+        (result, _) => result,
     }
 }
 
@@ -377,28 +385,22 @@ impl Workbook {
         self.on_sheet(py, &sheet, |j| j.set_print_references(sheet.as_ref(), titles, &formulas))
     }
 
-    /// Sets a worksheet's tab colour to `rgb` (`0xRRGGBB`), or removes it (`None`).
-    #[pyo3(signature = (sheet, rgb=None))]
+    /// Sets a worksheet's tab colour to `rgb` (`0xRRGGBB`), or removes it
+    /// (`None`, given explicitly).
     fn set_tab_color(&self, py: Python<'_>, sheet: &Bound<'_, PyAny>, rgb: Option<i64>) -> PyResult<()> {
         let sheet = SheetArg::parse(sheet)?;
         let rgb = rgb
             .map(|v| u32::try_from(v).ok().filter(|v| *v <= 0xFF_FFFF).ok_or_else(|| PyValueError::new_err(format!("rgb must be between 0 and 0xFFFFFF, got {v}"))))
             .transpose()?;
-        self.on_sheet(py, &sheet, |j| {
-            let name = sheet_name(j, &sheet)?;
-            j.set_tab_color(&name, rgb)
-        })
+        self.on_sheet(py, &sheet, |j| on_sheet_name(j, &sheet, |j, name| j.set_tab_color(name, rgb)))
     }
 
     /// Writes a worksheet tab's colour attributes (`rgb`, `theme`, `tint`,
     /// `indexed`, `auto`) as `(key, value)` pairs; an empty list removes the colour.
     fn set_tab_color_attributes(&self, py: Python<'_>, sheet: &Bound<'_, PyAny>, attributes: Vec<(String, String)>) -> PyResult<()> {
         let sheet = SheetArg::parse(sheet)?;
-        self.on_sheet(py, &sheet, |j| {
-            let name = sheet_name(j, &sheet)?;
-            let attributes: Vec<(&str, String)> = attributes.iter().map(|(k, v)| (k.as_str(), v.clone())).collect();
-            j.set_tab_color_attributes(&name, &attributes)
-        })
+        let attributes: Vec<(&str, String)> = attributes.iter().map(|(k, v)| (k.as_str(), v.clone())).collect();
+        self.on_sheet(py, &sheet, |j| on_sheet_name(j, &sheet, |j, name| j.set_tab_color_attributes(name, &attributes)))
     }
 
     /// Renames a table and the references to it.
@@ -495,20 +497,36 @@ impl Workbook {
 impl Workbook {
     /// `set_defined_names` with scopes as sheets: a name is resolved under the
     /// lock, a position is passed on (one past the sheets is the call's refusal).
+    /// A name no sheet has is held and passed as a scope past the sheets: the
+    /// call refuses in its own order, and its out-of-range refusal for that
+    /// edit (the first edit out of range) becomes the held one.
     fn set_names(&self, py: Python<'_>, edits: Vec<(String, String, Option<SheetArg>, Option<String>)>) -> PyResult<()> {
         run(py, &self.handle, None, None, |j| {
             let names = j.sheet_names()?;
-            let scopes = edits
+            let mut scopes: Vec<(Option<u32>, Option<Error>)> = edits
                 .iter()
                 .map(|(_, _, scope, _)| match scope {
-                    None => Ok(None),
-                    Some(SheetArg::Index(i)) => Ok(Some(u32::try_from(*i).unwrap_or(u32::MAX))),
-                    Some(s @ SheetArg::Name(_)) => s.index_in(&names).map(|i| Some(u32::try_from(i).unwrap_or(u32::MAX))),
+                    None => (None, None),
+                    Some(SheetArg::Index(i)) => (Some(u32::try_from(*i).unwrap_or(u32::MAX)), None),
+                    Some(s @ SheetArg::Name(_)) => match s.index_in(&names) {
+                        Ok(i) => (Some(u32::try_from(i).unwrap_or(u32::MAX)), None),
+                        Err(e) => (Some(u32::MAX), Some(e)),
+                    },
                 })
-                .collect::<Result<Vec<_>, Error>>()?;
-            j.set_defined_names(
-                edits.iter().zip(scopes).map(|((n, f, _, c), s)| (n.as_str(), f.as_str(), s, c.as_deref())),
-            )
+                .collect();
+            let result = j.set_defined_names(
+                edits.iter().zip(&scopes).map(|((n, f, _, c), (s, _))| (n.as_str(), f.as_str(), *s, c.as_deref())),
+            );
+            match result {
+                Err(Error::InvalidArgument { cell: None, ref message }) if message == "defined name sheet is outside the workbook" => {
+                    let first = scopes.iter_mut().find(|(s, _)| s.is_some_and(|s| s as usize >= names.len()));
+                    match first.and_then(|(_, held)| held.take()) {
+                        Some(held) => Err(held),
+                        None => result,
+                    }
+                }
+                result => result,
+            }
         })
     }
 

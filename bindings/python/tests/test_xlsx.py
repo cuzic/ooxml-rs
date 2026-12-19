@@ -1045,7 +1045,7 @@ def test_p_tab_color_tables_and_copy_sheet():
     assert '<tabColor theme="4" tint="0.5"/>' in _part(blob, "xl/worksheets/sheet2.xml")
     assert 'name="Revenue"' in _part(blob, "xl/tables/table1.xml")
     assert 'name="Qty"' in _part(blob, "xl/tables/table1.xml")
-    wb.set_tab_color("Sheet1")
+    wb.set_tab_color("Sheet1", None)
     assert "tabColor" not in _part(wb.to_bytes(), "xl/worksheets/sheet1.xml")
     assert reopened(wb).sheet_names() == ["Two copy", "Sheet1", "Two", "Copy"]
 
@@ -1062,10 +1062,26 @@ P_REFUSALS = {
     "print refs, no sheet": (lambda wb: wb.set_print_references("Nope", True, []), R.NotFoundError, "NoSuchSheet"),
     "tab colour, no sheet": (lambda wb: wb.set_tab_color(7, 1), R.NotFoundError, "NoSuchSheet"),
     "tab colour, bad key": (lambda wb: wb.set_tab_color_attributes(0, [("bogus", "1")]), R.MalformedFileError, "Malformed"),
+    # the call's own checks come before the sheet, by position as by name (as in Rust)
+    "tab colour, bad key before a position past the sheets": (
+        lambda wb: wb.set_tab_color_attributes(9, [("bogus", "1")]),
+        R.MalformedFileError,
+        "Malformed",
+    ),
+    "a bad name before an unknown scope": (
+        lambda wb: wb.set_defined_names([("1bad", "1"), ("X", "1", "Nope")]),
+        R.InvalidInputError,
+        "InvalidName",
+    ),
+    "an unknown scope before a bad name": (
+        lambda wb: wb.set_defined_names([("X", "1", "Nope"), ("1bad", "1")]),
+        R.NotFoundError,
+        "NoSuchSheet",
+    ),
     "missing table": (lambda wb: wb.rename_table("Nope", "X"), R.NotFoundError, "NoSuchTable"),
     "bad table name": (lambda wb: wb.rename_table("Sales", "1 bad"), R.InvalidInputError, "InvalidTableName"),
-    "missing column": (lambda wb: wb.rename_table_column("Sales", "nope", "x"), None, None),
-    "copy to a taken name": (lambda wb: wb.copy_sheet(0, "two"), None, None),
+    "missing column": (lambda wb: wb.rename_table_column("Sales", "nope", "x"), R.InvalidInputError, "TableRange"),
+    "copy to a taken name": (lambda wb: wb.copy_sheet(0, "two"), R.InvalidInputError, "DuplicateSheetName"),
     "copy a missing sheet": (lambda wb: wb.copy_sheet("Nope", "X"), R.NotFoundError, "NoSuchSheet"),
     "deflate level": (lambda wb: wb.set_deflate_level(10), R.InvalidInputError, "InvalidArgument"),
 }
@@ -1090,6 +1106,7 @@ def test_p_refusals_are_byte_identical(name: str):
         lambda wb: wb.set_defined_names([("N",)]),
         lambda wb: wb.set_defined_names(["N"]),
         lambda wb: wb.set_tab_color(0, "red"),  # type: ignore[arg-type]
+        lambda wb: wb.set_tab_color(0),  # type: ignore[call-arg]  # removing the colour takes an explicit None
     ],
 )
 def test_p_bad_argument_shapes_are_type_errors(call):

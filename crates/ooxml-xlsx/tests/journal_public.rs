@@ -361,19 +361,23 @@ fn tab_color(xml: &str) -> Option<String> {
 /// What the two outputs must agree on: names, sheets, cells, tab colours, table XML.
 fn same_as_sequential(wb: &mut Workbook, j: &mut Journal) {
     let (seq, jour) = (wb.to_bytes().unwrap(), j.to_bytes().unwrap());
+    // The content checks below stay as diagnostics; bytes are the contract.
+    let bytes_equal = seq == jour;
     let (mut seq_wb, mut jour_wb) = (Workbook::from_bytes(seq.clone()).unwrap(), Workbook::from_bytes(jour.clone()).unwrap());
     let names: Vec<String> = seq_wb.sheet_names().map(str::to_owned).collect();
     assert_eq!(jour_wb.sheet_names().collect::<Vec<_>>(), names);
     assert_eq!(jour_wb.defined_names().unwrap(), seq_wb.defined_names().unwrap());
-    for (i, name) in names.iter().enumerate() {
+    for name in &names {
         let s = SheetRef::Name(name);
         assert_eq!(read(&mut jour_wb, s), read(&mut seq_wb, s), "{name}");
-        let p = format!("xl/worksheets/sheet{}.xml", i + 1);
-        if ooxml_core::Package::from_bytes(seq.clone()).unwrap().read_part(&p).is_ok() {
-            assert_eq!(tab_color(&part(&jour, &p)), tab_color(&part(&seq, &p)), "{p}");
-        }
+        let (sp, jp) = (
+            seq_wb.worksheet_by_name(name).unwrap().part_name().to_owned(),
+            jour_wb.worksheet_by_name(name).unwrap().part_name().to_owned(),
+        );
+        assert_eq!(tab_color(&part(&jour, &jp)), tab_color(&part(&seq, &sp)), "{name}");
     }
     assert_eq!(part(&jour, "xl/tables/table1.xml"), part(&seq, "xl/tables/table1.xml"));
+    assert!(bytes_equal, "Journal::to_bytes differs from Workbook::to_bytes");
 }
 
 #[test]
@@ -444,7 +448,7 @@ fn p_refusals_are_the_sequential_ones_and_change_nothing() {
     let bytes = p_base();
     type JCall = fn(&mut Journal) -> ooxml_xlsx::Result<()>;
     type WCall = fn(&mut Workbook) -> ooxml_xlsx::Result<()>;
-    let cases: [(&str, JCall, WCall); 14] = [
+    let cases: [(&str, JCall, WCall); 15] = [
         ("bad name", |j| j.set_global_defined_name("1bad", "1"), |w| w.set_global_defined_name("1bad", "1")),
         ("scope past the sheets", |j| j.set_defined_name("N", "1", Some(9), None), |w| w.set_defined_name("N", "1", Some(9), None)),
         (
@@ -482,6 +486,9 @@ fn p_refusals_are_the_sequential_ones_and_change_nothing() {
         ),
         ("copy past the last position", |j| j.copy_sheet(SheetRef::Name("Nope"), "X", 7), |w| {
             w.copy_sheet(SheetRef::Name("Nope"), "X", 7).map(drop)
+        }),
+        ("copy a missing sheet to usize::MAX", |j| j.copy_sheet(SheetRef::Name("Nope"), "X", usize::MAX), |w| {
+            w.copy_sheet(SheetRef::Name("Nope"), "X", usize::MAX).map(drop)
         }),
     ];
     for (what, jcall, wcall) in cases {
