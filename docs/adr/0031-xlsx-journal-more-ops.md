@@ -884,7 +884,8 @@ task specs, review and merge as for every PR.
     the shared-strings part the header write may append to). For the contexts the unit keeps
     C6f follow-up 5's rule (a staged table part drops every context; the row indexes of the
     untouched sheets are kept), the cheap default of §5; patching `TableHeader` in place was not
-    tried (see *Measured*). The registries are still dropped after a header write, as before.
+    tried: the reload of the first visible context after the narrowed rebuild takes about
+    0.01 ms at 100,000 rows (its row index is kept), far below the 100 ms bar. The registries are still dropped after a header write, as before.
     `verify_narrow` runs in every test.
   - *Save.* The generator adds no pivot cache or chart, so its saves take outcome 1; the fixed
     case `a_rename_that_rewrites_a_pivot_source_takes_the_full_rebuild` takes outcome 2. A column
@@ -896,7 +897,16 @@ task specs, review and merge as for every PR.
     so its renames find it. Oracle 11 across epochs (`history/across.rs`) draws the same ops
     (`AOp::Table`). `the_structural_generator_accepts_and_refuses_structural_ops` runs 150 cases
     instead of 120 to keep its floor with the smaller share of row and column ops.
-  - *Measured*: see the PR.
+  - *Oracles* (release, `PROPTEST_RNG_SEED=7`, 2,000 cases each): oracle 1
+    (`oracle1_with_structural_ops`), 12 and 13 (`bisimulation_after_a_save_with_structural_ops`),
+    11 across epochs (`history_across_structural_20k` at 2,000), 14 (`oracle14_structural_2k`)
+    and 8 pass.
+  - *Measured* (S3's fixture and session, `measure::structural_ops_cost` with
+    `OOXML_KR_ONLY=rename_table,rename_table_column`, release, median of 3; load average
+    5.1 → 5.4 before, 5.4 → 5.1 after): `rename_table` 2,177 → 1,787 ms, `rename_table_column`
+    2,113 → 1,698 ms (whole rebuild, `OOXML_NARROW_OFF=1` → the identity map). What stays is the
+    closed-world scan and rewrite of every part (S3), not this unit's. The next string write
+    after a column rename still pays the registry drop (480 ms), as before.
 
 ## Open questions for the owner (decided 2026-12-17)
 
