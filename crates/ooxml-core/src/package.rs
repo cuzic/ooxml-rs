@@ -175,6 +175,9 @@ struct Part {
     state: PartState,
     /// Internal targets as seen by registry name allocation.
     name_targets: std::sync::OnceLock<Vec<(String, String)>>,
+    /// The chunks of this part's entry that a later save may reuse (ADR-0030 §4).
+    /// Set by every rebase, to the table of the output or to none.
+    deflated: Option<chunked::ChunkTable>,
 }
 
 /// An OPC package (zip of parts) opened for lossless editing.
@@ -280,7 +283,7 @@ impl Package {
                 return Err(Error::Package(format!("duplicate part name {name:?}")));
             }
             part_indices.insert(name.clone(), index);
-            parts.push(Part { name, index, detached: false, compression: file.compression(), state: PartState::Raw, name_targets: Default::default() });
+            parts.push(Part { name, index, detached: false, compression: file.compression(), state: PartState::Raw, name_targets: Default::default(), deflated: None });
         }
         if declared > options.max_package_bytes {
             return Err(Error::PackageTooLarge { size: declared, limit: options.max_package_bytes });
@@ -447,6 +450,8 @@ impl Package {
             return false;
         }
         part.state = PartState::Raw;
+        // the table holds the old source text; a reparse gets a new one, so it is never consulted again
+        part.deflated = None;
         self.touch();
         true
     }
@@ -515,6 +520,7 @@ impl Package {
         let i = self.find(name).ok_or_else(|| Error::NewPartUnsupported(name.into()))?;
         self.parts[i].name_targets.take();
         self.parts[i].state = PartState::Replaced(bytes.into());
+        self.parts[i].deflated = None;
         self.touch();
         Ok(())
     }
@@ -542,6 +548,7 @@ impl Package {
             PartState::Parsed(_) => {
                 self.parts[i].name_targets.take();
                 self.parts[i].state = PartState::Raw;
+                self.parts[i].deflated = None;
                 self.touch();
                 Ok(())
             }
@@ -714,6 +721,15 @@ impl Package {
         self.chunk_boundaries.push((content_type.to_owned(), boundaries));
     }
 
+    /// The number of chunks in the table the next save of `part` consults
+    /// (ADR-0030 §4), or `None` when it consults none. For tests.
+    #[doc(hidden)]
+    pub fn chunk_table_len(&self, part: &str) -> Option<usize> {
+        let part = self.get(part).ok()?;
+        let PartState::Parsed(d) = &part.state else { return None };
+        chunked::consulted(part.deflated.as_ref(), d.source_arc(), part.detached).map(|t| t.len())
+    }
+
     fn chunk_boundaries_of(&self, part: &str) -> Option<ChunkBoundaries> {
         let content_type = self.content_type(part)?;
         self.chunk_boundaries.iter().find(|(t, _)| t == content_type).map(|&(_, f)| f)
@@ -760,7 +776,11 @@ impl Package {
                         .compression_level(deflate_level.filter(|_| method == CompressionMethod::Deflated));
                     if requested.is_none() {
                         let boundaries = self.chunk_boundaries_of(&part.name).filter(|_| chunk);
-                        chunked::write_fresh(&mut zw, &part.name, &bytes, method, boundaries, chunked::ZIP32_LIMIT)?;
+                        let reuse = match &part.state {
+                            PartState::Parsed(d) => chunked::consulted(part.deflated.as_ref(), d.source_arc(), part.detached),
+                            _ => None,
+                        };
+                        chunked::write_fresh(&mut zw, &part.name, &bytes, method, boundaries, chunked::ZIP32_LIMIT, reuse.as_deref())?;
                     } else if directory && bytes.is_empty() {
                         zw.add_directory(part.name.as_str(), options)?;
                     } else {
