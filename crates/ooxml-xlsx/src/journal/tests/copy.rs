@@ -422,6 +422,30 @@ fn a_replayed_copy_with_guids_left_over_or_short_is_internal() {
     }
 }
 
+/// PR #639 round 2 m1: GUIDs a failed replay left behind (set by `replay_log`, not yet taken by
+/// the copy) are dropped by `truncate` and by the next replay, so a later live copy to a taken
+/// name is the user's `Op`, not `Internal`, and a good copy draws (and logs) its own GUIDs.
+#[test]
+fn guids_a_failed_replay_left_are_dropped() {
+    use crate::journal::replay::tests::twin;
+    let base = super::barrier2::thread_base();
+    let taken = crate::Workbook::from_bytes(base.clone()).unwrap().worksheet_by_index(0).unwrap().name().to_owned();
+    let prefix = vec![num("A1", 2.0), num("A2", 3.0)];
+    let stale = vec!["{00000000-0000-4000-8000-000000000001}".to_owned()];
+    for how in ["truncate", "rebuild"] {
+        let mut j = twin(&base, &prefix);
+        j.replay_guids = Some(stale.clone());
+        match how {
+            "truncate" => j.truncate(1).unwrap(),
+            _ => j.rebuild().unwrap(),
+        }
+        let e = j.append(Api::Native, copy(0, &taken, 1)).expect_err(how);
+        assert!(matches!(e, JournalError::Op(_)), "{how}: {e:?}");
+        let seq = j.append(Api::Native, copy(0, "Copy", 1)).unwrap();
+        assert!(!guids_of(&j, seq).contains(&stale[0]), "{how}: the copy drew its own GUIDs");
+    }
+}
+
 /// Two copies that draw GUIDs in one replay: each takes its own logged GUIDs, and the live
 /// source is `Draw` again after each. `CopyForkConsumesQueue` (the queue copied into the fork
 /// and not moved back) breaks the replay.

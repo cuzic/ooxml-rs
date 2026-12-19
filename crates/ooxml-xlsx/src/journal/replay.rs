@@ -254,6 +254,8 @@ impl Journal {
     fn replay(&mut self) -> Result<()> {
         self.generation += 1;
         let was_broken = std::mem::replace(&mut self.broken, true);
+        // a replay that failed before its copy took them leaves the GUIDs behind (PR #639 m1)
+        self.replay_guids = None;
         let r = self.replay_inner();
         if r.is_ok() {
             self.broken = was_broken;

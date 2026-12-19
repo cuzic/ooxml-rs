@@ -128,6 +128,8 @@ impl Journal {
     /// log is emptied and the shadow is rebuilt from the Base (never fast).
     pub(crate) fn truncate(&mut self, seq: u64) -> Result<(), JournalError> {
         self.shadow.parked_strings = None;
+        // the fast path does not replay: drop GUIDs a failed replay left (PR #639 m1)
+        self.replay_guids = None;
         // a call that panicked left its mark: undo it first, so that
         // `next_seq` is the one of the last accepted op
         if !self.broken {
