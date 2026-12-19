@@ -452,16 +452,23 @@ that the text left open:
 - **The rebase:** `to_bytes_rebasable` draws the output's id into the `Rebase`; the infallible tail
   of `rebase_after_save` installs it as the package's `archive_id` and sets every parsed tree's
   `source_id` to `(new id, its entry)`. A stale or declined rebase changes no key.
-- **`PartMemo::get_or_insert_with(&pkg, part, f)`**: `f` gets `&Package`, not the tree, so that a
-  memo of a part that is still `Raw` can read its bytes; the borrow rule (no live `&mut` borrow of
-  the package while a value is computed) holds the same way.
+- **`PartMemo::get_or_insert_with(&pkg, part, f)`**: `f` gets a `PartView` of `part` only
+  (`read`, `parsed`, `name`), not the tree, so that a memo of a part that is still `Raw` can read its
+  bytes; it cannot read another part, whose revision is not in the key (PR #635 m1; a doctest checks
+  that a closure over `&Package` does not compile). The borrow rule (no live `&mut` borrow of the
+  package while a value is computed) holds the same way. A value derived from two parts does not
+  use `PartMemo`: G3 keys M8 by the pair `(PartRev of the workbook relationships part, PartRev of the
+  sst part)` read with `Package::part_rev`, as §5's table says.
 - **The fork** copies `archive_id` and every part's number; a clone of a tree keeps its
   `source_id` and gets a new `TreeId`.
 - **Tests** (`package/memo/tests.rs`): `the_walk_covers_every_mut_method_of_package` reads every
   `impl Package` block of the crate's sources, collects the `&mut self` methods, and requires the
   walk to call each of them (private helpers `ensure_parsed`, `touch`, `changed` are listed by
-  name); after each call every part satisfies §2's definition, the same revision means the same
-  bytes, a new number was never held, and each target drew one; refusals (`reset_part` of a
+  name). The extractor joins a signature up to its `{` and takes `&mut self` and `self: &mut Self`
+  receivers in `impl … Package`, `impl … for Package` and indented blocks; per file it must match a
+  naive count of those receivers, and `the_extraction_finds_every_shape_of_mut_method` tests it on
+  the shapes a line-based reading misses (PR #635 m2, which found `add_related_part` unwalked). After each call every part
+  satisfies §2's definition, the same revision means the same bytes, a new number was never held, and each target drew one; refusals (`reset_part` of a
   detached part, `set_part` of a missing name, a stale `apply`, a stale `rebase_after_save`) change
   no key and no byte. Also `forks_that_change_a_part_diverge`, `a_replay_under_the_base_id_keeps_the_keys`,
   `a_clone_keeps_the_source_id_and_other_text_gets_a_fresh_one`, `the_same_source_id_is_the_same_bytes`
@@ -474,6 +481,10 @@ that the text left open:
   test); `ArchiveIdKept` and `SourceIdKeptOnTree` (the old id on the output's text; killed by
   `the_same_source_id_is_the_same_bytes`); `CloneDropsSourceId` and `ArchiveIdIgnored` (killed by the
   clone and replay tests). The ADR's read-count kill of the clone mutant is G2's.
+- **Performance:** the G1 measurements (PR #635) differ by up to 15% in both directions (`open_cost`:
+  `Journal::open` −14%) under a load average of 10–12, n=3: the noise is about ±15%, and neither a
+  regression nor a gain can be told apart. The added work is one relaxed `fetch_add` per change and one
+  per parse from other bytes.
 - **No xlsx memo moves** (G2, G3). `ooxml-xlsx` gains only the test above.
 
 ## Alternatives considered

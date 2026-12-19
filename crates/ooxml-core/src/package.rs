@@ -38,7 +38,7 @@ mod chunked;
 mod memo;
 mod rebase;
 #[doc(hidden)]
-pub use memo::{ArchiveId, PartMemo, PartRev, SourceId};
+pub use memo::{ArchiveId, PartMemo, PartRev, PartView, SourceId};
 #[doc(hidden)]
 pub use chunked::{ChunkBoundaries, ChunkKey};
 pub use rebase::{Rebase, RebaseDeclined, RebasableBytes};

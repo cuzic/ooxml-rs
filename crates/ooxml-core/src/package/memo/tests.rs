@@ -186,6 +186,10 @@ fn walk() -> BTreeSet<&'static str> {
         added = p.add_part(PartNameRequest::Numbered("customXml/item{}.xml".into()), "application/xml", PartContent::Xml(XmlDocument::parse(b"<r/>").unwrap())).unwrap();
     });
     w.step("remove_parts", &[], |p| drop(p.remove_parts(&[added.as_str()], &[]).unwrap()));
+    w.step("add_related_part", &[WB_RELS], |p| {
+        let xml = PartContent::Xml(XmlDocument::parse(b"<r/>").unwrap());
+        p.add_related_part(Some(WB), REL_CUSTOM, PartNameRequest::Numbered("customXml/item{}.xml".into()), "application/xml", xml).unwrap();
+    });
     // refusals change nothing
     w.refused("reset_part", |p| p.reset_part(SHEET));
     w.refused("set_part", |p| p.set_part("xl/none.xml", b"<x/>".to_vec()));
@@ -228,6 +232,62 @@ fn assert_rebased(pkg: &Package, out: &std::sync::Arc<[u8]>, id: ArchiveId) {
 }
 
 /// The names of the `&mut self` methods in every `impl Package` block of the crate.
+/// The `&mut self` methods of `Package` in one source file, and a naive count
+/// of `&mut self` receivers in its `impl Package` blocks to check the
+/// extraction against (PR #635 m2). A block starts at a line `impl … Package`
+/// or `impl … for Package` (any indent, generics, `where`) and ends at the `}`
+/// with the same indent; a signature runs to its `{` or `;`.
+fn mut_methods_in(src: &str) -> (Vec<String>, usize) {
+    fn is_package_impl(line: &str) -> bool {
+        let Some(rest) = line.strip_prefix("impl") else { return false };
+        let rest = rest.split(" where").next().unwrap().trim_end_matches(['{', ' ']);
+        let self_ty = match rest.rsplit_once(" for ") {
+            Some((_, ty)) => ty,
+            // skip `impl<…>`
+            None if rest.starts_with('<') => &rest[rest.find("> ").map_or(rest.len(), |i| i + 1)..],
+            None => rest,
+        };
+        let path = self_ty.trim().split(['<', ' ', '{']).next().unwrap();
+        path.rsplit("::").next() == Some("Package")
+    }
+    let lines: Vec<&str> = src.lines().collect();
+    let (mut names, mut naive) = (Vec::new(), 0);
+    let mut block_end: Option<String> = None;
+    let mut i = 0;
+    while i < lines.len() {
+        let line = lines[i];
+        let trimmed = line.trim_start();
+        let indent = &line[..line.len() - trimmed.len()];
+        match &block_end {
+            None if is_package_impl(trimmed) => block_end = Some(format!("{indent}}}")),
+            Some(close) if line == close => block_end = None,
+            Some(_) if !trimmed.starts_with("//") => {
+                naive += line.matches("&mut self").count() - line.matches("&mut self.").count()
+                    + line.matches("self: &mut Self").count();
+                if let Some(f) = trimmed.find("fn ").filter(|&f| trimmed[..f].split_whitespace().all(|w| w.starts_with("pub") || ["const", "async", "unsafe"].contains(&w))) {
+                    let mut sig = String::from(&trimmed[f + 3..]);
+                    let mut j = i;
+                    while !sig.contains('{') && !sig.contains(';') && j + 1 < lines.len() {
+                        j += 1;
+                        naive += lines[j].matches("&mut self").count() - lines[j].matches("&mut self.").count()
+                            + lines[j].matches("self: &mut Self").count();
+                        sig.push(' ');
+                        sig.push_str(lines[j].trim());
+                    }
+                    i = j;
+                    let params = sig.split_once('(').map_or("", |(_, p)| p).trim_start();
+                    if params.starts_with("&mut self") || params.starts_with("mut self: &mut Self") || params.starts_with("self: &mut Self") {
+                        names.push(sig.split(['(', '<']).next().unwrap().trim().to_owned());
+                    }
+                }
+            }
+            _ => {}
+        }
+        i += 1;
+    }
+    (names, naive)
+}
+
 fn package_mut_methods() -> BTreeSet<String> {
     fn files(dir: &Path, out: &mut Vec<PathBuf>) {
         for e in std::fs::read_dir(dir).unwrap().flatten() {
@@ -242,22 +302,59 @@ fn package_mut_methods() -> BTreeSet<String> {
     let mut paths = Vec::new();
     files(&Path::new(env!("CARGO_MANIFEST_DIR")).join("src"), &mut paths);
     let mut names = BTreeSet::new();
-    for path in paths {
-        let mut in_package = false;
-        for line in std::fs::read_to_string(path).unwrap().lines() {
-            if line.starts_with("impl Package {") {
-                in_package = true;
-            } else if line.starts_with('}') {
-                in_package = false;
-            } else if in_package
-                && line.contains("(&mut self")
-                && let Some(i) = line.find("fn ")
-            {
-                names.insert(line[i + 3..].split(['(', '<']).next().unwrap().to_owned());
-            }
-        }
+    // this file holds the extractor's fixture, not code
+    for path in paths.into_iter().filter(|p| !p.ends_with("package/memo/tests.rs")) {
+        let (found, naive) = mut_methods_in(&std::fs::read_to_string(&path).unwrap());
+        assert_eq!(found.len(), naive, "{}: the extraction missed a `&mut self` method", path.display());
+        names.extend(found);
     }
     names
+}
+
+/// m2: the shapes a line-based extraction misses.
+#[test]
+fn the_extraction_finds_every_shape_of_mut_method() {
+    let src = r#"
+impl Package {
+    pub fn one(&mut self) {}
+    pub fn shared(&self) -> u8 { 0 }
+    pub(crate) fn two(
+        &mut self,
+        x: u8,
+    ) -> Result<()> {
+        self.helper(&mut self.parts);
+    }
+    fn three<T>(self: &mut Self, t: T) {}
+    // fn commented(&mut self) {}
+}
+impl<'a> Package
+where
+    Self: Sized,
+{
+    fn four(&mut self) {}
+}
+mod inner {
+    #[cfg(test)]
+    impl super::Package {
+        fn by_path(&mut self) {}
+    }
+    impl Package {
+        fn five(&mut self) {}
+    }
+}
+impl Clone for Package {
+    fn clone_from(&mut self, o: &Self) {}
+}
+impl From<Package> for Other {
+    fn from_mut(&mut self) {}
+}
+impl PartView<'_> {
+    fn six(&mut self) {}
+}
+"#;
+    let (names, naive) = mut_methods_in(src);
+    assert_eq!(names, ["one", "two", "three", "four", "by_path", "five", "clone_from"]);
+    assert_eq!(naive, names.len());
 }
 
 /// §7: the walk reaches every `&mut self` method of `Package`; a new method
@@ -286,7 +383,7 @@ fn forks_that_change_a_part_diverge() {
     fn run() {
         let mut a = book();
         let mut memo = PartMemo::default();
-        let read = |p: &Package| p.read_part(SHEET).unwrap();
+        let read = |p: PartView<'_>| p.read().unwrap();
         let mut b = a.fork();
         assert_eq!(a.part_rev(SHEET), b.part_rev(SHEET), "a fork copies the revisions");
         assert_eq!(a.archive_id(), b.archive_id());
@@ -310,7 +407,8 @@ fn part_memo_follows_the_revision() {
     let mut get = |pkg: &Package, memo: &mut PartMemo<Vec<u8>>| {
         memo.get_or_insert_with(pkg, SHEET, |p| {
             calls += 1;
-            p.read_part(SHEET).unwrap()
+            assert_eq!(p.name(), SHEET);
+            p.read().unwrap()
         })
         .cloned()
     };
