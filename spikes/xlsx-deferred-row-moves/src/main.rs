@@ -29,9 +29,17 @@
 //!    at once (`lens_mut_at` by path, `format_into`, one reused buffer; no
 //!    plan vectors, no per-cell `String`). Public `ooxml-core` API only (no
 //!    core change). Texts after `serialize` compared on both fixtures of D.
+//! F. (round 4 M2, revision 5) R1's census update from the plan: the edited
+//!    sheet's slice (one formula per row, `K{r} = A{r}*2`, as A's sheet) is
+//!    moved by the band, the planned text of every formula at or after the
+//!    band is moved into its entry (the plan's `FormulaEdits`, keyed by old
+//!    position, built before the clock), every entry takes `has_cache`
+//!    false where the strip plan says (first op, default policy) or keeps it
+//!    (second op), and `by_pos` is built again. Plain std types in the
+//!    census's shape; no tree is read.
 //!
 //! `cargo run --release -- [rows] [runs] [sections]`; `sections` is any of
-//! `ABCDE` (default all).
+//! `ABCDEF` (default all).
 
 use std::io::Write as _;
 use std::time::Instant;
@@ -410,7 +418,7 @@ fn main() {
         .collect();
     let rows = args.first().copied().unwrap_or(100_000);
     let runs = args.get(1).copied().unwrap_or(3) as usize;
-    let sections = std::env::args().nth(3).unwrap_or_else(|| "ABCDE".into());
+    let sections = std::env::args().nth(3).unwrap_or_else(|| "ABCDEF".into());
     let sheet = sheet_xml(rows);
     let bytes = package(&sheet);
     println!(
@@ -597,4 +605,121 @@ fn main() {
             );
         }
     }
+
+    if sections.contains('F') {
+        for strip in [true, false] {
+            let mut f = Vec::new();
+            for _ in 0..runs {
+                let (mut cells, mut edits, strips) = census_fixture(rows, strip);
+                let t = Instant::now();
+                let by_pos = census_update(&mut cells, &mut edits, &strips, 4);
+                f.push(ms(t));
+                assert_eq!(by_pos.len(), cells.len());
+                assert!(cells.iter().all(|c| c.has_cache != strip));
+                assert_eq!(cells[rows as usize - 1].text, format!("A{}*2", rows + 1));
+            }
+            println!(
+                "F  census update from the plan, {} entries, {} edits, strip {strip}: {:8.3}",
+                rows,
+                rows.saturating_sub(4),
+                median(f)
+            );
+        }
+    }
+}
+
+/// F: one census entry, in the shape of `census::FCell`.
+#[expect(dead_code)]
+struct FEntry {
+    sheet: usize,
+    at: (u32, u32), // (row0, col0)
+    range: Option<((u32, u32), (u32, u32))>,
+    shared: Option<(u32, bool)>,
+    spill_error: bool,
+    has_cache: bool,
+    results_stripped: bool,
+    ambiguous_group: bool,
+    text: String,
+}
+
+struct FEdit {
+    text: Option<String>,
+    reference: Option<Option<((u32, u32), (u32, u32))>>,
+    detach_shared: bool,
+}
+
+type Key = (usize, (u32, u32));
+
+fn census_fixture(
+    rows: u32,
+    strip: bool,
+) -> (Vec<FEntry>, std::collections::HashMap<Key, FEdit>, Vec<Key>) {
+    let cells: Vec<FEntry> = (0..rows)
+        .map(|r| FEntry {
+            sheet: 0,
+            at: (r, 10),
+            range: None,
+            shared: None,
+            spill_error: false,
+            has_cache: true,
+            results_stripped: false,
+            ambiguous_group: false,
+            text: format!("A{}*2", r + 1),
+        })
+        .collect();
+    // insert_rows(5, 1): every formula at or after 0-based row 4 reads a moved row.
+    let edits = (4..rows)
+        .map(|r| {
+            let e = FEdit {
+                text: Some(format!("A{}*2", r + 2)),
+                reference: None,
+                detach_shared: false,
+            };
+            ((0, (r, 10)), e)
+        })
+        .collect();
+    let strips = if strip {
+        (0..rows).map(|r| (0, (if r >= 4 { r + 1 } else { r }, 10))).collect()
+    } else {
+        Vec::new()
+    };
+    (cells, edits, strips)
+}
+
+/// F: move by the band, take the planned edits (keyed by old position), lower
+/// the stripped caches (keyed by new position), rebuild `by_pos`.
+fn census_update(
+    cells: &mut [FEntry],
+    edits: &mut std::collections::HashMap<Key, FEdit>,
+    strips: &[Key],
+    band: u32,
+) -> std::collections::HashMap<Key, usize> {
+    for c in cells.iter_mut() {
+        if let Some(e) = edits.get_mut(&(c.sheet, c.at)) {
+            if let Some(t) = e.text.take() {
+                c.text = t;
+            }
+            if let Some(r) = e.reference.take() {
+                c.range = r;
+            }
+            if e.detach_shared {
+                c.shared = None;
+            }
+        }
+        if c.at.0 >= band {
+            c.at.0 += 1;
+        }
+        c.results_stripped = false;
+    }
+    let mut by_pos = std::collections::HashMap::with_capacity(cells.len());
+    for (i, c) in cells.iter().enumerate() {
+        by_pos.insert((c.sheet, c.at), i);
+    }
+    for k in strips {
+        if let Some(&i) = by_pos.get(k) {
+            cells[i].has_cache = false;
+            cells[i].spill_error = false;
+        }
+    }
+    by_pos
 }

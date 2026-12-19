@@ -1,11 +1,12 @@
 # ADR-0033 — xlsx row ops: move the derived state instead of rebuilding it
 
-- Status: **Proposed** (revision 4, 2026-12-19)
+- Status: **Proposed** (revision 5, 2026-12-19)
 - Review: [round 1](0033-opus-review-round1.md) (converged: no; Blocker 2, Major 4, Minor 7, nit 3;
   reflected in revision 2), [round 2](0033-opus-review-round2.md) (converged: no; Blocker 1,
   Major 3, Minor 5, nit 1; reflected in revision 3), [round 3](0033-opus-review-round3.md)
   (converged: no; Major 2, Minor 4, nit 2; reflected in revision 4, see the table "Round 3 findings
-  and revision 4").
+  and revision 4"), [round 4](0033-opus-review-round4.md) (converged: no; Major 2, Minor 3, nit 1;
+  reflected in revision 5, see the table "Round 4 findings and revision 5").
 - Date: 2026-12-19
 - Repository baseline: `6c35b6ae` (main after PRs #634 and #635; ADR-0032 G1 is on `main`); the
   round 1 and round 2 reviews read `99a6b626`, which changes nothing this ADR relies on. Open ADR
@@ -22,6 +23,26 @@
   `touched` check).
 - Spike: `spikes/xlsx-deferred-row-moves/` (public API only, its own workspace) and the existing
   `journal::tests::measure::structural_ops_cost` with `OOXML_PHASES=1`. Figures in "Spike results".
+
+## Revision 5
+
+Round 4 found that revision 4's means of R1, "read every cell the apply wrote again with the scan's
+per-cell reader", loses the sheet-wide `ambiguous_group` (M1) and, on a sheet whose formulas read
+their own row (`K{r} = A{r}*2`, the measured fixture), re-reads almost every formula after the band
+at every op, so the gain claimed for later ops was not there (M2). Revision 5:
+
+- **updates the edited sheet's entries from the plan**, not from the tree (§3, round 4 M2 (a)): the
+  text, `ref`, the shared detach and the data-table inputs come from the plan's `FormulaEdit`s; a
+  strip position takes `has_cache: false` as a cell write does (`lower_stripped_caches`). No tree is
+  read for the census; the cost is in the number of cells the op wrote (§8, spike S7);
+- keeps `ambiguous_group` from the old entry, with the reason an `Ok` op cannot change the master
+  count (§3, round 4 M1), and adds the test and the mutant `AmbiguityLost` (§7);
+- adds the acceptance that the first and the second op on the `K{r} = A{r}*2` fixture are not
+  slower than on main, with a guard (§9);
+- falls back when the old index holds a wrapped grid (round 4 m1); names the updated set by position
+  (the strip of result ranges included), drops the deleted rows' `vm_cells`, and counts every
+  `FormulaEdit` field (round 4 m2); names fixtures on which `ShiftSkipsOne` and `StrippedFlagKept`
+  take the move path (round 4 m3); drops the `load_context` variant (round 4 n1).
 
 ## Revision 4
 
@@ -119,8 +140,8 @@ after):
 
 **S3. Moving the derived state in place** (section C): 1,100,000 cell positions and 100,000 row
 entries, each `+1` at or after the band, **0.5 ms** (against the rebuild's 0.44–0.47 s in S1). It
-moves integers only; the census entries the apply wrote (rewritten or stripped formulas) are read
-again, whose cost is in the order of the census scan of those cells.
+moves integers only; the census entries the apply wrote (rewritten or stripped formulas) are
+updated from the plan, measured in S7.
 
 **S4. Ops in a row** (section A; the plain fixture, no session writes): one `insert_rows(5, 1)`
 1,395.4 ms, one `delete_rows(5, 1)` 1,372.1 ms (`to_bytes` after: 377.5 and 375.9 ms); **ten
@@ -154,9 +175,24 @@ letters verbatim and visits every child of a row (E1 would parse each `r` again 
 The per-node `lens_mut_at` + `preserve_attribute_spelling` + `set_attr` calls, 200–225 ms, are the
 same in both paths: with `ooxml-core` unchanged, that is the floor of an eager renumber.
 
-**What the spike does not show.** R1's narrowed rebuild is not built (S3 moves integers; S1 gives
-the rebuild it replaces), and the re-read of the cells the apply wrote is not measured. Columns are
-not measured.
+**S7. The census update from the plan** (section F, added for round 4 M2; 100,000 rows, median of 3 in one process, two runs each inside one `tools/heavy.sh` call; load average 17.4 and 16.1 before, the same after (the 1-minute figure; the host had been at 42)). The
+edited sheet's slice in `FCell`'s shape (100,000 entries, one per row, `K{r} = A{r}*2`); the plan's
+edits of `insert_rows(5, 1)` (99,996 new texts keyed by old position, built before the clock, as the
+op's plan holds them); timed: each entry looks up its edit and takes the text, is moved by the band
+and takes `results_stripped: false`, `by_pos` is built again, and (first op) each of the 100,000
+strip positions lowers `has_cache` and `spill_error` through `by_pos`:
+
+| Op | Run 1 | Run 2 |
+|---|---|---|
+| first op (every position stripped) | 19.7 ms | 25.9 ms |
+| second op (nothing stripped) | 14.0 ms | 23.6 ms |
+
+Both are under a tenth of the 0.22–0.25 s census scan of S1, taken at a lower load.
+
+**What the spike does not show.** R1's narrowed rebuild is not built (S3 moves integers, S7 updates a
+census-shaped vector with std types; S1 gives the rebuild it replaces); the real `Census` (its
+`fids` packing over all sheets) and the context read are not measured, which is why §9 compares the
+whole op with main. Columns are not measured.
 
 ## Decision
 
@@ -181,9 +217,10 @@ No question is left open.
 - **The tree is renumbered at the op, as today**, for the public `Workbook` and the Journal's shadow
   alike. Every reader of a worksheet tree sees current numbers at every moment; nothing about the
   accessors, `PartRev`, the writers, the rebase or `Worksheet`'s readers changes.
-- **R1**: after a row op, the rebuild moves the edited sheet's census slice, row index and context by
-  the band, re-reads exactly what the apply wrote, and scans again every other sheet the apply
-  wrote, instead of scanning the edited sheet and building its index again from the tree.
+- **R1**: after a row op, the rebuild moves the edited sheet's census slice and row index by the
+  band, updates the entries the apply wrote from the op's plan, reads the context again, and scans
+  again every other sheet the apply wrote, instead of scanning the edited sheet and building its
+  index again from the tree.
 - **Unchanged**: `validate`, `renumber` and every refusal; `plan_formulas`, the names, the features,
   the dependents, the strip plan, `StructuralCalc`; the removal of deleted rows; the Journal's model
   (epochs, ids, replay, `truncate`, save, rebase); column ops (`insert_cols`, `delete_cols`) take
@@ -193,13 +230,14 @@ No question is left open.
 
 | Unit | What changes | Expected gain at 100,000 rows |
 |---|---|---|
-| **R1** positions moved, not re-read (`ooxml-xlsx`) | the rebuild after a row op keeps the edited sheet's census slice, row index and context **moved** by the band (a mode `Narrow::Rows` of the narrowed rebuild, ADR-0024 C6f follow-up 5) | the rebuild's census scan and index build of the edited sheet, about 0.44 s of the 1.20–1.38 s op (S1, S3), less the re-read of the cells the apply wrote (§8) |
+| **R1** positions moved, not re-read (`ooxml-xlsx`) | the rebuild after a row op keeps the edited sheet's census slice and row index **moved** by the band and updates the written entries from the plan (a mode `Narrow::Rows` of the narrowed rebuild, ADR-0024 C6f follow-up 5) | the rebuild's census scan and index build of the edited sheet, about 0.44 s of the 1.20–1.38 s op (S1), less the update from the plan, in the number of cells the op wrote (S3, S7, §8) |
 
 ### 3. R1: the narrowed rebuild moves the edited sheet
 
 A row op today does a whole rebuild (`rebuild_keeping` without a narrowing). R1 adds a mode
-`Narrow::Rows { sheet, band }`. The rule: **whatever the apply wrote is read again; whatever it did
-not write is moved; and the result equals a whole load field for field, fids included.**
+`Narrow::Rows { sheet, band }`. The rule: **on the edited sheet, every entry is moved and every
+entry the apply wrote takes what the plan wrote, without reading the tree; every other sheet the
+apply wrote is scanned again; and the result equals a whole load field for field, fids included.**
 
 - **What "written" means.** A part is written by the op when the apply closure
   (`apply_registry_edit`) took it with `xml_part_mut`, or the registry staged it. That includes a
@@ -212,17 +250,45 @@ not write is moved; and the result equals a whole load field for field, fids inc
   (`carry_sheet_state`). A written sheet (formulas or features rewritten, or only stripped) is
   scanned again as today. ADR-0032 G3's check (a sheet whose `PartRev` changed is in `touched`)
   catches a written sheet missing from `touched`; that is one reason R1 comes after G3 (§10).
-- **The census slice of the edited sheet.**
-  - Every cell the apply wrote is **read again** from its tree node by the scan's own per-cell reader
-    (the reader of `scan_parsed_sheet`, `census.rs`): the cells whose formula text the op rewrote
-    (`patches`), whose shared `ref` changed, and every strip position (`planned.fids` /
-    `strip.sheets`). A shared formula group whose anchor text or `ref` changed has **all** its members
-    read again, not only the anchor (round 1 m5). Entries of deleted cells are dropped.
-  - Every other entry is **moved** by the band (`at`, `range`, its `by_pos` and `vm_cells` keys) and
-    its scan-dependent fields are set to what a scan gives: `results_stripped = false` (a scan never
-    sets it; a session write may have, `edit.rs:1736,1983`), `spill_error` by the rule `CensusReuse`
-    uses for a carried sheet (`rebase.rs:150-165`). `has_cache` of a moved entry is unchanged: the
-    apply wrote no cache it did not strip, and every stripped cell is read again.
+- **The census slice of the edited sheet** is updated from values the op already holds; no tree is
+  read (round 4 M2 (a)).
+  - **Deleted.** Entries of deleted cells are dropped, and so are the `vm_cells` of the deleted rows,
+    formula cells or not (`Census::vm_cells` holds every `vm` cell, round 4 m2 (ii)).
+  - **Moved.** Every other entry is moved by the band: `at`, its `by_pos` key, and the `vm_cells` at
+    or after the band. `range` is not moved by R1: when a `ref` changes, the plan holds the new one
+    (below), and a `ref` the plan did not edit did not change in the file.
+  - **The plan's edits.** For each `FormulaEdit` the apply wrote on the edited sheet (`patches`; keyed
+    by the old position, so looked up before the move), **every field** is applied to the entry, as
+    `apply_formulas` (`grid.rs:971-999`) applied it to the `f` element (round 4 m2 (iii)):
+    - `text` replaces `text`;
+    - `reference` replaces `range` (`Some(None)` clears it);
+    - `detach_shared` removes `t` and `si`: the kind becomes `Normal`;
+    - `inputs` (`r1`/`r2` of a data table) have no field in `FCell`; the entry is unchanged by them,
+      which `VERIFY_ROW_SHIFT` confirms.
+    - The kind of a shared cell is then derived by the scan's rule from the updated fields
+      (`master = range.is_some() && !text.is_empty()`, `census.rs` `finish_cell`), so a member the
+      plan promotes to master (the anchor deleted) reads `master: true`. A member whose anchor text
+      or `ref` changed, but which has no edit of its own, is unchanged in the file (a member's text is
+      empty) and in the census; R1 does not touch it (this replaces revision 4's "all members read
+      again").
+  - **The strip.** Every position the strip cleared on the edited sheet takes `has_cache: false` and
+    `spill_error: false` (the `<v>` and `t` are gone, so a scan finds neither), as the cell-write path
+    lowers the census without a tree (`lower_stripped_caches`, `edit.rs:223`). The set is **by
+    position** (`planned.cells`, i.e. `(sheet, at)`, after the move), not `planned.fids`: `plan_strip`
+    also clears every cell inside an array or dynamic-array result range (`deps.results`,
+    `edit.rs:1859-1863`, `2097-2121`), and a formula cell there (a broken `ref`, `Ok` today) loses its
+    cache without being in `fids` (round 4 m2 (i)).
+  - **Scan-only fields.** Every entry of the slice takes `results_stripped = false` (a scan never sets
+    it; a session write may have, `edit.rs:1736,1983`). `volatile` (`ca`) and `dynamic` (`cm`) are
+    attributes no `FormulaEdit` writes; they stay. `has_cache` and `spill_error` of an entry not
+    stripped stay: the apply writes no cache.
+  - **`ambiguous_group` is kept from the old entry** (round 4 M1). It is a sheet-wide value (a scan
+    counts the masters per `si` over the slice, `census.rs:606-618`), so no per-cell rule can give it.
+    Keeping it is exact because an `Ok` op does not change the number of masters of any `si`:
+    `plan_formulas` refuses every group it would edit (a member moves, is deleted, or reads at or
+    after the band) when any member is ambiguous (`grid.rs:849-866`); an ambiguous group it does
+    not edit keeps its masters; and an edited group, unambiguous before, ends with one master (the
+    surviving master, or the candidate promoted in its place).
 - **Fids and `disturbed`.** A whole load numbers the census in sheet order and document order, packed.
   R1 removes nothing with `Census::remove` (which leaves a hole and marks the sheet `disturbed`,
   `census.rs:169-171`); it builds the result census in that packed order over all sheets (carried,
@@ -242,9 +308,10 @@ not write is moved; and the result equals a whole load field for field, fids inc
   have held its lowest or highest column), as `SheetIndex`'s own removals do; an insert keeps it
   (inserted rows are empty) (round 2 m3).
 - **The context** of the edited sheet (`SheetContext`: merges, tables, pivots, `query_table`;
-  `workbook.rs:69`) is read again from the tree. `load_context` (`workbook.rs:665-692`) also reads the
-  sheet's relationships and table parts and ends with `ensure_index`; R1 needs a variant that does
-  not call `ensure_index` (the moved index is inserted instead). When the op wrote a table part or
+  `workbook.rs:69`) is read again from the tree, by today's `load_context` (`workbook.rs:665-692`):
+  R1 inserts the moved index into `indexes` first, and `ensure_index` does nothing when an index is
+  there (`workbook.rs:697`, round 4 n1). As today, only `first_visible`'s context is read eagerly;
+  others are read at their next access. When the op wrote a table part or
   a `.rels`, `carry_sheet_state` drops every sheet's context (`side_touched`, `workbook.rs:606`), as
   today; R1 keeps that.
 - **Where it can't move**, R1 falls back to today's whole rebuild of that sheet's state:
@@ -256,6 +323,12 @@ not write is moved; and the result equals a whole load field for field, fids inc
     refuses a missing or bad `r`, a cell disagreeing with its row, alternate content and a band
     out of range (`grid.rs:416-519`); duplicate or descending rows pass with `Ok` today, the index
     kept as `Err` and skipped (`grid.rs:957`). The fallback keeps R1 total in that case;
+  - an old index whose `wrapped_grid` is true (round 4 m1): `contains_wrapped_grid` searches the
+    whole tree (`index.rs:129-140`), so a row such as `<row r="7"><x:wrap><c r="A7"/></x:wrap></row>`
+    sets it, while `validate` looks only at direct `c` children (`grid.rs:482`) and lets a delete of
+    that row pass with `Ok` when no strip runs. A moved index would keep `true` where a fresh build
+    gives `false` (the later cell writes refused with `UnresolvedSibling`); recomputing it needs a
+    walk of the whole tree, so R1 falls back;
   - a column op.
 
 **The verification (round 2 m4).** `VERIFY_ROW_SHIFT` (test builds, on by default; `measuring()`
@@ -307,7 +380,8 @@ Tests (R1):
   holds `=Sheet1!A1` with a cached value; after the op both entries have `has_cache: false`, Sheet2
   is in `touched`, and a following cell write's `plan_strip` sees the same as after a whole rebuild.
 - **`results_stripped`:** a cell write that sets `results_stripped` on an entry of the edited sheet,
-  then a row op; the entry reads `false`, as a scan gives.
+  then a row op; the entry reads `false`, as a scan gives. The anchor is one the op does not strip
+  (`{=Sheet2!A1:A2}`, or the op under `KeepStaleCaches`), so the entry takes only the move.
 - **Session formulas (`disturbed`):** formulas written and cleared on the edited sheet in the session
   (inside, before and after the band), then a row op; the fids and `by_pos` equal a whole load's and
   `disturbed` is empty. The same with the session writes on another sheet.
@@ -317,20 +391,36 @@ Tests (R1):
 - **Indented delete (round 3 m3):** an indented sheet (whitespace text between rows), deleting two
   and three consecutive rows, then a cell read and write after the band through the moved index.
 - A sheet with implicit references (falls back); a workbook with `census.block` set (falls back).
+- **Ambiguous group (round 4 M1):** the fixture of `p1_two_masters_with_one_si`
+  (`tests/phase1_review_r3.rs`; A1:A2 and A5:A6 each hold a master of `si` 0, with caches), then
+  `insert_rows(10, 1)` with the default policy: `Ok`; the four entries keep `ambiguous_group: true`
+  (as a whole load), and `cell_mut(0, 0).set_number(1.0)` still returns
+  `Err(SharedFormulaMaster)`, as on main.
+- **Wrapped grid (round 4 m1):** a sheet with `<row r="7"><x:wrap><c r="A7"/></x:wrap></row>` and no
+  formulas, `delete_rows(7, 1)`: `Ok`, R1 falls back, the index equals a fresh build
+  (`wrapped_grid: false`), and a following cell write succeeds as on main.
+- **Plan edits (round 4 m2):** a shared group whose anchor is deleted (the promoted member reads
+  `master: true`), a group detached by the op (`Normal`), a data table whose `r1` moves, and a
+  broken-`ref` formula cell inside an array's result range that the strip clears (`has_cache:
+  false` though not in `fids`); a delete over rows holding `vm` cells, with and without `f`.
 
 Hand mutants, each a switch with the named killing test:
 
 | Mutant | What it does | Killed by |
 |---|---|---|
-| `ShiftSkipsOne` | the moved census keeps one entry's old `at` | `VERIFY_ROW_SHIFT` on any row op with a formula after the band |
+| `ShiftSkipsOne` | the moved census keeps one entry's old `at` | `VERIFY_ROW_SHIFT` on a row op with a formula after the band whose text does not change (`=$A$1`, `=1+1`), so it takes only the move (round 4 m3) |
 | `IndexItemsKept` | a deleted row's later item positions are not lowered | the delete test after the band; `VERIFY_ROW_SHIFT` |
 | `WhitespaceNotCounted` | items are lowered by the removed rows, not the removed item range | the indented delete test |
-| `CensusTextKept` | a rewritten formula's entry is not read again | `VERIFY_ROW_SHIFT` on `K10 = A10*2` after `insert_rows(5, 1)` |
-| `SharedMembersKept` | a shared group's members are not read again when only its anchor changed | the shared-group test |
+| `CensusTextKept` | a rewritten formula's entry keeps its old text | `VERIFY_ROW_SHIFT` on `K10 = A10*2` after `insert_rows(5, 1)` |
+| `KindNotDerived` | the kind is not derived again after the edits (a promoted member keeps `master: false`, a detached cell stays `Shared`) | the plan-edits test |
+| `AmbiguityLost` | an updated or moved entry takes `ambiguous_group: false` | the ambiguous-group test; `VERIFY_ROW_SHIFT` |
+| `StripByFid` | the strip lowers `has_cache` by `planned.fids`, not by position | the plan-edits test (the formula cell in a result range) |
+| `VmCellsKept` | a deleted row's `vm_cells` stay | the plan-edits test (`vm` cells); `VERIFY_ROW_SHIFT` |
+| `WrappedGridMoved` | R1 moves an index whose `wrapped_grid` is true | the wrapped-grid test |
 | `ColumnsKept` | a delete keeps `columns` | the column-span test; `VERIFY_ROW_SHIFT`'s `stored_columns` comparison |
 | `StripCacheKept` | a stripped entry of the edited sheet keeps `has_cache: true` | the strip test (Sheet1 `B2`) |
 | `StripOnlySheetCarried` | a sheet the op only stripped is carried, not scanned again | the strip test (Sheet2); G3's `touched` check |
-| `StrippedFlagKept` | a moved entry keeps `results_stripped: true` | the `results_stripped` test |
+| `StrippedFlagKept` | a moved entry keeps `results_stripped: true` | the `results_stripped` test, with an anchor whose entry is not stripped by the op: it reads another sheet (`{=Sheet2!A1:A2}`), or the op runs under `KeepStaleCaches` (round 4 m3) |
 | `DisturbedOrderKept` | a `disturbed` slice keeps its session order, fids not packed | the session-formulas test |
 
 ### 8. Cost
@@ -339,16 +429,23 @@ From S1 and S3 (100,000 rows):
 
 - **R1** removes the rebuild's census scan of the edited sheet and its index build, about 0.44 s
   (S1: `formula_census` 0.22–0.25 s, of which the edited sheet is most at this size; `load_context`
-  0.21–0.22 s), replaced by moves in the order of S3's 0.5 ms plus the re-read of the cells the apply
-  wrote.
-- **The re-read is the cost to watch.** With the default policy the first row op on a sheet whose
-  formulas carry cached values strips every formula that reads the edited sheet (§3), and R1 reads
-  each of them again, in the order of the census scan of those cells; that op gains less. Later ops
-  strip nothing new (the caches are gone) and gain the full amount. §9 measures both.
+  0.21–0.22 s; the context read stays), replaced by the moves (S3: 0.5 ms for 1.1 M positions) and
+  the update of the census from the plan.
+- **The update is in the number of cells the op wrote, whatever the policy** (round 4 M2). Revision
+  4 read every written cell again from the tree; on the measured fixture every formula after the
+  band reads its own row (`K{r} = A{r}*2`), so its text changes at **every** op, and that re-read
+  would have been nearly a census scan at every op, not only at the first. Revision 5 reads no tree:
+  it moves each planned text into its entry (the plan built the `String` already), lowers the strip
+  positions through `by_pos`, and builds `by_pos` again. S7 measures this on the fixture's shape
+  (100,000 entries, 99,996 text edits): 14–26 ms, with the strip or without (S7, at load average 16–17), against the 0.22–0.25 s census scan it
+  replaces. The first op (default policy, every cache stripped) and later ops (nothing left to strip;
+  the Journal's shadow, `Deferred`, never strips) therefore gain about the same.
+- **Other written sheets are scanned again, as today**, so they cost what they cost on main; updating
+  them from the plan too is left for after the measurement.
 - **Where R1 gains nothing more than today:** an op that writes a table part or a `.rels` drops every
   sheet's context (`side_touched`); an op under the narrowing filter (`census.block`, `bx_any`), on a
   sheet with implicit references or out-of-order rows or cells, falls back to the whole rebuild.
-- **The op** would go from about 1.20–1.38 s to about 0.75–0.95 s on ops that strip nothing; the rest
+- **The op** would go from about 1.20–1.38 s to about 0.80–1.00 s, the first op and later ones alike; the rest
   is `validate`'s walk, the renumber, `plan_formulas`, the features, the dependents and the strip
   plan, which carry the op's decisions.
 - **The save** is unchanged: the moved rows are dirty and rendered through `render_preserved_tag`
@@ -358,7 +455,7 @@ From S1 and S3 (100,000 rows):
 
 | Unit | Scope | Acceptance |
 |---|---|---|
-| **R1** | `ooxml-xlsx`: `Narrow::Rows`; every written part in `touched`; the re-read of the written cells; the census and index moves (items lowered by the removed range, `columns` dropped on delete); fids packed, `disturbed` empty; the fallbacks; `VERIFY_ROW_SHIFT`; no public API change | §7's tests and mutants; `structural_ops_cost` (`insert_rows`, `delete_rows`, 100,000 rows, `OOXML_PHASES=1`, median of 3, `tools/heavy.sh`, `uptime` before and after) before and after, for the first op and for a second op on the same sheet: the rebuild phase of the second op expected to drop from 0.43–0.47 s to under 0.05 s, the first op's reported with its re-read; output hashes of the 16 pairs equal main's |
+| **R1** | `ooxml-xlsx`: `Narrow::Rows`; every written part in `touched`; the census update from the plan (edits, strip positions, deleted `vm_cells`, `ambiguous_group` kept); the census and index moves (items lowered by the removed range, `columns` dropped on delete); fids packed, `disturbed` empty; the fallbacks (wrapped grid included); `VERIFY_ROW_SHIFT`; no public API change | §7's tests and mutants; `structural_ops_cost` (`insert_rows`, `delete_rows`, 100,000 rows, the §7.3 fixture with `K{r} = A{r}*2`, `OOXML_PHASES=1`, median of 3, `tools/heavy.sh`, `uptime` before and after) on main and on R1, for **the first op and a second op** on the same sheet, both with the default policy and in the Journal: **neither op is slower than on main** (whole op), and the rebuild phase of each is expected to drop from 0.43–0.47 s to under 0.05 s plus the context read; output hashes of the 16 pairs equal main's. **Guard:** if either op is slower than on main, R1 is not merged as is: the update is narrowed (for example, over a threshold of written cells the edited sheet takes `scan_parsed_sheet` while the index is still moved) or the op takes the whole rebuild, and the measurement is repeated |
 
 R1 records in ADR-0024's notes what it changed, with the measurements. After R1 is in, the
 measurements decide whether the deferral or a core primitive (below) is taken up, in a new revision
@@ -441,8 +538,8 @@ changes).
 
 ## Consequences
 
-- A row op no longer rebuilds the edited sheet's census, row index and context (R1); it reads again
-  only what its apply wrote, and its cost is then in `validate`'s walk, the renumber, and the
+- A row op no longer rebuilds the edited sheet's census, row index and context (R1); it updates
+  the entries its apply wrote from its own plan, and its cost is then in `validate`'s walk, the renumber, and the
   formulas and features it rewrites.
 - Output bytes, the public API, `ooxml-core`, the Journal's model and the save do not change.
 - The deferral, E1 and a core primitive stay recorded here with what stands against them; the
@@ -453,6 +550,17 @@ changes).
 None. Revision 2's five questions were decided on 2026-12-19 by the scope of §0 (Q1: M1 and E1
 only, E1 since dropped by revision 4 within that decision; Q2 and Q3: moot without a deferral; Q4:
 R1 after G3; Q5: a Claude (Opus) subagent, no core change).
+
+## Round 4 findings and revision 5
+
+| ID | Finding | Revision 5 |
+|---|---|---|
+| M1 | the per-cell re-read sets `ambiguous_group` false; `Ok` ops then disagree with a whole rebuild | Taken: the re-read is gone (M2); `ambiguous_group` is kept from the old entry, with the reason an `Ok` op does not change the master count (§3, `grid.rs:849-866`); §7 test on `p1_two_masters_with_one_si` + `insert_rows(10, 1)`; mutant `AmbiguityLost` |
+| M2 | a formula that reads its own row is rewritten at every op, so the re-read is nearly a census scan at every op; §8 and §9 do not hold on the ADR's fixture | Taken, option (a): the edited sheet's entries are updated from the plan (`FormulaEdit`; the strip by `lower_stripped_caches`'s rule); §8 rewritten (cost in the cells written, spike S7); §9 requires the first and the second op on the `K{r} = A{r}*2` fixture to be no slower than main, with a guard |
+| m1 | a moved index keeps `wrapped_grid` | Taken: R1 falls back when the old index has `wrapped_grid` (§3); §7 test; mutant `WrappedGridMoved` |
+| m2 | the updated set is by position (result ranges), deleted rows' `vm_cells`, every `FormulaEdit` field | Taken: §3 (strip by `planned.cells`; `vm_cells` dropped; `text`, `reference`, `detach_shared`, `inputs`, kind derived again); §7 plan-edits test; mutants `StripByFid`, `VmCellsKept`, `KindNotDerived` (replacing `SharedMembersKept`, which revision 5's rule makes moot) |
+| m3 | `ShiftSkipsOne` and `StrippedFlagKept` can survive on the named fixtures | Taken: §7 names fixtures that take the move path (`=$A$1`; an anchor reading `Sheet2`, or `KeepStaleCaches`) |
+| n1 | no `load_context` variant is needed | Taken: §3 uses today's `load_context` after inserting the moved index |
 
 ## Round 3 findings and revision 4
 
@@ -490,7 +598,7 @@ Revision 2 answered them for the deferral (its table is in `383acdec`). In revis
 |---|---|
 | B1, B2, M1 (validate from the index), M2, M3, M4 | Not applicable: they concern the pending rule, which is not taken; summarized under "Alternatives considered" |
 | m1, m2, m3, m4, m7, n2, n3 | Not applicable (the rule, its composition, the settle) |
-| m5 (shared members after an anchor change) | Kept in R1 (§3), mutant `SharedMembersKept` |
+| m5 (shared members after an anchor change) | Kept in R1 through revision 4 (mutant `SharedMembersKept`); from revision 5 a member without its own edit is unchanged in the file and in the census, and a promoted member is covered by `KindNotDerived` (§3, §7) |
 | m6 (implementer) | Superseded by round 2 m5 and §0 |
 | n1 (S2's columns) | S2's table in run order |
 
@@ -500,12 +608,13 @@ Revision 2 answered them for the deferral (its table is in `383acdec`). In revis
 cd spikes/xlsx-deferred-row-moves
 ../../tools/heavy.sh cargo run --release -- 100000 3        # all sections: rows, runs
 ../../tools/heavy.sh cargo run --release -- 100000 3 E      # only section E (S6, the E1 record)
+../../tools/heavy.sh cargo run --release -- 100000 3 F      # only section F (S7, R1's census update)
 ```
 
 Section A uses `Workbook::from_bytes`, `Worksheet::insert_rows` / `delete_rows` and `to_bytes`;
 sections B, D and E parse the sheet with `XmlDocument::parse` and renumber with
 `lens_mut_at::<sml::Row>` / `<sml::Cell>`, `preserve_attribute_spelling` and `set_attr`, as
 `GridPlan::renumber` does; section D's passes go over the clean `serialize`; section C is plain
-vectors. S1 is `cargo test -p ooxml-xlsx --release --all-features --lib
+vectors, and section F std vectors and maps in the census's shape. S1 is `cargo test -p ooxml-xlsx --release --all-features --lib
 journal::tests::measure::structural_ops_cost -- --ignored --nocapture` with the variables named
 there.
