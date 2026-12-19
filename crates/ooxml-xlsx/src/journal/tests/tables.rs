@@ -332,6 +332,12 @@ fn the_product_change_keeps_the_default_output() {
         wb.to_bytes().unwrap()
     };
     let (narrow, whole) = (out(false), out(true));
+    // the header write appends a shared string: a cache of the items read before is not kept
+    let mut wb = Workbook::from_bytes(sales_base()).unwrap();
+    let header = |wb: &mut Workbook| wb.worksheet_by_index(0).unwrap().cell(0, 4).unwrap().unwrap().value().unwrap();
+    assert_eq!(header(&mut wb), crate::CellValue::String("h1".into()));
+    wb.rename_table_column("Sales", "h1", "h3").unwrap();
+    assert_eq!(header(&mut wb), crate::CellValue::String("h3".into()));
     assert!(narrow == whole, "the identity map changes the output");
     // and the first call's strips are applied (the policy strips; the record changes nothing)
     assert_eq!(cell_xml(&sheet1(&whole), "G1"), r#"<c r="G1"><f>ROWS(INDIRECT("Sales[h1]"))</f></c>"#);
