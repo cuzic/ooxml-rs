@@ -450,6 +450,8 @@ impl Package {
             return false;
         }
         part.state = PartState::Raw;
+        // the table holds the old source text; a reparse gets a new one, so it is never consulted again
+        part.deflated = None;
         self.touch();
         true
     }
@@ -518,6 +520,7 @@ impl Package {
         let i = self.find(name).ok_or_else(|| Error::NewPartUnsupported(name.into()))?;
         self.parts[i].name_targets.take();
         self.parts[i].state = PartState::Replaced(bytes.into());
+        self.parts[i].deflated = None;
         self.touch();
         Ok(())
     }
@@ -545,6 +548,7 @@ impl Package {
             PartState::Parsed(_) => {
                 self.parts[i].name_targets.take();
                 self.parts[i].state = PartState::Raw;
+                self.parts[i].deflated = None;
                 self.touch();
                 Ok(())
             }

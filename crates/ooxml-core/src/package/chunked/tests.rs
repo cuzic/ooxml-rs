@@ -622,6 +622,27 @@ fn a_refused_rebase_installs_no_table() {
     assert_eq!(reused, 29, "the table of the last rebase, consulted");
 }
 
+/// Round 1 m3: releasing, resetting or replacing a part drops its table, so
+/// the old source text it holds is freed.
+#[test]
+fn releasing_resetting_or_replacing_a_part_drops_its_table() {
+    let body = text(30_000);
+    let has_table = |p: &Package| p.parts[p.find(SHEET).unwrap()].deflated.is_some();
+    let drops: [(&str, Edit); 3] = [
+        ("release_part", |p| assert!(p.release_part(SHEET))),
+        ("reset_part", |p| p.reset_part(SHEET).unwrap()),
+        ("set_part", |p| p.set_part(SHEET, b"<t/>".to_vec()).unwrap()),
+    ];
+    for (what, drop) in drops {
+        let mut pkg = opened(&base_with(&body));
+        set_text(&mut pkg, &row(5), "x");
+        save(&mut pkg);
+        assert!(has_table(&pkg), "{what}: a table before");
+        drop(&mut pkg);
+        assert!(!has_table(&pkg), "{what}: the table is dropped");
+    }
+}
+
 /// D3 through the writer: chunks taken from a table, on one thread or on
 /// workers, give the stream and CRC-32 of deflating every chunk.
 #[test]
@@ -631,11 +652,19 @@ fn reused_chunks_give_the_bytes_of_deflating_them() {
     let (stream, crc, layout) = deflate_chunks(&body, &ranges, LEVEL, &[], |_, _| ONE_THREAD, None);
     let reused: Vec<Option<Reused<'_>>> =
         layout.iter().enumerate().map(|(i, (r, c))| (i % 3 != 1).then(|| (&stream[r.clone()], *c))).collect();
+    // D2's threshold and worker count see only the chunks deflated (round 1 m1)
+    let todo: Vec<&Range<usize>> = ranges.iter().zip(&reused).filter(|(_, r)| r.is_none()).map(|(r, _)| r).collect();
+    let deflated = (todo.iter().map(|r| r.len()).sum::<usize>(), todo.len());
     for workers in [1, 2, 8] {
         REUSED.with(|n| n.set(0));
-        let (s, c, l) = deflate_chunks(&body, &ranges, LEVEL, &reused, |_, _| workers, None);
+        let mut asked = None;
+        let (s, c, l) = deflate_chunks(&body, &ranges, LEVEL, &reused, |len, chunks| {
+            asked = Some((len, chunks));
+            workers
+        }, None);
         assert!(s == stream && c == crc && l == layout, "{workers} workers");
         assert_eq!(REUSED.with(std::cell::Cell::get), reused.iter().flatten().count());
+        assert_eq!(asked, Some(deflated), "{workers} workers: the threshold counts the chunks deflated");
     }
     assert_eq!(crc, crc32fast::hash(&body));
 }

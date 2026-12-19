@@ -224,6 +224,9 @@ fn a_later_journal_save_reuses_the_rebased_chunks() {
 /// D3 with ADR-0029 R2: a rebase that fails, or a save the core declines, fails the save
 /// and installs no table; `recover` replays onto the old Base, and the retry writes the
 /// bytes of a Journal that never failed, whether the old Base carried a table or not.
+/// The `None`s here hold because `recover` rebuilds the shadow (`RebaseFails` fails before core's
+/// `rebase_after_save`); core's rule that a refused rebase installs no table is checked by
+/// `a_refused_rebase_installs_no_table` in `ooxml-core` (round 1 n1).
 #[test]
 fn a_failed_or_declined_rebase_installs_no_table() {
     use crate::journal::replay::SHADOW_MAX_PART_BYTES;
@@ -238,7 +241,7 @@ fn a_failed_or_declined_rebase_installs_no_table() {
     run_ops(&mut j, &a);
     assert!(j.save().is_err());
     assert!(**j.base() == *base);
-    assert_eq!(j.shadow_mut().pkg.chunk_table_len(SHEET), None, "a failed rebase installs no table");
+    assert_eq!(j.shadow_mut().pkg.chunk_table_len(SHEET), None, "the replayed shadow has no table");
     j.mutant = None;
     assert!(j.save().unwrap() == first, "the retry");
     assert_eq!(j.shadow_mut().pkg.chunk_table_len(SHEET), Some(6));

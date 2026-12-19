@@ -513,8 +513,8 @@ D3 is implemented as §4 says. What the implementation fixed that the text left 
   tables into the `Rebase` (only for `PartPlan::Tree` parts that were written chunked, round 2 n2);
   `rebase_after_save` sets **every** part's table in its infallible tail, so a part the rebase
   does not re-render loses its table unless it is kept below. A refused rebase (`Err`, stale) and a
-  declined one (no `Rebase`) install nothing; in the Journal both fall back to a reopen, whose
-  package has no table.
+  declined one (no `Rebase`) install nothing; in the Journal (ADR-0029 R2) the save returns `Err`
+  and `recover` replays onto the old Base, whose package has no table.
 - **Kept parts:** a part the rebase keeps (`PartPlan::Keep`, a clean tree raw-copied) keeps its
   table, moved to the new output and the entry's new data offset, when the tree's source is still
   the table's (the §4 performance choice left to D3). So a save that touches only other parts does
@@ -528,13 +528,16 @@ D3 is implemented as §4 says. What the implementation fixed that the text left 
 - **Threshold (D2):** the §3 inline threshold and the worker count count only the chunks that are
   deflated, not the reused ones.
 - **Memory:** a reused chunk's bytes are copied once, from the output `Arc` straight into the new
-  stream. Until the next rebase a stale table (its tree replaced by `set_part`, `reset_part` or a
-  registry plan) still holds the old source and output `Arc`s; the next rebase drops it.
+  stream. `release_part`, `reset_part` and `set_part` drop the part's table, so the old source
+  text is freed with the tree (PR #632 round 1 m3). Until the next rebase a stale table left by a
+  registry plan still holds the old source and output `Arc`s; the next rebase drops it.
 - **xlsx:** nothing new beyond D1. `Package::chunk_table_len` (`#[doc(hidden)]`) says whether, and
   with how many chunks, the next save of a part consults a table; the tests use it.
 - **ADR-0029 outcome 2** (`full`, `Workbook::from_package`): the tables stay on the `Package` and are
   consulted by the next save (`a_full_rebuild_keeps_the_table`).
 - **Numbers:** see the D3 PR.
+  The whole save (`to_bytes_rebasable`) gains about 27 ms while the entry point gains about 80 ms;
+  where the other ~50 ms goes is not measured (follow-up, PR #632 round 1 n2).
 
 ## Alternatives considered
 
