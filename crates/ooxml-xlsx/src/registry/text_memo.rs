@@ -11,8 +11,8 @@ use ooxml_core::{Package, PartRev, SourceId};
 /// What a style or string activation read of one text: the largest `numFmtId` and
 /// `dxfId`/`DxfId` (any XML part other than the styles part), the largest `s`/`style` and the
 /// `t="s"` count (a census sheet). A field is `None` where it was not read; an entry the save
-/// takes across the rebase for a re-rendered sheet has `max_s` and `shared` from the edits and no
-/// `ids` until the output's text is read (review n2).
+/// takes across the rebase for a re-rendered sheet has `max_s` from the edits, and no `shared`
+/// or `ids` until the output's text is read (review n2).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub(crate) struct TextScan {
     pub(crate) ids: Option<(u32, Option<u32>)>,
@@ -56,6 +56,12 @@ impl TextMemo {
         self.by_name.clear();
     }
 
+    /// The number of entries of `archive`.
+    #[cfg(test)]
+    pub(crate) fn entries_of(&self, archive: ooxml_core::ArchiveId) -> usize {
+        self.entries.keys().filter(|k| k.archive() == archive).count()
+    }
+
     /// The archives the entries belong to.
     #[cfg(test)]
     pub(crate) fn archives(&self) -> std::collections::HashSet<ooxml_core::ArchiveId> {
@@ -96,17 +102,20 @@ impl TextMemo {
         }
     }
 
-    /// After the core rebase (§3): drops every entry of another archive than the package's new
-    /// original, then records `output` (what the save took of each part's output text before it
-    /// serialized, by part name) under the parts' new source ids.
+    /// After the core rebase (§3): records `output` (what the save took of each part's output
+    /// text before it serialized, by part name) under the parts' new source ids. The Base's
+    /// entries stay until [`TextMemo::prune`], so a save that fails after this keeps them.
     pub(crate) fn rekey(&mut self, pkg: &Package, output: Vec<(String, TextScan)>) {
-        let archive = pkg.archive_id();
-        self.entries.retain(|k, _| k.archive() == archive);
-        #[cfg(test)]
-        self.by_name.retain(|_, k| k.archive() == archive);
         for (name, scan) in output {
             self.record(pkg, &name, scan);
         }
+    }
+
+    /// When the output becomes the Base (`publish`): drops every entry of another archive.
+    pub(crate) fn prune(&mut self, archive: ooxml_core::ArchiveId) {
+        self.entries.retain(|k, _| k.archive() == archive);
+        #[cfg(test)]
+        self.by_name.retain(|_, k| k.archive() == archive);
     }
 }
 

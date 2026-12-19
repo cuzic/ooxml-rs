@@ -704,8 +704,7 @@ pub(crate) type SharedCounts = HashMap<String, u64>;
 /// save serializes an edited sheet once"), by part name, for [`TextMemo::rekey`] once the rebase
 /// has given the parts their new source ids: the entry of every part whose current text has one
 /// (the output is that text), and for an edited census sheet whose tree's source has one, its
-/// largest `s` and its `t="s"` count from the edits ([`edited_max_s`], `edited_shared`) with no
-/// ids (the refresh of the rebased package reads them from the output's text). Valid only while
+/// largest `s` from the edits ([`edited_max_s`]) with no `t="s"` count and no ids (the refresh of the rebased package reads them from the output's text). Valid only while
 /// nothing changes the package before it serializes.
 pub(crate) fn output_scans(wb: &Workbook) -> Vec<(String, TextScan)> {
     let census = super::census_sheet_parts(wb);
@@ -731,15 +730,14 @@ pub(crate) fn output_scans(wb: &Workbook) -> Vec<(String, TextScan)> {
                 continue;
             }
             let max_s = e.max_s.and_then(|m| edited_max_s(doc, m));
-            let shared = e.shared.and_then(|n| super::strings::edited_shared(doc, n));
-            #[cfg(test)]
             if max_s.is_some() {
+                #[cfg(test)]
                 SCAN_DELTA_HITS.set(SCAN_DELTA_HITS.get() + 1);
-            }
-            if max_s.is_some() || shared.is_some() {
-                // the ids are read from the output's text (the re-rendered source)
+                // the ids are read from the output's text (the re-rendered source). No `t="s"`
+                // count: its delta walk costs about as much as the next session's `scan_sheet`
+                // (ADR-0032 G2 note, decision (B))
                 let ids = if keeps_ids { e.ids } else { None };
-                out.push((name.to_owned(), TextScan { ids, max_s, shared }));
+                out.push((name.to_owned(), TextScan { ids, max_s, shared: None }));
             }
         }
     }

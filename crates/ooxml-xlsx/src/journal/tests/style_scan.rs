@@ -74,22 +74,37 @@ fn saves_with_the_scan_memo_equal_saves_without_it() {
 #[test]
 #[cfg(feature = "fault-injection")]
 fn a_failed_save_keeps_the_text_memo() {
-    use crate::journal::commit::SaveStep;
+    failed_save_keeps_the_text_memo(crate::journal::commit::SaveStep::Serialize);
+}
+
+/// Review m1: a save that fails after the rebase re-keyed the memo (the full rebuild's counts and
+/// the deferred refresh fail at the same point) keeps the Base's entries too; `publish` prunes.
+#[test]
+#[cfg(feature = "fault-injection")]
+fn a_save_failed_after_the_rebase_keeps_the_text_memo() {
+    failed_save_keeps_the_text_memo(crate::journal::commit::SaveStep::Rebase);
+    let _g = super::rebase::force_full();
+    failed_save_keeps_the_text_memo(crate::journal::commit::SaveStep::Rebase);
+}
+
+#[cfg(feature = "fault-injection")]
+fn failed_save_keeps_the_text_memo(step: crate::journal::commit::SaveStep) {
     let mut j = Journal::open(base()).unwrap();
     put(&mut j, on(0, 0, 0, CellCall::Font(bold())));
     j.save().unwrap();
-    let entries = j.shadow.text_memo.len();
+    let base_entries = |j: &Journal| j.shadow.text_memo.entries_of(j.base.1);
+    let entries = base_entries(&j);
     assert!(entries > 0);
     put(&mut j, on(0, 1, 0, CellCall::Fill(red())));
     let before = j.base().clone();
-    j.save_fault = Some((SaveStep::Serialize, false));
+    j.save_fault = Some((step, false));
     assert!(j.save().is_err());
     assert!(j.base() == &before, "Err => byte-identical");
-    assert_eq!(j.shadow.text_memo.archives(), std::collections::HashSet::from([j.base.1]));
-    assert!(j.shadow.text_memo.len() >= entries);
+    assert!(base_entries(&j) >= entries, "{step:?}: the failed save dropped the Base's entries");
     let hits = SCAN_MEMO_HITS.get();
     j.save().unwrap();
-    assert!(SCAN_MEMO_HITS.get() > hits, "the save after the failure read every part");
+    assert!(SCAN_MEMO_HITS.get() > hits, "{step:?}: the save after the failure read every part");
+    assert_eq!(j.shadow.text_memo.archives(), std::collections::HashSet::from([j.base.1]), "{step:?}: publish prunes");
 }
 
 /// The session the mutants are run in (`Rebase`): a styled `Sheet1` saved, then `mid` (which

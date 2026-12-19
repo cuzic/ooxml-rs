@@ -138,8 +138,12 @@ fn mutant_text_memo_by_name_is_killed() {
 /// rebase's census and the shadow equal a fresh open (`VERIFY_VIEWS_ONLY` compares a copied
 /// census with a scan and panics). The restage does not rebuild the census, so with
 /// `restage_first` the delete's narrowed rebuild keeps a stale slice for `Sheet1` (not touched):
-/// `VERIFY_NARROW` is off then, and the rebase must scan the replaced sheet.
-fn restaged_views_only_save_is_right(restage_first: bool) -> bool {
+/// `VERIFY_NARROW` is off then, and the rebase must scan the replaced sheet. `Err` holds the
+/// check's message or the panic's (review n2: the mutants are killed by the census check only).
+/// `VERIFY_VIEWS_ONLY`'s panic (`rebase.rs`).
+const COPIED_CENSUS_DIFFERS: &str = "a views-only sheet's copied census differs from a scan";
+
+fn restaged_views_only_save_is_right(restage_first: bool) -> Result<(), String> {
     let narrow = crate::workbook::VERIFY_NARROW.replace(!restage_first);
     let r = std::panic::catch_unwind(|| {
         let mut j = open(&base(), None);
@@ -153,9 +157,10 @@ fn restaged_views_only_save_is_right(restage_first: bool) -> bool {
         run_ops(&mut j, &[num("A2", 6.0)]);
         let out = j.save().unwrap();
         let mut fresh = open(&out, None);
-        check_shadow(&mut j, &mut fresh, "restaged").is_ok() && compare(&mut j, &mut fresh, "restaged").is_ok()
+        check_shadow(&mut j, &mut fresh, "restaged")?;
+        compare(&mut j, &mut fresh, "restaged")
     })
-    .unwrap_or(false);
+    .unwrap_or_else(|p| Err(p.downcast_ref::<String>().cloned().or_else(|| p.downcast_ref::<&str>().map(|s| (*s).to_owned())).unwrap_or_default()));
     crate::workbook::VERIFY_NARROW.set(narrow);
     r
 }
@@ -165,17 +170,19 @@ fn restaged_views_only_save_is_right(restage_first: bool) -> bool {
 /// longer reads the set: the rebase's check kills it).
 #[test]
 fn mutant_views_only_kept_on_a_registry_edit_is_killed() {
-    assert!(restaged_views_only_save_is_right(false));
+    restaged_views_only_save_is_right(false).unwrap();
     let _g = Guard::set(Hook::ViewsOnlyKeptOnRegistryEdit);
-    assert!(!restaged_views_only_save_is_right(false));
+    let e = restaged_views_only_save_is_right(false).unwrap_err();
+    assert!(e.contains(COPIED_CENSUS_DIFFERS), "killed by another failure: {e}");
 }
 
 /// Mutant: a sheet that was already detached (restaged from new text) is recorded too.
 #[test]
 fn mutant_views_only_takes_a_detached_sheet_is_killed() {
-    assert!(restaged_views_only_save_is_right(true));
+    restaged_views_only_save_is_right(true).unwrap();
     let _g = Guard::set(Hook::ViewsOnlyTakesDetached);
-    assert!(!restaged_views_only_save_is_right(true));
+    let e = restaged_views_only_save_is_right(true).unwrap_err();
+    assert!(e.contains(COPIED_CENSUS_DIFFERS), "killed by another failure: {e}");
 }
 
 /// A structural op after the delete rebuilds the workbook (`rebuild_narrow`), which clears the set:

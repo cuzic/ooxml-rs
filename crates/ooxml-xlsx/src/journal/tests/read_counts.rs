@@ -112,13 +112,14 @@ const PINNED: &[(&str, Counts)] = &[
     ("string: open", [1, 3, 1, 1, 9, 3, 0, 0]),
     ("string: string", [0, 0, 0, 0, 0, 0, 0, 0]),
     ("string: save after string", [0, 0, 0, 0, 3, 0, 0, 0]),
-    // ADR-0032 G2 (PR #623 m1): the full rebuild loads the workbook but its style and `sst`
-    // counts take the moved text memo (4 parts read, no sheet scanned; an open reads 9 and 3);
-    // the next session's string write after an insert, and its save, take the output's counts
+    // ADR-0032 G2 (PR #623 m1): the full rebuild loads the workbook but its style counts take
+    // the moved text memo (4 parts read; an open reads 9); the save carries no `t="s"` count of
+    // a re-rendered sheet (G2 note, decision (B)), so the full rebuild's `sst` counts and the
+    // next session's string write after an insert scan the 2 re-rendered sheets
     ("full: open", [1, 3, 1, 1, 9, 3, 0, 0]),
     ("full: num", [0, 0, 0, 1, 0, 0, 0, 0]),
-    ("full: save after num", [1, 3, 1, 1, 4, 0, 0, 0]),
-    ("full: string", [1, 3, 1, 3, 0, 0, 0, 0]),
+    ("full: save after num", [1, 3, 1, 1, 4, 2, 2, 0]),
+    ("full: string", [1, 3, 1, 3, 0, 2, 2, 0]),
     ("full: save after string", [0, 0, 0, 1, 4, 0, 0, 0]),
     ("delete: open", [1, 3, 1, 1, 9, 3, 0, 0]),
     ("delete: delete_sheet", [0, 0, 0, 0, 0, 1, 0, 8]),

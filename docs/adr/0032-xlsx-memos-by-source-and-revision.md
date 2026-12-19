@@ -512,17 +512,35 @@ output-byte change.
   `DeclineKeepsShadow` (review m5). The replay moves the memo into the fresh shadow.
 - **Across the rebase.** The save computes `output_scans` after C7 (always, not only when the refresh
   is deferred): by part name, the entry of every part whose current text has one, and for a dirty
-  census sheet whose tree's source has one, `max_s` and `shared` from the edits and no ids. After the
-  core rebase, `TextMemo::rekey` drops every entry of another archive and records the output entries
-  under the parts' new source ids; the deferred refresh then reads only the ids of the re-rendered
-  parts. `rebuild_from_package` moves the memo to the rebuilt workbook, so the full rebuild's
-  activation and `sst` counts take it (PR #623 m1). A failed save changes no entry.
+  census sheet whose tree's source has one, `max_s` from the edits, and no ids and no `shared`
+  (below). After the core rebase, `TextMemo::rekey` records the output entries under the parts' new
+  source ids; the deferred refresh then reads only the ids of the re-rendered parts. `publish`
+  drops every entry of another archive than the new Base's (`TextMemo::prune`), so a save that
+  fails after the rebase (the full rebuild's counts, the deferred refresh) keeps the Base's entries
+  too (PR #641 m1, `a_save_failed_after_the_rebase_keeps_the_text_memo`). `rebuild_from_package`
+  moves the memo to the rebuilt workbook, so the full rebuild's activation and `sst` counts take it
+  (PR #623 m1). A failed save drops no entry of the Base. A stale value needs two faults: the Base
+  published under the old archive id, and the prune keeping the old archive's entries (it prunes by
+  the shadow's archive, not by the id `publish` assigns). Either alone is safe; the first alone
+  loses hits and is killed by `a_string_write_takes_the_open_counts` and
+  `a_failed_save_keeps_the_text_memo` (review n1).
+- **§3's count delta is not carried** (decision (B), PR #641, 2026-12-19). `output_scans` does not
+  take `edited_shared` for a re-rendered sheet: the walk costs about as much as the `scan_sheet` it
+  would save (it re-reads each re-rendered old tag), it is paid on every save that re-renders a
+  large sheet, and it pays off only when the next session activates the string registry again
+  (a structural op, a replay, the full rebuild) before that sheet is re-rendered again. With it
+  the save after `insert_rows` at 100,000 rows took about 1,390 ms against `main`'s 1,071 ms
+  (+24% to +27%, measured three times; a prefilter that skips old tags without `t` brought it to
+  1,224 ms, still +14%). R4's use of `edited_shared` within a session is unchanged. Optional
+  follow-up: that prefilter in `SharedDelta::walk` (it speeds R4 as well), or one walk for the
+  style and the count delta, after which carrying the count can be measured again.
 - **Read counts** (`journal/tests/read_counts.rs`): no pinned count changed, up or down (the
   sheets "rename" and "delete" restage were already served through `views_only` or by a clean
-  tree). New phases (PR #623 m1): `full: save after num` reads 4
-  style parts and no sheet (an open reads 9 and 3), and `full: string` / `full: save after string`
-  (an insert, then a string write) read no `sst` sheet. In `sst_scan.rs`, the string writes after a
-  structural op in the session after a save now take the counts (2 and 2 sheets, was 0: the save
+  tree). New phases (PR #623 m1): `full: save after num` reads 4 style parts (an open reads 9) and
+  scans the 2 re-rendered sheets for their `sst` counts, as `full: string` does (an insert, then a
+  string write); `full: save after string` reads no sheet. `main` read 9 style parts and 3 sheets
+  in the full rebuild. In `sst_scan.rs`, the string writes after a structural op in the session
+  after a save now take the count of the sheet the save did not re-render (1 and 1, was 0: the save
   kept none).
 - **The non-deferred refresh** (`SERIALIZE_ONCE` off, tests only) runs with the memo before the
   serialization and records nothing of the edited texts. `the_deferred_refresh_equals_the_refresh_
@@ -572,7 +590,15 @@ output-byte change.
   about 150 ms (the style delta, as `output_memo` did) to about 460 ms: the count delta
   (`edited_shared`) that §3 asks the save to take as well walks every re-rendered row again. It
   saves the next session a `scan_sheet` of the sheet (about 400 ms at 100,000 rows) only when that
-  session activates the string registry again. Left to the owner (PR Open questions).
+  session activates the string registry again. Decided (B): the count is not carried (above).
+  After (B), `save_fixed_cost` at 100,000 rows, release, `tools/heavy.sh`, each value a median of 3,
+  three invocations alternating with `main` 73f06964 (1-minute load 7.1 → 5.7):
+
+  | `save_fixed_cost` | `main` | After (B) |
+  |---|---|---|
+  | save after a no-op write | 154.0 / 160.3 / 160.1 → 160.1 ms | 149.4 / 145.5 / 150.8 → 149.4 ms |
+  | save after one number write | 264.7 / 281.7 / 278.3 → 278.3 ms | 261.4 / 258.5 / 270.5 → 261.4 ms |
+  | save after `insert_rows(5, 1)` | 1,081.8 / 1,071.5 / 1,071.4 → 1,071.5 ms | 1,045.0 / 1,092.4 / 1,045.6 → 1,045.6 ms |
 
 ## Alternatives considered
 

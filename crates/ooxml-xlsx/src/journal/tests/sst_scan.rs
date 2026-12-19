@@ -279,10 +279,11 @@ fn a_string_write_takes_the_open_counts() {
             assert!(none.iter().all(|&n| n == 0), "{text:?}: {none:?}");
             // sheets that took their count, per step ("y" is the value `A1` already holds, which
             // R1 skips: the registry it activated does not outlive the insert); after a `Rebase`
-            // save the memo holds the output's counts (ADR-0032 §3), which the activations after
+            // save the memo holds the counts of the sheets the save did not re-render (ADR-0032
+            // §3; a re-rendered sheet's count is not carried, G2 note), which the activations after
             // the structural ops take
             let first = if text == "y" { [2, 0, 2, 4, 0, 0, 4, 0] } else { [2, 0, 0, 2, 0, 0, 2, 0] };
-            let second = [0, 0, 0, 2, 0, 0, 2, 0];
+            let second = [0, 0, 0, 1, 0, 0, 1, 0];
             assert_eq!(hits, [first, second].concat(), "{text:?}");
         }
     }

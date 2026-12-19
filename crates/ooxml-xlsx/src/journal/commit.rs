@@ -355,7 +355,7 @@ impl Journal {
         let rebased = rebased.inspect_err(|_| super::rebase::note_reason(super::rebase::Reason::RebaseErr));
         rebased?;
         Journal::configure_shadow(&mut self.shadow);
-        // the output's entries under the new keys; the old archive's are pruned
+        // the output's entries under the new keys; the old archive's are pruned by `publish`
         self.shadow.text_memo.rekey(&self.shadow.pkg, refresh.output);
         if full {
             // ADR-0029 §1: the counts as `Journal::open` reads them, from the moved memo
@@ -916,6 +916,8 @@ impl Journal {
         // and the key index is seeded from them (J3a).
         let records = self.compact_records();
         self.base = (new_base, rebased.as_ref().map_or_else(ooxml_core::ArchiveId::fresh, |r| r.0));
+        // review m1: pruned here, not in `rekey`, so a save that fails after the rebase keeps the Base's entries
+        self.shadow.text_memo.prune(self.shadow.pkg.archive_id());
         #[cfg(not(test))]
         let () = stale;
         if let Some((_, counts, sst)) = rebased {
