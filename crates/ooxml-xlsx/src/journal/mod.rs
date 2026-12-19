@@ -212,6 +212,9 @@ pub(crate) struct Journal {
     /// (`ScanMemo`): the next save reads again only the parts the session re-renders. `None`
     /// after an open, a failed save or a save without an active style registry.
     style_scan: Option<crate::registry::styles::ScanMemo>,
+    /// The DEFLATE level of the parts a save writes fresh (ADR-0030 D4); the
+    /// save sets it on the shadow's package, so a replayed shadow keeps it.
+    pub(super) deflate_level: u8,
     /// Bumped on every append, recovery, replay and save (and, in J3, every
     /// truncate): the calc-inputs cache is valid for one generation.
     generation: u64,
@@ -383,6 +386,7 @@ impl Journal {
             calc_cache: None,
             style_comparison: StyleComparison::default(),
             style_scan,
+            deflate_level: 6,
             generation: 0,
             stale: None,
             quiet_keys: false,

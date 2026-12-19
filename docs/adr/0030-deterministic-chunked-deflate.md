@@ -539,6 +539,57 @@ D3 is implemented as §4 says. What the implementation fixed that the text left 
   The whole save (`to_bytes_rebasable`) gains about 27 ms while the entry point gains about 80 ms;
   where the other ~50 ms goes is not measured (follow-up, PR #632 round 1 n2).
 
+### Post-acceptance note (2026-12-19, D4)
+
+D4 is implemented as §6 says. What the implementation fixed that the text left open:
+
+- **Public API:** `Journal::set_deflate_level(level: u8) -> Result<()>`. 0–9, 6 until called; a
+  level above 9 is `Err(InvalidArgument)` (no cell) and changes nothing, so the next save is
+  byte-identical to one without the call (`the_deflate_level_of_a_journal`). The level is a
+  setting of the Journal, not an op: it is not logged and `truncate` keeps it. It takes effect
+  at the next commit and applies to every part that commit writes fresh, chunked or not;
+  raw-copied parts keep their bytes (a commit with no op returns the Base). Plain `Workbook`,
+  the export paths, the Python binding and the wasm crate do not get it (not in §6; left as a
+  follow-up if asked).
+- **Core** (`#[doc(hidden)]`): `Package::set_deflate_level(u8) -> Result<()>` (`Error::Package` above
+  9); a field of the `Package`, copied by `fork`. The Journal keeps its own level and sets it on
+  the shadow's package right before it serializes, so a shadow rebuilt by replay or by
+  ADR-0029's full rebuild cannot lose it.
+- **Level 0 and non-chunked parts:** zip's `start_file` refuses level 0 for `Deflated` (its range
+  starts at `Compression::fast()`). So at a level other than 6 a fresh part that is not chunked
+  is written as **one chunk** of the §1 writer (full flush, `03 00`, the one-entry zip), whatever
+  its size; it builds no table. At 6 nothing changes: such a part still goes through
+  `start_file` with the default options, and the bytes of every save are those of D3
+  (`every_level_reads_back_and_six_is_the_default` compares with a package never given a
+  level). Past the §2 size guard zip writes the level itself, and level 0 is written at 1 there
+  (`the_size_guard_writes_every_level`). Memory: such a part (a large `sharedStrings.xml`, say)
+  is now held deflated whole, then copied into the one-entry zip, so at level 0 the peak is about
+  twice its text, as for a chunked part since D1; at 6 it is streamed through `start_file` as before.
+- **Reuse (m3):** a table records the level its chunks were written at (`ChunkTable::new` takes
+  it), and `reusable` reuses nothing at another level. The mutant `ChunkReuseAnyLevel` (the
+  level left out of the check, the equivalent mutant D3 left alive) is killed by
+  `a_table_is_reused_only_at_its_level`: after a level-6 save, a save at level 3 equals a reopen
+  of the previous output with the same edit at level 3, byte for byte. The Journal test
+  `a_level_change_writes_a_reopens_bytes` checks the same through the Journal, also across a
+  failed save and its replay.
+- **Numbers:** release, `tools/heavy.sh`, median of 3, the 32-thread host. The writer's entry point
+  alone on the 100k fixture's rows (`chunked_level_time` in `ooxml-core`, 38.8 MB of text, 99
+  chunks), three runs, load average 10.00 → 9.46, 9.63 → 9.09 and 9.09 → 9.21:
+
+  | Level | Inline ms | 8 workers ms | Entry bytes |
+  |---|---|---|---|
+  | 1 | 50.3 / 49.2 / 51.0 | 9.4 / 9.4 / 10.1 | 6,688,274 |
+  | 3 | 135.6 / 144.4 / 137.5 | 26.8 / 22.7 / 22.1 | 4,163,635 |
+  | 6 | 643.9 / 648.5 / 643.0 | 97.2 / 90.5 / 89.8 | 4,099,890 |
+  | 9 | 1,211.9 / 1,219.1 / 1,212.4 | 164.8 / 165.8 / 165.6 | 3,954,107 |
+
+  Level 3 at 8 workers meets the D4 bound (≤ 25 ms) in the second and third runs and misses it
+  by 1.8 ms in the first, whose level 6 was also 7% slower than the others. `Package::to_bytes`
+  of the xlsx fixture with the sheet set afresh (`chunked_level_save_time`, the whole save; load
+  9.21 → 9.21): level 1 69.2 ms (entry 6,688,489 bytes, +63%), 3 73.1 ms (4,163,814, +1.6%),
+  6 141.8 ms (4,100,069, the D2/D3 bytes), 9 212.9 ms (3,954,286, −3.6%). The fixed part of the
+  save outside deflate (about 50 ms, PR #632 round 1 n2) is why level 1 and 3 differ little there.
+
 ## Alternatives considered
 
 - **(b) alone: a lower default level.** Level 3 is 5.1× faster and 1.5% larger, and it helps wasm's

@@ -134,6 +134,13 @@ fn walk() -> BTreeSet<&'static str> {
     w.step("set_part", &[APP], |p| p.set_part(APP, b"<Properties/>".to_vec()).unwrap());
     w.step("set_part", &[APP], |p| p.set_part(APP, b"<Properties><x/></Properties>".to_vec()).unwrap());
     w.step("set_chunk_boundaries", &[], |p| p.set_chunk_boundaries("application/xml", |_| Vec::new()));
+    // the level changes no content: no part draws a number
+    w.step("set_deflate_level", &[], |p| {
+        let before = snap(p);
+        p.set_deflate_level(1).unwrap();
+        p.set_deflate_level(6).unwrap();
+        assert_eq!(snap(p), before);
+    });
     // `apply` with a plan of each kind
     w.step("apply", &[WB_RELS], |p| {
         let mut plan = RegistryPlan::new(p);
@@ -193,6 +200,7 @@ fn walk() -> BTreeSet<&'static str> {
     // refusals change nothing
     w.refused("reset_part", |p| p.reset_part(SHEET));
     w.refused("set_part", |p| p.set_part("xl/none.xml", b"<x/>".to_vec()));
+    w.refused("set_deflate_level", |p| p.set_deflate_level(10));
     // a plan and a rebase made before a change are stale
     let mut plan = RegistryPlan::new(&w.pkg);
     plan.add_relationship(&w.pkg, Some(WB), REL_CUSTOM, Target::External("https://example.invalid/c".into())).unwrap();

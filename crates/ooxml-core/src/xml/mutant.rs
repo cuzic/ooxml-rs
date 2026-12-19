@@ -75,6 +75,8 @@ pub(crate) enum Mutant {
     ChunkReuseAnySource,
     /// ADR-0030 D3: a rebase refused as stale has installed its tables already.
     ChunkTablesBeforeCheck,
+    /// ADR-0030 D4 (m3): a table is reused whatever level it was written at.
+    ChunkReuseAnyLevel,
     /// ADR-0032 G1: the named `Package` method changes a part without a new revision number.
     RevSkipped(&'static str),
     /// ADR-0032 G1: the revision counter is per package (a fork copies it), not per process.
