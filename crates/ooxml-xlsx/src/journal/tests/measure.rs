@@ -1032,6 +1032,7 @@ fn structural_ops_cost() {
             }
             let mut t = Vec::new();
             let mut seqs = Vec::new();
+            let mut appends = Vec::new();
             for _ in 0..runs {
                 let mut with_extra = Workbook::from_bytes(base.clone()).unwrap();
                 with_extra.add_sheet("Extra", 1).unwrap();
@@ -1046,6 +1047,7 @@ fn structural_ops_cost() {
                 }
                 crate::workbook::PROF.with(|p| p.borrow_mut().clear());
                 let ta = micros(|| { j.append(Api::Native, op.clone()).unwrap(); }) / 1e3;
+                appends.push(ta);
                 if std::env::var_os("OOXML_PHASES").is_some() {
                     crate::workbook::PROF.with(|p| println!("    journal {name} append {ta:.1} ms phases: {:?}", p.borrow()));
                 }
@@ -1065,7 +1067,7 @@ fn structural_ops_cost() {
                 }
             }
             let (a, q) = (median(t), median(seqs));
-            println!("  journal {name:<14} save+rebase {a:8.1} ms ({:.2}x of a sequential to_bytes {q:.1} ms)", a / q);
+            println!("  journal {name:<14} append {:8.1} ms   save+rebase {a:8.1} ms ({:.2}x of a sequential to_bytes {q:.1} ms)", median(appends), a / q);
         }
     }
     #[cfg(test)]

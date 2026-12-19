@@ -452,11 +452,11 @@ fn log_calc_flags(j: &Journal, model: &Model) -> (bool, bool, Vec<Cell>) {
     };
     for l in j.log() {
         match &l.op {
-            Op::Structural { calc, .. } => add(calc.removes_calc_chain, calc.needs_full_calc, calc.strips.iter().map(|&(s, r, c)| test_id(s, r, c)).collect()),
+            Op::Structural { calc, .. } => add(calc.removes_calc_chain, calc.needs_full_calc, calc.strips.iter().filter(|&&(s, _, _)| j.sheet_index_of(s).is_some()).map(|&(s, r, c)| test_id(s, r, c)).collect()),
             Op::Splice { steps, .. } => {
                 for st in steps {
                     if let SpliceStep::Structural { calc, .. } = st {
-                        add(calc.removes_calc_chain, calc.needs_full_calc, calc.strips.iter().map(|&(s, r, c)| test_id(s, r, c)).collect());
+                        add(calc.removes_calc_chain, calc.needs_full_calc, calc.strips.iter().filter(|&&(s, _, _)| j.sheet_index_of(s).is_some()).map(|&(s, r, c)| test_id(s, r, c)).collect());
                     }
                 }
             }
@@ -941,10 +941,13 @@ impl Pair {
             // every cell the sequential op stripped is in a logged record (the
             // shadow runs under `Deferred`, so its records list at least those)
             let logged: BTreeSet<Cell> = strips.into_iter().collect();
+            // (a strip on a sheet deleted since is not in any save, ADR-0031 C1: a copy deleted later)
+            let alive: BTreeSet<usize> = (0..j.sheets.len()).map(|i| self.model.sheet_id(i)).collect();
+            let wanted: BTreeSet<Cell> = self.seq_rec.structural_strips.iter().filter(|c| alive.contains(&c.0)).copied().collect();
             assert!(
-                self.seq_rec.structural_strips.is_subset(&logged),
+                wanted.is_subset(&logged),
                 "the Journal's records lack {:?}",
-                self.seq_rec.structural_strips.difference(&logged).collect::<Vec<_>>()
+                wanted.difference(&logged).collect::<Vec<_>>()
             );
             (chain, full)
         } else {
