@@ -93,6 +93,17 @@ pub(crate) enum OpKind {
     /// epoch-closing, logged by sheet id. `Set` is workbook-scoped;
     /// `PrintRefs` is on `OpInput::sheet`.
     Names(NameCall),
+    /// A table or table column rename (ADR-0031 §5, unit R): epoch-closing, workbook-scoped.
+    /// Tables are named by name (ops replay in order), so the call is logged as given.
+    Table(TableCall),
+}
+
+/// A table rename (ADR-0031 §5): `rename_table(old, new)` or
+/// `rename_table_column(table, old, new)`.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) enum TableCall {
+    Rename { old: String, new: String },
+    RenameColumn { table: String, old: String, new: String },
 }
 
 /// One edit of `set_defined_names`: the scope is a sheet position as the
@@ -527,6 +538,8 @@ pub(crate) enum Op {
     },
     /// A name op (ADR-0031 §3): its record is in `Journal::calcs`, by seq.
     Names(NameLogged),
+    /// A table rename (ADR-0031 §5): its record is in `Journal::calcs`, by seq.
+    Table(TableCall),
 }
 
 /// One sub-step of a logged splice. The structural steps are in the
@@ -875,6 +888,8 @@ pub(crate) fn apply_seq(wb: &mut Workbook, input: &OpInput) -> Result<()> {
         OpKind::Names(NameCall::PrintRefs { titles, formulas }) => {
             wb.worksheet_by_index(input.sheet)?.set_print_references(*titles, formulas)
         }
+        OpKind::Table(TableCall::Rename { old, new }) => wb.rename_table(old, new).map(drop),
+        OpKind::Table(TableCall::RenameColumn { table, old, new }) => wb.rename_table_column(table, old, new).map(drop),
         OpKind::Cell { at, call } => {
             if let CellCall::StyleXf(x, base) = call {
                 // by content, crate-private (T5b): the one non-public call

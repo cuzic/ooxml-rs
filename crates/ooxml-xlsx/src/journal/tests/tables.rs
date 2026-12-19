@@ -1,0 +1,456 @@
+//! Table renames as Journal ops (ADR-0031 §5, unit R): the record (the product change), the
+//! epoch, the header cell as a target and its echo (round 1 B2), the no-op rule, the narrowed
+//! rebuild, truncation, faults, refusals, the save's outcome, and the mutants
+//! `TableRenameNoRecord`, `HeaderNotTarget`, `EchoKeptOnTableRename`, `HeaderEchoKept`,
+//! `TableNoEpoch`.
+
+use super::commit::run_ops;
+use super::fixed::rezip_replace;
+use super::fixtures::position_workbook_flat;
+use super::*;
+use crate::journal::ids::Epoch;
+use crate::journal::op::{Field, Key, TableCall};
+use crate::journal::sheets::SheetMutant;
+use crate::workbook::NARROWED;
+
+pub(super) fn rename(old: &str, new: &str) -> OpInput {
+    OpInput { sheet: 0, kind: OpKind::Table(TableCall::Rename { old: old.into(), new: new.into() }) }
+}
+
+pub(super) fn rename_col(table: &str, old: &str, new: &str) -> OpInput {
+    OpInput { sheet: 0, kind: OpKind::Table(TableCall::RenameColumn { table: table.into(), old: old.into(), new: new.into() }) }
+}
+
+/// The position fixture with the table `Sales` on `Sheet1!E1:F3` (headers `h1`, `h2`), a
+/// headerless table `Bare` on `Sheet2!C1:D2`, and on `Sheet1` the formulas
+/// `G1 = ROWS(INDIRECT("Sales[h1]"))` (2), `G2 = Sales[[#Headers],[h1]]&"x"` ("h1x") and
+/// `G3 = SUM(Sales[h1])` (7), with their caches. `dimension` is left at the fixture's
+/// `A1:C8`, so a header write outside it grows it (C5).
+pub(super) fn sales_base() -> Vec<u8> {
+    let mut wb = Workbook::from_bytes(position_workbook_flat()).unwrap();
+    {
+        let mut ws = wb.worksheet_by_index(0).unwrap();
+        ws.cell_mut(0, 4).unwrap().set_string("h1").unwrap();
+        ws.cell_mut(0, 5).unwrap().set_string("h2").unwrap();
+        for (r, v) in [(1, 3.0), (2, 4.0)] {
+            ws.cell_mut(r, 4).unwrap().set_number(v).unwrap();
+            ws.cell_mut(r, 5).unwrap().set_number(v * 10.0).unwrap();
+        }
+        ws.add_table(crate::Table::new(crate::CellRange::parse("E1:F3").unwrap()).name("Sales")).unwrap();
+    }
+    {
+        let mut ws = wb.worksheet_by_index(1).unwrap();
+        ws.add_table(crate::Table::new(crate::CellRange::parse("C1:D2").unwrap()).name("Bare").header_row(false)).unwrap();
+    }
+    let bytes = wb.to_bytes().unwrap();
+    let xml = sheet1(&bytes);
+    let dim = &xml[xml.find("<dimension ref=\"").unwrap()..];
+    let dim = &dim[..dim.find("/>").unwrap() + 2];
+    let bytes = rezip_replace(&bytes, "xl/worksheets/sheet1.xml", dim, r#"<dimension ref="A1:C8"/>"#);
+    // the caches a calculating application would have written
+    let row = |b: &[u8], next: u32, c: &str| rezip_replace(b, "xl/worksheets/sheet1.xml", &format!("</row><row r=\"{next}\">"), &format!("{c}</row><row r=\"{next}\">"));
+    let bytes = row(&bytes, 2, r#"<c r="G1"><f>ROWS(INDIRECT("Sales[h1]"))</f><v>2</v></c>"#);
+    let bytes = row(&bytes, 3, r#"<c r="G2" t="str"><f>Sales[[#Headers],[h1]]&amp;"x"</f><v>h1x</v></c>"#);
+    row(&bytes, 4, r#"<c r="G3"><f>SUM(Sales[h1])</f><v>7</v></c>"#)
+}
+
+fn part(bytes: &[u8], name: &str) -> String {
+    let pkg = ooxml_core::Package::from_bytes(bytes.to_vec()).unwrap();
+    String::from_utf8(pkg.read_part(name).unwrap().to_vec()).unwrap()
+}
+
+fn sheet1(bytes: &[u8]) -> String {
+    part(bytes, "xl/worksheets/sheet1.xml")
+}
+
+/// The `<c>` element of `a1` in `xml`.
+fn cell_xml(xml: &str, a1: &str) -> String {
+    let start = xml.find(&format!(r#"<c r="{a1}""#)).unwrap_or_else(|| panic!("no {a1} in {xml}"));
+    let end = start + xml[start..].find("</c>").map_or_else(|| xml[start..].find("/>").unwrap() + 2, |e| e + 4);
+    xml[start..end].to_owned()
+}
+
+/// The rebuilds run so far: the narrowed ones (reused, not) and the whole ones.
+fn rebuilds() -> ((u32, u32), u32) {
+    (NARROWED.with(std::cell::Cell::get), crate::read_counts::get()[crate::read_counts::Read::WholeLoad as usize])
+}
+
+/// The Journal over `base` after `ops` (with `m`), saved; asserts the save's outcome
+/// (`full`: ADR-0029's outcome 2, else outcome 1).
+fn save_with(base: &[u8], ops: &[OpInput], m: Option<SheetMutant>, full: bool) -> Vec<u8> {
+    let mut j = Journal::open(base.to_vec()).unwrap();
+    j.sheet_mutant = m;
+    run_ops(&mut j, ops);
+    let (rebased, fulls) = (super::rebase::outcomes(), super::rebase::full_outcomes());
+    let out = j.save().unwrap();
+    assert_eq!(super::rebase::outcomes(), rebased + 1, "the save is rebased");
+    assert_eq!(super::rebase::full_outcomes(), fulls + u32::from(full), "outcome {}", if full { 2 } else { 1 });
+    out
+}
+
+/// Oracle 1 (P, the cache and changed-set predicates) and the live save (outcome 1).
+fn check(base: &[u8], ops: &[OpInput]) -> Vec<u8> {
+    run(base, ops.to_vec()).finish_live();
+    save_with(base, ops, None, false)
+}
+
+/// Oracle 1 with a mutant on: `true` when it holds.
+fn holds_with(base: &[u8], ops: &[OpInput], m: SheetMutant) -> bool {
+    let (base, ops) = (base.to_vec(), ops.to_vec());
+    std::panic::catch_unwind(move || {
+        let mut p = Pair::new(&base);
+        p.j.sheet_mutant = Some(m);
+        for op in ops {
+            let _ = p.step(op);
+        }
+        p.finish_live();
+    })
+    .is_ok()
+}
+
+/// Replay rebuilds the shadow byte for byte, and its `calcs` and epoch (oracle 12).
+fn replays(base: &[u8], ops: &[OpInput]) -> bool {
+    let mut j = Journal::open(base.to_vec()).unwrap();
+    run_ops(&mut j, ops);
+    let before = (j.shadow().to_bytes().unwrap(), j.calcs.clone(), j.epoch, j.carried.clone());
+    j.rebuild().unwrap();
+    before == (j.shadow().to_bytes().unwrap(), j.calcs.clone(), j.epoch, j.carried.clone())
+}
+
+fn content_key(j: &Journal, sheet: usize, a1: &str) -> Key {
+    j.field_key(sheet, at(a1), Field::Content)
+}
+
+// ---------------------------------------------------------------- the record (§5 product change)
+
+/// The fixed case of §5: `ROWS(INDIRECT("Sales[h1]"))` with a cache, a session write, the rename:
+/// the sequential side strips the cache (an `Everything` formula), and only the op's record
+/// carries that strip to the Journal's save. `read_range` masks it before the save.
+#[test]
+fn a_table_rename_strips_an_indirect_cache_through_its_record() {
+    let base = sales_base();
+    let ops = vec![num("A8", 5.0), rename("Sales", "Sales2")];
+    let mut j = Journal::open(base.clone()).unwrap();
+    run_ops(&mut j, &ops);
+    assert!(j.calcs.contains_key(&2), "the op's record is kept by seq");
+    let read = j.read_range(0, crate::CellRange::parse("G1").unwrap(), &crate::ReadOptions::default()).unwrap();
+    assert_eq!(read.cells[0].value, crate::ReadValue::Blank, "the pending strip is masked");
+    let out = check(&base, &ops);
+    assert_eq!(cell_xml(&sheet1(&out), "G1"), r#"<c r="G1"><f>ROWS(INDIRECT("Sales[h1]"))</f></c>"#);
+    assert!(cell_xml(&sheet1(&out), "G3").contains("SUM(Sales2[h1])"));
+    assert!(part(&out, "xl/tables/table1.xml").contains(r#"name="Sales2""#));
+}
+
+#[test]
+fn mutant_table_rename_no_record_keeps_the_stale_cache() {
+    let base = sales_base();
+    // no cell write: R3 would seed every `Everything` formula from it, record or not
+    let ops = vec![rename("Sales", "Sales2")];
+    assert_eq!(cell_xml(&sheet1(&check(&base, &ops)), "G1"), r#"<c r="G1"><f>ROWS(INDIRECT("Sales[h1]"))</f></c>"#);
+    let out = save_with(&base, &ops, Some(SheetMutant::TableRenameNoRecord), false);
+    assert!(cell_xml(&sheet1(&out), "G1").contains("<v>2</v>"), "the mutant keeps the cache");
+    assert!(!holds_with(&base, &ops, SheetMutant::TableRenameNoRecord), "oracle 1's cache predicate kills it");
+}
+
+/// Round 1 n1: a refused rename leaves no record behind, though the call before it left one.
+#[test]
+fn a_refused_rename_leaves_no_record() {
+    let mut wb = Workbook::from_bytes(sales_base()).unwrap();
+    wb.set_calc_policy(crate::workbook::CalcPolicy::Deferred);
+    wb.rename_table("Sales", "Sales2").unwrap();
+    assert!(wb.take_structural_calc().is_some(), "a rename records");
+    wb.set_defined_name("Nn", "Sheet1!$A$1", None, None).unwrap();
+    assert!(wb.rename_table("Nope", "X").is_err());
+    assert!(wb.take_structural_calc().is_none(), "the refused rename reset the name edit's record");
+    wb.set_defined_name("Nn", "Sheet1!$A$2", None, None).unwrap();
+    assert!(wb.rename_table_column("Sales2", "nope", "X").is_err());
+    assert!(wb.take_structural_calc().is_none(), "the refused column rename too");
+}
+
+// ---------------------------------------------------------------- the header cell (§5)
+
+/// A header rename with a dependent: the header is a target, carried when the epoch closes; the
+/// dependent's text is rewritten and its cache stripped through the record; the op is keyed
+/// `Key::Barrier(seq)` and closes every snapshot.
+#[test]
+fn a_column_rename_carries_its_header_and_closes_the_epoch() {
+    let base = sales_base();
+    let ops = vec![num("A8", 5.0), rename_col("Sales", "h1", "h3")];
+    let mut j = Journal::open(base.clone()).unwrap();
+    run_ops(&mut j, &ops[..1]);
+    assert_eq!(j.open_snapshots(), 1);
+    run_ops(&mut j, &ops[1..]);
+    assert_eq!((j.open_snapshots(), j.epoch), (0, Epoch(1)), "every snapshot closed, the epoch bumped");
+    assert_eq!(super::barrier::barrier_seqs(&j), vec![2], "keyed `Key::Barrier(seq)` (§2.2)");
+    let header = j.cell_key(0, at("E1"));
+    assert!(j.carried.get(&header).is_some_and(|c| c.content_seq == Some(2)), "the header is carried with a content mark");
+    let out = check(&base, &ops);
+    let xml = sheet1(&out);
+    assert_eq!(cell_xml(&xml, "G2"), r#"<c r="G2"><f>Sales[[#Headers],[h3]]&amp;"x"</f></c>"#);
+    assert!(xml.contains(r#"<dimension ref="A1:G8"/>"#) || xml.contains(r#"<dimension ref="A1:E8"/>"#), "{xml}");
+    assert!(part(&out, "xl/tables/table1.xml").contains(r#"name="h3""#));
+}
+
+#[test]
+fn mutant_header_not_target_is_killed_by_oracle_1() {
+    let ops = vec![num("A8", 5.0), rename_col("Sales", "h1", "h3")];
+    assert!(!holds_with(&sales_base(), &ops, SheetMutant::HeaderNotTarget));
+}
+
+/// The round 9 M1 shape: `G1 = ROWS(INDIRECT("Sales[h1]"))` (cache 2) overwritten, the table
+/// renamed (the text stays, its value is now `#REF!`), `G1` written back: the closed epoch makes
+/// the write-back a formula without a cache, as sequentially (the record does not name `G1`: it
+/// held a number); without it R2 judges the write-back against the Base snapshot.
+#[test]
+fn the_round_9_m1_shape_across_a_table_rename() {
+    let text = r#"ROWS(INDIRECT("Sales[h1]"))"#;
+    let ops = vec![num("G1", 9.0), rename("Sales", "Sales2"), formula("G1", text)];
+    let out = check(&sales_base(), &ops);
+    assert_eq!(cell_xml(&sheet1(&out), "G1"), format!(r#"<c r="G1"><f>{text}</f></c>"#));
+    // the mutant saves something else (R2 judges the write-back against the open Base snapshot)
+    let bad = save_with(&sales_base(), &ops, Some(SheetMutant::TableNoEpoch), false);
+    assert_ne!(cell_xml(&sheet1(&bad), "G1"), cell_xml(&sheet1(&out), "G1"), "TableNoEpoch");
+    assert!(!holds_with(&sales_base(), &ops, SheetMutant::TableNoEpoch), "oracle 1 kills TableNoEpoch");
+}
+
+/// Round 1 B2: `set_string("h9")` on the header `F1` (header sync renames `h2`), then
+/// `rename_table_column("Sales", "h9", "h10")`: the header's echo has ended, and the normalized
+/// read and P give `h10`.
+#[test]
+fn round_1_b2_the_header_echo_ends() {
+    let base = sales_base();
+    let ops = vec![c1("F1", CellCall::String("h9".into())), rename_col("Sales", "h9", "h10")];
+    let mut j = Journal::open(base.clone()).unwrap();
+    run_ops(&mut j, &ops[..1]);
+    let key = content_key(&j, 0, "F1");
+    assert!(j.echo(&key).unwrap().is_some(), "live before the rename");
+    run_ops(&mut j, &ops[1..]);
+    assert!(j.echo(&key).unwrap().is_none(), "ended by the rename");
+    assert_eq!(j.echo_ends.get(&(key, 1)), Some(&2));
+    let read = j.read_normalized(0, at("F1")).unwrap();
+    assert_eq!(read.value, crate::CellValue::String("h10".into()));
+    j.rebuild().unwrap();
+    assert!(j.echo(&key).unwrap().is_none(), "a replay ends it again");
+    let out = check(&base, &ops);
+    assert!(part(&out, "xl/tables/table1.xml").contains(r#"name="h10""#));
+}
+
+#[test]
+fn mutant_header_echo_kept_is_killed_by_the_b2_case() {
+    let mut j = Journal::open(sales_base()).unwrap();
+    j.sheet_mutant = Some(SheetMutant::HeaderEchoKept);
+    run_ops(&mut j, &[c1("F1", CellCall::String("h9".into())), rename_col("Sales", "h9", "h10")]);
+    let key = content_key(&j, 0, "F1");
+    assert!(j.echo(&key).unwrap().is_some(), "the mutant keeps the stale `h9` echo");
+}
+
+/// A column rename on a headerless table has no target; one naming a missing column is the
+/// call's refusal (below).
+#[test]
+fn a_column_rename_without_a_header_row_has_no_target() {
+    let base = sales_base();
+    let ops = vec![num("A8", 5.0), rename_col("Bare", "Column1", "Qty")];
+    let mut j = Journal::open(base.clone()).unwrap();
+    run_ops(&mut j, &ops);
+    assert_eq!(j.current_seq(), 2, "logged");
+    assert!(j.carried.keys().all(|k| k.sheet == j.sheets[0]), "no cell of `Sheet2` is carried");
+    check(&base, &ops);
+    assert!(replays(&base, &ops));
+}
+
+// ---------------------------------------------------------------- echoes of rewritten formulas
+
+#[test]
+fn a_rename_ends_the_echo_of_a_session_formula_it_rewrites() {
+    let base = sales_base();
+    let ops = vec![formula("H1", "SUM(Sales[h2])"), formula("H2", "A1+1"), rename("Sales", "Sales2")];
+    let mut j = Journal::open(base.clone()).unwrap();
+    run_ops(&mut j, &ops);
+    let (h1, h2) = (content_key(&j, 0, "H1"), content_key(&j, 0, "H2"));
+    assert!(j.echo(&h1).unwrap().is_none(), "the shadow's text is now `SUM(Sales2[h2])`");
+    assert_eq!(j.echo_ends.get(&(h1, 1)), Some(&3));
+    assert!(j.echo(&h2).unwrap().is_some(), "a formula the rename left alone keeps its echo");
+    check(&base, &ops);
+    // the mutant keeps the stale text's echo
+    let mut j = Journal::open(base).unwrap();
+    j.sheet_mutant = Some(SheetMutant::EchoKeptOnTableRename);
+    run_ops(&mut j, &ops);
+    assert!(j.echo(&h1).unwrap().is_some(), "EchoKeptOnTableRename");
+}
+
+// ---------------------------------------------------------------- no-op calls (§2.5)
+
+#[test]
+fn a_rename_to_the_same_name_is_not_logged() {
+    let base = sales_base();
+    let mut j = Journal::open(base.clone()).unwrap();
+    run_ops(&mut j, &[num("A8", 2.0)]);
+    let (seq, len, bytes, epoch) = (j.current_seq(), j.log().len(), j.shadow().to_bytes().unwrap(), j.epoch);
+    let taken = rebuilds();
+    for op in [rename("Sales", "Sales"), rename("sales", "Sales"), rename_col("Sales", "h1", "h1"), rename_col("Bare", "Column2", "Column2")] {
+        assert_eq!(j.append(Api::Native, op.clone()).unwrap(), seq, "{op:?}");
+        assert_eq!((j.current_seq(), j.log().len(), j.epoch), (seq, len, epoch), "{op:?}: not logged");
+        assert_eq!(j.open_snapshots(), 1, "{op:?}: no snapshot closed");
+    }
+    assert!(j.shadow().to_bytes().unwrap() == bytes);
+    assert_eq!(rebuilds(), taken, "no rebuild ran");
+}
+
+// ---------------------------------------------------------------- the narrowed rebuild (§5 "Rebuild")
+
+#[test]
+fn a_table_rename_takes_the_narrowed_rebuild_once() {
+    for op in [rename("Sales", "Sales2"), rename_col("Sales", "h1", "h3"), rename_col("Bare", "Column1", "Qty"), rename_col("Sales", "h2", "H2")] {
+        let mut j = Journal::open(sales_base()).unwrap();
+        let before = rebuilds();
+        run_ops(&mut j, std::slice::from_ref(&op));
+        let after = rebuilds();
+        assert_eq!(j.current_seq(), 1, "{op:?}: logged");
+        // (a whole load in a test is `verify_narrow`'s)
+        assert_eq!(((after.0).0 - (before.0).0, (after.0).1 - (before.0).1), (1, 0), "{op:?}: the narrowed rebuild, taken once");
+    }
+}
+
+/// The product change does not change a `Workbook`'s output under the default policy: the same
+/// calls with the whole rebuild (`NARROW_OFF`) and with the identity map write the same bytes,
+/// and the record is not read there (ADR-0031 Consequences).
+#[test]
+fn the_product_change_keeps_the_default_output() {
+    let calls: [fn(&mut Workbook); 3] = [
+        |wb| drop(wb.rename_table("Sales", "Sales2").unwrap()),
+        |wb| drop(wb.rename_table_column("Sales2", "h1", "h3").unwrap()),
+        |wb| drop(wb.rename_table_column("Bare", "Column1", "Qty").unwrap()),
+    ];
+    let out = |narrow_off: bool| {
+        crate::workbook::NARROW_OFF.with(|c| c.set(narrow_off));
+        let mut wb = Workbook::from_bytes(sales_base()).unwrap();
+        for call in &calls {
+            call(&mut wb);
+            wb.worksheet_by_index(0).unwrap().cell_mut(9, 0).unwrap().set_string("after").unwrap();
+        }
+        crate::workbook::NARROW_OFF.with(|c| c.set(false));
+        wb.to_bytes().unwrap()
+    };
+    let (narrow, whole) = (out(false), out(true));
+    assert!(narrow == whole, "the identity map changes the output");
+    // and the first call's strips are applied (the policy strips; the record changes nothing)
+    assert_eq!(cell_xml(&sheet1(&whole), "G1"), r#"<c r="G1"><f>ROWS(INDIRECT("Sales[h1]"))</f></c>"#);
+}
+
+// ---------------------------------------------------------------- truncate, replay, faults
+
+#[test]
+fn a_rename_then_truncate_before_it_replays_without_it() {
+    let base = sales_base();
+    let ops = vec![num("A8", 5.0), rename("Sales", "Sales2"), rename_col("Sales2", "h1", "h3"), formula("H1", "SUM(Sales2[h3])")];
+    assert!(replays(&base, &ops));
+    check(&base, &ops);
+    for cut in 0..=ops.len() as u64 {
+        let mut j = Journal::open(base.clone()).unwrap();
+        run_ops(&mut j, &ops);
+        let fast = j.fast_stats.ineligible;
+        j.truncate(cut).unwrap();
+        if cut < 3 {
+            assert!(j.fast_stats.ineligible > fast, "cut {cut}: a table rename is never fast");
+        }
+        let mut t = Journal::open(base.clone()).unwrap();
+        run_ops(&mut t, &ops[..cut as usize]);
+        assert!(j.shadow().to_bytes().unwrap() == t.shadow().to_bytes().unwrap(), "cut {cut}");
+        assert_eq!((j.calcs.clone(), j.epoch), (t.calcs.clone(), t.epoch), "cut {cut}");
+        assert!(j.save().unwrap() == t.save().unwrap(), "cut {cut}");
+    }
+}
+
+/// A fault inside a table rename is undone by replay: `Internal` at seq n+1, the Journal not
+/// broken and equal to its never-failed twin, and the same op appended again takes the same seq.
+#[cfg(feature = "fault-injection")]
+#[test]
+fn a_fault_in_a_table_rename_is_undone_by_replay() {
+    use crate::journal::replay::tests::{feed, same, twin};
+    use crate::workbook::ApplyStep;
+    let base = sales_base();
+    let prefix = vec![num("A8", 2.0), c1("F1", CellCall::String("h9".into()))];
+    let mut reached = Vec::new();
+    let steps = [ApplyStep::Registry, ApplyStep::StructuralRebuild, ApplyStep::Strip, ApplyStep::Registries, ApplyStep::Target, ApplyStep::Index];
+    for (which, op) in [rename("Sales", "Sales2"), rename_col("Sales", "h9", "h3"), rename_col("Bare", "Column1", "Qty")].into_iter().enumerate() {
+        for step in steps {
+            let mut j = Journal::open(base.clone()).unwrap();
+            let ok = feed(&mut j, &prefix);
+            let n = ok.len() as u64;
+            j.shadow_mut().inject_apply_failure(step);
+            let Err(JournalError::Internal { seq, .. }) = j.append(Api::Native, op.clone()) else { continue };
+            reached.push((which, step));
+            assert_eq!(seq, n + 1, "{op:?} at {step:?}");
+            assert!(!j.broken, "{op:?} at {step:?}");
+            let mut t = twin(&base, &ok);
+            same(&mut j, &mut t);
+            assert_eq!(j.append(Api::Native, op.clone()).unwrap(), n + 1, "{op:?} at {step:?}");
+            t.append(Api::Native, op.clone()).unwrap();
+            same(&mut j, &mut t);
+            assert!(j.shadow().to_bytes().unwrap() == t.shadow().to_bytes().unwrap(), "{op:?} at {step:?}");
+        }
+    }
+    println!("faults reached: {reached:?}");
+    for which in 0..3 {
+        assert!(reached.iter().any(|&(w, _)| w == which), "no fault reached op {which}: {reached:?}");
+    }
+    assert!(reached.iter().any(|&(w, s)| w == 1 && s == ApplyStep::Target), "the header write: {reached:?}");
+}
+
+// ---------------------------------------------------------------- refusals (Err => byte-identical)
+
+#[test]
+fn a_refused_table_rename_changes_nothing() {
+    let base = sales_base();
+    for (what, op) in [
+        ("an unknown table", rename("Nope", "X")),
+        ("an invalid new name", rename("Sales", "1bad")),
+        ("a name in use", rename("Sales", "MyRange")),
+        ("another table's name", rename("Sales", "Bare")),
+        ("an unknown column", rename_col("Sales", "nope", "X")),
+        ("a duplicate column name", rename_col("Sales", "h1", "H2")),
+        ("an invalid column name", rename_col("Sales", "h1", "")),
+        ("a column of an unknown table", rename_col("Nope", "h1", "X")),
+    ] {
+        let mut j = Journal::open(base.clone()).unwrap();
+        run_ops(&mut j, &[num("A8", 2.0), c1("E1", CellCall::String("h1".into()))]);
+        let fp = (j.shadow().to_bytes().unwrap(), j.current_seq(), j.keys().clone(), j.open_snapshots(), j.epoch, j.calcs.clone(), j.carried.clone());
+        let taken = rebuilds();
+        let e = j.append(Api::Native, op.clone()).expect_err(what);
+        assert!(matches!(e, JournalError::Op(_)), "{what}: {e:?}");
+        let after = (j.shadow().to_bytes().unwrap(), j.current_seq(), j.keys().clone(), j.open_snapshots(), j.epoch, j.calcs.clone(), j.carried.clone());
+        assert!(after == fp, "{what}: the Journal changed");
+        assert_eq!(rebuilds(), taken, "{what}: no rebuild ran");
+        let key = content_key(&j, 0, "E1");
+        assert!(j.echo(&key).unwrap().is_some(), "{what}: the header's echo is live");
+        // the sequential call refuses the same way (oracle 1)
+        let mut p = Pair::new(&base);
+        p.step(num("A8", 2.0)).unwrap();
+        p.step(c1("E1", CellCall::String("h1".into()))).unwrap();
+        assert!(p.step(op).is_err(), "{what}");
+    }
+}
+
+// ---------------------------------------------------------------- the save's outcome (§5 "Save")
+
+/// A rename that rewrites a pivot cache's `worksheetSource/@name` re-renders a part outside the
+/// rebase's allowed set: ADR-0029's outcome 2 (the full rebuild), and oracle 1 holds.
+#[test]
+fn a_rename_that_rewrites_a_pivot_source_takes_the_full_rebuild() {
+    let ns = "http://schemas.openxmlformats.org/spreadsheetml/2006/main";
+    let mut pkg = ooxml_core::Package::from_bytes(sales_base()).unwrap();
+    pkg.add_part(
+        ooxml_core::PartNameRequest::Exact("xl/pivotCache/pivotCacheDefinition1.xml".into()),
+        "application/vnd.openxmlformats-officedocument.spreadsheetml.pivotCacheDefinition+xml",
+        format!(r#"<pivotCacheDefinition xmlns="{ns}"><cacheSource type="worksheet"><worksheetSource name="Sales"/></cacheSource></pivotCacheDefinition>"#).as_bytes(),
+    )
+    .unwrap();
+    let base = pkg.to_bytes().unwrap();
+    let ops = vec![num("A8", 5.0), rename("Sales", "Sales2")];
+    run(&base, ops.clone()).finish_live();
+    let out = save_with(&base, &ops, None, true);
+    assert!(part(&out, "xl/pivotCache/pivotCacheDefinition1.xml").contains(r#"name="Sales2""#));
+    // without the pivot part, the same ops take outcome 1
+    save_with(&sales_base(), &ops, None, false);
+}
+

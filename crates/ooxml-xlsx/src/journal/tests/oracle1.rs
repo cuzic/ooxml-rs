@@ -150,6 +150,72 @@ enum GenOp {
     SheetOp(SheetG),
     /// A defined-name edit or a print-reference list (ADR-0031 §3, unit N).
     Names(NameG),
+    /// A table rename, or what one needs around it (ADR-0031 §5, unit R).
+    Table(TableG),
+}
+
+/// A table rename (ADR-0031 §5, unit R), or the table and the structured-reference formula
+/// one needs around it, drawn by kind and indices into the tables of [`TableG::input`].
+#[derive(Clone, Debug)]
+pub(super) struct TableG {
+    kind: u8,
+    which: u8,
+    new: u8,
+}
+
+/// The tables a rename names: the two this generator adds (`Tq0` with headers, `Tq1` without),
+/// `Tq0` renamed, `bgen`'s first table, and one that does not exist.
+const TABLE_TABLES: [&str; 7] = ["Tq0", "Tq0", "Tq0", "Tr", "Tq1", "Table1", "Nope"];
+/// New table names: fresh ones, a case change, the same name, a defined name, an invalid one.
+const TABLE_NEW: [&str; 7] = ["Tr", "Ts", "TQ0", "Tq0", "Tr", "MyRange", "1bad"];
+/// Old column names: the defaults `add_table` gives, a renamed one, a case change, a missing one.
+const TABLE_OLD_COLS: [&str; 6] = ["Column1", "Column2", "Qty", "Column1", "column2", "Nope"];
+/// New column names: fresh, a case change, the same, a taken one, an empty one (refused).
+const TABLE_COLS: [&str; 6] = ["Qty", "Rate", "COLUMN1", "Column2", "Column1", ""];
+
+impl TableG {
+    /// The op that adds `Tq0` (first in a case with a table op).
+    pub(super) fn adding() -> Self {
+        TableG { kind: 0, which: 0, new: 0 }
+    }
+
+    pub(super) fn input(&self) -> OpInput {
+        use crate::journal::op::TableCall;
+        let table = TABLE_TABLES[usize::from(self.which) % TABLE_TABLES.len()].to_owned();
+        let col = |k: u8| TABLE_COLS[usize::from(k) % TABLE_COLS.len()].to_owned();
+        match self.kind % 8 {
+            // `Tq0` (headers `Column1`..) beside the fixtures' cells, `Tq1` without a header row
+            // (a case with a table op starts with adding `Tq0`, see `with_table`)
+            0 => {
+                let headers = self.which.is_multiple_of(2);
+                let range = if headers { "J1:K3" } else { "J7:K8" };
+                let t = crate::Table::new(crate::CellRange::parse(range).unwrap()).name(if headers { "Tq0" } else { "Tq1" }).header_row(headers);
+                barrier::barrier(0, None, BarrierCall::AddTable(t))
+            }
+            1..=3 => OpInput { sheet: 0, kind: OpKind::Table(TableCall::Rename { old: table, new: TABLE_NEW[usize::from(self.new) % TABLE_NEW.len()].to_owned() }) },
+            4..=6 => OpInput {
+                sheet: 0,
+                kind: OpKind::Table(TableCall::RenameColumn { table, old: TABLE_OLD_COLS[usize::from(self.which / 7) % TABLE_OLD_COLS.len()].to_owned(), new: col(self.new) }),
+            },
+            // a formula the renames rewrite (and an `Everything` one they strip)
+            _ => {
+                let text = ["SUM(Tq0[Column1])", "ROWS(INDIRECT(\"Tq0[Column1]\"))", "Tq0[[#Headers],[Column2]]&\"x\""][usize::from(self.new) % 3];
+                c1(["G1", "G2", "D10"][usize::from(self.which) % 3], CellCall::Formula(text.into()))
+            }
+        }
+    }
+}
+
+/// A case that draws a table op starts with adding `Tq0`, so its renames find a table.
+fn with_table(mut ops: Vec<GenOp>) -> Vec<GenOp> {
+    if ops.iter().any(|op| matches!(op, GenOp::Table(_))) {
+        ops.insert(0, GenOp::Table(TableG::adding()));
+    }
+    ops
+}
+
+pub(super) fn table_g_s() -> impl Strategy<Value = TableG> {
+    (any::<u8>(), any::<u8>(), any::<u8>()).prop_map(|(kind, which, new)| TableG { kind, which, new })
 }
 
 /// One name op, drawn by kind and indices into the tables of [`NameG::input`].
@@ -253,6 +319,7 @@ fn struct_or_sheet_s() -> impl Strategy<Value = GenOp> {
         1 => sheet_g_s().prop_map(GenOp::SheetOp),
         1 => name_g_s().prop_map(GenOp::Names),
         1 => tab_color_s(),
+        2 => table_g_s().prop_map(GenOp::Table),
     ]
 }
 
@@ -633,7 +700,7 @@ fn case_over(op: BoxedStrategy<GenOp>) -> impl Strategy<Value = Case> {
         1 => Just(Fx::OutOfOrder),
     ];
     (fx, prop::collection::vec(op, 1..=32), fault_s())
-        .prop_map(|(fx, ops, fault)| Case { fx, ops, fault })
+        .prop_map(|(fx, ops, fault)| Case { fx, ops: with_table(ops), fault })
 }
 
 /// Oracle 1 with structural ops drawn half the time, over the fixtures with
@@ -647,7 +714,7 @@ pub(super) fn structural_case_s() -> impl Strategy<Value = Case> {
     ];
     let op = prop_oneof![1 => keyed_op_s(), 1 => struct_or_sheet_s()];
     (fx, prop::collection::vec(op, 1..=10), fault_s())
-        .prop_map(|(fx, ops, fault)| Case { fx, ops, fault })
+        .prop_map(|(fx, ops, fault)| Case { fx, ops: with_table(ops), fault })
 }
 
 /// A keyed case with a chart sheet drawn in at a random place (J3e-a): the sources are
@@ -1134,6 +1201,7 @@ impl Resolver {
                 }
             }
             GenOp::Names(g) => g.input(),
+            GenOp::Table(g) => g.input(),
             // `drive` runs a structural op itself (it is not an `OpInput`)
             GenOp::Structural(_) | GenOp::SheetOp(_) => unreachable!("`drive` runs it itself"),
         }
@@ -1215,7 +1283,7 @@ fn reachable(kind: &OpKind) -> Vec<ApplyStep> {
     match kind {
         OpKind::Row { .. } | OpKind::Cols { .. } => vec![RangeFeature],
         // the generator draws no structural op until J2b; `structural.rs` injects its own faults
-        OpKind::Structural { .. } | OpKind::Splice { .. } | OpKind::Sheet(_) | OpKind::Names(_) => vec![],
+        OpKind::Structural { .. } | OpKind::Splice { .. } | OpKind::Sheet(_) | OpKind::Names(_) | OpKind::Table(_) => vec![],
         // the cell writes of `merge_clearing` and of a hyperlink's text
         OpKind::Barrier {
             call: BarrierCall::MergeClearing | BarrierCall::SetHyperlink(..),
@@ -1309,7 +1377,7 @@ fn barrier_name(c: &BarrierCall) -> &'static str {
 fn tally_skip(tally: &mut Tally, p: &Pair, input: &OpInput) {
     // a name op or a tab colour is never skipped (a no-op call logs nothing: the last entry is an
     // earlier op's)
-    if matches!(input.kind, OpKind::Names(_) | OpKind::Barrier { call: BarrierCall::SetTabColor(_), .. })
+    if matches!(input.kind, OpKind::Names(_) | OpKind::Table(_) | OpKind::Barrier { call: BarrierCall::SetTabColor(_), .. })
         || p.j.log().last().is_none_or(|o| o.applied)
     {
         return;
@@ -1335,7 +1403,7 @@ fn tally_skip(tally: &mut Tally, p: &Pair, input: &OpInput) {
             | CellCall::NamedStyle(_) => tally.skip_style += 1,
             _ => tally.skip_content += 1,
         },
-        OpKind::Row { .. } | OpKind::Cols { .. } | OpKind::Barrier { .. } | OpKind::Structural { .. } | OpKind::Splice { .. } | OpKind::Sheet(_) | OpKind::Names(_) => {
+        OpKind::Row { .. } | OpKind::Cols { .. } | OpKind::Barrier { .. } | OpKind::Structural { .. } | OpKind::Splice { .. } | OpKind::Sheet(_) | OpKind::Names(_) | OpKind::Table(_) => {
             unreachable!("row/col and barrier ops bypass R1 and are always applied (C2)")
         }
     }
@@ -1689,7 +1757,8 @@ fn the_structural_generator_accepts_and_refuses_structural_ops() {
     let mut runner = TestRunner::deterministic();
     let (mut drawn, mut accepted) = (0usize, 0usize);
     let mut kinds = std::collections::HashSet::new();
-    for _ in 0..120 {
+    // 150 cases (120 before ADR-0031 R's table ops took part of the structural slot)
+    for _ in 0..150 {
         let case = structural_case_s().new_tree(&mut runner).unwrap().current();
         drawn += case.ops.iter().filter(|o| matches!(o, GenOp::Structural(_))).count();
         let p = drive(&case, &mut Tally::default(), &mut FaultQueue::new());
@@ -1827,7 +1896,8 @@ fn the_structural_generator_draws_name_ops() {
     use proptest::test_runner::TestRunner;
     let mut runner = TestRunner::deterministic();
     let (mut drawn, mut logged) = (0, 0);
-    for _ in 0..128 {
+    // 160 cases (128 before ADR-0031 R's table ops took part of the structural slot)
+    for _ in 0..160 {
         let case = structural_case_s().new_tree(&mut runner).unwrap().current();
         drawn += case.ops.iter().filter(|op| matches!(op, GenOp::Names(_))).count();
         let mut p = drive(&case, &mut Tally::default(), &mut FaultQueue::new());
@@ -1871,6 +1941,43 @@ fn the_structural_generator_draws_tab_colour_ops() {
     assert!(logged >= 20, "logged tab colour ops {logged} of {drawn}");
     assert!(drawn - logged >= 10, "refused or no-op tab colour ops {}", drawn - logged);
     assert!(with_sheet_ops >= 5, "logged tab colours in cases with sheet ops {with_sheet_ops}");
+}
+
+/// ADR-0031 R: the structural generator draws table renames; a floor of them is logged (table
+/// and column renames, some writing a header), some are refused or no-ops. Each case meets
+/// oracle 1 and replays byte for byte (oracle 12). The generator adds no pivot cache or chart,
+/// so its saves take outcome 1 only (ADR-0029's outcome 2 is the fixed case's).
+#[test]
+fn the_structural_generator_draws_table_renames() {
+    use crate::journal::op::{Op, TableCall};
+    use proptest::strategy::ValueTree;
+    use proptest::test_runner::TestRunner;
+    let mut runner = TestRunner::deterministic();
+    let is_rename = |op: &GenOp| matches!(op, GenOp::Table(g) if (1..=6).contains(&(g.kind % 8)));
+    let (mut drawn, mut renames, mut columns, mut headers) = (0, 0, 0, 0);
+    let full_before = super::rebase::full_outcomes();
+    for _ in 0..256 {
+        let case = structural_case_s().new_tree(&mut runner).unwrap().current();
+        drawn += case.ops.iter().filter(|op| is_rename(op)).count();
+        let mut p = drive(&case, &mut Tally::default(), &mut FaultQueue::new());
+        for l in p.j.log() {
+            match &l.op {
+                Op::Table(TableCall::Rename { .. }) => renames += 1,
+                Op::Table(TableCall::RenameColumn { .. }) => columns += 1,
+                _ => {}
+            }
+        }
+        headers += p.j.carried.keys().filter(|k| p.j.cell_index(k).is_some_and(|(s, at)| s == 0 && at.row == 0 && (9..=10).contains(&at.col))).count();
+        p.finish();
+        let before = p.j.shadow().to_bytes().unwrap();
+        p.j.rebuild().expect("replay");
+        assert!(p.j.shadow().to_bytes().unwrap() == before, "replay changed the shadow\nops: {:#?}", case.ops);
+    }
+    println!("table renames drawn {drawn}, logged {renames} + {columns} columns, carried headers {headers}, full rebuilds {}", super::rebase::full_outcomes() - full_before);
+    assert!(renames >= 10, "logged table renames {renames} of {drawn}");
+    assert!(columns >= 10, "logged column renames {columns} of {drawn}");
+    assert!(headers >= 5, "carried header cells {headers}");
+    assert!(drawn - renames - columns >= 20, "refused or no-op renames {}", drawn - renames - columns);
 }
 
 /// J1c2's kinds are all accepted somewhere: cases of only those ops (a
@@ -2489,3 +2596,6 @@ fn a_table_after_a_column_insert_is_inside_the_dimension() {
     let case = Case { fx: Fx::Oracle("A1:C5"), ops: vec![GenOp::Structural(SGen { sheet2: false, row: false, insert: true, at: 3, count: 3 }), GenOp::Barrier(BGen::Table { kind: 0, r: 0 })], fault: None };
     drive(&case, &mut Tally::default(), &mut FaultQueue::new()).finish_live();
 }
+
+
+

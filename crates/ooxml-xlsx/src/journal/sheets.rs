@@ -67,6 +67,16 @@ pub(crate) enum SheetMutant {
     TabColorByIndex,
     /// A tab colour call that sets the attributes the tab colour holds is logged (ADR-0031 §4).
     TabColorNoOpLogged,
+    /// A table rename's `StructuralCalc` is not kept (ADR-0031 §5).
+    TableRenameNoRecord,
+    /// The header cell of a column rename is not a target: no snapshot, no R2, no carried mark.
+    HeaderNotTarget,
+    /// The echoes whose formula text a table rename rewrote are not ended.
+    EchoKeptOnTableRename,
+    /// The header cell's `Content` echo is not ended by a column rename (round 1 B2).
+    HeaderEchoKept,
+    /// A table rename does not close the epoch.
+    TableNoEpoch,
 }
 
 impl Journal {

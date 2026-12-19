@@ -198,6 +198,9 @@ pub(crate) struct CellWritePlan {
     chain: Option<String>,
     registry: RegistryApply,
     shifted_sheet: Option<usize>,
+    /// With `shifted_sheet`: the parts the op staged or changed, for a rebuild with the identity
+    /// map instead of the whole one (`rename_table_column`, ADR-0031 §5). `None`: the whole one.
+    pub(crate) narrow_touched: Option<std::collections::HashSet<String>>,
     /// Package generations bracketing read-only cell planning.
     scalar_guard_generations: (u64, u64),
 }
@@ -1240,6 +1243,7 @@ impl Workbook {
         Ok(CellWritePlan {
             writes: planned, strip, handoffs, full_calc_on_load, chain, registry,
             shifted_sheet: edit.map(|edit| edit.sheet),
+            narrow_touched: None,
             scalar_guard_generations: (generation_before_plan, self.pkg.generation()),
         })
     }
@@ -1333,7 +1337,7 @@ impl Workbook {
 
     pub(crate) fn apply_writes_with_insertion(
         &mut self,
-        plan: CellWritePlan,
+        mut plan: CellWritePlan,
         mut registry: ooxml_core::RegistryPlan,
         mut staged_workbook: Option<XmlDocument>,
         insert: impl FnOnce(&mut Self) -> Result<()>,
@@ -1358,9 +1362,17 @@ impl Workbook {
                 wb.indexes.insert(sheet, SheetIndex::build(wb.pkg.xml_part(part)?));
             }
             let structural = plan.shifted_sheet.is_some();
+            let touched = plan.narrow_touched.take();
             wb.apply_steps(plan, true, None)?;
             if structural {
-                wb.rebuild()?;
+                match touched {
+                    Some(touched) => {
+                        let old_of: Vec<Option<usize>> = (0..wb.sheets.len()).map(Some).collect();
+                        let narrow = crate::workbook::Narrow { old_of: &old_of, touched: &touched };
+                        wb.rebuild_narrow(wb.sheets.is_empty(), Some(narrow))?;
+                    }
+                    None => wb.rebuild()?,
+                }
             }
             Ok(())
         })
