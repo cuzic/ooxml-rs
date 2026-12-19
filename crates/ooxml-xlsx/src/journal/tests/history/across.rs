@@ -21,7 +21,7 @@ use super::*;
 use crate::journal::ids::{Axis, SheetId, StepKind};
 use crate::journal::op::BarrierCall;
 use super::super::barrier::barrier;
-use super::super::oracle1::{NameG, name_g_s};
+use super::super::oracle1::{NameG, TableG, name_g_s, table_g_s};
 
 #[derive(Clone, Debug)]
 enum AOp {
@@ -32,6 +32,10 @@ enum AOp {
     Names(NameG),
     /// `set_autofilter` on one of [`FILTER_RANGES`]: epoch-closing when it stages (#626).
     Filter(u8),
+    /// A table rename (ADR-0031 R), the table it renames or a formula naming it: the first of a
+    /// case adds the table (`acase_s`). The fixtures' formulas name no table, so a rename
+    /// rewrites no Base text.
+    Table(TableG),
 }
 
 const FILTER_RANGES: [&str; 3] = ["A1:C5", "A1:A5", "B2:C4"];
@@ -61,6 +65,7 @@ fn input_of(op: &AOp) -> Option<OpInput> {
     match op {
         AOp::Plain(_) => None,
         AOp::Names(g) => Some(g.input()),
+        AOp::Table(g) => Some(g.input()),
         AOp::Filter(r) => Some(barrier(0, Some(FILTER_RANGES[usize::from(*r) % FILTER_RANGES.len()]), BarrierCall::SetAutofilter)),
         AOp::Struct { sheet2, row, insert, at, count } => Some(OpInput {
             sheet: usize::from(*sheet2 && at % 3 == 0),
@@ -155,7 +160,7 @@ fn run(p: &APlan, with_noise: bool, strict: bool, f_ok: &[bool], m: Option<SaveM
                 let r = match j.append(Api::Native, op.clone()) {
                     Ok(_) => {
                         out.structural_ok += u32::from(matches!(op.kind, OpKind::Structural { .. } | OpKind::Splice { .. }));
-                        out.epoch_ops_ok += u32::from(matches!(op.kind, OpKind::Names(_) | OpKind::Barrier { call: BarrierCall::SetAutofilter, .. }));
+                        out.epoch_ops_ok += u32::from(matches!(op.kind, OpKind::Names(_) | OpKind::Table(_) | OpKind::Barrier { call: BarrierCall::SetAutofilter, .. }));
                         match &op.kind {
                             OpKind::Structural { axis, kind, at, count } => {
                                 struct_ok = true;
@@ -474,6 +479,7 @@ fn aop_s() -> impl Strategy<Value = AOp> {
             .prop_map(|(row, at, delete, lines)| AOp::Splice { row, at, delete, lines }),
         1 => name_g_s().prop_map(AOp::Names),
         1 => any::<u8>().prop_map(AOp::Filter),
+        1 => table_g_s().prop_map(AOp::Table),
     ]
 }
 
@@ -489,7 +495,12 @@ fn acase_s() -> impl Strategy<Value = ACase> {
         1 => (Just(Fx::Thread), 1u8..=3),
     ];
     (fx, prop::collection::vec(aop_s(), 1..=9), prop::collection::vec(anoise_s(), 1..=6))
-        .prop_map(|((fx, variant), f, noise)| ACase { fx, variant, f, noise })
+        .prop_map(|((fx, variant), mut f, noise)| {
+            if let Some(first) = f.iter_mut().find(|op| matches!(op, AOp::Table(_))) {
+                *first = AOp::Table(TableG::adding());
+            }
+            ACase { fx, variant, f, noise }
+        })
 }
 
 fn n_cases() -> u32 {

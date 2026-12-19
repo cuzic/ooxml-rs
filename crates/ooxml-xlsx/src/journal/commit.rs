@@ -597,7 +597,8 @@ impl Journal {
     fn check_sst_removed(&mut self, inputs: &CalcInputs) -> Result<()> {
         use super::op::{Op, SpliceStep};
         let writes = self.log.iter().any(|l| match &l.op {
-            Op::Cell { .. } | Op::WriteCells { .. } | Op::Barrier { .. } => true,
+            // a column rename may write its header cell (ADR-0031 §5)
+            Op::Cell { .. } | Op::WriteCells { .. } | Op::Barrier { .. } | Op::Table(_) => true,
             Op::Splice { steps, .. } => steps.iter().any(|s| matches!(s, SpliceStep::Write { .. })),
             Op::Row { .. } | Op::Cols { .. } | Op::Structural { .. } | Op::Sheet { .. } | Op::Names(_) => false,
         });

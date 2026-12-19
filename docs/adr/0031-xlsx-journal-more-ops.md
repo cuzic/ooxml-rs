@@ -858,6 +858,57 @@ task specs, review and merge as for every PR.
     → the identity map with the sheet not touched). What stays is staging the clone of the
     37 MiB sheet and applying the plan. The Journal's save after the op (outcome 1, the sheet
     taken as edited) is 963–972 ms either way.
+- **R — table renames (PR for `impl/xlsx-journal-table-rename`).** As §5 decides:
+  `OpKind::Table(TableCall::{Rename, RenameColumn})`, logged as `Op::Table(TableCall)` (tables
+  by name, as given); workbook-scoped; epoch-closing; the call's `StructuralCalc` kept in
+  `Journal.calcs` by seq; keyed `Key::Barrier(seq)`; never fast; not on the public `Journal` (P).
+  Details the ADR left to the unit:
+  - *The product change.* Both calls reset `structural_calc` on entry (n1) and record the
+    `Invalidated` of their `invalidate` with no calcChain removal and no deleted cell, on both
+    paths of `rename_table_column` (header write or not). No output byte of a `Workbook` changes
+    (the record is read only by the Journal; `the_product_change_keeps_the_default_output`).
+  - *No-op.* Every committed rename records, so the Journal takes "the call recorded nothing"
+    as the sequential no-op (a rename to the same name; a column rename to its own name): no seq,
+    no epoch, no trace. A replayed rename that records nothing is `JournalInternal`.
+  - *The header target.* `Workbook::table_header_target` (crate-private) shares
+    `rename_table_column`'s table lookup and column match (`column_by_name`, `header_cell`, now
+    used by the call too). Before the call the op takes the header's snapshot (if none is open)
+    and reads its state when its `Content` echo is live; after the call it ends that echo if the
+    state changed (B2), runs R2 on the header and then closes the epoch, so a changed header is
+    carried with a content mark. The snapshot and echo helpers are `accept_barrier`'s, moved into
+    `echoed_states`, `end_changed_echoes` and `target_snapshots` (no behaviour change).
+  - *Rebuild.* Both paths pass the identity map. Without a header write, `commit_table_rename`
+    takes `rebuild_keeping_narrow` with the staged parts as `touched`; with one,
+    `apply_writes_with_insertion` takes the narrowed rebuild when the plan carries
+    `narrow_touched` (only `rename_table_column` sets it: the staged parts, the workbook part and
+    the shared-strings part; the last is redundant, since `StringRegistry::apply` pushes the new
+    item to the cache itself, so it costs only a reload and is kept as a guard). For the contexts the unit keeps
+    C6f follow-up 5's rule (a staged table part drops every context; the row indexes of the
+    untouched sheets are kept), the cheap default of §5; patching `TableHeader` in place was not
+    tried: the reload of the first visible context after the narrowed rebuild takes about
+    0.01 ms at 100,000 rows (its row index is kept), far below the 100 ms bar. The registries are still dropped after a header write, as before.
+    `verify_narrow` runs in every test.
+  - *Save.* The generator adds no pivot cache or chart, so its saves take outcome 1; the fixed
+    case `a_rename_that_rewrites_a_pivot_source_takes_the_full_rebuild` takes outcome 2. A column
+    rename of a pivot source is the call's refusal (`TableHeaderCell`).
+  - *Generators.* `TableG` in oracle 1's structural slot (`struct_or_sheet_s`, so also oracles
+    7, 12, 13, 14): table and column renames over a small table of names (fresh, case changes,
+    taken, invalid, missing), and formulas naming the table (rewritten) or reading it through
+    `INDIRECT` (stripped). The first table op of a case adds the table `Tq0` (headers) instead,
+    so its renames find it. Oracle 11 across epochs (`history/across.rs`) draws the same ops
+    (`AOp::Table`). `the_structural_generator_accepts_and_refuses_structural_ops` runs 150 cases
+    instead of 120 to keep its floor with the smaller share of row and column ops.
+  - *Oracles* (release, `PROPTEST_RNG_SEED=7`, 2,000 cases each): oracle 1
+    (`oracle1_with_structural_ops`), 12 and 13 (`bisimulation_after_a_save_with_structural_ops`),
+    11 across epochs (`history_across_structural_20k` at 2,000), 14 (`oracle14_structural_2k`)
+    and 8 pass.
+  - *Measured* (S3's fixture and session, `measure::structural_ops_cost` with
+    `OOXML_KR_ONLY=rename_table,rename_table_column`, release, median of 3; load average
+    5.1 → 5.4 before, 5.4 → 5.1 after): `rename_table` 2,177 → 1,787 ms, `rename_table_column`
+    2,113 → 1,698 ms (whole rebuild, `OOXML_NARROW_OFF=1` → the identity map; only the medians
+    were recorded, the three runs' spread was not kept). What stays is the
+    closed-world scan and rewrite of every part (S3), not this unit's. The next string write
+    after a column rename still pays the registry drop (480 ms), as before.
 
 ## Open questions for the owner (decided 2026-12-17)
 

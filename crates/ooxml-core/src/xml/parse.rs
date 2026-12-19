@@ -138,6 +138,7 @@ fn parse_source(source: Arc<str>, bom: usize, options: &ParseOptions) -> Result<
         has_deferred,
         max_depth: options.max_depth,
         token: super::DocToken::new(),
+        source_id: crate::package::SourceId::fresh(),
     })
 }
 

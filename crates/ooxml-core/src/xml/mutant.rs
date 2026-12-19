@@ -77,6 +77,18 @@ pub(crate) enum Mutant {
     ChunkTablesBeforeCheck,
     /// ADR-0030 D4 (m3): a table is reused whatever level it was written at.
     ChunkReuseAnyLevel,
+    /// ADR-0032 G1: the named `Package` method changes a part without a new revision number.
+    RevSkipped(&'static str),
+    /// ADR-0032 G1: the revision counter is per package (a fork copies it), not per process.
+    RevPerPackage,
+    /// ADR-0032 G1: the rebase keeps the old `ArchiveId`.
+    ArchiveIdKept,
+    /// ADR-0032 G1: a re-rendered tree keeps its old `source_id` across the rebase.
+    SourceIdKeptOnTree,
+    /// ADR-0032 G1: a clone of a tree gets a fresh `source_id`.
+    CloneDropsSourceId,
+    /// ADR-0032 G1: the open under a given `ArchiveId` draws a fresh one.
+    ArchiveIdIgnored,
 }
 
 thread_local! {

@@ -151,3 +151,31 @@ fn template_matches_sources() {
     }
     assert_eq!(on_disk, names.len());
 }
+
+/// ADR-0032 G1: `Workbook::from_package` (ADR-0029 outcome 2) takes a rebased
+/// package without changing its keys: every part keeps its `PartRev`, every
+/// parsed tree its `source_id`.
+#[test]
+fn from_package_keeps_the_keys_of_a_rebased_package() {
+    let mut pkg = ooxml_core::Package::from_bytes(read("poi/shared_formulas.xlsx")).unwrap();
+    let sheet = "xl/worksheets/sheet1.xml";
+    let mut text = pkg.read_part(sheet).unwrap();
+    text.push(b' ');
+    pkg.set_part(sheet, text).unwrap();
+    pkg.xml_part("xl/workbook.xml").unwrap();
+    let (_, rebase) = pkg.to_bytes_rebasable().unwrap();
+    pkg.rebase_after_save(rebase.unwrap()).unwrap();
+    let keys = |p: &ooxml_core::Package| {
+        p.part_names().map(|n| (n.to_owned(), p.part_rev(n), p.parsed_part(n).map(XmlDocument::source_id))).collect::<Vec<_>>()
+    };
+    let before = keys(&pkg);
+    let wb = Workbook::from_package(pkg).unwrap();
+    let after = keys(wb.package());
+    for (b, a) in before.iter().zip(&after) {
+        assert_eq!(b.1, a.1, "{}", b.0);
+        if a.2.is_some() && b.2.is_some() {
+            assert_eq!(b.2, a.2, "{}", b.0);
+        }
+    }
+    assert_eq!(before.len(), after.len());
+}
