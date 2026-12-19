@@ -969,3 +969,165 @@ def test_m3_an_error_on_a_sheet_given_by_position_names_the_sheet():
     with pytest.raises(R.NotFoundError) as caught:
         wb.write_cells(7, [("A1", 1)])
     assert caught.value.sheet is None
+
+
+# ---- ADR-0031 P: names, print references, tab colour, tables, copy_sheet ----
+
+_REL = "http://schemas.openxmlformats.org/officeDocument/2006/relationships"
+
+
+def table_book() -> bytes:
+    """``Sheet1`` with the table ``Sales`` on ``A1:B3`` (headers ``h1``, ``h2``) and a sheet ``Two``."""
+    wb = R.Workbook.new()
+    wb.write_cells(0, [("A1", "h1"), ("B1", "h2"), ("A2", 3), ("A3", 4)])
+    wb.add_sheet("Two")
+    table = (
+        f'<table xmlns="{SML}" id="1" name="Sales" displayName="Sales" ref="A1:B3">'
+        '<autoFilter ref="A1:B3"/><tableColumns count="2"><tableColumn id="1" name="h1"/>'
+        '<tableColumn id="2" name="h2"/></tableColumns><tableStyleInfo name="TableStyleMedium2" '
+        'showFirstColumn="0" showLastColumn="0" showRowStripes="1" showColumnStripes="0"/></table>'
+    )
+    rels = (
+        '<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">'
+        f'<Relationship Id="rIdT1" Type="{_REL}/table" Target="../tables/table1.xml"/></Relationships>'
+    )
+    ct = "application/vnd.openxmlformats-officedocument.spreadsheetml.table+xml"
+    return _patch(
+        wb.to_bytes(),
+        {
+            "xl/worksheets/sheet1.xml": lambda t: t.replace(
+                "</worksheet>", '<tableParts count="1"><tablePart r:id="rIdT1"/></tableParts></worksheet>'
+            ),
+            "[Content_Types].xml": lambda t: t.replace(
+                "</Types>", f'<Override PartName="/xl/tables/table1.xml" ContentType="{ct}"/></Types>'
+            ),
+        },
+        {"xl/tables/table1.xml": table, "xl/worksheets/_rels/sheet1.xml.rels": rels},
+    )
+
+
+def _part(blob: bytes, name: str) -> str:
+    with zipfile.ZipFile(io.BytesIO(blob)) as z:
+        return z.read(name).decode()
+
+
+def test_p_names_and_print_references():
+    wb = R.Workbook.from_bytes(table_book())
+    wb.set_defined_name("Total", "Sheet1!$A$1")
+    wb.set_defined_name("Local", "Two!$B$2", scope="Two", comment="on Two")
+    wb.set_defined_names([("A1st", "Sheet1!$A$2"), ("Pos", "Sheet1!$B$2", 1), ("Total", "")])
+    wb.set_print_references(0, False, ["Sheet1!$A$1:$C$9"])
+    wb.set_print_references("Two", True, ["Two!$1:$1"])
+    got = {(n.name, n.formula, n.scope, n.comment) for n in reopened(wb).defined_names()}
+    assert got == {
+        ("Local", "Two!$B$2", "Two", "on Two"),
+        ("A1st", "Sheet1!$A$2", None, None),
+        ("Pos", "Sheet1!$B$2", "Two", None),
+        ("_xlnm.Print_Area", "Sheet1!$A$1:$C$9", "Sheet1", None),
+        ("_xlnm.Print_Titles", "Two!$1:$1", "Two", None),
+    }
+    assert reopened(wb).resolve_name("A1st") == ("Sheet1", "A2")
+
+
+def test_p_tab_color_tables_and_copy_sheet():
+    wb = R.Workbook.from_bytes(table_book())
+    wb.set_tab_color("Sheet1", 0x00FF00)
+    wb.set_tab_color_attributes(1, [("theme", "4"), ("tint", "0.5")])
+    wb.rename_table("Sales", "Revenue")
+    wb.rename_table_column("Revenue", "h1", "Qty")
+    wb.copy_sheet("Sheet1", "Copy")
+    wb.copy_sheet(1, "Two copy", 0)
+    assert wb.sheet_names() == ["Two copy", "Sheet1", "Two", "Copy"]
+    assert wb.read_cell("Sheet1", "A1") == "Qty"
+    assert wb.read_cell("Copy", "A2") == 3
+    blob = wb.to_bytes()
+    assert '<tabColor rgb="FF00FF00"/>' in _part(blob, "xl/worksheets/sheet1.xml")
+    assert '<tabColor theme="4" tint="0.5"/>' in _part(blob, "xl/worksheets/sheet2.xml")
+    assert 'name="Revenue"' in _part(blob, "xl/tables/table1.xml")
+    assert 'name="Qty"' in _part(blob, "xl/tables/table1.xml")
+    wb.set_tab_color("Sheet1")
+    assert "tabColor" not in _part(wb.to_bytes(), "xl/worksheets/sheet1.xml")
+    assert reopened(wb).sheet_names() == ["Two copy", "Sheet1", "Two", "Copy"]
+
+
+P_REFUSALS = {
+    "bad name": (lambda wb: wb.set_defined_name("1bad", "1"), R.InvalidInputError, "InvalidName"),
+    "scope past the sheets": (lambda wb: wb.set_defined_name("N", "1", scope=9), R.InvalidInputError, "InvalidArgument"),
+    "unknown scope": (lambda wb: wb.set_defined_name("N", "1", scope="Nope"), R.NotFoundError, "NoSuchSheet"),
+    "a bad edit refuses the batch": (
+        lambda wb: wb.set_defined_names([("Ok", "1"), ("2bad", "1")]),
+        R.InvalidInputError,
+        "InvalidName",
+    ),
+    "print refs, no sheet": (lambda wb: wb.set_print_references("Nope", True, []), R.NotFoundError, "NoSuchSheet"),
+    "tab colour, no sheet": (lambda wb: wb.set_tab_color(7, 1), R.NotFoundError, "NoSuchSheet"),
+    "tab colour, bad key": (lambda wb: wb.set_tab_color_attributes(0, [("bogus", "1")]), R.MalformedFileError, "Malformed"),
+    "missing table": (lambda wb: wb.rename_table("Nope", "X"), R.NotFoundError, "NoSuchTable"),
+    "bad table name": (lambda wb: wb.rename_table("Sales", "1 bad"), R.InvalidInputError, "InvalidTableName"),
+    "missing column": (lambda wb: wb.rename_table_column("Sales", "nope", "x"), None, None),
+    "copy to a taken name": (lambda wb: wb.copy_sheet(0, "two"), None, None),
+    "copy a missing sheet": (lambda wb: wb.copy_sheet("Nope", "X"), R.NotFoundError, "NoSuchSheet"),
+    "deflate level": (lambda wb: wb.set_deflate_level(10), R.InvalidInputError, "InvalidArgument"),
+}
+
+
+@pytest.mark.parametrize("name", P_REFUSALS)
+def test_p_refusals_are_byte_identical(name: str):
+    blob = table_book()
+    call, expected, kind = P_REFUSALS[name]
+    wb = R.Workbook.from_bytes(blob)
+    with pytest.raises(expected or R.OoxmlError) as caught:
+        call(wb)
+    if kind:
+        assert (caught.value.crate, caught.value.kind) == ("xlsx", kind), caught.value
+    assert wb.to_bytes() == blob, "Err must leave the bytes as they were"
+    assert wb.sheet_names() == ["Sheet1", "Two"], "the handle stays usable"
+
+
+@pytest.mark.parametrize(
+    "call",
+    [
+        lambda wb: wb.set_defined_names([("N",)]),
+        lambda wb: wb.set_defined_names(["N"]),
+        lambda wb: wb.set_tab_color(0, "red"),  # type: ignore[arg-type]
+    ],
+)
+def test_p_bad_argument_shapes_are_type_errors(call):
+    wb = R.Workbook.from_bytes(table_book())
+    with pytest.raises(TypeError):
+        call(wb)
+
+
+@pytest.mark.parametrize("call", [lambda wb: wb.set_tab_color(0, 0x1000000), lambda wb: wb.set_deflate_level(-1),
+                                  lambda wb: wb.copy_sheet(0, "X", -1)])
+def test_p_out_of_range_arguments_are_value_errors(call):
+    wb = R.Workbook.from_bytes(table_book())
+    with pytest.raises(ValueError):
+        call(wb)
+
+
+def test_p_ops_roll_back_in_a_transaction():
+    blob = table_book()
+    wb = R.Workbook.from_bytes(blob)
+    with pytest.raises(RuntimeError):
+        with wb.transaction():
+            wb.set_defined_name("Total", "Sheet1!$A$1")
+            wb.set_print_references(0, True, ["Sheet1!$1:$1"])
+            wb.set_tab_color(1, 0xFF0000)
+            wb.rename_table("Sales", "Revenue")
+            wb.rename_table_column("Revenue", "h2", "Price")
+            wb.copy_sheet(0, "Copy")
+            raise RuntimeError("roll back")
+    assert wb.sheet_names() == ["Sheet1", "Two"]
+    assert wb.to_bytes() == blob
+
+
+def test_p_deflate_level_changes_the_compression_not_the_content():
+    rows = [[f"text {r} {c}" for c in range(20)] for r in range(300)]
+    fast, small = R.Workbook.new(), R.Workbook.new()
+    fast.set_deflate_level(0)
+    for wb in (fast, small):
+        wb.write_range(0, "A1", rows)
+    a, b = fast.to_bytes(), small.to_bytes()
+    assert len(a) > len(b)
+    assert R.Workbook.from_bytes(a).read_range(0, "A1:T300") == R.Workbook.from_bytes(b).read_range(0, "A1:T300")

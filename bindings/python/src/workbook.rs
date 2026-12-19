@@ -10,7 +10,7 @@ use std::path::PathBuf;
 use ooxml_xlsx::{
     CellIndex, CellRange, DateRead, Error, FormulaRead, Journal, ReadOptions, ResolvedName, UsedRange,
 };
-use pyo3::exceptions::PyValueError;
+use pyo3::exceptions::{PyTypeError, PyValueError};
 use pyo3::prelude::*;
 use pyo3::types::{PyBytes, PyList, PyTuple};
 
@@ -45,6 +45,15 @@ fn sheet_label(journal: &mut Journal, sheet: &SheetArg) -> Option<String> {
     match sheet {
         SheetArg::Name(name) => Some(name.clone()),
         SheetArg::Index(i) => journal.sheet_names().ok().and_then(|names| names.get(*i).cloned()),
+    }
+}
+
+/// The sheet's name for a call that takes a name: as given (the call resolves
+/// it and refuses in its own order), or the name at a position.
+fn sheet_name(journal: &mut Journal, sheet: &SheetArg) -> Result<String, Error> {
+    match sheet {
+        SheetArg::Name(name) => Ok(name.clone()),
+        SheetArg::Index(_) => sheet.name_in(&journal.sheet_names()?),
     }
 }
 
@@ -331,6 +340,100 @@ impl Workbook {
         }
     }
 
+    /// Sets a defined name, or removes it when `formula` is empty. `scope` is
+    /// a sheet (the name is local to it) or `None` (workbook-wide).
+    #[pyo3(signature = (name, formula, scope=None, comment=None))]
+    fn set_defined_name(
+        &self, py: Python<'_>, name: String, formula: String, scope: Option<&Bound<'_, PyAny>>, comment: Option<String>,
+    ) -> PyResult<()> {
+        let edits = vec![(name, formula, scope.map(SheetArg::parse).transpose()?, comment)];
+        self.set_names(py, edits)
+    }
+
+    /// Applies `(name, formula[, scope[, comment]])` edits in order, as one
+    /// atomic edit: a refused edit leaves every edit of the call undone.
+    fn set_defined_names(&self, py: Python<'_>, edits: &Bound<'_, PyAny>) -> PyResult<()> {
+        let mut out = Vec::new();
+        for item in edits.try_iter()? {
+            let item = item?;
+            let t = item.cast::<PyTuple>().map_err(|_| PyTypeError::new_err("each edit is a tuple (name, formula[, scope[, comment]])"))?;
+            if !(2..=4).contains(&t.len()) {
+                return Err(PyTypeError::new_err("each edit is a tuple (name, formula[, scope[, comment]])"));
+            }
+            let scope = match t.get_item(2).ok().filter(|s| !s.is_none()) {
+                Some(s) => Some(SheetArg::parse(&s)?),
+                None => None,
+            };
+            let comment = t.get_item(3).ok().filter(|c| !c.is_none()).map(|c| c.extract::<String>()).transpose()?;
+            out.push((t.get_item(0)?.extract()?, t.get_item(1)?.extract()?, scope, comment));
+        }
+        self.set_names(py, out)
+    }
+
+    /// Replaces a sheet's print titles (`titles=True`) or print area with
+    /// `formulas` (an empty list removes them).
+    fn set_print_references(&self, py: Python<'_>, sheet: &Bound<'_, PyAny>, titles: bool, formulas: Vec<String>) -> PyResult<()> {
+        let sheet = SheetArg::parse(sheet)?;
+        self.on_sheet(py, &sheet, |j| j.set_print_references(sheet.as_ref(), titles, &formulas))
+    }
+
+    /// Sets a worksheet's tab colour to `rgb` (`0xRRGGBB`), or removes it (`None`).
+    #[pyo3(signature = (sheet, rgb=None))]
+    fn set_tab_color(&self, py: Python<'_>, sheet: &Bound<'_, PyAny>, rgb: Option<i64>) -> PyResult<()> {
+        let sheet = SheetArg::parse(sheet)?;
+        let rgb = rgb
+            .map(|v| u32::try_from(v).ok().filter(|v| *v <= 0xFF_FFFF).ok_or_else(|| PyValueError::new_err(format!("rgb must be between 0 and 0xFFFFFF, got {v}"))))
+            .transpose()?;
+        self.on_sheet(py, &sheet, |j| {
+            let name = sheet_name(j, &sheet)?;
+            j.set_tab_color(&name, rgb)
+        })
+    }
+
+    /// Writes a worksheet tab's colour attributes (`rgb`, `theme`, `tint`,
+    /// `indexed`, `auto`) as `(key, value)` pairs; an empty list removes the colour.
+    fn set_tab_color_attributes(&self, py: Python<'_>, sheet: &Bound<'_, PyAny>, attributes: Vec<(String, String)>) -> PyResult<()> {
+        let sheet = SheetArg::parse(sheet)?;
+        self.on_sheet(py, &sheet, |j| {
+            let name = sheet_name(j, &sheet)?;
+            let attributes: Vec<(&str, String)> = attributes.iter().map(|(k, v)| (k.as_str(), v.clone())).collect();
+            j.set_tab_color_attributes(&name, &attributes)
+        })
+    }
+
+    /// Renames a table and the references to it.
+    fn rename_table(&self, py: Python<'_>, old: String, new: String) -> PyResult<()> {
+        run(py, &self.handle, None, None, |j| j.rename_table(&old, &new))
+    }
+
+    /// Renames a table column, its header cell and the references to it.
+    fn rename_table_column(&self, py: Python<'_>, table: String, old: String, new: String) -> PyResult<()> {
+        run(py, &self.handle, None, None, |j| j.rename_table_column(&table, &old, &new))
+    }
+
+    /// Copies a worksheet as `new_name` at a 0-based `position` (the end by default).
+    #[pyo3(signature = (sheet, new_name, position=None))]
+    fn copy_sheet(&self, py: Python<'_>, sheet: &Bound<'_, PyAny>, new_name: String, position: Option<i64>) -> PyResult<()> {
+        let sheet = SheetArg::parse(sheet)?;
+        let position = position
+            .map(|p| usize::try_from(p).map_err(|_| PyValueError::new_err("position is 0-based and must be >= 0")))
+            .transpose()?;
+        self.on_sheet(py, &sheet, |j| {
+            let at = match position {
+                Some(p) => p,
+                None => j.sheet_names()?.len(),
+            };
+            j.copy_sheet(sheet.as_ref(), &new_name, at)
+        })
+    }
+
+    /// Sets the DEFLATE level (0–9; 6 until called) of the parts the next
+    /// saves write afresh. Lower is faster and larger.
+    fn set_deflate_level(&self, py: Python<'_>, level: i64) -> PyResult<()> {
+        let level = u8::try_from(level).map_err(|_| PyValueError::new_err(format!("DEFLATE level {level} is not in 0..=9")))?;
+        run(py, &self.handle, None, None, |j| j.set_deflate_level(level))
+    }
+
     /// A transaction: `with wb.transaction(): ...` rolls every edit made in
     /// the block back if it raises.
     ///
@@ -390,6 +493,25 @@ impl Workbook {
 }
 
 impl Workbook {
+    /// `set_defined_names` with scopes as sheets: a name is resolved under the
+    /// lock, a position is passed on (one past the sheets is the call's refusal).
+    fn set_names(&self, py: Python<'_>, edits: Vec<(String, String, Option<SheetArg>, Option<String>)>) -> PyResult<()> {
+        run(py, &self.handle, None, None, |j| {
+            let names = j.sheet_names()?;
+            let scopes = edits
+                .iter()
+                .map(|(_, _, scope, _)| match scope {
+                    None => Ok(None),
+                    Some(SheetArg::Index(i)) => Ok(Some(u32::try_from(*i).unwrap_or(u32::MAX))),
+                    Some(s @ SheetArg::Name(_)) => s.index_in(&names).map(|i| Some(u32::try_from(i).unwrap_or(u32::MAX))),
+                })
+                .collect::<Result<Vec<_>, Error>>()?;
+            j.set_defined_names(
+                edits.iter().zip(scopes).map(|((n, f, _, c), s)| (n.as_str(), f.as_str(), s, c.as_deref())),
+            )
+        })
+    }
+
     /// `run` on the sheet `sheet`: an error carries the sheet's name even when
     /// the sheet was given by position (resolved under the lock).
     fn on_sheet<R, E, F>(&self, py: Python<'_>, sheet: &SheetArg, f: F) -> PyResult<R>

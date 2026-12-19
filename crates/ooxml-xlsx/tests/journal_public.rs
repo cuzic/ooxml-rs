@@ -321,3 +321,200 @@ fn save_writes_the_bytes_of_to_bytes_for_reference_fixtures() {
     assert!(unedited >= 5 && edited >= 5, "{unedited} {edited}");
     assert!(rewritten_before >= 1, "the corpus has a file the old writer rewrote");
 }
+
+// ---- ADR-0031 P: names, print references, tab colour, table renames, copy_sheet ----
+
+/// `base()` with the table `Sales` on `Sheet1!E1:F3` (headers `h1`, `h2`), a
+/// formula reading it, and a second sheet `Two`.
+fn p_base() -> Vec<u8> {
+    let mut wb = Workbook::from_bytes(base()).unwrap();
+    wb.write_cells(
+        sheet1(),
+        &[
+            (at(0, 4), CellWrite::String("h1")),
+            (at(0, 5), CellWrite::String("h2")),
+            (at(1, 4), CellWrite::Number(3.0)),
+            (at(2, 4), CellWrite::Number(4.0)),
+            (at(4, 0), CellWrite::Formula("SUM(Sales[h1])")),
+        ],
+    )
+    .unwrap();
+    wb.worksheet_by_name("Sheet1")
+        .unwrap()
+        .add_table(ooxml_xlsx::Table::new(CellRange::parse("E1:F3").unwrap()).name("Sales"))
+        .unwrap();
+    wb.add_sheet("Two", 1).unwrap();
+    wb.to_bytes().unwrap()
+}
+
+fn part(bytes: &[u8], name: &str) -> String {
+    let pkg = ooxml_core::Package::from_bytes(bytes.to_vec()).unwrap();
+    String::from_utf8(pkg.read_part(name).unwrap().to_vec()).unwrap()
+}
+
+/// The `<tabColor …/>` of a sheet part, if any.
+fn tab_color(xml: &str) -> Option<String> {
+    let start = xml.find("<tabColor")?;
+    Some(xml[start..start + xml[start..].find("/>").unwrap() + 2].to_owned())
+}
+
+/// What the two outputs must agree on: names, sheets, cells, tab colours, table XML.
+fn same_as_sequential(wb: &mut Workbook, j: &mut Journal) {
+    let (seq, jour) = (wb.to_bytes().unwrap(), j.to_bytes().unwrap());
+    let (mut seq_wb, mut jour_wb) = (Workbook::from_bytes(seq.clone()).unwrap(), Workbook::from_bytes(jour.clone()).unwrap());
+    let names: Vec<String> = seq_wb.sheet_names().map(str::to_owned).collect();
+    assert_eq!(jour_wb.sheet_names().collect::<Vec<_>>(), names);
+    assert_eq!(jour_wb.defined_names().unwrap(), seq_wb.defined_names().unwrap());
+    for (i, name) in names.iter().enumerate() {
+        let s = SheetRef::Name(name);
+        assert_eq!(read(&mut jour_wb, s), read(&mut seq_wb, s), "{name}");
+        let p = format!("xl/worksheets/sheet{}.xml", i + 1);
+        if ooxml_core::Package::from_bytes(seq.clone()).unwrap().read_part(&p).is_ok() {
+            assert_eq!(tab_color(&part(&jour, &p)), tab_color(&part(&seq, &p)), "{p}");
+        }
+    }
+    assert_eq!(part(&jour, "xl/tables/table1.xml"), part(&seq, "xl/tables/table1.xml"));
+}
+
+#[test]
+fn p_ops_match_the_sequential_workbook() {
+    let bytes = p_base();
+    let mut wb = Workbook::from_bytes(bytes.clone()).unwrap();
+    let mut j = Journal::from_bytes(bytes).unwrap();
+
+    wb.set_global_defined_name("Total", "Sheet1!$A$1").unwrap();
+    j.set_global_defined_name("Total", "Sheet1!$A$1").unwrap();
+    wb.set_defined_name("Local", "Two!$B$2", Some(1), Some("on Two")).unwrap();
+    j.set_defined_name("Local", "Two!$B$2", Some(1), Some("on Two")).unwrap();
+    wb.set_global_defined_names([("A1st", "Sheet1!$A$2"), ("Total", "")]).unwrap();
+    j.set_global_defined_names([("A1st", "Sheet1!$A$2"), ("Total", "")]).unwrap();
+    wb.set_defined_names([("B2nd", "Sheet1!$B$1", None, None), ("Scoped", "Sheet1!$C$1", Some(0), None)]).unwrap();
+    j.set_defined_names([("B2nd", "Sheet1!$B$1", None, None), ("Scoped", "Sheet1!$C$1", Some(0), None)]).unwrap();
+    let area = ["Sheet1!$A$1:$C$9".to_owned()];
+    wb.worksheet_by_name("Sheet1").unwrap().set_print_references(false, &area).unwrap();
+    j.set_print_references(sheet1(), false, &area).unwrap();
+    let titles = ["Two!$1:$1".to_owned()];
+    wb.worksheet_by_name("Two").unwrap().set_print_references(true, &titles).unwrap();
+    j.set_print_references(SheetRef::Index(1), true, &titles).unwrap();
+    wb.set_tab_color("Sheet1", Some(0x00FF00)).unwrap();
+    j.set_tab_color("Sheet1", Some(0x00FF00)).unwrap();
+    let theme = [("theme", "4".to_owned()), ("tint", "0.5".to_owned())];
+    wb.set_tab_color_attributes("Two", &theme).unwrap();
+    j.set_tab_color_attributes("Two", &theme).unwrap();
+    wb.rename_table("Sales", "Revenue").unwrap();
+    j.rename_table("Sales", "Revenue").unwrap();
+    wb.rename_table_column("Revenue", "h1", "Qty").unwrap();
+    j.rename_table_column("Revenue", "h1", "Qty").unwrap();
+    wb.write_cells(sheet1(), &[(at(1, 4), CellWrite::Number(30.0))]).unwrap();
+    j.write_cells(sheet1(), &[(at(1, 4), CellWrite::Number(30.0))]).unwrap();
+    wb.copy_sheet(SheetRef::Name("Two"), "Two copy", 2).unwrap();
+    j.copy_sheet(SheetRef::Name("Two"), "Two copy", 2).unwrap();
+    wb.copy_sheet(SheetRef::Index(0), "First copy", 0).unwrap();
+    j.copy_sheet(SheetRef::Index(0), "First copy", 0).unwrap();
+    wb.set_tab_color("Sheet1", None).unwrap();
+    j.set_tab_color("Sheet1", None).unwrap();
+
+    assert_eq!(j.sheet_names().unwrap(), ["First copy", "Sheet1", "Two", "Two copy"]);
+    assert_eq!(j.defined_names().unwrap(), wb.defined_names().unwrap());
+    same_as_sequential(&mut wb, &mut j);
+}
+
+#[test]
+fn p_no_ops_are_not_logged() {
+    let mut j = Journal::from_bytes(p_base()).unwrap();
+    j.set_global_defined_name("Total", "Sheet1!$A$1").unwrap();
+    j.set_tab_color("Sheet1", Some(0x112233)).unwrap();
+    let area = ["Sheet1!$A$1:$B$2".to_owned()];
+    j.set_print_references(sheet1(), false, &area).unwrap();
+    let seq = j.current_seq();
+    j.set_global_defined_name("Total", "Sheet1!$A$1").unwrap();
+    j.set_global_defined_name("Absent", "").unwrap();
+    j.set_tab_color("Sheet1", Some(0x112233)).unwrap();
+    j.set_tab_color("Two", None).unwrap();
+    j.set_print_references(sheet1(), false, &area).unwrap();
+    j.rename_table("Sales", "Sales").unwrap();
+    j.rename_table_column("Sales", "h1", "h1").unwrap();
+    assert_eq!(j.current_seq(), seq);
+}
+
+/// Each refusal is the sequential call's (its kind), and changes nothing:
+/// the bytes are those of a Journal that never saw it, and `current_seq` stays.
+#[test]
+fn p_refusals_are_the_sequential_ones_and_change_nothing() {
+    let bytes = p_base();
+    type JCall = fn(&mut Journal) -> ooxml_xlsx::Result<()>;
+    type WCall = fn(&mut Workbook) -> ooxml_xlsx::Result<()>;
+    let cases: [(&str, JCall, WCall); 14] = [
+        ("bad name", |j| j.set_global_defined_name("1bad", "1"), |w| w.set_global_defined_name("1bad", "1")),
+        ("scope past the sheets", |j| j.set_defined_name("N", "1", Some(9), None), |w| w.set_defined_name("N", "1", Some(9), None)),
+        (
+            "second edit of a batch",
+            |j| j.set_defined_names([("Ok", "1", None, None), ("2bad", "1", None, None)]),
+            |w| w.set_defined_names([("Ok", "1", None, None), ("2bad", "1", None, None)]),
+        ),
+        ("print refs, no sheet", |j| j.set_print_references(SheetRef::Name("Nope"), true, &[]), |w| {
+            w.worksheet_by_name("Nope")?.set_print_references(true, &[])
+        }),
+        ("tab colour, no sheet", |j| j.set_tab_color("Nope", Some(1)), |w| w.set_tab_color("Nope", Some(1))),
+        (
+            "tab colour, bad key before the missing sheet",
+            |j| j.set_tab_color_attributes("Nope", &[("bogus", "1".into())]),
+            |w| w.set_tab_color_attributes("Nope", &[("bogus", "1".into())]),
+        ),
+        ("rename a missing table", |j| j.rename_table("Nope", "X"), |w| w.rename_table("Nope", "X").map(drop)),
+        ("rename to a bad name", |j| j.rename_table("Sales", "1 bad"), |w| w.rename_table("Sales", "1 bad").map(drop)),
+        (
+            "rename a missing column",
+            |j| j.rename_table_column("Sales", "nope", "x"),
+            |w| w.rename_table_column("Sales", "nope", "x").map(drop),
+        ),
+        ("copy to a taken name", |j| j.copy_sheet(sheet1(), "two", 0), |w| w.copy_sheet(sheet1(), "two", 0).map(drop)),
+        ("copy a missing sheet", |j| j.copy_sheet(SheetRef::Name("Nope"), "X", 0), |w| {
+            w.copy_sheet(SheetRef::Name("Nope"), "X", 0).map(drop)
+        }),
+        ("copy a position past the end", |j| j.copy_sheet(SheetRef::Index(5), "X", 0), |w| {
+            w.copy_sheet(SheetRef::Index(5), "X", 0).map(drop)
+        }),
+        (
+            "copy a missing sheet to a taken name",
+            |j| j.copy_sheet(SheetRef::Name("Nope"), "Two", 0),
+            |w| w.copy_sheet(SheetRef::Name("Nope"), "Two", 0).map(drop),
+        ),
+        ("copy past the last position", |j| j.copy_sheet(SheetRef::Name("Nope"), "X", 7), |w| {
+            w.copy_sheet(SheetRef::Name("Nope"), "X", 7).map(drop)
+        }),
+    ];
+    for (what, jcall, wcall) in cases {
+        let mut wb = Workbook::from_bytes(bytes.clone()).unwrap();
+        let want = wcall(&mut wb).unwrap_err();
+        let mut j = Journal::from_bytes(bytes.clone()).unwrap();
+        j.write_cells(sheet1(), &[(at(7, 0), CellWrite::Number(1.0))]).unwrap();
+        let seq = j.current_seq();
+        let got = jcall(&mut j).unwrap_err();
+        assert_eq!(got.to_string(), want.to_string(), "{what}");
+        assert_eq!(got.kind(), want.kind(), "{what}");
+        assert_eq!(j.current_seq(), seq, "{what}");
+        let mut clean = Journal::from_bytes(bytes.clone()).unwrap();
+        clean.write_cells(sheet1(), &[(at(7, 0), CellWrite::Number(1.0))]).unwrap();
+        assert_eq!(j.to_bytes().unwrap(), clean.to_bytes().unwrap(), "{what}: Err => byte-identical");
+    }
+}
+
+/// The new ops are logged and truncated like every other: a transaction of
+/// them rolls back to the entry bytes.
+#[test]
+fn p_ops_truncate_back_to_the_entry() {
+    let bytes = p_base();
+    let mut j = Journal::from_bytes(bytes.clone()).unwrap();
+    let e = j.current_seq();
+    j.set_global_defined_name("Total", "Sheet1!$A$1").unwrap();
+    j.set_print_references(sheet1(), true, &["Sheet1!$1:$1".to_owned()]).unwrap();
+    j.set_tab_color("Two", Some(0xFF0000)).unwrap();
+    j.rename_table("Sales", "Revenue").unwrap();
+    j.rename_table_column("Revenue", "h2", "Price").unwrap();
+    j.copy_sheet(sheet1(), "Copy", 2).unwrap();
+    assert!(j.current_seq() >= e + 6);
+    j.truncate(e).unwrap();
+    assert_eq!(j.sheet_names().unwrap(), ["Sheet1", "Two"]);
+    assert_eq!(j.to_bytes().unwrap(), Journal::from_bytes(bytes).unwrap().to_bytes().unwrap());
+}
