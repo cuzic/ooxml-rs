@@ -43,7 +43,7 @@
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 
-use super::{Package, Part, PartState, RelsKind, RelsSource, RemoveRefusal, is_rels_part, refers_to_rel_id, rels_kind, scan_relationship_attributes, source_of_rels_part};
+use super::{Package, Part, PartState, RelsKind, Rev, RelsSource, RemoveRefusal, is_rels_part, refers_to_rel_id, rels_kind, scan_relationship_attributes, source_of_rels_part};
 use crate::error::{Error, Result};
 use crate::name::{CONTENT_TYPES_NS, PACKAGE_RELATIONSHIPS_NS, QName, XName};
 use crate::opc::{
@@ -1459,12 +1459,11 @@ impl Package {
             for node in edit.appends {
                 append_root_child(&mut doc, node);
             }
-            part.name_targets.take();
             part.state = PartState::Parsed(doc);
+            self.changed(edit.part, "apply: edit");
         }
         for s in plan.staged {
             let p = &mut self.parts[s.part];
-            p.name_targets.take();
             p.state = match Arc::unwrap_or_clone(s.content) {
                 PartContent::Bytes(b) => PartState::Replaced(b),
                 PartContent::Xml(d) => {
@@ -1472,6 +1471,7 @@ impl Package {
                     PartState::Parsed(d)
                 }
             };
+            self.changed(s.part, "apply: staged");
         }
         let mut gone = plan.gone;
         gone.sort_unstable();
@@ -1506,7 +1506,8 @@ impl Package {
                 }
             };
             self.part_indices.insert(p.name.clone(), self.parts.len());
-            self.parts.push(Part { name: p.name, index: 0, detached: true, compression: CompressionMethod::Deflated, state, name_targets: Default::default(), deflated: None });
+            self.parts.push(Part { name: p.name, index: 0, detached: true, compression: CompressionMethod::Deflated, state, rev: Rev::default(), deflated: None });
+            self.changed(self.parts.len() - 1, "apply: new");
         }
         for ext in plan.removed_defaults {
             self.content_types.remove_default(&ext);
@@ -1677,7 +1678,7 @@ impl Package {
     /// Unreadable relationships parts are skipped for name allocation.
     fn part_name_targets(&self, pi: usize) -> &[(String, String)] {
         let part = &self.parts[pi];
-        part.name_targets.get_or_init(|| {
+        part.rev.name_targets.get_or_init(|| {
             let Some(RelsKind::Of(source)) = rels_kind(&part.name) else {
                 return Vec::new();
             };

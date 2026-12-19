@@ -43,7 +43,9 @@ pub use error::__surface_kinds;
 pub use lens::{Detached, Lens, LensMut, MoveSource, NsDecl, SamePartDetached, SamePartOptions};
 pub use name::{QName, XName};
 #[doc(hidden)]
-pub use package::{ChunkBoundaries, ChunkKey};
+pub use package::{ArchiveId, ChunkBoundaries, ChunkKey, PartMemo, PartRev, PartView, SourceId};
+#[doc(hidden)]
+pub use xml::DocToken as TreeId;
 pub use package::{
     IncomingRelationship, Package, PartContent, PartNameRequest, PartState, PartStateKind, Rebase, RebaseDeclined, RegistryPlan, RegistryRefusal, RemoveRefusal,
     RemovedPart, RemovedParts, Target, write_atomic,

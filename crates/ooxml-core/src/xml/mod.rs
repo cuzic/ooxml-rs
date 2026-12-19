@@ -41,6 +41,7 @@ use crate::error::Result;
 use crate::lens::{Lens, LensMut};
 use crate::name::{QName, XName};
 use crate::schema::ElementSpec;
+use crate::package::SourceId;
 
 /// Where a parsed element sits in its part's source text (byte offsets).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -338,6 +339,8 @@ pub struct XmlDocument {
     /// Identity of this tree for same-part copies
     /// ([`crate::lens::SamePartDetached`]); a clone gets a new one.
     token: DocToken,
+    /// The text `source` is (ADR-0032 §1); a clone keeps it.
+    source_id: SourceId,
 }
 
 impl Clone for XmlDocument {
@@ -345,13 +348,15 @@ impl Clone for XmlDocument {
     /// original cannot be inserted into the clone (the clone may become
     /// another part, whose relationships differ).
     fn clone(&self) -> Self {
-        XmlDocument { source: self.source.clone(), root: self.root.clone(), census: self.census.clone(), has_deferred: self.has_deferred, max_depth: self.max_depth, token: DocToken::new() }
+        XmlDocument { source: self.source.clone(), root: self.root.clone(), census: self.census.clone(), has_deferred: self.has_deferred, max_depth: self.max_depth, token: DocToken::new(), source_id: if mutated!(CloneDropsSourceId) { SourceId::fresh() } else { self.source_id } }
     }
 }
 
-/// Identity of one [`XmlDocument`] (process-unique, never reused).
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) struct DocToken(u64);
+/// Identity of one [`XmlDocument`] (process-unique, never reused): ADR-0032's
+/// `TreeId` ([`XmlDocument::tree_id`]).
+#[doc(hidden)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub struct DocToken(u64);
 
 impl DocToken {
     pub(crate) fn new() -> Self {
@@ -445,6 +450,25 @@ impl XmlDocument {
 
     pub(crate) fn token(&self) -> DocToken {
         self.token
+    }
+
+    /// The identity of this tree object (ADR-0032 §5, M5): lens edits keep
+    /// it; a clone, a restage through a registry plan and a rebase replace it.
+    #[doc(hidden)]
+    pub fn tree_id(&self) -> DocToken {
+        self.token
+    }
+
+    /// The [`SourceId`] of the text this tree was parsed from (ADR-0032 §1):
+    /// an archive entry when the package parsed it from its original entry,
+    /// otherwise an id no other text has.
+    #[doc(hidden)]
+    pub fn source_id(&self) -> SourceId {
+        self.source_id
+    }
+
+    pub(crate) fn set_source_id(&mut self, id: SourceId) {
+        self.source_id = id;
     }
 
     /// The element depth limit this document was parsed with (root =

@@ -59,6 +59,17 @@ pub struct Rebase {
     package_rels: Relationships,
     /// Each part's chunk table in the output (ADR-0030 §4), or none.
     tables: Vec<Option<chunked::ChunkTable>>,
+    /// Names the output's bytes (ADR-0032 §3); installed only by the rebase.
+    archive_id: ArchiveId,
+}
+
+impl Rebase {
+    /// The [`ArchiveId`] the output's parts have after
+    /// [`Package::rebase_after_save`] (ADR-0032 §3).
+    #[doc(hidden)]
+    pub fn archive_id(&self) -> ArchiveId {
+        self.archive_id
+    }
 }
 
 /// What [`Package::to_bytes_rebasable`] returns: the output, and the rebase that
@@ -210,7 +221,7 @@ impl Package {
         if let Some(i) = too_large {
             return Err((self.parts[i].name.clone(), Why::PartTooLarge));
         }
-        Ok(Rebase { package: self.id, generation: self.generation, parts: plans, archive: new_archive, compression, content_types, package_rels, tables: Vec::new() })
+        Ok(Rebase { package: self.id, generation: self.generation, parts: plans, archive: new_archive, compression, content_types, package_rels, tables: Vec::new(), archive_id: ArchiveId::fresh() })
     }
 
     /// Makes the output of [`Self::to_bytes_rebasable`] the package's
@@ -248,11 +259,13 @@ impl Package {
             }
         }
         // Nothing below can fail.
+        // The parts keep their revision numbers and memos (M7): the content does not
+        // change, and since ADR-0029 R2 a written part above the inflation limit
+        // declines, so the output's text reads back as the cached targets did
+        // (PR #629 m3, ADR-0032 §5).
+        let mut rendered = Vec::with_capacity(self.parts.len());
         for ((part, plan), compression) in self.parts.iter_mut().zip(rebase.parts).zip(rebase.compression) {
-            // Kept as a safe default: since ADR-0029 R2 a written part above the
-            // inflation limit declines, so the output's text reads back as the
-            // cached targets did and this is equivalent (PR #629 m3).
-            part.name_targets.take();
+            rendered.push(matches!(plan, PartPlan::Tree(_)));
             match plan {
                 PartPlan::Keep => {
                     // Not walked, but a preference set without an edit must go.
@@ -290,6 +303,17 @@ impl Package {
         }
         if !mutated!(OldArchiveKept) {
             self.archive = rebase.archive;
+        }
+        // ADR-0032 §2: every part is `Original` under the output's id, and so is every tree's source
+        if !mutated!(ArchiveIdKept) {
+            self.archive_id = rebase.archive_id;
+        }
+        for (part, rendered) in self.parts.iter_mut().zip(rendered) {
+            if let PartState::Parsed(d) = &mut part.state
+                && !(rendered && mutated!(SourceIdKeptOnTree))
+            {
+                d.set_source_id(SourceId::entry(self.archive_id, part.index));
+            }
         }
         if !mutated!(RegistriesKept) {
             self.content_types = rebase.content_types;

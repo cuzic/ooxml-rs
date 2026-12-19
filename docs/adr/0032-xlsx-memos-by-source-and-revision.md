@@ -424,6 +424,69 @@ open when G1 is ready to start, G1 starts from `main` and merges `main` once #63
 G1 first; G2 and G3 after G1, in either order (they touch different memos; G3's M5 change and G2's
 `shared_now` both read `views_only` today, so the second to land merges the first).
 
+### Post-acceptance note (2026-12-19, G1)
+
+G1 is implemented in `ooxml-core` as §1–§3 say. All new API is `#[doc(hidden)]`: `ArchiveId`
+(`ArchiveId::fresh`), `SourceId` (`SourceId::archive`), `PartRev`, `PartMemo`, `TreeId` (today's
+`DocToken`, re-exported), `Package::part_rev`, `Package::archive_id`, `Package::from_bytes_under`,
+`Rebase::archive_id`, `XmlDocument::source_id`, `XmlDocument::tree_id`. What the implementation fixed
+that the text left open:
+
+- **`SourceId` is `(ArchiveId, zip entry index)`**, not `(ArchiveId, part name)`: in given archive
+  bytes the index is a function of the name, so the two name the same text, and the id stays `Copy`
+  and 16 bytes (`PartRev` is 24). A tree parsed from other bytes (`XmlDocument::parse`, the bytes of
+  a dirty or detached part, replaced bytes) gets an id of a fresh `ArchiveId`.
+- **One counter** (`memo::next_id`, an `AtomicU64`) draws archive ids and revision numbers. A part
+  opened from an archive has revision number 0 until a method changes it; `Edited(0)` never
+  occurs (the walk test asserts it).
+- **Where the number is drawn:** one helper, `Package::changed`, which also bumps the generation;
+  called by `xml_part_mut`, `set_part`, `reset_part`, `release_part` and, in `apply`, for each
+  changed edit, each staged part and each new part. `reset_part` and `release_part` draw a number
+  although the part is `Original` afterwards (computed), because M7 belongs to the number (below).
+- **M7 (`name_targets`) belongs to the revision number:** it lives in the part's `Rev { n,
+  name_targets }`, and a new number starts with an empty memo, so the six `take()`s are gone. Every
+  change of a `PartRev` other than a rebase draws a number, so the memo is never older than the
+  revision. `rebase_after_save` draws none and keeps the memo: it does not change any part's
+  content, and the targets read back as the cached ones did (PR #629 m3; the "safe default" `take`
+  is removed as §5 says).
+- **The rebase:** `to_bytes_rebasable` draws the output's id into the `Rebase`; the infallible tail
+  of `rebase_after_save` installs it as the package's `archive_id` and sets every parsed tree's
+  `source_id` to `(new id, its entry)`. A stale or declined rebase changes no key.
+- **`PartMemo::get_or_insert_with(&pkg, part, f)`**: `f` gets a `PartView` of `part` only
+  (`read`, `parsed`, `name`), not the tree, so that a memo of a part that is still `Raw` can read its
+  bytes; it cannot read another part, whose revision is not in the key (PR #635 m1; a doctest checks
+  that a closure over `&Package` does not compile). The borrow rule (no live `&mut` borrow of the
+  package while a value is computed) holds the same way. A value derived from two parts does not
+  use `PartMemo`: G3 keys M8 by the pair `(PartRev of the workbook relationships part, PartRev of the
+  sst part)` read with `Package::part_rev`, as §5's table says.
+- **The fork** copies `archive_id` and every part's number; a clone of a tree keeps its
+  `source_id` and gets a new `TreeId`.
+- **Tests** (`package/memo/tests.rs`): `the_walk_covers_every_mut_method_of_package` reads every
+  `impl Package` block of the crate's sources, collects the `&mut self` methods, and requires the
+  walk to call each of them (private helpers `ensure_parsed`, `touch`, `changed` are listed by
+  name). The extractor joins a signature up to its `{` and takes `&mut self` and `self: &mut Self`
+  receivers in `impl … Package`, `impl … for Package` and indented blocks; per file it must match a
+  naive count of those receivers, and `the_extraction_finds_every_shape_of_mut_method` tests it on
+  the shapes a line-based reading misses (PR #635 m2, which found `add_related_part` unwalked). After each call every part
+  satisfies §2's definition, the same revision means the same bytes, a new number was never held, and each target drew one; refusals (`reset_part` of a
+  detached part, `set_part` of a missing name, a stale `apply`, a stale `rebase_after_save`) change
+  no key and no byte. Also `forks_that_change_a_part_diverge`, `a_replay_under_the_base_id_keeps_the_keys`,
+  `a_clone_keeps_the_source_id_and_other_text_gets_a_fresh_one`, `the_same_source_id_is_the_same_bytes`
+  (xlsx, docx and pptx fixtures through edits, a stage, a rebase and a replay),
+  `part_memo_follows_the_revision`, the declined-rebase check in
+  `a_part_with_deferred_elements_is_declined_and_the_bytes_are_still_right`, and in `ooxml-xlsx`
+  `from_package_keeps_the_keys_of_a_rebased_package` (`tests/package.rs`).
+- **Mutants** (switches in `xml/mutant.rs`): `RevSkipped(method)` for each of the seven call sites
+  (killed by the walk, `each_change_draws_a_revision_number`); `RevPerPackage` (killed by the fork
+  test); `ArchiveIdKept` and `SourceIdKeptOnTree` (the old id on the output's text; killed by
+  `the_same_source_id_is_the_same_bytes`); `CloneDropsSourceId` and `ArchiveIdIgnored` (killed by the
+  clone and replay tests). The ADR's read-count kill of the clone mutant is G2's.
+- **Performance:** the G1 measurements (PR #635) differ by up to 15% in both directions (`open_cost`:
+  `Journal::open` −14%) under a load average of 10–12, n=3: the noise is about ±15%, and neither a
+  regression nor a gain can be told apart. The added work is one relaxed `fetch_add` per change and one
+  per parse from other bytes.
+- **No xlsx memo moves** (G2, G3). `ooxml-xlsx` gains only the test above.
+
 ## Alternatives considered
 
 - **One generation per part, no source id** (the owner's first wording). A part's generation is
