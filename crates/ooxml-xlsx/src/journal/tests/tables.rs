@@ -275,7 +275,7 @@ fn a_column_rename_on_sheet2_carries_its_header() {
     run_ops(&mut j, &ops);
     let header = j.cell_key(1, at("C1"));
     assert!(j.carried.get(&header).is_some_and(|c| c.content_seq == Some(2)), "the Sheet2 header is carried");
-    assert!(j.carried.get(&j.cell_key(0, at("C1"))).is_none(), "not Sheet1's C1");
+    assert!(!j.carried.contains_key(&j.cell_key(0, at("C1"))), "not Sheet1's C1");
     let out = check(&base, &ops);
     let xml = sheet1(&out);
     assert_eq!(cell_xml(&xml, "G2"), r#"<c r="G2"><f>Far[[#Headers],[h3]]&amp;"x"</f></c>"#);
