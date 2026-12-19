@@ -658,8 +658,23 @@ G3 is implemented in `ooxml-xlsx` as §5 says for M5, M6, M8, M10 and M12. No pu
   - `TableNamesIgnoreGeneration`: killed by
     `mutant_table_names_ignoring_the_generation_is_killed` (`table_names_follow_a_rename`).
   - M6's check, deleted by hand: `the_touched_check_fails_on_a_sheet_staged_out_of_touched` fails.
-- **Read counts**: PERF_PLACEHOLDER_READS
-- **Performance**: PERF_PLACEHOLDER
+- **Read counts**: no pinned count in `read_counts.rs`, `views_only.rs` or `narrow.rs` changed.
+  `tab_color.rs`'s two saves after a tab colour and a move take the tab-only sheet as edited (1,
+  was 0): the move's rebuild no longer drops the record.
+- **Performance**: release, `--all-features`, `tools/heavy.sh`, 100,000 rows, each value a median of 3
+  within one process, two invocations alternating `main` a04b4207 and G3 on separate targets
+  (1-minute load 8.1 → 5.1 over the four runs; `structural_ops_cost` with `OOXML_J0_OPS=200` and
+  the sheet-list ops and `rename_table` only):
+
+  | Measurement | `main` (run 1 / run 2) | G3 (run 1 / run 2) |
+  |---|---|---|
+  | read after write ×200 (the spike's S2, `shared_string_read_after_write_cost`) | 231.4 / 182.1 ms | **0.6 / 0.6 ms** |
+  | `save_fixed_cost` no-op / one write / `insert_rows` | 142.4, 262.7, 1,190.9 / 148.8, 256.5, 1,091.8 ms | 151.9, 271.7, 1,065.5 / 149.5, 258.9, 1,069.1 ms |
+  | `open_cost` open / first write / first save | 1,947.2, 58.0, 379.9 / 1,966.4, 57.3, 390.0 ms | 1,941.2, 58.9, 393.3 / 1,950.1, 59.9, 388.4 ms |
+  | `add_sheet` / `rename_sheet` / `delete_sheet` / `set_tab_color` / `rename_table` op | 26.5, 153.0, 624.6, 229.6, 1,510.7 / 28.4, 147.2, 645.4, 231.5, 1,504.4 ms | 31.4, 155.8, 641.4, 238.5, 1,519.3 / 29.2, 157.9, 626.6, 227.9, 1,456.5 ms |
+  | Journal save+rebase after `add_sheet` / `rename_sheet` / `delete_sheet` / `set_tab_color` | 421.9, 414.9, 456.2, 396.0 / 432.2, 431.0, 383.6, 395.7 ms | 436.5, 447.1, 388.0, 396.9 / 425.3, 432.2, 390.1, 388.8 ms |
+
+  Every row but the first is within the noise of n=3 (both directions, under 10%).
 
 ## Alternatives considered
 
