@@ -811,6 +811,56 @@ fn name_edit_obeys_calc_policy_and_iterative_guard() {
     assert_unchanged(&wb, &input);
 }
 
+/// #628: a print-reference edit is a name edit. `=ROWS(Print_Area)`, `=ROWS(Print_Titles)` and
+/// `=ROWS(S!Print_Area)` (on another sheet) lose their caches; a formula that reads no name
+/// keeps its cache, and a workbook without readers changes only `xl/workbook.xml`.
+#[test]
+fn print_reference_edit_strips_the_formulas_that_read_it() {
+    let keep = r#"<c r="D1"><f>1+2</f><v>3</v></c>"#;
+    let defs = concat!(
+        r#"<definedName name="_xlnm.Print_Area" localSheetId="0">S!$A$1</definedName>"#,
+        r#"<definedName name="_xlnm.Print_Titles" localSheetId="0">S!$1:$1</definedName>"#,
+    );
+    for (titles, own, other) in [
+        (false, "<f>ROWS(Print_Area)</f><v>1</v>", ""),
+        (true, "<f>ROWS(Print_Titles)</f><v>1</v>", ""),
+        (false, "", "<f>ROWS(S!Print_Area)</f><v>1</v>"),
+    ] {
+        let row = |cell: &str| format!(r#"<row r="1"><c r="A1">{cell}</c>{keep}</row>"#);
+        let (own, other) = (if own.is_empty() { "<v>0</v>" } else { own }, if other.is_empty() { "<v>0</v>" } else { other });
+        let input = book(&[("S", &row(own)), ("T", &row(other))], defs, "");
+        let mut wb = Workbook::from_bytes(input.clone()).unwrap();
+        wb.worksheet().unwrap().set_print_references(titles, &["S!$A$1:$A$3".into()]).unwrap();
+        let reader = if other == "<v>0</v>" { 0 } else { 1 };
+        let value = wb.worksheet_by_index(reader).unwrap().cell(0, 0).unwrap().unwrap().value().unwrap();
+        assert_eq!(value, CellValue::Empty, "the read does not return the old cache");
+        let out = wb.to_bytes().unwrap();
+        let xml = String::from_utf8(part(&out, &format!("xl/worksheets/sheet{}.xml", reader + 1))).unwrap();
+        assert!(xml.contains(r#"<c r="A1"><f>ROWS("#) && !xml.contains("<v>1</v>"), "{xml}");
+        assert!(xml.contains(keep), "{xml}");
+        assert!(String::from_utf8(part(&out, "xl/workbook.xml")).unwrap().contains("fullCalcOnLoad="));
+    }
+
+    // no reader: only the workbook part changes
+    let input = book(&[("S", &format!(r#"<row r="1">{keep}</row>"#))], defs, "");
+    let mut wb = Workbook::from_bytes(input.clone()).unwrap();
+    wb.worksheet().unwrap().set_print_references(false, &["S!$A$1:$A$3".into()]).unwrap();
+    assert_l1_except(&input, &wb.to_bytes().unwrap(), &["xl/workbook.xml"]);
+}
+
+/// #628: the strip brings the name edit's guard: under iterative calculation a reader refuses,
+/// and the refusal changes nothing.
+#[test]
+fn print_reference_edit_refuses_under_iteration_atomically() {
+    let row = r#"<row r="1"><c r="A1"><f>ROWS(Print_Area)</f><v>1</v></c></row>"#;
+    let defs = r#"<definedName name="_xlnm.Print_Area" localSheetId="0">S!$A$1</definedName>"#;
+    let input = book(&[("S", row)], defs, r#"<calcPr iterate="1"/>"#);
+    let mut wb = Workbook::from_bytes(input.clone()).unwrap();
+    assert_matches!(wb.worksheet().unwrap().set_print_references(false, &["S!$A$1:$A$3".into()]), Err(Error::IterativeCalculation));
+    assert_unchanged(&wb, &input);
+    assert_eq!(wb.to_bytes().unwrap(), input);
+}
+
 #[test]
 fn name_edit_linked_custom_property_refuses_atomically() {
     let defs = r#"<definedName name="Rate">S!$A$1</definedName>"#;

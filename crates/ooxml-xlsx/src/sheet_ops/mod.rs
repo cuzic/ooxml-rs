@@ -576,11 +576,8 @@ impl crate::Worksheet<'_> {
         let keep = Keep::ALL.unless_style_scan_text(
             &std::iter::once(doc_text.as_str()).chain(formulas.iter().map(String::as_str)).collect::<Vec<_>>(),
         );
-        let mut plan = RegistryPlan::new(&self.wb.pkg);
-        plan.stage_part(&self.wb.pkg, &part, staged)?;
-        // only the workbook part changes: no census sheet is staged (ADR-0031 §3, the identity map)
-        let narrow = Some((0..self.wb.sheets.len()).map(Some).collect());
-        self.wb.finish(plan, Change { keep, narrow, touched: HashSet::from([part]), ..Change::default() }).map(|_| true)
+        // as a name edit: strips the dependents' caches and records them (#628)
+        self.wb.commit_name_edit(staged, None, keep).map(|()| true)
     }
 }
 

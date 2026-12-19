@@ -226,6 +226,37 @@ fn mutant_name_calc_dropped_keeps_the_stale_cache() {
     assert!(cell_xml(&sheet1(&out), "C3").contains("<v>4</v>"), "the mutant keeps the cache");
 }
 
+/// #628: `C3 = ROWS(Print_Area)` with a cache. A print-reference op strips it as a name edit
+/// does; the record carries the strip to the read mask and the save.
+fn print_area_base() -> Vec<u8> {
+    rezip_replace(&position_workbook_flat(), "xl/worksheets/sheet1.xml", "<f>SUM(8:8)</f><v>4</v>", "<f>ROWS(Print_Area)</f><v>4</v>")
+}
+
+#[test]
+fn a_print_reference_op_strips_a_formula_that_reads_it() {
+    for ops in [
+        vec![prints(0, false, &["Sheet1!$A$1:$A$2"])],
+        vec![num("C3", 9.0), prints(0, true, &["Sheet1!$1:$1"]), formula("C3", "ROWS(Print_Area)")],
+    ] {
+        let mut j = Journal::open(print_area_base()).unwrap();
+        run_ops(&mut j, &ops);
+        let seq = if ops.len() == 1 { 1 } else { 2 };
+        assert!(j.calcs.contains_key(&seq), "{ops:?}: the op's record is kept by seq");
+        let read = j.read_range(0, crate::CellRange::parse("C3").unwrap(), &crate::ReadOptions::default()).unwrap();
+        assert_eq!(read.cells[0].value, crate::ReadValue::Blank, "{ops:?}: the pending strip is masked");
+        let out = check(&print_area_base(), &ops);
+        assert_eq!(cell_xml(&sheet1(&out), "C3"), r#"<c r="C3"><f>ROWS(Print_Area)</f></c>"#, "{ops:?}");
+        assert!(replays(&print_area_base(), &ops, None), "{ops:?}");
+    }
+}
+
+#[test]
+fn mutant_name_calc_dropped_keeps_a_print_area_readers_cache() {
+    let ops = vec![prints(0, false, &["Sheet1!$A$1:$A$2"])];
+    let out = save_with(&print_area_base(), &ops, Some(SheetMutant::NameCalcDropped));
+    assert!(cell_xml(&sheet1(&out), "C3").contains("<v>4</v>"), "the mutant keeps the cache");
+}
+
 /// A redefinition strips `ROWS(MyRange)` and `SUM(MyRange)`; a batch, a removal of an unused
 /// name, a local name shadowing a global one, and print references, each against oracle 1.
 #[test]
