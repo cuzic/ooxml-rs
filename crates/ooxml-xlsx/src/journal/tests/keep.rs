@@ -81,7 +81,7 @@ const CASES: &[Case] = &[
     Case { name: "set_defined_name", run: |wb| wb.set_defined_name("Kept", "Sheet1!$A$1:$A$3", None, None), strips: true, drops: false, deletes: false, drops_styles: false },
     Case { name: "set_print_references", run: |wb| {
         sheet(wb, "Sheet2")?.set_print_references(false, &["Sheet2!$A$1:$B$2".to_owned()])
-    }, strips: false, drops: false, deletes: false, drops_styles: false },
+    }, strips: true, drops: false, deletes: false, drops_styles: false },
     Case { name: "insert_rows", run: |wb| sheet(wb, "Sheet1")?.insert_rows(2, 1).map(drop), strips: true, drops: false, deletes: false, drops_styles: false },
     Case { name: "insert_cols", run: |wb| sheet(wb, "Sheet1")?.insert_cols(0, 1).map(drop), strips: true, drops: false, deletes: false, drops_styles: false },
     Case { name: "delete_rows of a string and a style", run: |wb| sheet(wb, "Sheet4")?.delete_rows(0, 1).map(drop), strips: false, drops: false, deletes: true, drops_styles: true },

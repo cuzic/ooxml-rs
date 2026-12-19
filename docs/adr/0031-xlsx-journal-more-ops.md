@@ -821,6 +821,17 @@ task specs, review and merge as for every PR.
     `set_defined_name` is its scan of every XML part for uses (ADR-0009 #597).
   - *Oracle 11 across epochs* (`history/across.rs`) does not draw name ops (its generator has
     no sheet ops either); names reach oracles 1, 7, 12, 13 and 14 through `struct_or_sheet_s`.
+  - *Print references strip their readers (#628).* `set_print_references` now ends in
+    `commit_name_edit`, as `set_defined_name` does: the formulas that read a changed
+    `_xlnm.Print_Area` / `_xlnm.Print_Titles` (`ROWS(Print_Area)`, `S!Print_Area`: unresolved
+    names, so `Everything` formulas) lose their caches under the policy, the call records its
+    `StructuralCalc` (calcChain kept, no deleted cell) and resets `structural_calc` on entry.
+    The Journal's `PrintRefs` already kept `take_structural_calc`, so it needed no change. The
+    call takes the name edit's guards with it: when it has a formula to strip it can refuse with
+    `IterativeCalculation`, `MacroSheetDependent` or `RichValueCell`, and a literal
+    `_xlnm.Print_Area` outside the census refuses with `NameInUse`, all byte-identical. A workbook
+    without an `Everything` formula changes only `xl/workbook.xml`, as before; one with any
+    `Everything` formula (`INDIRECT`, an unresolved name) now has it stripped, as a name edit does.
 - **T — tab colour (PR for `impl/xlsx-journal-tab-color`).** As §4 decides:
   `BarrierCall::SetTabColor(Vec<(String, String)>)` on `OpInput::sheet`, the pairs
   `set_tab_color_attributes` takes, logged as `Op::Barrier` with the sheet by id (every barrier op
