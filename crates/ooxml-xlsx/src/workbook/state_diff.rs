@@ -45,6 +45,8 @@ pub(crate) fn workbook_diff(live: &mut Workbook, fresh: &mut Workbook) -> Result
         vml_block_high: lvbh,
         #[cfg(test)]
             comment_random: _,
+        // not compared: outside a copy op both sides are `Draw` (asserted below)
+        guid_source: lguid,
         sheets: lsheets,
         first_visible: lfv,
         shared_strings: lss,
@@ -90,6 +92,8 @@ pub(crate) fn workbook_diff(live: &mut Workbook, fresh: &mut Workbook) -> Result
         vml_block_high: fvbh,
         #[cfg(test)]
             comment_random: _,
+        // not compared: outside a copy op both sides are `Draw` (asserted below)
+        guid_source: fguid,
         sheets: fsheets,
         first_visible: ffv,
         shared_strings: fss,
@@ -133,6 +137,10 @@ pub(crate) fn workbook_diff(live: &mut Workbook, fresh: &mut Workbook) -> Result
                 return Err(format!("{}: {a} != {b}", $name));
             }
         };
+    }
+    // ADR-0031 §6.3 (1), round 2 n1: the source is `Draw` outside an op
+    if *lguid != crate::workbook::GuidSource::Draw || *fguid != crate::workbook::GuidSource::Draw {
+        return Err(format!("GUID source outside an op: {lguid:?} / {fguid:?}"));
     }
     same!("workbook part", lwp, fwp);
     same!("sheet list", lsheets, fsheets);

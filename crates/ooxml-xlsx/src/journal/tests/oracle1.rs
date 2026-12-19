@@ -33,6 +33,9 @@ enum Fx {
     /// Position-dependent formulas, whole-column and whole-row references,
     /// a named range and a 3-D range (J2h, round 8 M6).
     Position,
+    /// `Oracle("A1:C5")` with a threaded comment on `B2` (oracle 11's `Thread`): a copy of
+    /// `Sheet1` draws GUIDs (ADR-0031 C1).
+    Thread,
 }
 
 impl Fx {
@@ -43,13 +46,14 @@ impl Fx {
             Fx::OutOfOrder => out_of_order_dependent_workbook(),
             Fx::Sensitive => super::normalized::sensitive_workbook(),
             Fx::Position => position_workbook_flat(),
+            Fx::Thread => super::barrier2::thread_base(),
         }
     }
 
     /// Cells that keys repeat on, `Sheet1`.
     fn hot(self) -> &'static [&'static str] {
         match self {
-            Fx::Oracle(_) => &["B5", "C3", "C1", "A3", "D7", "B6", "C4", "D1", "D2"],
+            Fx::Oracle(_) | Fx::Thread => &["B5", "C3", "C1", "A3", "D7", "B6", "C4", "D1", "D2"],
             Fx::Group => &["C2", "D2", "E3", "C3", "G2", "G3", "A2"],
             Fx::OutOfOrder => &["A1", "A1", "B1", "A2"],
             Fx::Sensitive => &["A1", "C1", "E1", "A3", "A5", "C3", "D1", "B5", "C2"],
@@ -279,13 +283,25 @@ pub(super) struct SheetG {
 
 const SHEET_NAMES: [&str; 5] = ["Extra", "Renamed", "A B", "Sheet2", "Extra2"];
 
+/// The names a copy takes (ADR-0031 C1): fresh ones, and a taken one (refused).
+const COPY_NAMES: [&str; 4] = ["Cp", "Cq", "Cr", "sheet1"];
+
 impl SheetG {
-    /// The call against the sequential workbook's sheets now (`None`: nothing to do).
-    pub(super) fn input(&self, names: &[String]) -> Option<OpInput> {
+    /// The call against the Journal's sheets now (`None`: nothing to do). Only a sheet the
+    /// session made (an add or a copy: a `New` id) is deleted.
+    pub(super) fn input(&self, j: &Journal) -> Option<OpInput> {
         use crate::journal::op::{DeleteMode, SheetCall};
+        let names: Vec<String> = j.shadow().sheet_names().map(str::to_owned).collect();
         let n = names.len();
         let name = SHEET_NAMES[usize::from(self.name) % SHEET_NAMES.len()].to_owned();
-        let call = match self.kind % 8 {
+        let call = match self.kind % 10 {
+            // a copy of any sheet (a Base sheet, an added one, an earlier copy; a chart sheet is
+            // refused) to any position (ADR-0031 C1)
+            8 | 9 => SheetCall::Copy {
+                source: usize::from(self.which) % n,
+                new_name: COPY_NAMES[usize::from(self.name / 5) % COPY_NAMES.len()].to_owned(),
+                position: usize::from(self.name) % (n + 1),
+            },
             0..=2 => SheetCall::Add { name, position: n, id: None },
             // a chart sheet over `Sheet1!A1:A3` (J3e-a: owner decisions 4 and 5 of 2026-12-03; the
             // comparison allows the net-zero cache difference and judges the chart against
@@ -296,8 +312,8 @@ impl SheetG {
                 let chart = crate::Chart::new(crate::ChartType::Column).series(crate::Series::values(src));
                 SheetCall::AddChart { name, chart: Box::new(chart), position: n }
             }
-            // an appended sheet only
-            4 | 5 if n > 2 => SheetCall::Delete {
+            // a sheet the session made only
+            4 | 5 if n > 2 && matches!(j.sheet_id(n - 1), crate::journal::ids::SheetId::New(_)) => SheetCall::Delete {
                 name: names[n - 1].clone(),
                 mode: [DeleteMode::Lenient, DeleteMode::Strict, DeleteMode::AllowEmpty][usize::from(self.which) % 3],
             },
@@ -317,6 +333,8 @@ fn struct_or_sheet_s() -> impl Strategy<Value = GenOp> {
     prop_oneof![
         3 => sgen_s().prop_map(GenOp::Structural),
         1 => sheet_g_s().prop_map(GenOp::SheetOp),
+        // `copy_sheet` (ADR-0031 C1), apart from the other sheet ops so a case draws one often
+        1 => sheet_g_s().prop_map(|g| GenOp::SheetOp(SheetG { kind: 8 + g.kind % 2, ..g })),
         1 => name_g_s().prop_map(GenOp::Names),
         1 => tab_color_s(),
         2 => table_g_s().prop_map(GenOp::Table),
@@ -711,6 +729,7 @@ pub(super) fn structural_case_s() -> impl Strategy<Value = Case> {
         3 => Just(Fx::Position),
         3 => Just(Fx::Oracle("A1:C5")),
         2 => Just(Fx::Group),
+        2 => Just(Fx::Thread),
     ];
     let op = prop_oneof![1 => keyed_op_s(), 1 => struct_or_sheet_s()];
     (fx, prop::collection::vec(op, 1..=10), fault_s())
@@ -984,7 +1003,7 @@ impl Resolver {
     fn revert(&self, p: (usize, CellIndex)) -> CellCall {
         // the oracle fixture's one inline string cell, so an inline snapshot
         // can come back (a full restore on `t="inlineStr"`)
-        if matches!(self.fx, Fx::Oracle(_)) && p == (0, at("D2")) {
+        if matches!(self.fx, Fx::Oracle(_) | Fx::Thread) && p == (0, at("D2")) {
             return CellCall::StringInline("il".into());
         }
         match self.base.get(&p) {
@@ -1161,10 +1180,10 @@ impl Resolver {
             }
             GenOp::Bait(k) => {
                 let (a1, call) = match (k, self.fx) {
-                    (0, Fx::Oracle(_)) => ("C4", CellCall::Number(1.0)),
+                    (0, Fx::Oracle(_) | Fx::Thread) => ("C4", CellCall::Number(1.0)),
                     (0, Fx::Group) => ("B6", CellCall::Number(1.0)),
                     (1, _) => ("G3", CellCall::Number(4.0)),
-                    (3, Fx::Oracle(_)) => ("C4", CellCall::ClearValue),
+                    (3, Fx::Oracle(_) | Fx::Thread) => ("C4", CellCall::ClearValue),
                     (3, _) => ("B6", CellCall::ClearValue),
                     (4, _) => ("G3", CellCall::ClearValue),
                     (_, _) => (
@@ -1183,7 +1202,7 @@ impl Resolver {
                 // "x"; Group A2 holds a number; OutOfOrder A1 refuses, so
                 // the bait is a refusal or a skip there)
                 let p = match self.fx {
-                    Fx::Oracle(_) | Fx::Sensitive => (0, at("B1")),
+                    Fx::Oracle(_) | Fx::Sensitive | Fx::Thread => (0, at("B1")),
                     Fx::Group => (0, at("A2")),
                     Fx::OutOfOrder => (0, at("A1")),
                     Fx::Position => (0, at("A2")),
@@ -1444,8 +1463,7 @@ pub(super) fn drive(case: &Case, tally: &mut Tally, carried: &mut FaultQueue) ->
             continue;
         }
         if let GenOp::SheetOp(g) = op {
-            let names: Vec<String> = p.seq.sheet_names().map(str::to_owned).collect();
-            if let Some(input) = g.input(&names) {
+            if let Some(input) = g.input(&p.j) {
                 let chart = super::is_add_chart(&input);
                 tally.charts_ok += u32::from(p.step(input).is_ok() && chart);
             }
@@ -1757,8 +1775,8 @@ fn the_structural_generator_accepts_and_refuses_structural_ops() {
     let mut runner = TestRunner::deterministic();
     let (mut drawn, mut accepted) = (0usize, 0usize);
     let mut kinds = std::collections::HashSet::new();
-    // 150 cases (120 before ADR-0031 R's table ops took part of the structural slot)
-    for _ in 0..150 {
+    // 180 cases (120 before ADR-0031 R's table ops, 150 before C1's copies took part of the structural slot)
+    for _ in 0..180 {
         let case = structural_case_s().new_tree(&mut runner).unwrap().current();
         drawn += case.ops.iter().filter(|o| matches!(o, GenOp::Structural(_))).count();
         let p = drive(&case, &mut Tally::default(), &mut FaultQueue::new());
@@ -1897,7 +1915,7 @@ fn the_structural_generator_draws_name_ops() {
     let mut runner = TestRunner::deterministic();
     let (mut drawn, mut logged) = (0, 0);
     // 160 cases (128 before ADR-0031 R's table ops took part of the structural slot)
-    for _ in 0..160 {
+    for _ in 0..200 {
         let case = structural_case_s().new_tree(&mut runner).unwrap().current();
         drawn += case.ops.iter().filter(|op| matches!(op, GenOp::Names(_))).count();
         let mut p = drive(&case, &mut Tally::default(), &mut FaultQueue::new());
@@ -1943,6 +1961,50 @@ fn the_structural_generator_draws_tab_colour_ops() {
     assert!(with_sheet_ops >= 5, "logged tab colours in cases with sheet ops {with_sheet_ops}");
 }
 
+/// ADR-0031 C1: the structural generator draws `copy_sheet` (of a Base sheet, of a sheet the
+/// session added or copied, at any position); a floor of them is logged, some are refused, and
+/// a floor of them takes the source's recorded strips (a name edit, a sheet op, a row or column
+/// op or `set_autofilter` before the copy recorded strips on its source) or inherits marks. Each
+/// case meets oracle 1 and replays byte for byte, with the same records (oracle 12).
+#[test]
+fn the_structural_generator_draws_copies() {
+    use crate::journal::op::{Op, SheetLogged};
+    use proptest::strategy::ValueTree;
+    use proptest::test_runner::TestRunner;
+    let mut runner = TestRunner::deterministic();
+    let is_copy = |op: &GenOp| matches!(op, GenOp::SheetOp(g) if g.kind % 10 >= 8);
+    let (mut drawn, mut logged, mut of_session, mut with_guids, mut pending, mut marks) = (0, 0, 0, 0, 0, 0);
+    let copies = || crate::journal::copy::COPIES.with(std::cell::Cell::get);
+    for _ in 0..256 {
+        let case = structural_case_s().new_tree(&mut runner).unwrap().current();
+        drawn += case.ops.iter().filter(|op| is_copy(op)).count();
+        // the live appends only: `finish` and the rebuild replay the same copies (m4)
+        let before = copies();
+        let mut p = drive(&case, &mut Tally::default(), &mut FaultQueue::new());
+        let after = copies();
+        (pending, marks) = (pending + after.1 - before.1, marks + after.2 - before.2);
+        for l in p.j.log() {
+            if let Op::Sheet { call: SheetLogged::Copy { source, guids, .. }, .. } = &l.op {
+                logged += 1;
+                with_guids += usize::from(!guids.is_empty());
+                of_session += usize::from(matches!(source, crate::journal::ids::SheetId::New(_)));
+            }
+        }
+        p.finish();
+        let (bytes, calcs) = (p.j.shadow().to_bytes().unwrap(), p.j.calcs.clone());
+        p.j.rebuild().expect("replay");
+        assert!(p.j.shadow().to_bytes().unwrap() == bytes, "replay changed the shadow\nops: {:#?}", case.ops);
+        assert_eq!(p.j.calcs, calcs, "replay changed the records\nops: {:#?}", case.ops);
+    }
+    println!("copies drawn {drawn}, logged {logged} ({of_session} of a session sheet, {with_guids} with GUIDs), with recorded source strips {pending}, with inherited marks {marks}");
+    assert!(logged >= 30, "logged copies {logged} of {drawn}");
+    assert!(of_session >= 2, "copies of an added or copied sheet {of_session}");
+    assert!(with_guids >= 3, "copies that drew GUIDs {with_guids}");
+    assert!(drawn - logged >= 10, "refused copies {}", drawn - logged);
+    assert!(pending >= 5, "copies with the source's recorded strips {pending}");
+    assert!(marks >= 10, "copies with inherited marks {marks}");
+}
+
 /// ADR-0031 R: the structural generator draws table renames; a floor of them is logged (table
 /// and column renames, some writing a header), some are refused or no-ops. Each case meets
 /// oracle 1 and replays byte for byte (oracle 12). The generator adds no pivot cache or chart,
@@ -1956,7 +2018,7 @@ fn the_structural_generator_draws_table_renames() {
     let is_rename = |op: &GenOp| matches!(op, GenOp::Table(g) if (1..=6).contains(&(g.kind % 8)));
     let (mut drawn, mut renames, mut columns, mut headers) = (0, 0, 0, 0);
     let full_before = super::rebase::full_outcomes();
-    for _ in 0..256 {
+    for _ in 0..320 {
         let case = structural_case_s().new_tree(&mut runner).unwrap().current();
         drawn += case.ops.iter().filter(|op| is_rename(op)).count();
         let mut p = drive(&case, &mut Tally::default(), &mut FaultQueue::new());

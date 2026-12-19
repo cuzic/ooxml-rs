@@ -173,6 +173,8 @@ pub(crate) enum SheetCall {
     Rename { name: String, new_name: String },
     /// `move_sheet(input.sheet, to)`.
     Move { to: usize },
+    /// `copy_sheet(SheetRef::Index(source), new_name, position)` (ADR-0031 §6).
+    Copy { source: usize, new_name: String, position: usize },
 }
 
 /// Which `delete_sheet*` call.
@@ -205,6 +207,15 @@ pub(crate) enum SheetLogged {
     Delete { sheet: SheetId, mode: DeleteMode },
     Rename { sheet: SheetId, new_name: String },
     Move { sheet: SheetId, to: usize },
+    /// A copy (ADR-0031 §6.1): the source by id, the copy's id (also `fresh[0]`), and the
+    /// GUIDs the call drew, in order, which a replay takes back (§6.3).
+    Copy {
+        source: SheetId,
+        id: SheetId,
+        new_name: String,
+        position: usize,
+        guids: Vec<String>,
+    },
 }
 
 /// Where a conditional format goes among the sheet's rules.
@@ -839,6 +850,9 @@ pub(crate) fn apply_seq(wb: &mut Workbook, input: &OpInput) -> Result<()> {
             .map(drop),
             SheetCall::Rename { name, new_name } => wb.rename_sheet(name, new_name).map(drop),
             SheetCall::Move { to } => wb.move_sheet(input.sheet, *to),
+            SheetCall::Copy { source, new_name, position } => {
+                wb.copy_sheet(crate::SheetRef::Index(*source), new_name, *position).map(drop)
+            }
         },
         OpKind::Structural {
             axis,

@@ -205,6 +205,9 @@ pub struct Workbook {
     pub(crate) vml_block_high: Option<u32>,
     #[cfg(test)]
     pub(crate) comment_random: Option<fn() -> [u8; 16]>,
+    /// Where `threads::guid` takes a GUID from (ADR-0031 §6.3): `Draw` outside a Journal
+    /// copy op. Never copied by `fork`; `copy_sheet` moves it into its fork and back.
+    pub(crate) guid_source: GuidSource,
     pub(crate) sheets: Vec<SheetEntry>,
     pub(crate) first_visible: Option<usize>,
     pub(crate) shared_strings: Option<Vec<String>>,
@@ -280,6 +283,18 @@ pub struct Workbook {
     pub(crate) fault: Option<(ApplyStep, bool)>,
 }
 
+/// The source of the GUIDs `threads::guid` returns (ADR-0031 §6.3, round 1 M1).
+#[derive(Debug, Default, Clone, PartialEq, Eq)]
+pub(crate) enum GuidSource {
+    /// Draw from the OS (the default; a plain `Workbook` is always here).
+    #[default]
+    Draw,
+    /// Draw, and push every GUID returned (a Journal copy op, live).
+    Record(Vec<String>),
+    /// Take the GUIDs a logged copy op recorded, in order (its replay, oracle 1's sequential side).
+    Replay(std::collections::VecDeque<String>),
+}
+
 impl Workbook {
     /// Copies the current editing state without reopening the ZIP archive.
     pub fn fork(&self) -> Self {
@@ -291,6 +306,7 @@ impl Workbook {
             vml_block_high: self.vml_block_high,
             #[cfg(test)]
             comment_random: self.comment_random,
+            guid_source: GuidSource::Draw,
             sheets: self.sheets.clone(),
             first_visible: self.first_visible,
             shared_strings: self.shared_strings.clone(),
@@ -447,6 +463,7 @@ impl Workbook {
             vml_block_high: None,
             #[cfg(test)]
             comment_random: None,
+            guid_source: GuidSource::Draw,
             sheets: l.sheets,
             first_visible: l.first_visible,
             shared_strings: l.shared_strings,

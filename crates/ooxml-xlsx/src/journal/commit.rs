@@ -524,7 +524,7 @@ impl Journal {
 
     /// The log's structural records (§4.2 `calc`) mapped to live ids: a strip
     /// whose id died is gone with it. Each entry carries its op's seq.
-    fn structural_inputs(&self, out: &mut CalcInputs, before: Option<u64>) {
+    pub(super) fn structural_inputs(&self, out: &mut CalcInputs, before: Option<u64>) {
         use super::op::{Op, SpliceStep};
         let mut add = |seq: u64, c: &super::op::IdCalc| {
             if before.is_some_and(|end| seq >= end) {
@@ -586,6 +586,8 @@ impl Journal {
         let writes = self.log.iter().any(|l| match &l.op {
             // a column rename may write its header cell (ADR-0031 §5)
             Op::Cell { .. } | Op::WriteCells { .. } | Op::Barrier { .. } | Op::Table(_) => true,
+            // a copy adds the source's `t="s"` cells (ADR-0031 §6)
+            Op::Sheet { call: super::op::SheetLogged::Copy { .. }, .. } => true,
             Op::Splice { steps, .. } => steps.iter().any(|s| matches!(s, SpliceStep::Write { .. })),
             Op::Row { .. } | Op::Cols { .. } | Op::Structural { .. } | Op::Sheet { .. } | Op::Names(_) => false,
         });

@@ -58,11 +58,35 @@ impl Workbook {
             .ok_or_else(|| Error::NoSuchSheet(source_name.clone()))?
             .to_owned();
         let mut shadow = self.fork();
+        // the GUIDs are drawn on the fork: the live source moves there and back on every
+        // path out (ADR-0031 §6.3 (1)); `fork` itself copies `Draw`
+        #[cfg(test)]
+        let consume = crate::mutant_hooks::on(crate::mutant_hooks::Hook::CopyForkConsumesQueue);
+        #[cfg(not(test))]
+        let consume = false;
+        shadow.guid_source = if consume { self.guid_source.clone() } else { std::mem::take(&mut self.guid_source) };
+        let copied = self.copy_sheet_on(&mut shadow, source_index, &source_name, &source_part, new_name, position);
+        if !consume {
+            self.guid_source = std::mem::take(&mut shadow.guid_source);
+        }
+        copied
+    }
+
+    fn copy_sheet_on(
+        &mut self,
+        shadow: &mut Workbook,
+        source_index: usize,
+        source_name: &str,
+        source_part: &str,
+        new_name: &str,
+        position: usize,
+    ) -> Result<StructuralEditReport> {
+        let (source_name, source_part) = (source_name.to_owned(), source_part.to_owned());
         #[cfg(feature = "fault-injection")]
         {
             shadow.fault = None;
         }
-        guards::workbook(&mut shadow, source_index, &source_name)?;
+        guards::workbook(shadow, source_index, &source_name)?;
         let sheet_id = shadow
             .reserved_sheet_ids()?
             .into_iter()
@@ -71,7 +95,7 @@ impl Workbook {
             .checked_add(1)
             .ok_or_else(|| Error::Malformed("sheetId exhausted".into()))?;
         let graph = parts::collect(&shadow.pkg, &source_part)?;
-        let mut ids = Identities::prepare(&mut shadow, &graph)?;
+        let mut ids = Identities::prepare(shadow, &graph)?;
         let tables: Vec<TableCopy> = ids.tables.values().cloned().collect();
         let refs = References {
             source_name: &source_name,
@@ -96,9 +120,9 @@ impl Workbook {
                 let doc = XmlDocument::parse_with(&original, &shadow.pkg.parse_options())
                     .map_err(|error| part_error(&part, error))?;
                 guards::markup(&doc, &part, kind, &source_name)?;
-                check_relationship_ids(&shadow, &doc, &part)?;
+                check_relationship_ids(shadow, &doc, &part)?;
                 let mut patches = Patches::default();
-                ids.apply(&mut shadow, &doc, &part, kind, &mut patches)?;
+                ids.apply(shadow, &doc, &part, kind, &mut patches)?;
                 refs.apply(&doc, &part, kind, &mut patches, &mut change.rewritten)?;
                 patches.apply(doc.source()).into_bytes()
             };
@@ -128,7 +152,7 @@ impl Workbook {
             });
         }
         let mut preview = RegistryPlan::new(&shadow.pkg);
-        let (_, rid) = stage_copies(&shadow, &mut preview, &source_part, &copies)?;
+        let (_, rid) = stage_copies(shadow, &mut preview, &source_part, &copies)?;
         shadow.stage_sheet_insertion(
             &mut change,
             new_name,
@@ -140,7 +164,7 @@ impl Workbook {
         let book = shadow.workbook_part.clone();
         copy_local_names(
             &mut change,
-            &mut shadow,
+            shadow,
             &book,
             source_index,
             position,
@@ -216,20 +240,27 @@ impl Workbook {
             plan.remove_parts(&self.pkg, &[part.as_str()], &[REL_CALC_CHAIN])?;
         }
         let rewritten = self.finish(plan, change)?;
-        self.comment_guids = shadow.comment_guids;
+        self.comment_guids = std::mem::take(&mut shadow.comment_guids);
         self.comment_guids_scanned = shadow.comment_guids_scanned;
         self.vml_block_high = ids.vml_block();
         self.table_names = None;
         // StructuralCalc reports the surviving old sheets in pre-copy
-        // coordinates. New-sheet caches are handled by the copy plan itself.
-        invalidated.strips.retain_mut(|(sheet, _)| {
+        // coordinates, and the copy's own strips apart, in the new sheet's
+        // coordinates (ADR-0031 §6.2): the copy plan strips them itself except
+        // under `Deferred`, where only the record carries them.
+        let mut copy_strips = Vec::new();
+        invalidated.strips.retain_mut(|(sheet, at)| {
             if *sheet == position {
+                copy_strips.push(*at);
                 return false;
             }
             *sheet -= usize::from(*sheet > position);
             true
         });
         self.record_structural(invalidated, chain_changed, 0);
+        if let Some(calc) = &mut self.structural_calc {
+            calc.copy_strips = copy_strips;
+        }
         Ok(StructuralEditReport {
             rewritten,
             removed: Vec::new(),

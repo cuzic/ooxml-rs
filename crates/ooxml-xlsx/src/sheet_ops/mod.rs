@@ -135,6 +135,9 @@ pub(crate) struct StructuralCalc {
     pub(crate) needs_full_calc: bool,
     /// `t="s"` cells the op deleted (`sst/@count`, R4).
     pub(crate) sst_cells_removed: u64,
+    /// `copy_sheet` only: the strips on the new sheet, in its coordinates
+    /// (ADR-0031 §6.2). Empty for every other op.
+    pub(crate) copy_strips: Vec<CellIndex>,
 }
 
 /// What [`Workbook::invalidate`] decided.
@@ -166,6 +169,7 @@ impl Workbook {
             removes_calc_chain,
             needs_full_calc: inv.needs_full_calc,
             sst_cells_removed: u64::try_from(sst_cells_removed).unwrap_or(0),
+            copy_strips: Vec::new(),
         });
     }
 }

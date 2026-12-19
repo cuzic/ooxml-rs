@@ -397,6 +397,7 @@ impl std::ops::AddAssign for Counts {
 /// with a Journal that ran only those. `save_at`: an earlier save after that
 /// many ops, on both.
 fn oracle8(case: &Case, k: usize, save_at: Option<usize>) -> Counts {
+    let _twins = crate::comments::threads::StateGuids::on();
     let (base, steps) = steps_of(case);
     let k = k % (steps.len() + 1);
     let save_at = save_at.map(|m| m % (steps.len() + 1));
