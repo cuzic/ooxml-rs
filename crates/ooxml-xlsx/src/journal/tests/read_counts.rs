@@ -75,6 +75,14 @@ fn phases() -> Vec<(String, Counts)> {
         ("set_defined_name", vec![super::names::set("Kept", "Sheet1!$A$1:$A$3", None)]),
         ("set_print_references", vec![super::names::prints(0, false, &["Sheet1!$A$1:$B$2"])]),
     ]);
+    // ADR-0031 T: a tab colour takes the narrowed rebuild with its sheet views-only; the same
+    // colour again is not logged
+    let green = &[("rgb", "FF00FF00")];
+    seq("tab", &[
+        ("set_tab_color", vec![super::tab_color::tab(0, green)]),
+        ("same colour", vec![super::tab_color::tab(0, green)]),
+        ("remove", vec![super::tab_color::tab(0, &[])]),
+    ]);
     out
 }
 
@@ -116,6 +124,14 @@ const PINNED: &[(&str, Counts)] = &[
     ("names: save after set_defined_name", [0, 0, 0, 0, 2, 0, 0, 0]),
     ("names: set_print_references", [0, 0, 0, 0, 0, 0, 0, 0]),
     ("names: save after set_print_references", [0, 0, 0, 0, 2, 0, 0, 0]),
+    // ADR-0031 T: nothing read again for the coloured sheet (a touched one: census, context, index)
+    ("tab: open", [1, 3, 1, 1, 9, 3, 0, 0]),
+    ("tab: set_tab_color", [0, 0, 0, 0, 0, 0, 0, 0]),
+    ("tab: save after set_tab_color", [0, 0, 0, 0, 2, 0, 0, 0]),
+    ("tab: same colour", [0, 0, 0, 0, 0, 0, 0, 0]),
+    ("tab: save after same colour", [0, 0, 0, 0, 0, 0, 0, 0]),
+    ("tab: remove", [0, 0, 0, 0, 0, 0, 0, 0]),
+    ("tab: save after remove", [0, 0, 0, 0, 2, 0, 0, 0]),
 ];
 
 /// The phases whose counts exceed their pinned value, and the ones below it: `phase: counter pinned -> got`.
@@ -144,6 +160,7 @@ fn measuring() {
     super::measure::measuring();
     crate::workbook::NARROW_OFF.with(|c| c.set(false));
     crate::sheet_ops::VIEWS_ONLY_OFF.with(|c| c.set(false));
+    crate::sheet_ops::TAB_COLOR_TOUCHED.with(|c| c.set(false));
 }
 
 #[test]
@@ -173,10 +190,15 @@ fn print_counts() {
 #[test]
 fn undoing_a_speed_up_exceeds_the_pinned_counts() {
     measuring();
-    for (name, switch) in [("NARROW_OFF", &crate::workbook::NARROW_OFF), ("VIEWS_ONLY_OFF", &crate::sheet_ops::VIEWS_ONLY_OFF)] {
+    for (name, switch, phase) in [
+        ("NARROW_OFF", &crate::workbook::NARROW_OFF, ""),
+        ("VIEWS_ONLY_OFF", &crate::sheet_ops::VIEWS_ONLY_OFF, ""),
+        // ADR-0031 T: the tab-only sheet counted as touched
+        ("TAB_COLOR_TOUCHED", &crate::sheet_ops::TAB_COLOR_TOUCHED, "tab: set_tab_color:"),
+    ] {
         switch.set(true);
         let (over, _) = check();
         switch.set(false);
-        assert!(!over.is_empty(), "{name}: the pinned counts did not see it");
+        assert!(over.iter().any(|o| o.starts_with(phase)), "{name}: the pinned counts did not see it: {over:?}");
     }
 }

@@ -1453,17 +1453,7 @@ impl Workbook {
     /// Writes the color attributes of a worksheet tab, or clears the color
     /// if the attribute list is empty.
     pub fn set_tab_color_attributes(&mut self, sheet: &str, attributes: &[(&str, String)]) -> Result<()> {
-        const KEYS: [&str; 5] = ["rgb", "theme", "tint", "indexed", "auto"];
-        let colors: Vec<_> = attributes.iter().map(|(key, value)| {
-            KEYS.iter().copied().find(|candidate| candidate == key).map(|key| (key, value))
-                .ok_or_else(|| malformed("invalid tab color attribute"))
-        }).collect::<Result<_>>()?;
-        self.structural_guard()?;
-        let i = self.sheet_pos(sheet)?;
-        if self.sheets[i].kind != SheetKind::Worksheet {
-            return Err(Error::NotAWorksheet(self.sheets[i].name.clone()));
-        }
-        let part = self.sheets[i].part.clone().expect("worksheet");
+        let (colors, part) = self.tab_color_call(sheet, attributes)?;
         let mut change = Change::default();
         let keep;
         {
@@ -1472,7 +1462,7 @@ impl Workbook {
             let mut texts: Vec<String> = colors.iter().map(|(_, value)| (*value).clone()).collect();
             for node in doc.root().elements().filter(|e| e.is(sml::SheetProperties::QNAME)) {
                 for color in node.elements().filter(|e| e.is(sml::TabColor::QNAME)) {
-                    texts.extend(KEYS.iter().filter_map(|key| color.attr(ooxml_core::QName::new("", key)).map(str::to_owned)));
+                    texts.extend(TAB_COLOR_KEYS.iter().filter_map(|key| color.attr(ooxml_core::QName::new("", key)).map(str::to_owned)));
                 }
             }
             keep = Keep::ALL.unless_style_scan_text(&texts.iter().map(String::as_str).collect::<Vec<_>>());
@@ -1487,7 +1477,7 @@ impl Workbook {
                     let pr = ws.get_or_insert::<sml::SheetProperties>()?;
                     let mut pr = sml::SheetPropertiesViewMut(pr);
                     let mut color = pr.get_or_insert_tab_color()?;
-                    for key in KEYS {
+                    for key in TAB_COLOR_KEYS {
                         let attribute = ooxml_core::QName::new("", key);
                         if let Some((_, value)) = colors.iter().find(|(candidate, _)| *candidate == key) {
                             color.0.set_attr(attribute, value)?;
@@ -1498,8 +1488,50 @@ impl Workbook {
                 }
             }
         }
+        // the call's own `keep`: a value with a style scan name still drops the style registry
         change.keep = keep;
-        self.commit(change, |_, _| Ok(())).map(drop)
+        // only `sheetPr/tabColor` changes, which no census entry, row index or context reads (as
+        // `tabSelected` for `select_tab`, #603): the sheet is not touched, the narrowed rebuild keeps
+        // every sheet's state, and a sheet not detached before is views-only (ADR-0031 §4)
+        change.narrow = Some((0..self.sheets.len()).map(Some).collect());
+        let views_only = if tab_color_touched() { HashSet::new() } else { HashSet::from([part]) };
+        self.commit_with_views(change, &views_only, |_, _| Ok(())).map(drop)
+    }
+
+    /// The checks of [`Self::set_tab_color_attributes`], in its order (the keys, the guard, the
+    /// sheet): the attributes by key and the sheet's part.
+    fn tab_color_call<'a>(&mut self, sheet: &str, attributes: &'a [(&str, String)]) -> Result<(Vec<(&'static str, &'a String)>, String)> {
+        let colors: Vec<_> = attributes.iter().map(|(key, value)| {
+            TAB_COLOR_KEYS.iter().copied().find(|candidate| candidate == key).map(|key| (key, value))
+                .ok_or_else(|| malformed("invalid tab color attribute"))
+        }).collect::<Result<_>>()?;
+        self.structural_guard()?;
+        let i = self.sheet_pos(sheet)?;
+        if self.sheets[i].kind != SheetKind::Worksheet {
+            return Err(Error::NotAWorksheet(self.sheets[i].name.clone()));
+        }
+        Ok((colors, self.sheets[i].part.clone().expect("worksheet")))
+    }
+
+    /// Whether [`Self::set_tab_color_attributes`] would set exactly the attributes the sheet's tab
+    /// colour holds now (the same keys and values, the first given of a key as the call takes it;
+    /// for the empty list, no `tabColor`), after the call's own checks; changes nothing. The call
+    /// has no such branch (it always stages): the Journal's no-op rule (ADR-0031 §4).
+    pub(crate) fn tab_color_is(&mut self, sheet: &str, attributes: &[(&str, String)]) -> Result<bool> {
+        let (colors, part) = self.tab_color_call(sheet, attributes)?;
+        let doc = self.pkg.xml_part(&part)?;
+        let current = doc
+            .root()
+            .elements()
+            .find(|e| e.is(sml::SheetProperties::QNAME))
+            .and_then(|pr| pr.elements().find(|e| e.is(sml::TabColor::QNAME)));
+        Ok(match (colors.is_empty(), current) {
+            (true, current) => current.is_none(),
+            (false, None) => false,
+            (false, Some(color)) => TAB_COLOR_KEYS.iter().all(|key| {
+                color.attr(ooxml_core::QName::new("", key)) == colors.iter().find(|(k, _)| k == key).map(|(_, v)| v.as_str())
+            }),
+        })
     }
 
     // ------------------------------------------------------------ rename
@@ -2516,6 +2548,23 @@ fn collect_registered_formulas(
     }
     path.pop();
     Ok(())
+}
+
+/// The `tabColor` attributes `set_tab_color_attributes` takes, in the order it writes them.
+const TAB_COLOR_KEYS: [&str; 5] = ["rgb", "theme", "tint", "indexed", "auto"];
+
+#[cfg(test)]
+thread_local! {
+    /// Mutant (ADR-0031 T): the worksheet `set_tab_color_attributes` stages counts as touched (its
+    /// census slice is scanned, its row index and context are read again).
+    pub(crate) static TAB_COLOR_TOUCHED: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+fn tab_color_touched() -> bool {
+    #[cfg(test)]
+    return TAB_COLOR_TOUCHED.with(std::cell::Cell::get);
+    #[cfg(not(test))]
+    false
 }
 
 #[cfg(test)]

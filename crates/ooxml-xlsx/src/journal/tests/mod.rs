@@ -16,6 +16,7 @@ mod keep;
 mod keys;
 pub(super) mod measure;
 mod names;
+mod tab_color;
 mod narrow;
 mod read_counts;
 mod grid_walk;
@@ -706,8 +707,11 @@ impl Pair {
         self.applied.push(input.clone());
         match (&rs, &rj) {
             // A same-name rename or same-position move leaves no trace (J2c), nor does a name
-            // call the setter takes as a no-op (ADR-0031 §2.5).
-            (Ok(()), Ok(_)) if (sheet_op || matches!(input.kind, OpKind::Names(_))) && self.j.log().len() == log_len => {}
+            // call the setter takes as a no-op (ADR-0031 §2.5), nor a tab colour already as asked (§4).
+            (Ok(()), Ok(_))
+                if (sheet_op
+                    || matches!(input.kind, OpKind::Names(_) | OpKind::Barrier { call: crate::journal::op::BarrierCall::SetTabColor(_), .. }))
+                    && self.j.log().len() == log_len => {}
             (Ok(()), Ok(_)) => {
                 if let Some(model_before) = model_before {
                     let base_model = Model::identity();

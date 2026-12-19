@@ -261,6 +261,10 @@ pub(crate) enum BarrierCall {
     RightToLeft(bool),
     /// `set_sheet_state` of the op's sheet.
     SetSheetState(SheetState),
+    /// `set_tab_color_attributes` of the op's sheet: the `(key, value)` pairs it takes
+    /// (`set_tab_color(sheet, rgb)` is its one-attribute form; the empty list removes the colour).
+    /// A call that would set the attributes the tab colour holds is not logged (ADR-0031 §4).
+    SetTabColor(Vec<(String, String)>),
     ProtectSheet(SheetProtection),
     UnprotectSheet,
     /// Workbook-scoped.
@@ -918,6 +922,11 @@ pub(crate) fn apply_seq(wb: &mut Workbook, input: &OpInput) -> Result<()> {
     }
 }
 
+/// The attributes of [`BarrierCall::SetTabColor`] as `set_tab_color_attributes` takes them.
+pub(crate) fn tab_color_args(attributes: &[(String, String)]) -> Vec<(&str, String)> {
+    attributes.iter().map(|(k, v)| (k.as_str(), v.clone())).collect()
+}
+
 /// One barrier call by its sequential API. `range` is `Some` exactly when
 /// [`BarrierCall::takes_range`] (the constructors and `input_of` keep it so).
 fn apply_barrier(
@@ -933,6 +942,10 @@ fn apply_barrier(
         BarrierCall::SetSheetState(state) => {
             let name = wb.worksheet_by_index(sheet)?.name().to_owned();
             return wb.set_sheet_state(&name, *state);
+        }
+        BarrierCall::SetTabColor(attributes) => {
+            let name = wb.worksheet_by_index(sheet)?.name().to_owned();
+            return wb.set_tab_color_attributes(&name, &tab_color_args(attributes));
         }
         BarrierCall::Unsupported(op) => unreachable!("{op}: refused before it is applied"),
         _ => {}

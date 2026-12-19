@@ -349,6 +349,7 @@ pub(crate) fn expected(wb: &mut Workbook, base: &BaseScan, ops: &[&OpInput]) -> 
     let (mut af_set, mut af_rm, mut dxf) = (false, false, false);
     let (mut cols, mut outline) = (false, false);
     let (mut panes, mut view, mut view_display, mut breaks) = (false, false, false, false);
+    let mut tab_color = false;
     let mut state: Vec<usize> = Vec::new();
     let (mut spark, mut notes, mut threads, mut images, mut tables) = (false, false, false, false, false);
     let (mut prot, mut unprot, mut wprot, mut wunprot) = (false, false, false, false);
@@ -444,6 +445,7 @@ pub(crate) fn expected(wb: &mut Workbook, base: &BaseScan, ops: &[&OpInput]) -> 
                         }
                     }
                     B::RemoveTable(_) | B::SetTableStyle(..) | B::SetTableFilterButton(..) => tables = true,
+                    B::SetTabColor(_) => tab_color = true,
                     B::Unsupported(_) => panic!("oracle 4 does not cover {call:?}"),
                 }
             }
@@ -550,6 +552,11 @@ pub(crate) fn expected(wb: &mut Workbook, base: &BaseScan, ops: &[&OpInput]) -> 
         x.push(p4::workbook("bookViews/workbookView", Kind::EditAttrs(&["activeTab", "firstSheet"])));
         // and the selected tab of every sheet's view
         x.push(any("sheetViews/sheetView", Kind::EditAttrs(&["tabSelected"])));
+    }
+    if tab_color {
+        // ADR-0031 T: `sheetPr/tabColor` (and the `sheetPr` it may create)
+        x.push(sheet("sheetPr", Kind::Create));
+        x.push(sheet("sheetPr/tabColor", Kind::Subtree));
     }
     if prot && unprot {
         x.push(sheet("sheetProtection", Kind::Subtree));
