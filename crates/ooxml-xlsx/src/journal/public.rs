@@ -9,7 +9,7 @@ use std::path::Path;
 use std::sync::Arc;
 
 use super::ids::{Axis, StepKind};
-use super::op::{Api, DeleteMode, OpInput, OpKind, SheetCall};
+use super::op::{Api, BarrierCall, DeleteMode, NameCall, NameEdit, OpInput, OpKind, SheetCall, TableCall};
 use super::range_writes::write_value;
 use super::{Journal as Inner, JournalError};
 use crate::error::{Error, Result, TruncateRefusal};
@@ -305,6 +305,130 @@ impl Journal {
     /// As `Worksheet::delete_cols` (0-based `at`).
     pub fn delete_cols(&mut self, sheet: SheetRef<'_>, at: u32, count: u32) -> Result<()> {
         self.structural(sheet, Axis::Col, StepKind::Delete, at, count)
+    }
+
+    /// As `Workbook::copy_sheet`: the copy reads the source as the logged ops
+    /// left it (ADR-0031 §6.2). The report of the sequential call is not
+    /// returned. Refusals are the sequential call's, in its order.
+    ///
+    /// ```
+    /// # use ooxml_xlsx::{Journal, SheetRef};
+    /// let mut j = Journal::new()?;
+    /// j.copy_sheet(SheetRef::Name("Sheet1"), "Copy", 1)?;
+    /// assert_eq!(j.sheet_names()?, ["Sheet1", "Copy"]);
+    /// # Ok::<(), ooxml_xlsx::Error>(())
+    /// ```
+    pub fn copy_sheet(&mut self, source: SheetRef<'_>, new_name: &str, position: usize) -> Result<()> {
+        // a name that names no sheet goes to the call as a position past the end, so the
+        // call's guards before its source lookup refuse first, as sequentially
+        let (source, missing) = match source {
+            SheetRef::Name(name) => {
+                self.enter()?;
+                match self.inner.shadow().sheet_index(name) {
+                    Ok(i) => (i, None),
+                    Err(e) => (usize::MAX, Some(e)),
+                }
+            }
+            SheetRef::Index(i) => (i, None),
+        };
+        let copy = SheetCall::Copy { source, new_name: new_name.into(), position };
+        match (self.append(0, OpKind::Sheet(copy)), missing) {
+            (Err(Error::NoSuchSheet(s)), Some(e)) if position != usize::MAX && s == format!("#{}", usize::MAX) => Err(e),
+            (r, _) => r,
+        }
+    }
+
+    /// As `Workbook::set_global_defined_name`: sets a workbook-wide name, or
+    /// removes it when `formula` is empty.
+    ///
+    /// ```
+    /// # use ooxml_xlsx::Journal;
+    /// let mut j = Journal::new()?;
+    /// j.set_global_defined_name("Total", "Sheet1!$A$1")?;
+    /// assert_eq!(j.defined_names()?[0].formula, "Sheet1!$A$1");
+    /// # Ok::<(), ooxml_xlsx::Error>(())
+    /// ```
+    pub fn set_global_defined_name(&mut self, name: &str, formula: &str) -> Result<()> {
+        self.set_defined_name(name, formula, None, None)
+    }
+
+    /// As `Workbook::set_defined_name` (`sheet`: the 0-based scope, `None`
+    /// for the workbook).
+    pub fn set_defined_name(&mut self, name: &str, formula: &str, sheet: Option<u32>, comment: Option<&str>) -> Result<()> {
+        self.set_defined_names([(name, formula, sheet, comment)])
+    }
+
+    /// As `Workbook::set_global_defined_names`.
+    pub fn set_global_defined_names<'a>(&mut self, edits: impl IntoIterator<Item = (&'a str, &'a str)>) -> Result<()> {
+        self.set_defined_names(edits.into_iter().map(|(name, formula)| (name, formula, None, None)))
+    }
+
+    /// As `Workbook::set_defined_names`: one atomic batch, one op. A batch
+    /// that changes nothing is not logged ([`Journal::current_seq`] stays).
+    pub fn set_defined_names<'a>(
+        &mut self, edits: impl IntoIterator<Item = (&'a str, &'a str, Option<u32>, Option<&'a str>)>,
+    ) -> Result<()> {
+        let edits = edits
+            .into_iter()
+            .map(|(name, formula, scope, comment)| NameEdit {
+                name: name.into(),
+                formula: formula.into(),
+                // a scope past `usize` is past every sheet: the setter refuses it
+                scope: scope.map(|s| usize::try_from(s).unwrap_or(usize::MAX)),
+                comment: comment.map(Into::into),
+            })
+            .collect();
+        self.append(0, OpKind::Names(NameCall::Set { edits }))
+    }
+
+    /// As `Worksheet::set_print_references` on `sheet` (`titles`: the print
+    /// titles, else the print area). A list the sheet already has is not
+    /// logged.
+    ///
+    /// ```
+    /// # use ooxml_xlsx::{Journal, SheetRef};
+    /// let mut j = Journal::new()?;
+    /// j.set_print_references(SheetRef::Index(0), false, &["Sheet1!$A$1:$C$9".to_owned()])?;
+    /// # Ok::<(), ooxml_xlsx::Error>(())
+    /// ```
+    pub fn set_print_references(&mut self, sheet: SheetRef<'_>, titles: bool, formulas: &[String]) -> Result<()> {
+        let sheet = self.resolve(sheet)?;
+        self.append(sheet, OpKind::Names(NameCall::PrintRefs { titles, formulas: formulas.to_vec() }))
+    }
+
+    /// As `Workbook::set_tab_color`: `Some(0xRRGGBB)` sets, `None` removes.
+    ///
+    /// ```
+    /// # use ooxml_xlsx::Journal;
+    /// let mut j = Journal::new()?;
+    /// j.set_tab_color("Sheet1", Some(0x00FF00))?;
+    /// # Ok::<(), ooxml_xlsx::Error>(())
+    /// ```
+    pub fn set_tab_color(&mut self, sheet: &str, rgb: Option<u32>) -> Result<()> {
+        self.set_tab_color_attributes(sheet, &crate::sheet_ops::tab_color_rgb(rgb))
+    }
+
+    /// As `Workbook::set_tab_color_attributes`. A call that would set the
+    /// colour the tab has is not logged.
+    pub fn set_tab_color_attributes(&mut self, sheet: &str, attributes: &[(&str, String)]) -> Result<()> {
+        self.enter()?;
+        // the call's own checks in its order (keys, guard, sheet, kind): its refusal
+        self.inner.shadow.tab_color_is(sheet, attributes)?;
+        let index = self.inner.shadow().sheet_index(sheet)?;
+        let call = BarrierCall::SetTabColor(attributes.iter().map(|(k, v)| ((*k).to_owned(), v.clone())).collect());
+        self.append(index, OpKind::Barrier { range: None, call })
+    }
+
+    /// As `Workbook::rename_table`. The rewritten locations of the
+    /// sequential call are not returned.
+    pub fn rename_table(&mut self, old: &str, new: &str) -> Result<()> {
+        self.append(0, OpKind::Table(TableCall::Rename { old: old.into(), new: new.into() }))
+    }
+
+    /// As `Workbook::rename_table_column` (its header cell too). The
+    /// rewritten locations of the sequential call are not returned.
+    pub fn rename_table_column(&mut self, table: &str, old: &str, new: &str) -> Result<()> {
+        self.append(0, OpKind::Table(TableCall::RenameColumn { table: table.into(), old: old.into(), new: new.into() }))
     }
 
     // ---- private ----
