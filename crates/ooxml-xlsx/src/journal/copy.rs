@@ -84,10 +84,8 @@ impl Journal {
             }
             let Some((_, at)) = self.cell_index(&k) else { continue };
             let content = t.and_then(|t| t.content_seq).or(c.and_then(|c| c.content_seq)).is_some();
-            let style = t
-                .and_then(|t| t.style_seqs.last().copied().filter(|_| t.differs || c.is_some()))
-                .or(c.and_then(|c| c.style_seq))
-                .is_some();
+            // (as `close_epoch` carries a mark: a live style seq, or the carried one)
+            let style = t.and_then(|t| t.style_seqs.last().copied()).or(c.and_then(|c| c.style_seq)).is_some();
             // a source cell the session removed has no copy cell
             if self.shadow.snapshot_cell(source, at)?.node().is_some() {
                 out.marks.insert(at, (content, style));

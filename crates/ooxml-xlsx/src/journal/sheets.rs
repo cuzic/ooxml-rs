@@ -220,7 +220,9 @@ impl Journal {
         // the source is `Draw` again after every op (§6.3 (1))
         let drawn = std::mem::take(&mut self.shadow.guid_source);
         if let Err(e) = applied {
-            if projection_failed.get() || self.shadow.check_poisoned().is_err() {
+            // a call given logged GUIDs fails only on a bad log: short of GUIDs (PR #639 m1)
+            let replayed = matches!(drawn, crate::workbook::GuidSource::Replay(_));
+            if replayed || projection_failed.get() || self.shadow.check_poisoned().is_err() {
                 return Err(JournalError::Internal { seq, source: e });
             }
             return Err(JournalError::Op(e));

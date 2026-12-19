@@ -1973,12 +1973,16 @@ fn the_structural_generator_draws_copies() {
     use proptest::test_runner::TestRunner;
     let mut runner = TestRunner::deterministic();
     let is_copy = |op: &GenOp| matches!(op, GenOp::SheetOp(g) if g.kind % 10 >= 8);
-    let (mut drawn, mut logged, mut of_session, mut with_guids) = (0, 0, 0, 0);
-    let before = crate::journal::copy::COPIES.with(std::cell::Cell::get);
+    let (mut drawn, mut logged, mut of_session, mut with_guids, mut pending, mut marks) = (0, 0, 0, 0, 0, 0);
+    let copies = || crate::journal::copy::COPIES.with(std::cell::Cell::get);
     for _ in 0..256 {
         let case = structural_case_s().new_tree(&mut runner).unwrap().current();
         drawn += case.ops.iter().filter(|op| is_copy(op)).count();
+        // the live appends only: `finish` and the rebuild replay the same copies (m4)
+        let before = copies();
         let mut p = drive(&case, &mut Tally::default(), &mut FaultQueue::new());
+        let after = copies();
+        (pending, marks) = (pending + after.1 - before.1, marks + after.2 - before.2);
         for l in p.j.log() {
             if let Op::Sheet { call: SheetLogged::Copy { source, guids, .. }, .. } = &l.op {
                 logged += 1;
@@ -1992,9 +1996,6 @@ fn the_structural_generator_draws_copies() {
         assert!(p.j.shadow().to_bytes().unwrap() == bytes, "replay changed the shadow\nops: {:#?}", case.ops);
         assert_eq!(p.j.calcs, calcs, "replay changed the records\nops: {:#?}", case.ops);
     }
-    let after = crate::journal::copy::COPIES.with(std::cell::Cell::get);
-    // (the counters count the rebuilds' replays too)
-    let (pending, marks) = (after.1 - before.1, after.2 - before.2);
     println!("copies drawn {drawn}, logged {logged} ({of_session} of a session sheet, {with_guids} with GUIDs), with recorded source strips {pending}, with inherited marks {marks}");
     assert!(logged >= 30, "logged copies {logged} of {drawn}");
     assert!(of_session >= 2, "copies of an added or copied sheet {of_session}");

@@ -291,6 +291,7 @@ fn session_two(j: &mut Journal, ks: &[CellKey], s2: &[(u8, u8)]) {
 /// empty Journal is the first output; every cell key resolves to the same
 /// index across each save and replay.
 fn check_compaction(case: &super::oracle1::Case, s2: &[(u8, u8)], m: Option<SaveMutant>) -> Result<(), String> {
+    let _twins = crate::comments::threads::StateGuids::on();
     let mut tally = Tally::default();
     tally.mutant = m;
     let mut p = drive(case, &mut tally, &mut FaultQueue::new());

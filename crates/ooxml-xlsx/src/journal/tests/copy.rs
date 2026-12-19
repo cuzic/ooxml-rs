@@ -364,11 +364,62 @@ fn mutant_copy_redraws_guids_is_killed_by_replay() {
     let base = super::barrier2::thread_base();
     let ops = vec![copy(0, "Copy", 2)];
     assert!(replays(&base, &ops, None));
-    let real = |on| crate::comments::threads::STATE_GUIDS.with(|c| c.set(on));
-    real(false);
-    let killed = !replays(&base, &ops, Some(SheetMutant::CopyRedrawsGuids));
-    real(true);
-    assert!(killed, "CopyRedrawsGuids");
+    assert!(!replays(&base, &ops, Some(SheetMutant::CopyRedrawsGuids)), "CopyRedrawsGuids");
+}
+
+/// PR #639 M1: with GUIDs from the OS (no state-derived GUIDs), a rebuild takes the logged
+/// GUIDs: the same bytes and `comment_guids` (a replay that redraws, R3, fails here).
+#[test]
+fn a_rebuild_with_os_guids_takes_the_logged_ones() {
+    let base = super::barrier2::thread_base();
+    let ops = vec![num("A1", 2.0), copy(0, "Copy", 2), copy(2, "Copy2", 3)];
+    let mut j = Journal::open(base).unwrap();
+    run_ops(&mut j, &ops);
+    let (bytes, known, logged) = (j.shadow().to_bytes().unwrap(), j.shadow.comment_guids.clone(), (guids_of(&j, 2), guids_of(&j, 3)));
+    assert!(!logged.0.is_empty() && !logged.1.is_empty());
+    j.rebuild().unwrap();
+    assert!(j.shadow().to_bytes().unwrap() == bytes, "the replay took the logged GUIDs");
+    assert_eq!(j.shadow.comment_guids, known);
+    assert_eq!((guids_of(&j, 2), guids_of(&j, 3)), logged);
+}
+
+/// PR #639 m1: a replayed copy given one GUID too many or too few fails with `Internal`; the
+/// Journal undoes it (not broken, the GUID source `Draw`, its save the never-failed twin's:
+/// Err => byte-identical) and takes the op again. A log edited the same way fails its rebuild
+/// with `Internal` (the Journal broken, as any failed rebuild).
+#[test]
+fn a_replayed_copy_with_guids_left_over_or_short_is_internal() {
+    use crate::journal::replay::tests::{same, twin};
+    let base = super::barrier2::thread_base();
+    let (prefix, op) = (vec![num("A1", 2.0)], copy(0, "Copy", 2));
+    let mut live = twin(&base, &prefix);
+    live.append(Api::Native, op.clone()).unwrap();
+    let logged = guids_of(&live, 2);
+    assert!(!logged.is_empty());
+    let more = [logged.clone(), vec!["{00000000-0000-4000-8000-000000000001}".into()]].concat();
+    let fewer = logged[..logged.len() - 1].to_vec();
+    for (what, guids) in [("left over", more), ("short", fewer)] {
+        let mut j = twin(&base, &prefix);
+        j.replay_guids = Some(guids.clone());
+        let e = j.append(Api::Native, op.clone()).expect_err(what);
+        assert!(matches!(e, JournalError::Internal { seq: 2, .. }), "{what}: {e:?}");
+        assert!(!j.broken, "{what}");
+        assert_eq!(j.shadow.guid_source, crate::workbook::GuidSource::Draw, "{what}");
+        let mut t = twin(&base, &prefix);
+        same(&mut j, &mut t);
+        assert!(j.save().unwrap() == t.save().unwrap(), "{what}: Err => byte-identical");
+        j.replay_guids = Some(logged.clone());
+        assert_eq!(j.append(Api::Native, op.clone()).unwrap(), 2, "{what}");
+        // the same GUIDs in the log: the rebuild fails
+        let mut r = twin(&base, &prefix);
+        r.replay_guids = Some(logged.clone());
+        r.append(Api::Native, op.clone()).unwrap();
+        let Some(Op::Sheet { call: SheetLogged::Copy { guids: g, .. }, .. }) = r.log.last_mut().map(|l| &mut l.op) else { panic!() };
+        *g = guids;
+        assert!(matches!(r.rebuild(), Err(JournalError::Internal { .. })), "{what}");
+        assert!(r.broken, "{what}");
+        assert_eq!(r.shadow.guid_source, crate::workbook::GuidSource::Draw, "{what}");
+    }
 }
 
 /// Two copies that draw GUIDs in one replay: each takes its own logged GUIDs, and the live

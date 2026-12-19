@@ -931,8 +931,9 @@ task specs, review and merge as for every PR.
     `Internal`. `state_diff` refuses a workbook not in `Draw`. In test builds only, a Journal
     copy in `Record` draws from a hash of the workbook's `comment_guids` and the GUIDs drawn so
     far (`threads::STATE_GUIDS`), so a twin Journal that appends the same copy to the same state
-    (oracles 7, 8, 13, 14) draws the same GUIDs; the fixed case for `CopyRedrawsGuids` turns it
-    off. Release builds always draw from the OS.
+    (oracles 7, 8, 13, 14) draws the same GUIDs. It is off by default and on only in those
+    oracles' harnesses (`StateGuids::on`), so every other replay check draws from the OS and sees
+    a replay that redraws (round 1 M1). Release builds always draw from the OS.
   - *Mutants* (hand, each killed by the named test in `journal/tests/copy.rs`):
     `CopyRedrawsGuids` (`mutant_copy_redraws_guids_is_killed_by_replay`),
     `CopyForkConsumesQueue` (`two_copies_take_their_own_guids_in_one_replay`),
@@ -952,7 +953,8 @@ task specs, review and merge as for every PR.
     `the_structural_generator_draws_copies` (256 cases) asks for 30 logged copies, copies of a
     session sheet, copies with GUIDs, refused copies, copies with the source's recorded strips
     and with inherited marks; the older floor tests run 180, 200 and 320 cases to keep theirs.
-    Oracle 11 across epochs (`AOp`) does not draw copies.
+    Oracle 11 across epochs (`AOp`) does not draw copies (a follow-up: its F and noise ops
+    address Base sheets by Base ids, and a copy's cells have neither; round 1 m3).
   - *Harness.* The oracle 1 probe runs the copies (`Doc::with_copies`: the copy sheets of the
     probe join the Base as virtual sheets, formula text in Base names); a copy's targets are
     the source's, projected; strips and targets on a sheet deleted later are dropped from the
@@ -965,8 +967,15 @@ task specs, review and merge as for every PR.
     `OOXML_KR_ONLY=copy_sheet`, release, median of 3; load average 4.3 before, 4.4 after; a first
     run at load 14.0 → 7.7 gave 7,095 / 6,947 / 3,127 ms): the sequential `copy_sheet` 6,960 ms
     (S1's 6.9 s), the Journal append 7,030 ms (the call on the shadow, plus the inputs and the
-    record), the Journal save after it 3,057 ms against a sequential `to_bytes` of 270 ms (the
-    epoch's rebase over the copied sheet). The speed work is C2's.
+    record), the Journal save after it 3,057 ms against a sequential `to_bytes` of 270 ms. Of
+    the save (PR #639 round 1 m2, by phase): about 1.5 s is the save counting the shared
+    strings of every sheet again (`R4` 1.1 s and its first `scan_sheet` 0.4 s), because
+    `commit.rs` takes a copy as a string write (`SheetLogged::Copy => true`); the other about
+    2 s is the rebase over the new 100,000-row sheet (its census, `rebase_after_save`, its
+    `scan_sheet` and the style registry), which any sheet of that many rows costs. The speed
+    work is C2's: its item 3 also covers the Journal's `R4` (a copy adds the source's `t="s"`
+    count instead of a recount, as the sequential call does), and the rebase's census is of
+    item 4's kind (the copy's census slice once).
 
 ## Open questions for the owner (decided 2026-12-17)
 

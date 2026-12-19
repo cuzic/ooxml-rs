@@ -210,9 +210,27 @@ fn known_ids(pkg: &Package) -> Result<HashSet<String>> {
 #[cfg(test)]
 thread_local! {
     /// Tests: a Journal copy (`Record`) draws its GUIDs from the workbook's state, so a twin
-    /// Journal that appends the same copy to the same state (oracles 8, 13, 14, compaction)
-    /// draws the same ones. Off where a test needs a real redraw (`CopyRedrawsGuids`).
-    pub(crate) static STATE_GUIDS: std::cell::Cell<bool> = const { std::cell::Cell::new(true) };
+    /// Journal that appends the same copy to the same state (oracles 7, 8, 13, 14) draws the
+    /// same ones. Off by default: a replay check then sees a replay that redraws (PR #639 M1).
+    pub(crate) static STATE_GUIDS: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+/// Turns [`STATE_GUIDS`] on for a twin oracle and back to what it was on drop.
+#[cfg(test)]
+pub(crate) struct StateGuids(bool);
+
+#[cfg(test)]
+impl StateGuids {
+    pub(crate) fn on() -> Self {
+        Self(STATE_GUIDS.replace(true))
+    }
+}
+
+#[cfg(test)]
+impl Drop for StateGuids {
+    fn drop(&mut self) {
+        STATE_GUIDS.set(self.0);
+    }
 }
 
 fn random_bytes(_wb: &Workbook, _attempt: u32) -> Result<[u8; 16]> {

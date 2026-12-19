@@ -222,6 +222,7 @@ pub(super) fn bisimulate(
     steps: &[Step],
     skip_on_j2: Option<usize>,
 ) -> Result<(Vec<u8>, Vec<u8>), String> {
+    let _twins = crate::comments::threads::StateGuids::on();
     let ids_of = |j: &Journal| (0..j.sheets.len()).map(|i| (j.sheet_id(i), j.shadow().sheets[i].name.clone())).collect::<Vec<_>>();
     let ids_before = ids_of(live);
     let out1 = live.save().map_err(|e| format!("save of L1: {e:?}"))?;
