@@ -57,6 +57,8 @@ pub struct Rebase {
     compression: Vec<CompressionMethod>,
     content_types: ContentTypes,
     package_rels: Relationships,
+    /// Each part's chunk table in the output (ADR-0030 §4), or none.
+    tables: Vec<Option<chunked::ChunkTable>>,
 }
 
 /// What [`Package::to_bytes_rebasable`] returns: the output, and the rebase that
@@ -97,7 +99,10 @@ impl Package {
         // The same writing as `write_with_compression(None, None, true)`.
         let mut zw = ZipWriter::new(Cursor::new(Vec::new()));
         let mut archive = self.archive.clone();
+        // the chunks of each re-rendered tree's entry and the text they were cut from (§4)
+        let mut written = Vec::with_capacity(self.parts.len());
         for (part, content) in self.parts.iter().zip(&fresh) {
+            written.push(None);
             match content {
                 None => zw.raw_copy_file(archive.by_index_raw(part.index)?)?,
                 Some(content) => {
@@ -110,13 +115,53 @@ impl Package {
                         Fresh::Bytes(b) => b,
                     };
                     let boundaries = self.chunk_boundaries_of(&part.name);
-                    chunked::write_fresh(&mut zw, &part.name, bytes, method, boundaries, chunked::ZIP32_LIMIT)?;
+                    let reuse = match &part.state {
+                        PartState::Parsed(d) => chunked::consulted(part.deflated.as_ref(), d.source_arc(), part.detached),
+                        _ => None,
+                    };
+                    let chunks = chunked::write_fresh(&mut zw, &part.name, bytes, method, boundaries, chunked::ZIP32_LIMIT, reuse.as_deref())?;
+                    // round 2 n2: only a tree's table can be used (replaced bytes get a new source when parsed)
+                    if let (Fresh::Tree(source), Some(chunks)) = (content, chunks) {
+                        *written.last_mut().expect("pushed") = Some((source.clone(), chunks));
+                    }
                 }
             }
         }
         let output: Arc<[u8]> = Arc::from(zw.finish()?.into_inner());
-        let rebase = self.rebase_of(&output, plans).map_err(|(part, reason)| RebaseDeclined { part, reason });
+        let rebase = self
+            .rebase_of(&output, plans)
+            .map(|mut r| {
+                r.tables = self.chunk_tables(&mut r, &output, written);
+                r
+            })
+            .map_err(|(part, reason)| RebaseDeclined { part, reason });
         Ok((output, rebase))
+    }
+
+    /// Each part's chunk table in the output (ADR-0030 §4): a re-rendered
+    /// tree's chunks, and a kept part's table moved with its raw-copied entry.
+    fn chunk_tables(
+        &self, rebase: &mut Rebase, output: &Arc<[u8]>, written: Vec<Option<(Arc<str>, Vec<chunked::Chunk>)>>,
+    ) -> Vec<Option<chunked::ChunkTable>> {
+        let Rebase { parts: plans, archive, .. } = rebase;
+        self.parts
+            .iter()
+            .zip(plans.iter())
+            .zip(written)
+            .enumerate()
+            .map(|(i, ((part, plan), written))| {
+                let data = archive.by_index_raw(i).ok()?.data_start().and_then(|d| usize::try_from(d).ok())?;
+                match (written, &part.state, plan) {
+                    (Some((source, chunks)), _, PartPlan::Tree(_)) => Some(chunked::ChunkTable::new(source, chunks, output.clone(), data)),
+                    (None, PartState::Parsed(d), PartPlan::Keep) => part
+                        .deflated
+                        .as_ref()
+                        .filter(|t| Arc::ptr_eq(t.source(), d.source_arc()) && !part.detached)
+                        .map(|t| t.moved(output.clone(), data)),
+                    _ => None,
+                }
+            })
+            .collect()
     }
 
     /// What a fresh open of `output` reads and checks, or the reason a reopen
@@ -165,7 +210,7 @@ impl Package {
         if let Some(i) = too_large {
             return Err((self.parts[i].name.clone(), Why::PartTooLarge));
         }
-        Ok(Rebase { package: self.id, generation: self.generation, parts: plans, archive: new_archive, compression, content_types, package_rels })
+        Ok(Rebase { package: self.id, generation: self.generation, parts: plans, archive: new_archive, compression, content_types, package_rels, tables: Vec::new() })
     }
 
     /// Makes the output of [`Self::to_bytes_rebasable`] the package's
@@ -183,6 +228,11 @@ impl Package {
     /// bumps [`Self::generation`]). Nothing has changed then.
     pub fn rebase_after_save(&mut self, rebase: Rebase) -> Result<()> {
         let stale = || Error::Package("the rebase was made from another state of the package".into());
+        if mutated!(ChunkTablesBeforeCheck) {
+            for (part, table) in self.parts.iter_mut().zip(&rebase.tables) {
+                part.deflated.clone_from(table);
+            }
+        }
         if rebase.package != self.id || (rebase.generation != self.generation && !mutated!(StaleAccepted)) || rebase.parts.len() != self.parts.len() {
             return Err(stale());
         }
@@ -233,6 +283,10 @@ impl Package {
             for (i, part) in self.parts.iter_mut().enumerate() {
                 part.index = i;
             }
+        }
+        // ADR-0030 §4: every part's table is the output's (or none), so none outlives its rebase
+        for (part, table) in self.parts.iter_mut().zip(rebase.tables) {
+            part.deflated = table;
         }
         if !mutated!(OldArchiveKept) {
             self.archive = rebase.archive;

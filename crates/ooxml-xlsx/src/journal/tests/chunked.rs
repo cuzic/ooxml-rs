@@ -1,14 +1,18 @@
 //! ADR-0030 D1 at the workbook: every xlsx `Package` carries the worksheet
 //! chunk boundaries (13), and a chunked sheet is written alike by a Journal
 //! save, `to_bytes_rebasable`, `Workbook::to_bytes` and a reopen (2, 3), and
-//! read by `zip` and calamine (4).
+//! read by `zip` and calamine (4). D3: a later save of the same Journal reuses
+//! the chunks the rebase kept, and a failed or declined rebase installs none.
 
 use std::io::{Cursor, Read};
 use std::time::{Duration, UNIX_EPOCH};
 
 use ooxml_core::Package;
 
+use super::commit::{open, run_ops};
 use super::fixtures::large_workbook;
+use super::{WriteValue, write_cells};
+use crate::journal::commit::SaveMutant;
 use crate::journal::Journal as Inner;
 use crate::mutant_hooks::{Guard, Hook};
 use crate::{CellIndex, CellWrite, Journal, SheetRef, Workbook};
@@ -185,4 +189,148 @@ fn chunked_first_save_size_and_time() {
         cfg!(feature = "parallel-deflate"),
         (split_len as f64 / plain_len as f64 - 1.0) * 100.0
     );
+}
+
+fn num(cell: &str, v: f64) -> super::OpInput {
+    write_cells(&[(cell, WriteValue::Number(v))])
+}
+
+/// D3: a later save of the same Journal consults the table its rebase kept
+/// and writes the bytes of a reopen of the previous save with the same edit;
+/// a Journal opened from bytes has no table.
+#[test]
+fn a_later_journal_save_reuses_the_rebased_chunks() {
+    let base = base();
+    let mut j = open(&base, None);
+    assert_eq!(j.shadow_mut().pkg.chunk_table_len(SHEET), None, "opened from bytes");
+    run_ops(&mut j, &[num("A3000", 0.5)]);
+    let mut prev = j.save().unwrap();
+    assert!(chunked(&prev, SHEET));
+    // header and five row groups
+    assert_eq!(j.shadow_mut().pkg.chunk_table_len(SHEET), Some(6));
+    for ops in [vec![num("A10", 7.0)], vec![num("B4500", 1.0), num("C4501", 2.0)], vec![num("A1", 1.0), num("A1500", 1.0), num("A2500", 1.0), num("A3500", 1.0), num("A4500", 1.0)]] {
+        run_ops(&mut j, &ops);
+        let out = j.save().unwrap();
+        let mut reopened = open(&prev, None);
+        assert_eq!(reopened.shadow_mut().pkg.chunk_table_len(SHEET), None);
+        run_ops(&mut reopened, &ops);
+        assert!(reopened.save().unwrap() == out, "{ops:?}: a reopen + the same edit");
+        assert!(chunked(&out, SHEET));
+        assert_eq!(j.shadow_mut().pkg.chunk_table_len(SHEET), Some(6), "{ops:?}: the new table");
+        prev = out;
+    }
+}
+
+/// D3 with ADR-0029 R2: a rebase that fails, or a save the core declines, fails the save
+/// and installs no table; `recover` replays onto the old Base, and the retry writes the
+/// bytes of a Journal that never failed, whether the old Base carried a table or not.
+/// The `None`s here hold because `recover` rebuilds the shadow (`RebaseFails` fails before core's
+/// `rebase_after_save`); core's rule that a refused rebase installs no table is checked by
+/// `a_refused_rebase_installs_no_table` in `ooxml-core` (round 1 n1).
+#[test]
+fn a_failed_or_declined_rebase_installs_no_table() {
+    use crate::journal::replay::SHADOW_MAX_PART_BYTES;
+    let base = base();
+    let a = [num("A3000", 0.5)];
+    let mut ok = open(&base, None);
+    run_ops(&mut ok, &a);
+    let first = ok.save().unwrap();
+    assert_eq!(ok.shadow_mut().pkg.chunk_table_len(SHEET), Some(6));
+    // the old Base has no table: a failure, then a retry
+    let mut j = open(&base, Some(SaveMutant::RebaseFails));
+    run_ops(&mut j, &a);
+    assert!(j.save().is_err());
+    assert!(**j.base() == *base);
+    assert_eq!(j.shadow_mut().pkg.chunk_table_len(SHEET), None, "the replayed shadow has no table");
+    j.mutant = None;
+    assert!(j.save().unwrap() == first, "the retry");
+    assert_eq!(j.shadow_mut().pkg.chunk_table_len(SHEET), Some(6));
+    // the old Base has a table: a failure, then a retry
+    let b = [num("A10", 7.0), num("A6000", 1.0)];
+    let mut reopened = open(&first, None);
+    run_ops(&mut reopened, &b);
+    let second = reopened.save().unwrap();
+    run_ops(&mut j, &b);
+    j.mutant = Some(SaveMutant::RebaseFails);
+    assert!(j.save().is_err());
+    assert!(**j.base() == *first);
+    assert_eq!(j.shadow_mut().pkg.chunk_table_len(SHEET), None, "the replay onto the old Base has no table");
+    j.mutant = None;
+    assert!(j.save().unwrap() == second, "the retry writes a reopen's bytes");
+    // header and six row groups (A6000 starts one)
+    assert_eq!(j.shadow_mut().pkg.chunk_table_len(SHEET), Some(7));
+    // a decline: the shadow, opened under a part limit, keeps it, and `b` grows the sheet
+    // past it; the replay opens without the limit, so the retry saves
+    let size = |z: &[u8]| Package::from_bytes(z.to_vec()).unwrap().read_part(SHEET).unwrap().len() as u64;
+    let limit = size(&second) - 1;
+    assert!(size(&first) <= limit);
+    SHADOW_MAX_PART_BYTES.set(Some(limit));
+    let mut d = open(&base, None);
+    SHADOW_MAX_PART_BYTES.set(None);
+    run_ops(&mut d, &a);
+    assert!(d.save().unwrap() == first);
+    assert_eq!(d.shadow_mut().pkg.chunk_table_len(SHEET), Some(6));
+    run_ops(&mut d, &b);
+    let declined = d.save();
+    std::assert_matches!(declined, Err(crate::journal::JournalError::Internal { source: crate::Error::Core(ooxml_core::Error::PartTooLarge { .. }), .. }));
+    assert!(**d.base() == *first);
+    assert_eq!(d.shadow_mut().pkg.chunk_table_len(SHEET), None, "a declined save installs no table");
+    assert!(d.save().unwrap() == second, "the retry writes a reopen's bytes");
+}
+
+/// D3 acceptance: the second save of a Journal on the 100k fixture after 10
+/// cells in one place, with the table its first save kept and without (a
+/// reopen of the first save with the same edit). Times `to_bytes_rebasable`
+/// of the shadow's package after the edit (`&self`, so the same state each
+/// run) and `to_bytes` of the first output untouched (the rest of the save).
+/// The deflate share alone is `chunked_reuse_entry_time` in `ooxml-core`.
+///
+/// `tools/heavy.sh cargo test --release -p ooxml-xlsx --lib chunked_reuse_time -- --ignored --nocapture`
+#[test]
+#[ignore = "a measurement, not a gate"]
+fn chunked_reuse_time() {
+    use std::time::Instant;
+    let median = |f: &dyn Fn() -> usize| {
+        let mut runs: Vec<(f64, usize)> = (0..3)
+            .map(|_| {
+                let t = Instant::now();
+                let n = f();
+                (t.elapsed().as_secs_f64() * 1e3, n)
+            })
+            .collect();
+        runs.sort_by(|a, b| a.0.total_cmp(&b.0));
+        runs[1]
+    };
+    let base = large_workbook(100_000);
+    let mut j = open(&base, None);
+    run_ops(&mut j, &[num("A50000", 0.5)]);
+    let first = j.save().unwrap();
+    let edit: Vec<_> = (0..10).map(|i| num(&format!("{}{}", ["A", "B", "C", "D", "E"][i % 5], 70_000 + i / 5), i as f64 + 0.25)).collect();
+    for (label, mut j) in [("reuse", j), ("no table (reopen)", open(&first, None))] {
+        run_ops(&mut j, &edit);
+        let table = j.shadow_mut().pkg.chunk_table_len(SHEET);
+        let pkg = &j.shadow_mut().pkg;
+        let (save_ms, len) = median(&|| pkg.to_bytes_rebasable().unwrap().0.len());
+        println!("{label}: table {table:?}; to_bytes_rebasable {save_ms:.1} ms ({len} bytes)");
+    }
+    let untouched = Package::from_bytes(first).unwrap();
+    let (rest_ms, _) = median(&|| untouched.to_bytes().unwrap().len());
+    println!("rest of the save (first output untouched): {rest_ms:.1} ms");
+    println!("profile: {}, parallel-deflate {}", if cfg!(debug_assertions) { "debug" } else { "release" }, cfg!(feature = "parallel-deflate"));
+}
+
+/// D3 with ADR-0029 outcome 2: the full rebuild (`Workbook::from_package`)
+/// keeps the package, so its table, and the next save still writes a reopen's bytes.
+#[test]
+fn a_full_rebuild_keeps_the_table() {
+    let _g = super::rebase::force_full();
+    let mut j = open(&base(), None);
+    run_ops(&mut j, &[num("A3000", 0.5)]);
+    let prev = j.save().unwrap();
+    assert_eq!(j.shadow_mut().pkg.chunk_table_len(SHEET), Some(6));
+    run_ops(&mut j, &[num("A10", 7.0)]);
+    let out = j.save().unwrap();
+    let mut r = open(&prev, None);
+    run_ops(&mut r, &[num("A10", 7.0)]);
+    assert!(r.save().unwrap() == out);
 }

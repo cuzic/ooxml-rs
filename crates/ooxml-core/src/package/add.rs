@@ -1506,7 +1506,7 @@ impl Package {
                 }
             };
             self.part_indices.insert(p.name.clone(), self.parts.len());
-            self.parts.push(Part { name: p.name, index: 0, detached: true, compression: CompressionMethod::Deflated, state, name_targets: Default::default() });
+            self.parts.push(Part { name: p.name, index: 0, detached: true, compression: CompressionMethod::Deflated, state, name_targets: Default::default(), deflated: None });
         }
         for ext in plan.removed_defaults {
             self.content_types.remove_default(&ext);
