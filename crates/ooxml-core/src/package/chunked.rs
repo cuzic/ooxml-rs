@@ -48,8 +48,9 @@ pub type ChunkBoundaries = fn(&[u8]) -> Vec<(usize, ChunkKey)>;
 /// Parts with less text are one stream, as before (ADR-0030 §2, round 2 m5).
 pub(crate) const MIN_CHUNKED_LEN: usize = 1 << 20;
 
-/// zip's default DEFLATE level, which `start_file` uses with `compression_level(None)`.
-const LEVEL: u32 = 6;
+/// zip's default DEFLATE level, which `start_file` uses with `compression_level(None)`,
+/// and the package's until [`crate::Package::set_deflate_level`] (ADR-0030 D4).
+pub(crate) const LEVEL: u32 = 6;
 
 /// Sizes at or above this are written the old way: the one-entry zip has no zip64.
 pub(crate) const ZIP32_LIMIT: u64 = u32::MAX as u64;
@@ -111,8 +112,8 @@ impl std::fmt::Debug for ChunkTable {
 
 impl ChunkTable {
     /// The table of an entry written from `source` with `chunks`, whose data starts at `data` in `base`.
-    pub(crate) fn new(source: Arc<str>, chunks: Vec<Chunk>, base: Arc<[u8]>, data: usize) -> Self {
-        Self { source, base, data, level: LEVEL, chunks }
+    pub(crate) fn new(source: Arc<str>, chunks: Vec<Chunk>, base: Arc<[u8]>, data: usize, level: u32) -> Self {
+        Self { source, base, data, level, chunks }
     }
 
     /// The same table for the entry raw-copied into `base` at `data` (a part the rebase keeps).
@@ -133,7 +134,7 @@ impl ChunkTable {
     /// the table's source is byte for byte the cut's and the level is the
     /// table's; `None` where the cut must be deflated.
     fn reusable(&self, text: &[u8], cuts: &[(Range<usize>, ChunkKey)], level: u32) -> Vec<Option<Reused<'_>>> {
-        if level != self.level {
+        if level != self.level && !mutated!(ChunkReuseAnyLevel) {
             return vec![None; cuts.len()];
         }
         let mut by_key = HashMap::with_capacity(self.chunks.len());
@@ -449,33 +450,45 @@ fn one_entry_zip(name: &str, data: &[u8], crc: u32, size: u32) -> Vec<u8> {
     out
 }
 
-/// Writes a fresh part the way `write_with_compression(None, None, true)` does:
-/// chunked when `boundaries` cuts it (§2) and every size stays below `limit`,
-/// otherwise `start_file` with the default options. A chunked part takes what
-/// it can from `reuse` (§4) and returns its chunks, for the table of a rebase.
+/// Writes a fresh part the way `write_with_compression(None, None, true)` does,
+/// at DEFLATE `level`: chunked when `boundaries` cuts it (§2) and every size
+/// stays below `limit`, otherwise `start_file` with the default options. A
+/// chunked part takes what it can from `reuse` (§4) and returns its chunks, for
+/// the table of a rebase. At a level other than [`LEVEL`] an uncut part is one
+/// chunk of the same writer (D4: zip's `start_file` refuses level 0), and
+/// returns no chunks.
+#[expect(clippy::too_many_arguments, reason = "the two writers' state, passed as is")]
 pub(crate) fn write_fresh<W: Write + Seek>(
     zw: &mut ZipWriter<W>, name: &str, bytes: &[u8], method: CompressionMethod, boundaries: Option<ChunkBoundaries>, limit: u64,
-    reuse: Option<&ChunkTable>,
+    reuse: Option<&ChunkTable>, level: u32,
 ) -> Result<Option<Vec<Chunk>>> {
     let limit = limit.min(ZIP32_LIMIT);
+    let mut whole = false;
     if method == CompressionMethod::Deflated
-        && let Some(boundaries) = boundaries
         && (bytes.len() as u64) < limit
-        && let Some(cuts) = chunk_cuts(bytes, boundaries)
+        && let Some(cuts) = boundaries.and_then(|b| chunk_cuts(bytes, b)).or_else(|| {
+            whole = true;
+            (level != LEVEL).then(|| vec![(0..bytes.len(), ChunkKey::Header)])
+        })
     {
-        let reused = reuse.map_or_default(|t| t.reusable(bytes, &cuts, LEVEL));
+        let reused = reuse.filter(|_| !whole).map_or_default(|t| t.reusable(bytes, &cuts, level));
         let ranges: Vec<Range<usize>> = cuts.iter().map(|(r, _)| r.clone()).collect();
-        let (stream, crc, layout) = deflate_chunks(bytes, &ranges, LEVEL, &reused, this_build, None);
+        let (stream, crc, layout) = deflate_chunks(bytes, &ranges, level, &reused, this_build, None);
         // the local header (30 bytes and the name) is inside the offsets `one_entry_zip` keeps in u32
         if ((stream.len() + 30 + name.len()) as u64) < limit {
             let size = u32::try_from(bytes.len()).expect("below the limit");
             let mut one = ZipArchive::new(Cursor::new(one_entry_zip(name, &stream, crc, size)))?;
             zw.raw_copy_file(one.by_index_raw(0)?)?;
+            if whole {
+                return Ok(None);
+            }
             let chunks = cuts.into_iter().zip(layout).map(|((text, key), (deflated, crc))| Chunk { key, text, deflated, crc });
             return Ok(Some(chunks.collect()));
         }
     }
-    zw.start_file(name, SimpleFileOptions::default().compression_method(method).compression_level(None))?;
+    // past the size guard zip writes the level itself; it refuses 0, so that is written at 1
+    let level = (method == CompressionMethod::Deflated && level != LEVEL).then(|| i64::from(level.max(1)));
+    zw.start_file(name, SimpleFileOptions::default().compression_method(method).compression_level(level))?;
     zw.write_all(bytes)?;
     Ok(None)
 }

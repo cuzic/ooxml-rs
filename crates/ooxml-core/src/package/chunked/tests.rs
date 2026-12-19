@@ -149,7 +149,7 @@ fn a_chunk_is_the_same_for_every_initial_capacity() {
     let body = text(4_000);
     let mut bin = body.clone();
     bin.extend((0..60_000u32).map(|i| (i.wrapping_mul(2_654_435_761) >> 13) as u8 | 0x90));
-    for (chunk, level) in [(&body, 6), (&bin, 6), (&bin, 1)] {
+    for (chunk, level) in [(&body, 6), (&bin, 6), (&bin, 1), (&body, 0), (&bin, 0), (&bin, 3), (&bin, 9)] {
         let reference = deflate_chunk(chunk, level, bound(chunk.len()), &mut Vec::new());
         for capacity in [0, reference.len(), 1 << 20] {
             let got = deflate_chunk(chunk, level, capacity, &mut Vec::new());
@@ -210,7 +210,7 @@ fn the_size_guard_writes_the_old_way() {
     let body = text(30_000);
     let write = |limit: u64, chunker: Option<ChunkBoundaries>, bytes: &[u8]| {
         let mut zw = ZipWriter::new(Cursor::new(Vec::new()));
-        write_fresh(&mut zw, SHEET, bytes, CompressionMethod::Deflated, chunker, limit, None).unwrap();
+        write_fresh(&mut zw, SHEET, bytes, CompressionMethod::Deflated, chunker, limit, None, LEVEL).unwrap();
         zw.finish().unwrap().into_inner()
     };
     let plain = write(ZIP32_LIMIT, None, &body);
@@ -236,6 +236,27 @@ fn the_size_guard_writes_the_old_way() {
     let entry = (stream.len() + 30 + SHEET.len()) as u64;
     assert_eq!(write(entry, Some(cut_noise), &noise), write(ZIP32_LIMIT, None, &noise));
     assert!(is_chunked(&raw_entry(&write(entry + 1, Some(cut_noise), &noise), SHEET).0));
+}
+
+/// D4 (review m1): past the size guard every level reads back, with or
+/// without a chunker; zip refuses level 0, so 0 is written at 1.
+#[test]
+fn the_size_guard_writes_every_level() {
+    let body = text(30_000);
+    let write = |limit: u64, chunker: Option<ChunkBoundaries>, level: u32| {
+        let mut zw = ZipWriter::new(Cursor::new(Vec::new()));
+        write_fresh(&mut zw, SHEET, &body, CompressionMethod::Deflated, chunker, limit, None, level).unwrap();
+        zw.finish().unwrap().into_inner()
+    };
+    let limit = body.len() as u64;
+    for chunker in [None, Some(cut_rows as ChunkBoundaries)] {
+        for level in 0..=9 {
+            let out = write(limit, chunker, level);
+            assert_eq!(read_entry(&out, SHEET).unwrap(), body, "level {level}");
+            assert!(!is_chunked(&raw_entry(&out, SHEET).0), "level {level}: the old way");
+        }
+        assert_eq!(write(limit, chunker, 0), write(limit, chunker, 1));
+    }
 }
 
 /// §2 "at least two chunks": a part of 1 MiB or more in which the function
@@ -356,7 +377,7 @@ fn a_chunked_entry_has_the_header_fields_of_start_file() {
     let body = text(30_000);
     for name in ["xl/worksheets/sheet1.xml", "xl/worksheets/表1.xml"] {
         let mut zw = ZipWriter::new(Cursor::new(Vec::new()));
-        write_fresh(&mut zw, name, &body, CompressionMethod::Deflated, Some(cut_rows), ZIP32_LIMIT, None).unwrap();
+        write_fresh(&mut zw, name, &body, CompressionMethod::Deflated, Some(cut_rows), ZIP32_LIMIT, None, LEVEL).unwrap();
         let chunked = zw.finish().unwrap().into_inner();
         assert!(is_chunked(&raw_entry(&chunked, name).0));
         let mut zw = ZipWriter::new(Cursor::new(Vec::new()));
@@ -673,10 +694,11 @@ fn reused_chunks_give_the_bytes_of_deflating_them() {
 #[test]
 fn reuse_mutants_are_killed() {
     type Killer = (Mutant, &'static str, fn());
-    let cases: [Killer; 3] = [
+    let cases: [Killer; 4] = [
         (Mutant::ChunkReuseSkipsCompare, "a_later_save_reuses_unchanged_chunks_and_writes_a_reopens_bytes", a_later_save_reuses_unchanged_chunks_and_writes_a_reopens_bytes),
         (Mutant::ChunkReuseAnySource, "a_tree_staged_by_a_registry_plan_is_compressed_afresh", a_tree_staged_by_a_registry_plan_is_compressed_afresh),
         (Mutant::ChunkTablesBeforeCheck, "a_refused_rebase_installs_no_table", a_refused_rebase_installs_no_table),
+        (Mutant::ChunkReuseAnyLevel, "a_table_is_reused_only_at_its_level", a_table_is_reused_only_at_its_level),
     ];
     for (m, killer, f) in cases {
         assert!(panics_with(m, f), "{m:?} survives {killer}");
@@ -706,7 +728,7 @@ fn chunked_reuse_entry_time() {
     let (stream, _, layout) = deflate_chunks(&old, &ranges, LEVEL, &[], this_build, None);
     let chunks = cuts.iter().zip(&layout).map(|((text, key), (deflated, crc))| Chunk { key: *key, text: text.clone(), deflated: deflated.clone(), crc: *crc }).collect();
     let source: Arc<str> = Arc::from(String::from_utf8(old.clone()).unwrap());
-    let table = ChunkTable::new(source, chunks, Arc::from(stream), 0);
+    let table = ChunkTable::new(source, chunks, Arc::from(stream), 0, LEVEL);
     // 10 cells of rows 70,000 and 70,001 get other digits of the same length
     let mut new = old.clone();
     let at = String::from_utf8_lossy(&old).find(r#"<row r="70000""#).unwrap();
@@ -741,4 +763,111 @@ fn chunked_reuse_entry_time() {
     assert!(with == without, "reuse writes the same bytes");
     println!("profile: {}, parallel-deflate {}", if cfg!(debug_assertions) { "debug" } else { "release" }, cfg!(feature = "parallel-deflate"));
     println!("100k rows: {} bytes, {} chunks, {reused} reused; with the table {with_ms:.1} ms, without {without_ms:.1} ms", new.len(), ranges.len());
+}
+
+// ---- ADR-0030 D4: the DEFLATE level of fresh parts ----
+
+/// A refused level changes nothing: the level stays and the next save is the
+/// save without the call.
+#[test]
+fn a_refused_level_changes_nothing() {
+    let body = text(30_000);
+    let mut pkg = package(&body, CompressionMethod::Deflated, true);
+    let reference = package(&body, CompressionMethod::Deflated, true).to_bytes().unwrap();
+    for level in [10, 11, u8::MAX] {
+        assert!(matches!(pkg.set_deflate_level(level), Err(crate::Error::Package(_))), "{level}");
+    }
+    assert_eq!(pkg.deflate_level, LEVEL);
+    assert!(pkg.to_bytes().unwrap() == reference);
+    pkg.set_deflate_level(1).unwrap();
+    assert!(pkg.set_deflate_level(10).is_err());
+    assert_eq!(pkg.deflate_level, 1, "a refusal keeps the level set before");
+    // `fork` copies the level (review m1)
+    assert!(pkg.fork().to_bytes().unwrap() == pkg.to_bytes().unwrap());
+}
+
+/// Every level writes a zip that reads back (CRC checked) with the same text,
+/// chunked or not; level 6 writes the bytes of a package never given a level.
+#[test]
+fn every_level_reads_back_and_six_is_the_default() {
+    let body = text(30_000);
+    let fresh = |level: Option<u8>, registered: bool| {
+        let mut pkg = package(&body, CompressionMethod::Deflated, registered);
+        if let Some(level) = level {
+            pkg.set_deflate_level(level).unwrap();
+        }
+        pkg.to_bytes().unwrap()
+    };
+    for registered in [true, false] {
+        let default = fresh(None, registered);
+        assert!(fresh(Some(6), registered) == default, "registered {registered}: level 6 is the default");
+        let mut sizes = Vec::new();
+        for level in 0..=9u8 {
+            let out = fresh(Some(level), registered);
+            assert_eq!(read_entry(&out, SHEET).unwrap(), body, "level {level}");
+            let (raw, method) = raw_entry(&out, SHEET);
+            assert_eq!(method, CompressionMethod::Deflated);
+            assert_eq!(inflate(&raw).unwrap(), body, "level {level}: one raw DEFLATE stream");
+            // unregistered, a level other than 6 is one chunk of the same writer (zip refuses level 0)
+            let ranges = if registered { chunk_ranges(&body, cut_rows).unwrap() } else { std::iter::once(0..body.len()).collect() };
+            if registered || level != 6 {
+                assert!(raw == deflate_chunked(&body, &ranges, u32::from(level)).0, "level {level}");
+            }
+            sizes.push(raw.len());
+        }
+        assert!(sizes[0] > body.len() && sizes[1] > sizes[9], "registered {registered}: the level is used: {sizes:?}");
+    }
+}
+
+/// m3: a table written at one level is not reused at another; a save after
+/// the change is a reopen of the previous output + the same edit at the new
+/// level, byte for byte, and the next save at that level reuses again.
+#[test]
+fn a_table_is_reused_only_at_its_level() {
+    let body = text(30_000);
+    let chunks = chunk_ranges(&body, cut_rows).unwrap().len();
+    let mut pkg = opened(&base_with(&body));
+    set_text(&mut pkg, &row(5), "x");
+    let (mut prev, _) = save(&mut pkg);
+    assert_eq!(pkg.chunk_table_len(SHEET), Some(chunks));
+    for (level, edit_row, reused) in [(3u8, 12_345, 0), (3, 20_000, chunks - 1), (9, 7, 0), (6, 8, 0)] {
+        pkg.set_deflate_level(level).unwrap();
+        set_text(&mut pkg, &row(edit_row), "y");
+        let mut reopened = opened(&prev);
+        reopened.set_deflate_level(level).unwrap();
+        set_text(&mut reopened, &row(edit_row), "y");
+        let (out, got) = save(&mut pkg);
+        assert!(out == reopened.to_bytes().unwrap(), "level {level}, row {edit_row}: a reopen + the same edit");
+        assert_eq!(got, reused, "level {level}, row {edit_row}: chunks reused");
+        prev = out;
+    }
+}
+
+/// ADR-0030 D4 numbers: the writer's entry point alone on the 100k fixture's
+/// sheet text at levels 1, 3, 6 and 9, inline and on 8 workers.
+/// `tools/heavy.sh cargo test --release -p ooxml-core --lib chunked_level_time -- --ignored --nocapture`
+#[test]
+#[ignore = "a measurement, not a gate"]
+fn chunked_level_time() {
+    use std::time::Instant;
+    let (text, ranges) = sheet_rows(100_000);
+    let median = |level: u32, workers: usize| {
+        let mut runs: Vec<(f64, usize)> = (0..3)
+            .map(|_| {
+                let t = Instant::now();
+                let (stream, _) = deflate_chunked_with(&text, &ranges, level, workers, None);
+                (t.elapsed().as_secs_f64() * 1e3, stream.len())
+            })
+            .collect();
+        runs.sort_by(|a, b| a.0.total_cmp(&b.0));
+        runs[1]
+    };
+    println!("profile: {}", if cfg!(debug_assertions) { "debug" } else { "release" });
+    println!("100k rows: {} bytes of text, {} chunks", text.len(), ranges.len());
+    println!("| level | inline ms | 8 workers ms | entry bytes |");
+    for level in [1, 3, 6, 9] {
+        let (one, len) = median(level, ONE_THREAD);
+        let (par, _) = median(level, 8);
+        println!("| {level} | {one:.1} | {par:.1} | {len} |");
+    }
 }

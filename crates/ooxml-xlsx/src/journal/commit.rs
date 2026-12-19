@@ -873,6 +873,7 @@ impl Journal {
         // C6c: the serialization also prepares the rebase; the Base counts of the
         // output are R4's own (decision 1), read before anything else can change
         // the registries
+        self.shadow.pkg.set_deflate_level(self.deflate_level)?;
         let t0 = crate::workbook::tick();
         let (new_base, plan) = self.shadow.to_bytes_rebasable_against(Some(&self.base))?;
         crate::workbook::prof("serialize", t0);
