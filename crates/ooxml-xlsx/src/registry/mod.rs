@@ -13,6 +13,7 @@ pub mod format;
 pub mod read;
 pub(crate) mod strings;
 pub(crate) mod styles;
+pub(crate) mod text_memo;
 
 use std::borrow::Cow;
 

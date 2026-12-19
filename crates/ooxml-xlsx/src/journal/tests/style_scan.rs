@@ -42,7 +42,7 @@ fn saves_with_the_scan_memo_equal_saves_without_it() {
             let hits = SCAN_MEMO_HITS.get();
             // the open's memo too
             if !memo {
-                j.style_scan = None;
+                j.shadow.text_memo.clear();
             }
             put(&mut j, on(0, 0, 0, CellCall::Font(bold())));
             out.push(j.save().unwrap());
@@ -53,7 +53,7 @@ fn saves_with_the_scan_memo_equal_saves_without_it() {
                 (0, CellCall::Font(italic())),
             ] {
                 if !memo {
-                    j.style_scan = None;
+                    j.shadow.text_memo.clear();
                 }
                 put(&mut j, on(sheet, 2, 1, call));
                 out.push(j.save().unwrap());
@@ -69,21 +69,42 @@ fn saves_with_the_scan_memo_equal_saves_without_it() {
     }
 }
 
-/// A failed save leaves no memo: the next save reads every part.
+/// ADR-0032 §3: a failed save keeps the memo (its entries describe the Base's texts, which are
+/// still the Base's): the replay moves it into the fresh shadow and the next save takes it.
 #[test]
 #[cfg(feature = "fault-injection")]
-fn a_failed_save_leaves_no_scan_memo() {
-    use crate::journal::commit::SaveStep;
+fn a_failed_save_keeps_the_text_memo() {
+    failed_save_keeps_the_text_memo(crate::journal::commit::SaveStep::Serialize);
+}
+
+/// Review m1: a save that fails after the rebase re-keyed the memo (the full rebuild's counts and
+/// the deferred refresh fail at the same point) keeps the Base's entries too; `publish` prunes.
+#[test]
+#[cfg(feature = "fault-injection")]
+fn a_save_failed_after_the_rebase_keeps_the_text_memo() {
+    failed_save_keeps_the_text_memo(crate::journal::commit::SaveStep::Rebase);
+    let _g = super::rebase::force_full();
+    failed_save_keeps_the_text_memo(crate::journal::commit::SaveStep::Rebase);
+}
+
+#[cfg(feature = "fault-injection")]
+fn failed_save_keeps_the_text_memo(step: crate::journal::commit::SaveStep) {
     let mut j = Journal::open(base()).unwrap();
     put(&mut j, on(0, 0, 0, CellCall::Font(bold())));
     j.save().unwrap();
-    assert!(j.style_scan.is_some());
+    let base_entries = |j: &Journal| j.shadow.text_memo.entries_of(j.base.1);
+    let entries = base_entries(&j);
+    assert!(entries > 0);
     put(&mut j, on(0, 1, 0, CellCall::Fill(red())));
     let before = j.base().clone();
-    j.save_fault = Some((SaveStep::Serialize, false));
+    j.save_fault = Some((step, false));
     assert!(j.save().is_err());
     assert!(j.base() == &before, "Err => byte-identical");
-    assert!(j.style_scan.is_none());
+    assert!(base_entries(&j) >= entries, "{step:?}: the failed save dropped the Base's entries");
+    let hits = SCAN_MEMO_HITS.get();
+    j.save().unwrap();
+    assert!(SCAN_MEMO_HITS.get() > hits, "{step:?}: the save after the failure read every part");
+    assert_eq!(j.shadow.text_memo.archives(), std::collections::HashSet::from([j.base.1]), "{step:?}: publish prunes");
 }
 
 /// The session the mutants are run in (`Rebase`): a styled `Sheet1` saved, then `mid` (which
@@ -130,14 +151,6 @@ fn mutant_scan_memo_for_an_edited_part_is_killed() {
     assert!(!kept_registries_are_whole_scans(None, false));
 }
 
-/// Mutant: a failed save leaves the memo of the output it did not publish; after a truncate
-/// `Sheet1` reads the Base's text, which the memo does not describe.
-#[test]
-#[cfg(feature = "fault-injection")]
-fn mutant_scan_memo_kept_after_a_failed_save_is_killed() {
-    assert!(!kept_registries_are_whole_scans(Some(SaveMutant::KeepScanMemoOnError), true));
-}
-
 /// A Base for the style delta: `Sheet1` has its largest `s` (3) on `B1` and a smaller one on `C2`.
 fn delta_base() -> Vec<u8> {
     let s1 = r#"<sheetData><row r="1"><c r="A1"><v>1</v></c><c r="B1" s="3"><v>2</v></c></row><row r="2"><c r="C2" s="1"><v>3</v></c></row><row r="3"><c r="A3"><v>4</v></c></row></sheetData>"#;
@@ -178,7 +191,7 @@ fn edited_sheet_saves_with_the_style_delta_equal_saves_without_the_memo() {
             let mut out = vec![j.save().unwrap()];
             for op in ops() {
                 if !memo {
-                    j.style_scan = None;
+                    j.shadow.text_memo.clear();
                 }
                 put(&mut j, op);
                 out.push(j.save().unwrap());
@@ -261,12 +274,12 @@ fn the_style_delta_without_a_source_maximum_is_added() {
     let s1 = r#"<sheetData><row r="1"><c r="A1"><v>1</v></c></row><row r="2"><x:c xmlns:x="urn:x" s="9"/><c r="A2"><v>2</v></c></row><row r="3"><c r="A3"><v>3</v></c></row></sheetData>"#;
     let base = package(&[("Sheet1", s1.into())], &[plain("x")], None, &custom_styles(false));
     let mut wb = crate::workbook::Workbook::from_bytes(base).unwrap();
-    let (_, memo) = Styles::activate_with(&mut wb, None).unwrap();
+    Styles::activate_with(&mut wb, true).unwrap();
     wb.worksheet_by_index(0).unwrap().delete_rows(1, 1).unwrap();
     let hits = SCAN_DELTA_HITS.get();
-    let (with, with_scan) = Styles::activate_with(&mut wb, Some(&memo)).unwrap();
+    let (with, with_scan) = Styles::activate_with(&mut wb, true).unwrap();
     let hits = SCAN_DELTA_HITS.get() - hits;
-    let (whole, whole_scan) = Styles::activate_with(&mut wb, None).unwrap();
+    let (whole, whole_scan) = Styles::activate_with(&mut wb, false).unwrap();
     VERIFY_SCAN_MEMO.set(verify);
     assert!(with.dump() == whole.dump() && with_scan == whole_scan);
     assert_eq!(hits, 1);
@@ -286,13 +299,14 @@ fn mutant_style_delta_ignoring_the_old_tag_is_killed() {
     assert!(!kept_after(on(0, 0, 1, CellCall::StyleIndex(0))).0);
 }
 
-/// PR #605 round 1, m1: a part a registry plan re-registered is detached, so its clean tree is
-/// not its original bytes; the memo of those bytes (here with a larger `s` and `numFmtId` than
-/// the new tree has) must not be taken for it.
+/// PR #605 round 1, m1 (ADR-0032 §7): a part a registry plan re-registered from other text has a
+/// tree whose source id is fresh; the memo of its old text (here with a larger `s` and
+/// `numFmtId` than the new tree has) must not be taken for it. The mutant looks the memo up by
+/// part name.
 #[test]
 fn the_scan_memo_is_not_taken_for_a_detached_part() {
     assert!(detached_scan_is_whole());
-    let _g = crate::mutant_hooks::Guard::set(crate::mutant_hooks::Hook::ScanMemoIgnoresDetached);
+    let _g = crate::mutant_hooks::Guard::set(crate::mutant_hooks::Hook::TextMemoByName);
     assert!(!detached_scan_is_whole());
 }
 
@@ -302,14 +316,14 @@ fn detached_scan_is_whole() -> bool {
     let s2 = r#"<sheetData><row r="1"><c r="A1" s="3" numFmtId="300"><v>5</v></c></row></sheetData>"#;
     let base = package(&[("Sheet1", "<sheetData/>".into()), ("Sheet2", s2.into())], &[plain("x")], None, &custom_styles(false));
     let mut wb = crate::workbook::Workbook::from_bytes(base).unwrap();
-    let (_, memo) = Styles::activate_with(&mut wb, None).unwrap();
+    Styles::activate_with(&mut wb, true).unwrap();
     let doc = ooxml_core::XmlDocument::parse(br#"<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><sheetData><row r="1"><c r="A1" s="1"><v>5</v></c></row></sheetData></worksheet>"#).unwrap();
     let mut plan = ooxml_core::RegistryPlan::new(&wb.pkg);
     plan.stage_part(&wb.pkg, sheet2, doc).unwrap();
     wb.pkg.apply(plan).unwrap();
     assert!(wb.pkg.is_detached(sheet2) && wb.pkg.state(sheet2) == Some(ooxml_core::PartStateKind::Parsed { dirty: false }));
-    let (with, with_scan) = Styles::activate_with(&mut wb, Some(&memo)).unwrap();
-    let (whole, whole_scan) = Styles::activate_with(&mut wb, None).unwrap();
+    let (with, with_scan) = Styles::activate_with(&mut wb, true).unwrap();
+    let (whole, whole_scan) = Styles::activate_with(&mut wb, false).unwrap();
     VERIFY_SCAN_MEMO.set(verify);
     with.dump() == whole.dump() && with_scan == whole_scan
 }
@@ -326,12 +340,12 @@ fn col_base() -> Vec<u8> {
 fn col_edit_scan_is_whole(edit: impl FnOnce(&mut crate::Worksheet<'_>)) -> (bool, usize) {
     let verify = VERIFY_SCAN_MEMO.replace(false);
     let mut wb = crate::workbook::Workbook::from_bytes(col_base()).unwrap();
-    let (_, memo) = Styles::activate_with(&mut wb, None).unwrap();
+    Styles::activate_with(&mut wb, true).unwrap();
     edit(&mut wb.worksheet_by_index(0).unwrap());
     let hits = SCAN_DELTA_HITS.get();
-    let (with, with_scan) = Styles::activate_with(&mut wb, Some(&memo)).unwrap();
+    let (with, with_scan) = Styles::activate_with(&mut wb, true).unwrap();
     let hits = SCAN_DELTA_HITS.get() - hits;
-    let (whole, whole_scan) = Styles::activate_with(&mut wb, None).unwrap();
+    let (whole, whole_scan) = Styles::activate_with(&mut wb, false).unwrap();
     VERIFY_SCAN_MEMO.set(verify);
     (with.dump() == whole.dump() && with_scan == whole_scan, hits)
 }
@@ -400,11 +414,11 @@ fn the_deferred_refresh_equals_the_refresh_before_the_serialization() {
             let mut kept = Vec::new();
             for op in ops() {
                 if !memo {
-                    j.style_scan = None;
+                    j.shadow.text_memo.clear();
                 }
                 put(&mut j, op);
                 out.push(j.save().unwrap());
-                kept.push((j.shadow.registries.styles.as_ref().map(Styles::dump), j.style_scan.clone()));
+                kept.push(j.shadow.registries.styles.as_ref().map(Styles::dump));
                 assert!(registry_is_a_whole_scan(&mut j));
             }
             SERIALIZE_ONCE.set(was);
@@ -418,11 +432,12 @@ fn the_deferred_refresh_equals_the_refresh_before_the_serialization() {
     }
 }
 
-/// Mutant: the refresh of the rebased shadow takes the Base's memo; the restyled `Sheet1` (a new
-/// `xf`, a larger `s`) is read from the stale entry.
+/// Mutant: the save carries the Base's entry of the restyled `Sheet1` (a new `xf`, a larger `s`)
+/// to the output's text, and the refresh of the rebased shadow takes it.
 #[test]
 fn mutant_refresh_taking_the_base_memo_is_killed() {
-    assert!(!kept_registries_are_whole_scans(Some(SaveMutant::RefreshTakesBaseMemo), false));
+    let _g = crate::mutant_hooks::Guard::set(crate::mutant_hooks::Hook::OutputTakesBaseEntry);
+    assert!(!kept_registries_are_whole_scans(None, false));
 }
 
 /// Mutant: the output's memo is taken before C5 and C7 change the trees (the written cell grows
@@ -462,7 +477,7 @@ fn dxf_edit_is_rescanned() -> bool {
     let mut j = Journal::open(base()).unwrap();
     put(&mut j, on(0, 0, 0, CellCall::Font(bold())));
     j.save().unwrap();
-    assert!(j.style_scan.is_some());
+    assert!(!j.shadow.text_memo.is_empty());
     put(&mut j, add_dxf(true));
     put(&mut j, add_dxf(false));
     put(&mut j, cf("A1:A3", greater_than(Some(1)), CfMode::Add));
@@ -482,27 +497,28 @@ fn the_deferred_refresh_reads_an_edited_sheets_ids_from_the_output() {
     assert!(!dxf_edit_is_rescanned());
 }
 
-/// PR #611 m2: `output_memo` on a package whose `Sheet2` a registry plan re-registered (detached,
-/// a clean tree with a smaller `s` than the memo's): the tree is not the text the memo describes,
-/// so no style delta is taken for it and the refresh of the output reads it whole.
-fn output_memo_of_a_detached_sheet() -> Option<crate::registry::styles::PartScan> {
+/// PR #611 m2: the save's output entries on a package whose `Sheet2` a registry plan re-registered
+/// from other text (a clean tree with a smaller `s` than the memo's, and a fresh source id): the
+/// tree is not the text the memo describes, so no entry is taken for it and the refresh of the
+/// output reads it whole. The mutant looks the memo up by part name.
+fn output_memo_of_a_detached_sheet() -> Option<crate::registry::text_memo::TextScan> {
     let sheet2 = "xl/worksheets/sheet2.xml";
     let s2 = r#"<sheetData><row r="1"><c r="A1" s="3"><v>5</v></c></row></sheetData>"#;
     let base = package(&[("Sheet1", "<sheetData/>".into()), ("Sheet2", s2.into())], &[plain("x")], None, &custom_styles(false));
     let mut wb = crate::workbook::Workbook::from_bytes(base).unwrap();
-    let (_, memo) = Styles::activate_with(&mut wb, None).unwrap();
+    Styles::activate_with(&mut wb, true).unwrap();
     let doc = ooxml_core::XmlDocument::parse(br#"<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><sheetData><row r="1"><c r="A1" s="1"><v>5</v></c></row></sheetData></worksheet>"#).unwrap();
     let mut plan = ooxml_core::RegistryPlan::new(&wb.pkg);
     plan.stage_part(&wb.pkg, sheet2, doc).unwrap();
     wb.pkg.apply(plan).unwrap();
     assert!(wb.pkg.is_detached(sheet2));
-    crate::registry::styles::output_memo(&wb, &memo).get(sheet2).copied()
+    crate::registry::styles::output_scans(&wb).into_iter().find(|(n, _)| n == sheet2).map(|(_, e)| e)
 }
 
 #[test]
 fn the_output_memo_takes_no_style_delta_for_a_detached_sheet() {
     assert_eq!(output_memo_of_a_detached_sheet(), None);
-    let _g = crate::mutant_hooks::Guard::set(crate::mutant_hooks::Hook::OutputMemoIgnoresDetached);
+    let _g = crate::mutant_hooks::Guard::set(crate::mutant_hooks::Hook::TextMemoByName);
     assert!(output_memo_of_a_detached_sheet().is_some());
 }
 
