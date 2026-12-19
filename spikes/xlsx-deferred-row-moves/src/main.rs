@@ -12,6 +12,18 @@
 //!    serializer that renumbers). The two texts are compared.
 //! C. Shifting the derived state in place: 1.1 M cell positions and 100 k
 //!    row entries, `+1` where `>= at`.
+//! D. (round 1 M4) The writer's own cost and the attribute spelling, on the
+//!    canonical sheet and on one whose `r` spellings vary (`r='…'`,
+//!    ` r = "…"`): (1) eager, as B1: `set_attr` with preserved spelling, then
+//!    `serialize`, whose start tags go through `render_preserved_tag`;
+//!    (2) a splice of the new value into every moved tag, keeping its
+//!    spelling; (3) the splice only where the spelling is ` r="…"`, the
+//!    others rendered as `render_preserved_tag` renders a changed value
+//!    (` r="…"` after the previous attribute). (2) and (3) are passes over
+//!    the clean `serialize`. Texts compared with (1).
+//!
+//! `cargo run --release -- [rows] [runs] [sections]`; `sections` is any of
+//! `ABCD` (default all).
 
 use std::io::Write as _;
 use std::time::Instant;
@@ -27,9 +39,47 @@ fn sheet_xml(rows: u32) -> String {
     for r in 1..=rows {
         sd.push_str(&format!(r#"<row r="{r}" spans="1:11">"#));
         for (i, c) in "ABCDEFGHIJ".chars().enumerate() {
-            sd.push_str(&format!(r#"<c r="{c}{r}"><v>{}</v></c>"#, r as usize * 10 + i));
+            sd.push_str(&format!(
+                r#"<c r="{c}{r}"><v>{}</v></c>"#,
+                r as usize * 10 + i
+            ));
         }
-        sd.push_str(&format!(r#"<c r="K{r}"><f>A{r}*2</f><v>{}</v></c></row>"#, r * 20));
+        sd.push_str(&format!(
+            r#"<c r="K{r}"><f>A{r}*2</f><v>{}</v></c></row>"#,
+            r * 20
+        ));
+    }
+    format!(
+        r#"{DECL}<worksheet {NS}><dimension ref="A1:K{rows}"/><sheetViews><sheetView workbookViewId="0"/></sheetViews><sheetFormatPr defaultRowHeight="15"/><sheetData>{sd}</sheetData></worksheet>"#
+    )
+}
+
+/// `sheet_xml` with row `r` and its cells spelled `r='…'` when `r % 4 == 1`
+/// and ` r = "…"` when `r % 4 == 2`.
+fn sheet_xml_spelled(rows: u32) -> String {
+    let spell = |r: u32, v: &str| match r % 4 {
+        1 => format!("r='{v}'"),
+        2 => format!("r = \"{v}\""),
+        _ => format!("r=\"{v}\""),
+    };
+    let mut sd = String::with_capacity(rows as usize * 300);
+    for r in 1..=rows {
+        sd.push_str(&format!(
+            r#"<row {} spans="1:11">"#,
+            spell(r, &r.to_string())
+        ));
+        for (i, c) in "ABCDEFGHIJ".chars().enumerate() {
+            sd.push_str(&format!(
+                r#"<c {}><v>{}</v></c>"#,
+                spell(r, &format!("{c}{r}")),
+                r as usize * 10 + i
+            ));
+        }
+        sd.push_str(&format!(
+            r#"<c {}><f>A{r}*2</f><v>{}</v></c></row>"#,
+            spell(r, &format!("K{r}")),
+            r * 20
+        ));
     }
     format!(
         r#"{DECL}<worksheet {NS}><dimension ref="A1:K{rows}"/><sheetViews><sheetView workbookViewId="0"/></sheetViews><sheetFormatPr defaultRowHeight="15"/><sheetData>{sd}</sheetData></worksheet>"#
@@ -38,15 +88,45 @@ fn sheet_xml(rows: u32) -> String {
 
 fn package(sheet: &str) -> Vec<u8> {
     let parts: [(&str, String); 5] = [
-        ("[Content_Types].xml", format!(r#"{DECL}<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Override PartName="/xl/workbook.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml"/><Override PartName="/xl/styles.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.styles+xml"/><Override PartName="/xl/worksheets/sheet1.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/></Types>"#)),
-        ("_rels/.rels", format!(r#"{DECL}<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="xl/workbook.xml"/></Relationships>"#)),
-        ("xl/workbook.xml", format!(r#"{DECL}<workbook {NS}><bookViews><workbookView/></bookViews><sheets><sheet name="Sheet1" sheetId="1" r:id="rId1"/></sheets><calcPr calcId="191029"/></workbook>"#)),
-        ("xl/_rels/workbook.xml.rels", format!(r#"{DECL}<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/sheet1.xml"/><Relationship Id="rIdS" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/styles" Target="styles.xml"/></Relationships>"#)),
-        ("xl/styles.xml", format!(r#"{DECL}<styleSheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><fonts count="1"><font><sz val="11"/><name val="Calibri"/></font></fonts><fills count="2"><fill><patternFill patternType="none"/></fill><fill><patternFill patternType="gray125"/></fill></fills><borders count="1"><border><left/><right/><top/><bottom/><diagonal/></border></borders><cellStyleXfs count="1"><xf numFmtId="0" fontId="0" fillId="0" borderId="0"/></cellStyleXfs><cellXfs count="1"><xf numFmtId="0" fontId="0" fillId="0" borderId="0" xfId="0"/></cellXfs><cellStyles count="1"><cellStyle name="Normal" xfId="0" builtinId="0"/></cellStyles></styleSheet>"#)),
+        (
+            "[Content_Types].xml",
+            format!(
+                r#"{DECL}<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Override PartName="/xl/workbook.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml"/><Override PartName="/xl/styles.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.styles+xml"/><Override PartName="/xl/worksheets/sheet1.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/></Types>"#
+            ),
+        ),
+        (
+            "_rels/.rels",
+            format!(
+                r#"{DECL}<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="xl/workbook.xml"/></Relationships>"#
+            ),
+        ),
+        (
+            "xl/workbook.xml",
+            format!(
+                r#"{DECL}<workbook {NS}><bookViews><workbookView/></bookViews><sheets><sheet name="Sheet1" sheetId="1" r:id="rId1"/></sheets><calcPr calcId="191029"/></workbook>"#
+            ),
+        ),
+        (
+            "xl/_rels/workbook.xml.rels",
+            format!(
+                r#"{DECL}<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/sheet1.xml"/><Relationship Id="rIdS" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/styles" Target="styles.xml"/></Relationships>"#
+            ),
+        ),
+        (
+            "xl/styles.xml",
+            format!(
+                r#"{DECL}<styleSheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><fonts count="1"><font><sz val="11"/><name val="Calibri"/></font></fonts><fills count="2"><fill><patternFill patternType="none"/></fill><fill><patternFill patternType="gray125"/></fill></fills><borders count="1"><border><left/><right/><top/><bottom/><diagonal/></border></borders><cellStyleXfs count="1"><xf numFmtId="0" fontId="0" fillId="0" borderId="0"/></cellStyleXfs><cellXfs count="1"><xf numFmtId="0" fontId="0" fillId="0" borderId="0" xfId="0"/></cellXfs><cellStyles count="1"><cellStyle name="Normal" xfId="0" builtinId="0"/></cellStyles></styleSheet>"#
+            ),
+        ),
     ];
     let mut z = zip::ZipWriter::new(std::io::Cursor::new(Vec::new()));
-    let o = zip::write::SimpleFileOptions::default().compression_method(zip::CompressionMethod::Deflated);
-    for (n, b) in parts.iter().map(|(n, b)| (*n, b.as_str())).chain([("xl/worksheets/sheet1.xml", sheet)]) {
+    let o = zip::write::SimpleFileOptions::default()
+        .compression_method(zip::CompressionMethod::Deflated);
+    for (n, b) in parts
+        .iter()
+        .map(|(n, b)| (*n, b.as_str()))
+        .chain([("xl/worksheets/sheet1.xml", sheet)])
+    {
         z.start_file(n, o).unwrap();
         z.write_all(b.as_bytes()).unwrap();
     }
@@ -71,10 +151,19 @@ fn split_ref(r: &str) -> (&str, u32) {
 /// B1: every row at or after 0-based `at` gets `r + 1`, and its cells too.
 fn renumber_eager(doc: &mut XmlDocument, at: u32) {
     let r = QName::new("", "r");
-    let di = doc.root().indexed_elements().find(|(_, n)| n.name().local() == "sheetData").unwrap().0;
+    let di = doc
+        .root()
+        .indexed_elements()
+        .find(|(_, n)| n.name().local() == "sheetData")
+        .unwrap()
+        .0;
     let mut rows = Vec::new();
     let mut cells = Vec::new();
-    for (ri, row) in doc.root().children()[di].as_element().unwrap().indexed_elements() {
+    for (ri, row) in doc.root().children()[di]
+        .as_element()
+        .unwrap()
+        .indexed_elements()
+    {
         let n: u32 = row.attr(r).unwrap().parse().unwrap();
         if n > at {
             rows.push((ri, n + 1));
@@ -124,79 +213,248 @@ fn renumber_text(text: &str, at: u32) -> String {
     out
 }
 
+/// D2/D3: a pass over the clean text that rewrites the `r` of every `row`
+/// and `c` start tag whose row is after `at`. With `fallback`, a spelling
+/// other than ` r="…"` is rendered as `render_preserved_tag` renders a
+/// changed value: ` r="…"` from the end of the previous token. Returns the
+/// text and the number of tags that took the fallback.
+fn renumber_tags(text: &str, at: u32, fallback: bool) -> (String, usize) {
+    let mut out = String::with_capacity(text.len() + text.len() / 50);
+    let mut rest = text;
+    let mut fell_back = 0;
+    while let Some(i) = rest.find('<') {
+        out.push_str(&rest[..i]);
+        rest = &rest[i..];
+        let name_end = rest[1..]
+            .find(|c: char| c.is_ascii_whitespace() || c == '>' || c == '/')
+            .map_or(rest.len(), |e| e + 1);
+        let name = &rest[1..name_end];
+        let tag_end = rest.find('>').unwrap() + 1;
+        if name != "row" && name != "c" {
+            out.push_str(&rest[..tag_end]);
+            rest = &rest[tag_end..];
+            continue;
+        }
+        let tag = &rest[..tag_end];
+        // The `r` attribute: whitespace, `r`, optional whitespace, `=`.
+        let bytes = tag.as_bytes();
+        let mut k = name_end;
+        let (ws_start, eq) = loop {
+            let ws = k;
+            while bytes[k].is_ascii_whitespace() {
+                k += 1;
+            }
+            let key_start = k;
+            while bytes[k] != b'=' && !bytes[k].is_ascii_whitespace() {
+                k += 1;
+            }
+            let key = &tag[key_start..k];
+            while bytes[k] != b'=' {
+                k += 1;
+            }
+            let eq = k;
+            k += 1;
+            while bytes[k].is_ascii_whitespace() {
+                k += 1;
+            }
+            let q = bytes[k];
+            let close = k + 1 + tag[k + 1..].find(q as char).unwrap();
+            if key == "r" {
+                break (ws, eq);
+            }
+            k = close + 1;
+        };
+        let mut v = eq + 1;
+        while bytes[v].is_ascii_whitespace() {
+            v += 1;
+        }
+        let quote = bytes[v] as char;
+        let value_start = v + 1;
+        let value_end = value_start + tag[value_start..].find(quote).unwrap();
+        let value = &tag[value_start..value_end];
+        let (col, n) = if name == "row" {
+            ("", value.parse().unwrap())
+        } else {
+            split_ref(value)
+        };
+        if n <= at {
+            out.push_str(tag);
+        } else if fallback && &tag[ws_start..value_start] != " r=\"" {
+            fell_back += 1;
+            out.push_str(&tag[..ws_start]);
+            out.push_str(&format!(" r=\"{col}{}\"", n + 1));
+            out.push_str(&tag[value_end + 1..]);
+        } else {
+            out.push_str(&tag[..value_start]);
+            out.push_str(col);
+            out.push_str(&(n + 1).to_string());
+            out.push_str(&tag[value_end..]);
+        }
+        rest = &rest[tag_end..];
+    }
+    out.push_str(rest);
+    (out, fell_back)
+}
+
 fn main() {
-    let args: Vec<u32> = std::env::args().skip(1).filter_map(|a| a.parse().ok()).collect();
+    let args: Vec<u32> = std::env::args()
+        .skip(1)
+        .filter_map(|a| a.parse().ok())
+        .collect();
     let rows = args.first().copied().unwrap_or(100_000);
     let runs = args.get(1).copied().unwrap_or(3) as usize;
+    let sections = std::env::args().nth(3).unwrap_or_else(|| "ABCD".into());
     let sheet = sheet_xml(rows);
     let bytes = package(&sheet);
-    println!("rows {rows}, runs {runs}, sheet {:.1} MiB", sheet.len() as f64 / (1 << 20) as f64);
+    println!(
+        "rows {rows}, runs {runs}, sheet {:.1} MiB",
+        sheet.len() as f64 / (1 << 20) as f64
+    );
 
-    // A
-    for (name, del) in [("insert_rows(5, 1)", false), ("delete_rows(5, 1)", true)] {
-        let (mut op, mut save) = (Vec::new(), Vec::new());
+    if sections.contains('A') {
+        for (name, del) in [("insert_rows(5, 1)", false), ("delete_rows(5, 1)", true)] {
+            let (mut op, mut save) = (Vec::new(), Vec::new());
+            for _ in 0..runs {
+                let mut wb = ooxml_xlsx::Workbook::from_bytes(bytes.clone()).unwrap();
+                let t = Instant::now();
+                {
+                    let mut ws = wb.worksheet_by_index(0).unwrap();
+                    if del {
+                        drop(ws.delete_rows(5, 1).unwrap())
+                    } else {
+                        drop(ws.insert_rows(5, 1).unwrap())
+                    }
+                }
+                op.push(ms(t));
+                let t = Instant::now();
+                drop(wb.to_bytes().unwrap());
+                save.push(ms(t));
+            }
+            println!(
+                "A {name:<18} op {:8.1}   to_bytes after {:8.1}",
+                median(op),
+                median(save)
+            );
+        }
+        let mut ten = Vec::new();
         for _ in 0..runs {
             let mut wb = ooxml_xlsx::Workbook::from_bytes(bytes.clone()).unwrap();
             let t = Instant::now();
-            {
-                let mut ws = wb.worksheet_by_index(0).unwrap();
-                if del { drop(ws.delete_rows(5, 1).unwrap()) } else { drop(ws.insert_rows(5, 1).unwrap()) }
+            for _ in 0..10 {
+                drop(wb.worksheet_by_index(0).unwrap().insert_rows(5, 1).unwrap());
             }
-            op.push(ms(t));
+            ten.push(ms(t));
+        }
+        println!("A 10 x insert_rows(5, 1)  {:8.1}", median(ten));
+    }
+
+    if sections.contains('B') {
+        let parsed = XmlDocument::parse(sheet.as_bytes()).unwrap();
+        let (mut ren, mut ser_dirty, mut ser_clean, mut pass) =
+            (Vec::new(), Vec::new(), Vec::new(), Vec::new());
+        let (mut eager_text, mut lazy_text) = (String::new(), String::new());
+        for _ in 0..runs {
+            let mut doc = parsed.clone();
             let t = Instant::now();
-            drop(wb.to_bytes().unwrap());
-            save.push(ms(t));
+            renumber_eager(&mut doc, 5);
+            ren.push(ms(t));
+            let t = Instant::now();
+            eager_text = doc.serialize();
+            ser_dirty.push(ms(t));
+            let doc = parsed.clone();
+            let t = Instant::now();
+            let clean = doc.serialize();
+            ser_clean.push(ms(t));
+            let t = Instant::now();
+            lazy_text = renumber_text(&clean, 5);
+            pass.push(ms(t));
         }
-        println!("A {name:<18} op {:8.1}   to_bytes after {:8.1}", median(op), median(save));
+        println!(
+            "B1 eager renumber {:8.1}   serialize (dirty) {:8.1}   sum {:8.1}",
+            median(ren.clone()),
+            median(ser_dirty.clone()),
+            median(ren) + median(ser_dirty)
+        );
+        println!(
+            "B2 serialize (clean) {:8.1}   renumber pass {:8.1}   sum {:8.1}",
+            median(ser_clean.clone()),
+            median(pass.clone()),
+            median(ser_clean) + median(pass)
+        );
+        println!("B  texts equal: {}", eager_text == lazy_text);
     }
-    let mut ten = Vec::new();
-    for _ in 0..runs {
-        let mut wb = ooxml_xlsx::Workbook::from_bytes(bytes.clone()).unwrap();
-        let t = Instant::now();
-        for _ in 0..10 {
-            drop(wb.worksheet_by_index(0).unwrap().insert_rows(5, 1).unwrap());
-        }
-        ten.push(ms(t));
-    }
-    println!("A 10 x insert_rows(5, 1)  {:8.1}", median(ten));
 
-    // B
-    let parsed = XmlDocument::parse(sheet.as_bytes()).unwrap();
-    let (mut ren, mut ser_dirty, mut ser_clean, mut pass) = (Vec::new(), Vec::new(), Vec::new(), Vec::new());
-    let (mut eager_text, mut lazy_text) = (String::new(), String::new());
-    for _ in 0..runs {
-        let mut doc = parsed.clone();
-        let t = Instant::now();
-        renumber_eager(&mut doc, 5);
-        ren.push(ms(t));
-        let t = Instant::now();
-        eager_text = doc.serialize();
-        ser_dirty.push(ms(t));
-        let doc = parsed.clone();
-        let t = Instant::now();
-        let clean = doc.serialize();
-        ser_clean.push(ms(t));
-        let t = Instant::now();
-        lazy_text = renumber_text(&clean, 5);
-        pass.push(ms(t));
+    if sections.contains('C') {
+        let mut cells: Vec<(u32, u32)> = (0..rows)
+            .flat_map(|r| (0..11).map(move |c| (r, c)))
+            .collect();
+        let mut index: Vec<u32> = (1..=rows).collect();
+        let mut c = Vec::new();
+        for _ in 0..runs {
+            let t = Instant::now();
+            for p in &mut cells {
+                if p.0 >= 5 {
+                    p.0 += 1
+                }
+            }
+            for r in &mut index {
+                if *r > 5 {
+                    *r += 1
+                }
+            }
+            c.push(ms(t));
+        }
+        println!(
+            "C  shift {} positions + {} row entries in place {:8.3}",
+            cells.len(),
+            index.len(),
+            median(c)
+        );
     }
-    println!("B1 eager renumber {:8.1}   serialize (dirty) {:8.1}   sum {:8.1}", median(ren.clone()), median(ser_dirty.clone()), median(ren) + median(ser_dirty));
-    println!("B2 serialize (clean) {:8.1}   renumber pass {:8.1}   sum {:8.1}", median(ser_clean.clone()), median(pass.clone()), median(ser_clean) + median(pass));
-    println!("B  texts equal: {}", eager_text == lazy_text);
 
-    // C
-    let mut cells: Vec<(u32, u32)> = (0..rows).flat_map(|r| (0..11).map(move |c| (r, c))).collect();
-    let mut index: Vec<u32> = (1..=rows).collect();
-    let mut c = Vec::new();
-    for _ in 0..runs {
-        let t = Instant::now();
-        for p in &mut cells {
-            if p.0 >= 5 { p.0 += 1 }
+    if sections.contains('D') {
+        for (fixture, text) in [("canonical", sheet), ("spelled", sheet_xml_spelled(rows))] {
+            let parsed = XmlDocument::parse(text.as_bytes()).unwrap();
+            let (mut ren, mut ser_dirty, mut ser_clean, mut naive, mut fast) =
+                (Vec::new(), Vec::new(), Vec::new(), Vec::new(), Vec::new());
+            let (mut eager_text, mut naive_text, mut fast_text, mut fell_back) =
+                (String::new(), String::new(), String::new(), 0);
+            for _ in 0..runs {
+                let mut doc = parsed.clone();
+                let t = Instant::now();
+                renumber_eager(&mut doc, 5);
+                ren.push(ms(t));
+                let t = Instant::now();
+                eager_text = doc.serialize();
+                ser_dirty.push(ms(t));
+                let t = Instant::now();
+                let clean = parsed.serialize();
+                ser_clean.push(ms(t));
+                let t = Instant::now();
+                naive_text = renumber_tags(&clean, 5, false).0;
+                naive.push(ms(t));
+                let t = Instant::now();
+                (fast_text, fell_back) = renumber_tags(&clean, 5, true);
+                fast.push(ms(t));
+            }
+            let differing = eager_text
+                .split('<')
+                .zip(naive_text.split('<'))
+                .filter(|(a, b)| a != b)
+                .count();
+            println!(
+                "D {fixture:<9} eager renumber {:7.1}  serialize (render_preserved_tag) {:7.1} | clean serialize {:6.1}  splice pass {:7.1}  splice+fallback pass {:7.1} ({fell_back} tags fell back)",
+                median(ren),
+                median(ser_dirty),
+                median(ser_clean),
+                median(naive),
+                median(fast)
+            );
+            println!(
+                "D {fixture:<9} splice == eager: {} ({differing} tags differ); splice+fallback == eager: {}",
+                naive_text == eager_text,
+                fast_text == eager_text
+            );
         }
-        for r in &mut index {
-            if *r > 5 { *r += 1 }
-        }
-        c.push(ms(t));
     }
-    println!("C  shift {} positions + {} row entries in place {:8.3}", cells.len(), index.len(), median(c));
 }
