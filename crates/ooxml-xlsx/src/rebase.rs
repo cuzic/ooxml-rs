@@ -276,8 +276,8 @@ impl Workbook {
     /// entry's parse (`views_only`, keyed by the tree's identity, ADR-0032 §5): its tree's source
     /// is the original text and only `sheetView/@tabSelected` and tracked edits differ, so the
     /// rebase takes it as an edited part, not a replaced one. A restage replaces the tree and a
-    /// fork clones it (a new identity); the core rebase keeps it but the part is no longer
-    /// detached.
+    /// fork clones it (a new identity), and the core rebase gives the (dirty) tree a new identity
+    /// too. `is_detached` is a safety net on top (a rebased part is not detached).
     pub(crate) fn views_only_original(&self, name: &str) -> bool {
         #[cfg(test)]
         let by_name = crate::mutant_hooks::on(crate::mutant_hooks::Hook::ViewsOnlyByName);

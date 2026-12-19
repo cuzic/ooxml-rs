@@ -73,7 +73,7 @@ fn a_formula_after_the_delete_rescans_the_sheet() {
     let hits = SCAN_DELTA_HITS.get();
     let out = j.save().unwrap();
     assert!(SCAN_DELTA_HITS.get() > hits, "the style delta was not taken");
-    // the core rebase keeps the tree, but the part is an ordinary entry of the new original
+    // the core rebase gives the dirty tree a new identity (and the part is no longer detached)
     assert!(!j.shadow.views_only_original(SHEET1), "the rebased sheet still passes for a tab-only staging");
     let mut fresh = open(&out, None);
     check_shadow(&mut j, &mut fresh, "a formula after the delete").unwrap();

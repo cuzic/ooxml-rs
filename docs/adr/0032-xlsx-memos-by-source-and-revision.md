@@ -611,11 +611,12 @@ G3 is implemented in `ooxml-xlsx` as §5 says for M5, M6, M8, M10 and M12. No pu
   document handed to the plan). `views_only_original(name)` is: the part is detached, and its tree
   is the recorded one. The three `clear()`s (`rebuild_narrow`, `apply_registry_edit`,
   `rebase_after_save`) are gone. What the implementation fixed that the text left open:
-  - **The core rebase keeps the tree object** (`apply_rebase` rewrites it in place), so §5's "the
-    core rebase replaces it" does not hold for the token. The record still matches after a rebase,
-    but the part is no longer detached, and only a staging (a new tree) detaches a part again; so
-    `views_only_original` requires `is_detached`, and both callers in `to_bytes_rebasable_against`
-    already did.
+  - **The core rebase replaces the identity** (PR #644 m1): `XmlDocument::apply_rebase` gives a
+    dirty tree a new `DocToken`, and a views-only tree is always dirty (`tabSelected`), so after a
+    rebase the record no longer matches, as §5 says. `views_only_original` also requires
+    `is_detached` (a rebased part is not detached, and only a staging detaches it again); that is a
+    safety net, not needed today: both callers in `to_bytes_rebasable_against` pair it with
+    `replaced`, and dropping it from `views_only_original` fails no test (an equivalent mutant).
   - **A rebuild no longer drops the status.** A later op that edits the views-only tree in place
     (an `insert_rows` on it) or leaves it alone (another sheet added, a rename, `rebuild`) keeps the
     record; the census then describes that tree (scanned again by a whole rebuild, moved by a
@@ -628,9 +629,17 @@ G3 is implemented in `ooxml-xlsx` as §5 says for M5, M6, M8, M10 and M12. No pu
 - **M6's check** (review m3). Under test, `rebuild_narrow` asserts, when `VERIFY_NARROW` is on, that
   every census sheet whose `PartRev` changed since the op began is in `touched`, among the op's
   views-only sheets, or removed. "Since the op began" is the start of `finish` (sheet-list ops: they
-  change the package only through the plan) and the start of `apply_writes_with_insertion` (the
-  cell-plan path; the planning before it borrows but does not edit, `Err` ⇒ byte-identical). No
-  existing op failed it, so no op's `touched` changed and no spurious bump had to be decided.
+  change the package only through the plan), the start of `apply_writes_with_insertion` (the
+  cell-plan path; the planning before it borrows but does not edit, `Err` ⇒ byte-identical), and,
+  for the two ops that rebuild past `finish` (PR #644 M1), the start of `commit_table_rename`
+  (`rename_table`, `rename_table_column`) and of `add_sheet`'s chart-sheet branch. A narrowed
+  rebuild without the revisions panics under `VERIFY_NARROW`, so a new narrowed path cannot skip
+  the check silently. With the check running on all four paths (every sheet-list op through
+  `finish`, the cell-plan path, the table renames, the chart sheet), no existing test failed it, so
+  no op's `touched` changed and no spurious bump had to be decided.
+  `the_touched_check_runs_on_a_table_rename` drives `rename_table` with the test switch
+  `NarrowMutant::RenameDocsUntouched` (its staged trees left out of `touched`): the check itself
+  panics, before `verify_narrow`.
   `the_touched_check_fails_on_a_sheet_staged_out_of_touched` drives a test-only op
   (`stage_out_of_touched`) that stages `Sheet1` straight into the plan, outside `touched` (PR #603
   m1): the check panics; the same op passing the sheet as views-only, and the delete that stages it
@@ -638,11 +647,14 @@ G3 is implemented in `ooxml-xlsx` as §5 says for M5, M6, M8, M10 and M12. No pu
 - **M8** (`SharedStringIndex::key`): `(PartRev of the workbook relationships part, PartRev of the
   sst part)` read with `Package::part_rev` (G1 note); the relationships part is looked up under OPC
   name equivalence, as `Package::relationships` finds it. `forget_shared_string_index` and its call
-  in `rebase_after_save` are gone (the rebase changes every key).
+  in `rebase_after_save` are gone (the rebase changes every key). The relationships half is pinned
+  by `item_index_follows_the_workbook_relationships` (PR #644 m2: an index that ignores the
+  relationships revision fails it).
 - **M10** (`parked_strings: Option<(generation, SharedStrings)>`): parked with
   `Package::generation()` by `forget_activation`, taken by `shared_strings_active` only at that
-  generation. The nine clears are gone. `state_diff` compares whether a current parked registry
-  exists, as a stale one is never taken.
+  generation. The nine clears are gone. `state_diff` compares each side's current parked registry
+  (one at its package's generation) with what an activation of the other side reads
+  (`lookup_dump`); a stale one is never taken, so it is not compared.
 - **M12** (`table_names: Option<(generation, …)>`): `load_table_names` reads the parts again when
   the generation differs; the clears in `rename_table` and `copy_sheet` are gone. The rebase keeps
   setting `table_high_water` to 0 (an accumulator a fresh open starts at, not a memo) and the
@@ -674,7 +686,8 @@ G3 is implemented in `ooxml-xlsx` as §5 says for M5, M6, M8, M10 and M12. No pu
   | `add_sheet` / `rename_sheet` / `delete_sheet` / `set_tab_color` / `rename_table` op | 26.5, 153.0, 624.6, 229.6, 1,510.7 / 28.4, 147.2, 645.4, 231.5, 1,504.4 ms | 31.4, 155.8, 641.4, 238.5, 1,519.3 / 29.2, 157.9, 626.6, 227.9, 1,456.5 ms |
   | Journal save+rebase after `add_sheet` / `rename_sheet` / `delete_sheet` / `set_tab_color` | 421.9, 414.9, 456.2, 396.0 / 432.2, 431.0, 383.6, 395.7 ms | 436.5, 447.1, 388.0, 396.9 / 425.3, 432.2, 390.1, 388.8 ms |
 
-  Every row but the first is within the noise of n=3 (both directions, under 10%).
+  Every row but the first is within the noise of n=3 (both directions, under 10%). M12's accepted
+  cost (an `add_table` after a cell write reads every table part again) is not measured.
 
 ## Alternatives considered
 

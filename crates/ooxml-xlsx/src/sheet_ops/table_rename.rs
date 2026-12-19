@@ -273,9 +273,15 @@ impl Workbook {
         // the identity map (ADR-0031 §5 "Rebuild"): no sheet moves; the staged parts (the table
         // part, every part whose formulas were rewritten) are read again, and a staged table part
         // drops the contexts (`carry_sheet_state`)
+        #[cfg(test)]
+        let docs_untouched = crate::workbook::NARROW_MUTANT.get() == crate::workbook::NarrowMutant::RenameDocsUntouched;
+        #[cfg(not(test))]
+        let docs_untouched = false;
         let narrow = Change {
             narrow: Some((0..self.sheets.len()).map(Some).collect()),
-            touched: change.docs.keys().chain(change.bytes.keys()).cloned().collect(),
+            touched: change.docs.keys().filter(|_| !docs_untouched).chain(change.bytes.keys()).cloned().collect(),
+            #[cfg(test)]
+            revs_before: Some(self.census_revs()),
             ..Change::default()
         };
         let mut plan = RegistryPlan::new(&self.pkg);

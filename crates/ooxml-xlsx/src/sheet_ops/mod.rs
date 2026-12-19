@@ -247,9 +247,10 @@ struct Change {
     style_removal: Option<crate::registry::styles::StyleUses>,
     /// `commit` adds the old text of every part the op stages to `style_removal` (a delete).
     scan_staged_for_styles: bool,
-    /// ADR-0032 §5, M6's check: the census sheets' revisions when `finish` starts.
+    /// ADR-0032 §5, M6's check: the census sheets' revisions when the op commits (`finish`, or an
+    /// op that rebuilds past it). `None` with `narrow` fails the check (PR #644 M1).
     #[cfg(test)]
-    revs_before: crate::workbook::CensusRevs,
+    revs_before: Option<crate::workbook::CensusRevs>,
     /// The worksheets `select_tab` alone staged (`commit_with_views`), for the check.
     #[cfg(test)]
     views: HashSet<String>,
@@ -806,7 +807,7 @@ impl Workbook {
                 old_of,
                 touched: &c.touched,
                 #[cfg(test)]
-                before: Some((&c.revs_before, &c.views)),
+                before: c.revs_before.as_ref().map(|r| (r, &c.views)),
             })
         });
         if keep == Keep::NONE {
@@ -897,7 +898,7 @@ impl Workbook {
     /// every edit and save.
     fn finish(&mut self, mut plan: RegistryPlan, change: Change) -> Result<Vec<RewrittenLocation>> {
         #[cfg(test)]
-        let change = Change { revs_before: self.census_revs(), ..change };
+        let change = Change { revs_before: Some(self.census_revs()), ..change };
         let keep = change.keep_effective(self.registries.styles.as_ref());
         let by = change.refs_to_lower();
         let change = change.stage(&self.pkg, &mut plan)?;
@@ -1178,6 +1179,10 @@ impl Workbook {
             std::cmp::Ordering::Greater => Some(i - 1),
         }).collect());
         if kind == SheetKind::Chartsheet {
+            #[cfg(test)]
+            {
+                change.revs_before = Some(self.census_revs());
+            }
             let keep = change.keep_effective(self.registries.styles.as_ref());
             let by = change.refs_to_lower();
             let change = change.stage(&self.pkg, &mut plan)?;

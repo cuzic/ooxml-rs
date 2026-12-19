@@ -656,7 +656,9 @@ impl Workbook {
     /// the op changed and did not note (PR #603 m1's class).
     #[cfg(test)]
     fn check_touched(&self, n: &Narrow<'_>) {
-        let Some((before, views)) = n.before else { return };
+        let Some((before, views)) = n.before else {
+            panic!("a narrowed rebuild without the census revisions before the op (M6's check cannot run)")
+        };
         for (part, was) in before {
             // a part the op removed has no census any more
             let now = self.pkg.part_rev(part);
@@ -1214,6 +1216,8 @@ pub(crate) enum NarrowMutant {
     NoFirstVisibleLoad,
     /// The census slices of the touched sheets are copied, not scanned.
     CopyTouchedCensus,
+    /// `commit_table_rename` leaves its staged trees out of `touched` (PR #644 M1).
+    RenameDocsUntouched,
 }
 
 #[cfg(test)]
@@ -1689,6 +1693,23 @@ mod shared_string_markup {
         assert_ne!(wb.pkg.generation(), generation, "the write changed no part");
         assert!(Arc::ptr_eq(&first, &wb.shared_string_items().unwrap().unwrap().positions), "the index was built again");
         assert_eq!(wb.shared_string_items_xml(&[1]).unwrap()[0].as_deref(), Some("<r><rPr><b/></rPr><t>R</t></r>"));
+    }
+
+    /// ADR-0032 §5, M8, the relationships half of the key (PR #644 m2): a workbook whose `sst`
+    /// relationship is taken out (its type renamed) reads no table, though the `sst` part is still parsed (an
+    /// index keyed by the `sst` part alone would keep serving it).
+    #[test]
+    fn item_index_follows_the_workbook_relationships() {
+        let mut wb = two_item_book();
+        assert!(wb.shared_string_items().unwrap().is_some());
+        let rels = ooxml_core::opc::rels_part_name(Some(&wb.workbook_part));
+        let text = String::from_utf8(wb.pkg.read_part(&rels).unwrap()).unwrap();
+        // the relationship's type no longer names a shared-string table
+        let renamed = text.replace("/sharedStrings\"", "/notSharedStrings\"");
+        assert_ne!(renamed, text, "the sst relationship was not taken out");
+        wb.pkg.set_part(&rels, renamed).unwrap();
+        assert!(wb.pkg.parsed_part("xl/sharedStrings.xml").is_some());
+        assert!(wb.shared_string_items().unwrap().is_none(), "the index of the old relationship was served");
     }
 
     /// Mutant (ADR-0032 §5, M8): the index taken whatever the `sst` part's revision misses the
