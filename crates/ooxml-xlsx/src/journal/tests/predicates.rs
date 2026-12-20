@@ -985,6 +985,15 @@ impl DimensionCarries {
         self.may.insert(cell);
     }
 
+    /// A copy inherits its source's carried marks (ADR-0031 C1, #653): `to_copy` maps a source
+    /// cell to the copy's.
+    pub(super) fn copy_sheet(&mut self, to_copy: impl Fn(Cell) -> Option<Cell>) {
+        for set in [&mut self.must, &mut self.may] {
+            let copied: Vec<Cell> = set.iter().filter_map(|&c| to_copy(c)).collect();
+            set.extend(copied);
+        }
+    }
+
     pub(super) fn observe(
         &mut self,
         start: (&[u8], &Model),
