@@ -110,30 +110,43 @@ impl Workbook {
                 check_formulas(doc.root(), part, &names, false)?;
             }
 
-            // Mask the changed bindings in a temporary graph. A use now
-            // resolves to an unparseable definition (or an ambiguous one),
-            // so Phase1 seeds it as Everything, including shared members,
-            // aliases and new locals shadowing globals. Restore the original
-            // graph even on refusal.
-            let mut env = self.env.clone();
-            for (name, local) in changed {
-                let scope = local.map_or(Scope::Global, |i| Scope::Local(i as usize));
-                env.names.push(NameDef {
-                    name_lc: name.clone(),
-                    scope,
-                    expr: None,
+            // #628 m4: no formula can read a changed print reference (none is `Everything`
+            // and none names one or an alias): skip the masked graph, keeping the empty
+            // record it would give (whether the graph is built must not change the record)
+            let unread = print_refs
+                && self.graph.as_ref().is_some_and(|g| !g.has_everything())
+                && !self.census.alive().any(|(_, c)| {
+                    let text = fold(&c.text);
+                    names.iter().any(|n| text.contains(n.strip_prefix("_xlnm.").unwrap_or(n)))
                 });
-            }
-            let old = self.graph.replace(Graph::build(&env, &self.census));
-            let result = self.invalidate(&mut change, &[], Vec::new(), &[]);
-            self.graph = old;
-            match (result, fallback) {
-                (Ok(result), _) => inv = Some(result),
-                (Err(_), Some((doc, old))) => {
-                    change = old;
-                    change.docs.insert(self.workbook_part.clone(), doc);
+            if unread {
+                inv = Some(Default::default());
+            } else {
+                // Mask the changed bindings in a temporary graph. A use now
+                // resolves to an unparseable definition (or an ambiguous one),
+                // so Phase1 seeds it as Everything, including shared members,
+                // aliases and new locals shadowing globals. Restore the original
+                // graph even on refusal.
+                let mut env = self.env.clone();
+                for (name, local) in changed {
+                    let scope = local.map_or(Scope::Global, |i| Scope::Local(i as usize));
+                    env.names.push(NameDef {
+                        name_lc: name.clone(),
+                        scope,
+                        expr: None,
+                    });
                 }
-                (Err(e), None) => return Err(e),
+                let old = self.graph.replace(Graph::build(&env, &self.census));
+                let result = self.invalidate(&mut change, &[], Vec::new(), &[]);
+                self.graph = old;
+                match (result, fallback) {
+                    (Ok(result), _) => inv = Some(result),
+                    (Err(_), Some((doc, old))) => {
+                        change = old;
+                        change.docs.insert(self.workbook_part.clone(), doc);
+                    }
+                    (Err(e), None) => return Err(e),
+                }
             }
         }
         self.commit(change, |_, _| Ok(()))?;

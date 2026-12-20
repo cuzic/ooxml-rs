@@ -825,20 +825,27 @@ fn print_reference_edit_strips_the_formulas_that_read_it() {
         (false, "<f>ROWS(Print_Area)</f><v>1</v>", ""),
         (true, "<f>ROWS(Print_Titles)</f><v>1</v>", ""),
         (false, "", "<f>ROWS(S!Print_Area)</f><v>1</v>"),
+        (false, "<f>ROWS(_xlnm.Print_Area)</f><v>1</v>", ""),
     ] {
         let row = |cell: &str| format!(r#"<row r="1"><c r="A1">{cell}</c>{keep}</row>"#);
         let (own, other) = (if own.is_empty() { "<v>0</v>" } else { own }, if other.is_empty() { "<v>0</v>" } else { other });
         let input = book(&[("S", &row(own)), ("T", &row(other))], defs, "");
-        let mut wb = Workbook::from_bytes(input.clone()).unwrap();
-        wb.worksheet().unwrap().set_print_references(titles, &["S!$A$1:$A$3".into()]).unwrap();
-        let reader = if other == "<v>0</v>" { 0 } else { 1 };
-        let value = wb.worksheet_by_index(reader).unwrap().cell(0, 0).unwrap().unwrap().value().unwrap();
-        assert_eq!(value, CellValue::Empty, "the read does not return the old cache");
-        let out = wb.to_bytes().unwrap();
-        let xml = String::from_utf8(part(&out, &format!("xl/worksheets/sheet{}.xml", reader + 1))).unwrap();
-        assert!(xml.contains(r#"<c r="A1"><f>ROWS("#) && !xml.contains("<v>1</v>"), "{xml}");
-        assert!(xml.contains(keep), "{xml}");
-        assert!(String::from_utf8(part(&out, "xl/workbook.xml")).unwrap().contains("fullCalcOnLoad="));
+        // a write first builds the graph, which the no-reader shortcut needs (m4)
+        for write in [false, true] {
+            let mut wb = Workbook::from_bytes(input.clone()).unwrap();
+            if write {
+                wb.worksheet().unwrap().cell_mut(4, 4).unwrap().set_number(7.0).unwrap();
+            }
+            wb.worksheet().unwrap().set_print_references(titles, &["S!$A$1:$A$3".into()]).unwrap();
+            let reader = if other == "<v>0</v>" { 0 } else { 1 };
+            let value = wb.worksheet_by_index(reader).unwrap().cell(0, 0).unwrap().unwrap().value().unwrap();
+            assert_eq!(value, CellValue::Empty, "the read does not return the old cache");
+            let out = wb.to_bytes().unwrap();
+            let xml = String::from_utf8(part(&out, &format!("xl/worksheets/sheet{}.xml", reader + 1))).unwrap();
+            assert!(xml.contains(r#"<c r="A1"><f>ROWS("#) && !xml.contains("<v>1</v>"), "{xml}");
+            assert!(xml.contains(keep), "{xml}");
+            assert!(String::from_utf8(part(&out, "xl/workbook.xml")).unwrap().contains("fullCalcOnLoad="));
+        }
     }
 
     // no reader: only the workbook part changes

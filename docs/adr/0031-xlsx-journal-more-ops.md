@@ -826,12 +826,21 @@ task specs, review and merge as for every PR.
     `_xlnm.Print_Area` / `_xlnm.Print_Titles` (`ROWS(Print_Area)`, `S!Print_Area`: unresolved
     names, so `Everything` formulas) lose their caches under the policy, the call records its
     `StructuralCalc` (calcChain kept, no deleted cell) and resets `structural_calc` on entry.
-    The Journal's `PrintRefs` already kept `take_structural_calc`, so it needed no change. The
-    call takes the name edit's guards with it: when it has a formula to strip it can refuse with
-    `IterativeCalculation`, `MacroSheetDependent` or `RichValueCell`, and a literal
-    `_xlnm.Print_Area` outside the census refuses with `NameInUse`, all byte-identical. A workbook
-    without an `Everything` formula changes only `xl/workbook.xml`, as before; one with any
-    `Everything` formula (`INDIRECT`, an unresolved name) now has it stripped, as a name edit does.
+    The Journal's `PrintRefs` already kept `take_structural_calc`, so it needed no change.
+    Unlike a name edit it refuses nothing it did not refuse before (owner 2026-12-19, review
+    round 1 M1/M2): it does not scan the other XML parts for literal uses (no `NameInUse`, and
+    a UTF-16, DTD or malformed part does not refuse), and where the strip would refuse
+    (`IterativeCalculation`, `MacroSheetDependent`, `RichValueCell`, an unreadable part) it
+    stages only `xl/workbook.xml`, as before: no strip, no `fullCalcOnLoad`, no record. The
+    sequential call decides, so the Journal's op equals it. A workbook without an
+    `Everything` formula changes only `xl/workbook.xml`, as before; otherwise those formulas
+    (`INDIRECT`, an unresolved name) are stripped, as a name edit strips them. A chart's
+    `<c:f>S!Print_Area</c:f>` cache is not invalidated (as before; follow-up). When the graph
+    is built, has no `Everything` formula and no formula's text names a changed reference or
+    an alias of one, the call skips the masked graph (nothing can be stripped). *Measured* (S3's
+    fixture and session, `measure::structural_ops_cost`, release, median of 3):
+    `set_print_references` 14.2 ms on main, 72.5 ms with the masked graph always built, 22.8 ms
+    with the shortcut (load average 7.4–9.5 over the three runs).
 - **T — tab colour (PR for `impl/xlsx-journal-tab-color`).** As §4 decides:
   `BarrierCall::SetTabColor(Vec<(String, String)>)` on `OpInput::sheet`, the pairs
   `set_tab_color_attributes` takes, logged as `Op::Barrier` with the sheet by id (every barrier op
