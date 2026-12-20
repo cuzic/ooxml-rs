@@ -32,6 +32,33 @@ fn a_session_cell_after_a_table_rename_is_canonicalized() {
     assert!(xml.contains(r#"<c r="D2"/>"#), "{xml}");
 }
 
+/// #665: a Base cell (`A1`, `<c r="A1">` without `s`) the session changed (a new value, then `s` 0) is a clean node
+/// after a table rename re-parses the sheet, with an open tag that is not the Base's. C7 still
+/// reads its Base tag: the `s="0"` goes as it does without the rename, and a cell set back
+/// to its Base keeps the Base bytes. The sequential call keeps `s="0"` either way (no C7).
+#[test]
+fn a_base_cell_after_a_table_rename_is_canonicalized_against_the_base() {
+    let base = sales_base();
+    let a1 = cell_xml(&sheet1(&base), "A1");
+    assert!(!a1.contains(" s="), "A1 has no Base `s`: {a1}");
+    let saved = |ops: &[OpInput]| {
+        let mut j = Journal::open(base.clone()).unwrap();
+        run_ops(&mut j, ops);
+        cell_xml(&sheet1(&j.save().unwrap()), "A1")
+    };
+    let styled = vec![num("A1", 5.0), c1("A1", CellCall::Font(bold())), c1("A1", CellCall::StyleIndex(0))];
+    let plain = saved(&styled);
+    assert!(!plain.contains(" s="), "{plain}");
+    assert_eq!(saved(&[styled.clone(), vec![rename("Sales", "Ts")]].concat()), plain);
+    // the sequential API writes `s="0"` with or without the rename
+    let mut wb = Workbook::from_bytes(base.clone()).unwrap();
+    let mut ws = wb.worksheet_by_index(0).unwrap();
+    ws.cell_mut(0, 0).unwrap().set_number(5.0).unwrap();
+    ws.cell_mut(0, 0).unwrap().set_style_index(0).unwrap();
+    wb.rename_table("Sales", "Ts").unwrap();
+    assert!(cell_xml(&sheet1(&wb.to_bytes().unwrap()), "A1").contains(r#" s="0""#));
+}
+
 pub(super) fn rename_col(table: &str, old: &str, new: &str) -> OpInput {
     OpInput { sheet: 0, kind: OpKind::Table(TableCall::RenameColumn { table: table.into(), old: old.into(), new: new.into() }) }
 }
