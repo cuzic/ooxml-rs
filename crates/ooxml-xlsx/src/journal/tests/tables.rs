@@ -59,6 +59,68 @@ fn a_base_cell_after_a_table_rename_is_canonicalized_against_the_base() {
     assert!(cell_xml(&sheet1(&wb.to_bytes().unwrap()), "A1").contains(r#" s="0""#));
 }
 
+/// #665 / PR #668 round 1 m1: the first rename's tag is the Base's. A cell edited again after
+/// a rename is dirty over the re-parsed text; a second rename must not take that text as its Base.
+#[test]
+fn the_first_rename_keeps_the_base_tag() {
+    let base = sales_base();
+    let saved = |ops: &[OpInput]| {
+        let mut j = Journal::open(base.clone()).unwrap();
+        run_ops(&mut j, ops);
+        cell_xml(&sheet1(&j.save().unwrap()), "A1")
+    };
+    let (r1, r2) = (rename("Sales", "Ts"), rename("Ts", "Tu"));
+    let edits = [num("A1", 5.0), c1("A1", CellCall::Font(bold())), c1("A1", CellCall::StyleIndex(0))];
+    let late = saved(&[&edits[..], &[r1.clone(), num("A1", 6.0), r2.clone()]].concat());
+    assert!(!late.contains(" s="), "{late}");
+    assert_eq!(late, saved(&[&[r1, r2][..], &edits[..], &[num("A1", 6.0)]].concat()));
+}
+
+/// #665 / PR #668 round 1 m2: a copy's inherited cell has no Base cell even when a table rename
+/// took a tag for it (the copy's own text, ADR-0031 §6.2): the no-Base rule wins.
+#[test]
+fn no_base_wins_over_a_rename_tag() {
+    let base = sales_base();
+    let copied = |ops: &[OpInput]| {
+        let mut j = Journal::open(base.clone()).unwrap();
+        run_ops(&mut j, ops);
+        let out = j.save().unwrap();
+        let pkg = ooxml_core::Package::from_bytes(out.clone()).unwrap();
+        let name = pkg
+            .part_names()
+            .find(|n| n.starts_with("xl/worksheets/sheet") && !n.ends_with("sheet1.xml") && !n.ends_with("sheet2.xml"))
+            .unwrap()
+            .to_owned();
+        cell_xml(&part(&out, &name), "A2")
+    };
+    // the source's `A2` is bold, so the copy's text (the rename's tag for `Cp!A2`) has an `s`
+    let pre = [num("A2", 4.0), c1("A2", CellCall::Font(bold())), super::copy::copy(0, "Cp", 2)];
+    let edits = [cell(2, "A2", CellCall::Number(7.0)), cell(2, "A2", CellCall::StyleIndex(0))];
+    let want = r#"<c r="A2"><v>7</v></c>"#;
+    assert_eq!(copied(&[&pre[..], &edits[..], &[rename("Sales", "Ts")]].concat()), want);
+    assert_eq!(copied(&[&pre[..], &[rename("Sales", "Ts")], &edits[..]].concat()), want);
+    assert_eq!(copied(&[&pre[..], &edits[..]].concat()), want);
+}
+
+/// #665 / PR #668 round 1 m3: a save clears the rename tags; the next session's Base is the
+/// output. `A1` is saved bold (`s` present), then set to `xf` 0 before a second rename: its
+/// `s="0"` stays, as in a Journal opened on the first output.
+#[test]
+fn a_save_clears_the_rename_tags() {
+    let first = [num("A1", 5.0), c1("A1", CellCall::Font(bold())), rename("Sales", "Ts")];
+    let second = [num("A1", 6.0), c1("A1", CellCall::StyleIndex(0)), rename("Ts", "Tu")];
+    let mut j = Journal::open(sales_base()).unwrap();
+    run_ops(&mut j, &first);
+    let out1 = j.save().unwrap();
+    assert!(cell_xml(&sheet1(&out1), "A1").contains(" s="), "A1 is saved with its bold `s`");
+    run_ops(&mut j, &second);
+    let continued = cell_xml(&sheet1(&j.save().unwrap()), "A1");
+    let mut reopened = Journal::open(out1).unwrap();
+    run_ops(&mut reopened, &second);
+    assert_eq!(continued, cell_xml(&sheet1(&reopened.save().unwrap()), "A1"));
+    assert!(continued.contains(r#" s="0""#), "{continued}");
+}
+
 pub(super) fn rename_col(table: &str, old: &str, new: &str) -> OpInput {
     OpInput { sheet: 0, kind: OpKind::Table(TableCall::RenameColumn { table: table.into(), old: old.into(), new: new.into() }) }
 }
