@@ -4,6 +4,8 @@ mod guards;
 mod identities;
 mod parts;
 mod references;
+#[cfg(test)]
+pub(crate) use references::{FULL_WALK, VERIFY_FAST_WALK};
 
 use std::collections::BTreeMap;
 
@@ -57,7 +59,9 @@ impl Workbook {
             .part_name(&source_part)
             .ok_or_else(|| Error::NoSuchSheet(source_name.clone()))?
             .to_owned();
+        let t = crate::workbook::tick();
         let mut shadow = self.fork();
+        crate::workbook::prof("copy: fork", t);
         // the GUIDs are drawn on the fork: the live source moves there and back on every
         // path out (ADR-0031 §6.3 (1)); `fork` itself copies `Draw`
         #[cfg(test)]
@@ -95,6 +99,7 @@ impl Workbook {
             .checked_add(1)
             .ok_or_else(|| Error::Malformed("sheetId exhausted".into()))?;
         let graph = parts::collect(&shadow.pkg, &source_part)?;
+        let t = crate::workbook::tick();
         let mut ids = Identities::prepare(shadow, &graph)?;
         let tables: Vec<TableCopy> = ids.tables.values().cloned().collect();
         let refs = References {
@@ -106,6 +111,7 @@ impl Workbook {
             preserve_cache_attr_spelling: true,
             ..Change::default()
         };
+        crate::workbook::prof("copy: ids prepare", t);
         let mut copies = Vec::new();
         for (part, kind) in graph {
             let content_type = shadow
@@ -113,19 +119,33 @@ impl Workbook {
                 .content_type(&part)
                 .ok_or_else(|| part_error(&part, "part lacks a content type"))?
                 .to_owned();
+            let t = crate::workbook::tick();
             let original = shadow.pkg.read_part(&part)?;
+            crate::workbook::prof("copy: read_part", t);
             let bytes = if matches!(kind, Kind::PrinterSettings | Kind::CustomProperty) {
                 original
             } else {
+                let t = crate::workbook::tick();
                 let doc = XmlDocument::parse_with(&original, &shadow.pkg.parse_options())
                     .map_err(|error| part_error(&part, error))?;
+                crate::workbook::prof("copy: parse", t);
+                let t = crate::workbook::tick();
                 guards::markup(&doc, &part, kind, &source_name)?;
                 check_relationship_ids(shadow, &doc, &part)?;
+                crate::workbook::prof("copy: guards+rids", t);
+                let t = crate::workbook::tick();
                 let mut patches = Patches::default();
                 ids.apply(shadow, &doc, &part, kind, &mut patches)?;
+                crate::workbook::prof("copy: ids apply", t);
+                let t = crate::workbook::tick();
                 refs.apply(&doc, &part, kind, &mut patches, &mut change.rewritten)?;
-                patches.apply(doc.source()).into_bytes()
+                crate::workbook::prof("copy: references", t);
+                let t = crate::workbook::tick();
+                let out = patches.apply(doc.source()).into_bytes();
+                crate::workbook::prof("copy: patches", t);
+                out
             };
+            let t = crate::workbook::tick();
             let content = if matches!(kind, Kind::PrinterSettings | Kind::CustomProperty) {
                 PartContent::Bytes(bytes)
             } else {
@@ -134,12 +154,15 @@ impl Workbook {
                     &shadow.pkg.parse_options(),
                 )?)
             };
+            crate::workbook::prof("copy: reparse", t);
             let name = if kind == Kind::Worksheet {
                 let PartContent::Xml(doc) = &content else {
                     unreachable!("worksheet XML")
                 };
-                change.added_shared_refs =
-                    crate::registry::scan_sheet(doc.source().as_bytes())?.shared as i64;
+                let t = crate::workbook::tick();
+                // ADR-0031 §8 item 3: counted on the copy's tree, not by a scan of its text
+                change.added_shared_refs = crate::registry::shared_in_tree(doc)? as i64;
+                crate::workbook::prof("copy: scan_sheet", t);
                 format!("{}/sheet{{}}.xml", self.worksheet_dir())
             } else {
                 numbered(&part)
@@ -151,6 +174,7 @@ impl Workbook {
                 content,
             });
         }
+        let t = crate::workbook::tick();
         let mut preview = RegistryPlan::new(&shadow.pkg);
         let (_, rid) = stage_copies(shadow, &mut preview, &source_part, &copies)?;
         shadow.stage_sheet_insertion(
@@ -180,6 +204,8 @@ impl Workbook {
         for (part, bytes) in &change.bytes {
             preview.stage_part(&shadow.pkg, part, bytes.clone())?;
         }
+        crate::workbook::prof("copy: stage preview+names", t);
+        let t = crate::workbook::tick();
         // An unresolved reference can cease to be Everything after insertion,
         // including when a copied local name resolves to a constant.
         let formerly_everything: Vec<_> = shadow
@@ -189,8 +215,45 @@ impl Workbook {
             .filter_map(|id| shadow.census.get(id))
             .map(|cell| (cell.sheet + usize::from(cell.sheet >= position), cell.at))
             .collect();
+        crate::workbook::prof("copy: formerly_everything", t);
+        // ADR-0031 §8 item 4: the old sheets stay in place, shifted past the copy, which is new;
+        // the fork and the live workbook take the narrowed rebuild with this map
+        let old_of: Vec<Option<usize>> = (0..=shadow.sheets.len())
+            .map(|i| match i.cmp(&position) {
+                std::cmp::Ordering::Less => Some(i),
+                std::cmp::Ordering::Equal => None,
+                std::cmp::Ordering::Greater => Some(i - 1),
+            })
+            .collect();
+        // the mutant forgets the shift: the sheets past the copy keep their old index
+        #[cfg(test)]
+        let old_of: Vec<Option<usize>> = if crate::mutant_hooks::on(crate::mutant_hooks::Hook::CopyNarrowUnshifted) {
+            old_of.iter().enumerate().map(|(i, o)| o.map(|_| i.min(shadow.sheets.len() - 1))).collect()
+        } else {
+            old_of
+        };
+        // the preview's own parts (the workbook part): the copies are new parts, read as the
+        // copy's sheet (`None` in the map) or by no census
+        let preview_touched: std::collections::HashSet<String> =
+            change.docs.keys().chain(change.bytes.keys()).cloned().collect();
+        #[cfg(test)]
+        let (revs_before, no_views) = (shadow.census_revs(), std::collections::HashSet::new());
+        let t = crate::workbook::tick();
         shadow.pkg.apply(preview)?;
-        shadow.rebuild()?;
+        crate::workbook::prof("copy: preview apply", t);
+        let t = crate::workbook::tick();
+        shadow.rebuild_narrow(
+            shadow.sheets.is_empty(),
+            Some(crate::workbook::Narrow {
+                old_of: &old_of,
+                touched: &preview_touched,
+                #[cfg(test)]
+                before: Some((&revs_before, &no_views)),
+                rows: None,
+            }),
+        )?;
+        crate::workbook::prof("copy: fork rebuild", t);
+        let t = crate::workbook::tick();
         let chain_changed = shadow
             .census
             .alive()
@@ -221,8 +284,14 @@ impl Workbook {
             r2: MAX_ROWS - 1,
             c2: MAX_COLS - 1,
         };
+        crate::workbook::prof("copy: seeds", t);
+        let t = crate::workbook::tick();
         let mut invalidated = shadow.invalidate(&mut change, &seeds, vec![sheet_rect], &[])?;
+        crate::workbook::prof("copy: invalidate", t);
+        let t = crate::workbook::tick();
         self.stage_shared_string_count(&mut change)?;
+        crate::workbook::prof("copy: sst count", t);
+        let t = crate::workbook::tick();
 
         let mut plan = RegistryPlan::new(&self.pkg);
         let (copied, live_rid) = stage_copies(self, &mut plan, &source_part, &copies)?;
@@ -232,6 +301,7 @@ impl Workbook {
                 rewrite.part = destination.clone();
             }
         }
+        change.narrow = Some(old_of);
         let change = change.stage(&self.pkg, &mut plan)?;
         if chain_changed
             && self.policy != crate::CalcPolicy::Deferred
@@ -239,7 +309,10 @@ impl Workbook {
         {
             plan.remove_parts(&self.pkg, &[part.as_str()], &[REL_CALC_CHAIN])?;
         }
+        crate::workbook::prof("copy: stage live plan", t);
+        let t = crate::workbook::tick();
         let rewritten = self.finish(plan, change)?;
+        crate::workbook::prof("copy: finish", t);
         self.comment_guids = std::mem::take(&mut shadow.comment_guids);
         self.comment_guids_scanned = shadow.comment_guids_scanned;
         self.vml_block_high = ids.vml_block();

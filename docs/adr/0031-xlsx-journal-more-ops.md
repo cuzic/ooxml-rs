@@ -1078,6 +1078,80 @@ task specs, review and merge as for every PR.
     pre-check removed; the `copy_sheet` name mapping removed) fail
     `p_refusals_are_the_sequential_ones_and_change_nothing`.
 
+- **C2 — `copy_sheet` speed, items 1, 3 and 4 (PR for `perf/xlsx-copy-sheet-c2`).** No output
+  byte, refusal or public API changes. Items 2 and 5, the census handover of item 4 and the
+  Journal save after a copy are left to the owner (the PR's Open questions). What the unit did:
+  - *Item 1.* The retargeting walk (`References::apply`) borrows its path (`locations::find` takes
+    `&[(S, S)]` with `S: AsRef<str>`), and in a worksheet's `sheetData` it visits only the cells'
+    `f` children, and only when a table is copied; otherwise it skips the subtree. The only
+    formula location under `sheetData` is a cell's `f` text (row 4, never prefixed), which only a
+    copied table rewrites (`sheet_data_holds_only_cell_formulas` pins this on the location table).
+    There is no byte prefilter on the aliases: with a table copied, every cell formula is visited
+    (the walk of the formula cells, §8's "when one is"). `VERIFY_FAST_WALK` (on in tests) runs the
+    whole walk too and compares the patches, the rewritten locations and the refusal.
+  - *Item 3.* The string registry has no per-sheet count, so "the source's count" is not read;
+    instead the copy's `t="s"` count (`added_shared_refs`) and `stage_shared_string_count`'s count of
+    each census sheet are read from the parsed tree when there is one (`registry::shared_in_tree`:
+    every SML `c`, at any depth, whose unprefixed `t` trims to `s`, as `scan_sheet` counts), not by
+    serializing and scanning its text. A raw part is still scanned. The count is still a fresh
+    count of the text (ADR-0024 F2 is unchanged). `VERIFY_TREE_COUNT` (on in tests) compares each
+    tree count with a scan of the serialized tree and asserts that the scan does not fail.
+  - *Item 4.* The fork and the live workbook take the narrowed rebuild with the map "old sheets in
+    place, shifted past the copy; the copy new" (as `add_sheet`); the fork's `touched` is the
+    preview's staged parts (the workbook part). The copy's census slice is scanned on both (no
+    handover: under the default policy the copy's own strips stage the copy, so the live slice is
+    not the fork's). `verify_narrow` and M6's check run in every test.
+  - *Mutants* (hand, switches in `mutant_hooks.rs`, tests in `sheet_ops/copy_sheet_tests.rs`):
+    `CopyWalkSkipsTables` (the fast walk skips `sheetData` although a table is copied; killed by
+    `mutant_copy_walk_skipping_tables_is_killed`: the verification panics and the copied
+    formula keeps `Sales`), `TreeCountRowsOnly` (the tree count stops at the rows; killed by
+    `mutant_tree_count_rows_only_is_killed`, `sst/@count` wrong, and by the verification),
+    `CopyNarrowUnshifted` (the old sheets keep their index; `maps_sheets` refuses the map and both
+    rebuilds fall back to whole ones; killed by `mutant_copy_narrow_unshifted_is_killed`).
+    `the_fast_paths_write_the_old_bytes` compares the bytes of every copy (each sheet to the
+    first and the last position) of seven workbooks on the fast paths and on the old ones.
+  - *Measured* (S1's fixture and session, `measure::structural_ops_cost` with
+    `OOXML_KR_ONLY=copy_sheet OOXML_J1G_ROWS=100000`, release, `tools/heavy.sh`, each value a
+    median of 3 within one process, three invocations alternating `main` cdb6653d and C2 on
+    separate targets; 1-minute load 23.0 → 13.4 over the six, 14.4 → 15.4 over the two without
+    the session):
+
+    | Measurement | `main` | C2 |
+    |---|---|---|
+    | sequential `copy_sheet`, after the session | 7,178 / 7,612 / 7,798 ms | **4,015 / 4,145 / 4,369 ms** |
+    | Journal append of the copy | 7,528 / 7,748 / 7,640 ms | **4,019 / 4,372 / 4,509 ms** |
+    | Journal save+rebase after it | 3,184 / 3,280 / 3,340 ms | 3,149 / 3,445 / 3,389 ms |
+    | sequential `copy_sheet`, no session | 8,410 ms | **4,122 ms** |
+    | Journal append, no session / save+rebase | 8,776 / 2,999 ms | 4,717 / 2,944 ms |
+
+    The output hashes (`OOXML_HASH`) of the Journal save and of the sequential `to_bytes` are
+    `main`'s in every run. The target of Q7 (2.3 s with items 1–4) is not met: items 2 and the
+    census handover are not done. The phases of the Journal append after C2 (one warm run, ms;
+    `main`'s from the same binary with `OOXML_C2_OFF=1 OOXML_NARROW_OFF=1`, load 67 → 28, so
+    only the ratios hold):
+
+    | Phase | before | after |
+    |---|---|---|
+    | `fork` | 210 | 146 |
+    | parse the source sheet | 894 | 697 |
+    | guards, relationship ids, `Identities::apply` | 125 | 109 |
+    | `References::apply` | **995** | **0** |
+    | parse the patched copy again | 834 | 658 |
+    | the copy's `t="s"` count | **532** | **66** |
+    | stage the preview plan and the local names | 358 | 388 |
+    | the fork's rebuild (census, first visible context) | **1,213** | **677** (the copy's census) |
+    | seeds | 56 | 56 |
+    | `invalidate` | 479 | 404 |
+    | `stage_shared_string_count` | **482** | **58** |
+    | stage the live plan | 507 | 432 |
+    | `finish`'s rebuild | **1,229** | **696** (the copy's census) |
+
+    The Journal save after a copy (3.3 s, unchanged) is, by phase (ms): R4 1,111 (the string
+    registry's activation scanning the copy's text 407, the F2 recount walk itself 91,
+    `compact_styles_deferred` 572, not profiled further), serialize 302, then the rebase over the
+    new sheet: census 793, `rebase_after_save` 929, a `scan_sheet` of the copy's text 419, the
+    style refresh 453.
+
 ## Open questions for the owner (decided 2026-12-17)
 
 All eight are decided (§0). The options are kept for the record; the chosen one is marked
