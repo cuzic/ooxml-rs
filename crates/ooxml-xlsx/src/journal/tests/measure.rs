@@ -791,6 +791,7 @@ pub(super) fn measuring() {
     // ADR-0031 C2: `OOXML_C2_OFF=1` takes `copy_sheet`'s old paths
     crate::sheet_ops::copy_sheet::VERIFY_FAST_WALK.set(false);
     crate::sheet_ops::copy_sheet::FULL_WALK.set(std::env::var_os("OOXML_C2_OFF").is_some());
+    crate::sheet_ops::copy_sheet::REUSE_TREE_OFF.set(std::env::var_os("OOXML_C2_OFF").is_some());
     crate::registry::VERIFY_TREE_COUNT.set(false);
     crate::registry::TREE_COUNT_OFF.set(std::env::var_os("OOXML_C2_OFF").is_some());
 }
