@@ -965,6 +965,20 @@ task specs, review and merge as for every PR.
     `a_formula_header_rename_truncates` (two renames; a rename away and back around a formula
     naming the column), `a_string_header_rename_keeps_the_calc_chain`,
     `a_refused_formula_header_rename_changes_nothing`.
+  - *Oracle 1's `dimension` for the header (#650).* A string header renamed away and back
+    (`h1 → h3 → h1` on `Sales`) failed oracle 1 on the Journal side ("no cell differs, yet
+    `A1:E8` is not the Base's `A1:C8`"). The library was right: the first rename's epoch closes
+    with the header changed, so it is carried (ADR-0024 C5: a carried mark stays after the cell
+    comes back) and the Journal grows `dimension` to `A1:E8`, as the sequential side does by its
+    two header writes. The oracle was wrong: its carry model (`DimensionCarries::observe`) took
+    no target from a table op and compared the epoch's targets up to the state *before* the op
+    that closes it, so it never saw the header, which that op itself writes. The harness now
+    takes the header (`table_header_target`, before the call) as a target of the closing op and
+    observes it from the epoch's start to the state *after* the op (and not also before it, so a
+    header written earlier in the epoch and renamed back to its snapshot, which R2 restores and
+    nothing carries, requires no growth). No library code and no output byte changes. Fixed
+    case `a_string_header_renamed_back_keeps_its_carried_dimension` (both shapes, at every
+    truncation cut); the mutant that drops the header from the observation fails it on both.
 - **C1 — `copy_sheet` in the Journal (PR for `impl/xlsx-journal-copy-sheet`).** As §6 decides:
   - *Op.* `SheetCall::Copy { source, new_name, position }` (input) and
     `SheetLogged::Copy { source, id, new_name, position, guids }` (log). The call is
