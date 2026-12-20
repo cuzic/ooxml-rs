@@ -702,3 +702,16 @@ fn a_rename_that_rewrites_a_pivot_source_takes_the_full_rebuild() {
     save_with(&sales_base(), &ops, None, false);
 }
 
+
+/// #650: a string header renamed away and back. Both sides grow `dimension` to `A1:E8`: the
+/// sequential side by its two header writes, the Journal by the header's carried mark from the
+/// first rename's epoch (ADR-0024 C5). Oracle 1 must judge the header after the op that closes
+/// its epoch, not before it.
+#[test]
+fn a_string_header_renamed_back_keeps_its_carried_dimension() {
+    let base = sales_base();
+    truncates(&base, &[rename_col("Sales", "h1", "h3"), rename_col("Sales", "h3", "h1")]);
+    // the header written in the same epoch and renamed back to its snapshot: R2 restores it, so
+    // it is not carried and grows nothing
+    truncates(&base, &[c1("F1", CellCall::String("h9".into())), rename_col("Sales", "h9", "h2")]);
+}
