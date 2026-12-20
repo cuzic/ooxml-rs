@@ -180,7 +180,9 @@ fn out_of_order_rows_and_cells_fall_back() {
     for sheet in [
         r#"<row r="5"><c r="A5"><f>1+1</f><v>2</v></c></row><row r="5"><c r="B5"><v>1</v></c></row><row r="8"><c r="A8"><v>1</v></c></row>"#,
         r#"<row r="8"><c r="A8"><f>1+1</f><v>2</v></c></row><row r="5"><c r="B5"><v>1</v></c></row>"#,
-        r#"<row r="5"><c r="B5"><f>1+1</f><v>2</v></c><c r="A5"><v>1</v></c></row><row r="8"><c r="A8"><v>1</v></c></row>"#,
+        // two formulas in reverse: a move by position would reorder the fids, so the verification
+        // panics if this row is not caught (round 1 m2)
+        r#"<row r="5"><c r="C5"><f>1+1</f><v>2</v></c><c r="B5"><f>2+2</f><v>4</v></c></row><row r="8"><c r="A8"><v>1</v></c></row>"#,
     ] {
         let (_, moved) = run(&book(&[("Sheet1", sheet)]), |wb| {
             ins(wb, "Sheet1", 1, 1);

@@ -520,6 +520,9 @@ output-byte change, no new refusal.
   when the chain is removed; the `sst` part when its count changes. A `.rels` in `touched` drops
   every sheet's context (`side_touched`), as the whole rebuild did. M6's check (ADR-0032 G3) runs on
   this path with the revisions taken just before `apply_registry_edit`.
+  The `sst` part and the retargeted `.rels` are in `touched` defensively: no derived state reads
+  them today (the shared-string cache does not hold the count, and a hyperlink retarget does not
+  change `SheetContext`), so leaving them out is not observable (PR #648 round 1 m1, mutants MB, MD).
 - **What the implementation decided that the text left open.**
   - *Fallback* is today's whole rebuild (no narrowing at all), not a narrowed rebuild with the
     edited sheet scanned: the other sheets of a row op keep today's path when R1 does not apply.

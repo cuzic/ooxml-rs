@@ -45,6 +45,8 @@ impl RowMove {
     }
 
     fn after(&self, at: CellIndex) -> Option<CellIndex> {
+        // `validate` already refused a cell the band shifts off the sheet, so `Err` is unreachable
+        debug_assert!(self.band.cell(at).is_ok());
         self.band.cell(at).ok().flatten()
     }
 
