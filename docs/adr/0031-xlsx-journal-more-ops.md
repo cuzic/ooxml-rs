@@ -1046,6 +1046,23 @@ task specs, review and merge as for every PR.
     work is C2's: its item 3 also covers the Journal's `R4` (a copy adds the source's `t="s"`
     count instead of a recount, as the sequential call does), and the rebase's census is of
     item 4's kind (the copy's census slice once).
+  - *Harness follow-ups (#653, #640; tests only, no library change).* Oracle 1's
+    `DimensionCarries` gives a copy its source's carried cells (`Pair::step`, after the copy's
+    own epoch is observed), so `[E2=9, rename Sales→Sx, E2=3, copy]` and the copy after #650's
+    `h1→h3→h1` pass (`a_copy_takes_the_sources_carried_dimension`); a library mutant that skips
+    carried marks on the copy's sheet in `changed_by_sheet` fails it. Oracle 11 across epochs
+    draws `AOp::Copy` (`Sheet1` to the end, `StateGuids::on` for the F/L twins): noise may
+    address a copy's cell (by the copy's ids), a `Sheet1` block does not span a copy, and a
+    copy's formula cell takes write-back noise only when no structural op preceded the copy.
+    L's record takes the copy's targets and spanned cells from the source, and its Base is
+    `Doc::with_copies`. A refused splice draws ids the model does not see, so a copy after one
+    is held to P only (`a_copy_after_a_refused_splice_is_held_to_p`). Floor in `across_structural_ops_reaches_every_kind`;
+    `CopyNoInheritance` is killed by `the_generated_cases_catch_copy_no_inheritance`. A case
+    where a copy runs after L's noise on `Sheet1` is held to P and the predicates, not to bytes:
+    the copy takes the source's cells as the shadow holds them, and two shapes leave bytes there
+    that the source's own save normalizes (variant 3's round trip leaves `s="0"`; a style the
+    noise added and dropped reorders a later style write's attributes on the copy). Open
+    question in the PR.
 - **P — public methods (PR for `impl/xlsx-journal-public-p`).** As §9 decides: the public
   `Journal` gains `set_global_defined_name`, `set_defined_name`, `set_global_defined_names`,
   `set_defined_names`, `set_print_references(sheet, titles, formulas)`, `set_tab_color`,
