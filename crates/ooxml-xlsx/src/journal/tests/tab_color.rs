@@ -5,7 +5,7 @@
 
 use super::barrier2::on;
 use super::commit::run_ops;
-use super::fixtures::{oracle_workbook, position_workbook_flat};
+use super::fixtures::oracle_workbook;
 use super::sheets::{chart_over, mv};
 use super::*;
 use crate::journal::ids::Epoch;
@@ -241,11 +241,12 @@ fn a_refused_tab_colour_changes_nothing() {
 
 /// A fault inside a tab colour op is undone by replay: `Internal` at seq n+1, the Journal not
 /// broken and equal to its never-failed twin, and the same op appended again takes the same seq.
+#[cfg(feature = "fault-injection")]
 #[test]
 fn a_fault_in_a_tab_colour_op_is_undone_by_replay() {
     use crate::journal::replay::tests::{feed, same, twin};
     use crate::workbook::ApplyStep;
-    let base = position_workbook_flat();
+    let base = super::fixtures::position_workbook_flat();
     let prefix = vec![num("A1", 2.0), tab(1, RED)];
     let mut reached = Vec::new();
     for (which, op) in [tab(0, GREEN), tab(1, &[])].into_iter().enumerate() {
