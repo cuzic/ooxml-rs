@@ -243,7 +243,6 @@ impl Workbook {
         self.comment_guids = std::mem::take(&mut shadow.comment_guids);
         self.comment_guids_scanned = shadow.comment_guids_scanned;
         self.vml_block_high = ids.vml_block();
-        self.table_names = None;
         // StructuralCalc reports the surviving old sheets in pre-copy
         // coordinates, and the copy's own strips apart, in the new sheet's
         // coordinates (ADR-0031 §6.2): the copy plan strips them itself except

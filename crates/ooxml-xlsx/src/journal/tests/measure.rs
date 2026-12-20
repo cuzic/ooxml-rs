@@ -1351,3 +1351,37 @@ fn string_write_cost() {
         println!("rows {rows} {text:?}: first string write {:.1} ms, save {:.1} ms, out {hash:016x}", median(append), median(save));
     }
 }
+
+/// ADR-0032 §5, M8 (the spike's S2, repeated by G3): on one sheet of `OOXML_J1G_ROWS` rows (default
+/// 100,000; `A` a `t="s"` cell, `B` a number) and an `sst` of as many items, 200 times a number
+/// write to `B{i}` and then the XML of shared-string item `i + 1`. Prints each whole loop and the
+/// median of `OOXML_C6_RUNS`.
+#[test]
+#[ignore = "a measurement, not a gate"]
+fn shared_string_read_after_write_cost() {
+    let runs = env("OOXML_C6_RUNS", 3);
+    let rows = env("OOXML_J1G_ROWS", 100_000);
+    let template = crate::Workbook::new().unwrap();
+    let sheet_part = template.worksheet_part().to_owned();
+    let mut pkg = ooxml_core::Package::from_bytes(template.to_bytes().unwrap()).unwrap();
+    let ns = r#"xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main""#;
+    let items: String = (0..rows).map(|i| format!("<si><t>s{i}</t></si>")).collect();
+    pkg.set_part("xl/sharedStrings.xml", format!("<sst {ns}>{items}</sst>").into_bytes()).unwrap();
+    let cells: String = (0..rows).map(|i| format!(r#"<row r="{r}"><c r="A{r}" t="s"><v>{i}</v></c><c r="B{r}"><v>{i}</v></c></row>"#, r = i + 1)).collect();
+    pkg.set_part(&sheet_part, format!("<worksheet {ns}><sheetData>{cells}</sheetData></worksheet>").into_bytes()).unwrap();
+    let bytes = pkg.to_bytes().unwrap();
+    let mut t = Vec::new();
+    for _ in 0..runs {
+        let mut wb = crate::Workbook::from_bytes(bytes.clone()).unwrap();
+        // builds the index
+        wb.shared_string_items_xml(&[0]).unwrap();
+        t.push(micros(|| {
+            for i in 0..200 {
+                wb.worksheet_by_index(0).unwrap().cell_mut(i, 1).unwrap().set_number(f64::from(i) + 0.5).unwrap();
+                let v = wb.shared_string_items_xml(&[i + 1]).unwrap();
+                assert_eq!(v[0].as_deref(), Some(format!("<t>s{}</t>", i + 1).as_str()));
+            }
+        }) / 1e3);
+    }
+    println!("profile: {}, rows {rows}: read after write x200 {t:.1?} ms, median {:.1} ms", profile(), median(t.clone()));
+}

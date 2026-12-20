@@ -691,9 +691,6 @@ impl Journal {
         }
         self.settle()?;
         self.generation += 1;
-        // a guard for the kept (rebased, C6) shadow: the parked
-        // strings of the last session must not leak into this save
-        self.shadow.parked_strings = None;
         // 1. empty log since the commit mark: the Base bytes (GetPut)
         if self.log.is_empty() {
             // the shadow is the Base's: after a fast truncate it is not, so

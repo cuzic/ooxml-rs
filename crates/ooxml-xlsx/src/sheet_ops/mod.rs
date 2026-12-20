@@ -247,6 +247,13 @@ struct Change {
     style_removal: Option<crate::registry::styles::StyleUses>,
     /// `commit` adds the old text of every part the op stages to `style_removal` (a delete).
     scan_staged_for_styles: bool,
+    /// ADR-0032 §5, M6's check: the census sheets' revisions when the op commits (`finish`, or an
+    /// op that rebuilds past it). `None` with `narrow` fails the check (PR #644 M1).
+    #[cfg(test)]
+    revs_before: Option<crate::workbook::CensusRevs>,
+    /// The worksheets `select_tab` alone staged (`commit_with_views`), for the check.
+    #[cfg(test)]
+    views: HashSet<String>,
 }
 
 impl Change {
@@ -804,7 +811,12 @@ impl Workbook {
     /// when the op's `change` names the sheet map.
     fn rebuild_keeping_narrow(&mut self, allow_empty: bool, keep: Keep, change: Option<&Change>) -> Result<()> {
         let narrow = change.and_then(|c| {
-            c.narrow.as_deref().map(|old_of| crate::workbook::Narrow { old_of, touched: &c.touched })
+            c.narrow.as_deref().map(|old_of| crate::workbook::Narrow {
+                old_of,
+                touched: &c.touched,
+                #[cfg(test)]
+                before: c.revs_before.as_ref().map(|r| (r, &c.views)),
+            })
         });
         if keep == Keep::NONE {
             return self.rebuild_narrow(allow_empty, narrow);
@@ -876,9 +888,14 @@ impl Workbook {
             plan.stage_part(&self.pkg, &part, b)?;
         }
         steps(&mut plan, &self.pkg)?;
-        let out = self.finish(plan, Change { filter_edit, rewritten, allow_empty, removed_shared_refs, keep, style_removal, narrow, touched, #[cfg(test)] deleting, #[cfg(test)] deleted_refs, ..Change::default() })?;
-        // after the rebuild, which clears the set
-        self.views_only.extend(original_views);
+        let out = self.finish(plan, Change { filter_edit, rewritten, allow_empty, removed_shared_refs, keep, style_removal, narrow, touched, #[cfg(test)] deleting, #[cfg(test)] deleted_refs, #[cfg(test)] views: views_only.clone(), ..Change::default() })?;
+        // the tree in the package after the apply, not the document handed to the plan (ADR-0032
+        // §5, review m4: the apply may take it out by a clone)
+        for part in original_views {
+            if let Some(doc) = self.pkg.parsed_part(&part) {
+                self.views_only.insert(part, doc.tree_id());
+            }
+        }
         Ok(out)
     }
 
@@ -888,6 +905,8 @@ impl Workbook {
     /// succeeded, so a failure or a panic in between leaves it refusing
     /// every edit and save.
     fn finish(&mut self, mut plan: RegistryPlan, change: Change) -> Result<Vec<RewrittenLocation>> {
+        #[cfg(test)]
+        let change = Change { revs_before: Some(self.census_revs()), ..change };
         let keep = change.keep_effective(self.registries.styles.as_ref());
         let by = change.refs_to_lower();
         let change = change.stage(&self.pkg, &mut plan)?;
@@ -953,6 +972,23 @@ impl Workbook {
             first_active.get_or_insert(na);
         }
         Ok(first_active)
+    }
+
+    /// Test-only (ADR-0032 §5, M6's check): a sheet-list op that stages `part` with
+    /// `tabSelected` set straight into the plan, past `Change::doc`, and leaves it out of
+    /// `touched` (PR #603 m1's class); with `views` the op passes it as a views-only sheet, as
+    /// `select_tab` does.
+    #[cfg(test)]
+    pub(crate) fn stage_out_of_touched(&mut self, part: &str, views: bool) -> Result<()> {
+        let mut doc = self.pkg.xml_part(part)?.clone();
+        let ws = doc.lens_mut::<sml::Worksheet>()?;
+        let mut sheet_views = ws.into_child_by::<sml::SheetViews>(|_| true).expect("the sheet has sheetViews");
+        sml::SheetViewElementViewMut(sheet_views.nth_child_mut::<sml::SheetViewElement>(0).expect("a sheetView")).set_tab_selected(true)?;
+        let mut plan = RegistryPlan::new(&self.pkg);
+        plan.stage_part(&self.pkg, part, doc)?;
+        let narrow = Some((0..self.sheets.len()).map(Some).collect());
+        let views = if views { HashSet::from([part.to_owned()]) } else { HashSet::new() };
+        self.finish(plan, Change { keep: Keep::ALL, narrow, views, ..Change::default() }).map(drop)
     }
 
     /// `tabSelected` only on the active sheet (ADR-0009 review m11). Returns the worksheets it
@@ -1151,6 +1187,10 @@ impl Workbook {
             std::cmp::Ordering::Greater => Some(i - 1),
         }).collect());
         if kind == SheetKind::Chartsheet {
+            #[cfg(test)]
+            {
+                change.revs_before = Some(self.census_revs());
+            }
             let keep = change.keep_effective(self.registries.styles.as_ref());
             let by = change.refs_to_lower();
             let change = change.stage(&self.pkg, &mut plan)?;

@@ -244,11 +244,11 @@ pub struct Workbook {
     #[cfg(test)]
     pub(crate) string_activations: u32,
     /// A string registry the Journal forgot after a skipped or refused write,
-    /// as scanned from the document as it still is: the next activation takes
-    /// it instead of scanning every sheet again. The Journal alone sets it and
-    /// drops it when the document changes (`Journal::append`, `save`,
-    /// `shadow_mut`); never cloned.
-    pub(crate) parked_strings: Option<crate::registry::strings::SharedStrings>,
+    /// as scanned from the document as it was at the [`Package::generation`]
+    /// stored with it: the next activation takes it instead of scanning every
+    /// sheet again while the generation is still that one (ADR-0032 §5, M10).
+    /// The Journal alone sets it; never cloned.
+    pub(crate) parked_strings: Option<(u64, crate::registry::strings::SharedStrings)>,
     /// What the registries' activations read of each text, keyed by its source id (ADR-0032 §5):
     /// the style scan, the save's output scans and the `t="s"` counts in one memo, which needs no
     /// invalidation (a text never changes). Filled by the Journal's activations; cloned by `fork`.
@@ -270,13 +270,16 @@ pub struct Workbook {
     /// `sheetId`s of sheets deleted in this session (never reused).
     pub(crate) removed_sheet_ids: Vec<u32>,
     /// Worksheets that `select_tab` alone staged (ADR-0024 C6f follow-up 6 (b)) from a tree that
-    /// was not detached, with no registry plan applied and no rebuild since: detached, but their
-    /// tree is the original entry's parse (shared source) with `tabSelected` changed, and their
-    /// census slice describes them. Read by [`Workbook::views_only_original`]; cleared by every
-    /// rebuild, every registry edit and the rebase.
-    pub(crate) views_only: HashSet<String>,
+    /// was not detached, each with the identity of the tree it staged, read from the package after
+    /// the apply (ADR-0032 §5, M5): detached, but that tree is the original entry's parse (shared
+    /// source) with `tabSelected` changed and lens edits since, and the census describes it. Read
+    /// by [`Workbook::views_only_original`]; an entry holds while the part's tree is that tree (a
+    /// restage replaces the tree, a fork clones it), so nothing clears it.
+    pub(crate) views_only: HashMap<String, ooxml_core::TreeId>,
     pub(crate) table_high_water: u32,
-    pub(crate) table_names: Option<HashMap<String, Vec<String>>>,
+    /// The table names by table part, with the [`Package::generation`] they were read at
+    /// (ADR-0032 §5, M12): [`Workbook::load_table_names`] reads them again when it differs.
+    pub(crate) table_names: Option<(u64, HashMap<String, Vec<String>>)>,
     pub(crate) objects: crate::images::ObjectState,
     #[cfg(feature = "fault-injection")]
     /// The step to fail at, and whether to panic instead of returning `Err`.
@@ -492,7 +495,7 @@ impl Workbook {
             from_template: false,
             template_sheet_taken: false,
             removed_sheet_ids: Vec::new(),
-            views_only: HashSet::new(),
+            views_only: HashMap::new(),
             table_high_water: 0,
             table_names: None,
             objects: Default::default(),
@@ -530,7 +533,12 @@ impl Workbook {
     /// whenever the old state cannot be vouched for (an edit block, a `bx` formula, a
     /// sheet list that is not the old one under the map) the whole rebuild is done.
     pub(crate) fn rebuild_narrow(&mut self, allow_empty: bool, narrow: Option<Narrow<'_>>) -> Result<()> {
-        self.views_only.clear();
+        #[cfg(test)]
+        if let Some(n) = &narrow
+            && VERIFY_NARROW.with(std::cell::Cell::get)
+        {
+            self.check_touched(n);
+        }
         #[cfg(test)]
         let narrow = narrow.filter(|_| !NARROW_OFF.with(std::cell::Cell::get));
         let narrow = narrow.filter(|_| !self.sheets.is_empty() && self.census.block.is_none() && !self.census.bx_any);
@@ -637,6 +645,30 @@ impl Workbook {
         }
     }
 
+    /// Test-only: the revision of every census sheet, before an op (ADR-0032 §5, M6's check).
+    #[cfg(test)]
+    pub(crate) fn census_revs(&self) -> CensusRevs {
+        self.sheets.iter().filter(|s| s.kind == SheetKind::Worksheet).filter_map(|s| s.part.clone()).map(|p| (p.clone(), self.pkg.part_rev(&p))).collect()
+    }
+
+    /// Test-only (ADR-0032 §5, M6's check, review m3): every census sheet whose revision changed
+    /// during the op is in `touched` or among the op's views-only sheets. A panic names the sheet
+    /// the op changed and did not note (PR #603 m1's class).
+    #[cfg(test)]
+    fn check_touched(&self, n: &Narrow<'_>) {
+        let Some((before, views)) = n.before else {
+            panic!("a narrowed rebuild without the census revisions before the op (M6's check cannot run)")
+        };
+        for (part, was) in before {
+            // a part the op removed has no census any more
+            let now = self.pkg.part_rev(part);
+            assert!(
+                now.is_none() || now == *was || n.touched.contains(part) || views.contains(part),
+                "a census sheet changed by the op is not in `touched`: {part} ({was:?} -> {now:?})"
+            );
+        }
+    }
+
     /// Test-only: the narrowed rebuild's state against a whole rebuild's, field by field.
     #[cfg(test)]
     fn verify_narrow(&mut self, allow_empty: bool, kept_sst: bool) -> Result<()> {
@@ -669,11 +701,6 @@ impl Workbook {
         self.contexts.extend(contexts);
         self.indexes.extend(indexes);
         Ok(())
-    }
-
-    /// Drops the memo of the shared-string items' positions (a fresh open has none).
-    pub(crate) fn forget_shared_string_index(&mut self) {
-        self.shared_string_index = Default::default();
     }
 
     /// Parses a worksheet (once) and loads its merges and table headers.
@@ -953,18 +980,26 @@ impl Workbook {
     /// The parsed shared-string table and O(1) access to its items by index,
     /// or `None` when the workbook has no parsed table part.
     ///
-    /// The item positions are collected once per [`Package::generation`]
+    /// The item positions are collected once per pair of revisions of the
+    /// workbook's relationships part and the table part (ADR-0032 §5, M8)
     /// and reused by every later read, so a sheet read resolves the
     /// relationship and scans the table once instead of once per cell
-    /// (the per-cell scan made shared-string reads quadratic). Every package
-    /// change bumps the generation (registry appends go through
-    /// [`Package::xml_part_mut`]), which drops the positions. A missing
-    /// table is not cached, so a part parsed later is still found.
+    /// (the per-cell scan made shared-string reads quadratic). Every change of
+    /// either part changes its [`ooxml_core::PartRev`] (registry appends go
+    /// through [`Package::xml_part_mut`]), which drops the positions; a write
+    /// to another part keeps them. A missing table is not cached, so a part
+    /// parsed later is still found.
     pub(crate) fn shared_string_items(&self) -> Result<Option<SharedStringItems<'_>>> {
         use ooxml_core::ElementSpec as _;
-        let generation = self.pkg.generation();
+        let rels = ooxml_core::opc::rels_part_name(Some(&self.workbook_part));
+        // under OPC name equivalence, as `relationships` finds it
+        let rels_rev = self.pkg.part_rev(&rels).or_else(|| self.pkg.part_name(&rels).and_then(|n| self.pkg.part_rev(n)));
         let mut cache = self.shared_string_index.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
-        if let Some(index) = cache.as_ref().filter(|index| index.generation == generation)
+        #[cfg(test)]
+        let ignores_sst = crate::mutant_hooks::on(crate::mutant_hooks::Hook::SstIndexIgnoresSstRev);
+        #[cfg(not(test))]
+        let ignores_sst = false;
+        if let Some(index) = cache.as_ref().filter(|index| index.key == (rels_rev, if ignores_sst { index.key.1 } else { self.pkg.part_rev(&index.part) }))
             && let Some(document) = self.pkg.parsed_part(&index.part)
         {
             return Ok(Some(SharedStringItems { document, positions: index.positions.clone() }));
@@ -983,7 +1018,7 @@ impl Workbook {
             .filter(|(_, item)| item.is(sml::SharedStringItem::QNAME))
             .map(|(position, _)| position as u32)
             .collect();
-        *cache = Some(SharedStringIndex { generation, part, positions: positions.clone() });
+        *cache = Some(SharedStringIndex { key: (rels_rev, self.pkg.part_rev(&part)), part, positions: positions.clone() });
         Ok(Some(SharedStringItems { document, positions }))
     }
 
@@ -1148,6 +1183,10 @@ pub(crate) struct Loaded {
     pub(crate) census_reused: bool,
 }
 
+/// The census sheets' revisions by part (ADR-0032 §5, M6's check).
+#[cfg(test)]
+pub(crate) type CensusRevs = HashMap<String, Option<ooxml_core::PartRev>>;
+
 /// What a structural op that changed the sheet list tells [`Workbook::rebuild_narrow`]
 /// (ADR-0024 C6f follow-up 5).
 pub(crate) struct Narrow<'a> {
@@ -1155,6 +1194,10 @@ pub(crate) struct Narrow<'a> {
     pub(crate) old_of: &'a [Option<usize>],
     /// The parts the op staged (rewritten trees and bytes): their sheets are read again.
     pub(crate) touched: &'a HashSet<String>,
+    /// ADR-0032 §5, M6's check: the census sheets' revisions before the op, and the sheets
+    /// `select_tab` alone staged (left out of `touched`).
+    #[cfg(test)]
+    pub(crate) before: Option<(&'a CensusRevs, &'a HashSet<String>)>,
 }
 
 /// Test switches of the narrowed rebuild.
@@ -1173,6 +1216,8 @@ pub(crate) enum NarrowMutant {
     NoFirstVisibleLoad,
     /// The census slices of the touched sheets are copied, not scanned.
     CopyTouchedCensus,
+    /// `commit_table_rename` leaves its staged trees out of `touched` (PR #644 M1).
+    RenameDocsUntouched,
 }
 
 #[cfg(test)]
@@ -1470,7 +1515,8 @@ fn formula_census(pkg: &Package, wb_rels: &Relationships, sheets: &[SheetEntry],
 /// The cached item positions behind [`Workbook::shared_string_items`].
 #[derive(Debug)]
 struct SharedStringIndex {
-    generation: u64,
+    /// The revisions of the workbook's relationships part and of `part`.
+    key: (Option<ooxml_core::PartRev>, Option<ooxml_core::PartRev>),
     part: String,
     /// Child position (in the root's `children()`) of each `si`, in order.
     positions: std::sync::Arc<[u32]>,
@@ -1621,12 +1667,8 @@ mod shared_string_markup {
         assert_eq!((index(0), index(1), index(2)), (Some(1), None, None));
     }
 
-    /// The item positions are built once per package generation, reused by
-    /// later reads, and rebuilt after an edit appends shared-string items
-    /// (a stale index would miss the new items or misreport their runs).
-    #[test]
-    fn item_index_is_reused_and_rebuilt_after_shared_string_edits() {
-        use std::sync::Arc;
+    /// A workbook whose `sst` has a plain item, text, and a rich item; `A1` and `B1` refer to them.
+    fn two_item_book() -> Workbook {
         let template = Workbook::new().unwrap();
         let sheet_part = template.worksheet_part().to_owned();
         let mut pkg = Package::from_bytes(template.to_bytes().unwrap()).unwrap();
@@ -1635,7 +1677,56 @@ mod shared_string_markup {
         pkg.set_part("xl/sharedStrings.xml", format!("<sst {ns}>{items}</sst>").into_bytes()).unwrap();
         let cells = r#"<row r="1"><c r="A1" t="s"><v>0</v></c><c r="B1" t="s"><v>1</v></c></row>"#;
         pkg.set_part(&sheet_part, format!("<worksheet {ns}><sheetData>{cells}</sheetData></worksheet>").into_bytes()).unwrap();
-        let mut wb = Workbook::from_bytes(pkg.to_bytes().unwrap()).unwrap();
+        Workbook::from_bytes(pkg.to_bytes().unwrap()).unwrap()
+    }
+
+    /// ADR-0032 §5, M8: the item positions are keyed by the revisions of the workbook's
+    /// relationships part and the `sst` part, so a write to another part keeps them (the package
+    /// generation changes, the key does not).
+    #[test]
+    fn item_index_survives_a_write_to_another_part() {
+        use std::sync::Arc;
+        let mut wb = two_item_book();
+        let first = wb.shared_string_items().unwrap().unwrap().positions;
+        let generation = wb.pkg.generation();
+        wb.worksheet().unwrap().cell_mut(2, 0).unwrap().set_number(1.5).unwrap();
+        assert_ne!(wb.pkg.generation(), generation, "the write changed no part");
+        assert!(Arc::ptr_eq(&first, &wb.shared_string_items().unwrap().unwrap().positions), "the index was built again");
+        assert_eq!(wb.shared_string_items_xml(&[1]).unwrap()[0].as_deref(), Some("<r><rPr><b/></rPr><t>R</t></r>"));
+    }
+
+    /// ADR-0032 §5, M8, the relationships half of the key (PR #644 m2): a workbook whose `sst`
+    /// relationship is taken out (its type renamed) reads no table, though the `sst` part is still parsed (an
+    /// index keyed by the `sst` part alone would keep serving it).
+    #[test]
+    fn item_index_follows_the_workbook_relationships() {
+        let mut wb = two_item_book();
+        assert!(wb.shared_string_items().unwrap().is_some());
+        let rels = ooxml_core::opc::rels_part_name(Some(&wb.workbook_part));
+        let text = String::from_utf8(wb.pkg.read_part(&rels).unwrap()).unwrap();
+        // the relationship's type no longer names a shared-string table
+        let renamed = text.replace("/sharedStrings\"", "/notSharedStrings\"");
+        assert_ne!(renamed, text, "the sst relationship was not taken out");
+        wb.pkg.set_part(&rels, renamed).unwrap();
+        assert!(wb.pkg.parsed_part("xl/sharedStrings.xml").is_some());
+        assert!(wb.shared_string_items().unwrap().is_none(), "the index of the old relationship was served");
+    }
+
+    /// Mutant (ADR-0032 §5, M8): the index taken whatever the `sst` part's revision misses the
+    /// items a string write appends.
+    #[test]
+    fn mutant_sst_index_ignoring_the_sst_revision_is_killed() {
+        let _g = crate::mutant_hooks::Guard::set(crate::mutant_hooks::Hook::SstIndexIgnoresSstRev);
+        assert!(std::panic::catch_unwind(item_index_is_reused_and_rebuilt_after_shared_string_edits).is_err());
+    }
+
+    /// The item positions are built once per revision of the `sst` part, reused by
+    /// later reads, and rebuilt after an edit appends shared-string items
+    /// (a stale index would miss the new items or misreport their runs).
+    #[test]
+    fn item_index_is_reused_and_rebuilt_after_shared_string_edits() {
+        use std::sync::Arc;
+        let mut wb = two_item_book();
 
         let first = wb.shared_string_items().unwrap().unwrap().positions;
         // Text between items is not an item: positions are child positions.

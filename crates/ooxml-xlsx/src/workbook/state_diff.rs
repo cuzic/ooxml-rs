@@ -22,15 +22,27 @@ pub(crate) fn workbook_diff(live: &mut Workbook, fresh: &mut Workbook) -> Result
     // the registries are memos, activated from the tree by the first write that
     // needs one: a side that has one is compared with the other's activation
     // `table_names` is a memo of the table parts too (a save that changed
-    // nothing keeps the shadow, and its loaded memo): the side without it loads it
-    if live.table_names.is_some() && fresh.table_names.is_none() {
+    // nothing keeps the shadow, and its loaded memo): both sides load it (a memo of
+    // an older generation is read again, ADR-0032 §5, M12)
+    if live.table_names.is_some() || fresh.table_names.is_some() {
         fresh.load_table_names().map_err(|e| format!("fresh table names: {e:?}"))?;
-    }
-    if fresh.table_names.is_some() && live.table_names.is_none() {
         live.load_table_names().map_err(|e| format!("live table names: {e:?}"))?;
     }
     activate_missing(live, fresh)?;
     activate_missing(fresh, live)?;
+    // a parked string registry is a memo of the document at its generation (ADR-0032 §5, M10):
+    // a current one must be what an activation of the other side reads; a stale one is never taken
+    for (a, b) in [(&*live, &*fresh), (&*fresh, &*live)] {
+        if let Some((generation, parked)) = &a.parked_strings
+            && *generation == a.pkg.generation()
+        {
+            let mut b = b.fork();
+            let activated = crate::registry::strings::SharedStrings::activate(&mut b).map_err(|e| format!("activation: {e:?}"))?;
+            if Some(parked.lookup_dump()) != activated.map(|s| s.lookup_dump()) {
+                return Err("a current parked string registry differs from an activation".into());
+            }
+        }
+    }
     // the drawing and media allocators and the dedupe table (ADR-0024 C6j), read
     // from each side's package as the next image or chart would read them
     let (la, fa) = (crate::images::allocator_probe(live), crate::images::allocator_probe(fresh));
@@ -65,7 +77,8 @@ pub(crate) fn workbook_diff(live: &mut Workbook, fresh: &mut Workbook) -> Result
         freeze_dimension: lfd,
         #[cfg(test)]
             string_activations: _,
-        parked_strings: lparked,
+        // compared with an activation above
+        parked_strings: _,
         // a cache of the Base's counts, checked against a whole scan (`VERIFY_SST_SCAN`)
         text_memo: _,
         poisoned: lpois,
@@ -112,7 +125,7 @@ pub(crate) fn workbook_diff(live: &mut Workbook, fresh: &mut Workbook) -> Result
         freeze_dimension: ffd,
         #[cfg(test)]
             string_activations: _,
-        parked_strings: fparked,
+        parked_strings: _,
         text_memo: _,
         poisoned: fpois,
         registries: freg,
@@ -199,10 +212,14 @@ pub(crate) fn workbook_diff(live: &mut Workbook, fresh: &mut Workbook) -> Result
     same!("comment guids", (lcg.iter().collect::<std::collections::BTreeSet<_>>(), lcgs, lvbh), (fcg.iter().collect::<std::collections::BTreeSet<_>>(), fcgs, fvbh));
     same!("scalar guard cache", lsgc, fsgc);
     same!("deleted sheet ids", lrem, frem);
-    same!("table bookkeeping", (lthw, ltn), (fthw, ftn));
+    // sorted: two maps of the same names print in another order
+    fn names(t: &Option<(u64, std::collections::HashMap<String, Vec<String>>)>) -> Option<std::collections::BTreeMap<&String, &Vec<String>>> {
+        t.as_ref().map(|(_, n)| n.iter().collect())
+    }
+    same!("table bookkeeping", (lthw, names(ltn)), (fthw, names(ftn)));
     same!("object bookkeeping", lobj, fobj);
     same!("required_extension", lext, fext);
-    same!("flags", (lpolicy, lvs, lfd, lft, ltst, lparked.is_some(), lpois, lsc.is_some()), (fpolicy, fvs, ffd, fft, ftst, fparked.is_some(), fpois, fsc.is_some()));
+    same!("flags", (lpolicy, lvs, lfd, lft, ltst, lpois, lsc.is_some()), (fpolicy, fvs, ffd, fft, ftst, fpois, fsc.is_some()));
     // the package: the same parts, none re-rendered, serialized to the same bytes
     let names = |p: &ooxml_core::Package| p.part_names().map(str::to_owned).collect::<Vec<_>>();
     same!("part names", names(lpkg), names(fpkg));
