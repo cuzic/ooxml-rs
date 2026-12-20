@@ -380,6 +380,9 @@ struct GridPlan {
     deleted_string_cells: Vec<(usize, usize)>,
     /// What the deleted cells and rows take out of a style scan (`s`, text with a scan name).
     deleted_uses: crate::registry::styles::StyleUses,
+    /// A cell holds two or more `f` (ADR-0033 R1 falls back: the scan keeps the last, the
+    /// apply rewrites the first).
+    double_f: bool,
 }
 
 fn is_alternate_content(node: &RawNode) -> bool {
@@ -430,6 +433,7 @@ impl GridPlan {
             deleted_strings: 0,
             deleted_string_cells: Vec::new(),
             deleted_uses: Default::default(),
+            double_f: false,
         };
         let Some((di, data)) = doc.root().indexed_elements().find(|(_, n)| n.is(tag("sheetData"))) else {
             return Ok(plan);
@@ -481,8 +485,10 @@ impl GridPlan {
             let mut drop = Vec::new();
             for (ci, cell) in row.indexed_elements().filter(|(_, n)| n.is(tag("c"))) {
                 let from = xml_cell(cell, part)?;
-                if cell.elements().any(|n| n.is(tag("f"))) {
+                let mut fs = cell.elements().filter(|n| n.is(tag("f")));
+                if fs.next().is_some() {
                     plan.formula_cells.push((ri, ci, from));
+                    plan.double_f |= fs.next().is_some();
                 }
                 if from.row != old {
                     return Err(Error::Malformed(format!(
@@ -596,7 +602,9 @@ impl GridPlan {
 
     /// [`formula_paths`] of the sheet this plan walked: the walk's formula cells, in document
     /// order, take their edits (the same cells, order and parse of `r` as a second walk).
-    fn formula_paths(&self, sheet: usize, edits: &mut FormulaEdits) -> Vec<([usize; 3], FormulaEdit)> {
+    /// The positions of the edits, in the same order, go to `ats` (ADR-0033 R1: the apply
+    /// consumes the paths before the rebuild).
+    fn formula_paths(&self, sheet: usize, edits: &mut FormulaEdits, ats: &mut Vec<CellIndex>) -> Vec<([usize; 3], FormulaEdit)> {
         let mut paths = Vec::new();
         let Some(di) = self.data.filter(|_| !edits.is_empty()) else {
             return paths;
@@ -604,22 +612,27 @@ impl GridPlan {
         for &(ri, ci, at) in &self.formula_cells {
             if let Some(edit) = edits.remove(&(sheet, at)) {
                 paths.push(([di, ri, ci], edit));
+                ats.push(at);
             }
         }
         paths
     }
 
-    fn remove(self, doc: &mut XmlDocument) -> Result<()> {
+    /// Removes the deleted rows and cells; returns the `sheetData` item ranges it removed,
+    /// ascending.
+    fn remove(self, doc: &mut XmlDocument) -> Result<Vec<std::ops::Range<usize>>> {
         for (ri, indices) in self.drop_cells {
             let mut row = sheet_data(doc)?
                 .into_child_at::<sml::Row>(ri)
                 .expect("planned row");
             remove_indices(&mut row, &indices, false);
         }
+        let mut removed = Vec::new();
         if !self.drop_rows.is_empty() {
-            remove_indices(&mut sheet_data(doc)?, &self.drop_rows, true);
+            removed = remove_indices(&mut sheet_data(doc)?, &self.drop_rows, true);
+            removed.reverse();
         }
-        Ok(())
+        Ok(removed)
     }
 }
 
@@ -643,9 +656,10 @@ fn remove_indices<E: ElementSpec>(
     lens: &mut ooxml_core::LensMut<'_, E>,
     indices: &[usize],
     remove_intervening_whitespace: bool,
-) {
+) -> Vec<std::ops::Range<usize>> {
+    let mut removed = Vec::new();
     let Some((&last, rest)) = indices.split_last() else {
-        return;
+        return removed;
     };
     let (mut start, mut end) = (last, last + 1);
     for &index in rest.iter().rev() {
@@ -658,10 +672,13 @@ fn remove_indices<E: ElementSpec>(
             start = index;
         } else {
             assert!(lens.remove_range(start..end));
+            removed.push(start..end);
             (start, end) = (index, index + 1);
         }
     }
     assert!(lens.remove_range(start..end));
+    removed.push(start..end);
+    removed
 }
 
 fn numeric_range(text: &str, separator: char, base: u32, limit: u32) -> Result<(u32, u32)> {
@@ -1122,6 +1139,8 @@ impl Workbook {
         }
         let mut patches = Vec::new();
         let mut drops_col = false;
+        // the positions of the edited sheet's formula edits (ADR-0033 R1)
+        let mut edited_ats = Vec::new();
         for (index, name) in worksheets {
             let doc = self.pkg.xml_part(&name)?;
             // the edited sheet's formula cells were found by `validate`'s walk of the same tree
@@ -1131,7 +1150,7 @@ impl Workbook {
                     let mut rest = formulas.clone();
                     (formula_paths(doc, index, &mut rest), rest)
                 });
-                let paths = grid.formula_paths(index, &mut formulas);
+                let paths = grid.formula_paths(index, &mut formulas, &mut edited_ats);
                 #[cfg(test)]
                 if let Some((paths_by_walk, rest)) = expected {
                     assert_eq!(paths, paths_by_walk, "formula paths from the validate walk != a second walk");
@@ -1235,6 +1254,8 @@ impl Workbook {
         // a part other than the workbook staged in `change` (a drawing, a comments part, a chart,
         // a table) loses text this plan does not read
         let other_parts_staged = change.docs.keys().any(|k| *k != book) || !change.bytes.is_empty();
+        // every part the apply writes (ADR-0033 R1, the narrowed rebuild of a row op)
+        let mut touched: HashSet<String> = change.docs.keys().chain(change.bytes.keys()).cloned().collect();
         let mut registry = RegistryPlan::new(&self.pkg);
         for (part, doc) in change.docs {
             registry.stage_part(&self.pkg, &part, doc)?;
@@ -1246,9 +1267,10 @@ impl Workbook {
             // its text goes too (#574 m1)
             removed_uses.add_part(self, name);
             registry.remove_parts(&self.pkg, &[name.as_str()], &[REL_CALC_CHAIN])?;
+            touched.extend([name.clone(), ooxml_core::opc::rels_part_name(Some(&book))]);
             removed(&mut report, name, "calculation chain".into());
         }
-        features::relationships(self, &ctx, &mut registry, &mut report)?;
+        features::relationships(self, &ctx, &mut registry, &mut report, &mut touched)?;
         let keep = if matches!(shift, Shift::Delete { .. }) {
             for r in &report.rewritten {
                 removed_uses.add_text(&r.before);
@@ -1269,6 +1291,35 @@ impl Workbook {
         } else {
             keep
         };
+        // ADR-0033 R1: a row op moves the edited sheet's census slice and row index instead of
+        // reading them again, unless the old state cannot be moved (§3's fallbacks)
+        let moves = matches!(axis, Axis::Row)
+            && (!grid.double_f || row_move::mutant!(RowDoubleFMoved))
+            && !self.census.implicit_references.contains(&sheet)
+            && self.indexes.get(&sheet).is_some_and(|x| x.rows_readable() && (!x.wrapped_grid() || row_move::mutant!(RowWrappedGridMoved)));
+        let row_move = moves.then(|| {
+            touched.insert(part.clone());
+            touched.extend(patches.iter().map(|(name, _, _)| name.clone()));
+            if !row_move::mutant!(RowStripOnlySheetCarried) {
+                touched.extend(strip.sheets.iter().map(|(name, _)| name.clone()));
+            }
+            if delta != 0
+                && let Some(reg) = &self.registries.strings
+            {
+                touched.insert(reg.part.clone());
+            }
+            // the strip by position (`planned.cells`), result ranges included
+            let mut stripped: HashSet<CellIndex> = strip.cells.iter().filter(|(s, _)| *s == sheet).map(|&(_, at)| at).collect();
+            if row_move::mutant!(RowStripByFid) {
+                let fids: HashSet<CellIndex> = deps.formulas.iter().filter_map(|&f| self.census.get(f)).filter(|c| c.sheet == sheet).map(|c| c.at).collect();
+                stripped.retain(|at| fids.contains(at));
+            }
+            RowMove { sheet, band, edits: Default::default(), stripped, removed: Vec::new(), removed_rows: grid.drop_rows.clone() }
+        });
+        let old_of: Vec<Option<usize>> = (0..self.sheets.len()).map(Some).collect();
+        // ADR-0032 §5, M6's check: the census sheets' revisions when the apply begins
+        #[cfg(test)]
+        let (before, views) = (self.census_revs(), HashSet::new());
         prof("grid: registry plan", t);
         let t = tick();
         self.apply_registry_edit(registry, |wb| {
@@ -1285,9 +1336,18 @@ impl Workbook {
             wb.fault_point(Step::Target)?;
             grid.renumber(wb.pkg.xml_part_mut(&part)?)?;
             wb.fault_point(Step::LaterTarget)?;
-            grid.remove(wb.pkg.xml_part_mut(&part)?)?;
-            for (name, _, features) in patches {
+            let removed = grid.remove(wb.pkg.xml_part_mut(&part)?)?;
+            let mut row_move = row_move;
+            for (name, edits, features) in patches {
+                if name == part
+                    && let Some(m) = &mut row_move
+                {
+                    m.edits.set(edited_ats.drain(..).zip(edits.into_iter().map(|(_, e)| e)).collect());
+                }
                 features.finish(wb.pkg.xml_part_mut(&name)?)?;
+            }
+            if let Some(m) = &mut row_move {
+                m.removed = removed;
             }
             SharedStrings::apply(wb, &[], delta, delta != 0)?;
             #[cfg(test)]
@@ -1297,7 +1357,14 @@ impl Workbook {
             wb.fault_point(Step::StructuralRebuild)?;
             prof("grid: apply", t);
             let t = tick();
-            let r = wb.rebuild_keeping(wb.sheets.is_empty(), keep);
+            let narrow = row_move.as_ref().map(|m| crate::workbook::Narrow {
+                old_of: &old_of,
+                touched: &touched,
+                #[cfg(test)]
+                before: Some((&before, &views)),
+                rows: Some(m),
+            });
+            let r = wb.rebuild_keeping_with(wb.sheets.is_empty(), keep, narrow);
             prof("grid: rebuild", t);
             r
         })?;
@@ -1311,3 +1378,5 @@ impl Workbook {
 }
 
 mod features;
+mod row_move;
+pub(crate) use row_move::{RowMove, push_slice};

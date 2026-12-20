@@ -81,6 +81,34 @@ pub(crate) enum Hook {
     /// `copy_sheet` copies the GUID source into its fork and does not move it back
     /// (ADR-0031 C1).
     CopyForkConsumesQueue,
+    /// ADR-0033 §7 `ShiftSkipsOne`: the moved census keeps one entry's old `at`.
+    RowShiftSkipsOne,
+    /// ADR-0033 §7 `IndexItemsKept`: a delete's later row items are not lowered.
+    RowIndexItemsKept,
+    /// ADR-0033 §7 `WhitespaceNotCounted`: items are lowered by the removed rows, not the removed range.
+    RowWhitespaceNotCounted,
+    /// ADR-0033 §7 `CensusTextKept`: a rewritten formula's entry keeps its old text.
+    RowCensusTextKept,
+    /// ADR-0033 §7 `KindNotDerived`: the kind of an edited shared cell is not derived again.
+    RowKindNotDerived,
+    /// ADR-0033 §7 `StripByFid`: the strip lowers `has_cache` of the dependents only, not by position.
+    RowStripByFid,
+    /// ADR-0033 §7 `VmCellsKept`: a deleted row's `vm_cells` stay.
+    RowVmCellsKept,
+    /// ADR-0033 §7 `WrappedGridMoved`: an index whose `wrapped_grid` is true is moved.
+    RowWrappedGridMoved,
+    /// ADR-0033 §7 `DoubleFMoved`: a sheet with a cell holding two `f` is moved.
+    RowDoubleFMoved,
+    /// ADR-0033 §7 `ColumnsKept`: a delete keeps the index's column span.
+    RowColumnsKept,
+    /// ADR-0033 §7 `StripCacheKept`: a stripped entry of the edited sheet keeps `has_cache`.
+    RowStripCacheKept,
+    /// ADR-0033 §7 `StripOnlySheetCarried`: a sheet the op only stripped is left out of `touched`.
+    RowStripOnlySheetCarried,
+    /// ADR-0033 §7 `StrippedFlagKept`: a moved entry keeps `results_stripped`.
+    RowStrippedFlagKept,
+    /// ADR-0033 §7 `DisturbedOrderKept`: a disturbed slice keeps its session order.
+    RowDisturbedOrderKept,
 }
 
 thread_local! {

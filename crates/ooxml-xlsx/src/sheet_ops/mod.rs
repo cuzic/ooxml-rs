@@ -802,22 +802,9 @@ impl Workbook {
     /// puts back the registries `keep` names: a rebuild resets them, and an op that
     /// shows they equal a fresh activation of the new package saves the next write
     /// or save a scan of every worksheet. A failed rebuild poisons the workbook as
-    /// before (the registries are not restored).
-    pub(crate) fn rebuild_keeping(&mut self, allow_empty: bool, keep: Keep) -> Result<()> {
-        self.rebuild_keeping_narrow(allow_empty, keep, None)
-    }
-
-    /// [`Self::rebuild_keeping`] with the narrowed update of [`Workbook::rebuild_narrow`]
-    /// when the op's `change` names the sheet map.
-    fn rebuild_keeping_narrow(&mut self, allow_empty: bool, keep: Keep, change: Option<&Change>) -> Result<()> {
-        let narrow = change.and_then(|c| {
-            c.narrow.as_deref().map(|old_of| crate::workbook::Narrow {
-                old_of,
-                touched: &c.touched,
-                #[cfg(test)]
-                before: c.revs_before.as_ref().map(|r| (r, &c.views)),
-            })
-        });
+    /// before (the registries are not restored). With `narrow`, the narrowed update of
+    /// [`Workbook::rebuild_narrow`].
+    pub(crate) fn rebuild_keeping_with(&mut self, allow_empty: bool, keep: Keep, narrow: Option<crate::workbook::Narrow<'_>>) -> Result<()> {
         if keep == Keep::NONE {
             return self.rebuild_narrow(allow_empty, narrow);
         }
@@ -830,6 +817,21 @@ impl Workbook {
             self.registries.styles = old.styles.take();
         }
         Ok(())
+    }
+
+    /// [`Self::rebuild_keeping_with`] with the narrowed update of [`Workbook::rebuild_narrow`]
+    /// when the op's `change` names the sheet map.
+    fn rebuild_keeping_narrow(&mut self, allow_empty: bool, keep: Keep, change: Option<&Change>) -> Result<()> {
+        let narrow = change.and_then(|c| {
+            c.narrow.as_deref().map(|old_of| crate::workbook::Narrow {
+                old_of,
+                touched: &c.touched,
+                #[cfg(test)]
+                before: c.revs_before.as_ref().map(|r| (r, &c.views)),
+                rows: None,
+            })
+        });
+        self.rebuild_keeping_with(allow_empty, keep, narrow)
     }
 
     /// The kept string registry counts `t="s"` cells (`refs`): the change takes `by` of them
