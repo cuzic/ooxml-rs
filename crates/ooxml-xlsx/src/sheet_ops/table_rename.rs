@@ -234,7 +234,8 @@ impl Workbook {
         }
         self.apply_writes_with_insertion(plan, registry, staged_workbook, |_| Ok(()))?;
         // ADR-0031 §5: the record, as `commit_name_edit` keeps one (no calcChain removal, no
-        // deleted cell); only `Deferred` (the Journal's shadow) reads it
+        // deleted cell; a formula header's removal the Journal's save finds from the formula set,
+        // #636); only `Deferred` (the Journal's shadow) reads it
         self.record_structural(inv, false, 0);
         Ok(change.rewritten)
     }
