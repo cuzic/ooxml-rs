@@ -82,7 +82,11 @@ fn save_with(base: &[u8], ops: &[OpInput], m: Option<SheetMutant>, full: bool) -
     j.sheet_mutant = m;
     run_ops(&mut j, ops);
     let (rebased, fulls) = (super::rebase::outcomes(), super::rebase::full_outcomes());
+    // #655: a mutant's save is not the shadow's trees, which the rebase then takes as clean, so
+    // the census walk of such a tree is not its text scan (the verification would panic)
+    let verify = crate::workbook::VERIFY_CENSUS_TREE.replace(m.is_none());
     let out = j.save().unwrap();
+    crate::workbook::VERIFY_CENSUS_TREE.set(verify);
     assert_eq!(super::rebase::outcomes(), rebased + 1, "the save is rebased");
     assert_eq!(super::rebase::full_outcomes(), fulls + u32::from(full), "outcome {}", if full { 2 } else { 1 });
     out

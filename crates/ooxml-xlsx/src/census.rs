@@ -454,6 +454,8 @@ impl<'a> SheetScan<'a> {
             for item in node.children() {
                 match item {
                     RawItem::Element(child) => self.visit(child, Some(local))?,
+                    #[cfg(test)]
+                    RawItem::Text(_) if crate::mutant_hooks::on(crate::mutant_hooks::Hook::CensusTreeDropsText) => {}
                     RawItem::Text(text) => push_text(&mut self.cell, self.sink, text.value()),
                     RawItem::Markup(_) => {}
                 }

@@ -92,6 +92,8 @@ pub(crate) enum Hook {
     CopyReusesEditedTree,
     /// ADR-0031 §8 item 2 (#654): the copy reads any clean source tree, a detached one too.
     CopyReusesCleanTree,
+    /// #655: the census walk of a tree drops its text (a cell's `f` and `v`).
+    CensusTreeDropsText,
     /// ADR-0033 §7 `ShiftSkipsOne`: the moved census keeps one entry's old `at`.
     RowShiftSkipsOne,
     /// ADR-0033 §7 `IndexItemsKept`: a delete's later row items are not lowered.
