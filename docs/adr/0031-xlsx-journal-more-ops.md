@@ -1210,6 +1210,38 @@ task specs, review and merge as for every PR.
 
     After the session the source is dirty, so no change is expected there. The output hashes
     (`OOXML_HASH`) of the Journal save and of the sequential `to_bytes` were `main`'s in every run.
+  - *The census from the tree (#655; owner 2026-12-20: no new `ooxml-core` API, no design
+    change).* `formula_census` walks a census sheet's parsed tree (`scan_parsed_sheet`, as it did
+    for a dirty tree) whenever the tree is what `read_part` reads (`workbook::census_tree`): a
+    dirty or detached tree (`read_part` serializes it, the argument the dirty walk already relied
+    on), or a clean, not detached one with `part_rev == Original(doc.source_id())` (#654's check:
+    `read_part` is `doc.source()`, the text it was parsed from). A raw part, or a clean tree with
+    another source id, is scanned from its text as before; orphan sheet parts are still scanned
+    from text. This covers the copy (a clean, detached staged tree) on the fork and on the live
+    workbook, every whole or narrowed rebuild's scanned sheets, and the rebase after a save (the
+    rebased trees are clean, not detached, of the new archive). The census is not written, so no
+    output byte changes. `VERIFY_CENSUS_TREE` (on in tests) scans the text beside every walk and
+    panics unless the slice (cells, index, `vm`, implicit references, block) and the refusal are
+    the same; `CENSUS_TREE_OFF` (`OOXML_CENSUS_TREE_OFF=1`) takes the old path.
+    `the_census_walks_clean_trees` pins the copy's walk and a Journal session (write, copy, save,
+    write, copy, save) whose parts equal the old path's; `the_fast_paths_write_the_old_bytes` runs
+    its old side with `CENSUS_TREE_OFF`. Mutant `CensusTreeDropsText` (the walk drops the cells'
+    text) is killed by `mutant_census_tree_dropping_text_is_killed` (the verification panics).
+    The mutant that drops the source-id comparison is equivalent, as for #654 (n1).
+    *Measured* (`measure::structural_ops_cost`, `OOXML_KR_ONLY=copy_sheet OOXML_J1G_ROWS=100000`,
+    release, `tools/heavy.sh`, `main` 91879434 and this change on separate targets, alternating,
+    three invocations each, each value a median of 3 within one process; every invocation started
+    at a 1-minute load below 4 (3.54–3.89), which rose to 5.0–5.7 during it):
+
+    | Measurement | `main` | this change |
+    |---|---|---|
+    | sequential `copy_sheet`, after the session | 3,753 / 3,841 / 3,703 ms | **3,308 / 3,388 / 3,636 ms** |
+    | Journal append of the copy | 3,876 / 3,783 / 3,776 ms | **2,999 / 2,977 / 3,096 ms** |
+    | Journal save+rebase after it | 3,020 / 3,020 / 3,014 ms | **2,600 / 2,618 / 2,619 ms** |
+
+    By phase (one warm Journal run, `OOXML_PHASES=1`): the fork's `formula_census` 624 → 221 ms,
+    `finish`'s 632 → 217 ms, the save's rebase `formula_census` 662 → 227 ms. The output hashes
+    (`OOXML_HASH`) of the Journal save and of the sequential `to_bytes` were `main`'s in all 18 runs.
 
 ## Open questions for the owner (decided 2026-12-17)
 
