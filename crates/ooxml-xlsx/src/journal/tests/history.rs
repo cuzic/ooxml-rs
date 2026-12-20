@@ -581,11 +581,14 @@ fn plan(case: &Case, scan: &BaseScan) -> Plan {
 /// Refusals that depend on how a shared or array group is stored (variant 4 only).
 const GROUP_STORAGE_REFUSALS: &[&str] = &["SharedFormulaMaster"];
 
-/// F and L differ only in refusals that depend on group storage.
+/// F and L first differ in a refusal that depends on group storage. Only the
+/// first difference is judged: after it F and L have applied different ops, so
+/// a later op may be refused differently as a consequence (a merge refused in
+/// L only leaves L's cells unmerged for F's next merge).
 fn group_storage_difference(f: &[Refusal], l: &[Refusal]) -> bool {
     f.len() == l.len()
-        && f.iter().zip(l).all(|(a, b)| {
-            a == b || [a, b].iter().filter_map(|r| r.as_ref()).all(|(_, n)| GROUP_STORAGE_REFUSALS.contains(&n.as_str()))
+        && f.iter().zip(l).find(|(a, b)| a != b).is_some_and(|(a, b)| {
+            [a, b].iter().filter_map(|r| r.as_ref()).all(|(_, n)| GROUP_STORAGE_REFUSALS.contains(&n.as_str()))
         })
 }
 
@@ -595,6 +598,30 @@ fn only_group_storage_refusal_differences_are_skipped() {
     assert!(group_storage_difference(&[None], &[r("SharedFormulaMaster")]));
     assert!(!group_storage_difference(&[None], &[r("MergedCell")]), "another refusal must fail");
     assert!(!group_storage_difference(&[r("MergedCell")], &[r("SharedFormulaMaster")]));
+    assert!(group_storage_difference(&[None, r("MergeOverlap")], &[r("SharedFormulaMaster"), r("MergeWouldHideValues")]));
+    assert!(!group_storage_difference(&[r("MergeOverlap"), None], &[r("MergeWouldHideValues"), r("SharedFormulaMaster")]), "a non-storage first difference must fail");
+}
+
+/// A merge refused by group storage in L only (noise on the master `D2` hands the
+/// group to `C2`): F's later merge of the same range then meets F's merge
+/// (`MergeOverlap`) and L's the values (`MergeWouldHideValues`), a consequence
+/// of the first difference, not a second one (the cc in `history.txt`).
+#[test]
+fn a_refusal_after_a_group_storage_difference_is_not_compared() {
+    let case = Case {
+        fx: Fx::Group,
+        variant: 4,
+        f: vec![
+            FOp::Barrier(121, 44, 0),
+            FOp::Single { pos: 0, call: FCall::Num(0), rt: None },
+            FOp::Single { pos: 0, call: FCall::Num(0), rt: None },
+            FOp::Single { pos: 0, call: FCall::Num(0), rt: None },
+            FOp::Barrier(24, 140, 0),
+        ],
+        noise: vec![NoiseG { cell: 73, block: 0, a: 0, slot: 6 }],
+    };
+    let stats = check_case(&case, None).unwrap_or_else(|e| panic!("{e}"));
+    assert_eq!(stats.skipped, 1);
 }
 
 /// A refusal: its kind and the variant's name.
