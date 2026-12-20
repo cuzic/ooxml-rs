@@ -186,13 +186,14 @@ pub(crate) fn apply_rule<E: ElementSpec>(lens: &mut LensMut<'_, E>, order: &[&st
 }
 
 /// Puts the attributes of the changed cell at `path` in `c` schema order
-/// (`r s t cm vm ph`), or restores the Base order when the attributes equal the Base's.
-fn order_cell_attrs(doc: &mut XmlDocument, path: &[usize; 3]) {
-    let rule = doc.root().children()[path[0]]
+/// (`r s t cm vm ph`), or restores the Base order when the attributes equal the Base's
+/// (never under `no_base`: the node's source text is not a Base).
+fn order_cell_attrs(doc: &mut XmlDocument, path: &[usize; 3], no_base: bool) {
+    let rule = if no_base { AttrRule::Schema } else { doc.root().children()[path[0]]
         .as_element()
         .and_then(|e| e.children()[path[1]].as_element())
         .and_then(|e| e.children()[path[2]].as_element())
-        .map_or(AttrRule::Skip, |c| attr_rule(doc, c));
+        .map_or(AttrRule::Skip, |c| attr_rule(doc, c)) };
     let mut cell = doc.lens_mut_at::<sml::Cell>(path).expect("the located cell");
     apply_rule(&mut cell, &CELL_ATTR_ORDER, &rule);
 }
@@ -269,10 +270,17 @@ impl Workbook {
     /// `r`, `s`, `t`, `cm`, `vm`, `ph` gets the `s` rule only. Cells may come
     /// in any order and repeat. `Err` for a sheet whose cells cannot be
     /// located (the refusals of any cell edit); nothing changes then.
+    ///
+    /// A cell also in `no_base` (sorted, for a binary search: the save stays
+    /// linear in the changed set) has no Base cell (a carried mark with
+    /// `base_s: None`, as `copy_sheet` gives a copy's inherited cells, ADR-0031
+    /// §6.2): it is canonicalized even when its node is clean, and its `s`
+    /// follows the "no Base node" rule whatever text the node was parsed from.
     pub(crate) fn canonicalize_cells(
         &mut self,
         sheet: usize,
         cells: impl IntoIterator<Item = CellIndex>,
+        no_base: &[CellIndex],
     ) -> Result<()> {
         self.check_poisoned()?;
         self.ensure_index(sheet)?;
@@ -280,6 +288,7 @@ impl Workbook {
             .part
             .clone()
             .ok_or_else(|| Error::Malformed("worksheet part".into()))?;
+        debug_assert!(no_base.is_sorted(), "`no_base` is sorted");
         // locate first, so that an `Err` changes nothing
         let mut paths = Vec::new();
         {
@@ -293,15 +302,15 @@ impl Workbook {
             for at in cells {
                 let loc = crate::worksheet::locate(doc, index, &part, at)?;
                 if let (Some(si), Some(ri), Some(ci)) = (sd, loc.row, loc.cell) {
-                    paths.push([si, ri, ci]);
+                    paths.push(([si, ri, ci], no_base.binary_search(&at).is_ok()));
                 }
             }
         }
         paths.sort_unstable();
-        paths.dedup();
+        paths.dedup_by_key(|(path, _)| *path);
         let doc = self.pkg.xml_part_mut(&part)?;
-        for path in paths {
-            canonicalize_at(doc, path);
+        for (path, no_base) in paths {
+            canonicalize_at(doc, path, no_base);
         }
         Ok(())
     }
@@ -431,12 +440,12 @@ struct Plan {
     rebuild: Option<Vec<(ooxml_core::QName, String)>>,
 }
 
-fn plan(doc: &XmlDocument, path: &[usize; 3]) -> Option<Plan> {
+fn plan(doc: &XmlDocument, path: &[usize; 3], no_base: bool) -> Option<Plan> {
     let cell = doc.root().children()[path[0]].as_element()?.children()[path[1]]
         .as_element()?
         .children()[path[2]]
         .as_element()?;
-    if !cell.subtree_dirty() {
+    if !cell.subtree_dirty() && !no_base {
         return None;
     }
     let cur_s = cell.attr(sml::Cell::ATTR_S);
@@ -445,7 +454,7 @@ fn plan(doc: &XmlDocument, path: &[usize; 3]) -> Option<Plan> {
     #[cfg(not(test))]
     let keeps_s0 = false;
     let s = if is_xf0(cur_s) && !keeps_s0 {
-        (base_has_s(doc, cell) == Some(true)).then(|| "0".to_owned())
+        (!no_base && base_has_s(doc, cell) == Some(true)).then(|| "0".to_owned())
     } else {
         cur_s.map(str::to_owned)
     };
@@ -476,8 +485,8 @@ fn plan(doc: &XmlDocument, path: &[usize; 3]) -> Option<Plan> {
 
 /// Canonicalizes the `c` at `path` (sheetData, row, cell item indices).
 /// Replacing keeps the item index, so the other paths stay valid.
-fn canonicalize_at(doc: &mut XmlDocument, path: [usize; 3]) {
-    let Some(Plan { s, rebuild }) = plan(doc, &path) else {
+fn canonicalize_at(doc: &mut XmlDocument, path: [usize; 3], no_base: bool) {
+    let Some(Plan { s, rebuild }) = plan(doc, &path, no_base) else {
         return;
     };
     if let Some(attrs) = rebuild {
@@ -501,7 +510,7 @@ fn canonicalize_at(doc: &mut XmlDocument, path: [usize; 3]) {
         }
     }
     set_s(doc, &path, s.as_deref());
-    order_cell_attrs(doc, &path);
+    order_cell_attrs(doc, &path, no_base);
 }
 
 /// Sets or removes `s` on the cell at `path`; writes nothing when it already is so.
@@ -568,7 +577,7 @@ mod tests {
     }
 
     fn canon(wb: &mut Workbook, cells: &[&str]) -> String {
-        wb.canonicalize_cells(0, cells.iter().map(|c| at(c)))
+        wb.canonicalize_cells(0, cells.iter().map(|c| at(c)), &[])
             .unwrap();
         assert!(wb.pkg.xml_part(PART).unwrap().dirty_counts_consistent());
         part(wb)
@@ -744,7 +753,7 @@ mod tests {
     fn an_unlocatable_sheet_is_refused_and_unchanged() {
         let xml = sheet_xml().replace(r#"<c r="E1">"#, r#"<c r="A1">"#);
         let mut wb = open(&xml);
-        assert!(wb.canonicalize_cells(0, [at("A1")]).is_err());
+        assert!(wb.canonicalize_cells(0, [at("A1")], &[]).is_err());
         assert_eq!(part(&mut wb), xml);
     }
 
