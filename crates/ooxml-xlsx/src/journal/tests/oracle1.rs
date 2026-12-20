@@ -2661,3 +2661,27 @@ fn a_table_after_a_column_insert_is_inside_the_dimension() {
 
 
 
+
+/// Found on PR #657's CI (cc 466587ce…): a copy of `Sheet2` (`A1 = Sheet1!A1+1`), a column
+/// deleted on `Sheet1` (strips the copy's `A1`), the copy deleted, a sheet added at its
+/// position. The harness's model kept the deleted copy's id at that position, so the added
+/// sheet took it and the dead copy's strip was wanted from the Journal's records.
+#[test]
+fn a_sheet_added_where_a_copy_was_deleted_takes_a_fresh_id() {
+    let sheet = |kind, which, name| GenOp::SheetOp(SheetG { kind, which, name });
+    let case = |fx, which, name, at, del, add| Case {
+        fx,
+        ops: vec![
+            sheet(8, which, name),
+            GenOp::Structural(SGen { sheet2: false, row: false, insert: false, at, count: 1 }),
+            sheet(del, 0, 0),
+            sheet(add, 0, 4),
+        ],
+        fault: None,
+    };
+    // cc 466587ce (`oracle1_with_structural_ops`) and cc 09f565c0 (`…_with_structural_chart_sheets`,
+    // main's CI at 90e427fa)
+    for case in [case(Fx::Thread, 157, 20, 5, 204, 210), case(Fx::Position, 0, 89, 0, 74, 80)] {
+        drive(&case, &mut Tally::default(), &mut FaultQueue::new()).finish_live();
+    }
+}

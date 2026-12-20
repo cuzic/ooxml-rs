@@ -220,7 +220,8 @@ fn run(p: &APlan, with_noise: bool, strict: bool, f_ok: &[bool], m: Option<SaveM
                                 // a refused splice draws ids (never reused, ADR-0024 §5.1) that
                                 // neither the model nor the probe sees: the copy's ids differ
                                 model_ok &= !refused_splice;
-                                model.apply_sheet(op, sheets_before);
+                                // only a copy reaches here: `apply_sheet` reads the names for a delete alone
+                                model.apply_sheet(op, &vec![String::new(); sheets_before]);
                                 probe_ops.push(ProbeOp::Sheet(Box::new(op.clone())));
                                 if let Some((targets, pre)) = pre_copy {
                                     let source_id = pre.sheet_id(source);
