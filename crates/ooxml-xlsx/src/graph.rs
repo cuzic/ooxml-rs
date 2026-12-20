@@ -299,6 +299,11 @@ impl Graph {
         out
     }
 
+    /// Some formula depends on everything.
+    pub(crate) fn has_everything(&self) -> bool {
+        !self.everything.is_empty()
+    }
+
     pub(crate) fn add(&mut self, fid: usize, p: Prec) {
         self.everything_closure = std::cell::OnceCell::new();
         self.forget_reverse();

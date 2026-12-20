@@ -490,7 +490,7 @@ impl Workbook {
         let Some(staged) = staged else { return Ok(false) };
         texts.push(&before_text);
         let keep = Keep::ALL.unless_style_scan_text(&texts);
-        self.commit_name_edit(staged, None, keep).map(|()| true)
+        self.commit_name_edit(staged, None, keep, false).map(|()| true)
     }
 
 }
@@ -544,6 +544,12 @@ impl crate::Worksheet<'_> {
 
     /// Replaces a sheet-local print reference list, preserving the input order.
     /// Validation refusals leave the workbook unchanged.
+    ///
+    /// Like [`crate::Workbook::set_defined_name`], it invalidates the cached values of the
+    /// formulas that read the changed `Print_Area` / `Print_Titles` (under the calc policy) and
+    /// sets `fullCalcOnLoad`. Where that invalidation would refuse (iterative calculation, a
+    /// macro sheet or rich-value dependent, an unreadable part), it changes only the print
+    /// references, as before, and the caches stay: it refuses nothing it did not refuse before.
     pub fn set_print_references(&mut self, titles: bool, formulas: &[String]) -> Result<()> {
         self.set_print_references_staged(titles, formulas).map(drop)
     }
@@ -588,11 +594,8 @@ impl crate::Worksheet<'_> {
         let keep = Keep::ALL.unless_style_scan_text(
             &std::iter::once(doc_text.as_str()).chain(formulas.iter().map(String::as_str)).collect::<Vec<_>>(),
         );
-        let mut plan = RegistryPlan::new(&self.wb.pkg);
-        plan.stage_part(&self.wb.pkg, &part, staged)?;
-        // only the workbook part changes: no census sheet is staged (ADR-0031 §3, the identity map)
-        let narrow = Some((0..self.wb.sheets.len()).map(Some).collect());
-        self.wb.finish(plan, Change { keep, narrow, touched: HashSet::from([part]), ..Change::default() }).map(|_| true)
+        // as a name edit: strips the dependents' caches and records them (#628)
+        self.wb.commit_name_edit(staged, None, keep, true).map(|()| true)
     }
 }
 

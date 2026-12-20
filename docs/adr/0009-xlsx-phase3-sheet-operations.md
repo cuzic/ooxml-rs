@@ -1150,6 +1150,14 @@ The setter continues to accept and preserve the input order of a raw
 list for a sheet-local Print_Area or Print_Titles. An empty list clears
 that target.
 
+**Follow-up (#628).** The setter now invalidates the caches of the formulas
+that read the changed `Print_Area` / `Print_Titles`, as a name edit does
+(policy strips, `fullCalcOnLoad`, the structural record). It adds no
+refusal: where that invalidation would refuse (iterative calculation, a
+macro-sheet or rich-value dependent, an unreadable part) it changes only
+the definition, as before, and it does not scan the other parts for
+uses. Details in ADR-0031, unit N, "Print references strip their readers".
+
 ### Post-acceptance note — the rename scan reads only what can name the sheet (perf)
 
 No behaviour change: a rename or delete refuses, rewrites and reports exactly as before. The closed-world scan
