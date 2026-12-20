@@ -135,25 +135,45 @@ fn the_structural_sheet_record_is_by_id_after_a_sheet_move() {
     assert_eq!(p.journal_side_record(&p.j).structural_sheets, BTreeSet::from([1]));
 }
 
-/// PR #556 round 1 m1: the id is stable across `move_sheet` and a delete. `Model` does not
-/// track a mid-book add, so after one the recorded value is the position the op named, not
-/// the Base's id; the writer (`struct_sheet_ids`) and the reader (the side record that
-/// `p_dimension` checks) still agree, which is all the predicate needs.
+/// PR #556 round 1 m1, PR #661 round 1 m1: the id is stable across `move_sheet`, a delete
+/// and an add anywhere in the book; the writer (`struct_sheet_ids`) and the reader (the side
+/// record that `p_dimension` checks) map positions through the same model.
 #[test]
-fn the_structural_sheet_record_is_by_id_after_a_delete_and_a_position_after_an_add() {
+fn the_structural_sheet_record_is_by_id_after_a_delete_and_an_add() {
     // Sa, Sb, Sc, Sd: Sd is Base sheet 3
     let mut p = Pair::new(&super::sheets::book());
     p.step(super::sheets::del("Sb")).unwrap();
     p.step_structural(op(2, Axis::Row, true, 9, 1)).expect("an insert below the data of Sd");
     assert_eq!(p.struct_log.len(), 1);
     assert_eq!(p.struct_sheet_ids, BTreeSet::from([3]), "Sd is now at position 2: its Base id 3");
-    assert_eq!(p.journal_side_record(&p.j).structural_sheets, p.struct_sheet_ids, "writer and reader agree");
+    assert_eq!(p.journal_side_record(&p.j).structural_sheets, BTreeSet::from([3]));
     // an add before it shifts the position the other way
     let mut p = Pair::new(&super::sheets::book());
     p.step(super::sheets::add("Sn", 1)).unwrap();
     p.step_structural(op(4, Axis::Row, true, 9, 1)).expect("an insert below the data of Sd");
-    assert_eq!(p.struct_sheet_ids, BTreeSet::from([4]), "Sd is at position 4: the position, not Base id 3");
-    assert_eq!(p.journal_side_record(&p.j).structural_sheets, p.struct_sheet_ids, "writer and reader agree");
+    assert_eq!(p.struct_sheet_ids, BTreeSet::from([3]), "Sd is at position 4: its Base id 3");
+    assert_eq!(p.journal_side_record(&p.j).structural_sheets, BTreeSet::from([3]));
+}
+
+/// PR #661 round 1 m1: a sheet added after a delete takes a fresh id, at the end and mid-book,
+/// not the id of a sheet already in the book (the model gave both Sd and Sn id 3 after
+/// `del("Sb")`, `add("Sn", 3)`, and `Doc::of_model` dropped one of them from the comparison).
+#[test]
+fn a_sheet_added_after_a_delete_has_its_own_id() {
+    for (at, sd) in [(3, 2), (2, 3), (0, 3)] {
+        let mut p = Pair::new(&super::sheets::book());
+        p.step(super::sheets::del("Sb")).unwrap();
+        p.step(super::sheets::add("Sn", at)).unwrap();
+        let ids: Vec<usize> = (0..4).map(|i| p.model.sheet_id(i)).collect();
+        let sn = ids[at];
+        assert_eq!(ids[sd], 3, "add at {at}: Sd keeps its Base id: {ids:?}");
+        assert_eq!(ids.iter().filter(|&&id| id == sn).count(), 1, "add at {at}: Sn has its own id: {ids:?}");
+        assert!(![0, 1, 2, 3].contains(&sn), "add at {at}: Sn's id is no Base id: {ids:?}");
+        p.step_structural(op(at, Axis::Row, true, 9, 1)).expect("an insert on Sn");
+        p.step_structural(op(sd, Axis::Row, true, 9, 1)).expect("an insert below the data of Sd");
+        assert_eq!(p.struct_sheet_ids, BTreeSet::from([sn, 3]), "add at {at}: two sheets, two ids");
+        assert_eq!(p.journal_side_record(&p.j).structural_sheets, BTreeSet::from([sn, 3]));
+    }
 }
 
 #[test]
