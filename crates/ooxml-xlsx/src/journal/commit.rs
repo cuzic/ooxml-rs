@@ -668,7 +668,7 @@ impl Journal {
     /// re-parses the sheets' text, so a cell edited before it has the tag
     /// taken then (`rename_tags`, #665); one the session made has none (PR
     /// #664 round 1 m1). The no-Base rule wins over a tag.
-    fn c7_bases(&self) -> BTreeMap<usize, Vec<(CellIndex, Option<Box<str>>)>> {
+    fn c7_bases(&self) -> BTreeMap<usize, crate::canonical::BaseTags> {
         let mut by: BTreeMap<usize, BTreeMap<CellIndex, Option<Box<str>>>> = BTreeMap::new();
         for (k, tag) in &self.rename_tags {
             if let Some((sheet, at)) = self.cell_index(k) {

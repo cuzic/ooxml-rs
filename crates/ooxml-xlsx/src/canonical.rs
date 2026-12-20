@@ -45,6 +45,10 @@ use crate::error::{Error, Result};
 use crate::reference::{CellIndex, CellRange};
 use crate::workbook::Workbook;
 
+/// Cells with the Base open tag C7 reads for them (`None`: no Base cell),
+/// sorted by cell: [`Workbook::canonicalize_cells`]'s `bases`.
+pub(crate) type BaseTags = Vec<(CellIndex, Option<Box<str>>)>;
+
 /// The attributes of a cell that a canonical rebuild can copy. A cell with
 /// another attribute keeps its node (only `s` is normalized on it).
 const COPIED: [ooxml_core::QName; 6] = [
