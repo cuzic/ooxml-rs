@@ -28,7 +28,7 @@ impl Workbook {
         part: String,
         sheet: XmlDocument,
     ) -> Result<()> {
-        self.commit_name_edit(doc, Some((part, sheet)), Keep::ALL)
+        self.commit_name_edit(doc, Some((part, sheet)), Keep::ALL, false)
     }
 
     pub(super) fn commit_name_edit(
@@ -36,6 +36,7 @@ impl Workbook {
         doc: XmlDocument,
         sheet: Option<(String, XmlDocument)>,
         keep: Keep,
+        print_refs: bool,
     ) -> Result<()> {
         // a refused edit leaves no record (ADR-0024 C3c)
         self.structural_calc = None;
@@ -54,6 +55,9 @@ impl Workbook {
             narrow: Some((0..self.sheets.len()).map(Some).collect()),
             ..Change::default()
         };
+        // #628 (owner 2026-12-19): print references refuse nothing they did not; this is
+        // their old change (the workbook part only, no strip, no record)
+        let fallback = print_refs.then(|| (doc.clone(), Change { keep: change.keep, narrow: change.narrow.clone(), ..Change::default() }));
         change.docs.insert(self.workbook_part.clone(), doc);
         change.docs.extend(sheet);
         let mut inv = None;
@@ -76,8 +80,9 @@ impl Workbook {
                     }
                 }
             }
-            // Reuse opened trees, but do not retain every XML part in memory.
-            for part in self.pkg.part_names() {
+            // Reuse opened trees, but do not retain every XML part in memory. Print references
+            // skip the scan: it could refuse where they never did (#628 M1).
+            for part in self.pkg.part_names().filter(|_| !print_refs) {
                 let ct = self
                     .pkg
                     .content_type(part)
@@ -105,24 +110,46 @@ impl Workbook {
                 check_formulas(doc.root(), part, &names, false)?;
             }
 
-            // Mask the changed bindings in a temporary graph. A use now
-            // resolves to an unparseable definition (or an ambiguous one),
-            // so Phase1 seeds it as Everything, including shared members,
-            // aliases and new locals shadowing globals. Restore the original
-            // graph even on refusal.
-            let mut env = self.env.clone();
-            for (name, local) in changed {
-                let scope = local.map_or(Scope::Global, |i| Scope::Local(i as usize));
-                env.names.push(NameDef {
-                    name_lc: name.clone(),
-                    scope,
-                    expr: None,
+            // #628 m4: no formula can read a changed print reference (none is `Everything`
+            // and none names one or an alias): skip the masked graph, keeping the empty
+            // record it would give (whether the graph is built must not change the record).
+            // `has_everything` cannot leave a stale value under the strip policy (the write that
+            // built the graph stripped every `Everything` cache); it keeps `needs_full_calc`
+            let unread = print_refs
+                && self.graph.as_ref().is_some_and(|g| !g.has_everything())
+                && !self.census.alive().any(|(_, c)| {
+                    let text = fold(&c.text);
+                    names.iter().any(|n| text.contains(n.strip_prefix("_xlnm.").unwrap_or(n)))
                 });
+            if unread {
+                inv = Some(Default::default());
+            } else {
+                // Mask the changed bindings in a temporary graph. A use now
+                // resolves to an unparseable definition (or an ambiguous one),
+                // so Phase1 seeds it as Everything, including shared members,
+                // aliases and new locals shadowing globals. Restore the original
+                // graph even on refusal.
+                let mut env = self.env.clone();
+                for (name, local) in changed {
+                    let scope = local.map_or(Scope::Global, |i| Scope::Local(i as usize));
+                    env.names.push(NameDef {
+                        name_lc: name.clone(),
+                        scope,
+                        expr: None,
+                    });
+                }
+                let old = self.graph.replace(Graph::build(&env, &self.census));
+                let result = self.invalidate(&mut change, &[], Vec::new(), &[]);
+                self.graph = old;
+                match (result, fallback) {
+                    (Ok(result), _) => inv = Some(result),
+                    (Err(_), Some((doc, old))) => {
+                        change = old;
+                        change.docs.insert(self.workbook_part.clone(), doc);
+                    }
+                    (Err(e), None) => return Err(e),
+                }
             }
-            let old = self.graph.replace(Graph::build(&env, &self.census));
-            let result = self.invalidate(&mut change, &[], Vec::new(), &[]);
-            self.graph = old;
-            inv = Some(result?);
         }
         self.commit(change, |_, _| Ok(()))?;
         // No cell is deleted: calcChain stays and `sst_cells_removed` is 0, as for

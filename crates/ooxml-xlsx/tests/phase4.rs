@@ -811,6 +811,104 @@ fn name_edit_obeys_calc_policy_and_iterative_guard() {
     assert_unchanged(&wb, &input);
 }
 
+/// #628: a print-reference edit is a name edit. `=ROWS(Print_Area)`, `=ROWS(Print_Titles)` and
+/// `=ROWS(S!Print_Area)` (on another sheet) lose their caches; a formula that reads no name
+/// keeps its cache, and a workbook without readers changes only `xl/workbook.xml`.
+///
+/// The first three read an unresolved name, so they are `Everything` formulas, and a cell write
+/// strips every `Everything` cache by itself (main does too): only the exactly resolved
+/// `ROWS(_xlnm.Print_Area)` checks the edit after a write (review round 2, m1).
+#[test]
+fn print_reference_edit_strips_the_formulas_that_read_it() {
+    let keep = r#"<c r="D1"><f>1+2</f><v>3</v></c>"#;
+    let defs = concat!(
+        r#"<definedName name="_xlnm.Print_Area" localSheetId="0">S!$A$1</definedName>"#,
+        r#"<definedName name="_xlnm.Print_Titles" localSheetId="0">S!$1:$1</definedName>"#,
+    );
+    for (titles, own, other, writes) in [
+        (false, "<f>ROWS(Print_Area)</f><v>1</v>", "", &[false][..]),
+        (true, "<f>ROWS(Print_Titles)</f><v>1</v>", "", &[false]),
+        (false, "", "<f>ROWS(S!Print_Area)</f><v>1</v>", &[false]),
+        (false, "<f>ROWS(_xlnm.Print_Area)</f><v>1</v>", "", &[false, true]),
+    ] {
+        let row = |cell: &str| format!(r#"<row r="1"><c r="A1">{cell}</c>{keep}</row>"#);
+        let (own, other) = (if own.is_empty() { "<v>0</v>" } else { own }, if other.is_empty() { "<v>0</v>" } else { other });
+        let input = book(&[("S", &row(own)), ("T", &row(other))], defs, "");
+        // a write first builds the graph, which the no-reader shortcut needs (m4)
+        for &write in writes {
+            let mut wb = Workbook::from_bytes(input.clone()).unwrap();
+            if write {
+                wb.worksheet().unwrap().cell_mut(4, 4).unwrap().set_number(7.0).unwrap();
+            }
+            wb.worksheet().unwrap().set_print_references(titles, &["S!$A$1:$A$3".into()]).unwrap();
+            let reader = if other == "<v>0</v>" { 0 } else { 1 };
+            let value = wb.worksheet_by_index(reader).unwrap().cell(0, 0).unwrap().unwrap().value().unwrap();
+            assert_eq!(value, CellValue::Empty, "the read does not return the old cache");
+            let out = wb.to_bytes().unwrap();
+            let xml = String::from_utf8(part(&out, &format!("xl/worksheets/sheet{}.xml", reader + 1))).unwrap();
+            assert!(xml.contains(r#"<c r="A1"><f>ROWS("#) && !xml.contains("<v>1</v>"), "{xml}");
+            assert!(xml.contains(keep), "{xml}");
+            assert!(String::from_utf8(part(&out, "xl/workbook.xml")).unwrap().contains("fullCalcOnLoad="));
+        }
+    }
+
+    // no reader: only the workbook part changes (and the written sheet). After a write the graph
+    // is built, so the call takes the no-reader shortcut (m4; review round 2, m1)
+    let input = book(&[("S", &format!(r#"<row r="1">{keep}</row>"#))], defs, "");
+    for write in [false, true] {
+        let mut wb = Workbook::from_bytes(input.clone()).unwrap();
+        if write {
+            wb.worksheet().unwrap().cell_mut(4, 4).unwrap().set_number(7.0).unwrap();
+        }
+        wb.worksheet().unwrap().set_print_references(false, &["S!$A$1:$A$3".into()]).unwrap();
+        let out = wb.to_bytes().unwrap();
+        assert_l1_except(&input, &out, if write { &["xl/workbook.xml", "xl/worksheets/sheet1.xml"][..] } else { &["xl/workbook.xml"] });
+        assert!(!String::from_utf8(part(&out, "xl/workbook.xml")).unwrap().contains("fullCalcOnLoad"));
+        assert!(String::from_utf8(part(&out, "xl/worksheets/sheet1.xml")).unwrap().contains(keep));
+    }
+}
+
+/// #628 M2/M1 (owner 2026-12-19): where the strip would refuse (iterative calculation, a rich-value
+/// or macro-sheet dependent), and with a UTF-16, DTD or malformed XML part (no part scan), the
+/// print-reference edit is `Ok` and changes only the definition in `xl/workbook.xml`, as before.
+#[test]
+fn print_reference_edit_refuses_nothing_new() {
+    let defs = r#"<definedName name="_xlnm.Print_Area" localSheetId="0">S!$A$1</definedName>"#;
+    let as_before = |input: &[u8], sheet: usize| {
+        let mut wb = Workbook::from_bytes(input.to_vec()).unwrap();
+        wb.worksheet_by_index(sheet).unwrap().set_print_references(false, &["S!$A$1:$A$3".into()]).unwrap();
+        let out = wb.to_bytes().unwrap();
+        assert_l1_except(input, &out, &["xl/workbook.xml"]);
+        let want = String::from_utf8(part(input, "xl/workbook.xml")).unwrap().replace(">S!$A$1<", ">S!$A$1:$A$3<");
+        assert_eq!(String::from_utf8(part(&out, "xl/workbook.xml")).unwrap(), want);
+    };
+    let iterate = r#"<calcPr iterate="1"/>"#;
+    for (cells, calc) in [
+        (r#"<c r="A1"><f>INDIRECT("B1")</f><v>1</v></c>"#, iterate),
+        (r#"<c r="A1"><f>CELL("filename",B1)</f><v>1</v></c>"#, iterate),
+        (r#"<c r="A1"><f>ROWS(Print_Area)</f><v>1</v></c>"#, iterate),
+        (r#"<c r="A1" vm="1"><f>ROWS(Print_Area)</f><v>1</v></c>"#, ""),
+    ] {
+        as_before(&book(&[("S", &format!(r#"<row r="1">{cells}</row>"#))], defs, calc), 0);
+    }
+    // a macro sheet's `Everything` formula (`RETURN()`) depends on the changed name
+    let input = read("poi/xlmmacro.xlsm");
+    let m = patched(&input, "xl/macrosheets/sheet1.xml", "<sheetData/>", r#"<sheetData><row r="1"><c r="A1"><f>RETURN()</f></c></row></sheetData>"#);
+    // (without its `mc:AlternateContent`, which the lens cannot order `definedNames` against)
+    let w = text(&input, "xl/workbook.xml");
+    let (from, to) = (w.find("<mc:AlternateContent").unwrap(), w.find("</mc:AlternateContent>").unwrap() + "</mc:AlternateContent>".len());
+    let w = format!("{}{}", &w[..from], &w[to..])
+        .replacen("</sheets>", r#"</sheets><definedNames><definedName name="_xlnm.Print_Area" localSheetId="1">S!$A$1</definedName></definedNames>"#, 1)
+        .into_bytes();
+    as_before(&rebuild(&input, &[("xl/macrosheets/sheet1.xml", m), ("xl/workbook.xml", w)]), 1);
+
+    let constant = book(&[("S", r#"<row r="1"><c r="A1"><v>1</v></c></row>"#)], defs, "");
+    let utf16: Vec<u8> = [0xFF, 0xFE].into_iter().chain("<a/>".encode_utf16().flat_map(u16::to_le_bytes)).collect();
+    for item in [utf16, br#"<!DOCTYPE a [<!ENTITY e "x">]><a>&e;</a>"#.to_vec(), b"<a><b></a>".to_vec()] {
+        as_before(&rebuild(&constant, &[("customXml/item1.xml", item)]), 0);
+    }
+}
+
 #[test]
 fn name_edit_linked_custom_property_refuses_atomically() {
     let defs = r#"<definedName name="Rate">S!$A$1</definedName>"#;
