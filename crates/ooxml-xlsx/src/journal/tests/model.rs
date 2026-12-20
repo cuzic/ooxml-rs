@@ -27,6 +27,10 @@ pub(crate) const FRESH: u32 = 1 << 21;
 /// Sheet ids of copies start past this (no Base or appended position reaches it).
 const COPY_SHEETS: usize = 1000;
 
+/// Sheet ids of added sheets (`add_sheet`, `add_chart_sheet`) start past this, below the
+/// copies' so `is_copy` stays false for them.
+const ADD_SHEETS: usize = 500;
+
 /// Is a model sheet id a copy's (ADR-0031 C1)?
 pub(crate) fn is_copy(id: usize) -> bool {
     id > COPY_SHEETS
@@ -97,13 +101,18 @@ impl StructOp {
 /// Position -> Base sheet id, and position -> line id on each Base sheet.
 #[derive(Clone, Debug, Default)]
 pub(crate) struct Model {
-    /// A permutation of a prefix of the Base sheet positions. Unlisted
-    /// positions are identity. Generated Move cases neither add nor delete.
+    /// Position -> sheet id for a prefix of the positions; unlisted positions are
+    /// identity (a Base sheet's id is its Base position). Follows every accepted
+    /// move, delete, add and copy: a deleted sheet's id leaves, and an added
+    /// sheet or a copy takes a fresh id (`ADD_SHEETS + k`, `COPY_SHEETS + k`)
+    /// at its position, so no two sheets share an id.
     sheets: Vec<usize>,
     axes: BTreeMap<(usize, bool), Vec<u32>>,
     next_fresh: u32,
     /// Copies so far: the `k`-th copy's sheet id is `COPY_SHEETS + k`.
     copies: usize,
+    /// Added sheets so far: the `k`-th one's sheet id is `ADD_SHEETS + k`.
+    adds: usize,
     /// id -> position per axis, built on first use after an `apply` (a lookup
     /// aid for the debug-build cost of scanning the vector per cell; the
     /// vectors above stay the model).
@@ -162,8 +171,16 @@ impl Model {
         // counter its structural ops draw from (`new_sheet_ids`), so the model's counter
         // moves with it; without this, a fresh line after an added sheet has a different
         // id on the two sides.
-        if let OpKind::Sheet(SheetCall::Add { .. } | SheetCall::AddChart { .. }) = input.kind {
+        // An added sheet takes a fresh id at its position, as a copy does, so a sheet
+        // added mid-book after a delete does not share an id with the sheet there (PR #661
+        // round 1 m1). Its lines keep the identity map: it has no cells to name yet.
+        if let OpKind::Sheet(SheetCall::Add { position, .. } | SheetCall::AddChart { position, .. }) = input.kind {
             self.next_fresh += 1 + MAX_ROWS + MAX_COLS;
+            self.sheets.extend(self.sheets.len()..sheets_before);
+            self.adds += 1;
+            self.sheets.insert(position, ADD_SHEETS + self.adds);
+            self.inverse.borrow_mut().clear();
+            return;
         }
         if let OpKind::Sheet(SheetCall::Move { to }) = input.kind
             && input.sheet != to
