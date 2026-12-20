@@ -1011,8 +1011,18 @@ task specs, review and merge as for every PR.
     `a_copys_inherited_cells_are_canonicalized_as_the_sources` (copy then save, save then copy,
     and the sequential `Workbook`, all equal to the source's cell),
     `tables::a_session_cell_after_a_table_rename_is_canonicalized`,
-    `a_carried_base_cell_keeps_its_base_s0_and_order`. Out of scope (#664 round 1): a Base cell
-    re-parsed by a table rename is still read against the re-parsed text.
+    `a_carried_base_cell_keeps_its_base_s0_and_order`. A Base cell re-parsed by a table rename
+    (#665): the rename serializes the sheets it rewrites and parses the text again, so a cell
+    edited before it became a clean node whose open tag was the edited one; C7 skipped it and
+    kept, e.g., `s="0"` on a cell whose Base had no `s`. Now the Journal takes, just before a
+    table rename (`rename_table`, `rename_table_column`), the Base open tag of every edited
+    cell (`Workbook::edited_cell_tags`: a dirty `c` with `r`; `None` for one the session made)
+    by cell id; the first rename's tag is kept until the save or a replay. Commit passes these
+    tags with the no-Base cells to `canonicalize_cells` (`bases`, sorted; no-Base wins), which
+    canonicalizes such a cell even when clean and reads its `s` and attribute order from the
+    given tag. A cell not edited before the rename keeps its bytes (its re-parsed text is the
+    Base's). Rows the rename made clean are not re-ordered (`canonicalize_rows_cols` reads
+    `own_dirty`). Test: `tables::a_base_cell_after_a_table_rename_is_canonicalized_against_the_base`.
   - *GUIDs.* `GuidSource::{Draw, Record, Replay}` as §6.3. A replay short of GUIDs is
     `Malformed` from the call (the Journal reports `Internal`); leftovers after the call are
     `Internal`. `state_diff` refuses a workbook not in `Draw`. In test builds only, a Journal

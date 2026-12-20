@@ -45,6 +45,10 @@ use crate::error::{Error, Result};
 use crate::reference::{CellIndex, CellRange};
 use crate::workbook::Workbook;
 
+/// Cells with the Base open tag C7 reads for them (`None`: no Base cell),
+/// sorted by cell: [`Workbook::canonicalize_cells`]'s `bases`.
+pub(crate) type BaseTags = Vec<(CellIndex, Option<Box<str>>)>;
+
 /// The attributes of a cell that a canonical rebuild can copy. A cell with
 /// another attribute keeps its node (only `s` is normalized on it).
 const COPIED: [ooxml_core::QName; 6] = [
@@ -160,7 +164,12 @@ pub(crate) fn attr_rule(doc: &XmlDocument, node: &RawNode) -> AttrRule {
 /// and is not "changed" for attribute order (ADR-0024 decision 7, J2b).
 pub(crate) fn attr_rule_ignoring(doc: &XmlDocument, node: &RawNode, ignored: &[&str]) -> AttrRule {
     let Some(span) = node.span() else { return AttrRule::Schema };
-    let Some(src) = doc.source().get(span.start..span.open_end).and_then(source_attrs) else {
+    attr_rule_of(doc.source().get(span.start..span.open_end), node, ignored)
+}
+
+/// [`attr_rule_ignoring`] against the Base open tag `tag` (`None`: unreadable).
+fn attr_rule_of(tag: Option<&str>, node: &RawNode, ignored: &[&str]) -> AttrRule {
+    let Some(src) = tag.and_then(source_attrs) else {
         return AttrRule::Skip;
     };
     let mut now: Vec<(String, String)> = node.attrs().iter().map(|a| (qualified(a), a.value().to_owned())).collect();
@@ -187,13 +196,17 @@ pub(crate) fn apply_rule<E: ElementSpec>(lens: &mut LensMut<'_, E>, order: &[&st
 
 /// Puts the attributes of the changed cell at `path` in `c` schema order
 /// (`r s t cm vm ph`), or restores the Base order when the attributes equal the Base's
-/// (never under `no_base`: the node's source text is not a Base).
-fn order_cell_attrs(doc: &mut XmlDocument, path: &[usize; 3], no_base: bool) {
-    let rule = if no_base { AttrRule::Schema } else { doc.root().children()[path[0]]
+/// (`base`: the Base open tag the caller gave, see [`Plan`]; `Some(None)` is schema order).
+fn order_cell_attrs(doc: &mut XmlDocument, path: &[usize; 3], base: Option<Option<&str>>) {
+    let rule = doc.root().children()[path[0]]
         .as_element()
         .and_then(|e| e.children()[path[1]].as_element())
         .and_then(|e| e.children()[path[2]].as_element())
-        .map_or(AttrRule::Skip, |c| attr_rule(doc, c)) };
+        .map_or(AttrRule::Skip, |c| match base {
+            None => attr_rule(doc, c),
+            Some(None) => AttrRule::Schema,
+            Some(tag) => attr_rule_of(tag, c, &[]),
+        });
     let mut cell = doc.lens_mut_at::<sml::Cell>(path).expect("the located cell");
     apply_rule(&mut cell, &CELL_ATTR_ORDER, &rule);
 }
@@ -242,11 +255,11 @@ fn source_s(tag: &str) -> Option<String> {
     }
 }
 
-/// Did the Base node of `cell` have an `s`? `None`: there is no Base node.
-fn base_has_s(doc: &XmlDocument, cell: &RawNode) -> Option<bool> {
+/// The open tag of the Base node of `cell` in the part's source text. `None`:
+/// there is no Base node.
+fn base_tag<'d>(doc: &'d XmlDocument, cell: &RawNode) -> Option<&'d str> {
     let span = cell.span()?;
-    let tag = doc.source().get(span.start..span.open_end)?;
-    Some(source_s(tag).is_some())
+    doc.source().get(span.start..span.open_end)
 }
 
 /// Does `s` index `xf` 0? An absent `s` does.
@@ -271,16 +284,19 @@ impl Workbook {
     /// in any order and repeat. `Err` for a sheet whose cells cannot be
     /// located (the refusals of any cell edit); nothing changes then.
     ///
-    /// A cell also in `no_base` (sorted, for a binary search: the save stays
-    /// linear in the changed set) has no Base cell (a carried mark with
-    /// `base_s: None`, as `copy_sheet` gives a copy's inherited cells, ADR-0031
-    /// §6.2): it is canonicalized even when its node is clean, and its `s`
-    /// follows the "no Base node" rule whatever text the node was parsed from.
+    /// A cell also in `bases` (sorted by cell, for a binary search: the save
+    /// stays linear in the changed set) has its Base open tag given there, not
+    /// read from the node's source text: `None` for no Base cell (a carried
+    /// mark with `base_s: None`, as `copy_sheet` gives a copy's inherited
+    /// cells, ADR-0031 §6.2), or the tag the cell had before a table rename
+    /// re-parsed the sheet (#665). It is canonicalized even when its node is
+    /// clean, and its `s` and attribute order follow that tag whatever text the
+    /// node was parsed from.
     pub(crate) fn canonicalize_cells(
         &mut self,
         sheet: usize,
         cells: impl IntoIterator<Item = CellIndex>,
-        no_base: &[CellIndex],
+        bases: &[(CellIndex, Option<Box<str>>)],
     ) -> Result<()> {
         self.check_poisoned()?;
         self.ensure_index(sheet)?;
@@ -288,7 +304,7 @@ impl Workbook {
             .part
             .clone()
             .ok_or_else(|| Error::Malformed("worksheet part".into()))?;
-        debug_assert!(no_base.is_sorted(), "`no_base` is sorted");
+        debug_assert!(bases.is_sorted_by_key(|(c, _)| *c), "`bases` is sorted");
         // locate first, so that an `Err` changes nothing
         let mut paths = Vec::new();
         {
@@ -302,17 +318,46 @@ impl Workbook {
             for at in cells {
                 let loc = crate::worksheet::locate(doc, index, &part, at)?;
                 if let (Some(si), Some(ri), Some(ci)) = (sd, loc.row, loc.cell) {
-                    paths.push(([si, ri, ci], no_base.binary_search(&at).is_ok()));
+                    let base = bases.binary_search_by_key(&at, |(c, _)| *c).ok().map(|i| bases[i].1.as_deref());
+                    paths.push(([si, ri, ci], base));
                 }
             }
         }
         paths.sort_unstable();
         paths.dedup_by_key(|(path, _)| *path);
         let doc = self.pkg.xml_part_mut(&part)?;
-        for (path, no_base) in paths {
-            canonicalize_at(doc, path, no_base);
+        for (path, base) in paths {
+            canonicalize_at(doc, path, base);
         }
         Ok(())
+    }
+
+    /// The Base open tag [`Self::canonicalize_cells`] would read for each
+    /// edited `c` of `sheet` (a dirty subtree): the source text of its open
+    /// tag, `None` for a node the session created. A table rename re-parses
+    /// the sheet's text, after which every node is clean with an open tag from
+    /// that text (#665); the Journal takes these just before, as the `bases`
+    /// of the save. A cell without `r` is left out (C7 keeps its node as the
+    /// rename left it). Changes nothing.
+    pub(crate) fn edited_cell_tags(&mut self, sheet: usize) -> Result<Vec<(CellIndex, Option<Box<str>>)>> {
+        self.check_poisoned()?;
+        let Some(part) = self.sheets.get(sheet).and_then(|s| s.part.clone()) else {
+            return Ok(Vec::new());
+        };
+        if !matches!(self.pkg.state(&part), Some(ooxml_core::PartStateKind::Parsed { dirty: true })) {
+            return Ok(Vec::new());
+        }
+        let doc = self.pkg.xml_part(&part)?;
+        let mut out = Vec::new();
+        let rows = doc.root().elements().filter(|e| e.is(sml::SheetData::QNAME)).flat_map(|sd| sd.elements());
+        for row in rows.filter(|r| r.is(sml::Row::QNAME) && r.subtree_dirty()) {
+            for c in row.elements().filter(|c| c.is(sml::Cell::QNAME) && c.subtree_dirty()) {
+                if let Some(Ok(at)) = c.attr(sml::Cell::ATTR_R).map(CellIndex::parse) {
+                    out.push((at, base_tag(doc, c).map(Box::from)));
+                }
+            }
+        }
+        Ok(out)
     }
 
     /// Grows `dimension/@ref` of `sheet` to cover `cells` (ADR-0024 C5, §6.1).
@@ -440,21 +485,24 @@ struct Plan {
     rebuild: Option<Vec<(ooxml_core::QName, String)>>,
 }
 
-fn plan(doc: &XmlDocument, path: &[usize; 3], no_base: bool) -> Option<Plan> {
+/// `base`: the Base open tag the caller gave (`Some(None)`: no Base cell), or
+/// `None` to read it from the node's span.
+fn plan(doc: &XmlDocument, path: &[usize; 3], base: Option<Option<&str>>) -> Option<Plan> {
     let cell = doc.root().children()[path[0]].as_element()?.children()[path[1]]
         .as_element()?
         .children()[path[2]]
         .as_element()?;
-    if !cell.subtree_dirty() && !no_base {
+    if !cell.subtree_dirty() && base.is_none() {
         return None;
     }
+    let base = base.unwrap_or_else(|| base_tag(doc, cell));
     let cur_s = cell.attr(sml::Cell::ATTR_S);
     #[cfg(test)]
     let keeps_s0 = crate::mutant_hooks::on(crate::mutant_hooks::Hook::C7KeepsS0);
     #[cfg(not(test))]
     let keeps_s0 = false;
     let s = if is_xf0(cur_s) && !keeps_s0 {
-        (!no_base && base_has_s(doc, cell) == Some(true)).then(|| "0".to_owned())
+        base.is_some_and(|t| source_s(t).is_some()).then(|| "0".to_owned())
     } else {
         cur_s.map(str::to_owned)
     };
@@ -485,8 +533,8 @@ fn plan(doc: &XmlDocument, path: &[usize; 3], no_base: bool) -> Option<Plan> {
 
 /// Canonicalizes the `c` at `path` (sheetData, row, cell item indices).
 /// Replacing keeps the item index, so the other paths stay valid.
-fn canonicalize_at(doc: &mut XmlDocument, path: [usize; 3], no_base: bool) {
-    let Some(Plan { s, rebuild }) = plan(doc, &path, no_base) else {
+fn canonicalize_at(doc: &mut XmlDocument, path: [usize; 3], base: Option<Option<&str>>) {
+    let Some(Plan { s, rebuild }) = plan(doc, &path, base) else {
         return;
     };
     if let Some(attrs) = rebuild {
@@ -510,7 +558,7 @@ fn canonicalize_at(doc: &mut XmlDocument, path: [usize; 3], no_base: bool) {
         }
     }
     set_s(doc, &path, s.as_deref());
-    order_cell_attrs(doc, &path, no_base);
+    order_cell_attrs(doc, &path, base);
 }
 
 /// Sets or removes `s` on the cell at `path`; writes nothing when it already is so.

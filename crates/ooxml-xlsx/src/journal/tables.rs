@@ -55,6 +55,8 @@ impl Journal {
         let targets = if on(mutant!(HeaderNotTarget)) { Vec::new() } else { cells };
         let fresh = self.target_snapshots(sheet, &targets, seq);
         let formula_before = self.formula_echo_texts().map_err(internal)?;
+        // the call re-parses the sheets it rewrites: C7 keeps reading the Base tags (#665)
+        let tags = self.edited_cell_tags().map_err(internal)?;
         if let Err(e) = super::op::apply_seq(&mut self.shadow, input) {
             if self.shadow.check_poisoned().is_err() {
                 return Err(internal(e));
@@ -68,6 +70,9 @@ impl Journal {
         // the call read the header through the index the snapshot needed, as `accept_barrier`
         let fresh = fresh.ok_or_else(|| internal(Error::Malformed("a table rename was accepted, its header unread".into())))?;
         let calc = self.calc_by_id(calc);
+        for (k, tag) in tags {
+            self.rename_tags.entry(k).or_insert(tag);
+        }
         if !on(mutant!(TableRenameNoRecord)) {
             self.calcs.insert(seq, calc);
         }

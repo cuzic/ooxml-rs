@@ -285,6 +285,7 @@ impl Journal {
         self.calcs.clear();
         self.epoch = super::ids::Epoch(0);
         self.carried.clear();
+        self.rename_tags.clear();
         self.dead_fx_changed = false;
         self.in_splice = false;
         self.quiet_keys = false;

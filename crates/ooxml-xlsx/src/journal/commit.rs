@@ -661,22 +661,40 @@ impl Journal {
         by
     }
 
-    /// C7's cells without a Base cell, sorted per sheet: carried with
-    /// `base_s: None`. A copy's inherited cells are clean nodes parsed from the
-    /// copy's own text, which C7 must not read as their Base (ADR-0031 §6.2, #660).
-    /// So are cells the session made, once an op re-parses the sheet's text
-    /// (a table rename rewriting formulas, PR #664 round 1 m1).
-    fn c7_no_base(&self) -> BTreeMap<usize, Vec<CellIndex>> {
-        let mut by: BTreeMap<usize, Vec<CellIndex>> = BTreeMap::new();
+    /// C7's Base open tags that the shadow's text no longer has, sorted per
+    /// sheet. Carried with `base_s: None` has no Base cell (`None`): a copy's
+    /// inherited cells are clean nodes parsed from the copy's own text, which
+    /// C7 must not read as their Base (ADR-0031 §6.2, #660). A table rename
+    /// re-parses the sheets' text, so a cell edited before it has the tag
+    /// taken then (`rename_tags`, #665); one the session made has none (PR
+    /// #664 round 1 m1). The no-Base rule wins over a tag.
+    fn c7_bases(&self) -> BTreeMap<usize, crate::canonical::BaseTags> {
+        let mut by: BTreeMap<usize, BTreeMap<CellIndex, Option<Box<str>>>> = BTreeMap::new();
+        for (k, tag) in &self.rename_tags {
+            if let Some((sheet, at)) = self.cell_index(k) {
+                by.entry(sheet).or_default().insert(at, tag.clone());
+            }
+        }
         for (k, c) in &self.carried {
             if c.base_s.is_none()
                 && let Some((sheet, at)) = self.cell_index(k)
             {
-                by.entry(sheet).or_default().push(at);
+                by.entry(sheet).or_default().insert(at, None);
             }
         }
-        by.values_mut().for_each(|v| v.sort_unstable());
-        by
+        by.into_iter().map(|(s, m)| (s, m.into_iter().collect())).collect()
+    }
+
+    /// The Base open tag of every edited cell of the shadow, read before a
+    /// table rename re-parses the sheets (#665), for `rename_tags`.
+    pub(super) fn edited_cell_tags(&mut self) -> Result<Vec<(CellKey, Option<Box<str>>)>> {
+        let mut out = Vec::new();
+        for sheet in 0..self.sheets.len() {
+            for (at, tag) in self.shadow.edited_cell_tags(sheet)? {
+                out.push((self.cell_key(sheet, at), tag));
+            }
+        }
+        Ok(out)
     }
 
     #[cfg(test)]
@@ -836,10 +854,10 @@ impl Journal {
         #[cfg(not(test))]
         let skip_c7 = false;
         if !skip_c7 {
-            let no_base = self.c7_no_base();
+            let bases = self.c7_bases();
             for (sheet, cells) in self.c7_cells() {
-                let nb = no_base.get(&sheet).map_or(&[][..], Vec::as_slice);
-                self.shadow.canonicalize_cells(sheet, cells, nb)?;
+                let b = bases.get(&sheet).map_or(&[][..], Vec::as_slice);
+                self.shadow.canonicalize_cells(sheet, cells, b)?;
             }
         }
         // canonical attribute order of the rows and cols the session touched
@@ -996,6 +1014,7 @@ impl Journal {
         // a save clears every mark and starts epoch 0 (§10.1); ids keep their
         // names, so the vectors stay, and are the maps a replay starts from
         self.carried.clear();
+        self.rename_tags.clear();
         self.calcs.clear();
         self.dead_fx_changed = false;
         self.epoch = super::ids::Epoch(0);

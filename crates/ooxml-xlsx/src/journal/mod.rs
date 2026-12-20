@@ -185,6 +185,11 @@ pub(crate) struct Journal {
     epoch: Epoch,
     /// Carried marks of cells whose snapshot a structural op closed.
     carried: BTreeMap<CellKey, Carry>,
+    /// The Base open tag of each cell that was edited when a table rename
+    /// re-parsed the sheets (`None`: the session made the cell), the first
+    /// rename's: C7 reads it in place of the re-parsed text (#665). Cleared
+    /// with the carried marks.
+    rename_tags: BTreeMap<CellKey, Option<Box<str>>>,
     /// A cell whose id died had a formula-ness different from the Base's
     /// (R3's calcChain test; the cell itself is gone).
     dead_fx_changed: bool,
@@ -374,6 +379,7 @@ impl Journal {
             mark_maps,
             epoch: Epoch(0),
             carried: BTreeMap::new(),
+            rename_tags: BTreeMap::new(),
             dead_fx_changed: false,
             in_splice: false,
             log: Vec::new(),
