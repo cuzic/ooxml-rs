@@ -271,7 +271,8 @@ impl Workbook {
     /// in any order and repeat. `Err` for a sheet whose cells cannot be
     /// located (the refusals of any cell edit); nothing changes then.
     ///
-    /// A cell also in `no_base` has no Base cell (a carried mark with
+    /// A cell also in `no_base` (sorted, for a binary search: the save stays
+    /// linear in the changed set) has no Base cell (a carried mark with
     /// `base_s: None`, as `copy_sheet` gives a copy's inherited cells, ADR-0031
     /// §6.2): it is canonicalized even when its node is clean, and its `s`
     /// follows the "no Base node" rule whatever text the node was parsed from.
@@ -287,6 +288,7 @@ impl Workbook {
             .part
             .clone()
             .ok_or_else(|| Error::Malformed("worksheet part".into()))?;
+        debug_assert!(no_base.is_sorted(), "`no_base` is sorted");
         // locate first, so that an `Err` changes nothing
         let mut paths = Vec::new();
         {
@@ -300,7 +302,7 @@ impl Workbook {
             for at in cells {
                 let loc = crate::worksheet::locate(doc, index, &part, at)?;
                 if let (Some(si), Some(ri), Some(ci)) = (sd, loc.row, loc.cell) {
-                    paths.push(([si, ri, ci], no_base.contains(&at)));
+                    paths.push(([si, ri, ci], no_base.binary_search(&at).is_ok()));
                 }
             }
         }

@@ -661,9 +661,11 @@ impl Journal {
         by
     }
 
-    /// C7's cells without a Base cell: carried with `base_s: None`. A copy's
-    /// inherited cells are clean nodes parsed from the copy's own text, which
-    /// C7 must not read as their Base (ADR-0031 §6.2, #660).
+    /// C7's cells without a Base cell, sorted per sheet: carried with
+    /// `base_s: None`. A copy's inherited cells are clean nodes parsed from the
+    /// copy's own text, which C7 must not read as their Base (ADR-0031 §6.2, #660).
+    /// So are cells the session made, once an op re-parses the sheet's text
+    /// (a table rename rewriting formulas, PR #664 round 1 m1).
     fn c7_no_base(&self) -> BTreeMap<usize, Vec<CellIndex>> {
         let mut by: BTreeMap<usize, Vec<CellIndex>> = BTreeMap::new();
         for (k, c) in &self.carried {
@@ -673,6 +675,7 @@ impl Journal {
                 by.entry(sheet).or_default().push(at);
             }
         }
+        by.values_mut().for_each(|v| v.sort_unstable());
         by
     }
 

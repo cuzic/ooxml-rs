@@ -17,6 +17,21 @@ pub(super) fn rename(old: &str, new: &str) -> OpInput {
     OpInput { sheet: 0, kind: OpKind::Table(TableCall::Rename { old: old.into(), new: new.into() }) }
 }
 
+/// PR #664 round 1 m1: a cell the session made (`D2`, no Base cell) is a clean node after a
+/// table rename re-parses the sheet; C7 still takes it as having no Base and drops its
+/// `s="0"` (before #664 it was skipped and kept `s="0"`).
+#[test]
+fn a_session_cell_after_a_table_rename_is_canonicalized() {
+    let base = sales_base();
+    assert!(!sheet1(&base).contains(r#"<c r="D2""#), "D2 has no Base cell");
+    let ops = vec![c1("D2", CellCall::StyleIndex(0)), rename("Sales", "Ts")];
+    let mut j = Journal::open(base).unwrap();
+    run_ops(&mut j, &ops);
+    let out = j.save().unwrap();
+    let xml = sheet1(&out);
+    assert!(xml.contains(r#"<c r="D2"/>"#), "{xml}");
+}
+
 pub(super) fn rename_col(table: &str, old: &str, new: &str) -> OpInput {
     OpInput { sheet: 0, kind: OpKind::Table(TableCall::RenameColumn { table: table.into(), old: old.into(), new: new.into() }) }
 }

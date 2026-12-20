@@ -1002,10 +1002,17 @@ task specs, review and merge as for every PR.
     order of the source's pre-save text (the bytes also depended on a save before the copy).
     Now Commit passes every carried cell with `base_s = None` to `canonicalize_cells` as
     "no Base": it is canonicalized even when clean, its `xf` 0 `s` is dropped, and its
-    attributes take schema order (the node's text is not a Base order to restore). Such a cell
-    that the session created is unchanged by this (it never had a source span). Test:
+    attributes take schema order (the node's text is not a Base order to restore). The same
+    goes for a cell the session created once an op re-parses the sheet's text (a table rename
+    rewriting formulas): it was a clean node that C7 skipped, keeping `s="0"`, and is now
+    canonicalized as C7 decides (PR #664 round 1 m1). A carried cell with a Base cell
+    (`base_s: Some`) keeps the Base rules (round 1 m2). The `no_base` list is sorted and
+    binary-searched, so C7 stays linear in the changed set (round 1 M1). Tests:
     `a_copys_inherited_cells_are_canonicalized_as_the_sources` (copy then save, save then copy,
-    and the sequential `Workbook`, all equal to the source's cell).
+    and the sequential `Workbook`, all equal to the source's cell),
+    `tables::a_session_cell_after_a_table_rename_is_canonicalized`,
+    `a_carried_base_cell_keeps_its_base_s0_and_order`. Out of scope (#664 round 1): a Base cell
+    re-parsed by a table rename is still read against the re-parsed text.
   - *GUIDs.* `GuidSource::{Draw, Record, Replay}` as §6.3. A replay short of GUIDs is
     `Malformed` from the call (the Journal reports `Internal`); leftovers after the call are
     `Internal`. `state_diff` refuses a workbook not in `Draw`. In test builds only, a Journal

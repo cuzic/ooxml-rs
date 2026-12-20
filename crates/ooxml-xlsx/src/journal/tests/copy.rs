@@ -255,6 +255,21 @@ fn a_copys_inherited_cells_are_canonicalized_as_the_sources() {
     }
 }
 
+/// PR #664 round 1 m2: a carried cell with a Base cell (`base_s: Some`) is not "no Base": the
+/// source's `<c r="A1" t="b" s="0">`, written and carried by the copy, keeps `s="0"` and the
+/// Base attribute order.
+#[test]
+fn a_carried_base_cell_keeps_its_base_s0_and_order() {
+    let s1 = r#"<dimension ref="A1"/><sheetData><row r="1"><c r="A1" t="b" s="0"><v>1</v></c></row></sheetData>"#.to_owned();
+    let base = package(&[("Sheet1", s1)], &[plain("x")], None, &custom_styles(false));
+    let ops = vec![c1("A1", CellCall::Bool(false)), copy(0, "Cp0", 1)];
+    let mut j = Journal::open(base.clone()).unwrap();
+    run_ops(&mut j, &ops);
+    assert!(j.carried[&j.cell_key(0, at("A1"))].base_s.is_some());
+    let out = save(&base, &ops, None);
+    assert_eq!(cell_xml(&sheet_xml(&out, "Sheet1"), "A1").as_deref(), Some(r#"<c r="A1" t="b" s="0"><v>0</v></c>"#));
+}
+
 /// A source cell cleared by the session (the `c` stays, emptied) gives the copy's cell a
 /// content mark: its dependents on the copy are seeds (R3), as sequentially.
 #[test]
