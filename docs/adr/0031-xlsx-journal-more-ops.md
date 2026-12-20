@@ -1075,11 +1075,11 @@ task specs, review and merge as for every PR.
     `Doc::with_copies`. A refused splice draws ids the model does not see, so a copy after one
     is held to P only (`a_copy_after_a_refused_splice_is_held_to_p`). Floor in `across_structural_ops_reaches_every_kind`;
     `CopyNoInheritance` is killed by `the_generated_cases_catch_copy_no_inheritance`. A case
-    where a copy runs after L's noise on `Sheet1` is held to P and the predicates, not to bytes:
-    the copy takes the source's cells as the shadow holds them, and two shapes leave bytes there
-    that the source's own save normalizes (variant 3's round trip leaves `s="0"`; a style the
-    noise added and dropped reorders a later style write's attributes on the copy). Open
-    question in the PR.
+    where a copy runs after L's noise on `Sheet1` was first held to P and the predicates only:
+    C1's C7 left the copy's inherited cells as the shadow held them (variant 3's round trip left
+    `s="0"`; a style the noise added and dropped reordered a later style write's attributes),
+    a departure from §6.2 (#659 round 1 m1), not an allowed difference. #660 (PR #664) fixed
+    the library, and oracle 11 byte-asserts those cases again.
 - **P — public methods (PR for `impl/xlsx-journal-public-p`).** As §9 decides: the public
   `Journal` gains `set_global_defined_name`, `set_defined_name`, `set_global_defined_names`,
   `set_defined_names`, `set_print_references(sheet, titles, formulas)`, `set_tab_color`,

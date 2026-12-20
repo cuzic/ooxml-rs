@@ -150,8 +150,6 @@ struct ARun {
     copies_ok: u32,
     /// The copy's cell of a `Sheet1` Base cell, by the copying F op (#640).
     copy_cells: HashMap<(usize, CellIndex), CellId>,
-    /// A copy ran after L's noise or round trip on `Sheet1` (see `check_with`).
-    noise_copied: bool,
 }
 
 fn base_id(c: CellIndex) -> (RowId, ColId) {
@@ -172,8 +170,8 @@ fn run(p: &APlan, with_noise: bool, strict: bool, f_ok: &[bool], m: Option<SaveM
     let mut j = Journal::open(p.base.clone()).map_err(|e| format!("open: {e:?}"))?;
     j.mutant = m;
     j.sheet_mutant = sm;
-    let mut out = ARun { bytes: Vec::new(), f_results: Vec::new(), first_touch: HashMap::new(), spanning: 0, closed: 0, structural_ok: 0, epoch_ops_ok: 0, rec: None, copies_ok: 0, copy_cells: HashMap::new(), noise_copied: false };
-    let (mut source_noise, mut refused_splice) = (false, false);
+    let mut out = ARun { bytes: Vec::new(), f_results: Vec::new(), first_touch: HashMap::new(), spanning: 0, closed: 0, structural_ok: 0, epoch_ops_ok: 0, rec: None, copies_ok: 0, copy_cells: HashMap::new() };
+    let mut refused_splice = false;
     let (mut model, mut model_ok, mut struct_ok) = (Model::identity(), true, false);
     let mut open_epoch: HashMap<usize, u32> = HashMap::new();
     let mut last_f = 0usize;
@@ -210,7 +208,6 @@ fn run(p: &APlan, with_noise: bool, strict: bool, f_ok: &[bool], m: Option<SaveM
                             OpKind::Splice { .. } => model_ok = false,
                             &OpKind::Sheet(SheetCall::Copy { source, position: to, .. }) => {
                                 out.copies_ok += 1;
-                                out.noise_copied |= source_noise;
                                 let (src, cp) = (j.sheet_id(source), j.sheet_id(to));
                                 for b in (0..16).flat_map(|row| (0..8).map(move |col| CellIndex { row, col })) {
                                     if let Some(at) = position(&j, source, b) {
@@ -265,7 +262,6 @@ fn run(p: &APlan, with_noise: bool, strict: bool, f_ok: &[bool], m: Option<SaveM
             Step::It(It::Rt { sheet, a1, patch }) if with_noise => {
                 let snap = j.shadow_mut().snapshot_cell(*sheet, at(a1)).map_err(|e| format!("snapshot {a1}: {e:?}"))?;
                 let Some(node) = snap.node() else { continue };
-                source_noise |= *sheet == 0;
                 let cur = node.attr(ooxml_core::QName::new("", "s")).and_then(|v| v.parse::<u32>().ok()).unwrap_or(0);
                 for call in [patch.clone(), CellCall::StyleIndex(cur)] {
                     if let Err(e) = j.append(Api::Native, cell(*sheet, a1, call.clone()))
@@ -285,7 +281,6 @@ fn run(p: &APlan, with_noise: bool, strict: bool, f_ok: &[bool], m: Option<SaveM
                     Some(i) => out.copy_cells[&(i, b.base)],
                 };
                 let (sheet, pos) = locate(&j, id).ok_or_else(|| format!("noise cell {:?} (copy {:?}) is dead (after F op {last_f})", b.base, b.copy))?;
-                source_noise |= b.copy.is_none() && sheet == 0;
                 if *from == 0 {
                     open_epoch.insert(*blk, j.epoch.0);
                 }
@@ -514,8 +509,6 @@ struct Counts {
     copy_blocks: u32,
     /// P-only cases with a copy whose predicates ran.
     copy_predicates_checked: u32,
-    /// Cases held to P only because a copy ran after L's noise on `Sheet1`.
-    noise_copied: u32,
     by_variant: [u32; 5],
 }
 
@@ -550,13 +543,9 @@ fn check_with(case: &ACase, counts: &mut Counts, m: Option<SaveMutant>, sm: Opti
     counts.epoch_ops_ok += fo.epoch_ops_ok;
     counts.copies_ok += fo.copies_ok;
     counts.copy_blocks += p.blocks.iter().filter(|b| b.copy.is_some()).count() as u32;
-    // shortcut: a copy takes the source's cells as the shadow holds them, and L's noise before
-    // it can leave bytes there that the source's own save normalizes (variant 3's round trip
-    // leaves `s="0"`; a style the noise added and dropped reorders a later style write's
-    // attributes): such a case is held to P and the predicates only; byte-assert it again once
-    // the owner settles the PR's open question
-    counts.noise_copied += u32::from(lo.noise_copied);
-    if lo.spanning == 0 && strict && !lo.noise_copied {
+    // a copy after L's noise on `Sheet1` is byte-asserted too: C7 canonicalizes the copy's
+    // inherited cells as the source's (#660)
+    if lo.spanning == 0 && strict {
         counts.byte_asserted += 1;
         if fo.bytes != lo.bytes {
             return Err(format!("every block is inside one epoch, but the outputs differ in bytes: {}", byte_diff(&fo.bytes, &lo.bytes)));
