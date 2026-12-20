@@ -116,10 +116,10 @@ impl Location {
             && self.rename != Rule::Unaffected
     }
 
-    pub(crate) fn matches(
+    pub(crate) fn matches<S: AsRef<str>>(
         &self,
         kind: PartKind,
-        path: &[(String, String)],
+        path: &[(S, S)],
         attr: Option<&str>,
         uri: Option<&str>,
     ) -> bool {
@@ -138,7 +138,7 @@ impl Location {
             && path[path.len() - self.path.len()..]
                 .iter()
                 .zip(self.path)
-                .all(|((ns, name), (n, l))| ns == n && name == l)
+                .all(|((ns, name), (n, l))| ns.as_ref() == *n && name.as_ref() == *l)
             && match (self.extension, uri) {
                 (Some(expected), Some(actual)) => expected.eq_ignore_ascii_case(actual),
                 (None, _) => true,
@@ -512,9 +512,9 @@ pub(crate) fn sheet_rewrites(id: u8, deleting: bool) -> impl Iterator<Item = &'s
         .filter(move |row| row.id == id && row.sheet_rule(deleting) == Rule::Rewrite)
 }
 
-pub(crate) fn find(
+pub(crate) fn find<S: AsRef<str>>(
     kind: PartKind,
-    path: &[(String, String)],
+    path: &[(S, S)],
     attr: Option<&str>,
     uri: Option<&str>,
 ) -> Option<&'static Location> {
@@ -612,6 +612,31 @@ mod tests {
     use super::*;
 
     const ADR: &str = include_str!("../../../docs/adr/0018-xlsx-phase7-structural-edits.md");
+
+    /// ADR-0031 §8 item 1: `copy_sheet`'s walk skips `sheetData` when no table is copied and
+    /// visits only the cells' `f` children otherwise, because the only formula location under
+    /// `sheetData` is a cell's `f` text, which takes no sheet prefix (rows 21, 46, 47).
+    #[test]
+    fn sheet_data_holds_only_cell_formulas() {
+        let under: Vec<_> = LOCATIONS
+            .iter()
+            .filter(|row| row.part == PartKind::Worksheet && row.syntax == Syntax::Formula)
+            .filter(|row| row.path.len() >= 2 && row.path[1] == (SML, "sheetData"))
+            .map(|row| (row.id, row.path, row.attr))
+            .collect();
+        assert_eq!(
+            under,
+            [(4, &[(SML, "worksheet"), (SML, "sheetData"), (SML, "row"), (SML, "c"), (SML, "f")][..], None)]
+        );
+        // anchored: a worksheet row matches only at its own depth
+        assert!(LOCATIONS.iter().filter(|row| row.part == PartKind::Worksheet).all(|row| row.path.first() == Some(&(SML, "worksheet"))));
+        // ... and at that depth only: row 4's path under an extension of a cell (every worksheet
+        // row's path is a suffix of `sheetData/row/c/extLst/ext/<it>`) matches no row
+        let row4 = [(SML, "worksheet"), (SML, "sheetData"), (SML, "row"), (SML, "c"), (SML, "f")];
+        let deep: Vec<_> = row4[..4].iter().chain(&[(SML, "extLst"), (SML, "ext")]).chain(&row4).copied().collect();
+        assert!(LOCATIONS.iter().any(|row| row.matches(PartKind::Worksheet, &row4, None, None)), "row 4 itself");
+        assert!(LOCATIONS.iter().all(|row| !row.matches(PartKind::Worksheet, &deep, None, None)));
+    }
 
     #[test]
     fn extension_uris_and_rows_match_the_adr() {

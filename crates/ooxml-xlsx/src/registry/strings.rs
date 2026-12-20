@@ -722,7 +722,9 @@ impl Workbook {
             }
         }
         let Some(mut reg) = self.registries.strings.take() else { return Ok(()) };
+        let t = crate::workbook::tick();
         let result = self.compact_sst_inner(base, &mut reg);
+        crate::workbook::prof("R4: sst walk", t);
         self.registries.strings = Some(reg);
         result
     }
