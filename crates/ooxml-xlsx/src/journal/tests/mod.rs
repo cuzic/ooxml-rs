@@ -736,6 +736,7 @@ impl Pair {
             Some(r) => r,
             None => self.j.append(Api::Native, input.clone()),
         };
+        let mut copied_from = None;
         if copy && rs.is_ok() && self.j.log().len() > log_len {
             if let Some(Op::Sheet { call: super::op::SheetLogged::Copy { guids, .. }, .. }) = self.j.log().last().map(|l| &l.op) {
                 self.copy_guids.insert(self.applied.len(), guids.clone());
@@ -754,6 +755,7 @@ impl Pair {
                 .collect();
             self.seq_rec.targets.extend(moved.iter().copied());
             self.copy_targets.extend(moved);
+            copied_from = Some((source_id, position));
         }
         if sheet_op && rs.is_ok() {
             self.sheet_accepted.insert(self.applied.len());
@@ -835,6 +837,14 @@ impl Pair {
                 );
             }
             _ => panic!("{input:?}: sequential {rs:?}, Journal {rj:?}"),
+        }
+        // after the copy's own epoch is observed: the copy takes the source's carried marks, those
+        // the copy closed included (#653)
+        if let (Some((source_id, position)), Some(pre)) = (copied_from, &model_pre_copy) {
+            let model = &self.model;
+            self.dimension_carries.copy_sheet(|c| {
+                (c.0 == source_id).then(|| pre.pos_of(c)).flatten().map(|(_, at)| model.id_of((position, at)))
+            });
         }
         rs
     }

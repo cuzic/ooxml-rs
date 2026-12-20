@@ -730,3 +730,13 @@ fn a_string_header_renamed_back_keeps_its_carried_dimension() {
     // it is not carried and grows nothing
     truncates(&base, &[c1("F1", CellCall::String("h9".into())), rename_col("Sales", "h9", "h2")]);
 }
+
+/// #653: a copy inherits the source's carried marks (ADR-0031 C1), so oracle 1 gives the copy
+/// the source's carried cells: E2 carried by the table rename, written back, then copied (both
+/// sides write the copy's `dimension` as `A1:E8`); and the copy after #650's `h1→h3→h1`.
+#[test]
+fn a_copy_takes_the_sources_carried_dimension() {
+    let base = sales_base();
+    truncates(&base, &[num("E2", 9.0), rename("Sales", "Sx"), num("E2", 3.0), super::copy::copy(0, "C", 2)]);
+    truncates(&base, &[rename_col("Sales", "h1", "h3"), rename_col("Sales", "h3", "h1"), super::copy::copy(0, "C", 2)]);
+}
