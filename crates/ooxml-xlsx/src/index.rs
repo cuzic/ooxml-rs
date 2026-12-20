@@ -357,6 +357,45 @@ impl SheetIndex {
         }
     }
 
+    /// Every row and every row's cells were read without an error (ADR-0033 R1: only such an
+    /// index is moved by a row op).
+    pub(crate) fn rows_readable(&self) -> bool {
+        self.rows.as_ref().is_ok_and(|rows| rows.iter().all(|e| e.cells.is_ok()))
+    }
+
+    /// A grid element outside its expected parent (a fresh build after a row op may read it
+    /// otherwise: ADR-0033 R1 does not move such an index).
+    pub(crate) fn wrapped_grid(&self) -> bool {
+        self.wrapped_grid
+    }
+
+    /// ADR-0033 R1: whole rows moved by a row op. `row_after` maps a 0-based row to its new
+    /// 0-based row (`None`: deleted); `lower(item)` is how many `sheetData` items the op removed
+    /// before `item`, `removed` how many it removed in all. A row's cells do not change. A
+    /// delete drops the kept column span (`drop_columns`), as the other removals do.
+    pub(crate) fn rows_moved(&mut self, row_after: impl Fn(u32) -> Option<u32>, lower: impl Fn(usize) -> usize, removed: usize, drop_columns: bool) {
+        self.sd_len -= removed;
+        if drop_columns {
+            self.columns = ColumnSpan::default();
+        }
+        if let Ok(rows) = &mut self.rows {
+            rows.retain_mut(|e| match row_after(e.row - 1) {
+                None => false,
+                Some(to) => {
+                    e.row = to + 1;
+                    e.item -= lower(e.item);
+                    true
+                }
+            });
+        }
+    }
+
+    /// The kept column span, if a pass has filled it (`VERIFY_ROW_SHIFT`).
+    #[cfg(test)]
+    pub(crate) fn kept_columns(&self) -> Option<Option<(u32, u32)>> {
+        self.columns.0.get().copied()
+    }
+
     /// The cell at item `item` of the row `row_no` was removed (the inverse
     /// of [`Self::cell_inserted`]).
     pub(crate) fn cell_removed(&mut self, row_no: u32, col: u32, item: usize) {

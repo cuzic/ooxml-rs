@@ -119,7 +119,9 @@ const PINNED: &[(&str, Counts)] = &[
     ("full: open", [1, 3, 1, 1, 9, 3, 0, 0]),
     ("full: num", [0, 0, 0, 1, 0, 0, 0, 0]),
     ("full: save after num", [1, 3, 1, 1, 4, 2, 2, 0]),
-    ("full: string", [1, 3, 1, 3, 0, 2, 2, 0]),
+    // ADR-0033 R1: the insert moves `Sheet1`'s census slice and row index (`Sheet2`, rewritten,
+    // is scanned; the indexes of `Sheet2` and `Extra` are the op's own `ensure_index`)
+    ("full: string", [0, 1, 1, 2, 0, 2, 2, 0]),
     ("full: save after string", [0, 0, 0, 1, 4, 0, 0, 0]),
     ("delete: open", [1, 3, 1, 1, 9, 3, 0, 0]),
     ("delete: delete_sheet", [0, 0, 0, 0, 0, 1, 0, 8]),
@@ -133,7 +135,8 @@ const PINNED: &[(&str, Counts)] = &[
     ("rename: rename", [0, 0, 0, 0, 0, 0, 0, 9]),
     ("rename: save after rename", [0, 0, 0, 0, 2, 0, 0, 0]),
     ("insert: open", [1, 3, 1, 1, 9, 3, 0, 0]),
-    ("insert: insert_rows", [1, 3, 1, 3, 0, 0, 0, 0]),
+    // ADR-0033 R1: no whole load; the edited sheet is neither scanned nor indexed again
+    ("insert: insert_rows", [0, 1, 1, 2, 0, 0, 0, 0]),
     ("insert: save after insert_rows", [0, 0, 0, 1, 4, 0, 0, 0]),
     // ADR-0031 N: the identity map (the whole rebuild would read the census and the contexts)
     ("names: open", [1, 3, 1, 1, 9, 3, 0, 0]),

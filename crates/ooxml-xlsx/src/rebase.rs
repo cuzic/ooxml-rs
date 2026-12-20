@@ -91,6 +91,8 @@ pub(crate) struct CensusReuse<'a> {
     /// each new sheet index, the old index of the same sheet (`None`: a sheet the op
     /// added). `None`: the sheet list is the old one, index for index (a rebase).
     pub(crate) old_of: Option<&'a [Option<usize>]>,
+    /// ADR-0033 R1: a row op's edited sheet, whose slice is moved from the old one.
+    pub(crate) moved: Option<&'a crate::sheet_ops::grid::RowMove>,
 }
 
 impl CensusReuse<'_> {
@@ -803,6 +805,7 @@ impl Workbook {
             skip,
             stale_dynamic_cms,
             old_of: None,
+            moved: None,
         };
         let l = crate::workbook::Loaded::load(&mut self.pkg, self.sheets.is_empty(), Some(&reuse))?;
         // the census the views-only worksheets were copied into equals one that scans them
