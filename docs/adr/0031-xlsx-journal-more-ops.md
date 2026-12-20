@@ -946,6 +946,11 @@ task specs, review and merge as for every PR.
     another type also targets it) now refuses the rename of a formula header with
     `Err(Core(RemovePartRefused { .. }))` (before: `Ok`, with the stale calcChain kept), as a plain
     write over a formula does; the package stays byte-identical.
+    *New refusal:* a header that is the master of a vertical shared group whose text would leave
+    the sheet when moved to the next cell (for example `ROWS(A1:A1048576)` with `ref="E1:E2"`)
+    now refuses the rename with `Err(SharedFormulaMaster { .. })` (before: `Ok`, leaving a member
+    with no master), as the hand-off of a plain write does (§4.2); the package stays
+    byte-identical and the Journal refuses the append.
     The record is unchanged (`removes_calc_chain: false`): §5 defines the record as the product
     change, and the Journal's save finds the removal itself, since R3 sees the net change of the
     formula set from the header's carried content mark. (Oracle 1 cannot judge this choice:
@@ -956,6 +961,7 @@ task specs, review and merge as for every PR.
     with other entries and with `E1` alone; oracle 1, replay, and the shadow keeps calcChain at
     append), `a_shared_master_header_rename_hands_the_group_off`,
     `a_formula_header_rename_refuses_an_unremovable_calc_chain`,
+    `a_shared_master_header_rename_refuses_a_hand_off_off_the_sheet`,
     `a_formula_header_rename_truncates` (two renames; a rename away and back around a formula
     naming the column), `a_string_header_rename_keeps_the_calc_chain`,
     `a_refused_formula_header_rename_changes_nothing`.

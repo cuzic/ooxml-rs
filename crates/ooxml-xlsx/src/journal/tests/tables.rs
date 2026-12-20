@@ -508,6 +508,29 @@ fn a_formula_header_rename_refuses_an_unremovable_calc_chain() {
     }
 }
 
+/// The header a vertical shared master (`E1:E2`) whose text would leave the sheet once moved to
+/// `E2`: the hand-off refuses with `SharedFormulaMaster` (ADR-0003 §4.2), twice alike, and the
+/// package stays byte-identical; the Journal refuses the append and saves the Base (review m1).
+#[test]
+fn a_shared_master_header_rename_refuses_a_hand_off_off_the_sheet() {
+    let base = formula_header_base(false);
+    let xml = sheet1(&base);
+    let base = rezip_replace(&base, "xl/worksheets/sheet1.xml", &cell_xml(&xml, "E1"),
+        r#"<c r="E1" t="str"><f t="shared" ref="E1:E2" si="0">"h"&amp;ROWS(A1:A1048576)</f><v>h1</v></c>"#);
+    let base = rezip_replace(&base, "xl/worksheets/sheet1.xml", &cell_xml(&xml, "E2"), r#"<c r="E2"><f t="shared" si="0"/><v>3</v></c>"#);
+    let untouched = Workbook::from_bytes(base.clone()).unwrap().to_bytes().unwrap();
+    let mut wb = Workbook::from_bytes(base.clone()).unwrap();
+    for _ in 0..2 {
+        let e = wb.rename_table_column("Sales", "h1", "h3");
+        std::assert_matches!(e, Err(crate::Error::SharedFormulaMaster { ref cell, .. }) if cell == "E1", "{e:?}");
+        assert!(wb.to_bytes().unwrap() == untouched);
+    }
+    let mut j = Journal::open(base.clone()).unwrap();
+    let e = j.append(Api::Native, rename_col("Sales", "h1", "h3"));
+    std::assert_matches!(e, Err(JournalError::Op(crate::Error::SharedFormulaMaster { .. })), "{e:?}");
+    assert!(j.save().unwrap() == Journal::open(base).unwrap().save().unwrap());
+}
+
 /// A string header keeps calcChain byte for byte (the other entries stay).
 #[test]
 fn a_string_header_rename_keeps_the_calc_chain() {

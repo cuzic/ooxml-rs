@@ -169,7 +169,7 @@ impl WriteIndexMap<'_> {
     /// No cell moves (`rename_table_column`'s map, ADR-0031 §5): the writes see the formula set
     /// and the shared groups as unshifted ones do (#636).
     fn is_identity(&self) -> bool {
-        matches!(self.shift, Shift::Insert { count: 0, .. } | Shift::Delete { count: 0, .. })
+        matches!(self.shift, Shift::Insert { count: 0, .. })
     }
 
     fn predecessor(&self, at: CellIndex) -> Option<CellIndex> {
