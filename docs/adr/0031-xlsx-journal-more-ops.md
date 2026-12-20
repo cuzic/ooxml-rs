@@ -1021,8 +1021,21 @@ task specs, review and merge as for every PR.
     tags with the no-Base cells to `canonicalize_cells` (`bases`, sorted; no-Base wins), which
     canonicalizes such a cell even when clean and reads its `s` and attribute order from the
     given tag. A cell not edited before the rename keeps its bytes (its re-parsed text is the
-    Base's). Rows the rename made clean are not re-ordered (`canonicalize_rows_cols` reads
-    `own_dirty`). Test: `tables::a_base_cell_after_a_table_rename_is_canonicalized_against_the_base`.
+    Base's). Test: `tables::a_base_cell_after_a_table_rename_is_canonicalized_against_the_base`.
+    Rows and cols (#669, PR #668 round 1 m4): the rename made a row or col edited before it
+    clean too, so `canonicalize_rows_cols` (which picks `own_dirty` nodes) left, e.g., a row
+    given `Hidden` then `Height` as `hidden ht customHeight`. The same rename also takes the
+    Base open tag of every `own_dirty` `row` (by `r`) and `col` (by `min`) of each sheet
+    (`Workbook::edited_axis_tags`; `None` for a node the session made) and keeps them by row and
+    col id (`rename_row_tags`, `rename_col_tags`; the first rename's wins; cleared with
+    `rename_tags`). Commit maps the live ids to their current indices (a dead id drops its tag)
+    and passes them to `canonicalize_rows_cols`, which orders such a node even when clean,
+    against the given tag (`r` ignored for rows, as before). A col is keyed by its `min` only:
+    a col split or shifted by a later column op differs from its tag and takes schema order, as
+    it would without the rename. Rows and cols not edited before the rename keep their bytes.
+    Tests: `tables::rows_and_cols_edited_before_a_table_rename_are_ordered`,
+    `rename_tags_of_rows_and_cols_follow_their_ids`,
+    `rename_tags_of_rows_and_cols_through_renames_saves_replays_and_truncates`.
   - *GUIDs.* `GuidSource::{Draw, Record, Replay}` as §6.3. A replay short of GUIDs is
     `Malformed` from the call (the Journal reports `Internal`); leftovers after the call are
     `Internal`. `state_diff` refuses a workbook not in `Draw`. In test builds only, a Journal

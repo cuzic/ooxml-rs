@@ -49,6 +49,21 @@ use crate::workbook::Workbook;
 /// sorted by cell: [`Workbook::canonicalize_cells`]'s `bases`.
 pub(crate) type BaseTags = Vec<(CellIndex, Option<Box<str>>)>;
 
+/// Rows (by 0-based row) and cols (by 0-based `min`) with the Base open tag
+/// [`Workbook::canonicalize_rows_cols`] reads for them (`None`: the session
+/// made the node), each sorted: the row/col counterpart of [`BaseTags`] (#669).
+#[derive(Debug, Default)]
+pub(crate) struct AxisTags {
+    pub(crate) rows: Vec<(u32, Option<Box<str>>)>,
+    pub(crate) cols: Vec<(u32, Option<Box<str>>)>,
+}
+
+/// The tag `tags` gives for the 1-based `at` (a row's `r`, a col's `min`).
+fn given_tag<'t>(tags: &'t [(u32, Option<Box<str>>)], at: Option<&str>) -> Option<Option<&'t str>> {
+    let at = at?.trim().parse::<u32>().ok()?.checked_sub(1)?;
+    tags.binary_search_by_key(&at, |(i, _)| *i).ok().map(|i| tags[i].1.as_deref())
+}
+
 /// The attributes of a cell that a canonical rebuild can copy. A cell with
 /// another attribute keeps its node (only `s` is normalized on it).
 const COPIED: [ooxml_core::QName; 6] = [
@@ -360,6 +375,38 @@ impl Workbook {
         Ok(out)
     }
 
+    /// The Base open tag [`Self::canonicalize_rows_cols`] would read for each
+    /// changed (`own_dirty`) `row` and `col` of `sheet`, by 0-based row and
+    /// `min`: [`Self::edited_cell_tags`] for rows and cols (#669). A node
+    /// without a readable `r` or `min` is left out. Changes nothing.
+    pub(crate) fn edited_axis_tags(&mut self, sheet: usize) -> Result<AxisTags> {
+        self.check_poisoned()?;
+        let mut out = AxisTags::default();
+        let Some(part) = self.sheets.get(sheet).and_then(|s| s.part.clone()) else {
+            return Ok(out);
+        };
+        if !matches!(self.pkg.state(&part), Some(ooxml_core::PartStateKind::Parsed { dirty: true })) {
+            return Ok(out);
+        }
+        let doc = self.pkg.xml_part(&part)?;
+        let at = |v: Option<&str>| v?.trim().parse::<u32>().ok()?.checked_sub(1);
+        for group in doc.root().elements() {
+            let (list, item, attr) = if group.is(sml::Columns::QNAME) {
+                (&mut out.cols, sml::Column::QNAME, sml::Column::ATTR_MIN)
+            } else if group.is(sml::SheetData::QNAME) {
+                (&mut out.rows, sml::Row::QNAME, sml::Row::ATTR_R)
+            } else {
+                continue;
+            };
+            for n in group.elements().filter(|n| n.is(item) && n.own_dirty()) {
+                if let Some(i) = at(n.attr(attr)) {
+                    list.push((i, base_tag(doc, n).map(Box::from)));
+                }
+            }
+        }
+        Ok(out)
+    }
+
     /// Grows `dimension/@ref` of `sheet` to cover `cells` (ADR-0024 C5, §6.1).
     ///
     /// A shadow workbook with `freeze_dimension` set leaves `dimension` alone
@@ -431,10 +478,22 @@ impl Workbook {
     /// a child, which is re-rendered anyway); Base rows and cols that were
     /// not touched keep their bytes. A node with an attribute outside the
     /// schema list keeps its order.
-    pub(crate) fn canonicalize_rows_cols(&mut self) -> Result<()> {
+    ///
+    /// A row or col in `tags[sheet]` has its Base open tag given there, not
+    /// read from its source text, and counts as changed even when clean: a
+    /// table rename re-parsed the sheet after it was edited (#669).
+    pub(crate) fn canonicalize_rows_cols(&mut self, tags: &std::collections::BTreeMap<usize, AxisTags>) -> Result<()> {
         self.check_poisoned()?;
+        let none = AxisTags::default();
         for part in crate::registry::census_sheet_parts(self) {
-            if !matches!(self.pkg.state(&part), Some(ooxml_core::PartStateKind::Parsed { dirty: true })) {
+            let given = self
+                .sheets
+                .iter()
+                .position(|s| s.part.as_deref() == Some(part.as_str()))
+                .and_then(|i| tags.get(&i))
+                .unwrap_or(&none);
+            let tagged = !given.rows.is_empty() || !given.cols.is_empty();
+            if !tagged && !matches!(self.pkg.state(&part), Some(ooxml_core::PartStateKind::Parsed { dirty: true })) {
                 continue;
             }
             let mut rows: Vec<([usize; 2], AttrRule)> = Vec::new();
@@ -444,18 +503,23 @@ impl Workbook {
                 for (ci, group) in doc.root().indexed_elements() {
                     if group.is(sml::Columns::QNAME) {
                         for (ii, col) in group.indexed_elements().filter(|(_, c)| c.is(sml::Column::QNAME)) {
-                            if col.own_dirty() {
+                            if let Some(tag) = given_tag(&given.cols, col.attr(sml::Column::ATTR_MIN)) {
+                                cols.push(([ci, ii], tag.map_or(AttrRule::Schema, |t| attr_rule_of(Some(t), col, &[]))));
+                            } else if col.own_dirty() {
                                 cols.push(([ci, ii], attr_rule(doc, col)));
                             }
                         }
                     } else if group.is(sml::SheetData::QNAME) {
                         for (ri, row) in group.indexed_elements().filter(|(_, r)| r.is(sml::Row::QNAME)) {
-                            if row.own_dirty() {
-                                #[cfg(test)]
-                                let keep = crate::mutant_hooks::on(crate::mutant_hooks::Hook::ShiftedRowIsChanged);
-                                #[cfg(not(test))]
-                                let keep = false;
-                                rows.push(([ci, ri], attr_rule_ignoring(doc, row, if keep { &[] } else { &["r"] })));
+                            #[cfg(test)]
+                            let keep = crate::mutant_hooks::on(crate::mutant_hooks::Hook::ShiftedRowIsChanged);
+                            #[cfg(not(test))]
+                            let keep = false;
+                            let ignored: &[&str] = if keep { &[] } else { &["r"] };
+                            if let Some(tag) = given_tag(&given.rows, row.attr(sml::Row::ATTR_R)) {
+                                rows.push(([ci, ri], tag.map_or(AttrRule::Schema, |t| attr_rule_of(Some(t), row, ignored))));
+                            } else if row.own_dirty() {
+                                rows.push(([ci, ri], attr_rule_ignoring(doc, row, ignored)));
                             }
                         }
                     }
@@ -1064,7 +1128,7 @@ mod tests {
         let xml = format!("{HEAD}{rows}{TAIL}");
         let mut wb = open(&xml);
         f(&mut wb.worksheet_by_index(0).unwrap());
-        wb.canonicalize_rows_cols().unwrap();
+        wb.canonicalize_rows_cols(&Default::default()).unwrap();
         part(&mut wb)
     }
 
@@ -1146,7 +1210,7 @@ mod tests {
                     w.set_row_hidden(0, true).unwrap();
                 }
             }
-            wb.canonicalize_rows_cols().unwrap();
+            wb.canonicalize_rows_cols(&Default::default()).unwrap();
             wb.pkg.xml_part(PART).unwrap().serialize()
         };
         let (a, b) = (run(true), run(false));
@@ -1189,7 +1253,7 @@ mod tests {
         let xml = format!("{HEAD}{rows}{TAIL}");
         let mut wb = open(&xml);
         wb.edit_cell(0, at("B3"), CellOp::Number("1".into())).unwrap();
-        wb.canonicalize_rows_cols().unwrap();
+        wb.canonicalize_rows_cols(&Default::default()).unwrap();
         let out = part(&mut wb);
         assert!(out.contains(r#"<row customHeight="1" ht="30" r="3">"#), "{out}");
     }
