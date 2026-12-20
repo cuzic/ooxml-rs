@@ -329,6 +329,7 @@ fn a_refused_name_op_changes_nothing() {
 /// steps of the review's probe) is undone by replay:
 /// `Internal` at seq n+1, the Journal not broken and equal to its never-failed twin, and the
 /// same op appended again takes the same seq.
+#[cfg(feature = "fault-injection")]
 #[test]
 fn a_fault_in_a_name_op_is_undone_by_replay() {
     use crate::journal::replay::tests::{feed, same, twin};
