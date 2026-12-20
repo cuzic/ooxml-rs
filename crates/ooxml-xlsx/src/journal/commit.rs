@@ -661,6 +661,21 @@ impl Journal {
         by
     }
 
+    /// C7's cells without a Base cell: carried with `base_s: None`. A copy's
+    /// inherited cells are clean nodes parsed from the copy's own text, which
+    /// C7 must not read as their Base (ADR-0031 §6.2, #660).
+    fn c7_no_base(&self) -> BTreeMap<usize, Vec<CellIndex>> {
+        let mut by: BTreeMap<usize, Vec<CellIndex>> = BTreeMap::new();
+        for (k, c) in &self.carried {
+            if c.base_s.is_none()
+                && let Some((sheet, at)) = self.cell_index(k)
+            {
+                by.entry(sheet).or_default().push(at);
+            }
+        }
+        by
+    }
+
     #[cfg(test)]
     pub(super) fn is_mutant(&self, m: SaveMutant) -> bool {
         self.mutant == Some(m)
@@ -818,8 +833,10 @@ impl Journal {
         #[cfg(not(test))]
         let skip_c7 = false;
         if !skip_c7 {
+            let no_base = self.c7_no_base();
             for (sheet, cells) in self.c7_cells() {
-                self.shadow.canonicalize_cells(sheet, cells)?;
+                let nb = no_base.get(&sheet).map_or(&[][..], Vec::as_slice);
+                self.shadow.canonicalize_cells(sheet, cells, nb)?;
             }
         }
         // canonical attribute order of the rows and cols the session touched

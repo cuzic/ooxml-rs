@@ -996,6 +996,16 @@ task specs, review and merge as for every PR.
   - *Inheritance.* The source's changed set (tracked ∪ carried, cells present in the shadow)
     becomes `Carry` marks on the copy: a content mark if the cell has a content seed, a style
     mark if it has a live style mark, `base_formula = false`, `base_s = None`.
+    C7 reads `base_s = None` as §6.2 decides (#660, `fix/xlsx-copy-c7`): until that fix, C7
+    skipped a clean node and read `s` from the node's source text, and the copy's cells are
+    clean nodes parsed from the copy's own text, so the copy kept `s="0"` and the attribute
+    order of the source's pre-save text (the bytes also depended on a save before the copy).
+    Now Commit passes every carried cell with `base_s = None` to `canonicalize_cells` as
+    "no Base": it is canonicalized even when clean, its `xf` 0 `s` is dropped, and its
+    attributes take schema order (the node's text is not a Base order to restore). Such a cell
+    that the session created is unchanged by this (it never had a source span). Test:
+    `a_copys_inherited_cells_are_canonicalized_as_the_sources` (copy then save, save then copy,
+    and the sequential `Workbook`, all equal to the source's cell).
   - *GUIDs.* `GuidSource::{Draw, Record, Replay}` as §6.3. A replay short of GUIDs is
     `Malformed` from the call (the Journal reports `Internal`); leftovers after the call are
     `Internal`. `state_diff` refuses a workbook not in `Draw`. In test builds only, a Journal
