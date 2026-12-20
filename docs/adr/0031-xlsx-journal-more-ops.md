@@ -996,6 +996,23 @@ task specs, review and merge as for every PR.
   - *Inheritance.* The source's changed set (tracked ∪ carried, cells present in the shadow)
     becomes `Carry` marks on the copy: a content mark if the cell has a content seed, a style
     mark if it has a live style mark, `base_formula = false`, `base_s = None`.
+    C7 reads `base_s = None` as §6.2 decides (#660, `fix/xlsx-copy-c7`): until that fix, C7
+    skipped a clean node and read `s` from the node's source text, and the copy's cells are
+    clean nodes parsed from the copy's own text, so the copy kept `s="0"` and the attribute
+    order of the source's pre-save text (the bytes also depended on a save before the copy).
+    Now Commit passes every carried cell with `base_s = None` to `canonicalize_cells` as
+    "no Base": it is canonicalized even when clean, its `xf` 0 `s` is dropped, and its
+    attributes take schema order (the node's text is not a Base order to restore). The same
+    goes for a cell the session created once an op re-parses the sheet's text (a table rename
+    rewriting formulas): it was a clean node that C7 skipped, keeping `s="0"`, and is now
+    canonicalized as C7 decides (PR #664 round 1 m1). A carried cell with a Base cell
+    (`base_s: Some`) keeps the Base rules (round 1 m2). The `no_base` list is sorted and
+    binary-searched, so C7 stays linear in the changed set (round 1 M1). Tests:
+    `a_copys_inherited_cells_are_canonicalized_as_the_sources` (copy then save, save then copy,
+    and the sequential `Workbook`, all equal to the source's cell),
+    `tables::a_session_cell_after_a_table_rename_is_canonicalized`,
+    `a_carried_base_cell_keeps_its_base_s0_and_order`. Out of scope (#664 round 1): a Base cell
+    re-parsed by a table rename is still read against the re-parsed text.
   - *GUIDs.* `GuidSource::{Draw, Record, Replay}` as §6.3. A replay short of GUIDs is
     `Malformed` from the call (the Journal reports `Internal`); leftovers after the call are
     `Internal`. `state_diff` refuses a workbook not in `Draw`. In test builds only, a Journal
@@ -1058,11 +1075,11 @@ task specs, review and merge as for every PR.
     `Doc::with_copies`. A refused splice draws ids the model does not see, so a copy after one
     is held to P only (`a_copy_after_a_refused_splice_is_held_to_p`). Floor in `across_structural_ops_reaches_every_kind`;
     `CopyNoInheritance` is killed by `the_generated_cases_catch_copy_no_inheritance`. A case
-    where a copy runs after L's noise on `Sheet1` is held to P and the predicates, not to bytes:
-    the copy takes the source's cells as the shadow holds them, and two shapes leave bytes there
-    that the source's own save normalizes (variant 3's round trip leaves `s="0"`; a style the
-    noise added and dropped reorders a later style write's attributes on the copy). Open
-    question in the PR.
+    where a copy runs after L's noise on `Sheet1` was first held to P and the predicates only:
+    C1's C7 left the copy's inherited cells as the shadow held them (variant 3's round trip left
+    `s="0"`; a style the noise added and dropped reordered a later style write's attributes),
+    a departure from §6.2 (#659 round 1 m1), not an allowed difference. #660 (PR #664) fixed
+    the library, and oracle 11 byte-asserts those cases again.
 - **P — public methods (PR for `impl/xlsx-journal-public-p`).** As §9 decides: the public
   `Journal` gains `set_global_defined_name`, `set_defined_name`, `set_global_defined_names`,
   `set_defined_names`, `set_print_references(sheet, titles, formulas)`, `set_tab_color`,

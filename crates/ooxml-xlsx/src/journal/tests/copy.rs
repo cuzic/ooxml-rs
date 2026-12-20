@@ -219,6 +219,57 @@ fn a_style_only_change_gives_the_copy_a_style_mark_only() {
     assert!(replays(&base, &ops, None));
 }
 
+/// #660 (ADR-0031 §6.2): C7 canonicalizes the copy's inherited cells as it does the source's,
+/// so the copy's cell has the source's bytes: with the copy saved in the same session, saved
+/// after a save of the edits; and on the sequential `Workbook` the copy's cell is its source's.
+/// Before the fix the copy kept `s="0"` (case 1) and the order `t="b" s="4"` (case 2).
+#[test]
+fn a_copys_inherited_cells_are_canonicalized_as_the_sources() {
+    let base = super::fixtures::oracle_workbook("A1:C5");
+    let cases: [(&str, Vec<OpInput>); 2] = [
+        ("C1", vec![num("C1", 7.0), c1("C1", CellCall::Font(bold())), c1("C1", CellCall::StyleIndex(0))]),
+        ("A4", vec![c1("A4", CellCall::Font(italic()))]),
+    ];
+    for (a1, edits) in cases {
+        let both = |out: &[u8]| (cell_xml(&sheet_xml(out, "Sheet1"), a1).unwrap(), cell_xml(&sheet_xml(out, "Cp0"), a1).unwrap());
+        let mut ops = edits.clone();
+        ops.push(copy(0, "Cp0", 2));
+        // copy, then save
+        let (src, cp) = both(&save(&base, &ops, None));
+        assert_eq!(cp, src, "{a1}: copy then save");
+        // save, copy, save
+        let mut j = Journal::open(base.clone()).unwrap();
+        run_ops(&mut j, &edits);
+        j.save().unwrap();
+        run_ops(&mut j, &[copy(0, "Cp0", 2)]);
+        assert_eq!(both(&j.save().unwrap()), (src, cp), "{a1}: save, copy, save");
+        // the sequential API
+        let mut wb = Workbook::from_bytes(base.clone()).unwrap();
+        for op in &ops {
+            crate::journal::op::apply_seq(&mut wb, op).unwrap();
+        }
+        // (the sequential side has no C7, so its cell may differ from the Journal's: `s="0"` in
+        // case 1, on the source as on the copy)
+        let (seq_src, seq_cp) = both(&wb.to_bytes().unwrap());
+        assert_eq!(seq_cp, seq_src, "{a1}: sequential");
+    }
+}
+
+/// PR #664 round 1 m2: a carried cell with a Base cell (`base_s: Some`) is not "no Base": the
+/// source's `<c r="A1" t="b" s="0">`, written and carried by the copy, keeps `s="0"` and the
+/// Base attribute order.
+#[test]
+fn a_carried_base_cell_keeps_its_base_s0_and_order() {
+    let s1 = r#"<dimension ref="A1"/><sheetData><row r="1"><c r="A1" t="b" s="0"><v>1</v></c></row></sheetData>"#.to_owned();
+    let base = package(&[("Sheet1", s1)], &[plain("x")], None, &custom_styles(false));
+    let ops = vec![c1("A1", CellCall::Bool(false)), copy(0, "Cp0", 1)];
+    let mut j = Journal::open(base.clone()).unwrap();
+    run_ops(&mut j, &ops);
+    assert!(j.carried[&j.cell_key(0, at("A1"))].base_s.is_some());
+    let out = save(&base, &ops, None);
+    assert_eq!(cell_xml(&sheet_xml(&out, "Sheet1"), "A1").as_deref(), Some(r#"<c r="A1" t="b" s="0"><v>0</v></c>"#));
+}
+
 /// A source cell cleared by the session (the `c` stays, emptied) gives the copy's cell a
 /// content mark: its dependents on the copy are seeds (R3), as sequentially.
 #[test]
