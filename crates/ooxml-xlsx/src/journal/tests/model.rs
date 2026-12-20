@@ -38,7 +38,7 @@ pub(crate) fn probe_doc(base: &[u8], ops: &[ProbeOp]) -> Option<(super::predicat
     let mut wb = Workbook::from_bytes(base.to_vec()).expect("Base workbook");
     let mut model = Model::identity();
     for op in ops {
-        let n_before = wb.sheet_names().count();
+        let n_before: Vec<String> = wb.sheet_names().map(str::to_owned).collect();
         let r = match op {
             ProbeOp::Struct(op) => op.apply_seq(&mut wb),
             ProbeOp::Sheet(input) => crate::journal::op::apply_seq(&mut wb, input),
@@ -46,7 +46,7 @@ pub(crate) fn probe_doc(base: &[u8], ops: &[ProbeOp]) -> Option<(super::predicat
         r.ok()?;
         match op {
             ProbeOp::Struct(op) => model.apply(op),
-            ProbeOp::Sheet(input) => model.apply_sheet(input, n_before),
+            ProbeOp::Sheet(input) => model.apply_sheet(input, &n_before),
         }
     }
     Some((super::predicates::Doc::of_model(&wb.to_bytes().expect("bytes"), &model), model))
@@ -129,8 +129,19 @@ impl Model {
     }
 
     /// Update the independent model after an accepted sheet operation.
-    pub(super) fn apply_sheet(&mut self, input: &crate::journal::op::OpInput, sheets_before: usize) {
+    pub(super) fn apply_sheet(&mut self, input: &crate::journal::op::OpInput, names_before: &[String]) {
         use crate::journal::op::{OpKind, SheetCall};
+        let sheets_before = names_before.len();
+        // a deleted sheet's id leaves the positions, so a sheet added there later does not take
+        // it (a copy's id would else stay alive and its strips be wanted, PR #657's CI)
+        if let OpKind::Sheet(SheetCall::Delete { name, .. }) = &input.kind
+            && let Some(position) = names_before.iter().position(|n| n == name)
+        {
+            self.sheets.extend(self.sheets.len()..sheets_before);
+            self.sheets.remove(position);
+            self.inverse.borrow_mut().clear();
+            return;
+        }
         // A copy (ADR-0031 §6.1) is a new sheet at `position` whose lines are the `New` runs
         // the Journal draws for it, as an add's: its id is past every Base and appended
         // position, and its axes carry the Journal's run ids (`new_line_id`), so a record or
@@ -276,7 +287,7 @@ pub(crate) fn probe_strips(
     let mut found = std::collections::BTreeSet::new();
     for op in ops {
         let before = Doc::of_model(&wb.to_bytes().expect("bytes"), &model);
-        let n_before = wb.sheet_names().count();
+        let n_before: Vec<String> = wb.sheet_names().map(str::to_owned).collect();
         let r = match op {
             ProbeOp::Struct(op) => op.apply_seq(&mut wb),
             ProbeOp::Sheet(input) => crate::journal::op::apply_seq(&mut wb, input),
@@ -286,7 +297,7 @@ pub(crate) fn probe_strips(
         }
         match op {
             ProbeOp::Struct(op) => model.apply(op),
-            ProbeOp::Sheet(input) => model.apply_sheet(input, n_before),
+            ProbeOp::Sheet(input) => model.apply_sheet(input, &n_before),
         }
         let after = Doc::of_model(&wb.to_bytes().expect("bytes"), &model);
         found.extend(strips(&before, &after));

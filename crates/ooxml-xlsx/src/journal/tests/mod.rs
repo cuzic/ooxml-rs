@@ -705,7 +705,7 @@ impl Pair {
                 .flat_map(|c| &c.strips)
                 .map(|&c| self.model.id_of(c))
                 .collect();
-            self.model.apply_sheet(&input, names_before.len());
+            self.model.apply_sheet(&input, &names_before);
             if let Some(calc) = calc {
                 let after = Doc::of_model(&self.seq.to_bytes().unwrap(), &self.model);
                 // PR #270 round 1 m3: a sheet op loosens no predicate for the whole case
