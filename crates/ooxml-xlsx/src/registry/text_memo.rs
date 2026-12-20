@@ -57,7 +57,7 @@ impl TextMemo {
     }
 
     /// The number of entries of `archive`.
-    #[cfg(test)]
+    #[cfg(all(test, feature = "fault-injection"))]
     pub(crate) fn entries_of(&self, archive: ooxml_core::ArchiveId) -> usize {
         self.entries.keys().filter(|k| k.archive() == archive).count()
     }
