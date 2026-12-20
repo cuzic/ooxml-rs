@@ -1147,7 +1147,11 @@ task specs, review and merge as for every PR.
     (`ids.apply` needs `&mut Workbook` while the tree is borrowed from its package); the patched
     copy is still parsed again ((B) of the PR's question is not taken). Without a session the
     source is the first visible sheet, parsed at open, so the copy takes this path; after a
-    session that wrote to it, it does not.
+    session writes to it, it does not until the session is saved: the save (`to_bytes`, the
+    rebase) moves the tree's source id to the new archive and leaves it clean and not detached,
+    so it is unedited again and the next copy reads it (review m1; `a_saved_tree_is_reused_again`
+    pins it: write, `to_bytes`, `copy_sheet`, `REUSED_TREES` grows and the parts are the old
+    path's).
     `REUSE_TREE_OFF` (`OOXML_C2_OFF=1`) takes the old path; `the_fast_paths_write_the_old_bytes`
     compares against it and asserts that some copy read a tree (`REUSED_TREES`).
     `only_an_unedited_tree_is_reused` pins the first visible sheet (reused), a copy (clean and
@@ -1156,7 +1160,9 @@ task specs, review and merge as for every PR.
     the copy loses the session's edit of the source) and `CopyReusesCleanTree` (only the dirty
     check; killed by `mutant_copy_reusing_a_detached_tree_is_killed`). A clean, non-detached tree
     with another archive's source id cannot be built through the public API; the comparison
-    covers it as G1's tests cover `part_rev`. Oracles 7, 8, 13 and 14 (release, `--all-features`,
+    covers it as G1's tests cover `part_rev`. So the mutant that drops the source-id comparison
+    (`Original(_)` only) survives and is equivalent (review n1): a staged tree is not detached
+    only when `stage_part` found its source equal to the original entry's bytes. Oracles 7, 8, 13 and 14 (release, `--all-features`,
     `PROPTEST_RNG_SEED=7`, 2,000 cases each) pass.
     *Measured* (as above, `main` a10288ae and this change on separate targets, alternating, three
     runs each; the machine was shared and the 1-minute load was 12–58, so only the phases are
