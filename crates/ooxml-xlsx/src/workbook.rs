@@ -1503,8 +1503,12 @@ fn formula_census(pkg: &Package, wb_rels: &Relationships, sheets: &[SheetEntry],
             r.copy_sheet(i, &mut census);
             continue;
         }
-        let scanned = match pkg.parsed_part(part).filter(|doc| doc.is_dirty()) {
-            Some(doc) => census::scan_parsed_sheet(doc.root(), part, i, &dynamic, &mut census),
+        let scanned = match census_tree(pkg, part) {
+            Some(doc) => {
+                #[cfg(test)]
+                verify_census_tree(pkg, doc, part, i, &dynamic);
+                census::scan_parsed_sheet(doc.root(), part, i, &dynamic, &mut census)
+            }
             None => census::scan_sheet(&pkg.read_part(part)?, part, i, &dynamic, &mut census),
         };
         if let Err(reason) = scanned {
@@ -1550,6 +1554,56 @@ fn formula_census(pkg: &Package, wb_rels: &Relationships, sheets: &[SheetEntry],
         }
     }
     Ok((census, reused))
+}
+
+/// The parsed tree whose walk is the census scan of `part`'s current text (#655): a dirty or
+/// detached tree (`read_part` serializes it), or a clean one parsed from this archive's entry
+/// (`part_rev == Original(doc.source_id())`, ADR-0032 G1: `read_part` is `doc.source()`). A raw
+/// part, or a clean tree with another source id, is scanned from its text.
+fn census_tree<'a>(pkg: &'a Package, part: &str) -> Option<&'a XmlDocument> {
+    #[cfg(test)]
+    if CENSUS_TREE_OFF.get() {
+        return pkg.parsed_part(part).filter(|doc| doc.is_dirty());
+    }
+    let doc = pkg.parsed_part(part)?;
+    match pkg.part_rev(part)? {
+        ooxml_core::PartRev::Original(id) if id != doc.source_id() => None,
+        _rev => {
+            #[cfg(test)]
+            if matches!(_rev, ooxml_core::PartRev::Original(_)) {
+                CENSUS_FROM_ORIGINAL.set(CENSUS_FROM_ORIGINAL.get() + 1);
+            }
+            #[cfg(test)]
+            CENSUS_FROM_TREE.set(CENSUS_FROM_TREE.get() + 1);
+            Some(doc)
+        }
+    }
+}
+
+/// `VERIFY_CENSUS_TREE`: the walk of `doc` and the scan of `part`'s current text give the same
+/// census slice (or the same refusal); a difference panics.
+#[cfg(test)]
+fn verify_census_tree(pkg: &Package, doc: &XmlDocument, part: &str, sheet: usize, dynamic: &HashSet<u32>) {
+    if !VERIFY_CENSUS_TREE.get() {
+        return;
+    }
+    let (mut tree, mut text) = (Census::default(), Census::default());
+    let a = census::scan_parsed_sheet(doc.root(), part, sheet, dynamic, &mut tree);
+    let b = census::scan_sheet(&pkg.read_part(part).expect("a parsed part reads"), part, sheet, dynamic, &mut text);
+    let dump = |c: &Census, r: &std::result::Result<(), String>| format!("{r:?} {:?} {}", c.cells, census_dump(c));
+    assert_eq!(dump(&tree, &a), dump(&text, &b), "#655: the census walk of {part}'s tree is its text scan ({:?}, dirty {})", pkg.part_rev(part), doc.is_dirty());
+}
+
+#[cfg(test)]
+thread_local! {
+    /// #655: only a dirty tree is walked; a clean one is scanned from its text (`OOXML_CENSUS_TREE_OFF=1`).
+    pub(crate) static CENSUS_TREE_OFF: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    /// #655: compare every census walk of a tree with the scan of the text (on in tests).
+    pub(crate) static VERIFY_CENSUS_TREE: std::cell::Cell<bool> = const { std::cell::Cell::new(true) };
+    /// #655: census sheets walked from a tree on this thread.
+    pub(crate) static CENSUS_FROM_TREE: std::cell::Cell<u32> = const { std::cell::Cell::new(0) };
+    /// #655: of those, clean trees parsed from this archive's entry (`PartRev::Original`).
+    pub(crate) static CENSUS_FROM_ORIGINAL: std::cell::Cell<u32> = const { std::cell::Cell::new(0) };
 }
 
 /// The cached item positions behind [`Workbook::shared_string_items`].

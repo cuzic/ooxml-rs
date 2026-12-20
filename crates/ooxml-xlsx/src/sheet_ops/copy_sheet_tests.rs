@@ -2,6 +2,7 @@
 
 use crate::mutant_hooks::{Guard, Hook};
 use crate::sheet_ops::copy_sheet::{FULL_WALK, REUSE_TREE_OFF, REUSED_TREES, VERIFY_FAST_WALK, unedited_tree};
+use crate::workbook::{CENSUS_FROM_ORIGINAL, CENSUS_FROM_TREE, CENSUS_TREE_OFF};
 use crate::{CellRange, SheetRef, Table, Workbook};
 
 fn fixture(rel: &str) -> Vec<u8> {
@@ -87,6 +88,14 @@ fn rev_book() -> Vec<u8> {
 /// The bytes of a copy of `source` to `position`, on the fast paths or on the old ones, with the
 /// GUIDs drawn from the workbook's state (the same on both).
 fn copied(input: &[u8], source: usize, position: usize, old: bool) -> crate::Result<Vec<u8>> {
+    // #655: the census scans text from the open to the save
+    CENSUS_TREE_OFF.set(old);
+    let out = copied_with(input, source, position, old);
+    CENSUS_TREE_OFF.set(false);
+    out
+}
+
+fn copied_with(input: &[u8], source: usize, position: usize, old: bool) -> crate::Result<Vec<u8>> {
     let mut wb = Workbook::from_bytes(input.to_vec())?;
     FULL_WALK.set(old);
     REUSE_TREE_OFF.set(old);
@@ -324,4 +333,57 @@ fn a_saved_tree_is_reused_again() {
     assert!(reused > 0, "the saved source tree was not reused");
     assert_eq!(none, 0);
     assert!(fast == old, "the parts differ from the old path's");
+}
+
+/// #655: a Journal session writes, copies, saves, writes and copies again; returns the census
+/// sheets walked from a tree, those of them walked by the saves that were clean trees of the
+/// archive's entry (the rebased trees, `PartRev::Original`), and the output's parts
+/// (`docProps/core.xml` left out).
+fn journal_census(off: bool) -> (u32, u32, Vec<(String, Vec<u8>)>) {
+    use crate::{CellIndex, CellWrite, Journal};
+    CENSUS_TREE_OFF.set(off);
+    let before = CENSUS_FROM_TREE.get();
+    let mut j = Journal::from_bytes(book()).unwrap();
+    j.write_cells(SheetRef::Name("Sheet1"), &[(CellIndex { row: 5, col: 0 }, CellWrite::Number(42.0))]).unwrap();
+    j.copy_sheet(SheetRef::Name("Sheet1"), "Copy", 2).unwrap();
+    let original = CENSUS_FROM_ORIGINAL.get();
+    j.to_bytes().unwrap();
+    let mut saved = CENSUS_FROM_ORIGINAL.get() - original;
+    j.write_cells(SheetRef::Name("Sheet2"), &[(CellIndex { row: 6, col: 1 }, CellWrite::Number(7.0))]).unwrap();
+    j.copy_sheet(SheetRef::Name("Copy"), "Copy2", 0).unwrap();
+    let original = CENSUS_FROM_ORIGINAL.get();
+    let pkg = ooxml_core::Package::from_bytes(j.to_bytes().unwrap()).unwrap();
+    saved += CENSUS_FROM_ORIGINAL.get() - original;
+    CENSUS_TREE_OFF.set(false);
+    let walked = CENSUS_FROM_TREE.get() - before;
+    let mut parts: Vec<_> = pkg.part_names().filter(|p| *p != "docProps/core.xml").map(str::to_owned).collect();
+    parts.sort();
+    (walked, saved, parts.into_iter().map(|p| { let b = pkg.read_part(&p).unwrap().to_vec(); (p, b) }).collect())
+}
+
+/// #655: the census of a clean tree is its walk, not a scan of its text (the copies: clean and
+/// detached; after a save, the rebased trees: clean, the new archive's source id), and the output
+/// is the text scan's. `VERIFY_CENSUS_TREE` (on in tests) compares each walk with the text scan.
+#[test]
+fn the_census_walks_clean_trees() {
+    let mut wb = Workbook::from_bytes(book()).unwrap();
+    let before = CENSUS_FROM_TREE.get();
+    wb.copy_sheet(SheetRef::Name("Sheet1"), "Copy", 2).unwrap();
+    assert!(CENSUS_FROM_TREE.get() > before, "the copy's census is walked");
+    let copy = wb.sheets.iter().position(|s| s.name == "Copy").unwrap();
+    assert!(wb.census.at(copy, crate::reference::CellIndex::parse("B2").unwrap()).is_some(), "the copy's formula");
+    let ((walked, saved, fast), (none, saved_off, old)) = (journal_census(false), journal_census(true));
+    assert!(walked > 0);
+    // review m1: the saves' rebases walk the rebased trees (clean, `Original`), not only detached copies
+    assert!(saved > 0, "no save walked a rebased tree");
+    assert_eq!((none, saved_off), (0, 0));
+    assert!(fast == old, "the parts differ from the text scan's");
+}
+
+/// `CensusTreeDropsText` (the walk drops the cells' `f` text): the verification panics.
+#[test]
+fn mutant_census_tree_dropping_text_is_killed() {
+    let _m = Guard::set(Hook::CensusTreeDropsText);
+    let r = std::panic::catch_unwind(|| Workbook::from_bytes(book()).unwrap().copy_sheet(SheetRef::Name("Sheet1"), "Copy", 2).map(drop));
+    assert!(r.is_err(), "the walk without text is not the text scan");
 }
