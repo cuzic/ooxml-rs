@@ -600,6 +600,95 @@ output-byte change.
   | save after one number write | 264.7 / 281.7 / 278.3 → 278.3 ms | 261.4 / 258.5 / 270.5 → 261.4 ms |
   | save after `insert_rows(5, 1)` | 1,081.8 / 1,071.5 / 1,071.4 → 1,071.5 ms | 1,045.0 / 1,092.4 / 1,045.6 → 1,045.6 ms |
 
+### Post-acceptance note (2026-12-19, G3)
+
+G3 is implemented in `ooxml-xlsx` as §5 says for M5, M6, M8, M10 and M12. No public API change, no
+`ooxml-core` change and no output-byte change.
+
+- **M5** (`Workbook::views_only: HashMap<String, TreeId>`). `commit_with_views` records, after
+  `finish` (the apply and the rebuild), the `tree_id()` of the tree `parsed_part` returns from the
+  package for each sheet `select_tab` alone staged from a non-detached tree (review m4: never the
+  document handed to the plan). `views_only_original(name)` is: the part is detached, and its tree
+  is the recorded one. The three `clear()`s (`rebuild_narrow`, `apply_registry_edit`,
+  `rebase_after_save`) are gone. What the implementation fixed that the text left open:
+  - **The core rebase replaces the identity** (PR #644 m1): `XmlDocument::apply_rebase` gives a
+    dirty tree a new `DocToken`, and a views-only tree is always dirty (`tabSelected`), so after a
+    rebase the record no longer matches, as §5 says. `views_only_original` also requires
+    `is_detached` (a rebased part is not detached, and only a staging detaches it again); that is a
+    safety net, not needed today: both callers in `to_bytes_rebasable_against` pair it with
+    `replaced`, and dropping it from `views_only_original` fails no test (an equivalent mutant).
+  - **A rebuild no longer drops the status.** A later op that edits the views-only tree in place
+    (an `insert_rows` on it) or leaves it alone (another sheet added, a rename, `rebuild`) keeps the
+    record; the census then describes that tree (scanned again by a whole rebuild, moved by a
+    narrowed one), and the save takes the sheet as edited. `VERIFY_VIEWS_ONLY` checks every such
+    save (`a_structural_op_after_the_delete_keeps_the_record_while_the_tree_stays`, which replaces
+    `a_structural_op_after_the_delete_clears_the_set`).
+  - **`fork` loses it** (review m4, accepted): `a_forked_workbook_loses_its_views_only_sheets`
+    saves the fork with the sheet scanned as replaced and the original with it taken as edited,
+    with equal bytes. `Workbook::fork` still clones the map; no tree of the fork matches it.
+- **M6's check** (review m3). Under test, `rebuild_narrow` asserts, when `VERIFY_NARROW` is on, that
+  every census sheet whose `PartRev` changed since the op began is in `touched`, among the op's
+  views-only sheets, or removed. "Since the op began" is the start of `finish` (sheet-list ops: they
+  change the package only through the plan), the start of `apply_writes_with_insertion` (the
+  cell-plan path; the planning before it borrows but does not edit, `Err` ⇒ byte-identical), and,
+  for the two ops that rebuild past `finish` (PR #644 M1), the start of `commit_table_rename`
+  (`rename_table`, `rename_table_column`) and of `add_sheet`'s chart-sheet branch. A narrowed
+  rebuild without the revisions panics under `VERIFY_NARROW`, so a new narrowed path cannot skip
+  the check silently. With the check running on all four paths (every sheet-list op through
+  `finish`, the cell-plan path, the table renames, the chart sheet), no existing test failed it, so
+  no op's `touched` changed and no spurious bump had to be decided.
+  `the_touched_check_runs_on_a_table_rename` drives `rename_table` with the test switch
+  `NarrowMutant::RenameDocsUntouched` (its staged trees left out of `touched`): the check itself
+  panics, before `verify_narrow`.
+  `the_touched_check_fails_on_a_sheet_staged_out_of_touched` drives a test-only op
+  (`stage_out_of_touched`) that stages `Sheet1` straight into the plan, outside `touched` (PR #603
+  m1): the check panics; the same op passing the sheet as views-only, and the delete that stages it
+  through `select_tab` alone, pass.
+- **M8** (`SharedStringIndex::key`): `(PartRev of the workbook relationships part, PartRev of the
+  sst part)` read with `Package::part_rev` (G1 note); the relationships part is looked up under OPC
+  name equivalence, as `Package::relationships` finds it. `forget_shared_string_index` and its call
+  in `rebase_after_save` are gone (the rebase changes every key). The relationships half is pinned
+  by `item_index_follows_the_workbook_relationships` (PR #644 m2: an index that ignores the
+  relationships revision fails it).
+- **M10** (`parked_strings: Option<(generation, SharedStrings)>`): parked with
+  `Package::generation()` by `forget_activation`, taken by `shared_strings_active` only at that
+  generation. The nine clears are gone. `state_diff` compares each side's current parked registry
+  (one at its package's generation) with what an activation of the other side reads
+  (`lookup_dump`); a stale one is never taken, so it is not compared.
+- **M12** (`table_names: Option<(generation, …)>`): `load_table_names` reads the parts again when
+  the generation differs; the clears in `rename_table` and `copy_sheet` are gone. The rebase keeps
+  setting `table_high_water` to 0 (an accumulator a fresh open starts at, not a memo) and the
+  rebase's generation bump reads the names again. `state_diff` loads both sides whenever either
+  has a memo.
+- **Mutants** (switches in `mutant_hooks.rs`):
+  - `ViewsOnlyByName` (§7: M5 by part name only; replaces `ViewsOnlyKeptOnRegistryEdit`, whose
+    clear is gone): killed by `mutant_views_only_by_name_is_killed` (the rebase's census check).
+    `ViewsOnlyTakesDetached` is kept (the vouching rule stays).
+  - `SstIndexIgnoresSstRev`: killed by `mutant_sst_index_ignoring_the_sst_revision_is_killed`.
+  - `ParkedIgnoresGeneration`: killed by `mutant_parked_ignoring_the_generation_is_killed`
+    (`an_applied_op_drops_the_parked_registry`, `truncate_drops_the_parked_registry`).
+  - `TableNamesIgnoreGeneration`: killed by
+    `mutant_table_names_ignoring_the_generation_is_killed` (`table_names_follow_a_rename`).
+  - M6's check, deleted by hand: `the_touched_check_fails_on_a_sheet_staged_out_of_touched` fails.
+- **Read counts**: no pinned count in `read_counts.rs`, `views_only.rs` or `narrow.rs` changed.
+  `tab_color.rs`'s two saves after a tab colour and a move take the tab-only sheet as edited (1,
+  was 0): the move's rebuild no longer drops the record.
+- **Performance**: release, `--all-features`, `tools/heavy.sh`, 100,000 rows, each value a median of 3
+  within one process, two invocations alternating `main` a04b4207 and G3 on separate targets
+  (1-minute load 8.1 → 5.1 over the four runs; `structural_ops_cost` with `OOXML_J0_OPS=200` and
+  the sheet-list ops and `rename_table` only):
+
+  | Measurement | `main` (run 1 / run 2) | G3 (run 1 / run 2) |
+  |---|---|---|
+  | read after write ×200 (the spike's S2, `shared_string_read_after_write_cost`) | 231.4 / 182.1 ms | **0.6 / 0.6 ms** |
+  | `save_fixed_cost` no-op / one write / `insert_rows` | 142.4, 262.7, 1,190.9 / 148.8, 256.5, 1,091.8 ms | 151.9, 271.7, 1,065.5 / 149.5, 258.9, 1,069.1 ms |
+  | `open_cost` open / first write / first save | 1,947.2, 58.0, 379.9 / 1,966.4, 57.3, 390.0 ms | 1,941.2, 58.9, 393.3 / 1,950.1, 59.9, 388.4 ms |
+  | `add_sheet` / `rename_sheet` / `delete_sheet` / `set_tab_color` / `rename_table` op | 26.5, 153.0, 624.6, 229.6, 1,510.7 / 28.4, 147.2, 645.4, 231.5, 1,504.4 ms | 31.4, 155.8, 641.4, 238.5, 1,519.3 / 29.2, 157.9, 626.6, 227.9, 1,456.5 ms |
+  | Journal save+rebase after `add_sheet` / `rename_sheet` / `delete_sheet` / `set_tab_color` | 421.9, 414.9, 456.2, 396.0 / 432.2, 431.0, 383.6, 395.7 ms | 436.5, 447.1, 388.0, 396.9 / 425.3, 432.2, 390.1, 388.8 ms |
+
+  Every row but the first is within the noise of n=3 (both directions, under 10%). M12's accepted
+  cost (an `add_table` after a cell write reads every table part again) is not measured.
+
 ## Alternatives considered
 
 - **One generation per part, no source id** (the owner's first wording). A part's generation is

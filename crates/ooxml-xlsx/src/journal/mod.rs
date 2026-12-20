@@ -516,7 +516,6 @@ impl Journal {
     /// `Err` if the replay failed (the Journal is then broken).
     pub(crate) fn settle(&mut self) -> std::result::Result<(), JournalError> {
         if self.stale.is_some() || self.shadow.check_poisoned().is_err() {
-            self.shadow.parked_strings = None;
             let mark = self.stale.take().unwrap_or(Mark {
                 log_len: self.log.len(),
                 next_seq: self.next_seq,
@@ -600,7 +599,6 @@ impl Journal {
         let acc = if let OpKind::Names(_) | OpKind::Table(_) = &input.kind {
             // a name or table call the sequential API takes as a no-op leaves no trace
             // (ADR-0031 §2.5)
-            self.shadow.parked_strings = None;
             let acc = match &input.kind {
                 OpKind::Names(_) => self.accept_names(input, seq)?,
                 _ => self.accept_table(input, seq)?,
@@ -649,20 +647,10 @@ impl Journal {
         } else {
             false
         };
+        // The parked string registry (see `forget_activation`) is a scan of the document at
+        // the generation it was parked at: a call that changes the package leaves it behind
+        // (ADR-0032 §5, M10).
         let r = self.accept_inner(input, seq, fresh);
-        // The parked string registry (see `forget_activation`) is a scan of
-        // the document as it was: it survives only a call that left the
-        // document alone, an R1 skip or a refusal of a plain cell write (a
-        // refused splice or barrier can leave earlier steps applied).
-        let plain = matches!(&input.kind, OpKind::Cell { .. } | OpKind::WriteCells { .. });
-        let unchanged = match &r {
-            Ok(acc) => !acc.applied,
-            Err(JournalError::Op(_)) => plain,
-            Err(_) => false,
-        };
-        if !unchanged {
-            self.shadow.parked_strings = None;
-        }
         let mut acc = r?;
         acc.style_sensitive = sensitive;
         acc.fast.style_sensitive = sensitive;
@@ -798,7 +786,8 @@ impl Journal {
     /// the document since, which `append` checks.
     fn forget_activation(&mut self, was_active: bool) {
         if !was_active && self.shadow.check_poisoned().is_ok() && self.shadow.registries.strings.is_some() {
-            self.shadow.parked_strings = self.shadow.registries.strings.take();
+            let generation = self.shadow.pkg.generation();
+            self.shadow.parked_strings = self.shadow.registries.strings.take().map(|reg| (generation, reg));
         }
     }
 
@@ -1925,7 +1914,6 @@ impl Journal {
     }
 
     pub(crate) fn shadow_mut(&mut self) -> &mut Workbook {
-        self.shadow.parked_strings = None;
         &mut self.shadow
     }
 }

@@ -55,9 +55,16 @@ pub(crate) enum Hook {
     StyleDeltaIgnoresOldTag,
     /// The save's output entries keep the Base memo's ids for an edited census sheet (PR #611 M1).
     OutputMemoKeepsIds,
-    /// A registry edit leaves `Workbook::views_only` as it was (the worksheet it restages keeps
-    /// passing for its original's parse).
-    ViewsOnlyKeptOnRegistryEdit,
+    /// ADR-0032 §7: `Workbook::views_only` is looked up by part name only, not by the tree's
+    /// identity (a worksheet a registry edit restages keeps passing for its original's parse;
+    /// was `ViewsOnlyKeptOnRegistryEdit`).
+    ViewsOnlyByName,
+    /// ADR-0032 §5, M8: the shared-string index is taken whatever the `sst` part's revision.
+    SstIndexIgnoresSstRev,
+    /// ADR-0032 §5, M10: the parked string registry is taken whatever the generation.
+    ParkedIgnoresGeneration,
+    /// ADR-0032 §5, M12: the table names are taken whatever the generation.
+    TableNamesIgnoreGeneration,
     /// `commit_with_views` records a worksheet that was already detached in `views_only` too.
     ViewsOnlyTakesDetached,
     /// The save's `sst` activation takes the open's count for an edited sheet too (ADR-0024,

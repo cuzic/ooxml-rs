@@ -72,13 +72,15 @@ fn moved_ops() -> Vec<OpInput> {
 fn a_tab_colour_follows_its_sheet_through_moves_and_replay() {
     let base = oracle_workbook("A1:C5");
     assert!(replays(&base, &moved_ops(), None));
-    let out = check(&base, &moved_ops(), 0);
+    // the moves after the colour keep `Sheet1`'s tab-only tree, so the save takes it as edited
+    // (ADR-0032 G3: a rebuild no longer drops the record; it was 0)
+    let out = check(&base, &moved_ops(), 1);
     assert!(part(&out, "xl/worksheets/sheet1.xml").contains(r#"<tabColor rgb="FF00FF00"/>"#));
     assert!(!part(&out, "xl/worksheets/sheet2.xml").contains("tabColor"));
     // a move after the op, and a truncate to before the colour
     let after = vec![tab(1, RED), mv(1, 0), num("A1", 5.0)];
     assert!(replays(&base, &after, None));
-    check(&base, &after, 0);
+    check(&base, &after, 1);
     let mut j = Journal::open(base.clone()).unwrap();
     run_ops(&mut j, &after);
     j.truncate(0).unwrap();
@@ -109,7 +111,7 @@ fn a_tab_colour_is_a_barrier_and_its_save_takes_the_views_only_rule() {
     assert_eq!((j.open_snapshots(), j.epoch), (1, Epoch(0)), "no epoch: the snapshot stays open");
     assert_eq!(super::barrier::barrier_seqs(&j), vec![2], "keyed `Key::Barrier(seq)`");
     assert!(!j.calcs.contains_key(&2), "no record");
-    assert!(j.shadow.views_only.contains("xl/worksheets/sheet1.xml"), "the tab-only sheet is views-only");
+    assert!(j.shadow.views_only_original("xl/worksheets/sheet1.xml"), "the tab-only sheet is views-only");
     let out = check(&base, &ops, 1);
     assert!(part(&out, "xl/worksheets/sheet1.xml").contains(r#"<sheetPr><tabColor rgb="FF00FF00"/></sheetPr>"#));
     // two coloured sheets: the second op's rebuild clears the set, so only its sheet is taken as
