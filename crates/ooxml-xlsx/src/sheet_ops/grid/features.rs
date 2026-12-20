@@ -58,7 +58,9 @@ macro_rules! elements {
 
         fn drop_items(doc: &mut XmlDocument, path: &[usize], q: QName, indices: &[usize]) -> Result<()> {
             match q {
-                $($key::QNAME => remove_indices(&mut doc.lens_mut_at::<$key>(path)?, indices, false),)+
+                $($key::QNAME => {
+                    remove_indices(&mut doc.lens_mut_at::<$key>(path)?, indices, false);
+                })+
                 _ => unreachable!("validated parent"),
             }
             Ok(())
@@ -1450,6 +1452,7 @@ pub(super) fn relationships(
     ctx: &FormulaContext<'_>,
     plan: &mut RegistryPlan,
     report: &mut StructuralEditReport,
+    touched: &mut HashSet<String>,
 ) -> Result<()> {
     use ooxml_core::opc::TargetMode;
     let parts = std::iter::once(None).chain(
@@ -1490,6 +1493,7 @@ pub(super) fn relationships(
             }
             let after = format!("#{after}");
             plan.set_relationship_target(&wb.pkg, source, &rel.id, &after)?;
+            touched.insert(ooxml_core::opc::rels_part_name(source));
             record(report, part, location, target, &after);
         }
     }

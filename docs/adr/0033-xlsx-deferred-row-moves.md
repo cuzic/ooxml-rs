@@ -1,6 +1,6 @@
 # ADR-0033 — xlsx row ops: move the derived state instead of rebuilding it
 
-- Status: **Accepted** (revision 6, 2026-12-19)
+- Status: **Accepted** (revision 6, 2026-12-19); R1 implemented (post-acceptance note, 2026-12-20)
 - Review: [round 1](0033-opus-review-round1.md) (converged: no; Blocker 2, Major 4, Minor 7, nit 3;
   reflected in revision 2), [round 2](0033-opus-review-round2.md) (converged: no; Blocker 1,
   Major 3, Minor 5, nit 1; reflected in revision 3), [round 3](0033-opus-review-round3.md)
@@ -498,6 +498,99 @@ R1 starts from `main` **after ADR-0032 G3 is merged** (both change the narrowed 
 `touched` check, and G3's check catches a written sheet missing from `touched`, §3) **and after
 PR #639 (ADR-0031 C1) is merged** (it touches `workbook.rs` and `sheet_ops/mod.rs`, which R1 also
 changes).
+
+### Post-acceptance note (2026-12-20, R1)
+
+R1 is implemented in `ooxml-xlsx` as §3 says. No public API change, no `ooxml-core` change, no
+output-byte change, no new refusal.
+
+- **Where.** `sheet_ops/grid/row_move.rs` (`RowMove`: the band, the edited sheet's
+  `(at, FormulaEdit)` pairs by old position, the strip positions, the removed item ranges);
+  `Narrow::rows` (`Narrow::Rows` of §3) and `CensusReuse::moved`; `SheetIndex::rows_moved`,
+  `rows_readable`, `wrapped_grid`. `formula_census` pushes the moved slice at the edited sheet's
+  turn (packed, document order, `disturbed` empty); `rebuild_narrow` moves the old index and inserts
+  it after `carry_sheet_state`; the edited sheet is in `touched`, so its context is read again
+  (eagerly when it is `first_visible`). `GridPlan::formula_paths` also returns `at` (m2 of round 5),
+  `GridPlan::remove` returns the item ranges `remove_indices` removed (whitespace included), and
+  `validate` notes a cell with two `f`.
+- **`touched`** (every part the apply writes): the edited part; every sheet with formula or feature
+  patches; every sheet the strip clears; every part staged in `change` (the workbook, drawings,
+  comments, charts); the relationships part of every source whose `#` target
+  `features::relationships` retargets; the calculation chain and the workbook's relationships part
+  when the chain is removed; the `sst` part when its count changes. A `.rels` in `touched` drops
+  every sheet's context (`side_touched`), as the whole rebuild did. M6's check (ADR-0032 G3) runs on
+  this path with the revisions taken just before `apply_registry_edit`.
+  The `sst` part and the retargeted `.rels` are in `touched` defensively: no derived state reads
+  them today (the shared-string cache does not hold the count, and a hyperlink retarget does not
+  change `SheetContext`), so leaving them out is not observable (PR #648 round 1 m1, mutants MB, MD).
+- **What the implementation decided that the text left open.**
+  - *Fallback* is today's whole rebuild (no narrowing at all), not a narrowed rebuild with the
+    edited sheet scanned: the other sheets of a row op keep today's path when R1 does not apply.
+  - The strip set is kept by **old** position: the band is injective, so it is the same set as §3's
+    "after the move" with the deleted positions (n1) dropped by construction.
+  - The moved slice is always sorted by position (a no-op for a slice that is not `disturbed`).
+  - The edits are held in a `Cell` and taken by the census move, so the planned texts are moved,
+    not cloned. A planned `ref` that does not parse (not produced by the plan) makes the sheet take
+    the scan instead.
+  - *Implicit references on the edited sheet are unreachable*: `validate` refuses a row or cell
+    without `r` (`MissingReference`) before R1. The fallback is kept; the test pins the refusal with
+    byte-identical output. A `bx` formula (the narrowing filter) takes the whole rebuild.
+- **`VERIFY_ROW_SHIFT`** (`workbook.rs`, on in tests, off in `measuring()`): with `VERIFY_NARROW`,
+  `verify_narrow` runs after every R1 rebuild (census by fid, `census_dump`, contexts, indexes) and,
+  for the moved index, compares its kept column span with a full pass of a fresh build.
+- **Tests** (`journal/tests/row_move.rs`; each fixture also asserts R1 taken or not by the test
+  counter `ROW_MOVED` and that the output equals the whole rebuild's under `NARROW_OFF`): the
+  `K{r} = A{r}*2` / `=$A$1` sequence (insert, insert, delete, write, delete, then a read and a write
+  through the moved index); the column span after deleting the rows holding the lowest and the
+  highest column; the strip (Sheet1 `B2`, Sheet2 `=Sheet1!A1`); `results_stripped` with
+  `{=Sheet2!A1:A2}`; session formulas written and cleared on the edited sheet and another;
+  duplicate and descending rows and out-of-order cells (fall back, `Ok`); the indented delete of two
+  and three rows; implicit references and `bx`; the ambiguous group on the edited sheet and on
+  another (`Err(UnrewritableReference)`, byte-identical); two `f` (falls back; the census keeps the
+  last `f`); the wrapped grid (falls back, `wrapped_grid: false`, a later write succeeds); the plan
+  edits (anchor deleted → promoted master, a detached group, a data table whose `r1` and `ref`
+  move, a formula cell in an array's result range stripped by position, deleted `vm` cells with and
+  without `f`); the `Deferred` policy (the Journal's shadow) takes R1.
+- **Mutants**: all 14 of §7 are switches in `mutant_hooks.rs` (`Row*`), each killed by its named
+  test (the verification, or G3's `touched` check for `StripOnlySheetCarried`, panics).
+- **Read counts**: `insert: insert_rows` and `full: string` go from `[1, 3, 1, 3, …]` to
+  `[0, 1, 1, 2, …]` (no whole load; `Sheet1` neither scanned nor indexed again; `Sheet2`, rewritten,
+  is scanned; the two indexes are the op's own `ensure_index` of the other sheets). `NARROW_OFF`
+  still exceeds the pinned counts.
+- **Suite and oracles**: `cargo test -p ooxml-xlsx --all-features` (debug, every verification on)
+  passes. Oracles 1 (`oracle1_with_structural_ops`), 12, 12s, 12 and 12s with the full rebuild
+  forced, the four bisimulations (13, 13s, forced) and `sequential_equals_shadow*`: release,
+  `--all-features`, `PROPTEST_RNG_SEED=7`, 2,000 cases each (`OOXML_J0_CASES`, `OOXML_J2B_CASES`,
+  `OOXML_J3C_CASES`), one `tools/heavy.sh` call: 13 passed (load average 21.2 before, 13.2 after).
+- **Performance** (§9): `structural_ops_cost`, release, `--all-features`, 100,000 rows, the §7.3
+  fixture with 2,000 session writes, `OOXML_KR_ONLY=insert_rows,delete_rows,insert_rows_2nd,delete_rows_2nd`
+  (`_2nd`: a second op on the same sheet after an untimed first, added to the measurement for §9),
+  `OOXML_PHASES=1 OOXML_HASH=1`. Each value is a median of 3 within one process; six invocations,
+  each its own `tools/heavy.sh` call, alternating `main` 533c6a7f and R1 on separate targets
+  (1-minute load average before → after: main 8.0 → 5.0, 6.0 → 5.5, 8.9 → 9.6; R1 6.8 → 6.2,
+  7.9 → 5.1, 9.6 → 5.8). Default policy throughout.
+
+  | Measurement (ms) | `main` (run 1 / 2 / 3) | R1 (run 1 / 2 / 3) |
+  |---|---|---|
+  | `Workbook` `insert_rows(5, 1)` | 1,287.6 / 1,274.8 / 1,347.6 | **908.4 / 917.7 / 937.8** |
+  | `Workbook` `delete_rows(5, 1)` | 1,284.4 / 1,269.7 / 1,320.5 | **918.5 / 920.8 / 943.2** |
+  | second `insert_rows(5, 1)` | 1,387.2 / 1,415.5 / 1,430.3 | **994.7 / 995.4 / 1,048.6** |
+  | second `delete_rows(5, 1)` | 1,425.6 / 1,432.5 / 1,417.8 | **1,003.0 / 1,014.5 / 1,037.4** |
+  | Journal `append` insert | 1,185.4 / 1,192.2 / 1,236.3 | **788.0 / 802.8 / 849.1** |
+  | Journal `append` delete | 1,160.3 / 1,192.9 / 1,313.5 | **783.3 / 799.1 / 818.7** |
+  | Journal second `append` insert | 1,487.8 / 1,449.7 / 1,576.5 | **1,033.7 / 1,029.2 / 1,060.4** |
+  | Journal second `append` delete | 1,477.5 / 1,459.9 / 1,582.7 | **1,039.7 / 1,061.4 / 1,071.1** |
+  | Journal save+rebase after insert / delete | 1,080.5, 1,094.0 / 1,098.2, 1,093.0 / 1,117.9, 1,121.5 | 1,074.6, 1,068.2 / 1,080.4, 1,062.7 / 1,122.1, 1,106.7 |
+  | the op's `grid: rebuild` phase (9 values per op) | 440–474 | 26–47 |
+
+  Neither op is slower than on `main`, first or second, sequential or in the Journal (§9's guard
+  not triggered): the op drops by 0.37–0.43 s, as §8 expected (0.80–1.00 s). The rebuild phase is
+  now the moved slice, the other sheets' scans (`Sheet2`-like sheets the op rewrote) and the
+  context read. The save is unchanged, as §8 says. The output hashes the measurement prints (4
+  Journal ops × the Journal's save and the sequential `to_bytes`, 8 hashes) are equal in all six
+  invocations. The 16 output pairs of the 2026-12-17 note (`insert_rows`, `delete_rows`,
+  `insert_cols`, `delete_cols` at 10,000 and 100,000 rows, plain and `OOXML_STYLED=1`, `OOXML_HASH=1`,
+  `OOXML_C6_RUNS=1`) hash the same on `main` and on R1.
 
 ## Alternatives considered
 

@@ -20,6 +20,7 @@ mod tables;
 mod copy;
 mod tab_color;
 mod narrow;
+mod row_move;
 mod read_counts;
 mod grid_walk;
 mod seed_dedup;

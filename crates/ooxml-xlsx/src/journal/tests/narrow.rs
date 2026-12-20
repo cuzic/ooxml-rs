@@ -605,6 +605,7 @@ fn a_map_that_drops_a_listed_sheet_is_not_vouched_for() {
             skip: None,
             stale_dynamic_cms: None,
             old_of: Some(map),
+            moved: None,
         }
         .maps_sheets(new)
     };

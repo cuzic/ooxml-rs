@@ -1550,6 +1550,15 @@ moved revision 7's §4.2 `start`, §4.4, §7, §7.1, §7.2 and the Commit-time p
   R3 continues to decide saved caches from net changes. A subsequent session starts
   its ordinary comparison from the saved output, which becomes the new Base.
 
+- **ADR-0033 R1: a row op moves the edited sheet's derived state (2026-12-20).** After
+  `insert_rows`/`delete_rows` the narrowed rebuild (C6f follow-up 5) moves the edited sheet's census
+  slice and row index by the band and updates the entries the apply wrote from the plan
+  (`Narrow::rows`), instead of a whole rebuild; the other sheets the apply wrote are scanned, the
+  rest carried. The Journal's shadow, replay and `truncate`'s replay take it through `edit_grid`;
+  the Journal's model, save and rebase are unchanged. At 100,000 rows the Journal's `append` of a
+  row op goes from 1.16–1.58 s to 0.78–1.07 s, first and second op alike. Details, tests, mutants
+  and the measurements: ADR-0033's post-acceptance note.
+
 ## Context
 
 ADR-0021 and ADR-0022 built the SheetJS CE 0.20.3 and ExcelJS 4.4.0 compatible adapters on a

@@ -553,6 +553,7 @@ impl Workbook {
             skip: None,
             stale_dynamic_cms: None,
             old_of: Some(n.old_of),
+            moved: n.rows,
         });
         let loaded = Loaded::load(&mut self.pkg, allow_empty, reuse.as_ref());
         let r = loaded.and_then(|l| {
@@ -574,9 +575,18 @@ impl Workbook {
             self.env = l.env;
             self.calc = l.calc;
             self.calc_chain = l.calc_chain;
-            let (old_contexts, old_indexes) = (std::mem::take(&mut self.contexts), std::mem::take(&mut self.indexes));
+            let (old_contexts, mut old_indexes) = (std::mem::take(&mut self.contexts), std::mem::take(&mut self.indexes));
             if let (true, Some(n)) = (reused, narrow.as_ref()) {
+                // ADR-0033 R1: the edited sheet's row index, moved (its context is read again)
+                let moved = n.rows.and_then(|m| {
+                    let mut x = old_indexes.remove(&m.sheet)?;
+                    m.move_index(&mut x);
+                    Some((m.sheet, x))
+                });
                 self.carry_sheet_state(n, old_contexts, old_indexes);
+                if let Some((sheet, index)) = moved {
+                    self.indexes.insert(sheet, index);
+                }
             }
             self.graph = None;
             self.registries = Default::default();
@@ -591,8 +601,10 @@ impl Workbook {
             prof("load_context(first_visible)", t0);
             r?;
             #[cfg(test)]
-            if reused && VERIFY_NARROW.with(std::cell::Cell::get) {
-                self.verify_narrow(allow_empty, keep_sst)?;
+            let rows = narrow.as_ref().and_then(|n| n.rows).map(|m| m.sheet);
+            #[cfg(test)]
+            if reused && VERIFY_NARROW.with(std::cell::Cell::get) && (rows.is_none() || VERIFY_ROW_SHIFT.with(std::cell::Cell::get)) {
+                self.verify_narrow(allow_empty, keep_sst, rows)?;
             }
             Ok(())
         });
@@ -671,7 +683,9 @@ impl Workbook {
 
     /// Test-only: the narrowed rebuild's state against a whole rebuild's, field by field.
     #[cfg(test)]
-    fn verify_narrow(&mut self, allow_empty: bool, kept_sst: bool) -> Result<()> {
+    /// With `rows` (ADR-0033 R1, `VERIFY_ROW_SHIFT`), the moved row index's kept column span is
+    /// also compared with a full pass of the fresh one (`dump` leaves it out).
+    fn verify_narrow(&mut self, allow_empty: bool, kept_sst: bool, rows: Option<usize>) -> Result<()> {
         let full = Loaded::load(&mut self.pkg, allow_empty, None)?;
         let same = |what: &str, a: String, b: String| {
             assert!(a == b, "a narrowed rebuild differs from a whole one in {what}:\n narrowed: {a}\n whole:    {b}");
@@ -696,6 +710,13 @@ impl Workbook {
             self.indexes.remove(&k);
             self.ensure_index(k)?;
             same(&format!("sheet {k}'s row index"), x.dump(), self.indexes.get(&k).map(|x| x.dump()).unwrap_or_default());
+            if rows == Some(k)
+                && let Some(kept) = x.kept_columns()
+            {
+                let part = self.sheets[k].part.clone().unwrap_or_default();
+                let fresh = self.indexes.get(&k).and_then(|x| x.stored_columns(&part).ok());
+                same(&format!("sheet {k}'s column span"), format!("{:?}", Some(kept)), format!("{fresh:?}"));
+            }
         }
         // what was kept stays kept (the fresh ones are equal)
         self.contexts.extend(contexts);
@@ -1198,6 +1219,10 @@ pub(crate) struct Narrow<'a> {
     /// `select_tab` alone staged (left out of `touched`).
     #[cfg(test)]
     pub(crate) before: Option<(&'a CensusRevs, &'a HashSet<String>)>,
+    /// ADR-0033 R1 (`Narrow::Rows`): a row op's edited sheet, whose census slice and row index
+    /// are moved by the band and updated from the plan instead of read again. The sheet is in
+    /// `touched` (its context is read again).
+    pub(crate) rows: Option<&'a crate::sheet_ops::grid::RowMove>,
 }
 
 /// Test switches of the narrowed rebuild.
@@ -1226,6 +1251,11 @@ thread_local! {
     pub(crate) static NARROW_OFF: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
     /// After a narrowed rebuild, compare it with a whole one and panic on a difference.
     pub(crate) static VERIFY_NARROW: std::cell::Cell<bool> = const { std::cell::Cell::new(true) };
+    /// ADR-0033 R1: a row op's narrowed rebuild (the moved census slice and row index) is
+    /// compared with a whole one too (with `VERIFY_NARROW`; the measurements turn it off).
+    pub(crate) static VERIFY_ROW_SHIFT: std::cell::Cell<bool> = const { std::cell::Cell::new(true) };
+    /// ADR-0033 R1: census slices a row op moved instead of scanning, on this thread.
+    pub(crate) static ROW_MOVED: std::cell::Cell<u32> = const { std::cell::Cell::new(0) };
     /// Narrowed rebuilds taken, and ones that fell back to the whole rebuild (the census slices
     /// were not reused), on this thread.
     pub(crate) static NARROWED: std::cell::Cell<(u32, u32)> = const { std::cell::Cell::new((0, 0)) };
@@ -1455,6 +1485,16 @@ fn formula_census(pkg: &Package, wb_rels: &Relationships, sheets: &[SheetEntry],
         if let Some(r) = reuse
             && r.skipped(i)
         {
+            continue;
+        }
+        // ADR-0033 R1: the edited sheet of a row op, moved (a slice the plan cannot give is scanned)
+        if let Some(r) = reuse
+            && let Some(m) = r.moved.filter(|m| m.sheet == i)
+            && let Some(slice) = m.census_slice(r.old)
+        {
+            crate::sheet_ops::grid::push_slice(&mut census, slice);
+            #[cfg(test)]
+            ROW_MOVED.set(ROW_MOVED.get() + 1);
             continue;
         }
         if let Some(r) = reuse

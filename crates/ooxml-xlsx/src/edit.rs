@@ -1393,6 +1393,7 @@ impl Workbook {
                             touched: &touched,
                             #[cfg(test)]
                             before: Some((&before, &views)),
+                            rows: None,
                         };
                         wb.rebuild_narrow(wb.sheets.is_empty(), Some(narrow))?;
                     }

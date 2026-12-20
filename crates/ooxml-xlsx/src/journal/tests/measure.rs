@@ -778,6 +778,7 @@ fn rebase_cost_tables() {
 /// (the "before" column of ADR-0024 C6f follow-up 5).
 pub(super) fn measuring() {
     crate::workbook::VERIFY_NARROW.with(|c| c.set(false));
+    crate::workbook::VERIFY_ROW_SHIFT.with(|c| c.set(false));
     crate::registry::styles::VERIFY_SCAN_MEMO.set(false);
     crate::journal::commit::VERIFY_SERIALIZE_ONCE.set(false);
     crate::edit::VERIFY_SEED_DEDUP.set(false);
@@ -951,6 +952,9 @@ fn structural_ops_cost() {
         }),
         ("insert_rows", |wb| drop(wb.worksheet_by_name("Sheet1").unwrap().insert_rows(5, 1).unwrap())),
         ("delete_rows", |wb| drop(wb.worksheet_by_name("Sheet1").unwrap().delete_rows(5, 1).unwrap())),
+        // ADR-0033 §9: a second op on the same sheet (the first one untimed)
+        ("insert_rows_2nd", |wb| drop(wb.worksheet_by_name("Sheet1").unwrap().insert_rows(5, 1).unwrap())),
+        ("delete_rows_2nd", |wb| drop(wb.worksheet_by_name("Sheet1").unwrap().delete_rows(5, 1).unwrap())),
         ("insert_cols", |wb| drop(wb.worksheet_by_name("Sheet1").unwrap().insert_cols(11, 1).unwrap())),
         ("delete_cols", |wb| drop(wb.worksheet_by_name("Sheet1").unwrap().delete_cols(9, 1).unwrap())),
         // the formula column `K`: no style in it (the session's styled cells are in `A`..`J`)
@@ -992,6 +996,9 @@ fn structural_ops_cost() {
             let (mut t_op, mut t_next, mut t_str, mut t_bytes) = (Vec::new(), Vec::new(), Vec::new(), Vec::new());
             for _ in 0..runs {
                 let mut wb = prepared(&base);
+                if name.ends_with("_2nd") {
+                    op(&mut wb);
+                }
                 crate::workbook::PROF.with(|p| p.borrow_mut().clear());
                 t_op.push(micros(|| op(&mut wb)) / 1e3);
                 if std::env::var_os("OOXML_PHASES").is_some() {
@@ -1021,6 +1028,8 @@ fn structural_ops_cost() {
             ("set_tab_color", super::tab_color::tab(0, &[("rgb", "FF00FF00")])),
             ("insert_rows", OpInput { sheet: 0, kind: OpKind::Structural { axis: crate::journal::ids::Axis::Row, kind: crate::journal::ids::StepKind::Insert, at: 5, count: 1 } }),
             ("delete_rows", OpInput { sheet: 0, kind: OpKind::Structural { axis: crate::journal::ids::Axis::Row, kind: crate::journal::ids::StepKind::Delete, at: 5, count: 1 } }),
+            ("insert_rows_2nd", OpInput { sheet: 0, kind: OpKind::Structural { axis: crate::journal::ids::Axis::Row, kind: crate::journal::ids::StepKind::Insert, at: 5, count: 1 } }),
+            ("delete_rows_2nd", OpInput { sheet: 0, kind: OpKind::Structural { axis: crate::journal::ids::Axis::Row, kind: crate::journal::ids::StepKind::Delete, at: 5, count: 1 } }),
             ("insert_cols", OpInput { sheet: 0, kind: OpKind::Structural { axis: crate::journal::ids::Axis::Col, kind: crate::journal::ids::StepKind::Insert, at: 1, count: 2 } }),
             ("delete_cols", OpInput { sheet: 0, kind: OpKind::Structural { axis: crate::journal::ids::Axis::Col, kind: crate::journal::ids::StepKind::Delete, at: 1, count: 1 } }),
             ("copy_sheet", OpInput { sheet: 0, kind: OpKind::Sheet(SheetCall::Copy { source: 0, new_name: "Copy".into(), position: 1 }) }),
@@ -1044,6 +1053,10 @@ fn structural_ops_cost() {
                 let mut wb = Workbook::from_bytes(base2).unwrap();
                 for o in &session {
                     let _ = super::super::op::apply_seq(&mut wb, o);
+                }
+                if name.ends_with("_2nd") {
+                    j.append(Api::Native, op.clone()).unwrap();
+                    super::super::op::apply_seq(&mut wb, &op).unwrap();
                 }
                 crate::workbook::PROF.with(|p| p.borrow_mut().clear());
                 let ta = micros(|| { j.append(Api::Native, op.clone()).unwrap(); }) / 1e3;
