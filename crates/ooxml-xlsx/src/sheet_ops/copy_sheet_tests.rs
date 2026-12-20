@@ -37,6 +37,53 @@ fn book() -> Vec<u8> {
     pkg.to_bytes().unwrap()
 }
 
+/// The review's probe (PR #651 round 1, m2): `My 'Sheet` (first) with a table `Tab`, cell formulas
+/// naming it and the quoted sheet, a shared formula (master and child), an array formula, an
+/// `x:`-prefixed row and cells, an inline string, `t="str"`, an entity-spelled `t`, a data
+/// validation's `formula1` and an x14 conditional format's `xm:f`; `Other` reads it.
+fn rev_book() -> Vec<u8> {
+    let mut wb = Workbook::new().unwrap();
+    wb.add_sheet("My 'Sheet", 0).unwrap();
+    wb.add_sheet("Other", 2).unwrap();
+    {
+        let mut ws = wb.worksheet_by_name("My 'Sheet").unwrap();
+        ws.cell_mut(0, 0).unwrap().set_string("a").unwrap();
+        ws.cell_mut(1, 0).unwrap().set_number(1.0).unwrap();
+        ws.cell_mut(2, 0).unwrap().set_number(2.0).unwrap();
+        ws.add_table(Table::new(CellRange::parse("A1:A3").unwrap()).name("Tab")).unwrap();
+        ws.cell_mut(0, 1).unwrap().set_formula("SUM(Tab[a])").unwrap();
+        ws.cell_mut(1, 1).unwrap().set_formula("'My ''Sheet'!A2+Other!A1").unwrap();
+        ws.cell_mut(2, 1).unwrap().set_formula("Tab[[#This Row],[a]]").unwrap();
+    }
+    {
+        let mut ws = wb.worksheet_by_name("Other").unwrap();
+        ws.cell_mut(0, 0).unwrap().set_formula("'My ''Sheet'!A2+1").unwrap();
+        ws.cell_mut(1, 0).unwrap().set_formula("SUM(Tab[a])").unwrap();
+    }
+    let part = wb.worksheet_part().to_owned();
+    let bytes = wb.to_bytes().unwrap();
+    let mut pkg = ooxml_core::Package::from_bytes(bytes).unwrap();
+    let text = String::from_utf8(pkg.read_part(&part).unwrap()).unwrap();
+    let rows = concat!(
+        r#"<row r="5"><c r="A5"><f t="shared" ref="A5:A6" si="0">A2+1</f></c><c r="B5"><f t="array" ref="B5">SUM(Tab[a]*2)</f></c>"#,
+        r#"<c r="C5" t="inlineStr"><is><t>in</t></is></c><c r="D5" t="str"><f>"s"</f><v>s</v></c><c r="E5" t="&#x73;"><v>0</v></c></row>"#,
+        r#"<row r="6"><c r="A6"><f t="shared" si="0"/></c></row>"#,
+        r#"<x:row r="7" xmlns:x="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><x:c r="A7" t="s"><x:v>0</x:v></x:c>"#,
+        r#"<x:c r="B7"><x:f>Tab[[#Headers],[a]]&amp;"&gt;'"</x:f></x:c></x:row></sheetData>"#,
+        r#"<dataValidations count="1"><dataValidation type="list" sqref="F1"><formula1>Other!$A$1:$A$2</formula1></dataValidation></dataValidations>"#,
+    );
+    let ext = concat!(
+        r#"<extLst><ext uri="{78C0D931-6437-407d-A8EE-F0AAD7539E65}" xmlns:x14="http://schemas.microsoft.com/office/spreadsheetml/2009/9/main">"#,
+        r#"<x14:conditionalFormattings><x14:conditionalFormatting xmlns:xm="http://schemas.microsoft.com/office/excel/2006/main">"#,
+        r#"<x14:cfRule type="expression" priority="1" id="{00000000-0000-0000-0000-000000000001}"><xm:f>'My ''Sheet'!$A$1&gt;Other!$A$1</xm:f><x14:dxf/></x14:cfRule>"#,
+        r#"<xm:sqref>A1</xm:sqref></x14:conditionalFormatting></x14:conditionalFormattings></ext></extLst></worksheet>"#,
+    );
+    assert!(text.contains("</sheetData>") && !text.contains("<extLst") && !text.contains("<dataValidations"), "{text}");
+    let text = text.replace("</sheetData>", rows).replace("</worksheet>", ext);
+    pkg.set_part(&part, text.into_bytes()).unwrap();
+    pkg.to_bytes().unwrap()
+}
+
 /// The bytes of a copy of `source` to `position`, on the fast paths or on the old ones, with the
 /// GUIDs drawn from the workbook's state (the same on both).
 fn copied(input: &[u8], source: usize, position: usize, old: bool) -> crate::Result<Vec<u8>> {
@@ -63,24 +110,30 @@ fn the_fast_paths_write_the_old_bytes() {
     for rel in ["synthetic/o1_arrays.xlsx", "synthetic/o1_everything_structured.xlsx", "synthetic/o1_name_scope.xlsx", "poi/shared_formulas.xlsx", "poi/TwoSheetsOneHidden.xlsx", "poi/NewStyleConditionalFormattings.xlsx"] {
         inputs.push((rel.to_owned(), fixture(rel)));
     }
+    inputs.push(("rev_book".to_owned(), rev_book()));
     let mut compared = 0;
     for (name, input) in &inputs {
         let n = Workbook::from_bytes(input.clone()).unwrap().sheet_names().count();
+        // the probe book at every position, the others at the ends
+        let positions: Vec<_> = if name == "rev_book" { (0..=n).collect() } else { vec![0, n] };
         for source in 0..n {
-            for position in [0, n] {
+            for &position in &positions {
                 let (fast, old) = (copied(input, source, position, false), copied(input, source, position, true));
                 match (fast, old) {
                     (Ok(f), Ok(o)) => {
                         assert!(f == o, "{name}: copy of {source} to {position}: the bytes differ");
                         compared += 1;
                     }
-                    (Err(f), Err(o)) => assert_eq!(f.to_string(), o.to_string(), "{name}: {source} to {position}"),
+                    (Err(f), Err(o)) => {
+                        assert_ne!(name, "rev_book", "{source} to {position}: {f}");
+                        assert_eq!(f.to_string(), o.to_string(), "{name}: {source} to {position}");
+                    }
                     (f, o) => panic!("{name}: {source} to {position}: {:?} against {:?}", f.map(drop), o.map(drop)),
                 }
             }
         }
     }
-    assert!(compared >= 12, "{compared}");
+    assert!(compared >= 24, "{compared}");
 }
 
 /// Item 1: a copied table's cell formula is rewritten through the visit of the cells' `f`.
@@ -119,6 +172,36 @@ fn the_tree_count_is_the_scan_and_the_count_follows_the_copy() {
     assert_eq!(n, 2, "the padded (`h1`) and the entity-spelled (`x`) cell");
     assert_eq!(sst_count(&input), 2);
     assert_eq!(sst_count(&copied(&input, 0, 2, false).unwrap()), 4);
+}
+
+/// m1 (PR #651 round 1): `stage_shared_string_count` counts a dirty tree's current text. The
+/// session adds `t="s"` cells to `Sheet2` (not the copy's source) and leaves its tree dirty; after
+/// the copy and after a table rename, `sst/@count` is a scan of every sheet of the output.
+#[test]
+fn the_count_reads_a_dirty_trees_edits() {
+    let mut wb = Workbook::from_bytes(book()).unwrap();
+    {
+        let mut ws = wb.worksheet_by_name("Sheet2").unwrap();
+        ws.cell_mut(3, 0).unwrap().set_string("d1").unwrap();
+        ws.cell_mut(4, 0).unwrap().set_string("d2").unwrap();
+        ws.cell_mut(5, 0).unwrap().set_number(3.0).unwrap();
+    }
+    let sheet2 = wb.sheets.iter().find(|s| s.name == "Sheet2").and_then(|s| s.part.clone()).unwrap();
+    assert!(wb.pkg.parsed_part(&sheet2).is_some_and(|d| d.is_dirty()), "the session leaves Sheet2's tree dirty");
+    wb.copy_sheet(SheetRef::Name("Sheet1"), "Copy", 2).unwrap();
+    let out = wb.to_bytes().unwrap();
+    assert_eq!(sst_count(&out), scanned_refs(&out));
+    assert_eq!(sst_count(&out), 6, "two in Sheet1, two in the copy, two added to Sheet2");
+    wb.rename_table("Sales", "Revenue").unwrap();
+    let out = wb.to_bytes().unwrap();
+    assert_eq!(sst_count(&out), scanned_refs(&out));
+}
+
+/// The `t="s"` cells of every worksheet of a workbook, by a text scan.
+fn scanned_refs(bytes: &[u8]) -> u64 {
+    let pkg = ooxml_core::Package::from_bytes(bytes.to_vec()).unwrap();
+    let parts: Vec<_> = pkg.part_names().filter(|p| p.starts_with("xl/worksheets/sheet")).map(str::to_owned).collect();
+    parts.iter().map(|p| crate::registry::scan_sheet(&pkg.read_part(p).unwrap()).unwrap().shared).sum()
 }
 
 /// `sst/@count` of a workbook.

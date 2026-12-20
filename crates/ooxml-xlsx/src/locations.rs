@@ -630,6 +630,12 @@ mod tests {
         );
         // anchored: a worksheet row matches only at its own depth
         assert!(LOCATIONS.iter().filter(|row| row.part == PartKind::Worksheet).all(|row| row.path.first() == Some(&(SML, "worksheet"))));
+        // ... and at that depth only: row 4's path under an extension of a cell (every worksheet
+        // row's path is a suffix of `sheetData/row/c/extLst/ext/<it>`) matches no row
+        let row4 = [(SML, "worksheet"), (SML, "sheetData"), (SML, "row"), (SML, "c"), (SML, "f")];
+        let deep: Vec<_> = row4[..4].iter().chain(&[(SML, "extLst"), (SML, "ext")]).chain(&row4).copied().collect();
+        assert!(LOCATIONS.iter().any(|row| row.matches(PartKind::Worksheet, &row4, None, None)), "row 4 itself");
+        assert!(LOCATIONS.iter().all(|row| !row.matches(PartKind::Worksheet, &deep, None, None)));
     }
 
     #[test]
