@@ -661,6 +661,14 @@ impl Pair {
         let closes_epoch = sheet_op
             || matches!(input.kind, OpKind::Names(_) | OpKind::Table(_) | OpKind::Barrier { call: crate::journal::op::BarrierCall::SetAutofilter, .. });
         let model_before = (closes_epoch && self.struct_log.is_empty()).then(|| self.model.clone());
+        // the header a column rename writes is a target the op's own epoch closes, so its
+        // carried mark is judged after the op, not before it (#650)
+        let header = match &input.kind {
+            OpKind::Table(super::op::TableCall::RenameColumn { table, old, .. }) if model_before.is_some() => {
+                self.seq.table_header_target(table, old).map(|c| self.model.id_of(c))
+            }
+            _ => None,
+        };
         let model_pre_copy = matches!(input.kind, OpKind::Sheet(super::op::SheetCall::Copy { .. })).then(|| self.model.clone());
         let names_before: Vec<String> = if sheet_op { self.seq.sheet_names().map(str::to_owned).collect() } else { Vec::new() };
         let ids_before: Vec<usize> = (0..names_before.len())
@@ -784,13 +792,20 @@ impl Pair {
                         (self.base.as_slice(), &base_model),
                         |(bytes, model)| (bytes.as_slice(), model),
                     );
+                    if let Some(h) = header {
+                        self.dimension_epoch_targets.remove(&h);
+                    }
                     self.dimension_carries.observe(
                         start,
                         (&before.bytes, &model_before),
                         &self.dimension_epoch_targets,
                     );
+                    let after = self.j.shadow().to_bytes().unwrap();
+                    if let Some(h) = header {
+                        self.dimension_carries.observe(start, (&after, &self.model), &BTreeSet::from([h]));
+                    }
                     self.dimension_epoch_targets.clear();
-                    self.dimension_epoch_start = Some((self.j.shadow().to_bytes().unwrap(), self.model.clone()));
+                    self.dimension_epoch_start = Some((after, self.model.clone()));
                 }
                 if matches!(input.kind, OpKind::Barrier { .. }) && !candidates.is_empty() {
                     let before = Doc::of_model(&before.bytes, &self.model);

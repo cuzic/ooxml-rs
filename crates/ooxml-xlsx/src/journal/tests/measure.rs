@@ -788,6 +788,11 @@ pub(super) fn measuring() {
     crate::sheet_ops::grid::VERIFY_RENUMBER.set(false);
     crate::sheet_ops::grid::VERIFY_FORMULA_PATHS.set(false);
     crate::workbook::NARROW_OFF.with(|c| c.set(std::env::var_os("OOXML_NARROW_OFF").is_some()));
+    // ADR-0031 C2: `OOXML_C2_OFF=1` takes `copy_sheet`'s old paths
+    crate::sheet_ops::copy_sheet::VERIFY_FAST_WALK.set(false);
+    crate::sheet_ops::copy_sheet::FULL_WALK.set(std::env::var_os("OOXML_C2_OFF").is_some());
+    crate::registry::VERIFY_TREE_COUNT.set(false);
+    crate::registry::TREE_COUNT_OFF.set(std::env::var_os("OOXML_C2_OFF").is_some());
 }
 
 /// Perf follow-up to C6f: where a chart sheet's save time goes. The §7.3

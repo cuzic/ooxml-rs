@@ -81,6 +81,13 @@ pub(crate) enum Hook {
     /// `copy_sheet` copies the GUID source into its fork and does not move it back
     /// (ADR-0031 C1).
     CopyForkConsumesQueue,
+    /// ADR-0031 §8 item 1 (C2): the fast walk skips `sheetData` although a table is copied.
+    CopyWalkSkipsTables,
+    /// ADR-0031 §8 item 3 (C2): the tree's `t="s"` count stops at the rows.
+    TreeCountRowsOnly,
+    /// ADR-0031 §8 item 4 (C2): the copy's narrowed rebuild keeps the old index of the sheets
+    /// past the copy.
+    CopyNarrowUnshifted,
     /// ADR-0033 §7 `ShiftSkipsOne`: the moved census keeps one entry's old `at`.
     RowShiftSkipsOne,
     /// ADR-0033 §7 `IndexItemsKept`: a delete's later row items are not lowered.

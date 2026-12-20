@@ -776,9 +776,13 @@ impl Journal {
         let t0 = crate::workbook::tick();
         if !skip_r4 {
             if let Some(counts) = self.base_sst {
+                let t = crate::workbook::tick();
                 self.shadow.compact_sst_with(&counts, true)?;
+                crate::workbook::prof("R4: sst", t);
             }
+            let t = crate::workbook::tick();
             self.shadow.compact_styles_deferred(&self.base_counts)?;
+            crate::workbook::prof("R4: styles", t);
         }
         crate::workbook::prof("R4", t0);
         // the style refresh runs on the rebased shadow (`DeferredRefresh`)

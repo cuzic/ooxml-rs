@@ -162,6 +162,56 @@ pub(crate) fn census_sheet_parts(wb: &crate::workbook::Workbook) -> Vec<String> 
         .collect()
 }
 
+/// [`scan_sheet`]'s `t="s"` count read from a parsed tree instead of its text (ADR-0031 §8
+/// item 3): every SpreadsheetML `c` element, at any depth, whose unprefixed `t` trims to `s`. A
+/// walk of the tree's nodes costs a fraction of scanning (or serializing and scanning) the text.
+pub(crate) fn shared_in_tree(doc: &XmlDocument) -> Result<u64> {
+    #[cfg(test)]
+    if TREE_COUNT_OFF.get() {
+        return Ok(scan_sheet(doc.serialize().as_bytes())?.shared);
+    }
+    let (c, t) = (QName::new(crate::SML_NS, "c"), QName::new("", "t"));
+    let mut n = 0;
+    #[cfg(test)]
+    let mutant = crate::mutant_hooks::on(crate::mutant_hooks::Hook::TreeCountRowsOnly);
+    let mut stack = vec![doc.root()];
+    while let Some(node) = stack.pop() {
+        if node.is(c) && node.attr(t).is_some_and(|v| v.trim() == "s") {
+            n += 1;
+        }
+        // the mutant counts no cell: it stops at the rows
+        #[cfg(test)]
+        if mutant && node.is(QName::new(crate::SML_NS, "row")) {
+            continue;
+        }
+        stack.extend(node.elements());
+    }
+    #[cfg(test)]
+    if VERIFY_TREE_COUNT.get() {
+        // the scan of a text that parsed does not fail, so the count refuses nothing new
+        assert_eq!(Some(n), scan_sheet(doc.serialize().as_bytes()).map(|s| s.shared).ok(), "the tree's `t=\"s\"` count is the text scan's");
+    }
+    Ok(n)
+}
+
+#[cfg(test)]
+thread_local! {
+    /// ADR-0031 §8 item 3: every tree count is compared with a scan of the serialized text (the
+    /// measurements turn it off).
+    pub(crate) static VERIFY_TREE_COUNT: std::cell::Cell<bool> = const { std::cell::Cell::new(true) };
+    /// `OOXML_C2_OFF=1` in the measurements: the counts scan the (serialized) text, as before.
+    pub(crate) static TREE_COUNT_OFF: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+/// The `t="s"` count of a census sheet's current text: its parsed tree's (a dirty tree is not
+/// serialized and scanned) or a scan of its bytes.
+pub(crate) fn shared_in_part(pkg: &ooxml_core::Package, part: &str) -> Result<u64> {
+    match pkg.parsed_part(part) {
+        Some(doc) => shared_in_tree(doc),
+        None => Ok(scan_sheet(&pkg.read_part(part)?)?.shared),
+    }
+}
+
 pub(crate) fn scan_sheet(xml: &[u8]) -> Result<SheetScan> {
     #[cfg(test)]
     crate::read_counts::note(crate::read_counts::Read::SheetScan);
