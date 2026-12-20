@@ -187,7 +187,7 @@ fn run(p: &APlan, with_noise: bool, strict: bool, f_ok: &[bool], m: Option<SaveM
             Step::It(It::F(i, op)) => {
                 let pre_copy = (with_noise && matches!(op.kind, OpKind::Sheet(SheetCall::Copy { .. })))
                     .then(|| (super::super::journal_record_in(&j, &model).targets, model.clone()));
-                let sheets_before = j.sheets.len();
+                let names_before: Vec<String> = matches!(op.kind, OpKind::Sheet(_)).then(|| j.shadow().sheet_names().map(str::to_owned).collect()).unwrap_or_default();
                 let r = match j.append(Api::Native, op.clone()) {
                     Ok(_) => {
                         out.structural_ok += u32::from(matches!(op.kind, OpKind::Structural { .. } | OpKind::Splice { .. }));
@@ -217,8 +217,7 @@ fn run(p: &APlan, with_noise: bool, strict: bool, f_ok: &[bool], m: Option<SaveM
                                 // a refused splice draws ids (never reused, ADR-0024 §5.1) that
                                 // neither the model nor the probe sees: the copy's ids differ
                                 model_ok &= !refused_splice;
-                                // only a copy reaches here: `apply_sheet` reads the names for a delete alone
-                                model.apply_sheet(op, &vec![String::new(); sheets_before]);
+                                model.apply_sheet(op, &names_before);
                                 probe_ops.push(ProbeOp::Sheet(Box::new(op.clone())));
                                 if let Some((targets, pre)) = pre_copy {
                                     let source_id = pre.sheet_id(source);
