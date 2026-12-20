@@ -413,6 +413,80 @@ fn the_product_change_keeps_the_default_output() {
     assert_eq!(cell_xml(&sheet1(&whole), "G1"), r#"<c r="G1"><f>ROWS(INDIRECT("Sales[h1]"))</f></c>"#);
 }
 
+// ---------------------------------------------------------------- a formula header and calcChain (#636)
+
+/// [`sales_base`] with the header `E1` a formula (`"h"&"1"`, cache `h1`) that calcChain lists.
+/// `only`: calcChain lists `E1` alone; else `E1` after the fixture's entries.
+fn formula_header_base(only: bool) -> Vec<u8> {
+    let base = sales_base();
+    let e1 = cell_xml(&sheet1(&base), "E1");
+    let base = rezip_replace(&base, "xl/worksheets/sheet1.xml", &e1, r#"<c r="E1" t="str"><f>"h"&amp;"1"</f><v>h1</v></c>"#);
+    let chain = part(&base, "xl/calcChain.xml");
+    let entries = &chain[chain.find("<c ").unwrap()..chain.rfind("</calcChain>").unwrap()];
+    let to = if only { r#"<c r="E1" i="1"/>"#.to_owned() } else { format!(r#"{entries}<c r="E1" i="1"/>"#) };
+    rezip_replace(&base, "xl/calcChain.xml", entries, &to)
+}
+
+fn has_calc_chain(bytes: &[u8]) -> bool {
+    let pkg = ooxml_core::Package::from_bytes(bytes.to_vec()).unwrap();
+    pkg.contains("xl/calcChain.xml")
+        || part(bytes, "xl/_rels/workbook.xml.rels").contains("calcChain")
+        || part(bytes, "[Content_Types].xml").contains("calcChain")
+}
+
+/// A formula header written as a string removes calcChain with its relationship and content
+/// type, as a plain cell write over a formula does (ADR-0003 §4.3: the part goes, entries are
+/// not maintained), whether calcChain lists other cells or `E1` alone. The Journal's save finds
+/// the removal from the formula set (the record keeps `removes_calc_chain: false`, ADR-0031 §5)
+/// and oracle 1 holds.
+#[test]
+fn a_formula_header_rename_removes_the_calc_chain() {
+    for only in [false, true] {
+        let base = formula_header_base(only);
+        assert!(has_calc_chain(&base) && part(&base, "xl/calcChain.xml").contains(r#"<c r="E1""#));
+        let mut wb = Workbook::from_bytes(base.clone()).unwrap();
+        wb.rename_table_column("Sales", "h1", "h3").unwrap();
+        let out = wb.to_bytes().unwrap();
+        assert!(!has_calc_chain(&out), "only {only}: calcChain kept");
+        assert!(!cell_xml(&sheet1(&out), "E1").contains("<f>"), "only {only}: the header is a string");
+        // as a plain write over the same cell
+        let mut plain = Workbook::from_bytes(base.clone()).unwrap();
+        plain.worksheet_by_index(0).unwrap().cell_mut(0, 1).unwrap().set_string("x").unwrap();
+        assert!(!has_calc_chain(&plain.to_bytes().unwrap()));
+        let ops = vec![num("A8", 5.0), rename_col("Sales", "h1", "h3")];
+        let saved = check(&base, &ops);
+        assert!(!has_calc_chain(&saved), "only {only}: the Journal keeps calcChain");
+        assert!(replays(&base, &ops), "only {only}");
+    }
+}
+
+/// A string header keeps calcChain byte for byte (the other entries stay).
+#[test]
+fn a_string_header_rename_keeps_the_calc_chain() {
+    let base = sales_base();
+    let chain = part(&base, "xl/calcChain.xml");
+    let mut wb = Workbook::from_bytes(base.clone()).unwrap();
+    wb.rename_table_column("Sales", "h1", "h3").unwrap();
+    assert_eq!(part(&wb.to_bytes().unwrap(), "xl/calcChain.xml"), chain);
+    let ops = vec![rename_col("Sales", "h1", "h3")];
+    assert_eq!(part(&check(&base, &ops), "xl/calcChain.xml"), chain);
+    let mut j = Journal::open(base).unwrap();
+    run_ops(&mut j, &ops);
+    assert!(j.calcs.values().all(|c| !c.removes_calc_chain));
+}
+
+/// The refusals before the header write still leave the package byte-identical (calcChain too).
+#[test]
+fn a_refused_formula_header_rename_changes_nothing() {
+    let base = formula_header_base(false);
+    let untouched = Workbook::from_bytes(base.clone()).unwrap().to_bytes().unwrap();
+    for (old, new) in [("h1", "H2"), ("h1", ""), ("nope", "X")] {
+        let mut wb = Workbook::from_bytes(base.clone()).unwrap();
+        assert!(wb.rename_table_column("Sales", old, new).is_err(), "{old} -> {new}");
+        assert!(wb.to_bytes().unwrap() == untouched, "{old} -> {new}");
+    }
+}
+
 // ---------------------------------------------------------------- truncate, replay, faults
 
 #[test]

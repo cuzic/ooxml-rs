@@ -195,7 +195,7 @@ pub(crate) struct CellWritePlan {
     /// Whether the operation needs `calcPr/@fullCalcOnLoad`.
     full_calc_on_load: bool,
     /// `calcChain.xml`, to remove.
-    chain: Option<String>,
+    pub(crate) chain: Option<String>,
     registry: RegistryApply,
     shifted_sheet: Option<usize>,
     /// With `shifted_sheet`: the parts the op staged or changed, for a rebuild with the identity

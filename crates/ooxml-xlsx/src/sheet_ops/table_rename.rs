@@ -15,7 +15,7 @@ use crate::formula::structural::{Axis, Shift};
 use crate::formula::structured::{self, Rename, RewriteError};
 use crate::locations::{self, PartKind, Rule, Syntax};
 use crate::tables::{column_name, range_error, table_names, valid_name, worksheet_table};
-use crate::workbook::{TableHeader, Workbook};
+use crate::workbook::{CalcPolicy, TableHeader, Workbook};
 use crate::{CellIndex, CellRange, Error, Result};
 
 const DRAWING_NS: &str = "http://schemas.openxmlformats.org/drawingml/2006/main";
@@ -200,6 +200,9 @@ impl Workbook {
             return self.commit_table_rename(change, inv);
         }
 
+        // the identity map below hides the formula-set change from the plan (#636): a formula
+        // header written as a string removes calcChain, as a plain cell write does (ADR-0003 §4.3)
+        let header_formula = self.census.at(sheet, at).is_some();
         let (op, extra) = self.plan_string_write(new)?;
         let mut registries = RegistryApply::default();
         registries.refs_delta = -change.removed_shared_refs;
@@ -216,6 +219,9 @@ impl Workbook {
             &HashSet::from([(sheet, at)]),
             registries,
         )?;
+        if header_formula && self.policy != CalcPolicy::Deferred {
+            plan.chain.clone_from(&self.calc_chain);
+        }
         // the identity map (ADR-0031 §5 "Rebuild"): the staged parts and the workbook part are
         // read again; no sheet moves. The shared strings part is redundant here (PR 634 n1):
         // `StringRegistry::apply` pushes the new item to the cache itself, so re-reading it
@@ -234,7 +240,8 @@ impl Workbook {
         }
         self.apply_writes_with_insertion(plan, registry, staged_workbook, |_| Ok(()))?;
         // ADR-0031 §5: the record, as `commit_name_edit` keeps one (no calcChain removal, no
-        // deleted cell); only `Deferred` (the Journal's shadow) reads it
+        // deleted cell; a formula header's removal the Journal's save finds from the formula set,
+        // #636); only `Deferred` (the Journal's shadow) reads it
         self.record_structural(inv, false, 0);
         Ok(change.rewritten)
     }

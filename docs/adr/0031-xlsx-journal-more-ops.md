@@ -930,6 +930,18 @@ task specs, review and merge as for every PR.
     were recorded, the three runs' spread was not kept). What stays is the
     closed-world scan and rewrite of every part (S3), not this unit's. The next string write
     after a column rename still pays the registry drop (480 ms), as before.
+  - *A formula header (#636, PR for `fix/xlsx-rename-column-calcchain`).* When the header cell
+    holds a formula, the header write changes the formula set, but the identity map hid that from
+    the write plan (`formula_set_changes` counts only unshifted writes), so calcChain kept an
+    entry for a cell that is now a string. `rename_table_column` now removes calcChain (part,
+    workbook relationship, content type) in that case, as a plain cell write over a formula does
+    (ADR-0003 §4.3: the part goes, its entries are not maintained, so the other entries go with
+    it), except under `Deferred`. The record is unchanged (`removes_calc_chain: false`): the
+    Journal's save already removes calcChain from the formula set it sees change at the header
+    (setting the record too was tried: oracle 1 holds either way). A header that is not a formula,
+    and the no-header path, change no output byte. Tests: `a_formula_header_rename_removes_the_calc_chain` (calcChain
+    with other entries and with `E1` alone; oracle 1 and replay), `a_string_header_rename_keeps_the_calc_chain`,
+    `a_refused_formula_header_rename_changes_nothing` (`journal/tests/tables.rs`).
 - **C1 — `copy_sheet` in the Journal (PR for `impl/xlsx-journal-copy-sheet`).** As §6 decides:
   - *Op.* `SheetCall::Copy { source, new_name, position }` (input) and
     `SheetLogged::Copy { source, id, new_name, position, guids }` (log). The call is
