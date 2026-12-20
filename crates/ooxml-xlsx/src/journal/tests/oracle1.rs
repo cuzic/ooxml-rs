@@ -2669,15 +2669,19 @@ fn a_table_after_a_column_insert_is_inside_the_dimension() {
 #[test]
 fn a_sheet_added_where_a_copy_was_deleted_takes_a_fresh_id() {
     let sheet = |kind, which, name| GenOp::SheetOp(SheetG { kind, which, name });
-    let case = Case {
-        fx: Fx::Thread,
+    let case = |fx, which, name, at, del, add| Case {
+        fx,
         ops: vec![
-            sheet(8, 157, 20),
-            GenOp::Structural(SGen { sheet2: false, row: false, insert: false, at: 5, count: 1 }),
-            sheet(204, 0, 0),
-            sheet(210, 0, 4),
+            sheet(8, which, name),
+            GenOp::Structural(SGen { sheet2: false, row: false, insert: false, at, count: 1 }),
+            sheet(del, 0, 0),
+            sheet(add, 0, 4),
         ],
         fault: None,
     };
-    drive(&case, &mut Tally::default(), &mut FaultQueue::new()).finish_live();
+    // cc 466587ce (`oracle1_with_structural_ops`) and cc 09f565c0 (`…_with_structural_chart_sheets`,
+    // main's CI at 90e427fa)
+    for case in [case(Fx::Thread, 157, 20, 5, 204, 210), case(Fx::Position, 0, 89, 0, 74, 80)] {
+        drive(&case, &mut Tally::default(), &mut FaultQueue::new()).finish_live();
+    }
 }
