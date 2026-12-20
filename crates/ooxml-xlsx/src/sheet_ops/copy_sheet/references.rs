@@ -1,6 +1,7 @@
 //! Retarget only formula-bearing fields listed in ADR-0018 §4.4.
 
-use ooxml_core::{QName, RawNode, XmlDocument};
+use ooxml_core::{ElementSpec, QName, RawNode, XmlDocument};
+use ooxml_schema::sml;
 
 use crate::error::{Error, Result};
 use crate::formula::precedents::fold;
@@ -81,6 +82,24 @@ impl References<'_> {
             Kind::ChartDrawing => PartKind::ChartShapes,
             _ => return Ok(()),
         };
+        // ADR-0031 §8 item 1: the whole walk (the old one) in tests, compared with the fast one
+        #[cfg(test)]
+        if VERIFY_FAST_WALK.get() && !FULL_WALK.get() {
+            let (mut p, mut r) = (Patches::default(), Vec::new());
+            FULL_WALK.set(true);
+            let full = self.apply(doc, part, kind, &mut p, &mut r);
+            FULL_WALK.set(false);
+            let (mut fp, mut fr) = (Patches::default(), Vec::new());
+            let fast = FormulaScan { doc, part, kind: part_kind, refs: self, patches: &mut fp, rewritten: &mut fr }
+                .visit(doc.root(), &mut Vec::new(), None);
+            assert_eq!(full.is_ok(), fast.is_ok(), "{part}: the fast walk refuses as the whole one does");
+            assert_eq!(p.0, fp.0, "{part}: the fast walk patches as the whole one does");
+            assert_eq!(
+                r.iter().map(|l| (&l.location, &l.before, &l.after)).collect::<Vec<_>>(),
+                fr.iter().map(|l| (&l.location, &l.before, &l.after)).collect::<Vec<_>>(),
+                "{part}: the fast walk rewrites as the whole one does"
+            );
+        }
         FormulaScan {
             doc,
             part,
@@ -91,6 +110,16 @@ impl References<'_> {
         }
         .visit(doc.root(), &mut Vec::new(), None)
     }
+}
+
+#[cfg(test)]
+thread_local! {
+    /// ADR-0031 §8 item 1: every copy's walk is compared with the whole walk (the measurements
+    /// turn it off).
+    pub(crate) static VERIFY_FAST_WALK: std::cell::Cell<bool> = const { std::cell::Cell::new(true) };
+    /// The whole walk: every node of `sheetData` visited (the old walk, and the verification;
+    /// `OOXML_C2_OFF=1` in the measurements).
+    pub(crate) static FULL_WALK: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
 }
 
 struct FormulaScan<'a, 'b> {
@@ -106,10 +135,39 @@ impl<'a> FormulaScan<'a, '_> {
     fn visit(
         &mut self,
         node: &'a RawNode,
-        path: &mut Vec<(String, String)>,
+        path: &mut Vec<(&'a str, &'a str)>,
         extension: Option<&'a str>,
     ) -> Result<()> {
-        path.push((node.name().ns().to_owned(), node.name().local().to_owned()));
+        path.push((node.name().ns(), node.name().local()));
+        // ADR-0031 §8 item 1: in a worksheet's `sheetData` the only formula location is a cell's
+        // `f` text (row 4, which takes no sheet prefix), rewritten only for a copied table
+        // (`sheet_data_holds_only_cell_formulas`): without one the subtree is skipped, with one
+        // only the `f` children of the cells are visited
+        #[cfg(test)]
+        let full = FULL_WALK.get();
+        #[cfg(not(test))]
+        let full = false;
+        if !full && self.kind == PartKind::Worksheet && path.len() == 2 && node.is(sml::SheetData::QNAME) {
+            #[cfg(test)]
+            let skip_tables = crate::mutant_hooks::on(crate::mutant_hooks::Hook::CopyWalkSkipsTables);
+            #[cfg(not(test))]
+            let skip_tables = false;
+            if !self.refs.tables.is_empty() && !skip_tables {
+                for row in node.elements() {
+                    path.push((row.name().ns(), row.name().local()));
+                    for cell in row.elements() {
+                        path.push((cell.name().ns(), cell.name().local()));
+                        for f in cell.elements().filter(|f| f.is(sml::CellFormula::QNAME)) {
+                            self.visit(f, path, extension)?;
+                        }
+                        path.pop();
+                    }
+                    path.pop();
+                }
+            }
+            path.pop();
+            return Ok(());
+        }
         let extension = if node.is(QName::new(crate::SML_NS, "ext")) {
             node.attr(QName::new("", "uri"))
         } else {
@@ -132,7 +190,7 @@ impl<'a> FormulaScan<'a, '_> {
     fn value(
         &mut self,
         node: &RawNode,
-        path: &[(String, String)],
+        path: &[(&str, &str)],
         extension: Option<&str>,
         attribute: Option<&'static str>,
     ) -> Result<()> {
@@ -150,7 +208,7 @@ impl<'a> FormulaScan<'a, '_> {
         }
         let mut location = path
             .iter()
-            .map(|(_, local)| local.as_str())
+            .map(|(_, local)| *local)
             .collect::<Vec<_>>()
             .join("/");
         if let Some(attr) = attribute {

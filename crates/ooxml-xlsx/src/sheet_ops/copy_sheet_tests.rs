@@ -1,0 +1,165 @@
+//! ADR-0031 §8 (unit C2): `copy_sheet`'s fast paths against the old ones, and their mutants.
+
+use crate::mutant_hooks::{Guard, Hook};
+use crate::sheet_ops::copy_sheet::{FULL_WALK, VERIFY_FAST_WALK};
+use crate::{CellRange, SheetRef, Table, Workbook};
+
+fn fixture(rel: &str) -> Vec<u8> {
+    std::fs::read(format!("{}/../../reference/fixtures/xlsx/{rel}", env!("CARGO_MANIFEST_DIR"))).unwrap()
+}
+
+/// `Sheet1`: a table `Sales` (`A1:A3`), a cell formula naming it, a shared string, a padded and
+/// an entity-spelled `t="s"`; `Sheet2` reads `Sheet1`.
+fn book() -> Vec<u8> {
+    let mut wb = Workbook::new().unwrap();
+    wb.add_sheet("Sheet2", 1).unwrap();
+    {
+        let mut ws = wb.worksheet_by_name("Sheet1").unwrap();
+        ws.cell_mut(0, 0).unwrap().set_string("h1").unwrap();
+        ws.cell_mut(1, 0).unwrap().set_number(1.0).unwrap();
+        ws.cell_mut(2, 0).unwrap().set_number(2.0).unwrap();
+        ws.add_table(Table::new(CellRange::parse("A1:A3").unwrap()).name("Sales")).unwrap();
+        ws.cell_mut(0, 1).unwrap().set_formula("SUM(Sales[h1])").unwrap();
+        ws.cell_mut(1, 1).unwrap().set_formula("A2*2").unwrap();
+        ws.cell_mut(4, 0).unwrap().set_string("x").unwrap();
+    }
+    wb.worksheet_by_name("Sheet2").unwrap().cell_mut(0, 0).unwrap().set_formula("Sheet1!A2+1").unwrap();
+    let bytes = wb.to_bytes().unwrap();
+    // a padded and an entity-spelled `t="s"` (a scan normalizes both)
+    let mut pkg = ooxml_core::Package::from_bytes(bytes).unwrap();
+    let part = "xl/worksheets/sheet1.xml";
+    let text = String::from_utf8(pkg.read_part(part).unwrap()).unwrap();
+    let index = text.find("t=\"s\"").expect("a shared string cell");
+    let text = format!("{}t=\" s \"{}", &text[..index], &text[index + 5..]);
+    let index = text.rfind("t=\"s\"").expect("a second shared string cell");
+    let text = format!("{}t=\"&#115;\"{}", &text[..index], &text[index + 5..]);
+    pkg.set_part(part, text.into_bytes()).unwrap();
+    pkg.to_bytes().unwrap()
+}
+
+/// The bytes of a copy of `source` to `position`, on the fast paths or on the old ones, with the
+/// GUIDs drawn from the workbook's state (the same on both).
+fn copied(input: &[u8], source: usize, position: usize, old: bool) -> crate::Result<Vec<u8>> {
+    let mut wb = Workbook::from_bytes(input.to_vec())?;
+    FULL_WALK.set(old);
+    crate::registry::TREE_COUNT_OFF.set(old);
+    crate::workbook::NARROW_OFF.with(|c| c.set(old));
+    let _guids = crate::comments::threads::StateGuids::on();
+    wb.guid_source = crate::workbook::GuidSource::Record(Vec::new());
+    let r = wb.copy_sheet(SheetRef::Index(source), "Copied", position);
+    FULL_WALK.set(false);
+    crate::registry::TREE_COUNT_OFF.set(false);
+    crate::workbook::NARROW_OFF.with(|c| c.set(false));
+    r?;
+    wb.guid_source = crate::workbook::GuidSource::Draw;
+    wb.to_bytes()
+}
+
+/// ADR-0031 §8: no output byte changes. Every fixture and position, the fast paths against the
+/// old ones (the walk, the counts, the whole rebuilds), with the verification switches on.
+#[test]
+fn the_fast_paths_write_the_old_bytes() {
+    let mut inputs = vec![("book".to_owned(), book())];
+    for rel in ["synthetic/o1_arrays.xlsx", "synthetic/o1_everything_structured.xlsx", "synthetic/o1_name_scope.xlsx", "poi/shared_formulas.xlsx", "poi/TwoSheetsOneHidden.xlsx", "poi/NewStyleConditionalFormattings.xlsx"] {
+        inputs.push((rel.to_owned(), fixture(rel)));
+    }
+    let mut compared = 0;
+    for (name, input) in &inputs {
+        let n = Workbook::from_bytes(input.clone()).unwrap().sheet_names().count();
+        for source in 0..n {
+            for position in [0, n] {
+                let (fast, old) = (copied(input, source, position, false), copied(input, source, position, true));
+                match (fast, old) {
+                    (Ok(f), Ok(o)) => {
+                        assert!(f == o, "{name}: copy of {source} to {position}: the bytes differ");
+                        compared += 1;
+                    }
+                    (Err(f), Err(o)) => assert_eq!(f.to_string(), o.to_string(), "{name}: {source} to {position}"),
+                    (f, o) => panic!("{name}: {source} to {position}: {:?} against {:?}", f.map(drop), o.map(drop)),
+                }
+            }
+        }
+    }
+    assert!(compared >= 12, "{compared}");
+}
+
+/// Item 1: a copied table's cell formula is rewritten through the visit of the cells' `f`.
+#[test]
+fn the_fast_walk_rewrites_a_copied_tables_formulas() {
+    let mut wb = Workbook::from_bytes(book()).unwrap();
+    wb.copy_sheet(SheetRef::Name("Sheet1"), "Copy", 2).unwrap();
+    let ws = wb.worksheet_by_name("Copy").unwrap();
+    assert_eq!(ws.cell(0, 1).unwrap().unwrap().formula().as_deref(), Some("SUM(Sales2[h1])"));
+}
+
+/// `CopyWalkSkipsTables` (the fast walk skips `sheetData` although a table is copied): the copied
+/// formula keeps the source's table, so the test above fails (and the verification panics).
+#[test]
+fn mutant_copy_walk_skipping_tables_is_killed() {
+    let _m = Guard::set(Hook::CopyWalkSkipsTables);
+    let verify = std::panic::catch_unwind(|| Workbook::from_bytes(book()).unwrap().copy_sheet(SheetRef::Name("Sheet1"), "Copy", 2).map(drop));
+    let mut wb = Workbook::from_bytes(book()).unwrap();
+    assert!(verify.is_err(), "the verification compares the fast walk with the whole one");
+    VERIFY_FAST_WALK.set(false);
+    wb.copy_sheet(SheetRef::Name("Sheet1"), "Copy", 2).unwrap();
+    VERIFY_FAST_WALK.set(true);
+    let ws = wb.worksheet_by_name("Copy").unwrap();
+    assert_eq!(ws.cell(0, 1).unwrap().unwrap().formula().as_deref(), Some("SUM(Sales[h1])"));
+}
+
+/// Item 3: the tree's `t="s"` count is the text scan's (padded and entity-spelled `t` included),
+/// and the copy's `sst/@count` is the fresh count.
+#[test]
+fn the_tree_count_is_the_scan_and_the_count_follows_the_copy() {
+    let input = book();
+    let wb = Workbook::from_bytes(input.clone()).unwrap();
+    let doc = ooxml_core::XmlDocument::parse(&wb.pkg.read_part("xl/worksheets/sheet1.xml").unwrap()).unwrap();
+    let n = crate::registry::shared_in_tree(&doc).unwrap();
+    assert_eq!(n, crate::registry::scan_sheet(doc.source().as_bytes()).unwrap().shared);
+    assert_eq!(n, 2, "the padded (`h1`) and the entity-spelled (`x`) cell");
+    assert_eq!(sst_count(&input), 2);
+    assert_eq!(sst_count(&copied(&input, 0, 2, false).unwrap()), 4);
+}
+
+/// `sst/@count` of a workbook.
+fn sst_count(bytes: &[u8]) -> u64 {
+    let pkg = ooxml_core::Package::from_bytes(bytes.to_vec()).unwrap();
+    let doc = ooxml_core::XmlDocument::parse(&pkg.read_part("xl/sharedStrings.xml").unwrap()).unwrap();
+    doc.root().attr(ooxml_core::QName::new("", "count")).unwrap().parse().unwrap()
+}
+
+/// `TreeCountRowsOnly` (the tree count stops at the rows): the copy's count misses its cells.
+#[test]
+fn mutant_tree_count_rows_only_is_killed() {
+    let _m = Guard::set(Hook::TreeCountRowsOnly);
+    crate::registry::VERIFY_TREE_COUNT.set(false);
+    let out = copied(&book(), 0, 2, false);
+    crate::registry::VERIFY_TREE_COUNT.set(true);
+    assert_ne!(sst_count(&out.unwrap()), 4);
+}
+
+/// The narrowed rebuilds a copy to `position` took: `(narrowed, fell back to a whole one)`.
+fn narrowed(position: usize) -> (u32, u32) {
+    let mut wb = Workbook::from_bytes(book()).unwrap();
+    let before = crate::workbook::NARROWED.with(std::cell::Cell::get);
+    wb.copy_sheet(SheetRef::Name("Sheet1"), "Copy", position).unwrap();
+    let after = crate::workbook::NARROWED.with(std::cell::Cell::get);
+    (after.0 - before.0, after.1 - before.1)
+}
+
+/// Item 4: the copy takes the narrowed rebuild on the fork and on the live workbook, and the old
+/// sheets' state equals a whole rebuild's (`verify_narrow`, on in every test).
+#[test]
+fn the_copy_takes_the_narrowed_rebuild() {
+    for position in [0, 1, 2] {
+        assert_eq!(narrowed(position), (2, 0), "position {position}");
+    }
+}
+
+/// `CopyNarrowUnshifted` (the sheets past the copy keep their old index): the census refuses the
+/// map (`maps_sheets`), so both rebuilds fall back to whole ones; the test above fails.
+#[test]
+fn mutant_copy_narrow_unshifted_is_killed() {
+    let _m = Guard::set(Hook::CopyNarrowUnshifted);
+    assert_ne!(narrowed(0), (2, 0));
+}

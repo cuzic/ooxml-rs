@@ -11,7 +11,7 @@
 //! poisons the workbook (ADR-0009 §2).
 
 mod app_xml;
-mod copy_sheet;
+pub(crate) mod copy_sheet;
 pub(crate) mod grid;
 mod names;
 mod name_edit;
@@ -29,6 +29,8 @@ mod scan_prefilter_tests;
 mod delete_prefilter_tests;
 #[cfg(test)]
 mod select_tab_tests;
+#[cfg(test)]
+mod copy_sheet_tests;
 
 /// The one sheet-prefix quoting rule (ADR-0009 §6 "Quoting"), shared by
 /// every writer of `Sheet!` prefixes (issue #112).
@@ -789,7 +791,7 @@ impl Workbook {
         }
         let mut refs = 0;
         for p in crate::registry::census_sheet_parts(self) {
-            refs += crate::registry::scan_sheet(&self.pkg.read_part(&p)?)?.shared as i64;
+            refs += crate::registry::shared_in_part(&self.pkg, &p)? as i64;
         }
         let remaining = refs + delta;
         let mut sst = change.doc(&mut self.pkg, &part)?.lens_mut::<sml::SharedStringTable>()?;
