@@ -2,7 +2,7 @@
 
 use crate::mutant_hooks::{Guard, Hook};
 use crate::sheet_ops::copy_sheet::{FULL_WALK, REUSE_TREE_OFF, REUSED_TREES, VERIFY_FAST_WALK, unedited_tree};
-use crate::workbook::{CENSUS_FROM_TREE, CENSUS_TREE_OFF};
+use crate::workbook::{CENSUS_FROM_ORIGINAL, CENSUS_FROM_TREE, CENSUS_TREE_OFF};
 use crate::{CellRange, SheetRef, Table, Workbook};
 
 fn fixture(rel: &str) -> Vec<u8> {
@@ -336,23 +336,29 @@ fn a_saved_tree_is_reused_again() {
 }
 
 /// #655: a Journal session writes, copies, saves, writes and copies again; returns the census
-/// sheets walked from a tree and the output's parts (`docProps/core.xml` left out).
-fn journal_census(off: bool) -> (u32, Vec<(String, Vec<u8>)>) {
+/// sheets walked from a tree, those of them walked by the saves that were clean trees of the
+/// archive's entry (the rebased trees, `PartRev::Original`), and the output's parts
+/// (`docProps/core.xml` left out).
+fn journal_census(off: bool) -> (u32, u32, Vec<(String, Vec<u8>)>) {
     use crate::{CellIndex, CellWrite, Journal};
     CENSUS_TREE_OFF.set(off);
     let before = CENSUS_FROM_TREE.get();
     let mut j = Journal::from_bytes(book()).unwrap();
     j.write_cells(SheetRef::Name("Sheet1"), &[(CellIndex { row: 5, col: 0 }, CellWrite::Number(42.0))]).unwrap();
     j.copy_sheet(SheetRef::Name("Sheet1"), "Copy", 2).unwrap();
+    let original = CENSUS_FROM_ORIGINAL.get();
     j.to_bytes().unwrap();
+    let mut saved = CENSUS_FROM_ORIGINAL.get() - original;
     j.write_cells(SheetRef::Name("Sheet2"), &[(CellIndex { row: 6, col: 1 }, CellWrite::Number(7.0))]).unwrap();
     j.copy_sheet(SheetRef::Name("Copy"), "Copy2", 0).unwrap();
+    let original = CENSUS_FROM_ORIGINAL.get();
     let pkg = ooxml_core::Package::from_bytes(j.to_bytes().unwrap()).unwrap();
+    saved += CENSUS_FROM_ORIGINAL.get() - original;
     CENSUS_TREE_OFF.set(false);
     let walked = CENSUS_FROM_TREE.get() - before;
     let mut parts: Vec<_> = pkg.part_names().filter(|p| *p != "docProps/core.xml").map(str::to_owned).collect();
     parts.sort();
-    (walked, parts.into_iter().map(|p| { let b = pkg.read_part(&p).unwrap().to_vec(); (p, b) }).collect())
+    (walked, saved, parts.into_iter().map(|p| { let b = pkg.read_part(&p).unwrap().to_vec(); (p, b) }).collect())
 }
 
 /// #655: the census of a clean tree is its walk, not a scan of its text (the copies: clean and
@@ -366,9 +372,11 @@ fn the_census_walks_clean_trees() {
     assert!(CENSUS_FROM_TREE.get() > before, "the copy's census is walked");
     let copy = wb.sheets.iter().position(|s| s.name == "Copy").unwrap();
     assert!(wb.census.at(copy, crate::reference::CellIndex::parse("B2").unwrap()).is_some(), "the copy's formula");
-    let ((walked, fast), (none, old)) = (journal_census(false), journal_census(true));
+    let ((walked, saved, fast), (none, saved_off, old)) = (journal_census(false), journal_census(true));
     assert!(walked > 0);
-    assert_eq!(none, 0);
+    // review m1: the saves' rebases walk the rebased trees (clean, `Original`), not only detached copies
+    assert!(saved > 0, "no save walked a rebased tree");
+    assert_eq!((none, saved_off), (0, 0));
     assert!(fast == old, "the parts differ from the text scan's");
 }
 

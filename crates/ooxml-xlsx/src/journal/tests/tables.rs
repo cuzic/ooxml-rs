@@ -82,9 +82,10 @@ fn save_with(base: &[u8], ops: &[OpInput], m: Option<SheetMutant>, full: bool) -
     j.sheet_mutant = m;
     run_ops(&mut j, ops);
     let (rebased, fulls) = (super::rebase::outcomes(), super::rebase::full_outcomes());
-    // #655: a mutant's save is not the shadow's trees, which the rebase then takes as clean, so
-    // the census walk of such a tree is not its text scan (the verification would panic)
-    let verify = crate::workbook::VERIFY_CENSUS_TREE.replace(m.is_none());
+    // #655 (review m2): `TableNoEpoch` restores the pre-rename snapshot and marks the restored
+    // nodes clean, so a clean tree differs from its source (in production the epoch stops this);
+    // the census walk of it is then not its text scan and the verification would panic
+    let verify = crate::workbook::VERIFY_CENSUS_TREE.replace(m != Some(SheetMutant::TableNoEpoch));
     let out = j.save().unwrap();
     crate::workbook::VERIFY_CENSUS_TREE.set(verify);
     assert_eq!(super::rebase::outcomes(), rebased + 1, "the save is rebased");

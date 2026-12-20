@@ -1568,7 +1568,11 @@ fn census_tree<'a>(pkg: &'a Package, part: &str) -> Option<&'a XmlDocument> {
     let doc = pkg.parsed_part(part)?;
     match pkg.part_rev(part)? {
         ooxml_core::PartRev::Original(id) if id != doc.source_id() => None,
-        _ => {
+        _rev => {
+            #[cfg(test)]
+            if matches!(_rev, ooxml_core::PartRev::Original(_)) {
+                CENSUS_FROM_ORIGINAL.set(CENSUS_FROM_ORIGINAL.get() + 1);
+            }
             #[cfg(test)]
             CENSUS_FROM_TREE.set(CENSUS_FROM_TREE.get() + 1);
             Some(doc)
@@ -1598,6 +1602,8 @@ thread_local! {
     pub(crate) static VERIFY_CENSUS_TREE: std::cell::Cell<bool> = const { std::cell::Cell::new(true) };
     /// #655: census sheets walked from a tree on this thread.
     pub(crate) static CENSUS_FROM_TREE: std::cell::Cell<u32> = const { std::cell::Cell::new(0) };
+    /// #655: of those, clean trees parsed from this archive's entry (`PartRev::Original`).
+    pub(crate) static CENSUS_FROM_ORIGINAL: std::cell::Cell<u32> = const { std::cell::Cell::new(0) };
 }
 
 /// The cached item positions behind [`Workbook::shared_string_items`].

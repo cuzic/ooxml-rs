@@ -1227,7 +1227,11 @@ task specs, review and merge as for every PR.
     write, copy, save) whose parts equal the old path's; `the_fast_paths_write_the_old_bytes` runs
     its old side with `CENSUS_TREE_OFF`. Mutant `CensusTreeDropsText` (the walk drops the cells'
     text) is killed by `mutant_census_tree_dropping_text_is_killed` (the verification panics).
-    The mutant that drops the source-id comparison is equivalent, as for #654 (n1).
+    The mutant that drops the source-id comparison is equivalent, as for #654 (n1). The census,
+    like #654's copy and the text memo, now relies on a clean tree being equal to its source; the
+    sheet mutant `TableNoEpoch` breaks that on purpose (it marks restored nodes clean), so its save
+    runs without the verification (review m2). `the_census_walks_clean_trees` asserts that the
+    saves' rebases walk rebased trees (`CENSUS_FROM_ORIGINAL`, review m1).
     *Measured* (`measure::structural_ops_cost`, `OOXML_KR_ONLY=copy_sheet OOXML_J1G_ROWS=100000`,
     release, `tools/heavy.sh`, `main` 91879434 and this change on separate targets, alternating,
     three invocations each, each value a median of 3 within one process; every invocation started
