@@ -266,6 +266,22 @@ fn a_print_reference_op_under_iteration_changes_only_the_definition() {
     }
 }
 
+/// #628 review round 2, m2: an `Everything` formula that names no print reference
+/// (`INDIRECT`) keeps the call off the no-reader shortcut once the graph is built: its record
+/// asks for `fullCalcOnLoad`. (A formula written after the graph is built has no cache to
+/// strip, so the record is what tells the shortcut's check apart.)
+#[test]
+fn a_print_reference_op_with_an_everything_formula_records_a_full_calc() {
+    let base = position_workbook_flat();
+    let ops = vec![num("C5", 9.0), formula("C3", r#"INDIRECT("A1")"#), prints(0, false, &["Sheet1!$A$1:$A$2"])];
+    let mut j = Journal::open(base.clone()).unwrap();
+    run_ops(&mut j, &ops);
+    assert!(j.calcs[&3].needs_full_calc, "{:?}", j.calcs);
+    let out = check(&base, &ops);
+    assert!(part(&out, "xl/workbook.xml").contains("fullCalcOnLoad"));
+    assert!(replays(&base, &ops, None));
+}
+
 #[test]
 fn mutant_name_calc_dropped_keeps_a_print_area_readers_cache() {
     let ops = vec![prints(0, false, &["Sheet1!$A$1:$A$2"])];

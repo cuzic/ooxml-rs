@@ -832,9 +832,10 @@ task specs, review and merge as for every PR.
     a UTF-16, DTD or malformed part does not refuse), and where the strip would refuse
     (`IterativeCalculation`, `MacroSheetDependent`, `RichValueCell`, an unreadable part) it
     stages only `xl/workbook.xml`, as before: no strip, no `fullCalcOnLoad`, no record. The
-    sequential call decides, so the Journal's op equals it. A workbook without an
-    `Everything` formula changes only `xl/workbook.xml`, as before; otherwise those formulas
-    (`INDIRECT`, an unresolved name) are stripped, as a name edit strips them. A chart's
+    sequential call decides, so the Journal's op equals it. A workbook in which no
+    formula reads a changed reference (no `Everything` formula, and none names it or an alias
+    of it) changes only `xl/workbook.xml`, as before; otherwise those formulas (`INDIRECT`, an
+    unresolved name, `ROWS(_xlnm.Print_Area)`) are stripped, as a name edit strips them. A chart's
     `<c:f>S!Print_Area</c:f>` cache is not invalidated (as before; follow-up). When the graph
     is built, has no `Everything` formula and no formula's text names a changed reference or
     an alias of one, the call skips the masked graph (nothing can be stripped). *Measured* (S3's

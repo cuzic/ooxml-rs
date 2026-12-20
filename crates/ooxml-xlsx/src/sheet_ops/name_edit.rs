@@ -112,7 +112,9 @@ impl Workbook {
 
             // #628 m4: no formula can read a changed print reference (none is `Everything`
             // and none names one or an alias): skip the masked graph, keeping the empty
-            // record it would give (whether the graph is built must not change the record)
+            // record it would give (whether the graph is built must not change the record).
+            // `has_everything` cannot leave a stale value under the strip policy (the write that
+            // built the graph stripped every `Everything` cache); it keeps `needs_full_calc`
             let unread = print_refs
                 && self.graph.as_ref().is_some_and(|g| !g.has_everything())
                 && !self.census.alive().any(|(_, c)| {

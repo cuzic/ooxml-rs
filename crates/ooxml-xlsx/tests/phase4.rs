@@ -814,6 +814,10 @@ fn name_edit_obeys_calc_policy_and_iterative_guard() {
 /// #628: a print-reference edit is a name edit. `=ROWS(Print_Area)`, `=ROWS(Print_Titles)` and
 /// `=ROWS(S!Print_Area)` (on another sheet) lose their caches; a formula that reads no name
 /// keeps its cache, and a workbook without readers changes only `xl/workbook.xml`.
+///
+/// The first three read an unresolved name, so they are `Everything` formulas, and a cell write
+/// strips every `Everything` cache by itself (main does too): only the exactly resolved
+/// `ROWS(_xlnm.Print_Area)` checks the edit after a write (review round 2, m1).
 #[test]
 fn print_reference_edit_strips_the_formulas_that_read_it() {
     let keep = r#"<c r="D1"><f>1+2</f><v>3</v></c>"#;
@@ -821,17 +825,17 @@ fn print_reference_edit_strips_the_formulas_that_read_it() {
         r#"<definedName name="_xlnm.Print_Area" localSheetId="0">S!$A$1</definedName>"#,
         r#"<definedName name="_xlnm.Print_Titles" localSheetId="0">S!$1:$1</definedName>"#,
     );
-    for (titles, own, other) in [
-        (false, "<f>ROWS(Print_Area)</f><v>1</v>", ""),
-        (true, "<f>ROWS(Print_Titles)</f><v>1</v>", ""),
-        (false, "", "<f>ROWS(S!Print_Area)</f><v>1</v>"),
-        (false, "<f>ROWS(_xlnm.Print_Area)</f><v>1</v>", ""),
+    for (titles, own, other, writes) in [
+        (false, "<f>ROWS(Print_Area)</f><v>1</v>", "", &[false][..]),
+        (true, "<f>ROWS(Print_Titles)</f><v>1</v>", "", &[false]),
+        (false, "", "<f>ROWS(S!Print_Area)</f><v>1</v>", &[false]),
+        (false, "<f>ROWS(_xlnm.Print_Area)</f><v>1</v>", "", &[false, true]),
     ] {
         let row = |cell: &str| format!(r#"<row r="1"><c r="A1">{cell}</c>{keep}</row>"#);
         let (own, other) = (if own.is_empty() { "<v>0</v>" } else { own }, if other.is_empty() { "<v>0</v>" } else { other });
         let input = book(&[("S", &row(own)), ("T", &row(other))], defs, "");
         // a write first builds the graph, which the no-reader shortcut needs (m4)
-        for write in [false, true] {
+        for &write in writes {
             let mut wb = Workbook::from_bytes(input.clone()).unwrap();
             if write {
                 wb.worksheet().unwrap().cell_mut(4, 4).unwrap().set_number(7.0).unwrap();
@@ -848,11 +852,20 @@ fn print_reference_edit_strips_the_formulas_that_read_it() {
         }
     }
 
-    // no reader: only the workbook part changes
+    // no reader: only the workbook part changes (and the written sheet). After a write the graph
+    // is built, so the call takes the no-reader shortcut (m4; review round 2, m1)
     let input = book(&[("S", &format!(r#"<row r="1">{keep}</row>"#))], defs, "");
-    let mut wb = Workbook::from_bytes(input.clone()).unwrap();
-    wb.worksheet().unwrap().set_print_references(false, &["S!$A$1:$A$3".into()]).unwrap();
-    assert_l1_except(&input, &wb.to_bytes().unwrap(), &["xl/workbook.xml"]);
+    for write in [false, true] {
+        let mut wb = Workbook::from_bytes(input.clone()).unwrap();
+        if write {
+            wb.worksheet().unwrap().cell_mut(4, 4).unwrap().set_number(7.0).unwrap();
+        }
+        wb.worksheet().unwrap().set_print_references(false, &["S!$A$1:$A$3".into()]).unwrap();
+        let out = wb.to_bytes().unwrap();
+        assert_l1_except(&input, &out, if write { &["xl/workbook.xml", "xl/worksheets/sheet1.xml"][..] } else { &["xl/workbook.xml"] });
+        assert!(!String::from_utf8(part(&out, "xl/workbook.xml")).unwrap().contains("fullCalcOnLoad"));
+        assert!(String::from_utf8(part(&out, "xl/worksheets/sheet1.xml")).unwrap().contains(keep));
+    }
 }
 
 /// #628 M2/M1 (owner 2026-12-19): where the strip would refuse (iterative calculation, a rich-value
