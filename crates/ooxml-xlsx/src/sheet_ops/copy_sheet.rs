@@ -119,15 +119,21 @@ impl Workbook {
                 .content_type(&part)
                 .ok_or_else(|| part_error(&part, "part lacks a content type"))?
                 .to_owned();
-            let t = crate::workbook::tick();
-            let original = shadow.pkg.read_part(&part)?;
-            crate::workbook::prof("copy: read_part", t);
             let bytes = if matches!(kind, Kind::PrinterSettings | Kind::CustomProperty) {
-                original
+                shadow.pkg.read_part(&part)?
             } else {
                 let t = crate::workbook::tick();
-                let doc = XmlDocument::parse_with(&original, &shadow.pkg.parse_options())
-                    .map_err(|error| part_error(&part, error))?;
+                // ADR-0031 §8 item 2 (#654): an unedited tree's source is the text `read_part`
+                // returns, so the patches land on the same spans; the clone frees the borrow of
+                // `shadow` that `ids.apply` needs
+                let doc = match unedited_tree(&shadow.pkg, &part) {
+                    Some(doc) => doc.clone(),
+                    None => {
+                        let original = shadow.pkg.read_part(&part)?;
+                        XmlDocument::parse_with(&original, &shadow.pkg.parse_options())
+                            .map_err(|error| part_error(&part, error))?
+                    }
+                };
                 crate::workbook::prof("copy: parse", t);
                 let t = crate::workbook::tick();
                 guards::markup(&doc, &part, kind, &source_name)?;
@@ -372,6 +378,39 @@ fn stage_copies(
         Target::Part(map[worksheet].clone()),
     )?;
     Ok((map, rid))
+}
+
+/// The part's parsed tree when it is the package's original entry unedited: not dirty, not
+/// detached, and parsed from this archive's entry (its source id is the part's `Original`
+/// revision). Otherwise `None`, and the copy parses the current text (ADR-0031 §8 item 2, #654).
+pub(crate) fn unedited_tree<'a>(pkg: &'a ooxml_core::Package, part: &str) -> Option<&'a XmlDocument> {
+    #[cfg(test)]
+    if REUSE_TREE_OFF.get() {
+        return None;
+    }
+    let doc = pkg.parsed_part(part)?;
+    #[cfg(test)]
+    if crate::mutant_hooks::on(crate::mutant_hooks::Hook::CopyReusesEditedTree) {
+        return Some(doc);
+    }
+    #[cfg(test)]
+    if crate::mutant_hooks::on(crate::mutant_hooks::Hook::CopyReusesCleanTree) {
+        return (!doc.is_dirty()).then_some(doc);
+    }
+    let unedited = pkg.part_rev(part) == Some(ooxml_core::PartRev::Original(doc.source_id()));
+    #[cfg(test)]
+    if unedited {
+        REUSED_TREES.set(REUSED_TREES.get() + 1);
+    }
+    unedited.then_some(doc)
+}
+
+#[cfg(test)]
+thread_local! {
+    /// The old path: every copied part is parsed from its text (`OOXML_C2_OFF=1`).
+    pub(crate) static REUSE_TREE_OFF: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    /// How many parts the copies on this thread read from an unedited tree.
+    pub(crate) static REUSED_TREES: std::cell::Cell<u32> = const { std::cell::Cell::new(0) };
 }
 
 fn numbered(part: &str) -> String {

@@ -1,7 +1,7 @@
 //! ADR-0031 §8 (unit C2): `copy_sheet`'s fast paths against the old ones, and their mutants.
 
 use crate::mutant_hooks::{Guard, Hook};
-use crate::sheet_ops::copy_sheet::{FULL_WALK, VERIFY_FAST_WALK};
+use crate::sheet_ops::copy_sheet::{FULL_WALK, REUSE_TREE_OFF, REUSED_TREES, VERIFY_FAST_WALK, unedited_tree};
 use crate::{CellRange, SheetRef, Table, Workbook};
 
 fn fixture(rel: &str) -> Vec<u8> {
@@ -89,12 +89,14 @@ fn rev_book() -> Vec<u8> {
 fn copied(input: &[u8], source: usize, position: usize, old: bool) -> crate::Result<Vec<u8>> {
     let mut wb = Workbook::from_bytes(input.to_vec())?;
     FULL_WALK.set(old);
+    REUSE_TREE_OFF.set(old);
     crate::registry::TREE_COUNT_OFF.set(old);
     crate::workbook::NARROW_OFF.with(|c| c.set(old));
     let _guids = crate::comments::threads::StateGuids::on();
     wb.guid_source = crate::workbook::GuidSource::Record(Vec::new());
     let r = wb.copy_sheet(SheetRef::Index(source), "Copied", position);
     FULL_WALK.set(false);
+    REUSE_TREE_OFF.set(false);
     crate::registry::TREE_COUNT_OFF.set(false);
     crate::workbook::NARROW_OFF.with(|c| c.set(false));
     r?;
@@ -111,7 +113,7 @@ fn the_fast_paths_write_the_old_bytes() {
         inputs.push((rel.to_owned(), fixture(rel)));
     }
     inputs.push(("rev_book".to_owned(), rev_book()));
-    let mut compared = 0;
+    let (mut compared, reused) = (0, REUSED_TREES.get());
     for (name, input) in &inputs {
         let n = Workbook::from_bytes(input.clone()).unwrap().sheet_names().count();
         // the probe book at every position, the others at the ends
@@ -134,6 +136,54 @@ fn the_fast_paths_write_the_old_bytes() {
         }
     }
     assert!(compared >= 24, "{compared}");
+    // item 2 (#654): the first visible sheet is parsed at open, so its copies read its tree
+    assert!(REUSED_TREES.get() > reused, "no copy read an unedited tree");
+}
+
+/// Item 2 (#654): the first visible sheet, unedited, is read from its tree; once the session
+/// edits it, or once it is a copy (detached), it is parsed from its current text.
+#[test]
+fn only_an_unedited_tree_is_reused() {
+    let mut wb = Workbook::from_bytes(book()).unwrap();
+    let part = "xl/worksheets/sheet1.xml";
+    assert!(unedited_tree(&wb.pkg, part).is_some(), "the first visible sheet is parsed at open");
+    wb.copy_sheet(SheetRef::Name("Sheet1"), "Copy", 2).unwrap();
+    let copy = wb.sheets.iter().find(|s| s.name == "Copy").and_then(|s| s.part.clone()).unwrap();
+    let tree = wb.pkg.parsed_part(&copy).expect("the copy is staged as a tree");
+    assert!(!tree.is_dirty() && wb.pkg.is_detached(&copy), "a clean, detached tree");
+    assert!(unedited_tree(&wb.pkg, &copy).is_none(), "a detached tree is not reused");
+    wb.worksheet_by_name("Sheet1").unwrap().cell_mut(5, 0).unwrap().set_number(42.0).unwrap();
+    assert!(wb.pkg.parsed_part(part).is_some_and(|d| d.is_dirty()));
+    assert!(unedited_tree(&wb.pkg, part).is_none(), "a dirty tree is not reused");
+}
+
+/// A copy of an edited source carries the edit (its tree is dirty, its source is the old text).
+fn copy_of_edited_source() -> Option<crate::CellValue> {
+    let mut wb = Workbook::from_bytes(book()).unwrap();
+    wb.worksheet_by_name("Sheet1").unwrap().cell_mut(5, 0).unwrap().set_number(42.0).unwrap();
+    wb.copy_sheet(SheetRef::Name("Sheet1"), "Copy", 2).unwrap();
+    let mut out = Workbook::from_bytes(wb.to_bytes().unwrap()).unwrap();
+    out.worksheet_by_name("Copy").unwrap().cell(5, 0).unwrap().and_then(|c| c.value().ok())
+}
+
+#[test]
+fn a_copy_of_an_edited_source_carries_the_edit() {
+    assert_eq!(copy_of_edited_source(), Some(crate::CellValue::Number(42.0)));
+}
+
+/// `CopyReusesEditedTree` (the dirty check dropped): the copy is the source's old text.
+#[test]
+fn mutant_copy_reusing_an_edited_tree_is_killed() {
+    let _m = Guard::set(Hook::CopyReusesEditedTree);
+    assert_ne!(copy_of_edited_source(), Some(crate::CellValue::Number(42.0)));
+}
+
+/// `CopyReusesCleanTree` (only the dirty check): a detached tree passes.
+#[test]
+fn mutant_copy_reusing_a_detached_tree_is_killed() {
+    let _m = Guard::set(Hook::CopyReusesCleanTree);
+    let result = std::panic::catch_unwind(only_an_unedited_tree_is_reused);
+    assert!(result.is_err());
 }
 
 /// Item 1: a copied table's cell formula is rewritten through the visit of the cells' `f`.
@@ -245,4 +295,33 @@ fn the_copy_takes_the_narrowed_rebuild() {
 fn mutant_copy_narrow_unshifted_is_killed() {
     let _m = Guard::set(Hook::CopyNarrowUnshifted);
     assert_ne!(narrowed(0), (2, 0));
+}
+
+/// Review m1: a Journal session writes to Sheet1, saves (the rebase makes its tree clean, not
+/// detached and of the new archive), then copies it. The copy reads the tree again and writes
+/// the old path's parts (`docProps/core.xml` carries the save time, so it is left out).
+fn journal_copy_after_save(old: bool) -> (u32, Vec<(String, Vec<u8>)>) {
+    use crate::{CellIndex, CellWrite, Journal};
+    let mut j = Journal::from_bytes(book()).unwrap();
+    let writes = [(CellIndex { row: 5, col: 0 }, CellWrite::Number(42.0)), (CellIndex { row: 6, col: 1 }, CellWrite::Number(7.0))];
+    j.write_cells(SheetRef::Name("Sheet1"), &writes).unwrap();
+    j.to_bytes().unwrap();
+    REUSE_TREE_OFF.set(old);
+    let before = REUSED_TREES.get();
+    let r = j.copy_sheet(SheetRef::Name("Sheet1"), "Copy", 2);
+    REUSE_TREE_OFF.set(false);
+    r.unwrap();
+    let reused = REUSED_TREES.get() - before;
+    let pkg = ooxml_core::Package::from_bytes(j.to_bytes().unwrap()).unwrap();
+    let mut parts: Vec<_> = pkg.part_names().filter(|p| *p != "docProps/core.xml").map(str::to_owned).collect();
+    parts.sort();
+    (reused, parts.into_iter().map(|p| { let b = pkg.read_part(&p).unwrap().to_vec(); (p, b) }).collect())
+}
+
+#[test]
+fn a_saved_tree_is_reused_again() {
+    let ((reused, fast), (none, old)) = (journal_copy_after_save(false), journal_copy_after_save(true));
+    assert!(reused > 0, "the saved source tree was not reused");
+    assert_eq!(none, 0);
+    assert!(fast == old, "the parts differ from the old path's");
 }

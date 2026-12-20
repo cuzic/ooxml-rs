@@ -1151,6 +1151,48 @@ task specs, review and merge as for every PR.
     `compact_styles_deferred` 572, not profiled further), serialize 302, then the rebase over the
     new sheet: census 793, `rebase_after_save` 929, a `scan_sheet` of the copy's text 419, the
     style refresh 453.
+  - *Item 2, first step (#654; owner 2026-12-20: no new `ooxml-core` API, no design change).* The
+    copy reads a part of its graph from the fork's tree, instead of `read_part` and a parse, when
+    the tree is unedited: `parsed_part` is `Some` and `part_rev == Original(doc.source_id())`
+    (`copy_sheet::unedited_tree`). That one comparison is "not dirty, not detached, and parsed from
+    this archive's entry" (ADR-0032 G1), and then `doc.source()` is the text `read_part` returns, so
+    the guards, the ids, the walk and the patch spans are the same and so are the bytes. A dirty,
+    detached, raw or foreign tree is parsed from its current text as before. The tree is cloned
+    (`ids.apply` needs `&mut Workbook` while the tree is borrowed from its package); the patched
+    copy is still parsed again ((B) of the PR's question is not taken). Without a session the
+    source is the first visible sheet, parsed at open, so the copy takes this path; after a
+    session writes to it, it does not until the session is saved: the save (`to_bytes`, the
+    rebase) moves the tree's source id to the new archive and leaves it clean and not detached,
+    so it is unedited again and the next copy reads it (review m1; `a_saved_tree_is_reused_again`
+    pins it: write, `to_bytes`, `copy_sheet`, `REUSED_TREES` grows and the parts are the old
+    path's).
+    `REUSE_TREE_OFF` (`OOXML_C2_OFF=1`) takes the old path; `the_fast_paths_write_the_old_bytes`
+    compares against it and asserts that some copy read a tree (`REUSED_TREES`).
+    `only_an_unedited_tree_is_reused` pins the first visible sheet (reused), a copy (clean and
+    detached: not reused) and an edited sheet (dirty: not reused). Mutants (`mutant_hooks.rs`):
+    `CopyReusesEditedTree` (any parsed tree; killed by `mutant_copy_reusing_an_edited_tree_is_killed`,
+    the copy loses the session's edit of the source) and `CopyReusesCleanTree` (only the dirty
+    check; killed by `mutant_copy_reusing_a_detached_tree_is_killed`). A clean, non-detached tree
+    with another archive's source id cannot be built through the public API; the comparison
+    covers it as G1's tests cover `part_rev`. So the mutant that drops the source-id comparison
+    (`Original(_)` only) survives and is equivalent (review n1): a staged tree is not detached
+    only when `stage_part` found its source equal to the original entry's bytes. Oracles 7, 8, 13 and 14 (release, `--all-features`,
+    `PROPTEST_RNG_SEED=7`, 2,000 cases each) pass.
+    *Measured* (as above, `main` a10288ae and this change on separate targets, alternating, three
+    runs each; the machine was shared and the 1-minute load was 12–58, so only the phases are
+    meant to be read): the Journal append's phases without a session were parse 705 ms plus
+    `read_part` 64 ms on `main`, and 109 ms (the clone) with no `read_part` on this change (one
+    warm run at load 46–62). The totals (ms, main / this):
+
+    | Measurement | `main` | this change |
+    |---|---|---|
+    | sequential `copy_sheet`, no session | 4,122 / 4,489 / 4,176 | 3,678 / 4,580 / 3,519 |
+    | Journal append, no session | 4,005 / 4,218 / 4,479 | 3,659 / 3,494 / 8,061 |
+    | sequential `copy_sheet`, after the session | 4,173 / 4,377 / 10,674 | 4,067 / 5,647 / 7,651 |
+    | Journal append, after the session | 4,134 / 4,126 / 5,056 | 3,974 / 4,595 / 4,483 |
+
+    After the session the source is dirty, so no change is expected there. The output hashes
+    (`OOXML_HASH`) of the Journal save and of the sequential `to_bytes` were `main`'s in every run.
 
 ## Open questions for the owner (decided 2026-12-17)
 

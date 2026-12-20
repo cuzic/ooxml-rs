@@ -88,6 +88,10 @@ pub(crate) enum Hook {
     /// ADR-0031 §8 item 4 (C2): the copy's narrowed rebuild keeps the old index of the sheets
     /// past the copy.
     CopyNarrowUnshifted,
+    /// ADR-0031 §8 item 2 (#654): the copy reads any parsed source tree, an edited one too.
+    CopyReusesEditedTree,
+    /// ADR-0031 §8 item 2 (#654): the copy reads any clean source tree, a detached one too.
+    CopyReusesCleanTree,
     /// ADR-0033 §7 `ShiftSkipsOne`: the moved census keeps one entry's old `at`.
     RowShiftSkipsOne,
     /// ADR-0033 §7 `IndexItemsKept`: a delete's later row items are not lowered.
