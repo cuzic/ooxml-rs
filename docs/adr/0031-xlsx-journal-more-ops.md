@@ -930,18 +930,35 @@ task specs, review and merge as for every PR.
     were recorded, the three runs' spread was not kept). What stays is the
     closed-world scan and rewrite of every part (S3), not this unit's. The next string write
     after a column rename still pays the registry drop (480 ms), as before.
-  - *A formula header (#636, PR for `fix/xlsx-rename-column-calcchain`).* When the header cell
-    holds a formula, the header write changes the formula set, but the identity map hid that from
-    the write plan (`formula_set_changes` counts only unshifted writes), so calcChain kept an
-    entry for a cell that is now a string. `rename_table_column` now removes calcChain (part,
-    workbook relationship, content type) in that case, as a plain cell write over a formula does
-    (ADR-0003 §4.3: the part goes, its entries are not maintained, so the other entries go with
-    it), except under `Deferred`. The record is unchanged (`removes_calc_chain: false`): the
-    Journal's save already removes calcChain from the formula set it sees change at the header
-    (setting the record too was tried: oracle 1 holds either way). A header that is not a formula,
-    and the no-header path, change no output byte. Tests: `a_formula_header_rename_removes_the_calc_chain` (calcChain
-    with other entries and with `E1` alone; oracle 1 and replay), `a_string_header_rename_keeps_the_calc_chain`,
-    `a_refused_formula_header_rename_changes_nothing` (`journal/tests/tables.rs`).
+  - *A formula header (#636, PR #649).* When the header cell holds a formula, the header write
+    changes the formula set, but `plan_cell_writes` treated the identity map
+    (`Shift::Insert { count: 0 }`) as a shifted edit: it neither counted the formula-set change
+    (calcChain kept an entry for a cell that is now a string) nor handed a shared group off when
+    the header was its master (a member kept `<f t="shared" si=".."/>` with no master, written
+    with `Ok`). Fixed in the shared code: an identity map is now *in place* for the formula set
+    and the shared groups (`WriteIndexMap::is_identity`), so the header write removes calcChain
+    (part, workbook relationship, content type; ADR-0003 §4.3: the part goes, its entries are not
+    maintained) and hands the group off (§4.2) as a plain cell write does, except that calcChain
+    stays under `Deferred` (C3). The hand-off reads the master's text from the staged worksheet,
+    so it carries the rename's rewrite. The dependents stay the caller's (`invalidate` strips them
+    in the staged parts), so they are not counted twice. No other caller passes an identity map.
+    *New refusal:* a workbook whose calcChain cannot be removed (for example, a relationship of
+    another type also targets it) now refuses the rename of a formula header with
+    `Err(Core(RemovePartRefused { .. }))` (before: `Ok`, with the stale calcChain kept), as a plain
+    write over a formula does; the package stays byte-identical.
+    The record is unchanged (`removes_calc_chain: false`): §5 defines the record as the product
+    change, and the Journal's save finds the removal itself, since R3 sees the net change of the
+    formula set from the header's carried content mark. (Oracle 1 cannot judge this choice:
+    P does not compare calcChain, and `p_calc_chain` checks only that a kept calcChain has an
+    unchanged formula set.) The fixed cases check that the save follows the formula set at every
+    truncation cut. A header that is not a formula, and the no-header path, change no output byte.
+    Tests (`journal/tests/tables.rs`): `a_formula_header_rename_removes_the_calc_chain` (calcChain
+    with other entries and with `E1` alone; oracle 1, replay, and the shadow keeps calcChain at
+    append), `a_shared_master_header_rename_hands_the_group_off`,
+    `a_formula_header_rename_refuses_an_unremovable_calc_chain`,
+    `a_formula_header_rename_truncates` (two renames; a rename away and back around a formula
+    naming the column), `a_string_header_rename_keeps_the_calc_chain`,
+    `a_refused_formula_header_rename_changes_nothing`.
 - **C1 — `copy_sheet` in the Journal (PR for `impl/xlsx-journal-copy-sheet`).** As §6 decides:
   - *Op.* `SheetCall::Copy { source, new_name, position }` (input) and
     `SheetLogged::Copy { source, id, new_name, position, guids }` (log). The call is

@@ -449,7 +449,7 @@ fn a_formula_header_rename_removes_the_calc_chain() {
         let out = wb.to_bytes().unwrap();
         assert!(!has_calc_chain(&out), "only {only}: calcChain kept");
         assert!(!cell_xml(&sheet1(&out), "E1").contains("<f>"), "only {only}: the header is a string");
-        // as a plain write over the same cell
+        // as a plain write over another formula cell (`B1`; a write to `E1` is the header's own)
         let mut plain = Workbook::from_bytes(base.clone()).unwrap();
         plain.worksheet_by_index(0).unwrap().cell_mut(0, 1).unwrap().set_string("x").unwrap();
         assert!(!has_calc_chain(&plain.to_bytes().unwrap()));
@@ -457,6 +457,54 @@ fn a_formula_header_rename_removes_the_calc_chain() {
         let saved = check(&base, &ops);
         assert!(!has_calc_chain(&saved), "only {only}: the Journal keeps calcChain");
         assert!(replays(&base, &ops), "only {only}");
+        // ADR-0024 C3: `Deferred` (the shadow) takes no calcChain step at append (review m2)
+        let mut j = Journal::open(base.clone()).unwrap();
+        run_ops(&mut j, &ops);
+        assert!(j.shadow().calc_chain.is_some(), "only {only}: the shadow removed calcChain at append");
+    }
+}
+
+/// The header a shared master (`E1:F1`, `si="0"`) whose text names the renamed column: the header
+/// write hands the group off to `F1` (ADR-0003 §4.2), with the text as the rename rewrote it, and
+/// removes calcChain (review M1).
+#[test]
+fn a_shared_master_header_rename_hands_the_group_off() {
+    let base = formula_header_base(false);
+    let xml = sheet1(&base);
+    let base = rezip_replace(&base, "xl/worksheets/sheet1.xml", &cell_xml(&xml, "E1"),
+        r#"<c r="E1" t="str"><f t="shared" ref="E1:F1" si="0">IF(ROWS(Sales[h1]),"h"&amp;(COLUMN()-4))</f><v>h1</v></c>"#);
+    let base = rezip_replace(&base, "xl/worksheets/sheet1.xml", &cell_xml(&xml, "F1"), r#"<c r="F1" t="str"><f t="shared" si="0"/><v>h2</v></c>"#);
+    let mut wb = Workbook::from_bytes(base.clone()).unwrap();
+    wb.rename_table_column("Sales", "h1", "h3").unwrap();
+    let out = wb.to_bytes().unwrap();
+    assert!(!cell_xml(&sheet1(&out), "E1").contains("<f"), "{}", sheet1(&out));
+    // the cache goes with the rewritten text (a dependent of the renamed column)
+    assert_eq!(
+        cell_xml(&sheet1(&out), "F1"),
+        r#"<c r="F1"><f t="shared" si="0" ref="F1">IF(ROWS(Sales[h3]),"h"&amp;(COLUMN()-4))</f></c>"#,
+    );
+    assert!(!has_calc_chain(&out));
+    let ops = vec![num("A8", 5.0), rename_col("Sales", "h1", "h3")];
+    check(&base, &ops);
+    assert!(replays(&base, &ops));
+}
+
+/// A workbook whose calcChain cannot be removed (a relationship of another type also targets it):
+/// the formula header's rename refuses as a plain write over a formula does, and changes nothing
+/// (review m1).
+#[test]
+fn a_formula_header_rename_refuses_an_unremovable_calc_chain() {
+    let base = formula_header_base(false);
+    let rels = part(&base, "xl/_rels/workbook.xml.rels");
+    let base = rezip_replace(&base, "xl/_rels/workbook.xml.rels", "</Relationships>",
+        r#"<Relationship Id="rIdX" Type="http://example.com/x" Target="calcChain.xml"/></Relationships>"#);
+    assert!(part(&base, "xl/_rels/workbook.xml.rels") != rels);
+    let untouched = Workbook::from_bytes(base.clone()).unwrap().to_bytes().unwrap();
+    let mut wb = Workbook::from_bytes(base.clone()).unwrap();
+    for _ in 0..2 {
+        let e = wb.rename_table_column("Sales", "h1", "h3");
+        std::assert_matches!(e, Err(crate::Error::Core(ooxml_core::Error::RemovePartRefused { .. })), "{e:?}");
+        assert!(wb.to_bytes().unwrap() == untouched);
     }
 }
 
@@ -488,6 +536,33 @@ fn a_refused_formula_header_rename_changes_nothing() {
 }
 
 // ---------------------------------------------------------------- truncate, replay, faults
+
+/// Oracle 1 over `ops`, and at every cut the truncated Journal equals one opened afresh.
+fn truncates(base: &[u8], ops: &[OpInput]) {
+    check(base, ops);
+    for cut in 0..=ops.len() as u64 {
+        let mut j = Journal::open(base.to_vec()).unwrap();
+        run_ops(&mut j, ops);
+        j.truncate(cut).unwrap();
+        let mut t = Journal::open(base.to_vec()).unwrap();
+        run_ops(&mut t, &ops[..cut as usize]);
+        assert!(j.shadow().to_bytes().unwrap() == t.shadow().to_bytes().unwrap(), "cut {cut}");
+        assert_eq!((j.calcs.clone(), j.epoch), (t.calcs.clone(), t.epoch), "cut {cut}");
+        assert!(j.save().unwrap() == t.save().unwrap(), "cut {cut}");
+    }
+}
+
+/// A formula header renamed twice, and renamed away and back around a formula naming it: the
+/// Journal's calcChain follows the formula set (the record keeps `false`; review m3).
+#[test]
+fn a_formula_header_rename_truncates() {
+    let base = formula_header_base(false);
+    truncates(&base, &[rename_col("Sales", "h1", "h3"), rename_col("Sales", "h3", "h4")]);
+    truncates(&base, &[
+        num("A8", 5.0), rename_col("Sales", "h1", "h3"), formula("H1", "SUM(Sales[h3])"),
+        rename_col("Sales", "h3", "h1"), num("A7", 1.0),
+    ]);
+}
 
 #[test]
 fn a_rename_then_truncate_before_it_replays_without_it() {

@@ -166,6 +166,12 @@ pub(crate) struct WriteIndexMap<'a> {
 }
 
 impl WriteIndexMap<'_> {
+    /// No cell moves (`rename_table_column`'s map, ADR-0031 §5): the writes see the formula set
+    /// and the shared groups as unshifted ones do (#636).
+    fn is_identity(&self) -> bool {
+        matches!(self.shift, Shift::Insert { count: 0, .. } | Shift::Delete { count: 0, .. })
+    }
+
     fn predecessor(&self, at: CellIndex) -> Option<CellIndex> {
         let old = match self.axis {
             Axis::Row => CellIndex { row: self.shift.before(at.row)?, ..at },
@@ -195,7 +201,7 @@ pub(crate) struct CellWritePlan {
     /// Whether the operation needs `calcPr/@fullCalcOnLoad`.
     full_calc_on_load: bool,
     /// `calcChain.xml`, to remove.
-    pub(crate) chain: Option<String>,
+    chain: Option<String>,
     registry: RegistryApply,
     shifted_sheet: Option<usize>,
     /// With `shifted_sheet`: the parts the op staged or changed, for a rebuild with the identity
@@ -906,7 +912,8 @@ impl Workbook {
     /// Plans writes at post-edit coordinates. With an index map, every write
     /// must target the structurally edited sheet. The caller stages that
     /// worksheet and plans shared-formula materialization, dependent cache
-    /// strips and calcChain removal.
+    /// strips and calcChain removal; with an identity map, this plan does the
+    /// shared-group hand-off and the calcChain removal itself (#636).
     /// Changes to shared strings are carried forward in the same registry.
     pub(crate) fn plan_writes_after(
         &mut self,
@@ -1055,6 +1062,9 @@ impl Workbook {
             }
 
             let unshifted = edit.is_none();
+            // the formula set and the shared groups: an identity map moves no cell (#636); the
+            // dependents stay the caller's (`invalidate` strips them in the staged parts)
+            let in_place = edit.as_ref().is_none_or(WriteIndexMap::is_identity);
             let shifted = edit.as_mut().filter(|edit| edit.sheet == sheet);
             let before = shifted.as_ref().map_or(Some(at), |edit| edit.predecessor(at));
             let style_only = matches!(op, CellOp::StyleOnly);
@@ -1143,14 +1153,14 @@ impl Workbook {
                 }
             }
             self.plan_registries(old_cell, &mut target_plan, &op, extra, &mut registry)?;
-            formula_set_changes |= unshifted && match op {
+            formula_set_changes |= in_place && match op {
                 CellOp::Formula(..) => target.is_none(),
                 CellOp::DynamicFormula(..) | CellOp::ArrayFormula(..) | CellOp::SharedFormula(..) => true,
                 _ => target.is_some(),
             };
 
             // ---- shared groups: one cell per group per batch; hand-off (§4.2) ----
-            if unshifted && let Some(fid) = target {
+            if in_place && let Some(fid) = target {
                 let c = self.census.get(fid).expect("alive").clone();
                 if let FKind::Shared { si, master } = c.kind
                     && replaced_groups.get(&(sheet, si)) != Some(&true)
@@ -1168,7 +1178,8 @@ impl Workbook {
                             reason: format!("another cell of shared group {si} is written in the same batch"),
                         });
                     }
-                    if master && let Some(h) = self.plan_handoff(&c, si, sheet, &part)? {
+                    let staged = edit.as_ref().map(|e| (&*e.worksheet, staged_index.as_ref().expect("staged sheet index")));
+                    if master && let Some(h) = self.plan_handoff(&c, si, sheet, &part, staged)? {
                         handoffs.push((part.clone(), h));
                     }
                 }
@@ -1480,7 +1491,11 @@ impl Workbook {
         Ok(())
     }
 
-    fn plan_handoff(&mut self, m: &FCell, si: u32, sheet: usize, part: &str) -> Result<Option<HandOff>> {
+    /// `staged`: the worksheet the plan writes (an identity map's), whose master text a rename may
+    /// have rewritten; `None`: the package's.
+    fn plan_handoff(
+        &mut self, m: &FCell, si: u32, sheet: usize, part: &str, staged: Option<(&XmlDocument, &SheetIndex)>,
+    ) -> Result<Option<HandOff>> {
         let mut members: Vec<(usize, CellIndex)> = self
             .census
             .alive()
@@ -1502,20 +1517,30 @@ impl Workbook {
         let is_name = |t: &str| env.is_name(t);
         let fail = |reason: String| Error::SharedFormulaMaster { cell: m.at.to_string(), reason };
         let d = |a: CellIndex, b: CellIndex| (i64::from(b.row) - i64::from(a.row), i64::from(b.col) - i64::from(a.col));
+        let (doc, index) = match staged {
+            Some(staged) => staged,
+            None => (self.pkg.xml_part(part)?, self.indexes.get(&sheet).expect("built")),
+        };
+        let formula_of = |at: CellIndex| -> Result<(Located, Option<&RawNode>)> {
+            let loc = locate(doc, index, part, at)?;
+            let f = located_cell(doc, &loc).and_then(|c| c.elements().find(|e| e.is(sml::CellFormula::QNAME)));
+            Ok((loc, f))
+        };
+        // the staged master's text: a rename may have rewritten it (#636)
+        let master_text = match staged {
+            Some(_) => formula_of(m.at)?.1.map(|f| f.text().into_owned()).unwrap_or_else(|| m.text.clone()),
+            None => m.text.clone(),
+        };
         let (dr, dc) = d(m.at, n);
-        let text = translate(&m.text, dr, dc, &is_name).map_err(|e| fail(e.to_string()))?;
+        let text = translate(&master_text, dr, dc, &is_name).map_err(|e| fail(e.to_string()))?;
         let mut range = CellRange { first: n, last: n };
         for &(_, at) in &members[1..] {
             let (dr, dc) = d(n, at);
             translate(&text, dr, dc, &is_name).map_err(|e| fail(format!("member {at}: {e}")))?;
             range = range.union(at);
         }
-        let doc = self.pkg.xml_part(part)?;
-        let loc = locate(doc, self.indexes.get(&sheet).expect("built"), part, n)?;
-        let found = located_cell(doc, &loc)
-            .and_then(|c| c.elements().find(|e| e.is(sml::CellFormula::QNAME)))
-            .is_some();
-        if !found {
+        let (loc, found) = formula_of(n)?;
+        if found.is_none() {
             return Err(Error::Malformed(format!("{part}: shared formula member {n} not found")));
         }
         Ok(Some(HandOff { new_master, text, range, loc }))
