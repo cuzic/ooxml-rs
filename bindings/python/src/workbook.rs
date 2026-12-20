@@ -518,7 +518,9 @@ impl Workbook {
                 edits.iter().zip(&scopes).map(|((n, f, _, c), (s, _))| (n.as_str(), f.as_str(), *s, c.as_deref())),
             );
             match result {
-                Err(Error::InvalidArgument { cell: None, ref message }) if message == "defined name sheet is outside the workbook" => {
+                // by kind, not text: the call's only batch-level `InvalidArgument` is a scope past
+                // the sheets (pinned by `a_refused_name_op_changes_nothing` in ooxml-xlsx)
+                Err(Error::InvalidArgument { cell: None, .. }) => {
                     let first = scopes.iter_mut().find(|(s, _)| s.is_some_and(|s| s as usize >= names.len()));
                     match first.and_then(|(_, held)| held.take()) {
                         Some(held) => Err(held),

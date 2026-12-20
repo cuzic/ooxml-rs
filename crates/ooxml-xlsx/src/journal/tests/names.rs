@@ -375,6 +375,10 @@ fn a_refused_name_op_changes_nothing() {
         let taken = rebuilds();
         let e = j.append(Api::Native, op.clone()).expect_err(what);
         assert!(matches!(e, JournalError::Op(_)), "{what}: {e:?}");
+        // the Python binding tells a scope past the sheets by this kind alone (#643): it is the
+        // only batch-level `InvalidArgument` the call returns
+        let batch_level = matches!(e, JournalError::Op(crate::Error::InvalidArgument { cell: None, .. }));
+        assert_eq!(batch_level, what == "a scope outside the workbook", "{what}: {e:?}");
         let after = (j.shadow().to_bytes().unwrap(), j.current_seq(), j.keys().clone(), j.open_snapshots(), j.epoch, j.calcs.clone());
         assert!(after == fp, "{what}: the Journal changed");
         assert_eq!(rebuilds(), taken, "{what}: no rebuild ran");
