@@ -2929,10 +2929,15 @@ replace the per-item ledger.
     rename closes an epoch, so a cell set back to its Base across it keeps the later epoch's form
     and strips its dependents' caches (§7.1 C7, R3); a generated case that breaks the second
     condition is skipped. (b) also checks that the copy (of a sheet with no `s` in its Base)
-    writes no `s="0"` (C7, ADR-0031 §6.2). Without #668's `rename_tags`, (b) fails; with the
-    no-Base entries of `c7_bases` dropped (#664), its copy check fails; with `rename_tags` kept
-    over a save, (a) fails. 48 cases each in CI (`OOXML_RENAME_BYTES_CASES`); 2,000 in release
-    before merge.
+    writes no `s="0"` (C7, ADR-0031 §6.2); most generated cases hold a copy block (a `Sheet2`
+    cell set to `xf` 0 or bold, the copy, the copy's cell set to `xf` 0). (a) bolds one cell
+    before L1's renames and sets it to `xf` 0 first in L2, and L2 renames the names L1 left.
+    Without #668's `rename_tags`, (b) fails; with the no-Base entries of `c7_bases` dropped
+    (#664), its copy check fails; with `rename_tags` kept over a save, (a) fails (each 8 of 8
+    runs at 48 cases, PR #671 round 1 m1). Because (b) excludes a cell written on both sides of
+    a rename, the rule that the first rename's tag wins is not visible to it; the fixed case
+    `tables::the_first_rename_keeps_the_base_tag` keeps it (PR #671 round 1 m2). 48 cases each
+    in CI (`OOXML_RENAME_BYTES_CASES`); 2,000 in release before merge.
 14. **`truncate_fast` = replay.** At a random cut, with and without an earlier save,
     `truncate_fast` and `truncate` (replay) give equal reads and byte-identical outputs. From J3
     the generator also cuts keyed ops after a **kept** structural op on cells written before

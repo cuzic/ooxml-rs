@@ -51,7 +51,16 @@ fn op_s() -> impl Strategy<Value = OpInput> {
 
 /// The ops, and where the renames go (sorted; one or two renames).
 fn session_s() -> impl Strategy<Value = (Vec<OpInput>, Vec<usize>, bool)> {
-    (prop::collection::vec(op_s(), 1..10), prop::collection::vec(0usize..10, 1..=2), any::<bool>()).prop_map(|(ops, mut at, table_first)| {
+    // a copy block in most cases (PR #671 round 1 m1): a `Sheet2` cell is set to `xf` 0 or bold,
+    // `Sheet2` is copied, and the copy's cell is set to `xf` 0, so the copy holds an `s="0"` that
+    // C7 drops (a cell with no Base); random ops seldom build this
+    let block = prop::option::weighted(0.75, (0usize..10, any::<bool>()));
+    (prop::collection::vec(op_s(), 1..10), prop::collection::vec(0usize..10, 1..=2), any::<bool>(), block).prop_map(|(mut ops, mut at, table_first, block)| {
+        if let Some((k, bold_first)) = block {
+            let pre = cell(1, "A2", if bold_first { CellCall::Font(bold()) } else { CellCall::StyleIndex(0) });
+            let k = k.min(ops.len());
+            ops.splice(k..k, [pre, super::copy::copy(1, "Cp", 2), cell(2, "A2", CellCall::StyleIndex(0))]);
+        }
         at.iter_mut().for_each(|k| *k = (*k).min(ops.len()));
         at.sort_unstable();
         // a cell is written between one pair of renames only (see `rename_order`)
@@ -72,9 +81,18 @@ fn session_s() -> impl Strategy<Value = (Vec<OpInput>, Vec<usize>, bool)> {
     })
 }
 
+/// `n` renames of the table `t` (to `nt`) and of its column `c` (to `nc`), in that order when
+/// `table_first`. Returns the table's and the column's names after them too.
+fn renames_of((t, c): (&str, &str), (nt, nc): (&str, &str), n: usize, table_first: bool) -> (Vec<OpInput>, (String, String)) {
+    let both = if table_first { [rename(t, nt), rename_col(nt, c, nc)] } else { [rename_col(t, c, nc), rename(t, nt)] };
+    let table_renamed = table_first || n == 2;
+    let col_renamed = !table_first || n == 2;
+    let names = (if table_renamed { nt } else { t }.to_owned(), if col_renamed { nc } else { c }.to_owned());
+    (both[..n].to_vec(), names)
+}
+
 fn renames(n: usize, table_first: bool) -> Vec<OpInput> {
-    let both = if table_first { [rename("Sales", "Ts"), rename_col("Ts", "h1", "k1")] } else { [rename_col("Sales", "h1", "k1"), rename("Sales", "Ts")] };
-    both[..n].to_vec()
+    renames_of(("Sales", "h1"), ("Ts", "k1"), n, table_first).0
 }
 
 /// `ops` with the renames inserted at `at` (positions in `ops`).
@@ -181,14 +199,17 @@ proptest! {
 
     /// Oracle 13 with table renames in both sessions (PR #668 round 1, P4).
     #[test]
-    fn bisimulation_after_a_save_across_table_renames((l1, at1, t1) in session_s(), (l2, at2, _) in session_s()) {
+    fn bisimulation_after_a_save_across_table_renames((l1, at1, t1) in session_s(), (l2, at2, t2) in session_s(), x in prop::sample::select(&["A1", "A3", "A5"][..])) {
         let mut live = Journal::open(base()).unwrap();
-        for op in interleave(&l1, &at1, &renames(at1.len(), t1)) {
+        // `x` is bold before L1's renames and set to `xf` 0 first in L2: the save must drop the
+        // rename's tag (the Base had no `s`, the output has one; PR #671 round 1 m1)
+        let (r1, names) = renames_of(("Sales", "h1"), ("Ts", "k1"), at1.len(), t1);
+        for op in [&[c1(x, CellCall::Font(bold()))][..], &interleave(&l1, &at1, &r1)].concat() {
             let _ = live.append(Api::Native, op);
         }
-        // the second session renames whatever name the first left
-        let r2 = [rename("Ts", "Tu"), rename("Sales", "Tv")];
-        let l2 = interleave(&l2, &at2, &r2[..at2.len()]);
+        // the second session renames the names the first left (round 1 n1)
+        let (r2, _) = renames_of((&names.0, &names.1), ("Tu", "k2"), at2.len(), t2);
+        let l2 = [&[c1(x, CellCall::StyleIndex(0))][..], &interleave(&l2, &at2, &r2)].concat();
         if let Err(e) = super::bisim::bisimulate(&mut live, &super::bisim::steps(&l2), None) {
             panic!("{e}\nL1: {l1:#?}\nrenames at {at1:?} (table first: {t1})\nL2: {l2:#?}");
         }
