@@ -215,6 +215,18 @@ fn rename_tags_of_rows_and_cols_follow_their_ids() {
     }
 }
 
+/// PR #672 round 1 m1: a tagged row is compared without `r`. A Base row out of schema order
+/// that an insert above it only moved keeps its Base order across a later rename.
+#[test]
+fn a_row_only_moved_before_a_rename_keeps_its_base_order() {
+    use crate::journal::ids::Axis;
+    let base = rezip_replace(&sales_base(), "xl/worksheets/sheet1.xml", r#"<row r="5""#, r#"<row r="5" customHeight="1" ht="18""#);
+    let (ins, r) = (shift(Axis::Row, true, 4, 1), rename("Sales", "Ts"));
+    let late = saved_sheet(&base, &[ins.clone(), r.clone()]);
+    assert!(late.contains(r#"<row r="6" customHeight="1" ht="18">"#), "{late}");
+    assert_eq!(late, saved_sheet(&base, &[r, ins]));
+}
+
 /// #669: the first rename's tag wins (a row edited again between two renames), a save clears
 /// the tags, and a replay or a truncate takes them again or drops them.
 #[test]
