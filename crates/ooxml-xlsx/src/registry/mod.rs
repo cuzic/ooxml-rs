@@ -203,13 +203,22 @@ thread_local! {
     pub(crate) static TREE_COUNT_OFF: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
 }
 
-/// The `t="s"` count of a census sheet's current text: its parsed tree's (a dirty tree is not
-/// serialized and scanned) or a scan of its bytes.
+/// The `t="s"` count of a census sheet's current text: the walk of its tree when the census
+/// walks it ([`crate::workbook::census_tree`], #655: a dirty or detached tree, or a clean one
+/// parsed from this archive's entry), else a scan of its bytes. #656 U1: the registry
+/// activation of a `copy_sheet` copy (a detached tree) walks it instead of serializing it.
 pub(crate) fn shared_in_part(pkg: &ooxml_core::Package, part: &str) -> Result<u64> {
-    match pkg.parsed_part(part) {
-        Some(doc) => shared_in_tree(doc),
-        None => Ok(scan_sheet(&pkg.read_part(part)?)?.shared),
+    let Some(doc) = crate::workbook::census_tree(pkg, part) else {
+        return Ok(scan_sheet(&pkg.read_part(part)?)?.shared);
+    };
+    let n = shared_in_tree(doc)?;
+    #[cfg(test)]
+    if VERIFY_TREE_COUNT.get() {
+        // the text the scan would have read (a clean tree's is its archive entry, not `serialize`)
+        let text = scan_sheet(&pkg.read_part(part).expect("a parsed part reads")).map(|s| s.shared).ok();
+        assert_eq!(Some(n), text, "#656 U1: the tree count of {part} is the scan of its current text");
     }
+    Ok(n)
 }
 
 pub(crate) fn scan_sheet(xml: &[u8]) -> Result<SheetScan> {

@@ -1560,7 +1560,7 @@ fn formula_census(pkg: &Package, wb_rels: &Relationships, sheets: &[SheetEntry],
 /// detached tree (`read_part` serializes it), or a clean one parsed from this archive's entry
 /// (`part_rev == Original(doc.source_id())`, ADR-0032 G1: `read_part` is `doc.source()`). A raw
 /// part, or a clean tree with another source id, is scanned from its text.
-fn census_tree<'a>(pkg: &'a Package, part: &str) -> Option<&'a XmlDocument> {
+pub(crate) fn census_tree<'a>(pkg: &'a Package, part: &str) -> Option<&'a XmlDocument> {
     #[cfg(test)]
     if CENSUS_TREE_OFF.get() {
         return pkg.parsed_part(part).filter(|doc| doc.is_dirty());

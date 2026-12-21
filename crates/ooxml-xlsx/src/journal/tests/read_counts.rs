@@ -91,6 +91,8 @@ fn phases() -> Vec<(String, Counts)> {
         ("same colour", vec![super::tab_color::tab(0, green)]),
         ("remove", vec![super::tab_color::tab(0, &[])]),
     ]);
+    // #656 U1: the save's `sst` activation walks the copy's tree (no `sst_sheet` read of it)
+    seq("copy", &[("copy_sheet", vec![super::copy::copy(0, "Copy", 3)])]);
     out
 }
 
@@ -152,6 +154,10 @@ const PINNED: &[(&str, Counts)] = &[
     ("tab: save after same colour", [0, 0, 0, 0, 0, 0, 0, 0]),
     ("tab: remove", [0, 0, 0, 0, 0, 0, 0, 0]),
     ("tab: save after remove", [0, 0, 0, 0, 2, 0, 0, 0]),
+    // #656 U1: the save's `sst` activation walks the copy's (detached) tree (before: sheet_scan 3, sst_sheet 1)
+    ("copy: open", [1, 3, 1, 1, 9, 3, 0, 0]),
+    ("copy: copy_sheet", [0, 2, 0, 1, 0, 2, 0, 0]),
+    ("copy: save after copy_sheet", [0, 1, 0, 1, 12, 2, 0, 0]),
 ];
 
 /// The phases whose counts exceed their pinned value, and the ones below it: `phase: counter pinned -> got`.

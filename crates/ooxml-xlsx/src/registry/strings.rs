@@ -242,8 +242,11 @@ impl SharedStrings {
                 }
                 None => {
                     #[cfg(test)]
-                    crate::read_counts::note(crate::read_counts::Read::SstSheet);
-                    scan_sheet(&wb.pkg.read_part(&p)?)?.shared
+                    if crate::workbook::census_tree(&wb.pkg, &p).is_none() {
+                        crate::read_counts::note(crate::read_counts::Read::SstSheet);
+                    }
+                    // #656 U1: a tree the census walks is walked here too; nothing goes into the memo
+                    super::shared_in_part(&wb.pkg, &p)?
                 }
             } as i64;
         }
@@ -622,8 +625,11 @@ impl Workbook {
                 }
                 None => {
                     #[cfg(test)]
-                    crate::read_counts::note(crate::read_counts::Read::SstSheet);
-                    scan_sheet(&self.pkg.read_part(&p)?)?.shared
+                    if crate::workbook::census_tree(&self.pkg, &p).is_none() {
+                        crate::read_counts::note(crate::read_counts::Read::SstSheet);
+                    }
+                    // #656 U1: a tree the census walks is walked here too; nothing goes into the memo
+                    super::shared_in_part(&self.pkg, &p)?
                 }
             } as i64;
         }
