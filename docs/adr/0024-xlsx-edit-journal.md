@@ -2916,6 +2916,28 @@ replace the per-item ledger.
     fixture's used range plus one row and one column around it; review round 7, n2) before and
     after L2, and the next outputs are equal, the outputs in P and in bytes. Fixed case: oracle
     12's second-session write-back (M1).
+    **Across table renames** (#670; `journal/tests/rename_bytes.rs`): a table rename re-parses
+    the sheets whose formulas it rewrites, and C7 then reads the tags it took (#665, PR #668), so
+    no other oracle checks those bytes (oracle 1 compares P, oracle 11 runs one library on both
+    sides, oracle 12 reads the same tags on both sides). On a fixture whose formulas name the
+    table and with Base cells that have `s="0"` (one out of schema order), (a) oracle 13 runs with
+    `rename_table`/`rename_table_column` in both sessions, and (b) **rename order**: a session and
+    the same session with its renames moved to the front (their order kept) give byte-identical
+    outputs and the same refusals. (b) holds when no other op names a table or touches its range
+    (cell ops outside the table and the formulas, rows inserted and deleted below the table, a
+    copy of the sheet without them) and no cell, by id, is written on both sides of a rename: a
+    rename closes an epoch, so a cell set back to its Base across it keeps the later epoch's form
+    and strips its dependents' caches (§7.1 C7, R3); a generated case that breaks the second
+    condition is skipped. (b) also checks that the copy (of a sheet with no `s` in its Base)
+    writes no `s="0"` (C7, ADR-0031 §6.2); most generated cases hold a copy block (a `Sheet2`
+    cell set to `xf` 0 or bold, the copy, the copy's cell set to `xf` 0). (a) bolds one cell
+    before L1's renames and sets it to `xf` 0 first in L2, and L2 renames the names L1 left.
+    Without #668's `rename_tags`, (b) fails; with the no-Base entries of `c7_bases` dropped
+    (#664), its copy check fails; with `rename_tags` kept over a save, (a) fails (each 8 of 8
+    runs at 48 cases, PR #671 round 1 m1). Because (b) excludes a cell written on both sides of
+    a rename, the rule that the first rename's tag wins is not visible to it; the fixed case
+    `tables::the_first_rename_keeps_the_base_tag` keeps it (PR #671 round 1 m2). 48 cases each
+    in CI (`OOXML_RENAME_BYTES_CASES`); 2,000 in release before merge.
 14. **`truncate_fast` = replay.** At a random cut, with and without an earlier save,
     `truncate_fast` and `truncate` (replay) give equal reads and byte-identical outputs. From J3
     the generator also cuts keyed ops after a **kept** structural op on cells written before
