@@ -91,6 +91,8 @@ fn phases() -> Vec<(String, Counts)> {
         ("same colour", vec![super::tab_color::tab(0, green)]),
         ("remove", vec![super::tab_color::tab(0, &[])]),
     ]);
+    // #656 U1: the save's `sst` activation walks the copy's tree (no `sst_sheet` read of it)
+    seq("copy", &[("copy_sheet", vec![super::copy::copy(0, "Copy", 3)])]);
     out
 }
 
@@ -115,13 +117,14 @@ const PINNED: &[(&str, Counts)] = &[
     // ADR-0032 G2 (PR #623 m1): the full rebuild loads the workbook but its style counts take
     // the moved text memo (4 parts read; an open reads 9); the save carries no `t="s"` count of
     // a re-rendered sheet (G2 note, decision (B)), so the full rebuild's `sst` counts and the
-    // next session's string write after an insert scan the 2 re-rendered sheets
+    // next session's string write after an insert scan the 2 re-rendered sheets; #656 U1: they
+    // walk their trees instead (was sheet_scan 2, sst_sheet 2 in both)
     ("full: open", [1, 3, 1, 1, 9, 3, 0, 0]),
     ("full: num", [0, 0, 0, 1, 0, 0, 0, 0]),
-    ("full: save after num", [1, 3, 1, 1, 4, 2, 2, 0]),
+    ("full: save after num", [1, 3, 1, 1, 4, 0, 0, 0]),
     // ADR-0033 R1: the insert moves `Sheet1`'s census slice and row index (`Sheet2`, rewritten,
     // is scanned; the indexes of `Sheet2` and `Extra` are the op's own `ensure_index`)
-    ("full: string", [0, 1, 1, 2, 0, 2, 2, 0]),
+    ("full: string", [0, 1, 1, 2, 0, 0, 0, 0]),
     ("full: save after string", [0, 0, 0, 1, 4, 0, 0, 0]),
     ("delete: open", [1, 3, 1, 1, 9, 3, 0, 0]),
     ("delete: delete_sheet", [0, 0, 0, 0, 0, 1, 0, 8]),
@@ -152,6 +155,10 @@ const PINNED: &[(&str, Counts)] = &[
     ("tab: save after same colour", [0, 0, 0, 0, 0, 0, 0, 0]),
     ("tab: remove", [0, 0, 0, 0, 0, 0, 0, 0]),
     ("tab: save after remove", [0, 0, 0, 0, 2, 0, 0, 0]),
+    // #656 U1: the save's `sst` activation walks the copy's (detached) tree (before: sheet_scan 3, sst_sheet 1)
+    ("copy: open", [1, 3, 1, 1, 9, 3, 0, 0]),
+    ("copy: copy_sheet", [0, 2, 0, 1, 0, 2, 0, 0]),
+    ("copy: save after copy_sheet", [0, 1, 0, 1, 12, 2, 0, 0]),
 ];
 
 /// The phases whose counts exceed their pinned value, and the ones below it: `phase: counter pinned -> got`.

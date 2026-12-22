@@ -1505,6 +1505,14 @@ fn formula_census(pkg: &Package, wb_rels: &Relationships, sheets: &[SheetEntry],
         }
         let scanned = match census_tree(pkg, part) {
             Some(doc) => {
+                // #673 m1: counted here, not in `census_tree`, which the sst activation also calls
+                #[cfg(test)]
+                if !CENSUS_TREE_OFF.get() {
+                    if matches!(pkg.part_rev(part), Some(ooxml_core::PartRev::Original(_))) {
+                        CENSUS_FROM_ORIGINAL.set(CENSUS_FROM_ORIGINAL.get() + 1);
+                    }
+                    CENSUS_FROM_TREE.set(CENSUS_FROM_TREE.get() + 1);
+                }
                 #[cfg(test)]
                 verify_census_tree(pkg, doc, part, i, &dynamic);
                 census::scan_parsed_sheet(doc.root(), part, i, &dynamic, &mut census)
@@ -1560,7 +1568,7 @@ fn formula_census(pkg: &Package, wb_rels: &Relationships, sheets: &[SheetEntry],
 /// detached tree (`read_part` serializes it), or a clean one parsed from this archive's entry
 /// (`part_rev == Original(doc.source_id())`, ADR-0032 G1: `read_part` is `doc.source()`). A raw
 /// part, or a clean tree with another source id, is scanned from its text.
-fn census_tree<'a>(pkg: &'a Package, part: &str) -> Option<&'a XmlDocument> {
+pub(crate) fn census_tree<'a>(pkg: &'a Package, part: &str) -> Option<&'a XmlDocument> {
     #[cfg(test)]
     if CENSUS_TREE_OFF.get() {
         return pkg.parsed_part(part).filter(|doc| doc.is_dirty());
@@ -1568,15 +1576,7 @@ fn census_tree<'a>(pkg: &'a Package, part: &str) -> Option<&'a XmlDocument> {
     let doc = pkg.parsed_part(part)?;
     match pkg.part_rev(part)? {
         ooxml_core::PartRev::Original(id) if id != doc.source_id() => None,
-        _rev => {
-            #[cfg(test)]
-            if matches!(_rev, ooxml_core::PartRev::Original(_)) {
-                CENSUS_FROM_ORIGINAL.set(CENSUS_FROM_ORIGINAL.get() + 1);
-            }
-            #[cfg(test)]
-            CENSUS_FROM_TREE.set(CENSUS_FROM_TREE.get() + 1);
-            Some(doc)
-        }
+        _ => Some(doc),
     }
 }
 

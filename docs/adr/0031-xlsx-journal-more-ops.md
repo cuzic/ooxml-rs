@@ -1286,6 +1286,20 @@ task specs, review and merge as for every PR.
     By phase (one warm Journal run, `OOXML_PHASES=1`): the fork's `formula_census` 624 → 221 ms,
     `finish`'s 632 → 217 ms, the save's rebase `formula_census` 662 → 227 ms. The output hashes
     (`OOXML_HASH`) of the Journal save and of the sequential `to_bytes` were `main`'s in all 18 runs.
+  - *#656 U1: the `sst` activation counts from the tree (owner 2026-12-20: no new `ooxml-core`
+    API).* `SharedStrings::activate_inner` and `sst_counts_with`, for a census sheet the text memo
+    has no entry for, take its `t="s"` count from `registry::shared_in_part`, which now walks the
+    tree under the census's condition (`workbook::census_tree`: dirty or detached, or clean with
+    `part_rev == Original(doc.source_id())`) and otherwise scans `read_part` as before; so does
+    `stage_shared_string_count`, which walked any parsed tree. The copy of `copy_sheet` (a clean,
+    detached tree with no memo entry) is no longer serialized and scanned at the Journal save's R4.
+    The tree count is **not** written into the text memo (ADR-0032 §3: an entry describes a source
+    text, and a detached copy has none). No output byte changes. `VERIFY_TREE_COUNT` (on in tests)
+    now also compares each such count with a scan of `read_part` (the text the old path read) and
+    panics on a difference; the existing mutant `TreeCountRowsOnly` breaks the walk. The read pins
+    (`journal/tests/read_counts.rs`) gain a `copy` sequence whose save reads no `sst_sheet` (was 1),
+    and the `full` sequence's full-rebuild save and next string write walk the 2 re-rendered
+    (dirty or rebased) sheets instead of scanning them (`sheet_scan` and `sst_sheet` 2 → 0).
 
 ## Open questions for the owner (decided 2026-12-17)
 
