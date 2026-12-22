@@ -207,9 +207,10 @@ thread_local! {
 /// walks it ([`crate::workbook::census_tree`], #655: a dirty or detached tree, or a clean one
 /// parsed from this archive's entry), else a scan of its bytes. #656 U1: the registry
 /// activation of a `copy_sheet` copy (a detached tree) walks it instead of serializing it.
-pub(crate) fn shared_in_part(pkg: &ooxml_core::Package, part: &str) -> Result<u64> {
+/// The flag says whether the tree was walked (the sst activation's read counts).
+pub(crate) fn shared_in_part(pkg: &ooxml_core::Package, part: &str) -> Result<(u64, bool)> {
     let Some(doc) = crate::workbook::census_tree(pkg, part) else {
-        return Ok(scan_sheet(&pkg.read_part(part)?)?.shared);
+        return Ok((scan_sheet(&pkg.read_part(part)?)?.shared, false));
     };
     let n = shared_in_tree(doc)?;
     #[cfg(test)]
@@ -218,7 +219,7 @@ pub(crate) fn shared_in_part(pkg: &ooxml_core::Package, part: &str) -> Result<u6
         let text = scan_sheet(&pkg.read_part(part).expect("a parsed part reads")).map(|s| s.shared).ok();
         assert_eq!(Some(n), text, "#656 U1: the tree count of {part} is the scan of its current text");
     }
-    Ok(n)
+    Ok((n, true))
 }
 
 pub(crate) fn scan_sheet(xml: &[u8]) -> Result<SheetScan> {

@@ -791,7 +791,7 @@ impl Workbook {
         }
         let mut refs = 0;
         for p in crate::registry::census_sheet_parts(self) {
-            refs += crate::registry::shared_in_part(&self.pkg, &p)? as i64;
+            refs += crate::registry::shared_in_part(&self.pkg, &p)?.0 as i64;
         }
         let remaining = refs + delta;
         let mut sst = change.doc(&mut self.pkg, &part)?.lens_mut::<sml::SharedStringTable>()?;
