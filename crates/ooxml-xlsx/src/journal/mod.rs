@@ -190,6 +190,10 @@ pub(crate) struct Journal {
     /// rename's: C7 reads it in place of the re-parsed text (#665). Cleared
     /// with the carried marks.
     rename_tags: BTreeMap<CellKey, Option<Box<str>>>,
+    /// The same for the rows and cols whose own tag was edited, by id: the
+    /// row/col attribute order reads them (#669).
+    rename_row_tags: BTreeMap<(SheetId, RowId), Option<Box<str>>>,
+    rename_col_tags: BTreeMap<(SheetId, ColId), Option<Box<str>>>,
     /// A cell whose id died had a formula-ness different from the Base's
     /// (R3's calcChain test; the cell itself is gone).
     dead_fx_changed: bool,
@@ -380,6 +384,8 @@ impl Journal {
             epoch: Epoch(0),
             carried: BTreeMap::new(),
             rename_tags: BTreeMap::new(),
+            rename_row_tags: BTreeMap::new(),
+            rename_col_tags: BTreeMap::new(),
             dead_fx_changed: false,
             in_splice: false,
             log: Vec::new(),

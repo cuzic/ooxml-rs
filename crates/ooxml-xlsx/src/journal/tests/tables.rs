@@ -9,7 +9,7 @@ use super::fixed::rezip_replace;
 use super::fixtures::position_workbook_flat;
 use super::*;
 use crate::journal::ids::Epoch;
-use crate::journal::op::{Field, Key, TableCall};
+use crate::journal::op::{ColCall, Field, Key, RowCall, TableCall};
 use crate::journal::sheets::SheetMutant;
 use crate::workbook::NARROWED;
 
@@ -119,6 +119,149 @@ fn a_save_clears_the_rename_tags() {
     run_ops(&mut reopened, &second);
     assert_eq!(continued, cell_xml(&sheet1(&reopened.save().unwrap()), "A1"));
     assert!(continued.contains(r#" s="0""#), "{continued}");
+}
+
+// ---------------------------------------------------------------- rows and cols (#669)
+
+fn row_call(row: u32, call: RowCall) -> OpInput {
+    OpInput { sheet: 0, kind: OpKind::Row { row, call } }
+}
+
+fn col_call(col: u32, call: ColCall) -> OpInput {
+    OpInput { sheet: 0, kind: OpKind::Cols { first: col, last: col, call } }
+}
+
+fn shift(axis: crate::journal::ids::Axis, insert: bool, at: u32, count: u32) -> OpInput {
+    use crate::journal::ids::StepKind;
+    let kind = if insert { StepKind::Insert } else { StepKind::Delete };
+    OpInput { sheet: 0, kind: OpKind::Structural { axis, kind, at, count } }
+}
+
+/// [`sales_base`] with a Base `col` for column H (right of the table `E1:F3`).
+fn cols_base() -> Vec<u8> {
+    rezip_replace(&sales_base(), "xl/worksheets/sheet1.xml", "<sheetData>", r#"<cols><col min="8" max="8" width="12" customWidth="1"/></cols><sheetData>"#)
+}
+
+/// Sheet 1 of the Journal over `base` after `ops`, saved.
+fn saved_sheet(base: &[u8], ops: &[OpInput]) -> String {
+    let mut j = Journal::open(base.to_vec()).unwrap();
+    run_ops(&mut j, ops);
+    sheet1(&j.save().unwrap())
+}
+
+/// The edits of #669 (below and right of the table, so rows and cols can move): Base row 4 and
+/// a new row 6 hidden and given a height, Base col H hidden, a new col J.
+fn axis_edits() -> Vec<OpInput> {
+    vec![
+        row_call(3, RowCall::Hidden(true)),
+        row_call(3, RowCall::Height(20.0)),
+        row_call(5, RowCall::Hidden(true)),
+        row_call(5, RowCall::Height(20.0)),
+        col_call(7, ColCall::Hidden(true)),
+        col_call(9, ColCall::Hidden(true)),
+        col_call(9, ColCall::Width(9.0)),
+    ]
+}
+
+/// The open tags of `row` and `col` in `xml`, in order.
+fn axis_tags(xml: &str) -> Vec<&str> {
+    let mut out = Vec::new();
+    for open in ["<row ", "<col "] {
+        let mut rest = xml;
+        while let Some(i) = rest.find(open) {
+            let end = i + rest[i..].find('>').unwrap() + 1;
+            out.push(&rest[i..end]);
+            rest = &rest[end..];
+        }
+    }
+    out
+}
+
+/// #669 (PR #668 round 1 m4): a table rename re-parses the sheet, so rows and cols edited before
+/// it are clean nodes afterwards; their attribute order still follows the Base tag taken just
+/// before, as when the rename comes first. Rows and cols not edited keep their bytes.
+#[test]
+fn rows_and_cols_edited_before_a_table_rename_are_ordered() {
+    let base = cols_base();
+    for r in [rename("Sales", "Ts"), rename_col("Sales", "h1", "h3")] {
+        let late = saved_sheet(&base, &[axis_edits(), vec![r.clone()]].concat());
+        assert!(late.contains(r#"<row r="4" ht="20" hidden="1" customHeight="1""#), "{late}");
+        assert!(late.contains(r#"<row r="6" ht="20" hidden="1" customHeight="1""#), "{late}");
+        assert!(late.contains(r#"<col min="8" max="8" width="12" hidden="1" customWidth="1"/>"#), "{late}");
+        assert!(late.contains(r#"<col min="10" max="10" width="9" hidden="1" customWidth="1"/>"#), "{late}");
+        assert_eq!(late, saved_sheet(&base, &[vec![r], axis_edits()].concat()));
+        // the untouched rows keep their Base bytes
+        let (b, l) = (sheet1(&base), late.clone());
+        let untouched = |x: &str| axis_tags(x).into_iter().filter(|t| t.starts_with("<row") && ![r#"r="4""#, r#"r="6""#].iter().any(|r| t.contains(r))).map(str::to_owned).collect::<Vec<_>>();
+        assert_eq!(untouched(&b), untouched(&l));
+    }
+}
+
+/// #669: the tags follow their row and col by id through inserts and deletes after the rename.
+#[test]
+fn rename_tags_of_rows_and_cols_follow_their_ids() {
+    use crate::journal::ids::Axis;
+    let base = cols_base();
+    let r = rename("Sales", "Ts");
+    for moves in [
+        vec![shift(Axis::Row, true, 3, 2), shift(Axis::Col, true, 6, 1)],
+        vec![shift(Axis::Row, false, 4, 1), shift(Axis::Col, false, 6, 1)],
+        // the edited rows and col themselves go: their tags go with them
+        vec![shift(Axis::Row, false, 3, 1), shift(Axis::Row, false, 4, 1), shift(Axis::Col, false, 7, 1)],
+    ] {
+        let late = saved_sheet(&base, &[axis_edits(), vec![r.clone()], moves.clone()].concat());
+        assert_eq!(late, saved_sheet(&base, &[vec![r.clone()], axis_edits(), moves.clone()].concat()), "{moves:?}");
+        assert!(!late.contains(r#"hidden="1" ht="#), "{late}");
+    }
+}
+
+/// PR #672 round 1 m1: a tagged row is compared without `r`. A Base row out of schema order
+/// that an insert above it only moved keeps its Base order across a later rename.
+#[test]
+fn a_row_only_moved_before_a_rename_keeps_its_base_order() {
+    use crate::journal::ids::Axis;
+    let base = rezip_replace(&sales_base(), "xl/worksheets/sheet1.xml", r#"<row r="5""#, r#"<row r="5" customHeight="1" ht="18""#);
+    let (ins, r) = (shift(Axis::Row, true, 4, 1), rename("Sales", "Ts"));
+    let late = saved_sheet(&base, &[ins.clone(), r.clone()]);
+    assert!(late.contains(r#"<row r="6" customHeight="1" ht="18">"#), "{late}");
+    assert_eq!(late, saved_sheet(&base, &[r, ins]));
+}
+
+/// #669: the first rename's tag wins (a row edited again between two renames), a save clears
+/// the tags, and a replay or a truncate takes them again or drops them.
+#[test]
+fn rename_tags_of_rows_and_cols_through_renames_saves_replays_and_truncates() {
+    let base = cols_base();
+    let (r1, r2) = (rename("Sales", "Ts"), rename("Ts", "Tu"));
+    // set again between the renames: the second rename's tag is the first's re-parsed text
+    let again = vec![row_call(5, RowCall::Hidden(false)), row_call(5, RowCall::Hidden(true))];
+    let late = saved_sheet(&base, &[axis_edits(), vec![r1.clone()], again.clone(), vec![r2.clone()]].concat());
+    assert!(late.contains(r#"<row r="6" ht="20" hidden="1" customHeight="1""#), "{late}");
+    assert_eq!(late, saved_sheet(&base, &[vec![r1.clone(), r2.clone()], axis_edits(), again.clone()].concat()));
+    // save, then continue: as a Journal opened on the output. Base row 2 is out of schema order;
+    // set back to its Base attributes after the save, it is ordered against the output, not
+    // against the old Base's tag the rename took
+    let odd = rezip_replace(&base, "xl/worksheets/sheet1.xml", r#"<row r="2""#, r#"<row r="2" hidden="1" ht="15" customHeight="1""#);
+    let mut j = Journal::open(odd).unwrap();
+    run_ops(&mut j, &[axis_edits(), vec![row_call(1, RowCall::Height(20.0)), r1.clone()]].concat());
+    let out1 = j.save().unwrap();
+    let second = [row_call(1, RowCall::Height(15.0)), col_call(7, ColCall::Width(14.0)), r2.clone()];
+    run_ops(&mut j, &second);
+    let continued = sheet1(&j.save().unwrap());
+    assert!(continued.contains(r#"<row r="2" ht="15" hidden="1" customHeight="1""#), "{continued}");
+    assert_eq!(continued, saved_sheet(&out1, &second));
+    // replay, and truncate before and after the rename
+    let ops = [axis_edits(), vec![r1.clone()], again].concat();
+    let mut j = Journal::open(base.clone()).unwrap();
+    run_ops(&mut j, &ops);
+    j.rebuild().unwrap();
+    assert_eq!(sheet1(&j.save().unwrap()), saved_sheet(&base, &ops));
+    for cut in 0..=ops.len() as u64 {
+        let mut j = Journal::open(base.clone()).unwrap();
+        run_ops(&mut j, &ops);
+        j.truncate(cut).unwrap();
+        assert_eq!(sheet1(&j.save().unwrap()), saved_sheet(&base, &ops[..cut as usize]), "cut {cut}");
+    }
 }
 
 pub(super) fn rename_col(table: &str, old: &str, new: &str) -> OpInput {
