@@ -17,6 +17,7 @@ mod keys;
 pub(super) mod measure;
 mod names;
 mod tables;
+mod rename_bytes;
 mod copy;
 mod tab_color;
 mod narrow;
