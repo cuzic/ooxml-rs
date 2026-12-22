@@ -685,6 +685,37 @@ impl Journal {
         by.into_iter().map(|(s, m)| (s, m.into_iter().collect())).collect()
     }
 
+    /// The row/col counterpart of [`Self::c7_bases`] for
+    /// `canonicalize_rows_cols`: the rename tags by current index (#669).
+    fn axis_bases(&self) -> BTreeMap<usize, crate::canonical::AxisTags> {
+        let mut by: BTreeMap<usize, crate::canonical::AxisTags> = BTreeMap::new();
+        for ((sid, id), tag) in &self.rename_row_tags {
+            if let (Some(sheet), Some(i)) = (self.sheet_index_of(*sid), self.rows.get(sid).and_then(|v| v.index_of(*id))) {
+                by.entry(sheet).or_default().rows.push((i, tag.clone()));
+            }
+        }
+        for ((sid, id), tag) in &self.rename_col_tags {
+            if let (Some(sheet), Some(i)) = (self.sheet_index_of(*sid), self.cols.get(sid).and_then(|v| v.index_of(*id))) {
+                by.entry(sheet).or_default().cols.push((i, tag.clone()));
+            }
+        }
+        for t in by.values_mut() {
+            t.rows.sort_unstable_by_key(|(i, _)| *i);
+            t.cols.sort_unstable_by_key(|(i, _)| *i);
+        }
+        by
+    }
+
+    /// The Base open tags of every changed row and col of the shadow, read
+    /// before a table rename re-parses the sheets (#669), by sheet.
+    pub(super) fn edited_axis_tags(&mut self) -> Result<Vec<(super::ids::SheetId, crate::canonical::AxisTags)>> {
+        let mut out = Vec::new();
+        for sheet in 0..self.sheets.len() {
+            out.push((self.sheets[sheet], self.shadow.edited_axis_tags(sheet)?));
+        }
+        Ok(out)
+    }
+
     /// The Base open tag of every edited cell of the shadow, read before a
     /// table rename re-parses the sheets (#665), for `rename_tags`.
     pub(super) fn edited_cell_tags(&mut self) -> Result<Vec<(CellKey, Option<Box<str>>)>> {
@@ -861,7 +892,7 @@ impl Journal {
             }
         }
         // canonical attribute order of the rows and cols the session touched
-        self.shadow.canonicalize_rows_cols()?;
+        self.shadow.canonicalize_rows_cols(&self.axis_bases())?;
         // the style registry is refreshed last: C7 may take the final `s="0"`
         // away, and the kept registry must equal a scan of the output
         // with the text memo only the parts the session re-renders are read;
@@ -1015,6 +1046,8 @@ impl Journal {
         // names, so the vectors stay, and are the maps a replay starts from
         self.carried.clear();
         self.rename_tags.clear();
+        self.rename_row_tags.clear();
+        self.rename_col_tags.clear();
         self.calcs.clear();
         self.dead_fx_changed = false;
         self.epoch = super::ids::Epoch(0);

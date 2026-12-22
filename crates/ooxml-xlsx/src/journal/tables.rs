@@ -57,6 +57,7 @@ impl Journal {
         let formula_before = self.formula_echo_texts().map_err(internal)?;
         // the call re-parses the sheets it rewrites: C7 keeps reading the Base tags (#665)
         let tags = self.edited_cell_tags().map_err(internal)?;
+        let axis_tags = self.edited_axis_tags().map_err(internal)?;
         if let Err(e) = super::op::apply_seq(&mut self.shadow, input) {
             if self.shadow.check_poisoned().is_err() {
                 return Err(internal(e));
@@ -72,6 +73,14 @@ impl Journal {
         let calc = self.calc_by_id(calc);
         for (k, tag) in tags {
             self.rename_tags.entry(k).or_insert(tag);
+        }
+        for (sid, a) in axis_tags {
+            for (i, tag) in a.rows {
+                self.rename_row_tags.entry((sid, self.rows[&sid].id_at(i))).or_insert(tag);
+            }
+            for (i, tag) in a.cols {
+                self.rename_col_tags.entry((sid, self.cols[&sid].id_at(i))).or_insert(tag);
+            }
         }
         if !on(mutant!(TableRenameNoRecord)) {
             self.calcs.insert(seq, calc);
