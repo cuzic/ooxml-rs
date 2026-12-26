@@ -1,7 +1,7 @@
 # ADR-0037 — A PptxGenJS-compatible JavaScript API over ooxml-pptx
 
-- Status: **Proposed** (draft 4, 2026-12-26)
-- Review: [round 1](0037-opus-review-round1.md) found seven Majors; draft 2 addresses them and the Minors. [Round 2](0037-opus-review-round2.md) found one Major; draft 3 addresses it and the Minors. [Round 3](0037-opus-review-round3.md) found one Major; draft 4 addresses it (§ "Revision history").
+- Status: **Proposed** (draft 5, 2026-12-26)
+- Review: [round 1](0037-opus-review-round1.md) found seven Majors; draft 2 addresses them and the Minors. [Round 2](0037-opus-review-round2.md) found one Major; draft 3 addresses it and the Minors. [Round 3](0037-opus-review-round3.md) found one Major; draft 4 addresses it. [Round 4](0037-opus-review-round4.md) found one Major and three Minors; draft 5 addresses them (§ "Revision history").
 - Date: 2026-12-26
 - Repository baseline: `6b357f59`
 - Owner decisions of 2026-12-26 are recorded in § "Owner decisions"; the remaining questions are in § "Open questions".
@@ -71,6 +71,21 @@ Draft 4 addresses the [round 3 review](0037-opus-review-round3.md):
   slides in M1's score (10 slides) and why the other 3 are outside it, and § "Existing-deck tests"
   states how criterion 7 runs at M1. This changes the owner's milestone split slightly; Q8 asks
   for confirmation.
+
+Draft 5 addresses the [round 4 review](0037-opus-review-round4.md):
+
+- **M1** The heading table's frame follows the source: with a `colW` array and no `w`/`h`, the
+  frame is 75 % of the slide's captured width by 914,400 EMU (`src/gen-xml.ts:109, 180`), not the
+  default width and not the sum of the grid columns. Criterion 2 tests this case.
+- **m1** A border `pt` that is not a number becomes the upstream default 1 pt, as upstream does
+  (`src/gen-objects.ts:810`; the demos pass the string `"1"`). This is a stated exception to
+  §5's no-fallback rule and is listed in the compatibility table.
+- **m2** M1's `addImage` adds `objectName`, `rotate` and `shadow` (`none`, `outer`, `inner`; the
+  same `a:effectLst` form as shapes), each checked against the upstream output, so the
+  `demo_image` slides stay in M1's score (still 10 slides).
+- **m3** The `colW` rule is written out: always inches (no 100 threshold); a one-item array means
+  the same width for every column; any other length mismatch is refused (upstream warns and
+  drops `colW`), listed as a known difference.
 
 ## Context
 
@@ -522,7 +537,7 @@ ADR as a note:
 
 | Milestone | Scope | Rust prerequisites (#676) |
 |---|---|---|
-| **M1** | heading table (below); `new pptxgen()`, `layout`, `defineLayout`, `author/company/revision/subject/title`, `rtlMode`, `theme`; `addSlide`, `addSection`; `slide.background`, `hidden`, `slideNumber`; `addText` (runs, paragraphs, bullets, spacing, tab stops, body properties, links, `shape`), `addShape` (preset geometry, `rectRadius`, fill, line, outer/inner shadow, rotation, flips, links), `addImage` (PNG/JPEG/GIF/SVG, `sizing`, `rounding`, `transparency`, `altText`, links), `addNotes`; `write`, `writeFile`, `stream`; `load` | G1, G1b, G3, G4, G5 (ADR-0035, #683), G6, G7; choice of ZIP compression method per save (§6); the part of G2 (#682) the heading table needs |
+| **M1** | heading table (below); `new pptxgen()`, `layout`, `defineLayout`, `author/company/revision/subject/title`, `rtlMode`, `theme`; `addSlide`, `addSection`; `slide.background`, `hidden`, `slideNumber`; `addText` (runs, paragraphs, bullets, spacing, tab stops, body properties, links, `shape`), `addShape` (preset geometry, `rectRadius`, fill, line, outer/inner shadow, rotation, flips, links), `addImage` (PNG/JPEG/GIF/SVG, `sizing`, `rounding`, `transparency`, `altText`, `objectName`, `rotate`, `shadow`, links; see below), `addNotes`; `write`, `writeFile`, `stream`; `load` | G1, G1b, G3, G4, G5 (ADR-0035, #683), G6, G7; choice of ZIP compression method per save (§6); the part of G2 (#682) the heading table needs |
 | **M2** | `addTable` beyond the heading form (several rows, runs, spans, fills, `rowH`, `w`/`h`, `valign`, fonts, links, table-level cell options); `defineSlideMaster` (ADR-0036, under the existing master); `autoPage` table splitting reproduced in JS from `src/gen-tables.ts` as its own unit | G2, G8 |
 | M3 | `addChart` — separate ADR (G10) | — |
 | M4 | `addMedia` — separate ADR (G11) | — |
@@ -538,12 +553,44 @@ form; anything else in `addTable` is refused at the call with `UNSUPPORTED_OPTIO
 |---|---|
 | rows | exactly one row |
 | cells | `{ text: string, options }` objects (a plain string cell is not used by the demos and stays M2); `text` is a string, not a run array; no `colspan`/`rowspan` |
-| cell `options` | `color` (hex or scheme), `margin` (a number; the upstream rule "`≥ 1` means points" applies, `src/gen-xml.ts:320-329`), `align` (`left`/`center`/`right`), `border` as a four-item array whose items are `null`, `0` or `{ pt, color }` (falsy items become `type: 'none'`, `src/gen-objects.ts:793-802`; written as in `src/gen-xml.ts:344-362`) |
-| table options | `x`, `y` (the table coordinate rule of § "Upstream comparison"), `colW` as an array of numbers |
+| cell `options` | `color` (hex or scheme), `margin` (a number; the upstream rule "`≥ 1` means points" applies, `src/gen-xml.ts:320-329`), `align` (`left`/`center`/`right`), `border` as a four-item array whose items are `null`, `0` or `{ pt, color }` (falsy items become `type: 'none'`, `src/gen-objects.ts:793-802`; written as in `src/gen-xml.ts:344-362`). In `{ pt, color }`, a `pt` that is not a number (the demos pass the string `"1"`) becomes the default 1 pt whatever its value, as upstream does (`src/gen-objects.ts:810`); a numeric `pt` is used as given |
+| table options | `x`, `y` (the table coordinate rule of § "Upstream comparison"), `colW` as an array of numbers (rule below) |
 
-The upstream defaults for omitted options (table font 12 pt, the default width
-`src/gen-objects.ts:903`, row height 0) apply as in M2. The plan and Rust side are the M2 ones
-restricted to this form, so M2 widens the contract without changing the plan format.
+**`colW` (m3).** Column widths are always inches: each grid column is `inch2Emu(colW[i])`
+(`src/gen-xml.ts:195`), without the 100 threshold, so `colW: [150]` means 150 inches (and is
+then refused by Rust's range check if the result is out of range). A one-item array with several
+columns means that width for every column (`src/gen-objects.ts:891-894`). Any other length that
+differs from the number of cells in the row is refused with `INVALID_VALUE`; upstream warns and
+drops `colW` (`src/gen-objects.ts:895-898`). This is a known difference in the compatibility
+table.
+
+**Frame size (M1).** With a `colW` array and no `w`, `addTableDefinition` leaves `opt.w` unset
+(`src/gen-objects.ts:877-904`; the default width at `:903` applies only when neither `colW` nor
+`w` is given). At export the frame's `cx` starts as 75 % of the width the slide captured at
+`addSlide` (`src/gen-xml.ts:109`) and, with no `h`, `cy` is written as 914,400 EMU
+(`src/gen-xml.ts:180`). So the heading table's frame is `0.75 × slide width` by 914,400 EMU
+(9,144,000 × 914,400 on `LAYOUT_WIDE`) while its grid columns sum to `inch2Emu(9) +
+inch2Emu(3.33)` = 11,274,552 EMU; the frame and the grid do not match, and ours reproduces both
+values exactly. Other defaults for omitted options (table font 12 pt, row height 0) apply as in
+M2. The plan and Rust side are the M2 ones restricted to this form, so M2 widens the contract
+without changing the plan format.
+
+**Exception to §5 (m1).** The border `pt` substitution above is the one place where a value is
+replaced instead of refused: the M1 demos depend on it, and upstream substitutes silently, without
+a warning. The compatibility table lists it as an exception.
+
+**`addImage` additions (m2).** Checked against the upstream output:
+
+| Option | Upstream output | Source |
+|---|---|---|
+| `objectName` | `p:pic/p:nvPicPr/p:cNvPr@name`, XML-escaped; default `Image N` (N = number of images already on the slide) | `src/gen-objects.ts:404`, `src/gen-xml.ts:559` |
+| `rotate` | `a:xfrm@rot` = degrees × 60,000 (one `− 360` correction), with `flipH`/`flipV` as for shapes | `src/gen-objects.ts:456-458`, `src/gen-xml.ts:153-155, 607`, `src/gen-utils.ts:97-99` |
+| `shadow` | `type: 'none'` writes nothing; otherwise `p:spPr/a:effectLst` with `a:outerShdw` (adds `sx sy kx ky algn="bl" rotWithShape="0"`) or `a:innerShdw` (correctly closed on pictures), `blurRad`, `dist` (pt × 12,700, defaults 8 and 4), `dir` (degrees × 60,000, default 270), `a:srgbClr` with `a:alpha` (opacity × 100,000, default 0.75) | `src/gen-objects.ts:461`, `src/gen-xml.ts:614-627` |
+
+The plan uses the shape `shadow` element for pictures too, and Rust writes it with the same
+`a:effectLst` code as #678 (G3). `demo_image` 01 (`objectName`), 04 (`rotate`) and 05 (`shadow`
+with `none`, `inner` and `outer`; `demo_image.mjs:57, 292-294, 316-332`) therefore stay in M1's
+score.
 
 Refused in M1/M2 and listed in the table: `CUSTOM_GEOMETRY` shapes, text `glow` and `outline`
 (ADR-0016 excludes text effects), `tableToSlides` (browser DOM), and every chart and media call.
@@ -730,8 +777,12 @@ on the Windows VM: no repair prompt, PNG export, save and reopen (the ADR-0028 p
    threshold is fixed from S1 and changed only by an ADR note.
 2. Every JS option rule has a unit test citing the upstream `file:line`, including the 100
    boundary, numeric strings, tables at `x: 50` (inches, through the 100 rule), `x: 150` (EMU;
-   the 20 test does not apply to the result), an omitted `w` (the inch-floored default width,
-   which the 20 test converts) and a sub-EMU inch value whose result is below 20, `"%"` with `pres.layout` changed between `addSlide` and the
+   the 20 test does not apply to the result), an omitted `w` with no `colW` (the inch-floored
+   default width, which the 20 test converts), a `colW` array with no `w`/`h` (frame 75 % of the
+   captured slide width × 914,400 EMU, grid from `inch2Emu(colW[i])`; e.g. the demos' heading
+   table on `LAYOUT_WIDE`: 9,144,000 × 914,400 frame, grid 8,229,600 + 3,044,952), `colW` of
+   length one, a mismatched `colW` length (refused), a border `pt` given as a string (1 pt) and as
+   a number, and a sub-EMU inch value whose result is below 20, `"%"` with `pres.layout` changed between `addSlide` and the
    `add*` call (the slide's captured size wins) and before `defineSlideMaster`, colours (hex with
    and without `#`, scheme names, invalid → refused), transparency and the margin order.
 3. The Rust side refuses, with a plan path, each class of invalid plan: unknown version, unknown
