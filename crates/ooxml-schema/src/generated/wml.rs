@@ -2393,7 +2393,11 @@ impl ooxml_core::ElementSpec for ShapeProperties {
     );
 }
 #[cfg(all(feature = "wml", feature = "dml"))]
+impl ooxml_core::ChildOf<ShapeProperties> for super::dml::ABlipFill {}
+#[cfg(all(feature = "wml", feature = "dml"))]
 impl ooxml_core::ChildOf<ShapeProperties> for super::dml::CustomGeometry {}
+#[cfg(all(feature = "wml", feature = "dml"))]
+impl ooxml_core::ChildOf<ShapeProperties> for super::dml::EffectList {}
 #[cfg(all(feature = "wml", feature = "dml"))]
 impl ooxml_core::ChildOf<ShapeProperties> for super::dml::GradientFill {}
 #[cfg(all(feature = "wml", feature = "dml"))]
@@ -2417,9 +2421,19 @@ impl<'a> ShapePropertiesView<'a> {
         self.0.attr_enum(ShapeProperties::ATTR_BW_MODE)
     }
     #[cfg(feature = "dml")]
+    /// First `a:blipFill` child.
+    pub fn blip_fill(&self) -> Option<super::dml::ABlipFillView<'a>> {
+        self.0.child::<super::dml::ABlipFill>().map(super::dml::ABlipFillView)
+    }
+    #[cfg(feature = "dml")]
     /// First `a:custGeom` child.
     pub fn custom_geometry(&self) -> Option<super::dml::CustomGeometryView<'a>> {
         self.0.child::<super::dml::CustomGeometry>().map(super::dml::CustomGeometryView)
+    }
+    #[cfg(feature = "dml")]
+    /// First `a:effectLst` child.
+    pub fn effect_list(&self) -> Option<super::dml::EffectListView<'a>> {
+        self.0.child::<super::dml::EffectList>().map(super::dml::EffectListView)
     }
     #[cfg(feature = "dml")]
     /// First `a:gradFill` child.
@@ -2474,6 +2488,42 @@ impl<'a> ShapePropertiesViewMut<'a> {
     /// Removes `bwMode`.
     pub fn remove_black_white_mode(&mut self) -> Result<bool, ooxml_core::Error> {
         self.0.remove_attr(ShapeProperties::ATTR_BW_MODE)
+    }
+    #[cfg(feature = "dml")]
+    /// First `a:blipFill` child, mutably.
+    pub fn blip_fill_mut(&mut self) -> Option<super::dml::ABlipFillViewMut<'_>> {
+        self.0.child_mut::<super::dml::ABlipFill>().map(super::dml::ABlipFillViewMut)
+    }
+    #[cfg(feature = "dml")]
+    /// Existing `a:blipFill` child, or a new one in schema position.
+    pub fn get_or_insert_blip_fill(
+        &mut self,
+    ) -> Result<super::dml::ABlipFillViewMut<'_>, ooxml_core::Error> {
+        self.0.get_or_insert::<super::dml::ABlipFill>().map(super::dml::ABlipFillViewMut)
+    }
+    #[cfg(feature = "dml")]
+    /// Removes the first `a:blipFill` child.
+    pub fn remove_blip_fill(&mut self) -> bool {
+        self.0.remove::<super::dml::ABlipFill>()
+    }
+    #[cfg(feature = "dml")]
+    /// First `a:effectLst` child, mutably.
+    pub fn effect_list_mut(&mut self) -> Option<super::dml::EffectListViewMut<'_>> {
+        self.0.child_mut::<super::dml::EffectList>().map(super::dml::EffectListViewMut)
+    }
+    #[cfg(feature = "dml")]
+    /// Existing `a:effectLst` child, or a new one in schema position.
+    pub fn get_or_insert_effect_list(
+        &mut self,
+    ) -> Result<super::dml::EffectListViewMut<'_>, ooxml_core::Error> {
+        self.0
+            .get_or_insert::<super::dml::EffectList>()
+            .map(super::dml::EffectListViewMut)
+    }
+    #[cfg(feature = "dml")]
+    /// Removes the first `a:effectLst` child.
+    pub fn remove_effect_list(&mut self) -> bool {
+        self.0.remove::<super::dml::EffectList>()
     }
     #[cfg(feature = "dml")]
     /// First `a:gradFill` child, mutably.
@@ -24835,7 +24885,17 @@ const _: () = ooxml_core::schema::assert_spec::<ShapeProperties>();
 #[cfg(all(feature = "wml", feature = "dml"))]
 const _: () = ooxml_core::schema::assert_child::<
     ShapeProperties,
+    super::dml::ABlipFill,
+>();
+#[cfg(all(feature = "wml", feature = "dml"))]
+const _: () = ooxml_core::schema::assert_child::<
+    ShapeProperties,
     super::dml::CustomGeometry,
+>();
+#[cfg(all(feature = "wml", feature = "dml"))]
+const _: () = ooxml_core::schema::assert_child::<
+    ShapeProperties,
+    super::dml::EffectList,
 >();
 #[cfg(all(feature = "wml", feature = "dml"))]
 const _: () = ooxml_core::schema::assert_child::<

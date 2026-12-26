@@ -33,8 +33,10 @@ pub(crate) use table::TableSession;
 mod picture;
 mod preset_geometry;
 mod shape_properties;
+mod slide_settings;
 mod text_box;
 pub use shape_properties::{GroupMut, ShapeFill};
+pub use slide_settings::SlideBackground;
 mod smartart;
 pub use smartart::{CacheReport, SmartArtMut, SmartArtNode};
 

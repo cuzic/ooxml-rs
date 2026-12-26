@@ -163,6 +163,50 @@ fn existing_image_rel(package: &Package, slide: &str, target: &str) -> Result<Op
     Ok(None)
 }
 
+/// The media part for `bytes` and `slide`'s `image` relationship to it:
+/// an existing part with identical bytes is reused (SHA-256, then byte
+/// equality), else a new `ppt/media/image{N}.{ext}` is planned with its
+/// content type (review N7); an existing relationship of `slide` to that
+/// part is reused, else one is planned. Shared by `add_picture` and slide
+/// picture backgrounds (`SlideMut::set_background`, G6).
+pub(crate) fn ensure_image_media(
+    plan: &mut RegistryPlan,
+    package: &Package,
+    slide: &str,
+    info: &ImageInfo,
+    bytes: &[u8],
+) -> Result<(String, String)> {
+    let target = match find_media(package, bytes)? {
+        Some(existing) => existing,
+        None => {
+            // N7: an existing `Default` for the extension with the same
+            // type needs nothing (the core plans nothing and returns
+            // `Ok(false)`); with another type, or when a part with that
+            // extension and no `Override` exists, the new part takes an
+            // `Override` instead of an error.
+            match plan.add_default_content_type(package, info.ext, info.content_type) {
+                Ok(_) => {}
+                Err(ooxml_core::Error::RegistryRefused {
+                    reason: RegistryRefusal::DefaultExists { .. } | RegistryRefusal::WouldRetypePart { .. },
+                    ..
+                }) => {}
+                Err(error) => return Err(error.into()),
+            }
+            plan.add_part(
+                package,
+                PartNameRequest::Numbered(format!("ppt/media/image{{}}.{ext}", ext = info.ext)),
+                info.content_type,
+                bytes.to_vec(),
+            )?
+        }
+    };
+    let rid = match existing_image_rel(package, slide, &target)? {
+        Some(rid) => rid,
+        None => plan.add_relationship(package, Some(slide), REL_IMAGE, Target::Part(target.clone()))?,
+    };
+    Ok((target, rid))
+}
+
 impl SlideMut<'_> {
     /// Adds a picture at the front of this slide's z-order (ADR-0012 §4.5).
     ///
@@ -201,34 +245,7 @@ impl SlideMut<'_> {
         let id = next_shape_id_in_part(package, name)?;
 
         let mut plan = RegistryPlan::new(package);
-        let target = match find_media(package, bytes)? {
-            Some(existing) => existing,
-            None => {
-                // N7: an existing `Default` for the extension with the same
-                // type needs nothing (the core plans nothing and returns
-                // `Ok(false)`); with another type, or when a part with that
-                // extension and no `Override` exists, the new part takes an
-                // `Override` instead of an error.
-                match plan.add_default_content_type(package, info.ext, info.content_type) {
-                    Ok(_) => {}
-                    Err(ooxml_core::Error::RegistryRefused {
-                        reason: RegistryRefusal::DefaultExists { .. } | RegistryRefusal::WouldRetypePart { .. },
-                        ..
-                    }) => {}
-                    Err(error) => return Err(error.into()),
-                }
-                plan.add_part(
-                    package,
-                    PartNameRequest::Numbered(format!("ppt/media/image{{}}.{ext}", ext = info.ext)),
-                    info.content_type,
-                    bytes.to_vec(),
-                )?
-            }
-        };
-        let rid = match existing_image_rel(package, name, &target)? {
-            Some(rid) => rid,
-            None => plan.add_relationship(package, Some(name), REL_IMAGE, Target::Part(target))?,
-        };
+        let (_, rid) = ensure_image_media(&mut plan, package, name, &info, bytes)?;
 
         let root = staged.root();
         let csld = direct_child::<pml::CommonSlideData>(root)?;
