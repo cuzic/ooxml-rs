@@ -1742,6 +1742,8 @@ impl ooxml_core::ElementSpec for NonVisualShapeDrawingProperties {
 }
 #[cfg(all(feature = "pml", feature = "dml"))]
 impl ooxml_core::ChildOf<NonVisualShapeDrawingProperties> for super::dml::ExtensionList {}
+#[cfg(all(feature = "pml", feature = "dml"))]
+impl ooxml_core::ChildOf<NonVisualShapeDrawingProperties> for super::dml::ShapeLocks {}
 /// Read-only view of [`NonVisualShapeDrawingProperties`].
 #[derive(Clone, Debug)]
 pub struct NonVisualShapeDrawingPropertiesView<'a>(
@@ -1761,6 +1763,11 @@ impl<'a> NonVisualShapeDrawingPropertiesView<'a> {
     /// First `a:extLst` child.
     pub fn extension_list(&self) -> Option<super::dml::ExtensionListView<'a>> {
         self.0.child::<super::dml::ExtensionList>().map(super::dml::ExtensionListView)
+    }
+    #[cfg(feature = "dml")]
+    /// First `a:spLocks` child.
+    pub fn shape_locks(&self) -> Option<super::dml::ShapeLocksView<'a>> {
+        self.0.child::<super::dml::ShapeLocks>().map(super::dml::ShapeLocksView)
     }
     /// The underlying raw node.
     pub fn raw(&self) -> &'a ooxml_core::RawNode {
@@ -1811,6 +1818,25 @@ impl<'a> NonVisualShapeDrawingPropertiesViewMut<'a> {
     /// Removes the first `a:extLst` child.
     pub fn remove_extension_list(&mut self) -> bool {
         self.0.remove::<super::dml::ExtensionList>()
+    }
+    #[cfg(feature = "dml")]
+    /// First `a:spLocks` child, mutably.
+    pub fn shape_locks_mut(&mut self) -> Option<super::dml::ShapeLocksViewMut<'_>> {
+        self.0.child_mut::<super::dml::ShapeLocks>().map(super::dml::ShapeLocksViewMut)
+    }
+    #[cfg(feature = "dml")]
+    /// Existing `a:spLocks` child, or a new one in schema position.
+    pub fn get_or_insert_shape_locks(
+        &mut self,
+    ) -> Result<super::dml::ShapeLocksViewMut<'_>, ooxml_core::Error> {
+        self.0
+            .get_or_insert::<super::dml::ShapeLocks>()
+            .map(super::dml::ShapeLocksViewMut)
+    }
+    #[cfg(feature = "dml")]
+    /// Removes the first `a:spLocks` child.
+    pub fn remove_shape_locks(&mut self) -> bool {
+        self.0.remove::<super::dml::ShapeLocks>()
     }
 }
 /// `a:CT_NonVisualPictureProperties/p:cNvPicPr` — Non-Visual Picture Drawing Properties.
@@ -10481,6 +10507,11 @@ const _: () = ooxml_core::schema::assert_spec::<NonVisualShapeDrawingProperties>
 const _: () = ooxml_core::schema::assert_child::<
     NonVisualShapeDrawingProperties,
     super::dml::ExtensionList,
+>();
+#[cfg(all(feature = "pml", feature = "dml"))]
+const _: () = ooxml_core::schema::assert_child::<
+    NonVisualShapeDrawingProperties,
+    super::dml::ShapeLocks,
 >();
 const _: () = ooxml_core::schema::assert_spec::<NonVisualPictureDrawingProperties>();
 #[cfg(all(feature = "pml", feature = "dml"))]
