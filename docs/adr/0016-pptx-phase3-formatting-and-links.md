@@ -966,3 +966,35 @@ IDs in document order. The collision check also reserves IDs from every
 Choice and Fallback, including nested wrappers, with the same whitespace
 and case handling as direct IDs. Branch bytes are preserved. A malformed
 wrapper is refused by the core before changes are committed.
+
+### Post-acceptance note — G4 body properties (issue #679)
+
+`TextBodyMut` gains `set_vertical`, `set_wrap`, `set_insets`, `set_anchor`,
+`set_anchor_center`, `set_rotation` and `set_autofit`, writing the
+`a:bodyPr` attributes `@vert @wrap @lIns @tIns @rIns @bIns @anchor
+@anchorCtr @rot` and the `a:noAutofit`/`a:normAutofit`/`a:spAutoFit`
+choice. `None` removes the direct attribute or choice (inheritance is
+restored); `set_insets(None)` removes all four insets while
+`Some(Insets)` applies each field independently. A missing `a:bodyPr` is
+created in schema position; other attributes and children
+(`a:prstTxWarp`, `a:scene3d`, `a:extLst`, …) are kept, and the autofit
+insert keeps schema order. Only the `p:txBody` of a `p:sp` is accepted;
+table-cell (`a:txBody`) and other bodies are `UnsupportedContent` (cell
+margins and anchoring live on `a:tcPr`).
+
+The autofit input is `AutofitSpec` (`None`, `Normal { font_scale,
+line_space_reduction }` in thousandths of a percent, `Shape`): the
+`Autofit` name is the Phase 1 read type, whose `Normal` carries resolved
+`Lookup` values, so the write value follows the `Bullet`/`BulletSpec`
+precedent. It coexists with the P3a `autofit(AutoFitMode)`,
+`clear_autofit` and `reset_autofit_scale`, which are kept unchanged.
+
+Ranges follow the vendored Transitional XSD: negative insets are
+`ValueOutOfRange` (`what` is the attribute name), `fontScale` is
+1000..=100000 (`ST_TextFontScalePercent`) and `lnSpcReduction` is
+0..=13200000 (`ST_TextSpacingPercent`). `ST_Angle` is an unrestricted
+`xsd:int` in `dml-main.xsd`, so `set_rotation` accepts every `i32`,
+like shape rotation and hue offsets; there is no out-of-range rotation
+to refuse. No allowlist or codegen change was needed (`a:bodyPr` was
+already `[write]` with its full attribute list). No generated public
+names were changed.
