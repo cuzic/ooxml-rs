@@ -1,6 +1,7 @@
 # ADR-0036 — Creating slide layouts
 
-- Status: **Proposed** (draft 1, 2026-12-26)
+- Status: **Proposed** (draft 2, 2026-12-26)
+- Review: [round 1](0036-opus-review-round1.md) found two Majors (shape setters on layouts, idx overflow); draft 2 addresses them and the Minors.
 - Date: 2026-12-26
 - Tracks [#676](https://github.com/cuzic/ooxml-rs/issues/676) G8
 - Depends on [ADR-0012](0012-pptx-phase2-slides-and-shapes.md) §2–§4 (registry transaction, id allocation, shape creation), [ADR-0008](0008-pptx-phase1-deck-reading.md) (layouts and placeholder inheritance)
@@ -16,7 +17,10 @@ single master, with:
 - a name (`p:cSld@name`),
 - a background (colour or image),
 - placeholders (`objects: [{ placeholder: { options: { name, type, x, y, w, h }, text } }]`
-  with `type` in title, body, pic, chart, tbl, media),
+  with `type` in title, body, pic, chart, tbl, media). PptxGenJS 4.0.1
+  writes every placeholder with a text body, gives every one `idx` 100+n
+  (the title too), writes `type` only for title and body, and turns
+  `text` into a custom prompt (`hasCustomPrompt="1"`) (review m1),
 - fixed objects drawn on every slide that uses the layout (text, shapes,
   images, lines),
 - an optional slide-number placeholder.
@@ -58,7 +62,9 @@ impl Presentation {
 One `RegistryPlan`: a new part `ppt/slideLayouts/slideLayout{}.xml`
 (`Numbered`), its `slideMaster` relationship, the master's `slideLayout`
 relationship, and the master staged with a new `p:sldLayoutId` appended
-to `p:sldLayoutIdLst` (created if missing). The id is
+to `p:sldLayoutIdLst` (created if missing, at its schema position after
+`p:clrMap` and before `p:transition`/`p:timing`/`p:hf`/`p:txStyles`/
+`p:extLst`, review m4). The id is
 `max(all sldMasterId and sldLayoutId ids, 2,147,483,647) + 1`; above
 `u32::MAX` → `LayoutIdsExhausted`.
 
@@ -91,13 +97,24 @@ takes a part name, not a slide):
 - `set_background` (#680): same `SlideBackground` values, written to
   `p:sldLayout/p:cSld/p:bg`.
 - `add_placeholder(kind: PlaceholderKind, rect: Rect, name: Option<&str>) -> Result<ShapeMut>`:
-  `p:sp` with `p:nvPr/p:ph type=… idx=…`, `a:xfrm` from `rect`, an empty
-  text body (`p:txBody` for title/body; none for pic/chart/tbl/media, as
-  PowerPoint writes them). `PlaceholderKind` = Title, Body, Picture,
-  Chart, Table, Media, SlideNumber. `idx`: Title gets none (type match);
-  every other kind gets `max(idx in this layout and its master) + 1`,
-  at least 10, so a slide placeholder later created with that idx
-  inherits from this layout only.
+  `p:sp` with `p:nvPr/p:ph type=… idx=…`, `a:xfrm` from `rect`, and a
+  `p:txBody` for every kind (as PptxGenJS writes them, review m1).
+  `PlaceholderKind` = Title, Body, Picture, Chart, Table, Media,
+  SlideNumber. `idx`: Title gets none (slides match it by type, which is
+  semantically what PptxGenJS's `type="title" idx=100` gives); every
+  other kind gets the **smallest unused** value ≥ 10 among the idx values
+  of this layout and its master (not `max + 1`: PptxGenJS output carries
+  `idx="4294967295"` on slide-number placeholders, review M2). A second
+  Title on one layout is refused with `DuplicatePlaceholder` (review m3).
+  `prompt: Option<&str>` writes the text and `p:ph@hasCustomPrompt="1"`
+  (review m2).
+- **Part kind in `ShapeMut`** (review M1): `ShapeMut` carries whether its
+  part is a slide or a layout. Setters that resolve inherited geometry
+  (`set_rotation`, `set_flip_*`, `set_slide_rect`, …) walk layout →
+  master for a layout shape instead of slide → layout → master; this is
+  a change in the shared resolver, tested on layout placeholders without
+  their own `a:xfrm`. Link and action setters (`set_action`, run links)
+  are refused on layout shapes with `UnsupportedAction` in this ADR.
 - `shape_mut_by_id` and the existing `ShapeMut` setters (fill, line,
   text) work on layout shapes as they do on slide shapes.
 
@@ -118,7 +135,9 @@ read-only otherwise); `p:hf`; layout transitions and timing.
 | `MasterIndexOutOfRange` | `master` not in `p:sldMasterIdLst` |
 | `LayoutNotFound` | `layout_mut` of a layout not reachable from a listed master |
 | `LayoutIdsExhausted` | §1 |
-| `InvalidXmlChar` | `name` |
+| `InvalidXmlChar` | `name`, `prompt` |
+| `DuplicatePlaceholder` | a second Title placeholder on one layout |
+| `UnsupportedAction` | link or action setters on a layout shape |
 | `UnsupportedContent` | the master's `p:sldLayoutIdLst` is inside `mc:AlternateContent`, or a listed id is not a number |
 | `Core(…)` | any registry refusal |
 
@@ -141,6 +160,10 @@ read-only otherwise); `p:hf`; layout transitions and timing.
 - **Copy the master's placeholders into the new layout** (PowerPoint's
   "Insert Layout"). Not what PptxGenJS produces; callers can add the
   placeholders they want.
+
+Manual check (owner): a deck with two masters plus a new layout opens
+in PowerPoint without repair (review m4; the id rule follows ECMA but is
+unconfirmed in PowerPoint).
 
 ## Open questions for the project owner
 

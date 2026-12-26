@@ -1,6 +1,7 @@
 # ADR-0035 — PowerPoint slide size
 
-- Status: **Proposed** (draft 1, 2026-12-26)
+- Status: **Proposed** (draft 2, 2026-12-26)
+- Review: [round 1](0035-opus-review-round1.md) found one Major (notes master); draft 2 addresses it and the Minors.
 - Date: 2026-12-26
 - Tracks [#676](https://github.com/cuzic/ooxml-rs/issues/676) G5 (the slide-size part; document properties are #683)
 - Depends on [ADR-0012](0012-pptx-phase2-slides-and-shapes.md) §8 (`Presentation::new()`), [ADR-0001](0001-lossless-round-trip-architecture.md) (locality)
@@ -53,13 +54,23 @@ pub struct NewOptions {
 size before any caller edit:
 
 - `p:sldSz` gets the new `cx`/`cy`; `@type` is removed (= `custom`).
-- Every `a:off`/`a:ext` (and `p:xfrm` of graphic frames, `a:chOff`/`a:chExt`
-  are absent in the template) in the master and the 11 layouts is scaled
+- Every `a:off`/`a:ext` and `a:chOff`/`a:chExt` (present, all zero, in
+  every group transform of the template) in the master and the 11 layouts is scaled
   independently on each axis: `x' = round(x · cx'/cx)`, `y' = round(y · cy'/cy)`,
   likewise for extents. Font sizes, line widths and insets are **not**
   scaled (PptxGenJS's own masters use fixed point sizes, and the template's
   text sizes are the theme's defaults).
-- `p:notesSz` is unchanged.
+- `p:notesSz` is unchanged. The notes master's slide-image placeholder
+  (`p:ph type="sldImg"`) is refitted to the new aspect ratio inside its
+  original box (keep the width and set the height to `width · cy/cx`; if
+  that exceeds the box, keep the height instead; centre in the box), so
+  ADR-0016 §8's rule that the slide image matches the slide size holds
+  (review M1).
+- `docProps/app.xml` `PresentationFormat` becomes `Custom` when the size
+  differs from the default (review m2).
+- `NewOptions` gains the field; the in-repo struct literals
+  (`examples/manual_check.rs`, `structure_cases.rs`, `tests/new_deck.rs`)
+  are updated to `..NewOptions::default()` in the same PR (review m3).
 - Out-of-range sizes are refused with `ValueOutOfRange` before anything
   is built.
 
@@ -72,15 +83,19 @@ default size is byte-identical to today's `Presentation::new()`.
 
 ```rust
 impl Presentation {
-    pub fn slide_size(&self) -> (i64, i64);          // already readable via DeckRead
+    // reading stays DeckRead::slide_size() -> Option<(i64, i64)> (review m4)
     pub fn set_slide_size(&mut self, cx: i64, cy: i64) -> Result<()>;
 }
 ```
 
 `set_slide_size` changes only `p:sldSz@cx/@cy` and removes `@type` when the
-size actually changes (an equal size is a no-op, byte-identical). No
-`a:xfrm` anywhere is rewritten. The doc comment states that objects keep
-their absolute positions, unlike PowerPoint's dialog. Out-of-range values
+size actually changes (an equal size is a no-op, byte-identical). A deck
+without `p:sldSz` (it is optional in the schema) gets one at its schema
+position (review m4). No `a:xfrm` anywhere is rewritten, and `app.xml` is
+left alone (ADR-0012 §7: counts only). The doc comment states that
+objects keep their absolute positions, unlike PowerPoint's dialog, and
+that the notes master and existing notes slides keep the old slide-image
+proportions (review nit). Out-of-range values
 refuse (`ValueOutOfRange`, nothing changed).
 
 Rationale: the compatibility layer's differentiator is "open an existing
@@ -95,7 +110,7 @@ is ignored. Scaling existing content is left out (§Alternatives).
 | Error | When |
 |---|---|
 | `ValueOutOfRange` | `cx` or `cy` outside 914,400 ..= 51,206,400 |
-| `UnsupportedContent` | `p:sldSz` missing or not a direct child of `p:presentation` in an existing deck |
+| `InsideAlternateContent` | `p:sldSz` inside `mc:AlternateContent` |
 
 ## Consequences
 
