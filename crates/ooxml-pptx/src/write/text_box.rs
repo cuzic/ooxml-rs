@@ -80,7 +80,7 @@ impl SlideMut<'_> {
     }
 }
 
-fn has_shape(node: &RawNode) -> bool {
+pub(crate) fn has_shape(node: &RawNode) -> bool {
     if node.is(MC_ALTERNATE_CONTENT) {
         node.elements().flat_map(RawNode::elements).any(has_shape)
     } else {
@@ -88,7 +88,7 @@ fn has_shape(node: &RawNode) -> bool {
     }
 }
 
-fn direct_child<E: ElementSpec>(node: &RawNode) -> Result<usize> {
+pub(crate) fn direct_child<E: ElementSpec>(node: &RawNode) -> Result<usize> {
     fn wraps<E: ElementSpec>(node: &RawNode) -> bool {
         node.elements()
             .any(|child| child.is(E::QNAME) || wraps::<E>(child))

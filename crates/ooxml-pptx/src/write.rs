@@ -30,6 +30,7 @@ mod table;
 pub use table::{CellFill, Edge, Line, Side, TableColor, TableFlag, TableMut};
 pub(crate) use table::TableSession;
 
+mod picture;
 mod preset_geometry;
 mod shape_properties;
 mod text_box;
