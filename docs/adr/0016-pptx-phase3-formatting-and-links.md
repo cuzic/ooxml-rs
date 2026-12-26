@@ -1025,10 +1025,14 @@ appended to the colour as `a:alpha`. An outer shadow is written with
 `algn="bl"` and `rotWithShape="0"`, the PowerPoint defaults. `None`
 removes the direct `a:effectLst`, restoring inheritance. Out-of-range
 values are `ValueOutOfRange`; the colour follows §2 (`PhClr` is
-`InvalidSchemeColor`). A shape whose `p:spPr` holds an `a:effectDag`,
+`InvalidSchemeColor`), and passing `alpha: Some` when the colour's
+transforms already contain an `a:alpha` is `ValueOutOfRange` too. A
+shape whose `p:spPr` holds an `a:effectDag`,
 or whose `a:effectLst` holds effects other than shadows, is refused
 with `UnsupportedContent` for both `Some` and `None`, so other
 effects are never silently removed. Graphic frames and groups are
 `UnsupportedContent`. New allowlist entries: `a:CT_EffectList`,
-`a:CT_OuterShadowEffect`, `a:CT_InnerShadowEffect` (`[write]`). No
-generated public names were changed.
+`a:CT_OuterShadowEffect`, `a:CT_InnerShadowEffect` (`[write]`). The
+shared `CT_ShapeProperties` also gained `effect_list` accessors on the
+pml and wml `ShapeProperties` and pml `GroupShapeProperties` views
+(additive only). No generated public names were changed.

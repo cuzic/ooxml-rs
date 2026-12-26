@@ -9,8 +9,8 @@ use std::io::{Cursor, Read};
 
 use ooxml_core::Package;
 use ooxml_pptx::{
-    Error, LineSpec, Presentation, Rect, RunFill, SchemeColor, ShadowKind, ShadowSpec, ShapeFill,
-    ShapeKind, WriteColor,
+    ColorTransform, Error, LineSpec, Presentation, Rect, RunFill, SchemeColor, ShadowKind,
+    ShadowSpec, ShapeFill, ShapeKind, WriteColor,
 };
 use ooxml_schema::dml::{PresetLineDashValues, ShapeTypeValues};
 
@@ -67,6 +67,34 @@ fn member_with_effects(id: u32, effects: &str) -> String {
     format!(
         r#"<p:sp><p:nvSpPr><p:cNvPr id="{id}" name="M{id}"/><p:cNvSpPr/><p:nvPr/></p:nvSpPr><p:spPr><a:xfrm><a:off x="0" y="0"/><a:ext cx="100" cy="100"/></a:xfrm><a:prstGeom prst="rect"/>{effects}</p:spPr></p:sp>"#
     )
+}
+
+fn group_shape(id: u32) -> String {
+    format!(
+        r#"<p:grpSp><p:nvGrpSpPr><p:cNvPr id="{id}" name="G{id}"/><p:cNvGrpSpPr/><p:nvPr/></p:nvGrpSpPr><p:grpSpPr><a:xfrm><a:off x="0" y="0"/><a:ext cx="100" cy="100"/><a:chOff x="0" y="0"/><a:chExt cx="100" cy="100"/></a:xfrm></p:grpSpPr></p:grpSp>"#
+    )
+}
+
+fn graphic_frame(id: u32) -> String {
+    format!(
+        r#"<p:graphicFrame><p:nvGraphicFramePr><p:cNvPr id="{id}" name="F{id}"/><p:cNvGraphicFramePr/><p:nvPr/></p:nvGraphicFramePr><p:xfrm><a:off x="0" y="0"/><a:ext cx="100" cy="100"/></p:xfrm><a:graphic><a:graphicData uri="http://schemas.openxmlformats.org/drawingml/2006/table"/></a:graphic></p:graphicFrame>"#
+    )
+}
+
+/// A minimal PNG: IHDR `w`×`h`, IEND. CRCs are zero: the sniffer only reads
+/// the structure.
+fn png(w: u32, h: u32) -> Vec<u8> {
+    let mut v = b"\x89PNG\r\n\x1a\n".to_vec();
+    v.extend(13u32.to_be_bytes());
+    v.extend(b"IHDR");
+    v.extend(w.to_be_bytes());
+    v.extend(h.to_be_bytes());
+    v.extend([8u8, 6, 0, 0, 0]);
+    v.extend([0u8; 4]);
+    v.extend(0u32.to_be_bytes());
+    v.extend(b"IEND");
+    v.extend([0u8; 4]);
+    v
 }
 
 /// The last `<p:sp>` block of a slide part: the shape `add_shape` appended.
@@ -256,6 +284,20 @@ fn shape_refusals_leave_the_package_unchanged() {
         Err(Error::InvalidXmlChar { .. })
     );
     assert_eq!(deck.to_bytes().unwrap(), before);
+    // Transparency in both places is refused; in exactly one place it is
+    // written once.
+    let mut both = outer_shadow();
+    both.color.transforms = vec![ColorTransform::Alpha(10)];
+    assert_matches!(
+        deck.slide_mut(0).unwrap().shape_mut_by_id(id).unwrap().set_shadow(Some(&both)),
+        Err(Error::ValueOutOfRange { .. })
+    );
+    assert_eq!(deck.to_bytes().unwrap(), before);
+    let mut single = both.clone();
+    single.alpha = None;
+    deck.slide_mut(0).unwrap().shape_mut_by_id(id).unwrap().set_shadow(Some(&single)).unwrap();
+    let sp = last_sp(&part(&deck.to_bytes().unwrap(), FIRST_SLIDE)).to_owned();
+    assert_eq!(sp.matches("<a:alpha").count(), 1, "{sp}");
 }
 
 #[test]
@@ -280,6 +322,51 @@ fn shadow_refuses_effect_trees_and_foreign_effects() {
         );
         assert_eq!(p.to_bytes().unwrap(), before, "{what}");
     }
+}
+
+#[test]
+fn groups_and_frames_refuse_shadows_but_accept_names() {
+    let mut p = synthetic(&format!("{}{}", group_shape(91), graphic_frame(92)));
+    let before = p.to_bytes().unwrap();
+    let shadow = outer_shadow();
+    for id in [91, 92] {
+        assert_matches!(
+            p.slide_mut(0).unwrap().shape_mut_by_id(id).unwrap().set_shadow(Some(&shadow)),
+            Err(Error::UnsupportedContent(_)),
+            "shadow on {id}"
+        );
+        assert_eq!(p.to_bytes().unwrap(), before, "shadow on {id}");
+        assert_matches!(
+            p.slide_mut(0).unwrap().shape_mut_by_id(id).unwrap().set_shadow(None),
+            Err(Error::UnsupportedContent(_)),
+            "clear shadow on {id}"
+        );
+        assert_eq!(p.to_bytes().unwrap(), before, "clear shadow on {id}");
+    }
+    for id in [91, 92] {
+        p.slide_mut(0).unwrap().shape_mut_by_id(id).unwrap().set_name("Renamed").unwrap();
+    }
+    let xml = part(&p.to_bytes().unwrap(), FIRST_SLIDE);
+    for id in [91, 92] {
+        let expected = format!(r#"<p:cNvPr id="{id}" name="Renamed"/>"#);
+        assert!(xml.contains(&expected), "{expected}\n{xml}");
+    }
+    let slide = p.slide(0).unwrap();
+    assert_eq!(slide.shape_by_id(91).unwrap().unwrap().name().unwrap(), "Renamed");
+    assert_eq!(slide.shape_by_id(92).unwrap().unwrap().name().unwrap(), "Renamed");
+}
+
+#[test]
+fn set_name_renames_a_picture() {
+    let mut deck = Presentation::from_bytes(fixture("poi/sample.pptx")).unwrap();
+    let id = deck.next_shape_id(0).unwrap();
+    deck.slide_mut(0).unwrap().add_picture(RECT, &png(2, 3)).unwrap();
+    deck.slide_mut(0).unwrap().shape_mut_by_id(id).unwrap().set_name("Hero").unwrap();
+    let xml = part(&deck.to_bytes().unwrap(), FIRST_SLIDE);
+    let expected = format!(r#"<p:cNvPr id="{id}" name="Hero"/>"#);
+    assert!(xml.contains(&expected), "{expected}\n{xml}");
+    let slide = deck.slide(0).unwrap();
+    assert_eq!(slide.shape_by_id(id).unwrap().unwrap().name().unwrap(), "Hero");
 }
 
 #[test]

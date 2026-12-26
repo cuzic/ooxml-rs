@@ -76,6 +76,9 @@ pub struct ShadowSpec {
     pub color: ColorSpec,
     /// Shadow transparency in thousandths of a percent (`0..=100000`),
     /// appended to the colour as `a:alpha`. `None` writes the colour as is.
+    /// Refused with [`Error::ValueOutOfRange`] when the colour's transforms
+    /// already contain an `a:alpha`: pass the transparency in exactly one of
+    /// the two places.
     pub alpha: Option<i32>,
 }
 
@@ -92,6 +95,15 @@ impl ShadowSpec {
         }
         if let Some(alpha) = self.alpha
             && !(0..=100_000).contains(&alpha)
+        {
+            return Err(Error::ValueOutOfRange { what: "shadow alpha" });
+        }
+        if self.alpha.is_some()
+            && self
+                .color
+                .transforms
+                .iter()
+                .any(|t| matches!(t, ColorTransform::Alpha(_)))
         {
             return Err(Error::ValueOutOfRange { what: "shadow alpha" });
         }
