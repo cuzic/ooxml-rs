@@ -242,6 +242,20 @@
   `Package::to_bytes_with_fresh_compression`. Directory entries stay `Stored`.
   `save`/`to_bytes` are unchanged. Out of scope: deflate levels, xlsx/docx APIs.
 
+- **Post-acceptance note (2026-12-26, presentation `rtl`, #702;
+  groundwork for PptxGenJS `pres.rtlMode`, ADR-0037 §3–§4):**
+  `Presentation::rtl() -> bool` reads `p:presentation@rtl` as
+  `xsd:boolean` through the generated
+  `PresentationView::right_to_left` (a missing or unreadable value is
+  the default `false`); `Presentation::set_rtl(&mut self, rtl: bool)`
+  writes `rtl="1"` for `true` and removes the attribute for `false`,
+  planning nothing when the value already reads the same
+  (byte-identical), so `rtl="true"` survives a `set_rtl(true)`. Only
+  the attribute changes; other attributes, namespace declarations and
+  children are untouched. No new refusal, no new `Error` variant. Out
+  of scope, as in the task: paragraph `a:pPr@rtl` (existing paragraph
+  formatting), `rtlCol`, table `rtl`.
+
 ## Context
 
 Phase 0/0.1 (ADR-0005) edits text **inside** existing slides and never
