@@ -10,6 +10,7 @@
 
 use crate::Presentation;
 use crate::error::{Error, Result};
+use ooxml_core::doc_props::CorePropertyUpdate;
 
 impl Presentation {
     /// Reads a core text property (`docProps/core.xml`).
@@ -39,11 +40,11 @@ impl Presentation {
         let Some(tag) = ooxml_core::doc_props::core_property_tag(key) else {
             return Err(unsupported_property(key));
         };
-        Ok(ooxml_core::doc_props::set_core_text_property(
-            &mut self.pkg,
-            tag,
-            value,
-        )?)
+        match ooxml_core::doc_props::plan_set_core_text_property(&self.pkg, tag, value)? {
+            CorePropertyUpdate::SetPart { part, bytes } => self.pkg.set_part(&part, bytes)?,
+            CorePropertyUpdate::CreatePart(plan) => self.pkg.apply(*plan)?,
+        }
+        Ok(())
     }
 
     /// Reads an app text property (`docProps/app.xml`): `company`,
@@ -69,11 +70,8 @@ impl Presentation {
         let Some(tag) = ooxml_core::doc_props::app_property_tag(key) else {
             return Err(unsupported_property(key));
         };
-        Ok(ooxml_core::doc_props::set_app_text_property(
-            &mut self.pkg,
-            tag,
-            value,
-        )?)
+        let plan = ooxml_core::doc_props::plan_set_app_text_property(&self.pkg, tag, value)?;
+        Ok(self.pkg.apply(plan)?)
     }
 }
 

@@ -13,10 +13,14 @@
 //! Keys are resolved with [`core_property_tag`] / [`app_property_tag`]
 //! (the single key tables; `None` means unsupported) and the resolved tag
 //! drives the reads and writes, so each format maps an unknown key to its
-//! own error while the element handling stays shared. A write touches only
-//! its own element: the other elements of the part (pptx `Slides`/`Notes`/
-//! `HiddenSlides` included) keep their spans. Every refusal happens before
-//! the package changes, so `Err` leaves the package byte-identical.
+//! own error while the element handling stays shared. Writes are planned,
+//! not applied: [`plan_set_core_text_property`] returns replacement bytes
+//! or a creation plan, [`plan_set_app_text_property`] a plan, and the
+//! caller installs it through its own path (xlsx's `apply_registry_edit`,
+//! so its hooks fire). A write touches only its own element: the other
+//! elements of the part (pptx `Slides`/`Notes`/`HiddenSlides` included)
+//! keep their spans. Every refusal happens before the package changes, so
+//! `Err` leaves the package byte-identical.
 
 use crate::{
     ChildOf, Content, ElementSpec, Error, NsDecl, Package, PartNameRequest, QName, RegistryPlan,
@@ -194,7 +198,7 @@ pub fn set_app_field(doc: &mut XmlDocument, tag: QName, value: &str) -> Result<(
 }
 
 /// An empty `core.xml` tree, ready for [`set_core_field`]: the same root
-/// [`set_core_text_property`] starts from when the part is absent.
+/// [`plan_set_core_text_property`] starts from when the part is absent.
 pub fn empty_core_document() -> Result<XmlDocument> {
     XmlDocument::parse(EMPTY_CORE)
 }
@@ -245,9 +249,30 @@ pub fn app_text_property(pkg: &Package, tag: QName) -> Result<Option<String>> {
         .map(|node| node.text().into_owned()))
 }
 
-/// Sets one core text property, creating the part, its relationship and its
-/// content type when absent. Only the property's own element changes.
-pub fn set_core_text_property(pkg: &mut Package, tag: QName, value: &str) -> Result<()> {
+/// A prepared core-property write: replacement bytes for an existing
+/// part, or a creation plan for a missing one. The caller installs it —
+/// [`Package::set_part`] for [`CorePropertyUpdate::SetPart`],
+/// [`Package::apply`] for [`CorePropertyUpdate::CreatePart`] (through the
+/// format's own registry-edit path when it has one, so its hooks fire).
+pub enum CorePropertyUpdate {
+    /// The part exists: its new bytes.
+    SetPart {
+        /// The part to replace.
+        part: String,
+        /// The serialized tree.
+        bytes: Vec<u8>,
+    },
+    /// The part is missing: adds it with its relationship and content type.
+    CreatePart(Box<RegistryPlan>),
+}
+
+/// Prepares the write of one core text property without changing the
+/// package. Only the property's own element changes.
+pub fn plan_set_core_text_property(
+    pkg: &Package,
+    tag: QName,
+    value: &str,
+) -> Result<CorePropertyUpdate> {
     let part = core_properties_part(pkg);
     let source = part
         .as_deref()
@@ -256,23 +281,34 @@ pub fn set_core_text_property(pkg: &mut Package, tag: QName, value: &str) -> Res
     let mut doc = XmlDocument::parse(source.as_deref().unwrap_or(EMPTY_CORE))?;
     set_core_field(&mut doc, tag, value)?;
     if let Some(part) = part {
-        pkg.set_part(&part, doc.serialize().into_bytes())?;
-        Ok(())
+        Ok(CorePropertyUpdate::SetPart {
+            part,
+            bytes: doc.serialize().into_bytes(),
+        })
     } else {
-        add_metadata_part(
+        let mut plan = RegistryPlan::new(pkg);
+        plan_add_metadata_part(
+            &mut plan,
             pkg,
             doc,
             CORE_PART,
             "docProps/core{}.xml",
             CORE_TYPE,
             CORE_REL,
-        )
+        )?;
+        Ok(CorePropertyUpdate::CreatePart(Box::new(plan)))
     }
 }
 
-/// Sets one app text property, creating the part, its relationship and its
-/// content type when absent. Only the property's own element changes.
-pub fn set_app_text_property(pkg: &mut Package, tag: QName, value: &str) -> Result<()> {
+/// Plans the write of one app text property without changing the package:
+/// a staged edit for an existing part, an added part with its relationship
+/// and content type for a missing one. Only the property's own element
+/// changes.
+pub fn plan_set_app_text_property(
+    pkg: &Package,
+    tag: QName,
+    value: &str,
+) -> Result<RegistryPlan> {
     let part = app_properties_part(pkg);
     let source = part
         .as_deref()
@@ -280,24 +316,24 @@ pub fn set_app_text_property(pkg: &mut Package, tag: QName, value: &str) -> Resu
         .transpose()?;
     let mut doc = XmlDocument::parse(source.as_deref().unwrap_or(EMPTY_APP))?;
     set_app_field(&mut doc, tag, value)?;
+    let mut plan = RegistryPlan::new(pkg);
     if let Some(part) = part {
-        let mut plan = RegistryPlan::new(pkg);
         plan.stage_part(pkg, &part, doc)?;
-        pkg.apply(plan)
     } else {
-        add_metadata_part(pkg, doc, APP_PART, "docProps/app{}.xml", APP_TYPE, APP_REL)
+        plan_add_metadata_part(&mut plan, pkg, doc, APP_PART, "docProps/app{}.xml", APP_TYPE, APP_REL)?;
     }
+    Ok(plan)
 }
 
-fn add_metadata_part(
-    pkg: &mut Package,
+fn plan_add_metadata_part(
+    plan: &mut RegistryPlan,
+    pkg: &Package,
     doc: XmlDocument,
     preferred: &str,
     alternative: &str,
     content_type: &str,
     relationship: &str,
 ) -> Result<()> {
-    let mut plan = RegistryPlan::new(pkg);
     let name = if pkg.contains(preferred) {
         PartNameRequest::Numbered(alternative.into())
     } else {
@@ -305,7 +341,7 @@ fn add_metadata_part(
     };
     let part = plan.add_part(pkg, name, content_type, doc)?;
     plan.add_relationship(pkg, None, relationship, Target::Part(part))?;
-    pkg.apply(plan)
+    Ok(())
 }
 
 #[cfg(test)]

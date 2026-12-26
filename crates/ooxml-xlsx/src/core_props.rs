@@ -3,8 +3,9 @@
 //!
 //! The core/app text properties themselves live in `ooxml_core::doc_props`
 //! (shared with pptx); this module keeps the xlsx error mapping, the
-//! editability check, and the xlsx-only encodings (custom properties,
-//! `application_properties_xml`).
+//! editability check, the `apply_registry_edit` apply path (so the
+//! fault-injection hooks fire as before the move), and the xlsx-only
+//! encodings (custom properties, `application_properties_xml`).
 
 use std::time::{SystemTime, UNIX_EPOCH};
 
@@ -59,7 +60,7 @@ const APP_NS: &str = "http://schemas.openxmlformats.org/officeDocument/2006/exte
 const CORE_REL: &str = "http://schemas.openxmlformats.org/package/2006/relationships/metadata/core-properties";
 const APP_REL: &str = "http://schemas.openxmlformats.org/officeDocument/2006/relationships/extended-properties";
 
-use ooxml_core::{PartNameRequest, QName, RegistryPlan, Target};
+use ooxml_core::{PartNameRequest, QName, RegistryPlan, Target, doc_props::CorePropertyUpdate};
 use crate::{Error, Result, Workbook};
 
 const CUSTOM_NS: &str = "http://schemas.openxmlformats.org/officeDocument/2006/custom-properties";
@@ -86,7 +87,11 @@ impl Workbook {
         let Some(tag) = ooxml_core::doc_props::core_property_tag(key) else {
             return Err(unsupported_property(key));
         };
-        Ok(ooxml_core::doc_props::set_core_text_property(&mut self.pkg, tag, value)?)
+        match ooxml_core::doc_props::plan_set_core_text_property(&self.pkg, tag, value)? {
+            CorePropertyUpdate::SetPart { part, bytes } => self.pkg.set_part(&part, bytes)?,
+            CorePropertyUpdate::CreatePart(plan) => self.apply_registry_edit(*plan, |_| Ok(()))?,
+        }
+        Ok(())
     }
 }
 
@@ -108,7 +113,8 @@ impl Workbook {
         let Some(tag) = ooxml_core::doc_props::app_property_tag(key) else {
             return Err(unsupported_property(key));
         };
-        Ok(ooxml_core::doc_props::set_app_text_property(&mut self.pkg, tag, value)?)
+        let plan = ooxml_core::doc_props::plan_set_app_text_property(&self.pkg, tag, value)?;
+        self.apply_registry_edit(plan, |_| Ok(()))
     }
 }
 
@@ -377,5 +383,94 @@ mod tests {
         assert_eq!(w3cdtf(UNIX_EPOCH + Duration::from_secs(1_794_822_645)), "2026-11-16T09:50:45Z");
         let x = generate(UNIX_EPOCH);
         ooxml_core::XmlDocument::parse(&x).unwrap();
+    }
+
+    /// The app write and both creation paths go through `apply_registry_edit`
+    /// (as before the move to `ooxml_core::doc_props`), so the
+    /// fault-injection hooks fire: `Registry` poisons, `StaleRegistryPlan`
+    /// is an ordinary error without any change. The existing-core-part path
+    /// keeps its direct `set_part` and consults no hook.
+    #[cfg(feature = "fault-injection")]
+    #[test]
+    fn registry_hooks_fire_on_app_and_created_parts() {
+        use crate::workbook::ApplyStep;
+
+        // Existing app.xml: Registry poisons.
+        let mut wb = Workbook::new_at(UNIX_EPOCH).unwrap();
+        wb.inject_apply_failure(ApplyStep::Registry);
+        std::assert_matches!(
+            wb.set_app_text_property("company", "x"),
+            Err(Error::Poisoned(_))
+        );
+        std::assert_matches!(wb.to_bytes(), Err(Error::Poisoned(_)));
+
+        // Existing app.xml: a stale plan is an ordinary error; retry works.
+        let mut wb = Workbook::new_at(UNIX_EPOCH).unwrap();
+        let before = wb.to_bytes().unwrap();
+        wb.inject_apply_failure(ApplyStep::StaleRegistryPlan);
+        std::assert_matches!(
+            wb.set_app_text_property("company", "x"),
+            Err(Error::Core(ooxml_core::Error::RegistryRefused {
+                reason: ooxml_core::RegistryRefusal::StalePlan,
+                ..
+            }))
+        );
+        assert!(wb.poisoned.is_none());
+        assert_eq!(wb.to_bytes().unwrap(), before);
+        wb.set_app_text_property("company", "retry").unwrap();
+        assert_eq!(
+            wb.app_text_property("company").unwrap().as_deref(),
+            Some("retry")
+        );
+
+        // Missing app.xml / core.xml: creation goes through the same path.
+        for (part, rel, key, set) in [
+            (
+                "docProps/app.xml",
+                APP_REL,
+                "company",
+                Workbook::set_app_text_property as fn(&mut Workbook, &str, &str) -> Result<()>,
+            ),
+            (
+                "docProps/core.xml",
+                CORE_REL,
+                "title",
+                Workbook::set_core_text_property as fn(&mut Workbook, &str, &str) -> Result<()>,
+            ),
+        ] {
+            let mut wb = Workbook::new_at(UNIX_EPOCH).unwrap();
+            wb.pkg.remove_part(part, &[rel]).unwrap();
+            let before = wb.to_bytes().unwrap();
+            wb.inject_apply_failure(ApplyStep::StaleRegistryPlan);
+            let Err(error) = set(&mut wb, key, "x") else {
+                panic!("{part}: a stale plan must be refused");
+            };
+            std::assert_matches!(
+                error,
+                Error::Core(ooxml_core::Error::RegistryRefused {
+                    reason: ooxml_core::RegistryRefusal::StalePlan,
+                    ..
+                })
+            );
+            assert!(wb.poisoned.is_none());
+            assert_eq!(wb.to_bytes().unwrap(), before);
+            set(&mut wb, key, "created").unwrap();
+            let read = if part.ends_with("app.xml") {
+                wb.app_text_property(key).unwrap()
+            } else {
+                wb.core_text_property(key).unwrap()
+            };
+            assert_eq!(read.as_deref(), Some("created"), "{part}");
+        }
+
+        // Existing core.xml keeps its direct set_part: no hook fires.
+        let mut wb = Workbook::new_at(UNIX_EPOCH).unwrap();
+        wb.inject_apply_failure(ApplyStep::StaleRegistryPlan);
+        wb.set_core_text_property("title", "direct").unwrap();
+        assert_eq!(
+            wb.core_text_property("title").unwrap().as_deref(),
+            Some("direct")
+        );
+        assert!(wb.fault.is_some(), "the hook was not consulted");
     }
 }

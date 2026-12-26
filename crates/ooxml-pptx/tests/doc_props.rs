@@ -20,6 +20,8 @@ const CORE_REL: &str =
 const CORE_TYPE: &str = "application/vnd.openxmlformats-package.core-properties+xml";
 const DC_NS: &str = "http://purl.org/dc/elements/1.1/";
 const CP_NS: &str = "http://schemas.openxmlformats.org/package/2006/metadata/core-properties";
+const TERMS_NS: &str = "http://purl.org/dc/terms/";
+const XSI_NS: &str = "http://www.w3.org/2001/XMLSchema-instance";
 
 fn fixture(rel: &str) -> Vec<u8> {
     std::fs::read(format!("{FIX}/{rel}")).unwrap()
@@ -69,6 +71,34 @@ fn without_part(b: &[u8], name: &str, rel: &str) -> Vec<u8> {
     let mut pkg = ooxml_core::Package::from_bytes(b.to_vec()).unwrap();
     pkg.remove_part(name, &[rel]).unwrap();
     pkg.to_bytes().unwrap()
+}
+
+/// Drops the core-properties package relationship but keeps the part bytes,
+/// leaving an unrelated `docProps/core.xml`.
+fn without_core_relationship(b: &[u8]) -> Vec<u8> {
+    let mut pkg = ooxml_core::Package::from_bytes(b.to_vec()).unwrap();
+    let id = pkg
+        .package_relationships()
+        .by_type(CORE_REL)
+        .next()
+        .unwrap()
+        .id
+        .clone();
+    pkg.remove_relationship(None, &id, &[CORE_REL]).unwrap();
+    pkg.to_bytes().unwrap()
+}
+
+fn assert_xsi_type(core_xml: &str, local: &'static str) {
+    let doc = ooxml_core::XmlDocument::parse(core_xml.as_bytes()).unwrap();
+    let node = doc
+        .root()
+        .elements()
+        .find(|node| node.is(ooxml_core::QName::new(TERMS_NS, local)))
+        .unwrap();
+    assert_eq!(
+        node.attr(ooxml_core::QName::new(XSI_NS, "type")),
+        Some("dcterms:W3CDTF")
+    );
 }
 
 fn set_all(pres: &mut Presentation) {
@@ -307,4 +337,77 @@ fn setting_twice_writes_one_element() {
         child_count(&part_text(&saved, "docProps/core.xml"), CP_NS, "revision"),
         1
     );
+}
+
+#[test]
+fn created_and_modified_carry_xsi_type() {
+    // Existing core.xml: the declarations are reused, not duplicated.
+    let mut pres = Presentation::from_bytes(fixture("poi/sample.pptx")).unwrap();
+    pres.set_core_text_property("created", "2026-12-26T00:00:00Z")
+        .unwrap();
+    pres.set_core_text_property("modified", "2026-12-26T00:00:01Z")
+        .unwrap();
+    let saved = pres.to_bytes().unwrap();
+    let core = part_text(&saved, "docProps/core.xml");
+    assert_xsi_type(&core, "created");
+    assert_xsi_type(&core, "modified");
+    assert_eq!(core.matches("xmlns:dcterms=").count(), 1);
+    assert_eq!(core.matches("xmlns:xsi=").count(), 1);
+    let reopened = Presentation::from_bytes(saved).unwrap();
+    assert_eq!(
+        reopened
+            .core_text_property("created")
+            .unwrap()
+            .as_deref(),
+        Some("2026-12-26T00:00:00Z")
+    );
+
+    // Missing core.xml: the declarations are added with the part.
+    let mut pres = Presentation::from_bytes(without_part(
+        &fixture("poi/sample.pptx"),
+        "docProps/core.xml",
+        CORE_REL,
+    ))
+    .unwrap();
+    pres.set_core_text_property("modified", "2026-12-26T00:00:01Z")
+        .unwrap();
+    let saved = pres.to_bytes().unwrap();
+    let core = part_text(&saved, "docProps/core.xml");
+    assert_xsi_type(&core, "modified");
+    assert_eq!(core.matches("xmlns:dcterms=").count(), 1);
+    assert_eq!(core.matches("xmlns:xsi=").count(), 1);
+}
+
+#[test]
+fn unrelated_core_xml_yields_core1_xml() {
+    let input = fixture("poi/sample.pptx");
+    let original_core = part_text(&input, "docProps/core.xml");
+    let mut pres = Presentation::from_bytes(without_core_relationship(&input)).unwrap();
+    assert_eq!(pres.core_text_property("title").unwrap(), None);
+    pres.set_core_text_property("title", "Numbered Part")
+        .unwrap();
+    let saved = pres.to_bytes().unwrap();
+    // The unrelated part is untouched; the new part carries the write.
+    assert_eq!(part_text(&saved, "docProps/core.xml"), original_core);
+    assert_eq!(
+        child_text(
+            &part_text(&saved, "docProps/core1.xml"),
+            DC_NS,
+            "title"
+        )
+        .as_deref(),
+        Some("Numbered Part")
+    );
+    let reopened = Presentation::from_bytes(saved.clone()).unwrap();
+    assert_eq!(
+        reopened.core_text_property("title").unwrap().as_deref(),
+        Some("Numbered Part")
+    );
+    let pkg = ooxml_core::Package::from_bytes(saved).unwrap();
+    assert_eq!(pkg.content_type("docProps/core1.xml"), Some(CORE_TYPE));
+    let rels = pkg.package_relationships();
+    let target = rels
+        .resolve(rels.by_type(CORE_REL).next().unwrap())
+        .unwrap();
+    assert_eq!(target, "docProps/core1.xml");
 }
