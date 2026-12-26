@@ -222,3 +222,10 @@ generated `SlideLayoutIdList`/`SlideLayoutId` types (added to the
 `pml` write allowlist), whose slots place the list after `p:clrMap`.
 `LayoutMut::add_placeholder` with all kinds writes `p:txBody`, Title
 without `idx`, others with the smallest free idx ≥ 10.
+
+- **Post-implementation note (2026-12-26, review round 1 M1/m1, #699):**
+  `layout_mut` scans `p:timing` exactly like `slide_mut`, so an edit
+  that changes the paragraph or character count of an animated shape on
+  an existing layout is refused with `AnimatedParagraphs` /
+  `AnimatedCharacters` (byte-identical). `DuplicatePlaceholder` counts
+  `p:ph type="ctrTitle"` as a title as well as `type="title"`.
