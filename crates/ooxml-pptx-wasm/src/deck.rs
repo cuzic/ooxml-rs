@@ -125,7 +125,7 @@ impl Placeholder {
 }
 
 impl Shape {
-    fn validate(&self, layout: &LayoutInfo, path: &str) -> Result<()> {
+    fn validate(&self, layout: &LayoutInfo, used: &mut [bool], path: &str) -> Result<()> {
         if self.kind != "shape" {
             return Err(invalid(&format!("{path}/kind"), "expected shape"));
         }
@@ -143,13 +143,17 @@ impl Shape {
             if ph.r#type.is_none() && ph.idx.is_none() {
                 return Err(invalid(&p, "expected type or idx"));
             }
-            let mut matches = layout.placeholders.iter().filter(|info| ph.matches(info));
-            let Some(info) = matches.next() else {
+            let mut matches = layout.placeholders.iter().enumerate().filter(|(_, info)| ph.matches(info));
+            let Some((index, info)) = matches.next() else {
                 return Err(error("PlaceholderNotFound", &p, "no matching layout placeholder"));
             };
             if matches.next().is_some() {
                 return Err(error("PlaceholderAmbiguous", &p, "multiple matching placeholders"));
             }
+            if used[index] {
+                return Err(error("PlaceholderReused", &p, "another object already targets this placeholder"));
+            }
+            used[index] = true;
             if matches!(info.r#type.as_str(), "dt" | "ftr" | "sldNum") {
                 return Err(error("UnsupportedInUnit", &p, "placeholder is not cloned by add_slide"));
             }
@@ -170,6 +174,9 @@ impl Shape {
         }
         for (i, para) in self.paragraphs.iter().enumerate() {
             for (j, run) in para.runs.iter().enumerate() {
+                if run.text.contains(['\r', '\n']) {
+                    return Err(invalid(&format!("{path}/paragraphs/{i}/runs/{j}/text"), "line break in run"));
+                }
                 if let Some(c) = &run.color {
                     c.spec(&format!("{path}/paragraphs/{i}/runs/{j}/color"))?;
                 }
@@ -271,8 +278,10 @@ fn resolve<'a>(info: &'a DeckInfo, slide: &Slide, path: &str) -> Result<&'a Layo
     let layout = master.layouts.get(e.layout).ok_or_else(|| mismatch("layout"))?;
     if layout.name != e.name { return Err(mismatch("name")); }
     if layout.part != e.part { return Err(mismatch("part")); }
+    // Different selectors can identify the same layout placeholder.
+    let mut used = vec![false; layout.placeholders.len()];
     for (i, obj) in slide.objects.iter().enumerate() {
-        obj.validate(layout, &format!("{path}/objects/{i}"))?;
+        obj.validate(layout, &mut used, &format!("{path}/objects/{i}"))?;
     }
     Ok(&layout.layout)
 }

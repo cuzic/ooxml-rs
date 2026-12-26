@@ -938,5 +938,8 @@ implementation unit (acceptance criterion 1).
   Presentation `rtl` remains an unknown field pending G13. UTC timestamps start at the Unix epoch.
 - Validation reports `{ code, path, message }` with a JSON Pointer. Codes are `InvalidPlan`,
   `UnsupportedVersion`, `ValueOutOfRange`, `InvalidXmlChar`, `PlanTooLarge`, `BaseMismatch`,
-  `LayoutMismatch`, `PlaceholderNotFound`, `PlaceholderAmbiguous`, `PresentationSizeOnLoad`
+  `LayoutMismatch`, `PlaceholderNotFound`, `PlaceholderAmbiguous`, `PlaceholderReused`, `PresentationSizeOnLoad`
   and `UnsupportedInUnit`. Application errors retain the public PowerPoint error kind.
+- A second object targeting the same layout placeholder on one slide fails validation with
+  `PlaceholderReused` at its `placeholder` field. CR or LF in run text fails validation with
+  `InvalidPlan` at the `text` field.
