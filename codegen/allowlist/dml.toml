@@ -96,6 +96,8 @@ names = [
     "a:CT_GraphicalObject/a:graphic",
     "a:CT_GraphicalObjectData/a:graphicData",
     "a:CT_GraphicalObjectFrameLocking/a:graphicFrameLocks",
+    # Slide-number placeholder (ADR-0012 follow-up, #681): p:cNvSpPr/a:spLocks.
+    "a:CT_ShapeLocking/a:spLocks",
     "a:CT_Blip/a:blip",
     "a:CT_StretchInfoProperties/a:stretch",
     "a:CT_RelativeRect/a:fillRect",
