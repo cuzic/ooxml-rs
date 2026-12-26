@@ -304,50 +304,85 @@ fn fit(rect: Rect, (width, height): (i64, i64)) -> Rect {
     }
 }
 
-fn scaled_master(presentation: &RawNode) -> Result<XmlDocument> {
-    let page = size(presentation, "notesSz", NOTES_SIZE);
-    let slide = size(presentation, "sldSz", SLIDE_SIZE);
-    let mut master = XmlDocument::parse(MASTER)?;
-    let tree = master_shapes(&master)?.expect("embedded notes master has a shape tree");
-    let shapes: Vec<_> = tree
-        .children::<pml::Shape>()
-        .filter_map(|shape| {
-            let ph = placeholder(shape.raw())?;
-            Some((shape.path().to_vec(), ph.attr(un("type")) == Some("sldImg")))
-        })
-        .collect();
-    for (path, is_slide_image) in shapes {
-        let mut shape = master.lens_mut_at::<pml::Shape>(&path)?;
-        let mut props = shape
-            .child_mut::<pml::ShapeProperties>()
-            .expect("template shape properties");
-        let mut xfrm = props
-            .child_mut::<dml::Transform2D>()
+/// (shape path, current rectangle, is-`sldImg`) of every placeholder of
+/// a notes master.
+fn placeholder_rects(master: &XmlDocument) -> Result<Vec<(Vec<usize>, Rect, bool)>> {
+    let mut out = Vec::new();
+    let Some(tree) = master_shapes(master)? else {
+        return Ok(out);
+    };
+    for shape in tree.children::<pml::Shape>() {
+        let Some(ph) = placeholder(shape.raw()) else {
+            continue;
+        };
+        let xfrm = shape
+            .child::<pml::ShapeProperties>()
+            .expect("template shape properties")
+            .child::<dml::Transform2D>()
             .expect("template shape transform");
         let read = |element, attr| {
-            child(xfrm.node(), a(element))
+            child(xfrm.raw(), a(element))
                 .and_then(|n| n.attr(un(attr)))
                 .and_then(|v| v.parse::<i64>().ok())
                 .expect("template transform coordinate")
         };
-        let template = Rect {
-            x: read("off", "x"),
-            y: read("off", "y"),
-            cx: read("ext", "cx"),
-            cy: read("ext", "cy"),
-        };
+        out.push((
+            shape.path().to_vec(),
+            Rect {
+                x: read("off", "x"),
+                y: read("off", "y"),
+                cx: read("ext", "cx"),
+                cy: read("ext", "cy"),
+            },
+            ph.attr(un("type")) == Some("sldImg"),
+        ));
+    }
+    Ok(out)
+}
+
+fn write_rect(master: &mut XmlDocument, path: &[usize], rect: Rect) -> Result<()> {
+    let mut shape = master.lens_mut_at::<pml::Shape>(path)?;
+    let mut props = shape
+        .child_mut::<pml::ShapeProperties>()
+        .expect("template shape properties");
+    let mut xfrm = props
+        .child_mut::<dml::Transform2D>()
+        .expect("template shape transform");
+    let mut off = xfrm.child_mut::<dml::Offset>().expect("template offset");
+    set_coordinate(&mut off, "x", rect.x)?;
+    set_coordinate(&mut off, "y", rect.y)?;
+    let mut ext = xfrm.child_mut::<dml::Extents>().expect("template extents");
+    set_coordinate(&mut ext, "cx", rect.cx)?;
+    set_coordinate(&mut ext, "cy", rect.cy)?;
+    Ok(())
+}
+
+fn scaled_master(presentation: &RawNode) -> Result<XmlDocument> {
+    let page = size(presentation, "notesSz", NOTES_SIZE);
+    let slide = size(presentation, "sldSz", SLIDE_SIZE);
+    let mut master = XmlDocument::parse(MASTER)?;
+    master_shapes(&master)?.expect("embedded notes master has a shape tree");
+    for (path, template, is_slide_image) in placeholder_rects(&master)? {
         let mut rect = scale(template, page);
         if is_slide_image {
             rect = fit(rect, slide);
         }
-        let mut off = xfrm.child_mut::<dml::Offset>().expect("template offset");
-        set_coordinate(&mut off, "x", rect.x)?;
-        set_coordinate(&mut off, "y", rect.y)?;
-        let mut ext = xfrm.child_mut::<dml::Extents>().expect("template extents");
-        set_coordinate(&mut ext, "cx", rect.cx)?;
-        set_coordinate(&mut ext, "cy", rect.cy)?;
+        write_rect(&mut master, &path, rect)?;
     }
     Ok(master)
+}
+
+/// Refits every `sldImg` placeholder of a notes master to `slide`,
+/// in place (ADR-0035 §1; the same [`fit`] as [`scaled_master`], without
+/// the page scaling — `p:notesSz` is unchanged). Other placeholders keep
+/// their rectangles.
+pub(crate) fn refit_slide_images(master: &mut XmlDocument, slide: (i64, i64)) -> Result<()> {
+    for (path, rect, is_slide_image) in placeholder_rects(master)? {
+        if is_slide_image {
+            write_rect(master, &path, fit(rect, slide))?;
+        }
+    }
+    Ok(())
 }
 
 fn set_coordinate<E: ElementSpec>(

@@ -122,6 +122,18 @@ is ignored. Scaling existing content is left out (§Alternatives).
 - On existing decks the API is honest but blunt; a caller who changes the
   size of a populated deck gets misplaced objects, as documented.
 
+## Implementation note (2026-12-26, #695)
+
+Implemented as decided: `NewOptions::slide_size` and the template
+rescaling in `crates/ooxml-pptx/src/slide_size.rs` (`rescale_template`)
+plus `new_deck.rs`, `Presentation::set_slide_size` in the same module,
+and the notes-master refit as `slides::notes::refit_slide_images`, which
+calls the same `fit` (truncating division included) as `scaled_master`.
+Tests are `crates/ooxml-pptx/tests/slide_size.rs` and the `slide_size`
+unit tests (the four transform kinds, the range bounds). Round 2's nits
+are settled: the rounding is `fit`'s by construction, and `NewOptions`
+stays exhaustive (recorded in the ADR-0012 §8 note).
+
 ## Alternatives considered
 
 - **Scale everything in existing decks (PowerPoint's "Maximize/Ensure Fit").**

@@ -15,7 +15,7 @@ use crate::error::{Error, Result};
 use crate::names::*;
 use crate::presentation::existing_part_name;
 use crate::write::SlideMut;
-mod notes;
+pub(crate) mod notes;
 pub(crate) mod comments;
 
 /// Largest `p:sldId@id` (`ST_SlideId`: 256 ≤ id < 2³¹).

@@ -52,7 +52,7 @@ fn main() {
     }
     files.sort();
     // the built-in template (ADR-0012 §8), as an input of its own
-    let new_deck = Presentation::new_with(ooxml_pptx::NewOptions { created: std::time::UNIX_EPOCH }).unwrap().to_bytes().unwrap();
+    let new_deck = Presentation::new_with(ooxml_pptx::NewOptions { created: std::time::UNIX_EPOCH, ..ooxml_pptx::NewOptions::default() }).unwrap().to_bytes().unwrap();
     std::fs::write(Path::new(&dir).join("new.pptx"), &new_deck).unwrap();
     files.insert(0, "@new.pptx".into());
     write_hidden_slide_input(Path::new(&dir));

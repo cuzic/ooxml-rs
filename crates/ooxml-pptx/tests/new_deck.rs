@@ -19,7 +19,7 @@ const STANDARD: [&str; 11] = [
 ];
 
 fn fixed() -> NewOptions {
-    NewOptions { created: UNIX_EPOCH + Duration::from_secs(1_794_822_645) }
+    NewOptions { created: UNIX_EPOCH + Duration::from_secs(1_794_822_645), ..NewOptions::default() }
 }
 
 #[test]
