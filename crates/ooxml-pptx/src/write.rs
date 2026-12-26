@@ -27,6 +27,7 @@ mod part;
 pub(crate) use part::EditPart;
 
 mod table;
+mod table_add;
 pub use table::{CellFill, Edge, Line, Side, TableColor, TableFlag, TableMut};
 pub(crate) use table::TableSession;
 
