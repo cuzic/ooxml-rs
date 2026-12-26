@@ -928,3 +928,15 @@ the open questions with the recommended options:
 
 Spike S1 has not run. Its numbers (§8) are still open and remain a condition for M1's first
 implementation unit (acceptance criterion 1).
+
+### M1 unit 1 (plan core)
+
+- Native and Wasm `inspect(bytes)` report the fingerprint, dimensions, slide count, ordered
+  masters, layouts, placeholders and sections. Part names start with `/`.
+- `build(base, plan)` accepts JSON text for version 1. It supports explicit document properties,
+  new slides, notes, hidden slides, preset shapes, text boxes and cloned text placeholders.
+  Presentation `rtl` remains an unknown field pending G13. UTC timestamps start at the Unix epoch.
+- Validation reports `{ code, path, message }` with a JSON Pointer. Codes are `InvalidPlan`,
+  `UnsupportedVersion`, `ValueOutOfRange`, `InvalidXmlChar`, `PlanTooLarge`, `BaseMismatch`,
+  `LayoutMismatch`, `PlaceholderNotFound`, `PlaceholderAmbiguous`, `PresentationSizeOnLoad`
+  and `UnsupportedInUnit`. Application errors retain the public PowerPoint error kind.
