@@ -40,7 +40,7 @@ well-formed になる。`demo_image` 05 の 3 つの shadow（`none`・`inner`�
 - 修正案: 「`colW` は `inch2Emu` の規則（`> 100` なら EMU のまま、それ以外は inch）」と直し、条件 2 に `100` と `150` を足す。
 
 ### m2（Minor）: 画像（と shape）の shadow で、明示した 0 が既定値に置き換わる。色はそのまま書かれる
-- 根拠: export は `blur || 8`、`offset || 4`、`angle || 270`、`opacity || 0.75`（`src/gen-xml.ts:617-620`、shape も同じ `:520-524`）。
+- 根拠: export は `blur || 8`、`offset || 4`、`angle || 270`、`opacity || 0.75`（`src/gen-xml.ts:616-619`、shape も同じ `:521-524`）。
   そのため `blur: 0`・`offset: 0`・`angle: 0`・`opacity: 0` は既定値になる。`correctShadowOptions` は範囲外の `angle`（0–359 以外）
   と `opacity`（0–1 以外）を警告して既定値に変え（`src/gen-utils.ts:242-263`）、色は `#` を外すだけで
   `<a:srgbClr val="…">` にそのまま書く（`:266-272`、`gen-xml.ts:624`）。scheme 名や小文字は、ほかの色の規則
