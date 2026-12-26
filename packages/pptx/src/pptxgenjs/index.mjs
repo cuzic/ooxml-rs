@@ -1,0 +1,155 @@
+import { check, options, PptxGenJSCompatError, shapeObject, textObject } from './normalize.mjs';
+import { ShapeType } from './presets.mjs';
+
+export { PptxGenJSCompatError };
+
+// src/pptxgen.ts:315-335
+const sizes = {
+  LAYOUT_16x9: { cx: 9144000, cy: 5143500 },
+  LAYOUT_16x10: { cx: 9144000, cy: 5715000 },
+  LAYOUT_4x3: { cx: 9144000, cy: 6858000 },
+  LAYOUT_WIDE: { cx: 12192000, cy: 6858000 },
+};
+
+// Reject unimplemented properties as well as methods, including unknown assignments.
+function facade(target, scope) {
+  return new Proxy(target, {
+    get(obj, key, receiver) {
+      if (typeof key === 'string' && !(key in obj) && key !== 'then') {
+        throw new PptxGenJSCompatError('UNSUPPORTED_API', scope + '.' + key);
+      }
+      return Reflect.get(obj, key, receiver);
+    },
+    set(obj, key, value) {
+      const setter = Object.getOwnPropertyDescriptor(obj, key)?.set;
+      if (!setter) throw new PptxGenJSCompatError('UNSUPPORTED_API', scope + '.' + String(key), undefined, value);
+      setter.call(obj, value);
+      return true;
+    },
+  });
+}
+
+// src/slide.ts:135-140,202-204,241-244; src/gen-xml.ts:1579-1582
+function slideModel(record, size) {
+  const objects = record.objects;
+  return facade({
+    get hidden() { return record.hidden; },
+    set hidden(value) { record.hidden = check(typeof value === 'boolean', 'slide.hidden', undefined, value); },
+    addNotes(text) {
+      check(typeof text === 'string', 'slide.addNotes', 'text', text);
+      record.notes = ((record.notes ?? '') + text).replace(/\r*\n/g, '\r\n');
+      return this;
+    },
+    addShape(name, opts = {}) {
+      objects.push(shapeObject(name, opts, size, objects.length));
+      return this;
+    },
+    addText(text, opts = {}) {
+      objects.push(textObject(text, opts, size, objects.length));
+      return this;
+    },
+  }, 'slide');
+}
+
+// src/pptxgen.ts:720-736
+function dimension(value, key) {
+  check(Number.isFinite(value) && value >= 1 && value <= 56, 'pres.defineLayout', key, value);
+  return Math.round(value * 914400);
+}
+
+// src/pptxgen.ts:553-560,585-590
+function outputType(input) {
+  const { outputType = 'blob' } = options('pres.write', typeof input === 'string' ? { outputType: input } : input);
+  const types = ['arraybuffer', 'base64', 'binarystring', 'blob', 'uint8array'];
+  if (typeof Buffer !== 'undefined') types.push('nodebuffer');
+  return check(types.includes(outputType), 'pres.write', 'outputType', outputType);
+}
+
+function convert(bytes, type) {
+  switch (type) {
+    case 'uint8array': return bytes;
+    case 'arraybuffer': return new Uint8Array(bytes).buffer;
+    case 'blob': return new Blob([bytes], { type: 'application/zip' });
+    case 'nodebuffer': return Buffer.from(bytes);
+    default: {
+      const chunks = [];
+      for (let i = 0; i < bytes.length; i += 16384) {
+        chunks.push(String.fromCharCode(...bytes.subarray(i, i + 16384)));
+      }
+      const binary = chunks.join('');
+      return type === 'base64' ? btoa(binary) : binary;
+    }
+  }
+}
+
+function buildError(cause) {
+  let detail = cause;
+  if (typeof cause === 'string') {
+    try { detail = JSON.parse(cause); } catch { /* Non-JSON backend failure. */ }
+  }
+  const error = new PptxGenJSCompatError('BUILD', 'pres.write');
+  error.cause = cause;
+  error.path = detail?.path;
+  error.rustCode = detail?.code;
+  if (detail?.message) error.message += ' ' + detail.message;
+  return error;
+}
+
+export function createPptxGenJS(backend, clock = () => new Date()) {
+  return class PptxGenJS {
+    constructor() {
+      const layouts = new Map(Object.entries(sizes));
+      let layout, slideSize = sizes.LAYOUT_16x9;
+      const slides = [];
+      // src/pptxgen.ts:328-335. Keep constructor defaults separate from slide recording.
+      const props = {
+        author: 'PptxGenJS', company: 'PptxGenJS', revision: '1',
+        title: 'PptxGenJS Presentation', subject: 'PptxGenJS Presentation',
+      };
+      for (const key of Object.keys(props)) {
+        Object.defineProperty(this, key, {
+          get: () => props[key],
+          set(value) { props[key] = check(typeof value === 'string', 'pres.' + key, undefined, value); },
+        });
+      }
+      // src/pptxgen.ts:119-131,659-679
+      Object.defineProperty(this, 'layout', {
+        get: () => layout,
+        set(value) {
+          layout = check(layouts.has(value), 'pres.layout', undefined, value);
+          slideSize = layouts.get(layout);
+        },
+      });
+      Object.assign(this, {
+        ShapeType,
+        defineLayout(input) {
+          const { name, width, height } = options('pres.defineLayout', input);
+          check(typeof name === 'string' && name.length, 'pres.defineLayout', 'name', name);
+          layouts.set(name, { cx: dimension(width, 'width'), cy: dimension(height, 'height') });
+        },
+        addSlide(input = {}) {
+          options('pres.addSlide', input);
+          const { name, part } = backend.blankDeckInfo.masters[0].layouts[6];
+          const existing = { master: 0, layout: 6, name, part };
+          const record = { layout: { existing }, hidden: false, notes: null, objects: [] };
+          slides.push(record);
+          return slideModel(record, slideSize);
+        },
+        async write(input = {}) {
+          const type = outputType(input);
+          // src/gen-xml.ts:1522-1523
+          const created = clock().toISOString().slice(0, 19) + 'Z';
+          const plan = { version: 1, base: null, created, presentation: { slideSize, props }, slides };
+          let bytes;
+          try {
+            bytes = await backend.build(null, JSON.stringify(plan));
+          } catch (cause) {
+            throw buildError(cause);
+          }
+          return convert(bytes, type);
+        },
+      });
+      return facade(this, 'pres');
+    }
+  };
+}
