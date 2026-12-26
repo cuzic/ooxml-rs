@@ -138,6 +138,7 @@ SDK attribute entries 8510, joined to an XSD default 1511, dropped as DefaultMis
   [dml] Write a:CT_SRgbColor/a:srgbClr -> RgbColorModelHex (1 slots, 2 attrs)
   [dml] Read a:CT_ScRgbColor/a:scrgbClr -> RgbColorModelPercentage (1 slots, 3 attrs)
   [dml] Write a:CT_SchemeColor/a:schemeClr -> SchemeColor (1 slots, 1 attrs)
+  [dml] Write a:CT_ShapeLocking/a:spLocks -> ShapeLocks (1 slots, 11 attrs)
   [pml] Write a:CT_ShapeProperties/p:spPr -> ShapeProperties (8 slots, 1 attrs)
   [wml] Write a:CT_ShapeProperties/pic:spPr -> ShapeProperties (8 slots, 1 attrs)
   [dml] Write a:CT_ShapeProperties/xdr:spPr -> ShapeProperties (8 slots, 1 attrs)

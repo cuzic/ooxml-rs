@@ -34,6 +34,7 @@ mod picture;
 mod preset_geometry;
 mod shape_properties;
 mod slide_settings;
+mod slide_number;
 mod text_box;
 pub use shape_properties::{GroupMut, ShapeFill};
 pub use slide_settings::SlideBackground;

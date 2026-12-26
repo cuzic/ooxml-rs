@@ -1,0 +1,930 @@
+# ADR-0037 — A PptxGenJS-compatible JavaScript API over ooxml-pptx
+
+- Status: **Accepted** (owner decision 2026-12-26; draft 6, see [Post-acceptance notes](#post-acceptance-notes))
+- Review: [round 1](0037-opus-review-round1.md) found seven Majors; draft 2 addresses them and the Minors. [Round 2](0037-opus-review-round2.md) found one Major; draft 3 addresses it and the Minors. [Round 3](0037-opus-review-round3.md) found one Major; draft 4 addresses it. [Round 4](0037-opus-review-round4.md) found one Major and three Minors; draft 5 addresses them. [Round 5](0037-opus-review-round5.md) converged with three Minors; draft 6 addresses them (§ "Revision history").
+- Date: 2026-12-26
+- Repository baseline: `6b357f59`
+- Owner decisions of 2026-12-26 are recorded in § "Owner decisions"; the owner answered Q1–Q8 on 2026-12-26 (§ "Open questions", § "Post-acceptance notes").
+- Tracks [#676](https://github.com/cuzic/ooxml-rs/issues/676) (G9 is decided here; G1–G8 are the Rust work this ADR builds on)
+- Depends on [ADR-0001](0001-lossless-round-trip-architecture.md) (locality), [ADR-0012](0012-pptx-phase2-slides-and-shapes.md) (slide and shape creation), [ADR-0016](0016-pptx-phase3-formatting-and-links.md) (formatting), [ADR-0021](0021-xlsx-browser-js-compatibility.md) (the compatibility-API precedent this ADR follows), [ADR-0028](0028-pptx-template-fill-wasm.md) (`ooxml-pptx-wasm`, `@ooxml-rs/pptx`), [ADR-0035](0035-pptx-slide-size.md) (slide size), [ADR-0036](0036-pptx-layout-creation.md) (layout creation)
+- Spike: `spikes/0037-pptxgenjs/` (S1, not yet run; every number this ADR leaves open is measured there)
+
+## Revision history
+
+Draft 2 addresses the [round 1 review](0037-opus-review-round1.md):
+
+- **M1** `"%"` resolves against the layout held by the slide since its `addSlide` call (layout
+  definitions: since `defineSlideMaster`), not the layout current at the add call. Option table,
+  §2 and acceptance criterion 2 corrected.
+- **M2** Table coordinates go through the ordinary 100 threshold first; the 20 test applies to
+  that result (and to the inch-floored default width). Option table and criterion 2 corrected.
+- **M3** §4b: section rules that keep ADR-0012 §5's invariant. On a loaded deck only new sections
+  appended at the end are allowed; adding to an existing section other than the last, and name
+  collisions (`Default-N` included), are refused. On blank decks, call orders that would break the
+  invariant are refused; upstream writes an inconsistent deck there, listed as a known difference.
+- **M4** §4: after `load`, only explicitly assigned presentation settings enter the plan; no
+  PptxGenJS defaults. A `pres.layout` different from the deck's size and `theme` are refused; no
+  size-changing extension. Q7 records this as the recommended answer. Criterion 7 checks docProps
+  and theme are unchanged.
+- **M5** §1: `inspect` returns the SHA-256 of the base; the plan carries it and `build` refuses a
+  different base. Rust re-resolves every reference to the base (layouts, sections, placeholders,
+  slide link targets). `hyperlink.slide` added to the plan sketch. Criterion 3 extended.
+- **M6** The plan carries the creation time (UTC from JS `Date`); Rust passes it in `NewOptions`.
+  Criterion 11: no `SystemTime::now()` on wasm32.
+- **M7** § "Conformance": the score's denominator is every demo slide, refusals count as failures;
+  slides are matched by a harness id per `addSlide` call; the demo setup is fixed; `DEFAULT`/`Blank`
+  and the SVG fallback PNG are known differences; upstream-defect slides use committed,
+  human-checked golden dumps.
+- **m1** §6: `compression` and output types follow the source; deprecated `write('base64')` is
+  accepted. **m2** Placeholders are addressed by type/idx; names work but several matches are
+  refused. **m3** With several masters, a duplicated layout name is refused; an extension option
+  names the layout part. **m4** §3 and §6 state the departures from ADR-0028 §7 and their reasons;
+  no instance sharing with `./bundle`. **m5** M1's evidence adds our own demo-style fixtures, one
+  case per contract option. **m6** Existing-layout indices refer to the deck before the plan is
+  applied. **nit1** SVG with an external `href` is refused.
+
+Draft 3 addresses the [round 2 review](0037-opus-review-round2.md):
+
+- **M1** The demo setup is fixed per milestone (§ "Running a demo"). The M1 modules
+  (`demo_text`, `demo_shape`, `demo_image`) use no `masterName`, so neither library runs
+  `createMasterSlides` for them; M2 and later modules run it, and a setup refusal fails every slide
+  of the module with the reason "setup refused". Setup APIs are recorded on every slide of the
+  module. The slides in M1's score are listed.
+- **m1** A refusal passes only when the slide's golden expects it with the same code; every other
+  refusal is a failure. § "Running a demo" and acceptance criterion 5 now say the same.
+- **m2** §4b: slides added before the first `addSection` join `Default Section` (#680); the
+  difference from upstream is a known difference.
+- **m3** Choosing the compression method per save is an M1 Rust prerequisite.
+- **m4** §1 and §4: a loaded deck with no docProps assignment gets no docProps write, including
+  `dcterms:modified`; criterion 7(c) requires a plan that adds nothing to build bytes identical to
+  the base. Blank decks write the plan's `created` as created and modified.
+- **m5** §2: SVG `url(...)` and `@import` in `<style>` elements and `style` attributes are
+  refused as external references, and `data:` URLs are refused too.
+- **nit1** The §2 table is separated from the following paragraph.
+
+Draft 4 addresses the [round 3 review](0037-opus-review-round3.md):
+
+- **M1** Every slide of the M1 demo modules starts with a one-row heading table, so no upstream
+  demo slide could count for M1. Following the review's option (a), the **heading table** form of
+  `addTable` (§ "Milestones", enumerated from the 13 calls in the three modules) moves to M1; every
+  other table option stays M2 and is refused at the call in M1. § "Running a demo" now lists the
+  slides in M1's score (10 slides) and why the other 3 are outside it, and § "Existing-deck tests"
+  states how criterion 7 runs at M1. This changes the owner's milestone split slightly; Q8 asks
+  for confirmation.
+
+Draft 5 addresses the [round 4 review](0037-opus-review-round4.md):
+
+- **M1** The heading table's frame follows the source: with a `colW` array and no `w`/`h`, the
+  frame is 75 % of the slide's captured width by 914,400 EMU (`src/gen-xml.ts:109, 180`), not the
+  default width and not the sum of the grid columns. Criterion 2 tests this case.
+- **m1** A border `pt` that is not a number becomes the upstream default 1 pt, as upstream does
+  (`src/gen-objects.ts:810`; the demos pass the string `"1"`). This is a stated exception to
+  §5's no-fallback rule and is listed in the compatibility table.
+- **m2** M1's `addImage` adds `objectName`, `rotate` and `shadow` (`none`, `outer`, `inner`; the
+  same `a:effectLst` form as shapes), each checked against the upstream output, so the
+  `demo_image` slides stay in M1's score (still 10 slides).
+- **m3** The `colW` rule is written out: always inches (no 100 threshold); a one-item array means
+  the same width for every column; any other length mismatch is refused (upstream warns and
+  drops `colW`), listed as a known difference.
+
+Draft 6 addresses the [round 5 review](0037-opus-review-round5.md), which converged:
+
+- **m1** `colW` follows `inch2Emu`: a value `> 100` is already EMU, anything else is inches
+  (`src/gen-utils.ts:77`), a different boundary from the `≥ 100` of `getSmartParseNumber`.
+  Criterion 2 tests `100` and `150`.
+- **m2** The shadow contract states upstream's substitutions: an explicit `0` (and any falsy
+  value) for `blur`, `offset`, `angle` or `opacity` becomes the default, as upstream does, and is a
+  stated exception to §5; out-of-range `angle`/`opacity` (upstream warns and substitutes) are
+  refused; the colour is a 6-digit hex value only and scheme names are refused.
+- **m3** The known-differences exclusion covers `cNvPr` ids, and names only of shapes whose name
+  the caller did not set; an `objectName` is compared.
+- The review's five "check in S1" items are listed in §8.
+
+## Context
+
+[PptxGenJS](https://github.com/gitbrent/PptxGenJS) is the most used JavaScript library for
+generating PowerPoint files. It only creates new files: there is no API to read or edit an
+existing deck (its source has no reader; § "Upstream comparison"). Applications that need to add
+generated slides to a corporate template today either give up the template or post-process the
+output with a second tool.
+
+ooxml-pptx can open any deck and edit it losslessly (ADR-0001), and since ADR-0012 it can create
+slides. #676 lists what it still lacks for PptxGenJS-style creation (images, shapes, body
+properties, tables, backgrounds, slide numbers, slide size, layouts) and tracks that Rust work.
+What remains is the JS layer: an API that PptxGenJS callers can adopt by changing an import, and
+an evidence trail that it produces the same slides.
+
+The ADR-0021 line did this for xlsx (SheetJS CE and ExcelJS) and the same principles apply: pin
+one upstream release, keep the upstream calling conventions in JS, put OOXML decisions in Rust,
+fail closed on anything not verified, and generate the compatibility table from the code.
+
+### Owner decisions (2026-12-26)
+
+1. **Target**: PptxGenJS **4.0.1**, pinned. For covered workflows migration is an import change
+   only (the ADR-0021 goal).
+2. **Differentiator**: open an existing `.pptx` and add slides with the PptxGenJS API, losslessly.
+   Creating from blank is also supported.
+3. **Pass criterion**: the python-pptx reading of our output means the same as that of
+   PptxGenJS's output, and the LibreOffice renderings differ by no more than a threshold. Byte
+   equality of the XML is not a goal. PptxGenJS's own defects (§ "Upstream comparison", output
+   quirks) are not reproduced.
+4. **Milestones**: M1 text, shapes, images, notes, slide settings, presentation settings; M2
+   tables and `defineSlideMaster`; M3 charts and M4 media, each in its own ADR.
+5. **Demos**: PptxGenJS's `demos/modules/demo_*.mjs` are vendored with MIT attribution and are
+   the input of the compatibility tests.
+6. **Execution**: implementation units go to herdr-cocla implement jobs (Codex or Muse); review
+   and merge follow the usual process.
+
+## Upstream comparison
+
+References are to the PptxGenJS git tag `v4.0.1` (source files under `src/`, declarations in
+`types/index.d.ts`). They were read, not run, except where stated.
+
+### API structure
+
+| Concern | PptxGenJS 4.0.1 |
+|---|---|
+| Entry | `export default PptxGenJS` (`types/index.d.ts:12`); callers write `import pptxgen from "pptxgenjs"; const pres = new pptxgen()` |
+| Model | Mutable object model. `addSlide()` returns a `Slide`; `slide.addText/addShape/addImage/addTable/addChart/addMedia/addNotes` push records onto the slide; nothing is serialized until export (`src/pptxgen.ts:659-712`, `src/slide.ts`) |
+| Presentation settings | `pres.layout` setter (`src/pptxgen.ts:119`), `defineLayout` (`:720-736`), `author/company/revision/subject/title` (defaults `PptxGenJS`, `:328-332`), `rtlMode`, `theme` |
+| Layouts | `defineSlideMaster({ title, background, objects, slideNumber })` (`src/pptxgen.ts:742`) creates a *layout* under PptxGenJS's single fixed master; `addSlide({ masterName })` selects it |
+| Sections | `addSection({ title })`, `addSlide({ sectionTitle })` (`src/pptxgen.ts:640-652, 693-710`) |
+| Export | `write(props)` → `Promise<string \| ArrayBuffer \| Blob \| Buffer \| Uint8Array>` (`src/pptxgen.ts:585`); `writeFile({ fileName })` writes with `node:fs` on Node and triggers a download in browsers (`:602-631`); `stream()`. Default output without `outputType` is a `Blob` (`:558-560`) |
+| Asynchrony | Only export is asynchronous. Image `path`s are fetched at export (Node `fs`/`https`, browser XHR; `src/gen-media.ts:54-102`) |
+
+### Option interpretation (JS-side, no XML structure involved)
+
+| Input | PptxGenJS rule | Source |
+|---|---|---|
+| `x y w h` | number `< 100` → inches × 914,400; `≥ 100` → already EMU; numeric string → number; `"NN%"` → share of the width/height of the layout **the slide captured at `addSlide`**; anything else → 0 | `src/gen-utils.ts:19-41`; the slide keeps `presLayout` from `addSlide` (`src/pptxgen.ts:679`, `src/slide.ts:63`) and text, shape and image coordinates are resolved at export against `slide._presLayout` (`src/gen-xml.ts:136-139`) |
+| layout-definition objects | same rule against the size current at `defineSlideMaster` (`src/pptxgen.ts:750`); the constructor's `DEFAULT` layout and master keep the constructor's 16:9 (`src/pptxgen.ts:334-347, 369`) | |
+| table `x y w h` | first the rule above (`< 100` inches, at add time against `slide._presLayout`, `src/slide.ts:231`, `src/gen-objects.ts:826-828, 901`); then a **result** `< 20` is treated as inches again. The second step matters for very small values and for the default width, `Math.floor(slideWidthInches − margins)` | `src/gen-objects.ts:899-910` |
+| line widths, shadow sizes, margins (pt) | × 12,700 | `src/gen-utils.ts:87-89` |
+| font size, spacing (pt) | × 100 | `src/gen-xml.ts:866, 878, 965, 985` |
+| rotation (degrees) | × 60,000, one `− 360` correction | `src/gen-utils.ts:97-99` |
+| `transparency` 0–100 | `a:alpha val = (100 − t) × 1000` | `src/gen-utils.ts:197` |
+| colour | 6-digit hex (leading `#` dropped, upper-cased) → `srgbClr`; `tx1 tx2 bg1 bg2 accent1–6` → `schemeClr`; anything else → **warning and `000000`** | `src/gen-utils.ts:136-159` |
+| text `margin` array | index 0→`lIns`, 1→`rIns`, 2→`bIns`, 3→`tIns`, unlike the TRBL order in the declarations | `src/gen-xml.ts:397-400` |
+| defaults | text colour `000000`, table font 12 pt, line colour `333333`, cell margin `[0.05, 0.1, 0.05, 0.1]` in | `src/core-enums.ts:16-32` |
+
+### Lenient inputs
+
+PptxGenJS warns and continues on many invalid inputs (34 `console.warn` calls in `src/`).
+Examples: an unknown `masterName` silently selects the default layout (`src/pptxgen.ts:670-673`);
+an unknown `sectionTitle` leaves the slide outside any section (`:695`); an invalid colour becomes
+black (`src/gen-utils.ts:152`). A few inputs throw (e.g. `src/gen-objects.ts:507, 680, 748`).
+
+### Output quirks
+
+Not reproduced (owner decision 3). Each is excluded from the comparison through a
+known-differences file (§ "Conformance").
+
+- `shadow.type: 'inner'` on a shape writes `<a:innerShdw …>` closed by `</a:outerShdw>`, which is
+  not well-formed XML (`src/gen-xml.ts:528-531`; the image path is correct).
+- `a:rPr` children are written as `ln, solidFill, highlight, uFill, effectLst, latin…`
+  (`src/gen-xml.ts:989-999`), against the schema order.
+- Placeholder types `pic` and `tbl` lose their `p:ph@type` because enum keys and values are
+  swapped (`src/core-enums.ts:744-751`, `src/gen-xml.ts:1361-1365`).
+- `p:cNvPr@id` is derived from object order, table number and fixed values (`25` for the slide
+  number), so ids repeat within a slide (`src/gen-xml.ts:175, 412, 559, 638, 705`).
+- `[Content_Types].xml` gets one slide-master override per slide, naming parts that do not exist
+  (`src/gen-xml.ts:1406-1408`); `jpg` is registered as `image/jpg` (`:1385`).
+- One `a:pPr` per run inside a paragraph (`src/gen-xml.ts:1269-1299`), `baseline` written as
+  `value × 50` (`:979`), image hyperlink targets not XML-escaped (`src/gen-objects.ts:515`).
+- Sections are written per section while `p:sldIdLst` is in creation order
+  (`src/gen-xml.ts:1816-1823`), so `addSection A; addSection B; addSlide({sectionTitle:'B'});
+  addSlide({sectionTitle:'A'})` produces a section list whose concatenation differs from the
+  slide order.
+- A notes slide is written for every slide whether or not it has notes (`src/pptxgen.ts:533-534`);
+  `slide.slideNumber` also writes a slide number into the master and the default layout
+  (`src/slide.ts:146-150`, `src/pptxgen.ts:410-416`).
+
+Output is not byte-reproducible upstream either: `core.xml` times and section UUIDs change on
+every export (`src/gen-xml.ts:1820`).
+
+## Decision
+
+Provide a browser ESM entry `@ooxml-rs/pptx/pptxgenjs` whose default export is a `PptxGenJS`
+class with the 4.0.1 calling conventions, plus one extension (`load`) for existing decks. JS owns
+the object model, option interpretation and validation of option shapes. Rust owns validation of
+values against OOXML, all package changes, and serialization.
+
+```js
+import pptxgen from '@ooxml-rs/pptx/pptxgenjs';   // was: from 'pptxgenjs'
+
+const pres = new pptxgen();
+pres.layout = 'LAYOUT_WIDE';
+const slide = pres.addSlide();
+slide.addText('Hello', { x: 1, y: 1, w: 4, h: 1, fontSize: 24, color: '0088CC' });
+const bytes = await pres.write({ outputType: 'uint8array' });
+```
+
+```js
+// Extension: add slides to an existing deck (Q1: static `load`).
+const pres = await pptxgen.load(templateBytes);
+pres.addSlide({ masterName: 'Title and Content' })
+    .addText('Added', { placeholder: { type: 'body' } });   // extension form, §4 (m2)
+const bytes = await pres.write({ outputType: 'uint8array' });
+```
+
+### 1. Record in JS, build once in Rust
+
+As in PptxGenJS, `add*` calls only record. `write()` (and `writeFile()`, `stream()`) turns the
+records into one normalized **deck plan** and makes one Wasm call:
+
+```ts
+build(base: Uint8Array | null, plan: DeckPlan): Uint8Array   // Wasm
+```
+
+`base` is `null` for a blank deck and the loaded bytes otherwise. Rust opens a private
+`Presentation` (from `base`, or `Presentation::new_with` at the plan's slide size, ADR-0035 §1),
+applies the plan through ooxml-pptx's public API, and returns the serialized package. Nothing
+outlives the call: on any `Err` no bytes are returned and the caller's `base` is untouched (Wasm
+receives a copy), so `Err ⇒ byte-identical` holds by construction, as in ADR-0028 §6.
+
+**Creation time (M6).** The plan carries `created`, the UTC time of the `write()` call taken from
+JS `Date` (ISO 8601, second precision). For a blank deck Rust passes it explicitly as
+`NewOptions.created`; `NewOptions::default()` calls `SystemTime::now()`
+(`crates/ooxml-pptx/src/new_deck.rs:29`), which panics on `wasm32-unknown-unknown`, so the Wasm
+crate never uses that default. A blank deck gets the plan's `created` as both `dcterms:created`
+and `dcterms:modified`. A loaded deck's docProps are written only when the caller assigned a
+docProps field (§4, m4); then `dcterms:modified` becomes `created`. With no assignment, neither
+`core.xml` nor `app.xml` is rewritten for properties, and `dcterms:modified` keeps its value.
+
+`load` additionally needs facts about the deck before any `add*` call: the slide size (for `"%"`
+coordinates and the table default width), layout names and their placeholders (for `masterName`
+and `placeholder`), and existing section names. A second, read-only function provides them:
+
+```ts
+inspect(bytes: Uint8Array): DeckInfo
+// { sha256, slideSize, slideCount,
+//   masters: [{ part, layouts: [{ part, name, placeholders: [{ name, type, idx }] }] }],
+//   sections: [{ name, slideCount }] }
+```
+
+The Wasm surface for this entry is these two functions. This deviates from "one function only"
+because every alternative either moves deck reading into JS or defers deck-dependent errors to
+`write()` (§ "Alternatives").
+
+**Base fingerprint and references (M5).** `load` copies the caller's bytes, so later changes to
+the caller's buffer do not reach the build. `inspect` returns the SHA-256 of the bytes; the plan
+carries it as `base.sha256`, and `build` refuses (`BaseMismatch`) when the `base` it receives has a
+different hash, or when a plan with a fingerprint gets `null` and vice versa. Even with a matching
+fingerprint Rust does not trust the plan's references: it re-resolves each one against the opened
+base and refuses a mismatch (§2). Every index into existing content (masters, layouts, sections,
+placeholders) refers to the deck **before** the plan is applied (m6); new layouts and sections are
+referenced by their position in the plan's own lists.
+
+#### Plan sketch (version 1)
+
+All lengths are EMU integers, font sizes hundredths of a point, angles 60,000ths of a degree,
+alpha 1,000ths of a percent. Colours are normalized. The plan is plain JSON except `media`, an
+array of `Uint8Array` referenced by index; how it crosses the boundary (serde-wasm-bindgen or JSON
+text plus a byte array) is decided by S1's measurements.
+
+```jsonc
+{
+  "version": 1,
+  "base": { "sha256": "…" },                                // null for a blank deck (M5)
+  "created": "2026-12-26T09:30:00Z",                        // UTC from JS Date (M6)
+  "presentation": {                                         // loaded deck: only explicit assignments (M4)
+    "slideSize": { "cx": 9144000, "cy": 5143500 },          // null = keep (loaded deck) or default
+    "rtl": false,
+    "props": { "title": "…", "subject": "…", "author": "…", "company": "…", "revision": "1" },
+    "themeFonts": { "major": "Arial", "minor": "Arial" }      // null = unchanged; always null after load
+  },
+  "layouts": [                                                // defineSlideMaster, ADR-0036
+    { "name": "MASTER_A", "background": { "solid": { "rgb": "F1F1F1" } },
+      "placeholders": [ { "name": "body", "kind": "body", "rect": { "x": 0, "y": 0, "cx": 1, "cy": 1 }, "prompt": "…" } ],
+      "objects": [ /* same object shapes as slides */ ], "slideNumber": null }
+  ],
+  "sections": [ { "title": "Intro" } ],                      // new sections, appended after existing ones (§4b)
+  "slides": [
+    { "layout": { "defined": 0 } /* or { "existing": { "master": 0, "layout": 3, "name": "Title and Content", "part": "/ppt/slideLayouts/slideLayout2.xml" } } */,
+      "section": { "new": 0 } /* or { "existing": 2, "name": "Appendix" } or null */,
+      "hidden": false,
+      "background": { "image": { "media": 0 } },
+      "slideNumber": { "rect": { … }, "run": { … } },
+      "notes": "Speaker notes",
+      "objects": [
+        { "kind": "shape", "name": "Text 1", "rect": { … }, "rot": 0, "flipH": false, "flipV": false,
+          "geometry": { "preset": "roundRect", "adj": [ ["adj", 16667] ] },
+          "fill": { "solid": { "rgb": "0088CC", "alpha": 50000 } }, "line": { "w": 12700, "solid": { "scheme": "accent1" }, "dash": "dash" },
+          "shadow": { "outer": { … } }, "link": { "url": "https://…", "tooltip": "…" },
+          // or "link": { "slide": 4 }: 1-based position in the final deck (existing + new slides), checked by Rust
+          "placeholder": null /* or { "type": "body", "idx": 1 } of the slide's layout */, "textBox": false,
+          "body": { "anchor": "ctr", "insets": [91440, 45720, 91440, 45720], "wrap": "square", "vert": "horz", "autofit": "none" },
+          "paragraphs": [ { "align": "l", "level": 0, "bullet": { "char": "•" }, "spaceBefore": null,
+                            "runs": [ { "text": "Hello", "sz": 2400, "b": true, "color": { "rgb": "0088CC" }, "font": "Arial" } ] } ] },
+        { "kind": "picture", "rect": { … }, "media": 1, "svgFallback": null, "crop": null, "altText": "…" }
+      ] }
+  ]
+}
+```
+
+The JSON Schema of the plan lives with the Rust types and is generated from them; a JS unit test
+checks the normalizer's output against it.
+
+### 2. PptxGenJS semantics in JS, OOXML validity in Rust
+
+The JS normalizer reproduces the option interpretation in the table above, each rule implemented
+next to a comment citing the PptxGenJS `file:line` it follows, and each with unit tests (the
+100 inch/EMU boundary; for tables the same boundary followed by the 20 test on its result and the
+inch-floored default width; `"%"` against the layout **the slide captured at `addSlide`**, or the
+size at `defineSlideMaster` for layout objects; colour normalization, transparency, the margin
+index order). Each slide record keeps the slide size it captured, so a later `pres.layout`
+assignment does not change how its coordinates resolve. Where code is ported closely rather than
+re-derived, the file carries the PptxGenJS MIT notice.
+
+Rust treats the plan as untrusted input. Before applying anything it checks: the version; every
+enum value; numeric ranges (`ST_Coordinate`, `ST_PositiveCoordinate`, `ST_SlideSizeCoordinate`,
+font size 100–400,000, alpha 0–100,000, angles); XML-legal characters in strings; index
+references (media, plan layouts, plan sections) in range; media bytes by magic number (PNG, JPEG,
+GIF; SVG as described below); and size limits on the plan and on each media item (limits set
+in S1).
+
+An SVG must be well-formed XML with an `svg` root and no DTD, and must not refer to anything
+outside itself, so the file never makes a viewer fetch a URL (round 1 nit1, round 2 m5). Refused:
+an `href` or `xlink:href` other than a same-document `#fragment`; in a `<style>` element or a
+`style` attribute, any `@import` and any `url(...)` whose target is not a `#fragment`. `data:`
+URLs are refused as well (they could embed further SVG or HTML that would need the same checks);
+an image that needs an embedded raster is refused rather than inspected.
+
+It then checks the plan against the base (M5), refusing with the plan path:
+
+| Reference | Check against the opened base |
+|---|---|
+| `base.sha256` | equals the SHA-256 of `base` (`BaseMismatch`) |
+| `layout.existing` | `master`/`layout` indices exist and the layout there has the given `name` and `part` (`LayoutMismatch`) |
+| `section.existing` | the index exists and has the given `name`, and it is the last existing section (§4b, `SectionMismatch`) |
+| `placeholder` | the slide's layout has exactly one placeholder with that `type`/`idx` (`PlaceholderNotFound`, `PlaceholderAmbiguous`) |
+| `link.slide` | 1 ≤ N ≤ existing slides + plan slides (`LinkSlideNotFound`) |
+
+Then it applies the plan with ooxml-pptx's public creation API. Refusals the
+API returns while applying (registry refusals, ADR-0036's `LayoutIdsExhausted`, …) abort the
+build with the same error shape.
+
+### 3. Placement (G9): only the public API of `ooxml-pptx`
+
+The compatibility layer lives in `crates/ooxml-pptx-wasm` (plan types, validation, application)
+and `packages/pptx` (the new entry). It uses only `ooxml-pptx`'s public API. `from_package` and
+other crate internals stay closed. Each operation the plan needs and the API lacks is added to
+`ooxml-pptx` as a public API with its own tests and refusals, under the #676 tracking issue, and
+works the same in Rust callers. The Rust plan code is ordinary Rust and is tested natively with
+`cargo test -p ooxml-pptx-wasm`.
+
+This departs from ADR-0028 §7, where the Wasm crate is a thin shell and the logic lives in
+`ooxml_pptx::template` (m4). The template's analysis and schema are format features that Rust and
+Python callers use too; the deck plan is shaped by one JS library's API (§ "Alternatives"), so it
+stays out of `ooxml-pptx`. The Rust operations it calls are still public `ooxml-pptx` APIs.
+
+Mapping of plan elements to the API (existing or tracked in #676):
+
+| Plan element | ooxml-pptx API |
+|---|---|
+| blank deck, slide size | `Presentation::new_with(NewOptions { slide_size })` (ADR-0035 §1) |
+| `pres.layout` after `load` | nothing: equal size is a no-op, a different size is refused (§4, M4) |
+| docProps, `rtl` | #683 (G5a); after `load` only explicitly assigned values |
+| theme fonts (blank deck only) | `master_theme_mut(0)` → `set_major_font` / `set_minor_font` |
+| slide | `add_slide(&layout, None)` |
+| shape, text | `add_shape` (#678), `add_text_box`, body properties (#679), paragraph and run formatting (ADR-0016), links (`set_link`, `set_action`) |
+| picture | `add_picture` (#677; SVG and crop under G1b) |
+| notes | `notes_mut_or_create(i).body_mut()` |
+| background, hidden, sections | #680 (G6) |
+| slide number | `add_slide_number` (#681; ADR-0012 Q5 stays the default for `add_slide`) |
+| table (heading form in M1, the rest in M2) | `add_table` (#682); M1 needs only the subset below |
+| `defineSlideMaster` (M2) | `add_layout(master 0, name)` + `layout_mut` (ADR-0036) |
+
+### 4. Existing decks: the `load` extension
+
+`load` is not a PptxGenJS API. It is excluded from the import-only migration claim and from the
+compatibility score and is tested separately (§ "Conformance").
+
+- `load(bytes)` copies the bytes, calls `inspect` and keeps both; `write()` passes the copy as
+  `base`. Existing slides are never touched; new slides are appended in call order.
+- **Presentation settings (M4).** An instance made by `load` starts with no presentation
+  settings: PptxGenJS's constructor defaults (`author`/`company` `PptxGenJS`, `title`/`subject`
+  `PptxGenJS Presentation`, `revision` `1`, `src/pptxgen.ts:328-332`) are not applied, and only
+  properties the caller assigns after `load` enter the plan. So `load` → `write` leaves docProps
+  as they were (apart from the counts ADR-0012 §7 keeps current when slides are added), including
+  `dcterms:modified` (m4). A build whose plan adds nothing returns bytes identical to the base.
+  - `pres.layout` or `defineLayout` with the deck's current size is accepted and changes nothing.
+    A different size is refused at the assignment (`INVALID_VALUE`): ADR-0035 §2 would change
+    `p:sldSz` and leave every existing object where it was, which boilerplate such as the demos'
+    `pptx.layout = "LAYOUT_WIDE"` (`demos/modules/demos.mjs:45`) would trigger by accident. There
+    is no size-changing extension; adding one is a separate owner decision if a caller needs it
+    (Q7, decided).
+  - `pres.theme` is refused: it would restyle every existing slide through the shared theme.
+  - `rtlMode` and the docProps fields are written only when assigned.
+- **Layouts.** `addSlide({ masterName })` resolves first to layouts defined in this session, then
+  to the deck's layouts by `p:cSld@name`. No match is refused (`NOT_FOUND`). Several matches —
+  typical when several masters each have a `Title Slide` — are refused (`AMBIGUOUS`, m3); the
+  extension option `addSlide({ layoutPart: '/ppt/slideLayouts/slideLayout7.xml' })` names the
+  layout part exactly (part names come from `inspect`). `addSlide()` with no `masterName` on a
+  loaded deck uses the first master's layout with `type="blank"`; when that master has none or
+  several, the call is refused (`NOT_FOUND` / `AMBIGUOUS`) (Q2, decided).
+- **Placeholders (m2).** The extension form `addText(…, { placeholder: { type, idx } })` selects the
+  chosen layout's placeholder by `p:ph@type` and/or `@idx` (`type` alone is enough when it is
+  unique, e.g. `title`). The upstream string form `placeholder: name` also works and matches the
+  placeholder's shape name (`p:cNvPr@name`, as PptxGenJS does for its own layouts), but PowerPoint
+  names such as `Content Placeholder 2` vary by locale and need not be unique, so a name matching
+  several placeholders is refused (`AMBIGUOUS`). The text fills the slide placeholder `add_slide`
+  cloned for it.
+- `defineSlideMaster` adds a layout under the deck's first master (ADR-0036). A title equal to an
+  existing layout name in any master is refused, so `masterName` stays unambiguous.
+- Locality: every part the plan does not need to touch is byte-identical (ADR-0001 T1/T2). The
+  parts a build may touch are `presentation.xml` and its relationships, `[Content_Types].xml`,
+  `docProps/app.xml` (counts, and assigned fields), `docProps/core.xml` (assigned fields only), the
+  first master and its relationships (new layouts), and new parts. The theme is never touched
+  after `load`.
+
+On a blank deck `addSlide()` without `masterName` uses the built-in template's Blank layout
+(ADR-0012 §8; `layouts()[6]`), the closest equivalent of PptxGenJS's `DEFAULT` layout. Blank decks
+apply PptxGenJS's constructor defaults as upstream does.
+
+### 4b. Sections (M3)
+
+ADR-0012 §5's invariant holds for every output: concatenating the sections' `p14:sldId` lists
+gives `p:sldIdLst`. New slides are appended to `p:sldIdLst` in call order and are never
+reordered, so a new slide can only join the **last** section at the time it is added.
+
+- **Loaded deck.** `addSection` appends a new section after all existing ones; `order` (which
+  splices into the list, `src/pptxgen.ts:650`) is refused when it would place the section before
+  an existing one; its index counts the existing sections too. `addSlide({ sectionTitle })` is
+  accepted for the last section (existing or new) and refused for any other
+  (`SECTION_ORDER`). A section title equal to an existing section name is refused, and so is a
+  `Default-N` section that upstream would create for a slide without `sectionTitle`
+  (`src/pptxgen.ts:697-710`) when that name is taken. A slide without `sectionTitle` on a deck
+  with sections joins the last section if it is a `Default-N` created in this session, otherwise
+  a new `Default-N` (upstream's rule); on a deck without sections it gets no section.
+- **Blank deck.** The same rule: a call that would add a slide to a section other than the last
+  is refused at the call. Upstream accepts these call orders and writes a deck that breaks the
+  invariant (§ "Upstream comparison"); the compatibility table lists them as a known difference.
+- **Slides before the first section (m2).** When the first `addSection` happens while the deck
+  (blank, or loaded without sections) already has slides, those slides are put in a section named
+  `Default Section` ahead of the new one, as #680's `add_section` does, so the invariant holds.
+  Upstream leaves them outside every section (`src/pptxgen.ts:693-710` does nothing while there
+  are no sections), so its section list differs from ours; this is a known difference in the
+  compatibility table and in `known-differences.json`.
+
+### 5. Fail closed, at the add call
+
+An option that is not supported, or a value PptxGenJS would only warn about, is refused when the
+`add*` call (or property assignment) happens, with a contextual error. Nothing is silently
+ignored and no fallback (black for an invalid colour, the default layout for an unknown
+`masterName`) is applied. Errors that need the deck (an unknown `masterName` on a loaded deck) are
+also raised at the call, thanks to `inspect`. What can only fail in Rust or on I/O (an image
+`path` that cannot be fetched, media bytes that are not an image, a registry refusal) rejects the
+`write()` Promise; the recorded model is unchanged, so the caller can fix and retry.
+
+```ts
+class PptxGenJSCompatError extends Error {
+  code: 'UNSUPPORTED_API' | 'UNSUPPORTED_OPTION' | 'INVALID_VALUE' | 'NOT_FOUND'
+      | 'AMBIGUOUS' | 'SECTION_ORDER'                                           // JS-side
+      | 'MEDIA_FETCH' | 'BUILD';                                                  // write()
+  api?: string;      // 'slide.addShape'
+  option?: string;   // 'shadow.type'
+  value?: unknown;   // 'inner' (truncated for display)
+  path?: string;     // plan JSON Pointer, for BUILD: '/slides/2/objects/0/rect/cx'
+  rustCode?: string; // for BUILD: the Rust error kind, e.g. 'ValueOutOfRange'
+}
+```
+
+Which options each API accepts is declared in one option-contract module
+(`packages/pptx/pptxgenjs-option-contracts.mjs`, following `packages/xlsx/*-option-contracts.mjs`).
+The normalizer rejects every key not in the contract. The compatibility table (API and option →
+supported, refused, intended difference, milestone) is generated from the contract and
+`types/index.d.ts` of 4.0.1 by `packages/pptx/generate-compat-table.mjs`, modelled on
+`packages/xlsx/generate-compat-table.mjs`, with a `--check` mode in CI.
+
+### 6. Initialization and asynchrony
+
+The entry initializes Wasm during ESM evaluation with top-level await, one instance per realm,
+shared with `./template` when both are imported (ADR-0021 § "Tree shaking"). Constructors,
+`addSlide`, `add*` and setters stay synchronous, as upstream. `write`, `writeFile` and `stream`
+return Promises, as upstream. `load` returns a Promise (it may need to read a `Blob`). Supported
+browsers and bundlers are those S1 shows to work.
+
+This departs from ADR-0028 §7, whose `./template` entry initializes on first use (m4). A
+PptxGenJS caller's `addSlide`/`add*` calls are synchronous and `inspect` must run before them, so
+initialization cannot wait for the first asynchronous call; ADR-0021 chose top-level await for the
+same reason. `./template` keeps its lazy initialization; when both entries are imported they share
+the instance, created by whichever runs first. `./bundle` (Wasm inlined as base64) has its own
+instance and shares nothing with this entry.
+
+Output types follow the source of `write()` (m1):
+
+- `outputType` in `arraybuffer`, `base64`, `binarystring`, `blob`, `nodebuffer` (Node only),
+  `uint8array`, `STREAM`; without `outputType` the result is a `Blob` (`src/pptxgen.ts:558-560`).
+- The deprecated string argument `write('base64')` is accepted as `outputType`
+  (`src/pptxgen.ts:587`).
+- `compression: true` takes effect only for the default `Blob` output and for `STREAM`; with an
+  explicit `outputType` upstream passes no compression option (`src/pptxgen.ts:553-557`) and the
+  parts are stored. Ours follows that rule for the parts the build writes; parts copied from a
+  loaded deck keep their compression (as ADR-0021's ZIP-compression note does for xlsx). Choosing
+  the method per save in ooxml-pptx is a Rust prerequisite (guess: the xlsx option can be reused).
+
+### 7. Compatibility harness
+
+Described in § "Conformance". Semantic comparison runs on every PR in CI; rendering comparison
+needs LibreOffice and runs in a separate job or by hand; PowerPoint is checked at milestones.
+
+### 8. Numbers come from spike S1
+
+This ADR fixes no threshold, size or support matrix. Spike S1 (`spikes/0037-pptxgenjs/`)
+measures them before M1's first implementation unit merges, and its results are added to this
+ADR as a note:
+
+- the pixel-difference metric and threshold (from the noise between repeated LibreOffice renders
+  of the same file, and between PptxGenJS output and the same file re-saved by LibreOffice);
+- Wasm size (raw, gzip) of `build` + `inspect`, with and without the template feature, and the
+  JS entry size;
+- initialization time and `build` time for each demo module and for a loaded 50-slide deck;
+- browsers and bundlers where top-level-await initialization works (at least Chromium, Firefox,
+  WebKit; Vite, webpack, esbuild, Rollup);
+- plan transfer cost (serde-wasm-bindgen vs JSON text);
+- inherited-style differences between the built-in template and PptxGenJS's master (default text
+  style, theme colours and fonts) and their effect on rendering of unformatted text (guess: small,
+  since both use the Office theme and an 18 pt default, unverified);
+- initial scores: the semantic harness run against `main` at S1 time.
+
+Output behaviour that reading the source cannot settle (round 5); S1 checks each and records
+whether it needs a known difference or affects the threshold:
+
+1. How LibreOffice and PowerPoint draw the heading table whose frame (9,144,000 wide on
+   `LAYOUT_WIDE`) differs from its grid total (11,274,552), and which one they keep after a re-save.
+2. How both renderers compute the height of rows written as `<a:tr h="0">`.
+3. Whether the `a:srcRect` written for image `sizing` (`contain`, `cover`, `crop`;
+   `src/gen-xml.ts:599`) reads back through python-pptx's `crop_*` as the dump expects.
+4. Upstream's values when one `shadow` object is passed to two images or shapes, or `write()` is
+   called twice: the export rewrites the options to EMU in place (`src/gen-xml.ts:616-619`), so
+   the second use may convert again. If so, it becomes a known difference (the M1 demos use a
+   separate object per shadow and are unaffected).
+5. Whether the 1 pt border from the `pt` substitution (`<a:lnB w="12700">`) renders the same as
+   upstream; line widths are near the rendering threshold.
+
+## Milestones
+
+| Milestone | Scope | Rust prerequisites (#676) |
+|---|---|---|
+| **M1** | heading table (below); `new pptxgen()`, `layout`, `defineLayout`, `author/company/revision/subject/title`, `rtlMode`, `theme`; `addSlide`, `addSection`; `slide.background`, `hidden`, `slideNumber`; `addText` (runs, paragraphs, bullets, spacing, tab stops, body properties, links, `shape`), `addShape` (preset geometry, `rectRadius`, fill, line, outer/inner shadow, rotation, flips, links), `addImage` (PNG/JPEG/GIF/SVG, `sizing`, `rounding`, `transparency`, `altText`, `objectName`, `rotate`, `shadow`, links; see below), `addNotes`; `write`, `writeFile`, `stream`; `load` | G1, G1b, G3, G4, G5 (ADR-0035, #683), G6, G7; choice of ZIP compression method per save (§6); the part of G2 (#682) the heading table needs |
+| **M2** | `addTable` beyond the heading form (several rows, runs, spans, fills, `rowH`, `w`/`h`, `valign`, fonts, links, table-level cell options); `defineSlideMaster` (ADR-0036, under the existing master); `autoPage` table splitting reproduced in JS from `src/gen-tables.ts` as its own unit | G2, G8 |
+| M3 | `addChart` — separate ADR (G10) | — |
+| M4 | `addMedia` — separate ADR (G11) | — |
+
+**Heading table (M1, Q8).** Each slide of `demo_text`, `demo_shape` and `demo_image` begins with
+`slide.addTable([[{ text: "…", options: BASE_TEXT_OPTS_L }, BASE_TEXT_OPTS_R]], BASE_TABLE_OPTS)`
+(`demo_text.mjs:31, 115, 223, 333, 432, 470`; `demo_shape.mjs:40, 125`; `demo_image.mjs:37, 193,
+246, 283, 304`), with the options of `demos/modules/enums.mjs:19, 29-33`. M1 accepts exactly this
+form; anything else in `addTable` is refused at the call with `UNSUPPORTED_OPTION` (or
+`UNSUPPORTED_API` for a shape the contract does not describe):
+
+| Part | Accepted in M1 |
+|---|---|
+| rows | exactly one row |
+| cells | `{ text: string, options }` objects (a plain string cell is not used by the demos and stays M2); `text` is a string, not a run array; no `colspan`/`rowspan` |
+| cell `options` | `color` (hex or scheme), `margin` (a number; the upstream rule "`≥ 1` means points" applies, `src/gen-xml.ts:320-329`), `align` (`left`/`center`/`right`), `border` as a four-item array whose items are `null`, `0` or `{ pt, color }` (falsy items become `type: 'none'`, `src/gen-objects.ts:793-802`; written as in `src/gen-xml.ts:344-362`). In `{ pt, color }`, a `pt` that is not a number (the demos pass the string `"1"`) becomes the default 1 pt whatever its value, as upstream does (`src/gen-objects.ts:810`); a numeric `pt` is used as given |
+| table options | `x`, `y` (the table coordinate rule of § "Upstream comparison"), `colW` as an array of numbers (rule below) |
+
+**`colW` (m3, round 5 m1).** Each grid column is `inch2Emu(colW[i])` (`src/gen-xml.ts:195`).
+`inch2Emu` returns a number `> 100` unchanged, as EMU, and converts anything else from inches
+(`src/gen-utils.ts:74-80`, the test at `:77`). The boundary differs from the `≥ 100` of
+`getSmartParseNumber`: `colW: [100]` is 100 inches (91,440,000 EMU),
+`colW: [150]` is 150 EMU, and the table's `x`/`y` rule does not apply to `colW`. A one-item array with several
+columns means that width for every column (`src/gen-objects.ts:891-894`). Any other length that
+differs from the number of cells in the row is refused with `INVALID_VALUE`; upstream warns and
+drops `colW` (`src/gen-objects.ts:895-898`). This is a known difference in the compatibility
+table.
+
+**Frame size (M1).** With a `colW` array and no `w`, `addTableDefinition` leaves `opt.w` unset
+(`src/gen-objects.ts:877-904`; the default width at `:903` applies only when neither `colW` nor
+`w` is given). At export the frame's `cx` starts as 75 % of the width the slide captured at
+`addSlide` (`src/gen-xml.ts:109`) and, with no `h`, `cy` is written as 914,400 EMU
+(`src/gen-xml.ts:180`). So the heading table's frame is `0.75 × slide width` by 914,400 EMU
+(9,144,000 × 914,400 on `LAYOUT_WIDE`) while its grid columns sum to `inch2Emu(9) +
+inch2Emu(3.33)` = 11,274,552 EMU; the frame and the grid do not match, and ours reproduces both
+values exactly. Other defaults for omitted options (table font 12 pt, row height 0) apply as in
+M2. The plan and Rust side are the M2 ones restricted to this form, so M2 widens the contract
+without changing the plan format.
+
+**Exception to §5 (m1).** The border `pt` substitution above is the one place where a value is
+replaced instead of refused: the M1 demos depend on it, and upstream substitutes silently, without
+a warning. The compatibility table lists it as an exception.
+
+**`addImage` additions (m2).** Checked against the upstream output:
+
+| Option | Upstream output | Source |
+|---|---|---|
+| `objectName` | `p:pic/p:nvPicPr/p:cNvPr@name`, XML-escaped; default `Image N` (N = number of images already on the slide) | `src/gen-objects.ts:404`, `src/gen-xml.ts:559` |
+| `rotate` | `a:xfrm@rot` = degrees × 60,000 (one `− 360` correction), with `flipH`/`flipV` as for shapes | `src/gen-objects.ts:456-458`, `src/gen-xml.ts:153-155, 607`, `src/gen-utils.ts:97-99` |
+| `shadow` | `type: 'none'` writes nothing; otherwise `p:spPr/a:effectLst` with `a:outerShdw` (adds `sx sy kx ky algn="bl" rotWithShape="0"`) or `a:innerShdw` (correctly closed on pictures), `blurRad`, `dist` (pt × 12,700, defaults 8 and 4), `dir` (degrees × 60,000, default 270), `a:srgbClr` with `a:alpha` (opacity × 100,000, default 0.75) | `src/gen-objects.ts:461`, `src/gen-xml.ts:614-627` |
+
+**Shadow values (round 5 m2)**, for pictures and shapes alike. The export writes `blur || 8`,
+`offset || 4`, `angle || 270` and `opacity || 0.75` (`src/gen-xml.ts:616-619`; shapes
+`:521-524`), so an explicit `0` becomes the default. `correctShadowOptions` replaces an `angle`
+outside 0–359 or an `opacity` outside 0–1 with the default after a warning and rounds `angle` to
+an integer (`src/gen-utils.ts:242-263`), and writes the colour with a leading `#` removed but
+otherwise as given into `a:srgbClr` (`:266-272`, `src/gen-xml.ts:624`), bypassing
+`createColorElement`. Ours:
+
+- an explicit `0` (or other falsy value) for `blur`, `offset`, `angle` or `opacity` is replaced by
+  the default, as upstream. This is a stated exception to §5 (the substitution happens without a
+  warning, and callers who write `blur: 0` get upstream's output); the compatibility table lists
+  it with the border `pt` exception;
+- `angle` outside 0–359 and `opacity` outside 0–1, and non-numeric values, are refused with
+  `INVALID_VALUE` (upstream warns and substitutes); `angle` is rounded as upstream;
+- `color` must be a 6-digit hex value (a leading `#` is removed, as upstream); scheme names and
+  anything else are refused, because upstream would write them into `srgbClr` as invalid XML
+  values.
+
+The plan uses the shape `shadow` element for pictures too, and Rust writes it with the same
+`a:effectLst` code as #678 (G3). `demo_image` 01 (`objectName`), 04 (`rotate`) and 05 (`shadow`
+with `none`, `inner` and `outer`; `demo_image.mjs:57, 292-294, 316-332`) therefore stay in M1's
+score.
+
+Refused in M1/M2 and listed in the table: `CUSTOM_GEOMETRY` shapes, text `glow` and `outline`
+(ADR-0016 excludes text effects), `tableToSlides` (browser DOM), and every chart and media call.
+A follow-up may add any of them with a note here.
+
+## Conformance
+
+### Inputs
+
+- `packages/pptx/test/pptxgenjs/upstream/`: `demos/modules/demo_*.mjs`, `enums*.mjs`,
+  `masters.mjs` from tag `v4.0.1`, with PptxGenJS's `LICENSE` and a `NOTICE` naming the tag and
+  commit. The only edit is `IMAGE_PATHS` in `enums.mjs` (`demos/modules/enums.mjs:49`), which
+  points at remote URLs; it is rewritten to local files so both libraries read the same bytes
+  offline. The edit is recorded in `NOTICE`. The images themselves are not covered by the
+  repository's MIT licence (several are photographs and logos). Per Q6 (decided), only images
+  whose licences allow redistribution are vendored, with their licences in `NOTICE`; the rest are
+  replaced by generated images of the same format and pixel size, used by both libraries.
+- `pptxgenjs@4.0.1` as an exact-pinned devDependency of `packages/pptx`, never shipped.
+
+- Our own demo-style fixtures (m5) under `packages/pptx/test/pptxgenjs/cases/`: one generated
+  case per option in the contract (each on its own slide, with values at and around every
+  boundary), plus hand-written cases for combinations the upstream demos do not cover. The M1
+  demo modules alone have 13 `addSlide` calls; the generated cases are what makes M1's evidence
+  cover the contract. They run through the same harness and comparisons and are scored in their
+  own scoreboard row.
+
+### Running a demo
+
+**Setup.** Upstream demos assume `execGenSlidesFuncs` (`demos/modules/demos.mjs:31-69`): docProps
+assignments, `pptx.layout = "LAYOUT_WIDE"`, then `createMasterSlides(pptx)` (`masters.mjs`, i.e.
+`defineSlideMaster`, an M2 API), then the module function. The harness fixes the setup per
+module, identically on both libraries, and calls `write()` with `outputType: 'nodebuffer'` instead
+of `writeFile`:
+
+| Module | Setup |
+|---|---|
+| `demo_text`, `demo_shape`, `demo_image` (M1) | docProps assignments and `pptx.layout = "LAYOUT_WIDE"`; **no** `createMasterSlides`. These modules use no `masterName` (none occurs in the three files), so the layouts it defines would be unused and the slides' meaning is the same |
+| `demo_master`, `demo_table` and later modules (M2+) | the full upstream sequence, `createMasterSlides` included |
+
+The setup's APIs and options are recorded on every slide of the module, so a slide's milestone
+includes its setup. If any setup call is refused, every slide of the module fails with the reason
+"setup refused" (before M2 this is the case for every M2+ module).
+
+M1's score therefore consists of the slides of `demo_text`, `demo_shape` and `demo_image` whose
+recorded APIs and options (setup included) are all M1, plus the M1 generated cases. From the
+v4.0.1 sources (read, not run; the harness's recorded classification is authoritative and a
+discrepancy is a bug to fix in this list or the contract):
+
+| Module | Slide (`genSlideNN`) | In M1's score | Reason if not |
+|---|---|---|---|
+| `demo_text` | 01, 02, 03, 05, 06 | yes | |
+| `demo_text` | 04 | no | text `outline` and `glow` (`demo_text.mjs:404, 416`) |
+| `demo_shape` | 01, 02 | no | `CUSTOM_GEOMETRY` (`demo_shape.mjs:47, 149`) |
+| `demo_image` | 01, 02, 03, 04, 05 | yes | |
+
+That is 10 of the 13 slides; the other 3 stay in the denominator as failures until the refused
+features get their own follow-up.
+
+**Matching.** A test-only build hook (not exported from the package) gives every `addSlide` call
+a harness id in call order, on both libraries, and records per id the APIs and options used and
+any refusal. Slides are matched by id, not by position, so a refused `addSlide` or extra slides
+from `autoPage` do not shift the others; an `addSlide` refused in ours is a failed slide whose id
+has no output. `autoPage` slides get ids derived from the table call that created them.
+Presentation-level refusals (setup, `pres.layout`, `defineSlideMaster`) fail every slide of the
+module, unless the golden expects them (below).
+
+**Score.** The denominator is every slide of every vendored demo module (M3/M4 modules
+included). A slide passes when it had no refusal and passes both comparisons below. A refusal is a
+failure, with one exception: a slide whose golden (a person-checked expectation, § "Semantic
+comparison") expects a refusal passes when it is refused with the same `code`. The scoreboard also shows, per slide, the milestone of every API and
+option it used (from the contract), so "all M1 slides pass" is computed, not chosen: an M1 slide is
+one whose recorded APIs and options are all M1 in the contract.
+
+### Semantic comparison (CI, every PR)
+
+`packages/pptx/test/pptxgenjs/dump.py`, run with `python3 -I` and python-pptx 1.0.2 (the existing
+oracle pin), writes one JSON document per file. Per slide: layout name, hidden flag, background,
+section, notes text; per shape in z-order: kind (`sp`, `pic`, table frame), placeholder type and
+layout placeholder name (not `idx`), position and size (±1 EMU), rotation and flips, preset and
+adjustments, fill and line (type, colour, alpha, width, dash), shadow, body properties
+(anchor, insets, wrap, vert, autofit), paragraphs (alignment, level, bullet, spacing) and runs
+(text, size, bold, italic, underline, strike, baseline, colour, font, link target), table cells
+(text with runs, spans, fills, borders, margins), picture SHA-256, crop and alt text. Where
+python-pptx has no accessor (alpha, shadow, bullets) the script reads the shape's XML with lxml.
+Per deck: slide size, core properties, section list.
+
+The two dumps must be equal after applying `known-differences.json`, which lists each excluded
+field with its reason: the upstream defects above, `cNvPr` ids, the names of shapes whose name the
+caller did not set (upstream's `Text N`/`Image N`/`Table N` defaults; a name given with
+`objectName` is compared, round 5 m3), notes slides PptxGenJS
+writes empty, slide-number copies in its master and layout, the 11 template layouts a blank deck
+of ours carries, section UUIDs and times, the default layout's name (`DEFAULT` upstream, `Blank`
+in our template; `src/core-enums.ts:26`, `src/pptxgen.ts:346` and ADR-0012 §8), and the SVG fallback image (upstream
+rasterizes the SVG with a canvas in browsers and, in Node, stores the SVG bytes themselves under
+the PNG relationship, `src/gen-media.ts:56-60, 104-111`; the dump compares the `svgBlip` image's
+SHA-256 and only the presence of a fallback). Each entry names the PptxGenJS `file:line` it comes
+from. A new entry needs review like code.
+
+**Upstream-defect slides.** Where upstream output is malformed or breaks an invariant (the inner
+shadow, the section order of §4b), its dump is not a usable reference, and a reference built from
+our own plan would compare us with ourselves. For those slides a **golden dump** is committed
+(`packages/pptx/test/pptxgenjs/golden/<module>/<id>.json`): written once from the demo's source
+and the PptxGenJS semantics, and checked by a person against a rendering before commit. Where
+this ADR requires a refusal (the section order of §4b), the golden records the expected error
+`code` instead of a dump, and the slide passes only when ours refuses with that code.
+
+### Rendering comparison (separate job, LibreOffice)
+
+Both files are rendered by a pinned LibreOffice in a pinned container with fixed fonts
+(`soffice --headless --convert-to pdf`, then rasterized at a fixed DPI), and each slide image pair
+is compared with S1's metric and threshold. A slide whose upstream output is malformed (the inner
+shadow defect) is compared against a committed golden PNG approved by a person together with its
+golden dump, never against a rendering of our own output. The job runs on
+`workflow_dispatch` and on changes to `packages/pptx/src/pptxgenjs*` and
+`crates/ooxml-pptx-wasm` (guess: too slow for every PR; S1 measures it).
+
+### Existing-deck tests (the extension)
+
+For each fixture deck (repository fixtures under `reference/fixtures/pptx/` and a deck made in
+PowerPoint): `load`, run each demo on top, then check that (a) every part outside § 4's list is
+byte-identical to the input; (b) the dumps of the added slides equal those of the same demo on a
+blank deck for every explicitly set property (inherited values legitimately differ); (c) the
+original slides' dumps are unchanged, and so are the deck's core and app properties (apart from
+ADR-0012 §7 counts) and every theme part when the caller assigned none of them (M4), and a plan
+that adds nothing (`load` then `write` with no other call) builds bytes identical to the base, with
+`dcterms:modified` unchanged (m4); (d) a build
+refused in Rust returns no bytes and the input is unchanged. The demo setup's
+`pptx.layout = "LAYOUT_WIDE"` is replaced by nothing for these runs, since §4 refuses a size
+change; a separate test asserts that refusal on a 4:3 fixture. For (b) the blank reference run
+uses `defineLayout` with the fixture's slide size, so `"%"` coordinates resolve the same way.
+
+At M1 these tests run the three M1 modules on each fixture. Every API they use is M1 once the
+heading table is (§ "Milestones"): `addSection` (a new section after the fixture's sections,
+§4b; fixtures must not already have sections named `Text`, `Shapes` or `Images`), `addSlide` with
+`sectionTitle` but no `masterName` (Q2's default layout; fixtures have a blank layout),
+`slideNumber`, notes, text, shapes and images. The 10 slides of M1's score are the slides (b)
+compares; the 3 refused slides exercise (d)-style refusals on a loaded deck (`Err` at the call,
+nothing recorded). So criterion 7 can be met at M1 without M2 APIs.
+
+### Scoreboard
+
+`docs/compat/pptxgenjs-scoreboard.md` is generated and committed: API and option coverage (from
+the option contract against `types/index.d.ts`), and per demo module the slides passing the
+semantic and the rendering comparison, with the date, LibreOffice version and threshold of the
+last rendering run. CI regenerates the coverage and semantic columns with `--check`; the rendering
+columns are updated by the rendering job's output and committed by hand.
+
+### PowerPoint
+
+At each milestone the demo outputs (blank and loaded) are opened in PowerPoint for Microsoft 365
+on the Windows VM: no repair prompt, PNG export, save and reopen (the ADR-0028 procedure).
+
+## Alternatives and consequences
+
+- **Keep the PptxGenJS object model in Rust** (Wasm classes for `Presentation`, `Slide`, …).
+  Rust would mirror an upstream JS API shape, and every option rule (`< 100` inches, `"%"`,
+  margin order) would live in Rust where JS callers cannot read it next to the upstream source.
+  JS has to keep a model anyway to make `add*` synchronous and cheap. Rejected.
+- **Fine-grained Wasm handle API** (`slide_add_text(handle, …)` per call, as the ExcelJS adapter
+  does with live handles). Every call crosses the boundary and stages a Rust edit; upstream
+  semantics are record-then-export, so live edits buy nothing, and failure isolation would need
+  ADR-0021's snapshot staging. One `build` keeps `Err ⇒ byte-identical` trivial. Rejected.
+- **`build` only, no `inspect`.** Possible: send `"%"` coordinates and `masterName` unresolved to
+  Rust. But `"%"` must use the size the slide captured at `addSlide` (upstream rule), deck-dependent
+  errors would surface only at `write()`, and the table default width needs the slide width in JS.
+  Reading the deck in JS instead duplicates parsing. Rejected in favour of a read-only `inspect`.
+- **Ignore unsupported options silently, or apply PptxGenJS's warning fallbacks.** Closer to
+  upstream for sloppy callers, but a deck that "worked" would differ from what the code says, and
+  the scoreboard would overstate coverage. Fail closed matches ADR-0021. Consequence: code that
+  relies on a fallback (an invalid colour, a misspelt `masterName`) must be fixed to migrate;
+  the compatibility table lists these as intended differences.
+- **Put the plan types in `ooxml-pptx`** (like `ooxml_pptx::template`, behind a feature), so the
+  Python binding could reuse them. The plan's shape follows PptxGenJS, not ooxml-pptx; keeping it
+  in the Wasm crate keeps the Rust API free of it. It can move later if another binding needs it.
+- **Open `from_package` / raw plan access to the compatibility layer.** Faster to write the
+  layer, but the layer would bypass the refusals and locality guarantees the public API carries,
+  and Rust callers would not gain the features. Rejected (G9).
+- **Reproduce PptxGenJS's XML byte for byte.** Would reproduce its defects and needs its fixed
+  master and theme, which contradicts the existing-deck goal. Rejected by the owner.
+- Consequences: the package's Wasm grows by the plan code and the creation API (S1 measures it;
+  if `./template` users object, the two entries can get separate Wasm builds by cargo feature).
+  Our blank decks carry the template's 11 layouts and its theme rather than PptxGenJS's single
+  layout; the semantic comparison excludes unused layouts.
+
+## Acceptance criteria for implementation
+
+1. S1 has run and its numbers are recorded here before M1's first unit merges; the rendering
+   threshold is fixed from S1 and changed only by an ADR note.
+2. Every JS option rule has a unit test citing the upstream `file:line`, including the 100
+   boundary, numeric strings, tables at `x: 50` (inches, through the 100 rule), `x: 150` (EMU;
+   the 20 test does not apply to the result), an omitted `w` with no `colW` (the inch-floored
+   default width, which the 20 test converts), a `colW` array with no `w`/`h` (frame 75 % of the
+   captured slide width × 914,400 EMU, grid from `inch2Emu(colW[i])`; e.g. the demos' heading
+   table on `LAYOUT_WIDE`: 9,144,000 × 914,400 frame, grid 8,229,600 + 3,044,952), `colW` of
+   length one, `colW` values `100` (inches) and `150` (EMU, `inch2Emu`'s `> 100` rule), a
+   mismatched `colW` length (refused), shadow `blur: 0`/`angle: 0`/`opacity: 0` (defaults),
+   out-of-range `angle`/`opacity` and scheme-name shadow colours (refused), a border `pt` given as a string (1 pt) and as
+   a number, and a sub-EMU inch value whose result is below 20, `"%"` with `pres.layout` changed between `addSlide` and the
+   `add*` call (the slide's captured size wins) and before `defineSlideMaster`, colours (hex with
+   and without `#`, scheme names, invalid → refused), transparency and the margin order.
+3. The Rust side refuses, with a plan path, each class of invalid plan: unknown version, unknown
+   field, bad enum, every range bound (both sides), invalid XML character, dangling index, media
+   that is not the declared kind, SVG with a DTD or an external `href`, oversize plan or media;
+   and each base check of §2: a different base or a missing/extra fingerprint, a layout index
+   whose name or part differs, a section that is not the last or has another name, a missing or
+   ambiguous placeholder, a slide link beyond the final slide count. Each refusal test
+   asserts that no bytes are produced and that a loaded `base` is unchanged. Each new check has a
+   hand-made mutation shown to fail a test.
+4. Every option outside the contract is refused at the call with `UNSUPPORTED_OPTION` and the
+   option path; the generated compatibility table is current (`--check`).
+5. The semantic harness runs in CI on every PR that touches `packages/pptx` or
+   `crates/ooxml-pptx-wasm`. M1 is complete when every slide classified M1 by § "Conformance"
+   (demo slides and our own generated cases) passes it, known differences applied and golden
+   dumps used where § "Conformance" requires them; likewise M2. A refusal counts as a failure
+   unless the slide's golden expects that refusal with the same code.
+6. The rendering job has run for the milestone with all compared slides under the threshold.
+7. The existing-deck tests (a)–(d) pass on at least three fixtures, one made in PowerPoint with
+   two masters and sections.
+8. The installed-tarball checks of ADR-0021 criterion 2 and 6 pass for the new entry (native ESM
+   and one bundler, Chromium and Firefox, a missing Wasm asset rejects the import, the entry does
+   not pull in `./template`'s JS).
+9. PowerPoint opens the milestone outputs without repair (§ "Conformance").
+10. New public Rust APIs added for this line are recorded in their ADRs' notes, as #676 requires.
+11. A blank-deck build runs in the `pptx-node` job and in the browser tests, and no code path of
+    `ooxml-pptx-wasm` reaches `SystemTime::now()` (a test with a wasm32 build of the crate, or a
+    lint, proves it); the output's `dcterms:created` equals the plan's `created`.
+12. Section tests: each §4b refusal on blank and loaded decks with `Err ⇒ nothing recorded`, and
+    every accepted call order produces a deck whose sections concatenate to `p:sldIdLst`.
+
+## Open questions
+
+All answered by the owner on 2026-12-26, each with the recommended option (§ "Post-acceptance
+notes"):
+
+- **Q1** Extension for existing decks: a static `await PptxGenJS.load(bytes)` that returns a new
+  instance (no half-initialized object). **Decided.**
+- **Q2** `addSlide()` without `masterName` on a loaded deck: the first master's layout with
+  `type="blank"`; refused when there is none or several. **Decided.**
+- **Q3** Entry `@ooxml-rs/pptx/pptxgenjs`, and also a single-file build with the Wasm inlined
+  for artifact pages, like `./bundle`. **Decided.**
+- **Q4** npm publication is decided separately, as for `@ooxml-rs/xlsx`. **Decided.**
+- **Q5** Node is a supported target: a `node` export condition, `writeFile` writing with
+  `node:fs` like `src/pptxgen.ts:620-625`, `nodebuffer` output, image `path`s read from the file
+  system and over `https`. **Decided.**
+- **Q6** Demo images: vendor only redistributable images; replace the rest with generated images
+  of the same format and pixel size. **Decided.**
+- **Q7** After `load`: only explicitly assigned settings are written; a different `pres.layout`
+  and `theme` are refused; a size-changing extension is a separate decision if needed.
+  **Decided.**
+- **Q8** The one-row heading table of § "Milestones" is in M1; the rest of `addTable` stays M2.
+  **Decided.**
+
+The numbers of § 8 (spike S1) are not decided yet; they remain acceptance criterion 1.
+
+## Sources
+
+- PptxGenJS `v4.0.1`: `src/pptxgen.ts`, `src/slide.ts`, `src/gen-objects.ts`, `src/gen-xml.ts`,
+  `src/gen-utils.ts`, `src/gen-media.ts`, `src/gen-tables.ts`, `src/core-enums.ts`,
+  `types/index.d.ts`, `demos/modules/`. MIT licence, Copyright (c) 2015-2022 Brent Ely.
+- [#676](https://github.com/cuzic/ooxml-rs/issues/676) and its child issues #677–#683.
+- ADR-0021 (option contracts, generated compatibility table, initialization), ADR-0028 (Wasm
+  package, PowerPoint check procedure).
+
+## Post-acceptance notes
+
+### Acceptance (owner, 2026-12-26)
+
+The ADR is accepted at draft 6 after five review rounds (round 5 converged). The owner answered
+the open questions with the recommended options:
+
+1. **Q1 Extension name.** Static `await PptxGenJS.load(bytes)` returning a new instance.
+2. **Q2 Default layout on a loaded deck.** `addSlide()` without `masterName` uses the first
+   master's `type="blank"` layout; none or several is refused.
+3. **Q3 Entry.** `@ooxml-rs/pptx/pptxgenjs`, plus a single-file build with the Wasm inlined
+   (like `./bundle`; it has its own Wasm instance, §6). Its export name is fixed in the
+   implementation PR and recorded here.
+4. **Q4 Publication.** Publishing to npm is decided separately, as for `@ooxml-rs/xlsx`.
+5. **Q5 Node.** Supported: `node` export condition, `writeFile` with `node:fs`, `nodebuffer`
+   output, image paths from the file system and `https`.
+6. **Q6 Demo images.** Only redistributable images are vendored; the others are replaced by
+   generated images of the same format and pixel size.
+7. **Q7 Settings after `load`.** Only explicitly assigned values are written; a different slide
+   size and `theme` are refused; a size-changing extension needs its own decision.
+8. **Q8 Milestones.** The one-row heading table moves into M1; the rest of `addTable` stays M2.
+
+Spike S1 has not run. Its numbers (§8) are still open and remain a condition for M1's first
+implementation unit (acceptance criterion 1).

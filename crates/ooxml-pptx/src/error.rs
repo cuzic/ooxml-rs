@@ -273,6 +273,14 @@ pub enum Error {
         /// Number of sections.
         count: usize,
     },
+    /// The slide already has a `p:ph type="sldNum"` placeholder:
+    /// [`crate::SlideMut::add_slide_number`] creates nothing.
+    #[error("the slide already has a slide number placeholder")]
+    SlideNumberExists,
+    /// The slide's layout has no `p:ph type="sldNum"` placeholder to
+    /// inherit geometry from, and no explicit rectangle was given.
+    #[error("the slide's layout has no slide number placeholder")]
+    NoSlideNumberPlaceholder,
     /// The bytes are not a PNG, JPEG or GIF image whose header gives a pixel
     /// size (ADR-0012 §4.5).
     #[error("unsupported image (PNG, JPEG and GIF are supported)")]
@@ -547,6 +555,8 @@ impl Error {
             Error::UnsupportedSections => "UnsupportedSections",
             Error::SectionsInconsistent => "SectionsInconsistent",
             Error::SectionIndexOutOfRange { .. } => "SectionIndexOutOfRange",
+            Error::SlideNumberExists => "SlideNumberExists",
+            Error::NoSlideNumberPlaceholder => "NoSlideNumberPlaceholder",
             Error::UnsupportedImage => "UnsupportedImage",
             Error::TableNotWellFormed(..) => "TableNotWellFormed",
             Error::CommentAnchoredTable { .. } => "CommentAnchoredTable",
@@ -652,6 +662,8 @@ impl Error {
             Error::UnsupportedSections => None,
             Error::SectionsInconsistent => None,
             Error::SectionIndexOutOfRange { .. } => None,
+            Error::SlideNumberExists => None,
+            Error::NoSlideNumberPlaceholder => None,
             Error::UnsupportedImage => None,
             Error::TableNotWellFormed(..) => None,
             Error::CommentAnchoredTable { .. } => None,
@@ -759,6 +771,8 @@ pub fn __error_samples() -> Vec<(Error, Option<&'static str>)> {
         (Error::UnsupportedSections, None),
         (Error::SectionsInconsistent, None),
         (Error::SectionIndexOutOfRange { index: 0, count: 0 }, None),
+        (Error::SlideNumberExists, None),
+        (Error::NoSlideNumberPlaceholder, None),
         (Error::UnsupportedImage, None),
         (Error::TableNotWellFormed(String::from("x")), None),
         (Error::CommentAnchoredTable { shape_id: 0 }, None),

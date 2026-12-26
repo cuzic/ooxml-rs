@@ -17923,6 +17923,369 @@ impl<'a> SchemeColorViewMut<'a> {
         self.0.remove::<HueModulation>()
     }
 }
+/// `a:CT_ShapeLocking/a:spLocks` — Shape Locks.
+#[derive(Debug)]
+pub enum ShapeLocks {}
+impl ShapeLocks {
+    /// `noGrp`
+    pub const ATTR_NO_GRP: ooxml_core::QName = ooxml_core::QName::new("", "noGrp");
+    /// `noSelect`
+    pub const ATTR_NO_SELECT: ooxml_core::QName = ooxml_core::QName::new("", "noSelect");
+    /// `noRot`
+    pub const ATTR_NO_ROT: ooxml_core::QName = ooxml_core::QName::new("", "noRot");
+    /// `noChangeAspect`
+    pub const ATTR_NO_CHANGE_ASPECT: ooxml_core::QName = ooxml_core::QName::new(
+        "",
+        "noChangeAspect",
+    );
+    /// `noMove`
+    pub const ATTR_NO_MOVE: ooxml_core::QName = ooxml_core::QName::new("", "noMove");
+    /// `noResize`
+    pub const ATTR_NO_RESIZE: ooxml_core::QName = ooxml_core::QName::new("", "noResize");
+    /// `noEditPoints`
+    pub const ATTR_NO_EDIT_POINTS: ooxml_core::QName = ooxml_core::QName::new(
+        "",
+        "noEditPoints",
+    );
+    /// `noAdjustHandles`
+    pub const ATTR_NO_ADJUST_HANDLES: ooxml_core::QName = ooxml_core::QName::new(
+        "",
+        "noAdjustHandles",
+    );
+    /// `noChangeArrowheads`
+    pub const ATTR_NO_CHANGE_ARROWHEADS: ooxml_core::QName = ooxml_core::QName::new(
+        "",
+        "noChangeArrowheads",
+    );
+    /// `noChangeShapeType`
+    pub const ATTR_NO_CHANGE_SHAPE_TYPE: ooxml_core::QName = ooxml_core::QName::new(
+        "",
+        "noChangeShapeType",
+    );
+    /// `noTextEdit`
+    pub const ATTR_NO_TEXT_EDIT: ooxml_core::QName = ooxml_core::QName::new(
+        "",
+        "noTextEdit",
+    );
+}
+impl ooxml_core::ElementSpec for ShapeLocks {
+    const QNAME: ooxml_core::QName = ooxml_core::QName::new(NS_A, "spLocks");
+    const SDK_NAME: &'static str = "a:CT_ShapeLocking/a:spLocks";
+    const ATTRS: &'static [ooxml_core::AttrSpec] = &[
+        ooxml_core::AttrSpec {
+            name: ShapeLocks::ATTR_NO_GRP,
+            ty: ooxml_core::SimpleType::Boolean,
+            default: Some("false"),
+        },
+        ooxml_core::AttrSpec {
+            name: ShapeLocks::ATTR_NO_SELECT,
+            ty: ooxml_core::SimpleType::Boolean,
+            default: Some("false"),
+        },
+        ooxml_core::AttrSpec {
+            name: ShapeLocks::ATTR_NO_ROT,
+            ty: ooxml_core::SimpleType::Boolean,
+            default: Some("false"),
+        },
+        ooxml_core::AttrSpec {
+            name: ShapeLocks::ATTR_NO_CHANGE_ASPECT,
+            ty: ooxml_core::SimpleType::Boolean,
+            default: Some("false"),
+        },
+        ooxml_core::AttrSpec {
+            name: ShapeLocks::ATTR_NO_MOVE,
+            ty: ooxml_core::SimpleType::Boolean,
+            default: Some("false"),
+        },
+        ooxml_core::AttrSpec {
+            name: ShapeLocks::ATTR_NO_RESIZE,
+            ty: ooxml_core::SimpleType::Boolean,
+            default: Some("false"),
+        },
+        ooxml_core::AttrSpec {
+            name: ShapeLocks::ATTR_NO_EDIT_POINTS,
+            ty: ooxml_core::SimpleType::Boolean,
+            default: Some("false"),
+        },
+        ooxml_core::AttrSpec {
+            name: ShapeLocks::ATTR_NO_ADJUST_HANDLES,
+            ty: ooxml_core::SimpleType::Boolean,
+            default: Some("false"),
+        },
+        ooxml_core::AttrSpec {
+            name: ShapeLocks::ATTR_NO_CHANGE_ARROWHEADS,
+            ty: ooxml_core::SimpleType::Boolean,
+            default: Some("false"),
+        },
+        ooxml_core::AttrSpec {
+            name: ShapeLocks::ATTR_NO_CHANGE_SHAPE_TYPE,
+            ty: ooxml_core::SimpleType::Boolean,
+            default: Some("false"),
+        },
+        ooxml_core::AttrSpec {
+            name: ShapeLocks::ATTR_NO_TEXT_EDIT,
+            ty: ooxml_core::SimpleType::Boolean,
+            default: Some("false"),
+        },
+    ];
+    const CONTENT: ooxml_core::Content = ooxml_core::Content::Slots(
+        &[
+            ooxml_core::Slot {
+                names: &[ooxml_core::QName::new(NS_A, "extLst")],
+                wildcard: None,
+                max_each: Some(1),
+                max_total: Some(1),
+            },
+        ],
+    );
+}
+impl ooxml_core::ChildOf<ShapeLocks> for ExtensionList {}
+/// Read-only view of [`ShapeLocks`].
+#[derive(Clone, Debug)]
+pub struct ShapeLocksView<'a>(pub ooxml_core::Lens<'a, ShapeLocks>);
+impl<'a> ShapeLocksView<'a> {
+    /// `noGrp` — Disallow Shape Grouping (default `false`)
+    pub fn no_grouping(&self) -> Result<bool, ooxml_core::AttrError> {
+        self.0
+            .attr_parsed_or(
+                ShapeLocks::ATTR_NO_GRP,
+                "false",
+                ooxml_core::value::parse_bool,
+            )
+    }
+    /// `noSelect` — Disallow Shape Selection (default `false`)
+    pub fn no_selection(&self) -> Result<bool, ooxml_core::AttrError> {
+        self.0
+            .attr_parsed_or(
+                ShapeLocks::ATTR_NO_SELECT,
+                "false",
+                ooxml_core::value::parse_bool,
+            )
+    }
+    /// `noRot` — Disallow Shape Rotation (default `false`)
+    pub fn no_rotation(&self) -> Result<bool, ooxml_core::AttrError> {
+        self.0
+            .attr_parsed_or(
+                ShapeLocks::ATTR_NO_ROT,
+                "false",
+                ooxml_core::value::parse_bool,
+            )
+    }
+    /// `noChangeAspect` — Disallow Aspect Ratio Change (default `false`)
+    pub fn no_change_aspect(&self) -> Result<bool, ooxml_core::AttrError> {
+        self.0
+            .attr_parsed_or(
+                ShapeLocks::ATTR_NO_CHANGE_ASPECT,
+                "false",
+                ooxml_core::value::parse_bool,
+            )
+    }
+    /// `noMove` — Disallow Shape Movement (default `false`)
+    pub fn no_move(&self) -> Result<bool, ooxml_core::AttrError> {
+        self.0
+            .attr_parsed_or(
+                ShapeLocks::ATTR_NO_MOVE,
+                "false",
+                ooxml_core::value::parse_bool,
+            )
+    }
+    /// `noResize` — Disallow Shape Resize (default `false`)
+    pub fn no_resize(&self) -> Result<bool, ooxml_core::AttrError> {
+        self.0
+            .attr_parsed_or(
+                ShapeLocks::ATTR_NO_RESIZE,
+                "false",
+                ooxml_core::value::parse_bool,
+            )
+    }
+    /// `noEditPoints` — Disallow Shape Point Editing (default `false`)
+    pub fn no_edit_points(&self) -> Result<bool, ooxml_core::AttrError> {
+        self.0
+            .attr_parsed_or(
+                ShapeLocks::ATTR_NO_EDIT_POINTS,
+                "false",
+                ooxml_core::value::parse_bool,
+            )
+    }
+    /// `noAdjustHandles` — Disallow Showing Adjust Handles (default `false`)
+    pub fn no_adjust_handles(&self) -> Result<bool, ooxml_core::AttrError> {
+        self.0
+            .attr_parsed_or(
+                ShapeLocks::ATTR_NO_ADJUST_HANDLES,
+                "false",
+                ooxml_core::value::parse_bool,
+            )
+    }
+    /// `noChangeArrowheads` — Disallow Arrowhead Changes (default `false`)
+    pub fn no_change_arrowheads(&self) -> Result<bool, ooxml_core::AttrError> {
+        self.0
+            .attr_parsed_or(
+                ShapeLocks::ATTR_NO_CHANGE_ARROWHEADS,
+                "false",
+                ooxml_core::value::parse_bool,
+            )
+    }
+    /// `noChangeShapeType` — Disallow Shape Type Change (default `false`)
+    pub fn no_change_shape_type(&self) -> Result<bool, ooxml_core::AttrError> {
+        self.0
+            .attr_parsed_or(
+                ShapeLocks::ATTR_NO_CHANGE_SHAPE_TYPE,
+                "false",
+                ooxml_core::value::parse_bool,
+            )
+    }
+    /// `noTextEdit` — Disallow Shape Text Editing (default `false`)
+    pub fn no_text_edit(&self) -> Result<bool, ooxml_core::AttrError> {
+        self.0
+            .attr_parsed_or(
+                ShapeLocks::ATTR_NO_TEXT_EDIT,
+                "false",
+                ooxml_core::value::parse_bool,
+            )
+    }
+    /// First `a:extLst` child.
+    pub fn extension_list(&self) -> Option<ExtensionListView<'a>> {
+        self.0.child::<ExtensionList>().map(ExtensionListView)
+    }
+    /// The underlying raw node.
+    pub fn raw(&self) -> &'a ooxml_core::RawNode {
+        self.0.raw()
+    }
+}
+/// Mutable view of [`ShapeLocks`]. Reads go through [`ShapeLocksViewMut::as_view`].
+#[derive(Debug)]
+pub struct ShapeLocksViewMut<'a>(pub ooxml_core::LensMut<'a, ShapeLocks>);
+impl<'a> ShapeLocksViewMut<'a> {
+    /// Read-only view of the same node.
+    pub fn as_view(&self) -> ShapeLocksView<'_> {
+        ShapeLocksView(self.0.as_lens())
+    }
+    /// Sets `noGrp` — Disallow Shape Grouping (default `false`)
+    pub fn set_no_grouping(&mut self, v: bool) -> Result<(), ooxml_core::Error> {
+        self.0.set_attr(ShapeLocks::ATTR_NO_GRP, ooxml_core::value::format_bool(v))
+    }
+    /// Removes `noGrp`.
+    pub fn remove_no_grouping(&mut self) -> Result<bool, ooxml_core::Error> {
+        self.0.remove_attr(ShapeLocks::ATTR_NO_GRP)
+    }
+    /// Sets `noSelect` — Disallow Shape Selection (default `false`)
+    pub fn set_no_selection(&mut self, v: bool) -> Result<(), ooxml_core::Error> {
+        self.0.set_attr(ShapeLocks::ATTR_NO_SELECT, ooxml_core::value::format_bool(v))
+    }
+    /// Removes `noSelect`.
+    pub fn remove_no_selection(&mut self) -> Result<bool, ooxml_core::Error> {
+        self.0.remove_attr(ShapeLocks::ATTR_NO_SELECT)
+    }
+    /// Sets `noRot` — Disallow Shape Rotation (default `false`)
+    pub fn set_no_rotation(&mut self, v: bool) -> Result<(), ooxml_core::Error> {
+        self.0.set_attr(ShapeLocks::ATTR_NO_ROT, ooxml_core::value::format_bool(v))
+    }
+    /// Removes `noRot`.
+    pub fn remove_no_rotation(&mut self) -> Result<bool, ooxml_core::Error> {
+        self.0.remove_attr(ShapeLocks::ATTR_NO_ROT)
+    }
+    /// Sets `noChangeAspect` — Disallow Aspect Ratio Change (default `false`)
+    pub fn set_no_change_aspect(&mut self, v: bool) -> Result<(), ooxml_core::Error> {
+        self.0
+            .set_attr(
+                ShapeLocks::ATTR_NO_CHANGE_ASPECT,
+                ooxml_core::value::format_bool(v),
+            )
+    }
+    /// Removes `noChangeAspect`.
+    pub fn remove_no_change_aspect(&mut self) -> Result<bool, ooxml_core::Error> {
+        self.0.remove_attr(ShapeLocks::ATTR_NO_CHANGE_ASPECT)
+    }
+    /// Sets `noMove` — Disallow Shape Movement (default `false`)
+    pub fn set_no_move(&mut self, v: bool) -> Result<(), ooxml_core::Error> {
+        self.0.set_attr(ShapeLocks::ATTR_NO_MOVE, ooxml_core::value::format_bool(v))
+    }
+    /// Removes `noMove`.
+    pub fn remove_no_move(&mut self) -> Result<bool, ooxml_core::Error> {
+        self.0.remove_attr(ShapeLocks::ATTR_NO_MOVE)
+    }
+    /// Sets `noResize` — Disallow Shape Resize (default `false`)
+    pub fn set_no_resize(&mut self, v: bool) -> Result<(), ooxml_core::Error> {
+        self.0.set_attr(ShapeLocks::ATTR_NO_RESIZE, ooxml_core::value::format_bool(v))
+    }
+    /// Removes `noResize`.
+    pub fn remove_no_resize(&mut self) -> Result<bool, ooxml_core::Error> {
+        self.0.remove_attr(ShapeLocks::ATTR_NO_RESIZE)
+    }
+    /// Sets `noEditPoints` — Disallow Shape Point Editing (default `false`)
+    pub fn set_no_edit_points(&mut self, v: bool) -> Result<(), ooxml_core::Error> {
+        self.0
+            .set_attr(ShapeLocks::ATTR_NO_EDIT_POINTS, ooxml_core::value::format_bool(v))
+    }
+    /// Removes `noEditPoints`.
+    pub fn remove_no_edit_points(&mut self) -> Result<bool, ooxml_core::Error> {
+        self.0.remove_attr(ShapeLocks::ATTR_NO_EDIT_POINTS)
+    }
+    /// Sets `noAdjustHandles` — Disallow Showing Adjust Handles (default `false`)
+    pub fn set_no_adjust_handles(&mut self, v: bool) -> Result<(), ooxml_core::Error> {
+        self.0
+            .set_attr(
+                ShapeLocks::ATTR_NO_ADJUST_HANDLES,
+                ooxml_core::value::format_bool(v),
+            )
+    }
+    /// Removes `noAdjustHandles`.
+    pub fn remove_no_adjust_handles(&mut self) -> Result<bool, ooxml_core::Error> {
+        self.0.remove_attr(ShapeLocks::ATTR_NO_ADJUST_HANDLES)
+    }
+    /// Sets `noChangeArrowheads` — Disallow Arrowhead Changes (default `false`)
+    pub fn set_no_change_arrowheads(
+        &mut self,
+        v: bool,
+    ) -> Result<(), ooxml_core::Error> {
+        self.0
+            .set_attr(
+                ShapeLocks::ATTR_NO_CHANGE_ARROWHEADS,
+                ooxml_core::value::format_bool(v),
+            )
+    }
+    /// Removes `noChangeArrowheads`.
+    pub fn remove_no_change_arrowheads(&mut self) -> Result<bool, ooxml_core::Error> {
+        self.0.remove_attr(ShapeLocks::ATTR_NO_CHANGE_ARROWHEADS)
+    }
+    /// Sets `noChangeShapeType` — Disallow Shape Type Change (default `false`)
+    pub fn set_no_change_shape_type(
+        &mut self,
+        v: bool,
+    ) -> Result<(), ooxml_core::Error> {
+        self.0
+            .set_attr(
+                ShapeLocks::ATTR_NO_CHANGE_SHAPE_TYPE,
+                ooxml_core::value::format_bool(v),
+            )
+    }
+    /// Removes `noChangeShapeType`.
+    pub fn remove_no_change_shape_type(&mut self) -> Result<bool, ooxml_core::Error> {
+        self.0.remove_attr(ShapeLocks::ATTR_NO_CHANGE_SHAPE_TYPE)
+    }
+    /// Sets `noTextEdit` — Disallow Shape Text Editing (default `false`)
+    pub fn set_no_text_edit(&mut self, v: bool) -> Result<(), ooxml_core::Error> {
+        self.0.set_attr(ShapeLocks::ATTR_NO_TEXT_EDIT, ooxml_core::value::format_bool(v))
+    }
+    /// Removes `noTextEdit`.
+    pub fn remove_no_text_edit(&mut self) -> Result<bool, ooxml_core::Error> {
+        self.0.remove_attr(ShapeLocks::ATTR_NO_TEXT_EDIT)
+    }
+    /// First `a:extLst` child, mutably.
+    pub fn extension_list_mut(&mut self) -> Option<ExtensionListViewMut<'_>> {
+        self.0.child_mut::<ExtensionList>().map(ExtensionListViewMut)
+    }
+    /// Existing `a:extLst` child, or a new one in schema position.
+    pub fn get_or_insert_extension_list(
+        &mut self,
+    ) -> Result<ExtensionListViewMut<'_>, ooxml_core::Error> {
+        self.0.get_or_insert::<ExtensionList>().map(ExtensionListViewMut)
+    }
+    /// Removes the first `a:extLst` child.
+    pub fn remove_extension_list(&mut self) -> bool {
+        self.0.remove::<ExtensionList>()
+    }
+}
 /// `a:CT_ShapeProperties/xdr:spPr` — Shape Properties.
 #[derive(Debug)]
 pub enum ShapeProperties {}
@@ -42759,6 +43122,8 @@ const _: () = ooxml_core::schema::assert_child::<SchemeColor, Shade>();
 const _: () = ooxml_core::schema::assert_child::<SchemeColor, Tint>();
 const _: () = ooxml_core::schema::assert_child::<SchemeColor, AlphaModulation>();
 const _: () = ooxml_core::schema::assert_child::<SchemeColor, HueModulation>();
+const _: () = ooxml_core::schema::assert_spec::<ShapeLocks>();
+const _: () = ooxml_core::schema::assert_child::<ShapeLocks, ExtensionList>();
 const _: () = ooxml_core::schema::assert_spec::<ShapeProperties>();
 const _: () = ooxml_core::schema::assert_child::<ShapeProperties, ABlipFill>();
 const _: () = ooxml_core::schema::assert_child::<ShapeProperties, CustomGeometry>();
