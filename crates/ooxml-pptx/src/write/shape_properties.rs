@@ -50,6 +50,128 @@ pub struct GroupMut<'s, 'd> {
     shape: &'s mut ShapeMut<'d>,
 }
 
+/// A shadow kind for [`ShapeMut::set_shadow`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ShadowKind {
+    /// An outer shadow (`a:outerShdw`).
+    Outer,
+    /// An inner shadow (`a:innerShdw`).
+    Inner,
+}
+
+/// A direct shape shadow: one `a:outerShdw` or `a:innerShdw` in the shape's
+/// `a:effectLst`.
+#[derive(Clone, Debug, PartialEq)]
+pub struct ShadowSpec {
+    /// Which shadow element to write.
+    pub kind: ShadowKind,
+    /// Blur radius in EMU (`blurRad`, `ST_PositiveCoordinate`).
+    pub blur: i64,
+    /// Shadow offset distance in EMU (`dist`, `ST_PositiveCoordinate`).
+    pub distance: i64,
+    /// Shadow direction in 60000ths of a degree (`dir`,
+    /// `ST_PositiveFixedAngle`: `0..21600000`).
+    pub direction: i32,
+    /// The shadow colour.
+    pub color: ColorSpec,
+    /// Shadow transparency in thousandths of a percent (`0..=100000`),
+    /// appended to the colour as `a:alpha`. `None` writes the colour as is.
+    /// Refused with [`Error::ValueOutOfRange`] when the colour's transforms
+    /// already contain an `a:alpha`: pass the transparency in exactly one of
+    /// the two places.
+    pub alpha: Option<i32>,
+}
+
+impl ShadowSpec {
+    fn validate(&self) -> Result<()> {
+        if !(0..=MAX_COORD).contains(&self.blur) {
+            return Err(Error::ValueOutOfRange { what: "shadow blur" });
+        }
+        if !(0..=MAX_COORD).contains(&self.distance) {
+            return Err(Error::ValueOutOfRange { what: "shadow distance" });
+        }
+        if !(0..21_600_000).contains(&self.direction) {
+            return Err(Error::ValueOutOfRange { what: "shadow direction" });
+        }
+        if let Some(alpha) = self.alpha
+            && !(0..=100_000).contains(&alpha)
+        {
+            return Err(Error::ValueOutOfRange { what: "shadow alpha" });
+        }
+        if self.alpha.is_some()
+            && self
+                .color
+                .transforms
+                .iter()
+                .any(|t| matches!(t, ColorTransform::Alpha(_)))
+        {
+            return Err(Error::ValueOutOfRange { what: "shadow alpha" });
+        }
+        self.color.validate()
+    }
+
+    /// The colour as written: the caller's transforms with the shadow
+    /// transparency appended as `a:alpha`.
+    fn effective_color(&self) -> ColorSpec {
+        let mut color = self.color.clone();
+        if let Some(alpha) = self.alpha {
+            color.transforms.push(ColorTransform::Alpha(alpha));
+        }
+        color
+    }
+
+    fn write(&self, list: &mut LensMut<'_, dml::EffectList>) -> Result<()> {
+        match self.kind {
+            ShadowKind::Outer => {
+                let mut shadow = dml::OuterShadowViewMut(list.insert::<dml::OuterShadow>()?);
+                shadow.set_blur_radius(self.blur)?;
+                shadow.set_distance(self.distance)?;
+                shadow.set_direction(self.direction)?;
+                shadow.set_alignment(dml::RectangleAlignmentValues::BottomLeft)?;
+                shadow.set_rotate_with_shape(false)?;
+                self.effective_color().write(&mut shadow.0)?;
+            }
+            ShadowKind::Inner => {
+                let mut shadow = dml::InnerShadowViewMut(list.insert::<dml::InnerShadow>()?);
+                shadow.set_blur_radius(self.blur)?;
+                shadow.set_distance(self.distance)?;
+                shadow.set_direction(self.direction)?;
+                self.effective_color().write(&mut shadow.0)?;
+            }
+        }
+        Ok(())
+    }
+}
+
+fn shadow_matches(node: &RawNode, spec: &ShadowSpec) -> bool {
+    let kind = if node.is(dml::OuterShadow::QNAME) {
+        ShadowKind::Outer
+    } else if node.is(dml::InnerShadow::QNAME) {
+        ShadowKind::Inner
+    } else {
+        return false;
+    };
+    if kind != spec.kind || node.elements().count() != 1 {
+        return false;
+    }
+    let expected_attrs = match kind {
+        ShadowKind::Outer => 5,
+        ShadowKind::Inner => 3,
+    };
+    if node.attrs().len() != expected_attrs {
+        return false;
+    }
+    let attr = |name| node.attr(un(name));
+    num(node, "blurRad") == Some(spec.blur)
+        && num(node, "dist") == Some(spec.distance)
+        && attr("dir").and_then(|value| value.parse::<i32>().ok()) == Some(spec.direction)
+        && (kind == ShadowKind::Inner
+            || (attr("algn").and_then(dml::RectangleAlignmentValues::parse)
+                == Some(dml::RectangleAlignmentValues::BottomLeft)
+                && attr("rotWithShape").and_then(parse_bool) == Some(false)))
+        && spec.effective_color().matches(node)
+}
+
 const RECT_RANGE: Error = Error::ValueOutOfRange {
     what: "shape rectangle",
 };
@@ -834,6 +956,72 @@ impl ShapeMut<'_> {
             .and_then(|node| child(node, PresetGeometry::QNAME))
             .and_then(|node| node.attr(PresetGeometry::ATTR_PRST))
             .and_then(dml::ShapeTypeValues::parse))
+    }
+
+    /// Writes one direct shadow (`a:outerShdw` or `a:innerShdw`) to the
+    /// shape's `a:effectLst`, replacing its current shadows. Passing `None`
+    /// removes the direct effect list, restoring inheritance. An outer
+    /// shadow is written with `algn="bl"` and `rotWithShape="0"`, the
+    /// PowerPoint defaults.
+    ///
+    /// A shape whose `p:spPr` holds an `a:effectDag`, or whose `a:effectLst`
+    /// holds effects other than shadows, is refused with
+    /// [`Error::UnsupportedContent`]: other effects are never silently
+    /// removed.
+    pub fn set_shadow(&mut self, shadow: Option<&ShadowSpec>) -> Result<()> {
+        let shape = self.node();
+        if shape.is(GraphicFrame::QNAME) {
+            return Err(graphics_error());
+        }
+        if shape.is(GroupShape::QNAME) {
+            return Err(Error::UnsupportedContent("group shadow".into()));
+        }
+        if let Some(shadow) = shadow {
+            shadow.validate()?;
+        }
+        let props = checked(child(shape, p("spPr")))?;
+        if props.is_some_and(|props| props.elements().any(|node| node.is(a("effectDag")))) {
+            return Err(Error::UnsupportedContent("shape effect tree".into()));
+        }
+        let lists = props
+            .into_iter()
+            .flat_map(RawNode::elements)
+            .filter(|node| node.is(dml::EffectList::QNAME))
+            .count();
+        if lists > 1 {
+            return Err(Error::UnsupportedContent("multiple shape effect lists".into()));
+        }
+        let list = props.and_then(|props| {
+            props.elements().find(|node| node.is(dml::EffectList::QNAME))
+        });
+        if list.is_some_and(|list| {
+            list.elements().any(|node| {
+                !node.is(dml::OuterShadow::QNAME) && !node.is(dml::InnerShadow::QNAME)
+            })
+        }) {
+            return Err(Error::UnsupportedContent("non-shadow shape effects".into()));
+        }
+        match (shadow, list) {
+            (None, None) => return Ok(()),
+            (Some(spec), Some(list)) => {
+                let mut children = list.elements();
+                if list.attrs().is_empty()
+                    && let (Some(only), None) = (children.next(), children.next())
+                    && shadow_matches(only, spec)
+                {
+                    return Ok(());
+                }
+            }
+            _ => {}
+        }
+        let mut staged = self.doc.clone();
+        let mut props = props_mut(&mut staged, &self.path)?;
+        props.remove::<dml::EffectList>();
+        if let Some(spec) = shadow {
+            spec.write(&mut props.get_or_insert::<dml::EffectList>()?)?;
+        }
+        self.commit_shape_edit(staged);
+        Ok(())
     }
 
     /// Writes a preset shape. Changing the preset removes its old adjustment list.

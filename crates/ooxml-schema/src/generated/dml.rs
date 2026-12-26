@@ -817,6 +817,58 @@ impl ooxml_core::EnumType for SchemeColorValues {
         self as usize
     }
 }
+/// `a:ST_RectAlignment` — Rectangle Alignments.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum RectangleAlignmentValues {
+    /// `tl`
+    TopLeft,
+    /// `t`
+    Top,
+    /// `tr`
+    TopRight,
+    /// `l`
+    Left,
+    /// `ctr`
+    Center,
+    /// `r`
+    Right,
+    /// `bl`
+    BottomLeft,
+    /// `b`
+    Bottom,
+    /// `br`
+    BottomRight,
+}
+impl ooxml_core::EnumType for RectangleAlignmentValues {
+    const VALUES: &'static [&'static str] = &[
+        "tl",
+        "t",
+        "tr",
+        "l",
+        "ctr",
+        "r",
+        "bl",
+        "b",
+        "br",
+    ];
+    fn from_index(i: usize) -> Option<Self> {
+        match i {
+            0 => Some(Self::TopLeft),
+            1 => Some(Self::Top),
+            2 => Some(Self::TopRight),
+            3 => Some(Self::Left),
+            4 => Some(Self::Center),
+            5 => Some(Self::Right),
+            6 => Some(Self::BottomLeft),
+            7 => Some(Self::Bottom),
+            8 => Some(Self::BottomRight),
+            _ => None,
+        }
+    }
+    fn index(self) -> usize {
+        self as usize
+    }
+}
 /// `a:ST_BlackWhiteMode` — Black and White Mode.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum BlackWhiteModeValues {
@@ -3888,6 +3940,7 @@ impl ooxml_core::ElementSpec for ChartShapeProperties {
     );
 }
 impl ooxml_core::ChildOf<ChartShapeProperties> for CustomGeometry {}
+impl ooxml_core::ChildOf<ChartShapeProperties> for EffectList {}
 impl ooxml_core::ChildOf<ChartShapeProperties> for GradientFill {}
 impl ooxml_core::ChildOf<ChartShapeProperties> for Outline {}
 impl ooxml_core::ChildOf<ChartShapeProperties> for NoFill {}
@@ -3908,6 +3961,10 @@ impl<'a> ChartShapePropertiesView<'a> {
     /// First `a:custGeom` child.
     pub fn custom_geometry(&self) -> Option<CustomGeometryView<'a>> {
         self.0.child::<CustomGeometry>().map(CustomGeometryView)
+    }
+    /// First `a:effectLst` child.
+    pub fn effect_list(&self) -> Option<EffectListView<'a>> {
+        self.0.child::<EffectList>().map(EffectListView)
     }
     /// First `a:gradFill` child.
     pub fn gradient_fill(&self) -> Option<GradientFillView<'a>> {
@@ -6313,6 +6370,122 @@ impl<'a> DgmDataModelExtensionListViewMut<'a> {
     /// Removes the first `a:ext` child.
     pub fn remove_data_model_extension(&mut self) -> bool {
         self.0.remove::<DataModelExtension>()
+    }
+}
+/// `a:CT_EffectList/a:effectLst` — Effect Container.
+#[derive(Debug)]
+pub enum EffectList {}
+impl ooxml_core::ElementSpec for EffectList {
+    const QNAME: ooxml_core::QName = ooxml_core::QName::new(NS_A, "effectLst");
+    const SDK_NAME: &'static str = "a:CT_EffectList/a:effectLst";
+    const ATTRS: &'static [ooxml_core::AttrSpec] = &[];
+    const CONTENT: ooxml_core::Content = ooxml_core::Content::Slots(
+        &[
+            ooxml_core::Slot {
+                names: &[ooxml_core::QName::new(NS_A, "blur")],
+                wildcard: None,
+                max_each: Some(1),
+                max_total: Some(1),
+            },
+            ooxml_core::Slot {
+                names: &[ooxml_core::QName::new(NS_A, "fillOverlay")],
+                wildcard: None,
+                max_each: Some(1),
+                max_total: Some(1),
+            },
+            ooxml_core::Slot {
+                names: &[ooxml_core::QName::new(NS_A, "glow")],
+                wildcard: None,
+                max_each: Some(1),
+                max_total: Some(1),
+            },
+            ooxml_core::Slot {
+                names: &[ooxml_core::QName::new(NS_A, "innerShdw")],
+                wildcard: None,
+                max_each: Some(1),
+                max_total: Some(1),
+            },
+            ooxml_core::Slot {
+                names: &[ooxml_core::QName::new(NS_A, "outerShdw")],
+                wildcard: None,
+                max_each: Some(1),
+                max_total: Some(1),
+            },
+            ooxml_core::Slot {
+                names: &[ooxml_core::QName::new(NS_A, "prstShdw")],
+                wildcard: None,
+                max_each: Some(1),
+                max_total: Some(1),
+            },
+            ooxml_core::Slot {
+                names: &[ooxml_core::QName::new(NS_A, "reflection")],
+                wildcard: None,
+                max_each: Some(1),
+                max_total: Some(1),
+            },
+            ooxml_core::Slot {
+                names: &[ooxml_core::QName::new(NS_A, "softEdge")],
+                wildcard: None,
+                max_each: Some(1),
+                max_total: Some(1),
+            },
+        ],
+    );
+}
+impl ooxml_core::ChildOf<EffectList> for InnerShadow {}
+impl ooxml_core::ChildOf<EffectList> for OuterShadow {}
+/// Read-only view of [`EffectList`].
+#[derive(Clone, Debug)]
+pub struct EffectListView<'a>(pub ooxml_core::Lens<'a, EffectList>);
+impl<'a> EffectListView<'a> {
+    /// First `a:innerShdw` child.
+    pub fn inner_shadow(&self) -> Option<InnerShadowView<'a>> {
+        self.0.child::<InnerShadow>().map(InnerShadowView)
+    }
+    /// First `a:outerShdw` child.
+    pub fn outer_shadow(&self) -> Option<OuterShadowView<'a>> {
+        self.0.child::<OuterShadow>().map(OuterShadowView)
+    }
+    /// The underlying raw node.
+    pub fn raw(&self) -> &'a ooxml_core::RawNode {
+        self.0.raw()
+    }
+}
+/// Mutable view of [`EffectList`]. Reads go through [`EffectListViewMut::as_view`].
+#[derive(Debug)]
+pub struct EffectListViewMut<'a>(pub ooxml_core::LensMut<'a, EffectList>);
+impl<'a> EffectListViewMut<'a> {
+    /// Read-only view of the same node.
+    pub fn as_view(&self) -> EffectListView<'_> {
+        EffectListView(self.0.as_lens())
+    }
+    /// First `a:innerShdw` child, mutably.
+    pub fn inner_shadow_mut(&mut self) -> Option<InnerShadowViewMut<'_>> {
+        self.0.child_mut::<InnerShadow>().map(InnerShadowViewMut)
+    }
+    /// Existing `a:innerShdw` child, or a new one in schema position.
+    pub fn get_or_insert_inner_shadow(
+        &mut self,
+    ) -> Result<InnerShadowViewMut<'_>, ooxml_core::Error> {
+        self.0.get_or_insert::<InnerShadow>().map(InnerShadowViewMut)
+    }
+    /// Removes the first `a:innerShdw` child.
+    pub fn remove_inner_shadow(&mut self) -> bool {
+        self.0.remove::<InnerShadow>()
+    }
+    /// First `a:outerShdw` child, mutably.
+    pub fn outer_shadow_mut(&mut self) -> Option<OuterShadowViewMut<'_>> {
+        self.0.child_mut::<OuterShadow>().map(OuterShadowViewMut)
+    }
+    /// Existing `a:outerShdw` child, or a new one in schema position.
+    pub fn get_or_insert_outer_shadow(
+        &mut self,
+    ) -> Result<OuterShadowViewMut<'_>, ooxml_core::Error> {
+        self.0.get_or_insert::<OuterShadow>().map(OuterShadowViewMut)
+    }
+    /// Removes the first `a:outerShdw` child.
+    pub fn remove_outer_shadow(&mut self) -> bool {
+        self.0.remove::<OuterShadow>()
     }
 }
 /// `a:CT_EmptyElement/a:masterClrMapping` — Master Color Mapping.
@@ -9984,6 +10157,203 @@ impl<'a> HyperlinkExtensionListViewMut<'a> {
         self.0.remove::<HyperlinkExtension>()
     }
 }
+/// `a:CT_InnerShadowEffect/a:innerShdw` — Inner Shadow Effect.
+#[derive(Debug)]
+pub enum InnerShadow {}
+impl InnerShadow {
+    /// `blurRad`
+    pub const ATTR_BLUR_RAD: ooxml_core::QName = ooxml_core::QName::new("", "blurRad");
+    /// `dist`
+    pub const ATTR_DIST: ooxml_core::QName = ooxml_core::QName::new("", "dist");
+    /// `dir`
+    pub const ATTR_DIR: ooxml_core::QName = ooxml_core::QName::new("", "dir");
+}
+impl ooxml_core::ElementSpec for InnerShadow {
+    const QNAME: ooxml_core::QName = ooxml_core::QName::new(NS_A, "innerShdw");
+    const SDK_NAME: &'static str = "a:CT_InnerShadowEffect/a:innerShdw";
+    const ATTRS: &'static [ooxml_core::AttrSpec] = &[
+        ooxml_core::AttrSpec {
+            name: InnerShadow::ATTR_BLUR_RAD,
+            ty: ooxml_core::SimpleType::Int64,
+            default: Some("0"),
+        },
+        ooxml_core::AttrSpec {
+            name: InnerShadow::ATTR_DIST,
+            ty: ooxml_core::SimpleType::Int64,
+            default: Some("0"),
+        },
+        ooxml_core::AttrSpec {
+            name: InnerShadow::ATTR_DIR,
+            ty: ooxml_core::SimpleType::Int32,
+            default: Some("0"),
+        },
+    ];
+    const CONTENT: ooxml_core::Content = ooxml_core::Content::Slots(
+        &[
+            ooxml_core::Slot {
+                names: &[
+                    ooxml_core::QName::new(NS_A, "scrgbClr"),
+                    ooxml_core::QName::new(NS_A, "srgbClr"),
+                    ooxml_core::QName::new(NS_A, "hslClr"),
+                    ooxml_core::QName::new(NS_A, "sysClr"),
+                    ooxml_core::QName::new(NS_A, "schemeClr"),
+                    ooxml_core::QName::new(NS_A, "prstClr"),
+                ],
+                wildcard: None,
+                max_each: Some(1),
+                max_total: Some(1),
+            },
+        ],
+    );
+}
+impl ooxml_core::ChildOf<InnerShadow> for HslColor {}
+impl ooxml_core::ChildOf<InnerShadow> for PresetColor {}
+impl ooxml_core::ChildOf<InnerShadow> for RgbColorModelHex {}
+impl ooxml_core::ChildOf<InnerShadow> for RgbColorModelPercentage {}
+impl ooxml_core::ChildOf<InnerShadow> for SchemeColor {}
+impl ooxml_core::ChildOf<InnerShadow> for SystemColor {}
+/// Read-only view of [`InnerShadow`].
+#[derive(Clone, Debug)]
+pub struct InnerShadowView<'a>(pub ooxml_core::Lens<'a, InnerShadow>);
+impl<'a> InnerShadowView<'a> {
+    /// `blurRad` — Blur Radius (default `0`)
+    pub fn blur_radius(&self) -> Result<i64, ooxml_core::AttrError> {
+        self.0
+            .attr_parsed_or(
+                InnerShadow::ATTR_BLUR_RAD,
+                "0",
+                ooxml_core::value::parse_i64,
+            )
+    }
+    /// `dist` — Distance (default `0`)
+    pub fn distance(&self) -> Result<i64, ooxml_core::AttrError> {
+        self.0.attr_parsed_or(InnerShadow::ATTR_DIST, "0", ooxml_core::value::parse_i64)
+    }
+    /// `dir` — Direction (default `0`)
+    pub fn direction(&self) -> Result<i32, ooxml_core::AttrError> {
+        self.0.attr_parsed_or(InnerShadow::ATTR_DIR, "0", ooxml_core::value::parse_i32)
+    }
+    /// First `a:hslClr` child.
+    pub fn hsl_color(&self) -> Option<HslColorView<'a>> {
+        self.0.child::<HslColor>().map(HslColorView)
+    }
+    /// First `a:prstClr` child.
+    pub fn preset_color(&self) -> Option<PresetColorView<'a>> {
+        self.0.child::<PresetColor>().map(PresetColorView)
+    }
+    /// First `a:srgbClr` child.
+    pub fn rgb_color_model_hex(&self) -> Option<RgbColorModelHexView<'a>> {
+        self.0.child::<RgbColorModelHex>().map(RgbColorModelHexView)
+    }
+    /// First `a:scrgbClr` child.
+    pub fn rgb_color_model_percentage(&self) -> Option<RgbColorModelPercentageView<'a>> {
+        self.0.child::<RgbColorModelPercentage>().map(RgbColorModelPercentageView)
+    }
+    /// First `a:schemeClr` child.
+    pub fn scheme_color(&self) -> Option<SchemeColorView<'a>> {
+        self.0.child::<SchemeColor>().map(SchemeColorView)
+    }
+    /// First `a:sysClr` child.
+    pub fn system_color(&self) -> Option<SystemColorView<'a>> {
+        self.0.child::<SystemColor>().map(SystemColorView)
+    }
+    /// The underlying raw node.
+    pub fn raw(&self) -> &'a ooxml_core::RawNode {
+        self.0.raw()
+    }
+}
+/// Mutable view of [`InnerShadow`]. Reads go through [`InnerShadowViewMut::as_view`].
+#[derive(Debug)]
+pub struct InnerShadowViewMut<'a>(pub ooxml_core::LensMut<'a, InnerShadow>);
+impl<'a> InnerShadowViewMut<'a> {
+    /// Read-only view of the same node.
+    pub fn as_view(&self) -> InnerShadowView<'_> {
+        InnerShadowView(self.0.as_lens())
+    }
+    /// Sets `blurRad` — Blur Radius (default `0`)
+    pub fn set_blur_radius(&mut self, v: i64) -> Result<(), ooxml_core::Error> {
+        ooxml_core::value::with_i64(
+            v,
+            |s| self.0.set_attr(InnerShadow::ATTR_BLUR_RAD, s),
+        )
+    }
+    /// Removes `blurRad`.
+    pub fn remove_blur_radius(&mut self) -> Result<bool, ooxml_core::Error> {
+        self.0.remove_attr(InnerShadow::ATTR_BLUR_RAD)
+    }
+    /// Sets `dist` — Distance (default `0`)
+    pub fn set_distance(&mut self, v: i64) -> Result<(), ooxml_core::Error> {
+        ooxml_core::value::with_i64(v, |s| self.0.set_attr(InnerShadow::ATTR_DIST, s))
+    }
+    /// Removes `dist`.
+    pub fn remove_distance(&mut self) -> Result<bool, ooxml_core::Error> {
+        self.0.remove_attr(InnerShadow::ATTR_DIST)
+    }
+    /// Sets `dir` — Direction (default `0`)
+    pub fn set_direction(&mut self, v: i32) -> Result<(), ooxml_core::Error> {
+        ooxml_core::value::with_i32(v, |s| self.0.set_attr(InnerShadow::ATTR_DIR, s))
+    }
+    /// Removes `dir`.
+    pub fn remove_direction(&mut self) -> Result<bool, ooxml_core::Error> {
+        self.0.remove_attr(InnerShadow::ATTR_DIR)
+    }
+    /// First `a:prstClr` child, mutably.
+    pub fn preset_color_mut(&mut self) -> Option<PresetColorViewMut<'_>> {
+        self.0.child_mut::<PresetColor>().map(PresetColorViewMut)
+    }
+    /// Existing `a:prstClr` child, or a new one in schema position.
+    pub fn get_or_insert_preset_color(
+        &mut self,
+    ) -> Result<PresetColorViewMut<'_>, ooxml_core::Error> {
+        self.0.get_or_insert::<PresetColor>().map(PresetColorViewMut)
+    }
+    /// Removes the first `a:prstClr` child.
+    pub fn remove_preset_color(&mut self) -> bool {
+        self.0.remove::<PresetColor>()
+    }
+    /// First `a:srgbClr` child, mutably.
+    pub fn rgb_color_model_hex_mut(&mut self) -> Option<RgbColorModelHexViewMut<'_>> {
+        self.0.child_mut::<RgbColorModelHex>().map(RgbColorModelHexViewMut)
+    }
+    /// Existing `a:srgbClr` child, or a new one in schema position.
+    pub fn get_or_insert_rgb_color_model_hex(
+        &mut self,
+    ) -> Result<RgbColorModelHexViewMut<'_>, ooxml_core::Error> {
+        self.0.get_or_insert::<RgbColorModelHex>().map(RgbColorModelHexViewMut)
+    }
+    /// Removes the first `a:srgbClr` child.
+    pub fn remove_rgb_color_model_hex(&mut self) -> bool {
+        self.0.remove::<RgbColorModelHex>()
+    }
+    /// First `a:schemeClr` child, mutably.
+    pub fn scheme_color_mut(&mut self) -> Option<SchemeColorViewMut<'_>> {
+        self.0.child_mut::<SchemeColor>().map(SchemeColorViewMut)
+    }
+    /// Existing `a:schemeClr` child, or a new one in schema position.
+    pub fn get_or_insert_scheme_color(
+        &mut self,
+    ) -> Result<SchemeColorViewMut<'_>, ooxml_core::Error> {
+        self.0.get_or_insert::<SchemeColor>().map(SchemeColorViewMut)
+    }
+    /// Removes the first `a:schemeClr` child.
+    pub fn remove_scheme_color(&mut self) -> bool {
+        self.0.remove::<SchemeColor>()
+    }
+    /// First `a:sysClr` child, mutably.
+    pub fn system_color_mut(&mut self) -> Option<SystemColorViewMut<'_>> {
+        self.0.child_mut::<SystemColor>().map(SystemColorViewMut)
+    }
+    /// Existing `a:sysClr` child, or a new one in schema position.
+    pub fn get_or_insert_system_color(
+        &mut self,
+    ) -> Result<SystemColorViewMut<'_>, ooxml_core::Error> {
+        self.0.get_or_insert::<SystemColor>().map(SystemColorViewMut)
+    }
+    /// Removes the first `a:sysClr` child.
+    pub fn remove_system_color(&mut self) -> bool {
+        self.0.remove::<SystemColor>()
+    }
+}
 /// `a:CT_InverseGammaTransform/a:invGamma` — Inverse Gamma.
 #[derive(Debug)]
 pub enum InverseGamma {}
@@ -12560,6 +12930,334 @@ impl<'a> ThemeViewMut<'a> {
     /// Removes the first `a:themeElements` child.
     pub fn remove_theme_elements(&mut self) -> bool {
         self.0.remove::<ThemeElements>()
+    }
+}
+/// `a:CT_OuterShadowEffect/a:outerShdw` — Outer Shadow Effect.
+#[derive(Debug)]
+pub enum OuterShadow {}
+impl OuterShadow {
+    /// `blurRad`
+    pub const ATTR_BLUR_RAD: ooxml_core::QName = ooxml_core::QName::new("", "blurRad");
+    /// `dist`
+    pub const ATTR_DIST: ooxml_core::QName = ooxml_core::QName::new("", "dist");
+    /// `dir`
+    pub const ATTR_DIR: ooxml_core::QName = ooxml_core::QName::new("", "dir");
+    /// `sx`
+    pub const ATTR_SX: ooxml_core::QName = ooxml_core::QName::new("", "sx");
+    /// `sy`
+    pub const ATTR_SY: ooxml_core::QName = ooxml_core::QName::new("", "sy");
+    /// `kx`
+    pub const ATTR_KX: ooxml_core::QName = ooxml_core::QName::new("", "kx");
+    /// `ky`
+    pub const ATTR_KY: ooxml_core::QName = ooxml_core::QName::new("", "ky");
+    /// `algn`
+    pub const ATTR_ALGN: ooxml_core::QName = ooxml_core::QName::new("", "algn");
+    /// `rotWithShape`
+    pub const ATTR_ROT_WITH_SHAPE: ooxml_core::QName = ooxml_core::QName::new(
+        "",
+        "rotWithShape",
+    );
+}
+impl ooxml_core::ElementSpec for OuterShadow {
+    const QNAME: ooxml_core::QName = ooxml_core::QName::new(NS_A, "outerShdw");
+    const SDK_NAME: &'static str = "a:CT_OuterShadowEffect/a:outerShdw";
+    const ATTRS: &'static [ooxml_core::AttrSpec] = &[
+        ooxml_core::AttrSpec {
+            name: OuterShadow::ATTR_BLUR_RAD,
+            ty: ooxml_core::SimpleType::Int64,
+            default: Some("0"),
+        },
+        ooxml_core::AttrSpec {
+            name: OuterShadow::ATTR_DIST,
+            ty: ooxml_core::SimpleType::Int64,
+            default: Some("0"),
+        },
+        ooxml_core::AttrSpec {
+            name: OuterShadow::ATTR_DIR,
+            ty: ooxml_core::SimpleType::Int32,
+            default: Some("0"),
+        },
+        ooxml_core::AttrSpec {
+            name: OuterShadow::ATTR_SX,
+            ty: ooxml_core::SimpleType::Int32,
+            default: None,
+        },
+        ooxml_core::AttrSpec {
+            name: OuterShadow::ATTR_SY,
+            ty: ooxml_core::SimpleType::Int32,
+            default: None,
+        },
+        ooxml_core::AttrSpec {
+            name: OuterShadow::ATTR_KX,
+            ty: ooxml_core::SimpleType::Int32,
+            default: Some("0"),
+        },
+        ooxml_core::AttrSpec {
+            name: OuterShadow::ATTR_KY,
+            ty: ooxml_core::SimpleType::Int32,
+            default: Some("0"),
+        },
+        ooxml_core::AttrSpec {
+            name: OuterShadow::ATTR_ALGN,
+            ty: ooxml_core::SimpleType::Enum(
+                <RectangleAlignmentValues as ooxml_core::EnumType>::VALUES,
+            ),
+            default: Some("b"),
+        },
+        ooxml_core::AttrSpec {
+            name: OuterShadow::ATTR_ROT_WITH_SHAPE,
+            ty: ooxml_core::SimpleType::Boolean,
+            default: Some("true"),
+        },
+    ];
+    const CONTENT: ooxml_core::Content = ooxml_core::Content::Slots(
+        &[
+            ooxml_core::Slot {
+                names: &[
+                    ooxml_core::QName::new(NS_A, "scrgbClr"),
+                    ooxml_core::QName::new(NS_A, "srgbClr"),
+                    ooxml_core::QName::new(NS_A, "hslClr"),
+                    ooxml_core::QName::new(NS_A, "sysClr"),
+                    ooxml_core::QName::new(NS_A, "schemeClr"),
+                    ooxml_core::QName::new(NS_A, "prstClr"),
+                ],
+                wildcard: None,
+                max_each: Some(1),
+                max_total: Some(1),
+            },
+        ],
+    );
+}
+impl ooxml_core::ChildOf<OuterShadow> for HslColor {}
+impl ooxml_core::ChildOf<OuterShadow> for PresetColor {}
+impl ooxml_core::ChildOf<OuterShadow> for RgbColorModelHex {}
+impl ooxml_core::ChildOf<OuterShadow> for RgbColorModelPercentage {}
+impl ooxml_core::ChildOf<OuterShadow> for SchemeColor {}
+impl ooxml_core::ChildOf<OuterShadow> for SystemColor {}
+/// Read-only view of [`OuterShadow`].
+#[derive(Clone, Debug)]
+pub struct OuterShadowView<'a>(pub ooxml_core::Lens<'a, OuterShadow>);
+impl<'a> OuterShadowView<'a> {
+    /// `blurRad` — Blur Radius (default `0`)
+    pub fn blur_radius(&self) -> Result<i64, ooxml_core::AttrError> {
+        self.0
+            .attr_parsed_or(
+                OuterShadow::ATTR_BLUR_RAD,
+                "0",
+                ooxml_core::value::parse_i64,
+            )
+    }
+    /// `dist` — Shadow Offset Distance (default `0`)
+    pub fn distance(&self) -> Result<i64, ooxml_core::AttrError> {
+        self.0.attr_parsed_or(OuterShadow::ATTR_DIST, "0", ooxml_core::value::parse_i64)
+    }
+    /// `dir` — Shadow Direction (default `0`)
+    pub fn direction(&self) -> Result<i32, ooxml_core::AttrError> {
+        self.0.attr_parsed_or(OuterShadow::ATTR_DIR, "0", ooxml_core::value::parse_i32)
+    }
+    /// `sx` — Horizontal Scaling Factor
+    pub fn horizontal_ratio(&self) -> Result<Option<i32>, ooxml_core::AttrError> {
+        self.0.attr_parsed(OuterShadow::ATTR_SX, ooxml_core::value::parse_i32)
+    }
+    /// `sy` — Vertical Scaling Factor
+    pub fn vertical_ratio(&self) -> Result<Option<i32>, ooxml_core::AttrError> {
+        self.0.attr_parsed(OuterShadow::ATTR_SY, ooxml_core::value::parse_i32)
+    }
+    /// `kx` — Horizontal Skew (default `0`)
+    pub fn horizontal_skew(&self) -> Result<i32, ooxml_core::AttrError> {
+        self.0.attr_parsed_or(OuterShadow::ATTR_KX, "0", ooxml_core::value::parse_i32)
+    }
+    /// `ky` — Vertical Skew (default `0`)
+    pub fn vertical_skew(&self) -> Result<i32, ooxml_core::AttrError> {
+        self.0.attr_parsed_or(OuterShadow::ATTR_KY, "0", ooxml_core::value::parse_i32)
+    }
+    /// `algn` — Shadow Alignment (default `b`)
+    pub fn alignment(&self) -> ooxml_core::EnumValue<'a, RectangleAlignmentValues> {
+        self.0.attr_enum_or(OuterShadow::ATTR_ALGN, "b")
+    }
+    /// `rotWithShape` — Rotate With Shape (default `true`)
+    pub fn rotate_with_shape(&self) -> Result<bool, ooxml_core::AttrError> {
+        self.0
+            .attr_parsed_or(
+                OuterShadow::ATTR_ROT_WITH_SHAPE,
+                "true",
+                ooxml_core::value::parse_bool,
+            )
+    }
+    /// First `a:hslClr` child.
+    pub fn hsl_color(&self) -> Option<HslColorView<'a>> {
+        self.0.child::<HslColor>().map(HslColorView)
+    }
+    /// First `a:prstClr` child.
+    pub fn preset_color(&self) -> Option<PresetColorView<'a>> {
+        self.0.child::<PresetColor>().map(PresetColorView)
+    }
+    /// First `a:srgbClr` child.
+    pub fn rgb_color_model_hex(&self) -> Option<RgbColorModelHexView<'a>> {
+        self.0.child::<RgbColorModelHex>().map(RgbColorModelHexView)
+    }
+    /// First `a:scrgbClr` child.
+    pub fn rgb_color_model_percentage(&self) -> Option<RgbColorModelPercentageView<'a>> {
+        self.0.child::<RgbColorModelPercentage>().map(RgbColorModelPercentageView)
+    }
+    /// First `a:schemeClr` child.
+    pub fn scheme_color(&self) -> Option<SchemeColorView<'a>> {
+        self.0.child::<SchemeColor>().map(SchemeColorView)
+    }
+    /// First `a:sysClr` child.
+    pub fn system_color(&self) -> Option<SystemColorView<'a>> {
+        self.0.child::<SystemColor>().map(SystemColorView)
+    }
+    /// The underlying raw node.
+    pub fn raw(&self) -> &'a ooxml_core::RawNode {
+        self.0.raw()
+    }
+}
+/// Mutable view of [`OuterShadow`]. Reads go through [`OuterShadowViewMut::as_view`].
+#[derive(Debug)]
+pub struct OuterShadowViewMut<'a>(pub ooxml_core::LensMut<'a, OuterShadow>);
+impl<'a> OuterShadowViewMut<'a> {
+    /// Read-only view of the same node.
+    pub fn as_view(&self) -> OuterShadowView<'_> {
+        OuterShadowView(self.0.as_lens())
+    }
+    /// Sets `blurRad` — Blur Radius (default `0`)
+    pub fn set_blur_radius(&mut self, v: i64) -> Result<(), ooxml_core::Error> {
+        ooxml_core::value::with_i64(
+            v,
+            |s| self.0.set_attr(OuterShadow::ATTR_BLUR_RAD, s),
+        )
+    }
+    /// Removes `blurRad`.
+    pub fn remove_blur_radius(&mut self) -> Result<bool, ooxml_core::Error> {
+        self.0.remove_attr(OuterShadow::ATTR_BLUR_RAD)
+    }
+    /// Sets `dist` — Shadow Offset Distance (default `0`)
+    pub fn set_distance(&mut self, v: i64) -> Result<(), ooxml_core::Error> {
+        ooxml_core::value::with_i64(v, |s| self.0.set_attr(OuterShadow::ATTR_DIST, s))
+    }
+    /// Removes `dist`.
+    pub fn remove_distance(&mut self) -> Result<bool, ooxml_core::Error> {
+        self.0.remove_attr(OuterShadow::ATTR_DIST)
+    }
+    /// Sets `dir` — Shadow Direction (default `0`)
+    pub fn set_direction(&mut self, v: i32) -> Result<(), ooxml_core::Error> {
+        ooxml_core::value::with_i32(v, |s| self.0.set_attr(OuterShadow::ATTR_DIR, s))
+    }
+    /// Removes `dir`.
+    pub fn remove_direction(&mut self) -> Result<bool, ooxml_core::Error> {
+        self.0.remove_attr(OuterShadow::ATTR_DIR)
+    }
+    /// Sets `sx` — Horizontal Scaling Factor
+    pub fn set_horizontal_ratio(&mut self, v: i32) -> Result<(), ooxml_core::Error> {
+        ooxml_core::value::with_i32(v, |s| self.0.set_attr(OuterShadow::ATTR_SX, s))
+    }
+    /// Removes `sx`.
+    pub fn remove_horizontal_ratio(&mut self) -> Result<bool, ooxml_core::Error> {
+        self.0.remove_attr(OuterShadow::ATTR_SX)
+    }
+    /// Sets `sy` — Vertical Scaling Factor
+    pub fn set_vertical_ratio(&mut self, v: i32) -> Result<(), ooxml_core::Error> {
+        ooxml_core::value::with_i32(v, |s| self.0.set_attr(OuterShadow::ATTR_SY, s))
+    }
+    /// Removes `sy`.
+    pub fn remove_vertical_ratio(&mut self) -> Result<bool, ooxml_core::Error> {
+        self.0.remove_attr(OuterShadow::ATTR_SY)
+    }
+    /// Sets `kx` — Horizontal Skew (default `0`)
+    pub fn set_horizontal_skew(&mut self, v: i32) -> Result<(), ooxml_core::Error> {
+        ooxml_core::value::with_i32(v, |s| self.0.set_attr(OuterShadow::ATTR_KX, s))
+    }
+    /// Removes `kx`.
+    pub fn remove_horizontal_skew(&mut self) -> Result<bool, ooxml_core::Error> {
+        self.0.remove_attr(OuterShadow::ATTR_KX)
+    }
+    /// Sets `ky` — Vertical Skew (default `0`)
+    pub fn set_vertical_skew(&mut self, v: i32) -> Result<(), ooxml_core::Error> {
+        ooxml_core::value::with_i32(v, |s| self.0.set_attr(OuterShadow::ATTR_KY, s))
+    }
+    /// Removes `ky`.
+    pub fn remove_vertical_skew(&mut self) -> Result<bool, ooxml_core::Error> {
+        self.0.remove_attr(OuterShadow::ATTR_KY)
+    }
+    /// Sets `algn` — Shadow Alignment (default `b`)
+    pub fn set_alignment(
+        &mut self,
+        v: RectangleAlignmentValues,
+    ) -> Result<(), ooxml_core::Error> {
+        self.0.set_attr(OuterShadow::ATTR_ALGN, ooxml_core::EnumType::as_str(v))
+    }
+    /// Removes `algn`.
+    pub fn remove_alignment(&mut self) -> Result<bool, ooxml_core::Error> {
+        self.0.remove_attr(OuterShadow::ATTR_ALGN)
+    }
+    /// Sets `rotWithShape` — Rotate With Shape (default `true`)
+    pub fn set_rotate_with_shape(&mut self, v: bool) -> Result<(), ooxml_core::Error> {
+        self.0
+            .set_attr(
+                OuterShadow::ATTR_ROT_WITH_SHAPE,
+                ooxml_core::value::format_bool(v),
+            )
+    }
+    /// Removes `rotWithShape`.
+    pub fn remove_rotate_with_shape(&mut self) -> Result<bool, ooxml_core::Error> {
+        self.0.remove_attr(OuterShadow::ATTR_ROT_WITH_SHAPE)
+    }
+    /// First `a:prstClr` child, mutably.
+    pub fn preset_color_mut(&mut self) -> Option<PresetColorViewMut<'_>> {
+        self.0.child_mut::<PresetColor>().map(PresetColorViewMut)
+    }
+    /// Existing `a:prstClr` child, or a new one in schema position.
+    pub fn get_or_insert_preset_color(
+        &mut self,
+    ) -> Result<PresetColorViewMut<'_>, ooxml_core::Error> {
+        self.0.get_or_insert::<PresetColor>().map(PresetColorViewMut)
+    }
+    /// Removes the first `a:prstClr` child.
+    pub fn remove_preset_color(&mut self) -> bool {
+        self.0.remove::<PresetColor>()
+    }
+    /// First `a:srgbClr` child, mutably.
+    pub fn rgb_color_model_hex_mut(&mut self) -> Option<RgbColorModelHexViewMut<'_>> {
+        self.0.child_mut::<RgbColorModelHex>().map(RgbColorModelHexViewMut)
+    }
+    /// Existing `a:srgbClr` child, or a new one in schema position.
+    pub fn get_or_insert_rgb_color_model_hex(
+        &mut self,
+    ) -> Result<RgbColorModelHexViewMut<'_>, ooxml_core::Error> {
+        self.0.get_or_insert::<RgbColorModelHex>().map(RgbColorModelHexViewMut)
+    }
+    /// Removes the first `a:srgbClr` child.
+    pub fn remove_rgb_color_model_hex(&mut self) -> bool {
+        self.0.remove::<RgbColorModelHex>()
+    }
+    /// First `a:schemeClr` child, mutably.
+    pub fn scheme_color_mut(&mut self) -> Option<SchemeColorViewMut<'_>> {
+        self.0.child_mut::<SchemeColor>().map(SchemeColorViewMut)
+    }
+    /// Existing `a:schemeClr` child, or a new one in schema position.
+    pub fn get_or_insert_scheme_color(
+        &mut self,
+    ) -> Result<SchemeColorViewMut<'_>, ooxml_core::Error> {
+        self.0.get_or_insert::<SchemeColor>().map(SchemeColorViewMut)
+    }
+    /// Removes the first `a:schemeClr` child.
+    pub fn remove_scheme_color(&mut self) -> bool {
+        self.0.remove::<SchemeColor>()
+    }
+    /// First `a:sysClr` child, mutably.
+    pub fn system_color_mut(&mut self) -> Option<SystemColorViewMut<'_>> {
+        self.0.child_mut::<SystemColor>().map(SystemColorViewMut)
+    }
+    /// Existing `a:sysClr` child, or a new one in schema position.
+    pub fn get_or_insert_system_color(
+        &mut self,
+    ) -> Result<SystemColorViewMut<'_>, ooxml_core::Error> {
+        self.0.get_or_insert::<SystemColor>().map(SystemColorViewMut)
+    }
+    /// Removes the first `a:sysClr` child.
+    pub fn remove_system_color(&mut self) -> bool {
+        self.0.remove::<SystemColor>()
     }
 }
 /// `a:CT_Percentage/a:blue` — Blue.
@@ -17679,6 +18377,369 @@ impl<'a> SchemeColorViewMut<'a> {
         self.0.remove::<HueModulation>()
     }
 }
+/// `a:CT_ShapeLocking/a:spLocks` — Shape Locks.
+#[derive(Debug)]
+pub enum ShapeLocks {}
+impl ShapeLocks {
+    /// `noGrp`
+    pub const ATTR_NO_GRP: ooxml_core::QName = ooxml_core::QName::new("", "noGrp");
+    /// `noSelect`
+    pub const ATTR_NO_SELECT: ooxml_core::QName = ooxml_core::QName::new("", "noSelect");
+    /// `noRot`
+    pub const ATTR_NO_ROT: ooxml_core::QName = ooxml_core::QName::new("", "noRot");
+    /// `noChangeAspect`
+    pub const ATTR_NO_CHANGE_ASPECT: ooxml_core::QName = ooxml_core::QName::new(
+        "",
+        "noChangeAspect",
+    );
+    /// `noMove`
+    pub const ATTR_NO_MOVE: ooxml_core::QName = ooxml_core::QName::new("", "noMove");
+    /// `noResize`
+    pub const ATTR_NO_RESIZE: ooxml_core::QName = ooxml_core::QName::new("", "noResize");
+    /// `noEditPoints`
+    pub const ATTR_NO_EDIT_POINTS: ooxml_core::QName = ooxml_core::QName::new(
+        "",
+        "noEditPoints",
+    );
+    /// `noAdjustHandles`
+    pub const ATTR_NO_ADJUST_HANDLES: ooxml_core::QName = ooxml_core::QName::new(
+        "",
+        "noAdjustHandles",
+    );
+    /// `noChangeArrowheads`
+    pub const ATTR_NO_CHANGE_ARROWHEADS: ooxml_core::QName = ooxml_core::QName::new(
+        "",
+        "noChangeArrowheads",
+    );
+    /// `noChangeShapeType`
+    pub const ATTR_NO_CHANGE_SHAPE_TYPE: ooxml_core::QName = ooxml_core::QName::new(
+        "",
+        "noChangeShapeType",
+    );
+    /// `noTextEdit`
+    pub const ATTR_NO_TEXT_EDIT: ooxml_core::QName = ooxml_core::QName::new(
+        "",
+        "noTextEdit",
+    );
+}
+impl ooxml_core::ElementSpec for ShapeLocks {
+    const QNAME: ooxml_core::QName = ooxml_core::QName::new(NS_A, "spLocks");
+    const SDK_NAME: &'static str = "a:CT_ShapeLocking/a:spLocks";
+    const ATTRS: &'static [ooxml_core::AttrSpec] = &[
+        ooxml_core::AttrSpec {
+            name: ShapeLocks::ATTR_NO_GRP,
+            ty: ooxml_core::SimpleType::Boolean,
+            default: Some("false"),
+        },
+        ooxml_core::AttrSpec {
+            name: ShapeLocks::ATTR_NO_SELECT,
+            ty: ooxml_core::SimpleType::Boolean,
+            default: Some("false"),
+        },
+        ooxml_core::AttrSpec {
+            name: ShapeLocks::ATTR_NO_ROT,
+            ty: ooxml_core::SimpleType::Boolean,
+            default: Some("false"),
+        },
+        ooxml_core::AttrSpec {
+            name: ShapeLocks::ATTR_NO_CHANGE_ASPECT,
+            ty: ooxml_core::SimpleType::Boolean,
+            default: Some("false"),
+        },
+        ooxml_core::AttrSpec {
+            name: ShapeLocks::ATTR_NO_MOVE,
+            ty: ooxml_core::SimpleType::Boolean,
+            default: Some("false"),
+        },
+        ooxml_core::AttrSpec {
+            name: ShapeLocks::ATTR_NO_RESIZE,
+            ty: ooxml_core::SimpleType::Boolean,
+            default: Some("false"),
+        },
+        ooxml_core::AttrSpec {
+            name: ShapeLocks::ATTR_NO_EDIT_POINTS,
+            ty: ooxml_core::SimpleType::Boolean,
+            default: Some("false"),
+        },
+        ooxml_core::AttrSpec {
+            name: ShapeLocks::ATTR_NO_ADJUST_HANDLES,
+            ty: ooxml_core::SimpleType::Boolean,
+            default: Some("false"),
+        },
+        ooxml_core::AttrSpec {
+            name: ShapeLocks::ATTR_NO_CHANGE_ARROWHEADS,
+            ty: ooxml_core::SimpleType::Boolean,
+            default: Some("false"),
+        },
+        ooxml_core::AttrSpec {
+            name: ShapeLocks::ATTR_NO_CHANGE_SHAPE_TYPE,
+            ty: ooxml_core::SimpleType::Boolean,
+            default: Some("false"),
+        },
+        ooxml_core::AttrSpec {
+            name: ShapeLocks::ATTR_NO_TEXT_EDIT,
+            ty: ooxml_core::SimpleType::Boolean,
+            default: Some("false"),
+        },
+    ];
+    const CONTENT: ooxml_core::Content = ooxml_core::Content::Slots(
+        &[
+            ooxml_core::Slot {
+                names: &[ooxml_core::QName::new(NS_A, "extLst")],
+                wildcard: None,
+                max_each: Some(1),
+                max_total: Some(1),
+            },
+        ],
+    );
+}
+impl ooxml_core::ChildOf<ShapeLocks> for ExtensionList {}
+/// Read-only view of [`ShapeLocks`].
+#[derive(Clone, Debug)]
+pub struct ShapeLocksView<'a>(pub ooxml_core::Lens<'a, ShapeLocks>);
+impl<'a> ShapeLocksView<'a> {
+    /// `noGrp` — Disallow Shape Grouping (default `false`)
+    pub fn no_grouping(&self) -> Result<bool, ooxml_core::AttrError> {
+        self.0
+            .attr_parsed_or(
+                ShapeLocks::ATTR_NO_GRP,
+                "false",
+                ooxml_core::value::parse_bool,
+            )
+    }
+    /// `noSelect` — Disallow Shape Selection (default `false`)
+    pub fn no_selection(&self) -> Result<bool, ooxml_core::AttrError> {
+        self.0
+            .attr_parsed_or(
+                ShapeLocks::ATTR_NO_SELECT,
+                "false",
+                ooxml_core::value::parse_bool,
+            )
+    }
+    /// `noRot` — Disallow Shape Rotation (default `false`)
+    pub fn no_rotation(&self) -> Result<bool, ooxml_core::AttrError> {
+        self.0
+            .attr_parsed_or(
+                ShapeLocks::ATTR_NO_ROT,
+                "false",
+                ooxml_core::value::parse_bool,
+            )
+    }
+    /// `noChangeAspect` — Disallow Aspect Ratio Change (default `false`)
+    pub fn no_change_aspect(&self) -> Result<bool, ooxml_core::AttrError> {
+        self.0
+            .attr_parsed_or(
+                ShapeLocks::ATTR_NO_CHANGE_ASPECT,
+                "false",
+                ooxml_core::value::parse_bool,
+            )
+    }
+    /// `noMove` — Disallow Shape Movement (default `false`)
+    pub fn no_move(&self) -> Result<bool, ooxml_core::AttrError> {
+        self.0
+            .attr_parsed_or(
+                ShapeLocks::ATTR_NO_MOVE,
+                "false",
+                ooxml_core::value::parse_bool,
+            )
+    }
+    /// `noResize` — Disallow Shape Resize (default `false`)
+    pub fn no_resize(&self) -> Result<bool, ooxml_core::AttrError> {
+        self.0
+            .attr_parsed_or(
+                ShapeLocks::ATTR_NO_RESIZE,
+                "false",
+                ooxml_core::value::parse_bool,
+            )
+    }
+    /// `noEditPoints` — Disallow Shape Point Editing (default `false`)
+    pub fn no_edit_points(&self) -> Result<bool, ooxml_core::AttrError> {
+        self.0
+            .attr_parsed_or(
+                ShapeLocks::ATTR_NO_EDIT_POINTS,
+                "false",
+                ooxml_core::value::parse_bool,
+            )
+    }
+    /// `noAdjustHandles` — Disallow Showing Adjust Handles (default `false`)
+    pub fn no_adjust_handles(&self) -> Result<bool, ooxml_core::AttrError> {
+        self.0
+            .attr_parsed_or(
+                ShapeLocks::ATTR_NO_ADJUST_HANDLES,
+                "false",
+                ooxml_core::value::parse_bool,
+            )
+    }
+    /// `noChangeArrowheads` — Disallow Arrowhead Changes (default `false`)
+    pub fn no_change_arrowheads(&self) -> Result<bool, ooxml_core::AttrError> {
+        self.0
+            .attr_parsed_or(
+                ShapeLocks::ATTR_NO_CHANGE_ARROWHEADS,
+                "false",
+                ooxml_core::value::parse_bool,
+            )
+    }
+    /// `noChangeShapeType` — Disallow Shape Type Change (default `false`)
+    pub fn no_change_shape_type(&self) -> Result<bool, ooxml_core::AttrError> {
+        self.0
+            .attr_parsed_or(
+                ShapeLocks::ATTR_NO_CHANGE_SHAPE_TYPE,
+                "false",
+                ooxml_core::value::parse_bool,
+            )
+    }
+    /// `noTextEdit` — Disallow Shape Text Editing (default `false`)
+    pub fn no_text_edit(&self) -> Result<bool, ooxml_core::AttrError> {
+        self.0
+            .attr_parsed_or(
+                ShapeLocks::ATTR_NO_TEXT_EDIT,
+                "false",
+                ooxml_core::value::parse_bool,
+            )
+    }
+    /// First `a:extLst` child.
+    pub fn extension_list(&self) -> Option<ExtensionListView<'a>> {
+        self.0.child::<ExtensionList>().map(ExtensionListView)
+    }
+    /// The underlying raw node.
+    pub fn raw(&self) -> &'a ooxml_core::RawNode {
+        self.0.raw()
+    }
+}
+/// Mutable view of [`ShapeLocks`]. Reads go through [`ShapeLocksViewMut::as_view`].
+#[derive(Debug)]
+pub struct ShapeLocksViewMut<'a>(pub ooxml_core::LensMut<'a, ShapeLocks>);
+impl<'a> ShapeLocksViewMut<'a> {
+    /// Read-only view of the same node.
+    pub fn as_view(&self) -> ShapeLocksView<'_> {
+        ShapeLocksView(self.0.as_lens())
+    }
+    /// Sets `noGrp` — Disallow Shape Grouping (default `false`)
+    pub fn set_no_grouping(&mut self, v: bool) -> Result<(), ooxml_core::Error> {
+        self.0.set_attr(ShapeLocks::ATTR_NO_GRP, ooxml_core::value::format_bool(v))
+    }
+    /// Removes `noGrp`.
+    pub fn remove_no_grouping(&mut self) -> Result<bool, ooxml_core::Error> {
+        self.0.remove_attr(ShapeLocks::ATTR_NO_GRP)
+    }
+    /// Sets `noSelect` — Disallow Shape Selection (default `false`)
+    pub fn set_no_selection(&mut self, v: bool) -> Result<(), ooxml_core::Error> {
+        self.0.set_attr(ShapeLocks::ATTR_NO_SELECT, ooxml_core::value::format_bool(v))
+    }
+    /// Removes `noSelect`.
+    pub fn remove_no_selection(&mut self) -> Result<bool, ooxml_core::Error> {
+        self.0.remove_attr(ShapeLocks::ATTR_NO_SELECT)
+    }
+    /// Sets `noRot` — Disallow Shape Rotation (default `false`)
+    pub fn set_no_rotation(&mut self, v: bool) -> Result<(), ooxml_core::Error> {
+        self.0.set_attr(ShapeLocks::ATTR_NO_ROT, ooxml_core::value::format_bool(v))
+    }
+    /// Removes `noRot`.
+    pub fn remove_no_rotation(&mut self) -> Result<bool, ooxml_core::Error> {
+        self.0.remove_attr(ShapeLocks::ATTR_NO_ROT)
+    }
+    /// Sets `noChangeAspect` — Disallow Aspect Ratio Change (default `false`)
+    pub fn set_no_change_aspect(&mut self, v: bool) -> Result<(), ooxml_core::Error> {
+        self.0
+            .set_attr(
+                ShapeLocks::ATTR_NO_CHANGE_ASPECT,
+                ooxml_core::value::format_bool(v),
+            )
+    }
+    /// Removes `noChangeAspect`.
+    pub fn remove_no_change_aspect(&mut self) -> Result<bool, ooxml_core::Error> {
+        self.0.remove_attr(ShapeLocks::ATTR_NO_CHANGE_ASPECT)
+    }
+    /// Sets `noMove` — Disallow Shape Movement (default `false`)
+    pub fn set_no_move(&mut self, v: bool) -> Result<(), ooxml_core::Error> {
+        self.0.set_attr(ShapeLocks::ATTR_NO_MOVE, ooxml_core::value::format_bool(v))
+    }
+    /// Removes `noMove`.
+    pub fn remove_no_move(&mut self) -> Result<bool, ooxml_core::Error> {
+        self.0.remove_attr(ShapeLocks::ATTR_NO_MOVE)
+    }
+    /// Sets `noResize` — Disallow Shape Resize (default `false`)
+    pub fn set_no_resize(&mut self, v: bool) -> Result<(), ooxml_core::Error> {
+        self.0.set_attr(ShapeLocks::ATTR_NO_RESIZE, ooxml_core::value::format_bool(v))
+    }
+    /// Removes `noResize`.
+    pub fn remove_no_resize(&mut self) -> Result<bool, ooxml_core::Error> {
+        self.0.remove_attr(ShapeLocks::ATTR_NO_RESIZE)
+    }
+    /// Sets `noEditPoints` — Disallow Shape Point Editing (default `false`)
+    pub fn set_no_edit_points(&mut self, v: bool) -> Result<(), ooxml_core::Error> {
+        self.0
+            .set_attr(ShapeLocks::ATTR_NO_EDIT_POINTS, ooxml_core::value::format_bool(v))
+    }
+    /// Removes `noEditPoints`.
+    pub fn remove_no_edit_points(&mut self) -> Result<bool, ooxml_core::Error> {
+        self.0.remove_attr(ShapeLocks::ATTR_NO_EDIT_POINTS)
+    }
+    /// Sets `noAdjustHandles` — Disallow Showing Adjust Handles (default `false`)
+    pub fn set_no_adjust_handles(&mut self, v: bool) -> Result<(), ooxml_core::Error> {
+        self.0
+            .set_attr(
+                ShapeLocks::ATTR_NO_ADJUST_HANDLES,
+                ooxml_core::value::format_bool(v),
+            )
+    }
+    /// Removes `noAdjustHandles`.
+    pub fn remove_no_adjust_handles(&mut self) -> Result<bool, ooxml_core::Error> {
+        self.0.remove_attr(ShapeLocks::ATTR_NO_ADJUST_HANDLES)
+    }
+    /// Sets `noChangeArrowheads` — Disallow Arrowhead Changes (default `false`)
+    pub fn set_no_change_arrowheads(
+        &mut self,
+        v: bool,
+    ) -> Result<(), ooxml_core::Error> {
+        self.0
+            .set_attr(
+                ShapeLocks::ATTR_NO_CHANGE_ARROWHEADS,
+                ooxml_core::value::format_bool(v),
+            )
+    }
+    /// Removes `noChangeArrowheads`.
+    pub fn remove_no_change_arrowheads(&mut self) -> Result<bool, ooxml_core::Error> {
+        self.0.remove_attr(ShapeLocks::ATTR_NO_CHANGE_ARROWHEADS)
+    }
+    /// Sets `noChangeShapeType` — Disallow Shape Type Change (default `false`)
+    pub fn set_no_change_shape_type(
+        &mut self,
+        v: bool,
+    ) -> Result<(), ooxml_core::Error> {
+        self.0
+            .set_attr(
+                ShapeLocks::ATTR_NO_CHANGE_SHAPE_TYPE,
+                ooxml_core::value::format_bool(v),
+            )
+    }
+    /// Removes `noChangeShapeType`.
+    pub fn remove_no_change_shape_type(&mut self) -> Result<bool, ooxml_core::Error> {
+        self.0.remove_attr(ShapeLocks::ATTR_NO_CHANGE_SHAPE_TYPE)
+    }
+    /// Sets `noTextEdit` — Disallow Shape Text Editing (default `false`)
+    pub fn set_no_text_edit(&mut self, v: bool) -> Result<(), ooxml_core::Error> {
+        self.0.set_attr(ShapeLocks::ATTR_NO_TEXT_EDIT, ooxml_core::value::format_bool(v))
+    }
+    /// Removes `noTextEdit`.
+    pub fn remove_no_text_edit(&mut self) -> Result<bool, ooxml_core::Error> {
+        self.0.remove_attr(ShapeLocks::ATTR_NO_TEXT_EDIT)
+    }
+    /// First `a:extLst` child, mutably.
+    pub fn extension_list_mut(&mut self) -> Option<ExtensionListViewMut<'_>> {
+        self.0.child_mut::<ExtensionList>().map(ExtensionListViewMut)
+    }
+    /// Existing `a:extLst` child, or a new one in schema position.
+    pub fn get_or_insert_extension_list(
+        &mut self,
+    ) -> Result<ExtensionListViewMut<'_>, ooxml_core::Error> {
+        self.0.get_or_insert::<ExtensionList>().map(ExtensionListViewMut)
+    }
+    /// Removes the first `a:extLst` child.
+    pub fn remove_extension_list(&mut self) -> bool {
+        self.0.remove::<ExtensionList>()
+    }
+}
 /// `a:CT_ShapeProperties/xdr:spPr` — Shape Properties.
 #[derive(Debug)]
 pub enum ShapeProperties {}
@@ -17765,6 +18826,7 @@ impl ooxml_core::ElementSpec for ShapeProperties {
     );
 }
 impl ooxml_core::ChildOf<ShapeProperties> for CustomGeometry {}
+impl ooxml_core::ChildOf<ShapeProperties> for EffectList {}
 impl ooxml_core::ChildOf<ShapeProperties> for GradientFill {}
 impl ooxml_core::ChildOf<ShapeProperties> for Outline {}
 impl ooxml_core::ChildOf<ShapeProperties> for NoFill {}
@@ -17784,6 +18846,10 @@ impl<'a> ShapePropertiesView<'a> {
     /// First `a:custGeom` child.
     pub fn custom_geometry(&self) -> Option<CustomGeometryView<'a>> {
         self.0.child::<CustomGeometry>().map(CustomGeometryView)
+    }
+    /// First `a:effectLst` child.
+    pub fn effect_list(&self) -> Option<EffectListView<'a>> {
+        self.0.child::<EffectList>().map(EffectListView)
     }
     /// First `a:gradFill` child.
     pub fn gradient_fill(&self) -> Option<GradientFillView<'a>> {
@@ -17832,6 +18898,20 @@ impl<'a> ShapePropertiesViewMut<'a> {
     /// Removes `bwMode`.
     pub fn remove_black_white_mode(&mut self) -> Result<bool, ooxml_core::Error> {
         self.0.remove_attr(ShapeProperties::ATTR_BW_MODE)
+    }
+    /// First `a:effectLst` child, mutably.
+    pub fn effect_list_mut(&mut self) -> Option<EffectListViewMut<'_>> {
+        self.0.child_mut::<EffectList>().map(EffectListViewMut)
+    }
+    /// Existing `a:effectLst` child, or a new one in schema position.
+    pub fn get_or_insert_effect_list(
+        &mut self,
+    ) -> Result<EffectListViewMut<'_>, ooxml_core::Error> {
+        self.0.get_or_insert::<EffectList>().map(EffectListViewMut)
+    }
+    /// Removes the first `a:effectLst` child.
+    pub fn remove_effect_list(&mut self) -> bool {
+        self.0.remove::<EffectList>()
     }
     /// First `a:gradFill` child, mutably.
     pub fn gradient_fill_mut(&mut self) -> Option<GradientFillViewMut<'_>> {
@@ -21311,6 +22391,7 @@ impl ooxml_core::ElementSpec for TableProperties {
         ],
     );
 }
+impl ooxml_core::ChildOf<TableProperties> for EffectList {}
 impl ooxml_core::ChildOf<TableProperties> for GradientFill {}
 impl ooxml_core::ChildOf<TableProperties> for NoFill {}
 impl ooxml_core::ChildOf<TableProperties> for ExtensionList {}
@@ -21382,6 +22463,10 @@ impl<'a> TablePropertiesView<'a> {
                 "false",
                 ooxml_core::value::parse_bool,
             )
+    }
+    /// First `a:effectLst` child.
+    pub fn effect_list(&self) -> Option<EffectListView<'a>> {
+        self.0.child::<EffectList>().map(EffectListView)
     }
     /// First `a:gradFill` child.
     pub fn gradient_fill(&self) -> Option<GradientFillView<'a>> {
@@ -21477,6 +22562,20 @@ impl<'a> TablePropertiesViewMut<'a> {
     /// Removes `bandCol`.
     pub fn remove_band_column(&mut self) -> Result<bool, ooxml_core::Error> {
         self.0.remove_attr(TableProperties::ATTR_BAND_COL)
+    }
+    /// First `a:effectLst` child, mutably.
+    pub fn effect_list_mut(&mut self) -> Option<EffectListViewMut<'_>> {
+        self.0.child_mut::<EffectList>().map(EffectListViewMut)
+    }
+    /// Existing `a:effectLst` child, or a new one in schema position.
+    pub fn get_or_insert_effect_list(
+        &mut self,
+    ) -> Result<EffectListViewMut<'_>, ooxml_core::Error> {
+        self.0.get_or_insert::<EffectList>().map(EffectListViewMut)
+    }
+    /// Removes the first `a:effectLst` child.
+    pub fn remove_effect_list(&mut self) -> bool {
+        self.0.remove::<EffectList>()
     }
     /// First `a:gradFill` child, mutably.
     pub fn gradient_fill_mut(&mut self) -> Option<GradientFillViewMut<'_>> {
@@ -24044,6 +25143,7 @@ impl ooxml_core::ElementSpec for DefaultRunProperties {
     );
 }
 impl ooxml_core::ChildOf<DefaultRunProperties> for Highlight {}
+impl ooxml_core::ChildOf<DefaultRunProperties> for EffectList {}
 impl ooxml_core::ChildOf<DefaultRunProperties> for GradientFill {}
 impl ooxml_core::ChildOf<DefaultRunProperties> for HyperlinkOnClick {}
 impl ooxml_core::ChildOf<DefaultRunProperties> for HyperlinkOnMouseOver {}
@@ -24180,6 +25280,10 @@ impl<'a> DefaultRunPropertiesView<'a> {
     /// First `a:highlight` child.
     pub fn highlight(&self) -> Option<HighlightView<'a>> {
         self.0.child::<Highlight>().map(HighlightView)
+    }
+    /// First `a:effectLst` child.
+    pub fn effect_list(&self) -> Option<EffectListView<'a>> {
+        self.0.child::<EffectList>().map(EffectListView)
     }
     /// First `a:gradFill` child.
     pub fn gradient_fill(&self) -> Option<GradientFillView<'a>> {
@@ -24467,6 +25571,20 @@ impl<'a> DefaultRunPropertiesViewMut<'a> {
     /// Removes the first `a:highlight` child.
     pub fn remove_highlight(&mut self) -> bool {
         self.0.remove::<Highlight>()
+    }
+    /// First `a:effectLst` child, mutably.
+    pub fn effect_list_mut(&mut self) -> Option<EffectListViewMut<'_>> {
+        self.0.child_mut::<EffectList>().map(EffectListViewMut)
+    }
+    /// Existing `a:effectLst` child, or a new one in schema position.
+    pub fn get_or_insert_effect_list(
+        &mut self,
+    ) -> Result<EffectListViewMut<'_>, ooxml_core::Error> {
+        self.0.get_or_insert::<EffectList>().map(EffectListViewMut)
+    }
+    /// Removes the first `a:effectLst` child.
+    pub fn remove_effect_list(&mut self) -> bool {
+        self.0.remove::<EffectList>()
     }
     /// First `a:gradFill` child, mutably.
     pub fn gradient_fill_mut(&mut self) -> Option<GradientFillViewMut<'_>> {
@@ -24941,6 +26059,7 @@ impl ooxml_core::ElementSpec for EndParagraphRunProperties {
     );
 }
 impl ooxml_core::ChildOf<EndParagraphRunProperties> for Highlight {}
+impl ooxml_core::ChildOf<EndParagraphRunProperties> for EffectList {}
 impl ooxml_core::ChildOf<EndParagraphRunProperties> for GradientFill {}
 impl ooxml_core::ChildOf<EndParagraphRunProperties> for HyperlinkOnClick {}
 impl ooxml_core::ChildOf<EndParagraphRunProperties> for HyperlinkOnMouseOver {}
@@ -25135,6 +26254,10 @@ impl<'a> EndParagraphRunPropertiesView<'a> {
     /// First `a:highlight` child.
     pub fn highlight(&self) -> Option<HighlightView<'a>> {
         self.0.child::<Highlight>().map(HighlightView)
+    }
+    /// First `a:effectLst` child.
+    pub fn effect_list(&self) -> Option<EffectListView<'a>> {
+        self.0.child::<EffectList>().map(EffectListView)
     }
     /// First `a:gradFill` child.
     pub fn gradient_fill(&self) -> Option<GradientFillView<'a>> {
@@ -25441,6 +26564,20 @@ impl<'a> EndParagraphRunPropertiesViewMut<'a> {
     /// Removes the first `a:highlight` child.
     pub fn remove_highlight(&mut self) -> bool {
         self.0.remove::<Highlight>()
+    }
+    /// First `a:effectLst` child, mutably.
+    pub fn effect_list_mut(&mut self) -> Option<EffectListViewMut<'_>> {
+        self.0.child_mut::<EffectList>().map(EffectListViewMut)
+    }
+    /// Existing `a:effectLst` child, or a new one in schema position.
+    pub fn get_or_insert_effect_list(
+        &mut self,
+    ) -> Result<EffectListViewMut<'_>, ooxml_core::Error> {
+        self.0.get_or_insert::<EffectList>().map(EffectListViewMut)
+    }
+    /// Removes the first `a:effectLst` child.
+    pub fn remove_effect_list(&mut self) -> bool {
+        self.0.remove::<EffectList>()
     }
     /// First `a:gradFill` child, mutably.
     pub fn gradient_fill_mut(&mut self) -> Option<GradientFillViewMut<'_>> {
@@ -25915,6 +27052,7 @@ impl ooxml_core::ElementSpec for RunProperties {
     );
 }
 impl ooxml_core::ChildOf<RunProperties> for Highlight {}
+impl ooxml_core::ChildOf<RunProperties> for EffectList {}
 impl ooxml_core::ChildOf<RunProperties> for GradientFill {}
 impl ooxml_core::ChildOf<RunProperties> for HyperlinkOnClick {}
 impl ooxml_core::ChildOf<RunProperties> for HyperlinkOnMouseOver {}
@@ -26076,6 +27214,10 @@ impl<'a> RunPropertiesView<'a> {
     /// First `a:highlight` child.
     pub fn highlight(&self) -> Option<HighlightView<'a>> {
         self.0.child::<Highlight>().map(HighlightView)
+    }
+    /// First `a:effectLst` child.
+    pub fn effect_list(&self) -> Option<EffectListView<'a>> {
+        self.0.child::<EffectList>().map(EffectListView)
     }
     /// First `a:gradFill` child.
     pub fn gradient_fill(&self) -> Option<GradientFillView<'a>> {
@@ -26331,6 +27473,20 @@ impl<'a> RunPropertiesViewMut<'a> {
     /// Removes the first `a:highlight` child.
     pub fn remove_highlight(&mut self) -> bool {
         self.0.remove::<Highlight>()
+    }
+    /// First `a:effectLst` child, mutably.
+    pub fn effect_list_mut(&mut self) -> Option<EffectListViewMut<'_>> {
+        self.0.child_mut::<EffectList>().map(EffectListViewMut)
+    }
+    /// Existing `a:effectLst` child, or a new one in schema position.
+    pub fn get_or_insert_effect_list(
+        &mut self,
+    ) -> Result<EffectListViewMut<'_>, ooxml_core::Error> {
+        self.0.get_or_insert::<EffectList>().map(EffectListViewMut)
+    }
+    /// Removes the first `a:effectLst` child.
+    pub fn remove_effect_list(&mut self) -> bool {
+        self.0.remove::<EffectList>()
     }
     /// First `a:gradFill` child, mutably.
     pub fn gradient_fill_mut(&mut self) -> Option<GradientFillViewMut<'_>> {
@@ -41652,6 +42808,7 @@ const _: () = ooxml_core::schema::assert_child::<BlipFill, Blip>();
 const _: () = ooxml_core::schema::assert_child::<BlipFill, Stretch>();
 const _: () = ooxml_core::schema::assert_spec::<ChartShapeProperties>();
 const _: () = ooxml_core::schema::assert_child::<ChartShapeProperties, CustomGeometry>();
+const _: () = ooxml_core::schema::assert_child::<ChartShapeProperties, EffectList>();
 const _: () = ooxml_core::schema::assert_child::<ChartShapeProperties, GradientFill>();
 const _: () = ooxml_core::schema::assert_child::<ChartShapeProperties, Outline>();
 const _: () = ooxml_core::schema::assert_child::<ChartShapeProperties, NoFill>();
@@ -41794,6 +42951,9 @@ const _: () = ooxml_core::schema::assert_child::<
     DgmDataModelExtensionList,
     DataModelExtension,
 >();
+const _: () = ooxml_core::schema::assert_spec::<EffectList>();
+const _: () = ooxml_core::schema::assert_child::<EffectList, InnerShadow>();
+const _: () = ooxml_core::schema::assert_child::<EffectList, OuterShadow>();
 const _: () = ooxml_core::schema::assert_spec::<MasterColorMapping>();
 const _: () = ooxml_core::schema::assert_spec::<FillProperties>();
 const _: () = ooxml_core::schema::assert_child::<FillProperties, GradientFill>();
@@ -42000,6 +43160,13 @@ const _: () = ooxml_core::schema::assert_child::<
     HyperlinkExtensionList,
     HyperlinkExtension,
 >();
+const _: () = ooxml_core::schema::assert_spec::<InnerShadow>();
+const _: () = ooxml_core::schema::assert_child::<InnerShadow, HslColor>();
+const _: () = ooxml_core::schema::assert_child::<InnerShadow, PresetColor>();
+const _: () = ooxml_core::schema::assert_child::<InnerShadow, RgbColorModelHex>();
+const _: () = ooxml_core::schema::assert_child::<InnerShadow, RgbColorModelPercentage>();
+const _: () = ooxml_core::schema::assert_child::<InnerShadow, SchemeColor>();
+const _: () = ooxml_core::schema::assert_child::<InnerShadow, SystemColor>();
 const _: () = ooxml_core::schema::assert_spec::<InverseGamma>();
 const _: () = ooxml_core::schema::assert_spec::<Inverse>();
 const _: () = ooxml_core::schema::assert_spec::<HeadEnd>();
@@ -42092,6 +43259,13 @@ const _: () = ooxml_core::schema::assert_spec::<ExtensionList>();
 const _: () = ooxml_core::schema::assert_child::<ExtensionList, Extension>();
 const _: () = ooxml_core::schema::assert_spec::<Theme>();
 const _: () = ooxml_core::schema::assert_child::<Theme, ThemeElements>();
+const _: () = ooxml_core::schema::assert_spec::<OuterShadow>();
+const _: () = ooxml_core::schema::assert_child::<OuterShadow, HslColor>();
+const _: () = ooxml_core::schema::assert_child::<OuterShadow, PresetColor>();
+const _: () = ooxml_core::schema::assert_child::<OuterShadow, RgbColorModelHex>();
+const _: () = ooxml_core::schema::assert_child::<OuterShadow, RgbColorModelPercentage>();
+const _: () = ooxml_core::schema::assert_child::<OuterShadow, SchemeColor>();
+const _: () = ooxml_core::schema::assert_child::<OuterShadow, SystemColor>();
 const _: () = ooxml_core::schema::assert_spec::<Blue>();
 const _: () = ooxml_core::schema::assert_spec::<BlueModulation>();
 const _: () = ooxml_core::schema::assert_spec::<BlueOffset>();
@@ -42280,8 +43454,11 @@ const _: () = ooxml_core::schema::assert_child::<SchemeColor, Shade>();
 const _: () = ooxml_core::schema::assert_child::<SchemeColor, Tint>();
 const _: () = ooxml_core::schema::assert_child::<SchemeColor, AlphaModulation>();
 const _: () = ooxml_core::schema::assert_child::<SchemeColor, HueModulation>();
+const _: () = ooxml_core::schema::assert_spec::<ShapeLocks>();
+const _: () = ooxml_core::schema::assert_child::<ShapeLocks, ExtensionList>();
 const _: () = ooxml_core::schema::assert_spec::<ShapeProperties>();
 const _: () = ooxml_core::schema::assert_child::<ShapeProperties, CustomGeometry>();
+const _: () = ooxml_core::schema::assert_child::<ShapeProperties, EffectList>();
 const _: () = ooxml_core::schema::assert_child::<ShapeProperties, GradientFill>();
 const _: () = ooxml_core::schema::assert_child::<ShapeProperties, Outline>();
 const _: () = ooxml_core::schema::assert_child::<ShapeProperties, NoFill>();
@@ -42411,6 +43588,7 @@ const _: () = ooxml_core::schema::assert_spec::<WholeTable>();
 const _: () = ooxml_core::schema::assert_child::<WholeTable, TableCellStyle>();
 const _: () = ooxml_core::schema::assert_child::<WholeTable, TableCellTextStyle>();
 const _: () = ooxml_core::schema::assert_spec::<TableProperties>();
+const _: () = ooxml_core::schema::assert_child::<TableProperties, EffectList>();
 const _: () = ooxml_core::schema::assert_child::<TableProperties, GradientFill>();
 const _: () = ooxml_core::schema::assert_child::<TableProperties, NoFill>();
 const _: () = ooxml_core::schema::assert_child::<TableProperties, ExtensionList>();
@@ -42475,6 +43653,7 @@ const _: () = ooxml_core::schema::assert_spec::<BulletFontText>();
 const _: () = ooxml_core::schema::assert_spec::<CharacterBullet>();
 const _: () = ooxml_core::schema::assert_spec::<DefaultRunProperties>();
 const _: () = ooxml_core::schema::assert_child::<DefaultRunProperties, Highlight>();
+const _: () = ooxml_core::schema::assert_child::<DefaultRunProperties, EffectList>();
 const _: () = ooxml_core::schema::assert_child::<DefaultRunProperties, GradientFill>();
 const _: () = ooxml_core::schema::assert_child::<
     DefaultRunProperties,
@@ -42507,6 +43686,10 @@ const _: () = ooxml_core::schema::assert_child::<
 >();
 const _: () = ooxml_core::schema::assert_spec::<EndParagraphRunProperties>();
 const _: () = ooxml_core::schema::assert_child::<EndParagraphRunProperties, Highlight>();
+const _: () = ooxml_core::schema::assert_child::<
+    EndParagraphRunProperties,
+    EffectList,
+>();
 const _: () = ooxml_core::schema::assert_child::<
     EndParagraphRunProperties,
     GradientFill,
@@ -42554,6 +43737,7 @@ const _: () = ooxml_core::schema::assert_child::<
 >();
 const _: () = ooxml_core::schema::assert_spec::<RunProperties>();
 const _: () = ooxml_core::schema::assert_child::<RunProperties, Highlight>();
+const _: () = ooxml_core::schema::assert_child::<RunProperties, EffectList>();
 const _: () = ooxml_core::schema::assert_child::<RunProperties, GradientFill>();
 const _: () = ooxml_core::schema::assert_child::<RunProperties, HyperlinkOnClick>();
 const _: () = ooxml_core::schema::assert_child::<RunProperties, HyperlinkOnMouseOver>();

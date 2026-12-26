@@ -150,6 +150,32 @@
   is `Core(InvalidXmlChar)`; both refuse before any change. Out of
   scope: a `custom.xml` pptx API, `TitlesOfParts`/`HeadingPairs`
   updates (still untouched per §7), docx, slide size, `rtl`.
+- **Post-acceptance note (2026-12-26, slide-number follow-up, #681;
+  owner decision in #676):** Q5's default stands — `add_slide` still
+  skips `dt`/`ftr`/`sldNum`, `duplicate_slide` is unchanged — and an
+  explicit `SlideMut::add_slide_number(rect: Option<Rect>) ->
+  Result<ShapeMut>` (groundwork for PptxGenJS `slide.slideNumber`) adds
+  one `p:sp`: `p:cNvPr name="Slide Number Placeholder {id-1}"`,
+  `p:cNvSpPr/a:spLocks noGrp="1"`, `p:nvPr/p:ph type="sldNum"
+  sz="quarter" idx=…`, `p:spPr` (with `a:xfrm` from `rect`, empty so
+  the position inherits when `None`), and `p:txBody` (empty `a:bodyPr`,
+  `a:lstStyle`, one `a:p` with `a:fld type="slidenum" id=…` whose `a:t`
+  is the slide's number, position + 1). The `p:ph@idx` is the layout's
+  `sldNum` `idx` (first in document order when several; a missing or
+  unparsable `idx` is omitted instead, so the match falls back to the
+  placeholder type — idx parsing follows resolve.rs `ph_of`: no
+  trimming, unparsable never matches by idx); when the layout has no
+  `sldNum`, `Some` takes the smallest idx from 12 up that neither the
+  layout's nor the slide's placeholders use, and `None` is refused.
+  New refusals: `SlideNumberExists` (the
+  slide already has a `p:ph type="sldNum"`, anywhere in the part) and
+  `NoSlideNumberPlaceholder` (`None` without a layout `sldNum`); both
+  are `Err ⇒ byte-identical`, as is an invalid `rect`
+  (`ValueOutOfRange`). The `a:fld@id` GUID is deterministic
+  (`table_style.rs`'s SHA-256 seed method over the slide part, the new
+  shape id and the slide's existing field ids). Codegen grows by
+  `a:CT_ShapeLocking/a:spLocks` (`dml::ShapeLocks`). Out of scope, as
+  in the task: `dt`/`ftr`, `p:hf`, bulk application, number formatting.
 - **Post-acceptance note (2026-12-26, picture follow-up, G1):**
   `SlideMut::add_picture(rect, bytes)` and
   `ShapeMut::set_alt_text(Option<&str>)` (§4.5). Anything the magic
