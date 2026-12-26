@@ -30,12 +30,13 @@ mod table;
 pub use table::{CellFill, Edge, Line, Side, TableColor, TableFlag, TableMut};
 pub(crate) use table::TableSession;
 
+mod add_shape;
 mod picture;
 mod preset_geometry;
 mod shape_properties;
 mod slide_number;
 mod text_box;
-pub use shape_properties::{GroupMut, ShapeFill};
+pub use shape_properties::{GroupMut, ShadowKind, ShadowSpec, ShapeFill};
 mod smartart;
 pub use smartart::{CacheReport, SmartArtMut, SmartArtNode};
 
