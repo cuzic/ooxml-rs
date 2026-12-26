@@ -823,18 +823,22 @@ impl Package {
     /// Writes the package. `Raw` and dirty-free `Parsed` parts are
     /// raw-copied; part order is preserved.
     pub fn write_to<W: Write + Seek>(&self, writer: W) -> Result<W> {
-        self.write_with_compression(writer, None, None, true)
+        self.write_with_compression(writer, None, None, true, false)
     }
 
+    /// `fresh_only` applies only with `compression: Some`: the requested
+    /// method is used solely for the parts written fresh in this save
+    /// (dirty `Parsed`, `Replaced`, detached), while `Raw` and dirty-free
+    /// `Parsed` parts raw-copy whatever they use.
     fn write_with_compression<W: Write + Seek>(
-        &self, writer: W, compression: Option<CompressionMethod>, deflate_level: Option<i64>, chunk: bool,
+        &self, writer: W, compression: Option<CompressionMethod>, deflate_level: Option<i64>, chunk: bool, fresh_only: bool,
     ) -> Result<W> {
         let mut zw = ZipWriter::new(writer);
         let mut archive = self.archive.clone();
         for part in &self.parts {
             let directory = part.name.ends_with('/');
             let requested = compression.map(|method| if directory { CompressionMethod::Stored } else { method });
-            let rewrite_raw = requested.is_some_and(|method| {
+            let rewrite_raw = !fresh_only && requested.is_some_and(|method| {
                 method != part.compression || (method == CompressionMethod::Deflated && deflate_level.is_some())
             });
             let fresh = match &part.state {
@@ -887,13 +891,24 @@ impl Package {
     /// Entries already using the requested method can retain their raw bytes.
     pub fn to_bytes_with_compression(&self, compressed: bool) -> Result<Vec<u8>> {
         let method = if compressed { CompressionMethod::Deflated } else { CompressionMethod::Stored };
-        Ok(self.write_with_compression(Cursor::new(Vec::new()), Some(method), None, false)?.into_inner())
+        Ok(self.write_with_compression(Cursor::new(Vec::new()), Some(method), None, false, false)?.into_inner())
+    }
+
+    /// Serializes the package, writing the parts whose content is new in
+    /// this save (dirty `Parsed`, `Replaced`, added parts) with DEFLATE
+    /// or uncompressed storage, while parts copied from the input keep
+    /// their original method and bytes (the pptx `compression` option on
+    /// a loaded deck, ADR-0037 §6). Directory entries stay `Stored`. An
+    /// unchanged package serializes byte-identically to [`Self::to_bytes`].
+    pub fn to_bytes_with_fresh_compression(&self, compressed: bool) -> Result<Vec<u8>> {
+        let method = if compressed { CompressionMethod::Deflated } else { CompressionMethod::Stored };
+        Ok(self.write_with_compression(Cursor::new(Vec::new()), Some(method), None, false, true)?.into_inner())
     }
 
     /// Serializes each file using DEFLATE at the requested compression level.
     pub fn to_bytes_with_deflate_level(&self, level: u8) -> Result<Vec<u8>> {
         Ok(self.write_with_compression(
-            Cursor::new(Vec::new()), Some(CompressionMethod::Deflated), Some(i64::from(level)), false,
+            Cursor::new(Vec::new()), Some(CompressionMethod::Deflated), Some(i64::from(level)), false, false,
         )?.into_inner())
     }
 
@@ -901,7 +916,7 @@ impl Package {
     /// before ADR-0030: what the xlsx export paths write (§2).
     #[doc(hidden)]
     pub fn to_bytes_unchunked(&self) -> Result<Vec<u8>> {
-        Ok(self.write_with_compression(Cursor::new(Vec::new()), None, None, false)?.into_inner())
+        Ok(self.write_with_compression(Cursor::new(Vec::new()), None, None, false, false)?.into_inner())
     }
 
     /// Saves atomically: writes a temporary file next to `path`, syncs it,

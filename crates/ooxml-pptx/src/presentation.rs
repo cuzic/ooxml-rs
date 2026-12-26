@@ -74,6 +74,10 @@ pub struct Presentation {
     /// by slide part (ADR-0013 §2: the session is the `Presentation`).
     tables: std::collections::BTreeMap<String, crate::write::TableSession>,
     pub(crate) comment_ids: std::collections::HashSet<String>,
+    /// Built by `new`/`new_with` from the built-in template rather than
+    /// opened from a file: the whole output counts as build output for
+    /// [`Self::to_bytes_with_compression`] (ADR-0037 §6).
+    pub(crate) from_template: bool,
 }
 
 impl Presentation {
@@ -94,7 +98,7 @@ impl Presentation {
         }
         let slides = scan_slides(&mut pkg, &main)?;
         let slide_id_high_water = slides.iter().map(|e| e.slide_id).max().unwrap_or(0);
-        Ok(Presentation { pkg, link_identity: Default::default(), slides, main, slide_id_high_water, tables: Default::default(), comment_ids: Default::default() })
+        Ok(Presentation { pkg, link_identity: Default::default(), slides, main, slide_id_high_water, tables: Default::default(), comment_ids: Default::default(), from_template: false })
     }
 
     /// Re-reads the slide list after a structural edit.
@@ -112,6 +116,30 @@ impl Presentation {
     /// The package as bytes.
     pub fn to_bytes(&self) -> Result<Vec<u8>> {
         Ok(self.pkg.to_bytes()?)
+    }
+
+    /// The package as bytes with the ZIP compression method chosen per
+    /// save (the `compression` option, ADR-0037 §6).
+    ///
+    /// A deck built by [`Self::new`]/[`Self::new_with`] counts as wholly
+    /// built output, so every part uses the requested method. A deck
+    /// opened from a file keeps the input's method (and bytes) for every
+    /// part the session did not rewrite; only rewritten parts (edited,
+    /// replaced, added) use the requested method. Directory entries stay
+    /// `Stored` either way.
+    pub fn to_bytes_with_compression(&self, compressed: bool) -> Result<Vec<u8>> {
+        if self.from_template {
+            Ok(self.pkg.to_bytes_with_compression(compressed)?)
+        } else {
+            Ok(self.pkg.to_bytes_with_fresh_compression(compressed)?)
+        }
+    }
+
+    /// Saves to `path` like [`Self::save`] (temp file + rename; the same
+    /// path is safe), choosing the ZIP compression method per save as in
+    /// [`Self::to_bytes_with_compression`].
+    pub fn save_with_compression(&self, path: impl AsRef<Path>, compressed: bool) -> Result<()> {
+        Ok(ooxml_core::write_atomic(path, &self.to_bytes_with_compression(compressed)?)?)
     }
 
     /// The underlying package (read-only), e.g. to read other parts.
