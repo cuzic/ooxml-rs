@@ -207,3 +207,86 @@ was not isolated per element.
   measured before the implementation exists.
 - `dump.py` comparison tolerance (±1 EMU) and `known-differences.json`
   are future work; the dump excludes nothing.
+
+# Spike S1b for ADR-0037: our build's numbers (staged 2026-12-26, unmeasured)
+
+Staging sandbox could not run shell commands at all (bubblewrap fails
+before `exec`: `loopback: Failed RTM_NEWADDR: Operation not permitted`),
+so nothing below was executed and **no numbers were measured**. The
+scripts under `s1b/` are untested drafts for a working environment (see
+`s1b/README.md`); there is no `s1b/package-lock.json` yet. Per the task
+rules, this section reports no measured numbers.
+
+## Compact result: everything unmeasured
+
+| # | Measurement | Result |
+|---|---|---|
+| 1 | raw+gzip of both Wasm files and the `./pptxgenjs` JS entry | unmeasured: no shell for `npm ci` / `build.sh` |
+| 2 | import median (10 fresh Node processes); `write()` medians for 1/10/50/200-slide decks + plan JSON sizes; `uptime` load | unmeasured: no Node |
+| 3 | JS-normalize-vs-Wasm-`build` split of the 200-slide `write()` | unmeasured: no Node |
+| 4 | TLA matrix: native ESM in Chromium/Firefox/WebKit; Vite/webpack/esbuild/Rollup bundles in Chromium | unmeasured: no npm/Playwright; lockfile missing, `vite`/`rollup` pins provisional |
+| 5 | renders + `dump.py` diffs for M1-expressible demo slides and the synthetic cases | unmeasured: no Node/Docker (LibreOffice) |
+| 6 | inherited-style differences and whether unformatted text renders differently | unmeasured: needs the case-5 decks; static template reference only (below) |
+
+Related prior numbers, not S1b measurements: the ADR's M1-unit-3 note
+records release sizes of 3,543,020 / 741,666 bytes (shared Wasm, raw /
+gzip), 1,969,350 / 520,529 (template-only Wasm) and a 2,633,466-byte
+standalone bundle.
+
+## Static (non-measurement) findings
+
+- **Demo expressibility: 0 of the 13 M1 demo slides.** Every slide of
+  `demo_text`, `demo_shape` and `demo_image` starts with the one-row
+  heading table (ADR § "Milestones"), and the current contract
+  (`packages/pptx/pptxgenjs-option-contracts.mjs`) has no `addTable` and
+  no `addImage`; the normalizer additionally refuses `custGeom` shapes
+  (both `demo_shape` slides) and the run contract has no `glow`/`outline`
+  (`demo_text` slide 04). So item 5 is synthetic cases only:
+  `s1b/cases/case-{plain-text,text-runs,roundrect,two-paragraph}.mjs`,
+  written for this spike; no upstream demo code is imported or executed.
+- **Built-in template reference**, read from the template source (not
+  from generated outputs): theme `ooxml-rs` with dk1 `windowText/000000`,
+  lt1 `window/FFFFFF`, dk2 `1F2A44`, lt2 `EDEFF2`, accents `2F6DB5`,
+  `E07B39`, `8C8C8C`, `E8B931`, `4A90C9`, `5BA35B`, hlink `1F5FBF`,
+  folHlink `7A4FA0`; major font Calibri Light, minor Calibri
+  (`crates/ooxml-pptx/template/parts/ppt/theme/theme1.xml`); master
+  defaults title 44 pt, body 28 pt, other 18 pt, all `tx1`
+  (`…/ppt/slideMasters/slideMaster1.xml`); the Blank layout is named
+  `Blank`, `type="blank"` (`…/ppt/slideLayouts/slideLayout7.xml`).
+  PptxGenJS's side (single fixed master, `DEFAULT` layout, 18 pt-class
+  defaults) is ADR text only until its output XML is read.
+
+## Draft bundler configs (untested; full text in `s1b/tla/`)
+
+The wasm-bindgen glue fetches `ooxml_pptx_wasm_bg.wasm` by relative URL
+instead of importing it, so three bundlers need no Wasm rule and the
+driver copies the `.wasm` next to each bundle:
+
+- Vite (`vite.config.js`): `build.target: 'esnext'` (keeps top-level
+  await) + fixed `entryFileNames: 'bundle.mjs'`; copy `.wasm` to `dist/vite/`.
+- webpack (`webpack.config.js`): ESM output à la `packages/xlsx`'s
+  `bundle.mjs` (`target: ['web','es2022']`, `experiments.outputModule`);
+  webpack 5 emits the `new URL('*.wasm', import.meta.url)` as an asset.
+- esbuild (`esbuild.mjs`): `bundle, format: 'esm', target: 'esnext'`;
+  copy `.wasm` to `dist/esbuild/`.
+- Rollup (`rollup.config.js`): ESM output + an inline resolver mapping
+  the bare specifier to the tarball's browser entry (`require.resolve`
+  would pick the `node` condition); copy `.wasm` to `dist/rollup/`.
+
+Native-ESM pages import the tarball's `src/pptxgenjs.js` by served path
+(`s1b/tla/native.html`); OK = 1-slide deck with non-zero bytes
+(`s1b/tla/check.mjs`, `s1b/tla/run-matrix.sh`).
+
+## To run in a working environment
+
+```sh
+tools/heavy.sh spikes/0037-pptxgenjs/s1b/sizes.sh
+spikes/0037-pptxgenjs/s1b/time-node.sh OUT
+spikes/0037-pptxgenjs/s1b/tla/run-matrix.sh OUT
+spikes/0037-pptxgenjs/s1b/cases/run-cases.sh OUT
+spikes/0037-pptxgenjs/s1b/cases/render-compare.sh OUT OUT/s1a-venv/bin/python
+python3 -I spikes/0037-pptxgenjs/s1b/styles-diff.py OUT/decks/plain-text.ours.pptx OUT/decks/plain-text.upstream.pptx
+```
+
+(`OUT` outside the repo; `render-compare.sh` reuses S1a's `render.sh`,
+`compare.py`, `dump.py` and any Pillow + python-pptx==1.0.2 + lxml venv.)
