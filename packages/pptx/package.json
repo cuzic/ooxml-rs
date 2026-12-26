@@ -19,7 +19,7 @@
       "default": "./dist/template.bundle.js"
     }
   },
-  "files": ["src", "wasm", "dist", "LICENSE-MIT", "LICENSE-APACHE"],
+  "files": ["src", "pptxgenjs-option-contracts.mjs", "wasm", "dist", "LICENSE-MIT", "LICENSE-APACHE"],
   "devDependencies": {
     "@xmldom/xmldom": "0.9.12",
     "docxtemplater": "3.68.6",

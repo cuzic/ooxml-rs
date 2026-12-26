@@ -8,10 +8,18 @@ if [[ ! -d "$package_dir/node_modules/esbuild" ]]; then
 fi
 cd "$package_dir/../.."
 target_dir=${CARGO_TARGET_DIR:-target}
-CARGO_PROFILE_RELEASE_LTO=true CARGO_PROFILE_RELEASE_OPT_LEVEL=s \
-    CARGO_PROFILE_RELEASE_CODEGEN_UNITS=1 \
-    cargo build --release --target wasm32-unknown-unknown -p ooxml-pptx-wasm
-wasm-bindgen --target web --out-dir "$package_dir/wasm" \
-    "$target_dir/wasm32-unknown-unknown/release/ooxml_pptx_wasm.wasm"
-node "$package_dir/build-bundle.mjs"
+build_wasm() {
+    local out_dir=$1
+    shift
+    CARGO_PROFILE_RELEASE_LTO=true CARGO_PROFILE_RELEASE_OPT_LEVEL=s \
+        CARGO_PROFILE_RELEASE_CODEGEN_UNITS=1 \
+        cargo build --release --target wasm32-unknown-unknown -p ooxml-pptx-wasm "$@"
+    wasm-bindgen --target web --out-dir "$out_dir" \
+        "$target_dir/wasm32-unknown-unknown/release/ooxml_pptx_wasm.wasm"
+}
+
+build_wasm "$package_dir/wasm"
+template_dir="$target_dir/pptx-template-wasm"
+build_wasm "$template_dir" --no-default-features
+node "$package_dir/build-bundle.mjs" "$template_dir"
 cp LICENSE-MIT LICENSE-APACHE "$package_dir/"
