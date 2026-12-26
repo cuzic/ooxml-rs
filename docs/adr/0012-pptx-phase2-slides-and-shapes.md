@@ -132,6 +132,29 @@
   preserved when the box can be placed above every existing shape in
   every branch. Insertion that would leave a shape above the new box is
   refused with `Core(UnresolvedSibling)`.
+- **Post-acceptance note (2026-12-26, slide-number follow-up, #681;
+  owner decision in #676):** Q5's default stands — `add_slide` still
+  skips `dt`/`ftr`/`sldNum`, `duplicate_slide` is unchanged — and an
+  explicit `SlideMut::add_slide_number(rect: Option<Rect>) ->
+  Result<ShapeMut>` (groundwork for PptxGenJS `slide.slideNumber`) adds
+  one `p:sp`: `p:cNvPr name="Slide Number Placeholder {id-1}"`,
+  `p:cNvSpPr/a:spLocks noGrp="1"`, `p:nvPr/p:ph type="sldNum"
+  sz="quarter" idx=…`, `p:spPr` (with `a:xfrm` from `rect`, empty so
+  the position inherits when `None`), and `p:txBody` (empty `a:bodyPr`,
+  `a:lstStyle`, one `a:p` with `a:fld type="slidenum" id=…` whose `a:t`
+  is the slide's number, position + 1). The `p:ph@idx` is the layout's
+  `sldNum` `idx` (first in document order when several; a missing or
+  unparsable `idx` counts as 0); when the layout has no `sldNum`,
+  `Some` takes the smallest idx from 12 up that no layout placeholder
+  uses and `None` is refused. New refusals: `SlideNumberExists` (the
+  slide already has a `p:ph type="sldNum"`, anywhere in the part) and
+  `NoSlideNumberPlaceholder` (`None` without a layout `sldNum`); both
+  are `Err ⇒ byte-identical`, as is an invalid `rect`
+  (`ValueOutOfRange`). The `a:fld@id` GUID is deterministic
+  (`table_style.rs`'s SHA-256 seed method over the slide part, the new
+  shape id and the slide's existing field ids). Codegen grows by
+  `a:CT_ShapeLocking/a:spLocks` (`dml::ShapeLocks`). Out of scope, as
+  in the task: `dt`/`ftr`, `p:hf`, bulk application, number formatting.
 
 ## Context
 
