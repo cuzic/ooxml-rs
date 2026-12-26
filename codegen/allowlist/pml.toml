@@ -24,6 +24,9 @@ names = [
     "p14:CT_SectionSlideIdList/p14:sldIdLst",
     "p14:CT_SectionSlideIdListEntry/p14:sldId",
     "p:CT_Slide/p:sld",
+    # ADR-0036 §1: the master's layout list gains the new layout's id.
+    "p:CT_SlideLayoutIdList/p:sldLayoutIdLst",
+    "p:CT_SlideLayoutIdListEntry/p:sldLayoutId",
     # Phase 2 text-box creation (ADR-0012 §4.5).
     "a:CT_NonVisualDrawingShapeProps/p:cNvSpPr",
     # Phase 2 table creation (G2): the `p:graphicFrame` non-visual subtree.

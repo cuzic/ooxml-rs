@@ -92,6 +92,61 @@ fn fill_background(props: &mut LensMut<'_, pml::BackgroundProperties>, bg: &Slid
     Ok(())
 }
 
+/// Sets the background of a slide or layout part (`p:cSld/p:bg/p:bgPr`).
+/// Shared by [`SlideMut::set_background`] and [`LayoutMut::set_background`].
+pub(crate) fn set_background_on(doc: &mut EditPart<'_>, bg: Option<SlideBackground>) -> Result<()> {
+    if let Some(SlideBackground::Solid(color)) = &bg {
+        color.validate()?;
+    }
+    let info = match &bg {
+        Some(SlideBackground::Picture(bytes)) => Some(sniff(bytes).ok_or(Error::UnsupportedImage)?),
+        _ => None,
+    };
+
+    let mut staged = doc.clone();
+    let before = doc.serialize();
+    let EditPart::Package { package, name, .. } = &mut *doc else {
+        unreachable!("background edits always target a package part");
+    };
+    let root = staged.root();
+    let csld = direct_child::<pml::CommonSlideData>(root)?;
+    let old_embed = old_background_embed(node_at(root, &[csld]).expect("direct child exists"));
+
+    let mut plan = RegistryPlan::new(package);
+    let rid = match (&bg, info) {
+        (Some(SlideBackground::Picture(bytes)), Some(info)) => {
+            Some(ensure_image_media(&mut plan, package, name, &info, bytes)?.1)
+        }
+        _ => None,
+    };
+    {
+        let mut csld = staged.lens_mut_at::<pml::CommonSlideData>(&[csld])?;
+        if let Some(at) = direct_child_opt::<pml::Background>(csld.node())? {
+            csld.remove_at(at);
+        }
+        if let Some(bg) = &bg {
+            let mut new = csld
+                .insert_with_ns::<pml::Background>(&[NsDecl::new("a", A_NS), NsDecl::new("r", R_NS)])?;
+            let mut props = new.insert::<pml::BackgroundProperties>()?;
+            fill_background(&mut props, bg, rid.as_deref())?;
+        }
+    }
+    if staged.serialize() == before {
+        return Ok(());
+    }
+    let drop_old = match &old_embed {
+        Some(old) => !refers_to(staged.root(), old),
+        None => false,
+    };
+    plan.stage_part(package, name, staged)?;
+    if drop_old {
+        let old = old_embed.as_deref().expect("drop_old implies an old embed");
+        remove_unused_image_rel(&mut plan, package, name, old)?;
+    }
+    package.apply(plan)?;
+    Ok(())
+}
+
 impl SlideMut<'_> {
     /// Sets this slide's background (`p:cSld/p:bg/p:bgPr`): a solid fill or
     /// a picture fill (`a:stretch/a:fillRect`), always followed by an empty
@@ -109,56 +164,7 @@ impl SlideMut<'_> {
     /// [`Error::InvalidSchemeColor`] and [`Error::ValueOutOfRange`] (a solid
     /// colour), [`Error::InsideAlternateContent`], [`Error::UnsupportedContent`].
     pub fn set_background(&mut self, bg: Option<SlideBackground>) -> Result<()> {
-        if let Some(SlideBackground::Solid(color)) = &bg {
-            color.validate()?;
-        }
-        let info = match &bg {
-            Some(SlideBackground::Picture(bytes)) => Some(sniff(bytes).ok_or(Error::UnsupportedImage)?),
-            _ => None,
-        };
-
-        let mut staged = self.doc.clone();
-        let before = self.doc.serialize();
-        let EditPart::Package { package, name, .. } = &mut self.doc else {
-            unreachable!("SlideMut always edits a package slide");
-        };
-        let root = staged.root();
-        let csld = direct_child::<pml::CommonSlideData>(root)?;
-        let old_embed = old_background_embed(node_at(root, &[csld]).expect("direct child exists"));
-
-        let mut plan = RegistryPlan::new(package);
-        let rid = match (&bg, info) {
-            (Some(SlideBackground::Picture(bytes)), Some(info)) => {
-                Some(ensure_image_media(&mut plan, package, name, &info, bytes)?.1)
-            }
-            _ => None,
-        };
-        {
-            let mut csld = staged.lens_mut_at::<pml::CommonSlideData>(&[csld])?;
-            if let Some(at) = direct_child_opt::<pml::Background>(csld.node())? {
-                csld.remove_at(at);
-            }
-            if let Some(bg) = &bg {
-                let mut new = csld
-                    .insert_with_ns::<pml::Background>(&[NsDecl::new("a", A_NS), NsDecl::new("r", R_NS)])?;
-                let mut props = new.insert::<pml::BackgroundProperties>()?;
-                fill_background(&mut props, bg, rid.as_deref())?;
-            }
-        }
-        if staged.serialize() == before {
-            return Ok(());
-        }
-        let drop_old = match &old_embed {
-            Some(old) => !refers_to(staged.root(), old),
-            None => false,
-        };
-        plan.stage_part(package, name, staged)?;
-        if drop_old {
-            let old = old_embed.as_deref().expect("drop_old implies an old embed");
-            remove_unused_image_rel(&mut plan, package, name, old)?;
-        }
-        package.apply(plan)?;
-        Ok(())
+        set_background_on(&mut self.doc, bg)
     }
 
     /// Hides the slide (`p:sld@show="0"`) or shows it again (removing the

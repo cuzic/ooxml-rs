@@ -17,10 +17,11 @@ use sha2::{Digest, Sha256};
 
 use super::shape_properties::{validate_rect, write_box};
 use super::text_box::{direct_child, has_shape};
-use super::{EditPart, Guard, ShapeMut, SlideMut, node_at};
+use super::{EditPart, Guard, ShapeMut, SheetId, SlideMut, node_at};
 use crate::error::{Error, Result};
 use crate::names::{A_NS, REL_IMAGE, R_NS};
 use crate::read::c_nv_pr_path;
+use crate::refs::SlideRefs;
 use crate::resolve::Rect;
 use crate::slides::next_shape_id_in_part;
 
@@ -224,65 +225,87 @@ impl SlideMut<'_> {
     /// unreadable comment part, a missing or ambiguous shape tree, or an
     /// indeterminate z-order also refuses before the slide changes.
     pub fn add_picture(&mut self, rect: Rect, bytes: &[u8]) -> Result<ShapeMut<'_>> {
-        let info = sniff(bytes).ok_or(Error::UnsupportedImage)?;
-        let rect = if rect.cx == 0 && rect.cy == 0 {
-            let (cx, cy) = info.emu();
-            Rect {
-                x: rect.x,
-                y: rect.y,
-                cx: i64::try_from(cx).map_err(|_| Error::ValueOutOfRange { what: "image size" })?,
-                cy: i64::try_from(cy).map_err(|_| Error::ValueOutOfRange { what: "image size" })?,
-            }
-        } else {
-            rect
-        };
-        validate_rect(rect)?;
-
-        let mut staged = self.doc.clone();
-        let EditPart::Package { package, name, .. } = &mut self.doc else {
-            unreachable!("SlideMut always edits a package slide");
-        };
-        let id = next_shape_id_in_part(package, name)?;
-
-        let mut plan = RegistryPlan::new(package);
-        let (_, rid) = ensure_image_media(&mut plan, package, name, &info, bytes)?;
-
-        let root = staged.root();
-        let csld = direct_child::<pml::CommonSlideData>(root)?;
-        let tree =
-            direct_child::<pml::ShapeTree>(node_at(root, &[csld]).expect("direct child exists"))?;
-        let shape_path = {
-            let mut tree = staged.lens_mut_at::<pml::ShapeTree>(&[csld, tree])?;
-            let mut pic = tree.insert_with_ns::<pml::Picture>(&[NsDecl::new("a", A_NS), NsDecl::new("r", R_NS)])?;
-            fill_picture(&mut pic, id, rect, &rid)?;
-            pic.path().to_vec()
-        };
-        // As in `add_text_box`: the ranked append may place the new picture
-        // before an AC whose interval covers both the shape and extension
-        // slots. A shape in any such branch would still draw above it.
-        let following = &node_at(staged.root(), &[csld, tree])
-            .expect("shape tree exists")
-            .children()[shape_path[2] + 1..];
-        if following
-            .iter()
-            .filter_map(|item| item.as_element())
-            .any(has_shape)
-        {
-            return Err(ooxml_core::Error::UnresolvedSibling(pml::ShapeTree::QNAME).into());
-        }
-
-        plan.stage_part(package, name, staged)?;
-        package.apply(plan)?;
-
-        Ok(ShapeMut {
-            doc: self.doc.reborrow(),
-            slide_id: self.info.slide_id,
-            path: shape_path,
-            guard: Guard::new(&self.refs, &[id]),
-            styles: &self.table_styles,
-            tables: &mut *self.tables,
-        })
+        insert_picture(
+            &mut self.doc,
+            &self.refs,
+            &self.table_styles,
+            &mut *self.tables,
+            SheetId::Slide(self.info.slide_id),
+            rect,
+            bytes,
+        )
     }
+}
+
+/// Adds a picture at the front of a slide's or layout's z-order.
+/// Shared by [`SlideMut::add_picture`] and [`LayoutMut::add_picture`].
+pub(crate) fn insert_picture<'s>(
+    doc: &'s mut EditPart<'_>,
+    refs: &SlideRefs,
+    styles: &'s [String],
+    tables: &'s mut super::table::TableSession,
+    sheet: SheetId,
+    rect: Rect,
+    bytes: &[u8],
+) -> Result<ShapeMut<'s>> {
+    let info = sniff(bytes).ok_or(Error::UnsupportedImage)?;
+    let rect = if rect.cx == 0 && rect.cy == 0 {
+        let (cx, cy) = info.emu();
+        Rect {
+            x: rect.x,
+            y: rect.y,
+            cx: i64::try_from(cx).map_err(|_| Error::ValueOutOfRange { what: "image size" })?,
+            cy: i64::try_from(cy).map_err(|_| Error::ValueOutOfRange { what: "image size" })?,
+        }
+    } else {
+        rect
+    };
+    validate_rect(rect)?;
+
+    let mut staged = doc.clone();
+    let EditPart::Package { package, name, .. } = &mut *doc else {
+        unreachable!("picture creation always edits a package part");
+    };
+    let id = next_shape_id_in_part(package, name)?;
+
+    let mut plan = RegistryPlan::new(package);
+    let (_, rid) = ensure_image_media(&mut plan, package, name, &info, bytes)?;
+
+    let root = staged.root();
+    let csld = direct_child::<pml::CommonSlideData>(root)?;
+    let tree =
+        direct_child::<pml::ShapeTree>(node_at(root, &[csld]).expect("direct child exists"))?;
+    let shape_path = {
+        let mut tree = staged.lens_mut_at::<pml::ShapeTree>(&[csld, tree])?;
+        let mut pic = tree.insert_with_ns::<pml::Picture>(&[NsDecl::new("a", A_NS), NsDecl::new("r", R_NS)])?;
+        fill_picture(&mut pic, id, rect, &rid)?;
+        pic.path().to_vec()
+    };
+    // As in `add_text_box`: the ranked append may place the new picture
+    // before an AC whose interval covers both the shape and extension
+    // slots. A shape in any such branch would still draw above it.
+    let following = &node_at(staged.root(), &[csld, tree])
+        .expect("shape tree exists")
+        .children()[shape_path[2] + 1..];
+    if following
+        .iter()
+        .filter_map(|item| item.as_element())
+        .any(has_shape)
+    {
+        return Err(ooxml_core::Error::UnresolvedSibling(pml::ShapeTree::QNAME).into());
+    }
+
+    plan.stage_part(package, name, staged)?;
+    package.apply(plan)?;
+
+    Ok(ShapeMut {
+        doc: doc.reborrow(),
+        sheet,
+        path: shape_path,
+        guard: Guard::new(refs, &[id]),
+        styles,
+        tables,
+    })
 }
 
 fn fill_picture(pic: &mut LensMut<'_, pml::Picture>, id: u32, rect: Rect, rid: &str) -> Result<()> {

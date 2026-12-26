@@ -13,10 +13,11 @@ use ooxml_schema::{dml, pml};
 
 use super::shape_properties::{validate_rect, write_box};
 use super::text_box::{direct_child, has_shape};
-use super::{EditPart, Guard, ShapeMut, SlideMut, node_at};
+use super::{EditPart, Guard, ShapeMut, SheetId, SlideMut, node_at};
 use crate::error::{Error, Result};
 use crate::names::A_NS;
 use crate::read::c_nv_pr_path;
+use crate::refs::SlideRefs;
 use crate::resolve::Rect;
 use crate::slides::next_shape_id_in_part;
 
@@ -35,26 +36,35 @@ impl SlideMut<'_> {
     pub fn add_shape(&mut self, rect: Rect, preset: dml::ShapeTypeValues) -> Result<ShapeMut<'_>> {
         validate_rect(rect)?;
         insert_sp(
-            self,
+            &mut self.doc,
+            &self.refs,
+            &self.table_styles,
+            &mut *self.tables,
+            SheetId::Slide(self.info.slide_id),
             |shape, id| fill_sp(shape, id, &format!("Shape {}", id - 1), rect, preset, false, None),
             |_, _, _| Ok(()),
         )
     }
 }
 
-/// Inserts one `p:sp` at the front of the slide's z-order: the id allocation,
-/// shape-tree lookup, AlternateContent z-order check and registry transaction
-/// shared by `add_text_box` and `add_shape`. `fill` writes the new shape's
-/// children and returns its `p:txBody` path; `after` runs on the staged
-/// document before it is committed (initial text for text boxes).
+/// Inserts one `p:sp` at the front of the slide's or layout's z-order: the
+/// id allocation, shape-tree lookup, AlternateContent z-order check and
+/// registry transaction shared by `add_text_box`, `add_shape` and
+/// `LayoutMut::add_placeholder`. `fill` writes the new shape's children and
+/// returns its `p:txBody` path; `after` runs on the staged document before
+/// it is committed (initial text for text boxes).
 pub(crate) fn insert_sp<'s>(
-    slide: &'s mut SlideMut<'_>,
+    doc: &'s mut EditPart<'_>,
+    refs: &SlideRefs,
+    styles: &'s [String],
+    tables: &'s mut super::table::TableSession,
+    sheet: SheetId,
     fill: impl for<'x> FnOnce(&mut LensMut<'x, pml::Shape>, u32) -> Result<Vec<usize>>,
     after: impl FnOnce(&mut XmlDocument, Vec<usize>, u32) -> Result<()>,
 ) -> Result<ShapeMut<'s>> {
-    let mut staged = slide.doc.clone();
-    let EditPart::Package { package, name, .. } = &mut slide.doc else {
-        unreachable!("SlideMut always edits a package slide");
+    let mut staged = doc.clone();
+    let EditPart::Package { package, name, .. } = &mut *doc else {
+        unreachable!("shape creation always edits a package part");
     };
     let id = next_shape_id_in_part(package, name)?;
 
@@ -89,12 +99,12 @@ pub(crate) fn insert_sp<'s>(
     package.apply(plan)?;
 
     Ok(ShapeMut {
-        doc: slide.doc.reborrow(),
-        slide_id: slide.info.slide_id,
+        doc: doc.reborrow(),
+        sheet,
         path: shape_path,
-        guard: Guard::new(&slide.refs, &[id]),
-        styles: &slide.table_styles,
-        tables: &mut *slide.tables,
+        guard: Guard::new(refs, &[id]),
+        styles,
+        tables,
     })
 }
 

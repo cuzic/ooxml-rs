@@ -503,7 +503,12 @@ impl<'d> ShapeMut<'d> {
         let main = package
             .main_document_part()
             .ok_or_else(|| Error::NotAPresentation("no officeDocument relationship".into()))?;
-        let entries = [(self.slide_id, Some(name.clone()))];
+        // Layout shapes resolve layout → master (ADR-0036 §2): no slide
+        // entries, and the sheet is the layout part itself.
+        let entries: Vec<(u32, Option<String>)> = match self.sheet {
+            SheetId::Slide(id) => vec![(id, Some(name.clone()))],
+            SheetId::Layout => Vec::new(),
+        };
         let crate::deck::Loaded {
             slides,
             rels,
@@ -522,17 +527,29 @@ impl<'d> ShapeMut<'d> {
             masters,
             layouts,
         };
-        let slide = deck.slide(0)?;
-        let shape = slide
-            .slide()
-            .shapes()
+        let (sheet, shapes) = match self.sheet {
+            SheetId::Slide(_) => {
+                let slide = deck.slide(0)?;
+                (slide.sheet(), slide.slide().shapes())
+            }
+            SheetId::Layout => {
+                let sheet = deck
+                    .layouts()
+                    .into_iter()
+                    .find(|s| s.part().part_name() == name.as_str())
+                    .ok_or_else(|| Error::BrokenChain {
+                        from: name.clone(),
+                        missing: crate::ChainLink::Layout,
+                    })?;
+                let shapes = sheet.shapes();
+                (sheet, shapes)
+            }
+        };
+        let shape = shapes
             .into_iter()
             .find(|shape| shape.path().as_slice() == self.path)
             .ok_or(Error::ShapeNotFound)?;
-        let crate::Lookup::Set(value) = slide
-            .sheet()
-            .geometry_with_replacement(&shape, replacement)?
-        else {
+        let crate::Lookup::Set(value) = sheet.geometry_with_replacement(&shape, replacement)? else {
             return Ok(None);
         };
         Ok(Some(value.value.map_err(|_| RECT_RANGE)?))
