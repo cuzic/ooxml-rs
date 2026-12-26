@@ -154,9 +154,10 @@
   `rows` `a:tr` of `rect.cy / rows` EMU with the division remainder on
   the last column and row, each `a:tc` with an `a:txBody` (empty
   `a:bodyPr`, `a:lstStyle`, one `a:p`) and an empty `a:tcPr`. Limits
-  (this ADR sets none): 1–1000 rows and columns — the schema's own
-  maxima (`a:tr` and `a:gridCol` cap at 1000 each) — and the rectangle
-  must leave at least 1 EMU per column and row; 0 or over-limit counts,
+  (this ADR sets none): 1–1000 rows and columns — a practical limit set
+  by the issue #682 spec to keep creation time down (the schema leaves
+  `a:tr` and `a:gridCol` unbounded) — and the rectangle must leave at
+  least 1 EMU per column and row; 0 or over-limit counts,
   a too-small rectangle, and an invalid rectangle are all
   `ValueOutOfRange`. Placement shares `add_text_box`'s rules (end of
   `p:spTree`, `UnresolvedSibling` when a shape would stay above the new

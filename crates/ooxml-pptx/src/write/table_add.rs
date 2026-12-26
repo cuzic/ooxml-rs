@@ -18,9 +18,9 @@ use crate::names::{A_NS, TABLE_URI};
 use crate::resolve::Rect;
 use crate::slides::next_shape_id_in_part;
 
-/// Maximum rows or columns of a created table. ADR-0013 sets no limit, so
-/// this is the schema's own: `a:tbl` holds at most 1000 `a:tr` and
-/// `a:tblGrid` at most 1000 `a:gridCol`.
+/// Maximum rows or columns of a created table: a practical limit set by the
+/// issue #682 spec to keep creation time down (ADR-0013 sets none, and the
+/// schema leaves `a:tr` and `a:gridCol` unbounded).
 const MAX_ROWS_COLS: usize = 1000;
 
 impl SlideMut<'_> {

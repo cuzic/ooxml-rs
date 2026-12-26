@@ -273,3 +273,39 @@ fn trailing_alternate_content_with_a_shape_refuses_and_stays_identical() {
     assert_matches!(result, Err(Error::Core(ooxml_core::Error::UnresolvedSibling(_))));
     assert_eq!(deck.to_bytes().unwrap(), unchanged(&input));
 }
+
+#[test]
+fn fresh_table_takes_row_and_column_inserts_and_deletes() {
+    let mut deck = Presentation::from_bytes(fixture("poi/sample.pptx")).unwrap();
+    let mut slide = deck.slide_mut(0).unwrap();
+    {
+        let mut shape = slide.add_table(RECT, 2, 3).unwrap();
+        shape.table_cell_mut(0, 0).unwrap().set_text("stay").unwrap();
+        let mut t = shape.table_mut().unwrap();
+        t.check().unwrap();
+        t.insert_row(1).unwrap();
+        t.insert_column(2).unwrap();
+        assert_eq!(t.size(), (3, 4));
+        t.check().unwrap();
+        // remove the inserted row and column again: the marker survives.
+        t.delete_row(1).unwrap();
+        t.delete_column(2).unwrap();
+        assert_eq!(t.size(), (2, 3));
+        t.check().unwrap();
+    }
+    let id = slide.as_slide().shapes().last().unwrap().id().unwrap();
+    drop(slide);
+    let output = deck.to_bytes().unwrap();
+
+    let mut reopened = Presentation::from_bytes(output).unwrap();
+    let mut slide = reopened.slide_mut(0).unwrap();
+    assert_eq!(*slide.as_slide().shapes().last().unwrap().kind(), ShapeKind::Table);
+    let mut shape = slide.shape_mut_by_id(id).unwrap();
+    let t = shape.table_mut().unwrap();
+    assert_eq!(t.size(), (2, 3));
+    t.check().unwrap();
+    drop(slide);
+    let slide = reopened.slide(0).unwrap();
+    let table = slide.shapes().iter().find(|s| s.id().unwrap() == id).unwrap().table().unwrap();
+    assert_eq!(table.cell(0, 0).unwrap().text_body().unwrap().text(), "stay");
+}
