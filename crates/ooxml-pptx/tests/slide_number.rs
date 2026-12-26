@@ -353,7 +353,7 @@ fn trailing_alternate_content_with_a_shape_refuses_and_stays_identical() {
 fn same_edits_give_identical_bytes() {
     let build = || {
         let created = UNIX_EPOCH + Duration::from_secs(1_794_822_645);
-        let mut p = Presentation::new_with(NewOptions { created }).unwrap();
+        let mut p = Presentation::new_with(NewOptions { created, ..NewOptions::default() }).unwrap();
         let layouts = p.layouts().unwrap();
         p.add_slide(&layouts[0], None).unwrap();
         p.add_slide(&layouts[6], None).unwrap();

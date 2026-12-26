@@ -22,11 +22,20 @@ pub struct NewOptions {
     /// `dcterms:created` and `dcterms:modified` of `docProps/core.xml`
     /// (injectable so tests and reproducible builds get identical output).
     pub created: SystemTime,
+    /// Slide size (`p:sldSz@cx/@cy`) in EMU (ADR-0035 §1). `None` builds
+    /// the template at its own 12,192,000 × 6,858,000; any other size
+    /// scales the master and layouts per axis and refits the notes
+    /// master's slide image. Out-of-range sizes refuse with
+    /// [`Error::ValueOutOfRange`](crate::Error::ValueOutOfRange).
+    pub slide_size: Option<(i64, i64)>,
 }
 
 impl Default for NewOptions {
     fn default() -> Self {
-        NewOptions { created: SystemTime::now() }
+        NewOptions {
+            created: SystemTime::now(),
+            slide_size: None,
+        }
     }
 }
 
@@ -69,8 +78,21 @@ impl Presentation {
         Self::new_with(NewOptions::default())
     }
 
-    /// [`Self::new`] with options (the `core.xml` time).
+    /// [`Self::new`] with options (the `core.xml` time, and since
+    /// ADR-0035 the slide size). A non-default size scales the template's
+    /// master and layouts per axis, refits the notes master's slide image
+    /// to the new aspect ratio, and sets `PresentationFormat` to `Custom`;
+    /// at the default size the output equals [`Self::new`] byte for byte.
     pub fn new_with(options: NewOptions) -> Result<Self> {
+        if let Some((cx, cy)) = options.slide_size {
+            crate::slide_size::check_range(cx, cy)?;
+            if (cx, cy) != crate::slide_size::DEFAULT_SLIDE_SIZE {
+                let mut pkg = Package::from_bytes(TEMPLATE)?;
+                crate::slide_size::rescale_template(&mut pkg, (cx, cy))?;
+                pkg.set_part("docProps/core.xml", core_xml(options.created))?;
+                return Self::from_package(pkg);
+            }
+        }
         let mut pkg = Package::from_bytes(TEMPLATE)?;
         pkg.set_part("docProps/core.xml", core_xml(options.created))?;
         Self::from_package(pkg)
