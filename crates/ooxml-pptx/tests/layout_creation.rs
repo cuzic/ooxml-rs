@@ -9,7 +9,7 @@ use std::io::{Cursor, Read, Write};
 
 use ooxml_pptx::{
     ColorSpec, Error, LinkEvent, LinkSpec, LinkTarget, PlaceholderKind, Presentation, Rect,
-    SlideBackground, WriteColor,
+    ShapeKind, SlideBackground, TextItem, WriteColor,
 };
 use ooxml_schema::dml::ShapeTypeValues;
 
@@ -420,6 +420,193 @@ fn add_layout_changes_only_new_parts_master_types_and_rels() {
         }
         assert_eq!(b2.get(name), Some(v), "untouched part {name}");
     }
+}
+
+#[test]
+fn animated_layout_paragraphs_refuse_like_slides() {
+    // M1: an existing layout with `bldP build="p"` locks paragraph
+    // structure edits with AnimatedParagraphs, byte-identical.
+    let patched = patch(&fixture("poi/sample.pptx"), "ppt/slideLayouts/slideLayout1.xml", |xml| {
+        xml.replacen(
+            "</p:sldLayout>",
+            "<p:timing><p:bldLst><p:bldP spid=\"25\" grpId=\"0\" build=\"p\"/></p:bldLst></p:timing></p:sldLayout>",
+            1,
+        )
+    });
+    let mut p = Presentation::from_bytes(patched).unwrap();
+    let before = p.to_bytes().unwrap();
+    let layout = p.layouts().unwrap().into_iter().find(|l| l.part == "ppt/slideLayouts/slideLayout1.xml").unwrap();
+    let mut l = p.layout_mut(&layout).unwrap();
+    let mut shape = l.shape_mut_by_id(25).unwrap();
+    let mut body = shape.text_body_mut().unwrap();
+    assert_matches!(
+        body.set_text("a\nb\nc"),
+        Err(Error::AnimatedParagraphs { shape_id: 25 })
+    );
+    drop(body);
+    drop(shape);
+    drop(l);
+    assert_eq!(p.to_bytes().unwrap(), before);
+}
+
+#[test]
+fn centered_title_counts_as_an_existing_title() {
+    // m1: a layout with `ctrTitle` refuses a second Title as a duplicate.
+    let mut p = Presentation::from_bytes(fixture("poi/sample.pptx")).unwrap();
+    let layout = p
+        .layouts()
+        .unwrap()
+        .into_iter()
+        .find(|l| part(&p.to_bytes().unwrap(), &l.part).contains("type=\"ctrTitle\""))
+        .expect("a layout with ctrTitle");
+    let before = p.to_bytes().unwrap();
+    let mut l = p.layout_mut(&layout).unwrap();
+    assert_matches!(
+        l.add_placeholder(PlaceholderKind::Title, TITLE_RECT, None, None),
+        Err(Error::DuplicatePlaceholder)
+    );
+    drop(l);
+    assert_eq!(p.to_bytes().unwrap(), before);
+}
+
+#[test]
+fn add_layout_to_second_master() {
+    // m2: the new id lands at the end of master 2's list, above every id
+    // of both masters, and reloads with master_index == 1.
+    let input = fixture("poi/bug68703.pptx");
+    let base = unchanged(&input);
+    let mut before = listed_ids(&part(&base, "ppt/presentation.xml"));
+    for m in ["ppt/slideMasters/slideMaster1.xml", "ppt/slideMasters/slideMaster2.xml"] {
+        before.extend(listed_ids(&part(&base, m)));
+    }
+    let max_before = before.iter().copied().max().unwrap();
+    let mut p = Presentation::from_bytes(input).unwrap();
+    let layout = p.add_layout(1, "Second Master Layout").unwrap();
+    assert_eq!(layout.master_index, 1);
+    p.layout_mut(&layout).unwrap().add_placeholder(PlaceholderKind::Title, TITLE_RECT, None, None).unwrap();
+    let out = p.to_bytes().unwrap();
+    let master2 = part(&out, "ppt/slideMasters/slideMaster2.xml");
+    let list = master2.split("<p:sldLayoutIdLst>").nth(1).unwrap().split("</p:sldLayoutIdLst>").next().unwrap();
+    let last = list.rsplit("<p:sldLayoutId ").next().unwrap();
+    assert!(last.contains(&format!("id=\"{}\"", max_before + 1)), "{list}");
+    let mut after = listed_ids(&part(&out, "ppt/presentation.xml"));
+    for m in ["ppt/slideMasters/slideMaster1.xml", "ppt/slideMasters/slideMaster2.xml"] {
+        after.extend(listed_ids(&part(&out, m)));
+    }
+    let mut sorted = after.clone();
+    sorted.sort_unstable();
+    sorted.dedup();
+    assert_eq!(sorted.len(), after.len(), "ids collide: {after:?}");
+
+    let mut q = Presentation::from_bytes(out).unwrap();
+    let found = q.layouts().unwrap().into_iter().find(|l| l.part == layout.part).unwrap();
+    assert_eq!(found.master_index, 1);
+    assert_eq!(found.master_part, "ppt/slideMasters/slideMaster2.xml");
+    let at = q.slide_count();
+    q.add_slide(&found, None).unwrap();
+    let mut r = Presentation::from_bytes(q.to_bytes().unwrap()).unwrap();
+    let deck = r.deck().unwrap();
+    let slide = deck.slide(at).unwrap();
+    let shapes = slide.slide().shapes();
+    assert_eq!(shapes.len(), 1);
+    assert_eq!(slide.slide_rect(&shapes[0]).unwrap(), Some(TITLE_RECT));
+}
+
+#[test]
+fn add_layout_creates_a_missing_list_at_its_schema_position() {
+    // m2: without `p:sldLayoutIdLst` the master gains one after `p:clrMap`,
+    // before `p:txStyles`.
+    let patched = patch(&fixture("poi/sample.pptx"), MASTER, |xml| {
+        let i = xml.find("<p:sldLayoutIdLst>").unwrap();
+        let j = xml.find("</p:sldLayoutIdLst>").unwrap() + "</p:sldLayoutIdLst>".len();
+        xml[..i].to_owned() + &xml[j..]
+    });
+    let mut p = Presentation::from_bytes(patched).unwrap();
+    let layout = p.add_layout(0, "Fresh List").unwrap();
+    let master = part(&p.to_bytes().unwrap(), MASTER);
+    let clr = master.find("<p:clrMap").unwrap();
+    let list = master.find("<p:sldLayoutIdLst>").unwrap();
+    let styles = master.find("<p:txStyles").unwrap();
+    assert!(clr < list && list < styles, "{master}");
+    let mut q = Presentation::from_bytes(p.to_bytes().unwrap()).unwrap();
+    assert!(q.layouts().unwrap().iter().any(|l| l.part == layout.part));
+}
+
+#[test]
+fn layout_field_and_table_cell_links_refuse() {
+    // m2: links on a layout's `a:fld` and table-cell runs are
+    // UnsupportedAction, byte-identical.
+    let mut p = Presentation::new().unwrap();
+    let (layout_part, shape_id, para) = {
+        let deck = p.deck().unwrap();
+        let mut found = None;
+        for sheet in deck.layouts() {
+            for shape in sheet.shapes() {
+                let Some(body) = shape.text_body() else { continue };
+                for (k, pr) in body.paragraphs().iter().enumerate() {
+                    if pr.items().iter().any(|it| matches!(it, TextItem::Field(_))) {
+                        found = Some((sheet.part().part_name().to_owned(), shape.id().unwrap(), k));
+                    }
+                }
+            }
+        }
+        found.expect("a template layout placeholder with a field")
+    };
+    let before = p.to_bytes().unwrap();
+    let layout = p.layouts().unwrap().into_iter().find(|l| l.part == layout_part).unwrap();
+    let mut l = p.layout_mut(&layout).unwrap();
+    let mut shape = l.shape_mut_by_id(shape_id).unwrap();
+    let mut body = shape.text_body_mut().unwrap();
+    let mut pr = body.paragraph_mut(para).unwrap();
+    let mut field = pr.field_mut(0).unwrap();
+    assert_matches!(
+        field.set_link(LinkEvent::Click, Some(&LinkSpec::new(LinkTarget::NoAction))),
+        Err(Error::UnsupportedAction)
+    );
+    drop(field);
+    drop(pr);
+    drop(body);
+    drop(shape);
+    drop(l);
+    assert_eq!(p.to_bytes().unwrap(), before);
+
+    let layout = p.add_layout(0, "Cell Link").unwrap();
+    {
+        let mut l = p.layout_mut(&layout).unwrap();
+        let mut table = l.add_table(BOX_RECT, 1, 1).unwrap();
+        table.table_cell_mut(0, 0).unwrap().paragraph_mut(0).unwrap().add_run("x").unwrap();
+    }
+    let table_id = {
+        let bytes = p.to_bytes().unwrap();
+        let mut q = Presentation::from_bytes(bytes).unwrap();
+        let deck = q.deck().unwrap();
+        deck.layouts()
+            .into_iter()
+            .find(|s| s.part().part_name() == layout.part)
+            .unwrap()
+            .shapes()
+            .into_iter()
+            .find(|s| *s.kind() == ShapeKind::Table)
+            .unwrap()
+            .id()
+            .unwrap()
+    };
+    let before = p.to_bytes().unwrap();
+    let mut l = p.layout_mut(&layout).unwrap();
+    let mut table = l.shape_mut_by_id(table_id).unwrap();
+    let mut cell = table.table_cell_mut(0, 0).unwrap();
+    let mut pr = cell.paragraph_mut(0).unwrap();
+    let mut run = pr.run_mut(0).unwrap();
+    assert_matches!(
+        run.set_link(LinkEvent::Click, Some(&LinkSpec::new(LinkTarget::NoAction))),
+        Err(Error::UnsupportedAction)
+    );
+    drop(run);
+    drop(pr);
+    drop(cell);
+    drop(table);
+    drop(l);
+    assert_eq!(p.to_bytes().unwrap(), before);
 }
 
 #[test]

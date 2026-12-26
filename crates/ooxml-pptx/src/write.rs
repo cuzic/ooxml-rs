@@ -682,7 +682,6 @@ pub(crate) enum SheetId {
 
 /// The shape at `path` of a slide or layout part, opened for editing.
 /// Shared by [`SlideMut::shape_mut`] and [`LayoutMut::shape_mut`].
-#[allow(clippy::too_many_arguments)]
 pub(crate) fn shape_mut_at<'s>(
     doc: &'s mut EditPart<'_>,
     refs: &SlideRefs,

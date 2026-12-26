@@ -61,7 +61,7 @@ impl SlideMut<'_> {
 
 /// Adds an unstyled table at the front of a slide's or layout's z-order.
 /// Shared by [`SlideMut::add_table`] and [`LayoutMut::add_table`].
-#[allow(clippy::too_many_arguments)]
+#[expect(clippy::too_many_arguments)]
 pub(crate) fn insert_table<'s>(
     doc: &'s mut EditPart<'_>,
     refs: &SlideRefs,

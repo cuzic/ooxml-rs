@@ -5,6 +5,8 @@
 //! [`Package::apply`] makes the change. A refusal — this crate's or the
 //! core's — happens before `apply`, so the package stays byte-identical.
 
+use core::fmt::NumBuffer;
+
 use ooxml_core::opc::{Relationships, TargetMode};
 use ooxml_core::{
     ElementSpec, LensMut, NsDecl, Package, PartNameRequest, QName, RawNode, RegistryPlan, Target, XmlDocument,
@@ -652,7 +654,7 @@ impl crate::Presentation {
             let mut root = doc.lens_mut::<pml::SlideMaster>()?;
             let mut list = root.get_or_insert::<pml::SlideLayoutIdList>()?;
             let mut entry = list.insert::<pml::SlideLayoutId>()?;
-            entry.set_attr(pml::SlideLayoutId::ATTR_ID, &id.to_string())?;
+            entry.set_attr(pml::SlideLayoutId::ATTR_ID, id.format_into(&mut NumBuffer::new()))?;
             entry.set_attr(pml::SlideLayoutId::ATTR_R_ID, rid)?;
         }
         Ok(doc)

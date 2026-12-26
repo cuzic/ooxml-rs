@@ -214,7 +214,8 @@ impl<'a> LayoutMut<'a> {
     /// `p:ph@hasCustomPrompt="1"`.
     ///
     /// Errors (nothing changed): [`Error::DuplicatePlaceholder`] (a second
-    /// `Title`), [`Error::InvalidXmlChar`] (`name`, `prompt`),
+    /// `Title`; an existing `ctrTitle` counts as a title),
+    /// [`Error::InvalidXmlChar`] (`name`, `prompt`),
     /// [`Error::ValueOutOfRange`], [`Error::ShapeIdsExhausted`],
     /// [`Error::InsideAlternateContent`], [`Error::UnsupportedContent`].
     pub fn add_placeholder(
@@ -239,7 +240,10 @@ impl<'a> LayoutMut<'a> {
             let mut duplicate = false;
             walk(self.doc.root(), &mut |n| {
                 duplicate |= n.is(pml::PlaceholderShape::QNAME)
-                    && n.attr(pml::PlaceholderShape::ATTR_TYPE) == Some("title");
+                    && matches!(
+                        n.attr(pml::PlaceholderShape::ATTR_TYPE),
+                        Some("title" | "ctrTitle")
+                    );
             });
             if duplicate {
                 return Err(Error::DuplicatePlaceholder);
@@ -306,7 +310,6 @@ impl<'a> LayoutMut<'a> {
     }
 }
 
-#[allow(clippy::too_many_arguments)]
 fn fill_placeholder(
     shape: &mut LensMut<'_, pml::Shape>,
     id: u32,
@@ -331,7 +334,7 @@ fn fill_placeholder(
     let mut ph = app.insert::<pml::PlaceholderShape>()?;
     ph.set_attr(pml::PlaceholderShape::ATTR_TYPE, ph_type)?;
     if let Some(idx) = idx {
-        ph.set_attr(pml::PlaceholderShape::ATTR_IDX, &idx.to_string())?;
+        ph.set_attr(pml::PlaceholderShape::ATTR_IDX, idx.format_into(&mut NumBuffer::new()))?;
     }
     if custom_prompt {
         ph.set_attr(pml::PlaceholderShape::ATTR_HAS_CUSTOM_PROMPT, "1")?;
