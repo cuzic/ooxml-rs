@@ -141,6 +141,28 @@
     empty runs ignored on both sides; 587 node edits succeed and leave the
     cache consistent, every refusal leaves the package unchanged.
 
+- **Post-acceptance note (G2, table creation — the §1 "creating tables"
+  deferred to Phase 2/3):** API: `SlideMut::add_table(rect, rows, cols)
+  -> Result<ShapeMut>`; the returned handle supports `table_mut()` (whose
+  `check` passes on the created structure) and `table_cell_mut()`
+  directly. Default structure: `p:graphicFrame` with `p:nvGraphicFramePr`
+  (`p:cNvPr` named `Table {id-1}`,
+  `p:cNvGraphicFramePr/a:graphicFrameLocks noGrp="1"`, `p:nvPr`),
+  `p:xfrm` from `rect`, and `a:graphic/a:graphicData` (the table URI)
+  holding `a:tbl`: an empty `a:tblPr` (no style, no flags — added with
+  `set_style`/`set_flag`), `cols` `a:gridCol` of `rect.cx / cols` EMU and
+  `rows` `a:tr` of `rect.cy / rows` EMU with the division remainder on
+  the last column and row, each `a:tc` with an `a:txBody` (empty
+  `a:bodyPr`, `a:lstStyle`, one `a:p`) and an empty `a:tcPr`. Limits
+  (this ADR sets none): 1–1000 rows and columns — the schema's own
+  maxima (`a:tr` and `a:gridCol` cap at 1000 each) — and the rectangle
+  must leave at least 1 EMU per column and row; 0 or over-limit counts,
+  a too-small rectangle, and an invalid rectangle are all
+  `ValueOutOfRange`. Placement shares `add_text_box`'s rules (end of
+  `p:spTree`, `UnresolvedSibling` when a shape would stay above the new
+  frame). Codegen: `a:CT_NonVisualGraphicFrameProperties/p:cNvGraphicFramePr`
+  joins `pml.toml` `[write]`; no other addition was needed.
+
 ## Context
 
 Phase 0 reads tables (`TableRef`/`CellRef`: grid, spans, merges) and edits

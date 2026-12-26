@@ -26,6 +26,8 @@ names = [
     "p:CT_Slide/p:sld",
     # Phase 2 text-box creation (ADR-0012 §4.5).
     "a:CT_NonVisualDrawingShapeProps/p:cNvSpPr",
+    # Phase 2 table creation (G2): the `p:graphicFrame` non-visual subtree.
+    "a:CT_NonVisualGraphicFrameProperties/p:cNvGraphicFramePr",
     # Phase 2 picture creation (ADR-0012 §4.5, G1): the `p:pic` subtree.
     "p:CT_Picture/p:pic",
     "p:CT_PictureNonVisual/p:nvPicPr",

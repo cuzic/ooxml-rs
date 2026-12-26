@@ -1813,6 +1813,116 @@ impl<'a> NonVisualShapeDrawingPropertiesViewMut<'a> {
         self.0.remove::<super::dml::ExtensionList>()
     }
 }
+/// `a:CT_NonVisualGraphicFrameProperties/p:cNvGraphicFramePr` — Non-Visual Graphic Frame Drawing Properties.
+#[derive(Debug)]
+pub enum NonVisualGraphicFrameDrawingProperties {}
+impl ooxml_core::ElementSpec for NonVisualGraphicFrameDrawingProperties {
+    const QNAME: ooxml_core::QName = ooxml_core::QName::new(NS_P, "cNvGraphicFramePr");
+    const SDK_NAME: &'static str = "a:CT_NonVisualGraphicFrameProperties/p:cNvGraphicFramePr";
+    const ATTRS: &'static [ooxml_core::AttrSpec] = &[];
+    const CONTENT: ooxml_core::Content = ooxml_core::Content::Slots(
+        &[
+            ooxml_core::Slot {
+                names: &[ooxml_core::QName::new(NS_A, "graphicFrameLocks")],
+                wildcard: None,
+                max_each: Some(1),
+                max_total: Some(1),
+            },
+            ooxml_core::Slot {
+                names: &[ooxml_core::QName::new(NS_A, "extLst")],
+                wildcard: None,
+                max_each: Some(1),
+                max_total: Some(1),
+            },
+        ],
+    );
+}
+#[cfg(all(feature = "pml", feature = "dml"))]
+impl ooxml_core::ChildOf<NonVisualGraphicFrameDrawingProperties>
+for super::dml::GraphicFrameLocks {}
+#[cfg(all(feature = "pml", feature = "dml"))]
+impl ooxml_core::ChildOf<NonVisualGraphicFrameDrawingProperties>
+for super::dml::ExtensionList {}
+/// Read-only view of [`NonVisualGraphicFrameDrawingProperties`].
+#[derive(Clone, Debug)]
+pub struct NonVisualGraphicFrameDrawingPropertiesView<'a>(
+    pub ooxml_core::Lens<'a, NonVisualGraphicFrameDrawingProperties>,
+);
+impl<'a> NonVisualGraphicFrameDrawingPropertiesView<'a> {
+    #[cfg(feature = "dml")]
+    /// First `a:graphicFrameLocks` child.
+    pub fn graphic_frame_locks(&self) -> Option<super::dml::GraphicFrameLocksView<'a>> {
+        self.0
+            .child::<super::dml::GraphicFrameLocks>()
+            .map(super::dml::GraphicFrameLocksView)
+    }
+    #[cfg(feature = "dml")]
+    /// First `a:extLst` child.
+    pub fn extension_list(&self) -> Option<super::dml::ExtensionListView<'a>> {
+        self.0.child::<super::dml::ExtensionList>().map(super::dml::ExtensionListView)
+    }
+    /// The underlying raw node.
+    pub fn raw(&self) -> &'a ooxml_core::RawNode {
+        self.0.raw()
+    }
+}
+/// Mutable view of [`NonVisualGraphicFrameDrawingProperties`]. Reads go through [`NonVisualGraphicFrameDrawingPropertiesViewMut::as_view`].
+#[derive(Debug)]
+pub struct NonVisualGraphicFrameDrawingPropertiesViewMut<'a>(
+    pub ooxml_core::LensMut<'a, NonVisualGraphicFrameDrawingProperties>,
+);
+impl<'a> NonVisualGraphicFrameDrawingPropertiesViewMut<'a> {
+    /// Read-only view of the same node.
+    pub fn as_view(&self) -> NonVisualGraphicFrameDrawingPropertiesView<'_> {
+        NonVisualGraphicFrameDrawingPropertiesView(self.0.as_lens())
+    }
+    #[cfg(feature = "dml")]
+    /// First `a:graphicFrameLocks` child, mutably.
+    pub fn graphic_frame_locks_mut(
+        &mut self,
+    ) -> Option<super::dml::GraphicFrameLocksViewMut<'_>> {
+        self.0
+            .child_mut::<super::dml::GraphicFrameLocks>()
+            .map(super::dml::GraphicFrameLocksViewMut)
+    }
+    #[cfg(feature = "dml")]
+    /// Existing `a:graphicFrameLocks` child, or a new one in schema position.
+    pub fn get_or_insert_graphic_frame_locks(
+        &mut self,
+    ) -> Result<super::dml::GraphicFrameLocksViewMut<'_>, ooxml_core::Error> {
+        self.0
+            .get_or_insert::<super::dml::GraphicFrameLocks>()
+            .map(super::dml::GraphicFrameLocksViewMut)
+    }
+    #[cfg(feature = "dml")]
+    /// Removes the first `a:graphicFrameLocks` child.
+    pub fn remove_graphic_frame_locks(&mut self) -> bool {
+        self.0.remove::<super::dml::GraphicFrameLocks>()
+    }
+    #[cfg(feature = "dml")]
+    /// First `a:extLst` child, mutably.
+    pub fn extension_list_mut(
+        &mut self,
+    ) -> Option<super::dml::ExtensionListViewMut<'_>> {
+        self.0
+            .child_mut::<super::dml::ExtensionList>()
+            .map(super::dml::ExtensionListViewMut)
+    }
+    #[cfg(feature = "dml")]
+    /// Existing `a:extLst` child, or a new one in schema position.
+    pub fn get_or_insert_extension_list(
+        &mut self,
+    ) -> Result<super::dml::ExtensionListViewMut<'_>, ooxml_core::Error> {
+        self.0
+            .get_or_insert::<super::dml::ExtensionList>()
+            .map(super::dml::ExtensionListViewMut)
+    }
+    #[cfg(feature = "dml")]
+    /// Removes the first `a:extLst` child.
+    pub fn remove_extension_list(&mut self) -> bool {
+        self.0.remove::<super::dml::ExtensionList>()
+    }
+}
 /// `a:CT_NonVisualPictureProperties/p:cNvPicPr` — Non-Visual Picture Drawing Properties.
 #[derive(Debug)]
 pub enum NonVisualPictureDrawingProperties {}
@@ -6194,6 +6304,8 @@ impl ooxml_core::ElementSpec for NonVisualGraphicFrameProperties {
 impl ooxml_core::ChildOf<NonVisualGraphicFrameProperties>
 for NonVisualDrawingProperties {}
 impl ooxml_core::ChildOf<NonVisualGraphicFrameProperties>
+for NonVisualGraphicFrameDrawingProperties {}
+impl ooxml_core::ChildOf<NonVisualGraphicFrameProperties>
 for ApplicationNonVisualDrawingProperties {}
 /// Read-only view of [`NonVisualGraphicFrameProperties`].
 #[derive(Clone, Debug)]
@@ -6206,6 +6318,14 @@ impl<'a> NonVisualGraphicFramePropertiesView<'a> {
         &self,
     ) -> Option<NonVisualDrawingPropertiesView<'a>> {
         self.0.child::<NonVisualDrawingProperties>().map(NonVisualDrawingPropertiesView)
+    }
+    /// First `p:cNvGraphicFramePr` child.
+    pub fn non_visual_graphic_frame_drawing_properties(
+        &self,
+    ) -> Option<NonVisualGraphicFrameDrawingPropertiesView<'a>> {
+        self.0
+            .child::<NonVisualGraphicFrameDrawingProperties>()
+            .map(NonVisualGraphicFrameDrawingPropertiesView)
     }
     /// First `p:nvPr` child.
     pub fn application_non_visual_drawing_properties(
@@ -10482,6 +10602,19 @@ const _: () = ooxml_core::schema::assert_child::<
     NonVisualShapeDrawingProperties,
     super::dml::ExtensionList,
 >();
+const _: () = ooxml_core::schema::assert_spec::<
+    NonVisualGraphicFrameDrawingProperties,
+>();
+#[cfg(all(feature = "pml", feature = "dml"))]
+const _: () = ooxml_core::schema::assert_child::<
+    NonVisualGraphicFrameDrawingProperties,
+    super::dml::GraphicFrameLocks,
+>();
+#[cfg(all(feature = "pml", feature = "dml"))]
+const _: () = ooxml_core::schema::assert_child::<
+    NonVisualGraphicFrameDrawingProperties,
+    super::dml::ExtensionList,
+>();
 const _: () = ooxml_core::schema::assert_spec::<NonVisualPictureDrawingProperties>();
 #[cfg(all(feature = "pml", feature = "dml"))]
 const _: () = ooxml_core::schema::assert_child::<
@@ -10921,6 +11054,10 @@ const _: () = ooxml_core::schema::assert_spec::<NonVisualGraphicFrameProperties>
 const _: () = ooxml_core::schema::assert_child::<
     NonVisualGraphicFrameProperties,
     NonVisualDrawingProperties,
+>();
+const _: () = ooxml_core::schema::assert_child::<
+    NonVisualGraphicFrameProperties,
+    NonVisualGraphicFrameDrawingProperties,
 >();
 const _: () = ooxml_core::schema::assert_child::<
     NonVisualGraphicFrameProperties,
