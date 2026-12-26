@@ -6,6 +6,13 @@ dump the decks semantically, render them with pinned LibreOffice, and measure
 render noise. Everything the spike writes outside the repo goes under the
 `OUT` directory passed to `run-all.sh`.
 
+> **Safety note.** `run-upstream.mjs` imports the demo modules of a fresh clone
+> of PptxGenJS (tag `v4.0.1`, commit `3c9ec1b`, checked by `fetch-upstream.sh`),
+> so this spike runs downloaded code, which AGENTS.md does not allow for
+> repository tooling. It is kept only as a throwaway measurement. ADR-0037's
+> real harness runs demos vendored into `packages/pptx/test/pptxgenjs/upstream/`
+> and reviewed like code. Do not reuse `fetch-upstream.sh` there.
+
 ## How to run
 
 Prerequisites: `git`, `node`, `npm`, `python3`, `docker`, network access.
