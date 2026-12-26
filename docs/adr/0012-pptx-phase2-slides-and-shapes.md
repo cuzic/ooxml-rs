@@ -144,9 +144,12 @@
   `a:lstStyle`, one `a:p` with `a:fld type="slidenum" id=…` whose `a:t`
   is the slide's number, position + 1). The `p:ph@idx` is the layout's
   `sldNum` `idx` (first in document order when several; a missing or
-  unparsable `idx` counts as 0); when the layout has no `sldNum`,
-  `Some` takes the smallest idx from 12 up that no layout placeholder
-  uses and `None` is refused. New refusals: `SlideNumberExists` (the
+  unparsable `idx` is omitted instead, so the match falls back to the
+  placeholder type — idx parsing follows resolve.rs `ph_of`: no
+  trimming, unparsable never matches by idx); when the layout has no
+  `sldNum`, `Some` takes the smallest idx from 12 up that neither the
+  layout's nor the slide's placeholders use, and `None` is refused.
+  New refusals: `SlideNumberExists` (the
   slide already has a `p:ph type="sldNum"`, anywhere in the part) and
   `NoSlideNumberPlaceholder` (`None` without a layout `sldNum`); both
   are `Err ⇒ byte-identical`, as is an invalid `rect`

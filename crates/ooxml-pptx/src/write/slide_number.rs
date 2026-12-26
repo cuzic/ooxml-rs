@@ -25,8 +25,11 @@ impl SlideMut<'_> {
     ///
     /// With `rect` the shape carries its own `a:xfrm`; with `None` its
     /// `p:spPr` stays empty so the position inherits from the layout (and
-    /// master). The `p:ph` copies the layout's `sldNum` `idx`; when the
-    /// layout has none, `Some` takes the smallest free idx from 12 up and
+    /// master). The `p:ph` copies the layout's `sldNum` `idx` when it
+    /// parses (resolve's rule: no trimming); otherwise the new `p:ph`
+    /// omits `idx` so the match falls back to the placeholder type. When
+    /// the layout has no `sldNum`, `Some` takes the smallest idx from 12
+    /// up that neither the layout's nor the slide's placeholders use, and
     /// `None` is refused. The cached field text is this slide's number
     /// (position + 1).
     ///
@@ -48,9 +51,10 @@ impl SlideMut<'_> {
             return Err(Error::SlideNumberExists);
         }
         let placeholders = layout_placeholders(package, name)?.unwrap_or_default();
+        let slide = placeholders_in(staged.root());
         let idx = match placeholders.iter().find(|(sld, _)| *sld) {
             Some((_, idx)) => *idx,
-            None if rect.is_some() => free_placeholder_idx(&placeholders),
+            None if rect.is_some() => Some(free_placeholder_idx(&placeholders, &slide)),
             None => return Err(Error::NoSlideNumberPlaceholder),
         };
         let id = next_shape_id_in_part(package, name)?;
@@ -112,10 +116,33 @@ fn has_slide_number(root: &RawNode) -> bool {
     found
 }
 
-/// The layout's placeholders in document order as
-/// (is `sldNum`, effective `idx`); `None` when the slide names no layout
-/// part. A missing or unparsable `idx` counts as 0 (the XSD default).
-fn layout_placeholders(package: &Package, slide_part: &str) -> Result<Option<Vec<(bool, u32)>>> {
+/// One `p:ph`: (is `sldNum`, parsed `idx`); see [`placeholders_in`].
+type Placeholder = (bool, Option<u32>);
+
+/// Every `p:ph` in document order. The idx rule is resolve.rs `ph_of`'s:
+/// parsed without trimming, and a missing or unparsable value reads as
+/// `None`, never matched by idx. (Resolve reports a missing idx as
+/// `Some(0)`; that 0 only meets the free search at 12 and up, i.e.
+/// never, so it joins `None` here.)
+fn placeholders_in(root: &RawNode) -> Vec<Placeholder> {
+    let mut out = Vec::new();
+    walk(root, &mut |n| {
+        if n.is(pml::PlaceholderShape::QNAME) {
+            let idx = n
+                .attr(pml::PlaceholderShape::ATTR_IDX)
+                .and_then(|v| v.parse().ok());
+            out.push((n.attr(pml::PlaceholderShape::ATTR_TYPE) == Some("sldNum"), idx));
+        }
+    });
+    out
+}
+
+/// The layout's placeholders in document order; `None` when the slide
+/// names no layout part.
+fn layout_placeholders(
+    package: &Package,
+    slide_part: &str,
+) -> Result<Option<Vec<Placeholder>>> {
     let rels = package.relationships(slide_part)?;
     let Some(layout) = rels
         .by_type(REL_SLIDE_LAYOUT)
@@ -125,24 +152,15 @@ fn layout_placeholders(package: &Package, slide_part: &str) -> Result<Option<Vec
         return Ok(None);
     };
     let doc = XmlDocument::parse_with(&package.read_part(&layout)?, &package.parse_options())?;
-    let mut out = Vec::new();
-    walk(doc.root(), &mut |n| {
-        if n.is(pml::PlaceholderShape::QNAME) {
-            let idx = n
-                .attr(pml::PlaceholderShape::ATTR_IDX)
-                .and_then(|v| v.trim().parse().ok())
-                .unwrap_or(0);
-            out.push((n.attr(pml::PlaceholderShape::ATTR_TYPE) == Some("sldNum"), idx));
-        }
-    });
-    Ok(Some(out))
+    Ok(Some(placeholders_in(doc.root())))
 }
 
-/// The smallest idx no layout placeholder uses, from 12 up (PowerPoint's
-/// footer convention: `dt` 10, `ftr` 11, `sldNum` 12).
-fn free_placeholder_idx(placeholders: &[(bool, u32)]) -> u32 {
+/// The smallest idx neither the layout's nor the slide's placeholders
+/// use, from 12 up (PowerPoint's footer convention: `dt` 10, `ftr` 11,
+/// `sldNum` 12).
+fn free_placeholder_idx(layout: &[Placeholder], slide: &[Placeholder]) -> u32 {
     let mut idx = 12u32;
-    while placeholders.iter().any(|(_, used)| *used == idx) {
+    while layout.iter().chain(slide).any(|(_, used)| *used == Some(idx)) {
         idx += 1;
     }
     idx
@@ -230,7 +248,7 @@ fn direct_child<E: ElementSpec>(node: &RawNode) -> Result<usize> {
 fn fill_slide_number(
     shape: &mut LensMut<'_, pml::Shape>,
     id: u32,
-    idx: u32,
+    idx: Option<u32>,
     rect: Option<Rect>,
     field: &str,
     number: &str,
@@ -253,7 +271,9 @@ fn fill_slide_number(
     let mut ph = app.insert::<pml::PlaceholderShape>()?;
     ph.set_attr(pml::PlaceholderShape::ATTR_TYPE, "sldNum")?;
     ph.set_attr(pml::PlaceholderShape::ATTR_SZ, "quarter")?;
-    ph.set_attr(pml::PlaceholderShape::ATTR_IDX, &idx.to_string())?;
+    if let Some(idx) = idx {
+        ph.set_attr(pml::PlaceholderShape::ATTR_IDX, &idx.to_string())?;
+    }
 
     let mut properties = shape.insert::<pml::ShapeProperties>()?;
     if let Some(rect) = rect {
@@ -278,11 +298,12 @@ mod tests {
 
     #[test]
     fn free_idx_skips_used_from_twelve_up() {
-        assert_eq!(free_placeholder_idx(&[]), 12);
-        assert_eq!(free_placeholder_idx(&[(false, 0)]), 12);
-        assert_eq!(free_placeholder_idx(&[(false, 12)]), 13);
+        assert_eq!(free_placeholder_idx(&[], &[]), 12);
+        assert_eq!(free_placeholder_idx(&[(false, None)], &[]), 12);
+        assert_eq!(free_placeholder_idx(&[(false, Some(12))], &[]), 13);
+        assert_eq!(free_placeholder_idx(&[], &[(false, Some(12))]), 13);
         assert_eq!(
-            free_placeholder_idx(&[(false, 12), (false, 13), (false, 15)]),
+            free_placeholder_idx(&[(false, Some(12))], &[(false, Some(13)), (false, Some(15))]),
             14
         );
     }

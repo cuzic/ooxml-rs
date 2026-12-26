@@ -255,6 +255,101 @@ fn only_the_slide_part_changes() {
 }
 
 #[test]
+fn free_idx_skips_used_slide_idx() {
+    // m1: an orphaned body placeholder with idx 12 on the slide itself
+    // pushes the new sldNum to 13, though the layout lacks idx 12.
+    let probe = Presentation::from_bytes(fixture("libreoffice/slide-sections.pptx")).unwrap();
+    let part = probe.slides().next().unwrap().unwrap().part_name.clone();
+    drop(probe);
+    let input = patch(&fixture("libreoffice/slide-sections.pptx"), &part, |xml| {
+        assert!(xml.contains("<p:ph type=\"title\"/>"), "patch anchor");
+        xml.replacen("<p:ph type=\"title\"/>", "<p:ph type=\"body\" idx=\"12\"/>", 1)
+    });
+    let mut p = Presentation::from_bytes(input).unwrap();
+    let rect = Rect { x: 0, y: 0, cx: 914400, cy: 457200 };
+    p.slide_mut(0).unwrap().add_slide_number(Some(rect)).unwrap();
+    let out = p.to_bytes().unwrap();
+    let mut q = Presentation::from_bytes(out).unwrap();
+    let deck = q.deck().unwrap();
+    let s = deck.slide(0).unwrap();
+    let found: Vec<_> = s.slide().placeholders().into_iter().filter(is_slide_number).collect();
+    assert_eq!(found.len(), 1);
+    assert_eq!(found[0].placeholder().unwrap().idx().unwrap(), 13);
+}
+
+/// `Presentation::new()` bytes with layout 2's sldNum `p:ph` replaced.
+fn template_layout2_sldnum(replacement: &str) -> Vec<u8> {
+    let fresh = Presentation::new().unwrap().to_bytes().unwrap();
+    let mut probe = Presentation::from_bytes(fresh.clone()).unwrap();
+    let part = probe.layouts().unwrap()[1].part.clone();
+    patch(&fresh, &part, |xml| {
+        let anchor = "<p:ph type=\"sldNum\" sz=\"quarter\" idx=\"12\"/>";
+        assert!(xml.contains(anchor), "patch anchor");
+        xml.replacen(anchor, replacement, 1)
+    })
+}
+
+#[test]
+fn missing_layout_idx_is_omitted_and_still_resolves() {
+    // m2: without a layout idx the new p:ph omits idx (no idx="0") and
+    // still inherits the master's geometry.
+    let input = template_layout2_sldnum("<p:ph type=\"sldNum\" sz=\"quarter\"/>");
+    let mut p = Presentation::from_bytes(input).unwrap();
+    let layouts = p.layouts().unwrap();
+    p.add_slide(&layouts[1], None).unwrap();
+    p.slide_mut(0).unwrap().add_slide_number(None).unwrap();
+    let out = p.to_bytes().unwrap();
+
+    let mut q = Presentation::from_bytes(out).unwrap();
+    let deck = q.deck().unwrap();
+    let s = deck.slide(0).unwrap();
+    let found: Vec<_> = s.slide().placeholders().into_iter().filter(is_slide_number).collect();
+    assert_eq!(found.len(), 1);
+    let ph = found[0].placeholder().unwrap();
+    assert_eq!(ph.view().raw().attr(QName::new("", "idx")), None);
+    let master = Rect { x: 8610600, y: 6356350, cx: 2743200, cy: 365125 };
+    assert_eq!(s.slide_rect(&found[0]).unwrap(), Some(master));
+}
+
+#[test]
+fn unparsable_layout_idx_is_omitted_and_still_resolves() {
+    // m2: resolve never matches an unparsable idx, so it is omitted too.
+    let input = template_layout2_sldnum("<p:ph type=\"sldNum\" sz=\"quarter\" idx=\"abc\"/>");
+    let mut p = Presentation::from_bytes(input).unwrap();
+    let layouts = p.layouts().unwrap();
+    p.add_slide(&layouts[1], None).unwrap();
+    p.slide_mut(0).unwrap().add_slide_number(None).unwrap();
+    let out = p.to_bytes().unwrap();
+
+    let mut q = Presentation::from_bytes(out).unwrap();
+    let deck = q.deck().unwrap();
+    let s = deck.slide(0).unwrap();
+    let found: Vec<_> = s.slide().placeholders().into_iter().filter(is_slide_number).collect();
+    assert_eq!(found.len(), 1);
+    let ph = found[0].placeholder().unwrap();
+    assert_eq!(ph.view().raw().attr(QName::new("", "idx")), None);
+    let master = Rect { x: 8610600, y: 6356350, cx: 2743200, cy: 365125 };
+    assert_eq!(s.slide_rect(&found[0]).unwrap(), Some(master));
+}
+
+#[test]
+fn trailing_alternate_content_with_a_shape_refuses_and_stays_identical() {
+    // m3: the Fallback holds a p:pic and an extLst, so the ranked append
+    // would place the new placeholder before the AC, leaving that shape
+    // above it (same patch as the text-box/picture z-order tests).
+    let anchor = "</mc:Fallback></mc:AlternateContent></p:spTree>";
+    let input = patch(&fixture("open-xml-sdk/Of16-01.pptx"), "ppt/slides/slide1.xml", |xml| {
+        assert!(xml.contains(anchor), "patch anchor");
+        xml.replace(anchor, "<p:extLst/></mc:Fallback></mc:AlternateContent></p:spTree>")
+    });
+    let mut p = Presentation::from_bytes(input).unwrap();
+    let before = p.to_bytes().unwrap();
+    let result = p.slide_mut(0).unwrap().add_slide_number(None).map(|_| ());
+    assert_matches!(result, Err(Error::Core(ooxml_core::Error::UnresolvedSibling(_))));
+    assert_eq!(p.to_bytes().unwrap(), before);
+}
+
+#[test]
 fn same_edits_give_identical_bytes() {
     let build = || {
         let created = UNIX_EPOCH + Duration::from_secs(1_794_822_645);
