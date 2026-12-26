@@ -189,3 +189,36 @@ unconfirmed in PowerPoint).
 
 - ECMA-376 Part 1 §13.3.9 (Slide Layout part), §19.3.1.39 `sldLayout`, §19.2.1.37 `sldLayoutId`.
 - PptxGenJS 4.0.1 `src/gen-xml.ts` (`makeXmlLayout`, placeholder idx) and `src/pptxgen.ts` (`defineSlideMaster`).
+
+## Implementation note (post-acceptance, #698)
+
+Implemented as specified. Public API: `Presentation::add_layout`,
+`Presentation::layout_mut`, `LayoutMut` (`add_text_box`, `add_shape`,
+`add_picture`, `add_table`, `set_background`, `shape_mut`,
+`shape_mut_by_id`, `add_placeholder`), `PlaceholderKind`
+(Title/Body/Picture/Chart/Table/Media/SlideNumber), new refusals
+`LayoutIdsExhausted` and `DuplicatePlaceholder` (both `Refused` in the
+Python binding). `MasterIndexOutOfRange` already existed and is reused.
+
+Sharing: `insert_sp`/`insert_picture`/`insert_table`/`set_background_on`
+and `shape_mut_at`/`shape_mut_by_id_in` take an `EditPart` plus a
+`SheetId` (slide or layout) instead of a `SlideMut`; `SlideMut` and
+`LayoutMut` are thin callers. `ShapeMut` carries the `SheetId`:
+`inherited_xfrm` loads the deck with no slide entries for layouts and
+resolves from the layout sheet (layout → master). The text cursor
+(`write.rs` `Cursor`) gained a `SlideLayout` root so `set_text` works on
+layout text boxes and placeholder prompts. Link and action setters
+refuse on layouts with `UnsupportedAction`: `ShapeMut::set_action`
+checks the `SheetId`, and the shared link writer checks the part root
+so run and field links refuse too.
+
+Decisions within the spec's latitude: the default placeholder name is
+`"{Kind} {id - 1}"` (e.g. `Text Placeholder 2`); a duplicate `Title` is
+any existing `p:ph type="title"` on the layout; idx collection parses
+without trimming (resolve's rule); an unreadable slide using the layout
+fails the idx search closed (its idx is unknown); an unresolvable
+master entry is `BrokenChain`. The `p:sldLayoutIdLst` insert uses the
+generated `SlideLayoutIdList`/`SlideLayoutId` types (added to the
+`pml` write allowlist), whose slots place the list after `p:clrMap`.
+`LayoutMut::add_placeholder` with all kinds writes `p:txBody`, Title
+without `idx`, others with the smallest free idx ≥ 10.

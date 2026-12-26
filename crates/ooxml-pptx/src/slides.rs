@@ -511,6 +511,153 @@ impl crate::Presentation {
         self.slide_mut(at)
     }
 
+    // ------------------------------------------------------------ layouts (G8)
+
+    /// Adds an empty layout at the end of `master`'s layout list
+    /// (ADR-0036 §1): one registry transaction with the new
+    /// `ppt/slideLayouts/slideLayout{N}.xml` part, its `slideMaster`
+    /// relationship, the master's `slideLayout` relationship, and the
+    /// master's staged `p:sldLayoutIdLst` (created at its schema position
+    /// when missing). The id is above every `sldMasterId` and `sldLayoutId`
+    /// and at least 2,147,483,648.
+    ///
+    /// Errors (nothing changed): [`Error::MasterIndexOutOfRange`],
+    /// [`Error::LayoutIdsExhausted`], [`Error::InvalidXmlChar`] (`name`),
+    /// [`Error::UnsupportedContent`] (a listed id is not a number, or the
+    /// master's `p:sldLayoutIdLst` is inside `mc:AlternateContent`).
+    pub fn add_layout(&mut self, master: usize, name: &str) -> Result<LayoutRef> {
+        if let Some((offset, ch)) = ooxml_core::value::first_invalid_xml_char(name) {
+            return Err(Error::InvalidXmlChar { ch, offset });
+        }
+        let main = self.main.clone();
+        let master_part = {
+            let rels = self.rels_of(&main)?;
+            let rid = self
+                .tree(&main)?
+                .root()
+                .elements()
+                .filter(|e| e.is(q(P_NS, "sldMasterIdLst")))
+                .flat_map(|l| l.elements().filter(|e| e.is(q(P_NS, "sldMasterId"))))
+                .nth(master)
+                .and_then(|e| e.attr(q(R_NS, "id")).map(str::to_owned));
+            let Some(rid) = rid else {
+                return Err(Error::MasterIndexOutOfRange { index: master });
+            };
+            rels.by_id(&rid)
+                .and_then(|r| rels.resolve(r))
+                .filter(|p| self.pkg.contains(p))
+                .ok_or_else(|| Error::BrokenChain {
+                    from: main.clone(),
+                    missing: crate::ChainLink::Master,
+                })?
+        };
+        let id = self.next_layout_id()?;
+        let layout_doc = XmlDocument::parse(new_layout_xml(name).as_bytes())?;
+        let mut plan = RegistryPlan::new(&self.pkg);
+        let part = plan.add_part(
+            &self.pkg,
+            PartNameRequest::Numbered("ppt/slideLayouts/slideLayout{}.xml".into()),
+            CT_SLIDE_LAYOUT,
+            layout_doc,
+        )?;
+        plan.add_relationship(
+            &self.pkg,
+            Some(&part),
+            REL_SLIDE_MASTER,
+            Target::Part(master_part.clone()),
+        )?;
+        let rid = plan.add_relationship(
+            &self.pkg,
+            Some(&master_part),
+            REL_SLIDE_LAYOUT,
+            Target::Part(part.clone()),
+        )?;
+        let staged = self.master_with_layout_id(&master_part, id, &rid)?;
+        plan.stage_part(&self.pkg, &master_part, staged)?;
+        self.pkg.apply(plan)?;
+        Ok(LayoutRef {
+            master_index: master,
+            master_part,
+            part,
+            name: Some(name.to_owned()),
+            layout_type: None,
+        })
+    }
+
+    /// The next `p:sldLayoutId@id`: above every `p:sldMasterId@id` and
+    /// `p:sldLayoutId@id` in the presentation and at least 2,147,483,648
+    /// (ADR-0036 §1). A listed id that is not a number, or a master's
+    /// `p:sldLayoutIdLst` inside `mc:AlternateContent`, is
+    /// [`Error::UnsupportedContent`].
+    fn next_layout_id(&mut self) -> Result<u32> {
+        let main = self.main.clone();
+        let mut max = 2_147_483_647u32;
+        let mut masters = Vec::new();
+        {
+            let root = self.tree(&main)?.root();
+            for e in root
+                .elements()
+                .filter(|e| e.is(q(P_NS, "sldMasterIdLst")))
+                .flat_map(|l| l.elements().filter(|e| e.is(q(P_NS, "sldMasterId"))))
+            {
+                let id = e
+                    .attr(q("", "id"))
+                    .and_then(|v| v.trim().parse::<u32>().ok())
+                    .ok_or_else(|| {
+                        Error::UnsupportedContent("p:sldMasterId without a numeric id".into())
+                    })?;
+                max = max.max(id);
+                if let Some(rid) = e.attr(q(R_NS, "id")) {
+                    masters.push(rid.to_owned());
+                }
+            }
+        }
+        let rels = self.rels_of(&main)?;
+        for rid in masters {
+            let Some(master) = rels
+                .by_id(&rid)
+                .and_then(|r| rels.resolve(r))
+                .filter(|p| self.pkg.contains(p))
+            else {
+                continue;
+            };
+            let root = self.tree(&master)?.root();
+            if has_wrapped_layout_list(root) {
+                return Err(Error::UnsupportedContent(
+                    "p:sldLayoutIdLst inside mc:AlternateContent".into(),
+                ));
+            }
+            for e in root
+                .elements()
+                .filter(|e| e.is(q(P_NS, "sldLayoutIdLst")))
+                .flat_map(|l| l.elements().filter(|e| e.is(q(P_NS, "sldLayoutId"))))
+            {
+                let id = e
+                    .attr(q("", "id"))
+                    .and_then(|v| v.trim().parse::<u32>().ok())
+                    .ok_or_else(|| {
+                        Error::UnsupportedContent("p:sldLayoutId without a numeric id".into())
+                    })?;
+                max = max.max(id);
+            }
+        }
+        max.checked_add(1).ok_or(Error::LayoutIdsExhausted)
+    }
+
+    /// A clone of the master with `p:sldLayoutId` (`id`, `rid`) appended to
+    /// `p:sldLayoutIdLst` (created at its schema position when missing).
+    fn master_with_layout_id(&mut self, master: &str, id: u32, rid: &str) -> Result<XmlDocument> {
+        let mut doc = self.tree(master)?.clone();
+        {
+            let mut root = doc.lens_mut::<pml::SlideMaster>()?;
+            let mut list = root.get_or_insert::<pml::SlideLayoutIdList>()?;
+            let mut entry = list.insert::<pml::SlideLayoutId>()?;
+            entry.set_attr(pml::SlideLayoutId::ATTR_ID, &id.to_string())?;
+            entry.set_attr(pml::SlideLayoutId::ATTR_R_ID, rid)?;
+        }
+        Ok(doc)
+    }
+
     // ------------------------------------------------------------ move
 
     /// Moves the slide at `from` to position `to` (positions after the
@@ -1559,6 +1706,27 @@ fn new_slide_xml(layout: &RawNode) -> String {
     format!(
         "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?>\r\n<p:sld xmlns:a=\"{A_NS}\" xmlns:r=\"{R_NS}\" xmlns:p=\"{P_NS}\"><p:cSld><p:spTree><p:nvGrpSpPr><p:cNvPr id=\"1\" name=\"\"/><p:cNvGrpSpPr/><p:nvPr/></p:nvGrpSpPr><p:grpSpPr><a:xfrm><a:off x=\"0\" y=\"0\"/><a:ext cx=\"0\" cy=\"0\"/><a:chOff x=\"0\" y=\"0\"/><a:chExt cx=\"0\" cy=\"0\"/></a:xfrm></p:grpSpPr>{shapes}</p:spTree></p:cSld><p:clrMapOvr><a:masterClrMapping/></p:clrMapOvr></p:sld>"
     )
+}
+
+/// The XML of a new, empty layout named `name` (ADR-0036 §1).
+fn new_layout_xml(name: &str) -> String {
+    format!(
+        "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?>\r\n<p:sldLayout xmlns:a=\"{A_NS}\" xmlns:r=\"{R_NS}\" xmlns:p=\"{P_NS}\" preserve=\"1\" userDrawn=\"1\"><p:cSld name=\"{}\"><p:spTree><p:nvGrpSpPr><p:cNvPr id=\"1\" name=\"\"/><p:cNvGrpSpPr/><p:nvPr/></p:nvGrpSpPr><p:grpSpPr/></p:spTree></p:cSld><p:clrMapOvr><a:masterClrMapping/></p:clrMapOvr></p:sldLayout>",
+        xml_escape(name)
+    )
+}
+
+/// Whether a `p:sldLayoutIdLst` occurs below an `mc:AlternateContent`.
+fn has_wrapped_layout_list(root: &RawNode) -> bool {
+    fn go(n: &RawNode, in_ac: bool) -> bool {
+        let in_ac = in_ac || n.is(ooxml_core::name::MC_ALTERNATE_CONTENT);
+        if in_ac && n.is(q(P_NS, "sldLayoutIdLst")) {
+            return true;
+        }
+        n.elements().any(|c| go(c, in_ac))
+    }
+    // the root itself is never inside AC; start below it
+    root.elements().any(|c| go(c, false))
 }
 
 pub(crate) fn next_shape_id_in_part(package: &Package, part: &str) -> Result<u32> {

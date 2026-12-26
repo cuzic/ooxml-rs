@@ -9622,6 +9622,148 @@ impl<'a> SlideLayoutView<'a> {
         self.0.raw()
     }
 }
+/// `p:CT_SlideLayoutIdList/p:sldLayoutIdLst` — Defines the SlideLayoutIdList Class.
+#[derive(Debug)]
+pub enum SlideLayoutIdList {}
+impl ooxml_core::ElementSpec for SlideLayoutIdList {
+    const QNAME: ooxml_core::QName = ooxml_core::QName::new(NS_P, "sldLayoutIdLst");
+    const SDK_NAME: &'static str = "p:CT_SlideLayoutIdList/p:sldLayoutIdLst";
+    const ATTRS: &'static [ooxml_core::AttrSpec] = &[];
+    const CONTENT: ooxml_core::Content = ooxml_core::Content::Slots(
+        &[
+            ooxml_core::Slot {
+                names: &[ooxml_core::QName::new(NS_P, "sldLayoutId")],
+                wildcard: None,
+                max_each: None,
+                max_total: None,
+            },
+        ],
+    );
+}
+impl ooxml_core::ChildOf<SlideLayoutIdList> for SlideLayoutId {}
+/// Read-only view of [`SlideLayoutIdList`].
+#[derive(Clone, Debug)]
+pub struct SlideLayoutIdListView<'a>(pub ooxml_core::Lens<'a, SlideLayoutIdList>);
+impl<'a> SlideLayoutIdListView<'a> {
+    /// `p:sldLayoutId` children in document order.
+    pub fn slide_layout_id_iter(&self) -> impl Iterator<Item = SlideLayoutIdView<'a>> {
+        self.0.children::<SlideLayoutId>().map(SlideLayoutIdView)
+    }
+    /// The underlying raw node.
+    pub fn raw(&self) -> &'a ooxml_core::RawNode {
+        self.0.raw()
+    }
+}
+/// Mutable view of [`SlideLayoutIdList`]. Reads go through [`SlideLayoutIdListViewMut::as_view`].
+#[derive(Debug)]
+pub struct SlideLayoutIdListViewMut<'a>(pub ooxml_core::LensMut<'a, SlideLayoutIdList>);
+impl<'a> SlideLayoutIdListViewMut<'a> {
+    /// Read-only view of the same node.
+    pub fn as_view(&self) -> SlideLayoutIdListView<'_> {
+        SlideLayoutIdListView(self.0.as_lens())
+    }
+    /// First `p:sldLayoutId` child matching `pred`, mutably.
+    pub fn slide_layout_id_mut_by(
+        &mut self,
+        pred: impl FnMut(&ooxml_core::RawNode) -> bool,
+    ) -> Option<SlideLayoutIdViewMut<'_>> {
+        self.0.child_mut_by::<SlideLayoutId>(pred).map(SlideLayoutIdViewMut)
+    }
+    /// Inserts a `p:sldLayoutId` before the first slot sibling for which `before` is true (see `LensMut::insert_by`).
+    pub fn insert_slide_layout_id_by(
+        &mut self,
+        before: impl FnMut(usize, &ooxml_core::RawNode) -> bool,
+    ) -> Result<SlideLayoutIdViewMut<'_>, ooxml_core::Error> {
+        self.0.insert_by::<SlideLayoutId>(before).map(SlideLayoutIdViewMut)
+    }
+    /// Appends a `p:sldLayoutId` at the end of its slot.
+    pub fn insert_slide_layout_id(
+        &mut self,
+    ) -> Result<SlideLayoutIdViewMut<'_>, ooxml_core::Error> {
+        self.0.insert::<SlideLayoutId>().map(SlideLayoutIdViewMut)
+    }
+    /// Removes the first `p:sldLayoutId` child.
+    pub fn remove_slide_layout_id(&mut self) -> bool {
+        self.0.remove::<SlideLayoutId>()
+    }
+}
+/// `p:CT_SlideLayoutIdListEntry/p:sldLayoutId` — Slide Layout Id.
+#[derive(Debug)]
+pub enum SlideLayoutId {}
+impl SlideLayoutId {
+    /// `id`
+    pub const ATTR_ID: ooxml_core::QName = ooxml_core::QName::new("", "id");
+    /// `r:id`
+    pub const ATTR_R_ID: ooxml_core::QName = ooxml_core::QName::new(NS_R, "id");
+}
+impl ooxml_core::ElementSpec for SlideLayoutId {
+    const QNAME: ooxml_core::QName = ooxml_core::QName::new(NS_P, "sldLayoutId");
+    const SDK_NAME: &'static str = "p:CT_SlideLayoutIdListEntry/p:sldLayoutId";
+    const ATTRS: &'static [ooxml_core::AttrSpec] = &[
+        ooxml_core::AttrSpec {
+            name: SlideLayoutId::ATTR_ID,
+            ty: ooxml_core::SimpleType::UInt32,
+            default: None,
+        },
+        ooxml_core::AttrSpec {
+            name: SlideLayoutId::ATTR_R_ID,
+            ty: ooxml_core::SimpleType::String,
+            default: None,
+        },
+    ];
+    const CONTENT: ooxml_core::Content = ooxml_core::Content::Slots(
+        &[
+            ooxml_core::Slot {
+                names: &[ooxml_core::QName::new(NS_P, "extLst")],
+                wildcard: None,
+                max_each: Some(1),
+                max_total: Some(1),
+            },
+        ],
+    );
+}
+/// Read-only view of [`SlideLayoutId`].
+#[derive(Clone, Debug)]
+pub struct SlideLayoutIdView<'a>(pub ooxml_core::Lens<'a, SlideLayoutId>);
+impl<'a> SlideLayoutIdView<'a> {
+    /// `id` — ID Tag
+    pub fn id(&self) -> Result<Option<u32>, ooxml_core::AttrError> {
+        self.0.attr_parsed(SlideLayoutId::ATTR_ID, ooxml_core::value::parse_u32)
+    }
+    /// `r:id` — ID Tag
+    pub fn relationship_id(&self) -> Option<&'a str> {
+        self.0.attr(SlideLayoutId::ATTR_R_ID)
+    }
+    /// The underlying raw node.
+    pub fn raw(&self) -> &'a ooxml_core::RawNode {
+        self.0.raw()
+    }
+}
+/// Mutable view of [`SlideLayoutId`]. Reads go through [`SlideLayoutIdViewMut::as_view`].
+#[derive(Debug)]
+pub struct SlideLayoutIdViewMut<'a>(pub ooxml_core::LensMut<'a, SlideLayoutId>);
+impl<'a> SlideLayoutIdViewMut<'a> {
+    /// Read-only view of the same node.
+    pub fn as_view(&self) -> SlideLayoutIdView<'_> {
+        SlideLayoutIdView(self.0.as_lens())
+    }
+    /// Sets `id` — ID Tag
+    pub fn set_id(&mut self, v: u32) -> Result<(), ooxml_core::Error> {
+        ooxml_core::value::with_u32(v, |s| self.0.set_attr(SlideLayoutId::ATTR_ID, s))
+    }
+    /// Removes `id`.
+    pub fn remove_id(&mut self) -> Result<bool, ooxml_core::Error> {
+        self.0.remove_attr(SlideLayoutId::ATTR_ID)
+    }
+    /// Sets `r:id` — ID Tag
+    pub fn set_relationship_id(&mut self, v: &str) -> Result<(), ooxml_core::Error> {
+        self.0.set_attr(SlideLayoutId::ATTR_R_ID, v)
+    }
+    /// Removes `r:id`.
+    pub fn remove_relationship_id(&mut self) -> Result<bool, ooxml_core::Error> {
+        self.0.remove_attr(SlideLayoutId::ATTR_R_ID)
+    }
+}
 /// `p:CT_SlideMaster/p:sldMaster` — Slide Master.
 #[derive(Debug)]
 pub enum SlideMaster {}
@@ -9694,6 +9836,7 @@ impl ooxml_core::ElementSpec for SlideMaster {
 }
 impl ooxml_core::ChildOf<SlideMaster> for ColorMap {}
 impl ooxml_core::ChildOf<SlideMaster> for CommonSlideData {}
+impl ooxml_core::ChildOf<SlideMaster> for SlideLayoutIdList {}
 impl ooxml_core::ChildOf<SlideMaster> for TextStyles {}
 impl ooxml_core::ChildOf<SlideMaster> for Timing {}
 impl ooxml_core::ChildOf<SlideMaster> for Transition {}
@@ -9717,6 +9860,10 @@ impl<'a> SlideMasterView<'a> {
     /// First `p:cSld` child.
     pub fn common_slide_data(&self) -> Option<CommonSlideDataView<'a>> {
         self.0.child::<CommonSlideData>().map(CommonSlideDataView)
+    }
+    /// First `p:sldLayoutIdLst` child.
+    pub fn slide_layout_id_list(&self) -> Option<SlideLayoutIdListView<'a>> {
+        self.0.child::<SlideLayoutIdList>().map(SlideLayoutIdListView)
     }
     /// First `p:txStyles` child.
     pub fn text_styles(&self) -> Option<TextStylesView<'a>> {
@@ -11695,9 +11842,13 @@ const _: () = ooxml_core::schema::assert_child::<SlideLayout, ColorMapOverride>(
 const _: () = ooxml_core::schema::assert_child::<SlideLayout, CommonSlideData>();
 const _: () = ooxml_core::schema::assert_child::<SlideLayout, Timing>();
 const _: () = ooxml_core::schema::assert_child::<SlideLayout, Transition>();
+const _: () = ooxml_core::schema::assert_spec::<SlideLayoutIdList>();
+const _: () = ooxml_core::schema::assert_child::<SlideLayoutIdList, SlideLayoutId>();
+const _: () = ooxml_core::schema::assert_spec::<SlideLayoutId>();
 const _: () = ooxml_core::schema::assert_spec::<SlideMaster>();
 const _: () = ooxml_core::schema::assert_child::<SlideMaster, ColorMap>();
 const _: () = ooxml_core::schema::assert_child::<SlideMaster, CommonSlideData>();
+const _: () = ooxml_core::schema::assert_child::<SlideMaster, SlideLayoutIdList>();
 const _: () = ooxml_core::schema::assert_child::<SlideMaster, TextStyles>();
 const _: () = ooxml_core::schema::assert_child::<SlideMaster, Timing>();
 const _: () = ooxml_core::schema::assert_child::<SlideMaster, Transition>();

@@ -349,6 +349,8 @@ static TABLE: &[((&str, &str), Category)] = &[
     (("pptx", "FormatNotCopyable"), Category::Refused),
     (("pptx", "LayoutNotFound"), Category::NotFound),
     (("pptx", "SlideIdsExhausted"), Category::Refused),
+    (("pptx", "LayoutIdsExhausted"), Category::Refused),
+    (("pptx", "DuplicatePlaceholder"), Category::Refused),
     (("pptx", "ShapeIdsExhausted"), Category::Refused),
     (("pptx", "CreationIdsExhausted"), Category::Refused),
     (("pptx", "SlideIsReferenced"), Category::Refused),

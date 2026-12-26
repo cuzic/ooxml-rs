@@ -12,9 +12,10 @@ use ooxml_schema::{dml, pml};
 
 use super::shape_properties::{validate_rect, write_box};
 use super::text_box::{direct_child, has_shape};
-use super::{EditPart, Guard, ShapeMut, SlideMut, node_at};
+use super::{EditPart, Guard, ShapeMut, SheetId, SlideMut, node_at};
 use crate::error::{Error, Result};
 use crate::names::{A_NS, TABLE_URI};
+use crate::refs::SlideRefs;
 use crate::resolve::Rect;
 use crate::slides::next_shape_id_in_part;
 
@@ -45,65 +46,90 @@ impl SlideMut<'_> {
     /// or ambiguous shape tree, or an indeterminate z-order also refuses
     /// before the slide changes.
     pub fn add_table(&mut self, rect: Rect, rows: usize, cols: usize) -> Result<ShapeMut<'_>> {
-        validate_rect(rect)?;
-        if rows == 0 || rows > MAX_ROWS_COLS {
-            return Err(Error::ValueOutOfRange { what: "table rows" });
-        }
-        if cols == 0 || cols > MAX_ROWS_COLS {
-            return Err(Error::ValueOutOfRange { what: "table columns" });
-        }
-        // Both are at most 1000, so the casts are exact.
-        let (rows, cols) = (rows as i64, cols as i64);
-        if rect.cx / cols == 0 {
-            return Err(Error::ValueOutOfRange { what: "table column width" });
-        }
-        if rect.cy / rows == 0 {
-            return Err(Error::ValueOutOfRange { what: "table row height" });
-        }
-
-        let mut staged = self.doc.clone();
-        let EditPart::Package { package, name, .. } = &mut self.doc else {
-            unreachable!("SlideMut always edits a package slide");
-        };
-        let id = next_shape_id_in_part(package, name)?;
-
-        let root = staged.root();
-        let csld = direct_child::<pml::CommonSlideData>(root)?;
-        let tree =
-            direct_child::<pml::ShapeTree>(node_at(root, &[csld]).expect("direct child exists"))?;
-        let shape_path = {
-            let mut tree = staged.lens_mut_at::<pml::ShapeTree>(&[csld, tree])?;
-            let mut frame = tree.insert_with_ns::<pml::GraphicFrame>(&[NsDecl::new("a", A_NS)])?;
-            fill_table(&mut frame, id, rect, rows, cols)?;
-            frame.path().to_vec()
-        };
-        // As in `add_text_box`: the ranked append may place the new frame
-        // before an AC whose interval covers both the shape and extension
-        // slots. A shape in any such branch would still draw above it.
-        let following = &node_at(staged.root(), &[csld, tree])
-            .expect("shape tree exists")
-            .children()[shape_path[2] + 1..];
-        if following
-            .iter()
-            .filter_map(|item| item.as_element())
-            .any(has_shape)
-        {
-            return Err(ooxml_core::Error::UnresolvedSibling(pml::ShapeTree::QNAME).into());
-        }
-
-        let mut plan = RegistryPlan::new(package);
-        plan.stage_part(package, name, staged)?;
-        package.apply(plan)?;
-
-        Ok(ShapeMut {
-            doc: self.doc.reborrow(),
-            slide_id: self.info.slide_id,
-            path: shape_path,
-            guard: Guard::new(&self.refs, &[id]),
-            styles: &self.table_styles,
-            tables: &mut *self.tables,
-        })
+        insert_table(
+            &mut self.doc,
+            &self.refs,
+            &self.table_styles,
+            &mut *self.tables,
+            SheetId::Slide(self.info.slide_id),
+            rect,
+            rows,
+            cols,
+        )
     }
+}
+
+/// Adds an unstyled table at the front of a slide's or layout's z-order.
+/// Shared by [`SlideMut::add_table`] and [`LayoutMut::add_table`].
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn insert_table<'s>(
+    doc: &'s mut EditPart<'_>,
+    refs: &SlideRefs,
+    styles: &'s [String],
+    tables: &'s mut super::table::TableSession,
+    sheet: SheetId,
+    rect: Rect,
+    rows: usize,
+    cols: usize,
+) -> Result<ShapeMut<'s>> {
+    validate_rect(rect)?;
+    if rows == 0 || rows > MAX_ROWS_COLS {
+        return Err(Error::ValueOutOfRange { what: "table rows" });
+    }
+    if cols == 0 || cols > MAX_ROWS_COLS {
+        return Err(Error::ValueOutOfRange { what: "table columns" });
+    }
+    // Both are at most 1000, so the casts are exact.
+    let (rows, cols) = (rows as i64, cols as i64);
+    if rect.cx / cols == 0 {
+        return Err(Error::ValueOutOfRange { what: "table column width" });
+    }
+    if rect.cy / rows == 0 {
+        return Err(Error::ValueOutOfRange { what: "table row height" });
+    }
+
+    let mut staged = doc.clone();
+    let EditPart::Package { package, name, .. } = &mut *doc else {
+        unreachable!("table creation always edits a package part");
+    };
+    let id = next_shape_id_in_part(package, name)?;
+
+    let root = staged.root();
+    let csld = direct_child::<pml::CommonSlideData>(root)?;
+    let tree =
+        direct_child::<pml::ShapeTree>(node_at(root, &[csld]).expect("direct child exists"))?;
+    let shape_path = {
+        let mut tree = staged.lens_mut_at::<pml::ShapeTree>(&[csld, tree])?;
+        let mut frame = tree.insert_with_ns::<pml::GraphicFrame>(&[NsDecl::new("a", A_NS)])?;
+        fill_table(&mut frame, id, rect, rows, cols)?;
+        frame.path().to_vec()
+    };
+    // As in `add_text_box`: the ranked append may place the new frame
+    // before an AC whose interval covers both the shape and extension
+    // slots. A shape in any such branch would still draw above it.
+    let following = &node_at(staged.root(), &[csld, tree])
+        .expect("shape tree exists")
+        .children()[shape_path[2] + 1..];
+    if following
+        .iter()
+        .filter_map(|item| item.as_element())
+        .any(has_shape)
+    {
+        return Err(ooxml_core::Error::UnresolvedSibling(pml::ShapeTree::QNAME).into());
+    }
+
+    let mut plan = RegistryPlan::new(package);
+    plan.stage_part(package, name, staged)?;
+    package.apply(plan)?;
+
+    Ok(ShapeMut {
+        doc: doc.reborrow(),
+        sheet,
+        path: shape_path,
+        guard: Guard::new(refs, &[id]),
+        styles,
+        tables,
+    })
 }
 
 fn fill_table(

@@ -12,7 +12,8 @@ use crate::read::{Slide, SlideInfo};
 use crate::refs::SlideRefs;
 use crate::replace::{self, BodyCtx, FindOptions, Match, OnRefusal, ParaPlan, ReplaceOptions, ReplaceReport, Scope, TextLocation};
 use crate::notes::{NotesMut, NotesRef};
-use crate::write::{EditPart, Guard, SlideMut, node_at};
+use crate::slides::LayoutRef;
+use crate::write::{EditPart, Guard, LayoutMut, SlideMut, node_at};
 
 /// A part searched by `find`/`replace_all`: a slide or its notes slide.
 #[derive(Clone, Debug)]
@@ -158,6 +159,25 @@ impl Presentation {
         refs.scan_timing(doc.root());
         let doc = EditPart::Package { package: &mut self.pkg, name: part, slides: &self.slides, link_identity: &self.link_identity };
         Ok(SlideMut { doc, info, refs, table_styles, tables })
+    }
+
+    /// The layout for editing (ADR-0036 §2): fixed objects, placeholders
+    /// and the background. Layouts have no timing or comment anchors, so
+    /// every guard starts unlocked.
+    ///
+    /// Errors: [`Error::LayoutNotFound`] (not reachable from a listed
+    /// master), parse errors.
+    pub fn layout_mut(&mut self, layout: &LayoutRef) -> Result<LayoutMut<'_>> {
+        if !self.layouts()?.iter().any(|l| l.part == layout.part) {
+            return Err(Error::LayoutNotFound(layout.part.clone()));
+        }
+        let part = layout.part.clone();
+        let table_styles = self.table_style_ids();
+        let tables = self.tables.entry(part.clone()).or_default();
+        let doc = self.pkg.xml_part(&part)?;
+        Lens::<pml::SlideLayout>::root(doc.root())?;
+        let doc = EditPart::Package { package: &mut self.pkg, name: part, slides: &self.slides, link_identity: &self.link_identity };
+        Ok(LayoutMut { doc, info: layout.clone(), refs: SlideRefs::default(), table_styles, tables })
     }
 
     /// The modern comment anchors of a slide part (ADR-0005 §6), scanned

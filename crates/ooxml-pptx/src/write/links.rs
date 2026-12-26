@@ -251,6 +251,11 @@ fn edit_link(
     else {
         return Err(Error::SmartArtLinkUnsupported);
     };
+    // Links and actions have no write representation on layouts (ADR-0036
+    // §2): refuse run, field and shape links alike.
+    if doc.root().is(pml::SlideLayout::QNAME) {
+        return Err(Error::UnsupportedAction);
+    }
     let parent = parent_path.and_then(|path| node_at(doc.root(), path));
     if parent.is_some_and(alternate_content) {
         return Err(Error::InsideAlternateContent);
@@ -457,7 +462,11 @@ impl FieldMut<'_> {
 
 impl ShapeMut<'_> {
     /// Sets a direct click or hover action. Passing `None` clears it.
+    /// Refused on layout shapes ([`Error::UnsupportedAction`], ADR-0036 §2).
     pub fn set_action(&mut self, event: LinkEvent, link: Option<&LinkSpec>) -> Result<()> {
+        if self.sheet == SheetId::Layout {
+            return Err(Error::UnsupportedAction);
+        }
         let mut path = self.path.clone();
         path.extend(read::c_nv_pr_path(self.node()).ok_or(Error::InvalidShapeId)?);
         if !node_at(self.doc.root(), &path)

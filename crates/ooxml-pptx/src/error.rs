@@ -229,6 +229,14 @@ pub enum Error {
     /// No `p:sldId@id` is left below 2,147,483,648 (`ST_SlideId`).
     #[error("no slide id is left (ST_SlideId ends at 2147483647)")]
     SlideIdsExhausted,
+    /// No `p:sldLayoutId@id` is left (`ST_SlideLayoutId` ends at
+    /// 4,294,967,295; ADR-0036 §1).
+    #[error("no slide layout id is left (ST_SlideLayoutId ends at 4294967295)")]
+    LayoutIdsExhausted,
+    /// The layout already has a title placeholder (ADR-0036 §2: a second
+    /// `Title` would match ambiguously).
+    #[error("the layout already has a title placeholder")]
+    DuplicatePlaceholder,
     /// No shape id is left below `i32::MAX`.
     #[error("no shape id is left on this slide")]
     ShapeIdsExhausted,
@@ -546,6 +554,8 @@ impl Error {
             Error::FormatNotCopyable(..) => "FormatNotCopyable",
             Error::LayoutNotFound(..) => "LayoutNotFound",
             Error::SlideIdsExhausted => "SlideIdsExhausted",
+            Error::LayoutIdsExhausted => "LayoutIdsExhausted",
+            Error::DuplicatePlaceholder => "DuplicatePlaceholder",
             Error::ShapeIdsExhausted => "ShapeIdsExhausted",
             Error::CreationIdsExhausted => "CreationIdsExhausted",
             Error::SlideIsReferenced { .. } => "SlideIsReferenced",
@@ -653,6 +663,8 @@ impl Error {
             Error::FormatNotCopyable(..) => None,
             Error::LayoutNotFound(..) => None,
             Error::SlideIdsExhausted => None,
+            Error::LayoutIdsExhausted => None,
+            Error::DuplicatePlaceholder => None,
             Error::ShapeIdsExhausted => None,
             Error::CreationIdsExhausted => None,
             Error::SlideIsReferenced { .. } => None,
@@ -762,6 +774,8 @@ pub fn __error_samples() -> Vec<(Error, Option<&'static str>)> {
         (Error::FormatNotCopyable("x"), None),
         (Error::LayoutNotFound(String::from("x")), None),
         (Error::SlideIdsExhausted, None),
+        (Error::LayoutIdsExhausted, None),
+        (Error::DuplicatePlaceholder, None),
         (Error::ShapeIdsExhausted, None),
         (Error::CreationIdsExhausted, None),
         (Error::SlideIsReferenced { from_part: String::from("x"), rel_type: String::from("x") }, None),
