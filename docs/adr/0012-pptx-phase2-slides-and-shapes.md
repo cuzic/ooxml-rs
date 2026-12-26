@@ -136,8 +136,9 @@
   `SlideMut::add_picture(rect, bytes)` and
   `ShapeMut::set_alt_text(Option<&str>)` (§4.5). Anything the magic
   bytes do not identify as PNG, JPEG or GIF — including a truncated
-  header that gives no pixel size — is the new `Error::UnsupportedImage`
-  (same message as docx's). A `rect` with `cx == 0 && cy == 0` takes
+  header that gives no pixel size and, for every format, a zero width
+  or height — is the new `Error::UnsupportedImage` (same message as
+  docx's; the zero-size rule is stricter than the docx copy). A `rect` with `cx == 0 && cy == 0` takes
   the image's pixel size at its header DPI (96 when the file states
   none), keeping `x`/`y`; any other `rect`, including a zero `cx` or
   `cy` alone, follows `set_rect`'s bounds (`ValueOutOfRange`). Media

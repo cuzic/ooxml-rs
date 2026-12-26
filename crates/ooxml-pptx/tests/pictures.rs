@@ -136,6 +136,31 @@ fn image_rels(p: &Presentation, slide: &str) -> Vec<(String, String)> {
     rels.by_type(IMAGE_REL).map(|r| (r.id.clone(), rels.resolve(r).unwrap())).collect()
 }
 
+/// Adds a raw entry (binary-safe) to a package.
+fn add_entry(b: &[u8], name: &str, data: &[u8]) -> Vec<u8> {
+    let mut z = zip::ZipArchive::new(Cursor::new(b)).unwrap();
+    let mut w = zip::ZipWriter::new(Cursor::new(Vec::new()));
+    let opts = zip::write::SimpleFileOptions::default();
+    for i in 0..z.len() {
+        let mut e = z.by_index(i).unwrap();
+        let n = e.name().unwrap().into_owned();
+        let mut s = Vec::new();
+        e.read_to_end(&mut s).unwrap();
+        w.start_file(n, opts).unwrap();
+        w.write_all(&s).unwrap();
+    }
+    w.start_file(name, opts).unwrap();
+    w.write_all(data).unwrap();
+    w.finish().unwrap().into_inner()
+}
+
+/// The `r:embed` value of a `<p:pic>` block.
+fn embed_of(pic: &str) -> &str {
+    let start = pic.find("r:embed=\"").unwrap() + "r:embed=\"".len();
+    let end = start + pic[start..].find('"').unwrap();
+    &pic[start..end]
+}
+
 #[test]
 fn add_png_jpeg_gif_to_an_existing_deck() {
     let input = fixture("poi/sample.pptx");
@@ -348,6 +373,17 @@ fn refusals_leave_the_package_byte_identical() {
         );
         assert_eq!(deck.to_bytes().unwrap(), unchanged(&input));
     }
+    // a zero width or height refuses for every format, whatever the rect
+    for bad in [png(0, 3, None), png(2, 0, None), gif(0, 7)] {
+        for rect in [RECT, Rect { cx: 0, cy: 0, ..RECT }] {
+            let mut deck = Presentation::from_bytes(input.clone()).unwrap();
+            assert_matches!(
+                deck.slide_mut(0).unwrap().add_picture(rect, &bad).map(|_| ()),
+                Err(Error::UnsupportedImage)
+            );
+            assert_eq!(deck.to_bytes().unwrap(), unchanged(&input));
+        }
+    }
     // invalid rects (a zero cx alone is valid; both zero means auto size)
     for rect in [
         Rect { cx: -1, ..RECT },
@@ -454,4 +490,66 @@ fn click_link_on_a_picture() {
     drop(slide);
     let xml = part(&reopened.to_bytes().unwrap(), FIRST_SLIDE);
     assert!(!last_pic(&xml).contains("hlinkClick"), "{xml}");
+}
+
+#[test]
+fn trailing_alternate_content_with_a_shape_refuses_and_stays_identical() {
+    // The Fallback holds a p:pic and an extLst, so the ranked append would
+    // place the new picture before the AC, leaving that shape above it
+    // (same patch as the text-box z-order test in structure.rs).
+    let input = patch(&fixture("open-xml-sdk/Of16-01.pptx"), FIRST_SLIDE, |xml| {
+        xml.replace(
+            "</mc:Fallback></mc:AlternateContent></p:spTree>",
+            "<p:extLst/></mc:Fallback></mc:AlternateContent></p:spTree>",
+        )
+    });
+    let mut deck = Presentation::from_bytes(input.clone()).unwrap();
+    let result = deck.slide_mut(0).unwrap().add_picture(RECT, &png(2, 3, None)).map(|_| ());
+    assert_matches!(result, Err(Error::Core(ooxml_core::Error::UnresolvedSibling(_))));
+    assert_eq!(deck.to_bytes().unwrap(), unchanged(&input));
+}
+
+#[test]
+fn reuses_fixture_image_parts_wherever_they_live() {
+    // (1) a plain ppt/media part of the fixture
+    let input = fixture("poi/shapes.pptx");
+    let mut deck = Presentation::from_bytes(input.clone()).unwrap();
+    let jpg = deck.package().read_part("ppt/media/image1.jpg").unwrap();
+    let before: Vec<String> = deck.package().part_names().map(str::to_owned).collect();
+    deck.slide_mut(0).unwrap().add_picture(RECT, &jpg).unwrap();
+    let after: Vec<String> = deck.package().part_names().map(str::to_owned).collect();
+    assert_eq!(before, after, "no new part for reused bytes");
+    let xml = part(&deck.to_bytes().unwrap(), FIRST_SLIDE);
+    let rels = deck.package().relationships(FIRST_SLIDE).unwrap();
+    let target = rels.resolve(rels.by_id(embed_of(last_pic(&xml))).unwrap()).unwrap();
+    assert_eq!(target, "ppt/media/image1.jpg");
+
+    // (2) an image-typed part outside ppt/media/ (docProps thumbnail)
+    let thumb = deck.package().read_part("docProps/thumbnail.jpeg").unwrap();
+    let before: Vec<String> = deck.package().part_names().map(str::to_owned).collect();
+    deck.slide_mut(1).unwrap().add_picture(RECT, &thumb).unwrap();
+    let after: Vec<String> = deck.package().part_names().map(str::to_owned).collect();
+    assert_eq!(before, after, "no new part for reused bytes");
+    let xml = part(&deck.to_bytes().unwrap(), SECOND_SLIDE);
+    let rels = deck.package().relationships(SECOND_SLIDE).unwrap();
+    let target = rels.resolve(rels.by_id(embed_of(last_pic(&xml))).unwrap()).unwrap();
+    assert_eq!(target, "docProps/thumbnail.jpeg");
+
+    // (3) an Override-typed part with another extension, outside ppt/media/
+    let bytes = png(2, 3, None);
+    let input = add_entry(&fixture("poi/sample.pptx"), "docProps/cover.bin", &bytes);
+    let input = patch(&input, TYPES, |types| {
+        types.replace("</Types>", "<Override PartName=\"/docProps/cover.bin\" ContentType=\"image/png\"/></Types>")
+    });
+    let mut deck = Presentation::from_bytes(input.clone()).unwrap();
+    let before: Vec<String> = deck.package().part_names().map(str::to_owned).collect();
+    deck.slide_mut(0).unwrap().add_picture(RECT, &bytes).unwrap();
+    let after: Vec<String> = deck.package().part_names().map(str::to_owned).collect();
+    assert_eq!(before, after, "no new part for reused bytes");
+    let types = part(&deck.to_bytes().unwrap(), TYPES);
+    assert!(!types.contains("image1.png"), "{types}");
+    let xml = part(&deck.to_bytes().unwrap(), FIRST_SLIDE);
+    let rels = deck.package().relationships(FIRST_SLIDE).unwrap();
+    let target = rels.resolve(rels.by_id(embed_of(last_pic(&xml))).unwrap()).unwrap();
+    assert_eq!(target, "docProps/cover.bin");
 }

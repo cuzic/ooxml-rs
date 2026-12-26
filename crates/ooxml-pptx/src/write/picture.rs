@@ -50,13 +50,17 @@ fn le16(b: &[u8], i: usize) -> Option<u32> {
 /// Sniffs PNG, JPEG or GIF from the magic bytes (never from a name) and
 /// reads the pixel size and DPI from the header (same rules as
 /// `ooxml-docx`'s `sniff`, ADR-0011 §3: PNG `pHYs` in pixels per metre,
-/// JPEG JFIF units, GIF with no DPI).
+/// JPEG JFIF units, GIF with no DPI; unlike that copy, a zero width or
+/// height refuses for every format, PNG included).
 pub(crate) fn sniff(b: &[u8]) -> Option<ImageInfo> {
     if b.starts_with(b"\x89PNG\r\n\x1a\n") {
         if b.get(12..16)? != b"IHDR" {
             return None;
         }
         let (width, height) = (be32(b, 16)?, be32(b, 20)?);
+        if width == 0 || height == 0 {
+            return None;
+        }
         let mut dpi = None;
         let mut i = 8;
         while i + 8 <= b.len() {
@@ -356,5 +360,10 @@ mod tests {
         assert!(sniff(b"<svg/>").is_none());
         assert!(sniff(b"\x89PNG\r\n\x1a\n").is_none());
         assert!(sniff(b"GIF89a\x00\0\x00\0").is_none());
+        // a zero width or height refuses for every format (review m2)
+        let zero_w = b"\x89PNG\r\n\x1a\n\0\0\0\rIHDR\0\0\0\0\0\0\0\x03\x08\x06\0\0\0\0\0\0\0";
+        assert!(sniff(zero_w).is_none());
+        let zero_h = b"\x89PNG\r\n\x1a\n\0\0\0\rIHDR\0\0\0\x02\0\0\0\0\x08\x06\0\0\0\0\0\0\0";
+        assert!(sniff(zero_h).is_none());
     }
 }
