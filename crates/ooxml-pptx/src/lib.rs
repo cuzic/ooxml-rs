@@ -32,6 +32,7 @@ mod builtin_styles;
 mod chart_cache;
 mod deck;
 mod deckread;
+mod doc_props;
 mod error;
 mod names;
 mod new_deck;

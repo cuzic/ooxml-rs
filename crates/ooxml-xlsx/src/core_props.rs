@@ -1,5 +1,10 @@
 //! `docProps/core.xml` for workbooks created from the template (ADR-0001
 //! R2-m2 / R3-m1: regenerated wholesale and installed with `set_part`).
+//!
+//! The core/app text properties themselves live in `ooxml_core::doc_props`
+//! (shared with pptx); this module keeps the xlsx error mapping, the
+//! editability check, and the xlsx-only encodings (custom properties,
+//! `application_properties_xml`).
 
 use std::time::{SystemTime, UNIX_EPOCH};
 
@@ -45,20 +50,17 @@ pub(crate) fn generate(t: SystemTime) -> Vec<u8> {
     .into_bytes()
 }
 
+// Namespace and relationship URIs shared with `ooxml_core::doc_props` (which
+// owns the core/app text properties); kept here for the property listing
+// below, which matches elements by QName.
 const CORE_NS: &str = "http://schemas.openxmlformats.org/package/2006/metadata/core-properties";
 const DC_NS: &str = "http://purl.org/dc/elements/1.1/";
-const XSI_NS: &str = "http://www.w3.org/2001/XMLSchema-instance";
-const TERMS_NS: &str = "http://purl.org/dc/terms/";
-const CORE_PART: &str = "docProps/core.xml";
-const CORE_TYPE: &str = "application/vnd.openxmlformats-package.core-properties+xml";
-const EMPTY_CORE: &[u8] = b"<cp:coreProperties xmlns:cp=\"http://schemas.openxmlformats.org/package/2006/metadata/core-properties\"/>";
+const APP_NS: &str = "http://schemas.openxmlformats.org/officeDocument/2006/extended-properties";
 const CORE_REL: &str = "http://schemas.openxmlformats.org/package/2006/relationships/metadata/core-properties";
+const APP_REL: &str = "http://schemas.openxmlformats.org/officeDocument/2006/relationships/extended-properties";
 
-use ooxml_core::{ChildOf, Content, ElementSpec, NsDecl, PartNameRequest, QName, RegistryPlan, SimpleType, Target};
+use ooxml_core::{PartNameRequest, QName, RegistryPlan, Target};
 use crate::{Error, Result, Workbook};
-
-enum CoreProperties {}
-enum ExtendedProperties {}
 
 const CUSTOM_NS: &str = "http://schemas.openxmlformats.org/officeDocument/2006/custom-properties";
 const CUSTOM_REL: &str = "http://schemas.openxmlformats.org/officeDocument/2006/relationships/custom-properties";
@@ -66,180 +68,48 @@ const CUSTOM_TYPE: &str = "application/vnd.openxmlformats-officedocument.custom-
 const CUSTOM_PART: &str = "docProps/custom.xml";
 const VARIANT_NS: &str = "http://schemas.openxmlformats.org/officeDocument/2006/docPropsVTypes";
 
-const APP_NS: &str = "http://schemas.openxmlformats.org/officeDocument/2006/extended-properties";
-const APP_REL: &str = "http://schemas.openxmlformats.org/officeDocument/2006/relationships/extended-properties";
-const APP_TYPE: &str = "application/vnd.openxmlformats-officedocument.extended-properties+xml";
-const APP_PART: &str = "docProps/app.xml";
-const EMPTY_APP: &[u8] = br#"<Properties xmlns="http://schemas.openxmlformats.org/officeDocument/2006/extended-properties"/>"#;
+impl Workbook {
+    /// Reads a supported text property from the OPC core metadata.
+    pub fn core_text_property(&mut self, key: &str) -> Result<Option<String>> {
+        let Some(tag) = ooxml_core::doc_props::core_property_tag(key) else {
+            return Err(unsupported_property(key));
+        };
+        Ok(ooxml_core::doc_props::core_text_property(&self.pkg, tag)?)
+    }
 
-macro_rules! text_properties {
-    ($($field:ident: $ns:ident, $prefix:literal, $name:literal;)+) => {
-        impl ElementSpec for CoreProperties {
-            const QNAME: QName = QName::new(CORE_NS, "coreProperties");
-            const SDK_NAME: &'static str = "CoreProperties";
-            const ATTRS: &'static [ooxml_core::AttrSpec] = &[];
-            const CONTENT: Content = Content::Slots(&[ooxml_core::Slot {
-                names: &[$($field::QNAME,)+],
-                wildcard: None,
-                max_each: Some(1),
-                max_total: None,
-            }]);
+    /// Updates a supported text property without rewriting the other metadata.
+    pub fn set_core_text_property(&mut self, key: &str, value: &str) -> Result<()> {
+        self.check_editable()?;
+        if let Some((offset, ch)) = ooxml_core::value::first_invalid_xml_char(value) {
+            return Err(ooxml_core::Error::InvalidXmlChar { ch, offset }.into());
         }
-
-        $(
-            enum $field {}
-            impl ElementSpec for $field {
-                const QNAME: QName = QName::new($ns, $name);
-                const SDK_NAME: &'static str = $name;
-                const ATTRS: &'static [ooxml_core::AttrSpec] = &[];
-                const CONTENT: Content = Content::Text(SimpleType::String);
-            }
-            impl ChildOf<CoreProperties> for $field {}
-        )+
-
-        fn set_core_field(doc: &mut ooxml_core::XmlDocument, key: &str, value: &str) -> Result<()> {
-            if let Some((offset, ch)) = ooxml_core::value::first_invalid_xml_char(value) {
-                return Err(ooxml_core::Error::InvalidXmlChar { ch, offset }.into());
-            }
-            let mut root = doc.lens_mut::<CoreProperties>()?;
-            match key {
-                $($name => {
-                    let mut field = if root.node().elements().any(|node| node.is($field::QNAME)) {
-                        root.child_mut::<$field>().expect("property found")
-                    } else {
-                        root.insert_by_with_ns::<$field>(|_, _| false, &[NsDecl::new($prefix, $ns)])?
-                    };
-                    if $ns == TERMS_NS {
-                        let terms = field.ensure_namespace_prefix(NsDecl::new("dcterms", TERMS_NS))?;
-                        field.ensure_namespace_prefix(NsDecl::new("xsi", XSI_NS))?;
-                        field.set_attr(QName::new(XSI_NS, "type"), &format!("{terms}:W3CDTF"))?;
-                    }
-                    field.set_text(value)?;
-                })+
-                _ => return Err(unsupported_property(key)),
-            }
-            Ok(())
-        }
-
-        impl Workbook {
-            /// Reads a supported text property from the OPC core metadata.
-            pub fn core_text_property(&mut self, key: &str) -> Result<Option<String>> {
-                let tag = match key {
-                    $($name => $field::QNAME,)+
-                    _ => return Err(unsupported_property(key)),
-                };
-                let Some(part) = self.core_properties_part() else { return Ok(None) };
-                let doc = ooxml_core::XmlDocument::parse(&self.pkg.read_part(&part)?)?;
-                let root = doc.lens::<CoreProperties>()?;
-                Ok(root.raw().elements().find(|node| node.is(tag)).map(|node| node.text().into_owned()))
-            }
-
-            /// Updates a supported text property without rewriting the other metadata.
-            pub fn set_core_text_property(&mut self, key: &str, value: &str) -> Result<()> {
-                self.check_editable()?;
-                let part = self.core_properties_part();
-                let source = part.as_deref().map(|part| self.pkg.read_part(part)).transpose()?;
-                let mut doc = ooxml_core::XmlDocument::parse(source.as_deref().unwrap_or(EMPTY_CORE))?;
-                set_core_field(&mut doc, key, value)?;
-                if let Some(part) = part {
-                    self.pkg.set_part(&part, doc.serialize().into_bytes())?;
-                    Ok(())
-                } else {
-                    self.add_core_properties(doc)
-                }
-            }
-        }
-    };
+        let Some(tag) = ooxml_core::doc_props::core_property_tag(key) else {
+            return Err(unsupported_property(key));
+        };
+        Ok(ooxml_core::doc_props::set_core_text_property(&mut self.pkg, tag, value)?)
+    }
 }
-
-text_properties! {
-    Creator: DC_NS, "dc", "creator";
-    Title: DC_NS, "dc", "title";
-    Subject: DC_NS, "dc", "subject";
-    Description: DC_NS, "dc", "description";
-    Identifier: DC_NS, "dc", "identifier";
-    Language: DC_NS, "dc", "language";
-    Keywords: CORE_NS, "cp", "keywords";
-    Category: CORE_NS, "cp", "category";
-    LastModifiedBy: CORE_NS, "cp", "lastModifiedBy";
-    Revision: CORE_NS, "cp", "revision";
-    Version: CORE_NS, "cp", "version";
-    ContentStatus: CORE_NS, "cp", "contentStatus";
-    ContentType: CORE_NS, "cp", "contentType";
-    Created: TERMS_NS, "dcterms", "created";
-    Modified: TERMS_NS, "dcterms", "modified";
-    LastPrinted: CORE_NS, "cp", "lastPrinted";
-}
-
-impl ElementSpec for ExtendedProperties {
-    const QNAME: QName = QName::new(APP_NS, "Properties");
-    const SDK_NAME: &'static str = "ExtendedProperties";
-    const ATTRS: &'static [ooxml_core::AttrSpec] = &[];
-    const CONTENT: Content = Content::Slots(&[ooxml_core::Slot {
-        names: &[Company::QNAME, Manager::QNAME],
-        wildcard: Some(ooxml_core::Wildcard::Any),
-        max_each: Some(1),
-        max_total: None,
-    }]);
-}
-
-macro_rules! app_property {
-    ($name:ident, $tag:literal) => {
-        enum $name {}
-        impl ElementSpec for $name {
-            const QNAME: QName = QName::new(APP_NS, $tag);
-            const SDK_NAME: &'static str = $tag;
-            const ATTRS: &'static [ooxml_core::AttrSpec] = &[];
-            const CONTENT: Content = Content::Text(SimpleType::String);
-        }
-        impl ChildOf<ExtendedProperties> for $name {}
-    };
-}
-
-app_property!(Company, "Company");
-app_property!(Manager, "Manager");
 
 impl Workbook {
     /// Reads a company or manager field from the application properties part.
     pub fn app_text_property(&self, key: &str) -> Result<Option<String>> {
-        let tag = match key {
-            "company" => Company::QNAME, "manager" => Manager::QNAME,
-            _ => return Err(unsupported_property(key)),
+        let Some(tag) = ooxml_core::doc_props::app_property_tag(key) else {
+            return Err(unsupported_property(key));
         };
-        let Some(part) = self.property_part(APP_REL) else { return Ok(None) };
-        let doc = ooxml_core::XmlDocument::parse(&self.pkg.read_part(&part)?)?;
-        let root = doc.lens::<ExtendedProperties>()?;
-        Ok(root.raw().elements().find(|node| node.is(tag)).map(|node| node.text().into_owned()))
+        Ok(ooxml_core::doc_props::app_text_property(&self.pkg, tag)?)
     }
 
     /// Updates an application property and preserves the other elements.
     pub fn set_app_text_property(&mut self, key: &str, value: &str) -> Result<()> {
         self.check_editable()?;
-        let part = self.property_part(APP_REL);
-        let source = part.as_deref().map(|part| self.pkg.read_part(part)).transpose()?;
-        let mut doc = ooxml_core::XmlDocument::parse(source.as_deref().unwrap_or(EMPTY_APP))?;
-        set_app_field(&mut doc, key, value)?;
-        if let Some(part) = part {
-            let mut plan = RegistryPlan::new(&self.pkg);
-            plan.stage_part(&self.pkg, &part, doc)?;
-            self.apply_registry_edit(plan, |_| Ok(()))
-        } else {
-            self.add_metadata_part(doc, APP_PART, "docProps/app{}.xml", APP_TYPE, APP_REL)
+        if let Some((offset, ch)) = ooxml_core::value::first_invalid_xml_char(value) {
+            return Err(ooxml_core::Error::InvalidXmlChar { ch, offset }.into());
         }
+        let Some(tag) = ooxml_core::doc_props::app_property_tag(key) else {
+            return Err(unsupported_property(key));
+        };
+        Ok(ooxml_core::doc_props::set_app_text_property(&mut self.pkg, tag, value)?)
     }
-}
-
-fn set_app_field(doc: &mut ooxml_core::XmlDocument, key: &str, value: &str) -> Result<()> {
-    if let Some((offset, ch)) = ooxml_core::value::first_invalid_xml_char(value) {
-        return Err(ooxml_core::Error::InvalidXmlChar { ch, offset }.into());
-    }
-    let mut root = doc.lens_mut::<ExtendedProperties>()?;
-    match key {
-        "company" => root.get_or_insert::<Company>()?.set_text(value)?,
-        "manager" => root.get_or_insert::<Manager>()?.set_text(value)?,
-        _ => return Err(unsupported_property(key)),
-    }
-    Ok(())
 }
 
 fn application_properties_xml(sheet_names: &[String]) -> Result<ooxml_core::XmlDocument> {
@@ -271,13 +141,18 @@ pub fn encode_document_properties(
     custom: &[(String, String, String)],
     sheet_names: &[String],
 ) -> Result<[Option<String>; 3]> {
-    let mut core = ooxml_core::XmlDocument::parse(EMPTY_CORE)?;
+    let mut core = ooxml_core::doc_props::empty_core_document()?;
     let mut app = application_properties_xml(sheet_names)?;
     for (key, value) in standard {
-        if matches!(key.as_str(), "company" | "manager") {
-            set_app_field(&mut app, key, value)?;
+        if let Some((offset, ch)) = ooxml_core::value::first_invalid_xml_char(value) {
+            return Err(ooxml_core::Error::InvalidXmlChar { ch, offset }.into());
+        }
+        if let Some(tag) = ooxml_core::doc_props::app_property_tag(key) {
+            ooxml_core::doc_props::set_app_field(&mut app, tag, value)?;
+        } else if let Some(tag) = ooxml_core::doc_props::core_property_tag(key) {
+            ooxml_core::doc_props::set_core_field(&mut core, tag, value)?;
         } else {
-            set_core_field(&mut core, key, value)?;
+            return Err(unsupported_property(key));
         }
     }
     let custom = if custom.is_empty() {
@@ -297,10 +172,6 @@ fn unsupported_property(key: &str) -> Error {
 }
 
 impl Workbook {
-    fn add_core_properties(&mut self, doc: ooxml_core::XmlDocument) -> Result<()> {
-        self.add_metadata_part(doc, CORE_PART, "docProps/core{}.xml", CORE_TYPE, CORE_REL)
-    }
-
     fn add_metadata_part(&mut self, doc: ooxml_core::XmlDocument, preferred: &str, alternative: &str, content_type: &str, relationship: &str) -> Result<()> {
         let mut plan = RegistryPlan::new(&self.pkg);
         let name = if self.pkg.contains(preferred) {
@@ -331,15 +202,6 @@ impl Workbook {
     /// Reads scalar document properties with their XML value types.
     pub fn document_properties(&mut self) -> Vec<(String, String, String, String)> {
         package_document_properties(&mut self.pkg)
-    }
-
-    fn core_properties_part(&self) -> Option<String> {
-        self.property_part(CORE_REL)
-    }
-
-    fn property_part(&self, relationship: &str) -> Option<String> {
-        let rels = self.pkg.package_relationships();
-        rels.resolve(rels.by_type(relationship).next()?)
     }
 }
 

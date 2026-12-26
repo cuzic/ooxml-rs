@@ -1,0 +1,406 @@
+//! OPC document properties shared by every format (`docProps/core.xml`,
+//! `docProps/app.xml`; ADR-0001 note "shared document properties").
+//!
+//! Moved from `ooxml-xlsx` (`core_props.rs`) so that pptx (ADR-0012 note)
+//! offers the same text properties with the same keys:
+//!
+//! - core (`dc:`/`cp:`/`dcterms:`): `creator`, `title`, `subject`,
+//!   `description`, `identifier`, `language`, `keywords`, `category`,
+//!   `lastModifiedBy`, `revision`, `version`, `contentStatus`, `contentType`,
+//!   `created`, `modified`, `lastPrinted`;
+//! - app: `company`, `manager`.
+//!
+//! Keys are resolved with [`core_property_tag`] / [`app_property_tag`]
+//! (the single key tables; `None` means unsupported) and the resolved tag
+//! drives the reads and writes, so each format maps an unknown key to its
+//! own error while the element handling stays shared. A write touches only
+//! its own element: the other elements of the part (pptx `Slides`/`Notes`/
+//! `HiddenSlides` included) keep their spans. Every refusal happens before
+//! the package changes, so `Err` leaves the package byte-identical.
+
+use crate::{
+    ChildOf, Content, ElementSpec, Error, NsDecl, Package, PartNameRequest, QName, RegistryPlan,
+    Result, SimpleType, Target, XmlDocument,
+};
+
+const CORE_NS: &str = "http://schemas.openxmlformats.org/package/2006/metadata/core-properties";
+const DC_NS: &str = "http://purl.org/dc/elements/1.1/";
+const XSI_NS: &str = "http://www.w3.org/2001/XMLSchema-instance";
+const TERMS_NS: &str = "http://purl.org/dc/terms/";
+const CORE_PART: &str = "docProps/core.xml";
+const CORE_TYPE: &str = "application/vnd.openxmlformats-package.core-properties+xml";
+const CORE_REL: &str =
+    "http://schemas.openxmlformats.org/package/2006/relationships/metadata/core-properties";
+const EMPTY_CORE: &[u8] = b"<cp:coreProperties xmlns:cp=\"http://schemas.openxmlformats.org/package/2006/metadata/core-properties\"/>";
+
+const APP_NS: &str = "http://schemas.openxmlformats.org/officeDocument/2006/extended-properties";
+const APP_REL: &str =
+    "http://schemas.openxmlformats.org/officeDocument/2006/relationships/extended-properties";
+const APP_TYPE: &str = "application/vnd.openxmlformats-officedocument.extended-properties+xml";
+const APP_PART: &str = "docProps/app.xml";
+const EMPTY_APP: &[u8] = br#"<Properties xmlns="http://schemas.openxmlformats.org/officeDocument/2006/extended-properties"/>"#;
+
+enum CoreProperties {}
+enum ExtendedProperties {}
+
+macro_rules! text_properties {
+    ($($field:ident: $ns:ident, $prefix:literal, $name:literal;)+) => {
+        impl ElementSpec for CoreProperties {
+            const QNAME: QName = QName::new(CORE_NS, "coreProperties");
+            const SDK_NAME: &'static str = "CoreProperties";
+            const ATTRS: &'static [crate::AttrSpec] = &[];
+            const CONTENT: Content = Content::Slots(&[crate::Slot {
+                names: &[$($field::QNAME,)+],
+                wildcard: None,
+                max_each: Some(1),
+                max_total: None,
+            }]);
+        }
+
+        $(
+            enum $field {}
+            impl ElementSpec for $field {
+                const QNAME: QName = QName::new($ns, $name);
+                const SDK_NAME: &'static str = $name;
+                const ATTRS: &'static [crate::AttrSpec] = &[];
+                const CONTENT: Content = Content::Text(SimpleType::String);
+            }
+            impl ChildOf<CoreProperties> for $field {}
+        )+
+
+        /// Resolves a core property key to its element tag (`None` when the
+        /// key is not one of the sixteen listed in the module docs).
+        pub fn core_property_tag(key: &str) -> Option<QName> {
+            match key {
+                $($name => Some($field::QNAME),)+
+                _ => None,
+            }
+        }
+
+        /// Sets one core property element of an open `core.xml` tree,
+        /// reusing the existing element when there is one. `tag` must come
+        /// from [`core_property_tag`]; any other tag is refused with
+        /// [`Error::NotAllowed`].
+        pub fn set_core_field(doc: &mut XmlDocument, tag: QName, value: &str) -> Result<()> {
+            if let Some((offset, ch)) = crate::value::first_invalid_xml_char(value) {
+                core::hint::cold_path();
+                return Err(Error::InvalidXmlChar { ch, offset });
+            }
+            let mut root = doc.lens_mut::<CoreProperties>()?;
+            match (tag.ns, tag.local) {
+                $(
+                    ($ns, $name) => {
+                        let mut field = if root.node().elements().any(|node| node.is($field::QNAME)) {
+                            root.child_mut::<$field>().expect("property found")
+                        } else {
+                            root.insert_by_with_ns::<$field>(|_, _| false, &[NsDecl::new($prefix, $ns)])?
+                        };
+                        if $ns == TERMS_NS {
+                            let terms = field.ensure_namespace_prefix(NsDecl::new("dcterms", TERMS_NS))?;
+                            field.ensure_namespace_prefix(NsDecl::new("xsi", XSI_NS))?;
+                            field.set_attr(QName::new(XSI_NS, "type"), &format!("{terms}:W3CDTF"))?;
+                        }
+                        field.set_text(value)?;
+                    }
+                )+
+                _ => {
+                    core::hint::cold_path();
+                    return Err(Error::NotAllowed { parent: CoreProperties::QNAME, child: tag });
+                }
+            }
+            Ok(())
+        }
+    };
+}
+
+text_properties! {
+    Creator: DC_NS, "dc", "creator";
+    Title: DC_NS, "dc", "title";
+    Subject: DC_NS, "dc", "subject";
+    Description: DC_NS, "dc", "description";
+    Identifier: DC_NS, "dc", "identifier";
+    Language: DC_NS, "dc", "language";
+    Keywords: CORE_NS, "cp", "keywords";
+    Category: CORE_NS, "cp", "category";
+    LastModifiedBy: CORE_NS, "cp", "lastModifiedBy";
+    Revision: CORE_NS, "cp", "revision";
+    Version: CORE_NS, "cp", "version";
+    ContentStatus: CORE_NS, "cp", "contentStatus";
+    ContentType: CORE_NS, "cp", "contentType";
+    Created: TERMS_NS, "dcterms", "created";
+    Modified: TERMS_NS, "dcterms", "modified";
+    LastPrinted: CORE_NS, "cp", "lastPrinted";
+}
+
+impl ElementSpec for ExtendedProperties {
+    const QNAME: QName = QName::new(APP_NS, "Properties");
+    const SDK_NAME: &'static str = "ExtendedProperties";
+    const ATTRS: &'static [crate::AttrSpec] = &[];
+    const CONTENT: Content = Content::Slots(&[crate::Slot {
+        names: &[Company::QNAME, Manager::QNAME],
+        wildcard: Some(crate::Wildcard::Any),
+        max_each: Some(1),
+        max_total: None,
+    }]);
+}
+
+macro_rules! app_property {
+    ($name:ident, $tag:literal) => {
+        enum $name {}
+        impl ElementSpec for $name {
+            const QNAME: QName = QName::new(APP_NS, $tag);
+            const SDK_NAME: &'static str = $tag;
+            const ATTRS: &'static [crate::AttrSpec] = &[];
+            const CONTENT: Content = Content::Text(SimpleType::String);
+        }
+        impl ChildOf<ExtendedProperties> for $name {}
+    };
+}
+
+app_property!(Company, "Company");
+app_property!(Manager, "Manager");
+
+/// Resolves an app property key to its element tag (`company`, `manager`;
+/// `None` otherwise).
+pub fn app_property_tag(key: &str) -> Option<QName> {
+    match key {
+        "company" => Some(Company::QNAME),
+        "manager" => Some(Manager::QNAME),
+        _ => None,
+    }
+}
+
+/// Sets one app property element of an open `app.xml` tree, reusing the
+/// existing element when there is one. `tag` must come from
+/// [`app_property_tag`]; any other tag is refused with [`Error::NotAllowed`].
+pub fn set_app_field(doc: &mut XmlDocument, tag: QName, value: &str) -> Result<()> {
+    if let Some((offset, ch)) = crate::value::first_invalid_xml_char(value) {
+        core::hint::cold_path();
+        return Err(Error::InvalidXmlChar { ch, offset });
+    }
+    let mut root = doc.lens_mut::<ExtendedProperties>()?;
+    match (tag.ns, tag.local) {
+        (APP_NS, "Company") => root.get_or_insert::<Company>()?.set_text(value)?,
+        (APP_NS, "Manager") => root.get_or_insert::<Manager>()?.set_text(value)?,
+        _ => {
+            core::hint::cold_path();
+            return Err(Error::NotAllowed {
+                parent: ExtendedProperties::QNAME,
+                child: tag,
+            });
+        }
+    }
+    Ok(())
+}
+
+/// An empty `core.xml` tree, ready for [`set_core_field`]: the same root
+/// [`set_core_text_property`] starts from when the part is absent.
+pub fn empty_core_document() -> Result<XmlDocument> {
+    XmlDocument::parse(EMPTY_CORE)
+}
+
+/// The `core.xml` part named by the package relationships, if any.
+pub fn core_properties_part(pkg: &Package) -> Option<String> {
+    property_part(pkg, CORE_REL)
+}
+
+/// The `app.xml` part named by the package relationships, if any.
+pub fn app_properties_part(pkg: &Package) -> Option<String> {
+    property_part(pkg, APP_REL)
+}
+
+fn property_part(pkg: &Package, relationship: &str) -> Option<String> {
+    let rels = pkg.package_relationships();
+    rels.resolve(rels.by_type(relationship).next()?)
+}
+
+/// Reads one core text property (`None` when the part or the element is
+/// absent). `tag` must come from [`core_property_tag`]; any other tag
+/// simply matches no known element.
+pub fn core_text_property(pkg: &Package, tag: QName) -> Result<Option<String>> {
+    let Some(part) = core_properties_part(pkg) else {
+        return Ok(None);
+    };
+    let doc = XmlDocument::parse(&pkg.read_part(&part)?)?;
+    let root = doc.lens::<CoreProperties>()?;
+    Ok(root
+        .raw()
+        .elements()
+        .find(|node| node.is(tag))
+        .map(|node| node.text().into_owned()))
+}
+
+/// Reads one app text property (`None` when the part or the element is
+/// absent). `tag` must come from [`app_property_tag`].
+pub fn app_text_property(pkg: &Package, tag: QName) -> Result<Option<String>> {
+    let Some(part) = app_properties_part(pkg) else {
+        return Ok(None);
+    };
+    let doc = XmlDocument::parse(&pkg.read_part(&part)?)?;
+    let root = doc.lens::<ExtendedProperties>()?;
+    Ok(root
+        .raw()
+        .elements()
+        .find(|node| node.is(tag))
+        .map(|node| node.text().into_owned()))
+}
+
+/// Sets one core text property, creating the part, its relationship and its
+/// content type when absent. Only the property's own element changes.
+pub fn set_core_text_property(pkg: &mut Package, tag: QName, value: &str) -> Result<()> {
+    let part = core_properties_part(pkg);
+    let source = part
+        .as_deref()
+        .map(|part| pkg.read_part(part))
+        .transpose()?;
+    let mut doc = XmlDocument::parse(source.as_deref().unwrap_or(EMPTY_CORE))?;
+    set_core_field(&mut doc, tag, value)?;
+    if let Some(part) = part {
+        pkg.set_part(&part, doc.serialize().into_bytes())?;
+        Ok(())
+    } else {
+        add_metadata_part(
+            pkg,
+            doc,
+            CORE_PART,
+            "docProps/core{}.xml",
+            CORE_TYPE,
+            CORE_REL,
+        )
+    }
+}
+
+/// Sets one app text property, creating the part, its relationship and its
+/// content type when absent. Only the property's own element changes.
+pub fn set_app_text_property(pkg: &mut Package, tag: QName, value: &str) -> Result<()> {
+    let part = app_properties_part(pkg);
+    let source = part
+        .as_deref()
+        .map(|part| pkg.read_part(part))
+        .transpose()?;
+    let mut doc = XmlDocument::parse(source.as_deref().unwrap_or(EMPTY_APP))?;
+    set_app_field(&mut doc, tag, value)?;
+    if let Some(part) = part {
+        let mut plan = RegistryPlan::new(pkg);
+        plan.stage_part(pkg, &part, doc)?;
+        pkg.apply(plan)
+    } else {
+        add_metadata_part(pkg, doc, APP_PART, "docProps/app{}.xml", APP_TYPE, APP_REL)
+    }
+}
+
+fn add_metadata_part(
+    pkg: &mut Package,
+    doc: XmlDocument,
+    preferred: &str,
+    alternative: &str,
+    content_type: &str,
+    relationship: &str,
+) -> Result<()> {
+    let mut plan = RegistryPlan::new(pkg);
+    let name = if pkg.contains(preferred) {
+        PartNameRequest::Numbered(alternative.into())
+    } else {
+        PartNameRequest::Exact(preferred.into())
+    };
+    let part = plan.add_part(pkg, name, content_type, doc)?;
+    plan.add_relationship(pkg, None, relationship, Target::Part(part))?;
+    pkg.apply(plan)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn key_tables_accept_the_documented_keys_only() {
+        for key in [
+            "creator",
+            "title",
+            "subject",
+            "description",
+            "identifier",
+            "language",
+            "keywords",
+            "category",
+            "lastModifiedBy",
+            "revision",
+            "version",
+            "contentStatus",
+            "contentType",
+            "created",
+            "modified",
+            "lastPrinted",
+        ] {
+            assert!(core_property_tag(key).is_some(), "{key}");
+        }
+        for key in ["company", "manager"] {
+            assert!(app_property_tag(key).is_some(), "{key}");
+        }
+        for key in [
+            "",
+            "Title",
+            "TITLE",
+            "author",
+            "Company",
+            "COMPANY",
+            "slides",
+            "author\r\n",
+        ] {
+            assert!(core_property_tag(key).is_none(), "{key}");
+            assert!(app_property_tag(key).is_none(), "{key}");
+        }
+        assert!(core_property_tag("company").is_none());
+        assert!(app_property_tag("title").is_none());
+    }
+
+    #[test]
+    fn setting_a_core_field_twice_keeps_one_element() {
+        let mut doc = XmlDocument::parse(EMPTY_CORE).unwrap();
+        let tag = core_property_tag("title").unwrap();
+        set_core_field(&mut doc, tag, "one").unwrap();
+        set_core_field(&mut doc, tag, "two").unwrap();
+        let reopened = XmlDocument::parse(doc.serialize().as_bytes()).unwrap();
+        let mut values = reopened
+            .root()
+            .elements()
+            .filter(|node| node.is(tag))
+            .map(|node| node.text());
+        assert_eq!(values.next().as_deref(), Some("two"));
+        assert!(
+            values.next().is_none(),
+            "a second title element was inserted"
+        );
+    }
+
+    #[test]
+    fn setting_an_app_field_twice_keeps_one_element() {
+        let mut doc = XmlDocument::parse(EMPTY_APP).unwrap();
+        let tag = app_property_tag("company").unwrap();
+        set_app_field(&mut doc, tag, "one").unwrap();
+        set_app_field(&mut doc, tag, "two").unwrap();
+        let reopened = XmlDocument::parse(doc.serialize().as_bytes()).unwrap();
+        let mut values = reopened
+            .root()
+            .elements()
+            .filter(|node| node.is(tag))
+            .map(|node| node.text());
+        assert_eq!(values.next().as_deref(), Some("two"));
+        assert!(
+            values.next().is_none(),
+            "a second Company element was inserted"
+        );
+    }
+
+    #[test]
+    fn foreign_tags_are_refused() {
+        let mut doc = XmlDocument::parse(EMPTY_CORE).unwrap();
+        let foreign = QName::new(APP_NS, "Slides");
+        let error = set_core_field(&mut doc, foreign, "x").unwrap_err();
+        assert!(matches!(error, Error::NotAllowed { .. }), "{error:?}");
+        let mut doc = XmlDocument::parse(EMPTY_APP).unwrap();
+        let foreign = QName::new(DC_NS, "title");
+        let error = set_app_field(&mut doc, foreign, "x").unwrap_err();
+        assert!(matches!(error, Error::NotAllowed { .. }), "{error:?}");
+    }
+}
