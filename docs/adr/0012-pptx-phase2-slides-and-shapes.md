@@ -132,6 +132,24 @@
   preserved when the box can be placed above every existing shape in
   every branch. Insertion that would leave a shape above the new box is
   refused with `Core(UnresolvedSibling)`.
+- **Post-acceptance note (2026-12-26, document properties):**
+  `Presentation` gains the four xlsx text-property methods with the same
+  keys and meaning — `core_text_property(&self, key)`,
+  `set_core_text_property(&mut self, key, value)`, `app_text_property`,
+  `set_app_text_property` (16 core keys, `company`/`manager`) — on the
+  shared `ooxml_core::doc_props` implementation moved from
+  `ooxml-xlsx` (which now delegates with unchanged API, errors and
+  write mechanics). The write edits only its own element, so the §7
+  counts (`Slides`/`Notes`/`HiddenSlides`) are preserved; an explicitly
+  set property creates a missing `core.xml`/`app.xml` with its package
+  relationship and content type via one `RegistryPlan` (§7's "a missing
+  `app.xml` is not created" still holds for the slide operations' count
+  updates). An unknown key is the reused `Error::UnsupportedContent`
+  (no new variant, so the python binding table needs no update),
+  checked before the value's XML characters; an unrepresentable value
+  is `Core(InvalidXmlChar)`; both refuse before any change. Out of
+  scope: a `custom.xml` pptx API, `TitlesOfParts`/`HeadingPairs`
+  updates (still untouched per §7), docx, slide size, `rtl`.
 - **Post-acceptance note (2026-12-26, slide-number follow-up, #681;
   owner decision in #676):** Q5's default stands — `add_slide` still
   skips `dt`/`ftr`/`sldNum`, `duplicate_slide` is unchanged — and an
