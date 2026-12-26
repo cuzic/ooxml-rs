@@ -364,3 +364,75 @@ test('shape percentages capture a custom size even across layout redefinition', 
   slide.addShape('rect', { x: 0, y: 0, w: '50%', h: '50%' });
   assert.deepEqual((await plan()).slides[0].objects[0].rect, { x: 0, y: 0, cx: 1828800, cy: 1371600 });
 });
+
+// src/gen-objects.ts:1062; src/gen-xml.ts:508-511
+test('text lines never borrow shape defaults', async () => {
+  assert.ok(!Object.hasOwn(await text({ line: {} }), 'line'));
+  const line = { color: 'FF0000', width: 2 };
+  assert.deepEqual((await text({ line })).line, { w: 25400, solid: { rgb: 'FF0000' } });
+  const { pres, plan } = fixture();
+  const slide = pres.addSlide().addText('kept');
+  const before = await plan();
+  for (const partial of [{ color: 'FF0000' }, { width: 1 }, { width: 0 }, { ...line, width: 0 }]) {
+    assert.throws(() => slide.addText('bad', { line: partial }),
+      refusal('UNSUPPORTED_OPTION', 'slide.addText', 'line'));
+  }
+  assert.deepEqual(await plan(), before);
+});
+
+// src/gen-objects.ts:676,684-692; src/gen-xml.ts:1160 returns before src/gen-xml.ts:1080.
+test('shapes retain line defaults and have no text body wrap', async () => {
+  const { pres, plan } = fixture();
+  const slide = pres.addSlide();
+  for (const line of [{}, { width: 0 }, { color: 'tx1' }, { width: 2 }]) slide.addShape('rect', { line });
+  const objects = (await plan()).slides[0].objects;
+  for (const object of objects) assert.deepEqual(object.body, {});
+  assert.deepEqual(objects.map(o => o.line), [
+    { w: 12700, solid: { rgb: '333333' } },
+    { w: 12700, solid: { rgb: '333333' } },
+    { w: 12700, solid: { scheme: 'tx1' } },
+    { w: 25400, solid: { rgb: '333333' } },
+  ]);
+});
+
+// src/pptxgen.ts:552-560,587; JSZip lib/object.js:330-342, lib/support.js:3-12
+test('null write and JSZip output aliases', async () => {
+  const { pres } = fixture();
+  assert.ok(await pres.write(null) instanceof Blob);
+  assert.deepEqual(await pres.write('array'), [0, 255]);
+  assert.equal(await pres.write({ outputType: 'string' }), String.fromCharCode(0, 255));
+  assert.equal(await pres.write('BASE64'), 'AP8=');
+  assert.deepEqual(await pres.write('STREAM'), Buffer.from([0, 255]));
+  for (const type of ['text', 'stream', 'nodestream', 'other']) {
+    await assert.rejects(pres.write(type), refusal('INVALID_VALUE', 'pres.write', 'outputType'));
+  }
+});
+
+// src/slide.ts:242; src/gen-xml.ts:1202-1211,1065
+test('numeric text and zero follow run conversion', async () => {
+  assert.equal((await text({}, 5)).paragraphs[0].runs[0].text, '5');
+  assert.deepEqual((await text({}, 0)).paragraphs[0].runs, []);
+  const obj = await text({}, [{ text: -1.5 }, { text: 0 }]);
+  assert.deepEqual(obj.paragraphs[0].runs.map(r => r.text), ['-1.5']);
+});
+
+// src/gen-xml.ts:965,1295
+test('font size strings, omitted zero and inherited zero', async () => {
+  assert.ok(!Object.hasOwn((await text({ fontSize: 0 })).paragraphs[0].runs[0], 'sz'));
+  const obj = await text({ fontSize: '7.5' }, [
+    { text: 'a', options: { fontSize: 0 } }, { text: 'b', options: { fontSize: '10.126' } },
+  ]);
+  assert.deepEqual(obj.paragraphs[0].runs.map(r => r.sz), [750, 1013]);
+  for (const fontSize of ['0', 'bad']) {
+    assert.throws(() => fixture().pres.addSlide().addText('x', { fontSize }),
+      refusal('INVALID_VALUE', 'slide.addText', 'fontSize'));
+  }
+});
+
+// src/gen-utils.ts:137-157
+test('strip leading hash before matching scheme colors', async () => {
+  const obj = await text({ color: '#tx1', fill: { color: '#bg2' }, line: { color: '#accent6', width: 1 } });
+  assert.deepEqual(obj.paragraphs[0].runs[0].color, { scheme: 'tx1' });
+  assert.deepEqual(obj.fill.solid, { scheme: 'bg2' });
+  assert.deepEqual(obj.line.solid, { scheme: 'accent6' });
+});

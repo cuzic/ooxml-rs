@@ -59,14 +59,21 @@ function dimension(value, key) {
 
 // src/pptxgen.ts:553-560,585-590
 function outputType(input) {
+  if (input === null) return 'blob';
   const { outputType = 'blob' } = options('pres.write', typeof input === 'string' ? { outputType: input } : input);
-  const types = ['arraybuffer', 'base64', 'binarystring', 'blob', 'uint8array'];
+  // src/pptxgen.ts:552-557 handles exact STREAM before JSZip 3.10.1
+  // lib/object.js:330-342 lowercases the types listed in lib/support.js:3-12.
+  check(typeof outputType === 'string', 'pres.write', 'outputType', outputType);
+  const type = outputType === 'STREAM' ? 'nodebuffer' : outputType.toLowerCase();
+  const types = ['array', 'arraybuffer', 'base64', 'binarystring', 'blob', 'string', 'uint8array'];
   if (typeof Buffer !== 'undefined') types.push('nodebuffer');
-  return check(types.includes(outputType), 'pres.write', 'outputType', outputType);
+  check(types.includes(type), 'pres.write', 'outputType', outputType);
+  return type;
 }
 
 function convert(bytes, type) {
   switch (type) {
+    case 'array': return Array.from(bytes);
     case 'uint8array': return bytes;
     case 'arraybuffer': return new Uint8Array(bytes).buffer;
     case 'blob': return new Blob([bytes], { type: 'application/zip' });
