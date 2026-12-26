@@ -7,9 +7,10 @@
 
 use ooxml_core::opc::{Relationships, TargetMode};
 use ooxml_core::{
-    ElementSpec, LensMut, Package, PartNameRequest, QName, RawNode, RegistryPlan, Target, XmlDocument,
+    ElementSpec, LensMut, NsDecl, Package, PartNameRequest, QName, RawNode, RegistryPlan, Target, XmlDocument,
 };
 use ooxml_schema::pml;
+use sha2::{Digest, Sha256};
 
 use crate::error::{Error, Result};
 use crate::names::*;
@@ -91,17 +92,25 @@ pub struct LayoutRef {
 
 /// Count changes for `docProps/app.xml` (ADR-0012 §7).
 #[derive(Clone, Copy, Debug, Default)]
-struct Counts {
-    slides: i64,
-    notes: i64,
-    hidden: i64,
+pub(crate) struct Counts {
+    pub(crate) slides: i64,
+    pub(crate) notes: i64,
+    pub(crate) hidden: i64,
+}
+
+/// One `p14:section` with its slide ids, in list order.
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct SectionModel {
+    name: String,
+    id: String,
+    slides: Vec<u32>,
 }
 
 fn q(ns: &'static str, local: &'static str) -> QName {
     QName::new(ns, local)
 }
 
-fn is_hidden(slide: &RawNode) -> bool {
+pub(crate) fn is_hidden(slide: &RawNode) -> bool {
     slide.attr(q("", "show")).and_then(ooxml_core::value::parse_bool) == Some(false)
 }
 
@@ -255,6 +264,13 @@ impl crate::Presentation {
     /// The section lists (`None` without sections), checked against
     /// `p:sldIdLst` (ADR-0012 §5).
     fn sections(&mut self) -> Result<Option<Vec<Vec<u32>>>> {
+        Ok(self
+            .section_models()?
+            .map(|models| models.into_iter().map(|m| m.slides).collect()))
+    }
+
+    /// The sections with their names and ids, checked like [`Self::sections`].
+    fn section_models(&mut self) -> Result<Option<Vec<SectionModel>>> {
         let main = self.main.clone();
         let root = self.tree(&main)?.root();
         let mut all = 0usize;
@@ -289,9 +305,17 @@ impl crate::Presentation {
                     v.push(id.ok_or(Error::SectionsInconsistent)?);
                 }
             }
-            sections.push(v);
+            sections.push(SectionModel {
+                name: sec.attr(q("", "name")).unwrap_or_default().to_owned(),
+                id: sec.attr(q("", "id")).unwrap_or_default().to_owned(),
+                slides: v,
+            });
         }
-        if sections.iter().flatten().copied().ne(self.slides.iter().map(|entry| entry.slide_id)) {
+        if sections
+            .iter()
+            .flat_map(|m| m.slides.iter().copied())
+            .ne(self.slides.iter().map(|entry| entry.slide_id))
+        {
             return Err(Error::SectionsInconsistent);
         }
         Ok(Some(sections))
@@ -387,11 +411,7 @@ impl crate::Presentation {
     }
 
     fn extended_properties_part(&self) -> Option<String> {
-        self.pkg
-            .package_relationships()
-            .by_type(REL_EXTENDED_PROPERTIES)
-            .filter_map(|r| self.pkg.package_relationships().resolve(r))
-            .find(|p| self.pkg.contains(p))
+        app_xml_part(&self.pkg)
     }
 
     // Every output slide is visible after template rendering.
@@ -420,21 +440,7 @@ impl crate::Presentation {
     /// `app.xml` with the counts adjusted, if present, readable and
     /// changed (ADR-0012 §7; otherwise untouched, not a refusal).
     fn app_with(&self, counts: Counts) -> Result<Option<(String, XmlDocument)>> {
-        let Some(app) = self.extended_properties_part() else {
-            return Ok(None);
-        };
-        let Ok(mut doc) = self.parse_part(&app) else {
-            return Ok(None);
-        };
-        let Ok(mut root) = doc.lens_mut::<pml::Properties>() else {
-            return Ok(None);
-        };
-        let mut changed = false;
-        changed |= bump::<pml::Slides>(&mut root, counts.slides)?;
-        changed |= bump::<pml::Notes>(&mut root, counts.notes)?;
-        changed |= bump::<pml::HiddenSlides>(&mut root, counts.hidden)?;
-        drop(root);
-        Ok(changed.then_some((app, doc)))
+        app_with_counts(&self.pkg, counts)
     }
 
     fn finish(&mut self, plan: RegistryPlan) -> Result<()> {
@@ -525,34 +531,7 @@ impl crate::Presentation {
         let ids = self.slide_ids();
         let main = self.main.clone();
         let mut doc = self.tree(&main)?.clone();
-        let (id, rid) = {
-            let mut root = doc.lens_mut::<pml::Presentation>()?;
-            let mut list = root
-                .child_mut::<pml::SlideIdList>()
-                .ok_or(Error::SlideIndexOutOfRange { index: from, count })?;
-            let (item, node) = list
-                .node()
-                .indexed_elements()
-                .filter(|(_, e)| e.is(pml::SlideId::QNAME))
-                .nth(from)
-                .map(|(i, e)| (i, e.clone()))
-                .ok_or(Error::SlideIndexOutOfRange { index: from, count })?;
-            plain_slide_id(&node)?;
-            let id = node
-                .attr(pml::SlideId::ATTR_ID)
-                .unwrap_or_default()
-                .to_owned();
-            let rid = node
-                .attr(pml::SlideId::ATTR_R_ID)
-                .unwrap_or_default()
-                .to_owned();
-            list.remove_at(item);
-            let mut s = list.insert_by::<pml::SlideId>(|k, _| k == to)?;
-            s.set_attr(pml::SlideId::ATTR_ID, &id)?;
-            s.set_attr(pml::SlideId::ATTR_R_ID, &rid)?;
-            (ids[from], rid)
-        };
-        let _ = rid;
+        let id = move_slide_id(&mut doc, &ids, from, to)?;
         if let Some(secs) = &sections {
             remove_from_sections(&mut doc, secs, id)?;
             let rest: Vec<u32> = ids.iter().copied().filter(|&x| x != id).collect();
@@ -562,6 +541,180 @@ impl crate::Presentation {
                 .collect();
             insert_into_sections(&mut doc, &secs_after, &rest, to, id)?;
         }
+        let mut plan = RegistryPlan::new(&self.pkg);
+        plan.stage_part(&self.pkg, &main, doc)?;
+        self.finish(plan)
+    }
+
+    // ------------------------------------------------------------ sections (G6)
+
+    /// Adds a section named `name` starting at slide `at_slide`.
+    ///
+    /// Without a section list one is created; when `at_slide > 0` the
+    /// leading slides go into a `"Default Section"` section first
+    /// (PowerPoint's rule). `at_slide == slide_count` appends an empty
+    /// trailing section. Inside an existing section the section splits
+    /// there; the old section keeps the slides before `at_slide` (possibly
+    /// none: at a boundary it stays empty).
+    ///
+    /// Errors (nothing changed): [`Error::SlideIndexOutOfRange`],
+    /// [`Error::UnsupportedSections`], [`Error::SectionsInconsistent`],
+    /// [`Error::InvalidXmlChar`].
+    pub fn add_section(&mut self, name: &str, at_slide: usize) -> Result<()> {
+        check_section_name(name)?;
+        let count = self.slides.len();
+        if at_slide > count {
+            return Err(Error::SlideIndexOutOfRange { index: at_slide, count });
+        }
+        let models = self.section_models()?;
+        let main = self.main.clone();
+        let mut doc = self.tree(&main)?.clone();
+        match models {
+            None => {
+                let ids = self.slide_ids();
+                let mut taken: Vec<String> = Vec::new();
+                with_section_list_or_insert(&mut doc, |sl| {
+                    if at_slide > 0 {
+                        let id = section_id(DEFAULT_SECTION_NAME, &taken_refs(&taken));
+                        let mut sec = sl.insert::<pml::Section>()?;
+                        fill_section(&mut sec, DEFAULT_SECTION_NAME, &id, &ids[..at_slide])?;
+                        taken.push(id);
+                    }
+                    let id = section_id(name, &taken_refs(&taken));
+                    let mut sec = sl.insert::<pml::Section>()?;
+                    fill_section(&mut sec, name, &id, &ids[at_slide..])
+                })?;
+            }
+            Some(models) => {
+                let taken: Vec<&str> = models.iter().map(|m| m.id.as_str()).collect();
+                let id = section_id(name, &taken);
+                if at_slide == count {
+                    with_section_list(&mut doc, |sl| {
+                        let mut sec = sl.insert::<pml::Section>()?;
+                        fill_section(&mut sec, name, &id, &[])
+                    })?;
+                } else {
+                    let ids = self.slide_ids();
+                    let target = ids[at_slide];
+                    let k = models
+                        .iter()
+                        .position(|m| m.slides.contains(&target))
+                        .ok_or(Error::SectionsInconsistent)?;
+                    let j = models[k]
+                        .slides
+                        .iter()
+                        .position(|&x| x == target)
+                        .expect("contains");
+                    let tail = models[k].slides[j..].to_vec();
+                    let mut lists: Vec<Vec<u32>> = models.iter().map(|m| m.slides.clone()).collect();
+                    for &shed in &tail {
+                        remove_from_sections(&mut doc, &lists, shed)?;
+                        lists[k].retain(|&x| x != shed);
+                    }
+                    with_section_list(&mut doc, |sl| {
+                        let mut sec = sl.insert_by::<pml::Section>(|i, _| i == k + 1)?;
+                        fill_section(&mut sec, name, &id, &tail)
+                    })?;
+                }
+            }
+        }
+        let mut plan = RegistryPlan::new(&self.pkg);
+        plan.stage_part(&self.pkg, &main, doc)?;
+        self.finish(plan)
+    }
+
+    /// Renames section `index`. Renaming to the current name changes nothing.
+    ///
+    /// Errors (nothing changed): [`Error::SectionIndexOutOfRange`],
+    /// [`Error::UnsupportedSections`], [`Error::SectionsInconsistent`],
+    /// [`Error::InvalidXmlChar`].
+    pub fn rename_section(&mut self, index: usize, name: &str) -> Result<()> {
+        check_section_name(name)?;
+        let models = self.section_models()?.unwrap_or_default();
+        let current = models
+            .get(index)
+            .ok_or(Error::SectionIndexOutOfRange { index, count: models.len() })?;
+        if current.name == name {
+            return Ok(());
+        }
+        let main = self.main.clone();
+        let mut doc = self.tree(&main)?.clone();
+        with_section_list(&mut doc, |sl| {
+            let mut sec = sl
+                .nth_child_mut::<pml::Section>(index)
+                .ok_or(Error::SectionsInconsistent)?;
+            sec.set_attr(pml::Section::ATTR_NAME, name)?;
+            Ok(())
+        })?;
+        let mut plan = RegistryPlan::new(&self.pkg);
+        plan.stage_part(&self.pkg, &main, doc)?;
+        self.finish(plan)
+    }
+
+    /// Moves slide `slide` to the end of section `section`, reordering
+    /// `p:sldIdLst` to match (the concatenated sections still equal the
+    /// slide list). The section the slide leaves stays, even when empty.
+    /// A slide already last in its section stays put.
+    ///
+    /// Errors (nothing changed): [`Error::SlideIndexOutOfRange`],
+    /// [`Error::SectionIndexOutOfRange`], [`Error::ShowRangeByPosition`],
+    /// [`Error::UnsupportedSections`], [`Error::SectionsInconsistent`].
+    pub fn move_slide_to_section(&mut self, slide: usize, section: usize) -> Result<()> {
+        let count = self.slides.len();
+        if slide >= count {
+            return Err(Error::SlideIndexOutOfRange { index: slide, count });
+        }
+        self.check_show_range()?;
+        let models = self.section_models()?.unwrap_or_default();
+        if section >= models.len() {
+            return Err(Error::SectionIndexOutOfRange { index: section, count: models.len() });
+        }
+        let ids = self.slide_ids();
+        let id = ids[slide];
+        let home = models
+            .iter()
+            .position(|m| m.slides.contains(&id))
+            .ok_or(Error::SectionsInconsistent)?;
+        if home == section && models[section].slides.last() == Some(&id) {
+            return Ok(());
+        }
+        // the insertion position in the shortened list: the end of the
+        // target section once the slide is out
+        let after: Vec<usize> = models
+            .iter()
+            .map(|m| m.slides.iter().filter(|&&x| x != id).count())
+            .collect();
+        let to: usize = after[..=section].iter().sum();
+        let main = self.main.clone();
+        let mut doc = self.tree(&main)?.clone();
+        let moved = move_slide_id(&mut doc, &ids, slide, to)?;
+        debug_assert_eq!(moved, id);
+        let secs: Vec<Vec<u32>> = models.iter().map(|m| m.slides.clone()).collect();
+        remove_from_sections(&mut doc, &secs, id)?;
+        with_section_list(&mut doc, |sl| {
+            let mut sec = sl
+                .nth_child_mut::<pml::Section>(section)
+                .ok_or(Error::SectionsInconsistent)?;
+            let lists = sec
+                .node()
+                .indexed_elements()
+                .filter(|(_, e)| e.is(pml::SectionSlideIdList::QNAME))
+                .count();
+            if lists == 0 {
+                sec.insert::<pml::SectionSlideIdList>()?;
+            }
+            let mut sec = sl
+                .nth_child_mut::<pml::Section>(section)
+                .ok_or(Error::SectionsInconsistent)?;
+            // after every existing entry: the last list (sections carry
+            // one; a second one is schema-invalid but tolerated on read)
+            let mut list = sec
+                .nth_child_mut::<pml::SectionSlideIdList>(lists.saturating_sub(1))
+                .ok_or(Error::SectionsInconsistent)?;
+            list.insert::<pml::SectionSlideIdListEntry>()?
+                .set_attr(pml::SectionSlideIdListEntry::ATTR_ID, &id.to_string())?;
+            Ok(())
+        })?;
         let mut plan = RegistryPlan::new(&self.pkg);
         plan.stage_part(&self.pkg, &main, doc)?;
         self.finish(plan)
@@ -955,6 +1108,32 @@ pub(crate) fn edit_refusal<T>(plan: Result<T>) -> Result<Option<Error>> {
     }
 }
 
+/// Moves the `from`-th `p:sldId` to position `to` (positions after the
+/// move) and returns its slide id. The moved `p:sldId` must be plain (`id`
+/// and `r:id` only, no children).
+fn move_slide_id(doc: &mut XmlDocument, ids: &[u32], from: usize, to: usize) -> Result<u32> {
+    let count = ids.len();
+    let mut root = doc.lens_mut::<pml::Presentation>()?;
+    let mut list = root
+        .child_mut::<pml::SlideIdList>()
+        .ok_or(Error::SlideIndexOutOfRange { index: from, count })?;
+    let (item, node) = list
+        .node()
+        .indexed_elements()
+        .filter(|(_, e)| e.is(pml::SlideId::QNAME))
+        .nth(from)
+        .map(|(i, e)| (i, e.clone()))
+        .ok_or(Error::SlideIndexOutOfRange { index: from, count })?;
+    plain_slide_id(&node)?;
+    let sid = node.attr(pml::SlideId::ATTR_ID).unwrap_or_default().to_owned();
+    let rid = node.attr(pml::SlideId::ATTR_R_ID).unwrap_or_default().to_owned();
+    list.remove_at(item);
+    let mut s = list.insert_by::<pml::SlideId>(|k, _| k == to)?;
+    s.set_attr(pml::SlideId::ATTR_ID, &sid)?;
+    s.set_attr(pml::SlideId::ATTR_R_ID, &rid)?;
+    Ok(ids[from])
+}
+
 /// A `p:sldId` the move can rebuild: `id` and `r:id` only, no children.
 fn plain_slide_id(n: &RawNode) -> Result<()> {
     let extra = n.attrs().iter().any(|a| {
@@ -993,6 +1172,37 @@ fn sld_id_reference(root: &RawNode, id: u32) -> Option<String> {
     out
 }
 
+pub(crate) fn app_xml_part(pkg: &Package) -> Option<String> {
+    pkg.package_relationships()
+        .by_type(REL_EXTENDED_PROPERTIES)
+        .filter_map(|r| pkg.package_relationships().resolve(r))
+        .find(|p| pkg.contains(p))
+}
+
+/// `app.xml` with the counts adjusted, if present, readable and changed
+/// (ADR-0012 §7; otherwise untouched, not a refusal). Shared by the slide
+/// operations and `SlideMut::set_hidden`.
+pub(crate) fn app_with_counts(pkg: &Package, counts: Counts) -> Result<Option<(String, XmlDocument)>> {
+    let Some(app) = app_xml_part(pkg) else {
+        return Ok(None);
+    };
+    let Ok(bytes) = pkg.read_part(&app) else {
+        return Ok(None);
+    };
+    let Ok(mut doc) = XmlDocument::parse_with(&bytes, &pkg.parse_options()) else {
+        return Ok(None);
+    };
+    let Ok(mut root) = doc.lens_mut::<pml::Properties>() else {
+        return Ok(None);
+    };
+    let mut changed = false;
+    changed |= bump::<pml::Slides>(&mut root, counts.slides)?;
+    changed |= bump::<pml::Notes>(&mut root, counts.notes)?;
+    changed |= bump::<pml::HiddenSlides>(&mut root, counts.hidden)?;
+    drop(root);
+    Ok(changed.then_some((app, doc)))
+}
+
 fn bump<C: ooxml_core::ChildOf<pml::Properties>>(
     root: &mut LensMut<'_, pml::Properties>,
     delta: i64,
@@ -1017,6 +1227,62 @@ fn bump<C: ooxml_core::ChildOf<pml::Properties>>(
     Ok(true)
 }
 
+/// The name PowerPoint gives the leading slides when a section list is
+/// created for a deck whose new section does not start at slide 0.
+const DEFAULT_SECTION_NAME: &str = "Default Section";
+
+/// A section name holds no character XML 1.0 forbids.
+fn check_section_name(name: &str) -> Result<()> {
+    if let Some((offset, ch)) = ooxml_core::value::first_invalid_xml_char(name) {
+        return Err(Error::InvalidXmlChar { ch, offset });
+    }
+    Ok(())
+}
+
+fn taken_refs(taken: &[String]) -> Vec<&str> {
+    taken.iter().map(String::as_str).collect()
+}
+
+/// A new section id: an uppercase braced GUID, deterministic in the name
+/// and the ids in use (like table style ids), skipping collisions.
+fn section_id(name: &str, taken: &[&str]) -> String {
+    let mut seed = Sha256::new();
+    for value in std::iter::once(name).chain(taken.iter().copied()) {
+        seed.update((value.len() as u64).to_be_bytes());
+        seed.update(value.as_bytes());
+    }
+    (0u64..)
+        .map(|attempt| {
+            let mut hash = seed.clone();
+            hash.update(attempt.to_be_bytes());
+            let digest = hash.finalize();
+            format!(
+                "{{{:08X}-{:04X}-{:04X}-{:04X}-{:04X}{:08X}}}",
+                u32::from_be_bytes(digest[0..4].try_into().unwrap()),
+                u16::from_be_bytes(digest[4..6].try_into().unwrap()),
+                u16::from_be_bytes(digest[6..8].try_into().unwrap()) & 0x0fff | 0x8000,
+                u16::from_be_bytes(digest[8..10].try_into().unwrap()) & 0x3fff | 0x8000,
+                u16::from_be_bytes(digest[10..12].try_into().unwrap()),
+                u32::from_be_bytes(digest[12..16].try_into().unwrap()),
+            )
+        })
+        .find(|id| !taken.iter().any(|old| old.trim().eq_ignore_ascii_case(id)))
+        .expect("unbounded candidate sequence")
+}
+
+/// Fills a fresh `p14:section` (every section carries its `p14:sldIdLst`,
+/// empty for an empty section).
+fn fill_section(sec: &mut LensMut<'_, pml::Section>, name: &str, id: &str, slides: &[u32]) -> Result<()> {
+    sec.set_attr(pml::Section::ATTR_NAME, name)?;
+    sec.set_attr(pml::Section::ATTR_ID, id)?;
+    let mut list = sec.insert::<pml::SectionSlideIdList>()?;
+    for s in slides {
+        list.insert::<pml::SectionSlideIdListEntry>()?
+            .set_attr(pml::SectionSlideIdListEntry::ATTR_ID, &s.to_string())?;
+    }
+    Ok(())
+}
+
 /// The section lens path: presentation → extLst → ext(uri) → sectionLst.
 fn with_section_list<T>(
     doc: &mut XmlDocument,
@@ -1034,6 +1300,37 @@ fn with_section_list<T>(
     let mut sl = ext
         .child_mut::<pml::SectionList>()
         .ok_or(Error::UnsupportedSections)?;
+    f(&mut sl)
+}
+
+/// As [`with_section_list`], creating `p:extLst` and the section `p:ext`
+/// when the deck has no section list at all.
+fn with_section_list_or_insert<T>(
+    doc: &mut XmlDocument,
+    f: impl FnOnce(&mut LensMut<'_, pml::SectionList>) -> Result<T>,
+) -> Result<T> {
+    let mut root = doc.lens_mut::<pml::Presentation>()?;
+    let mut lst = root.get_or_insert::<pml::PresentationExtensionList>()?;
+    let at = lst
+        .node()
+        .indexed_elements()
+        .find(|(_, n)| {
+            n.is(pml::PresentationExtension::QNAME)
+                && n.attr(pml::PresentationExtension::ATTR_URI) == Some(SECTION_LIST_URI)
+        })
+        .map(|(i, _)| i);
+    let mut ext = match at {
+        Some(i) => lst
+            .into_child_at::<pml::PresentationExtension>(i)
+            .ok_or(Error::UnsupportedSections)?,
+        None => {
+            let mut ext =
+                lst.insert_with_ns::<pml::PresentationExtension>(&[NsDecl::new("p14", P14_NS)])?;
+            ext.set_attr(pml::PresentationExtension::ATTR_URI, SECTION_LIST_URI)?;
+            ext
+        }
+    };
+    let mut sl = ext.get_or_insert_with_ns::<pml::SectionList>(&[NsDecl::new("p14", P14_NS)])?;
     f(&mut sl)
 }
 

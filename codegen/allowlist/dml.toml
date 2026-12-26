@@ -3,6 +3,10 @@
 # Phase0 write path: text in shapes and table cells.
 [write]
 names = [
+    # G3 preset shapes with shadows (issue #678): one direct effect list.
+    "a:CT_EffectList/a:effectLst",
+    "a:CT_OuterShadowEffect/a:outerShdw",
+    "a:CT_InnerShadowEffect/a:innerShdw",
     # Phase 3e (ADR-0016 §§9–10): table style definitions and theme edits.
     "a:CT_OfficeStyleSheet/a:theme",
     "a:CT_BaseStyles/a:themeElements",
@@ -97,6 +101,11 @@ names = [
     "a:CT_Blip/a:blip",
     "a:CT_StretchInfoProperties/a:stretch",
     "a:CT_RelativeRect/a:fillRect",
+    # Slide background (G6): `a:blipFill` under `p:bgPr` (`a:effectLst` is
+    # listed above for G3).
+    # The new `a:blipFill` shares its ClassName with `xdr:blipFill`, so both
+    # gain a prefix (`ABlipFill`, `XdrBlipFill`; ADR-0002 note).
+    "a:CT_BlipFillProperties/a:blipFill",
     "a:CT_Transform2D/a:xfrm",
     "a:CT_PresetGeometry2D/a:prstGeom",
     "a:CT_GeomGuideList/a:avLst",

@@ -132,6 +132,24 @@
   preserved when the box can be placed above every existing shape in
   every branch. Insertion that would leave a shape above the new box is
   refused with `Core(UnresolvedSibling)`.
+- **Post-acceptance note (2026-12-26, document properties):**
+  `Presentation` gains the four xlsx text-property methods with the same
+  keys and meaning — `core_text_property(&self, key)`,
+  `set_core_text_property(&mut self, key, value)`, `app_text_property`,
+  `set_app_text_property` (16 core keys, `company`/`manager`) — on the
+  shared `ooxml_core::doc_props` implementation moved from
+  `ooxml-xlsx` (which now delegates with unchanged API, errors and
+  write mechanics). The write edits only its own element, so the §7
+  counts (`Slides`/`Notes`/`HiddenSlides`) are preserved; an explicitly
+  set property creates a missing `core.xml`/`app.xml` with its package
+  relationship and content type via one `RegistryPlan` (§7's "a missing
+  `app.xml` is not created" still holds for the slide operations' count
+  updates). An unknown key is the reused `Error::UnsupportedContent`
+  (no new variant, so the python binding table needs no update),
+  checked before the value's XML characters; an unrepresentable value
+  is `Core(InvalidXmlChar)`; both refuse before any change. Out of
+  scope: a `custom.xml` pptx API, `TitlesOfParts`/`HeadingPairs`
+  updates (still untouched per §7), docx, slide size, `rtl`.
 - **Post-acceptance note (2026-12-26, slide-number follow-up, #681;
   owner decision in #676):** Q5's default stands — `add_slide` still
   skips `dt`/`ftr`/`sldNum`, `duplicate_slide` is unchanged — and an
@@ -177,6 +195,36 @@
   (`InvalidXmlChar`), line breaks are allowed. The returned `ShapeMut`
   supports the existing `set_action` (click/hover links on `p:pic`)
   unchanged.
+- **Post-acceptance note (2026-12-26, slide settings, G6):**
+  `SlideMut::set_background(Option<SlideBackground>)`,
+  `SlideMut::set_hidden(bool)`, `Presentation::add_section` /
+  `rename_section` / `move_slide_to_section` (§1's "renaming or reordering
+  sections" exclusion is lifted for these three; section deletion stays
+  out). `SlideBackground` is `Solid(ColorSpec)` (the colours of
+  `ShapeFill::Solid`) or `Picture(Vec<u8>)` (PNG/JPEG/GIF, else
+  `UnsupportedImage`). `p:bgPr` holds the solid or blip fill
+  (`a:stretch/a:fillRect`), always followed by an empty `a:effectLst`;
+  `None` removes `p:bg` (inheritance); an existing `p:bg` (including a
+  `p:bgRef`) is replaced. Pictures share `add_picture`'s media handling
+  (SHA-256 dedup, review N7, relationship reuse). A replaced or removed
+  picture background drops its `image` relationship when the staged slide
+  no longer names it, and the media part goes with it only when orphaned
+  — the §6 rule, as in `delete_slide`'s cascade (a shared part, e.g. a
+  reused thumbnail, stays). `set_hidden` writes `show="0"` or removes the
+  attribute and adjusts `HiddenSlides` by ±1 in the same plan (never
+  created). `add_section(name, at_slide)`: without a section list one is
+  created, and when `at_slide > 0` the leading slides go into a
+  `"Default Section"` section first (PowerPoint's name, as an unlocalized
+  literal); `at_slide == slide_count` appends an empty trailing section;
+  inside an existing section the section splits there (at a boundary the
+  old section stays empty). `move_slide_to_section` puts the slide last
+  in its section and reorders `p:sldIdLst` to match (the invariant holds;
+  already-last stays put); like `move_slide` it refuses with
+  `ShowRangeByPosition`. New refusal: `SectionIndexOutOfRange { index,
+  count }`. Section ids are uppercase braced GUIDs, deterministic
+  SHA-256 over the name and the ids in use (like table style ids),
+  skipping collisions. A call that would serialize identically plans
+  nothing.
 
 ## Context
 

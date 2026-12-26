@@ -32,6 +32,7 @@ mod builtin_styles;
 mod chart_cache;
 mod deck;
 mod deckread;
+mod doc_props;
 mod error;
 mod names;
 mod new_deck;
@@ -70,8 +71,8 @@ pub use read::{
 pub use replace::{
     FindOptions, Match, MixedFormat, OnRefusal, PROOFING_ATTRIBUTES, ReplaceOptions, ReplaceReport, Scope, TextLocation,
 };
-pub use write::{Advance, FieldMut, GroupMut, LinkSpec, ShapeFill, SlideLinkTarget};
-pub use write::{AutoFitMode, AutofitSpec, BulletSize, BulletSpec, ColorSpec, ColorTransform, FontRef, FormatChange, Insets, LineEnd, LineSpec, PresetColor, RunFill, RunFormat, SchemeColor, Script, SystemColor, TabStop, ThemeFont, UnderlineFill, UnderlineLine, WriteColor, CacheReport, CellFill, Edge, Line, ParagraphMut, RunMut, ShapeMut, Side, SlideMut, SmartArtMut, SmartArtNode, TableColor, TableFlag, TableMut, TextBodyMut};
+pub use write::{Advance, FieldMut, GroupMut, LinkSpec, ShadowKind, ShadowSpec, ShapeFill, SlideLinkTarget};
+pub use write::{AutoFitMode, AutofitSpec, BulletSize, BulletSpec, ColorSpec, ColorTransform, FontRef, FormatChange, Insets, LineEnd, LineSpec, PresetColor, RunFill, RunFormat, SchemeColor, Script, SystemColor, TabStop, ThemeFont, UnderlineFill, UnderlineLine, WriteColor, CacheReport, CellFill, Edge, Line, ParagraphMut, RunMut, ShapeMut, Side, SlideBackground, SlideMut, SmartArtMut, SmartArtNode, TableColor, TableFlag, TableMut, TextBodyMut};
 
 pub use write::{
     StyleId, TablePartStyle, TableStyleBorders, TableStyleCell, TableStyleDef, TableStyleParts,

@@ -1,0 +1,10 @@
+{
+  "name": "s1a-pptxgenjs-upstream",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Spike S1a for ADR-0037: run PptxGenJS 4.0.1 demos and measure render noise (throwaway).",
+  "type": "module",
+  "devDependencies": {
+    "pptxgenjs": "4.0.1"
+  }
+}

@@ -836,6 +836,11 @@ match an entry, the resolved target is returned so existing format
 callers can report their missing-part error. An external relationship
 continues to return `None`. Exact-name ZIP lookups are unchanged.
 
+## Post-acceptance note (2026-12-26) — Shared document properties
+
+`ooxml_core::doc_props` publishes the `Package`-level core/app text-property key tables, reads, element writes and missing-part creation moved from `ooxml-xlsx`, with unknown-key errors mapped by each format crate.
+Callers validate the key before reading the part, so with a missing or malformed part an unknown key reports the format's key error (xlsx `InvalidSetting`) instead of a part error.
+
 ## Sources
 
 - rust_xlsxwriter: https://github.com/jmcnamara/rust_xlsxwriter (src/packager.rs, worksheet.rs, format.rs, xmlwriter.rs, shared_strings_table.rs; tests/integration/common/mod.rs `compare_xlsx_files`)

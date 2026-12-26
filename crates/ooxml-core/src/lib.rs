@@ -27,6 +27,7 @@ macro_rules! mutated {
     }};
 }
 
+pub mod doc_props;
 pub mod error;
 pub mod lens;
 pub mod name;

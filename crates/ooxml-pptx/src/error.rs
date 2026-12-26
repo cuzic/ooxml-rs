@@ -265,6 +265,14 @@ pub enum Error {
     /// The sections' slide lists do not concatenate to `p:sldIdLst`.
     #[error("the section lists do not match the slide list")]
     SectionsInconsistent,
+    /// A section index past the end of `p14:sectionLst`.
+    #[error("section index {index} is out of range ({count} sections)")]
+    SectionIndexOutOfRange {
+        /// Requested index.
+        index: usize,
+        /// Number of sections.
+        count: usize,
+    },
     /// The slide already has a `p:ph type="sldNum"` placeholder:
     /// [`crate::SlideMut::add_slide_number`] creates nothing.
     #[error("the slide already has a slide number placeholder")]
@@ -546,6 +554,7 @@ impl Error {
             Error::UnsupportedSlidePart(..) => "UnsupportedSlidePart",
             Error::UnsupportedSections => "UnsupportedSections",
             Error::SectionsInconsistent => "SectionsInconsistent",
+            Error::SectionIndexOutOfRange { .. } => "SectionIndexOutOfRange",
             Error::SlideNumberExists => "SlideNumberExists",
             Error::NoSlideNumberPlaceholder => "NoSlideNumberPlaceholder",
             Error::UnsupportedImage => "UnsupportedImage",
@@ -652,6 +661,7 @@ impl Error {
             Error::UnsupportedSlidePart(..) => None,
             Error::UnsupportedSections => None,
             Error::SectionsInconsistent => None,
+            Error::SectionIndexOutOfRange { .. } => None,
             Error::SlideNumberExists => None,
             Error::NoSlideNumberPlaceholder => None,
             Error::UnsupportedImage => None,
@@ -760,6 +770,7 @@ pub fn __error_samples() -> Vec<(Error, Option<&'static str>)> {
         (Error::UnsupportedSlidePart(String::from("x")), None),
         (Error::UnsupportedSections, None),
         (Error::SectionsInconsistent, None),
+        (Error::SectionIndexOutOfRange { index: 0, count: 0 }, None),
         (Error::SlideNumberExists, None),
         (Error::NoSlideNumberPlaceholder, None),
         (Error::UnsupportedImage, None),
