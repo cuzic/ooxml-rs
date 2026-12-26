@@ -1,7 +1,7 @@
 # ADR-0037 — A PptxGenJS-compatible JavaScript API over ooxml-pptx
 
-- Status: **Proposed** (draft 3, 2026-12-26)
-- Review: [round 1](0037-opus-review-round1.md) found seven Majors; draft 2 addresses them and the Minors. [Round 2](0037-opus-review-round2.md) found one Major; draft 3 addresses it and the Minors (§ "Revision history").
+- Status: **Proposed** (draft 4, 2026-12-26)
+- Review: [round 1](0037-opus-review-round1.md) found seven Majors; draft 2 addresses them and the Minors. [Round 2](0037-opus-review-round2.md) found one Major; draft 3 addresses it and the Minors. [Round 3](0037-opus-review-round3.md) found one Major; draft 4 addresses it (§ "Revision history").
 - Date: 2026-12-26
 - Repository baseline: `6b357f59`
 - Owner decisions of 2026-12-26 are recorded in § "Owner decisions"; the remaining questions are in § "Open questions".
@@ -61,6 +61,16 @@ Draft 3 addresses the [round 2 review](0037-opus-review-round2.md):
 - **m5** §2: SVG `url(...)` and `@import` in `<style>` elements and `style` attributes are
   refused as external references, and `data:` URLs are refused too.
 - **nit1** The §2 table is separated from the following paragraph.
+
+Draft 4 addresses the [round 3 review](0037-opus-review-round3.md):
+
+- **M1** Every slide of the M1 demo modules starts with a one-row heading table, so no upstream
+  demo slide could count for M1. Following the review's option (a), the **heading table** form of
+  `addTable` (§ "Milestones", enumerated from the 13 calls in the three modules) moves to M1; every
+  other table option stays M2 and is refused at the call in M1. § "Running a demo" now lists the
+  slides in M1's score (10 slides) and why the other 3 are outside it, and § "Existing-deck tests"
+  states how criterion 7 runs at M1. This changes the owner's milestone split slightly; Q8 asks
+  for confirmation.
 
 ## Context
 
@@ -354,7 +364,7 @@ Mapping of plan elements to the API (existing or tracked in #676):
 | notes | `notes_mut_or_create(i).body_mut()` |
 | background, hidden, sections | #680 (G6) |
 | slide number | `add_slide_number` (#681; ADR-0012 Q5 stays the default for `add_slide`) |
-| table (M2) | `add_table` (#682) |
+| table (heading form in M1, the rest in M2) | `add_table` (#682); M1 needs only the subset below |
 | `defineSlideMaster` (M2) | `add_layout(master 0, name)` + `layout_mut` (ADR-0036) |
 
 ### 4. Existing decks: the `load` extension
@@ -512,10 +522,28 @@ ADR as a note:
 
 | Milestone | Scope | Rust prerequisites (#676) |
 |---|---|---|
-| **M1** | `new pptxgen()`, `layout`, `defineLayout`, `author/company/revision/subject/title`, `rtlMode`, `theme`; `addSlide`, `addSection`; `slide.background`, `hidden`, `slideNumber`; `addText` (runs, paragraphs, bullets, spacing, tab stops, body properties, links, `shape`), `addShape` (preset geometry, `rectRadius`, fill, line, outer/inner shadow, rotation, flips, links), `addImage` (PNG/JPEG/GIF/SVG, `sizing`, `rounding`, `transparency`, `altText`, links), `addNotes`; `write`, `writeFile`, `stream`; `load` | G1, G1b, G3, G4, G5 (ADR-0035, #683), G6, G7; choice of ZIP compression method per save (§6) |
-| **M2** | `addTable` (cells, runs, spans, borders, fills, margins, `colW`/`rowH`, links); `defineSlideMaster` (ADR-0036, under the existing master); `autoPage` table splitting reproduced in JS from `src/gen-tables.ts` as its own unit | G2, G8 |
+| **M1** | heading table (below); `new pptxgen()`, `layout`, `defineLayout`, `author/company/revision/subject/title`, `rtlMode`, `theme`; `addSlide`, `addSection`; `slide.background`, `hidden`, `slideNumber`; `addText` (runs, paragraphs, bullets, spacing, tab stops, body properties, links, `shape`), `addShape` (preset geometry, `rectRadius`, fill, line, outer/inner shadow, rotation, flips, links), `addImage` (PNG/JPEG/GIF/SVG, `sizing`, `rounding`, `transparency`, `altText`, links), `addNotes`; `write`, `writeFile`, `stream`; `load` | G1, G1b, G3, G4, G5 (ADR-0035, #683), G6, G7; choice of ZIP compression method per save (§6); the part of G2 (#682) the heading table needs |
+| **M2** | `addTable` beyond the heading form (several rows, runs, spans, fills, `rowH`, `w`/`h`, `valign`, fonts, links, table-level cell options); `defineSlideMaster` (ADR-0036, under the existing master); `autoPage` table splitting reproduced in JS from `src/gen-tables.ts` as its own unit | G2, G8 |
 | M3 | `addChart` — separate ADR (G10) | — |
 | M4 | `addMedia` — separate ADR (G11) | — |
+
+**Heading table (M1, Q8).** Each slide of `demo_text`, `demo_shape` and `demo_image` begins with
+`slide.addTable([[{ text: "…", options: BASE_TEXT_OPTS_L }, BASE_TEXT_OPTS_R]], BASE_TABLE_OPTS)`
+(`demo_text.mjs:31, 115, 223, 333, 432, 470`; `demo_shape.mjs:40, 125`; `demo_image.mjs:37, 193,
+246, 283, 304`), with the options of `demos/modules/enums.mjs:19, 29-33`. M1 accepts exactly this
+form; anything else in `addTable` is refused at the call with `UNSUPPORTED_OPTION` (or
+`UNSUPPORTED_API` for a shape the contract does not describe):
+
+| Part | Accepted in M1 |
+|---|---|
+| rows | exactly one row |
+| cells | `{ text: string, options }` objects (a plain string cell is not used by the demos and stays M2); `text` is a string, not a run array; no `colspan`/`rowspan` |
+| cell `options` | `color` (hex or scheme), `margin` (a number; the upstream rule "`≥ 1` means points" applies, `src/gen-xml.ts:320-329`), `align` (`left`/`center`/`right`), `border` as a four-item array whose items are `null`, `0` or `{ pt, color }` (falsy items become `type: 'none'`, `src/gen-objects.ts:793-802`; written as in `src/gen-xml.ts:344-362`) |
+| table options | `x`, `y` (the table coordinate rule of § "Upstream comparison"), `colW` as an array of numbers |
+
+The upstream defaults for omitted options (table font 12 pt, the default width
+`src/gen-objects.ts:903`, row height 0) apply as in M2. The plan and Rust side are the M2 ones
+restricted to this form, so M2 widens the contract without changing the plan format.
 
 Refused in M1/M2 and listed in the table: `CUSTOM_GEOMETRY` shapes, text `glow` and `outline`
 (ADR-0016 excludes text effects), `tableToSlides` (browser DOM), and every chart and media call.
@@ -558,7 +586,19 @@ includes its setup. If any setup call is refused, every slide of the module fail
 "setup refused" (before M2 this is the case for every M2+ module).
 
 M1's score therefore consists of the slides of `demo_text`, `demo_shape` and `demo_image` whose
-recorded APIs and options (setup included) are all M1, plus the M1 generated cases.
+recorded APIs and options (setup included) are all M1, plus the M1 generated cases. From the
+v4.0.1 sources (read, not run; the harness's recorded classification is authoritative and a
+discrepancy is a bug to fix in this list or the contract):
+
+| Module | Slide (`genSlideNN`) | In M1's score | Reason if not |
+|---|---|---|---|
+| `demo_text` | 01, 02, 03, 05, 06 | yes | |
+| `demo_text` | 04 | no | text `outline` and `glow` (`demo_text.mjs:404, 416`) |
+| `demo_shape` | 01, 02 | no | `CUSTOM_GEOMETRY` (`demo_shape.mjs:47, 149`) |
+| `demo_image` | 01, 02, 03, 04, 05 | yes | |
+
+That is 10 of the 13 slides; the other 3 stay in the denominator as failures until the refused
+features get their own follow-up.
 
 **Matching.** A test-only build hook (not exported from the package) gives every `addSlide` call
 a harness id in call order, on both libraries, and records per id the APIs and options used and
@@ -628,7 +668,16 @@ that adds nothing (`load` then `write` with no other call) builds bytes identica
 `dcterms:modified` unchanged (m4); (d) a build
 refused in Rust returns no bytes and the input is unchanged. The demo setup's
 `pptx.layout = "LAYOUT_WIDE"` is replaced by nothing for these runs, since §4 refuses a size
-change; a separate test asserts that refusal on a 4:3 fixture.
+change; a separate test asserts that refusal on a 4:3 fixture. For (b) the blank reference run
+uses `defineLayout` with the fixture's slide size, so `"%"` coordinates resolve the same way.
+
+At M1 these tests run the three M1 modules on each fixture. Every API they use is M1 once the
+heading table is (§ "Milestones"): `addSection` (a new section after the fixture's sections,
+§4b; fixtures must not already have sections named `Text`, `Shapes` or `Images`), `addSlide` with
+`sectionTitle` but no `masterName` (Q2's default layout; fixtures have a blank layout),
+`slideNumber`, notes, text, shapes and images. The 10 slides of M1's score are the slides (b)
+compares; the 3 refused slides exercise (d)-style refusals on a loaded deck (`Err` at the call,
+nothing recorded). So criterion 7 can be met at M1 without M2 APIs.
 
 ### Scoreboard
 
@@ -741,6 +790,10 @@ For the owner:
   the caller assigns, accept `pres.layout` only when it equals the deck's size, refuse `theme`, and
   add no size-changing extension until a caller needs one (then a separate decision, mapping to
   ADR-0035 §2). Alternative: allow a size change through an explicit extension option now.
+- **Q8** Milestone split (round 3): move the one-row heading table of § "Milestones" into M1
+  (recommended), so the upstream M1 demo slides count for M1 and criterion 7 runs at M1; the rest
+  of `addTable` stays M2. Alternative: keep all of `addTable` in M2 and judge M1 on our generated
+  cases only, comparing with upstream demos from M2.
 
 ## Sources
 
