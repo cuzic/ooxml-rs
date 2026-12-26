@@ -356,6 +356,8 @@ static TABLE: &[((&str, &str), Category)] = &[
     (("pptx", "UnsupportedSlidePart"), Category::Refused),
     (("pptx", "UnsupportedSections"), Category::Refused),
     (("pptx", "SectionsInconsistent"), Category::MalformedFile),
+    (("pptx", "SlideNumberExists"), Category::Refused),
+    (("pptx", "NoSlideNumberPlaceholder"), Category::Refused),
     (("pptx", "UnsupportedImage"), Category::Refused),
     (("pptx", "TableNotWellFormed"), Category::MalformedFile),
     (("pptx", "CommentAnchoredTable"), Category::Refused),
