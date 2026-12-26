@@ -90,11 +90,13 @@ fn enum_value<T: ooxml_core::EnumType>(raw: &str) -> Option<T> {
 }
 
 mod autofit;
+mod body_props;
 mod color;
 mod paragraph;
 mod range;
 mod underline;
 pub use autofit::AutoFitMode;
+pub use body_props::{AutofitSpec, Insets};
 pub use color::{
     Color as WriteColor, ColorSpec, ColorTransform, PresetColor, SchemeColor, SystemColor,
 };

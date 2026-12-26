@@ -839,6 +839,149 @@ impl ooxml_core::EnumType for ConformanceClassValues {
         self as usize
     }
 }
+/// `a:CT_BlipFillProperties/p:blipFill` — Picture Fill.
+#[derive(Debug)]
+pub enum BlipFill {}
+impl BlipFill {
+    /// `dpi`
+    pub const ATTR_DPI: ooxml_core::QName = ooxml_core::QName::new("", "dpi");
+    /// `rotWithShape`
+    pub const ATTR_ROT_WITH_SHAPE: ooxml_core::QName = ooxml_core::QName::new(
+        "",
+        "rotWithShape",
+    );
+}
+impl ooxml_core::ElementSpec for BlipFill {
+    const QNAME: ooxml_core::QName = ooxml_core::QName::new(NS_P, "blipFill");
+    const SDK_NAME: &'static str = "a:CT_BlipFillProperties/p:blipFill";
+    const ATTRS: &'static [ooxml_core::AttrSpec] = &[
+        ooxml_core::AttrSpec {
+            name: BlipFill::ATTR_DPI,
+            ty: ooxml_core::SimpleType::UInt32,
+            default: None,
+        },
+        ooxml_core::AttrSpec {
+            name: BlipFill::ATTR_ROT_WITH_SHAPE,
+            ty: ooxml_core::SimpleType::Boolean,
+            default: None,
+        },
+    ];
+    const CONTENT: ooxml_core::Content = ooxml_core::Content::Slots(
+        &[
+            ooxml_core::Slot {
+                names: &[ooxml_core::QName::new(NS_A, "blip")],
+                wildcard: None,
+                max_each: Some(1),
+                max_total: Some(1),
+            },
+            ooxml_core::Slot {
+                names: &[ooxml_core::QName::new(NS_A, "srcRect")],
+                wildcard: None,
+                max_each: Some(1),
+                max_total: Some(1),
+            },
+            ooxml_core::Slot {
+                names: &[
+                    ooxml_core::QName::new(NS_A, "tile"),
+                    ooxml_core::QName::new(NS_A, "stretch"),
+                ],
+                wildcard: None,
+                max_each: Some(1),
+                max_total: Some(1),
+            },
+        ],
+    );
+}
+#[cfg(all(feature = "pml", feature = "dml"))]
+impl ooxml_core::ChildOf<BlipFill> for super::dml::Blip {}
+#[cfg(all(feature = "pml", feature = "dml"))]
+impl ooxml_core::ChildOf<BlipFill> for super::dml::Stretch {}
+/// Read-only view of [`BlipFill`].
+#[derive(Clone, Debug)]
+pub struct BlipFillView<'a>(pub ooxml_core::Lens<'a, BlipFill>);
+impl<'a> BlipFillView<'a> {
+    /// `dpi` — DPI Setting
+    pub fn dpi(&self) -> Result<Option<u32>, ooxml_core::AttrError> {
+        self.0.attr_parsed(BlipFill::ATTR_DPI, ooxml_core::value::parse_u32)
+    }
+    /// `rotWithShape` — Rotate With Shape
+    pub fn rotate_with_shape(&self) -> Result<Option<bool>, ooxml_core::AttrError> {
+        self.0.attr_parsed(BlipFill::ATTR_ROT_WITH_SHAPE, ooxml_core::value::parse_bool)
+    }
+    #[cfg(feature = "dml")]
+    /// First `a:blip` child.
+    pub fn blip(&self) -> Option<super::dml::BlipView<'a>> {
+        self.0.child::<super::dml::Blip>().map(super::dml::BlipView)
+    }
+    #[cfg(feature = "dml")]
+    /// First `a:stretch` child.
+    pub fn stretch(&self) -> Option<super::dml::StretchView<'a>> {
+        self.0.child::<super::dml::Stretch>().map(super::dml::StretchView)
+    }
+    /// The underlying raw node.
+    pub fn raw(&self) -> &'a ooxml_core::RawNode {
+        self.0.raw()
+    }
+}
+/// Mutable view of [`BlipFill`]. Reads go through [`BlipFillViewMut::as_view`].
+#[derive(Debug)]
+pub struct BlipFillViewMut<'a>(pub ooxml_core::LensMut<'a, BlipFill>);
+impl<'a> BlipFillViewMut<'a> {
+    /// Read-only view of the same node.
+    pub fn as_view(&self) -> BlipFillView<'_> {
+        BlipFillView(self.0.as_lens())
+    }
+    /// Sets `dpi` — DPI Setting
+    pub fn set_dpi(&mut self, v: u32) -> Result<(), ooxml_core::Error> {
+        ooxml_core::value::with_u32(v, |s| self.0.set_attr(BlipFill::ATTR_DPI, s))
+    }
+    /// Removes `dpi`.
+    pub fn remove_dpi(&mut self) -> Result<bool, ooxml_core::Error> {
+        self.0.remove_attr(BlipFill::ATTR_DPI)
+    }
+    /// Sets `rotWithShape` — Rotate With Shape
+    pub fn set_rotate_with_shape(&mut self, v: bool) -> Result<(), ooxml_core::Error> {
+        self.0.set_attr(BlipFill::ATTR_ROT_WITH_SHAPE, ooxml_core::value::format_bool(v))
+    }
+    /// Removes `rotWithShape`.
+    pub fn remove_rotate_with_shape(&mut self) -> Result<bool, ooxml_core::Error> {
+        self.0.remove_attr(BlipFill::ATTR_ROT_WITH_SHAPE)
+    }
+    #[cfg(feature = "dml")]
+    /// First `a:blip` child, mutably.
+    pub fn blip_mut(&mut self) -> Option<super::dml::BlipViewMut<'_>> {
+        self.0.child_mut::<super::dml::Blip>().map(super::dml::BlipViewMut)
+    }
+    #[cfg(feature = "dml")]
+    /// Existing `a:blip` child, or a new one in schema position.
+    pub fn get_or_insert_blip(
+        &mut self,
+    ) -> Result<super::dml::BlipViewMut<'_>, ooxml_core::Error> {
+        self.0.get_or_insert::<super::dml::Blip>().map(super::dml::BlipViewMut)
+    }
+    #[cfg(feature = "dml")]
+    /// Removes the first `a:blip` child.
+    pub fn remove_blip(&mut self) -> bool {
+        self.0.remove::<super::dml::Blip>()
+    }
+    #[cfg(feature = "dml")]
+    /// First `a:stretch` child, mutably.
+    pub fn stretch_mut(&mut self) -> Option<super::dml::StretchViewMut<'_>> {
+        self.0.child_mut::<super::dml::Stretch>().map(super::dml::StretchViewMut)
+    }
+    #[cfg(feature = "dml")]
+    /// Existing `a:stretch` child, or a new one in schema position.
+    pub fn get_or_insert_stretch(
+        &mut self,
+    ) -> Result<super::dml::StretchViewMut<'_>, ooxml_core::Error> {
+        self.0.get_or_insert::<super::dml::Stretch>().map(super::dml::StretchViewMut)
+    }
+    #[cfg(feature = "dml")]
+    /// Removes the first `a:stretch` child.
+    pub fn remove_stretch(&mut self) -> bool {
+        self.0.remove::<super::dml::Stretch>()
+    }
+}
 /// `a:CT_ColorMapping/p:clrMap` — Color Scheme Map.
 #[derive(Debug)]
 pub enum ColorMap {}
@@ -1694,6 +1837,119 @@ impl<'a> NonVisualShapeDrawingPropertiesViewMut<'a> {
     /// Removes the first `a:spLocks` child.
     pub fn remove_shape_locks(&mut self) -> bool {
         self.0.remove::<super::dml::ShapeLocks>()
+    }
+}
+/// `a:CT_NonVisualPictureProperties/p:cNvPicPr` — Non-Visual Picture Drawing Properties.
+#[derive(Debug)]
+pub enum NonVisualPictureDrawingProperties {}
+impl NonVisualPictureDrawingProperties {
+    /// `preferRelativeResize`
+    pub const ATTR_PREFER_RELATIVE_RESIZE: ooxml_core::QName = ooxml_core::QName::new(
+        "",
+        "preferRelativeResize",
+    );
+}
+impl ooxml_core::ElementSpec for NonVisualPictureDrawingProperties {
+    const QNAME: ooxml_core::QName = ooxml_core::QName::new(NS_P, "cNvPicPr");
+    const SDK_NAME: &'static str = "a:CT_NonVisualPictureProperties/p:cNvPicPr";
+    const ATTRS: &'static [ooxml_core::AttrSpec] = &[
+        ooxml_core::AttrSpec {
+            name: NonVisualPictureDrawingProperties::ATTR_PREFER_RELATIVE_RESIZE,
+            ty: ooxml_core::SimpleType::Boolean,
+            default: Some("true"),
+        },
+    ];
+    const CONTENT: ooxml_core::Content = ooxml_core::Content::Slots(
+        &[
+            ooxml_core::Slot {
+                names: &[ooxml_core::QName::new(NS_A, "picLocks")],
+                wildcard: None,
+                max_each: Some(1),
+                max_total: Some(1),
+            },
+            ooxml_core::Slot {
+                names: &[ooxml_core::QName::new(NS_A, "extLst")],
+                wildcard: None,
+                max_each: Some(1),
+                max_total: Some(1),
+            },
+        ],
+    );
+}
+#[cfg(all(feature = "pml", feature = "dml"))]
+impl ooxml_core::ChildOf<NonVisualPictureDrawingProperties>
+for super::dml::PictureLocks {}
+/// Read-only view of [`NonVisualPictureDrawingProperties`].
+#[derive(Clone, Debug)]
+pub struct NonVisualPictureDrawingPropertiesView<'a>(
+    pub ooxml_core::Lens<'a, NonVisualPictureDrawingProperties>,
+);
+impl<'a> NonVisualPictureDrawingPropertiesView<'a> {
+    /// `preferRelativeResize` — preferRelativeResize (default `true`)
+    pub fn prefer_relative_resize(&self) -> Result<bool, ooxml_core::AttrError> {
+        self.0
+            .attr_parsed_or(
+                NonVisualPictureDrawingProperties::ATTR_PREFER_RELATIVE_RESIZE,
+                "true",
+                ooxml_core::value::parse_bool,
+            )
+    }
+    #[cfg(feature = "dml")]
+    /// First `a:picLocks` child.
+    pub fn picture_locks(&self) -> Option<super::dml::PictureLocksView<'a>> {
+        self.0.child::<super::dml::PictureLocks>().map(super::dml::PictureLocksView)
+    }
+    /// The underlying raw node.
+    pub fn raw(&self) -> &'a ooxml_core::RawNode {
+        self.0.raw()
+    }
+}
+/// Mutable view of [`NonVisualPictureDrawingProperties`]. Reads go through [`NonVisualPictureDrawingPropertiesViewMut::as_view`].
+#[derive(Debug)]
+pub struct NonVisualPictureDrawingPropertiesViewMut<'a>(
+    pub ooxml_core::LensMut<'a, NonVisualPictureDrawingProperties>,
+);
+impl<'a> NonVisualPictureDrawingPropertiesViewMut<'a> {
+    /// Read-only view of the same node.
+    pub fn as_view(&self) -> NonVisualPictureDrawingPropertiesView<'_> {
+        NonVisualPictureDrawingPropertiesView(self.0.as_lens())
+    }
+    /// Sets `preferRelativeResize` — preferRelativeResize (default `true`)
+    pub fn set_prefer_relative_resize(
+        &mut self,
+        v: bool,
+    ) -> Result<(), ooxml_core::Error> {
+        self.0
+            .set_attr(
+                NonVisualPictureDrawingProperties::ATTR_PREFER_RELATIVE_RESIZE,
+                ooxml_core::value::format_bool(v),
+            )
+    }
+    /// Removes `preferRelativeResize`.
+    pub fn remove_prefer_relative_resize(&mut self) -> Result<bool, ooxml_core::Error> {
+        self.0
+            .remove_attr(NonVisualPictureDrawingProperties::ATTR_PREFER_RELATIVE_RESIZE)
+    }
+    #[cfg(feature = "dml")]
+    /// First `a:picLocks` child, mutably.
+    pub fn picture_locks_mut(&mut self) -> Option<super::dml::PictureLocksViewMut<'_>> {
+        self.0
+            .child_mut::<super::dml::PictureLocks>()
+            .map(super::dml::PictureLocksViewMut)
+    }
+    #[cfg(feature = "dml")]
+    /// Existing `a:picLocks` child, or a new one in schema position.
+    pub fn get_or_insert_picture_locks(
+        &mut self,
+    ) -> Result<super::dml::PictureLocksViewMut<'_>, ooxml_core::Error> {
+        self.0
+            .get_or_insert::<super::dml::PictureLocks>()
+            .map(super::dml::PictureLocksViewMut)
+    }
+    #[cfg(feature = "dml")]
+    /// Removes the first `a:picLocks` child.
+    pub fn remove_picture_locks(&mut self) -> bool {
+        self.0.remove::<super::dml::PictureLocks>()
     }
 }
 /// `a:CT_Point2D/p188:pos` — Defines the Point2DType Class.
@@ -5095,6 +5351,41 @@ impl<'a> ApplicationNonVisualDrawingPropertiesView<'a> {
         self.0.raw()
     }
 }
+/// Mutable view of [`ApplicationNonVisualDrawingProperties`]. Reads go through [`ApplicationNonVisualDrawingPropertiesViewMut::as_view`].
+#[derive(Debug)]
+pub struct ApplicationNonVisualDrawingPropertiesViewMut<'a>(
+    pub ooxml_core::LensMut<'a, ApplicationNonVisualDrawingProperties>,
+);
+impl<'a> ApplicationNonVisualDrawingPropertiesViewMut<'a> {
+    /// Read-only view of the same node.
+    pub fn as_view(&self) -> ApplicationNonVisualDrawingPropertiesView<'_> {
+        ApplicationNonVisualDrawingPropertiesView(self.0.as_lens())
+    }
+    /// Sets `isPhoto` — Is a Photo Album (default `false`)
+    pub fn set_is_photo(&mut self, v: bool) -> Result<(), ooxml_core::Error> {
+        self.0
+            .set_attr(
+                ApplicationNonVisualDrawingProperties::ATTR_IS_PHOTO,
+                ooxml_core::value::format_bool(v),
+            )
+    }
+    /// Removes `isPhoto`.
+    pub fn remove_is_photo(&mut self) -> Result<bool, ooxml_core::Error> {
+        self.0.remove_attr(ApplicationNonVisualDrawingProperties::ATTR_IS_PHOTO)
+    }
+    /// Sets `userDrawn` — Is User Drawn (default `false`)
+    pub fn set_user_drawn(&mut self, v: bool) -> Result<(), ooxml_core::Error> {
+        self.0
+            .set_attr(
+                ApplicationNonVisualDrawingProperties::ATTR_USER_DRAWN,
+                ooxml_core::value::format_bool(v),
+            )
+    }
+    /// Removes `userDrawn`.
+    pub fn remove_user_drawn(&mut self) -> Result<bool, ooxml_core::Error> {
+        self.0.remove_attr(ApplicationNonVisualDrawingProperties::ATTR_USER_DRAWN)
+    }
+}
 /// `p:CT_BuildList/p:bldLst` — Build List.
 #[derive(Debug)]
 pub enum BuildList {}
@@ -6886,6 +7177,7 @@ impl ooxml_core::ElementSpec for Picture {
         ],
     );
 }
+impl ooxml_core::ChildOf<Picture> for BlipFill {}
 impl ooxml_core::ChildOf<Picture> for ShapeProperties {}
 impl ooxml_core::ChildOf<Picture> for ShapeStyle {}
 impl ooxml_core::ChildOf<Picture> for NonVisualPictureProperties {}
@@ -6893,6 +7185,10 @@ impl ooxml_core::ChildOf<Picture> for NonVisualPictureProperties {}
 #[derive(Clone, Debug)]
 pub struct PictureView<'a>(pub ooxml_core::Lens<'a, Picture>);
 impl<'a> PictureView<'a> {
+    /// First `p:blipFill` child.
+    pub fn blip_fill(&self) -> Option<BlipFillView<'a>> {
+        self.0.child::<BlipFill>().map(BlipFillView)
+    }
     /// First `p:spPr` child.
     pub fn shape_properties(&self) -> Option<ShapePropertiesView<'a>> {
         self.0.child::<ShapeProperties>().map(ShapePropertiesView)
@@ -6910,6 +7206,63 @@ impl<'a> PictureView<'a> {
     /// The underlying raw node.
     pub fn raw(&self) -> &'a ooxml_core::RawNode {
         self.0.raw()
+    }
+}
+/// Mutable view of [`Picture`]. Reads go through [`PictureViewMut::as_view`].
+#[derive(Debug)]
+pub struct PictureViewMut<'a>(pub ooxml_core::LensMut<'a, Picture>);
+impl<'a> PictureViewMut<'a> {
+    /// Read-only view of the same node.
+    pub fn as_view(&self) -> PictureView<'_> {
+        PictureView(self.0.as_lens())
+    }
+    /// First `p:blipFill` child, mutably.
+    pub fn blip_fill_mut(&mut self) -> Option<BlipFillViewMut<'_>> {
+        self.0.child_mut::<BlipFill>().map(BlipFillViewMut)
+    }
+    /// Existing `p:blipFill` child, or a new one in schema position.
+    pub fn get_or_insert_blip_fill(
+        &mut self,
+    ) -> Result<BlipFillViewMut<'_>, ooxml_core::Error> {
+        self.0.get_or_insert::<BlipFill>().map(BlipFillViewMut)
+    }
+    /// Removes the first `p:blipFill` child.
+    pub fn remove_blip_fill(&mut self) -> bool {
+        self.0.remove::<BlipFill>()
+    }
+    /// First `p:spPr` child, mutably.
+    pub fn shape_properties_mut(&mut self) -> Option<ShapePropertiesViewMut<'_>> {
+        self.0.child_mut::<ShapeProperties>().map(ShapePropertiesViewMut)
+    }
+    /// Existing `p:spPr` child, or a new one in schema position.
+    pub fn get_or_insert_shape_properties(
+        &mut self,
+    ) -> Result<ShapePropertiesViewMut<'_>, ooxml_core::Error> {
+        self.0.get_or_insert::<ShapeProperties>().map(ShapePropertiesViewMut)
+    }
+    /// Removes the first `p:spPr` child.
+    pub fn remove_shape_properties(&mut self) -> bool {
+        self.0.remove::<ShapeProperties>()
+    }
+    /// First `p:nvPicPr` child, mutably.
+    pub fn non_visual_picture_properties_mut(
+        &mut self,
+    ) -> Option<NonVisualPicturePropertiesViewMut<'_>> {
+        self.0
+            .child_mut::<NonVisualPictureProperties>()
+            .map(NonVisualPicturePropertiesViewMut)
+    }
+    /// Existing `p:nvPicPr` child, or a new one in schema position.
+    pub fn get_or_insert_non_visual_picture_properties(
+        &mut self,
+    ) -> Result<NonVisualPicturePropertiesViewMut<'_>, ooxml_core::Error> {
+        self.0
+            .get_or_insert::<NonVisualPictureProperties>()
+            .map(NonVisualPicturePropertiesViewMut)
+    }
+    /// Removes the first `p:nvPicPr` child.
+    pub fn remove_non_visual_picture_properties(&mut self) -> bool {
+        self.0.remove::<NonVisualPictureProperties>()
     }
 }
 /// `p:CT_PictureNonVisual/p:nvPicPr` — Non-Visual Properties for a Picture.
@@ -6944,6 +7297,8 @@ impl ooxml_core::ElementSpec for NonVisualPictureProperties {
 }
 impl ooxml_core::ChildOf<NonVisualPictureProperties> for NonVisualDrawingProperties {}
 impl ooxml_core::ChildOf<NonVisualPictureProperties>
+for NonVisualPictureDrawingProperties {}
+impl ooxml_core::ChildOf<NonVisualPictureProperties>
 for ApplicationNonVisualDrawingProperties {}
 /// Read-only view of [`NonVisualPictureProperties`].
 #[derive(Clone, Debug)]
@@ -6957,6 +7312,14 @@ impl<'a> NonVisualPicturePropertiesView<'a> {
     ) -> Option<NonVisualDrawingPropertiesView<'a>> {
         self.0.child::<NonVisualDrawingProperties>().map(NonVisualDrawingPropertiesView)
     }
+    /// First `p:cNvPicPr` child.
+    pub fn non_visual_picture_drawing_properties(
+        &self,
+    ) -> Option<NonVisualPictureDrawingPropertiesView<'a>> {
+        self.0
+            .child::<NonVisualPictureDrawingProperties>()
+            .map(NonVisualPictureDrawingPropertiesView)
+    }
     /// First `p:nvPr` child.
     pub fn application_non_visual_drawing_properties(
         &self,
@@ -6968,6 +7331,77 @@ impl<'a> NonVisualPicturePropertiesView<'a> {
     /// The underlying raw node.
     pub fn raw(&self) -> &'a ooxml_core::RawNode {
         self.0.raw()
+    }
+}
+/// Mutable view of [`NonVisualPictureProperties`]. Reads go through [`NonVisualPicturePropertiesViewMut::as_view`].
+#[derive(Debug)]
+pub struct NonVisualPicturePropertiesViewMut<'a>(
+    pub ooxml_core::LensMut<'a, NonVisualPictureProperties>,
+);
+impl<'a> NonVisualPicturePropertiesViewMut<'a> {
+    /// Read-only view of the same node.
+    pub fn as_view(&self) -> NonVisualPicturePropertiesView<'_> {
+        NonVisualPicturePropertiesView(self.0.as_lens())
+    }
+    /// First `p:cNvPr` child, mutably.
+    pub fn non_visual_drawing_properties_mut(
+        &mut self,
+    ) -> Option<NonVisualDrawingPropertiesViewMut<'_>> {
+        self.0
+            .child_mut::<NonVisualDrawingProperties>()
+            .map(NonVisualDrawingPropertiesViewMut)
+    }
+    /// Existing `p:cNvPr` child, or a new one in schema position.
+    pub fn get_or_insert_non_visual_drawing_properties(
+        &mut self,
+    ) -> Result<NonVisualDrawingPropertiesViewMut<'_>, ooxml_core::Error> {
+        self.0
+            .get_or_insert::<NonVisualDrawingProperties>()
+            .map(NonVisualDrawingPropertiesViewMut)
+    }
+    /// Removes the first `p:cNvPr` child.
+    pub fn remove_non_visual_drawing_properties(&mut self) -> bool {
+        self.0.remove::<NonVisualDrawingProperties>()
+    }
+    /// First `p:cNvPicPr` child, mutably.
+    pub fn non_visual_picture_drawing_properties_mut(
+        &mut self,
+    ) -> Option<NonVisualPictureDrawingPropertiesViewMut<'_>> {
+        self.0
+            .child_mut::<NonVisualPictureDrawingProperties>()
+            .map(NonVisualPictureDrawingPropertiesViewMut)
+    }
+    /// Existing `p:cNvPicPr` child, or a new one in schema position.
+    pub fn get_or_insert_non_visual_picture_drawing_properties(
+        &mut self,
+    ) -> Result<NonVisualPictureDrawingPropertiesViewMut<'_>, ooxml_core::Error> {
+        self.0
+            .get_or_insert::<NonVisualPictureDrawingProperties>()
+            .map(NonVisualPictureDrawingPropertiesViewMut)
+    }
+    /// Removes the first `p:cNvPicPr` child.
+    pub fn remove_non_visual_picture_drawing_properties(&mut self) -> bool {
+        self.0.remove::<NonVisualPictureDrawingProperties>()
+    }
+    /// First `p:nvPr` child, mutably.
+    pub fn application_non_visual_drawing_properties_mut(
+        &mut self,
+    ) -> Option<ApplicationNonVisualDrawingPropertiesViewMut<'_>> {
+        self.0
+            .child_mut::<ApplicationNonVisualDrawingProperties>()
+            .map(ApplicationNonVisualDrawingPropertiesViewMut)
+    }
+    /// Existing `p:nvPr` child, or a new one in schema position.
+    pub fn get_or_insert_application_non_visual_drawing_properties(
+        &mut self,
+    ) -> Result<ApplicationNonVisualDrawingPropertiesViewMut<'_>, ooxml_core::Error> {
+        self.0
+            .get_or_insert::<ApplicationNonVisualDrawingProperties>()
+            .map(ApplicationNonVisualDrawingPropertiesViewMut)
+    }
+    /// Removes the first `p:nvPr` child.
+    pub fn remove_application_non_visual_drawing_properties(&mut self) -> bool {
+        self.0.remove::<ApplicationNonVisualDrawingProperties>()
     }
 }
 /// `p:CT_Placeholder/p:ph` — Placeholder Shape.
@@ -10012,6 +10446,11 @@ impl<'a> TextView<'a> {
         self.0.raw()
     }
 }
+const _: () = ooxml_core::schema::assert_spec::<BlipFill>();
+#[cfg(all(feature = "pml", feature = "dml"))]
+const _: () = ooxml_core::schema::assert_child::<BlipFill, super::dml::Blip>();
+#[cfg(all(feature = "pml", feature = "dml"))]
+const _: () = ooxml_core::schema::assert_child::<BlipFill, super::dml::Stretch>();
 const _: () = ooxml_core::schema::assert_spec::<ColorMap>();
 #[cfg(all(feature = "pml", feature = "dml"))]
 const _: () = ooxml_core::schema::assert_child::<ColorMap, super::dml::ExtensionList>();
@@ -10073,6 +10512,12 @@ const _: () = ooxml_core::schema::assert_child::<
 const _: () = ooxml_core::schema::assert_child::<
     NonVisualShapeDrawingProperties,
     super::dml::ShapeLocks,
+>();
+const _: () = ooxml_core::schema::assert_spec::<NonVisualPictureDrawingProperties>();
+#[cfg(all(feature = "pml", feature = "dml"))]
+const _: () = ooxml_core::schema::assert_child::<
+    NonVisualPictureDrawingProperties,
+    super::dml::PictureLocks,
 >();
 const _: () = ooxml_core::schema::assert_spec::<Point2DType>();
 const _: () = ooxml_core::schema::assert_spec::<Position>();
@@ -10569,6 +11014,7 @@ const _: () = ooxml_core::schema::assert_child::<
     OutlineViewSlideListEntry,
 >();
 const _: () = ooxml_core::schema::assert_spec::<Picture>();
+const _: () = ooxml_core::schema::assert_child::<Picture, BlipFill>();
 const _: () = ooxml_core::schema::assert_child::<Picture, ShapeProperties>();
 const _: () = ooxml_core::schema::assert_child::<Picture, ShapeStyle>();
 const _: () = ooxml_core::schema::assert_child::<Picture, NonVisualPictureProperties>();
@@ -10576,6 +11022,10 @@ const _: () = ooxml_core::schema::assert_spec::<NonVisualPictureProperties>();
 const _: () = ooxml_core::schema::assert_child::<
     NonVisualPictureProperties,
     NonVisualDrawingProperties,
+>();
+const _: () = ooxml_core::schema::assert_child::<
+    NonVisualPictureProperties,
+    NonVisualPictureDrawingProperties,
 >();
 const _: () = ooxml_core::schema::assert_child::<
     NonVisualPictureProperties,

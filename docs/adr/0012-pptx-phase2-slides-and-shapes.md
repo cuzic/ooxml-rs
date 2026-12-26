@@ -155,6 +155,25 @@
   shape id and the slide's existing field ids). Codegen grows by
   `a:CT_ShapeLocking/a:spLocks` (`dml::ShapeLocks`). Out of scope, as
   in the task: `dt`/`ftr`, `p:hf`, bulk application, number formatting.
+- **Post-acceptance note (2026-12-26, picture follow-up, G1):**
+  `SlideMut::add_picture(rect, bytes)` and
+  `ShapeMut::set_alt_text(Option<&str>)` (§4.5). Anything the magic
+  bytes do not identify as PNG, JPEG or GIF — including a truncated
+  header that gives no pixel size and, for every format, a zero width
+  or height — is the new `Error::UnsupportedImage` (same message as
+  docx's; the zero-size rule is stricter than the docx copy). A `rect` with `cx == 0 && cy == 0` takes
+  the image's pixel size at its header DPI (96 when the file states
+  none), keeping `x`/`y`; any other `rect`, including a zero `cx` or
+  `cy` alone, follows `set_rect`'s bounds (`ValueOutOfRange`). Media
+  parts are `ppt/media/image{N}.{ext}` with `ext` from the sniffed
+  type (`png`/`jpeg`/`gif`), numbered per extension; dedup is SHA-256
+  plus byte equality against every part with an `image/*` content
+  type. An existing `image` relationship of the same slide to the
+  (reused or shared) part is reused. `set_alt_text` writes or removes
+  `cNvPr@descr` on any shape kind; only invalid XML characters refuse
+  (`InvalidXmlChar`), line breaks are allowed. The returned `ShapeMut`
+  supports the existing `set_action` (click/hover links on `p:pic`)
+  unchanged.
 
 ## Context
 
