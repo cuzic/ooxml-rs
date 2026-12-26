@@ -232,6 +232,19 @@
   SHA-256 over the name and the ids in use (like table style ids),
   skipping collisions. A call that would serialize identically plans
   nothing.
+- **Post-acceptance note (2026-12-26, presentation `rtl`, #702;
+  groundwork for PptxGenJS `pres.rtlMode`, ADR-0037 §3–§4):**
+  `Presentation::rtl() -> bool` reads `p:presentation@rtl` as
+  `xsd:boolean` through the generated
+  `PresentationView::right_to_left` (a missing or unreadable value is
+  the default `false`); `Presentation::set_rtl(&mut self, rtl: bool)`
+  writes `rtl="1"` for `true` and removes the attribute for `false`,
+  planning nothing when the value already reads the same
+  (byte-identical), so `rtl="true"` survives a `set_rtl(true)`. Only
+  the attribute changes; other attributes, namespace declarations and
+  children are untouched. No new refusal, no new `Error` variant. Out
+  of scope, as in the task: paragraph `a:pPr@rtl` (existing paragraph
+  formatting), `rtlCol`, table `rtl`.
 
 ## Context
 
