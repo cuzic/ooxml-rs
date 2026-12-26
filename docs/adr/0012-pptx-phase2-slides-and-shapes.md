@@ -195,6 +195,36 @@
   (`InvalidXmlChar`), line breaks are allowed. The returned `ShapeMut`
   supports the existing `set_action` (click/hover links on `p:pic`)
   unchanged.
+- **Post-acceptance note (2026-12-26, slide settings, G6):**
+  `SlideMut::set_background(Option<SlideBackground>)`,
+  `SlideMut::set_hidden(bool)`, `Presentation::add_section` /
+  `rename_section` / `move_slide_to_section` (§1's "renaming or reordering
+  sections" exclusion is lifted for these three; section deletion stays
+  out). `SlideBackground` is `Solid(ColorSpec)` (the colours of
+  `ShapeFill::Solid`) or `Picture(Vec<u8>)` (PNG/JPEG/GIF, else
+  `UnsupportedImage`). `p:bgPr` holds the solid or blip fill
+  (`a:stretch/a:fillRect`), always followed by an empty `a:effectLst`;
+  `None` removes `p:bg` (inheritance); an existing `p:bg` (including a
+  `p:bgRef`) is replaced. Pictures share `add_picture`'s media handling
+  (SHA-256 dedup, review N7, relationship reuse). A replaced or removed
+  picture background drops its `image` relationship when the staged slide
+  no longer names it, and the media part goes with it only when orphaned
+  — the §6 rule, as in `delete_slide`'s cascade (a shared part, e.g. a
+  reused thumbnail, stays). `set_hidden` writes `show="0"` or removes the
+  attribute and adjusts `HiddenSlides` by ±1 in the same plan (never
+  created). `add_section(name, at_slide)`: without a section list one is
+  created, and when `at_slide > 0` the leading slides go into a
+  `"Default Section"` section first (PowerPoint's name, as an unlocalized
+  literal); `at_slide == slide_count` appends an empty trailing section;
+  inside an existing section the section splits there (at a boundary the
+  old section stays empty). `move_slide_to_section` puts the slide last
+  in its section and reorders `p:sldIdLst` to match (the invariant holds;
+  already-last stays put); like `move_slide` it refuses with
+  `ShowRangeByPosition`. New refusal: `SectionIndexOutOfRange { index,
+  count }`. Section ids are uppercase braced GUIDs, deterministic
+  SHA-256 over the name and the ids in use (like table style ids),
+  skipping collisions. A call that would serialize identically plans
+  nothing.
 
 ## Context
 

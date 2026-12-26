@@ -34,9 +34,11 @@ mod add_shape;
 mod picture;
 mod preset_geometry;
 mod shape_properties;
+mod slide_settings;
 mod slide_number;
 mod text_box;
 pub use shape_properties::{GroupMut, ShadowKind, ShadowSpec, ShapeFill};
+pub use slide_settings::SlideBackground;
 mod smartart;
 pub use smartart::{CacheReport, SmartArtMut, SmartArtNode};
 

@@ -26,6 +26,9 @@ names = [
     "p:CT_Slide/p:sld",
     # Phase 2 text-box creation (ADR-0012 §4.5).
     "a:CT_NonVisualDrawingShapeProps/p:cNvSpPr",
+    # Slide background (G6): `p:bg`/`p:bgPr` written by `SlideMut::set_background`.
+    "p:CT_Background/p:bg",
+    "p:CT_BackgroundProperties/p:bgPr",
     # Phase 2 picture creation (ADR-0012 §4.5, G1): the `p:pic` subtree.
     "p:CT_Picture/p:pic",
     "p:CT_PictureNonVisual/p:nvPicPr",

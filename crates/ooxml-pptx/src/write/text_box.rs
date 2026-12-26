@@ -45,6 +45,14 @@ pub(crate) fn has_shape(node: &RawNode) -> bool {
 }
 
 pub(crate) fn direct_child<E: ElementSpec>(node: &RawNode) -> Result<usize> {
+    direct_child_opt::<E>(node)?.ok_or_else(|| {
+        Error::UnsupportedContent(format!("expected one {}", E::SDK_NAME))
+    })
+}
+
+/// As [`direct_child`], but a missing child is `Ok(None)` instead of an
+/// error (for optional children like `p:bg`).
+pub(crate) fn direct_child_opt<E: ElementSpec>(node: &RawNode) -> Result<Option<usize>> {
     fn wraps<E: ElementSpec>(node: &RawNode) -> bool {
         node.elements()
             .any(|child| child.is(E::QNAME) || wraps::<E>(child))
@@ -62,7 +70,8 @@ pub(crate) fn direct_child<E: ElementSpec>(node: &RawNode) -> Result<usize> {
         .enumerate()
         .filter(|(_, item)| item.as_element().is_some_and(|child| child.is(E::QNAME)));
     match (matches.next(), matches.next()) {
-        (Some((index, _)), None) => Ok(index),
+        (Some((index, _)), None) => Ok(Some(index)),
+        (None, None) => Ok(None),
         _ => Err(Error::UnsupportedContent(format!(
             "expected one {}",
             E::SDK_NAME
