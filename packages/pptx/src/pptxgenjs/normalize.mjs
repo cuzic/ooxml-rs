@@ -18,8 +18,9 @@ export function options(api, input, contract = api, prefix = '') {
   const proto = Object.getPrototypeOf(input);
   check(proto === Object.prototype || proto === null, api, prefix || 'options', input);
   const result = Object.create(null);
+  const allowed = Array.isArray(contract) ? contract : contracts[contract];
   for (const key of Reflect.ownKeys(input)) {
-    if (!contracts[contract].includes(key)) {
+    if (!allowed.includes(key)) {
       throw new PptxGenJSCompatError('UNSUPPORTED_OPTION', api, prefix + String(key), input[key]);
     }
     result[key] = input[key];
@@ -85,7 +86,7 @@ function outline(api, input) {
   }
   // src/gen-objects.ts:1062 and src/gen-xml.ts:508-511 omit width and
   // color independently. Plan v1 requires both for every recorded text line.
-  if (width === undefined && ink === undefined) return undefined;
+  if ((width === undefined || width === 0) && ink === undefined) return undefined;
   if (width === undefined || width === 0 || ink === undefined) {
     throw new PptxGenJSCompatError('UNSUPPORTED_OPTION', api, 'line', input);
   }

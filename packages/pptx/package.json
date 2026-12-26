@@ -4,6 +4,11 @@
   "type": "module",
   "license": "MIT OR Apache-2.0",
   "exports": {
+    "./pptxgenjs": {
+      "types": "./src/pptxgenjs.d.ts",
+      "node": "./src/pptxgenjs-node.js",
+      "default": "./src/pptxgenjs.js"
+    },
     "./template": {
       "types": "./src/template.d.ts",
       "node": "./src/template-node.js",

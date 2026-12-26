@@ -14,3 +14,16 @@ async function fill(api: typeof template, pptx: Uint8Array | ArrayBuffer) {
 
 void fill(template, new ArrayBuffer(0));
 void fill(bundle, new Uint8Array());
+
+import PptxGenJS, { PptxGenJSCompatError, type Slide } from "@ooxml-rs/pptx/pptxgenjs";
+
+const deck = new PptxGenJS();
+deck.layout = "LAYOUT_WIDE";
+const slide: Slide = deck.addSlide();
+slide.addText([{ text: "Example", options: { bold: true } }], { w: "40%" })
+  .addShape(deck.ShapeType.roundRect, { line: { width: 1 } }).addNotes("Note");
+const bytes: Promise<Uint8Array> = deck.write({ outputType: "uint8array" });
+const blob: Promise<Blob> = deck.write();
+const name: Promise<string> = deck.writeFile({ fileName: "Example" });
+const stream: Promise<Uint8Array> = deck.stream();
+void new PptxGenJSCompatError("BUILD", "pres.write");
