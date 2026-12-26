@@ -817,6 +817,58 @@ impl ooxml_core::EnumType for SchemeColorValues {
         self as usize
     }
 }
+/// `a:ST_RectAlignment` — Rectangle Alignments.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum RectangleAlignmentValues {
+    /// `tl`
+    TopLeft,
+    /// `t`
+    Top,
+    /// `tr`
+    TopRight,
+    /// `l`
+    Left,
+    /// `ctr`
+    Center,
+    /// `r`
+    Right,
+    /// `bl`
+    BottomLeft,
+    /// `b`
+    Bottom,
+    /// `br`
+    BottomRight,
+}
+impl ooxml_core::EnumType for RectangleAlignmentValues {
+    const VALUES: &'static [&'static str] = &[
+        "tl",
+        "t",
+        "tr",
+        "l",
+        "ctr",
+        "r",
+        "bl",
+        "b",
+        "br",
+    ];
+    fn from_index(i: usize) -> Option<Self> {
+        match i {
+            0 => Some(Self::TopLeft),
+            1 => Some(Self::Top),
+            2 => Some(Self::TopRight),
+            3 => Some(Self::Left),
+            4 => Some(Self::Center),
+            5 => Some(Self::Right),
+            6 => Some(Self::BottomLeft),
+            7 => Some(Self::Bottom),
+            8 => Some(Self::BottomRight),
+            _ => None,
+        }
+    }
+    fn index(self) -> usize {
+        self as usize
+    }
+}
 /// `a:ST_BlackWhiteMode` — Black and White Mode.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum BlackWhiteModeValues {
@@ -3691,22 +3743,29 @@ impl<'a> BlipViewMut<'a> {
         self.0.remove_attr(Blip::ATTR_CSTATE)
     }
 }
-/// `a:CT_BlipFillProperties2/xdr:blipFill` — Picture Fill.
+/// `a:CT_BlipFillProperties/a:blipFill` — Defines the BlipFill Class.
 #[derive(Debug)]
-pub enum BlipFill {}
-impl BlipFill {
+pub enum ABlipFill {}
+impl ABlipFill {
+    /// `dpi`
+    pub const ATTR_DPI: ooxml_core::QName = ooxml_core::QName::new("", "dpi");
     /// `rotWithShape`
     pub const ATTR_ROT_WITH_SHAPE: ooxml_core::QName = ooxml_core::QName::new(
         "",
         "rotWithShape",
     );
 }
-impl ooxml_core::ElementSpec for BlipFill {
-    const QNAME: ooxml_core::QName = ooxml_core::QName::new(NS_XDR, "blipFill");
-    const SDK_NAME: &'static str = "a:CT_BlipFillProperties2/xdr:blipFill";
+impl ooxml_core::ElementSpec for ABlipFill {
+    const QNAME: ooxml_core::QName = ooxml_core::QName::new(NS_A, "blipFill");
+    const SDK_NAME: &'static str = "a:CT_BlipFillProperties/a:blipFill";
     const ATTRS: &'static [ooxml_core::AttrSpec] = &[
         ooxml_core::AttrSpec {
-            name: BlipFill::ATTR_ROT_WITH_SHAPE,
+            name: ABlipFill::ATTR_DPI,
+            ty: ooxml_core::SimpleType::UInt32,
+            default: None,
+        },
+        ooxml_core::AttrSpec {
+            name: ABlipFill::ATTR_ROT_WITH_SHAPE,
             ty: ooxml_core::SimpleType::Boolean,
             default: None,
         },
@@ -3737,15 +3796,19 @@ impl ooxml_core::ElementSpec for BlipFill {
         ],
     );
 }
-impl ooxml_core::ChildOf<BlipFill> for Blip {}
-impl ooxml_core::ChildOf<BlipFill> for Stretch {}
-/// Read-only view of [`BlipFill`].
+impl ooxml_core::ChildOf<ABlipFill> for Blip {}
+impl ooxml_core::ChildOf<ABlipFill> for Stretch {}
+/// Read-only view of [`ABlipFill`].
 #[derive(Clone, Debug)]
-pub struct BlipFillView<'a>(pub ooxml_core::Lens<'a, BlipFill>);
-impl<'a> BlipFillView<'a> {
+pub struct ABlipFillView<'a>(pub ooxml_core::Lens<'a, ABlipFill>);
+impl<'a> ABlipFillView<'a> {
+    /// `dpi` — DPI Setting
+    pub fn dpi(&self) -> Result<Option<u32>, ooxml_core::AttrError> {
+        self.0.attr_parsed(ABlipFill::ATTR_DPI, ooxml_core::value::parse_u32)
+    }
     /// `rotWithShape` — Rotate With Shape
     pub fn rotate_with_shape(&self) -> Result<Option<bool>, ooxml_core::AttrError> {
-        self.0.attr_parsed(BlipFill::ATTR_ROT_WITH_SHAPE, ooxml_core::value::parse_bool)
+        self.0.attr_parsed(ABlipFill::ATTR_ROT_WITH_SHAPE, ooxml_core::value::parse_bool)
     }
     /// First `a:blip` child.
     pub fn blip(&self) -> Option<BlipView<'a>> {
@@ -3760,21 +3823,147 @@ impl<'a> BlipFillView<'a> {
         self.0.raw()
     }
 }
-/// Mutable view of [`BlipFill`]. Reads go through [`BlipFillViewMut::as_view`].
+/// Mutable view of [`ABlipFill`]. Reads go through [`ABlipFillViewMut::as_view`].
 #[derive(Debug)]
-pub struct BlipFillViewMut<'a>(pub ooxml_core::LensMut<'a, BlipFill>);
-impl<'a> BlipFillViewMut<'a> {
+pub struct ABlipFillViewMut<'a>(pub ooxml_core::LensMut<'a, ABlipFill>);
+impl<'a> ABlipFillViewMut<'a> {
     /// Read-only view of the same node.
-    pub fn as_view(&self) -> BlipFillView<'_> {
-        BlipFillView(self.0.as_lens())
+    pub fn as_view(&self) -> ABlipFillView<'_> {
+        ABlipFillView(self.0.as_lens())
+    }
+    /// Sets `dpi` — DPI Setting
+    pub fn set_dpi(&mut self, v: u32) -> Result<(), ooxml_core::Error> {
+        ooxml_core::value::with_u32(v, |s| self.0.set_attr(ABlipFill::ATTR_DPI, s))
+    }
+    /// Removes `dpi`.
+    pub fn remove_dpi(&mut self) -> Result<bool, ooxml_core::Error> {
+        self.0.remove_attr(ABlipFill::ATTR_DPI)
     }
     /// Sets `rotWithShape` — Rotate With Shape
     pub fn set_rotate_with_shape(&mut self, v: bool) -> Result<(), ooxml_core::Error> {
-        self.0.set_attr(BlipFill::ATTR_ROT_WITH_SHAPE, ooxml_core::value::format_bool(v))
+        self.0
+            .set_attr(ABlipFill::ATTR_ROT_WITH_SHAPE, ooxml_core::value::format_bool(v))
     }
     /// Removes `rotWithShape`.
     pub fn remove_rotate_with_shape(&mut self) -> Result<bool, ooxml_core::Error> {
-        self.0.remove_attr(BlipFill::ATTR_ROT_WITH_SHAPE)
+        self.0.remove_attr(ABlipFill::ATTR_ROT_WITH_SHAPE)
+    }
+    /// First `a:blip` child, mutably.
+    pub fn blip_mut(&mut self) -> Option<BlipViewMut<'_>> {
+        self.0.child_mut::<Blip>().map(BlipViewMut)
+    }
+    /// Existing `a:blip` child, or a new one in schema position.
+    pub fn get_or_insert_blip(&mut self) -> Result<BlipViewMut<'_>, ooxml_core::Error> {
+        self.0.get_or_insert::<Blip>().map(BlipViewMut)
+    }
+    /// Removes the first `a:blip` child.
+    pub fn remove_blip(&mut self) -> bool {
+        self.0.remove::<Blip>()
+    }
+    /// First `a:stretch` child, mutably.
+    pub fn stretch_mut(&mut self) -> Option<StretchViewMut<'_>> {
+        self.0.child_mut::<Stretch>().map(StretchViewMut)
+    }
+    /// Existing `a:stretch` child, or a new one in schema position.
+    pub fn get_or_insert_stretch(
+        &mut self,
+    ) -> Result<StretchViewMut<'_>, ooxml_core::Error> {
+        self.0.get_or_insert::<Stretch>().map(StretchViewMut)
+    }
+    /// Removes the first `a:stretch` child.
+    pub fn remove_stretch(&mut self) -> bool {
+        self.0.remove::<Stretch>()
+    }
+}
+/// `a:CT_BlipFillProperties2/xdr:blipFill` — Picture Fill.
+#[derive(Debug)]
+pub enum XdrBlipFill {}
+impl XdrBlipFill {
+    /// `rotWithShape`
+    pub const ATTR_ROT_WITH_SHAPE: ooxml_core::QName = ooxml_core::QName::new(
+        "",
+        "rotWithShape",
+    );
+}
+impl ooxml_core::ElementSpec for XdrBlipFill {
+    const QNAME: ooxml_core::QName = ooxml_core::QName::new(NS_XDR, "blipFill");
+    const SDK_NAME: &'static str = "a:CT_BlipFillProperties2/xdr:blipFill";
+    const ATTRS: &'static [ooxml_core::AttrSpec] = &[
+        ooxml_core::AttrSpec {
+            name: XdrBlipFill::ATTR_ROT_WITH_SHAPE,
+            ty: ooxml_core::SimpleType::Boolean,
+            default: None,
+        },
+    ];
+    const CONTENT: ooxml_core::Content = ooxml_core::Content::Slots(
+        &[
+            ooxml_core::Slot {
+                names: &[ooxml_core::QName::new(NS_A, "blip")],
+                wildcard: None,
+                max_each: Some(1),
+                max_total: Some(1),
+            },
+            ooxml_core::Slot {
+                names: &[ooxml_core::QName::new(NS_A, "srcRect")],
+                wildcard: None,
+                max_each: Some(1),
+                max_total: Some(1),
+            },
+            ooxml_core::Slot {
+                names: &[
+                    ooxml_core::QName::new(NS_A, "tile"),
+                    ooxml_core::QName::new(NS_A, "stretch"),
+                ],
+                wildcard: None,
+                max_each: Some(1),
+                max_total: Some(1),
+            },
+        ],
+    );
+}
+impl ooxml_core::ChildOf<XdrBlipFill> for Blip {}
+impl ooxml_core::ChildOf<XdrBlipFill> for Stretch {}
+/// Read-only view of [`XdrBlipFill`].
+#[derive(Clone, Debug)]
+pub struct XdrBlipFillView<'a>(pub ooxml_core::Lens<'a, XdrBlipFill>);
+impl<'a> XdrBlipFillView<'a> {
+    /// `rotWithShape` — Rotate With Shape
+    pub fn rotate_with_shape(&self) -> Result<Option<bool>, ooxml_core::AttrError> {
+        self.0
+            .attr_parsed(XdrBlipFill::ATTR_ROT_WITH_SHAPE, ooxml_core::value::parse_bool)
+    }
+    /// First `a:blip` child.
+    pub fn blip(&self) -> Option<BlipView<'a>> {
+        self.0.child::<Blip>().map(BlipView)
+    }
+    /// First `a:stretch` child.
+    pub fn stretch(&self) -> Option<StretchView<'a>> {
+        self.0.child::<Stretch>().map(StretchView)
+    }
+    /// The underlying raw node.
+    pub fn raw(&self) -> &'a ooxml_core::RawNode {
+        self.0.raw()
+    }
+}
+/// Mutable view of [`XdrBlipFill`]. Reads go through [`XdrBlipFillViewMut::as_view`].
+#[derive(Debug)]
+pub struct XdrBlipFillViewMut<'a>(pub ooxml_core::LensMut<'a, XdrBlipFill>);
+impl<'a> XdrBlipFillViewMut<'a> {
+    /// Read-only view of the same node.
+    pub fn as_view(&self) -> XdrBlipFillView<'_> {
+        XdrBlipFillView(self.0.as_lens())
+    }
+    /// Sets `rotWithShape` — Rotate With Shape
+    pub fn set_rotate_with_shape(&mut self, v: bool) -> Result<(), ooxml_core::Error> {
+        self.0
+            .set_attr(
+                XdrBlipFill::ATTR_ROT_WITH_SHAPE,
+                ooxml_core::value::format_bool(v),
+            )
+    }
+    /// Removes `rotWithShape`.
+    pub fn remove_rotate_with_shape(&mut self) -> Result<bool, ooxml_core::Error> {
+        self.0.remove_attr(XdrBlipFill::ATTR_ROT_WITH_SHAPE)
     }
     /// First `a:blip` child, mutably.
     pub fn blip_mut(&mut self) -> Option<BlipViewMut<'_>> {
@@ -3887,7 +4076,9 @@ impl ooxml_core::ElementSpec for ChartShapeProperties {
         ],
     );
 }
+impl ooxml_core::ChildOf<ChartShapeProperties> for ABlipFill {}
 impl ooxml_core::ChildOf<ChartShapeProperties> for CustomGeometry {}
+impl ooxml_core::ChildOf<ChartShapeProperties> for EffectList {}
 impl ooxml_core::ChildOf<ChartShapeProperties> for GradientFill {}
 impl ooxml_core::ChildOf<ChartShapeProperties> for Outline {}
 impl ooxml_core::ChildOf<ChartShapeProperties> for NoFill {}
@@ -3905,9 +4096,17 @@ impl<'a> ChartShapePropertiesView<'a> {
     ) -> Option<ooxml_core::EnumValue<'a, BlackWhiteModeValues>> {
         self.0.attr_enum(ChartShapeProperties::ATTR_BW_MODE)
     }
+    /// First `a:blipFill` child.
+    pub fn blip_fill(&self) -> Option<ABlipFillView<'a>> {
+        self.0.child::<ABlipFill>().map(ABlipFillView)
+    }
     /// First `a:custGeom` child.
     pub fn custom_geometry(&self) -> Option<CustomGeometryView<'a>> {
         self.0.child::<CustomGeometry>().map(CustomGeometryView)
+    }
+    /// First `a:effectLst` child.
+    pub fn effect_list(&self) -> Option<EffectListView<'a>> {
+        self.0.child::<EffectList>().map(EffectListView)
     }
     /// First `a:gradFill` child.
     pub fn gradient_fill(&self) -> Option<GradientFillView<'a>> {
@@ -6315,6 +6514,122 @@ impl<'a> DgmDataModelExtensionListViewMut<'a> {
         self.0.remove::<DataModelExtension>()
     }
 }
+/// `a:CT_EffectList/a:effectLst` — Effect Container.
+#[derive(Debug)]
+pub enum EffectList {}
+impl ooxml_core::ElementSpec for EffectList {
+    const QNAME: ooxml_core::QName = ooxml_core::QName::new(NS_A, "effectLst");
+    const SDK_NAME: &'static str = "a:CT_EffectList/a:effectLst";
+    const ATTRS: &'static [ooxml_core::AttrSpec] = &[];
+    const CONTENT: ooxml_core::Content = ooxml_core::Content::Slots(
+        &[
+            ooxml_core::Slot {
+                names: &[ooxml_core::QName::new(NS_A, "blur")],
+                wildcard: None,
+                max_each: Some(1),
+                max_total: Some(1),
+            },
+            ooxml_core::Slot {
+                names: &[ooxml_core::QName::new(NS_A, "fillOverlay")],
+                wildcard: None,
+                max_each: Some(1),
+                max_total: Some(1),
+            },
+            ooxml_core::Slot {
+                names: &[ooxml_core::QName::new(NS_A, "glow")],
+                wildcard: None,
+                max_each: Some(1),
+                max_total: Some(1),
+            },
+            ooxml_core::Slot {
+                names: &[ooxml_core::QName::new(NS_A, "innerShdw")],
+                wildcard: None,
+                max_each: Some(1),
+                max_total: Some(1),
+            },
+            ooxml_core::Slot {
+                names: &[ooxml_core::QName::new(NS_A, "outerShdw")],
+                wildcard: None,
+                max_each: Some(1),
+                max_total: Some(1),
+            },
+            ooxml_core::Slot {
+                names: &[ooxml_core::QName::new(NS_A, "prstShdw")],
+                wildcard: None,
+                max_each: Some(1),
+                max_total: Some(1),
+            },
+            ooxml_core::Slot {
+                names: &[ooxml_core::QName::new(NS_A, "reflection")],
+                wildcard: None,
+                max_each: Some(1),
+                max_total: Some(1),
+            },
+            ooxml_core::Slot {
+                names: &[ooxml_core::QName::new(NS_A, "softEdge")],
+                wildcard: None,
+                max_each: Some(1),
+                max_total: Some(1),
+            },
+        ],
+    );
+}
+impl ooxml_core::ChildOf<EffectList> for InnerShadow {}
+impl ooxml_core::ChildOf<EffectList> for OuterShadow {}
+/// Read-only view of [`EffectList`].
+#[derive(Clone, Debug)]
+pub struct EffectListView<'a>(pub ooxml_core::Lens<'a, EffectList>);
+impl<'a> EffectListView<'a> {
+    /// First `a:innerShdw` child.
+    pub fn inner_shadow(&self) -> Option<InnerShadowView<'a>> {
+        self.0.child::<InnerShadow>().map(InnerShadowView)
+    }
+    /// First `a:outerShdw` child.
+    pub fn outer_shadow(&self) -> Option<OuterShadowView<'a>> {
+        self.0.child::<OuterShadow>().map(OuterShadowView)
+    }
+    /// The underlying raw node.
+    pub fn raw(&self) -> &'a ooxml_core::RawNode {
+        self.0.raw()
+    }
+}
+/// Mutable view of [`EffectList`]. Reads go through [`EffectListViewMut::as_view`].
+#[derive(Debug)]
+pub struct EffectListViewMut<'a>(pub ooxml_core::LensMut<'a, EffectList>);
+impl<'a> EffectListViewMut<'a> {
+    /// Read-only view of the same node.
+    pub fn as_view(&self) -> EffectListView<'_> {
+        EffectListView(self.0.as_lens())
+    }
+    /// First `a:innerShdw` child, mutably.
+    pub fn inner_shadow_mut(&mut self) -> Option<InnerShadowViewMut<'_>> {
+        self.0.child_mut::<InnerShadow>().map(InnerShadowViewMut)
+    }
+    /// Existing `a:innerShdw` child, or a new one in schema position.
+    pub fn get_or_insert_inner_shadow(
+        &mut self,
+    ) -> Result<InnerShadowViewMut<'_>, ooxml_core::Error> {
+        self.0.get_or_insert::<InnerShadow>().map(InnerShadowViewMut)
+    }
+    /// Removes the first `a:innerShdw` child.
+    pub fn remove_inner_shadow(&mut self) -> bool {
+        self.0.remove::<InnerShadow>()
+    }
+    /// First `a:outerShdw` child, mutably.
+    pub fn outer_shadow_mut(&mut self) -> Option<OuterShadowViewMut<'_>> {
+        self.0.child_mut::<OuterShadow>().map(OuterShadowViewMut)
+    }
+    /// Existing `a:outerShdw` child, or a new one in schema position.
+    pub fn get_or_insert_outer_shadow(
+        &mut self,
+    ) -> Result<OuterShadowViewMut<'_>, ooxml_core::Error> {
+        self.0.get_or_insert::<OuterShadow>().map(OuterShadowViewMut)
+    }
+    /// Removes the first `a:outerShdw` child.
+    pub fn remove_outer_shadow(&mut self) -> bool {
+        self.0.remove::<OuterShadow>()
+    }
+}
 /// `a:CT_EmptyElement/a:masterClrMapping` — Master Color Mapping.
 #[derive(Debug)]
 pub enum MasterColorMapping {}
@@ -6358,6 +6673,7 @@ impl ooxml_core::ElementSpec for FillProperties {
         ],
     );
 }
+impl ooxml_core::ChildOf<FillProperties> for ABlipFill {}
 impl ooxml_core::ChildOf<FillProperties> for GradientFill {}
 impl ooxml_core::ChildOf<FillProperties> for NoFill {}
 impl ooxml_core::ChildOf<FillProperties> for SolidFill {}
@@ -6365,6 +6681,10 @@ impl ooxml_core::ChildOf<FillProperties> for SolidFill {}
 #[derive(Clone, Debug)]
 pub struct FillPropertiesView<'a>(pub ooxml_core::Lens<'a, FillProperties>);
 impl<'a> FillPropertiesView<'a> {
+    /// First `a:blipFill` child.
+    pub fn blip_fill(&self) -> Option<ABlipFillView<'a>> {
+        self.0.child::<ABlipFill>().map(ABlipFillView)
+    }
     /// First `a:gradFill` child.
     pub fn gradient_fill(&self) -> Option<GradientFillView<'a>> {
         self.0.child::<GradientFill>().map(GradientFillView)
@@ -6389,6 +6709,20 @@ impl<'a> FillPropertiesViewMut<'a> {
     /// Read-only view of the same node.
     pub fn as_view(&self) -> FillPropertiesView<'_> {
         FillPropertiesView(self.0.as_lens())
+    }
+    /// First `a:blipFill` child, mutably.
+    pub fn blip_fill_mut(&mut self) -> Option<ABlipFillViewMut<'_>> {
+        self.0.child_mut::<ABlipFill>().map(ABlipFillViewMut)
+    }
+    /// Existing `a:blipFill` child, or a new one in schema position.
+    pub fn get_or_insert_blip_fill(
+        &mut self,
+    ) -> Result<ABlipFillViewMut<'_>, ooxml_core::Error> {
+        self.0.get_or_insert::<ABlipFill>().map(ABlipFillViewMut)
+    }
+    /// Removes the first `a:blipFill` child.
+    pub fn remove_blip_fill(&mut self) -> bool {
+        self.0.remove::<ABlipFill>()
     }
     /// First `a:gradFill` child, mutably.
     pub fn gradient_fill_mut(&mut self) -> Option<GradientFillViewMut<'_>> {
@@ -9984,6 +10318,203 @@ impl<'a> HyperlinkExtensionListViewMut<'a> {
         self.0.remove::<HyperlinkExtension>()
     }
 }
+/// `a:CT_InnerShadowEffect/a:innerShdw` — Inner Shadow Effect.
+#[derive(Debug)]
+pub enum InnerShadow {}
+impl InnerShadow {
+    /// `blurRad`
+    pub const ATTR_BLUR_RAD: ooxml_core::QName = ooxml_core::QName::new("", "blurRad");
+    /// `dist`
+    pub const ATTR_DIST: ooxml_core::QName = ooxml_core::QName::new("", "dist");
+    /// `dir`
+    pub const ATTR_DIR: ooxml_core::QName = ooxml_core::QName::new("", "dir");
+}
+impl ooxml_core::ElementSpec for InnerShadow {
+    const QNAME: ooxml_core::QName = ooxml_core::QName::new(NS_A, "innerShdw");
+    const SDK_NAME: &'static str = "a:CT_InnerShadowEffect/a:innerShdw";
+    const ATTRS: &'static [ooxml_core::AttrSpec] = &[
+        ooxml_core::AttrSpec {
+            name: InnerShadow::ATTR_BLUR_RAD,
+            ty: ooxml_core::SimpleType::Int64,
+            default: Some("0"),
+        },
+        ooxml_core::AttrSpec {
+            name: InnerShadow::ATTR_DIST,
+            ty: ooxml_core::SimpleType::Int64,
+            default: Some("0"),
+        },
+        ooxml_core::AttrSpec {
+            name: InnerShadow::ATTR_DIR,
+            ty: ooxml_core::SimpleType::Int32,
+            default: Some("0"),
+        },
+    ];
+    const CONTENT: ooxml_core::Content = ooxml_core::Content::Slots(
+        &[
+            ooxml_core::Slot {
+                names: &[
+                    ooxml_core::QName::new(NS_A, "scrgbClr"),
+                    ooxml_core::QName::new(NS_A, "srgbClr"),
+                    ooxml_core::QName::new(NS_A, "hslClr"),
+                    ooxml_core::QName::new(NS_A, "sysClr"),
+                    ooxml_core::QName::new(NS_A, "schemeClr"),
+                    ooxml_core::QName::new(NS_A, "prstClr"),
+                ],
+                wildcard: None,
+                max_each: Some(1),
+                max_total: Some(1),
+            },
+        ],
+    );
+}
+impl ooxml_core::ChildOf<InnerShadow> for HslColor {}
+impl ooxml_core::ChildOf<InnerShadow> for PresetColor {}
+impl ooxml_core::ChildOf<InnerShadow> for RgbColorModelHex {}
+impl ooxml_core::ChildOf<InnerShadow> for RgbColorModelPercentage {}
+impl ooxml_core::ChildOf<InnerShadow> for SchemeColor {}
+impl ooxml_core::ChildOf<InnerShadow> for SystemColor {}
+/// Read-only view of [`InnerShadow`].
+#[derive(Clone, Debug)]
+pub struct InnerShadowView<'a>(pub ooxml_core::Lens<'a, InnerShadow>);
+impl<'a> InnerShadowView<'a> {
+    /// `blurRad` — Blur Radius (default `0`)
+    pub fn blur_radius(&self) -> Result<i64, ooxml_core::AttrError> {
+        self.0
+            .attr_parsed_or(
+                InnerShadow::ATTR_BLUR_RAD,
+                "0",
+                ooxml_core::value::parse_i64,
+            )
+    }
+    /// `dist` — Distance (default `0`)
+    pub fn distance(&self) -> Result<i64, ooxml_core::AttrError> {
+        self.0.attr_parsed_or(InnerShadow::ATTR_DIST, "0", ooxml_core::value::parse_i64)
+    }
+    /// `dir` — Direction (default `0`)
+    pub fn direction(&self) -> Result<i32, ooxml_core::AttrError> {
+        self.0.attr_parsed_or(InnerShadow::ATTR_DIR, "0", ooxml_core::value::parse_i32)
+    }
+    /// First `a:hslClr` child.
+    pub fn hsl_color(&self) -> Option<HslColorView<'a>> {
+        self.0.child::<HslColor>().map(HslColorView)
+    }
+    /// First `a:prstClr` child.
+    pub fn preset_color(&self) -> Option<PresetColorView<'a>> {
+        self.0.child::<PresetColor>().map(PresetColorView)
+    }
+    /// First `a:srgbClr` child.
+    pub fn rgb_color_model_hex(&self) -> Option<RgbColorModelHexView<'a>> {
+        self.0.child::<RgbColorModelHex>().map(RgbColorModelHexView)
+    }
+    /// First `a:scrgbClr` child.
+    pub fn rgb_color_model_percentage(&self) -> Option<RgbColorModelPercentageView<'a>> {
+        self.0.child::<RgbColorModelPercentage>().map(RgbColorModelPercentageView)
+    }
+    /// First `a:schemeClr` child.
+    pub fn scheme_color(&self) -> Option<SchemeColorView<'a>> {
+        self.0.child::<SchemeColor>().map(SchemeColorView)
+    }
+    /// First `a:sysClr` child.
+    pub fn system_color(&self) -> Option<SystemColorView<'a>> {
+        self.0.child::<SystemColor>().map(SystemColorView)
+    }
+    /// The underlying raw node.
+    pub fn raw(&self) -> &'a ooxml_core::RawNode {
+        self.0.raw()
+    }
+}
+/// Mutable view of [`InnerShadow`]. Reads go through [`InnerShadowViewMut::as_view`].
+#[derive(Debug)]
+pub struct InnerShadowViewMut<'a>(pub ooxml_core::LensMut<'a, InnerShadow>);
+impl<'a> InnerShadowViewMut<'a> {
+    /// Read-only view of the same node.
+    pub fn as_view(&self) -> InnerShadowView<'_> {
+        InnerShadowView(self.0.as_lens())
+    }
+    /// Sets `blurRad` — Blur Radius (default `0`)
+    pub fn set_blur_radius(&mut self, v: i64) -> Result<(), ooxml_core::Error> {
+        ooxml_core::value::with_i64(
+            v,
+            |s| self.0.set_attr(InnerShadow::ATTR_BLUR_RAD, s),
+        )
+    }
+    /// Removes `blurRad`.
+    pub fn remove_blur_radius(&mut self) -> Result<bool, ooxml_core::Error> {
+        self.0.remove_attr(InnerShadow::ATTR_BLUR_RAD)
+    }
+    /// Sets `dist` — Distance (default `0`)
+    pub fn set_distance(&mut self, v: i64) -> Result<(), ooxml_core::Error> {
+        ooxml_core::value::with_i64(v, |s| self.0.set_attr(InnerShadow::ATTR_DIST, s))
+    }
+    /// Removes `dist`.
+    pub fn remove_distance(&mut self) -> Result<bool, ooxml_core::Error> {
+        self.0.remove_attr(InnerShadow::ATTR_DIST)
+    }
+    /// Sets `dir` — Direction (default `0`)
+    pub fn set_direction(&mut self, v: i32) -> Result<(), ooxml_core::Error> {
+        ooxml_core::value::with_i32(v, |s| self.0.set_attr(InnerShadow::ATTR_DIR, s))
+    }
+    /// Removes `dir`.
+    pub fn remove_direction(&mut self) -> Result<bool, ooxml_core::Error> {
+        self.0.remove_attr(InnerShadow::ATTR_DIR)
+    }
+    /// First `a:prstClr` child, mutably.
+    pub fn preset_color_mut(&mut self) -> Option<PresetColorViewMut<'_>> {
+        self.0.child_mut::<PresetColor>().map(PresetColorViewMut)
+    }
+    /// Existing `a:prstClr` child, or a new one in schema position.
+    pub fn get_or_insert_preset_color(
+        &mut self,
+    ) -> Result<PresetColorViewMut<'_>, ooxml_core::Error> {
+        self.0.get_or_insert::<PresetColor>().map(PresetColorViewMut)
+    }
+    /// Removes the first `a:prstClr` child.
+    pub fn remove_preset_color(&mut self) -> bool {
+        self.0.remove::<PresetColor>()
+    }
+    /// First `a:srgbClr` child, mutably.
+    pub fn rgb_color_model_hex_mut(&mut self) -> Option<RgbColorModelHexViewMut<'_>> {
+        self.0.child_mut::<RgbColorModelHex>().map(RgbColorModelHexViewMut)
+    }
+    /// Existing `a:srgbClr` child, or a new one in schema position.
+    pub fn get_or_insert_rgb_color_model_hex(
+        &mut self,
+    ) -> Result<RgbColorModelHexViewMut<'_>, ooxml_core::Error> {
+        self.0.get_or_insert::<RgbColorModelHex>().map(RgbColorModelHexViewMut)
+    }
+    /// Removes the first `a:srgbClr` child.
+    pub fn remove_rgb_color_model_hex(&mut self) -> bool {
+        self.0.remove::<RgbColorModelHex>()
+    }
+    /// First `a:schemeClr` child, mutably.
+    pub fn scheme_color_mut(&mut self) -> Option<SchemeColorViewMut<'_>> {
+        self.0.child_mut::<SchemeColor>().map(SchemeColorViewMut)
+    }
+    /// Existing `a:schemeClr` child, or a new one in schema position.
+    pub fn get_or_insert_scheme_color(
+        &mut self,
+    ) -> Result<SchemeColorViewMut<'_>, ooxml_core::Error> {
+        self.0.get_or_insert::<SchemeColor>().map(SchemeColorViewMut)
+    }
+    /// Removes the first `a:schemeClr` child.
+    pub fn remove_scheme_color(&mut self) -> bool {
+        self.0.remove::<SchemeColor>()
+    }
+    /// First `a:sysClr` child, mutably.
+    pub fn system_color_mut(&mut self) -> Option<SystemColorViewMut<'_>> {
+        self.0.child_mut::<SystemColor>().map(SystemColorViewMut)
+    }
+    /// Existing `a:sysClr` child, or a new one in schema position.
+    pub fn get_or_insert_system_color(
+        &mut self,
+    ) -> Result<SystemColorViewMut<'_>, ooxml_core::Error> {
+        self.0.get_or_insert::<SystemColor>().map(SystemColorViewMut)
+    }
+    /// Removes the first `a:sysClr` child.
+    pub fn remove_system_color(&mut self) -> bool {
+        self.0.remove::<SystemColor>()
+    }
+}
 /// `a:CT_InverseGammaTransform/a:invGamma` — Inverse Gamma.
 #[derive(Debug)]
 pub enum InverseGamma {}
@@ -12560,6 +13091,334 @@ impl<'a> ThemeViewMut<'a> {
     /// Removes the first `a:themeElements` child.
     pub fn remove_theme_elements(&mut self) -> bool {
         self.0.remove::<ThemeElements>()
+    }
+}
+/// `a:CT_OuterShadowEffect/a:outerShdw` — Outer Shadow Effect.
+#[derive(Debug)]
+pub enum OuterShadow {}
+impl OuterShadow {
+    /// `blurRad`
+    pub const ATTR_BLUR_RAD: ooxml_core::QName = ooxml_core::QName::new("", "blurRad");
+    /// `dist`
+    pub const ATTR_DIST: ooxml_core::QName = ooxml_core::QName::new("", "dist");
+    /// `dir`
+    pub const ATTR_DIR: ooxml_core::QName = ooxml_core::QName::new("", "dir");
+    /// `sx`
+    pub const ATTR_SX: ooxml_core::QName = ooxml_core::QName::new("", "sx");
+    /// `sy`
+    pub const ATTR_SY: ooxml_core::QName = ooxml_core::QName::new("", "sy");
+    /// `kx`
+    pub const ATTR_KX: ooxml_core::QName = ooxml_core::QName::new("", "kx");
+    /// `ky`
+    pub const ATTR_KY: ooxml_core::QName = ooxml_core::QName::new("", "ky");
+    /// `algn`
+    pub const ATTR_ALGN: ooxml_core::QName = ooxml_core::QName::new("", "algn");
+    /// `rotWithShape`
+    pub const ATTR_ROT_WITH_SHAPE: ooxml_core::QName = ooxml_core::QName::new(
+        "",
+        "rotWithShape",
+    );
+}
+impl ooxml_core::ElementSpec for OuterShadow {
+    const QNAME: ooxml_core::QName = ooxml_core::QName::new(NS_A, "outerShdw");
+    const SDK_NAME: &'static str = "a:CT_OuterShadowEffect/a:outerShdw";
+    const ATTRS: &'static [ooxml_core::AttrSpec] = &[
+        ooxml_core::AttrSpec {
+            name: OuterShadow::ATTR_BLUR_RAD,
+            ty: ooxml_core::SimpleType::Int64,
+            default: Some("0"),
+        },
+        ooxml_core::AttrSpec {
+            name: OuterShadow::ATTR_DIST,
+            ty: ooxml_core::SimpleType::Int64,
+            default: Some("0"),
+        },
+        ooxml_core::AttrSpec {
+            name: OuterShadow::ATTR_DIR,
+            ty: ooxml_core::SimpleType::Int32,
+            default: Some("0"),
+        },
+        ooxml_core::AttrSpec {
+            name: OuterShadow::ATTR_SX,
+            ty: ooxml_core::SimpleType::Int32,
+            default: None,
+        },
+        ooxml_core::AttrSpec {
+            name: OuterShadow::ATTR_SY,
+            ty: ooxml_core::SimpleType::Int32,
+            default: None,
+        },
+        ooxml_core::AttrSpec {
+            name: OuterShadow::ATTR_KX,
+            ty: ooxml_core::SimpleType::Int32,
+            default: Some("0"),
+        },
+        ooxml_core::AttrSpec {
+            name: OuterShadow::ATTR_KY,
+            ty: ooxml_core::SimpleType::Int32,
+            default: Some("0"),
+        },
+        ooxml_core::AttrSpec {
+            name: OuterShadow::ATTR_ALGN,
+            ty: ooxml_core::SimpleType::Enum(
+                <RectangleAlignmentValues as ooxml_core::EnumType>::VALUES,
+            ),
+            default: Some("b"),
+        },
+        ooxml_core::AttrSpec {
+            name: OuterShadow::ATTR_ROT_WITH_SHAPE,
+            ty: ooxml_core::SimpleType::Boolean,
+            default: Some("true"),
+        },
+    ];
+    const CONTENT: ooxml_core::Content = ooxml_core::Content::Slots(
+        &[
+            ooxml_core::Slot {
+                names: &[
+                    ooxml_core::QName::new(NS_A, "scrgbClr"),
+                    ooxml_core::QName::new(NS_A, "srgbClr"),
+                    ooxml_core::QName::new(NS_A, "hslClr"),
+                    ooxml_core::QName::new(NS_A, "sysClr"),
+                    ooxml_core::QName::new(NS_A, "schemeClr"),
+                    ooxml_core::QName::new(NS_A, "prstClr"),
+                ],
+                wildcard: None,
+                max_each: Some(1),
+                max_total: Some(1),
+            },
+        ],
+    );
+}
+impl ooxml_core::ChildOf<OuterShadow> for HslColor {}
+impl ooxml_core::ChildOf<OuterShadow> for PresetColor {}
+impl ooxml_core::ChildOf<OuterShadow> for RgbColorModelHex {}
+impl ooxml_core::ChildOf<OuterShadow> for RgbColorModelPercentage {}
+impl ooxml_core::ChildOf<OuterShadow> for SchemeColor {}
+impl ooxml_core::ChildOf<OuterShadow> for SystemColor {}
+/// Read-only view of [`OuterShadow`].
+#[derive(Clone, Debug)]
+pub struct OuterShadowView<'a>(pub ooxml_core::Lens<'a, OuterShadow>);
+impl<'a> OuterShadowView<'a> {
+    /// `blurRad` — Blur Radius (default `0`)
+    pub fn blur_radius(&self) -> Result<i64, ooxml_core::AttrError> {
+        self.0
+            .attr_parsed_or(
+                OuterShadow::ATTR_BLUR_RAD,
+                "0",
+                ooxml_core::value::parse_i64,
+            )
+    }
+    /// `dist` — Shadow Offset Distance (default `0`)
+    pub fn distance(&self) -> Result<i64, ooxml_core::AttrError> {
+        self.0.attr_parsed_or(OuterShadow::ATTR_DIST, "0", ooxml_core::value::parse_i64)
+    }
+    /// `dir` — Shadow Direction (default `0`)
+    pub fn direction(&self) -> Result<i32, ooxml_core::AttrError> {
+        self.0.attr_parsed_or(OuterShadow::ATTR_DIR, "0", ooxml_core::value::parse_i32)
+    }
+    /// `sx` — Horizontal Scaling Factor
+    pub fn horizontal_ratio(&self) -> Result<Option<i32>, ooxml_core::AttrError> {
+        self.0.attr_parsed(OuterShadow::ATTR_SX, ooxml_core::value::parse_i32)
+    }
+    /// `sy` — Vertical Scaling Factor
+    pub fn vertical_ratio(&self) -> Result<Option<i32>, ooxml_core::AttrError> {
+        self.0.attr_parsed(OuterShadow::ATTR_SY, ooxml_core::value::parse_i32)
+    }
+    /// `kx` — Horizontal Skew (default `0`)
+    pub fn horizontal_skew(&self) -> Result<i32, ooxml_core::AttrError> {
+        self.0.attr_parsed_or(OuterShadow::ATTR_KX, "0", ooxml_core::value::parse_i32)
+    }
+    /// `ky` — Vertical Skew (default `0`)
+    pub fn vertical_skew(&self) -> Result<i32, ooxml_core::AttrError> {
+        self.0.attr_parsed_or(OuterShadow::ATTR_KY, "0", ooxml_core::value::parse_i32)
+    }
+    /// `algn` — Shadow Alignment (default `b`)
+    pub fn alignment(&self) -> ooxml_core::EnumValue<'a, RectangleAlignmentValues> {
+        self.0.attr_enum_or(OuterShadow::ATTR_ALGN, "b")
+    }
+    /// `rotWithShape` — Rotate With Shape (default `true`)
+    pub fn rotate_with_shape(&self) -> Result<bool, ooxml_core::AttrError> {
+        self.0
+            .attr_parsed_or(
+                OuterShadow::ATTR_ROT_WITH_SHAPE,
+                "true",
+                ooxml_core::value::parse_bool,
+            )
+    }
+    /// First `a:hslClr` child.
+    pub fn hsl_color(&self) -> Option<HslColorView<'a>> {
+        self.0.child::<HslColor>().map(HslColorView)
+    }
+    /// First `a:prstClr` child.
+    pub fn preset_color(&self) -> Option<PresetColorView<'a>> {
+        self.0.child::<PresetColor>().map(PresetColorView)
+    }
+    /// First `a:srgbClr` child.
+    pub fn rgb_color_model_hex(&self) -> Option<RgbColorModelHexView<'a>> {
+        self.0.child::<RgbColorModelHex>().map(RgbColorModelHexView)
+    }
+    /// First `a:scrgbClr` child.
+    pub fn rgb_color_model_percentage(&self) -> Option<RgbColorModelPercentageView<'a>> {
+        self.0.child::<RgbColorModelPercentage>().map(RgbColorModelPercentageView)
+    }
+    /// First `a:schemeClr` child.
+    pub fn scheme_color(&self) -> Option<SchemeColorView<'a>> {
+        self.0.child::<SchemeColor>().map(SchemeColorView)
+    }
+    /// First `a:sysClr` child.
+    pub fn system_color(&self) -> Option<SystemColorView<'a>> {
+        self.0.child::<SystemColor>().map(SystemColorView)
+    }
+    /// The underlying raw node.
+    pub fn raw(&self) -> &'a ooxml_core::RawNode {
+        self.0.raw()
+    }
+}
+/// Mutable view of [`OuterShadow`]. Reads go through [`OuterShadowViewMut::as_view`].
+#[derive(Debug)]
+pub struct OuterShadowViewMut<'a>(pub ooxml_core::LensMut<'a, OuterShadow>);
+impl<'a> OuterShadowViewMut<'a> {
+    /// Read-only view of the same node.
+    pub fn as_view(&self) -> OuterShadowView<'_> {
+        OuterShadowView(self.0.as_lens())
+    }
+    /// Sets `blurRad` — Blur Radius (default `0`)
+    pub fn set_blur_radius(&mut self, v: i64) -> Result<(), ooxml_core::Error> {
+        ooxml_core::value::with_i64(
+            v,
+            |s| self.0.set_attr(OuterShadow::ATTR_BLUR_RAD, s),
+        )
+    }
+    /// Removes `blurRad`.
+    pub fn remove_blur_radius(&mut self) -> Result<bool, ooxml_core::Error> {
+        self.0.remove_attr(OuterShadow::ATTR_BLUR_RAD)
+    }
+    /// Sets `dist` — Shadow Offset Distance (default `0`)
+    pub fn set_distance(&mut self, v: i64) -> Result<(), ooxml_core::Error> {
+        ooxml_core::value::with_i64(v, |s| self.0.set_attr(OuterShadow::ATTR_DIST, s))
+    }
+    /// Removes `dist`.
+    pub fn remove_distance(&mut self) -> Result<bool, ooxml_core::Error> {
+        self.0.remove_attr(OuterShadow::ATTR_DIST)
+    }
+    /// Sets `dir` — Shadow Direction (default `0`)
+    pub fn set_direction(&mut self, v: i32) -> Result<(), ooxml_core::Error> {
+        ooxml_core::value::with_i32(v, |s| self.0.set_attr(OuterShadow::ATTR_DIR, s))
+    }
+    /// Removes `dir`.
+    pub fn remove_direction(&mut self) -> Result<bool, ooxml_core::Error> {
+        self.0.remove_attr(OuterShadow::ATTR_DIR)
+    }
+    /// Sets `sx` — Horizontal Scaling Factor
+    pub fn set_horizontal_ratio(&mut self, v: i32) -> Result<(), ooxml_core::Error> {
+        ooxml_core::value::with_i32(v, |s| self.0.set_attr(OuterShadow::ATTR_SX, s))
+    }
+    /// Removes `sx`.
+    pub fn remove_horizontal_ratio(&mut self) -> Result<bool, ooxml_core::Error> {
+        self.0.remove_attr(OuterShadow::ATTR_SX)
+    }
+    /// Sets `sy` — Vertical Scaling Factor
+    pub fn set_vertical_ratio(&mut self, v: i32) -> Result<(), ooxml_core::Error> {
+        ooxml_core::value::with_i32(v, |s| self.0.set_attr(OuterShadow::ATTR_SY, s))
+    }
+    /// Removes `sy`.
+    pub fn remove_vertical_ratio(&mut self) -> Result<bool, ooxml_core::Error> {
+        self.0.remove_attr(OuterShadow::ATTR_SY)
+    }
+    /// Sets `kx` — Horizontal Skew (default `0`)
+    pub fn set_horizontal_skew(&mut self, v: i32) -> Result<(), ooxml_core::Error> {
+        ooxml_core::value::with_i32(v, |s| self.0.set_attr(OuterShadow::ATTR_KX, s))
+    }
+    /// Removes `kx`.
+    pub fn remove_horizontal_skew(&mut self) -> Result<bool, ooxml_core::Error> {
+        self.0.remove_attr(OuterShadow::ATTR_KX)
+    }
+    /// Sets `ky` — Vertical Skew (default `0`)
+    pub fn set_vertical_skew(&mut self, v: i32) -> Result<(), ooxml_core::Error> {
+        ooxml_core::value::with_i32(v, |s| self.0.set_attr(OuterShadow::ATTR_KY, s))
+    }
+    /// Removes `ky`.
+    pub fn remove_vertical_skew(&mut self) -> Result<bool, ooxml_core::Error> {
+        self.0.remove_attr(OuterShadow::ATTR_KY)
+    }
+    /// Sets `algn` — Shadow Alignment (default `b`)
+    pub fn set_alignment(
+        &mut self,
+        v: RectangleAlignmentValues,
+    ) -> Result<(), ooxml_core::Error> {
+        self.0.set_attr(OuterShadow::ATTR_ALGN, ooxml_core::EnumType::as_str(v))
+    }
+    /// Removes `algn`.
+    pub fn remove_alignment(&mut self) -> Result<bool, ooxml_core::Error> {
+        self.0.remove_attr(OuterShadow::ATTR_ALGN)
+    }
+    /// Sets `rotWithShape` — Rotate With Shape (default `true`)
+    pub fn set_rotate_with_shape(&mut self, v: bool) -> Result<(), ooxml_core::Error> {
+        self.0
+            .set_attr(
+                OuterShadow::ATTR_ROT_WITH_SHAPE,
+                ooxml_core::value::format_bool(v),
+            )
+    }
+    /// Removes `rotWithShape`.
+    pub fn remove_rotate_with_shape(&mut self) -> Result<bool, ooxml_core::Error> {
+        self.0.remove_attr(OuterShadow::ATTR_ROT_WITH_SHAPE)
+    }
+    /// First `a:prstClr` child, mutably.
+    pub fn preset_color_mut(&mut self) -> Option<PresetColorViewMut<'_>> {
+        self.0.child_mut::<PresetColor>().map(PresetColorViewMut)
+    }
+    /// Existing `a:prstClr` child, or a new one in schema position.
+    pub fn get_or_insert_preset_color(
+        &mut self,
+    ) -> Result<PresetColorViewMut<'_>, ooxml_core::Error> {
+        self.0.get_or_insert::<PresetColor>().map(PresetColorViewMut)
+    }
+    /// Removes the first `a:prstClr` child.
+    pub fn remove_preset_color(&mut self) -> bool {
+        self.0.remove::<PresetColor>()
+    }
+    /// First `a:srgbClr` child, mutably.
+    pub fn rgb_color_model_hex_mut(&mut self) -> Option<RgbColorModelHexViewMut<'_>> {
+        self.0.child_mut::<RgbColorModelHex>().map(RgbColorModelHexViewMut)
+    }
+    /// Existing `a:srgbClr` child, or a new one in schema position.
+    pub fn get_or_insert_rgb_color_model_hex(
+        &mut self,
+    ) -> Result<RgbColorModelHexViewMut<'_>, ooxml_core::Error> {
+        self.0.get_or_insert::<RgbColorModelHex>().map(RgbColorModelHexViewMut)
+    }
+    /// Removes the first `a:srgbClr` child.
+    pub fn remove_rgb_color_model_hex(&mut self) -> bool {
+        self.0.remove::<RgbColorModelHex>()
+    }
+    /// First `a:schemeClr` child, mutably.
+    pub fn scheme_color_mut(&mut self) -> Option<SchemeColorViewMut<'_>> {
+        self.0.child_mut::<SchemeColor>().map(SchemeColorViewMut)
+    }
+    /// Existing `a:schemeClr` child, or a new one in schema position.
+    pub fn get_or_insert_scheme_color(
+        &mut self,
+    ) -> Result<SchemeColorViewMut<'_>, ooxml_core::Error> {
+        self.0.get_or_insert::<SchemeColor>().map(SchemeColorViewMut)
+    }
+    /// Removes the first `a:schemeClr` child.
+    pub fn remove_scheme_color(&mut self) -> bool {
+        self.0.remove::<SchemeColor>()
+    }
+    /// First `a:sysClr` child, mutably.
+    pub fn system_color_mut(&mut self) -> Option<SystemColorViewMut<'_>> {
+        self.0.child_mut::<SystemColor>().map(SystemColorViewMut)
+    }
+    /// Existing `a:sysClr` child, or a new one in schema position.
+    pub fn get_or_insert_system_color(
+        &mut self,
+    ) -> Result<SystemColorViewMut<'_>, ooxml_core::Error> {
+        self.0.get_or_insert::<SystemColor>().map(SystemColorViewMut)
+    }
+    /// Removes the first `a:sysClr` child.
+    pub fn remove_system_color(&mut self) -> bool {
+        self.0.remove::<SystemColor>()
     }
 }
 /// `a:CT_Percentage/a:blue` — Blue.
@@ -18127,7 +18986,9 @@ impl ooxml_core::ElementSpec for ShapeProperties {
         ],
     );
 }
+impl ooxml_core::ChildOf<ShapeProperties> for ABlipFill {}
 impl ooxml_core::ChildOf<ShapeProperties> for CustomGeometry {}
+impl ooxml_core::ChildOf<ShapeProperties> for EffectList {}
 impl ooxml_core::ChildOf<ShapeProperties> for GradientFill {}
 impl ooxml_core::ChildOf<ShapeProperties> for Outline {}
 impl ooxml_core::ChildOf<ShapeProperties> for NoFill {}
@@ -18144,9 +19005,17 @@ impl<'a> ShapePropertiesView<'a> {
     ) -> Option<ooxml_core::EnumValue<'a, BlackWhiteModeValues>> {
         self.0.attr_enum(ShapeProperties::ATTR_BW_MODE)
     }
+    /// First `a:blipFill` child.
+    pub fn blip_fill(&self) -> Option<ABlipFillView<'a>> {
+        self.0.child::<ABlipFill>().map(ABlipFillView)
+    }
     /// First `a:custGeom` child.
     pub fn custom_geometry(&self) -> Option<CustomGeometryView<'a>> {
         self.0.child::<CustomGeometry>().map(CustomGeometryView)
+    }
+    /// First `a:effectLst` child.
+    pub fn effect_list(&self) -> Option<EffectListView<'a>> {
+        self.0.child::<EffectList>().map(EffectListView)
     }
     /// First `a:gradFill` child.
     pub fn gradient_fill(&self) -> Option<GradientFillView<'a>> {
@@ -18195,6 +19064,34 @@ impl<'a> ShapePropertiesViewMut<'a> {
     /// Removes `bwMode`.
     pub fn remove_black_white_mode(&mut self) -> Result<bool, ooxml_core::Error> {
         self.0.remove_attr(ShapeProperties::ATTR_BW_MODE)
+    }
+    /// First `a:blipFill` child, mutably.
+    pub fn blip_fill_mut(&mut self) -> Option<ABlipFillViewMut<'_>> {
+        self.0.child_mut::<ABlipFill>().map(ABlipFillViewMut)
+    }
+    /// Existing `a:blipFill` child, or a new one in schema position.
+    pub fn get_or_insert_blip_fill(
+        &mut self,
+    ) -> Result<ABlipFillViewMut<'_>, ooxml_core::Error> {
+        self.0.get_or_insert::<ABlipFill>().map(ABlipFillViewMut)
+    }
+    /// Removes the first `a:blipFill` child.
+    pub fn remove_blip_fill(&mut self) -> bool {
+        self.0.remove::<ABlipFill>()
+    }
+    /// First `a:effectLst` child, mutably.
+    pub fn effect_list_mut(&mut self) -> Option<EffectListViewMut<'_>> {
+        self.0.child_mut::<EffectList>().map(EffectListViewMut)
+    }
+    /// Existing `a:effectLst` child, or a new one in schema position.
+    pub fn get_or_insert_effect_list(
+        &mut self,
+    ) -> Result<EffectListViewMut<'_>, ooxml_core::Error> {
+        self.0.get_or_insert::<EffectList>().map(EffectListViewMut)
+    }
+    /// Removes the first `a:effectLst` child.
+    pub fn remove_effect_list(&mut self) -> bool {
+        self.0.remove::<EffectList>()
     }
     /// First `a:gradFill` child, mutably.
     pub fn gradient_fill_mut(&mut self) -> Option<GradientFillViewMut<'_>> {
@@ -20305,6 +21202,7 @@ impl ooxml_core::ElementSpec for TableCellProperties {
         ],
     );
 }
+impl ooxml_core::ChildOf<TableCellProperties> for ABlipFill {}
 impl ooxml_core::ChildOf<TableCellProperties> for GradientFill {}
 impl ooxml_core::ChildOf<TableCellProperties> for BottomBorderLineProperties {}
 impl ooxml_core::ChildOf<TableCellProperties> for LeftBorderLineProperties {}
@@ -20410,6 +21308,10 @@ impl<'a> TableCellPropertiesView<'a> {
         &self,
     ) -> ooxml_core::EnumValue<'a, TextHorizontalOverflowValues> {
         self.0.attr_enum_or(TableCellProperties::ATTR_HORZ_OVERFLOW, "clip")
+    }
+    /// First `a:blipFill` child.
+    pub fn blip_fill(&self) -> Option<ABlipFillView<'a>> {
+        self.0.child::<ABlipFill>().map(ABlipFillView)
     }
     /// First `a:gradFill` child.
     pub fn gradient_fill(&self) -> Option<GradientFillView<'a>> {
@@ -20557,6 +21459,20 @@ impl<'a> TableCellPropertiesViewMut<'a> {
     /// Removes `horzOverflow`.
     pub fn remove_horizontal_overflow(&mut self) -> Result<bool, ooxml_core::Error> {
         self.0.remove_attr(TableCellProperties::ATTR_HORZ_OVERFLOW)
+    }
+    /// First `a:blipFill` child, mutably.
+    pub fn blip_fill_mut(&mut self) -> Option<ABlipFillViewMut<'_>> {
+        self.0.child_mut::<ABlipFill>().map(ABlipFillViewMut)
+    }
+    /// Existing `a:blipFill` child, or a new one in schema position.
+    pub fn get_or_insert_blip_fill(
+        &mut self,
+    ) -> Result<ABlipFillViewMut<'_>, ooxml_core::Error> {
+        self.0.get_or_insert::<ABlipFill>().map(ABlipFillViewMut)
+    }
+    /// Removes the first `a:blipFill` child.
+    pub fn remove_blip_fill(&mut self) -> bool {
+        self.0.remove::<ABlipFill>()
     }
     /// First `a:gradFill` child, mutably.
     pub fn gradient_fill_mut(&mut self) -> Option<GradientFillViewMut<'_>> {
@@ -21674,6 +22590,8 @@ impl ooxml_core::ElementSpec for TableProperties {
         ],
     );
 }
+impl ooxml_core::ChildOf<TableProperties> for ABlipFill {}
+impl ooxml_core::ChildOf<TableProperties> for EffectList {}
 impl ooxml_core::ChildOf<TableProperties> for GradientFill {}
 impl ooxml_core::ChildOf<TableProperties> for NoFill {}
 impl ooxml_core::ChildOf<TableProperties> for ExtensionList {}
@@ -21745,6 +22663,14 @@ impl<'a> TablePropertiesView<'a> {
                 "false",
                 ooxml_core::value::parse_bool,
             )
+    }
+    /// First `a:blipFill` child.
+    pub fn blip_fill(&self) -> Option<ABlipFillView<'a>> {
+        self.0.child::<ABlipFill>().map(ABlipFillView)
+    }
+    /// First `a:effectLst` child.
+    pub fn effect_list(&self) -> Option<EffectListView<'a>> {
+        self.0.child::<EffectList>().map(EffectListView)
     }
     /// First `a:gradFill` child.
     pub fn gradient_fill(&self) -> Option<GradientFillView<'a>> {
@@ -21840,6 +22766,34 @@ impl<'a> TablePropertiesViewMut<'a> {
     /// Removes `bandCol`.
     pub fn remove_band_column(&mut self) -> Result<bool, ooxml_core::Error> {
         self.0.remove_attr(TableProperties::ATTR_BAND_COL)
+    }
+    /// First `a:blipFill` child, mutably.
+    pub fn blip_fill_mut(&mut self) -> Option<ABlipFillViewMut<'_>> {
+        self.0.child_mut::<ABlipFill>().map(ABlipFillViewMut)
+    }
+    /// Existing `a:blipFill` child, or a new one in schema position.
+    pub fn get_or_insert_blip_fill(
+        &mut self,
+    ) -> Result<ABlipFillViewMut<'_>, ooxml_core::Error> {
+        self.0.get_or_insert::<ABlipFill>().map(ABlipFillViewMut)
+    }
+    /// Removes the first `a:blipFill` child.
+    pub fn remove_blip_fill(&mut self) -> bool {
+        self.0.remove::<ABlipFill>()
+    }
+    /// First `a:effectLst` child, mutably.
+    pub fn effect_list_mut(&mut self) -> Option<EffectListViewMut<'_>> {
+        self.0.child_mut::<EffectList>().map(EffectListViewMut)
+    }
+    /// Existing `a:effectLst` child, or a new one in schema position.
+    pub fn get_or_insert_effect_list(
+        &mut self,
+    ) -> Result<EffectListViewMut<'_>, ooxml_core::Error> {
+        self.0.get_or_insert::<EffectList>().map(EffectListViewMut)
+    }
+    /// Removes the first `a:effectLst` child.
+    pub fn remove_effect_list(&mut self) -> bool {
+        self.0.remove::<EffectList>()
     }
     /// First `a:gradFill` child, mutably.
     pub fn gradient_fill_mut(&mut self) -> Option<GradientFillViewMut<'_>> {
@@ -24406,7 +25360,9 @@ impl ooxml_core::ElementSpec for DefaultRunProperties {
         ],
     );
 }
+impl ooxml_core::ChildOf<DefaultRunProperties> for ABlipFill {}
 impl ooxml_core::ChildOf<DefaultRunProperties> for Highlight {}
+impl ooxml_core::ChildOf<DefaultRunProperties> for EffectList {}
 impl ooxml_core::ChildOf<DefaultRunProperties> for GradientFill {}
 impl ooxml_core::ChildOf<DefaultRunProperties> for HyperlinkOnClick {}
 impl ooxml_core::ChildOf<DefaultRunProperties> for HyperlinkOnMouseOver {}
@@ -24540,9 +25496,17 @@ impl<'a> DefaultRunPropertiesView<'a> {
     pub fn bookmark(&self) -> Option<&'a str> {
         self.0.attr(DefaultRunProperties::ATTR_BMK)
     }
+    /// First `a:blipFill` child.
+    pub fn blip_fill(&self) -> Option<ABlipFillView<'a>> {
+        self.0.child::<ABlipFill>().map(ABlipFillView)
+    }
     /// First `a:highlight` child.
     pub fn highlight(&self) -> Option<HighlightView<'a>> {
         self.0.child::<Highlight>().map(HighlightView)
+    }
+    /// First `a:effectLst` child.
+    pub fn effect_list(&self) -> Option<EffectListView<'a>> {
+        self.0.child::<EffectList>().map(EffectListView)
     }
     /// First `a:gradFill` child.
     pub fn gradient_fill(&self) -> Option<GradientFillView<'a>> {
@@ -24817,6 +25781,20 @@ impl<'a> DefaultRunPropertiesViewMut<'a> {
     pub fn remove_bookmark(&mut self) -> Result<bool, ooxml_core::Error> {
         self.0.remove_attr(DefaultRunProperties::ATTR_BMK)
     }
+    /// First `a:blipFill` child, mutably.
+    pub fn blip_fill_mut(&mut self) -> Option<ABlipFillViewMut<'_>> {
+        self.0.child_mut::<ABlipFill>().map(ABlipFillViewMut)
+    }
+    /// Existing `a:blipFill` child, or a new one in schema position.
+    pub fn get_or_insert_blip_fill(
+        &mut self,
+    ) -> Result<ABlipFillViewMut<'_>, ooxml_core::Error> {
+        self.0.get_or_insert::<ABlipFill>().map(ABlipFillViewMut)
+    }
+    /// Removes the first `a:blipFill` child.
+    pub fn remove_blip_fill(&mut self) -> bool {
+        self.0.remove::<ABlipFill>()
+    }
     /// First `a:highlight` child, mutably.
     pub fn highlight_mut(&mut self) -> Option<HighlightViewMut<'_>> {
         self.0.child_mut::<Highlight>().map(HighlightViewMut)
@@ -24830,6 +25808,20 @@ impl<'a> DefaultRunPropertiesViewMut<'a> {
     /// Removes the first `a:highlight` child.
     pub fn remove_highlight(&mut self) -> bool {
         self.0.remove::<Highlight>()
+    }
+    /// First `a:effectLst` child, mutably.
+    pub fn effect_list_mut(&mut self) -> Option<EffectListViewMut<'_>> {
+        self.0.child_mut::<EffectList>().map(EffectListViewMut)
+    }
+    /// Existing `a:effectLst` child, or a new one in schema position.
+    pub fn get_or_insert_effect_list(
+        &mut self,
+    ) -> Result<EffectListViewMut<'_>, ooxml_core::Error> {
+        self.0.get_or_insert::<EffectList>().map(EffectListViewMut)
+    }
+    /// Removes the first `a:effectLst` child.
+    pub fn remove_effect_list(&mut self) -> bool {
+        self.0.remove::<EffectList>()
     }
     /// First `a:gradFill` child, mutably.
     pub fn gradient_fill_mut(&mut self) -> Option<GradientFillViewMut<'_>> {
@@ -25303,7 +26295,9 @@ impl ooxml_core::ElementSpec for EndParagraphRunProperties {
         ],
     );
 }
+impl ooxml_core::ChildOf<EndParagraphRunProperties> for ABlipFill {}
 impl ooxml_core::ChildOf<EndParagraphRunProperties> for Highlight {}
+impl ooxml_core::ChildOf<EndParagraphRunProperties> for EffectList {}
 impl ooxml_core::ChildOf<EndParagraphRunProperties> for GradientFill {}
 impl ooxml_core::ChildOf<EndParagraphRunProperties> for HyperlinkOnClick {}
 impl ooxml_core::ChildOf<EndParagraphRunProperties> for HyperlinkOnMouseOver {}
@@ -25495,9 +26489,17 @@ impl<'a> EndParagraphRunPropertiesView<'a> {
     pub fn bookmark(&self) -> Option<&'a str> {
         self.0.attr(EndParagraphRunProperties::ATTR_BMK)
     }
+    /// First `a:blipFill` child.
+    pub fn blip_fill(&self) -> Option<ABlipFillView<'a>> {
+        self.0.child::<ABlipFill>().map(ABlipFillView)
+    }
     /// First `a:highlight` child.
     pub fn highlight(&self) -> Option<HighlightView<'a>> {
         self.0.child::<Highlight>().map(HighlightView)
+    }
+    /// First `a:effectLst` child.
+    pub fn effect_list(&self) -> Option<EffectListView<'a>> {
+        self.0.child::<EffectList>().map(EffectListView)
     }
     /// First `a:gradFill` child.
     pub fn gradient_fill(&self) -> Option<GradientFillView<'a>> {
@@ -25791,6 +26793,20 @@ impl<'a> EndParagraphRunPropertiesViewMut<'a> {
     pub fn remove_bookmark(&mut self) -> Result<bool, ooxml_core::Error> {
         self.0.remove_attr(EndParagraphRunProperties::ATTR_BMK)
     }
+    /// First `a:blipFill` child, mutably.
+    pub fn blip_fill_mut(&mut self) -> Option<ABlipFillViewMut<'_>> {
+        self.0.child_mut::<ABlipFill>().map(ABlipFillViewMut)
+    }
+    /// Existing `a:blipFill` child, or a new one in schema position.
+    pub fn get_or_insert_blip_fill(
+        &mut self,
+    ) -> Result<ABlipFillViewMut<'_>, ooxml_core::Error> {
+        self.0.get_or_insert::<ABlipFill>().map(ABlipFillViewMut)
+    }
+    /// Removes the first `a:blipFill` child.
+    pub fn remove_blip_fill(&mut self) -> bool {
+        self.0.remove::<ABlipFill>()
+    }
     /// First `a:highlight` child, mutably.
     pub fn highlight_mut(&mut self) -> Option<HighlightViewMut<'_>> {
         self.0.child_mut::<Highlight>().map(HighlightViewMut)
@@ -25804,6 +26820,20 @@ impl<'a> EndParagraphRunPropertiesViewMut<'a> {
     /// Removes the first `a:highlight` child.
     pub fn remove_highlight(&mut self) -> bool {
         self.0.remove::<Highlight>()
+    }
+    /// First `a:effectLst` child, mutably.
+    pub fn effect_list_mut(&mut self) -> Option<EffectListViewMut<'_>> {
+        self.0.child_mut::<EffectList>().map(EffectListViewMut)
+    }
+    /// Existing `a:effectLst` child, or a new one in schema position.
+    pub fn get_or_insert_effect_list(
+        &mut self,
+    ) -> Result<EffectListViewMut<'_>, ooxml_core::Error> {
+        self.0.get_or_insert::<EffectList>().map(EffectListViewMut)
+    }
+    /// Removes the first `a:effectLst` child.
+    pub fn remove_effect_list(&mut self) -> bool {
+        self.0.remove::<EffectList>()
     }
     /// First `a:gradFill` child, mutably.
     pub fn gradient_fill_mut(&mut self) -> Option<GradientFillViewMut<'_>> {
@@ -26277,7 +27307,9 @@ impl ooxml_core::ElementSpec for RunProperties {
         ],
     );
 }
+impl ooxml_core::ChildOf<RunProperties> for ABlipFill {}
 impl ooxml_core::ChildOf<RunProperties> for Highlight {}
+impl ooxml_core::ChildOf<RunProperties> for EffectList {}
 impl ooxml_core::ChildOf<RunProperties> for GradientFill {}
 impl ooxml_core::ChildOf<RunProperties> for HyperlinkOnClick {}
 impl ooxml_core::ChildOf<RunProperties> for HyperlinkOnMouseOver {}
@@ -26436,9 +27468,17 @@ impl<'a> RunPropertiesView<'a> {
     pub fn bookmark(&self) -> Option<&'a str> {
         self.0.attr(RunProperties::ATTR_BMK)
     }
+    /// First `a:blipFill` child.
+    pub fn blip_fill(&self) -> Option<ABlipFillView<'a>> {
+        self.0.child::<ABlipFill>().map(ABlipFillView)
+    }
     /// First `a:highlight` child.
     pub fn highlight(&self) -> Option<HighlightView<'a>> {
         self.0.child::<Highlight>().map(HighlightView)
+    }
+    /// First `a:effectLst` child.
+    pub fn effect_list(&self) -> Option<EffectListView<'a>> {
+        self.0.child::<EffectList>().map(EffectListView)
     }
     /// First `a:gradFill` child.
     pub fn gradient_fill(&self) -> Option<GradientFillView<'a>> {
@@ -26681,6 +27721,20 @@ impl<'a> RunPropertiesViewMut<'a> {
     pub fn remove_bookmark(&mut self) -> Result<bool, ooxml_core::Error> {
         self.0.remove_attr(RunProperties::ATTR_BMK)
     }
+    /// First `a:blipFill` child, mutably.
+    pub fn blip_fill_mut(&mut self) -> Option<ABlipFillViewMut<'_>> {
+        self.0.child_mut::<ABlipFill>().map(ABlipFillViewMut)
+    }
+    /// Existing `a:blipFill` child, or a new one in schema position.
+    pub fn get_or_insert_blip_fill(
+        &mut self,
+    ) -> Result<ABlipFillViewMut<'_>, ooxml_core::Error> {
+        self.0.get_or_insert::<ABlipFill>().map(ABlipFillViewMut)
+    }
+    /// Removes the first `a:blipFill` child.
+    pub fn remove_blip_fill(&mut self) -> bool {
+        self.0.remove::<ABlipFill>()
+    }
     /// First `a:highlight` child, mutably.
     pub fn highlight_mut(&mut self) -> Option<HighlightViewMut<'_>> {
         self.0.child_mut::<Highlight>().map(HighlightViewMut)
@@ -26694,6 +27748,20 @@ impl<'a> RunPropertiesViewMut<'a> {
     /// Removes the first `a:highlight` child.
     pub fn remove_highlight(&mut self) -> bool {
         self.0.remove::<Highlight>()
+    }
+    /// First `a:effectLst` child, mutably.
+    pub fn effect_list_mut(&mut self) -> Option<EffectListViewMut<'_>> {
+        self.0.child_mut::<EffectList>().map(EffectListViewMut)
+    }
+    /// Existing `a:effectLst` child, or a new one in schema position.
+    pub fn get_or_insert_effect_list(
+        &mut self,
+    ) -> Result<EffectListViewMut<'_>, ooxml_core::Error> {
+        self.0.get_or_insert::<EffectList>().map(EffectListViewMut)
+    }
+    /// Removes the first `a:effectLst` child.
+    pub fn remove_effect_list(&mut self) -> bool {
+        self.0.remove::<EffectList>()
     }
     /// First `a:gradFill` child, mutably.
     pub fn gradient_fill_mut(&mut self) -> Option<GradientFillViewMut<'_>> {
@@ -33164,6 +34232,7 @@ impl ooxml_core::ElementSpec for UnderlineFill {
         ],
     );
 }
+impl ooxml_core::ChildOf<UnderlineFill> for ABlipFill {}
 impl ooxml_core::ChildOf<UnderlineFill> for GradientFill {}
 impl ooxml_core::ChildOf<UnderlineFill> for NoFill {}
 impl ooxml_core::ChildOf<UnderlineFill> for SolidFill {}
@@ -33171,6 +34240,10 @@ impl ooxml_core::ChildOf<UnderlineFill> for SolidFill {}
 #[derive(Clone, Debug)]
 pub struct UnderlineFillView<'a>(pub ooxml_core::Lens<'a, UnderlineFill>);
 impl<'a> UnderlineFillView<'a> {
+    /// First `a:blipFill` child.
+    pub fn blip_fill(&self) -> Option<ABlipFillView<'a>> {
+        self.0.child::<ABlipFill>().map(ABlipFillView)
+    }
     /// First `a:gradFill` child.
     pub fn gradient_fill(&self) -> Option<GradientFillView<'a>> {
         self.0.child::<GradientFill>().map(GradientFillView)
@@ -33195,6 +34268,20 @@ impl<'a> UnderlineFillViewMut<'a> {
     /// Read-only view of the same node.
     pub fn as_view(&self) -> UnderlineFillView<'_> {
         UnderlineFillView(self.0.as_lens())
+    }
+    /// First `a:blipFill` child, mutably.
+    pub fn blip_fill_mut(&mut self) -> Option<ABlipFillViewMut<'_>> {
+        self.0.child_mut::<ABlipFill>().map(ABlipFillViewMut)
+    }
+    /// Existing `a:blipFill` child, or a new one in schema position.
+    pub fn get_or_insert_blip_fill(
+        &mut self,
+    ) -> Result<ABlipFillViewMut<'_>, ooxml_core::Error> {
+        self.0.get_or_insert::<ABlipFill>().map(ABlipFillViewMut)
+    }
+    /// Removes the first `a:blipFill` child.
+    pub fn remove_blip_fill(&mut self) -> bool {
+        self.0.remove::<ABlipFill>()
     }
     /// First `a:gradFill` child, mutably.
     pub fn gradient_fill_mut(&mut self) -> Option<GradientFillViewMut<'_>> {
@@ -41148,7 +42235,7 @@ impl ooxml_core::ElementSpec for Picture {
         ],
     );
 }
-impl ooxml_core::ChildOf<Picture> for BlipFill {}
+impl ooxml_core::ChildOf<Picture> for XdrBlipFill {}
 impl ooxml_core::ChildOf<Picture> for ShapeProperties {}
 impl ooxml_core::ChildOf<Picture> for NonVisualPictureProperties {}
 /// Read-only view of [`Picture`].
@@ -41169,8 +42256,8 @@ impl<'a> PictureView<'a> {
             )
     }
     /// First `xdr:blipFill` child.
-    pub fn blip_fill(&self) -> Option<BlipFillView<'a>> {
-        self.0.child::<BlipFill>().map(BlipFillView)
+    pub fn blip_fill(&self) -> Option<XdrBlipFillView<'a>> {
+        self.0.child::<XdrBlipFill>().map(XdrBlipFillView)
     }
     /// First `xdr:spPr` child.
     pub fn shape_properties(&self) -> Option<ShapePropertiesView<'a>> {
@@ -41212,18 +42299,18 @@ impl<'a> PictureViewMut<'a> {
         self.0.remove_attr(Picture::ATTR_F_PUBLISHED)
     }
     /// First `xdr:blipFill` child, mutably.
-    pub fn blip_fill_mut(&mut self) -> Option<BlipFillViewMut<'_>> {
-        self.0.child_mut::<BlipFill>().map(BlipFillViewMut)
+    pub fn blip_fill_mut(&mut self) -> Option<XdrBlipFillViewMut<'_>> {
+        self.0.child_mut::<XdrBlipFill>().map(XdrBlipFillViewMut)
     }
     /// Existing `xdr:blipFill` child, or a new one in schema position.
     pub fn get_or_insert_blip_fill(
         &mut self,
-    ) -> Result<BlipFillViewMut<'_>, ooxml_core::Error> {
-        self.0.get_or_insert::<BlipFill>().map(BlipFillViewMut)
+    ) -> Result<XdrBlipFillViewMut<'_>, ooxml_core::Error> {
+        self.0.get_or_insert::<XdrBlipFill>().map(XdrBlipFillViewMut)
     }
     /// Removes the first `xdr:blipFill` child.
     pub fn remove_blip_fill(&mut self) -> bool {
-        self.0.remove::<BlipFill>()
+        self.0.remove::<XdrBlipFill>()
     }
     /// First `xdr:spPr` child, mutably.
     pub fn shape_properties_mut(&mut self) -> Option<ShapePropertiesViewMut<'_>> {
@@ -42010,11 +43097,16 @@ const _: () = ooxml_core::schema::assert_child::<ThemeElements, ColorScheme>();
 const _: () = ooxml_core::schema::assert_child::<ThemeElements, FontScheme>();
 const _: () = ooxml_core::schema::assert_child::<ThemeElements, ExtensionList>();
 const _: () = ooxml_core::schema::assert_spec::<Blip>();
-const _: () = ooxml_core::schema::assert_spec::<BlipFill>();
-const _: () = ooxml_core::schema::assert_child::<BlipFill, Blip>();
-const _: () = ooxml_core::schema::assert_child::<BlipFill, Stretch>();
+const _: () = ooxml_core::schema::assert_spec::<ABlipFill>();
+const _: () = ooxml_core::schema::assert_child::<ABlipFill, Blip>();
+const _: () = ooxml_core::schema::assert_child::<ABlipFill, Stretch>();
+const _: () = ooxml_core::schema::assert_spec::<XdrBlipFill>();
+const _: () = ooxml_core::schema::assert_child::<XdrBlipFill, Blip>();
+const _: () = ooxml_core::schema::assert_child::<XdrBlipFill, Stretch>();
 const _: () = ooxml_core::schema::assert_spec::<ChartShapeProperties>();
+const _: () = ooxml_core::schema::assert_child::<ChartShapeProperties, ABlipFill>();
 const _: () = ooxml_core::schema::assert_child::<ChartShapeProperties, CustomGeometry>();
+const _: () = ooxml_core::schema::assert_child::<ChartShapeProperties, EffectList>();
 const _: () = ooxml_core::schema::assert_child::<ChartShapeProperties, GradientFill>();
 const _: () = ooxml_core::schema::assert_child::<ChartShapeProperties, Outline>();
 const _: () = ooxml_core::schema::assert_child::<ChartShapeProperties, NoFill>();
@@ -42157,8 +43249,12 @@ const _: () = ooxml_core::schema::assert_child::<
     DgmDataModelExtensionList,
     DataModelExtension,
 >();
+const _: () = ooxml_core::schema::assert_spec::<EffectList>();
+const _: () = ooxml_core::schema::assert_child::<EffectList, InnerShadow>();
+const _: () = ooxml_core::schema::assert_child::<EffectList, OuterShadow>();
 const _: () = ooxml_core::schema::assert_spec::<MasterColorMapping>();
 const _: () = ooxml_core::schema::assert_spec::<FillProperties>();
+const _: () = ooxml_core::schema::assert_child::<FillProperties, ABlipFill>();
 const _: () = ooxml_core::schema::assert_child::<FillProperties, GradientFill>();
 const _: () = ooxml_core::schema::assert_child::<FillProperties, NoFill>();
 const _: () = ooxml_core::schema::assert_child::<FillProperties, SolidFill>();
@@ -42363,6 +43459,13 @@ const _: () = ooxml_core::schema::assert_child::<
     HyperlinkExtensionList,
     HyperlinkExtension,
 >();
+const _: () = ooxml_core::schema::assert_spec::<InnerShadow>();
+const _: () = ooxml_core::schema::assert_child::<InnerShadow, HslColor>();
+const _: () = ooxml_core::schema::assert_child::<InnerShadow, PresetColor>();
+const _: () = ooxml_core::schema::assert_child::<InnerShadow, RgbColorModelHex>();
+const _: () = ooxml_core::schema::assert_child::<InnerShadow, RgbColorModelPercentage>();
+const _: () = ooxml_core::schema::assert_child::<InnerShadow, SchemeColor>();
+const _: () = ooxml_core::schema::assert_child::<InnerShadow, SystemColor>();
 const _: () = ooxml_core::schema::assert_spec::<InverseGamma>();
 const _: () = ooxml_core::schema::assert_spec::<Inverse>();
 const _: () = ooxml_core::schema::assert_spec::<HeadEnd>();
@@ -42455,6 +43558,13 @@ const _: () = ooxml_core::schema::assert_spec::<ExtensionList>();
 const _: () = ooxml_core::schema::assert_child::<ExtensionList, Extension>();
 const _: () = ooxml_core::schema::assert_spec::<Theme>();
 const _: () = ooxml_core::schema::assert_child::<Theme, ThemeElements>();
+const _: () = ooxml_core::schema::assert_spec::<OuterShadow>();
+const _: () = ooxml_core::schema::assert_child::<OuterShadow, HslColor>();
+const _: () = ooxml_core::schema::assert_child::<OuterShadow, PresetColor>();
+const _: () = ooxml_core::schema::assert_child::<OuterShadow, RgbColorModelHex>();
+const _: () = ooxml_core::schema::assert_child::<OuterShadow, RgbColorModelPercentage>();
+const _: () = ooxml_core::schema::assert_child::<OuterShadow, SchemeColor>();
+const _: () = ooxml_core::schema::assert_child::<OuterShadow, SystemColor>();
 const _: () = ooxml_core::schema::assert_spec::<Blue>();
 const _: () = ooxml_core::schema::assert_spec::<BlueModulation>();
 const _: () = ooxml_core::schema::assert_spec::<BlueOffset>();
@@ -42646,7 +43756,9 @@ const _: () = ooxml_core::schema::assert_child::<SchemeColor, HueModulation>();
 const _: () = ooxml_core::schema::assert_spec::<ShapeLocks>();
 const _: () = ooxml_core::schema::assert_child::<ShapeLocks, ExtensionList>();
 const _: () = ooxml_core::schema::assert_spec::<ShapeProperties>();
+const _: () = ooxml_core::schema::assert_child::<ShapeProperties, ABlipFill>();
 const _: () = ooxml_core::schema::assert_child::<ShapeProperties, CustomGeometry>();
+const _: () = ooxml_core::schema::assert_child::<ShapeProperties, EffectList>();
 const _: () = ooxml_core::schema::assert_child::<ShapeProperties, GradientFill>();
 const _: () = ooxml_core::schema::assert_child::<ShapeProperties, Outline>();
 const _: () = ooxml_core::schema::assert_child::<ShapeProperties, NoFill>();
@@ -42724,6 +43836,7 @@ const _: () = ooxml_core::schema::assert_child::<TableCellBorders, LeftBorder>()
 const _: () = ooxml_core::schema::assert_child::<TableCellBorders, RightBorder>();
 const _: () = ooxml_core::schema::assert_child::<TableCellBorders, TopBorder>();
 const _: () = ooxml_core::schema::assert_spec::<TableCellProperties>();
+const _: () = ooxml_core::schema::assert_child::<TableCellProperties, ABlipFill>();
 const _: () = ooxml_core::schema::assert_child::<TableCellProperties, GradientFill>();
 const _: () = ooxml_core::schema::assert_child::<
     TableCellProperties,
@@ -42776,6 +43889,8 @@ const _: () = ooxml_core::schema::assert_spec::<WholeTable>();
 const _: () = ooxml_core::schema::assert_child::<WholeTable, TableCellStyle>();
 const _: () = ooxml_core::schema::assert_child::<WholeTable, TableCellTextStyle>();
 const _: () = ooxml_core::schema::assert_spec::<TableProperties>();
+const _: () = ooxml_core::schema::assert_child::<TableProperties, ABlipFill>();
+const _: () = ooxml_core::schema::assert_child::<TableProperties, EffectList>();
 const _: () = ooxml_core::schema::assert_child::<TableProperties, GradientFill>();
 const _: () = ooxml_core::schema::assert_child::<TableProperties, NoFill>();
 const _: () = ooxml_core::schema::assert_child::<TableProperties, ExtensionList>();
@@ -42839,7 +43954,9 @@ const _: () = ooxml_core::schema::assert_spec::<BulletSizePoints>();
 const _: () = ooxml_core::schema::assert_spec::<BulletFontText>();
 const _: () = ooxml_core::schema::assert_spec::<CharacterBullet>();
 const _: () = ooxml_core::schema::assert_spec::<DefaultRunProperties>();
+const _: () = ooxml_core::schema::assert_child::<DefaultRunProperties, ABlipFill>();
 const _: () = ooxml_core::schema::assert_child::<DefaultRunProperties, Highlight>();
+const _: () = ooxml_core::schema::assert_child::<DefaultRunProperties, EffectList>();
 const _: () = ooxml_core::schema::assert_child::<DefaultRunProperties, GradientFill>();
 const _: () = ooxml_core::schema::assert_child::<
     DefaultRunProperties,
@@ -42871,7 +43988,12 @@ const _: () = ooxml_core::schema::assert_child::<
     UnderlineFollowsText,
 >();
 const _: () = ooxml_core::schema::assert_spec::<EndParagraphRunProperties>();
+const _: () = ooxml_core::schema::assert_child::<EndParagraphRunProperties, ABlipFill>();
 const _: () = ooxml_core::schema::assert_child::<EndParagraphRunProperties, Highlight>();
+const _: () = ooxml_core::schema::assert_child::<
+    EndParagraphRunProperties,
+    EffectList,
+>();
 const _: () = ooxml_core::schema::assert_child::<
     EndParagraphRunProperties,
     GradientFill,
@@ -42918,7 +44040,9 @@ const _: () = ooxml_core::schema::assert_child::<
     UnderlineFollowsText,
 >();
 const _: () = ooxml_core::schema::assert_spec::<RunProperties>();
+const _: () = ooxml_core::schema::assert_child::<RunProperties, ABlipFill>();
 const _: () = ooxml_core::schema::assert_child::<RunProperties, Highlight>();
+const _: () = ooxml_core::schema::assert_child::<RunProperties, EffectList>();
 const _: () = ooxml_core::schema::assert_child::<RunProperties, GradientFill>();
 const _: () = ooxml_core::schema::assert_child::<RunProperties, HyperlinkOnClick>();
 const _: () = ooxml_core::schema::assert_child::<RunProperties, HyperlinkOnMouseOver>();
@@ -43676,6 +44800,7 @@ const _: () = ooxml_core::schema::assert_spec::<TabStopList>();
 const _: () = ooxml_core::schema::assert_child::<TabStopList, TabStop>();
 const _: () = ooxml_core::schema::assert_spec::<UnderlineFillText>();
 const _: () = ooxml_core::schema::assert_spec::<UnderlineFill>();
+const _: () = ooxml_core::schema::assert_child::<UnderlineFill, ABlipFill>();
 const _: () = ooxml_core::schema::assert_child::<UnderlineFill, GradientFill>();
 const _: () = ooxml_core::schema::assert_child::<UnderlineFill, NoFill>();
 const _: () = ooxml_core::schema::assert_child::<UnderlineFill, SolidFill>();
@@ -43995,7 +45120,7 @@ const _: () = ooxml_core::schema::assert_child::<OneCellAnchor, GroupShape>();
 const _: () = ooxml_core::schema::assert_child::<OneCellAnchor, FromMarker>();
 const _: () = ooxml_core::schema::assert_child::<OneCellAnchor, Picture>();
 const _: () = ooxml_core::schema::assert_spec::<Picture>();
-const _: () = ooxml_core::schema::assert_child::<Picture, BlipFill>();
+const _: () = ooxml_core::schema::assert_child::<Picture, XdrBlipFill>();
 const _: () = ooxml_core::schema::assert_child::<Picture, ShapeProperties>();
 const _: () = ooxml_core::schema::assert_child::<Picture, NonVisualPictureProperties>();
 const _: () = ooxml_core::schema::assert_spec::<NonVisualPictureProperties>();

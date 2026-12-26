@@ -441,6 +441,17 @@
   `dsp:sp` becomes `DspShape`). Existing generated names on main are
   preserved, including `dml::TextBody`, `dml::RowIdIdentifier`, and
   `pml::SectionList`.
+- **Post-acceptance note (2026-12-26, slide backgrounds — a public rename;
+  requested by G6):** `dml.toml` gains
+  `a:CT_BlipFillProperties/a:blipFill` (the `a:blipFill` under `p:bgPr`).
+  Its `ClassName` (`BlipFill`) collides with the allowlisted
+  `a:CT_BlipFillProperties2/xdr:blipFill`, so the collision rule prefixes
+  both: the new marker is `dml::ABlipFill` and the existing `dml::BlipFill`
+  becomes `dml::XdrBlipFill`. No crate used `dml::BlipFill` (docx uses
+  `wml::BlipFill`, pptx `pml::BlipFill`). The same change also adds
+  `a:CT_EffectList/a:effectLst` (`dml::EffectList`) and, to `pml.toml`,
+  `p:CT_Background/p:bg` (`pml::Background`) and
+  `p:CT_BackgroundProperties/p:bgPr` (`pml::BackgroundProperties`).
 
 Every claim marked *(spike)* was checked by running code in
 `spikes/adr-0002/` on rustc 1.99.1; see its README.

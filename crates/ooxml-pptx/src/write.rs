@@ -27,15 +27,19 @@ mod part;
 pub(crate) use part::EditPart;
 
 mod table;
+mod table_add;
 pub use table::{CellFill, Edge, Line, Side, TableColor, TableFlag, TableMut};
 pub(crate) use table::TableSession;
 
+mod add_shape;
 mod picture;
 mod preset_geometry;
 mod shape_properties;
+mod slide_settings;
 mod slide_number;
 mod text_box;
-pub use shape_properties::{GroupMut, ShapeFill};
+pub use shape_properties::{GroupMut, ShadowKind, ShadowSpec, ShapeFill};
+pub use slide_settings::SlideBackground;
 mod smartart;
 pub use smartart::{CacheReport, SmartArtMut, SmartArtNode};
 

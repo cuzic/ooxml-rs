@@ -1300,6 +1300,10 @@ impl ooxml_core::ElementSpec for GroupShapeProperties {
     );
 }
 #[cfg(all(feature = "pml", feature = "dml"))]
+impl ooxml_core::ChildOf<GroupShapeProperties> for super::dml::ABlipFill {}
+#[cfg(all(feature = "pml", feature = "dml"))]
+impl ooxml_core::ChildOf<GroupShapeProperties> for super::dml::EffectList {}
+#[cfg(all(feature = "pml", feature = "dml"))]
 impl ooxml_core::ChildOf<GroupShapeProperties> for super::dml::GradientFill {}
 #[cfg(all(feature = "pml", feature = "dml"))]
 impl ooxml_core::ChildOf<GroupShapeProperties> for super::dml::TransformGroup {}
@@ -1318,6 +1322,16 @@ impl<'a> GroupShapePropertiesView<'a> {
         &self,
     ) -> Option<ooxml_core::EnumValue<'a, BlackWhiteModeValues>> {
         self.0.attr_enum(GroupShapeProperties::ATTR_BW_MODE)
+    }
+    #[cfg(feature = "dml")]
+    /// First `a:blipFill` child.
+    pub fn blip_fill(&self) -> Option<super::dml::ABlipFillView<'a>> {
+        self.0.child::<super::dml::ABlipFill>().map(super::dml::ABlipFillView)
+    }
+    #[cfg(feature = "dml")]
+    /// First `a:effectLst` child.
+    pub fn effect_list(&self) -> Option<super::dml::EffectListView<'a>> {
+        self.0.child::<super::dml::EffectList>().map(super::dml::EffectListView)
     }
     #[cfg(feature = "dml")]
     /// First `a:gradFill` child.
@@ -1373,6 +1387,42 @@ impl<'a> GroupShapePropertiesViewMut<'a> {
     /// Removes `bwMode`.
     pub fn remove_black_white_mode(&mut self) -> Result<bool, ooxml_core::Error> {
         self.0.remove_attr(GroupShapeProperties::ATTR_BW_MODE)
+    }
+    #[cfg(feature = "dml")]
+    /// First `a:blipFill` child, mutably.
+    pub fn blip_fill_mut(&mut self) -> Option<super::dml::ABlipFillViewMut<'_>> {
+        self.0.child_mut::<super::dml::ABlipFill>().map(super::dml::ABlipFillViewMut)
+    }
+    #[cfg(feature = "dml")]
+    /// Existing `a:blipFill` child, or a new one in schema position.
+    pub fn get_or_insert_blip_fill(
+        &mut self,
+    ) -> Result<super::dml::ABlipFillViewMut<'_>, ooxml_core::Error> {
+        self.0.get_or_insert::<super::dml::ABlipFill>().map(super::dml::ABlipFillViewMut)
+    }
+    #[cfg(feature = "dml")]
+    /// Removes the first `a:blipFill` child.
+    pub fn remove_blip_fill(&mut self) -> bool {
+        self.0.remove::<super::dml::ABlipFill>()
+    }
+    #[cfg(feature = "dml")]
+    /// First `a:effectLst` child, mutably.
+    pub fn effect_list_mut(&mut self) -> Option<super::dml::EffectListViewMut<'_>> {
+        self.0.child_mut::<super::dml::EffectList>().map(super::dml::EffectListViewMut)
+    }
+    #[cfg(feature = "dml")]
+    /// Existing `a:effectLst` child, or a new one in schema position.
+    pub fn get_or_insert_effect_list(
+        &mut self,
+    ) -> Result<super::dml::EffectListViewMut<'_>, ooxml_core::Error> {
+        self.0
+            .get_or_insert::<super::dml::EffectList>()
+            .map(super::dml::EffectListViewMut)
+    }
+    #[cfg(feature = "dml")]
+    /// Removes the first `a:effectLst` child.
+    pub fn remove_effect_list(&mut self) -> bool {
+        self.0.remove::<super::dml::EffectList>()
     }
     #[cfg(feature = "dml")]
     /// First `a:gradFill` child, mutably.
@@ -1839,6 +1889,116 @@ impl<'a> NonVisualShapeDrawingPropertiesViewMut<'a> {
         self.0.remove::<super::dml::ShapeLocks>()
     }
 }
+/// `a:CT_NonVisualGraphicFrameProperties/p:cNvGraphicFramePr` — Non-Visual Graphic Frame Drawing Properties.
+#[derive(Debug)]
+pub enum NonVisualGraphicFrameDrawingProperties {}
+impl ooxml_core::ElementSpec for NonVisualGraphicFrameDrawingProperties {
+    const QNAME: ooxml_core::QName = ooxml_core::QName::new(NS_P, "cNvGraphicFramePr");
+    const SDK_NAME: &'static str = "a:CT_NonVisualGraphicFrameProperties/p:cNvGraphicFramePr";
+    const ATTRS: &'static [ooxml_core::AttrSpec] = &[];
+    const CONTENT: ooxml_core::Content = ooxml_core::Content::Slots(
+        &[
+            ooxml_core::Slot {
+                names: &[ooxml_core::QName::new(NS_A, "graphicFrameLocks")],
+                wildcard: None,
+                max_each: Some(1),
+                max_total: Some(1),
+            },
+            ooxml_core::Slot {
+                names: &[ooxml_core::QName::new(NS_A, "extLst")],
+                wildcard: None,
+                max_each: Some(1),
+                max_total: Some(1),
+            },
+        ],
+    );
+}
+#[cfg(all(feature = "pml", feature = "dml"))]
+impl ooxml_core::ChildOf<NonVisualGraphicFrameDrawingProperties>
+for super::dml::GraphicFrameLocks {}
+#[cfg(all(feature = "pml", feature = "dml"))]
+impl ooxml_core::ChildOf<NonVisualGraphicFrameDrawingProperties>
+for super::dml::ExtensionList {}
+/// Read-only view of [`NonVisualGraphicFrameDrawingProperties`].
+#[derive(Clone, Debug)]
+pub struct NonVisualGraphicFrameDrawingPropertiesView<'a>(
+    pub ooxml_core::Lens<'a, NonVisualGraphicFrameDrawingProperties>,
+);
+impl<'a> NonVisualGraphicFrameDrawingPropertiesView<'a> {
+    #[cfg(feature = "dml")]
+    /// First `a:graphicFrameLocks` child.
+    pub fn graphic_frame_locks(&self) -> Option<super::dml::GraphicFrameLocksView<'a>> {
+        self.0
+            .child::<super::dml::GraphicFrameLocks>()
+            .map(super::dml::GraphicFrameLocksView)
+    }
+    #[cfg(feature = "dml")]
+    /// First `a:extLst` child.
+    pub fn extension_list(&self) -> Option<super::dml::ExtensionListView<'a>> {
+        self.0.child::<super::dml::ExtensionList>().map(super::dml::ExtensionListView)
+    }
+    /// The underlying raw node.
+    pub fn raw(&self) -> &'a ooxml_core::RawNode {
+        self.0.raw()
+    }
+}
+/// Mutable view of [`NonVisualGraphicFrameDrawingProperties`]. Reads go through [`NonVisualGraphicFrameDrawingPropertiesViewMut::as_view`].
+#[derive(Debug)]
+pub struct NonVisualGraphicFrameDrawingPropertiesViewMut<'a>(
+    pub ooxml_core::LensMut<'a, NonVisualGraphicFrameDrawingProperties>,
+);
+impl<'a> NonVisualGraphicFrameDrawingPropertiesViewMut<'a> {
+    /// Read-only view of the same node.
+    pub fn as_view(&self) -> NonVisualGraphicFrameDrawingPropertiesView<'_> {
+        NonVisualGraphicFrameDrawingPropertiesView(self.0.as_lens())
+    }
+    #[cfg(feature = "dml")]
+    /// First `a:graphicFrameLocks` child, mutably.
+    pub fn graphic_frame_locks_mut(
+        &mut self,
+    ) -> Option<super::dml::GraphicFrameLocksViewMut<'_>> {
+        self.0
+            .child_mut::<super::dml::GraphicFrameLocks>()
+            .map(super::dml::GraphicFrameLocksViewMut)
+    }
+    #[cfg(feature = "dml")]
+    /// Existing `a:graphicFrameLocks` child, or a new one in schema position.
+    pub fn get_or_insert_graphic_frame_locks(
+        &mut self,
+    ) -> Result<super::dml::GraphicFrameLocksViewMut<'_>, ooxml_core::Error> {
+        self.0
+            .get_or_insert::<super::dml::GraphicFrameLocks>()
+            .map(super::dml::GraphicFrameLocksViewMut)
+    }
+    #[cfg(feature = "dml")]
+    /// Removes the first `a:graphicFrameLocks` child.
+    pub fn remove_graphic_frame_locks(&mut self) -> bool {
+        self.0.remove::<super::dml::GraphicFrameLocks>()
+    }
+    #[cfg(feature = "dml")]
+    /// First `a:extLst` child, mutably.
+    pub fn extension_list_mut(
+        &mut self,
+    ) -> Option<super::dml::ExtensionListViewMut<'_>> {
+        self.0
+            .child_mut::<super::dml::ExtensionList>()
+            .map(super::dml::ExtensionListViewMut)
+    }
+    #[cfg(feature = "dml")]
+    /// Existing `a:extLst` child, or a new one in schema position.
+    pub fn get_or_insert_extension_list(
+        &mut self,
+    ) -> Result<super::dml::ExtensionListViewMut<'_>, ooxml_core::Error> {
+        self.0
+            .get_or_insert::<super::dml::ExtensionList>()
+            .map(super::dml::ExtensionListViewMut)
+    }
+    #[cfg(feature = "dml")]
+    /// Removes the first `a:extLst` child.
+    pub fn remove_extension_list(&mut self) -> bool {
+        self.0.remove::<super::dml::ExtensionList>()
+    }
+}
 /// `a:CT_NonVisualPictureProperties/p:cNvPicPr` — Non-Visual Picture Drawing Properties.
 #[derive(Debug)]
 pub enum NonVisualPictureDrawingProperties {}
@@ -2124,7 +2284,11 @@ impl ooxml_core::ElementSpec for ShapeProperties {
     );
 }
 #[cfg(all(feature = "pml", feature = "dml"))]
+impl ooxml_core::ChildOf<ShapeProperties> for super::dml::ABlipFill {}
+#[cfg(all(feature = "pml", feature = "dml"))]
 impl ooxml_core::ChildOf<ShapeProperties> for super::dml::CustomGeometry {}
+#[cfg(all(feature = "pml", feature = "dml"))]
+impl ooxml_core::ChildOf<ShapeProperties> for super::dml::EffectList {}
 #[cfg(all(feature = "pml", feature = "dml"))]
 impl ooxml_core::ChildOf<ShapeProperties> for super::dml::GradientFill {}
 #[cfg(all(feature = "pml", feature = "dml"))]
@@ -2148,9 +2312,19 @@ impl<'a> ShapePropertiesView<'a> {
         self.0.attr_enum(ShapeProperties::ATTR_BW_MODE)
     }
     #[cfg(feature = "dml")]
+    /// First `a:blipFill` child.
+    pub fn blip_fill(&self) -> Option<super::dml::ABlipFillView<'a>> {
+        self.0.child::<super::dml::ABlipFill>().map(super::dml::ABlipFillView)
+    }
+    #[cfg(feature = "dml")]
     /// First `a:custGeom` child.
     pub fn custom_geometry(&self) -> Option<super::dml::CustomGeometryView<'a>> {
         self.0.child::<super::dml::CustomGeometry>().map(super::dml::CustomGeometryView)
+    }
+    #[cfg(feature = "dml")]
+    /// First `a:effectLst` child.
+    pub fn effect_list(&self) -> Option<super::dml::EffectListView<'a>> {
+        self.0.child::<super::dml::EffectList>().map(super::dml::EffectListView)
     }
     #[cfg(feature = "dml")]
     /// First `a:gradFill` child.
@@ -2205,6 +2379,42 @@ impl<'a> ShapePropertiesViewMut<'a> {
     /// Removes `bwMode`.
     pub fn remove_black_white_mode(&mut self) -> Result<bool, ooxml_core::Error> {
         self.0.remove_attr(ShapeProperties::ATTR_BW_MODE)
+    }
+    #[cfg(feature = "dml")]
+    /// First `a:blipFill` child, mutably.
+    pub fn blip_fill_mut(&mut self) -> Option<super::dml::ABlipFillViewMut<'_>> {
+        self.0.child_mut::<super::dml::ABlipFill>().map(super::dml::ABlipFillViewMut)
+    }
+    #[cfg(feature = "dml")]
+    /// Existing `a:blipFill` child, or a new one in schema position.
+    pub fn get_or_insert_blip_fill(
+        &mut self,
+    ) -> Result<super::dml::ABlipFillViewMut<'_>, ooxml_core::Error> {
+        self.0.get_or_insert::<super::dml::ABlipFill>().map(super::dml::ABlipFillViewMut)
+    }
+    #[cfg(feature = "dml")]
+    /// Removes the first `a:blipFill` child.
+    pub fn remove_blip_fill(&mut self) -> bool {
+        self.0.remove::<super::dml::ABlipFill>()
+    }
+    #[cfg(feature = "dml")]
+    /// First `a:effectLst` child, mutably.
+    pub fn effect_list_mut(&mut self) -> Option<super::dml::EffectListViewMut<'_>> {
+        self.0.child_mut::<super::dml::EffectList>().map(super::dml::EffectListViewMut)
+    }
+    #[cfg(feature = "dml")]
+    /// Existing `a:effectLst` child, or a new one in schema position.
+    pub fn get_or_insert_effect_list(
+        &mut self,
+    ) -> Result<super::dml::EffectListViewMut<'_>, ooxml_core::Error> {
+        self.0
+            .get_or_insert::<super::dml::EffectList>()
+            .map(super::dml::EffectListViewMut)
+    }
+    #[cfg(feature = "dml")]
+    /// Removes the first `a:effectLst` child.
+    pub fn remove_effect_list(&mut self) -> bool {
+        self.0.remove::<super::dml::EffectList>()
     }
     #[cfg(feature = "dml")]
     /// First `a:gradFill` child, mutably.
@@ -5386,6 +5596,312 @@ impl<'a> ApplicationNonVisualDrawingPropertiesViewMut<'a> {
         self.0.remove_attr(ApplicationNonVisualDrawingProperties::ATTR_USER_DRAWN)
     }
 }
+/// `p:CT_Background/p:bg` — Slide Background.
+#[derive(Debug)]
+pub enum Background {}
+impl Background {
+    /// `bwMode`
+    pub const ATTR_BW_MODE: ooxml_core::QName = ooxml_core::QName::new("", "bwMode");
+}
+impl ooxml_core::ElementSpec for Background {
+    const QNAME: ooxml_core::QName = ooxml_core::QName::new(NS_P, "bg");
+    const SDK_NAME: &'static str = "p:CT_Background/p:bg";
+    const ATTRS: &'static [ooxml_core::AttrSpec] = &[
+        ooxml_core::AttrSpec {
+            name: Background::ATTR_BW_MODE,
+            ty: ooxml_core::SimpleType::Enum(
+                <BlackWhiteModeValues as ooxml_core::EnumType>::VALUES,
+            ),
+            default: Some("white"),
+        },
+    ];
+    const CONTENT: ooxml_core::Content = ooxml_core::Content::Slots(
+        &[
+            ooxml_core::Slot {
+                names: &[
+                    ooxml_core::QName::new(NS_P, "bgPr"),
+                    ooxml_core::QName::new(NS_P, "bgRef"),
+                ],
+                wildcard: None,
+                max_each: Some(1),
+                max_total: Some(1),
+            },
+        ],
+    );
+}
+impl ooxml_core::ChildOf<Background> for BackgroundProperties {}
+/// Read-only view of [`Background`].
+#[derive(Clone, Debug)]
+pub struct BackgroundView<'a>(pub ooxml_core::Lens<'a, Background>);
+impl<'a> BackgroundView<'a> {
+    /// `bwMode` — Black and White Mode (default `white`)
+    pub fn black_white_mode(&self) -> ooxml_core::EnumValue<'a, BlackWhiteModeValues> {
+        self.0.attr_enum_or(Background::ATTR_BW_MODE, "white")
+    }
+    /// First `p:bgPr` child.
+    pub fn background_properties(&self) -> Option<BackgroundPropertiesView<'a>> {
+        self.0.child::<BackgroundProperties>().map(BackgroundPropertiesView)
+    }
+    /// The underlying raw node.
+    pub fn raw(&self) -> &'a ooxml_core::RawNode {
+        self.0.raw()
+    }
+}
+/// Mutable view of [`Background`]. Reads go through [`BackgroundViewMut::as_view`].
+#[derive(Debug)]
+pub struct BackgroundViewMut<'a>(pub ooxml_core::LensMut<'a, Background>);
+impl<'a> BackgroundViewMut<'a> {
+    /// Read-only view of the same node.
+    pub fn as_view(&self) -> BackgroundView<'_> {
+        BackgroundView(self.0.as_lens())
+    }
+    /// Sets `bwMode` — Black and White Mode (default `white`)
+    pub fn set_black_white_mode(
+        &mut self,
+        v: BlackWhiteModeValues,
+    ) -> Result<(), ooxml_core::Error> {
+        self.0.set_attr(Background::ATTR_BW_MODE, ooxml_core::EnumType::as_str(v))
+    }
+    /// Removes `bwMode`.
+    pub fn remove_black_white_mode(&mut self) -> Result<bool, ooxml_core::Error> {
+        self.0.remove_attr(Background::ATTR_BW_MODE)
+    }
+    /// First `p:bgPr` child, mutably.
+    pub fn background_properties_mut(
+        &mut self,
+    ) -> Option<BackgroundPropertiesViewMut<'_>> {
+        self.0.child_mut::<BackgroundProperties>().map(BackgroundPropertiesViewMut)
+    }
+    /// Existing `p:bgPr` child, or a new one in schema position.
+    pub fn get_or_insert_background_properties(
+        &mut self,
+    ) -> Result<BackgroundPropertiesViewMut<'_>, ooxml_core::Error> {
+        self.0.get_or_insert::<BackgroundProperties>().map(BackgroundPropertiesViewMut)
+    }
+    /// Removes the first `p:bgPr` child.
+    pub fn remove_background_properties(&mut self) -> bool {
+        self.0.remove::<BackgroundProperties>()
+    }
+}
+/// `p:CT_BackgroundProperties/p:bgPr` — Background Properties.
+#[derive(Debug)]
+pub enum BackgroundProperties {}
+impl BackgroundProperties {
+    /// `shadeToTitle`
+    pub const ATTR_SHADE_TO_TITLE: ooxml_core::QName = ooxml_core::QName::new(
+        "",
+        "shadeToTitle",
+    );
+}
+impl ooxml_core::ElementSpec for BackgroundProperties {
+    const QNAME: ooxml_core::QName = ooxml_core::QName::new(NS_P, "bgPr");
+    const SDK_NAME: &'static str = "p:CT_BackgroundProperties/p:bgPr";
+    const ATTRS: &'static [ooxml_core::AttrSpec] = &[
+        ooxml_core::AttrSpec {
+            name: BackgroundProperties::ATTR_SHADE_TO_TITLE,
+            ty: ooxml_core::SimpleType::Boolean,
+            default: Some("false"),
+        },
+    ];
+    const CONTENT: ooxml_core::Content = ooxml_core::Content::Slots(
+        &[
+            ooxml_core::Slot {
+                names: &[
+                    ooxml_core::QName::new(NS_A, "noFill"),
+                    ooxml_core::QName::new(NS_A, "solidFill"),
+                    ooxml_core::QName::new(NS_A, "gradFill"),
+                    ooxml_core::QName::new(NS_A, "blipFill"),
+                    ooxml_core::QName::new(NS_A, "pattFill"),
+                ],
+                wildcard: None,
+                max_each: Some(1),
+                max_total: Some(1),
+            },
+            ooxml_core::Slot {
+                names: &[
+                    ooxml_core::QName::new(NS_A, "effectLst"),
+                    ooxml_core::QName::new(NS_A, "effectDag"),
+                ],
+                wildcard: None,
+                max_each: Some(1),
+                max_total: Some(1),
+            },
+            ooxml_core::Slot {
+                names: &[ooxml_core::QName::new(NS_P, "extLst")],
+                wildcard: None,
+                max_each: Some(1),
+                max_total: Some(1),
+            },
+        ],
+    );
+}
+#[cfg(all(feature = "pml", feature = "dml"))]
+impl ooxml_core::ChildOf<BackgroundProperties> for super::dml::ABlipFill {}
+#[cfg(all(feature = "pml", feature = "dml"))]
+impl ooxml_core::ChildOf<BackgroundProperties> for super::dml::EffectList {}
+#[cfg(all(feature = "pml", feature = "dml"))]
+impl ooxml_core::ChildOf<BackgroundProperties> for super::dml::GradientFill {}
+#[cfg(all(feature = "pml", feature = "dml"))]
+impl ooxml_core::ChildOf<BackgroundProperties> for super::dml::NoFill {}
+#[cfg(all(feature = "pml", feature = "dml"))]
+impl ooxml_core::ChildOf<BackgroundProperties> for super::dml::SolidFill {}
+/// Read-only view of [`BackgroundProperties`].
+#[derive(Clone, Debug)]
+pub struct BackgroundPropertiesView<'a>(pub ooxml_core::Lens<'a, BackgroundProperties>);
+impl<'a> BackgroundPropertiesView<'a> {
+    /// `shadeToTitle` — Shade to Title (default `false`)
+    pub fn shade_to_title(&self) -> Result<bool, ooxml_core::AttrError> {
+        self.0
+            .attr_parsed_or(
+                BackgroundProperties::ATTR_SHADE_TO_TITLE,
+                "false",
+                ooxml_core::value::parse_bool,
+            )
+    }
+    #[cfg(feature = "dml")]
+    /// First `a:blipFill` child.
+    pub fn blip_fill(&self) -> Option<super::dml::ABlipFillView<'a>> {
+        self.0.child::<super::dml::ABlipFill>().map(super::dml::ABlipFillView)
+    }
+    #[cfg(feature = "dml")]
+    /// First `a:effectLst` child.
+    pub fn effect_list(&self) -> Option<super::dml::EffectListView<'a>> {
+        self.0.child::<super::dml::EffectList>().map(super::dml::EffectListView)
+    }
+    #[cfg(feature = "dml")]
+    /// First `a:gradFill` child.
+    pub fn gradient_fill(&self) -> Option<super::dml::GradientFillView<'a>> {
+        self.0.child::<super::dml::GradientFill>().map(super::dml::GradientFillView)
+    }
+    #[cfg(feature = "dml")]
+    /// First `a:noFill` child.
+    pub fn no_fill(&self) -> Option<super::dml::NoFillView<'a>> {
+        self.0.child::<super::dml::NoFill>().map(super::dml::NoFillView)
+    }
+    #[cfg(feature = "dml")]
+    /// First `a:solidFill` child.
+    pub fn solid_fill(&self) -> Option<super::dml::SolidFillView<'a>> {
+        self.0.child::<super::dml::SolidFill>().map(super::dml::SolidFillView)
+    }
+    /// The underlying raw node.
+    pub fn raw(&self) -> &'a ooxml_core::RawNode {
+        self.0.raw()
+    }
+}
+/// Mutable view of [`BackgroundProperties`]. Reads go through [`BackgroundPropertiesViewMut::as_view`].
+#[derive(Debug)]
+pub struct BackgroundPropertiesViewMut<'a>(
+    pub ooxml_core::LensMut<'a, BackgroundProperties>,
+);
+impl<'a> BackgroundPropertiesViewMut<'a> {
+    /// Read-only view of the same node.
+    pub fn as_view(&self) -> BackgroundPropertiesView<'_> {
+        BackgroundPropertiesView(self.0.as_lens())
+    }
+    /// Sets `shadeToTitle` — Shade to Title (default `false`)
+    pub fn set_shade_to_title(&mut self, v: bool) -> Result<(), ooxml_core::Error> {
+        self.0
+            .set_attr(
+                BackgroundProperties::ATTR_SHADE_TO_TITLE,
+                ooxml_core::value::format_bool(v),
+            )
+    }
+    /// Removes `shadeToTitle`.
+    pub fn remove_shade_to_title(&mut self) -> Result<bool, ooxml_core::Error> {
+        self.0.remove_attr(BackgroundProperties::ATTR_SHADE_TO_TITLE)
+    }
+    #[cfg(feature = "dml")]
+    /// First `a:blipFill` child, mutably.
+    pub fn blip_fill_mut(&mut self) -> Option<super::dml::ABlipFillViewMut<'_>> {
+        self.0.child_mut::<super::dml::ABlipFill>().map(super::dml::ABlipFillViewMut)
+    }
+    #[cfg(feature = "dml")]
+    /// Existing `a:blipFill` child, or a new one in schema position.
+    pub fn get_or_insert_blip_fill(
+        &mut self,
+    ) -> Result<super::dml::ABlipFillViewMut<'_>, ooxml_core::Error> {
+        self.0.get_or_insert::<super::dml::ABlipFill>().map(super::dml::ABlipFillViewMut)
+    }
+    #[cfg(feature = "dml")]
+    /// Removes the first `a:blipFill` child.
+    pub fn remove_blip_fill(&mut self) -> bool {
+        self.0.remove::<super::dml::ABlipFill>()
+    }
+    #[cfg(feature = "dml")]
+    /// First `a:effectLst` child, mutably.
+    pub fn effect_list_mut(&mut self) -> Option<super::dml::EffectListViewMut<'_>> {
+        self.0.child_mut::<super::dml::EffectList>().map(super::dml::EffectListViewMut)
+    }
+    #[cfg(feature = "dml")]
+    /// Existing `a:effectLst` child, or a new one in schema position.
+    pub fn get_or_insert_effect_list(
+        &mut self,
+    ) -> Result<super::dml::EffectListViewMut<'_>, ooxml_core::Error> {
+        self.0
+            .get_or_insert::<super::dml::EffectList>()
+            .map(super::dml::EffectListViewMut)
+    }
+    #[cfg(feature = "dml")]
+    /// Removes the first `a:effectLst` child.
+    pub fn remove_effect_list(&mut self) -> bool {
+        self.0.remove::<super::dml::EffectList>()
+    }
+    #[cfg(feature = "dml")]
+    /// First `a:gradFill` child, mutably.
+    pub fn gradient_fill_mut(&mut self) -> Option<super::dml::GradientFillViewMut<'_>> {
+        self.0
+            .child_mut::<super::dml::GradientFill>()
+            .map(super::dml::GradientFillViewMut)
+    }
+    #[cfg(feature = "dml")]
+    /// Existing `a:gradFill` child, or a new one in schema position.
+    pub fn get_or_insert_gradient_fill(
+        &mut self,
+    ) -> Result<super::dml::GradientFillViewMut<'_>, ooxml_core::Error> {
+        self.0
+            .get_or_insert::<super::dml::GradientFill>()
+            .map(super::dml::GradientFillViewMut)
+    }
+    #[cfg(feature = "dml")]
+    /// Removes the first `a:gradFill` child.
+    pub fn remove_gradient_fill(&mut self) -> bool {
+        self.0.remove::<super::dml::GradientFill>()
+    }
+    #[cfg(feature = "dml")]
+    /// First `a:noFill` child, mutably.
+    pub fn no_fill_mut(&mut self) -> Option<super::dml::NoFillViewMut<'_>> {
+        self.0.child_mut::<super::dml::NoFill>().map(super::dml::NoFillViewMut)
+    }
+    #[cfg(feature = "dml")]
+    /// Existing `a:noFill` child, or a new one in schema position.
+    pub fn get_or_insert_no_fill(
+        &mut self,
+    ) -> Result<super::dml::NoFillViewMut<'_>, ooxml_core::Error> {
+        self.0.get_or_insert::<super::dml::NoFill>().map(super::dml::NoFillViewMut)
+    }
+    #[cfg(feature = "dml")]
+    /// Removes the first `a:noFill` child.
+    pub fn remove_no_fill(&mut self) -> bool {
+        self.0.remove::<super::dml::NoFill>()
+    }
+    #[cfg(feature = "dml")]
+    /// First `a:solidFill` child, mutably.
+    pub fn solid_fill_mut(&mut self) -> Option<super::dml::SolidFillViewMut<'_>> {
+        self.0.child_mut::<super::dml::SolidFill>().map(super::dml::SolidFillViewMut)
+    }
+    #[cfg(feature = "dml")]
+    /// Existing `a:solidFill` child, or a new one in schema position.
+    pub fn get_or_insert_solid_fill(
+        &mut self,
+    ) -> Result<super::dml::SolidFillViewMut<'_>, ooxml_core::Error> {
+        self.0.get_or_insert::<super::dml::SolidFill>().map(super::dml::SolidFillViewMut)
+    }
+    #[cfg(feature = "dml")]
+    /// Removes the first `a:solidFill` child.
+    pub fn remove_solid_fill(&mut self) -> bool {
+        self.0.remove::<super::dml::SolidFill>()
+    }
+}
 /// `p:CT_BuildList/p:bldLst` — Build List.
 #[derive(Debug)]
 pub enum BuildList {}
@@ -5709,6 +6225,7 @@ impl ooxml_core::ElementSpec for CommonSlideData {
         ],
     );
 }
+impl ooxml_core::ChildOf<CommonSlideData> for Background {}
 impl ooxml_core::ChildOf<CommonSlideData> for CommonSlideDataExtensionList {}
 impl ooxml_core::ChildOf<CommonSlideData> for ShapeTree {}
 /// Read-only view of [`CommonSlideData`].
@@ -5718,6 +6235,10 @@ impl<'a> CommonSlideDataView<'a> {
     /// `name` — Name (default ``)
     pub fn name(&self) -> &'a str {
         self.0.attr(CommonSlideData::ATTR_NAME).unwrap_or("")
+    }
+    /// First `p:bg` child.
+    pub fn background(&self) -> Option<BackgroundView<'a>> {
+        self.0.child::<Background>().map(BackgroundView)
     }
     /// First `p:extLst` child.
     pub fn common_slide_data_extension_list(
@@ -5751,6 +6272,20 @@ impl<'a> CommonSlideDataViewMut<'a> {
     /// Removes `name`.
     pub fn remove_name(&mut self) -> Result<bool, ooxml_core::Error> {
         self.0.remove_attr(CommonSlideData::ATTR_NAME)
+    }
+    /// First `p:bg` child, mutably.
+    pub fn background_mut(&mut self) -> Option<BackgroundViewMut<'_>> {
+        self.0.child_mut::<Background>().map(BackgroundViewMut)
+    }
+    /// Existing `p:bg` child, or a new one in schema position.
+    pub fn get_or_insert_background(
+        &mut self,
+    ) -> Result<BackgroundViewMut<'_>, ooxml_core::Error> {
+        self.0.get_or_insert::<Background>().map(BackgroundViewMut)
+    }
+    /// Removes the first `p:bg` child.
+    pub fn remove_background(&mut self) -> bool {
+        self.0.remove::<Background>()
     }
     /// First `p:extLst` child, mutably.
     pub fn common_slide_data_extension_list_mut(
@@ -6220,6 +6755,8 @@ impl ooxml_core::ElementSpec for NonVisualGraphicFrameProperties {
 impl ooxml_core::ChildOf<NonVisualGraphicFrameProperties>
 for NonVisualDrawingProperties {}
 impl ooxml_core::ChildOf<NonVisualGraphicFrameProperties>
+for NonVisualGraphicFrameDrawingProperties {}
+impl ooxml_core::ChildOf<NonVisualGraphicFrameProperties>
 for ApplicationNonVisualDrawingProperties {}
 /// Read-only view of [`NonVisualGraphicFrameProperties`].
 #[derive(Clone, Debug)]
@@ -6232,6 +6769,14 @@ impl<'a> NonVisualGraphicFramePropertiesView<'a> {
         &self,
     ) -> Option<NonVisualDrawingPropertiesView<'a>> {
         self.0.child::<NonVisualDrawingProperties>().map(NonVisualDrawingPropertiesView)
+    }
+    /// First `p:cNvGraphicFramePr` child.
+    pub fn non_visual_graphic_frame_drawing_properties(
+        &self,
+    ) -> Option<NonVisualGraphicFrameDrawingPropertiesView<'a>> {
+        self.0
+            .child::<NonVisualGraphicFrameDrawingProperties>()
+            .map(NonVisualGraphicFrameDrawingPropertiesView)
     }
     /// First `p:nvPr` child.
     pub fn application_non_visual_drawing_properties(
@@ -10469,6 +11014,16 @@ const _: () = ooxml_core::schema::assert_spec::<GroupShapeProperties>();
 #[cfg(all(feature = "pml", feature = "dml"))]
 const _: () = ooxml_core::schema::assert_child::<
     GroupShapeProperties,
+    super::dml::ABlipFill,
+>();
+#[cfg(all(feature = "pml", feature = "dml"))]
+const _: () = ooxml_core::schema::assert_child::<
+    GroupShapeProperties,
+    super::dml::EffectList,
+>();
+#[cfg(all(feature = "pml", feature = "dml"))]
+const _: () = ooxml_core::schema::assert_child::<
+    GroupShapeProperties,
     super::dml::GradientFill,
 >();
 #[cfg(all(feature = "pml", feature = "dml"))]
@@ -10513,6 +11068,19 @@ const _: () = ooxml_core::schema::assert_child::<
     NonVisualShapeDrawingProperties,
     super::dml::ShapeLocks,
 >();
+const _: () = ooxml_core::schema::assert_spec::<
+    NonVisualGraphicFrameDrawingProperties,
+>();
+#[cfg(all(feature = "pml", feature = "dml"))]
+const _: () = ooxml_core::schema::assert_child::<
+    NonVisualGraphicFrameDrawingProperties,
+    super::dml::GraphicFrameLocks,
+>();
+#[cfg(all(feature = "pml", feature = "dml"))]
+const _: () = ooxml_core::schema::assert_child::<
+    NonVisualGraphicFrameDrawingProperties,
+    super::dml::ExtensionList,
+>();
 const _: () = ooxml_core::schema::assert_spec::<NonVisualPictureDrawingProperties>();
 #[cfg(all(feature = "pml", feature = "dml"))]
 const _: () = ooxml_core::schema::assert_child::<
@@ -10525,7 +11093,17 @@ const _: () = ooxml_core::schema::assert_spec::<ShapeProperties>();
 #[cfg(all(feature = "pml", feature = "dml"))]
 const _: () = ooxml_core::schema::assert_child::<
     ShapeProperties,
+    super::dml::ABlipFill,
+>();
+#[cfg(all(feature = "pml", feature = "dml"))]
+const _: () = ooxml_core::schema::assert_child::<
+    ShapeProperties,
     super::dml::CustomGeometry,
+>();
+#[cfg(all(feature = "pml", feature = "dml"))]
+const _: () = ooxml_core::schema::assert_child::<
+    ShapeProperties,
+    super::dml::EffectList,
 >();
 #[cfg(all(feature = "pml", feature = "dml"))]
 const _: () = ooxml_core::schema::assert_child::<
@@ -10900,6 +11478,34 @@ const _: () = ooxml_core::schema::assert_child::<
     ApplicationNonVisualDrawingProperties,
     PlaceholderShape,
 >();
+const _: () = ooxml_core::schema::assert_spec::<Background>();
+const _: () = ooxml_core::schema::assert_child::<Background, BackgroundProperties>();
+const _: () = ooxml_core::schema::assert_spec::<BackgroundProperties>();
+#[cfg(all(feature = "pml", feature = "dml"))]
+const _: () = ooxml_core::schema::assert_child::<
+    BackgroundProperties,
+    super::dml::ABlipFill,
+>();
+#[cfg(all(feature = "pml", feature = "dml"))]
+const _: () = ooxml_core::schema::assert_child::<
+    BackgroundProperties,
+    super::dml::EffectList,
+>();
+#[cfg(all(feature = "pml", feature = "dml"))]
+const _: () = ooxml_core::schema::assert_child::<
+    BackgroundProperties,
+    super::dml::GradientFill,
+>();
+#[cfg(all(feature = "pml", feature = "dml"))]
+const _: () = ooxml_core::schema::assert_child::<
+    BackgroundProperties,
+    super::dml::NoFill,
+>();
+#[cfg(all(feature = "pml", feature = "dml"))]
+const _: () = ooxml_core::schema::assert_child::<
+    BackgroundProperties,
+    super::dml::SolidFill,
+>();
 const _: () = ooxml_core::schema::assert_spec::<BuildList>();
 const _: () = ooxml_core::schema::assert_child::<BuildList, BuildParagraph>();
 const _: () = ooxml_core::schema::assert_spec::<PComment>();
@@ -10911,6 +11517,7 @@ const _: () = ooxml_core::schema::assert_child::<CommentAuthorList, CommentAutho
 const _: () = ooxml_core::schema::assert_spec::<PCommentList>();
 const _: () = ooxml_core::schema::assert_child::<PCommentList, PComment>();
 const _: () = ooxml_core::schema::assert_spec::<CommonSlideData>();
+const _: () = ooxml_core::schema::assert_child::<CommonSlideData, Background>();
 const _: () = ooxml_core::schema::assert_child::<
     CommonSlideData,
     CommonSlideDataExtensionList,
@@ -10952,6 +11559,10 @@ const _: () = ooxml_core::schema::assert_spec::<NonVisualGraphicFrameProperties>
 const _: () = ooxml_core::schema::assert_child::<
     NonVisualGraphicFrameProperties,
     NonVisualDrawingProperties,
+>();
+const _: () = ooxml_core::schema::assert_child::<
+    NonVisualGraphicFrameProperties,
+    NonVisualGraphicFrameDrawingProperties,
 >();
 const _: () = ooxml_core::schema::assert_child::<
     NonVisualGraphicFrameProperties,
