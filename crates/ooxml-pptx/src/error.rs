@@ -265,6 +265,10 @@ pub enum Error {
     /// The sections' slide lists do not concatenate to `p:sldIdLst`.
     #[error("the section lists do not match the slide list")]
     SectionsInconsistent,
+    /// The bytes are not a PNG, JPEG or GIF image whose header gives a pixel
+    /// size (ADR-0012 §4.5).
+    #[error("unsupported image (PNG, JPEG and GIF are supported)")]
+    UnsupportedImage,
     // ---- Phase 1b (ADR-0013 §5): tables ----
     /// The table is not well-formed for structural edits (short rows,
     /// overlapping or broken merges, partial `a16` ids, …).
@@ -534,6 +538,7 @@ impl Error {
             Error::UnsupportedSlidePart(..) => "UnsupportedSlidePart",
             Error::UnsupportedSections => "UnsupportedSections",
             Error::SectionsInconsistent => "SectionsInconsistent",
+            Error::UnsupportedImage => "UnsupportedImage",
             Error::TableNotWellFormed(..) => "TableNotWellFormed",
             Error::CommentAnchoredTable { .. } => "CommentAnchoredTable",
             Error::MergeOriginInRow { .. } => "MergeOriginInRow",
@@ -637,6 +642,7 @@ impl Error {
             Error::UnsupportedSlidePart(..) => None,
             Error::UnsupportedSections => None,
             Error::SectionsInconsistent => None,
+            Error::UnsupportedImage => None,
             Error::TableNotWellFormed(..) => None,
             Error::CommentAnchoredTable { .. } => None,
             Error::MergeOriginInRow { .. } => None,
@@ -742,6 +748,7 @@ pub fn __error_samples() -> Vec<(Error, Option<&'static str>)> {
         (Error::UnsupportedSlidePart(String::from("x")), None),
         (Error::UnsupportedSections, None),
         (Error::SectionsInconsistent, None),
+        (Error::UnsupportedImage, None),
         (Error::TableNotWellFormed(String::from("x")), None),
         (Error::CommentAnchoredTable { shape_id: 0 }, None),
         (Error::MergeOriginInRow { row: 0 }, None),

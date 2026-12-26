@@ -1,0 +1,360 @@
+//! Slide-local picture creation (ADR-0012 §4.5).
+//!
+//! `add_picture` sniffs the image type from the magic bytes (never from a
+//! name), deduplicates the media part by SHA-256 against every existing part
+//! with an image content type, registers the content type per review N7, adds
+//! (or reuses) the slide → image relationship, and appends a `p:pic` at the
+//! end of `p:spTree` (top of z-order). Like every Phase 2 operation it is one
+//! registry transaction: every refusal happens before `Package::apply`, so a
+//! refused call leaves the package byte-identical.
+
+use core::fmt::NumBuffer;
+
+use ooxml_core::package::RegistryRefusal;
+use ooxml_core::{ElementSpec, LensMut, NsDecl, Package, PartNameRequest, RegistryPlan, Target};
+use ooxml_schema::{dml, pml};
+use sha2::{Digest, Sha256};
+
+use super::shape_properties::{validate_rect, write_box};
+use super::text_box::{direct_child, has_shape};
+use super::{EditPart, Guard, ShapeMut, SlideMut, node_at};
+use crate::error::{Error, Result};
+use crate::names::{A_NS, REL_IMAGE, R_NS};
+use crate::read::c_nv_pr_path;
+use crate::resolve::Rect;
+use crate::slides::next_shape_id_in_part;
+
+const EMU_PER_INCH: u64 = 914_400;
+
+/// What the magic bytes and the header say.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) struct ImageInfo {
+    content_type: &'static str,
+    ext: &'static str,
+    width: u32,
+    height: u32,
+    /// Dots per inch (x, y), when the file states them.
+    dpi: Option<(f64, f64)>,
+}
+
+fn be16(b: &[u8], i: usize) -> Option<u32> {
+    Some(u32::from(u16::from_be_bytes(b.get(i..i + 2)?.try_into().ok()?)))
+}
+fn be32(b: &[u8], i: usize) -> Option<u32> {
+    Some(u32::from_be_bytes(b.get(i..i + 4)?.try_into().ok()?))
+}
+fn le16(b: &[u8], i: usize) -> Option<u32> {
+    Some(u32::from(u16::from_le_bytes(b.get(i..i + 2)?.try_into().ok()?)))
+}
+
+/// Sniffs PNG, JPEG or GIF from the magic bytes (never from a name) and
+/// reads the pixel size and DPI from the header (same rules as
+/// `ooxml-docx`'s `sniff`, ADR-0011 §3: PNG `pHYs` in pixels per metre,
+/// JPEG JFIF units, GIF with no DPI).
+pub(crate) fn sniff(b: &[u8]) -> Option<ImageInfo> {
+    if b.starts_with(b"\x89PNG\r\n\x1a\n") {
+        if b.get(12..16)? != b"IHDR" {
+            return None;
+        }
+        let (width, height) = (be32(b, 16)?, be32(b, 20)?);
+        let mut dpi = None;
+        let mut i = 8;
+        while i + 8 <= b.len() {
+            let len = be32(b, i)? as usize;
+            let ty = b.get(i + 4..i + 8)?;
+            if ty == b"pHYs" && len >= 9 {
+                let (x, y, unit) = (be32(b, i + 8)?, be32(b, i + 12)?, *b.get(i + 16)?);
+                if unit == 1 && x > 0 && y > 0 {
+                    // pixels per metre, rounded to whole dots per inch (3780 → 96, 5670 → 144)
+                    let dx = (f64::from(x) * 0.0254).round();
+                    let dy = (f64::from(y) * 0.0254).round();
+                    dpi = (dx > 0.0 && dy > 0.0).then_some((dx, dy));
+                }
+            }
+            if ty == b"IDAT" || ty == b"IEND" {
+                break;
+            }
+            i = i.checked_add(12 + len)?;
+        }
+        return Some(ImageInfo { content_type: "image/png", ext: "png", width, height, dpi });
+    }
+    if b.starts_with(&[0xFF, 0xD8]) {
+        let mut i = 2;
+        let mut dpi = None;
+        while i + 4 <= b.len() {
+            if b[i] != 0xFF {
+                return None;
+            }
+            let marker = b[i + 1];
+            if marker == 0xFF {
+                i += 1;
+                continue;
+            }
+            let len = be16(b, i + 2)? as usize;
+            if marker == 0xE0 && b.get(i + 4..i + 9) == Some(b"JFIF\0") {
+                let (unit, x, y) = (*b.get(i + 11)?, be16(b, i + 12)?, be16(b, i + 14)?);
+                if x > 0 && y > 0 {
+                    dpi = match unit {
+                        1 => Some((f64::from(x), f64::from(y))),
+                        2 => Some((f64::from(x) * 2.54, f64::from(y) * 2.54)),
+                        _ => None,
+                    };
+                }
+            }
+            if matches!(marker, 0xC0..=0xCF) && !matches!(marker, 0xC4 | 0xC8 | 0xCC) {
+                let (height, width) = (be16(b, i + 5)?, be16(b, i + 7)?);
+                return (width > 0 && height > 0).then_some(ImageInfo { content_type: "image/jpeg", ext: "jpeg", width, height, dpi });
+            }
+            i = i.checked_add(2 + len)?;
+        }
+        return None;
+    }
+    if b.starts_with(b"GIF87a") || b.starts_with(b"GIF89a") {
+        let (width, height) = (le16(b, 6)?, le16(b, 8)?);
+        return (width > 0 && height > 0).then_some(ImageInfo { content_type: "image/gif", ext: "gif", width, height, dpi: None });
+    }
+    None
+}
+
+impl ImageInfo {
+    /// The pixel size in EMU at the image's DPI (96 when the file states
+    /// none, the python-pptx rule).
+    fn emu(self) -> (u64, u64) {
+        let (dx, dy) = self.dpi.unwrap_or((96.0, 96.0));
+        let f = |px: u32, dpi: f64| ((f64::from(px) * EMU_PER_INCH as f64 / dpi).round() as u64).max(1);
+        (f(self.width, dx), f(self.height, dy))
+    }
+}
+
+/// An existing part with an image content type holding these bytes
+/// (ADR-0012 §4.5: SHA-256, then byte equality).
+fn find_media(package: &Package, bytes: &[u8]) -> Result<Option<String>> {
+    let digest = Sha256::digest(bytes);
+    for name in package.part_names() {
+        let image = package.content_type(name).is_some_and(|t| {
+            t.get(.."image/".len()).is_some_and(|p| p.eq_ignore_ascii_case("image/")) && t.len() > "image/".len()
+        });
+        if !image {
+            continue;
+        }
+        let candidate = package.read_part(name)?;
+        if candidate.len() != bytes.len() || Sha256::digest(&candidate) != digest {
+            continue;
+        }
+        if candidate == bytes {
+            return Ok(Some(name.to_owned()));
+        }
+    }
+    Ok(None)
+}
+
+/// This slide's `image` relationship to `target`, if one already exists.
+fn existing_image_rel(package: &Package, slide: &str, target: &str) -> Result<Option<String>> {
+    let rels = package.relationships(slide)?;
+    for r in rels.by_type(REL_IMAGE) {
+        if rels.resolve(r).as_deref().and_then(|t| package.part_name(t)) == Some(target) {
+            return Ok(Some(r.id.clone()));
+        }
+    }
+    Ok(None)
+}
+
+impl SlideMut<'_> {
+    /// Adds a picture at the front of this slide's z-order (ADR-0012 §4.5).
+    ///
+    /// The image type (PNG, JPEG, GIF) is sniffed from `bytes`; anything
+    /// else is [`Error::UnsupportedImage`]. A `rect` with `cx == 0` and
+    /// `cy == 0` takes the image's pixel size at its DPI (96 when the file
+    /// states none); any other `rect` follows
+    /// [`ShapeMut::set_rect`]'s bounds ([`Error::ValueOutOfRange`]).
+    /// Identical bytes reuse one `ppt/media/image{N}.{ext}` part across
+    /// slides; an existing `image` relationship of this slide to it is
+    /// reused too.
+    ///
+    /// Errors (nothing changed): [`Error::UnsupportedImage`],
+    /// [`Error::ValueOutOfRange`], [`Error::ShapeIdsExhausted`]. An
+    /// unreadable comment part, a missing or ambiguous shape tree, or an
+    /// indeterminate z-order also refuses before the slide changes.
+    pub fn add_picture(&mut self, rect: Rect, bytes: &[u8]) -> Result<ShapeMut<'_>> {
+        let info = sniff(bytes).ok_or(Error::UnsupportedImage)?;
+        let rect = if rect.cx == 0 && rect.cy == 0 {
+            let (cx, cy) = info.emu();
+            Rect {
+                x: rect.x,
+                y: rect.y,
+                cx: i64::try_from(cx).map_err(|_| Error::ValueOutOfRange { what: "image size" })?,
+                cy: i64::try_from(cy).map_err(|_| Error::ValueOutOfRange { what: "image size" })?,
+            }
+        } else {
+            rect
+        };
+        validate_rect(rect)?;
+
+        let mut staged = self.doc.clone();
+        let EditPart::Package { package, name, .. } = &mut self.doc else {
+            unreachable!("SlideMut always edits a package slide");
+        };
+        let id = next_shape_id_in_part(package, name)?;
+
+        let mut plan = RegistryPlan::new(package);
+        let target = match find_media(package, bytes)? {
+            Some(existing) => existing,
+            None => {
+                // N7: an existing `Default` for the extension with the same
+                // type needs nothing (the core plans nothing and returns
+                // `Ok(false)`); with another type, or when a part with that
+                // extension and no `Override` exists, the new part takes an
+                // `Override` instead of an error.
+                match plan.add_default_content_type(package, info.ext, info.content_type) {
+                    Ok(_) => {}
+                    Err(ooxml_core::Error::RegistryRefused {
+                        reason: RegistryRefusal::DefaultExists { .. } | RegistryRefusal::WouldRetypePart { .. },
+                        ..
+                    }) => {}
+                    Err(error) => return Err(error.into()),
+                }
+                plan.add_part(
+                    package,
+                    PartNameRequest::Numbered(format!("ppt/media/image{{}}.{ext}", ext = info.ext)),
+                    info.content_type,
+                    bytes.to_vec(),
+                )?
+            }
+        };
+        let rid = match existing_image_rel(package, name, &target)? {
+            Some(rid) => rid,
+            None => plan.add_relationship(package, Some(name), REL_IMAGE, Target::Part(target))?,
+        };
+
+        let root = staged.root();
+        let csld = direct_child::<pml::CommonSlideData>(root)?;
+        let tree =
+            direct_child::<pml::ShapeTree>(node_at(root, &[csld]).expect("direct child exists"))?;
+        let shape_path = {
+            let mut tree = staged.lens_mut_at::<pml::ShapeTree>(&[csld, tree])?;
+            let mut pic = tree.insert_with_ns::<pml::Picture>(&[NsDecl::new("a", A_NS), NsDecl::new("r", R_NS)])?;
+            fill_picture(&mut pic, id, rect, &rid)?;
+            pic.path().to_vec()
+        };
+        // As in `add_text_box`: the ranked append may place the new picture
+        // before an AC whose interval covers both the shape and extension
+        // slots. A shape in any such branch would still draw above it.
+        let following = &node_at(staged.root(), &[csld, tree])
+            .expect("shape tree exists")
+            .children()[shape_path[2] + 1..];
+        if following
+            .iter()
+            .filter_map(|item| item.as_element())
+            .any(has_shape)
+        {
+            return Err(ooxml_core::Error::UnresolvedSibling(pml::ShapeTree::QNAME).into());
+        }
+
+        plan.stage_part(package, name, staged)?;
+        package.apply(plan)?;
+
+        Ok(ShapeMut {
+            doc: self.doc.reborrow(),
+            slide_id: self.info.slide_id,
+            path: shape_path,
+            guard: Guard::new(&self.refs, &[id]),
+            styles: &self.table_styles,
+            tables: &mut *self.tables,
+        })
+    }
+}
+
+fn fill_picture(pic: &mut LensMut<'_, pml::Picture>, id: u32, rect: Rect, rid: &str) -> Result<()> {
+    let mut nonvisual = pic.insert::<pml::NonVisualPictureProperties>()?;
+    let mut identity = nonvisual.insert::<pml::NonVisualDrawingProperties>()?;
+    identity.set_attr(
+        pml::NonVisualDrawingProperties::ATTR_ID,
+        id.format_into(&mut NumBuffer::new()),
+    )?;
+    identity.set_attr(
+        pml::NonVisualDrawingProperties::ATTR_NAME,
+        &format!("Picture {}", id - 1),
+    )?;
+    nonvisual
+        .insert::<pml::NonVisualPictureDrawingProperties>()?
+        .insert::<dml::PictureLocks>()?
+        .set_attr(dml::PictureLocks::ATTR_NO_CHANGE_ASPECT, "1")?;
+    nonvisual.insert::<pml::ApplicationNonVisualDrawingProperties>()?;
+
+    let mut fill = pic.insert::<pml::BlipFill>()?;
+    fill.insert::<dml::Blip>()?.set_attr(dml::Blip::ATTR_R_EMBED, rid)?;
+    fill.insert::<dml::Stretch>()?.insert::<dml::FillRectangle>()?;
+
+    let mut properties = pic.insert::<pml::ShapeProperties>()?;
+    write_box::<_, dml::Offset, dml::Extents>(&mut properties.insert::<dml::Transform2D>()?, rect)?;
+    let mut geometry = properties.insert::<dml::PresetGeometry>()?;
+    geometry.set_attr(dml::PresetGeometry::ATTR_PRST, "rect")?;
+    geometry.insert::<dml::AdjustValueList>()?;
+    Ok(())
+}
+
+impl ShapeMut<'_> {
+    /// Sets the shape's alt text (`cNvPr@descr`), on any kind of shape.
+    /// `None` removes it. A character XML 1.0 does not allow is
+    /// [`Error::InvalidXmlChar`]; nothing changes then.
+    pub fn set_alt_text(&mut self, text: Option<&str>) -> Result<()> {
+        if let Some(text) = text
+            && let Some((offset, ch)) = ooxml_core::value::first_invalid_xml_char(text)
+        {
+            return Err(Error::InvalidXmlChar { ch, offset });
+        }
+        let mut path = self.path.clone();
+        path.extend(c_nv_pr_path(self.node()).ok_or(Error::InvalidShapeId)?);
+        let node = node_at(self.doc.root(), &path).ok_or(Error::InvalidShapeId)?;
+        if !node.is(pml::NonVisualDrawingProperties::QNAME) {
+            return Err(Error::UnsupportedContent("non-PresentationML cNvPr".into()));
+        }
+        if node.attr(pml::NonVisualDrawingProperties::ATTR_DESCR) == text {
+            return Ok(());
+        }
+        let mut staged = self.doc.clone();
+        {
+            let mut props = staged.lens_mut_at::<pml::NonVisualDrawingProperties>(&path)?;
+            match text {
+                Some(text) => props.set_attr(pml::NonVisualDrawingProperties::ATTR_DESCR, text)?,
+                None => {
+                    props.remove_attr(pml::NonVisualDrawingProperties::ATTR_DESCR)?;
+                }
+            }
+        }
+        if staged.is_dirty() {
+            *self.doc = staged;
+        }
+        Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn sniffing() {
+        // 2×3 PNG with pHYs 3780 px/m (96 dpi)
+        let mut png = b"\x89PNG\r\n\x1a\n\0\0\0\rIHDR\0\0\0\x02\0\0\0\x03\x08\x06\0\0\0\0\0\0\0".to_vec();
+        png.extend(b"\0\0\0\x09pHYs\0\0\x0e\xc4\0\0\x0e\xc4\x01\0\0\0\0");
+        let i = sniff(&png).unwrap();
+        assert_eq!((i.content_type, i.ext, i.width, i.height), ("image/png", "png", 2, 3));
+        assert!((i.dpi.unwrap().0 - 96.0).abs() < 0.1);
+        assert_eq!(i.emu(), (2 * 914_400 / 96, 3 * 914_400 / 96));
+        let gif = b"GIF89a\x05\0\x07\0\0\0\0";
+        let i = sniff(gif).unwrap();
+        assert_eq!((i.content_type, i.ext, i.width, i.height, i.dpi), ("image/gif", "gif", 5, 7, None));
+        // JPEG: SOI, APP0 JFIF 72 dpi, SOF0 8x4
+        let jpg = [
+            0xFF, 0xD8, 0xFF, 0xE0, 0, 16, b'J', b'F', b'I', b'F', 0, 1, 1, 1, 0, 72, 0, 72, 0, 0, 0xFF, 0xC0, 0, 11, 8, 0,
+            4, 0, 8, 1, 1, 0x11, 0,
+        ];
+        let i = sniff(&jpg).unwrap();
+        assert_eq!((i.content_type, i.ext, i.width, i.height, i.dpi), ("image/jpeg", "jpeg", 8, 4, Some((72.0, 72.0))));
+        assert_eq!(i.emu(), (8 * 914_400 / 72, 4 * 914_400 / 72));
+        assert!(sniff(b"<svg/>").is_none());
+        assert!(sniff(b"\x89PNG\r\n\x1a\n").is_none());
+        assert!(sniff(b"GIF89a\x00\0\x00\0").is_none());
+    }
+}
