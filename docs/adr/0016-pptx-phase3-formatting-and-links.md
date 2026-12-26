@@ -998,3 +998,37 @@ like shape rotation and hue offsets; there is no out-of-range rotation
 to refuse. No allowlist or codegen change was needed (`a:bodyPr` was
 already `[write]` with its full attribute list). No generated public
 names were changed.
+
+### Post-acceptance note — G3 preset shapes (issue #678)
+
+`SlideMut::add_shape(rect, preset)` inserts a `p:sp` with
+`a:prstGeom prst=<preset>` at the front of the slide's z-order
+(ADR-0012 §4.5): `p:cNvSpPr` without `txBox`, the name
+`"Shape {id - 1}"`, `a:xfrm`, an empty `a:avLst`, and a `p:txBody`
+with an empty `a:bodyPr`, `a:lstStyle` and one `a:p`. No `p:style`
+is written. Id allocation and the AlternateContent z-order check are
+`add_text_box`'s, shared through one helper; text-box output is
+unchanged. Fill and line use the existing `set_fill`/`set_line`
+(including preset dashes).
+
+`ShapeMut::set_name` writes `cNvPr@name` on any shape kind; only
+invalid XML characters refuse (`InvalidXmlChar`).
+
+`ShapeMut::set_shadow(Option<&ShadowSpec>)` writes one `a:outerShdw`
+or `a:innerShdw` to `p:spPr/a:effectLst`, replacing the list's
+current shadows. `ShadowSpec { kind, blur, distance, direction,
+color, alpha }`: blur and distance are EMU (`ST_PositiveCoordinate`,
+`0..=27273042316900`), direction is 60000ths of a degree
+(`ST_PositiveFixedAngle`, `0..21600000` — the XSD maximum is
+exclusive), and `alpha` (`0..=100000`, thousandths of a percent) is
+appended to the colour as `a:alpha`. An outer shadow is written with
+`algn="bl"` and `rotWithShape="0"`, the PowerPoint defaults. `None`
+removes the direct `a:effectLst`, restoring inheritance. Out-of-range
+values are `ValueOutOfRange`; the colour follows §2 (`PhClr` is
+`InvalidSchemeColor`). A shape whose `p:spPr` holds an `a:effectDag`,
+or whose `a:effectLst` holds effects other than shadows, is refused
+with `UnsupportedContent` for both `Some` and `None`, so other
+effects are never silently removed. Graphic frames and groups are
+`UnsupportedContent`. New allowlist entries: `a:CT_EffectList`,
+`a:CT_OuterShadowEffect`, `a:CT_InnerShadowEffect` (`[write]`). No
+generated public names were changed.

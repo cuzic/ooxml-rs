@@ -3,6 +3,10 @@
 # Phase0 write path: text in shapes and table cells.
 [write]
 names = [
+    # G3 preset shapes with shadows (issue #678): one direct effect list.
+    "a:CT_EffectList/a:effectLst",
+    "a:CT_OuterShadowEffect/a:outerShdw",
+    "a:CT_InnerShadowEffect/a:innerShdw",
     # Phase 3e (ADR-0016 §§9–10): table style definitions and theme edits.
     "a:CT_OfficeStyleSheet/a:theme",
     "a:CT_BaseStyles/a:themeElements",
