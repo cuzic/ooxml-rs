@@ -809,7 +809,7 @@ fn main() -> R {
 
     // 26–31. Phase 2 (ADR-0012 §10 "Manual"): slides as units
     {
-        let mut p = Presentation::new_with(ooxml_pptx::NewOptions { created: std::time::UNIX_EPOCH })?;
+        let mut p = Presentation::new_with(ooxml_pptx::NewOptions { created: std::time::UNIX_EPOCH, ..ooxml_pptx::NewOptions::default() })?;
         for l in p.layouts()? {
             p.add_slide(&l, None)?;
         }

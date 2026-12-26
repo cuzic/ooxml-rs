@@ -195,6 +195,13 @@
   (`InvalidXmlChar`), line breaks are allowed. The returned `ShapeMut`
   supports the existing `set_action` (click/hover links on `p:pic`)
   unchanged.
+- **Post-acceptance note (2026-12-26, slide-size follow-up, #695;
+  ADR-0035):** `NewOptions` gains `pub slide_size: Option<(i64, i64)>`
+  (§8; `None` keeps the template's 12,192,000 × 6,858,000).
+  `NewOptions` stays exhaustive, so the addition is source-breaking for
+  struct literals; the in-repo literals (`examples/manual_check.rs`,
+  `examples/structure_cases.rs`, `tests/new_deck.rs`,
+  `tests/slide_number.rs`) now use `..NewOptions::default()`.
 - **Post-acceptance note (2026-12-26, slide settings, G6):**
   `SlideMut::set_background(Option<SlideBackground>)`,
   `SlideMut::set_hidden(bool)`, `Presentation::add_section` /

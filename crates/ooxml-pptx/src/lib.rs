@@ -40,6 +40,7 @@ mod notes;
 mod presentation;
 mod read;
 mod refs;
+mod slide_size;
 mod slides;
 mod replace;
 mod resolve;
