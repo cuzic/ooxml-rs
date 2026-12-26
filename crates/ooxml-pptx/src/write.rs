@@ -30,6 +30,7 @@ mod table;
 pub use table::{CellFill, Edge, Line, Side, TableColor, TableFlag, TableMut};
 pub(crate) use table::TableSession;
 
+mod picture;
 mod preset_geometry;
 mod shape_properties;
 mod text_box;
@@ -151,7 +152,7 @@ macro_rules! with_body {
 mod formatting;
 pub(crate) mod table_style;
 mod theme;
-pub use formatting::{AutoFitMode, BulletSize, BulletSpec, ColorSpec, ColorTransform, FontRef, FormatChange, LineEnd, LineSpec, PresetColor, RunFill, RunFormat, SchemeColor, Script, SystemColor, TabStop, ThemeFont, UnderlineFill, UnderlineLine, WriteColor};
+pub use formatting::{AutoFitMode, AutofitSpec, BulletSize, BulletSpec, ColorSpec, ColorTransform, FontRef, FormatChange, Insets, LineEnd, LineSpec, PresetColor, RunFill, RunFormat, SchemeColor, Script, SystemColor, TabStop, ThemeFont, UnderlineFill, UnderlineLine, WriteColor};
 
 /// The cursor at the root of a part this crate edits text in: a slide, a
 /// notes slide, a SmartArt data model or a SmartArt drawing.

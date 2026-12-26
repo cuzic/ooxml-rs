@@ -12,7 +12,7 @@ pub enum AutoFitMode {
     Shape,
 }
 
-const AUTOFIT: [QName; 3] = [NoAutoFit::QNAME, NormalAutoFit::QNAME, ShapeAutoFit::QNAME];
+pub(super) const AUTOFIT: [QName; 3] = [NoAutoFit::QNAME, NormalAutoFit::QNAME, ShapeAutoFit::QNAME];
 
 impl AutoFitMode {
     fn qname(self) -> QName {
