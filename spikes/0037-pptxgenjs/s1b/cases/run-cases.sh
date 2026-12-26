@@ -1,6 +1,5 @@
 #!/bin/bash
 # Spike S1b (ADR-0037): set up and build the synthetic cases with both libs.
-# Untested draft (staging sandbox had no shell).
 #
 # Usage: cases/run-cases.sh OUT   (OUT outside the repo; cargo via heavy.sh)
 set -euo pipefail
@@ -17,7 +16,11 @@ case "$OUT" in "$REPO"|"$REPO"/*) echo "error: OUT must be outside the repo" >&2
 
 npm --prefix "$REPO/packages/pptx" ci
 bash "$REPO/packages/pptx/build.sh"
-(cd "$S1B" && npm install --no-audit --no-fund)
-(cd "$S1B" && tarball=$(npm pack "$REPO/packages/pptx" --quiet) \
-	&& npm install --no-save --ignore-scripts "./$tarball" && rm -f ./*.tgz)
-(cd "$S1B" && node cases/run-cases.mjs "$OUT")
+work="$OUT/cases"
+mkdir -p "$work"
+cp "$S1B"/package*.json "$S1B"/cases/*.mjs "$work/"
+cd "$work"
+npm ci --omit=dev --ignore-scripts
+tarball=$(npm pack "$REPO/packages/pptx" --quiet)
+npm install --omit=dev --no-save --ignore-scripts "./$tarball"
+node run-cases.mjs "$OUT"

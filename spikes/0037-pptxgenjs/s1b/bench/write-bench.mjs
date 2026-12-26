@@ -40,7 +40,7 @@ let planJsonBytes = 0;
 	const layouts = [null, null, null, null, null, null, { name: 'Blank', part: '/ppt/slideLayouts/slideLayout7.xml' }];
 	const P = createPptxGenJS({
 		blankDeckInfo: { masters: [{ layouts }] },
-		build: (_base, plan) => { planJsonBytes = plan.length; return new Uint8Array(); },
+		build: (_base, plan) => { planJsonBytes = Buffer.byteLength(plan); return new Uint8Array(); },
 	});
 	const pres = new P();
 	deck(pres);

@@ -1,6 +1,4 @@
 #!/bin/bash
-# Spike S1b (ADR-0037): top-level-await support matrix. Untested draft
-# (staging sandbox had no shell). OK = the page builds a 1-slide deck and
 # reports non-zero bytes.
 #
 # Usage: tla/run-matrix.sh OUT   (OUT outside the repo; cargo via heavy.sh)
@@ -24,18 +22,17 @@ bash "$REPO/packages/pptx/build.sh"
 work="$OUT/matrix"
 mkdir -p "$work"
 cp "$S1B/package.json" "$work/"
-if [ -f "$S1B/package-lock.json" ]; then cp "$S1B/package-lock.json" "$work/"; fi
-cp -r "$S1B/tla" "$work/tla"
+cp "$S1B/package-lock.json" "$work/"
+cp -r "$S1B/tla" "$work/"
 cd "$work"
-if [ -f package-lock.json ]; then npm ci --ignore-scripts; else npm install --no-audit --no-fund; fi
+npm ci --ignore-scripts
 tarball=$(npm pack "$REPO/packages/pptx" --quiet)
 npm install --offline --ignore-scripts --no-save "./$tarball"
 cp tla/native.html ./native.html
 
 WASM=node_modules/@ooxml-rs/pptx/wasm/ooxml_pptx_wasm_bg.wasm
 npx vite build --config tla/vite.config.js
-cp "$WASM" dist/vite/
-npx webpack --config tla/webpack.config.js
+node tla/webpack.config.js
 node tla/esbuild.mjs
 cp "$WASM" dist/esbuild/
 npx rollup --config tla/rollup.config.js
@@ -43,7 +40,7 @@ cp "$WASM" dist/rollup/
 
 for b in vite webpack esbuild rollup; do
 	file=dist/$b/bundle.mjs
-	[ "$b" = esbuild ] && file=dist/esbuild/entry.mjs
+	[ "$b" = esbuild ] && file=dist/esbuild/entry.js
 	cat >"check-$b.html" <<HTML
 <!doctype html><meta charset="utf8"><title>s1b $b</title>
 <body>Running</body>
@@ -51,10 +48,8 @@ for b in vite webpack esbuild rollup; do
 HTML
 done
 
-if [[ ${OOXML_SKIP_PLAYWRIGHT_DEPS:-0} == 1 ]]; then
-	npx playwright install chromium firefox webkit
-else
-	npx playwright install --with-deps chromium firefox webkit
+if [[ -z ${CHROMIUM_PATH:-} || -z ${FIREFOX_PATH:-} || -z ${WEBKIT_PATH:-} ]]; then
+	npx playwright install chromium firefox webkit || echo "Trying available browsers" >&2
 fi
 
 # Serve the project and check every matrix cell, keeping going on failure.
@@ -75,7 +70,7 @@ with ThreadingHTTPServer(('127.0.0.1', 0), SimpleHTTPRequestHandler) as server:
 			text=True, capture_output=True, timeout=120)
 		ok = proc.returncode == 0
 		results.append({'cell': f'{engine} {path}', 'ok': ok,
-			'output': (proc.stdout + proc.stderr).strip().splitlines()[-1:]})
+			'output': (proc.stdout + proc.stderr).strip().splitlines()})
 with open('matrix.json', 'w') as f:
 	json.dump(results, f, indent=1)
 for r in results:

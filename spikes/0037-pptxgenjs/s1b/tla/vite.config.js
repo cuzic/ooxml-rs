@@ -1,9 +1,9 @@
-// Spike S1b (untested draft): minimal Vite config for the Wasm asset.
-// The wasm-bindgen glue fetches ooxml_pptx_wasm_bg.wasm by relative URL, so
-// no plugin is configured; the driver copies the .wasm next to the bundle.
+// Spike S1b: minimal Vite config for the Wasm asset.
+// Vite rewrites new URL to a hashed asset relative to the bundle.
 // Target esnext keeps top-level await; the fixed entry name lets the check
 // page import the bundle without guessing a hash.
 export default {
+	base: './',
 	build: {
 		target: 'esnext',
 		outDir: 'dist/vite',

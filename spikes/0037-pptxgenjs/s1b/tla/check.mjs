@@ -7,7 +7,7 @@ const engines = { chromium, firefox, webkit };
 const [engine, url] = process.argv.slice(2);
 if (!engines[engine] || !url) throw new Error('usage: node check.mjs ENGINE URL');
 
-const browser = await engines[engine].launch({ timeout: 15000 });
+const browser = await engines[engine].launch({ executablePath: process.env[engine.toUpperCase() + '_PATH'], timeout: 15000 });
 try {
 	const page = await browser.newPage();
 	page.on('pageerror', error => { throw error; });
@@ -16,7 +16,7 @@ try {
 	const text = await page.locator('body').innerText();
 	const n = Number(text);
 	if (!Number.isInteger(n) || n <= 0) throw new Error('no bytes: ' + text);
-	console.log(`OK ${engine} ${url} bytes=${n}`);
+	console.log(`OK ${engine} ${url} ${browser.version()} bytes=${n}`);
 } finally {
 	await browser.close();
 }

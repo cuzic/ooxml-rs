@@ -9,13 +9,7 @@ import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { dirname, join, resolve } from 'node:path';
 
-const S1B = resolve(dirname(process.argv[1]));
-const REPO = resolve(S1B, '..', '..', '..');
-const OUT = resolve(process.argv[2] ?? '');
-if (!process.argv[2] || OUT === REPO || OUT.startsWith(REPO + '/')) {
-	console.error('error: OUT must be outside the repo');
-	process.exit(2);
-}
+const OUT = resolve(process.argv[2]);
 
 // Upstream must be the pinned release (its exports map hides package.json,
 // so read it via the resolved entry).

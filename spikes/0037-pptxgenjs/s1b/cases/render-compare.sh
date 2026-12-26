@@ -1,6 +1,6 @@
 #!/bin/bash
 # Spike S1b (ADR-0037): render each synthetic case from both libs with S1a's
-# render.sh, compare with compare.py, dump both with dump.py. Untested draft.
+# render.sh, compare with compare.py, dump both with dump.py.
 #
 # Usage: render-compare.sh OUT VENVPYTHON   (OUT/decks from run-cases.sh;
 # VENVPYTHON a python with Pillow + python-pptx==1.0.2 + lxml, e.g. S1a's)

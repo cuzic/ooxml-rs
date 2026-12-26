@@ -1,14 +1,10 @@
-# Spike S1b for ADR-0037: our build's numbers (staged, untested)
+# Spike S1b for ADR-0037
 
-Throwaway measurement scripts. Nothing here has been run: the staging
-sandbox could not execute shell commands at all (bubblewrap failure), so
-there are no measured numbers yet and no `package-lock.json`. Every file
-below is an untested draft for a working environment.
+See [NOTES](../NOTES.md) for measurements. Use the checked-in lockfile.
+The matrix accepts CHROMIUM_PATH, FIREFOX_PATH and WEBKIT_PATH as executable
+overrides. With all three set it skips browser installation. Check each
+cell in OUT/matrix/matrix.json even if the driver exits successfully.
 
-Pins: `pptxgenjs` 4.0.1 matches S1a; `playwright`/`webpack` match
-`packages/xlsx/test/browser-project`; `esbuild` matches `packages/pptx`.
-`vite`/`rollup` pins are provisional: after the first successful install,
-commit the lockfile and record any pin change here.
 
 ## How to run (needs `node`, `npm`, `python3`, `docker`, network)
 
@@ -16,11 +12,12 @@ commit the lockfile and record any pin change here.
 `tools/heavy.sh` (see AGENTS.md).
 
 ```sh
-tools/heavy.sh spikes/0037-pptxgenjs/s1b/sizes.sh
-spikes/0037-pptxgenjs/s1b/time-node.sh OUT            # import + write + plan cost
-spikes/0037-pptxgenjs/s1b/tla/run-matrix.sh OUT       # browsers + bundlers
-spikes/0037-pptxgenjs/s1b/cases/run-cases.sh OUT      # synthetic decks, both libs
-spikes/0037-pptxgenjs/s1b/cases/render-compare.sh OUT OUT/s1a-venv/bin/python
+npm --prefix packages/pptx ci
+tools/heavy.sh bash spikes/0037-pptxgenjs/s1b/sizes.sh
+tools/heavy.sh bash spikes/0037-pptxgenjs/s1b/time-node.sh OUT            # import + write + plan cost
+tools/heavy.sh bash spikes/0037-pptxgenjs/s1b/tla/run-matrix.sh OUT       # browsers + bundlers
+tools/heavy.sh bash spikes/0037-pptxgenjs/s1b/cases/run-cases.sh OUT      # synthetic decks, both libs
+bash spikes/0037-pptxgenjs/s1b/cases/render-compare.sh OUT OUT/s1a-venv/bin/python
 python3 -I spikes/0037-pptxgenjs/s1b/styles-diff.py OUT/decks/plain-text.ours.pptx OUT/decks/plain-text.upstream.pptx
 ```
 

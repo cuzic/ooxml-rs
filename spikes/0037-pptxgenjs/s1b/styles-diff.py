@@ -34,7 +34,7 @@ def color(el):
 
 def scheme(theme):
     out = {}
-    for child in theme.find(f'{A}themeElements/{A}clrScheme') or []:
+    for child in theme.find(f'{A}themeElements/{A}clrScheme'):
         out[child.tag[len(A):]] = color(child)
     return out
 
@@ -81,7 +81,7 @@ def main(argv):
     for k in ('majorFont', 'minorFont'):
         print(f'{("font." + k):<22}{str(fo.get(k)):<28}{fu.get(k)}')
     for k in ('titleStyle', 'bodyStyle', 'otherStyle'):
-        print(f'{(k + " lvl1"):<22}{str(to.get(k)):<28}{tu.get(k)}')
+        print(f'{(k + " lvl1"):<22}{str(to.get(k)):<44}{tu.get(k)}')
 
 
 if __name__ == '__main__':

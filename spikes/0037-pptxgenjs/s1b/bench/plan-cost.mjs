@@ -3,7 +3,7 @@
 // implemented; this only reports whether the JSON part is significant.
 // Usage: node plan-cost.mjs SLIDES RUNS   (cwd: installed-tarball scratch)
 // Method: the internal createPptxGenJS with the real Wasm build wrapped in
-// a timer. JS part = total write() time minus the wrapped build time.
+// a timer. JS part ends on entry to build. add calls normalize before write().
 // Prints JSON with medians and the JSON share of the total.
 import { readFile } from 'node:fs/promises';
 
@@ -22,13 +22,14 @@ const blankDeckInfo = JSON.parse(glue.inspect(glue.build(null, JSON.stringify({
 	version: 1, base: null, created: '2000-01-01T00:00:00Z', presentation: {}, slides: [],
 }))));
 
-let wasmMs = 0;
+let wasmMs = 0, start, jsMs;
 const P = createPptxGenJS({
 	blankDeckInfo,
-	build: async (base, plan) => {
+	build: (base, plan) => {
 		const t0 = performance.now();
+		jsMs = t0 - start;
 		try {
-			return await glue.build(base, plan);
+			return glue.build(base, plan);
 		} finally {
 			wasmMs += performance.now() - t0;
 		}
@@ -51,17 +52,17 @@ for (let r = 0; r < runs; r++) {
 	const pres = new P();
 	deck(pres);
 	wasmMs = 0;
-	const t0 = performance.now();
+	start = performance.now();
 	await pres.write({ outputType: 'uint8array' });
-	const total = performance.now() - t0;
+	const total = performance.now() - start;
 	totals.push(total);
-	parts.push({ totalMs: +total.toFixed(1), wasmMs: +wasmMs.toFixed(1), jsMs: +(total - wasmMs).toFixed(1) });
+	parts.push({ totalMs: total, wasmMs, jsMs });
 }
 const med = xs => +[...xs].sort((a, b) => a - b)[Math.floor(xs.length / 2)].toFixed(1);
 const medianTotalMs = med(totals);
 const medianWasmMs = med(parts.map(p => p.wasmMs));
 console.log(JSON.stringify({
 	slides, runs: parts, medianTotalMs, medianWasmMs,
-	medianJsMs: +(medianTotalMs - medianWasmMs).toFixed(1),
-	jsonShare: +((medianTotalMs - medianWasmMs) / medianTotalMs).toFixed(3),
+	medianJsMs: med(parts.map(p => p.jsMs)),
+	jsonShare: med(parts.map(p => 100 * p.jsMs / p.totalMs)) / 100,
 }));

@@ -1,6 +1,6 @@
 #!/bin/bash
 # Spike S1b (ADR-0037): Node timings from the installed tarball, following
-# packages/pptx/test/ci-node.sh. Untested draft (staging sandbox had no shell).
+# packages/pptx/test/ci-node.sh.
 #
 # Usage: time-node.sh OUT   (OUT outside the repo; cargo steps via tools/heavy.sh)
 # Reports: uptime load, import median of 10 fresh processes, write() medians
@@ -18,7 +18,6 @@ OUT="$1"
 case "$OUT" in /*) ;; *) OUT="$(pwd)/$OUT" ;; esac
 case "$OUT" in "$REPO"|"$REPO"/*) echo "error: OUT must be outside the repo" >&2; exit 2 ;; esac
 
-uptime
 
 npm --prefix "$REPO/packages/pptx" ci
 bash "$REPO/packages/pptx/build.sh"
@@ -31,11 +30,12 @@ printf '{"private":true,"type":"module"}\n' >package.json
 npm install --ignore-scripts --no-package-lock "./$tarball"
 cp "$S1B/bench/"*.mjs .
 
+uptime
 echo "## import: 10 fresh processes (ms)"
 for _ in $(seq 1 10); do node import.mjs; done | tee import-ms.txt
 node -e '
 const xs = require("node:fs").readFileSync("import-ms.txt", "utf8").trim().split("\n").map(Number).sort((a, b) => a - b);
-console.log("import median ms:", xs[Math.floor(xs.length / 2)]);
+console.log("import median ms:", (xs[4] + xs[5]) / 2);
 '
 
 echo "## write: 5 runs per deck"
