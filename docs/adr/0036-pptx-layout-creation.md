@@ -1,8 +1,9 @@
 # ADR-0036 — Creating slide layouts
 
-- Status: **Proposed** (draft 2, 2026-12-26)
+- Status: **Accepted** (draft 3, 2026-12-26)
 - Review: [round 1](0036-opus-review-round1.md) found two Majors (shape setters on layouts, idx overflow); draft 2 addresses them and the Minors.
 - Date: 2026-12-26
+- The owner approved the defaults on 2026-12-26: Q1 existing masters only, Q2 `LayoutMut` sharing the slide creation code, Q3 new layouts start empty.
 - Tracks [#676](https://github.com/cuzic/ooxml-rs/issues/676) G8
 - Depends on [ADR-0012](0012-pptx-phase2-slides-and-shapes.md) §2–§4 (registry transaction, id allocation, shape creation), [ADR-0008](0008-pptx-phase1-deck-reading.md) (layouts and placeholder inheritance)
 - The number may change if the PptxGenJS compatibility ADR takes it first.

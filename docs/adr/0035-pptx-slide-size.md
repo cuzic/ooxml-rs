@@ -1,8 +1,9 @@
 # ADR-0035 — PowerPoint slide size
 
-- Status: **Proposed** (draft 2, 2026-12-26)
+- Status: **Accepted** (draft 3, 2026-12-26)
 - Review: [round 1](0035-opus-review-round1.md) found one Major (notes master); draft 2 addresses it and the Minors.
 - Date: 2026-12-26
+- The owner approved the defaults on 2026-12-26: Q1 size only (no scaling) on existing decks, Q2 per-axis scaling of the template, Q3 default size unchanged.
 - Tracks [#676](https://github.com/cuzic/ooxml-rs/issues/676) G5 (the slide-size part; document properties are #683)
 - Depends on [ADR-0012](0012-pptx-phase2-slides-and-shapes.md) §8 (`Presentation::new()`), [ADR-0001](0001-lossless-round-trip-architecture.md) (locality)
 - The number may change if the PptxGenJS compatibility ADR takes it first.
