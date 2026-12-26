@@ -841,6 +841,10 @@ continues to return `None`. Exact-name ZIP lookups are unchanged.
 `ooxml_core::doc_props` publishes the `Package`-level core/app text-property key tables, reads, element writes and missing-part creation moved from `ooxml-xlsx`, with unknown-key errors mapped by each format crate.
 Callers validate the key before reading the part, so with a missing or malformed part an unknown key reports the format's key error (xlsx `InvalidSetting`) instead of a part error.
 
+## Post-acceptance note (2026-12-26) — Fresh-only compression
+
+`Package::to_bytes_with_fresh_compression(compressed)` applies the requested ZIP method only to the parts written fresh in that save (dirty `Parsed`, `Replaced`, added parts); `Raw` and clean `Parsed` parts raw-copy as in `to_bytes` (the pptx `compression` option on a loaded deck, ADR-0037 §6).
+
 ## Sources
 
 - rust_xlsxwriter: https://github.com/jmcnamara/rust_xlsxwriter (src/packager.rs, worksheet.rs, format.rs, xmlwriter.rs, shared_strings_table.rs; tests/integration/common/mod.rs `compare_xlsx_files`)

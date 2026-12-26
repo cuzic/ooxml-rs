@@ -232,6 +232,15 @@
   SHA-256 over the name and the ids in use (like table style ids),
   skipping collisions. A call that would serialize identically plans
   nothing.
+- **Post-acceptance note (2026-12-26, per-save compression, G12;
+  ADR-0037 §6):** `Presentation::to_bytes_with_compression(compressed)` and
+  `Presentation::save_with_compression(path, compressed)` (the latter atomic
+  like `save`) choose the ZIP method per save. A deck built by `new`/`new_with`
+  counts as wholly built output, so every part uses the requested method; a
+  loaded deck keeps the input's method and bytes for untouched parts and applies
+  the method only to rewritten parts (edited, replaced, added), via core's new
+  `Package::to_bytes_with_fresh_compression`. Directory entries stay `Stored`.
+  `save`/`to_bytes` are unchanged. Out of scope: deflate levels, xlsx/docx APIs.
 
 ## Context
 
