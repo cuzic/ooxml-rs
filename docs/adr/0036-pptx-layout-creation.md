@@ -103,7 +103,9 @@ takes a part name, not a slide):
   SlideNumber. `idx`: Title gets none (slides match it by type, which is
   semantically what PptxGenJS's `type="title" idx=100` gives); every
   other kind gets the **smallest unused** value ≥ 10 among the idx values
-  of this layout and its master (not `max + 1`: PptxGenJS output carries
+  of this layout, its master, and every slide that uses this layout (so a
+  leftover slide placeholder never starts inheriting from the new one,
+  round 2 m1) (not `max + 1`: PptxGenJS output carries
   `idx="4294967295"` on slide-number placeholders, review M2). A second
   Title on one layout is refused with `DuplicatePlaceholder` (review m3).
   `prompt: Option<&str>` writes the text and `p:ph@hasCustomPrompt="1"`
@@ -111,10 +113,18 @@ takes a part name, not a slide):
 - **Part kind in `ShapeMut`** (review M1): `ShapeMut` carries whether its
   part is a slide or a layout. Setters that resolve inherited geometry
   (`set_rotation`, `set_flip_*`, `set_slide_rect`, …) walk layout →
-  master for a layout shape instead of slide → layout → master; this is
-  a change in the shared resolver, tested on layout placeholders without
-  their own `a:xfrm`. Link and action setters (`set_action`, run links)
+  master for a layout shape instead of slide → layout → master, tested on layout placeholders without
+  their own `a:xfrm`. Only the sheet `inherited_xfrm`
+  (`write/shape_properties.rs`) starts from changes; `resolve.rs` already
+  handles layout → master (round 2 nit). Link and action setters (`set_action`, run links)
   are refused on layout shapes with `UnsupportedAction` in this ADR.
+- `PlaceholderKind` → `p:ph@type`: Title → `title`, Body → `body`,
+  Picture → `pic`, Chart → `chart`, Table → `tbl`, Media → `media`,
+  SlideNumber → `sldNum` (round 2 nit).
+- Tests the implementation must include beyond the usual ones: a master
+  carrying `idx="4294967295"` gives the new placeholder idx 10; a slide of
+  the layout with a leftover idx 10 makes the new placeholder take 11
+  (round 2 m1, m2).
 - `shape_mut_by_id` and the existing `ShapeMut` setters (fill, line,
   text) work on layout shapes as they do on slide shapes.
 

@@ -71,6 +71,8 @@ size before any caller edit:
 - `NewOptions` gains the field; the in-repo struct literals
   (`examples/manual_check.rs`, `structure_cases.rs`, `tests/new_deck.rs`)
   are updated to `..NewOptions::default()` in the same PR (review m3).
+  `NewOptions` stays exhaustive; the field addition is recorded in the
+  ADR-0012 §8 note as a source-breaking change for struct literals.
 - Out-of-range sizes are refused with `ValueOutOfRange` before anything
   is built.
 
