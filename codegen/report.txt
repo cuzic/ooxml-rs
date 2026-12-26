@@ -379,6 +379,8 @@ SDK attribute entries 8510, joined to an XSD default 1511, dropped as DefaultMis
   [pml] Write p:CT_SlideIdList/p:sldIdLst -> SlideIdList (1 slots, 0 attrs)
   [pml] Write p:CT_SlideIdListEntry/p:sldId -> SlideId (1 slots, 2 attrs)
   [pml] Read p:CT_SlideLayout/p:sldLayout -> SlideLayout (6 slots, 6 attrs)
+  [pml] Write p:CT_SlideLayoutIdList/p:sldLayoutIdLst -> SlideLayoutIdList (1 slots, 0 attrs)
+  [pml] Write p:CT_SlideLayoutIdListEntry/p:sldLayoutId -> SlideLayoutId (1 slots, 2 attrs)
   [pml] Read p:CT_SlideMaster/p:sldMaster -> SlideMaster (8 slots, 1 attrs)
   [pml] Read p:CT_SlideMasterTextStyles/p:txStyles -> TextStyles (4 slots, 0 attrs)
   [pml] Read p:CT_SlideSize/p:sldSz -> SlideSize (empty, 3 attrs)

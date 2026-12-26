@@ -12,7 +12,7 @@ use ooxml_schema::{dml, pml};
 use sha2::{Digest, Sha256};
 
 use super::shape_properties::{validate_rect, write_box};
-use super::{EditPart, Guard, ShapeMut, SlideMut, node_at};
+use super::{EditPart, Guard, ShapeMut, SheetId, SlideMut, node_at};
 use crate::error::{Error, Result};
 use crate::names::{A_NS, REL_SLIDE_LAYOUT};
 use crate::read::kind_of;
@@ -91,7 +91,7 @@ impl SlideMut<'_> {
 
         Ok(ShapeMut {
             doc: self.doc.reborrow(),
-            slide_id: self.info.slide_id,
+            sheet: SheetId::Slide(self.info.slide_id),
             path: shape_path,
             guard: Guard::new(&self.refs, &[id]),
             styles: &self.table_styles,

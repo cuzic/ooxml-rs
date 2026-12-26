@@ -6,7 +6,7 @@ use ooxml_schema::{dml, pml};
 
 use super::add_shape::{fill_sp, insert_sp};
 use super::shape_properties::validate_rect;
-use super::{EditPart, Guard, ShapeMut, SlideMut, TextBodyMut};
+use super::{EditPart, Guard, ShapeMut, SheetId, SlideMut, TextBodyMut};
 use crate::error::{Error, Result};
 use crate::read::kind_of;
 use crate::resolve::Rect;
@@ -24,7 +24,11 @@ impl SlideMut<'_> {
     pub fn add_text_box(&mut self, rect: Rect, text: &str) -> Result<ShapeMut<'_>> {
         validate_rect(rect)?;
         insert_sp(
-            self,
+            &mut self.doc,
+            &self.refs,
+            &self.table_styles,
+            &mut *self.tables,
+            SheetId::Slide(self.info.slide_id),
             |shape, id| fill_text_box(shape, id, rect),
             |staged, body_path, id| {
                 // The reserved id cannot refer to existing content, so initial text
@@ -79,7 +83,7 @@ pub(crate) fn direct_child_opt<E: ElementSpec>(node: &RawNode) -> Result<Option<
     }
 }
 
-fn fill_text_box(shape: &mut LensMut<'_, pml::Shape>, id: u32, rect: Rect) -> Result<Vec<usize>> {
+pub(crate) fn fill_text_box(shape: &mut LensMut<'_, pml::Shape>, id: u32, rect: Rect) -> Result<Vec<usize>> {
     fill_sp(
         shape,
         id,

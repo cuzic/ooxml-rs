@@ -25,6 +25,7 @@ macro_rules! od_rel {
 od_rel! {
     REL_SLIDE = "slide";
     REL_SLIDE_LAYOUT = "slideLayout";
+    REL_SLIDE_MASTER = "slideMaster";
     REL_NOTES_SLIDE = "notesSlide";
     REL_NOTES_MASTER = "notesMaster";
     REL_COMMENTS = "comments";
@@ -64,6 +65,9 @@ pub const REL_CHART_COLOR_STYLE: &str =
 
 /// Content type of a slide part.
 pub const CT_SLIDE: &str = "application/vnd.openxmlformats-officedocument.presentationml.slide+xml";
+/// Content type of a slide layout part.
+pub const CT_SLIDE_LAYOUT: &str =
+    "application/vnd.openxmlformats-officedocument.presentationml.slideLayout+xml";
 /// Content type of a notes slide part.
 pub const CT_NOTES_SLIDE: &str =
     "application/vnd.openxmlformats-officedocument.presentationml.notesSlide+xml";

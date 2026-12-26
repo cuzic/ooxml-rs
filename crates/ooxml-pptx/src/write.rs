@@ -32,12 +32,14 @@ pub use table::{CellFill, Edge, Line, Side, TableColor, TableFlag, TableMut};
 pub(crate) use table::TableSession;
 
 mod add_shape;
+mod layout;
 mod picture;
 mod preset_geometry;
 mod shape_properties;
 mod slide_settings;
 mod slide_number;
 mod text_box;
+pub use layout::{LayoutMut, PlaceholderKind};
 pub use shape_properties::{GroupMut, ShadowKind, ShadowSpec, ShapeFill};
 pub use slide_settings::SlideBackground;
 mod smartart;
@@ -51,10 +53,12 @@ fn child_is(n: &RawNode, i: usize, q: QName) -> bool {
     n.children().get(i).and_then(RawItem::as_element).is_some_and(|c| c.is(q))
 }
 
-/// Typed descent from `p:sld` (or `p:notes`, ADR-0008 §2) along a node path (ADR-0002: every step is a
+/// Typed descent from `p:sld` (or `p:notes`, ADR-0008 §2, or
+/// `p:sldLayout`, ADR-0036 §2) along a node path (ADR-0002: every step is a
 /// `ChildOf` edge of the generated schema).
 enum Cursor<'d> {
     Sld(LensMut<'d, pml::Slide>),
+    Layout(LensMut<'d, pml::SlideLayout>),
     Notes(LensMut<'d, pml::NotesSlide>),
     CSld(LensMut<'d, CommonSlideData>),
     Tree(LensMut<'d, ShapeTree>),
@@ -98,6 +102,7 @@ impl<'d> Cursor<'d> {
     fn step(self, i: usize) -> Option<Self> {
         match self {
             Cursor::Sld(l) => l.into_child_at::<CommonSlideData>(i).map(Cursor::CSld),
+            Cursor::Layout(l) => l.into_child_at::<CommonSlideData>(i).map(Cursor::CSld),
             Cursor::Notes(l) => l.into_child_at::<CommonSlideData>(i).map(Cursor::CSld),
             Cursor::CSld(l) => l.into_child_at::<ShapeTree>(i).map(Cursor::Tree),
             Cursor::Tree(l) => group_step!(l, i),
@@ -160,11 +165,13 @@ mod theme;
 pub use formatting::{AutoFitMode, AutofitSpec, BulletSize, BulletSpec, ColorSpec, ColorTransform, FontRef, FormatChange, Insets, LineEnd, LineSpec, PresetColor, RunFill, RunFormat, SchemeColor, Script, SystemColor, TabStop, ThemeFont, UnderlineFill, UnderlineLine, WriteColor};
 
 /// The cursor at the root of a part this crate edits text in: a slide, a
-/// notes slide, a SmartArt data model or a SmartArt drawing.
+/// layout, a notes slide, a SmartArt data model or a SmartArt drawing.
 fn root_cursor(doc: &mut XmlDocument) -> Result<Cursor<'_>> {
     let root = doc.root();
     if root.is(pml::NotesSlide::QNAME) {
         Ok(Cursor::Notes(doc.lens_mut::<pml::NotesSlide>()?))
+    } else if root.is(pml::SlideLayout::QNAME) {
+        Ok(Cursor::Layout(doc.lens_mut::<pml::SlideLayout>()?))
     } else if root.is(dml::DgmDataModelRoot::QNAME) {
         Ok(Cursor::DModel(doc.lens_mut::<dml::DgmDataModelRoot>()?))
     } else if root.is(dml::DspDrawing::QNAME) {
@@ -638,53 +645,104 @@ impl<'a> SlideMut<'a> {
     /// [`Error::InvalidShapeId`] (the shape or an enclosing group has no
     /// usable `cNvPr@id`, so references to it cannot be checked).
     pub fn shape_mut(&mut self, path: &ShapePath) -> Result<ShapeMut<'_>> {
-        let p = path.as_slice();
-        let root = self.doc.root();
-        if p.len() < 3 || !child_is(root, p[0], CommonSlideData::QNAME) {
-            return Err(Error::ShapeNotFound);
-        }
-        let csld = node_at(root, &p[..1]).ok_or(Error::ShapeNotFound)?;
-        if !child_is(csld, p[1], ShapeTree::QNAME) {
-            return Err(Error::ShapeNotFound);
-        }
-        let mut ids = Vec::new();
-        let mut n = node_at(root, &p[..2]).ok_or(Error::ShapeNotFound)?;
-        for (k, &i) in p[2..].iter().enumerate() {
-            let c = n.children().get(i).and_then(RawItem::as_element).ok_or(Error::ShapeNotFound)?;
-            if c.is(ooxml_core::name::MC_ALTERNATE_CONTENT) {
-                return Err(Error::InsideAlternateContent);
-            }
-            let last = k + 3 == p.len();
-            if !last && !c.is(GroupShape::QNAME) {
-                return Err(Error::ShapeNotFound);
-            }
-            if last && read::kind_of(c).is_none() {
-                return Err(Error::ShapeNotFound);
-            }
-            ids.push(raw_shape_id(c).ok_or(Error::InvalidShapeId)?);
-            n = c;
-        }
-        ids.reverse(); // own id first, then enclosing groups
-        let guard = Guard::new(&self.refs, &ids);
-        Ok(ShapeMut { doc: self.doc.reborrow(), slide_id: self.info.slide_id, path: p.to_vec(), guard, styles: &self.table_styles, tables: &mut *self.tables })
+        shape_mut_at(
+            &mut self.doc,
+            &self.refs,
+            &self.table_styles,
+            &mut *self.tables,
+            SheetId::Slide(self.info.slide_id),
+            path,
+        )
     }
 
     /// The shape with this `cNvPr@id` ([`Error::ShapeNotFound`],
     /// [`Error::AmbiguousShapeId`], [`Error::InsideAlternateContent`]).
     pub fn shape_mut_by_id(&mut self, id: u32) -> Result<ShapeMut<'_>> {
-        let found = find_by_id(read::shapes_of(&self.doc), id)?.ok_or(Error::ShapeNotFound)?;
-        if *found.kind() == read::ShapeKind::AlternateContent {
+        shape_mut_by_id_in(
+            &mut self.doc,
+            &self.refs,
+            &self.table_styles,
+            &mut *self.tables,
+            SheetId::Slide(self.info.slide_id),
+            id,
+        )
+    }
+}
+
+/// Which kind of part a [`ShapeMut`] edits (ADR-0036 §2): geometry
+/// inheritance resolves slide → layout → master for slides and
+/// layout → master for layouts.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum SheetId {
+    /// A slide (`p:sldId@id` for the resolver).
+    Slide(u32),
+    /// A slide layout.
+    Layout,
+}
+
+/// The shape at `path` of a slide or layout part, opened for editing.
+/// Shared by [`SlideMut::shape_mut`] and [`LayoutMut::shape_mut`].
+pub(crate) fn shape_mut_at<'s>(
+    doc: &'s mut EditPart<'_>,
+    refs: &SlideRefs,
+    styles: &'s [String],
+    tables: &'s mut table::TableSession,
+    sheet: SheetId,
+    path: &ShapePath,
+) -> Result<ShapeMut<'s>> {
+    let p = path.as_slice();
+    let root = doc.root();
+    if p.len() < 3 || !child_is(root, p[0], CommonSlideData::QNAME) {
+        return Err(Error::ShapeNotFound);
+    }
+    let csld = node_at(root, &p[..1]).ok_or(Error::ShapeNotFound)?;
+    if !child_is(csld, p[1], ShapeTree::QNAME) {
+        return Err(Error::ShapeNotFound);
+    }
+    let mut ids = Vec::new();
+    let mut n = node_at(root, &p[..2]).ok_or(Error::ShapeNotFound)?;
+    for (k, &i) in p[2..].iter().enumerate() {
+        let c = n.children().get(i).and_then(RawItem::as_element).ok_or(Error::ShapeNotFound)?;
+        if c.is(ooxml_core::name::MC_ALTERNATE_CONTENT) {
             return Err(Error::InsideAlternateContent);
         }
-        let path = found.path();
-        self.shape_mut(&path)
+        let last = k + 3 == p.len();
+        if !last && !c.is(GroupShape::QNAME) {
+            return Err(Error::ShapeNotFound);
+        }
+        if last && read::kind_of(c).is_none() {
+            return Err(Error::ShapeNotFound);
+        }
+        ids.push(raw_shape_id(c).ok_or(Error::InvalidShapeId)?);
+        n = c;
     }
+    ids.reverse(); // own id first, then enclosing groups
+    let guard = Guard::new(refs, &ids);
+    Ok(ShapeMut { doc: doc.reborrow(), sheet, path: p.to_vec(), guard, styles, tables })
+}
+
+/// The shape with `cNvPr@id` of a slide or layout part. Shared by
+/// [`SlideMut::shape_mut_by_id`] and [`LayoutMut::shape_mut_by_id`].
+pub(crate) fn shape_mut_by_id_in<'s>(
+    doc: &'s mut EditPart<'_>,
+    refs: &SlideRefs,
+    styles: &'s [String],
+    tables: &'s mut table::TableSession,
+    sheet: SheetId,
+    id: u32,
+) -> Result<ShapeMut<'s>> {
+    let found = find_by_id(read::shapes_of(doc), id)?.ok_or(Error::ShapeNotFound)?;
+    if *found.kind() == read::ShapeKind::AlternateContent {
+        return Err(Error::InsideAlternateContent);
+    }
+    let path = found.path();
+    shape_mut_at(doc, refs, styles, tables, sheet, &path)
 }
 
 /// A shape opened for editing.
 #[derive(Debug)]
 pub struct ShapeMut<'a> {
-    slide_id: u32,
+    pub(crate) sheet: SheetId,
     doc: EditPart<'a>,
     path: Vec<usize>,
     guard: Guard,
