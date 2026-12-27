@@ -408,6 +408,9 @@ const fn row(id: &'static str, xml: &'static str, needle: &'static str, fmt: Run
 }
 
 
+/// Ok rows that are applied (all Ok rows except the FirstRun-only and field rows).
+const APPLIED_ROWS: usize = 23;
+
 static TABLE: &[Row] = &[
     // plain context, inside one run
     row("plain-one-run", run!("hello world"), "world", IgnoreInvisible, OK),
@@ -440,6 +443,17 @@ static TABLE: &[Row] = &[
     row("anchor-edge-end", concat!(run!("ab"), "<w:commentRangeEnd w:id=\"2\"/>", run!("cd")), "ab", Identical, OK),
     row("anchor-inside-and-diff-rpr", concat!(run!("<w:b/>", "ab"), "<w:bookmarkStart w:id=\"1\" w:name=\"x\"/>", run!("<w:i/>", "cd")), "bc", Identical, MARK),
     row("anchor-edge-and-diff-rpr", concat!("<w:bookmarkStart w:id=\"1\" w:name=\"x\"/>", run!("<w:b/>", "ab"), run!("<w:i/>", "cd")), "bc", Identical, MIXED),
+    // m1: anchors x invisible-only rPr difference, crossing
+    row("anchor-inside-invisible", concat!(run!("<w:noProof/>", "ab"), "<w:bookmarkStart w:id=\"1\" w:name=\"x\"/>", run!("cd")), "bc", Identical, MARK),
+    row("anchor-edge-invisible-identical", concat!("<w:bookmarkStart w:id=\"1\" w:name=\"x\"/>", run!("<w:noProof/>", "ab"), run!("cd")), "bc", Identical, MIXED),
+    row("anchor-edge-invisible-ignore", concat!("<w:bookmarkStart w:id=\"1\" w:name=\"x\"/>", run!("<w:noProof/>", "ab"), run!("cd")), "bc", IgnoreInvisible, OK),
+    row("anchor-edge-same-crossing", concat!("<w:bookmarkStart w:id=\"1\" w:name=\"x\"/>", run!("ab"), run!("cd"), "<w:commentRangeEnd w:id=\"2\"/>"), "bc", Identical, OK),
+    // m2: only w:rFonts w:hint differs (the IgnoreInvisible hint branch)
+    row("hint-only-neutral-chars", concat!(run!("<w:rFonts w:hint=\"eastAsia\"/>", "ab"), run!("cd")), "bc", IgnoreInvisible, OK),
+    row("hint-only-non-neutral-chars", concat!(run!("<w:rFonts w:hint=\"eastAsia\"/>", "ab"), run!("\u{e9}d")), "b\u{e9}", IgnoreInvisible, MIXED),
+    // noProof differs over non-hint-neutral chars: accepted by the first comparison alone
+    row("invisible-non-neutral-chars", concat!(run!("<w:noProof/>", "ab"), run!("\u{e9}d")), "b\u{e9}", IgnoreInvisible, OK),
+    row("hint-only-identical", concat!(run!("<w:rFonts w:hint=\"eastAsia\"/>", "ab"), run!("cd")), "bc", Identical, MIXED),
     // whitespace x rPr / anchors, crossing
     row("cross-ws-unpreserved", concat!(run!(" ab"), run!("cd")), "bc", IgnoreInvisible, WS),
     row("cross-ws-preserved", concat!(sp!(" ab"), run!("cd")), "bc", IgnoreInvisible, OK),
@@ -474,6 +488,7 @@ static TABLE: &[Row] = &[
 #[test]
 fn dt12_t7_classifier_table() {
     let mut bad = Vec::new();
+    let mut applied = 0;
     for r in TABLE {
         let xml = format!("<w:p>{}</w:p>", r.xml);
         let bytes = docx(&xml, None, None);
@@ -500,8 +515,11 @@ fn dt12_t7_classifier_table() {
             // acceptance has nothing to apply.
             if let Some(m) = doc.find(r.needle, &ReplaceOptions::default()).unwrap().into_iter().find(|m| m.status.is_ok()) {
                 apply_and_check(r.id, &mut doc, &m, "Z");
+                applied += 1;
             }
         }
     }
+    // n1: a row that stops being applied must be noticed
+    assert_eq!(applied, APPLIED_ROWS, "applied Ok rows");
     assert!(bad.is_empty(), "{} rows differ:\n{}", bad.len(), bad.join("\n"));
 }
