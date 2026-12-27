@@ -48,6 +48,9 @@
     set of rows and a set of columns; merges count for `max_row`, not for `append`;
     `values_only` iteration records too. m3: the `data_only=True` rule is not used for cases with
     structural edits. n1: paragraph moved out of the list.
+  - Review round 3 converged (Minor only); its m1/m2/n1 are answered in place: `append` uses a
+    `_current_row` high-water mark kept by upstream's rules; touched cells are recorded as
+    coordinates; criterion 2's G-R1 check is a before/after-save equality.
 
 ## Context
 
@@ -236,7 +239,7 @@ values), so:
   prefetch is used only while its generation is current.
 - **Compound operations** whose Python state must match the native result — `ws.title = new`,
   `remove`, `create_sheet`, `copy_worksheet`, `move_sheet`, structural edits (structure generation,
-  touched rows/columns) — follow the same rule: state check, native call and state update under
+  touched coordinates, `_current_row`) — follow the same rule: state check, native call and state update under
   one hold of the lock.
 - Lock order: `_state_lock` may be held while calling native (which takes the handle lock); native
   never calls back into Python, so there is no inversion.
@@ -270,8 +273,7 @@ values), so:
   is created. The current code comes from G-R1 (one read per write, or from the prefetch), so a
   format set earlier in the session is seen.
 - `ws.cell(r, c, value)`: one write when `value` is not `None` (upstream ignores `None` there too).
-- `ws.append(row)`: writes at upstream's `_current_row + 1` — the last row among stored cells and
-  touched rows, **not** counting merged ranges (§ 5) — with one `write_cells`
+- `ws.append(row)`: writes at upstream's `_current_row + 1` (§ 5) with one `write_cells`
   call, from column 1; not `append_rows`, whose `UsedRange::Values` row differs from upstream's
   `_current_row` (styled empty rows, cells touched by reads).
 
@@ -319,7 +321,7 @@ values), so:
 | `create_sheet`, `remove`, `title =`, `move_sheet`, `copy_worksheet` | existing binding calls (`add_sheet`, `delete_sheet`, `rename_sheet`, `move_sheet`, `copy_sheet`) | |
 | `insert_rows/cols`, `delete_rows/cols` | existing binding calls | **References are rewritten** (owner decision 4; upstream does not, L689–760). |
 | `move_range` | refused: `UnsupportedFeatureError` | P6 is outside M1. |
-| `max_row`, `max_column`, `dimensions`, `min_row`, `min_column` | `used_range(sheet, "stored")` joined with the sheet proxy's **touched rows/columns** and merged ranges | Upstream counts every cell it holds: stored cells (styled empty ones included) and cells created by `ws["C10"]`/`ws.cell()` even when only read. The sheet proxy records the **set of rows and the set of columns** of every coordinate it handed out (Cell proxies, `iter_rows`/`iter_cols` including `values_only=True`, which also creates cells upstream), under `_state_lock`; structural edits shift the sets like cells and drop deleted rows/columns. `max_row` = max(stored, touched rows, last row of any merged range — upstream counts `MergedCell`s); `append` (§ 3) uses the same without merged ranges, as upstream's `_current_row`. The record is not persisted: upstream does not write empty unstyled cells either. Own boundary cases: read-then-append, `delete_rows` after a far read, `append` after `merge_cells("A1:D10")`. |
+| `max_row`, `max_column`, `dimensions`, `min_row`, `min_column` | `used_range(sheet, "stored")` joined with the sheet proxy's **touched rows/columns** and merged ranges | Upstream counts every cell it holds: stored cells (styled empty ones included) and cells created by `ws["C10"]`/`ws.cell()` even when only read. The sheet proxy records the **coordinates** it handed out (Cell proxies, `iter_rows`/`iter_cols` including `values_only=True`, which also creates cells upstream, and the top-left cell of `merge_cells`), under `_state_lock`; structural edits shift and drop them like cells. `max_row`/`max_column` = max(stored, touched, merged ranges — upstream counts `MergedCell`s). `append` uses a separate `_current_row` high-water mark with upstream's rules: raised by every touched coordinate, reset to `max_row` by `insert_rows`/`delete_rows`, unchanged by `insert_cols`/`delete_cols`. The record is not persisted: upstream does not write empty unstyled cells either. Own boundary cases: read-then-append, `delete_rows` after a far read, `delete_cols` after a far read (`max_row` and `append`), `append` after `merge_cells("A1:D10")`, `insert_rows` with a merge below the data. |
 
 ### 6. Fail closed
 
@@ -472,7 +474,8 @@ characters raise `IllegalCharacterError` (§ 3).
    the real `openpyxl`.
 2. Every § 7 method exists in `journal/public.rs` with a refusal test (`Err ⇒ byte-identical`) and
    a hand-written mutation that a test catches; the new Part A ops (G-W1b, G-W6) are in ADR-0024
-   oracle 1, and G-R1 keeps mutant 28 (`mutant_expose_session_xf`) failing.
+   oracle 1, and a test checks that G-R1 returns the same result for a session-styled cell before
+   and after save (session `xf` indices stay unexposed, ADR-0024 F12).
    (P2 is already on `main`.)
 3. Unsupported attributes raise `UnsupportedFeatureError` at the access (test enumerates a list of
    upstream attributes from the § "Object model" table that are not in M1).
