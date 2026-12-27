@@ -301,6 +301,13 @@ fn safe_css(css: &str) -> bool {
             continue;
         }
         if let Some(q) = quote {
+            // CSS ends a string at an unescaped newline (LF, CR, FF) as
+            // bad-string, so the text after it stays active; keeping the
+            // quote open would hide an active url(...) inside a fake
+            // comment (review P1).
+            if c == '\n' || c == '\r' || c == '\u{C}' {
+                return false;
+            }
             compact.push(c);
             if c == q {
                 quote = None;
@@ -345,7 +352,10 @@ fn validate_svg(bytes: &[u8]) -> Result<()> {
         for attr in node.attributes() {
             let value = attr.value();
             let valid = match attr.name() {
-                "href" => value.trim().get(..5).is_some_and(|s| s.eq_ignore_ascii_case("data:")),
+                // Judge the data: scheme on the original value: trim() would
+                // strip a leading NBSP that URL parsers keep, accepting a
+                // relative reference as a fake data: URL (review P1).
+                "href" => value.get(..5).is_some_and(|s| s.eq_ignore_ascii_case("data:")),
                 "style" | "fill" | "stroke" | "filter" | "clip-path" | "mask" | "cursor"
                 | "marker" | "marker-start" | "marker-mid" | "marker-end" => safe_css(value),
                 _ => true,
@@ -615,5 +625,22 @@ mod tests {
         assert!(sniff(zero_w).is_none());
         let zero_h = b"\x89PNG\r\n\x1a\n\0\0\0\rIHDR\0\0\0\x02\0\0\0\0\x08\x06\0\0\0\0\0\0\0";
         assert!(sniff(zero_h).is_none());
+    }
+
+    #[test]
+    fn css_newline_inside_string_is_refused() {
+        // A newline inside a CSS string ends it as bad-string, so the
+        // fill:url(...) after the fake comment stays active (review P1).
+        // FF (U+000C) cannot travel through XML 1.0 even as a char ref,
+        // so it is covered here rather than end to end.
+        for nl in ['\n', '\r', '\u{C}'] {
+            let css = format!(
+                "x:'{nl}'/*';fill:url(https://example.org/a.svg#p);font-family:'*/'{nl}'"
+            );
+            assert!(!safe_css(&css), "{nl:?}");
+        }
+        // Newlines outside strings are plain whitespace and stay accepted.
+        assert!(safe_css("a{fill:red}\n.b{fill:blue}"));
+        assert!(safe_css("font-family:'/*'"));
     }
 }

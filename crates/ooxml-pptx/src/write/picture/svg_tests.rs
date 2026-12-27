@@ -137,6 +137,13 @@ fn svg_and_crop_refusals_are_atomic() {
         // <style>-element form (single- and double-quoted strings).
         r"<svg><style>.a{font-family:'/*';fill:url(https://example.org/a.svg#p);font-family:'*/'}</style></svg>",
         r#"<svg><style>.a{font-family:"/*";fill:url(https://example.org/a.svg#p);font-family:"*/"}</style></svg>"#,
+        // Review P1: a newline inside a CSS string ends it as bad-string,
+        // so the fill:url(...) after the fake comment stays active.
+        r#"<svg style="x:'&#10;'/*';fill:url(https://example.org/a.svg#p);font-family:'*/'&#10;'"/>"#,
+        r#"<svg style="x:'&#13;'/*';fill:url(https://example.org/a.svg#p);font-family:'*/'&#13;'"/>"#,
+        // Review P1: a leading NBSP is not stripped by URL parsers, so
+        // this is a relative reference, not a data: URL.
+        "<svg><image href='&#xA0;data:image/png;base64,AAAA'/></svg>",
         "<?xml-stylesheet href='x'?><svg/>",
         "<svg/>",
     ] {
