@@ -1,0 +1,12 @@
+<!doctype html>
+<meta charset="utf8">
+<title>s1b native ESM</title>
+<body>Running</body>
+<script type="importmap">{"imports":{"@ooxml-rs/pptx/pptxgenjs":"/node_modules/@ooxml-rs/pptx/src/pptxgenjs.js"}}</script>
+<script type="module">
+import pptxgen from '@ooxml-rs/pptx/pptxgenjs';
+const pres = new pptxgen();
+pres.addSlide().addText('TLA check', { x: 1, y: 1, w: 4, h: 1 });
+const bytes = await pres.write({ outputType: 'uint8array' });
+document.body.textContent = String(bytes.length);
+</script>

@@ -24,6 +24,7 @@ use identities::Identities;
 use parts::Kind;
 use references::{Patches, References, TableCopy};
 
+#[derive(Clone)]
 struct PartCopy {
     source: String,
     name: String,
@@ -188,7 +189,7 @@ impl Workbook {
         }
         let t = crate::workbook::tick();
         let mut preview = RegistryPlan::new(&shadow.pkg);
-        let (_, rid) = stage_copies(shadow, &mut preview, &source_part, &copies)?;
+        let (_, rid) = stage_copies(shadow, &mut preview, &source_part, copies.iter().cloned())?;
         shadow.stage_sheet_insertion(
             &mut change,
             new_name,
@@ -313,7 +314,8 @@ impl Workbook {
         let t = crate::workbook::tick();
 
         let mut plan = RegistryPlan::new(&self.pkg);
-        let (copied, live_rid) = stage_copies(self, &mut plan, &source_part, &copies)?;
+        // #656 U4: the live plan is the copies' last use, so their trees move in
+        let (copied, live_rid) = stage_copies(self, &mut plan, &source_part, copies)?;
         debug_assert_eq!(live_rid, rid);
         for rewrite in &mut change.rewritten {
             if let Some(destination) = copied.get(&rewrite.part) {
@@ -363,17 +365,17 @@ fn stage_copies(
     wb: &Workbook,
     plan: &mut RegistryPlan,
     worksheet: &str,
-    copies: &[PartCopy],
+    copies: impl IntoIterator<Item = PartCopy>,
 ) -> Result<(BTreeMap<String, String>, String)> {
     let mut map = BTreeMap::new();
     for copy in copies {
         let name = plan.add_part(
             &wb.pkg,
-            PartNameRequest::Numbered(copy.name.clone()),
+            PartNameRequest::Numbered(copy.name),
             &copy.content_type,
-            copy.content.clone(),
+            copy.content,
         )?;
-        map.insert(copy.source.clone(), name);
+        map.insert(copy.source, name);
     }
     // Relationship IDs are scoped to a source part. The original lexical
     // ID names map to the same names in the new relationship domains.

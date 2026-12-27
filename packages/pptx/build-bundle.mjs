@@ -1,9 +1,20 @@
 import { copyFile } from "node:fs/promises";
+import { basename, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { build } from "esbuild";
 
 const packageDir = fileURLToPath(new URL(".", import.meta.url));
+const templateDir = resolve(process.argv[2]);
 await build({
+  // Redirect both the inline bytes and api.js's relative glue import.
+  plugins: [{
+    name: "template-only-wasm",
+    setup(builder) {
+      builder.onResolve({ filter: /\/wasm\/ooxml_pptx_wasm(\.js|_bg\.wasm)$/ }, ({ path }) => ({
+        path: resolve(templateDir, basename(path)),
+      }));
+    },
+  }],
   absWorkingDir: packageDir,
   stdin: {
     resolveDir: packageDir,
