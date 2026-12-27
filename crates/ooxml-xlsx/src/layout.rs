@@ -1869,7 +1869,7 @@ impl Worksheet<'_> {
 
 // ADR-0039 G-R3, G-R4: reads of columns, rows and the pane, as stored.
 
-/// One stored `<col>` element; `first`/`last` are 1-based.
+/// One stored `<col>` element; `first`/`last` are 0-based, as in `set_column_width`.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct ColumnRange {
     pub first: u32,
@@ -1879,7 +1879,7 @@ pub struct ColumnRange {
     pub custom_width: bool,
 }
 
-/// A stored `<row>` that carries a height or is hidden; `row` is 1-based.
+/// A stored `<row>` that carries a height or is hidden; `row` is 0-based.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct RowDimension {
     pub row: u32,
@@ -1895,7 +1895,7 @@ pub enum PaneState {
     Split,
 }
 
-/// The pane of the `workbookViewId="0"` view. For `Split` the counts are
+/// The pane of the first `sheetView` (as openpyxl reads it). For `Split` the counts are
 /// 0 (the split is in twips, not rows and columns).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Pane {
@@ -1915,8 +1915,8 @@ impl Worksheet<'_> {
             for col in cols.elements().filter(|e| e.is(sml::Column::QNAME)) {
                 let bound = |name| col.attr(q(name)).and_then(ooxml_core::value::parse_u32);
                 let flag = |name| col.attr(q(name)).and_then(ooxml_core::value::parse_bool).unwrap_or(false);
-                let (Some(first), Some(last)) = (bound("min"), bound("max")) else {
-                    return Err(Error::AmbiguousColumns("a col without min/max".into()));
+                let (Some(first), Some(last)) = (bound("min").and_then(|v| v.checked_sub(1)), bound("max").and_then(|v| v.checked_sub(1))) else {
+                    return Err(Error::AmbiguousColumns("a col without a valid min/max".into()));
                 };
                 out.push(ColumnRange {
                     first,
@@ -1941,6 +1941,7 @@ impl Worksheet<'_> {
             // a row without `r` follows the previous one
             let r = row.attr(q("r")).and_then(ooxml_core::value::parse_u32).unwrap_or(next);
             next = r.saturating_add(1);
+            let Some(r) = r.checked_sub(1) else { continue };
             let height = row.attr(q("ht")).and_then(ooxml_core::value::parse_f64);
             let hidden = row.attr(q("hidden")).and_then(ooxml_core::value::parse_bool).unwrap_or(false);
             if height.is_some() || hidden {
@@ -1950,9 +1951,14 @@ impl Worksheet<'_> {
         Ok(out)
     }
 
-    /// The pane of the `workbookViewId="0"` view, if any (G-R4).
+    /// The pane of the first `sheetView`, if any (G-R4); openpyxl reads
+    /// `sheetView[0]` too, whatever its `workbookViewId`.
     pub(crate) fn pane(&mut self) -> Result<Option<Pane>> {
-        let (_, _, node) = self.wb.view_by_id(self.sheet, self.workbook_view_id)?;
+        let doc = self.wb.pkg.parsed_part(self.part_name()).expect("worksheet is parsed");
+        let ws = doc.lens::<sml::Worksheet>()?;
+        let node = ws
+            .child::<sml::SheetViews>()
+            .and_then(|v| v.raw().elements().find(|e| e.is(sml::SheetViewElement::QNAME)).cloned());
         let Some(pane) = node.as_ref().and_then(|v| v.elements().find(|e| e.is(sml::Pane::QNAME))) else {
             return Ok(None);
         };

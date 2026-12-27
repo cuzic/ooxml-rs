@@ -507,8 +507,8 @@ impl Workbook {
         cols.into_iter()
             .map(|c| {
                 let d = PyDict::new(py);
-                d.set_item("min", c.first)?;
-                d.set_item("max", c.last)?;
+                d.set_item("min", c.first + 1)?;
+                d.set_item("max", c.last + 1)?;
                 d.set_item("width", c.width)?;
                 d.set_item("hidden", c.hidden)?;
                 d.set_item("custom_width", c.custom_width)?;
@@ -524,7 +524,7 @@ impl Workbook {
         rows.into_iter()
             .map(|r| {
                 let d = PyDict::new(py);
-                d.set_item("row", r.row)?;
+                d.set_item("row", r.row + 1)?;
                 d.set_item("height", r.height)?;
                 d.set_item("hidden", r.hidden)?;
                 Ok(d)

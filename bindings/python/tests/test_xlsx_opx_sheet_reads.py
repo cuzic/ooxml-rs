@@ -36,7 +36,7 @@ def test_pane_and_dimensions() -> None:
     cols = wb.column_dimensions(0)
     assert len(cols) == len(stored) > 0  # one entry per <col>, not expanded
     for d, tag in zip(cols, stored):
-        assert d["min"] == int(re.search(r'min="(\d+)"', tag).group(1))
+        assert d["min"] == int(re.search(r'min="(\d+)"', tag).group(1))  # 1-based in Python
         assert d["max"] == int(re.search(r'max="(\d+)"', tag).group(1))
     heights = {int(r): float(h) for r, h in re.findall(r'<row r="(\d+)"[^>]*? ht="([\d.]+)"', xml)}
     got = {d["row"]: d["height"] for d in wb.row_dimensions(0) if d["height"] is not None}
