@@ -91,6 +91,22 @@ fn svg_fallback_crop_and_geometry() {
 }
 
 #[test]
+fn svg_quoted_comment_delimiters_without_url_are_accepted() {
+    // The P1 tokenizer strips comments only outside CSS strings: quoted
+    // delimiters with no url(...)/@import elsewhere stay accepted.
+    let mut deck = Presentation::new().unwrap();
+    let blank = deck.layouts().unwrap()[6].clone();
+    let mut slide = deck.add_slide(&blank, None).unwrap();
+    for svg in [
+        r#"<svg xmlns="http://www.w3.org/2000/svg" style="font-family:'/*'"/>"#,
+        r#"<svg xmlns="http://www.w3.org/2000/svg"><style>.a{content:"/*"}</style></svg>"#,
+        r#"<svg xmlns="http://www.w3.org/2000/svg"><style>/* real comment */.a{fill:red}</style></svg>"#,
+    ] {
+        slide.add_svg_picture(RECT, svg.as_bytes(), PNG).unwrap();
+    }
+}
+
+#[test]
 fn svg_and_crop_refusals_are_atomic() {
     use crate::{PictureCrop, PictureOptions};
     let mut deck = Presentation::new().unwrap();
@@ -113,6 +129,14 @@ fn svg_and_crop_refusals_are_atomic() {
         "<svg style='fill:u/**/rl(x)'/>",
         r"<svg style='fill:u\72l(x)'/>",
         "<svg fill='url(x)'/>",
+        // Review P1: the /* */ delimiters are string contents, so the
+        // fill:url(...) between them stays active and must be refused.
+        // Style-attribute form (single- and double-quoted strings).
+        r#"<svg style="font-family:'/*';fill:url(https://example.org/a.svg#p);font-family:'*/'"/>"#,
+        r#"<svg style='font-family:"/*";fill:url(https://example.org/a.svg#p);font-family:"*/"'/>"#,
+        // <style>-element form (single- and double-quoted strings).
+        r"<svg><style>.a{font-family:'/*';fill:url(https://example.org/a.svg#p);font-family:'*/'}</style></svg>",
+        r#"<svg><style>.a{font-family:"/*";fill:url(https://example.org/a.svg#p);font-family:"*/"}</style></svg>"#,
         "<?xml-stylesheet href='x'?><svg/>",
         "<svg/>",
     ] {

@@ -278,19 +278,48 @@ pub struct PictureOptions<'a> {
 
 fn safe_css(css: &str) -> bool {
     // Refuse CSS escapes rather than guessing how a viewer decodes identifiers.
+    // With no backslash, a quote inside a string cannot be escaped, so the
+    // scan below tracks strings with a plain quote flag.
     if css.contains('\\') {
         return false;
     }
-    let mut compact = String::new();
-    let mut rest = css;
-    while let Some((prefix, comment)) = rest.split_once("/*") {
-        compact.push_str(prefix);
-        let Some((_, suffix)) = comment.split_once("*/") else {
-            return false;
-        };
-        rest = suffix;
+    // Strip /* */ comments only outside '...' and "..." strings: the
+    // delimiters inside a string are string contents, and cutting the text
+    // between two such strings would hide an active url(...) (review P1:
+    // font-family:'/*';fill:url(...);font-family:'*/'). Unterminated
+    // comments and strings are refused rather than guessed at.
+    let mut compact = String::with_capacity(css.len());
+    let mut chars = css.chars().peekable();
+    let mut quote: Option<char> = None;
+    let mut in_comment = false;
+    while let Some(c) = chars.next() {
+        if in_comment {
+            if c == '*' && chars.peek() == Some(&'/') {
+                chars.next();
+                in_comment = false;
+            }
+            continue;
+        }
+        if let Some(q) = quote {
+            compact.push(c);
+            if c == q {
+                quote = None;
+            }
+            continue;
+        }
+        if c == '\'' || c == '"' {
+            quote = Some(c);
+            compact.push(c);
+        } else if c == '/' && chars.peek() == Some(&'*') {
+            chars.next();
+            in_comment = true;
+        } else {
+            compact.push(c);
+        }
     }
-    compact.push_str(rest);
+    if in_comment || quote.is_some() {
+        return false;
+    }
     compact.retain(|c| !c.is_ascii_whitespace());
     compact.make_ascii_lowercase();
     !compact.contains("url(") && !compact.contains("@import")
