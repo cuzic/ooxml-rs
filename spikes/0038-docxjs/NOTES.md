@@ -103,9 +103,9 @@ The remaining 77 (some in several parts):
 | removed parts | 0 | (template-based documents drop `custom.xml` or `numbering.xml` as their template lacks them.) |
 
 Among the template-based 19 demos, `webSettings.xml`, `customXml`, `app.xml`, `theme`, `fontTable` and `.rels` differ because the
-template's parts are kept (M2 territory, not diffed further). Options outside the ADR's M1 list that change these parts: \`externalStyles\`, \`externalNumbering\`, \`customProperties\`, \`compatibility\`, \`fonts\`, \`comments\`,
-\`trackRevisions\`, bibliography, macros. The M1 plan needs fields for \`styles.replace/add\`, \`numbering.add\`, settings (\`updateFields\`, \`evenAndOddHeaders\`,
-\`defaultTabStop\`, \`mirrorMargins\`) and core properties.
+template's parts are kept (M2 territory, not diffed further). Options outside the ADR's M1 list that change these parts: `externalStyles`, `externalNumbering`, `customProperties`, `compatibility`, `fonts`, `comments`,
+`trackRevisions`, bibliography, macros. The M1 plan needs fields for `styles.replace/add`, `numbering.add`, settings (`updateFields`, `evenAndOddHeaders`,
+`defaultTabStop`, `mirrorMargins`) and core properties.
 
 ## 2. Determinism
 
