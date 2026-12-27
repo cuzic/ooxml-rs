@@ -1,11 +1,11 @@
 # ADR-0038 — A `docx`-compatible JavaScript API over ooxml-docx
 
-- Status: **Proposed** (draft 2)
-- Review: [round 1](0038-opus-review-round1.md) found seven Majors; draft 2 addresses them and the Minors (§ "Revision history").
+- Status: **Proposed** (draft 3)
+- Review: [round 1](0038-opus-review-round1.md) found seven Majors; draft 2 addresses them and the Minors. [Round 2](0038-opus-review-round2.md) found three Majors; draft 3 addresses them and the Minors (§ "Revision history").
 - Date: 2026-12-27
 - Repository baseline: `d81f09d5`
 - Owner decisions of 2026-12-27 are recorded in § "Owner decisions".
-- Tracks [#726](https://github.com/cuzic/ooxml-rs/issues/726) (§ "Rust gaps", G1–G11)
+- Tracks [#726](https://github.com/cuzic/ooxml-rs/issues/726) (§ "Rust gaps", G1–G12)
 - Depends on [ADR-0001](0001-lossless-round-trip-architecture.md) (locality),
   ADR-0007/0011/0015 (Word template filling, structure, review features; on their PR branches),
   [ADR-0021](0021-xlsx-browser-js-compatibility.md) (compatibility-API principles),
@@ -16,6 +16,14 @@
 
 ## Revision history
 
+- **Draft 3** (round 2): N1 — fields that ooxml-docx gates behind `updateFields` (`TOC`,
+  `PAGEREF`, `SEQ`, `REF`) are written dirty, as upstream does, through a new G12 mode; settings
+  change only for `features.updateFields`. N2 — G7 gains "add a built-in style" (latent names
+  allowed, no `customStyle`, references resolved by built-in name); § 4 states the rule. N3 —
+  restart settings (`pgNumType/@w:start`, `lnNumType` restart, note `numRestart`/`numStart`) are
+  never inherited. Minors: m1 the TOC-style and default-mark rules and same-name styles (§ 3);
+  m2 which references resolve by name (§ 4); m3 appended sections that do not end in a paragraph;
+  m4 the strictest gate among the plan's operations decides.
 - **Draft 2** (round 1): M1 — `TableOfContents` entries are generated as upstream does (G10, §1b);
   in `load` the TOC is written empty and refreshed by Word. M2 — § 4 rewritten with the direction
   of the section break stated, optional section fields meaning "inherit", and bases that end in a
@@ -190,6 +198,7 @@ JSON text plus bytes) is decided by S1, as in ADR-0037.
   "settings": { "updateFields": true, "evenAndOddHeaders": false, "defaultTabStop": 720 },   // null = keep
   "styles": { "docDefaults": { … },                  // blank only
               "replace": [ { "id": "Heading1", "pPr": { … }, "rPr": { … } } ],   // blank only (§ 3)
+              "remove": [ "TOC1" ],                         // blank only, rule (a) of § 3
               "add": [ { "id": "MyStyle", "type": "paragraph", "name": "…", "basedOn": "Normal", "next": null, "link": null, "quickFormat": true, "pPr": { … }, "rPr": { … } } ] },
   "abstractNums": [ { "ref": "my-list", "levels": [ { "ilvl": 0, "fmt": "decimal", "text": "%1.", "start": 1, "jc": "left", "pPr": { … }, "rPr": { … } } ] } ],
   "nums": [ { "abstract": 0, "startOverrides": [ [0, 1], [1, 1] ] } ],   // one per (reference, instance) and per restart, computed in JS
@@ -238,10 +247,18 @@ one entry per heading as an `InternalHyperlink` with a `PAGEREF`. This is reprod
 - **Blank documents**: the plan's `fill: "fromHeadings"`; Rust (G10) collects the headings of the
   built document, adds the bookmarks and writes the entries with upstream's naming and entry shape.
   Page numbers are not estimated: the `pageNumbers` option (upstream's layout estimator) is outside
-  the contract, so entries carry what upstream writes without it, and `updateFields` is set as
-  upstream sets it.
-- **`load`**: `fill: "empty"`. The TOC field is written with no entries and `updateFields` is set,
-  so Word fills it on open. No bookmark is added to the base's headings (§ 4 locality). There is no
+  the contract, so entries carry what upstream writes without it.
+- **Fields are written dirty, settings unchanged.** ooxml-docx refuses to insert `TOC`, `PAGEREF`,
+  `SEQ` and `REF` unless `w:updateFields` is on (`insert_field.rs:76-84,144-150`), because their
+  cached results would be stale. Upstream instead writes such fields with a dirty `w:fldChar`
+  (`table-of-contents.ts:91-113`) and sets `w:updateFields` only for `features.updateFields`
+  (`file.ts:279`). G12 adds an `insert_field` mode that writes the field dirty and is accepted by
+  the gate without the setting (Word recomputes a dirty field on open, which is the gate's
+  concern); the compat layer always uses it, in blank and `load` alike. `settings.xml` changes
+  only when the caller passes `features.updateFields`. The gate change is recorded in the note of
+  the ADR that introduced it.
+- **`load`**: `fill: "empty"`. The TOC field is written dirty with no entries, so Word fills it on
+  open. No bookmark is added to the base's headings (§ 4 locality). There is no
   upstream output to compare against in `load`, so this is not a known difference.
 - `cachedEntries` given by the caller are written as given in both modes.
 
@@ -276,7 +293,13 @@ then `paragraphStyles`/`characterStyles`, a later definition replacing an earlie
 id (`src/file/file.ts:297-319`). JS resolves this order and emits, for each id that exists in the
 blank base, one `styles.replace` entry (the full definition, replacing the base's pPr/rPr and
 attributes), and for each new id one `styles.add` entry. Rust applies `replace` through G7's
-replace API. `externalStyles` and `externalNumbering` are outside the contract. S1 diffs upstream's parts for every demo against the blank base and lists each
+replace API. Two more upstream rules (`src/file/styles/styles.ts:163-204`) are applied by JS:
+(a) a paragraph style named `toc N` under another id removes upstream's `TOCN` (a `styles.remove`
+entry for the blank base's style); (b) the default mark (`w:default="1"`) stays on `Normal`,
+`DefaultParagraphFont` and `TableNormal` unless the caller marks another style default. A caller
+style whose name equals an existing style's under a different id, outside rule (a), is refused
+(`DUPLICATE_STYLE_NAME`, a known difference: upstream writes both). `externalStyles` and
+`externalNumbering` are outside the contract. S1 diffs upstream's parts for every demo against the blank base and lists each
 option that changes a part outside `document.xml`; each needs a plan field or a refusal.
 
 ooxml-docx gains no public `Document::new()` here: the base lives in the Wasm crate. ADR-0025
@@ -300,6 +323,10 @@ a note.
   own option; then Rust calls `enable_update_fields_on_open` (`styles.rs:260`) before editing, and
   that `settings.xml` change is one of the registry changes below.
 
+The gate is evaluated for the strictest operation the plan uses (style and structure edits are
+stricter than appends, `fields.rs:779-786`), so a plan that only appends may still be refused on a
+base with risky fields; this errs on the safe side.
+
 **Sections.** In WordprocessingML the body-level `w:sectPr` describes the document's **last**
 section. Appending therefore works as `insert_section_break` does (`structure.rs:384-`):
 
@@ -310,9 +337,16 @@ section. Appending therefore works as `insert_section_break` does (`structure.rs
    that does not end in a paragraph). A base with no body-level `w:sectPr` is refused
    (`NO_SECTION_PROPERTIES`).
 2. Each appended section but the last ends with a paragraph carrying its `w:sectPr`; the body-level
-   `w:sectPr` becomes the last appended section's.
+   `w:sectPr` becomes the last appended section's. An appended section that does not end in a
+   paragraph (it ends in a table, or has no children) gets one empty paragraph, as upstream's
+   `Body.addSection` does.
 3. An appended section's omitted fields take the base's last-section values (from `inspect`); a
-   given field replaces it. `titlePage: false` given explicitly removes `w:titlePg`.
+   given field replaces it. `titlePage: false` given explicitly removes `w:titlePg`. **Restart
+   settings are never inherited**: `w:pgNumType/@w:start`, a `w:lnNumType` restart of
+   `newSection`, and the footnote and endnote `w:numRestart`/`w:numStart` are dropped (line
+   numbering continues), as `insert_section_break` does for its later half (`structure.rs:391-399`)
+   and as upstream writes no `start` unless given. Page numbering continues unless the section
+   gives `pageNumbers.start`.
 4. Headers and footers: a kind given for an appended section creates a new part and its
    reference; an omitted kind writes no reference, so Word inherits it from the previous section
    (ECMA-376 Part 1 §17.10.5). An `even` header or footer is refused (`EVEN_HEADERS_OFF`) unless the
@@ -322,11 +356,23 @@ section. Appending therefore works as `insert_section_break` does (`structure.rs
 `ListParagraph` for numbered and bulleted paragraphs (`src/file/paragraph/properties.ts:415`),
 `FootnoteReference`/`EndnoteReference` for note references
 (`src/file/footnotes/footnote/run/footnote-ref-run.ts:24`), `Hyperlink` for hyperlinks, and
-`TOC1`–`TOC9` for entries. Every reference is resolved in the base by Word's built-in style name
-(`heading 1`, `List Paragraph`, `footnote reference`, `toc 1`, …; `style_ids_by_name`), so a base
-whose ids are localized still resolves. A built-in style the base lacks is added with upstream's
-definition from the blank base, under upstream's id; if that id is taken by a style of another name,
-the call is refused (`STYLE_CONFLICT`). A style given in `paragraphStyles`/`characterStyles` whose
+`TOC1`–`TOC9` for entries. Resolution:
+
+- Upstream's own built-in ids (`Heading1`–`Heading6`, `Title`, `ListParagraph`,
+  `FootnoteReference`, `EndnoteReference`, `FootnoteText`, `EndnoteText`, `Hyperlink`,
+  `TOC1`–`TOC9`, `Strong`) are resolved by Word's built-in name (`heading 1`, `List Paragraph`,
+  `footnote reference`, `toc 1`, …; `style_ids_by_name`, `styles.rs:104-107`), so a base whose ids
+  are localized still resolves. Any other id is resolved by id only.
+- A name that matches more than one style, or a style of the wrong type, is refused
+  (`STYLE_AMBIGUOUS`).
+- A built-in style the base lacks (absent, or present only in `w:latentStyles`, the usual state of
+  a Word-saved document) is added through G7's built-in-style API with upstream's definition from
+  the blank base: no `w:customStyle`, the latent name allowed, and `basedOn`/`next`/`link`
+  resolved by built-in name in the base (`Normal` → the base's style named `Normal`, id `a` in a
+  Japanese Word document); a reference that does not resolve is omitted. If upstream's id is taken
+  by a style of another name, the style is added under a fresh id and references use that id.
+- `basedOn`/`next`/`link` of caller styles in `paragraphStyles`/`characterStyles` resolve the same
+  way (upstream built-in ids by name, others by id); an unresolved one is refused (`UNKNOWN_STYLE`). A style given in `paragraphStyles`/`characterStyles` whose
 id or name exists in the base is refused (`STYLE_EXISTS`); styles of a loaded base are never
 replaced.
 
@@ -381,11 +427,12 @@ the gap Issue and goes ahead of the JS units, as #676 did for pptx.
 | G4 | Section properties: page size, orientation, margins, columns, section type, page numbering, title page | `insert_section_break` only (`structure.rs:411`) | L |
 | G5 | Create headers and footers (default/first/even), attach to a section, even-and-odd setting | read and text edit only | L |
 | G6 | Custom numbering: abstractNum with levels (format, text, start, alignment, indent, run props); a `w:num` on an existing abstractNum with per-level `lvlOverride/startOverride` (upstream `numbering.ts:404-447`) | two fixed templates, one `w:num` without overrides (`numbering.rs:121`) | M |
-| G7 | Styles: docDefaults, full pPr/rPr on new styles, `next`/`link`/`quickFormat`; replace an existing style's definition | `add_style` with partial props, refuses existing ids (`styles.rs:341`) | M |
+| G7 | Styles: docDefaults, full pPr/rPr on new styles, `next`/`link`/`quickFormat`; replace and remove an existing style's definition; add a built-in style (latent name allowed, no `customStyle`, references by built-in name) | `add_style` with partial props; refuses existing ids, latent built-in names (`BuiltInStyleName`) and unknown `basedOn`; always writes `customStyle` (`styles.rs:341-417`) | M |
 | G8 | Inline image options: gif and bmp, rotation, flip; images in table cells, headers/footers and notes (with their own part relationships) | inline PNG/JPEG (`images.rs:213`) | M |
 | G9 | Footnotes and endnotes with block content (formatted paragraphs) | plain-text paragraphs (`notes.rs:103`) | S |
 | G10 | TOC as upstream writes it: SDT wrapper, switches, and entries generated from the built document's headings with bookmarks (§ 1b) | TOC field exists (`insert_field.rs:116`) | M |
 | G11 | Settings writes: `updateFields`, `evenAndOddHeaders`, `defaultTabStop` | `enable_update_fields_on_open` only (`styles.rs:260`) | S |
+| G12 | Insert `TOC`/`PAGEREF`/`SEQ`/`REF` written dirty, accepted by the stale-field gate without `updateFields` (§ 1b) | refused without `updateFields` (`insert_field.rs:144-150`) | S |
 
 Hyperlinks, bookmarks, page/numPages/pageRef/seq fields, and find/replace (M2) exist.
 Comments and tracked changes exist in ooxml-docx but are outside M1 (owner decision 5).
@@ -501,13 +548,15 @@ each M1/M2 unit PR.
 7. The existing-document tests (a)–(d) pass on three fixtures, one made in Word.
 8. The installed-tarball checks of ADR-0021 criteria 2 and 6 pass for the new entry.
 9. Word opens the milestone outputs without repair.
-10. New public Rust APIs (G1–G11) are recorded in the ADR notes of the area they extend.
+10. New public Rust APIs (G1–G12) are recorded in the ADR notes of the area they extend.
 11. No code path of `ooxml-docx-wasm` reaches `SystemTime::now()`; for a blank document the
     output's `dcterms:created` and `dcterms:modified` equal the plan's `created` (for `load`, § 4);
     two builds of the same plan are byte-identical.
 12. `load` tests: each write-gate outcome, each section-append shape of § 4 (ends in a paragraph, a
-    table, a content control, a section-ending paragraph; no body `w:sectPr`), inherited and given
-    header kinds, built-in style resolution with a localized base, and each § 4 refusal code.
+    table, a content control, a section-ending paragraph; no body `w:sectPr`; appended sections
+    ending in a table or empty), a base whose last section has `pgNumType/@w:start` (appended pages
+    continue), inherited and given header kinds, built-in style resolution with a Japanese Word base
+    (Normal id `a`, `List Paragraph` only latent), and each § 4 refusal code.
 
 ## Open questions
 
