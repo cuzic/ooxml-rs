@@ -1,4 +1,4 @@
-# g1b: ooxml-pptx: 画像の SVG（asvg:svgBlip + PNG フォールバック）、crop（srcRect）、角丸
+# ooxml-pptx: 画像の SVG（asvg:svgBlip + PNG フォールバック）、crop（srcRect）、角丸
 
 親: #676 G1b。
 
