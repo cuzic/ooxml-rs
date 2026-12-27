@@ -5,8 +5,9 @@
 //! - Rename order: a session with its table renames moved to the front is the same
 //!   session, so the saved bytes are equal. This holds because no other op names a table or
 //!   touches its range: the cell ops write outside `E1:F3` and `G1:G3`, the row ops (insert,
-//!   delete, height, hidden) act below row 3 and the col ops right of column `G`, the copy is of `Sheet2` (its table `Bare` is not renamed), and no
-//!   cell is written on both sides of a rename (see `rename_order`).
+//!   delete, height, hidden) act below row 3 and the col ops right of column `G`, the copy
+//!   is of `Sheet2` (its table `Bare` is not renamed), and no cell is written on both sides
+//!   of a rename (see `rename_order`).
 //! - Oracle 13 over the same generator: a save, then a second session with renames, on the
 //!   saved Journal and on a fresh open of its output.
 
@@ -24,13 +25,13 @@ fn cases() -> u32 {
 }
 
 /// `sales_base` with `A2` = `<c r="A2" t="n" s="0">` and `A4` = `<c r="A4" s="0">`, Base row 5
-/// out of schema order and a Base `col` for column H (#675: the row/col tags of #672).
+/// and a Base `col` for column H both out of schema order (#675: the row/col tags of #672).
 fn base() -> Vec<u8> {
     let s = "xl/worksheets/sheet1.xml";
     let b = rezip_replace(&sales_base(), s, r#"<c r="A2"><v>2</v></c>"#, r#"<c r="A2" t="n" s="0"><v>2</v></c>"#);
     let b = rezip_replace(&b, s, r#"<c r="A4"><v>4</v></c>"#, r#"<c r="A4" s="0"><v>4</v></c>"#);
     let b = rezip_replace(&b, s, r#"<row r="5""#, r#"<row r="5" customHeight="1" ht="18""#);
-    rezip_replace(&b, s, "<sheetData>", r#"<cols><col min="8" max="8" width="12" customWidth="1"/></cols><sheetData>"#)
+    rezip_replace(&b, s, "<sheetData>", r#"<cols><col min="8" max="8" customWidth="1" width="12"/></cols><sheetData>"#)
 }
 
 const CELLS: [(usize, &str); 13] = [
