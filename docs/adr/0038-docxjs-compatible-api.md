@@ -1,7 +1,7 @@
 # ADR-0038 — A `docx`-compatible JavaScript API over ooxml-docx
 
-- Status: **Proposed** (draft 3)
-- Review: [round 1](0038-opus-review-round1.md) found seven Majors; draft 2 addresses them and the Minors. [Round 2](0038-opus-review-round2.md) found three Majors; draft 3 addresses them and the Minors (§ "Revision history").
+- Status: **Proposed** (draft 4)
+- Review: [round 1](0038-opus-review-round1.md) found seven Majors; draft 2 addresses them and the Minors. [Round 2](0038-opus-review-round2.md) found three Majors; draft 3 addresses them and the Minors. [Round 3](0038-opus-review-round3.md) found one Major; draft 4 addresses it and the Minors (§ "Revision history").
 - Date: 2026-12-27
 - Repository baseline: `d81f09d5`
 - Owner decisions of 2026-12-27 are recorded in § "Owner decisions".
@@ -16,6 +16,10 @@
 
 ## Revision history
 
+- **Draft 4** (round 3): N4 — line numbering keeps its element and `newSection` becomes
+  `continuous`; note numbering settings are kept, as `insert_section_break` does. Minors: m1 the
+  dirty-field behaviour is cited and checked in Word (criterion 9); m2 `Caption`, `Bibliography`
+  and `LineNumber` join the built-in id list.
 - **Draft 3** (round 2): N1 — fields that ooxml-docx gates behind `updateFields` (`TOC`,
   `PAGEREF`, `SEQ`, `REF`) are written dirty, as upstream does, through a new G12 mode; settings
   change only for `features.updateFields`. N2 — G7 gains "add a built-in style" (latent names
@@ -251,12 +255,15 @@ one entry per heading as an `InternalHyperlink` with a `PAGEREF`. This is reprod
 - **Fields are written dirty, settings unchanged.** ooxml-docx refuses to insert `TOC`, `PAGEREF`,
   `SEQ` and `REF` unless `w:updateFields` is on (`insert_field.rs:76-84,144-150`), because their
   cached results would be stale. Upstream instead writes such fields with a dirty `w:fldChar`
-  (`table-of-contents.ts:91-113`) and sets `w:updateFields` only for `features.updateFields`
+  (`table-of-contents.ts:91-113`; its comment: written dirty "so Word updates the table when it opens
+the document, after asking to") and sets `w:updateFields` only for `features.updateFields`
   (`file.ts:279`). G12 adds an `insert_field` mode that writes the field dirty and is accepted by
   the gate without the setting (Word recomputes a dirty field on open, which is the gate's
   concern); the compat layer always uses it, in blank and `load` alike. `settings.xml` changes
   only when the caller passes `features.updateFields`. The gate change is recorded in the note of
-  the ADR that introduced it.
+  the ADR that introduced it. ADR-0015 §7 left Word's handling of `w:dirty` alone unverified;
+criterion 9 now checks it. A document written this way and reopened by ooxml-docx is still gated
+for later edits (the scan does not distinguish dirty fields), which errs on the safe side.
 - **`load`**: `fill: "empty"`. The TOC field is written dirty with no entries, so Word fills it on
   open. No bookmark is added to the base's headings (§ 4 locality). There is no
   upstream output to compare against in `load`, so this is not a known difference.
@@ -341,12 +348,13 @@ section. Appending therefore works as `insert_section_break` does (`structure.rs
    paragraph (it ends in a table, or has no children) gets one empty paragraph, as upstream's
    `Body.addSection` does.
 3. An appended section's omitted fields take the base's last-section values (from `inspect`); a
-   given field replaces it. `titlePage: false` given explicitly removes `w:titlePg`. **Restart
-   settings are never inherited**: `w:pgNumType/@w:start`, a `w:lnNumType` restart of
-   `newSection`, and the footnote and endnote `w:numRestart`/`w:numStart` are dropped (line
-   numbering continues), as `insert_section_break` does for its later half (`structure.rs:391-399`)
-   and as upstream writes no `start` unless given. Page numbering continues unless the section
-   gives `pageNumbers.start`.
+   given field replaces it. `titlePage: false` given explicitly removes `w:titlePg`. **Restarts
+   are not inherited**, exactly as `insert_section_break` treats its later half
+   (`structure.rs:391-399`): `w:pgNumType/@w:start` is dropped (page numbering continues unless the
+   section gives `pageNumbers.start`; upstream writes no `start` unless given); a `w:lnNumType`
+   restart of `newSection` is rewritten to `continuous`, keeping the element (an absent `restart`
+   means `newPage`, ECMA-376 Part 1 §17.6.8); footnote and endnote `w:numRestart`/`w:numStart` are
+   kept, since `eachSect` is a per-section rule that applies to the appended sections too.
 4. Headers and footers: a kind given for an appended section creates a new part and its
    reference; an omitted kind writes no reference, so Word inherits it from the previous section
    (ECMA-376 Part 1 §17.10.5). An `even` header or footer is refused (`EVEN_HEADERS_OFF`) unless the
@@ -360,7 +368,7 @@ section. Appending therefore works as `insert_section_break` does (`structure.rs
 
 - Upstream's own built-in ids (`Heading1`–`Heading6`, `Title`, `ListParagraph`,
   `FootnoteReference`, `EndnoteReference`, `FootnoteText`, `EndnoteText`, `Hyperlink`,
-  `TOC1`–`TOC9`, `Strong`) are resolved by Word's built-in name (`heading 1`, `List Paragraph`,
+  `TOC1`–`TOC9`, `Strong`, `Caption`, `Bibliography`, `LineNumber`) are resolved by Word's built-in name (`heading 1`, `List Paragraph`,
   `footnote reference`, `toc 1`, …; `style_ids_by_name`, `styles.rs:104-107`), so a base whose ids
   are localized still resolves. Any other id is resolved by id only.
 - A name that matches more than one style, or a style of the wrong type, is refused
@@ -547,7 +555,8 @@ each M1/M2 unit PR.
 6. The rendering job has run for the milestone with all compared pages under the threshold.
 7. The existing-document tests (a)–(d) pass on three fixtures, one made in Word.
 8. The installed-tarball checks of ADR-0021 criteria 2 and 6 pass for the new entry.
-9. Word opens the milestone outputs without repair.
+9. Word opens the milestone outputs without repair, and, after its prompt, updates a dirty-only
+   `TOC` and `PAGEREF` written through G12 (blank and `load`).
 10. New public Rust APIs (G1–G12) are recorded in the ADR notes of the area they extend.
 11. No code path of `ooxml-docx-wasm` reaches `SystemTime::now()`; for a blank document the
     output's `dcterms:created` and `dcterms:modified` equal the plan's `created` (for `load`, § 4);
@@ -555,7 +564,8 @@ each M1/M2 unit PR.
 12. `load` tests: each write-gate outcome, each section-append shape of § 4 (ends in a paragraph, a
     table, a content control, a section-ending paragraph; no body `w:sectPr`; appended sections
     ending in a table or empty), a base whose last section has `pgNumType/@w:start` (appended pages
-    continue), inherited and given header kinds, built-in style resolution with a Japanese Word base
+    continue), `lnNumType restart="newSection"` (becomes `continuous`) and footnote
+    `numRestart="eachSect"` (kept), inherited and given header kinds, built-in style resolution with a Japanese Word base
     (Normal id `a`, `List Paragraph` only latent), and each § 4 refusal code.
 
 ## Open questions
