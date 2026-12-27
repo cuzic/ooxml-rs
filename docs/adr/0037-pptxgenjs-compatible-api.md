@@ -964,3 +964,29 @@ the open questions with the recommended options:
 
 Spike S1 has not run. Its numbers (§8) are still open and remain a condition for M1's first
 implementation unit (acceptance criterion 1).
+
+### M1 unit 1 (plan core)
+
+- Native and Wasm `inspect(bytes)` report the fingerprint, dimensions, slide count, ordered
+  masters, layouts, placeholders and sections. Part names start with `/`.
+- `build(base, plan)` accepts JSON text for version 1. It supports explicit document properties,
+  new slides, notes, hidden slides, preset shapes, text boxes and cloned text placeholders.
+  Presentation `rtl` remains an unknown field pending G13. UTC timestamps start at the Unix epoch.
+- Validation reports `{ code, path, message }` with a JSON Pointer. Codes are `InvalidPlan`,
+  `UnsupportedVersion`, `ValueOutOfRange`, `InvalidXmlChar`, `PlanTooLarge`, `BaseMismatch`,
+  `LayoutMismatch`, `PlaceholderNotFound`, `PlaceholderAmbiguous`, `PlaceholderReused`, `PresentationSizeOnLoad`
+  and `UnsupportedInUnit`. Application errors retain the public PowerPoint error kind.
+- A second object targeting the same layout placeholder on one slide fails validation with
+  `PlaceholderReused` at its `placeholder` field. CR or LF in run text fails validation with
+  `InvalidPlan` at the `text` field.
+
+### M1 unit 3 (Wasm entry points)
+
+The default Cargo feature `pptxgenjs` of `ooxml-pptx-wasm` enables the plan and deck modules
+and the `inspect` and `build` exports. The npm package ships the option contract at its §5 path.
+`./template` and `./pptxgenjs` share the full Wasm. The standalone `./bundle` inlines a second
+build with `--no-default-features`, which retains only the template API.
+
+Measured release sizes after wasm-bindgen (bytes, raw / `gzip -nc`) were 3,543,020 / 741,666
+for the shared module and 1,969,350 / 520,529 for the template module. The standalone JS bundle
+was 2,633,466 bytes within the existing 3,000,000-byte budget.
