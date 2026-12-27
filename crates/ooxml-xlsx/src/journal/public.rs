@@ -9,12 +9,14 @@ use std::path::Path;
 use std::sync::Arc;
 
 use super::ids::{Axis, StepKind};
-use super::op::{Api, BarrierCall, DeleteMode, NameCall, NameEdit, OpInput, OpKind, SheetCall, TableCall};
+use super::op::{
+    Api, BarrierCall, CellCall, ColCall, DeleteMode, NameCall, NameEdit, OpInput, OpKind, RowCall, SheetCall, TableCall,
+};
 use super::range_writes::write_value;
 use super::{Journal as Inner, JournalError};
 use crate::error::{Error, Result, TruncateRefusal};
 use crate::{
-    CellIndex, CellRange, CellWrite, DefinedName, RangeRead, ReadOptions, ResolvedName, SheetRef, UsedRange,
+    Border, CellIndex, CellRange, CellWrite, DefinedName, Fill, Font, RangeRead, ReadOptions, ResolvedName, SheetRef, UsedRange,
     Workbook,
 };
 
@@ -429,6 +431,101 @@ impl Journal {
     /// rewritten locations of the sequential call are not returned.
     pub fn rename_table_column(&mut self, table: &str, old: &str, new: &str) -> Result<()> {
         self.append(0, OpKind::Table(TableCall::RenameColumn { table: table.into(), old: old.into(), new: new.into() }))
+    }
+
+    // ADR-0039 G-W1: style patches over a cell list; all cells or none.
+
+    /// As `CellMut::set_font` on every cell of `cells`: all applied or none.
+    pub fn set_font(&mut self, sheet: SheetRef<'_>, cells: &[CellIndex], font: &Font) -> Result<()> {
+        self.style_cells(sheet, cells, |_| CellCall::Font(font.clone()))
+    }
+
+    /// As `CellMut::set_fill` on every cell of `cells`: all applied or none.
+    pub fn set_fill(&mut self, sheet: SheetRef<'_>, cells: &[CellIndex], fill: &Fill) -> Result<()> {
+        self.style_cells(sheet, cells, |_| CellCall::Fill(fill.clone()))
+    }
+
+    /// As `CellMut::set_border` on every cell of `cells`: all applied or none.
+    pub fn set_border(&mut self, sheet: SheetRef<'_>, cells: &[CellIndex], border: &Border) -> Result<()> {
+        self.style_cells(sheet, cells, |_| CellCall::Border(border.clone()))
+    }
+
+    /// As `CellMut::set_num_format` on every cell of `cells`: all applied or none.
+    pub fn set_num_format(&mut self, sheet: SheetRef<'_>, cells: &[CellIndex], code: &str) -> Result<()> {
+        self.style_cells(sheet, cells, |_| CellCall::NumFormat(code.to_owned()))
+    }
+
+    // ADR-0039 G-W2: merges.
+
+    /// As `Worksheet::merge_clearing` (`clearing`) or `Worksheet::merge`.
+    pub fn merge(&mut self, sheet: SheetRef<'_>, range: CellRange, clearing: bool) -> Result<()> {
+        let call = if clearing { BarrierCall::MergeClearing } else { BarrierCall::Merge };
+        self.barrier_range(sheet, range, call)
+    }
+
+    /// As `Worksheet::unmerge`.
+    pub fn unmerge(&mut self, sheet: SheetRef<'_>, range: CellRange) -> Result<()> {
+        self.barrier_range(sheet, range, BarrierCall::Unmerge)
+    }
+
+    // ADR-0039 G-W3: dimensions (0-based; columns `first..=last`).
+
+    /// As `Worksheet::set_column_width` (0-255 characters). The Journal has no clearing call, so no `None`.
+    pub fn set_column_width(&mut self, sheet: SheetRef<'_>, first: u32, last: u32, width: f64) -> Result<()> {
+        let sheet = self.resolve(sheet)?;
+        self.append(sheet, OpKind::Cols { first, last, call: ColCall::Width(width) })
+    }
+
+    /// As `Worksheet::set_column_hidden`.
+    pub fn set_column_hidden(&mut self, sheet: SheetRef<'_>, first: u32, last: u32, hidden: bool) -> Result<()> {
+        let sheet = self.resolve(sheet)?;
+        self.append(sheet, OpKind::Cols { first, last, call: ColCall::Hidden(hidden) })
+    }
+
+    /// As `Worksheet::set_row_height` (points, 0-409).
+    pub fn set_row_height(&mut self, sheet: SheetRef<'_>, row: u32, height: f64) -> Result<()> {
+        let sheet = self.resolve(sheet)?;
+        self.append(sheet, OpKind::Row { row, call: RowCall::Height(height) })
+    }
+
+    /// As `Worksheet::set_row_hidden`.
+    pub fn set_row_hidden(&mut self, sheet: SheetRef<'_>, row: u32, hidden: bool) -> Result<()> {
+        let sheet = self.resolve(sheet)?;
+        self.append(sheet, OpKind::Row { row, call: RowCall::Hidden(hidden) })
+    }
+
+    // ADR-0039 G-W4: panes.
+
+    /// As `Worksheet::freeze_panes`.
+    pub fn freeze_panes(&mut self, sheet: SheetRef<'_>, rows: u32, cols: u32) -> Result<()> {
+        let sheet = self.resolve(sheet)?;
+        self.append(sheet, OpKind::Barrier { range: None, call: BarrierCall::FreezePanes(rows, cols) })
+    }
+
+    /// As `Worksheet::unfreeze` (no pane is a no-op).
+    pub fn unfreeze(&mut self, sheet: SheetRef<'_>) -> Result<()> {
+        let sheet = self.resolve(sheet)?;
+        self.append(sheet, OpKind::Barrier { range: None, call: BarrierCall::Unfreeze })
+    }
+
+    fn barrier_range(&mut self, sheet: SheetRef<'_>, range: CellRange, call: BarrierCall) -> Result<()> {
+        let sheet = self.resolve(sheet)?;
+        self.append(sheet, OpKind::Barrier { range: Some(range.to_string()), call })
+    }
+
+    /// One op per cell; a refusal cuts the log back to where it was, so the call is all or none.
+    fn style_cells(&mut self, sheet: SheetRef<'_>, cells: &[CellIndex], call: impl Fn(CellIndex) -> CellCall) -> Result<()> {
+        let sheet = self.resolve(sheet)?;
+        let entry = self.current_seq();
+        for &at in cells {
+            if let Err(e) = self.append(sheet, OpKind::Cell { at, call: call(at) }) {
+                if self.current_seq() != entry {
+                    self.truncate(entry)?;
+                }
+                return Err(e);
+            }
+        }
+        Ok(())
     }
 
     // ---- private ----
