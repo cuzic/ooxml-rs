@@ -782,3 +782,20 @@ fn shared_cells_outside_rows_are_not_counted() {
     let e = wb.to_bytes_with_string_storage(false, false, None, None).unwrap_err();
     assert!(e.to_string().contains("outside sheetData/row"), "{e}");
 }
+
+/// #721 M1 (PR #733 round 1): removing a validation that holds a stray `t="s"` cell, then a
+/// string write on `Sheet2`: the sst activation's count from the edits (the memo) is the scan's
+/// (`VERIFY_SST_SCAN`), and `sst/@count` is 3 (the rows' 2 and the new one).
+#[test]
+fn removing_a_stray_shared_cell_keeps_the_count() {
+    let base = rezip_replace(
+        &stray_shared_base(),
+        "xl/worksheets/sheet1.xml",
+        "<extLst>",
+        r#"<dataValidations count="1"><dataValidation type="whole" sqref="C1"><formula1>1</formula1><c t="s"><v>0</v></c></dataValidation></dataValidations><extLst>"#,
+    );
+    let string = OpInput { sheet: 1, kind: OpKind::Cell { at: at("B1"), call: CellCall::String("new".into()) } };
+    let out = check(&base, &[super::barrier::barrier(0, Some("C1"), crate::journal::op::BarrierCall::RemoveValidation), string]);
+    assert_eq!(sst_count(&out), 3);
+    assert!(!part(&out, "xl/worksheets/sheet1.xml").contains("dataValidation"));
+}

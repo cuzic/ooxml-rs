@@ -356,14 +356,15 @@ pub(crate) fn shared_now(memo: &TextMemo, wb: &Workbook, name: &str) -> Option<u
 /// (ADR-0024, "the style refresh of an edited sheet"): the output is the source's verbatim spans
 /// and the re-rendered nodes, so its count is the source's, minus what the source had in the text
 /// the serializer no longer writes (a re-rendered node's old tag, the gaps of a dirty node's
-/// content), plus the re-rendered SML `c` nodes with `t="s"`. `None` (read the whole part) when a
+/// content), plus the re-rendered SML `c` nodes with `t="s"`; only cells at `sheetData/row/c`
+/// count, as in `scan_sheet` (#721). `None` (read the whole part) when a
 /// namespace binding could differ or cannot be told without a reader (a declaration on a
 /// re-rendered tag or in removed text, a prefixed `c` in removed text), a child is out of source
 /// order, outside its parent's content or under a created parent (a copy or a move), or the
 /// removed text cannot be read.
 pub(crate) fn edited_shared(doc: &XmlDocument, source_count: u64) -> Option<u64> {
     let mut d = SharedDelta::default();
-    d.walk(doc.source(), doc.root(), "");
+    d.walk(doc.source(), doc.root(), "", Some(0));
     #[cfg(test)]
     if crate::mutant_hooks::on(crate::mutant_hooks::Hook::SstDeltaIgnoresRemoved) {
         d.removed = 0;
@@ -387,19 +388,38 @@ fn is_shared_cell(node: &RawNode) -> bool {
     node.name().ns() == crate::SML_NS && node.name().local() == "c" && node.attr(QName::new("", "t")).is_some_and(|t| t.trim() == "s")
 }
 
+/// The level on the root/`sheetData`/`row`/`c` path of an element at `level + 1` named `ns`
+/// `local` (`None`: off the path, where no `t="s"` counts).
+fn path_level(level: Option<u8>, ns: &str, local: &str) -> Option<u8> {
+    // the mutant: every SML `c` is a cell, wherever it is
+    #[cfg(test)]
+    if crate::mutant_hooks::on(crate::mutant_hooks::Hook::SstDeltaAnyDepth) {
+        return Some(if ns == crate::SML_NS && local == "c" { 3 } else { 2 });
+    }
+    let next = match level? {
+        0 => "sheetData",
+        1 => "row",
+        2 => "c",
+        _ => return None,
+    };
+    (ns == crate::SML_NS && local == next).then_some(level? + 1)
+}
+
 impl SharedDelta {
     /// `node` is written by the serializer and is not a verbatim span; `outer` is the default
-    /// namespace in scope at its tag.
-    fn walk(&mut self, src: &str, node: &RawNode, outer: &str) {
+    /// namespace in scope at its tag; `level` is its place on the root/`sheetData`/`row`/`c`
+    /// path (`Some(3)`: a cell that counts).
+    fn walk(&mut self, src: &str, node: &RawNode, outer: &str, level: Option<u8>) {
+        let cell = level == Some(3);
         let span = node.span();
         let rerender = node.own_dirty() || span.is_none_or(|s| s.close.is_none() && !node.children().is_empty());
         if rerender {
             self.opaque |= node.attrs().iter().any(|a| a.name().is_namespace_declaration());
-            self.added += u64::from(is_shared_cell(node));
+            self.added += u64::from(cell && is_shared_cell(node));
             if let Some(s) = span {
                 let tag = &src[s.start..s.open_end];
                 self.opaque |= tag.contains("xmlns");
-                self.old_tag(tag, node);
+                self.old_tag(tag, node, cell);
             }
         }
         if node.is_deferred() {
@@ -425,7 +445,7 @@ impl SharedDelta {
                 return;
             }
             if r.start > at {
-                this.removed_text(&src[at..r.start], inner);
+                this.removed_text(&src[at..r.start], inner, level);
             }
             at = r.end;
         };
@@ -437,7 +457,7 @@ impl SharedDelta {
                         if let Some(cs) = cs {
                             keep(self, cs.start..cs.end());
                         }
-                        self.walk(src, c, inner);
+                        self.walk(src, c, inner, path_level(level, c.name().ns(), c.name().local()));
                     }
                 },
                 RawItem::Text(t) => {
@@ -451,12 +471,12 @@ impl SharedDelta {
         if let Some(c) = content
             && at < c.end
         {
-            self.removed_text(&src[at..c.end], inner);
+            self.removed_text(&src[at..c.end], inner, level);
         }
     }
 
     /// The source tag of a re-rendered node: the same element (its qualified name, bound as now).
-    fn old_tag(&mut self, tag: &str, node: &RawNode) {
+    fn old_tag(&mut self, tag: &str, node: &RawNode, cell: bool) {
         use quick_xml::events::Event;
         let mut reader = quick_xml::Reader::from_str(tag);
         reader.config_mut().check_end_names = false;
@@ -472,15 +492,17 @@ impl SharedDelta {
         };
         if !same {
             self.opaque = true;
-        } else if name.ns() == crate::SML_NS && name.local() == "c" {
+        } else if cell {
             self.count_t(&e);
         }
     }
 
-    /// Source content the serializer no longer writes, in default namespace `default`.
-    fn removed_text(&mut self, text: &str, default: &str) {
+    /// Source content the serializer no longer writes, in default namespace `default`, of a node
+    /// at `level` on the root/`sheetData`/`row`/`c` path: only the cells on that path count.
+    fn removed_text(&mut self, text: &str, default: &str, level: Option<u8>) {
         use quick_xml::events::Event;
-        if !text.contains('<') {
+        // off the path (or in a cell) no `c` counts, and a declaration binds only inside it
+        if level.is_none_or(|l| l >= 3) || !text.contains('<') {
             return;
         }
         // a declaration in removed text could have bound what it held
@@ -490,18 +512,32 @@ impl SharedDelta {
         }
         let mut reader = quick_xml::Reader::from_str(text);
         reader.config_mut().check_end_names = false;
+        // the path levels of the open elements of `text`
+        let mut open: Vec<Option<u8>> = Vec::new();
         loop {
-            match reader.read_event() {
-                Ok(Event::Start(e) | Event::Empty(e)) => {
-                    if e.local_name().into_inner() != "c" {
-                        continue;
-                    }
-                    if e.name().prefix().is_some() {
+            let ev = reader.read_event();
+            match ev {
+                Ok(Event::Start(ref e) | Event::Empty(ref e)) => {
+                    let parent = open.last().copied().unwrap_or(level);
+                    let local = e.local_name().into_inner();
+                    // what the element would be on the path, were it SML
+                    let candidate = path_level(parent, crate::SML_NS, local);
+                    if candidate.is_some() && e.name().prefix().is_some() {
                         self.opaque = true;
                         return;
                     }
-                    if default == crate::SML_NS {
-                        self.count_t(&e);
+                    let at = candidate.filter(|_| default == crate::SML_NS);
+                    if at == Some(3) {
+                        self.count_t(e);
+                    }
+                    if matches!(ev, Ok(Event::Start(_))) {
+                        open.push(at);
+                    }
+                }
+                Ok(Event::End(_)) => {
+                    if open.pop().is_none() {
+                        self.opaque = true;
+                        return;
                     }
                 }
                 Ok(Event::Eof) => return,
@@ -1606,5 +1642,46 @@ mod compact_tests {
         wb.worksheet_by_index(0).unwrap().cell_mut(0, 1).unwrap().set_string("y").unwrap();
         let sheet = sheet_of(&wb.to_bytes().unwrap(), "xl/worksheets/sheet1.xml");
         assert!(sheet.contains("inlineStr"), "{sheet}");
+    }
+}
+
+#[cfg(test)]
+mod edited_shared_tests {
+    //! #721 M1: the `t="s"` count from the edits takes `sheetData/row/c` only, as `scan_sheet`.
+
+    use super::*;
+
+    const SHEET: &str = r#"<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><sheetData><row r="1"><c r="A1" t="s"><v>0</v></c><c r="B1" t="s"><v>0</v></c></row><row r="2"><c r="A2" t="s"><v>0</v></c></row></sheetData><dataValidations count="1"><dataValidation type="whole" sqref="C1"><formula1>1</formula1><c t="s"><v>0</v></c></dataValidation></dataValidations><extLst><ext uri="{X}"><c t="s"><v>0</v></c><row><c t="s"><v>0</v></c></row></ext></extLst></worksheet>"#;
+
+    /// Removes the element at `path` and compares the count from the edits with a scan.
+    fn removed(path: &[usize]) -> (Option<u64>, u64) {
+        let mut doc = XmlDocument::parse(SHEET.as_bytes()).unwrap();
+        let source = scan_sheet(SHEET.as_bytes()).unwrap().shared;
+        assert_eq!(source, 3);
+        doc.remove_element_at(path, |_, _| false).unwrap();
+        (edited_shared(&doc, source), scan_sheet(doc.serialize().as_bytes()).unwrap().shared)
+    }
+
+    #[test]
+    fn removals_off_and_on_the_rows() {
+        for (what, path, now) in [
+            ("the validation's stray cell", &[1, 0, 1][..], 3),
+            ("the validations", &[1], 3),
+            ("the extLst", &[2], 3),
+            ("the ext's stray cell", &[2, 0, 0], 3),
+            ("a row's cell", &[0, 0, 1], 2),
+            ("a row", &[0, 0], 1),
+            ("the sheetData", &[0], 0),
+        ] {
+            assert_eq!(removed(path), (Some(now), now), "{what}");
+        }
+    }
+
+    /// `SstDeltaAnyDepth` (the count from the edits takes every SML `c`): a stray cell's removal
+    /// is subtracted.
+    #[test]
+    fn mutant_sst_delta_any_depth_is_killed() {
+        let _m = crate::mutant_hooks::Guard::set(crate::mutant_hooks::Hook::SstDeltaAnyDepth);
+        assert_ne!(removed(&[1]), (Some(3), 3));
     }
 }
