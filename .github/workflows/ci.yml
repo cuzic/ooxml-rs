@@ -32,7 +32,9 @@ jobs:
           filters: |
             common: &common
               - 'Cargo.toml'
+              # Cargo.lock is gitignored, so this only matches if it becomes tracked.
               - 'Cargo.lock'
+              - '.cargo/**'
               - 'rust-toolchain*'
               - '.github/workflows/ci.yml'
               - 'crates/ooxml-core/**'
