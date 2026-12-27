@@ -1,0 +1,36 @@
+# case, glob over the diff path (formulas|<sheet>|cells|<cell>|<field>, record|<i>|<label>), reason, upstream file:line.
+[[difference]]
+case = "c01_value_types"
+path = "*|A6|*"
+reason = "empty string: upstream drops it on save/read-back, ooxml-rs keeps an empty shared string (NEW, not in ADR section 10)"
+upstream = "cell/_writer.py (empty string cell is not written)"
+
+[[difference]]
+case = "c02_equals_strings"
+path = "*"
+reason = "'==x' becomes Formula('=x') upstream; the native Formula strips a leading '=' of its text (NEW)"
+upstream = "cell/cell.py L197-199"
+
+[[difference]]
+case = "c07_dates_unformatted"
+path = "*|nf"
+reason = "G-W6 missing: native write uses EnsureDate formats (22/14/21/46), not upstream's yyyy-mm-dd h:mm:ss etc."
+upstream = "cell/cell.py L35-39, L189-191"
+
+[[difference]]
+case = "c08_dates_other_format"
+path = "*|nf"
+reason = "G-W6 missing: native overwrites a differing date format; upstream keeps the existing date format"
+upstream = "cell/cell.py L189-191"
+
+[[difference]]
+case = "c12_structure_formulas"
+path = "*"
+reason = "references rewritten on insert/delete (decision 4)"
+upstream = "worksheet/worksheet.py L689-760"
+
+[[difference]]
+case = "c23_structure_fixture"
+path = "*"
+reason = "references rewritten, and row heights move with their rows (upstream keeps row_dimensions in place; NEW detail)"
+upstream = "worksheet/worksheet.py L689-760"
