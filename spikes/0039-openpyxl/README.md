@@ -70,7 +70,6 @@ Median of 3 runs, each in a fresh `python -I` process, run through `tools/heavy.
 other agents: load average (1 min, sampled before/after each run) is in the last column. Treat ratios, not
 absolutes, as the result.
 
-heavy.sh: waiting for another heavy command
 | benchmark | variant | median s | runs s | load avg (1 min) |
 | --- | --- | --- | --- | --- |
 | write 10,000 cells (`ws.cell(r,c).value = v`) | openpyxl 3.1.5 | 0.014 | 0.013, 0.014, 0.014 | 16.48, 16.48, 16.48 |
