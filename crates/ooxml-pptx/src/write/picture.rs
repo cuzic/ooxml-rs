@@ -365,7 +365,11 @@ fn validate_svg(bytes: &[u8]) -> Result<()> {
             }
         }
         if node.tag_name().name() == "style" {
-            let css: String = node.descendants().filter(|n| n.is_text()).filter_map(|n| n.text()).collect();
+            // Reject nested markup before scanning CSS to avoid repeated subtree scans.
+            if node.children().any(|child| child.is_element()) {
+                return Err(Error::UnsupportedImage);
+            }
+            let css: String = node.children().filter(|n| n.is_text()).filter_map(|n| n.text()).collect();
             if !safe_css(&css) {
                 return Err(Error::UnsupportedImage);
             }
@@ -395,7 +399,8 @@ impl SlideMut<'_> {
     }
 
     /// Adds a UTF-8 SVG with a PNG fallback. Automatic sizing uses the PNG.
-    /// DTDs, non-data hrefs and CSS URLs/imports return Error::UnsupportedImage.
+    /// DTDs, non-data hrefs, element children of `<style>` and CSS URLs/imports
+    /// return [`Error::UnsupportedImage`].
     pub fn add_svg_picture(&mut self, rect: Rect, svg: &[u8], png: &[u8]) -> Result<ShapeMut<'_>> {
         self.add_picture_with_options(rect, png, PictureOptions { svg: Some(svg), ..Default::default() })
     }

@@ -188,7 +188,8 @@
   Each opposing pair must sum to less than 100000 or the operation
   returns `ValueOutOfRange`.
   Invalid UTF-8/XML, a non-SVG root, DTDs, stylesheet processing
-  instructions, non-data hrefs and a non-PNG fallback return
+  instructions, non-data hrefs, element children of `<style>` and a
+  non-PNG fallback return
   `UnsupportedImage`. CSS in styles and URL-bearing presentation
   attributes refuses URLs, imports and escapes. These are G1b's Rust
   input rules. ADR-0037 §2 requires separate validation for the JS plan

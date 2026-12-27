@@ -125,6 +125,8 @@ fn svg_and_crop_refusals_are_atomic() {
         "<svg><style>path{fill:URL (x)}</style></svg>",
         "<svg><style><![CDATA[@IMPORT 'x']]></style></svg>",
         "<svg><style>u<!-- -->rl(x)</style></svg>",
+        "<svg><style><style>.a{fill:red}</style></style></svg>",
+        "<svg><style><g/></style></svg>",
         "<svg style='fill:u&#114;l(x)'/>",
         "<svg style='fill:u/**/rl(x)'/>",
         r"<svg style='fill:u\72l(x)'/>",
