@@ -411,6 +411,28 @@ fn style_value(node: &RawNode) -> Option<u32> {
     node.attr(QName::new("", attr)).and_then(|v| v.trim().parse::<u32>().ok())
 }
 
+/// [`super::scan_sheet`] read from a parsed tree (#656 U2): the `t="s"` count as
+/// [`super::shared_in_tree`] takes it and the largest [`style_value`], of every element at any
+/// depth. With `VERIFY_TREE_COUNT` (on in tests) it is compared with a scan of the part's current
+/// text (`read_part`), and a difference panics.
+fn scan_tree(pkg: &ooxml_core::Package, part: &str, doc: &XmlDocument) -> super::SheetScan {
+    let (c, t) = (QName::new(crate::SML_NS, "c"), QName::new("", "t"));
+    let mut out = super::SheetScan::default();
+    let mut stack = vec![doc.root()];
+    while let Some(node) = stack.pop() {
+        out.shared += u64::from(node.is(c) && node.attr(t).is_some_and(|v| v.trim() == "s"));
+        out.max_s = out.max_s.max(style_value(node));
+        stack.extend(node.elements());
+    }
+    #[cfg(test)]
+    if super::VERIFY_TREE_COUNT.get() {
+        let text = super::scan_sheet(&pkg.read_part(part).expect("a parsed part reads")).ok().map(|s| (s.shared, s.max_s));
+        assert_eq!(Some((out.shared, out.max_s)), text, "#656 U2: the tree scan of {part} is the scan of its current text");
+    }
+    let _ = (pkg, part);
+    out
+}
+
 /// The largest `s`/`style` a census scan of an edited sheet's serialized tree finds, from
 /// `memo_max` (the scan of the tree's source, the text its `source_id` names) and the edits
 /// (ADR-0024, "the style refresh of an edited sheet"): what the serializer re-renders is read from
@@ -598,6 +620,8 @@ fn scan_parts(wb: &Workbook, styles_part: &str, memo: Option<&TextMemo>) -> Resu
         let memo = memo.filter(|_| name != styles_part);
         let original = memo.and_then(|m| if reuse_edited { m.source(&wb.pkg, &name) } else { m.current(&wb.pkg, &name) });
         let kept = original.filter(|e| e.ids.is_some() && (!is_census || e.max_s.is_some()));
+        // #656 U2: a census sheet whose tree the census walks is walked, not scanned as text
+        let tree = if is_census { crate::workbook::census_tree(&wb.pkg, &name) } else { None };
         let entry = match kept {
             Some(e) => {
                 #[cfg(test)]
@@ -652,6 +676,12 @@ fn scan_parts(wb: &Workbook, styles_part: &str, memo: Option<&TextMemo>) -> Resu
                 crate::workbook::prof("scan:delta", t0);
                 if let Some(max_s) = delta {
                     e.max_s = Some(max_s);
+                } else if let Some(doc) = tree {
+                    let t0 = crate::workbook::tick();
+                    let scan = scan_tree(&wb.pkg, &name, doc);
+                    e.max_s = Some(scan.max_s);
+                    shared.insert(name.clone(), scan.shared);
+                    crate::workbook::prof("scan:tree", t0);
                 } else if is_census {
                     let t0 = crate::workbook::tick();
                     match super::scan_sheet(bytes) {
@@ -1150,7 +1180,10 @@ impl Styles {
             && let Ok((_, seen, shared)) = &out
         {
             for (name, e) in seen {
-                m.record(&wb.pkg, name, TextScan { ids: e.ids, max_s: e.max_s, shared: shared.get(name).copied() });
+                // #656 U2 (ADR-0032 §3: an entry describes a source text): a detached tree's walk
+                // is not its source's (a dirty tree's text has no entry; `record` skips it)
+                let (max_s, shared) = if wb.pkg.is_detached(name) { (None, None) } else { (e.max_s, shared.get(name).copied()) };
+                m.record(&wb.pkg, name, TextScan { ids: e.ids, max_s, shared });
             }
         }
         if let Some(m) = m {
