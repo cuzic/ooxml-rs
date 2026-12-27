@@ -99,18 +99,31 @@ fn loaded() {
     assert_eq!(build(Some(base), &p.to_string()).unwrap(), base.as_slice());
     p["presentation"]["slideSize"] = info["slideSize"].clone();
     assert_eq!(build(Some(base), &p.to_string()).unwrap(), base.as_slice());
-    p["slides"] = json!([slide(&info, 1, json!([]))]);
+    let title = ph(1, json!({"type":"title"})).pointer(OBJ).unwrap().clone();
+    p["slides"] = json!([slide(&info, 1, json!([title, shape()]))]);
+    p["slides"][0]["notes"] = json!("Loaded deck notes");
     let old = Presentation::from_bytes(base.to_vec()).unwrap();
-    let new = Presentation::from_bytes(build(Some(base), &p.to_string()).unwrap()).unwrap();
+    let mut new = Presentation::from_bytes(build(Some(base), &p.to_string()).unwrap()).unwrap();
     assert_eq!(new.slide_count(), old.slide_count() + 1);
-    for name in old.package().part_names() {
-        if !matches!(name, "ppt/presentation.xml" | "ppt/_rels/presentation.xml.rels" |
-            "[Content_Types].xml" | "docProps/app.xml") {
-            assert_eq!(old.package().read_part(name).unwrap(), new.package().read_part(name).unwrap(), "{name}");
+    let index = old.slide_count();
+    let notes = new.notes(index).unwrap().unwrap();
+    assert_eq!(notes.text(), "Loaded deck notes");
+    assert!(!old.package().contains(notes.part_name()));
+    assert!(new.slide(index).unwrap().placeholders().iter()
+        .any(|s| s.text_body().is_some_and(|b| b.text() == "A title")));
+    let check_locality = |output: &Presentation, props: bool| {
+        for name in old.package().part_names() {
+            if matches!(name, "ppt/presentation.xml" | "ppt/_rels/presentation.xml.rels" |
+                "[Content_Types].xml" | "docProps/app.xml") || (props && name == "docProps/core.xml") {
+                continue;
+            }
+            assert_eq!(old.package().read_part(name).unwrap(), output.package().read_part(name).unwrap(), "{name}");
         }
-    }
+    };
+    check_locality(&new, false);
     p["presentation"]["props"]["company"] = json!("Company");
     let changed = Presentation::from_bytes(build(Some(base), &p.to_string()).unwrap()).unwrap();
+    check_locality(&changed, true);
     assert_eq!(changed.core_text_property("modified").unwrap().as_deref(), Some(CREATED));
     assert_eq!(changed.core_text_property("creator").unwrap(), old.core_text_property("creator").unwrap());
 }
@@ -275,7 +288,44 @@ fn ranges() {
 
 #[test]
 fn application_error() {
-    change(&format!("{RUN}/text"), json!("a\nb"), "LineBreakInRun");
+    reject(application_failure(), "NoTextBody", OBJ);
+}
+
+// A cloned picture placeholder has no text body. An earlier application
+// failure must never mask a validation failure in a later object.
+fn application_failure() -> Value {
+    ph(8, json!({"type":"pic"}))
+}
+
+#[test]
+fn run_breaks() {
+    for text in ["a\nb", "a\rb", "a\r\nb"] {
+        change(&format!("{RUN}/text"), json!(text), "InvalidPlan");
+    }
+    let mut p = application_failure();
+    p["slides"].as_array_mut().unwrap().push(plan()["slides"][0].take());
+    *p.pointer_mut("/slides/1/objects/0/paragraphs/0/runs/1/text").unwrap() = json!("a\nb");
+    reject(p, "InvalidPlan", "/slides/1/objects/0/paragraphs/0/runs/1/text");
+}
+
+#[test]
+fn placeholder_reused() {
+    let mut p = ph(1, json!({"type":"title"}));
+    let first = p.pointer(OBJ).unwrap().clone();
+    p["slides"][0]["objects"].as_array_mut().unwrap().push(first);
+    reject(p, "PlaceholderReused", "/slides/0/objects/1/placeholder");
+
+    let mut p = application_failure();
+    let mut later = ph(1, json!({"type":"obj"}))["slides"][0].take();
+    let alias = ph(1, json!({"idx":1})).pointer(OBJ).unwrap().clone();
+    later["objects"].as_array_mut().unwrap().push(alias);
+    p["slides"].as_array_mut().unwrap().push(later);
+    reject(p, "PlaceholderReused", "/slides/1/objects/1/placeholder");
+
+    let mut p = ph(1, json!({"type":"title"}));
+    let another = p["slides"][0].clone();
+    p["slides"].as_array_mut().unwrap().push(another);
+    build(Some(&BASE), &p.to_string()).unwrap();
 }
 
 #[test]
@@ -317,8 +367,7 @@ fn ordinary_shape_and_index_selection() {
 
 #[test]
 fn validation_precedes_application() {
-    let mut p = plan();
-    p.pointer_mut(RUN).unwrap()["text"] = json!("a\nb");
+    let mut p = application_failure();
     let mut later = slide(&INFO, 6, json!([]));
     later["layout"]["existing"]["layout"] = json!(11);
     p["slides"].as_array_mut().unwrap().push(later);
@@ -327,8 +376,7 @@ fn validation_precedes_application() {
 
 #[test]
 fn placeholder_validation_precedes_application() {
-    let mut p = plan();
-    p.pointer_mut(RUN).unwrap()["text"] = json!("a\nb");
+    let mut p = application_failure();
     let later = ph(1, json!({"idx":999}))["slides"][0].take();
     p["slides"].as_array_mut().unwrap().push(later);
     reject(p, "PlaceholderNotFound", "/slides/1/objects/0/placeholder");

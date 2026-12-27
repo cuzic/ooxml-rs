@@ -90,12 +90,16 @@ impl Presentation {
                 let mut pkg = Package::from_bytes(TEMPLATE)?;
                 crate::slide_size::rescale_template(&mut pkg, (cx, cy))?;
                 pkg.set_part("docProps/core.xml", core_xml(options.created))?;
-                return Self::from_package(pkg);
+                let mut pres = Self::from_package(pkg)?;
+                pres.from_template = true;
+                return Ok(pres);
             }
         }
         let mut pkg = Package::from_bytes(TEMPLATE)?;
         pkg.set_part("docProps/core.xml", core_xml(options.created))?;
-        Self::from_package(pkg)
+        let mut pres = Self::from_package(pkg)?;
+        pres.from_template = true;
+        Ok(pres)
     }
 }
 

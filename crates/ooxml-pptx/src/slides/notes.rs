@@ -14,6 +14,7 @@ use crate::error::{Error, Result};
 use crate::names::{
     A_NS, CT_NOTES_SLIDE, P_NS, R_NS, REL_NOTES_MASTER, REL_NOTES_SLIDE, REL_SLIDE,
 };
+use crate::slide_size::DEFAULT_SLIDE_SIZE;
 use crate::{NotesMut, Rect, SlideInfo};
 
 const MASTER: &[u8] = include_bytes!("../../template/parts/ppt/notesMasters/notesMaster1.xml");
@@ -22,7 +23,6 @@ const CT_MASTER: &str =
     "application/vnd.openxmlformats-officedocument.presentationml.notesMaster+xml";
 const CT_THEME: &str = "application/vnd.openxmlformats-officedocument.theme+xml";
 const NOTES_SIZE: (i64, i64) = (6_858_000, 9_144_000);
-const SLIDE_SIZE: (i64, i64) = (12_192_000, 6_858_000);
 const RID: QName = pml::NotesMasterId::ATTR_R_ID;
 // DrawingML ST_PositiveCoordinate, also the type of p:notesSz extents.
 const MAX_PAGE_EMU: i64 = 27_273_042_316_900;
@@ -359,7 +359,7 @@ fn write_rect(master: &mut XmlDocument, path: &[usize], rect: Rect) -> Result<()
 
 fn scaled_master(presentation: &RawNode) -> Result<XmlDocument> {
     let page = size(presentation, "notesSz", NOTES_SIZE);
-    let slide = size(presentation, "sldSz", SLIDE_SIZE);
+    let slide = size(presentation, "sldSz", DEFAULT_SLIDE_SIZE);
     let mut master = XmlDocument::parse(MASTER)?;
     master_shapes(&master)?.expect("embedded notes master has a shape tree");
     for (path, template, is_slide_image) in placeholder_rects(&master)? {
@@ -405,7 +405,7 @@ mod tests {
             (
                 "template",
                 NOTES_SIZE,
-                SLIDE_SIZE,
+                DEFAULT_SLIDE_SIZE,
                 [685800, 1143000, 5486400, 3086100],
                 [685800, 4400550, 5486400, 3600450],
             ),
@@ -419,7 +419,7 @@ mod tests {
             (
                 "Letter",
                 (7772400, 10058400),
-                SLIDE_SIZE,
+                DEFAULT_SLIDE_SIZE,
                 [868680, 1257300, 6035040, 3394710],
                 [777240, 4840605, 6217920, 3960495],
             ),

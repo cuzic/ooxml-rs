@@ -259,6 +259,17 @@ fn the_size_guard_writes_every_level() {
     }
 }
 
+/// #707 m2: the ZIP64 `large_file` threshold is `>= u32::MAX`, like
+/// `zip`'s own (`ZIP64_BYTES_THR`; the value itself is the sentinel).
+#[test]
+fn large_file_starts_at_u32_max() {
+    assert!(!needs_large_file(0));
+    assert!(!needs_large_file(ZIP32_LIMIT - 1));
+    assert!(needs_large_file(ZIP32_LIMIT));
+    assert!(needs_large_file(ZIP32_LIMIT + 1));
+    assert!(needs_large_file(u64::MAX));
+}
+
 /// §2 "at least two chunks": a part of 1 MiB or more in which the function
 /// finds only the header is written as if no function were registered (review m1).
 #[test]

@@ -232,6 +232,29 @@
   SHA-256 over the name and the ids in use (like table style ids),
   skipping collisions. A call that would serialize identically plans
   nothing.
+- **Post-acceptance note (2026-12-26, per-save compression, G12;
+  ADR-0037 §6):** `Presentation::to_bytes_with_compression(compressed)` and
+  `Presentation::save_with_compression(path, compressed)` (the latter atomic
+  like `save`) choose the ZIP method per save. A deck built by `new`/`new_with`
+  counts as wholly built output, so every part uses the requested method; a
+  loaded deck keeps the input's method and bytes for untouched parts and applies
+  the method only to rewritten parts (edited, replaced, added), via core's new
+  `Package::to_bytes_with_fresh_compression`. Directory entries stay `Stored`.
+  `save`/`to_bytes` are unchanged. Out of scope: deflate levels, xlsx/docx APIs.
+
+- **Post-acceptance note (2026-12-26, presentation `rtl`, #702;
+  groundwork for PptxGenJS `pres.rtlMode`, ADR-0037 §3–§4):**
+  `Presentation::rtl() -> bool` reads `p:presentation@rtl` as
+  `xsd:boolean` through the generated
+  `PresentationView::right_to_left` (a missing or unreadable value is
+  the default `false`); `Presentation::set_rtl(&mut self, rtl: bool)`
+  writes `rtl="1"` for `true` and removes the attribute for `false`,
+  planning nothing when the value already reads the same
+  (byte-identical), so `rtl="true"` survives a `set_rtl(true)`. Only
+  the attribute changes; other attributes, namespace declarations and
+  children are untouched. No new refusal, no new `Error` variant. Out
+  of scope, as in the task: paragraph `a:pPr@rtl` (existing paragraph
+  formatting), `rtlCol`, table `rtl`.
 
 ## Context
 

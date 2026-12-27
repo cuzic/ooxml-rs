@@ -823,18 +823,22 @@ impl Package {
     /// Writes the package. `Raw` and dirty-free `Parsed` parts are
     /// raw-copied; part order is preserved.
     pub fn write_to<W: Write + Seek>(&self, writer: W) -> Result<W> {
-        self.write_with_compression(writer, None, None, true)
+        self.write_with_compression(writer, None, None, true, false)
     }
 
+    /// `fresh_only` applies only with `compression: Some`: the requested
+    /// method is used solely for the parts written fresh in this save
+    /// (dirty `Parsed`, `Replaced`, detached), while `Raw` and dirty-free
+    /// `Parsed` parts raw-copy whatever they use.
     fn write_with_compression<W: Write + Seek>(
-        &self, writer: W, compression: Option<CompressionMethod>, deflate_level: Option<i64>, chunk: bool,
+        &self, writer: W, compression: Option<CompressionMethod>, deflate_level: Option<i64>, chunk: bool, fresh_only: bool,
     ) -> Result<W> {
         let mut zw = ZipWriter::new(writer);
         let mut archive = self.archive.clone();
         for part in &self.parts {
             let directory = part.name.ends_with('/');
             let requested = compression.map(|method| if directory { CompressionMethod::Stored } else { method });
-            let rewrite_raw = requested.is_some_and(|method| {
+            let rewrite_raw = !fresh_only && requested.is_some_and(|method| {
                 method != part.compression || (method == CompressionMethod::Deflated && deflate_level.is_some())
             });
             let fresh = match &part.state {
@@ -869,6 +873,16 @@ impl Package {
                     } else if directory && bytes.is_empty() {
                         zw.add_directory(part.name.as_str(), options)?;
                     } else {
+                        // A fresh entry at or above 2^32 - 1 bytes needs ZIP64
+                        // (#707 m2); below that the original entry's
+                        // `large_file` flag is kept, since the compressed form
+                        // can still need it (clearing it turns a save that
+                        // used to work into `Err`).
+                        let options = if chunked::needs_large_file(bytes.len() as u64) {
+                            options.large_file(true)
+                        } else {
+                            options
+                        };
                         zw.start_file(part.name.as_str(), options)?;
                         zw.write_all(&bytes)?;
                     }
@@ -885,15 +899,33 @@ impl Package {
 
     /// Serializes the complete package using DEFLATE or uncompressed storage.
     /// Entries already using the requested method can retain their raw bytes.
+    /// A fresh entry of `u32::MAX` bytes or more is written with ZIP64.
     pub fn to_bytes_with_compression(&self, compressed: bool) -> Result<Vec<u8>> {
         let method = if compressed { CompressionMethod::Deflated } else { CompressionMethod::Stored };
-        Ok(self.write_with_compression(Cursor::new(Vec::new()), Some(method), None, false)?.into_inner())
+        Ok(self.write_with_compression(Cursor::new(Vec::new()), Some(method), None, false, false)?.into_inner())
+    }
+
+    /// Serializes the package, writing the parts whose content is new in
+    /// this save (dirty `Parsed`, `Replaced`, added parts) with DEFLATE
+    /// or uncompressed storage, while parts copied from the input keep
+    /// their original method and compressed bytes (the pptx `compression`
+    /// option on a loaded deck, ADR-0037 §6). Like [`Self::to_bytes`], the
+    /// copy rewrites the container fields, so an input entry written with
+    /// a data descriptor is copied without one. A rewritten directory
+    /// entry stays `Stored`; an untouched one keeps whatever it uses.
+    /// Fresh parts ignore [`Self::set_deflate_level`] and never reuse a
+    /// chunk table (ADR-0030): each is one stream at zip's default level.
+    /// A fresh entry of `u32::MAX` bytes or more is written with ZIP64.
+    /// An unchanged package serializes byte-identically to [`Self::to_bytes`].
+    pub fn to_bytes_with_fresh_compression(&self, compressed: bool) -> Result<Vec<u8>> {
+        let method = if compressed { CompressionMethod::Deflated } else { CompressionMethod::Stored };
+        Ok(self.write_with_compression(Cursor::new(Vec::new()), Some(method), None, false, true)?.into_inner())
     }
 
     /// Serializes each file using DEFLATE at the requested compression level.
     pub fn to_bytes_with_deflate_level(&self, level: u8) -> Result<Vec<u8>> {
         Ok(self.write_with_compression(
-            Cursor::new(Vec::new()), Some(CompressionMethod::Deflated), Some(i64::from(level)), false,
+            Cursor::new(Vec::new()), Some(CompressionMethod::Deflated), Some(i64::from(level)), false, false,
         )?.into_inner())
     }
 
@@ -901,7 +933,7 @@ impl Package {
     /// before ADR-0030: what the xlsx export paths write (§2).
     #[doc(hidden)]
     pub fn to_bytes_unchunked(&self) -> Result<Vec<u8>> {
-        Ok(self.write_with_compression(Cursor::new(Vec::new()), None, None, false)?.into_inner())
+        Ok(self.write_with_compression(Cursor::new(Vec::new()), None, None, false, false)?.into_inner())
     }
 
     /// Saves atomically: writes a temporary file next to `path`, syncs it,
@@ -1113,6 +1145,7 @@ fn create_temp_from_candidates(candidates: impl IntoIterator<Item = PathBuf>) ->
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::{AttrSpec, Content, ElementSpec, QName};
 
     #[test]
     fn write_atomic_writes_the_bytes_and_leaves_no_temporary() {
@@ -1185,5 +1218,303 @@ mod tests {
         assert!(same_part_name("xl/calc%43hain.xml", "xl/calcChain.xml"));
         assert!(!same_part_name("xl/a.xml", "xl/b.xml"));
         assert!(!same_part_name("xl/a%2", "xl/a"));
+    }
+
+    const FRESH_FIXTURE: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../../reference/round_trip_corpus/fixture_minimal.xlsx");
+    const FRESH_SHEET: &str = "xl/worksheets/sheet1.xml";
+    const FRESH_SML: &str = "http://schemas.openxmlformats.org/spreadsheetml/2006/main";
+
+    /// (name, compression method, CRC-32, compressed payload) per entry.
+    fn fresh_entries(bytes: &[u8]) -> Vec<(String, CompressionMethod, u32, Vec<u8>)> {
+        let mut ar = ZipArchive::new(Cursor::new(bytes)).unwrap();
+        (0..ar.len())
+            .map(|i| {
+                let mut f = ar.by_index_raw(i).unwrap();
+                let mut raw = Vec::new();
+                f.read_to_end(&mut raw).unwrap();
+                (f.name().unwrap().into_owned(), f.compression(), f.crc32(), raw)
+            })
+            .collect()
+    }
+
+    fn fresh_decompressed(bytes: &[u8], name: &str) -> Vec<u8> {
+        let mut ar = ZipArchive::new(Cursor::new(bytes)).unwrap();
+        let mut f = ar.by_name(name).unwrap();
+        let mut v = Vec::new();
+        f.read_to_end(&mut v).unwrap();
+        v
+    }
+
+    /// Rebuilds the fixture with the named entries stored and the rest
+    /// deflated (entry order and contents unchanged).
+    fn fresh_mixed_input(stored: &[&str]) -> Vec<u8> {
+        let input = std::fs::read(FRESH_FIXTURE).unwrap();
+        let mut ar = ZipArchive::new(Cursor::new(&input)).unwrap();
+        let mut w = ZipWriter::new(Cursor::new(Vec::new()));
+        for i in 0..ar.len() {
+            let mut f = ar.by_index(i).unwrap();
+            let name = f.name().unwrap().into_owned();
+            let mut v = Vec::new();
+            f.read_to_end(&mut v).unwrap();
+            if name.ends_with('/') {
+                w.add_directory(name, SimpleFileOptions::default()).unwrap();
+                continue;
+            }
+            let method = if stored.contains(&name.as_str()) { CompressionMethod::Stored } else { CompressionMethod::Deflated };
+            w.start_file(name, SimpleFileOptions::default().compression_method(method)).unwrap();
+            w.write_all(&v).unwrap();
+        }
+        w.finish().unwrap().into_inner()
+    }
+
+    /// Rebuilds the fixture through a streaming writer, so every file entry
+    /// uses a data descriptor (general purpose bit 3), with the named entries
+    /// stored and the rest deflated (entry order and contents unchanged).
+    fn fresh_descriptor_input(stored: &[&str]) -> Vec<u8> {
+        let input = std::fs::read(FRESH_FIXTURE).unwrap();
+        let mut ar = ZipArchive::new(Cursor::new(&input)).unwrap();
+        let mut w = ZipWriter::new_stream(Vec::new());
+        for i in 0..ar.len() {
+            let mut f = ar.by_index(i).unwrap();
+            let name = f.name().unwrap().into_owned();
+            let mut v = Vec::new();
+            f.read_to_end(&mut v).unwrap();
+            if name.ends_with('/') {
+                w.add_directory(name, SimpleFileOptions::default()).unwrap();
+                continue;
+            }
+            let method = if stored.contains(&name.as_str()) { CompressionMethod::Stored } else { CompressionMethod::Deflated };
+            w.start_file(name, SimpleFileOptions::default().compression_method(method)).unwrap();
+            w.write_all(&v).unwrap();
+        }
+        w.finish().unwrap().into_inner()
+    }
+
+    /// Local header bytes (up to the compressed data) per entry, in order.
+    fn fresh_local_headers(bytes: &[u8]) -> Vec<(String, Vec<u8>)> {
+        let mut ar = ZipArchive::new(Cursor::new(bytes)).unwrap();
+        (0..ar.len())
+            .map(|i| {
+                let f = ar.by_index_raw(i).unwrap();
+                let (start, end) = (f.header_start() as usize, f.data_start().unwrap() as usize);
+                (f.name().unwrap().into_owned(), bytes[start..end].to_vec())
+            })
+            .collect()
+    }
+
+    /// `Worksheet` stand-in: only the root QName matters for `lens_mut`.
+    enum FreshWorksheet {}
+    impl ElementSpec for FreshWorksheet {
+        const QNAME: QName = QName::new(FRESH_SML, "worksheet");
+        const SDK_NAME: &'static str = "test:worksheet";
+        const ATTRS: &'static [AttrSpec] = &[];
+        const CONTENT: Content = Content::Unsupported(&[]);
+    }
+
+    /// #707 m1: with a data-descriptor input, untouched entries are copied
+    /// without the descriptor, exactly as `to_bytes` copies them — the method
+    /// and compressed bytes survive, the container fields do not.
+    #[test]
+    fn fresh_compression_drops_data_descriptors_like_to_bytes() {
+        let input = fresh_descriptor_input(&["docProps/core.xml"]);
+        // the input really uses descriptors on its file entries
+        let mut files = 0;
+        for (name, header) in fresh_local_headers(&input) {
+            if name.ends_with('/') {
+                continue;
+            }
+            files += 1;
+            assert_ne!(header[6] & 0x08, 0, "{name}: expected a data descriptor flag");
+        }
+        assert!(files > 1);
+        for compressed in [false, true] {
+            let mut pkg = Package::from_bytes(input.clone()).unwrap();
+            pkg.xml_part_mut(FRESH_SHEET).unwrap().lens_mut::<FreshWorksheet>().unwrap().set_attr(QName::new("", "probe"), "1").unwrap();
+            let out = pkg.to_bytes_with_fresh_compression(compressed).unwrap();
+            let plain = pkg.to_bytes().unwrap();
+            // untouched entries are the same record `to_bytes` writes ...
+            let (entries_out, entries_plain) = (fresh_entries(&out), fresh_entries(&plain));
+            for updated in &entries_out {
+                if updated.0 == FRESH_SHEET {
+                    continue;
+                }
+                let want = entries_plain.iter().find(|entry| entry.0 == updated.0).unwrap();
+                assert_eq!(updated, want, "{} changed (compressed={compressed})", updated.0);
+            }
+            let (headers_out, headers_plain) = (fresh_local_headers(&out), fresh_local_headers(&plain));
+            for (name, header) in &headers_out {
+                if name == FRESH_SHEET {
+                    continue;
+                }
+                let want = headers_plain.iter().find(|(n, _)| n == name).unwrap();
+                assert_eq!((name, header), (&want.0, &want.1), "{name}: not the `to_bytes` record (compressed={compressed})");
+            }
+            // ... and no descriptor survives anywhere in the output
+            for (name, header) in &headers_out {
+                assert_eq!(header[6] & 0x08, 0, "{name}: descriptor kept (compressed={compressed})");
+            }
+            // the rewritten part holds the new content
+            let sheet = String::from_utf8(fresh_decompressed(&out, FRESH_SHEET)).unwrap();
+            assert!(sheet.contains(r#" probe="1""#), "{sheet}");
+        }
+        // an unchanged descriptor package still matches `to_bytes` byte for byte
+        let pkg = Package::from_bytes(input).unwrap();
+        let plain = pkg.to_bytes().unwrap();
+        assert_eq!(pkg.to_bytes_with_fresh_compression(false).unwrap(), plain);
+        assert_eq!(pkg.to_bytes_with_fresh_compression(true).unwrap(), plain);
+    }
+
+    /// #707 m2: fresh entries below 4 GiB carry no ZIP64 extra (the `large_file`
+    /// option stays off), on both compression-specifying paths.
+    #[test]
+    fn fresh_entries_below_4gib_use_no_zip64() {
+        let input = fresh_mixed_input(&["docProps/core.xml"]);
+        for compressed in [false, true] {
+            let mut pkg = Package::from_bytes(input.clone()).unwrap();
+            pkg.xml_part_mut(FRESH_SHEET).unwrap().lens_mut::<FreshWorksheet>().unwrap().set_attr(QName::new("", "probe"), "1").unwrap();
+            for (tag, out) in [("with_compression", pkg.to_bytes_with_compression(compressed).unwrap()), ("fresh", pkg.to_bytes_with_fresh_compression(compressed).unwrap())] {
+                // the size fields of a ZIP64 entry hold the 0xFFFFFFFF sentinel
+                for (name, header) in fresh_local_headers(&out) {
+                    assert!(header[18..22] != [0xFF; 4], "{tag} {name}: compressed size is the zip64 sentinel");
+                    assert!(header[22..26] != [0xFF; 4], "{tag} {name}: uncompressed size is the zip64 sentinel");
+                }
+                assert_eq!(fresh_decompressed(&out, FRESH_SHEET), pkg.read_part(FRESH_SHEET).unwrap(), "{tag}");
+            }
+        }
+    }
+
+    /// Name of the entry that declares `u32::MAX` uncompressed bytes.
+    const HUGE_VICTIM: &str = "xl/victim.bin";
+    /// The compressed payload of that entry (actually small).
+    const HUGE_DATA: &[u8] = b"0123456789abcdef";
+
+    /// Writes one local file header plus its data, with a ZIP64 extra field
+    /// when `uncompressed` is the `u32::MAX` sentinel or more.
+    fn huge_push_local(out: &mut Vec<u8>, name: &str, data: &[u8], uncompressed: u64, crc: u32) {
+        let name = name.as_bytes();
+        let zip64 = uncompressed >= u64::from(u32::MAX);
+        out.extend_from_slice(&0x0403_4b50u32.to_le_bytes());
+        out.extend_from_slice(&(if zip64 { 45u16 } else { 20 }).to_le_bytes());
+        out.extend_from_slice(&0u16.to_le_bytes()); // flags
+        out.extend_from_slice(&0u16.to_le_bytes()); // method: Stored
+        out.extend_from_slice(&0u16.to_le_bytes()); // time
+        out.extend_from_slice(&0x21u16.to_le_bytes()); // date: 1980-01-01
+        out.extend_from_slice(&crc.to_le_bytes());
+        if zip64 {
+            out.extend_from_slice(&u32::MAX.to_le_bytes());
+            out.extend_from_slice(&u32::MAX.to_le_bytes());
+        } else {
+            let len = u32::try_from(data.len()).expect("test data is small");
+            out.extend_from_slice(&len.to_le_bytes());
+            out.extend_from_slice(&len.to_le_bytes());
+        }
+        out.extend_from_slice(&u16::try_from(name.len()).expect("short test name").to_le_bytes());
+        out.extend_from_slice(&(if zip64 { 20u16 } else { 0 }).to_le_bytes());
+        out.extend_from_slice(name);
+        if zip64 {
+            out.extend_from_slice(&0x0001u16.to_le_bytes()); // ZIP64 extra id
+            out.extend_from_slice(&16u16.to_le_bytes());
+            out.extend_from_slice(&uncompressed.to_le_bytes());
+            out.extend_from_slice(&u64::try_from(data.len()).expect("test data is small").to_le_bytes());
+        }
+        out.extend_from_slice(data);
+    }
+
+    /// Writes one central directory entry for an entry `huge_push_local` wrote.
+    fn huge_push_central(out: &mut Vec<u8>, name: &str, data: &[u8], uncompressed: u64, crc: u32, offset: u32) {
+        let name = name.as_bytes();
+        let zip64 = uncompressed >= u64::from(u32::MAX);
+        out.extend_from_slice(&0x0201_4b50u32.to_le_bytes());
+        out.extend_from_slice(&(0x0300u16 | 20).to_le_bytes()); // made by: Unix, 2.0
+        out.extend_from_slice(&(if zip64 { 45u16 } else { 20 }).to_le_bytes());
+        out.extend_from_slice(&0u16.to_le_bytes()); // flags
+        out.extend_from_slice(&0u16.to_le_bytes()); // method: Stored
+        out.extend_from_slice(&0u16.to_le_bytes()); // time
+        out.extend_from_slice(&0x21u16.to_le_bytes()); // date: 1980-01-01
+        out.extend_from_slice(&crc.to_le_bytes());
+        if zip64 {
+            out.extend_from_slice(&u32::MAX.to_le_bytes());
+            out.extend_from_slice(&u32::MAX.to_le_bytes());
+        } else {
+            let len = u32::try_from(data.len()).expect("test data is small");
+            out.extend_from_slice(&len.to_le_bytes());
+            out.extend_from_slice(&len.to_le_bytes());
+        }
+        out.extend_from_slice(&u16::try_from(name.len()).expect("short test name").to_le_bytes());
+        out.extend_from_slice(&(if zip64 { 20u16 } else { 0 }).to_le_bytes());
+        // comment, disk start, internal attributes
+        for v in [0u16; 3] {
+            out.extend_from_slice(&v.to_le_bytes());
+        }
+        out.extend_from_slice(&(0o100_644u32 << 16).to_le_bytes());
+        out.extend_from_slice(&offset.to_le_bytes());
+        out.extend_from_slice(name);
+        if zip64 {
+            out.extend_from_slice(&0x0001u16.to_le_bytes());
+            out.extend_from_slice(&16u16.to_le_bytes());
+            out.extend_from_slice(&uncompressed.to_le_bytes());
+            out.extend_from_slice(&u64::try_from(data.len()).expect("test data is small").to_le_bytes());
+        }
+    }
+
+    /// A package whose [`HUGE_VICTIM`] entry declares `u32::MAX` uncompressed
+    /// bytes (ZIP64) while holding only [`HUGE_DATA`], so `options()` reports
+    /// `large_file` with nothing near 4 GiB allocated. `[Content_Types].xml`
+    /// comes from the fixture so it always parses.
+    fn huge_declared_input() -> Vec<u8> {
+        let input = std::fs::read(FRESH_FIXTURE).unwrap();
+        let mut archive = ZipArchive::new(Cursor::new(&input)).unwrap();
+        let mut types = Vec::new();
+        archive.by_name(CONTENT_TYPES_PART).unwrap().read_to_end(&mut types).unwrap();
+        drop(archive);
+        let mut out = Vec::new();
+        huge_push_local(&mut out, CONTENT_TYPES_PART, &types, types.len() as u64, crc32fast::hash(&types));
+        let victim_at = u32::try_from(out.len()).expect("test archive is small");
+        huge_push_local(&mut out, HUGE_VICTIM, HUGE_DATA, u64::from(u32::MAX), crc32fast::hash(HUGE_DATA));
+        let central_at = u32::try_from(out.len()).expect("test archive is small");
+        huge_push_central(&mut out, CONTENT_TYPES_PART, &types, types.len() as u64, crc32fast::hash(&types), 0);
+        huge_push_central(&mut out, HUGE_VICTIM, HUGE_DATA, u64::from(u32::MAX), crc32fast::hash(HUGE_DATA), victim_at);
+        let central_len = u32::try_from(out.len()).expect("test archive is small") - central_at;
+        out.extend_from_slice(&0x0605_4b50u32.to_le_bytes());
+        for v in [0u16, 0, 2, 2] {
+            out.extend_from_slice(&v.to_le_bytes());
+        }
+        out.extend_from_slice(&central_len.to_le_bytes());
+        out.extend_from_slice(&central_at.to_le_bytes());
+        out.extend_from_slice(&0u16.to_le_bytes());
+        out
+    }
+
+    /// #707 m2 (P1 review): replacing a large original with small bytes keeps
+    /// the entry's ZIP64 `large_file` flag — the compressed form can still
+    /// need it, and clearing it turns a save that used to work into `Err`.
+    /// The victim declares `u32::MAX` bytes without holding them, so no
+    /// gigabyte is allocated.
+    #[test]
+    fn replacing_huge_entry_with_small_bytes_keeps_zip64() {
+        let input = huge_declared_input();
+        // the victim really declares `u32::MAX` bytes from 16 stored ones
+        {
+            let mut archive = ZipArchive::new(Cursor::new(&input)).unwrap();
+            let victim = archive.by_name(HUGE_VICTIM).unwrap();
+            assert_eq!(victim.size(), u64::from(u32::MAX));
+            assert_eq!(victim.compressed_size(), HUGE_DATA.len() as u64);
+        }
+        let options = ParseOptions::default().with_max_package_bytes(u64::MAX);
+        for compressed in [false, true] {
+            let mut pkg = Package::from_bytes_with(input.clone(), options).unwrap();
+            pkg.set_part(HUGE_VICTIM, b"small replacement".to_vec()).unwrap();
+            let saves = [
+                ("with_compression", pkg.to_bytes_with_compression(compressed).unwrap()),
+                ("fresh", pkg.to_bytes_with_fresh_compression(compressed).unwrap()),
+            ];
+            for (tag, out) in &saves {
+                // the size fields of a ZIP64 entry hold the 0xFFFFFFFF sentinel
+                let (_, header) = fresh_local_headers(out).into_iter().find(|(name, _)| name == HUGE_VICTIM).unwrap();
+                assert_eq!(header[18..22], [0xFF; 4], "{tag}: compressed size lost the zip64 sentinel");
+                assert_eq!(header[22..26], [0xFF; 4], "{tag}: uncompressed size lost the zip64 sentinel");
+                assert_eq!(fresh_decompressed(out, HUGE_VICTIM), b"small replacement".to_vec(), "{tag}");
+            }
+        }
     }
 }
