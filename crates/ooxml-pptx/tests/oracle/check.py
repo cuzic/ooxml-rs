@@ -615,6 +615,87 @@ def check_template_render(outdir, site):
     print('ADR-0028 python-pptx: rendered slides, layouts, text and levels read back')
 
 
+def check_creation(outdir, site):
+    """Issue #700: the G1-G8 creation APIs' output reads back."""
+    Presentation, qn, _, _ = readback.import_pptx(site)
+    from pptx.dml.color import RGBColor
+    from pptx.enum.dml import MSO_FILL
+    from pptx.enum.shapes import MSO_SHAPE_TYPE
+
+    want = {
+        'title': (100000, 100000, 8000000, 1000000),
+        'body': (100000, 1200000, 8000000, 3000000),
+        'pic': (100000, 4300000, 2000000, 1500000),
+        'chart': (2200000, 4300000, 2000000, 1500000),
+        'tbl': (4300000, 4300000, 2000000, 1500000),
+        'media': (6400000, 4300000, 2000000, 1500000),
+        'sldNum': (8000000, 6200000, 1000000, 500000),
+    }
+    prs = Presentation(os.path.join(outdir, 'g1-g8-creation.pptx'))
+    assert (prs.slide_width, prs.slide_height) == (9144000, 6858000)
+    assert len(prs.slides) == 2
+    layout = next(layout for layout in prs.slide_layouts if layout.name == 'Oracle G8')
+
+    def placeholders(shapes, label):
+        seen = {}
+        for shape in shapes:
+            ph = shape._element.ph
+            if ph is None:
+                continue
+            kind = ph.get('type')
+            rect = (shape.left, shape.top, shape.width, shape.height)
+            assert rect == want[kind], f'{label} {kind}: {rect}'
+            seen[kind] = seen.get(kind, 0) + 1
+        assert seen == {kind: 1 for kind in want}, f'{label}: {sorted(seen)}'
+
+    placeholders(layout.placeholders, 'layout')
+    slide0 = prs.slides[0]
+    assert slide0.slide_layout.name == 'Oracle G8'
+    placeholders(slide0.placeholders, 'slide 0')
+    assert slide0.background.fill.type == MSO_FILL.SOLID
+    assert slide0.background.fill.fore_color.rgb == RGBColor(255, 0, 0)
+
+    slide1 = prs.slides[1]
+    png = open(os.path.join(outdir, 'g1-g8-creation.png'), 'rb').read()
+    pic = next(shape for shape in slide1.shapes if shape.shape_type == MSO_SHAPE_TYPE.PICTURE)
+    assert (pic.left, pic.top, pic.width, pic.height) == (100000, 100000, 2000000, 2000000)
+    assert pic.image.blob == png
+    assert pic.image.ext == 'png'
+    shape = next(shape for shape in slide1.shapes if shape.shape_type == MSO_SHAPE_TYPE.AUTO_SHAPE)
+    assert (shape.left, shape.top, shape.width, shape.height) == (2200000, 100000, 2000000, 2000000)
+    assert shape.fill.fore_color.rgb == RGBColor(0, 0, 255)
+    assert shape._element.find(qn('p:spPr')).find(qn('a:prstGeom')).get('prst') == 'ellipse'
+    table_shape = next(shape for shape in slide1.shapes if shape.has_table)
+    table = table_shape.table
+    assert (len(table.rows), len(table.columns)) == (2, 3)
+    for r in range(2):
+        for c in range(3):
+            assert table.cell(r, c).text == f'R{r}C{c}'
+
+    r_embed = '{http://schemas.openxmlformats.org/officeDocument/2006/relationships}embed'
+
+    def background_png(part_holder):
+        bg = part_holder._element.find(qn('p:cSld')).find(qn('p:bg'))
+        assert bg is not None, 'picture background'
+        blip = bg.find(qn('p:bgPr')).find(qn('a:blipFill')).find(qn('a:blip'))
+        return part_holder.part.related_part(blip.get(r_embed)).blob
+
+    assert background_png(slide1) == png
+    assert background_png(layout) == png
+
+    from lxml import etree
+    root = etree.fromstring(prs.part.blob, etree.XMLParser(resolve_entities=False, load_dtd=False))
+    assert not root.getroottree().docinfo.doctype
+    p14 = '{http://schemas.microsoft.com/office/powerpoint/2010/main}'
+    sections = root.findall(f'.//{p14}section')
+    assert [s.get('name') for s in sections] == ['Default Section', 'Oracle Section']
+    ids = [slide.slide_id for slide in prs.slides]
+    for section, slide_id in zip(sections, ids):
+        sld_ids = [sld_id.get('id') for sld_id in section.find(f'{p14}sldIdLst').findall(f'{p14}sldId')]
+        assert sld_ids == [str(slide_id)], (section.get('name'), sld_ids)
+    print('G1-G8 python-pptx: layout, inherited placeholders, picture, shape, table, backgrounds, sections, size read back')
+
+
 def main():
     args = sys.argv[1:]
     site = None
@@ -654,6 +735,7 @@ def main():
     chart_cache.main(Path(outdir), site)
     check_alternate_table_style(outdir)
     check_template_render(outdir, site)
+    check_creation(outdir, site)
     sys.exit(1 if failures else 0)
 
 
