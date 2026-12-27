@@ -1323,6 +1323,24 @@ task specs, review and merge as for every PR.
     open scans one sheet fewer (`sheet_scan` 3 → 2: the sheet parsed at the open is walked), the
     `copy` sequence's save scans none (2 → 0), and a style write after it, new in the sequence,
     reads as on `main` (nothing; its save `style_part` 2).
+  - *#656 U3: `copy_sheet` keeps both registries (owner 2026-12-21: "keep them", the ADR-0024 C6f
+    pattern).* A copy adds no `si` and no `xf` and repeats only ids the package already holds, so a
+    fresh activation of the new package gives the registries the op started from, except the
+    string registry's `refs`: it goes up by the copy's `t="s"` cells less the cells the op strips
+    (`Change::refs_to_lower` is now `removed_shared_refs − added_shared_refs`, the same delta the
+    staged `sst/@count` takes). The copy sets `Change.keep` to `Keep::ALL`, with the style registry
+    dropped when the new name or a rewritten formula or local name has a scan name
+    (`unless_style_scan_text`, as `rename_sheet` does: a local name `numFmtId='900'!$A$1` repointed
+    at a copy named `950` moves the scan's `numFmtId` maximum); the strips go through
+    `style_removal` as for the other ops. No output byte and no refusal changes.
+    `VERIFY_COPY_KEEP` (on in tests, off in the measurements) compares, after every copy, a kept
+    string registry with a fresh activation in full, and for a kept style registry, the fresh
+    activations before and after the copy in full (`Styles::dump`), and the kept registry with the
+    fresh one when it equalled one before the copy (a registry writes used holds `max_ref` as a
+    memo). Pins: `journal/tests/keep.rs` gains three copy cases and the scan-name cases;
+    `journal/tests/read_counts.rs` pins the sequential string and style writes right after a copy
+    at no read (the mutant `STRUCTURAL_DROPS_REGISTRIES` reads the sheets again), and the Journal
+    `copy` sequence's save reads less (see the PR).
 
 ## Open questions for the owner (decided 2026-12-17)
 
