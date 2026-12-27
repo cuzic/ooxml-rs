@@ -166,11 +166,11 @@ fn killed(hook: Hook) {
 }
 
 /// PR #616 m1: the guards that make the count from the edits fall back (read the sheet), each
-/// with an edit that needs it. `Sheet1` holds an `ext` that redeclares the default namespace
-/// (its `c` is not SML); `Sheet2` a cell with `t="s"` and a prefixed `q:t="s"` (the scan reads
+/// with an edit that needs it. `Sheet1` holds a row with a namespace declaration and an `ext`
+/// that redeclares the default namespace (its `c` is not SML); `Sheet2` a cell with `t="s"` and a prefixed `q:t="s"` (the scan reads
 /// the unprefixed `t` only).
 fn guarded_base() -> Vec<u8> {
-    let s1 = r#"<sheetData><row r="1"><c r="A1" t="s"><v>0</v></c></row><row r="2"><c r="A2" t="s"><v>1</v></c></row></sheetData><extLst><ext uri="u" xmlns="urn:o"><c t="s"/></ext></extLst>"#;
+    let s1 = r#"<sheetData><row r="1"><c r="A1" t="s"><v>0</v></c></row><row r="2" xmlns:p="urn:p"><c r="A2" t="s"><v>1</v></c></row></sheetData><extLst><ext uri="u" xmlns="urn:o"><c t="s"/></ext></extLst>"#;
     let s2 = r#"<sheetData><row r="1" xmlns:q="urn:q"><c r="A1" t="s" q:t="s"><v>0</v></c><c r="B1" q:t="s"><v>1</v></c></row></sheetData>"#;
     package(&[("Sheet1", s1.into()), ("Sheet2", s2.into())], &[plain("x"), plain("y")], None, &custom_styles(false))
 }
@@ -203,16 +203,29 @@ fn a_copied_row_falls_back() {
     );
 }
 
-/// The removal of an `ext` that declares `xmlns="urn:o"`: its `c` is not SML, which only a
-/// reader can tell (the `xmlns` check of the removed text).
+/// The removal of a row that declares a namespace: what it bound only a reader can tell (the
+/// `xmlns` check of the removed text).
 #[test]
-fn a_removed_default_namespace_declaration_falls_back() {
+fn a_removed_namespace_declaration_falls_back() {
+    guarded(
+        |j| {
+            let doc = j.shadow.pkg.xml_part_mut("xl/worksheets/sheet1.xml").unwrap();
+            assert!(doc.remove_element_at(&[0, 1], |_, _| false).is_some());
+        },
+        1,
+    );
+}
+
+/// The removal of an `ext` that declares `xmlns="urn:o"`: off `sheetData/row` no `c` counts
+/// (#721), so the count needs no reader and both sheets are taken.
+#[test]
+fn a_removed_declaration_off_the_rows_is_taken() {
     guarded(
         |j| {
             let doc = j.shadow.pkg.xml_part_mut("xl/worksheets/sheet1.xml").unwrap();
             assert!(doc.remove_element_at(&[1, 0], |_, _| false).is_some());
         },
-        1,
+        2,
     );
 }
 
