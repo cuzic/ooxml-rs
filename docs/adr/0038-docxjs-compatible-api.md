@@ -4,7 +4,7 @@
 - Date: 2026-12-27
 - Repository baseline: `d81f09d5`
 - Owner decisions of 2026-12-27 are recorded in § "Owner decisions".
-- Tracks the gap Issue for this line (§ "Rust gaps", G1–G10; opened with this ADR)
+- Tracks [#726](https://github.com/cuzic/ooxml-rs/issues/726) (§ "Rust gaps", G1–G10)
 - Depends on [ADR-0001](0001-lossless-round-trip-architecture.md) (locality),
   ADR-0007/0011/0015 (Word template filling, structure, review features; on their PR branches),
   [ADR-0021](0021-xlsx-browser-js-compatibility.md) (compatibility-API principles),
