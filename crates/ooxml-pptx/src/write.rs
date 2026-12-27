@@ -34,6 +34,7 @@ pub(crate) use table::TableSession;
 mod add_shape;
 mod layout;
 mod picture;
+pub use picture::{PictureCrop, PictureGeometry, PictureOptions};
 mod preset_geometry;
 mod shape_properties;
 mod slide_settings;
