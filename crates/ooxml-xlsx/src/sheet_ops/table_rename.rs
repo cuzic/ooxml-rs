@@ -420,10 +420,15 @@ impl Workbook {
                 kind,
                 PartKind::Worksheet | PartKind::Workbook | PartKind::Table
             ) {
-                change.docs.insert(
-                    part.to_owned(),
-                    XmlDocument::parse_with(out.as_bytes(), &self.pkg.parse_options())?,
-                );
+                let mut parsed = XmlDocument::parse_with(out.as_bytes(), &self.pkg.parse_options())?;
+                // #674: the Journal's shadow keeps the Base spelling of the nodes it re-rendered
+                if kind == PartKind::Worksheet
+                    && self.policy == crate::CalcPolicy::Deferred
+                    && let Some(live) = self.pkg.parsed_part(part)
+                {
+                    parsed = super::rename_spelling::restore_base_spelling(live, parsed, &self.pkg.parse_options());
+                }
+                change.docs.insert(part.to_owned(), parsed);
             } else {
                 change.bytes.insert(part.to_owned(), out.into_bytes());
             }
