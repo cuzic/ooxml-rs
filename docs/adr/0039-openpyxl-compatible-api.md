@@ -1,13 +1,14 @@
 # ADR-0039 — An openpyxl-compatible Python API over the xlsx Journal (`ooxml_rs.openpyxl`)
 
-- Status: **Proposed** (draft 1)
+- Status: **Proposed** (draft 2)
 - Date: 2026-12-27
 - Repository baseline: `d81f09d5`
 - Owner decisions of 2026-12-27 are recorded in § "Owner decisions".
 - Tracks [#730](https://github.com/cuzic/ooxml-rs/issues/730) (openpyxl compat M1)
 - Depends on [ADR-0001](0001-lossless-round-trip-architecture.md) (locality),
   [ADR-0023](0023-xlsx-range-io-and-python-binding.md) (Python binding policy; **§11.1 is amended
-  here**, § 2), [ADR-0024](0024-xlsx-edit-journal.md) (the Journal; Part B P2 is a prerequisite),
+  here**, § 2), [ADR-0024](0024-xlsx-edit-journal.md) (the Journal; Part B P2 is already on
+  `main`, `journal/mod.rs` L555–586, commit `805fa448`),
   [ADR-0037](0037-pptxgenjs-compatible-api.md) (the compatibility-API precedent whose structure this
   ADR follows)
 - Spike: `spikes/0039-openpyxl/` (S1, not yet run; every number this ADR leaves open is measured there)
@@ -15,6 +16,27 @@
 ## Revision history
 
 - Draft 1 (2026-12-27): first draft.
+- Draft 2 (2026-12-27), answering review round 1 (`0039-opus-review-round1.md`):
+  - M1: style values carry absent fields. Reads go per group and per cell (G-R1 rewritten, G-R5
+    new); `Font` writes without `name`/`size` need a Rust gap (G-W5) or a fallback: Q3 (was the
+    review's Q-A).
+  - M2: date writes no longer rely on `EnsureDate`; the layer chooses the format with upstream's
+    rules and writes value and format in one op (G-W6). § 3, acceptance criterion 7.
+  - M3: `append`, `max_row`, `max_column` follow upstream's "cells it holds" (stored cells plus
+    cells the script touched through a proxy). § 3, § 5.
+  - M4: Cell proxies carry the sheet's structure generation; a proxy older than a structural edit
+    is refused (`StaleCell`). Q4 (was Q-B) keeps the shift-to-follow alternative open.
+  - M5: § 2.1 thread rules for the Python-side state (one lock per Workbook proxy, generation
+    order, compound operations, free-threaded builds); a two-thread test in the acceptance criteria.
+  - M6: the harness also compares what the script **read** (`record()` log), and treats dropped
+    cached values on upstream's side by rule. § 9.
+  - M7: P2 is on `main`; decision 6 and criterion 2 restated; the cell `xf` index read is G-R5.
+    The review's Q-C is settled here (§ "Owner decisions", note under 6), not asked.
+  - m1: alignment and protection need new Part A ops (G-W1b). m2: G-R3 returns column ranges with
+    `hidden`. m3: `FormulaUnavailable` raises; `ArrayFormula` unsupported. m4: `read_only` `save`
+    raises `TypeError`. m5: known differences listed in § 10. m6: unsupported submodules import
+    and raise at attribute access. m7: "refuses mixing" restated; file-like objects mapped.
+    m8: S1 measures the read-modify-write loop.
 
 ## Context
 
@@ -72,7 +94,9 @@ An import-swap layer lets those scripts keep their code and get a lossless file.
    boundary cases. Vendoring the upstream examples is **owner work** (a task in the tracking
    issue).
 6. **Gap work first:** ADR-0024 Part B P2 and the `journal/public.rs` exposures (§ 7) come before
-   the style part of the layer; the value/formula part runs in parallel. P6 (moving cells) is not
+   the style part of the layer; the value/formula part runs in parallel. *Draft 2 note:* P2 was
+   already on `main` when this was decided (`805fa448`), so the order reduces to "the § 7 style
+   gaps before the style part"; this keeps the decision's intent and needs no new owner answer. P6 (moving cells) is not
    in M1, so `move_range` is refused.
 7. **Implementation:** `.loop/queue.json` + herdr-cocla. Exception: ADR-0024 work (P2,
    `journal/public.rs`) is implemented by a Claude Sonnet subagent (CLAUDE.md).
@@ -135,6 +159,7 @@ Paths are relative to the installed `openpyxl/` package.
 | `ooxml_rs.openpyxl.styles` | `Font`, `PatternFill`, `Border`, `Side`, `Alignment`, `Color`, `numbers` (built-in format constants) |
 | `ooxml_rs.openpyxl.utils` | `get_column_letter`, `column_index_from_string`, `coordinate_to_tuple`, `range_boundaries` (pure functions, same results as upstream) |
 | `ooxml_rs.openpyxl.exceptions` | `UnsupportedFeatureError(ooxml_rs.OoxmlError, NotImplementedError)` (§ 6) |
+| `ooxml_rs.openpyxl.utils.exceptions` | `IllegalCharacterError` (same name and base as upstream, § 3) |
 
 The swap is `import ooxml_rs.openpyxl as openpyxl` or `from ooxml_rs.openpyxl import …`. The layer
 does not install a module named `openpyxl` and does not import the real one.
@@ -159,55 +184,107 @@ Identity:
 - **Worksheet** proxies are cached per `Workbook` proxy, keyed by the sheet, so
   `wb["S"] is wb["S"]` as upstream. The proxy holds the sheet's **current name**; `ws.title = new`
   renames through the binding and updates the proxy; deleting the sheet marks its proxy dead
-  (every access raises `RefusedError` kind `("binding", "SheetGone")`). Renames and deletes made
-  through the functional API of the same handle are seen because the compat `Workbook` proxy is
-  the only writer it knows about: the compat layer refuses mixing (`wb._native` is private).
-- **Cell** proxies hold `(worksheet, row, column)`; they are not cached, so `ws["A1"] is ws["A1"]`
-  is `False` (upstream: `True`). After `insert_rows`, a proxy keeps its coordinate and so names
-  the content now at that coordinate (upstream: the `Cell` object moves with its content). Both
-  are known differences.
+  (every access raises `RefusedError` kind `("binding", "SheetGone")`). The compat layer offers no
+  path from a native `ooxml_rs.Workbook` into a compat proxy or back; using `wb._native` from
+  outside is undefined (renames or deletes made that way are not seen by the proxies).
+- **Cell** proxies hold `(worksheet, row, column, structure_generation)`; they are not cached, so
+  `ws["A1"] is ws["A1"]` is `False` (upstream: `True`; § 10). Each Worksheet proxy keeps a
+  **structure generation**, advanced by every `insert_*`/`delete_*` on that sheet. An access
+  through a Cell proxy whose generation is older raises `RefusedError` kind
+  `("binding", "StaleCell")` and changes nothing: upstream's `Cell` moves with its content, and
+  writing to whatever now sits at the old coordinate would be a silent wrong write (fail closed,
+  § 6). Shifting live proxies instead is Q4. Proxies made after the edit (`ws["A6"]`) are fine;
+  `iter_rows` builds fresh proxies per row, so loops are unaffected unless they edit the structure
+  mid-loop.
 
-Reads are not cached across writes: a `Workbook` proxy keeps a generation counter incremented by
-every mutating call; values prefetched by `iter_rows`/`ws["A1:C3"]` are used while the generation
-is unchanged and re-read otherwise. This keeps `for row in ws.iter_rows(): …` at one range read
-without serving stale values.
+Reads are not cached across writes: the `Workbook` proxy keeps a **value generation** advanced
+after every mutating call; values prefetched by `iter_rows`/`ws["A1:C3"]` are used while the
+generation is unchanged and re-read otherwise. This keeps `for row in ws.iter_rows(): …` at one
+range read without serving stale values. (S1 measures the read-modify-write loop, where each write
+invalidates the prefetch, against per-sheet invalidation; § 8.)
+
+#### 2.1 Threads (amends ADR-0023 §11.1 with rules for Python-side state)
+
+ADR-0023 §11.1's guarantee rests on the native handle's lock. The compat proxies add Python-side
+mutable state (sheet-proxy cache, current names, dead flags, the two generations, prefetched
+values), so:
+
+- Each `Workbook` proxy owns one `threading.Lock` (`_state_lock`). Every read or update of that
+  state happens under it. No code relies on the GIL for atomicity (`+= 1`, dict updates), so the
+  rules hold on free-threaded builds (ADR-0023 L827).
+- **Generation order:** a prefetch takes the value generation under `_state_lock` **before** the
+  native read and stores the result under that generation; a mutating call advances the generation
+  under `_state_lock` **after** the native call returns (also when it raises: a refusal changes nothing, so this only
+  costs a re-read). A write racing a prefetch therefore
+  leaves the prefetch tagged with the older generation, and it is discarded.
+- **Compound operations** whose Python state must match the native result — `ws.title = new`,
+  `remove`, `create_sheet`, `copy_worksheet`, `move_sheet`, structural edits (structure generation)
+  — hold `_state_lock` across the native call and the state update. Plain cell reads and writes do
+  not hold it across the native call (the native lock serialises them).
+- Lock order: `_state_lock` may be held while calling native (which takes the handle lock); native
+  never calls back into Python, so there is no inversion.
 
 ### 3. Values
 
 - **Read:** one `read_range` per access (or per prefetched range). `data_only=False` (default):
   a formula cell returns `"=" + text` (`str`), as upstream; `data_only=True`: the cached value. A
-  formula cell whose text is unavailable (ADR-0023 `FormulaUnavailable`) returns the cached value
-  under `data_only=False` too, and the case is listed in the known differences (upstream always has
-  the text because it parses the formula itself). Dates: `datetime`/`time`/`timedelta` per
-  ADR-0023 §11.4; upstream's classification (`is_date_format`) is compared by the harness (§ 9)
-  and differences are listed.
+  formula cell whose text is unavailable (ADR-0023 `FormulaUnavailable`) raises
+  `UnsupportedFeatureError` naming the cell under `data_only=False`; returning the cached value
+  would let a script copy it elsewhere and turn a formula into a constant without notice. Array
+  formulas: upstream returns an `ArrayFormula` object; M1 raises `UnsupportedFeatureError` on
+  reading such a cell's `.value` under `data_only=False` (writing `ArrayFormula` likewise). Dates:
+  `datetime`/`time`/`timedelta` per ADR-0023 §11.4; upstream's classification (`is_date_format`)
+  is compared by the harness (§ 9) and differences are listed (§ 10).
 - **Write** follows upstream's `_bind_value` (not ADR-0023 Q8, which stays for the native API):
   `str` of length > 1 starting with `=` → `ooxml_rs.Formula(text[1:])`; a `str` equal to an
-  upstream error code → `ooxml_rs.CellError`; `None` → `ooxml_rs.CLEAR` (upstream `cell.value =
-  None` empties the cell, keeping its style); `Decimal` → `float`; anything upstream refuses →
-  `ValueError` with upstream's message. Date writes set a default date format unless the cell
-  already has a date format; the Rust write already does this (`EnsureDate`, ADR-0024 §4.1), and
-  the harness checks the chosen codes against upstream's `get_time_format`.
-- `ws.append(row)`: one `append_rows` call; `ws.cell(r, c, value)`: one write when `value` is not
-  `None` (upstream ignores `None` there too).
+  upstream error code (`cell.py` L46 `ERROR_CODES`) → `ooxml_rs.CellError`; `None` →
+  `ooxml_rs.CLEAR` (upstream `cell.value = None` empties the cell, keeping its style); `Decimal` →
+  `float`; a `str` with characters matching upstream's `ILLEGAL_CHARACTERS_RE` (`cell.py` L45) →
+  `IllegalCharacterError` as upstream (the Rust writer would encode them as `_xHHHH_`; the layer
+  refuses first so the script behaves the same); anything upstream refuses → `ValueError` with
+  upstream's message.
+- **Dates** (`cell.py` L35–39, L189–191): the layer decides the format with upstream's rules, not
+  with the Rust write's `EnsureDate` (whose defaults differ: built-in 22/14/21/46, and it keeps
+  only a format of the *same* date kind). If the cell's current number format code satisfies
+  upstream's `is_date_format` (`styles/numbers.py` L104, reimplemented in the layer and checked
+  against upstream in a unit test), that code is kept; otherwise the default is
+  `yyyy-mm-dd h:mm:ss` (`datetime`), `yyyy-mm-dd` (`date`), `h:mm:ss` (`time`), `[hh]:mm:ss`
+  (`timedelta`). Value and chosen code are written in **one** op (G-W6), so no intermediate `xf`
+  is created. The current code comes from G-R5/G-R1 (one read per write, or from the prefetch).
+- `ws.cell(r, c, value)`: one write when `value` is not `None` (upstream ignores `None` there too).
+- `ws.append(row)`: writes at `max_row + 1` (as § 5 defines `max_row`) with one `write_cells`
+  call, from column 1; not `append_rows`, whose `UsedRange::Values` row differs from upstream's
+  `_current_row` (styled empty rows, cells touched by reads).
 
 ### 4. Styles
 
 - `ooxml_rs.openpyxl.styles` defines immutable value classes with upstream's constructor keywords
-  and aliases (`b`/`bold`, `sz`/`size`, `u`/`underline`, …) and `.copy(**kw)`. Reading
-  `cell.font` returns such a value built from the cell's effective format (Journal read G-R1,
-  § 7); assigning to its attributes raises `AttributeError` with upstream's message.
+  and aliases (`b`/`bold`, `sz`/`size`, `u`/`underline`, …) and `.copy(**kw)`. Every field
+  defaults to `None` = **absent**, as upstream. Reading `cell.font` returns such a value built
+  from the cell's `xf` as written (G-R1: per group, absent fields stay `None`; an `xf` with
+  `xfId ≠ 0`, i.e. under a named cell style, is read too — its own groups as written, the same as
+  upstream, which reads `cellXfs` and does not merge the named style); assigning to its attributes
+  raises `AttributeError` with upstream's message.
 - Assigning `cell.font = Font(...)` replaces the cell's whole font group, as upstream (fields left
-  `None` are absent, not inherited). This is one Journal style patch op (G-W1).
+  `None` are absent, not inherited). This is one Journal style patch op per group (G-W1, G-W1b).
+  A `Font` without `name` or `size` (`Font(bold=True)`, upstream's most common call, writing
+  `<font><b val="1"/></font>`) cannot be expressed by the Rust `Font` today (`name: String`,
+  `size: FontSize` required, `registry/format.rs` L178–206). The recommended answer (Q3 (A)) is a
+  Rust write path for declared fields (G-W5, the write-side counterpart of `DeclaredFont`); until
+  it lands such an assignment raises `UnsupportedFeatureError("Font without name/size")` rather
+  than filling defaults.
 - `cell.number_format = "0.00"`: one `set_num_format` op.
-- A field the Rust `Font`/`Fill`/`Border`/`Alignment` cannot represent raises
-  `UnsupportedFeatureError` naming the field (§ 6), never drops it. The supported field list is a
-  table generated into the compat docs (§ 9, scoreboard).
-- **P2 (ADR-0024 Part B):** a range-wide style assignment (`for c in ws["A1:Z1000"]: c.font = f`)
-  resolves the `xf` once for the first cell and applies the resulting session `xf` index to the
-  rest with `set_style_index`. That index is at or above the Base's `cellXfs` count, which the
-  Journal refuses today (`Unsupported { op }`), so P2 lands first. Without P2 every cell resolves
-  by content; the spike measures both (§ 8).
+- `cell.alignment = Alignment(...)`: one op (G-W1b, a new Part A op: the Journal has no
+  alignment-only op, `CellCall` in `journal/op.rs` L466–471, and `Format` resets the other groups,
+  so it is not used). `cell.protection` is outside decision 2's scope: read and write raise
+  `UnsupportedFeatureError` in M1.
+- A field the Rust types cannot represent raises `UnsupportedFeatureError` naming the field
+  (§ 6), never drops it. The supported field list is a table generated into the compat docs (§ 9).
+- **Range assignment (P2, on `main`):** `for c in ws["A1:Z1000"]: c.font = f` resolves the `xf`
+  once for the first cell, reads the resulting index with G-R5, and applies it to the rest with
+  `set_style_index` (P2 accepts a session `xf` at or above the Base's `cellXfs` count and logs it
+  by content). Only cells whose current `xf` equals the first cell's original `xf` take the
+  shortcut; others resolve by content. S1 measures both (§ 8).
 
 ### 5. Sheet features and structure
 
@@ -215,14 +292,15 @@ without serving stale values.
 | --- | --- | --- |
 | `merge_cells(r)` | Journal `MergeClearing` barrier (G-W2) | Upstream drops covered values too (L605–615); this is an explicit request, not silent loss. Q1. Upstream's border re-application around the range is **not** reproduced: a known difference. |
 | `unmerge_cells(r)` | `Unmerge` | |
+| `unmerge_cells(r)` follow-up | — | upstream deletes the covered `MergedCell`s, their styles included (`worksheet.py` L636–638); Rust `Unmerge` keeps them: § 10. |
 | `ws.merged_cells.ranges` | Journal read G-R2 | returns `CellRange`-like objects with `.coord`, `.bounds` |
-| `column_dimensions[c].width` / `.hidden` | `Cols` set width / hidden (G-W3); read G-R3 | Other `ColumnDimension` fields: `UnsupportedFeatureError` on write. |
-| `row_dimensions[r].height` / `.hidden` | `Row` set height / hidden (G-W3); read G-R3 | |
+| `column_dimensions[c].width` / `.hidden` | `Cols` set width / hidden (G-W3); read G-R3 | G-R3 returns `<col>` ranges. As upstream, a range `<col min="3" max="5">` is one entry keyed by its first letter (`C`, with `.min`/`.max`); `column_dimensions["D"]` inside it returns a fresh default entry, as upstream does (own boundary case). Setting width on `C` sets the whole stored range, as upstream's writer does. `outline_level`, `group()` and other `ColumnDimension` fields: `UnsupportedFeatureError`. |
+| `row_dimensions[r].height` / `.hidden` | `Row` set height / hidden (G-W3); read G-R3 | `outline_level`, `group()`: `UnsupportedFeatureError`. |
 | `freeze_panes = "B2"` / `None` / `"A1"` | `FreezePanes(rows, cols)` / `Unfreeze` (G-W4); read G-R4 | The pane XML follows ooxml-rs's own writer, compared semantically (top-left cell, frozen state), not attribute by attribute. |
 | `create_sheet`, `remove`, `title =`, `move_sheet`, `copy_worksheet` | existing binding calls (`add_sheet`, `delete_sheet`, `rename_sheet`, `move_sheet`, `copy_sheet`) | |
 | `insert_rows/cols`, `delete_rows/cols` | existing binding calls | **References are rewritten** (owner decision 4; upstream does not, L689–760). |
 | `move_range` | refused: `UnsupportedFeatureError` | P6 is outside M1. |
-| `max_row`, `max_column`, `dimensions`, `min_row`, `min_column` | `used_range(sheet, "stored")` | upstream counts cells it holds, including styled empty ones; compared by the harness. |
+| `max_row`, `max_column`, `dimensions`, `min_row`, `min_column` | `used_range(sheet, "stored")` joined with the sheet proxy's **touched box** | Upstream counts every cell it holds: stored cells (styled empty ones included) and cells created by `ws["C10"]`/`ws.cell()` even when only read. The sheet proxy records the bounding box of every coordinate a Cell proxy was made for (under `_state_lock`); `max_row` = max(stored, touched). `append` (§ 3) uses it. The box is not persisted: after `save` + reload, upstream also forgets read-only cells (it does not write empty unstyled cells). Structural edits shift the box like the cells. |
 
 ### 6. Fail closed
 
@@ -232,10 +310,18 @@ without serving stale values.
   ignored, never approximated. Proxies use `__slots__` and `__getattr__` raising that error, so a
   misspelt or unsupported attribute fails instead of creating a Python attribute that is silently
   never saved.
-- `load_workbook(read_only=True)`: accepted; same proxies; every write raises `AttributeError` as
-  upstream's read-only cells do. `write_only=True` on `Workbook`: `UnsupportedFeatureError` (Q2).
-  `keep_vba`, `keep_links`: accepted and ignored (ooxml-rs keeps everything). `rich_text=True`:
-  `UnsupportedFeatureError` in M1.
+- `load_workbook(read_only=True)`: accepted; same proxies (a superset of upstream's
+  `ReadOnlyWorksheet`, which lacks `merged_cells` and `column_dimensions`; the extra attributes are
+  allowed); every cell write raises `AttributeError` as upstream's read-only cells do, and
+  `wb.save` raises `TypeError("Workbook is read-only")` as upstream. `write_only=True` on
+  `Workbook`: `UnsupportedFeatureError` (Q2). `keep_vba`, `keep_links`: accepted and ignored
+  (ooxml-rs keeps everything). `rich_text=True`: `UnsupportedFeatureError` in M1.
+- **File-like objects:** `load_workbook(f)` and `wb.save(f)` accept a path or a binary file-like
+  object as upstream; file-like objects go through the native `from_bytes`/`to_bytes`.
+- **Unsupported submodules:** the layer ships a module object for every public upstream
+  submodule (the list is generated from openpyxl 3.1.5's package and checked in a test); importing
+  one not in M1 (`from openpyxl.chart import BarChart`) succeeds, and the attribute access raises
+  `UnsupportedFeatureError`, so the harness classifies the case as unsupported, not failed.
 - Errors from Rust keep ADR-0023 §11.3's classes; a refusal leaves the handle unchanged.
 
 ### 7. Rust gap list (prerequisites)
@@ -246,15 +332,20 @@ calls only those native methods.
 
 | Id | `Journal` method (indicative) | Over |
 | --- | --- | --- |
-| G-W1 | `set_font/set_fill/set_border/set_alignment/set_num_format(sheet, cells, …)` | cell style patch ops (Part A) |
-| P2 | `set_style_index(sheet, cells, i)` accepting session `xf` | ADR-0024 Part B P2 |
+| G-W1 | `set_font/set_fill/set_border/set_num_format(sheet, cells, …)` | existing cell style patch ops (Part A, oracle 1) |
+| G-W1b | `set_alignment(sheet, cells, …)` | **new** Part A op `AlignmentOnly` over `setters.rs` L568, with oracle 1 coverage |
 | G-W2 | `merge(sheet, range, clearing: bool)`, `unmerge(sheet, range)` | `Merge`/`MergeClearing`/`Unmerge` barriers |
 | G-W3 | `set_column_width/hidden(sheet, first, last, …)`, `set_row_height/hidden(sheet, row, …)` | `Cols`/`Row` ops |
 | G-W4 | `freeze_panes(sheet, rows, cols)`, `unfreeze(sheet)` | `FreezePanes`/`Unfreeze` barriers |
-| G-R1 | `cell_formats(sheet, range) -> Vec<FormatRead>` (deduplicated by `xf`) | `format_of_style` over the View |
+| G-W5 | a font write with declared fields only (no `name`/`size` required) | **new**: Rust has `DeclaredFont` for reads only; needs a registry change (ADR-0006 font table) — Q3 |
+| G-W6 | `write_date(sheet, cell, value, format_code)` (value and number format in one op, no `EnsureDate`) | over `set_datetime_with_format`, restricted to the number-format group |
+| G-R1 | `xf_groups(xf_index) -> XfGroups` (number format code always; font as `DeclaredFont`; fill, border, alignment per group; `xfId` ignored) | `cellXfs` via the View; replaces draft 1's `cell_formats → FormatRead`, which is all-or-nothing and `NotExpressible` for `xfId ≠ 0` (`registry/read.rs` L439–440) |
 | G-R2 | `merged_ranges(sheet)` | View |
-| G-R3 | `column_widths(sheet)`, `row_heights(sheet)` | View (new read: no public sequential API) |
+| G-R3 | `column_ranges(sheet) -> Vec<(first, last, width, hidden, custom_width)>`, `row_heights(sheet) -> Vec<(row, height, hidden)>` | View (new read) |
 | G-R4 | `pane(sheet)` | View (new read) |
+| G-R5 | `style_indices(sheet, range) -> Vec<u32>` | sequential `Cell::style_index` (`worksheet.rs` L112) over the View |
+
+P2 itself is on `main` (`journal/mod.rs` L555–586); the layer needs only G-R5 to use it.
 
 Each new method follows the done-definition: a refusal test with `Err ⇒ byte-identical`, and
 oracle coverage where ADR-0024's oracles apply (Part A ops are already in oracle 1).
@@ -267,7 +358,12 @@ oracle coverage where ADR-0024's oracles apply (Part A ops are already in oracle
   cells, compat layer vs openpyxl, with `uptime` load average. If per-cell writes are more than
   10× slower than openpyxl, the layer batches consecutive cell writes into one `write_cells` call
   flushed before any read or other call (a later revision, not M1's default).
-- Style application by content vs P2 index on 10,000 cells (after P2 lands).
+- The read-modify-write loop `for row in ws.iter_rows(): row[2].value = row[0].value * 2` over
+  10,000 rows: with the value generation of § 2 every write invalidates the prefetch, so each later
+  read is one call. Compared against invalidating per sheet and per written cell; if the
+  per-workbook generation is more than 3× slower than the best variant, § 2 adopts it in draft 3.
+- Style application by content vs P2 index (G-R5) on 10,000 cells (P2 is on `main`; measurable
+  as soon as G-R5 exists).
 
 ### 9. Conformance harness
 
@@ -277,14 +373,23 @@ oracle coverage where ADR-0024's oracles apply (Part A ops are already in oracle
   - `own/` — boundary cases written here (value binding, date formats, style replacement, merges
     over values, structure with references, sheet renames).
   Each case is a Python script that imports `openpyxl` and writes `OUT` (a path from the
-  environment); a case may read inputs from `reference/fixtures/xlsx/`.
+  environment); a case may read inputs from `reference/fixtures/xlsx/` (or a `BytesIO` of one).
+  Whatever a case reads is passed to `record(label, value)` (a harness helper the case imports
+  from `compat_harness`; it appends JSON-normalised values — style objects as field dicts,
+  `datetime` as ISO strings — to a log under `RECORD`). Upstream examples that `print` are
+  adapted by the harness, which wraps `print` into `record`.
 - **Run:** each case twice in isolated interpreters (`python -I`): once with real openpyxl 3.1.5,
   once with a `sys.modules` shim mapping `openpyxl` (and submodules) to `ooxml_rs.openpyxl`. A
   case that raises `UnsupportedFeatureError` is **unsupported**, not failed.
-- **Compare:** both outputs loaded with openpyxl 3.1.5 (`data_only=False` and `True`) and dumped
-  to JSON: sheet names and order; per cell value, `data_type`, `number_format`, font/fill/border/
-  alignment fields; merges; column widths and row heights; freeze pane; defined names. Equal ⇒
-  pass. A difference listed in `known-differences.toml` (case, path, upstream `file:line`, reason)
+- **Compare** (both must be equal for pass):
+  1. **What the script read:** the two `record` logs, entry by entry.
+  2. **What the script wrote:** both outputs loaded with openpyxl 3.1.5 (`data_only=False` and
+     `True`) and dumped to JSON: sheet names and order; per cell value, `data_type`,
+     `number_format`, font/fill/border/alignment fields; merges; column widths and row heights;
+     freeze pane; defined names. Under `data_only=True`, a formula cell whose upstream value is
+     `None` and whose compat value equals the input's cached value is equal by rule (upstream drops
+     every cached value on save; ooxml-rs keeps them, ADR-0001), so this needs no per-case entry.
+     A formula cell the script changed, or one in a new workbook, is compared without that rule. A difference listed in `known-differences.toml` (case, path, upstream `file:line`, reason)
   is "pass (known difference)".
 - **Losslessness:** for cases that load a fixture, the compat output must satisfy ADR-0001's
   locality check against the input (parts the script did not touch byte-identical); upstream's
@@ -295,11 +400,37 @@ oracle coverage where ADR-0024's oracles apply (Part A ops are already in oracle
 - **CI:** the `python` job installs `openpyxl==3.1.5` (added to `requirements-ci.txt`) and runs
   the harness on the release wheel; any `fail` fails the job.
 
+### 10. Known differences (initial list)
+
+`bindings/python/tests/openpyxl_compat/known-differences.toml` starts with these; each entry
+carries the upstream `file:line` and the reason. A difference found later is added with the same
+fields; a difference without an entry is a harness `fail`.
+
+| Difference | Upstream | ooxml-rs | Why |
+| --- | --- | --- | --- |
+| References after `insert_*`/`delete_*` | not rewritten (`worksheet.py` L689–760) | rewritten | decision 4 (stale references) |
+| `ws.title = new` | other sheets' formulas keep the old name | rewritten | decision 4 |
+| Cached formula values on save | dropped | kept | ADR-0001; compared by rule (§ 9) |
+| Covered cells after `unmerge_cells` | deleted with their styles (`worksheet.py` L636–638) | kept | decision 4 (no data dropped) |
+| Borders around a merged range | re-applied (`mcr.format()`) | not | `merge_cells` keeps the cells' own borders |
+| Cell proxy identity | `ws["A1"] is ws["A1"]` | `False` | proxies are not cached (§ 2) |
+| Cell proxy after a structural edit | moves with its content | `StaleCell` refusal | § 2; Q4 |
+| Read-only access creating cells | persists in memory, counted by `max_row` | counted by the touched box, same `max_row` | equal within a run; § 5 |
+| `int` beyond ±2^53 | written as given | stored as `f64` | the binding's number type |
+| Negative `timedelta` | written | refused (`RefusedError`) | the Rust date type |
+| `column_dimensions["D"]` inside a stored `C:E` range, then set | writes an overlapping `<col>` | splits the range | the file stays valid |
+| Inputs upstream accepts that Rust refuses (`SharedFormulaMaster`, `ArrayResultCell`, overlapping merges, …) | written | `RefusedError` | ADR-0023 §11.3; counted as **fail** by the harness, not as a known difference, until each is decided |
+
+Not differences (the layer reproduces upstream): `Workbook()`'s first sheet is named `"Sheet"`
+(the layer renames the Journal's default sheet at creation); `create_sheet()` names `Sheet1`,
+`Sheet2`, … (upstream's `_add_sheet` rule); `copy_worksheet` names `"<title> Copy"`; control
+characters raise `IllegalCharacterError` (§ 3).
+
 ## Milestones
 
 | Milestone | Scope | Done when |
 | --- | --- | --- |
-| **M1** | § 1–§ 9: values, formulas, dates, number formats, font/fill/border/alignment, merges, widths/heights, freeze panes, sheet operations, structural edits | every M1 corpus case is pass or pass (known difference) on the scoreboard, and the tracking issue is closed |
+| **M1** | § 1–§ 10: values, formulas, dates, number formats, font/fill/border/alignment, merges, widths/heights, freeze panes, sheet operations, structural edits | every M1 corpus case is pass or pass (known difference) on the scoreboard, and the tracking issue is closed |
 | M2 (later ADR revision) | defined names, hyperlinks, comments, data validation, conditional formatting, images, `rich_text` | — |
 | M3 (later) | charts, pivots, `write_only` streaming | — |
 
@@ -318,13 +449,22 @@ oracle coverage where ADR-0024's oracles apply (Part A ops are already in oracle
 1. `from ooxml_rs.openpyxl import load_workbook, Workbook` works in the release wheel; no import of
    the real `openpyxl`.
 2. Every § 7 method exists in `journal/public.rs` with a refusal test (`Err ⇒ byte-identical`) and
-   a hand-written mutation that a test catches; P2 lands per ADR-0024 Part B.
+   a hand-written mutation that a test catches; the new Part A op (G-W1b) is in ADR-0024 oracle 1.
+   (P2 is already on `main`.)
 3. Unsupported attributes raise `UnsupportedFeatureError` at the access (test enumerates a list of
    upstream attributes from the § "Object model" table that are not in M1).
 4. Harness, `known-differences.toml` and the scoreboard exist and run in the `python` CI job.
 5. Every M1 corpus case passes (or passes with a listed difference); fixture-based cases satisfy
    the locality check.
 6. ADR-0023 gets the § 2 note.
+7. Date writes: for each of `datetime`, `date`, `time`, `timedelta`, a write to an unformatted cell
+   and to a cell with a date format of another kind gives upstream's `number_format` (own corpus).
+8. Threads: a test runs two threads on one `Workbook` proxy (one writing cells and renaming a
+   sheet, one iterating `iter_rows` and reading titles) and checks that no read returns a value
+   older than a write it observed to complete, and no call reaches the wrong sheet; it runs on the
+   free-threaded build when CI has one.
+9. Stale proxies: `c = ws["A5"]; ws.insert_rows(1); c.value = 1` raises `StaleCell` and the saved
+   file is byte-identical to saving without that line.
 
 ## Open questions
 
@@ -334,6 +474,18 @@ oracle coverage where ADR-0024's oracles apply (Part A ops are already in oracle
   not silent.
 - **Q2 — `Workbook(write_only=True)`.** (A, recommended) `UnsupportedFeatureError` in M1;
   (B) accept and behave as a normal workbook (memory profile differs, API is a superset).
+
+- **Q3 — `Font` without `name`/`size`** (review Q-A). (A, recommended) add G-W5 so the Rust side
+  writes only the declared fields, as upstream; no data is invented, and the harness compares
+  equal. (B) fill the workbook's default font's name and size and list it in § 10: quick, but
+  every `Font(bold=True)` case becomes a known difference and the file differs from what the
+  script said. (C) refuse: the style part of M1 becomes unusable for the commonest call. Until
+  answered, the layer refuses (C) — the fail-closed default.
+- **Q4 — Cell proxy after a structural edit** (review Q-B). (A, recommended for M1) refuse as stale
+  (§ 2): small, never writes to the wrong cell. (B) shift live proxies like upstream: needs a
+  per-sheet weak registry of proxies and a shift rule matching ADR-0018 (including deleted cells);
+  can follow later without breaking (A)'s users, since it only turns errors into successes.
+  (C) leave it as a silent known difference: rejected by § 6.
 
 ## Sources
 
