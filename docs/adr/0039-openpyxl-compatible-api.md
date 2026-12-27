@@ -4,7 +4,7 @@
 - Date: 2026-12-27
 - Repository baseline: `d81f09d5`
 - Owner decisions of 2026-12-27 are recorded in § "Owner decisions".
-- Tracks the M1 tracking issue (linked from the PR that adds this ADR)
+- Tracks [#730](https://github.com/cuzic/ooxml-rs/issues/730) (openpyxl compat M1)
 - Depends on [ADR-0001](0001-lossless-round-trip-architecture.md) (locality),
   [ADR-0023](0023-xlsx-range-io-and-python-binding.md) (Python binding policy; **§11.1 is amended
   here**, § 2), [ADR-0024](0024-xlsx-edit-journal.md) (the Journal; Part B P2 is a prerequisite),
