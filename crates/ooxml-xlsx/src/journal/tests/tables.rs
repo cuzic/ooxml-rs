@@ -980,12 +980,14 @@ fn a_copy_takes_the_sources_carried_dimension() {
 
 // ---------------------------------------------------------------- Base spelling (#674)
 
-/// [`sales_base`] with Base nodes spelled with single quotes and double spaces: col H, row 5 and
-/// cell `A5` (`t='n'`).
+/// [`sales_base`] with Base nodes spelled with single quotes and double spaces: col H, row 5
+/// (with Excel's prefixed `x14ac:dyDescent`, PR #718 m1) and cell `A5` (`t='n'`).
 fn spelled_base() -> Vec<u8> {
     let p = "xl/worksheets/sheet1.xml";
-    let b = rezip_replace(&sales_base(), p, "<sheetData>", r#"<cols><col min="8" max="8" width="12"  customWidth='1'/></cols><sheetData>"#);
-    let b = rezip_replace(&b, p, r#"<row r="5">"#, r#"<row r="5"  ht='18' customHeight="1">"#);
+    let rels = r#"xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships""#;
+    let b = rezip_replace(&sales_base(), p, rels, &format!(r#"{rels} xmlns:x14ac="http://schemas.microsoft.com/office/spreadsheetml/2009/9/ac""#));
+    let b = rezip_replace(&b, p, "<sheetData>", r#"<cols><col min="8" max="8" width="12"  customWidth='1'/></cols><sheetData>"#);
+    let b = rezip_replace(&b, p, r#"<row r="5">"#, r#"<row r="5"  ht='18' customHeight="1" x14ac:dyDescent='0.25'>"#);
     rezip_replace(&b, p, r#"<c r="A5">"#, r#"<c  r='A5' t='n'>"#)
 }
 
@@ -1037,7 +1039,7 @@ fn a_table_rename_keeps_the_base_spelling_of_nodes_edited_before_it() {
     let col = saved("inscol,hide");
     assert!(col.contains(r#"<col min="9" max="9" width="12" hidden="1"  customWidth='1'/>"#), "{col}");
     let row = saved("insrow,hiderow");
-    assert!(row.contains(r#"<row r="6"  ht='18' hidden="1" customHeight="1">"#), "{row}");
+    assert!(row.contains(r#"<row r="6"  ht='18' hidden="1" customHeight="1" x14ac:dyDescent='0.25'>"#), "{row}");
     let cell = saved("bold,insrow");
     assert!(cell.contains(r#" t='n'>"#), "{cell}");
     let unhidden = saved("hide,unhide");

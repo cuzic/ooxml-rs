@@ -164,7 +164,7 @@ pub(crate) enum AttrRule {
     Base(Vec<String>),
 }
 
-fn qualified(a: &ooxml_core::RawAttr) -> String {
+pub(crate) fn qualified(a: &ooxml_core::RawAttr) -> String {
     let n = a.name();
     n.prefix().map_or_else(|| n.local().to_owned(), |p| format!("{p}:{}", n.local()))
 }

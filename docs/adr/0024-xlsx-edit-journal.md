@@ -1564,16 +1564,20 @@ moved revision 7's §4.2 `start`, §4.4, §7, §7.1, §7.2 and the Commit-time p
   open tag, or a self-closing Base node that gained children) then had the rendered text as its
   source: its Base quotes and spaces and its attribute-spelling preference
   (`preserve_attribute_spelling`, which a shift or a cell write sets) were gone, so the save
-  depended on where the rename came (PR #672 round 1 probes: 24/50/6 of 1,000). On the
-  Journal's shadow (`CalcPolicy::Deferred`; the sequential API is unchanged) the rename now
+  depended on where the rename came (PR #672 round 1 probes: 24/50/6 of 1,000). Under
+  `CalcPolicy::Deferred` (the Journal's shadow, and a sequential caller that chose `Deferred`
+  through `set_calc_policy`, who then gets the restore and its cost too; under the other
+  policies the call is unchanged; PR #718 m2) the rename now
   writes each such node's Base open tag back into the text before it parses it (keeping the
   node's self-closing form; a Base close tag is copied when the node lost its children), then
   sets the node's attributes and their order to the ones it had, marks it own-dirty (a write
   and back when its attributes equal the Base's), and sets the spelling preference if the live
   node had it. The tree is then the one the rename would leave without re-parsing that node, so
   C7's Base tags (#665, #669) and the serializer see the same node in either order. Nothing
-  here refuses: a node with a prefixed, unknown or repeated attribute (or an unreadable Base
-  tag) keeps the re-parsed text, and if the restored text does not parse or a write-back fails
+  here refuses: a node keeps the re-parsed text when its Base tag cannot be read, an attribute
+  repeats, or an attribute outside the schema list (prefixed such as Excel's `x14ac:dyDescent`,
+  unknown, a declaration) is not in both the Base tag and the node with the same value (such an
+  attribute is left as the Base tag spells it, PR #718 m1), and if the restored text does not parse or a write-back fails
   the call keeps its plain re-parse; both are deterministic, so a replay gives the same tree.
   The restore runs before the call stages its parts, inside its plan → apply, so a refusal
   after it still changes nothing (`Err` ⇒ byte-identical). Locality: only the restored nodes'
@@ -1583,8 +1587,10 @@ moved revision 7's §4.2 `start`, §4.4, §7, §7.1, §7.2 and the Commit-time p
   `tables::a_table_rename_keeps_the_base_spelling_of_nodes_edited_before_it` (cols, rows and a
   `t='n'` cell; a shift with a re-rendering edit in both orders, a col set back to its Base
   attributes, values set back after a shift; the rename at every position, both renames, and
-  a save after the rename against a reopen). Hand mutants (removing the restore, the
-  preference write-back, or the own-dirty mark) each fail it.
+  a save after the rename against a reopen; a Base row with `x14ac:dyDescent`), and
+  `rename_spelling::tests::a_node_that_cannot_be_written_back_is_skipped_alone` (a skipped node
+  leaves the others restored, PR #718 m3). Hand mutants (removing the restore, the preference
+  write-back, the own-dirty mark, or the per-node check) each fail one of them.
 
 ## Context
 
