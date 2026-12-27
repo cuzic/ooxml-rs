@@ -165,7 +165,9 @@ const PINNED: &[(&str, Counts)] = &[
     ("copy: open", [1, 3, 1, 1, 9, 2, 0, 0]),
     ("copy: copy_sheet", [0, 2, 0, 1, 0, 2, 0, 0]),
     // #656 U3: the copy keeps the style registry, so the save's R4 does not activate it again
-    // (before: style_part 12)
+    // (before: style_part 12). The 6 left are the deferred style refresh after the rebase reading
+    // the parts the save changed, which have no text memo entry: `[Content_Types].xml`,
+    // `workbook.xml`, its rels, `styles.xml`, `sharedStrings.xml` (`@count`) and the copy (review n1)
     ("copy: save after copy_sheet", [0, 1, 0, 1, 6, 0, 0, 0]),
     ("copy: style", [0, 0, 0, 0, 0, 0, 0, 0]),
     ("copy: save after style", [0, 0, 0, 0, 2, 0, 0, 0]),
