@@ -384,7 +384,9 @@
       "allowed_paths": [
         "crates/ooxml-pptx/**",
         "docs/adr/0012-pptx-phase2-slides-and-shapes.md",
-        "codegen/allowlist/**"
+        "codegen/allowlist/**",
+        "codegen/report.txt",
+        "crates/ooxml-schema/src/generated/**"
       ],
       "review": "codex",
       "state": "todo",
@@ -751,13 +753,14 @@
       "verify": "tools/heavy.sh cargo test -p ooxml-pptx --all-features && tools/heavy.sh cargo clippy -p ooxml-pptx --all-targets --all-features -- -D warnings && tools/heavy.sh cargo xtask codegen --check",
       "protect": [
         ".github/**",
-        "tools/**",
-        "crates/ooxml-pptx/tests/*.rs"
+        "tools/**"
       ],
       "allowed_paths": [
         "crates/ooxml-pptx/examples/**",
         "crates/ooxml-pptx/tests/**",
-        "crates/ooxml-pptx/tests/oracle/check.py"
+        "crates/ooxml-pptx/tests/oracle/check.py",
+        "crates/ooxml-pptx/src/slides/notes.rs",
+        "crates/ooxml-pptx/src/slide_size.rs"
       ],
       "review": "codex",
       "state": "todo",

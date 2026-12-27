@@ -126,7 +126,10 @@ impl RawNode {
         self.span.start |= FLAG_BIT;
     }
 
-    pub(super) fn preserves_attribute_spelling(&self) -> bool {
+    /// Has [`crate::LensMut::preserve_attribute_spelling`] been set on this
+    /// element (a read only; the setter does not dirty the tree)? A parse
+    /// and a rebase leave it unset.
+    pub fn preserves_attribute_spelling(&self) -> bool {
         self.span.start & FLAG_BIT != 0
     }
 

@@ -108,7 +108,7 @@ pub(crate) fn reorder_attrs<E: ElementSpec>(lens: &mut LensMut<'_, E>, order: &[
 
 /// Attributes of an open tag as `(prefix:local, unescaped value)`; `None`
 /// when the tag cannot be read (then the caller leaves the node alone).
-fn source_attrs(tag: &str) -> Option<Vec<(String, String)>> {
+pub(crate) fn source_attrs(tag: &str) -> Option<Vec<(String, String)>> {
     let b = tag.as_bytes();
     let mut i = 1;
     while i < b.len() && !b[i].is_ascii_whitespace() && b[i] != b'/' && b[i] != b'>' {
@@ -164,7 +164,7 @@ pub(crate) enum AttrRule {
     Base(Vec<String>),
 }
 
-fn qualified(a: &ooxml_core::RawAttr) -> String {
+pub(crate) fn qualified(a: &ooxml_core::RawAttr) -> String {
     let n = a.name();
     n.prefix().map_or_else(|| n.local().to_owned(), |p| format!("{p}:{}", n.local()))
 }

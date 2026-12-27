@@ -10,7 +10,7 @@
 //!   `created`, `modified`, `lastPrinted`;
 //! - app: `company`, `manager`.
 //!
-//! Keys are resolved with [`core_property_tag`] / [`app_property_tag`]
+//! Keys are resolved with [`CoreProperty::from_key`] / [`AppProperty::from_key`]
 //! (the single key tables; `None` means unsupported) and the resolved tag
 //! drives the reads and writes, so each format maps an unknown key to its
 //! own error while the element handling stays shared. Writes are planned,
@@ -72,28 +72,37 @@ macro_rules! text_properties {
             impl ChildOf<CoreProperties> for $field {}
         )+
 
-        /// Resolves a core property key to its element tag (`None` when the
-        /// key is not one of the sixteen listed in the module docs).
-        pub fn core_property_tag(key: &str) -> Option<QName> {
-            match key {
-                $($name => Some($field::QNAME),)+
-                _ => None,
+        /// A supported core text property.
+        #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+        pub enum CoreProperty {
+            $($field,)+
+        }
+
+        impl CoreProperty {
+            /// Resolves a case-sensitive key from the module's core list.
+            pub fn from_key(key: &str) -> Option<Self> {
+                match key {
+                    $($name => Some(Self::$field),)+
+                    _ => None,
+                }
+            }
+
+            fn qname(self) -> QName {
+                match self {
+                    $(Self::$field => $field::QNAME,)+
+                }
             }
         }
 
-        /// Sets one core property element of an open `core.xml` tree,
-        /// reusing the existing element when there is one. `tag` must come
-        /// from [`core_property_tag`]; any other tag is refused with
-        /// [`Error::NotAllowed`].
-        pub fn set_core_field(doc: &mut XmlDocument, tag: QName, value: &str) -> Result<()> {
+        fn set_core_field(doc: &mut XmlDocument, tag: CoreProperty, value: &str) -> Result<()> {
             if let Some((offset, ch)) = crate::value::first_invalid_xml_char(value) {
                 core::hint::cold_path();
                 return Err(Error::InvalidXmlChar { ch, offset });
             }
             let mut root = doc.lens_mut::<CoreProperties>()?;
-            match (tag.ns, tag.local) {
+            match tag {
                 $(
-                    ($ns, $name) => {
+                    CoreProperty::$field => {
                         let mut field = if root.node().elements().any(|node| node.is($field::QNAME)) {
                             root.child_mut::<$field>().expect("property found")
                         } else {
@@ -107,10 +116,6 @@ macro_rules! text_properties {
                         field.set_text(value)?;
                     }
                 )+
-                _ => {
-                    core::hint::cold_path();
-                    return Err(Error::NotAllowed { parent: CoreProperties::QNAME, child: tag });
-                }
             }
             Ok(())
         }
@@ -164,52 +169,75 @@ macro_rules! app_property {
 app_property!(Company, "Company");
 app_property!(Manager, "Manager");
 
-/// Resolves an app property key to its element tag (`company`, `manager`;
-/// `None` otherwise).
-pub fn app_property_tag(key: &str) -> Option<QName> {
-    match key {
-        "company" => Some(Company::QNAME),
-        "manager" => Some(Manager::QNAME),
-        _ => None,
+/// A supported extended text property.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum AppProperty {
+    Company,
+    Manager,
+}
+
+impl AppProperty {
+    /// Resolves the case-sensitive keys `company` and `manager`.
+    pub fn from_key(key: &str) -> Option<Self> {
+        match key {
+            "company" => Some(Self::Company),
+            "manager" => Some(Self::Manager),
+            _ => None,
+        }
+    }
+
+    fn qname(self) -> QName {
+        match self {
+            Self::Company => Company::QNAME,
+            Self::Manager => Manager::QNAME,
+        }
     }
 }
 
-/// Sets one app property element of an open `app.xml` tree, reusing the
-/// existing element when there is one. `tag` must come from
-/// [`app_property_tag`]; any other tag is refused with [`Error::NotAllowed`].
-pub fn set_app_field(doc: &mut XmlDocument, tag: QName, value: &str) -> Result<()> {
+fn set_app_field(doc: &mut XmlDocument, tag: AppProperty, value: &str) -> Result<()> {
     if let Some((offset, ch)) = crate::value::first_invalid_xml_char(value) {
         core::hint::cold_path();
         return Err(Error::InvalidXmlChar { ch, offset });
     }
     let mut root = doc.lens_mut::<ExtendedProperties>()?;
-    match (tag.ns, tag.local) {
-        (APP_NS, "Company") => root.get_or_insert::<Company>()?.set_text(value)?,
-        (APP_NS, "Manager") => root.get_or_insert::<Manager>()?.set_text(value)?,
-        _ => {
-            core::hint::cold_path();
-            return Err(Error::NotAllowed {
-                parent: ExtendedProperties::QNAME,
-                child: tag,
-            });
-        }
+    match tag {
+        AppProperty::Company => root.get_or_insert::<Company>()?.set_text(value)?,
+        AppProperty::Manager => root.get_or_insert::<Manager>()?.set_text(value)?,
     }
     Ok(())
 }
 
-/// An empty `core.xml` tree, ready for [`set_core_field`]: the same root
-/// [`plan_set_core_text_property`] starts from when the part is absent.
-pub fn empty_core_document() -> Result<XmlDocument> {
-    XmlDocument::parse(EMPTY_CORE)
+/// Builds fresh core and app XML in input order, retaining the format's
+/// initial app metadata and mapping unsupported keys to its own error.
+pub fn encode_standard_properties<E: From<Error>>(
+    standard: &[(String, String)],
+    mut app: XmlDocument,
+    unsupported: impl Fn(&str) -> E,
+) -> std::result::Result<[String; 2], E> {
+    let mut core = XmlDocument::parse(EMPTY_CORE)?;
+    for (key, value) in standard {
+        if let Some(tag) = AppProperty::from_key(key) {
+            set_app_field(&mut app, tag, value)?;
+        } else if let Some(tag) = CoreProperty::from_key(key) {
+            set_core_field(&mut core, tag, value)?;
+        } else {
+            // Invalid values take precedence even for unsupported keys.
+            if let Some((offset, ch)) = crate::value::first_invalid_xml_char(value) {
+                return Err(Error::InvalidXmlChar { ch, offset }.into());
+            }
+            return Err(unsupported(key));
+        }
+    }
+    Ok([core.serialize(), app.serialize()])
 }
 
 /// The `core.xml` part named by the package relationships, if any.
-pub fn core_properties_part(pkg: &Package) -> Option<String> {
+fn core_properties_part(pkg: &Package) -> Option<String> {
     property_part(pkg, CORE_REL)
 }
 
 /// The `app.xml` part named by the package relationships, if any.
-pub fn app_properties_part(pkg: &Package) -> Option<String> {
+fn app_properties_part(pkg: &Package) -> Option<String> {
     property_part(pkg, APP_REL)
 }
 
@@ -219,9 +247,8 @@ fn property_part(pkg: &Package, relationship: &str) -> Option<String> {
 }
 
 /// Reads one core text property (`None` when the part or the element is
-/// absent). `tag` must come from [`core_property_tag`]; any other tag
-/// simply matches no known element.
-pub fn core_text_property(pkg: &Package, tag: QName) -> Result<Option<String>> {
+/// absent).
+pub fn core_text_property(pkg: &Package, tag: CoreProperty) -> Result<Option<String>> {
     let Some(part) = core_properties_part(pkg) else {
         return Ok(None);
     };
@@ -230,13 +257,13 @@ pub fn core_text_property(pkg: &Package, tag: QName) -> Result<Option<String>> {
     Ok(root
         .raw()
         .elements()
-        .find(|node| node.is(tag))
+        .find(|node| node.is(tag.qname()))
         .map(|node| node.text().into_owned()))
 }
 
 /// Reads one app text property (`None` when the part or the element is
-/// absent). `tag` must come from [`app_property_tag`].
-pub fn app_text_property(pkg: &Package, tag: QName) -> Result<Option<String>> {
+/// absent).
+pub fn app_text_property(pkg: &Package, tag: AppProperty) -> Result<Option<String>> {
     let Some(part) = app_properties_part(pkg) else {
         return Ok(None);
     };
@@ -245,7 +272,7 @@ pub fn app_text_property(pkg: &Package, tag: QName) -> Result<Option<String>> {
     Ok(root
         .raw()
         .elements()
-        .find(|node| node.is(tag))
+        .find(|node| node.is(tag.qname()))
         .map(|node| node.text().into_owned()))
 }
 
@@ -270,7 +297,7 @@ pub enum CorePropertyUpdate {
 /// package. Only the property's own element changes.
 pub fn plan_set_core_text_property(
     pkg: &Package,
-    tag: QName,
+    tag: CoreProperty,
     value: &str,
 ) -> Result<CorePropertyUpdate> {
     let part = core_properties_part(pkg);
@@ -306,7 +333,7 @@ pub fn plan_set_core_text_property(
 /// changes.
 pub fn plan_set_app_text_property(
     pkg: &Package,
-    tag: QName,
+    tag: AppProperty,
     value: &str,
 ) -> Result<RegistryPlan> {
     let part = app_properties_part(pkg);
@@ -368,10 +395,10 @@ mod tests {
             "modified",
             "lastPrinted",
         ] {
-            assert!(core_property_tag(key).is_some(), "{key}");
+            assert!(CoreProperty::from_key(key).is_some(), "{key}");
         }
         for key in ["company", "manager"] {
-            assert!(app_property_tag(key).is_some(), "{key}");
+            assert!(AppProperty::from_key(key).is_some(), "{key}");
         }
         for key in [
             "",
@@ -383,24 +410,24 @@ mod tests {
             "slides",
             "author\r\n",
         ] {
-            assert!(core_property_tag(key).is_none(), "{key}");
-            assert!(app_property_tag(key).is_none(), "{key}");
+            assert!(CoreProperty::from_key(key).is_none(), "{key}");
+            assert!(AppProperty::from_key(key).is_none(), "{key}");
         }
-        assert!(core_property_tag("company").is_none());
-        assert!(app_property_tag("title").is_none());
+        assert!(CoreProperty::from_key("company").is_none());
+        assert!(AppProperty::from_key("title").is_none());
     }
 
     #[test]
     fn setting_a_core_field_twice_keeps_one_element() {
         let mut doc = XmlDocument::parse(EMPTY_CORE).unwrap();
-        let tag = core_property_tag("title").unwrap();
+        let tag = CoreProperty::from_key("title").unwrap();
         set_core_field(&mut doc, tag, "one").unwrap();
         set_core_field(&mut doc, tag, "two").unwrap();
         let reopened = XmlDocument::parse(doc.serialize().as_bytes()).unwrap();
         let mut values = reopened
             .root()
             .elements()
-            .filter(|node| node.is(tag))
+            .filter(|node| node.is(tag.qname()))
             .map(|node| node.text());
         assert_eq!(values.next().as_deref(), Some("two"));
         assert!(
@@ -412,14 +439,14 @@ mod tests {
     #[test]
     fn setting_an_app_field_twice_keeps_one_element() {
         let mut doc = XmlDocument::parse(EMPTY_APP).unwrap();
-        let tag = app_property_tag("company").unwrap();
+        let tag = AppProperty::from_key("company").unwrap();
         set_app_field(&mut doc, tag, "one").unwrap();
         set_app_field(&mut doc, tag, "two").unwrap();
         let reopened = XmlDocument::parse(doc.serialize().as_bytes()).unwrap();
         let mut values = reopened
             .root()
             .elements()
-            .filter(|node| node.is(tag))
+            .filter(|node| node.is(tag.qname()))
             .map(|node| node.text());
         assert_eq!(values.next().as_deref(), Some("two"));
         assert!(
@@ -429,14 +456,20 @@ mod tests {
     }
 
     #[test]
-    fn foreign_tags_are_refused() {
-        let mut doc = XmlDocument::parse(EMPTY_CORE).unwrap();
-        let foreign = QName::new(APP_NS, "Slides");
-        let error = set_core_field(&mut doc, foreign, "x").unwrap_err();
-        assert!(matches!(error, Error::NotAllowed { .. }), "{error:?}");
-        let mut doc = XmlDocument::parse(EMPTY_APP).unwrap();
-        let foreign = QName::new(DC_NS, "title");
-        let error = set_app_field(&mut doc, foreign, "x").unwrap_err();
-        assert!(matches!(error, Error::NotAllowed { .. }), "{error:?}");
+    fn encoded_properties_use_their_own_part_and_namespace() {
+        let [core, app] = encode_standard_properties(
+            &[("created".into(), "date".into()), ("manager".into(), "Ada".into())],
+            XmlDocument::parse(EMPTY_APP).unwrap(),
+            |_| -> Error { panic!("supported key") },
+        )
+        .unwrap();
+        for (xml, name, value) in [
+            (core, Created::QNAME, "date"),
+            (app, Manager::QNAME, "Ada"),
+        ] {
+            let doc = XmlDocument::parse(xml.as_bytes()).unwrap();
+            let node = doc.root().elements().find(|node| node.is(name)).unwrap();
+            assert_eq!(node.text(), value);
+        }
     }
 }

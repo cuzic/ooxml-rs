@@ -836,7 +836,9 @@ task specs, review and merge as for every PR.
     formula reads a changed reference (no `Everything` formula, and none names it or an alias
     of it) changes only `xl/workbook.xml`, as before; otherwise those formulas (`INDIRECT`, an
     unresolved name, `ROWS(_xlnm.Print_Area)`) are stripped, as a name edit strips them. A chart's
-    `<c:f>S!Print_Area</c:f>` cache is not invalidated (as before; follow-up). When the graph
+    `<c:f>S!Print_Area</c:f>` cache is not invalidated, by design (#647, owner 2026-12-27): chart caches follow ADR-0017
+    §7.2/Q6 for name edits as for cell edits (never refreshed automatically; Excel recomputes them
+    on open), and `refresh_chart_caches` refuses a `c:f` that is a defined name. When the graph
     is built, has no `Everything` formula and no formula's text names a changed reference or
     an alias of one, the call skips the masked graph (nothing can be stripped). *Measured* (S3's
     fixture and session, `measure::structural_ops_cost`, release, median of 3):
