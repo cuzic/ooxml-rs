@@ -309,6 +309,10 @@ fn set_slide_size_inserts_a_missing_element() {
         after_text.find("<p:sldSz").unwrap() < after_text.find("<p:notesSz").unwrap(),
         "{after_text}"
     );
+    assert!(
+        after_text.find("</p:sldIdLst>").unwrap() < after_text.find("<p:sldSz").unwrap(),
+        "{after_text}"
+    );
     assert_eq!(after_text.replacen(inserted, "", 1), before_text);
 }
 
