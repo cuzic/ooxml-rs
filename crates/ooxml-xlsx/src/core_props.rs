@@ -72,7 +72,7 @@ const VARIANT_NS: &str = "http://schemas.openxmlformats.org/officeDocument/2006/
 impl Workbook {
     /// Reads a supported text property from the OPC core metadata.
     pub fn core_text_property(&mut self, key: &str) -> Result<Option<String>> {
-        let Some(tag) = ooxml_core::doc_props::core_property_tag(key) else {
+        let Some(tag) = ooxml_core::doc_props::CoreProperty::from_key(key) else {
             return Err(unsupported_property(key));
         };
         Ok(ooxml_core::doc_props::core_text_property(&self.pkg, tag)?)
@@ -84,7 +84,7 @@ impl Workbook {
         if let Some((offset, ch)) = ooxml_core::value::first_invalid_xml_char(value) {
             return Err(ooxml_core::Error::InvalidXmlChar { ch, offset }.into());
         }
-        let Some(tag) = ooxml_core::doc_props::core_property_tag(key) else {
+        let Some(tag) = ooxml_core::doc_props::CoreProperty::from_key(key) else {
             return Err(unsupported_property(key));
         };
         match ooxml_core::doc_props::plan_set_core_text_property(&self.pkg, tag, value)? {
@@ -98,7 +98,7 @@ impl Workbook {
 impl Workbook {
     /// Reads a company or manager field from the application properties part.
     pub fn app_text_property(&self, key: &str) -> Result<Option<String>> {
-        let Some(tag) = ooxml_core::doc_props::app_property_tag(key) else {
+        let Some(tag) = ooxml_core::doc_props::AppProperty::from_key(key) else {
             return Err(unsupported_property(key));
         };
         Ok(ooxml_core::doc_props::app_text_property(&self.pkg, tag)?)
@@ -110,7 +110,7 @@ impl Workbook {
         if let Some((offset, ch)) = ooxml_core::value::first_invalid_xml_char(value) {
             return Err(ooxml_core::Error::InvalidXmlChar { ch, offset }.into());
         }
-        let Some(tag) = ooxml_core::doc_props::app_property_tag(key) else {
+        let Some(tag) = ooxml_core::doc_props::AppProperty::from_key(key) else {
             return Err(unsupported_property(key));
         };
         let plan = ooxml_core::doc_props::plan_set_app_text_property(&self.pkg, tag, value)?;
@@ -147,30 +147,17 @@ pub fn encode_document_properties(
     custom: &[(String, String, String)],
     sheet_names: &[String],
 ) -> Result<[Option<String>; 3]> {
-    let mut core = ooxml_core::doc_props::empty_core_document()?;
-    let mut app = application_properties_xml(sheet_names)?;
-    for (key, value) in standard {
-        if let Some((offset, ch)) = ooxml_core::value::first_invalid_xml_char(value) {
-            return Err(ooxml_core::Error::InvalidXmlChar { ch, offset }.into());
-        }
-        if let Some(tag) = ooxml_core::doc_props::app_property_tag(key) {
-            ooxml_core::doc_props::set_app_field(&mut app, tag, value)?;
-        } else if let Some(tag) = ooxml_core::doc_props::core_property_tag(key) {
-            ooxml_core::doc_props::set_core_field(&mut core, tag, value)?;
-        } else {
-            return Err(unsupported_property(key));
-        }
-    }
+    let [core, app] = ooxml_core::doc_props::encode_standard_properties(
+        standard,
+        application_properties_xml(sheet_names)?,
+        unsupported_property,
+    )?;
     let custom = if custom.is_empty() {
         None
     } else {
         Some(custom_properties_xml(custom)?.serialize())
     };
-    Ok([
-        Some(core.serialize()),
-        Some(app.serialize()),
-        custom,
-    ])
+    Ok([Some(core), Some(app), custom])
 }
 
 fn unsupported_property(key: &str) -> Error {
