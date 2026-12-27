@@ -1,6 +1,6 @@
 # ADR-0039 — An openpyxl-compatible Python API over the xlsx Journal (`ooxml_rs.openpyxl`)
 
-- Status: **Proposed** (draft 2)
+- Status: **Proposed** (draft 3)
 - Date: 2026-12-27
 - Repository baseline: `d81f09d5`
 - Owner decisions of 2026-12-27 are recorded in § "Owner decisions".
@@ -30,13 +30,24 @@
     order, compound operations, free-threaded builds); a two-thread test in the acceptance criteria.
   - M6: the harness also compares what the script **read** (`record()` log), and treats dropped
     cached values on upstream's side by rule. § 9.
-  - M7: P2 is on `main`; decision 6 and criterion 2 restated; the cell `xf` index read is G-R5.
+  - M7: P2 is on `main`; decision 6 and criterion 2 restated; the cell `xf` index read is G-R5
+    (withdrawn in draft 3).
     The review's Q-C is settled here (§ "Owner decisions", note under 6), not asked.
   - m1: alignment and protection need new Part A ops (G-W1b). m2: G-R3 returns column ranges with
     `hidden`. m3: `FormulaUnavailable` raises; `ArrayFormula` unsupported. m4: `read_only` `save`
     raises `TypeError`. m5: known differences listed in § 10. m6: unsupported submodules import
     and raise at attribute access. m7: "refuses mixing" restated; file-like objects mapped.
     m8: S1 measures the read-modify-write loop.
+- Draft 3 (2026-12-27), answering review round 2 (`0039-opus-review-round2.md`):
+  - M1: style reads are per cell and resolved (G-R1 over `View::resolved_style` with a
+    `DeclaredFont`), never by `xf` index, so session styles stay unnumbered (ADR-0024 F12).
+    G-R5 and the P2 index shortcut of § 4 are removed.
+  - M2: § 2.1 — every proxy call holds `_state_lock` from the state check until the native call
+    returns; criterion 8 adds the stale-write and rename-then-recreate races.
+  - m1: G-W6 is a new Part A op with oracle 1 coverage (criterion 2). m2: the touched record is a
+    set of rows and a set of columns; merges count for `max_row`, not for `append`;
+    `values_only` iteration records too. m3: the `data_only=True` rule is not used for cases with
+    structural edits. n1: paragraph moved out of the list.
 
 ## Context
 
@@ -212,15 +223,21 @@ values), so:
 - Each `Workbook` proxy owns one `threading.Lock` (`_state_lock`). Every read or update of that
   state happens under it. No code relies on the GIL for atomicity (`+= 1`, dict updates), so the
   rules hold on free-threaded builds (ADR-0023 L827).
-- **Generation order:** a prefetch takes the value generation under `_state_lock` **before** the
-  native read and stores the result under that generation; a mutating call advances the generation
-  under `_state_lock` **after** the native call returns (also when it raises: a refusal changes nothing, so this only
-  costs a re-read). A write racing a prefetch therefore
-  leaves the prefetch tagged with the older generation, and it is discarded.
+- **Every proxy call holds `_state_lock` from the state check to the native return.** A cell read
+  or write checks the Cell proxy's structure generation and resolves the sheet's current name,
+  calls native, and updates the value generation, all under the lock; so does a date write
+  (read the current format, then write value and format). Otherwise an `insert_rows` or a
+  rename-then-`create_sheet` from another thread between the check and the native call would make
+  the call land on a shifted cell or a different sheet without error. The native lock already
+  serialises calls on the handle, so this costs little parallelism.
+- **Generation order** (kept for prefetched values reused across calls): a prefetch records the
+  value generation it was read under; a mutating call advances the generation before releasing
+  the lock (also when it raises: a refusal changes nothing, so this only costs a re-read). A
+  prefetch is used only while its generation is current.
 - **Compound operations** whose Python state must match the native result — `ws.title = new`,
-  `remove`, `create_sheet`, `copy_worksheet`, `move_sheet`, structural edits (structure generation)
-  — hold `_state_lock` across the native call and the state update. Plain cell reads and writes do
-  not hold it across the native call (the native lock serialises them).
+  `remove`, `create_sheet`, `copy_worksheet`, `move_sheet`, structural edits (structure generation,
+  touched rows/columns) — follow the same rule: state check, native call and state update under
+  one hold of the lock.
 - Lock order: `_state_lock` may be held while calling native (which takes the handle lock); native
   never calls back into Python, so there is no inversion.
 
@@ -250,9 +267,11 @@ values), so:
   against upstream in a unit test), that code is kept; otherwise the default is
   `yyyy-mm-dd h:mm:ss` (`datetime`), `yyyy-mm-dd` (`date`), `h:mm:ss` (`time`), `[hh]:mm:ss`
   (`timedelta`). Value and chosen code are written in **one** op (G-W6), so no intermediate `xf`
-  is created. The current code comes from G-R5/G-R1 (one read per write, or from the prefetch).
+  is created. The current code comes from G-R1 (one read per write, or from the prefetch), so a
+  format set earlier in the session is seen.
 - `ws.cell(r, c, value)`: one write when `value` is not `None` (upstream ignores `None` there too).
-- `ws.append(row)`: writes at `max_row + 1` (as § 5 defines `max_row`) with one `write_cells`
+- `ws.append(row)`: writes at upstream's `_current_row + 1` — the last row among stored cells and
+  touched rows, **not** counting merged ranges (§ 5) — with one `write_cells`
   call, from column 1; not `append_rows`, whose `UsedRange::Values` row differs from upstream's
   `_current_row` (styled empty rows, cells touched by reads).
 
@@ -261,7 +280,7 @@ values), so:
 - `ooxml_rs.openpyxl.styles` defines immutable value classes with upstream's constructor keywords
   and aliases (`b`/`bold`, `sz`/`size`, `u`/`underline`, …) and `.copy(**kw)`. Every field
   defaults to `None` = **absent**, as upstream. Reading `cell.font` returns such a value built
-  from the cell's `xf` as written (G-R1: per group, absent fields stay `None`; an `xf` with
+  from the cell's resolved style (G-R1: per cell, per group, absent fields stay `None`; an `xf` with
   `xfId ≠ 0`, i.e. under a named cell style, is read too — its own groups as written, the same as
   upstream, which reads `cellXfs` and does not merge the named style); assigning to its attributes
   raises `AttributeError` with upstream's message.
@@ -280,11 +299,11 @@ values), so:
   `UnsupportedFeatureError` in M1.
 - A field the Rust types cannot represent raises `UnsupportedFeatureError` naming the field
   (§ 6), never drops it. The supported field list is a table generated into the compat docs (§ 9).
-- **Range assignment (P2, on `main`):** `for c in ws["A1:Z1000"]: c.font = f` resolves the `xf`
-  once for the first cell, reads the resulting index with G-R5, and applies it to the rest with
-  `set_style_index` (P2 accepts a session `xf` at or above the Base's `cellXfs` count and logs it
-  by content). Only cells whose current `xf` equals the first cell's original `xf` take the
-  shortcut; others resolve by content. S1 measures both (§ 8).
+- **Range assignment:** `for c in ws["A1:Z1000"]: c.font = f` is one style patch op per cell,
+  resolved by content. Draft 2's shortcut (read the first cell's `xf` index, apply it with P2's
+  `set_style_index`) is withdrawn: ADR-0024 F12 keeps session `xf` indices out of the View until
+  save, so the index cannot be read. S1 measures the per-cell cost (§ 8); if it is too slow, a
+  later revision batches consecutive same-value assignments into one G-W1 call over the cells.
 
 ### 5. Sheet features and structure
 
@@ -300,7 +319,7 @@ values), so:
 | `create_sheet`, `remove`, `title =`, `move_sheet`, `copy_worksheet` | existing binding calls (`add_sheet`, `delete_sheet`, `rename_sheet`, `move_sheet`, `copy_sheet`) | |
 | `insert_rows/cols`, `delete_rows/cols` | existing binding calls | **References are rewritten** (owner decision 4; upstream does not, L689–760). |
 | `move_range` | refused: `UnsupportedFeatureError` | P6 is outside M1. |
-| `max_row`, `max_column`, `dimensions`, `min_row`, `min_column` | `used_range(sheet, "stored")` joined with the sheet proxy's **touched box** | Upstream counts every cell it holds: stored cells (styled empty ones included) and cells created by `ws["C10"]`/`ws.cell()` even when only read. The sheet proxy records the bounding box of every coordinate a Cell proxy was made for (under `_state_lock`); `max_row` = max(stored, touched). `append` (§ 3) uses it. The box is not persisted: after `save` + reload, upstream also forgets read-only cells (it does not write empty unstyled cells). Structural edits shift the box like the cells. |
+| `max_row`, `max_column`, `dimensions`, `min_row`, `min_column` | `used_range(sheet, "stored")` joined with the sheet proxy's **touched rows/columns** and merged ranges | Upstream counts every cell it holds: stored cells (styled empty ones included) and cells created by `ws["C10"]`/`ws.cell()` even when only read. The sheet proxy records the **set of rows and the set of columns** of every coordinate it handed out (Cell proxies, `iter_rows`/`iter_cols` including `values_only=True`, which also creates cells upstream), under `_state_lock`; structural edits shift the sets like cells and drop deleted rows/columns. `max_row` = max(stored, touched rows, last row of any merged range — upstream counts `MergedCell`s); `append` (§ 3) uses the same without merged ranges, as upstream's `_current_row`. The record is not persisted: upstream does not write empty unstyled cells either. Own boundary cases: read-then-append, `delete_rows` after a far read, `append` after `merge_cells("A1:D10")`. |
 
 ### 6. Fail closed
 
@@ -338,14 +357,13 @@ calls only those native methods.
 | G-W3 | `set_column_width/hidden(sheet, first, last, …)`, `set_row_height/hidden(sheet, row, …)` | `Cols`/`Row` ops |
 | G-W4 | `freeze_panes(sheet, rows, cols)`, `unfreeze(sheet)` | `FreezePanes`/`Unfreeze` barriers |
 | G-W5 | a font write with declared fields only (no `name`/`size` required) | **new**: Rust has `DeclaredFont` for reads only; needs a registry change (ADR-0006 font table) — Q3 |
-| G-W6 | `write_date(sheet, cell, value, format_code)` (value and number format in one op, no `EnsureDate`) | over `set_datetime_with_format`, restricted to the number-format group |
-| G-R1 | `xf_groups(xf_index) -> XfGroups` (number format code always; font as `DeclaredFont`; fill, border, alignment per group; `xfId` ignored) | `cellXfs` via the View; replaces draft 1's `cell_formats → FormatRead`, which is all-or-nothing and `NotExpressible` for `xfId ≠ 0` (`registry/read.rs` L439–440) |
+| G-W6 | `write_date(sheet, cell, value, format_code)` (value and number format in one op, no `EnsureDate`) | **new** Part A op: a date value with `StyleRequest::NumFormatOnly` (the existing `DateTimeWithFormat` uses the full `Format` request, which resets other groups), with oracle 1 coverage |
+| G-R1 | `cell_styles(sheet, range) -> Vec<CellStyleRead>` (per cell: number format code always; font as `DeclaredFont`; fill, border, alignment per group, each either a value or "not expressible"; `xfId` ignored) | extends `View::resolved_style` (`journal/view.rs` L391–414), which already resolves Base and session styles per cell without exposing session indices (ADR-0024 F12); its font becomes `DeclaredFont`. Replaces draft 1's `cell_formats → FormatRead` (all-or-nothing, `NotExpressible` for `xfId ≠ 0`) and draft 2's index-keyed `xf_groups` |
 | G-R2 | `merged_ranges(sheet)` | View |
 | G-R3 | `column_ranges(sheet) -> Vec<(first, last, width, hidden, custom_width)>`, `row_heights(sheet) -> Vec<(row, height, hidden)>` | View (new read) |
 | G-R4 | `pane(sheet)` | View (new read) |
-| G-R5 | `style_indices(sheet, range) -> Vec<u32>` | sequential `Cell::style_index` (`worksheet.rs` L112) over the View |
 
-P2 itself is on `main` (`journal/mod.rs` L555–586); the layer needs only G-R5 to use it.
+P2 is on `main` (`journal/mod.rs` L555–586) but M1 does not use it (§ 4).
 
 Each new method follows the done-definition: a refusal test with `Err ⇒ byte-identical`, and
 oracle coverage where ADR-0024's oracles apply (Part A ops are already in oracle 1).
@@ -362,8 +380,8 @@ oracle coverage where ADR-0024's oracles apply (Part A ops are already in oracle
   10,000 rows: with the value generation of § 2 every write invalidates the prefetch, so each later
   read is one call. Compared against invalidating per sheet and per written cell; if the
   per-workbook generation is more than 3× slower than the best variant, § 2 adopts it in draft 3.
-- Style application by content vs P2 index (G-R5) on 10,000 cells (P2 is on `main`; measurable
-  as soon as G-R5 exists).
+- Style application by content on 10,000 cells (`c.font = f` per cell) vs one G-W1 call over the
+  range, to decide whether § 4's batching is needed.
 
 ### 9. Conformance harness
 
@@ -389,8 +407,12 @@ oracle coverage where ADR-0024's oracles apply (Part A ops are already in oracle
      freeze pane; defined names. Under `data_only=True`, a formula cell whose upstream value is
      `None` and whose compat value equals the input's cached value is equal by rule (upstream drops
      every cached value on save; ooxml-rs keeps them, ADR-0001), so this needs no per-case entry.
-     A formula cell the script changed, or one in a new workbook, is compared without that rule. A difference listed in `known-differences.toml` (case, path, upstream `file:line`, reason)
-  is "pass (known difference)".
+     A formula cell the script changed, one in a new workbook, and every cell of a case that makes
+     a structural edit (where addresses no longer match the input) are compared without that rule;
+     such cases compare `data_only=False` only, or list their cells in `known-differences.toml`.
+
+  A difference listed in `known-differences.toml` (case, path, upstream `file:line`, reason) is
+  "pass (known difference)".
 - **Losslessness:** for cases that load a fixture, the compat output must satisfy ADR-0001's
   locality check against the input (parts the script did not touch byte-identical); upstream's
   output is not checked.
@@ -415,7 +437,7 @@ fields; a difference without an entry is a harness `fail`.
 | Borders around a merged range | re-applied (`mcr.format()`) | not | `merge_cells` keeps the cells' own borders |
 | Cell proxy identity | `ws["A1"] is ws["A1"]` | `False` | proxies are not cached (§ 2) |
 | Cell proxy after a structural edit | moves with its content | `StaleCell` refusal | § 2; Q4 |
-| Read-only access creating cells | persists in memory, counted by `max_row` | counted by the touched box, same `max_row` | equal within a run; § 5 |
+| Read-only access creating cells | persists in memory, counted by `max_row` | counted by the touched rows/columns, same `max_row` | equal within a run; § 5 |
 | `int` beyond ±2^53 | written as given | stored as `f64` | the binding's number type |
 | Negative `timedelta` | written | refused (`RefusedError`) | the Rust date type |
 | `column_dimensions["D"]` inside a stored `C:E` range, then set | writes an overlapping `<col>` | splits the range | the file stays valid |
@@ -449,7 +471,8 @@ characters raise `IllegalCharacterError` (§ 3).
 1. `from ooxml_rs.openpyxl import load_workbook, Workbook` works in the release wheel; no import of
    the real `openpyxl`.
 2. Every § 7 method exists in `journal/public.rs` with a refusal test (`Err ⇒ byte-identical`) and
-   a hand-written mutation that a test catches; the new Part A op (G-W1b) is in ADR-0024 oracle 1.
+   a hand-written mutation that a test catches; the new Part A ops (G-W1b, G-W6) are in ADR-0024
+   oracle 1, and G-R1 keeps mutant 28 (`mutant_expose_session_xf`) failing.
    (P2 is already on `main`.)
 3. Unsupported attributes raise `UnsupportedFeatureError` at the access (test enumerates a list of
    upstream attributes from the § "Object model" table that are not in M1).
@@ -461,7 +484,10 @@ characters raise `IllegalCharacterError` (§ 3).
    and to a cell with a date format of another kind gives upstream's `number_format` (own corpus).
 8. Threads: a test runs two threads on one `Workbook` proxy (one writing cells and renaming a
    sheet, one iterating `iter_rows` and reading titles) and checks that no read returns a value
-   older than a write it observed to complete, and no call reaches the wrong sheet; it runs on the
+   older than a write it observed to complete, and no call reaches the wrong sheet; plus two
+   targeted races: a write through a Cell proxy against `insert_rows` (the write lands on the
+   original cell or raises `StaleCell`, never on the shifted one), and a write against
+   rename-then-`create_sheet` with the old name (it never reaches the new sheet). It runs on the
    free-threaded build when CI has one.
 9. Stale proxies: `c = ws["A5"]; ws.insert_rows(1); c.value = 1` raises `StaleCell` and the saved
    file is byte-identical to saving without that line.
