@@ -1558,6 +1558,33 @@ moved revision 7's §4.2 `start`, §4.4, §7, §7.1, §7.2 and the Commit-time p
   the Journal's model, save and rebase are unchanged. At 100,000 rows the Journal's `append` of a
   row op goes from 1.16–1.58 s to 0.78–1.07 s, first and second op alike. Details, tests, mutants
   and the measurements: ADR-0033's post-acceptance note.
+- **A table rename keeps the Base spelling of nodes edited before it (#674, 2026-12-27; owner
+  choice A).** `rename_table`/`rename_table_column` re-parse each worksheet whose formulas they
+  rewrite from its serialization. A `col`, `row` or `c` the session had re-rendered (an edited
+  open tag, or a self-closing Base node that gained children) then had the rendered text as its
+  source: its Base quotes and spaces and its attribute-spelling preference
+  (`preserve_attribute_spelling`, which a shift or a cell write sets) were gone, so the save
+  depended on where the rename came (PR #672 round 1 probes: 24/50/6 of 1,000). On the
+  Journal's shadow (`CalcPolicy::Deferred`; the sequential API is unchanged) the rename now
+  writes each such node's Base open tag back into the text before it parses it (keeping the
+  node's self-closing form; a Base close tag is copied when the node lost its children), then
+  sets the node's attributes and their order to the ones it had, marks it own-dirty (a write
+  and back when its attributes equal the Base's), and sets the spelling preference if the live
+  node had it. The tree is then the one the rename would leave without re-parsing that node, so
+  C7's Base tags (#665, #669) and the serializer see the same node in either order. Nothing
+  here refuses: a node with a prefixed, unknown or repeated attribute (or an unreadable Base
+  tag) keeps the re-parsed text, and if the restored text does not parse or a write-back fails
+  the call keeps its plain re-parse; both are deterministic, so a replay gives the same tree.
+  The restore runs before the call stages its parts, inside its plan → apply, so a refusal
+  after it still changes nothing (`Err` ⇒ byte-identical). Locality: only the restored nodes'
+  open tags change, from the rendered text back to the Base text; every other byte is the
+  re-parse's. ooxml-core gains one read-only accessor, `RawNode::preserves_attribute_spelling`
+  (it was `pub(super)`); no edit API. Fixed test
+  `tables::a_table_rename_keeps_the_base_spelling_of_nodes_edited_before_it` (cols, rows and a
+  `t='n'` cell; a shift with a re-rendering edit in both orders, a col set back to its Base
+  attributes, values set back after a shift; the rename at every position, both renames, and
+  a save after the rename against a reopen). Hand mutants (removing the restore, the
+  preference write-back, or the own-dirty mark) each fail it.
 
 ## Context
 
