@@ -102,6 +102,8 @@ fn svg_and_crop_refusals_are_atomic() {
         "<svg>",
         "<other/>",
         "<!DOCTYPE svg><svg/>",
+        "<!DOCTYPE svg SYSTEM \"https://example.org/x.dtd\"><svg/>",
+        "<!DOCTYPE svg [ <!ENTITY x \"y\"> ]><svg>&x;</svg>",
         "<svg><image href='https://example.org'/></svg>",
         "<svg xmlns:x='http://www.w3.org/1999/xlink'><use x:href='file:test'/></svg>",
         "<svg><style>path{fill:URL (x)}</style></svg>",
@@ -128,6 +130,17 @@ fn svg_and_crop_refusals_are_atomic() {
             Err(Error::UnsupportedImage)
         );
         assert_eq!(deck.to_bytes().unwrap(), input, "{svg}");
+    }
+    for svg in [b"<svg>\xff</svg>".as_slice(), b"\xff<svg/>".as_slice()] {
+        let mut deck = Presentation::from_bytes(input.clone()).unwrap();
+        assert_matches!(
+            deck.slide_mut(0)
+                .unwrap()
+                .add_svg_picture(RECT, svg, fallback)
+                .map(|_| ()),
+            Err(Error::UnsupportedImage)
+        );
+        assert_eq!(deck.to_bytes().unwrap(), input);
     }
     for (left, top, right, bottom) in [
         (1, 0, 99999, 0),
