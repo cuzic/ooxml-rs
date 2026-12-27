@@ -283,11 +283,10 @@ impl Change {
         keep
     }
 
-    /// How much the kept string registry's `refs` goes down (#656 U3: a copy's own `t="s"` cells
-    /// raise it).
+    /// How much the kept string registry's `refs` goes down.
     fn refs_to_lower(&self) -> i64 {
         #[allow(unused_mut)]
-        let mut by = self.removed_shared_refs - self.added_shared_refs;
+        let mut by = self.removed_shared_refs;
         #[cfg(test)]
         {
             if STRUCTURAL_KEEPS_STRIPPED_STRINGS.with(std::cell::Cell::get) || DELETING_OPS_KEEP.with(std::cell::Cell::get) && self.deleting {
