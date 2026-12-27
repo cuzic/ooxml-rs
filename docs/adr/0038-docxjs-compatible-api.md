@@ -1,7 +1,7 @@
 # ADR-0038 — A `docx`-compatible JavaScript API over ooxml-docx
 
-- Status: **Proposed** (draft 4)
-- Review: [round 1](0038-opus-review-round1.md) found seven Majors; draft 2 addresses them and the Minors. [Round 2](0038-opus-review-round2.md) found three Majors; draft 3 addresses them and the Minors. [Round 3](0038-opus-review-round3.md) found one Major; draft 4 addresses it and the Minors (§ "Revision history").
+- Status: **Accepted** (2026-12-27, draft 5; owner decisions of 2026-12-27, review converged in round 4)
+- Review: [round 1](0038-opus-review-round1.md) found seven Majors; draft 2 addresses them and the Minors. [Round 2](0038-opus-review-round2.md) found three Majors; draft 3 addresses them and the Minors. [Round 3](0038-opus-review-round3.md) found one Major; draft 4 addresses it and the Minors. [Round 4](0038-opus-review-round4.md) converged with one Minor and one nit; draft 5 addresses them (§ "Revision history").
 - Date: 2026-12-27
 - Repository baseline: `d81f09d5`
 - Owner decisions of 2026-12-27 are recorded in § "Owner decisions".
@@ -16,6 +16,8 @@
 
 ## Revision history
 
+- **Draft 5** (round 4, converged): m1 criterion 9 says what happens if Word ignores a dirty-only
+  field; n1 the reason for keeping note numbering is `insert_section_break`'s behaviour.
 - **Draft 4** (round 3): N4 — line numbering keeps its element and `newSection` becomes
   `continuous`; note numbering settings are kept, as `insert_section_break` does. Minors: m1 the
   dirty-field behaviour is cited and checked in Word (criterion 9); m2 `Caption`, `Bibliography`
@@ -354,7 +356,7 @@ section. Appending therefore works as `insert_section_break` does (`structure.rs
    section gives `pageNumbers.start`; upstream writes no `start` unless given); a `w:lnNumType`
    restart of `newSection` is rewritten to `continuous`, keeping the element (an absent `restart`
    means `newPage`, ECMA-376 Part 1 §17.6.8); footnote and endnote `w:numRestart`/`w:numStart` are
-   kept, since `eachSect` is a per-section rule that applies to the appended sections too.
+   kept, as `insert_section_break` keeps them on both halves.
 4. Headers and footers: a kind given for an appended section creates a new part and its
    reference; an omitted kind writes no reference, so Word inherits it from the previous section
    (ECMA-376 Part 1 §17.10.5). An `even` header or footer is refused (`EVEN_HEADERS_OFF`) unless the
@@ -556,7 +558,9 @@ each M1/M2 unit PR.
 7. The existing-document tests (a)–(d) pass on three fixtures, one made in Word.
 8. The installed-tarball checks of ADR-0021 criteria 2 and 6 pass for the new entry.
 9. Word opens the milestone outputs without repair, and, after its prompt, updates a dirty-only
-   `TOC` and `PAGEREF` written through G12 (blank and `load`).
+   `TOC` and `PAGEREF` written through G12 (blank and `load`). If Word does not, G12 is not used
+   for `load`: appending these fields there then requires `features.updateFields` (refused with
+   `STALE_FIELDS` otherwise), recorded as an ADR note; blank output stays as upstream writes it.
 10. New public Rust APIs (G1–G12) are recorded in the ADR notes of the area they extend.
 11. No code path of `ooxml-docx-wasm` reaches `SystemTime::now()`; for a blank document the
     output's `dcterms:created` and `dcterms:modified` equal the plan's `created` (for `load`, § 4);
@@ -579,3 +583,11 @@ Left to S1: § "Spike S1" items 1–6.
   `src/util/convenience-functions.ts`, `demo/`. MIT licence, Copyright (c) 2016 Dolan.
 - npm download API, week to 2026-12-27.
 - ooxml-docx at `d81f09d5`; ADR-0037 and its review rounds.
+
+## Post-acceptance notes
+
+### Acceptance (2026-12-27)
+
+The owner chose the recommended option for every question on 2026-12-27 (§ "Owner decisions"),
+and the review converged in round 4 with no Blocker or Major. Next: spike S1, then the G1–G12
+specs (#726), then the M1 JS units.
