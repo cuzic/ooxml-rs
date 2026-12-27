@@ -75,7 +75,7 @@ absolutes, as the result.
 | write 10,000 cells (`ws.cell(r,c).value = v`) | openpyxl 3.1.5 | 0.014 | 0.013, 0.014, 0.014 | 16.48, 16.48, 16.48 |
 | write 10,000 cells (`ws.cell(r,c).value = v`) | proto | 0.208 | 0.228, 0.202, 0.208 | 16.48, 16.48, 16.48 |
 | iter_rows read 100,000 cells | openpyxl 3.1.5 | 0.054 | 0.054, 0.057, 0.049 | 16.48, 16.18, 15.88 |
-| --- | --- | --- | --- | --- |
+| iter_rows read 100,000 cells | proto | 0.171 | 0.167, 0.174, 0.171 | 15.88, 15.88, 15.88 |
 | read-modify-write 10,000 rows | openpyxl 3.1.5 | 0.019 | 0.019, 0.018, 0.019 | 8.51, 8.51, 8.51 |
 | read-modify-write 10,000 rows | proto invalidate per-workbook | 32.236 | 32.236, 31.901, 32.749 | 8.22, 7.65, 7.08 |
 | read-modify-write 10,000 rows | proto invalidate per-sheet | 34.008 | 32.499, 34.008, 35.051 | 6.25, 6.11, 6.63 |
