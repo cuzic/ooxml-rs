@@ -44,15 +44,18 @@ pub fn render(pptx: &[u8], data: &str) -> Result<Vec<u8>, JsValue> {
     template.render(pptx, &data).map_err(failure)
 }
 
+#[cfg(feature = "pptxgenjs")]
 fn plan_error(error: crate::BuildError) -> JsValue {
     JsValue::from_str(&json!(error).to_string())
 }
 
+#[cfg(feature = "pptxgenjs")]
 #[wasm_bindgen]
 pub fn inspect(bytes: &[u8]) -> Result<String, JsValue> {
     crate::inspect(bytes).map(|info| json!(info).to_string()).map_err(plan_error)
 }
 
+#[cfg(feature = "pptxgenjs")]
 #[wasm_bindgen]
 pub fn build(base: Option<Vec<u8>>, plan: &str) -> Result<Vec<u8>, JsValue> {
     crate::build(base.as_deref(), plan).map_err(plan_error)

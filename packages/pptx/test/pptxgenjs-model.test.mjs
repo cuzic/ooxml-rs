@@ -286,7 +286,7 @@ test('reject unknown options and invalid values atomically', async () => {
 test('write formats preserve the byte range', async () => {
   const { pres } = fixture();
   const bytes = Uint8Array.of(0, 255);
-  for (const input of [undefined, { outputType: 'blob' }]) {
+  for (const input of [undefined, '', { outputType: '' }, { outputType: 'blob' }]) {
     const blob = await pres.write(input);
     assert.ok(blob instanceof Blob);
     assert.deepEqual(new Uint8Array(await blob.arrayBuffer()), bytes);
@@ -368,12 +368,13 @@ test('shape percentages capture a custom size even across layout redefinition', 
 // src/gen-objects.ts:1062; src/gen-xml.ts:508-511
 test('text lines never borrow shape defaults', async () => {
   assert.ok(!Object.hasOwn(await text({ line: {} }), 'line'));
+  assert.ok(!Object.hasOwn(await text({ line: { width: 0 } }), 'line'));
   const line = { color: 'FF0000', width: 2 };
   assert.deepEqual((await text({ line })).line, { w: 25400, solid: { rgb: 'FF0000' } });
   const { pres, plan } = fixture();
   const slide = pres.addSlide().addText('kept');
   const before = await plan();
-  for (const partial of [{ color: 'FF0000' }, { width: 1 }, { width: 0 }, { ...line, width: 0 }]) {
+  for (const partial of [{ color: 'FF0000' }, { width: 1 }, { ...line, width: 0 }]) {
     assert.throws(() => slide.addText('bad', { line: partial }),
       refusal('UNSUPPORTED_OPTION', 'slide.addText', 'line'));
   }

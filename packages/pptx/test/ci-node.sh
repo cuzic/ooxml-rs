@@ -19,14 +19,15 @@ tarball=$(npm pack "$package_dir" --quiet)
 printf '{"private":true}\n' > package.json
 npm install --ignore-scripts --no-package-lock "./$tarball" typescript@5.9.3
 # Internal modules are not exported in the tarball.
-node --test "$test_dir"/pptxgenjs-*.test.mjs
+node --test "$test_dir/pptxgenjs-model.test.mjs"
+cp "$test_dir/pptxgenjs-e2e.test.mjs" "$test_dir/pptxgenjs-readback.py" .
 for file in "$test_dir/"*.test.mjs; do
     [[ $(basename "$file") == pptxgenjs-* ]] || cp "$file" .
 done
 for dependency in docxtemplater pizzip @xmldom; do
     ln -s "$package_dir/node_modules/$dependency" "node_modules/$dependency"
 done
-node --test ./*.test.mjs
+PATH="$scratch_dir/venv/bin:$PATH" node --test ./*.test.mjs
 cp "$test_dir/imports.mts" .
 ./node_modules/.bin/tsc --noEmit --strict --target es2022 --module nodenext imports.mts
 ./node_modules/.bin/tsc --noEmit --strict --target es2022 --module esnext --moduleResolution bundler imports.mts

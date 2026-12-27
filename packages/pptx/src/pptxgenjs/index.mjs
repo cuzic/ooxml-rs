@@ -61,9 +61,10 @@ function dimension(value, key) {
 function outputType(input) {
   if (input === null) return 'blob';
   const { outputType = 'blob' } = options('pres.write', typeof input === 'string' ? { outputType: input } : input);
-  // src/pptxgen.ts:552-557 handles exact STREAM before JSZip 3.10.1
+  // src/pptxgen.ts:552-557 handles exact STREAM before JSZip 3.10.2
   // lib/object.js:330-342 lowercases the types listed in lib/support.js:3-12.
   check(typeof outputType === 'string', 'pres.write', 'outputType', outputType);
+  if (outputType === '') return 'blob';
   const type = outputType === 'STREAM' ? 'nodebuffer' : outputType.toLowerCase();
   const types = ['array', 'arraybuffer', 'base64', 'binarystring', 'blob', 'string', 'uint8array'];
   if (typeof Buffer !== 'undefined') types.push('nodebuffer');
@@ -141,6 +142,38 @@ export function createPptxGenJS(backend, clock = () => new Date()) {
           const record = { layout: { existing }, hidden: false, notes: null, objects: [] };
           slides.push(record);
           return slideModel(record, slideSize);
+        },
+        // PptxGenJS v4.0.1 src/pptxgen.ts:552-554,568-578
+        async stream(input = {}) {
+          options('pres.stream', input, []);
+          return this.write('STREAM');
+        },
+        // PptxGenJS v4.0.1 src/pptxgen.ts:596-631
+        async writeFile(input = {}) {
+          const api = 'pres.writeFile';
+          if (typeof input === 'string') input = { fileName: input };
+          const { fileName: raw = 'Presentation.pptx' } = options(api, input, ['fileName']);
+          check(typeof raw === 'string', api, 'fileName', raw);
+          const fileName = raw.toLowerCase().endsWith('.pptx') ? raw : raw + '.pptx';
+          if (typeof process !== 'undefined' && process.versions?.node && process.release?.name === 'node') {
+            const data = await this.write('nodebuffer');
+            const fsModule = 'node:fs/promises';
+            const { writeFile } = await import(fsModule);
+            await writeFile(fileName, data);
+          } else {
+            const anchor = document.createElement('a');
+            const url = URL.createObjectURL(await this.write());
+            try {
+              anchor.href = url;
+              anchor.download = fileName;
+              document.body.append(anchor);
+              anchor.click();
+            } finally {
+              anchor.remove();
+              setTimeout(() => URL.revokeObjectURL(url), 1000);
+            }
+          }
+          return fileName;
         },
         async write(input = {}) {
           const type = outputType(input);

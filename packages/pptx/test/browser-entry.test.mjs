@@ -12,7 +12,7 @@ test("browser ESM loads its relative Wasm URL only once after a failed fetch", a
   const wasmFile = await realpath(new URL("wasm/ooxml_pptx_wasm_bg.wasm", root));
   globalThis.fetch = async (url) => {
     fetched.push(fileURLToPath(url));
-    if (fetched.length === 1) throw new Error("Temporary Wasm fetch failure");
+    if (fetched.length <= 2) throw new Error("Temporary Wasm fetch failure");
     return new Response(await readFile(url), {
       headers: { "Content-Type": "application/wasm" },
     });
@@ -24,10 +24,15 @@ test("browser ESM loads its relative Wasm URL only once after a failed fetch", a
       assert.equal(failure.reason.message, "Temporary Wasm fetch failure");
     }
     assert.deepEqual(fetched, [wasmFile]);
+    await assert.rejects(import(new URL("src/pptxgenjs.js?missing", root)), /Temporary Wasm fetch failure/);
     const [first, second] = await Promise.all([analyzeTemplate(pptx), analyzeTemplate(pptx)]);
     assert.deepEqual(first, second);
     assert.equal(first.layouts[0].name, "agenda");
-    assert.deepEqual(fetched, [wasmFile, wasmFile]);
+    const { default: PptxGenJS } = await import(new URL("src/pptxgenjs.js", root));
+    const deck = new PptxGenJS();
+    deck.addSlide().addText("Browser");
+    assert.ok((await deck.write({ outputType: "uint8array" })).byteLength > 0);
+    assert.deepEqual(fetched, [wasmFile, wasmFile, wasmFile]);
   } finally {
     globalThis.fetch = originalFetch;
   }
