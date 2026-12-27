@@ -1000,13 +1000,13 @@ pub(crate) fn unshare(
     let mut output = package.fork();
     for sheet in census_sheet_parts(wb) {
         let bytes = package.read_part(&sheet)?;
-        let expected = scan_sheet(&bytes)?.shared;
-        if expected == 0 {
+        let scan = scan_sheet(&bytes)?;
+        if scan.shared + scan.shared_elsewhere == 0 {
             continue;
         }
         let mut doc = XmlDocument::parse(&bytes)?;
         let paths = sheet_cell_paths(&doc, |cell| cell.attr(sml::Cell::ATTR_T) == Some("s"));
-        if paths.len() as u64 != expected {
+        if scan.shared_elsewhere > 0 || paths.len() as u64 != scan.shared {
             return Err(Error::Malformed(format!("{sheet}: shared string cell outside sheetData/row")));
         }
         for path in paths {

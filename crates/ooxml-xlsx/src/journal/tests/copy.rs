@@ -729,3 +729,56 @@ fn a_refused_copy_changes_nothing() {
         assert!(p.step(op).is_err(), "{what}");
     }
 }
+
+// ---------------------------------------------------------------- `t="s"` outside `sheetData/row` (#721)
+
+/// `Sheet1`: `A1` and `A2` shared strings in its rows, and three more `t="s"` cells Excel does not
+/// read as cells: in an `extLst`, and in both branches of an `mc:AlternateContent` inside it (a
+/// worksheet-level `mc:AlternateContent` blocks `copy_sheet`).
+fn stray_shared_base() -> Vec<u8> {
+    let mut wb = Workbook::new().unwrap();
+    wb.add_sheet("Sheet2", 1).unwrap();
+    {
+        let mut ws = wb.worksheet_by_name("Sheet1").unwrap();
+        ws.cell_mut(0, 0).unwrap().set_string("h").unwrap();
+        ws.cell_mut(1, 0).unwrap().set_string("k").unwrap();
+    }
+    // no `r` attributes: `copy_sheet` refuses references it cannot rewrite in an unknown `ext`
+    let stray = r#"<row><c t="s"><v>0</v></c></row>"#;
+    let tail = format!(
+        r#"<extLst><ext uri="{{00000000-0000-0000-0000-000000000721}}"><c t="s"><v>1</v></c><mc:AlternateContent xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"><mc:Choice xmlns:x14="http://schemas.microsoft.com/office/spreadsheetml/2009/9/main" Requires="x14">{}</mc:Choice><mc:Fallback>{}</mc:Fallback></mc:AlternateContent></ext></extLst></worksheet>"#,
+        stray, stray
+    );
+    rezip_replace(&wb.to_bytes().unwrap(), "xl/worksheets/sheet1.xml", "</worksheet>", &tail)
+}
+
+fn sst_count(bytes: &[u8]) -> u64 {
+    let xml = part(bytes, "xl/sharedStrings.xml");
+    let doc = ooxml_core::XmlDocument::parse(xml.as_bytes()).unwrap();
+    doc.root().attr(ooxml_core::QName::new("", "count")).unwrap().parse().unwrap()
+}
+
+/// #721: the running `t="s"` count (the text scan and the tree walk) and the sst compaction's
+/// recount both take `sheetData/row/c` only; a copy then a string write on `Sheet2` saves (the Journal and
+/// the sequential `Workbook`, `check`) with `sst/@count` 5 (2 + the copy's 2 + 1), the stray
+/// cells left out; the export to inline strings still refuses the stray cells.
+#[test]
+fn shared_cells_outside_rows_are_not_counted() {
+    let base = stray_shared_base();
+    let xml = part(&base, "xl/worksheets/sheet1.xml");
+    let scan = crate::registry::scan_sheet(xml.as_bytes()).unwrap();
+    assert_eq!((scan.shared, scan.shared_elsewhere), (2, 3));
+    assert_eq!(crate::registry::shared_in_tree(&ooxml_core::XmlDocument::parse(xml.as_bytes()).unwrap()).unwrap(), 2);
+    // on `Sheet2` (index 2 after the copy): a cell write on `Sheet1` refuses its `extLst` rows
+    let string = OpInput { sheet: 2, kind: OpKind::Cell { at: at("B1"), call: CellCall::String("new".into()) } };
+    let out = check(&base, &[copy(0, "Copy", 1), string.clone()]);
+    assert_eq!(sst_count(&out), 5, "{}", part(&out, "xl/sharedStrings.xml"));
+    let mut j = Journal::open(base.clone()).unwrap();
+    j.append(Api::Native, copy(0, "Copy", 1)).unwrap();
+    assert_eq!(sst_count(&j.save().unwrap()), 4);
+    let mut wb = Workbook::from_bytes(base.clone()).unwrap();
+    wb.copy_sheet(crate::SheetRef::Index(0), "Copy", 1).unwrap();
+    assert_eq!(sst_count(&wb.to_bytes().unwrap()), 4);
+    let e = wb.to_bytes_with_string_storage(false, false, None, None).unwrap_err();
+    assert!(e.to_string().contains("outside sheetData/row"), "{e}");
+}
