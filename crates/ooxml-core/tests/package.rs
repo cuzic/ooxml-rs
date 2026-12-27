@@ -211,6 +211,107 @@ fn edited_xml_part_is_reserialized_and_others_pass_through() {
     assert!(sheet.contains(r#" probe="1">"#), "{sheet}");
 }
 
+/// Rebuilds the fixture with the named entries stored and the rest
+/// deflated (entry order and contents unchanged).
+fn mixed_input(stored: &[&str]) -> Vec<u8> {
+    let input = std::fs::read(FIXTURE).unwrap();
+    let mut ar = ZipArchive::new(Cursor::new(&input)).unwrap();
+    let mut w = zip::ZipWriter::new(Cursor::new(Vec::new()));
+    for i in 0..ar.len() {
+        let mut f = ar.by_index(i).unwrap();
+        let name = f.name().unwrap().into_owned();
+        let mut v = Vec::new();
+        f.read_to_end(&mut v).unwrap();
+        if name.ends_with('/') {
+            w.add_directory(name, SimpleFileOptions::default()).unwrap();
+            continue;
+        }
+        let method = if stored.contains(&name.as_str()) { zip::CompressionMethod::Stored } else { zip::CompressionMethod::Deflated };
+        w.start_file(name, SimpleFileOptions::default().compression_method(method)).unwrap();
+        w.write_all(&v).unwrap();
+    }
+    w.finish().unwrap().into_inner()
+}
+
+/// Local header bytes (up to the compressed data) per entry, in order.
+fn local_headers(bytes: &[u8]) -> Vec<(String, Vec<u8>)> {
+    let mut ar = ZipArchive::new(Cursor::new(bytes)).unwrap();
+    (0..ar.len())
+        .map(|i| {
+            let f = ar.by_index_raw(i).unwrap();
+            let (start, end) = (f.header_start() as usize, f.data_start().unwrap() as usize);
+            (f.name().unwrap().into_owned(), bytes[start..end].to_vec())
+        })
+        .collect()
+}
+
+#[test]
+fn fresh_compression_applies_only_to_rewritten_parts() {
+    let input = mixed_input(&["docProps/core.xml"]);
+    for compressed in [false, true] {
+        let mut pkg = Package::from_bytes(input.clone()).unwrap();
+        // one edit (dirty `Parsed`) ...
+        pkg.xml_part_mut(SHEET1).unwrap().lens_mut::<Worksheet>().unwrap().set_attr(QName::new("", "probe"), "1").unwrap();
+        assert_eq!(pkg.state(SHEET1), Some(PartStateKind::Parsed { dirty: true }));
+        // ... one read-only parse (stays clean, must raw-copy) ...
+        pkg.xml_part("xl/workbook.xml").unwrap();
+        assert_eq!(pkg.state("xl/workbook.xml"), Some(PartStateKind::Parsed { dirty: false }));
+        // ... and one added part (detached; registering it also rewrites `[Content_Types].xml`).
+        let added = pkg.add_part(
+            PartNameRequest::Exact("custom/probe.xml".into()),
+            "application/vnd.probe+xml",
+            XmlDocument::parse(b"<probe/>").unwrap(),
+        ).unwrap();
+        assert_eq!(added, "custom/probe.xml");
+        assert!(pkg.is_detached(&added));
+        assert_eq!(pkg.state("[Content_Types].xml"), Some(PartStateKind::Parsed { dirty: true }));
+        let out = pkg.to_bytes_with_fresh_compression(compressed).unwrap();
+        let want = if compressed { zip::CompressionMethod::Deflated } else { zip::CompressionMethod::Stored };
+        let fresh = [SHEET1, "custom/probe.xml", "[Content_Types].xml"];
+        let (before, after) = (entries(&input), entries(&out));
+        assert_eq!(after.len(), before.len() + 1);
+        assert_eq!(after.last().unwrap().0, "custom/probe.xml");
+        for (name, method, ..) in &after {
+            if fresh.contains(&name.as_str()) {
+                assert_eq!(*method, want, "{name} (compressed={compressed})");
+            }
+        }
+        // untouched parts: method, CRC-32, compressed bytes and local
+        // header bytes as in the input, in order.
+        for original in &before {
+            let updated = after.iter().find(|entry| entry.0 == original.0).unwrap();
+            if fresh.contains(&original.0.as_str()) {
+                assert_ne!(updated.3, original.3, "{} was not rewritten", original.0);
+            } else {
+                assert_eq!(updated, original, "{} changed (compressed={compressed})", original.0);
+            }
+        }
+        let (hb, ha) = (local_headers(&input), local_headers(&out));
+        assert_eq!(ha.len(), hb.len() + 1);
+        for (b, a) in hb.iter().zip(&ha) {
+            assert_eq!(a.0, b.0, "order changed");
+            if fresh.contains(&a.0.as_str()) {
+                continue;
+            }
+            assert_eq!(a.1, b.1, "{}: local header changed (compressed={compressed})", a.0);
+        }
+        // the rewritten parts hold the new content
+        let reopened = Package::from_bytes(out).unwrap();
+        assert_eq!(reopened.read_part("custom/probe.xml").unwrap(), b"<probe/>");
+        let sheet = String::from_utf8(reopened.read_part(SHEET1).unwrap()).unwrap();
+        assert!(sheet.contains(r#" probe="1""#), "{sheet}");
+    }
+}
+
+#[test]
+fn fresh_compression_of_an_unchanged_package_matches_to_bytes() {
+    let input = mixed_input(&["docProps/core.xml"]);
+    let pkg = Package::from_bytes(input).unwrap();
+    let plain = pkg.to_bytes().unwrap();
+    assert_eq!(pkg.to_bytes_with_fresh_compression(false).unwrap(), plain);
+    assert_eq!(pkg.to_bytes_with_fresh_compression(true).unwrap(), plain);
+}
+
 /// `Worksheet` stand-in: only the root QName matters for `lens_mut`.
 enum Worksheet {}
 impl ooxml_core::ElementSpec for Worksheet {

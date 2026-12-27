@@ -167,20 +167,28 @@ fn fill_table(
     {
         let mut grid = tbl.insert::<dml::TableGrid>()?;
         let (base, rem) = (rect.cx / cols, rect.cx % cols);
+        // `insert_at` at the end keeps creation linear: `insert` re-scans
+        // every sibling per child (quadratic for large grids), while the
+        // grid starts empty so index `c` is always the append position.
         for c in 0..cols {
             let w = if c + 1 == cols { base + rem } else { base };
-            grid.insert::<dml::GridColumn>()?
+            grid
+                .insert_at::<dml::GridColumn>(c as usize)?
                 .set_attr(dml::GridColumn::ATTR_W, w.format_into(&mut buf))?;
         }
     }
     {
         let (base, rem) = (rect.cy / rows, rect.cy % rows);
+        // Rows append after `tblPr` + `tblGrid`, so `rows_base + r` is the
+        // end; cells append into an empty row, so `c` is the end. Same
+        // output as `insert`, without the per-child sibling scan.
+        let rows_base = tbl.node().children().len();
         for r in 0..rows {
             let h = if r + 1 == rows { base + rem } else { base };
-            let mut tr = tbl.insert::<dml::TableRow>()?;
+            let mut tr = tbl.insert_at::<dml::TableRow>(rows_base + r as usize)?;
             tr.set_attr(dml::TableRow::ATTR_H, h.format_into(&mut buf))?;
-            for _ in 0..cols {
-                let mut tc = tr.insert::<dml::TableCell>()?;
+            for c in 0..cols {
+                let mut tc = tr.insert_at::<dml::TableCell>(c as usize)?;
                 let mut body = tc.insert::<dml::TextBody>()?;
                 body.insert::<dml::BodyProperties>()?;
                 body.insert::<dml::ListStyle>()?;

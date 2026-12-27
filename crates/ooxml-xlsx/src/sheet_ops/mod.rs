@@ -19,6 +19,7 @@ mod name_edit;
 mod scan;
 #[cfg(test)]
 pub(crate) use scan::prefilter_mode;
+mod rename_spelling;
 mod table_rename;
 mod vba;
 #[cfg(test)]

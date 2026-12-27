@@ -977,3 +977,73 @@ fn a_copy_takes_the_sources_carried_dimension() {
     truncates(&base, &[num("E2", 9.0), rename("Sales", "Sx"), num("E2", 3.0), super::copy::copy(0, "C", 2)]);
     truncates(&base, &[rename_col("Sales", "h1", "h3"), rename_col("Sales", "h3", "h1"), super::copy::copy(0, "C", 2)]);
 }
+
+// ---------------------------------------------------------------- Base spelling (#674)
+
+/// [`sales_base`] with Base nodes spelled with single quotes and double spaces: col H, row 5
+/// (with Excel's prefixed `x14ac:dyDescent`, PR #718 m1) and cell `A5` (`t='n'`).
+fn spelled_base() -> Vec<u8> {
+    let p = "xl/worksheets/sheet1.xml";
+    let rels = r#"xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships""#;
+    let b = rezip_replace(&sales_base(), p, rels, &format!(r#"{rels} xmlns:x14ac="http://schemas.microsoft.com/office/spreadsheetml/2009/9/ac""#));
+    let b = rezip_replace(&b, p, "<sheetData>", r#"<cols><col min="8" max="8" width="12"  customWidth='1'/></cols><sheetData>"#);
+    let b = rezip_replace(&b, p, r#"<row r="5">"#, r#"<row r="5"  ht='18' customHeight="1" x14ac:dyDescent='0.25'>"#);
+    rezip_replace(&b, p, r#"<c r="A5">"#, r#"<c  r='A5' t='n'>"#)
+}
+
+/// The #674 cases: an edit that keeps the spelling (a shift) with one that re-renders the tag
+/// (`hidden`, `s`), in both orders, a col set back to its Base attributes, and a value set back
+/// to the Base's after a shift.
+fn spelling_cases() -> Vec<(&'static str, Vec<OpInput>)> {
+    use crate::journal::ids::Axis;
+    vec![
+        ("inscol,hide", vec![shift(Axis::Col, true, 6, 1), col_call(8, ColCall::Hidden(true))]),
+        ("hide,inscol", vec![col_call(7, ColCall::Hidden(true)), shift(Axis::Col, true, 6, 1)]),
+        ("insrow,hiderow", vec![shift(Axis::Row, true, 3, 1), row_call(5, RowCall::Hidden(true))]),
+        ("hiderow,insrow", vec![row_call(4, RowCall::Hidden(true)), shift(Axis::Row, true, 3, 1)]),
+        ("insrow,bold", vec![shift(Axis::Row, true, 3, 1), c1("A6", CellCall::Font(bold()))]),
+        ("bold,insrow", vec![c1("A5", CellCall::Font(bold())), shift(Axis::Row, true, 3, 1)]),
+        // set back to the Base's attributes: still re-rendered, as without the rename
+        ("hide,unhide", vec![col_call(7, ColCall::Hidden(true)), col_call(7, ColCall::Hidden(false))]),
+        ("width,inscol,width back", vec![col_call(7, ColCall::Width(5.0)), shift(Axis::Col, true, 6, 1), col_call(8, ColCall::Width(12.0))]),
+        ("height,insrow,height back", vec![row_call(4, RowCall::Height(20.0)), shift(Axis::Row, true, 3, 1), row_call(5, RowCall::Height(18.0))]),
+    ]
+}
+
+/// #674: a table rename keeps the Base spelling (quotes, spaces) of the cols, rows and cells
+/// edited before it, so the save is the same wherever the rename comes; and a save in the
+/// middle gives what a Journal opened on its output gives.
+#[test]
+fn a_table_rename_keeps_the_base_spelling_of_nodes_edited_before_it() {
+    let base = spelled_base();
+    for (name, ops) in spelling_cases() {
+        for r in [rename("Sales", "Ren_a"), rename_col("Sales", "h1", "h3")] {
+            let first = saved_sheet(&base, &[vec![r.clone()], ops.clone()].concat());
+            for k in 1..=ops.len() {
+                let at_k = [&ops[..k], std::slice::from_ref(&r), &ops[k..]].concat();
+                assert_eq!(saved_sheet(&base, &at_k), first, "{name}, rename after op {k}");
+                // (c) save after the rename, then go on: as a Journal opened on the output
+                let mut j = Journal::open(base.clone()).unwrap();
+                run_ops(&mut j, &at_k[..=k]);
+                let out1 = j.save().unwrap();
+                run_ops(&mut j, &at_k[k + 1..]);
+                let continued = sheet1(&j.save().unwrap());
+                assert_eq!(continued, saved_sheet(&out1, &at_k[k + 1..]), "{name}, saved after the rename at {k}");
+            }
+        }
+    }
+    let saved = |name: &str| {
+        let ops = spelling_cases().into_iter().find(|(n, _)| *n == name).unwrap().1;
+        saved_sheet(&base, &[ops, vec![rename("Sales", "Ren_a")]].concat())
+    };
+    let col = saved("inscol,hide");
+    assert!(col.contains(r#"<col min="9" max="9" width="12" hidden="1"  customWidth='1'/>"#), "{col}");
+    let row = saved("insrow,hiderow");
+    assert!(row.contains(r#"<row r="6"  ht='18' hidden="1" customHeight="1" x14ac:dyDescent='0.25'>"#), "{row}");
+    let cell = saved("bold,insrow");
+    assert!(cell.contains(r#" t='n'>"#), "{cell}");
+    let unhidden = saved("hide,unhide");
+    assert!(unhidden.contains(r#"<col min="8" max="8" width="12" customWidth="1"/>"#), "{unhidden}");
+    let back = saved("width,inscol,width back");
+    assert!(back.contains(r#"<col min="9" max="9" width="12"  customWidth='1'/>"#), "{back}");
+}

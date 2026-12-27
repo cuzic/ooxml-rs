@@ -869,6 +869,54 @@ impl crate::Presentation {
         self.finish(plan)
     }
 
+    // ------------------------------------------------------------ presentation settings
+
+    /// Whether the whole presentation reads right-to-left
+    /// (`p:presentation@rtl`, the groundwork for PptxGenJS `pres.rtlMode`;
+    /// ADR-0037 §3). The attribute reads as `xsd:boolean`; a missing or
+    /// unreadable value is the default `false`.
+    ///
+    /// This is the presentation-level direction only; paragraph `a:pPr@rtl`
+    /// (existing paragraph formatting) is out of scope.
+    pub fn rtl(&self) -> bool {
+        let Ok(bytes) = self.pkg.read_part(&self.main) else {
+            return false;
+        };
+        let Ok(doc) = XmlDocument::parse_with(&bytes, &self.pkg.parse_options()) else {
+            return false;
+        };
+        let Ok(root) = doc.lens::<pml::Presentation>() else {
+            return false;
+        };
+        pml::PresentationView(root).right_to_left().unwrap_or(false)
+    }
+
+    /// Sets the whole presentation's right-to-left direction
+    /// (`p:presentation@rtl`, the groundwork for PptxGenJS `pres.rtlMode`;
+    /// ADR-0037 §3, §4): `true` writes `rtl="1"`, `false` removes the
+    /// attribute, back to the default. Setting the current value plans
+    /// nothing (byte-identical). The other attributes, namespace
+    /// declarations and children of `p:presentation` are untouched.
+    pub fn set_rtl(&mut self, rtl: bool) -> Result<()> {
+        if self.rtl() == rtl {
+            return Ok(());
+        }
+        let main = self.main.clone();
+        let mut doc = self.tree(&main)?.clone();
+        let mut lens = doc.lens_mut::<pml::Presentation>()?;
+        lens.preserve_attribute_spelling();
+        let mut root = pml::PresentationViewMut(lens);
+        if rtl {
+            root.set_right_to_left(true)?;
+        } else {
+            root.remove_right_to_left()?;
+        }
+        let mut plan = RegistryPlan::new(&self.pkg);
+        plan.stage_part(&self.pkg, &main, doc)?;
+        self.pkg.apply(plan)?;
+        Ok(())
+    }
+
     // ------------------------------------------------------------ delete
 
     /// Deletes the slide at `index` with its notes slide and every part
