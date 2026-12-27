@@ -12,6 +12,10 @@ jobs:
   check:
     name: test, clippy, codegen --check (Rust 1.99)
     runs-on: ubuntu-latest
+    env:
+      # The journal oracle tests run ~7x faster at opt-level 1 (141 s -> 20 s locally);
+      # debug-assertions and overflow-checks stay on.
+      CARGO_PROFILE_DEV_OPT_LEVEL: "1"
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@master

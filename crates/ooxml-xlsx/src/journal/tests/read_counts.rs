@@ -91,8 +91,12 @@ fn phases() -> Vec<(String, Counts)> {
         ("same colour", vec![super::tab_color::tab(0, green)]),
         ("remove", vec![super::tab_color::tab(0, &[])]),
     ]);
-    // #656 U1: the save's `sst` activation walks the copy's tree (no `sst_sheet` read of it)
-    seq("copy", &[("copy_sheet", vec![super::copy::copy(0, "Copy", 3)])]);
+    // #656 U1: the save's `sst` activation walks the copy's tree (no `sst_sheet` read of it);
+    // #656 U2: its style activation and refresh, and the next style write's, walk it too
+    seq("copy", &[
+        ("copy_sheet", vec![super::copy::copy(0, "Copy", 3)]),
+        ("style", vec![c1("E1", CellCall::NumFormat("0.000".into()))]),
+    ]);
     out
 }
 
@@ -103,15 +107,15 @@ fn sub(a: Counts, b: Counts) -> Counts {
 /// main 469794ad: whole_load, census, context, index, style_part, sheet_scan, sst_sheet, formula_scan.
 #[rustfmt::skip]
 const PINNED: &[(&str, Counts)] = &[
-    ("noop: open", [1, 3, 1, 1, 9, 3, 0, 0]),
+    ("noop: open", [1, 3, 1, 1, 9, 2, 0, 0]),
     ("noop: save after nothing", [0, 0, 0, 0, 0, 0, 0, 0]),
-    ("number: open", [1, 3, 1, 1, 9, 3, 0, 0]),
+    ("number: open", [1, 3, 1, 1, 9, 2, 0, 0]),
     ("number: num", [0, 0, 0, 1, 0, 0, 0, 0]),
     ("number: save after num", [0, 0, 0, 0, 4, 0, 0, 0]),
     ("number: num 2", [0, 0, 0, 0, 0, 0, 0, 0]),
     ("number: save after num 2", [0, 0, 0, 0, 3, 0, 0, 0]),
     ("number: save after nothing", [0, 0, 0, 0, 0, 0, 0, 0]),
-    ("string: open", [1, 3, 1, 1, 9, 3, 0, 0]),
+    ("string: open", [1, 3, 1, 1, 9, 2, 0, 0]),
     ("string: string", [0, 0, 0, 0, 0, 0, 0, 0]),
     ("string: save after string", [0, 0, 0, 0, 3, 0, 0, 0]),
     // ADR-0032 G2 (PR #623 m1): the full rebuild loads the workbook but its style counts take
@@ -119,46 +123,50 @@ const PINNED: &[(&str, Counts)] = &[
     // a re-rendered sheet (G2 note, decision (B)), so the full rebuild's `sst` counts and the
     // next session's string write after an insert scan the 2 re-rendered sheets; #656 U1: they
     // walk their trees instead (was sheet_scan 2, sst_sheet 2 in both)
-    ("full: open", [1, 3, 1, 1, 9, 3, 0, 0]),
+    ("full: open", [1, 3, 1, 1, 9, 2, 0, 0]),
     ("full: num", [0, 0, 0, 1, 0, 0, 0, 0]),
     ("full: save after num", [1, 3, 1, 1, 4, 0, 0, 0]),
     // ADR-0033 R1: the insert moves `Sheet1`'s census slice and row index (`Sheet2`, rewritten,
     // is scanned; the indexes of `Sheet2` and `Extra` are the op's own `ensure_index`)
     ("full: string", [0, 1, 1, 2, 0, 0, 0, 0]),
     ("full: save after string", [0, 0, 0, 1, 4, 0, 0, 0]),
-    ("delete: open", [1, 3, 1, 1, 9, 3, 0, 0]),
+    ("delete: open", [1, 3, 1, 1, 9, 2, 0, 0]),
     ("delete: delete_sheet", [0, 0, 0, 0, 0, 1, 0, 8]),
     ("delete: save after delete_sheet", [0, 0, 0, 0, 5, 0, 0, 0]),
-    ("state: open", [1, 3, 1, 1, 9, 3, 0, 0]),
+    ("state: open", [1, 3, 1, 1, 9, 2, 0, 0]),
     ("state: hide", [0, 0, 1, 1, 0, 0, 0, 0]),
     ("state: save after hide", [0, 0, 0, 0, 3, 0, 0, 0]),
     ("state: show", [0, 0, 0, 0, 0, 0, 0, 0]),
     ("state: save after show", [0, 0, 0, 0, 2, 0, 0, 0]),
-    ("rename: open", [1, 3, 1, 1, 9, 3, 0, 0]),
+    ("rename: open", [1, 3, 1, 1, 9, 2, 0, 0]),
     ("rename: rename", [0, 0, 0, 0, 0, 0, 0, 9]),
     ("rename: save after rename", [0, 0, 0, 0, 2, 0, 0, 0]),
-    ("insert: open", [1, 3, 1, 1, 9, 3, 0, 0]),
+    ("insert: open", [1, 3, 1, 1, 9, 2, 0, 0]),
     // ADR-0033 R1: no whole load; the edited sheet is neither scanned nor indexed again
     ("insert: insert_rows", [0, 1, 1, 2, 0, 0, 0, 0]),
     ("insert: save after insert_rows", [0, 0, 0, 1, 4, 0, 0, 0]),
     // ADR-0031 N: the identity map (the whole rebuild would read the census and the contexts)
-    ("names: open", [1, 3, 1, 1, 9, 3, 0, 0]),
+    ("names: open", [1, 3, 1, 1, 9, 2, 0, 0]),
     ("names: set_defined_name", [0, 0, 0, 0, 0, 0, 0, 0]),
     ("names: save after set_defined_name", [0, 0, 0, 0, 2, 0, 0, 0]),
     ("names: set_print_references", [0, 0, 0, 0, 0, 0, 0, 0]),
     ("names: save after set_print_references", [0, 0, 0, 0, 2, 0, 0, 0]),
     // ADR-0031 T: nothing read again for the coloured sheet (a touched one: census, context, index)
-    ("tab: open", [1, 3, 1, 1, 9, 3, 0, 0]),
+    ("tab: open", [1, 3, 1, 1, 9, 2, 0, 0]),
     ("tab: set_tab_color", [0, 0, 0, 0, 0, 0, 0, 0]),
     ("tab: save after set_tab_color", [0, 0, 0, 0, 2, 0, 0, 0]),
     ("tab: same colour", [0, 0, 0, 0, 0, 0, 0, 0]),
     ("tab: save after same colour", [0, 0, 0, 0, 0, 0, 0, 0]),
     ("tab: remove", [0, 0, 0, 0, 0, 0, 0, 0]),
     ("tab: save after remove", [0, 0, 0, 0, 2, 0, 0, 0]),
-    // #656 U1: the save's `sst` activation walks the copy's (detached) tree (before: sheet_scan 3, sst_sheet 1)
-    ("copy: open", [1, 3, 1, 1, 9, 3, 0, 0]),
+    // #656 U1: the save's `sst` activation walks the copy's (detached) tree (before: sheet_scan 3, sst_sheet 1);
+    // #656 U2: so do its style activation and deferred refresh (before: sheet_scan 2). Every open
+    // walks the sheet it parsed (before: sheet_scan 3)
+    ("copy: open", [1, 3, 1, 1, 9, 2, 0, 0]),
     ("copy: copy_sheet", [0, 2, 0, 1, 0, 2, 0, 0]),
-    ("copy: save after copy_sheet", [0, 1, 0, 1, 12, 2, 0, 0]),
+    ("copy: save after copy_sheet", [0, 1, 0, 1, 12, 0, 0, 0]),
+    ("copy: style", [0, 0, 0, 0, 0, 0, 0, 0]),
+    ("copy: save after style", [0, 0, 0, 0, 2, 0, 0, 0]),
 ];
 
 /// The phases whose counts exceed their pinned value, and the ones below it: `phase: counter pinned -> got`.

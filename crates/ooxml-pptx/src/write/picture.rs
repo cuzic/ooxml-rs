@@ -2,7 +2,7 @@
 //!
 //! `add_picture` sniffs the image type from the magic bytes (never from a
 //! name), deduplicates the media part by SHA-256 against every existing part
-//! with an image content type, registers the content type per review N7, adds
+//! with the same image content type, registers the content type per review N7, adds
 //! (or reuses) the slide → image relationship, and appends a `p:pic` at the
 //! end of `p:spTree` (top of z-order). Like every Phase 2 operation it is one
 //! registry transaction: every refusal happens before `Package::apply`, so a
@@ -24,6 +24,46 @@ use crate::read::c_nv_pr_path;
 use crate::refs::SlideRefs;
 use crate::resolve::Rect;
 use crate::slides::next_shape_id_in_part;
+
+#[cfg(test)]
+mod svg_tests;
+
+// Private markers for creation only. The generated parent slots already
+// include these QNames. Reuse the matching DrawingML attribute models.
+use ooxml_core::{AttrSpec, ChildOf, Content, QName, Slot};
+
+enum SourceRectangle {}
+impl ElementSpec for SourceRectangle {
+    const QNAME: QName = QName::new(A_NS, "srcRect");
+    const SDK_NAME: &'static str = "a:CT_RelativeRect/a:srcRect";
+    const ATTRS: &'static [AttrSpec] = dml::FillRectangle::ATTRS;
+    const CONTENT: Content = dml::FillRectangle::CONTENT;
+}
+impl ChildOf<pml::BlipFill> for SourceRectangle {}
+
+enum BlipExtensionList {}
+impl ElementSpec for BlipExtensionList {
+    const QNAME: QName = dml::ExtensionList::QNAME;
+    const SDK_NAME: &'static str = "a:CT_BlipExtensionList/a:extLst";
+    const ATTRS: &'static [AttrSpec] = &[];
+    const CONTENT: Content = dml::ExtensionList::CONTENT;
+}
+impl ChildOf<dml::Blip> for BlipExtensionList {}
+
+enum BlipExtension {}
+impl ElementSpec for BlipExtension {
+    const QNAME: QName = dml::Extension::QNAME;
+    const SDK_NAME: &'static str = "a:CT_BlipExtension/a:ext";
+    const ATTRS: &'static [AttrSpec] = dml::Extension::ATTRS;
+    const CONTENT: Content = Content::Slots(&[Slot {
+        names: &[dml::SVGBlip::QNAME],
+        wildcard: None,
+        max_each: Some(1),
+        max_total: Some(1),
+    }]);
+}
+impl ChildOf<BlipExtensionList> for BlipExtension {}
+impl ChildOf<BlipExtension> for dml::SVGBlip {}
 
 const EMU_PER_INCH: u64 = 914_400;
 
@@ -131,15 +171,12 @@ impl ImageInfo {
     }
 }
 
-/// An existing part with an image content type holding these bytes
+/// An existing part with the same image content type holding these bytes
 /// (ADR-0012 §4.5: SHA-256, then byte equality).
-fn find_media(package: &Package, bytes: &[u8]) -> Result<Option<String>> {
+fn find_media(package: &Package, content_type: &str, bytes: &[u8]) -> Result<Option<String>> {
     let digest = Sha256::digest(bytes);
     for name in package.part_names() {
-        let image = package.content_type(name).is_some_and(|t| {
-            t.get(.."image/".len()).is_some_and(|p| p.eq_ignore_ascii_case("image/")) && t.len() > "image/".len()
-        });
-        if !image {
+        if !package.content_type(name).is_some_and(|t| t.eq_ignore_ascii_case(content_type)) {
             continue;
         }
         let candidate = package.read_part(name)?;
@@ -177,7 +214,7 @@ pub(crate) fn ensure_image_media(
     info: &ImageInfo,
     bytes: &[u8],
 ) -> Result<(String, String)> {
-    let target = match find_media(package, bytes)? {
+    let target = match find_media(package, info.content_type, bytes)? {
         Some(existing) => existing,
         None => {
             // N7: an existing `Default` for the extension with the same
@@ -208,6 +245,139 @@ pub(crate) fn ensure_image_media(
     Ok((target, rid))
 }
 
+/// Fractions trimmed from each edge in thousandths of a percent.
+/// Opposite edges must total less than 100_000.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct PictureCrop {
+    pub left: u32,
+    pub top: u32,
+    pub right: u32,
+    pub bottom: u32,
+}
+
+/// Outline used to clip a picture.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum PictureGeometry {
+    #[default]
+    Rect,
+    RoundRect,
+    Ellipse,
+}
+
+/// Optional settings for a newly added picture.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct PictureOptions<'a> {
+    pub crop: Option<PictureCrop>,
+    pub geometry: PictureGeometry,
+    /// When present, the raster argument must be the PNG fallback.
+    pub svg: Option<&'a [u8]>,
+}
+
+fn safe_css(css: &str) -> bool {
+    // Refuse CSS escapes rather than guessing how a viewer decodes identifiers.
+    // With no backslash, a quote inside a string cannot be escaped, so the
+    // scan below tracks strings with a plain quote flag.
+    if css.contains('\\') {
+        return false;
+    }
+    // Strip /* */ comments only outside '...' and "..." strings: the
+    // delimiters inside a string are string contents, and cutting the text
+    // between two such strings would hide an active url(...) (review P1:
+    // font-family:'/*';fill:url(...);font-family:'*/'). Unterminated
+    // comments and strings are refused rather than guessed at.
+    let mut compact = String::with_capacity(css.len());
+    let mut chars = css.chars().peekable();
+    let mut quote: Option<char> = None;
+    let mut in_comment = false;
+    while let Some(c) = chars.next() {
+        if in_comment {
+            if c == '*' && chars.peek() == Some(&'/') {
+                chars.next();
+                in_comment = false;
+            }
+            continue;
+        }
+        if let Some(q) = quote {
+            // CSS ends a string at an unescaped newline (LF, CR, FF) as
+            // bad-string, so the text after it stays active; keeping the
+            // quote open would hide an active url(...) inside a fake
+            // comment (review P1).
+            if c == '\n' || c == '\r' || c == '\u{C}' {
+                return false;
+            }
+            compact.push(c);
+            if c == q {
+                quote = None;
+            }
+            continue;
+        }
+        if c == '\'' || c == '"' {
+            quote = Some(c);
+            compact.push(c);
+        } else if c == '/' && chars.peek() == Some(&'*') {
+            chars.next();
+            in_comment = true;
+        } else {
+            compact.push(c);
+        }
+    }
+    if in_comment || quote.is_some() {
+        return false;
+    }
+    compact.retain(|c| !c.is_ascii_whitespace());
+    compact.make_ascii_lowercase();
+    !compact.contains("url(") && !compact.contains("@import")
+}
+
+fn validate_svg(bytes: &[u8]) -> Result<()> {
+    let text = str::from_utf8(bytes).map_err(|_| Error::UnsupportedImage)?;
+    // roxmltree disables DTDs by default and resolves XML character references.
+    let xml = roxmltree::Document::parse(text).map_err(|_| Error::UnsupportedImage)?;
+    let root = xml.root_element();
+    if root.tag_name().name() != "svg"
+        || !matches!(root.tag_name().namespace(), None | Some("http://www.w3.org/2000/svg"))
+    {
+        return Err(Error::UnsupportedImage);
+    }
+    for node in xml.descendants() {
+        if node.pi().is_some_and(|pi| pi.target.eq_ignore_ascii_case("xml-stylesheet")) {
+            return Err(Error::UnsupportedImage);
+        }
+        if !node.is_element() {
+            continue;
+        }
+        if matches!(node.tag_name().name(), "foreignObject" | "script") {
+            return Err(Error::UnsupportedImage);
+        }
+        for attr in node.attributes() {
+            let value = attr.value();
+            let valid = match attr.name() {
+                // Judge the data: scheme on the original value: trim() would
+                // strip a leading NBSP that URL parsers keep, accepting a
+                // relative reference as a fake data: URL (review P1).
+                "href" | "src" => value.get(..5).is_some_and(|s| s.eq_ignore_ascii_case("data:")),
+                "style" | "fill" | "stroke" | "filter" | "clip-path" | "mask" | "cursor"
+                | "marker" | "marker-start" | "marker-mid" | "marker-end" => safe_css(value),
+                _ => true,
+            };
+            if !valid {
+                return Err(Error::UnsupportedImage);
+            }
+        }
+        if node.tag_name().name() == "style" {
+            // Reject nested markup before scanning CSS to avoid repeated subtree scans.
+            if node.children().any(|child| child.is_element()) {
+                return Err(Error::UnsupportedImage);
+            }
+            let css: String = node.children().filter(|n| n.is_text()).filter_map(|n| n.text()).collect();
+            if !safe_css(&css) {
+                return Err(Error::UnsupportedImage);
+            }
+        }
+    }
+    Ok(())
+}
+
 impl SlideMut<'_> {
     /// Adds a picture at the front of this slide's z-order (ADR-0012 §4.5).
     ///
@@ -225,6 +395,19 @@ impl SlideMut<'_> {
     /// unreadable comment part, a missing or ambiguous shape tree, or an
     /// indeterminate z-order also refuses before the slide changes.
     pub fn add_picture(&mut self, rect: Rect, bytes: &[u8]) -> Result<ShapeMut<'_>> {
+        self.add_picture_with_options(rect, bytes, PictureOptions::default())
+    }
+
+    /// Adds a UTF-8 SVG with a PNG fallback. Automatic sizing uses the PNG.
+    /// DTDs, `foreignObject`, `script`, non-data `href` or `src` attributes,
+    /// element children of `<style>` and CSS URLs/imports
+    /// return [`Error::UnsupportedImage`].
+    pub fn add_svg_picture(&mut self, rect: Rect, svg: &[u8], png: &[u8]) -> Result<ShapeMut<'_>> {
+        self.add_picture_with_options(rect, png, PictureOptions { svg: Some(svg), ..Default::default() })
+    }
+
+    /// Adds a picture with optional clipping, cropping and SVG source.
+    pub fn add_picture_with_options(&mut self, rect: Rect, bytes: &[u8], options: PictureOptions<'_>) -> Result<ShapeMut<'_>> {
         insert_picture(
             &mut self.doc,
             &self.refs,
@@ -232,7 +415,7 @@ impl SlideMut<'_> {
             &mut *self.tables,
             SheetId::Slide(self.info.slide_id),
             rect,
-            bytes,
+            (bytes, options),
         )
     }
 }
@@ -246,9 +429,21 @@ pub(crate) fn insert_picture<'s>(
     tables: &'s mut super::table::TableSession,
     sheet: SheetId,
     rect: Rect,
-    bytes: &[u8],
+    (bytes, options): (&[u8], PictureOptions<'_>),
 ) -> Result<ShapeMut<'s>> {
     let info = sniff(bytes).ok_or(Error::UnsupportedImage)?;
+    if let Some(svg) = options.svg {
+        if info.ext != "png" {
+            return Err(Error::UnsupportedImage);
+        }
+        validate_svg(svg)?;
+    }
+    if let Some(crop) = options.crop
+        && (crop.left.saturating_add(crop.right) >= 100_000
+            || crop.top.saturating_add(crop.bottom) >= 100_000)
+    {
+        return Err(Error::ValueOutOfRange { what: "picture crop" });
+    }
     let rect = if rect.cx == 0 && rect.cy == 0 {
         let (cx, cy) = info.emu();
         Rect {
@@ -271,6 +466,13 @@ pub(crate) fn insert_picture<'s>(
     let mut plan = RegistryPlan::new(package);
     let (_, rid) = ensure_image_media(&mut plan, package, name, &info, bytes)?;
 
+    let svg_rid = if let Some(svg) = options.svg {
+        let vector = ImageInfo { content_type: "image/svg+xml", ext: "svg", ..info };
+        Some(ensure_image_media(&mut plan, package, name, &vector, svg)?.1)
+    } else {
+        None
+    };
+
     let root = staged.root();
     let csld = direct_child::<pml::CommonSlideData>(root)?;
     let tree =
@@ -278,7 +480,7 @@ pub(crate) fn insert_picture<'s>(
     let shape_path = {
         let mut tree = staged.lens_mut_at::<pml::ShapeTree>(&[csld, tree])?;
         let mut pic = tree.insert_with_ns::<pml::Picture>(&[NsDecl::new("a", A_NS), NsDecl::new("r", R_NS)])?;
-        fill_picture(&mut pic, id, rect, &rid)?;
+        fill_picture(&mut pic, id, rect, &rid, svg_rid.as_deref(), options)?;
         pic.path().to_vec()
     };
     // As in `add_text_box`: the ranked append may place the new picture
@@ -308,7 +510,7 @@ pub(crate) fn insert_picture<'s>(
     })
 }
 
-fn fill_picture(pic: &mut LensMut<'_, pml::Picture>, id: u32, rect: Rect, rid: &str) -> Result<()> {
+fn fill_picture(pic: &mut LensMut<'_, pml::Picture>, id: u32, rect: Rect, rid: &str, svg_rid: Option<&str>, options: PictureOptions<'_>) -> Result<()> {
     let mut nonvisual = pic.insert::<pml::NonVisualPictureProperties>()?;
     let mut identity = nonvisual.insert::<pml::NonVisualDrawingProperties>()?;
     identity.set_attr(
@@ -326,13 +528,37 @@ fn fill_picture(pic: &mut LensMut<'_, pml::Picture>, id: u32, rect: Rect, rid: &
     nonvisual.insert::<pml::ApplicationNonVisualDrawingProperties>()?;
 
     let mut fill = pic.insert::<pml::BlipFill>()?;
-    fill.insert::<dml::Blip>()?.set_attr(dml::Blip::ATTR_R_EMBED, rid)?;
+    let mut blip = fill.insert::<dml::Blip>()?;
+    blip.set_attr(dml::Blip::ATTR_R_EMBED, rid)?;
+    if let Some(svg_rid) = svg_rid {
+        let mut list = blip.insert::<BlipExtensionList>()?;
+        let mut ext = list.insert::<BlipExtension>()?;
+        ext.set_attr(dml::Extension::ATTR_URI, "{96DAC541-7B7A-43D3-8B79-37D633B846F1}")?;
+        ext.insert_with_ns::<dml::SVGBlip>(&[NsDecl::new("asvg", dml::NS_ASVG)])?
+            .set_attr(dml::SVGBlip::ATTR_R_EMBED, svg_rid)?;
+    }
+    if let Some(crop) = options.crop {
+        use dml::FillRectangle as Src;
+        let mut src = fill.insert::<SourceRectangle>()?;
+        for (attr, value) in [
+            (Src::ATTR_L, crop.left),
+            (Src::ATTR_T, crop.top),
+            (Src::ATTR_R, crop.right),
+            (Src::ATTR_B, crop.bottom),
+        ] {
+            src.set_attr(attr, value.format_into(&mut NumBuffer::new()))?;
+        }
+    }
     fill.insert::<dml::Stretch>()?.insert::<dml::FillRectangle>()?;
 
     let mut properties = pic.insert::<pml::ShapeProperties>()?;
     write_box::<_, dml::Offset, dml::Extents>(&mut properties.insert::<dml::Transform2D>()?, rect)?;
     let mut geometry = properties.insert::<dml::PresetGeometry>()?;
-    geometry.set_attr(dml::PresetGeometry::ATTR_PRST, "rect")?;
+    geometry.set_attr(dml::PresetGeometry::ATTR_PRST, match options.geometry {
+        PictureGeometry::Rect => "rect",
+        PictureGeometry::RoundRect => "roundRect",
+        PictureGeometry::Ellipse => "ellipse",
+    })?;
     geometry.insert::<dml::AdjustValueList>()?;
     Ok(())
 }
@@ -405,5 +631,22 @@ mod tests {
         assert!(sniff(zero_w).is_none());
         let zero_h = b"\x89PNG\r\n\x1a\n\0\0\0\rIHDR\0\0\0\x02\0\0\0\0\x08\x06\0\0\0\0\0\0\0";
         assert!(sniff(zero_h).is_none());
+    }
+
+    #[test]
+    fn css_newline_inside_string_is_refused() {
+        // A newline inside a CSS string ends it as bad-string, so the
+        // fill:url(...) after the fake comment stays active (review P1).
+        // FF (U+000C) cannot travel through XML 1.0 even as a char ref,
+        // so it is covered here rather than end to end.
+        for nl in ['\n', '\r', '\u{C}'] {
+            let css = format!(
+                "x:'{nl}'/*';fill:url(https://example.org/a.svg#p);font-family:'*/'{nl}'"
+            );
+            assert!(!safe_css(&css), "{nl:?}");
+        }
+        // Newlines outside strings are plain whitespace and stay accepted.
+        assert!(safe_css("a{fill:red}\n.b{fill:blue}"));
+        assert!(safe_css("font-family:'/*'"));
     }
 }
