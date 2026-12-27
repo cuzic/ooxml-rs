@@ -840,6 +840,7 @@ continues to return `None`. Exact-name ZIP lookups are unchanged.
 
 `ooxml_core::doc_props` publishes the `Package`-level core/app text-property key tables, reads, element writes and missing-part creation moved from `ooxml-xlsx`, with unknown-key errors mapped by each format crate.
 Callers validate the key before reading the part, so with a missing or malformed part an unknown key reports the format's key error (xlsx `InvalidSetting`) instead of a part error.
+Issue #689 narrows the shared API to typed `CoreProperty` and `AppProperty` reads and plans. `encode_standard_properties` builds both XML parts for xlsx while field writers and part lookup stay private. The xlsx and pptx string keys are unchanged.
 
 ## Post-acceptance note (2026-12-26) — Fresh-only compression
 
