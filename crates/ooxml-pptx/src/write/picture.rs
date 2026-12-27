@@ -2,7 +2,7 @@
 //!
 //! `add_picture` sniffs the image type from the magic bytes (never from a
 //! name), deduplicates the media part by SHA-256 against every existing part
-//! with an image content type, registers the content type per review N7, adds
+//! with the same image content type, registers the content type per review N7, adds
 //! (or reuses) the slide → image relationship, and appends a `p:pic` at the
 //! end of `p:spTree` (top of z-order). Like every Phase 2 operation it is one
 //! registry transaction: every refusal happens before `Package::apply`, so a
@@ -171,15 +171,12 @@ impl ImageInfo {
     }
 }
 
-/// An existing part with an image content type holding these bytes
+/// An existing part with the same image content type holding these bytes
 /// (ADR-0012 §4.5: SHA-256, then byte equality).
-fn find_media(package: &Package, bytes: &[u8]) -> Result<Option<String>> {
+fn find_media(package: &Package, content_type: &str, bytes: &[u8]) -> Result<Option<String>> {
     let digest = Sha256::digest(bytes);
     for name in package.part_names() {
-        let image = package.content_type(name).is_some_and(|t| {
-            t.get(.."image/".len()).is_some_and(|p| p.eq_ignore_ascii_case("image/")) && t.len() > "image/".len()
-        });
-        if !image {
+        if !package.content_type(name).is_some_and(|t| t.eq_ignore_ascii_case(content_type)) {
             continue;
         }
         let candidate = package.read_part(name)?;
@@ -217,7 +214,7 @@ pub(crate) fn ensure_image_media(
     info: &ImageInfo,
     bytes: &[u8],
 ) -> Result<(String, String)> {
-    let target = match find_media(package, bytes)? {
+    let target = match find_media(package, info.content_type, bytes)? {
         Some(existing) => existing,
         None => {
             // N7: an existing `Default` for the extension with the same
@@ -349,13 +346,16 @@ fn validate_svg(bytes: &[u8]) -> Result<()> {
         if !node.is_element() {
             continue;
         }
+        if matches!(node.tag_name().name(), "foreignObject" | "script") {
+            return Err(Error::UnsupportedImage);
+        }
         for attr in node.attributes() {
             let value = attr.value();
             let valid = match attr.name() {
                 // Judge the data: scheme on the original value: trim() would
                 // strip a leading NBSP that URL parsers keep, accepting a
                 // relative reference as a fake data: URL (review P1).
-                "href" => value.get(..5).is_some_and(|s| s.eq_ignore_ascii_case("data:")),
+                "href" | "src" => value.get(..5).is_some_and(|s| s.eq_ignore_ascii_case("data:")),
                 "style" | "fill" | "stroke" | "filter" | "clip-path" | "mask" | "cursor"
                 | "marker" | "marker-start" | "marker-mid" | "marker-end" => safe_css(value),
                 _ => true,
@@ -399,7 +399,8 @@ impl SlideMut<'_> {
     }
 
     /// Adds a UTF-8 SVG with a PNG fallback. Automatic sizing uses the PNG.
-    /// DTDs, non-data hrefs, element children of `<style>` and CSS URLs/imports
+    /// DTDs, `foreignObject`, `script`, non-data `href` or `src` attributes,
+    /// element children of `<style>` and CSS URLs/imports
     /// return [`Error::UnsupportedImage`].
     pub fn add_svg_picture(&mut self, rect: Rect, svg: &[u8], png: &[u8]) -> Result<ShapeMut<'_>> {
         self.add_picture_with_options(rect, png, PictureOptions { svg: Some(svg), ..Default::default() })

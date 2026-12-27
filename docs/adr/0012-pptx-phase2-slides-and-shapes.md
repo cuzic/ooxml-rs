@@ -188,7 +188,8 @@
   Each opposing pair must sum to less than 100000 or the operation
   returns `ValueOutOfRange`.
   Invalid UTF-8/XML, a non-SVG root, DTDs, stylesheet processing
-  instructions, non-data hrefs, element children of `<style>` and a
+  instructions, `foreignObject` or `script` elements, non-data `href` or
+  `src` attributes, element children of `<style>` and a
   non-PNG fallback return
   `UnsupportedImage`. CSS in styles and URL-bearing presentation
   attributes refuses URLs, imports and escapes. These are G1b's Rust
@@ -207,8 +208,8 @@
   `cy` alone, follows `set_rect`'s bounds (`ValueOutOfRange`). Media
   parts are `ppt/media/image{N}.{ext}` with `ext` from the sniffed
   type (`png`/`jpeg`/`gif`), numbered per extension; dedup is SHA-256
-  plus byte equality against every part with an `image/*` content
-  type. An existing `image` relationship of the same slide to the
+  plus byte equality against parts with the requested content type
+  (ASCII case-insensitive). An existing `image` relationship of the same slide to the
   (reused or shared) part is reused. `set_alt_text` writes or removes
   `cNvPr@descr` on any shape kind; only invalid XML characters refuse
   (`InvalidXmlChar`), line breaks are allowed. The returned `ShapeMut`

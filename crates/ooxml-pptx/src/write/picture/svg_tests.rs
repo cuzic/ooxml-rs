@@ -91,6 +91,41 @@ fn svg_fallback_crop_and_geometry() {
 }
 
 #[test]
+fn svg_and_fallback_skip_identical_bytes_of_the_wrong_type() {
+    let svg = b"<svg/>".as_slice();
+    let mut deck = Presentation::new().unwrap();
+    let blank = deck.layouts().unwrap()[6].clone();
+    deck.add_slide(&blank, None).unwrap().add_svg_picture(RECT, svg, PNG).unwrap();
+
+    // Swap the payloads while retaining the original content types.
+    let mut package = ooxml_core::Package::from_bytes(deck.to_bytes().unwrap()).unwrap();
+    let png_part = "ppt/media/image1.png";
+    let svg_part = "ppt/media/image1.svg";
+    package.set_part(png_part, svg).unwrap();
+    package.set_part(svg_part, PNG).unwrap();
+    let mut deck = Presentation::from_bytes(package.to_bytes().unwrap()).unwrap();
+    deck.slide_mut(0).unwrap().add_svg_picture(RECT, svg, PNG).unwrap();
+
+    let deck = Presentation::from_bytes(deck.to_bytes().unwrap()).unwrap();
+    let package = deck.package();
+    let xml = String::from_utf8(package.read_part(FIRST_SLIDE).unwrap()).unwrap();
+    let doc = roxmltree::Document::parse(&xml).unwrap();
+    let rels = package.relationships(FIRST_SLIDE).unwrap();
+    for (tag, mime, data) in [("svgBlip", "image/svg+xml", svg), ("blip", "image/png", PNG)] {
+        let node = doc.descendants().rfind(|n| n.tag_name().name() == tag).unwrap();
+        let rid = node.attribute((
+            "http://schemas.openxmlformats.org/officeDocument/2006/relationships",
+            "embed",
+        )).unwrap();
+        let rel = rels.by_type(crate::names::REL_IMAGE).find(|r| r.id == rid).unwrap();
+        let target = rels.resolve(rel).unwrap();
+        assert!(![png_part, svg_part].contains(&target.as_str()));
+        assert_eq!(package.content_type(&target), Some(mime));
+        assert_eq!(package.read_part(&target).unwrap(), data);
+    }
+}
+
+#[test]
 fn svg_quoted_comment_delimiters_without_url_are_accepted() {
     // The P1 tokenizer strips comments only outside CSS strings: quoted
     // delimiters with no url(...)/@import elsewhere stay accepted.
@@ -98,6 +133,7 @@ fn svg_quoted_comment_delimiters_without_url_are_accepted() {
     let blank = deck.layouts().unwrap()[6].clone();
     let mut slide = deck.add_slide(&blank, None).unwrap();
     for svg in [
+        r#"<svg><image src="DATA:image/png;base64,AAAA"/></svg>"#,
         r#"<svg xmlns="http://www.w3.org/2000/svg" style="font-family:'/*'"/>"#,
         r#"<svg xmlns="http://www.w3.org/2000/svg"><style>.a{content:"/*"}</style></svg>"#,
         r#"<svg xmlns="http://www.w3.org/2000/svg"><style>/* real comment */.a{fill:red}</style></svg>"#,
@@ -120,6 +156,10 @@ fn svg_and_crop_refusals_are_atomic() {
         "<!DOCTYPE svg><svg/>",
         "<!DOCTYPE svg SYSTEM \"https://example.org/x.dtd\"><svg/>",
         "<!DOCTYPE svg [ <!ENTITY x \"y\"> ]><svg>&x;</svg>",
+        "<svg><foreignObject><img xmlns='http://www.w3.org/1999/xhtml' src='https://example.org/t.png'/></foreignObject></svg>",
+        "<svg xmlns:x='urn:test'><x:foreignObject/></svg>",
+        "<svg xmlns:x='urn:test'><x:script/></svg>",
+        "<svg><image src='relative.png'/></svg>",
         "<svg><image href='https://example.org'/></svg>",
         "<svg xmlns:x='http://www.w3.org/1999/xlink'><use x:href='file:test'/></svg>",
         "<svg><style>path{fill:URL (x)}</style></svg>",
