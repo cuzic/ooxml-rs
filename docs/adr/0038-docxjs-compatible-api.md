@@ -1,10 +1,11 @@
 # ADR-0038 — A `docx`-compatible JavaScript API over ooxml-docx
 
-- Status: **Proposed** (draft 1)
+- Status: **Proposed** (draft 2)
+- Review: [round 1](0038-opus-review-round1.md) found seven Majors; draft 2 addresses them and the Minors (§ "Revision history").
 - Date: 2026-12-27
 - Repository baseline: `d81f09d5`
 - Owner decisions of 2026-12-27 are recorded in § "Owner decisions".
-- Tracks [#726](https://github.com/cuzic/ooxml-rs/issues/726) (§ "Rust gaps", G1–G10)
+- Tracks [#726](https://github.com/cuzic/ooxml-rs/issues/726) (§ "Rust gaps", G1–G11)
 - Depends on [ADR-0001](0001-lossless-round-trip-architecture.md) (locality),
   ADR-0007/0011/0015 (Word template filling, structure, review features; on their PR branches),
   [ADR-0021](0021-xlsx-browser-js-compatibility.md) (compatibility-API principles),
@@ -12,6 +13,19 @@
   [ADR-0037](0037-pptxgenjs-compatible-api.md) (the PptxGenJS line this ADR follows closely)
 - Does not depend on ADR-0025 (#196, blank Word documents); see § 3.
 - Spike: `spikes/0038-docxjs/` (S1, not yet run; every number this ADR leaves open is measured there)
+
+## Revision history
+
+- **Draft 2** (round 1): M1 — `TableOfContents` entries are generated as upstream does (G10, §1b);
+  in `load` the TOC is written empty and refreshed by Word. M2 — § 4 rewritten with the direction
+  of the section break stated, optional section fields meaning "inherit", and bases that end in a
+  table, a content control or a section break. M3 — implicit style references and the default bullet
+  numbering are resolved by built-in name in `load` (§ 4). M4 — replacing default styles is a plan
+  operation for blank documents and G7 gains it. M5 — `instance`/`restart` produce numbering
+  instances with per-level start overrides (G6, plan `nums`). M6 — write gates in `load` (§ 4).
+  M7 — demos are classified by classes **and** options against the generated contract. Minors:
+  m1 `created` only for blank documents (criterion 11); m2 custom properties out of M1; m3 settings
+  writes gathered in G11, `even` headers in `load`; m4 rounding checked in S1; m5 G3/G8 wording.
 
 ## Context
 
@@ -173,19 +187,25 @@ JSON text plus bytes) is decided by S1, as in ADR-0037.
   "base": { "sha256": "…" },                     // null for blank
   "created": "2026-12-27T09:30:00Z",
   "props": { "title": "…", "creator": "…", "description": "…", "keywords": "…" },  // loaded: explicit only
-  "settings": { "updateFields": true, "evenAndOddHeaders": false, "defaultTabStop": 720 },
-  "styles": { "docDefaults": { … }, "add": [ { "id": "MyStyle", "type": "paragraph", "name": "…", "basedOn": "Normal", "pPr": { … }, "rPr": { … } } ] },
-  "numbering": [ { "ref": "my-list", "levels": [ { "ilvl": 0, "fmt": "decimal", "text": "%1.", "start": 1, "jc": "left", "pPr": { … }, "rPr": { … } } ] } ],
+  "settings": { "updateFields": true, "evenAndOddHeaders": false, "defaultTabStop": 720 },   // null = keep
+  "styles": { "docDefaults": { … },                  // blank only
+              "replace": [ { "id": "Heading1", "pPr": { … }, "rPr": { … } } ],   // blank only (§ 3)
+              "add": [ { "id": "MyStyle", "type": "paragraph", "name": "…", "basedOn": "Normal", "next": null, "link": null, "quickFormat": true, "pPr": { … }, "rPr": { … } } ] },
+  "abstractNums": [ { "ref": "my-list", "levels": [ { "ilvl": 0, "fmt": "decimal", "text": "%1.", "start": 1, "jc": "left", "pPr": { … }, "rPr": { … } } ] } ],
+  "nums": [ { "abstract": 0, "startOverrides": [ [0, 1], [1, 1] ] } ],   // one per (reference, instance) and per restart, computed in JS
+
   "footnotes": [ { "key": "1", "blocks": [ … ] } ],
   "sections": [
+    // Every field is optional; in `load` an omitted field keeps the base's last-section value (§ 4).
+    // For a blank document JS fills upstream's defaults, so Rust never sees an omitted field there.
     { "page": { "w": 11906, "h": 16838, "orient": "portrait", "margin": { "top": 1440, … } },
       "type": "nextPage", "titlePage": false, "columns": { "count": 1, "space": 708 },
       "pageNumbers": { "start": null, "fmt": "decimal" },
-      "headers": { "default": { "blocks": [ … ] }, "first": null, "even": null },
+      "headers": { "default": { "blocks": [ … ] }, "first": null, "even": null },   // null = no reference written
       "footers": { … },
       "blocks": [
         { "kind": "paragraph", "style": "Heading1", "pPr": { "jc": "center", "spacing": { … }, "ind": { … },
-            "numbering": { "ref": "my-list", "ilvl": 0, "instance": 0 }, "pageBreakBefore": false, "keepNext": false,
+            "numbering": { "num": 0, "ilvl": 0 },   // "custom": true paragraphs get no ListParagraph style "pageBreakBefore": false, "keepNext": false,
             "border": { … }, "shading": { … }, "tabs": [ … ] },
           "inlines": [
             { "kind": "run", "text": "Hello", "rPr": { "b": true, "i": false, "u": "single", "color": "FF0000", "sz": 24, "font": { "ascii": "Arial" } } },
@@ -198,7 +218,7 @@ JSON text plus bytes) is decided by S1, as in ADR-0037.
         { "kind": "table", "width": { … }, "columnWidths": [ … ], "layout": "autofit", "borders": { … },
           "rows": [ { "height": null, "header": false, "cantSplit": false,
                       "cells": [ { "width": { … }, "span": 1, "vMerge": null, "shading": { … }, "vAlign": "top", "blocks": [ … ] } ] } ] },
-        { "kind": "toc", "alias": "Table of Contents", "range": "1-5", "hyperlink": true }
+        { "kind": "toc", "alias": "Table of Contents", "switches": { "range": "1-5", "hyperlink": true, … }, "fill": "fromHeadings" /* or "empty" */ }
       ] }
   ]
 }
@@ -206,6 +226,24 @@ JSON text plus bytes) is decided by S1, as in ADR-0037.
 
 The JSON Schema of the plan is generated from the Rust types; a JS unit test checks the
 normalizer's output against it.
+
+### 1b. Table of contents entries
+
+Upstream fills every `TableOfContents` that has no `cachedEntries` at pack time
+(`src/file/document/body/body.ts` `prepForXml` → `fillTablesOfContents`,
+`src/file/table-of-contents/heading-entries.ts`): it collects the headings its switches select,
+adds a bookmark to each (named from the heading's position, avoiding existing names), and writes
+one entry per heading as an `InternalHyperlink` with a `PAGEREF`. This is reproduced:
+
+- **Blank documents**: the plan's `fill: "fromHeadings"`; Rust (G10) collects the headings of the
+  built document, adds the bookmarks and writes the entries with upstream's naming and entry shape.
+  Page numbers are not estimated: the `pageNumbers` option (upstream's layout estimator) is outside
+  the contract, so entries carry what upstream writes without it, and `updateFields` is set as
+  upstream sets it.
+- **`load`**: `fill: "empty"`. The TOC field is written with no entries and `updateFields` is set,
+  so Word fills it on open. No bookmark is added to the base's headings (§ 4 locality). There is no
+  upstream output to compare against in `load`, so this is not a known difference.
+- `cachedEntries` given by the caller are written as given in both modes.
 
 ### 2. Upstream semantics in JS, OOXML validity in Rust
 
@@ -231,7 +269,14 @@ no random relationship ids, fixed zip times), reviewed as data, and committed un
 
 Upstream varies these parts with options (`styles.default`, `features`, `compatibility`, default
 bullet numbering); the plan carries those as edits applied through ooxml-docx APIs, never as a
-second template. S1 diffs upstream's parts for every demo against the blank base and lists each
+second template.
+
+**Style precedence.** Upstream builds the style list as: its defaults, then `styles.default.*`,
+then `paragraphStyles`/`characterStyles`, a later definition replacing an earlier one with the same
+id (`src/file/file.ts:297-319`). JS resolves this order and emits, for each id that exists in the
+blank base, one `styles.replace` entry (the full definition, replacing the base's pPr/rPr and
+attributes), and for each new id one `styles.add` entry. Rust applies `replace` through G7's
+replace API. `externalStyles` and `externalNumbering` are outside the contract. S1 diffs upstream's parts for every demo against the blank base and lists each
 option that changes a part outside `document.xml`; each needs a plan field or a refusal.
 
 ooxml-docx gains no public `Document::new()` here: the base lives in the Wasm crate. ADR-0025
@@ -241,27 +286,65 @@ a note.
 ### 4. Existing documents: `Document.load`
 
 `await Document.load(bytes, options)` returns a `Document` whose output is the base with
-`options.sections` appended after the existing body. Allowed options: `sections`, `styles.paragraphStyles`,
-`styles.characterStyles`, `numbering`, `footnotes`, and the document properties; any other option is
-refused (`UNSUPPORTED_OPTION`).
+`options.sections` appended after the existing body. Allowed options: `sections`,
+`styles.paragraphStyles`, `styles.characterStyles`, `numbering`, `footnotes`, `endnotes`,
+`features.updateFields`, and the core document properties; any other option is refused
+(`UNSUPPORTED_OPTION`).
 
-- **Sections**: the base's final body `w:sectPr` stays the properties of its last section; Rust
-  inserts a section break so the base keeps its layout, and the appended sections carry their own
-  properties. A section with no `properties` takes the base's last-section page settings from
-  `inspect` (not upstream's A4 defaults). Headers/footers given for an appended section create new
-  parts; omitted ones inherit, as in Word.
-- **Styles** referenced by appended content (`style`, `heading`) must exist in the base or be added
-  by the same call. Adding a style whose id or name exists in the base is refused (`STYLE_EXISTS`);
-  upstream's default styles are not injected into a loaded document. `heading: HEADING_1` resolves
-  to the base's style with the built-in name `heading 1`, refused if absent.
-- **Numbering**: new abstract and concrete numbering get fresh ids; `reference` names are JS-only and
-  never clash with the base. Two `numbering.config` entries with the same `reference` are refused.
-- **Footnotes, bookmarks, ids**: new ids start above the base's maxima; a bookmark name that exists
-  in the base is refused.
-- **Document properties** are written only when assigned (ADR-0037 M4).
-- **Locality**: nothing before the insertion point changes except the section break and the
-  registries (styles, numbering, notes, relationships, content types), which change append-only
-  (ADR-0001 T1/T2, ADR-0011). Test (a) of § "Conformance" checks this with a span diff.
+**Write gates.** `inspect` reports ooxml-docx's write gate for the base (`document.rs:46-55`):
+
+- tracked changes on (`w:trackRevisions`) → refused, `TRACK_CHANGES_ON`;
+- document protection → refused, `DOCUMENT_PROTECTED`;
+- stale-field risk (the base has `TOC`, `PAGEREF`, `REF` and similar fields, `fields.rs:753-786`) →
+  refused with `STALE_FIELDS` unless the caller passes `features: { updateFields: true }`, upstream's
+  own option; then Rust calls `enable_update_fields_on_open` (`styles.rs:260`) before editing, and
+  that `settings.xml` change is one of the registry changes below.
+
+**Sections.** In WordprocessingML the body-level `w:sectPr` describes the document's **last**
+section. Appending therefore works as `insert_section_break` does (`structure.rs:384-`):
+
+1. The base's last section keeps its properties by moving into a section break: Rust copies the
+   body-level `w:sectPr` into the `w:pPr` of the base's last body paragraph. If the base ends in a
+   table, a block content control, or a paragraph that already ends a section, Rust first appends
+   one empty paragraph to carry the break (upstream's `Body.addSection` does the same for a section
+   that does not end in a paragraph). A base with no body-level `w:sectPr` is refused
+   (`NO_SECTION_PROPERTIES`).
+2. Each appended section but the last ends with a paragraph carrying its `w:sectPr`; the body-level
+   `w:sectPr` becomes the last appended section's.
+3. An appended section's omitted fields take the base's last-section values (from `inspect`); a
+   given field replaces it. `titlePage: false` given explicitly removes `w:titlePg`.
+4. Headers and footers: a kind given for an appended section creates a new part and its
+   reference; an omitted kind writes no reference, so Word inherits it from the previous section
+   (ECMA-376 Part 1 §17.10.5). An `even` header or footer is refused (`EVEN_HEADERS_OFF`) unless the
+   base already has `w:evenAndOddHeaders`, because turning it on would change the base's even pages.
+
+**Styles.** Content refers to styles explicitly (`style`, `heading`) and implicitly: upstream uses
+`ListParagraph` for numbered and bulleted paragraphs (`src/file/paragraph/properties.ts:415`),
+`FootnoteReference`/`EndnoteReference` for note references
+(`src/file/footnotes/footnote/run/footnote-ref-run.ts:24`), `Hyperlink` for hyperlinks, and
+`TOC1`–`TOC9` for entries. Every reference is resolved in the base by Word's built-in style name
+(`heading 1`, `List Paragraph`, `footnote reference`, `toc 1`, …; `style_ids_by_name`), so a base
+whose ids are localized still resolves. A built-in style the base lacks is added with upstream's
+definition from the blank base, under upstream's id; if that id is taken by a style of another name,
+the call is refused (`STYLE_CONFLICT`). A style given in `paragraphStyles`/`characterStyles` whose
+id or name exists in the base is refused (`STYLE_EXISTS`); styles of a loaded base are never
+replaced.
+
+**Numbering.** New abstract and concrete numbering get fresh ids above the base's; `reference`
+names are JS-only. The default bullet list upstream always creates is added only when a paragraph
+uses `bullet`. Two `numbering.config` entries with the same `reference` are refused.
+
+**Footnotes, bookmarks, ids**: new ids start above the base's maxima; a bookmark name that exists
+in the base is refused (`BOOKMARK_EXISTS`).
+
+**Document properties** are written only when assigned (ADR-0037 M4); the plan's `created` is then
+written as `dcterms:modified`, and `dcterms:created` is kept.
+
+**Locality.** Outside the appended content, only these change: the base's last body paragraph's
+`w:pPr` (or one appended empty paragraph) for the section break; the body-level `w:sectPr`; and the
+registries — styles (append only), numbering, notes, relationships, content types, and
+`settings.xml` when `updateFields` is set. Test (a) of § "Conformance" checks this with a span diff
+against this list.
 
 ### 5. `patchDocument` (M2)
 
@@ -292,16 +375,17 @@ the gap Issue and goes ahead of the JS units, as #676 did for pptx.
 
 | Id | Gap | Today | Size |
 |---|---|---|---|
-| G1 | Open the blank base; wire `ooxml_core::doc_props` into ooxml-docx (core/app/custom properties) | `doc_props` exists in core, unused by docx | S |
+| G1 | Open the blank base; wire `ooxml_core::doc_props` into ooxml-docx (core and app properties; custom properties are outside M1) | `doc_props` (core/app text only) exists in core, unused by docx | S |
 | G2 | Create a paragraph from runs: multi-run insertion with full `RunFormat` (caps, smallCaps, dstrike, spacing, kern, lang, border, shading) and `ParagraphFormat` (pageBreakBefore, borders, shading, tabs, outline level, widow control, bidi); explicit breaks and tabs | text-only `insert_paragraph`, partial formats (`format.rs:196,225`) | M |
-| G3 | Create a table: widths, layout, borders, shading, cell margins, spans, vertical merge, header row, row height, nested content | edit only (`tables.rs`) | L |
+| G3 | Create a table: widths, layout, borders, shading, cell margins, spans, vertical merge, header row, row height; tables inside cells, headers/footers and notes; first content of an empty container (new cell, new header part, new note) | edit only (`tables.rs`); insertion is relative to an existing paragraph (`structure.rs:306`) | L |
 | G4 | Section properties: page size, orientation, margins, columns, section type, page numbering, title page | `insert_section_break` only (`structure.rs:411`) | L |
 | G5 | Create headers and footers (default/first/even), attach to a section, even-and-odd setting | read and text edit only | L |
-| G6 | Custom numbering: abstractNum with levels (format, text, start, alignment, indent, run props) | two fixed templates (`numbering.rs:121`) | M |
-| G7 | Styles: docDefaults, full pPr/rPr on new styles, `next`/`link`/`quickFormat` | `add_style` with partial props (`styles.rs:341`) | M |
-| G8 | Inline image options: gif and bmp, rotation, flip; content inside table cells, headers and notes | inline PNG/JPEG (`images.rs:213`) | M |
+| G6 | Custom numbering: abstractNum with levels (format, text, start, alignment, indent, run props); a `w:num` on an existing abstractNum with per-level `lvlOverride/startOverride` (upstream `numbering.ts:404-447`) | two fixed templates, one `w:num` without overrides (`numbering.rs:121`) | M |
+| G7 | Styles: docDefaults, full pPr/rPr on new styles, `next`/`link`/`quickFormat`; replace an existing style's definition | `add_style` with partial props, refuses existing ids (`styles.rs:341`) | M |
+| G8 | Inline image options: gif and bmp, rotation, flip; images in table cells, headers/footers and notes (with their own part relationships) | inline PNG/JPEG (`images.rs:213`) | M |
 | G9 | Footnotes and endnotes with block content (formatted paragraphs) | plain-text paragraphs (`notes.rs:103`) | S |
-| G10 | TOC as upstream writes it (SDT wrapper, `\h \z \u`, range, `updateFields` setting) | TOC field exists (`insert_field.rs:116`) | S |
+| G10 | TOC as upstream writes it: SDT wrapper, switches, and entries generated from the built document's headings with bookmarks (§ 1b) | TOC field exists (`insert_field.rs:116`) | M |
+| G11 | Settings writes: `updateFields`, `evenAndOddHeaders`, `defaultTabStop` | `enable_update_fields_on_open` only (`styles.rs:260`) | S |
 
 Hyperlinks, bookmarks, page/numPages/pageRef/seq fields, and find/replace (M2) exist.
 Comments and tracked changes exist in ooxml-docx but are outside M1 (owner decision 5).
@@ -310,12 +394,15 @@ Comments and tracked changes exist in ooxml-docx but are outside M1 (owner decis
 
 - **M1** (`Packer` and `Document.load` for new content): `Document` metadata, `sections` with page
   properties, headers/footers with `PageNumber`, `Paragraph` (text, heading, style, alignment,
-  spacing, indent, numbering/bullet, border, shading, tabs, pageBreakBefore, keep), `TextRun`
+  spacing, indent, numbering/bullet with `instance`, `restart` and `custom`, border, shading, tabs,
+  pageBreakBefore, keep), `TextRun`
   (contract list in the generated table), `Tab`, `PageBreak`, `ImageRun` (inline png/jpg/gif/bmp,
   `transformation`), `Table`/`TableRow`/`TableCell`, `ExternalHyperlink`/`InternalHyperlink`/`Bookmark`,
   `PageReference`, `SequentialIdentifier`, `FootnoteReferenceRun`/`EndnoteReferenceRun` with
   `footnotes`/`endnotes`, `TableOfContents`, `styles` (default, paragraph, character), `numbering`,
   `features.updateFields`, `convertInchesToTwip`/`convertMillimetersToTwip`.
+  Outside M1: `customProperties`, `externalStyles`/`externalNumbering`, paragraph-level numbering
+  definitions (`numbering: { reference, levels }`), `pageNumbers`, floating images.
 - **M2**: `patchDocument` (§ 5); `Document.load` with headers/footers on appended sections, if M1
   ships it without them.
 - **Later, each with its own ADR**: comments, tracked changes, floating images and text boxes,
@@ -332,7 +419,11 @@ Upstream's `demo/` at the pinned tag (183 TypeScript demos, 31 folders), vendore
 is reviewed before it runs; ADR-0037 owner-inbox item 5). Assets: only redistributable ones are
 vendored (the OFL fonts with their licence files, our own images); the sample templates whose
 origin is not stated are replaced by templates we generate. Each demo is classified M1, M2, later or
-not planned by the classes it uses; the classification is generated from the demo source.
+not planned by the classes it uses **and** the options it passes: a demo is M1 only if every class
+and every option path it uses is inside the M1 contract of the generated compatibility table
+(criterion 4); otherwise it takes the latest milestone among them. The classification is generated
+from the demo source and the table, so it changes only when the contract changes; S1 records the
+resulting M1 and M2 lists.
 
 ### Semantic comparison (CI, every PR touching `packages/docx` or `crates/ooxml-docx-wasm`)
 
@@ -351,7 +442,9 @@ S1a). Page count must match.
 
 ### Existing-document tests (the extension)
 
-On at least three fixtures, one made in Word with two sections, headers/footers and a custom list:
+On at least three fixtures, one made in Word with two sections, headers/footers, a custom list and
+a table of contents (so the stale-field gate and `updateFields` are exercised), and one that ends in
+a table:
 (a) appended output's spans before the insertion point are unchanged except § 4's registries;
 (b) python-docx reads base content unchanged; (c) Word opens without repair (milestones);
 (d) each § 4 refusal leaves no output and the base unchanged.
@@ -369,10 +462,13 @@ each M1/M2 unit PR.
 2. Upstream's determinism in practice: which ids, dates and zip fields differ between two runs of
    the same demo; the normalization the dump needs.
 3. Rendering noise and the threshold for Word documents in LibreOffice (page-level).
-4. Universal-measure strings: python-docx and LibreOffice behaviour on `w:w="1in"` and the like.
+4. Universal-measure strings: python-docx and LibreOffice behaviour on `w:w="1in"` and the like,
+   and python-docx's rounding, so the dump compares both sides with the same conversion (or a
+   ±1-twip tolerance recorded in `known-differences.json`).
 5. Wasm size (raw, gzip), initialization and `Packer` time on the demos and on a 200-page
    loaded document.
-6. Initial scores: the python-docx dump of upstream's outputs for every demo, classified M1/M2.
+6. Initial scores: the python-docx dump of upstream's outputs for every demo, and the generated
+   M1/M2 classification with its counts.
 
 ## Alternatives and consequences
 
@@ -405,9 +501,13 @@ each M1/M2 unit PR.
 7. The existing-document tests (a)–(d) pass on three fixtures, one made in Word.
 8. The installed-tarball checks of ADR-0021 criteria 2 and 6 pass for the new entry.
 9. Word opens the milestone outputs without repair.
-10. New public Rust APIs (G1–G10) are recorded in the ADR notes of the area they extend.
-11. No code path of `ooxml-docx-wasm` reaches `SystemTime::now()`; the output's `dcterms:created`
-    equals the plan's `created`; two builds of the same plan are byte-identical.
+10. New public Rust APIs (G1–G11) are recorded in the ADR notes of the area they extend.
+11. No code path of `ooxml-docx-wasm` reaches `SystemTime::now()`; for a blank document the
+    output's `dcterms:created` and `dcterms:modified` equal the plan's `created` (for `load`, § 4);
+    two builds of the same plan are byte-identical.
+12. `load` tests: each write-gate outcome, each section-append shape of § 4 (ends in a paragraph, a
+    table, a content control, a section-ending paragraph; no body `w:sectPr`), inherited and given
+    header kinds, built-in style resolution with a localized base, and each § 4 refusal code.
 
 ## Open questions
 
