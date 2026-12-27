@@ -176,6 +176,24 @@
   shape id and the slide's existing field ids). Codegen grows by
   `a:CT_ShapeLocking/a:spLocks` (`dml::ShapeLocks`). Out of scope, as
   in the task: `dt`/`ftr`, `p:hf`, bulk application, number formatting.
+- **Post-acceptance note (2026-12-27, G1b pictures, §4.5).**
+  `SlideMut::add_svg_picture(rect, svg, png)` stores the PNG fallback
+  in the ordinary blip and the SVG in its `asvg:svgBlip` extension.
+  Both use the existing media and relationship deduplication rules in
+  one transaction. Automatic dimensions come from the PNG header.
+  `SlideMut::add_picture_with_options(rect, bytes, PictureOptions)`
+  accepts an optional SVG, a `PictureCrop` in thousandths of a percent
+  and `PictureGeometry::{Rect, RoundRect, Ellipse}`. Rect is the default.
+  PptxGenJS 4.0.1 uses Ellipse for rounding. Crop edges are unsigned.
+  Each opposing pair must sum to less than 100000 or the operation
+  returns `ValueOutOfRange`.
+  Invalid UTF-8/XML, a non-SVG root, DTDs, stylesheet processing
+  instructions, non-data hrefs and a non-PNG fallback return
+  `UnsupportedImage`. CSS in styles and URL-bearing presentation
+  attributes refuses URLs, imports and escapes. These are G1b's Rust
+  input rules. ADR-0037 §2 requires separate validation for the JS plan
+  because it permits local fragments and rejects data URLs. Embedded
+  data is opaque to this API. All refusals precede package mutation.
 - **Post-acceptance note (2026-12-26, picture follow-up, G1):**
   `SlideMut::add_picture(rect, bytes)` and
   `ShapeMut::set_alt_text(Option<&str>)` (§4.5). Anything the magic

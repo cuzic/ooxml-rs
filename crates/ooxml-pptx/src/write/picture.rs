@@ -25,6 +25,46 @@ use crate::refs::SlideRefs;
 use crate::resolve::Rect;
 use crate::slides::next_shape_id_in_part;
 
+#[cfg(test)]
+mod svg_tests;
+
+// Private markers for creation only. The generated parent slots already
+// include these QNames. Reuse the matching DrawingML attribute models.
+use ooxml_core::{AttrSpec, ChildOf, Content, QName, Slot};
+
+enum SourceRectangle {}
+impl ElementSpec for SourceRectangle {
+    const QNAME: QName = QName::new(A_NS, "srcRect");
+    const SDK_NAME: &'static str = "a:CT_RelativeRect/a:srcRect";
+    const ATTRS: &'static [AttrSpec] = dml::FillRectangle::ATTRS;
+    const CONTENT: Content = dml::FillRectangle::CONTENT;
+}
+impl ChildOf<pml::BlipFill> for SourceRectangle {}
+
+enum BlipExtensionList {}
+impl ElementSpec for BlipExtensionList {
+    const QNAME: QName = dml::ExtensionList::QNAME;
+    const SDK_NAME: &'static str = "a:CT_BlipExtensionList/a:extLst";
+    const ATTRS: &'static [AttrSpec] = &[];
+    const CONTENT: Content = dml::ExtensionList::CONTENT;
+}
+impl ChildOf<dml::Blip> for BlipExtensionList {}
+
+enum BlipExtension {}
+impl ElementSpec for BlipExtension {
+    const QNAME: QName = dml::Extension::QNAME;
+    const SDK_NAME: &'static str = "a:CT_BlipExtension/a:ext";
+    const ATTRS: &'static [AttrSpec] = dml::Extension::ATTRS;
+    const CONTENT: Content = Content::Slots(&[Slot {
+        names: &[dml::SVGBlip::QNAME],
+        wildcard: None,
+        max_each: Some(1),
+        max_total: Some(1),
+    }]);
+}
+impl ChildOf<BlipExtensionList> for BlipExtension {}
+impl ChildOf<BlipExtension> for dml::SVGBlip {}
+
 const EMU_PER_INCH: u64 = 914_400;
 
 /// What the magic bytes and the header say.
@@ -208,6 +248,93 @@ pub(crate) fn ensure_image_media(
     Ok((target, rid))
 }
 
+/// Fractions trimmed from each edge in thousandths of a percent.
+/// Opposite edges must total less than 100_000.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct PictureCrop {
+    pub left: u32,
+    pub top: u32,
+    pub right: u32,
+    pub bottom: u32,
+}
+
+/// Outline used to clip a picture.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum PictureGeometry {
+    #[default]
+    Rect,
+    RoundRect,
+    Ellipse,
+}
+
+/// Optional settings for a newly added picture.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct PictureOptions<'a> {
+    pub crop: Option<PictureCrop>,
+    pub geometry: PictureGeometry,
+    /// When present, the raster argument must be the PNG fallback.
+    pub svg: Option<&'a [u8]>,
+}
+
+fn safe_css(css: &str) -> bool {
+    // Refuse CSS escapes rather than guessing how a viewer decodes identifiers.
+    if css.contains('\\') {
+        return false;
+    }
+    let mut compact = String::new();
+    let mut rest = css;
+    while let Some((prefix, comment)) = rest.split_once("/*") {
+        compact.push_str(prefix);
+        let Some((_, suffix)) = comment.split_once("*/") else {
+            return false;
+        };
+        rest = suffix;
+    }
+    compact.push_str(rest);
+    compact.retain(|c| !c.is_ascii_whitespace());
+    compact.make_ascii_lowercase();
+    !compact.contains("url(") && !compact.contains("@import")
+}
+
+fn validate_svg(bytes: &[u8]) -> Result<()> {
+    let text = str::from_utf8(bytes).map_err(|_| Error::UnsupportedImage)?;
+    // roxmltree disables DTDs by default and resolves XML character references.
+    let xml = roxmltree::Document::parse(text).map_err(|_| Error::UnsupportedImage)?;
+    let root = xml.root_element();
+    if root.tag_name().name() != "svg"
+        || !matches!(root.tag_name().namespace(), None | Some("http://www.w3.org/2000/svg"))
+    {
+        return Err(Error::UnsupportedImage);
+    }
+    for node in xml.descendants() {
+        if node.pi().is_some_and(|pi| pi.target.eq_ignore_ascii_case("xml-stylesheet")) {
+            return Err(Error::UnsupportedImage);
+        }
+        if !node.is_element() {
+            continue;
+        }
+        for attr in node.attributes() {
+            let value = attr.value();
+            let valid = match attr.name() {
+                "href" => value.trim().get(..5).is_some_and(|s| s.eq_ignore_ascii_case("data:")),
+                "style" | "fill" | "stroke" | "filter" | "clip-path" | "mask" | "cursor"
+                | "marker" | "marker-start" | "marker-mid" | "marker-end" => safe_css(value),
+                _ => true,
+            };
+            if !valid {
+                return Err(Error::UnsupportedImage);
+            }
+        }
+        if node.tag_name().name() == "style" {
+            let css: String = node.descendants().filter(|n| n.is_text()).filter_map(|n| n.text()).collect();
+            if !safe_css(&css) {
+                return Err(Error::UnsupportedImage);
+            }
+        }
+    }
+    Ok(())
+}
+
 impl SlideMut<'_> {
     /// Adds a picture at the front of this slide's z-order (ADR-0012 §4.5).
     ///
@@ -225,6 +352,17 @@ impl SlideMut<'_> {
     /// unreadable comment part, a missing or ambiguous shape tree, or an
     /// indeterminate z-order also refuses before the slide changes.
     pub fn add_picture(&mut self, rect: Rect, bytes: &[u8]) -> Result<ShapeMut<'_>> {
+        self.add_picture_with_options(rect, bytes, PictureOptions::default())
+    }
+
+    /// Adds a UTF-8 SVG with a PNG fallback. Automatic sizing uses the PNG.
+    /// DTDs, non-data hrefs and CSS URLs/imports return Error::UnsupportedImage.
+    pub fn add_svg_picture(&mut self, rect: Rect, svg: &[u8], png: &[u8]) -> Result<ShapeMut<'_>> {
+        self.add_picture_with_options(rect, png, PictureOptions { svg: Some(svg), ..Default::default() })
+    }
+
+    /// Adds a picture with optional clipping, cropping and SVG source.
+    pub fn add_picture_with_options(&mut self, rect: Rect, bytes: &[u8], options: PictureOptions<'_>) -> Result<ShapeMut<'_>> {
         insert_picture(
             &mut self.doc,
             &self.refs,
@@ -232,7 +370,7 @@ impl SlideMut<'_> {
             &mut *self.tables,
             SheetId::Slide(self.info.slide_id),
             rect,
-            bytes,
+            (bytes, options),
         )
     }
 }
@@ -246,9 +384,21 @@ pub(crate) fn insert_picture<'s>(
     tables: &'s mut super::table::TableSession,
     sheet: SheetId,
     rect: Rect,
-    bytes: &[u8],
+    (bytes, options): (&[u8], PictureOptions<'_>),
 ) -> Result<ShapeMut<'s>> {
     let info = sniff(bytes).ok_or(Error::UnsupportedImage)?;
+    if let Some(svg) = options.svg {
+        if info.ext != "png" {
+            return Err(Error::UnsupportedImage);
+        }
+        validate_svg(svg)?;
+    }
+    if let Some(crop) = options.crop
+        && (crop.left.saturating_add(crop.right) >= 100_000
+            || crop.top.saturating_add(crop.bottom) >= 100_000)
+    {
+        return Err(Error::ValueOutOfRange { what: "picture crop" });
+    }
     let rect = if rect.cx == 0 && rect.cy == 0 {
         let (cx, cy) = info.emu();
         Rect {
@@ -271,6 +421,13 @@ pub(crate) fn insert_picture<'s>(
     let mut plan = RegistryPlan::new(package);
     let (_, rid) = ensure_image_media(&mut plan, package, name, &info, bytes)?;
 
+    let svg_rid = if let Some(svg) = options.svg {
+        let vector = ImageInfo { content_type: "image/svg+xml", ext: "svg", ..info };
+        Some(ensure_image_media(&mut plan, package, name, &vector, svg)?.1)
+    } else {
+        None
+    };
+
     let root = staged.root();
     let csld = direct_child::<pml::CommonSlideData>(root)?;
     let tree =
@@ -278,7 +435,7 @@ pub(crate) fn insert_picture<'s>(
     let shape_path = {
         let mut tree = staged.lens_mut_at::<pml::ShapeTree>(&[csld, tree])?;
         let mut pic = tree.insert_with_ns::<pml::Picture>(&[NsDecl::new("a", A_NS), NsDecl::new("r", R_NS)])?;
-        fill_picture(&mut pic, id, rect, &rid)?;
+        fill_picture(&mut pic, id, rect, &rid, svg_rid.as_deref(), options)?;
         pic.path().to_vec()
     };
     // As in `add_text_box`: the ranked append may place the new picture
@@ -308,7 +465,7 @@ pub(crate) fn insert_picture<'s>(
     })
 }
 
-fn fill_picture(pic: &mut LensMut<'_, pml::Picture>, id: u32, rect: Rect, rid: &str) -> Result<()> {
+fn fill_picture(pic: &mut LensMut<'_, pml::Picture>, id: u32, rect: Rect, rid: &str, svg_rid: Option<&str>, options: PictureOptions<'_>) -> Result<()> {
     let mut nonvisual = pic.insert::<pml::NonVisualPictureProperties>()?;
     let mut identity = nonvisual.insert::<pml::NonVisualDrawingProperties>()?;
     identity.set_attr(
@@ -326,13 +483,37 @@ fn fill_picture(pic: &mut LensMut<'_, pml::Picture>, id: u32, rect: Rect, rid: &
     nonvisual.insert::<pml::ApplicationNonVisualDrawingProperties>()?;
 
     let mut fill = pic.insert::<pml::BlipFill>()?;
-    fill.insert::<dml::Blip>()?.set_attr(dml::Blip::ATTR_R_EMBED, rid)?;
+    let mut blip = fill.insert::<dml::Blip>()?;
+    blip.set_attr(dml::Blip::ATTR_R_EMBED, rid)?;
+    if let Some(svg_rid) = svg_rid {
+        let mut list = blip.insert::<BlipExtensionList>()?;
+        let mut ext = list.insert::<BlipExtension>()?;
+        ext.set_attr(dml::Extension::ATTR_URI, "{96DAC541-7B7A-43D3-8B79-37D633B846F1}")?;
+        ext.insert_with_ns::<dml::SVGBlip>(&[NsDecl::new("asvg", dml::NS_ASVG)])?
+            .set_attr(dml::SVGBlip::ATTR_R_EMBED, svg_rid)?;
+    }
+    if let Some(crop) = options.crop {
+        use dml::FillRectangle as Src;
+        let mut src = fill.insert::<SourceRectangle>()?;
+        for (attr, value) in [
+            (Src::ATTR_L, crop.left),
+            (Src::ATTR_T, crop.top),
+            (Src::ATTR_R, crop.right),
+            (Src::ATTR_B, crop.bottom),
+        ] {
+            src.set_attr(attr, value.format_into(&mut NumBuffer::new()))?;
+        }
+    }
     fill.insert::<dml::Stretch>()?.insert::<dml::FillRectangle>()?;
 
     let mut properties = pic.insert::<pml::ShapeProperties>()?;
     write_box::<_, dml::Offset, dml::Extents>(&mut properties.insert::<dml::Transform2D>()?, rect)?;
     let mut geometry = properties.insert::<dml::PresetGeometry>()?;
-    geometry.set_attr(dml::PresetGeometry::ATTR_PRST, "rect")?;
+    geometry.set_attr(dml::PresetGeometry::ATTR_PRST, match options.geometry {
+        PictureGeometry::Rect => "rect",
+        PictureGeometry::RoundRect => "roundRect",
+        PictureGeometry::Ellipse => "ellipse",
+    })?;
     geometry.insert::<dml::AdjustValueList>()?;
     Ok(())
 }
