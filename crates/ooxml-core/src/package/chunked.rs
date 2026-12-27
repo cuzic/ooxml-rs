@@ -55,6 +55,14 @@ pub(crate) const LEVEL: u32 = 6;
 /// Sizes at or above this are written the old way: the one-entry zip has no zip64.
 pub(crate) const ZIP32_LIMIT: u64 = u32::MAX as u64;
 
+/// Whether a fresh entry of `len` uncompressed bytes needs the ZIP64
+/// `large_file` option: `zip` refuses sizes at or above [`ZIP32_LIMIT`]
+/// without it (its own `ZIP64_BYTES_THR`; the value itself is the
+/// sentinel, so the comparison is `>=`).
+pub(crate) fn needs_large_file(len: u64) -> bool {
+    len >= ZIP32_LIMIT
+}
+
 /// The chunk ranges of `text`, or `None` when it stays one stream.
 #[cfg(test)]
 pub(crate) fn chunk_ranges(text: &[u8], boundaries: ChunkBoundaries) -> Option<Vec<Range<usize>>> {

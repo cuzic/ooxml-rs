@@ -840,10 +840,15 @@ continues to return `None`. Exact-name ZIP lookups are unchanged.
 
 `ooxml_core::doc_props` publishes the `Package`-level core/app text-property key tables, reads, element writes and missing-part creation moved from `ooxml-xlsx`, with unknown-key errors mapped by each format crate.
 Callers validate the key before reading the part, so with a missing or malformed part an unknown key reports the format's key error (xlsx `InvalidSetting`) instead of a part error.
+Issue #689 narrows the shared API to typed `CoreProperty` and `AppProperty` reads and plans. `encode_standard_properties` builds both XML parts for xlsx while field writers and part lookup stay private. The xlsx and pptx string keys are unchanged.
 
 ## Post-acceptance note (2026-12-26) — Fresh-only compression
 
 `Package::to_bytes_with_fresh_compression(compressed)` applies the requested ZIP method only to the parts written fresh in that save (dirty `Parsed`, `Replaced`, added parts); `Raw` and clean `Parsed` parts raw-copy as in `to_bytes` (the pptx `compression` option on a loaded deck, ADR-0037 §6).
+
+## Post-acceptance note (2026-12-27) — ZIP64 on the compression-specifying paths (#707)
+
+`Package::to_bytes_with_compression`, `Package::to_bytes_with_fresh_compression` and `Package::to_bytes_with_deflate_level` write a fresh entry of `u32::MAX` bytes or more with ZIP64 (`large_file`); before, `zip` refused such a save with `Err`. Entries below the threshold are byte-identical to before. Raw-copied entries keep their method and compressed bytes but, as in `to_bytes`, lose a data descriptor (m1, doc and test only). The docs also state that fresh entries ignore `set_deflate_level` and chunk-table reuse (nit1) and that only rewritten directory entries stay `Stored` (nit2).
 
 ## Sources
 

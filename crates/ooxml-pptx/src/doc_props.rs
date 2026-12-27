@@ -21,7 +21,7 @@ impl Presentation {
     /// `lastPrinted`. Returns `None` when the part or the element is absent.
     /// An unknown key is [`Error::UnsupportedContent`].
     pub fn core_text_property(&self, key: &str) -> Result<Option<String>> {
-        let Some(tag) = ooxml_core::doc_props::core_property_tag(key) else {
+        let Some(tag) = ooxml_core::doc_props::CoreProperty::from_key(key) else {
             return Err(unsupported_property(key));
         };
         Ok(ooxml_core::doc_props::core_text_property(&self.pkg, tag)?)
@@ -37,7 +37,7 @@ impl Presentation {
     /// [`ooxml_core::Error::InvalidXmlChar`]. Either refusal leaves the
     /// package byte-identical.
     pub fn set_core_text_property(&mut self, key: &str, value: &str) -> Result<()> {
-        let Some(tag) = ooxml_core::doc_props::core_property_tag(key) else {
+        let Some(tag) = ooxml_core::doc_props::CoreProperty::from_key(key) else {
             return Err(unsupported_property(key));
         };
         match ooxml_core::doc_props::plan_set_core_text_property(&self.pkg, tag, value)? {
@@ -51,7 +51,7 @@ impl Presentation {
     /// `manager`. Returns `None` when the part or the element is absent. An
     /// unknown key is [`Error::UnsupportedContent`].
     pub fn app_text_property(&self, key: &str) -> Result<Option<String>> {
-        let Some(tag) = ooxml_core::doc_props::app_property_tag(key) else {
+        let Some(tag) = ooxml_core::doc_props::AppProperty::from_key(key) else {
             return Err(unsupported_property(key));
         };
         Ok(ooxml_core::doc_props::app_text_property(&self.pkg, tag)?)
@@ -67,7 +67,7 @@ impl Presentation {
     /// [`ooxml_core::Error::InvalidXmlChar`]. Either refusal leaves the
     /// package byte-identical.
     pub fn set_app_text_property(&mut self, key: &str, value: &str) -> Result<()> {
-        let Some(tag) = ooxml_core::doc_props::app_property_tag(key) else {
+        let Some(tag) = ooxml_core::doc_props::AppProperty::from_key(key) else {
             return Err(unsupported_property(key));
         };
         let plan = ooxml_core::doc_props::plan_set_app_text_property(&self.pkg, tag, value)?;
