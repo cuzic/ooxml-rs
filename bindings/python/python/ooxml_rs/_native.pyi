@@ -77,6 +77,14 @@ class Workbook:
     def copy_sheet(self, sheet: _Sheet, new_name: str, position: int | None = ...) -> None: ...
     def set_deflate_level(self, level: int) -> None: ...
     def edit_refusal(self) -> tuple[str, str] | None: ...
+    # ADR-0039 G-R1: rows of per-cell style dicts (None = missing cell). Keys: number_format (str),
+    # font {name|None, size|None, bold, italic, strike, underline, color, family, scheme, charset,
+    # vert_align, outline, shadow, condense, extend}, fill {type: none|pattern|gradient, ...},
+    # border {left, right, top, bottom, diagonal: {style, color}|None, diagonal_up, diagonal_down},
+    # alignment {horizontal, vertical, text_rotation, wrap_text, indent, shrink_to_fit, reading_order}.
+    # A group the Rust types cannot represent is the string "not_expressible". colors:
+    # {"rgb": "AARRGGBB"} | {"theme": int, "tint": float} | {"indexed": int} | {"auto": True}.
+    def cell_styles(self, sheet: _Sheet, ref: _Range) -> list[list[dict[str, Any] | None]]: ...
 
 class Document:
     @staticmethod

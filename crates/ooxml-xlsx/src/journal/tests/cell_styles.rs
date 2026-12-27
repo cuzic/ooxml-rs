@@ -1,0 +1,95 @@
+//! ADR-0039 G-R1: `cell_styles` reads each cell's style per group, as written, with no `xf`
+//! index; a session style reads the same before and after a save.
+
+use std::assert_matches;
+
+use super::fixtures::package;
+use crate::journal::replay::tests::oracle;
+use super::*;
+use crate::journal::op::Api;
+use crate::{
+    Alignment, CellRange, CellStyleRead, DECLARED_FONT_NAME, DECLARED_FONT_SIZE, GroupRead, SheetRef,
+};
+
+/// `cellXfs`: 0 default; 1 a font without name/size; 2 a named style (`xfId=1`) with numFmt 14,
+/// the gray fill and an alignment; 3 a font, a fill and an alignment the types cannot hold;
+/// 4 a custom format; 5 a bold font with name and size.
+fn styles() -> String {
+    r#"<numFmts count="1"><numFmt numFmtId="164" formatCode="0.0%"/></numFmts><fonts count="4"><font><sz val="11"/><name val="Calibri"/></font><font><b/></font><font><b/><foo/></font><font><b/><sz val="9"/><name val="Arial"/></font></fonts><fills count="3"><fill><patternFill patternType="none"/></fill><fill><patternFill patternType="gray125"/></fill><fill><patternFill patternType="solid"><fgColor foo="1"/></patternFill></fill></fills><borders count="1"><border><left/><right/><top/><bottom/><diagonal/></border></borders><cellStyleXfs count="2"><xf numFmtId="0" fontId="0" fillId="0" borderId="0"/><xf numFmtId="0" fontId="3" fillId="0" borderId="0"/></cellStyleXfs><cellXfs count="6"><xf numFmtId="0" fontId="0" fillId="0" borderId="0" xfId="0"/><xf numFmtId="0" fontId="1" fillId="0" borderId="0" xfId="0"/><xf numFmtId="14" fontId="0" fillId="1" borderId="0" xfId="1"><alignment horizontal="center" wrapText="1"/></xf><xf numFmtId="0" fontId="2" fillId="2" borderId="0" xfId="0"><alignment justifyLastLine="1"/></xf><xf numFmtId="164" fontId="0" fillId="0" borderId="0" xfId="0"/><xf numFmtId="0" fontId="3" fillId="0" borderId="0" xfId="0"/></cellXfs><cellStyles count="2"><cellStyle name="Normal" xfId="0" builtinId="0"/><cellStyle name="Other" xfId="1"/></cellStyles><dxfs count="0"/>"#.to_owned()
+}
+
+fn base() -> Vec<u8> {
+    let row = (0..6).map(|s| format!(r#"<c r="{}1" s="{s}"><v>1</v></c>"#, (b'A' + s as u8) as char)).collect::<String>();
+    package(&[("Sheet1", format!("<sheetData><row r=\"1\">{row}</row></sheetData>"))], &[], None, &styles())
+}
+
+fn row1(j: &mut crate::Journal, last: u32) -> Vec<Option<CellStyleRead>> {
+    let r = CellRange { first: CellIndex { row: 0, col: 0 }, last: CellIndex { row: 0, col: last } };
+    j.cell_styles(SheetRef::Index(0), r).unwrap()
+}
+
+#[test]
+fn base_cells_are_read_per_group_as_written() {
+    let mut j = crate::Journal::from_bytes(base()).unwrap();
+    let all = row1(&mut j, 6);
+    assert_eq!(all.len(), 7);
+    assert_eq!(all[6], None, "a missing cell");
+    let s = |i: usize| all[i].clone().unwrap();
+    // default
+    assert_eq!(s(0).num_fmt, "General");
+    assert_matches!(&s(0).fill, GroupRead::Value(Fill::NoFill));
+    assert_eq!(s(0).alignment, GroupRead::Value(Alignment::default()));
+    // a font with only `<b/>`: name and size stay absent
+    let GroupRead::Value(f) = s(1).font else { panic!("font") };
+    assert!(f.font.bold && f.font.name.is_empty());
+    assert_eq!(f.fields & (DECLARED_FONT_NAME | DECLARED_FONT_SIZE), 0);
+    // under a named style (xfId=1): its own groups as written, the named style not merged
+    let named = s(2);
+    assert_eq!(named.num_fmt, "mm-dd-yy");
+    let GroupRead::Value(f) = &named.font else { panic!("font") };
+    assert_eq!(f.font.name, "Calibri");
+    assert_matches!(&named.fill, GroupRead::Value(Fill::Pattern { pattern, .. }) if pattern == "gray125");
+    assert_matches!(&named.alignment, GroupRead::Value(a) if a.horizontal.as_deref() == Some("center") && a.wrap);
+    // not expressible groups are never defaulted
+    let bad = s(3);
+    assert_eq!(bad.font, GroupRead::NotExpressible);
+    assert_eq!(bad.fill, GroupRead::NotExpressible);
+    assert_eq!(bad.alignment, GroupRead::NotExpressible);
+    assert_matches!(bad.border, GroupRead::Value(_));
+    assert_eq!(s(4).num_fmt, "0.0%");
+    let GroupRead::Value(f) = s(5).font else { panic!("font") };
+    assert_eq!((f.font.name.as_str(), f.fields), ("Arial", DECLARED_FONT_NAME | DECLARED_FONT_SIZE));
+}
+
+#[test]
+fn a_session_style_reads_the_same_after_a_save_and_reopen() {
+    let mut j = Journal::open(oracle()).unwrap();
+    let put = |j: &mut Journal, op| j.append(Api::Native, op).unwrap();
+    put(&mut j, c1("A2", CellCall::Font(italic())));
+    put(&mut j, c1("A2", CellCall::Fill(red())));
+    put(&mut j, c1("A2", CellCall::NumFormat("0.0".into())));
+    let range = CellRange { first: at("A1"), last: at("C3") };
+    let before = j.cell_styles(0, range).unwrap();
+    let a2 = before[3].clone().unwrap();
+    assert_eq!(a2.num_fmt, "0.0");
+    assert_matches!(&a2.font, GroupRead::Value(f) if f.font.italic);
+    assert_matches!(&a2.fill, GroupRead::Value(Fill::Pattern { fg: Some(c), .. }) if *c == Color::rgb(0xFF0000));
+    let bytes = j.save().unwrap();
+    let mut j2 = Journal::open(bytes).unwrap();
+    assert_eq!(j2.cell_styles(0, range).unwrap(), before);
+    assert_eq!(j.cell_styles(0, range).unwrap(), before, "and the saved session itself");
+}
+
+#[test]
+fn refusals_leave_the_save_byte_identical() {
+    let mut j = crate::Journal::from_bytes(base()).unwrap();
+    let before = j.to_bytes().unwrap();
+    let r = CellRange { first: CellIndex { row: 0, col: 0 }, last: CellIndex { row: 0, col: 1 } };
+    assert_matches!(j.cell_styles(SheetRef::Name("Nope"), r), Err(crate::Error::NoSuchSheet(_)));
+    assert_matches!(j.cell_styles(SheetRef::Index(9), r), Err(crate::Error::NoSuchSheet(_)));
+    let bad = CellRange { first: CellIndex { row: 0, col: 0 }, last: CellIndex { row: 2_000_000, col: 0 } };
+    assert!(j.cell_styles(SheetRef::Index(0), bad).is_err());
+    let huge = CellRange { first: CellIndex { row: 0, col: 0 }, last: CellIndex { row: 1_048_575, col: 16_383 } };
+    assert_matches!(j.cell_styles(SheetRef::Index(0), huge), Err(crate::Error::RangeTooLarge { .. }));
+    assert_eq!(j.to_bytes().unwrap(), before);
+}
