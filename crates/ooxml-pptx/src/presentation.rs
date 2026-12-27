@@ -125,8 +125,8 @@ impl Presentation {
     /// built output, so every part uses the requested method. A deck
     /// opened from a file keeps the input's method (and bytes) for every
     /// part the session did not rewrite; only rewritten parts (edited,
-    /// replaced, added) use the requested method. Directory entries stay
-    /// `Stored` either way.
+    /// replaced, added) use the requested method. A rewritten directory
+    /// entry stays `Stored` either way.
     pub fn to_bytes_with_compression(&self, compressed: bool) -> Result<Vec<u8>> {
         if self.from_template {
             Ok(self.pkg.to_bytes_with_compression(compressed)?)
