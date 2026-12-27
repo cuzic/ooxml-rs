@@ -1,0 +1,754 @@
+{
+  "_comment": [
+    "ooxml-rs の自律ループのキュー。形式は herdr-cocla loop（~/handoffs/autoloop-spec-20261227.md）。説明は .loop/README.md。",
+    "ドライバはマージしない。PR のマージは Claude の .claude/skills/merge-pr か owner が行う。",
+    "m1u1–m1u3 は PR #703 <- #705 <- #708 の積み上げ。マージは s1b（owner-inbox 1）の後で、ドライバは触らない。"
+  ],
+  "max_parallel": 3,
+  "tasks": [
+    {
+      "id": "s1b",
+      "spec": "docs/tasks/s1b.md",
+      "depends_on": [],
+      "targets": [
+        "muse",
+        "codex",
+        "sonnet"
+      ],
+      "verify": "",
+      "protect": [
+        ".github/**",
+        "tools/**",
+        "packages/*/test/ci-*.sh",
+        "crates/*/tests/oracle/**",
+        "existing files under crates/*/tests/** and packages/pptx/test/** (new files allowed)"
+      ],
+      "allowed_paths": [],
+      "review": "codex",
+      "state": "blocked_owner",
+      "attempts": 0,
+      "history": [],
+      "note": "owner-inbox 1。#703 のマージ条件。"
+    },
+    {
+      "id": "m1u1",
+      "spec": "docs/tasks/m1u1.md",
+      "depends_on": [
+        "s1b"
+      ],
+      "targets": [
+        "muse",
+        "codex",
+        "sonnet"
+      ],
+      "verify": "",
+      "protect": [
+        ".github/**",
+        "tools/**",
+        "packages/*/test/ci-*.sh",
+        "crates/*/tests/oracle/**",
+        "existing files under crates/*/tests/** and packages/pptx/test/** (new files allowed)"
+      ],
+      "allowed_paths": [],
+      "review": "codex",
+      "state": "pr_open",
+      "attempts": 0,
+      "history": [],
+      "note": "PR #703"
+    },
+    {
+      "id": "m1u2",
+      "spec": "docs/tasks/m1u2.md",
+      "depends_on": [
+        "m1u1"
+      ],
+      "targets": [
+        "muse",
+        "codex",
+        "sonnet"
+      ],
+      "verify": "",
+      "protect": [
+        ".github/**",
+        "tools/**",
+        "packages/*/test/ci-*.sh",
+        "crates/*/tests/oracle/**",
+        "existing files under crates/*/tests/** and packages/pptx/test/** (new files allowed)"
+      ],
+      "allowed_paths": [],
+      "review": "codex",
+      "state": "pr_open",
+      "attempts": 0,
+      "history": [],
+      "note": "PR #705"
+    },
+    {
+      "id": "m1u3",
+      "spec": "docs/tasks/m1u3.md",
+      "depends_on": [
+        "m1u2"
+      ],
+      "targets": [
+        "muse",
+        "codex",
+        "sonnet"
+      ],
+      "verify": "",
+      "protect": [
+        ".github/**",
+        "tools/**",
+        "packages/*/test/ci-*.sh",
+        "crates/*/tests/oracle/**",
+        "existing files under crates/*/tests/** and packages/pptx/test/** (new files allowed)"
+      ],
+      "allowed_paths": [],
+      "review": "codex",
+      "state": "pr_open",
+      "attempts": 0,
+      "history": [],
+      "note": "PR #708"
+    },
+    {
+      "id": "m1u4",
+      "spec": "docs/tasks/m1u4.md",
+      "depends_on": [
+        "m1u3"
+      ],
+      "targets": [
+        "muse",
+        "codex",
+        "sonnet"
+      ],
+      "verify": "export PATH=\"$HOME/.cargo/bin:$PATH\" CARGO_BUILD_JOBS=8; tools/heavy.sh cargo test -p ooxml-pptx-wasm -p ooxml-pptx --all-features && tools/heavy.sh cargo clippy -p ooxml-pptx-wasm -p ooxml-pptx --all-targets --all-features -- -D warnings && tools/heavy.sh cargo xtask codegen --check && node --test packages/pptx/test/pptxgenjs-*.test.mjs",
+      "protect": [
+        ".github/**",
+        "tools/**",
+        "packages/*/test/ci-*.sh",
+        "crates/*/tests/oracle/**",
+        "existing files under crates/*/tests/** and packages/pptx/test/** (new files allowed)"
+      ],
+      "allowed_paths": [
+        "crates/ooxml-pptx-wasm/**",
+        "packages/pptx/src/**",
+        "packages/pptx/test/**",
+        "packages/pptx/pptxgenjs-option-contracts.mjs",
+        "packages/pptx/build.sh",
+        "packages/pptx/package.json",
+        "docs/adr/0037-pptxgenjs-compatible-api.md"
+      ],
+      "review": "codex",
+      "state": "todo",
+      "attempts": 0,
+      "history": []
+    },
+    {
+      "id": "m1u5",
+      "spec": "docs/tasks/m1u5.md",
+      "depends_on": [
+        "m1u3"
+      ],
+      "targets": [
+        "muse",
+        "codex",
+        "sonnet"
+      ],
+      "verify": "export PATH=\"$HOME/.cargo/bin:$PATH\" CARGO_BUILD_JOBS=8; tools/heavy.sh cargo test -p ooxml-pptx-wasm -p ooxml-pptx --all-features && tools/heavy.sh cargo clippy -p ooxml-pptx-wasm -p ooxml-pptx --all-targets --all-features -- -D warnings && tools/heavy.sh cargo xtask codegen --check && node --test packages/pptx/test/pptxgenjs-*.test.mjs",
+      "protect": [
+        ".github/**",
+        "tools/**",
+        "packages/*/test/ci-*.sh",
+        "crates/*/tests/oracle/**",
+        "existing files under crates/*/tests/** and packages/pptx/test/** (new files allowed)"
+      ],
+      "allowed_paths": [
+        "crates/ooxml-pptx-wasm/**",
+        "packages/pptx/src/**",
+        "packages/pptx/test/**",
+        "packages/pptx/pptxgenjs-option-contracts.mjs",
+        "packages/pptx/build.sh",
+        "packages/pptx/package.json",
+        "docs/adr/0037-pptxgenjs-compatible-api.md"
+      ],
+      "review": "codex",
+      "state": "todo",
+      "attempts": 0,
+      "history": []
+    },
+    {
+      "id": "m1u6",
+      "spec": "docs/tasks/m1u6.md",
+      "depends_on": [
+        "m1u3"
+      ],
+      "targets": [
+        "muse",
+        "codex",
+        "sonnet"
+      ],
+      "verify": "export PATH=\"$HOME/.cargo/bin:$PATH\" CARGO_BUILD_JOBS=8; tools/heavy.sh cargo test -p ooxml-pptx-wasm -p ooxml-pptx --all-features && tools/heavy.sh cargo clippy -p ooxml-pptx-wasm -p ooxml-pptx --all-targets --all-features -- -D warnings && tools/heavy.sh cargo xtask codegen --check && node --test packages/pptx/test/pptxgenjs-*.test.mjs",
+      "protect": [
+        ".github/**",
+        "tools/**",
+        "packages/*/test/ci-*.sh",
+        "crates/*/tests/oracle/**",
+        "existing files under crates/*/tests/** and packages/pptx/test/** (new files allowed)"
+      ],
+      "allowed_paths": [
+        "crates/ooxml-pptx-wasm/**",
+        "packages/pptx/src/**",
+        "packages/pptx/test/**",
+        "packages/pptx/pptxgenjs-option-contracts.mjs",
+        "packages/pptx/build.sh",
+        "packages/pptx/package.json",
+        "docs/adr/0037-pptxgenjs-compatible-api.md"
+      ],
+      "review": "codex",
+      "state": "todo",
+      "attempts": 0,
+      "history": []
+    },
+    {
+      "id": "m1u7",
+      "spec": "docs/tasks/m1u7.md",
+      "depends_on": [
+        "m1u3"
+      ],
+      "targets": [
+        "muse",
+        "codex",
+        "sonnet"
+      ],
+      "verify": "export PATH=\"$HOME/.cargo/bin:$PATH\" CARGO_BUILD_JOBS=8; tools/heavy.sh cargo test -p ooxml-pptx-wasm -p ooxml-pptx --all-features && tools/heavy.sh cargo clippy -p ooxml-pptx-wasm -p ooxml-pptx --all-targets --all-features -- -D warnings && tools/heavy.sh cargo xtask codegen --check && node --test packages/pptx/test/pptxgenjs-*.test.mjs",
+      "protect": [
+        ".github/**",
+        "tools/**",
+        "packages/*/test/ci-*.sh",
+        "crates/*/tests/oracle/**",
+        "existing files under crates/*/tests/** and packages/pptx/test/** (new files allowed)"
+      ],
+      "allowed_paths": [
+        "crates/ooxml-pptx-wasm/**",
+        "packages/pptx/src/**",
+        "packages/pptx/test/**",
+        "packages/pptx/pptxgenjs-option-contracts.mjs",
+        "packages/pptx/build.sh",
+        "packages/pptx/package.json",
+        "docs/adr/0037-pptxgenjs-compatible-api.md"
+      ],
+      "review": "codex",
+      "state": "todo",
+      "attempts": 0,
+      "history": []
+    },
+    {
+      "id": "m1u8",
+      "spec": "docs/tasks/m1u8.md",
+      "depends_on": [
+        "m1u3"
+      ],
+      "targets": [
+        "muse",
+        "codex",
+        "sonnet"
+      ],
+      "verify": "export PATH=\"$HOME/.cargo/bin:$PATH\" CARGO_BUILD_JOBS=8; tools/heavy.sh cargo test -p ooxml-pptx-wasm -p ooxml-pptx --all-features && tools/heavy.sh cargo clippy -p ooxml-pptx-wasm -p ooxml-pptx --all-targets --all-features -- -D warnings && tools/heavy.sh cargo xtask codegen --check && node --test packages/pptx/test/pptxgenjs-*.test.mjs",
+      "protect": [
+        ".github/**",
+        "tools/**",
+        "packages/*/test/ci-*.sh",
+        "crates/*/tests/oracle/**",
+        "existing files under crates/*/tests/** and packages/pptx/test/** (new files allowed)"
+      ],
+      "allowed_paths": [
+        "crates/ooxml-pptx-wasm/**",
+        "packages/pptx/src/**",
+        "packages/pptx/test/**",
+        "packages/pptx/pptxgenjs-option-contracts.mjs",
+        "packages/pptx/build.sh",
+        "packages/pptx/package.json",
+        "docs/adr/0037-pptxgenjs-compatible-api.md"
+      ],
+      "review": "codex",
+      "state": "todo",
+      "attempts": 0,
+      "history": []
+    },
+    {
+      "id": "m1u9",
+      "spec": "docs/tasks/m1u9.md",
+      "depends_on": [
+        "m1u3"
+      ],
+      "targets": [
+        "muse",
+        "codex",
+        "sonnet"
+      ],
+      "verify": "export PATH=\"$HOME/.cargo/bin:$PATH\" CARGO_BUILD_JOBS=8; tools/heavy.sh cargo test -p ooxml-pptx-wasm -p ooxml-pptx --all-features && tools/heavy.sh cargo clippy -p ooxml-pptx-wasm -p ooxml-pptx --all-targets --all-features -- -D warnings && tools/heavy.sh cargo xtask codegen --check && node --test packages/pptx/test/pptxgenjs-*.test.mjs",
+      "protect": [
+        ".github/**",
+        "tools/**",
+        "packages/*/test/ci-*.sh",
+        "crates/*/tests/oracle/**",
+        "existing files under crates/*/tests/** and packages/pptx/test/** (new files allowed)"
+      ],
+      "allowed_paths": [
+        "crates/ooxml-pptx-wasm/**",
+        "packages/pptx/src/**",
+        "packages/pptx/test/**",
+        "packages/pptx/pptxgenjs-option-contracts.mjs",
+        "packages/pptx/build.sh",
+        "packages/pptx/package.json",
+        "docs/adr/0037-pptxgenjs-compatible-api.md"
+      ],
+      "review": "codex",
+      "state": "todo",
+      "attempts": 0,
+      "history": []
+    },
+    {
+      "id": "m1u10",
+      "spec": "docs/tasks/m1u10.md",
+      "depends_on": [
+        "m1u3",
+        "m1u8"
+      ],
+      "targets": [
+        "muse",
+        "codex",
+        "sonnet"
+      ],
+      "verify": "export PATH=\"$HOME/.cargo/bin:$PATH\" CARGO_BUILD_JOBS=8; tools/heavy.sh cargo test -p ooxml-pptx-wasm -p ooxml-pptx --all-features && tools/heavy.sh cargo clippy -p ooxml-pptx-wasm -p ooxml-pptx --all-targets --all-features -- -D warnings && tools/heavy.sh cargo xtask codegen --check && node --test packages/pptx/test/pptxgenjs-*.test.mjs",
+      "protect": [
+        ".github/**",
+        "tools/**",
+        "packages/*/test/ci-*.sh",
+        "crates/*/tests/oracle/**",
+        "existing files under crates/*/tests/** and packages/pptx/test/** (new files allowed)"
+      ],
+      "allowed_paths": [
+        "crates/ooxml-pptx-wasm/**",
+        "packages/pptx/src/**",
+        "packages/pptx/test/**",
+        "packages/pptx/pptxgenjs-option-contracts.mjs",
+        "packages/pptx/build.sh",
+        "packages/pptx/package.json",
+        "docs/adr/0037-pptxgenjs-compatible-api.md"
+      ],
+      "review": "codex",
+      "state": "todo",
+      "attempts": 0,
+      "history": []
+    },
+    {
+      "id": "g1b",
+      "spec": "docs/tasks/g1b.md",
+      "depends_on": [],
+      "targets": [
+        "muse",
+        "codex",
+        "sonnet"
+      ],
+      "verify": "export PATH=\"$HOME/.cargo/bin:$PATH\" CARGO_BUILD_JOBS=8; tools/heavy.sh cargo test -p ooxml-pptx --all-features && tools/heavy.sh cargo clippy -p ooxml-pptx --all-targets --all-features -- -D warnings && tools/heavy.sh cargo xtask codegen --check",
+      "protect": [
+        ".github/**",
+        "tools/**",
+        "packages/*/test/ci-*.sh",
+        "crates/*/tests/oracle/**",
+        "existing files under crates/*/tests/** and packages/pptx/test/** (new files allowed)"
+      ],
+      "allowed_paths": [
+        "crates/ooxml-pptx/**",
+        "docs/adr/0012-pptx-phase2-slides-and-shapes.md",
+        "codegen/allowlist/**"
+      ],
+      "review": "codex",
+      "state": "todo",
+      "attempts": 0,
+      "history": []
+    },
+    {
+      "id": "m1u11",
+      "spec": "docs/tasks/m1u11.md",
+      "depends_on": [
+        "m1u3"
+      ],
+      "targets": [
+        "muse",
+        "codex",
+        "sonnet"
+      ],
+      "verify": "export PATH=\"$HOME/.cargo/bin:$PATH\" CARGO_BUILD_JOBS=8; tools/heavy.sh cargo test -p ooxml-pptx-wasm -p ooxml-pptx --all-features && tools/heavy.sh cargo clippy -p ooxml-pptx-wasm -p ooxml-pptx --all-targets --all-features -- -D warnings && tools/heavy.sh cargo xtask codegen --check && node --test packages/pptx/test/pptxgenjs-*.test.mjs",
+      "protect": [
+        ".github/**",
+        "tools/**",
+        "packages/*/test/ci-*.sh",
+        "crates/*/tests/oracle/**",
+        "existing files under crates/*/tests/** and packages/pptx/test/** (new files allowed)"
+      ],
+      "allowed_paths": [
+        "crates/ooxml-pptx-wasm/**",
+        "packages/pptx/src/**",
+        "packages/pptx/test/**",
+        "packages/pptx/pptxgenjs-option-contracts.mjs",
+        "packages/pptx/build.sh",
+        "packages/pptx/package.json",
+        "docs/adr/0037-pptxgenjs-compatible-api.md"
+      ],
+      "review": "codex",
+      "state": "todo",
+      "attempts": 0,
+      "history": []
+    },
+    {
+      "id": "m1u12",
+      "spec": "docs/tasks/m1u12.md",
+      "depends_on": [
+        "m1u10",
+        "g1b"
+      ],
+      "targets": [
+        "muse",
+        "codex",
+        "sonnet"
+      ],
+      "verify": "export PATH=\"$HOME/.cargo/bin:$PATH\" CARGO_BUILD_JOBS=8; tools/heavy.sh cargo test -p ooxml-pptx-wasm -p ooxml-pptx --all-features && tools/heavy.sh cargo clippy -p ooxml-pptx-wasm -p ooxml-pptx --all-targets --all-features -- -D warnings && tools/heavy.sh cargo xtask codegen --check && node --test packages/pptx/test/pptxgenjs-*.test.mjs",
+      "protect": [
+        ".github/**",
+        "tools/**",
+        "packages/*/test/ci-*.sh",
+        "crates/*/tests/oracle/**",
+        "existing files under crates/*/tests/** and packages/pptx/test/** (new files allowed)"
+      ],
+      "allowed_paths": [
+        "crates/ooxml-pptx-wasm/**",
+        "packages/pptx/src/**",
+        "packages/pptx/test/**",
+        "packages/pptx/pptxgenjs-option-contracts.mjs",
+        "packages/pptx/build.sh",
+        "packages/pptx/package.json",
+        "docs/adr/0037-pptxgenjs-compatible-api.md"
+      ],
+      "review": "codex",
+      "state": "todo",
+      "attempts": 0,
+      "history": []
+    },
+    {
+      "id": "m1u13",
+      "spec": "docs/tasks/m1u13.md",
+      "depends_on": [
+        "m1u4",
+        "m1u5"
+      ],
+      "targets": [
+        "muse",
+        "codex",
+        "sonnet"
+      ],
+      "verify": "export PATH=\"$HOME/.cargo/bin:$PATH\" CARGO_BUILD_JOBS=8; tools/heavy.sh cargo test -p ooxml-pptx-wasm -p ooxml-pptx --all-features && tools/heavy.sh cargo clippy -p ooxml-pptx-wasm -p ooxml-pptx --all-targets --all-features -- -D warnings && tools/heavy.sh cargo xtask codegen --check && node --test packages/pptx/test/pptxgenjs-*.test.mjs",
+      "protect": [
+        ".github/**",
+        "tools/**",
+        "packages/*/test/ci-*.sh",
+        "crates/*/tests/oracle/**",
+        "existing files under crates/*/tests/** and packages/pptx/test/** (new files allowed)"
+      ],
+      "allowed_paths": [
+        "crates/ooxml-pptx-wasm/**",
+        "packages/pptx/src/**",
+        "packages/pptx/test/**",
+        "packages/pptx/pptxgenjs-option-contracts.mjs",
+        "packages/pptx/build.sh",
+        "packages/pptx/package.json",
+        "docs/adr/0037-pptxgenjs-compatible-api.md",
+        "reference/fixtures/pptx/**"
+      ],
+      "review": "codex",
+      "state": "todo",
+      "attempts": 0,
+      "history": []
+    },
+    {
+      "id": "m1u14",
+      "spec": "docs/tasks/m1u14.md",
+      "depends_on": [
+        "m1u3"
+      ],
+      "targets": [
+        "muse",
+        "codex",
+        "sonnet"
+      ],
+      "verify": "export PATH=\"$HOME/.cargo/bin:$PATH\" CARGO_BUILD_JOBS=8; tools/heavy.sh cargo test -p ooxml-pptx-wasm -p ooxml-pptx --all-features && tools/heavy.sh cargo clippy -p ooxml-pptx-wasm -p ooxml-pptx --all-targets --all-features -- -D warnings && tools/heavy.sh cargo xtask codegen --check && node --test packages/pptx/test/pptxgenjs-*.test.mjs",
+      "protect": [
+        ".github/**",
+        "tools/**",
+        "packages/*/test/ci-*.sh",
+        "crates/*/tests/oracle/**",
+        "existing files under crates/*/tests/** and packages/pptx/test/** (new files allowed)"
+      ],
+      "allowed_paths": [
+        "crates/ooxml-pptx-wasm/**",
+        "packages/pptx/src/**",
+        "packages/pptx/test/**",
+        "packages/pptx/pptxgenjs-option-contracts.mjs",
+        "packages/pptx/build.sh",
+        "packages/pptx/package.json",
+        "docs/adr/0037-pptxgenjs-compatible-api.md",
+        "Cargo.toml",
+        "Cargo.lock",
+        "xtask/**"
+      ],
+      "review": "codex",
+      "state": "todo",
+      "attempts": 0,
+      "history": []
+    },
+    {
+      "id": "m1u16",
+      "spec": "docs/tasks/m1u16.md",
+      "depends_on": [
+        "m1u3"
+      ],
+      "targets": [
+        "muse",
+        "codex",
+        "sonnet"
+      ],
+      "verify": "export PATH=\"$HOME/.cargo/bin:$PATH\" CARGO_BUILD_JOBS=8; tools/heavy.sh cargo test -p ooxml-pptx-wasm -p ooxml-pptx --all-features && tools/heavy.sh cargo clippy -p ooxml-pptx-wasm -p ooxml-pptx --all-targets --all-features -- -D warnings && tools/heavy.sh cargo xtask codegen --check && node --test packages/pptx/test/pptxgenjs-*.test.mjs",
+      "protect": [
+        ".github/**",
+        "tools/**",
+        "packages/*/test/ci-*.sh",
+        "crates/*/tests/oracle/**",
+        "existing files under crates/*/tests/** and packages/pptx/test/** (new files allowed)"
+      ],
+      "allowed_paths": [
+        "crates/ooxml-pptx-wasm/**",
+        "packages/pptx/src/**",
+        "packages/pptx/test/**",
+        "packages/pptx/pptxgenjs-option-contracts.mjs",
+        "packages/pptx/build.sh",
+        "packages/pptx/package.json",
+        "docs/adr/0037-pptxgenjs-compatible-api.md"
+      ],
+      "review": "codex",
+      "state": "todo",
+      "attempts": 0,
+      "history": []
+    },
+    {
+      "id": "m2u1",
+      "spec": "docs/tasks/m2u1.md",
+      "depends_on": [
+        "m1u11",
+        "m1u9"
+      ],
+      "targets": [
+        "muse",
+        "codex",
+        "sonnet"
+      ],
+      "verify": "export PATH=\"$HOME/.cargo/bin:$PATH\" CARGO_BUILD_JOBS=8; tools/heavy.sh cargo test -p ooxml-pptx-wasm -p ooxml-pptx --all-features && tools/heavy.sh cargo clippy -p ooxml-pptx-wasm -p ooxml-pptx --all-targets --all-features -- -D warnings && tools/heavy.sh cargo xtask codegen --check && node --test packages/pptx/test/pptxgenjs-*.test.mjs",
+      "protect": [
+        ".github/**",
+        "tools/**",
+        "packages/*/test/ci-*.sh",
+        "crates/*/tests/oracle/**",
+        "existing files under crates/*/tests/** and packages/pptx/test/** (new files allowed)"
+      ],
+      "allowed_paths": [
+        "crates/ooxml-pptx-wasm/**",
+        "packages/pptx/src/**",
+        "packages/pptx/test/**",
+        "packages/pptx/pptxgenjs-option-contracts.mjs",
+        "packages/pptx/build.sh",
+        "packages/pptx/package.json",
+        "docs/adr/0037-pptxgenjs-compatible-api.md",
+        "crates/ooxml-pptx/**",
+        "docs/adr/0012-pptx-phase2-slides-and-shapes.md"
+      ],
+      "review": "codex",
+      "state": "todo",
+      "attempts": 0,
+      "history": []
+    },
+    {
+      "id": "m2u2",
+      "spec": "docs/tasks/m2u2.md",
+      "depends_on": [
+        "m1u13",
+        "m1u6",
+        "m1u10"
+      ],
+      "targets": [
+        "muse",
+        "codex",
+        "sonnet"
+      ],
+      "verify": "export PATH=\"$HOME/.cargo/bin:$PATH\" CARGO_BUILD_JOBS=8; tools/heavy.sh cargo test -p ooxml-pptx-wasm -p ooxml-pptx --all-features && tools/heavy.sh cargo clippy -p ooxml-pptx-wasm -p ooxml-pptx --all-targets --all-features -- -D warnings && tools/heavy.sh cargo xtask codegen --check && node --test packages/pptx/test/pptxgenjs-*.test.mjs",
+      "protect": [
+        ".github/**",
+        "tools/**",
+        "packages/*/test/ci-*.sh",
+        "crates/*/tests/oracle/**",
+        "existing files under crates/*/tests/** and packages/pptx/test/** (new files allowed)"
+      ],
+      "allowed_paths": [
+        "crates/ooxml-pptx-wasm/**",
+        "packages/pptx/src/**",
+        "packages/pptx/test/**",
+        "packages/pptx/pptxgenjs-option-contracts.mjs",
+        "packages/pptx/build.sh",
+        "packages/pptx/package.json",
+        "docs/adr/0037-pptxgenjs-compatible-api.md"
+      ],
+      "review": "codex",
+      "state": "todo",
+      "attempts": 0,
+      "history": []
+    },
+    {
+      "id": "m2u3",
+      "spec": "docs/tasks/m2u3.md",
+      "depends_on": [
+        "m2u1"
+      ],
+      "targets": [
+        "muse",
+        "codex",
+        "sonnet"
+      ],
+      "verify": "export PATH=\"$HOME/.cargo/bin:$PATH\" CARGO_BUILD_JOBS=8; tools/heavy.sh cargo test -p ooxml-pptx-wasm -p ooxml-pptx --all-features && tools/heavy.sh cargo clippy -p ooxml-pptx-wasm -p ooxml-pptx --all-targets --all-features -- -D warnings && tools/heavy.sh cargo xtask codegen --check && node --test packages/pptx/test/pptxgenjs-*.test.mjs",
+      "protect": [
+        ".github/**",
+        "tools/**",
+        "packages/*/test/ci-*.sh",
+        "crates/*/tests/oracle/**",
+        "existing files under crates/*/tests/** and packages/pptx/test/** (new files allowed)"
+      ],
+      "allowed_paths": [
+        "crates/ooxml-pptx-wasm/**",
+        "packages/pptx/src/**",
+        "packages/pptx/test/**",
+        "packages/pptx/pptxgenjs-option-contracts.mjs",
+        "packages/pptx/build.sh",
+        "packages/pptx/package.json",
+        "docs/adr/0037-pptxgenjs-compatible-api.md"
+      ],
+      "review": "codex",
+      "state": "todo",
+      "attempts": 0,
+      "history": []
+    },
+    {
+      "id": "f689",
+      "spec": "docs/tasks/f689.md",
+      "depends_on": [],
+      "targets": [
+        "muse",
+        "codex",
+        "sonnet"
+      ],
+      "verify": "export PATH=\"$HOME/.cargo/bin:$PATH\" CARGO_BUILD_JOBS=8; tools/heavy.sh cargo test -p ooxml-core -p ooxml-pptx -p ooxml-xlsx --all-features && tools/heavy.sh cargo clippy -p ooxml-core -p ooxml-pptx -p ooxml-xlsx --all-targets --all-features -- -D warnings && tools/heavy.sh cargo xtask codegen --check",
+      "protect": [
+        ".github/**",
+        "tools/**",
+        "packages/*/test/ci-*.sh",
+        "crates/*/tests/oracle/**",
+        "existing files under crates/*/tests/** and packages/pptx/test/** (new files allowed)"
+      ],
+      "allowed_paths": [
+        "crates/ooxml-core/**",
+        "crates/ooxml-pptx/**",
+        "crates/ooxml-xlsx/src/**",
+        "docs/adr/**"
+      ],
+      "review": "codex",
+      "state": "todo",
+      "attempts": 0,
+      "history": []
+    },
+    {
+      "id": "f696",
+      "spec": "docs/tasks/f696.md",
+      "depends_on": [],
+      "targets": [
+        "muse",
+        "codex",
+        "sonnet"
+      ],
+      "verify": "export PATH=\"$HOME/.cargo/bin:$PATH\" CARGO_BUILD_JOBS=8; tools/heavy.sh cargo test -p ooxml-pptx --all-features && tools/heavy.sh cargo clippy -p ooxml-pptx --all-targets --all-features -- -D warnings && tools/heavy.sh cargo xtask codegen --check",
+      "protect": [
+        ".github/**",
+        "tools/**",
+        "packages/*/test/ci-*.sh",
+        "crates/*/tests/oracle/**",
+        "existing files under crates/*/tests/** and packages/pptx/test/** (new files allowed)"
+      ],
+      "allowed_paths": [
+        "crates/ooxml-pptx/**",
+        "docs/adr/0012-pptx-phase2-slides-and-shapes.md"
+      ],
+      "review": "codex",
+      "state": "todo",
+      "attempts": 0,
+      "history": []
+    },
+    {
+      "id": "f700",
+      "spec": "docs/tasks/f700.md",
+      "depends_on": [],
+      "targets": [
+        "muse",
+        "codex",
+        "sonnet"
+      ],
+      "verify": "export PATH=\"$HOME/.cargo/bin:$PATH\" CARGO_BUILD_JOBS=8; tools/heavy.sh cargo test -p ooxml-pptx --all-features && tools/heavy.sh cargo clippy -p ooxml-pptx --all-targets --all-features -- -D warnings && tools/heavy.sh cargo xtask codegen --check",
+      "protect": [
+        ".github/**",
+        "tools/**",
+        "packages/*/test/ci-*.sh",
+        "existing files under crates/*/tests/** and packages/pptx/test/** (new files allowed)"
+      ],
+      "allowed_paths": [
+        "crates/ooxml-pptx/examples/**",
+        "crates/ooxml-pptx/tests/**",
+        "crates/ooxml-pptx/tests/oracle/check.py"
+      ],
+      "review": "codex",
+      "state": "todo",
+      "attempts": 0,
+      "history": []
+    },
+    {
+      "id": "f707",
+      "spec": "docs/tasks/f707.md",
+      "depends_on": [],
+      "targets": [
+        "muse",
+        "codex",
+        "sonnet"
+      ],
+      "verify": "export PATH=\"$HOME/.cargo/bin:$PATH\" CARGO_BUILD_JOBS=8; tools/heavy.sh cargo test -p ooxml-core -p ooxml-pptx --all-features && tools/heavy.sh cargo clippy -p ooxml-core -p ooxml-pptx --all-targets --all-features -- -D warnings && tools/heavy.sh cargo xtask codegen --check",
+      "protect": [
+        ".github/**",
+        "tools/**",
+        "packages/*/test/ci-*.sh",
+        "crates/*/tests/oracle/**",
+        "existing files under crates/*/tests/** and packages/pptx/test/** (new files allowed)"
+      ],
+      "allowed_paths": [
+        "crates/ooxml-core/**",
+        "crates/ooxml-pptx/**",
+        "docs/adr/0001-lossless-round-trip-architecture.md",
+        "docs/adr/0030-*.md"
+      ],
+      "review": "codex",
+      "state": "todo",
+      "attempts": 0,
+      "history": []
+    }
+  ]
+}
