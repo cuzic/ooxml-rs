@@ -337,11 +337,15 @@ fn run(p: &APlan, with_noise: bool, strict: bool, f_ok: &[bool], m: Option<SaveM
             .map(|(k, _)| log_test_id(&j, &model, k.sheet, k.row, k.col))
             .collect();
         let base = predicates::Doc::of(&p.base);
-        let base = match probe_ops.iter().any(|o| matches!(o, ProbeOp::Sheet(_))).then(|| model::probe_doc(&p.base, &probe_ops)).flatten() {
-            Some((probe, probe_model)) => base.with_copies(&probe, &probe_model),
-            None => base,
+        // #722: the probe replays only the structural and sheet ops, so a structural op that an
+        // earlier barrier of F made acceptable (a thread removed before a column delete) may be
+        // refused there; with no probe there is no Base for the copies' cells: held to P
+        let base = if probe_ops.iter().any(|o| matches!(o, ProbeOp::Sheet(_))) {
+            model::probe_doc(&p.base, &probe_ops).map(|(probe, probe_model)| base.with_copies(&probe, &probe_model))
+        } else {
+            Some(base)
         };
-        out.rec = Some((rec, model, base));
+        out.rec = base.map(|base| (rec, model, base));
     }
     out.bytes = j.save().map_err(|e| format!("save: {e:?}"))?;
     Ok(out)
@@ -722,4 +726,19 @@ fn a_copy_after_a_refused_splice_is_held_to_p() {
     let mut counts = Counts::default();
     check(&case, &mut counts, None).unwrap();
     assert_eq!((counts.copies_ok, counts.copy_predicates_checked), (1, 0), "{counts:?}");
+}
+
+/// #722: a copy, the thread's removal, then a column delete on `Sheet1`, with a block on the
+/// copy spanning both. The probe (no barriers) refuses the delete on the thread, so the case is
+/// held to P: a Base without the copy would call the copy's kept `A5` cache foreign.
+#[test]
+fn a_copy_whose_probe_refuses_a_later_structural_op_is_held_to_p() {
+    let case = ACase { fx: Fx::Thread, variant: 1, f: vec![
+        AOp::Copy(0),
+        AOp::Plain(FOp::Barrier(230, 0, 0)),
+        AOp::Struct { sheet2: false, row: false, insert: false, at: 54, count: 0 },
+    ], noise: vec![ANoise { g: NoiseG { cell: 0, block: 0, a: 0, slot: 120 }, slot2: 47, copy: 124 }] };
+    let mut counts = Counts::default();
+    check(&case, &mut counts, None).unwrap();
+    assert_eq!((counts.copies_ok, counts.p_only, counts.copy_predicates_checked), (1, 1, 0), "{counts:?}");
 }
