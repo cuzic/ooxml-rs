@@ -290,8 +290,8 @@ pub enum Error {
     #[error("the slide's layout has no slide number placeholder")]
     NoSlideNumberPlaceholder,
     /// The bytes are not a PNG, JPEG or GIF image whose header gives a pixel
-    /// size (ADR-0012 §4.5).
-    #[error("unsupported image (PNG, JPEG and GIF are supported)")]
+    /// size, or the SVG or its fallback failed validation (ADR-0012 §4.5).
+    #[error("unsupported image or invalid SVG fallback")]
     UnsupportedImage,
     // ---- Phase 1b (ADR-0013 §5): tables ----
     /// The table is not well-formed for structural edits (short rows,

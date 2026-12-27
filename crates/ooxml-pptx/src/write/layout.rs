@@ -180,7 +180,7 @@ impl<'a> LayoutMut<'a> {
             &mut *self.tables,
             SheetId::Layout,
             rect,
-            bytes,
+            (bytes, Default::default()),
         )
     }
 
