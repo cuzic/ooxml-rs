@@ -153,4 +153,3 @@ cargo xtask codegen --check
 
 `macro_rules!` による derive / 属性マクロ（`macro_derive`）、const trait（`const_trait_impl`）、
 `adt_const_params`、`generic_const_exprs`。
-<!-- #738 docs-only CI verification -->
