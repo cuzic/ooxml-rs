@@ -415,6 +415,7 @@ fn style_value(node: &RawNode) -> Option<u32> {
 /// [`super::shared_in_tree`] takes it and the largest [`style_value`], of every element at any
 /// depth. With `VERIFY_TREE_COUNT` (on in tests) it is compared with a scan of the part's current
 /// text (`read_part`), and a difference panics.
+#[cfg_attr(not(test), expect(unused_variables))]
 fn scan_tree(pkg: &ooxml_core::Package, part: &str, doc: &XmlDocument) -> super::SheetScan {
     let (c, t) = (QName::new(crate::SML_NS, "c"), QName::new("", "t"));
     let mut out = super::SheetScan::default();
@@ -429,7 +430,6 @@ fn scan_tree(pkg: &ooxml_core::Package, part: &str, doc: &XmlDocument) -> super:
         let text = super::scan_sheet(&pkg.read_part(part).expect("a parsed part reads")).ok().map(|s| (s.shared, s.max_s));
         assert_eq!(Some((out.shared, out.max_s)), text, "#656 U2: the tree scan of {part} is the scan of its current text");
     }
-    let _ = (pkg, part);
     out
 }
 
@@ -1180,10 +1180,7 @@ impl Styles {
             && let Ok((_, seen, shared)) = &out
         {
             for (name, e) in seen {
-                // #656 U2 (ADR-0032 §3: an entry describes a source text): a detached tree's walk
-                // is not its source's (a dirty tree's text has no entry; `record` skips it)
-                let (max_s, shared) = if wb.pkg.is_detached(name) { (None, None) } else { (e.max_s, shared.get(name).copied()) };
-                m.record(&wb.pkg, name, TextScan { ids: e.ids, max_s, shared });
+                m.record(&wb.pkg, name, TextScan { ids: e.ids, max_s: e.max_s, shared: shared.get(name).copied() });
             }
         }
         if let Some(m) = m {

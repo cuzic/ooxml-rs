@@ -1306,13 +1306,15 @@ task specs, review and merge as for every PR.
     largest `s` and its `t="s"` count from one walk of the tree (`style_value` of every element:
     `c/@s`, `row/@s`, `col/@style`, SML namespace, unprefixed attributes, trimmed), not from
     `scan_sheet`. Its `numFmtId`/`dxfId` ids are still read from the text (`part_ids`). Other
-    sheets are scanned as before. **What goes into the text memo** (ADR-0032 §3): nothing of a
-    detached tree (its text is not the source its `source_id` names, such as the copy of
-    `copy_sheet`), and
-    nothing of a dirty tree (its text has no entry, as before). The walk of a clean, non-detached
-    tree (`part_rev == Original(doc.source_id())`: parsed from that entry, so its text is that
-    source) is recorded, as the scan of that text was, so the style delta and the `sst` activation
-    keep taking it. The Journal save's R4 style activation (the copy is detached) and its deferred
+    sheets are scanned as before. **What goes into the text memo** (ADR-0032 §3): a walk is
+    recorded as the scan it replaces was, under `TextMemo::record`'s rule (only under the source id
+    of the part's current text, and only an id of the package's archive). So the walk of a clean,
+    non-detached tree (`part_rev == Original(doc.source_id())`: parsed from that entry, so its text
+    is that source) is recorded, and the style delta and the `sst` activation keep taking it; a
+    dirty tree's text has no id, and the detached copy of `copy_sheet` has a fresh id
+    (`parse_with`), not one of the package's archive, so nothing of either is recorded (after the
+    rebase the copy is a clean `Original` tree, and its walk is recorded). The Journal save's R4
+    style activation (the copy is detached) and its deferred
     `refresh_styles_registry` (the copy is `Original` after the rebase) no longer scan the copy. No
     output byte changes. `VERIFY_TREE_COUNT` (on in tests) compares each walk with a scan of
     `read_part` and panics on a difference. The read pins (`journal/tests/read_counts.rs`): every
