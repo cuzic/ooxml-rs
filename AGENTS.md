@@ -27,7 +27,8 @@ cargo xtask codegen --check
 
 - 3 つとも **CI で**通ること（CI は毎 PR、この 3 つを workspace 全体で回す）。手元で workspace 全体を回す必要はない。
   main と衝突している PR では CI が走らないので、先に main を取り込む。
-- 手元では、push する前に次を通す（「手元のビルドの負荷」も読む）:
+- 開発中と修正ラウンド（Minor の修正、main の取り込み）では、触ったモジュールのテストだけを手元で回してよい。
+  PR の最初の push の前には、次を通す（「手元のビルドの負荷」も読む）:
   - 触ったクレートのテストと clippy:
     `cargo test -p <crate> --all-features` と `cargo clippy -p <crate> --all-targets --all-features -- -D warnings`
   - `codegen/`、`xtask/`、生成物に触れたときは `cargo xtask codegen --check`
@@ -61,8 +62,8 @@ cargo xtask codegen --check
   `fuser -v "/tmp/ooxml-rs-heavy-$(id -u).lock"` で持ち主を調べる（ほかのエージェントのプロセスは止めず、報告する）。
   一覧には待っている側（`flock` とその親の `bash`）も出る。それ以外が持ち主。
   `heavy.sh` の中で常駐プロセスを起動するときは、その起動に `9>&-` を付けてロックを渡さない。
-- `heavy.sh` が止めるのは `heavy.sh` どうしの重なりだけ。性能計測の前には `uptime` で負荷を確かめ、
-  負荷平均を計測値と一緒に報告する。負荷が高いときは測り直す。
+- `heavy.sh` が止めるのは `heavy.sh` どうしの重なりだけ。性能計測は負荷が下がるのを待たず、比べる 2 つ（main と PR など）を
+  交互に 3 回ずつ測り、各回の開始と終了の負荷平均（`uptime`）を計測値と一緒に報告する（owner 2026-12-27）。
 
 ## 安全規則
 
