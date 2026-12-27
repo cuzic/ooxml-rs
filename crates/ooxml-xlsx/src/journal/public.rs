@@ -238,6 +238,34 @@ impl Journal {
         self.inner.shadow().edit_refusal()
     }
 
+    // ADR-0039 G-R2
+    /// The sheet's merged ranges, as of the logged ops.
+    pub fn merged_ranges(&mut self, sheet: SheetRef<'_>) -> Result<Vec<CellRange>> {
+        let sheet = self.resolve(sheet)?;
+        self.run(|j| j.with_sheet(sheet, |w| Ok(w.merged_ranges())))
+    }
+
+    // ADR-0039 G-R3
+    /// One entry per stored `<col>` element, as written (not expanded).
+    pub fn column_ranges(&mut self, sheet: SheetRef<'_>) -> Result<Vec<crate::ColumnRange>> {
+        let sheet = self.resolve(sheet)?;
+        self.run(|j| j.with_sheet(sheet, |w| w.column_ranges()))
+    }
+
+    // ADR-0039 G-R3
+    /// The rows that carry a height or `hidden`.
+    pub fn row_dimensions(&mut self, sheet: SheetRef<'_>) -> Result<Vec<crate::RowDimension>> {
+        let sheet = self.resolve(sheet)?;
+        self.run(|j| j.with_sheet(sheet, |w| w.row_dimensions()))
+    }
+
+    // ADR-0039 G-R4
+    /// The pane of the first window's view, if any.
+    pub fn pane(&mut self, sheet: SheetRef<'_>) -> Result<Option<crate::Pane>> {
+        let sheet = self.resolve(sheet)?;
+        self.run(|j| j.with_sheet(sheet, |w| w.pane()))
+    }
+
     // ---- writes ----
 
     /// As [`Workbook::write_cells`]: one atomic batch, one op. A
@@ -663,5 +691,53 @@ mod tests {
         j.truncate(0).unwrap();
         assert_eq!(j.sheet_names().unwrap(), ["Sheet1"]);
         assert_eq!(j.current_seq(), 0);
+    }
+
+    // ADR-0039 G-R2..G-R4
+    fn sheet_read_journal() -> Journal {
+        use crate::journal::op::{BarrierCall, ColCall, OpInput, OpKind, RowCall};
+        let mut j = Journal::from_bytes(crate::journal::tests::fixtures::oracle_workbook("A1:C5")).unwrap();
+        let ops = [
+            OpKind::Row { row: 1, call: RowCall::Height(30.0) },
+            OpKind::Cols { first: 3, last: 3, call: ColCall::Width(20.0) },
+            OpKind::Barrier { range: Some("F1:G2".into()), call: BarrierCall::Merge },
+            OpKind::Barrier { range: None, call: BarrierCall::FreezePanes(1, 2) },
+        ];
+        for kind in ops {
+            j.inner.append(Api::Native, OpInput { sheet: 0, kind }).unwrap();
+        }
+        j
+    }
+
+    #[test]
+    fn sheet_reads_see_the_session_and_change_nothing() {
+        let mut j = sheet_read_journal();
+        let before = j.to_bytes().unwrap();
+        let s = SheetRef::Index(0);
+        let r = |a| CellRange::parse(a).unwrap();
+        assert_eq!(j.merged_ranges(s).unwrap(), [r("B4:C4"), r("F1:G2")]);
+        let cols = j.column_ranges(s).unwrap();
+        assert_eq!(cols.len(), 2);
+        assert_eq!((cols[0].first, cols[0].last, cols[0].width, cols[0].custom_width), (2, 2, Some(10.0), true));
+        assert_eq!((cols[1].first, cols[1].width, cols[1].hidden), (4, Some(20.0), false));
+        let rows = j.row_dimensions(s).unwrap();
+        assert_eq!(rows, [crate::RowDimension { row: 2, height: Some(30.0), hidden: false }]);
+        let pane = j.pane(s).unwrap().unwrap();
+        assert_eq!((pane.frozen_rows, pane.frozen_cols, pane.state), (1, 2, crate::PaneState::Frozen));
+        assert_eq!(pane.top_left_cell, Some(CellIndex { row: 1, col: 2 }));
+        assert_eq!(j.pane(SheetRef::Index(1)).unwrap(), None);
+        assert_eq!(j.to_bytes().unwrap(), before, "reads change nothing");
+    }
+
+    #[test]
+    fn sheet_reads_refuse_an_unknown_sheet_unchanged() {
+        let mut j = sheet_read_journal();
+        let before = j.to_bytes().unwrap();
+        let bad = SheetRef::Name("Nope");
+        assert!(j.merged_ranges(bad).is_err());
+        assert!(j.column_ranges(bad).is_err());
+        assert!(j.row_dimensions(SheetRef::Index(9)).is_err());
+        assert!(j.pane(bad).is_err());
+        assert_eq!(j.to_bytes().unwrap(), before);
     }
 }

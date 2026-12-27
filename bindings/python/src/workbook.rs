@@ -12,7 +12,7 @@ use ooxml_xlsx::{
 };
 use pyo3::exceptions::{PyTypeError, PyValueError};
 use pyo3::prelude::*;
-use pyo3::types::{PyBytes, PyList, PyTuple};
+use pyo3::types::{PyBytes, PyDict, PyList, PyTuple};
 
 use crate::errors::{CrateError, convert, convert_binding_at};
 use crate::handles::{self, Handle, TxnOps, run, run_commit, run_labeled};
@@ -491,6 +491,62 @@ impl Workbook {
         run(py, &self.handle, None, None, |j| {
             Ok::<_, Error>(j.edit_refusal().map(|e| (e.crate_name(), e.error_kind())))
         })
+    }
+
+    // ADR-0039 G-R2: merged ranges as A1 refs.
+    fn merged_ranges(&self, py: Python<'_>, sheet: &Bound<'_, PyAny>) -> PyResult<Vec<String>> {
+        let sheet = SheetArg::parse(sheet)?;
+        let ranges = self.on_sheet(py, &sheet, |j| j.merged_ranges(sheet.as_ref()))?;
+        Ok(ranges.iter().map(ToString::to_string).collect())
+    }
+
+    // ADR-0039 G-R3: one dict per stored `<col>` (1-based min/max).
+    fn column_dimensions<'py>(&self, py: Python<'py>, sheet: &Bound<'py, PyAny>) -> PyResult<Vec<Bound<'py, PyDict>>> {
+        let sheet = SheetArg::parse(sheet)?;
+        let cols = self.on_sheet(py, &sheet, |j| j.column_ranges(sheet.as_ref()))?;
+        cols.into_iter()
+            .map(|c| {
+                let d = PyDict::new(py);
+                d.set_item("min", c.first)?;
+                d.set_item("max", c.last)?;
+                d.set_item("width", c.width)?;
+                d.set_item("hidden", c.hidden)?;
+                d.set_item("custom_width", c.custom_width)?;
+                Ok(d)
+            })
+            .collect()
+    }
+
+    // ADR-0039 G-R3: rows with a height or hidden (1-based `row`).
+    fn row_dimensions<'py>(&self, py: Python<'py>, sheet: &Bound<'py, PyAny>) -> PyResult<Vec<Bound<'py, PyDict>>> {
+        let sheet = SheetArg::parse(sheet)?;
+        let rows = self.on_sheet(py, &sheet, |j| j.row_dimensions(sheet.as_ref()))?;
+        rows.into_iter()
+            .map(|r| {
+                let d = PyDict::new(py);
+                d.set_item("row", r.row)?;
+                d.set_item("height", r.height)?;
+                d.set_item("hidden", r.hidden)?;
+                Ok(d)
+            })
+            .collect()
+    }
+
+    // ADR-0039 G-R4: the pane, or `None`; the getter behind openpyxl's `freeze_panes`.
+    fn pane<'py>(&self, py: Python<'py>, sheet: &Bound<'py, PyAny>) -> PyResult<Option<Bound<'py, PyDict>>> {
+        let sheet = SheetArg::parse(sheet)?;
+        let Some(p) = self.on_sheet(py, &sheet, |j| j.pane(sheet.as_ref()))? else { return Ok(None) };
+        let d = PyDict::new(py);
+        d.set_item("frozen_rows", p.frozen_rows)?;
+        d.set_item("frozen_cols", p.frozen_cols)?;
+        d.set_item("top_left_cell", p.top_left_cell.map(|c| c.to_string()))?;
+        let state = match p.state {
+            ooxml_xlsx::PaneState::Frozen => "frozen",
+            ooxml_xlsx::PaneState::FrozenSplit => "frozenSplit",
+            ooxml_xlsx::PaneState::Split => "split",
+        };
+        d.set_item("state", state)?;
+        Ok(Some(d))
     }
 }
 
