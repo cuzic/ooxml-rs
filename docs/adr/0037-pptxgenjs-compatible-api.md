@@ -928,3 +928,39 @@ the open questions with the recommended options:
 
 Spike S1 has not run. Its numbers (§8) are still open and remain a condition for M1's first
 implementation unit (acceptance criterion 1).
+
+### Spike S1b results (2026-12-27, acceptance criterion 1)
+
+S1b ran on the M1 subset (units 1–3, PR #708) with the scripts in `spikes/0037-pptxgenjs/s1b/`;
+details and reproduction steps are in `spikes/0037-pptxgenjs/NOTES.md`. Load average 6.3 on
+32 CPUs, Node 25.9.0.
+
+- **Rendering threshold (fixed).** Mean pixel difference ≤ 0.01 and changed-pixel fraction
+  ≤ 0.03 (LibreOffice 25.2.7.2, 1281×720), the provisional S1a values. S1a measured repeated-render
+  noise up to 0.0063 / 0.019. The four S1b comparison cases (plain text, text runs, round
+  rectangle, two paragraphs; written from scratch because every S1a demo slide starts with the
+  heading table) all scored 0 / 0. The threshold changes only by a later note.
+- **Wasm size** (raw / gzip): shared module with `pptxgenjs` 3,543,020 / 741,666; template-only
+  1,969,350 / 520,529. The browser JS (entry, glue, model, normalizer, presets, contract) is
+  34,202 / 11,375.
+- **Time.** Import including Wasm initialization: 65.7 ms median (10 fresh processes).
+  `write()` medians are 5.0 ms for 1 slide, 15.7 ms for 10, 72.9 ms for 50 and 510 ms for 200
+  (three paragraphs and two shapes per slide).
+- **Plan transfer.** At 200 slides (200 KB of plan JSON), JS preparation including
+  `JSON.stringify` is 0.2 % of `write()`. JSON text stays the transfer format, and
+  serde-wasm-bindgen is not pursued.
+- **Top-level await.** Works with native ESM in Chromium 161 and Firefox 162, and with the
+  Chromium bundles of Vite 5.4.8, webpack 5.113.0, esbuild 0.28.1 and Rollup 4.24.0. WebKit is
+  unmeasured because Playwright's WebKit build does not launch on this host (missing
+  `libevent-2.1.so.7`). It is re-checked when the rendering job (criterion 6) gets a supported
+  host.
+- **Inherited styles.** Unformatted text renders identically. Both outputs write black text
+  explicitly and use Calibri Light / Calibri. The built-in theme does differ from PptxGenJS's
+  Office theme: dk2/lt2, accents 1–6 and hyperlink colours differ, and the master body level 1
+  is 28 pt instead of 32 pt. Any output that inherits a scheme colour or the body size can
+  therefore differ. This is a candidate known difference, or an M2 template change, to be
+  decided with the harness's known-differences list.
+- **§8 items 1–5** were settled by S1a (see its notes).
+- **Not measured yet.** Per-demo build times and the initial harness scores need the vendored
+  demos and the semantic harness (owner-inbox 5). The 50-slide loaded deck needs `load`. Both
+  are recorded when those units land.
