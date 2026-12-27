@@ -845,6 +845,10 @@ Callers validate the key before reading the part, so with a missing or malformed
 
 `Package::to_bytes_with_fresh_compression(compressed)` applies the requested ZIP method only to the parts written fresh in that save (dirty `Parsed`, `Replaced`, added parts); `Raw` and clean `Parsed` parts raw-copy as in `to_bytes` (the pptx `compression` option on a loaded deck, ADR-0037 §6).
 
+## Post-acceptance note (2026-12-27) — ZIP64 on the compression-specifying paths (#707)
+
+`Package::to_bytes_with_compression`, `Package::to_bytes_with_fresh_compression` and `Package::to_bytes_with_deflate_level` write a fresh entry of `u32::MAX` bytes or more with ZIP64 (`large_file`); before, `zip` refused such a save with `Err`. Entries below the threshold are byte-identical to before. Raw-copied entries keep their method and compressed bytes but, as in `to_bytes`, lose a data descriptor (m1, doc and test only). The docs also state that fresh entries ignore `set_deflate_level` and chunk-table reuse (nit1) and that only rewritten directory entries stay `Stored` (nit2).
+
 ## Sources
 
 - rust_xlsxwriter: https://github.com/jmcnamara/rust_xlsxwriter (src/packager.rs, worksheet.rs, format.rs, xmlwriter.rs, shared_strings_table.rs; tests/integration/common/mod.rs `compare_xlsx_files`)
