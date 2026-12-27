@@ -1,6 +1,6 @@
 # ADR-0039 — An openpyxl-compatible Python API over the xlsx Journal (`ooxml_rs.openpyxl`)
 
-- Status: **Proposed** (draft 3)
+- Status: **Accepted** (2026-12-27, draft 3 with the owner's answers to Q1–Q4)
 - Date: 2026-12-27
 - Repository baseline: `d81f09d5`
 - Owner decisions of 2026-12-27 are recorded in § "Owner decisions".
@@ -51,6 +51,8 @@
   - Review round 3 converged (Minor only); its m1/m2/n1 are answered in place: `append` uses a
     `_current_row` high-water mark kept by upstream's rules; touched cells are recorded as
     coordinates; criterion 2's G-R1 check is a before/after-save equality.
+- Accepted (2026-12-27): owner answered Q1–Q4 with the recommended options (§ "Owner decisions",
+  9–12); no section changed.
 
 ## Context
 
@@ -116,6 +118,14 @@ An import-swap layer lets those scripts keep their code and get a lossless file.
    `journal/public.rs`) is implemented by a Claude Sonnet subagent (CLAUDE.md).
 8. **Packaging:** a submodule `ooxml_rs.openpyxl` of the existing package; PyPI name and
    publishing stay with ADR-0023 Q2.
+
+Answers to this ADR's open questions (owner, 2026-12-27, all the recommended options):
+
+9. **Q1 — `merge_cells` over values:** clear the covered cells as upstream (`MergeClearing`).
+10. **Q2 — `Workbook(write_only=True)`:** `UnsupportedFeatureError` in M1.
+11. **Q3 — `Font` without `name`/`size`:** add the Rust write path G-W5; until it lands the layer
+    refuses such a font.
+12. **Q4 — Cell proxy after a structural edit:** refuse as stale (`StaleCell`, § 2).
 
 ## Upstream comparison (openpyxl 3.1.5)
 
@@ -497,20 +507,23 @@ characters raise `IllegalCharacterError` (§ 3).
 
 ## Open questions
 
-- **Q1 — `merge_cells` over values.** (A, recommended) clear covered cells like upstream and Excel
+None. Q1–Q4 were answered by the owner on 2026-12-27 (§ "Owner decisions", 9–12); the option
+texts are kept below for the record.
+
+- **Q1 — `merge_cells` over values.** (A, recommended; **chosen**) clear covered cells like upstream and Excel
   (`MergeClearing`); (B) keep them (`merge_preserving_covered_values`), a known difference; (C)
   refuse when a covered cell has a value. (A) matches the script's intent; the loss is requested,
   not silent.
-- **Q2 — `Workbook(write_only=True)`.** (A, recommended) `UnsupportedFeatureError` in M1;
+- **Q2 — `Workbook(write_only=True)`.** (A, recommended; **chosen**) `UnsupportedFeatureError` in M1;
   (B) accept and behave as a normal workbook (memory profile differs, API is a superset).
 
-- **Q3 — `Font` without `name`/`size`** (review Q-A). (A, recommended) add G-W5 so the Rust side
+- **Q3 — `Font` without `name`/`size`** (review Q-A). (A, recommended; **chosen**) add G-W5 so the Rust side
   writes only the declared fields, as upstream; no data is invented, and the harness compares
   equal. (B) fill the workbook's default font's name and size and list it in § 10: quick, but
   every `Font(bold=True)` case becomes a known difference and the file differs from what the
   script said. (C) refuse: the style part of M1 becomes unusable for the commonest call. Until
   answered, the layer refuses (C) — the fail-closed default.
-- **Q4 — Cell proxy after a structural edit** (review Q-B). (A, recommended for M1) refuse as stale
+- **Q4 — Cell proxy after a structural edit** (review Q-B). (A, recommended; **chosen** for M1) refuse as stale
   (§ 2): small, never writes to the wrong cell. (B) shift live proxies like upstream: needs a
   per-sheet weak registry of proxies and a shift rule matching ADR-0018 (including deleted cells);
   can follow later without breaking (A)'s users, since it only turns errors into successes.
