@@ -874,9 +874,15 @@ impl Package {
                         zw.add_directory(part.name.as_str(), options)?;
                     } else {
                         // A fresh entry at or above 2^32 - 1 bytes needs ZIP64
-                        // (#707 m2): the original entry's options only carry
-                        // `large_file` when the original itself was large.
-                        let options = options.large_file(chunked::needs_large_file(bytes.len() as u64));
+                        // (#707 m2); below that the original entry's
+                        // `large_file` flag is kept, since the compressed form
+                        // can still need it (clearing it turns a save that
+                        // used to work into `Err`).
+                        let options = if chunked::needs_large_file(bytes.len() as u64) {
+                            options.large_file(true)
+                        } else {
+                            options
+                        };
                         zw.start_file(part.name.as_str(), options)?;
                         zw.write_all(&bytes)?;
                     }
@@ -1373,6 +1379,141 @@ mod tests {
                     assert!(header[22..26] != [0xFF; 4], "{tag} {name}: uncompressed size is the zip64 sentinel");
                 }
                 assert_eq!(fresh_decompressed(&out, FRESH_SHEET), pkg.read_part(FRESH_SHEET).unwrap(), "{tag}");
+            }
+        }
+    }
+
+    /// Name of the entry that declares `u32::MAX` uncompressed bytes.
+    const HUGE_VICTIM: &str = "xl/victim.bin";
+    /// The compressed payload of that entry (actually small).
+    const HUGE_DATA: &[u8] = b"0123456789abcdef";
+
+    /// Writes one local file header plus its data, with a ZIP64 extra field
+    /// when `uncompressed` is the `u32::MAX` sentinel or more.
+    fn huge_push_local(out: &mut Vec<u8>, name: &str, data: &[u8], uncompressed: u64, crc: u32) {
+        let name = name.as_bytes();
+        let zip64 = uncompressed >= u64::from(u32::MAX);
+        out.extend_from_slice(&0x0403_4b50u32.to_le_bytes());
+        out.extend_from_slice(&(if zip64 { 45u16 } else { 20 }).to_le_bytes());
+        out.extend_from_slice(&0u16.to_le_bytes()); // flags
+        out.extend_from_slice(&0u16.to_le_bytes()); // method: Stored
+        out.extend_from_slice(&0u16.to_le_bytes()); // time
+        out.extend_from_slice(&0x21u16.to_le_bytes()); // date: 1980-01-01
+        out.extend_from_slice(&crc.to_le_bytes());
+        if zip64 {
+            out.extend_from_slice(&u32::MAX.to_le_bytes());
+            out.extend_from_slice(&u32::MAX.to_le_bytes());
+        } else {
+            let len = u32::try_from(data.len()).expect("test data is small");
+            out.extend_from_slice(&len.to_le_bytes());
+            out.extend_from_slice(&len.to_le_bytes());
+        }
+        out.extend_from_slice(&u16::try_from(name.len()).expect("short test name").to_le_bytes());
+        out.extend_from_slice(&(if zip64 { 20u16 } else { 0 }).to_le_bytes());
+        out.extend_from_slice(name);
+        if zip64 {
+            out.extend_from_slice(&0x0001u16.to_le_bytes()); // ZIP64 extra id
+            out.extend_from_slice(&16u16.to_le_bytes());
+            out.extend_from_slice(&uncompressed.to_le_bytes());
+            out.extend_from_slice(&u64::try_from(data.len()).expect("test data is small").to_le_bytes());
+        }
+        out.extend_from_slice(data);
+    }
+
+    /// Writes one central directory entry for an entry `huge_push_local` wrote.
+    fn huge_push_central(out: &mut Vec<u8>, name: &str, data: &[u8], uncompressed: u64, crc: u32, offset: u32) {
+        let name = name.as_bytes();
+        let zip64 = uncompressed >= u64::from(u32::MAX);
+        out.extend_from_slice(&0x0201_4b50u32.to_le_bytes());
+        out.extend_from_slice(&(0x0300u16 | 20).to_le_bytes()); // made by: Unix, 2.0
+        out.extend_from_slice(&(if zip64 { 45u16 } else { 20 }).to_le_bytes());
+        out.extend_from_slice(&0u16.to_le_bytes()); // flags
+        out.extend_from_slice(&0u16.to_le_bytes()); // method: Stored
+        out.extend_from_slice(&0u16.to_le_bytes()); // time
+        out.extend_from_slice(&0x21u16.to_le_bytes()); // date: 1980-01-01
+        out.extend_from_slice(&crc.to_le_bytes());
+        if zip64 {
+            out.extend_from_slice(&u32::MAX.to_le_bytes());
+            out.extend_from_slice(&u32::MAX.to_le_bytes());
+        } else {
+            let len = u32::try_from(data.len()).expect("test data is small");
+            out.extend_from_slice(&len.to_le_bytes());
+            out.extend_from_slice(&len.to_le_bytes());
+        }
+        out.extend_from_slice(&u16::try_from(name.len()).expect("short test name").to_le_bytes());
+        out.extend_from_slice(&(if zip64 { 20u16 } else { 0 }).to_le_bytes());
+        // comment, disk start, internal attributes
+        for v in [0u16; 3] {
+            out.extend_from_slice(&v.to_le_bytes());
+        }
+        out.extend_from_slice(&(0o100_644u32 << 16).to_le_bytes());
+        out.extend_from_slice(&offset.to_le_bytes());
+        out.extend_from_slice(name);
+        if zip64 {
+            out.extend_from_slice(&0x0001u16.to_le_bytes());
+            out.extend_from_slice(&16u16.to_le_bytes());
+            out.extend_from_slice(&uncompressed.to_le_bytes());
+            out.extend_from_slice(&u64::try_from(data.len()).expect("test data is small").to_le_bytes());
+        }
+    }
+
+    /// A package whose [`HUGE_VICTIM`] entry declares `u32::MAX` uncompressed
+    /// bytes (ZIP64) while holding only [`HUGE_DATA`], so `options()` reports
+    /// `large_file` with nothing near 4 GiB allocated. `[Content_Types].xml`
+    /// comes from the fixture so it always parses.
+    fn huge_declared_input() -> Vec<u8> {
+        let input = std::fs::read(FRESH_FIXTURE).unwrap();
+        let mut archive = ZipArchive::new(Cursor::new(&input)).unwrap();
+        let mut types = Vec::new();
+        archive.by_name(CONTENT_TYPES_PART).unwrap().read_to_end(&mut types).unwrap();
+        drop(archive);
+        let mut out = Vec::new();
+        huge_push_local(&mut out, CONTENT_TYPES_PART, &types, types.len() as u64, crc32fast::hash(&types));
+        let victim_at = u32::try_from(out.len()).expect("test archive is small");
+        huge_push_local(&mut out, HUGE_VICTIM, HUGE_DATA, u64::from(u32::MAX), crc32fast::hash(HUGE_DATA));
+        let central_at = u32::try_from(out.len()).expect("test archive is small");
+        huge_push_central(&mut out, CONTENT_TYPES_PART, &types, types.len() as u64, crc32fast::hash(&types), 0);
+        huge_push_central(&mut out, HUGE_VICTIM, HUGE_DATA, u64::from(u32::MAX), crc32fast::hash(HUGE_DATA), victim_at);
+        let central_len = u32::try_from(out.len()).expect("test archive is small") - central_at;
+        out.extend_from_slice(&0x0605_4b50u32.to_le_bytes());
+        for v in [0u16, 0, 2, 2] {
+            out.extend_from_slice(&v.to_le_bytes());
+        }
+        out.extend_from_slice(&central_len.to_le_bytes());
+        out.extend_from_slice(&central_at.to_le_bytes());
+        out.extend_from_slice(&0u16.to_le_bytes());
+        out
+    }
+
+    /// #707 m2 (P1 review): replacing a large original with small bytes keeps
+    /// the entry's ZIP64 `large_file` flag — the compressed form can still
+    /// need it, and clearing it turns a save that used to work into `Err`.
+    /// The victim declares `u32::MAX` bytes without holding them, so no
+    /// gigabyte is allocated.
+    #[test]
+    fn replacing_huge_entry_with_small_bytes_keeps_zip64() {
+        let input = huge_declared_input();
+        // the victim really declares `u32::MAX` bytes from 16 stored ones
+        {
+            let mut archive = ZipArchive::new(Cursor::new(&input)).unwrap();
+            let victim = archive.by_name(HUGE_VICTIM).unwrap();
+            assert_eq!(victim.size(), u64::from(u32::MAX));
+            assert_eq!(victim.compressed_size(), HUGE_DATA.len() as u64);
+        }
+        let options = ParseOptions::default().with_max_package_bytes(u64::MAX);
+        for compressed in [false, true] {
+            let mut pkg = Package::from_bytes_with(input.clone(), options).unwrap();
+            pkg.set_part(HUGE_VICTIM, b"small replacement".to_vec()).unwrap();
+            let saves = [
+                ("with_compression", pkg.to_bytes_with_compression(compressed).unwrap()),
+                ("fresh", pkg.to_bytes_with_fresh_compression(compressed).unwrap()),
+            ];
+            for (tag, out) in &saves {
+                // the size fields of a ZIP64 entry hold the 0xFFFFFFFF sentinel
+                let (_, header) = fresh_local_headers(out).into_iter().find(|(name, _)| name == HUGE_VICTIM).unwrap();
+                assert_eq!(header[18..22], [0xFF; 4], "{tag}: compressed size lost the zip64 sentinel");
+                assert_eq!(header[22..26], [0xFF; 4], "{tag}: uncompressed size lost the zip64 sentinel");
+                assert_eq!(fresh_decompressed(out, HUGE_VICTIM), b"small replacement".to_vec(), "{tag}");
             }
         }
     }
