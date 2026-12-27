@@ -943,3 +943,14 @@ implementation unit (acceptance criterion 1).
 - A second object targeting the same layout placeholder on one slide fails validation with
   `PlaceholderReused` at its `placeholder` field. CR or LF in run text fails validation with
   `InvalidPlan` at the `text` field.
+
+### M1 unit 3 (Wasm entry points)
+
+The default Cargo feature `pptxgenjs` of `ooxml-pptx-wasm` enables the plan and deck modules
+and the `inspect` and `build` exports. The npm package ships the option contract at its §5 path.
+`./template` and `./pptxgenjs` share the full Wasm. The standalone `./bundle` inlines a second
+build with `--no-default-features`, which retains only the template API.
+
+Measured release sizes after wasm-bindgen (bytes, raw / `gzip -nc`) were 3,543,020 / 741,666
+for the shared module and 1,969,350 / 520,529 for the template module. The standalone JS bundle
+was 2,633,466 bytes within the existing 3,000,000-byte budget.
