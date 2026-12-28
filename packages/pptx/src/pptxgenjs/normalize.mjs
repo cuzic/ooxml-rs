@@ -109,7 +109,6 @@ function shadow(api, input) {
   if (input === undefined) return undefined;
   const o = options(api, input, 'shadow', 'shadow.');
   const type = check(o.type === 'outer' || o.type === 'inner' || o.type === 'none', api, 'shadow.type', o.type);
-  if (type === 'none') return undefined;
   const or = (value, key, standard) => {
     if (!value && !Number.isNaN(value)) return standard;
     return check(typeof value === 'number' && Number.isFinite(value), api, key, value);
@@ -127,6 +126,7 @@ function shadow(api, input) {
   const raw = o.color === undefined ? '000000'
     : check(typeof o.color === 'string', api, 'shadow.color', o.color).replace(/^#/, '');
   check(/^[0-9a-fA-F]{6}$/.test(raw), api, 'shadow.color', o.color);
+  if (type === 'none') return undefined;
   const rgb = raw.toUpperCase();
   const direction = Math.round(angle) * 60000;
   const alpha = Math.round(opacity * 100000);

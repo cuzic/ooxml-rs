@@ -539,6 +539,9 @@ test('shadow defaults, explicit values and falsy substitution', async () => {
   assert.deepEqual((await shp('rect', { shadow: { type: 'outer' } })).shadow, { outer: body });
   assert.deepEqual((await shp('rect', { shadow: { type: 'inner' } })).shadow, { inner: body });
   assert.ok(!Object.hasOwn(await shp('rect', { shadow: { type: 'none' } }), 'shadow'));
+  const disabled = { type: 'none', color: '#abcdef', angle: 90, blur: 2, offset: 1, opacity: 0.5 };
+  assert.ok(!Object.hasOwn(await shp('rect', { shadow: disabled }), 'shadow'));
+  assert.ok(!Object.hasOwn(await text({ shadow: disabled }), 'shadow'));
   assert.deepEqual((await shp('rect', {
     shadow: { type: 'outer', blur: 20, offset: 20, angle: 320, opacity: 0.5, color: '#ff0000' },
   })).shadow, { outer: {
@@ -571,6 +574,11 @@ test('shadow refusals are atomic', async () => {
     for (const value of values) {
       assert.throws(() => slide.addShape('rect', { shadow: { type: 'outer', [key.slice(7)]: value } }),
         refusal('INVALID_VALUE', 'slide.addShape', key));
+      const shadow = { type: 'none', [key.slice(7)]: value };
+      assert.throws(() => slide.addShape('rect', { shadow }),
+        refusal('INVALID_VALUE', 'slide.addShape', key));
+      assert.throws(() => slide.addText('rejected', { shadow }),
+        refusal('INVALID_VALUE', 'slide.addText', key));
     }
   }
   for (const shadow of ['x', [], 0]) {

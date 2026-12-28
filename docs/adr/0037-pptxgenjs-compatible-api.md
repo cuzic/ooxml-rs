@@ -1017,7 +1017,9 @@ Plan v1 gains shape `rot` (`ST_Angle`, i32 range), `flipH`/`flipV`,
 `shadow` as `{ "outer" | "inner": { blur, distance, direction, color: { rgb },
 alpha } }` (EMU, EMU, 60000ths of a degree, 6-digit hex, 1000ths of a percent)
 applied with `set_shadow`. `shadow: { "type": "none" }` and an absent shadow
-both record nothing. Placeholder overrides of the new fields are refused with
+both record nothing. With `type: 'none'`, both add methods still validate
+all supplied shadow values before omitting the shadow (§5).
+Placeholder overrides of the new fields are refused with
 `UnsupportedInUnit`; an unknown adjustment name fails at apply time with
 `UnknownAdjustment` at `geometry/adj/N`. Ranges reuse `InvalidPlan` (bad enum,
 bad hex, `{"none": true}`) and `ValueOutOfRange` (both bounds of `rot`, `blur`,
