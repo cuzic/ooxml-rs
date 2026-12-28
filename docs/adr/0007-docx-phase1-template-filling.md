@@ -1468,3 +1468,18 @@ the conservative refusal for changing an existing direct property when its
 property container has an alternate-content child, even when no branch
 supplies the property's QName. The image and hyperlink placement guards
 from ADR-0020 §4.4 remain in effect.
+
+### Post-acceptance note — ADR-0038 G2a
+
+Direct formatting and `StyleSpec` now support run caps, small caps, double strike,
+character spacing (signed twips), kerning (half-points), language, border and shading,
+and paragraph page break before, widow control, bidi, outline level, borders,
+shading and tab stops. The shared types are `Border`, `BorderStyle` (line styles),
+`Shading`, `ShadingPattern`, `Lang`, `ParagraphBorders`, `TabStop`, `TabKind` and `TabLeader`.
+
+`Set` replaces all sides of `pBdr` or all stops of `tabs` in one operation.
+Equal values preserve the original bytes. `Clear` removes the property.
+Setting language removes omitted tags and explicit borders and shading remove
+overriding theme attributes. Empty tab lists return `InvalidValue`, invalid XML
+characters in language tags return `InvalidXmlChar`, and the existing
+`DuplicateProperty`, namespace and depth checks apply before writing.
