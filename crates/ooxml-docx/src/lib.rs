@@ -112,7 +112,7 @@ pub use format::{
     Underline, VertAlign,
 };
 pub use structure::{BreakKind, HyperlinkTarget, NewParagraph, NewRun, RunPiece, ParagraphSpec, Place, RunPosition, SectionBreak};
-pub use images::{DrawingId, ImageSize};
+pub use images::{DrawingId, ImageOptions, ImageSize};
 pub use styles::{StyleInfo, StyleKind, StyleSpec};
 pub use tables::{CellBorders, CellMargins, TableBorders, CellSpec, CellVAlign, InsertedTable, RowHeightRule, RowSpec, TableAlignment, TableLayout, TableSpec, TableWidth, Cell, CellMerge, CellRef, Row, RowTemplate, Table, TableRef};
 pub use replace::{Match, OnRefused, Refusal, RefusalReason, ReplaceOptions, ReplaceReport, RunFormatting, Scope, TextOptions};

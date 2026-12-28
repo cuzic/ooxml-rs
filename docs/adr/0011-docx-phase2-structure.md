@@ -385,6 +385,17 @@ paragraph or after a given run.
   checks, so no image is inserted inside a field result, a revision or a content control.
 - **Gates:** W1 and W3. W2 per ADR-0007 §6 with a new **structure** column (§10).
 
+#### Post-acceptance note: image options and BMP（ADR-0038 G8）
+
+`insert_image_with` takes `ImageOptions` with size, alt text, signed i32 rotation
+(in 60,000ths of a degree) and horizontal and vertical flips. JS converts and normalizes
+degrees. Rust omits zero rotation and false flips on `pic:spPr/a:xfrm`, preserving
+`insert_image` output. BMP (`BM`, `image/bmp`, `.bmp`) uses BITMAPINFOHEADER dimensions
+(absolute height for top-down rows) and PNG-style pixels-per-metre rounding.
+Truncated headers and nonpositive widths or zero heights yield `UnsupportedImage`.
+Table cells use their containing story's relationships. Headers, footers, footnotes
+and endnotes each relate to the shared media from their own part.
+
 ### 4. Hyperlinks
 
 - **External:** `w:hyperlink r:id` with a new relationship (`…/hyperlink`,
