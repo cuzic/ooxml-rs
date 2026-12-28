@@ -3,7 +3,8 @@ const style = ['fontSize', 'fontFace', 'bold', 'italic', 'underline', 'color', '
 
 export const contracts = {
   'pres.defineLayout': ['name', 'width', 'height'],
-  'pres.addSlide': [],
+  'pres.addSection': ['title', 'order'],
+  'pres.addSlide': ['sectionTitle'],
   'pres.write': ['outputType'],
   'slide.addShape': frame,
   'slide.addText': [...frame, ...style, 'valign', 'margin', 'shape', 'fit', 'wrap'],

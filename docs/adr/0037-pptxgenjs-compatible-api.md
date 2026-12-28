@@ -990,3 +990,48 @@ build with `--no-default-features`, which retains only the template API.
 Measured release sizes after wasm-bindgen (bytes, raw / `gzip -nc`) were 3,543,020 / 741,666
 for the shared module and 1,969,350 / 520,529 for the template module. The standalone JS bundle
 was 2,633,466 bytes within the existing 3,000,000-byte budget.
+
+### M1 unit 5 (sections)
+
+- Plan: `sections: [{ title }]` in final section order, and per-slide
+  `section: { new: i } | null`. `{ existing, name }` parses but is refused:
+  `SectionMismatch` on a blank deck, and any section content with a base is
+  refused with `SectionsOnLoad` until the load unit (m1u13) lands (name
+  collisions, the last-existing-section rule, Default-N joins).
+- JS (`addSection({ title, order })`, `addSlide({ sectionTitle })`,
+  `src/pptxgen.ts:640-652,693-710`): `order` follows splice (absent or 0
+  appends, past the end clamps to the end, a middle position inserts an
+  empty section and shifts existing slide references with their sections);
+  untitled slides join a trailing Default-N section or
+  start `Default-N` numbered from the default sections so far; titles take
+  the first match, duplicates allowed. Refusals happen at the call and
+  record nothing: `SECTION_ORDER` for a known title that is not the last
+  section (§4b), `NOT_FOUND` for an unknown title (upstream only warns,
+  `:695`), `INVALID_VALUE` for a missing/empty/non-string title, a
+  non-integer or negative order (upstream coerces through splice), and a
+  non-string sectionTitle. An empty-string sectionTitle counts as absent,
+  as upstream's falsy check does (`:693,:697`).
+- Rust validates before applying (`{ code, path, message }` with a JSON
+  Pointer): dangling `new` indices, `new` together with `existing` or
+  neither, `name` without `existing`, a null section after sectioned
+  slides, and decreasing indices (which would reorder slides) are
+  `InvalidPlan`; section titles allow any XML-legal text, including empty
+  and duplicate titles. Application calls `add_section` once per plan
+  section in order, each splitting the last section at its first slide
+  (equal boundaries stay empty); leading unsectioned slides gather into
+  the implicit `Default Section`. `move_slide_to_section` stays unused
+  until the load unit.
+- Known differences (no `known-differences.json` yet): slides before the
+  first `addSection` sit in `Default Section` while upstream leaves them
+  outside every section (`:693-710` do nothing without sections); joining
+  a non-last section is refused while upstream writes a deck whose
+  sections do not concatenate to `p:sldIdLst`; an unknown `sectionTitle`
+  is refused while upstream warns and leaves the slide outside sections;
+  negative/non-integer orders and falsy non-string titles are refused
+  while upstream coerces them through splice and the falsy check.
+- Mutations, each shown to fail a test: middle insertion left slide indices unchanged; Default-N `+1` dropped; the
+  last-section comparison replaced; the unknown-title threshold lowered;
+  the title non-empty and order positivity checks dropped; the
+  default-type join flipped to user type; the dangling-index `>=`
+  weakened to `>`; the reorder guard weakened; the leading-null guard and
+  the SectionsOnLoad condition disabled; the application boundary zeroed.

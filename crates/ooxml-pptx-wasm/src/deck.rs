@@ -271,6 +271,34 @@ impl Shape {
     }
 }
 
+/// The plan index of the new section a slide joins (`None`: outside
+/// every section). ADR-0037 §4b keeps ADR-0012 §5's invariant on blank
+/// decks: slides outside sections form a leading run (they land in the
+/// implicit `Default Section` once sections exist), and sectioned slides
+/// address non-decreasing plan indices, so no slide is ever reordered.
+fn section_of(plan: &Plan, slide: &Slide, index: usize) -> Result<Option<usize>> {
+    let path = format!("/slides/{index}/section");
+    let Some(sel) = &slide.section else { return Ok(None) };
+    match (sel.new_index, sel.existing) {
+        (Some(n), None) => {
+            if sel.name.is_some() {
+                return Err(invalid(&format!("{path}/name"), "name needs an existing section"));
+            }
+            if n >= plan.sections.len() {
+                return Err(invalid(&format!("{path}/new"), "new section index out of range"));
+            }
+            Ok(Some(n))
+        }
+        (None, Some(_)) => {
+            if sel.name.is_none() {
+                return Err(invalid(&path, "existing section needs a name"));
+            }
+            Err(error("SectionMismatch", &format!("{path}/existing"), "blank deck has no existing sections"))
+        }
+        _ => Err(invalid(&path, "expected exactly one of new and existing")),
+    }
+}
+
 fn resolve<'a>(info: &'a DeckInfo, slide: &Slide, path: &str) -> Result<&'a LayoutRef> {
     let e = &slide.layout.existing;
     let mismatch = |field: &str| error("LayoutMismatch", &format!("{path}/layout/existing/{field}"), "layout reference differs from deck");
@@ -290,7 +318,7 @@ fn resolve<'a>(info: &'a DeckInfo, slide: &Slide, path: &str) -> Result<&'a Layo
 pub fn build(base: Option<&[u8]>, text: &str) -> Result<Vec<u8>> {
     let plan = parse(text)?;
     let created = timestamp(&plan.created).ok_or_else(|| invalid("/created", "expected UTC timestamp since 1970"))?;
-    let slide_size = plan.presentation.slide_size.map(|s| (s.cx.0, s.cy.0));
+    let slide_size = plan.presentation.slide_size.as_ref().map(|s| (s.cx.0, s.cy.0));
     let hash = base.map(digest);
     if hash.as_ref() != plan.base.as_ref().map(|b| &b.sha256) {
         let path = if plan.base.is_some() { "/base/sha256" } else { "/base" };
@@ -303,6 +331,32 @@ pub fn build(base: Option<&[u8]>, text: &str) -> Result<Vec<u8>> {
     let info = facts(&mut pres, hash.unwrap_or_default())?;
     if base.is_some() && slide_size.is_some_and(|size| size != (info.slide_size.cx, info.slide_size.cy)) {
         return Err(error("PresentationSizeOnLoad", "/presentation/slideSize", "loaded deck size cannot change"));
+    }
+    // Sections on a loaded deck need the load unit (m1u13): name
+    // collisions, the last-existing-section rule and Default-N joins.
+    if base.is_some() {
+        if !plan.sections.is_empty() {
+            return Err(error("SectionsOnLoad", "/sections", "sections on a loaded deck are not supported yet"));
+        }
+        for (i, slide) in plan.slides.iter().enumerate() {
+            if slide.section.is_some() {
+                return Err(error("SectionsOnLoad", &format!("/slides/{i}/section"), "sections on a loaded deck are not supported yet"));
+            }
+        }
+    }
+    let mut joined = false;
+    let mut floor = 0;
+    for (i, slide) in plan.slides.iter().enumerate() {
+        match section_of(&plan, slide, i)? {
+            None if joined => return Err(invalid(&format!("/slides/{i}/section"), "slide after sectioned slides must join a section")),
+            None => {}
+            Some(n) => {
+                if n < floor {
+                    return Err(invalid(&format!("/slides/{i}/section/new"), "section order would reorder slides"));
+                }
+                (joined, floor) = (true, n);
+            }
+        }
     }
     let layouts = plan.slides.iter().enumerate().map(|(i, s)| resolve(&info, s, &format!("/slides/{i}")))
         .collect::<Result<Vec<_>>>()?;
@@ -339,6 +393,16 @@ pub fn build(base: Option<&[u8]>, text: &str) -> Result<Vec<u8>> {
         for (j, obj) in slide.objects.iter().enumerate() {
             obj.apply(&mut out, &format!("{p}/objects/{j}"))?;
         }
+    }
+    // Sections in plan order, each splitting the last section at its
+    // first slide; empty sections (equal boundaries) stay empty. The
+    // first call also gathers leading unsectioned slides into the
+    // implicit `Default Section`, as `add_section` does.
+    let mut boundary = plan.slides.iter().filter(|s| s.section.is_none()).count();
+    for (k, section) in plan.sections.iter().enumerate() {
+        pres.add_section(&section.title, boundary).at(&format!("/sections/{k}"))?;
+        boundary += plan.slides.iter()
+            .filter(|s| matches!(&s.section, Some(sel) if sel.new_index == Some(k))).count();
     }
     pres.to_bytes().at("")
 }

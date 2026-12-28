@@ -20,6 +20,32 @@ def shape_info(shape):
     return info
 
 
+def section_info(path):
+    import xml.etree.ElementTree as ET
+    import zipfile
+
+    with zipfile.ZipFile(path) as archive:
+        xml = archive.read("ppt/presentation.xml")
+    if b"<!DOCTYPE" in xml.upper() or b"<!ENTITY" in xml.upper():
+        raise SystemExit("refusing to parse presentation.xml with a doctype")
+    root = ET.fromstring(xml)
+    ns = {
+        "p": "http://schemas.openxmlformats.org/presentationml/2006/main",
+        "p14": "http://schemas.microsoft.com/office/powerpoint/2010/main",
+    }
+    print(json.dumps({
+        "order": [e.get("id") for e in root.findall("./p:sldIdLst/p:sldId", ns)],
+        "sections": [{
+            "name": s.get("name"),
+            "slides": [e.get("id") for e in s.findall("./p14:sldIdLst/p14:sldId", ns)],
+        } for s in root.findall("./p:extLst/p:ext/p14:sectionLst/p14:section", ns)],
+    }))
+
+
+if len(sys.argv) > 2 and sys.argv[2] == "--sections":
+    section_info(sys.argv[1])
+    sys.exit()
+
 deck = Presentation(sys.argv[1])
 props = deck.core_properties
 print(json.dumps({
