@@ -449,16 +449,30 @@ fn table_sides_map_to_edges() {
 }
 
 #[test]
-fn table_shared_edge_last_cell_wins() {
+fn table_shared_edge_explicit_wins_over_none() {
     let mut t = table();
     t["rows"][0]["cells"][0]["borders"]["right"] = json!({"w":12700,"solid":{"rgb":"FF0000"}});
     let mut p = table_plan();
     p["slides"][0]["objects"] = json!([t]);
     let xml = slide_xml(&build(Some(&BASE), &p.to_string()).unwrap(), "ppt/slides/slide1.xml");
+    // The shared edge is resolved once: the explicit line survives the
+    // neighbour's default none on both sides of the coupled write.
+    assert!(xml.contains("FF0000"), "{xml}");
+    assert_eq!(xml.matches("FF0000").count(), 2);
+}
+
+#[test]
+fn table_shared_edge_conflict_later_cell_wins() {
+    let mut t = table();
+    t["rows"][0]["cells"][0]["borders"]["right"] = json!({"w":12700,"solid":{"rgb":"FF0000"}});
+    t["rows"][0]["cells"][1]["borders"]["left"] = json!({"w":25400,"solid":{"rgb":"00FF00"}});
+    let mut p = table_plan();
+    p["slides"][0]["objects"] = json!([t]);
+    let xml = slide_xml(&build(Some(&BASE), &p.to_string()).unwrap(), "ppt/slides/slide1.xml");
     // Upstream keeps each cell's edges independent; TableMut couples a shared
-    // edge, so the later cell's none wins on both sides (known difference).
+    // edge, so of two explicit lines the later cell wins (known difference).
     assert!(!xml.contains("FF0000"), "{xml}");
-    assert_eq!(xml.matches("noFill").count(), 6);
+    assert_eq!(xml.matches("00FF00").count(), 2);
 }
 
 #[test]

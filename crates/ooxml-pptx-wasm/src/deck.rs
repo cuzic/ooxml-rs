@@ -315,6 +315,7 @@ impl Table {
         // The size edits move the frame to the grid total, but the heading
         // table's frame differs from its grid, so restore the plan frame.
         shape.set_rect(rect).at(&format!("{path}/rect"))?;
+        let ncells = self.rows[0].cells.len();
         for (c, cell) in self.rows[0].cells.iter().enumerate() {
             let cp = format!("{path}/rows/0/cells/{c}");
             write_paragraphs(&mut shape.table_cell_mut(0, c).at(&cp)?, &cell.paragraphs, &cp)?;
@@ -323,10 +324,20 @@ impl Table {
                 (Side::Right, cell.margins[2].0), (Side::Bottom, cell.margins[3].0)] {
                 table.set_margin(0, c, side, Some(value)).at(&format!("{cp}/margins"))?;
             }
-            // A shared edge is written from both cells; the later cell wins.
-            for (name, edge, line) in [("left", Edge::Left, &cell.borders.left),
-                ("right", Edge::Right, &cell.borders.right), ("top", Edge::Top, &cell.borders.top),
-                ("bottom", Edge::Bottom, &cell.borders.bottom)] {
+            // Top, bottom and the outer vertical edges are unshared in a
+            // one-row table, so they are written per cell. Each shared
+            // vertical edge is resolved once below: set_border couples both
+            // sides (ADR-0013 §3), so writing it from both cells would let a
+            // default none erase the neighbour's explicit line.
+            let mut edges = vec![("top", Edge::Top, &cell.borders.top),
+                ("bottom", Edge::Bottom, &cell.borders.bottom)];
+            if c == 0 {
+                edges.push(("left", Edge::Left, &cell.borders.left));
+            }
+            if c + 1 == ncells {
+                edges.push(("right", Edge::Right, &cell.borders.right));
+            }
+            for (name, edge, line) in edges {
                 let bp = format!("{cp}/borders/{name}");
                 let line = match line {
                     None => TableLine::None,
@@ -334,6 +345,26 @@ impl Table {
                 };
                 table.set_border(0, c, edge, &line).at(&bp)?;
             }
+        }
+        // A shared edge keeps each cell's plan value in the plan, as upstream
+        // does, but the coupled write holds one line: an explicit line wins
+        // over none, and of two explicit lines the later cell wins (known
+        // difference; see the M1 unit 11 note).
+        for c in 0..ncells.saturating_sub(1) {
+            let next = c + 1;
+            let cells = &self.rows[0].cells;
+            let (from, name) = if cells[next].borders.left.is_some() {
+                (next, "left")
+            } else {
+                (c, "right")
+            };
+            let bp = format!("{path}/rows/0/cells/{from}/borders/{name}");
+            let chosen = if from == next { &cells[next].borders.left } else { &cells[c].borders.right };
+            let line = match chosen {
+                None => TableLine::None,
+                Some(l) => l.line(&bp)?,
+            };
+            shape.table_mut().at(&bp)?.set_border(0, c, Edge::Right, &line).at(&bp)?;
         }
         Ok(())
     }

@@ -1023,8 +1023,9 @@ was 2,633,466 bytes within the existing 3,000,000-byte budget.
   with `INVALID_VALUE`. `colW` is required in M1; `x`/`y` default to 457,200
   EMU. The frame is 75 % of the captured width by 914,400 EMU (9,144,000 ×
   914,400 on `LAYOUT_WIDE`); the grid is `inch2Emu(colW[i])` per column
-  (8,229,600 + 3,044,952 for the demos' `[9, 3.33]`), or an even split of the
-  `w` derived from a one-item `colW`.
+  (8,229,600 + 3,044,952 for the demos' `[9, 3.33]`). A one-item `colW`
+  repeats `inch2Emu` for every column with the same 75 % frame (so `[30]`
+  is 27,432,000 EMU per column, not 30 EMU).
 - Plan: slide objects are buffered as raw JSON (duplicate keys refused) and
   dispatched on `kind` (`shape`, `table`) with the object's path, so table
   errors keep absolute JSON Pointers. A `table` object carries `rect`, `grid`
@@ -1042,5 +1043,6 @@ was 2,633,466 bytes within the existing 3,000,000-byte budget.
 - Known differences: the border `pt` substitution (a non-numeric `pt` becomes
   1 pt, `src/gen-objects.ts:810`) is the §5 exception this ADR allows; a
   `colW` length mismatch is refused while upstream warns and drops `colW`;
-  a shared edge between adjacent cells is coupled by `set_border` (the later
+  a shared edge between adjacent cells is coupled by `set_border` (resolved
+  once: an explicit line wins over none, and of two explicit lines the later
   cell wins) while upstream keeps each cell's edges independent.

@@ -214,14 +214,11 @@ function tableGrid(colW, ncols) {
   });
   if (colW.length === ncols) return { frameCx: undefined, grid: colW.map((v, i) => inch2Emu(v, `colW[${i}]`)) };
   if (colW.length === 1 && ncols > 1) {
-    // src/gen-objects.ts:891-894 then :906-909; src/gen-xml.ts:203-210: the
-    // width is divided evenly, the same rounded value in every column.
-    let w = Math.floor(colW[0] * ncols);
-    if (w && w < 20) w = Math.round(w * 914400);
-    check(Number.isInteger(w) && w >= 0 && w <= 27273042316900, tableApi, 'colW', colW);
-    const each = Math.round(w / ncols);
-    check(each <= 2147483647, tableApi, 'colW', colW);
-    return { frameCx: w, grid: Array(ncols).fill(each) };
+    // src/gen-objects.ts:891-894: one item means that width for every
+    // column, each through inch2Emu (src/gen-xml.ts:195). The frame stays
+    // the 75 % width of the colW case (src/gen-xml.ts:109).
+    const emu = inch2Emu(colW[0], 'colW[0]');
+    return { frameCx: undefined, grid: Array(ncols).fill(emu) };
   }
   throw new PptxGenJSCompatError('INVALID_VALUE', tableApi, 'colW', colW);
 }
