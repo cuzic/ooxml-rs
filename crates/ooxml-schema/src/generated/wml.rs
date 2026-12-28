@@ -336,6 +336,30 @@ impl ooxml_core::EnumType for VerticalPositionValues {
         self as usize
     }
 }
+/// `w:ST_HeightRule` — HeightRuleValues.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum HeightRuleValues {
+    /// `auto`
+    Auto,
+    /// `exact`
+    Exact,
+    /// `atLeast`
+    AtLeast,
+}
+impl ooxml_core::EnumType for HeightRuleValues {
+    const VALUES: &'static [&'static str] = &["auto", "exact", "atLeast"];
+    fn from_index(i: usize) -> Option<Self> {
+        match i {
+            0 => Some(Self::Auto),
+            1 => Some(Self::Exact),
+            2 => Some(Self::AtLeast),
+            _ => None,
+        }
+    }
+    fn index(self) -> usize {
+        self as usize
+    }
+}
 /// `w:ST_TabTlc` — TabStopLeaderCharValues.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum TabStopLeaderCharValues {
@@ -393,6 +417,30 @@ impl ooxml_core::EnumType for LineSpacingRuleValues {
             0 => Some(Self::Auto),
             1 => Some(Self::Exact),
             2 => Some(Self::AtLeast),
+            _ => None,
+        }
+    }
+    fn index(self) -> usize {
+        self as usize
+    }
+}
+/// `w:ST_TblJc` — TableRowAlignmentValues.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum TableRowAlignmentValues {
+    /// `left`
+    Left,
+    /// `center`
+    Center,
+    /// `right`
+    Right,
+}
+impl ooxml_core::EnumType for TableRowAlignmentValues {
+    const VALUES: &'static [&'static str] = &["left", "center", "right"];
+    fn from_index(i: usize) -> Option<Self> {
+        match i {
+            0 => Some(Self::Left),
+            1 => Some(Self::Center),
+            2 => Some(Self::Right),
             _ => None,
         }
     }
@@ -570,6 +618,30 @@ impl ooxml_core::EnumType for LineNumberRestartValues {
             0 => Some(Self::NewPage),
             1 => Some(Self::NewSection),
             2 => Some(Self::Continuous),
+            _ => None,
+        }
+    }
+    fn index(self) -> usize {
+        self as usize
+    }
+}
+/// `w:ST_VerticalTblJc` — TableVerticalAlignmentValues.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum TableVerticalAlignmentValues {
+    /// `top`
+    Top,
+    /// `center`
+    Center,
+    /// `bottom`
+    Bottom,
+}
+impl ooxml_core::EnumType for TableVerticalAlignmentValues {
+    const VALUES: &'static [&'static str] = &["top", "center", "bottom"];
+    fn from_index(i: usize) -> Option<Self> {
+        match i {
+            0 => Some(Self::Top),
+            1 => Some(Self::Center),
+            2 => Some(Self::Bottom),
             _ => None,
         }
     }
@@ -853,6 +925,27 @@ impl ooxml_core::EnumType for MergedCellValues {
         match i {
             0 => Some(Self::Continue),
             1 => Some(Self::Restart),
+            _ => None,
+        }
+    }
+    fn index(self) -> usize {
+        self as usize
+    }
+}
+/// `w:ST_TblLayoutType` — TableLayoutValues.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum TableLayoutValues {
+    /// `fixed`
+    Fixed,
+    /// `autofit`
+    Autofit,
+}
+impl ooxml_core::EnumType for TableLayoutValues {
+    const VALUES: &'static [&'static str] = &["fixed", "autofit"];
+    fn from_index(i: usize) -> Option<Self> {
+        match i {
+            0 => Some(Self::Fixed),
+            1 => Some(Self::Autofit),
             _ => None,
         }
     }
@@ -10231,6 +10324,82 @@ impl<'a> HeaderReferenceViewMut<'a> {
         self.0.remove_attr(HeaderReference::ATTR_R_ID)
     }
 }
+/// `w:CT_Height/w:trHeight` — Defines the TableRowHeight Class.
+#[derive(Debug)]
+pub enum TableRowHeight {}
+impl TableRowHeight {
+    /// `w:val`
+    pub const ATTR_W_VAL: ooxml_core::QName = ooxml_core::QName::new(NS_W, "val");
+    /// `w:hRule`
+    pub const ATTR_W_H_RULE: ooxml_core::QName = ooxml_core::QName::new(NS_W, "hRule");
+}
+impl ooxml_core::ElementSpec for TableRowHeight {
+    const QNAME: ooxml_core::QName = ooxml_core::QName::new(NS_W, "trHeight");
+    const SDK_NAME: &'static str = "w:CT_Height/w:trHeight";
+    const ATTRS: &'static [ooxml_core::AttrSpec] = &[
+        ooxml_core::AttrSpec {
+            name: TableRowHeight::ATTR_W_VAL,
+            ty: ooxml_core::SimpleType::UInt32,
+            default: None,
+        },
+        ooxml_core::AttrSpec {
+            name: TableRowHeight::ATTR_W_H_RULE,
+            ty: ooxml_core::SimpleType::Enum(
+                <HeightRuleValues as ooxml_core::EnumType>::VALUES,
+            ),
+            default: None,
+        },
+    ];
+    const CONTENT: ooxml_core::Content = ooxml_core::Content::Empty;
+}
+/// Read-only view of [`TableRowHeight`].
+#[derive(Clone, Debug)]
+pub struct TableRowHeightView<'a>(pub ooxml_core::Lens<'a, TableRowHeight>);
+impl<'a> TableRowHeightView<'a> {
+    /// `w:val` — Table Row Height
+    pub fn val(&self) -> Result<Option<u32>, ooxml_core::AttrError> {
+        self.0.attr_parsed(TableRowHeight::ATTR_W_VAL, ooxml_core::value::parse_u32)
+    }
+    /// `w:hRule` — Table Row Height Type
+    pub fn height_type(&self) -> Option<ooxml_core::EnumValue<'a, HeightRuleValues>> {
+        self.0.attr_enum(TableRowHeight::ATTR_W_H_RULE)
+    }
+    /// The underlying raw node.
+    pub fn raw(&self) -> &'a ooxml_core::RawNode {
+        self.0.raw()
+    }
+}
+/// Mutable view of [`TableRowHeight`]. Reads go through [`TableRowHeightViewMut::as_view`].
+#[derive(Debug)]
+pub struct TableRowHeightViewMut<'a>(pub ooxml_core::LensMut<'a, TableRowHeight>);
+impl<'a> TableRowHeightViewMut<'a> {
+    /// Read-only view of the same node.
+    pub fn as_view(&self) -> TableRowHeightView<'_> {
+        TableRowHeightView(self.0.as_lens())
+    }
+    /// Sets `w:val` — Table Row Height
+    pub fn set_val(&mut self, v: u32) -> Result<(), ooxml_core::Error> {
+        ooxml_core::value::with_u32(
+            v,
+            |s| self.0.set_attr(TableRowHeight::ATTR_W_VAL, s),
+        )
+    }
+    /// Removes `w:val`.
+    pub fn remove_val(&mut self) -> Result<bool, ooxml_core::Error> {
+        self.0.remove_attr(TableRowHeight::ATTR_W_VAL)
+    }
+    /// Sets `w:hRule` — Table Row Height Type
+    pub fn set_height_type(
+        &mut self,
+        v: HeightRuleValues,
+    ) -> Result<(), ooxml_core::Error> {
+        self.0.set_attr(TableRowHeight::ATTR_W_H_RULE, ooxml_core::EnumType::as_str(v))
+    }
+    /// Removes `w:hRule`.
+    pub fn remove_height_type(&mut self) -> Result<bool, ooxml_core::Error> {
+        self.0.remove_attr(TableRowHeight::ATTR_W_H_RULE)
+    }
+}
 /// `w:CT_Highlight/w:highlight` — Defines the Highlight Class.
 #[derive(Debug)]
 pub enum Highlight {}
@@ -14024,6 +14193,57 @@ impl<'a> WidowControlViewMut<'a> {
         self.0.remove_attr(WidowControl::ATTR_W_VAL)
     }
 }
+/// `w:CT_OnOffOnly/w:cantSplit` — Defines the CantSplit Class.
+#[derive(Debug)]
+pub enum CantSplit {}
+impl CantSplit {
+    /// `w:val`
+    pub const ATTR_W_VAL: ooxml_core::QName = ooxml_core::QName::new(NS_W, "val");
+}
+impl ooxml_core::ElementSpec for CantSplit {
+    const QNAME: ooxml_core::QName = ooxml_core::QName::new(NS_W, "cantSplit");
+    const SDK_NAME: &'static str = "w:CT_OnOffOnly/w:cantSplit";
+    const ATTRS: &'static [ooxml_core::AttrSpec] = &[
+        ooxml_core::AttrSpec {
+            name: CantSplit::ATTR_W_VAL,
+            ty: ooxml_core::SimpleType::Enum(
+                <OnOffOnlyValues as ooxml_core::EnumType>::VALUES,
+            ),
+            default: None,
+        },
+    ];
+    const CONTENT: ooxml_core::Content = ooxml_core::Content::Empty;
+}
+/// Read-only view of [`CantSplit`].
+#[derive(Clone, Debug)]
+pub struct CantSplitView<'a>(pub ooxml_core::Lens<'a, CantSplit>);
+impl<'a> CantSplitView<'a> {
+    /// `w:val` — val
+    pub fn val(&self) -> Option<ooxml_core::EnumValue<'a, OnOffOnlyValues>> {
+        self.0.attr_enum(CantSplit::ATTR_W_VAL)
+    }
+    /// The underlying raw node.
+    pub fn raw(&self) -> &'a ooxml_core::RawNode {
+        self.0.raw()
+    }
+}
+/// Mutable view of [`CantSplit`]. Reads go through [`CantSplitViewMut::as_view`].
+#[derive(Debug)]
+pub struct CantSplitViewMut<'a>(pub ooxml_core::LensMut<'a, CantSplit>);
+impl<'a> CantSplitViewMut<'a> {
+    /// Read-only view of the same node.
+    pub fn as_view(&self) -> CantSplitView<'_> {
+        CantSplitView(self.0.as_lens())
+    }
+    /// Sets `w:val` — val
+    pub fn set_val(&mut self, v: OnOffOnlyValues) -> Result<(), ooxml_core::Error> {
+        self.0.set_attr(CantSplit::ATTR_W_VAL, ooxml_core::EnumType::as_str(v))
+    }
+    /// Removes `w:val`.
+    pub fn remove_val(&mut self) -> Result<bool, ooxml_core::Error> {
+        self.0.remove_attr(CantSplit::ATTR_W_VAL)
+    }
+}
 /// `w:CT_OnOffOnly/w:qFormat` — Primary Style.
 #[derive(Debug)]
 pub enum PrimaryStyle {}
@@ -14073,6 +14293,57 @@ impl<'a> PrimaryStyleViewMut<'a> {
     /// Removes `w:val`.
     pub fn remove_val(&mut self) -> Result<bool, ooxml_core::Error> {
         self.0.remove_attr(PrimaryStyle::ATTR_W_VAL)
+    }
+}
+/// `w:CT_OnOffOnly/w:tblHeader` — Defines the TableHeader Class.
+#[derive(Debug)]
+pub enum TableHeader {}
+impl TableHeader {
+    /// `w:val`
+    pub const ATTR_W_VAL: ooxml_core::QName = ooxml_core::QName::new(NS_W, "val");
+}
+impl ooxml_core::ElementSpec for TableHeader {
+    const QNAME: ooxml_core::QName = ooxml_core::QName::new(NS_W, "tblHeader");
+    const SDK_NAME: &'static str = "w:CT_OnOffOnly/w:tblHeader";
+    const ATTRS: &'static [ooxml_core::AttrSpec] = &[
+        ooxml_core::AttrSpec {
+            name: TableHeader::ATTR_W_VAL,
+            ty: ooxml_core::SimpleType::Enum(
+                <OnOffOnlyValues as ooxml_core::EnumType>::VALUES,
+            ),
+            default: None,
+        },
+    ];
+    const CONTENT: ooxml_core::Content = ooxml_core::Content::Empty;
+}
+/// Read-only view of [`TableHeader`].
+#[derive(Clone, Debug)]
+pub struct TableHeaderView<'a>(pub ooxml_core::Lens<'a, TableHeader>);
+impl<'a> TableHeaderView<'a> {
+    /// `w:val` — val
+    pub fn val(&self) -> Option<ooxml_core::EnumValue<'a, OnOffOnlyValues>> {
+        self.0.attr_enum(TableHeader::ATTR_W_VAL)
+    }
+    /// The underlying raw node.
+    pub fn raw(&self) -> &'a ooxml_core::RawNode {
+        self.0.raw()
+    }
+}
+/// Mutable view of [`TableHeader`]. Reads go through [`TableHeaderViewMut::as_view`].
+#[derive(Debug)]
+pub struct TableHeaderViewMut<'a>(pub ooxml_core::LensMut<'a, TableHeader>);
+impl<'a> TableHeaderViewMut<'a> {
+    /// Read-only view of the same node.
+    pub fn as_view(&self) -> TableHeaderView<'_> {
+        TableHeaderView(self.0.as_lens())
+    }
+    /// Sets `w:val` — val
+    pub fn set_val(&mut self, v: OnOffOnlyValues) -> Result<(), ooxml_core::Error> {
+        self.0.set_attr(TableHeader::ATTR_W_VAL, ooxml_core::EnumType::as_str(v))
+    }
+    /// Removes `w:val`.
+    pub fn remove_val(&mut self) -> Result<bool, ooxml_core::Error> {
+        self.0.remove_attr(TableHeader::ATTR_W_VAL)
     }
 }
 /// `w:CT_P/w:p` — Defines the Paragraph Class.
@@ -26951,6 +27222,7 @@ impl ooxml_core::ChildOf<Table> for InsertedRun {}
 impl ooxml_core::ChildOf<Table> for MoveFromRun {}
 impl ooxml_core::ChildOf<Table> for MoveToRun {}
 impl ooxml_core::ChildOf<Table> for TableGrid {}
+impl ooxml_core::ChildOf<Table> for TableProperties {}
 /// Read-only view of [`Table`].
 #[derive(Clone, Debug)]
 pub struct TableView<'a>(pub ooxml_core::Lens<'a, Table>);
@@ -26998,6 +27270,10 @@ impl<'a> TableView<'a> {
     /// First `w:tblGrid` child.
     pub fn table_grid(&self) -> Option<TableGridView<'a>> {
         self.0.child::<TableGrid>().map(TableGridView)
+    }
+    /// First `w:tblPr` child.
+    pub fn table_properties(&self) -> Option<TablePropertiesView<'a>> {
+        self.0.child::<TableProperties>().map(TablePropertiesView)
     }
     /// The underlying raw node.
     pub fn raw(&self) -> &'a ooxml_core::RawNode {
@@ -27142,6 +27418,20 @@ impl<'a> TableViewMut<'a> {
     pub fn remove_table_grid(&mut self) -> bool {
         self.0.remove::<TableGrid>()
     }
+    /// First `w:tblPr` child, mutably.
+    pub fn table_properties_mut(&mut self) -> Option<TablePropertiesViewMut<'_>> {
+        self.0.child_mut::<TableProperties>().map(TablePropertiesViewMut)
+    }
+    /// Existing `w:tblPr` child, or a new one in schema position.
+    pub fn get_or_insert_table_properties(
+        &mut self,
+    ) -> Result<TablePropertiesViewMut<'_>, ooxml_core::Error> {
+        self.0.get_or_insert::<TableProperties>().map(TablePropertiesViewMut)
+    }
+    /// Removes the first `w:tblPr` child.
+    pub fn remove_table_properties(&mut self) -> bool {
+        self.0.remove::<TableProperties>()
+    }
 }
 /// `w:CT_TblGrid/w:tblGrid` — Table Grid.
 #[derive(Debug)]
@@ -27263,6 +27553,334 @@ impl<'a> GridColumnViewMut<'a> {
         self.0.remove_attr(GridColumn::ATTR_W_W)
     }
 }
+/// `w:CT_TblJc/w:jc` — Defines the TableJustification Class.
+#[derive(Debug)]
+pub enum TableJustification {}
+impl TableJustification {
+    /// `w:val`
+    pub const ATTR_W_VAL: ooxml_core::QName = ooxml_core::QName::new(NS_W, "val");
+}
+impl ooxml_core::ElementSpec for TableJustification {
+    const QNAME: ooxml_core::QName = ooxml_core::QName::new(NS_W, "jc");
+    const SDK_NAME: &'static str = "w:CT_TblJc/w:jc";
+    const ATTRS: &'static [ooxml_core::AttrSpec] = &[
+        ooxml_core::AttrSpec {
+            name: TableJustification::ATTR_W_VAL,
+            ty: ooxml_core::SimpleType::Enum(
+                <TableRowAlignmentValues as ooxml_core::EnumType>::VALUES,
+            ),
+            default: None,
+        },
+    ];
+    const CONTENT: ooxml_core::Content = ooxml_core::Content::Empty;
+}
+/// Read-only view of [`TableJustification`].
+#[derive(Clone, Debug)]
+pub struct TableJustificationView<'a>(pub ooxml_core::Lens<'a, TableJustification>);
+impl<'a> TableJustificationView<'a> {
+    /// `w:val` — val
+    pub fn val(&self) -> Option<ooxml_core::EnumValue<'a, TableRowAlignmentValues>> {
+        self.0.attr_enum(TableJustification::ATTR_W_VAL)
+    }
+    /// The underlying raw node.
+    pub fn raw(&self) -> &'a ooxml_core::RawNode {
+        self.0.raw()
+    }
+}
+/// Mutable view of [`TableJustification`]. Reads go through [`TableJustificationViewMut::as_view`].
+#[derive(Debug)]
+pub struct TableJustificationViewMut<'a>(
+    pub ooxml_core::LensMut<'a, TableJustification>,
+);
+impl<'a> TableJustificationViewMut<'a> {
+    /// Read-only view of the same node.
+    pub fn as_view(&self) -> TableJustificationView<'_> {
+        TableJustificationView(self.0.as_lens())
+    }
+    /// Sets `w:val` — val
+    pub fn set_val(
+        &mut self,
+        v: TableRowAlignmentValues,
+    ) -> Result<(), ooxml_core::Error> {
+        self.0.set_attr(TableJustification::ATTR_W_VAL, ooxml_core::EnumType::as_str(v))
+    }
+    /// Removes `w:val`.
+    pub fn remove_val(&mut self) -> Result<bool, ooxml_core::Error> {
+        self.0.remove_attr(TableJustification::ATTR_W_VAL)
+    }
+}
+/// `w:CT_TblLayoutType/w:tblLayout` — Defines the TableLayout Class.
+#[derive(Debug)]
+pub enum TableLayout {}
+impl TableLayout {
+    /// `w:type`
+    pub const ATTR_W_TYPE: ooxml_core::QName = ooxml_core::QName::new(NS_W, "type");
+}
+impl ooxml_core::ElementSpec for TableLayout {
+    const QNAME: ooxml_core::QName = ooxml_core::QName::new(NS_W, "tblLayout");
+    const SDK_NAME: &'static str = "w:CT_TblLayoutType/w:tblLayout";
+    const ATTRS: &'static [ooxml_core::AttrSpec] = &[
+        ooxml_core::AttrSpec {
+            name: TableLayout::ATTR_W_TYPE,
+            ty: ooxml_core::SimpleType::Enum(
+                <TableLayoutValues as ooxml_core::EnumType>::VALUES,
+            ),
+            default: None,
+        },
+    ];
+    const CONTENT: ooxml_core::Content = ooxml_core::Content::Empty;
+}
+/// Read-only view of [`TableLayout`].
+#[derive(Clone, Debug)]
+pub struct TableLayoutView<'a>(pub ooxml_core::Lens<'a, TableLayout>);
+impl<'a> TableLayoutView<'a> {
+    /// `w:type` — Table Layout Setting
+    pub fn type_(&self) -> Option<ooxml_core::EnumValue<'a, TableLayoutValues>> {
+        self.0.attr_enum(TableLayout::ATTR_W_TYPE)
+    }
+    /// The underlying raw node.
+    pub fn raw(&self) -> &'a ooxml_core::RawNode {
+        self.0.raw()
+    }
+}
+/// Mutable view of [`TableLayout`]. Reads go through [`TableLayoutViewMut::as_view`].
+#[derive(Debug)]
+pub struct TableLayoutViewMut<'a>(pub ooxml_core::LensMut<'a, TableLayout>);
+impl<'a> TableLayoutViewMut<'a> {
+    /// Read-only view of the same node.
+    pub fn as_view(&self) -> TableLayoutView<'_> {
+        TableLayoutView(self.0.as_lens())
+    }
+    /// Sets `w:type` — Table Layout Setting
+    pub fn set_type(&mut self, v: TableLayoutValues) -> Result<(), ooxml_core::Error> {
+        self.0.set_attr(TableLayout::ATTR_W_TYPE, ooxml_core::EnumType::as_str(v))
+    }
+    /// Removes `w:type`.
+    pub fn remove_type(&mut self) -> Result<bool, ooxml_core::Error> {
+        self.0.remove_attr(TableLayout::ATTR_W_TYPE)
+    }
+}
+/// `w:CT_TblPr/w:tblPr` — Table Properties.
+#[derive(Debug)]
+pub enum TableProperties {}
+impl ooxml_core::ElementSpec for TableProperties {
+    const QNAME: ooxml_core::QName = ooxml_core::QName::new(NS_W, "tblPr");
+    const SDK_NAME: &'static str = "w:CT_TblPr/w:tblPr";
+    const ATTRS: &'static [ooxml_core::AttrSpec] = &[];
+    const CONTENT: ooxml_core::Content = ooxml_core::Content::Slots(
+        &[
+            ooxml_core::Slot {
+                names: &[ooxml_core::QName::new(NS_W, "tblStyle")],
+                wildcard: None,
+                max_each: Some(1),
+                max_total: Some(1),
+            },
+            ooxml_core::Slot {
+                names: &[ooxml_core::QName::new(NS_W, "tblpPr")],
+                wildcard: None,
+                max_each: Some(1),
+                max_total: Some(1),
+            },
+            ooxml_core::Slot {
+                names: &[ooxml_core::QName::new(NS_W, "tblOverlap")],
+                wildcard: None,
+                max_each: Some(1),
+                max_total: Some(1),
+            },
+            ooxml_core::Slot {
+                names: &[ooxml_core::QName::new(NS_W, "bidiVisual")],
+                wildcard: None,
+                max_each: Some(1),
+                max_total: Some(1),
+            },
+            ooxml_core::Slot {
+                names: &[ooxml_core::QName::new(NS_W, "tblW")],
+                wildcard: None,
+                max_each: Some(1),
+                max_total: Some(1),
+            },
+            ooxml_core::Slot {
+                names: &[ooxml_core::QName::new(NS_W, "jc")],
+                wildcard: None,
+                max_each: Some(1),
+                max_total: Some(1),
+            },
+            ooxml_core::Slot {
+                names: &[ooxml_core::QName::new(NS_W, "tblCellSpacing")],
+                wildcard: None,
+                max_each: Some(1),
+                max_total: Some(1),
+            },
+            ooxml_core::Slot {
+                names: &[ooxml_core::QName::new(NS_W, "tblInd")],
+                wildcard: None,
+                max_each: Some(1),
+                max_total: Some(1),
+            },
+            ooxml_core::Slot {
+                names: &[ooxml_core::QName::new(NS_W, "tblBorders")],
+                wildcard: None,
+                max_each: Some(1),
+                max_total: Some(1),
+            },
+            ooxml_core::Slot {
+                names: &[ooxml_core::QName::new(NS_W, "shd")],
+                wildcard: None,
+                max_each: Some(1),
+                max_total: Some(1),
+            },
+            ooxml_core::Slot {
+                names: &[ooxml_core::QName::new(NS_W, "tblLayout")],
+                wildcard: None,
+                max_each: Some(1),
+                max_total: Some(1),
+            },
+            ooxml_core::Slot {
+                names: &[ooxml_core::QName::new(NS_W, "tblCellMar")],
+                wildcard: None,
+                max_each: Some(1),
+                max_total: Some(1),
+            },
+            ooxml_core::Slot {
+                names: &[ooxml_core::QName::new(NS_W, "tblLook")],
+                wildcard: None,
+                max_each: Some(1),
+                max_total: Some(1),
+            },
+            ooxml_core::Slot {
+                names: &[ooxml_core::QName::new(NS_W, "tblCaption")],
+                wildcard: None,
+                max_each: Some(1),
+                max_total: Some(1),
+            },
+            ooxml_core::Slot {
+                names: &[ooxml_core::QName::new(NS_W, "tblDescription")],
+                wildcard: None,
+                max_each: Some(1),
+                max_total: Some(1),
+            },
+            ooxml_core::Slot {
+                names: &[ooxml_core::QName::new(NS_W, "tblPrChange")],
+                wildcard: None,
+                max_each: Some(1),
+                max_total: Some(1),
+            },
+        ],
+    );
+}
+impl ooxml_core::ChildOf<TableProperties> for Shading {}
+impl ooxml_core::ChildOf<TableProperties> for TableJustification {}
+impl ooxml_core::ChildOf<TableProperties> for TableLayout {}
+impl ooxml_core::ChildOf<TableProperties> for TableWidth {}
+impl ooxml_core::ChildOf<TableProperties> for TableIndentation {}
+/// Read-only view of [`TableProperties`].
+#[derive(Clone, Debug)]
+pub struct TablePropertiesView<'a>(pub ooxml_core::Lens<'a, TableProperties>);
+impl<'a> TablePropertiesView<'a> {
+    /// First `w:shd` child.
+    pub fn shading(&self) -> Option<ShadingView<'a>> {
+        self.0.child::<Shading>().map(ShadingView)
+    }
+    /// First `w:jc` child.
+    pub fn table_justification(&self) -> Option<TableJustificationView<'a>> {
+        self.0.child::<TableJustification>().map(TableJustificationView)
+    }
+    /// First `w:tblLayout` child.
+    pub fn table_layout(&self) -> Option<TableLayoutView<'a>> {
+        self.0.child::<TableLayout>().map(TableLayoutView)
+    }
+    /// First `w:tblW` child.
+    pub fn table_width(&self) -> Option<TableWidthView<'a>> {
+        self.0.child::<TableWidth>().map(TableWidthView)
+    }
+    /// First `w:tblInd` child.
+    pub fn table_indentation(&self) -> Option<TableIndentationView<'a>> {
+        self.0.child::<TableIndentation>().map(TableIndentationView)
+    }
+    /// The underlying raw node.
+    pub fn raw(&self) -> &'a ooxml_core::RawNode {
+        self.0.raw()
+    }
+}
+/// Mutable view of [`TableProperties`]. Reads go through [`TablePropertiesViewMut::as_view`].
+#[derive(Debug)]
+pub struct TablePropertiesViewMut<'a>(pub ooxml_core::LensMut<'a, TableProperties>);
+impl<'a> TablePropertiesViewMut<'a> {
+    /// Read-only view of the same node.
+    pub fn as_view(&self) -> TablePropertiesView<'_> {
+        TablePropertiesView(self.0.as_lens())
+    }
+    /// First `w:shd` child, mutably.
+    pub fn shading_mut(&mut self) -> Option<ShadingViewMut<'_>> {
+        self.0.child_mut::<Shading>().map(ShadingViewMut)
+    }
+    /// Existing `w:shd` child, or a new one in schema position.
+    pub fn get_or_insert_shading(
+        &mut self,
+    ) -> Result<ShadingViewMut<'_>, ooxml_core::Error> {
+        self.0.get_or_insert::<Shading>().map(ShadingViewMut)
+    }
+    /// Removes the first `w:shd` child.
+    pub fn remove_shading(&mut self) -> bool {
+        self.0.remove::<Shading>()
+    }
+    /// First `w:jc` child, mutably.
+    pub fn table_justification_mut(&mut self) -> Option<TableJustificationViewMut<'_>> {
+        self.0.child_mut::<TableJustification>().map(TableJustificationViewMut)
+    }
+    /// Existing `w:jc` child, or a new one in schema position.
+    pub fn get_or_insert_table_justification(
+        &mut self,
+    ) -> Result<TableJustificationViewMut<'_>, ooxml_core::Error> {
+        self.0.get_or_insert::<TableJustification>().map(TableJustificationViewMut)
+    }
+    /// Removes the first `w:jc` child.
+    pub fn remove_table_justification(&mut self) -> bool {
+        self.0.remove::<TableJustification>()
+    }
+    /// First `w:tblLayout` child, mutably.
+    pub fn table_layout_mut(&mut self) -> Option<TableLayoutViewMut<'_>> {
+        self.0.child_mut::<TableLayout>().map(TableLayoutViewMut)
+    }
+    /// Existing `w:tblLayout` child, or a new one in schema position.
+    pub fn get_or_insert_table_layout(
+        &mut self,
+    ) -> Result<TableLayoutViewMut<'_>, ooxml_core::Error> {
+        self.0.get_or_insert::<TableLayout>().map(TableLayoutViewMut)
+    }
+    /// Removes the first `w:tblLayout` child.
+    pub fn remove_table_layout(&mut self) -> bool {
+        self.0.remove::<TableLayout>()
+    }
+    /// First `w:tblW` child, mutably.
+    pub fn table_width_mut(&mut self) -> Option<TableWidthViewMut<'_>> {
+        self.0.child_mut::<TableWidth>().map(TableWidthViewMut)
+    }
+    /// Existing `w:tblW` child, or a new one in schema position.
+    pub fn get_or_insert_table_width(
+        &mut self,
+    ) -> Result<TableWidthViewMut<'_>, ooxml_core::Error> {
+        self.0.get_or_insert::<TableWidth>().map(TableWidthViewMut)
+    }
+    /// Removes the first `w:tblW` child.
+    pub fn remove_table_width(&mut self) -> bool {
+        self.0.remove::<TableWidth>()
+    }
+    /// First `w:tblInd` child, mutably.
+    pub fn table_indentation_mut(&mut self) -> Option<TableIndentationViewMut<'_>> {
+        self.0.child_mut::<TableIndentation>().map(TableIndentationViewMut)
+    }
+    /// Existing `w:tblInd` child, or a new one in schema position.
+    pub fn get_or_insert_table_indentation(
+        &mut self,
+    ) -> Result<TableIndentationViewMut<'_>, ooxml_core::Error> {
+        self.0.get_or_insert::<TableIndentation>().map(TableIndentationViewMut)
+    }
+    /// Removes the first `w:tblInd` child.
+    pub fn remove_table_indentation(&mut self) -> bool {
+        self.0.remove::<TableIndentation>()
+    }
+}
 /// `w:CT_TblPrEx/w:tblPrEx` — Table-Level Property Exceptions.
 #[derive(Debug)]
 pub enum TablePropertyExceptions {}
@@ -27336,6 +27954,10 @@ impl ooxml_core::ElementSpec for TablePropertyExceptions {
     );
 }
 impl ooxml_core::ChildOf<TablePropertyExceptions> for Shading {}
+impl ooxml_core::ChildOf<TablePropertyExceptions> for TableJustification {}
+impl ooxml_core::ChildOf<TablePropertyExceptions> for TableLayout {}
+impl ooxml_core::ChildOf<TablePropertyExceptions> for TableWidth {}
+impl ooxml_core::ChildOf<TablePropertyExceptions> for TableIndentation {}
 impl ooxml_core::schema::__private::Sealed for TablePropertyExceptions {}
 impl ooxml_core::Detachable for TablePropertyExceptions {
     const UNIQUE_ATTRS: &'static [ooxml_core::UniqueAttr] = &[
@@ -27381,6 +28003,22 @@ impl<'a> TablePropertyExceptionsView<'a> {
     pub fn shading(&self) -> Option<ShadingView<'a>> {
         self.0.child::<Shading>().map(ShadingView)
     }
+    /// First `w:jc` child.
+    pub fn table_justification(&self) -> Option<TableJustificationView<'a>> {
+        self.0.child::<TableJustification>().map(TableJustificationView)
+    }
+    /// First `w:tblLayout` child.
+    pub fn table_layout(&self) -> Option<TableLayoutView<'a>> {
+        self.0.child::<TableLayout>().map(TableLayoutView)
+    }
+    /// First `w:tblW` child.
+    pub fn table_width(&self) -> Option<TableWidthView<'a>> {
+        self.0.child::<TableWidth>().map(TableWidthView)
+    }
+    /// First `w:tblInd` child.
+    pub fn table_indentation(&self) -> Option<TableIndentationView<'a>> {
+        self.0.child::<TableIndentation>().map(TableIndentationView)
+    }
     /// The underlying raw node.
     pub fn raw(&self) -> &'a ooxml_core::RawNode {
         self.0.raw()
@@ -27409,6 +28047,135 @@ impl<'a> TablePropertyExceptionsViewMut<'a> {
     /// Removes the first `w:shd` child.
     pub fn remove_shading(&mut self) -> bool {
         self.0.remove::<Shading>()
+    }
+    /// First `w:jc` child, mutably.
+    pub fn table_justification_mut(&mut self) -> Option<TableJustificationViewMut<'_>> {
+        self.0.child_mut::<TableJustification>().map(TableJustificationViewMut)
+    }
+    /// Existing `w:jc` child, or a new one in schema position.
+    pub fn get_or_insert_table_justification(
+        &mut self,
+    ) -> Result<TableJustificationViewMut<'_>, ooxml_core::Error> {
+        self.0.get_or_insert::<TableJustification>().map(TableJustificationViewMut)
+    }
+    /// Removes the first `w:jc` child.
+    pub fn remove_table_justification(&mut self) -> bool {
+        self.0.remove::<TableJustification>()
+    }
+    /// First `w:tblLayout` child, mutably.
+    pub fn table_layout_mut(&mut self) -> Option<TableLayoutViewMut<'_>> {
+        self.0.child_mut::<TableLayout>().map(TableLayoutViewMut)
+    }
+    /// Existing `w:tblLayout` child, or a new one in schema position.
+    pub fn get_or_insert_table_layout(
+        &mut self,
+    ) -> Result<TableLayoutViewMut<'_>, ooxml_core::Error> {
+        self.0.get_or_insert::<TableLayout>().map(TableLayoutViewMut)
+    }
+    /// Removes the first `w:tblLayout` child.
+    pub fn remove_table_layout(&mut self) -> bool {
+        self.0.remove::<TableLayout>()
+    }
+    /// First `w:tblW` child, mutably.
+    pub fn table_width_mut(&mut self) -> Option<TableWidthViewMut<'_>> {
+        self.0.child_mut::<TableWidth>().map(TableWidthViewMut)
+    }
+    /// Existing `w:tblW` child, or a new one in schema position.
+    pub fn get_or_insert_table_width(
+        &mut self,
+    ) -> Result<TableWidthViewMut<'_>, ooxml_core::Error> {
+        self.0.get_or_insert::<TableWidth>().map(TableWidthViewMut)
+    }
+    /// Removes the first `w:tblW` child.
+    pub fn remove_table_width(&mut self) -> bool {
+        self.0.remove::<TableWidth>()
+    }
+    /// First `w:tblInd` child, mutably.
+    pub fn table_indentation_mut(&mut self) -> Option<TableIndentationViewMut<'_>> {
+        self.0.child_mut::<TableIndentation>().map(TableIndentationViewMut)
+    }
+    /// Existing `w:tblInd` child, or a new one in schema position.
+    pub fn get_or_insert_table_indentation(
+        &mut self,
+    ) -> Result<TableIndentationViewMut<'_>, ooxml_core::Error> {
+        self.0.get_or_insert::<TableIndentation>().map(TableIndentationViewMut)
+    }
+    /// Removes the first `w:tblInd` child.
+    pub fn remove_table_indentation(&mut self) -> bool {
+        self.0.remove::<TableIndentation>()
+    }
+}
+/// `w:CT_TblWidth/w:tblW` — Defines the TableWidth Class.
+#[derive(Debug)]
+pub enum TableWidth {}
+impl TableWidth {
+    /// `w:w`
+    pub const ATTR_W_W: ooxml_core::QName = ooxml_core::QName::new(NS_W, "w");
+    /// `w:type`
+    pub const ATTR_W_TYPE: ooxml_core::QName = ooxml_core::QName::new(NS_W, "type");
+}
+impl ooxml_core::ElementSpec for TableWidth {
+    const QNAME: ooxml_core::QName = ooxml_core::QName::new(NS_W, "tblW");
+    const SDK_NAME: &'static str = "w:CT_TblWidth/w:tblW";
+    const ATTRS: &'static [ooxml_core::AttrSpec] = &[
+        ooxml_core::AttrSpec {
+            name: TableWidth::ATTR_W_W,
+            ty: ooxml_core::SimpleType::String,
+            default: None,
+        },
+        ooxml_core::AttrSpec {
+            name: TableWidth::ATTR_W_TYPE,
+            ty: ooxml_core::SimpleType::Enum(
+                <TableWidthUnitValues as ooxml_core::EnumType>::VALUES,
+            ),
+            default: None,
+        },
+    ];
+    const CONTENT: ooxml_core::Content = ooxml_core::Content::Empty;
+}
+/// Read-only view of [`TableWidth`].
+#[derive(Clone, Debug)]
+pub struct TableWidthView<'a>(pub ooxml_core::Lens<'a, TableWidth>);
+impl<'a> TableWidthView<'a> {
+    /// `w:w` — Table Width Value
+    pub fn width(&self) -> Option<&'a str> {
+        self.0.attr(TableWidth::ATTR_W_W)
+    }
+    /// `w:type` — Table Width Type
+    pub fn type_(&self) -> Option<ooxml_core::EnumValue<'a, TableWidthUnitValues>> {
+        self.0.attr_enum(TableWidth::ATTR_W_TYPE)
+    }
+    /// The underlying raw node.
+    pub fn raw(&self) -> &'a ooxml_core::RawNode {
+        self.0.raw()
+    }
+}
+/// Mutable view of [`TableWidth`]. Reads go through [`TableWidthViewMut::as_view`].
+#[derive(Debug)]
+pub struct TableWidthViewMut<'a>(pub ooxml_core::LensMut<'a, TableWidth>);
+impl<'a> TableWidthViewMut<'a> {
+    /// Read-only view of the same node.
+    pub fn as_view(&self) -> TableWidthView<'_> {
+        TableWidthView(self.0.as_lens())
+    }
+    /// Sets `w:w` — Table Width Value
+    pub fn set_width(&mut self, v: &str) -> Result<(), ooxml_core::Error> {
+        self.0.set_attr(TableWidth::ATTR_W_W, v)
+    }
+    /// Removes `w:w`.
+    pub fn remove_width(&mut self) -> Result<bool, ooxml_core::Error> {
+        self.0.remove_attr(TableWidth::ATTR_W_W)
+    }
+    /// Sets `w:type` — Table Width Type
+    pub fn set_type(
+        &mut self,
+        v: TableWidthUnitValues,
+    ) -> Result<(), ooxml_core::Error> {
+        self.0.set_attr(TableWidth::ATTR_W_TYPE, ooxml_core::EnumType::as_str(v))
+    }
+    /// Removes `w:type`.
+    pub fn remove_type(&mut self) -> Result<bool, ooxml_core::Error> {
+        self.0.remove_attr(TableWidth::ATTR_W_TYPE)
     }
 }
 /// `w:CT_TblWidth/w:tcW` — Defines the TableCellWidth Class.
@@ -27482,6 +28249,82 @@ impl<'a> TableCellWidthViewMut<'a> {
     /// Removes `w:type`.
     pub fn remove_type(&mut self) -> Result<bool, ooxml_core::Error> {
         self.0.remove_attr(TableCellWidth::ATTR_W_TYPE)
+    }
+}
+/// `w:CT_TblWidthShort/w:tblInd` — Defines the TableIndentation Class.
+#[derive(Debug)]
+pub enum TableIndentation {}
+impl TableIndentation {
+    /// `w:w`
+    pub const ATTR_W_W: ooxml_core::QName = ooxml_core::QName::new(NS_W, "w");
+    /// `w:type`
+    pub const ATTR_W_TYPE: ooxml_core::QName = ooxml_core::QName::new(NS_W, "type");
+}
+impl ooxml_core::ElementSpec for TableIndentation {
+    const QNAME: ooxml_core::QName = ooxml_core::QName::new(NS_W, "tblInd");
+    const SDK_NAME: &'static str = "w:CT_TblWidthShort/w:tblInd";
+    const ATTRS: &'static [ooxml_core::AttrSpec] = &[
+        ooxml_core::AttrSpec {
+            name: TableIndentation::ATTR_W_W,
+            ty: ooxml_core::SimpleType::Int32,
+            default: None,
+        },
+        ooxml_core::AttrSpec {
+            name: TableIndentation::ATTR_W_TYPE,
+            ty: ooxml_core::SimpleType::Enum(
+                <TableWidthUnitValues as ooxml_core::EnumType>::VALUES,
+            ),
+            default: None,
+        },
+    ];
+    const CONTENT: ooxml_core::Content = ooxml_core::Content::Empty;
+}
+/// Read-only view of [`TableIndentation`].
+#[derive(Clone, Debug)]
+pub struct TableIndentationView<'a>(pub ooxml_core::Lens<'a, TableIndentation>);
+impl<'a> TableIndentationView<'a> {
+    /// `w:w` — w
+    pub fn width(&self) -> Result<Option<i32>, ooxml_core::AttrError> {
+        self.0.attr_parsed(TableIndentation::ATTR_W_W, ooxml_core::value::parse_i32)
+    }
+    /// `w:type` — type
+    pub fn type_(&self) -> Option<ooxml_core::EnumValue<'a, TableWidthUnitValues>> {
+        self.0.attr_enum(TableIndentation::ATTR_W_TYPE)
+    }
+    /// The underlying raw node.
+    pub fn raw(&self) -> &'a ooxml_core::RawNode {
+        self.0.raw()
+    }
+}
+/// Mutable view of [`TableIndentation`]. Reads go through [`TableIndentationViewMut::as_view`].
+#[derive(Debug)]
+pub struct TableIndentationViewMut<'a>(pub ooxml_core::LensMut<'a, TableIndentation>);
+impl<'a> TableIndentationViewMut<'a> {
+    /// Read-only view of the same node.
+    pub fn as_view(&self) -> TableIndentationView<'_> {
+        TableIndentationView(self.0.as_lens())
+    }
+    /// Sets `w:w` — w
+    pub fn set_width(&mut self, v: i32) -> Result<(), ooxml_core::Error> {
+        ooxml_core::value::with_i32(
+            v,
+            |s| self.0.set_attr(TableIndentation::ATTR_W_W, s),
+        )
+    }
+    /// Removes `w:w`.
+    pub fn remove_width(&mut self) -> Result<bool, ooxml_core::Error> {
+        self.0.remove_attr(TableIndentation::ATTR_W_W)
+    }
+    /// Sets `w:type` — type
+    pub fn set_type(
+        &mut self,
+        v: TableWidthUnitValues,
+    ) -> Result<(), ooxml_core::Error> {
+        self.0.set_attr(TableIndentation::ATTR_W_TYPE, ooxml_core::EnumType::as_str(v))
+    }
+    /// Removes `w:type`.
+    pub fn remove_type(&mut self) -> Result<bool, ooxml_core::Error> {
+        self.0.remove_attr(TableIndentation::ATTR_W_TYPE)
     }
 }
 /// `w:CT_Tc/w:tc` — Table Cell.
@@ -27966,6 +28809,7 @@ impl ooxml_core::ChildOf<TableCellProperties> for GridSpan {}
 impl ooxml_core::ChildOf<TableCellProperties> for Shading {}
 impl ooxml_core::ChildOf<TableCellProperties> for TableCellWidth {}
 impl ooxml_core::ChildOf<TableCellProperties> for VerticalMerge {}
+impl ooxml_core::ChildOf<TableCellProperties> for TableCellVerticalAlignment {}
 impl ooxml_core::schema::__private::Sealed for TableCellProperties {}
 impl ooxml_core::Detachable for TableCellProperties {
     const UNIQUE_ATTRS: &'static [ooxml_core::UniqueAttr] = &[
@@ -28020,6 +28864,12 @@ impl<'a> TableCellPropertiesView<'a> {
     /// First `w:vMerge` child.
     pub fn vertical_merge(&self) -> Option<VerticalMergeView<'a>> {
         self.0.child::<VerticalMerge>().map(VerticalMergeView)
+    }
+    /// First `w:vAlign` child.
+    pub fn table_cell_vertical_alignment(
+        &self,
+    ) -> Option<TableCellVerticalAlignmentView<'a>> {
+        self.0.child::<TableCellVerticalAlignment>().map(TableCellVerticalAlignmentView)
     }
     /// The underlying raw node.
     pub fn raw(&self) -> &'a ooxml_core::RawNode {
@@ -28091,6 +28941,26 @@ impl<'a> TableCellPropertiesViewMut<'a> {
     /// Removes the first `w:vMerge` child.
     pub fn remove_vertical_merge(&mut self) -> bool {
         self.0.remove::<VerticalMerge>()
+    }
+    /// First `w:vAlign` child, mutably.
+    pub fn table_cell_vertical_alignment_mut(
+        &mut self,
+    ) -> Option<TableCellVerticalAlignmentViewMut<'_>> {
+        self.0
+            .child_mut::<TableCellVerticalAlignment>()
+            .map(TableCellVerticalAlignmentViewMut)
+    }
+    /// Existing `w:vAlign` child, or a new one in schema position.
+    pub fn get_or_insert_table_cell_vertical_alignment(
+        &mut self,
+    ) -> Result<TableCellVerticalAlignmentViewMut<'_>, ooxml_core::Error> {
+        self.0
+            .get_or_insert::<TableCellVerticalAlignment>()
+            .map(TableCellVerticalAlignmentViewMut)
+    }
+    /// Removes the first `w:vAlign` child.
+    pub fn remove_table_cell_vertical_alignment(&mut self) -> bool {
+        self.0.remove::<TableCellVerticalAlignment>()
     }
 }
 /// `w:CT_Text/w:delInstrText` — Deleted Field Code.
@@ -28574,6 +29444,10 @@ impl ooxml_core::ElementSpec for TableRowProperties {
 }
 impl ooxml_core::ChildOf<TableRowProperties> for GridAfter {}
 impl ooxml_core::ChildOf<TableRowProperties> for GridBefore {}
+impl ooxml_core::ChildOf<TableRowProperties> for TableRowHeight {}
+impl ooxml_core::ChildOf<TableRowProperties> for CantSplit {}
+impl ooxml_core::ChildOf<TableRowProperties> for TableHeader {}
+impl ooxml_core::ChildOf<TableRowProperties> for TableJustification {}
 impl ooxml_core::ChildOf<TableRowProperties> for Deleted {}
 impl ooxml_core::ChildOf<TableRowProperties> for Inserted {}
 impl ooxml_core::schema::__private::Sealed for TableRowProperties {}
@@ -28622,6 +29496,24 @@ impl<'a> TableRowPropertiesView<'a> {
     /// `w:gridBefore` children in document order.
     pub fn grid_before_iter(&self) -> impl Iterator<Item = GridBeforeView<'a>> {
         self.0.children::<GridBefore>().map(GridBeforeView)
+    }
+    /// `w:trHeight` children in document order.
+    pub fn table_row_height_iter(&self) -> impl Iterator<Item = TableRowHeightView<'a>> {
+        self.0.children::<TableRowHeight>().map(TableRowHeightView)
+    }
+    /// `w:cantSplit` children in document order.
+    pub fn cant_split_iter(&self) -> impl Iterator<Item = CantSplitView<'a>> {
+        self.0.children::<CantSplit>().map(CantSplitView)
+    }
+    /// `w:tblHeader` children in document order.
+    pub fn table_header_iter(&self) -> impl Iterator<Item = TableHeaderView<'a>> {
+        self.0.children::<TableHeader>().map(TableHeaderView)
+    }
+    /// `w:jc` children in document order.
+    pub fn table_justification_iter(
+        &self,
+    ) -> impl Iterator<Item = TableJustificationView<'a>> {
+        self.0.children::<TableJustification>().map(TableJustificationView)
     }
     /// First `w:del` child.
     pub fn deleted(&self) -> Option<DeletedView<'a>> {
@@ -28693,6 +29585,102 @@ impl<'a> TableRowPropertiesViewMut<'a> {
     /// Removes the first `w:gridBefore` child.
     pub fn remove_grid_before(&mut self) -> bool {
         self.0.remove::<GridBefore>()
+    }
+    /// First `w:trHeight` child matching `pred`, mutably.
+    pub fn table_row_height_mut_by(
+        &mut self,
+        pred: impl FnMut(&ooxml_core::RawNode) -> bool,
+    ) -> Option<TableRowHeightViewMut<'_>> {
+        self.0.child_mut_by::<TableRowHeight>(pred).map(TableRowHeightViewMut)
+    }
+    /// Inserts a `w:trHeight` before the first slot sibling for which `before` is true (see `LensMut::insert_by`).
+    pub fn insert_table_row_height_by(
+        &mut self,
+        before: impl FnMut(usize, &ooxml_core::RawNode) -> bool,
+    ) -> Result<TableRowHeightViewMut<'_>, ooxml_core::Error> {
+        self.0.insert_by::<TableRowHeight>(before).map(TableRowHeightViewMut)
+    }
+    /// Appends a `w:trHeight` at the end of its slot.
+    pub fn insert_table_row_height(
+        &mut self,
+    ) -> Result<TableRowHeightViewMut<'_>, ooxml_core::Error> {
+        self.0.insert::<TableRowHeight>().map(TableRowHeightViewMut)
+    }
+    /// Removes the first `w:trHeight` child.
+    pub fn remove_table_row_height(&mut self) -> bool {
+        self.0.remove::<TableRowHeight>()
+    }
+    /// First `w:cantSplit` child matching `pred`, mutably.
+    pub fn cant_split_mut_by(
+        &mut self,
+        pred: impl FnMut(&ooxml_core::RawNode) -> bool,
+    ) -> Option<CantSplitViewMut<'_>> {
+        self.0.child_mut_by::<CantSplit>(pred).map(CantSplitViewMut)
+    }
+    /// Inserts a `w:cantSplit` before the first slot sibling for which `before` is true (see `LensMut::insert_by`).
+    pub fn insert_cant_split_by(
+        &mut self,
+        before: impl FnMut(usize, &ooxml_core::RawNode) -> bool,
+    ) -> Result<CantSplitViewMut<'_>, ooxml_core::Error> {
+        self.0.insert_by::<CantSplit>(before).map(CantSplitViewMut)
+    }
+    /// Appends a `w:cantSplit` at the end of its slot.
+    pub fn insert_cant_split(
+        &mut self,
+    ) -> Result<CantSplitViewMut<'_>, ooxml_core::Error> {
+        self.0.insert::<CantSplit>().map(CantSplitViewMut)
+    }
+    /// Removes the first `w:cantSplit` child.
+    pub fn remove_cant_split(&mut self) -> bool {
+        self.0.remove::<CantSplit>()
+    }
+    /// First `w:tblHeader` child matching `pred`, mutably.
+    pub fn table_header_mut_by(
+        &mut self,
+        pred: impl FnMut(&ooxml_core::RawNode) -> bool,
+    ) -> Option<TableHeaderViewMut<'_>> {
+        self.0.child_mut_by::<TableHeader>(pred).map(TableHeaderViewMut)
+    }
+    /// Inserts a `w:tblHeader` before the first slot sibling for which `before` is true (see `LensMut::insert_by`).
+    pub fn insert_table_header_by(
+        &mut self,
+        before: impl FnMut(usize, &ooxml_core::RawNode) -> bool,
+    ) -> Result<TableHeaderViewMut<'_>, ooxml_core::Error> {
+        self.0.insert_by::<TableHeader>(before).map(TableHeaderViewMut)
+    }
+    /// Appends a `w:tblHeader` at the end of its slot.
+    pub fn insert_table_header(
+        &mut self,
+    ) -> Result<TableHeaderViewMut<'_>, ooxml_core::Error> {
+        self.0.insert::<TableHeader>().map(TableHeaderViewMut)
+    }
+    /// Removes the first `w:tblHeader` child.
+    pub fn remove_table_header(&mut self) -> bool {
+        self.0.remove::<TableHeader>()
+    }
+    /// First `w:jc` child matching `pred`, mutably.
+    pub fn table_justification_mut_by(
+        &mut self,
+        pred: impl FnMut(&ooxml_core::RawNode) -> bool,
+    ) -> Option<TableJustificationViewMut<'_>> {
+        self.0.child_mut_by::<TableJustification>(pred).map(TableJustificationViewMut)
+    }
+    /// Inserts a `w:jc` before the first slot sibling for which `before` is true (see `LensMut::insert_by`).
+    pub fn insert_table_justification_by(
+        &mut self,
+        before: impl FnMut(usize, &ooxml_core::RawNode) -> bool,
+    ) -> Result<TableJustificationViewMut<'_>, ooxml_core::Error> {
+        self.0.insert_by::<TableJustification>(before).map(TableJustificationViewMut)
+    }
+    /// Appends a `w:jc` at the end of its slot.
+    pub fn insert_table_justification(
+        &mut self,
+    ) -> Result<TableJustificationViewMut<'_>, ooxml_core::Error> {
+        self.0.insert::<TableJustification>().map(TableJustificationViewMut)
+    }
+    /// Removes the first `w:jc` child.
+    pub fn remove_table_justification(&mut self) -> bool {
+        self.0.remove::<TableJustification>()
     }
     /// First `w:del` child, mutably.
     pub fn deleted_mut(&mut self) -> Option<DeletedViewMut<'_>> {
@@ -29190,6 +30178,70 @@ impl<'a> VerticalTextAlignmentViewMut<'a> {
     /// Removes `w:val`.
     pub fn remove_val(&mut self) -> Result<bool, ooxml_core::Error> {
         self.0.remove_attr(VerticalTextAlignment::ATTR_W_VAL)
+    }
+}
+/// `w:CT_VerticalTblJc/w:vAlign` — Defines the TableCellVerticalAlignment Class.
+#[derive(Debug)]
+pub enum TableCellVerticalAlignment {}
+impl TableCellVerticalAlignment {
+    /// `w:val`
+    pub const ATTR_W_VAL: ooxml_core::QName = ooxml_core::QName::new(NS_W, "val");
+}
+impl ooxml_core::ElementSpec for TableCellVerticalAlignment {
+    const QNAME: ooxml_core::QName = ooxml_core::QName::new(NS_W, "vAlign");
+    const SDK_NAME: &'static str = "w:CT_VerticalTblJc/w:vAlign";
+    const ATTRS: &'static [ooxml_core::AttrSpec] = &[
+        ooxml_core::AttrSpec {
+            name: TableCellVerticalAlignment::ATTR_W_VAL,
+            ty: ooxml_core::SimpleType::Enum(
+                <TableVerticalAlignmentValues as ooxml_core::EnumType>::VALUES,
+            ),
+            default: None,
+        },
+    ];
+    const CONTENT: ooxml_core::Content = ooxml_core::Content::Empty;
+}
+/// Read-only view of [`TableCellVerticalAlignment`].
+#[derive(Clone, Debug)]
+pub struct TableCellVerticalAlignmentView<'a>(
+    pub ooxml_core::Lens<'a, TableCellVerticalAlignment>,
+);
+impl<'a> TableCellVerticalAlignmentView<'a> {
+    /// `w:val` — val
+    pub fn val(
+        &self,
+    ) -> Option<ooxml_core::EnumValue<'a, TableVerticalAlignmentValues>> {
+        self.0.attr_enum(TableCellVerticalAlignment::ATTR_W_VAL)
+    }
+    /// The underlying raw node.
+    pub fn raw(&self) -> &'a ooxml_core::RawNode {
+        self.0.raw()
+    }
+}
+/// Mutable view of [`TableCellVerticalAlignment`]. Reads go through [`TableCellVerticalAlignmentViewMut::as_view`].
+#[derive(Debug)]
+pub struct TableCellVerticalAlignmentViewMut<'a>(
+    pub ooxml_core::LensMut<'a, TableCellVerticalAlignment>,
+);
+impl<'a> TableCellVerticalAlignmentViewMut<'a> {
+    /// Read-only view of the same node.
+    pub fn as_view(&self) -> TableCellVerticalAlignmentView<'_> {
+        TableCellVerticalAlignmentView(self.0.as_lens())
+    }
+    /// Sets `w:val` — val
+    pub fn set_val(
+        &mut self,
+        v: TableVerticalAlignmentValues,
+    ) -> Result<(), ooxml_core::Error> {
+        self.0
+            .set_attr(
+                TableCellVerticalAlignment::ATTR_W_VAL,
+                ooxml_core::EnumType::as_str(v),
+            )
+    }
+    /// Removes `w:val`.
+    pub fn remove_val(&mut self) -> Result<bool, ooxml_core::Error> {
+        self.0.remove_attr(TableCellVerticalAlignment::ATTR_W_VAL)
     }
 }
 /// `wp:CT_EffectExtent/wp:effectExtent` — Object Extents Including Effects.
@@ -29852,6 +30904,7 @@ const _: () = ooxml_core::schema::assert_child::<Header, SdtBlock>();
 const _: () = ooxml_core::schema::assert_child::<Header, Table>();
 const _: () = ooxml_core::schema::assert_spec::<FooterReference>();
 const _: () = ooxml_core::schema::assert_spec::<HeaderReference>();
+const _: () = ooxml_core::schema::assert_spec::<TableRowHeight>();
 const _: () = ooxml_core::schema::assert_spec::<Highlight>();
 const _: () = ooxml_core::schema::assert_spec::<Kern>();
 const _: () = ooxml_core::schema::assert_spec::<FontSize>();
@@ -29929,7 +30982,9 @@ const _: () = ooxml_core::schema::assert_spec::<Strike>();
 const _: () = ooxml_core::schema::assert_spec::<TrackRevisions>();
 const _: () = ooxml_core::schema::assert_spec::<UpdateFieldsOnOpen>();
 const _: () = ooxml_core::schema::assert_spec::<WidowControl>();
+const _: () = ooxml_core::schema::assert_spec::<CantSplit>();
 const _: () = ooxml_core::schema::assert_spec::<PrimaryStyle>();
+const _: () = ooxml_core::schema::assert_spec::<TableHeader>();
 const _: () = ooxml_core::schema::assert_spec::<Paragraph>();
 const _: () = ooxml_core::schema::assert_child::<Paragraph, BookmarkStart>();
 const _: () = ooxml_core::schema::assert_child::<Paragraph, Hyperlink>();
@@ -30494,12 +31549,33 @@ const _: () = ooxml_core::schema::assert_child::<Table, InsertedRun>();
 const _: () = ooxml_core::schema::assert_child::<Table, MoveFromRun>();
 const _: () = ooxml_core::schema::assert_child::<Table, MoveToRun>();
 const _: () = ooxml_core::schema::assert_child::<Table, TableGrid>();
+const _: () = ooxml_core::schema::assert_child::<Table, TableProperties>();
 const _: () = ooxml_core::schema::assert_spec::<TableGrid>();
 const _: () = ooxml_core::schema::assert_child::<TableGrid, GridColumn>();
 const _: () = ooxml_core::schema::assert_spec::<GridColumn>();
+const _: () = ooxml_core::schema::assert_spec::<TableJustification>();
+const _: () = ooxml_core::schema::assert_spec::<TableLayout>();
+const _: () = ooxml_core::schema::assert_spec::<TableProperties>();
+const _: () = ooxml_core::schema::assert_child::<TableProperties, Shading>();
+const _: () = ooxml_core::schema::assert_child::<TableProperties, TableJustification>();
+const _: () = ooxml_core::schema::assert_child::<TableProperties, TableLayout>();
+const _: () = ooxml_core::schema::assert_child::<TableProperties, TableWidth>();
+const _: () = ooxml_core::schema::assert_child::<TableProperties, TableIndentation>();
 const _: () = ooxml_core::schema::assert_spec::<TablePropertyExceptions>();
 const _: () = ooxml_core::schema::assert_child::<TablePropertyExceptions, Shading>();
+const _: () = ooxml_core::schema::assert_child::<
+    TablePropertyExceptions,
+    TableJustification,
+>();
+const _: () = ooxml_core::schema::assert_child::<TablePropertyExceptions, TableLayout>();
+const _: () = ooxml_core::schema::assert_child::<TablePropertyExceptions, TableWidth>();
+const _: () = ooxml_core::schema::assert_child::<
+    TablePropertyExceptions,
+    TableIndentation,
+>();
+const _: () = ooxml_core::schema::assert_spec::<TableWidth>();
 const _: () = ooxml_core::schema::assert_spec::<TableCellWidth>();
+const _: () = ooxml_core::schema::assert_spec::<TableIndentation>();
 const _: () = ooxml_core::schema::assert_spec::<TableCell>();
 const _: () = ooxml_core::schema::assert_child::<TableCell, BookmarkStart>();
 const _: () = ooxml_core::schema::assert_child::<TableCell, BookmarkEnd>();
@@ -30518,6 +31594,10 @@ const _: () = ooxml_core::schema::assert_child::<TableCellProperties, GridSpan>(
 const _: () = ooxml_core::schema::assert_child::<TableCellProperties, Shading>();
 const _: () = ooxml_core::schema::assert_child::<TableCellProperties, TableCellWidth>();
 const _: () = ooxml_core::schema::assert_child::<TableCellProperties, VerticalMerge>();
+const _: () = ooxml_core::schema::assert_child::<
+    TableCellProperties,
+    TableCellVerticalAlignment,
+>();
 const _: () = ooxml_core::schema::assert_spec::<DeletedFieldCode>();
 const _: () = ooxml_core::schema::assert_spec::<DeletedText>();
 const _: () = ooxml_core::schema::assert_spec::<FieldCode>();
@@ -30525,6 +31605,13 @@ const _: () = ooxml_core::schema::assert_spec::<Text>();
 const _: () = ooxml_core::schema::assert_spec::<TableRowProperties>();
 const _: () = ooxml_core::schema::assert_child::<TableRowProperties, GridAfter>();
 const _: () = ooxml_core::schema::assert_child::<TableRowProperties, GridBefore>();
+const _: () = ooxml_core::schema::assert_child::<TableRowProperties, TableRowHeight>();
+const _: () = ooxml_core::schema::assert_child::<TableRowProperties, CantSplit>();
+const _: () = ooxml_core::schema::assert_child::<TableRowProperties, TableHeader>();
+const _: () = ooxml_core::schema::assert_child::<
+    TableRowProperties,
+    TableJustification,
+>();
 const _: () = ooxml_core::schema::assert_child::<TableRowProperties, Deleted>();
 const _: () = ooxml_core::schema::assert_child::<TableRowProperties, Inserted>();
 const _: () = ooxml_core::schema::assert_spec::<Deleted>();
@@ -30532,6 +31619,7 @@ const _: () = ooxml_core::schema::assert_spec::<Inserted>();
 const _: () = ooxml_core::schema::assert_spec::<Underline>();
 const _: () = ooxml_core::schema::assert_spec::<VerticalMerge>();
 const _: () = ooxml_core::schema::assert_spec::<VerticalTextAlignment>();
+const _: () = ooxml_core::schema::assert_spec::<TableCellVerticalAlignment>();
 const _: () = ooxml_core::schema::assert_spec::<EffectExtent>();
 const _: () = ooxml_core::schema::assert_spec::<Inline>();
 #[cfg(all(feature = "wml", feature = "dml"))]
