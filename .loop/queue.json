@@ -173,7 +173,8 @@
         "codegen/report.txt",
         "crates/ooxml-schema/src/generated/**",
         "bindings/python/src/errors.rs",
-        "docs/adr/0007-docx-phase1-template-filling.md"
+        "docs/adr/0007-docx-phase1-template-filling.md",
+        "crates/ooxml-docx/examples/manual_check.rs"
       ],
       "review": "codex",
       "state": "todo",
@@ -381,7 +382,8 @@
         "codegen/report.txt",
         "crates/ooxml-schema/src/generated/**",
         "bindings/python/src/errors.rs",
-        "docs/adr/0011-docx-phase2-structure.md"
+        "docs/adr/0011-docx-phase2-structure.md",
+        "crates/ooxml-docx/examples/manual_check.rs"
       ],
       "review": "codex",
       "state": "todo",
@@ -519,7 +521,8 @@
         "codegen/report.txt",
         "crates/ooxml-schema/src/generated/**",
         "bindings/python/src/errors.rs",
-        "docs/adr/0011-docx-phase2-structure.md"
+        "docs/adr/0011-docx-phase2-structure.md",
+        "crates/ooxml-docx/examples/manual_check.rs"
       ],
       "review": "codex",
       "state": "todo",
@@ -653,7 +656,8 @@
         "codegen/report.txt",
         "crates/ooxml-schema/src/generated/**",
         "bindings/python/src/errors.rs",
-        "docs/adr/0011-docx-phase2-structure.md"
+        "docs/adr/0011-docx-phase2-structure.md",
+        "crates/ooxml-docx/examples/manual_check.rs"
       ],
       "review": "codex",
       "state": "todo",
@@ -712,7 +716,8 @@
         "crates/ooxml-docx/src/doc_props.rs",
         "crates/ooxml-docx/src/lib.rs",
         "crates/ooxml-docx/tests/**",
-        "docs/adr/0004-docx-phase0.md"
+        "docs/adr/0004-docx-phase0.md",
+        "crates/ooxml-docx/examples/manual_check.rs"
       ],
       "review": "codex",
       "state": "todo",
@@ -775,7 +780,8 @@
         "codegen/allowlist/wml.toml",
         "codegen/report.txt",
         "crates/ooxml-schema/src/generated/**",
-        "docs/adr/0011-docx-phase2-structure.md"
+        "docs/adr/0011-docx-phase2-structure.md",
+        "crates/ooxml-docx/examples/manual_check.rs"
       ],
       "review": "codex",
       "state": "todo",
@@ -845,7 +851,8 @@
         "codegen/allowlist/wml.toml",
         "codegen/report.txt",
         "crates/ooxml-schema/src/generated/**",
-        "docs/adr/0011-docx-phase2-structure.md"
+        "docs/adr/0011-docx-phase2-structure.md",
+        "crates/ooxml-docx/examples/manual_check.rs"
       ],
       "review": "codex",
       "state": "todo",
@@ -907,7 +914,8 @@
         "crates/ooxml-docx/src/images.rs",
         "crates/ooxml-docx/src/lib.rs",
         "crates/ooxml-docx/tests/**",
-        "docs/adr/0011-docx-phase2-structure.md"
+        "docs/adr/0011-docx-phase2-structure.md",
+        "crates/ooxml-docx/examples/manual_check.rs"
       ],
       "review": "codex",
       "state": "todo",
@@ -969,7 +977,8 @@
         "crates/ooxml-docx/src/lib.rs",
         "crates/ooxml-docx/src/structure.rs",
         "crates/ooxml-docx/tests/**",
-        "docs/adr/0015-docx-phase3-review-features.md"
+        "docs/adr/0015-docx-phase3-review-features.md",
+        "crates/ooxml-docx/examples/manual_check.rs"
       ],
       "review": "codex",
       "state": "todo",
@@ -1039,7 +1048,8 @@
         "codegen/allowlist/wml.toml",
         "codegen/report.txt",
         "crates/ooxml-schema/src/generated/**",
-        "docs/adr/0015-docx-phase3-review-features.md"
+        "docs/adr/0015-docx-phase3-review-features.md",
+        "crates/ooxml-docx/examples/manual_check.rs"
       ],
       "review": "codex",
       "state": "todo",
@@ -1104,7 +1114,8 @@
         "crates/ooxml-docx/src/bookmarks.rs",
         "crates/ooxml-docx/src/insert_field.rs",
         "crates/ooxml-docx/tests/**",
-        "docs/adr/0015-docx-phase3-review-features.md"
+        "docs/adr/0015-docx-phase3-review-features.md",
+        "crates/ooxml-docx/examples/manual_check.rs"
       ],
       "review": "codex",
       "state": "todo",
@@ -1169,7 +1180,8 @@
         "codegen/allowlist/wml.toml",
         "codegen/report.txt",
         "crates/ooxml-schema/src/generated/**",
-        "docs/adr/0007-docx-phase1-template-filling.md"
+        "docs/adr/0007-docx-phase1-template-filling.md",
+        "crates/ooxml-docx/examples/manual_check.rs"
       ],
       "review": "codex",
       "state": "todo",
@@ -1220,7 +1232,8 @@
         "crates/ooxml-docx/src/lib.rs",
         "crates/ooxml-docx/tests/**",
         "docs/adr/0015-docx-phase3-review-features.md",
-        "docs/adr/0007-docx-phase1-template-filling.md"
+        "docs/adr/0007-docx-phase1-template-filling.md",
+        "crates/ooxml-docx/examples/manual_check.rs"
       ],
       "review": "codex",
       "state": "todo",
