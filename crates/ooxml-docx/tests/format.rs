@@ -1209,3 +1209,24 @@ fn extended_format_child_markup_preserves_bytes() {
     }).unwrap();
     assert_eq!(doc.to_bytes().unwrap(), bytes);
 }
+
+#[test]
+fn extended_format_rgb_xml_whitespace_preserves_bytes() {
+    let mut doc = open(concat!(
+        "<w:p><w:pPr><w:pBdr><w:top w:val='doubleWave' w:sz='8' w:space='3' ",
+        "w:color=' 010203 '><!--keep--></w:top></w:pBdr>",
+        "<w:shd w:val='pct37' w:color='auto' w:fill='&#x9;ff0000&#xD;'/></w:pPr>",
+        "<w:r><w:rPr><w:bdr w:val='doubleWave' w:sz='8' w:space='3' w:color='&#xA;010203 '/>",
+        "<w:shd w:val='pct37' w:color='auto' w:fill=' ff0000 '/></w:rPr></w:r></w:p>"
+    ));
+    let bytes = doc.to_bytes().unwrap();
+    let (run, para) = extended_formats(true);
+    doc.format_paragraph(p(0), &ParagraphFormat {
+        borders: para.borders, shading: para.shading, ..Default::default()
+    }).unwrap();
+    assert_eq!(doc.to_bytes().unwrap(), bytes);
+    doc.format_run(r(0, 0), &RunFormat {
+        border: run.border, shading: run.shading, ..Default::default()
+    }).unwrap();
+    assert_eq!(doc.to_bytes().unwrap(), bytes);
+}

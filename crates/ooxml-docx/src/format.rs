@@ -638,7 +638,10 @@ fn matches_attr(kind: Kind, node: &RawNode, q: QName, want: &str) -> bool {
         | (Kind::Border | Kind::ParagraphBorders, "sz" | "space")
         | (Kind::Tabs, "pos") => actual.trim().parse::<i64>().is_ok_and(|n| Ok(n) == want.parse()),
         (Kind::Border | Kind::ParagraphBorders | Kind::Shading, "color")
-        | (Kind::Shading, "fill") => want.len() == 6 && actual.eq_ignore_ascii_case(want),
+        | (Kind::Shading, "fill") => {
+            // ST_HexColorRGB is hexBinary. Only XML whitespace may surround the digits.
+            want.len() == 6 && ooxml_core::value::trim_xml_ws(actual).eq_ignore_ascii_case(want)
+        }
         _ => false,
     }
 }
