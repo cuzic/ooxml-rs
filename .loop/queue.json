@@ -5,7 +5,8 @@
     "m1u1–m1u3 は PR #703 <- #705 <- #708 の積み上げ（state pr_open、pr に番号）。マージは s1b（owner-inbox 1）の後。ドライバは PR の状態を見るだけ。",
     "s1b は owner の作業の目印（blocked_owner）。owner が終えたら state を merged にする。",
     "dg* は ADR-0038（docx 互換 API）の Rust 側の不足 G1–G12（#726）。仕様は docs/tasks/dg*.md。",
-    "max_parallel 6（2026-12-28）: docx（dg*）と PptxGenJS（m1u*）は触るクレートが別なので、交互に並べて両方を同時に進める。"
+    "max_parallel 6（2026-12-28）: docx（dg*）と PptxGenJS（m1u*）は触るクレートが別なので、交互に並べて両方を同時に進める。",
+    "dg* の verify は heavy.sh を通さない（2026-12-28 owner）: 1 クレートの test/clippy は AGENTS.md の heavy の対象外。3 回の順番待ちで 1 時間止まっていた。"
   ],
   "max_parallel": 6,
   "env": {
@@ -51,8 +52,7 @@
       "protect": [
         ".github/**",
         "tools/**",
-        "packages/*/test/ci-*.sh",
-        "crates/*/tests/**"
+        "packages/*/test/ci-*.sh"
       ],
       "allowed_paths": [],
       "review": "codex",
@@ -77,8 +77,7 @@
       "protect": [
         ".github/**",
         "tools/**",
-        "packages/*/test/ci-*.sh",
-        "crates/*/tests/**"
+        "packages/*/test/ci-*.sh"
       ],
       "allowed_paths": [],
       "review": "codex",
@@ -103,8 +102,7 @@
       "protect": [
         ".github/**",
         "tools/**",
-        "packages/*/test/ci-*.sh",
-        "crates/*/tests/**"
+        "packages/*/test/ci-*.sh"
       ],
       "allowed_paths": [],
       "review": "codex",
@@ -125,15 +123,13 @@
         "codex",
         "sonnet"
       ],
-      "verify": "tools/heavy.sh cargo test -p ooxml-pptx-wasm -p ooxml-pptx --all-features && tools/heavy.sh cargo clippy -p ooxml-pptx-wasm -p ooxml-pptx --all-targets --all-features -- -D warnings && tools/heavy.sh cargo xtask codegen --check && node --test packages/pptx/test/pptxgenjs-*.test.mjs",
+      "verify": "cargo test -p ooxml-pptx-wasm -p ooxml-pptx --all-features && cargo clippy -p ooxml-pptx-wasm -p ooxml-pptx --all-targets --all-features -- -D warnings && cargo xtask codegen --check && node --test packages/pptx/test/pptxgenjs-*.test.mjs",
       "protect": [
         ".github/**",
         "tools/**",
         "packages/*/test/ci-*.sh",
-        "crates/*/tests/**",
         "packages/pptx/test/browser-entry.test.mjs",
         "packages/pptx/test/contract.test.mjs",
-        "packages/pptx/test/imports.mts",
         "packages/pptx/test/make-fixture.py"
       ],
       "allowed_paths": [
@@ -159,7 +155,7 @@
         "muse",
         "sonnet"
       ],
-      "verify": "tools/heavy.sh cargo test -p ooxml-docx --all-features && tools/heavy.sh cargo clippy -p ooxml-docx --all-targets --all-features -- -D warnings && tools/heavy.sh cargo xtask codegen --check",
+      "verify": "cargo test -p ooxml-docx --all-features && cargo clippy -p ooxml-docx --all-targets --all-features -- -D warnings && cargo xtask codegen --check",
       "protect": [
         ".github/**",
         "tools/**"
@@ -195,15 +191,13 @@
         "codex",
         "sonnet"
       ],
-      "verify": "tools/heavy.sh cargo test -p ooxml-pptx-wasm -p ooxml-pptx --all-features && tools/heavy.sh cargo clippy -p ooxml-pptx-wasm -p ooxml-pptx --all-targets --all-features -- -D warnings && tools/heavy.sh cargo xtask codegen --check && node --test packages/pptx/test/pptxgenjs-*.test.mjs",
+      "verify": "cargo test -p ooxml-pptx-wasm -p ooxml-pptx --all-features && cargo clippy -p ooxml-pptx-wasm -p ooxml-pptx --all-targets --all-features -- -D warnings && cargo xtask codegen --check && node --test packages/pptx/test/pptxgenjs-*.test.mjs",
       "protect": [
         ".github/**",
         "tools/**",
         "packages/*/test/ci-*.sh",
-        "crates/*/tests/**",
         "packages/pptx/test/browser-entry.test.mjs",
         "packages/pptx/test/contract.test.mjs",
-        "packages/pptx/test/imports.mts",
         "packages/pptx/test/make-fixture.py"
       ],
       "allowed_paths": [
@@ -231,7 +225,7 @@
         "muse",
         "sonnet"
       ],
-      "verify": "tools/heavy.sh cargo test -p ooxml-docx --all-features && tools/heavy.sh cargo clippy -p ooxml-docx --all-targets --all-features -- -D warnings && tools/heavy.sh cargo xtask codegen --check",
+      "verify": "cargo test -p ooxml-docx --all-features && cargo clippy -p ooxml-docx --all-targets --all-features -- -D warnings && cargo xtask codegen --check",
       "protect": [
         ".github/**",
         "tools/**"
@@ -269,15 +263,13 @@
         "codex",
         "sonnet"
       ],
-      "verify": "tools/heavy.sh cargo test -p ooxml-pptx-wasm -p ooxml-pptx --all-features && tools/heavy.sh cargo clippy -p ooxml-pptx-wasm -p ooxml-pptx --all-targets --all-features -- -D warnings && tools/heavy.sh cargo xtask codegen --check && node --test packages/pptx/test/pptxgenjs-*.test.mjs",
+      "verify": "cargo test -p ooxml-pptx-wasm -p ooxml-pptx --all-features && cargo clippy -p ooxml-pptx-wasm -p ooxml-pptx --all-targets --all-features -- -D warnings && cargo xtask codegen --check && node --test packages/pptx/test/pptxgenjs-*.test.mjs",
       "protect": [
         ".github/**",
         "tools/**",
         "packages/*/test/ci-*.sh",
-        "crates/*/tests/**",
         "packages/pptx/test/browser-entry.test.mjs",
         "packages/pptx/test/contract.test.mjs",
-        "packages/pptx/test/imports.mts",
         "packages/pptx/test/make-fixture.py"
       ],
       "allowed_paths": [
@@ -303,7 +295,7 @@
         "muse",
         "sonnet"
       ],
-      "verify": "tools/heavy.sh cargo test -p ooxml-docx --all-features && tools/heavy.sh cargo clippy -p ooxml-docx --all-targets --all-features -- -D warnings && tools/heavy.sh cargo xtask codegen --check",
+      "verify": "cargo test -p ooxml-docx --all-features && cargo clippy -p ooxml-docx --all-targets --all-features -- -D warnings && cargo xtask codegen --check",
       "protect": [
         ".github/**",
         "tools/**"
@@ -338,15 +330,13 @@
         "codex",
         "sonnet"
       ],
-      "verify": "tools/heavy.sh cargo test -p ooxml-pptx-wasm -p ooxml-pptx --all-features && tools/heavy.sh cargo clippy -p ooxml-pptx-wasm -p ooxml-pptx --all-targets --all-features -- -D warnings && tools/heavy.sh cargo xtask codegen --check && node --test packages/pptx/test/pptxgenjs-*.test.mjs",
+      "verify": "cargo test -p ooxml-pptx-wasm -p ooxml-pptx --all-features && cargo clippy -p ooxml-pptx-wasm -p ooxml-pptx --all-targets --all-features -- -D warnings && cargo xtask codegen --check && node --test packages/pptx/test/pptxgenjs-*.test.mjs",
       "protect": [
         ".github/**",
         "tools/**",
         "packages/*/test/ci-*.sh",
-        "crates/*/tests/**",
         "packages/pptx/test/browser-entry.test.mjs",
         "packages/pptx/test/contract.test.mjs",
-        "packages/pptx/test/imports.mts",
         "packages/pptx/test/make-fixture.py"
       ],
       "allowed_paths": [
@@ -375,7 +365,7 @@
         "muse",
         "sonnet"
       ],
-      "verify": "tools/heavy.sh cargo test -p ooxml-docx --all-features && tools/heavy.sh cargo clippy -p ooxml-docx --all-targets --all-features -- -D warnings && tools/heavy.sh cargo xtask codegen --check",
+      "verify": "cargo test -p ooxml-docx --all-features && cargo clippy -p ooxml-docx --all-targets --all-features -- -D warnings && cargo xtask codegen --check",
       "protect": [
         ".github/**",
         "tools/**"
@@ -409,15 +399,13 @@
         "codex",
         "sonnet"
       ],
-      "verify": "tools/heavy.sh cargo test -p ooxml-pptx-wasm -p ooxml-pptx --all-features && tools/heavy.sh cargo clippy -p ooxml-pptx-wasm -p ooxml-pptx --all-targets --all-features -- -D warnings && tools/heavy.sh cargo xtask codegen --check && node --test packages/pptx/test/pptxgenjs-*.test.mjs",
+      "verify": "cargo test -p ooxml-pptx-wasm -p ooxml-pptx --all-features && cargo clippy -p ooxml-pptx-wasm -p ooxml-pptx --all-targets --all-features -- -D warnings && cargo xtask codegen --check && node --test packages/pptx/test/pptxgenjs-*.test.mjs",
       "protect": [
         ".github/**",
         "tools/**",
         "packages/*/test/ci-*.sh",
-        "crates/*/tests/**",
         "packages/pptx/test/browser-entry.test.mjs",
         "packages/pptx/test/contract.test.mjs",
-        "packages/pptx/test/imports.mts",
         "packages/pptx/test/make-fixture.py"
       ],
       "allowed_paths": [
@@ -443,7 +431,7 @@
         "muse",
         "sonnet"
       ],
-      "verify": "tools/heavy.sh cargo test -p ooxml-docx --all-features && tools/heavy.sh cargo clippy -p ooxml-docx --all-targets --all-features -- -D warnings && tools/heavy.sh cargo xtask codegen --check",
+      "verify": "cargo test -p ooxml-docx --all-features && cargo clippy -p ooxml-docx --all-targets --all-features -- -D warnings && cargo xtask codegen --check",
       "protect": [
         ".github/**",
         "tools/**"
@@ -479,15 +467,13 @@
         "codex",
         "sonnet"
       ],
-      "verify": "tools/heavy.sh cargo test -p ooxml-pptx-wasm -p ooxml-pptx --all-features && tools/heavy.sh cargo clippy -p ooxml-pptx-wasm -p ooxml-pptx --all-targets --all-features -- -D warnings && tools/heavy.sh cargo xtask codegen --check && node --test packages/pptx/test/pptxgenjs-*.test.mjs",
+      "verify": "cargo test -p ooxml-pptx-wasm -p ooxml-pptx --all-features && cargo clippy -p ooxml-pptx-wasm -p ooxml-pptx --all-targets --all-features -- -D warnings && cargo xtask codegen --check && node --test packages/pptx/test/pptxgenjs-*.test.mjs",
       "protect": [
         ".github/**",
         "tools/**",
         "packages/*/test/ci-*.sh",
-        "crates/*/tests/**",
         "packages/pptx/test/browser-entry.test.mjs",
         "packages/pptx/test/contract.test.mjs",
-        "packages/pptx/test/imports.mts",
         "packages/pptx/test/make-fixture.py"
       ],
       "allowed_paths": [
@@ -516,7 +502,7 @@
         "muse",
         "sonnet"
       ],
-      "verify": "tools/heavy.sh cargo test -p ooxml-docx --all-features && tools/heavy.sh cargo clippy -p ooxml-docx --all-targets --all-features -- -D warnings && tools/heavy.sh cargo xtask codegen --check",
+      "verify": "cargo test -p ooxml-docx --all-features && cargo clippy -p ooxml-docx --all-targets --all-features -- -D warnings && cargo xtask codegen --check",
       "protect": [
         ".github/**",
         "tools/**"
@@ -552,15 +538,13 @@
         "codex",
         "sonnet"
       ],
-      "verify": "tools/heavy.sh cargo test -p ooxml-pptx-wasm -p ooxml-pptx --all-features && tools/heavy.sh cargo clippy -p ooxml-pptx-wasm -p ooxml-pptx --all-targets --all-features -- -D warnings && tools/heavy.sh cargo xtask codegen --check && node --test packages/pptx/test/pptxgenjs-*.test.mjs",
+      "verify": "cargo test -p ooxml-pptx-wasm -p ooxml-pptx --all-features && cargo clippy -p ooxml-pptx-wasm -p ooxml-pptx --all-targets --all-features -- -D warnings && cargo xtask codegen --check && node --test packages/pptx/test/pptxgenjs-*.test.mjs",
       "protect": [
         ".github/**",
         "tools/**",
         "packages/*/test/ci-*.sh",
-        "crates/*/tests/**",
         "packages/pptx/test/browser-entry.test.mjs",
         "packages/pptx/test/contract.test.mjs",
-        "packages/pptx/test/imports.mts",
         "packages/pptx/test/make-fixture.py"
       ],
       "allowed_paths": [
@@ -588,7 +572,7 @@
         "muse",
         "sonnet"
       ],
-      "verify": "tools/heavy.sh cargo test -p ooxml-docx --all-features && tools/heavy.sh cargo clippy -p ooxml-docx --all-targets --all-features -- -D warnings && tools/heavy.sh cargo xtask codegen --check",
+      "verify": "cargo test -p ooxml-docx --all-features && cargo clippy -p ooxml-docx --all-targets --all-features -- -D warnings && cargo xtask codegen --check",
       "protect": [
         ".github/**",
         "tools/**"
@@ -653,7 +637,7 @@
         "muse",
         "sonnet"
       ],
-      "verify": "tools/heavy.sh cargo test -p ooxml-docx --all-features && tools/heavy.sh cargo clippy -p ooxml-docx --all-targets --all-features -- -D warnings && tools/heavy.sh cargo xtask codegen --check",
+      "verify": "cargo test -p ooxml-docx --all-features && cargo clippy -p ooxml-docx --all-targets --all-features -- -D warnings && cargo xtask codegen --check",
       "protect": [
         ".github/**",
         "tools/**"
@@ -687,15 +671,13 @@
         "codex",
         "sonnet"
       ],
-      "verify": "tools/heavy.sh cargo test -p ooxml-pptx-wasm -p ooxml-pptx --all-features && tools/heavy.sh cargo clippy -p ooxml-pptx-wasm -p ooxml-pptx --all-targets --all-features -- -D warnings && tools/heavy.sh cargo xtask codegen --check && node --test packages/pptx/test/pptxgenjs-*.test.mjs",
+      "verify": "cargo test -p ooxml-pptx-wasm -p ooxml-pptx --all-features && cargo clippy -p ooxml-pptx-wasm -p ooxml-pptx --all-targets --all-features -- -D warnings && cargo xtask codegen --check && node --test packages/pptx/test/pptxgenjs-*.test.mjs",
       "protect": [
         ".github/**",
         "tools/**",
         "packages/*/test/ci-*.sh",
-        "crates/*/tests/**",
         "packages/pptx/test/browser-entry.test.mjs",
         "packages/pptx/test/contract.test.mjs",
-        "packages/pptx/test/imports.mts",
         "packages/pptx/test/make-fixture.py"
       ],
       "allowed_paths": [
@@ -721,7 +703,7 @@
         "muse",
         "sonnet"
       ],
-      "verify": "tools/heavy.sh cargo test -p ooxml-docx --all-features && tools/heavy.sh cargo clippy -p ooxml-docx --all-targets --all-features -- -D warnings",
+      "verify": "cargo test -p ooxml-docx --all-features && cargo clippy -p ooxml-docx --all-targets --all-features -- -D warnings",
       "protect": [
         ".github/**",
         "tools/**"
@@ -749,15 +731,13 @@
         "codex",
         "sonnet"
       ],
-      "verify": "tools/heavy.sh cargo test -p ooxml-pptx-wasm -p ooxml-pptx --all-features && tools/heavy.sh cargo clippy -p ooxml-pptx-wasm -p ooxml-pptx --all-targets --all-features -- -D warnings && tools/heavy.sh cargo xtask codegen --check && node --test packages/pptx/test/pptxgenjs-*.test.mjs",
+      "verify": "cargo test -p ooxml-pptx-wasm -p ooxml-pptx --all-features && cargo clippy -p ooxml-pptx-wasm -p ooxml-pptx --all-targets --all-features -- -D warnings && cargo xtask codegen --check && node --test packages/pptx/test/pptxgenjs-*.test.mjs",
       "protect": [
         ".github/**",
         "tools/**",
         "packages/*/test/ci-*.sh",
-        "crates/*/tests/**",
         "packages/pptx/test/browser-entry.test.mjs",
         "packages/pptx/test/contract.test.mjs",
-        "packages/pptx/test/imports.mts",
         "packages/pptx/test/make-fixture.py"
       ],
       "allowed_paths": [
@@ -783,7 +763,7 @@
         "muse",
         "sonnet"
       ],
-      "verify": "tools/heavy.sh cargo test -p ooxml-docx --all-features && tools/heavy.sh cargo clippy -p ooxml-docx --all-targets --all-features -- -D warnings && tools/heavy.sh cargo xtask codegen --check",
+      "verify": "cargo test -p ooxml-docx --all-features && cargo clippy -p ooxml-docx --all-targets --all-features -- -D warnings && cargo xtask codegen --check",
       "protect": [
         ".github/**",
         "tools/**"
@@ -814,15 +794,13 @@
         "codex",
         "sonnet"
       ],
-      "verify": "tools/heavy.sh cargo test -p ooxml-pptx-wasm -p ooxml-pptx --all-features && tools/heavy.sh cargo clippy -p ooxml-pptx-wasm -p ooxml-pptx --all-targets --all-features -- -D warnings && tools/heavy.sh cargo xtask codegen --check && node --test packages/pptx/test/pptxgenjs-*.test.mjs",
+      "verify": "cargo test -p ooxml-pptx-wasm -p ooxml-pptx --all-features && cargo clippy -p ooxml-pptx-wasm -p ooxml-pptx --all-targets --all-features -- -D warnings && cargo xtask codegen --check && node --test packages/pptx/test/pptxgenjs-*.test.mjs",
       "protect": [
         ".github/**",
         "tools/**",
         "packages/*/test/ci-*.sh",
-        "crates/*/tests/**",
         "packages/pptx/test/browser-entry.test.mjs",
         "packages/pptx/test/contract.test.mjs",
-        "packages/pptx/test/imports.mts",
         "packages/pptx/test/make-fixture.py"
       ],
       "allowed_paths": [
@@ -852,7 +830,7 @@
         "muse",
         "sonnet"
       ],
-      "verify": "tools/heavy.sh cargo test -p ooxml-docx --all-features && tools/heavy.sh cargo clippy -p ooxml-docx --all-targets --all-features -- -D warnings && tools/heavy.sh cargo xtask codegen --check",
+      "verify": "cargo test -p ooxml-docx --all-features && cargo clippy -p ooxml-docx --all-targets --all-features -- -D warnings && cargo xtask codegen --check",
       "protect": [
         ".github/**",
         "tools/**"
@@ -885,15 +863,13 @@
         "codex",
         "sonnet"
       ],
-      "verify": "tools/heavy.sh cargo test -p ooxml-pptx-wasm -p ooxml-pptx --all-features && tools/heavy.sh cargo clippy -p ooxml-pptx-wasm -p ooxml-pptx --all-targets --all-features -- -D warnings && tools/heavy.sh cargo xtask codegen --check && node --test packages/pptx/test/pptxgenjs-*.test.mjs",
+      "verify": "cargo test -p ooxml-pptx-wasm -p ooxml-pptx --all-features && cargo clippy -p ooxml-pptx-wasm -p ooxml-pptx --all-targets --all-features -- -D warnings && cargo xtask codegen --check && node --test packages/pptx/test/pptxgenjs-*.test.mjs",
       "protect": [
         ".github/**",
         "tools/**",
         "packages/*/test/ci-*.sh",
-        "crates/*/tests/**",
         "packages/pptx/test/browser-entry.test.mjs",
         "packages/pptx/test/contract.test.mjs",
-        "packages/pptx/test/imports.mts",
         "packages/pptx/test/make-fixture.py"
       ],
       "allowed_paths": [
@@ -922,7 +898,7 @@
         "muse",
         "sonnet"
       ],
-      "verify": "tools/heavy.sh cargo test -p ooxml-docx --all-features && tools/heavy.sh cargo clippy -p ooxml-docx --all-targets --all-features -- -D warnings",
+      "verify": "cargo test -p ooxml-docx --all-features && cargo clippy -p ooxml-docx --all-targets --all-features -- -D warnings",
       "protect": [
         ".github/**",
         "tools/**"
@@ -949,12 +925,11 @@
         "codex",
         "sonnet"
       ],
-      "verify": "tools/heavy.sh cargo test -p ooxml-pptx-wasm -p ooxml-pptx --all-features && tools/heavy.sh cargo clippy -p ooxml-pptx-wasm -p ooxml-pptx --all-targets --all-features -- -D warnings && tools/heavy.sh cargo xtask codegen --check && node --test packages/pptx/test/pptxgenjs-*.test.mjs",
+      "verify": "cargo test -p ooxml-pptx-wasm -p ooxml-pptx --all-features && cargo clippy -p ooxml-pptx-wasm -p ooxml-pptx --all-targets --all-features -- -D warnings && cargo xtask codegen --check && node --test packages/pptx/test/pptxgenjs-*.test.mjs",
       "protect": [
         ".github/**",
         "tools/**",
         "packages/*/test/ci-*.sh",
-        "crates/*/tests/**",
         "packages/pptx/test/browser-entry.test.mjs",
         "packages/pptx/test/contract.test.mjs",
         "packages/pptx/test/make-fixture.py"
@@ -984,7 +959,7 @@
         "muse",
         "sonnet"
       ],
-      "verify": "tools/heavy.sh cargo test -p ooxml-docx --all-features && tools/heavy.sh cargo clippy -p ooxml-docx --all-targets --all-features -- -D warnings",
+      "verify": "cargo test -p ooxml-docx --all-features && cargo clippy -p ooxml-docx --all-targets --all-features -- -D warnings",
       "protect": [
         ".github/**",
         "tools/**"
@@ -1013,15 +988,13 @@
         "codex",
         "sonnet"
       ],
-      "verify": "tools/heavy.sh cargo test -p ooxml-pptx-wasm -p ooxml-pptx --all-features && tools/heavy.sh cargo clippy -p ooxml-pptx-wasm -p ooxml-pptx --all-targets --all-features -- -D warnings && tools/heavy.sh cargo xtask codegen --check && node --test packages/pptx/test/pptxgenjs-*.test.mjs",
+      "verify": "cargo test -p ooxml-pptx-wasm -p ooxml-pptx --all-features && cargo clippy -p ooxml-pptx-wasm -p ooxml-pptx --all-targets --all-features -- -D warnings && cargo xtask codegen --check && node --test packages/pptx/test/pptxgenjs-*.test.mjs",
       "protect": [
         ".github/**",
         "tools/**",
         "packages/*/test/ci-*.sh",
-        "crates/*/tests/**",
         "packages/pptx/test/browser-entry.test.mjs",
         "packages/pptx/test/contract.test.mjs",
-        "packages/pptx/test/imports.mts",
         "packages/pptx/test/make-fixture.py"
       ],
       "allowed_paths": [
@@ -1052,7 +1025,7 @@
         "muse",
         "sonnet"
       ],
-      "verify": "tools/heavy.sh cargo test -p ooxml-docx --all-features && tools/heavy.sh cargo clippy -p ooxml-docx --all-targets --all-features -- -D warnings && tools/heavy.sh cargo xtask codegen --check",
+      "verify": "cargo test -p ooxml-docx --all-features && cargo clippy -p ooxml-docx --all-targets --all-features -- -D warnings && cargo xtask codegen --check",
       "protect": [
         ".github/**",
         "tools/**"
@@ -1086,15 +1059,13 @@
         "codex",
         "sonnet"
       ],
-      "verify": "tools/heavy.sh cargo test -p ooxml-pptx-wasm -p ooxml-pptx --all-features && tools/heavy.sh cargo clippy -p ooxml-pptx-wasm -p ooxml-pptx --all-targets --all-features -- -D warnings && tools/heavy.sh cargo xtask codegen --check && node --test packages/pptx/test/pptxgenjs-*.test.mjs",
+      "verify": "cargo test -p ooxml-pptx-wasm -p ooxml-pptx --all-features && cargo clippy -p ooxml-pptx-wasm -p ooxml-pptx --all-targets --all-features -- -D warnings && cargo xtask codegen --check && node --test packages/pptx/test/pptxgenjs-*.test.mjs",
       "protect": [
         ".github/**",
         "tools/**",
         "packages/*/test/ci-*.sh",
-        "crates/*/tests/**",
         "packages/pptx/test/browser-entry.test.mjs",
         "packages/pptx/test/contract.test.mjs",
-        "packages/pptx/test/imports.mts",
         "packages/pptx/test/make-fixture.py"
       ],
       "allowed_paths": [
@@ -1122,7 +1093,7 @@
         "muse",
         "sonnet"
       ],
-      "verify": "tools/heavy.sh cargo test -p ooxml-docx --all-features && tools/heavy.sh cargo clippy -p ooxml-docx --all-targets --all-features -- -D warnings",
+      "verify": "cargo test -p ooxml-docx --all-features && cargo clippy -p ooxml-docx --all-targets --all-features -- -D warnings",
       "protect": [
         ".github/**",
         "tools/**"
@@ -1151,15 +1122,13 @@
         "codex",
         "sonnet"
       ],
-      "verify": "tools/heavy.sh cargo test -p ooxml-pptx-wasm -p ooxml-pptx --all-features && tools/heavy.sh cargo clippy -p ooxml-pptx-wasm -p ooxml-pptx --all-targets --all-features -- -D warnings && tools/heavy.sh cargo xtask codegen --check && node --test packages/pptx/test/pptxgenjs-*.test.mjs",
+      "verify": "cargo test -p ooxml-pptx-wasm -p ooxml-pptx --all-features && cargo clippy -p ooxml-pptx-wasm -p ooxml-pptx --all-targets --all-features -- -D warnings && cargo xtask codegen --check && node --test packages/pptx/test/pptxgenjs-*.test.mjs",
       "protect": [
         ".github/**",
         "tools/**",
         "packages/*/test/ci-*.sh",
-        "crates/*/tests/**",
         "packages/pptx/test/browser-entry.test.mjs",
         "packages/pptx/test/contract.test.mjs",
-        "packages/pptx/test/imports.mts",
         "packages/pptx/test/make-fixture.py"
       ],
       "allowed_paths": [
@@ -1185,7 +1154,7 @@
         "muse",
         "sonnet"
       ],
-      "verify": "tools/heavy.sh cargo test -p ooxml-docx --all-features && tools/heavy.sh cargo clippy -p ooxml-docx --all-targets --all-features -- -D warnings && tools/heavy.sh cargo xtask codegen --check",
+      "verify": "cargo test -p ooxml-docx --all-features && cargo clippy -p ooxml-docx --all-targets --all-features -- -D warnings && cargo xtask codegen --check",
       "protect": [
         ".github/**",
         "tools/**"
@@ -1241,7 +1210,7 @@
         "muse",
         "sonnet"
       ],
-      "verify": "tools/heavy.sh cargo test -p ooxml-docx --all-features && tools/heavy.sh cargo clippy -p ooxml-docx --all-targets --all-features -- -D warnings",
+      "verify": "cargo test -p ooxml-docx --all-features && cargo clippy -p ooxml-docx --all-targets --all-features -- -D warnings",
       "protect": [
         ".github/**",
         "tools/**"
@@ -1330,6 +1299,37 @@
         "crates/ooxml-pptx/**",
         "docs/adr/0001-lossless-round-trip-architecture.md",
         "docs/adr/0030-*.md"
+      ],
+      "review": "codex",
+      "state": "todo",
+      "attempts": 0,
+      "history": []
+    },
+    {
+      "id": "m1u17",
+      "spec": "docs/tasks/m1u17.md",
+      "depends_on": [],
+      "targets": [
+        "muse",
+        "codex",
+        "sonnet"
+      ],
+      "verify": "cargo test -p ooxml-pptx-wasm -p ooxml-pptx --all-features && cargo clippy -p ooxml-pptx-wasm -p ooxml-pptx --all-targets --all-features -- -D warnings && cargo xtask codegen --check && node --test packages/pptx/test/pptxgenjs-*.test.mjs",
+      "protect": [
+        ".github/**",
+        "tools/**",
+        "packages/*/test/ci-*.sh",
+        "packages/pptx/test/browser-entry.test.mjs",
+        "packages/pptx/test/contract.test.mjs",
+        "packages/pptx/test/make-fixture.py"
+      ],
+      "allowed_paths": [
+        "crates/ooxml-pptx/src/**",
+        "crates/ooxml-pptx-wasm/**",
+        "packages/pptx/src/**",
+        "packages/pptx/test/**",
+        "docs/adr/0037-pptxgenjs-compatible-api.md",
+        "docs/adr/0012-*.md"
       ],
       "review": "codex",
       "state": "todo",

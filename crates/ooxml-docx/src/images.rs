@@ -4,7 +4,7 @@
 //! first, then the registry plan (media part and relationship, reused when
 //! possible), `Package::apply`, and the tree edits.
 
-use ooxml_core::{ElementSpec, NsDecl, PartNameRequest, QName, RegistryPlan, Target};
+use ooxml_core::{Content, ElementSpec, NsDecl, PartNameRequest, QName, RegistryPlan, Target};
 use ooxml_schema::dml::{
     AdjustValueList, Blip, Extents, FillRectangle, Graphic, GraphicData, GraphicFrameLocks, Offset, PresetGeometry,
     Stretch, Transform2D,
@@ -12,14 +12,13 @@ use ooxml_schema::dml::{
 use ooxml_schema::wml::{
     BlipFill, DocProperties, Drawing, EffectExtent, Extent, Inline, NS_A, NS_PIC, NS_R, NS_WP,
     NonVisualDrawingProperties, NonVisualGraphicFrameDrawingProperties, NonVisualPictureDrawingProperties,
-    NonVisualPictureProperties, ParagraphProperties, Picture, Run as R, ShapeProperties,
+    NonVisualPictureProperties, Paragraph, Picture, Run as R, ShapeProperties,
 };
 
 use crate::body::Wrapper;
 use crate::document::Document;
 use crate::error::{Error, Result};
 use crate::fields::Operation;
-use crate::names::is;
 use crate::structure::RunPosition;
 
 const IMAGE_REL: &str = "http://schemas.openxmlformats.org/officeDocument/2006/relationships/image";
@@ -391,9 +390,19 @@ impl Document {
         let p_node = p.raw();
         // The position counts element children across slots (ADR-0020 §4.4).
         if p_node.elements().any(|n| n.is(ooxml_core::name::MC_ALTERNATE_CONTENT)) {
-            return Err(ooxml_core::Error::UnresolvedSibling(ooxml_schema::wml::Paragraph::QNAME).into());
+            return Err(ooxml_core::Error::UnresolvedSibling(Paragraph::QNAME).into());
         }
-        let k = after_item.map(|a| p_node.indexed_elements().filter(|(i, e)| *i <= a && !is::<ParagraphProperties>(e)).count());
+        // Lens::insert_by numbers only children in the requested slot.
+        // Unlisted extensions stay in the tree but do not advance that index.
+        let k = after_item.map(|a| {
+            let Content::Slots(slots) = Paragraph::CONTENT else { unreachable!("w:p has slots") };
+            let slot = slots.iter().find(|s| s.contains(R::QNAME)).expect("w:p accepts w:r");
+            p_node
+                .indexed_elements()
+                .take_while(|(i, _)| *i <= a)
+                .filter(|(_, e)| slot.names.iter().any(|q| e.is(*q)))
+                .count()
+        });
         let runs_before = p
             .runs()
             .filter(|run| {

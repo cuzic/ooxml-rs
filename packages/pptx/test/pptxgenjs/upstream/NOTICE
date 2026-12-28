@@ -1,0 +1,17 @@
+PptxGenJS demo modules, vendored for the ADR-0037 compatibility harness.
+
+Source: https://github.com/gitbrent/PptxGenJS, tag v4.0.1, commit 3c9ec1b687c174952166f6a34b5e87ebf69fa469
+Files: demos/modules/{demo_chart,demo_image,demo_master,demo_media,demo_shape,demo_table,demo_text,
+enums,enums_charts,enums_tables,masters,media}.mjs. Licence: MIT (LICENSE in this directory),
+Copyright (c) 2015-2022 Brent Ely. demos.mjs is not vendored; the harness fixes the setup per module.
+
+Edits (made by ../vendor-upstream.py; nothing else is changed):
+- enums.mjs: every IMAGE_PATHS entry points at a local file in images/ or media/ instead of a remote
+  URL. Query strings in two URLs (chicagoBean, sydneyBridge) are dropped.
+- demo_master.mjs: the slide background URL title_bkgd_alt.jpg points at images/title_bkgd_alt.jpg.
+- media.mjs: every embedded image (18 base64 data URIs, 5 inline SVG strings) is replaced.
+
+Images and media: no upstream image or media file is redistributed (ADR-0037 Q6). Each one is replaced
+by a generated file of the same format and pixel size (SVG: same width, height and viewBox); see
+replacements.txt. Animated GIFs keep two frames. Audio and video are 1-second generated samples in the
+same container format; their duration and resolution differ from upstream.

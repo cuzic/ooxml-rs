@@ -267,6 +267,19 @@ impl Workbook {
         )?;
         crate::workbook::prof("copy: fork rebuild", t);
         let t = crate::workbook::tick();
+        // #656 U6a: `invalidate` strips on the copy through its row index; it is the source's
+        let source_now = source_index + usize::from(source_index >= position);
+        if let Some(index) = copy_index(shadow, source_now, &source_part) {
+            #[cfg(test)]
+            if VERIFY_COPY_INDEX.get() {
+                let part = shadow.sheets[position].part.clone().expect("the copy is a worksheet");
+                let built = crate::index::SheetIndex::build(shadow.pkg.xml_part(&part)?);
+                assert_eq!(index.dump(), built.dump(), "#656 U6a: the copy's index taken from the source's is a fresh build");
+            }
+            shadow.indexes.insert(position, index);
+        }
+        crate::workbook::prof("copy: index", t);
+        let t = crate::workbook::tick();
         let chain_changed = shadow
             .census
             .alive()
@@ -395,6 +408,37 @@ fn stage_copies(
     Ok((map, rid))
 }
 
+/// #656 U6a: the copy's row index, a clone of the source's. The copy's tree is a parse of the
+/// source's current text with only attribute values and formula text patched, so its `sheetData`
+/// and rows hold their items where the source tree does, unless an edit (or a rebase) left an
+/// empty or two adjacent text items there, which the reparse drops or merges: `None` then (and
+/// without a source index), and `ensure_index` builds it.
+fn copy_index(wb: &Workbook, source: usize, part: &str) -> Option<crate::index::SheetIndex> {
+    let index = wb.indexes.get(&source)?;
+    let doc = wb.pkg.parsed_part(part)?;
+    if let Some(sd) = crate::index::sheet_data(doc)
+        && (!reparses_alike(sd) || !sd.elements().filter(|n| n.is(sml::Row::QNAME)).all(reparses_alike))
+    {
+        return None;
+    }
+    Some(index.clone())
+}
+
+/// No empty text item and no two text items in a row among the node's children: a reparse of its
+/// text gives the same items.
+fn reparses_alike(node: &ooxml_core::RawNode) -> bool {
+    let mut after_text = false;
+    node.children().iter().all(|item| {
+        let ooxml_core::RawItem::Text(text) = item else {
+            after_text = false;
+            return true;
+        };
+        let alike = !after_text && !text.value().is_empty();
+        after_text = true;
+        alike
+    })
+}
+
 /// The part's parsed tree when it is the package's original entry unedited: not dirty, not
 /// detached, and parsed from this archive's entry (its source id is the part's `Original`
 /// revision). Otherwise `None`, and the copy parses the current text (ADR-0031 §8 item 2, #654).
@@ -433,6 +477,9 @@ thread_local! {
     /// #656 U3: after every copy, the registries it kept are compared with a fresh activation
     /// (the measurements turn it off).
     pub(crate) static VERIFY_COPY_KEEP: std::cell::Cell<bool> = const { std::cell::Cell::new(true) };
+    /// #656 U6a: the copy's row index taken from the source's is compared with a fresh build (the
+    /// measurements turn it off).
+    pub(crate) static VERIFY_COPY_INDEX: std::cell::Cell<bool> = const { std::cell::Cell::new(true) };
 }
 
 /// A fresh activation's style registry, the workbook's own left in place.

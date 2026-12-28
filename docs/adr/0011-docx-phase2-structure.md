@@ -1095,3 +1095,43 @@ Bookmark names, field and hyperlink references, and marker removal use the
 main annotation stories. A part related directly to the glossary alone
 is preserved, as in ADR-0015's main comment deletion. The registry still
 counts glossary annotation IDs when allocating a new bookmark ID.
+
+### ADR-0038 G3a — Table creation (post-acceptance)
+
+§7 now includes `Document::insert_table(Place, &TableSpec)` under the structure gate
+and the neighbour checks of paragraph insertion. It refuses placement after a final
+paragraph carrying the last section properties (`SectionBreakAtEnd`).
+Outside `w:body`, insertion at the end of a container includes a trailing empty `w:p`.
+`InsertedTable` returns a table reference and one empty paragraph reference per
+physical cell. Fill backwards or resolve again with `Paragraph::cell_ref`.
+
+`TableWidth`, `TableAlignment` and `TableLayout` control tblPr (tblW, jc, tblInd,
+tblLayout). Column widths in twips define tblGrid/gridCol. Each `RowSpec` can add
+trPr (cantSplit, trHeight with `RowHeightRule`, tblHeader). Each `CellSpec` writes
+tcPr only when needed (optional tcW, gridSpan above one, vMerge using `CellMerge`, vAlign using
+`CellVAlign`) and one empty p. Integer percentages are fiftieths of a percent.
+The schema admits the full u32 input range for percentages, twips and heights.
+Empty dimensions and zero spans give `InvalidValue`. A row must cover exactly
+the grid and each continuation must match the start column and span of a restart
+or continuation immediately above it, otherwise insertion returns `InconsistentGrid`.
+
+### ADR-0038 G2b — formatted paragraph and run insertion (§9.1)
+
+`Document::insert_paragraph_with(Place, &NewParagraph)` uses the structure gate
+and the placement, container and final section transfer rules of §9.1. An empty
+run list creates an empty paragraph. Paragraph and character style ids resolve
+against the existing styles of the corresponding kind. Direct formatting uses
+the ADR-0007 planners on absent property containers, so Keep and Clear add
+nothing.
+
+`Document::insert_runs(RunPosition, &[NewRun])` inserts in order at paragraph
+end or after a direct run and returns the first new run. It shares image
+placement checks (including NestedHyperlink). The text gate applies unless
+any explicit break is Page or Column, which requires the structure gate.
+RunPiece supports text (including the usual tab and newline mapping), Tab
+and Break (Line, Page, Column).
+
+An empty insert_runs slice, a run without pieces or an empty Text is
+InvalidValue. Both operations preflight all runs before writing, including
+style resolution, formatting, XML characters, depth and namespace bindings.
+All existing placement and validation errors leave the input unchanged.
